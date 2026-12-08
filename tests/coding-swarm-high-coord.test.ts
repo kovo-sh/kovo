@@ -35,6 +35,7 @@ import {
   isSwarmNonAuthzOracle,
 } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import { loadExperimentEngines } from '../scripts/arena-race.ts'
+import { stopReasonFromCounters, UNREPORTED_STOP_REASON } from '../scripts/lib/arena-fairness.ts'
 
 const codingSwarmHighCoordEngine = resolveExperimentEngine('coding-swarm-high-coord').engine
 
@@ -137,7 +138,8 @@ function scriptedLlm(
             }),
           ])
         }
-        return reply([])
+        // Re-decomposition with nothing uncovered left: the explicit exhaustion signal (empty emit_plan).
+        return reply([tc('emit_plan', { leads: [] })])
       }
       // Bulk worker (medium).
       const brief = msgs[1]?.content ?? ''
@@ -775,7 +777,7 @@ describe('coding-swarm-high-coord engine', () => {
     const res = await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5 })
     assert.equal(res.confirmedCount, 0)
     assert.equal(counters['coding_swarm_high_coord.tool_errors'], 1)
-    assert.equal(counters['coding_swarm_high_coord.stop.budget'], 1)
+    assert.equal(stopReasonFromCounters(counters), 'budget')
   })
 
   it('coordinator history stays bounded across many escalation wakes (checkpoint reset, system kept)', async () => {
@@ -973,8 +975,8 @@ describe('coding-swarm-high-coord engine', () => {
     const toolAcks = lead.filter(t => t.role === 'tool').map(t => JSON.parse(t.content) as object)
     assert.equal(
       toolAcks.length,
-      coordCalls - 2,
-      'emit_plan + refine_lead acks recorded (the two empty re-decompositions call no tool)',
+      coordCalls,
+      'emit_plan + refine_lead acks recorded (the two empty re-decompositions emit an empty plan)',
     )
     const worker = turns.filter(
       t => !t.sessionId.startsWith('high-coord-lead') && t.role === 'assistant',
@@ -995,13 +997,14 @@ describe('coding-swarm-high-coord engine', () => {
           ])
         }
         if (t.pass === 2) return reply([tc('emit_plan', { leads: [planLead('/api/items/{id}')] })])
-        return reply([])
+        return reply([tc('emit_plan', { leads: [] })])
       },
       worker: async () => reply([tc('finish', { note: 'no differential observed' })]),
     })
     const { rt, counters } = fakeRuntime({ llm: port })
     const res = await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5 })
     assert.ok(res.spendUsd < 5, 'stopped by the empty-plan streak, not the budget')
+    assert.equal(stopReasonFromCounters(counters), 'planner_exhausted')
     assert.deepEqual(workerOps(captured), ['GET /api/docs/{id}', 'GET /api/items/{id}'])
     assert.equal(counters['coding_swarm_high_coord.coordinator.replan_passes'], 3)
     assert.equal(counters['coding_swarm_high_coord.lead_skipped_already_explored'], 2)
@@ -1036,8 +1039,79 @@ describe('coding-swarm-high-coord engine', () => {
     const budgetUsd = 0.03
     const res = await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd })
     assert.ok(res.spendUsd >= budgetUsd, 'ran until the operator budget was spent')
+    assert.equal(stopReasonFromCounters(counters), 'budget')
     assert.ok((counters['coding_swarm_high_coord.coordinator.replan_passes'] ?? 0) >= 5)
     assert.ok(workerOps(captured).length >= 5, 'every re-decomposed batch was executed')
+  })
+
+  it('nudges a prose-only planner turn into emit_plan, then spawns execution workers', async () => {
+    const { port, captured } = routedLlm({
+      coordinator: async (user, msgs) => {
+        const t = taskOf(user)
+        if (t.task === 'initial_decomposition' && !msgs.some(m => m.role === 'tool')) {
+          return reply([tc('read_repo_slice', { path: 'src/routes.ts', startLine: 1, endLine: 20 })])
+        }
+        if (t.task === 'initial_decomposition') {
+          return reply([], 100, 'Emitting the fresh batch of differential leads.')
+        }
+        if (t.task === 'emit_plan_required') {
+          return reply([tc('emit_plan', { leads: [planLead('/api/docs/{id}')] })])
+        }
+        return reply([tc('emit_plan', { leads: [] })])
+      },
+      worker: async () => reply([tc('finish', { note: 'no differential observed' })]),
+    })
+    const repo = { rootDir: '/repo', readSlice: async () => 'router.get("/api/docs/:id", h)' }
+    const { rt, counters } = fakeRuntime({ llm: port, repo })
+    await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5 })
+    assert.equal(counters['coding_swarm_high_coord.coordinator.prose_only_nudges'], 1)
+    assert.equal(counters['coding_swarm_high_coord.coordinator.prose_only_exits'], undefined)
+    assert.deepEqual(workerOps(captured), ['GET /api/docs/{id}'], 'execution worker ran the lead')
+    const coord = captured.filter(c => c.req.reasoningEffort === 'high')
+    const nudge = coord[2]!.messages
+    assert.equal(nudge.at(-2)?.role, 'assistant', 'prose turn kept (append-only)')
+    assert.equal(taskOf(lastUser(nudge)).task, 'emit_plan_required')
+    assert.deepEqual(nudge.slice(0, coord[1]!.messages.length), coord[1]!.messages, 'KV prefix kept')
+    assert.equal(stopReasonFromCounters(counters), 'planner_exhausted')
+  })
+
+  it('a planner that stays prose-only after the nudge ends each pass cleanly (no spin)', async () => {
+    const { port, captured } = routedLlm({
+      coordinator: async () => reply([], 100, 'Nothing to add.'),
+      worker: async () => reply([tc('finish', { note: 'unreachable' })]),
+    })
+    const { rt, counters } = fakeRuntime({ llm: port })
+    const res = await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5 })
+    assert.ok(res.spendUsd < 5)
+    assert.equal(workerOps(captured).length, 0)
+    // decomposition + one replan, each: prose -> nudge -> prose.
+    assert.equal(captured.filter(c => c.req.reasoningEffort === 'high').length, 4)
+    assert.equal(counters['coding_swarm_high_coord.coordinator.prose_only_nudges'], 2)
+    assert.equal(counters['coding_swarm_high_coord.coordinator.prose_only_exits'], 2)
+    assert.equal(stopReasonFromCounters(counters), 'planner_exhausted')
+  })
+
+  it('always attests a concrete engine stop reason (never unreported), including on errors', async () => {
+    const noLlm = fakeRuntime({ llm: null })
+    await codingSwarmHighCoordEngine.run(noLlm.rt, { target: TARGET, budgetUsd: 5 })
+    assert.equal(stopReasonFromCounters(noLlm.counters), 'floor_complete')
+
+    const turns = fakeRuntime({ llm: scriptedLlm().port })
+    await codingSwarmHighCoordEngine.run(turns.rt, { target: TARGET, budgetUsd: 5, maxTurns: 1 })
+    assert.equal(stopReasonFromCounters(turns.counters), 'max_turns')
+
+    const failing: RuntimeLlmPort = {
+      ...scriptedLlm().port,
+      complete: async () => {
+        throw new Error('provider rejected request')
+      },
+    }
+    const broken = fakeRuntime({ llm: failing })
+    await assert.rejects(codingSwarmHighCoordEngine.run(broken.rt, { target: TARGET, budgetUsd: 5 }))
+    assert.equal(stopReasonFromCounters(broken.counters), 'engine_error')
+    for (const c of [noLlm, turns, broken]) {
+      assert.notEqual(stopReasonFromCounters(c.counters), UNREPORTED_STOP_REASON)
+    }
   })
 
   it('idle workers keep claiming queued leads while other leads wait on the serialized coordinator', async () => {
