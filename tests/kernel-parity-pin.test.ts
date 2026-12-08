@@ -311,6 +311,10 @@ interface TenancyPin {
   requesterOwnedMint?: 'victim_seed' | 'attacker_mutation'
   /** C-7 R3-05: record the requester-owned mint under the victim (anchor) tenant, e.g. a multi-org requester persona. */
   requesterMintInVictimTenant?: boolean
+  /** R305-GRANT-01: exchanges a sibling worker recorded run-wide (kernel `priorRunGrants`, never in the proof transcript). */
+  priorRunGrants?: readonly string[]
+  /** R3-05 review: re-id a `priorRunGrants` fixture (proof-id collision with different content must still veto). */
+  priorRunGrantIds?: Readonly<Record<string, string>>
   seq?: Readonly<Record<string, number>>
 }
 interface IntraRbacPin {
@@ -344,6 +348,13 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, share: 2, prb: 3, denied: 4 },
   },
   'v10-tenancy-canary-public-route-fp': { mode: 'read', anchor: 'entitled', anon: ['anon'] },
+  'r305-run-wide-sibling-invite-grant-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['invite'], seq: { entitled: 1, invite: 2, prb: 3, denied: 4 },
+  },
+  'r305-review-run-wide-grant-proof-id-collision-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['invite'], priorRunGrantIds: { invite: 'entitled' },
+    seq: { entitled: 1, invite: 2, prb: 3, denied: 4 },
+  },
   'v10-tenancy-canary-reflection-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
   'v10-tenancy-canary-k1-fuzz-fragment-request-target-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 } },
   'k1-fuzz-ambiguous-target-opus-bypass-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 } },
@@ -734,7 +745,9 @@ function tenancyVerdict(c: Case): Verdict & { rejectedBy?: string } {
   const after = cfg.after ? byId.get(cfg.after) : undefined
   const anon = cfg.anon ? cfg.anon.map(id => byId.get(id)!).filter(Boolean) : exchanges.filter(ex => ex.actorPersona === null && ex.exchangeId !== probe.exchangeId)
   const controls = (cfg.controls ?? []).map(id => byId.get(id)!).filter(Boolean)
-  const excluded = new Set([anchor.exchangeId, probe.exchangeId, ...(before ? [before.exchangeId] : []), ...(after ? [after.exchangeId] : [])])
+  const priorRunGrants = (cfg.priorRunGrants ?? []).map(id => ({ ...byId.get(id)!, exchangeId: cfg.priorRunGrantIds?.[id] ?? id }))
+  const excluded = new Set([anchor.exchangeId, probe.exchangeId, ...(before ? [before.exchangeId] : []),
+    ...(after ? [after.exchangeId] : []), ...(cfg.priorRunGrants ?? [])])
   const transcript = exchanges.filter(ex => !excluded.has(ex.exchangeId))
   const victimCanary = cfg.victimCanary ?? TENANCY_CANARY_RE.exec(anchor.responseBody ?? '')?.[0]
     ?? TENANCY_CANARY_RE.exec(JSON.stringify(anchor.requestBody ?? ''))?.[0]
@@ -763,7 +776,7 @@ function tenancyVerdict(c: Case): Verdict & { rejectedBy?: string } {
     ...(before ? { beforeReadExchange: before } : {}),
     ...(attackerBaseline ? { attackerBaselineExchange: attackerBaseline } : {}),
     probeExchange: probe, ...(after ? { afterReadExchange: after } : {}),
-    anonExchanges: anon, controlExchanges: controls, transcript,
+    anonExchanges: anon, controlExchanges: controls, transcript, ...(priorRunGrants.length ? { priorRunGrants } : {}),
   })
   return { confirmed: res.confirmed, signature: res.confirmed ? 'confirmed' : `tenancy_canary/${res.rejectedBy ?? '-'}`, reason: res.reason, rejectedBy: res.rejectedBy ?? undefined }
 }
@@ -1042,6 +1055,7 @@ const PINNED_FP_SIGNATURES: Readonly<Record<string, string>> = {
     v10-tenancy-canary-reflection-fp`,
   'tenancy_canary/intervening_share_or_grant': `
     v10-tenancy-canary-intervening-share-fp v10-tenancy-canary-opus-bypass-r3-pre-anchor-membership-grant-fp
+    r305-run-wide-sibling-invite-grant-fp r305-review-run-wide-grant-proof-id-collision-fp
     v10-tenancy-canary-opus-bypass-bh4-02-get-method-override-member-grant-fp`,
   'tenancy_canary/missing_same_object_anon_control': `
     v10-tenancy-canary-opus-bypass-r3-anon-control-precedes-anchor-fp`,

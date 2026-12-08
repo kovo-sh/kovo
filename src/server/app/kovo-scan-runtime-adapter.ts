@@ -75,6 +75,10 @@ import {
 } from './kovo-scan-runtime-llm-pool.ts'
 import { createRuntimeWebsocketSend } from './kovo-scan-runtime-ws.ts'
 import {
+  reasoningUnsupportedRetryBody,
+  withReasoningCapability,
+} from '../runtime/llm/reasoning-capability.ts'
+import {
   createCodingProveHost,
   createSwarmRpcServer,
   oracleNotRoutableHint,
@@ -682,6 +686,8 @@ export function createOpenRouterLlmPort(
         'http-referer': 'https://kovo.sh',
         'x-title': 'Kovo Defensive Scanner',
       }
+      // Shared (endpoint, model) reasoning-capability cache: known non-reasoning pairs are stripped pre-egress.
+      let body = withReasoningCapability(config, JSON.stringify(payload))
       let lastErr: Error | null = null
       for (let attempt = 0; attempt <= LLM_RETRY_DEPTH; attempt += 1) {
         let res: Response
@@ -689,7 +695,7 @@ export function createOpenRouterLlmPort(
           res = await llmFetch(endpointUrl, {
             method: 'POST',
             headers,
-            body: JSON.stringify(payload),
+            body,
             redirect: 'manual',
           })
         } catch (err) {
@@ -713,6 +719,15 @@ export function createOpenRouterLlmPort(
           throw lastErr
         }
         if (!res.ok) {
+          const errText = res.status === 400 ? await res.text() : ''
+          // Self-bounding: a stripped body carries no reasoning knobs, so it can never re-enter this branch.
+          const stripped = reasoningUnsupportedRetryBody(config, body, res.status, errText)
+          if (stripped !== null) {
+            body = stripped
+            opts.onRetry?.(res.status, attempt + 1)
+            attempt -= 1
+            continue
+          }
           const rejected = `LLM upstream rejected request with HTTP ${res.status}`
           throw new LlmUpstreamHttpError(res.status, rejected)
         }
