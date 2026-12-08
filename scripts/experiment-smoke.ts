@@ -411,6 +411,20 @@ async function projectDryRunSurface(
 const hasCredentials = (wire: RuntimePersonaWire | undefined): boolean =>
   Object.keys(wire?.headers ?? {}).length + Object.keys(wire?.cookies ?? {}).length > 0
 
+/**
+ * Settles with `p`, or rejects with the abort reason as soon as `signal` aborts. Promise.race subscribes to `p`,
+ * so a late rejection of an abandoned engine promise is handled (never an unhandledRejection in-process).
+ */
+function untilAborted<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason)
+  let onAbort: (() => void) | undefined
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal.reason)
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+  return Promise.race([p, aborted]).finally(() => signal.removeEventListener('abort', onAbort!))
+}
+
 /** One instrumented single-target micro-run of a registered experiment engine (runtime always disposed). */
 async function microRun(
   engineId: string,
@@ -427,7 +441,9 @@ async function microRun(
     | 'variantLeadsPath'
   >,
   twin: boolean,
+  signal: AbortSignal,
 ): Promise<MicroRunObservation & { surface: ProjectCodingSurfaceResult }> {
+  signal.throwIfAborted()
   const budgetUsd = opts.budgetUsd
   const { engine } = resolveExperimentEngine(engineId)
   const rt = createKovoScanRuntime({
@@ -440,12 +456,25 @@ async function microRun(
   const tempSurfaceDir = autoSurfaceDir(opts, twin)
   const authed2xx = new Set<string>()
   const obs = { proveCallsAttempted: 0, sandboxErrors: 0 }
+  // An aborted run disposes its runtime at once (stops new broker traffic) and every effectful port fails closed.
+  const onAbort = (): void => rt.dispose()
+  signal.addEventListener('abort', onAbort, { once: true })
+  const gate =
+    <A extends unknown[], R>(fn: (...args: A) => Promise<R>) =>
+    async (...args: A): Promise<R> => {
+      signal.throwIfAborted()
+      return untilAborted(fn(...args), signal)
+    }
   const instrumented: KovoScanRuntime = {
     ...rt,
+    browser: { navigate: gate(rt.browser.navigate.bind(rt.browser)) },
+    ...(rt.sandbox ? { sandbox: { execBash: gate(rt.sandbox.execBash.bind(rt.sandbox)) } } : {}),
+    ...(rt.llm ? { llm: { ...rt.llm, complete: gate(rt.llm.complete.bind(rt.llm)) } } : {}),
     broker: {
       factLogCount: rt.broker.factLogCount,
       async send(persona, req) {
-        const res = await rt.broker.send(persona, req)
+        signal.throwIfAborted()
+        const res = await untilAborted(rt.broker.send(persona, req), signal)
         if (res.status >= 200 && res.status < 300 && hasCredentials(personas[persona])) {
           const url = new URL(req.url, target)
           authed2xx.add(`${req.method.toUpperCase()} ${url.pathname}`)
@@ -455,9 +484,10 @@ async function microRun(
     },
     kernel: {
       async prove(input) {
+        signal.throwIfAborted()
         obs.proveCallsAttempted += 1
         try {
-          return await rt.kernel.prove(input)
+          return await untilAborted(rt.kernel.prove(input), signal)
         } catch (err) {
           obs.sandboxErrors += 1
           throw err
@@ -466,13 +496,16 @@ async function microRun(
     },
   }
   try {
-    const surface = await rt.projectSurface({
-      outDir: tempSurfaceDir ?? opts.surfaceDir!,
-      mode: opts.surfaceMode,
-      replay: true,
-      ...priorityHintSpec(opts),
-    })
-    const result = await engine.run(instrumented, { target, budgetUsd })
+    const surface = await untilAborted(
+      rt.projectSurface({
+        outDir: tempSurfaceDir ?? opts.surfaceDir!,
+        mode: opts.surfaceMode,
+        replay: true,
+        ...priorityHintSpec(opts),
+      }),
+      signal,
+    )
+    const result = await untilAborted(engine.run(instrumented, { target, budgetUsd }), signal)
     const counters = rt.counters()
     return {
       authenticated2xxOps: authed2xx.size,
@@ -483,9 +516,30 @@ async function microRun(
       surface,
     }
   } finally {
+    signal.removeEventListener('abort', onAbort)
     rt.dispose()
     // Auto-created projections are run-scoped: removed after dispose (best-effort; never masks the run outcome).
     if (tempSurfaceDir !== null) removeSurfaceDir(tempSurfaceDir)
+  }
+}
+
+/**
+ * Bounded wait for an aborted micro-run's `finally` (runtime dispose + temp surface cleanup); the bound reuses the
+ * caller's first-contact window. Resolves `true` once `work` settles (its abort rejection is expected), else `false`.
+ */
+async function settleAfterAbort(work: Promise<unknown>, boundMs: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const bound = new Promise<false>(r => {
+    timer = setTimeout(() => r(false), boundMs)
+  })
+  const settled = work.then(
+    () => true as const,
+    () => true as const,
+  )
+  try {
+    return await Promise.race([settled, bound])
+  } finally {
+    clearTimeout(timer)
   }
 }
 
@@ -515,10 +569,16 @@ export async function runLiveSmoke(opts: SmokeOptions): Promise<{
   const deadline = new Promise<'timeout'>(r => {
     timer = setTimeout(() => r('timeout'), opts.windowMs)
   })
+  // Run-scoped cancellation: when the deadline wins, the in-flight micro-run is aborted (runtime disposed,
+  // temp projection removed) before returning, so in-process callers never inherit a leaked background run.
+  const controller = new AbortController()
+  const { signal } = controller
   const work = (async () => {
-    const main = await microRun(opts.engine, opts.target!, personas, opts, false)
+    const main = await microRun(opts.engine, opts.target!, personas, opts, false, signal)
     const twin =
-      opts.twin === null ? null : await microRun(opts.engine, opts.twin, personas, opts, true)
+      opts.twin === null
+        ? null
+        : await microRun(opts.engine, opts.twin, personas, opts, true, signal)
     return { main, twin }
   })()
   let exitCode = 0
@@ -529,6 +589,10 @@ export async function runLiveSmoke(opts: SmokeOptions): Promise<{
     if (outcome === 'timeout') {
       exitCode = TIMEOUT_EXIT_CODE
       errors.push(`hang: micro-run did not finish inside ${opts.windowMs}ms`)
+      controller.abort(new Error(`first-contact window (${opts.windowMs}ms) elapsed`))
+      if (!(await settleAfterAbort(work, opts.windowMs))) {
+        errors.push(`abort: micro-run did not settle within ${opts.windowMs}ms after cancellation`)
+      }
     } else {
       main = outcome.main
       twinConfirmed = outcome.twin?.confirmedCount ?? 0

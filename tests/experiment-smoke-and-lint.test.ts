@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -241,7 +241,9 @@ describe('check-experiments invariant #5 (no_custom_plumbing)', () => {
 
 describe('runLiveSmoke (in-process micro-run against a loopback target)', () => {
   let base = ''
+  let hits = 0
   const server = createServer((req, res) => {
+    hits += 1
     const authed = req.headers.authorization === 'Bearer smoke'
     res.statusCode = authed ? 200 : 401
     res.setHeader('content-type', 'application/json')
@@ -299,6 +301,14 @@ describe('runLiveSmoke (in-process micro-run against a loopback target)', () => 
     throw new Error('boom')
   })
   register('smoke-probe-hang', () => new Promise<number>(() => {}))
+  let leakedRt: KovoScanRuntime | null = null
+  let markEngineStarted: () => void = () => {}
+  register('smoke-probe-hang-after-contact', async rt => {
+    leakedRt = rt
+    await rt.broker.send('member', { method: 'GET', url: '/api/items/1' })
+    markEngineStarted()
+    return new Promise<number>(() => {})
+  })
 
   const opts = (engine: string, extra: Record<string, unknown> = {}) => ({
     ...parseSmokeArgs(['--engine', engine, '--target', base, '--personas-json', personasFile()]),
@@ -334,6 +344,30 @@ describe('runLiveSmoke (in-process micro-run against a loopback target)', () => 
     assert.equal(telemetry.exitCode, 124)
     assert.match(errors[0]!, /hang/)
     assert.ok(evaluateSmokeLiveness(telemetry).failedChecks.includes('process_clean_exit'))
+  })
+
+  it('aborts the abandoned micro-run on timeout: runtime disposed, temp surface removed, no further traffic', async () => {
+    const surfaceDirs = (): Set<string> =>
+      new Set(readdirSync(tmpdir()).filter(n => n.startsWith('kovo-smoke-surface-')))
+    const before = surfaceDirs()
+    const started = new Promise<void>(r => {
+      markEngineStarted = r
+    })
+    const run = runLiveSmoke(opts('smoke-probe-hang-after-contact', { windowMs: 1500 }))
+    await started
+    const { telemetry, errors } = await run
+    assert.equal(telemetry.exitCode, 124)
+    assert.match(errors[0]!, /hang/)
+    assert.equal(errors.length, 1, 'micro-run settles after abort')
+    const leaked = [...surfaceDirs()].filter(n => !before.has(n))
+    assert.deepEqual(leaked, [], 'microRun finally (dispose + temp cleanup) ran before return')
+    const hitsAtReturn = hits
+    await assert.rejects(
+      leakedRt!.broker.send('member', { method: 'GET', url: '/api/items/1' }),
+      /first-contact window/,
+    )
+    await assert.rejects(leakedRt!.kernel.prove({ oracle: 'x', hypothesis: 'y', evidenceRefs: [] }))
+    assert.equal(hits, hitsAtReturn, 'abandoned engine sends no further requests')
   })
 
   it("refuses live mode for the 'default' engine (smoke it via --telemetry-json)", async () => {
