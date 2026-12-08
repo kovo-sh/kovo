@@ -429,7 +429,10 @@ describe('quarantine + arena wiring', () => {
         errors: { target: string; error: string }[]
         fairness: { codes: string[] }
       }
-      assert.ok(doc.fairness.codes.includes('COHORT_ASYMMETRY'), 'failed bad-app cell breaks cohort symmetry')
+      assert.ok(
+        doc.fairness.codes.includes('COHORT_ASYMMETRY'),
+        'failed bad-app cell breaks cohort symmetry',
+      )
       assert.equal(doc.results.length, 2)
       const goodRes = doc.results.find(r => r.target === 'good-app')
       assert.ok(goodRes && goodRes.distinct2xxOps >= 3, 'good-app still completed after bad-app')
