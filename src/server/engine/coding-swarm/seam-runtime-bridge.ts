@@ -269,7 +269,9 @@ function createSeamSend(
     // Prove-host hops are single-hop unless an explore hop opts in; a custody-stamped (proof) exchange never follows.
     const follow = proveHop && req.followRedirects === true
     if (follow && custody) {
-      throw new TypeError('coding-swarm seam bridge: a custody-stamped proof exchange is single-hop.')
+      throw new TypeError(
+        'coding-swarm seam bridge: a custody-stamped proof exchange is single-hop.',
+      )
     }
     if (follow) st.bump('broker.explore_follow_redirects')
     const persona = resolveSendPersona(personaIds, requested, url.origin, refuse)

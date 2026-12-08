@@ -68,7 +68,10 @@ interface HarnessOptions {
   readonly quarantined?: ReadonlySet<string>
   readonly pool?: object
   readonly preSwarm?: PreSwarmHandle
-  readonly ws?: (persona: string | null, req: BrokerWebsocketRequest) => Promise<BrokerWebsocketResult>
+  readonly ws?: (
+    persona: string | null,
+    req: BrokerWebsocketRequest,
+  ) => Promise<BrokerWebsocketResult>
 }
 
 const confirmedVerdict = (args: VerifyFindingArgs): VerifyFindingOutcome => ({
@@ -1086,7 +1089,8 @@ describe('coding swarm seam bridge: live role-denial premises and rejection lead
 
 // Target-returned values an agent must read verbatim, and the broker-injected persona credential it must never see.
 const TARGET_CSRF = 'csrf-7f3a9c2e81d4b605'
-const TARGET_JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LTQyIiwicm9sZSI6InVzZXIifQ.c2lnbmF0dXJlLWJ5dGVz'
+const TARGET_JWT =
+  'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LTQyIiwicm9sZSI6InVzZXIifQ.c2lnbmF0dXJlLWJ5dGVz'
 const PERSONA_BEARER = 'Bearer persona-secret-9d41c7'
 
 const EXPLORE_ECHO_SCRIPT = `
@@ -1191,7 +1195,10 @@ describe('coding swarm seam bridge: kovo.ws, explore rounds and the exact-value 
     })
     assert.equal(h.verifyCalls.length, 0, 'explore never settles through the FindingSink')
     assert.ok(!JSON.stringify(out).includes(PERSONA_BEARER))
-    const sent = await bridge.runtime.broker.send('victim', { method: 'GET', url: `${ORIGIN}/account` })
+    const sent = await bridge.runtime.broker.send('victim', {
+      method: 'GET',
+      url: `${ORIGIN}/account`,
+    })
     assert.equal(sent.headers['x-csrf-token'], TARGET_CSRF)
     assert.ok(sent.body.includes(TARGET_JWT) && !sent.body.includes(PERSONA_BEARER))
     assert.equal(bridge.snapshot().counters['seam.raw_exact_scrub_projected'], 2)
@@ -1244,7 +1251,11 @@ describe('coding swarm seam bridge: kovo.ws, explore rounds and the exact-value 
         res.writeHead(302, { location: '/account' })
         return void res.end()
       }
-      const body = { csrf: TARGET_CSRF, jwt: TARGET_JWT, auth: String(req.headers.authorization ?? '') }
+      const body = {
+        csrf: TARGET_CSRF,
+        jwt: TARGET_JWT,
+        auth: String(req.headers.authorization ?? ''),
+      }
       res.writeHead(200, { 'content-type': 'application/json', 'x-csrf-token': TARGET_CSRF })
       res.end(JSON.stringify(body))
     })
@@ -1266,7 +1277,11 @@ describe('coding swarm seam bridge: kovo.ws, explore rounds and the exact-value 
         echoed: '[redacted]',
       })
       assert.ok(!JSON.stringify(out).includes(PERSONA_BEARER))
-      assert.equal(rt.counters()['kernel.prove_calls'], undefined, 'explore never reaches the kernel')
+      assert.equal(
+        rt.counters()['kernel.prove_calls'],
+        undefined,
+        'explore never reaches the kernel',
+      )
       const follow = await rt.kernel.runExploreScript({
         script: `
           const a = await kovo.http('victim', 'GET /start')
