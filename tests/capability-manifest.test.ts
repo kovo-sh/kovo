@@ -127,8 +127,10 @@ function discoverV9InvestigatorActions(): string[] {
     ...switchCases('dispatchCodingSwarmToolCall', 'call.function.name'),
     ...switchCases('dispatchCodingSwarmBuiltin', 'head'),
   ])
-  assert.ok(actions.has('kovo-http'), 'the coding swarm surface must expose the kovo-http probe builtin')
-  assert.ok(actions.has('kovo-prove'), 'the coding swarm surface must expose the kovo-prove verdict builtin')
+  assert.ok(actions.has('kovo-run'), 'the coding swarm surface must expose the unified kovo-run probe/verdict builtin')
+  for (const retired of ['kovo-http', 'kovo-prove']) {
+    assert.ok(!actions.has(retired), `retired builtin ${retired} must not be dispatched beside kovo-run (C40 W2)`)
+  }
   return [...actions].sort()
 }
 
@@ -394,7 +396,7 @@ test('verify-script support is PRESENT on docker and DooD and ABSENT on local-jq
 
   assert.equal(manifest.backends.docker.supportsVerifyScript, true)
   assert.equal(manifest.backends.docker.doodMode, 'none')
-  assert.ok(manifest.backends.docker.registeredTools.includes('kovo-prove'), 'docker must register kovo-prove')
+  assert.ok(manifest.backends.docker.registeredTools.includes('kovo-run'), 'docker must register kovo-run')
 
   assert.equal(manifest.backends.dood.supportsVerifyScript, true)
   assert.equal(manifest.backends.dood.doodMode, 'host_bind')
@@ -403,7 +405,8 @@ test('verify-script support is PRESENT on docker and DooD and ABSENT on local-jq
   assert.equal(manifest.backends['local-jq'].supportsVerifyScript, false)
   assert.deepEqual(manifest.backends['local-jq'].registeredTools, manifest.backends.docker.registeredTools)
   for (const profile of ['docker', 'dood', 'local-jq'] as const) {
-    for (const legacy of ['kovo_verify', 'propose_chain_finding', 'request_http', 'verify_replay_spec']) {
+    const retired = ['kovo_verify', 'propose_chain_finding', 'request_http', 'verify_replay_spec', 'kovo-http', 'kovo-prove']
+    for (const legacy of retired) {
       assert.ok(!manifest.backends[profile].registeredTools.includes(legacy), `${profile}: deleted v8 worker tool ${legacy} must not be registered`)
     }
   }
@@ -435,12 +438,12 @@ test('Reachable recipes, terminal oracle families, and approval binders are comp
 test('diffCapabilityManifests flags removed capabilities for Contract-change review', async () => {
   const base = await liveCapabilityManifest()
   const degraded: CapabilityManifest = structuredClone(base)
-  degraded.backends.docker.registeredTools = degraded.backends.docker.registeredTools.filter(t => t !== 'kovo-prove')
+  degraded.backends.docker.registeredTools = degraded.backends.docker.registeredTools.filter(t => t !== 'kovo-run')
   degraded.backends.docker.oracleFamilies.v8Families = degraded.backends.docker.oracleFamilies.v8Families.filter(f => f !== 'dual_tenant_abac')
   degraded.backends.docker.approvalBinders.brokerReauthWired = false
 
   const diff = diffCapabilityManifests(base, degraded)
-  assert.ok(diff.removed.includes('docker.registeredTools:kovo-prove'))
+  assert.ok(diff.removed.includes('docker.registeredTools:kovo-run'))
   assert.ok(diff.removed.includes('docker.oracleFamilies.v8Families:dual_tenant_abac'))
   assert.ok(diff.removed.includes('docker.approvalBinders.brokerReauthWired'))
   assert.deepEqual(diff.added, [])
