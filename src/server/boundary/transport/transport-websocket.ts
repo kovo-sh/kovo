@@ -34,6 +34,11 @@ export type WsAssembledMessage = {
 
 type ParsedWsFrame = { fin: boolean; opcode: number; payload: Buffer }
 
+/** Target-triggered frame-protocol violation (e.g. a declared length above the session cap). */
+class WebSocketFrameError extends Error {
+  override readonly name = 'WebSocketFrameError'
+}
+
 function encodeClientFrame(opcode: number, payload: Buffer, fin = true): Buffer {
   const mask = randomBytes(4)
   const len = payload.length
@@ -62,6 +67,8 @@ export class WebSocketSession {
   private queue: ParsedWsFrame[] = []
   private waiters: Array<() => void> = []
   private closed = false
+  /** Set once a frame-parse/protocol error fails the session; receivers reject with it. */
+  private failure: Error | undefined
   private readonly fragments: Buffer[] = []
   private fragmentsOpcode: number | undefined
   readonly handshake: {
@@ -75,6 +82,7 @@ export class WebSocketSession {
     this.socket = socket
     this.handshake = handshake
     socket.on('data', (chunk: Buffer) => {
+      if (this.failure) return
       this.buffer = Buffer.concat([this.buffer, chunk])
       this.drain()
       this.wake()
@@ -83,7 +91,8 @@ export class WebSocketSession {
       this.closed = true
       this.wake()
     })
-    socket.once('error', () => {
+    // `on`, not `once`: a second socket error must never escape as an uncaught 'error' event.
+    socket.on('error', () => {
       this.closed = true
       this.wake()
     })
@@ -221,9 +230,30 @@ export class WebSocketSession {
     this.socket.write(encodeClientFrame(opcode, payload))
   }
 
+  /**
+   * Fail the session on a synchronous frame-parse error: record it, drop buffered bytes, destroy
+   * the socket so no further chunks arrive, and wake every pending receiver (which then rejects).
+   * Runs inside socket event listeners, so it must never throw.
+   */
+  private fail(err: unknown): void {
+    if (this.failure) return
+    this.failure = err instanceof Error ? err : new WebSocketFrameError(String(err))
+    this.closed = true
+    this.buffer = Buffer.alloc(0)
+    this.socket.destroy()
+    this.wake()
+  }
+
   private drain(): void {
     for (;;) {
-      const frame = this.takeFrame()
+      if (this.failure) return
+      let frame: ParsedWsFrame | undefined
+      try {
+        frame = this.takeFrame()
+      } catch (err) {
+        this.fail(err)
+        return
+      }
       if (!frame) return
       if (frame.opcode === 0x9) {
         // Ping: answer immediately so the server's idle timers stay satisfied.
@@ -259,7 +289,8 @@ export class WebSocketSession {
     } else if (length === 127) {
       if (this.buffer.length < 10) return undefined
       const big = this.buffer.readBigUInt64BE(2)
-      if (big > 8n * 1024n * 1024n) throw new Error('WebSocket frame exceeds the session cap')
+      if (big > 8n * 1024n * 1024n)
+        throw new WebSocketFrameError('WebSocket frame exceeds the session cap')
       length = Number(big)
       offset = 10
     }
@@ -296,11 +327,15 @@ export class WebSocketSession {
     })
   }
 
-  /** Read one raw frame (control frames included), or null on timeout/close. */
+  /**
+   * Read one raw frame (control frames included), or null on timeout/close. Frames queued before a
+   * frame-parse failure are still delivered; after that the call rejects with the failure.
+   */
   async nextFrame(timeoutMs = 5_000): Promise<ParsedWsFrame | null> {
     const deadline = Date.now() + timeoutMs
     for (;;) {
       while (this.queue.length === 0) {
+        if (this.failure) throw this.failure
         const remaining = deadline - Date.now()
         if (this.closed || remaining <= 0) return null
         const active = await this.waitForActivity(remaining)
