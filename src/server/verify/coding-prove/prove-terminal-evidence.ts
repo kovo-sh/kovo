@@ -173,7 +173,7 @@ function settled(
   const { oracle, ev, exchanges, pathTemplate } = ctx
   if (res.confirmed) {
     return {
-      confirmed: true,
+      confirmed: res.confirmed,
       pathTemplate,
       reasonCode: machineCode('kernel_confirmed', res.reason),
       receipt: { oracle, exchangeIds: [...ev.refs] },
