@@ -9,7 +9,7 @@
  *   - 4 simultaneous loopback origins: `app` (HTML SPA + script + login form + >64 KB export),
  *     `waf` (edge-style 403/404 wall), `tarpit` (accepts TCP, never replies), `api` (mutation target).
  *   - A deterministic local Responses-API mock model emits reasoning + prose + `bash` tool calls running the
- *     host `kovo-http` builtin (the coding swarm's ONE tool surface, `tool-surface.ts`) across all 4 origins
+ *     host `kovo-run` explore builtin (the coding swarm's ONE tool surface, `tool-surface.ts`) across all 4 origins
  *     (several to the tarpit, one mutating POST to `api`), then a tool-less turn that ends the worker.
  *   - Black-box project: 0 personas, 0 OpenAPI specs, 0 mounted repos; v9 Option 7 ON by default.
  *
@@ -162,10 +162,16 @@ async function startHostileOrigins(): Promise<Origins> {
 
 interface MockTurn { reasoning: string; text: string; calls: Array<{ name: string; arguments: Json }> }
 
-/** The coding swarm's only model-facing tool (`CODING_SWARM_TOOLS`): every probe is a `bash` -> `kovo-http` builtin. */
+/**
+ * The coding swarm's only model-facing tool (`CODING_SWARM_TOOLS`): every probe is a `bash` -> `kovo-run` explore
+ * script (one zero-custody round) issuing exactly one request, so each probe keeps its own exit status.
+ */
 const SHELL_TOOL = 'bash'
-const kovoHttp = (method: string, url: string, extra = ''): MockTurn['calls'][number] =>
-  ({ name: SHELL_TOOL, arguments: { command: `kovo-http ${method} ${url}${extra ? ` ${extra}` : ''}` } })
+const EXPLORE_ARGS_PREVIEW = "$ kovo-run <<'EOF' (1-line script)"
+const kovoHttp = (method: string, url: string, json?: Json): MockTurn['calls'][number] => {
+  const req = JSON.stringify({ method, url, ...(json !== undefined ? { json } : {}) })
+  return { name: SHELL_TOOL, arguments: { command: `kovo-run <<'EOF'\nawait kovo.http('anonymous', ${req})\nEOF` } }
+}
 
 interface MockModel { baseUrl: string; calls: () => number; close(): Promise<void> }
 
@@ -241,7 +247,7 @@ test('Layer 1: hostile multi-origin black-box v9 run -> durable transcript -> Wo
           kovoHttp('GET', `${waf}/admin`),
           kovoHttp('GET', `${tarpit}/`),
           kovoHttp('GET', `${tarpit}/feed`),
-          kovoHttp('POST', `${api}/api/v1/admin`, `-H 'Content-Type: application/json' -d '{"name":"kovo-benign-canary"}'`),
+          kovoHttp('POST', `${api}/api/v1/admin`, { name: 'kovo-benign-canary' }),
         ],
       }
     }
@@ -393,14 +399,15 @@ test('Layer 1: hostile multi-origin black-box v9 run -> durable transcript -> Wo
   const allTools = session.turns.flatMap(turn => turn.tools)
   assert.ok(session.turns.some(turn => /baseline the catalog listing/i.test(turn.thinking ?? '')), 'thinking persisted')
   assert.ok(session.turns.some(turn => /control probes across all four/i.test(turn.text ?? '')), 'assistant text persisted')
-  const httpCalls = allTools.filter(tool => tool.name === SHELL_TOOL && tool.argsPreview.startsWith('$ kovo-http '))
-  assert.ok(httpCalls.some(tool => tool.argsPreview.startsWith(`$ kovo-http GET ${app}/api/v1/items`)),
-    'durable transcript keeps formatted bash tool-call args')
+  const httpCalls = allTools.filter(tool => tool.name === SHELL_TOOL && tool.argsPreview.startsWith(EXPLORE_ARGS_PREVIEW))
+  assert.ok(httpCalls.some(tool => /#1 anonymous GET \/api\/v1\/items -> 200\b/.test(tool.resultPreview ?? '')),
+    'durable transcript keeps formatted bash tool-call args and the explore exchange table')
   assert.ok(httpCalls.some(tool => tool.status !== 'pending'), 'tool results matched to calls')
   assert.ok(!events.some(e => e.message.includes(NO_TRANSCRIPT)), 'no run event may report a missing durable transcript')
-  // `/feed` and `/status` exist only in the tarpit probes: they must fail fast as errors, never hang.
-  const tarpitSends = httpCalls.filter(tool => [`${tarpit}/feed`, `${tarpit}/status`]
-    .some(url => tool.argsPreview.startsWith(`$ kovo-http GET ${url}`)))
+  // Tarpit probes record no exchange: they must fail fast as errors, never hang or fabricate a response. (The `api`
+  // mutation is refused by the read-only environment and names its own origin: not a tarpit probe.)
+  const tarpitSends = httpCalls.filter(tool => /explore failed: 0 exchange/.test(tool.resultPreview ?? '') &&
+    !(tool.resultPreview ?? '').includes(api))
   t.diagnostic(`tarpit sends (${tarpitSends.length}): ${JSON.stringify(tarpitSends.slice(0, 2).map(x => ({ status: x.status, ms: x.durationMs, r: String(x.resultPreview ?? '').slice(0, 200) })))}`)
   assert.ok(tarpitSends.length >= 1, 'executed tarpit probes are present in the durable transcript')
   for (const send of tarpitSends) {
@@ -430,7 +437,7 @@ test('Layer 1: hostile multi-origin black-box v9 run -> durable transcript -> Wo
   const html = await page.content()
   assert.ok(!html.includes(NO_TRANSCRIPT), 'Workflow UI must never render "no durable transcript was recorded"')
   assert.ok(await page.locator('[data-turn]').count() >= 1, 'durable turn cards rendered')
-  assert.ok((await page.getByTestId('turn-trace').innerText()).includes('kovo-http'), 'bash -> kovo-http entries rendered')
+  assert.ok((await page.getByTestId('turn-trace').innerText()).includes('kovo-run'), 'bash -> kovo-run entries rendered')
   // Default into the ephemeral data dir (removed in t.after) so CI never writes outside tmpdir();
   // `KOVO_L1_SHOT` opts into a persistent path for local visual inspection.
   const screenshotPath = process.env.KOVO_L1_SHOT || join(dataDir, SCREENSHOT_FILE)

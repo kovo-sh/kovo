@@ -69,7 +69,7 @@ function scriptedSwarmLlm(): SwarmLlmPort & { readonly requests: SwarmLlmRequest
       if (step === 0) {
         return reply(
           `Sending the control request for /api/orders as alice (header was ${BEARER}).`,
-          `kovo-http --as alice GET /api/orders -H "X-Trace: ${NAMED_SECRET}"`,
+          `kovo-run <<'EOF'\nawait kovo.get('alice', '/api/orders', { headers: { 'X-Trace': '${NAMED_SECRET}' } })\nEOF`,
           undefined,
           `Baseline the order listing as the control before any variant (trace ${NAMED_SECRET}).`,
         )
@@ -77,7 +77,7 @@ function scriptedSwarmLlm(): SwarmLlmPort & { readonly requests: SwarmLlmRequest
       if (step === 1) {
         return reply(
           `Control response captured; asking the kernel to verify (session ${NAMED_SECRET}).`,
-          'kovo-prove tenancy_canary --hypothesis "cross-tenant order read" --ref ex_1',
+          'kovo-run --prove tenancy_canary --mode read --from r1',
         )
       }
       return reply('Nothing further on this area.')
@@ -164,10 +164,10 @@ test('1+2: coding swarm turns persist to the worker session sqlite and round-tri
         'reasoning never re-enters the model-visible history (frozen KV prefix)')
       assert.equal(send.tools.length, 1)
       assert.equal(send.tools[0]!.name, 'bash')
-      assert.ok(send.tools[0]!.argsPreview.startsWith('$ kovo-http --as alice GET /api/orders'),
+      assert.ok(send.tools[0]!.argsPreview.startsWith("$ kovo-run <<'EOF' (1-line script)"),
         `tool-result rows carry their originating call's arguments (got ${send.tools[0]!.argsPreview.slice(0, 60)})`)
       assert.notEqual(send.tools[0]!.status, 'pending', 'tool result must attach to its assistant turn')
-      assert.match(send.tools[0]!.resultPreview ?? '', /^exit=0\b/, 'kovo-http result round-trips')
+      assert.match(send.tools[0]!.resultPreview ?? '', /^exit=0\b/, 'kovo-run explore result round-trips')
       assert.ok(!(send.tools[0]!.resultPreview ?? '').includes(NAMED_SECRET))
       const prove = session.turns.find(t => /asking the kernel to verify/.test(t.text ?? ''))
       assert.ok(prove, 'assistant prose of the prove turn persisted')

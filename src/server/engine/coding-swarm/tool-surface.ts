@@ -2,18 +2,22 @@
  * The coding swarm's ONE model-facing tool surface (C38 W3): the static provider schema list `CODING_SWARM_TOOLS` and
  * its exhaustive dispatcher `dispatchCodingSwarmToolCall`, plus the host builtin table `dispatchCodingSwarmBuiltin`
  * every `bash` command routes through. `scripts/check-seam-reachability.ts` reads these three declarations statically:
- * every offered tool is dispatched, every dispatched tool is offered, and every host builtin (the `kovo-prove` verdict
- * channel included) is documented in the `bash` schema the model sees.
+ * every offered tool is dispatched, every dispatched tool is offered, and every host builtin (the `kovo-run --prove`
+ * verdict channel included) is documented in the `bash` schema the model sees.
  *
- *   - `kovo-http`, `kovo-prove`, `kovo-board` are ALWAYS served host-side (broker / confirmation kernel / board), so
- *     every request crosses the host broker and every verdict is settled by `rt.kernel` — never self-asserted;
+ *   - `kovo-run` and `kovo-board` are ALWAYS served host-side (prove host / confirmation kernel / board), so every
+ *     request crosses the host broker and every verdict is settled by `rt.kernel` — never self-asserted;
+ *   - the retired `kovo-http` / `kovo-prove` builtins answer an `exit=127` tombstone naming their `kovo-run` form;
  *   - any other command goes to the worker's `shell` handler (workspace sandbox, else a read-only fallback).
  *
- * Malformed arguments are a structured tool error (exit 2: the call never ran), never a `{}` fallback.
+ * Every command is parsed once by `parseCodingSwarmCommand` (heredoc extraction; a piped / chained host builtin is
+ * refused with exit 2). Malformed arguments are a structured tool error (exit 2: the call never ran), never a `{}`
+ * fallback.
  */
 import type { Tool } from '@earendil-works/pi-ai'
 import type { RuntimeSandboxExecResult } from '../../core/ports/kovo-scan-runtime.ts'
 import type { SwarmLlmToolCall, SwarmLlmToolDef } from './worker-loop.ts'
+import { parseCodingSwarmCommand } from './builtin-command-parser.ts'
 
 export type CodingSwarmToolOutput = { readonly text: string; readonly exitCode: number }
 
@@ -22,8 +26,8 @@ export const usageError = (text: string): CodingSwarmToolOutput => ({ exitCode: 
 
 /** Host-side handlers behind the tool surface (bound per worker session). */
 export interface CodingSwarmToolHandlers {
-  kovoHttp(argv: string[], stdin: string | undefined): Promise<CodingSwarmToolOutput>
-  kovoProve(argv: string[], stdin: string | undefined): Promise<CodingSwarmToolOutput>
+  /** `kovo-run` explore (no `--prove`) or prove mode; the script arrives on `stdin` (heredoc or argument). */
+  kovoRun(argv: string[], stdin: string | undefined): Promise<CodingSwarmToolOutput>
   kovoBoard(argv: string[], stdin: string | undefined): CodingSwarmToolOutput
   /** Every non-builtin command (`argv` is the parsed `command`). */
   shell(command: string, argv: string[], stdin: string | undefined): Promise<CodingSwarmToolOutput>
@@ -35,12 +39,12 @@ const BASH_TOOL: SwarmLlmToolDef = {
   function: {
     name: 'bash',
     description: [
-      'Run one command. Host builtins (always available):',
-      '  kovo-http [--as <persona>] <METHOD> <url-or-path> [-H "Name: value"]... [-d <body>]  (body may also come from stdin)',
-      '  kovo-prove <oracle> [--op <opId>] [--path <targetPath>] [--hypothesis <text>] [--mode <mode>] < stdin=proof script',
-      '    (PRIMARY: verification script on stdin, settled by the kernel in two isolated rounds)',
-      '  kovo-prove <oracle> --hypothesis <text> --ref <exchangeId> [--ref <exchangeId>]...   (single-hop exchange evidence)',
+      'Run one command. Host builtins (always available; never pipe or chain them):',
+      "  kovo-run <<'EOF' ... EOF   explore: run a kovo.* script once (never settles); output is tagged [r<N>]",
+      '  kovo-run --prove <oracle> [--mode <mode>] [--from r<N>] [--op <opId>] [--path <targetPath>] [<<\'EOF\' script]',
+      '    (verdict: the script (or explore script r<N>) runs in two isolated rounds settled by the kernel)',
       '  kovo-board fact <text...> | kovo-board lead <targetArea> <text...>',
+      '  (retired: kovo-http and kovo-prove exit 127; use kovo-run)',
       'Other commands run in the workspace sandbox when one is bound; otherwise only read-only',
       '`ls [dir]`, `cat <file>`, `sed -n "A,Bp" <file>` are available. Large outputs are spilled to a file;',
       'read the spill path with `sed -n`.',
@@ -51,7 +55,7 @@ const BASH_TOOL: SwarmLlmToolDef = {
         command: { type: 'string', description: 'The command line.' },
         stdin: {
           type: 'string',
-          description: 'Optional stdin (proof script, request body, or board text).',
+          description: 'Optional stdin (kovo-run script or board text); a heredoc in command is equivalent.',
         },
       },
       required: ['command'],
@@ -105,29 +109,51 @@ async function dispatchBash(
     h.counter('tool.invalid_args')
     return usageError('bash: invalid_args: "stdin" must be a string when provided')
   }
+  const parsed = parseCodingSwarmCommand(a.command, a.stdin)
+  if (parsed.kind === 'error') return usageError(parsed.message)
+  if (parsed.kind === 'builtin') {
+    return dispatchCodingSwarmBuiltin(parsed.builtin, [...parsed.argv], parsed.stdin, h)
+  }
   const argv = splitCommandLine(a.command.trim())
   if (argv === null) return usageError('bash: unbalanced quotes')
   if (argv.length === 0) return usageError('bash: empty command')
-  return dispatchCodingSwarmBuiltin(a.command, argv, a.stdin, h)
+  return h.shell(a.command, argv, a.stdin)
 }
 
-/** Host builtin table: each `kovo-*` builtin is documented in the `bash` schema; anything else is a shell command. */
+/** Retired builtin -> its `kovo-run` form (the `exit=127` tombstone names it). */
+const RETIRED_BUILTIN_REPLACEMENT: Readonly<Record<string, string>> = {
+  'kovo-http': "kovo-run <<'EOF' (explore script using kovo.get / kovo.http)",
+  'kovo-prove': "kovo-run --prove <oracle> [--mode <mode>] [--from r<N>] (or <<'EOF' proof script)",
+}
+
+const tombstone = (builtin: string): CodingSwarmToolOutput => ({
+  exitCode: 127,
+  text: `bash: ${builtin} was retired; use ${RETIRED_BUILTIN_REPLACEMENT[builtin]}`,
+})
+
+const isProveArgv = (argv: readonly string[]): boolean =>
+  argv.some(a => a === '--prove' || a.startsWith('--prove='))
+
+/** Host builtin table: each builtin is documented in the `bash` schema; `parseCodingSwarmCommand` classified it. */
 function dispatchCodingSwarmBuiltin(
-  command: string,
+  head: string,
   argv: string[],
   stdin: string | undefined,
   h: CodingSwarmToolHandlers,
 ): Promise<CodingSwarmToolOutput> | CodingSwarmToolOutput {
-  const [head, ...rest] = argv
   switch (head) {
-    case 'kovo-http':
-      return h.kovoHttp(rest, stdin)
-    case 'kovo-prove':
-      return h.kovoProve(rest, stdin)
+    case 'kovo-run':
+      h.counter(isProveArgv(argv) ? 'tool.kovo_run_prove' : 'tool.kovo_run')
+      return h.kovoRun(argv, stdin)
     case 'kovo-board':
-      return h.kovoBoard(rest, stdin)
+      return h.kovoBoard(argv, stdin)
+    case 'kovo-http':
+    case 'kovo-prove':
+      h.counter('tool.retired_builtin')
+      return tombstone(head)
     default:
-      return h.shell(command, argv, stdin)
+      // A builtin the parser knows but this surface does not serve: never silently run it as a shell command.
+      return { exitCode: 127, text: `bash: ${head}: unsupported host builtin` }
   }
 }
 

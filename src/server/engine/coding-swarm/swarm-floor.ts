@@ -8,7 +8,7 @@
  *   configured persona, then one `rt.kernel.prove` differential per operation that ≥2 personas reach with a 2xx. The
  *   confirmation kernel alone decides (fail-closed on clean twins: same-tenant authorized controls never promote).
  * - `renderNewestWithinBytes`: bounded renderer for run-scoped logs replayed into fresh session opening turns.
- * - `CODING_SWARM_PROOF_API_PREAMBLE`: the ONE static proof-script API contract every challenger system prompt embeds
+ * - `CODING_SWARM_PROOF_API_PREAMBLE`: the ONE static `kovo-run` script API contract every swarm system prompt embeds
  *   (oracle lines derived from the host prove-dialect catalog, never a copied table).
  * - `scriptOracleRedirect`: actionable redirect when a script-settled oracle reaches single-hop `rt.kernel.prove`.
  * - `isSwarmNonAuthzOracle`: the single non-AuthZ tally classifier shared by every challenger's result totals.
@@ -334,7 +334,11 @@ const SCRIPT_ORACLE_LINES = [...SCRIPT_ORACLE_SHAPES]
  * Run-constant proof-script API preamble (byte-identical across runs and sessions: KV-cache prefix stable). Defensive
  * QA framing: every script is a control-vs-variant differential settled ONLY by the host confirmation kernel.
  */
-export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Proof-script API (verification scripts run in a host sandbox; the script return value is ignored):
+export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* scripts run in a host sandbox):
+- kovo-run <<'EOF' ... EOF explores: ONE round (kovo.round 0) that never settles; prints [r<N>], a table of every
+  exchange (persona, method, path, status, length, preview), console.* lines and the script's return value.
+- kovo-run --prove <oracle> --mode <mode> [--from r<N>] proves: the script (heredoc, or explore script r<N>) runs in
+  two fresh isolated rounds settled ONLY by the host kernel; its return value is ignored.
 - await kovo.http(persona, { url, method?, headers?, json?, body?, role? }) or kovo.http(persona, url, { method?, headers?, query?, json?, form?, body?, multipart?, bodyBase64?, role? }) -> { status, ok, headers, header(name), location, cookies, body, exchangeId, json(), match(), input(), meta() }. Verb shortcuts: kovo.get / kovo.post / kovo.put / kovo.patch / kovo.delete. url may be a path on the target origin. role tags the exchange for the kernel: 'victimSetup',
   'beforeRead', 'probe', 'afterRead', 'attackerBaseline', 'control', 'privilegedControl', 'baseline'.
 - await kovo.ws(persona, { url, protocol?, headers?, initMessage?, subscribeMessage?, messages?, role?, untilFirstNext?,
@@ -346,10 +350,10 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Proof-script API (verifi
   trueArm, falseArm }. Never invent canary or challenge values: only host-minted handles count.
 - kovo.defer(fn) registers cleanup run after the round; kovo.args = read-only tool args; kovo.round = 0 | 1 | 2;
   kovo.personas, kovo.origin, kovo.origins = read-only scope metadata.
-- kovo.note(label, detail?) records a non-failing diagnostic (latest detail per label wins); notes are echoed
-  in the hint of a non-confirmed verdict so you can see which branch your script took.
+- kovo.note(label, detail?) records a non-failing diagnostic (latest detail per label wins); console.log / info /
+  warn / error lines are buffered. Both are echoed by explore runs and by a rejected --prove verdict.
 - The unauthenticated persona id is 'anonymous'. Use only configured personas.
-Canonical proof-script oracles (pass exactly one as \`oracle\` plus its \`mode\`; single-hop prove cannot settle them):
+Canonical proof-script oracles (pass exactly one to --prove plus its --mode; single-hop prove cannot settle them):
 ${SCRIPT_ORACLE_LINES}
 Skeleton A - tenancy_canary (mode read): owner seeds, other-tenant principal reads, anonymous control denied:
   const c = kovo.mint('victimCanary')
@@ -368,7 +372,8 @@ Skeleton C - compute_expr: benign control arm BEFORE the challenge arm, same slo
   await kovo.http(P, { method: METHOD, url: PATH, json: { FIELD: ch.benign } })
   await kovo.http(P, { method: METHOD, url: PATH, json: { FIELD: ch.expr } })
 The host runs every script TWICE in isolated rounds with fresh minted values: write ONE clean round. On a
-rejection read failedStage, reasonCode, and hint, repair exactly that gap, and resubmit.`
+rejection read failedStage, reasonCode, trace, roundDiff, expectedRoles and hint, repair exactly that gap, and
+resubmit.`
 
 /** Script oracle that settles `oracle` (itself, or the custody family of a non-AuthZ oracle id); `null` otherwise. */
 function scriptOracleFor(oracle: string): string | null {
@@ -392,7 +397,7 @@ export function scriptOracleRedirect(
   if (scriptOracle === null) return null
   return (
     `"${oracle}" is settled only by a verification script: call ${scriptTool(scriptOracle)} ` +
-    'following the Proof-script API skeletons in your system prompt.'
+    'following the Script API skeletons in your system prompt.'
   )
 }
 

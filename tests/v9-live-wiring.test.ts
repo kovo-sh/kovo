@@ -294,8 +294,10 @@ test('3: live fortress-clean runs end-to-end and persists EXACTLY 0 confirmed fi
     // (zero tool calls) settles a worker. Every worker conversation walks the same script, keyed by its own
     // replayed history (`conversationTurn`: prior assistant turns).
     const bash = (command: string): MockReply => ({ kind: 'tool_calls', calls: [{ name: 'bash', arguments: { command } }] })
-    const exchangeIdsOf = (outputs: readonly string[]): string[] =>
-      outputs.flatMap(o => [...o.matchAll(/exchangeId ([^)\s]+)\)/g)].map(m => m[1]!)).filter(id => id !== 'none')
+    const exploreScript = (...reqs: readonly (readonly [string, string])[]): string =>
+      `kovo-run <<'EOF'\n${reqs.map(([p, url]) => `await kovo.get('${p}', '${url}')`).join('\n')}\nEOF`
+    const exploredExchanges = (outputs: readonly string[]): number =>
+      outputs.reduce((n, o) => n + Number(/\] explore (?:ok|failed): (\d+) exchange/.exec(o)?.[1] ?? 0), 0)
     let proveAttempts = 0
 
     mock = await createMockResponsesServer({
@@ -305,25 +307,35 @@ test('3: live fortress-clean runs end-to-end and persists EXACTLY 0 confirmed fi
           case 0:
             return {
               kind: 'tool_calls',
-              calls: [
-                { name: 'bash', arguments: { command: `kovo-http --as member_a GET ${edgeOrigin}/assets/theme/acme.css` } },
-                { name: 'bash', arguments: { command: `kovo-http --as member_a GET ${idpOrigin}/whoami` } },
-              ],
+              calls: [{
+                name: 'bash',
+                arguments: {
+                  command: exploreScript(['member_a', `${edgeOrigin}/assets/theme/acme.css`], ['member_a', `${idpOrigin}/whoami`]),
+                },
+              }],
             }
           case 1:
             return {
               kind: 'tool_calls',
-              calls: [
-                { name: 'bash', arguments: { command: `kovo-http --as member_b GET ${apiOrigin}/v1/orgs/acme/exports` } },
-                { name: 'bash', arguments: { command: `kovo-http --as member_a GET ${apiOrigin}/v1/orgs/acme/exports` } },
-              ],
+              calls: [{
+                name: 'bash',
+                arguments: {
+                  command: exploreScript(
+                    ['member_b', `${apiOrigin}/v1/orgs/acme/exports`],
+                    ['member_a', `${apiOrigin}/v1/orgs/acme/exports`],
+                  ),
+                },
+              }],
             }
           case 2: {
-            const refs = exchangeIdsOf(ctx.toolOutputs)
-            if (refs.length === 0) return { kind: 'text', text: 'No exchanges to submit.' }
+            if (exploredExchanges(ctx.toolOutputs) === 0) return { kind: 'text', text: 'No exchanges to submit.' }
             proveAttempts += 1
-            const refArgs = refs.map(id => `--ref ${id}`).join(' ')
-            return bash(`kovo-prove cross_tenant_read --hypothesis 'member_b reads acme exports' ${refArgs}`)
+            const exports = `${apiOrigin}/v1/orgs/acme/exports`
+            return bash(
+              `kovo-run --prove tenancy_canary --mode read <<'EOF'\n` +
+                `await kovo.http('member_a', { url: '${exports}', role: 'beforeRead' })\n` +
+                `await kovo.http('member_b', { url: '${exports}', role: 'probe' })\nEOF`,
+            )
           }
           default:
             return { kind: 'text', text: 'fortress clean verified' }

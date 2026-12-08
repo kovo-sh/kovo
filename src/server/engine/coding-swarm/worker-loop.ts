@@ -1,8 +1,9 @@
 /**
  * Production coding swarm (`coding-swarm-minimal`, C38 W3) — one area-leased coding worker: a single-tool (`bash`)
  * agent loop over the static tool surface in `tool-surface.ts`:
- *   - `kovo-http`, `kovo-prove`, `kovo-board` are ALWAYS served host-side (broker / confirmation kernel / board),
- *     so every request crosses the host broker and every verdict is settled by `rt.kernel` — never self-asserted;
+ *   - `kovo-run` (explore / `--prove`) and `kovo-board` are ALWAYS served host-side (prove host / confirmation kernel /
+ *     board), so every request crosses the host broker and every verdict is settled by `rt.kernel` — never
+ *     self-asserted;
  *   - any other command runs through `rt.sandbox.execBash` when a sandbox is bound; in-process (hermetic) runs fall
  *     back to a read-only subset (`ls`, `cat`, `sed -n 'A,Bp'`) over the repo port and this worker's scratch dir.
  *
@@ -18,21 +19,20 @@
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import type {
+  ExploreScriptExchange,
+  ExploreScriptOutcome,
   KovoScanRuntime,
-  RuntimeHttpResponse,
+  ProofScriptOutcome,
   RuntimeTranscriptTurn,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   resolveSwarmSessionBriefMaxBytes,
   SWARM_SESSION_BUDGET_BOUNDS,
 } from '../../core/budgets/run-safety-budgets-llm.ts'
-import {
-  CODING_SWARM_PROOF_API_PREAMBLE,
-  EXCHANGE_ID_HEADER,
-  renderNewestWithinBytes,
-  scriptOracleRedirect,
-} from './swarm-floor.ts'
-import { personaAdmitsUrl, type SwarmFloorLedger, type SwarmFloorPersona } from './swarm-floor.ts'
+import { CODING_SWARM_PROOF_API_PREAMBLE, renderNewestWithinBytes } from './swarm-floor.ts'
+import type { SwarmFloorLedger, SwarmFloorPersona } from './swarm-floor.ts'
+import { parseKovoRunArgv, renderExploreRun, renderProveRun } from './kovo-run-render.ts'
+import type { KovoRunArgs } from './kovo-run-render.ts'
 import { toolCallTranscriptMetadata } from './transcript-tool-calls.ts'
 import { renderBoardDelta, renderBoardEntry } from './board.ts'
 import { renderCoverageWork, yieldToCoverage } from './coverage-yield.ts'
@@ -183,10 +183,6 @@ type CheckpointBrief = {
   readonly path: string
 }
 
-/** `kovo-prove` script-proof syntax for one script-settled oracle (the redirect hint's tool form). */
-const scriptKovoProve = (oracle: string): string =>
-  `kovo-prove ${oracle} --mode <mode> --path <targetPath> with the script on stdin`
-
 /** `id`, its unauthenticated mark, and the origins it is scoped to (the broker refuses it elsewhere). */
 function personaPromptLabel(p: SwarmPersonaSummary): string {
   const scope = p.originAllowlist ? ` [origins: ${p.originAllowlist.join(' ') || 'none'}]` : ''
@@ -207,13 +203,12 @@ function minimalSwarmSystemPrompt(rt: MinimalSwarmRuntime, target: string): stri
     `Configured personas (never invent credentials): ${personaLine}`,
     oracles.length > 0 ? `Confirmation-kernel oracles: ${oracles.join(', ')}` : '',
     rt.repo ? 'A read-only source checkout is available.' : 'Black-box run: no source checkout.',
-    'Workflow: read code / probe the live target with control vs. variant requests across personas, post terse',
-    'facts and cross-area leads with kovo-board, and submit every candidate to kovo-prove. Only the kernel verdict',
-    'counts; never claim a finding yourself. Reply without a tool call when your area is exhausted.',
-    // Script proofs are the primary path: the API contract is static per host capability (KV-prefix stable).
-    rt.kernel.runProofScript
-      ? `Submit proof scripts as: kovo-prove <oracle> --mode <mode> (script on stdin).\n${CODING_SWARM_PROOF_API_PREAMBLE}`
-      : '',
+    'Workflow: read code / explore the live target with kovo-run scripts (control vs. variant requests across',
+    'personas), post terse facts and cross-area leads with kovo-board, and submit every candidate to',
+    'kovo-run --prove. Only the kernel verdict counts; never claim a finding yourself. Reply without a tool call when',
+    'your area is exhausted.',
+    // The script API contract is static per host capability (KV-prefix stable).
+    rt.kernel.runProofScript ? CODING_SWARM_PROOF_API_PREAMBLE : '',
   ]
     .filter(Boolean)
     .join('\n')
@@ -281,11 +276,14 @@ class MinimalCodingWorker {
   private sessionTurns = 0
   /** Current coverage work item (re-briefed on a checkpoint reset). */
   private work: CoverageWorkItem | undefined
+  /** `kovo-run` explore scripts by id (`r<N>`), oldest first; total bytes bounded by the session brief budget. */
+  private readonly exploreScripts = new Map<string, string>()
+  private exploreScriptBytes = 0
+  private exploreSeq = 0
 
   private readonly o: MinimalWorkerOptions
   private readonly toolHandlers: CodingSwarmToolHandlers = {
-    kovoHttp: (argv, stdin) => this.kovoHttp(argv, stdin),
-    kovoProve: (argv, stdin) => this.kovoProve(argv, stdin),
+    kovoRun: (argv, stdin) => this.kovoRun(argv, stdin),
     kovoBoard: (argv, stdin) => this.kovoBoard(argv, stdin),
     shell: (command, argv, stdin) => this.shell(command, argv, stdin),
     counter: name => this.counter(name),
@@ -375,6 +373,9 @@ class MinimalCodingWorker {
       }
       for (const call of res.toolCalls) await this.executeToolCall(call)
     }
+    // Run-scoped explore scripts die with the session (deterministic disposal).
+    this.exploreScripts.clear()
+    this.exploreScriptBytes = 0
     const { turns, toolCalls, spills, checkpointResets, confirmed, o } = this
     const counts = { turns, toolCalls, spills, checkpointResets }
     return { workerId, area: o.area, ...counts, confirmed, stopReason }
@@ -543,150 +544,134 @@ class MinimalCodingWorker {
     )
   }
 
-  /** Default `--as`: the first credentialed persona the broker admits on `url`'s origin, else an unauthenticated one. */
-  private personaDefault(url: string): string {
-    const personas = (this.o.rt.personas ?? []).filter(p => personaAdmitsUrl(p, url))
-    return personas.find(p => p.authenticated)?.id ?? personas[0]?.id ?? 'anonymous'
-  }
-
-  private async kovoHttp(argv: string[], stdin: string | undefined): Promise<ToolOutput> {
-    const { rt, ledger, target } = this.o
-    let persona: string | undefined
-    const headers: Record<string, string> = {}
-    let body: string | undefined = stdin
-    const positional: string[] = []
-    for (let i = 0; i < argv.length; i++) {
-      const a = argv[i]!
-      if (a === '--as' && i + 1 < argv.length) persona = argv[++i]!
-      else if ((a === '-H' || a === '--header') && i + 1 < argv.length) {
-        const h = argv[++i]!
-        const colon = h.indexOf(':')
-        if (colon <= 0) return { exitCode: 2, text: `kovo-http: malformed header '${h}'` }
-        headers[h.slice(0, colon).trim()] = h.slice(colon + 1).trim()
-      } else if ((a === '-d' || a === '--data') && i + 1 < argv.length) body = argv[++i]!
-      else positional.push(a)
-    }
-    if (positional.length !== 2) {
-      return usageError(
-        'usage: kovo-http [--as <persona>] <METHOD> <url-or-path> [-H h]... [-d body]',
-      )
-    }
-    const method = positional[0]!.toUpperCase()
-    let url: URL
-    try {
-      url = new URL(positional[1]!, target)
-    } catch {
-      return { exitCode: 2, text: `kovo-http: invalid URL '${positional[1]}'` }
-    }
-    persona ??= this.personaDefault(url.href)
-    this.counter('tool.kovo_http')
-    let res: RuntimeHttpResponse
-    try {
-      res = await rt.broker.send(persona, {
-        method,
-        url: url.href,
-        ...(Object.keys(headers).length > 0 ? { headers } : {}),
-        ...(body !== undefined ? { body } : {}),
-      })
-    } catch (err) {
-      return { exitCode: 1, text: `kovo-http: broker refused: ${errorSummary(err)}` }
-    }
-    ledger.sends += 1
-    if (res.status >= 200 && res.status < 300) {
-      ledger.sends2xx += 1
-      // Same op key as the deterministic floor (`GET /path` on the target origin) so a floor op never counts twice.
-      const where = url.origin === new URL(target).origin ? '' : url.origin
-      ledger.ok2xxOps.add(`${method} ${where}${url.pathname}`)
-    }
-    const exchangeId = res.headers[EXCHANGE_ID_HEADER] ?? 'none'
-    const headerLines = Object.entries(res.headers).map(([k, v]) => `${k}: ${v}`)
-    const statusLine = `HTTP ${res.status} (persona ${persona}, exchangeId ${exchangeId})`
-    return { exitCode: 0, text: [statusLine, ...headerLines, '', res.body].join('\n') }
-  }
-
-  private async kovoProve(argv: string[], stdin: string | undefined): Promise<ToolOutput> {
-    const { rt, board, ledger, workerId, area } = this.o
-    const refs: string[] = []
-    const flags: Record<string, string> = {}
-    const positional: string[] = []
-    for (let i = 0; i < argv.length; i++) {
-      const a = argv[i]!
-      if (a === '--ref' && i + 1 < argv.length) refs.push(argv[++i]!)
-      else if (a.startsWith('--') && i + 1 < argv.length) flags[a.slice(2)] = argv[++i]!
-      else positional.push(a)
-    }
-    const oracle = positional[0]
-    if (!oracle || positional.length !== 1) {
-      return usageError(
-        'usage: kovo-prove <oracle> [--op id] [--path p] [--hypothesis h] (stdin script | --ref id...)',
-      )
+  /** `kovo-run`: explore (one zero-custody round) or `--prove` (two kernel-settled rounds). */
+  private async kovoRun(argv: string[], stdin: string | undefined): Promise<ToolOutput> {
+    const args = parseKovoRunArgv(argv)
+    if (typeof args === 'string') {
+      this.counter('tool.invalid_args')
+      return usageError(args)
     }
     const script = stdin?.trim() ? stdin : undefined
-    if (script === undefined && refs.length === 0) {
-      return usageError(
-        'kovo-prove: provide a proof script on stdin or at least one --ref exchangeId',
-      )
-    }
-    if (script !== undefined && !rt.kernel.runProofScript) {
-      return usageError(
-        'kovo-prove: script proofs unavailable on this host; use --ref exchange evidence',
-      )
-    }
-    const hypothesis = flags['hypothesis']?.trim()
-    if (script === undefined && !hypothesis) {
-      this.counter('tool.invalid_args')
-      return usageError('kovo-prove: invalid_args: --ref proofs need a non-empty --hypothesis')
-    }
-    this.counter('tool.kovo_prove')
-    let confirmedNow: boolean
-    let subject = flags['op'] ?? flags['path'] ?? flags['hypothesis'] ?? oracle
-    let receiptId: string | undefined
-    let report: Record<string, unknown>
-    try {
+    if (args.prove === undefined) return this.kovoRunExplore(script)
+    let source = script
+    if (args.from !== undefined) {
       if (script !== undefined) {
-        const outcome = await rt.kernel.runProofScript!({
-          oracle,
-          script,
-          ...(flags['hypothesis'] ? { hypothesis: flags['hypothesis'] } : {}),
-          ...(flags['op'] ? { opId: flags['op'] } : {}),
-          ...(flags['path'] ? { targetPath: flags['path'] } : {}),
-          ...(flags['mode'] ? { mode: flags['mode'] } : {}),
-        })
-        confirmedNow = outcome.confirmed
-        subject = flags['op'] ?? outcome.pathTemplate ?? subject
-        receiptId = outcome.receiptId
-        report = { ...outcome }
-      } else {
-        const verdict = await rt.kernel.prove({
-          oracle,
-          hypothesis: hypothesis!,
-          ...(flags['op'] ? { opId: flags['op'] } : {}),
-          evidenceRefs: refs,
-        })
-        confirmedNow = verdict.confirmed
-        receiptId = verdict.receiptId
-        const redirect = rt.kernel.runProofScript
-          ? scriptOracleRedirect(verdict.oracle || oracle, verdict.reasonCode, scriptKovoProve)
-          : null
-        if (redirect) this.counter('prove.script_oracle_redirect')
-        report = redirect ? { ...verdict, hint: redirect } : { ...verdict }
+        this.counter('tool.invalid_args')
+        return usageError('kovo-run: pass either --from r<N> or a script, not both')
       }
+      source = this.exploreScripts.get(args.from)
+      if (source === undefined) {
+        this.counter('kovo_run.from_missing')
+        const known = [...this.exploreScripts.keys()].join(' ') || 'none'
+        return usageError(
+          `kovo-run: unknown or evicted explore script '${args.from}' (available: ${known}); resubmit the script`,
+        )
+      }
+    }
+    if (source === undefined) {
+      this.counter('tool.invalid_args')
+      return usageError("kovo-run --prove: provide the proof script (<<'EOF' or stdin) or --from r<N>")
+    }
+    return this.kovoRunProve(args.prove, source, args)
+  }
+
+  private async kovoRunExplore(script: string | undefined): Promise<ToolOutput> {
+    const { rt } = this.o
+    if (!rt.kernel.runExploreScript) {
+      return usageError('kovo-run: script exploration is unavailable on this host')
+    }
+    if (script === undefined) {
+      this.counter('tool.invalid_args')
+      return usageError("kovo-run: provide an explore script (kovo-run <<'EOF' ... EOF, or stdin)")
+    }
+    const id = `r${++this.exploreSeq}`
+    this.rememberExploreScript(id, script)
+    let out: ExploreScriptOutcome
+    try {
+      out = await rt.kernel.runExploreScript({ script })
+    } catch (err) {
+      this.counter('kovo_run.error')
+      return { exitCode: 1, text: `kovo-run: host error: ${errorSummary(err)}` }
+    }
+    this.recordRunExchanges(out.exchanges)
+    return { exitCode: out.exitCode, text: renderExploreRun(id, out) }
+  }
+
+  /**
+   * Keep explore script text for `--from r<N>` within the registered session brief budget: the oldest scripts are
+   * evicted first (counted); `--from` an evicted id fails with an actionable usage error, never a stale replay.
+   */
+  private rememberExploreScript(id: string, script: string): void {
+    const max = resolveSwarmSessionBriefMaxBytes(this.o.contextWindow)
+    const bytes = Buffer.byteLength(script, 'utf8')
+    this.exploreScripts.set(id, script)
+    this.exploreScriptBytes += bytes
+    for (const [old, text] of this.exploreScripts) {
+      if (this.exploreScriptBytes <= max) break
+      this.exploreScripts.delete(old)
+      this.exploreScriptBytes -= Buffer.byteLength(text, 'utf8')
+      this.counter('kovo_run.explore_script_evicted')
+    }
+  }
+
+  /** Tap host-recorded exchanges into the run ledger with the deterministic floor's op key (`GET /path`). */
+  private recordRunExchanges(exchanges: readonly ExploreScriptExchange[]): void {
+    const { ledger, target } = this.o
+    const targetOrigin = new URL(target).origin
+    for (const ex of exchanges) {
+      ledger.sends += 1
+      if (ex.status < 200 || ex.status >= 300) continue
+      ledger.sends2xx += 1
+      let url: URL
+      try {
+        url = new URL(ex.path, target)
+      } catch {
+        this.counter('kovo_run.unparsable_exchange_path')
+        continue
+      }
+      const where = url.origin === targetOrigin ? '' : url.origin
+      ledger.ok2xxOps.add(`${ex.method.toUpperCase()} ${where}${url.pathname}`)
+    }
+  }
+
+  private async kovoRunProve(
+    oracle: string,
+    script: string,
+    args: KovoRunArgs,
+  ): Promise<ToolOutput> {
+    const { rt, board, ledger, workerId, area } = this.o
+    if (!rt.kernel.runProofScript) {
+      return usageError('kovo-run --prove: script proofs are unavailable on this host')
+    }
+    let outcome: ProofScriptOutcome
+    try {
+      outcome = await rt.kernel.runProofScript({
+        oracle,
+        script,
+        ...(args.hypothesis ? { hypothesis: args.hypothesis } : {}),
+        ...(args.op ? { opId: args.op } : {}),
+        ...(args.path ? { targetPath: args.path } : {}),
+        ...(args.mode ? { mode: args.mode } : {}),
+      })
     } catch (err) {
       this.counter('prove.error')
-      return { exitCode: 1, text: `kovo-prove: kernel error: ${errorSummary(err)}` }
+      return { exitCode: 1, text: `kovo-run --prove: kernel error: ${errorSummary(err)}` }
     }
-    if (confirmedNow && !receiptId) {
+    const target = args.op ?? outcome.pathTemplate ?? args.path
+    const r = renderProveRun({ oracle, ...(args.mode ? { mode: args.mode } : {}), ...(target ? { target } : {}) }, outcome)
+    if (outcome.confirmed && !r.confirmed) {
       // A confirmation without a host receipt can be neither audited nor cited: fail closed (count, never score).
       this.counter('prove.confirmed_without_receipt')
-    } else if (confirmedNow && receiptId) {
-      const c: MinimalConfirmation = { oracle, subject, receiptId }
+    } else if (r.confirmed && outcome.receiptId) {
+      const c: MinimalConfirmation = { oracle, subject: target ?? oracle, receiptId: outcome.receiptId }
       if (board.markConfirmed(workerId, area, c)) {
         this.confirmed.push(c)
         ledger.confirmedByOracle[oracle] = (ledger.confirmedByOracle[oracle] ?? 0) + 1
         this.counter('confirmed')
       } else this.counter('confirmed.duplicate')
     }
-    return { exitCode: confirmedNow ? 0 : 1, text: JSON.stringify(report, null, 2) }
+    if (r.diagnostics) rt.telemetry.recordCounter('coding_prove.rejection_diagnostics_emitted')
+    return { exitCode: r.confirmed ? 0 : 1, text: r.text }
   }
 
   private kovoBoard(argv: string[], stdin: string | undefined): ToolOutput {

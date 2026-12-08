@@ -1,0 +1,147 @@
+/**
+ * `kovo-run` CLI grammar + compact model-facing renderers (C40 Wave 2): the ONE host builtin that runs a `kovo.*`
+ * verification script, in two modes:
+ *
+ *   - explore (`kovo-run`, script on a heredoc / `stdin`): one zero-custody round (`rt.kernel.runExploreScript`) that
+ *     never settles. Rendered as a `[r<N>]` table of the host-recorded exchanges (persona, method, path, status,
+ *     length, host-scrubbed preview), buffered `console.*` lines, `kovo.note` labels, and the return value;
+ *   - prove (`kovo-run --prove <oracle> [--mode m] [--from r<N>]`): two fresh isolated rounds settled ONLY by the host
+ *     confirmation kernel (`rt.kernel.runProofScript`). A confirmation renders as a slim JSON verdict; a rejection as
+ *     the structured diagnostics the host computed (trace, roundDiff, expectedRoles, literalIdLint, console,
+ *     errorLine / errorSource, hint) — never raw headers or nested receipt dumps.
+ *
+ * Every preview, console line and return value arrives already bounded and secret-scrubbed by the prove host's
+ * registered IO budgets (`PROVE_SCRIPT_IO_BUDGETS`): this module only lays them out, it never re-clips.
+ */
+import type {
+  ExploreScriptOutcome,
+  ProofScriptOutcome,
+} from '../../core/ports/kovo-scan-runtime.ts'
+
+/** Parsed `kovo-run` arguments. `prove` absent = explore mode (no other flag is accepted there). */
+export interface KovoRunArgs {
+  readonly prove?: string
+  readonly mode?: string
+  /** Explore script id (`r<N>`) whose script text the proof replays. */
+  readonly from?: string
+  readonly op?: string
+  readonly path?: string
+  readonly hypothesis?: string
+}
+
+export const KOVO_RUN_USAGE =
+  "usage: kovo-run <<'EOF' (explore script) | kovo-run --prove <oracle> [--mode <mode>] [--from r<N>] " +
+  '[--op <opId>] [--path <targetPath>] [--hypothesis <text>] [<<\'EOF\' proof script]'
+
+const KOVO_RUN_FLAGS = ['prove', 'mode', 'from', 'op', 'path', 'hypothesis'] as const
+type KovoRunFlag = (typeof KOVO_RUN_FLAGS)[number]
+const isKovoRunFlag = (name: string): name is KovoRunFlag =>
+  (KOVO_RUN_FLAGS as readonly string[]).includes(name)
+
+/** Strict `--flag value` / `--flag=value` grammar; unknown flags, positionals and repeats fail closed (a string). */
+export function parseKovoRunArgv(argv: readonly string[]): KovoRunArgs | string {
+  const out: Partial<Record<KovoRunFlag, string>> = {}
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!
+    if (!a.startsWith('--')) return `kovo-run: unexpected argument '${a}'\n${KOVO_RUN_USAGE}`
+    const eq = a.indexOf('=')
+    const name = eq < 0 ? a.slice(2) : a.slice(2, eq)
+    if (!isKovoRunFlag(name)) return `kovo-run: unknown flag '--${name}'\n${KOVO_RUN_USAGE}`
+    const value = eq < 0 ? argv[++i] : a.slice(eq + 1)
+    if (value === undefined || value.trim() === '') {
+      return `kovo-run: --${name} needs a value\n${KOVO_RUN_USAGE}`
+    }
+    if (out[name] !== undefined) return `kovo-run: --${name} given twice\n${KOVO_RUN_USAGE}`
+    out[name] = value
+  }
+  if (out.prove === undefined) {
+    const stray = Object.keys(out)
+    if (stray.length > 0) {
+      return `kovo-run: --${stray[0]} is only valid with --prove <oracle>\n${KOVO_RUN_USAGE}`
+    }
+  }
+  return out
+}
+
+const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim()
+
+/** Explore round as a compact table: `[r<N>]` header, one line per exchange, console, notes, return value. */
+export function renderExploreRun(scriptId: string, out: ExploreScriptOutcome): string {
+  const n = out.exchanges.length
+  const lines = [`[${scriptId}] explore ${out.ok ? 'ok' : 'failed'}: ${n} exchange(s)`]
+  out.exchanges.forEach((ex, i) => {
+    const snippet = oneLine(ex.preview)
+    lines.push(
+      `#${i + 1} ${ex.persona} ${ex.method} ${ex.path} -> ${ex.status} (${ex.bytes} B)` +
+        `${snippet ? ` ${snippet}` : ''}`,
+    )
+  })
+  if (out.consoleLines.length > 0) lines.push('console:', ...out.consoleLines.map(l => `  ${l}`))
+  if (out.notes.length > 0) {
+    lines.push('notes:', ...out.notes.map(x => `  ${x.label}${x.detail ? `: ${x.detail}` : ''}`))
+  }
+  if (out.returnValue !== undefined) lines.push(`return: ${JSON.stringify(out.returnValue)}`)
+  const e = out.error
+  if (e) {
+    const where = e.line !== undefined ? ` (line ${e.line})` : ''
+    const codes = [e.errorClass, e.reasonCode].filter(Boolean).join('/')
+    lines.push(`error: ${e.name}: ${e.message}${where} [${codes}]`)
+  }
+  lines.push(`prove it: kovo-run --prove <oracle> --mode <mode> --from ${scriptId}`)
+  return lines.join('\n')
+}
+
+export interface RenderedProveRun {
+  readonly text: string
+  /** Kernel confirmation that carries a host receipt (a receipt-less confirmation fails closed). */
+  readonly confirmed: boolean
+  /** The rejection carried at least one structured diagnostic field. */
+  readonly diagnostics: boolean
+}
+
+const REJECTION_DIAGNOSTIC_FIELDS = [
+  'trace',
+  'roundDiff',
+  'expectedRoles',
+  'literalIdLint',
+  'console',
+  'errorLine',
+  'errorSource',
+] as const
+
+/** Slim confirmed verdict, or the host's structured rejection diagnostics (no receipt / header dumps). */
+export function renderProveRun(
+  req: { readonly oracle: string; readonly mode?: string; readonly target?: string },
+  out: ProofScriptOutcome,
+): RenderedProveRun {
+  if (out.confirmed && out.receiptId) {
+    const receiptMode = (out.receipt?.['round2'] as { mode?: unknown } | null | undefined)?.mode
+    const verdict = {
+      confirmed: true,
+      receiptId: out.receiptId,
+      oracle: out.oracle || req.oracle,
+      mode: req.mode ?? (typeof receiptMode === 'string' ? receiptMode : undefined),
+      target: out.pathTemplate ?? req.target,
+    }
+    return { text: JSON.stringify(verdict, null, 2), confirmed: true, diagnostics: false }
+  }
+  const receiptless = out.confirmed && !out.receiptId
+  const rejection = {
+    confirmed: false,
+    oracle: out.oracle || req.oracle,
+    round: out.round,
+    failedStage: receiptless ? 'host_receipt' : out.failedStage,
+    reasonCode: receiptless ? 'confirmed_without_receipt' : out.reasonCode,
+    errorClass: out.errorClass,
+    trace: out.trace,
+    roundDiff: out.roundDiff,
+    expectedRoles: out.expectedRoles,
+    literalIdLint: out.literalIdLint,
+    console: out.console,
+    errorLine: out.errorLine,
+    errorSource: out.errorSource,
+    hint: out.hint,
+  }
+  const diagnostics = REJECTION_DIAGNOSTIC_FIELDS.some(k => out[k] !== undefined)
+  return { text: JSON.stringify(rejection, null, 2), confirmed: false, diagnostics }
+}

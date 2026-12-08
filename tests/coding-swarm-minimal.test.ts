@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import type {
+  ExploreScriptInput,
   ProofScriptInput,
   RuntimeProveInput,
   RuntimeTranscriptTurn,
@@ -119,13 +120,27 @@ function mockLlm(step: Step, opts: { delayMs?: number } = {}) {
 
 const BIG = `HEAD-MARK\n${'x'.repeat(100_000)}\nTAIL-MARK`
 
+/** `kovo-run` explore script issuing one `kovo.get(persona, path)` per entry (the fake prove host's whole dialect). */
+const getScript = (...reqs: readonly (readonly [string, string])[]): string =>
+  reqs.map(([persona, path]) => `await kovo.get('${persona}', '${path}')`).join('\n')
+const KOVO_GET_RE = /kovo\.get\('([^']+)', '([^']+)'\)/g
+
 function fakeRuntime(llm: SwarmLlmPort, over: Partial<MinimalSwarmRuntime> = {}) {
   const counters = new Map<string, number>()
   const transcript: RuntimeTranscriptTurn[] = []
   const sends: { persona: string; method: string; url: string }[] = []
   const proofScripts: ProofScriptInput[] = []
+  const exploreScripts: ExploreScriptInput[] = []
   const proves: RuntimeProveInput[] = []
   let flushes = 0
+  const send = async (persona: string, req: { method: string; url: string }) => {
+    sends.push({ persona, method: req.method, url: req.url })
+    return {
+      status: 200,
+      headers: { 'x-kovo-exchange-id': `ex-${sends.length}` },
+      body: '{"ok":true}',
+    }
+  }
   const files = ['svc/api/users.ts', 'svc/api/big.txt', 'svc/web/index.ts', 'svc/jobs/run.ts']
   const rt: MinimalSwarmRuntime = {
     allowedOrigins: [TARGET],
@@ -134,17 +149,7 @@ function fakeRuntime(llm: SwarmLlmPort, over: Partial<MinimalSwarmRuntime> = {})
       { id: 'alice', authenticated: true },
       { id: 'anonymous', authenticated: false },
     ],
-    broker: {
-      send: async (persona, req) => {
-        sends.push({ persona, method: req.method, url: req.url })
-        return {
-          status: 200,
-          headers: { 'x-kovo-exchange-id': `ex-${sends.length}` },
-          body: '{"ok":true}',
-        }
-      },
-      factLogCount: () => sends.length,
-    },
+    broker: { send, factLogCount: () => sends.length },
     kernel: {
       prove: async input => {
         proves.push(input)
@@ -160,6 +165,18 @@ function fakeRuntime(llm: SwarmLlmPort, over: Partial<MinimalSwarmRuntime> = {})
           receiptId: `r-${proofScripts.length}`,
           receipt: { round1: null, round2: null },
         }
+      },
+      // Zero-custody explore round: every `kovo.get` crosses the same broker and is reported back as an exchange.
+      runExploreScript: async input => {
+        exploreScripts.push(input)
+        const exchanges = []
+        for (const m of input.script.matchAll(KOVO_GET_RE)) {
+          const res = await send(m[1]!, { method: 'GET', url: new URL(m[2]!, TARGET).href })
+          const id = res.headers['x-kovo-exchange-id']
+          const preview = res.body
+          exchanges.push({ exchangeId: id, persona: m[1]!, method: 'GET', path: m[2]!, status: res.status, bytes: preview.length, preview })
+        }
+        return { ok: true, exitCode: 0 as const, consoleLines: [], notes: [], exchanges }
       },
     },
     vault: { listTemplates: () => [], roleDenialCount: () => 0 },
@@ -187,7 +204,7 @@ function fakeRuntime(llm: SwarmLlmPort, over: Partial<MinimalSwarmRuntime> = {})
     surface: { read: () => null },
     ...over,
   }
-  return { rt, counters, transcript, sends, proofScripts, proves, flushes: () => flushes }
+  return { rt, counters, transcript, sends, proofScripts, exploreScripts, proves, flushes: () => flushes }
 }
 
 function assertAppendOnly(calls: readonly Call[]): void {
@@ -301,11 +318,10 @@ describe('MinimalSwarmBoard', () => {
   })
 
   it('splits command lines with POSIX-style quoting', () => {
-    assert.deepEqual(splitCommandLine(`kovo-http --as 'a b' GET "/x \\"y\\""`), [
-      'kovo-http',
-      '--as',
+    assert.deepEqual(splitCommandLine(`kovo-board lead 'a b' "/x \\"y\\""`), [
+      'kovo-board',
+      'lead',
       'a b',
-      'GET',
       '/x "y"',
     ])
     assert.equal(splitCommandLine(`echo 'open`), null)
@@ -366,7 +382,9 @@ describe('codingSwarmMinimalEngine', () => {
               ...lead,
             ])
           case 1:
-            return resp('probe', [{ command: `kovo-http GET /api/${c.workerId}` }])
+            return resp('probe', [
+              { command: 'kovo-run', stdin: getScript(['alice', `/api/${c.workerId}`]) },
+            ])
           case 2:
             return resp('read', [{ command: 'cat svc/api/big.txt' }])
           case 3: {
@@ -381,10 +399,11 @@ describe('codingSwarmMinimalEngine', () => {
               ? resp('I confirmed a critical finding myself.')
               : resp('prove', [
                   {
-                    command: `kovo-prove bola --op "op ${c.area}"`,
+                    command: `kovo-run --prove bola --op "op ${c.area}"`,
                     stdin: 'proof-script-placeholder',
                   },
-                  { command: 'kovo-prove bola --hypothesis h --ref ex-1' },
+                  // Replays explore script r1 as a proof of the SAME op: a board duplicate, never re-scored.
+                  { command: `kovo-run --prove bola --mode read --from r1 --op "op ${c.area}"` },
                 ])
           }
           default:
@@ -431,10 +450,17 @@ describe('codingSwarmMinimalEngine', () => {
 
       // Confirmations only via rt.kernel; self-assertion counts for nothing; failed proves don't count.
       // Floor: one differential prove for `GET /` (alice + anonymous both 2xx); workers add 3 more.
-      assert.equal(f.proofScripts.length, 3)
-      assert.equal(f.proves.length, 4)
+      assert.equal(f.proofScripts.length, 6)
+      // `--from r1` replays the worker's own explore script text verbatim.
+      const replayed = f.proofScripts.filter(p => p.mode === 'read').map(p => p.script)
+      assert.equal(replayed.length, 3)
+      for (const script of replayed) assert.ok(f.exploreScripts.some(e => e.script === script))
+      assert.equal(f.proves.length, 1, 'only the deterministic floor uses single-hop prove')
       assert.equal(f.proves[0]!.opId, 'GET /')
       assert.equal(result.confirmedCount, 3)
+      assert.equal(f.counters.get('coding_swarm_minimal.confirmed.duplicate'), 3)
+      assert.equal(f.counters.get('coding_swarm_minimal.tool.kovo_run'), 4)
+      assert.equal(f.counters.get('coding_swarm_minimal.tool.kovo_run_prove'), 6)
       assert.deepEqual(result.confirmedByOracle, { bola: 3 })
       // `bola` is the AuthZ differential oracle: it never counts toward the non-AuthZ tally.
       assert.equal(result.nonAuthzConfirmedCount, 0)
@@ -517,16 +543,15 @@ describe('codingSwarmMinimalEngine', () => {
       const llm = mockLlm(c =>
         c.idx === 0
           ? resp('probe', [
-              { command: `kovo-http GET /api/${c.workerId}` },
+              { command: 'kovo-run', stdin: getScript(['alice', `/api/${c.workerId}`]) },
               // Re-proving the floor's op is deduplicated on the board, never double-scored.
-              { command: 'kovo-prove bola --op "GET /" --hypothesis h --ref ex-1' },
+              { command: 'kovo-run --prove bola --op "GET /" --from r1' },
             ])
           : resp('done'),
       )
-      const f = fakeRuntime(llm.port, {
-        kernel: confirmingKernel(proves),
-        ...(withLlm ? {} : { llm: null }),
-      })
+      const f = fakeRuntime(llm.port, withLlm ? {} : { llm: null })
+      // Floor differential confirms; the fake prove host keeps serving kovo-run explore / --prove.
+      Object.assign(f.rt.kernel, confirmingKernel(proves))
       const result = await codingSwarmMinimalEngine.run(f.rt, { target: TARGET, budgetUsd: 1 })
       return { result, llm, f }
     }
@@ -555,7 +580,8 @@ describe('codingSwarmMinimalEngine', () => {
   })
 
   it('scores one evidence set ONCE across floor + agentic, whatever oracle alias proves it', async () => {
-    // Adversarial kernel: echoes the caller's alias spelling; the receipt is canonical over sorted evidence refs.
+    // Adversarial kernel: echoes the caller's alias spelling; the receipt is canonical over sorted evidence refs, and
+    // every `kovo-run --prove` script settles the same two exchanges whatever oracle alias it names.
     const aliasKernel = (floorConfirms: boolean): MinimalSwarmRuntime['kernel'] => ({
       prove: async input => {
         const isFloor = input.hypothesis.startsWith('persona differential')
@@ -565,21 +591,21 @@ describe('codingSwarmMinimalEngine', () => {
         const receiptId = `run:${[...input.evidenceRefs].sort().join('+')}`
         return { confirmed: true, oracle: input.oracle, reasonCode: 'confirmed', receiptId }
       },
+      runProofScript: async input => ({
+        confirmed: true,
+        oracle: input.oracle,
+        round: 2,
+        receiptId: 'run:ex-1+ex-2',
+      }),
       listOracles: () => ['bola'],
     })
     for (const floorConfirms of [true, false]) {
       const llm = mockLlm(c =>
         c.idx === 0
           ? resp('alias re-proves', [
-              {
-                command: `kovo-prove bola --op "a ${c.workerId}" --hypothesis h --ref ex-1 --ref ex-2`,
-              },
-              {
-                command: `kovo-prove idor --op "b ${c.workerId}" --hypothesis h --ref ex-2 --ref ex-1`,
-              },
-              {
-                command: `kovo-prove tenancy_canary --op "c ${c.workerId}" --hypothesis h --ref ex-1 --ref ex-2`,
-              },
+              { command: `kovo-run --prove bola --op "a ${c.workerId}"`, stdin: 'proof' },
+              { command: `kovo-run --prove idor --op "b ${c.workerId}"`, stdin: 'proof' },
+              { command: `kovo-run --prove tenancy_canary --op "c ${c.workerId}"`, stdin: 'proof' },
             ])
           : resp('done'),
       )
@@ -637,7 +663,7 @@ describe('codingSwarmMinimalEngine', () => {
     }
   })
 
-  it('drives kovo-http through the hosted runtime broker (structural port compatibility)', async () => {
+  it('drives kovo-run explore through the hosted runtime broker (structural port compatibility)', async () => {
     const seen: string[] = []
     const fetchImpl = (async (input: URL | string) => {
       seen.push(new URL(String(input)).pathname)
@@ -647,7 +673,9 @@ describe('codingSwarmMinimalEngine', () => {
       })
     }) as typeof fetch
     const llm = mockLlm(c =>
-      c.idx === 0 ? resp('probe', [{ command: 'kovo-http GET /items/1' }]) : resp('done'),
+      c.idx === 0
+        ? resp('probe', [{ command: "kovo-run <<'EOF'\nawait kovo.get('anonymous', '/items/1')\nEOF" }])
+        : resp('done'),
     )
     const hosted = createKovoScanRuntime({
       target: TARGET,
@@ -696,7 +724,7 @@ describe('runMinimalCodingWorker', () => {
   it('carries the host-minted kernel receiptId onto the board and the worker result', async () => {
     const llm = mockLlm(c =>
       c.idx === 0
-        ? resp('prove', [{ command: 'kovo-prove bola --op getUser', stdin: 'proof-script-body' }])
+        ? resp('prove', [{ command: 'kovo-run --prove bola --op getUser', stdin: 'proof-script-body' }])
         : resp('done'),
     )
     const f = fakeRuntime(llm.port)
@@ -839,33 +867,43 @@ describe('runMinimalCodingWorker', () => {
     assert.equal(f.counters.get('coding_swarm_minimal.tool.malformed_args'), 1)
   })
 
-  it('rejects non-string stdin and hypothesis-less --ref proofs as invalid_args (never runs them)', async () => {
+  /** Tool results appended after the worker's first turn (exit header kept). */
+  const firstTurnTools = (calls: readonly { snapshot: readonly string[] }[], n: number): string[] =>
+    calls[1]!.snapshot.slice(-n).map(m => (JSON.parse(m) as { content: string }).content)
+
+  it('rejects non-string stdin and script-less / unknown --from proofs as invalid_args (never runs them)', async () => {
     const llm = mockLlm(c => {
       if (c.idx > 0) return resp('done')
-      const r = resp('bad', [{ command: 'kovo-prove bola --op getUser --ref ex-1' }])
+      const r = resp('bad', [
+        { command: 'kovo-run --prove bola --op getUser' },
+        { command: 'kovo-run --prove bola --from r9' },
+        { command: 'kovo-run --mode read', stdin: 'x' },
+      ])
       const stdinCall = {
         id: 'stdin-obj',
         type: 'function' as const,
         function: {
           name: 'bash',
-          arguments: JSON.stringify({ command: 'kovo-prove bola', stdin: { s: 1 } }),
+          arguments: JSON.stringify({ command: 'kovo-run --prove bola', stdin: { s: 1 } }),
         },
       }
       return { ...r, toolCalls: [...r.toolCalls, stdinCall] }
     })
     const f = fakeRuntime(llm.port)
     await runMinimalCodingWorker(baseOpts(llm.port, f))
-    const tools = llm.calls[1]!.snapshot.slice(-2).map(
-      m => (JSON.parse(m) as { content: string }).content,
-    )
-    assert.ok(tools[0]!.startsWith('exit=2\nkovo-prove: invalid_args: --ref proofs need'), tools[0])
+    const tools = firstTurnTools(llm.calls, 4)
+    assert.ok(tools[0]!.startsWith('exit=2\nkovo-run --prove: provide the proof script'), tools[0])
+    assert.ok(tools[1]!.startsWith("exit=2\nkovo-run: unknown or evicted explore script 'r9'"), tools[1])
+    assert.ok(tools[2]!.startsWith('exit=2\nkovo-run: --mode is only valid with --prove'), tools[2])
     assert.ok(
-      tools[1]!.startsWith('exit=2\nbash: invalid_args: "stdin" must be a string'),
-      tools[1],
+      tools[3]!.startsWith('exit=2\nbash: invalid_args: "stdin" must be a string'),
+      tools[3],
     )
-    assert.equal(f.proves.length, 0, 'no kernel prove with an empty hypothesis')
-    assert.equal(f.proofScripts.length, 0, 'never runs without the supplied stdin')
-    assert.equal(f.counters.get('coding_swarm_minimal.tool.invalid_args'), 2)
+    assert.equal(f.proves.length, 0)
+    assert.equal(f.proofScripts.length, 0, 'never runs without a script')
+    assert.equal(f.exploreScripts.length, 0)
+    assert.equal(f.counters.get('coding_swarm_minimal.tool.invalid_args'), 3)
+    assert.equal(f.counters.get('coding_swarm_minimal.kovo_run.from_missing'), 1)
   })
 
   it('records provider cachedInputTokens on every assistant turn and in run telemetry', async () => {
@@ -907,34 +945,127 @@ describe('runMinimalCodingWorker', () => {
     assert.ok(!bare.includes(CODING_SWARM_PROOF_API_PREAMBLE))
   })
 
-  it('redirects a script-settled oracle sent through --ref prove to the script path', async () => {
+  it('answers retired kovo-http / kovo-prove with an exit=127 tombstone naming kovo-run', async () => {
     const llm = mockLlm(c =>
       c.idx === 0
-        ? resp('prove', [
-            { command: 'kovo-prove tenancy_canary --hypothesis cross-tenant --ref ex-1' },
-            { command: 'kovo-prove bola --hypothesis differential --ref ex-1' },
+        ? resp('legacy', [
+            { command: 'kovo-http GET /api/x' },
+            { command: 'kovo-prove bola --hypothesis h --ref ex-1' },
           ])
         : resp('done'),
     )
-    const f = fakeRuntime(llm.port, {})
-    f.rt.kernel.prove = async input => {
-      f.proves.push(input)
-      const routable = input.oracle === 'bola'
+    const f = fakeRuntime(llm.port)
+    await runMinimalCodingWorker(baseOpts(llm.port, f))
+    const [http, prove] = firstTurnTools(llm.calls, 2)
+    assert.ok(http!.startsWith("exit=127\nbash: kovo-http was retired; use kovo-run <<'EOF'"), http)
+    assert.ok(prove!.startsWith('exit=127\nbash: kovo-prove was retired; use kovo-run --prove'), prove)
+    assert.equal(f.sends.length, 0, 'a tombstone never reaches the broker')
+    assert.equal(f.proves.length + f.proofScripts.length + f.exploreScripts.length, 0)
+    assert.equal(f.counters.get('coding_swarm_minimal.tool.retired_builtin'), 2)
+  })
+
+  it('explores via heredoc into the run ledger, renders an [r<N>] table, and proves --from r<N>', async () => {
+    const script = getScript(['alice', '/api/items?page=2'], ['anonymous', '/api/items'])
+    const llm = mockLlm(c =>
+      c.idx === 0
+        ? resp('explore', [
+            // Apostrophes inside the heredoc body never break argv splitting.
+            { command: `kovo-run <<'EOF'\n// it's a probe\n${script}\nEOF` },
+            { command: 'kovo-run --prove tenancy_canary --mode read --from r1' },
+            // A host builtin piped into another command is refused before anything runs.
+            { command: "kovo-run <<'EOF' | head\nawait kovo.get('alice', '/x')\nEOF" },
+          ])
+        : resp('done'),
+    )
+    const f = fakeRuntime(llm.port)
+    const opts = baseOpts(llm.port, f)
+    await runMinimalCodingWorker(opts)
+    const [explore, proved, chained] = firstTurnTools(llm.calls, 3)
+    const rows = explore!.split('\n')
+    assert.equal(rows[0], 'exit=0')
+    assert.equal(rows[1], '[r1] explore ok: 2 exchange(s)')
+    assert.equal(rows[2], '#1 alice GET /api/items?page=2 -> 200 (11 B) {"ok":true}')
+    assert.equal(rows[3], '#2 anonymous GET /api/items -> 200 (11 B) {"ok":true}')
+    assert.ok(explore!.includes('--from r1'), explore)
+    // Ledger tap: both 2xx exchanges share one op key (query stripped), like the deterministic floor.
+    assert.equal(opts.ledger.sends, 2)
+    assert.equal(opts.ledger.sends2xx, 2)
+    assert.deepEqual([...opts.ledger.ok2xxOps], ['GET /api/items'])
+    // `--from r1` replays the heredoc body; the slim verdict carries no receipt dump.
+    assert.equal(f.proofScripts.length, 1)
+    assert.equal(f.proofScripts[0]!.script, f.exploreScripts[0]!.script)
+    assert.ok(f.proofScripts[0]!.script.includes("it's a probe"))
+    assert.equal(f.proofScripts[0]!.mode, 'read')
+    const verdict = JSON.parse(proved!.replace(/^exit=0\n/, '')) as Record<string, unknown>
+    assert.deepEqual(verdict, {
+      confirmed: true,
+      receiptId: 'r-1',
+      oracle: 'tenancy_canary',
+      mode: 'read',
+    })
+    assert.ok(chained!.startsWith('exit=2\nbash: kovo-run is a host builtin and cannot be piped'), chained)
+    assert.equal(f.exploreScripts.length, 1, 'the chained call never ran')
+  })
+
+  it('evicts the oldest explore scripts past the session brief budget; --from an evicted id fails cleanly', async () => {
+    const contextWindow = 8_000
+    const pad = `// ${'p'.repeat(Math.ceil(resolveSwarmSessionBriefMaxBytes(contextWindow) * 0.6))}\n`
+    const llm = mockLlm(c =>
+      c.idx === 0
+        ? resp('explore twice', [
+            { command: 'kovo-run', stdin: pad + getScript(['alice', '/a']) },
+            { command: 'kovo-run', stdin: pad + getScript(['alice', '/b']) },
+            { command: 'kovo-run --prove bola --from r1' },
+            { command: 'kovo-run --prove bola --from r2' },
+          ])
+        : resp('done'),
+    )
+    const f = fakeRuntime(llm.port)
+    await runMinimalCodingWorker(baseOpts(llm.port, f, { contextWindow }))
+    const [, , evicted, kept] = firstTurnTools(llm.calls, 4)
+    assert.ok(evicted!.startsWith("exit=2\nkovo-run: unknown or evicted explore script 'r1' (available: r2)"), evicted)
+    assert.ok(kept!.startsWith('exit=0\n'), kept)
+    assert.equal(f.proofScripts.length, 1)
+    assert.ok(f.proofScripts[0]!.script.endsWith("'/b')"))
+    assert.equal(f.counters.get('coding_swarm_minimal.kovo_run.explore_script_evicted'), 1)
+  })
+
+  it('renders rejected proofs as structured diagnostics (no receipt dump) and counts them', async () => {
+    const llm = mockLlm(c =>
+      c.idx === 0
+        ? resp('prove', [{ command: 'kovo-run --prove tenancy_canary --mode read', stdin: 'proof' }])
+        : resp('done'),
+    )
+    const f = fakeRuntime(llm.port)
+    f.rt.kernel.runProofScript = async input => {
+      f.proofScripts.push(input)
       return {
         confirmed: false,
         oracle: input.oracle,
-        reasonCode: routable ? 'insufficient_evidence' : 'oracle_not_routable',
+        round: 2,
+        failedStage: 'round2',
+        reasonCode: 'round_divergence',
+        receipt: { round1: { exchangeIds: ['ex-1'] } },
+        trace: ['#1 alice [probe] GET /api/items -> 403 application/json | sent:[] seen:{}'],
+        roundDiff: { step: 1, persona: 'alice', method: 'GET', path: '/api/items', r1Status: 200, r2Status: 403 },
+        expectedRoles: { settlement: 'tenancy', required: ['probe', 'control'], present: ['probe'], missing: ['control'] },
+        console: { round1: ['seen 1'], round2: [] },
+        hint: 'add an anonymous control',
       }
     }
     await runMinimalCodingWorker(baseOpts(llm.port, f))
-    const [redirected, plain] = llm.calls[1]!.snapshot.slice(-2).map(m =>
-      JSON.parse((JSON.parse(m) as { content: string }).content.replace(/^exit=\d+\n/, '')),
-    ) as { reasonCode: string; hint?: string }[]
-    assert.equal(redirected!.reasonCode, 'oracle_not_routable')
-    const hint = redirected!.hint ?? ''
-    assert.ok(hint.includes('kovo-prove tenancy_canary --mode <mode>'), hint)
-    assert.equal(plain!.hint, undefined, 'routable rejections keep the bare kernel verdict')
-    assert.equal(f.counters.get('coding_swarm_minimal.prove.script_oracle_redirect'), 1)
+    const [out] = firstTurnTools(llm.calls, 1)
+    assert.ok(out!.startsWith('exit=1\n'), out)
+    const body = JSON.parse(out!.replace(/^exit=1\n/, '')) as Record<string, unknown>
+    assert.equal(body['confirmed'], false)
+    assert.equal(body['reasonCode'], 'round_divergence')
+    assert.deepEqual((body['roundDiff'] as { r2Status: number }).r2Status, 403)
+    assert.deepEqual((body['expectedRoles'] as { missing: string[] }).missing, ['control'])
+    assert.equal((body['trace'] as string[]).length, 1)
+    assert.deepEqual(body['console'], { round1: ['seen 1'], round2: [] })
+    assert.equal(body['receipt'], undefined, 'never a nested receipt dump')
+    assert.equal(f.counters.get('coding_prove.rejection_diagnostics_emitted'), 1)
+    assert.equal(f.counters.get('coding_swarm_minimal.confirmed'), undefined)
   })
 
   it('classifies bola as AuthZ and script custody families as non-AuthZ', () => {
