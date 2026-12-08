@@ -6,7 +6,7 @@
 import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -40,6 +40,8 @@ const goodRow = (engine: string): Rec => ({
   telemetry: true,
   proveCalls: 3,
   exit127: 0,
+  sessions: 1,
+  unreadableSessions: 0,
   topRejects: [],
 })
 
@@ -57,6 +59,10 @@ describe('evaluateCanaryGate', () => {
       [{ proveCalls: 0 }, 'prove_calls_zero'],
       [{ twinRan: false }, 'twin_cell_failed'],
       [{ telemetry: false, proveCalls: null, exit127: null }, 'telemetry_unavailable'],
+      [{ sessions: 0, proveCalls: 0 }, 'telemetry_unavailable'],
+      [{ sessions: undefined }, 'telemetry_unavailable'],
+      [{ unreadableSessions: 1 }, 'transcript_unreadable'],
+      [{ unreadableSessions: undefined }, 'transcript_unreadable'],
     ]
     for (const [patch, reason] of cases) {
       const rows = [{ ...goodRow('eng-a'), ...patch }, goodRow('eng-b')]
@@ -216,6 +222,24 @@ describe('collectTranscriptTelemetry (worker side)', () => {
     ])
     assert.deepEqual([t['eng-b'].sessions, t['eng-b'].proveCalls], [0, 0])
   })
+
+  it('an unreadable session reaches the row and fails the gate closed (never read as exit127=0)', () => {
+    const root = tmp()
+    const sessions = join(root, 'slot-0', 'eng-a_formbricks', 'agent-sessions')
+    mkdirSync(sessions, { recursive: true })
+    writeFileSync(join(sessions, 'corrupt.sqlite'), 'not a sqlite database')
+    const t = rc.collectTranscriptTelemetry(root, { engines: ['eng-a'], targets: ['formbricks'] })
+    assert.deepEqual([t['eng-a'].sessions, t['eng-a'].unreadableSessions], [0, 1])
+    const [row] = rc.mergeCanaryRows([{ ...goodRow('eng-a'), telemetry: undefined }], t)
+    assert.deepEqual([row.sessions, row.unreadableSessions], [0, 1])
+    const g = rc.evaluateCanaryGate([row], { engines: ['eng-a'] })
+    assert.deepEqual(
+      g.failures.map((f: Rec) => f.reason),
+      ['telemetry_unavailable'],
+    )
+    const mixed = rc.evaluateCanaryGate([{ ...row, sessions: 2 }], { engines: ['eng-a'] })
+    assert.ok(mixed.failures.some((f: Rec) => f.reason === 'transcript_unreadable'))
+  })
 })
 
 describe('runCanary (injected steps)', () => {
@@ -246,7 +270,9 @@ describe('runCanary (injected steps)', () => {
     preflight: async () => ({ code: 0, stdout: '{"verdict":"PASS"}' }),
     race: async () => ({ code: 0 }),
     readRace: () => race,
-    collect: async () => ({ 'eng-a': { proveCalls: 2, exit127: 0, rejects: [] } }),
+    collect: async () => ({
+      'eng-a': { proveCalls: 2, exit127: 0, sessions: 1, unreadableSessions: 0, rejects: [] },
+    }),
     listCassettes: () => [],
     ...over,
   })

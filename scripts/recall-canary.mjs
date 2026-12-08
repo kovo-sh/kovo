@@ -400,7 +400,8 @@ export function collectTranscriptTelemetry(transcriptsRoot, { engines, targets }
           }
           t.sessions += 1
         } catch {
-          t.unreadableSessions += 1 // counted, surfaced in the report; the session's counts are not guessed
+          // Counted and carried into every row; evaluateCanaryGate fails closed on any unreadable session.
+          t.unreadableSessions += 1
         } finally {
           db?.close()
         }
@@ -422,6 +423,8 @@ export function mergeCanaryRows(raceRows, telemetry) {
       telemetry: t !== null,
       proveCalls: t ? t.proveCalls : null,
       exit127: t ? t.exit127 : null,
+      sessions: t ? t.sessions : null,
+      unreadableSessions: t ? t.unreadableSessions : null,
       topRejects: t ? t.rejects : [],
     }
   })
@@ -433,7 +436,8 @@ export function mergeCanaryRows(raceRows, telemetry) {
 
 /**
  * Fail-closed gate: PASS only when every requested engine has a row with `confirmed >= 1`, `twinFp === 0`,
- * `exit127 === 0`, `proveCalls >= 1` and (with a twin) a twin cell that ran. Each violation is one failure.
+ * `exit127 === 0`, `proveCalls >= 1`, >= 1 readable and 0 unreadable transcript sessions and (with a twin) a
+ * twin cell that ran. Each violation is one failure.
  */
 export function evaluateCanaryGate(rows, { engines, includeCleanTwin = true } = {}) {
   const failures = []
@@ -453,6 +457,16 @@ export function evaluateCanaryGate(rows, { engines, includeCleanTwin = true } = 
       fail(engine, 'telemetry_unavailable', 'transcript counts unavailable')
       continue
     }
+    if (!Number.isInteger(r.sessions) || r.sessions < 1) {
+      fail(
+        engine,
+        'telemetry_unavailable',
+        `no readable transcript sessions (sessions=${r.sessions})`,
+      )
+      continue
+    }
+    if (r.unreadableSessions !== 0)
+      fail(engine, 'transcript_unreadable', `unreadableSessions=${r.unreadableSessions}`)
     if (r.exit127 !== 0) fail(engine, 'exit_127', `exit127=${r.exit127}`)
     if (!(r.proveCalls >= 1)) fail(engine, 'prove_calls_zero', `proveCalls=${r.proveCalls}`)
   }
