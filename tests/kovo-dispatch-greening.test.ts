@@ -140,7 +140,7 @@ describe('DAG lease guard', () => {
     }
     assert.throws(
       () => parse([{ id: 'c', cmd: 'true', lease: ['x'] }]),
-      /a cmd job takes only id, dependsOn and cmd/,
+      /a cmd job takes only id, dependsOn, cmd, title and why/,
     )
   })
 

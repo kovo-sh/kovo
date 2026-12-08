@@ -72,7 +72,7 @@ describe('--dag validation', () => {
     assert.throws(() => parse([{ cmd: 'true' }]), /cmd job needs an id/)
     assert.throws(
       () => parse([{ id: 'p', cmd: 'true', stream: 's' }]),
-      /takes only id, dependsOn and cmd/,
+      /takes only id, dependsOn, cmd, title and why/,
     )
     assert.throws(
       () => parse([{ stream: 'a', promptFile: 'a.md', bogus: 1 }]),
