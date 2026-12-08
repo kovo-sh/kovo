@@ -55,9 +55,16 @@ function splitCookieHeader(raw: string, into: Record<string, string>): void {
 /** True when `v` looks like ONE persona entry (vs. a per-target slice of persona entries). */
 export function isPersonaWireObject(v: unknown): v is Record<string, unknown> {
   if (!isRecord(v)) return false
-  return ['headers', 'cookies', 'tenant', 'role', 'cookie', 'authorization', 'authKind', 'secret'].some(
-    k => k in v,
-  )
+  return [
+    'headers',
+    'cookies',
+    'tenant',
+    'role',
+    'cookie',
+    'authorization',
+    'authKind',
+    'secret',
+  ].some(k => k in v)
 }
 
 const optString = (v: unknown): string | undefined =>
@@ -214,7 +221,9 @@ export function loadArenaPersonas(
 }
 
 /** Named secrets (every persona header / cookie value) scrubbed from durable transcripts. */
-export function personaSecrets(personas: Readonly<Record<string, RuntimePersonaWire>>): NamedSecret[] {
+export function personaSecrets(
+  personas: Readonly<Record<string, RuntimePersonaWire>>,
+): NamedSecret[] {
   const out: NamedSecret[] = []
   for (const [id, wire] of Object.entries(personas)) {
     for (const [name, value] of Object.entries(wire.headers ?? {}))
@@ -278,7 +287,9 @@ export function createArenaTranscriptSink(opts: {
       branchId: turn.sessionId,
       turn: turn.turnIndex,
       turnsExecuted: turn.turnIndex + 1,
-      ...(isTool ? {} : { text: turn.role === 'assistant' ? turn.content : `[${turn.role}] ${turn.content}` }),
+      ...(isTool
+        ? {}
+        : { text: turn.role === 'assistant' ? turn.content : `[${turn.role}] ${turn.content}` }),
       entries: isTool
         ? [
             {
@@ -291,7 +302,8 @@ export function createArenaTranscriptSink(opts: {
         : [],
     })
   }
-  const total = (): number => committed + [...writers.values()].reduce((n, w) => n + w.turnsWritten(), 0)
+  const total = (): number =>
+    committed + [...writers.values()].reduce((n, w) => n + w.turnsWritten(), 0)
   return {
     directory: opts.directory,
     recordTurn,

@@ -978,7 +978,9 @@ function createRuntimeRepoPort(
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
         bump('repo.not_found')
         // Stable `code` + repo-relative message: never leak the host's absolute repo path to engines.
-        throw Object.assign(new Error(`repo.readSlice: no such file: ${relPath}`), { code: 'ENOENT' })
+        throw Object.assign(new Error(`repo.readSlice: no such file: ${relPath}`), {
+          code: 'ENOENT',
+        })
       })
       bump(slice === null ? 'repo.jail_refused' : 'repo.slices_read')
       if (slice === null)

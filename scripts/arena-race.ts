@@ -456,14 +456,21 @@ export function experimentTargetUrl(opts: ArenaOptions, target: string): string 
 export type ArenaCellResult = KovoEngineResult & { readonly telemetry: ArenaCellTelemetry }
 
 /** Durable transcript root for one cell: `--transcript-dir`, else `<out>.transcripts`, else ephemeral. */
-function cellTranscriptDir(opts: ArenaOptions, cellId: string): { dir: string; persisted: boolean } {
+function cellTranscriptDir(
+  opts: ArenaOptions,
+  cellId: string,
+): { dir: string; persisted: boolean } {
   const root = opts.transcriptDir ?? (opts.out ? `${opts.out}.transcripts` : null)
-  if (root === null) return { dir: mkdtempSync(join(tmpdir(), 'kovo-arena-transcript-')), persisted: false }
+  if (root === null)
+    return { dir: mkdtempSync(join(tmpdir(), 'kovo-arena-transcript-')), persisted: false }
   return { dir: join(resolve(root), cellId.replace(/[^A-Za-z0-9._-]/g, '_')), persisted: true }
 }
 
 /** Live experiment cell: bind the host runtime and run the resolved engine in-process (always disposed). */
-export async function runExperimentStep(step: ArenaStep, opts: ArenaOptions): Promise<ArenaCellResult> {
+export async function runExperimentStep(
+  step: ArenaStep,
+  opts: ArenaOptions,
+): Promise<ArenaCellResult> {
   const url = experimentTargetUrl(opts, step.target)
   const { engine } = resolveExperimentEngine(step.engineId)
   const personas = loadPersonasForTarget(opts, step.target)

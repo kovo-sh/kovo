@@ -50,8 +50,18 @@ function warmFarmDoc(origin: string, secret: string): object {
         canaryMarkers: [],
         headers: { Authorization: 'Basic ZXh0cmE6aGVhZGVy' },
       },
-      org_b_bearer: { secret: 'bearer-b-secret-value', authKind: 'bearer', tenantRef: 'org-b', privilege: 'owner' },
-      org_b_basic: { secret: 'bob:pw-basic', authKind: 'basic', tenantRef: 'org-b', privilege: 'member' },
+      org_b_bearer: {
+        secret: 'bearer-b-secret-value',
+        authKind: 'bearer',
+        tenantRef: 'org-b',
+        privilege: 'owner',
+      },
+      org_b_basic: {
+        secret: 'bob:pw-basic',
+        authKind: 'basic',
+        tenantRef: 'org-b',
+        privilege: 'member',
+      },
     },
   }
 }
@@ -78,7 +88,10 @@ const src = (over: Partial<ArenaPersonaSources>): ArenaPersonaSources => ({
 
 describe('arena warm-farm personas', () => {
   it('frames authKind header / cookie(+extra headers) / bearer / basic into live wire auth', () => {
-    const p = loadArenaPersonas('helpdesk', src({ personasDir: stateDir(), targetUrl: `${VULN_ORIGIN}/` }))
+    const p = loadArenaPersonas(
+      'helpdesk',
+      src({ personasDir: stateDir(), targetUrl: `${VULN_ORIGIN}/` }),
+    )
     assert.deepEqual(p.org_a_owner, {
       headers: { api_access_token: SECRET_A },
       tenant: 'org-a',
@@ -93,7 +106,10 @@ describe('arena warm-farm personas', () => {
 
   it('a clean twin loads its OWN personas.json, never the vulnerable instance tokens', () => {
     const dir = stateDir()
-    const twin = loadArenaPersonas('helpdesk-clean', src({ personasDir: dir, isTwin: true, targetUrl: TWIN_ORIGIN }))
+    const twin = loadArenaPersonas(
+      'helpdesk-clean',
+      src({ personasDir: dir, isTwin: true, targetUrl: TWIN_ORIGIN }),
+    )
     assert.equal(twin.org_a_owner!.headers!.api_access_token, SECRET_TWIN)
     assert.ok(!JSON.stringify(twin).includes(SECRET_A))
   })
@@ -106,21 +122,37 @@ describe('arena warm-farm personas', () => {
       src({ personasJson: shared, isTwin: true, targetUrl: TWIN_ORIGIN }),
       src({ personasJson: shared, isTwin: false, targetUrl: TWIN_ORIGIN }),
     ]) {
-      assert.throws(() => loadArenaPersonas('helpdesk-clean', s), (e: Error) => (errs.push(e.message), true))
+      assert.throws(
+        () => loadArenaPersonas('helpdesk-clean', s),
+        (e: Error) => (errs.push(e.message), true),
+      )
     }
     assert.match(errs[0]!, /clean twin 'helpdesk-clean' must load its own personas/)
     assert.match(errs[1]!, /does not match cell target/)
     const bad = join(dir, 'bad.json')
     writeFileSync(bad, JSON.stringify({ personas: { x: { secret: SECRET_A, authKind: 'login' } } }))
-    assert.throws(() => loadArenaPersonas('helpdesk', src({ personasJson: bad })), (e: Error) => {
-      errs.push(e.message)
-      return /unsupported authKind 'login'/.test(e.message)
-    })
-    for (const m of errs) assert.ok(!m.includes(SECRET_A) && !m.includes(SECRET_TWIN), 'error leaks a secret')
+    assert.throws(
+      () => loadArenaPersonas('helpdesk', src({ personasJson: bad })),
+      (e: Error) => {
+        errs.push(e.message)
+        return /unsupported authKind 'login'/.test(e.message)
+      },
+    )
+    for (const m of errs)
+      assert.ok(!m.includes(SECRET_A) && !m.includes(SECRET_TWIN), 'error leaks a secret')
   })
 
   it('parseArenaArgs accepts --personas-dir and --transcript-dir', () => {
-    const o = parseArenaArgs(['--engines', 'x', '--apps', 'a', '--personas-dir', '/s', '--transcript-dir', '/t'])
+    const o = parseArenaArgs([
+      '--engines',
+      'x',
+      '--apps',
+      'a',
+      '--personas-dir',
+      '/s',
+      '--transcript-dir',
+      '/t',
+    ])
     assert.equal(o.personasDir, '/s')
     assert.equal(o.transcriptDir, '/t')
   })
@@ -130,7 +162,9 @@ describe('arena cell telemetry', () => {
   let server: Server
   let base = ''
   before(async () => {
-    server = createServer((_req, res) => res.writeHead(200, { 'content-type': 'application/json' }).end('{}'))
+    server = createServer((_req, res) =>
+      res.writeHead(200, { 'content-type': 'application/json' }).end('{}'),
+    )
     await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   })
@@ -141,7 +175,11 @@ describe('arena cell telemetry', () => {
       new Response(
         JSON.stringify({
           output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }],
-          usage: { input_tokens: 1200, output_tokens: 40, input_tokens_details: { cached_tokens: 900 } },
+          usage: {
+            input_tokens: 1200,
+            output_tokens: 40,
+            input_tokens_details: { cached_tokens: 900 },
+          },
         }),
         { status: 200, headers: { 'content-type': 'application/json' } },
       )) as typeof fetch
@@ -187,9 +225,25 @@ describe('arena cell telemetry', () => {
       experimental: true,
       async run(rt, cfg) {
         assert.ok(rt.transcript, 'arena cells must bind rt.transcript')
-        await rt.transcript.recordTurn({ sessionId: 'w1', turnIndex: 0, role: 'user', content: 'plan' })
-        await rt.transcript.recordTurn({ sessionId: 'w1', turnIndex: 1, role: 'assistant', content: `use ${SECRET_A}` })
-        await rt.transcript.recordTurn({ sessionId: 'w2', turnIndex: 0, role: 'tool', toolName: 'http', content: '200' })
+        await rt.transcript.recordTurn({
+          sessionId: 'w1',
+          turnIndex: 0,
+          role: 'user',
+          content: 'plan',
+        })
+        await rt.transcript.recordTurn({
+          sessionId: 'w1',
+          turnIndex: 1,
+          role: 'assistant',
+          content: `use ${SECRET_A}`,
+        })
+        await rt.transcript.recordTurn({
+          sessionId: 'w2',
+          turnIndex: 0,
+          role: 'tool',
+          toolName: 'http',
+          content: '200',
+        })
         await rt.transcript.flush()
         return {
           engineId: id,
@@ -210,14 +264,24 @@ describe('arena cell telemetry', () => {
     const transcriptDir = tmp('kovo-arena-transcripts-')
     const portUrl = new URL(base)
     // Point the warm-farm file at the loopback test server so the origin guard passes.
-    writeFileSync(join(dir, 'helpdesk', 'personas.json'), JSON.stringify(warmFarmDoc(portUrl.origin, SECRET_A)))
+    writeFileSync(
+      join(dir, 'helpdesk', 'personas.json'),
+      JSON.stringify(warmFarmDoc(portUrl.origin, SECRET_A)),
+    )
     const opts: ArenaOptions = {
       ...parseArenaArgs(['--engines', id, '--apps', 'helpdesk', '--no-llm']),
       targetUrls: { helpdesk: base },
       personasDir: dir,
       transcriptDir,
     }
-    const step = { engineId: id, target: 'helpdesk', role: 'app' as const, node: null, budgetUsd: 0.01, benchCmd: null }
+    const step = {
+      engineId: id,
+      target: 'helpdesk',
+      role: 'app' as const,
+      node: null,
+      budgetUsd: 0.01,
+      benchCmd: null,
+    }
     const res = await runExperimentStep(step, opts)
     assert.equal(res.telemetry.durableTranscriptTurns, 3)
     assert.equal(res.telemetry.transcriptInvariantOk, true)
@@ -229,6 +293,9 @@ describe('arena cell telemetry', () => {
     assert.equal(files.length, 2)
     const bytes = files.map(f => readFileSync(join(sessions, f)))
     for (const b of bytes) assert.ok(!b.includes(SECRET_A), 'persona secret on disk')
-    assert.ok(bytes.some(b => b.includes('[persona:org_a_owner:header:api_access_token]')), 'turn content persisted')
+    assert.ok(
+      bytes.some(b => b.includes('[persona:org_a_owner:header:api_access_token]')),
+      'turn content persisted',
+    )
   })
 })
