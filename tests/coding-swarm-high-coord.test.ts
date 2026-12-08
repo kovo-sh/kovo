@@ -57,7 +57,12 @@ function reply(toolCalls: RuntimeLlmToolCall[], inputTokens = 100, text = ''): R
     text,
     toolCalls,
     finishReason: toolCalls.length > 0 ? 'tool_calls' : 'stop',
-    usage: { inputTokens, cachedInputTokens: CACHED_INPUT_TOKENS, outputTokens: 10, costUsd: 0.001 },
+    usage: {
+      inputTokens,
+      cachedInputTokens: CACHED_INPUT_TOKENS,
+      outputTokens: 10,
+      costUsd: 0.001,
+    },
     model: 'mock/flash',
   }
 }
@@ -772,8 +777,16 @@ describe('coding-swarm-high-coord engine', () => {
     assert.equal(systems.size, 1, 'messages[0] never mutated')
     assert.ok(sessions.size >= 3, 'each reset starts a fresh transcript session')
     const all = [...recorded.values()].flat()
-    assert.equal(all.filter(m => m.role === 'assistant').length, 300, 'every wake recorded across resets')
-    assert.equal(all.filter(m => m.role === 'tool').length, 300, 'refine_lead acks recorded before resets')
+    assert.equal(
+      all.filter(m => m.role === 'assistant').length,
+      300,
+      'every wake recorded across resets',
+    )
+    assert.equal(
+      all.filter(m => m.role === 'tool').length,
+      300,
+      'refine_lead acks recorded before resets',
+    )
     assert.ok((counters['coding_swarm_high_coord.coordinator.omitted.board'] ?? 0) > 0)
     assert.ok((counters['coding_swarm_high_coord.coordinator.omitted_bytes'] ?? 0) > 0)
   })
@@ -893,13 +906,21 @@ describe('coding-swarm-high-coord engine', () => {
       assert.equal(typeof t.metadata?.inputTokens, 'number')
     }
     const toolAcks = lead.filter(t => t.role === 'tool').map(t => JSON.parse(t.content) as object)
-    assert.equal(toolAcks.length, coordCalls, 'emit_plan + refine_lead acks recorded (trailing turns)')
-    const worker = turns.filter(t => !t.sessionId.startsWith('high-coord-lead') && t.role === 'assistant')
+    assert.equal(
+      toolAcks.length,
+      coordCalls,
+      'emit_plan + refine_lead acks recorded (trailing turns)',
+    )
+    const worker = turns.filter(
+      t => !t.sessionId.startsWith('high-coord-lead') && t.role === 'assistant',
+    )
     assert.ok(worker.length > 0 && worker.every(t => t.metadata?.reasoningEffort === 'medium'))
   })
 
   it('imports nothing from src/server/app/ (promotable into src/server/engine/)', () => {
-    const dir = fileURLToPath(new URL('../src/server/experiments/coding-swarm-high-coord/', import.meta.url))
+    const dir = fileURLToPath(
+      new URL('../src/server/experiments/coding-swarm-high-coord/', import.meta.url),
+    )
     const roots = readdirSync(dir)
       .filter(f => f.endsWith('.ts'))
       .map(f => join(dir, f))
