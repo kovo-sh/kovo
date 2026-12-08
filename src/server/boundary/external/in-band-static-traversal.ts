@@ -201,7 +201,7 @@ function recordOf(
 }
 
 /**
- * Execute the 2-round differential against `origin`. The caller supplies the transport (`fetch`), so this
+ * Execute the 2-round differential against `origin`. The caller supplies the transport (`requestPage`), so this
  * adapter works for the broker's egress path, a raw HTTPS client, or a loopback fixture alike.
  */
 export async function runExternalStaticTraversalProbe(input: {
@@ -210,9 +210,9 @@ export async function runExternalStaticTraversalProbe(input: {
   readonly controlPath?: string
   readonly cleanTwinPath?: string
   readonly indicator: ExternalTraversalIndicator
-  readonly fetch: ExternalTraversalFetch
+  readonly requestPage: ExternalTraversalFetch
 }): Promise<ExternalStaticTraversalProbe> {
-  const { origin, assetPath, indicator, fetch } = input
+  const { origin, assetPath, indicator, requestPage } = input
   const parsedOrigin = new URL(origin)
   if (parsedOrigin.protocol !== 'https:' && parsedOrigin.protocol !== 'http:') {
     throw new Error('external_static_traversal_origin_invalid')
@@ -225,8 +225,8 @@ export async function runExternalStaticTraversalProbe(input: {
   const rounds: ExternalTraversalRoundRecord[] = []
   for (let index = 0; index < TRAVERSAL_ROUNDS; index += 1) {
     const variant = variants[index]!
-    const controlObservation = await fetch(parsedOrigin.origin, controlPath)
-    const variantObservation = await fetch(parsedOrigin.origin, variant.pathAndQuery)
+    const controlObservation = await requestPage(parsedOrigin.origin, controlPath)
+    const variantObservation = await requestPage(parsedOrigin.origin, variant.pathAndQuery)
     rounds.push({
       round: index + 1,
       variantLabel: variant.label,
@@ -236,7 +236,7 @@ export async function runExternalStaticTraversalProbe(input: {
       variant: recordOf(parsedOrigin.origin, variant.pathAndQuery, variantObservation),
     })
   }
-  const twinObservation = await fetch(parsedOrigin.origin, cleanTwinPath)
+  const twinObservation = await requestPage(parsedOrigin.origin, cleanTwinPath)
   return {
     origin: parsedOrigin.origin,
     indicatorLabel: indicator.label,

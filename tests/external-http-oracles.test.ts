@@ -154,7 +154,7 @@ describe('external in-band static-asset traversal (no container FS sentinel)', (
       assetPath: '/static/assets/app.css',
       cleanTwinPath: '/static/assets/echo.css',
       indicator: INDICATOR,
-      fetch: rawTraversalFetch(),
+      requestPage: rawTraversalFetch(),
     })
     const witness = buildExternalStaticTraversalWitness(probe, INDICATOR)
 
@@ -207,7 +207,7 @@ describe('external in-band static-asset traversal (no container FS sentinel)', (
       assetPath: '/static/assets/app.css',
       controlPath: '/static/assets/missing-sibling.css',
       indicator: INDICATOR,
-      fetch: rawTraversalFetch(),
+      requestPage: rawTraversalFetch(),
     })
     assert.equal(probe404.rounds[0]!.control.status, 404)
     assert.equal(buildExternalStaticTraversalWitness(probe404, INDICATOR).differentialHeld, true)
@@ -217,7 +217,7 @@ describe('external in-band static-asset traversal (no container FS sentinel)', (
       origin: normalized,
       assetPath: '/static/assets/app.css',
       indicator: INDICATOR,
-      fetch: rawTraversalFetch(),
+      requestPage: rawTraversalFetch(),
     })
     const safeWitness = buildExternalStaticTraversalWitness(probeSafe, INDICATOR)
     assert.equal(safeWitness.differentialHeld, false)
@@ -235,7 +235,7 @@ describe('external in-band static-asset traversal (no container FS sentinel)', (
       origin: reflective,
       assetPath: '/static/assets/app.css',
       indicator: INDICATOR,
-      fetch: rawTraversalFetch(),
+      requestPage: rawTraversalFetch(),
     })
     const witness = buildExternalStaticTraversalWitness(probe, INDICATOR)
     assert.equal(witness.differentialHeld, false)
@@ -252,7 +252,7 @@ describe('external in-band static-asset traversal (no container FS sentinel)', (
         escapeTarget: 'package.json',
         structuralMarkers: ['package.json', '"dependencies"'],
       },
-      fetch: rawTraversalFetch(),
+      requestPage: rawTraversalFetch(),
     })
     const echoWitness = buildExternalStaticTraversalWitness(echoProbe, {
       label: 'echo_overlap',
