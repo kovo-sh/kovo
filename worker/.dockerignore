@@ -3,6 +3,10 @@ node_modules
 !package.json
 !package-lock.json
 !bridge.ts
+!shell-exec.ts
+!bin/kovo-cli.ts
+!examples
+!examples/**
 !analyzers.ts
 !analyzers/
 !analyzers/**

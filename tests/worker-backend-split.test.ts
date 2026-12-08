@@ -82,6 +82,8 @@ const PRE_SPLIT_VALUE_EXPORTS = [
   'sastScanRequestSchema',
   'sastScanResultSchema',
   'sastSeveritySchema',
+  'shellExecRequestSchema',
+  'shellExecResultSchema',
   'stageReadableReposTree',
   'verifyScriptRequestSchema',
   'verifyScriptResultSchema',
