@@ -38,6 +38,7 @@ import {
   sameConcretePathAndQuery, TENANCY_MUT_CANARY_RE as TENANCY_CANARY_RE, walkJsonBfs, type BaselineOwnScopeOf,
 } from './live-tenancy-baseline-helpers.ts'
 import { hasSecondaryFkWriteSignal, resolveSecondaryFkWritePlan } from './live-tenancy-secondary-fk-plan.ts'
+import { priorRunGrantCandidates } from './live-tenancy-prior-grants.ts'
 import {
   DYNAMIC_PREMISE_EVALUATED_COUNTER, mergeDynamicWitnessExchanges, personaCredentialFingerprint,
   resolveLiveDynamicRolePremise, type DynamicPremiseEvalHook, type LiveDynamicDenialWitness,
@@ -80,6 +81,7 @@ export interface LiveTenancyVerifierInput {
   readonly onSecondaryFkScanTruncated?: (counter: string) => void
   /** R3 sink: an RSC page Flight props projection hit `RSC_FLIGHT_PROJECTION_BUDGETS` (fails closed, never silent). */
   readonly onRscFlightTruncated?: (counter: string) => void
+  readonly priorRunExchanges?: readonly RecordedRequestExchange[] // R305-GRANT-01: run-wide, recorded before the probe
 }
 export interface LiveTenancyVerificationOutcome {
   readonly confirmed: boolean; readonly oracleId: LiveTenancyOracleId; readonly rejectedBy: string | null; readonly reason: string
@@ -208,6 +210,9 @@ function toKernelExchange(
   }
 }
 
+const priorGrantsOf = (input: LiveTenancyVerifierInput, proof: readonly TenancyCanaryExchange[],
+  dir: ReadonlyMap<string, HostPersonaIdentity>) => priorRunGrantCandidates(input.priorRunExchanges, proof,
+  (ex, seq) => toKernelExchange(ex, seq, dir, input.onRscFlightTruncated)) // R305-GRANT-01
 const requestInputOf = (ex: TenancyCanaryExchange): ProtocolRequestInput => ({
   origin: ex.origin, method: ex.method, path: ex.path, ...(ex.query ? { query: ex.query } : {}),
   ...(ex.requestHeaders ? { headers: ex.requestHeaders } : {}), ...(ex.requestBody !== undefined ? { body: ex.requestBody } : {}),
@@ -505,6 +510,7 @@ function evaluateLiveTenancyCanary(
     ...(attackerBaselineExchange ? { attackerBaselineExchange } : {}),
     ...(beforeRead ? { beforeReadExchange: beforeRead } : {}), probeExchange: probe,
     ...(afterRead ? { afterReadExchange: afterRead } : {}), controlExchanges, anonExchanges, transcript: allExchanges,
+    ...priorGrantsOf(input, allExchanges, dir),
   }
   const verdict = createKernel().evaluateTenancyCanary(kernelInput); input.onTenancyCanaryEvaluated?.(kernelInput, verdict)
   const citedIds = [verdict.evidence.controlExchangeId ?? '', anchor?.exchangeId ?? '', attackerBaselineExchange?.exchangeId ?? '', beforeRead?.exchangeId ?? '', probe.exchangeId, afterRead?.exchangeId ?? ''].filter(Boolean)
@@ -707,7 +713,7 @@ function evaluateLiveIntraTenantRbac(
       ? { capabilityUnlockBeforeExchange: unlock.before, capabilityUnlockAfterExchange: unlock.after }
       : { ...(beforeRead ? { beforeReadExchange: beforeRead } : {}), ...(afterRead ? { afterReadExchange: afterRead } : {}) }),
     controlExchanges, anonExchanges, transcript: allExchanges, ...(targetTenant ? { targetTenant } : {}),
-    ...(readbackMarker ? { readbackMarker } : {}), ...(readbackField ? { readbackField } : {}),
+    ...(readbackMarker ? { readbackMarker } : {}), ...(readbackField ? { readbackField } : {}), ...priorGrantsOf(input, allExchanges, dir),
   }
   const verdict = createKernel().evaluateIntraTenantRbac(kernelInput); input.onRbacKernel?.(kernelInput, verdict)
   const isDyn = premise?.kind === 'server_page_gate' || premise?.kind === 'dynamic_sibling_denial'

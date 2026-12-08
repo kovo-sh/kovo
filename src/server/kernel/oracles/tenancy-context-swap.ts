@@ -15,7 +15,18 @@ import {
   type OracleExchangeLike,
 } from './tenancy-visibility.ts'
 
-/** Response data leaf: parsed JSON, else the clean first Flight data row of a `text/x-component` body (error/redirect frames: none). */
+/** Duplicate query key, or a path value disagreeing with `query`. */
+export function hasQueryConflict(ex: OracleExchangeLike): boolean {
+  const qi = ex.path.indexOf('?'); if (qi < 0) return false
+  const seen = new Set<string>()
+  for (const [k, v] of new URLSearchParams(ex.path.slice(qi + 1).split('#')[0])) {
+    if (seen.has(k) || (ex.query && Object.hasOwn(ex.query, k) && ex.query[k] !== v)) return true
+    seen.add(k)
+  }
+  return false
+}
+
+/** Response data leaf: parsed JSON, else the clean first Flight data row of a `text/x-component` body. */
 export const responseLeaf = (f: FactExchange): unknown =>
   f.responseJson !== undefined ? f.responseJson : extractNextActionFlightData(f.responseHeaders, f.responseBody, f.origin)
 
@@ -27,7 +38,7 @@ export function subtreeContainsCanary(node: unknown, canary: string, depth = 0):
   return Object.values(node as Record<string, unknown>).some(v => subtreeContainsCanary(v, canary, depth + 1))
 }
 interface CanaryObject { readonly rec: Record<string, unknown>; readonly id: string }
-/** Innermost JSON object whose own subtree holds `canary`, with its own scalar id (the walk `innermostCanaryObjectId` binds). */
+/** Innermost JSON object whose subtree holds `canary`, with its own scalar id (`innermostCanaryObjectId`). */
 function innermostCanaryObject(node: unknown, canary: string, d = 0): CanaryObject | null {
   if (d > 8 || !node || typeof node !== 'object' || !subtreeContainsCanary(node, canary, d)) return null
   if (Array.isArray(node)) { for (const x of node) { const h = innermostCanaryObject(x, canary, d + 1); if (h) return h } return null }
@@ -53,12 +64,12 @@ export function objectBoundCanary(node: unknown, id: string, canary: string, d =
 
 /** `x-tenant-id` / `x-org-id` / `workspace` style header names carrying a tenant context. */
 const isTenantHeader = (k: string): boolean => TENANT_MARKER_RE.test(k.replace(/^x-/, '').replace(/-/g, '_'))
-/** Credential (same persona already bound) and body-length headers never count as a request difference. */
+/** Credential (same persona bound) and body-length headers never count as a request difference. */
 const isIgnoredHeader = (k: string): boolean => AUTH_HDR_KEYS.has(k) || k === 'content-length'
 const lcHeaders = (h: Readonly<Record<string, string>>): Map<string, string> =>
   new Map(Object.entries(h).map(([k, v]) => [k.trim().toLowerCase(), String(v).trim()]))
 
-/** Tenant-context header swaps `fromT -> toT` between two requests; `-1` when any other non-credential header differs. */
+/** Tenant-context header swaps `fromT -> toT` between two requests; `-1` if another non-credential header differs. */
 export function tenantHeaderSwaps(a: FactExchange, b: FactExchange, fromT: string, toT: string): number {
   const ah = lcHeaders(a.requestHeaders), bh = lcHeaders(b.requestHeaders)
   let n = 0
@@ -135,7 +146,7 @@ export function tenantContextSwap(w: TenantContextSwapInput): string | null {
 
 /** Entity foreign-key field (`surveyId` / `survey_id`), snake-cased; never the object's own id key. */
 const ENTITY_FK_KEY_RE = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*_id$/
-/** Principal / actor / scope identity FK stems: never a parent container (tenant keys come from `TENANT_MARKER_RE`). */
+/** Principal / actor / scope identity FK stems: never a parent container (tenant keys: `TENANT_MARKER_RE`). */
 const PRINCIPAL_FK_STEM_RE =
   /^(?:user|owner|creator|author|actor|account|person|profile|contact|assignee|reporter|sender|recipient|customer|client|(?:created|updated|deleted)_by)(?:_|$)/
 const SCOPE_FK_STEM_RE = /^(?:team|project|environment|env|company|group|org)(?:_|$)/
@@ -150,7 +161,7 @@ function victimOwnsParent(
   graph: EvidenceFactGraph, pool: readonly OracleExchangeLike[], anchor: OracleExchangeLike, af: FactExchange, pf: FactExchange,
   probeSeq: number, v: string, victimT: string,
 ): boolean {
-  // R3-05: victim = anchor persona (tenant alone admits a same-tenant peer attacker's own parent as victim-owned).
+  // Victim = anchor persona (tenant alone admits a same-tenant peer's own parent as victim-owned).
   const vp = normStr(anchor.actorPersona)
   const isVictim = (x: OracleExchangeLike): boolean =>
     !isAnonExchange(x) && normStr(x.actorTenant) === victimT && normStr(x.actorPersona) === vp
@@ -202,7 +213,7 @@ export function deleteParentFk(
 
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const kindOf = (v: unknown): string => (v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v)
-/** R3-05: off-path `b` keeps `a`'s shape: no foreign keys, same JSON kinds, no `true`->`false` flips, no emptied record (session loss). */
+/** Off-path `b` keeps `a`'s shape: no foreign keys, same JSON kinds, no `true`->`false` flips, no emptied record. */
 function shapeKept(a: unknown, b: unknown, d: number): boolean {
   if (kindOf(a) !== kindOf(b) || (a === true && b === false)) return false
   if (!isRec(a) || !isRec(b) || d > 4) return true
@@ -216,7 +227,7 @@ function emptiedCanaryList(a: unknown, b: unknown, canary: string, d = 0): boole
   const ks = Object.keys(b), hit = ks.filter(k => Object.hasOwn(a, k) && emptiedCanaryList(a[k], b[k], canary, d + 1))
   return hit.length > 0 && ks.every(k => hit.includes(k) || (Object.hasOwn(a, k) && shapeKept(a[k], b[k], d + 1)))
 }
-/** `delete` readback: not-found, or clean credentialed 2xx without the canary that is substantive or empties the anchor's canary list. */
+/** `delete` readback: not-found, or clean credentialed 2xx without the canary (substantive, or emptied canary list). */
 export function victimCanaryDeleted(after: OracleExchangeLike, anchorFact: FactExchange, f: FactExchange, canary: string): boolean {
   if (anchorFact.hasAuthHeaders && !f.hasAuthHeaders) return false
   if (isNotFoundOutcome(f) || f.semanticOutcome === 'not_found') return true
@@ -236,7 +247,7 @@ export interface CanaryOwnershipInput {
   }
 }
 const isScalar = (v: unknown): v is string | number => typeof v === 'string' || typeof v === 'number'
-/** A record whose own scalar carries `canary` declares tenant marker `t` (e.g. the attacker's own inbox). */
+/** A record whose own scalar carries `canary` declares tenant marker `t`. */
 function tenantMarkedCarrier(node: unknown, canary: string, t: string, d = 0): boolean {
   if (d > 8 || !node || typeof node !== 'object') return false
   if (Array.isArray(node)) return node.some(x => tenantMarkedCarrier(x, canary, t, d + 1))

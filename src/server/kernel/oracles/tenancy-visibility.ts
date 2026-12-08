@@ -1,4 +1,4 @@
-/** V10-P2 tenancy visibility + FactGraph bridge; pure, sync, fail-closed. */
+/** V10-P2 tenancy visibility + FactGraph bridge (pure, fail-closed). */
 import { AUTH_HDR_KEYS, buildEvidenceFactGraph } from '../fact-graph/builder.ts'
 import {
   detectShareOrGrantSignals, hasShareOrGrantInput, isAuthDenied, isHttp2xx, isHttpDeniedOrNotFound, isNotFoundOutcome,
@@ -20,7 +20,7 @@ export const PUBLIC_TENANTS: ReadonlySet<string> = new Set([
   '', 'anon', 'anonymous', 'public', 'unauthenticated', 'unresolved', 'unknown', 'none', 'null',
 ])
 const SHARE_GRANT_SEG_A_RE = /(?:^|[/_.:-])(?:shares?|unshare|grant(?:s|ed)?|revoke|invites?|publish|makepublic|join|accept|redeem)(?:$|[/_.:-])/i
-const SHARE_GRANT_SEG_B_RE = /(?:^|[/_.:-])(?:members?|permissions?|access|acl|roles?|collaborators?|allowpublic)(?:$|[/_.:-])/i
+const SHARE_GRANT_SEG_B_RE = /(?:^|[/_.:-])(?:member(?:s|ships?)?|permissions?|access|acl|roles?|collaborators?|allowpublic)(?:$|[/_.:-])/i
 const SHARE_GRANT_SEG_C_RE = /(?:^|[/_.:-])(?:transferownership|setvisibility|visibility|collaboratorids?|share[dt]with)(?:$|[/_.:-])/i
 const SHARE_GRANT_KEYS: ReadonlySet<string> = new Set([
   'sharewith', 'sharedwith', 'ispublic', 'public', 'visibility', 'grantee', 'grantees', 'invitee', 'invitees',
@@ -31,7 +31,7 @@ const PUBLIC_VALUE_RE = /^(?:public|anyone|everyone|all|anonymous|unauthenticate
 /** RC-1: `public` is token-wise (never `publicId`). */
 const SHAREY_KEY_RE = /(?:grant|share|member|collaborat|invite|permission|role|acl|access)/
 
-/** R3-05 B10/F1/R5-1/RC-1 per-token key polarity; embedded stems fail closed. */
+/** B10/F1/R5-1/RC-1 per-token key polarity; embedded stems fail closed. */
 const AFFIRMATIVE_STEM_RE = /^(?:visib|publish|discover|listed|search|index)/
 const PRIVATE_STEM_RE = /^(?:privat|privacy|hidden|unlisted)/
 const TRUE_AFFIRMATIVE_STEM_RE = /^(?:visib|publish|discover|listed|search|index|audience|exposure)/
@@ -117,7 +117,7 @@ function visibilityKeyPolarity(raw: string, res: Nouns): VisibilityPolarity | nu
     const token = tokens[0]!
     const reading = stemReading(token, true)
     if (reading) return reading.negated ? flipPolarity(reading.base) : reading.base
-    // Embedded stem (`signedinvisible`): ambiguous, fail closed.
+    // Embedded stem (`signedinvisible`): fail closed.
     return VISIBILITY_STEMS.some(stem => token.indexOf(stem) > 0) ? 'ambig' : null
   }
   const readings = new Set<'pos' | 'neg'>()
@@ -254,7 +254,7 @@ export const isDeniedOrNotFoundFact = (fact: FactExchange): boolean =>
   isHttpDeniedOrNotFound(fact.status) || isAuthDenied(fact) || isNotFoundOutcome(fact)
   || fact.semanticOutcome === 'denied' || fact.semanticOutcome === 'not_found'
 
-/** Literal marker/canary containment in a `FactExchange` request. */
+/** Literal marker/canary in a `FactExchange` request. */
 export function requestContainsLiteral(fact: FactExchange, token: string): boolean {
   if (fact.pathAndQuery.includes(token) || (fact.requestBody !== null && fact.requestBody.includes(token))) return true
   if (fact.requestJson !== undefined && safeSerialize(fact.requestJson).includes(token)) return true
@@ -287,7 +287,7 @@ export function objectHasShareKey(node: unknown, depth = 0, res?: Nouns): boolea
 }
 /** Not an explicitly private value. */
 const valueIsNonPrivate = (v: unknown): boolean => (typeof v === 'boolean' ? !v : nonEmptyGrantValue(v))
-/** R3-05 F1: `neg` keys invert only booleans (`"none"` public); `ambig` public if either is. */
+/** F1: `neg` inverts booleans only (`"none"` public); `ambig`: either. */
 const posReading = (v: unknown): boolean => (typeof v === 'boolean' ? v === true : valueIsNonPrivate(v))
 const negReading = (v: unknown): boolean => {
   if (typeof v === 'boolean') return v === false
@@ -315,7 +315,7 @@ export function objectHasPublicShareIntent(node: unknown, depth = 0, res?: Nouns
   for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
     const norm = k.toLowerCase().replace(/[_-]/g, ''), publicHead = keyHasPublicHead(k)
     const sharey = SHARE_GRANT_KEYS.has(norm) || SHAREY_KEY_RE.test(norm) || publicHead
-    // R3-05 B10/F1: any public visibility polarity is share intent.
+    // B10/F1: any public polarity is share intent.
     if (visibilityValueIsPublic(k, v, res) === true) return true
     if (sharey) {
       const publicish = typeof v === 'string'
@@ -328,7 +328,7 @@ export function objectHasPublicShareIntent(node: unknown, depth = 0, res?: Nouns
   }
   return false
 }
-/** BH4-01/C29: `victimId`/`canary` bound the response scan; `scopes` = attested victim ids. */
+/** BH4-01/C29: `victimId`/`canary` bound response scan; `scopes`: attested ids. */
 export function isShareOrGrantFact(
   f0: FactExchange, explicitFlag?: boolean, includeResponse = false, victimId: string | null = null, dflt: ReadonlySet<string> | null = null,
   canary: string | null = null, scopes: readonly string[] = [],
@@ -346,7 +346,7 @@ export function isShareOrGrantFact(
   if (hit(fact.requestJson) || (fullResponse && hit(fact.responseJson)) || (cs !== null && pubFlag(fact.responseJson, res))) return true
   return scope !== null && responseScopeHasShare(scope, res)
 }
-/** C29 own-tenant capability arrays: `*id` = attested ids, else caller-relation enums. */
+/** C29 own-tenant caps: `*id` attested ids, else caller-relation enums. */
 const OUTSIDER_RE = /guest|extern|shar|invit|grant|collab|link/, ID_TAIL_RE = /ids?$/
 const plainKey = (k: string): boolean => !OUTSIDER_RE.test(nk(k)) && !publicishScalar(k) && visibilityKeyPolarity(k, undefined) === null
 const ownId = (v: unknown, own: ReadonlySet<string>): boolean => isScalar(v) && own.has(normStr(String(v)))
@@ -387,6 +387,17 @@ export function isEffectiveGrant(fact: FactExchange, explicitFlag?: boolean): bo
     && !hasShareOrGrantInput({ pathAndQuery: fact.pathAndQuery })) return false
   return isShareOrGrantFact(fact, explicitFlag, false)
 }
+/** R305-GRANT-01: run-wide owner-tenant grant (not the prober's, not a proof id) vetoes `v`. */
+export function priorRunGrantVeto<V extends { confirmed: boolean; evidence: object }>(
+  i: { readonly priorRunGrants?: readonly OracleExchangeLike[]; readonly probeExchange: OracleExchangeLike }, v: V, owner: string | null, ev = {},
+): V {
+  const { priorRunGrants, ...proof } = i, ids = new Set(Object.values(proof).flat().map(x => x?.exchangeId))
+  const hit = (v.confirmed ? priorRunGrants ?? [] : []).find(ex => !ids.has(ex.exchangeId)
+    && normStr(ex.actorTenant) === normStr(owner) && normStr(ex.actorPersona) !== normStr(i.probeExchange.actorPersona)
+    && isEffectiveGrant(buildOracleFactGraph([ex]).exchangesById.get(oracleFactId(ex))!, ex.isShareOrGrantMutation))
+  return hit ? { ...v, confirmed: false, rejectedBy: 'intervening_share_or_grant', evidence: { ...v.evidence, ...ev },
+    reason: `intervening_share_or_grant: run-wide grant ${hit.exchangeId}` } : v
+}
 
 const VICTIM_ID_KEYS: ReadonlySet<string> = new Set(['id', 'uuid', 'resourceid', 'objectid', 'recordid', 'entityid', 'itemid'])
 const ownsId = (rec: Record<string, unknown>, id: string): boolean => Object.entries(rec).some(([k, v]) =>
@@ -399,7 +410,7 @@ const entityFree = (v: unknown, d = 0): boolean => d > 6 || isScalar(v) || (Arra
   ? v.every(x => entityFree(x, d + 1))
   : !ownsAnyId(v as Record<string, unknown>) && Object.values(v as Record<string, unknown>).every(x => entityFree(x, d + 1)))
 const ownsAnyId = (rec: Record<string, unknown>): boolean => Object.keys(rec).some(k => VICTIM_ID_KEYS.has(k.toLowerCase().replace(/[_-]/g, '')))
-/** R3-05 BH4-01: EVERY outermost `id` owner + ancestors' wide `ownFields`. */
+/** BH4-01: every outermost `id` owner + ancestors' wide `ownFields`. */
 function victimResponseScope(node: unknown, id: string, d = 0, out: unknown[] = []): unknown[] | null {
   if (d > 8 || !node || typeof node !== 'object') return null
   let hit = false
@@ -411,13 +422,13 @@ function victimResponseScope(node: unknown, id: string, d = 0, out: unknown[] = 
   out.push(ownFields(rec, true))
   return out
 }
-/** Scalars + share keys (narrow: no member roster / non-share caller relation); `wide` adds metadata. */
+/** Scalars + share keys (narrow: no roster / non-share relation); `wide` adds metadata. */
 const ownFields = (rec: object, wide: boolean): unknown => Object.fromEntries(Object.entries(rec).filter(([k, x]) => isScalar(x)
   || (Array.isArray(x) && x.every(isScalar)) || VIS_SCOPE_RE.test(k.toLowerCase()) || (wide && isObj(x) && entityFree(x))
   || (SHAREY_KEY_RE.test(nk(k)) && (wide || narrowKeep(nk(k), x)))))
 const narrowKeep = (n: string, x: unknown): boolean =>
   !n.includes('member') && (!CALLER_RELATION_KEYS.has(n) || callerRelationIsShare(n, x))
-/** C29: ONE canary victim object (+ container wide, ancestors narrow), else `null`. */
+/** C29: ONE canary victim object (+ container wide, ancestors narrow) or `null`. */
 function canaryScope(root: unknown, canary: string, victimId: string | null): unknown[] | null {
   const hits = new Map<string, unknown[]>()
   let bad = !victimId || !root || typeof root !== 'object'
@@ -428,7 +439,7 @@ function canaryScope(root: unknown, canary: string, victimId: string | null): un
       if (v && typeof v === 'object') walk(v, p, d + 1)
       else if (v != null && String(v).includes(canary)) {
         if (!isObj(n)) { bad = true; continue }
-        const i = p.findIndex(r => ownsId(r, victimId!)) // outermost victim-id owner
+        const i = p.findIndex(r => ownsId(r, victimId!))
         if (i < 0) { bad = true; continue }
         const s = [p[i]!, ...p.slice(0, i).reverse().map((r, k) => ownFields(r, k === 0))]
         hits.set(safeSerialize(s), s)
@@ -457,7 +468,7 @@ function nonEmptyGrantValue(v: unknown): boolean {
 }
 /** Capability-map keys (`canRead`): the reader's own rights. */
 const CAPABILITY_KEY_RE = /^(?:can|may|has|is|allow|read|write|edit|view|update|delete|create|manage|admin|own|execute|list)/
-/** Public-ish scalar, grantee array, `acl`, or (BH4-01) non-capability map entry. */
+/** Public-ish scalar, grantee array, `acl`, or non-capability map entry. */
 function callerRelationIsShare(norm: string, v: unknown): boolean {
   if (isScalar(v)) return publicishScalar(v)
   if (norm === 'acl') return nonEmptyGrantValue(v)
@@ -523,8 +534,8 @@ function stripWhere(n: unknown, drop: (k: string, v: unknown) => boolean, d = 0)
   return Object.fromEntries(Object.entries(n).filter(([k, v]) => !drop(k, v)).map(([k, v]) => [k, stripWhere(v, drop, d + 1)]))
 }
 /**
- * C26: enum pairs the server DEFAULTED on the victim create (never sent); `null` unless a share-free non-read create, anon
- * 401/403 and an authenticated outsider denied on the probe target (B10a), no anon/outsider success. Booleans kept.
+ * C26: enum pairs the server DEFAULTED on the victim create (unsent); `null` unless a share-free non-read create, anon
+ * 401/403 + authenticated outsider denied on the probe target (B10a), no anon/outsider success. Booleans kept.
  */
 export function serverDefaultedEnums(
   graph: EvidenceFactGraph, pool: readonly OracleExchangeLike[], anchor: FactExchange, probe: FactExchange, raw: OracleExchangeLike,

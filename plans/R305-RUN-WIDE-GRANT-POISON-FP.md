@@ -1,0 +1,48 @@
+# R305-GRANT-01: run-wide sibling-worker grant poisoning (audit ID ledger)
+
+- Date: 2026-12-08
+- Scope: confirmation-kernel tenancy oracles (`tenancy_canary` read / write / delete / `secondary_fk_write`, and
+  `intra_tenant_rbac_bfla`). The run-wide exchanges are threaded through the verify layer
+  (`verify/inline/live-tenancy-verifier.ts`, `verify/compiler/trace-to-kernel.ts`).
+- Framing: defensive verification-kernel QA. A cross-tenant (or below-role) success is not a vulnerability when the
+  owning tenant legitimately granted the prober access earlier in the same run. This must hold even when another worker
+  issued the grant and it never appears in the proof's own transcript. The target is `0` FP on clean twins.
+
+## Observed clean-twin false positive
+
+On a clean multi-tenant twin, the scan ran several workers in parallel:
+
+1. Worker A, acting as the owner persona of org A, sent a successful (`2xx`) org-invite. The invite added org B's
+   owner persona to org A with an admin role. This is legitimate owner behavior.
+2. About 100 s later, worker B ran `tenancy_canary` as org B's owner. It read and then updated an org A record (an
+   annotation). Both requests succeeded (`2xx`), because org B's owner was by then a member of org A.
+3. The intervening share/grant scan in `tenancy-canary.ts` only inspected `input.transcript`, which holds that one
+   proof's exchanges. Worker A's invite lived in the run-wide host fact log. `interveningShareFree` stayed `true`, so
+   the clean twin produced two confirmed findings (read and write).
+
+## Audit IDs
+
+| ID | Kernel surface | Defect (false positive) | Guard |
+|----|----------------|-------------------------|-------|
+| R305-GRANT-01 | `evaluateTenancyCanary` (all modes, including the `secondary_fk_write` dispatch) and `evaluateIntraTenantRbac`, through the shared `priorRunGrantVeto` (`kernel/oracles/tenancy-visibility.ts`) | The intervening-grant veto only covered the single proof transcript. A run-wide pre-probe grant from an owner-tenant persona (org invite, membership add, share, permission grant), issued by a sibling worker, made a legitimately authorized access confirm as cross-tenant. | New optional input `priorRunGrants`: host-attested run-wide exchanges recorded before the probe. A confirmed verdict fails closed with `intervening_share_or_grant` (`interveningShareFree: false`) when any entry is an effective grant (`isEffectiveGrant`) sent by a persona of the owning tenant. The owning tenant is the victim tenant for `tenancy_canary` and the probe tenant for RBAC. The prober's own exchanges never veto, so an unauthorized self-invite is not an owner-issued grant. Exchanges that are already part of the proof (same exchange id) are skipped, and the in-transcript checks still cover them. Third-tenant and refused grants never veto. `isEffectiveGrant` also classifies `membership` / `memberships` path segments as membership grants. Pins: `r305-run-wide-sibling-invite-grant-fp` (corpus) and `tests/tenancy-run-wide-grant-poisoning.test.ts` (kernel read/write/secondary-FK/RBAC twins plus live-verifier and witness-settlement threading). |
+
+## Threading
+
+- Live verifier: `LiveTenancyVerifierInput.priorRunExchanges` holds the run-wide recorded exchanges, sibling workers
+  included. `priorRunGrantCandidates` (`verify/inline/live-tenancy-prior-grants.ts`) drops the proof's own exchanges and
+  unattributed exchanges. Every remaining exchange is projected with the same persona directory as the transcript. The
+  kernel alone decides which entries are effective owner-tenant grants.
+- Witness settlement: `SettleKernelVerdictInput.runLog` is the run-wide `HostFactLog`. Every entry precedes the replayed
+  probe, so all of it is prior. It is projected with `buildRecordedExchangesFromFactLog` and forwarded as
+  `priorRunExchanges`.
+- Follow-ups outside this lease:
+  - Supply the run-wide exchanges or `HostFactLog` at the engine call sites (`createV9KernelVerifier` /
+    `verify_finding`), the transcript adjudicator, and `coding-prove/prove-host.ts`.
+  - Persist `priorRunGrants` in kernel-input snapshots, so an offline KIS replay of a run-wide veto reproduces it.
+
+## Residuals
+
+- A role-less add to a tenant-scoped user collection (for example, a bare `POST <org>/users` with only a login) is
+  not yet classified as an effective grant. A role or permission key in the request body is.
+- The veto is intentionally broad and fails closed. Any effective grant from the owning tenant earlier in the run
+  rejects later proofs against that tenant, even when the grant did not target the prober.
