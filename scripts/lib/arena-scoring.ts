@@ -9,12 +9,20 @@
  * Any of `PREMATURE_NON_BUDGET_STOP`, `TARGET_LIVENESS_LOST`, `COHORT_ASYMMETRY`, or `TWIN_CELL_FAILED` replaces the
  * `WINNER:` line with `INCONCLUSIVE (FAIRNESS_VIOLATION: <codes>)`. A `target_died` cell is never scored as 0
  * confirmed: it is excluded from the confirmed columns and from the paired head-to-head cohort.
+ *
+ * Coverage columns (C39-W0-F): `TIER0%` (closed / total host tier-0 obligations), `CONVERGED` (cells whose host
+ * coverage summary shows the frontier exhausted / cells with a summary), and `GT_C` (black-box ground-truth coverage,
+ * covered / total). Each renders `—` when no cell carried a host `coverageSummary` (legacy runs).
  */
 import type { KovoEngineResult } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import {
+  COVERAGE_SUMMARY_VERIFIED_COUNTER,
+  coverageConverged,
   formatPrematureStop,
   isPrematureNonBudgetStop,
+  verifyHostCoverageSummary,
   type CellStopAccounting,
+  type HostCoverageSummary,
 } from './arena-fairness.ts'
 
 /** Stop reason recorded on a cell that threw or was skipped before the engine could report one. */
@@ -31,6 +39,8 @@ export type ArenaCellOutcome = KovoEngineResult & {
   readonly cellFailed?: true
   readonly targetDied?: true
   readonly connRefused?: number
+  /** Host-produced coverage accounting at stop; absent on legacy cells. */
+  readonly coverageSummary?: HostCoverageSummary
 }
 
 export interface ArenaScoreRow {
@@ -55,6 +65,23 @@ export interface ArenaScoreRow {
   prematureStops: number
   /** Cells that observed at least one transport `ECONNREFUSED`. */
   connRefusedCells: number
+  /** Host coverage aggregate; absent when no scored cell carried a `coverageSummary` (columns render `—`). */
+  coverage?: ArenaCoverageRow
+}
+
+/** Host coverage summaries folded over one engine's scored (non-`target_died`) cells. */
+export interface ArenaCoverageRow {
+  /** Cells carrying a host `coverageSummary`. */
+  cells: number
+  /** Host tier-0 obligations summed over `cells`, and how many were still open at stop. */
+  tier0Total: number
+  tier0Open: number
+  /** Cells whose summary shows the frontier exhausted. */
+  convergedCells: number
+  /** Black-box ground-truth coverage summed over cells reporting `gtC`. */
+  gtcCovered: number
+  gtcTotal: number
+  gtcCells: number
 }
 
 export type FairnessCode =
@@ -83,6 +110,8 @@ export interface ArenaFairnessReport {
   /** App targets every engine completed cleanly (the paired head-to-head cohort). */
   readonly pairedTargets: readonly string[]
   readonly paired: readonly PairedCohortRow[]
+  /** Fairness counters (`fairness.coverage_summary_verified`: cells whose host coverage summary was verified). */
+  readonly counters: Readonly<Record<string, number>>
 }
 
 /** Placeholder result for a failed/skipped cell: zero findings, measured spend preserved, flagged `cellFailed`. */
@@ -152,6 +181,27 @@ export function buildScoreRows(
     }
     if ((r.connRefused ?? 0) > 0) row.connRefusedCells += 1
     if (isPremature(r)) row.prematureStops += 1
+    const cov = r.coverageSummary
+    if (cov !== undefined && r.targetDied !== true) {
+      const c = (row.coverage ??= {
+        cells: 0,
+        tier0Total: 0,
+        tier0Open: 0,
+        convergedCells: 0,
+        gtcCovered: 0,
+        gtcTotal: 0,
+        gtcCells: 0,
+      })
+      c.cells += 1
+      c.tier0Total += cov.tier0Total
+      c.tier0Open += cov.tier0Open
+      if (coverageConverged(cov)) c.convergedCells += 1
+      if (cov.gtC !== undefined) {
+        c.gtcCovered += cov.gtC.covered
+        c.gtcTotal += cov.gtC.total
+        c.gtcCells += 1
+      }
+    }
     if (r.targetDied === true) row.targetDiedCells += 1
     else if (isTwin) row.twinFp += r.confirmedCount
     else {
@@ -240,11 +290,17 @@ export function evaluateArenaFairness(
       spendUsd: r.spendUsd,
       budgetUsd: r.budgetUsd,
       confirmedCount: r.confirmedCount,
+      ...(r.coverageSummary === undefined ? {} : { coverageSummary: r.coverageSummary }),
     })),
     livenessLost,
     asymmetricEngines: asymmetric,
     pairedTargets,
     paired,
+    counters: {
+      [COVERAGE_SUMMARY_VERIFIED_COUNTER]: results.filter(
+        r => cleanCell(r) && verifyHostCoverageSummary(r) !== 'absent',
+      ).length,
+    },
   }
 }
 
@@ -264,6 +320,8 @@ const confirmedPerUsd = (confirmed: number, spendUsd: number): string =>
 
 function fairnessLines(f: ArenaFairnessReport): string[] {
   const lines = [f.codes.length > 0 ? `fairness: ${f.codes.join(', ')}` : 'fairness: OK']
+  const verified = f.counters[COVERAGE_SUMMARY_VERIFIED_COUNTER] ?? 0
+  if (verified > 0) lines.push(`  ${COVERAGE_SUMMARY_VERIFIED_COUNTER}=${verified}`)
   for (const p of f.prematureStops) lines.push(`  ${formatPrematureStop(p)}`)
   for (const l of f.livenessLost)
     lines.push(`  TARGET_LIVENESS_LOST engine=${l.engineId} target=${l.target} reason=${l.reason}`)
@@ -280,6 +338,18 @@ function fairnessLines(f: ArenaFairnessReport): string[] {
   return lines
 }
 
+/** `TIER0% | CONVERGED | GT_C` cells; `—` when no cell carried a host coverage summary (legacy runs). */
+function coverageColumns(r: ArenaScoreRow): string {
+  const c = r.coverage
+  if (c === undefined) return '— | — | —'
+  const tier0 =
+    c.tier0Total > 0
+      ? `${(((c.tier0Total - c.tier0Open) / c.tier0Total) * 100).toFixed(1)}%`
+      : '—'
+  const gtc = c.gtcCells > 0 ? `${c.gtcCovered}/${c.gtcTotal}` : '—'
+  return `${tier0} | ${c.convergedCells}/${c.cells} | ${gtc}`
+}
+
 /**
  * Markdown scorecard + strict clean-twin gate (a vetoed or disqualified engine can never win) + fairness banner.
  * Without a full-race `fairness` report the row-derivable fairness codes still gate the banner.
@@ -290,15 +360,15 @@ export function formatArenaScorecard(
 ): string {
   const head =
     '| ENGINE | CONFIRMED | NON_AUTHZ | TWIN_FP | 2XX% | OPS | TURNS | $/FINDING | WALL_S | FAILED_CELLS |' +
-    ' CONFIRMED/$ | BUDGET_UTIL |'
-  const lines = [head, '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|']
+    ' CONFIRMED/$ | BUDGET_UTIL | TIER0% | CONVERGED | GT_C |'
+  const lines = [head, '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|']
   for (const r of rows) {
     const perFinding = r.confirmed > 0 ? (r.spendUsd / r.confirmed).toFixed(2) : '—'
     const util = r.budgetUsd > 0 ? `${((r.spendUsd / r.budgetUsd) * 100).toFixed(1)}%` : '—'
     lines.push(
       `| ${r.engineId} | ${r.confirmed} | ${r.nonAuthz} | ${twinColumn(r)} | ${(r.twoXxRate * 100).toFixed(1)} | ` +
         `${r.distinct2xxOps} | ${r.turns} | ${perFinding} | ${Math.round(r.wallSec)} | ${r.failedCells} | ` +
-        `${confirmedPerUsd(r.confirmed, r.spendUsd)} | ${util} |`,
+        `${confirmedPerUsd(r.confirmed, r.spendUsd)} | ${util} | ${coverageColumns(r)} |`,
     )
   }
   // Tie-break: more confirmations, then fewer failed cells (partial spend never wins), then lower spend.
