@@ -14,14 +14,7 @@ export {
   type ProveMintKind,
 } from './prove-host.ts'
 
-export {
-  ProveWsRequestError,
-  type CodingProveExternalOobOptions,
-  type CodingProveTraversalInput,
-  type CodingProveWsInput,
-  type CodingProveWsOutcome,
-  type CodingProveWsSend,
-} from './prove-ws-external.ts'
+export type { CodingProveWsSend } from './prove-ws-external.ts'
 
 export {
   createSwarmRpcLineHandler,

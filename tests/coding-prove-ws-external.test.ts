@@ -3,10 +3,10 @@
  *   1. sandbox `kovo.ws` runs a `graphql-ws` conversation through the real `RequestBroker.probeWebsocket`
  *      (vault persona auth, same-origin Origin, forced dialect subprotocol), substitutes mint handles on
  *      egress and scrubs minted secrets + persona credentials on ingress;
- *   2. RPC `ws` rides the same host method; out-of-scope origins and a missing broker port fail closed;
- *   3. external OOB rounds are a fail-closed pre-gate (no receipt / inert-control hit / receipt fetch
- *      failure reject; verified receipts defer to the kernel and never confirm on their own);
- *   4. external static-traversal differential rejects a clean twin (`0` FP) and defers on a held differential.
+ *   2. the production `createKovoScanRuntime` wiring serves `kovo.ws` end to end (persona auth from the
+ *      runtime jar, pinned egress, credential scrubbing); off-scope / malformed requests and a missing
+ *      port fail closed before any dial;
+ *   3. external static-traversal differential rejects a clean twin (`0` FP) and defers on a held differential.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -18,23 +18,23 @@ import { test } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import type { ExternalCanaryRound } from '../src/server/boundary/external/index.ts'
+import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import type {
   RuntimeHttpRequest,
   RuntimeHttpResponse,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   createCodingProveHost,
-  createSwarmRpcLineHandler,
-  ProveWsRequestError,
   type CodingProveHostOptions,
 } from '../src/server/verify/coding-prove/index.ts'
+import {
+  planProveWebsocket,
+  ProveWsRequestError,
+} from '../src/server/verify/coding-prove/prove-ws-external.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 const BEARER = 'tok-bearer-c38-9d1e7a4f2b'
-const WORKER_TOKEN = 'tok-worker-c38-5e2a'
-const HMAC_KEY = 'k'.repeat(48)
 
 function serverFrame(text: string): Buffer {
   const payload = Buffer.from(text, 'utf8')
@@ -71,12 +71,22 @@ async function startGraphqlWsLoopback(): Promise<{
   origin: string
   upgrades: IncomingHttpHeaders[]
   received: Record<string, unknown>[]
+  reports: unknown[]
   close(): Promise<void>
 }> {
   const upgrades: IncomingHttpHeaders[] = []
   const received: Record<string, unknown>[] = []
+  const reports: unknown[] = []
   const sockets = new Set<Socket>()
-  const server = createServer((_req, res) => res.writeHead(426).end())
+  const server = createServer((req, res) => {
+    if (req.method !== 'POST' || req.url !== '/report') return void res.writeHead(426).end()
+    const chunks: Buffer[] = []
+    req.on('data', (c: Buffer) => chunks.push(c))
+    req.on('end', () => {
+      reports.push(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+      res.writeHead(204).end()
+    })
+  })
   server.on('upgrade', (req, socket: Socket) => {
     upgrades.push(req.headers)
     sockets.add(socket)
@@ -126,6 +136,7 @@ async function startGraphqlWsLoopback(): Promise<{
     origin: `http://127.0.0.1:${port}`,
     upgrades,
     received,
+    reports,
     async close() {
       for (const s of sockets) s.destroy()
       server.close()
@@ -248,144 +259,80 @@ test('kovo.ws runs graphql-ws with persona auth, same-origin Origin, mint substi
   }
 })
 
-test('RPC ws rides CodingProveHost.websocket; out-of-scope origins and a missing port fail closed', async () => {
+test('createKovoScanRuntime wires kovo.ws end to end; off-scope, malformed and portless requests fail closed', async () => {
   using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   const lb = await startGraphqlWsLoopback()
-  const broker = new RequestBroker({ rejectUnauthorized: false })
-  let portCalls = 0
+  const rt = createKovoScanRuntime({
+    target: lb.origin,
+    runId: 'run-c38-runtime',
+    personas: {
+      alice: { headers: { Authorization: `Bearer ${BEARER}` }, tenant: 't1', role: 'user' },
+    },
+  })
   try {
-    const host = hostFor(lb.origin, reportingSend([]), {
-      sendWebsocket: (_persona, req) => {
-        portCalls += 1
-        return broker.probeWebsocket(req, labGrant(lb.origin), AbortSignal.timeout(10_000))
-      },
-    })
-    const handle = createSwarmRpcLineHandler({
-      workerTokens: { w1: WORKER_TOKEN },
-      sendHttp: reportingSend([]),
-      proveHost: host,
-      credentialNeedles: [BEARER],
-    })
-    const reply = JSON.parse(
-      await handle(
-        JSON.stringify({
-          id: 1,
-          workerId: 'w1',
-          token: WORKER_TOKEN,
-          method: 'ws',
-          params: {
-            url: `${lb.origin}/graphql`,
-            persona: 'alice',
-            protocol: 'graphql-ws',
-            subscribeMessage: 'subscription OnEvent { onEvent { n } }',
-          },
-        }),
-      ),
-    ) as { ok: boolean; result: { graphqlWs: { outcome: string }; frames: { data: string }[] } }
-    assert.equal(reply.ok, true)
-    assert.equal(reply.result.graphqlWs.outcome, 'completed')
-    assert.ok(!JSON.stringify(reply).includes(BEARER), 'persona credential never leaves the host')
-    assert.equal(portCalls, 1)
-
-    await assert.rejects(
-      host.websocket({ url: 'ws://127.0.0.2:9/graphql', persona: 'alice' }),
-      (err: unknown) => err instanceof ProveWsRequestError && err.code === 'off_scope',
-    )
-    await assert.rejects(
-      host.websocket({ url: 'ftp://127.0.0.1/graphql' }),
-      (err: unknown) => err instanceof ProveWsRequestError && err.code === 'invalid_request',
-    )
-    await assert.rejects(
-      host.websocket({ url: `${lb.origin}/graphql`, protocol: 'graphql-ws', initMessage: {} }),
-      (err: unknown) => err instanceof ProveWsRequestError && err.code === 'invalid_request',
-    )
-    assert.equal(portCalls, 1, 'refused requests never reach the broker port')
-
-    const portless = hostFor(lb.origin, reportingSend([]))
-    await assert.rejects(
-      portless.websocket({ url: `${lb.origin}/graphql` }),
-      (err: unknown) => err instanceof ProveWsRequestError && err.code === 'unavailable',
-    )
-    const scripted = await portless.runProofScript({
+    const outcome = await rt.kernel.runProofScript({
       oracle: 'tenancy_canary',
-      script: `await kovo.ws({ url: '/graphql', protocol: 'graphql-ws', subscribeMessage: 'subscription { a }' })`,
+      script: `
+        const r = await kovo.ws({
+          url: '/graphql',
+          persona: 'alice',
+          protocol: 'graphql-ws',
+          subscribeMessage: 'subscription OnEvent { onEvent { n } }',
+        })
+        let offScope = 'none'
+        try { await kovo.ws({ url: 'ws://127.0.0.2:9/graphql', persona: 'alice' }) } catch (e) { offScope = e.code }
+        await kovo.http('alice', { method: 'POST', url: '/report', json: {
+          outcome: r.graphqlWs && r.graphqlWs.outcome,
+          connected: r.connected,
+          bearerLeaked: JSON.stringify(r.frames).includes(kovo.args.bearer),
+          offScope,
+        } })
+      `,
+      args: { bearer: BEARER },
     })
-    assert.equal(scripted.confirmed, false)
-    assert.equal(scripted.reasonCode, 'script_error')
+    assert.equal(outcome.confirmed, false)
+    assert.deepEqual(lb.reports[0], {
+      outcome: 'completed',
+      connected: true,
+      bearerLeaked: false,
+      offScope: 'off_scope',
+    })
+    // Persona auth comes from the runtime persona wire; Origin is host-pinned same-origin.
+    assert.equal(lb.upgrades[0]?.authorization, `Bearer ${BEARER}`)
+    assert.equal(lb.upgrades[0]?.origin, lb.origin)
+    assert.equal(lb.upgrades.length, 1, 'the off-scope request never dialed')
+    const counters = rt.counters()
+    assert.equal(counters['broker.ws_exchanges'], 1)
+    assert.equal(counters['coding_prove.ws.off_scope'], 1)
   } finally {
+    rt.dispose()
     await lb.close()
   }
-})
 
-const OOB_SCRIPT = `
-  const cb = kovo.mint('oobCanary')
-  await kovo.http('alice', { method: 'POST', url: '/hook', json: { callback: cb } })
-`
-
-function oobHost(
-  sent: string[],
-  fetchReceipts: (minted: readonly ExternalCanaryRound[]) => Promise<readonly { url: string }[]>,
-  hmacKey = HMAC_KEY,
-): ReturnType<typeof createCodingProveHost> {
-  return hostFor(
-    'https://app.example.test',
-    async (_p, req) => {
-      if (req.body) sent.push(req.body)
-      return { status: 200, headers: {}, body: '{}' }
-    },
-    {
-      externalOob: { config: { baseUrl: 'https://oob.example.test', hmacKey }, fetchReceipts },
-    },
+  const scope = { targetOrigin: lb.origin, allowedOrigins: new Set([lb.origin]) }
+  assert.throws(
+    () => planProveWebsocket({ url: 'ftp://127.0.0.1/graphql' }, scope, t => t),
+    (err: unknown) => err instanceof ProveWsRequestError && err.code === 'invalid_request',
   )
-}
-
-test('external OOB rounds are a fail-closed pre-gate and never confirm on their own', async () => {
-  const sent: string[] = []
-  const none = await oobHost(sent, async () => []).runProofScript({
-    oracle: 'ssrf',
-    script: OOB_SCRIPT,
-  })
-  assert.equal(none.confirmed, false)
-  assert.equal(none.reasonCode, 'external_oob_no_receipt')
-  assert.match(sent[0]!, /https:\/\/oob\.example\.test\//, 'callback URL substituted on egress')
-
-  const inert = await oobHost([], async minted =>
-    minted.map(m => ({ url: m.inertUrl })),
-  ).runProofScript({
-    oracle: 'ssrf',
-    script: OOB_SCRIPT,
-  })
-  assert.equal(inert.reasonCode, 'external_oob_inert_control_hit')
-
-  const failing = await oobHost([], async () => {
-    throw new Error('callback plane unreachable')
-  }).runProofScript({ oracle: 'ssrf', script: OOB_SCRIPT })
-  assert.equal(failing.reasonCode, 'external_oob_receipts_unavailable')
-
-  const verified = await oobHost([], async minted =>
-    minted.map(m => ({ url: m.url })),
-  ).runProofScript({
-    oracle: 'ssrf',
-    script: OOB_SCRIPT,
-  })
-  assert.equal(
-    verified.confirmed,
-    false,
-    'a verified callback alone never confirms (kernel decides)',
+  assert.throws(
+    () =>
+      planProveWebsocket(
+        { url: '/graphql', protocol: 'graphql-ws', initMessage: {} },
+        scope,
+        t => t,
+      ),
+    (err: unknown) => err instanceof ProveWsRequestError && err.code === 'invalid_request',
   )
-  assert.doesNotMatch(verified.reasonCode ?? '', /^external_/)
 
-  const weakSent: string[] = []
-  const weak = await oobHost(weakSent, async () => [], 'short').runProofScript({
-    oracle: 'ssrf',
-    script: OOB_SCRIPT,
+  const counted: string[] = []
+  const portless = hostFor(lb.origin, reportingSend([]), { onCounter: n => counted.push(n) })
+  const scripted = await portless.runProofScript({
+    oracle: 'tenancy_canary',
+    script: `await kovo.ws({ url: '/graphql', protocol: 'graphql-ws', subscribeMessage: 'subscription { a }' })`,
   })
-  assert.equal(weak.confirmed, false)
-  assert.doesNotMatch(
-    weakSent[0]!,
-    /oob\.example\.test/,
-    'unconfigured plane keeps host-local mints',
-  )
+  assert.equal(scripted.confirmed, false)
+  assert.equal(scripted.reasonCode, 'script_error')
+  assert.ok(counted.includes('coding_prove.ws.unavailable'))
 })
 
 const INDICATOR = {

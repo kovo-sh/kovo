@@ -46,6 +46,9 @@
     "src/server/boundary/egress/sanitizer.ts::describeJsonTopKeys",
     "src/server/boundary/egress/sanitizer.ts::extractSafeSealRegexMatch",
     "src/server/boundary/egress/sanitizer.ts::sanitizeHttpHeaders",
+    "src/server/boundary/external/external-canary-broker.ts::correlateExternalCanaryReceipts",
+    "src/server/boundary/external/external-canary-broker.ts::mintExternalCanaryRound",
+    "src/server/boundary/external/external-canary-broker.ts::resolveExternalCanaryBrokerConfig",
     "src/server/boundary/external/upload-browser-exec.ts::collectUploadBrowserExecWitness",
     "src/server/boundary/external/upload-browser-exec.ts::runUploadBrowserExecRound",
     "src/server/boundary/transport/broker.ts::isPublicAddress",
@@ -214,6 +217,24 @@
     "src/server/verify/script/verify-support.ts::structuralSimilarity"
   ],
   "ticketedAdditions": [
+    {
+      "key": "src/server/boundary/external/external-canary-broker.ts::correlateExternalCanaryReceipts",
+      "owner": "p2-external-http",
+      "ticket": "P2-EXTERNAL-HTTP-ORACLE-WIRING",
+      "expires": "2026-12-31"
+    },
+    {
+      "key": "src/server/boundary/external/external-canary-broker.ts::mintExternalCanaryRound",
+      "owner": "p2-external-http",
+      "ticket": "P2-EXTERNAL-HTTP-ORACLE-WIRING",
+      "expires": "2026-12-31"
+    },
+    {
+      "key": "src/server/boundary/external/external-canary-broker.ts::resolveExternalCanaryBrokerConfig",
+      "owner": "p2-external-http",
+      "ticket": "P2-EXTERNAL-HTTP-ORACLE-WIRING",
+      "expires": "2026-12-31"
+    },
     {
       "key": "src/server/boundary/external/upload-browser-exec.ts::collectUploadBrowserExecWitness",
       "owner": "p2-external-http",

@@ -65,10 +65,12 @@ import { normalizeRole, resolvePersonaIdentity, roleRank } from '../oracle-invar
 import type { ImpactStep, RoleName } from '../oracle-invariants.ts'
 import { privateModelProfiles } from '../runtime/llm/model-settings.ts'
 import { Store } from '../store.ts'
+import { createRuntimeWebsocketSend } from './kovo-scan-runtime-ws.ts'
 import {
   createCodingProveHost,
   createSwarmRpcServer,
   type CodingProveHost,
+  type CodingProveWsSend,
   type SwarmRpcBoardPort,
   type SwarmRpcServer,
 } from '../verify/coding-prove/index.ts'
@@ -1090,6 +1092,65 @@ function collectCredentialNeedles(
   return [...needles]
 }
 
+/** Default dialer: the canonical EgressGateway pinned to the in-scope origins (metadata blocked, manual redirects). */
+function runtimeEgress(allowedOrigins: readonly string[], injected: typeof fetch | undefined) {
+  const egressPolicy = {
+    allowedOrigins: [...allowedOrigins],
+    allowedPrivateHosts: [...new Set(allowedOrigins.map(o => new URL(o).hostname))],
+    followRedirects: false as const,
+    maxResponseBytes: MAX_RESPONSE_BYTES,
+  }
+  const fetchImpl: typeof fetch =
+    injected ??
+    ((input, init) => egressFetch(input instanceof Request ? input.url : input, init, egressPolicy))
+  return { egressPolicy, usingDefaultEgress: injected === undefined, fetchImpl }
+}
+
+/** Lazily seed a persona cookie jar from its wire cookies (shared by HTTP hops and `kovo.ws` upgrades). */
+function seedCookieJar(
+  jar: Map<string, string>,
+  wire: RuntimePersonaWire | undefined,
+): Map<string, string> {
+  if (jar.size === 0) Object.entries(wire?.cookies ?? {}).forEach(([k, v]) => jar.set(k, v))
+  return jar
+}
+
+/** `kovo.ws` port: the run's scope, breaker permits and persona credential headers on pinned egress. */
+function runtimeWebsocketSend(
+  run: {
+    readonly allowedOriginSet: ReadonlySet<string>
+    readonly egressPolicy: ReturnType<typeof runtimeEgress>['egressPolicy']
+    readonly breaker: OriginBudgetBreaker
+    readonly personasMap: Readonly<Record<string, RuntimePersonaWire>>
+    readonly bump: (name: string, delta?: number) => void
+    readonly now: () => number
+  },
+  jarsFor: (persona: string) => readonly [ReadonlyMap<string, string>, ReadonlyMap<string, string>],
+  isDisposed: () => boolean,
+): CodingProveWsSend {
+  return createRuntimeWebsocketSend({
+    allowedOriginSet: run.allowedOriginSet,
+    egressPolicy: run.egressPolicy,
+    acquirePermit: o => run.breaker.tryAcquireWirePermit(o),
+    personaHeaders: (persona, origin) => {
+      const [cookies, csrfJar] = jarsFor(persona)
+      const wireHeaders = run.personasMap[persona]?.headers
+      return buildHopRequestHeaders({
+        ...(wireHeaders ? { wireHeaders } : {}),
+        customHeaders: {},
+        cookie: cookieHeader(cookies),
+        csrfJar,
+        method: 'GET',
+        origin,
+      })
+    },
+    credentialNeedles: collectCredentialNeedles(run.personasMap),
+    isDisposed,
+    bump: run.bump,
+    now: run.now,
+  })
+}
+
 function normalizeAllowedOrigins(
   targetOrigin: string,
   extra?: readonly string[],
@@ -1245,19 +1306,8 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
   const targetUrl = new URL(opts.target)
   const origin = targetUrl.origin
   const { allowedOrigins, allowedOriginSet } = normalizeAllowedOrigins(origin, opts.allowedOrigins)
-  const allowedPrivateHosts = [...new Set(allowedOrigins.map(o => new URL(o).hostname))]
   const runId = opts.runId ?? `rt-${randomUUID()}`
-  // Default dialer is the canonical EgressGateway pinned to the in-scope origins (metadata blocked, manual redirects).
-  const egressPolicy = {
-    allowedOrigins: [...allowedOrigins],
-    allowedPrivateHosts,
-    followRedirects: false as const,
-    maxResponseBytes: MAX_RESPONSE_BYTES,
-  }
-  const usingDefaultEgress = opts.fetchImpl === undefined
-  const fetchImpl: typeof fetch =
-    opts.fetchImpl ??
-    ((input, init) => egressFetch(input instanceof Request ? input.url : input, init, egressPolicy))
+  const { egressPolicy, usingDefaultEgress, fetchImpl } = runtimeEgress(allowedOrigins, opts.fetchImpl)
   const now = opts.nowMs ?? Date.now
   const startedMs = now()
   const ownsBreaker = opts.originBudgetBreaker === undefined
@@ -1290,6 +1340,8 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     if (!jar) m.set(persona, (jar = new Map()))
     return jar
   }
+  const personaCookies = (persona: string): Map<string, string> =>
+    seedCookieJar(jarFor(cookieJars, persona), personasMap[persona])
   let seq = 0
   let disposed = false
   const shell = createRuntimeSandboxBinding(opts.shellSession, bump)
@@ -1310,10 +1362,7 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     let currentMethod = req.method.toUpperCase()
     let currentBody = req.body
     const wire = personasMap[persona]
-    const cookies = jarFor(cookieJars, persona)
-    if (cookies.size === 0) {
-      Object.entries(wire?.cookies ?? {}).forEach(([k, v]) => cookies.set(k, v))
-    }
+    const cookies = personaCookies(persona)
     const tenant = inferTenant(persona, wire?.tenant)
     const actorPrivilege = inferPrivilege(persona, wire?.role)
     let currentCustomHeaders: Record<string, string> = { ...req.headers }
@@ -1461,6 +1510,11 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
       ? { defaultRoundTimeoutMs: opts.proveRoundTimeoutMs }
       : {}),
     onCounter: bump,
+    sendWebsocket: runtimeWebsocketSend(
+      { allowedOriginSet, egressPolicy, breaker, personasMap, bump, now },
+      persona => [personaCookies(persona), jarFor(csrfJars, persona)],
+      () => disposed,
+    ),
   })
   const rpcServer: SwarmRpcServer | null =
     opts.rpcSocketPath && opts.rpcWorkerTokens

@@ -5,7 +5,6 @@
  *   - `http`  — brokered in-scope HTTP send (respecting persona jars + same-origin Origin parity)
  *   - `prove` — `prove.list` (dynamic kernel oracles) and `prove.run` (`CodingProveHost` 2-round verification)
  *   - `board` — `board.read` / `board.post` / `board.claim` via injected host board port
- *   - `ws`    — host-brokered WebSocket / GraphQL-over-WS conversation (`CodingProveHost.websocket`)
  *
  * Security invariants:
  *   - Per-worker bearer token authentication checked via `crypto.timingSafeEqual`;
@@ -61,8 +60,7 @@ export interface SwarmRpcHandlerDeps {
   /** Map of `workerId -> bearerToken` (at least one entry required; fail-closed if empty). */
   readonly workerTokens: Readonly<Record<string, string>>
   readonly sendHttp: (persona: string, req: RuntimeHttpRequest) => Promise<RuntimeHttpResponse>
-  readonly proveHost: Pick<CodingProveHost, 'listOracles' | 'runProofScript'> &
-    Partial<Pick<CodingProveHost, 'websocket'>>
+  readonly proveHost: Pick<CodingProveHost, 'listOracles' | 'runProofScript'>
   readonly board?: SwarmRpcBoardPort
   /** Extra credential values (cookies, API keys, auth headers) scrubbed from every RPC reply. */
   readonly credentialNeedles?: readonly string[]
@@ -202,7 +200,6 @@ function normalizeMethod(env: RpcRequestEnvelope): string {
   if (!base) return ''
   if (base.includes('.')) return base
   if (base === 'http') return 'http.send'
-  if (base === 'ws') return 'ws.send'
   if (rawAction) return `${base}.${rawAction}`
   return base
 }
@@ -324,29 +321,6 @@ export function createSwarmRpcLineHandler(
           ...(isPlainObject(params.args) ? { args: params.args } : {}),
         }
         const outcome: ProofScriptOutcome = await deps.proveHost.runProofScript(proveInput)
-        return serialize({ id, ok: true, result: outcome })
-      }
-
-      if (method === 'ws.send') {
-        if (typeof params.url !== 'string' || params.url.length === 0) {
-          return errReply(id, 'invalid_params', 'ws requires a url string')
-        }
-        if (!deps.proveHost.websocket) {
-          return errReply(id, 'unavailable', 'ws requires a CodingProveHost WebSocket broker')
-        }
-        const outcome = await deps.proveHost.websocket({
-          url: params.url,
-          ...(typeof params.persona === 'string' ? { persona: params.persona } : {}),
-          ...(typeof params.protocol === 'string' ? { protocol: params.protocol } : {}),
-          ...(params.initMessage !== undefined ? { initMessage: params.initMessage } : {}),
-          ...(params.subscribeMessage !== undefined
-            ? { subscribeMessage: params.subscribeMessage }
-            : {}),
-          ...(typeof params.untilFirstNext === 'boolean'
-            ? { untilFirstNext: params.untilFirstNext }
-            : {}),
-          ...(typeof params.timeoutMs === 'number' ? { timeoutMs: params.timeoutMs } : {}),
-        })
         return serialize({ id, ok: true, result: outcome })
       }
 

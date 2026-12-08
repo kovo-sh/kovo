@@ -53,16 +53,13 @@ import {
   type LiveDynamicDenialWitness,
 } from '../inline/live-dynamic-role-premises.ts'
 import proveDialectsRaw from './prove-dialects.data.json' with { type: 'json' }
-import type {
-  ExternalCanaryRound,
-  ExternalStaticTraversalWitness,
-} from '../../boundary/external/index.ts'
+import type { ExternalStaticTraversalWitness } from '../../boundary/external/index.ts'
 import {
   planProveWebsocket,
-  ProveExternalAdapters,
   ProveWsRequestError,
   projectProveWebsocket,
-  type CodingProveExternalOobOptions,
+  runProveTraversal,
+  traversalPreGate,
   type CodingProveTraversalInput,
   type CodingProveWsInput,
   type CodingProveWsOutcome,
@@ -322,10 +319,8 @@ export interface CodingProveHostOptions {
   readonly catalog?: ProveDialectsCatalog
   readonly defaultRoundTimeoutMs?: number
   readonly onCounter?: (name: string, delta?: number) => void
-  /** Brokered WebSocket port (`probeWebsocket`); absent => `kovo.ws` / RPC `ws` fail closed. */
+  /** Brokered WebSocket port (runtime `sendWebsocket`); absent => `kovo.ws` fails closed. */
   readonly sendWebsocket?: CodingProveWsSend
-  /** External signed OOB callback plane; when configured `oobCanary` mints ride it (fail-closed pre-gate). */
-  readonly externalOob?: CodingProveExternalOobOptions
 }
 
 interface MintEntry {
@@ -398,7 +393,6 @@ interface RoundState {
   readonly booleanPairs: BooleanMintRecord[]
   readonly exchanges: RecordedRoundExchange[]
   readonly deferred: Array<() => unknown>
-  readonly externalOob: ExternalCanaryRound[]
   readonly traversals: ExternalStaticTraversalWitness[]
   seq: number
 }
@@ -626,8 +620,6 @@ export class CodingProveHost {
   private readonly rwLock = new RouteFamilyRwLock()
   private readonly mintOracle = new HostMintedOracle()
   private readonly wsSend: CodingProveWsSend | undefined
-  private readonly external: ProveExternalAdapters
-  private externalOobSeq = 0
 
   constructor(opts: CodingProveHostOptions) {
     this.runId = opts.runId
@@ -653,25 +645,19 @@ export class CodingProveHost {
     )
     this.onCounter = opts.onCounter
     this.wsSend = opts.sendWebsocket
-    this.external = new ProveExternalAdapters(opts.externalOob)
   }
 
   /**
-   * One brokered WebSocket / GraphQL-over-WS conversation (sandbox `kovo.ws` and RPC `ws`). Scope and
-   * same-origin `Origin` are host-pinned; persona auth + redaction ride the broker port; minted secrets
-   * are substituted on egress and scrubbed on ingress when a round state is bound.
+   * One brokered WebSocket / GraphQL-over-WS conversation (sandbox `kovo.ws`). Scope and same-origin
+   * `Origin` are host-pinned; persona auth + credential scrubbing ride the runtime port; minted secrets
+   * are substituted on egress and scrubbed on ingress.
    */
-  websocket(input: CodingProveWsInput): Promise<CodingProveWsOutcome> {
-    return this.runWebsocket(input, undefined)
-  }
-
   private async runWebsocket(
     input: CodingProveWsInput,
-    state: RoundState | undefined,
+    state: RoundState,
   ): Promise<CodingProveWsOutcome> {
     this.onCounter?.('coding_prove.ws.calls')
-    const mints = state?.mints
-    const resolve = (t: string): string => (mints ? replaceHandlesRaw(t, mints) : t)
+    const resolve = (t: string): string => replaceHandlesRaw(t, state.mints)
     let req: ReturnType<typeof planProveWebsocket>
     try {
       if (!this.wsSend)
@@ -686,7 +672,7 @@ export class CodingProveHost {
       throw err
     }
     const res = await this.wsSend(req.persona ?? null, req)
-    return projectProveWebsocket(res, t => (state ? scrubMintedSecretsFromBody(t, state) : t))
+    return projectProveWebsocket(res, t => scrubMintedSecretsFromBody(t, state))
   }
 
   /** Dynamically list all oracles supported by the bound confirmation kernel and prove catalog. */
@@ -1663,7 +1649,6 @@ export class CodingProveHost {
       booleanPairs: [],
       exchanges: [],
       deferred: [],
-      externalOob: [],
       traversals: [],
       seq: 0,
     }
@@ -1710,13 +1695,6 @@ export class CodingProveHost {
           state.canaries.push({ handle, kind, plaintext })
           return handle
         }
-        if (kind === 'oobCanary' && this.external.externalOobActive) {
-          const ext = this.external.mintOob(this.runId, ++this.externalOobSeq)
-          const handle = this.mintHandle()
-          state.mints.set(handle, { handle, kind, plaintext: ext.url })
-          state.externalOob.push(ext)
-          return handle
-        }
         if (kind === 'oobCanary' || kind === 'fsSentinel') {
           const prefix = kind === 'oobCanary' ? 'kovo_oob' : 'kovo_fs'
           const plaintext = this.mintUniqueSecret(prefix, usedPlaintexts)
@@ -1760,22 +1738,18 @@ export class CodingProveHost {
       },
       ws: (req: CodingProveWsInput) => this.runWebsocket(req, state),
       externalTraversal: async (req: CodingProveTraversalInput) => {
-        const witness = await this.external.runTraversal(
-          this.targetOrigin,
-          req,
-          async (origin, path) => {
-            const ex = await this.dispatchExchange(state, 'anonymous', {
-              url: `${origin}${path}`,
-              role: 'anon',
-            })
-            return {
-              status: ex.status,
-              headers: ex.responseHeaders,
-              body: ex.responseBody,
-              receivedAt: Date.now(),
-            }
-          },
-        )
+        const witness = await runProveTraversal(this.targetOrigin, req, async (origin, path) => {
+          const ex = await this.dispatchExchange(state, 'anonymous', {
+            url: `${origin}${path}`,
+            role: 'anon',
+          })
+          return {
+            status: ex.status,
+            headers: ex.responseHeaders,
+            body: ex.responseBody,
+            receivedAt: Date.now(),
+          }
+        })
         state.traversals.push(witness)
         return Object.freeze({
           differentialHeld: witness.differentialHeld,
@@ -1880,7 +1854,7 @@ export class CodingProveHost {
       }
     }
 
-    const gate = await this.external.preGate(state.externalOob, state.traversals)
+    const gate = traversalPreGate(state.traversals)
     if (gate) {
       this.onCounter?.(`coding_prove.external.${gate.reasonCode}`)
       const pathTemplate = this.inferPathTemplate(input, state.exchanges)

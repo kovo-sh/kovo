@@ -3,10 +3,10 @@
  *   - host-brokered WebSocket / GraphQL-over-WS (`kovo.ws`, RPC `ws`) riding the single brokered
  *     `probeWebsocket` path (`boundary/transport/ws-broker.ts`): the host plans the request (scope,
  *     same-origin `Origin`, dialect plan), the injected broker port injects persona auth and redacts;
- *   - external-HTTP verification (`boundary/external`): signed external OOB callback rounds with an inert
- *     control, and the in-band static-traversal differential with a clean twin.
+ *   - external-HTTP verification (`boundary/external`): the in-band static-traversal differential with a
+ *     clean twin, riding the host's brokered HTTP exchange.
  *
- * Both external adapters are fail-closed pre-gates only: they can add rejections, never confirmations.
+ * The traversal adapter is a fail-closed pre-gate only: it can add rejections, never confirmations.
  * The verdict still comes exclusively from the untouched confirmation kernel.
  */
 import type {
@@ -20,14 +20,7 @@ import {
 } from '../../boundary/transport/ws-broker.ts'
 import {
   buildExternalStaticTraversalWitness,
-  correlateExternalCanaryReceipts,
-  mintExternalCanaryRound,
-  resolveExternalCanaryBrokerConfig,
   runExternalStaticTraversalProbe,
-  type ExternalCanaryBrokerConfig,
-  type ExternalCanaryBrokerStatus,
-  type ExternalCanaryReceipt,
-  type ExternalCanaryRound,
   type ExternalStaticTraversalWitness,
   type ExternalTraversalFetch,
   type ExternalTraversalIndicator,
@@ -188,16 +181,6 @@ export function projectProveWebsocket(
 // External-HTTP adapters
 // ---------------------------------------------------------------------------------------------
 
-export interface CodingProveExternalOobOptions {
-  /** Operator-resolved config (`resolveExternalCanaryBrokerConfig`); `hmacKey` stays host-side. */
-  readonly config: ExternalCanaryBrokerConfig
-  /** Pull receipts the external callback plane observed for the minted rounds. */
-  readonly fetchReceipts: (
-    minted: readonly ExternalCanaryRound[],
-  ) => Promise<readonly ExternalCanaryReceipt[]>
-  readonly nowMs?: () => number
-}
-
 export interface CodingProveTraversalInput {
   readonly assetPath: string
   readonly controlPath?: string
@@ -205,96 +188,41 @@ export interface CodingProveTraversalInput {
   readonly indicator: ExternalTraversalIndicator
 }
 
-export interface ExternalPreGateResult {
+interface ExternalPreGateResult {
   readonly reasonCode: string
   readonly hint: string
 }
 
-/** Per-host external adapter set; per-round state is owned by the caller's `RoundState`. */
-export class ProveExternalAdapters {
-  readonly oobStatus: ExternalCanaryBrokerStatus | null
-  private readonly oob: CodingProveExternalOobOptions | undefined
-
-  constructor(oob: CodingProveExternalOobOptions | undefined) {
-    this.oob = oob
-    this.oobStatus = oob ? resolveExternalCanaryBrokerConfig(oob.config) : null
+/** Run one external static-traversal differential through the host's brokered HTTP exchange. */
+export async function runProveTraversal(
+  origin: string,
+  input: CodingProveTraversalInput,
+  requestPage: ExternalTraversalFetch,
+): Promise<ExternalStaticTraversalWitness> {
+  if (!input || typeof input.assetPath !== 'string' || !input.indicator) {
+    throw new TypeError('kovo.externalTraversal requires assetPath and indicator')
   }
+  const probe = await runExternalStaticTraversalProbe({
+    origin,
+    assetPath: input.assetPath,
+    ...(typeof input.controlPath === 'string' ? { controlPath: input.controlPath } : {}),
+    ...(typeof input.cleanTwinPath === 'string' ? { cleanTwinPath: input.cleanTwinPath } : {}),
+    indicator: input.indicator,
+    requestPage,
+  })
+  return buildExternalStaticTraversalWitness(probe, input.indicator)
+}
 
-  /** `true` when `oobCanary` mints ride the external signed callback plane. */
-  get externalOobActive(): boolean {
-    return this.oobStatus?.configured === true
-  }
-
-  mintOob(runId: string, round: number): ExternalCanaryRound {
-    if (!this.oob || !this.oobStatus) throw new Error('external_oob_not_configured:unset')
-    return mintExternalCanaryRound({
-      status: this.oobStatus,
-      signingKey: (this.oob.config.hmacKey ?? '').trim(),
-      runId,
-      round,
-      ...(this.oob.nowMs ? { nowMs: this.oob.nowMs() } : {}),
-    })
-  }
-
-  async runTraversal(
-    origin: string,
-    input: CodingProveTraversalInput,
-    requestPage: ExternalTraversalFetch,
-  ): Promise<ExternalStaticTraversalWitness> {
-    if (!input || typeof input.assetPath !== 'string' || !input.indicator) {
-      throw new TypeError('kovo.externalTraversal requires assetPath and indicator')
-    }
-    const probe = await runExternalStaticTraversalProbe({
-      origin,
-      assetPath: input.assetPath,
-      ...(typeof input.controlPath === 'string' ? { controlPath: input.controlPath } : {}),
-      ...(typeof input.cleanTwinPath === 'string' ? { cleanTwinPath: input.cleanTwinPath } : {}),
-      indicator: input.indicator,
-      requestPage,
-    })
-    return buildExternalStaticTraversalWitness(probe, input.indicator)
-  }
-
-  /**
-   * Fail-closed pre-gate: any minted external OOB round must verify with the inert control untouched,
-   * and every traversal differential the script ran must hold. `null` = defer to the kernel.
-   */
-  async preGate(
-    minted: readonly ExternalCanaryRound[],
-    traversals: readonly ExternalStaticTraversalWitness[],
-  ): Promise<ExternalPreGateResult | null> {
-    const broken = traversals.find(w => !w.differentialHeld)
-    if (broken) {
-      return {
-        reasonCode: 'external_traversal_differential_failed',
-        hint: `external traversal rejected: ${broken.rejections.join(', ') || 'no_marker_match'}`,
-      }
-    }
-    if (minted.length === 0 || !this.oob || !this.oobStatus) return null
-    let receipts: readonly ExternalCanaryReceipt[]
-    try {
-      receipts = await this.oob.fetchReceipts(minted)
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      return {
-        reasonCode: 'external_oob_receipts_unavailable',
-        hint: `external OOB receipt fetch failed: ${msg}`,
-      }
-    }
-    const corr = correlateExternalCanaryReceipts({
-      status: this.oobStatus,
-      signingKey: (this.oob.config.hmacKey ?? '').trim(),
-      minted,
-      receipts,
-      ...(this.oob.nowMs ? { nowMs: this.oob.nowMs() } : {}),
-    })
-    if (corr.differentialHeld) return null
-    const failed = corr.rounds.find(r => !r.verified)
-    const reason =
-      corr.inertControlHits > 0 ? 'inert_control_hit' : (failed?.reasonCode ?? 'no_receipt')
-    return {
-      reasonCode: `external_oob_${reason}`,
-      hint: `external OOB correlation failed: ${reason}`,
-    }
+/**
+ * Fail-closed pre-gate: every traversal differential the script ran must hold. `null` = defer to the kernel.
+ */
+export function traversalPreGate(
+  traversals: readonly ExternalStaticTraversalWitness[],
+): ExternalPreGateResult | null {
+  const broken = traversals.find(w => !w.differentialHeld)
+  if (!broken) return null
+  return {
+    reasonCode: 'external_traversal_differential_failed',
+    hint: `external traversal rejected: ${broken.rejections.join(', ') || 'no_marker_match'}`,
   }
 }
