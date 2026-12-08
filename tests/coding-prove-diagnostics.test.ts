@@ -163,7 +163,11 @@ describe('per-hop route-family leases', () => {
       script: `(await kovo.http('alice', { method: 'DELETE', url: '/api/items/2' })).status`,
     })
     await sleep(40)
-    assert.deepEqual(order, ['POST /api/items/hold'], 'mutating explore hop yields to the prove lease')
+    assert.deepEqual(
+      order,
+      ['POST /api/items/hold'],
+      'mutating explore hop yields to the prove lease',
+    )
     releaseProve()
     await prove
     assert.equal((await explore).returnValue, 200)
@@ -257,8 +261,14 @@ describe('structured rejection diagnostics', () => {
     )
     assert.equal(out.expectedRoles?.settlement, 'tenancy')
     assert.deepEqual(out.expectedRoles?.missing, [])
-    assert.match(out.trace?.[0] ?? '', /^#1 victim \[victimSetup\] POST \/api\/records -> 409 json \| sent:\[note,slug\] seen:\[error\]$/)
-    assert.ok(!(out.trace ?? []).join('\n').includes('kovo_tc_'), 'trace never carries minted values')
+    assert.match(
+      out.trace?.[0] ?? '',
+      /^#1 victim \[victimSetup\] POST \/api\/records -> 409 json \| sent:\[note,slug\] seen:\[error\]$/,
+    )
+    assert.ok(
+      !(out.trace ?? []).join('\n').includes('kovo_tc_'),
+      'trace never carries minted values',
+    )
     assert.deepEqual(out.console, { round1: ['created 201'], round2: ['created 409'] })
   })
 
@@ -276,7 +286,10 @@ describe('structured rejection diagnostics', () => {
     assert.equal(missing.confirmed, false)
     assert.equal(missing.roundDiff, undefined)
     assert.deepEqual(missing.expectedRoles?.missing, ['probe', 'privilegedControl|control'])
-    assert.match(missing.trace?.[0] ?? '', /^#1 bob \[-\] GET \/api\/admin\/users -> 200 - \| sent:\[\] seen:\[ok\]$/)
+    assert.match(
+      missing.trace?.[0] ?? '',
+      /^#1 bob \[-\] GET \/api\/admin\/users -> 200 - \| sent:\[\] seen:\[ok\]$/,
+    )
 
     const thrown = await host.runProofScript({
       oracle: 'tenancy_canary',
@@ -364,7 +377,11 @@ describe('protocol-faithful ensureAnonControl', () => {
     assert.ok(control, 'host issued the automatic anonymous control')
     assert.equal(control.headers['next-action'], 'act_7f3a')
     assert.equal(control.headers['content-type'], 'text/plain;charset=UTF-8')
-    assert.equal(control.headers['x-debug-token'], undefined, 'non-protocol headers are never replayed')
+    assert.equal(
+      control.headers['x-debug-token'],
+      undefined,
+      'non-protocol headers are never replayed',
+    )
     assert.match(JSON.parse(control.body)[0], /^5\d\d$/, 'body envelope preserved')
   })
 
