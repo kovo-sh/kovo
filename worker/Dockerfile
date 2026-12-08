@@ -158,6 +158,7 @@ RUN chmod 0755 /opt/kovo-worker/bin \
   && chmod 0755 /opt/kovo-examples \
   && chmod 0444 /opt/kovo-examples/*.json /opt/kovo-examples/*.js \
   && test "$(KOVO_EXAMPLES=/opt/kovo-examples kovo-prove --list | wc -l)" -eq 2 \
+  && test "$(KOVO_EXAMPLES=/opt/kovo-examples kovo-prove --scripts | wc -l)" -eq 6 \
   && rg --version >/dev/null && jq --version >/dev/null
 
 ARG KOVO_WORKER_SOURCE_HASH=unknown

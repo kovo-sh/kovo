@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -383,6 +384,48 @@ describe('kovo-cli (http / prove) against the real host VerifyRpcServer', () => 
     assert.equal((await cli(['prove', '--example', 'nope'])).code, 1)
   })
 
+  test('prove --scripts lists every *.js proof-script template with its validated header', async () => {
+    const res = await cli(['prove', '--scripts'])
+    assert.equal(res.code, 0, res.stderr)
+    const rows = res.stdout.trim().split('\n')
+    const scripts = readdirSync(EXAMPLES)
+      .filter(f => f.endsWith('.js'))
+      .map(f => f.slice(0, -3))
+      .sort()
+    assert.equal(scripts.length, 6)
+    assert.deepEqual(
+      rows.map(r => r.split('\t')[0]),
+      scripts,
+    )
+    for (const row of rows) {
+      const [name, oracle, mode, args] = row.split('\t')
+      const src = readFileSync(join(EXAMPLES, `${name}.js`), 'utf8')
+      assert.ok(src.includes(`// kovo:${oracle}\n`), `${name} oracle`)
+      assert.ok(src.includes(`// kovo:${mode}\n`), `${name} mode`)
+      assert.ok(src.includes(`// kovo:${args}\n`), `${name} args`)
+    }
+    const ex = await cli(['prove', '--example', 'compute_expr'])
+    assert.equal(ex.code, 0, ex.stderr)
+    assert.equal(ex.stdout, readFileSync(join(EXAMPLES, 'compute_expr.js'), 'utf8'))
+  })
+
+  test('prove --scripts fails closed on a template without a complete kovo header', async () => {
+    const bad = join(dir, 'bad-examples')
+    rmSync(bad, { recursive: true, force: true })
+    mkdirSync(bad)
+    writeFileSync(join(bad, 'orphan.js'), '// kovo:oracle=compute_expr\nconst x = 1\n')
+    const res = await cli(['prove', '--scripts'], { KOVO_EXAMPLES: bad })
+    assert.equal(res.code, 1)
+    assert.match(res.stderr, /lacks \/\/ kovo:mode, kovo:args header/)
+    writeFileSync(
+      join(bad, 'orphan.js'),
+      '// kovo:oracle=a\n// kovo:mode=b\n// kovo:args=ok,bad-arg\n',
+    )
+    const malformed = await cli(['prove', '--example', 'orphan'], { KOVO_EXAMPLES: bad })
+    assert.equal(malformed.code, 1)
+    assert.match(malformed.stderr, /malformed kovo:args/)
+  })
+
   test('prove --op forwards the spec to the host prove.<method> kernel dispatch', async () => {
     const before = hits.length
     const spec = join(dir, 'access.json')
@@ -487,7 +530,8 @@ describe('canonical /opt/kovo-examples contract', () => {
     assert.match(df, /ripgrep jq/)
     assert.match(df, /COPY bin\/kovo-cli\.ts \/opt\/kovo-worker\/bin\/kovo-cli\.ts/)
     assert.match(df, /for mode in http prove; do ln -sf \/usr\/local\/bin\/kovo-cli/)
-    assert.match(df, /chmod 0444 \/opt\/kovo-examples\/\*\.json/)
+    assert.match(df, /chmod 0444 \/opt\/kovo-examples\/\*\.json \/opt\/kovo-examples\/\*\.js/)
+    assert.match(df, /kovo-prove --scripts \| wc -l\)" -eq 6/)
     assert.match(df, /COPY analyzers\.ts js-ast-api-explorer\.ts bridge\.ts shell-exec\.ts/)
     assert.ok(
       !/\/tmp\/[^\s]*kovo-(?:http|prove|cli)/.test(df),
