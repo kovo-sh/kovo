@@ -912,7 +912,8 @@ describe('hermetic multi-tenant loopback: Worker A -> board -> Lead Coordinator 
       vuln.result.confirmedCount >= 1,
       `expected confirmed >= 1, got ${vuln.result.confirmedCount}`,
     )
-    assert.equal(vuln.result.confirmedByOracle.bola, 1)
+    // The adapter reports the route's canonical oracle id (alias spellings like `bola` never leak into tallies).
+    assert.equal(vuln.result.confirmedByOracle.cross_tenant_read, 1)
     assert.ok((vuln.counters['lead_coordinator.leads_posted'] ?? 0) > 0, 'leadsPosted > 0')
     assert.ok((vuln.counters['lead_coordinator.facts_posted'] ?? 0) > 0, 'factsPosted > 0')
     assert.ok((vuln.counters['lead_coordinator.llm_calls'] ?? 0) > 0, 'llmCalls > 0')

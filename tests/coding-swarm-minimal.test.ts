@@ -539,6 +539,40 @@ describe('codingSwarmMinimalEngine', () => {
     }
   })
 
+  it('scores one evidence set ONCE across floor + agentic, whatever oracle alias proves it', async () => {
+    // Adversarial kernel: echoes the caller's alias spelling; the receipt is canonical over sorted evidence refs.
+    const aliasKernel = (floorConfirms: boolean): MinimalSwarmRuntime['kernel'] => ({
+      prove: async input => {
+        const isFloor = input.hypothesis.startsWith('persona differential')
+        if (isFloor && !floorConfirms) {
+          return { confirmed: false, oracle: input.oracle, reasonCode: 'insufficient_evidence' }
+        }
+        const receiptId = `run:${[...input.evidenceRefs].sort().join('+')}`
+        return { confirmed: true, oracle: input.oracle, reasonCode: 'confirmed', receiptId }
+      },
+      listOracles: () => ['bola'],
+    })
+    for (const floorConfirms of [true, false]) {
+      const llm = mockLlm(c =>
+        c.idx === 0
+          ? resp('alias re-proves', [
+              { command: `kovo-prove bola --op "a ${c.workerId}" --hypothesis h --ref ex-1 --ref ex-2` },
+              { command: `kovo-prove idor --op "b ${c.workerId}" --hypothesis h --ref ex-2 --ref ex-1` },
+              {
+                command: `kovo-prove tenancy_canary --op "c ${c.workerId}" --hypothesis h --ref ex-1 --ref ex-2`,
+              },
+            ])
+          : resp('done'),
+      )
+      const f = fakeRuntime(llm.port, { kernel: aliasKernel(floorConfirms) })
+      const r = await codingSwarmMinimalEngine.run(f.rt, { target: TARGET, budgetUsd: 1 })
+      assert.equal(r.confirmedCount, 1, `floorConfirms=${floorConfirms}`)
+      const dupes = f.counters.get('coding_swarm_minimal.confirmed.duplicate') ?? 0
+      assert.ok(dupes >= (floorConfirms ? 3 : 2), `duplicates counted: ${dupes}`)
+      assert.equal(f.counters.get('coding_swarm_minimal.confirmations.unrecorded'), undefined)
+    }
+  })
+
   it('fails the whole run closed when any single worker fails (no partial scored result)', async () => {
     const llm = mockLlm(c =>
       c.area === 'repo:svc/web'

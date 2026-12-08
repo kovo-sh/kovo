@@ -452,6 +452,45 @@ test('agentic workers: strict invalid_args, exact rejection feedback, receipt-ga
   assert.equal(f.flushes(), 1)
 })
 
+test('one evidence set scores ONCE across floor + agentic under bola / idor / tenancy_canary aliases', async () => {
+  const refs = ['ex-3', 'ex-1', 'ex-2']
+  for (const floorConfirms of [true, false]) {
+    const llm = scriptedLlm({
+      authz_tenancy: [
+        {
+          calls: ['bola', 'idor', 'tenancy_canary'].map(oracle => ({
+            name: 'prove_kernel',
+            args: { oracle, hypothesis: `alias ${oracle}`, opId: `op-${oracle}`, evidenceRefs: refs },
+          })),
+        },
+      ],
+    })
+    const f = fixture({
+      llm: llm.port,
+      snapshot: null,
+      vault: [{ method: 'GET', pathTemplate: '/api/profile' }],
+      respond: () => ({ status: 200, headers: {}, body: '{"ok":true}' }),
+      // Adversarial kernel: echoes the caller's alias spelling; the receipt is canonical over sorted refs.
+      prove: input =>
+        !floorConfirms && !input.hypothesis.startsWith('alias ')
+          ? { confirmed: false, oracle: input.oracle, reasonCode: 'no_diff' }
+          : {
+              confirmed: true,
+              oracle: input.oracle,
+              reasonCode: 'ok',
+              receiptId: `run:${[...input.evidenceRefs].sort().join('+')}`,
+            },
+    })
+    const res = await run(f)
+    assert.deepEqual([...f.proves[0]!.evidenceRefs].sort(), [...refs].sort(), 'floor evidence set')
+    assert.equal(res.confirmedCount, 1, `floorConfirms=${floorConfirms}`)
+    assert.equal(
+      f.counters.get('coding_swarm_accelerated.proof.duplicate_receipt'),
+      floorConfirms ? 3 : 2,
+    )
+  }
+})
+
 test('large tool outputs spill before append and are readable via read_scratch_slice (scratch-contained)', async () => {
   const maxBytes = resolveToolOutputMaxBytes(WINDOW)
   const big = Array.from({ length: Math.ceil((2 * maxBytes) / 20) }, (_, i) =>

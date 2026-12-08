@@ -65,7 +65,8 @@ interface JsonSchema {
 export interface AcceleratedRunLedger extends SwarmFloorLedger {
   /** Completed LLM turns across all workers. */
   turns: number
-  /** `oracle \0 receiptId` of every scored kernel confirmation (each receipt scores once run-wide). */
+  /** Canonical `receiptId` of every scored kernel confirmation, floor pre-seeded (one evidence set scores once run-wide,
+   *  whatever oracle alias proved it). */
   readonly receipts: Set<string>
 }
 
@@ -118,9 +119,6 @@ export class AcceleratedRunStop extends Error {
 /** `true` only when `signal` was aborted by a graceful {@link AcceleratedRunStop} (budget / turn budget / run end). */
 export const isGracefulStop = (signal: AbortSignal): boolean =>
   signal.aborted && signal.reason instanceof AcceleratedRunStop && signal.reason.graceful
-
-export const receiptKey = (oracle: string, receiptId: string): string =>
-  `${oracle}\u0000${receiptId}`
 
 const str = (description: string): JsonSchema => ({ type: 'string', minLength: 1, description })
 const optStr = (description: string): JsonSchema => ({ type: 'string', description })
@@ -406,12 +404,11 @@ function scoreVerdict(
   if (!v.confirmed) return reject(v.reasonCode ?? 'unspecified', v.failedStage ?? null)
   // A confirmation without a host receipt id cannot be audited: fail closed (count, never score).
   if (!v.receiptId) return reject('confirmed_without_receipt', 'receipt')
-  const key = receiptKey(v.oracle, v.receiptId)
-  if (ctx.ledger.receipts.has(key)) {
+  if (ctx.ledger.receipts.has(v.receiptId)) {
     ctx.counter('proof.duplicate_receipt')
     return { scored: false }
   }
-  ctx.ledger.receipts.add(key)
+  ctx.ledger.receipts.add(v.receiptId)
   ctx.ledger.confirmedByOracle[v.oracle] = (ctx.ledger.confirmedByOracle[v.oracle] ?? 0) + 1
   ctx.confirmed.push({
     oracle: v.oracle,

@@ -93,9 +93,8 @@ async function discoverAreas(rt: MinimalSwarmRuntime, target: string): Promise<s
   return origins.map(o => `origin:${o}`)
 }
 
-/** Host-minted receipt ids are unique per kernel verdict: oracle + receipt identifies one confirmation. */
-const confirmationKey = (c: { readonly oracle?: string; readonly receiptId?: string }) =>
-  `${c.oracle}\u0000${c.receiptId}`
+/** Canonical receipt ids identify one evidence set run-wide: the receipt alone keys a confirmation (alias-proof). */
+const confirmationKey = (c: { readonly receiptId?: string }) => c.receiptId
 
 /**
  * Consume every worker's kernel confirmations: each must be on the board with the same receipt (the board is what
@@ -191,7 +190,7 @@ async function runCodingSwarmMinimal(
         )
         continue
       }
-      // Same oracle + op confirmed twice by the floor: keep the ledger equal to the board (never double-score).
+      // Same receipt or oracle + op confirmed twice by the floor: keep the ledger equal to the board (never double-score).
       ledger.confirmedByOracle[c.oracle] = (ledger.confirmedByOracle[c.oracle] ?? 1) - 1
       counter('floor.confirmed_duplicate')
     }

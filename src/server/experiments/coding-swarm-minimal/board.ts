@@ -45,6 +45,8 @@ export class MinimalSwarmBoard {
   private readonly log: MinimalBoardEntry[] = []
   private readonly leases = new Map<string, string>()
   private readonly confirmedKeys = new Set<string>()
+  /** Canonical receipt ids already scored (run-wide, floor included): one evidence set scores once. */
+  private readonly confirmedReceipts = new Set<string>()
   private disposed = false
   private readonly onTruncated: BoardTruncationSink
 
@@ -88,12 +90,14 @@ export class MinimalSwarmBoard {
   }
 
   /**
-   * Record a kernel-settled confirmation. Returns `null` when the same oracle + subject was already confirmed, so
-   * a duplicate proof never inflates the run's confirmed count.
+   * Record a kernel-settled confirmation. Returns `null` when the same canonical receipt (one evidence set, whatever
+   * oracle alias proved it) or the same oracle + subject was already confirmed, so a duplicate proof never inflates
+   * the run's confirmed count.
    */
   markConfirmed(workerId: string, area: string, c: MinimalConfirmation): MinimalBoardEntry | null {
     const key = `${c.oracle}\u0000${c.subject}`
-    if (this.confirmedKeys.has(key)) return null
+    if (this.confirmedReceipts.has(c.receiptId) || this.confirmedKeys.has(key)) return null
+    this.confirmedReceipts.add(c.receiptId)
     this.confirmedKeys.add(key)
     return this.append({
       kind: 'confirmed',
@@ -122,6 +126,7 @@ export class MinimalSwarmBoard {
     this.log.length = 0
     this.leases.clear()
     this.confirmedKeys.clear()
+    this.confirmedReceipts.clear()
   }
 
   private append(input: Omit<MinimalBoardEntry, 'seq'>): MinimalBoardEntry {

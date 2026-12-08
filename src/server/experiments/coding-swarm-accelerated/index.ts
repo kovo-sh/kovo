@@ -32,7 +32,7 @@ import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
 import { registerExperimentEngine } from '../registry.ts'
 import { isSwarmNonAuthzOracle, runSwarmDeterministicFloor } from '../swarm-shared.ts'
 import type { SwarmFloorResult } from '../swarm-shared.ts'
-import { AcceleratedRunStop, areaWorkerTools, receiptKey } from './area-tools.ts'
+import { AcceleratedRunStop, areaWorkerTools } from './area-tools.ts'
 import type {
   AcceleratedRunLedger,
   AcceleratedStopReason,
@@ -99,7 +99,7 @@ async function runCodingSwarmAccelerated(
       shouldStop: () => !withinBudget(),
       counterPrefix: COUNTER_PREFIX,
     })
-    for (const c of floor.confirmations) ledger.receipts.add(receiptKey(c.oracle, c.receiptId))
+    for (const c of floor.confirmations) ledger.receipts.add(c.receiptId)
     counter('floor.confirmed', floor.confirmations.length)
     const llm = art.llm ?? null
     if (llm) await runAgentic(llm, seeded, floor)

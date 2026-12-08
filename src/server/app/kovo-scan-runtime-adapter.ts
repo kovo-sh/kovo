@@ -1074,9 +1074,13 @@ function createRuntimeKernelPort(deps: {
       if (v8Family === undefined && vulnClass === null) {
         return reject(input.oracle, 'oracle_not_routable', oracleNotRoutableHint(input.oracle))
       }
+      // Canonical oracle id (never the caller's alias / case / whitespace spelling): every alias of one route
+      // reports the route's canonical name, so one evidence set can never surface under two oracle names.
+      const oracle =
+        v8Family ?? resolveOracleRoute(input.oracle)?.canonical ?? input.oracle.trim().toLowerCase()
       const refs = [...new Set(input.evidenceRefs)]
       if (refs.length === 0 || refs.some(r => !recordedIds.has(r))) {
-        return reject(input.oracle, 'evidence_not_in_fact_log')
+        return reject(oracle, 'evidence_not_in_fact_log')
       }
       const res =
         v8Family !== undefined
@@ -1113,14 +1117,14 @@ function createRuntimeKernelPort(deps: {
                 },
               )
             })()
-      if (!res.confirmed) return reject(input.oracle, res.reason || 'kernel_rejected')
+      if (!res.confirmed) return reject(oracle, res.reason || 'kernel_rejected')
       bump('kernel.confirmed')
       // Canonical receipt id: reordered evidence for the same verdict maps to one id.
       const receiptId = `${runId}:${[...refs].sort().join('+')}`
       // Relay the kernel's own verdict; the adapter never mints a constant confirmation.
       return {
         confirmed: res.confirmed,
-        oracle: input.oracle,
+        oracle,
         reasonCode: res.reason,
         receiptId,
       }
