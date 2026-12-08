@@ -9,54 +9,38 @@
  *     raised it (broker refusal, sandbox misuse, body shaping).
  *   - `projectExploreValue` / `summarizeExploreExchange`: bounded, host-realm JSON projections of what the script
  *     returned and of every exchange it made. Explore mode never settles and never emits findings.
+ *   - `runExploreRound`: drives one explore round (`kovo.round === 0`) the host opened with an isolated,
+ *     unverifiable mint oracle and zero custody stamps; per-hop route-family leases are taken by the host's
+ *     dispatcher, so concurrent explore reads never serialize behind an origin-wide lease.
  */
-import { Script } from 'node:vm'
-import type { ProofScriptErrorClass } from '../../core/ports/kovo-scan-runtime.ts'
+import { type Context, Script } from 'node:vm'
+import type {
+  ExploreScriptErrorInfo,
+  ExploreScriptExchange,
+  ExploreScriptInput,
+  ExploreScriptOutcome,
+  ProofScriptErrorClass,
+} from '../../core/ports/kovo-scan-runtime.ts'
 import { formatProveValue } from './prove-console.ts'
 import { bodyDigestOf } from './prove-http-body.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
+import {
+  closeAndDrainScope,
+  isProveTimeoutError,
+  runDeferredCleanups,
+  runRoundScriptWithTimeout,
+} from './prove-round-lifecycle.ts'
+import { ProveSandboxApiMisuseError, type ProveScriptNote } from './prove-sandbox-api.ts'
+import type { VmRejectionScope } from './vm-rejection-scope.ts'
 
 /** Wrapper lines that precede the script's first line (`(async () => {` / `(async () => (`). */
 export const PROVE_SCRIPT_LINE_OFFSET = 1
 
-export interface ProveExploreInput {
-  readonly script: string
-  readonly args?: Readonly<Record<string, unknown>>
-  /** Wall-clock bound of the single round (defaults to the host's proof-round timeout). */
-  readonly timeoutMs?: number
-  /** Route family whose proof write lease the explore round holds (default `/`). */
-  readonly targetPath?: string
-}
-
-export interface ProveExploreExchange {
-  readonly exchangeId: string
-  readonly persona: string
-  readonly method: string
-  readonly path: string
-  readonly status: number
-  readonly bytes: number
-  readonly preview: string
-  /** Secret-free request body metadata (byte length + sha256), never the raw body. */
-  readonly requestBody?: { readonly bytes: number; readonly sha256: string }
-}
-
-export interface ProveScriptErrorInfo {
-  readonly name: string
-  readonly message: string
-  readonly line?: number
-  readonly errorClass: ProofScriptErrorClass
-  readonly reasonCode?: string
-}
-
-export interface ProveExploreOutcome {
-  readonly ok: boolean
-  readonly exitCode: 0 | 1
-  readonly returnValue?: unknown
-  readonly consoleLines: readonly string[]
-  readonly notes: readonly { readonly label: string; readonly detail?: string }[]
-  readonly exchanges: readonly ProveExploreExchange[]
-  readonly error?: ProveScriptErrorInfo
-}
+/** Explore-mode shapes are the runtime port's (`kernel.runExploreScript`); local aliases keep host call sites short. */
+export type ProveExploreInput = ExploreScriptInput
+export type ProveExploreExchange = ExploreScriptExchange
+export type ProveScriptErrorInfo = ExploreScriptErrorInfo
+export type ProveExploreOutcome = ExploreScriptOutcome
 
 export interface CompiledProveScript {
   readonly script: Script
@@ -186,5 +170,181 @@ export function summarizeExploreExchange(
     preview:
       preview.clippedBytes > 0 ? `${preview.text}… [+${preview.clippedBytes} bytes]` : preview.text,
     ...(ex.requestBody !== undefined ? { requestBody: bodyDigestOf(ex.requestBody) } : {}),
+  }
+}
+
+/** An explore round the host opened (`openRoundSandbox(0, ...)`): VM realm, rejection scope and round state. */
+export interface OpenedExploreRound {
+  readonly vmContext: Context
+  readonly scope: VmRejectionScope
+  readonly roundAbort: AbortController
+  readonly deferred: Array<() => unknown>
+  readonly notes: ReadonlyMap<string, ProveScriptNote>
+  readonly exchanges: readonly Parameters<typeof summarizeExploreExchange>[0][]
+  consoleSnapshot(): readonly string[]
+  scrub(text: string): string
+}
+
+export interface ExploreRoundDeps {
+  readonly timeoutMs: number
+  readonly onCounter: ((name: string, delta?: number) => void) | undefined
+  /** Structured reason of a typed host error (`undefined` for plain script errors). */
+  readonly reasonCodeOf: (err: unknown) => string | undefined
+  /** `http_error` for host transport errors, else `script_error`. */
+  readonly errorClassOf: (err: unknown) => ProofScriptErrorClass
+}
+
+const INVALID_EXPLORE_SCRIPT: ProveExploreOutcome = Object.freeze<ProveExploreOutcome>({
+  ok: false,
+  exitCode: 1,
+  consoleLines: [],
+  notes: [],
+  exchanges: [],
+  error: {
+    name: 'TypeError',
+    message: 'script must be a non-empty string of JS (or a 1-line expression) using kovo.*',
+    errorClass: 'script_error',
+    reasonCode: 'invalid_args',
+  },
+})
+
+/**
+ * Run ONE explore round to completion: compile (1-line expression allowed), execute under the round timeout,
+ * always run `kovo.defer` cleanups and drain the realm, then project console / notes / exchanges / return value.
+ * Never settles: no confirmation kernel, no `FindingSink`, no custody.
+ */
+export async function runExploreRound(
+  input: ProveExploreInput,
+  open: () => OpenedExploreRound,
+  deps: ExploreRoundDeps,
+): Promise<ProveExploreOutcome> {
+  const { timeoutMs, onCounter } = deps
+  onCounter?.('coding_prove.explore.calls')
+  if (typeof input?.script !== 'string' || input.script.trim().length === 0) {
+    return INVALID_EXPLORE_SCRIPT
+  }
+  const round = open()
+  const filename = 'kovo-explore.js'
+  let returned: unknown
+  let error: ProveScriptErrorInfo | undefined
+  try {
+    const { script } = compileProveScript(input.script, filename, true)
+    await runRoundScriptWithTimeout({
+      round: 1,
+      timeoutMs,
+      start: () =>
+        Promise.resolve(script.runInContext(round.vmContext, { timeout: timeoutMs })).then(v => {
+          returned = v
+        }),
+      scope: round.scope,
+      abort: round.roundAbort,
+      onCounter,
+    })
+    const floating = round.scope.unhandled()
+    if (floating) {
+      const code = deps.reasonCodeOf(floating.reason) ?? 'unhandled_script_rejection'
+      error = describeProveScriptError(floating.reason, filename, 'script_error', code)
+    }
+  } catch (err) {
+    error = isProveTimeoutError(err)
+      ? describeProveScriptError(err, filename, 'sandbox_timeout', 'sandbox_timeout')
+      : describeProveScriptError(err, filename, deps.errorClassOf(err), deps.reasonCodeOf(err))
+  } finally {
+    round.roundAbort.abort(new Error('explore script phase ended'))
+    await runDeferredCleanups(round.deferred, timeoutMs, onCounter)
+    await closeAndDrainScope(round.scope, timeoutMs, onCounter)
+  }
+  const clipped = (what: string) => () => onCounter?.(`coding_prove.explore_${what}_clipped`)
+  onCounter?.(
+    error
+      ? `coding_prove.explore.failed.${error.reasonCode ?? error.errorClass}`
+      : 'coding_prove.explore.ok',
+  )
+  const value = error ? undefined : projectExploreValue(returned, clipped('return_value'))
+  return {
+    ok: error === undefined,
+    exitCode: error === undefined ? 0 : 1,
+    ...(value !== undefined ? { returnValue: value } : {}),
+    consoleLines: round.consoleSnapshot(),
+    notes: [...round.notes.values()].map(n => ({ ...n })),
+    exchanges: round.exchanges.map(ex =>
+      summarizeExploreExchange(ex, t => round.scrub(t), clipped('preview')),
+    ),
+    ...(error ? { error } : {}),
+  }
+}
+
+const KOVO_HTTP_SUGAR_USAGE =
+  "kovo.http(persona, 'METHOD /path' | url, { json?, body?, headers?, role?, followRedirects? })"
+
+function isPlainRecord(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === 'object' && !Array.isArray(v)
+}
+
+/**
+ * `kovo.http` call-shape sugar shared by proof and explore rounds, resolved BEFORE the strict sandbox normalizer:
+ * a `'METHOD /path'` url string and an optional 3rd options argument fold into one request object. Returns the
+ * normalizer's `(first, second)` pair plus the caller's `followRedirects` request (the host decides if it is allowed).
+ */
+export function foldKovoHttpArgs(
+  first: unknown,
+  second: unknown,
+  third: unknown,
+): { readonly first: unknown; readonly second: unknown; readonly followRedirects: boolean } {
+  if (third !== undefined && (typeof second !== 'string' || !isPlainRecord(third))) {
+    throw new ProveSandboxApiMisuseError(
+      'kovo.http: a 3rd options argument needs (persona, url string, options object)',
+      KOVO_HTTP_SUGAR_USAGE,
+    )
+  }
+  let req = second
+  if (typeof second === 'string') {
+    const verb = /^([A-Za-z]+)\s+(\S.*)$/.exec(second.trim())
+    const url = verb ? verb[2]! : second
+    const method = verb ? verb[1]!.toUpperCase() : undefined
+    if (verb || third !== undefined) {
+      req = { ...(isPlainRecord(third) ? third : {}), url, ...(method ? { method } : {}) }
+    }
+  }
+  const reqObj = isPlainRecord(req) ? req : isPlainRecord(first) ? first : undefined
+  return { first, second: req, followRedirects: reqObj?.['followRedirects'] === true }
+}
+
+/** `kovo.get/post/put/patch/delete(persona, url, options?)` over the round's `kovo.http`. */
+export function kovoHttpVerbs(
+  http: (first: unknown, second?: unknown, third?: unknown) => Promise<unknown>,
+): Readonly<
+  Record<'get' | 'post' | 'put' | 'patch' | 'delete', (...a: unknown[]) => Promise<unknown>>
+> {
+  const verb = (method: string) => (persona: unknown, url: unknown, opts?: unknown) =>
+    http(persona, url, { ...(isPlainRecord(opts) ? opts : {}), method })
+  return {
+    get: verb('GET'),
+    post: verb('POST'),
+    put: verb('PUT'),
+    patch: verb('PATCH'),
+    delete: verb('DELETE'),
+  }
+}
+
+/** Read-only, secret-free scope metadata exposed as `kovo.origin` / `kovo.origins` / `kovo.personas`. */
+export function sandboxScopeMetadataOf(
+  origin: string,
+  origins: Iterable<string>,
+  personas: Iterable<{
+    readonly id: string
+    readonly tenant: string | null
+    readonly role: string | null
+    readonly authenticated: boolean
+  }>,
+) {
+  return {
+    origin,
+    origins: Object.freeze([...origins]),
+    personas: Object.freeze(
+      [...personas].map(p =>
+        Object.freeze({ id: p.id, tenant: p.tenant, role: p.role, authenticated: p.authenticated }),
+      ),
+    ),
   }
 }

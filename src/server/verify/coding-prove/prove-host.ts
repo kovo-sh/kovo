@@ -50,6 +50,7 @@ import {
 import { normalizeRole, roleRank } from '../../oracle-invariants.ts'
 import {
   defaultHostMintedOracle,
+  HostMintedOracle,
   type ExpressionConstructFamily,
   type HostMintedBooleanPairChallenge,
   type HostMintedExpressionChallenge,
@@ -86,17 +87,25 @@ import {
   runHostSettlementPhase,
   runRoundScriptWithTimeout,
 } from './prove-round-lifecycle.ts'
+import {
+  probeExchangeOf as probeExchange,
+  rejectedProofOutcome,
+  roundRejection,
+  type CodingProveRejection,
+  type RecordedProveExchange as RecordedRoundExchange,
+} from './prove-rejection-diagnostics.ts'
 import { settleTerminalOracle } from './prove-terminal-evidence.ts'
-import { buildProveConsole, ProveConsoleBuffer, withProveConsole } from './prove-console.ts'
+import { buildProveConsole, ProveConsoleBuffer } from './prove-console.ts'
 import {
   compileProveScript,
-  describeProveScriptError,
+  foldKovoHttpArgs,
+  sandboxScopeMetadataOf,
+  kovoHttpVerbs,
   lineSuffixOf,
-  projectExploreValue,
-  summarizeExploreExchange,
+  runExploreRound,
+  scriptLineOf,
   type ProveExploreInput,
   type ProveExploreOutcome,
-  type ProveScriptErrorInfo,
 } from './prove-explore.ts'
 import {
   describeRejection,
@@ -123,7 +132,6 @@ import {
   substituteUrlHandles,
   recordProveNote,
   tryParseJson,
-  withProveNotes,
   type ProveHttpRequest,
   type ProveScriptNote,
 } from './prove-sandbox-api.ts'
@@ -145,7 +153,7 @@ const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 
 export { RouteFamilyRwLock, routeFamilyKeyOf }
 export { DEFAULT_PROVE_DIALECTS_CATALOG, parseProveDialectsCatalog, PROVE_DIALECTS_SCHEMA }
-export type { ProveDialectEntry, ProveDialectsCatalog, ProveMintKind }
+export type { CodingProveRejection, ProveDialectEntry, ProveDialectsCatalog, ProveMintKind }
 
 export interface CodingProvePersonaInfo {
   readonly id: string
@@ -191,22 +199,6 @@ export interface CodingProveHostOptions {
   readonly sendWebsocket?: CodingProveWsSend
 }
 
-/** One rejected proof round: structured codes and the round's host-recorded exchanges (never bodies). */
-export interface CodingProveRejection {
-  readonly oracle: string
-  readonly mode: string | null
-  readonly round: 1 | 2
-  readonly reasonCode: string
-  readonly failedStage: string | null
-  readonly probe: {
-    readonly exchangeId: string
-    readonly origin: string
-    readonly method: string
-    readonly path: string
-  } | null
-  readonly exchangeIds: readonly string[]
-}
-
 interface MintEntry {
   readonly handle: string
   readonly kind: ProveMintKind | 'mathBenign' | 'booleanBase' | 'booleanTrue' | 'booleanFalse'
@@ -245,34 +237,12 @@ interface BooleanMintRecord {
   readonly challenge: HostMintedBooleanPairChallenge
 }
 
-interface RecordedRoundExchange {
-  readonly exchangeId: string
-  readonly seq: number
-  readonly origin: string
-  readonly method: string
-  readonly path: string
-  readonly pathAndQuery: string
-  readonly query: Readonly<Record<string, string>>
-  readonly rawRequestUrl: string
-  readonly rawRequestHeaders: Readonly<Record<string, string>>
-  readonly rawRequestBody: string | undefined
-  readonly requestHeaders: Readonly<Record<string, string>>
-  readonly requestBody: string | undefined
-  readonly requestJson: unknown
-  readonly status: number
-  readonly responseHeaders: Readonly<Record<string, string>>
-  readonly responseBody: string
-  readonly responseJson: unknown
-  readonly actorPersona: string
-  readonly actorTenant: string | null
-  readonly actorRole: string | null
-  readonly credentialFingerprint: string | null
-  readonly roleTag?: string
-  readonly usedHandles: readonly string[]
-}
-
 interface RoundState {
-  readonly round: 1 | 2
+  /** `0` = explore round: isolated ephemeral mint oracle, zero custody stamps, per-hop route-family leases. */
+  readonly round: 0 | 1 | 2
+  readonly explore: boolean
+  /** Proof rounds: the process host oracle `verifyFinding` checks; explore: a private, unverifiable instance. */
+  readonly oracle: HostMintedOracle
   readonly mints: Map<string, MintEntry>
   readonly canaries: CanaryMintRecord[]
   readonly mathChallenges: MathMintRecord[]
@@ -339,6 +309,20 @@ function custodyMintsOf(state: RoundState, handles: ReadonlySet<string>): ProveC
     }
   }
   return out
+}
+
+/**
+ * Protocol framing headers a host anonymous control replays (never credentials: persona auth is broker-injected
+ * and every other header is dropped). Names are the HTTP / Server Action / tRPC / GraphQL wire-protocol headers.
+ */
+const PROTOCOL_CONTROL_HEADER_RE =
+  /^(content-type|accept|next-action|next-router-state-tree|rsc|x-trpc-[a-z0-9-]+|trpc-accept|apollo-require-preflight|x-apollo-operation-name|graphql-[a-z0-9-]+)$/i
+
+/** `body` with every host-minted plaintext (canaries, arms, challenges) replaced by an empty string. */
+function blankMintedSecrets(body: string | undefined, state: RoundState): string | undefined {
+  if (body === undefined) return undefined
+  const secrets = [...state.mints.values()].map(m => m.plaintext).filter(p => p.length >= 4)
+  return secrets.reduce((out, secret) => out.split(secret).join(''), body)
 }
 
 function scrubMintedSecretsFromBody(body: unknown, state: RoundState): string {
@@ -450,6 +434,7 @@ interface RoundExecutionResult {
   readonly errorClass?: ProofScriptErrorClass | undefined
   readonly hint?: string | undefined
   readonly receipt?: Readonly<Record<string, unknown>> | undefined
+  readonly errorLine?: number | undefined
 }
 
 export class CodingProveHost {
@@ -511,12 +496,20 @@ export class CodingProveHost {
   ): Promise<CodingProveWsOutcome> {
     this.onCounter?.('coding_prove.ws.calls')
     const resolve = (t: string): string => replaceHandlesRaw(t, state.mints)
+    // Same persona gate as `kovo.http`: unknown personas fail closed before any wire write.
+    let persona: string
+    try {
+      persona = this.dispatchPersonaOf(input?.persona ?? ANONYMOUS_PERSONA)
+    } catch (err) {
+      const code = hostReasonCodeOf(err) ?? 'unknown_persona'
+      throw new ProveHttpTransportError(`kovo.ws: ${(err as Error).message}`, `ws_${code}`)
+    }
     let req: ReturnType<typeof planProveWebsocket>
     try {
       if (!this.wsSend)
         throw new ProveWsRequestError('unavailable', 'kovo.ws: no brokered WebSocket port')
       req = planProveWebsocket(
-        input,
+        { ...input, persona },
         { targetOrigin: this.targetOrigin, allowedOrigins: this.allowedOrigins },
         resolve,
       )
@@ -532,7 +525,49 @@ export class CodingProveHost {
       const msg = err instanceof Error ? err.message : String(err)
       throw new ProveHttpTransportError(`kovo.ws: ${msg}`, `ws_${transportReasonCodeOf(err)}`)
     }
+    this.recordWebsocketExchange(state, persona, input.url, req, res)
     return projectProveWebsocket(res, t => scrubMintedSecretsFromBody(t, state))
+  }
+
+  /** Record a `kovo.ws` conversation as a round exchange (`method: 'WS'`, upgrade status, frames as bodies). */
+  private recordWebsocketExchange(
+    state: RoundState,
+    persona: string,
+    rawUrl: string,
+    req: Parameters<CodingProveWsSend>[1],
+    res: Awaited<ReturnType<CodingProveWsSend>>,
+  ): void {
+    const frames = (dir: 'sent' | 'received') =>
+      (res.frames ?? []).filter(f => f.direction === dir).map(f => f.data)
+    const [sent, received] = [frames('sent').join('\n'), frames('received').join('\n')]
+    const seq = ++state.seq
+    const pInfo = this.personaInfoOf(persona)
+    const url = new URL(req.pathAndQuery, req.origin)
+    const upgradeHeaders = res.upgradeHeaders ?? {}
+    state.exchanges.push({
+      exchangeId: upgradeHeaders['x-kovo-exchange-id'] ?? `${this.runId}:r${state.round}:ws${seq}`,
+      seq,
+      origin: req.origin,
+      method: 'WS',
+      path: url.pathname,
+      pathAndQuery: req.pathAndQuery,
+      query: queryRecordOf(url),
+      rawRequestUrl: rawUrl,
+      rawRequestHeaders: {},
+      rawRequestBody: sent || undefined,
+      requestHeaders: {},
+      requestBody: sent || undefined,
+      requestJson: tryParseJson(sent),
+      status: res.upgradeStatus ?? 0,
+      responseHeaders: upgradeHeaders,
+      responseBody: received,
+      responseJson: tryParseJson(received),
+      actorPersona: persona,
+      actorTenant: pInfo.tenant,
+      actorRole: pInfo.role,
+      credentialFingerprint: this.credentialFingerprintOf(persona),
+      usedHandles: [],
+    })
   }
 
   /** Canonical routable oracles (`ORACLE_ROUTES`) plus registered kernel v8 families — every name routes. */
@@ -589,7 +624,8 @@ export class CodingProveHost {
     return `__KOVO_MINT_${randomBytes(8).toString('hex')}__`
   }
 
-  private mintUniqueSecret(prefix: string, usedPlaintexts: Set<string>): string {
+  private mintUniqueSecret(prefix: string, usedPlaintexts: Set<string>, state: RoundState): string {
+    if (state.explore) prefix = 'kovo_exp'
     for (let i = 0; i < 64; i += 1) {
       const candidate = `${prefix}_${randomBytes(16).toString('hex')}`
       if (!usedPlaintexts.has(candidate)) {
@@ -619,11 +655,11 @@ export class CodingProveHost {
     const family: ExpressionConstructFamily =
       opts.mode === 'cmdi' || opts.mode === 'ssti' ? opts.mode : 'expression'
     // The host oracle never repeats a recent product, so a fresh challenge needs no local retry loop.
-    const challenge = this.mintOracle.mintExpressionChallenge(family, '*', { runId: this.runId })
+    const challenge = state.oracle.mintExpressionChallenge(family, '*', { runId: this.runId })
     const [a, b, expected] = [challenge.operandA, challenge.operandB, challenge.expectedOutput]
     usedPlaintexts.add(expected)
     const expr = `${openDelim}${a}*${b}${closeDelim}`
-    const benignLiteral = this.mintUniqueSecret('kovo_ctl', usedPlaintexts)
+    const benignLiteral = this.mintUniqueSecret('kovo_ctl', usedPlaintexts, state)
     const exprHandle = this.mintHandle()
     const benignHandle = this.mintHandle()
     state.mints.set(exprHandle, {
@@ -667,7 +703,7 @@ export class CodingProveHost {
         baseValue: string,
         mintOpts?: { style?: BooleanPairStyle; param?: string | null },
       ) =>
-        (challenge = this.mintOracle.mintBooleanPair(baseValue, {
+        (challenge = state.oracle.mintBooleanPair(baseValue, {
           ...mintOpts,
           binding: { runId: this.runId },
         })),
@@ -725,7 +761,14 @@ export class CodingProveHost {
     state: RoundState,
     requestedPersona: string,
     rawReq: ProveHttpRequest,
+    followRedirects = false,
   ): Promise<RecordedRoundExchange> {
+    if (followRedirects && !state.explore) {
+      throw new ProveSandboxApiMisuseError(
+        'kovo.http: followRedirects is explore-only; a proof exchange pairs one request with its own response',
+        "kovo.http(persona, { url, method }) // follow a redirect with a second kovo.http on its 'location'",
+      )
+    }
     const persona = this.dispatchPersonaOf(requestedPersona)
     const signal = effectiveRoundSignal(state.signal)
     if (signal.aborted) {
@@ -765,7 +808,14 @@ export class CodingProveHost {
       resolvedHeaders[k] = replaceHandlesRaw(v, state.mints)
     }
     const resolvedBody = substituteBodyHandles(rawBody, state.mints)
-
+    // Explore: a per-hop route-family lease (read for safe verbs) yields to active `--prove` write leases without
+    // serializing concurrent explore reads; proof rounds already hold their script-wide lease.
+    const hopLease = state.explore
+      ? await this.rwLock.acquire(
+          routeFamilyKeyOf(resolvedUrl.origin, resolvedUrl.pathname),
+          READ_METHODS.has(method) ? 'read' : 'write',
+        )
+      : undefined
     let res: RuntimeHttpResponse
     try {
       res = await this.sendFn(
@@ -776,13 +826,19 @@ export class CodingProveHost {
           headers: resolvedHeaders,
           ...(resolvedBody !== undefined ? { body: resolvedBody } : {}),
           ...(rawReq.skipOrigin !== undefined ? { skipOrigin: rawReq.skipOrigin } : {}),
+          ...(followRedirects ? { followRedirects } : {}),
         },
         signal,
-        proveExchangeStamper(this.mintOracle, custodyMintsOf(state, usedHandles)),
+        // Explore rounds carry zero custody: no stamp is ever minted on the process host oracle.
+        state.explore
+          ? undefined
+          : proveExchangeStamper(this.mintOracle, custodyMintsOf(state, usedHandles)),
       )
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       throw new ProveHttpTransportError(msg, transportReasonCodeOf(err))
+    } finally {
+      hopLease?.()
     }
 
     // 204 / HEAD / header-less transports: never let an absent body or header map crash the round.
@@ -856,11 +912,20 @@ export class CodingProveHost {
         e.pathAndQuery === probe.pathAndQuery,
     )
     if (hasSameOpAnon) return
+    // Protocol-faithful control: the probe's protocol framing headers and its body envelope with every host-minted
+    // secret blanked, so framework legitimacy checks (Server Action ids, RPC content types) still pass anonymously.
+    const headers = Object.fromEntries(
+      Object.entries(probe.requestHeaders).filter(([k]) => PROTOCOL_CONTROL_HEADER_RE.test(k)),
+    )
+    const body = READ_METHODS.has(targetMethod)
+      ? undefined
+      : blankMintedSecrets(probe.requestBody, state)
     try {
       await this.dispatchExchange(state, 'anonymous', {
         method: targetMethod,
         url: `${probe.origin}${probe.pathAndQuery}`,
-        ...(!READ_METHODS.has(targetMethod) && probe.requestJson !== undefined ? { json: {} } : {}),
+        headers,
+        ...(body !== undefined ? { body } : {}),
         role: 'anon',
       })
     } catch (err) {
@@ -1428,7 +1493,7 @@ export class CodingProveHost {
    * gate). Shared by proof rounds and explore rounds so both run under exactly the same capabilities and bounds.
    */
   private openRoundSandbox(
-    round: 1 | 2,
+    round: 0 | 1 | 2,
     input: Pick<ProofScriptInput, 'args' | 'mode'>,
     usedPlaintexts: Set<string>,
     notes: Map<string, ProveScriptNote>,
@@ -1442,6 +1507,9 @@ export class CodingProveHost {
     const roundAbort = new AbortController()
     const state: RoundState = {
       round,
+      explore: round === 0,
+      // Explore never touches the process oracle: a private instance `verifyFinding` cannot verify against.
+      oracle: round === 0 ? new HostMintedOracle() : this.mintOracle,
       mints: new Map(),
       canaries: [],
       mathChallenges: [],
@@ -1455,18 +1523,27 @@ export class CodingProveHost {
       console: new ProveConsoleBuffer(t => scrubMintedSecretsFromBody(t, state), this.onCounter),
     }
 
+    const http = (personaOrReq: unknown, req?: unknown, opts?: unknown) =>
+      callGate(async () => {
+        const folded = foldKovoHttpArgs(personaOrReq, req, opts)
+        const call = normalizeProveHttpCall(folded.first, folded.second)
+        const recorded = await this.dispatchExchange(
+          state,
+          call.persona,
+          call.req,
+          folded.followRedirects,
+        )
+        return frameProveHttpResponse(
+          recorded,
+          scrubMintedSecretsFromBody(recorded.responseBody, state),
+        )
+      })
     const kovoApi = Object.freeze({
       round,
       args: Object.freeze({ ...(input.args ?? {}) }),
-      http: (personaOrReq: unknown, req?: unknown) =>
-        callGate(async () => {
-          const call = normalizeProveHttpCall(personaOrReq, req)
-          const recorded = await this.dispatchExchange(state, call.persona, call.req)
-          return frameProveHttpResponse(
-            recorded,
-            scrubMintedSecretsFromBody(recorded.responseBody, state),
-          )
-        }),
+      ...sandboxScopeMetadataOf(this.targetOrigin, this.allowedOrigins, this.personaMap.values()),
+      http,
+      ...kovoHttpVerbs(http),
       mint: (kind: ProveMintKind, mintOpts?: Record<string, unknown>) => {
         if (!ALLOWED_MINT_KINDS.has(kind)) {
           throw new ProveSandboxApiMisuseError(
@@ -1475,7 +1552,7 @@ export class CodingProveHost {
           )
         }
         if (kind === 'victimCanary' || kind === 'mutationCanary') {
-          const plaintext = this.mintUniqueSecret('kovo_tc', usedPlaintexts)
+          const plaintext = this.mintUniqueSecret('kovo_tc', usedPlaintexts, state)
           const handle = this.mintHandle()
           state.mints.set(handle, { handle, kind, plaintext })
           state.canaries.push({ handle, kind, plaintext })
@@ -1483,7 +1560,7 @@ export class CodingProveHost {
         }
         if (kind === 'oobCanary' || kind === 'fsSentinel') {
           const prefix = kind === 'oobCanary' ? 'kovo_oob' : 'kovo_fs'
-          const plaintext = this.mintUniqueSecret(prefix, usedPlaintexts)
+          const plaintext = this.mintUniqueSecret(prefix, usedPlaintexts, state)
           const handle = this.mintHandle()
           state.mints.set(handle, { handle, kind, plaintext })
           return handle
@@ -1661,6 +1738,7 @@ export class CodingProveHost {
           reasonCode: 'sandbox_api_misuse',
           errorClass: 'script_error',
           hint: err.reasonCode === 'sandbox_api_misuse' ? msg : `${err.reasonCode}: ${msg}`,
+          errorLine: scriptLineOf(err, filename),
         }
       }
       if (err instanceof ProveHttpTransportError) {
@@ -1680,6 +1758,7 @@ export class CodingProveHost {
         reasonCode: 'script_error',
         errorClass: 'script_error',
         hint: msg,
+        errorLine: scriptLineOf(err, filename),
       }
     }
     return null
@@ -1756,96 +1835,47 @@ export class CodingProveHost {
       : this.defaultRoundTimeoutMs
   }
 
-  /** Structured diagnostics of a script / host error raised during an explore round. */
-  private exploreErrorOf(err: unknown, filename: string): ProveScriptErrorInfo {
-    if (isProveTimeoutError(err)) {
-      return describeProveScriptError(err, filename, 'sandbox_timeout', 'sandbox_timeout')
-    }
-    const reasonCode = hostReasonCodeOf(err)
-    const errorClass = err instanceof ProveHttpTransportError ? 'http_error' : 'script_error'
-    return describeProveScriptError(err, filename, errorClass, reasonCode)
-  }
-
   /**
-   * Explore mode: ONE isolated sandbox round with exactly the proof rounds' capabilities (`kovo.http` / `ws` /
-   * `mint` / `defer` / `note`, buffered `console`), timeout and route-family write lease, `kovo.defer` cleanups
-   * always run. It NEVER settles: no confirmation kernel, no `FindingSink`, no confirmed finding. A 1-line
-   * expression returns its value. Console lines, notes and exchanges recorded before an error or timeout are
-   * returned with the error's script line and structured `reasonCode`.
+   * Explore mode: ONE zero-custody sandbox round (`kovo.round === 0`) with the proof rounds' capabilities
+   * (`kovo.http` / `ws` / `mint` / `defer` / `note`, buffered `console`) and timeout; `kovo.defer` cleanups always
+   * run. Its mints come from a private ephemeral oracle (`kovo_exp_*`), no exchange is custody-stamped, and each hop
+   * takes only its own route-family lease. It NEVER settles: no confirmation kernel, no finding.
    */
   async runExploreScript(input: ProveExploreInput): Promise<ProveExploreOutcome> {
-    this.onCounter?.('coding_prove.explore.calls')
-    if (typeof input?.script !== 'string' || input.script.trim().length === 0) {
-      return {
-        ok: false,
-        exitCode: 1,
-        consoleLines: [],
-        notes: [],
-        exchanges: [],
-        error: {
-          name: 'TypeError',
-          message: 'script must be a non-empty string of JS (or a 1-line expression) using kovo.*',
-          errorClass: 'script_error',
-          reasonCode: 'invalid_args',
-        },
-      }
-    }
-    const timeoutMs = this.roundTimeoutOf(input.timeoutMs)
-    const lockKey = routeFamilyKeyOf(this.targetOrigin, input.targetPath ?? '/')
-    const release = await this.rwLock.acquire(lockKey, 'write')
-    const [notes, exchanges] = [new Map<string, ProveScriptNote>(), [] as RecordedRoundExchange[]]
-    const args = input.args ? { args: input.args } : {}
-    const sandbox = this.openRoundSandbox(1, args, new Set(), notes, exchanges)
-    const { state, roundAbort, vmContext, scope } = sandbox
-    const filename = 'kovo-explore.js'
-    let returned: unknown
-    let error: ProveScriptErrorInfo | undefined
-    try {
-      const { script } = compileProveScript(input.script, filename, true)
-      await runRoundScriptWithTimeout({
-        round: 1,
-        timeoutMs,
-        start: () =>
-          Promise.resolve(script.runInContext(vmContext, { timeout: timeoutMs })).then(v => {
-            returned = v
-          }),
-        scope,
-        abort: roundAbort,
+    const args = input?.args ? { args: input.args } : {}
+    return runExploreRound(
+      input,
+      () => {
+        const [notes, exchanges] = [
+          new Map<string, ProveScriptNote>(),
+          [] as RecordedRoundExchange[],
+        ]
+        const { state, roundAbort, vmContext, scope } = this.openRoundSandbox(
+          0,
+          args,
+          new Set(),
+          notes,
+          exchanges,
+        )
+        return {
+          vmContext,
+          scope,
+          roundAbort,
+          deferred: state.deferred,
+          notes,
+          exchanges,
+          consoleSnapshot: () => state.console.snapshot(),
+          scrub: t => scrubMintedSecretsFromBody(t, state),
+        }
+      },
+      {
+        timeoutMs: this.roundTimeoutOf(input?.timeoutMs),
         onCounter: this.onCounter,
-      })
-      const floating = scope.unhandled()
-      if (floating) {
-        const code = hostReasonCodeOf(floating.reason) ?? 'unhandled_script_rejection'
-        error = describeProveScriptError(floating.reason, filename, 'script_error', code)
-      }
-    } catch (err) {
-      error = this.exploreErrorOf(err, filename)
-    } finally {
-      roundAbort.abort(new Error('explore script phase ended'))
-      try {
-        await runDeferredCleanups(state.deferred, timeoutMs, this.onCounter)
-        await closeAndDrainScope(scope, timeoutMs, this.onCounter)
-      } finally {
-        release()
-      }
-    }
-    const scrub = (t: string): string => scrubMintedSecretsFromBody(t, state)
-    const clipped = (what: string) => () => this.onCounter?.(`coding_prove.explore_${what}_clipped`)
-    this.onCounter?.(
-      error
-        ? `coding_prove.explore.failed.${error.reasonCode ?? error.errorClass}`
-        : 'coding_prove.explore.ok',
+        reasonCodeOf: hostReasonCodeOf,
+        errorClassOf: err =>
+          err instanceof ProveHttpTransportError ? 'http_error' : 'script_error',
+      },
     )
-    const value = error ? undefined : projectExploreValue(returned, clipped('return_value'))
-    return {
-      ok: error === undefined,
-      exitCode: error === undefined ? 0 : 1,
-      ...(value !== undefined ? { returnValue: value } : {}),
-      consoleLines: state.console.snapshot(),
-      notes: [...notes.values()].map(n => ({ ...n })),
-      exchanges: exchanges.map(ex => summarizeExploreExchange(ex, scrub, clipped('preview'))),
-      ...(error ? { error } : {}),
-    }
   }
 
   /**
@@ -1882,24 +1912,15 @@ export class CodingProveHost {
         round: 1 | 2,
         r: RoundExecutionResult,
         notes: Map<string, ProveScriptNote>,
-        exchanges: readonly RecordedRoundExchange[],
+        round2?: readonly RecordedRoundExchange[],
       ) => {
+        const exchanges = round2 ?? ex1
         this.onCounter?.(`coding_prove.rejected.${r.reasonCode}`)
         decisive.probe = probeExchange(exchanges)?.exchangeId ?? null
         this.onRejected?.(roundRejection(input, round, r, exchanges))
-        // Round 1's console + the rejecting round's notes (and console, when Round 2 rejected): 1-turn debugging.
-        const withR1 = withProveConsole(withProveNotes(r.hint, notes), 'round 1', console1.lines)
-        const hint = round === 2 ? withProveConsole(withR1, 'round 2', console2.lines) : withR1
-        return {
-          confirmed: false,
-          oracle: input.oracle,
-          round,
-          ...(r.pathTemplate ? { pathTemplate: r.pathTemplate } : {}),
-          ...(r.failedStage ? { failedStage: r.failedStage } : {}),
-          reasonCode: r.reasonCode,
-          ...(r.errorClass ? { errorClass: r.errorClass } : {}),
-          ...(hint ? { hint } : {}),
-        }
+        const consoles = { console1: console1.lines, console2: console2.lines }
+        const ctx = { input, round, result: r, notes, round1: ex1, onCounter: this.onCounter }
+        return rejectedProofOutcome({ ...ctx, ...consoles, ...(round2 ? { round2 } : {}) })
       }
       const [notes1, ex1] = [new Map<string, ProveScriptNote>(), [] as RecordedRoundExchange[]]
       const r1 = await this.runIsolatedRound(
@@ -1911,7 +1932,7 @@ export class CodingProveHost {
         ex1,
         console1,
       )
-      if (!r1.confirmed) return rejected(1, r1, notes1, ex1)
+      if (!r1.confirmed) return rejected(1, r1, notes1)
 
       const [notes2, ex2] = [new Map<string, ProveScriptNote>(), [] as RecordedRoundExchange[]]
       const r2 = await this.runIsolatedRound(
@@ -1948,35 +1969,6 @@ export class CodingProveHost {
     } finally {
       release()
     }
-  }
-}
-
-const probeExchange = (exchanges: readonly RecordedRoundExchange[]) =>
-  exchanges.find(e => e.roleTag === 'probe') ?? exchanges.at(-1)
-
-/** Structured rejection of one round: the probe-tagged (else last) host exchange names the rejected operation. */
-function roundRejection(
-  input: ProofScriptInput,
-  round: 1 | 2,
-  r: RoundExecutionResult,
-  exchanges: readonly RecordedRoundExchange[],
-): CodingProveRejection {
-  const probe = probeExchange(exchanges)
-  return {
-    oracle: input.oracle,
-    mode: input.mode ?? null,
-    round,
-    reasonCode: r.reasonCode,
-    failedStage: r.failedStage ?? null,
-    probe: probe
-      ? {
-          exchangeId: probe.exchangeId,
-          origin: probe.origin,
-          method: probe.method,
-          path: probe.pathAndQuery,
-        }
-      : null,
-    exchangeIds: exchanges.map(e => e.exchangeId),
   }
 }
 

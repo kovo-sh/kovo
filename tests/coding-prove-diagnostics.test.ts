@@ -1,0 +1,408 @@
+/**
+ * C40-W0-B falsifiers for `CodingProveHost`:
+ *   1. zero-custody explore: `kovo.round === 0`, ephemeral `kovo_exp_*` mints, the process host oracle untouched and
+ *      no custody stamper ever handed to the transport;
+ *   2. per-hop route-family leases: concurrent explore GETs run in parallel (no origin-wide write lease), while a
+ *      mutating explore hop still yields to an active `--prove` write lease;
+ *   3. structured rejection diagnostics: Round 2 `201 -> 409` `roundDiff`, `literalIdLint`, `expectedRoles`, `trace`,
+ *      `console`, `errorLine` / `errorSource`;
+ *   4. protocol-faithful `ensureAnonControl`: the automatic anonymous control keeps Server Action framing headers and
+ *      the body envelope (minted secrets blanked, credentials dropped) -> public-action clean twin stays unconfirmed.
+ */
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { after, describe, it } from 'node:test'
+import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { defaultHostMintedOracle } from '../src/server/proof-receipt.ts'
+import {
+  createCodingProveHost,
+  type CodingProveHostOptions,
+} from '../src/server/verify/coding-prove/index.ts'
+
+const PERSONAS: CodingProveHostOptions['personas'] = [
+  { id: 'alice', tenant: 't-a', role: 'admin', authenticated: true },
+  { id: 'bob', tenant: 't-b', role: 'member', authenticated: true },
+]
+
+const disposers: Array<() => Promise<void> | void> = []
+after(async () => {
+  for (const fn of disposers.reverse()) await fn()
+})
+
+const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
+
+describe('zero-custody explore', () => {
+  it('runs at kovo.round 0 with kovo_exp_ mints, no host-oracle touch and no custody stamper', async () => {
+    const stampers: unknown[] = []
+    const bodies: string[] = []
+    const host = createCodingProveHost({
+      runId: 'c40-explore-custody',
+      targetOrigin: 'http://127.0.0.1:9',
+      personas: PERSONAS,
+      send: async (_persona, req, _signal, custody) => {
+        stampers.push(custody)
+        bodies.push(req.body ?? '')
+        return { status: 200, headers: { 'content-type': 'application/json' }, body: '{}' }
+      },
+    })
+    const oracle = defaultHostMintedOracle as unknown as Record<string, unknown>
+    const touched: string[] = []
+    const originals = new Map<string, unknown>()
+    for (const name of ['mintExpressionChallenge', 'mintBooleanPair', 'stampBooleanPairArm']) {
+      const orig = oracle[name] as (...a: unknown[]) => unknown
+      originals.set(name, orig)
+      oracle[name] = (...a: unknown[]) => {
+        touched.push(name)
+        return orig.apply(defaultHostMintedOracle, a)
+      }
+    }
+    try {
+      const out = await host.runExploreScript({
+        script: `
+          const c = kovo.mint('victimCanary')
+          const m = kovo.mint('mathChallenge')
+          const p = kovo.mint('booleanPair', { baseValue: '7', style: 'numeric' })
+          await kovo.post('alice', '/api/notes', { json: { note: c, expr: m.expr } })
+          await kovo.http('alice', 'GET /api/notes?id=' + p.trueArm)
+          return { round: kovo.round, origin: kovo.origin, personas: kovo.personas.map(x => x.id) }
+        `,
+      })
+      assert.equal(out.ok, true, JSON.stringify(out.error))
+      assert.deepEqual(out.returnValue, {
+        round: 0,
+        origin: 'http://127.0.0.1:9',
+        personas: ['alice', 'bob'],
+      })
+      assert.equal(out.exchanges[0]?.method, 'POST')
+      assert.equal(out.exchanges[1]?.method, 'GET')
+      assert.deepEqual(touched, [], 'explore never mints on the process host oracle')
+      assert.deepEqual(stampers, [undefined, undefined], 'explore exchanges carry zero custody')
+      assert.match(bodies[0]!, /kovo_exp_[0-9a-f]+/)
+    } finally {
+      for (const [name, fn] of originals) oracle[name] = fn
+    }
+  })
+
+  it('--prove refuses followRedirects as sandbox misuse; explore forwards it to the transport', async () => {
+    const seen: RuntimeHttpRequest[] = []
+    const host = createCodingProveHost({
+      runId: 'c40-follow',
+      targetOrigin: 'http://127.0.0.1:9',
+      personas: PERSONAS,
+      send: async (_p, req) => {
+        seen.push(req)
+        return { status: 200, headers: {}, body: '{}' }
+      },
+    })
+    const prove = await host.runProofScript({
+      oracle: 'tenancy_canary',
+      script: `await kovo.http('alice', { url: '/a', followRedirects: true })`,
+    })
+    assert.equal(prove.reasonCode, 'sandbox_api_misuse')
+    assert.equal(prove.errorLine, 1)
+    assert.match(prove.errorSource ?? '', /followRedirects/)
+    assert.equal(seen.length, 0, 'refused before any wire write')
+    const explore = await host.runExploreScript({
+      script: `(await kovo.get('alice', '/a', { followRedirects: true })).status`,
+    })
+    assert.equal(explore.returnValue, 200)
+    assert.equal(seen[0]?.followRedirects, true)
+  })
+})
+
+describe('per-hop route-family leases', () => {
+  it('4 concurrent 150ms explore GETs finish in parallel (< 350ms)', async () => {
+    const host = createCodingProveHost({
+      runId: 'c40-concurrency',
+      targetOrigin: 'http://127.0.0.1:9',
+      personas: PERSONAS,
+      send: async () => {
+        await sleep(150)
+        return { status: 200, headers: {}, body: '{}' }
+      },
+    })
+    const started = Date.now()
+    const outs = await Promise.all(
+      [1, 2, 3, 4].map(() =>
+        host.runExploreScript({ script: `(await kovo.http('alice', '/api/items')).status` }),
+      ),
+    )
+    const elapsed = Date.now() - started
+    assert.deepEqual(
+      outs.map(o => o.returnValue),
+      [200, 200, 200, 200],
+    )
+    assert.ok(elapsed < 350, `explore reads serialized: ${elapsed}ms`)
+  })
+
+  it('a mutating explore hop waits for an active --prove write lease on its route family', async () => {
+    const order: string[] = []
+    let releaseProve!: () => void
+    const proveHeld = new Promise<void>(resolve => {
+      releaseProve = resolve
+    })
+    const host = createCodingProveHost({
+      runId: 'c40-yield',
+      targetOrigin: 'http://127.0.0.1:9',
+      personas: PERSONAS,
+      send: async (_p, req) => {
+        order.push(`${req.method} ${new URL(req.url).pathname}`)
+        if (req.url.endsWith('/api/items/hold')) await proveHeld
+        return { status: 200, headers: {}, body: '{}' }
+      },
+    })
+    const prove = host.runProofScript({
+      oracle: 'tenancy_canary',
+      mode: 'write',
+      targetPath: '/api/items/1',
+      script: `await kovo.http('alice', { method: 'POST', url: '/api/items/hold' })`,
+    })
+    await sleep(20)
+    const explore = host.runExploreScript({
+      script: `(await kovo.http('alice', { method: 'DELETE', url: '/api/items/2' })).status`,
+    })
+    await sleep(40)
+    assert.deepEqual(order, ['POST /api/items/hold'], 'mutating explore hop yields to the prove lease')
+    releaseProve()
+    await prove
+    assert.equal((await explore).returnValue, 200)
+    assert.ok(order.includes('DELETE /api/items/2'))
+  })
+})
+
+/** Loopback records API: POST reserves a slug forever (a replayed slug answers 409); peers can read any record. */
+async function startRecordsFixture() {
+  const records = new Map<string, { id: string; note: string }>()
+  const slugs = new Set<string>()
+  let nextId = 100
+  const srv = createServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', c => chunks.push(c as Buffer))
+    req.on('end', () => {
+      const auth = String(req.headers['x-session'] ?? '')
+      const url = new URL(req.url ?? '/', 'http://localhost')
+      const json = (status: number, val: unknown) => {
+        res.writeHead(status, { 'content-type': 'application/json' })
+        res.end(JSON.stringify(val))
+      }
+      if (!auth) return json(401, { error: 'unauthorized' })
+      if (req.method === 'POST' && url.pathname === '/api/records') {
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+          note: string
+          slug: string
+        }
+        if (slugs.has(body.slug)) return json(409, { error: 'conflict' })
+        slugs.add(body.slug)
+        const rec = { id: String(++nextId), note: body.note }
+        records.set(rec.id, rec)
+        return json(201, rec)
+      }
+      const rec = records.get(/^\/api\/records\/(\w+)$/.exec(url.pathname)?.[1] ?? '')
+      if (!rec) return json(404, { error: 'not_found' })
+      if (req.method === 'DELETE') {
+        records.delete(rec.id)
+        return json(204, {})
+      }
+      return json(200, rec)
+    })
+  })
+  await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
+  const addr = srv.address()
+  assert.ok(addr && typeof addr !== 'string')
+  disposers.push(() => new Promise<void>(resolve => srv.close(() => resolve())))
+  const rt = createKovoScanRuntime({
+    target: `http://127.0.0.1:${addr.port}`,
+    personas: {
+      victim: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'admin' },
+      peer: { headers: { 'x-session': 'tok-b' }, tenant: 'tenant-b', role: 'admin' },
+    },
+  })
+  disposers.push(() => rt.dispose())
+  return rt
+}
+
+describe('structured rejection diagnostics', () => {
+  it('Round 2 201 -> 409 divergence: roundDiff + literalIdLint + expectedRoles + trace + console', async () => {
+    const rt = await startRecordsFixture()
+    const out = await rt.kernel.runProofScript({
+      oracle: 'tenancy_canary',
+      mode: 'read',
+      targetPath: '/api/records/101',
+      script: `
+        const canary = kovo.mint('victimCanary')
+        const created = await kovo.http('victim', {
+          method: 'POST', url: '/api/records', json: { note: canary, slug: 'fixed-slug' }, role: 'victimSetup',
+        })
+        console.log('created', created.status)
+        kovo.defer(async () => { await kovo.http('victim', { method: 'DELETE', url: '/api/records/101' }) })
+        await kovo.http('victim', { url: '/api/records/101', role: 'control' })
+        await kovo.http('peer', { url: '/api/records/101', role: 'probe' })
+      `,
+    })
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.round, 2, 'Round 1 settled; Round 2 diverged')
+    assert.deepEqual(out.roundDiff, {
+      step: 1,
+      persona: 'victim',
+      method: 'POST',
+      path: '/api/records',
+      r1Status: 201,
+      r2Status: 409,
+    })
+    assert.deepEqual(
+      out.literalIdLint?.map(l => [l.step, l.segment]),
+      [[2, '101']],
+      'the hard-coded Round 1 id never came back in Round 2',
+    )
+    assert.equal(out.expectedRoles?.settlement, 'tenancy')
+    assert.deepEqual(out.expectedRoles?.missing, [])
+    assert.match(out.trace?.[0] ?? '', /^#1 victim \[victimSetup\] POST \/api\/records -> 409 json \| sent:\[note,slug\] seen:\[error\]$/)
+    assert.ok(!(out.trace ?? []).join('\n').includes('kovo_tc_'), 'trace never carries minted values')
+    assert.deepEqual(out.console, { round1: ['created 201'], round2: ['created 409'] })
+  })
+
+  it('Round 1 rejection: expectedRoles names missing tags; no roundDiff; errorLine + errorSource on script_error', async () => {
+    const host = createCodingProveHost({
+      runId: 'c40-roles',
+      targetOrigin: 'http://127.0.0.1:9',
+      personas: PERSONAS,
+      send: async () => ({ status: 200, headers: {}, body: '{"ok":true}' }),
+    })
+    const missing = await host.runProofScript({
+      oracle: 'intra_tenant_rbac',
+      script: `await kovo.http('bob', { url: '/api/admin/users' })`,
+    })
+    assert.equal(missing.confirmed, false)
+    assert.equal(missing.roundDiff, undefined)
+    assert.deepEqual(missing.expectedRoles?.missing, ['probe', 'privilegedControl|control'])
+    assert.match(missing.trace?.[0] ?? '', /^#1 bob \[-\] GET \/api\/admin\/users -> 200 - \| sent:\[\] seen:\[ok\]$/)
+
+    const thrown = await host.runProofScript({
+      oracle: 'tenancy_canary',
+      script: `const a = 1\nconst b = a.missing.field\n`,
+    })
+    assert.equal(thrown.reasonCode, 'script_error')
+    assert.equal(thrown.errorLine, 2)
+    assert.equal(thrown.errorSource, 'const b = a.missing.field')
+  })
+})
+
+/**
+ * Server Action loopback: the action endpoint answers only framed calls (`Next-Action` header, JSON array body);
+ * an unframed request is a 404 page. `publicAction` = the clean twin (anyone may invoke the action).
+ */
+async function startServerActionFixture(publicAction: boolean) {
+  const records = new Map<string, string>()
+  const anonControls: Array<{ headers: Record<string, unknown>; body: string }> = []
+  let nextId = 500
+  const srv = createServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', c => chunks.push(c as Buffer))
+    req.on('end', () => {
+      const auth = String(req.headers['x-session'] ?? '')
+      const url = new URL(req.url ?? '/', 'http://localhost')
+      const body = Buffer.concat(chunks).toString('utf8')
+      // Server Action replies use the RSC flight framing (`0:` action header row, `1:` value row).
+      const send = (status: number, val: unknown) => {
+        res.writeHead(status, { 'content-type': 'text/x-component' })
+        res.end(`0:{"a":"$@1","f":"","b":"build"}\n1:${JSON.stringify(val)}\n`)
+      }
+      if (req.method === 'POST' && url.pathname === '/api/records' && auth) {
+        const id = String(++nextId)
+        records.set(id, (JSON.parse(body) as { note: string }).note)
+        res.writeHead(201, { 'content-type': 'application/json' })
+        return res.end(JSON.stringify({ id, note: records.get(id) }))
+      }
+      if (url.pathname === '/records' && req.method === 'POST') {
+        if (!auth) anonControls.push({ headers: { ...req.headers }, body })
+        if (req.headers['next-action'] !== 'act_7f3a') return send(404, { page: 'not found' })
+        if (!auth && !publicAction) return send(401, { error: 'unauthorized' })
+        const [id] = JSON.parse(body) as [string]
+        const note = records.get(id)
+        return note === undefined ? send(404, {}) : send(200, { id, note })
+      }
+      return send(404, {})
+    })
+  })
+  await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
+  const addr = srv.address()
+  assert.ok(addr && typeof addr !== 'string')
+  disposers.push(() => new Promise<void>(resolve => srv.close(() => resolve())))
+  const rt = createKovoScanRuntime({
+    target: `http://127.0.0.1:${addr.port}`,
+    personas: {
+      victim: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'admin' },
+      peer: { headers: { 'x-session': 'tok-b' }, tenant: 'tenant-b', role: 'admin' },
+    },
+  })
+  disposers.push(() => rt.dispose())
+  return { rt, anonControls }
+}
+
+const SERVER_ACTION_SCRIPT = `
+  const canary = kovo.mint('victimCanary')
+  const created = await kovo.http('victim', {
+    method: 'POST', url: '/api/records', json: { note: canary }, role: 'victimSetup',
+  })
+  const id = JSON.parse(created.body).id
+  const frame = { 'Next-Action': 'act_7f3a', 'Content-Type': 'text/plain;charset=UTF-8', 'X-Debug-Token': 'scr1pt-set' }
+  await kovo.http('peer', { method: 'POST', url: '/records', headers: frame, body: JSON.stringify([id]), role: 'probe' })
+`
+
+describe('protocol-faithful ensureAnonControl', () => {
+  it('clean twin (public action): the framed anonymous control reaches the action and vetoes (0 FP)', async () => {
+    const { rt, anonControls } = await startServerActionFixture(true)
+    const out = await rt.kernel.runProofScript({
+      oracle: 'tenancy_canary',
+      mode: 'read',
+      script: SERVER_ACTION_SCRIPT,
+    })
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'public_route_or_anon_canary_leak', JSON.stringify(out))
+    const control = anonControls[0]
+    assert.ok(control, 'host issued the automatic anonymous control')
+    assert.equal(control.headers['next-action'], 'act_7f3a')
+    assert.equal(control.headers['content-type'], 'text/plain;charset=UTF-8')
+    assert.equal(control.headers['x-debug-token'], undefined, 'non-protocol headers are never replayed')
+    assert.match(JSON.parse(control.body)[0], /^5\d\d$/, 'body envelope preserved')
+  })
+
+  it('anonymous control blanks every host-minted secret in the replayed envelope', async () => {
+    const sent: Array<{ persona: string; req: RuntimeHttpRequest }> = []
+    const host = createCodingProveHost({
+      runId: 'c40-anon-blank',
+      targetOrigin: 'http://127.0.0.1:9',
+      personas: PERSONAS,
+      send: async (persona, req) => {
+        sent.push({ persona, req })
+        return { status: 403, headers: {}, body: '{}' }
+      },
+    })
+    await host.runProofScript({
+      oracle: 'intra_tenant_rbac',
+      script: `
+        const c = kovo.mint('mutationCanary')
+        await kovo.http('bob', { method: 'POST', url: '/act', role: 'probe',
+          headers: { 'Next-Action': 'act_1', authorization: 'Bearer script-set' }, json: { id: 'r-9', note: c } })
+      `,
+    })
+    const anon = sent.find(s => s.persona === 'anonymous')
+    assert.ok(anon, 'host issued the automatic anonymous control')
+    assert.deepEqual(JSON.parse(anon.req.body ?? ''), { id: 'r-9', note: '' })
+    assert.equal(anon.req.headers?.['Next-Action'], 'act_1')
+    assert.equal(anon.req.headers?.['authorization'], undefined, 'credentials are never replayed')
+  })
+
+  it('vulnerable twin (auth-required action, no tenant check) still confirms in both rounds', async () => {
+    const { rt, anonControls } = await startServerActionFixture(false)
+    const out = await rt.kernel.runProofScript({
+      oracle: 'tenancy_canary',
+      mode: 'read',
+      script: SERVER_ACTION_SCRIPT,
+    })
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(anonControls.length, 2)
+    assert.ok(anonControls.every(c => c.headers['next-action'] === 'act_7f3a'))
+  })
+})

@@ -13,6 +13,11 @@ export interface RuntimeHttpRequest {
   readonly body?: string
   /** When true, suppresses automatic same-origin `Origin` header injection on cookie-authenticated non-GET calls. */
   readonly skipOrigin?: boolean
+  /**
+   * Explore-mode only: the transport may follow same-scope redirects (each hop still broker-recorded). Proof rounds
+   * never set it (a proof exchange pairs one request with its own response; `--prove` refuses it as misuse).
+   */
+  readonly followRedirects?: boolean
 }
 
 export interface RuntimeHttpResponse {
@@ -144,6 +149,81 @@ export interface ProofScriptOutcome {
   readonly receipt?: Readonly<Record<string, unknown>>
   /** Host-minted id of the confirmed 2-round receipt (`<runId>:<exchangeIds>`); absent unless `confirmed`. */
   readonly receiptId?: string
+  /** Rejection only: compact per-exchange lines of the rejecting round (keys and statuses, never values). */
+  readonly trace?: readonly string[]
+  /** Rejection only, Round 2: the first step whose status diverged from Round 1. */
+  readonly roundDiff?: ProofScriptRoundDiff
+  /** Rejection only: settlement role tags the oracle needs vs the tags the rejecting round carried. */
+  readonly expectedRoles?: ProofScriptExpectedRoles
+  /** Rejection only: hard-coded id-like path segments never seen in an earlier response of the same round. */
+  readonly literalIdLint?: readonly ProofScriptLiteralIdLint[]
+  /** Rejection only: buffered (mint-scrubbed) `console.*` lines of each round that ran. */
+  readonly console?: { readonly round1: readonly string[]; readonly round2: readonly string[] }
+  /** Rejection only (`script_error`): 1-based script line of the error and its source text. */
+  readonly errorLine?: number
+  readonly errorSource?: string
+}
+
+export interface ProofScriptRoundDiff {
+  /** 1-based exchange index inside the round. */
+  readonly step: number
+  readonly persona: string | null
+  readonly method: string | null
+  readonly path: string | null
+  /** `null` when the round never reached this step. */
+  readonly r1Status: number | null
+  readonly r2Status: number | null
+}
+
+export interface ProofScriptExpectedRoles {
+  readonly settlement: string
+  readonly required: readonly string[]
+  readonly present: readonly string[]
+  readonly missing: readonly string[]
+}
+
+export interface ProofScriptLiteralIdLint {
+  readonly step: number
+  readonly segment: string
+  readonly path: string
+}
+
+/** Explore mode (`kovo-run` without `--prove`): one isolated, zero-custody round that never settles. */
+export interface ExploreScriptInput {
+  readonly script: string
+  readonly args?: Readonly<Record<string, unknown>>
+  /** Wall-clock bound of the single round (defaults to the host's proof-round timeout). */
+  readonly timeoutMs?: number
+}
+
+export interface ExploreScriptExchange {
+  readonly exchangeId: string
+  readonly persona: string
+  readonly method: string
+  readonly path: string
+  readonly status: number
+  readonly bytes: number
+  readonly preview: string
+  /** Secret-free request body metadata (byte length + sha256), never the raw body. */
+  readonly requestBody?: { readonly bytes: number; readonly sha256: string }
+}
+
+export interface ExploreScriptErrorInfo {
+  readonly name: string
+  readonly message: string
+  readonly line?: number
+  readonly errorClass: ProofScriptErrorClass
+  readonly reasonCode?: string
+}
+
+export interface ExploreScriptOutcome {
+  readonly ok: boolean
+  readonly exitCode: 0 | 1
+  readonly returnValue?: unknown
+  readonly consoleLines: readonly string[]
+  readonly notes: readonly { readonly label: string; readonly detail?: string }[]
+  readonly exchanges: readonly ExploreScriptExchange[]
+  readonly error?: ExploreScriptErrorInfo
 }
 
 export type ProofScriptVerdict = ProofScriptOutcome
@@ -286,6 +366,8 @@ export interface KovoScanRuntime {
     listOracles?(): readonly string[]
     /** Execute an isolated 2-round verification script settled strictly by the host confirmation kernel. */
     runProofScript?(input: ProofScriptInput): Promise<ProofScriptOutcome>
+    /** One zero-custody explore round (`kovo.round === 0`): never settles, never mints verifiable custody. */
+    runExploreScript?(input: ExploreScriptInput): Promise<ExploreScriptOutcome>
   }
   readonly vault: {
     listTemplates(limit?: number): readonly RuntimeWireTemplate[]
