@@ -5,12 +5,15 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { after, describe, test } from 'node:test'
 import { buildArenaPlan, parseArenaArgs } from '../scripts/arena-race.ts'
+import { parseSmokeArgs } from '../scripts/experiment-smoke.ts'
 import {
   createKovoScanRuntime,
   resolveEnabledProfilesFromDataDir,
@@ -251,7 +254,146 @@ describe('createFailoverLlmPort', () => {
   })
 })
 
+type LoopbackHandler = (body: Record<string, unknown>, res: ServerResponse) => void
+
+/** Loopback mock LLM upstream recording every request body it receives. */
+async function loopbackLlm(handler: LoopbackHandler) {
+  const bodies: Record<string, unknown>[] = []
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    const chunks: Buffer[] = []
+    req.on('data', (c: Buffer) => chunks.push(c))
+    req.on('end', () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>
+      bodies.push(body)
+      handler(body, res)
+    })
+  })
+  await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
+  const { port } = server.address() as AddressInfo
+  after(() => server.close())
+  return { endpoint: `http://127.0.0.1:${port}/openai/v1`, bodies }
+}
+
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { 'content-type': 'application/json' })
+  res.end(JSON.stringify(body))
+}
+
+const OK_RESPONSES_BODY = {
+  output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }],
+}
+/** Shape of the observed Azure-hosted DeepSeek rejection (message + structured code/param). */
+const AZURE_REASONING_400 = {
+  error: {
+    message: "Unsupported parameter: 'reasoning.effort' is not supported with this model.",
+    type: 'invalid_request_error',
+    code: 'unsupported_parameter',
+    param: 'reasoning.effort',
+  },
+}
+const realFetch = globalThis.fetch.bind(globalThis) as typeof fetch
+
+describe('createKovoScanRuntime loopback LLM transport', () => {
+  const req = { messages: [{ role: 'user' as const, content: 'hi' }] }
+
+  test('HTTP 400 unsupported reasoning.effort strips, caches, and retries once', async () => {
+    const azure = await loopbackLlm((body, res) =>
+      'reasoning' in body
+        ? sendJson(res, 400, AZURE_REASONING_400)
+        : sendJson(res, 200, OK_RESPONSES_BODY),
+    )
+    const llmConfig: RuntimeLlmProfileConfig = {
+      ...baseProfile,
+      endpoint: azure.endpoint,
+      model: 'DeepSeek-Loopback-Flash',
+      apiKey: 'sk-loopback-test',
+    }
+    const rt = createKovoScanRuntime({
+      target: 'http://127.0.0.1:9',
+      llmConfig,
+      llmFetchImpl: realFetch,
+    })
+    try {
+      assert.equal((await rt.llm!.complete(req)).text, 'ok', 'the turn succeeds after the strip')
+      assert.equal(azure.bodies.length, 2)
+      assert.deepEqual(azure.bodies[0]!.reasoning, { effort: 'medium' })
+      assert.ok(!('reasoning' in azure.bodies[1]!), 'request #2 omits reasoning')
+      assert.deepEqual(azure.bodies[1]!.input, azure.bodies[0]!.input, 'only reasoning is stripped')
+      assert.equal((await rt.llm!.complete(req)).text, 'ok')
+      assert.equal(azure.bodies.length, 3, 'the cached capability skips the 400 round-trip')
+      assert.ok(!('reasoning' in azure.bodies[2]!))
+      assert.equal(rt.counters()['llm.calls'], 2)
+    } finally {
+      rt.dispose()
+    }
+  })
+
+  test('a non-reasoning HTTP 400 is not retried and propagates', async () => {
+    const strict = await loopbackLlm((_body, res) =>
+      sendJson(res, 400, { error: { message: 'Invalid input item.', code: 'invalid_value' } }),
+    )
+    const rt = createKovoScanRuntime({
+      target: 'http://127.0.0.1:9',
+      llmConfig: { ...baseProfile, endpoint: strict.endpoint, model: 'm', apiKey: 'sk-x' },
+      llmFetchImpl: realFetch,
+    })
+    try {
+      await assert.rejects(
+        rt.llm!.complete(req),
+        (e: unknown) => e instanceof LlmUpstreamHttpError && e.status === 400,
+      )
+      assert.equal(strict.bodies.length, 1)
+    } finally {
+      rt.dispose()
+    }
+  })
+
+  test('prio-400 HTTP 402 fails over cleanly to the prio-200 loopback profile', async () => {
+    const unfunded = await loopbackLlm((_body, res) =>
+      sendJson(res, 402, { error: { message: 'Insufficient credits.' } }),
+    )
+    const funded = await loopbackLlm((_body, res) => sendJson(res, 200, OK_RESPONSES_BODY))
+    const dir = mkdtempSync(join(tmpdir(), 'kovo-priority-pool-loopback-'))
+    tempDirs.push(dir)
+    const storage = new Store(dir, { autoRecover: false })
+    try {
+      const save = (name: string, endpoint: string, model: string, priority: number) =>
+        saveModelProfile(
+          { ...baseProfile, name, endpoint, model, priority, key: `sk-${priority}-loopback` },
+          storage,
+          { skipConnectionCheck: true },
+        )
+      await save('Azure Loopback', unfunded.endpoint, 'azure-loopback', 400)
+      await save('OpenRouter Loopback', funded.endpoint, 'or-loopback', 200)
+    } finally {
+      storage.close()
+    }
+    const rt = createKovoScanRuntime({
+      target: 'http://127.0.0.1:9',
+      dataDir: dir,
+      llmFetchImpl: realFetch,
+    })
+    try {
+      assert.equal(rt.llm?.model, 'azure-loopback')
+      assert.equal((await rt.llm!.complete(req)).text, 'ok')
+      assert.equal(unfunded.bodies.length, 1, '402 is an account failure: no per-profile retry')
+      assert.equal(funded.bodies.length, 1)
+      assert.equal(rt.llm?.model, 'or-loopback')
+      assert.equal(rt.counters()['llm.profile_failovers'], 1)
+    } finally {
+      rt.dispose()
+    }
+  })
+})
+
 describe('scripts default to the full enabled priority pool', () => {
+  test('experiment-smoke --profile-filter is optional and narrows only when passed', () => {
+    const base = ['--engine', 'default', '--dry-run']
+    assert.equal(parseSmokeArgs(base).profileFilter, null)
+    assert.equal(parseSmokeArgs([...base, '--profile-filter', 'Azure']).profileFilter, 'Azure')
+    assert.throws(() => parseSmokeArgs([...base, '--profile-filter']), /needs a value/)
+  })
+
   test('arena-race defaults profileFilter to unset and only forwards an explicit filter', () => {
     const base = ['--engines', 'default', '--apps', 'app-a', '--local']
     const defaults = parseArenaArgs(base)
