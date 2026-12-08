@@ -7,7 +7,24 @@
  * constant): a round can therefore hold its lease for at most a small multiple of its own timeout, and
  * every bound that is hit emits a `coding_prove.*` counter instead of failing silently.
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { type Context, Script } from 'node:vm'
 import type { VmRejectionScope } from './vm-rejection-scope.ts'
+
+/**
+ * Signal of the `kovo.defer` cleanup currently executing (async-context scoped). Only work started from
+ * inside a host-invoked cleanup sees it; a timed-out script continuation never does, so it can never
+ * borrow the cleanup phase's live signal to issue new brokered writes.
+ */
+const cleanupSignalStore = new AsyncLocalStorage<AbortSignal>()
+
+/** The signal governing a host call: the running cleanup's own signal, else the script's round signal. */
+export function effectiveRoundSignal(scriptSignal: AbortSignal): AbortSignal {
+  return cleanupSignalStore.getStore() ?? scriptSignal
+}
+
+const noop = (): void => {}
+const nextMacrotask = (): Promise<void> => new Promise<void>(resolve => setImmediate(resolve))
 
 export class ProveSandboxTimeoutError extends Error {
   constructor(message: string) {
@@ -86,24 +103,65 @@ export async function runRoundScriptWithTimeout(opts: {
   }
 }
 
-/** Run `kovo.defer` cleanups (LIFO), bounded as a whole by `graceMs`; errors never mask the verdict. */
+/**
+ * Gate for every async `kovo.*` host capability of one round.
+ *
+ * - Halted caller (script signal aborted, or a cleanup whose own signal expired): the call parks on a
+ *   never-settling VM-realm promise that is NOT adopted by the scope, so it can neither reach the wire
+ *   nor feed a synchronous `catch`-and-retry microtask loop, and it never holds up {@link VmRejectionScope.drain}.
+ * - Live caller: the op runs through the scope with the caller's effective signal, and its settlement is
+ *   delivered only after a macrotask turn, so no `kovo.*` loop can starve the host's timeout timer.
+ */
+export function createRoundCallGate(opts: {
+  readonly vmContext: Context
+  readonly scope: Pick<VmRejectionScope, 'run'>
+  readonly scriptSignal: AbortSignal
+  readonly onCounter: Counter
+}): <T>(op: (signal: AbortSignal) => Promise<T> | T) => Promise<T> {
+  const VmPromise = new Script('Promise').runInContext(opts.vmContext) as PromiseConstructor
+  return <T>(op: (signal: AbortSignal) => Promise<T> | T): Promise<T> => {
+    const signal = effectiveRoundSignal(opts.scriptSignal)
+    if (signal.aborted) {
+      opts.onCounter?.('coding_prove.halted_call_parked')
+      return new VmPromise<T>(noop)
+    }
+    return opts.scope.run(async () => {
+      try {
+        return await op(signal)
+      } finally {
+        await nextMacrotask()
+      }
+    })
+  }
+}
+
+/**
+ * Run `kovo.defer` cleanups (LIFO), bounded as a whole by `graceMs`; errors never mask the verdict.
+ * Cleanups run under their OWN signal (never a re-armed script signal), which is aborted once the
+ * cleanup phase ends so straggling cleanup work cannot send after the round's lease is released.
+ */
 export async function runDeferredCleanups(
   deferred: readonly (() => unknown)[],
   graceMs: number,
   onCounter: Counter,
 ): Promise<void> {
   if (deferred.length === 0) return
+  const cleanupAbort = new AbortController()
   const all = (async () => {
     for (const cleanup of [...deferred].reverse()) {
       try {
-        await Promise.resolve(cleanup())
+        await cleanupSignalStore.run(cleanupAbort.signal, () => Promise.resolve().then(cleanup))
       } catch {
         onCounter?.('coding_prove.deferred_cleanup_error')
       }
     }
   })()
-  if (!(await settlesWithin(all, graceMs))) {
-    onCounter?.('coding_prove.deferred_cleanup_grace_exceeded')
+  try {
+    if (!(await settlesWithin(all, graceMs))) {
+      onCounter?.('coding_prove.deferred_cleanup_grace_exceeded')
+    }
+  } finally {
+    cleanupAbort.abort(new Error('deferred cleanup phase ended'))
   }
 }
 

@@ -57,10 +57,13 @@ import { RouteFamilyRwLock, routeFamilyKeyOf } from './route-family-lock.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import {
   closeAndDrainScope,
+  createRoundCallGate,
+  effectiveRoundSignal,
   isProveTimeoutError,
   runDeferredCleanups,
   runRoundScriptWithTimeout,
 } from './prove-round-lifecycle.ts'
+import { settleTerminalOracle } from './prove-terminal-evidence.ts'
 import { describeRejection, openVmRejectionScope } from './vm-rejection-scope.ts'
 import {
   CANONICAL_PROVE_ORACLES,
@@ -70,6 +73,7 @@ import {
   type ProveOracleRoute,
 } from './prove-oracle-routing.ts'
 import {
+  buildProveSandboxGlobals,
   extractHandles,
   frameProveHttpResponse,
   KOVO_DEFER_USAGE,
@@ -79,8 +83,11 @@ import {
   replaceHandlesRaw,
   substituteBodyHandles,
   substituteUrlHandles,
+  recordProveNote,
   tryParseJson,
+  withProveNotes,
   type ProveHttpRequest,
+  type ProveScriptNote,
 } from './prove-sandbox-api.ts'
 import type { ExternalStaticTraversalWitness } from '../../boundary/external/index.ts'
 import {
@@ -362,8 +369,10 @@ interface RoundState {
   readonly deferred: Array<() => unknown>
   readonly traversals: ExternalStaticTraversalWitness[]
   seq: number
-  /** Aborts this round's in-flight brokered sends (script timeout); swapped for a bounded one in cleanup. */
-  signal: AbortSignal
+  /** Script signal: aborted on timeout and NEVER re-armed (deferred cleanups run under their own signal). */
+  readonly signal: AbortSignal
+  /** `kovo.note` diagnostics, surfaced on non-confirmed verdicts. */
+  readonly notes: Map<string, ProveScriptNote>
 }
 
 class ProveHttpTransportError extends Error {
@@ -746,10 +755,9 @@ export class CodingProveHost {
     rawReq: ProveHttpRequest,
   ): Promise<RecordedRoundExchange> {
     const persona = this.dispatchPersonaOf(requestedPersona)
-    if (state.signal.aborted) {
-      throw new ProveHttpTransportError(
-        `round ${state.round} aborted: ${String(state.signal.reason)}`,
-      )
+    const signal = effectiveRoundSignal(state.signal)
+    if (signal.aborted) {
+      throw new ProveHttpTransportError(`round ${state.round} aborted: ${String(signal.reason)}`)
     }
     const method = (rawReq.method ?? 'GET').toUpperCase()
     const rawHeaders: Record<string, string> = {}
@@ -791,7 +799,7 @@ export class CodingProveHost {
           ...(resolvedBody !== undefined ? { body: resolvedBody } : {}),
           ...(rawReq.skipOrigin !== undefined ? { skipOrigin: rawReq.skipOrigin } : {}),
         },
-        state.signal,
+        signal,
       )
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
@@ -1434,99 +1442,15 @@ export class CodingProveHost {
   }
 
   private settleTerminalFallback(state: RoundState, input: ProofScriptInput): RoundExecutionResult {
+    const deps = {
+      kernel: this.kernel,
+      factLog: this.factLog,
+      recordedIds: this.recordedIds,
+      runId: this.runId,
+      kernelVulnClassOf: (oracle: string) => this.kernelVulnClassOf(oracle),
+    }
     const pathTemplate = this.inferPathTemplate(input, state.exchanges)
-    if (!this.factLog || state.exchanges.length === 0) {
-      return {
-        confirmed: false,
-        pathTemplate,
-        failedStage: 'oracle_not_routable',
-        reasonCode: 'oracle_not_routable',
-        hint: `Oracle "${input.oracle}" requires recorded fact-log evidence.`,
-      }
-    }
-    const refs = state.exchanges
-      .map(e => e.exchangeId)
-      .filter(id => !this.recordedIds || this.recordedIds.has(id))
-    if (refs.length === 0) {
-      return {
-        confirmed: false,
-        pathTemplate,
-        failedStage: 'evidence_not_in_fact_log',
-        reasonCode: 'evidence_not_in_fact_log',
-      }
-    }
-    const v8Family = this.kernel.terminalOracles
-      .listRegisteredV8Families()
-      .find(f => f === input.oracle)
-    if (v8Family !== undefined) {
-      const res = this.kernel.evaluateTerminalOracle(
-        this.factLog,
-        {
-          kind: 'v8_family',
-          family: v8Family,
-          rawInput: {
-            hypothesis: input.hypothesis ?? `Verified ${input.oracle}`,
-            opId: input.opId ?? null,
-            exchangeIds: refs,
-          },
-        },
-        { runId: this.runId, allowedExchangeIds: new Set(refs) },
-      )
-      return res.confirmed
-        ? {
-            confirmed: res.confirmed,
-            pathTemplate,
-            reasonCode: res.reason,
-            receipt: { oracle: input.oracle, exchangeIds: refs },
-          }
-        : {
-            confirmed: false,
-            pathTemplate,
-            failedStage: res.reason,
-            reasonCode: res.reason,
-          }
-    }
-    const vulnClass = this.kernelVulnClassOf(input.oracle)
-    if (vulnClass === null) {
-      return {
-        confirmed: false,
-        pathTemplate,
-        failedStage: 'oracle_not_routable',
-        reasonCode: 'oracle_not_routable',
-        hint: oracleNotRoutableHint(input.oracle),
-      }
-    }
-    const last = state.exchanges[state.exchanges.length - 1]!
-    const res = this.kernel.evaluateTerminalOracle(
-      this.factLog,
-      {
-        kind: 'single_hop',
-        receipt: {
-          vulnClass,
-          target: {
-            origin: last.origin,
-            method: last.method,
-            pathAndQuery: last.pathAndQuery,
-          },
-          exchangeIds: refs,
-          claimedDelta: input.hypothesis ?? `Verified ${input.oracle}`,
-        },
-      },
-      { runId: this.runId, allowedExchangeIds: new Set(refs) },
-    )
-    return res.confirmed
-      ? {
-          confirmed: res.confirmed,
-          pathTemplate,
-          reasonCode: res.reason,
-          receipt: { oracle: input.oracle, exchangeIds: refs },
-        }
-      : {
-          confirmed: false,
-          pathTemplate,
-          failedStage: res.reason,
-          reasonCode: res.reason,
-        }
+    return settleTerminalOracle(deps, input, state.exchanges, pathTemplate)
   }
 
   private async runIsolatedRound(
@@ -1534,6 +1458,7 @@ export class CodingProveHost {
     input: ProofScriptInput,
     usedPlaintexts: Set<string>,
     timeoutMs: number,
+    notes: Map<string, ProveScriptNote>,
   ): Promise<RoundExecutionResult> {
     const roundAbort = new AbortController()
     const state: RoundState = {
@@ -1547,13 +1472,14 @@ export class CodingProveHost {
       traversals: [],
       seq: 0,
       signal: roundAbort.signal,
+      notes,
     }
 
     const kovoApi = Object.freeze({
       round,
       args: Object.freeze({ ...(input.args ?? {}) }),
       http: (personaOrReq: unknown, req?: unknown) =>
-        scope.run(async () => {
+        callGate(async () => {
           const call = normalizeProveHttpCall(personaOrReq, req)
           const recorded = await this.dispatchExchange(state, call.persona, call.req)
           return frameProveHttpResponse(
@@ -1616,9 +1542,9 @@ export class CodingProveHost {
           falseArm: rec.falseHandle,
         })
       },
-      ws: (req: CodingProveWsInput) => scope.run(() => this.runWebsocket(req, state)),
+      ws: (req: CodingProveWsInput) => callGate(() => this.runWebsocket(req, state)),
       externalTraversal: (req: CodingProveTraversalInput) =>
-        scope.run(async () => {
+        callGate(async () => {
           const witness = await runProveTraversal(this.targetOrigin, req, async (origin, path) => {
             const ex = await this.dispatchExchange(state, 'anonymous', {
               url: `${origin}${path}`,
@@ -1643,35 +1569,23 @@ export class CodingProveHost {
         }
         state.deferred.push(fn as () => unknown)
       },
+      note: (label: unknown, detail?: unknown) => recordProveNote(state.notes, label, detail),
     })
 
-    const sandbox = Object.create(null) as Record<string, unknown>
-    sandbox.kovo = kovoApi
-    sandbox.URL = URL
-    sandbox.URLSearchParams = URLSearchParams
-    sandbox.JSON = JSON
-    sandbox.Math = Math
-    sandbox.Number = Number
-    sandbox.String = String
-    sandbox.Boolean = Boolean
-    sandbox.Array = Array
-    sandbox.Object = Object
-    sandbox.Map = Map
-    sandbox.Set = Set
-    sandbox.RegExp = RegExp
-    sandbox.Date = Date
-    sandbox.Error = Error
-    sandbox.TypeError = TypeError
-    sandbox.encodeURIComponent = encodeURIComponent
-    sandbox.decodeURIComponent = decodeURIComponent
-    sandbox.btoa = btoa
-    sandbox.atob = atob
+    const sandbox = buildProveSandboxGlobals(kovoApi)
 
     const vmContext = createContext(sandbox, {
       codeGeneration: { strings: false, wasm: false },
     })
     // Floating script rejections stay attributable to this round's realm and never crash the host.
     const scope = openVmRejectionScope(vmContext)
+    // Every async kovo.* call: halted callers park (no wire, no microtask spin); settlements yield a macrotask.
+    const callGate = createRoundCallGate({
+      vmContext,
+      scope,
+      scriptSignal: state.signal,
+      onCounter: this.onCounter,
+    })
 
     try {
       const wrappedSource = `(async () => {\n${input.script}\n})()`
@@ -1737,8 +1651,8 @@ export class CodingProveHost {
         hint: msg,
       }
     } finally {
-      // In-flight script sends were aborted + drained above; cleanups get their own bounded signal.
-      if (state.signal.aborted) state.signal = AbortSignal.timeout(timeoutMs)
+      // In-flight script sends were aborted + drained above; the script signal stays aborted (timed-out
+      // continuations park), while cleanups run under their own async-context-scoped signal.
       await runDeferredCleanups(state.deferred, timeoutMs, this.onCounter)
       // Nothing may still be on the wire when the caller releases the route-family write lease.
       await closeAndDrainScope(scope, timeoutMs, this.onCounter)
@@ -1825,35 +1739,27 @@ export class CodingProveHost {
     const release = await this.rwLock.acquire(lockKey, isReadOnly ? 'read' : 'write')
     const usedPlaintexts = new Set<string>()
     try {
-      const r1 = await this.runIsolatedRound(1, input, usedPlaintexts, timeoutMs)
-      if (!r1.confirmed) {
-        this.onCounter?.(`coding_prove.rejected.${r1.reasonCode}`)
+      const rejected = (round: 1 | 2, r: RoundExecutionResult, notes: Map<string, ProveScriptNote>) => {
+        this.onCounter?.(`coding_prove.rejected.${r.reasonCode}`)
+        const hint = withProveNotes(r.hint, notes)
         return {
           confirmed: false,
           oracle: input.oracle,
-          round: 1,
-          ...(r1.pathTemplate ? { pathTemplate: r1.pathTemplate } : {}),
-          ...(r1.failedStage ? { failedStage: r1.failedStage } : {}),
-          reasonCode: r1.reasonCode,
-          ...(r1.errorClass ? { errorClass: r1.errorClass } : {}),
-          ...(r1.hint ? { hint: r1.hint } : {}),
+          round,
+          ...(r.pathTemplate ? { pathTemplate: r.pathTemplate } : {}),
+          ...(r.failedStage ? { failedStage: r.failedStage } : {}),
+          reasonCode: r.reasonCode,
+          ...(r.errorClass ? { errorClass: r.errorClass } : {}),
+          ...(hint ? { hint } : {}),
         }
       }
+      const notes1 = new Map<string, ProveScriptNote>()
+      const r1 = await this.runIsolatedRound(1, input, usedPlaintexts, timeoutMs, notes1)
+      if (!r1.confirmed) return rejected(1, r1, notes1)
 
-      const r2 = await this.runIsolatedRound(2, input, usedPlaintexts, timeoutMs)
-      if (!r2.confirmed) {
-        this.onCounter?.(`coding_prove.rejected.${r2.reasonCode}`)
-        return {
-          confirmed: false,
-          oracle: input.oracle,
-          round: 2,
-          ...(r2.pathTemplate ? { pathTemplate: r2.pathTemplate } : {}),
-          ...(r2.failedStage ? { failedStage: r2.failedStage } : {}),
-          reasonCode: r2.reasonCode,
-          ...(r2.errorClass ? { errorClass: r2.errorClass } : {}),
-          ...(r2.hint ? { hint: r2.hint } : {}),
-        }
-      }
+      const notes2 = new Map<string, ProveScriptNote>()
+      const r2 = await this.runIsolatedRound(2, input, usedPlaintexts, timeoutMs, notes2)
+      if (!r2.confirmed) return rejected(2, r2, notes2)
 
       this.onCounter?.('coding_prove.confirmed')
       const resolvedPath = r2.pathTemplate ?? r1.pathTemplate

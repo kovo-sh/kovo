@@ -11,6 +11,7 @@ const MINT_HANDLE_RE = /__KOVO_MINT_[a-f0-9]{16}__/g
 const KOVO_HTTP_USAGE =
   'kovo.http(persona, url | { url, method?, headers?, body?, json?, skipOrigin?, role? }) or kovo.http({ persona, url, method?, headers?, body?, json?, skipOrigin?, role? })'
 export const KOVO_DEFER_USAGE = 'kovo.defer(fn: () => unknown | Promise<unknown>)'
+const KOVO_NOTE_USAGE = 'kovo.note(label: string, detail?: unknown)'
 
 export function kovoMintUsage(kinds: Iterable<string>): string {
   return `kovo.mint(kind, opts?) with kind one of: [${[...kinds].join(', ')}]`
@@ -200,4 +201,83 @@ export function substituteBodyHandles(
     return JSON.stringify(replaceHandlesInJsonValue(parsed, mints))
   }
   return replaceHandlesRaw(rawBody, mints)
+}
+
+/**
+ * Proof-script VM globals: a frozen-API `kovo` object plus standard, side-effect-free intrinsics
+ * (`TextEncoder` / `TextDecoder` for byte-level request shaping). No timers, no I/O, no `process`.
+ */
+export function buildProveSandboxGlobals(kovo: object): Record<string, unknown> {
+  const sandbox = Object.create(null) as Record<string, unknown>
+  Object.assign(sandbox, {
+    kovo,
+    URL,
+    URLSearchParams,
+    TextEncoder,
+    TextDecoder,
+    JSON,
+    Math,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    Map,
+    Set,
+    RegExp,
+    Date,
+    Error,
+    TypeError,
+    encodeURIComponent,
+    decodeURIComponent,
+    btoa,
+    atob,
+  })
+  return sandbox
+}
+
+/** One diagnostic note a script recorded via `kovo.note(label, detail?)`. */
+export interface ProveScriptNote {
+  readonly label: string
+  readonly detail?: string
+}
+
+function describeNoteDetail(detail: unknown): string | undefined {
+  if (detail === undefined) return undefined
+  if (typeof detail === 'string') return detail
+  try {
+    return JSON.stringify(detail) ?? String(detail)
+  } catch {
+    return String(detail)
+  }
+}
+
+/**
+ * Record a non-failing diagnostic note (latest detail per label wins, so a note inside a retry loop
+ * updates in place instead of growing the round's state). Misuse is a `sandbox_api_misuse`.
+ */
+export function recordProveNote(
+  notes: Map<string, ProveScriptNote>,
+  label: unknown,
+  detail?: unknown,
+): void {
+  if (typeof label !== 'string' || label.trim().length === 0) {
+    throw new ProveSandboxApiMisuseError('kovo.note requires a non-empty string label', KOVO_NOTE_USAGE)
+  }
+  const key = label.trim()
+  const text = describeNoteDetail(detail)
+  notes.delete(key)
+  notes.set(key, text === undefined ? { label: key } : { label: key, detail: text })
+}
+
+/** Append recorded notes to a non-confirmed verdict hint (notes only hold script-visible values). */
+export function withProveNotes(
+  hint: string | undefined,
+  notes: ReadonlyMap<string, ProveScriptNote>,
+): string | undefined {
+  if (notes.size === 0) return hint
+  const rendered = [...notes.values()]
+    .map(n => (n.detail === undefined ? n.label : `${n.label}=${n.detail}`))
+    .join('; ')
+  return [hint, `script notes: ${rendered}`].filter(Boolean).join(' | ')
 }
