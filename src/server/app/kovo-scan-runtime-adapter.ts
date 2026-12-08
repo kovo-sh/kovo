@@ -51,6 +51,12 @@ import {
 import { CSRF_HEADER_NAMES, CapturedWireVault } from '../engine/captured-wire-vault.ts'
 import { LiveRoleDenialLedger } from '../engine/live-role-denial-ledger.ts'
 import type { ProjectCodingSurfaceResult } from './coding-surface-projector.ts'
+import type { CoverageSummary } from '../core/coverage/coverage-summary.ts'
+import type { ResponseExchange } from '../discovery/blackbox/response-frontier-extractor.ts'
+import {
+  createRuntimeCoverageBinding,
+  type HostedRuntimeCoveragePort,
+} from './kovo-scan-runtime-coverage.ts'
 import {
   createRuntimeSandboxBinding,
   type RuntimeShellSession,
@@ -104,6 +110,8 @@ export interface RuntimePersonaSummary {
 export interface RuntimeBrowserPage {
   goto(url: string): Promise<{ status(): number } | null>
   title(): Promise<string>
+  /** Rendered document HTML (Playwright `Page.content`); mined for coverage discovery edges when present. */
+  content?(): Promise<string>
 }
 
 export type RuntimeReasoningEffort = 'low' | 'medium' | 'high'
@@ -247,6 +255,8 @@ export interface KovoScanRuntimeOptions {
   /** Host LLM spend meter in USD; added to adapter-tracked LLM spend. */
   readonly spendMeter?: () => number
   readonly nowMs?: () => number
+  /** Prior `rt.coverage.exportSnapshot()` (untrusted JSON) to resume the open coverage frontier (`--resume-run`). */
+  readonly coverageResume?: unknown
 }
 
 export interface HostedKovoScanRuntime extends KovoScanRuntime {
@@ -262,6 +272,9 @@ export interface HostedKovoScanRuntime extends KovoScanRuntime {
     listOracles(): readonly string[]
     runProofScript(input: ProofScriptInput): Promise<ProofScriptOutcome>
   }
+  /** Host-owned earned-completion ledger + quiescence barrier (C39), fed passively by every host port. */
+  readonly coverage: HostedRuntimeCoveragePort
+  getCoverageSummary(): CoverageSummary
   originBudgetSnapshot(): readonly OriginBudgetSnapshot[]
   counters(): Readonly<Record<string, number>>
   dispose(): void
@@ -1006,6 +1019,7 @@ async function executeSingleHop(params: {
 function createRuntimeRepoPort(
   repoDir: string | null,
   bump: (name: string, delta?: number) => void,
+  onRead: (relPath: string) => void,
 ): HostedRepoPort | null {
   if (repoDir === null) return null
   return {
@@ -1022,6 +1036,7 @@ function createRuntimeRepoPort(
       bump(slice === null ? 'repo.jail_refused' : 'repo.slices_read')
       if (slice === null)
         throw new Error(`repo.readSlice refused path outside the jail: ${relPath}`)
+      onRead(relPath)
       return slice
     },
     listFiles: async (prefix?: string) => {
@@ -1289,6 +1304,8 @@ function createRuntimeBrowserPort(deps: {
   readonly browserPages?: Readonly<Record<string, RuntimeBrowserPage>>
   readonly send: (persona: string, req: RuntimeHttpRequest) => Promise<RuntimeHttpResponse>
   readonly bump: (name: string, delta?: number) => void
+  /** Attached-page navigations (HTTP fallbacks are observed by the broker itself). */
+  readonly observePage: (exchange: ResponseExchange) => void
 }): KovoScanRuntime['browser'] {
   return {
     async navigate(persona: string, url: string) {
@@ -1300,7 +1317,11 @@ function createRuntimeBrowserPort(deps: {
         }
         const res = await page.goto(abs.href)
         deps.bump('browser.page_navigations')
-        return { status: res?.status() ?? 0, title: await page.title() }
+        const status = res?.status() ?? 0
+        if (page.content) {
+          deps.observePage({ url: abs.href, status, headers: {}, body: await page.content() })
+        }
+        return { status, title: await page.title() }
       }
       deps.bump('browser.http_fallback')
       const res = await deps.send(persona, { method: 'GET', url })
@@ -1368,6 +1389,70 @@ function resolveRedirectHop(
   return { url: nextUrl, method, body: params.body, customHeaders: params.customHeaders }
 }
 
+/** Record one broker hop into the fact log, role-denial ledger, wire vault, and coverage discovery frontier. */
+function recordRuntimeHop(
+  run: {
+    readonly factLog: HostFactLog
+    readonly recordedIds: Set<string>
+    readonly ledger: LiveRoleDenialLedger
+    readonly vault: CapturedWireVault
+    readonly observe: (exchange: ResponseExchange) => void
+    readonly now: () => number
+  },
+  hop: {
+    readonly exchangeId: string
+    readonly url: URL
+    readonly method: string
+    readonly headers: Record<string, string>
+    readonly body: string | undefined
+    readonly res: {
+      readonly status: number
+      readonly respHeaders: Record<string, string>
+      readonly body: string
+    }
+    readonly persona: string
+    readonly wire: RuntimePersonaWire | undefined
+    readonly tenant: string | null
+    readonly actorPrivilege: RoleName | null
+    readonly startedAt: number
+  },
+): void {
+  const { exchangeId, url, method, headers, res, persona, tenant, actorPrivilege } = hop
+  const pathAndQuery = `${url.pathname}${url.search}`
+  const status = res.status
+  const common = { exchangeId, origin: url.origin, method, pathAndQuery, status, requestHeaders: headers }
+  const requestBody = hop.body ?? null
+  run.factLog.recordExchange({
+    ...common,
+    op: 'http',
+    url: url.href,
+    rawRequestBody: requestBody,
+    responseHeaders: res.respHeaders,
+    rawResponseBody: res.body,
+    actor: persona,
+    actorTenant: tenant,
+    ...(actorPrivilege ? { actorPrivilege } : {}),
+    startedAt: hop.startedAt,
+    endedAt: run.now(),
+  })
+  run.recordedIds.add(exchangeId)
+  const ledgerEx = { credKey: hop.wire ? persona : null, tenant, requestBody, responseBody: res.body }
+  run.ledger.recordExchange({ ...common, ...ledgerEx, responseHeaders: res.respHeaders })
+  run.vault.record({
+    origin: url.origin,
+    method,
+    path: pathAndQuery,
+    requestHeaders: headers,
+    requestBody: hop.body,
+    responseStatus: status,
+    responseHeaders: res.respHeaders,
+    responseBody: res.body,
+    personaLabel: persona,
+    hostExchangeId: exchangeId,
+  })
+  run.observe({ url: url.href, method, status, headers: res.respHeaders, body: res.body })
+}
+
 export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoScanRuntime {
   const targetUrl = new URL(opts.target)
   const origin = targetUrl.origin
@@ -1414,6 +1499,15 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
   let seq = 0
   let disposed = false
   const shell = createRuntimeSandboxBinding(opts.shellSession, bump)
+  const coverage = createRuntimeCoverageBinding({
+    origin,
+    personas: personaSummaries,
+    whiteBox: (opts.repoDir ?? null) !== null,
+    factLog,
+    bump,
+    ...(opts.coverageResume !== undefined ? { resume: opts.coverageResume } : {}),
+  })
+  const hopSink = { factLog, recordedIds, ledger, vault, observe: coverage.observeExchange, now }
 
   async function send(
     requestedPersona: string,
@@ -1489,54 +1583,9 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
         const v = res.respHeaders[name]
         if (v) jarFor(csrfJars, persona).set(name, v)
       }
-      const pathAndQuery = `${currentUrl.pathname}${currentUrl.search}`
       const status = res.status
-      const common = {
-        exchangeId,
-        origin: currentUrl.origin,
-        method: currentMethod,
-        pathAndQuery,
-        status,
-        requestHeaders: headers,
-      }
-      const requestBody = currentBody ?? null
-      factLog.recordExchange({
-        ...common,
-        op: 'http',
-        url: currentUrl.href,
-        rawRequestBody: requestBody,
-        responseHeaders: res.respHeaders,
-        rawResponseBody: res.body,
-        actor: persona,
-        actorTenant: tenant,
-        ...(actorPrivilege ? { actorPrivilege } : {}),
-        startedAt,
-        endedAt: now(),
-      })
-      recordedIds.add(exchangeId)
-      const ledgerEx = {
-        credKey: wire ? persona : null,
-        tenant,
-        requestBody,
-        responseBody: res.body,
-      }
-      ledger.recordExchange({
-        ...common,
-        ...ledgerEx,
-        responseHeaders: res.respHeaders,
-      })
-      vault.record({
-        origin: currentUrl.origin,
-        method: currentMethod,
-        path: pathAndQuery,
-        requestHeaders: headers,
-        requestBody: currentBody,
-        responseStatus: status,
-        responseHeaders: res.respHeaders,
-        responseBody: res.body,
-        personaLabel: persona,
-        hostExchangeId: exchangeId,
-      })
+      const hopReq = { exchangeId, url: currentUrl, method: currentMethod, headers, body: currentBody }
+      recordRuntimeHop(hopSink, { ...hopReq, res, persona, wire, tenant, actorPrivilege, startedAt })
       bump('broker.exchanges')
 
       const next =
@@ -1586,6 +1635,7 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
       ? { defaultRoundTimeoutMs: opts.proveRoundTimeoutMs }
       : {}),
     onCounter: bump,
+    onOutcome: coverage.observeProofScript,
     sendWebsocket: runtimeWebsocketSend(
       { allowedOriginSet, breaker, personasMap, bump, now },
       persona => [personaCookies(persona), jarFor(csrfJars, persona)],
@@ -1622,30 +1672,27 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     personas: personaSummaries,
     llm,
     rpcServer,
-    ...shell.fields,
+    ...coverage.observeSandbox(shell.fields),
     ...(opts.surfaceDir !== undefined ? { surfaceDir: opts.surfaceDir } : {}),
     ...(opts.transcript ? { transcript: opts.transcript } : {}),
     broker: { send: (persona, req) => send(persona, req), factLogCount: () => factLog.size },
-    kernel: createRuntimeKernelPort({
-      runId,
-      origin,
-      factLog,
-      recordedIds,
-      kernel,
-      proveHost,
-      bump,
-    }),
+    kernel: coverage.observeKernel(
+      createRuntimeKernelPort({ runId, origin, factLog, recordedIds, kernel, proveHost, bump }),
+    ),
+    coverage: coverage.port,
+    getCoverageSummary: () => coverage.port.getSummary(),
     vault: vaultPort,
     surface: { read: surface.read },
-    projectSurface: spec => surface.project(spec),
+    projectSurface: async spec => coverage.seedFromProjection(await surface.project(spec)),
     browser: createRuntimeBrowserPort({
       targetUrl,
       allowedOriginSet,
       ...(opts.browserPages ? { browserPages: opts.browserPages } : {}),
       send: (persona, req) => send(persona, req),
       bump,
+      observePage: coverage.observeExchange,
     }),
-    repo: createRuntimeRepoPort(opts.repoDir ?? null, bump),
+    repo: createRuntimeRepoPort(opts.repoDir ?? null, bump, coverage.observeSourceRead),
     telemetry: {
       recordCounter: (name, delta = 1) => bump(name, delta),
       spendUsd: () => (opts.spendMeter?.() ?? 0) + (llm?.spendUsd() ?? 0),
@@ -1657,6 +1704,7 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
       if (disposed) return
       disposed = true
       shell.dispose()
+      coverage.dispose()
       if (rpcServer) void rpcServer.close()
       if (ownsBreaker) breaker.dispose()
       vault.dispose()

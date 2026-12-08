@@ -1,0 +1,340 @@
+/**
+ * C39-W1-A — run-scoped earned-completion coverage binding for `createKovoScanRuntime`.
+ *
+ * Owns the run's `HostCoverageLedger` (which owns the single replay-proof `BlackBoxSaturationEstimator`) and its
+ * `HostCompletionGate`, and feeds them passively from the host ports — no engine ceremony:
+ *   - seeds   projected `route-ir.json` / `sink-hypotheses.json` / `source-modules.json` (white-box) after every
+ *             `projectSurface`, or a prior `exportSnapshot()` for `--resume-run`;
+ *   - C39-E3  every broker hop and attached-page navigation is mined by `extractResponseDiscoveryEdges`;
+ *   - C39-E4  every `kernel.prove` / proof-script verdict is classified (`classifyProveOutcome`) and settled on the
+ *             exact attempt signature of its decisive host-recorded exchange;
+ *   - C39-E5  `repo.readSlice` and successful workspace reads through `sandbox.execBash` mark source modules inspected.
+ * Oracle families seeded per surface come from structural facts only (RFC 9110 method safety, guard-chain presence,
+ * a sink hypothesis' compiled oracle), canonicalised through the prove oracle route table.
+ */
+import { readFileSync } from 'node:fs'
+import { join, posix } from 'node:path'
+import type { CoverageLedgerSnapshot, CoverageSummary } from '../core/coverage/coverage-summary.ts'
+import { SAFE_METHODS } from '../core/coverage/coverage-summary.ts'
+import {
+  HostCompletionGate,
+  HostCoverageLedger,
+  paramShapeHash,
+  type CompletionDirective,
+  type CoverageWorkItem,
+  type HostCoverageLedgerPorts,
+  type RouteSurfaceSeed,
+  type SinkSurfaceSeed,
+} from '../core/coverage/host-coverage-ledger.ts'
+import type { ProveOutcomeEvidence } from '../core/coverage/prove-outcome-classifier.ts'
+import type { SourceModuleRank } from '../core/coverage/source-map-frontier.ts'
+import type {
+  CoverageObligationSignature,
+  KovoScanRuntime,
+  ProofScriptOutcome,
+  RuntimeCoveragePort,
+  RuntimeSandboxPort,
+} from '../core/ports/kovo-scan-runtime.ts'
+import { normalizeRouteTemplate } from '../core/url/route-template.ts'
+import {
+  extractResponseDiscoveryEdges,
+  type ResponseExchange,
+} from '../discovery/blackbox/response-frontier-extractor.ts'
+import type { HostExchangeFact, HostFactLog } from '../host-fact-log.ts'
+import { resolveOracleRoute } from '../verify/coding-prove/index.ts'
+import { ANONYMOUS_PERSONA } from '../verify/coding-prove/persona-aliases.ts'
+import type { ProjectCodingSurfaceResult } from './coding-surface-projector.ts'
+
+/** `rt.coverage`: the ledger port plus the completion barrier, summary, and resumable snapshot. */
+export interface HostedRuntimeCoveragePort extends RuntimeCoveragePort {
+  /** Two-phase quiescence barrier: `continue` with work, `park_quiescent` (await `wake`), or a terminal decision. */
+  requestYieldOrComplete(workerId: string): CompletionDirective
+  /** Non-parking claim of the best claimable work item; `null` (worker stays active) when nothing is claimable. */
+  claimNextObligation(workerId: string): CoverageWorkItem | null
+  getSummary(): CoverageSummary
+  /** Versioned ledger snapshot; pass back as `coverageResume` to resume the open frontier. */
+  exportSnapshot(): CoverageLedgerSnapshot
+}
+
+export interface RuntimeCoverageDeps {
+  /** Canonical target origin the projected static-layer routes are served from. */
+  readonly origin: string
+  readonly personas: readonly { readonly id: string; readonly authenticated: boolean }[]
+  readonly whiteBox: boolean
+  readonly factLog: HostFactLog
+  readonly bump: (name: string, delta?: number) => void
+  /** Untrusted (`JSON.parse`d) prior `exportSnapshot()`; hydrated fail-closed. */
+  readonly resume?: unknown
+}
+
+export interface RuntimeCoverageBinding {
+  readonly port: HostedRuntimeCoveragePort
+  /** Seed the ledger from the projected `/surface/` static layers; returns the projection unchanged. */
+  seedFromProjection(result: ProjectCodingSurfaceResult): ProjectCodingSurfaceResult
+  /** C39-E3: mine one observed response for discovery edges. */
+  observeExchange(exchange: ResponseExchange): void
+  /** C39-E4: settle every `kernel.prove` verdict on its last (by fact-log seq) evidence exchange. */
+  observeKernel<K extends KovoScanRuntime['kernel']>(kernel: K): K
+  /** C39-E4: settle a proof-script verdict on its decisive probe exchange (`CodingProveHost` `onOutcome`). */
+  observeProofScript(outcome: ProofScriptOutcome, probeExchangeId: string | null): void
+  /** C39-E5: a repo-relative (or workspace-absolute) file the worker read. */
+  observeSourceRead(path: string): void
+  /** C39-E5: wrap the sandbox port with a passive workspace read-path observer. */
+  observeSandbox(fields: { readonly sandbox?: RuntimeSandboxPort }): {
+    readonly sandbox?: RuntimeSandboxPort
+  }
+  dispose(): void
+}
+
+/** Canonical prove-route name (aliases fold onto one family); non-route (v8) families keep their own id. */
+const canonicalFamily = (name: string): string =>
+  resolveOracleRoute(name)?.canonical ?? name.trim().toLowerCase()
+const routedFamily = (name: string): string => {
+  const route = resolveOracleRoute(name)
+  if (route === null) throw new Error(`coverage: '${name}' is not a routable prove oracle`)
+  return route.canonical
+}
+const TENANCY_READ = routedFamily('cross_tenant_read')
+const TENANCY_WRITE = routedFamily('cross_tenant_write')
+const ROLE_GUARD = routedFamily('intra_tenant_rbac')
+
+/** Object-level isolation by method safety on every surface, plus the role guard where a guard chain exists. */
+const structuralFamilies: HostCoverageLedgerPorts['oracleFamiliesFor'] = surface => [
+  SAFE_METHODS.has(surface.method) ? TENANCY_READ : TENANCY_WRITE,
+  ...(surface.guarded ? [ROLE_GUARD] : []),
+]
+
+// ---- projected static-layer docs (fail closed on malformed rows) ------------------------------------------------
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
+function field<T>(row: unknown, key: string, ok: (v: unknown) => v is T, doc: string): T {
+  const v = isRecord(row) ? row[key] : undefined
+  if (!ok(v)) throw new Error(`coverage seed: ${doc} row has a malformed '${key}'`)
+  return v
+}
+const isStr = (v: unknown): v is string => typeof v === 'string'
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+const isStrList = (v: unknown): v is string[] => Array.isArray(v) && v.every(isStr)
+const isWalkTier = (v: unknown): v is 0 | 1 | 2 => v === 0 || v === 1 || v === 2
+
+function surfaceRows(dir: string, name: string, key: string): readonly unknown[] {
+  const doc: unknown = JSON.parse(readFileSync(join(dir, name), 'utf8'))
+  if (!isRecord(doc) || !Array.isArray(doc[key]))
+    throw new Error(`coverage seed: ${name} has no '${key}' array`)
+  return doc[key]
+}
+
+/** `route-ir.json` carries no parameter slots, so every projected route seeds the empty slot shape. */
+const routeSeed = (r: unknown): RouteSurfaceSeed => ({
+  method: field(r, 'method', isStr, 'route-ir.json'),
+  pathTemplate: field(r, 'pathTemplate', isStr, 'route-ir.json'),
+  sourceFile: field(r, 'sourceFile', isStr, 'route-ir.json'),
+  guardChain: field(r, 'guardChain', isStrList, 'route-ir.json'),
+  paramSlots: [],
+})
+const sinkSeed = (h: unknown): SinkSurfaceSeed => ({
+  operationKey: field(h, 'operationKey', isStr, 'sink-hypotheses.json'),
+  entrypointFile: field(h, 'entrypointFile', isStr, 'sink-hypotheses.json'),
+  suggestedOracle: canonicalFamily(field(h, 'suggestedOracle', isStr, 'sink-hypotheses.json')),
+  unboundParams: field(h, 'unboundParams', isStrList, 'sink-hypotheses.json'),
+})
+const moduleSeed = (m: unknown): SourceModuleRank => ({
+  rel: field(m, 'rel', isStr, 'source-modules.json'),
+  ext: field(m, 'ext', isStr, 'source-modules.json'),
+  score: field(m, 'score', isNum, 'source-modules.json'),
+  routeRegistrations: field(m, 'routeRegistrations', isNum, 'source-modules.json'),
+  pathLiteralCalls: field(m, 'pathLiteralCalls', isNum, 'source-modules.json'),
+  walkTier: field(m, 'walkTier', isWalkTier, 'source-modules.json'),
+})
+
+// ---- attempt signatures -----------------------------------------------------------------------------------------
+
+const headerValue = (headers: Readonly<Record<string, string>>, name: string): string =>
+  Object.entries(headers).find(([k]) => k.toLowerCase() === name)?.[1] ?? ''
+
+/** Top-level body field names (JSON object / form-encoded); `null` when a declared body does not parse. */
+function bodyFieldNames(fact: HostExchangeFact): readonly string[] | null {
+  const body = fact.rawRequestBody
+  if (body === null || body.length === 0) return []
+  const type = headerValue(fact.requestHeaders, 'content-type').toLowerCase()
+  if (type.includes('x-www-form-urlencoded')) return [...new URLSearchParams(body).keys()]
+  if (!type.includes('json')) return []
+  try {
+    const parsed: unknown = JSON.parse(body)
+    return isRecord(parsed) ? Object.keys(parsed) : []
+  } catch {
+    return null
+  }
+}
+
+/** Exact attempt signature of one host-recorded exchange (slot NAMES only, never values). */
+function attemptSignature(
+  fact: HostExchangeFact,
+  oracleFamily: string,
+  bump: RuntimeCoverageDeps['bump'],
+): CoverageObligationSignature | null {
+  if (!URL.canParse(fact.url)) return null
+  const url = new URL(fact.url)
+  const bodyFields = bodyFieldNames(fact)
+  if (bodyFields === null) bump('coverage.attempt_body_unparsed')
+  const slots = [
+    ...[...url.searchParams.keys()].map(name => ({ name, location: 'query' })),
+    ...(bodyFields ?? []).map(name => ({ name, location: 'body' })),
+  ]
+  return {
+    origin: fact.origin,
+    method: fact.method,
+    pathTemplate: normalizeRouteTemplate(url.pathname),
+    actorRole: fact.actor ?? ANONYMOUS_PERSONA,
+    oracleFamily,
+    paramOrBodyShapeHash: paramShapeHash(slots),
+  }
+}
+
+// ---- passive shell read-path observer ---------------------------------------------------------------------------
+
+/** Workspace file readers whose operands are paths the worker inspected. */
+const READ_COMMANDS: ReadonlySet<string> = new Set([
+  'cat',
+  'sed',
+  'head',
+  'tail',
+  'rg',
+  'grep',
+  'nl',
+  'awk',
+  'less',
+  'bat',
+])
+const SHELL_SEGMENT_RE = /\|\||&&|[|;&\n]/
+const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/
+
+/** Operand paths of reader commands in a shell line (flags skipped; relative operands resolved against `cwd`). */
+function shellReadPaths(command: string, cwd?: string): string[] {
+  const paths: string[] = []
+  for (const segment of command.split(SHELL_SEGMENT_RE)) {
+    const words = segment
+      .trim()
+      .split(/\s+/)
+      .map(w => w.replace(/^["']|["']$/g, ''))
+      .filter(w => w.length > 0 && w !== '<')
+    const at = words.findIndex(w => !ENV_ASSIGN_RE.test(w))
+    if (at < 0 || !READ_COMMANDS.has(posix.basename(words[at]!))) continue
+    for (const word of words.slice(at + 1)) {
+      if (word.startsWith('-') || word.includes('>')) continue
+      paths.push(cwd !== undefined && !word.startsWith('/') ? posix.join(cwd, word) : word)
+    }
+  }
+  return paths
+}
+
+// ---- binding ----------------------------------------------------------------------------------------------------
+
+export function createRuntimeCoverageBinding(deps: RuntimeCoverageDeps): RuntimeCoverageBinding {
+  const { factLog, bump } = deps
+  const ports: HostCoverageLedgerPorts = {
+    actors: deps.personas.map(p => ({ role: p.id, authenticated: p.authenticated })),
+    oracleFamiliesFor: structuralFamilies,
+  }
+  const ledger =
+    deps.resume === undefined
+      ? new HostCoverageLedger({
+          ...ports,
+          whiteBox: deps.whiteBox,
+          dynamicDiscovery: !deps.whiteBox,
+        })
+      : HostCoverageLedger.hydrateFromSnapshot(deps.resume, ports)
+  if (deps.resume !== undefined) bump('coverage.resumed')
+  const gate = new HostCompletionGate(ledger)
+
+  const settle = (fact: HostExchangeFact | undefined, family: string, ev: ProveOutcomeEvidence) => {
+    const sig = fact === undefined ? null : attemptSignature(fact, family, bump)
+    const settled = sig === null ? null : ledger.recordProveAttempt(sig, ev)
+    if (settled === null) {
+      bump('coverage.prove_outcomes_unkeyed')
+      return
+    }
+    bump('coverage.prove_outcomes_classified')
+    bump(`coverage.prove_outcome.${settled.outcome}`)
+  }
+  const inspect = (path: string): void => {
+    if (ledger.recordSourceInspection(path)) bump('coverage.source_modules_inspected')
+  }
+
+  const port: HostedRuntimeCoveragePort = {
+    register: (signature, tier) => ledger.register(signature, tier),
+    settle: (key, outcome, reasonCode, receiptId) =>
+      ledger.settle(key, outcome, reasonCode, receiptId),
+    frontier: () => ledger.frontier(),
+    yieldDecision: () => ledger.yieldDecision(),
+    requestYieldOrComplete: workerId => gate.requestYieldOrComplete(workerId),
+    claimNextObligation: workerId => gate.claim(workerId),
+    getSummary: () =>
+      gate.decision === 'coverage_converged' || gate.decision === 'blocked_fixed_point'
+        ? ledger.exportSummary(gate.decision)
+        : ledger.exportSummary(),
+    exportSnapshot: () => ledger.exportSnapshot(),
+  }
+
+  return {
+    port,
+    seedFromProjection(result) {
+      if (result.routeIr !== null) {
+        const routes = surfaceRows(result.dir, 'route-ir.json', 'records').map(routeSeed)
+        bump('coverage.seeded.route_ir', ledger.seedRouteIr(deps.origin, routes))
+        const sinks = surfaceRows(result.dir, 'sink-hypotheses.json', 'hypotheses').map(sinkSeed)
+        bump('coverage.seeded.sink_hypotheses', ledger.seedSinkHypotheses(deps.origin, sinks))
+      }
+      if (result.sourceModules !== null) {
+        const modules = surfaceRows(result.dir, 'source-modules.json', 'modules').map(moduleSeed)
+        bump('coverage.seeded.source_modules', ledger.seedSourceModules(modules))
+      }
+      return result
+    },
+    observeExchange(exchange) {
+      const edges = extractResponseDiscoveryEdges(exchange)
+      if (edges.length === 0) return
+      const before = ledger.discoveryStats().observations
+      ledger.observeDiscoveryEdges(edges)
+      bump('coverage.blackbox.discovery_edges', edges.length)
+      const observed = ledger.discoveryStats().observations - before
+      if (observed > 0) bump('coverage.blackbox.discovery_observations', observed)
+    },
+    observeKernel(kernel) {
+      return {
+        ...kernel,
+        async prove(input) {
+          const result = await kernel.prove(input)
+          const refs = Array.isArray(input?.evidenceRefs) ? input.evidenceRefs : []
+          settle(factLog.orderedExchanges(refs).at(-1), canonicalFamily(result.oracle), result)
+          return result
+        },
+      }
+    },
+    observeProofScript(outcome, probeExchangeId) {
+      const fact = probeExchangeId === null ? undefined : factLog.getExchange(probeExchangeId)
+      settle(fact, canonicalFamily(outcome.oracle), outcome)
+    },
+    observeSourceRead: inspect,
+    observeSandbox(fields) {
+      const inner = fields.sandbox
+      if (inner === undefined) return fields
+      return {
+        sandbox: {
+          async execBash(req) {
+            const res = await inner.execBash(req)
+            if (res.exitCode === 0 && res.timedOut !== true) {
+              for (const path of shellReadPaths(req.command, req.cwd)) inspect(path)
+            }
+            return res
+          },
+        },
+      }
+    },
+    dispose() {
+      gate.dispose()
+      ledger.dispose()
+    },
+  }
+}

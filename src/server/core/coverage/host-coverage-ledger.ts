@@ -26,7 +26,6 @@
  *                       handed out and yielded back with no ledger progress since).
  * Zero-progress detection is structural (a ledger progress epoch), never a numeric attempt or turn cap.
  */
-import { createHash } from 'node:crypto'
 import type {
   CoverageObligationSignature,
   ObligationOutcome,
@@ -36,59 +35,43 @@ import type {
 } from '../ports/kovo-scan-runtime.ts'
 import { splitLeadOperationKey } from '../url/lead-operation-key.ts'
 import { BlackBoxSaturationEstimator } from './blackbox-saturation.ts'
-import type { BlackBoxSaturationStats, SaturationEdge } from './blackbox-saturation.ts'
+import type { BlackBoxSaturationStats } from './blackbox-saturation.ts'
 import {
+  byString,
+  canonicalOrigin,
   compareObligations,
+  impactTier,
   isTerminalOutcome,
+  moduleTier,
+  normalizeRel,
   openFrontierOf,
+  paramShapeHash,
   parseCoverageLedgerSnapshot,
+  routeKey,
+  SAFE_METHODS,
   sourceModulesGateCompletion,
   summarizeCoverage,
+  surfaceKey,
+  surfaceSignature,
 } from './coverage-summary.ts'
 import type {
+  CoverageActor,
   CoverageLedgerSnapshot,
   CoverageSourceModule,
   CoverageSummary,
   CoverageSurface,
+  DiscoveryEdgeSeed,
   LedgerFrontier,
   LedgerObligation,
   ObligationKind,
+  RouteSurfaceSeed,
+  SinkSurfaceSeed,
 } from './coverage-summary.ts'
 import { classifyProveOutcome, coverageObligationKey } from './prove-outcome-classifier.ts'
 import type { ProveOutcomeEvidence } from './prove-outcome-classifier.ts'
 import type { SourceModuleRank } from './source-map-frontier.ts'
 
-/** One attested scan actor: its role label verbatim and whether its session carries a credential. */
-export interface CoverageActor {
-  readonly role: string
-  readonly authenticated: boolean
-}
-
-/** Structural subset of `RouteGuardIRRecord` (discovery layer). */
-export interface RouteSurfaceSeed {
-  readonly method: string
-  readonly pathTemplate: string
-  readonly sourceFile: string
-  readonly guardChain: readonly string[]
-  readonly paramSlots: readonly { readonly name: string; readonly location: string }[]
-  readonly handler?: { readonly file: string } | undefined
-}
-
-/** Structural subset of `CompiledSinkHypothesis` (discovery layer). */
-export interface SinkSurfaceSeed {
-  /** `[protocol:]METHOD /path[#opId]`. */
-  readonly operationKey: string
-  readonly entrypointFile: string
-  readonly suggestedOracle: string
-  readonly unboundParams: readonly string[]
-}
-
-/** Structural subset of `ResponseDiscoveryEdge` (black-box response frontier extractor). */
-export interface DiscoveryEdgeSeed extends SaturationEdge {
-  readonly origin: string | null
-  readonly pathTemplate: string | null
-  readonly method: string | null
-}
+export type { CoverageActor, DiscoveryEdgeSeed, RouteSurfaceSeed, SinkSurfaceSeed }
 
 /** Host oracle-routing port: oracle families that apply to one surface. */
 export type OracleFamilyPort = (surface: CoverageSurface) => readonly string[]
@@ -106,53 +89,12 @@ export interface HostCoverageLedgerOptions extends HostCoverageLedgerPorts {
   readonly dynamicDiscovery: boolean
 }
 
+export { paramShapeHash }
+
 export type CoverageWorkItem =
   | { readonly kind: 'obligation'; readonly obligation: LedgerObligation }
   | { readonly kind: 'source_module'; readonly module: CoverageSourceModule }
   | { readonly kind: 'discovery_frontier'; readonly saturation: BlackBoxSaturationStats }
-
-/** RFC 9110 safe methods plus the GraphQL read operation; anything else (incl. `ALL` / `EVENT`) may change state. */
-const SAFE_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS', 'TRACE', 'QUERY'])
-
-interface ImpactFacts {
-  readonly stateChanging: boolean
-  readonly sinkBound: boolean
-  readonly guarded: boolean
-  readonly callerControlledInput: boolean
-  readonly actorAuthenticated: boolean
-}
-
-function impactTier(f: ImpactFacts): ObligationTier {
-  if (f.stateChanging || f.sinkBound || (f.guarded && !f.actorAuthenticated)) return 0
-  if (f.guarded || f.callerControlledInput) return 1
-  return 2
-}
-
-/** Order-free hash of the parameter / body-field shape (`location:name` pairs, never values). */
-export function paramShapeHash(
-  slots: readonly { readonly name: string; readonly location: string }[],
-): string {
-  const shape = [...new Set(slots.map(s => `${s.location}:${s.name}`))].sort()
-  return `shape1:${createHash('sha256').update(JSON.stringify(shape)).digest('hex')}`
-}
-
-const canonicalOrigin = (origin: string): string | null => {
-  if (!URL.canParse(origin)) return null
-  const o = new URL(origin).origin
-  return o === 'null' ? null : o
-}
-const surfaceKey = (
-  s: Pick<CoverageSurface, 'origin' | 'method' | 'pathTemplate' | 'paramOrBodyShapeHash'>,
-) => JSON.stringify([s.origin, s.method, s.pathTemplate, s.paramOrBodyShapeHash])
-const routeKey = (origin: string, method: string, pathTemplate: string) =>
-  JSON.stringify([origin, method, pathTemplate])
-const byString = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
-const normalizeRel = (p: string): string => p.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '')
-
-function moduleTier(m: SourceModuleRank): ObligationTier {
-  if (m.routeRegistrations > 0) return 0
-  return m.pathLiteralCalls > 0 || m.walkTier === 0 ? 1 : 2
-}
 
 export class HostCoverageLedger implements RuntimeCoveragePort {
   private readonly obligations = new Map<string, LedgerObligation>()
@@ -314,16 +256,10 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
   }
 
   private isGuardedRoute(origin: string, method: string, pathTemplate: string): boolean {
-    for (const s of this.surfaces.values()) {
-      if (
-        s.guarded &&
-        s.origin === origin &&
-        s.method === method &&
-        s.pathTemplate === pathTemplate
-      )
-        return true
-    }
-    return false
+    const key = routeKey(origin, method, pathTemplate)
+    return [...this.surfaces.values()].some(
+      s => s.guarded && routeKey(s.origin, s.method, s.pathTemplate) === key,
+    )
   }
 
   private seedSurface(
@@ -342,22 +278,11 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
           callerControlledInput: surface.callerControlledInput,
           actorAuthenticated: actor.authenticated,
         })
-        const sig = { ...this.signatureOf(surface), actorRole: actor.role, oracleFamily }
+        const sig = { ...surfaceSignature(surface), actorRole: actor.role, oracleFamily }
         if (this.mint(sig, tier, kind, surface.handlerRef, null) === 'added') added += 1
       }
     }
     return added
-  }
-
-  private signatureOf(
-    s: CoverageSurface,
-  ): Omit<CoverageObligationSignature, 'actorRole' | 'oracleFamily'> {
-    return {
-      origin: s.origin,
-      method: s.method,
-      pathTemplate: s.pathTemplate,
-      paramOrBodyShapeHash: s.paramOrBodyShapeHash,
-    }
   }
 
   /** Insert-or-promote by exact key (a re-seed only ever raises impact). `rejected` when the signature has no key. */
@@ -455,6 +380,11 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     return this.remainderBlocked() ? 'blocked_fixed_point' : 'coverage_converged'
   }
 
+  /** Live replay-proof discovery saturation (fed by `observeDiscoveryEdges`), whether or not it gates completion. */
+  discoveryStats(): BlackBoxSaturationStats {
+    return this.saturation.getStats()
+  }
+
   // ---- attempts, witness cache, passive inspection -----------------------------------------------------------
 
   /** Exact-signature `$0` witness: the terminal obligation for THIS key only, else `null` (no short-circuit). */
@@ -538,7 +468,7 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     for (const s of siblings.values()) {
       for (const actor of this.ports.actors) {
         const sig = {
-          ...this.signatureOf(s),
+          ...surfaceSignature(s),
           actorRole: actor.role,
           oracleFamily: parent.oracleFamily,
         }
@@ -553,7 +483,7 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     }
     for (const oracleFamily of escalations) {
       for (const s of targets.values()) {
-        const sig = { ...this.signatureOf(s), actorRole: parent.actorRole, oracleFamily }
+        const sig = { ...surfaceSignature(s), actorRole: parent.actorRole, oracleFamily }
         this.mint(sig, 0, 'impact_escalation', s.handlerRef, parent.key)
       }
     }
@@ -733,17 +663,26 @@ export class HostCompletionGate {
     if (this.othersActive(null).length === 0) this.settleTerminal(null)
   }
 
-  requestYieldOrComplete(workerId: string): CompletionDirective {
+  /**
+   * Non-parking claim: yield the worker's previous claim and hand it the best claimable work item, or `null` with the
+   * worker left active (call `requestYieldOrComplete` to park or settle the run).
+   */
+  claim(workerId: string): CoverageWorkItem | null {
     this.attachWorker(workerId)
     const slot = this.workers.get(workerId)!
     this.release(slot)
     slot.state = 'active'
     const work = this.nextClaimable()
-    if (work) {
-      slot.claim = { id: workItemId(work), epoch: this.ledger.epoch }
-      this.lastDecision = 'continue'
-      return { decision: 'continue', work }
-    }
+    if (!work) return null
+    slot.claim = { id: workItemId(work), epoch: this.ledger.epoch }
+    this.lastDecision = 'continue'
+    return work
+  }
+
+  requestYieldOrComplete(workerId: string): CompletionDirective {
+    const work = this.claim(workerId)
+    if (work) return { decision: 'continue', work }
+    const slot = this.workers.get(workerId)!
     const activeWorkers = this.othersActive(workerId)
     if (activeWorkers.length > 0) {
       slot.state = 'parked'

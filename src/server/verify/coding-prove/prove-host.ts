@@ -185,6 +185,8 @@ export interface CodingProveHostOptions {
   readonly onCounter?: (name: string, delta?: number) => void
   /** Structured round rejection (codes + host exchange ids only) for the run's lead tap. */
   readonly onRejected?: (rejection: CodingProveRejection) => void
+  /** Every settled proof-script verdict + its probe-tagged (else last) decisive host exchange id (coverage tap). */
+  readonly onOutcome?: (outcome: ProofScriptOutcome, probeExchangeId: string | null) => void
   /** Brokered WebSocket port (runtime `sendWebsocket`); absent => `kovo.ws` fails closed. */
   readonly sendWebsocket?: CodingProveWsSend
 }
@@ -464,6 +466,7 @@ export class CodingProveHost {
   private readonly defaultRoundTimeoutMs: number
   private readonly onCounter: ((name: string, delta?: number) => void) | undefined
   private readonly onRejected: CodingProveHostOptions['onRejected']
+  private readonly onOutcome: CodingProveHostOptions['onOutcome']
   private readonly rwLock = new RouteFamilyRwLock()
   /** The process host oracle `verifyFinding` custody verifies against (never a private, unverifiable instance). */
   private readonly mintOracle = defaultHostMintedOracle
@@ -493,6 +496,7 @@ export class CodingProveHost {
     )
     this.onCounter = opts.onCounter
     this.onRejected = opts.onRejected
+    this.onOutcome = opts.onOutcome
     this.wsSend = opts.sendWebsocket
   }
 
@@ -1849,6 +1853,16 @@ export class CodingProveHost {
    * Confirmed ONLY when BOTH Round 1 and Round 2 independently confirm via the confirmation kernel.
    */
   async runProofScript(rawInput: ProofScriptInput): Promise<ProofScriptOutcome> {
+    const decisive: { probe: string | null } = { probe: null }
+    const outcome = await this.settleProofScript(rawInput, decisive)
+    this.onOutcome?.(outcome, decisive.probe)
+    return outcome
+  }
+
+  private async settleProofScript(
+    rawInput: ProofScriptInput,
+    decisive: { probe: string | null },
+  ): Promise<ProofScriptOutcome> {
     this.onCounter?.('coding_prove.calls')
     const preflight = this.preflightProofScript(rawInput)
     if ('rejected' in preflight) {
@@ -1871,6 +1885,7 @@ export class CodingProveHost {
         exchanges: readonly RecordedRoundExchange[],
       ) => {
         this.onCounter?.(`coding_prove.rejected.${r.reasonCode}`)
+        decisive.probe = probeExchange(exchanges)?.exchangeId ?? null
         this.onRejected?.(roundRejection(input, round, r, exchanges))
         // Round 1's console + the rejecting round's notes (and console, when Round 2 rejected): 1-turn debugging.
         const withR1 = withProveConsole(withProveNotes(r.hint, notes), 'round 1', console1.lines)
@@ -1911,6 +1926,7 @@ export class CodingProveHost {
       if (!r2.confirmed) return rejected(2, r2, notes2, ex2)
 
       this.onCounter?.('coding_prove.confirmed')
+      decisive.probe = probeExchange(ex2)?.exchangeId ?? null
       const resolvedPath = r2.pathTemplate ?? r1.pathTemplate
       const receiptExchangeIds = [r1.receipt, r2.receipt].flatMap(r => {
         const ids = r?.['exchangeIds']
@@ -1935,6 +1951,9 @@ export class CodingProveHost {
   }
 }
 
+const probeExchange = (exchanges: readonly RecordedRoundExchange[]) =>
+  exchanges.find(e => e.roleTag === 'probe') ?? exchanges.at(-1)
+
 /** Structured rejection of one round: the probe-tagged (else last) host exchange names the rejected operation. */
 function roundRejection(
   input: ProofScriptInput,
@@ -1942,7 +1961,7 @@ function roundRejection(
   r: RoundExecutionResult,
   exchanges: readonly RecordedRoundExchange[],
 ): CodingProveRejection {
-  const probe = exchanges.find(e => e.roleTag === 'probe') ?? exchanges.at(-1)
+  const probe = probeExchange(exchanges)
   return {
     oracle: input.oracle,
     mode: input.mode ?? null,

@@ -9,14 +9,21 @@
  *
  * Pure, synchronous, zero I/O, zero module-level mutable state.
  */
+import { createHash } from 'node:crypto'
 import type {
   CoverageObligation,
+  CoverageObligationSignature,
   ObligationOutcome,
   ObligationTier,
   OpenFrontierSnapshot,
   RuntimeCoverageSummary,
 } from '../ports/kovo-scan-runtime.ts'
-import type { BlackBoxSaturationSnapshot, BlackBoxSaturationStats } from './blackbox-saturation.ts'
+import type {
+  BlackBoxSaturationSnapshot,
+  BlackBoxSaturationStats,
+  SaturationEdge,
+} from './blackbox-saturation.ts'
+import type { SourceModuleRank } from './source-map-frontier.ts'
 import { coverageObligationKey } from './prove-outcome-classifier.ts'
 
 /** Where an obligation came from (seed source, post-confirm expansion, or an ad-hoc worker attempt signature). */
@@ -102,12 +109,106 @@ const KINDS: readonly ObligationKind[] = [
   'attempt',
 ]
 
+// ---- ledger seed shapes ------------------------------------------------------------------------------------------
+
+/** One attested scan actor: its role label verbatim and whether its session carries a credential. */
+export interface CoverageActor {
+  readonly role: string
+  readonly authenticated: boolean
+}
+
+/** Structural subset of `RouteGuardIRRecord` (discovery layer). */
+export interface RouteSurfaceSeed {
+  readonly method: string
+  readonly pathTemplate: string
+  readonly sourceFile: string
+  readonly guardChain: readonly string[]
+  readonly paramSlots: readonly { readonly name: string; readonly location: string }[]
+  readonly handler?: { readonly file: string } | undefined
+}
+
+/** Structural subset of `CompiledSinkHypothesis` (discovery layer). */
+export interface SinkSurfaceSeed {
+  /** `[protocol:]METHOD /path[#opId]`. */
+  readonly operationKey: string
+  readonly entrypointFile: string
+  readonly suggestedOracle: string
+  readonly unboundParams: readonly string[]
+}
+
+/** Structural subset of `ResponseDiscoveryEdge` (black-box response frontier extractor). */
+export interface DiscoveryEdgeSeed extends SaturationEdge {
+  readonly origin: string | null
+  readonly pathTemplate: string | null
+  readonly method: string | null
+}
+
+// ---- shared ledger primitives (pure keying / tiering over structural facts) ------------------------------------
+
+/** RFC 9110 safe methods plus the GraphQL read operation; anything else (incl. `ALL` / `EVENT`) may change state. */
+export const SAFE_METHODS: ReadonlySet<string> = new Set([
+  'GET',
+  'HEAD',
+  'OPTIONS',
+  'TRACE',
+  'QUERY',
+])
+
+export interface ImpactFacts {
+  readonly stateChanging: boolean
+  readonly sinkBound: boolean
+  readonly guarded: boolean
+  readonly callerControlledInput: boolean
+  readonly actorAuthenticated: boolean
+}
+
+export function impactTier(f: ImpactFacts): ObligationTier {
+  if (f.stateChanging || f.sinkBound || (f.guarded && !f.actorAuthenticated)) return 0
+  if (f.guarded || f.callerControlledInput) return 1
+  return 2
+}
+
+/** Order-free hash of the parameter / body-field shape (`location:name` pairs, never values). */
+export function paramShapeHash(
+  slots: readonly { readonly name: string; readonly location: string }[],
+): string {
+  const shape = [...new Set(slots.map(s => `${s.location}:${s.name}`))].sort()
+  return `shape1:${createHash('sha256').update(JSON.stringify(shape)).digest('hex')}`
+}
+
+export const canonicalOrigin = (origin: string): string | null => {
+  if (!URL.canParse(origin)) return null
+  const o = new URL(origin).origin
+  return o === 'null' ? null : o
+}
+export const surfaceKey = (
+  s: Pick<CoverageSurface, 'origin' | 'method' | 'pathTemplate' | 'paramOrBodyShapeHash'>,
+) => JSON.stringify([s.origin, s.method, s.pathTemplate, s.paramOrBodyShapeHash])
+/** The surface part of an obligation signature (actor role and oracle family are added per seed). */
+export const surfaceSignature = (
+  s: CoverageSurface,
+): Omit<CoverageObligationSignature, 'actorRole' | 'oracleFamily'> => ({
+  origin: s.origin,
+  method: s.method,
+  pathTemplate: s.pathTemplate,
+  paramOrBodyShapeHash: s.paramOrBodyShapeHash,
+})
+export const routeKey = (origin: string, method: string, pathTemplate: string) =>
+  JSON.stringify([origin, method, pathTemplate])
+export const byString = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
+export const normalizeRel = (p: string): string => p.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '')
+
+export function moduleTier(m: SourceModuleRank): ObligationTier {
+  if (m.routeRegistrations > 0) return 0
+  return m.pathLiteralCalls > 0 || m.walkTier === 0 ? 1 : 2
+}
+
 export const isTerminalOutcome = (o: ObligationOutcome): boolean =>
   o === 'confirmed' || o === 'enforced_control' || o === 'not_applicable'
 
 /** Best tier first, then fewest attempts, then the stable key (deterministic frontier order). */
 export function compareObligations(a: CoverageObligation, b: CoverageObligation): number {
-  return a.tier - b.tier || a.attempts - b.attempts || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)
+  return a.tier - b.tier || a.attempts - b.attempts || byString(a.key, b.key)
 }
 
 function outcomeCounts(): Record<ObligationOutcome, number> {

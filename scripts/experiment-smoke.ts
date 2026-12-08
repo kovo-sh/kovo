@@ -6,7 +6,7 @@
  *        [--twin-personas <path>] [--personas-dir <warm-farm state>] [--transcript-dir <dir>]
  *        [--telemetry-json <path>] [--no-llm] [--dry-run] [--json] [--window-ms <ms>] [--budget-usd <usd>]
  *        [--data-dir <dir>] [--repo-dir <dir>] [--surface-mode minimal|accelerated] [--surface-dir <dir>]
- *        [--since-ref <git-ref>] [--variant-leads <ghsa-variant-leads.json>]
+ *        [--since-ref <git-ref>] [--variant-leads <ghsa-variant-leads.json>] [--coverage-dir <dir>]
  *
  * Six structural plumbing invariants — never recall — evaluated by the pure `evaluateSmokeLiveness`:
  *   1. process_clean_exit             exitCode === 0 && uncaughtErrors === 0 (no crash, hang, unhandled egress denial);
@@ -33,6 +33,9 @@
  * sets the release-diff base of `git-priority-hints.json` (default: the previous tag); `--variant-leads` projects a
  * pre-computed `ghsa-variant-leads.json` (default: `KOVO_VARIANT_LEADS_PATH`).
  *
+ * `--coverage-dir <dir>` resumes each cell's earned-completion coverage ledger from `<dir>/<cell>.coverage.json` when
+ * present and writes the cell's `rt.coverage.exportSnapshot()` back there after a non-aborted run (`--resume-run`).
+ *
  * Personas (shared with `arena-race.ts` via `scripts/lib/arena-cell-runtime.ts`): `--personas-json` accepts legacy
  * wire maps and warm-farm `personas.json` (`{ origin, personas: { <id>: { authKind, secret, headerName, ... } } }`),
  * framed through the product's static persona framing; a file `origin` that differs from the cell URL fails closed.
@@ -47,7 +50,15 @@
  * transport `ECONNREFUSED` counts; a `PREMATURE_NON_BUDGET_STOP` is surfaced at once (stderr + `fairness`).
  * Exit codes: 0 = alive, 1 = a liveness invariant failed, 2 = usage / malformed input.
  */
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -268,6 +279,8 @@ export interface SmokeOptions {
   surfaceDir: string | null
   sinceRef: string | null
   variantLeadsPath: string | null
+  /** Per-cell coverage ledger snapshot dir: resumed from when present, rewritten after a non-aborted run. */
+  coverageDir: string | null
 }
 
 export function parseSmokeArgs(argv: readonly string[]): SmokeOptions {
@@ -291,6 +304,7 @@ export function parseSmokeArgs(argv: readonly string[]): SmokeOptions {
     surfaceDir: null,
     sinceRef: null,
     variantLeadsPath: null,
+    coverageDir: null,
   }
   const value = (i: number, flag: string): string => {
     const v = argv[i + 1]
@@ -323,6 +337,7 @@ export function parseSmokeArgs(argv: readonly string[]): SmokeOptions {
     else if (a === '--surface-dir') opts.surfaceDir = resolve(value(i++, a))
     else if (a === '--since-ref') opts.sinceRef = value(i++, a)
     else if (a === '--variant-leads') opts.variantLeadsPath = resolve(value(i++, a))
+    else if (a === '--coverage-dir') opts.coverageDir = resolve(value(i++, a))
     else if (a === '--surface-mode') {
       const mode = value(i++, a)
       if (!SURFACE_MODES.includes(mode as SurfaceMode))
@@ -562,6 +577,10 @@ async function projectDryRunSurface(
   }
 }
 
+/** `--coverage-dir` snapshot file of one cell (`<engine>@<target|twin>`, filename-safe). */
+const coverageSnapshotPath = (dir: string, cellId: string): string =>
+  join(dir, `${cellId.replace(/[^A-Za-z0-9_.@-]/g, '_')}.coverage.json`)
+
 const hasCredentials = (wire: RuntimePersonaWire | undefined): boolean =>
   Object.keys(wire?.headers ?? {}).length + Object.keys(wire?.cookies ?? {}).length > 0
 
@@ -580,6 +599,7 @@ async function microRun(
     | 'sinceRef'
     | 'variantLeadsPath'
     | 'transcriptDir'
+    | 'coverageDir'
   >,
   twin: boolean,
   signal: AbortSignal,
@@ -589,6 +609,7 @@ async function microRun(
   const { engine } = resolveExperimentEngine(engineId)
   const cellId = `${engineId}@${twin ? 'twin' : 'target'}`
   const transcriptRoot = cellTranscriptDir(opts.transcriptDir, cellId)
+  const coverageFile = opts.coverageDir === null ? null : coverageSnapshotPath(opts.coverageDir, cellId)
   const transcript = createArenaTranscriptSink({
     directory: transcriptRoot.dir,
     cellId,
@@ -601,6 +622,9 @@ async function microRun(
     dataDir: opts.dataDir,
     repoDir: opts.repoDir,
     transcript,
+    ...(coverageFile !== null && existsSync(coverageFile)
+      ? { coverageResume: JSON.parse(readFileSync(coverageFile, 'utf8')) as unknown }
+      : {}),
   })
   const tempSurfaceDir = autoSurfaceDir(opts, twin)
   const authed2xx = new Set<string>()
@@ -614,6 +638,16 @@ async function microRun(
       signal.throwIfAborted()
       return untilAborted(fn(...args), signal)
     }
+  const attemptProve = async <R>(run: () => Promise<R>): Promise<R> => {
+    signal.throwIfAborted()
+    obs.proveCallsAttempted += 1
+    try {
+      return await untilAborted(run(), signal)
+    } catch (err) {
+      obs.sandboxErrors += 1
+      throw err
+    }
+  }
   const instrumented: KovoScanRuntime = {
     ...rt,
     browser: { navigate: gate(rt.browser.navigate.bind(rt.browser)) },
@@ -636,17 +670,11 @@ async function microRun(
         return res
       },
     },
+    // Spread the whole kernel port (`listOracles`, `runProofScript`, ...): only the proving calls are instrumented.
     kernel: {
-      async prove(input) {
-        signal.throwIfAborted()
-        obs.proveCallsAttempted += 1
-        try {
-          return await untilAborted(rt.kernel.prove(input), signal)
-        } catch (err) {
-          obs.sandboxErrors += 1
-          throw err
-        }
-      },
+      ...rt.kernel,
+      prove: input => attemptProve(() => rt.kernel.prove(input)),
+      runProofScript: input => attemptProve(() => rt.kernel.runProofScript(input)),
     },
   }
   let observed: MicroRunObservation & { surface: ProjectCodingSurfaceResult }
@@ -688,6 +716,11 @@ async function microRun(
     }
   } finally {
     signal.removeEventListener('abort', onAbort)
+    // An aborted run already disposed (emptied) its ledger: never overwrite a resumable snapshot with it.
+    if (coverageFile !== null && !signal.aborted) {
+      mkdirSync(dirname(coverageFile), { recursive: true })
+      writeFileSync(coverageFile, `${JSON.stringify(rt.coverage.exportSnapshot())}\n`)
+    }
     rt.dispose()
     // Auto-created projections are run-scoped: removed after dispose (best-effort; never masks the run outcome).
     if (tempSurfaceDir !== null) removeSurfaceDir(tempSurfaceDir)
