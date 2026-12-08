@@ -339,8 +339,12 @@ export function createSwarmRpcLineHandler(
           ...(typeof params.persona === 'string' ? { persona: params.persona } : {}),
           ...(typeof params.protocol === 'string' ? { protocol: params.protocol } : {}),
           ...(params.initMessage !== undefined ? { initMessage: params.initMessage } : {}),
-          ...(params.subscribeMessage !== undefined ? { subscribeMessage: params.subscribeMessage } : {}),
-          ...(typeof params.untilFirstNext === 'boolean' ? { untilFirstNext: params.untilFirstNext } : {}),
+          ...(params.subscribeMessage !== undefined
+            ? { subscribeMessage: params.subscribeMessage }
+            : {}),
+          ...(typeof params.untilFirstNext === 'boolean'
+            ? { untilFirstNext: params.untilFirstNext }
+            : {}),
           ...(typeof params.timeoutMs === 'number' ? { timeoutMs: params.timeoutMs } : {}),
         })
         return serialize({ id, ok: true, result: outcome })

@@ -220,7 +220,11 @@ test('kovo.ws runs graphql-ws with persona auth, same-origin Origin, mint substi
       args: { wsUrl: lb.origin.replace('http:', 'ws:') + '/graphql', bearer: BEARER },
     })
     assert.equal(outcome.confirmed, false)
-    assert.equal(reports.length, 1, 'round 1 ran the conversation; the unconfirmed round 2 is skipped')
+    assert.equal(
+      reports.length,
+      1,
+      'round 1 ran the conversation; the unconfirmed round 2 is skipped',
+    )
     for (const report of reports) {
       assert.deepEqual(report, {
         outcome: 'completed',
@@ -323,22 +327,31 @@ function oobHost(
   fetchReceipts: (minted: readonly ExternalCanaryRound[]) => Promise<readonly { url: string }[]>,
   hmacKey = HMAC_KEY,
 ): ReturnType<typeof createCodingProveHost> {
-  return hostFor('https://app.example.test', async (_p, req) => {
-    if (req.body) sent.push(req.body)
-    return { status: 200, headers: {}, body: '{}' }
-  }, {
-    externalOob: { config: { baseUrl: 'https://oob.example.test', hmacKey }, fetchReceipts },
-  })
+  return hostFor(
+    'https://app.example.test',
+    async (_p, req) => {
+      if (req.body) sent.push(req.body)
+      return { status: 200, headers: {}, body: '{}' }
+    },
+    {
+      externalOob: { config: { baseUrl: 'https://oob.example.test', hmacKey }, fetchReceipts },
+    },
+  )
 }
 
 test('external OOB rounds are a fail-closed pre-gate and never confirm on their own', async () => {
   const sent: string[] = []
-  const none = await oobHost(sent, async () => []).runProofScript({ oracle: 'ssrf', script: OOB_SCRIPT })
+  const none = await oobHost(sent, async () => []).runProofScript({
+    oracle: 'ssrf',
+    script: OOB_SCRIPT,
+  })
   assert.equal(none.confirmed, false)
   assert.equal(none.reasonCode, 'external_oob_no_receipt')
   assert.match(sent[0]!, /https:\/\/oob\.example\.test\//, 'callback URL substituted on egress')
 
-  const inert = await oobHost([], async minted => minted.map(m => ({ url: m.inertUrl }))).runProofScript({
+  const inert = await oobHost([], async minted =>
+    minted.map(m => ({ url: m.inertUrl })),
+  ).runProofScript({
     oracle: 'ssrf',
     script: OOB_SCRIPT,
   })
@@ -349,11 +362,17 @@ test('external OOB rounds are a fail-closed pre-gate and never confirm on their 
   }).runProofScript({ oracle: 'ssrf', script: OOB_SCRIPT })
   assert.equal(failing.reasonCode, 'external_oob_receipts_unavailable')
 
-  const verified = await oobHost([], async minted => minted.map(m => ({ url: m.url }))).runProofScript({
+  const verified = await oobHost([], async minted =>
+    minted.map(m => ({ url: m.url })),
+  ).runProofScript({
     oracle: 'ssrf',
     script: OOB_SCRIPT,
   })
-  assert.equal(verified.confirmed, false, 'a verified callback alone never confirms (kernel decides)')
+  assert.equal(
+    verified.confirmed,
+    false,
+    'a verified callback alone never confirms (kernel decides)',
+  )
   assert.doesNotMatch(verified.reasonCode ?? '', /^external_/)
 
   const weakSent: string[] = []
@@ -362,7 +381,11 @@ test('external OOB rounds are a fail-closed pre-gate and never confirm on their 
     script: OOB_SCRIPT,
   })
   assert.equal(weak.confirmed, false)
-  assert.doesNotMatch(weakSent[0]!, /oob\.example\.test/, 'unconfigured plane keeps host-local mints')
+  assert.doesNotMatch(
+    weakSent[0]!,
+    /oob\.example\.test/,
+    'unconfigured plane keeps host-local mints',
+  )
 })
 
 const INDICATOR = {
@@ -377,7 +400,8 @@ const TRAVERSAL_SCRIPT = `
 
 function staticRoute(vulnerable: boolean): (url: URL) => RuntimeHttpResponse {
   return url => {
-    if (url.pathname === '/static/app.js') return { status: 200, headers: {}, body: 'console.log(1)' }
+    if (url.pathname === '/static/app.js')
+      return { status: 200, headers: {}, body: 'console.log(1)' }
     if (vulnerable && url.pathname.endsWith('package.json')) {
       return { status: 200, headers: {}, body: '{"name":"fixture","dependencies":{}}' }
     }
@@ -387,15 +411,27 @@ function staticRoute(vulnerable: boolean): (url: URL) => RuntimeHttpResponse {
 
 test('external static traversal rejects a clean twin (0 FP) and defers a held differential to the kernel', async () => {
   const cleanReports: unknown[] = []
-  const clean = await hostFor('https://app.example.test', reportingSend(cleanReports, staticRoute(false)))
-    .runProofScript({ oracle: 'file_boundary', script: TRAVERSAL_SCRIPT, args: { indicator: INDICATOR } })
+  const clean = await hostFor(
+    'https://app.example.test',
+    reportingSend(cleanReports, staticRoute(false)),
+  ).runProofScript({
+    oracle: 'file_boundary',
+    script: TRAVERSAL_SCRIPT,
+    args: { indicator: INDICATOR },
+  })
   assert.equal(clean.confirmed, false)
   assert.equal(clean.reasonCode, 'external_traversal_differential_failed')
   assert.equal((cleanReports[0] as { differentialHeld: boolean }).differentialHeld, false)
 
   const vulnReports: unknown[] = []
-  const vuln = await hostFor('https://app.example.test', reportingSend(vulnReports, staticRoute(true)))
-    .runProofScript({ oracle: 'file_boundary', script: TRAVERSAL_SCRIPT, args: { indicator: INDICATOR } })
+  const vuln = await hostFor(
+    'https://app.example.test',
+    reportingSend(vulnReports, staticRoute(true)),
+  ).runProofScript({
+    oracle: 'file_boundary',
+    script: TRAVERSAL_SCRIPT,
+    args: { indicator: INDICATOR },
+  })
   assert.deepEqual(vulnReports[0], { differentialHeld: true, rejections: [] })
   assert.doesNotMatch(vuln.reasonCode ?? '', /^external_/, 'held differential defers to the kernel')
 })

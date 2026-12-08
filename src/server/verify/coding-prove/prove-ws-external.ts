@@ -90,12 +90,19 @@ function graphqlPlanOf(
   }
   const sub = input.subscribeMessage
   const rec = sub !== null && typeof sub === 'object' ? (sub as Record<string, unknown>) : null
-  const query = typeof sub === 'string' ? sub : rec && typeof rec.query === 'string' ? rec.query : ''
+  const query =
+    typeof sub === 'string' ? sub : rec && typeof rec.query === 'string' ? rec.query : ''
   if (query.trim().length === 0) {
-    throw new ProveWsRequestError('invalid_request', 'kovo.ws: GraphQL subscribeMessage needs a query')
+    throw new ProveWsRequestError(
+      'invalid_request',
+      'kovo.ws: GraphQL subscribeMessage needs a query',
+    )
   }
   const variables =
-    rec && rec.variables !== null && typeof rec.variables === 'object' && !Array.isArray(rec.variables)
+    rec &&
+    rec.variables !== null &&
+    typeof rec.variables === 'object' &&
+    !Array.isArray(rec.variables)
       ? (JSON.parse(resolve(JSON.stringify(rec.variables))) as Record<string, unknown>)
       : undefined
   return {
@@ -124,7 +131,10 @@ export function planProveWebsocket(
   if (url.protocol === 'ws:') url.protocol = 'http:'
   else if (url.protocol === 'wss:') url.protocol = 'https:'
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new ProveWsRequestError('invalid_request', `kovo.ws: unsupported scheme "${url.protocol}"`)
+    throw new ProveWsRequestError(
+      'invalid_request',
+      `kovo.ws: unsupported scheme "${url.protocol}"`,
+    )
   }
   if (!scope.allowedOrigins.has(url.origin)) {
     throw new ProveWsRequestError('off_scope', `origin "${url.origin}" is outside allowedOrigins`)
@@ -135,7 +145,9 @@ export function planProveWebsocket(
     pathAndQuery: `${url.pathname}${url.search}`,
     originHeader: url.origin,
     ...(persona && persona !== 'anonymous' ? { persona } : {}),
-    ...(typeof input.timeoutMs === 'number' && Number.isFinite(input.timeoutMs) && input.timeoutMs > 0
+    ...(typeof input.timeoutMs === 'number' &&
+    Number.isFinite(input.timeoutMs) &&
+    input.timeoutMs > 0
       ? { timeoutMs: Math.floor(input.timeoutMs) }
       : {}),
   }
@@ -264,7 +276,10 @@ export class ProveExternalAdapters {
       receipts = await this.oob.fetchReceipts(minted)
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      return { reasonCode: 'external_oob_receipts_unavailable', hint: `external OOB receipt fetch failed: ${msg}` }
+      return {
+        reasonCode: 'external_oob_receipts_unavailable',
+        hint: `external OOB receipt fetch failed: ${msg}`,
+      }
     }
     const corr = correlateExternalCanaryReceipts({
       status: this.oobStatus,
@@ -275,7 +290,11 @@ export class ProveExternalAdapters {
     })
     if (corr.differentialHeld) return null
     const failed = corr.rounds.find(r => !r.verified)
-    const reason = corr.inertControlHits > 0 ? 'inert_control_hit' : (failed?.reasonCode ?? 'no_receipt')
-    return { reasonCode: `external_oob_${reason}`, hint: `external OOB correlation failed: ${reason}` }
+    const reason =
+      corr.inertControlHits > 0 ? 'inert_control_hit' : (failed?.reasonCode ?? 'no_receipt')
+    return {
+      reasonCode: `external_oob_${reason}`,
+      hint: `external OOB correlation failed: ${reason}`,
+    }
   }
 }

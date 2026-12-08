@@ -53,7 +53,10 @@ import {
   type LiveDynamicDenialWitness,
 } from '../inline/live-dynamic-role-premises.ts'
 import proveDialectsRaw from './prove-dialects.data.json' with { type: 'json' }
-import type { ExternalCanaryRound, ExternalStaticTraversalWitness } from '../../boundary/external/index.ts'
+import type {
+  ExternalCanaryRound,
+  ExternalStaticTraversalWitness,
+} from '../../boundary/external/index.ts'
 import {
   planProveWebsocket,
   ProveExternalAdapters,
@@ -662,14 +665,22 @@ export class CodingProveHost {
     return this.runWebsocket(input, undefined)
   }
 
-  private async runWebsocket(input: CodingProveWsInput, state: RoundState | undefined): Promise<CodingProveWsOutcome> {
+  private async runWebsocket(
+    input: CodingProveWsInput,
+    state: RoundState | undefined,
+  ): Promise<CodingProveWsOutcome> {
     this.onCounter?.('coding_prove.ws.calls')
     const mints = state?.mints
     const resolve = (t: string): string => (mints ? replaceHandlesRaw(t, mints) : t)
     let req: ReturnType<typeof planProveWebsocket>
     try {
-      if (!this.wsSend) throw new ProveWsRequestError('unavailable', 'kovo.ws: no brokered WebSocket port')
-      req = planProveWebsocket(input, { targetOrigin: this.targetOrigin, allowedOrigins: this.allowedOrigins }, resolve)
+      if (!this.wsSend)
+        throw new ProveWsRequestError('unavailable', 'kovo.ws: no brokered WebSocket port')
+      req = planProveWebsocket(
+        input,
+        { targetOrigin: this.targetOrigin, allowedOrigins: this.allowedOrigins },
+        resolve,
+      )
     } catch (err) {
       if (err instanceof ProveWsRequestError) this.onCounter?.(`coding_prove.ws.${err.code}`)
       throw err
@@ -1749,12 +1760,27 @@ export class CodingProveHost {
       },
       ws: (req: CodingProveWsInput) => this.runWebsocket(req, state),
       externalTraversal: async (req: CodingProveTraversalInput) => {
-        const witness = await this.external.runTraversal(this.targetOrigin, req, async (origin, path) => {
-          const ex = await this.dispatchExchange(state, 'anonymous', { url: `${origin}${path}`, role: 'anon' })
-          return { status: ex.status, headers: ex.responseHeaders, body: ex.responseBody, receivedAt: Date.now() }
-        })
+        const witness = await this.external.runTraversal(
+          this.targetOrigin,
+          req,
+          async (origin, path) => {
+            const ex = await this.dispatchExchange(state, 'anonymous', {
+              url: `${origin}${path}`,
+              role: 'anon',
+            })
+            return {
+              status: ex.status,
+              headers: ex.responseHeaders,
+              body: ex.responseBody,
+              receivedAt: Date.now(),
+            }
+          },
+        )
         state.traversals.push(witness)
-        return Object.freeze({ differentialHeld: witness.differentialHeld, rejections: [...witness.rejections] })
+        return Object.freeze({
+          differentialHeld: witness.differentialHeld,
+          rejections: [...witness.rejections],
+        })
       },
       defer: (fn: unknown) => {
         if (typeof fn !== 'function') {
