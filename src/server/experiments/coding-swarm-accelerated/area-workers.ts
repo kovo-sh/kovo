@@ -582,16 +582,23 @@ export function shardAreaPackets(
   return { shards, unfilled: spare }
 }
 
+/** One worker that threw, attributed to its area packet (the engine classifies `error`; it never drops it). */
+export interface AreaWorkerFailure {
+  readonly area: AreaFamily
+  readonly error: unknown
+}
+
 /**
- * Run every area shard concurrently (one specialist each). Settled results come back with every failure (the engine
- * fails the run closed on any); `onFailure` fires as soon as one worker throws so siblings stop promptly.
+ * Run every area shard concurrently (one specialist each). Settled results come back with every failure attributed
+ * to its area; `onFailure` fires as soon as one worker throws so the engine can classify it and, unless it is an
+ * isolatable upstream outage, abort the siblings promptly.
  */
 export async function runAreaWorkers(
   input: AreaWorkersInput,
-  onFailure: (err: unknown) => void,
+  onFailure: (failure: AreaWorkerFailure) => void,
 ): Promise<{
   readonly results: readonly AreaWorkerResult[]
-  readonly failures: readonly unknown[]
+  readonly failures: readonly AreaWorkerFailure[]
 }> {
   const system = systemPrompt(input)
   const { shards, unfilled } = shardAreaPackets(input.seeded.packets, input.concurrency)
@@ -601,17 +608,18 @@ export async function runAreaWorkers(
   if (unfilled > 0) counter('worker.concurrency_unfilled', unfilled)
   const settled = await Promise.allSettled(
     shards.map(shard =>
-      new AreaWorker(input, shard, system).run().catch((err: unknown) => {
-        onFailure(err)
-        throw err
+      new AreaWorker(input, shard, system).run().catch((error: unknown) => {
+        const failure: AreaWorkerFailure = { area: shard.packet.area, error }
+        onFailure(failure)
+        throw failure
       }),
     ),
   )
   const results: AreaWorkerResult[] = []
-  const failures: unknown[] = []
+  const failures: AreaWorkerFailure[] = []
   for (const s of settled) {
     if (s.status === 'fulfilled') results.push(s.value)
-    else failures.push(s.reason)
+    else failures.push(s.reason as AreaWorkerFailure)
   }
   return { results, failures }
 }

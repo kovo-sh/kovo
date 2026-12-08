@@ -347,3 +347,29 @@ export interface ExperimentManifest {
   killCriterion: string
   status?: ExperimentStatus
 }
+
+/** HTTP status (or `0` for a transport failure) surfaced by the runtime LLM client (host-owned:
+ * the priority pool fails over on it and engines classify a worker's upstream outage from it, never from messages). */
+export class LlmUpstreamHttpError extends Error {
+  readonly status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.name = 'LlmUpstreamHttpError'
+    this.status = status
+  }
+}
+
+/**
+ * Provider-level failures where the next profile in the pool may still serve the same request: transport (`0`),
+ * account exhaustion (402), a per-request provider policy rejection (403, e.g. a content filter), rate limiting
+ * (429, after the per-profile `Retry-After` ladder), and 5xx. HTTP 400 stays a request-level rejection.
+ */
+export function isProfileFailoverStatus(status: number): boolean {
+  return (
+    status === 0 ||
+    status === 402 ||
+    status === 403 ||
+    status === 429 ||
+    (status >= 500 && status <= 599)
+  )
+}

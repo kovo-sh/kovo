@@ -23,9 +23,9 @@ import {
 } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import {
   createFailoverLlmPort,
-  LlmUpstreamHttpError,
   selectProfilePool,
 } from '../src/server/app/kovo-scan-runtime-llm-pool.ts'
+import { LlmUpstreamHttpError } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   privateModelProfiles,
   saveModelProfile,

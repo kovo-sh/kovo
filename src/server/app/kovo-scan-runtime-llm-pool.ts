@@ -15,6 +15,7 @@ import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { privateModelProfiles, type ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
 import { Store } from '../store.ts'
+import { isProfileFailoverStatus, LlmUpstreamHttpError } from '../core/ports/kovo-scan-runtime.ts'
 import type {
   RuntimeLlmPort,
   RuntimeLlmProfileConfig,
@@ -22,31 +23,6 @@ import type {
   RuntimeLlmResponse,
   RuntimeReasoningEffort,
 } from './kovo-scan-runtime-adapter.ts'
-
-/** HTTP status (or `0` for a transport failure) surfaced by the runtime LLM client. */
-export class LlmUpstreamHttpError extends Error {
-  readonly status: number
-  constructor(status: number, message: string) {
-    super(message)
-    this.name = 'LlmUpstreamHttpError'
-    this.status = status
-  }
-}
-
-/**
- * Provider-level failures where the next profile in the pool may still serve the same request: transport (`0`),
- * account exhaustion (402), a per-request provider policy rejection (403, e.g. a content filter), rate limiting
- * (429, after the per-profile `Retry-After` ladder), and 5xx. HTTP 400 stays a request-level rejection.
- */
-export function isProfileFailoverStatus(status: number): boolean {
-  return (
-    status === 0 ||
-    status === 402 ||
-    status === 403 ||
-    status === 429 ||
-    (status >= 500 && status <= 599)
-  )
-}
 
 /** Account-level exhaustion: the profile cannot serve ANY further call, so the pool demotes it at once. */
 function isAccountExhaustedStatus(status: number): boolean {

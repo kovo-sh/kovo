@@ -70,9 +70,9 @@ import { normalizeRole, resolvePersonaIdentity, roleRank } from '../oracle-invar
 import type { ImpactStep, RoleName } from '../oracle-invariants.ts'
 import {
   createFailoverLlmPort,
-  LlmUpstreamHttpError,
   resolveEnabledProfilesFromDataDir,
 } from './kovo-scan-runtime-llm-pool.ts'
+import { LlmUpstreamHttpError } from '../core/ports/kovo-scan-runtime.ts'
 import { createRuntimeWebsocketSend } from './kovo-scan-runtime-ws.ts'
 import {
   reasoningUnsupportedRetryBody,
