@@ -4,7 +4,8 @@ import { resolve } from 'node:path'
 const repoFullNamePattern = /^[a-zA-Z0-9_.-]{1,100}\/[a-zA-Z0-9_.-]{1,100}$/
 
 const repoLockTails = new Map<string, Promise<void>>()
-const activeRepoLockKeys = new Set<string>()
+/** Ref-count of holders currently inside `fn()` per key (stays > 0 until every holder finishes). */
+const activeRepoLockHolders = new Map<string, number>()
 
 function repoLockKey(targetRootDir: string, fullName: string): string {
   return `${resolve(targetRootDir)}::${fullName.toLowerCase()}`
@@ -12,7 +13,7 @@ function repoLockKey(targetRootDir: string, fullName: string): string {
 
 export function isRepoOperationLocked(targetRootDir: string, repoSlug: string): boolean {
   const { fullName } = parseRepoFullName(repoSlug)
-  return activeRepoLockKeys.has(repoLockKey(targetRootDir, fullName))
+  return (activeRepoLockHolders.get(repoLockKey(targetRootDir, fullName)) ?? 0) > 0
 }
 
 /**
@@ -70,16 +71,20 @@ export async function withRepoOperationLock<T>(
     await waitForTurn()
     options.signal?.throwIfAborted()
     acquired = true
-    activeRepoLockKeys.add(key)
+    activeRepoLockHolders.set(key, (activeRepoLockHolders.get(key) ?? 0) + 1)
     return await fn()
   } finally {
     if (acquired) {
-      activeRepoLockKeys.delete(key)
+      const remaining = (activeRepoLockHolders.get(key) ?? 1) - 1
+      if (remaining > 0) activeRepoLockHolders.set(key, remaining)
+      else activeRepoLockHolders.delete(key)
     }
     release()
-    if (repoLockTails.get(key) === tail) {
-      repoLockTails.delete(key)
-    }
+    // Unlink the tail only once it settles: `tail` resolves after every predecessor has released, so an
+    // aborted queued waiter can never drop the chain while an earlier holder is still inside `fn()`.
+    void tail.then(() => {
+      if (repoLockTails.get(key) === tail) repoLockTails.delete(key)
+    })
   }
 }
 
