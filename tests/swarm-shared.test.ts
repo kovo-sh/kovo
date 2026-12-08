@@ -173,7 +173,9 @@ describe('renderNewestWithinBytes + swarm session budget', () => {
   })
 
   it('brief share stays strictly below the checkpoint ratio (resets can never re-trigger)', () => {
-    assert.ok(SWARM_SESSION_BUDGET_BOUNDS.briefShareRatio < SWARM_SESSION_BUDGET_BOUNDS.checkpointRatio)
+    assert.ok(
+      SWARM_SESSION_BUDGET_BOUNDS.briefShareRatio < SWARM_SESSION_BUDGET_BOUNDS.checkpointRatio,
+    )
     assert.equal(resolveSwarmSessionBriefMaxBytes(128_000), 128_000)
     assert.throws(() => resolveSwarmSessionBriefMaxBytes(0), RangeError)
   })

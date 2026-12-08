@@ -70,7 +70,9 @@ function floorOps(rt: KovoScanRuntime, target: string): string[] {
 }
 
 /** Deterministic control-vs-variant floor (identical in `--no-llm` and agentic mode). */
-export async function runSwarmDeterministicFloor(input: SwarmFloorInput): Promise<SwarmFloorResult> {
+export async function runSwarmDeterministicFloor(
+  input: SwarmFloorInput,
+): Promise<SwarmFloorResult> {
   const { rt, target, ledger, shouldStop, counterPrefix } = input
   const counter = (name: string, delta = 1) =>
     rt.telemetry.recordCounter(`${counterPrefix}.floor.${name}`, delta)
