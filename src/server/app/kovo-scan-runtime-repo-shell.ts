@@ -78,7 +78,8 @@ function tokenize(command: string): Token[] {
         const d = command[i]!
         if (d === '"') break
         if (d === '$' || d === '`') refuse('expansion inside double quotes is not supported')
-        if (d === '\\' && i + 1 < command.length && '"\\$`'.includes(command[i + 1]!)) buf += command[++i]
+        if (d === '\\' && i + 1 < command.length && '"\\$`'.includes(command[i + 1]!))
+          buf += command[++i]
         else buf += d
       }
     } else if (c === '\\') {
@@ -113,7 +114,9 @@ function tokenize(command: string): Token[] {
       out.push({ kind: 'redir', redir: m![1] === '&1' ? 'err-out' : 'err-null' })
       i += m![0].length
     } else if (META_REFUSED.has(c)) {
-      refuse(`shell operator '${c}' is not supported (no redirection, substitution, subshells, || or &)`)
+      refuse(
+        `shell operator '${c}' is not supported (no redirection, substitution, subshells, || or &)`,
+      )
     } else {
       if (GLOB_CHARS.has(c)) glob = true
       buf += c
@@ -137,7 +140,10 @@ function realOrAncestor(abs: string): string {
     try {
       return resolve(realpathSync(cur), ...tail.reverse())
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT' && (err as NodeJS.ErrnoException).code !== 'ENOTDIR') {
+      if (
+        (err as NodeJS.ErrnoException).code !== 'ENOENT' &&
+        (err as NodeJS.ErrnoException).code !== 'ENOTDIR'
+      ) {
         throw err
       }
       const parent = dirname(cur)
@@ -153,7 +159,8 @@ function within(jail: Jail, real: string): boolean {
 }
 
 function checkPath(jail: Jail, cwd: string, p: string): string {
-  if (!within(jail, realOrAncestor(resolve(cwd, p)))) refuse(`path '${p}' resolves outside the repository`)
+  if (!within(jail, realOrAncestor(resolve(cwd, p))))
+    refuse(`path '${p}' resolves outside the repository`)
   return p
 }
 
@@ -249,7 +256,10 @@ const SPECS: Readonly<Record<string, ToolSpec>> = {
     valued: set('-I --ignore --color --sort --time-style'),
     operands: 'paths',
   },
-  cat: { flags: set(`${shorts('nbsAETvet')} --number --number-nonblank --squeeze-blank`), operands: 'paths' },
+  cat: {
+    flags: set(`${shorts('nbsAETvet')} --number --number-nonblank --squeeze-blank`),
+    operands: 'paths',
+  },
   head: {
     flags: set('-q -v --quiet --silent --verbose'),
     valued: set('-n -c --lines --bytes'),
@@ -262,7 +272,10 @@ const SPECS: Readonly<Record<string, ToolSpec>> = {
     operands: 'paths',
     numericShorthand: true,
   },
-  wc: { flags: set(`${shorts('lwcmL')} --lines --words --bytes --chars --max-line-length`), operands: 'paths' },
+  wc: {
+    flags: set(`${shorts('lwcmL')} --lines --words --bytes --chars --max-line-length`),
+    operands: 'paths',
+  },
   sed: {
     flags: set('-n -E -r -s -u --quiet --silent --regexp-extended --separate'),
     valued: set('-e --expression'),
@@ -272,12 +285,21 @@ const SPECS: Readonly<Record<string, ToolSpec>> = {
     operands: 'paths',
   },
   sort: {
-    flags: set(`${shorts('unrfVhsbd')} --unique --numeric-sort --reverse --ignore-case --version-sort`),
+    flags: set(
+      `${shorts('unrfVhsbd')} --unique --numeric-sort --reverse --ignore-case --version-sort`,
+    ),
     valued: set('-k -t --key --field-separator'),
     operands: 'paths',
   },
-  uniq: { flags: set(`${shorts('cdui')} --count --repeated --unique --ignore-case`), operands: 'none' },
-  cut: { flags: set('-s --only-delimited'), valued: set('-d -f -c -b --delimiter --fields'), operands: 'paths' },
+  uniq: {
+    flags: set(`${shorts('cdui')} --count --repeated --unique --ignore-case`),
+    operands: 'none',
+  },
+  cut: {
+    flags: set('-s --only-delimited'),
+    valued: set('-d -f -c -b --delimiter --fields'),
+    operands: 'paths',
+  },
   echo: { flags: set('-n -e -E'), operands: 'free' },
 }
 
@@ -317,7 +339,13 @@ function resolveFind(jail: Jail, cwd: string, args: readonly Word[]): string[] {
   return argv
 }
 
-function resolveTool(spec: ToolSpec, cmd: string, jail: Jail, cwd: string, args: readonly Word[]): string[] {
+function resolveTool(
+  spec: ToolSpec,
+  cmd: string,
+  jail: Jail,
+  cwd: string,
+  args: readonly Word[],
+): string[] {
   const argv: string[] = []
   let patternSet = false
   let noPattern = false
@@ -329,7 +357,8 @@ function resolveTool(spec: ToolSpec, cmd: string, jail: Jail, cwd: string, args:
     if (spec.pathValued?.has(name)) checkPath(jail, cwd, value!)
     if (spec.patternValued?.has(name)) {
       patternSet = true
-      if (spec.script && !spec.script(value!)) refuse(`${cmd} script '${value}' is not a read-only print script`)
+      if (spec.script && !spec.script(value!))
+        refuse(`${cmd} script '${value}' is not a read-only print script`)
     }
     return value!
   }
@@ -382,8 +411,10 @@ function resolveTool(spec: ToolSpec, cmd: string, jail: Jail, cwd: string, args:
     argv.push(pattern!.text)
     rest = operands.slice(1)
   }
-  if (spec.operands === 'none' && rest.length > 0) refuse(`${cmd} takes no file operands here (stdin only)`)
-  for (const w of rest) argv.push(...(spec.operands === 'free' ? [w.text] : expandPathOperand(jail, cwd, w)))
+  if (spec.operands === 'none' && rest.length > 0)
+    refuse(`${cmd} takes no file operands here (stdin only)`)
+  for (const w of rest)
+    argv.push(...(spec.operands === 'free' ? [w.text] : expandPathOperand(jail, cwd, w)))
   return argv
 }
 
@@ -415,14 +446,17 @@ function plan(jail: Jail, command: string, startCwd: string): Segment[] {
     const [head, ...args] = words
     const cmd = head!.text
     if (cmd === 'cd') {
-      if (pipeline.length > 0 || args.length > 1) refuse('cd takes one directory and cannot be piped')
+      if (pipeline.length > 0 || args.length > 1)
+        refuse('cd takes one directory and cannot be piped')
       const target = resolve(cwd, args[0]?.text ?? jail.root)
       checkPath(jail, cwd, args[0]?.text ?? jail.root)
-      if (!statSync(target, { throwIfNoEntry: false })?.isDirectory()) refuse(`cd: '${args[0]?.text}' is not a directory`)
+      if (!statSync(target, { throwIfNoEntry: false })?.isDirectory())
+        refuse(`cd: '${args[0]?.text}' is not a directory`)
       cwd = target
     } else {
       const spec = SPECS[cmd]
-      if (cmd !== 'find' && spec === undefined) refuse(`'${cmd}' is not available (read-only repo shell: ${ALLOWED})`)
+      if (cmd !== 'find' && spec === undefined)
+        refuse(`'${cmd}' is not available (read-only repo shell: ${ALLOWED})`)
       const argv = spec ? resolveTool(spec, cmd, jail, cwd, args) : resolveFind(jail, cwd, args)
       pipeline.push({ cmd, argv, stderr })
     }
@@ -476,7 +510,10 @@ class OutputCollector {
     this.tail = joined.subarray(Math.max(0, joined.byteLength - this.half))
     if (this.total > MAX_SHELL_SPILL_BYTES) this.onSpillCeiling()
   }
-  result(): Pick<RuntimeSandboxExecResult, 'stdout' | 'stderr' | 'totalBytes' | 'truncated' | 'head' | 'tail'> {
+  result(): Pick<
+    RuntimeSandboxExecResult,
+    'stdout' | 'stderr' | 'totalBytes' | 'truncated' | 'head' | 'tail'
+  > {
     if (!this.truncated) {
       return {
         stdout: Buffer.concat(this.stdout).toString('utf8'),
@@ -506,7 +543,8 @@ function cleanEnv(root: string): NodeJS.ProcessEnv {
 const ignoreEpipe = (s: Writable | Readable | null, collector: OutputCollector) =>
   s?.on('error', (err: NodeJS.ErrnoException) => {
     // A downstream stage that exits early (`| head`) closes its stdin: EPIPE is the normal pipeline contract.
-    if (err.code !== 'EPIPE') collector.push('stderr', Buffer.from(`kovo-repo-shell: stream error ${err.code}\n`))
+    if (err.code !== 'EPIPE')
+      collector.push('stderr', Buffer.from(`kovo-repo-shell: stream error ${err.code}\n`))
   })
 
 async function runPipeline(
@@ -531,7 +569,9 @@ async function runPipeline(
     ignoreEpipe(child.stdin, collector)
     ignoreEpipe(child.stdout, collector)
     if (idx > 0 && child.stdin) {
-      const sources = [procs[idx - 1]!.stdout, mergedErr[idx - 1]].filter((s): s is Readable => s != null)
+      const sources = [procs[idx - 1]!.stdout, mergedErr[idx - 1]].filter(
+        (s): s is Readable => s != null,
+      )
       let open = sources.length
       for (const s of sources) {
         s.pipe(child.stdin, { end: false })
@@ -556,7 +596,10 @@ async function runPipeline(
           if (settled) return
           settled = true
           live.delete(child)
-          const msg = err.code === 'ENOENT' ? `bash: ${st.cmd}: command not found\n` : `${st.cmd}: ${err.code}\n`
+          const msg =
+            err.code === 'ENOENT'
+              ? `bash: ${st.cmd}: command not found\n`
+              : `${st.cmd}: ${err.code}\n`
           collector.push('stderr', Buffer.from(msg))
           done({ exitCode: err.code === 'ENOENT' ? 127 : 126, signal: null })
         })
@@ -609,7 +652,8 @@ export function createRuntimeRepoShellBinding(
     async execBash(req: RuntimeSandboxExecRequest): Promise<RuntimeSandboxExecResult> {
       if (controller.signal.aborted) throw new Error('KovoScanRuntime sandbox is disposed.')
       bump('sandbox.repo_shell.calls')
-      if (req.env !== undefined && Object.keys(req.env).length > 0) bump('sandbox.repo_shell.env_not_forwarded')
+      if (req.env !== undefined && Object.keys(req.env).length > 0)
+        bump('sandbox.repo_shell.env_not_forwarded')
       if (Buffer.byteLength(req.command, 'utf8') > MAX_SHELL_COMMAND_BYTES) {
         return refusal('command exceeds the shell command byte ceiling')
       }
