@@ -9,6 +9,9 @@ import {
   type OutcomeExchange,
   type TypedOutcome,
 } from '../support/typed-outcome.ts'
+import { booleanCarrierRejection } from '../support/boolean-pair.ts'
+import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
+import { walkJsonLeaves } from '../wire-leaves.ts'
 
 export type QueryDiffVulnClass = 'sqli_boolean' | 'sqli_error' | 'nosqli'
 
@@ -40,6 +43,7 @@ const REASONS = {
   route_mismatch: 'all arms must share method and path',
   same_request_arms: 'true and false arms sent identical requests',
   true_arm_replays_baseline: 'true arm replays the baseline request (no injected predicate)',
+  intentional_query_dsl_slot: 'baseline carrier arg is a query-DSL expression',
   baseline_error: 'baseline outcome is error / non-2xx / error envelope',
   identical_error_envelopes: 'both arms return the same error envelope',
   true_not_baseline_equivalent: 'true arm is not structurally equivalent to the baseline',
@@ -291,6 +295,14 @@ const routeKey = (ex: QueryDiffExchange): string => {
   return `${ex.method.trim().toUpperCase()} ${q >= 0 ? ex.pathAndQuery.slice(0, q) : ex.pathAndQuery}`
 }
 
+/** Decoded request-arg leaves (query / form / JSON / GraphQL vars); null over cap. */
+function argLeaves(e: QueryDiffExchange): Map<string, string> | null {
+  const { method, pathAndQuery: path, requestHeaders, requestJson, requestBody } = e
+  const req = { method, path, headers: requestHeaders ?? undefined, body: requestJson ?? requestBody ?? undefined }
+  const w = walkJsonLeaves(decodeProtocolRequest(req).args, { onOverflow: 'fail' })
+  return w.ok ? new Map(w.leaves.map(l => [l.path, l.value])) : null
+}
+
 function wellFormed(ex: unknown): ex is QueryDiffExchange {
   if (!ex || typeof ex !== 'object') return false
   const e = ex as QueryDiffExchange
@@ -318,6 +330,10 @@ export function evaluateQueryDifferentialOracle(input: QueryDiffInput): QueryDif
   if (sameReq) return no('same_request_arms', sameReq.falseStep)
   const replay = pairs.find(p => key(p.trueStep) === key(base))
   if (replay) return no('true_arm_replays_baseline', replay.trueStep)
+  const [bl, t1, t2] = [base, p1.trueStep, p2.trueStep].map(argLeaves)
+  if (!bl || !t1 || !t2) return no('input_over_cap', base)
+  const rewritten = [...bl].filter(([k, v]) => t1.get(k) !== v || t2.get(k) !== v)
+  if (rewritten.some(([, v]) => booleanCarrierRejection(v))) return no('intentional_query_dsl_slot', base)
   const outcomes = new Map(all.map(e => [e.exchangeId, foldOutcome(e)] as const))
   const oc = (e: QueryDiffExchange): TypedOutcome => outcomes.get(e.exchangeId)!
   const fps = new Map<string, Fingerprint>()
