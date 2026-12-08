@@ -250,19 +250,26 @@ test('kernel tenancy_canary: zero recall loss when no owner-tenant persona issue
       ],
     ],
   ]
-  const mirrored = (id: string): [string, TenancyCanaryExchange[]] => [
-    'proof anchor id mirrored in the run-wide log',
-    [ownerInvite({ exchangeId: id })],
+  // A true mirror of a proof exchange (same id AND content, re-sequenced run-wide) is the proof's own exchange.
+  const mirrored = (anchor: TenancyCanaryExchange): [string, TenancyCanaryExchange[]] => [
+    'proof anchor mirrored in the run-wide log',
+    [{ ...anchor, seq: 9 }],
   ]
-  for (const [mode, build, anchorId] of [
-    ['read', readInput, 'setup'],
-    ['write', writeInput, 'before'],
+  for (const [mode, build, anchorOf] of [
+    ['read', readInput, (i: TenancyCanaryInput) => i.victimSetupExchange!],
+    ['write', writeInput, (i: TenancyCanaryInput) => i.beforeReadExchange!],
   ] as const) {
-    for (const [label, grants] of [...recallTwins, mirrored(anchorId)]) {
+    for (const [label, grants] of [...recallTwins, mirrored(anchorOf(build()))]) {
       const input = build({ priorRunGrants: grants })
       const v = evaluateTenancyCanary(input)
       assert.equal(v.confirmed, true, `${mode} / ${label}: ${v.rejectedBy}: ${v.reason}`)
     }
+    // R3-05 review: an owner grant that merely reuses a proof exchange id (different content) is NOT the proof's own.
+    const collided = evaluateTenancyCanary(
+      build({ priorRunGrants: [ownerInvite({ exchangeId: anchorOf(build()).exchangeId })] }),
+    )
+    assert.equal(collided.confirmed, false, `${mode} / proof-id collision must veto`)
+    assert.equal(collided.rejectedBy, 'intervening_share_or_grant')
   }
 })
 
@@ -505,11 +512,17 @@ test('kernel intra_tenant_rbac: a run-wide owner grant in the actor tenant vetoe
     ['actor self-grant', { ...ownerTeamAdd, ...memberA }],
     ['foreign-tenant grant', { ...ownerTeamAdd, ...ownerB }],
     ['refused owner grant', { ...ownerTeamAdd, status: 403, responseJson: { error: 'forbidden' } }],
-    ['privileged control mirrored run-wide', { ...ownerTeamAdd, exchangeId: 'priv' }],
+    ['privileged control mirrored run-wide', { ...rbacInput().privilegedControlExchange!, seq: 9 }],
   ] as const) {
     const v = evaluateIntraTenantRbac(rbacInput({ priorRunGrants: [g] }))
     assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy}: ${v.reason}`)
   }
+  // R3-05 review: a different owner grant reusing the privileged control's id still vetoes (id alone is not custody).
+  const collided = evaluateIntraTenantRbac(
+    rbacInput({ priorRunGrants: [{ ...ownerTeamAdd, exchangeId: 'priv' }] }),
+  )
+  assert.equal(collided.confirmed, false)
+  assert.equal(collided.rejectedBy, 'intervening_share_or_grant')
 })
 
 // --- Verify-layer threading (live verifier + witness settlement) -------------------------------------------------

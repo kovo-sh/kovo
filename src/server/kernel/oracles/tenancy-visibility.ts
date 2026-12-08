@@ -46,7 +46,7 @@ const NEGATION_PREFIXES: readonly string[] = Object.freeze(['dis', 'non', 'not',
 const NEGATION_TOKENS: ReadonlySet<string> = new Set(['not', 'non', 'no', 'un', 'de', 'dis'])
 const AUX_TOKENS: ReadonlySet<string> = new Set(['is', 'has', 'are', 'was', 'should', 'can', 'be'])
 const AUX_PREFIXES: readonly string[] = Object.freeze(['is', 'has', 'are', 'was', 'should', 'can', 'be'])
-/** UI nouns (`isBackButtonHidden`), unless the routed resource. */
+/** UI nouns (`isBackButtonHidden`) unless the routed resource. */
 const UI_ELEMENT_TOKENS: ReadonlySet<string> = new Set([
   'button', 'bar', 'header', 'footer', 'icon', 'label', 'badge', 'menu', 'nav', 'modal', 'tooltip', 'field', 'column', 'row',
   'section', 'card', 'progress', 'back', 'next', 'close', 'logo', 'branding', 'powered', 'watermark', 'banner', 'placeholder',
@@ -74,7 +74,7 @@ function isPublicHeadTokenAt(tokens: readonly string[], index: number): boolean 
   for (let j = index + 1; j < tokens.length; j += 1) if (!PUBLIC_FOLLOW_TOKENS.has(tokens[j]!)) return false
   return true
 }
-/** Raw key carries a semantic whole-token `public` head. */
+/** Raw key has a semantic whole-token `public` head. */
 function keyHasPublicHead(raw: string): boolean {
   const tokens = splitKeyTokens(raw)
   return tokens.some((_, i) => isPublicHeadTokenAt(tokens, i))
@@ -150,7 +150,7 @@ const ID_CHAR_RE = /[A-Za-z0-9_-]/
 
 export const normStr = (raw: string | null | undefined): string => (typeof raw === 'string' ? raw.trim().toLowerCase() : '')
 export const isNamedTenant = (t: string): boolean => t.length > 0 && !PUBLIC_TENANTS.has(t)
-/** RFC 3986 dot segment (incl. %2e / %2f / %5c forms). */
+/** RFC 3986 dot segment (+ %2e/%2f/%5c). */
 const DOT_SEGMENT_RE = /(?:^|[/\\]|%2f|%5c)(?:\.|%2e){1,2}(?:[/\\;?#]|%2f|%5c|$)/i
 /** Ambiguous target (k1-fuzz): `#` fragment or dot segment. */
 export const ambiguousTarget = (p: string): boolean => p.includes('#') || DOT_SEGMENT_RE.test(p.split('?')[0] ?? '')
@@ -158,7 +158,7 @@ const pathOnly = (raw: string): string => ((raw.split('?')[0] ?? '/').replace(/\
 const sameBasePath = (a: string, b: string): boolean => pathOnly(a) === pathOnly(b)
 const isShareSegment = (s: string): boolean => SHARE_GRANT_SEG_A_RE.test(s) || SHARE_GRANT_SEG_B_RE.test(s) || SHARE_GRANT_SEG_C_RE.test(s)
 
-/** Boundary-checked `needle` search (no dynamic RegExp). */
+/** Boundary-checked `needle` search (no dynamic regex). */
 export function boundedContains(hay: string, needle: string): boolean {
   let from = 0
   for (;;) {
@@ -212,7 +212,7 @@ function normHeaders(h?: Readonly<Record<string, string>>): Record<string, strin
 }
 const optMark = (v: unknown): unknown => (v === undefined ? '__undef__' : v)
 
-/** Seq-sorted graph; identical repeats dedup, conflicts fail closed. */
+/** Seq-sorted graph; identical repeats dedup; conflicts fail closed. */
 export function buildOracleFactGraph(
   exchanges: readonly OracleExchangeLike[], mintedCanaries?: readonly MintedCanaryInput[],
 ): EvidenceFactGraph {
@@ -266,7 +266,7 @@ function queryKey(pathAndQuery: string): string {
   if (i >= 0) for (const [k, v] of new URLSearchParams(raw.slice(i + 1))) out[k] = v
   return stableJson(out)
 }
-/** Same operation AND object (path/query; body if multiplexed). */
+/** Same op AND object (path/query; body if multiplexed). */
 export function sameConcreteTarget(a: FactExchange, b: FactExchange): boolean {
   if (a.operationKey !== b.operationKey || !sameBasePath(a.pathAndQuery, b.pathAndQuery) || queryKey(a.pathAndQuery) !== queryKey(b.pathAndQuery)) {
     return false
@@ -387,12 +387,12 @@ export function isEffectiveGrant(fact: FactExchange, explicitFlag?: boolean): bo
     && !hasShareOrGrantInput({ pathAndQuery: fact.pathAndQuery })) return false
   return isShareOrGrantFact(fact, explicitFlag, false)
 }
-/** R305-GRANT-01: run-wide owner-tenant grant (not the prober's, not a proof id) vetoes `v`. */
+/** R305-GRANT-01: run-wide owner-tenant grant (not prober's; not an id+content proof copy) vetoes `v`. */
 export function priorRunGrantVeto<V extends { confirmed: boolean; evidence: object }>(
   i: { readonly priorRunGrants?: readonly OracleExchangeLike[]; readonly probeExchange: OracleExchangeLike }, v: V, owner: string | null, ev = {},
 ): V {
-  const { priorRunGrants, ...proof } = i, ids = new Set(Object.values(proof).flat().map(x => x?.exchangeId))
-  const hit = (v.confirmed ? priorRunGrants ?? [] : []).find(ex => !ids.has(ex.exchangeId)
+  const { priorRunGrants, ...proof } = i, k = (x: OracleExchangeLike) => stableJson({ ...x, seq: 0 }), ids = new Set(Object.values(proof).flat().map(k))
+  const hit = (v.confirmed ? priorRunGrants ?? [] : []).find(ex => !ids.has(k(ex))
     && normStr(ex.actorTenant) === normStr(owner) && normStr(ex.actorPersona) !== normStr(i.probeExchange.actorPersona)
     && isEffectiveGrant(buildOracleFactGraph([ex]).exchangesById.get(oracleFactId(ex))!, ex.isShareOrGrantMutation))
   return hit ? { ...v, confirmed: false, rejectedBy: 'intervening_share_or_grant', evidence: { ...v.evidence, ...ev },
@@ -422,13 +422,13 @@ function victimResponseScope(node: unknown, id: string, d = 0, out: unknown[] = 
   out.push(ownFields(rec, true))
   return out
 }
-/** Scalars + share keys (narrow: no roster / non-share relation); `wide` adds metadata. */
+/** Scalars + share keys (narrow: no roster/non-share relation); `wide` adds metadata. */
 const ownFields = (rec: object, wide: boolean): unknown => Object.fromEntries(Object.entries(rec).filter(([k, x]) => isScalar(x)
   || (Array.isArray(x) && x.every(isScalar)) || VIS_SCOPE_RE.test(k.toLowerCase()) || (wide && isObj(x) && entityFree(x))
   || (SHAREY_KEY_RE.test(nk(k)) && (wide || narrowKeep(nk(k), x)))))
 const narrowKeep = (n: string, x: unknown): boolean =>
   !n.includes('member') && (!CALLER_RELATION_KEYS.has(n) || callerRelationIsShare(n, x))
-/** C29: ONE canary victim object (+ container wide, ancestors narrow) or `null`. */
+/** C29: ONE canary victim object (+container wide, ancestors narrow) or `null`. */
 function canaryScope(root: unknown, canary: string, victimId: string | null): unknown[] | null {
   const hits = new Map<string, unknown[]>()
   let bad = !victimId || !root || typeof root !== 'object'
@@ -534,8 +534,8 @@ function stripWhere(n: unknown, drop: (k: string, v: unknown) => boolean, d = 0)
   return Object.fromEntries(Object.entries(n).filter(([k, v]) => !drop(k, v)).map(([k, v]) => [k, stripWhere(v, drop, d + 1)]))
 }
 /**
- * C26: enum pairs the server DEFAULTED on the victim create (unsent); `null` unless a share-free non-read create, anon
- * 401/403 + authenticated outsider denied on the probe target (B10a), no anon/outsider success. Booleans kept.
+ * C26: enum pairs the server DEFAULTED on the victim create (unsent); `null` unless share-free non-read create, anon
+ * 401/403 + authed outsider denied on probe target (B10a), no anon/outsider success. Booleans kept.
  */
 export function serverDefaultedEnums(
   graph: EvidenceFactGraph, pool: readonly OracleExchangeLike[], anchor: FactExchange, probe: FactExchange, raw: OracleExchangeLike,

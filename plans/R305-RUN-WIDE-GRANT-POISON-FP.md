@@ -46,3 +46,22 @@ On a clean multi-tenant twin, the scan ran several workers in parallel:
   not yet classified as an effective grant. A role or permission key in the request body is.
 - The veto is intentionally broad and fails closed. Any effective grant from the owning tenant earlier in the run
   rejects later proofs against that tenant, even when the grant did not target the prober.
+
+## Independent R3-05 review (claude-opus-5-5, 2026-12-08)
+
+- Finding (fixed, `R305-GRANT-01`): `priorRunGrantVeto` excluded "proof exchanges" by bare `exchangeId`. Any run-wide
+  owner grant whose id collided with a proof exchange id (anchor, control, anon arm, probe), even with entirely
+  different content, was skipped, and the clean-twin cross-tenant read confirmed. The veto now skips an entry only
+  when the proof carries the same exchange (same id AND identical content, seq-neutral). A different grant that only
+  reuses a proof id fails closed with `intervening_share_or_grant`.
+- Pin: `tests/parity/corpus/r305-review-run-wide-grant-proof-id-collision-fp.json` (kernel-parity-pin
+  `priorRunGrantIds` re-ids the sibling invite onto the victim anchor id). It confirms on the pre-review kernel and
+  rejects after the fix. The id-collision recall twins in `tests/tenancy-run-wide-grant-poisoning.test.ts` now mirror
+  the real proof exchange and assert that a colliding, different grant vetoes.
+- Residuals (live-unreachable today, recorded for the wiring follow-up):
+  - The verify-layer projection (`priorRunGrantCandidates`) still drops run-wide exchanges by id alone. Live ids are
+    `${runId}:x<n>` per runtime. When `runLog` is wired for witness replay rounds, confirm that round fact-log ids can
+    never collide with run-log ids, or make that drop content-bound as well.
+  - The prober self-grant exemption also exempts a prober persona attributed to the owner tenant (multi-org persona).
+    Live `actorTenant` is static per persona (persona directory), so this cannot arise today. A per-exchange tenant
+    attribution would have to revisit it for `tenancy_canary`, where such a grant evidences owner-tenant membership.
