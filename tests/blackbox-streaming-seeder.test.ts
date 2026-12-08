@@ -13,7 +13,11 @@ import type {
   SeederExchange,
   SeederObservation,
 } from '../src/server/discovery/blackbox/index.ts'
-import { startStreamingCrudSeeder } from '../src/server/discovery/blackbox/streaming-crud-seeder.ts'
+import {
+  playwrightSeederBrowser,
+  startStreamingCrudSeeder,
+} from '../src/server/discovery/blackbox/streaming-crud-seeder.ts'
+import type { PlaywrightBrowserLike } from '../src/server/discovery/blackbox/streaming-crud-seeder.ts'
 
 const ORIGIN = 'http://app.test'
 
@@ -271,9 +275,133 @@ describe('black-box streaming CRUD seeder', () => {
   })
 })
 
+/** Minimal in-process DOM: just enough for the real in-page `pageControls` census to run under node. */
+class FakeElement {
+  readonly attrs = new Map<string, string>()
+  innerText = ''
+  onClick: () => void = () => {}
+  constructor(label: string) {
+    this.innerText = label
+  }
+  getAttribute(name: string): string | null {
+    return this.attrs.get(name) ?? null
+  }
+  setAttribute(name: string, value: string): void {
+    this.attrs.set(name, value)
+  }
+}
+class FakeButton extends FakeElement {
+  readonly type = 'button'
+  readonly value = ''
+  readonly form = null
+}
+
+/** One SPA page (URL never changes) driven through the real `playwrightSeederBrowser` port. */
+function fakeSpaBrowser(dom: FakeElement[], clicked: string[]): PlaywrightBrowserLike {
+  const page = {
+    on() {},
+    async goto() {
+      return { status: () => 200 }
+    },
+    async click(selector: string) {
+      const m = /^\[([\w-]+)="([^"]*)"\]$/.exec(selector)
+      const el = m && dom.find(e => e.getAttribute(m[1]!) === m[2])
+      if (!el) throw new Error(`no element for ${selector}`)
+      clicked.push(el.innerText)
+      el.onClick()
+    },
+    async waitForLoadState() {},
+    async evaluate<R, A>(fn: (arg: A) => R, arg: A): Promise<R> {
+      return fn(arg)
+    },
+    url: () => `${ORIGIN}/app`,
+  }
+  const context = {
+    async addCookies() {},
+    async route() {},
+    async newPage() {
+      return page
+    },
+    async close() {},
+  }
+  return { newContext: async () => context } as unknown as PlaywrightBrowserLike
+}
+
+async function withFakeDom<T>(dom: FakeElement[], fn: () => Promise<T>): Promise<T> {
+  const g = globalThis as Record<string, unknown>
+  const names = ['window', 'document', 'HTMLButtonElement', 'HTMLInputElement', 'HTMLAnchorElement', 'HTMLFormElement']
+  const saved = names.map(n => [n, g[n]] as const)
+  class Never {}
+  Object.assign(g, {
+    window: {},
+    document: { querySelectorAll: () => [...dom] },
+    HTMLButtonElement: FakeButton,
+    HTMLInputElement: Never,
+    HTMLAnchorElement: Never,
+    HTMLFormElement: Never,
+  })
+  try {
+    return await fn()
+  } finally {
+    for (const [n, v] of saved) g[n] = v
+  }
+}
+
+describe('black-box streaming CRUD seeder — stable control handles', () => {
+  it('supervised: an SPA inserting a button before observed controls never redirects a click to an unjudged one', async () => {
+    const open = new FakeButton('Open panel')
+    const save = new FakeButton('Save draft')
+    const inserted = new FakeButton('Inserted control')
+    const dom: FakeElement[] = [open, save]
+    // Activating the first control inserts a new element BEFORE the still-pending observed control (no URL change).
+    open.onClick = () => {
+      if (!dom.includes(inserted)) dom.splice(1, 0, inserted)
+    }
+    const clicked: string[] = []
+    const judged: string[] = []
+    await withFakeDom(dom, async () => {
+      const handle = startStreamingCrudSeeder({
+        origin: ORIGIN,
+        personas: [{ handle: 'alice' }],
+        browser: playwrightSeederBrowser(fakeSpaBrowser(dom, clicked)),
+        mode: 'supervised',
+        safetyJudge: async ({ control }) => {
+          judged.push(control.label ?? '')
+          return { allow: control.label !== 'Inserted control' }
+        },
+        seedPaths: ['/app'],
+      })
+      await handle.done
+    })
+    // The judge denies the inserted control once it is observed; a positional-index port would have clicked it
+    // in place of the approved 'Save draft' within the same page pass.
+    assert.ok(!clicked.includes('Inserted control'), `clicked: ${clicked.join(', ')}`)
+    assert.deepEqual([...new Set(clicked)].sort(), ['Open panel', 'Save draft'])
+  })
+
+  it('a stale handle whose element changed semantics fails closed instead of clicking the replacement', async () => {
+    const first = new FakeButton('Save draft')
+    const dom: FakeElement[] = [first]
+    const clicked: string[] = []
+    await withFakeDom(dom, async () => {
+      const port = playwrightSeederBrowser(fakeSpaBrowser(dom, clicked))
+      const page = await port.openPersona({ handle: 'alice' }, ORIGIN)
+      const obs = await page.goto(`${ORIGIN}/app`)
+      const control = obs.controls[0]!
+      // Same ref attribute, different semantics (e.g. a reload restarted the in-page sequence): never clicked.
+      const swapped = new FakeButton('Different action')
+      swapped.setAttribute('data-kovo-seed-ref', control.ref)
+      dom.splice(0, 1, swapped)
+      await assert.rejects(page.activate(control), { name: 'StaleSeederControl' })
+      assert.deepEqual(clicked, [])
+    })
+  })
+})
+
 describe('black-box JS bundle / OpenAPI / GraphQL surface harvester', () => {
   it('writes secret-free advisory surface artifacts from a loopback SPA', async () => {
-    const secret = 'sk_live_FIXTUREFIXTUREFIXTURE1234567890'
+    // Synthetic, non-provider-shaped canary (never matches third-party push-protection key patterns).
+    const secret = ['kovo', 'fixture', 'canary', 'TOKEN0123456789'].join('-')
     const requested: string[] = []
     const bundle = [
       'const routes=[{path:"/dashboard"},{path:"/projects/:id"}];',

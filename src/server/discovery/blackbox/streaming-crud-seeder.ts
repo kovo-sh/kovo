@@ -512,62 +512,88 @@ const SETTLE_POLL_MS = 25
 const SEED_REF_ATTR = 'data-kovo-seed-ref'
 const SEED_SUBMIT_ATTR = 'data-kovo-seed-submit'
 
+/** Semantic fingerprint of a control: exactly the fields the safety judge and de-duplication saw (never the ref). */
+type SeederControlFingerprint = Omit<SeederControl, 'ref'>
+
+type PageControlsArgs =
+  | { op: 'list' }
+  | { op: 'fill'; ref: string }
+  | { op: 'resolve'; ref: string; expect: SeederControlFingerprint }
+
 /**
- * In-page control census (`list`) and form preparation (`fill`). Controls get a page-local `data-kovo-seed-ref`;
+ * In-page control census (`list`), stale-handle check (`resolve`) and form preparation (`fill`). Runs inside the page.
+ *
+ * Refs are monotonic and never reused within a document: an element keeps the `data-kovo-seed-ref` it was first given,
+ * and new (or cloned, attribute-duplicated) elements draw the next id from `window.__kovoSeedRefSeq`. Elements an SPA
+ * inserts before already-observed controls therefore never shift the refs of the controls the crawler (and judge) saw.
+ * Because a reload restarts the sequence, `resolve` additionally returns a ref only when its element's semantic
+ * fingerprint equals the observed one (re-resolving to a *unique* exact match, else `null` = stale, fail closed).
  * `fill` puts benign canary values into a form's empty text-like inputs and tags its submitter (or the form itself)
- * with `data-kovo-seed-submit`, returning whether a clickable submitter exists. Runs inside the page.
+ * with `data-kovo-seed-submit`, returning whether a clickable submitter exists.
  */
-function pageControls(args: { op: 'list' } | { op: 'fill'; ref: string }): unknown {
+function pageControls(args: PageControlsArgs): unknown {
   const [refAttr, submitAttr] = ['data-kovo-seed-ref', 'data-kovo-seed-submit']
-  if (args.op === 'fill') {
-    const form = document.querySelector<HTMLFormElement>(`form[${refAttr}="${args.ref}"]`)
-    if (!form) return false
-    for (const input of form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
-      'input, textarea',
-    )) {
-      if (input.value || ['hidden', 'checkbox', 'radio', 'submit', 'button'].includes(input.type))
-        continue
-      input.value =
-        input.type === 'email'
-          ? 'kovo-seed@example.test'
-          : input.type === 'number'
-            ? '1'
-            : 'kovo-seed'
-    }
-    const submitter = form.querySelector(
-      'button:not([type]), button[type=submit], input[type=submit]',
-    )
-    ;(submitter ?? form).setAttribute(submitAttr, args.ref)
-    return Boolean(submitter)
-  }
-  const out: unknown[] = []
-  let i = 0
+  const win: Window & { __kovoSeedRefSeq?: number } = window
+  const census: { el: HTMLElement; control: Record<string, string> }[] = []
+  const seen = new Set<string>()
   for (const el of document.querySelectorAll<HTMLElement>(
     'a[href], button, input[type=submit], [role=button], form',
   )) {
     // A form's own submitters are driven through the form control (`fill` + submit), never on their own.
     const isSubmitter = el instanceof HTMLButtonElement || el instanceof HTMLInputElement
     if (isSubmitter && el.type === 'submit' && el.form) continue
-    const ref = String(i++)
-    el.setAttribute(refAttr, ref)
+    let ref = el.getAttribute(refAttr)
+    if (ref === null || seen.has(ref)) {
+      win.__kovoSeedRefSeq = (win.__kovoSeedRefSeq ?? 0) + 1
+      ref = String(win.__kovoSeedRefSeq)
+      el.setAttribute(refAttr, ref)
+    }
+    seen.add(ref)
     const label = (
       el.innerText ||
       (isSubmitter ? el.value : '') ||
       el.getAttribute('aria-label') ||
       ''
     ).trim()
-    if (el instanceof HTMLAnchorElement) out.push({ ref, kind: 'link', href: el.href, label })
-    else if (el instanceof HTMLFormElement)
-      out.push({
-        ref,
-        kind: 'form',
-        method: (el.method || 'GET').toUpperCase(),
-        action: el.action,
-        label,
-      })
-    else out.push({ ref, kind: 'button', label })
+    const control: Record<string, string> =
+      el instanceof HTMLAnchorElement
+        ? { ref, kind: 'link', href: el.href, label }
+        : el instanceof HTMLFormElement
+          ? { ref, kind: 'form', method: (el.method || 'GET').toUpperCase(), action: el.action, label }
+          : { ref, kind: 'button', label }
+    census.push({ el, control })
   }
-  return out
+  if (args.op === 'list') return census.map(c => c.control)
+  if (args.op === 'resolve') {
+    const keys = ['kind', 'href', 'method', 'action', 'label'] as const
+    const want = args.expect as Record<string, string | undefined>
+    const same = (c: Record<string, string>): boolean =>
+      keys.every(k => (c[k] ?? '') === (want[k] ?? ''))
+    const byRef = census.find(c => c.control.ref === args.ref)
+    if (byRef && same(byRef.control)) return args.ref
+    const matches = census.filter(c => same(c.control))
+    return matches.length === 1 ? matches[0]!.control.ref : null
+  }
+  const form = census.find(c => c.control.ref === args.ref && c.el instanceof HTMLFormElement)?.el
+  if (!(form instanceof HTMLFormElement)) return false
+  for (const input of form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+    'input, textarea',
+  )) {
+    if (input.value || ['hidden', 'checkbox', 'radio', 'submit', 'button'].includes(input.type))
+      continue
+    input.value =
+      input.type === 'email' ? 'kovo-seed@example.test' : input.type === 'number' ? '1' : 'kovo-seed'
+  }
+  const submitter = form.querySelector(
+    'button:not([type]), button[type=submit], input[type=submit]',
+  )
+  ;(submitter ?? form).setAttribute(submitAttr, args.ref)
+  return Boolean(submitter)
+}
+
+/** The observed control no longer maps to a unique live element with the same semantics; it is never clicked. */
+class StaleSeederControlError extends Error {
+  override readonly name = 'StaleSeederControl'
 }
 
 /** Submit a tagged form with no clickable submitter (scheduled so the evaluate returns before navigation). */
@@ -647,12 +673,20 @@ export function playwrightSeederBrowser(browser: PlaywrightBrowserLike): SeederB
         },
         async activate(control) {
           exchanges = []
+          const { ref: observedRef, ...expect } = control
+          // Fail closed on a stale handle: only the element the judge/de-dup saw (same semantics) is ever clicked.
+          const ref = (await page.evaluate(pageControls, {
+            op: 'resolve',
+            ref: observedRef,
+            expect,
+          })) as string | null
+          if (ref === null) throw new StaleSeederControlError('observed control is no longer on the page')
           if (control.kind !== 'form') {
-            await page.click(`[${SEED_REF_ATTR}="${control.ref}"]`)
-          } else if (await page.evaluate(pageControls, { op: 'fill', ref: control.ref })) {
-            await page.click(`[${SEED_SUBMIT_ATTR}="${control.ref}"]`)
+            await page.click(`[${SEED_REF_ATTR}="${ref}"]`)
+          } else if (await page.evaluate(pageControls, { op: 'fill', ref })) {
+            await page.click(`[${SEED_SUBMIT_ATTR}="${ref}"]`)
           } else {
-            await page.evaluate(submitTaggedForm, control.ref)
+            await page.evaluate(submitTaggedForm, ref)
           }
           return observe(null)
         },
