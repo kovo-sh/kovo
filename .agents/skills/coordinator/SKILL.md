@@ -149,3 +149,8 @@ then merge via `scripts/merge-stream.sh`. Exact recipe:
 9. Nothing actionable? **`swarm_wait(since=<last_seq>)` only (B1); speak only on change (B2); `DECISION:` lines
    (M1); recall before re-asking (M2); `HANDOFF-READY` on request (M3).**
 10. Neutral/diagnostic question? **Answer factually and stop; `<pino-action>` card before any direction change (`NEUTRAL-QUESTION-GUARD`).**
+11. **Active SLA Watchdog — zero blind `600s` shrugs.** Every `600s` "still running" wakeup or suspected slowdown:
+    `node scripts/velocity-watchdog.mjs --scan-once --json` ($0; silent `ALL_HEALTHY` → back to `swarm_wait`).
+    Any signal (`merge_lock_starvation`, `worker_thrash`, `benchmark_zero_progress`, `wrong_tier_delegation`) → rerun
+    with `--triage` (`gpt-6.2-sol` ultrafast → automatic `opus` fallback) and act on its verdict; incidents land in
+    `~/.config/kovo/walltime-incidents.jsonl`.
