@@ -49,7 +49,12 @@ import { opusFindingsOf, p0Findings } from './kovo-dispatch-velocity.mjs'
 import { leaseGlobsOverlap } from './kovo-dispatch-greening.mjs'
 import { auditNodeLease } from './kovo-dispatch-dag-lease.mjs'
 import { OPS_MODE } from './dispatch-ops-mode.mjs'
-import { LABEL_KEYS, labelLogFields, normalizeLabels, waveTitleLogField } from './dispatch-title-why.mjs'
+import {
+  LABEL_KEYS,
+  labelLogFields,
+  normalizeLabels,
+  waveTitleLogField,
+} from './dispatch-title-why.mjs'
 export {
   DAG_LEASE_LEDGER_FILES,
   auditLeaseFiles,
@@ -119,7 +124,9 @@ function parseDagEntry(raw, where, { baseDir, normalizeJob, UsageError }) {
       raw.lease !== undefined ||
       raw.allowLedgers !== undefined
     ) {
-      throw new UsageError(`${where} (${raw.id}): a cmd job takes only id, dependsOn, cmd, title and why`)
+      throw new UsageError(
+        `${where} (${raw.id}): a cmd job takes only id, dependsOn, cmd, title and why`,
+      )
     }
     const labels = normalizeLabels(raw, `${where} (${raw.id})`, UsageError)
     return { id: raw.id, kind: 'cmd', cmd: raw.cmd, dependsOn: [...new Set(dependsOn)], ...labels }
