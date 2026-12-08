@@ -44,7 +44,6 @@ const BASH_TOOL: SwarmLlmToolDef = {
       "  kovo-run --prove <oracle> [--mode <mode>] [--from r<N>] [--op <opId>] [--path <targetPath>] [<<'EOF' script]",
       '    (verdict: the script (or explore script r<N>) runs in two isolated rounds settled by the kernel)',
       '  kovo-board fact <text...> | kovo-board lead <targetArea> <text...>',
-      '  (retired: kovo-http and kovo-prove exit 127; use kovo-run)',
       'Other commands run in the workspace sandbox when one is bound; otherwise only read-only',
       '`ls [dir]`, `cat <file>`, `sed -n "A,Bp" <file>` are available. Large outputs are spilled to a file;',
       'read the spill path with `sed -n`.',
@@ -127,10 +126,21 @@ const RETIRED_BUILTIN_REPLACEMENT: Readonly<Record<string, string>> = {
   'kovo-prove': "kovo-run --prove <oracle> [--mode <mode>] [--from r<N>] (or <<'EOF' proof script)",
 }
 
-const tombstone = (builtin: string): CodingSwarmToolOutput => ({
-  exitCode: 127,
-  text: `bash: ${builtin} was retired; use ${RETIRED_BUILTIN_REPLACEMENT[builtin]}`,
-})
+/**
+ * Retired-command tombstone: a hallucinated retired builtin answers `exit=127` naming its `kovo-run` form. It is a
+ * table lookup, never a live dispatch case, and the `bash` schema never documents it (`check-seam-reachability.ts`).
+ */
+function retiredBuiltinTombstone(
+  head: string,
+  h: CodingSwarmToolHandlers,
+): CodingSwarmToolOutput | null {
+  if (!Object.hasOwn(RETIRED_BUILTIN_REPLACEMENT, head)) return null
+  h.counter('tool.retired_builtin')
+  return {
+    exitCode: 127,
+    text: `bash: ${head} was retired; use ${RETIRED_BUILTIN_REPLACEMENT[head]}`,
+  }
+}
 
 const isProveArgv = (argv: readonly string[]): boolean =>
   argv.some(a => a === '--prove' || a.startsWith('--prove='))
@@ -142,16 +152,14 @@ function dispatchCodingSwarmBuiltin(
   stdin: string | undefined,
   h: CodingSwarmToolHandlers,
 ): Promise<CodingSwarmToolOutput> | CodingSwarmToolOutput {
+  const retired = retiredBuiltinTombstone(head, h)
+  if (retired !== null) return retired
   switch (head) {
     case 'kovo-run':
       h.counter(isProveArgv(argv) ? 'tool.kovo_run_prove' : 'tool.kovo_run')
       return h.kovoRun(argv, stdin)
     case 'kovo-board':
       return h.kovoBoard(argv, stdin)
-    case 'kovo-http':
-    case 'kovo-prove':
-      h.counter('tool.retired_builtin')
-      return tombstone(head)
     default:
       // A builtin the parser knows but this surface does not serve: never silently run it as a shell command.
       return { exitCode: 127, text: `bash: ${head}: unsupported host builtin` }
