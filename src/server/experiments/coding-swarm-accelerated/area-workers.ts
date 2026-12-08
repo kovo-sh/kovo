@@ -1,6 +1,10 @@
 /**
- * `coding-swarm-accelerated` concurrent area-specialist coding workers: one worker per seeded area packet, all
- * running concurrently, sharing the run ledger the deterministic floor already wrote into (agentic strictly adds).
+ * `coding-swarm-accelerated` concurrent area-specialist coding workers, all running concurrently and sharing the run
+ * ledger the deterministic floor already wrote into (agentic strictly adds). The host-resolved run worker concurrency
+ * (`resolveRunWorkerConcurrency`: workload-scaled default, `KOVO_WORKER_CONCURRENCY` override) sizes the pool: every
+ * seeded area packet gets at least one worker, and the remaining slots split the most-loaded packets into DISJOINT
+ * shards (`shardAreaPackets`: each op / priority lead lives in exactly one shard, every shard owns at least one item),
+ * so no two concurrent workers ever share an opening assignment, a scratch dir, or a transcript session.
  *
  * KV-cache discipline: the system prompt and tool list are run-constant (byte-identical for every worker, so all
  * workers share one cache prefix); the area packet lives in the first user turn; tool results are appended, never
@@ -96,6 +100,16 @@ export interface AreaWorkersInput {
   readonly toolOutputMaxBytes: number
   /** Run-shared continuation frontier: next uncovered slices + the sibling facts board. */
   readonly frontier: SurfaceFrontier
+  /** Host-resolved run worker concurrency (`resolveRunWorkerConcurrency`); never fewer workers than packets. */
+  readonly concurrency: number
+}
+
+/** One worker's disjoint share of an area packet; `id` keys its scratch dir and durable transcript session. */
+export interface AreaShard {
+  readonly id: string
+  readonly index: number
+  readonly of: number
+  readonly packet: AreaPacket
 }
 
 type AreaWorkerStopReason = 'finished' | 'budget' | 'aborted' | 'stuck_overflow'
@@ -182,19 +196,21 @@ class AreaWorker {
   private slice: string[] = []
 
   private readonly input: AreaWorkersInput
+  private readonly shard: AreaShard
   private readonly packet: AreaPacket
   private readonly system: string
   private readonly scratchDir: string
 
-  constructor(input: AreaWorkersInput, packet: AreaPacket, system: string) {
+  constructor(input: AreaWorkersInput, shard: AreaShard, system: string) {
     this.input = input
-    this.packet = packet
+    this.shard = shard
+    this.packet = shard.packet
     this.system = system
-    this.scratchDir = join(input.scratchRoot, packet.area)
-    this.sessionId = `${input.rt.runId ?? COUNTER_PREFIX}:${packet.area}`
+    this.scratchDir = join(input.scratchRoot, shard.id)
+    this.sessionId = `${input.rt.runId ?? COUNTER_PREFIX}:${shard.id}`
     this.ctx = {
       rt: input.rt,
-      area: packet.area,
+      area: shard.packet.area,
       target: input.target,
       tools: input.tools,
       ledger: input.ledger,
@@ -326,7 +342,7 @@ class AreaWorker {
       content,
       timestampMs: Date.now(),
       ...(extra?.toolName ? { toolName: extra.toolName } : {}),
-      metadata: { area: this.packet.area, ...(extra?.metadata ?? {}) },
+      metadata: { area: this.packet.area, worker: this.shard.id, ...(extra?.metadata ?? {}) },
     }
     await sink.recordTurn(turn)
   }
@@ -367,6 +383,7 @@ class AreaWorker {
     const p = this.packet
     const head = [
       `Your area: ${p.area}`,
+      this.shardLine(),
       `Focus oracles: ${p.focusOracles.join(', ') || '(none mapped; use the catalog)'}`,
       p.rebalancedIn > 0
         ? `${p.rebalancedIn} op(s) were rebalanced into this area to prevent starvation.`
@@ -435,6 +452,13 @@ class AreaWorker {
     ].join('\n')
   }
 
+  /** Disjoint-shard notice for a sharded area (empty when the area runs as one worker). */
+  private shardLine(): string {
+    const { index, of } = this.shard
+    if (of === 1) return ''
+    return `Your shard: ${index + 1}/${of} (sibling shard workers own this area's other assigned items).`
+  }
+
   private briefBytes(): number {
     return resolveSwarmSessionBriefMaxBytes(this.input.contextWindow)
   }
@@ -456,9 +480,12 @@ class AreaWorker {
     await writeFile(join(this.scratchDir, file), JSON.stringify(full, null, 2))
     const head = [
       `Resuming your area '${this.packet.area}' after a context checkpoint (${this.turns} turn(s) so far).`,
+      this.shardLine(),
       'Continue with the unverified operations of your packet (packet.json) and your current continuation slice;',
       'never re-prove a confirmed receipt.',
-    ].join('\n')
+    ]
+      .filter(Boolean)
+      .join('\n')
     const spare = Math.max(0, this.briefBytes() - Buffer.byteLength(head, 'utf8'))
     const opening = [
       head,
@@ -506,8 +533,51 @@ class AreaWorker {
   }
 }
 
+const itemLoad = (p: AreaPacket): number => p.ops.length + p.priority.length
+
 /**
- * Run one specialist per seeded area packet concurrently. Settled results come back with every failure (the engine
+ * Split the seeded packets into `max(packets, concurrency)` worker shards. Every packet keeps one shard; each extra
+ * slot goes to the packet with the highest items-per-shard load that can still give every shard at least one item
+ * (ties: seeding order). A packet's ops then its priority leads are dealt round-robin in rank order, so shards are
+ * pairwise disjoint and their union is exactly the packet. Deterministic; `unfilled` counts slots no packet could use.
+ */
+export function shardAreaPackets(
+  packets: readonly AreaPacket[],
+  concurrency: number,
+): { readonly shards: readonly AreaShard[]; readonly unfilled: number } {
+  const slots = packets.map(() => 1)
+  let spare = Math.max(0, Math.floor(concurrency) - packets.length)
+  for (; spare > 0; spare -= 1) {
+    let pick = -1
+    for (let i = 0; i < packets.length; i += 1) {
+      if (slots[i]! >= itemLoad(packets[i]!)) continue
+      if (pick < 0 || itemLoad(packets[i]!) * slots[pick]! > itemLoad(packets[pick]!) * slots[i]!)
+        pick = i
+    }
+    if (pick < 0) break
+    slots[pick] = slots[pick]! + 1
+  }
+  const shards = packets.flatMap((packet, i): AreaShard[] => {
+    const of = slots[i]!
+    if (of === 1) return [{ id: packet.area, index: 0, of, packet }]
+    const deal = <T>(items: readonly T[], offset: number, k: number): T[] =>
+      items.filter((_, j) => (j + offset) % of === k)
+    return Array.from({ length: of }, (_, k) => ({
+      id: `${packet.area}.${k + 1}`,
+      index: k,
+      of,
+      packet: {
+        ...packet,
+        ops: deal(packet.ops, 0, k),
+        priority: deal(packet.priority, packet.ops.length, k),
+      },
+    }))
+  })
+  return { shards, unfilled: spare }
+}
+
+/**
+ * Run every area shard concurrently (one specialist each). Settled results come back with every failure (the engine
  * fails the run closed on any); `onFailure` fires as soon as one worker throws so siblings stop promptly.
  */
 export async function runAreaWorkers(
@@ -518,9 +588,14 @@ export async function runAreaWorkers(
   readonly failures: readonly unknown[]
 }> {
   const system = systemPrompt(input)
+  const { shards, unfilled } = shardAreaPackets(input.seeded.packets, input.concurrency)
+  const counter = (name: string, delta: number): void =>
+    input.rt.telemetry.recordCounter(`${COUNTER_PREFIX}.${name}`, delta)
+  counter('worker.spawned', shards.length)
+  if (unfilled > 0) counter('worker.concurrency_unfilled', unfilled)
   const settled = await Promise.allSettled(
-    input.seeded.packets.map(packet =>
-      new AreaWorker(input, packet, system).run().catch((err: unknown) => {
+    shards.map(shard =>
+      new AreaWorker(input, shard, system).run().catch((err: unknown) => {
         onFailure(err)
         throw err
       }),
