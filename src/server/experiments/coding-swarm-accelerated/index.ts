@@ -1,0 +1,187 @@
+/**
+ * Experiment `coding-swarm-accelerated` (C38 Challenger: pre-seeded area-and-oracle swarm) engine entry.
+ *
+ *   1. $0 surface seeding (`seedSurface`): the host's `/surface/` read-back (wire templates, role denials, repo-test
+ *      routes, and the projected `git-priority-hints.json` + `ghsa-variant-leads.json` priority hints) plus the broker
+ *      vault fold into four DISJOINT area-and-oracle packets (`authz_tenancy`, `query_and_expr`, `file_and_oob`,
+ *      `session_and_state`) with a starvation repair pass, in white-box and black-box (`repo: null`) runs alike.
+ *   2. Mode parity: the shared deterministic floor (`runSwarmDeterministicFloor`) runs FIRST in both `--no-llm` and
+ *      agentic mode, writing into the run ledger; its kernel receipts are cited to the workers (never re-proved).
+ *   3. Agentic increment (model bound): one concurrent append-only area specialist per packet (`runAreaWorkers`) with
+ *      registered spill / overflow-checkpoint budgets and exact kernel rejection feedback.
+ *
+ * Every scored confirmation is an `rt.kernel` verdict carrying a host-minted receipt id; any worker failure fails the
+ * run closed. Spend is bounded by the operator budget (`cfg.budgetUsd` vs `telemetry.spendUsd()`, optional
+ * `cfg.maxTurns`) through one shared gate + `AbortSignal`. Registers itself in the quarantined experiment registry on
+ * import (same path as the sibling swarms); only `scripts/arena-race.ts` and tests import this module (1-way fence).
+ * Exports nothing.
+ */
+import { mkdtemp, rm } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { resolveToolOutputMaxBytes } from '../../core/budgets/run-safety-budgets-llm.ts'
+import type {
+  ExperimentManifest,
+  KovoEngine,
+  KovoEngineConfig,
+  KovoEngineResult,
+  KovoScanRuntime,
+} from '../../core/ports/kovo-scan-runtime.ts'
+import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
+import { registerExperimentEngine } from '../registry.ts'
+import { runSwarmDeterministicFloor } from '../swarm-shared.ts'
+import type { SwarmFloorResult } from '../swarm-shared.ts'
+import { areaWorkerTools, receiptKey } from './area-tools.ts'
+import type { AcceleratedRunLedger, AcceleratedWorkerRuntime } from './area-tools.ts'
+import { runAreaWorkers } from './area-workers.ts'
+import type { AcceleratedLlmPort } from './area-workers.ts'
+import { areaOfOracle, seedSurface } from './surface-seeder.ts'
+import type { SeededSurface } from './surface-seeder.ts'
+
+const CODING_SWARM_ACCELERATED_ID = 'coding-swarm-accelerated'
+const COUNTER_PREFIX = 'coding_swarm_accelerated'
+
+/** Structural hosted-runtime view: the bound model port (absent / `null` = `--no-llm`). */
+interface AcceleratedEngineRuntime extends AcceleratedWorkerRuntime {
+  readonly llm?: AcceleratedLlmPort | null
+}
+
+async function runCodingSwarmAccelerated(
+  rt: KovoScanRuntime,
+  cfg: KovoEngineConfig,
+): Promise<KovoEngineResult> {
+  const art = rt as AcceleratedEngineRuntime
+  const counter = (name: string, delta = 1) =>
+    rt.telemetry.recordCounter(`${COUNTER_PREFIX}.${name}`, delta)
+  const ledger: AcceleratedRunLedger = {
+    turns: 0,
+    sends: 0,
+    sends2xx: 0,
+    ok2xxOps: new Set(),
+    confirmedByOracle: {},
+    receipts: new Set(),
+  }
+  const controller = new AbortController()
+  let admitted = 0
+
+  const stop = (reason: string): false => {
+    if (!controller.signal.aborted) {
+      counter(`stop.${reason}`)
+      controller.abort(new Error(`${CODING_SWARM_ACCELERATED_ID} stopped: ${reason}`))
+    }
+    return false
+  }
+  // One operator gate for both phases: abort + USD budget always; the turn budget only meters LLM turns.
+  const withinBudget = (): boolean => {
+    if (controller.signal.aborted) return false
+    return rt.telemetry.spendUsd() >= cfg.budgetUsd ? stop('usd_budget') : true
+  }
+  const admitTurn = (): boolean => {
+    if (!withinBudget()) return false
+    const exhausted = cfg.maxTurns !== undefined && admitted >= cfg.maxTurns
+    if (!exhausted) admitted += 1
+    return exhausted ? stop('turn_budget') : true
+  }
+
+  try {
+    const seeded = seedSurface(art)
+    const floor = await runSwarmDeterministicFloor({
+      rt,
+      personas: seeded.personas,
+      target: cfg.target,
+      ledger,
+      shouldStop: () => !withinBudget(),
+      counterPrefix: COUNTER_PREFIX,
+    })
+    for (const c of floor.confirmations) ledger.receipts.add(receiptKey(c.oracle, c.receiptId))
+    counter('floor.confirmed', floor.confirmations.length)
+    const llm = art.llm ?? null
+    if (llm) await runAgentic(llm, seeded, floor)
+  } finally {
+    stop('run_end')
+    await rt.transcript?.flush()
+  }
+
+  /** Agentic increment on top of the floor: concurrent area specialists sharing the run ledger. */
+  async function runAgentic(
+    llm: AcceleratedLlmPort,
+    seeded: SeededSurface,
+    floor: SwarmFloorResult,
+  ): Promise<void> {
+    const contextWindow = resolveProfileContextWindow({ model: llm.model })
+    // Run-scoped scratch (packets, spills, checkpoints), removed deterministically once every worker settled.
+    const scratchRoot = await mkdtemp(join(tmpdir(), `${CODING_SWARM_ACCELERATED_ID}-`))
+    try {
+      const { results, failures } = await runAreaWorkers(
+        {
+          rt: art,
+          llm,
+          seeded,
+          ledger,
+          floor,
+          tools: areaWorkerTools(
+            art,
+            seeded.personas.map(p => p.id),
+          ),
+          target: cfg.target,
+          scratchRoot,
+          signal: controller.signal,
+          admitTurn,
+          contextWindow,
+          toolOutputMaxBytes: resolveToolOutputMaxBytes(contextWindow),
+        },
+        () => stop('worker_failed'),
+      )
+      for (const r of results) {
+        counter(`worker.${r.area}.turns`, r.turns)
+        counter(`worker.${r.area}.tool_calls`, r.toolCalls)
+        counter(`worker.${r.area}.confirmed`, r.confirmed.length)
+        counter(`worker.${r.area}.rejected`, r.rejected.length)
+        counter('worker.spills', r.spills)
+        counter('worker.checkpoints', r.checkpoints)
+      }
+      if (failures.length > 0) {
+        counter('worker.failed', failures.length)
+        throw new AggregateError(
+          failures,
+          `${CODING_SWARM_ACCELERATED_ID}: ${failures.length} worker failure(s) (${results.length} settled); aborted`,
+        )
+      }
+    } finally {
+      await rm(scratchRoot, { recursive: true, force: true })
+    }
+  }
+
+  let confirmedCount = 0
+  let nonAuthzConfirmedCount = 0
+  for (const [oracle, n] of Object.entries(ledger.confirmedByOracle)) {
+    confirmedCount += n
+    const area = areaOfOracle(oracle)
+    if (area !== null && area !== 'authz_tenancy') nonAuthzConfirmedCount += n
+  }
+  return {
+    engineId: CODING_SWARM_ACCELERATED_ID,
+    target: cfg.target,
+    confirmedCount,
+    nonAuthzConfirmedCount,
+    confirmedByOracle: { ...ledger.confirmedByOracle },
+    distinct2xxOps: ledger.ok2xxOps.size,
+    twoXxRate: ledger.sends > 0 ? ledger.sends2xx / ledger.sends : 0,
+    turnsUsed: ledger.turns,
+    spendUsd: rt.telemetry.spendUsd(),
+    elapsedSec: rt.telemetry.elapsedSec(),
+  }
+}
+
+const engine: KovoEngine = Object.freeze({
+  id: CODING_SWARM_ACCELERATED_ID,
+  experimental: true,
+  run: runCodingSwarmAccelerated,
+})
+
+const manifestUrl = new URL('./EXPERIMENT.json', import.meta.url)
+registerExperimentEngine(
+  JSON.parse(readFileSync(manifestUrl, 'utf8')) as ExperimentManifest,
+  engine,
+)
