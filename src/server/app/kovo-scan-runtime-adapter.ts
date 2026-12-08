@@ -1420,7 +1420,14 @@ function recordRuntimeHop(
   const { exchangeId, url, method, headers, res, persona, tenant, actorPrivilege } = hop
   const pathAndQuery = `${url.pathname}${url.search}`
   const status = res.status
-  const common = { exchangeId, origin: url.origin, method, pathAndQuery, status, requestHeaders: headers }
+  const common = {
+    exchangeId,
+    origin: url.origin,
+    method,
+    pathAndQuery,
+    status,
+    requestHeaders: headers,
+  }
   const requestBody = hop.body ?? null
   run.factLog.recordExchange({
     ...common,
@@ -1436,7 +1443,12 @@ function recordRuntimeHop(
     endedAt: run.now(),
   })
   run.recordedIds.add(exchangeId)
-  const ledgerEx = { credKey: hop.wire ? persona : null, tenant, requestBody, responseBody: res.body }
+  const ledgerEx = {
+    credKey: hop.wire ? persona : null,
+    tenant,
+    requestBody,
+    responseBody: res.body,
+  }
   run.ledger.recordExchange({ ...common, ...ledgerEx, responseHeaders: res.respHeaders })
   run.vault.record({
     origin: url.origin,
@@ -1584,8 +1596,22 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
         if (v) jarFor(csrfJars, persona).set(name, v)
       }
       const status = res.status
-      const hopReq = { exchangeId, url: currentUrl, method: currentMethod, headers, body: currentBody }
-      recordRuntimeHop(hopSink, { ...hopReq, res, persona, wire, tenant, actorPrivilege, startedAt })
+      const hopReq = {
+        exchangeId,
+        url: currentUrl,
+        method: currentMethod,
+        headers,
+        body: currentBody,
+      }
+      recordRuntimeHop(hopSink, {
+        ...hopReq,
+        res,
+        persona,
+        wire,
+        tenant,
+        actorPrivilege,
+        startedAt,
+      })
       bump('broker.exchanges')
 
       const next =

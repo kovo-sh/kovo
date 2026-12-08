@@ -609,7 +609,8 @@ async function microRun(
   const { engine } = resolveExperimentEngine(engineId)
   const cellId = `${engineId}@${twin ? 'twin' : 'target'}`
   const transcriptRoot = cellTranscriptDir(opts.transcriptDir, cellId)
-  const coverageFile = opts.coverageDir === null ? null : coverageSnapshotPath(opts.coverageDir, cellId)
+  const coverageFile =
+    opts.coverageDir === null ? null : coverageSnapshotPath(opts.coverageDir, cellId)
   const transcript = createArenaTranscriptSink({
     directory: transcriptRoot.dir,
     cellId,

@@ -32,7 +32,10 @@ const PAGES: Record<string, { type: string; body: string }> = {
   '/about': { type: 'text/html', body: '<html><a href="/api/items">items</a></html>' },
   '/api/items': {
     type: 'application/json',
-    body: JSON.stringify({ items: [{ id: 'a1', name: 'one' }], _links: { next: { href: '/api/items/page/2' } } }),
+    body: JSON.stringify({
+      items: [{ id: 'a1', name: 'one' }],
+      _links: { next: { href: '/api/items/page/2' } },
+    }),
   },
   '/api/session': { type: 'application/json', body: JSON.stringify({ ok: true }) },
 }
@@ -70,7 +73,9 @@ const PERSONAS = {
   alice: { headers: { authorization: 'Bearer alice-fixture-token' }, tenant: 't1', role: 'user' },
 }
 
-function runtime(extra: Partial<Parameters<typeof createKovoScanRuntime>[0]> = {}): HostedKovoScanRuntime {
+function runtime(
+  extra: Partial<Parameters<typeof createKovoScanRuntime>[0]> = {},
+): HostedKovoScanRuntime {
   return createKovoScanRuntime({ target: base, personas: PERSONAS, ...extra })
 }
 
@@ -90,12 +95,15 @@ describe('C39-E3 black-box discovery edges from broker hops and page navigations
         'an identical replay never adds observations',
       )
       const summary = rt.getCoverageSummary()
-      assert.ok(summary.blackBox !== null && summary.blackBox.singletons > 0, 'black-box run is unsaturated')
-      const pending = summary.frontier.pending.filter(o => o.pathTemplate === '/api/items')
-      assert.deepEqual(
-        pending.map(o => `${o.actorRole}:${o.oracleFamily}`).sort(),
-        ['alice:cross_tenant_read', 'anonymous:cross_tenant_read'],
+      assert.ok(
+        summary.blackBox !== null && summary.blackBox.singletons > 0,
+        'black-box run is unsaturated',
       )
+      const pending = summary.frontier.pending.filter(o => o.pathTemplate === '/api/items')
+      assert.deepEqual(pending.map(o => `${o.actorRole}:${o.oracleFamily}`).sort(), [
+        'alice:cross_tenant_read',
+        'anonymous:cross_tenant_read',
+      ])
       await rt.broker.send('anonymous', { method: 'GET', url: '/about' })
       assert.ok(
         counter(rt, 'coverage.blackbox.discovery_observations') > observed,
@@ -117,7 +125,9 @@ describe('C39-E3 black-box discovery edges from broker hops and page navigations
       const nav = await rt.browser.navigate('alice', '/reports')
       assert.equal(nav.status, 200)
       assert.ok(counter(rt, 'coverage.blackbox.discovery_observations') > 0)
-      assert.ok(rt.getCoverageSummary().frontier.pending.some(o => o.pathTemplate === '/reports/annual'))
+      assert.ok(
+        rt.getCoverageSummary().frontier.pending.some(o => o.pathTemplate === '/reports/annual'),
+      )
     } finally {
       rt.dispose()
     }
@@ -130,7 +140,11 @@ describe('C39-E4 prove verdicts are classified onto exact attempt signatures', (
     try {
       const res = await rt.broker.send('alice', { method: 'GET', url: '/api/items?page=1' })
       const exchangeId = res.headers[RUNTIME_EXCHANGE_ID_HEADER]!
-      const verdict = await rt.kernel.prove({ oracle: 'bola', hypothesis: 'h', evidenceRefs: [exchangeId] })
+      const verdict = await rt.kernel.prove({
+        oracle: 'bola',
+        hypothesis: 'h',
+        evidenceRefs: [exchangeId],
+      })
       assert.equal(verdict.confirmed, false)
       assert.equal(counter(rt, 'coverage.prove_outcomes_classified'), 1)
       const attempt = rt.coverage
@@ -138,7 +152,11 @@ describe('C39-E4 prove verdicts are classified onto exact attempt signatures', (
         .obligations.find(o => o.kind === 'attempt' && o.pathTemplate === '/api/items')
       assert.ok(attempt, 'a query-shaped attempt mints its own exact signature')
       assert.equal(attempt.actorRole, 'alice')
-      assert.equal(attempt.oracleFamily, 'cross_tenant_read', 'alias folds onto the canonical family')
+      assert.equal(
+        attempt.oracleFamily,
+        'cross_tenant_read',
+        'alias folds onto the canonical family',
+      )
       assert.equal(attempt.attempts, 1)
       assert.equal(attempt.lastReasonCode, verdict.reasonCode)
     } finally {
@@ -155,7 +173,9 @@ describe('C39-E4 prove verdicts are classified onto exact attempt signatures', (
       })
       assert.equal(outcome.confirmed, false)
       assert.equal(counter(rt, 'coverage.prove_outcomes_classified'), 1)
-      const settled = rt.coverage.exportSnapshot().obligations.find(o => o.pathTemplate === '/api/session')
+      const settled = rt.coverage
+        .exportSnapshot()
+        .obligations.find(o => o.pathTemplate === '/api/session')
       assert.ok(settled)
       assert.equal(settled.actorRole, 'alice')
       assert.equal(settled.oracleFamily, 'cross_tenant_read')
@@ -206,8 +226,15 @@ describe('C39-E5 passive source-inspection attribution (white-box)', () => {
       },
     })
     try {
-      await rt.projectSurface({ outDir: tmp('kovo-c39w1a-surface-'), mode: 'accelerated', replay: false })
-      assert.ok(counter(rt, 'coverage.seeded.source_modules') >= 2, 'source-modules.json seeds the frontier')
+      await rt.projectSurface({
+        outDir: tmp('kovo-c39w1a-surface-'),
+        mode: 'accelerated',
+        replay: false,
+      })
+      assert.ok(
+        counter(rt, 'coverage.seeded.source_modules') >= 2,
+        'source-modules.json seeds the frontier',
+      )
       const before = rt.getCoverageSummary().sourceModules
       assert.equal(before.inspected, 0)
 
@@ -220,7 +247,10 @@ describe('C39-E5 passive source-inspection attribution (white-box)', () => {
       })
       assert.equal(commands.length, 1)
       assert.equal(counter(rt, 'coverage.source_modules_inspected'), 2)
-      const inspected = rt.coverage.exportSnapshot().sourceModules.filter(m => m.inspected).map(m => m.rel)
+      const inspected = rt.coverage
+        .exportSnapshot()
+        .sourceModules.filter(m => m.inspected)
+        .map(m => m.rel)
       assert.deepEqual(inspected.sort(), ['server/lib/util.js', 'server/routes/admin.js'])
     } finally {
       rt.dispose()
@@ -251,12 +281,20 @@ describe('rt.coverage port, summary, and resume', () => {
     } finally {
       resumed.dispose()
     }
-    assert.throws(() => runtime({ coverageResume: { version: 99 } }), 'a malformed snapshot fails closed')
+    assert.throws(
+      () => runtime({ coverageResume: { version: 99 } }),
+      'a malformed snapshot fails closed',
+    )
   })
 })
 
 describe('experiment-smoke keeps the full kernel + coverage ports on its instrumented runtime', () => {
-  const seen: { runProofScript: string; listOracles: string; coverage: boolean; summary: boolean }[] = []
+  const seen: {
+    runProofScript: string
+    listOracles: string
+    coverage: boolean
+    summary: boolean
+  }[] = []
   const engine: KovoEngine = {
     id: 'coverage-port-probe-smoke',
     experimental: true,
@@ -297,11 +335,18 @@ describe('experiment-smoke keeps the full kernel + coverage ports on its instrum
 
   it('spreads ...rt.kernel and persists the per-cell coverage snapshot', async () => {
     const coverageDir = tmp('kovo-c39w1a-coverage-')
-    await runLiveSmoke(parseSmokeArgs(['--engine', engine.id, '--target', base, '--coverage-dir', coverageDir]))
-    assert.deepEqual(seen, [{ runProofScript: 'function', listOracles: 'function', coverage: true, summary: true }])
+    await runLiveSmoke(
+      parseSmokeArgs(['--engine', engine.id, '--target', base, '--coverage-dir', coverageDir]),
+    )
+    assert.deepEqual(seen, [
+      { runProofScript: 'function', listOracles: 'function', coverage: true, summary: true },
+    ])
     const file = join(coverageDir, `${engine.id}@target.coverage.json`)
     assert.ok(existsSync(file), 'non-aborted cell writes its resumable snapshot')
-    const snap = JSON.parse(readFileSync(file, 'utf8')) as { version: number; obligations: unknown[] }
+    const snap = JSON.parse(readFileSync(file, 'utf8')) as {
+      version: number
+      obligations: unknown[]
+    }
     assert.equal(snap.version, 1)
     assert.ok(snap.obligations.length > 0)
   })
