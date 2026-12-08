@@ -113,7 +113,9 @@ export function registerWorkerStart(
     // never overwrite each other or shadow the writer stream row for the same worktree/branch.
     const shared = SHARED_CHECKOUT_MODES.includes(opts.mode)
     const label = info.stream ?? workerStreamName(env) ?? basename(worktree)
-    const stream = shared ? `${opts.mode}:${label}:${pid}` : workerRegistryKey(worktree, branch, env)
+    const stream = shared
+      ? `${opts.mode}:${label}:${pid}`
+      : workerRegistryKey(worktree, branch, env)
     const startedAt = new Date().toISOString()
     upsertWorkerRegistry(path, stream, {
       stream,

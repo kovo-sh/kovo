@@ -6,7 +6,15 @@
 import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -305,7 +313,10 @@ describe('shared-checkout worker registry + log naming (local ops / research)', 
       { env, spawnImpl, pid: 71010 },
     )
     assert.equal(named.stream, 'ops:ops-info:71010')
-    const bare = dw.registerWorkerStart({ worktree: repo, opts: opts('ops') }, { env, spawnImpl, pid: 71011 })
+    const bare = dw.registerWorkerStart(
+      { worktree: repo, opts: opts('ops') },
+      { env, spawnImpl, pid: 71011 },
+    )
     assert.equal(bare.stream, 'ops:repo:71011')
   })
 
@@ -336,7 +347,18 @@ describe('shared-checkout worker registry + log naming (local ops / research)', 
     const seen: Record<string, any> = {}
     const out = { write: () => true }
     const code = await kd.runWorkerExec(
-      ['--stream', 'ops-fwd', '--mode', 'ops', '--model', 'opus', '--base', base, '--prompt-b64', 'eA=='],
+      [
+        '--stream',
+        'ops-fwd',
+        '--mode',
+        'ops',
+        '--model',
+        'opus',
+        '--base',
+        base,
+        '--prompt-b64',
+        'eA==',
+      ],
       {
         cwd: repo,
         env: { ...process.env, KOVO_WORKER_STREAM: '' },
