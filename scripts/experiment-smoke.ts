@@ -4,6 +4,7 @@
  *
  *   node scripts/experiment-smoke.ts --engine <id> [--target <url>] [--twin <url>] [--personas-json <path>]
  *        [--telemetry-json <path>] [--no-llm] [--dry-run] [--json] [--window-ms <ms>] [--budget-usd <usd>]
+ *        [--data-dir <dir>] [--repo-dir <dir>] [--surface-mode minimal|accelerated] [--surface-dir <dir>]
  *
  * Six structural plumbing invariants — never recall — evaluated by the pure `evaluateSmokeLiveness`:
  *   1. process_clean_exit             exitCode === 0 && uncaughtErrors === 0 (no crash, hang, unhandled egress denial);
@@ -21,14 +22,26 @@
  *                            broker / kernel ports instrumented; `--twin <url>` adds the clean-twin micro-run.
  * The live window (`--window-ms`, default 60s) bounds the whole gate; overrunning it is a hang (exit code 124).
  * LLM liveness is read from the runtime counters `llm.calls` / `llm.tool_arg_parse_errors` the engine records.
+ *
+ * Surface projection (`projectCodingSurface`): `--surface-dir` (any mode) or a live run writes the secret-free
+ * `/surface/` directory. `--surface-mode accelerated` with `--repo-dir` mines repo integration tests and, on live runs,
+ * safely replays them across the `--personas-json` personas; without `--repo-dir` the projection is black-box. Live
+ * runs seed the runtime vault with the projected templates and pass `--data-dir` (model profile + credentials) and
+ * `--repo-dir` to `createKovoScanRuntime`.
  * Exit codes: 0 = alive, 1 = a liveness invariant failed, 2 = usage / malformed input.
  */
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { RuntimePersonaWire } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import {
+  projectCodingSurface,
+  type ProjectCodingSurfaceResult,
+  type SurfaceMode,
+} from '../src/server/engine/coding-swarm/surface-projector.ts'
 import {
   ExperimentRegistryError,
   listExperimentEngines,
@@ -42,6 +55,9 @@ export const SMOKE_RESULT_SCHEMA = 'kovo-experiment-smoke-result/v1'
 export const FIRST_CONTACT_WINDOW_MS = 60_000
 const SMOKE_BUDGET_USD = 1
 const TIMEOUT_EXIT_CODE = 124
+/** Physical request budget for the live safe phased replay of mined repo-test templates (all personas count). */
+const SURFACE_REPLAY_MAX_REQUESTS = 2_048
+const SURFACE_MODES: readonly SurfaceMode[] = ['minimal', 'accelerated']
 /** Runtime counters an engine records for its LLM loop (the host runtime has no other LLM liveness signal). */
 export const LLM_CALLS_COUNTER = 'llm.calls'
 export const TOOL_ARG_PARSE_ERRORS_COUNTER = 'llm.tool_arg_parse_errors'
@@ -208,6 +224,10 @@ export interface SmokeOptions {
   json: boolean
   windowMs: number
   budgetUsd: number
+  dataDir: string | null
+  repoDir: string | null
+  surfaceMode: SurfaceMode
+  surfaceDir: string | null
 }
 
 export function parseSmokeArgs(argv: readonly string[]): SmokeOptions {
@@ -222,6 +242,10 @@ export function parseSmokeArgs(argv: readonly string[]): SmokeOptions {
     json: false,
     windowMs: FIRST_CONTACT_WINDOW_MS,
     budgetUsd: SMOKE_BUDGET_USD,
+    dataDir: null,
+    repoDir: null,
+    surfaceMode: 'minimal',
+    surfaceDir: null,
   }
   const value = (i: number, flag: string): string => {
     const v = argv[i + 1]
@@ -246,7 +270,15 @@ export function parseSmokeArgs(argv: readonly string[]): SmokeOptions {
     else if (a === '--telemetry-json') opts.telemetryJson = value(i++, a)
     else if (a === '--window-ms') opts.windowMs = positive(value(i++, a), a)
     else if (a === '--budget-usd') opts.budgetUsd = positive(value(i++, a), a)
-    else throw new SmokeUsageError(`unknown argument '${a}'`)
+    else if (a === '--data-dir') opts.dataDir = resolve(value(i++, a))
+    else if (a === '--repo-dir') opts.repoDir = resolve(value(i++, a))
+    else if (a === '--surface-dir') opts.surfaceDir = resolve(value(i++, a))
+    else if (a === '--surface-mode') {
+      const mode = value(i++, a)
+      if (!SURFACE_MODES.includes(mode as SurfaceMode))
+        throw new SmokeUsageError(`--surface-mode must be one of ${SURFACE_MODES.join(', ')}`)
+      opts.surfaceMode = mode as SurfaceMode
+    } else throw new SmokeUsageError(`unknown argument '${a}'`)
   }
   if (opts.engine === '') throw new SmokeUsageError('--engine <id> is required')
   for (const [flag, url] of [
@@ -289,6 +321,15 @@ export function buildSmokePlan(opts: SmokeOptions): Record<string, unknown> {
     requiresLlm: opts.requiresLlm,
     windowMs: opts.windowMs,
     budgetUsd: opts.budgetUsd,
+    dataDir: opts.dataDir,
+    repoDir: opts.repoDir,
+    surface: {
+      mode: opts.surfaceMode,
+      blackbox: opts.repoDir === null,
+      dir: opts.surfaceDir,
+      projectsOn: opts.surfaceDir !== null ? 'dry-run+live' : mode === 'live' ? 'live' : 'none',
+      replay: opts.surfaceMode === 'accelerated' && opts.repoDir !== null && mode === 'live',
+    },
     checks: SMOKE_CHECK_IDS.map(id => ({
       id,
       required: id !== 'llm_multi_turn_roundtrip' || opts.requiresLlm,
@@ -316,6 +357,35 @@ function loadPersonas(path: string | null): Record<string, RuntimePersonaWire> {
   return raw as Record<string, RuntimePersonaWire>
 }
 
+/** Persona wires -> projector personas (credentials are used for replay only and never written to disk). */
+function surfacePersonas(personas: Readonly<Record<string, RuntimePersonaWire>>) {
+  return Object.entries(personas).map(([name, w]) => ({
+    name,
+    tenant: w.tenant ?? null,
+    role: w.role ?? null,
+    headers: w.headers,
+    cookies: w.cookies,
+  }))
+}
+
+/** Project the `/surface/` directory for the smoke (`live` adds the safe phased replay in accelerated mode). */
+export async function projectSmokeSurface(
+  opts: SmokeOptions,
+  personas: Readonly<Record<string, RuntimePersonaWire>>,
+  live: boolean,
+): Promise<ProjectCodingSurfaceResult | null> {
+  if (opts.target === null || (opts.surfaceDir === null && !live)) return null
+  return projectCodingSurface({
+    outDir: opts.surfaceDir ?? mkdtempSync(join(tmpdir(), 'kovo-smoke-surface-')),
+    targetUrl: opts.target,
+    allowedOrigins: [opts.target],
+    personas: surfacePersonas(personas),
+    repoDir: opts.repoDir,
+    mode: opts.surfaceMode,
+    ...(live ? { replay: { maxRequests: SURFACE_REPLAY_MAX_REQUESTS } } : {}),
+  })
+}
+
 const hasCredentials = (wire: RuntimePersonaWire | undefined): boolean =>
   Object.keys(wire?.headers ?? {}).length + Object.keys(wire?.cookies ?? {}).length > 0
 
@@ -324,10 +394,19 @@ async function microRun(
   engineId: string,
   target: string,
   personas: Readonly<Record<string, RuntimePersonaWire>>,
-  budgetUsd: number,
+  opts: Pick<SmokeOptions, 'budgetUsd' | 'dataDir' | 'repoDir'>,
+  surface: ProjectCodingSurfaceResult | null,
 ): Promise<MicroRunObservation> {
+  const budgetUsd = opts.budgetUsd
   const { engine } = resolveExperimentEngine(engineId)
-  const rt = createKovoScanRuntime({ target, personas })
+  const rt = createKovoScanRuntime({
+    target,
+    personas,
+    budgetUsd,
+    dataDir: opts.dataDir,
+    repoDir: opts.repoDir,
+    seedTemplates: surface?.wireTemplates ?? [],
+  })
   const authed2xx = new Set<string>()
   const obs = { proveCallsAttempted: 0, sandboxErrors: 0 }
   const instrumented: KovoScanRuntime = {
@@ -374,6 +453,7 @@ async function microRun(
 export async function runLiveSmoke(opts: SmokeOptions): Promise<{
   telemetry: ExperimentSmokeTelemetry
   errors: string[]
+  surface: ProjectCodingSurfaceResult | null
 }> {
   if (resolveEngineKind(opts.engine) === 'default') {
     throw new SmokeUsageError(
@@ -395,10 +475,12 @@ export async function runLiveSmoke(opts: SmokeOptions): Promise<{
   const deadline = new Promise<'timeout'>(r => {
     timer = setTimeout(() => r('timeout'), opts.windowMs)
   })
+  let surface: ProjectCodingSurfaceResult | null = null
   const work = (async () => {
-    const main = await microRun(opts.engine, opts.target!, personas, opts.budgetUsd)
+    surface = await projectSmokeSurface(opts, personas, true)
+    const main = await microRun(opts.engine, opts.target!, personas, opts, surface)
     const twin =
-      opts.twin === null ? null : await microRun(opts.engine, opts.twin, personas, opts.budgetUsd)
+      opts.twin === null ? null : await microRun(opts.engine, opts.twin, personas, opts, surface)
     return { main, twin }
   })()
   let exitCode = 0
@@ -436,6 +518,7 @@ export async function runLiveSmoke(opts: SmokeOptions): Promise<{
       cleanTwinConfirmed: twinConfirmed,
     },
     errors,
+    surface,
   }
 }
 
@@ -461,25 +544,33 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     await loadExperimentEngines()
     const plan = buildSmokePlan(opts)
     if (opts.dryRun) {
+      const surface = await projectSmokeSurface(opts, loadPersonas(opts.personasJson), false)
+      const doc = { ...plan, surfaceProjection: surface }
       console.log(
-        opts.json
-          ? JSON.stringify(plan, null, 2)
-          : `experiment-smoke plan: ${JSON.stringify(plan)}`,
+        opts.json ? JSON.stringify(doc, null, 2) : `experiment-smoke plan: ${JSON.stringify(doc)}`,
       )
       return 0
     }
-    const { telemetry, errors } =
+    const { telemetry, errors, surface } =
       opts.telemetryJson !== null
         ? {
             telemetry: parseSmokeTelemetry(JSON.parse(readFileSync(opts.telemetryJson, 'utf8'))),
             errors: [] as string[],
+            surface: null,
           }
         : await runLiveSmoke(opts)
     const report = evaluateSmokeLiveness(telemetry, { requiresLlm: opts.requiresLlm })
     console.log(
       opts.json
         ? JSON.stringify(
-            { schema: SMOKE_RESULT_SCHEMA, engine: opts.engine, telemetry, errors, ...report },
+            {
+              schema: SMOKE_RESULT_SCHEMA,
+              engine: opts.engine,
+              telemetry,
+              errors,
+              surface,
+              ...report,
+            },
             null,
             2,
           )
