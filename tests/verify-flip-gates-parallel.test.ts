@@ -48,7 +48,10 @@ const write = (path: string, body: string, mode = 0o644): void => {
 }
 
 /** Node test file that logs start/end events, optionally sleeps, diagnoses, and fails on demand. */
-const fakeSuite = (name: string, opts: { sleepEnv?: string; diag?: string; failEnv?: string } = {}): string => `
+const fakeSuite = (
+  name: string,
+  opts: { sleepEnv?: string; diag?: string; failEnv?: string } = {},
+): string => `
 import { appendFileSync } from 'node:fs'
 import test from 'node:test'
 const ev = s => appendFileSync(process.env.FAKE_EVENTS, \`${name} \${s} \${Date.now()} \${process.pid}\\n\`)
@@ -71,14 +74,20 @@ function fixture(): { dir: string; env: NodeJS.ProcessEnv; events: string } {
   const orgCompose = 'scripts/org-in-a-box/compose.org-in-a-box.yml'
   write(join(dir, orgCompose), readFileSync(join(ROOT, orgCompose), 'utf8'))
   mkdirSync(join(dir, 'src', 'server'), { recursive: true })
-  write(join(dir, 'scripts', 'check-kernel-review.ts'),
-    `process.stdout.write(JSON.stringify({ ok: true, open: [], closed: [], violations: [], window: 'fixture' }) + '\\n')\n`)
+  write(
+    join(dir, 'scripts', 'check-kernel-review.ts'),
+    `process.stdout.write(JSON.stringify({ ok: true, open: [], closed: [], violations: [], window: 'fixture' }) + '\\n')\n`,
+  )
   write(join(dir, 'tests', 'v9-phase0-and-multi-origin.test.ts'), fakeSuite('unit0'))
   write(join(dir, 'tests', 'v9-durable-transcript.test.ts'), fakeSuite('unit1'))
-  write(join(dir, 'tests', 'ui', 'e2e-v9-realistic-blackbox.test.ts'),
-    fakeSuite('e2e', { sleepEnv: 'FAKE_LEG_MS', diag: 'total wall 1s', failEnv: 'FAKE_E2E_FAIL' }))
+  write(
+    join(dir, 'tests', 'ui', 'e2e-v9-realistic-blackbox.test.ts'),
+    fakeSuite('e2e', { sleepEnv: 'FAKE_LEG_MS', diag: 'total wall 1s', failEnv: 'FAKE_E2E_FAIL' }),
+  )
   const now = `$(date +%s%3N)`
-  write(join(dir, 'scripts', 'org-in-a-box', 'run-org-in-a-box.sh'), `#!/usr/bin/env bash
+  write(
+    join(dir, 'scripts', 'org-in-a-box', 'run-org-in-a-box.sh'),
+    `#!/usr/bin/env bash
 set -u
 ev() { printf 'l2 %s %s %s\\n' "$1" "${now}" "$$" >>"$FAKE_EVENTS"; }
 trap 'ev teardown; exit 143' INT TERM
@@ -91,48 +100,90 @@ echo '{}' >"$out/setup.json"; echo '{}' >"$out/start.json"
 sleep "$(node -p "$FAKE_LEG_MS / 1000")" & wait $!
 ev end
 exit "\${FAKE_L2_RC:-0}"
-`, 0o755)
-  write(join(bin, 'npm'), `#!/usr/bin/env bash
+`,
+    0o755,
+  )
+  write(
+    join(bin, 'npm'),
+    `#!/usr/bin/env bash
 printf 'build start %s\\n' "${now}" >>"$FAKE_EVENTS"
 mkdir -p build/server && echo '// fixture' >build/server/server.js
 sleep 0.3
 printf 'build end %s\\n' "${now}" >>"$FAKE_EVENTS"
-`, 0o755)
-  write(join(bin, 'docker'), `#!/usr/bin/env bash
+`,
+    0o755,
+  )
+  write(
+    join(bin, 'docker'),
+    `#!/usr/bin/env bash
 case "$1" in info|compose) exit 0 ;; image) exit 1 ;; *) echo "fake docker: unexpected $*" >&2; exit 9 ;; esac
-`, 0o755)
+`,
+    0o755,
+  )
   const git = (args: string[]): void => {
-    const r = spawnSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid',
-      ...args], { cwd: dir, env: hermeticEnv(), encoding: 'utf8' })
+    const r = spawnSync(
+      'git',
+      [
+        '-c',
+        'commit.gpgsign=false',
+        '-c',
+        'user.name=fixture',
+        '-c',
+        'user.email=fixture@example.invalid',
+        ...args,
+      ],
+      { cwd: dir, env: hermeticEnv(), encoding: 'utf8' },
+    )
     assert.equal(r.status, 0, r.stderr)
   }
   git(['init', '-q'])
   git(['commit', '-q', '--allow-empty', '-m', 'chore: fixture root'])
-  const env: NodeJS.ProcessEnv = { ...hermeticEnv(), PATH: `${bin}:${process.env.PATH}`, FAKE_EVENTS: events, FAKE_LEG_MS: '1200' }
+  const env: NodeJS.ProcessEnv = {
+    ...hermeticEnv(),
+    PATH: `${bin}:${process.env.PATH}`,
+    FAKE_EVENTS: events,
+    FAKE_LEG_MS: '1200',
+  }
   return { dir, env, events }
 }
 
 function hermeticEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' }
-  for (const k of Object.keys(env)) if (k.startsWith('GIT_') && !k.startsWith('GIT_CONFIG')) delete env[k]
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+  }
+  for (const k of Object.keys(env))
+    if (k.startsWith('GIT_') && !k.startsWith('GIT_CONFIG')) delete env[k]
   for (const f of FLAGS) delete env[f]
   delete env.NODE_TEST_CONTEXT
   return env
 }
 
-function runFixture(f: { dir: string; env: NodeJS.ProcessEnv }, args: string[], extra: Record<string, string> = {}) {
-  const r = spawnSync('bash', [join(f.dir, 'scripts', 'verify-flip-gates.sh'), '--artifacts', join(f.dir, 'art'), ...args],
-    { cwd: f.dir, env: { ...f.env, ...extra }, encoding: 'utf8', timeout: 60_000 })
+function runFixture(
+  f: { dir: string; env: NodeJS.ProcessEnv },
+  args: string[],
+  extra: Record<string, string> = {},
+) {
+  const r = spawnSync(
+    'bash',
+    [join(f.dir, 'scripts', 'verify-flip-gates.sh'), '--artifacts', join(f.dir, 'art'), ...args],
+    { cwd: f.dir, env: { ...f.env, ...extra }, encoding: 'utf8', timeout: 60_000 },
+  )
   const lines = r.stdout.split('\n').filter(Boolean)
   assert.equal(lines.length, 1, `exactly one JSON line on stdout: ${r.stdout}\n${r.stderr}`)
   return { status: r.status, json: JSON.parse(lines[0]!) as Json, stderr: r.stderr }
 }
 
 type Ev = { name: string; phase: string; ms: number; pid: number }
-const readEvents = (path: string): Ev[] => readFileSync(path, 'utf8').split('\n').filter(Boolean).map(l => {
-  const [name, phase, ms, pid] = l.split(' ')
-  return { name: name!, phase: phase!, ms: Number(ms), pid: Number(pid ?? 0) }
-})
+const readEvents = (path: string): Ev[] =>
+  readFileSync(path, 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map(l => {
+      const [name, phase, ms, pid] = l.split(' ')
+      return { name: name!, phase: phase!, ms: Number(ms), pid: Number(pid ?? 0) }
+    })
 const at = (evs: Ev[], name: string, phase: string): number => {
   const hit = evs.filter(e => e.name === name && e.phase === phase)
   assert.equal(hit.length, 1, `exactly one ${name} ${phase} event`)
@@ -151,7 +202,12 @@ test('--help documents --sequential; --dry-run reports the leg mode and the preb
   const f = fixture()
   const par = runFixture(f, ['--dry-run'])
   assert.equal(par.status, 0, par.stderr)
-  assert.deepEqual(par.json.legs, { mode: 'parallel', prebuildOnce: true, layer1: { exit: null, log: null }, layer2: { exit: null, log: null } })
+  assert.deepEqual(par.json.legs, {
+    mode: 'parallel',
+    prebuildOnce: true,
+    layer1: { exit: null, log: null },
+    layer2: { exit: null, log: null },
+  })
   const seq = runFixture(f, ['--dry-run', '--sequential', '--skip-build'])
   assert.equal(seq.json.legs.mode, 'sequential')
   assert.equal(seq.json.legs.prebuildOnce, false)
@@ -169,9 +225,20 @@ test('default: prebuild runs once and finishes, then Layer 1 and Layer 2 run con
   assert.equal(r.status, 0, r.stderr)
   const evs = readEvents(f.events)
   const buildEnd = at(evs, 'build', 'end')
-  assert.ok(at(evs, 'unit0', 'start') >= buildEnd && at(evs, 'l2', 'start') >= buildEnd, 'no leg starts before the prebuild ends')
-  const [e2eS, e2eE, l2S, l2E] = [at(evs, 'e2e', 'start'), at(evs, 'e2e', 'end'), at(evs, 'l2', 'start'), at(evs, 'l2', 'end')]
-  assert.ok(e2eS < l2E && l2S < e2eE, `Layer 1 E2E [${e2eS},${e2eE}] overlaps Layer 2 [${l2S},${l2E}]`)
+  assert.ok(
+    at(evs, 'unit0', 'start') >= buildEnd && at(evs, 'l2', 'start') >= buildEnd,
+    'no leg starts before the prebuild ends',
+  )
+  const [e2eS, e2eE, l2S, l2E] = [
+    at(evs, 'e2e', 'start'),
+    at(evs, 'e2e', 'end'),
+    at(evs, 'l2', 'start'),
+    at(evs, 'l2', 'end'),
+  ]
+  assert.ok(
+    e2eS < l2E && l2S < e2eE,
+    `Layer 1 E2E [${e2eS},${e2eE}] overlaps Layer 2 [${l2S},${l2E}]`,
+  )
 
   assert.equal(r.json.passed, true)
   assert.equal(r.json.layer1.passed, true)
@@ -181,10 +248,15 @@ test('default: prebuild runs once and finishes, then Layer 1 and Layer 2 run con
   assert.equal(r.json.legs.mode, 'parallel')
   assert.equal(r.json.legs.layer1.exit, 0)
   assert.equal(r.json.legs.layer2.exit, 0)
-  for (const leg of ['layer1', 'layer2']) assert.ok(existsSync(r.json.legs[leg].log), `${leg} leg.log captured`)
+  for (const leg of ['layer1', 'layer2'])
+    assert.ok(existsSync(r.json.legs[leg].log), `${leg} leg.log captured`)
   assert.match(r.stderr, /layer1: done \(leg exit 0; build=0 unit0=0 unit1=0 e2e=0\)/)
   assert.match(r.stderr, /layer2: done \(leg exit 0; runner exit 0; image delegated_to_runner\)/)
-  assert.match(r.stderr, /^ {2}\[layer2\] .*Web-RPC smoke/m, 'captured leg progress is replayed with a leg prefix')
+  assert.match(
+    r.stderr,
+    /^ {2}\[layer2\] .*Web-RPC smoke/m,
+    'captured leg progress is replayed with a leg prefix',
+  )
   const saved = readFileSync(join(f.dir, 'art', 'exit-codes'), 'utf8')
   assert.match(saved, /^LEG_MODE=parallel$/m)
   assert.match(saved, /^L1_RCS=build=0 unit0=0 unit1=0 e2e=0$/m)
@@ -239,13 +311,20 @@ test('rescore: a leg subshell that exited non-zero fails its layer closed even w
 
 test('SIGTERM tears down both running legs (org-sim teardown trap runs, no orphaned E2E) and exits 143', async () => {
   const f = fixture()
-  const child = spawn('bash', [join(f.dir, 'scripts', 'verify-flip-gates.sh'), '--artifacts', join(f.dir, 'art')],
-    { cwd: f.dir, env: { ...f.env, FAKE_LEG_MS: '30000' }, stdio: ['ignore', 'pipe', 'pipe'] })
+  const child = spawn(
+    'bash',
+    [join(f.dir, 'scripts', 'verify-flip-gates.sh'), '--artifacts', join(f.dir, 'art')],
+    { cwd: f.dir, env: { ...f.env, FAKE_LEG_MS: '30000' }, stdio: ['ignore', 'pipe', 'pipe'] },
+  )
   let stderr = ''
-  child.stderr.on('data', (d: Buffer) => { stderr += d.toString() })
+  child.stderr.on('data', (d: Buffer) => {
+    stderr += d.toString()
+  })
   const exited = new Promise<number | null>(res => child.on('exit', code => res(code)))
   const deadline = Date.now() + 30_000
-  const started = (): boolean => existsSync(f.events) && ['e2e', 'l2'].every(n => readEvents(f.events).some(e => e.name === n && e.phase === 'start'))
+  const started = (): boolean =>
+    existsSync(f.events) &&
+    ['e2e', 'l2'].every(n => readEvents(f.events).some(e => e.name === n && e.phase === 'start'))
   while (!started()) {
     assert.ok(Date.now() < deadline, `both legs start: ${stderr}`)
     await new Promise(r => setTimeout(r, 50))
@@ -255,9 +334,19 @@ test('SIGTERM tears down both running legs (org-sim teardown trap runs, no orpha
   assert.equal(code, 143, stderr)
   assert.match(stderr, /interrupted \(TERM\): tore down every running leg/)
   const evs = readEvents(f.events)
-  assert.ok(evs.some(e => e.name === 'l2' && e.phase === 'teardown'), 'org-sim runner teardown trap ran')
+  assert.ok(
+    evs.some(e => e.name === 'l2' && e.phase === 'teardown'),
+    'org-sim runner teardown trap ran',
+  )
   const e2ePid = evs.find(e => e.name === 'e2e' && e.phase === 'start')!.pid
-  const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true } catch { return false } }
+  const alive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
   const reapBy = Date.now() + 5_000
   while (alive(e2ePid) && Date.now() < reapBy) await new Promise(r => setTimeout(r, 50))
   assert.equal(alive(e2ePid), false, 'Layer 1 E2E process torn down')
