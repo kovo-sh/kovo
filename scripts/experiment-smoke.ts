@@ -85,6 +85,7 @@ import {
   type ArenaCellTelemetry,
 } from './lib/arena-cell-runtime.ts'
 import { settleAfterAbort, untilAborted } from './lib/abort-bounds.ts'
+import { createHostedRepoShell } from './lib/hosted-repo-shell.ts'
 import {
   formatPrematureStop,
   isConnRefusedError,
@@ -617,6 +618,8 @@ async function microRun(
   const transcriptRoot = cellTranscriptDir(opts.transcriptDir, cellId)
   const coverageFile =
     opts.coverageDir === null ? null : coverageSnapshotPath(opts.coverageDir, cellId)
+  // White-box cells: `sandbox.execBash` runs only in a Docker worker session over the staged repo.
+  const repoShell = createHostedRepoShell({ repoDir: opts.repoDir, runId: cellId, signal })
   const transcript = createArenaTranscriptSink({
     directory: transcriptRoot.dir,
     cellId,
@@ -628,6 +631,7 @@ async function microRun(
     budgetUsd,
     dataDir: opts.dataDir,
     repoDir: opts.repoDir,
+    ...(repoShell.shellSession ? { shellSession: repoShell.shellSession } : {}),
     ...(opts.profileFilter !== null ? { profileFilter: opts.profileFilter } : {}),
     transcript,
     ...(coverageFile !== null && existsSync(coverageFile)
@@ -730,6 +734,7 @@ async function microRun(
       writeFileSync(coverageFile, `${JSON.stringify(rt.coverage.exportSnapshot())}\n`)
     }
     rt.dispose()
+    await repoShell.close()
     // Auto-created projections are run-scoped: removed after dispose (best-effort; never masks the run outcome).
     if (tempSurfaceDir !== null) removeSurfaceDir(tempSurfaceDir)
     // Durable transcript sessions are flushed + closed on every path; an ephemeral root is removed afterwards.

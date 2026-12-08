@@ -4,7 +4,7 @@
  * `shell_exec` sandbox) and the `runCodingSwarmOnSeam` lifecycle run against a stubbed live seam.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -1353,81 +1353,42 @@ describe('coding swarm seam bridge: hosted prove telemetry and repo shell', () =
     }
   })
 
-  it('a staged repoDir without a worker session gets a jailed read-only repo shell', async () => {
+  it('repoDir alone never grants a host shell: sandbox.execBash is served only by a worker session', async () => {
     const repo = mkdtempSync(join(tmpdir(), 'kovo-repo-shell-'))
-    const outside = mkdtempSync(join(tmpdir(), 'kovo-repo-shell-outside-'))
-    writeFileSync(join(outside, 'secret.txt'), 'outside-marker\n')
-    mkdirSync(join(repo, 'src'))
-    writeFileSync(
-      join(repo, 'src', 'routes.ts'),
-      'export const route = "/api/items"\nline2\nline3\n',
-    )
-    symlinkSync(outside, join(repo, 'escape'))
-    const rt = createKovoScanRuntime({ target: 'http://127.0.0.1:9', repoDir: repo })
-    try {
-      const sandbox = rt.sandbox
-      assert.ok(sandbox, 'white-box hosted runtime exposes sandbox.execBash')
-      const run = (command: string) => sandbox.execBash({ command })
-      for (const [command, expected] of [
-        ['ls', 'src'],
-        ['ls src/*.ts', 'src/routes.ts'],
-        ['grep -rn "/api/items" .', './src/routes.ts:1:'],
-        ["cat src/routes.ts | sed -n '2,3p'", 'line2\nline3'],
-        ['cd src && wc -l routes.ts', '3 routes.ts'],
-        ['find . -name "*.ts" -type f', './src/routes.ts'],
-      ] as const) {
-        const r = await run(command)
-        assert.equal(r.exitCode, 0, `${command}: ${r.stderr}`)
-        assert.ok(r.stdout.includes(expected), `${command}: ${JSON.stringify(r.stdout)}`)
-        assert.ok(!r.stderr.includes('unavailable without a workspace sandbox'))
-      }
-      for (const command of [
-        'cat ../../etc/passwd',
-        `cat ${join(outside, 'secret.txt')}`,
-        'cat escape/secret.txt',
-        'ls escape',
-        'cd .. && ls',
-        'grep -R outside-marker .',
-        'find . -exec cat {} ;',
-        "sed -i 's/a/b/' src/routes.ts",
-        'cat src/routes.ts > copy.ts',
-        'echo $(id)',
-        'curl http://127.0.0.1:9',
-        'rg -f ../x .',
-      ]) {
-        const r = await run(command)
-        assert.equal(r.exitCode, 126, `${command} must fail closed`)
-        assert.match(r.stderr, /^kovo-repo-shell: /, command)
-        assert.ok(!r.stdout.includes('outside-marker'), command)
-      }
-      assert.ok(!existsSync(join(repo, 'copy.ts')), 'no write reaches the repo')
-      const counters = rt.counters()
-      assert.equal(counters['sandbox.repo_shell.calls'], 18)
-      assert.equal(counters['sandbox.repo_shell.refused'], 12)
-      rt.dispose()
-      await assert.rejects(run('ls'), /disposed/)
-    } finally {
-      rt.dispose()
-      rmSync(repo, { recursive: true, force: true })
-      rmSync(outside, { recursive: true, force: true })
-    }
-  })
-
-  it('black-box hosted runtime exposes no sandbox; an unreadable repoDir fails closed on use', async () => {
-    const rt = createKovoScanRuntime({ target: 'http://127.0.0.1:9' })
-    const gone = createKovoScanRuntime({
+    const black = createKovoScanRuntime({ target: 'http://127.0.0.1:9' })
+    const white = createKovoScanRuntime({ target: 'http://127.0.0.1:9', repoDir: repo })
+    const calls: string[] = []
+    const bound = createKovoScanRuntime({
       target: 'http://127.0.0.1:9',
-      repoDir: join(tmpdir(), 'kovo-repo-shell-missing', 'nope'),
+      repoDir: repo,
+      shellSession: {
+        shellExec: async req => {
+          calls.push(req.command)
+          return {
+            exitCode: 0,
+            stdout: 'ok',
+            stderr: '',
+            timedOut: false,
+            durationMs: 1,
+            signal: null,
+            totalBytes: 2,
+            truncated: false,
+          }
+        },
+      },
     })
     try {
-      assert.equal(rt.sandbox, undefined)
-      await assert.rejects(
-        gone.sandbox!.execBash({ command: 'ls' }),
-        /repository root is not readable/,
-      )
+      assert.equal(black.sandbox, undefined)
+      assert.equal(white.sandbox, undefined, 'no host-side shell beside the worker shell_exec path')
+      const r = await bound.sandbox!.execBash({ command: 'ls' })
+      assert.equal(r.stdout, 'ok')
+      assert.deepEqual(calls, ['ls'])
+      assert.equal(bound.counters()['sandbox.shell_exec.calls'], 1)
     } finally {
-      rt.dispose()
-      gone.dispose()
+      black.dispose()
+      white.dispose()
+      bound.dispose()
+      rmSync(repo, { recursive: true, force: true })
     }
   })
 })
