@@ -23,11 +23,11 @@
  * The live window (`--window-ms`, default 60s) bounds the whole gate; overrunning it is a hang (exit code 124).
  * LLM liveness is read from the runtime counters `llm.calls` / `llm.tool_arg_parse_errors` the engine records.
  *
- * Surface projection (`projectCodingSurface`): `--surface-dir` (any mode) or a live run writes the secret-free
- * `/surface/` directory. `--surface-mode accelerated` with `--repo-dir` mines repo integration tests and, on live runs,
- * safely replays them across the `--personas-json` personas; without `--repo-dir` the projection is black-box. Live
- * runs seed the runtime vault with the projected templates and pass `--data-dir` (model profile + credentials) and
- * `--repo-dir` to `createKovoScanRuntime`.
+ * Surface projection (`rt.projectSurface`): `--surface-dir` (any mode) or a live run writes the secret-free
+ * `/surface/` directory through the runtime host. `--surface-mode accelerated` with `--repo-dir` mines repo integration
+ * tests and, on live runs, safely replays them through the runtime broker across the `--personas-json` personas;
+ * without `--repo-dir` the projection is black-box. The engine reads the projection back through `rt.surface`. Live
+ * runs pass `--data-dir` (model profile + credentials) and `--repo-dir` to `createKovoScanRuntime`.
  * Exit codes: 0 = alive, 1 = a liveness invariant failed, 2 = usage / malformed input.
  */
 import { mkdtempSync, readFileSync } from 'node:fs'
@@ -37,11 +37,10 @@ import { pathToFileURL } from 'node:url'
 import type { KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { RuntimePersonaWire } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
-import {
-  projectCodingSurface,
-  type ProjectCodingSurfaceResult,
-  type SurfaceMode,
-} from '../src/server/engine/coding-swarm/surface-projector.ts'
+import type {
+  ProjectCodingSurfaceResult,
+  SurfaceMode,
+} from '../src/server/app/coding-surface-projector.ts'
 import {
   ExperimentRegistryError,
   listExperimentEngines,
@@ -55,8 +54,6 @@ export const SMOKE_RESULT_SCHEMA = 'kovo-experiment-smoke-result/v1'
 export const FIRST_CONTACT_WINDOW_MS = 60_000
 const SMOKE_BUDGET_USD = 1
 const TIMEOUT_EXIT_CODE = 124
-/** Physical request budget for the live safe phased replay of mined repo-test templates (all personas count). */
-const SURFACE_REPLAY_MAX_REQUESTS = 2_048
 const SURFACE_MODES: readonly SurfaceMode[] = ['minimal', 'accelerated']
 /** Runtime counters an engine records for its LLM loop (the host runtime has no other LLM liveness signal). */
 export const LLM_CALLS_COUNTER = 'llm.calls'
@@ -357,33 +354,28 @@ function loadPersonas(path: string | null): Record<string, RuntimePersonaWire> {
   return raw as Record<string, RuntimePersonaWire>
 }
 
-/** Persona wires -> projector personas (credentials are used for replay only and never written to disk). */
-function surfacePersonas(personas: Readonly<Record<string, RuntimePersonaWire>>) {
-  return Object.entries(personas).map(([name, w]) => ({
-    name,
-    tenant: w.tenant ?? null,
-    role: w.role ?? null,
-    headers: w.headers,
-    cookies: w.cookies,
-  }))
-}
+/** `/surface/` output dir for one runtime: `--surface-dir` (main target) or a fresh temp dir. */
+const surfaceOutDir = (opts: Pick<SmokeOptions, 'surfaceDir'>, twin: boolean): string =>
+  opts.surfaceDir !== null && !twin
+    ? opts.surfaceDir
+    : mkdtempSync(join(tmpdir(), 'kovo-smoke-surface-'))
 
-/** Project the `/surface/` directory for the smoke (`live` adds the safe phased replay in accelerated mode). */
-export async function projectSmokeSurface(
+/** Dry-run projection (no replay, no engine): only when `--surface-dir` is set. */
+async function projectDryRunSurface(
   opts: SmokeOptions,
   personas: Readonly<Record<string, RuntimePersonaWire>>,
-  live: boolean,
 ): Promise<ProjectCodingSurfaceResult | null> {
-  if (opts.target === null || (opts.surfaceDir === null && !live)) return null
-  return projectCodingSurface({
-    outDir: opts.surfaceDir ?? mkdtempSync(join(tmpdir(), 'kovo-smoke-surface-')),
-    targetUrl: opts.target,
-    allowedOrigins: [opts.target],
-    personas: surfacePersonas(personas),
-    repoDir: opts.repoDir,
-    mode: opts.surfaceMode,
-    ...(live ? { replay: { maxRequests: SURFACE_REPLAY_MAX_REQUESTS } } : {}),
-  })
+  if (opts.target === null || opts.surfaceDir === null) return null
+  const rt = createKovoScanRuntime({ target: opts.target, personas, repoDir: opts.repoDir })
+  try {
+    return await rt.projectSurface({
+      outDir: opts.surfaceDir,
+      mode: opts.surfaceMode,
+      replay: false,
+    })
+  } finally {
+    rt.dispose()
+  }
 }
 
 const hasCredentials = (wire: RuntimePersonaWire | undefined): boolean =>
@@ -394,9 +386,9 @@ async function microRun(
   engineId: string,
   target: string,
   personas: Readonly<Record<string, RuntimePersonaWire>>,
-  opts: Pick<SmokeOptions, 'budgetUsd' | 'dataDir' | 'repoDir'>,
-  surface: ProjectCodingSurfaceResult | null,
-): Promise<MicroRunObservation> {
+  opts: Pick<SmokeOptions, 'budgetUsd' | 'dataDir' | 'repoDir' | 'surfaceDir' | 'surfaceMode'>,
+  twin: boolean,
+): Promise<MicroRunObservation & { surface: ProjectCodingSurfaceResult }> {
   const budgetUsd = opts.budgetUsd
   const { engine } = resolveExperimentEngine(engineId)
   const rt = createKovoScanRuntime({
@@ -405,8 +397,18 @@ async function microRun(
     budgetUsd,
     dataDir: opts.dataDir,
     repoDir: opts.repoDir,
-    seedTemplates: surface?.wireTemplates ?? [],
   })
+  let surface: ProjectCodingSurfaceResult
+  try {
+    surface = await rt.projectSurface({
+      outDir: surfaceOutDir(opts, twin),
+      mode: opts.surfaceMode,
+      replay: true,
+    })
+  } catch (err) {
+    rt.dispose()
+    throw err
+  }
   const authed2xx = new Set<string>()
   const obs = { proveCallsAttempted: 0, sandboxErrors: 0 }
   const instrumented: KovoScanRuntime = {
@@ -443,6 +445,7 @@ async function microRun(
       toolArgParseErrors: counters[TOOL_ARG_PARSE_ERRORS_COUNTER] ?? 0,
       ...obs,
       confirmedCount: result.confirmedCount,
+      surface,
     }
   } finally {
     rt.dispose()
@@ -475,16 +478,14 @@ export async function runLiveSmoke(opts: SmokeOptions): Promise<{
   const deadline = new Promise<'timeout'>(r => {
     timer = setTimeout(() => r('timeout'), opts.windowMs)
   })
-  let surface: ProjectCodingSurfaceResult | null = null
   const work = (async () => {
-    surface = await projectSmokeSurface(opts, personas, true)
-    const main = await microRun(opts.engine, opts.target!, personas, opts, surface)
+    const main = await microRun(opts.engine, opts.target!, personas, opts, false)
     const twin =
-      opts.twin === null ? null : await microRun(opts.engine, opts.twin, personas, opts, surface)
+      opts.twin === null ? null : await microRun(opts.engine, opts.twin, personas, opts, true)
     return { main, twin }
   })()
   let exitCode = 0
-  let main: MicroRunObservation | null = null
+  let main: (MicroRunObservation & { surface: ProjectCodingSurfaceResult }) | null = null
   let twinConfirmed = 0
   try {
     const outcome = await Promise.race([work, deadline])
@@ -518,7 +519,7 @@ export async function runLiveSmoke(opts: SmokeOptions): Promise<{
       cleanTwinConfirmed: twinConfirmed,
     },
     errors,
-    surface,
+    surface: main?.surface ?? null,
   }
 }
 
@@ -544,7 +545,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     await loadExperimentEngines()
     const plan = buildSmokePlan(opts)
     if (opts.dryRun) {
-      const surface = await projectSmokeSurface(opts, loadPersonas(opts.personasJson), false)
+      const surface = await projectDryRunSurface(opts, loadPersonas(opts.personasJson))
       const doc = { ...plan, surfaceProjection: surface }
       console.log(
         opts.json ? JSON.stringify(doc, null, 2) : `experiment-smoke plan: ${JSON.stringify(doc)}`,

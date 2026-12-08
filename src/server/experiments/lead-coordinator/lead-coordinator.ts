@@ -365,7 +365,39 @@ async function seedFromRepo(
   }
 }
 
-/** Bootstrap the route map: vault/templates seeds, repo slices, entry navigation, and root links. */
+/**
+ * Seed route operations and facts from the host-projected `/surface/` (`rt.surface`): projected wire templates,
+ * ledger-backed live role-denial pairs, and (accelerated white-box) where repo tests exercise each route.
+ */
+function seedFromSurface(
+  ctx: SliceContext,
+  add: (method: string, pathTemplate: string, opId?: string) => void,
+): void {
+  const surface = ctx.rt.surface.read()
+  if (!surface) return
+  for (const t of surface.templates) add(t.method, t.pathTemplate)
+  for (const d of surface.roleDenials) {
+    ctx.board.post({
+      kind: 'role_denial_pair',
+      sliceId: 'bootstrap',
+      area: areaOf(d.path),
+      opId: `${d.method.toUpperCase()} ${d.path}`,
+      persona: d.deniedPersona,
+      note: `allowed=${d.allowedPersona} denied=${d.deniedPersona}:${d.deniedStatus}`,
+    })
+  }
+  for (const r of surface.testRoutes) {
+    ctx.board.post({
+      kind: 'repo_fact',
+      sliceId: 'bootstrap',
+      area: areaOf(r.path),
+      opId: `${r.method} ${r.path}`,
+      note: `tested_in=${r.testFile}:${r.line}`,
+    })
+  }
+}
+
+/** Bootstrap the route map: vault/templates seeds, projected surface, repo slices, entry navigation, root links. */
 export async function bootstrapOps(ctx: SliceContext): Promise<Map<string, SliceOp>> {
   const ops = new Map<string, SliceOp>()
   const add = (method: string, pathTemplate: string, opId = `${method} ${pathTemplate}`): void => {
@@ -374,6 +406,7 @@ export async function bootstrapOps(ctx: SliceContext): Promise<Map<string, Slice
     if (!ops.has(key)) ops.set(key, { method: normMethod, pathTemplate, opId: key })
   }
   for (const t of ctx.rt.vault.listTemplates()) add(t.method, t.pathTemplate, t.opId)
+  seedFromSurface(ctx, add)
   await seedFromRepo(ctx, add)
   try {
     const nav = await ctx.rt.browser.navigate(ctx.primaryPersona, ctx.target)

@@ -41,6 +41,11 @@ import {
 } from '../boundary/egress/gateway.ts'
 import { CSRF_HEADER_NAMES, CapturedWireVault } from '../engine/captured-wire-vault.ts'
 import { LiveRoleDenialLedger } from '../engine/live-role-denial-ledger.ts'
+import type { ProjectCodingSurfaceResult } from './coding-surface-projector.ts'
+import {
+  createRuntimeSurfaceBinding,
+  type RuntimeSurfaceSpec,
+} from './kovo-scan-runtime-surface.ts'
 import { HostFactLog } from '../host-fact-log.ts'
 import { createKernel } from '../kernel/index.ts'
 import { normalizeRole, resolvePersonaIdentity, roleRank } from '../oracle-invariants.ts'
@@ -200,6 +205,8 @@ export interface HostedKovoScanRuntime extends KovoScanRuntime {
   readonly personas: readonly RuntimePersonaSummary[]
   readonly llm: RuntimeLlmPort | null
   readonly repo: HostedRepoPort | null
+  /** Project the secret-free `/surface/` directory through this runtime's broker; `surface.read()` then serves it. */
+  projectSurface(spec: RuntimeSurfaceSpec): Promise<ProjectCodingSurfaceResult>
   counters(): Readonly<Record<string, number>>
   dispose(): void
 }
@@ -1019,7 +1026,11 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
   let seq = 0
   let disposed = false
 
-  async function send(persona: string, req: RuntimeHttpRequest): Promise<RuntimeHttpResponse> {
+  async function send(
+    persona: string,
+    req: RuntimeHttpRequest,
+    followRedirects = true,
+  ): Promise<RuntimeHttpResponse> {
     if (disposed) throw new Error(`KovoScanRuntime ${runId} is disposed`)
     let currentUrl = new URL(req.url, targetUrl)
     if (currentUrl.origin !== origin) {
@@ -1108,7 +1119,12 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
       bump('broker.exchanges')
 
       const location = res.respHeaders.location
-      if (REDIRECT_STATUSES.has(status) && location && hop < REDIRECT_HOP_DEPTH) {
+      if (
+        followRedirects &&
+        REDIRECT_STATUSES.has(status) &&
+        location &&
+        hop < REDIRECT_HOP_DEPTH
+      ) {
         let nextUrl: URL | null = null
         try {
           nextUrl = new URL(location, currentUrl)
@@ -1143,36 +1159,53 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     throw new Error(`broker exceeded redirect hop depth (${REDIRECT_HOP_DEPTH})`)
   }
 
+  const listTemplates = (limit?: number): readonly RuntimeWireTemplate[] => {
+    const seen = new Map<string, RuntimeWireTemplate>()
+    for (const t of seedTemplates) {
+      const key = `${t.method.toUpperCase()} ${t.pathTemplate}`
+      if (!seen.has(key)) {
+        seen.set(key, {
+          method: t.method.toUpperCase(),
+          pathTemplate: t.pathTemplate,
+          opId: t.opId ?? key,
+        })
+      }
+    }
+    for (const f of vault.listTemplates(limit === undefined ? {} : { limit })) {
+      const key = `${f.method} ${f.pathTemplate}`
+      if (!seen.has(key)) {
+        seen.set(key, { method: f.method, pathTemplate: f.pathTemplate, opId: f.operationKey })
+      }
+    }
+    const all = [...seen.values()]
+    return limit !== undefined && limit >= 0 ? all.slice(0, limit) : all
+  }
+  const surface = createRuntimeSurfaceBinding({
+    origin,
+    targetUrl: targetUrl.href,
+    repoDir: opts.repoDir ?? null,
+    personas: Object.entries(personasMap).map(([name, w]) => ({
+      name,
+      tenant: w.tenant ?? null,
+      role: w.role ?? null,
+      ...(w.headers ? { headers: w.headers } : {}),
+      ...(w.cookies ? { cookies: w.cookies } : {}),
+    })),
+    sendNoRedirect: (persona, req) => send(persona, req, false),
+    listTemplates: () => listTemplates(),
+    rolePairs: () => ledger.pairs(),
+    bump,
+  })
+
   return {
     runId,
     personas: personaSummaries,
     llm,
-    broker: { send, factLogCount: () => factLog.size },
+    broker: { send: (persona, req) => send(persona, req), factLogCount: () => factLog.size },
     kernel: createRuntimeKernelPort({ runId, origin, factLog, recordedIds, bump }),
-    vault: {
-      listTemplates(limit?: number): readonly RuntimeWireTemplate[] {
-        const seen = new Map<string, RuntimeWireTemplate>()
-        for (const t of seedTemplates) {
-          const key = `${t.method.toUpperCase()} ${t.pathTemplate}`
-          if (!seen.has(key)) {
-            seen.set(key, {
-              method: t.method.toUpperCase(),
-              pathTemplate: t.pathTemplate,
-              opId: t.opId ?? key,
-            })
-          }
-        }
-        for (const f of vault.listTemplates(limit === undefined ? {} : { limit })) {
-          const key = `${f.method} ${f.pathTemplate}`
-          if (!seen.has(key)) {
-            seen.set(key, { method: f.method, pathTemplate: f.pathTemplate, opId: f.operationKey })
-          }
-        }
-        const all = [...seen.values()]
-        return limit !== undefined && limit >= 0 ? all.slice(0, limit) : all
-      },
-      roleDenialCount: () => ledger.pairsRecorded,
-    },
+    vault: { listTemplates, roleDenialCount: () => ledger.pairsRecorded },
+    surface: { read: surface.read },
+    projectSurface: spec => surface.project(spec),
     browser: {
       async navigate(persona: string, url: string) {
         const page = opts.browserPages?.[persona]

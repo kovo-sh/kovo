@@ -141,31 +141,28 @@ function summarizeV9ToolArgs(name: string, rec: Record<string, unknown>): string
   }
 }
 
-/** Kovo in-sandbox CLIs rendered as transcript badges on coding-swarm `bash` turns. */
-const KOVO_CLI_RE = /(?:^|[\s;&|(/])(kovo-(?:http|prove|board))(?![\w-])/g
 /** Credential-bearing CLI flag values (`-b`/`--cookie`/`-u`/`--user`/`--password`/`--token`) masked before redaction. */
 const CLI_SECRET_FLAG_RE = /(\s(?:-b|-u|--cookie|--user|--password|--token)(?:\s+|=))(?:'[^']*'|"[^"]*"|\S+)/g
 
-/** `[kovo-prove] $ <first command line> (+N lines)` — badges for every Kovo CLI the command invokes. */
-function summarizeBashCommand(command: string): string {
-  const badges = [...new Set([...command.matchAll(KOVO_CLI_RE)].map(m => m[1]!))]
+/** `repo_bash` turn: `$ <first command line> (+N lines) [in <cwd>]`. */
+function summarizeShellCommand(rec: Record<string, unknown>, command: string): string {
   const lines = command.trim().split('\n')
   const more = lines.length > 1 ? ` (+${lines.length - 1} lines)` : ''
   const first = (lines[0] ?? '').trim().replace(CLI_SECRET_FLAG_RE, '$1[redacted]')
-  return `${badges.map(b => `[${b}] `).join('')}$ ${clip(first, 200)}${more}`
+  const cwd = strArg(rec, 'cwd')
+  return `$ ${clip(first, 200)}${more}${cwd ? ` in ${clip(cwd, 80)}` : ''}`
 }
 
-/** Exit status of a `bash` tool result: structured `exitCode`, the runtime's exit diagnostic, else 0 / unknown. */
-function bashExitStatus(resultText: string, isError: boolean): number | undefined {
+/** `repo_bash` exit status from its structured result (`formatRepoBashToolResult` -> `exit_code`); unknown otherwise. */
+function shellExitStatus(resultText: string): number | undefined {
   const trimmed = resultText.trim()
-  if (trimmed.startsWith('{')) {
-    try {
-      const out = JSON.parse(trimmed) as Record<string, unknown>
-      if (typeof out.exitCode === 'number') return out.exitCode
-    } catch { /* not structured output; fall through to the diagnostic text */ }
+  if (!trimmed.startsWith('{')) return undefined
+  try {
+    const out = JSON.parse(trimmed) as Record<string, unknown>
+    return typeof out.exit_code === 'number' ? out.exit_code : undefined
+  } catch {
+    return undefined // non-JSON executor diagnostic: rendered as exit '?' and classified by isError below
   }
-  const diag = /exited with code (\d+)/.exec(resultText)
-  return diag ? Number(diag[1]) : isError ? undefined : 0
 }
 
 /** True when a verification tool result reports a confirmed / verified outcome. */
@@ -188,7 +185,9 @@ function summarizeArgs(args: unknown, secrets: readonly NamedSecret[], toolName 
     const rec = args as Record<string, unknown>
     const v9 = summarizeV9ToolArgs(toolName, rec)
     if (v9 !== undefined) return redact(v9, secrets).slice(0, 320)
-    if (toolName === 'bash' && typeof rec.command === 'string') return redact(summarizeBashCommand(rec.command), secrets).slice(0, 320)
+    if (toolName === 'repo_bash' && typeof rec.command === 'string') {
+      return redact(summarizeShellCommand(rec, rec.command), secrets).slice(0, 320)
+    }
     if (typeof rec.command === 'string') return redact(rec.command, secrets).slice(0, 320)
     if (typeof rec.method === 'string' && typeof rec.origin === 'string') {
       const path = typeof rec.pathAndQuery === 'string' ? rec.pathAndQuery : '/'
@@ -312,12 +311,10 @@ export function readWorkerSession(storage: Store, runId: string, workerId: strin
             if (target) {
               const isErr = Boolean(msg.isError)
               const preview = extractResultText(msg.content, secrets)
-              if (target.name === 'bash') {
-                const exit = bashExitStatus(joinResultContent(msg.content), isErr)
+              if (target.name === 'repo_bash') {
+                const exit = shellExitStatus(joinResultContent(msg.content))
                 target.argsPreview = `${target.argsPreview} → exit ${exit ?? '?'}`
-                const proves = target.argsPreview.includes('[kovo-prove]')
-                const confirmed = proves && verificationConfirmed(joinResultContent(msg.content))
-                target.status = isErr || exit !== 0 ? 'error' : confirmed ? 'finding' : 'ok'
+                target.status = isErr || exit !== 0 ? 'error' : 'ok'
               } else if (isErr) target.status = 'error'
               else if (VERIFY_TOOLS.has(target.name)) target.status = verificationConfirmed(joinResultContent(msg.content)) ? 'finding' : 'ok'
               else if (!FINDING_TOOLS.has(target.name)) target.status = 'ok'

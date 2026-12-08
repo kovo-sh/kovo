@@ -40,6 +40,31 @@ export interface RuntimeProveResult {
   readonly receiptId?: string
 }
 
+/** A live role-denial pair from the host's authoritative ledger, as projected into `/surface/role-denials.json`. */
+export interface RuntimeSurfaceRoleDenial {
+  readonly method: string
+  /** Query-stripped, secret-redacted path. */
+  readonly path: string
+  readonly allowedPersona: string
+  readonly deniedPersona: string
+  readonly deniedStatus: number
+}
+
+/** Where a repo integration test exercises a route (`/surface/route-sink-map.json`, accelerated white-box only). */
+export interface RuntimeSurfaceTestRoute {
+  readonly method: string
+  readonly path: string
+  readonly testFile: string
+  readonly line: number
+}
+
+/** Parsed secret-free `/surface/` projection the host wrote for this run. */
+export interface RuntimeSurfaceSnapshot {
+  readonly templates: readonly RuntimeWireTemplate[]
+  readonly roleDenials: readonly RuntimeSurfaceRoleDenial[]
+  readonly testRoutes: readonly RuntimeSurfaceTestRoute[]
+}
+
 export interface KovoScanRuntime {
   readonly broker: {
     send(persona: string, req: RuntimeHttpRequest): Promise<RuntimeHttpResponse>
@@ -54,6 +79,8 @@ export interface KovoScanRuntime {
   readonly browser: {
     navigate(persona: string, url: string): Promise<{ status: number; title?: string }>
   }
+  /** Host-projected `/surface/` directory, read back from disk; `null` until the host projects one. */
+  readonly surface: { read(): RuntimeSurfaceSnapshot | null }
   readonly repo: {
     rootDir: string
     readSlice(relPath: string, startLine: number, endLine: number): Promise<string>

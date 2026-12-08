@@ -1,15 +1,24 @@
 /**
  * Coding-swarm surface projection + transcript rendering (hermetic, loopback only):
  *   1. `mineRepoTestRequests` mines Rails request specs, multi-line Supertest chains, and Go httptest/table tests;
- *   2. `replayMinedTemplates` runs read -> create -> update, never sends DELETE / logout, keeps `redirect: 'manual'`,
- *      and captures live 2xx vs 401/403 persona pairs;
- *   3. `projectCodingSurface` writes the secret-free `/surface/` directory in minimal, accelerated, and black-box modes;
- *   4. `readWorkerSession` renders `bash` + `kovo-prove` durable transcript rows;
+ *   2. `replayMinedTemplates` runs read -> create -> update over discovery-SPI clients, never sends DELETE / logout,
+ *      and reports client budget / scope refusals and transport rejections;
+ *   3. `rt.projectSurface` writes the secret-free `/surface/` directory through the runtime broker (role denials from
+ *      the host ledger) in minimal, accelerated, and black-box modes; `rt.surface.read` feeds the engine bootstrap;
+ *   4. `readWorkerSession` renders `repo_bash` durable transcript rows;
  *   5. `scripts/experiment-smoke.ts` accepts the surface flags in `--dry-run --json`.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -17,11 +26,23 @@ import { dirname, join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
+  createKovoScanRuntime,
+  type RuntimePersonaWire,
+} from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import {
   mineRepoTestRequests,
   replayMinedTemplates,
+  type ReplayPersonaClient,
 } from '../src/server/discovery/repo-test-request-miner.ts'
-import { projectCodingSurface } from '../src/server/engine/coding-swarm/surface-projector.ts'
+import { createScopedHttpClient } from '../src/server/discovery/surface/http.ts'
+import { readCodingSurface } from '../src/server/app/coding-surface-projector.ts'
 import { createV9DurableTranscriptWriter } from '../src/server/engine/index.ts'
+import { formatRepoBashToolResult } from '../src/server/engine/repo-bash.ts'
+import { FactsLeadsBoard } from '../src/server/experiments/lead-coordinator/facts-leads-board.ts'
+import {
+  bootstrapOps,
+  createSliceContext,
+} from '../src/server/experiments/lead-coordinator/lead-coordinator.ts'
 import { Store } from '../src/server/store.ts'
 import { readWorkerSession } from '../src/server/worker-session-reader.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -118,6 +139,8 @@ describe('mineRepoTestRequests', () => {
     ])
     assert.equal(res.testFilesScanned, 3)
     assert.equal(res.truncated, false)
+    assert.equal(res.unreadableDirs, 0)
+    assert.equal(res.unreadableFiles, 0)
     assert.deepEqual(res.byLanguage, { ruby: 1, js: 1, go: 1, python: 0, java: 0 })
     const post = res.templates.find(t => t.method === 'POST' && t.path === '/api/items')!
     assert.equal(post.file, 'test/items.test.ts')
@@ -140,6 +163,29 @@ describe('mineRepoTestRequests', () => {
     assert.equal(res.truncated, true)
     assert.equal(res.testFilesScanned, 1)
   })
+
+  it('throws on an unreadable root and counts unreadable subtrees instead of erasing them', () => {
+    assert.throws(
+      () => mineRepoTestRequests(join(tmp('kovo-c38-none-'), 'nope')),
+      /repository root is not readable/,
+    )
+    if (process.getuid?.() === 0) return // root bypasses directory permissions
+    const repo = writeRepo({
+      'a.test.ts': "request(app).get('/a')\n",
+      'locked/b.test.ts': "request(app).get('/b')\n",
+    })
+    chmodSync(join(repo, 'locked'), 0o000)
+    try {
+      const res = mineRepoTestRequests(repo)
+      assert.equal(res.unreadableDirs, 1)
+      assert.deepEqual(
+        res.templates.map(t => t.path),
+        ['/a'],
+      )
+    } finally {
+      chmodSync(join(repo, 'locked'), 0o755)
+    }
+  })
 })
 
 // ---- loopback fixture -----------------------------------------------------------------------------------------
@@ -159,22 +205,27 @@ function personaOf(req: IncomingMessage): string {
   return 'anon'
 }
 
+const ACCOUNTS_BODY = JSON.stringify({ accounts: [{ id: 11, name: 'north', plan: 'team' }] })
+const ITEM_BODY = JSON.stringify({ item: { id: 7, name: 'widget', status: 'active' } })
+
 before(async () => {
   server = createServer((req, res) => {
     const persona = personaOf(req)
     const path = (req.url ?? '/').split('?')[0]!
     seen.push({ method: req.method ?? '', path, persona })
-    const send = (status: number, headers: Record<string, string> = {}): void => {
+    const send = (status: number, body = '{}', headers: Record<string, string> = {}): void => {
       res.writeHead(status, { 'content-type': 'application/json', ...headers })
-      res.end('{}')
+      res.end(body)
     }
-    if (path === '/api/accounts')
-      return send(persona === 'alpha' ? 200 : persona === 'beta' ? 403 : 401)
-    if (path === '/api/public') return send(200)
-    if (path === '/api/items' && req.method === 'POST') return send(persona === 'anon' ? 401 : 201)
+    if (path === '/api/accounts') {
+      return persona === 'alpha' ? send(200, ACCOUNTS_BODY) : send(persona === 'beta' ? 403 : 401)
+    }
+    if (path === '/api/public') return send(200, ACCOUNTS_BODY)
+    if (path === '/api/items' && req.method === 'POST')
+      return persona === 'anon' ? send(401) : send(201, ITEM_BODY)
     if (path === '/api/items/7' && req.method === 'PATCH')
-      return send(persona === 'alpha' ? 200 : 403)
-    if (path === '/api/redirect') return send(302, { location: '/api/redirect-target' })
+      return persona === 'alpha' ? send(200, ITEM_BODY) : send(403)
+    if (path === '/api/redirect') return send(302, '', { location: '/api/redirect-target' })
     return send(404)
   })
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
@@ -182,19 +233,46 @@ before(async () => {
 })
 after(() => new Promise<void>(r => server.close(() => r())))
 
-const PERSONAS = [
-  { name: 'alpha', tenant: 't1', role: 'admin', headers: { authorization: OWNER_TOKEN } },
-  { name: 'beta', tenant: 't1', role: 'viewer', cookies: { sid: MEMBER_COOKIE } },
-  { name: 'anon' },
-]
+const WIRES: Record<string, RuntimePersonaWire> = {
+  alpha: { tenant: 't1', role: 'admin', headers: { authorization: OWNER_TOKEN } },
+  beta: { tenant: 't1', role: 'viewer', cookies: { sid: MEMBER_COOKIE } },
+  anon: {},
+}
 
-describe('replayMinedTemplates', () => {
-  it('replays read -> create -> update, skips DELETE / logout / unresolved params, never follows redirects', async () => {
+/** Test transport port: persona credentials injected host-side, redirects never followed. */
+function personaClient(
+  persona: string,
+  maxRequests: number,
+  allowedOrigins = [base],
+): ReplayPersonaClient {
+  const wire = WIRES[persona]!
+  return {
+    persona,
+    http: createScopedHttpClient({
+      scope: { allowedOrigins },
+      maxRequests,
+      send: async req => {
+        const cookie = Object.entries(wire.cookies ?? {})
+          .map(([k, v]) => `${k}=${v}`)
+          .join('; ')
+        const res = await fetch(new URL(req.path, req.origin), {
+          method: req.method,
+          headers: { ...req.headers, ...wire.headers, ...(cookie ? { cookie } : {}) },
+          body: req.body ?? undefined,
+          redirect: 'manual',
+        })
+        return { request: req, status: res.status, headers: {}, body: await res.text() }
+      },
+    }),
+  }
+}
+
+describe('replayMinedTemplates (discovery-SPI clients)', () => {
+  it('replays read -> create -> update, skips DELETE / logout / unresolved params; transport owns redirects', async () => {
     seen.length = 0
     const res = await replayMinedTemplates({
-      baseUrl: base,
-      personas: PERSONAS,
-      maxRequests: 100,
+      origin: base,
+      clients: Object.keys(WIRES).map(p => personaClient(p, 100)),
       templates: [
         { method: 'PATCH', path: '/api/items/7' },
         { method: 'POST', path: '/api/items' },
@@ -208,26 +286,23 @@ describe('replayMinedTemplates', () => {
       ],
     })
     assert.equal(seen.filter(s => s.method === 'DELETE').length, 0, 'DELETE is never sent')
-    assert.equal(
-      seen.filter(s => /log.?out|sign.?out/.test(s.path)).length,
-      0,
-      'logout routes are never sent',
+    assert.equal(seen.filter(s => /log.?out|sign.?out/.test(s.path)).length, 0, 'logout never sent')
+    assert.equal(seen.filter(s => s.path === '/api/redirect-target').length, 0)
+    assert.deepEqual(
+      [...new Set(seen.map(s => s.method))],
+      ['GET', 'POST', 'PATCH'],
+      'safe phase order',
     )
-    assert.equal(
-      seen.filter(s => s.path === '/api/redirect-target').length,
-      0,
-      "redirect: 'manual'",
-    )
-    const order = [...new Set(seen.map(s => s.method))]
-    assert.deepEqual(order, ['GET', 'POST', 'PATCH'], 'safe phase order')
     assert.deepEqual(res.skipped, {
       destructiveMethod: 1,
       sessionDestructive: 2,
       unresolvedParam: 1,
       budgetExhausted: 0,
-      offOrigin: 0,
+      duplicate: 0,
+      offScope: 0,
     })
-    assert.equal(res.requestsSent, 5 * PERSONAS.length)
+    assert.equal(res.requestsSent, 5 * 3)
+    assert.equal(res.transportErrors, 0)
     assert.deepEqual(
       res.working.map(w => `${w.method} ${w.path} ${w.personas.join(',')}`),
       [
@@ -237,32 +312,39 @@ describe('replayMinedTemplates', () => {
         'PATCH /api/items/7 alpha',
       ],
     )
-    const pairs = res.roleDenialPairs.map(
-      p =>
-        `${p.method} ${p.path} ${p.allowedPersona}=${p.allowedStatus}/${p.deniedPersona}=${p.deniedStatus}`,
-    )
-    assert.ok(pairs.includes('GET /api/accounts alpha=200/beta=403'), pairs.join('\n'))
-    assert.ok(pairs.includes('GET /api/accounts alpha=200/anon=401'))
-    assert.ok(pairs.includes('PATCH /api/items/7 alpha=200/beta=403'))
-    assert.ok(!pairs.some(p => p.includes('/api/public')))
+    assert.ok(!('roleDenialPairs' in res), 'pairing belongs to the host ledger, not the replay')
   })
 
-  it('stops at the physical request budget and reports it', async () => {
+  it('reports client budget / scope refusals and counts transport rejections', async () => {
     const res = await replayMinedTemplates({
-      baseUrl: base,
-      personas: PERSONAS,
-      maxRequests: 4,
+      origin: base,
+      clients: [
+        personaClient('alpha', 1),
+        personaClient('beta', 10, ['http://127.0.0.1:1']),
+        {
+          persona: 'anon',
+          http: createScopedHttpClient({
+            scope: { allowedOrigins: [base] },
+            maxRequests: 10,
+            send: async () => {
+              throw new Error('transport down')
+            },
+          }),
+        },
+      ],
       templates: [
         { method: 'GET', path: '/api/public' },
         { method: 'GET', path: '/api/accounts' },
       ],
     })
-    assert.equal(res.requestsSent, 3)
+    assert.equal(res.requestsSent, 1)
     assert.equal(res.skipped.budgetExhausted, 1)
+    assert.equal(res.skipped.offScope, 2)
+    assert.equal(res.transportErrors, 2)
   })
 })
 
-// ---- surface projection ---------------------------------------------------------------------------------------
+// ---- surface projection through the runtime host -------------------------------------------------------------
 
 function readSurface(dir: string): { names: string[]; bytes: string } {
   const names = readdirSync(dir).sort()
@@ -279,166 +361,202 @@ function assertSecretFree(bytes: string): void {
   )
 }
 
-describe('projectCodingSurface', () => {
+describe('rt.projectSurface -> rt.surface.read', () => {
   it('minimal mode writes target / personas / captured templates without credentials', async () => {
     const outDir = join(tmp('kovo-c38-surface-'), 'surface')
-    const res = await projectCodingSurface({
-      outDir,
-      targetUrl: `${base}/app?session=${MEMBER_COOKIE}`,
-      allowedOrigins: [],
-      personas: PERSONAS,
+    const rt = createKovoScanRuntime({
+      target: `${base}/app?session=${MEMBER_COOKIE}`,
+      personas: WIRES,
       repoDir: writeRepo({ 'spec/x_spec.rb': RAILS_SPEC }),
-      mode: 'minimal',
-      capturedWireTemplates: [{ method: 'get', pathTemplate: '/api/accounts' }],
+      seedTemplates: [{ method: 'get', pathTemplate: '/api/accounts' }],
     })
-    assert.equal(res.mode, 'minimal')
-    assert.equal(res.blackbox, false)
-    assert.equal(res.mining, null, 'minimal mode never mines')
-    assert.deepEqual(res.filesWritten.sort(), [
-      'personas.json',
-      'role-denials.json',
-      'target.json',
-      'wire-templates.json',
-    ])
-    assert.deepEqual(res.wireTemplates, [{ method: 'GET', pathTemplate: '/api/accounts' }])
-    const { bytes } = readSurface(outDir)
-    assertSecretFree(bytes)
-    const personas = JSON.parse(readFileSync(join(outDir, 'personas.json'), 'utf8')) as {
-      personas: unknown[]
+    try {
+      assert.equal(rt.surface.read(), null, 'no projection before projectSurface')
+      const res = await rt.projectSurface({ outDir, mode: 'minimal', replay: true })
+      assert.equal(res.mode, 'minimal')
+      assert.equal(res.blackbox, false)
+      assert.equal(res.mining, null, 'minimal mode never mines')
+      assert.equal(res.replay, null, 'minimal mode never replays')
+      assert.deepEqual(res.filesWritten.sort(), [
+        'personas.json',
+        'role-denials.json',
+        'target.json',
+        'wire-templates.json',
+      ])
+      assert.deepEqual(rt.surface.read(), {
+        templates: [{ method: 'GET', pathTemplate: '/api/accounts' }],
+        roleDenials: [],
+        testRoutes: [],
+      })
+      assertSecretFree(readSurface(outDir).bytes)
+      const personas = JSON.parse(readFileSync(join(outDir, 'personas.json'), 'utf8')) as {
+        personas: unknown[]
+      }
+      assert.deepEqual(personas.personas, [
+        { name: 'alpha', tenant: 't1', role: 'admin', authenticated: true },
+        { name: 'beta', tenant: 't1', role: 'viewer', authenticated: true },
+        { name: 'anon', tenant: null, role: null, authenticated: false },
+      ])
+      assert.equal(rt.counters()['surface.projected'], 1)
+    } finally {
+      rt.dispose()
     }
-    assert.deepEqual(personas.personas, [
-      { name: 'alpha', tenant: 't1', role: 'admin', authenticated: true },
-      { name: 'beta', tenant: 't1', role: 'viewer', authenticated: true },
-      { name: 'anon', tenant: null, role: null, authenticated: false },
-    ])
   })
 
-  it('accelerated mode mines repo tests, replays safely, and writes role denials + route-sink map', async () => {
+  it('accelerated mode replays through the runtime broker; role denials come from the host ledger', async () => {
     seen.length = 0
     const repo = writeRepo({
       'test/api.test.ts': `
         await request(app).get('/api/accounts')
+        await request(app).get('/api/redirect')
         await request(app)
-          .post('/api/items')
+          .patch('/api/items/7')
         await request(app).delete('/api/accounts')
         await request(app).post('/api/logout')
       `,
     })
     const outDir = tmp('kovo-c38-surface-acc-')
-    const res = await projectCodingSurface({
-      outDir,
-      targetUrl: base,
-      allowedOrigins: [base],
-      personas: PERSONAS,
-      repoDir: repo,
-      mode: 'accelerated',
-      replay: { maxRequests: 64 },
-    })
-    assert.equal(res.blackbox, false)
-    assert.ok(res.filesWritten.includes('route-sink-map.json'))
-    assert.equal(res.mining?.testFilesScanned, 1)
-    assert.equal(res.replay?.skipped.destructiveMethod, 1)
-    assert.equal(res.replay?.skipped.sessionDestructive, 1)
-    assert.equal(
-      res.roleDenialPairs,
-      4,
-      'accounts: alpha/beta + alpha/anon; items: alpha/anon + beta/anon',
-    )
-    assert.equal(seen.filter(s => s.method === 'DELETE' || s.path === '/api/logout').length, 0)
-    const wire = JSON.parse(readFileSync(join(outDir, 'wire-templates.json'), 'utf8')) as {
-      templates: Array<{
-        method: string
-        pathTemplate: string
-        sources: string[]
-        personas2xx?: string[]
-      }>
+    const rt = createKovoScanRuntime({ target: base, personas: WIRES, repoDir: repo })
+    try {
+      const res = await rt.projectSurface({ outDir, mode: 'accelerated', replay: true })
+      assert.equal(res.blackbox, false)
+      assert.ok(res.filesWritten.includes('route-sink-map.json'))
+      assert.equal(res.mining?.testFilesScanned, 1)
+      assert.equal(res.mining?.unreadableDirs, 0)
+      assert.equal(res.replay?.skipped.destructiveMethod, 1)
+      assert.equal(res.replay?.skipped.sessionDestructive, 1)
+      assert.equal(seen.filter(s => s.method === 'DELETE' || s.path === '/api/logout').length, 0)
+      assert.equal(
+        seen.filter(s => s.path === '/api/redirect-target').length,
+        0,
+        'replay never follows redirects',
+      )
+      assert.ok(
+        rt.broker.factLogCount() >= res.replay!.requestsSent,
+        'every replayed exchange is fact-logged',
+      )
+      const counters = rt.counters()
+      assert.equal(counters['surface.replay.requests_sent'], res.replay!.requestsSent)
+      assert.equal(counters['broker.exchanges'], res.replay!.requestsSent)
+
+      const snap = rt.surface.read()!
+      const denials = snap.roleDenials.map(
+        d => `${d.method} ${d.path} ${d.allowedPersona}/${d.deniedPersona}=${d.deniedStatus}`,
+      )
+      assert.ok(denials.includes('GET /api/accounts alpha/beta=403'), denials.join('\n'))
+      assert.ok(denials.includes('PATCH /api/items/7 alpha/beta=403'), denials.join('\n'))
+      assert.equal(res.roleDenialPairs, snap.roleDenials.length)
+      assert.equal(
+        rt.vault.roleDenialCount(),
+        snap.roleDenials.length,
+        'one authoritative pairing (the ledger)',
+      )
+      assert.deepEqual(
+        snap.testRoutes.map(r => `${r.method} ${r.path} ${r.testFile}:${r.line}`),
+        [
+          'DELETE /api/accounts test/api.test.ts:6',
+          'GET /api/accounts test/api.test.ts:2',
+          'PATCH /api/items/7 test/api.test.ts:5',
+          'POST /api/logout test/api.test.ts:7',
+          'GET /api/redirect test/api.test.ts:3',
+        ],
+      )
+      const wire = JSON.parse(readFileSync(join(outDir, 'wire-templates.json'), 'utf8')) as {
+        templates: Array<{
+          method: string
+          pathTemplate: string
+          sources: string[]
+          personas2xx?: string[]
+        }>
+      }
+      const accounts = wire.templates.find(
+        t => t.pathTemplate === '/api/accounts' && t.method === 'GET',
+      )!
+      assert.deepEqual(accounts.sources, ['repo_test', 'replay_2xx'])
+      assert.deepEqual(accounts.personas2xx, ['alpha'])
+      assertSecretFree(readSurface(outDir).bytes)
+
+      // Engine consumer: the lead-coordinator bootstrap reads the projection back through `rt.surface`.
+      const board = new FactsLeadsBoard()
+      try {
+        const ops = await bootstrapOps(createSliceContext(rt, board, base))
+        assert.ok(ops.has('PATCH /api/items/7'), 'projected templates seed the route map')
+        const facts = board.readSince(0)
+        assert.ok(
+          facts.some(
+            f =>
+              f.kind === 'role_denial_pair' &&
+              f.opId === 'GET /api/accounts' &&
+              f.persona === 'beta',
+          ),
+        )
+        assert.ok(
+          facts.some(f => f.kind === 'repo_fact' && f.note === 'tested_in=test/api.test.ts:5'),
+        )
+      } finally {
+        board.dispose()
+      }
+    } finally {
+      rt.dispose()
     }
-    const accounts = wire.templates.find(
-      t => t.pathTemplate === '/api/accounts' && t.method === 'GET',
-    )!
-    assert.deepEqual(accounts.sources, ['repo_test', 'replay_2xx'])
-    assert.deepEqual(accounts.personas2xx, ['alpha'])
-    const sinkMap = JSON.parse(readFileSync(join(outDir, 'route-sink-map.json'), 'utf8')) as {
-      advisory: boolean
-      routes: Array<{ path: string; testFile: string }>
-    }
-    assert.equal(sinkMap.advisory, true)
-    assert.ok(sinkMap.routes.every(r => r.testFile === 'test/api.test.ts'))
-    assertSecretFree(readSurface(outDir).bytes)
   })
 
-  it('black-box mode (repoDir: null) projects HAR wire captures, OpenAPI ops, and JS bundle metadata', async () => {
+  it('black-box mode (repoDir: null) projects host-captured templates only and never mines', async () => {
     const outDir = tmp('kovo-c38-surface-bb-')
-    const spec = JSON.stringify({
-      openapi: '3.0.3',
-      paths: { '/api/v2/orders/{orderId}': { get: {}, put: {} } },
+    const rt = createKovoScanRuntime({
+      target: base,
+      personas: WIRES,
+      seedTemplates: [{ method: 'GET', pathTemplate: `/api/x?token=${MEMBER_COOKIE}` }],
     })
-    const res = await projectCodingSurface({
-      outDir,
-      targetUrl: base,
-      allowedOrigins: [],
-      personas: PERSONAS,
-      repoDir: null,
-      mode: 'accelerated',
-      roleDenials: [
-        {
-          method: 'GET',
-          path: `/api/x?token=${MEMBER_COOKIE}`,
-          allowedPersona: 'alpha',
-          allowedStatus: 200,
-          deniedPersona: 'beta',
-          deniedStatus: 403,
-        },
-      ],
-      blackboxHar: {
-        entries: [
-          {
-            request: { method: 'get', url: `${base}/api/users/42?sid=${MEMBER_COOKIE}` },
-            response: { status: 200 },
-          },
-          { request: { method: 'GET', url: `${base}/api/users/77` }, response: { status: 200 } },
-          {
-            request: { method: 'GET', url: `${base}/openapi.json` },
-            response: { status: 200, content: { mimeType: 'application/json', text: spec } },
-          },
-          {
-            request: { method: 'GET', url: `${base}/static/app.js` },
-            response: { status: 200, content: { mimeType: 'application/javascript', size: 1234 } },
-          },
-          { request: { method: 'GET', url: `${base}/logo.png` }, response: { status: 200 } },
-          {
-            request: { method: 'GET', url: 'http://out-of-scope.invalid/api/z' },
-            response: { status: 200 },
-          },
-        ],
-      },
-    })
-    assert.equal(res.blackbox, true)
-    assert.equal(res.mining, null)
-    assert.ok(res.filesWritten.includes('blackbox-assets.json'))
-    assert.ok(!res.filesWritten.includes('route-sink-map.json'))
-    assert.deepEqual(res.wireTemplates.map(t => `${t.method} ${t.pathTemplate}`).sort(), [
-      'GET /api/users/{id}',
-      'GET /api/v2/orders/{orderId}',
-      'PUT /api/v2/orders/{orderId}',
-    ])
-    assert.equal(res.roleDenialPairs, 1)
-    const assets = JSON.parse(readFileSync(join(outDir, 'blackbox-assets.json'), 'utf8')) as {
-      openapi: Array<{ path: string; operations: number }>
-      jsBundles: Array<{ path: string; bytes: number }>
+    try {
+      const res = await rt.projectSurface({ outDir, mode: 'accelerated', replay: true })
+      assert.equal(res.blackbox, true)
+      assert.equal(res.mining, null)
+      assert.equal(res.replay, null)
+      assert.ok(!res.filesWritten.includes('route-sink-map.json'))
+      assert.deepEqual(rt.surface.read()?.templates, [{ method: 'GET', pathTemplate: '/api/x' }])
+      assertSecretFree(readSurface(outDir).bytes)
+    } finally {
+      rt.dispose()
     }
-    assert.deepEqual(assets.openapi, [{ path: '/openapi.json', version: '3.0.3', operations: 2 }])
-    assert.deepEqual(assets.jsBundles, [{ path: '/static/app.js', bytes: 1234 }])
-    const { bytes } = readSurface(outDir)
-    assertSecretFree(bytes)
-    assert.ok(!bytes.includes('out-of-scope.invalid'))
+  })
+
+  it('fails fast on an unreadable repository root and on a malformed projection', async () => {
+    const rt = createKovoScanRuntime({
+      target: base,
+      personas: WIRES,
+      repoDir: join(tmp('kovo-c38-gone-'), 'missing'),
+    })
+    try {
+      await assert.rejects(
+        rt.projectSurface({
+          outDir: tmp('kovo-c38-surface-x-'),
+          mode: 'accelerated',
+          replay: false,
+        }),
+        /repository root is not readable/,
+      )
+      assert.equal(rt.surface.read(), null)
+    } finally {
+      rt.dispose()
+    }
+    const dir = tmp('kovo-c38-surface-bad-')
+    writeFileSync(
+      join(dir, 'target.json'),
+      JSON.stringify({ schema: 'kovo-coding-surface/v1', mode: 'minimal' }),
+    )
+    writeFileSync(
+      join(dir, 'wire-templates.json'),
+      JSON.stringify({ schema: 'kovo-coding-surface/v1', templates: [{}] }),
+    )
+    assert.throws(() => readCodingSurface(dir), /'method' must be a string/)
   })
 })
 
 // ---- worker-session-reader -------------------------------------------------------------------------------------
 
-describe('readWorkerSession bash rendering', () => {
-  it('renders bash + kovo-prove / kovo-http / kovo-board turns with badges, exit status, and no secrets', async () => {
+describe('readWorkerSession repo_bash rendering', () => {
+  it('renders repo_bash turns with first command line, cwd, exit status, and no secrets', async () => {
     const dataDir = tmp('kovo-c38-reader-')
     const origin = 'http://127.0.0.1:49996'
     await withEnv({ KOVO_DATA_DIR: dataDir, KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
@@ -454,85 +572,60 @@ describe('readWorkerSession bash rendering', () => {
           run,
           'investigation',
           run.candidates[0],
-          'Coding swarm',
-          'bash render',
+          'Repo',
+          'repo_bash render',
         )
         const writer = createV9DurableTranscriptWriter({
           directory: storage.directory,
           sessionId: assignment.sessionId,
         })
+        const ok = (exit: number) =>
+          formatRepoBashToolResult({
+            ok: exit === 0,
+            exitCode: exit,
+            stdout: '3',
+            stderr: '',
+            truncated: false,
+            timedOut: false,
+          })
         writer.recordTurn({
           assetId: 'a',
           branchId: 'b',
           turn: 1,
           turnsExecuted: 1,
-          text: 'bash loop',
+          text: 'repo map',
           entries: [
             {
               callId: 'b1',
-              tool: 'bash',
-              arguments: { command: 'cat /surface/wire-templates.json | jq ".templates | length"' },
-              result: '12',
+              tool: 'repo_bash',
+              arguments: { command: 'rg -l "router" src | wc -l', cwd: 'app' },
+              result: ok(0),
             },
             {
               callId: 'b2',
-              tool: 'bash',
-              arguments: {
-                command: `kovo-http GET /api/accounts --as alpha --cookie sid=${MEMBER_COOKIE}`,
-              },
-              result: '{"status":200}',
+              tool: 'repo_bash',
+              arguments: { command: `grep -rn x . --cookie sid=${MEMBER_COOKIE}\nhead -5` },
+              result: ok(1),
             },
             {
               callId: 'b3',
-              tool: 'bash',
-              arguments: {
-                command: 'kovo-prove --oracle tenancy_canary --exchanges ex_1,ex_2\necho done',
-              },
-              result: '{"confirmed":true,"receiptId":"r1"}',
-            },
-            {
-              callId: 'b4',
-              tool: 'bash',
-              arguments: { command: 'kovo-board post --lead "accounts list"' },
-              result: 'boom\n\nCommand exited with code 2',
+              tool: 'repo_bash',
+              arguments: { command: 'ls' },
+              result: 'Tool repo_bash error: executor unavailable',
               isError: true,
-            },
-            {
-              callId: 'b5',
-              tool: 'bash',
-              arguments: { command: 'kovo-prove --oracle x' },
-              result: '{"confirmed":false}',
             },
           ],
         })
         await writer.close()
         const tools = readWorkerSession(storage, setup.runId, assignment.id).turns[0]!.tools
         const by = (id: string) => tools.find(t => t.id === id)!
-        assert.equal(
-          by('b1').argsPreview,
-          '$ cat /surface/wire-templates.json | jq ".templates | length" → exit 0',
-        )
+        assert.equal(by('b1').argsPreview, '$ rg -l "router" src | wc -l in app → exit 0')
         assert.equal(by('b1').status, 'ok')
-        assert.equal(
-          by('b2').argsPreview,
-          '[kovo-http] $ kovo-http GET /api/accounts --as alpha --cookie [redacted] → exit 0',
-        )
+        assert.equal(by('b2').argsPreview, '$ grep -rn x . --cookie [redacted] (+1 lines) → exit 1')
+        assert.equal(by('b2').status, 'error')
         assert.ok(!JSON.stringify(by('b2')).includes(MEMBER_COOKIE))
-        assert.equal(
-          by('b3').argsPreview,
-          '[kovo-prove] $ kovo-prove --oracle tenancy_canary --exchanges ex_1,ex_2 (+1 lines) → exit 0',
-        )
-        assert.equal(
-          by('b3').status,
-          'finding',
-          'a kernel-confirmed kovo-prove renders as a finding',
-        )
-        assert.equal(
-          by('b4').argsPreview,
-          '[kovo-board] $ kovo-board post --lead "accounts list" → exit 2',
-        )
-        assert.equal(by('b4').status, 'error')
-        assert.equal(by('b5').status, 'ok', 'an unconfirmed kovo-prove never renders as a finding')
+        assert.equal(by('b3').argsPreview, '$ ls → exit ?')
+        assert.equal(by('b3').status, 'error')
       } finally {
         storage.close()
       }

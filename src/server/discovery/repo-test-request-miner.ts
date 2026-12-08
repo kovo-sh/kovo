@@ -11,15 +11,20 @@
  *   - Java / Kotlin (MockMvc builders, RestAssured, `HttpMethod.*`).
  * Interpolations (`#{..}`, `${..}`, `{..}`, `%d`, `:id`) normalize to `{name}` placeholders; query strings are dropped.
  *
- * `replayMinedTemplates` replays only concrete (placeholder-free) templates against one origin in a safe,
- * non-destructive phase order (`GET/HEAD/OPTIONS` -> `POST` -> `PUT/PATCH`), never sends `DELETE`, never touches
- * session-destructive routes (`isLogoutPath` + `isSessionDestructiveText`), uses `redirect: 'manual'`, and records the
- * working `2xx` templates plus live per-persona `2xx` vs `401/403` role-denial pairs.
+ * An unreadable repository root fails fast; unreadable subdirectories / files are counted (`unreadableDirs` /
+ * `unreadableFiles`), never silently dropped.
+ *
+ * `replayMinedTemplates` replays only concrete (placeholder-free) templates in a safe, non-destructive phase order
+ * (`GET/HEAD/OPTIONS` -> `POST` -> `PUT/PATCH`), never sends `DELETE`, and never touches session-destructive routes
+ * (`isLogoutPath` + `isSessionDestructiveText`). It owns no transport: every request goes through a persona-bound
+ * discovery-SPI `ScopedHttpClient` (scope, dedupe, and the request budget live in the client; the host binds its send
+ * port to the run broker, so exchanges are recorded and role-denial pairing stays with the host's ledger).
  */
 import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { isSessionDestructiveText } from '../boundary/browser/scoped-browser-request-policy.ts'
 import { isLogoutPath } from '../boundary/transport/session-destructive-path.ts'
+import type { DiscoverySkipped, ScopedHttpClient } from './spi.ts'
 import {
   resolveDataAccessObligationScanBudgets,
   type DataAccessObligationScanBudgets,
@@ -47,6 +52,10 @@ export interface RepoTestMiningResult {
   /** Walk hit a registered scan budget (`maxFiles` / `maxTotalBytes`); the remaining tree was not mined. */
   readonly truncated: boolean
   readonly oversizeSkipped: number
+  /** Subdirectories whose listing failed (subtree not mined). */
+  readonly unreadableDirs: number
+  /** Test sources whose read failed (not mined). */
+  readonly unreadableFiles: number
   /** Test files with at least one mined request, per language. */
   readonly byLanguage: Readonly<Record<MinedTestLanguage, number>>
 }
@@ -229,7 +238,8 @@ function mineTestSourceText(
 
 /**
  * Bounded, symlink-free walk of `repoDir` mining every test source. Budgets come from the registered white-box scan
- * ceilings (`resolveDataAccessObligationScanBudgets`); hitting one sets `truncated`.
+ * ceilings (`resolveDataAccessObligationScanBudgets`); hitting one sets `truncated`. Throws when `repoDir` itself
+ * cannot be resolved (a mounted-but-unreadable repo is a misconfiguration, never "no tests").
  */
 export function mineRepoTestRequests(
   repoDir: string,
@@ -247,17 +257,25 @@ export function mineRepoTestRequests(
   let bytesRead = 0
   let truncated = false
   let oversizeSkipped = 0
+  let unreadableDirs = 0
+  let unreadableFiles = 0
   let root: string
   try {
     root = realpathSync(repoDir)
-  } catch {
-    return { templates: [], testFilesScanned, bytesRead, truncated, oversizeSkipped, byLanguage }
+  } catch (err) {
+    throw new Error(
+      `repo-test miner: repository root is not readable (${(err as NodeJS.ErrnoException).code ?? 'error'})`,
+      {
+        cause: err,
+      },
+    )
   }
   const walk = (abs: string, rel: string, depth: number): void => {
     let names: string[]
     try {
       names = readdirSync(abs).sort()
     } catch {
+      unreadableDirs += 1 // counted + reported in the result; the walk continues with sibling subtrees
       return
     }
     for (const name of names) {
@@ -285,6 +303,7 @@ export function mineRepoTestRequests(
       try {
         text = readFileSync(childAbs, 'utf8')
       } catch {
+        unreadableFiles += 1 // counted + reported in the result
         continue
       }
       testFilesScanned += 1
@@ -296,65 +315,63 @@ export function mineRepoTestRequests(
   const templates = [...found.values()].sort(
     (a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method),
   )
-  return { templates, testFilesScanned, bytesRead, truncated, oversizeSkipped, byLanguage }
+  return {
+    templates,
+    testFilesScanned,
+    bytesRead,
+    truncated,
+    oversizeSkipped,
+    unreadableDirs,
+    unreadableFiles,
+    byLanguage,
+  }
 }
 
 // ---- safe phased replay ----------------------------------------------------------------------------------------
 
-export interface ReplayPersonaCredentials {
-  readonly name: string
-  readonly headers?: Readonly<Record<string, string>>
-  readonly cookies?: Readonly<Record<string, string>>
+/** One persona's discovery client: the host binds persona credentials, scope, and the request budget into `http`. */
+export interface ReplayPersonaClient {
+  readonly persona: string
+  readonly http: ScopedHttpClient
 }
 
 export interface WorkingWireTemplate {
   readonly method: MinedHttpMethod
   readonly path: string
-  /** Personas that received a `2xx`, in persona order. */
+  /** Personas that received a `2xx`, in client order. */
   readonly personas: string[]
-}
-
-export interface RoleDenialPair {
-  readonly method: MinedHttpMethod
-  readonly path: string
-  readonly allowedPersona: string
-  readonly allowedStatus: number
-  readonly deniedPersona: string
-  readonly deniedStatus: number
 }
 
 export interface ReplaySkipCounts {
   readonly destructiveMethod: number
   readonly sessionDestructive: number
   readonly unresolvedParam: number
+  /** Per-persona requests the scoped client refused (`DiscoverySkipped`). */
   readonly budgetExhausted: number
-  readonly offOrigin: number
-}
-
-export interface ReplayMinedTemplatesResult {
-  /** Phase order actually executed (`read` -> `create` -> `update`). */
-  readonly phases: ReadonlyArray<{ readonly phase: ReplayPhase; readonly templates: number }>
-  readonly requestsSent: number
-  readonly networkErrors: number
-  readonly working: WorkingWireTemplate[]
-  readonly roleDenialPairs: RoleDenialPair[]
-  readonly skipped: ReplaySkipCounts
+  readonly duplicate: number
+  readonly offScope: number
 }
 
 export type ReplayPhase = 'read' | 'create' | 'update'
 
-export interface ReplayMinedTemplatesInput {
-  /** In-scope origin; templates resolving to any other origin are never sent. */
-  readonly baseUrl: string
-  readonly templates: readonly Pick<MinedRequestTemplate, 'method' | 'path'>[]
-  readonly personas: readonly ReplayPersonaCredentials[]
-  /** Physical request budget for the whole replay (every persona request counts). */
-  readonly maxRequests: number
-  readonly fetchImpl?: typeof fetch
-  readonly timeoutMs?: number
+export interface ReplayMinedTemplatesResult {
+  /** Phase order actually executed (`read` -> `create` -> `update`). */
+  readonly phases: ReadonlyArray<{ readonly phase: ReplayPhase; readonly templates: number }>
+  /** Requests the scoped clients dispatched (exchanges returned). */
+  readonly requestsSent: number
+  /** Dispatches whose transport rejected (counted, never retried). */
+  readonly transportErrors: number
+  readonly working: WorkingWireTemplate[]
+  readonly skipped: ReplaySkipCounts
 }
 
-const REPLAY_REQUEST_TIMEOUT_MS = 5_000
+export interface ReplayMinedTemplatesInput {
+  /** In-scope origin every template path is resolved against (the clients still enforce scope). */
+  readonly origin: string
+  readonly templates: readonly Pick<MinedRequestTemplate, 'method' | 'path'>[]
+  readonly clients: readonly ReplayPersonaClient[]
+}
+
 const PHASE_OF: Readonly<Record<MinedHttpMethod, ReplayPhase | null>> = {
   GET: 'read',
   HEAD: 'read',
@@ -365,31 +382,40 @@ const PHASE_OF: Readonly<Record<MinedHttpMethod, ReplayPhase | null>> = {
   DELETE: null,
 }
 const PHASE_ORDER: readonly ReplayPhase[] = ['read', 'create', 'update']
-
-function personaHeaders(
-  persona: ReplayPersonaCredentials,
-  hasBody: boolean,
-): Record<string, string> {
-  const headers: Record<string, string> = { accept: 'application/json, */*', ...persona.headers }
-  const cookies = Object.entries(persona.cookies ?? {})
-  if (cookies.length > 0) headers.cookie = cookies.map(([k, v]) => `${k}=${v}`).join('; ')
-  if (hasBody) headers['content-type'] = 'application/json'
-  return headers
+const SKIP_COUNTER: Readonly<
+  Record<DiscoverySkipped['skipped'], 'budgetExhausted' | 'duplicate' | 'offScope'>
+> = {
+  budget: 'budgetExhausted',
+  duplicate: 'duplicate',
+  scope: 'offScope',
 }
 
-/** Safe, non-destructive phased replay of mined templates across personas (see module doc). */
+/** Planned physical requests (concrete, non-destructive templates x clients) for budgeting the replay clients. */
+export function plannedReplayRequests(
+  templates: readonly Pick<MinedRequestTemplate, 'method' | 'path'>[],
+  clients: number,
+): number {
+  const concrete = templates.filter(
+    t =>
+      PHASE_OF[t.method] !== null &&
+      !t.path.includes('{') &&
+      !isLogoutPath(t.path) &&
+      !isSessionDestructiveText(t.path),
+  )
+  return concrete.length * clients
+}
+
+/** Safe, non-destructive phased replay of mined templates across persona-bound discovery clients (see module doc). */
 export async function replayMinedTemplates(
   input: ReplayMinedTemplatesInput,
 ): Promise<ReplayMinedTemplatesResult> {
-  const base = new URL(input.baseUrl)
-  const fetchImpl = input.fetchImpl ?? fetch
-  const timeoutMs = input.timeoutMs ?? REPLAY_REQUEST_TIMEOUT_MS
   const skipped = {
     destructiveMethod: 0,
     sessionDestructive: 0,
     unresolvedParam: 0,
     budgetExhausted: 0,
-    offOrigin: 0,
+    duplicate: 0,
+    offScope: 0,
   }
   const buckets: Record<ReplayPhase, Array<Pick<MinedRequestTemplate, 'method' | 'path'>>> = {
     read: [],
@@ -405,58 +431,41 @@ export async function replayMinedTemplates(
     else buckets[phase].push(t)
   }
   const working: WorkingWireTemplate[] = []
-  const roleDenialPairs: RoleDenialPair[] = []
   let requestsSent = 0
-  let networkErrors = 0
+  let transportErrors = 0
   const phases: Array<{ phase: ReplayPhase; templates: number }> = []
   for (const phase of PHASE_ORDER) {
     const list = buckets[phase]
     phases.push({ phase, templates: list.length })
+    const hasBody = phase !== 'read'
     for (const t of list) {
-      if (requestsSent + input.personas.length > input.maxRequests) {
-        skipped.budgetExhausted += 1
-        continue
-      }
-      const url = new URL(t.path, base)
-      if (url.origin !== base.origin) {
-        skipped.offOrigin += 1
-        continue
-      }
-      const statuses: Array<{ persona: string; status: number }> = []
-      for (const persona of input.personas) {
-        const hasBody = phase !== 'read'
-        requestsSent += 1
+      const ok: string[] = []
+      for (const client of input.clients) {
+        let res: Awaited<ReturnType<ScopedHttpClient['request']>>
         try {
-          const res = await fetchImpl(url, {
-            method: t.method,
-            headers: personaHeaders(persona, hasBody),
-            body: hasBody ? '{}' : undefined,
-            redirect: 'manual',
-            signal: AbortSignal.timeout(timeoutMs),
-          })
-          await res.body?.cancel()
-          statuses.push({ persona: persona.name, status: res.status })
-        } catch {
-          networkErrors += 1
-        }
-      }
-      const ok = statuses.filter(s => s.status >= 200 && s.status < 300)
-      if (ok.length > 0)
-        working.push({ method: t.method, path: t.path, personas: ok.map(s => s.persona) })
-      for (const a of ok) {
-        for (const d of statuses) {
-          if (d.status !== 401 && d.status !== 403) continue
-          roleDenialPairs.push({
+          res = await client.http.request({
+            origin: input.origin,
             method: t.method,
             path: t.path,
-            allowedPersona: a.persona,
-            allowedStatus: a.status,
-            deniedPersona: d.persona,
-            deniedStatus: d.status,
+            headers: hasBody
+              ? { accept: 'application/json, */*', 'content-type': 'application/json' }
+              : { accept: 'application/json, */*' },
+            body: hasBody ? '{}' : null,
+            providerId: 'repo-test-replay',
           })
+        } catch {
+          transportErrors += 1 // counted + reported in the result; the replay is advisory and moves on
+          continue
         }
+        if ('skipped' in res) {
+          skipped[SKIP_COUNTER[res.skipped]] += 1
+          continue
+        }
+        requestsSent += 1
+        if (res.status >= 200 && res.status < 300) ok.push(client.persona)
       }
+      if (ok.length > 0) working.push({ method: t.method, path: t.path, personas: ok })
     }
   }
-  return { phases, requestsSent, networkErrors, working, roleDenialPairs, skipped }
+  return { phases, requestsSent, transportErrors, working, skipped }
 }
