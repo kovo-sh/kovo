@@ -7,7 +7,7 @@
  *   - mandatory anonymous controls and untouched confirmation-kernel settlement.
  */
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto'
-import { createContext, Script } from 'node:vm'
+import { type Context, createContext, Script } from 'node:vm'
 import type {
   ProofScriptErrorClass,
   ProofScriptInput,
@@ -63,10 +63,15 @@ import {
   effectiveRoundSignal,
   isProveTimeoutError,
   runDeferredCleanups,
+  runHostSettlementPhase,
   runRoundScriptWithTimeout,
 } from './prove-round-lifecycle.ts'
 import { settleTerminalOracle } from './prove-terminal-evidence.ts'
-import { describeRejection, openVmRejectionScope } from './vm-rejection-scope.ts'
+import {
+  describeRejection,
+  openVmRejectionScope,
+  type VmRejectionScope,
+} from './vm-rejection-scope.ts'
 import {
   CANONICAL_PROVE_ORACLES,
   oracleNotRoutableHint,
@@ -371,7 +376,7 @@ interface RoundState {
   readonly deferred: Array<() => unknown>
   readonly traversals: ExternalStaticTraversalWitness[]
   seq: number
-  /** Script signal: aborted on timeout and NEVER re-armed (deferred cleanups run under their own signal). */
+  /** Script signal: aborted on timeout or when the script phase ends; NEVER re-armed (host phases own theirs). */
   readonly signal: AbortSignal
   /** `kovo.note` diagnostics, surfaced on non-confirmed verdicts. */
   readonly notes: Map<string, ProveScriptNote>
@@ -1616,6 +1621,35 @@ export class CodingProveHost {
     })
 
     try {
+      const scriptFailure = await this.runRoundScriptPhase(round, input, state, vmContext, scope, {
+        roundAbort,
+        timeoutMs,
+      })
+      // Halt the script before settling: any straggling continuation now parks, while host settlement
+      // (anonymous controls, settlement replays) runs under its own phase signal.
+      roundAbort.abort(new Error('verification script phase ended'))
+      if (scriptFailure) return scriptFailure
+      // Settle BEFORE `kovo.defer` cleanups so a deferred DELETE cannot launder publicness into a 404.
+      return await runHostSettlementPhase(() => this.settleRound(state, input, usedPlaintexts))
+    } finally {
+      // Cleanups ALWAYS run (script error, timeout, settlement throw) under their own async-context signal.
+      await runDeferredCleanups(state.deferred, timeoutMs, this.onCounter)
+      // Nothing may still be on the wire when the caller releases the route-family write lease.
+      await closeAndDrainScope(scope, timeoutMs, this.onCounter)
+    }
+  }
+
+  /** Run the round's script to completion; returns a rejecting result on script failure, else null. */
+  private async runRoundScriptPhase(
+    round: 1 | 2,
+    input: ProofScriptInput,
+    state: RoundState,
+    vmContext: Context,
+    scope: VmRejectionScope,
+    opts: { readonly roundAbort: AbortController; readonly timeoutMs: number },
+  ): Promise<RoundExecutionResult | null> {
+    const { roundAbort, timeoutMs } = opts
+    try {
       const wrappedSource = `(async () => {\n${input.script}\n})()`
       const script = new Script(wrappedSource, { filename: `kovo-prove-r${round}.js` })
       await runRoundScriptWithTimeout({
@@ -1678,14 +1712,15 @@ export class CodingProveHost {
         errorClass: 'script_error',
         hint: msg,
       }
-    } finally {
-      // In-flight script sends were aborted + drained above; the script signal stays aborted (timed-out
-      // continuations park), while cleanups run under their own async-context-scoped signal.
-      await runDeferredCleanups(state.deferred, timeoutMs, this.onCounter)
-      // Nothing may still be on the wire when the caller releases the route-family write lease.
-      await closeAndDrainScope(scope, timeoutMs, this.onCounter)
     }
+    return null
+  }
 
+  private async settleRound(
+    state: RoundState,
+    input: ProofScriptInput,
+    usedPlaintexts: Set<string>,
+  ): Promise<RoundExecutionResult> {
     const gate = traversalPreGate(state.traversals)
     if (gate) {
       this.onCounter?.(`coding_prove.external.${gate.reasonCode}`)

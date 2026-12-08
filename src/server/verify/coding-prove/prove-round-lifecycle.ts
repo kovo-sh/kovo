@@ -1,7 +1,8 @@
 /**
  * Round lifecycle for one isolated CodingProveHost verification-script round: timeout race, abort of
- * in-flight brokered sends, and bounded drain BEFORE deferred cleanups run and BEFORE the caller
- * releases its route-family write lease.
+ * in-flight brokered sends, bounded drain, then host settlement (anonymous controls, settlement replays)
+ * BEFORE `kovo.defer` cleanups run (so a cleanup can never delete the object a host control observes),
+ * and cleanups + final drain BEFORE the caller releases its route-family write lease.
  *
  * Every grace wait is bounded by the round's own `timeoutMs` (a structural bound, no extra magic
  * constant): a round can therefore hold its lease for at most a small multiple of its own timeout, and
@@ -12,13 +13,13 @@ import { type Context, Script } from 'node:vm'
 import type { VmRejectionScope } from './vm-rejection-scope.ts'
 
 /**
- * Signal of the `kovo.defer` cleanup currently executing (async-context scoped). Only work started from
- * inside a host-invoked cleanup sees it; a timed-out script continuation never does, so it can never
- * borrow the cleanup phase's live signal to issue new brokered writes.
+ * Signal of the host phase currently executing (async-context scoped): host settlement or a `kovo.defer`
+ * cleanup. Only work started from inside that host-invoked phase sees it; a halted script continuation
+ * never does, so it can never borrow a host phase's live signal to issue new brokered writes.
  */
 const cleanupSignalStore = new AsyncLocalStorage<AbortSignal>()
 
-/** The signal governing a host call: the running cleanup's own signal, else the script's round signal. */
+/** The signal governing a host call: the running host phase's own signal, else the script's round signal. */
 export function effectiveRoundSignal(scriptSignal: AbortSignal): AbortSignal {
   return cleanupSignalStore.getStore() ?? scriptSignal
 }
@@ -132,6 +133,20 @@ export function createRoundCallGate(opts: {
         await nextMacrotask()
       }
     })
+  }
+}
+
+/**
+ * Run host settlement after the script phase has been halted (script signal aborted, so straggling script
+ * continuations park) and BEFORE `kovo.defer` cleanups. Settlement sends run under their OWN phase
+ * signal, aborted once settlement ends so nothing it started can outlive the phase.
+ */
+export async function runHostSettlementPhase<T>(settle: () => Promise<T>): Promise<T> {
+  const settleAbort = new AbortController()
+  try {
+    return await cleanupSignalStore.run(settleAbort.signal, settle)
+  } finally {
+    settleAbort.abort(new Error('host settlement phase ended'))
   }
 }
 
