@@ -344,6 +344,7 @@
     "src/server/proof-kernel/control-legitimacy.ts": "kernel",
     "src/server/proof-kernel/index.ts": "kernel",
     "src/server/proof-kernel/json-leaf-path.ts": "kernel",
+    "src/server/proof-kernel/owner-binding.ts": "kernel",
     "src/server/proof-kernel/publicness.ts": "kernel",
     "src/server/proof-kernel/reflection.ts": "kernel",
     "src/server/proof-receipt.ts": "kernel",
