@@ -9,7 +9,7 @@ import {
   type V9TurnDriverMetrics,
   type V9TurnTimeoutOverrides,
 } from '../../src/server/engine/live-turn-driver.ts'
-import type { Option7TurnDriver } from '../../src/server/engine/option7-coordinator.ts'
+import type { Option7TurnDriver } from '../../src/server/engine/engine-contracts.ts'
 import type { ResolvedModelProfile } from '../../src/server/runtime/llm/model-settings.ts'
 import type { SynthLlmServer } from '../../scripts/lib/synth-llm/server.ts'
 

@@ -1,11 +1,6 @@
 /**
- * Protocol-native exploration REPL + JSON-array mass-assignment choreography (hermetic, <5s).
+ * JSON-array mass-assignment choreography (hermetic, <5s).
  *
- * - `SandboxRepl` `ex.json` decodes Next.js Flight (`text/x-component`) streams and surfaces SuperJSON / tRPC /
- *   next-safe-action envelopes as `ex.data` / `ex.action`.
- * - Catalog-seeded `ExploreRpcServer`: Turn-1 `ctx.actions()`, `ctx.nextAction(exportName, args)`, `ctx.ids()`,
- *   resolved tRPC mount + SuperJSON framing, `opts.authChannel` fail-fast, and owner-only `arm: 'setup'` tagging
- *   (a home-tenant member is never tagged setup).
  * - Server Action `[input]` array mass-assignment choreography: vulnerable twin confirms, clean twin rejects (0 FP).
  */
 import assert from 'node:assert/strict'
@@ -13,18 +8,9 @@ import { randomBytes } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import test from 'node:test'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
-import {
-  createLocalLoopbackReplBackend,
-  createSandboxReplPool,
-  runSandboxScript,
-} from '../src/server/engine/sandbox-repl.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { verifyNonAuthzFinding } from '../src/server/verify/compiler/non-authz-trace-verify.ts'
 import type { LiveChoreographTransport } from '../src/server/verify/inline/verify-auto-choreograph.ts'
-import { ExploreRpcServer } from '../src/server/verify/rpc/explore-rpc.ts'
-import type { ExploreRpcServerOptions } from '../src/server/verify/rpc/explore-rpc.ts'
 import { onOps, readOnlyPremises } from './helpers/mass-assign-premise.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -104,210 +90,7 @@ const port = (app.address() as AddressInfo).port
 const origin = `http://127.0.0.1:${port}`
 test.after(() => new Promise<void>(r => app.close(() => r())))
 
-// ---- Harness ---------------------------------------------------------------------------------------------------
-
-function persona(handle: string, privilege: 'owner' | 'member'): ResolvedPersona {
-  return {
-    id: `persona-${handle}`,
-    handle,
-    roleLabel: handle,
-    originAllowlist: [origin],
-    authKind: 'header',
-    headerName: 'X-User',
-    secret: SECRETS[handle]!,
-    canaryMarkers: [],
-    tenantRef: 'org-a',
-    privilege,
-  } as ResolvedPersona
-}
-
-function grant(): Grant {
-  return {
-    origin,
-    tier: 2,
-    allowLocalLab: true,
-    allowedPorts: [port],
-    maxRpsPerOrigin: 1000,
-    personas: new Map([
-      ['org_a_owner', persona('org_a_owner', 'owner')],
-      ['org_a_member', persona('org_a_member', 'member')],
-    ]),
-    canRead: candidate => candidate === origin,
-    audit: () => {},
-  }
-}
-
-function harness(extra: Partial<ExploreRpcServerOptions> = {}) {
-  const factLog = new HostFactLog()
-  const servers: ExploreRpcServer[] = []
-  const pool = createSandboxReplPool({
-    backend: createLocalLoopbackReplBackend(),
-    assignmentId: 'repl-protocol',
-    runId: 'run-repl-protocol',
-    createServer: () => {
-      const s = new ExploreRpcServer({
-        broker: new RequestBroker(),
-        grant: grant(),
-        runId: 'run-repl-protocol',
-        assignmentId: 'repl-protocol',
-        targetOrigins: [origin],
-        factLog,
-        homeTenant: 'org-a',
-        ownerPersonas: ['org_a_owner'],
-        ...extra,
-      })
-      servers.push(s)
-      return s
-    },
-  })
-  return { pool, factLog, servers }
-}
-
-const signal = () => AbortSignal.timeout(15_000)
-
-// ---- 1. Flight / SuperJSON decoding ----------------------------------------------------------------------------
-
-test('SandboxRepl ex.json decodes a Next.js Flight stream and surfaces SuperJSON / next-safe-action envelopes', async () => {
-  const { pool } = harness()
-  try {
-    const code = `async (ctx) => {
-      const f = await ctx.http({ path: '/flight', persona: 'org_a_owner' })
-      const s = await ctx.http({ path: '/superjson', persona: 'org_a_owner' })
-      const p = await ctx.http({ path: '/flight-partial', persona: 'org_a_owner' })
-      const m = await ctx.http({ path: '/flight-malformed', persona: 'org_a_owner' })
-      return { json: f.json, data: f.data, action: f.action, flight: f.flight, sj: s.data, sjRaw: s.json,
-        partial: { data: p.data, flight: p.flight }, malformed: { json: m.json, flight: m.flight } }
-    }`
-    const out = await runSandboxScript(pool, { code }, signal())
-    assert.equal(out.ok, true, out.error ?? out.stderr)
-    assert.deepEqual(out.result, {
-      json: { data: { id: 'd1' }, serverError: null },
-      data: { id: 'd1' },
-      action: { data: { id: 'd1' }, serverError: null, validationErrors: null },
-      flight: { rows: 2, error: null, malformedRows: 0 },
-      sj: { n: 1 },
-      sjRaw: { result: { data: { json: { n: 1 }, meta: { values: {} } } } },
-      // A Flight row with an unparseable payload is counted, not silently dropped; an all-malformed stream still
-      // reports a flight decode instead of collapsing to "not Flight".
-      partial: { data: { id: 'd2' }, flight: { rows: 2, error: null, malformedRows: 1 } },
-      malformed: { json: null, flight: { rows: 0, error: null, malformedRows: 2 } },
-    })
-  } finally {
-    await pool.close()
-  }
-})
-
-// ---- 2. Catalog-seeded Turn 1 ----------------------------------------------------------------------------------
-
-test('Turn-1 catalog: ctx.actions(), ctx.nextAction(exportName), ctx.ids(), tRPC mount framing, owner-only setup arm', async () => {
-  const ledgerRows = [
-    {
-      resourceId: 'doc_7f3a',
-      entityKind: 'doc',
-      ownerPersona: 'org_a_owner',
-      tenant: 'org-a',
-      fieldName: 'id',
-    },
-    {
-      resourceId: 'doc_91bc',
-      entityKind: 'doc',
-      ownerPersona: 'org_a_member',
-      tenant: 'org-a',
-      fieldName: 'id',
-    },
-  ]
-  const { pool } = harness({
-    surface: {
-      serverActions: [
-        {
-          actionId: ACTION_ID,
-          exportName: 'updateDraft',
-          page: '/drafts',
-          paramShape: { paramNames: ['input'] },
-        },
-      ],
-      trpcProcedures: [{ procedure: 'notes.list', kind: 'query' }],
-      graphqlOperations: [{ type: 'mutation', field: 'renameDoc', mount: '/gql' }],
-      trpcMount: '/rpc',
-      trpcSuperjson: true,
-    },
-    personaLedger: {
-      query: f => ledgerRows.filter(r => !f?.ownerPersona || r.ownerPersona === f.ownerPersona),
-      listTenantHeaders: id =>
-        id === 'org_a_owner'
-          ? [
-              {
-                headerName: 'x-org-id',
-                value: 'org-a-1',
-                personaId: 'org_a_owner',
-                tenant: 'org-a',
-              },
-            ]
-          : [],
-    },
-  })
-  try {
-    const code = `async (ctx) => {
-      const turn1 = (await ctx.actions()).actions
-      const draft = await ctx.nextAction('updateDraft', [{ title: 'q3' }], { persona: 'org_a_owner' })
-      const member = await ctx.nextAction(${JSON.stringify(ACTION_ID)}, { title: 'm' }, { persona: 'org_a_member' })
-      const q = await ctx.trpc('org_a_owner', 'notes.list', { limit: 2 })
-      const ids = await ctx.ids()
-      const own = await ctx.ids('org_a_owner')
-      const badChannel = await ctx.trpc('org_a_owner', 'notes.list', {}, { authChannel: 'bearer' }).then(() => 'sent', e => e.message)
-      const okChannel = (await ctx.trpc('org_a_owner', 'notes.list', {}, { authChannel: 'apiKey' })).status
-      const unknown = await ctx.nextAction('noSuchExport', []).then(() => 'sent', e => e.message)
-      return { turn1, draft: draft.data, member: member.data, q: q.data, ids, own, badChannel, okChannel, unknown }
-    }`
-    const out = await runSandboxScript(pool, { code }, signal())
-    assert.equal(out.ok, true, out.error ?? out.stderr)
-    const r = out.result as Record<string, any>
-    assert.deepEqual(
-      r.turn1.map((a: any) => [a.transport, a.method, a.path, a.source, a.exportName ?? null]),
-      [
-        ['next-action', 'POST', '/drafts', 'catalog', 'updateDraft'],
-        ['trpc', 'GET', '/rpc/notes.list', 'catalog', null],
-        ['graphql', 'POST', '/gql', 'catalog', null],
-      ],
-    )
-    assert.deepEqual(r.turn1[0].paramShape, { paramNames: ['input'] })
-    assert.deepEqual(r.draft, { action: ACTION_ID, args: [{ title: 'q3' }], who: 'org_a_owner' })
-    assert.deepEqual(r.member, { action: ACTION_ID, args: [{ title: 'm' }], who: 'org_a_member' })
-    // Resolved mount + SuperJSON convention applied without opts.base / opts.superjson.
-    assert.deepEqual(r.q, { procedure: 'notes.list', input: { json: { limit: 2 } } })
-    assert.deepEqual(
-      r.ids.personas.map((p: any) => [
-        p.persona,
-        p.ids.map((i: any) => i.resourceId),
-        p.tenantHeaders.length,
-      ]),
-      [
-        ['org_a_owner', ['doc_7f3a'], 1],
-        ['org_a_member', ['doc_91bc'], 0],
-      ],
-    )
-    assert.deepEqual(r.own.personas[0].tenantHeaders, [
-      { headerName: 'x-org-id', value: 'org-a-1', tenant: 'org-a' },
-    ])
-    assert.ok(r.badChannel.includes('auth_channel_unavailable'), r.badChannel)
-    assert.equal(r.okChannel, 200)
-    assert.ok(r.unknown.includes('could not resolve "noSuchExport"'), r.unknown)
-
-    // Owner-only setup arm: the home-tenant member probe is never tagged setup.
-    const byPersona = out.exchanges.map(e => [e.persona, e.arm])
-    assert.ok(byPersona.some(([p, a]) => p === 'org_a_owner' && a === 'setup'))
-    assert.deepEqual(
-      byPersona.filter(([p]) => p === 'org_a_member'),
-      [['org_a_member', null]],
-    )
-    const returned = JSON.stringify(out)
-    for (const secret of Object.values(SECRETS)) assert.equal(returned.includes(secret), false)
-  } finally {
-    await pool.close()
-  }
-})
-
-// ---- 3. Server Action [input] array mass-assignment choreography ------------------------------------------------
+// ---- Server Action [input] array mass-assignment choreography ------------------------------------------------
 
 let exchangeSeq = 0
 const transport: LiveChoreographTransport = async req => {

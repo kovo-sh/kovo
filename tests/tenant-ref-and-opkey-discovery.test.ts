@@ -16,9 +16,7 @@ import {
 } from '../src/server/discovery/audit/policy-schema-premises.ts'
 import { projectStaticSurfaceIndex } from '../src/server/discovery/audit/sink-digest.ts'
 import type { CompiledSinkHypothesis } from '../src/server/discovery/audit/sink-hypothesis-compiler.ts'
-import { NegativeKnowledgeCache } from '../src/server/engine/negative-knowledge.ts'
 
-const ORIGIN = 'https://app.example.test'
 const GQL_KEY = 'POST /graphql#gql:mutation:deleteUser'
 const NEXT_KEY = 'POST /settings#next-action:abc123'
 const SIO_KEY = 'socketio:EVENT /socket.io#ns:/admin|event:kick'
@@ -79,42 +77,4 @@ test('sink-digest: sink rows keep the verbatim operation key and a suffix-free p
     [`http:${NEXT_KEY}`, 'POST', '/settings'],
     ['http:GET /api/users/:id', 'GET', '/api/users/:id'],
   ])
-})
-
-test('negative-knowledge: key-less multiplexed templates never collapse onto one transport path', () => {
-  const cache = new NegativeKnowledgeCache()
-  const base = { origin: ORIGIN, credentialKey: 'cred-a', status: 403, stateEpoch: 1 }
-  const gqlProof = cache.recordNegative({
-    ...base,
-    method: 'post',
-    pathTemplate: '/graphql#gql:mutation:deleteUser',
-    exchangeId: 'x1',
-  })
-  assert.equal(gqlProof?.operationKey, GQL_KEY)
-  const sio = cache.recordNegative({
-    ...base,
-    method: 'EVENT',
-    pathTemplate: '/socket.io#ns:/admin|event:kick',
-    exchangeId: 'x2',
-  })
-  assert.equal(sio?.operationKey, SIO_KEY)
-  const probe = { origin: ORIGIN, method: 'POST', credentialKey: 'cred-a' }
-  assert.equal(
-    cache.checkNegativeCache({ ...probe, pathTemplate: '/graphql#gql:mutation:deleteUser' }, 1).hit,
-    true,
-  )
-  // Variant: a sibling GraphQL operation on the same transport path is NOT blocked by the first proof.
-  assert.equal(
-    cache.checkNegativeCache({ ...probe, pathTemplate: '/graphql#gql:query:listUsers' }, 1).hit,
-    false,
-  )
-  assert.equal(cache.checkNegativeCache({ ...probe, pathTemplate: '/graphql' }, 1).hit, false)
-  // Control: REST keys stay `METHOD /normalized/path` (dynamic ids fold to `:id`, browser fragments dropped).
-  const restProof = cache.recordNegative({
-    ...base,
-    method: 'GET',
-    pathTemplate: '/api/users/42#top',
-    exchangeId: 'x3',
-  })
-  assert.equal(restProof?.operationKey, 'GET /api/users/:id')
 })

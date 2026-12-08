@@ -7,7 +7,8 @@
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { redact, type NamedSecret } from '../redact.ts'
-import type { InvestigatorAction, Option7TurnRequest } from './option7-coordinator.ts'
+import type { Option7TurnRequest } from './engine-contracts.ts'
+import type { InvestigatorAction } from './tools/index.ts'
 
 export type CassetteCallKind = 'turn' | 'wb_plan'
 export interface CassetteToolCall { readonly name: string; readonly arguments: Record<string, unknown>; readonly callId?: string }

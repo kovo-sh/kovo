@@ -2,7 +2,7 @@
  * Live on-demand Next.js Server Action premise write-back (control vs. variant, framework grammar only):
  *   - a session policy surface frozen at T=0 (no Phase-0 pairing for an export) binds nothing on the export's live
  *     `POST <page>#next-action:<id>` key; after `rebindLiveServerAction` (CAM on-demand pairing / REPL `ctx.nextAction`)
- *     the export's own white-box premise binds that key, the CAM path emits the rebound counter, a repeat pairing is a
+ *     the export's own white-box premise binds that key, a repeat pairing is a
  *     no-op, a shared export name / a different Phase-0 id fails closed, and session release detaches the rebinder;
  *   - bounded 2-hop structural wrapper forwarding guards (3 hops and other-slot forwarding mint nothing);
  *   - the role-premise projection keeps an attested sibling premise on any resource name, with no resource-name
@@ -18,25 +18,15 @@ import {
 } from '../src/server/discovery/audit/policy-model-extractor.ts'
 import type { NextServerActionBinding } from '../src/server/discovery/audit/policy-schema-premises.ts'
 import { resolveVerifiedRolePremise } from '../src/server/discovery/audit/sibling-role-attestation.ts'
-import type { AppKnowledgeIndex } from '../src/server/engine/app-knowledge-index.ts'
-import {
-  serveEmitBlueprint,
-  type BlueprintAdmission,
-  type BlueprintEmitHost,
-} from '../src/server/engine/code-auditor-emit.ts'
-import type { SwarmBlackboard } from '../src/server/engine/swarm-blackboard.ts'
-import type { BlueprintGateLedger } from '../src/server/engine/swarm-blueprint-gate.ts'
 import {
   attachSessionPolicySurface,
   autoResolvedRolePremises,
-  LIVE_ACTION_PREMISE_REBOUND_EVENT,
   rebindLiveServerAction,
 } from '../src/server/engine/tools/verify-finding-premises.ts'
 import {
   buildHostRolePremisesFromPolicy,
   type PolicyRolePremiseInput,
 } from '../src/server/verify/inline/role-premise-projection.ts'
-import { emitRecipe } from './helpers/cam-recipe-draft.ts'
 
 type Files = Readonly<Record<string, string>>
 
@@ -139,64 +129,6 @@ test('a T=0 frozen surface binds the live next-action key only after rebindLiveS
     0,
     'released session',
   )
-})
-
-test('the CAM pairing path writes back and emits the rebound counter', async () => {
-  const root = `/virtual/kovo-live-rebind-${process.pid}-2`
-  const detach = attachSessionPolicySurface(root, {
-    policyModel: modelOf(FROZEN),
-    mountPrefixes: [],
-  })
-  const events: Array<{ kind: string; detail: Readonly<Record<string, unknown>> }> = []
-  const host: BlueprintEmitHost = {
-    blackboard: { observationsFor: () => [] } as unknown as SwarmBlackboard,
-    knowledge: {
-      entries: [],
-      surface: {
-        serverActions: [{ actionId: DELETE_ID, exportName: 'deleteWebhookAction', page: PAGE }],
-        trpcProcedures: [],
-        graphqlMounts: [],
-      },
-    } as unknown as AppKnowledgeIndex,
-    origins: ['https://app.example.test'],
-    onEvent: (kind, detail) => void events.push({ kind, detail }),
-  }
-  const admission: BlueprintAdmission = {
-    repoDir: root,
-    ledger: {} as BlueprintGateLedger,
-    readFiles: new Set(),
-    fileLineCounts: new Map(),
-    fetchText: async () => undefined,
-    admitted: new Map(),
-  }
-  try {
-    await serveEmitBlueprint(
-      host,
-      admission,
-      { workerId: 'cam-1', tier: 'B' } as never,
-      // A source-only export on its page endpoint: the host pairs it with the live Next-Action id.
-      emitRecipe({
-        vulnClass: 'bfla',
-        method: 'POST',
-        endpoint: PAGE,
-        sinkFile: ACTIONS,
-        transport: 'next_action',
-        operation: 'deleteWebhookAction',
-      }),
-    )
-    const rebound = events.find(e => e.kind === LIVE_ACTION_PREMISE_REBOUND_EVENT)
-    assert.equal(
-      LIVE_ACTION_PREMISE_REBOUND_EVENT,
-      'swarm.verify_finding.live_action_premise_rebound',
-    )
-    assert.ok(
-      Number(rebound?.detail.rebound) > 0,
-      'swarm.verify_finding.live_action_premise_rebound > 0',
-    )
-    assert.equal(autoResolvedRolePremises(root, KEY(DELETE_ID)).kind, 'whitebox_guard_premise')
-  } finally {
-    detach()
-  }
 })
 
 test('a shared export name binds only with its declaring file; a different Phase-0 id fails closed', () => {

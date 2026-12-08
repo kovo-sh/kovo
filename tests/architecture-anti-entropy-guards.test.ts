@@ -72,7 +72,6 @@ describe('real repo passes the anti-entropy guards', () => {
 describe('architecture ratchets fail closed on fresh regressions', () => {
   function ratchetRepo(): { root: string; baseline: RatchetCounts } {
     const root = tempRoot('kovo-arch-ratchets-')
-    put(root, 'src/server/engine/option7-coordinator.ts', 'export interface Option7EngineDeps {\n  broker: unknown\n  relay?: unknown\n}\n')
     put(root, 'src/server/engine/index.ts', 'export interface V9Option7ExecutionSeam {\n  run(): void\n  probe?: () => void\n}\n')
     put(root, 'src/server/core/ports/run-graph.ts', 'export interface RunGraph {\n  runId: string\n}\n')
     put(root, 'src/server/app/composition.ts', 'export const wire = (): unknown => null\n')
@@ -88,7 +87,7 @@ describe('architecture ratchets fail closed on fresh regressions', () => {
     const { root, baseline } = ratchetRepo()
     const r = checkArchitectureRatchets(root, baseline)
     assert.equal(r.ok, true, JSON.stringify(r.violations))
-    assert.deepEqual(baseline.optionalDeps, { Option7EngineDeps: 1, RunGraph: 0, V9Option7ExecutionSeam: 1 })
+    assert.deepEqual(baseline.optionalDeps, { RunGraph: 0, V9Option7ExecutionSeam: 1 })
   })
 
   test('file size is telemetry only: packed lines and > 800 / > 2000-line files never fail, > 2000 is surfaced', () => {
@@ -160,17 +159,17 @@ describe('architecture ratchets fail closed on fresh regressions', () => {
 
   test('--update-baseline only lowers: refuses a regression, rewrites a reduction', () => {
     const { root } = ratchetRepo()
-    put(root, 'src/server/engine/option7-coordinator.ts', 'export interface Option7EngineDeps {\n  broker: unknown\n}\n')
+    put(root, 'src/server/engine/index.ts', 'export interface V9Option7ExecutionSeam {\n  run(): void\n}\n')
     const r = checkArchitectureRatchets(root, readBaseline(join(root, BASELINE_REL)))
     assert.equal(r.ok, true)
-    assert.deepEqual(r.lowerable, [{ metric: 'optionalDeps', key: 'Option7EngineDeps', baseline: 1, current: 0 }])
+    assert.deepEqual(r.lowerable, [{ metric: 'optionalDeps', key: 'V9Option7ExecutionSeam', baseline: 1, current: 0 }])
     const log = console.log
     const err = console.error
     console.log = () => {}
     console.error = () => {}
     try {
       assert.equal(ratchetMain(['--root', root, '--update-baseline']), 0)
-      assert.equal(readBaseline(join(root, BASELINE_REL)).optionalDeps.Option7EngineDeps, 0)
+      assert.equal(readBaseline(join(root, BASELINE_REL)).optionalDeps.V9Option7ExecutionSeam, 0)
       put(root, 'src/server/core/plain.ts', 'export const P = 1\nexport const read = (): string | undefined => process.env.KOVO_X\n')
       assert.equal(ratchetMain(['--root', root, '--update-baseline']), 1)
       assert.equal(ratchetMain(['--root', root]), 1)

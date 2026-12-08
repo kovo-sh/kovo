@@ -28,7 +28,7 @@ import {
   type Option7TurnEntry,
   type V9DurableTranscriptWriter,
 } from '../../src/server/engine/live-transcript-writer.ts'
-import type { TranscriptToolCall } from '../../src/server/experiments/transcript-tool-calls.ts'
+import type { TranscriptToolCall } from '../../src/server/engine/coding-swarm/transcript-tool-calls.ts'
 import {
   normalizePersonaExtraHeaders,
   staticPersonaFrame,

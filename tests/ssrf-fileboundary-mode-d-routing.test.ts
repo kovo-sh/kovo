@@ -1,60 +1,20 @@
 /**
  * SSRF / outbound-fetch and file-boundary / path-traversal Mode D routing (hermetic, <5s, no network):
- *   (a) blueprint briefs, Tier-0 hypothesis-unit recipes and unit sink dossiers teach `ctx.prove.oob` (readback /
- *       IMDS boundary tier) and `ctx.prove.fileBoundary` instead of the legacy Mode B `run_sandbox_script` path;
+ *   (a) the file-boundary recipe teaches `ctx.prove.fileBoundary` with the lab FS sentinel;
  *   (b) an `oob_external_blind_webhook_only` rejection keeps that exact `failedStage` (never `receipt_unbuildable` /
  *       `baseline_unhealthy`) and carries the Mode D `ctx.prove.oob` pivot hint;
- *   (c) unrelated classes keep their existing routing (0 FP: no boundary recipe on an AuthZ / query-diff unit).
+ *   (c) unrelated rejections keep their existing routing (0 FP).
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { HIGH_IMPACT_KIND_META } from '../src/server/discovery/audit/sink-high-impact-families.ts'
-import type { CompiledSinkHypothesis } from '../src/server/discovery/audit/sink-hypothesis-compiler.ts'
-import { buildAppKnowledgeIndex } from '../src/server/engine/app-knowledge-index.ts'
-import { buildUnitSinkDossier } from '../src/server/engine/app-knowledge-unit-dossier.ts'
-import { hypothesisUnitModuleOf } from '../src/server/engine/swarm-blackboard.ts'
-import {
-  blueprintBrief,
-  boundaryProveRecipeOf,
-  fileBoundaryProveRecipe,
-  hypothesisUnitRecipe,
-  ssrfProveRecipe,
-} from '../src/server/engine/swarm-unit-planning.ts'
+import { fileBoundaryProveRecipe } from '../src/server/engine/swarm-unit-planning.ts'
 import {
   OOB_BLIND_WEBHOOK_PIVOT_HINT,
   oobBoundaryStageOf,
   withOobBoundaryPivot,
 } from '../src/server/engine/verify-reject-telemetry.ts'
 
-const ORIGIN = 'http://127.0.0.1:9'
-const LEGACY_MODE_B = /prove it live with a control vs\. variant run_sandbox_script/
-
-const blueprint = (vulnClass: string, oracleId?: string): string =>
-  blueprintBrief({
-    vulnClass,
-    ...(oracleId ? { oracleId } : {}),
-    origin: ORIGIN,
-    method: 'POST',
-    endpoint: '/api/imports/fetch',
-    sinkFile: 'src/imports/fetch.ts',
-    emittedBy: 'auditor-1',
-  })
-
-describe('ssrf / file-boundary Mode D recipes', () => {
-  it('the ssrf recipe is ctx.prove.oob with readback / IMDS and never the blind sandbox mint', () => {
-    const r = ssrfProveRecipe()
-    for (const token of [
-      'ctx.prove.oob',
-      '{{readbackJsonUrl}}',
-      'readback:',
-      '{{imdsUrl}}',
-      'oracle: "ssrf"',
-    ])
-      assert.ok(r.includes(token), token)
-    assert.match(r, /omit scriptRunId and exchangeIds/)
-    assert.match(r, /never ctx\.oob\.mint\(\)/)
-  })
-
+describe('file-boundary Mode D recipe', () => {
   it('the file-boundary recipe is ctx.prove.fileBoundary with the lab FS sentinel', () => {
     const r = fileBoundaryProveRecipe()
     for (const token of [
@@ -64,134 +24,6 @@ describe('ssrf / file-boundary Mode D recipes', () => {
       'archive_slip',
     ])
       assert.ok(r.includes(token), token)
-  })
-
-  it('resolves labels structurally (oracle, family, kind, sink class) and leaves other classes alone', () => {
-    for (const label of [
-      'ssrf',
-      'SSRF via ctx.prove.oob',
-      'outbound_fetch',
-      'outbound_ssrf',
-      'outbound_ssrf_sink',
-    ])
-      assert.equal(boundaryProveRecipeOf(label), ssrfProveRecipe(), label)
-    assert.equal(
-      boundaryProveRecipeOf(HIGH_IMPACT_KIND_META.outbound_fetch_url[1]),
-      ssrfProveRecipe(),
-    )
-    assert.equal(boundaryProveRecipeOf('outbound_fetch_url'), ssrfProveRecipe())
-    for (const label of [
-      'file_boundary',
-      'path_traversal',
-      'Zip-Slip',
-      'path_archive_write',
-      'path_archive',
-    ])
-      assert.equal(boundaryProveRecipeOf(label), fileBoundaryProveRecipe(), label)
-    for (const label of [
-      'sqli_boolean',
-      'idor',
-      'xxe',
-      'auth_state_machine',
-      'ssti',
-      '',
-      undefined,
-    ])
-      assert.equal(boundaryProveRecipeOf(label), null, String(label))
-  })
-})
-
-describe('blueprint briefs and Tier-0 hunter recipes', () => {
-  it('ssrf / outbound_fetch blueprints route to Mode D ctx.prove.oob, not Mode B', () => {
-    for (const brief of [
-      blueprint('ssrf'),
-      blueprint('outbound_fetch'),
-      blueprint('injection', 'ssrf'),
-    ]) {
-      assert.ok(brief.includes(ssrfProveRecipe()))
-      assert.doesNotMatch(brief, LEGACY_MODE_B)
-      assert.doesNotMatch(brief, /submit the scriptRunId/)
-    }
-  })
-
-  it('file_boundary / path_traversal blueprints route to Mode D ctx.prove.fileBoundary', () => {
-    for (const brief of [
-      blueprint('path_traversal'),
-      blueprint('file_boundary'),
-      blueprint('lfi'),
-    ]) {
-      assert.ok(brief.includes(fileBoundaryProveRecipe()))
-      assert.doesNotMatch(brief, LEGACY_MODE_B)
-    }
-  })
-
-  it('unrelated blueprint classes keep the legacy brief (0 FP)', () => {
-    assert.match(blueprint('idor'), LEGACY_MODE_B)
-  })
-
-  it('hyp/* units of outbound / path sinks carry the matching recipe', () => {
-    assert.equal(
-      hypothesisUnitRecipe('outbound_ssrf', new Set(['outbound_ssrf_sink'])),
-      ` ${ssrfProveRecipe()}`,
-    )
-    assert.equal(
-      hypothesisUnitRecipe('high_impact', new Set(['outbound_fetch_url'])),
-      ` ${ssrfProveRecipe()}`,
-    )
-    assert.equal(
-      hypothesisUnitRecipe('high_impact', new Set(['path_archive_write'])),
-      ` ${fileBoundaryProveRecipe()}`,
-    )
-    assert.equal(hypothesisUnitRecipe('orm_tenant_scope', new Set(['unscoped_orm_access'])), '')
-  })
-})
-
-describe('unit sink dossiers', () => {
-  const hyp = (
-    id: string,
-    kind: string,
-    family: string,
-    oracle: string,
-    line: number,
-  ): CompiledSinkHypothesis => ({
-    id,
-    family: family as CompiledSinkHypothesis['family'],
-    kind: kind as CompiledSinkHypothesis['kind'],
-    file: 'src/imports/fetch.ts',
-    line,
-    entrypointFile: 'src/imports/routes.ts',
-    entrypointLine: 10,
-    entrypointKind: 'http',
-    operationKey: 'http:POST /api/imports/fetch',
-    hops: 1,
-    unboundParams: ['url'],
-    codeSlice: '',
-    suggestedOracle: oracle,
-    summary: 'caller input reaches a sink',
-  })
-  const dossierOf = (hyps: CompiledSinkHypothesis[]) =>
-    buildUnitSinkDossier(
-      buildAppKnowledgeIndex({
-        routes: [],
-        staticSurface: { routeIr: [], sinkHypotheses: hyps, serverActions: { sourceOnly: [] } },
-      }),
-      { module: hypothesisUnitModuleOf(hyps[0]!), origin: ORIGIN },
-    )
-
-  it('an outbound_ssrf unit dossier carries the ctx.prove.oob recipe once', () => {
-    const a = hyp('h_ssrf_1', 'outbound_ssrf_sink', 'outbound_ssrf', 'ssrf', 40)
-    const d = dossierOf([a, { ...a, id: 'h_ssrf_2', line: 48 }])
-    assert.equal(d.listed, 2)
-    assert.equal(d.text.split(`prove recipe: ${ssrfProveRecipe()}`).length - 1, 1)
-  })
-
-  it('a high_impact unit renders each boundary recipe once per shape (ssrf + file boundary)', () => {
-    const ssrf = hyp('h_hi_ssrf', 'outbound_fetch_url', 'high_impact', 'ssrf', 40)
-    const file = hyp('h_hi_path', 'path_archive_write', 'high_impact', 'path_traversal', 60)
-    const d = dossierOf([ssrf, file, { ...file, id: 'h_hi_path_2', line: 70 }])
-    assert.equal(d.text.split(`prove recipe: ${ssrfProveRecipe()}`).length - 1, 1)
-    assert.equal(d.text.split(`prove recipe: ${fileBoundaryProveRecipe()}`).length - 1, 1)
-    assert.doesNotMatch(d.text, /run_sandbox_script scriptRunId to verify_finding/)
   })
 })
 

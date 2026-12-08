@@ -6,8 +6,6 @@
 
 /** Kernel oracle id behind `ctx.prove.authTakeover` (`prove-high-impact-handlers.ts`). */
 export const AUTH_TAKEOVER_ORACLE = 'auth_state_machine'
-/** Staged SDK method that settles the oracle (Mode D script only). */
-export const AUTH_TAKEOVER_PROOF_PATH = 'ctx.prove.authTakeover'
 
 /** Exact oracle / lead-kind aliases (snake keys) that settle only through `ctx.prove.authTakeover`. */
 const AUTH_TAKEOVER_ALIASES: ReadonlySet<string> = new Set([

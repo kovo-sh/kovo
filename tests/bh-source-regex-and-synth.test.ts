@@ -1,18 +1,12 @@
 /**
- * Bug-hunt locks for the `grep_source({ regex: true })` Pike VM and the Synth-LLM property harness:
+ * Bug-hunt locks for the Synth-LLM property harness:
  *
- *   BH6-03: nested `{m}` repeats of a zero-width group fail closed in milliseconds (no compile-time event-loop freeze).
- *   BH6-05: `\b` / `\B` word boundaries, CRLF `$`, Unicode case folding, and fail-closed unknown letter escapes.
  *   BH6-08: `duplicate_call_id` twins never downgrade `argFault` and every twin output is inspected (I8); retries and
  *           branch compactions still check the pinned KV prefix head (I6); `seq` is per session and ping-free.
  *   BH6-09: minimal repros above `MAX_REPRO_BYTES` fail closed.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import test, { after } from 'node:test'
-import { executeGrepSource } from '../src/server/engine/source-tools.ts'
+import test from 'node:test'
 import { createSynthLlmServer } from '../scripts/lib/synth-llm/server.ts'
 import type { SynthPolicy } from '../scripts/lib/synth-llm/policies.ts'
 import {
@@ -23,66 +17,6 @@ import {
 } from '../scripts/lib/synth-llm/shrink.ts'
 import type { ChoiceTraceEntry, SynthRequestView } from '../scripts/lib/synth-llm/types.ts'
 import { CONNECTION_PING_TOOL, PrefixMonitor } from '../scripts/lib/synth-llm/world-tracker.ts'
-
-const repo = mkdtempSync(join(tmpdir(), 'kovo-bh-source-regex-'))
-after(() => rmSync(repo, { recursive: true, force: true }))
-writeFileSync(join(repo, 'words.ts'), ['check auth ok', 'oauth', 'noauthz', 'Émile'].join('\n'))
-writeFileSync(join(repo, 'crlf.ts'), 'const foo\r\nbar\r\n')
-
-function grep(
-  query: string,
-  pathPrefix: string,
-): { ok: boolean; errorCode?: string; matches?: string[] } {
-  return JSON.parse(executeGrepSource(repo, { query, regex: true, pathPrefix }))
-}
-
-test('BH6-03: nested {m} repeats of a zero-width group fail closed without freezing the event loop', () => {
-  // Warm the path jail / error path first so the bound measures the compile-time reject, not first-call JIT, fs cache,
-  // or import-time GC on a shared CI runner. Best-of-N filters scheduler noise; the original freeze took seconds.
-  assert.equal(grep('(a{0}){1}', 'words.ts').errorCode, 'INVALID_REGEX')
-  let elapsed = Infinity
-  for (let i = 0; i < 5; i += 1) {
-    const started = performance.now()
-    const out = grep('((((){2048}){2048}){2048}){2048}', 'words.ts')
-    elapsed = Math.min(elapsed, performance.now() - started)
-    assert.equal(out.ok, false)
-    assert.equal(out.errorCode, 'INVALID_REGEX')
-  }
-  assert.ok(elapsed < 10, `compile must reject in < 10ms, took ${elapsed.toFixed(2)}ms`)
-  assert.equal(
-    grep('(a{0}){5}', 'words.ts').errorCode,
-    'INVALID_REGEX',
-    'a group compiling to zero instructions',
-  )
-  // Structural visits stay inside the compile budget for ordinary bounded repeats.
-  assert.equal(grep('(ab){1000}', 'words.ts').ok, true)
-})
-
-test('BH6-05: \\b / \\B word boundaries match like JS RegExp; unknown letter escapes fail closed', () => {
-  assert.deepEqual(grep('\\bauth\\b', 'words.ts').matches, ['words.ts:1: check auth ok'])
-  assert.deepEqual(grep('\\Bauth', 'words.ts').matches, [
-    'words.ts:2: oauth',
-    'words.ts:3: noauthz',
-  ])
-  assert.deepEqual(grep('auth\\B', 'words.ts').matches, ['words.ts:3: noauthz'])
-  assert.equal(
-    grep('\\q', 'words.ts').errorCode,
-    'INVALID_REGEX',
-    'never silently match a literal letter',
-  )
-  assert.equal(grep('\\D\\W\\S', 'words.ts').ok, true, 'negated class escapes keep their meaning')
-})
-
-test('BH6-05: `$` matches before a CRLF line ending', () => {
-  assert.deepEqual(grep('foo$', 'crlf.ts').matches, ['crlf.ts:1: const foo'])
-  assert.deepEqual(grep('^bar$', 'crlf.ts').matches, ['crlf.ts:2: bar'])
-})
-
-test('BH6-05: case-insensitive matching folds non-ASCII letters', () => {
-  assert.deepEqual(grep('émile', 'words.ts').matches, ['words.ts:4: Émile'])
-  assert.deepEqual(grep('ÉMILE', 'words.ts').matches, ['words.ts:4: Émile'])
-  assert.deepEqual(grep('[À-Ö]mile', 'words.ts').matches, ['words.ts:4: Émile'])
-})
 
 const TOOLS = [
   {

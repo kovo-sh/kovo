@@ -1,18 +1,18 @@
 /**
- * Finding Ledger (Test-Suite v2 Move 4 / T3) — declarative `mustFind` / `mustNotFind` rows for the five bug classes
+ * Finding Ledger (Test-Suite v2 Move 4 / T3) — declarative `mustFind` / `mustNotFind` rows for the bug classes
  * that escaped v9's green suite, each exercised end-to-end through the REAL live primitives (no mocks of the unit
- * under test):
+ * under test).
  *
- *   1. `graphql-multiplexed`  `runOption7V9Engine` `http_send` -> Operation IR -> ProxyGrid / negative knowledge,
- *                             against a live loopback GraphQL app (`200 + errors[]` typed denials, op isolation).
- *   2. `monorepo-closure`     the hunters' repo-root source jail (`readJailedSourceWindow`) over a materialized workspace
+ *   1. `graphql-multiplexed`  live loopback GraphQL app -> Operation IR (`decodeProtocolRequest` / `decodeProtocolResponse`):
+ *                             `200 + errors[]` typed denials are never success, and distinct ops keep distinct keys.
+ *   2. `monorepo-closure`     the hunters' repo-root source jail (`loadJailedSourceLines`) over a materialized workspace
  *                             repo with workspace detection + dependency closure (`packages/*` reads, escapes denied).
  *   3. `orm-obligations`      `collectDataAccessObligations` with every production ORM adapter + the sibling scoping
  *                             diff, over TS (Prisma / Zod), Python (Django), and Ruby (ActiveRecord) twins, plus the
  *                             static-route validator vocabulary (PK fetchers are never validation).
  *   4. `sca-subpath`          `scanAndCorrelateAppSca` correlated leads for an unused vs. used vulnerable subpath.
- *   5. `trpc-next-action`     `runOption7V9Engine` against live loopback tRPC procedures + Next.js Server Actions on one
- *                             page (distinct `OperationKey`s never suppress siblings).
+ *   5. `trpc-next-action`     live loopback tRPC procedures + Next.js Server Actions on one page -> Operation IR
+ *                             (distinct procedures / actions never collapse onto one `OperationKey`).
  *
  * Every scenario emits a flat set of string SIGNALS; a row passes when every `mustFind` signal is present and no
  * `mustNotFind` pattern (exact, or `prefix*`) matches. Each vulnerable row has a clean twin (`mustNotFind` controls,
@@ -20,35 +20,33 @@
  *
  * Defensive QA framing: signals are control-vs-variant triage labels, never verdicts or probe strings.
  */
+import { decodeProtocolRequest, decodeProtocolResponse, type ProtocolRequestInput } from '../../src/server/protocol/index.ts'
 import { collectDataAccessObligations, type OrmObligationAdapter } from '../../src/server/discovery/audit/data-access-obligations.ts'
 import { POLYGLOT_ORM_ADAPTERS } from '../../src/server/discovery/audit/orm-adapters/polyglot-ruby-go-java.ts'
 import { pythonDjangoSqlaAdapter } from '../../src/server/discovery/audit/orm-adapters/python-django-sqla.ts'
 import { tsPrismaTypeormAdapter } from '../../src/server/discovery/audit/orm-adapters/ts-prisma-typeorm.ts'
-import { runOption7V9Engine } from '../../src/server/engine/index.ts'
-import type { GridPrincipal } from '../../src/server/engine/proxy-grid.ts'
 import { scanAndCorrelateAppSca, type ScaAdvisoryEntry } from '../../src/server/engine/sca-config-correlator.ts'
 import { diffOrmQueryScoping } from '../../src/server/engine/sibling-guard-diff.ts'
 import { isValidatorCall } from '../../src/server/engine/static-route-vocab.ts'
-import { readJailedSourceWindow } from '../../src/server/engine/source-tools.ts'
+import { loadJailedSourceLines } from '../../src/server/engine/source-tools.ts'
 import { detectWorkspaceApps, workspaceDependencyClosure } from '../../src/server/engine/workspace-apps.ts'
-import {
-  ACTION_DELETE_WORKSPACE, ACTION_UPDATE_DISPLAY_NAME, CROSS_TENANT_CANARY, PERSONA_TOKENS, startMultiplexedSaasApp, type FixtureMode,
-} from './fixtures/multiplexed-saas-app.ts'
 import {
   MONOREPO, MONOREPO_OUTSIDE, ORM_PY_CLEAN, ORM_PY_VULNERABLE, ORM_RB_CLEAN, ORM_RB_VULNERABLE, ORM_TS_CLEAN, ORM_TS_VULNERABLE,
   SCA_SUBPATH_CATALOG, SCA_SUBPATH_CVE, SCA_UNUSED_SUBPATH, SCA_USED_SUBPATH, withTempRepo, type FileMap,
 } from './fixtures/repos.ts'
-import { withEnv } from '../helpers/with-env.ts'
+import {
+  ACTION_DELETE_WORKSPACE, ACTION_UPDATE_DISPLAY_NAME, CROSS_TENANT_CANARY, PERSONA_TOKENS, startMultiplexedSaasApp, type FixtureMode,
+} from './fixtures/multiplexed-saas-app.ts'
 
 export type ScenarioId = 'graphql-multiplexed' | 'monorepo-closure' | 'orm-obligations' | 'sca-subpath' | 'trpc-next-action'
 export type FixtureId =
-  | 'graphql:vulnerable' | 'graphql:clean' | 'monorepo' | 'orm:ts:vulnerable' | 'orm:ts:clean' | 'orm:py:vulnerable' | 'orm:py:clean'
-  | 'orm:rb:vulnerable' | 'orm:rb:clean' | 'sca:used' | 'sca:unused' | 'trpc-next:vulnerable' | 'trpc-next:clean'
+  | 'graphql:vulnerable' | 'graphql:clean' | 'trpc-next:vulnerable' | 'trpc-next:clean' | 'monorepo' | 'orm:ts:vulnerable' | 'orm:ts:clean' | 'orm:py:vulnerable' | 'orm:py:clean'
+  | 'orm:rb:vulnerable' | 'orm:rb:clean' | 'sca:used' | 'sca:unused'
 
 export interface LedgerRow {
   readonly id: string
   readonly scenario: ScenarioId
-  /** Escaped-bug class this row guards (one of the five v9 escapes). */
+  /** Escaped-bug class this row guards (one of the v9 escapes). */
   readonly bugClass: string
   readonly variant: 'vulnerable' | 'clean'
   readonly fixture: FixtureId
@@ -70,14 +68,16 @@ export interface LedgerReport { readonly ok: boolean; readonly rows: readonly Le
 export const LEDGER_ROWS: readonly LedgerRow[] = [
   // 1. GraphQL `200 + errors[]` multiplexed IDOR / typed denial
   {
-    id: 'graphql-idor-vulnerable', scenario: 'graphql-multiplexed', bugClass: 'graphql-200-errors-typed-denial', variant: 'vulnerable', fixture: 'graphql:vulnerable',
-    mustFind: ['gql:typed-denial:adminReport', 'gql:nk-hit:adminReport', 'gql:wire:invoice', 'gql:cross-tenant-read:invoice', 'gql:wire:me', 'gql:success:me'],
-    mustNotFind: ['gql:success:adminReport', 'gql:nk-hit:invoice', 'gql:nk-hit:me'],
+    id: 'graphql-idor-vulnerable', scenario: 'graphql-multiplexed', bugClass: 'graphql-200-errors-typed-denial', variant: 'vulnerable',
+    fixture: 'graphql:vulnerable',
+    mustFind: ['gql:typed-denial:adminReport', 'gql:wire:invoice', 'gql:cross-tenant-read:invoice', 'gql:success:me'],
+    mustNotFind: ['gql:success:adminReport', 'gql:opkey-collision:*'],
   },
   {
-    id: 'graphql-idor-clean', scenario: 'graphql-multiplexed', bugClass: 'graphql-200-errors-typed-denial', variant: 'clean', fixture: 'graphql:clean',
-    mustFind: ['gql:typed-denial:adminReport', 'gql:nk-hit:adminReport', 'gql:wire:invoice', 'gql:typed-denial:invoice', 'gql:wire:me', 'gql:success:me'],
-    mustNotFind: ['gql:cross-tenant-read:*', 'gql:success:invoice', 'gql:success:adminReport', 'gql:nk-hit:invoice', 'gql:nk-hit:me'],
+    id: 'graphql-idor-clean', scenario: 'graphql-multiplexed', bugClass: 'graphql-200-errors-typed-denial', variant: 'clean',
+    fixture: 'graphql:clean',
+    mustFind: ['gql:typed-denial:adminReport', 'gql:typed-denial:invoice', 'gql:success:me'],
+    mustNotFind: ['gql:cross-tenant-read:*', 'gql:success:invoice', 'gql:success:adminReport', 'gql:opkey-collision:*'],
   },
   // 2. Monorepo `../packages/*` cross-package audit closure
   {
@@ -132,129 +132,98 @@ export const LEDGER_ROWS: readonly LedgerRow[] = [
     mustFind: ['sca:reach:not_applicable', 'sca:strength:dependency_only', 'sca:lead-present'],
     mustNotFind: ['sca:strength:confirmed_config_match', 'sca:strength:plausible_surface_match', 'sca:candidate-route:*'],
   },
-  // 5. tRPC / Next-Action multiplexed negative-knowledge isolation
+  // 5. tRPC / Next-Action multiplexed operation isolation
   {
-    id: 'trpc-next-vulnerable', scenario: 'trpc-next-action', bugClass: 'multiplexed-nk-isolation', variant: 'vulnerable', fixture: 'trpc-next:vulnerable',
-    mustFind: [
-      'rpc:denied:billing.export', 'rpc:nk-hit:billing.export', 'rpc:wire:billing.invoices', 'rpc:cross-tenant-read:billing.invoices',
-      'rpc:denied:deleteWorkspace', 'rpc:nk-hit:deleteWorkspace', 'rpc:wire:updateDisplayName', 'rpc:success:updateDisplayName',
-    ],
-    mustNotFind: ['rpc:nk-hit:billing.invoices', 'rpc:nk-hit:updateDisplayName', 'rpc:success:billing.export', 'rpc:success:deleteWorkspace'],
+    id: 'trpc-next-vulnerable', scenario: 'trpc-next-action', bugClass: 'multiplexed-nk-isolation', variant: 'vulnerable',
+    fixture: 'trpc-next:vulnerable',
+    mustFind: ['rpc:denied:billing.export', 'rpc:cross-tenant-read:billing.invoices', 'rpc:denied:deleteWorkspace', 'rpc:success:updateDisplayName'],
+    mustNotFind: ['rpc:success:billing.export', 'rpc:success:deleteWorkspace', 'rpc:opkey-collision:*', 'rpc:route-collision:*'],
   },
   {
-    id: 'trpc-next-clean', scenario: 'trpc-next-action', bugClass: 'multiplexed-nk-isolation', variant: 'clean', fixture: 'trpc-next:clean',
-    mustFind: [
-      'rpc:denied:billing.export', 'rpc:nk-hit:billing.export', 'rpc:wire:billing.invoices', 'rpc:denied:billing.invoices',
-      'rpc:denied:deleteWorkspace', 'rpc:nk-hit:deleteWorkspace', 'rpc:wire:updateDisplayName', 'rpc:success:updateDisplayName',
-    ],
-    mustNotFind: ['rpc:cross-tenant-read:*', 'rpc:success:billing.invoices', 'rpc:nk-hit:billing.invoices', 'rpc:nk-hit:updateDisplayName'],
+    id: 'trpc-next-clean', scenario: 'trpc-next-action', bugClass: 'multiplexed-nk-isolation', variant: 'clean',
+    fixture: 'trpc-next:clean',
+    mustFind: ['rpc:denied:billing.export', 'rpc:denied:billing.invoices', 'rpc:denied:deleteWorkspace', 'rpc:success:updateDisplayName'],
+    mustNotFind: ['rpc:cross-tenant-read:*', 'rpc:success:billing.invoices', 'rpc:opkey-collision:*', 'rpc:route-collision:*'],
   },
 ]
 
-// ---- live-engine scenarios (1 + 5) ----------------------------------------------------------------------------
+// ---- live protocol scenarios (1, 5): loopback wire -> Operation IR ---------------------------------------------
 
-type ToolAction = Readonly<Record<string, unknown>> & { readonly tool: string }
-interface ScriptStep { readonly label: string; readonly action: (origin: string) => ToolAction }
+interface ProtocolStep { readonly label: string; readonly request: Omit<ProtocolRequestInput, 'origin'> }
 
-const BOB: GridPrincipal = { id: 'bob', tenantId: 'beta', role: 'member', privilegeTier: 'low', authState: 'active', multiTenant: true }
-
-const gqlSend = (query: string, variables?: Record<string, unknown>) => (origin: string): ToolAction => ({
-  tool: 'http_send', principalId: 'bob', origin, method: 'POST', path: '/graphql', headers: { 'content-type': 'application/json' },
-  body: JSON.stringify({ query, ...(variables ? { variables } : {}) }),
+const gqlStep = (label: string, query: string, variables?: Record<string, unknown>): ProtocolStep => ({
+  label,
+  request: {
+    method: 'POST', path: '/graphql', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ query, ...(variables ? { variables } : {}) }),
+  },
 })
-const trpcGet = (proc: string, input: unknown) => (origin: string): ToolAction => ({
-  tool: 'http_send', principalId: 'bob', origin, method: 'GET', path: `/api/trpc/${proc}`, query: { input: JSON.stringify(input) },
+const trpcStep = (proc: string, input: unknown): ProtocolStep => ({
+  label: proc, request: { method: 'GET', path: `/api/trpc/${proc}`, query: { input: JSON.stringify(input) } },
 })
-const serverAction = (actionId: string, args: unknown[]) => (origin: string): ToolAction => ({
-  tool: 'http_send', principalId: 'bob', origin, method: 'POST', path: '/settings',
-  headers: { 'next-action': actionId, 'content-type': 'text/plain;charset=UTF-8', accept: 'text/x-component' }, body: JSON.stringify(args),
+const actionStep = (label: string, actionId: string, args: unknown[]): ProtocolStep => ({
+  label,
+  request: {
+    method: 'POST', path: '/settings', body: JSON.stringify(args),
+    headers: { 'next-action': actionId, 'content-type': 'text/plain;charset=UTF-8', accept: 'text/x-component' },
+  },
 })
 
-const GRAPHQL_SCRIPT: readonly ScriptStep[] = [
-  { label: 'adminReport', action: gqlSend('query { adminReport { total } }') },
-  { label: 'adminReport', action: gqlSend('query { adminReport { total } }') },
-  { label: 'invoice', action: gqlSend('query Invoice($id: ID!) { invoice(id: $id) { id memo amount } }', { id: 'inv_alpha_1' }) },
-  { label: 'me', action: gqlSend('query { me { id tenant } }') },
+const GRAPHQL_STEPS: readonly ProtocolStep[] = [
+  gqlStep('adminReport', 'query { adminReport { total } }'),
+  gqlStep('invoice', 'query Invoice($id: ID!) { invoice(id: $id) { id memo amount } }', { id: 'inv_alpha_1' }),
+  gqlStep('me', 'query { me { id tenant } }'),
 ]
 
-const TRPC_NEXT_SCRIPT: readonly ScriptStep[] = [
-  { label: 'billing.export', action: trpcGet('billing.export', { format: 'csv' }) },
-  { label: 'billing.export', action: trpcGet('billing.export', { format: 'csv' }) },
-  { label: 'billing.invoices', action: trpcGet('billing.invoices', { tenantId: 'alpha' }) },
-  { label: 'deleteWorkspace', action: serverAction(ACTION_DELETE_WORKSPACE, ['ws_beta']) },
-  { label: 'deleteWorkspace', action: serverAction(ACTION_DELETE_WORKSPACE, ['ws_beta']) },
-  { label: 'updateDisplayName', action: serverAction(ACTION_UPDATE_DISPLAY_NAME, ['bob']) },
+const TRPC_NEXT_STEPS: readonly ProtocolStep[] = [
+  trpcStep('billing.export', { format: 'csv' }),
+  trpcStep('billing.invoices', { tenantId: 'alpha' }),
+  actionStep('deleteWorkspace', ACTION_DELETE_WORKSPACE, ['ws_beta']),
+  actionStep('updateDisplayName', ACTION_UPDATE_DISPLAY_NAME, ['bob']),
 ]
 
-function signalsFromToolOutput(prefix: string, label: string, out: Readonly<Record<string, unknown>>, into: Set<string>): void {
-  const status = typeof out.status === 'number' ? out.status : null
-  const is2xx = status !== null && status >= 200 && status < 300
-  if (out.negativeCacheHit === true) into.add(`${prefix}:nk-hit:${label}`)
-  if (out.wireSent === true) into.add(`${prefix}:wire:${label}`)
-  if (out.semanticOutcome === 'denied' || (out.wireSent === true && (status === 401 || status === 403))) into.add(`${prefix}:denied:${label}`)
-  if (out.semanticOutcome === 'denied' && is2xx) into.add(`${prefix}:typed-denial:${label}`)
-  const success = out.wireSent === true && is2xx && (out.semanticOutcome === undefined || out.semanticOutcome === 'ok')
-  if (success) {
-    into.add(`${prefix}:success:${label}`)
-    if (typeof out.bodyPreview === 'string' && out.bodyPreview.includes(CROSS_TENANT_CANARY)) into.add(`${prefix}:cross-tenant-read:${label}`)
+/** Group labels by a key; every label sharing a key with a different label emits `<prefix>:<kind>:<label>`. */
+function collisionSignals(prefix: string, kind: string, keyed: ReadonlyArray<readonly [string, string]>, into: Set<string>): void {
+  for (const [label, key] of keyed) {
+    if (keyed.some(([other, otherKey]) => other !== label && otherKey === key)) into.add(`${prefix}:${kind}:${label}`)
   }
 }
 
-/** Drive the REAL v9 engine with a deterministic scripted turn driver over a live loopback app (broker-style token injection). */
-async function runEngineScenario(prefix: string, mode: FixtureMode, script: readonly ScriptStep[]): Promise<Set<string>> {
+/** Send each step over the loopback wire as the low-privilege persona and triage it through the real Operation IR. */
+async function runProtocolScenario(prefix: string, mode: FixtureMode, steps: readonly ProtocolStep[]): Promise<Set<string>> {
   const app = await startMultiplexedSaasApp(mode)
   const signals = new Set<string>()
-  const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+  const opKeys: Array<readonly [string, string]> = []
+  const trpcRoutes: Array<readonly [string, string]> = []
   try {
-    const origin = app.origin
-    let scriptedBranch: string | null = null
-    let step = 0
-    let pendingLabel: string | null = null
-    let wireSeq = 0
-    await runOption7V9Engine({
-      hostRolePremises: [],
-      runId: `run_ledger_${prefix}_${mode}`, allowedOrigins: [origin], principals: [{ ...BOB, originAllowlist: [origin] }],
-      maxTurnsPerBranch: script.length + 2, assetConcurrency: 1,
-      routes: [{ routeKey: `${origin} POST /graphql`, origin, method: 'POST', pathTemplate: '/graphql', authSchemes: ['bearer'], isMutation: true, isAuthInfra: false, authoritative: true }],
-      transport: async req => {
-        const url = new URL(req.path, req.origin)
-        for (const [k, v] of Object.entries(req.query ?? {})) url.searchParams.set(k, v)
-        const headers: Record<string, string> = { ...(req.headers ?? {}) }
-        const token = PERSONA_TOKENS[req.principalId ?? '']
-        if (token) headers.authorization = `Bearer ${token}`
-        const res = await fetch(url, { method: req.method, headers, ...(req.body !== undefined && req.method !== 'GET' ? { body: req.body } : {}) })
-        const responseHeaders: Record<string, string> = {}
-        res.headers.forEach((v, k) => { responseHeaders[k] = v })
-        wireSeq += 1
-        return { status: res.status, exchangeId: `ledger_${prefix}_${wireSeq}`, headers: responseHeaders, bodyText: await res.text() }
-      },
-      verifier: async () => ({ verified: false, reason: 'ledger: verification not exercised' }),
-      turnDriver: async req => {
-        // C17 swarm: every worker shares one asset, so script exactly one worker (the first branch to ask); its
-        // previous call's result is the newest `tool` message (a live blackboard digest trails the turn context).
-        scriptedBranch ??= req.branchId
-        if (req.branchId !== scriptedBranch) return [{ tool: 'complete', summary: 'ledger: unscripted worker' }]
-        const last = req.messages.findLast(m => m.role === 'tool')
-        if (pendingLabel !== null && last) {
-          try {
-            signalsFromToolOutput(prefix, pendingLabel, JSON.parse(last.content) as Record<string, unknown>, signals)
-          } catch {
-            signals.add(`${prefix}:unparseable-tool-output:${pendingLabel}`)
-          }
-          pendingLabel = null
-        }
-        const next = script[step]
-        if (!next) return [{ tool: 'complete', summary: 'ledger: script complete' }]
-        step += 1
-        pendingLabel = next.label
-        return [next.action(origin) as never]
-      },
-    })
-    if (step < script.length) signals.add(`${prefix}:script-incomplete`)
+    for (const step of steps) {
+      const req: ProtocolRequestInput = { ...step.request, origin: app.origin }
+      const url = new URL(req.path, app.origin)
+      for (const [k, v] of Object.entries(req.query ?? {})) url.searchParams.set(k, v)
+      const headers = { ...(req.headers ?? {}), authorization: `Bearer ${PERSONA_TOKENS.bob}` }
+      const body = req.method !== 'GET' && typeof req.body === 'string' ? req.body : undefined
+      const res = await fetch(url, { method: req.method, headers, ...(body !== undefined ? { body } : {}) })
+      const resHeaders: Record<string, string> = {}
+      res.headers.forEach((v, k) => { resHeaders[k] = v })
+      const bodyText = await res.text()
+      signals.add(`${prefix}:wire:${step.label}`)
+      const decodedReq = decodeProtocolRequest(req)
+      const decoded = decodeProtocolResponse(decodedReq, { status: res.status, headers: resHeaders, body: bodyText })
+      opKeys.push([step.label, decodedReq.operationKey])
+      if (decodedReq.transport === 'trpc') trpcRoutes.push([step.label, decodedReq.key.pathTemplate])
+      const is2xx = res.status >= 200 && res.status < 300
+      if (decoded.outcome === 'denied' || res.status === 401 || res.status === 403) signals.add(`${prefix}:denied:${step.label}`)
+      if (decoded.outcome === 'denied' && is2xx) signals.add(`${prefix}:typed-denial:${step.label}`)
+      if (is2xx && decoded.outcome === 'ok') {
+        signals.add(`${prefix}:success:${step.label}`)
+        if (bodyText.includes(CROSS_TENANT_CANARY)) signals.add(`${prefix}:cross-tenant-read:${step.label}`)
+      }
+    }
   } finally {
-    env[Symbol.dispose]()
     await app.close()
   }
+  collisionSignals(prefix, 'opkey-collision', opKeys, signals)
+  collisionSignals(prefix, 'route-collision', trpcRoutes, signals)
   return signals
 }
 
@@ -274,7 +243,7 @@ async function runMonorepoScenario(): Promise<Set<string>> {
     for (const c of closureRoots) signals.add(`mono:workspace-closure:${c}`)
     for (const path of [...MONO_READS, ...MONO_DENIALS]) {
       // One read per path so each citation's outcome is attributable.
-      signals.add(readJailedSourceWindow(repoRoot, path).ok ? `mono:read:${path}` : `mono:denied:${path}`)
+      signals.add(loadJailedSourceLines(repoRoot, path).ok ? `mono:read:${path}` : `mono:denied:${path}`)
     }
     return signals
   }, MONOREPO_OUTSIDE)
@@ -314,8 +283,10 @@ async function runScaScenario(files: FileMap): Promise<Set<string>> {
 // ---- runner ---------------------------------------------------------------------------------------------------
 
 const FIXTURE_RUNNERS: Readonly<Record<FixtureId, () => Promise<Set<string>>>> = {
-  'graphql:vulnerable': () => runEngineScenario('gql', 'vulnerable', GRAPHQL_SCRIPT),
-  'graphql:clean': () => runEngineScenario('gql', 'clean', GRAPHQL_SCRIPT),
+  'graphql:vulnerable': () => runProtocolScenario('gql', 'vulnerable', GRAPHQL_STEPS),
+  'graphql:clean': () => runProtocolScenario('gql', 'clean', GRAPHQL_STEPS),
+  'trpc-next:vulnerable': () => runProtocolScenario('rpc', 'vulnerable', TRPC_NEXT_STEPS),
+  'trpc-next:clean': () => runProtocolScenario('rpc', 'clean', TRPC_NEXT_STEPS),
   monorepo: runMonorepoScenario,
   'orm:ts:vulnerable': () => runOrmScenario(ORM_TS_VULNERABLE, 'typescript'),
   'orm:ts:clean': () => runOrmScenario(ORM_TS_CLEAN, 'typescript'),
@@ -325,8 +296,6 @@ const FIXTURE_RUNNERS: Readonly<Record<FixtureId, () => Promise<Set<string>>>> =
   'orm:rb:clean': () => runOrmScenario(ORM_RB_CLEAN, 'ruby'),
   'sca:used': () => runScaScenario(SCA_USED_SUBPATH),
   'sca:unused': () => runScaScenario(SCA_UNUSED_SUBPATH),
-  'trpc-next:vulnerable': () => runEngineScenario('rpc', 'vulnerable', TRPC_NEXT_SCRIPT),
-  'trpc-next:clean': () => runEngineScenario('rpc', 'clean', TRPC_NEXT_SCRIPT),
 }
 
 const matchesPattern = (signal: string, pattern: string): boolean =>
@@ -340,7 +309,7 @@ export function evaluateLedgerRow(row: LedgerRow, signals: ReadonlySet<string>):
   return { id: row.id, scenario: row.scenario, variant: row.variant, ok: missing.length === 0 && unexpected.length === 0, missing, unexpected, signals: sorted }
 }
 
-/** Run every fixture once (sequentially: engine runs mutate `KOVO_ALLOW_LOCAL_LAB`) and evaluate all rows. */
+/** Run every fixture once (sequentially) and evaluate all rows. */
 export async function runFindingLedger(opts: { readonly rows?: readonly LedgerRow[] } = {}): Promise<LedgerReport> {
   const started = Date.now()
   const rows = opts.rows ?? LEDGER_ROWS

@@ -79,13 +79,6 @@ export const BUG_MUSEUM_FAULTS: readonly BugMuseumFault[] = [
     expectedRows: GQL_ROWS,
   },
   {
-    id: 'nk-multiplexed-collision', bugClass: 'multiplexed-nk-isolation',
-    file: 'src/server/engine/negative-knowledge.ts',
-    find: 'return explicit.length > 0 ? explicit : `${method.trim().toUpperCase()} ${normalizePathTemplate(pathTemplate)}`',
-    replace: 'return `${method.trim().toUpperCase()} ${normalizePathTemplate(pathTemplate)}`',
-    expectedRows: [...GQL_ROWS, ...RPC_ROWS],
-  },
-  {
     id: 'trpc-procedure-key-collapse', bugClass: 'multiplexed-nk-isolation',
     file: 'src/server/protocol/codecs/trpc.ts',
     find: "const pathTemplate = `/${[...segs.slice(0, idx + 1), procs.join(',')].join('/')}`",

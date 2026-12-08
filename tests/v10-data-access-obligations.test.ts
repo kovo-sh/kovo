@@ -14,7 +14,7 @@ import { goGormAdapter, javaJpaAdapter, POLYGLOT_ORM_ADAPTERS, rubyActiveRecordA
 import { pythonDjangoSqlaAdapter } from '../src/server/discovery/audit/orm-adapters/python-django-sqla.ts'
 import { tsPrismaTypeormAdapter } from '../src/server/discovery/audit/orm-adapters/ts-prisma-typeorm.ts'
 import { resolveRepoBashPoolSize } from '../src/server/run-safety-budgets.ts'
-import { repoBashReadOnlyViolation, REPO_BASH_READONLY_COMMANDS } from '../src/server/engine/repo-bash.ts'
+import { repoBashReadOnlyViolation } from '../src/server/engine/repo-bash.ts'
 import { diffOrmQueryScoping, type OrmAccessSite } from '../src/server/engine/sibling-guard-diff.ts'
 import { buildStaticRouteMatrix } from '../src/server/engine/static-route-matrix.ts'
 import { isValidatorCall } from '../src/server/engine/static-route-vocab.ts'
@@ -299,9 +299,7 @@ test('static route matrix emits tRPC procedures and NestJS GraphQL resolver oper
 
 // ---- repo_bash ----------------------------------------------------------------------------------------------
 
-test('repo_bash: ast-grep / sg are allowlisted read-only; rewrite / interactive flags are refused; pool is bounded', () => {
-  assert.ok(REPO_BASH_READONLY_COMMANDS.includes('ast-grep'))
-  assert.ok(REPO_BASH_READONLY_COMMANDS.includes('sg'))
+test('repo_bash: ast-grep / sg read-only invocations pass; rewrite / interactive flags are refused; pool is bounded', () => {
   assert.equal(repoBashReadOnlyViolation("ast-grep run --pattern 'findUnique($A)' --lang ts packages"), undefined)
   assert.equal(repoBashReadOnlyViolation("rg -i sg packages | head -5"), undefined, 'sg as an rg argument is not a command')
   for (const cmd of ["sg run -p 'a' -r 'b' src", "ast-grep scan --update-all", "rg x src | sg -i", "ls; ast-grep run -p 'x' --rewrite 'y'"]) {

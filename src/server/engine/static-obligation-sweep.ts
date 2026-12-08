@@ -30,7 +30,6 @@ import {
   type ResolvedStaticObligationFallbackBudget,
 } from '../core/budgets/run-safety-budgets-workload.ts'
 import { classifyTargetClass } from '../target-load-policy.ts'
-import type { AuthXRayReport } from './auth-xray.ts'
 import {
   mapAutorizePool,
   type AutorizeReplayResponse,
@@ -60,7 +59,6 @@ export interface EnrichMatrixSweepRoutesInput {
   readonly obligations?: readonly DataAccessObligation[]
   readonly policyLeads?: readonly MissingRoleGuardLead[]
   readonly sdlOperations?: readonly GraphqlSdlOperation[]
-  readonly precomputedAuthXRay?: AuthXRayReport | null
   /** The session's already-built route IR (`SessionStaticSurface.routeIr`): HTTP records enrich without a repo walk. */
   readonly staticRouteIr?: readonly RouteGuardIRRecord[]
 }
@@ -77,7 +75,6 @@ export interface StaticObligationSweepDeps {
   readonly sdlOperations?: readonly GraphqlSdlOperation[]
   readonly runtimeServerActions?: readonly RuntimeServerAction[]
   readonly repoDir?: string | null
-  readonly precomputedAuthXRay?: AuthXRayReport | null
   readonly staticRouteIr?: readonly RouteGuardIRRecord[]
   readonly secrets?: readonly NamedSecret[]
   /** The seeder's bounded child signal (the pre-swarm stage mints it with the seed-sweep deadline). */
@@ -159,7 +156,7 @@ export function extractRouteHintsFromObligationFile(
 }
 
 /**
- * Shared route enrichment: base routes + precomputed AuthXRay routes / the session's HTTP route IR (never a synchronous
+ * Shared route enrichment: base routes + the session's HTTP route IR (never a synchronous
  * repo re-walk) + policy-lead route hints + static route projection
  * (HTTP routes, tRPC procedures on resolved live mounts, obligation hints, Server Action shapes) + GraphQL mount.
  */
@@ -188,8 +185,6 @@ export function enrichMatrixSweepRoutes(input: EnrichMatrixSweepRoutesInput): Gr
       authoritative: true,
     })
   }
-  for (const r of input.precomputedAuthXRay?.routes ?? [])
-    if (r.path.startsWith('/')) add(r.method, r.path)
   for (const r of input.staticRouteIr ?? []) {
     if (r.protocol !== 'http' || !r.pathTemplate.startsWith('/')) continue
     add(r.method === 'ALL' ? 'GET' : r.method, r.pathTemplate)
@@ -493,7 +488,6 @@ export async function runStaticObligationSweep(
         ...(deps.obligations ? { obligations: deps.obligations } : {}),
         ...(deps.policyLeads ? { policyLeads: deps.policyLeads } : {}),
         ...(deps.sdlOperations ? { sdlOperations: deps.sdlOperations } : {}),
-        ...(deps.precomputedAuthXRay ? { precomputedAuthXRay: deps.precomputedAuthXRay } : {}),
         ...(deps.staticRouteIr ? { staticRouteIr: deps.staticRouteIr } : {}),
       })
     : [...deps.routes]

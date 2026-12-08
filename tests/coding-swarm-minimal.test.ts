@@ -10,38 +10,37 @@ import type {
   RuntimeTranscriptTurn,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { SWARM_BOARD_ENTRY_TEXT_MAX_BYTES } from '../src/server/core/budgets/run-safety-budgets-swarm.ts'
-import {
-  MinimalSwarmBoard,
-  renderBoardDelta,
-} from '../src/server/experiments/coding-swarm-minimal/board.ts'
+import { MinimalSwarmBoard, renderBoardDelta } from '../src/server/engine/coding-swarm/board.ts'
 import { resolveSwarmSessionBriefMaxBytes } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
-import '../src/server/experiments/coding-swarm-minimal/index.ts'
-import { resolveExperimentEngine } from '../src/server/experiments/registry.ts'
+import { codingSwarmEngine } from '../src/server/engine/coding-swarm/minimal-engine.ts'
+import {
+  CODING_SWARM_TOOLS,
+  renderSandboxResult,
+  splitCommandLine,
+} from '../src/server/engine/coding-swarm/tool-surface.ts'
 import { resolveRunWorkerConcurrency } from '../src/server/run-safety-budgets.ts'
 import {
   createSwarmRunLedger,
-  renderSandboxResult,
   runMinimalCodingWorker,
-  splitCommandLine,
-} from '../src/server/experiments/coding-swarm-minimal/worker-loop.ts'
+} from '../src/server/engine/coding-swarm/worker-loop.ts'
 import type {
   MinimalSwarmRuntime,
   SwarmLlmPort,
   SwarmLlmRequest,
   SwarmLlmResponse,
-} from '../src/server/experiments/coding-swarm-minimal/worker-loop.ts'
+} from '../src/server/engine/coding-swarm/worker-loop.ts'
 
 import {
   CODING_SWARM_PROOF_API_PREAMBLE,
   isSwarmNonAuthzOracle,
-} from '../src/server/experiments/swarm-shared.ts'
+} from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import { DEFAULT_PROVE_DIALECTS_CATALOG } from '../src/server/verify/coding-prove/index.ts'
 
 const SCRIPT_SETTLED_ORACLES = [
   ...new Set(DEFAULT_PROVE_DIALECTS_CATALOG.dialects.map(d => d.oracle)),
 ]
 
-const codingSwarmMinimalEngine = resolveExperimentEngine('coding-swarm-minimal').engine
+const codingSwarmMinimalEngine = codingSwarmEngine
 
 const TARGET = 'http://app.test'
 const scratchDirs: string[] = []
@@ -314,15 +313,13 @@ describe('MinimalSwarmBoard', () => {
 })
 
 describe('codingSwarmMinimalEngine', () => {
-  it('ships a manifest matching the engine id and derives areas structurally', async () => {
-    const manifest = JSON.parse(
-      readFileSync(
-        new URL('../src/server/experiments/coding-swarm-minimal/EXPERIMENT.json', import.meta.url),
-        'utf8',
-      ),
-    ) as { id: string }
-    assert.equal(manifest.id, codingSwarmMinimalEngine.id)
-    assert.equal(codingSwarmMinimalEngine.experimental, true)
+  it('is the graduated production engine (one bash tool) and derives areas structurally', async () => {
+    assert.equal(codingSwarmMinimalEngine.id, 'coding-swarm-minimal')
+    assert.notEqual(codingSwarmMinimalEngine.experimental, true)
+    assert.deepEqual(
+      CODING_SWARM_TOOLS.map(t => t.function.name),
+      ['bash'],
+    )
 
     const areasFor = async (over: Partial<MinimalSwarmRuntime>): Promise<string[]> => {
       const llm = mockLlm(() => resp('done'))
@@ -604,7 +601,10 @@ describe('codingSwarmMinimalEngine', () => {
     const f = fakeRuntime(llm.port)
     await assert.rejects(
       codingSwarmMinimalEngine.run(f.rt, { target: TARGET, budgetUsd: 1, maxTurns: 50 }),
-      (err: unknown) => err instanceof AggregateError && /1 failure\(s\)/.test(err.message),
+      // The run-level message carries the failing worker's own reason (never a blind aggregate count).
+      (err: unknown) =>
+        err instanceof AggregateError &&
+        /1 failure\(s\).*aborted: provider rejected request$/.test(err.message),
     )
     assert.equal(f.counters.get('coding_swarm_minimal.worker.failed'), 1)
     assert.equal(f.counters.get('coding_swarm_minimal.stop.worker_failed'), 1)
@@ -697,6 +697,32 @@ describe('runMinimalCodingWorker', () => {
     const r = await runMinimalCodingWorker(opts)
     assert.deepEqual(r.confirmed, [{ oracle: 'bola', subject: 'getUser', receiptId: 'r-1' }])
     assert.equal(opts.board.confirmations()[0]!.receiptId, 'r-1')
+  })
+
+  it('runs sandbox commands at the sandbox repo root, never at the host checkout path', async () => {
+    const llm = mockLlm(c =>
+      c.idx === 0 ? resp('read', [{ command: "sed -n '1,4p' svc/api/users.ts" }]) : resp('done'),
+    )
+    const execs: { command: string; cwd?: string }[] = []
+    const f = fakeRuntime(llm.port, {
+      sandbox: {
+        execBash: async req => {
+          execs.push({ command: req.command, ...(req.cwd !== undefined ? { cwd: req.cwd } : {}) })
+          return {
+            exitCode: 0,
+            stdout: 'ok',
+            stderr: '',
+            timedOut: false,
+            durationMs: 1,
+            signal: null,
+          }
+        },
+      },
+    })
+    const r = await runMinimalCodingWorker(baseOpts(llm.port, f))
+    assert.equal(r.stopReason, 'finished')
+    // `rt.repo.rootDir` ('/repo') is a host path the sandbox does not have: no `cwd` crosses the boundary.
+    assert.deepEqual(execs, [{ command: "sed -n '1,4p' svc/api/users.ts" }])
   })
 
   it('does not retry LLM errors itself (the hosted port owns transient retry)', async () => {

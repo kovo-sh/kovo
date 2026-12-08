@@ -22,7 +22,6 @@ import type { LiveRunGraph, V9LiveMetrics } from '../src/server/engine/live-adap
 import { createV9LiveOracleHandlers } from '../src/server/engine/oracle-tool-handlers.ts'
 import {
   executeVerifyFinding,
-  VERIFY_FINDING_PROMPT_RULE,
   type VerifyFindingOutcome,
 } from '../src/server/engine/tools/verify-finding.ts'
 import { scriptProveVulnClass } from '../src/server/engine/tools/verify-finding-script-hint.ts'
@@ -50,10 +49,7 @@ import {
   VERIFY_RPC_SOCKET_NAME,
   VERIFY_RPC_TOKEN_NAME,
 } from '../src/server/verify/rpc/verify-rpc.ts'
-import {
-  UNIVERSAL_PROVE_SDK_METHODS,
-  VERIFY_FINDING_MODE_D_PROVE_GUIDE,
-} from '../src/server/verify/script/plain-reproducer-shim.ts'
+import { UNIVERSAL_PROVE_SDK_METHODS } from '../src/server/verify/script/plain-reproducer-shim.ts'
 import { prepareVerifyScript } from '../src/server/verify/script/verify-runner.ts'
 import { runVerifyScript } from '../worker/bridge.ts'
 import { UNIVERSAL_PROVE_OPS, VerifyContext } from '../worker/kovo_verify/kovo_verify.ts'
@@ -506,21 +502,10 @@ test(
   },
 )
 
-test('SDK surface parity: the staged-SDK bridge, the plain reproducer runtime and the Mode D prompt teach the same ctx.prove.* methods', async () => {
+test('SDK surface parity: the staged-SDK bridge and the plain reproducer runtime expose the same ctx.prove.* methods', async () => {
   for (const m of UNIVERSAL_PROVE_SDK_METHODS) {
     assert.equal(UNIVERSAL_PROVE_OPS[m], `prove.${m}`, `ctx.prove.${m} forwards to prove.${m}`)
-    assert.ok(
-      VERIFY_FINDING_MODE_D_PROVE_GUIDE.includes(`ctx.prove.${m}(`),
-      `Mode D guide teaches ctx.prove.${m}`,
-    )
   }
-  assert.ok(VERIFY_FINDING_MODE_D_PROVE_GUIDE.includes('ctx.promoteCapability('))
-  assert.ok(VERIFY_FINDING_PROMPT_RULE.endsWith(VERIFY_FINDING_MODE_D_PROVE_GUIDE))
-  assert.equal(
-    VERIFY_FINDING_MODE_D_PROVE_GUIDE.split('\n').length,
-    6,
-    'the Mode D guide stays a concise 6-line rule',
-  )
   const calls: Array<{ op: string; args: Record<string, unknown> }> = []
   const { ctx } = createReproducerContext({
     context: { runId: 'run-parity', targetOrigins: ['http://127.0.0.1:9'] },

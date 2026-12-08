@@ -1,13 +1,12 @@
 /**
  * Route-IR NestJS resolver detection by root-operation method decorators (composed class decorators, no literal
  * `@Resolver`) and import-graph `guardOrigins` on every record family (NestJS, Next.js App Router, tRPC; HTTP
- * mounts untouched), feeding Code Auditor Tier-A trust missions.
+ * mounts untouched).
  */
 import assert from 'node:assert/strict'
 import test, { describe } from 'node:test'
 import { extractRouteGuardIR } from '../src/server/discovery/route-ir/index.ts'
 import type { RouteGuardIRRecord, RouteIRResult } from '../src/server/discovery/route-ir/index.ts'
-import { planCodeAuditorMissions } from '../src/server/engine/code-auditor-missions.ts'
 
 const run = (files: Record<string, string>): RouteIRResult =>
   extractRouteGuardIR({ files: new Map(Object.entries(files)) })
@@ -71,19 +70,6 @@ describe('NestJS resolver classes behind composed decorators', () => {
     const plain = res.records.some(r => r.sourceFile === 'src/engine/plain.service.ts')
     assert.ok(!plain, 'undecorated service class is not a resolver')
   })
-
-  test('guardOrigins light up Code Auditor Tier-A trust missions', () => {
-    const plan = planCodeAuditorMissions(
-      { entries: [] },
-      { routeIr: run(files).records, sinkHypotheses: [] },
-    )
-    assert.ok(plan.byTier.A >= 1)
-    const trustFiles = plan.missions
-      .filter(m => m.tier === 'A')
-      .flatMap(m => m.targets.map(t => t.file))
-    assert.ok(trustFiles.includes('src/engine/guards/workspace-auth.guard.ts'))
-    assert.ok(trustFiles.includes('src/engine/guards/admin-panel.guard.ts'))
-  })
 })
 
 describe('Next.js App Router + tRPC', () => {
@@ -117,11 +103,6 @@ describe('Next.js App Router + tRPC', () => {
     const remove = find(res, 'trpc:MUTATION #trpc:remove')
     assert.equal(remove.guardOrigins?.length, remove.guardChain.length)
     assert.equal(remove.guardOrigins?.[0]?.file, 'src/server/trpc.ts')
-    const plan = planCodeAuditorMissions(
-      { entries: [] },
-      { routeIr: res.records, sinkHypotheses: [] },
-    )
-    assert.ok(plan.byTier.A >= 1)
   })
 
   test('records that already carry origins (HTTP mount chains) are untouched; unguarded records stay bare', () => {

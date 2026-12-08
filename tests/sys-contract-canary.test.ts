@@ -107,27 +107,18 @@ import {
   scanTextForContamination,
 } from '../scripts/check-v8-contamination.ts'
 import { SECURITY_GUARD_ENTRY_REGISTRY } from '../scripts/check-security-optional.ts'
-import { expandOption7ToolNames, OPTION7_PI_TOOLS, option7ActiveTools } from '../src/server/engine/live-turn-driver.ts'
+import { REPRODUCER_STEP_SCHEMA } from '../src/server/engine/captured-fork-source.ts'
+import { CODING_SWARM_TOOLS } from '../src/server/engine/coding-swarm/tool-surface.ts'
+import { OPTION7_PI_TOOLS, option7ActiveTools } from '../src/server/engine/live-turn-driver.ts'
 import { armOnlyPrincipalIdsOf } from '../src/server/engine/prompt-views.ts'
-import { buildReplScript, RUN_SANDBOX_SCRIPT_PI_TOOL } from '../src/server/engine/sandbox-repl.ts'
-import { HTTP_SEND_TOOL } from '../src/server/engine/tools/registry.ts'
-import { EXPLORE_RPC_OPS } from '../src/server/verify/rpc/explore-rpc.ts'
-import { buildAppKnowledgeIndex } from '../src/server/engine/app-knowledge-index.ts'
-import { SwarmBlackboard } from '../src/server/engine/swarm-blackboard.ts'
-import { buildSwarmHunterPrompt, runSwarmWorkerLoop } from '../src/server/engine/swarm-worker.ts'
-import type { ContextMessage } from '../src/server/engine/context-fork.ts'
-import { applyPreLiveCacheBreakpoint } from '../src/server/runtime/llm/provider-core-stream.ts'
 import {
   ALL_VERIFY_FINDING_ORACLES,
-  VERIFY_FINDING_PI_TOOL,
-  VERIFY_FINDING_PROMPT_RULE,
   type LiveVerifyFindingDeps,
 } from '../src/server/engine/tools/verify-finding.ts'
 import { PROMOTE_CAPABILITY_RPC_OP, UNIVERSAL_PROVE_OPS, VerifyContext } from '../worker/kovo_verify/kovo_verify.ts'
 import {
   NON_AUTHZ_PROVE_SDK_METHODS,
   UNIVERSAL_PROVE_SDK_METHODS,
-  VERIFY_FINDING_MODE_D_PROVE_GUIDE,
   withReproducerPrimitives,
 } from '../src/server/verify/script/plain-reproducer-shim.ts'
 import { NON_AUTHZ_ORACLE_IDS, nonAuthzScriptUsageHint } from '../src/server/verify/compiler/non-authz-trace-verify.ts'
@@ -1598,24 +1589,7 @@ test('Check 8: All terminalVulnClass/vulnClass examples in agent-prompts resolve
   // still swept so any future terminalVulnClass example must resolve.
 })
 
-test('Check 9: C17 — http_send exposes arm, run_sandbox_script/spawn_worker/read_source/grep_source schemas match contracts, and armOnlyPrincipalIdsOf partitions arm-only principals', () => {
-  type JsonSchemaNode = { readonly properties?: Readonly<Record<string, JsonSchemaNode>>; readonly items?: JsonSchemaNode; readonly additionalProperties?: unknown }
-  const schemaOf = (name: string): JsonSchemaNode => {
-    const tool = OPTION7_PI_TOOLS.find(t => t.name === name)
-    assert.ok(tool, `${name} must be registered in OPTION7_PI_TOOLS`)
-    return tool.parameters as unknown as JsonSchemaNode
-  }
-  const http = schemaOf('http_send')
-  assert.ok(http.properties?.arm, 'http_send schema must expose `arm` (setup|control) — the coordinator dispatchCtx reads action.arm')
-  assert.ok(OPTION7_PI_TOOLS.find(t => t.name === 'http_send')!.description.includes('arm: "setup" | "control"'))
-
-  const repl = schemaOf('run_sandbox_script')
-  assert.ok(repl.properties?.code, 'run_sandbox_script schema must expose `code`')
-  assert.deepEqual(OPTION7_PI_TOOLS.find(t => t.name === 'run_sandbox_script'), RUN_SANDBOX_SCRIPT_PI_TOOL)
-
-  const spawn = schemaOf('spawn_worker')
-  assert.ok(spawn.properties?.brief, 'spawn_worker schema must expose `brief`')
-
+test('Check 9: armOnlyPrincipalIdsOf partitions arm-only principals', () => {
   const principals = [
     { id: 'anon', tenantId: 'public', role: 'unauthenticated', privilegeTier: 'anon' as const, authState: 'active' as const, multiTenant: false },
     { id: 'org_a_owner', tenantId: 'org-a', role: 'owner', privilegeTier: 'high' as const, authState: 'active' as const, multiTenant: false },
@@ -1623,140 +1597,28 @@ test('Check 9: C17 — http_send exposes arm, run_sandbox_script/spawn_worker/re
   ]
   const allowedPrincipalIds = ['anon', 'anonymous', 'org_b_owner']
   assert.deepEqual(armOnlyPrincipalIdsOf(principals, allowedPrincipalIds), ['org_a_owner'])
-  assert.ok(OPTION7_PI_TOOLS.find(t => t.name === 'read_source')!.description.includes('up to 800 numbered lines / 48 KB per call'))
-  const grep = schemaOf('grep_source')
-  const grepDescription = OPTION7_PI_TOOLS.find(t => t.name === 'grep_source')!.description
-  assert.ok(grep.properties?.regex && grepDescription.includes('regex: true'), 'grep_source regex mode: schema <-> description')
 })
 
-test('Check 10: C17 — verify_finding schema <-> prompt rule parity and the static tool surface never offers an undeclared tool', () => {
-  const schema = VERIFY_FINDING_PI_TOOL.parameters as unknown as { readonly properties: Readonly<Record<string, unknown>> }
-  for (const key of ['scriptRunId', 'exchangeIds', 'reproducer', 'script', 'oracle', 'handlerRef', 'siblingRef']) {
-    assert.ok(key in schema.properties, `verify_finding schema must expose key ${key}`)
-    assert.ok(
-      VERIFY_FINDING_PI_TOOL.description.includes(key) || VERIFY_FINDING_PROMPT_RULE.includes(key),
-      `verify_finding docs must mention ${key}`,
-    )
-  }
+test('Check 10: C17 — verify_finding dispatches every core oracle family', () => {
   assert.ok(ALL_VERIFY_FINDING_ORACLES.includes('tenancy_canary'))
   assert.ok(ALL_VERIFY_FINDING_ORACLES.includes('intra_tenant_rbac_bfla'))
   assert.ok(ALL_VERIFY_FINDING_ORACLES.includes('ssti'))
   assert.ok(ALL_VERIFY_FINDING_ORACLES.includes('sqli_boolean'))
   assert.ok(ALL_VERIFY_FINDING_ORACLES.includes('ssrf'))
-  const registered = OPTION7_PI_TOOLS.find(t => t.name === VERIFY_FINDING_PI_TOOL.name)
-  assert.deepEqual(registered, VERIFY_FINDING_PI_TOOL, 'OPTION7_PI_TOOLS must register VERIFY_FINDING_PI_TOOL verbatim')
-  const declared = new Set(OPTION7_PI_TOOLS.map(t => t.name))
-  const swarmTurn = ['http_send', 'inspect_exchange', 'run_sandbox_script', 'verify_finding', 'spawn_worker', 'complete']
-  for (const t of expandOption7ToolNames(swarmTurn)) assert.ok(declared.has(t), `surface tool ${t} must be declared in OPTION7_PI_TOOLS`)
-  for (const retired of ['verify_chain', 'verify_claim', 'run_experiment', 'submit_verify_script', 'verify_corroborated', 'prove_hypothesis', 'fork_branch', 'submit_specialist_leads']) {
-    assert.equal(declared.has(retired), false, `retired legacy tool ${retired} must not exist in OPTION7_PI_TOOLS`)
-  }
 })
 
-test('Check 11: C17 — end-to-end verify_finding exposure: live-turn-driver tool schemas AND swarm-worker system prompt both carry verify_finding', async () => {
-  const swarmTurn = ['http_send', 'inspect_exchange', 'run_sandbox_script', 'verify_finding', 'mint_canary', 'complete']
-  const offered = option7ActiveTools(swarmTurn)
-  const offeredVerify = offered.find(t => t.name === VERIFY_FINDING_PI_TOOL.name)
-  assert.deepEqual(offeredVerify, VERIFY_FINDING_PI_TOOL, '(a) live-turn-driver must send VERIFY_FINDING_PI_TOOL verbatim')
-  const systems: string[] = []
-  await runSwarmWorkerLoop({
-    spec: { workerId: 'scout-1', role: 'scout', brief: 'Map the world.', maxTurns: 1 },
-    driver: async req => {
-      systems.push(req.system)
-      return { actions: [{ tool: 'complete', summary: 'done' }] }
-    },
-    executeTool: async () => 'ok',
-    host: {
-      blackboard: new SwarmBlackboard(),
-      knowledge: buildAppKnowledgeIndex({ routes: [] }),
-      routeCatalog: '',
-      spawnWorker: () => ({ accepted: false, reason: 'canary' }),
-      isOriginQuarantined: () => false,
-      turnBudgetExhausted: () => false,
-    },
-    onTurn: () => {},
-  })
-  assert.equal(systems.length, 1, '(b) the swarm worker must run exactly one turn')
-  assert.ok(systems[0]!.includes(VERIFY_FINDING_PROMPT_RULE), '(b) swarm-worker system prompt must render VERIFY_FINDING_PROMPT_RULE')
+test('Check 11: C38 — the live driver offers exactly CODING_SWARM_TOOLS, verbatim per turn', () => {
+  const declared = OPTION7_PI_TOOLS.map(t => t.name)
+  assert.deepEqual(declared, CODING_SWARM_TOOLS.map(t => t.function.name), 'OPTION7_PI_TOOLS mirrors CODING_SWARM_TOOLS')
+  for (const retired of ['http_send', 'verify_finding', 'run_sandbox_script', 'spawn_worker', 'read_source', 'emit_blueprint', 'complete']) {
+    assert.equal(declared.includes(retired), false, `retired Option-7 tool ${retired} must not exist in OPTION7_PI_TOOLS`)
+  }
+  assert.deepEqual(option7ActiveTools(['bash']).map(t => t.name), ['bash'])
   assert.deepEqual(option7ActiveTools([]), [], 'empty tool turns offer no schemas')
-  const perTurn = [
-    ['http_send', 'verify_finding'],
-    ['http_send', 'run_sandbox_script', 'verify_finding'],
-    swarmTurn,
-  ].map(t =>
-    option7ActiveTools(t)
-      .map(x => x.name)
-      .filter(n => !['http_send', 'mint_canary', 'complete', 'run_sandbox_script'].includes(n))
-      .sort(),
-  )
-  for (const s of perTurn) assert.deepEqual(s, perTurn[0], 'static surface: verify companion tools stay stable across turns')
+  assert.deepEqual(option7ActiveTools(['http_send', 'verify_finding']), [], 'an undeclared tool name is never offered')
 })
 
-test('Check 12: C21 W1-B — hyp/* + proto/* unit kickoffs only name REPL helpers the run_sandbox_script contract declares; no wb-audit units', () => {
-  const sink = {
-    id: 'sink_c12', family: 'orm_tenant_scope' as const, kind: 'unscoped_orm_access' as const, file: 'src/a.ts', line: 3,
-    entrypointFile: 'src/a.ts', entrypointLine: 1, entrypointKind: 'http' as const, operationKey: 'http:POST /api/a',
-    hops: 0, unboundParams: ['id'], codeSlice: '', suggestedOracle: 'tenancy_canary', summary: 'unscoped write',
-  }
-  const knowledge = buildAppKnowledgeIndex({
-    routes: [{ routeKey: 'k', origin: 'https://a.test', method: 'POST', pathTemplate: '/api/a', authSchemes: [], isMutation: true, isAuthInfra: false, authoritative: true }],
-    staticSurface: { routeIr: [], sinkHypotheses: [sink], serverActions: { sourceOnly: [] } },
-  })
-  const declared = RUN_SANDBOX_SCRIPT_PI_TOOL.description
-  for (const module of ['hyp/orm_tenant_scope/api/a', 'proto/rest', 'api/a']) {
-    const { kickoff, dossier } = buildSwarmHunterPrompt(
-      { workerId: 'hunter-1', role: 'hunter', brief: 'b', maxTurns: 1, focus: { origin: 'https://a.test', module } },
-      knowledge,
-    )
-    const text = String(kickoff.content)
-    for (const helper of new Set(text.match(/ctx\.[A-Za-z]+/g) ?? [])) {
-      assert.ok(declared.includes(`${helper}(`), `${module} kickoff names ${helper} but run_sandbox_script does not declare it`)
-    }
-    assert.ok(text.includes('verify_finding'), `${module} kickoff must route anomalies to verify_finding`)
-    assert.ok(!text.includes('wb-audit/'), `${module} kickoff must not reference retired wb-audit units`)
-    assert.equal(dossier?.total, 1, `${module} binds the unit's sink dossier`)
-  }
-})
-
-
-test('Check 13: C22 — worker live tail <-> provider KV breakpoint contract: kickoff frozen at messages[0], breakpoint before the volatile tail', async () => {
-  const sent: (readonly ContextMessage[])[] = []
-  await runSwarmWorkerLoop({
-    spec: { workerId: 'hunter-1', role: 'hunter', brief: 'b', maxTurns: 3 },
-    driver: async req => {
-      sent.push(req.messages)
-      return { actions: [{ tool: 'read_source', path: `f${req.turn}.ts` }], usage: { actualInputTokens: 1_000 + req.turn } }
-    },
-    executeTool: async () => '{"ok":true}',
-    host: {
-      blackboard: new SwarmBlackboard(),
-      knowledge: buildAppKnowledgeIndex({ routes: [] }),
-      routeCatalog: '',
-      spawnWorker: () => ({ accepted: false, reason: 'canary' }),
-      isOriginQuarantined: () => false,
-      turnBudgetExhausted: () => false,
-    },
-    onTurn: () => {},
-  })
-  assert.equal(sent.length, 3)
-  assert.equal(new Set(sent.map(m => m[0]!.content)).size, 1, 'the Turn-1 kickoff is byte-frozen in messages[0]')
-  for (const msgs of sent) {
-    // The provider wire rewrite keys on the worker's live-tail prefix: the anthropic breakpoint must move OFF it.
-    type Wire = Record<string, unknown>
-    const wire: Wire[] = msgs.map(m => ({ role: m.role === 'tool' ? 'user' : m.role, content: m.content }))
-    const liveText = String(wire.at(-1)!.content)
-    wire[wire.length - 1] = { role: 'user', content: [{ type: 'text', text: liveText, cache_control: { type: 'ephemeral' } }] }
-    applyPreLiveCacheBreakpoint(wire)
-    const tail = wire.at(-1)!.content as Array<Record<string, unknown>>
-    assert.ok(!('cache_control' in tail[0]!), 'the volatile live tail never carries the conversation breakpoint')
-    const marked = wire
-      .slice(0, -1)
-      .some(m => Array.isArray(m.content) && (m.content as Wire[]).some(b => 'cache_control' in b))
-    assert.ok(marked, 'the breakpoint lands on the last memorized message before the live tail')
-  }
-})
-
-test('Check 14: C23 — Mode D ctx.prove.* / ctx.promoteCapability: prompt guide <-> staged-SDK bridge <-> plain runtime <-> VerifyRpcServer dispatch never drift', async () => {
+test('Check 14: C23 — ctx.prove.* / ctx.promoteCapability: SDK bridge <-> plain runtime <-> VerifyRpcServer never drift', async () => {
   const bridged = withReproducerPrimitives('export default async function (ctx) { return ctx.summary({ title: "t" }) }')
   // One SDK implementation: ctx.prove.* / ctx.promoteCapability are native VerifyContext members (shared with reproducer.ts).
   assert.ok(!bridged.includes('prove.') && !bridged.includes(PROMOTE_CAPABILITY_RPC_OP), 'the bridge never re-implements ctx.prove.*')
@@ -1776,7 +1638,6 @@ test('Check 14: C23 — Mode D ctx.prove.* / ctx.promoteCapability: prompt guide
     assert.equal(unsupported(await rpcCall(rpc, 'prove.notAProof', {})), true, 'control: unknown ops stay unsupported')
     for (const m of UNIVERSAL_PROVE_SDK_METHODS) {
       const op = `prove.${m}`
-      assert.ok(VERIFY_FINDING_MODE_D_PROVE_GUIDE.includes(`ctx.prove.${m}(`), `Mode D guide must teach ctx.prove.${m}`)
       assert.equal(UNIVERSAL_PROVE_OPS[m], op, `staged-SDK ctx.prove.${m} must send ${op}`)
       assert.equal(unsupported(await rpcCall(rpc, op, {})), false, `VerifyRpcServer must dispatch ${op}`)
     }
@@ -1785,29 +1646,6 @@ test('Check 14: C23 — Mode D ctx.prove.* / ctx.promoteCapability: prompt guide
     assert.ok((promote.error ?? '').includes('host-witnessed'), 'VerifyRpcServer dispatches promoteCapability (fail-closed on unknown exchanges)')
   } finally {
     await rpc.close()
-  }
-  assert.ok(VERIFY_FINDING_PROMPT_RULE.includes(VERIFY_FINDING_MODE_D_PROVE_GUIDE), 'the rendered verify_finding rule carries the Mode D guide')
-  const idiom = /- Mode D idiom: EVERY script must call >=1 ctx\.prove\.\*[^\n]*\n {2}export default async function \(ctx\) \{\n {4}await ctx\.prove\.isolation\(\{[^\n]*\n {2}\}\n/
-  const idiomAt = VERIFY_FINDING_PROMPT_RULE.search(idiom)
-  assert.ok(idiomAt >= 0, 'verify_finding rule renders the crisp 3-line Mode D ctx.prove.* idiom')
-  assert.ok(idiomAt < VERIFY_FINDING_PROMPT_RULE.indexOf(VERIFY_FINDING_MODE_D_PROVE_GUIDE), 'the idiom leads the Mode D guide')
-  const idiomLine = VERIFY_FINDING_PROMPT_RULE.slice(idiomAt).split('\n').slice(0, 4).join('\n')
-  for (const m of UNIVERSAL_PROVE_SDK_METHODS) assert.ok(idiomLine.includes(m), `Mode D idiom names ctx.prove.${m}`)
-  assert.ok(VERIFY_FINDING_PI_TOOL.description.includes('ctx.promoteCapability'), 'verify_finding schema description names ctx.promoteCapability')
-  assert.equal(VERIFY_FINDING_MODE_D_PROVE_GUIDE.split('\n').length, 6, 'Mode D guide stays a concise 6-line rule')
-})
-
-test('Check 15: C24 W0-F — ExploreRpcServer ops <-> container ctx prelude <-> run_sandbox_script description never drift', () => {
-  const prelude = buildReplScript('return 1')
-  for (const op of EXPLORE_RPC_OPS.filter(o => o !== 'ctx.hello')) {
-    assert.ok(prelude.includes(`__kovoRpc('${op}'`), `the container prelude must call ${op}`)
-  }
-  const declared = RUN_SANDBOX_SCRIPT_PI_TOOL.description
-  for (const helper of ['ctx.captured(', 'ctx.replay(', 'ctx.trpc(', 'ctx.ids(']) {
-    assert.ok(declared.includes(helper), `run_sandbox_script description must declare ${helper}`)
-  }
-  for (const key of ['captureId', 'persona', 'patch', 'anomalyOnly', 'concreteBody', 'replayHeaders']) {
-    assert.ok(declared.includes(key), `run_sandbox_script description must document ${key}`)
   }
 })
 
@@ -1846,7 +1684,7 @@ test('Check 16: non-AuthZ script hints <-> staged-SDK ctx.prove.* <-> host diffe
   assert.ok(decodeURIComponent(String(probe.path)).includes('{{expr}}'), 'probe carries the host {{expr}} placeholder')
 })
 
-test('Check 17: C26 W1 — every ctx.prove.* RPC op forks { captureId }; http_send / reproducer fork captures', async () => {
+test('Check 17: C26 W1 — every ctx.prove.* RPC op forks { captureId }; reproducer steps fork captures', async () => {
   const PROVE_RPC_OPS = ['prove.accessBoundary', 'prove.isolation', 'prove.persistedMutation', 'prove.mutation', 'prove.headerContract',
     'prove.revocation', 'prove.conservation', 'prove.differential', 'prove.oob', 'prove.race', 'prove.injection', 'prove.signedUrlMint',
     'prove.fileBoundary', 'prove.authTakeover', 'prove.bindingHijack', 'prove.artifactReplay']
@@ -1868,30 +1706,13 @@ test('Check 17: C26 W1 — every ctx.prove.* RPC op forks { captureId }; http_se
   } finally {
     await rpc.close()
   }
-  const send = HTTP_SEND_TOOL.parameters.properties as Record<string, unknown>
-  for (const k of ['forkFrom', 'patch', 'swapEntityId']) assert.ok(k in send, `http_send schema declares ${k}`)
-  assert.ok(HTTP_SEND_TOOL.description.includes('forkFrom'), 'http_send description teaches forkFrom')
-  const step = JSON.stringify((VERIFY_FINDING_PI_TOOL.parameters.properties as Record<string, unknown>).reproducer)
+  const step = JSON.stringify(REPRODUCER_STEP_SCHEMA)
   for (const k of ['captureId', 'patch', 'swapEntityId']) assert.ok(step.includes(`"${k}"`), `reproducer step schema declares ${k}`)
-  assert.ok(VERIFY_FINDING_PI_TOOL.description.includes('arm spec also accepts {captureId'), 'verify_finding teaches prove captureId arms')
 })
 
 type RequiredKeysOf<T> = { [K in keyof T]-?: object extends Pick<T, K> ? never : K }[keyof T]
 
-test('Check 18: C32 seam audit — typed tool errors, live verify_finding premise deps, repo-root rebind normalization', async () => {
-  const { formatToolError } = await import('../src/server/engine/option7-tools.ts')
-  const { BrokerDenied } = await import('../src/server/boundary/transport/broker-types.ts')
-  const { SyntheticWireTargetError } = await import('../src/server/protocol/wire-target.ts')
-  const ctx = {} as Parameters<typeof formatToolError>[0]
-  const summary = (err: unknown): { errorCode: string; hint: string } =>
-    JSON.parse(formatToolError(ctx, 'http_send', err)) as { errorCode: string; hint: string }
-  const fragment = summary(new BrokerDenied('HTTP wire paths must not include a #fragment.', 'url_fragment_forbidden'))
-  assert.equal(fragment.errorCode, 'url_fragment_forbidden', 'typed code, never the generic BROKER_DENIED scope hint')
-  assert.ok(fragment.hint.includes('real HTTP mount'), 'hint teaches the real mount + body')
-  for (const errorCode of ['SYNTHETIC_OPKEY_NEEDS_GQL_BODY', 'SYNTHETIC_OPKEY_MALFORMED'] as const) {
-    const out = summary(new SyntheticWireTargetError({ ok: false, errorCode, message: 'm', hint: 'h' }))
-    assert.deepEqual([out.errorCode, out.hint], [errorCode, 'h'], `${errorCode} is the structured code`)
-  }
+test('Check 18: C32 seam audit — live verify_finding premise deps, repo-root rebind normalization', async () => {
   // Compile-time seam pin (`satisfies LiveVerifyFindingDeps` in live-adapters): the live seam MUST forward the run's
   // LiveRoleDenialLedger, projected CAM guard anchors and trace counter sink (optional only on the isolated deps).
   const liveRequired: readonly RequiredKeysOf<LiveVerifyFindingDeps>[] = ['liveRoleDenialLedger', 'camGuardAnchors', 'count']

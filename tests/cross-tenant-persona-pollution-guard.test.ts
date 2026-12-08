@@ -2,23 +2,15 @@
  * Cross-tenant persona-grant pollution guard (zero-FP `tenancy_canary` hardening).
  *
  * A privileged persona of tenant X that legitimately adds a scan persona of tenant Y into X makes every later
- * cross-tenant read of X by Y authorized. Layer A (`ExploreRpcServer`) refuses such writes with 0 target egress;
- * Layer B (`replayTraceWithHostCanaries`) fails closed when a prior 2xx grant poisoned the victim/attacker pair, while
- * a genuine cross-tenant IDOR with no prior grant still confirms and attacker-side membership probes stay allowed.
+ * cross-tenant read of X by Y authorized. Layer B (`replayTraceWithHostCanaries`) fails closed when a prior 2xx grant
+ * poisoned the victim/attacker pair, while a genuine cross-tenant IDOR with no prior grant still confirms and
+ * attacker-side membership probes stay allowed.
  */
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import test from 'node:test'
-import { CROSS_PERSONA_MEMBERSHIP_GRANT_BLOCKED } from '../src/server/boundary/cross-tenant-self-grant-guard.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import {
-  createLocalLoopbackReplBackend,
-  createSandboxReplPool,
-  runSandboxScript,
-} from '../src/server/engine/sandbox-repl.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { settleKernelVerdict } from '../src/server/verify/compiler/trace-to-kernel.ts'
 import {
@@ -26,10 +18,6 @@ import {
   tenantPairTaintSource,
 } from '../src/server/verify/compiler/trace-witness-replayer.ts'
 import type { LiveChoreographTransport } from '../src/server/verify/inline/verify-auto-choreograph.ts'
-import {
-  CROSS_TENANT_PERSONA_INVITE_BLOCKED,
-  ExploreRpcServer,
-} from '../src/server/verify/rpc/explore-rpc.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -147,84 +135,6 @@ function personasFor(origin: string, headerAuth: boolean): Map<string, ResolvedP
     ]),
   )
 }
-
-function exploreHarness(origin: string, port: number) {
-  const factLog = new HostFactLog()
-  const grant: Grant = {
-    origin,
-    tier: 3,
-    allowLocalLab: true,
-    allowedPorts: [port],
-    maxRpsPerOrigin: 1000,
-    personas: personasFor(origin, true),
-    canRead: candidate => candidate === origin,
-    audit: () => {},
-  }
-  const pool = createSandboxReplPool({
-    backend: createLocalLoopbackReplBackend(),
-    assignmentId: 'persona-grant-guard',
-    runId: 'run-persona-grant-guard',
-    capacity: 1,
-    createServer: () =>
-      new ExploreRpcServer({
-        broker: new RequestBroker(),
-        grant,
-        runId: 'run-persona-grant-guard',
-        assignmentId: 'persona-grant-guard',
-        targetOrigins: [origin],
-        factLog,
-      }),
-  })
-  return { pool, factLog }
-}
-
-const signal = () => AbortSignal.timeout(15_000)
-
-test('Layer A: privileged org_b_owner adding org_a_owner is refused with 0 target egress', async t => {
-  const app = await startApp(t)
-  const { pool, factLog } = exploreHarness(app.origin, app.port)
-  t.after(() => pool.close())
-  const code = `async function (ctx) {
-    const out = []
-    for (const ref of ['org_a_owner', 'ALICE@A.TEST']) {
-      try {
-        const r = await ctx.http({ method: 'POST', path: '/api/org/users', persona: 'org_b_owner', json: { loginOrEmail: ref, role: 'Viewer' } })
-        out.push('sent:' + r.status)
-      } catch (e) { out.push(String(e && e.message || e)) }
-    }
-    return out
-  }`
-  const res = await runSandboxScript(pool, { code }, signal())
-  assert.equal(res.ok, true, res.error ?? res.stderr)
-  const out = res.result as string[]
-  assert.equal(out.length, 2)
-  for (const msg of out) assert.ok(msg.includes(CROSS_TENANT_PERSONA_INVITE_BLOCKED), msg)
-  assert.equal(app.hits(), 0, 'blocked grant never reaches the target')
-  assert.equal(res.exchanges.length, 0)
-  assert.equal(factLog.size, 0)
-})
-
-test('Layer A: any tenant persona (incl. org_a_member) naming a foreign persona is refused; same-tenant adds and PATCH by email are allowed', async t => {
-  const app = await startApp(t)
-  const { pool, factLog } = exploreHarness(app.origin, app.port)
-  t.after(() => pool.close())
-  const code = `async function (ctx) {
-    let probe
-    try {
-      probe = (await ctx.http({ method: 'POST', path: '/api/org/users', persona: 'org_a_member', json: { loginOrEmail: 'org_b_owner' } })).status
-    } catch (e) { probe = String(e && e.message || e).includes('${CROSS_PERSONA_MEMBERSHIP_GRANT_BLOCKED}') ? 'refused' : String(e) }
-    const self = await ctx.http({ method: 'POST', path: '/api/org/users', persona: 'org_a_owner', json: { loginOrEmail: 'amy@a.test' } })
-    const patch = await ctx.http({ method: 'PATCH', path: '/api/v2/users', persona: 'org_b_owner', json: { email: 'alice@a.test', name: 'x' } })
-    return [probe, self.status, patch.status]
-  }`
-  const res = await runSandboxScript(pool, { code }, signal())
-  assert.equal(res.ok, true, res.error ?? res.stderr)
-  assert.deepEqual(res.result, ['refused', 200, 404])
-  assert.equal(app.hits(), 2, 'refused probe never reaches the target')
-  assert.equal(factLog.size, 2)
-  assert.equal(tenantPairTaintSource(factLog, 'org-a', 'org-b') !== null, false)
-  assert.equal(tenantPairTaintSource(factLog, 'org-b', 'org-a') !== null, false)
-})
 
 function transportFor(): LiveChoreographTransport {
   let n = 0

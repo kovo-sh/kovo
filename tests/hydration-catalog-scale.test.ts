@@ -2,7 +2,7 @@
 // fixed micro-caps. The static-obligation sweep hydrates far more than the old 48-request ceiling over bounded lanes
 // (6 local / 2 external) with input-ordered vault commits and a structured truncation event; the wire catalog keeps one
 // exemplar per (persona, op) for 500+-op monorepos (0 evictions) up to a 2,048 ceiling; the stored-exchange backfill
-// fans out past the store's page clamp; and the swarm exchange index resolves references exactly like a linear scan.
+// fans out past the store's page clamp.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
@@ -12,10 +12,7 @@ import {
   STORED_EXCHANGE_BACKFILL_BUDGET,
   WIRE_CATALOG_EXEMPLAR_BUDGET,
 } from '../src/server/core/budgets/run-safety-budgets-workload.ts'
-import { ArmedExchangeIndex } from '../src/server/engine/armed-exchange-index.ts'
 import { CapturedWireVault } from '../src/server/engine/captured-wire-vault.ts'
-import { executeInspectExchange } from '../src/server/engine/option7-tool-executors.ts'
-import { parseResponseJson, type ArmedExchangeRecord } from '../src/server/engine/option7-tools.ts'
 import type { GridPrincipal, GridRoute } from '../src/server/engine/proxy-grid.ts'
 import { hydrateWireCatalogFromStoredExchanges } from '../src/server/engine/run-world-state.ts'
 import { runStaticObligationSweep } from '../src/server/engine/static-obligation-sweep.ts'
@@ -265,85 +262,4 @@ test('stored-exchange backfill requests the 600-row budget and fans out per orig
     saturatedScopes: 2,
     pagesRead: 3,
   })
-})
-
-test('ArmedExchangeIndex resolves references exactly like the first-match linear scan', () => {
-  const log: ArmedExchangeRecord[] = []
-  const index = new ArmedExchangeIndex()
-  for (let seq = 1; seq <= 3000; seq++) {
-    const raw = seq % 5 === 0 ? `h${seq % 37}` : seq % 7 === 0 ? `ex_${seq - 3}` : ''
-    const exchangeId = raw && !index.has(raw) ? raw : `ex_${seq}`
-    const rec: ArmedExchangeRecord = {
-      exchangeId,
-      ...(raw ? { hostExchangeId: raw } : {}),
-      seq,
-      origin: LOCAL,
-      method: 'GET',
-      path: `/p/${seq}`,
-      status: 200,
-    }
-    log.push(rec)
-    index.add(rec)
-  }
-  const refs = [...new Set(log.flatMap(e => [e.exchangeId, e.hostExchangeId ?? 'missing']))]
-  for (const ref of [...refs, 'never-recorded']) {
-    assert.equal(
-      index.get(ref),
-      log.find(e => e.exchangeId === ref || e.hostExchangeId === ref),
-      ref,
-    )
-    assert.equal(
-      index.has(ref),
-      log.some(e => e.exchangeId === ref || e.hostExchangeId === ref),
-      ref,
-    )
-  }
-})
-
-test('inspect_exchange resolves exchange references through the session exchange index', () => {
-  const index = new ArmedExchangeIndex()
-  const rec: ArmedExchangeRecord = {
-    ...{ exchangeId: 'ex_5', hostExchangeId: 'hx-5', seq: 5, origin: LOCAL },
-    ...{ method: 'GET', path: '/api/docs/d-5', status: 200, personaId: 'org-a:owner' },
-  }
-  index.add(rec)
-  // The append log is deliberately empty: only the O(1) index can resolve the alias to its record.
-  const ctx = { exchanges: [], exchangeIndex: index } as unknown as Parameters<
-    typeof executeInspectExchange
-  >[0]
-  const spilledIds: string[] = []
-  const spill = (id: string) => {
-    spilledIds.push(id)
-    return id === 'hx-5'
-      ? {
-          ...{
-            method: 'GET',
-            path: '/api/docs/d-5',
-            origin: LOCAL,
-            status: 200,
-            principalId: 'org-a:owner',
-          },
-          ...{
-            responseHeaders: { 'content-type': 'application/json' },
-            body: JSON.stringify({ id: 'd-5' }),
-          },
-        }
-      : undefined
-  }
-  const out = JSON.parse(
-    executeInspectExchange(ctx, { exchangeId: 'hx-5' }, parseResponseJson, spill),
-  ) as {
-    exchangeId?: string
-    principalId?: string
-  }
-  assert.equal(out.exchangeId, 'ex_5')
-  assert.equal(out.principalId, 'org-a:owner')
-  assert.deepEqual(spilledIds, ['hx-5'])
-  const unknown = executeInspectExchange(
-    ctx,
-    { exchangeId: 'never-recorded' },
-    parseResponseJson,
-    spill,
-  )
-  assert.match(unknown, /UNKNOWN_EXCHANGE_ID/)
 })

@@ -1,7 +1,7 @@
 /**
  * Non-AuthZ `ctx.prove.*` parity + trace host-custody extraction.
  *
- * 1. Every `ctx.prove.<method>` named by the trace `verify_finding` hints and the Mode D guide is a callable member of
+ * 1. Every `ctx.prove.<method>` named by the trace `verify_finding` hints is a callable member of
  *    the staged SDK's `ctx.prove` (`kovo_verify.ts`) and is declared by the shim's SDK tables, and each non-AuthZ
  *    method forwards to its existing host proof op.
  * 2. `buildNonAuthzCustodyFromFactLog` carries real host-minted `compute_expr` / `timing_dose` custody into the kernel
@@ -28,7 +28,6 @@ import { dispatchNonAuthzCustody } from '../src/server/verify/inline/non-authz-d
 import {
   NON_AUTHZ_PROVE_SDK_METHODS,
   UNIVERSAL_PROVE_SDK_METHODS,
-  VERIFY_FINDING_MODE_D_PROVE_GUIDE,
   withReproducerPrimitives,
 } from '../src/server/verify/script/plain-reproducer-shim.ts'
 import { VerifyContext } from '../worker/kovo_verify/kovo_verify.ts'
@@ -115,7 +114,7 @@ function computeTrace(opts: { runId: string; evaluate: boolean; mintRunId?: stri
 }
 
 describe('ctx.prove non-AuthZ parity', () => {
-  test('every ctx.prove method in the trace hints and the Mode D guide exists on the staged SDK and the shim tables', async () => {
+  test('every ctx.prove method in the trace hints exists on the staged SDK and the shim tables', async () => {
     const hints: string[] = []
     for (const oracle of NON_AUTHZ_ORACLE_IDS) {
       const v = await verifyNonAuthzFinding({
@@ -137,10 +136,7 @@ describe('ctx.prove non-AuthZ parity', () => {
     })
     assert.equal(ce.verified, false)
     if (!ce.verified) hints.push(ce.nextHint)
-    const referenced = new Set([
-      ...proveRefs(hints.join('\n')),
-      ...proveRefs(VERIFY_FINDING_MODE_D_PROVE_GUIDE),
-    ])
+    const referenced = new Set(proveRefs(hints.join('\n')))
     for (const m of ['booleanDiff', 'injection', 'timingDiff'])
       assert.ok(referenced.has(m), `hints teach ctx.prove.${m}`)
     const declared = new Set<string>([
@@ -156,28 +152,6 @@ describe('ctx.prove non-AuthZ parity', () => {
         `staged SDK ctx.prove.${m} is callable`,
       )
     }
-    for (const m of NON_AUTHZ_PROVE_SDK_METHODS) {
-      assert.ok(
-        VERIFY_FINDING_MODE_D_PROVE_GUIDE.includes(`ctx.prove.${m}(`),
-        `Mode D guide teaches ctx.prove.${m}`,
-      )
-    }
-    assert.equal(
-      VERIFY_FINDING_MODE_D_PROVE_GUIDE.split('\n').length,
-      6,
-      'the guide stays a 6-line rule',
-    )
-    // The oob entry teaches both host-served inject shapes (callback canary fields + object form placeholders).
-    for (const token of [
-      'c.url',
-      'inject: {target, method, body:',
-      '{{canaryUrl}}',
-      '{{canaryHost}}',
-    ])
-      assert.ok(
-        VERIFY_FINDING_MODE_D_PROVE_GUIDE.includes(token),
-        `Mode D oob guide documents ${token}`,
-      )
     const bridged = withReproducerPrimitives(
       'export default async function (ctx) { return ctx.summary({ title: "t" }) }',
     )

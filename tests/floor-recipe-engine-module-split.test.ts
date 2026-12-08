@@ -54,7 +54,6 @@ const FACADE_VALUE_EXPORTS = [
   'RECEIPT_EXEMPT_HOST_SPEC_KINDS',
   'RETIRED_LEGACY_SPEC_KINDS',
   'RETIRED_LEGACY_SPEC_REASON',
-  'SEVERITY_BY_CLASS',
   'applyTier1Gate',
   'authProtocolTier1Decision',
   'browserSessionSeam',
@@ -103,7 +102,7 @@ const SIBLING_OWNERS: ReadonlyArray<readonly [Record<string, unknown>, readonly 
       'tier1TranscriptRecords',
     ],
   ],
-  [results, ['SEVERITY_BY_CLASS', 'browserSessionSeam', 'recipeRetestResult']],
+  [results, ['browserSessionSeam', 'recipeRetestResult']],
   [runnerSupport, ['runStaticAstProofRecipe']],
   [
     replaySteps,
@@ -214,10 +213,5 @@ describe('floor-recipe-engine module split facade', () => {
     )
     assert.equal(facade.retiredLegacyResult('tls_audit', [], []).verdict, 'dismissed')
     assert.equal(facade.RETIRED_LEGACY_SPEC_KINDS.has('tls_audit'), true)
-  })
-
-  test('result helpers keep the severity table', () => {
-    assert.equal(facade.SEVERITY_BY_CLASS.cross_tenant_write, 'critical')
-    assert.equal(facade.SEVERITY_BY_CLASS.open_redirect, 'medium')
   })
 })

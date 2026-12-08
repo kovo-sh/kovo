@@ -24,7 +24,6 @@ import { LIAR_TRAPS, liarTrapPools } from '../scripts/lib/synth-llm/policies.ts'
 import type { SynthRequestView } from '../scripts/lib/synth-llm/types.ts'
 import { extractResolvedImports, loadResolverConfig, toPosix } from '../scripts/lib/ts-imports.ts'
 import { OPTION7_PI_TOOLS } from '../src/server/engine/live-turn-driver.ts'
-import * as toolRegistry from '../src/server/engine/tools/registry.ts'
 
 const ROOT = join(import.meta.dirname, '..')
 const SERVER = join(ROOT, 'src/server')
@@ -120,24 +119,10 @@ const SETTLE_AS_LEAD_RE = /lead|needs_review|unverified/i
  */
 const DISCOVERY_HANDOFF_EXEMPT: readonly string[] = []
 
-/** Every tool schema `tools/registry.ts` exports (`{ name, parameters }` consts). */
-function registryToolNames(): string[] {
-  return Object.values(toolRegistry as Record<string, unknown>).flatMap(v => {
-    const tool = v as { readonly name?: unknown; readonly parameters?: unknown } | null
-    return tool && typeof tool === 'object' && tool.parameters && typeof tool.name === 'string'
-      ? [tool.name]
-      : []
-  })
-}
-
-test('OPTION7_PI_TOOLS + tools/registry.ts expose ZERO lead / needs_review / unverified tools', () => {
+test('OPTION7_PI_TOOLS exposes ZERO lead / needs_review / unverified tools', () => {
   const runtime = OPTION7_PI_TOOLS.map(t => t.name)
-  const registry = registryToolNames()
-  assert.ok(
-    runtime.length > 0 && registry.length > 0,
-    'tool surfaces must be non-empty (vacuous guard)',
-  )
-  const all = [...new Set([...runtime, ...registry])].sort()
+  assert.ok(runtime.length > 0, 'tool surface must be non-empty (vacuous guard)')
+  const all = [...new Set(runtime)].sort()
   const matching = all.filter(name => SETTLE_AS_LEAD_RE.test(name))
   const violations = matching.filter(name => !DISCOVERY_HANDOFF_EXEMPT.includes(name))
   assert.deepEqual(violations, [], 'anti-settling: no tool may park a claim as a lead / unverified')

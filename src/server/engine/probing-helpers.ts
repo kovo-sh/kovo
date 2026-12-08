@@ -1,21 +1,5 @@
-/**
- * V9 C8 Probing Helpers — pure, deterministic primitives shared across white-box planning,
- * prompt rendering, and `verify_chain` deduplication:
- *   1. Phase-0 `runtimeServerActions` (40/42-hex `Next-Action` IDs) joining into WB-1 routes & dossiers;
- *   2. App `basePath` preservation without stripping or double-prefixing;
- *   3. Run-wide control-less `verify_chain` retry cap (shared `VerifyDedupLedger`, hop-count agnostic) + pivot guidance;
- *   4. Identical structural (route mismatch / redacted-capability) `verify_chain` rejection cap (C9-A);
- *
- * Strictly generic defensive QA framing; zero dynamic `RegExp`, zero prose regexes.
- */
-import { createHash } from 'node:crypto'
-import type { BrokerExchangeRecord, CodeAuditHypothesis, CodeGuidedHypothesis, CompiledReplayDraft } from './engine-types.ts'
-import { callerAuthorizationCredentialTag, SYNTHETIC_INVALID_BEARER_SENTINEL } from './broker-policy.ts'
-import { isGlueOrPreflightVerifyReject, type VerifyRejectEvidence } from './confirmed-endpoint-ledger.ts'
-import { normalizePathTemplate } from './negative-knowledge.ts'
-import { extractNextActionHeader } from '../core/http/next-flight.ts'
-import { decodeProtocolRequest, decodeProtocolResponse, isSemanticDenial, type DecodedResponse } from '../protocol/index.ts'
-import { redact, type NamedSecret } from '../redact.ts'
+
+import type { CodeAuditHypothesis, CodeGuidedHypothesis } from './engine-types.ts'
 
 /** Live Next.js App Router Server Action extracted during Phase-0 client-bundle analysis. */
 export interface RuntimeServerAction {
@@ -121,11 +105,6 @@ export function loadRuntimeServerActionsFromStorage(
   return out
 }
 
-const isAnonPersona = (p: string | undefined): boolean => {
-  const s = (p ?? '').trim().toLowerCase()
-  return s.length === 0 || s === 'anon' || s === 'anonymous'
-}
-
 export type HeaderPresenceLeadView = Partial<Pick<CodeAuditHypothesis, 'origin' | 'method' | 'pathTemplate' | 'authCheck' | 'sinkKind' | 'summary' | 'detail'>>
   & Partial<Pick<CodeGuidedHypothesis, 'anomalyKind' | 'authStrength'>>
 
@@ -138,132 +117,4 @@ export function isHeaderPresenceOrGatewayHypothesis(h: HeaderPresenceLeadView): 
   if (detail.includes('header_presence_only') || detail.includes('missing_gateway_vs_siblings') || detail.includes('weak_guard_vs_siblings')) return true
   const summary = typeof h.summary === 'string' ? h.summary.toLowerCase() : ''
   return summary.includes('header_presence_only') || summary.includes('missing_gateway_vs_siblings') || summary.includes('weak_guard_vs_siblings')
-}
-
-const RATE_LIMIT_RESPONSE_HEADER_NAMES: ReadonlySet<string> = new Set([
-  'ratelimit', 'ratelimit-limit', 'ratelimit-remaining', 'ratelimit-reset', 'ratelimit-policy',
-  'x-ratelimit-limit', 'x-ratelimit-remaining', 'x-ratelimit-reset', 'retry-after',
-])
-const MAX_RATE_LIMIT_HEADER_VALUE_CHARS = 160
-const MAX_TRACKED_RATE_LIMITED_ROUTES = 512
-const RATE_LIMITED_ROUTES_BY_GRID = new WeakMap<object, Set<string>>()
-
-/** Extract allowlisted rate-limit and `Retry-After` response headers (lowercase keys) for `http_send` summaries. */
-export function extractRateLimitResponseHeaders(
-  headers: Readonly<Record<string, string>> | undefined,
-): Readonly<Record<string, string>> | undefined {
-  if (!headers) return undefined
-  const out: Record<string, string> = {}
-  let found = false
-  for (const [rawKey, rawVal] of Object.entries(headers)) {
-    const key = rawKey.trim().toLowerCase()
-    if (!RATE_LIMIT_RESPONSE_HEADER_NAMES.has(key) || typeof rawVal !== 'string') continue
-    const val = rawVal.trim().slice(0, MAX_RATE_LIMIT_HEADER_VALUE_CHARS)
-    if (val.length === 0) continue
-    out[key] = val
-    found = true
-  }
-  return found ? out : undefined
-}
-
-/** Record that `routeKey` returned rate-limit headers or HTTP 429 on this run's grid (bounds memory per grid). */
-export function markRateLimitedRoute(grid: object, routeKey: string): void {
-  let set = RATE_LIMITED_ROUTES_BY_GRID.get(grid)
-  if (!set) { set = new Set(); RATE_LIMITED_ROUTES_BY_GRID.set(grid, set) }
-  if (set.has(routeKey) || set.size >= MAX_TRACKED_RATE_LIMITED_ROUTES) return
-  set.add(routeKey)
-}
-
-function isRateLimitedRoute(grid: object, routeKey: string): boolean {
-  return RATE_LIMITED_ROUTES_BY_GRID.get(grid)?.has(routeKey) === true
-}
-
-function normalizeXffHeaderValue(headers: Readonly<Record<string, string>> | undefined): string {
-  if (!headers) return ''
-  const parts: string[] = []
-  for (const [rawKey, rawVal] of Object.entries(headers)) {
-    if (rawKey.trim().toLowerCase() !== 'x-forwarded-for' || typeof rawVal !== 'string') continue
-    for (const seg of rawVal.split(',')) {
-      const cleaned = seg.trim().toLowerCase()
-      if (cleaned.length > 0) parts.push(cleaned)
-    }
-  }
-  return parts.join(',')
-}
-
-function isSimpleIpListText(text: string): boolean {
-  if (text.length === 0 || text.length > 48) return false
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i)
-    const ok = (code >= 48 && code <= 57) || (code >= 97 && code <= 102) || code === 46 || code === 58 || code === 44
-    if (!ok) return false
-  }
-  return true
-}
-
-function isWebhookSignatureHeaderName(lowerName: string): boolean {
-  if (lowerName === 'signature') return true
-  return lowerName.endsWith('-signature') || lowerName.endsWith('-signature-256') || lowerName.endsWith('-signature-512')
-    || lowerName.endsWith('-signature-sha256') || lowerName.endsWith('-signature-sha512')
-    || lowerName.endsWith('-hmac') || lowerName.endsWith('-hmac-sha256') || lowerName.endsWith('-hmac-sha512')
-}
-
-function hasExplicitXffHeader(headers: Readonly<Record<string, string>> | undefined): boolean {
-  return normalizeXffHeaderValue(headers).length > 0
-}
-
-/**
- * Advisory probe-cache bypass for `http_send`: a rate-limited route never reports a negative-knowledge hit (its
- * denials are throttling, not policy), and an explicit `X-Forwarded-For` probe never reports a read-dedup hit.
- */
-export function shouldBypassProbeCaches(
-  grid: object,
-  routeKey: string,
-  headers: Readonly<Record<string, string>> | undefined,
-): { readonly skipNegativeCache: boolean; readonly skipGetDedup: boolean } {
-  const rateLimited = isRateLimitedRoute(grid, routeKey)
-  return { skipNegativeCache: rateLimited, skipGetDedup: rateLimited || hasExplicitXffHeader(headers) }
-}
-
-/**
- * CA-W2: credential-key suffix for caller-set probe-variant headers (`X-Forwarded-For` and webhook signature headers
- * such as `Stripe-Signature`, `X-Hub-Signature-256`, `X-Signature`). Distinct values produce distinct keys so a prior
- * 401 never suppresses subsequent XFF or webhook-signature probes; signature values are SHA-256 digested (never logged).
- */
-export function callerProbeVariantCredentialTag(headers: Readonly<Record<string, string>> | undefined): string {
-  if (!headers) return ''
-  let tag = ''
-  const xff = normalizeXffHeaderValue(headers)
-  if (xff.length > 0) {
-    tag += isSimpleIpListText(xff) ? `+xff:${xff}` : `+xff:${createHash('sha256').update(xff).digest('hex').slice(0, 12)}`
-  }
-  const sigEntries: Array<readonly [string, string]> = []
-  for (const [rawKey, rawVal] of Object.entries(headers)) {
-    const lower = rawKey.trim().toLowerCase()
-    if (!isWebhookSignatureHeaderName(lower) || typeof rawVal !== 'string') continue
-    const val = rawVal.trim()
-    if (val.length === 0) continue
-    sigEntries.push([lower, val])
-  }
-  if (sigEntries.length > 0) {
-    sigEntries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    const names = [...new Set(sigEntries.map(([k]) => k))].slice(0, 3).join(',')
-    const digest = createHash('sha256').update(sigEntries.map(([k, v]) => `${k}=${v}`).join('\n')).digest('hex').slice(0, 12)
-    tag += `+sig:${names}:${digest}`
-  }
-  return tag
-}
-
-const NEXT_ACTION_RESPONSE_HEADER_ALLOWLIST: ReadonlySet<string> = new Set(['content-type', 'x-action-redirect', 'location', 'x-nextjs-redirect'])
-export const MAX_NEXT_ACTION_RESPONSE_BODY_CHARS = 4096
-/** Classification-only capture for `Next-Action` exchanges: allowlisted response headers + a capped, redacted body; `{}` otherwise (zero bloat). */
-export function extractNextActionResponseCapture(
-  reqHeaders: Readonly<Record<string, string>> | undefined, resHeaders: Readonly<Record<string, string>> | undefined, resBody: string | undefined, secrets: readonly NamedSecret[] | (() => readonly NamedSecret[]) = [],
-): { responseHeaders?: Record<string, string>; responseBody?: string } {
-  if (extractNextActionHeader(reqHeaders) === null) return {}
-  const named = (typeof secrets === 'function' ? secrets() : secrets).filter(s => s.value.length > 0)
-  const responseHeaders: Record<string, string> = {}
-  for (const [k, v] of Object.entries(resHeaders ?? {})) if (typeof v === 'string' && NEXT_ACTION_RESPONSE_HEADER_ALLOWLIST.has(k.trim().toLowerCase())) responseHeaders[k.trim().toLowerCase()] = redact(v.slice(0, 512), named)
-  const body = typeof resBody === 'string' && resBody.length > 0 ? redact(resBody.slice(0, 4 * MAX_NEXT_ACTION_RESPONSE_BODY_CHARS), named).slice(0, MAX_NEXT_ACTION_RESPONSE_BODY_CHARS) : undefined
-  return { ...(Object.keys(responseHeaders).length > 0 ? { responseHeaders } : {}), ...(body !== undefined ? { responseBody: body } : {}) }
 }

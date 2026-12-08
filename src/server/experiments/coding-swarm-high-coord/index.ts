@@ -33,7 +33,7 @@ import {
   floorSummaryFact,
   isSwarmNonAuthzOracle,
   runSwarmDeterministicFloor,
-} from '../swarm-shared.ts'
+} from '../../engine/coding-swarm/swarm-floor.ts'
 import { callLlm, runEscalationSwarm, stopReason, syncTranscript } from './escalation-swarm.ts'
 import type { SwarmContext } from './escalation-swarm.ts'
 import { EscalationBoard, LeadPlanner } from './lead-planner.ts'

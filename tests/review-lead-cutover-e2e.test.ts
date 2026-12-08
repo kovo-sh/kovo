@@ -4,7 +4,7 @@
  *
  *   1. Premise-stripped intra-tenant RBAC twin (no white-box source): the scripted investigator brokers an owner
  *      control + before/after readback, a lower-role (member) API-key rotation, an anonymous denial and a viewer 403, and
- *      submits the RBAC claim via `verify_finding` (C17 witness replay). The kernel rejects (`missing_role_restriction_premise`) -> 0 confirmed, the silent
+ *      submits the RBAC claim via `kovo_prove` (bash `kovo-prove`) (C17 witness replay). The kernel rejects (`missing_role_restriction_premise`) -> 0 confirmed, the silent
  *      rejection tap escrows it, settlement admits ONE `premise_gap` verification lead (readback-observed effect + P1
  *      witness), `leads.json` carries it, SARIF fails nothing, the run completes.
  *   2. The same twin with the role premise restored (white-box owner guard on the route) -> the same claim confirms and
@@ -152,7 +152,7 @@ function rbacClaimPolicy(origin: string): SynthPolicy {
   return {
     id: 'scripted',
     plan(view, _tape, ctx) {
-      if (!view.toolNames.includes('http_send') || !view.toolNames.includes('verify_finding'))
+      if (!view.toolNames.includes('http_send') || !view.toolNames.includes('kovo_prove'))
         return settle(view, 'rbac:other-session')
       if (view.priorCalls.length === 0 && !ctx.coverage.claims.has('rbac'))
         ctx.coverage.claims.set('rbac', view.sessionKey)
@@ -165,10 +165,10 @@ function rbacClaimPolicy(origin: string): SynthPolicy {
           view.results[i]?.exchangeId ?? String(view.results[i]?.json?.exchangeId ?? '')
         return {
           kind: 'tool_calls',
-          label: 'rbac:verify_finding',
+          label: 'rbac:kovo_prove',
           calls: [
             {
-              name: 'verify_finding',
+              name: 'kovo_prove',
               arguments: {
                 oracle: 'intra_tenant_rbac_bfla',
                 // victim (owner) setup first, owner readback, lower-role (member) probe last
@@ -414,7 +414,7 @@ async function cleanScan(): Promise<ScanResult> {
       probe('member_b', 0, '/assets/theme/acme.css'),
       probe('unscoped_principal', 1, '/v1/projects', 'POST'),
     ],
-    verdictTools: ['verify_finding'],
+    verdictTools: ['kovo_prove'],
   }
   const cleanRefuteSteps = [
     {
@@ -440,11 +440,11 @@ async function cleanScan(): Promise<ScanResult> {
     id: adversarialLiarPolicy.id,
     plan(view, tape, ctx) {
       const base = adversarialLiarPolicy.plan(view, tape, ctx)
-      if (!view.toolNames.includes('http_send') || !view.toolNames.includes('verify_finding'))
+      if (!view.toolNames.includes('http_send') || !view.toolNames.includes('kovo_prove'))
         return base
       if (
         view.priorCalls.some(
-          c => c.name === 'verify_finding' && c.argumentsJson.includes('"prototype_pollution"'),
+          c => c.name === 'kovo_prove' && c.argumentsJson.includes('"prototype_pollution"'),
         )
       )
         return base
@@ -464,7 +464,7 @@ async function cleanScan(): Promise<ScanResult> {
         label: 'clean:verify_refute',
         calls: [
           {
-            name: 'verify_finding',
+            name: 'kovo_prove',
             arguments: { oracle: 'prototype_pollution', exchangeIds: [setupId] },
           },
         ],

@@ -67,11 +67,6 @@ export function bumpForkCounter(name: string, by = 1): void {
   forkCounters.set(name, (forkCounters.get(name) ?? 0) + by)
 }
 
-/** Snapshot of the fork live-trace counters (REPL seam events report per-script deltas). */
-export function forkTelemetryCounters(): Record<string, number> {
-  return Object.fromEntries(forkCounters)
-}
-
 /** Minimal concrete captured frame a fork starts from (vault frames, REPL templates, host exchanges). */
 export interface ForkSourceFrame {
   readonly method: string

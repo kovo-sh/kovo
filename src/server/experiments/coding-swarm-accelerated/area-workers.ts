@@ -36,9 +36,9 @@ import {
   CODING_SWARM_PROOF_API_PREAMBLE,
   floorSummaryFact,
   renderNewestWithinBytes,
-} from '../swarm-shared.ts'
-import type { SwarmFloorResult } from '../swarm-shared.ts'
-import { toolCallTranscriptMetadata } from '../transcript-tool-calls.ts'
+} from '../../engine/coding-swarm/swarm-floor.ts'
+import type { SwarmFloorResult } from '../../engine/coding-swarm/swarm-floor.ts'
+import { toolCallTranscriptMetadata } from '../../engine/coding-swarm/transcript-tool-calls.ts'
 import { executeAreaTool, isGracefulStop } from './area-tools.ts'
 import type {
   AcceleratedRunLedger,

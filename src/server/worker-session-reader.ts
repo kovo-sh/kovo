@@ -165,6 +165,16 @@ function shellExitStatus(resultText: string): number | undefined {
   }
 }
 
+/** Coding swarm `bash` tool: its results open with an `exit=<code>` header (`worker-loop.ts` `shapeOutput`). */
+const CODING_SWARM_SHELL_TOOL = 'bash'
+const CODING_SWARM_EXIT_RE = /^exit=(-?\d+)\b[^\n]*\n?/
+
+/** Coding swarm `bash` result -> exit code + body (header stripped); `undefined` exit when the header is absent. */
+function codingSwarmShellResult(resultText: string): { exit: number | undefined; body: string } {
+  const m = CODING_SWARM_EXIT_RE.exec(resultText)
+  return m ? { exit: Number(m[1]), body: resultText.slice(m[0].length) } : { exit: undefined, body: resultText }
+}
+
 /** True when a verification tool result reports a confirmed / verified outcome. */
 function verificationConfirmed(resultText: string): boolean {
   const trimmed = resultText.trim()
@@ -185,7 +195,8 @@ function summarizeArgs(args: unknown, secrets: readonly NamedSecret[], toolName 
     const rec = args as Record<string, unknown>
     const v9 = summarizeV9ToolArgs(toolName, rec)
     if (v9 !== undefined) return redact(v9, secrets).slice(0, 320)
-    if (toolName === 'repo_bash' && typeof rec.command === 'string') {
+    const shellTool = toolName === 'repo_bash' || toolName === CODING_SWARM_SHELL_TOOL
+    if (shellTool && typeof rec.command === 'string') {
       return redact(summarizeShellCommand(rec, rec.command), secrets).slice(0, 320)
     }
     if (typeof rec.command === 'string') return redact(rec.command, secrets).slice(0, 320)
@@ -315,6 +326,12 @@ export function readWorkerSession(storage: Store, runId: string, workerId: strin
                 const exit = shellExitStatus(joinResultContent(msg.content))
                 target.argsPreview = `${target.argsPreview} → exit ${exit ?? '?'}`
                 target.status = isErr || exit !== 0 ? 'error' : 'ok'
+              } else if (target.name === CODING_SWARM_SHELL_TOOL) {
+                // `kovo-prove` exits 0 only on a kernel confirmation; its body is the kernel verdict JSON.
+                const { exit, body } = codingSwarmShellResult(joinResultContent(msg.content))
+                if (exit !== undefined) target.argsPreview = `${target.argsPreview} → exit ${exit}`.trim()
+                const proved = target.argsPreview.startsWith('$ kovo-prove ') && verificationConfirmed(body)
+                target.status = isErr || exit !== 0 ? 'error' : proved ? 'finding' : 'ok'
               } else if (isErr) target.status = 'error'
               else if (VERIFY_TOOLS.has(target.name)) target.status = verificationConfirmed(joinResultContent(msg.content)) ? 'finding' : 'ok'
               else if (!FINDING_TOOLS.has(target.name)) target.status = 'ok'

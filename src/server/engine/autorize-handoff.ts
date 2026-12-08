@@ -17,7 +17,6 @@ import { SWARM_AUTORIZE_COALESCE } from '../core/budgets/run-safety-budgets-swar
 import type { CapturedWireVaultPort } from '../core/ports/run-graph.ts'
 import type { CapturedAnomalyTag } from '../verify/rpc/explore-rpc-captured.ts'
 import type { ExploreProtocolFrame } from '../verify/rpc/explore-rpc-protocol.ts'
-import type { LiveWireAnomaly } from './app-knowledge-briefing.ts'
 import { makeAutorizeDossier, type AutorizeAnomalyDossier } from './autorize-dossier.ts'
 import type { AutorizeAnomaly, AutorizeAnomalyKind } from './autorize-diff.ts'
 import type { ExecutableLeadInput } from './engine-types.ts'
@@ -27,16 +26,11 @@ import { renderWorkClassLeaseLine, resolveWorkClassLease } from './swarm-turn-le
 
 /** Prefix of the Tier-0 Autorize anomaly units (owned by the swarm lane registry). */
 export const SWARM_AUTORIZE_UNIT_PREFIX = SWARM_LANE_UNIT_PREFIXES.autorize
-/** Seam counter: Tier-0 `autorize/*` units the swarm scheduled from the pre-swarm dossiers. */
-export const AUTORIZE_HANDOFF_TIER0_UNITS = 'autorize.handoff.tier0_units_scheduled'
 
 /** Dossiers a hunter still has to settle (kernel-confirmed ones are already persisted findings). */
 export const unconfirmedAutorizeDossiers = (
   dossiers: readonly AutorizeAnomalyDossier[],
 ): AutorizeAnomalyDossier[] => dossiers.filter(d => d.status !== 'confirmed')
-
-export const isAutorizeUnitModule = (module: string): boolean =>
-  module.startsWith(SWARM_AUTORIZE_UNIT_PREFIX)
 
 /** `autorize/<transport>/<operationKey>` (whitespace folded so the claim key stays one token per segment). */
 export function autorizeUnitModuleOf(
@@ -52,19 +46,6 @@ export function autorizeAnomalyTags(
   return unconfirmedAutorizeDossiers(dossiers).map(d => ({
     captureId: d.captureId,
     diffClass: d.kind,
-  }))
-}
-
-/** Persona World State `autorize_anomalies` rows (attacker persona + every arm exchange id). */
-export function autorizeLiveWireAnomalies(
-  dossiers: readonly AutorizeAnomalyDossier[],
-): LiveWireAnomaly[] {
-  return unconfirmedAutorizeDossiers(dossiers).map(d => ({
-    captureId: d.captureId,
-    operationKey: d.operationKey,
-    diffClass: d.kind,
-    persona: d.attackerPersona,
-    exchangeIds: [...new Set(d.hostExchangeIds)],
   }))
 }
 
@@ -102,9 +83,6 @@ function dossierBlock(d: AutorizeAnomalyDossier): string {
     ...(d.nextStepHint ? [`  next: ${d.nextStepHint}`] : []),
   ].join('\n')
 }
-
-/** Seam counter: multi-operation Autorize units created by resource-grouped coalescing. */
-export const AUTORIZE_UNIT_COALESCE_GROUPS = 'swarm.unit_coalesce.autorize_groups_created'
 
 /** One multi-operation Autorize unit created by resource-grouped coalescing. */
 interface AutorizeCoalescedGroup {

@@ -29,11 +29,10 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { cloneGithubRepos } from '../src/server/remediation/github-repo-sync.ts'
 import { privateModelProfiles, saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
-import { planSwarmWorkUnits } from '../src/server/engine/swarm-blackboard.ts'
 import { isTimeoutError } from '../src/server/engine/host-timeout-breaker.ts'
 import { bootstrapV9Routes } from '../src/server/engine/live-adapters.ts'
 import { createV9DurableTranscriptWriter, MAX_TRANSCRIPT_STRING_CHARS } from '../src/server/engine/live-transcript-writer.ts'
-import type { Option7RunResult } from '../src/server/engine/option7-coordinator.ts'
+import type { Option7RunResult } from '../src/server/engine/engine-contracts.ts'
 import { readWorkerSession } from '../src/server/worker-session-reader.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -109,9 +108,6 @@ describe('Layer 3: messy real-world inputs', { concurrency: true }, () => {
       assert.equal(storage.listProjectSpecsFull(run.projectId).length, 0)
       const routes = bootstrapV9Routes(storage, run)
       assert.deepEqual([...new Set(routes.map(r => r.origin))].sort(), [...origins].sort(), 'every approved origin gets a bootstrap route')
-      const units = planSwarmWorkUnits(origins, routes)
-      assert.deepEqual([...new Set(units.map(u => u.origin))].sort(), [...origins].sort(), 'all 9 origins covered')
-      assert.equal(new Set(units.map(u => `${u.origin}|${u.module}`)).size, units.length, 'work unit keys are unique')
     } finally {
       storage.close()
       rmSync(dataDir, { recursive: true, force: true })

@@ -609,7 +609,7 @@ type ConfirmedSink = (confirmed: PreSwarmConfirmed) => void
 
 /**
  * The live `PreSwarmHandle` of one concurrent pre-swarm stage (C32 W1: handed to the engine as
- * `Option7EngineDeps.preSwarm`, never through a side channel). `runKey` is the run's swarm unit stream key (the host
+ * the live seam's `preSwarm`, never through a side channel). `runKey` is the run's swarm unit stream key (the host
  * breaker): units published after the swarm drained are counted at `settle`.
  */
 export class PreSwarmStream implements PreSwarmHandle {
@@ -692,7 +692,7 @@ export class PreSwarmStream implements PreSwarmHandle {
  * `reserveForInvestigator` (Tier-0 dossiers stream onto the run's swarm unit stream as they settle) and its sweep/replay
  * slots stop at `PRE_SWARM_MAX_WALLCLOCK_FRACTION` of the remaining run window (truncation telemetry:
  * `pre_swarm.wallclock_ceiling_reached`); C32 W1 adds the hard child-signal deadline (`<= stageMaxMs`) over the whole
- * stage. The returned typed handle is the stage's ONLY output (the engine receives it as `Option7EngineDeps.preSwarm`):
+ * stage. The returned typed handle is the stage's ONLY output (the engine receives it as the live seam's `preSwarm`):
  * kernel-confirmed outcomes reach the engine live through it, and its settled handoff carries the matrix-sweep summary
  * (`stopReason`, `leadsProduced`) the engine merges. `--no-llm` keeps the synchronous `runSessionPreSwarmStage`.
  */

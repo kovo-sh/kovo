@@ -231,7 +231,10 @@ async function inspect() {
     // the retired v9 planner (`v9.option7.wb_plan`) is still read so a run that packs source for a planner fails closed.
     const wb = byKind('v9.option7.wb_plan')[0], staticSurface = byKind('session.static_surface.built')[0]?.detail
     const workspaceScope = byKind('phase0.workspace_scope.resolved')[0]?.detail
-    const v9Done = byKind('v9.option7.completed')[0]
+    // The swarm emits exactly one terminal event; a failed run still carries `engineId` (never report `engine=?`).
+    const v9Done = byKind('v9.option7.completed')[0] ?? byKind('v9.option7.failed')[0]
+    // C38 W3: the coding swarm runs its deterministic floor only (zero model turns) when the seam binds no LLM port.
+    const llmUnbound = byKind('v9.option7.llm_unbound').length
     const packed = ((wb?.detail?.chunkResults ?? [])).flatMap(c => c.files ?? [])
     const packedRepos = [...new Set(packed.map(f => String(f).split('/').slice(0, 2).join('/')))]
     const personaEvents = [...new Set(events.filter(e => e.kind.startsWith('persona.')).map(e => e.kind))]
@@ -255,7 +258,10 @@ async function inspect() {
         sinkHypotheses: staticSurface.sinkHypotheses ?? null, policyLeads: staticSurface.policyLeads ?? null,
         deployedApps: workspaceScope?.deployedApps ?? null, quarantinedApps: workspaceScope?.quarantinedApps ?? null,
       } : null,
+      llmUnbound,
       v9: v9Done ? {
+        engineId: v9Done.detail.engineId ?? null, outcome: v9Done.kind === 'v9.option7.failed' ? 'failed' : 'completed',
+        turnsExecuted: v9Done.detail.turnsExecuted ?? null,
         repoDirResolved: v9Done.detail.repoDirResolved ?? null, codeAuditHypotheses: v9Done.detail.codeAuditHypotheses ?? null,
         codeAuditHypothesesPrePass: v9Done.detail.codeAuditHypothesesPrePass ?? null, hunters: v9Done.detail.hunters ?? null, policyDenials: v9Done.detail.policyDenials ?? null,
       } : null,

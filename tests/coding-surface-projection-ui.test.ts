@@ -52,7 +52,6 @@ import { registerExperimentEngine } from '../src/server/experiments/registry.ts'
 import { parseArenaArgs, runExperimentStep } from '../scripts/arena-race.ts'
 import { parseSmokeArgs, runLiveSmoke } from '../scripts/experiment-smoke.ts'
 import { createV9DurableTranscriptWriter } from '../src/server/engine/index.ts'
-import { formatRepoBashToolResult } from '../src/server/engine/repo-bash.ts'
 import { FactsLeadsBoard } from '../src/server/experiments/lead-coordinator/facts-leads-board.ts'
 import {
   bootstrapOps,
@@ -687,14 +686,16 @@ describe('readWorkerSession repo_bash rendering', () => {
           directory: storage.directory,
           sessionId: assignment.sessionId,
         })
+        // Structured repo_bash result shape the reader parses (`exit_code`).
         const ok = (exit: number) =>
-          formatRepoBashToolResult({
+          JSON.stringify({
+            tool: 'repo_bash',
             ok: exit === 0,
-            exitCode: exit,
+            exit_code: exit,
+            timed_out: false,
+            truncated: false,
             stdout: '3',
             stderr: '',
-            truncated: false,
-            timedOut: false,
           })
         writer.recordTurn({
           assetId: 'a',

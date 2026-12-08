@@ -5,11 +5,10 @@
  * addition (parent-qualified) with a bare-typo fail-closed guard, SuperJSON `meta.values` sync (type-preserving
  * restore + `unset` pruning), batched tRPC `?input=` rebinds, GraphQL `variables.input`, Next.js Server Action Flight
  * positional tuples, form / multipart bodies, `swapEntityId`, fail-closed credential / CSRF / hop-by-hop header
- * stripping, and the REPL `ctx.fork` alias. Pure, in-process, no network.
+ * stripping, and `buildCapturedReplay`. Pure, in-process, no network.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildReplScript } from '../src/server/engine/sandbox-repl.ts'
 import {
   buildCapturedReplay,
   type ExploreCapturedFrame,
@@ -264,10 +263,7 @@ test('credential, CSRF, hop-by-hop and persona credential headers are stripped f
   )
 })
 
-test('REPL ctx.fork aliases the capture fork RPC and buildCapturedReplay forks path params + entity ids', () => {
-  assert.ok(
-    buildReplScript('return 1').includes("fork: (captureId, opts) => __kovoRpc('ctx.replay'"),
-  )
+test('buildCapturedReplay forks path params + entity ids', () => {
   const frame: ExploreCapturedFrame = {
     captureId: 'cap-fork-1',
     operationKey: 'GET /docs/:id',

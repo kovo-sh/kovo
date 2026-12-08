@@ -1,0 +1,153 @@
+/**
+ * The coding swarm's production LLM port over the live execution seam: every worker turn is served by the run's ONE
+ * live turn driver (`seam.v9Llm.turnDriver`, `createV9TurnDriver`), so provider-pool failover, the run-scoped provider
+ * circuit, the frozen KV-cache prefix guard, SSE stall watchdogs, run USD/token metering (`recordLlmSpend`), the global
+ * turn ceiling and cassette recording all stay on one path shared with every other turn source.
+ *
+ * Wire mapping (lossless for the `bash` surface):
+ *   - request: OpenAI-shaped history -> `ContextMessage`s (grouped `{ text, toolCalls }` assistant turns, `tool`
+ *     results named by their call id), offering exactly `CODING_SWARM_TOOLS` (`toolNames` verbatim, no expansion);
+ *   - response: driver actions -> tool calls (the driver's text-only settle brand = zero tool calls), the attached
+ *     assistant prose + reasoning (durable transcript only) and the provider-reported usage of the served request;
+ *   - an unserved turn (the driver refused it: budget, deadline, abort) -> `SwarmTurnRefusedError`, so the worker
+ *     stops with `budget` instead of reading an empty turn as "area exhausted".
+ */
+import type { ContextMessage } from '../context-fork.ts'
+import type { Option7SurfaceTurnRequest } from '../live-turn-driver.ts'
+import type { CrownJewelAsset } from '../engine-types.ts'
+import type { V9SeamLlm } from '../index.ts'
+import { isTextOnlySettle, readAssistantOutput } from '../live-transcript-writer.ts'
+import { readTurnUsage } from '../swarm-worker.ts'
+import type { InvestigatorAction } from '../tools/index.ts'
+import {
+  SwarmTurnRefusedError,
+  type SwarmLlmMessage,
+  type SwarmLlmPort,
+  type SwarmLlmRequest,
+  type SwarmLlmResponse,
+  type SwarmLlmToolCall,
+} from './worker-loop.ts'
+
+/** Driver asset id of every coding-swarm turn (the worker conversation id is the branch). */
+const CODING_SWARM_TURN_ASSET_ID = 'coding-swarm'
+
+/** Action keys the driver adds next to the model's own tool arguments. */
+const DRIVER_ACTION_KEYS = new Set(['tool', 'callId', 'argumentsError'])
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/** Tool arguments as the provider history replays them; an unparseable call keeps its raw text (never `{}`). */
+function historyArguments(raw: string): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (isRecord(parsed)) return parsed
+  } catch {
+    // Not JSON: the worker already answered this call with a structured malformed-args tool error.
+  }
+  return { malformedArguments: raw }
+}
+
+/** OpenAI-shaped worker history -> the driver's `ContextMessage`s. */
+function toContextMessages(messages: readonly SwarmLlmMessage[]): ContextMessage[] {
+  return messages.map((m): ContextMessage => {
+    const content = m.content ?? ''
+    if (m.role === 'assistant') {
+      const toolCalls = (m.tool_calls ?? []).map(c => ({
+        id: c.id,
+        tool: c.function.name,
+        arguments: historyArguments(c.function.arguments),
+      }))
+      return { role: 'assistant', content: JSON.stringify({ text: content, toolCalls }) }
+    }
+    if (m.role === 'tool')
+      return { role: 'tool', content, ...(m.tool_call_id ? { name: m.tool_call_id } : {}) }
+    return { role: m.role, content }
+  })
+}
+
+/**
+ * Driver actions -> provider-shaped tool calls. A call whose streamed arguments were truncated / malformed keeps a
+ * non-JSON argument string, so the tool dispatcher answers it with its structured malformed-args error.
+ */
+function toSwarmToolCalls(
+  actions: readonly InvestigatorAction[],
+  fallbackIdPrefix: string,
+): SwarmLlmToolCall[] {
+  const out: SwarmLlmToolCall[] = []
+  for (const [i, action] of actions.entries()) {
+    if (isTextOnlySettle(action)) continue
+    const raw: Record<string, unknown> = { ...action }
+    const args = Object.fromEntries(Object.entries(raw).filter(([k]) => !DRIVER_ACTION_KEYS.has(k)))
+    const argumentsError = typeof raw.argumentsError === 'string' ? raw.argumentsError : null
+    out.push({
+      id: typeof raw.callId === 'string' && raw.callId ? raw.callId : `${fallbackIdPrefix}_${i}`,
+      type: 'function',
+      function: {
+        name: String(raw.tool),
+        arguments: argumentsError
+          ? `malformed tool arguments: ${argumentsError}`
+          : JSON.stringify(args),
+      },
+    })
+  }
+  return out
+}
+
+/** Build the seam-backed `SwarmLlmPort` (one per run; every worker shares the run's driver + meters). */
+export function createSeamLlmPort(llm: V9SeamLlm, origins: readonly string[]): SwarmLlmPort {
+  const asset: CrownJewelAsset = {
+    assetId: CODING_SWARM_TURN_ASSET_ID,
+    category: 'coding_swarm',
+    title: 'Coding swarm worker',
+    origins: [...origins],
+    routes: [],
+    principals: [],
+    invariants: [],
+    crossServiceSecretFlows: [],
+    asymmetryCount: 0,
+    score: 0,
+  }
+  let calls = 0
+  let spendUsd = 0
+  return {
+    model: llm.model,
+    contextWindow: llm.contextWindow,
+    calls: () => calls,
+    spendUsd: () => spendUsd,
+    async complete(req: SwarmLlmRequest): Promise<SwarmLlmResponse> {
+      const conv = req.conversation
+      if (!conv) throw new Error('seam LLM port: request lacks its worker conversation (id + turn)')
+      const turnReq: Option7SurfaceTurnRequest = {
+        asset,
+        branchId: conv.id,
+        turn: conv.turn,
+        messages: toContextMessages(req.messages),
+        toolNames: (req.tools ?? []).map(t => t.function.name),
+        expand: false,
+      }
+      const actions = await llm.turnDriver(turnReq)
+      // A served turn always yields >= 1 action (a text-only reply carries the driver's settle brand).
+      if (actions.length === 0) throw new SwarmTurnRefusedError('the run refused another LLM turn')
+      calls += 1
+      const usage = readTurnUsage(actions)
+      const costUsd = usage?.costUsd ?? 0
+      spendUsd += costUsd
+      const toolCalls = toSwarmToolCalls(actions, `${conv.id}_t${conv.turn}`)
+      const output = readAssistantOutput(actions)
+      return {
+        text: output?.text ?? '',
+        ...(output?.thinking?.trim() ? { thinking: output.thinking } : {}),
+        toolCalls,
+        finishReason: toolCalls.length > 0 ? 'tool_calls' : 'stop',
+        usage: {
+          inputTokens: usage?.actualInputTokens ?? 0,
+          cachedInputTokens: usage?.cachedInputTokens ?? 0,
+          outputTokens: usage?.actualOutputTokens ?? 0,
+          costUsd,
+        },
+        model: llm.model,
+      }
+    },
+  }
+}

@@ -1,0 +1,213 @@
+/**
+ * The seam bridge's `kernel` port (extracted from `seam-runtime-bridge.ts`, C38 W3 S8c):
+ *
+ *   - `prove`          -> `seam.swarmRuntime.verifyFinding` (live kernel settlement + run `FindingSink`).
+ *   - `runProofScript` -> `CodingProveHost` over the seam's single-hop broker send. Host-minted boolean pairs and
+ *                         expression challenges carry per-exchange custody stamps into the run fact log (the transport
+ *                         binds them to the recorded exchange id), so a 2-round confirmation re-settles through
+ *                         `verifyFinding` custody under the EXACT host-settled class (`sqli_error`, `nosqli`, `cmdi`,
+ *                         ...); a sink rejection downgrades the outcome (fail closed).
+ *   - RBAC premises    -> the run's live role-denial ledger (`getRoleDenialWitnesses`), as the hosted adapter does.
+ *   - Rejected rounds  -> the run's lead tap (structured codes + host exchange ids only), never only a counter.
+ */
+import type {
+  KovoScanRuntime,
+  ProofScriptInput,
+  ProofScriptOutcome,
+  RuntimeHttpRequest,
+  RuntimeHttpResponse,
+  RuntimeProveInput,
+  RuntimeProveResult,
+} from '../../core/ports/kovo-scan-runtime.ts'
+import {
+  CANONICAL_PROVE_ORACLES,
+  createCodingProveHost,
+  resolveOracleRoute,
+  type CodingProvePersonaInfo,
+} from '../../verify/coding-prove/index.ts'
+import type { CodingProveRejection } from '../../verify/coding-prove/prove-host.ts'
+import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-exchange-custody.ts'
+import type { V9Option7ExecutionSeam } from '../index.ts'
+import {
+  ALL_VERIFY_FINDING_ORACLES,
+  type VerifyFindingArgs,
+  type VerifyFindingOutcome,
+} from '../tools/verify-finding.ts'
+
+/** Prove-host send: single-hop + the round's abort signal + the exchange's host custody stamper. */
+export type SeamProveSend = (
+  persona: string,
+  req: RuntimeHttpRequest,
+  signal: AbortSignal,
+  custody?: ProveExchangeStamper,
+) => Promise<RuntimeHttpResponse>
+
+export type SeamKernelPort = KovoScanRuntime['kernel'] & {
+  listOracles(): readonly string[]
+  runProofScript(input: ProofScriptInput): Promise<ProofScriptOutcome>
+}
+
+/** The bridge state the kernel port reads (run id, seam, counter sink). */
+export interface SeamKernelState {
+  readonly runId: string
+  readonly seam: V9Option7ExecutionSeam
+  bump(name: string, delta?: number): void
+}
+
+type SeamVerifyFinding = (args: VerifyFindingArgs) => Promise<VerifyFindingOutcome>
+
+/** Canonical receipt id: reordered evidence for the same verdict maps to ONE id (hosted-adapter parity). */
+export function canonicalReceiptId(runId: string, refs: readonly string[]): string {
+  return `${runId}:${[...refs].sort().join('+')}`
+}
+
+const VERIFY_FINDING_ORACLES: ReadonlySet<string> = new Set(ALL_VERIFY_FINDING_ORACLES)
+
+/**
+ * The `verify_finding` oracle id for an engine-facing prove oracle name. `listOracles()` advertises the prove-route
+ * canonicals (`cross_tenant_read`, ...), which `verify_finding` does not know: resolve through the shared route table
+ * (the route's own names first, then a sibling route with the same settlement + kernel vulnClass). An unroutable name
+ * passes through unchanged so `verify_finding` fails it closed (`unknown_oracle`).
+ */
+function verifyFindingOracleOf(oracle: string): string {
+  const given = oracle.trim()
+  if (VERIFY_FINDING_ORACLES.has(given)) return given
+  const route = resolveOracleRoute(given)
+  if (!route) return given
+  const siblings = CANONICAL_PROVE_ORACLES.map(resolveOracleRoute).filter(
+    r =>
+      r !== null &&
+      r !== route &&
+      r.settlement === route.settlement &&
+      r.kernelVulnClass === route.kernelVulnClass,
+  )
+  for (const r of [route, ...siblings]) {
+    const hit = [r!.canonical, ...r!.aliases].find(n => VERIFY_FINDING_ORACLES.has(n))
+    if (hit) return hit
+  }
+  return given
+}
+
+function settleProveResult(
+  runId: string,
+  oracle: string,
+  out: VerifyFindingOutcome,
+): RuntimeProveResult {
+  if (!out.verified) return { confirmed: false, oracle, reasonCode: out.failureCode }
+  // Projects the kernel's own verdict (`verified`); the bridge never mints one.
+  return {
+    confirmed: out.verified,
+    oracle: out.oracleId || oracle,
+    reasonCode: out.reason,
+    receiptId: out.findingId ?? canonicalReceiptId(runId, out.exchangeIds),
+  }
+}
+
+/** The confirming round (round 2, else round 1) of a 2-round proof receipt. */
+function confirmingRound(outcome: ProofScriptOutcome): Record<string, unknown> | null {
+  for (const round of [outcome.receipt?.['round2'], outcome.receipt?.['round1']]) {
+    if (round && typeof round === 'object') return round as Record<string, unknown>
+  }
+  return null
+}
+
+/** Exchange ids the confirming round cited. */
+function receiptExchangeIds(outcome: ProofScriptOutcome): string[] {
+  const ids = confirmingRound(outcome)?.['exchangeIds']
+  return Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : []
+}
+
+/**
+ * The `verify_finding` oracle the receipt re-settles under: the host-settled class the round confirmed
+ * (`sqli_error` / `nosqli` / `cmdi` / ...) when `verify_finding` knows it, else the route's oracle id.
+ */
+function settlementOracleOf(input: ProofScriptInput, outcome: ProofScriptOutcome): string {
+  const settled = confirmingRound(outcome)?.['vulnClass']
+  if (typeof settled === 'string' && VERIFY_FINDING_ORACLES.has(settled)) return settled
+  return verifyFindingOracleOf(input.oracle)
+}
+
+/** A rejected proof round -> the run's lead tap (codes + host exchange ids; the tap never alters the verdict). */
+function tapRoundRejection(st: SeamKernelState, r: CodingProveRejection): void {
+  const tap = st.seam.swarmRuntime?.leadTap
+  if (!tap || !r.probe) {
+    st.bump(tap ? 'kernel.script_rejection_untargeted' : 'kernel.script_rejection_tap_unbound')
+    return
+  }
+  const family =
+    r.mode && VERIFY_FINDING_ORACLES.has(r.mode) ? r.mode : verifyFindingOracleOf(r.oracle)
+  tap.observe({
+    family,
+    oracle: family,
+    reasonCode: r.reasonCode,
+    origin: r.probe.origin,
+    method: r.probe.method,
+    path: r.probe.path,
+    probeExchangeId: r.probe.exchangeId,
+    exchangeIds: r.exchangeIds,
+  })
+  st.bump('kernel.script_rejection_tapped')
+}
+
+export function createSeamKernelPort(
+  st: SeamKernelState,
+  proveSend: SeamProveSend,
+  allowedOrigins: readonly string[],
+  personas: readonly CodingProvePersonaInfo[],
+): SeamKernelPort {
+  const verifyFinding: SeamVerifyFinding = st.seam.swarmRuntime!.verifyFinding!
+  const ledger = st.seam.swarmRuntime?.liveRoleDenialLedger ?? null
+  const proveHost = createCodingProveHost({
+    runId: st.runId,
+    targetOrigin: allowedOrigins[0]!,
+    allowedOrigins,
+    send: proveSend,
+    personas,
+    ...(st.seam.swarmRuntime?.factLog ? { factLog: st.seam.swarmRuntime.factLog } : {}),
+    ...(ledger ? { getRoleDenialWitnesses: filter => ledger.witnesses(filter) } : {}),
+    onCounter: (name, delta) => st.bump(name, delta),
+    onRejected: r => tapRoundRejection(st, r),
+  })
+  return {
+    listOracles: () => proveHost.listOracles(),
+    async prove(input: RuntimeProveInput): Promise<RuntimeProveResult> {
+      st.bump('kernel.prove_calls')
+      const out = await verifyFinding({
+        exchangeIds: [...input.evidenceRefs],
+        oracle: verifyFindingOracleOf(input.oracle),
+        title: input.hypothesis,
+      })
+      st.bump(out.verified ? 'kernel.confirmed' : `kernel.rejected.${out.failureCode}`)
+      return settleProveResult(st.runId, input.oracle, out)
+    },
+    async runProofScript(input: ProofScriptInput): Promise<ProofScriptOutcome> {
+      const outcome = await proveHost.runProofScript(input)
+      if (!outcome.confirmed) return outcome
+      // The prove host settled two rounds; the run's FindingSink is the one persistence authority, so the receipt's
+      // exchanges are re-settled through the live `verifyFinding` path. A sink rejection downgrades the outcome.
+      const ids = receiptExchangeIds(outcome)
+      const settled = await verifyFinding({
+        exchangeIds: ids,
+        oracle: settlementOracleOf(input, outcome),
+        title: input.hypothesis ?? `Verified ${input.oracle}`,
+      })
+      if (settled.verified) {
+        st.bump('kernel.script_persisted')
+        return {
+          ...outcome,
+          receiptId: settled.findingId ?? outcome.receiptId ?? canonicalReceiptId(st.runId, ids),
+        }
+      }
+      st.bump(`kernel.script_sink_rejected.${settled.failureCode}`)
+      return {
+        confirmed: false,
+        oracle: input.oracle,
+        round: outcome.round,
+        ...(outcome.pathTemplate !== undefined ? { pathTemplate: outcome.pathTemplate } : {}),
+        failedStage: 'finding_sink_settlement',
+        reasonCode: settled.failureCode,
+        hint: settled.nextHint,
+      }
+    },
+  }
+}

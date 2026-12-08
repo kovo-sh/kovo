@@ -25,21 +25,7 @@ import {
 import { compileTemplateSites } from '../src/server/discovery/audit/sink-template-compile.ts'
 import { templateSites } from '../src/server/discovery/audit/sink-template-family.ts'
 import { extractRouteGuardIR } from '../src/server/discovery/route-ir/index.ts'
-import {
-  buildAppKnowledgeIndex,
-  type AppKnowledgeIndex,
-} from '../src/server/engine/app-knowledge-index.ts'
-import {
-  runCodeAuditorLoop,
-  type CodeAuditorTurnDriver,
-  type CodeAuditorTurnRequest,
-} from '../src/server/engine/code-auditor-worker.ts'
-import { SwarmBlackboard } from '../src/server/engine/swarm-blackboard.ts'
-import { defaultSwarmContextBudget } from '../src/server/engine/swarm-worker.ts'
-import {
-  SWARM_HUNTER_FOCUS_LEADS_RENDER_MAX,
-  TEMPLATE_SINK_SCAN_BUDGETS,
-} from '../src/server/run-safety-budgets.ts'
+import { TEMPLATE_SINK_SCAN_BUDGETS } from '../src/server/run-safety-budgets.ts'
 
 const roots: string[] = []
 after(() => {

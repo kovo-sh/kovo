@@ -1,5 +1,5 @@
 /**
- * C25 W1-A — `RunEntityFactory` + tenant headers wired end to end into `verify_finding`, REPL `ctx.setupVictim` and the
+ * C25 W1-A — `RunEntityFactory` + tenant headers wired end to end into `verify_finding` and the
  * Mode-D fallback (hermetic loopback twins, defensive control-vs-variant verification; the untouched kernel decides):
  *   1. an attacker-only `verify_finding` trace is auto-seeded per witness round through the live entity factory port
  *      (Plane-1 recipe) and confirms on the vulnerable twin, rejects the clean twin (0 FP), and fails closed without it;
@@ -7,27 +7,19 @@
  *      canary by the privileged read, the kernel decides) and fails closed when the returned id does not carry the canary;
  *   3. multi-handle citations resolve deterministically (`scriptRunId` > `exchangeIds` > `reproducer` > `script`), never
  *      `ambiguous_trace_mode`;
- *   4. `ctx.setupVictim` over a real `ExploreRpcServer` seeds a benign victim entity (setup sends recorded host-side) and
- *      harvests a victim-only list baseline; a claim-less Mode-D transcript missing only its seed is witness-replayed
- *      instead of returning `claims_missing`.
+ *   4. a claim-less Mode-D transcript missing only its seed is witness-replayed instead of returning `claims_missing`.
  */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import { CapturedWireVault } from '../src/server/engine/captured-wire-vault.ts'
 import {
   createLiveEntityFactory,
   participatingTenantCustodyKeys,
 } from '../src/server/engine/live-adapters.ts'
 import { PersonaObjectLedger } from '../src/server/engine/persona-object-ledger.ts'
-import {
-  createLocalLoopbackReplBackend,
-  createSandboxReplPool,
-  runSandboxScript,
-} from '../src/server/engine/sandbox-repl.ts'
 import {
   executeVerifyFinding,
   type VerifyFindingDeps,
@@ -41,7 +33,6 @@ import { choreographMassAssignment } from '../src/server/verify/compiler/non-aut
 import { mutateJsonPath } from '../src/server/verify/compiler/trace-to-kernel.ts'
 import { shapeStepUpProbeVariants } from '../src/server/verify/inline/step-up-shaping.ts'
 import type { LiveChoreographTransport } from '../src/server/verify/inline/verify-auto-choreograph.ts'
-import { ExploreRpcServer } from '../src/server/verify/rpc/explore-rpc.ts'
 import { readOnlyPremises } from './helpers/mass-assign-premise.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -694,101 +685,7 @@ test('verify_finding: multi-handle citations settle by precedence (scriptRunId >
     assert.ok(out.verified || out.failureCode !== 'ambiguous_trace_mode')
 })
 
-// ===== 4. ctx.setupVictim over ExploreRpcServer + Mode-D witness fallback =====
-
-function grantFor(origin: string, port: number, personas: Map<string, ResolvedPersona>): Grant {
-  return {
-    origin,
-    tier: 2,
-    allowLocalLab: true,
-    allowedPorts: [port],
-    maxRpsPerOrigin: 1000,
-    personas,
-    canRead: candidate => candidate === origin,
-    audit: () => {},
-  }
-}
-
-test('ctx.setupVictim: one REPL call seeds a benign victim entity and harvests a victim-only list baseline', async t => {
-  const { origin, port } = await startApp(t)
-  const personas = makePersonas(origin, ['org_a_owner', 'org_b_owner'])
-  const h = harness(origin, personas)
-  await h.capture(createDoc('seed recipe'))
-  const pool = (withFactory: boolean) =>
-    createSandboxReplPool({
-      backend: createLocalLoopbackReplBackend(),
-      assignmentId: 'c25-setup-victim',
-      runId: 'run-c25-setup-victim',
-      createServer: () =>
-        new ExploreRpcServer({
-          broker: new RequestBroker(),
-          grant: grantFor(origin, port, personas),
-          runId: 'run-c25-setup-victim',
-          assignmentId: 'c25-setup-victim',
-          targetOrigins: [origin],
-          factLog: h.factLog,
-          ownerPersonas: ['org_a_owner'],
-          hostMintLedger: h.hostMintLedger,
-          ...(withFactory ? { entityFactory: h.live.port } : {}),
-        }),
-    })
-  const live = pool(true)
-  try {
-    const code = `async (ctx) => {
-      const v = await ctx.setupVictim({ kind: 'docs' })
-      const probe = await ctx.http({ method: 'GET', path: '/api/leaky/docs/' + v.entityId, persona: 'org_b_owner' })
-      const base = await ctx.setupVictim({ listOp: { path: '/api/docs' } })
-      return { v, probeStatus: probe.status, leaked: String(probe.body).includes(v.canary), base }
-    }`
-    const out = await runSandboxScript(live, { code }, AbortSignal.timeout(15_000))
-    assert.equal(out.ok, true, out.error ?? out.stderr)
-    const r = out.result as {
-      v: {
-        ok: boolean
-        persona: string
-        entityId: string
-        canary: string
-        createExchangeId: string
-      }
-      probeStatus: number
-      leaked: boolean
-      base: { ok: boolean; victimBaselineId?: string; attacker?: string }
-    }
-    assert.equal(r.v.ok, true, JSON.stringify(r.v))
-    assert.equal(r.v.persona, 'org_a_owner', 'defaults to the home-tenant owner')
-    assert.ok(r.v.entityId && r.v.canary.startsWith('kovo_tc_'))
-    assert.ok(
-      h.factLog.getExchange(r.v.createExchangeId),
-      'setup create is host-recorded in the run fact log',
-    )
-    assert.ok(
-      h.hostMintLedger.some(m => m.canary === r.v.canary),
-      'canary minted into the run mint ledger',
-    )
-    assert.equal(r.probeStatus, 200)
-    assert.equal(r.leaked, true)
-    assert.equal(r.base.ok, true, JSON.stringify(r.base))
-    assert.equal(r.base.attacker, 'org_b_owner')
-    assert.ok(r.base.victimBaselineId)
-  } finally {
-    await live.close()
-  }
-  const inert = pool(false)
-  try {
-    const out = await runSandboxScript(
-      inert,
-      { code: `async (ctx) => ctx.setupVictim({ kind: 'docs' })` },
-      AbortSignal.timeout(15_000),
-    )
-    assert.deepEqual(
-      out.result,
-      { ok: false, reasonCode: 'entity_factory_unavailable' },
-      'never a silent no-op',
-    )
-  } finally {
-    await inert.close()
-  }
-})
+// ===== 4. Mode-D witness fallback =====
 
 test('Mode D: a claim-less transcript missing only its seed is witness-replayed (never claims_missing); twins hold', async t => {
   const { origin } = await startApp(t)

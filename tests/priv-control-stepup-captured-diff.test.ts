@@ -8,8 +8,7 @@
  *      upstream mint hop) with `step_up.polyglot_mint_arms_executed` and clean-twin `0` FP.
  *   3. `{ captureId, slot }` auto-base custody in `handleProveDifferential` / `handleProveInjection`
  *      (resolving `host.capturedTemplate` OR `host.transcript`, preserving cookies/CSRF/content-type/siblings,
- *      stamping `HostMintedBooleanPairChallenge`, emitting `differential.captured_slot_host_pair_proved`, `0` FP)
- *      plus `swarm-module-signals.ts` kickoff hint preference.
+ *      stamping `HostMintedBooleanPairChallenge`, emitting `differential.captured_slot_host_pair_proved`, `0` FP).
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -17,10 +16,6 @@ import { once } from 'node:events'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import {
-  EXPRESSION_EVAL_HYPOTHESIS_KICKOFF_RULE,
-  QUERY_INJECTION_HYPOTHESIS_KICKOFF_RULE,
-} from '../src/server/engine/swarm-module-signals.ts'
 import {
   STEP_UP_POLYGLOT_MINT_ARMS_COUNTER,
   verifyHostClaim,
@@ -1034,7 +1029,7 @@ test('handleProveDifferential { captureId, slot } resolves from host.transcript 
   assert.equal(non2xxVerdict.rejectedBy, 'captured_exchange_not_2xx')
 })
 
-test('handleProveInjection { captureId, slot } preserves headers/siblings and confirms evaluated arithmetic (0 FP) + kickoff hints prefer { captureId, slot }', async t => {
+test('handleProveInjection { captureId, slot } preserves headers/siblings and confirms evaluated arithmetic (0 FP)', async t => {
   const runInj = async (evaluates: boolean) => {
     const origin = await listen(t, async (req, res) => {
       if ((req.url ?? '') !== '/api/render' || req.method !== 'POST')
@@ -1084,8 +1079,4 @@ test('handleProveInjection { captureId, slot } preserves headers/siblings and co
   const clean = await runInj(false)
   assert.equal(clean.verdict.confirmed, false, JSON.stringify(clean.verdict))
   assert.ok(!clean.counters.includes(CAPTURED_SLOT_HOST_PAIR_COUNTER))
-
-  // Kickoff hints in `swarm-module-signals.ts` steer hunters to prefer `{ captureId, slot }`.
-  assert.match(QUERY_INJECTION_HYPOTHESIS_KICKOFF_RULE, /\{ captureId, slot \}/)
-  assert.match(EXPRESSION_EVAL_HYPOTHESIS_KICKOFF_RULE, /\{ captureId, slot \}/)
 })

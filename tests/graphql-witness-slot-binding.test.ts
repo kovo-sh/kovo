@@ -6,17 +6,11 @@
  *      a genuinely missing slot names every exact variable path and why it was rejected (paths only, never values).
  *   2. field-scope mint slots: `fieldPath` binds at a unique nested carrier (`input.update.x`, `filter.x.eq`), in
  *      slot-path form (`body.variables.input.x`, `body.query.arg.input.x`), and stays exactly-once.
- *   3. guard-bound privileged GraphQL mutations rank first and mint Tier-0 work units with their oracle families.
+ *   3. guard-bound privileged GraphQL mutations rank first.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildAppKnowledgeIndex } from '../src/server/engine/app-knowledge-index.ts'
-import {
-  PRIVILEGED_GRAPHQL_ORACLES,
-  rankGraphqlOperations,
-} from '../src/server/engine/graphql-op-priority.ts'
-import { swarmModuleSignals } from '../src/server/engine/swarm-worker.ts'
-import { SWARM_UNIT_TIER } from '../src/server/engine/swarm-unit-planning.ts'
+import { rankGraphqlOperations } from '../src/server/engine/graphql-op-priority.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { decodeTemplate } from '../src/server/protocol/request-compiler.ts'
 import { injectFieldCanary } from '../src/server/verify/compiler/field-canary-inject.ts'
@@ -165,7 +159,7 @@ test('field-scope mint binds the canary at a unique nested GraphQL carrier and i
   if (tOut) assert.deepEqual(JSON.parse(tOut).variables, JSON.parse(twin).variables)
 })
 
-test('guard-bound privileged GraphQL mutations rank first and mint Tier-0 leads with their oracle families', () => {
+test('guard-bound privileged GraphQL mutations rank first', () => {
   const ops = [
     { type: 'Query' as const, field: 'apiKeys', mount: '/metadata' },
     { type: 'Mutation' as const, field: 'archiveNote', mount: '/graphql' },
@@ -184,37 +178,4 @@ test('guard-bound privileged GraphQL mutations rank first and mint Tier-0 leads 
   // Ranking is structural: an unbound op with a credential-sounding name gets no privilege.
   const unbound = rankGraphqlOperations(ops, [], ['POST /api/members/promote'])
   assert.ok(unbound.every(o => !o.policyBound))
-
-  const index = buildAppKnowledgeIndex({
-    routes: [
-      {
-        routeKey: `${ORIGIN} POST /metadata`,
-        origin: ORIGIN,
-        method: 'POST',
-        pathTemplate: '/metadata#gql:mutation:mintAppSecret,renameView',
-        authSchemes: ['bearer'],
-        isMutation: true,
-        isAuthInfra: false,
-        authoritative: true,
-      },
-    ],
-    hostRolePremises: [
-      {
-        kind: 'role_defining_mutation',
-        hostVerified: true,
-        operationKey: 'POST /metadata#gql:mutation:mintAppSecret',
-        requiredRole: 'admin',
-        effectKind: 'role_change',
-        changedField: 'role',
-      },
-    ],
-  })
-  assert.equal(index.surface.graphqlOperations[0]?.field, 'mintAppSecret')
-  const signals = swarmModuleSignals(index).filter(s => s.label.startsWith('GraphQL '))
-  const priv = signals.find(s => s.pathTemplate.endsWith(':mintAppSecret'))
-  const plain = signals.find(s => s.pathTemplate.endsWith(':renameView'))
-  assert.equal(priv?.tier, SWARM_UNIT_TIER.policy_lead)
-  for (const oracle of PRIVILEGED_GRAPHQL_ORACLES)
-    assert.ok(priv?.label.includes(oracle), priv?.label)
-  assert.equal(plain?.tier, SWARM_UNIT_TIER.protocol_mutation)
 })

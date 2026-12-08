@@ -21,7 +21,7 @@ import { join } from 'node:path'
 import { after, test } from 'node:test'
 
 import { createV9TurnDriver } from '../src/server/engine/live-turn-driver.ts'
-import type { Option7TurnRequest } from '../src/server/engine/option7-coordinator.ts'
+import type { Option7TurnRequest } from '../src/server/engine/engine-contracts.ts'
 import { ProviderCircuitBreakerRouter } from '../src/server/engine/provider-circuit-breaker.ts'
 import { MAX_TRACKED_RUN_PROVIDER_CIRCUITS, runProviderCircuit } from '../src/server/engine/run-provider-circuit.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'

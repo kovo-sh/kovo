@@ -13,7 +13,7 @@
  * investigators, so parallel shards no longer serialize on one session lock; each worker session still serializes its
  * own NDJSON requests. The pool is backed by a `RunScope`: every opened session is registered for LIFO teardown, the
  * scope signal is linked to the run `signal` / parent `scope` (an abort disposes the pool), and the seam owner MUST
- * still dispose the handle when the run ends (`close()` / `await using`, see `maybeRunV9Option7Engine`).
+ * still dispose the handle when the run ends (`close()` / `await using`, see `runCodingSwarmOnSeam`).
  */
 import { join } from 'node:path'
 import { RunScope } from '../core/fx/run-scope.ts'
@@ -23,8 +23,6 @@ import { REPO_BASH_POOL_HARD_CEILINGS, resolveRepoBashPoolSize } from '../run-sa
 import type { Store } from '../store.ts'
 import { runtimeConfigEnv } from '../core/config/index.ts'
 import { resolveToolResultBytes } from './source-tools.ts'
-
-export const REPO_BASH_TOOL_NAME = 'repo_bash'
 export const REPO_BASH_MAX_OUTPUT_BYTES = 16 * 1024
 export const REPO_BASH_MAX_COMMAND_CHARS = 8_000
 export const REPO_BASH_MIN_TIMEOUT_MS = 1_000
@@ -134,14 +132,6 @@ export function capRepoBashOutput(
     ? { stdout: kept.stdout + marker, stderr: '', truncated: true, totalBytes, shownBytes }
     : { stdout, stderr: kept.stderr + marker, truncated: true, totalBytes, shownBytes }
 }
-
-/**
- * Read-only command allowlist advertised to the model (and enforced for `ast-grep` / `sg`, whose rewrite flags are
- * refused). `ast-grep` / `sg` give structural (AST) queries for decorators, resolvers, ORM calls, and tenant filters.
- */
-export const REPO_BASH_READONLY_COMMANDS: readonly string[] = [
-  'rg', 'grep', 'find', 'jq', 'awk', 'sed', 'head', 'tail', 'wc', 'sort', 'uniq', 'cut', 'tree', 'ls', 'cat', 'ast-grep', 'sg',
-]
 const AST_GREP_COMMANDS: readonly string[] = ['ast-grep', 'sg']
 const AST_GREP_WRITE_FLAGS: readonly string[] = ['-U', '--update-all', '-i', '--interactive', '-r', '--rewrite', '--fix']
 
@@ -288,46 +278,6 @@ export function createWorkerRepoBashHandle(opts: WorkerRepoBashOptions): RepoBas
     try { opts.scope.use(handle) } catch (err) { void close(); throw err }
   }
   return handle
-}
-
-/** Parse one LLM `repo_bash` tool call (`{ command, cwd?, timeoutMs? }`); `null` when `command` is not a string. */
-export function toRepoBashRequest(raw: unknown): RepoBashRequest | null {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
-  const rec = raw as Record<string, unknown>
-  if (typeof rec.command !== 'string') return null
-  return {
-    command: rec.command,
-    ...(typeof rec.cwd === 'string' && rec.cwd.trim().length > 0 ? { cwd: rec.cwd.trim() } : {}),
-    ...(typeof rec.timeoutMs === 'number' && Number.isFinite(rec.timeoutMs) ? { timeoutMs: rec.timeoutMs } : {}),
-  }
-}
-
-/** Concise structured tool result for the model. */
-export function formatRepoBashToolResult(result: RepoBashResult): string {
-  return JSON.stringify({
-    tool: REPO_BASH_TOOL_NAME, ok: result.ok, exit_code: result.exitCode, timed_out: result.timedOut, truncated: result.truncated,
-    ...(result.truncated && result.totalBytes !== undefined ? { totalBytes: result.totalBytes, shownBytes: result.shownBytes } : {}),
-    ...(result.error ? { error: result.error } : {}), stdout: result.stdout, stderr: result.stderr,
-  })
-}
-
-/** Option 7 dispatch: run one investigator `repo_bash` call (the caller has already charged the source budget). */
-export async function executeRepoBashTool(executor: RepoBashExecutor | null | undefined, action: unknown): Promise<string> {
-  if (!executor) {
-    return JSON.stringify({ ok: false, tool: REPO_BASH_TOOL_NAME, errorCode: 'SOURCE_TOOLS_UNAVAILABLE', message: 'repo_bash is not available on this run.', hint: 'Use read_source / grep_source or live http_send.' })
-  }
-  const req = toRepoBashRequest(action)
-  return formatRepoBashToolResult(req ? await executor(req) : failure(2, 'invalid_command'))
-}
-
-/** Prompt copy shared by the white-box auditor and the Option 7 investigator. */
-export function repoBashPromptRule(defaultCwd?: string): string {
-  return [
-    `- "${REPO_BASH_TOOL_NAME}" ({ "command": "...", "cwd": "rel/dir" }) runs read-only bash in /repos${defaultCwd ? ` (default cwd: ${defaultCwd})` : ''}`,
-    `with ${REPO_BASH_READONLY_COMMANDS.join(', ')}, pipes, and loops (no network, no repo writes, no python/node; 16 KiB output, 30s max).`,
-    'Use it to map decorators, controllers, routers, middleware, GraphQL resolvers, auth guards, and tenant filters instead of guessing file paths;',
-    'prefer read-only structural queries (`ast-grep run --pattern \'$M.findUnique($$$)\' --json=compact`) for ORM calls and decorators.',
-  ].join(' ')
 }
 
 /** Resolve the run's white-box repo root: the single mounted repo directly, else the multi-repo `<owner>/<repo>` parent. */

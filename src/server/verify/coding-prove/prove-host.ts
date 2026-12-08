@@ -6,7 +6,7 @@
  *   - per-(origin, routeFamily) read/write proof lease serialization;
  *   - mandatory anonymous controls and untouched confirmation-kernel settlement.
  */
-import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { type Context, createContext, Script } from 'node:vm'
 import type {
   ProofScriptErrorClass,
@@ -48,13 +48,33 @@ import {
   type HostMintedBooleanPair,
 } from '../../kernel/support/boolean-pair.ts'
 import { normalizeRole, roleRank } from '../../oracle-invariants.ts'
-import { HostMintedOracle } from '../../proof-receipt.ts'
+import {
+  defaultHostMintedOracle,
+  type ExpressionConstructFamily,
+  type HostMintedBooleanPairChallenge,
+  type HostMintedExpressionChallenge,
+} from '../../proof-receipt.ts'
+import {
+  proveExchangeStamper,
+  type ProveCustodyMint,
+  type ProveExchangeStamper,
+} from './prove-exchange-custody.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
+import { findMarkerField } from '../inline/live-tenancy-baseline-helpers.ts'
 import {
   resolveLiveDynamicRolePremise,
   type LiveDynamicDenialWitness,
 } from '../inline/live-dynamic-role-premises.ts'
-import proveDialectsRaw from './prove-dialects.data.json' with { type: 'json' }
+import {
+  ALLOWED_BOOLEAN_STYLES,
+  ALLOWED_MINT_KINDS,
+  DEFAULT_PROVE_DIALECTS_CATALOG,
+  parseProveDialectsCatalog,
+  PROVE_DIALECTS_SCHEMA,
+  type ProveDialectEntry,
+  type ProveDialectsCatalog,
+  type ProveMintKind,
+} from './prove-dialects-catalog.ts'
 import { RouteFamilyRwLock, routeFamilyKeyOf } from './route-family-lock.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import {
@@ -109,162 +129,12 @@ import {
   type CodingProveWsSend,
 } from './prove-ws-external.ts'
 
-export const PROVE_DIALECTS_SCHEMA = 'kovo-prove-dialects/v1' as const
 export const DEFAULT_PROVE_ROUND_TIMEOUT_MS = 30_000
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 
-export type ProveMintKind =
-  | 'victimCanary'
-  | 'mutationCanary'
-  | 'mathChallenge'
-  | 'booleanPair'
-  | 'oobCanary'
-  | 'fsSentinel'
-
-const ALLOWED_MINT_KINDS: ReadonlySet<string> = new Set<ProveMintKind>([
-  'victimCanary',
-  'mutationCanary',
-  'mathChallenge',
-  'booleanPair',
-  'oobCanary',
-  'fsSentinel',
-])
-
-const ALLOWED_BOOLEAN_STYLES: ReadonlySet<string> = new Set<BooleanPairStyle>([
-  'numeric',
-  'single_quote',
-  'double_quote',
-])
-
-const ALLOWED_CATALOG_KEYS: ReadonlySet<string> = new Set(['schema', 'dialects'])
-const ALLOWED_DIALECT_KEYS: ReadonlySet<string> = new Set([
-  'id',
-  'oracle',
-  'mode',
-  'mintKinds',
-  'requiresAnonControl',
-  'openDelim',
-  'closeDelim',
-  'booleanStyle',
-])
-
-export interface ProveDialectEntry {
-  readonly id: string
-  readonly oracle: string
-  readonly mode: string
-  readonly mintKinds: readonly ProveMintKind[]
-  readonly requiresAnonControl: boolean
-  readonly openDelim?: string
-  readonly closeDelim?: string
-  readonly booleanStyle?: BooleanPairStyle
-}
-
-export interface ProveDialectsCatalog {
-  readonly schema: typeof PROVE_DIALECTS_SCHEMA
-  readonly dialects: readonly ProveDialectEntry[]
-  readonly byId: ReadonlyMap<string, ProveDialectEntry>
-}
-
-function isPlainRecord(val: unknown): val is Record<string, unknown> {
-  return val !== null && typeof val === 'object' && !Array.isArray(val)
-}
-
-function assertNonEmptyString(val: unknown, label: string): string {
-  if (typeof val !== 'string' || val.trim().length === 0) {
-    throw new TypeError(`prove-dialects: ${label} must be a non-empty string`)
-  }
-  return val
-}
-
-/** Fail-closed schema validator for `prove-dialects.data.json`. */
-export function parseProveDialectsCatalog(raw: unknown): ProveDialectsCatalog {
-  if (!isPlainRecord(raw)) {
-    throw new TypeError('prove-dialects: root must be a plain object')
-  }
-  for (const key of Object.keys(raw)) {
-    if (!ALLOWED_CATALOG_KEYS.has(key)) {
-      throw new TypeError(`prove-dialects: unknown top-level key "${key}"`)
-    }
-  }
-  if (raw.schema !== PROVE_DIALECTS_SCHEMA) {
-    throw new TypeError(
-      `prove-dialects: schema must equal "${PROVE_DIALECTS_SCHEMA}" (got ${String(raw.schema)})`,
-    )
-  }
-  if (!Array.isArray(raw.dialects) || raw.dialects.length === 0) {
-    throw new TypeError('prove-dialects: dialects must be a non-empty array')
-  }
-  const seen = new Set<string>()
-  const entries: ProveDialectEntry[] = []
-  const byId = new Map<string, ProveDialectEntry>()
-  for (let i = 0; i < raw.dialects.length; i += 1) {
-    const item = raw.dialects[i]
-    if (!isPlainRecord(item)) {
-      throw new TypeError(`prove-dialects: dialects[${i}] must be a plain object`)
-    }
-    for (const key of Object.keys(item)) {
-      if (!ALLOWED_DIALECT_KEYS.has(key)) {
-        throw new TypeError(`prove-dialects: dialects[${i}] has unknown key "${key}"`)
-      }
-    }
-    const id = assertNonEmptyString(item.id, `dialects[${i}].id`)
-    if (seen.has(id)) {
-      throw new TypeError(`prove-dialects: duplicate dialect id "${id}"`)
-    }
-    seen.add(id)
-    const oracle = assertNonEmptyString(item.oracle, `dialects[${i}].oracle`)
-    const mode = assertNonEmptyString(item.mode, `dialects[${i}].mode`)
-    if (!Array.isArray(item.mintKinds)) {
-      throw new TypeError(`prove-dialects: dialects[${i}].mintKinds must be an array`)
-    }
-    const mintKinds: ProveMintKind[] = []
-    for (const mk of item.mintKinds) {
-      if (typeof mk !== 'string' || !ALLOWED_MINT_KINDS.has(mk)) {
-        throw new TypeError(`prove-dialects: dialects[${i}] invalid mintKind "${String(mk)}"`)
-      }
-      mintKinds.push(mk as ProveMintKind)
-    }
-    if (typeof item.requiresAnonControl !== 'boolean') {
-      throw new TypeError(`prove-dialects: dialects[${i}].requiresAnonControl must be a boolean`)
-    }
-    let openDelim: string | undefined
-    let closeDelim: string | undefined
-    if (item.openDelim !== undefined || item.closeDelim !== undefined) {
-      openDelim = assertNonEmptyString(item.openDelim, `dialects[${i}].openDelim`)
-      closeDelim = assertNonEmptyString(item.closeDelim, `dialects[${i}].closeDelim`)
-    }
-    let booleanStyle: BooleanPairStyle | undefined
-    if (item.booleanStyle !== undefined) {
-      if (typeof item.booleanStyle !== 'string' || !ALLOWED_BOOLEAN_STYLES.has(item.booleanStyle)) {
-        throw new TypeError(
-          `prove-dialects: dialects[${i}].booleanStyle invalid "${String(item.booleanStyle)}"`,
-        )
-      }
-      booleanStyle = item.booleanStyle as BooleanPairStyle
-    }
-    const entry: ProveDialectEntry = Object.freeze({
-      id,
-      oracle,
-      mode,
-      mintKinds: Object.freeze(mintKinds),
-      requiresAnonControl: item.requiresAnonControl,
-      ...(openDelim !== undefined && closeDelim !== undefined ? { openDelim, closeDelim } : {}),
-      ...(booleanStyle !== undefined ? { booleanStyle } : {}),
-    })
-    entries.push(entry)
-    byId.set(id, entry)
-  }
-  return Object.freeze({
-    schema: PROVE_DIALECTS_SCHEMA,
-    dialects: Object.freeze(entries),
-    byId,
-  })
-}
-
-export const DEFAULT_PROVE_DIALECTS_CATALOG: ProveDialectsCatalog =
-  parseProveDialectsCatalog(proveDialectsRaw)
-
 export { RouteFamilyRwLock, routeFamilyKeyOf }
+export { DEFAULT_PROVE_DIALECTS_CATALOG, parseProveDialectsCatalog, PROVE_DIALECTS_SCHEMA }
+export type { ProveDialectEntry, ProveDialectsCatalog, ProveMintKind }
 
 export interface CodingProvePersonaInfo {
   readonly id: string
@@ -286,6 +156,8 @@ export interface CodingProveHostOptions {
     persona: string,
     req: RuntimeHttpRequest,
     signal: AbortSignal,
+    /** Per-exchange host custody stamper; a fact-log recording transport binds it to the recorded exchange id. */
+    custody?: ProveExchangeStamper,
   ) => Promise<RuntimeHttpResponse>
   /** Configured run personas; any other persona (except unauthenticated aliases) is refused. */
   readonly personas: readonly CodingProvePersonaInfo[]
@@ -300,8 +172,26 @@ export interface CodingProveHostOptions {
   readonly catalog?: ProveDialectsCatalog
   readonly defaultRoundTimeoutMs?: number
   readonly onCounter?: (name: string, delta?: number) => void
+  /** Structured round rejection (codes + host exchange ids only) for the run's lead tap. */
+  readonly onRejected?: (rejection: CodingProveRejection) => void
   /** Brokered WebSocket port (runtime `sendWebsocket`); absent => `kovo.ws` fails closed. */
   readonly sendWebsocket?: CodingProveWsSend
+}
+
+/** One rejected proof round: structured codes and the round's host-recorded exchanges (never bodies). */
+export interface CodingProveRejection {
+  readonly oracle: string
+  readonly mode: string | null
+  readonly round: 1 | 2
+  readonly reasonCode: string
+  readonly failedStage: string | null
+  readonly probe: {
+    readonly exchangeId: string
+    readonly origin: string
+    readonly method: string
+    readonly path: string
+  } | null
+  readonly exchangeIds: readonly string[]
 }
 
 interface MintEntry {
@@ -330,6 +220,7 @@ interface MathMintRecord {
   readonly benignLiteral: string
   readonly openDelim: string
   readonly closeDelim: string
+  readonly challenge: HostMintedExpressionChallenge
 }
 
 interface BooleanMintRecord {
@@ -338,6 +229,7 @@ interface BooleanMintRecord {
   readonly trueHandle: string
   readonly falseHandle: string
   readonly pair: HostMintedBooleanPair
+  readonly challenge: HostMintedBooleanPairChallenge
 }
 
 interface RecordedRoundExchange {
@@ -389,6 +281,30 @@ class ProveHttpTransportError extends Error {
   }
 }
 
+const BOOLEAN_ARM_OF = {
+  booleanBase: 'baseline',
+  booleanTrue: 'true',
+  booleanFalse: 'false',
+} as const
+
+/** The custody-bearing host mints (boolean arms, arithmetic challenges) a dispatched request carries. */
+function custodyMintsOf(state: RoundState, handles: ReadonlySet<string>): ProveCustodyMint[] {
+  const out: ProveCustodyMint[] = []
+  for (const handle of handles) {
+    const kind = state.mints.get(handle)?.kind
+    if (kind === 'mathChallenge') {
+      const mc = state.mathChallenges.find(m => m.exprHandle === handle)
+      if (mc) out.push({ kind: 'expression', challenge: mc.challenge })
+    } else if (kind === 'booleanBase' || kind === 'booleanTrue' || kind === 'booleanFalse') {
+      const bp = state.booleanPairs.find(b =>
+        [b.baseHandle, b.trueHandle, b.falseHandle].includes(handle),
+      )
+      if (bp) out.push({ kind: 'boolean', arm: BOOLEAN_ARM_OF[kind], challenge: bp.challenge })
+    }
+  }
+  return out
+}
+
 function scrubMintedSecretsFromBody(body: unknown, state: RoundState): string {
   if (typeof body !== 'string') return ''
   let out = body
@@ -437,10 +353,11 @@ function toTenancyExchange(ex: RecordedRoundExchange): TenancyCanaryExchange {
   }
 }
 
-function toRbacExchange(ex: RecordedRoundExchange): IntraTenantRbacExchange {
+/** `seqOffset` shifts round seqs past host witnesses injected ahead of the round (kernel seqs are >= 0, monotonic). */
+function toRbacExchange(ex: RecordedRoundExchange, seqOffset = 0): IntraTenantRbacExchange {
   return {
     exchangeId: ex.exchangeId,
-    seq: ex.seq,
+    seq: ex.seq + seqOffset,
     origin: ex.origin,
     method: ex.method,
     path: ex.path,
@@ -512,8 +429,10 @@ export class CodingProveHost {
   private readonly catalog: ProveDialectsCatalog
   private readonly defaultRoundTimeoutMs: number
   private readonly onCounter: ((name: string, delta?: number) => void) | undefined
+  private readonly onRejected: CodingProveHostOptions['onRejected']
   private readonly rwLock = new RouteFamilyRwLock()
-  private readonly mintOracle = new HostMintedOracle()
+  /** The process host oracle `verifyFinding` custody verifies against (never a private, unverifiable instance). */
+  private readonly mintOracle = defaultHostMintedOracle
   private readonly wsSend: CodingProveWsSend | undefined
 
   constructor(opts: CodingProveHostOptions) {
@@ -539,6 +458,7 @@ export class CodingProveHost {
       opts.defaultRoundTimeoutMs ?? DEFAULT_PROVE_ROUND_TIMEOUT_MS,
     )
     this.onCounter = opts.onCounter
+    this.onRejected = opts.onRejected
     this.wsSend = opts.sendWebsocket
   }
 
@@ -592,6 +512,14 @@ export class CodingProveHost {
    * Configured persona metadata. Unconfigured ids are never treated as authenticated: an unauthenticated
    * alias or unknown id classifies as unauthenticated with no tenant/role (no label inference).
    */
+  /** The host's per-persona credential identity (configured, else run-scoped), shared by round + witness exchanges. */
+  private credentialFingerprintOf(persona: string): string | null {
+    const pInfo = this.personaInfoOf(persona)
+    if (pInfo.credentialFingerprint) return pInfo.credentialFingerprint
+    if (!pInfo.authenticated) return null
+    return createHash('sha256').update(`${this.runId}:${persona}`).digest('hex').slice(0, 24)
+  }
+
   private personaInfoOf(persona: string): CodingProvePersonaInfo {
     const known = this.personaMap.get(persona) ?? this.personaMap.get(canonicalPersonaId(persona))
     if (known) return known
@@ -642,23 +570,11 @@ export class CodingProveHost {
     )
     const openDelim = opts.openDelim ?? dialect?.openDelim ?? '{{'
     const closeDelim = opts.closeDelim ?? dialect?.closeDelim ?? '}}'
-    let a = 0
-    let b = 0
-    let expected = ''
-    for (let i = 0; i < 64; i += 1) {
-      a = randomInt(317, 997)
-      b = randomInt(317, 997)
-      if (a === b) b = a === 996 ? 317 : a + 1
-      expected = String(a * b)
-      if (
-        expected.length >= 6 &&
-        !expected.includes(String(a)) &&
-        !expected.includes(String(b)) &&
-        !usedPlaintexts.has(expected)
-      ) {
-        break
-      }
-    }
+    const family: ExpressionConstructFamily =
+      opts.mode === 'cmdi' || opts.mode === 'ssti' ? opts.mode : 'expression'
+    // The host oracle never repeats a recent product, so a fresh challenge needs no local retry loop.
+    const challenge = this.mintOracle.mintExpressionChallenge(family, '*', { runId: this.runId })
+    const [a, b, expected] = [challenge.operandA, challenge.operandB, challenge.expectedOutput]
     usedPlaintexts.add(expected)
     const expr = `${openDelim}${a}*${b}${closeDelim}`
     const benignLiteral = this.mintUniqueSecret('kovo_ctl', usedPlaintexts)
@@ -684,6 +600,7 @@ export class CodingProveHost {
       benignLiteral,
       openDelim,
       closeDelim,
+      challenge,
     }
     state.mathChallenges.push(rec)
     return rec
@@ -704,12 +621,13 @@ export class CodingProveHost {
         baseValue: string,
         mintOpts?: { style?: BooleanPairStyle; param?: string | null },
       ) =>
-        this.mintOracle.mintBooleanPair(baseValue, {
+        (challenge = this.mintOracle.mintBooleanPair(baseValue, {
           ...mintOpts,
           binding: { runId: this.runId },
-        }),
+        })),
     }
     let pair: HostMintedBooleanPair | null = null
+    let challenge: HostMintedBooleanPairChallenge | null = null
     for (let i = 0; i < 16; i += 1) {
       const candidate = mintHostBooleanPair(opts.baseValue, {
         style,
@@ -722,7 +640,7 @@ export class CodingProveHost {
       }
       pair = candidate
     }
-    if (!pair) {
+    if (!pair || !challenge) {
       throw new Error('CodingProveHost failed to mint host boolean pair')
     }
     usedPlaintexts.add(pair.trueValue)
@@ -751,6 +669,7 @@ export class CodingProveHost {
       trueHandle,
       falseHandle,
       pair,
+      challenge,
     }
     state.booleanPairs.push(rec)
     return rec
@@ -807,6 +726,7 @@ export class CodingProveHost {
           ...(rawReq.skipOrigin !== undefined ? { skipOrigin: rawReq.skipOrigin } : {}),
         },
         signal,
+        proveExchangeStamper(this.mintOracle, custodyMintsOf(state, usedHandles)),
       )
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
@@ -819,11 +739,7 @@ export class CodingProveHost {
     const seq = ++state.seq
     const exchangeId = resHeaders['x-kovo-exchange-id'] ?? `${this.runId}:r${state.round}:x${seq}`
     const pInfo = this.personaInfoOf(persona)
-    const credFp =
-      pInfo.credentialFingerprint ??
-      (pInfo.authenticated
-        ? createHash('sha256').update(`${this.runId}:${persona}`).digest('hex').slice(0, 24)
-        : null)
+    const credFp = this.credentialFingerprintOf(persona)
 
     for (const handle of usedHandles) {
       const canary = state.canaries.find(c => c.handle === handle)
@@ -895,8 +811,10 @@ export class CodingProveHost {
         ...(!READ_METHODS.has(targetMethod) && probe.requestJson !== undefined ? { json: {} } : {}),
         role: 'anon',
       })
-    } catch {
-      // Transport failure on automatic anonymous control is captured cleanly as missing control if needed.
+    } catch (err) {
+      // Settlement still judges the missing control; the dropped wire write is counted, never silent.
+      const kind = err instanceof ProveHttpTransportError ? 'transport' : 'error'
+      this.onCounter?.(`coding_prove.anon_control_failed.${kind}`)
     }
   }
 
@@ -1086,7 +1004,7 @@ export class CodingProveHost {
       const resolved = resolveLiveDynamicRolePremise({
         probe: toRbacExchange(probe),
         probeReq,
-        allExchanges: state.exchanges.map(toRbacExchange),
+        allExchanges: state.exchanges.map(ex => toRbacExchange(ex)),
         witnesses,
         roleOf: p => {
           if (!p) return undefined
@@ -1102,10 +1020,12 @@ export class CodingProveHost {
       })
       if (resolved) {
         premise = resolved.premise
-        for (const inj of resolved.injectedExchanges) {
+        // Witnesses are host-recorded BEFORE this round: seqs 0..k-1, the round's own exchanges shift past them.
+        for (const [i, inj] of resolved.injectedExchanges.entries()) {
           const pInfo = this.personaInfoOf(inj.persona ?? 'anonymous')
           extraTranscript.push({
             exchangeId: inj.exchangeId,
+            seq: i,
             origin: inj.origin,
             method: inj.method,
             path: inj.pathAndQuery.split('?')[0] ?? inj.pathAndQuery,
@@ -1118,23 +1038,31 @@ export class CodingProveHost {
             actorPersona: inj.persona ?? null,
             actorTenant: pInfo.tenant,
             actorRole: pInfo.role,
+            credentialFingerprint: inj.persona ? this.credentialFingerprintOf(inj.persona) : null,
           })
         }
       }
     }
 
     const mutationMint = state.canaries.find(c => c.kind === 'mutationCanary')
+    const toKernel = (ex: RecordedRoundExchange) => toRbacExchange(ex, extraTranscript.length)
+    // The field the host-recorded afterRead carries the minted marker in (never a script-supplied name).
+    const readbackField =
+      mutationMint && afterRead
+        ? findMarkerField(afterRead.responseJson, beforeRead?.responseJson, mutationMint.plaintext)
+        : null
     const rbacInput: IntraTenantRbacInput = {
-      probeExchange: toRbacExchange(probe),
+      probeExchange: toKernel(probe),
       premise,
-      ...(privControl ? { privilegedControlExchange: toRbacExchange(privControl) } : {}),
-      ...(beforeRead ? { beforeReadExchange: toRbacExchange(beforeRead) } : {}),
-      ...(afterRead ? { afterReadExchange: toRbacExchange(afterRead) } : {}),
-      controlExchanges: controlExchanges.map(toRbacExchange),
-      anonExchanges: anonExchanges.map(toRbacExchange),
-      transcript: [...extraTranscript, ...state.exchanges.map(toRbacExchange)],
+      ...(privControl ? { privilegedControlExchange: toKernel(privControl) } : {}),
+      ...(beforeRead ? { beforeReadExchange: toKernel(beforeRead) } : {}),
+      ...(afterRead ? { afterReadExchange: toKernel(afterRead) } : {}),
+      controlExchanges: controlExchanges.map(toKernel),
+      anonExchanges: anonExchanges.map(toKernel),
+      transcript: [...extraTranscript, ...state.exchanges.map(toKernel)],
       ...(probe.actorTenant ? { targetTenant: probe.actorTenant } : {}),
       ...(mutationMint ? { readbackMarker: mutationMint.plaintext } : {}),
+      ...(readbackField ? { readbackField } : {}),
     }
     const verdict = this.kernel.evaluateIntraTenantRbac(rbacInput)
     const resolvedPath = normalizePathTemplate(probe.path)
@@ -1375,52 +1303,17 @@ export class CodingProveHost {
       }
     }
 
-    let pair2TrueEx: RecordedRoundExchange
-    let pair2FalseEx: RecordedRoundExchange
-    if (usedPairs.length >= 2) {
-      pair2TrueEx = usedPairs[1]!.trueEx
-      pair2FalseEx = usedPairs[1]!.falseEx
-    } else {
-      const secondBp = this.mintBooleanPairRecord(state, usedPlaintexts, {
-        baseValue: first.bp.pair.baseValue,
-        style: first.bp.pair.style,
-        param: first.bp.pair.param ?? null,
+    // ONE host challenge covers the baseline and both paired rounds (custody parity with `verifyFinding`: a second
+    // challenge's arms never share the baseline's stamp), so the host replays the first pair's arms as round 2.
+    const replayArm = (src: RecordedRoundExchange): Promise<RecordedRoundExchange> =>
+      this.dispatchExchange(state, src.actorPersona, {
+        method: src.method,
+        url: src.rawRequestUrl,
+        headers: { ...src.rawRequestHeaders },
+        body: src.rawRequestBody,
       })
-      const parity2 = verifyBooleanArmBaseParity({
-        controlValue: secondBp.pair.trueValue,
-        variantValue: secondBp.pair.falseValue,
-        baselineValue: secondBp.pair.baseValue,
-        hostPair: secondBp.pair,
-      })
-      if (!parity2.ok) {
-        return {
-          confirmed: false,
-          pathTemplate: normalizePathTemplate(first.trueEx.path),
-          failedStage: 'boolean_arm_parity_failed',
-          reasonCode: parity2.reason,
-        }
-      }
-      const replayArm = async (
-        src: RecordedRoundExchange,
-        oldHandle: string,
-        newHandle: string,
-      ): Promise<RecordedRoundExchange> => {
-        const swap = (s: string | undefined): string | undefined =>
-          s === undefined ? undefined : s.split(oldHandle).join(newHandle)
-        const hdrs: Record<string, string> = {}
-        for (const [k, v] of Object.entries(src.rawRequestHeaders)) {
-          hdrs[k] = swap(v) ?? v
-        }
-        return this.dispatchExchange(state, src.actorPersona, {
-          method: src.method,
-          url: swap(src.rawRequestUrl) ?? src.rawRequestUrl,
-          headers: hdrs,
-          body: swap(src.rawRequestBody),
-        })
-      }
-      pair2TrueEx = await replayArm(first.trueEx, first.bp.trueHandle, secondBp.trueHandle)
-      pair2FalseEx = await replayArm(first.falseEx, first.bp.falseHandle, secondBp.falseHandle)
-    }
+    const pair2TrueEx = await replayArm(first.trueEx)
+    const pair2FalseEx = await replayArm(first.falseEx)
 
     const out = dispatchNonAuthzCustody({
       family: 'query_differential',
@@ -1484,6 +1377,7 @@ export class CodingProveHost {
     usedPlaintexts: Set<string>,
     timeoutMs: number,
     notes: Map<string, ProveScriptNote>,
+    exchanges: RecordedRoundExchange[],
   ): Promise<RoundExecutionResult> {
     const roundAbort = new AbortController()
     const state: RoundState = {
@@ -1492,7 +1386,7 @@ export class CodingProveHost {
       canaries: [],
       mathChallenges: [],
       booleanPairs: [],
-      exchanges: [],
+      exchanges,
       deferred: [],
       traversals: [],
       seq: 0,
@@ -1806,8 +1700,10 @@ export class CodingProveHost {
         round: 1 | 2,
         r: RoundExecutionResult,
         notes: Map<string, ProveScriptNote>,
+        exchanges: readonly RecordedRoundExchange[],
       ) => {
         this.onCounter?.(`coding_prove.rejected.${r.reasonCode}`)
+        this.onRejected?.(roundRejection(input, round, r, exchanges))
         const hint = withProveNotes(r.hint, notes)
         return {
           confirmed: false,
@@ -1820,13 +1716,13 @@ export class CodingProveHost {
           ...(hint ? { hint } : {}),
         }
       }
-      const notes1 = new Map<string, ProveScriptNote>()
-      const r1 = await this.runIsolatedRound(1, input, usedPlaintexts, timeoutMs, notes1)
-      if (!r1.confirmed) return rejected(1, r1, notes1)
+      const [notes1, ex1] = [new Map<string, ProveScriptNote>(), [] as RecordedRoundExchange[]]
+      const r1 = await this.runIsolatedRound(1, input, usedPlaintexts, timeoutMs, notes1, ex1)
+      if (!r1.confirmed) return rejected(1, r1, notes1, ex1)
 
-      const notes2 = new Map<string, ProveScriptNote>()
-      const r2 = await this.runIsolatedRound(2, input, usedPlaintexts, timeoutMs, notes2)
-      if (!r2.confirmed) return rejected(2, r2, notes2)
+      const [notes2, ex2] = [new Map<string, ProveScriptNote>(), [] as RecordedRoundExchange[]]
+      const r2 = await this.runIsolatedRound(2, input, usedPlaintexts, timeoutMs, notes2, ex2)
+      if (!r2.confirmed) return rejected(2, r2, notes2, ex2)
 
       this.onCounter?.('coding_prove.confirmed')
       const resolvedPath = r2.pathTemplate ?? r1.pathTemplate
@@ -1850,6 +1746,32 @@ export class CodingProveHost {
     } finally {
       release()
     }
+  }
+}
+
+/** Structured rejection of one round: the probe-tagged (else last) host exchange names the rejected operation. */
+function roundRejection(
+  input: ProofScriptInput,
+  round: 1 | 2,
+  r: RoundExecutionResult,
+  exchanges: readonly RecordedRoundExchange[],
+): CodingProveRejection {
+  const probe = exchanges.find(e => e.roleTag === 'probe') ?? exchanges.at(-1)
+  return {
+    oracle: input.oracle,
+    mode: input.mode ?? null,
+    round,
+    reasonCode: r.reasonCode,
+    failedStage: r.failedStage ?? null,
+    probe: probe
+      ? {
+          exchangeId: probe.exchangeId,
+          origin: probe.origin,
+          method: probe.method,
+          path: probe.pathAndQuery,
+        }
+      : null,
+    exchangeIds: exchanges.map(e => e.exchangeId),
   }
 }
 

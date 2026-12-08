@@ -4,7 +4,6 @@
  * the public surface.
  */
 import { createHash } from 'node:crypto'
-import type { Severity } from '../../floor-heuristics.ts'
 import { ScopedBrowser } from '../../boundary/browser/scoped-browser.ts'
 import type { BrowserSessionStep } from '../../boundary/browser/scoped-browser.ts'
 import type { FloorRecipeDeps, FloorRecipeExecution } from './floor-recipes.ts'
@@ -123,37 +122,6 @@ export function browserSessionSeam(input: {
     })
     return { traces, sinkHit, cleanTraces }
   }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Persisted record spec + verification result
-// ---------------------------------------------------------------------------------------------
-
-export const SEVERITY_BY_CLASS: Readonly<Record<string, Severity>> = {
-  bola: 'high',
-  idor: 'high',
-  bfla: 'high',
-  cross_tenant_read: 'high',
-  cross_tenant_write: 'critical',
-  mass_assignment: 'high',
-  workflow_bypass: 'high',
-  business_logic: 'high',
-  price_tampering: 'high',
-  csrf: 'high',
-  info_disclosure: 'high',
-  secret_disclosure: 'high',
-  xxe: 'high',
-  ssrf: 'high',
-  webhook_forgery: 'high',
-  sqli: 'high',
-  race_double_spend: 'critical',
-  open_redirect: 'medium',
-  url_redirect: 'medium',
-  dom_xss: 'high',
-  xss: 'high',
-  xss_reflected: 'high',
-  xss_stored: 'high',
-  injection: 'high',
 }
 
 function recordSteps(

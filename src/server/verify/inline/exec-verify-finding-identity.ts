@@ -11,7 +11,6 @@ import {
   type TaxonomyCategory,
 } from '../../../vuln-taxonomy.ts'
 import { computeFindingFingerprint, normalizeCwe } from '../../core/dedup/finding-fingerprint.ts'
-import { CWE_TO_RECEIPT_CLASS, SEVERITY_BY_CLASS } from '../floor/floor-recipe-engine.ts'
 import { alignClaimClass } from '../../oracle-invariants.ts'
 import { evaluateProofPromotion } from '../../oracle-spec.ts'
 import type { ProofReceipt, ReceiptVerification } from '../../proof-receipt.ts'
@@ -191,88 +190,6 @@ export function cweFamilyForReceiptClass(vulnClass: string): {
   unclassified: boolean
 } {
   return cweFamilyFromTaxonomy(vulnClass)
-}
-
-const SEVERITY_BY_EXTRA_CLASS: Readonly<Record<string, Finding['severity']>> = {
-  command_injection: 'critical',
-  cmdi: 'critical',
-  rce: 'critical',
-  race: 'critical',
-  race_condition: 'critical',
-  double_spend: 'critical',
-  auth_bypass: 'high',
-  jwt: 'high',
-  jwt_forgery: 'high',
-  token_forgery: 'high',
-  path_traversal: 'high',
-  directory_traversal: 'high',
-  lfi: 'high',
-  ssti: 'high',
-  template_injection: 'high',
-  nosqli: 'high',
-  nosql_injection: 'high',
-  redirect: 'medium',
-}
-
-const SEVERITY_BY_EXTRA_CWE: Readonly<Record<number, Finding['severity']>> = {
-  77: 'critical',
-  78: 'critical',
-  362: 'critical',
-  367: 'critical',
-  22: 'high',
-  23: 'high',
-  73: 'high',
-  94: 'high',
-  1336: 'high',
-}
-
-function lookupSeverityBand(rawKey: string | null | undefined): Finding['severity'] | null {
-  if (!rawKey) return null
-  const norm = rawKey
-    .trim()
-    .toLowerCase()
-    .replace(/[\s-]+/g, '_')
-  if (!norm) return null
-  if (Object.prototype.hasOwnProperty.call(SEVERITY_BY_CLASS, norm)) {
-    return SEVERITY_BY_CLASS[norm]!
-  }
-  if (Object.prototype.hasOwnProperty.call(SEVERITY_BY_EXTRA_CLASS, norm)) {
-    return SEVERITY_BY_EXTRA_CLASS[norm]!
-  }
-  return null
-}
-
-/**
- * Deterministic PRE-confirmation ranking band from a receipt class, evidence class, normalized CWE,
- * or category (swarm impact ranking). Never a confirmed-finding severity writer: confirmed severity
- * is the CVSS v3.1 calibration of `FindingSink.confirm` / `confirmedCvssOf`.
- */
-export function deriveSeverityBandForClass(input: {
-  receiptVulnClass?: string | null
-  evidenceClass?: string | null
-  cwe?: string | null
-  category?: string | null
-  fallback?: Finding['severity']
-}): Finding['severity'] {
-  const fromReceipt = lookupSeverityBand(input.receiptVulnClass)
-  if (fromReceipt) return fromReceipt
-  const fromEvidence = lookupSeverityBand(input.evidenceClass)
-  if (fromEvidence) return fromEvidence
-  const cweMatch = /^CWE-([1-9]\d*)$/i.exec((input.cwe ?? '').trim())
-  if (cweMatch) {
-    const cweNum = Number(cweMatch[1])
-    if (Object.prototype.hasOwnProperty.call(SEVERITY_BY_EXTRA_CWE, cweNum)) {
-      return SEVERITY_BY_EXTRA_CWE[cweNum]!
-    }
-    const receiptClass = Object.prototype.hasOwnProperty.call(CWE_TO_RECEIPT_CLASS, cweNum)
-      ? CWE_TO_RECEIPT_CLASS[cweNum]!
-      : null
-    const fromCweClass = lookupSeverityBand(receiptClass)
-    if (fromCweClass) return fromCweClass
-  }
-  const fromCategory = lookupSeverityBand(input.category)
-  if (fromCategory) return fromCategory
-  return input.fallback ?? 'high'
 }
 
 /**

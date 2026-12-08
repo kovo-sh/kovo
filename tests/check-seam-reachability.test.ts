@@ -11,49 +11,44 @@ const scratch: string[] = []
 after(() => { for (const d of scratch) rmSync(d, { recursive: true, force: true }) })
 
 const ENGINE = 'src/server/engine'
-const AUDITOR_WORKER_SRC = [
-  "export const EMIT_BLUEPRINT_TOOL = { name: 'emit_blueprint', description: 'd', parameters: {} }",
-  'export function codeAuditorToolNames(gates) {',
-  "  return Object.freeze([...(gates.code_graph ? ['code_graph'] : []), EMIT_BLUEPRINT_TOOL.name, 'complete'])",
+const SURFACE = `${ENGINE}/coding-swarm/tool-surface.ts`
+const SURFACE_SRC = [
+  "import { BOARD_TOOL } from './board-tool.ts'",
+  'const BASH_TOOL = {',
+  "  type: 'function',",
+  "  function: { name: 'bash', description: ['Run one command:', '  kovo-http <M> <url>', '  kovo-prove <oracle>'].join('\\n'), parameters: {} },",
+  '}',
+  'export const BASH_PI_TOOL = { name: BASH_TOOL.function.name, parameters: {} }',
+  'export const CODING_SWARM_TOOLS = [BASH_TOOL, BOARD_TOOL]',
+  'export async function dispatchCodingSwarmToolCall(call, h) {',
+  '  switch (call.function.name) {',
+  "    case 'bash': return dispatchCodingSwarmBuiltin(call, h)",
+  "    case 'board': return h.board(call)",
+  "    default: return 'unknown'",
+  '  }',
+  '}',
+  'function dispatchCodingSwarmBuiltin(argv, h) {',
+  '  switch (argv[0]) {',
+  "    case 'kovo-http': return h.http(argv)",
+  "    case 'kovo-prove': return h.prove(argv)",
+  '    default: return h.shell(argv)',
+  '  }',
   '}',
 ].join('\n')
-const AUDITOR_LAUNCH_SRC = 'export const launch = () => assertCodeAuditorToolSurface(codeAuditorToolNames({ code_graph: true }))'
+const DRIVER = `${ENGINE}/live-turn-driver.ts`
+const DRIVER_SRC = [
+  "import { BASH_PI_TOOL } from './coding-swarm/tool-surface.ts'",
+  'export const OPTION7_PI_TOOLS = [BASH_PI_TOOL]',
+].join('\n')
 const BASE_FILES: Readonly<Record<string, string>> = {
-  [`${ENGINE}/tools/verify-finding.ts`]: [
-    "export const VERIFY_FINDING_PI_TOOL = { name: 'verify_finding', description: 'd', parameters: {} }",
-    "export const VERIFY_FINDING_PROMPT_RULE = '- verify_finding(...) rule'",
+  [`${ENGINE}/coding-swarm/board-tool.ts`]: [
+    "export const BOARD_TOOL = { type: 'function', function: { name: 'board', description: 'post', parameters: {} } }",
     "export const isOn = (env = process.env) => env.KOVO_V10_OLD_STAGE === '1' && Number(env.KOVO_V9_HTTP_TIMEOUT_MS) > 0",
   ].join('\n'),
-  [`${ENGINE}/live-turn-driver.ts`]: [
-    "import { VERIFY_FINDING_PI_TOOL } from './tools/verify-finding.ts'",
-    "import { EMIT_BLUEPRINT_TOOL } from './code-auditor-worker.ts'",
-    'export const OPTION7_PI_TOOLS = [',
-    "  { name: 'http_send', description: 'send', parameters: {} },",
-    '  VERIFY_FINDING_PI_TOOL,',
-    "  { name: 'code_graph', description: 'graph', parameters: {} },",
-    '  EMIT_BLUEPRINT_TOOL,',
-    "  { name: 'complete', description: 'done', parameters: {} },",
-    ']',
-  ].join('\n'),
-  [`${ENGINE}/option7-tools.ts`]: [
-    'export async function executeInvestigatorAction(ctx, branchId, asset, action) {',
-    "  const tool = typeof action.tool === 'string' ? action.tool : 'unknown'",
-    "  if (tool === 'verify_finding') return 'verified'",
-    '  switch (action.tool) {',
-    "    case 'http_send': return 'sent'",
-    "    case 'complete': return 'done'",
-    "    default: return 'unknown'",
-    '  }',
-    '}',
-  ].join('\n'),
-  [`${ENGINE}/swarm-worker.ts`]: [
-    "import { VERIFY_FINDING_PROMPT_RULE } from './tools/verify-finding.ts'",
-    'export const rules = (): string[] => [VERIFY_FINDING_PROMPT_RULE]',
-  ].join('\n'),
-  [`${ENGINE}/code-auditor-worker.ts`]: AUDITOR_WORKER_SRC,
-  [`${ENGINE}/option7-coordinator.ts`]: AUDITOR_LAUNCH_SRC,
+  [SURFACE]: SURFACE_SRC,
+  [DRIVER]: DRIVER_SRC,
   [`${ENGINE}/skill-loader.ts`]: "export const SKILL = 'chains.md'",
-  'src/skills/chains.md': 'Use `http_send(...)` then `complete(...)`; script SDK: `ctx.seal_capability(...)`.',
+  'src/skills/chains.md': 'Use `kovo-http` then `board(...)`; script SDK: `ctx.seal_capability(...)`.',
   'scripts/pipeline-flags-baseline.json': JSON.stringify({ pipelineFlags: ['KOVO_V10_OLD_STAGE'], orphanSkills: [], phantomSkillToolRefs: [] }),
 }
 
@@ -120,30 +115,61 @@ describe('check-seam-reachability', () => {
     assert.deepEqual(rules(run(fixture({ 'src/server/engine/x.test.ts': "process.env.KOVO_V99_TEST_ONLY = '1'" }))), [])
   })
 
-  test('an unregistered tool dispatch in executeInvestigatorAction fails closed', () => {
-    const tools = BASE_FILES[`${ENGINE}/option7-tools.ts`]!.replace("    case 'complete':", "    case 'ghost_tool': return 'boo'\n    case 'complete':")
-    const root = fixture({ [`${ENGINE}/option7-tools.ts`]: tools })
+  test('an unregistered tool dispatch in dispatchCodingSwarmToolCall fails closed', () => {
+    const tools = SURFACE_SRC.replace("    case 'board':", "    case 'ghost_tool': return 'boo'\n    case 'board':")
+    const root = fixture({ [SURFACE]: tools })
     const report = run(root)
     assert.deepEqual(rules(report), ['unregistered_tool'])
-    assert.ok(report.violations[0]!.detail.includes("'ghost_tool' is dispatched by executeInvestigatorAction but has no schema in OPTION7_PI_TOOLS"))
+    assert.ok(report.violations[0]!.detail.includes("'ghost_tool' is dispatched by dispatchCodingSwarmToolCall but has no schema in CODING_SWARM_TOOLS"))
     const res = cli('--root', root)
     assert.equal(res.status, 1)
     assert.ok(res.stderr.includes('ghost_tool'), res.stderr)
   })
 
-  test('an unresolvable OPTION7_PI_TOOLS element fails closed', () => {
-    const driver = BASE_FILES[`${ENGINE}/live-turn-driver.ts`]!.replace('  VERIFY_FINDING_PI_TOOL,', '  VERIFY_FINDING_PI_TOOL,\n  ...extraTools,')
-    assert.deepEqual(rules(run(fixture({ [`${ENGINE}/live-turn-driver.ts`]: driver }))), ['unresolved_schema'])
+  test('an offered schema with no dispatch case (hollow schema) fails closed', () => {
+    const report = run(fixture({ [SURFACE]: SURFACE_SRC.replace("    case 'board': return h.board(call)\n", '') }))
+    assert.deepEqual(rules(report), ['undispatched_tool'])
+    assert.ok(report.violations[0]!.detail.includes("'board' is offered by CODING_SWARM_TOOLS"))
   })
 
-  test('verify_finding orphaned from the schema list or the prompt view fails closed', () => {
-    const noSchema = BASE_FILES[`${ENGINE}/live-turn-driver.ts`]!.replace('  VERIFY_FINDING_PI_TOOL,\n', '')
-    const r1 = run(fixture({ [`${ENGINE}/live-turn-driver.ts`]: noSchema }))
-    assert.deepEqual(rules(r1).sort(), ['unregistered_tool', 'verdict_tool_orphan'])
-    const unrendered = "import { VERIFY_FINDING_PROMPT_RULE } from './tools/verify-finding.ts'\nexport const rules = (): string[] => []"
-    const r2 = run(fixture({ [`${ENGINE}/swarm-worker.ts`]: unrendered }))
-    assert.deepEqual(rules(r2), ['verdict_tool_orphan'])
-    assert.ok(r2.violations[0]!.detail.includes('imported but never rendered'))
+  test('an unresolvable CODING_SWARM_TOOLS element fails closed', () => {
+    const spread = SURFACE_SRC.replace('[BASH_TOOL, BOARD_TOOL]', '[BASH_TOOL, BOARD_TOOL, ...extraTools]')
+    assert.deepEqual(rules(run(fixture({ [SURFACE]: spread }))), ['unresolved_schema'])
+  })
+
+  test('a host builtin the bash schema never documents fails closed', () => {
+    const src = SURFACE_SRC.replace("    case 'kovo-prove':", "    case 'kovo-ghost': return h.ghost(argv)\n    case 'kovo-prove':")
+    const report = run(fixture({ [SURFACE]: src }))
+    assert.deepEqual(rules(report), ['unregistered_tool'])
+    assert.ok(report.violations[0]!.detail.includes("builtin 'kovo-ghost'"), report.violations[0]!.detail)
+  })
+
+  test('the kovo-prove verdict builtin orphaned from the dispatcher or the bash schema fails closed', () => {
+    const undispatched = SURFACE_SRC.replace("    case 'kovo-prove': return h.prove(argv)\n", '')
+    assert.deepEqual(rules(run(fixture({ [SURFACE]: undispatched }))), ['verdict_tool_orphan'])
+    const undocumented = SURFACE_SRC.replace(", '  kovo-prove <oracle>'", '')
+    assert.deepEqual(rules(run(fixture({ [SURFACE]: undocumented }))).sort(), ['unregistered_tool', 'verdict_tool_orphan'])
+  })
+
+  test('a missing tool surface module fails closed', () => {
+    assert.deepEqual(rules(run(fixture({ [SURFACE]: null }))).sort(), ['missing_seam_file', 'missing_seam_file', 'missing_seam_file'])
+  })
+
+  test('a live-driver provider schema outside CODING_SWARM_TOOLS (dead schema) fails closed', () => {
+    const dead = DRIVER_SRC.replace(
+      'export const OPTION7_PI_TOOLS = [BASH_PI_TOOL]',
+      "const HTTP_SEND_TOOL = { name: 'http_send', parameters: {} }\nexport const OPTION7_PI_TOOLS = [BASH_PI_TOOL, HTTP_SEND_TOOL]",
+    )
+    const report = run(fixture({ [DRIVER]: dead }))
+    assert.deepEqual(rules(report), ['undeclared_driver_tool'])
+    assert.equal(report.violations[0]!.file, DRIVER)
+    assert.ok(report.violations[0]!.detail.includes("'http_send' is offered by OPTION7_PI_TOOLS but is not a CODING_SWARM_TOOLS schema"))
+  })
+
+  test('an unresolvable or missing OPTION7_PI_TOOLS declaration fails closed', () => {
+    const spread = DRIVER_SRC.replace('[BASH_PI_TOOL]', '[BASH_PI_TOOL, ...legacyTools]')
+    assert.deepEqual(rules(run(fixture({ [DRIVER]: spread }))), ['unresolved_schema'])
+    assert.deepEqual(rules(run(fixture({ [DRIVER]: null }))), ['missing_seam_file'])
   })
 
   test('new orphan skill files and phantom skill tool calls fail; baselined ones pass', () => {
@@ -168,41 +194,5 @@ describe('check-seam-reachability', () => {
     assert.equal(refused.status, 1)
     assert.ok(refused.stderr.includes('REFUSED') && refused.stderr.includes('KOVO_V99_NEW_FLAG'), refused.stderr)
     assert.equal(readFileSync(join(raised, 'scripts/pipeline-flags-baseline.json'), 'utf8'), before)
-  })
-
-  describe('C4 code_auditor_surface (Code Auditor manifest always exposes emit_blueprint)', () => {
-    const auditorFile = `${ENGINE}/code-auditor-worker.ts`
-    const surfaceViolations = (overrides: Readonly<Record<string, string>>): string[] =>
-      run(fixture(overrides)).violations.filter(v => v.rule === 'code_auditor_surface').map(v => v.detail)
-
-    test('dropping emit_blueprint from the manifest fails closed', () => {
-      const src = AUDITOR_WORKER_SRC.replace(' EMIT_BLUEPRINT_TOOL.name,', '')
-      const details = surfaceViolations({ [auditorFile]: src })
-      assert.equal(details.length, 1)
-      assert.ok(details[0]!.includes("must list 'emit_blueprint' as a direct, unconditional element"), details[0])
-    })
-
-    test('gating emit_blueprint behind a capability (conditional spread) fails closed', () => {
-      const src = AUDITOR_WORKER_SRC.replace(
-        ' EMIT_BLUEPRINT_TOOL.name,',
-        ' ...(gates.graphql ? [EMIT_BLUEPRINT_TOOL.name] : []),',
-      )
-      assert.equal(surfaceViolations({ [auditorFile]: src }).length, 1)
-    })
-
-    test('a manifest tool with no OPTION7_PI_TOOLS schema (silently dropped by the live driver) fails closed', () => {
-      const src = AUDITOR_WORKER_SRC.replace("'complete'])", "'complete', 'ghost_reader'])")
-      const details = surfaceViolations({ [auditorFile]: src })
-      assert.equal(details.length, 1)
-      assert.ok(details[0]!.includes("'ghost_reader' has no schema in OPTION7_PI_TOOLS"), details[0])
-    })
-
-    test('a hand-built auditor launch surface (bypassing the resolver + assertion) fails closed', () => {
-      const details = surfaceViolations({
-        [`${ENGINE}/option7-coordinator.ts`]: "export const launch = () => ['read_source', 'complete']",
-      })
-      assert.equal(details.length, 1)
-      assert.ok(details[0]!.includes('assertCodeAuditorToolSurface(codeAuditorToolNames(...))'), details[0])
-    })
   })
 })

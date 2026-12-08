@@ -4,11 +4,9 @@
  * Seeded leads are DISCOVERY HINTS only: they enter the Lead Market as top-priority code-audit hypotheses at T=0 and
  * still need live brokered probing + the untouched confirmation kernel to confirm anything. Nothing here touches
  * verification, scope, or the kernel; origins outside the run's approved set are dropped (fail closed). The CLI arms a
- * run in-process before `Execution.start()`; `runV9EngineBody` (`./index.ts`) applies it.
+ * run in-process before `Execution.start()`; the agentic turn source (`run-session-turn-sources.ts`) reads the armed
+ * `only` flag to skip the pre-swarm floor stage.
  */
-import type { CodeAuditHypothesis } from './engine-types.ts'
-import type { AuthXRayReport } from './auth-xray.ts'
-import type { Option7EngineDeps, Option7TurnDriver } from './option7-coordinator.ts'
 
 /** DoS bound on one seed surface (the ablation use case is 1-5 routes). */
 export const MAX_SEED_SURFACE_LEADS = 32
@@ -69,72 +67,3 @@ export function armRunSeedSurface(runId: string, config: SeedSurfaceConfig): voi
 }
 export function disarmRunSeedSurface(runId: string): void { SEED_SURFACE_REGISTRY.delete(runId) }
 export function armedRunSeedSurface(runId: string): SeedSurfaceConfig | null { return SEED_SURFACE_REGISTRY.get(runId) ?? null }
-
-export interface AppliedSeedSurface {
-  readonly only: boolean; readonly routes: Option7EngineDeps['routes']; readonly hypotheses: readonly CodeAuditHypothesis[]
-  readonly seededPaths: ReadonlySet<string>; gatedHunterTurns: number
-}
-
-/** Bind armed seeds to approved origins, register absent routes, and mint top-priority hypotheses (one event, secret-free). */
-export function applySeedSurface(
-  storage: { event(runId: string | null, kind: string, message: string, detail?: Record<string, unknown>): unknown },
-  runId: string, baseRoutes: Option7EngineDeps['routes'], approved: readonly string[],
-): AppliedSeedSurface | null {
-  const config = armedRunSeedSurface(runId)
-  if (!config) return null
-  const routes = config.only ? [] as Option7EngineDeps['routes'][number][] : [...baseRoutes]
-  const known = new Set(routes.map(r => r.routeKey)), hypotheses: CodeAuditHypothesis[] = [], seededPaths = new Set<string>()
-  const dropped: Array<{ index: number; reason: string }> = []
-  let routesAdded = 0
-  config.leads.forEach((lead, index) => {
-    const origin = lead.origin ?? approved[0]
-    if (!origin || !approved.includes(origin)) { dropped.push({ index, reason: origin ? 'origin_not_approved' : 'no_approved_origin' }); return }
-    const routeKey = `${origin} ${lead.method} ${lead.path}`
-    if (!known.has(routeKey)) {
-      known.add(routeKey)
-      if (!baseRoutes.some(r => r.routeKey === routeKey)) routesAdded += 1
-      routes.push({ routeKey, origin, method: lead.method, pathTemplate: lead.path, authSchemes: [], isMutation: ['POST', 'PUT', 'PATCH', 'DELETE'].includes(lead.method), isAuthInfra: false, authoritative: true })
-    }
-    seededPaths.add(lead.path)
-    hypotheses.push({
-      id: `seed_surface_${index + 1}`, origin, method: lead.method, pathTemplate: lead.path, category: lead.vulnClass, priority: 100,
-      summary: `Operator seed-surface lead (stage ablation hint, unverified): ${lead.vulnClass} on ${lead.method} ${lead.path}${lead.opId ? ` (op ${lead.opId})` : ''}`,
-      ...(lead.notes ? { detail: lead.notes } : {}),
-    })
-  })
-  try {
-    storage.event(runId, 'v11.seed_surface.applied', `Stage-ablation seed surface: ${hypotheses.length}/${config.leads.length} lead(s) seeded at T=0 (${config.only ? 'seed-surface-only' : 'plus full discovery'}), ${routesAdded} route(s) registered.`, {
-      only: config.only, seeded: hypotheses.length, dropped, routesAdded, operations: hypotheses.map(h => `${h.method} ${h.pathTemplate}`),
-    })
-  } catch { /* telemetry is additive */ }
-  return { only: config.only, routes, hypotheses, seededPaths, gatedHunterTurns: 0 }
-}
-
-/** The `V9Option7ExecutionSeam` fields `--seed-surface-only` overrides (structural: no import cycle with `./index.ts`). */
-interface SeedOnlySeamFields {
-  readonly v9TurnDriver?: Option7TurnDriver | null
-  readonly routes?: Option7EngineDeps['routes']
-  readonly codeAuditHypotheses?: readonly CodeAuditHypothesis[]
-  readonly dataAccessObligations?: Option7EngineDeps['dataAccessObligations']
-  readonly runtimeServerActions?: Option7EngineDeps['runtimeServerActions']
-  readonly v9RunCodeAudit?: ((signal: AbortSignal) => Promise<unknown>) | null
-  readonly preSwarm?: Option7EngineDeps['preSwarm']
-  readonly policyLeads?: Option7EngineDeps['policyLeads']
-  readonly hostRolePremises?: Option7EngineDeps['hostRolePremises']
-  readonly sdlOperations?: Option7EngineDeps['sdlOperations']
-}
-
-export function seedSurfaceOnlySeam<S extends SeedOnlySeamFields>(seam: S, seed: AppliedSeedSurface): S {
-  const driver = seam.v9TurnDriver!
-  return {
-    ...seam, routes: seed.routes, codeAuditHypotheses: [], dataAccessObligations: [], runtimeServerActions: [],
-    v9RunCodeAudit: null, preSwarm: null, policyLeads: [], hostRolePremises: [], sdlOperations: [],
-    v9TurnDriver: async req => driver(req),
-  }
-}
-
-/** Seed-surface-only: deterministic specialists turn every Auth X-Ray asymmetry into a lead, so scope them to the seeded paths. */
-export function scopeAuthXRayToSeedSurface(report: AuthXRayReport, seed: AppliedSeedSurface): AuthXRayReport {
-  const asymmetries = report.asymmetries.filter(a => seed.seededPaths.has(a.path))
-  return { ...report, asymmetries, summary: { ...report.summary, asymmetryCount: asymmetries.length, highSeverityAsymmetryCount: asymmetries.filter(a => a.severity === 'high').length } }
-}

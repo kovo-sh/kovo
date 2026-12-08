@@ -13,12 +13,8 @@ import { phase0Host } from '../src/server/discovery/providers/phase0/host.ts'
 import type { CodeGraphPort } from '../src/server/discovery/graph/code-graph-port.ts'
 import { createCodeGraphToolSession } from '../src/server/engine/code-graph-tool.ts'
 import { MAX_TRANSCRIPT_STRING_CHARS } from '../src/server/engine/live-transcript-writer.ts'
-import { capRepoBashOutput, formatRepoBashToolResult } from '../src/server/engine/repo-bash.ts'
-import {
-  executeGrepSource,
-  executeReadSource,
-  resolveToolResultBytes,
-} from '../src/server/engine/source-tools.ts'
+import { capRepoBashOutput } from '../src/server/engine/repo-bash.ts'
+import { resolveToolResultBytes } from '../src/server/engine/source-tools.ts'
 import {
   buildRedactedBodySkeleton,
   WireTemplateCatalog,
@@ -126,67 +122,11 @@ test('code_graph byte cap emits truncated/totalBytes/shownBytes and resumes at t
   })
 })
 
-test('grep_source byte-capped pages hold matches back instead of dropping them', () => {
-  const body = Array.from(
-    { length: 50 },
-    (_, i) => `const needle_${i} = '${'v'.repeat(120)}'`,
-  ).join('\n')
-  withRepo({ 'big.ts': body }, dir => {
-    const seen = new Set<string>()
-    let cursor: string | null = null
-    let sawByteCap = false
-    for (let guard = 0; guard < 60; guard += 1) {
-      const out = JSON.parse(
-        executeGrepSource(
-          dir,
-          { query: 'needle_', pageSize: 60, ...(cursor ? { cursor } : {}) },
-          { toolResultBytes: 2048 },
-        ),
-      ) as Json
-      assert.equal(out.ok, true)
-      assert.equal(out.total, 50)
-      assert.ok(Buffer.byteLength(JSON.stringify(out)) <= 2048 || out.matchCount === 1)
-      if (out.totalBytes !== undefined) {
-        sawByteCap = true
-        assert.equal(out.truncated, true)
-        assert.ok(out.totalBytes > out.shownBytes)
-        assert.equal(out.nextOffset, out.offset + out.matchCount)
-      }
-      for (const m of out.matches as string[]) {
-        assert.ok(!seen.has(m), 'pages never overlap')
-        seen.add(m)
-      }
-      cursor = out.nextCursor
-      if (!cursor) break
-    }
-    assert.ok(sawByteCap)
-    assert.equal(seen.size, 50, 'every match is reachable through the cursor')
-  })
-})
-
-test('read_source content window honours toolResultBytes', () => {
-  const body = Array.from({ length: 400 }, (_, i) => `line ${i} ${'x'.repeat(60)}`).join('\n')
-  withRepo({ 'f.ts': body }, dir => {
-    const full = JSON.parse(executeReadSource(dir, { path: 'f.ts' })) as Json
-    const small = JSON.parse(
-      executeReadSource(dir, { path: 'f.ts' }, { toolResultBytes: 4096 }),
-    ) as Json
-    assert.equal(full.truncated, false)
-    assert.equal(small.truncated, true)
-    assert.ok(Buffer.byteLength(JSON.stringify(small)) <= 4096)
-    assert.equal(small.nextStartLine, small.endLine + 1)
-  })
-})
-
 test('repo_bash output cap reports totalBytes/shownBytes at a caller budget', () => {
   const capped = capRepoBashOutput('a'.repeat(5000), 'e'.repeat(100), 2048)
   assert.equal(capped.truncated, true)
   assert.deepEqual([capped.totalBytes, capped.shownBytes], [5100, 2048])
   assert.ok(capped.stdout.endsWith('[output truncated at 2048 bytes]'))
-  const out = JSON.parse(
-    formatRepoBashToolResult({ ok: true, exitCode: 0, timedOut: false, ...capped }),
-  ) as Json
-  assert.deepEqual([out.truncated, out.totalBytes, out.shownBytes], [true, 5100, 2048])
   const fits = capRepoBashOutput('ok', '', 2048)
   assert.equal('totalBytes' in fits, false)
 })

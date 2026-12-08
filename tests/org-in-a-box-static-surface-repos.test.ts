@@ -81,7 +81,7 @@ test('session.static_surface.built indexes >= 3 seeded org repos and clears the 
     }
     const llm = {
       byKind: { swarm: 1 },
-      toolCalls: { read_source: 3 },
+      shellPrograms: { sed: 3 },
       swarmReposRead: ['portal-web', 'upload-svc', 'customer-hub'],
     }
     const [, pass, detail] = card.whiteBoxCoverageCheck(inspect, llm)

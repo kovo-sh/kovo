@@ -363,23 +363,6 @@ export function semanticHttpStatus(status: number, decoded: Pick<DecodedResponse
   }
 }
 
-/**
- * Investigator tool-outcome summary: the logical `operation` for multiplexed transports, plus `semanticOutcome` and a
- * pivot `semanticHint` when the envelope contradicts a `2xx` (`200 + errors[]` is never a success). `{}` for plain REST.
- */
-export function describeSemanticOutcome(
-  req: Pick<DecodedRequest, 'transport' | 'operationKey'>, res: Pick<DecodedResponse, 'outcome' | 'denialReason'>, status: number,
-): { operation?: string; semanticOutcome?: SemanticOutcome; semanticHint?: string } {
-  const multiplexed = req.transport !== 'rest'
-  const contradicts2xx = status >= 200 && status < 300 && res.outcome !== 'ok'
-  if (!multiplexed && !contradicts2xx) return {}
-  const reason = res.denialReason ? ` (${res.denialReason})` : ''
-  return {
-    ...(multiplexed ? { operation: req.operationKey } : {}), semanticOutcome: res.outcome,
-    ...(contradicts2xx ? { semanticHint: `HTTP ${status} but the ${req.transport} envelope decoded as '${res.outcome}'${reason}: NOT a succeeding operation — do not cite it in verify_chain; pivot persona/capability or fix the request.` } : {}),
-  }
-}
-
 const hasOwn = Object.prototype.hasOwnProperty
 const GQL_ENV_ALLOWED: ReadonlySet<string> = new Set(['query', 'operationName', 'variables', 'extensions'])
 const TRPC_QUERY_ALLOWED: ReadonlySet<string> = new Set(['input', 'batch'])

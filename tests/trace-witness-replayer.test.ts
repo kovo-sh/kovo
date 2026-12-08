@@ -21,8 +21,6 @@ import { attestSiblingRolePremise } from '../src/server/discovery/audit/sibling-
 import {
   ALL_VERIFY_FINDING_ORACLES,
   executeVerifyFinding,
-  VERIFY_FINDING_PI_TOOL,
-  VERIFY_FINDING_PROMPT_RULE,
   type VerifyFindingDeps,
   type VerifyFindingSeamEvent,
 } from '../src/server/engine/tools/verify-finding.ts'
@@ -516,7 +514,6 @@ test('verify_finding tool: Mode A/B/C dispatch, structured non-fatal rejection, 
   assert.equal(multi.mode, 'B')
   const missing = await executeVerifyFinding({ exchangeIds: ['nope'] }, deps)
   assert.ok(!missing.verified && missing.failureCode === 'trace_not_found')
-  assert.equal(VERIFY_FINDING_PI_TOOL.name, 'verify_finding')
 })
 
 test('attestSiblingRolePremise: AST sibling-guard attestation is host-derived and fail-closed', t => {
@@ -609,7 +606,6 @@ test('attestSiblingRolePremise: AST sibling-guard attestation is host-derived an
 })
 
 test('verify_finding routes all Wave 3 non-AuthZ custody oracles fail-closed via non-authz-dispatch', async () => {
-  assert.ok(VERIFY_FINDING_PROMPT_RULE.includes('verify_finding'))
   for (const id of [
     'tenancy_canary',
     'intra_tenant_rbac_bfla',

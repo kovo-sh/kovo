@@ -40,7 +40,7 @@ import {
 } from './live-seam-helpers.ts'
 import type { V9TurnTimeoutOverrides } from './live-turn-driver.ts'
 import { resolveMatrixSweepActors } from './principal-topology.ts'
-import type { ArmScopedPrincipalPolicy } from './option7-coordinator.ts'
+import type { ArmScopedPrincipalPolicy } from './engine-contracts.ts'
 import type { PersonaObjectLedger } from './persona-object-ledger.ts'
 import type { RuntimeServerAction } from './probing-helpers.ts'
 import { armOnlyPrincipalIdsOf } from './prompt-views.ts'

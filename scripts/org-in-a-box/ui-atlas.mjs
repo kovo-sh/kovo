@@ -39,7 +39,9 @@ const VIEWS = [
   { id: 'project-sources', path: `/projects/${meta.projectId}?tab=sources` },
   { id: 'run-overview', path: `/runs/${meta.runId}?view=overview` },
   { id: 'run-workflow', path: `/runs/${meta.runId}?view=workflow`, workflow: true },
-  ...workersWithTurns.map((w, i) => ({ id: `run-worker-${i + 1}`, path: `/runs/${meta.runId}?view=workflow&sel=worker:${w.id}`, workflow: true })),
+  ...workersWithTurns.map((w, i) => ({
+    id: `run-worker-${i + 1}`, path: `/runs/${meta.runId}?view=workflow&sel=worker:${w.id}`, workflow: true, transcriptTab: true,
+  })),
   { id: 'run-findings', path: `/runs/${meta.runId}?view=findings` },
   { id: 'run-report', path: `/runs/${meta.runId}?view=report` },
   { id: 'settings', path: '/settings' },
@@ -116,6 +118,19 @@ async function settle(page) {
   await page.waitForTimeout(400)
 }
 
+/**
+ * Open the worker inspector's Transcript tab and wait for the durable transcript (or its empty state) to render, so
+ * `noTranscript` grades the rendered transcript, not the default Summary tab. Throws when the tab cannot be found.
+ */
+async function openTranscriptTab(page) {
+  const tab = page.getByRole('tablist', { name: 'Worker sections' }).getByRole('tab', { name: /^Transcript\b/ })
+  await tab.waitFor({ state: 'visible', timeout: 15_000 })
+  await tab.click()
+  await page.waitForFunction(el => el?.getAttribute('aria-selected') === 'true', await tab.elementHandle(), { timeout: 5_000 })
+  await page.waitForFunction(() => !(document.body.innerText || '').includes('Loading the durable session'), null, { timeout: 15_000 })
+  await settle(page)
+}
+
 async function runVariant(browser, variant) {
   const context = await browser.newContext({
     viewport: variant.viewport, isMobile: variant.isMobile, hasTouch: variant.isMobile, deviceScaleFactor: 1,
@@ -127,7 +142,7 @@ async function runVariant(browser, variant) {
   const results = []
   for (const view of VIEWS) {
     const page = await context.newPage()
-    const rec = { consoleErrors: [], pageErrors: [], http404s: [], http5xx: [], requestFailed: [] }
+    const rec = { consoleErrors: [], pageErrors: [], http404s: [], http5xx: [], requestFailed: [], transcriptTabMissing: [] }
     page.on('console', m => { if (m.type() === 'error') rec.consoleErrors.push(m.text().slice(0, 160)) })
     page.on('pageerror', e => rec.pageErrors.push(String(e?.message ?? e).slice(0, 160)))
     page.on('response', r => {
@@ -142,6 +157,9 @@ async function runVariant(browser, variant) {
       await settle(page)
     } catch (err) {
       rec.pageErrors.push(`navigation: ${String(err?.message ?? err).slice(0, 120)}`)
+    }
+    if (view.transcriptTab) {
+      await openTranscriptTab(page).catch(err => rec.transcriptTabMissing.push(String(err?.message ?? err).split('\n')[0].slice(0, 120)))
     }
     const geo = await page.evaluate(geometry, NO_TRANSCRIPT).catch(err => ({ overflowX: [], clipped: [], zeroWidth: [], noTranscript: 0, evalError: String(err?.message ?? err).slice(0, 120) }))
     if (geo.evalError) rec.pageErrors.push(`geometry: ${geo.evalError}`)
@@ -199,6 +217,7 @@ const sum = key => rows.reduce((n, r) => n + (Array.isArray(r[key]) ? r[key].len
 const totals = {
   pages: rows.length, overflowX: sum('overflowX'), clipped: sum('clipped'), zeroWidth: sum('zeroWidth'), consoleErrors: sum('consoleErrors'),
   pageErrors: sum('pageErrors'), http404s: sum('http404s'), http5xx: sum('http5xx'), requestFailed: sum('requestFailed'), noTranscript: sum('noTranscript'),
+  transcriptTabMissing: sum('transcriptTabMissing'),
   navNon200: rows.filter(r => r.navStatus !== 200).length,
   themeMismatch: rows.filter(r => r.theme && r.theme !== (r.variant === 'desktop-dark' ? 'dark' : 'light')).length,
 }
@@ -212,6 +231,7 @@ const offenders = rows.flatMap(r => [
   ...r.http5xx.map(d => `${r.variant}/${r.view} 5xx ${d}`),
   ...r.requestFailed.map(d => `${r.variant}/${r.view} requestfailed ${d}`),
   ...(r.noTranscript ? [`${r.variant}/${r.view} noTranscript`] : []),
+  ...r.transcriptTabMissing.map(d => `${r.variant}/${r.view} transcriptTab missing ${d}`),
   ...(r.navStatus !== 200 ? [`${r.variant}/${r.view} nav HTTP ${r.navStatus}`] : []),
 ])
 const ok = detectorSelfTest.ok && Object.entries(totals).every(([k, v]) => k === 'pages' || v === 0)

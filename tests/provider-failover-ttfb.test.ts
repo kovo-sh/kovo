@@ -24,7 +24,7 @@ import {
   isOneShotPlannerRequest,
   resolveV9TurnTimeouts,
 } from '../src/server/engine/live-turn-driver.ts'
-import type { Option7TurnRequest } from '../src/server/engine/option7-coordinator.ts'
+import type { Option7TurnRequest } from '../src/server/engine/engine-contracts.ts'
 import { runProviderCircuit } from '../src/server/engine/run-provider-circuit.ts'
 import {
   FAILOVER_FIRST_EVENT_SWITCH_MS,

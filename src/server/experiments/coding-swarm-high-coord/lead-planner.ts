@@ -28,8 +28,8 @@ import {
   SWARM_SESSION_BUDGET_BOUNDS,
 } from '../../core/budgets/run-safety-budgets-llm.ts'
 import type { KovoScanRuntime, RuntimeWireTemplate } from '../../core/ports/kovo-scan-runtime.ts'
-import { CODING_SWARM_PROOF_API_PREAMBLE } from '../swarm-shared.ts'
-import type { SwarmFloorConfirmation } from '../swarm-shared.ts'
+import { CODING_SWARM_PROOF_API_PREAMBLE } from '../../engine/coding-swarm/swarm-floor.ts'
+import type { SwarmFloorConfirmation } from '../../engine/coding-swarm/swarm-floor.ts'
 import {
   boundedSection,
   headWithinBytes,

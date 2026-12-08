@@ -29,7 +29,6 @@ import {
   disposeRunTokenTelemetry,
   getRunTokenTelemetrySummary,
   recordProviderUsageTelemetry,
-  recordToolResultSizeTelemetry,
   recordTurnContext,
 } from '../src/server/runtime/llm/token-telemetry.ts'
 
@@ -494,30 +493,6 @@ describe('per-turn context and tool-byte telemetry', () => {
       const summary = getRunTokenTelemetrySummary(runId)
       assert.equal(summary.cacheWriteInputTokens, 3_000)
       assert.equal(summary.cacheHitRate, 0.6)
-    } finally {
-      disposeRunTokenTelemetry(runId)
-    }
-  })
-
-  test('recordToolResultSizeTelemetry lights up topToolResultDrivers', () => {
-    const runId = 'telemetry-tool-bytes-run'
-    try {
-      recordToolResultSizeTelemetry({ runId, toolName: 'http_send', bytes: 40_000 })
-      recordToolResultSizeTelemetry({ runId, toolName: 'http_send', bytes: 20_000, spilled: true })
-      recordToolResultSizeTelemetry({ runId, toolName: 'read_file', bytes: 5_000 })
-      recordToolResultSizeTelemetry({ runId, toolName: '', bytes: 99 })
-      const summary = getRunTokenTelemetrySummary(runId)
-      assert.equal(summary.totalToolResultBytes, 65_000)
-      assert.equal(summary.toolResultSpills, 1)
-      assert.deepEqual(
-        summary.topToolResultDrivers.map(d => d.toolName),
-        ['http_send', 'read_file'],
-      )
-      assert.deepEqual(summary.toolResultBytesByTool.http_send, {
-        calls: 2,
-        bytes: 60_000,
-        spilledCount: 1,
-      })
     } finally {
       disposeRunTokenTelemetry(runId)
     }

@@ -1,15 +1,6 @@
-/**
- * Engine-facing surface of the single Option 7 tool registry (`registry.ts`). Provider schema consts are imported
- * from `registry.ts` directly by `live-turn-driver.ts` (the seam guard statically resolves `OPTION7_PI_TOOLS`).
- */
+/** Engine-facing surface of the live driver's action contract (`registry.ts`). */
 export {
-  bumpToolCount,
   initialToolCounts,
-  investigatorToolNames,
-  malformedToolArgsSummary,
-  parseToolSummary,
-  toolPromptRules,
-  VERDICT_TOOLS,
   type InvestigatorAction,
   type Option7ToolMixCounts,
 } from './registry.ts'

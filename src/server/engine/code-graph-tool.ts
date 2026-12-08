@@ -43,11 +43,6 @@ export interface CodeGraphToolArgs {
   readonly offset?: unknown
 }
 
-export interface CodeGraphToolAction extends CodeGraphToolArgs {
-  readonly tool: 'code_graph'
-  readonly callId?: string
-}
-
 export interface CodeGraphToolOutcome {
   readonly ok: boolean
   readonly tool: 'code_graph'

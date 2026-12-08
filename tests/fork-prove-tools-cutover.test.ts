@@ -1,34 +1,21 @@
 /**
- * Universal `forkCapturedRequest` cutover across the prove / setup / swarm tools (hermetic, <5s).
+ * Universal `forkCapturedRequest` cutover across the prove / setup tools (hermetic, <5s).
  *
  * - ALL 10 `ctx.prove.*` methods settle `{ captureId }` arm specs through ONE `resolveProveArmRequest`
  *   (`prove-capture-fork.ts`: verbatim wire body, protocol / tenant headers kept, credential headers dropped, slot
  *   `patch` applied); unknown ids fail loudly.
  * - `ctx.setupVictim({ captureId })` forks the captured create under the victim persona into the run entity factory:
  *   canary in the top-ranked free-text leaf, minted id extracted and bound in the run `RunCanaryRegistry`.
- * - `http_send({ forkFrom })` / `verify_finding` Mode C reproducer `{ captureId }` steps resolve via the run vault, then
- *   the session fact log; typed errors on unknown handles / unbound swaps / incomplete literal steps.
- * - `inspect_exchange` spills to the durable run exchange record on a body-ring miss.
  * - D8: whole-token minted-id matching (`?batch=1` never matches PK `1`); free-text creates out-rank read-shaped Flight
  *   actions when back-resolving the victim setup.
  * - D9: read-shaped Next-Action captured frames are witness readbacks; bare `id` canonicalization on tRPC reads.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {
-  resolveCapturedFork,
-  resolveReproducerCaptureSteps,
-  type CapturedForkSources,
-} from '../src/server/engine/captured-fork-source.ts'
-import { ArmedExchangeIndex } from '../src/server/engine/armed-exchange-index.ts'
 import { getRunCanaryRegistry } from '../src/server/engine/entity-factory.ts'
 import { createLiveEntityFactory } from '../src/server/engine/live-adapters.ts'
-import { executeInspectExchange } from '../src/server/engine/option7-tool-executors.ts'
-import { parseResponseJson } from '../src/server/engine/option7-tools.ts'
 import { PersonaObjectLedger } from '../src/server/engine/persona-object-ledger.ts'
-import { HTTP_SEND_TOOL } from '../src/server/engine/tools/registry.ts'
-import { VERIFY_FINDING_PI_TOOL } from '../src/server/engine/tools/verify-finding.ts'
-import { HostFactLog, type HostExchangeFact } from '../src/server/host-fact-log.ts'
+import type { HostExchangeFact } from '../src/server/host-fact-log.ts'
 import { decodeTemplate } from '../src/server/protocol/request-compiler.ts'
 import { pickCapturedReadback } from '../src/server/verify/compiler/trace-witness-readback-family.ts'
 import type { TraceStep } from '../src/server/verify/compiler/trace-witness-plan.ts'
@@ -289,174 +276,7 @@ test('ctx.setupVictim({ captureId }) forks the captured POST create, seeds a can
   assert.equal((await setupVictimViaFactory(host, { captureId: 'cw-gone' })).ok, false)
 })
 
-// ===== 3. http_send({ forkFrom }) + Mode C reproducer { captureId } =====
-
-function forkSources(): CapturedForkSources {
-  const factLog = new HostFactLog()
-  factLog.recordExchange({
-    exchangeId: 'hx-gql',
-    seq: 1,
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/graphql',
-    status: 200,
-    requestHeaders: { 'content-type': 'application/json', cookie: 'sid=s' },
-    rawRequestBody: json({
-      query: 'query Doc($id: ID!) { doc(id: $id) { id } }',
-      variables: { id: 'd-1' },
-    }),
-    responseHeaders: { 'content-type': 'application/json' },
-    rawResponseBody: json({ data: { doc: { id: 'd-1' } } }),
-    actor: 'vic',
-  })
-  const vaultFrame = {
-    origin: ORIGIN,
-    method: 'PATCH',
-    pathAndQuery: '/api/docs/d-1',
-    requestHeaders: {
-      'content-type': 'application/json',
-      'x-team-id': 't1',
-      authorization: 'Bearer t',
-    },
-    rawRequestBody: json({ title: 'draft', docId: 'd-1' }),
-    entityIds: ['d-1'],
-    pathTemplate: '/api/docs/:id',
-    pathTruncated: false,
-  }
-  return {
-    vault: {
-      getById: (id: string) => (id === 'cw-doc' ? vaultFrame : undefined),
-    } as CapturedForkSources['vault'],
-    factLog,
-  }
-}
-
-test('http_send forkFrom: vault capture then fact-log exchange, swapEntityId rebinding, typed failures', () => {
-  const props = HTTP_SEND_TOOL.parameters.properties as Record<string, unknown>
-  for (const k of ['forkFrom', 'patch', 'swapEntityId'])
-    assert.ok(k in props, `http_send schema carries ${k}`)
-  const src = forkSources()
-  const swapped = resolveCapturedFork(src, 'cw-doc', {
-    swapEntityId: { to: 'd-2' },
-    patch: { title: 'edited' },
-  })
-  assert.ok(swapped.ok, json(swapped))
-  assert.equal(swapped.request.method, 'PATCH')
-  assert.equal(swapped.request.path, '/api/docs/d-2')
-  assert.deepEqual(JSON.parse(swapped.request.body!), { title: 'edited', docId: 'd-2' })
-  assert.equal(swapped.request.headers['x-team-id'], 't1')
-  assert.equal(swapped.request.headers.authorization, undefined)
-  const fromLog = resolveCapturedFork(src, 'hx-gql', { patch: { 'variables.id': 'd-9' } })
-  assert.ok(fromLog.ok, json(fromLog))
-  assert.equal(fromLog.request.path, '/graphql')
-  assert.equal(fromLog.request.headers.cookie, undefined)
-  assert.equal(
-    (JSON.parse(fromLog.request.body!) as { variables: { id: string } }).variables.id,
-    'd-9',
-  )
-  const unknown = resolveCapturedFork(src, 'nope', {})
-  assert.equal(unknown.ok ? '' : unknown.errorCode, 'UNKNOWN_CAPTURE')
-  const unbound = resolveCapturedFork(src, 'cw-doc', {
-    swapEntityId: { from: 'zz-404', to: 'd-2' },
-  })
-  assert.equal(unbound.ok ? '' : unbound.errorCode, 'FORK_SWAP_UNBOUND')
-})
-
-test('verify_finding Mode C reproducer steps accept { captureId, patch, swapEntityId } beside literal steps', () => {
-  const stepProps = (
-    VERIFY_FINDING_PI_TOOL.parameters.properties as Record<
-      string,
-      { items?: { properties?: object } }
-    >
-  ).reproducer
-  assert.ok(json(stepProps).includes('captureId'), 'reproducer step schema carries captureId')
-  const src = forkSources()
-  const ok = resolveReproducerCaptureSteps(
-    [
-      { principalId: 'vic', origin: ORIGIN, method: 'GET', path: '/api/docs/d-1' },
-      {
-        principalId: 'att',
-        origin: ORIGIN,
-        captureId: 'cw-doc',
-        swapEntityId: { to: 'd-1' },
-        patch: { title: 'x' },
-      },
-    ],
-    src,
-  )
-  assert.ok(ok.ok, json(ok))
-  assert.deepEqual(
-    ok.steps.map(s => [s.principalId, s.method, s.path]),
-    [
-      ['vic', 'GET', '/api/docs/d-1'],
-      ['att', 'PATCH', '/api/docs/d-1'],
-    ],
-  )
-  assert.equal(ok.steps[1]!.headers?.authorization, undefined)
-  const incomplete = resolveReproducerCaptureSteps([{ principalId: 'vic', origin: ORIGIN }], src)
-  assert.equal(incomplete.ok ? '' : incomplete.errorCode, 'REPRODUCER_STEP_INCOMPLETE')
-  const missing = resolveReproducerCaptureSteps(
-    [{ principalId: 'vic', origin: ORIGIN, captureId: 'gone' }],
-    src,
-  )
-  assert.ok(
-    !missing.ok && missing.errorCode === 'UNKNOWN_CAPTURE' && missing.message.startsWith('step 0:'),
-  )
-})
-
-// ===== 4. inspect_exchange spill =====
-
-test('inspect_exchange falls back to the durable run exchange record on a body-ring miss', () => {
-  const ring = {
-    exchangeId: 'e1',
-    hostExchangeId: 'hx-old',
-    method: 'GET',
-    path: '/api/docs/d-1',
-    origin: ORIGIN,
-    status: 200,
-    personaId: 'vic',
-  }
-  const exchangeIndex = new ArmedExchangeIndex()
-  exchangeIndex.add(ring as unknown as Parameters<ArmedExchangeIndex['add']>[0])
-  const ctx = { exchanges: [ring], exchangeIndex } as unknown as Parameters<
-    typeof executeInspectExchange
-  >[0]
-  const spilled = (id: string) =>
-    id === 'hx-old' || id === 'hx-evicted'
-      ? {
-          ...{
-            method: 'GET',
-            path: '/api/docs/d-1',
-            origin: ORIGIN,
-            status: 200,
-            principalId: 'vic',
-          },
-          ...{
-            responseHeaders: { 'content-type': 'application/json' },
-            body: json({ id: 'd-1', title: 'kept' }),
-          },
-        }
-      : undefined
-  const viaRing = executeInspectExchange(ctx, { exchangeId: 'e1' }, parseResponseJson, spilled)
-  assert.match(viaRing, /run_exchange_record/)
-  assert.match(viaRing, /kept/)
-  const evicted = executeInspectExchange(
-    ctx,
-    { exchangeId: 'hx-evicted' },
-    parseResponseJson,
-    spilled,
-  )
-  assert.match(evicted, /kept/)
-  assert.doesNotMatch(evicted, /BODY_NOT_CAPTURED|UNKNOWN_EXCHANGE_ID/)
-  const absent = executeInspectExchange(ctx, { exchangeId: 'hx-none' }, parseResponseJson, spilled)
-  assert.match(absent, /UNKNOWN_EXCHANGE_ID/)
-  assert.match(
-    executeInspectExchange(ctx, { exchangeId: 'e1' }, parseResponseJson),
-    /BODY_NOT_CAPTURED/,
-  )
-})
-
-// ===== 5. D8 / D9 witness alignment =====
+// ===== 3. D8 / D9 witness alignment =====
 
 let seq = 0
 function step(a: {

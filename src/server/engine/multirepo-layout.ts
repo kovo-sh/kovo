@@ -38,12 +38,6 @@ export interface RepoLayout {
   readonly kind: 'single' | 'repo_parent'
   readonly repos: readonly RepoRoot[]
 }
-
-export interface FairShareWalkBudget { readonly perRepo: number; readonly scanPerRepo: number; readonly total: number }
-
-// Multi-repo ceilings (bounded for OOM / wall-clock; scaled by repo count, never below a per-repo floor).
-const MULTI_REPO_MAX_TOTAL_WALK_FILES = 1_600, MULTI_REPO_MAX_PER_REPO_WALK_FILES = 250, MULTI_REPO_MIN_PER_REPO_WALK_FILES = 8
-const MULTI_REPO_SCAN_FACTOR = 4, MULTI_REPO_MAX_SCAN_PER_REPO = 1_000
 const MAX_LAYOUT_REPOS = 256
 // Workspace audit matrix ceiling: whole-workspace file budget (OOM / wall-clock).
 const MAX_WORKSPACE_AUDIT_FILES = 24_000
@@ -56,41 +50,6 @@ const LAYOUT_SKIP_DIRS: ReadonlySet<string> = new Set([
   'node_modules', 'dist', 'build', 'out', 'target', 'vendor', 'coverage', '__pycache__', 'venv',
 ])
 const LAYOUT_SOURCE_EXT: readonly string[] = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.py', '.go', '.rb', '.java', '.kt', '.rs', '.php', '.cs']
-/** Path tokens that raise white-box priority (server / API / auth surfaces). */
-const PATH_SIGNAL_TOKENS: readonly string[] = [
-  'route', 'handler', 'controller', 'auth', 'middleware', 'server', 'api', 'webhook', 'worker', 'idp', 'edge', 'gateway',
-  'service', 'policy', 'billing', 'vault', 'cdn',
-]
-/** Path tokens marking boilerplate (types, styles, mocks, generated code). */
-const LOW_SIGNAL_PATH_TOKENS: readonly string[] = [
-  'types', 'styles', 'style', 'css', 'theme', 'constants', 'mock', 'mocks', 'seed', 'seeds', 'fixture', 'generated', 'schema',
-]
-/** Directory names walked last under fair-share caps (static assets, docs, templates, UI-only trees). */
-const LOW_SIGNAL_DIR_NAMES: ReadonlySet<string> = new Set([
-  'public', 'static', 'assets', 'images', 'img', 'fonts', 'icons', 'docs', 'doc', 'examples', 'example', 'templates', 'template',
-  'stories', 'storybook', '.storybook', 'locales', 'i18n', 'translations', 'migrations', 'scripts', 'e2e', 'cypress',
-  'playwright', 'benchmarks', 'demo', 'demos', 'samples', 'content', 'blog', 'styles', 'css', 'components',
-])
-
-/** +10 per server/API/auth path token present. */
-export function pathSignalBonus(lowerRelPath: string): number {
-  return PATH_SIGNAL_TOKENS.reduce((acc, tok) => acc + (lowerRelPath.includes(tok) ? 10 : 0), 0)
-}
-
-export function hasLowSignalPathToken(lowerRelPath: string): boolean {
-  return LOW_SIGNAL_PATH_TOKENS.some(tok => lowerRelPath.includes(tok))
-}
-
-export function isLowSignalDirName(name: string): boolean {
-  return LOW_SIGNAL_DIR_NAMES.has(name.toLowerCase())
-}
-
-/** Static path priority used to rank files inside one repo under a fair-share cap. */
-export function pathPriorityScore(relPath: string): number {
-  const lower = relPath.toLowerCase()
-  const lowDirPenalty = lower.split('/').slice(0, -1).some(isLowSignalDirName) ? -15 : 0
-  return pathSignalBonus(lower) + (hasLowSignalPathToken(lower) ? -20 : 0) + lowDirPenalty
-}
 
 function hasRepoMarker(dir: string): boolean {
   return REPO_MARKERS.some(m => existsSync(join(dir, m)))
@@ -155,16 +114,6 @@ export function repoForRelPath(layout: RepoLayout | undefined, relPath: string):
     if ((norm === r.relRoot || norm.startsWith(`${r.relRoot}/`)) && (!best || r.relRoot.length > best.relRoot.length)) best = r
   }
   return best
-}
-
-/** Fair-share walk budget: per-repo cap scales down with repo count inside a bounded workspace total. */
-export function multiRepoWalkBudget(repoCount: number, totalOverride?: number): FairShareWalkBudget {
-  const n = Math.max(1, Math.floor(repoCount))
-  const total = typeof totalOverride === 'number' && Number.isFinite(totalOverride) && totalOverride > 0
-    ? Math.floor(totalOverride) : MULTI_REPO_MAX_TOTAL_WALK_FILES
-  const floorPer = totalOverride !== undefined ? 1 : MULTI_REPO_MIN_PER_REPO_WALK_FILES
-  const perRepo = Math.max(floorPer, Math.min(MULTI_REPO_MAX_PER_REPO_WALK_FILES, Math.floor(total / n)))
-  return { perRepo, scanPerRepo: Math.min(MULTI_REPO_MAX_SCAN_PER_REPO, Math.max(perRepo, perRepo * MULTI_REPO_SCAN_FACTOR)), total }
 }
 
 export interface WorkspaceAuditApp {

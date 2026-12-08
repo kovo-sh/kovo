@@ -424,16 +424,10 @@ export const V9_GLOBAL_TURN_BUDGET_HARD_CEILINGS = {
  */
 export const OPTION7_BRANCH_STALL_TURNS = 3
 export {
-  SWARM_BLUEPRINT_REQUEST_SHAPE_MAX_CHARS, SWARM_HUNTER_FOCUS_LEADS_RENDER_MAX, SWARM_MAX_BLUEPRINT_UNITS, SWARM_MAX_OPS_PER_PROTOCOL_UNIT,
-  SWARM_MAX_RESOURCE_SHARD_DEPTH, SWARM_ZERO_ACTION_STALL_CIRCUIT_WORKERS, WITNESS_CAPTURED_READBACK_MAX_CANDIDATES,
-  TEMPLATE_SLICE_HEADER_BUDGETS, SWARM_FAIR_SCHEDULING_BUDGETS,
+  WITNESS_CAPTURED_READBACK_MAX_CANDIDATES,
+  TEMPLATE_SLICE_HEADER_BUDGETS,
+  SWARM_FAIR_SCHEDULING_BUDGETS,
 } from './core/budgets/run-safety-budgets-swarm.ts'
-
-/**
- * C17 exact kernel rejection feedback: ceiling (chars) on the engine-redacted terminal `responsePreview` returned with
- * a `verify_chain` rejection. Never silent: a longer body reports the dropped tail as `responsePreviewTruncatedChars`.
- */
-export const OPTION7_REJECT_PREVIEW_CHARS = 1_500
 /**
  * DoS ceiling on body tokens per side of a control-vs-variant diff (`core/text/response-diff.ts`; bounds Jaccard work on
  * large HTML shells). Never silent: a side over the ceiling sets `truncated: true` on the diff summary.
@@ -461,21 +455,6 @@ export const TURN_ERROR_REASON_MAX_CHARS = 200
 // ---- C18 per-turn LLM provider timeout budget: lives with the other LLM runtime budgets (re-exported) ----
 export { LLM_TURN_TIMEOUT_BOUNDS, resolveLlmTurnTimeoutBudgets } from './core/budgets/run-safety-budgets-llm.ts'
 export type { LlmTurnTimeoutBudgets } from './core/budgets/run-safety-budgets-llm.ts'
-/**
- * C22 `ContextCompactor` verbatim floor: the most recent turns a high-water fold always keeps verbatim (emergency
- * overflow folds keep half). The fold thresholds themselves are token-metered (`run-safety-budgets-llm.ts`).
- */
-export const BRANCH_COMPACTION_BUDGET = { keepRecentFloor: 8 } as const
-/**
- * C22 `ContextCompactor` fold-summary (`working-set-memo.ts`) render bounds (one compact marker line per compaction summary). Section caps keep the newest
- * entries; everything aged out or skipped by a per-entry / per-body bound is counted in the memo's `omitted` tallies,
- * which render with the memo (never a silent drop). Chars are UTF-16; `walkDepth` / `idSampleElements` bound the
- * entity-ID walk over one response body.
- */
-export const WORKING_SET_MEMO_BUDGET = {
-  sourceNotes: 48, deductions: 12, schemaShapes: 24, entityIds: 48,
-  noteChars: 240, deductionChars: 600, shapeKeys: 16, idValueChars: 40, grepLocations: 4, walkDepth: 3, idSampleElements: 8,
-} as const
 
 // ---- v10 Wave 5: Budget-scaled Tier-2 `submit_verify_script` per-run submission cap ----
 
@@ -493,16 +472,6 @@ export const VERIFY_SCRIPT_CAP_HARD_CEILINGS = {
 export const VERIFY_SCRIPT_CAP_ENV_KEYS = {
   maxSubmissions: 'KOVO_VERIFY_SCRIPT_CAP',
 } as const
-
-// ---- Swarm per-unit verify non-progress budget (`engine/swarm-verify-non-progress.ts`) ----
-
-/**
- * Consecutive `verify_finding` rejections one swarm worker may spend on the same normalized `(oracle, endpoint)` before
- * each further reject carries a host pivot directive (`pivotRequired`, `swarm.verify.non_progress_pivot`).
- */
-export const VERIFY_NON_PROGRESS_PIVOT_THRESHOLD = 4
-/** ...and before further calls on that pair short-circuit unexecuted (`verify_non_progress_budget_exhausted`, `_capped`). */
-export const VERIFY_NON_PROGRESS_STOP_THRESHOLD = 6
 // ---- Council 12 Wave 1A: finite branch turns & proof-compiler ceilings ----
 
 /** Identical verify rejects per branch ceiling. */

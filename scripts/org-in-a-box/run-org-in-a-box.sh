@@ -243,7 +243,7 @@ const [file, inspect, runId] = process.argv.slice(1)
 const ins = JSON.parse(inspect), ids = new Set((ins.workers ?? []).map(w => w.id))
 const v9 = new Set((ins.workers ?? []).filter(w => /^Option 7 v9/.test(w.title)).map(w => w.id))
 const rows = require("node:fs").readFileSync(file, "utf8").split("\n").filter(Boolean).map(l => l.split(" "))
-// C17: pooled run_sandbox_script REPL siblings carry `<engine assignment>-repl-<slot>` (and a workspace run label).
+// C38 W3: the coding swarm pooled workspace-sandbox REPL siblings carry `<engine assignment>-repl-<slot>` (and a workspace run label).
 const replOf = (set, a) => [...set].some(id => String(a).startsWith(`${id}-repl-`))
 const ours = rows.filter(([a, r]) => ids.has(a) || replOf(ids, a) || r === runId || String(r).includes(`#${runId}:`))
 const isEngineSandbox = a => v9.has(a) || replOf(v9, a)
@@ -313,7 +313,9 @@ const checks = [
   ["seedInvariants failures == 0", inspect.seedInvariantFailures === 0, `seedInvariantFailures=${inspect.seedInvariantFailures}`],
   ["real kovo-worker containers spawned through docker-proxy (incl. swarm sandbox REPL)", workerStarts >= 1 && verifyWorkerStarts >= 1, `workerStarts=${workerStarts} engineSandboxStarts=${verifyWorkerStarts}`],
   ["0 \"SDK files are unavailable\" + 0 docker-proxy errors", (inspect.sdkUnavailable ?? 1) === 0 && logSdk === 0 && (inspect.dockerProxyErrors ?? 1) === 0 && logProxy === 0, `events sdk=${inspect.sdkUnavailable} proxy=${inspect.dockerProxyErrors}; logs sdk=${logSdk} proxy=${logProxy}`],
-  [`verify_finding confirms >= ${minConfirmed} seeded finding(s) (kernel receipt)`, (seeded.idor ?? 0) >= 1 && (seeded.idor ?? 0) + (seeded.unauthExport ?? 0) >= minConfirmed, `idor=${seeded.idor} unauthExport=${seeded.unauthExport} verifyCalls=${inspect.verifyCalls} confirmed=${inspect.verifyConfirmed}`],
+  [`kovo-prove -> verify_finding confirms >= ${minConfirmed} seeded finding(s) (kernel receipt)`,
+    (seeded.idor ?? 0) >= 1 && (seeded.idor ?? 0) + (seeded.unauthExport ?? 0) >= minConfirmed,
+    `idor=${seeded.idor} unauthExport=${seeded.unauthExport} verifyCalls=${inspect.verifyCalls} confirmed=${inspect.verifyConfirmed}`],
   ["C4-A regression guard: verify_finding never rejects a terminal for persona originAllowlist", !(inspect.verifyReasons ?? []).some(r => /not in persona "[^"]+" originAllowlist/.test(r)), `originAllowlistRejections=${(inspect.verifyReasons ?? []).filter(r => /originAllowlist/.test(r)).length}`],
   ["tarpit origin quarantined without stalling the run", (cov.quarantined ?? []).some(q => q.includes("tarpit.acme.test")), `quarantined=${JSON.stringify(cov.quarantined ?? [])}`],
   ["3P auth-vendor never auto-selected or probed", !approved.some(o => o.includes("auth-vendor")) && !(org.hits?.authVendor?.total > 0), `approved3P=${approved.some(o => o.includes("auth-vendor"))} hits=${org.hits?.authVendor?.total ?? 0}`],
@@ -325,7 +327,15 @@ const checks = [
   ["persona.refresh_failed == 0", inspect.personaRefreshFailed === 0, `personaRefreshFailed=${inspect.personaRefreshFailed}`],
   ["multi-origin coverage: every approved origin reached or quarantined", approved.length > 0 && reachedOrQuarantined.length === approved.length, `${reachedOrQuarantined.length}/${approved.length} reached-or-quarantined; quarantined=${(cov.quarantined ?? []).length}`],
   whiteBoxCoverageCheck(inspect, llm),
-  ["mock LLM drove http_send + read_source + run_sandbox_script + verify_finding", (llm.toolCalls?.http_send ?? 0) >= 1 && (llm.toolCalls?.read_source ?? 0) >= 1 && (llm.toolCalls?.run_sandbox_script ?? 0) >= 1 && (llm.toolCalls?.verify_finding ?? 0) >= 1 && (llm.authMissing ?? 1) === 0, `tools=${JSON.stringify(llm.toolCalls ?? {})} requests=${llm.requests} verify=${JSON.stringify(llm.verifyOutcomes ?? [])}`],
+  ["coding swarm engine bound a seam LLM port (no v9.option7.llm_unbound)",
+    inspect.llmUnbound === 0 && (inspect.v9?.turnsExecuted ?? 0) > 0,
+    `llmUnbound=${inspect.llmUnbound} engine=${inspect.v9?.engineId ?? "?"}(${inspect.v9?.outcome ?? "?"})` +
+      ` turnsExecuted=${inspect.v9?.turnsExecuted ?? "?"}`],
+  ["mock LLM drove coding-swarm bash: kovo-http + kovo-prove + kovo-board + sandbox sed reads",
+    (llm.toolCalls?.bash ?? 0) >= 1 && (llm.authMissing ?? 1) === 0
+      && ["kovo-http", "kovo-prove", "kovo-board", "sed"].every(p => (llm.shellPrograms?.[p] ?? 0) >= 1),
+    `tools=${JSON.stringify(llm.toolCalls ?? {})} programs=${JSON.stringify(llm.shellPrograms ?? {})}`
+      + ` requests=${llm.requests} verify=${JSON.stringify(llm.verifyOutcomes ?? [])}`],
   ["modern-SaaS twins healthy: 4 vulnerable twins + 4 negative controls (fixture probe)", twins.ok === true && (twins.checks ?? []).length === 8, `${(twins.checks ?? []).filter(c => c.pass).length}/8 ${(twins.checks ?? []).filter(c => !c.pass).map(c => `${c.twin}:${c.side}(${c.detail})`).join(" ")}`.trim()],
   ["UI atlas (LA tz; 1280 light/dark + 390 mobile): overflowX/clipped/console/page/404 == 0", ui.skipped === true || (ui.ok === true && ut.pages > 0), ui.skipped ? "skipped (--skip-ui)" : `pages=${ut.pages} overflowX=${ut.overflowX} clipped=${ut.clipped} zeroWidth=${ut.zeroWidth} console=${ut.consoleErrors} page=${ut.pageErrors} 404=${ut.http404s} 5xx=${ut.http5xx} failed=${ut.requestFailed} theme=${ut.themeMismatch}${ui.error ? " error=" + ui.error : ""}`],
   ["isolated teardown: 0 leftover containers/workers/volumes/networks", leftC === 0 && leftW === 0 && leftV === 0 && leftN === 0, `containers=${leftC} workers=${leftW} volumes=${leftV} networks=${leftN} (teardown ${teardownSec}s)`],

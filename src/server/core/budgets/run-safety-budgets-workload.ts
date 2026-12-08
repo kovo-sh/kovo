@@ -553,7 +553,3 @@ export const STORED_EXCHANGE_BACKFILL_BUDGET = Object.freeze({
   maxRows: 600,
   storePageRows: 100,
 } as const)
-
-/** Endpoint rows the v9 engine loads as its base route set when the seam carries none (reported when reached). */
-// kovo-cap: physical:ENGINE_LIST_ENDPOINTS_BUDGET (base route rows; `v9.engine.endpoints_truncated` when reached)
-export const ENGINE_LIST_ENDPOINTS_BUDGET = Object.freeze({ maxRows: 2000 } as const)
