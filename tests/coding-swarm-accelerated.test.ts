@@ -1,1019 +1,530 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import test from 'node:test'
 import type {
+  KovoEngineResult,
   ProofScriptInput,
   ProofScriptOutcome,
   RuntimeHttpRequest,
   RuntimeHttpResponse,
+  RuntimeProveInput,
+  RuntimeProveResult,
   RuntimeSurfaceSnapshot,
   RuntimeTranscriptTurn,
   RuntimeWireTemplate,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
-  AREA_FAMILIES,
-  CODING_SWARM_ACCELERATED_ID,
-  codingSwarmAcceleratedEngine,
-  partitionSurface,
-  runAreaWorkers,
-  seedSurface,
-} from '../src/server/experiments/coding-swarm-accelerated/index.ts'
+  resolveSwarmSessionBriefMaxBytes,
+  resolveToolOutputMaxBytes,
+} from '../src/server/core/budgets/run-safety-budgets-llm.ts'
+import '../src/server/experiments/coding-swarm-accelerated/index.ts'
 import type {
   AcceleratedLlmMessage,
   AcceleratedLlmPort,
-  AcceleratedLlmRequest,
-  AcceleratedLlmResponse,
-  AcceleratedWorkerRuntime,
-  SurfaceOp,
+} from '../src/server/experiments/coding-swarm-accelerated/area-workers.ts'
+import { seedSurface } from '../src/server/experiments/coding-swarm-accelerated/surface-seeder.ts'
+import type {
+  SeederRuntime,
   SurfacePersona,
-} from '../src/server/experiments/coding-swarm-accelerated/index.ts'
+} from '../src/server/experiments/coding-swarm-accelerated/surface-seeder.ts'
 import { resolveExperimentEngine } from '../src/server/experiments/registry.ts'
+import { resolveProfileContextWindow } from '../src/server/provider-runtime-policy.ts'
 
-async function startLoopbackApp(): Promise<{
-  readonly origin: string
-  readonly close: () => Promise<void>
-}> {
-  const largePayload = JSON.stringify({
-    items: Array.from({ length: 240 }, (_, i) => ({
-      id: i + 1,
-      label: `contract-verification-record-${String(i).padStart(4, '0')}`,
-      payload: 'x'.repeat(40),
-    })),
-  })
-  const server = createServer((req, res) => {
-    const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname
-    if (pathname === '/api/large-report') {
-      res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(largePayload)
-      return
-    }
-    if (pathname.startsWith('/api/orders/')) {
-      res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({ ok: true, path: pathname }))
-      return
-    }
-    if (pathname === '/api/search' || pathname === '/graphql' || pathname === '/api/export') {
-      res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({ ok: true, endpoint: pathname }))
-      return
-    }
-    res.writeHead(404, { 'content-type': 'application/json' })
-    res.end(JSON.stringify({ ok: false }))
-  })
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  const addr = server.address() as AddressInfo
-  return {
-    origin: `http://127.0.0.1:${addr.port}`,
-    close: () =>
-      new Promise<void>((resolve, reject) => server.close(err => (err ? reject(err) : resolve()))),
-  }
-}
+const TARGET = 'http://app.test'
+const MODEL = 'mock-accelerated'
+const WINDOW = resolveProfileContextWindow({ model: MODEL })
+const PERSONAS: readonly SurfacePersona[] = [
+  { id: 'admin-a', tenant: 'tenant-a', role: 'admin', authenticated: true },
+  { id: 'anonymous', tenant: null, role: null, authenticated: false },
+  { id: 'user-a', tenant: 'tenant-a', role: 'member', authenticated: true },
+]
 
-interface MockRuntimeControls {
-  readonly rt: AcceleratedWorkerRuntime
-  readonly counters: Map<string, number>
-  readonly transcriptTurns: RuntimeTranscriptTurn[]
-  readonly getFlushes: () => number
-}
+const engine = () => resolveExperimentEngine('coding-swarm-accelerated').engine
 
-function createMockRuntime(opts: {
-  readonly target: string
-  readonly llm: AcceleratedLlmPort | null
-  readonly repoDir?: string | null
-  readonly surfaceDir?: string | null
-  readonly surfaceSnapshot?: RuntimeSurfaceSnapshot | null
-  readonly vaultTemplates?: readonly RuntimeWireTemplate[]
-  readonly personas?: readonly SurfacePersona[]
-  readonly oracles?: readonly string[]
-  readonly profileContextWindow?: number
-  readonly workDir?: string
-  readonly signal?: AbortSignal
-  readonly onRunProofScript?: (input: ProofScriptInput) => Promise<ProofScriptOutcome>
-  readonly spendRef?: { usd: number }
-}): MockRuntimeControls {
-  const counters = new Map<string, number>()
-  const transcriptTurns: RuntimeTranscriptTurn[] = []
-  let flushes = 0
-  let factCount = 0
-  const spendRef = opts.spendRef ?? { usd: 0 }
-  const oracles = opts.oracles ?? [
-    'tenancy_canary',
-    'intra_tenant_rbac',
-    'query_differential',
-    'compute_expr',
-    'oob_custody',
-    'file_boundary',
-    'auth_state_machine',
-  ]
-
-  const rt: AcceleratedWorkerRuntime = {
-    allowedOrigins: [new URL(opts.target).origin],
-    personas: opts.personas ?? [
-      { id: 'anonymous', tenant: null, role: null, authenticated: false },
-      { id: 'user-a', tenant: 'tenant-a', role: 'member', authenticated: true },
-      { id: 'admin-a', tenant: 'tenant-a', role: 'admin', authenticated: true },
-    ],
-    llm: opts.llm,
-    profile: opts.profileContextWindow ? { contextWindow: opts.profileContextWindow } : null,
-    workDir: opts.workDir ?? null,
-    surfaceDir: opts.surfaceDir ?? null,
-    signal: opts.signal,
-    sleepMs: async (_ms, signal) => {
-      if (signal?.aborted) {
-        const err = new Error('aborted')
-        err.name = 'AbortError'
-        throw err
-      }
+const SNAPSHOT: RuntimeSurfaceSnapshot = {
+  templates: [
+    {
+      method: 'GET',
+      pathTemplate: '/api/orders/:id',
+      sources: ['captured', 'replay_2xx'],
+      personas2xx: ['user-a', 'admin-a'],
     },
+    {
+      method: 'POST',
+      pathTemplate: '/graphql',
+      opId: 'gql:createOrder',
+      sources: ['captured'],
+      personas2xx: [],
+    },
+    { method: 'GET', pathTemplate: '/api/search', sources: ['repo_test'], personas2xx: [] },
+    { method: 'POST', pathTemplate: '/api/export', sources: ['captured'], personas2xx: [] },
+  ],
+  roleDenials: [
+    {
+      method: 'DELETE',
+      path: '/api/orders/7',
+      allowedPersona: 'admin-a',
+      deniedPersona: 'user-a',
+      deniedStatus: 403,
+    },
+  ],
+  testRoutes: [
+    {
+      method: 'POST',
+      path: '/api/session/refresh',
+      testFile: 'test/session.test.ts',
+      line: 12,
+      occurrences: 2,
+      live2xxPersonas: ['anonymous'],
+    },
+  ],
+  miningCoverage: null,
+  priorityHints: {
+    focus: ['src/orders.ts', 'src/export.ts', 'src/search.ts'],
+    variantLeads: [
+      { sibling: 'src/invoices.ts', patchedFile: 'src/orders.ts', status: 'unpatched', score: 0.9 },
+      { sibling: 'src/export.ts', patchedFile: 'src/report.ts', status: 'unpatched', score: 0.5 },
+    ],
+  },
+}
+
+interface Fixture {
+  readonly rt: SeederRuntime & { llm: AcceleratedLlmPort | null }
+  readonly counters: Map<string, number>
+  readonly sends: { persona: string; req: RuntimeHttpRequest }[]
+  readonly proofs: ProofScriptInput[]
+  readonly proves: RuntimeProveInput[]
+  readonly transcript: RuntimeTranscriptTurn[]
+  readonly flushes: () => number
+  readonly spend: { usd: number }
+}
+
+function fixture(opts: {
+  readonly llm?: AcceleratedLlmPort | null
+  readonly snapshot?: RuntimeSurfaceSnapshot | null
+  readonly vault?: readonly RuntimeWireTemplate[]
+  readonly respond?: (persona: string, req: RuntimeHttpRequest) => RuntimeHttpResponse
+  readonly prove?: (input: RuntimeProveInput) => RuntimeProveResult
+  readonly proofScript?: (input: ProofScriptInput) => ProofScriptOutcome
+  readonly repo?: boolean
+}): Fixture {
+  const counters = new Map<string, number>()
+  const sends: Fixture['sends'] = []
+  const proofs: ProofScriptInput[] = []
+  const proves: RuntimeProveInput[] = []
+  const transcript: RuntimeTranscriptTurn[] = []
+  const spend = { usd: 0 }
+  let flushes = 0
+  let exchange = 0
+  const rt: Fixture['rt'] = {
+    allowedOrigins: [TARGET],
+    personas: PERSONAS,
+    llm: opts.llm ?? null,
     broker: {
-      async send(_persona: string, req: RuntimeHttpRequest): Promise<RuntimeHttpResponse> {
-        factCount += 1
-        const res = await fetch(req.url, {
-          method: req.method,
-          headers: req.headers,
-          ...(req.body !== undefined ? { body: req.body } : {}),
-        })
-        const headers: Record<string, string> = {}
-        res.headers.forEach((v, k) => {
-          headers[k] = v
-        })
-        return { status: res.status, headers, body: await res.text() }
+      async send(persona, req) {
+        sends.push({ persona, req })
+        exchange += 1
+        const res = opts.respond?.(persona, req) ?? { status: 404, headers: {}, body: '{}' }
+        return { ...res, headers: { ...res.headers, 'x-kovo-exchange-id': `ex-${exchange}` } }
       },
-      factLogCount: () => factCount,
+      factLogCount: () => exchange,
     },
     kernel: {
-      listOracles: () => oracles,
+      listOracles: () => ['tenancy_canary', 'sqli_boolean', 'ssrf', 'jwt_oauth', 'compute_expr'],
       async prove(input) {
-        return {
-          confirmed: false,
-          oracle: input.oracle,
-          reasonCode: 'mock_prove_unconfirmed',
-        }
+        proves.push(input)
+        return (
+          opts.prove?.(input) ?? { confirmed: false, oracle: input.oracle, reasonCode: 'no_diff' }
+        )
       },
       async runProofScript(input) {
-        if (opts.onRunProofScript) return opts.onRunProofScript(input)
-        return {
-          confirmed: false,
-          oracle: input.oracle,
-          round: 1,
-          failedStage: 'control_parity',
-          reasonCode: 'missing_control_baseline',
-          hint: 'Include baseline control request',
-        }
-      },
-    },
-    vault: {
-      listTemplates: () => opts.vaultTemplates ?? [],
-      roleDenialCount: () => opts.surfaceSnapshot?.roleDenials.length ?? 0,
-    },
-    browser: {
-      async navigate(_persona: string, _url: string) {
-        return { status: 200, title: 'Loopback QA App' }
-      },
-    },
-    surface: {
-      read: () => opts.surfaceSnapshot ?? null,
-    },
-    repo: opts.repoDir
-      ? {
-          rootDir: opts.repoDir,
-          async readSlice(relPath: string, startLine: number, endLine: number) {
-            const raw = await readFile(join(opts.repoDir!, relPath), 'utf8')
-            const lines = raw.split('\n')
-            return lines.slice(Math.max(0, startLine - 1), endLine).join('\n')
-          },
-          async listFiles() {
-            return ['src/routes/orders.ts', 'src/routes/invoices.ts']
-          },
-        }
-      : null,
-    sandbox: {
-      async execBash(req) {
-        return { exitCode: 0, stdout: `ran:${req.command}`, stderr: '', durationMs: 2 }
-      },
-    },
-    transcript: {
-      recordTurn(turn) {
-        transcriptTurns.push(turn)
-      },
-      async flush() {
-        flushes += 1
-      },
-    },
-    telemetry: {
-      recordCounter(name: string, delta = 1) {
-        counters.set(name, (counters.get(name) ?? 0) + delta)
-      },
-      spendUsd: () => spendRef.usd,
-      elapsedSec: () => 0.1,
-    },
-  }
-
-  return { rt, counters, transcriptTurns, getFlushes: () => flushes }
-}
-
-function areaFromRequest(req: AcceleratedLlmRequest): string {
-  const sys = req.messages[0]?.content ?? ''
-  const match = /Area focus:\s*([a-z_]+)/.exec(sys)
-  return match?.[1] ?? 'unknown'
-}
-
-test('surface seeding folds multi-protocol advisory sources + git hints into disjoint non-starved area packets', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'kovo-c38-accel-seed-'))
-  try {
-    const surfaceDir = join(dir, 'surface')
-    const repoDir = join(dir, 'repo')
-    await mkdir(surfaceDir, { recursive: true })
-    await mkdir(join(repoDir, 'src', 'routes'), { recursive: true })
-
-    // Create a tiny real git repo with a release diff and fix-commit sibling so buildGitPrioritySurface succeeds.
-    const git = (args: string[]) =>
-      execFileSync('git', args, {
-        cwd: repoDir,
-        env: {
-          ...process.env,
-          GIT_AUTHOR_NAME: 'QA Bot',
-          GIT_AUTHOR_EMAIL: 'qa@example.test',
-          GIT_COMMITTER_NAME: 'QA Bot',
-          GIT_COMMITTER_EMAIL: 'qa@example.test',
-        },
-      })
-    git(['init', '-q'])
-    await writeFile(
-      join(repoDir, 'src', 'routes', 'orders.ts'),
-      'export function getOrder(id: string) { return id }\n',
-      'utf8',
-    )
-    await writeFile(
-      join(repoDir, 'src', 'routes', 'invoices.ts'),
-      'export function getInvoice(id: string) { return id }\n',
-      'utf8',
-    )
-    git(['add', '.'])
-    git(['commit', '-q', '-m', 'chore: initial baseline'])
-    git(['tag', 'v1.0.0'])
-    await writeFile(
-      join(repoDir, 'src', 'routes', 'orders.ts'),
-      'export function getOrder(id: string, tenant: string) { return `${tenant}:${id}` }\n',
-      'utf8',
-    )
-    git(['add', '.'])
-    git(['commit', '-q', '-m', 'fix(authz): enforce tenant scoping on orders (CVE-2026-0001)'])
-
-    await writeFile(
-      join(surfaceDir, 'openapi.json'),
-      JSON.stringify({
-        operations: [
-          { method: 'GET', path: '/api/orders/123', parameters: ['id'] },
-          { method: 'GET', path: '/api/search', parameters: ['q', 'filter'] },
-          { method: 'POST', path: '/api/export', parameters: ['url'] },
-        ],
-      }),
-      'utf8',
-    )
-    await writeFile(
-      join(surfaceDir, 'graphql-schema.json'),
-      JSON.stringify({ endpoint: '/graphql', operations: ['listProjects', 'updateBilling'] }),
-      'utf8',
-    )
-    await writeFile(
-      join(surfaceDir, 'graphql-metadata.json'),
-      JSON.stringify({ endpoint: '/metadata', tables: [{ name: 'audit_logs' }] }),
-      'utf8',
-    )
-    await writeFile(
-      join(surfaceDir, 'js-routes.json'),
-      JSON.stringify({
-        routes: ['/api/trpc/reports.fetch'],
-        nextActions: [{ hash: 'deadbeef1234', path: '/settings' }],
-      }),
-      'utf8',
-    )
-    await writeFile(
-      join(surfaceDir, 'ui-templates.json'),
-      JSON.stringify({
-        templates: [
-          { method: 'POST', pathTemplate: '/api/session/login', persona: 'anonymous' },
-          { method: 'GET', pathTemplate: '/api/orders/:id', persona: 'user-a' },
-          { method: 'GET', pathTemplate: '/api/orders/:id', persona: 'admin-a' },
-        ],
-        roleDenialPairs: [
-          {
-            key: 'GET /api/orders/:id',
-            allowedPersona: 'admin-a',
-            deniedPersona: 'user-a',
-            deniedStatus: 403,
-          },
-        ],
-      }),
-      'utf8',
-    )
-    await writeFile(
-      join(surfaceDir, 'personas.json'),
-      JSON.stringify({
-        personas: [{ id: 'billing-a', tenant: 'tenant-a', role: 'billing', authenticated: true }],
-      }),
-      'utf8',
-    )
-
-    const { rt } = createMockRuntime({
-      target: 'http://127.0.0.1:4000',
-      llm: null,
-      repoDir,
-      surfaceDir,
-      vaultTemplates: [{ method: 'POST', pathTemplate: '/actions', opId: 'next-action:abc999' }],
-      surfaceSnapshot: {
-        templates: [
-          {
-            method: 'DELETE',
-            pathTemplate: '/api/projects/:id',
-            sources: ['captured'],
-            personas2xx: ['admin-a'],
-          },
-        ],
-        roleDenials: [
-          {
-            method: 'DELETE',
-            path: '/api/projects/42',
-            allowedPersona: 'admin-a',
-            deniedPersona: 'user-a',
-            deniedStatus: 403,
-          },
-        ],
-        testRoutes: [],
-        miningCoverage: null,
-      },
-    })
-
-    const seeded = await seedSurface(rt)
-    assert.equal(seeded.mode, 'white_box')
-    assert.equal(seeded.packets.length, AREA_FAMILIES.length)
-    assert.ok(seeded.git !== null && seeded.git.ok, 'white-box git priority surface should load')
-    assert.ok(
-      seeded.personas.some(p => p.id === 'billing-a'),
-      'personas.json should merge cleanly',
-    )
-
-    // Verify strict disjointness and complete coverage across all 4 packets.
-    const seenOps = new Set<string>()
-    for (const pkt of seeded.packets) {
-      assert.ok(pkt.ops.length > 0, `packet ${pkt.area} must not be starved`)
-      assert.ok(pkt.focusOracles.length > 0, `packet ${pkt.area} must receive focus oracles`)
-      for (const op of pkt.ops) {
-        assert.equal(seenOps.has(op.opId), false, `duplicate op ${op.opId} across packets`)
-        seenOps.add(op.opId)
-      }
-    }
-    assert.equal(seenOps.size, seeded.ops.length)
-
-    // Verify starvation repair specifically when all ops heavily skew toward authz_tenancy.
-    const skewedOps: SurfaceOp[] = [1, 2, 3, 4, 5].map(i => ({
-      opId: `GET /api/items${i}/:id`,
-      method: 'GET',
-      pathTemplate: `/api/items${i}/:id`,
-      protocol: 'rest',
-      params: [],
-      sources: ['openapi'],
-      personas: ['user-a', 'admin-a'],
-      roleDenials: [{ allowedPersona: 'admin-a', deniedPersona: 'user-a', deniedStatus: 403 }],
-    }))
-    const repaired = partitionSurface(skewedOps, [], [], new Set(['anonymous']))
-    assert.equal(
-      repaired.every(p => p.ops.length > 0),
-      true,
-      'starvation repair must give every area live ops',
-    )
-    assert.equal(
-      repaired.reduce((sum, p) => sum + p.ops.length, 0),
-      skewedOps.length,
-      'starvation repair must preserve exact disjoint op count',
-    )
-    assert.ok(
-      repaired.some(p => p.rebalancedIn > 0),
-      'rebalancedIn should track moved ops',
-    )
-  } finally {
-    await rm(dir, { recursive: true, force: true })
-  }
-})
-
-test('black-box repo:null parity, append-only KV prefix, zero maxOutputTokens cap, exact reasonCode self-correction, and durable transcript', async () => {
-  const app = await startLoopbackApp()
-  const dir = await mkdtemp(join(tmpdir(), 'kovo-c38-accel-e2e-'))
-  try {
-    const surfaceDir = join(dir, 'surface')
-    await mkdir(surfaceDir, { recursive: true })
-    await writeFile(
-      join(surfaceDir, 'openapi.json'),
-      JSON.stringify({
-        operations: [
-          { method: 'GET', path: '/api/orders/101', parameters: ['id'] },
-          { method: 'GET', path: '/api/search', parameters: ['q'] },
-          { method: 'POST', path: '/api/export', parameters: ['dest'] },
-          { method: 'POST', path: '/api/session/reset', parameters: ['token'] },
-        ],
-      }),
-      'utf8',
-    )
-
-    const capturedByArea = new Map<string, AcceleratedLlmRequest[]>()
-    const areaTurns = new Map<string, number>()
-
-    const mockLlm: AcceleratedLlmPort = {
-      model: 'mock-qa-coder',
-      calls: () => [...capturedByArea.values()].reduce((n, list) => n + list.length, 0),
-      spendUsd: () => 0.04,
-      async complete(req: AcceleratedLlmRequest): Promise<AcceleratedLlmResponse> {
-        // Verify ZERO maxOutputTokens cap on every request.
-        assert.equal(
-          'maxOutputTokens' in (req as unknown as Record<string, unknown>),
-          false,
-          'LLM request must never set maxOutputTokens',
-        )
-        const area = areaFromRequest(req)
-        const list = capturedByArea.get(area) ?? []
-        list.push(structuredClone(req))
-        capturedByArea.set(area, list)
-
-        const turn = (areaTurns.get(area) ?? 0) + 1
-        areaTurns.set(area, turn)
-
-        if (area === 'authz_tenancy') {
-          if (turn === 1) {
-            return {
-              text: 'Checking black-box repo availability and probing orders endpoint.',
-              toolCalls: [
-                {
-                  id: 'tc-bb-repo',
-                  type: 'function',
-                  function: {
-                    name: 'read_repo_slice',
-                    arguments: JSON.stringify({
-                      relPath: 'src/index.ts',
-                      startLine: 1,
-                      endLine: 10,
-                    }),
-                  },
-                },
-                {
-                  id: 'tc-authz-http',
-                  type: 'function',
-                  function: {
-                    name: 'http_request',
-                    arguments: JSON.stringify({
-                      persona: 'user-a',
-                      method: 'GET',
-                      url: '/api/orders/101',
-                    }),
-                  },
-                },
-              ],
-              finishReason: 'tool_calls',
-              usage: { inputTokens: 120, cachedInputTokens: 0, outputTokens: 30, costUsd: 0.005 },
-              model: 'mock-qa-coder',
-            }
-          }
-          if (turn === 2) {
-            // Confirm black-box repo guard returned cleanly before submitting proof attempt #1.
-            const repoToolMsg = req.messages.find(
-              m => m.role === 'tool' && m.name === 'read_repo_slice',
-            )
-            assert.ok(repoToolMsg?.content?.includes('black_box_no_repo'))
-            return {
-              text: 'Submitting initial tenancy_canary proof script.',
-              toolCalls: [
-                {
-                  id: 'tc-authz-proof-1',
-                  type: 'function',
-                  function: {
-                    name: 'run_proof_script',
-                    arguments: JSON.stringify({
-                      oracle: 'tenancy_canary',
-                      opId: 'GET /api/orders/:id',
-                      script: 'return { variant: "initial" }',
-                    }),
-                  },
-                },
-              ],
-              finishReason: 'tool_calls',
-              usage: { inputTokens: 210, cachedInputTokens: 120, outputTokens: 35, costUsd: 0.005 },
-              model: 'mock-qa-coder',
-            }
-          }
-          if (turn === 3) {
-            // Verify exact failedStage, reasonCode, and hint were fed back to the worker for 1-turn self-correction!
-            const lastTool = req.messages[req.messages.length - 1]
-            assert.equal(lastTool?.role, 'tool')
-            const feedback = JSON.parse(lastTool?.content ?? '{}') as Record<string, unknown>
-            assert.equal(feedback.confirmed, false)
-            assert.equal(feedback.failedStage, 'control_parity')
-            assert.equal(feedback.reasonCode, 'missing_anon_control')
-            assert.equal(
-              feedback.hint,
-              'Include anonymous baseline request before cross-tenant read',
-            )
-            return {
-              text: 'Self-correcting proof script with anonymous baseline control.',
-              toolCalls: [
-                {
-                  id: 'tc-authz-proof-2',
-                  type: 'function',
-                  function: {
-                    name: 'run_proof_script',
-                    arguments: JSON.stringify({
-                      oracle: 'tenancy_canary',
-                      opId: 'GET /api/orders/:id',
-                      script: 'return { variant: "with_anon_control" }',
-                    }),
-                  },
-                },
-              ],
-              finishReason: 'tool_calls',
-              usage: { inputTokens: 300, cachedInputTokens: 210, outputTokens: 35, costUsd: 0.005 },
-              model: 'mock-qa-coder',
-            }
-          }
-          return {
-            text: 'AuthZ area verification complete.',
-            toolCalls: [],
-            finishReason: 'stop',
-            usage: { inputTokens: 350, cachedInputTokens: 300, outputTokens: 15, costUsd: 0.002 },
-            model: 'mock-qa-coder',
-          }
-        }
-
-        if (area === 'query_and_expr') {
-          if (turn === 1) {
-            return {
-              text: 'Probing search endpoint and confirming non-AuthZ differential oracle.',
-              toolCalls: [
-                {
-                  id: 'tc-q-http',
-                  type: 'function',
-                  function: {
-                    name: 'http_request',
-                    arguments: JSON.stringify({
-                      persona: 'user-a',
-                      method: 'GET',
-                      url: '/api/search?q=ok',
-                    }),
-                  },
-                },
-                {
-                  id: 'tc-q-proof',
-                  type: 'function',
-                  function: {
-                    name: 'run_proof_script',
-                    arguments: JSON.stringify({
-                      oracle: 'query_differential',
-                      opId: 'GET /api/search',
-                      script: 'return { variant: "confirmed_non_authz" }',
-                    }),
-                  },
-                },
-              ],
-              finishReason: 'tool_calls',
-              usage: { inputTokens: 140, cachedInputTokens: 0, outputTokens: 40, costUsd: 0.005 },
-              model: 'mock-qa-coder',
-            }
-          }
-          return {
-            text: 'Query area verification complete.',
-            toolCalls: [],
-            finishReason: 'stop',
-            usage: { inputTokens: 210, cachedInputTokens: 140, outputTokens: 10, costUsd: 0.002 },
-            model: 'mock-qa-coder',
-          }
-        }
-
-        return {
-          text: `Area ${area} verification complete.`,
-          toolCalls: [],
-          finishReason: 'stop',
-          usage: { inputTokens: 100, cachedInputTokens: 0, outputTokens: 10, costUsd: 0.002 },
-          model: 'mock-qa-coder',
-        }
-      },
-    }
-
-    const customDynamicOracles = [
-      'tenancy_canary',
-      'query_differential',
-      'oob_custody',
-      'auth_state_machine',
-      'custom_dynamic_contract_oracle',
-    ]
-
-    const { rt, transcriptTurns, getFlushes } = createMockRuntime({
-      target: app.origin,
-      llm: mockLlm,
-      repoDir: null, // Black-box mode!
-      surfaceDir,
-      oracles: customDynamicOracles,
-      workDir: join(dir, 'work'),
-      onRunProofScript: async input => {
-        if (input.oracle === 'tenancy_canary' && !input.script.includes('with_anon_control')) {
-          return {
+        proofs.push(input)
+        return (
+          opts.proofScript?.(input) ?? {
             confirmed: false,
             oracle: input.oracle,
             round: 1,
             failedStage: 'control_parity',
-            reasonCode: 'missing_anon_control',
-            hint: 'Include anonymous baseline request before cross-tenant read',
+            reasonCode: 'missing_control_baseline',
+            hint: 'include a clean control request',
           }
-        }
-        return {
-          confirmed: true,
-          oracle: input.oracle,
-          round: 2,
-          pathTemplate: input.opId,
-          receipt: { receiptId: `rcpt-${input.oracle}` },
-        }
-      },
-    })
-
-    // Confirm experiment registration on import.
-    assert.equal(
-      resolveExperimentEngine(CODING_SWARM_ACCELERATED_ID).engine,
-      codingSwarmAcceleratedEngine,
-    )
-
-    const result = await codingSwarmAcceleratedEngine.run(rt, {
-      target: app.origin,
-      budgetUsd: 1.0,
-    })
-
-    assert.equal(result.engineId, CODING_SWARM_ACCELERATED_ID)
-    assert.equal(result.confirmedCount, 2)
-    assert.equal(result.nonAuthzConfirmedCount, 1)
-    assert.deepEqual(result.confirmedByOracle, {
-      tenancy_canary: 1,
-      query_differential: 1,
-    })
-    assert.equal(result.distinct2xxOps, 2)
-    assert.equal(result.twoXxRate, 1)
-    assert.ok(result.turnsUsed >= 8)
-
-    // Verify dynamic oracle catalog appeared in every worker's system prompt.
-    for (const area of AREA_FAMILIES) {
-      const reqs = capturedByArea.get(area)
-      assert.ok(reqs && reqs.length >= 1, `area ${area} must run`)
-      assert.ok(
-        reqs[0]!.messages[0]?.content?.includes('custom_dynamic_contract_oracle'),
-        `dynamic oracle catalog must be surfaced in ${area} kickoff prompt`,
-      )
-      // Verify 100% byte-identical append-only KV-cache prefix across turns!
-      for (let i = 1; i < reqs.length; i++) {
-        const prev: readonly AcceleratedLlmMessage[] = reqs[i - 1]!.messages
-        const currPrefix: readonly AcceleratedLlmMessage[] = reqs[i]!.messages.slice(0, prev.length)
-        assert.equal(
-          JSON.stringify(currPrefix),
-          JSON.stringify(prev),
-          `area ${area} turn ${i + 1} mutated prior KV-cache prefix`,
         )
-      }
-    }
-
-    // Verify durable transcript recording & flushing.
-    assert.ok(
-      transcriptTurns.length >= 16,
-      'every system/user/assistant/tool turn must be recorded durably',
-    )
-    assert.ok(getFlushes() >= AREA_FAMILIES.length, 'each worker must flush its durable transcript')
-  } finally {
-    await app.close()
-    await rm(dir, { recursive: true, force: true })
-  }
-})
-
-test('write-time disk spill writes full tool output to outputs/turn-<N>.txt and returns compact preview', async () => {
-  const app = await startLoopbackApp()
-  const dir = await mkdtemp(join(tmpdir(), 'kovo-c38-accel-spill-'))
-  try {
-    const seenSpill: { path: string | null } = { path: null }
-    const turns = new Map<string, number>()
-    const llm: AcceleratedLlmPort = {
-      model: 'mock-spill',
-      calls: () => 2,
-      spendUsd: () => 0.01,
-      async complete(req) {
-        const area = areaFromRequest(req)
-        const t = (turns.get(area) ?? 0) + 1
-        turns.set(area, t)
-        if (area === 'query_and_expr' && t === 1) {
-          return {
-            text: 'Fetching large endpoint response.',
-            toolCalls: [
-              {
-                id: 'tc-large',
-                type: 'function',
-                function: {
-                  name: 'http_request',
-                  arguments: JSON.stringify({
-                    persona: 'user-a',
-                    method: 'GET',
-                    url: '/api/large-report',
-                  }),
-                },
-              },
-            ],
-            finishReason: 'tool_calls',
-            usage: { inputTokens: 80, cachedInputTokens: 0, outputTokens: 20, costUsd: 0.001 },
-            model: 'mock-spill',
-          }
-        }
-        if (area === 'query_and_expr' && t === 2) {
-          const toolMsg = req.messages[req.messages.length - 1]!
-          const parsed = JSON.parse(toolMsg.content ?? '{}') as Record<string, unknown>
-          assert.equal(parsed.spilled, true)
-          assert.equal(parsed.relativePath, 'outputs/turn-1.txt')
-          assert.equal(typeof parsed.path, 'string')
-          assert.ok(typeof parsed.totalBytes === 'number' && parsed.totalBytes > 5000)
-          seenSpill.path = parsed.path as string
-        }
-        return {
-          text: 'done',
-          toolCalls: [],
-          finishReason: 'stop',
-          usage: { inputTokens: 100, cachedInputTokens: 80, outputTokens: 10, costUsd: 0.001 },
-          model: 'mock-spill',
-        }
       },
-    }
-
-    const { rt, counters } = createMockRuntime({
-      target: app.origin,
-      llm,
-      repoDir: null,
-      workDir: dir,
-    })
-    const seeded = await seedSurface(rt)
-    const agg = await runAreaWorkers(rt, seeded, {
-      target: app.origin,
-      budgetUsd: 1.0,
-      spillDir: dir,
-      spillInlineBytes: 1024,
-    })
-
-    assert.ok(seenSpill.path !== null, 'large output must spill to disk')
-    assert.ok(seenSpill.path.endsWith(join('query_and_expr', 'outputs', 'turn-1.txt')))
-    const spilledRaw = await readFile(seenSpill.path, 'utf8')
-    assert.ok(
-      spilledRaw.includes('contract-verification-record-0239'),
-      'spilled file must hold complete payload',
-    )
-    assert.equal(counters.get('coding_swarm_accelerated.worker.output_spilled'), 1)
-    const qWorker = agg.workers.find(w => w.area === 'query_and_expr')!
-    assert.deepEqual(qWorker.spilledFiles, [seenSpill.path])
-  } finally {
-    await app.close()
-    await rm(dir, { recursive: true, force: true })
+    },
+    vault: { listTemplates: () => opts.vault ?? [], roleDenialCount: () => 0 },
+    browser: { navigate: async () => ({ status: 200, title: 'ok' }) },
+    surface: { read: () => (opts.snapshot === undefined ? SNAPSHOT : opts.snapshot) },
+    repo: opts.repo ? { rootDir: '/repo', readSlice: async (p, s, e) => `${p}:${s}-${e}` } : null,
+    transcript: {
+      recordTurn: turn => void transcript.push(turn),
+      flush: async () => void (flushes += 1),
+    },
+    telemetry: {
+      recordCounter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
+      spendUsd: () => spend.usd,
+      elapsedSec: () => 1,
+    },
   }
+  return { rt, counters, sends, proofs, proves, transcript, flushes: () => flushes, spend }
+}
+
+interface Turn {
+  readonly text?: string
+  readonly calls?: readonly { readonly name: string; readonly args: unknown }[]
+  readonly inputTokens?: number
+}
+
+/** Scripted model: one turn list per area (read from the opening user turn); records every request. */
+function scriptedLlm(script: Partial<Record<string, readonly Turn[]>>, fail?: string) {
+  const requests: { area: string; messages: readonly AcceleratedLlmMessage[]; tools: string[] }[] =
+    []
+  const cursor = new Map<string, number>()
+  let callSeq = 0
+  const port: AcceleratedLlmPort = {
+    model: MODEL,
+    async complete(req) {
+      const opening = req.messages.find(m => m.role === 'user')?.content ?? ''
+      const area = /Your area: ([a-z_]+)|Resuming your area '([a-z_]+)'/.exec(opening)
+      const name = area?.[1] ?? area?.[2] ?? 'unknown'
+      requests.push({
+        area: name,
+        messages: req.messages,
+        tools: req.tools.map(t => t.function.name),
+      })
+      if (name === fail) throw new Error('provider exploded')
+      const i = cursor.get(name) ?? 0
+      cursor.set(name, i + 1)
+      const turn = script[name]?.[i] ?? { text: 'area exhausted' }
+      return {
+        text: turn.text ?? '',
+        toolCalls: (turn.calls ?? []).map(c => ({
+          id: `call-${++callSeq}`,
+          type: 'function' as const,
+          function: {
+            name: c.name,
+            arguments: typeof c.args === 'string' ? c.args : JSON.stringify(c.args),
+          },
+        })),
+        usage: { inputTokens: turn.inputTokens ?? 100, cachedInputTokens: 40, outputTokens: 10 },
+        model: MODEL,
+      }
+    },
+  }
+  return { port, requests }
+}
+
+const run = (f: Fixture, budgetUsd = 5): Promise<KovoEngineResult> =>
+  engine().run(f.rt, { target: TARGET, budgetUsd })
+
+const scratchDirs = () =>
+  readdirSync(tmpdir()).filter(n => n.startsWith('coding-swarm-accelerated-')).length
+
+const toolResults = (msgs: readonly AcceleratedLlmMessage[]) =>
+  msgs.filter(m => m.role === 'tool').map(m => m.content ?? '')
+
+test('registry resolves coding-swarm-accelerated as an experimental engine with its manifest', () => {
+  const hit = resolveExperimentEngine('coding-swarm-accelerated')
+  assert.equal(hit.engine.id, 'coding-swarm-accelerated')
+  assert.equal(hit.engine.experimental, true)
+  assert.equal(hit.manifest.id, 'coding-swarm-accelerated')
+  assert.ok(hit.manifest.hypothesis.length > 0)
 })
 
-test('physical overflow checkpoint triggers ONLY at 80% of profile.contextWindow (zero arbitrary 256k cap)', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'kovo-c38-accel-ckpt-'))
-  try {
-    // Part A: 500k contextWindow with 320k reported tokens (> 256k, < 400k = 80% of 500k) => ZERO checkpoint!
-    {
-      const turns = new Map<string, number>()
-      const llm: AcceleratedLlmPort = {
-        model: 'mock-500k',
-        calls: () => 2,
-        spendUsd: () => 0.01,
-        async complete(req) {
-          const area = areaFromRequest(req)
-          const t = (turns.get(area) ?? 0) + 1
-          turns.set(area, t)
-          if (area === 'authz_tenancy' && t === 1) {
-            return {
-              text: 'turn 1',
-              toolCalls: [
-                {
-                  id: 'tc-1',
-                  type: 'function',
-                  function: { name: 'list_oracles', arguments: '{}' },
-                },
-              ],
-              finishReason: 'tool_calls',
-              usage: {
-                inputTokens: 300_000,
-                cachedInputTokens: 0,
-                outputTokens: 20_000,
-                costUsd: 0.01,
-              },
-              model: 'mock-500k',
-            }
-          }
-          return {
-            text: 'done',
-            toolCalls: [],
-            finishReason: 'stop',
-            usage: {
-              inputTokens: 325_000,
-              cachedInputTokens: 300_000,
-              outputTokens: 100,
-              costUsd: 0.01,
+test('seeding folds the host surface read-back + priority hints into disjoint, non-starved packets', () => {
+  const f = fixture({ vault: [{ method: 'GET', pathTemplate: '/api/search' }], repo: true })
+  const seeded = seedSurface(f.rt)
+  assert.equal(seeded.mode, 'white_box')
+  assert.equal(seeded.surfaceProjected, true)
+  const opIds = seeded.packets.flatMap(p => p.ops.map(o => o.opId))
+  assert.equal(new Set(opIds).size, opIds.length, 'every op lands in exactly one packet')
+  assert.ok(opIds.includes('gql:createOrder'))
+  assert.ok(opIds.includes('DELETE /api/orders/:id'), 'unmatched role denial seeds its own op')
+  assert.ok(opIds.includes('POST /api/session/refresh'), 'repo-test route folded')
+  assert.equal(opIds.filter(id => id === 'GET /api/search').length, 1, 'vault + snapshot dedupe')
+  for (const p of seeded.packets) assert.ok(p.ops.length > 0, `${p.area} starved`)
+  const gql = seeded.packets.flatMap(p => p.ops).find(o => o.opId === 'gql:createOrder')
+  assert.equal(gql?.protocol, 'graphql')
+  const denied = seeded.packets.find(p => p.ops.some(o => o.opId === 'DELETE /api/orders/:id'))
+  assert.equal(denied?.area, 'authz_tenancy')
+  // Priority hints: focus files first, variant siblings merged per path, dealt round-robin (disjoint).
+  const leads = seeded.packets.flatMap(p => p.priority)
+  assert.deepEqual(
+    [...leads].sort((a, b) => a.rank - b.rank).map(l => l.path),
+    ['src/orders.ts', 'src/export.ts', 'src/search.ts', 'src/invoices.ts'],
+  )
+  const exportLead = leads.find(l => l.path === 'src/export.ts')
+  assert.equal(exportLead?.inGitFocus, true)
+  assert.equal(exportLead?.variantOf, 'src/report.ts')
+  assert.equal(leads.find(l => l.path === 'src/invoices.ts')?.inGitFocus, false)
+  const focusOf = (area: string) => seeded.packets.find(p => p.area === area)!.focusOracles
+  assert.deepEqual(focusOf('authz_tenancy'), ['tenancy_canary'])
+  assert.deepEqual(focusOf('query_and_expr'), ['compute_expr', 'sqli_boolean'])
+  assert.deepEqual(focusOf('file_and_oob'), ['ssrf'])
+  assert.deepEqual(focusOf('session_and_state'), ['jwt_oauth'])
+  assert.equal(f.counters.get('coding_swarm_accelerated.seed.priority_leads'), 4)
+  assert.equal(f.counters.get('coding_swarm_accelerated.seed.variant_leads'), 2)
+})
+
+test('black-box run with no projected surface seeds from the vault alone and says so', () => {
+  const f = fixture({ snapshot: null, vault: [{ method: 'GET', pathTemplate: '/api/me' }] })
+  const seeded = seedSurface(f.rt)
+  assert.equal(seeded.mode, 'black_box')
+  assert.equal(seeded.surfaceProjected, false)
+  assert.deepEqual(
+    seeded.packets.flatMap(p => p.ops.map(o => o.opId)),
+    ['GET /api/me'],
+  )
+  assert.equal(seeded.packets.flatMap(p => p.priority).length, 0)
+  assert.equal(f.counters.get('coding_swarm_accelerated.seed.surface_unprojected'), 1)
+})
+
+test('--no-llm runs the shared deterministic floor; receipt-less confirmations never score', async () => {
+  const respond = () => ({ status: 200, headers: {}, body: '{"ok":true}' })
+  const withReceipt = fixture({
+    snapshot: null,
+    vault: [{ method: 'GET', pathTemplate: '/api/profile' }],
+    respond,
+    prove: input => ({
+      confirmed: true,
+      oracle: input.oracle,
+      reasonCode: 'ok',
+      receiptId: 'r-floor',
+    }),
+  })
+  const res = await run(withReceipt)
+  assert.equal(res.confirmedCount, 1)
+  assert.equal(res.nonAuthzConfirmedCount, 0)
+  assert.equal(res.turnsUsed, 0)
+  assert.equal(res.distinct2xxOps, 1)
+  assert.equal(withReceipt.proves.length, 1)
+  assert.equal(withReceipt.flushes(), 1)
+
+  const receiptless = fixture({
+    snapshot: null,
+    vault: [{ method: 'GET', pathTemplate: '/api/profile' }],
+    respond,
+    prove: input => ({ confirmed: true, oracle: input.oracle, reasonCode: 'ok' }),
+  })
+  assert.equal((await run(receiptless)).confirmedCount, 0)
+  assert.equal(
+    receiptless.counters.get('coding_swarm_accelerated.floor.prove.confirmed_without_receipt'),
+    1,
+  )
+})
+
+test('agentic workers: strict invalid_args, exact rejection feedback, receipt-gated scoring, append-only sessions', async () => {
+  const llm = scriptedLlm({
+    authz_tenancy: [
+      {
+        calls: [
+          { name: 'http_request', args: { method: 'GET', url: '/api/orders/1' } },
+          { name: 'http_request', args: { persona: 'ghost', method: 'GET', url: '/api/orders/1' } },
+          { name: 'http_request', args: '{not json' },
+          {
+            name: 'http_request',
+            args: { persona: 'user-a', method: 'GET', url: '/api/orders/1' },
+          },
+          {
+            name: 'run_proof_script',
+            args: { oracle: 'tenancy_canary', script: 's', rolePremise: {} },
+          },
+          { name: 'read_repo_slice', args: { relPath: 'a.ts', startLine: 1, endLine: 2 } },
+        ],
+      },
+      { calls: [{ name: 'run_proof_script', args: { oracle: 'tenancy_canary', script: 'v1' } }] },
+      {
+        calls: [
+          {
+            name: 'run_proof_script',
+            args: { oracle: 'sqli_boolean', script: 'v2', opId: 'GET /api/search' },
+          },
+          { name: 'run_proof_script', args: { oracle: 'sqli_boolean', script: 'v2' } },
+          { name: 'run_proof_script', args: { oracle: 'ssrf', script: 'no-receipt' } },
+        ],
+      },
+    ],
+  })
+  const f = fixture({
+    llm: llm.port,
+    respond: () => ({ status: 200, headers: {}, body: '{"id":1}' }),
+    proofScript: input =>
+      input.script === 'v2'
+        ? { confirmed: true, oracle: input.oracle, round: 2, receiptId: 'r-1' }
+        : input.script === 'no-receipt'
+          ? { confirmed: true, oracle: input.oracle, round: 2 }
+          : {
+              confirmed: false,
+              oracle: input.oracle,
+              round: 1,
+              failedStage: 'control_parity',
+              reasonCode: 'missing_control_baseline',
+              hint: 'include a clean control request',
             },
-            model: 'mock-500k',
-          }
-        },
-      }
-      const { rt, counters } = createMockRuntime({
-        target: 'http://127.0.0.1:4001',
-        llm,
-        profileContextWindow: 500_000,
-        workDir: join(dir, 'large-window'),
-      })
-      const seeded = await seedSurface(rt)
-      const agg = await runAreaWorkers(rt, seeded, {
-        target: 'http://127.0.0.1:4001',
-        budgetUsd: 1.0,
-        spillDir: join(dir, 'large-window'),
-      })
-      const w = agg.workers.find(x => x.area === 'authz_tenancy')!
-      assert.equal(
-        w.checkpoints,
-        0,
-        '320k tokens on a 500k window must NOT trigger any arbitrary 256k cap',
-      )
-      assert.equal(counters.get('coding_swarm_accelerated.worker.overflow_checkpoint') ?? 0, 0)
-    }
+  })
+  const res = await run(f)
+  assert.ok(f.proves.length >= 1, 'agentic mode also runs the deterministic floor (mode parity)')
 
-    // Part B: 1,000 contextWindow with 850 reported tokens (>= 800 = 80%) => physical checkpoint triggers!
-    {
-      const turns = new Map<string, number>()
-      const reqLengths: number[] = []
-      let sawCheckpointMsg = false
-      const llm: AcceleratedLlmPort = {
-        model: 'mock-1k',
-        calls: () => 3,
-        spendUsd: () => 0.01,
-        async complete(req) {
-          const area = areaFromRequest(req)
-          const t = (turns.get(area) ?? 0) + 1
-          turns.set(area, t)
-          if (area === 'authz_tenancy') {
-            reqLengths.push(req.messages.length)
-            if (t === 1) {
-              return {
-                text: 'turn 1',
-                toolCalls: [
-                  {
-                    id: 'tc-1',
-                    type: 'function',
-                    function: { name: 'list_oracles', arguments: '{}' },
-                  },
-                ],
-                finishReason: 'tool_calls',
-                usage: { inputTokens: 700, cachedInputTokens: 0, outputTokens: 150, costUsd: 0.01 },
-                model: 'mock-1k',
-              }
-            }
-            if (t === 2) {
-              sawCheckpointMsg = Boolean(
-                req.messages[1]?.content?.includes('resume_after_physical_overflow_checkpoint'),
-              )
-              return {
-                text: 'turn 2 after checkpoint',
-                toolCalls: [],
-                finishReason: 'stop',
-                usage: { inputTokens: 300, cachedInputTokens: 0, outputTokens: 20, costUsd: 0.01 },
-                model: 'mock-1k',
-              }
-            }
-          }
-          return {
-            text: 'done',
-            toolCalls: [],
-            finishReason: 'stop',
-            usage: { inputTokens: 50, cachedInputTokens: 0, outputTokens: 10, costUsd: 0.001 },
-            model: 'mock-1k',
-          }
-        },
-      }
-      const { rt, counters } = createMockRuntime({
-        target: 'http://127.0.0.1:4001',
-        llm,
-        profileContextWindow: 1_000,
-        workDir: join(dir, 'small-window'),
-      })
-      const seeded = await seedSurface(rt)
-      const agg = await runAreaWorkers(rt, seeded, {
-        target: 'http://127.0.0.1:4001',
-        budgetUsd: 1.0,
-        spillDir: join(dir, 'small-window'),
-      })
-      const w = agg.workers.find(x => x.area === 'authz_tenancy')!
-      assert.equal(
-        w.checkpoints,
-        1,
-        '850 tokens on a 1000-token window must trigger 80% overflow checkpoint',
-      )
-      assert.equal(sawCheckpointMsg, true)
-      assert.deepEqual(
-        reqLengths,
-        [2, 2],
-        'checkpoint resets segment to [system, checkpointSummary]',
-      )
-      assert.equal(counters.get('coding_swarm_accelerated.worker.overflow_checkpoint'), 1)
-    }
-  } finally {
-    await rm(dir, { recursive: true, force: true })
+  // Only the one valid http_request reached the broker (the floor sends GETs on its own ops).
+  const workerSends = f.sends.filter(s => s.req.url === `${TARGET}/api/orders/1`)
+  assert.equal(workerSends.length, 1)
+  assert.equal(workerSends[0]!.persona, 'user-a')
+  const authz = llm.requests.filter(r => r.area === 'authz_tenancy')
+  const firstResults = toolResults(authz[1]!.messages).map(c => JSON.parse(c.split('\n')[0]!))
+  assert.deepEqual(
+    firstResults.map(r => [r.error ?? 'ok', r.field]),
+    [
+      ['invalid_args', 'persona'],
+      ['invalid_args', 'persona'],
+      ['invalid_args', '(arguments)'],
+      ['ok', undefined],
+      ['invalid_args', 'rolePremise'],
+      ['unknown_tool', undefined],
+    ],
+  )
+  assert.equal(f.proofs.filter(p => p.script === 's').length, 0, 'invalid call never executed')
+  assert.ok(!authz[0]!.tools.includes('read_repo_slice'), 'black-box: no repo tools offered')
+  assert.ok(!authz[0]!.tools.includes('sandbox_bash'), 'no sandbox port: no sandbox tool')
+
+  const rejection = JSON.parse(toolResults(authz[2]!.messages).at(-1)!)
+  assert.equal(rejection.failedStage, 'control_parity')
+  assert.equal(rejection.reasonCode, 'missing_control_baseline')
+  assert.equal(rejection.hint, 'include a clean control request')
+  assert.equal(rejection.scored, false)
+
+  const scoring = toolResults(authz[3]!.messages)
+    .slice(-3)
+    .map(c => JSON.parse(c))
+  assert.deepEqual(
+    scoring.map(s => s.scored),
+    [true, false, false],
+    'duplicate + receipt-less never score',
+  )
+  assert.equal(res.confirmedCount, 1)
+  assert.equal(res.nonAuthzConfirmedCount, 1)
+  assert.deepEqual(res.confirmedByOracle, { sqli_boolean: 1 })
+  assert.equal(f.counters.get('coding_swarm_accelerated.proof.duplicate_receipt'), 1)
+  assert.equal(
+    f.counters.get('coding_swarm_accelerated.proof.rejected.receipt.confirmed_without_receipt'),
+    1,
+  )
+
+  // Append-only: each request of a session extends the previous one; messages[0] is run-constant.
+  for (let i = 1; i < authz.length; i += 1) {
+    const prev = authz[i - 1]!.messages
+    assert.deepEqual(authz[i]!.messages.slice(0, prev.length), prev)
   }
+  const systems = new Set(llm.requests.map(r => r.messages[0]!.content))
+  assert.equal(systems.size, 1, 'system prompt byte-identical across area workers')
+  assert.equal(new Set(llm.requests.map(r => r.tools.join(','))).size, 1)
+  assert.deepEqual(
+    new Set(llm.requests.map(r => r.area)),
+    new Set(['authz_tenancy', 'query_and_expr', 'file_and_oob', 'session_and_state']),
+  )
+  assert.equal(res.turnsUsed, llm.requests.length)
+  assert.equal(
+    f.counters.get('coding_swarm_accelerated.llm.cached_input_tokens'),
+    40 * llm.requests.length,
+  )
+  assert.ok(f.transcript.some(t => t.role === 'tool' && t.toolName === 'run_proof_script'))
+  assert.equal(f.flushes(), 1)
 })
 
-test('automatic retry recovers from transient TimeoutError, 429, and 503 while honoring caller AbortSignal', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'kovo-c38-accel-retry-'))
-  try {
-    // Part A: transient TimeoutError -> 429 -> 503 -> success on 4th attempt
-    let authzAttempts = 0
-    const retryLlm: AcceleratedLlmPort = {
-      model: 'mock-retry',
-      calls: () => authzAttempts,
-      spendUsd: () => 0.01,
-      async complete(req) {
-        const area = areaFromRequest(req)
-        if (area === 'authz_tenancy') {
-          authzAttempts += 1
-          if (authzAttempts === 1) {
-            const err = new Error('request timed out')
-            err.name = 'TimeoutError'
-            throw err
-          }
-          if (authzAttempts === 2) {
-            const err = Object.assign(new Error('rate limited'), { status: 429 })
-            throw err
-          }
-          if (authzAttempts === 3) {
-            const err = Object.assign(new Error('upstream unavailable'), { status: 503 })
-            throw err
-          }
-        }
-        return {
-          text: 'recovered',
-          toolCalls: [],
-          finishReason: 'stop',
-          usage: { inputTokens: 80, cachedInputTokens: 0, outputTokens: 10, costUsd: 0.001 },
-          model: 'mock-retry',
-        }
+test('large tool outputs spill before append and are readable via read_scratch_slice (scratch-contained)', async () => {
+  const maxBytes = resolveToolOutputMaxBytes(WINDOW)
+  const big = Array.from({ length: Math.ceil((2 * maxBytes) / 20) }, (_, i) =>
+    `row-${i}`.padEnd(19, '.'),
+  ).join('\n')
+  const llm = scriptedLlm({
+    query_and_expr: [
+      {
+        calls: [
+          { name: 'http_request', args: { persona: 'user-a', method: 'GET', url: '/api/search' } },
+        ],
       },
-    }
-
-    const { rt, counters } = createMockRuntime({
-      target: 'http://127.0.0.1:4002',
-      llm: retryLlm,
-      workDir: dir,
-    })
-    const seeded = await seedSurface(rt)
-    const agg = await runAreaWorkers(rt, seeded, {
-      target: 'http://127.0.0.1:4002',
-      budgetUsd: 1.0,
-      spillDir: dir,
-    })
-    const authzWorker = agg.workers.find(w => w.area === 'authz_tenancy')!
-    assert.equal(authzWorker.stopReason, 'completed')
-    assert.equal(authzWorker.retries, 3)
-    assert.equal(authzAttempts, 4)
-    assert.equal(counters.get('coding_swarm_accelerated.worker.llm_retry'), 3)
-
-    // Part B: caller AbortSignal halts immediately without retrying
-    const ac = new AbortController()
-    let abortCalls = 0
-    const abortLlm: AcceleratedLlmPort = {
-      model: 'mock-abort',
-      calls: () => abortCalls,
-      spendUsd: () => 0,
-      async complete() {
-        abortCalls += 1
-        ac.abort(new Error('operator cancelled'))
-        const err = new Error('aborted')
-        err.name = 'AbortError'
-        throw err
+      {
+        calls: [
+          {
+            name: 'read_scratch_slice',
+            args: { relPath: 'outputs/turn-1-1.txt', startLine: 2, endLine: 3 },
+          },
+          {
+            name: 'read_scratch_slice',
+            args: { relPath: '../authz_tenancy/packet.json', startLine: 1, endLine: 1 },
+          },
+          {
+            name: 'read_scratch_slice',
+            args: { relPath: 'packet.json', startLine: 3, endLine: 2 },
+          },
+        ],
       },
-    }
-    const { rt: rtAbort } = createMockRuntime({
-      target: 'http://127.0.0.1:4002',
-      llm: abortLlm,
-      signal: ac.signal,
-      workDir: dir,
-    })
-    const aggAbort = await runAreaWorkers(rtAbort, seeded, {
-      target: 'http://127.0.0.1:4002',
-      budgetUsd: 1.0,
-      signal: ac.signal,
-      spillDir: dir,
-    })
-    for (const w of aggAbort.workers) {
-      assert.equal(w.stopReason, 'aborted')
-      assert.equal(w.retries, 0, 'caller abort must never trigger retries')
-    }
-  } finally {
-    await rm(dir, { recursive: true, force: true })
-  }
+    ],
+  })
+  const f = fixture({ llm: llm.port, respond: () => ({ status: 200, headers: {}, body: big }) })
+  const before = scratchDirs()
+  await run(f)
+  assert.equal(scratchDirs(), before, 'run-scoped scratch removed after the run')
+  const q = llm.requests.filter(r => r.area === 'query_and_expr')
+  const inline = toolResults(q[1]!.messages).at(-1)!
+  assert.ok(Buffer.byteLength(inline, 'utf8') <= maxBytes)
+  assert.match(
+    inline,
+    /\[spilled: \d+ bytes total; full output: read_scratch_slice outputs\/turn-1-1\.txt\]/,
+  )
+  const [slice, escape, inverted] = toolResults(q[2]!.messages)
+    .slice(-3)
+    .map(c => JSON.parse(c))
+  assert.ok(slice.content.includes('row-'), 'spilled file readable')
+  assert.deepEqual([escape.error, escape.field], ['invalid_args', 'relPath'])
+  assert.deepEqual([inverted.error, inverted.field], ['invalid_args', 'endLine'])
+  assert.equal(f.counters.get('coding_swarm_accelerated.worker.output_spilled'), 1)
+})
+
+test('overflow guard checkpoints into a NEW bounded session at the registered ratio; a verdict-less window stops', async () => {
+  const over = Math.ceil(WINDOW * 0.85)
+  const reject = { name: 'run_proof_script', args: { oracle: 'ssrf', script: 'x' } }
+  const llm = scriptedLlm({
+    file_and_oob: [
+      { calls: [reject], inputTokens: over },
+      {
+        calls: [{ name: 'http_request', args: { persona: 'anonymous', method: 'GET', url: '/' } }],
+        inputTokens: over,
+      },
+    ],
+  })
+  const f = fixture({ llm: llm.port })
+  await run(f)
+  const fo = llm.requests.filter(r => r.area === 'file_and_oob')
+  assert.equal(fo.length, 2)
+  assert.equal(fo[1]!.messages.length, 2, 'fresh session: [system, checkpoint brief]')
+  assert.equal(fo[1]!.messages[0]!.content, fo[0]!.messages[0]!.content, 'system prompt untouched')
+  const brief = fo[1]!.messages[1]!.content ?? ''
+  assert.match(brief, /Resuming your area 'file_and_oob'/)
+  assert.match(brief, /missing_control_baseline/)
+  assert.ok(Buffer.byteLength(brief, 'utf8') <= resolveSwarmSessionBriefMaxBytes(WINDOW))
+  assert.equal(f.counters.get('coding_swarm_accelerated.worker.overflow_checkpoint'), 1)
+  assert.equal(f.counters.get('coding_swarm_accelerated.worker.stop.stuck_overflow'), 1)
+})
+
+test('fail closed: a worker provider failure aborts siblings and rejects the run', async () => {
+  const llm = scriptedLlm({}, 'session_and_state')
+  const f = fixture({ llm: llm.port })
+  const before = scratchDirs()
+  await assert.rejects(
+    run(f),
+    (err: unknown) => err instanceof AggregateError && /worker failure/.test(err.message),
+  )
+  assert.equal(f.counters.get('coding_swarm_accelerated.stop.worker_failed'), 1)
+  assert.equal(scratchDirs(), before, 'scratch removed on failure too')
+  assert.equal(f.flushes(), 1)
+})
+
+test('operator USD budget refuses every LLM turn once spent', async () => {
+  const llm = scriptedLlm({})
+  const f = fixture({ llm: llm.port })
+  f.spend.usd = 10
+  const res = await run(f)
+  assert.equal(llm.requests.length, 0)
+  assert.equal(res.turnsUsed, 0)
+  assert.equal(f.counters.get('coding_swarm_accelerated.stop.usd_budget'), 1)
 })

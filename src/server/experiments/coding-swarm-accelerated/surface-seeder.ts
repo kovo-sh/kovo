@@ -1,53 +1,53 @@
 /**
- * `coding-swarm-accelerated` $0 surface seeder: folds every advisory surface source the host already harvested
- * (`rt.surface.read()` snapshot, the `/surface:ro` JSON maps — `openapi.json`, `graphql-schema.json`,
- * `graphql-metadata.json`, `js-routes.json`, `next-actions.json`, `ui-templates.json`, `wire-templates.json`,
- * `role-denials.json`, `route-sink-map.json`, `personas.json` — broker-mined vault wire templates, seeded
- * persona metadata, and, in white-box mode, release-diff + fix-commit variant-sibling hints from
- * `buildGitPrioritySurface`) into one deduplicated operation list, then partitions it into DISJOINT
- * area-and-oracle work packets so no single specialist tunnel-visions on one oracle family and starves AuthZ
- * or non-AuthZ.
+ * `coding-swarm-accelerated` $0 surface seeder: folds the host's advisory surface into DISJOINT area-and-oracle work
+ * packets so no single specialist tunnel-visions on one oracle family and starves AuthZ or non-AuthZ.
  *
- * Partitioning is structural only (no wordlists): object-id path parameters, paired role-denial observations,
- * persona reach, method mutability, and protocol shape (GraphQL / tRPC / Next-Action op ids from the shared
- * codecs). Oracle focus comes from the host's authoritative oracle-family tables. Black-box (`repo === null`)
- * runs seed from the live surface packets alone; a missing artifact is normal, a malformed one is counted.
+ * Sources (all host-owned; the seeder parses no `/surface/` file itself):
+ *   - `rt.surface.read()` — the host's validated read-back of the projected `/surface/` directory: wire templates
+ *     (+ provenance and live 2xx personas), role-denial pairs, repo-test routes, and `priorityHints` (the projected
+ *     `git-priority-hints.json` focus list + `ghsa-variant-leads.json` unedited variant siblings, when present);
+ *   - `rt.vault.listTemplates()` — broker-observed wire templates;
+ *   - `rt.personas` — secret-free persona metadata.
+ *
+ * Partitioning is structural only (no wordlists): object-id path parameters, paired role-denial observations, persona
+ * reach, method mutability, and protocol shape (GraphQL / Next-Action op ids, tRPC paths via the shared codec). Oracle
+ * focus comes from the host's authoritative oracle-family tables. Black-box runs (`repo === null`) and runs the host
+ * has not projected yet (`surface.read() === null`) seed from the vault alone.
  */
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
-import type { KovoScanRuntime, RuntimeSurfaceSnapshot } from '../../core/ports/kovo-scan-runtime.ts'
+import type {
+  KovoScanRuntime,
+  RuntimeSurfacePriorityHints,
+  RuntimeSurfaceRoleDenial,
+} from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
 import { accessKey } from '../../discovery/explorer/access-verdict.ts'
-import { buildGitPrioritySurface } from '../../discovery/git-diff-variant-hints.ts'
-import type { GitHintsReason, GitPrioritySurface } from '../../discovery/git-diff-variant-hints.ts'
 import { trpcProceduresOf } from '../../protocol/codecs/trpc.ts'
 import { NON_AUTHZ_ORACLE_FAMILY } from '../../verify/compiler/non-authz-trace-verify.ts'
 import {
   HOST_CLAIM_ORACLES,
   WITNESS_KERNEL_ORACLES,
 } from '../../verify/compiler/trace-to-kernel.ts'
+import type { NonAuthzOracleFamily } from '../../verify/inline/non-authz-dispatch.ts'
 
 export type AreaFamily = 'authz_tenancy' | 'query_and_expr' | 'file_and_oob' | 'session_and_state'
-export const AREA_FAMILIES: readonly AreaFamily[] = Object.freeze([
+const AREA_FAMILIES: readonly AreaFamily[] = Object.freeze([
   'authz_tenancy',
   'query_and_expr',
   'file_and_oob',
   'session_and_state',
 ])
 
-export type SurfaceProtocol = 'rest' | 'graphql' | 'trpc' | 'next_action'
-export type SurfaceSource =
-  | 'openapi'
-  | 'graphql_sdl'
-  | 'graphql_metadata'
-  | 'js_routes'
-  | 'next_actions'
-  | 'ui_templates'
-  | 'surface_snapshot'
-  | 'wire_templates'
-  | 'route_sink_map'
+type SurfaceProtocol = 'rest' | 'graphql' | 'trpc' | 'next_action'
+/** Where an op came from: the broker vault, a projected template source, or a mined repo-test route. */
+type SurfaceSource =
   | 'vault'
+  | 'captured'
+  | 'repo_test'
+  | 'replay_2xx'
+  | 'test_route'
+  | 'role_denial'
 
+/** Secret-free persona metadata (`RuntimePersonaSummary` on the hosted runtime). */
 export interface SurfacePersona {
   readonly id: string
   readonly tenant: string | null
@@ -55,30 +55,33 @@ export interface SurfacePersona {
   readonly authenticated: boolean
 }
 
-export interface RoleDenialObservation {
+interface RoleDenialObservation {
   readonly allowedPersona: string
   readonly deniedPersona: string
   readonly deniedStatus: number
 }
 
-export interface SurfaceOp {
+interface SurfaceOp {
   readonly opId: string
   readonly method: string
   readonly pathTemplate: string
   readonly protocol: SurfaceProtocol
-  readonly params: readonly string[]
   readonly sources: readonly SurfaceSource[]
+  /** Personas the host observed reaching this op with a 2xx. */
   readonly personas: readonly string[]
   readonly roleDenials: readonly RoleDenialObservation[]
 }
 
-export interface GitFocusHint {
+/** One repo file to review first: a git-priority focus file and/or an unedited advisory variant sibling. */
+interface PriorityLead {
   readonly path: string
-  readonly kind: 'release_diff' | 'fix_variant'
-  readonly score: number
-  readonly symbols: readonly string[]
-  readonly fixedPaths: readonly string[]
-  readonly advisoryIds: readonly string[]
+  /** Position in the host's ordered review focus (focus files first, then variant siblings by score). */
+  readonly rank: number
+  readonly inGitFocus: boolean
+  /** Repo file the advisory fix patched (`null` unless this path is a projected variant lead). */
+  readonly variantOf: string | null
+  readonly variantStatus: string | null
+  readonly variantScore: number | null
 }
 
 export interface AreaPacket {
@@ -86,25 +89,19 @@ export interface AreaPacket {
   readonly ops: readonly SurfaceOp[]
   /** Catalog oracles whose authoritative family maps onto this area (every worker still sees the full catalog). */
   readonly focusOracles: readonly string[]
-  readonly gitFocus: readonly GitFocusHint[]
+  /** This area's disjoint share of the priority leads, dealt round-robin in rank order. */
+  readonly priority: readonly PriorityLead[]
   /** Ops moved into this packet by the starvation repair pass. */
   readonly rebalancedIn: number
 }
 
 export interface SeededSurface {
   readonly mode: 'white_box' | 'black_box'
-  readonly ops: readonly SurfaceOp[]
   readonly packets: readonly AreaPacket[]
   readonly oracleCatalog: readonly string[]
   readonly personas: readonly SurfacePersona[]
-  readonly artifactsRead: readonly string[]
-  readonly artifactErrors: readonly { readonly artifact: string; readonly reason: string }[]
-  readonly git: {
-    readonly ok: boolean
-    readonly reason: GitHintsReason | null
-    readonly focusFiles: number
-    readonly truncatedStages: readonly string[]
-  } | null
+  /** `false` when the host had not projected `/surface/` (vault-only seeding). */
+  readonly surfaceProjected: boolean
 }
 
 /** Runtime fields the seeder reads beyond the base port (`HostedKovoScanRuntime` satisfies them structurally). */
@@ -117,8 +114,8 @@ const AUTHZ_ORACLE_SET: ReadonlySet<string> = new Set<string>([
   ...WITNESS_KERNEL_ORACLES,
   ...HOST_CLAIM_ORACLES,
 ])
-/** Host non-AuthZ custody family -> swarm area (an enum projection of `NonAuthzOracleFamily`, not a wordlist). */
-const NON_AUTHZ_FAMILY_AREA: Readonly<Record<string, AreaFamily>> = Object.freeze({
+/** Host non-AuthZ custody family -> swarm area (exhaustive over the `NonAuthzOracleFamily` enum). */
+const NON_AUTHZ_FAMILY_AREA: Readonly<Record<NonAuthzOracleFamily, AreaFamily>> = Object.freeze({
   compute_expr: 'query_and_expr',
   query_differential: 'query_and_expr',
   timing_dose: 'query_and_expr',
@@ -126,102 +123,35 @@ const NON_AUTHZ_FAMILY_AREA: Readonly<Record<string, AreaFamily>> = Object.freez
   oob_custody: 'file_and_oob',
   protocol_state: 'session_and_state',
 })
-/** Authoritative `CodingProveHost` dialect & kernel terminal oracle class -> swarm area. */
-const KERNEL_CLASS_AREA: Readonly<Record<string, AreaFamily>> = Object.freeze({
-  intra_tenant_rbac: 'authz_tenancy',
-  auth_bypass: 'authz_tenancy',
-  dual_tenant_abac: 'authz_tenancy',
-  temporal_revocation: 'authz_tenancy',
-  status_differential: 'authz_tenancy',
-  cross_surface_pivot: 'authz_tenancy',
-  boolean: 'query_and_expr',
-  timing: 'query_and_expr',
-  browser: 'query_and_expr',
-  impact: 'query_and_expr',
-  file_boundary: 'file_and_oob',
-  oob: 'file_and_oob',
-  webhook: 'file_and_oob',
-  redirect: 'file_and_oob',
-  auth_state_machine: 'session_and_state',
-  conserved_balance: 'session_and_state',
-  economic_conservation: 'session_and_state',
-  cryptographic_scope_replay: 'session_and_state',
-  parser_cache_differential: 'session_and_state',
-})
+const isFamily = (v: string): v is NonAuthzOracleFamily =>
+  Object.prototype.hasOwnProperty.call(NON_AUTHZ_FAMILY_AREA, v)
 
-/** Authoritative area of one kernel oracle id; `null` = outside every host family table (catalog-only). */
+/**
+ * Authoritative area of one kernel oracle id: AuthZ witness / host-claim oracles, then non-AuthZ oracles (by id or by
+ * custody-family dialect name). `null` = outside every host family table (catalog-only, never scored as non-AuthZ).
+ */
 export function areaOfOracle(oracle: string): AreaFamily | null {
   if (AUTHZ_ORACLE_SET.has(oracle)) return 'authz_tenancy'
-  if (Object.prototype.hasOwnProperty.call(NON_AUTHZ_FAMILY_AREA, oracle)) {
-    return NON_AUTHZ_FAMILY_AREA[oracle] ?? null
-  }
-  if (Object.prototype.hasOwnProperty.call(KERNEL_CLASS_AREA, oracle)) {
-    return KERNEL_CLASS_AREA[oracle] ?? null
-  }
   const family = Object.prototype.hasOwnProperty.call(NON_AUTHZ_ORACLE_FAMILY, oracle)
     ? NON_AUTHZ_ORACLE_FAMILY[oracle]
-    : undefined
-  return family ? (NON_AUTHZ_FAMILY_AREA[family] ?? null) : null
+    : isFamily(oracle)
+      ? oracle
+      : undefined
+  return family ? NON_AUTHZ_FAMILY_AREA[family] : null
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Artifact readers (advisory JSON; missing = normal, malformed = counted)
-// ---------------------------------------------------------------------------------------------------------------
-
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v)
-const strings = (v: unknown): string[] =>
-  Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x !== '') : []
-const records = (v: unknown): Record<string, unknown>[] =>
-  Array.isArray(v) ? v.filter(isRecord) : []
-
-interface ArtifactLog {
-  readonly read: string[]
-  readonly errors: { artifact: string; reason: string }[]
-}
-
-async function readArtifact(
-  dir: string,
-  name: string,
-  log: ArtifactLog,
-): Promise<Record<string, unknown> | null> {
-  let raw: string
-  try {
-    raw = await readFile(join(dir, name), 'utf8')
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code
-    if (code === 'ENOENT' || code === 'ENOTDIR') return null
-    log.errors.push({ artifact: name, reason: `read_failed:${code ?? 'unknown'}` })
-    return null
-  }
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    if (!isRecord(parsed)) {
-      log.errors.push({ artifact: name, reason: 'not_an_object' })
-      return null
-    }
-    log.read.push(name)
-    return parsed
-  } catch {
-    log.errors.push({ artifact: name, reason: 'invalid_json' })
-    return null
-  }
-}
+const isParamSegment = (seg: string): boolean =>
+  seg.startsWith(':') || (seg.startsWith('{') && seg.endsWith('}'))
 
 // ---------------------------------------------------------------------------------------------------------------
 // Operation folding
 // ---------------------------------------------------------------------------------------------------------------
 
 interface OpDraft {
-  opId: string
-  method: string
-  pathTemplate: string
-  protocol: SurfaceProtocol
-  params: Set<string>
-  sources: Set<SurfaceSource>
-  personas: Set<string>
-  roleDenials: RoleDenialObservation[]
-  roleDenialKeys: Set<string>
+  readonly op: Omit<SurfaceOp, 'sources' | 'personas' | 'roleDenials'>
+  readonly sources: Set<SurfaceSource>
+  readonly personas: Set<string>
+  readonly roleDenials: Map<string, RoleDenialObservation>
 }
 
 class OpFolder {
@@ -229,354 +159,91 @@ class OpFolder {
   /** `accessKey` (method + discovery template) -> op id, so role-denial pairs join structurally. */
   private readonly byAccessKey = new Map<string, string>()
 
-  addRest(
+  add(
     method: string,
     rawPath: string,
-    source: SurfaceSource,
-    params: readonly string[] = [],
+    opId: string | undefined,
+    sources: readonly SurfaceSource[],
+    personas: readonly string[] = [],
   ): OpDraft {
     const upper = method.toUpperCase()
     const bare = rawPath.split('?')[0] || '/'
-    const procs = trpcProceduresOf(bare)
     const pathTemplate = normalizeRouteTemplate(bare)
-    const protocol: SurfaceProtocol = procs ? 'trpc' : 'rest'
-    const opId = procs ? `trpc:${procs.join(',')}` : `${upper} ${pathTemplate}`
-    const draft = this.upsert(opId, upper, pathTemplate, protocol, source)
-    for (const p of params) draft.params.add(p)
-    for (const q of new URLSearchParams(rawPath.split('?')[1] ?? '').keys()) draft.params.add(q)
-    this.byAccessKey.set(accessKey(upper, bare), opId)
-    this.byAccessKey.set(accessKey(upper, pathTemplate), opId)
+    const procs = trpcProceduresOf(bare)
+    const protocol: SurfaceProtocol = opId?.startsWith('gql:')
+      ? 'graphql'
+      : opId?.startsWith('next-action:')
+        ? 'next_action'
+        : procs
+          ? 'trpc'
+          : 'rest'
+    const id = opId ?? (procs ? `trpc:${procs.join(',')}` : `${upper} ${pathTemplate}`)
+    let draft = this.byId.get(id)
+    if (!draft) {
+      draft = {
+        op: { opId: id, method: upper, pathTemplate, protocol },
+        sources: new Set(),
+        personas: new Set(),
+        roleDenials: new Map(),
+      }
+      this.byId.set(id, draft)
+    }
+    for (const s of sources) draft.sources.add(s)
+    for (const p of personas) draft.personas.add(p)
+    this.byAccessKey.set(accessKey(upper, bare), id)
     return draft
   }
 
-  addOpaque(
-    opId: string,
-    method: string,
-    pathTemplate: string,
-    protocol: SurfaceProtocol,
-    source: SurfaceSource,
-  ): OpDraft {
-    return this.upsert(opId, method.toUpperCase(), pathTemplate, protocol, source)
-  }
-
-  addTemplate(
-    method: string,
-    pathTemplate: string,
-    opId: string | undefined,
-    source: SurfaceSource,
-    personas: readonly string[] = [],
-  ): OpDraft {
-    const id = opId ?? ''
-    let draft: OpDraft
-    if (id.startsWith('gql:')) {
-      draft = this.addOpaque(id, method, normalizeRouteTemplate(pathTemplate), 'graphql', source)
-    } else if (id.startsWith('next-action:')) {
-      draft = this.addOpaque(
-        id,
-        method,
-        normalizeRouteTemplate(pathTemplate),
-        'next_action',
-        source,
-      )
-    } else {
-      draft = this.addRest(method, pathTemplate, source)
+  /** Join a live role-denial pair onto its op; an unmatched pair seeds its own op (the denial IS live surface). */
+  noteRoleDenial(d: RuntimeSurfaceRoleDenial): boolean {
+    const known = this.byAccessKey.get(accessKey(d.method, d.path))
+    const draft =
+      (known && this.byId.get(known)) || this.add(d.method, d.path, undefined, ['role_denial'])
+    const obs = {
+      allowedPersona: d.allowedPersona,
+      deniedPersona: d.deniedPersona,
+      deniedStatus: d.deniedStatus,
     }
-    for (const persona of personas) {
-      if (persona) draft.personas.add(persona)
-    }
-    return draft
-  }
-
-  noteRoleDenial(key: string, obs: RoleDenialObservation): boolean {
-    const opId = this.byAccessKey.get(key)
-    const draft = opId ? this.byId.get(opId) : undefined
-    if (!draft) return false
-    this.pushDenial(draft, obs)
-    return true
-  }
-
-  noteRoleDenialByRoute(
-    method: string,
-    rawPath: string,
-    obs: RoleDenialObservation,
-    source: SurfaceSource,
-  ): void {
-    const key = accessKey(method.toUpperCase(), rawPath)
-    if (this.noteRoleDenial(key, obs)) return
-    const draft = this.addRest(method, rawPath, source)
-    draft.personas.add(obs.allowedPersona)
-    draft.personas.add(obs.deniedPersona)
-    this.pushDenial(draft, obs)
+    draft.roleDenials.set(`${obs.allowedPersona}|${obs.deniedPersona}|${obs.deniedStatus}`, obs)
+    return known !== undefined
   }
 
   freeze(): SurfaceOp[] {
     return [...this.byId.values()]
       .map(d => ({
-        opId: d.opId,
-        method: d.method,
-        pathTemplate: d.pathTemplate,
-        protocol: d.protocol,
-        params: [...d.params].sort(),
+        ...d.op,
         sources: [...d.sources].sort(),
         personas: [...d.personas].sort(),
-        roleDenials: d.roleDenials,
+        roleDenials: [...d.roleDenials.values()],
       }))
       .sort((a, b) => a.opId.localeCompare(b.opId))
   }
-
-  private pushDenial(draft: OpDraft, obs: RoleDenialObservation): void {
-    const sig = `${obs.allowedPersona}|${obs.deniedPersona}|${obs.deniedStatus}`
-    if (draft.roleDenialKeys.has(sig)) return
-    draft.roleDenialKeys.add(sig)
-    draft.roleDenials.push(obs)
-  }
-
-  private upsert(
-    opId: string,
-    method: string,
-    pathTemplate: string,
-    protocol: SurfaceProtocol,
-    source: SurfaceSource,
-  ): OpDraft {
-    let draft = this.byId.get(opId)
-    if (!draft) {
-      draft = {
-        opId,
-        method,
-        pathTemplate,
-        protocol,
-        params: new Set(),
-        sources: new Set(),
-        personas: new Set(),
-        roleDenials: [],
-        roleDenialKeys: new Set(),
-      }
-      this.byId.set(opId, draft)
-    }
-    draft.sources.add(source)
-    return draft
-  }
 }
 
-/** Path of an absolute-path or absolute-URL endpoint; anything else is not a routable endpoint (`null`). */
-function endpointPath(endpoint: string): string | null {
-  if (endpoint.startsWith('/')) return endpoint
-  return URL.canParse(endpoint) ? new URL(endpoint).pathname : null
-}
-
-function foldGraphqlDoc(
-  folder: OpFolder,
-  doc: Record<string, unknown> | null,
-  source: SurfaceSource,
-  defaultEndpoint: string,
-): void {
-  if (!doc) return
-  const rawEndpoint =
-    typeof doc.endpoint === 'string' ? endpointPath(doc.endpoint) : defaultEndpoint
-  if (!rawEndpoint) return
-  const endpoint = normalizeRouteTemplate(rawEndpoint)
-  const opNames = new Set<string>([
-    ...strings(doc.operations),
-    ...strings(doc.queries),
-    ...strings(doc.mutations),
-    ...strings(doc.subscriptions),
-  ])
-  for (const table of records(doc.tables)) {
-    const name = typeof table.name === 'string' ? table.name : null
-    if (name) opNames.add(name)
+/** Ordered priority leads: projected focus files first, then variant siblings by score (merged per path). */
+function priorityLeadsOf(hints: RuntimeSurfacePriorityHints): PriorityLead[] {
+  const byPath = new Map<string, PriorityLead>()
+  for (const path of hints.focus) {
+    if (byPath.has(path)) continue
+    const lead = { path, rank: byPath.size, inGitFocus: true }
+    byPath.set(path, { ...lead, variantOf: null, variantStatus: null, variantScore: null })
   }
-  for (const name of opNames) {
-    const opId = name.startsWith('gql:') ? name : `gql:${name}`
-    folder.addOpaque(opId, 'POST', endpoint, 'graphql', source)
-  }
-}
-
-function foldNextActions(
-  folder: OpFolder,
-  rawEntries: unknown,
-  defaultEndpoint: string,
-  source: SurfaceSource,
-): void {
-  if (!Array.isArray(rawEntries)) return
-  for (const item of rawEntries) {
-    if (typeof item === 'string' && item !== '') {
-      const opId = item.startsWith('next-action:') ? item : `next-action:${item}`
-      folder.addOpaque(opId, 'POST', normalizeRouteTemplate(defaultEndpoint), 'next_action', source)
-    } else if (isRecord(item)) {
-      const hash =
-        typeof item.hash === 'string'
-          ? item.hash
-          : typeof item.id === 'string'
-            ? item.id
-            : typeof item.actionId === 'string'
-              ? item.actionId
-              : null
-      if (!hash) continue
-      const pathRaw =
-        typeof item.path === 'string'
-          ? item.path
-          : typeof item.endpoint === 'string'
-            ? (endpointPath(item.endpoint) ?? defaultEndpoint)
-            : defaultEndpoint
-      const opId = hash.startsWith('next-action:') ? hash : `next-action:${hash}`
-      folder.addOpaque(opId, 'POST', normalizeRouteTemplate(pathRaw), 'next_action', source)
-    }
-  }
-}
-
-function foldSurfaceSnapshot(folder: OpFolder, snapshot: RuntimeSurfaceSnapshot | null): void {
-  if (!snapshot) return
-  for (const tpl of snapshot.templates) {
-    folder.addTemplate(tpl.method, tpl.pathTemplate, tpl.opId, 'surface_snapshot', tpl.personas2xx)
-  }
-  for (const route of snapshot.testRoutes) {
-    const draft = folder.addRest(route.method, route.path, 'route_sink_map')
-    for (const p of route.live2xxPersonas) draft.personas.add(p)
-  }
-  for (const pair of snapshot.roleDenials) {
-    folder.noteRoleDenialByRoute(
-      pair.method,
-      pair.path,
-      {
-        allowedPersona: pair.allowedPersona,
-        deniedPersona: pair.deniedPersona,
-        deniedStatus: pair.deniedStatus,
-      },
-      'surface_snapshot',
-    )
-  }
-}
-
-interface SurfaceDocs {
-  readonly openapi: Record<string, unknown> | null
-  readonly graphql: Record<string, unknown> | null
-  readonly graphqlMetadata: Record<string, unknown> | null
-  readonly jsRoutes: Record<string, unknown> | null
-  readonly nextActions: Record<string, unknown> | null
-  readonly uiTemplates: Record<string, unknown> | null
-  readonly wireTemplates: Record<string, unknown> | null
-  readonly roleDenials: Record<string, unknown> | null
-  readonly routeSinkMap: Record<string, unknown> | null
-  readonly personasDoc: Record<string, unknown> | null
-}
-
-function foldArtifacts(
-  folder: OpFolder,
-  docs: SurfaceDocs,
-): { readonly unmatchedRoleDenials: number } {
-  for (const op of records(docs.openapi?.operations)) {
-    if (typeof op.method !== 'string' || typeof op.path !== 'string') continue
-    folder.addRest(op.method, op.path, 'openapi', strings(op.parameters))
-  }
-  foldGraphqlDoc(folder, docs.graphql, 'graphql_sdl', '/graphql')
-  foldGraphqlDoc(folder, docs.graphqlMetadata, 'graphql_metadata', '/metadata')
-  if (docs.jsRoutes) {
-    for (const route of [...strings(docs.jsRoutes.routes), ...strings(docs.jsRoutes.callPaths)]) {
-      if (route.startsWith('/')) folder.addRest('GET', route, 'js_routes')
-    }
-    foldNextActions(folder, docs.jsRoutes.nextActions, '/', 'js_routes')
-  }
-  if (docs.nextActions) {
-    const ep =
-      typeof docs.nextActions.endpoint === 'string'
-        ? (endpointPath(docs.nextActions.endpoint) ?? '/')
-        : '/'
-    foldNextActions(folder, docs.nextActions.actions, ep, 'next_actions')
-    foldNextActions(folder, docs.nextActions.hashes, ep, 'next_actions')
-  }
-  if (docs.wireTemplates) {
-    for (const tpl of records(docs.wireTemplates.templates)) {
-      if (typeof tpl.method !== 'string' || typeof tpl.pathTemplate !== 'string') continue
-      folder.addTemplate(
-        tpl.method,
-        tpl.pathTemplate,
-        typeof tpl.opId === 'string' ? tpl.opId : undefined,
-        'wire_templates',
-        strings(tpl.personas2xx),
-      )
-    }
-  }
-  if (docs.routeSinkMap) {
-    for (const route of records(docs.routeSinkMap.testRoutes ?? docs.routeSinkMap.routes)) {
-      if (typeof route.method !== 'string' || typeof route.path !== 'string') continue
-      const draft = folder.addRest(route.method, route.path, 'route_sink_map')
-      for (const p of strings(route.live2xxPersonas)) draft.personas.add(p)
-    }
-  }
-  let unmatchedRoleDenials = 0
-  if (docs.uiTemplates) {
-    for (const t of records(docs.uiTemplates.templates)) {
-      if (typeof t.method !== 'string' || typeof t.pathTemplate !== 'string') continue
-      const draft = folder.addRest(t.method, t.pathTemplate, 'ui_templates')
-      if (typeof t.persona === 'string') draft.personas.add(t.persona)
-    }
-    for (const pair of records(docs.uiTemplates.roleDenialPairs)) {
-      const { key, allowedPersona, deniedPersona, deniedStatus } = pair
-      if (typeof key !== 'string' || typeof allowedPersona !== 'string') continue
-      if (typeof deniedPersona !== 'string' || typeof deniedStatus !== 'number') continue
-      if (!folder.noteRoleDenial(key, { allowedPersona, deniedPersona, deniedStatus })) {
-        unmatchedRoleDenials += 1
-      }
-    }
-  }
-  if (docs.roleDenials) {
-    const list = records(docs.roleDenials.pairs ?? docs.roleDenials.roleDenials)
-    for (const pair of list) {
-      const { method, path, allowedPersona, deniedPersona, deniedStatus } = pair
-      if (
-        typeof method !== 'string' ||
-        typeof path !== 'string' ||
-        typeof allowedPersona !== 'string' ||
-        typeof deniedPersona !== 'string' ||
-        typeof deniedStatus !== 'number'
-      ) {
-        continue
-      }
-      folder.noteRoleDenialByRoute(
-        method,
-        path,
-        { allowedPersona, deniedPersona, deniedStatus },
-        'wire_templates',
-      )
-    }
-  }
-  return { unmatchedRoleDenials }
-}
-
-function foldVaultTemplates(folder: OpFolder, rt: KovoScanRuntime): void {
-  for (const tpl of rt.vault.listTemplates()) {
-    folder.addTemplate(tpl.method, tpl.pathTemplate, tpl.opId, 'vault')
-  }
-}
-
-function mergePersonas(
-  runtimePersonas: readonly SurfacePersona[] | undefined,
-  personasDoc: Record<string, unknown> | null,
-): SurfacePersona[] {
-  const byId = new Map<string, SurfacePersona>()
-  for (const p of runtimePersonas ?? []) {
-    if (!p.id) continue
-    byId.set(p.id, {
-      id: p.id,
-      tenant: p.tenant ?? null,
-      role: p.role ?? null,
-      authenticated: Boolean(p.authenticated),
+  const variants = [...hints.variantLeads].sort(
+    (a, b) => b.score - a.score || a.sibling.localeCompare(b.sibling),
+  )
+  for (const v of variants) {
+    const prior = byPath.get(v.sibling)
+    if (prior?.variantOf) continue
+    byPath.set(v.sibling, {
+      path: v.sibling,
+      rank: prior?.rank ?? byPath.size,
+      inGitFocus: prior?.inGitFocus ?? false,
+      variantOf: v.patchedFile,
+      variantStatus: v.status,
+      variantScore: v.score,
     })
   }
-  if (personasDoc) {
-    for (const row of records(personasDoc.personas)) {
-      const id =
-        typeof row.id === 'string' ? row.id : typeof row.name === 'string' ? row.name : null
-      if (!id || byId.has(id)) continue
-      byId.set(id, {
-        id,
-        tenant: typeof row.tenant === 'string' ? row.tenant : null,
-        role: typeof row.role === 'string' ? row.role : null,
-        authenticated: Boolean(row.authenticated),
-      })
-    }
-  }
-  return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id))
+  return [...byPath.values()].sort((a, b) => a.rank - b.rank)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -584,23 +251,20 @@ function mergePersonas(
 // ---------------------------------------------------------------------------------------------------------------
 
 /** Structural affinity of one op to each area (path shape, persona reach, mutability, protocol). */
-export function areaAffinity(
+function areaAffinity(
   op: SurfaceOp,
   anonymousPersonas: ReadonlySet<string>,
 ): Readonly<Record<AreaFamily, number>> {
-  const objectParam = op.pathTemplate.split('/').some(seg => seg.startsWith(':'))
+  const objectParam = op.pathTemplate.split('/').some(isParamSegment)
   const mutating = !READ_METHODS.has(op.method)
   const multiPersona = op.personas.length > 1
   const anonReach = op.personas.some(p => anonymousPersonas.has(p))
-  const inputBearing = op.params.length > 0 || op.protocol === 'graphql' || op.protocol === 'trpc'
+  const rpcShaped = op.protocol === 'graphql' || op.protocol === 'trpc'
   return {
     authz_tenancy:
       (objectParam ? 2 : 0) + (op.roleDenials.length > 0 ? 3 : 0) + (multiPersona ? 1 : 0),
-    query_and_expr:
-      (inputBearing ? 2 : 0) +
-      (op.protocol === 'graphql' || op.protocol === 'trpc' ? 1 : 0) +
-      (!mutating && !objectParam ? 1 : 0),
-    file_and_oob: (mutating && !objectParam ? 2 : 0) + (mutating && inputBearing ? 1 : 0),
+    query_and_expr: (rpcShaped ? 3 : 0) + (!mutating && !objectParam ? 1 : 0),
+    file_and_oob: (mutating && !objectParam ? 2 : 0) + (mutating && rpcShaped ? 1 : 0),
     session_and_state:
       (anonReach && mutating ? 3 : 0) +
       (op.protocol === 'next_action' ? 2 : 0) +
@@ -609,26 +273,25 @@ export function areaAffinity(
 }
 
 /**
- * Disjoint partition: every op lands in exactly one packet (argmax affinity; ties and zero-affinity ops go to the
- * least-loaded candidate), then a starvation repair pass moves the best-fitting op from a multi-op packet into
- * every empty area so each oracle family gets live surface whenever there are at least as many ops as areas.
- * Git focus files are dealt round-robin in score order so each area reviews a disjoint share of the hottest code.
+ * Disjoint partition: every op lands in exactly one packet (argmax affinity; ties go to the least-loaded candidate),
+ * then a starvation repair pass moves the best-fitting op from a multi-op packet into every empty area so each oracle
+ * family gets live surface whenever there are at least as many ops as areas. Priority leads are dealt round-robin in
+ * rank order so each area reviews a disjoint share of the hottest code.
  */
-export function partitionSurface(
+function partitionSurface(
   ops: readonly SurfaceOp[],
   oracleCatalog: readonly string[],
-  gitFocus: readonly GitFocusHint[],
+  leads: readonly PriorityLead[],
   anonymousPersonas: ReadonlySet<string>,
 ): AreaPacket[] {
   const assigned = new Map<AreaFamily, SurfaceOp[]>(AREA_FAMILIES.map(a => [a, []]))
   const affinity = new Map(ops.map(op => [op.opId, areaAffinity(op, anonymousPersonas)]))
-  const best = (op: SurfaceOp): number =>
-    Math.max(...AREA_FAMILIES.map(a => affinity.get(op.opId)![a]))
+  const aff = (op: SurfaceOp) => affinity.get(op.opId)!
+  const best = (op: SurfaceOp): number => Math.max(...AREA_FAMILIES.map(a => aff(op)[a]))
   const ordered = [...ops].sort((a, b) => best(b) - best(a) || a.opId.localeCompare(b.opId))
   for (const op of ordered) {
-    const aff = affinity.get(op.opId)!
     const top = best(op)
-    const candidates = AREA_FAMILIES.filter(a => aff[a] === top)
+    const candidates = AREA_FAMILIES.filter(a => aff(op)[a] === top)
     const pick = candidates.reduce((lo, a) =>
       assigned.get(a)!.length < assigned.get(lo)!.length ? a : lo,
     )
@@ -642,8 +305,7 @@ export function partitionSurface(
       const pool = assigned.get(from)!
       if (pool.length < 2) continue
       for (const op of pool) {
-        const aff = affinity.get(op.opId)!
-        const gain = aff[empty] - aff[from]
+        const gain = aff(op)[empty] - aff(op)[from]
         const better =
           !move ||
           gain > move.gain ||
@@ -658,153 +320,61 @@ export function partitionSurface(
     rebalancedIn.set(empty, rebalancedIn.get(empty)! + 1)
   }
   const focusOracles = new Map<AreaFamily, string[]>(AREA_FAMILIES.map(a => [a, []]))
-  for (const oracle of [...oracleCatalog].sort()) {
+  for (const oracle of oracleCatalog) {
     const area = areaOfOracle(oracle)
     if (area) focusOracles.get(area)!.push(oracle)
   }
-  const gitShare = new Map<AreaFamily, GitFocusHint[]>(AREA_FAMILIES.map(a => [a, []]))
-  ;[...gitFocus]
-    .sort((a, b) => b.score - a.score || a.path.localeCompare(b.path))
-    .forEach((hint, i) => gitShare.get(AREA_FAMILIES[i % AREA_FAMILIES.length]!)!.push(hint))
+  const share = new Map<AreaFamily, PriorityLead[]>(AREA_FAMILIES.map(a => [a, []]))
+  leads.forEach((lead, i) => share.get(AREA_FAMILIES[i % AREA_FAMILIES.length]!)!.push(lead))
   return AREA_FAMILIES.map(area => ({
     area,
     ops: [...assigned.get(area)!].sort((a, b) => a.opId.localeCompare(b.opId)),
     focusOracles: focusOracles.get(area)!,
-    gitFocus: gitShare.get(area)!,
+    priority: share.get(area)!,
     rebalancedIn: rebalancedIn.get(area)!,
   }))
-}
-
-function gitFocusOf(surface: GitPrioritySurface): GitFocusHint[] {
-  const out = new Map<string, GitFocusHint>()
-  for (const f of surface.releaseDiff.files) {
-    out.set(f.path, {
-      path: f.path,
-      kind: 'release_diff',
-      score: f.score,
-      symbols: f.symbols,
-      fixedPaths: [],
-      advisoryIds: [],
-    })
-  }
-  const advisoriesOf = (commits: readonly string[]): string[] => [
-    ...new Set(
-      surface.fixVariants.fixCommits
-        .filter(c => commits.includes(c.commit))
-        .flatMap(c => c.advisoryIds),
-    ),
-  ]
-  for (const s of surface.fixVariants.siblings) {
-    if (out.has(s.path)) continue
-    out.set(s.path, {
-      path: s.path,
-      kind: 'fix_variant',
-      score: s.score,
-      symbols: [],
-      fixedPaths: s.fixedPaths,
-      advisoryIds: advisoriesOf(s.commits),
-    })
-  }
-  return [...out.values()]
 }
 
 // ---------------------------------------------------------------------------------------------------------------
 // Entry point
 // ---------------------------------------------------------------------------------------------------------------
 
-/** Seed the run's surface from every $0 advisory source and partition it into disjoint area packets. */
-export async function seedSurface(
-  rt: SeederRuntime,
-  opts: { readonly signal?: AbortSignal } = {},
-): Promise<SeededSurface> {
-  const log: ArtifactLog = { read: [], errors: [] }
+/** Seed the run's surface from the host's $0 advisory sources and partition it into disjoint area packets. */
+export function seedSurface(rt: SeederRuntime): SeededSurface {
+  const counter = (name: string, delta = 1) =>
+    rt.telemetry.recordCounter(`coding_swarm_accelerated.seed.${name}`, delta)
   const folder = new OpFolder()
-  const dir = rt.surfaceDir ?? null
-  const docs: SurfaceDocs = dir
-    ? {
-        openapi: await readArtifact(dir, 'openapi.json', log),
-        graphql: await readArtifact(dir, 'graphql-schema.json', log),
-        graphqlMetadata: await readArtifact(dir, 'graphql-metadata.json', log),
-        jsRoutes: await readArtifact(dir, 'js-routes.json', log),
-        nextActions: await readArtifact(dir, 'next-actions.json', log),
-        uiTemplates: await readArtifact(dir, 'ui-templates.json', log),
-        wireTemplates: await readArtifact(dir, 'wire-templates.json', log),
-        roleDenials: await readArtifact(dir, 'role-denials.json', log),
-        routeSinkMap: await readArtifact(dir, 'route-sink-map.json', log),
-        personasDoc: await readArtifact(dir, 'personas.json', log),
-      }
-    : {
-        openapi: null,
-        graphql: null,
-        graphqlMetadata: null,
-        jsRoutes: null,
-        nextActions: null,
-        uiTemplates: null,
-        wireTemplates: null,
-        roleDenials: null,
-        routeSinkMap: null,
-        personasDoc: null,
-      }
-
-  foldVaultTemplates(folder, rt)
-  foldSurfaceSnapshot(folder, rt.surface?.read?.() ?? null)
-  const { unmatchedRoleDenials } = foldArtifacts(folder, docs)
-  if (unmatchedRoleDenials > 0) {
-    rt.telemetry.recordCounter(
-      'coding_swarm_accelerated.seed.role_denial_unmatched',
-      unmatchedRoleDenials,
-    )
+  for (const t of rt.vault.listTemplates()) folder.add(t.method, t.pathTemplate, t.opId, ['vault'])
+  const snapshot = rt.surface.read()
+  if (!snapshot) counter('surface_unprojected')
+  for (const t of snapshot?.templates ?? []) {
+    folder.add(t.method, t.pathTemplate, t.opId, t.sources, t.personas2xx)
   }
-  for (const e of log.errors) {
-    rt.telemetry.recordCounter(`coding_swarm_accelerated.seed.artifact_${e.reason}`)
+  for (const r of snapshot?.testRoutes ?? []) {
+    folder.add(r.method, r.path, undefined, ['test_route'], r.live2xxPersonas)
   }
+  let unmatchedDenials = 0
+  for (const d of snapshot?.roleDenials ?? []) if (!folder.noteRoleDenial(d)) unmatchedDenials += 1
+  if (unmatchedDenials > 0) counter('role_denial_own_op', unmatchedDenials)
+  const leads = snapshot ? priorityLeadsOf(snapshot.priorityHints) : []
+  counter('priority_leads', leads.length)
+  counter('variant_leads', leads.filter(l => l.variantOf !== null).length)
 
-  let git: SeededSurface['git'] = null
-  let gitFocus: GitFocusHint[] = []
-  if (rt.repo) {
-    const surface = await buildGitPrioritySurface(
-      rt.repo.rootDir,
-      opts.signal ? { signal: opts.signal } : {},
-    )
-    gitFocus = gitFocusOf(surface)
-    const truncatedStages = [
-      ...surface.releaseDiff.truncated,
-      ...surface.fixVariants.truncated,
-    ].map(t => t.stage)
-    git = {
-      ok: surface.releaseDiff.ok || surface.fixVariants.ok,
-      reason: surface.releaseDiff.reason ?? surface.fixVariants.reason ?? null,
-      focusFiles: gitFocus.length,
-      truncatedStages,
-    }
-    if (truncatedStages.length > 0) {
-      rt.telemetry.recordCounter(
-        'coding_swarm_accelerated.seed.git_truncated',
-        truncatedStages.length,
-      )
-    }
-  }
-
-  const personas = mergePersonas(rt.personas, docs.personasDoc)
-  const anonymous = new Set(['anonymous', ...personas.filter(p => !p.authenticated).map(p => p.id)])
+  const personas = [...(rt.personas ?? [])].sort((a, b) => a.id.localeCompare(b.id))
+  const anonymous = new Set(personas.filter(p => !p.authenticated).map(p => p.id))
   const ops = folder.freeze()
   const oracleCatalog = [...(rt.kernel.listOracles?.() ?? [])].sort()
-  const packets = partitionSurface(ops, oracleCatalog, gitFocus, anonymous)
-  rt.telemetry.recordCounter('coding_swarm_accelerated.seed.ops', ops.length)
+  const packets = partitionSurface(ops, oracleCatalog, leads, anonymous)
+  counter('ops', ops.length)
   for (const p of packets) {
-    rt.telemetry.recordCounter(`coding_swarm_accelerated.seed.packet.${p.area}`, p.ops.length)
-    if (p.rebalancedIn > 0) {
-      rt.telemetry.recordCounter('coding_swarm_accelerated.seed.starvation_repair', p.rebalancedIn)
-    }
+    counter(`packet.${p.area}`, p.ops.length)
+    if (p.rebalancedIn > 0) counter('starvation_repair', p.rebalancedIn)
   }
   return {
     mode: rt.repo ? 'white_box' : 'black_box',
-    ops,
     packets,
     oracleCatalog,
     personas,
-    artifactsRead: log.read,
-    artifactErrors: log.errors,
-    git,
+    surfaceProjected: snapshot !== null,
   }
 }

@@ -39,6 +39,7 @@ import type {
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import type { RuntimePersonaWire } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import '../src/server/experiments/coding-swarm-accelerated/index.ts'
 import '../src/server/experiments/coding-swarm-high-coord/index.ts'
 import '../src/server/experiments/coding-swarm-minimal/index.ts'
 import '../src/server/experiments/lead-coordinator/index.ts'
