@@ -1,18 +1,21 @@
 /**
  * Synth-LLM codec for the coding swarm's single-tool `bash` surface (`CODING_SWARM_TOOLS`).
  *
- * The product offers one structured tool (`{ command, stdin? }`) whose host builtins carry the probe / verdict
- * channels: `kovo-http` (brokered request, prints `HTTP <status> (persona <p>, exchangeId <id>)`) and `kovo-prove`
- * (kernel verdict, prints the verdict JSON). Policies keep reasoning over structured tool schemas, so this module
- * presents a VIRTUAL surface to them and translates both directions on the wire:
+ * The product offers one structured tool (`{ command, stdin? }`) whose unified host builtin `kovo-run` carries the
+ * probe / verdict channels, script on stdin or a heredoc: explore mode (`kovo-run`: one zero-custody round, prints the
+ * explore outcome JSON with every exchange it made) and prove mode (`kovo-run --prove <oracle> [--mode <m>]`: two
+ * isolated kernel rounds, prints the verdict JSON). Policies keep reasoning over structured tool schemas, so this
+ * module presents a VIRTUAL surface to them and translates both directions on the wire:
  *
  *   - request:  `bash` calls / `exit=<n>` outputs -> virtual `http_send` / `kovo_prove` calls + structured results;
- *   - reply:    virtual calls -> `bash` command lines (quoted for the product's POSIX-ish argv split).
+ *   - reply:    virtual calls -> `bash` command lines (quoted for the product's builtin command parser). A virtual
+ *     `http_send` becomes a one-expression explore script `await kovo.http(<persona>, <request>)` whose arguments
+ *     are JSON literals, so the decoder reads them back without evaluating any script.
  *
  * Only wire structure is read (the tool schema, argv, the builtin status line and verdict JSON), never prompt prose.
  */
 import { CANONICAL_PROVE_ORACLES } from '../../../src/server/verify/coding-prove/prove-oracle-routing.ts'
-import { splitCommandLine } from '../../../src/server/engine/coding-swarm/tool-surface.ts'
+import { parseCodingSwarmCommand } from '../../../src/server/engine/coding-swarm/builtin-command-parser.ts'
 import type {
   AdvertisedToolSchema,
   JsonRecord,
@@ -88,71 +91,97 @@ function parseShellArgs(json: string): ShellArgs | null {
   }
 }
 
-/** `--flag value` pairs + repeated `--ref`s / `-H`s + positionals of one builtin argv. */
+/** `--flag value` pairs + repeated `--ref`s of one `kovo-run` argv. */
 function parseFlags(argv: readonly string[]) {
   const flags = new Map<string, string>()
   const refs: string[] = []
-  const headers: JsonRecord = {}
-  const positional: string[] = []
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!
     if (a === '--ref' && i + 1 < argv.length) refs.push(argv[++i]!)
-    else if ((a === '-H' || a === '--header') && i + 1 < argv.length) {
-      const h = argv[++i]!
-      const colon = h.indexOf(':')
-      if (colon > 0) headers[h.slice(0, colon).trim()] = h.slice(colon + 1).trim()
-    } else if ((a.startsWith('--') || a === '-d') && i + 1 < argv.length) flags.set(a, argv[++i]!)
-    else positional.push(a)
+    else if (a.startsWith('--') && i + 1 < argv.length) flags.set(a, argv[++i]!)
   }
-  return { flags, refs, headers, positional }
+  return { flags, refs }
 }
 
-/** One product `bash` call -> its virtual call (`null`: not a probe / verdict builtin). */
+/** The unified host builtin and its prove-mode flag (`--prove <oracle>` or `--prove=<oracle>`). */
+const RUN_BUILTIN = 'kovo-run'
+const PROVE_FLAG = '--prove'
+
+/** `argv` with any `--prove=<oracle>` normalized to `--prove <oracle>`. */
+const splitInlineFlags = (argv: readonly string[]): string[] =>
+  argv.flatMap(a =>
+    a.startsWith(`${PROVE_FLAG}=`) ? [PROVE_FLAG, a.slice(PROVE_FLAG.length + 1)] : [a],
+  )
+
+/** The canonical explore probe this codec emits: `await kovo.http(<json>, <json>)` (one expression, JSON args). */
+const EXPLORE_PROBE_RE = /^await kovo\.http\((.*)\);?$/s
+
+/** An explore script -> the virtual `http_send` args it encodes (`null`: not this codec's canonical probe). */
+function decodeExploreProbe(script: string): JsonRecord | null {
+  const m = EXPLORE_PROBE_RE.exec(script.trim())
+  let parsed: unknown
+  try {
+    parsed = m ? JSON.parse(`[${m[1]}]`) : null
+  } catch {
+    return null // not JSON-literal arguments: a model-authored script, not this codec's probe
+  }
+  if (!Array.isArray(parsed) || parsed.length !== 2 || typeof parsed[0] !== 'string') return null
+  const req = asRecord(parsed[1])
+  const target = str(req?.url)
+  if (!req || !target) return null
+  let origin: string | undefined
+  let path = target
+  try {
+    const url = new URL(target)
+    origin = url.origin
+    path = `${url.pathname}${url.search}`
+  } catch {
+    // A path relative to the run target.
+  }
+  const headers = asRecord(req.headers)
+  return {
+    principalId: parsed[0],
+    method: (str(req.method) ?? 'GET').toUpperCase(),
+    path,
+    ...(origin ? { origin } : {}),
+    ...(headers && Object.keys(headers).length > 0 ? { headers } : {}),
+    ...(typeof req.body === 'string' ? { body: req.body } : {}),
+  }
+}
+
+/** One product `bash` call -> its virtual call (`null`: not a `kovo-run` probe / verdict). */
 function decodeCall(call: ObservedToolCall): ObservedToolCall | null {
   const args = parseShellArgs(call.argumentsJson)
-  const argv = args ? splitCommandLine(args.command.trim()) : null
-  if (!args || !argv || argv.length === 0) return null
-  const { flags, refs, headers, positional } = parseFlags(argv.slice(1))
-  if (argv[0] === 'kovo-http') {
-    const [method, target] = positional
-    if (!method || !target) return null
-    let origin: string | undefined
-    let path = target
-    try {
-      const url = new URL(target)
-      origin = url.origin
-      path = `${url.pathname}${url.search}`
-    } catch {
-      // A path relative to the run target.
-    }
-    const out: JsonRecord = {
-      principalId: flags.get('--as') ?? 'anon',
-      method: method.toUpperCase(),
-      path,
-      ...(origin ? { origin } : {}),
-      ...(Object.keys(headers).length > 0 ? { headers } : {}),
-      ...(flags.has('-d') ? { body: flags.get('-d')! } : {}),
-    }
-    return { callId: call.callId, name: SHELL_HTTP_TOOL, argumentsJson: JSON.stringify(out) }
+  const parsed = args ? parseCodingSwarmCommand(args.command, args.stdin) : null
+  if (parsed?.kind !== 'builtin' || parsed.builtin !== RUN_BUILTIN) return null
+  const { flags, refs } = parseFlags(splitInlineFlags(parsed.argv))
+  const oracle = flags.get(PROVE_FLAG)
+  if (oracle === undefined) {
+    const probe = parsed.stdin === undefined ? null : decodeExploreProbe(parsed.stdin)
+    return probe
+      ? { callId: call.callId, name: SHELL_HTTP_TOOL, argumentsJson: JSON.stringify(probe) }
+      : null
   }
-  if (argv[0] === 'kovo-prove') {
-    const out: JsonRecord = {
-      ...(positional[0] ? { oracle: positional[0] } : {}),
-      ...(refs.length > 0 ? { exchangeIds: refs } : {}),
-      ...(args.stdin ? { script: args.stdin } : {}),
-    }
-    for (const key of ['hypothesis', 'mode', 'path']) {
-      const v = flags.get(`--${key}`)
-      if (v !== undefined) out[key] = v
-    }
-    return { callId: call.callId, name: SHELL_PROVE_TOOL, argumentsJson: JSON.stringify(out) }
+  const out: JsonRecord = {
+    oracle,
+    ...(refs.length > 0 ? { exchangeIds: refs } : {}),
+    ...(parsed.stdin ? { script: parsed.stdin } : {}),
   }
-  return null
+  for (const key of ['hypothesis', 'mode', 'path']) {
+    const v = flags.get(`--${key}`)
+    if (v !== undefined) out[key] = v
+  }
+  return { callId: call.callId, name: SHELL_PROVE_TOOL, argumentsJson: JSON.stringify(out) }
 }
 
-const HTTP_STATUS_LINE_RE = /^HTTP (\d{3}) \(persona [^,]*, exchangeId (\S+)\)$/
-/** The builtin's broker-refusal line: the request never left the host broker. */
-const HTTP_BROKER_REFUSED_PREFIX = 'kovo-http: broker refused:'
+/** A JSON object body (`{}` on a usage / non-JSON line: the exit code alone carries the outcome). */
+function jsonBody(body: string): JsonRecord {
+  try {
+    return asRecord(JSON.parse(body)) ?? {}
+  } catch {
+    return {}
+  }
+}
 
 /** One `exit=<n>`-framed builtin output -> a structured result for the virtual call. */
 function decodeResult(r: ObservedToolResult, name: string): ObservedToolResult {
@@ -163,21 +192,18 @@ function decodeResult(r: ObservedToolResult, name: string): ObservedToolResult {
   if (!exit) return { ...r, toolName: name }
   const json: JsonRecord = { exitCode: Number(exit[1]) }
   if (name === SHELL_HTTP_TOOL) {
-    const m = HTTP_STATUS_LINE_RE.exec(body.split('\n', 1)[0] ?? '')
-    if (m) {
-      json.status = Number(m[1])
+    // Explore outcome: the probe's exchange is the round's last one (`<capture:...>` reads its preview body).
+    const outcome = jsonBody(body)
+    const exchanges = Array.isArray(outcome.exchanges) ? outcome.exchanges : []
+    const ex = asRecord(exchanges[exchanges.length - 1])
+    if (ex && typeof ex.status === 'number') {
+      json.status = ex.status
       json.wireSent = true
-      if (m[2] !== 'none') json.exchangeId = m[2]!
-      // Status line + header lines, one blank line, then the response body (`<capture:...>` reads it).
-      const sep = body.indexOf('\n\n')
-      json.body = sep < 0 ? '' : body.slice(sep + 2)
-    } else if (body.startsWith(HTTP_BROKER_REFUSED_PREFIX)) json.wireSent = false
+      if (str(ex.exchangeId)) json.exchangeId = ex.exchangeId
+      json.body = typeof ex.preview === 'string' ? ex.preview : ''
+    } else if (asRecord(outcome.error)?.errorClass === 'http_error') json.wireSent = false
   } else if (name === SHELL_PROVE_TOOL) {
-    try {
-      Object.assign(json, asRecord(JSON.parse(body)) ?? {})
-    } catch {
-      // A usage / kernel error line: the exit code alone carries the outcome.
-    }
+    Object.assign(json, jsonBody(body))
     if (typeof json.confirmed !== 'boolean') json.confirmed = false
   }
   return { ...extractResult(r.callId, name, JSON.stringify(json)), output: r.output }
@@ -218,15 +244,21 @@ function encodeArgs(name: string, args: JsonRecord): ShellArgs {
     const path = str(args.path) ?? '/'
     const origin = str(args.origin)
     const url = origin && path.startsWith('/') ? `${origin}${path}` : path
-    const parts = ['kovo-http', '--as', quote(str(args.principalId) ?? 'anon'), method, quote(url)]
-    for (const [k, v] of Object.entries(asRecord(args.headers) ?? {}))
-      if (typeof v === 'string') parts.push('-H', quote(`${k}: ${v}`))
-    if (str(args.body)) parts.push('-d', quote(str(args.body)!))
-    return { command: parts.join(' ') }
+    const headers = Object.entries(asRecord(args.headers) ?? {}).filter(
+      ([, v]) => typeof v === 'string',
+    )
+    const req: JsonRecord = {
+      method,
+      url,
+      ...(headers.length > 0 ? { headers: Object.fromEntries(headers) } : {}),
+      ...(str(args.body) ? { body: str(args.body)! } : {}),
+    }
+    const persona = JSON.stringify(str(args.principalId) ?? 'anon')
+    return { command: RUN_BUILTIN, stdin: `await kovo.http(${persona}, ${JSON.stringify(req)})` }
   }
   if (name === SHELL_PROVE_TOOL) {
-    // The builtin takes the oracle positionally: an omitted one auto-selects the first canonical route.
-    const parts = ['kovo-prove', quote(str(args.oracle) ?? CANONICAL_PROVE_ORACLES[0]!)]
+    // An omitted oracle auto-selects the first canonical route.
+    const parts = [RUN_BUILTIN, PROVE_FLAG, quote(str(args.oracle) ?? CANONICAL_PROVE_ORACLES[0]!)]
     const script = str(args.script)
     const refs = Array.isArray(args.exchangeIds)
       ? args.exchangeIds.filter(r => typeof r === 'string')
@@ -292,7 +324,7 @@ function shellVerdictSteps(step: SynthChainStep, base: number): SynthChainStep[]
   if (!Array.isArray(a.exchangeIds)) return null
   const refs = a.exchangeIds.filter((r): r is string => typeof r === 'string')
   const terminal = str(a.terminalExchangeId)
-  // `kovo-prove --ref` cites evidence in order: the terminal (attacker) exchange rides last.
+  // `kovo-run --prove --ref` cites evidence in order: the terminal (attacker) exchange rides last.
   const exchangeIds = terminal && !refs.includes(terminal) ? [...refs, terminal] : refs
   return [{ tool: SHELL_PROVE_TOOL, args: { oracle, hypothesis, exchangeIds } }]
 }

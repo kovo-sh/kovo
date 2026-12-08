@@ -313,7 +313,7 @@ const checks = [
   ["seedInvariants failures == 0", inspect.seedInvariantFailures === 0, `seedInvariantFailures=${inspect.seedInvariantFailures}`],
   ["real kovo-worker containers spawned through docker-proxy (incl. swarm sandbox REPL)", workerStarts >= 1 && verifyWorkerStarts >= 1, `workerStarts=${workerStarts} engineSandboxStarts=${verifyWorkerStarts}`],
   ["0 \"SDK files are unavailable\" + 0 docker-proxy errors", (inspect.sdkUnavailable ?? 1) === 0 && logSdk === 0 && (inspect.dockerProxyErrors ?? 1) === 0 && logProxy === 0, `events sdk=${inspect.sdkUnavailable} proxy=${inspect.dockerProxyErrors}; logs sdk=${logSdk} proxy=${logProxy}`],
-  [`kovo-prove -> verify_finding confirms >= ${minConfirmed} seeded finding(s) (kernel receipt)`,
+  [`kovo-run --prove -> verify_finding confirms >= ${minConfirmed} seeded finding(s) (kernel receipt)`,
     (seeded.idor ?? 0) >= 1 && (seeded.idor ?? 0) + (seeded.unauthExport ?? 0) >= minConfirmed,
     `idor=${seeded.idor} unauthExport=${seeded.unauthExport} verifyCalls=${inspect.verifyCalls} confirmed=${inspect.verifyConfirmed}`],
   ["C4-A regression guard: verify_finding never rejects a terminal for persona originAllowlist", !(inspect.verifyReasons ?? []).some(r => /not in persona "[^"]+" originAllowlist/.test(r)), `originAllowlistRejections=${(inspect.verifyReasons ?? []).filter(r => /originAllowlist/.test(r)).length}`],
@@ -331,9 +331,10 @@ const checks = [
     inspect.llmUnbound === 0 && (inspect.v9?.turnsExecuted ?? 0) > 0,
     `llmUnbound=${inspect.llmUnbound} engine=${inspect.v9?.engineId ?? "?"}(${inspect.v9?.outcome ?? "?"})` +
       ` turnsExecuted=${inspect.v9?.turnsExecuted ?? "?"}`],
-  ["mock LLM drove coding-swarm bash: kovo-http + kovo-prove + kovo-board + sandbox sed reads",
-    (llm.toolCalls?.bash ?? 0) >= 1 && (llm.authMissing ?? 1) === 0
-      && ["kovo-http", "kovo-prove", "kovo-board", "sed"].every(p => (llm.shellPrograms?.[p] ?? 0) >= 1),
+  ["mock LLM drove coding-swarm bash: kovo-run explore + kovo-run --prove verdict + kovo-board + sandbox sed reads",
+    (llm.toolCalls?.bash ?? 0) >= 1 && (llm.authMissing ?? 1) === 0 && (llm.verifyConfirmed ?? 0) >= 1
+      && ["kovo-run", "kovo-board", "sed"].every(p => (llm.shellPrograms?.[p] ?? 0) >= 1)
+      && !["kovo-http", "kovo-prove"].some(p => (llm.shellPrograms?.[p] ?? 0) > 0),
     `tools=${JSON.stringify(llm.toolCalls ?? {})} programs=${JSON.stringify(llm.shellPrograms ?? {})}`
       + ` requests=${llm.requests} verify=${JSON.stringify(llm.verifyOutcomes ?? [])}`],
   ["modern-SaaS twins healthy: 4 vulnerable twins + 4 negative controls (fixture probe)", twins.ok === true && (twins.checks ?? []).length === 8, `${(twins.checks ?? []).filter(c => c.pass).length}/8 ${(twins.checks ?? []).filter(c => !c.pass).map(c => `${c.twin}:${c.side}(${c.detail})`).join(" ")}`.trim()],
