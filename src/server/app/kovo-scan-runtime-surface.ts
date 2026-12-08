@@ -111,6 +111,7 @@ export function createRuntimeSurfaceBinding(deps: RuntimeSurfaceDeps): RuntimeSu
         deps.bump('surface.mining.test_files_scanned', result.mining.testFilesScanned)
         if (result.mining.truncated) deps.bump('surface.mining.truncated')
         deps.bump('surface.mining.depth_truncated_dirs', result.mining.depthTruncatedDirs)
+        deps.bump('surface.mining.oversize_skipped', result.mining.oversizeSkipped)
         deps.bump(
           'surface.mining.unreadable',
           result.mining.unreadableDirs + result.mining.unreadableFiles,
@@ -119,7 +120,13 @@ export function createRuntimeSurfaceBinding(deps: RuntimeSurfaceDeps): RuntimeSu
       if (result.replay) {
         deps.bump('surface.replay.requests_sent', result.replay.requestsSent)
         deps.bump('surface.replay.transport_errors', result.replay.transportErrors)
-        deps.bump('surface.replay.budget_skipped', result.replay.skipped.budgetExhausted)
+        // Every skip reason surfaces as its own counter (`surface.replay.skipped.<reason>`), never only the budget.
+        for (const [reason, n] of Object.entries(result.replay.skipped)) {
+          deps.bump(`surface.replay.skipped.${reason}`, n)
+        }
+        for (const p of result.replay.phases) {
+          deps.bump(`surface.replay.phase.${p.phase}.templates`, p.templates)
+        }
       }
       return result
     },

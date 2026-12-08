@@ -420,9 +420,12 @@ describe('rt.projectSurface -> rt.surface.read', () => {
         'wire-templates.json',
       ])
       assert.deepEqual(rt.surface.read(), {
-        templates: [{ method: 'GET', pathTemplate: '/api/accounts' }],
+        templates: [
+          { method: 'GET', pathTemplate: '/api/accounts', sources: ['captured'], personas2xx: [] },
+        ],
         roleDenials: [],
         testRoutes: [],
+        miningCoverage: null,
       })
       assertSecretFree(readSurface(outDir).bytes)
       const personas = JSON.parse(readFileSync(join(outDir, 'personas.json'), 'utf8')) as {
@@ -473,6 +476,15 @@ describe('rt.projectSurface -> rt.surface.read', () => {
       )
       const counters = rt.counters()
       assert.equal(counters['surface.replay.requests_sent'], res.replay!.requestsSent)
+      // Every mining ceiling and replay skip reason / phase reaches the runtime counters (none silently dropped).
+      assert.equal(counters['surface.mining.oversize_skipped'], res.mining!.oversizeSkipped)
+      for (const [reason, n] of Object.entries(res.replay!.skipped)) {
+        assert.equal(counters[`surface.replay.skipped.${reason}`], n, reason)
+      }
+      assert.equal(counters['surface.replay.skipped.destructiveMethod'], 1)
+      for (const p of res.replay!.phases) {
+        assert.equal(counters[`surface.replay.phase.${p.phase}.templates`], p.templates, p.phase)
+      }
       assert.equal(counters['broker.exchanges'], res.replay!.requestsSent)
 
       const snap = rt.surface.read()!
@@ -487,6 +499,26 @@ describe('rt.projectSurface -> rt.surface.read', () => {
         snap.roleDenials.length,
         'one authoritative pairing (the ledger)',
       )
+      // Replay evidence survives read-back: provenance + 2xx personas per template and per test route.
+      const snapAccounts = snap.templates.find(
+        t => t.method === 'GET' && t.pathTemplate === '/api/accounts',
+      )!
+      assert.deepEqual(snapAccounts.sources, ['repo_test', 'replay_2xx'])
+      assert.deepEqual(snapAccounts.personas2xx, ['alpha'])
+      const routeAccounts = snap.testRoutes.find(
+        r => r.method === 'GET' && r.path === '/api/accounts',
+      )!
+      assert.equal(routeAccounts.occurrences, 1)
+      assert.deepEqual(routeAccounts.live2xxPersonas, ['alpha'])
+      assert.deepEqual(snap.miningCoverage, {
+        stacks: snap.miningCoverage!.stacks,
+        truncated: false,
+        depthTruncatedDirs: 0,
+        oversizeSkipped: res.mining!.oversizeSkipped,
+        unreadableDirs: 0,
+        unreadableFiles: 0,
+      })
+      assert.equal(snap.miningCoverage!.stacks.js, 1)
       assert.deepEqual(
         snap.testRoutes.map(r => `${r.method} ${r.path} ${r.testFile}:${r.line}`),
         [
@@ -526,8 +558,30 @@ describe('rt.projectSurface -> rt.surface.read', () => {
               f.persona === 'beta',
           ),
         )
+        const notes = facts
+          .filter(f => f.kind === 'repo_fact')
+          .map(f => `${f.opId ?? '-'} ${f.note}`)
         assert.ok(
-          facts.some(f => f.kind === 'repo_fact' && f.note === 'tested_in=test/api.test.ts:5'),
+          notes.some(n =>
+            n.startsWith('PATCH /api/items/7 tested_in=test/api.test.ts:5 occurrences=1'),
+          ),
+          notes.join('\n'),
+        )
+        assert.ok(
+          notes.includes('GET /api/accounts live_2xx=alpha sources=repo_test+replay_2xx'),
+          notes.join('\n'),
+        )
+        assert.ok(
+          notes.includes(
+            'GET /api/accounts tested_in=test/api.test.ts:2 occurrences=1 live_2xx=alpha',
+          ),
+          notes.join('\n'),
+        )
+        assert.ok(notes.includes('- test_stacks=js:1 mining_complete'), notes.join('\n'))
+        assert.equal(
+          [...ops.keys()][0],
+          'GET /api/accounts',
+          'replay-confirmed templates seed the route map first',
         )
       } finally {
         board.dispose()
@@ -550,7 +604,10 @@ describe('rt.projectSurface -> rt.surface.read', () => {
       assert.equal(res.mining, null)
       assert.equal(res.replay, null)
       assert.ok(!res.filesWritten.includes('route-sink-map.json'))
-      assert.deepEqual(rt.surface.read()?.templates, [{ method: 'GET', pathTemplate: '/api/x' }])
+      assert.deepEqual(rt.surface.read()?.templates, [
+        { method: 'GET', pathTemplate: '/api/x', sources: ['captured'], personas2xx: [] },
+      ])
+      assert.equal(rt.surface.read()?.miningCoverage, null)
       assertSecretFree(readSurface(outDir).bytes)
     } finally {
       rt.dispose()
@@ -586,6 +643,14 @@ describe('rt.projectSurface -> rt.surface.read', () => {
       JSON.stringify({ schema: 'kovo-coding-surface/v1', templates: [{}] }),
     )
     assert.throws(() => readCodingSurface(dir), /'method' must be a string/)
+    writeFileSync(
+      join(dir, 'wire-templates.json'),
+      JSON.stringify({
+        schema: 'kovo-coding-surface/v1',
+        templates: [{ method: 'GET', pathTemplate: '/x', sources: ['guessed'], personas2xx: [] }],
+      }),
+    )
+    assert.throws(() => readCodingSurface(dir), /'sources' must list known template sources/)
   })
 })
 

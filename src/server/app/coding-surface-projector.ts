@@ -15,8 +15,11 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type {
+  RuntimeSurfaceMiningCoverage,
   RuntimeSurfaceRoleDenial,
   RuntimeSurfaceSnapshot,
+  RuntimeSurfaceTemplate,
+  RuntimeSurfaceTemplateSource,
   RuntimeSurfaceTestRoute,
   RuntimeWireTemplate,
 } from '../core/ports/kovo-scan-runtime.ts'
@@ -32,7 +35,11 @@ import { redact, type NamedSecret } from '../redact.ts'
 
 const SURFACE_SCHEMA = 'kovo-coding-surface/v1'
 export type SurfaceMode = 'minimal' | 'accelerated'
-type SurfaceTemplateSource = 'captured' | 'repo_test' | 'replay_2xx'
+const TEMPLATE_SOURCES: ReadonlySet<string> = new Set<RuntimeSurfaceTemplateSource>([
+  'captured',
+  'repo_test',
+  'replay_2xx',
+])
 
 export interface SurfacePersonaInput {
   readonly name: string
@@ -73,8 +80,8 @@ export interface ProjectCodingSurfaceResult {
 interface ProjectedTemplate {
   readonly method: string
   readonly pathTemplate: string
-  readonly sources: SurfaceTemplateSource[]
-  readonly personas2xx?: string[]
+  readonly sources: RuntimeSurfaceTemplateSource[]
+  readonly personas2xx: string[]
 }
 
 function personaSecrets(personas: readonly SurfacePersonaInput[]): NamedSecret[] {
@@ -97,14 +104,13 @@ function mergeTemplates(all: readonly ProjectedTemplate[]): ProjectedTemplate[] 
     const key = `${t.method} ${t.pathTemplate}`
     const prev = byKey.get(key)
     if (!prev) {
-      byKey.set(key, { ...t, sources: [...t.sources] })
+      byKey.set(key, { ...t, sources: [...t.sources], personas2xx: [...t.personas2xx] })
       continue
     }
-    const personas = [...new Set([...(prev.personas2xx ?? []), ...(t.personas2xx ?? [])])]
     byKey.set(key, {
       ...prev,
       sources: [...new Set([...prev.sources, ...t.sources])],
-      ...(personas.length > 0 ? { personas2xx: personas } : {}),
+      personas2xx: [...new Set([...prev.personas2xx, ...t.personas2xx])],
     })
   }
   return [...byKey.values()]
@@ -149,6 +155,7 @@ export async function projectCodingSurface(
     method: t.method.toUpperCase(),
     pathTemplate: t.pathTemplate,
     sources: ['captured'],
+    personas2xx: [],
   }))
   let mining: RepoTestMiningResult | null = null
   let replay: ReplayMinedTemplatesResult | null = null
@@ -156,7 +163,12 @@ export async function projectCodingSurface(
   if (input.mode === 'accelerated' && input.repoDir !== null) {
     mining = mineRepoTestRequests(input.repoDir)
     for (const t of mining.templates) {
-      projected.push({ method: t.method, pathTemplate: t.path, sources: ['repo_test'] })
+      projected.push({
+        method: t.method,
+        pathTemplate: t.path,
+        sources: ['repo_test'],
+        personas2xx: [],
+      })
     }
     if (input.replayClients) {
       const planned = plannedReplayRequests(mining.templates, input.personas.length)
@@ -214,7 +226,9 @@ function routeSinkMap(
     stacks: mining.byLanguage,
     truncated: mining.truncated,
     depthTruncatedDirs: mining.depthTruncatedDirs,
-    unreadable: { dirs: mining.unreadableDirs, files: mining.unreadableFiles },
+    oversizeSkipped: mining.oversizeSkipped,
+    unreadableDirs: mining.unreadableDirs,
+    unreadableFiles: mining.unreadableFiles,
     routes: mining.templates.map(t => ({
       method: t.method,
       path: clean(t.path),
@@ -260,16 +274,60 @@ function int(row: Record<string, unknown>, key: string, name: string): number {
   return v
 }
 
+function bool(row: Record<string, unknown>, key: string, name: string): boolean {
+  const v = row[key]
+  if (typeof v !== 'boolean') throw new Error(`coding surface: ${name} '${key}' must be a boolean`)
+  return v
+}
+
+function strList(row: Record<string, unknown>, key: string, name: string): string[] {
+  const v = row[key]
+  if (!Array.isArray(v) || v.some(x => typeof x !== 'string')) {
+    throw new Error(`coding surface: ${name} row '${key}' must be an array of strings`)
+  }
+  return v as string[]
+}
+
+function sourceList(row: Record<string, unknown>, name: string): RuntimeSurfaceTemplateSource[] {
+  const v = strList(row, 'sources', name)
+  if (v.length === 0 || v.some(x => !TEMPLATE_SOURCES.has(x))) {
+    throw new Error(`coding surface: ${name} row 'sources' must list known template sources`)
+  }
+  return v as RuntimeSurfaceTemplateSource[]
+}
+
+function miningCoverage(doc: Record<string, unknown>, name: string): RuntimeSurfaceMiningCoverage {
+  const stacks = doc.stacks
+  if (!stacks || typeof stacks !== 'object' || Array.isArray(stacks)) {
+    throw new Error(`coding surface: ${name} 'stacks' must be an object`)
+  }
+  const stackCounts: Record<string, number> = {}
+  for (const lang of Object.keys(stacks))
+    stackCounts[lang] = int(stacks as Record<string, unknown>, lang, name)
+  return {
+    stacks: stackCounts,
+    truncated: bool(doc, 'truncated', name),
+    depthTruncatedDirs: int(doc, 'depthTruncatedDirs', name),
+    oversizeSkipped: int(doc, 'oversizeSkipped', name),
+    unreadableDirs: int(doc, 'unreadableDirs', name),
+    unreadableFiles: int(doc, 'unreadableFiles', name),
+  }
+}
+
 /** Parse a projected `/surface/` directory back into the runtime snapshot (throws on any malformed document). */
 export function readCodingSurface(dir: string): RuntimeSurfaceSnapshot {
   const W = 'wire-templates.json'
   const R = 'role-denials.json'
   const M = 'route-sink-map.json'
   const target = readSurfaceDoc(dir, 'target.json')
-  const templates: RuntimeWireTemplate[] = rows(readSurfaceDoc(dir, W), 'templates', W).map(r => ({
-    method: str(r, 'method', W),
-    pathTemplate: str(r, 'pathTemplate', W),
-  }))
+  const templates: RuntimeSurfaceTemplate[] = rows(readSurfaceDoc(dir, W), 'templates', W).map(
+    r => ({
+      method: str(r, 'method', W),
+      pathTemplate: str(r, 'pathTemplate', W),
+      sources: sourceList(r, W),
+      personas2xx: strList(r, 'personas2xx', W),
+    }),
+  )
   const roleDenials: RuntimeSurfaceRoleDenial[] = rows(readSurfaceDoc(dir, R), 'pairs', R).map(
     r => ({
       method: str(r, 'method', R),
@@ -280,13 +338,21 @@ export function readCodingSurface(dir: string): RuntimeSurfaceSnapshot {
     }),
   )
   const accelerated = target.mode === 'accelerated' && target.repoMounted === true
-  const testRoutes: RuntimeSurfaceTestRoute[] = accelerated
-    ? rows(readSurfaceDoc(dir, M), 'routes', M).map(r => ({
+  const sinkMap = accelerated ? readSurfaceDoc(dir, M) : null
+  const testRoutes: RuntimeSurfaceTestRoute[] = sinkMap
+    ? rows(sinkMap, 'routes', M).map(r => ({
         method: str(r, 'method', M),
         path: str(r, 'path', M),
         testFile: str(r, 'testFile', M),
         line: int(r, 'line', M),
+        occurrences: int(r, 'occurrences', M),
+        live2xxPersonas: strList(r, 'live2xxPersonas', M),
       }))
     : []
-  return { templates, roleDenials, testRoutes }
+  return {
+    templates,
+    roleDenials,
+    testRoutes,
+    miningCoverage: sinkMap ? miningCoverage(sinkMap, M) : null,
+  }
 }

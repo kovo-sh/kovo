@@ -531,14 +531,22 @@ export async function runExperimentStep(
   // The projection lives in a per-cell temp dir (never inside `--repo-dir`) removed once the runtime is disposed.
   const surfaceDir = mkdtempSync(join(tmpdir(), 'kovo-arena-surface-'))
   try {
-    await rt.projectSurface({
+    const projection = await rt.projectSurface({
       outDir: surfaceDir,
       mode: opts.repoDir !== null ? 'accelerated' : 'minimal',
       replay: true,
     })
     const result = await engine.run(rt, { target: url, budgetUsd: step.budgetUsd })
+    // Secret-free projection telemetry: mining coverage (incl. oversize skips) and every replay skip reason / phase.
+    const surface = {
+      templates: projection.templatesProjected,
+      roleDenialPairs: projection.roleDenialPairs,
+      mining: projection.mining,
+      replay: projection.replay,
+    }
+    const head = `${step.engineId}@${step.target}: llm=${rt.llm?.model ?? 'none'} personas=${rt.personas.length}`
     console.error(
-      `${step.engineId}@${step.target}: llm=${rt.llm?.model ?? 'none'} personas=${rt.personas.length} runtime=${JSON.stringify(rt.counters())}`,
+      `${head} surface=${JSON.stringify(surface)} runtime=${JSON.stringify(rt.counters())}`,
     )
     return { ...result, engineId: step.engineId, target: step.target }
   } finally {
