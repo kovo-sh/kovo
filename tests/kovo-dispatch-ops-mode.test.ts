@@ -6,9 +6,17 @@
 import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -254,5 +262,122 @@ describe('dispatch-worker --mode ops', () => {
     assert.equal(existsSync(hoDir), false)
     assert.equal(worktreeCount(repo), 1)
     assert.equal(git(repo, 'status', '--porcelain'), '')
+  })
+})
+
+describe('shared-checkout worker registry + log naming (local ops / research)', () => {
+  const spawnImpl = () => ({ on() {}, unref() {} })
+  const quiet = { write: () => true }
+  const opts = (mode: string) => ({ tier: 'standard', mode, expectedModel: 'claude-opus-5-5' })
+  const rows = (path: string) =>
+    (JSON.parse(readFileSync(path, 'utf8')) as { workers: Record<string, any> }).workers
+
+  for (const mode of ['ops', 'research']) {
+    it(`${mode}: overlapping jobs in one checkout get distinct <mode>:<stream>:<pid> rows; exit is pid-guarded`, () => {
+      const { root, repo } = makeRepo()
+      const env = { PATH: process.env.PATH, KOVO_STATE_DIR: join(root, 'state') }
+      const start = (stream: string, pid: number) =>
+        dw.registerWorkerStart(
+          { worktree: repo, opts: opts(mode) },
+          { env: { ...env, KOVO_WORKER_STREAM: stream }, spawnImpl, pid },
+        )
+      const a = start(`${mode}-a`, 71001)
+      const b = start(`${mode}-b`, process.pid)
+      assert.ok(a && b)
+      assert.equal(a.stream, `${mode}:${mode}-a:71001`)
+      assert.equal(b.stream, `${mode}:${mode}-b:${process.pid}`)
+      const reg = rows(a.path)
+      assert.equal(reg.repo, undefined, 'never keyed by the shared checkout basename')
+      assert.equal(reg[b.stream].checkoutBranch, 'main')
+      assert.equal(reg[b.stream].branch, undefined, 'never shadows the writer row for main')
+      dw.registerWorkerExit(a, 0, { stderr: quiet })
+      const after = rows(a.path)
+      assert.equal(after[a.stream].status, 'done')
+      assert.equal(after[b.stream].status, 'running', 'A finishing never touches sibling B')
+      assert.equal(after[b.stream].finishedAt, null)
+
+      // Same stream + same key re-claimed by another live pid: the old owner's exit is skipped.
+      const stale = { ...b, pid: 71002 }
+      dw.registerWorkerExit(stale, 1, { stderr: quiet })
+      assert.equal(rows(b.path)[b.stream].status, 'running')
+      dw.registerWorkerExit(b, 0, { stderr: quiet })
+      assert.equal(rows(b.path)[b.stream].status, 'done')
+    })
+  }
+
+  it('an explicit info.stream wins; without any stream the checkout basename is the fallback label', () => {
+    const { root, repo } = makeRepo()
+    const env = { PATH: process.env.PATH, KOVO_STATE_DIR: join(root, 'state') }
+    const named = dw.registerWorkerStart(
+      { worktree: repo, opts: opts('ops'), stream: 'ops-info' },
+      { env, spawnImpl, pid: 71010 },
+    )
+    assert.equal(named.stream, 'ops:ops-info:71010')
+    const bare = dw.registerWorkerStart(
+      { worktree: repo, opts: opts('ops') },
+      { env, spawnImpl, pid: 71011 },
+    )
+    assert.equal(bare.stream, 'ops:repo:71011')
+  })
+
+  it('log files are named after the stream for ops/research, never the shared branch; implement keeps its branch', () => {
+    const dir = tmp()
+    const log = (mode: string, stream: string | undefined, branch: string) =>
+      basename(
+        dw.resolveWorkerLogPath({
+          opts: { mode },
+          worktree: '/x/guardian',
+          branch,
+          env: { KOVO_DISPATCH_LOG_DIR: dir, ...(stream ? { KOVO_WORKER_STREAM: stream } : {}) },
+        }),
+      )
+    const a = log('ops', 'ops-a', 'main')
+    const b = log('ops', 'ops-b', 'main')
+    assert.match(a, /^ops-a-\d/)
+    assert.match(b, /^ops-b-\d/)
+    assert.match(log('research', 'res-a', 'main'), /^res-a-\d/)
+    assert.match(log('ops', undefined, 'main'), /^main-\d/)
+    assert.match(log('ops', 'bad name!', 'main'), /^main-\d/, 'invalid stream names are ignored')
+    assert.match(log('implement', 'impl-a', 'agents/impl-a'), /^agents_impl-a-\d/)
+  })
+
+  it('worker-exec forwards --stream to dispatch-worker as KOVO_WORKER_STREAM and onWorkerStart info.stream', async () => {
+    const { repo } = makeRepo()
+    const base = git(repo, 'rev-parse', 'HEAD')
+    const seen: Record<string, any> = {}
+    const out = { write: () => true }
+    const code = await kd.runWorkerExec(
+      [
+        '--stream',
+        'ops-fwd',
+        '--mode',
+        'ops',
+        '--model',
+        'opus',
+        '--base',
+        base,
+        '--prompt-b64',
+        'eA==',
+      ],
+      {
+        cwd: repo,
+        env: { ...process.env, KOVO_WORKER_STREAM: '' },
+        stdout: out,
+        stderr: out,
+        runDispatch: async (_argv: string[], d: any) => {
+          seen.env = d.env.KOVO_WORKER_STREAM
+          d.onWorkerStart({ worktree: repo, opts: opts('ops'), stream: d.env.KOVO_WORKER_STREAM })
+          return { exitCode: 0, text: 'ok' }
+        },
+        registerWorkerStart: (info: any) => {
+          seen.info = info.stream
+          return null
+        },
+        registerWorkerExit: () => {},
+      },
+    )
+    assert.equal(code, 0)
+    assert.equal(seen.env, 'ops-fwd')
+    assert.equal(seen.info, 'ops-fwd')
   })
 })

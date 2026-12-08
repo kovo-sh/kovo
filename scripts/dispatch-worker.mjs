@@ -44,7 +44,7 @@
  *    Its `.kovo-handoff.json` is written OUTSIDE the repo (`$KOVO_DISPATCH_RESEARCH_HANDOFF_DIR`,
  *    default `$TMPDIR/kovo-research-handoffs/`) so a refusal never dirties a tracked tree,
  *    its OpenCode fallback prompt is prefixed with a read-only directive, and its registry
- *    entry is keyed `research:<dir>:<pid>` so it never shadows a writer stream's row.
+ *    entry is keyed `research:<stream>:<pid>` ($KOVO_WORKER_STREAM, else the dir) so it never shadows a writer row.
  *  - Live ops (`--mode ops`, scripts/lib/dispatch-ops-mode.mjs): `--tools "Bash,Read,Grep,Glob"` (no Edit/Write)
  *    in the given checkout for SSH / Docker / SQLite / VM diagnostics; no commits, research-style handoff + watchdog.
  *
@@ -92,8 +92,10 @@ import {
   registryExitStatus,
   SYNC_PRIORITIES_SCRIPT,
   upsertWorkerRegistry,
+  workerLogLabel,
   workerRegistryKey,
   workerRegistryPath,
+  workerStreamName,
 } from './lib/worker-registry.mjs'
 import { appendSafetyStopLedger, buildSafetyStopEntry, withDefensiveQaBanner } from './check-worker-brief.mjs'
 import { createSubagentInvocationCounter, SUBAGENT_PARALLELISM_LINES } from './lib/dispatch-subagent-velocity.mjs'
@@ -1002,7 +1004,8 @@ function logNameSalt(random = Math.random) {
 /**
  * Where the raw worker stream is logged. `--log` wins, then `$KOVO_DISPATCH_LOG_DIR`, then
  * `${KOVO_STATE_DIR:-~/.config/kovo}/worker-logs/`. File name:
- * `<branch-or-worktree>-<timestamp>-<pid>-<salt>.log` — the pid + random salt keep concurrent dispatches started in the
+ * `<label>-<timestamp>-<pid>-<salt>.log` (label: `$KOVO_WORKER_STREAM` for shared-checkout modes, else
+ * branch/worktree) — the pid + random salt keep concurrent dispatches started in the
  * same millisecond on the same branch (e.g. parallel `--mode research` jobs on `main`) from appending into one log.
  * Under `node --test` without an explicit state/log dir it falls back to `$TMPDIR` (hermetic).
  */
@@ -1013,7 +1016,8 @@ export function resolveWorkerLogPath({ opts = {}, worktree, branch = null, env =
     const hermetic = (env?.NODE_TEST_CONTEXT || process.env.NODE_TEST_CONTEXT) && !env?.KOVO_STATE_DIR
     dir = hermetic ? join(tmpdir(), `kovo-${WORKER_LOG_DIRNAME}`) : join(kovoStateDir(env ?? {}), WORKER_LOG_DIRNAME)
   }
-  const label = String(branch && branch !== 'HEAD' ? branch : basename(worktree ?? 'worker')).replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 80) || 'worker'
+  const named = workerLogLabel({ mode: opts.mode, branch: branch !== 'HEAD' ? branch : null, stream: workerStreamName(env) })
+  const label = String(named || basename(worktree ?? 'worker')).replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 80) || 'worker'
   return join(resolve(dir), `${label}-${compactTimestamp(now)}-${pid}-${logNameSalt(random)}.log`)
 }
 
@@ -1527,7 +1531,7 @@ export async function runDispatch(options, deps = {}) {
   const lifecycle = async () => {
     // Real (non-dry-run) worker lifecycle starts here; the CLI records it in worker-registry.json.
     try {
-      deps.onWorkerStart?.({ worktree, opts })
+      deps.onWorkerStart?.({ worktree, opts, ...(workerStreamName(env) ? { stream: workerStreamName(env) } : {}) })
     } catch (err) {
       writeLine(stderr, `[dispatch-worker] worker registry start hook failed: ${err?.message ?? err}`)
     }
