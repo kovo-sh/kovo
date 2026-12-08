@@ -1,11 +1,17 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
-import { parseArenaArgs, runExperimentStep, type ArenaOptions } from '../scripts/arena-race.ts'
+import {
+  parseArenaArgs,
+  runExperimentStep,
+  settleOrStrand,
+  type ArenaOptions,
+} from '../scripts/arena-race.ts'
 import { loadArenaPersonas, type ArenaPersonaSources } from '../scripts/lib/arena-cell-runtime.ts'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import { registerExperimentEngine } from '../src/server/experiments/registry.ts'
@@ -297,5 +303,97 @@ describe('arena cell telemetry', () => {
       bytes.some(b => b.includes('[persona:org_a_owner:header:api_access_token]')),
       'turn content persisted',
     )
+  })
+})
+
+/**
+ * Child-process race driver: `node --test` keeps the test process's stdio pipes ref'd, so the event loop can never
+ * drain in-process — the exit=13 shape (stranded top-level await) is only observable in a fresh process.
+ */
+const SETTLE_DRIVER = `
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+const [race, registry, dir, mode, origin, personasDoc] = process.argv.slice(2)
+const { main } = await import(race)
+const { registerExperimentEngine } = await import(registry)
+const id = 'settle-probe-' + mode
+const manifest = { id, owner: 'arena-team', createdAt: '2026-12-08T00:00:00Z', hypothesis: 'h',
+  winMetric: 'w', killCriterion: 'k', status: 'active' }
+registerExperimentEngine(manifest, { id, experimental: true, run(rt) {
+  if (mode === 'strand') {
+    Object.assign(rt, { dispose: () => new Promise(() => {}) })
+    return new Promise(() => {})
+  }
+  Object.assign(rt, { dispose: () => { throw new Error('dispose exploded') } })
+  return Promise.reject(new Error('engine exploded'))
+} })
+mkdirSync(join(dir, 'helpdesk'))
+writeFileSync(join(dir, 'helpdesk', 'personas.json'), personasDoc)
+process.exitCode = await main(['--engines', id, '--apps', 'helpdesk', '--target-urls', 'helpdesk=' + origin,
+  '--personas-dir', dir, '--no-llm', '--skip-smoke', '--local', '--out', join(dir, 'race.json')])
+`
+
+interface RaceDoc {
+  complete: boolean
+  results: { engineId: string; confirmedCount: number }[]
+  errors: { engineId: string; error: string }[]
+}
+
+function runSettleDriver(mode: 'strand' | 'throw'): { status: number | null; doc: RaceDoc } {
+  const dir = tmp('kovo-arena-settle-')
+  const driver = join(dir, 'driver.mjs')
+  writeFileSync(driver, SETTLE_DRIVER)
+  // Unreachable loopback origin: no live server handle may keep the loop alive under the stranded cell.
+  const origin = 'http://127.0.0.1:9'
+  const repo = (rel: string): string => new URL(`../${rel}`, import.meta.url).href
+  const run = spawnSync(
+    process.execPath,
+    [
+      driver,
+      ...[repo('scripts/arena-race.ts'), repo('src/server/experiments/registry.ts'), dir, mode],
+      ...[origin, JSON.stringify(warmFarmDoc(origin, SECRET_A))],
+    ],
+    { encoding: 'utf8', timeout: 60_000 },
+  )
+  return {
+    status: run.status,
+    doc: JSON.parse(readFileSync(join(dir, 'race.json'), 'utf8')) as RaceDoc,
+  }
+}
+
+describe('arena cell settlement', () => {
+  it('a stranded engine promise + hanging dispose exits 0 (never 13) and still writes the cell summary', () => {
+    const { status, doc } = runSettleDriver('strand')
+    assert.equal(status, 0)
+    assert.equal(doc.complete, true)
+    assert.deepEqual(
+      doc.results.map(r => [r.engineId, r.confirmedCount]),
+      [['settle-probe-strand', 0]],
+    )
+    const errs = doc.errors.map(e => e.error)
+    assert.ok(
+      errs.some(e => /engine run: stranded/.test(e)),
+      'stranded engine recorded as a failed cell',
+    )
+    assert.ok(
+      errs.some(e => /^teardown dispose: .*stranded/.test(e)),
+      'hanging dispose recorded',
+    )
+    assert.ok(!errs.some(e => e.includes(SECRET_A)), 'no persona secret in cell errors')
+  })
+
+  it('a throwing engine + throwing dispose records both and still writes the cell summary', () => {
+    const { status, doc } = runSettleDriver('throw')
+    assert.equal(status, 0)
+    assert.equal(doc.complete, true)
+    assert.equal(doc.results.length, 1)
+    const errs = doc.errors.map(e => e.error)
+    assert.ok(errs.includes('engine exploded'))
+    assert.ok(errs.includes('teardown dispose: dispose exploded'))
+  })
+
+  it('settleOrStrand passes through settled values and rejections untouched', async () => {
+    assert.equal(await settleOrStrand(Promise.resolve(7), 'ok'), 7)
+    await assert.rejects(settleOrStrand(Promise.reject(new Error('boom')), 'err'), /boom/)
   })
 })
