@@ -564,7 +564,11 @@ export async function runUpperBoundCase(
   ctx.server.registerSession(sid, {
     policy: idealOraclePolicy,
     seed: spec.id,
-    manifest: { origins: [origin], chain: kovoRunChain(spec.turns(rt)), verdictTools: ['kovo_prove'] },
+    manifest: {
+      origins: [origin],
+      chain: kovoRunChain(spec.turns(rt)),
+      verdictTools: ['kovo_prove'],
+    },
     secrets,
   })
   const personas = upperBoundRunPersonas(target.personas, spec.credentialHeader)

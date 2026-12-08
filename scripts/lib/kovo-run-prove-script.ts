@@ -93,7 +93,9 @@ export function renderProveScript(requests: readonly ProveScriptRequest[]): stri
       ...(r.body !== undefined ? [`body: ${canaryBody ?? bindExpr(r.body)}`] : []),
       ...(r.role ? [`role: ${JSON.stringify(r.role)}`] : []),
     ]
-    lines.push(`const r${i} = await kovo.http(${JSON.stringify(persona)}, { ${fields.join(', ')} })`)
+    lines.push(
+      `const r${i} = await kovo.http(${JSON.stringify(persona)}, { ${fields.join(', ')} })`,
+    )
   })
   return `${lines.join('\n')}\n`
 }
@@ -122,7 +124,11 @@ function requestOf(raw: unknown): ProveScriptRequest | null {
  * Citation-convention role (`citeExchanges` / `citeReproducer`): the first cited request is the victim setup, the
  * terminal one is the attacker probe, and any other unauthenticated cited request is the anonymous control.
  */
-function citedRole(r: ProveScriptRequest, first: boolean, terminal: boolean): ProveExchangeRole | undefined {
+function citedRole(
+  r: ProveScriptRequest,
+  first: boolean,
+  terminal: boolean,
+): ProveExchangeRole | undefined {
   if (terminal) return 'probe'
   if (first) return 'victimSetup'
   return ANON_PRINCIPALS.has(r.principalId) ? 'control' : undefined
