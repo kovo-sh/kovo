@@ -6,7 +6,7 @@
  * structured `{ ok: false, error: 'tool_error', tool, code, message }` result returned to the model; it never
  * escapes as an uncaught error that kills the run.
  */
-import type { RuntimeLlmToolDef } from '../../app/kovo-scan-runtime-adapter.ts'
+import type { RuntimeLlmToolDef } from './llm-port.ts'
 import type { KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
 import { renderNewestWithinBytes } from '../swarm-shared.ts'
 

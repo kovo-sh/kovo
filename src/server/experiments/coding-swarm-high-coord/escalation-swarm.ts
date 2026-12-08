@@ -28,7 +28,7 @@ import type {
   RuntimeLlmResponse,
   RuntimeLlmToolCall,
   RuntimeLlmToolDef,
-} from '../../app/kovo-scan-runtime-adapter.ts'
+} from './llm-port.ts'
 import { SWARM_SESSION_BUDGET_BOUNDS } from '../../core/budgets/run-safety-budgets-llm.ts'
 import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import {
@@ -173,9 +173,11 @@ export async function callLlm(
     sessionId,
     { role: 'assistant', content: res.text || null, tool_calls: res.toolCalls },
     {
-      effort,
+      reasoningEffort: effort,
+      model: res.model,
       inputTokens: res.usage.inputTokens,
       cachedInputTokens: res.usage.cachedInputTokens,
+      outputTokens: res.usage.outputTokens,
     },
   )
   return res

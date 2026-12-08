@@ -22,7 +22,7 @@ import type {
   RuntimeLlmToolCall,
   RuntimeLlmToolDef,
   RuntimePersonaSummary,
-} from '../../app/kovo-scan-runtime-adapter.ts'
+} from './llm-port.ts'
 import {
   resolveSwarmSessionBriefMaxBytes,
   SWARM_SESSION_BUDGET_BOUNDS,
@@ -247,6 +247,12 @@ export type LlmCaller = (
   sessionId: string,
 ) => Promise<RuntimeLlmResponse | null>
 
+/** Records every message appended to a session since its last sync into the durable transcript. */
+export type TranscriptSync = (
+  messages: readonly RuntimeLlmMessage[],
+  sessionId: string,
+) => Promise<void>
+
 function parseArgs(call: RuntimeLlmToolCall): Record<string, unknown> {
   let parsed: unknown
   try {
@@ -310,6 +316,7 @@ export class LeadPlanner {
   private readonly rt: HighCoordRuntime
   private readonly board: EscalationBoard
   private readonly call: LlmCaller
+  private readonly syncTranscript: TranscriptSync
   private readonly bounds: LeadPlannerBounds
   /** Byte ceiling of one fresh opening turn (`resolveSwarmSessionBriefMaxBytes`). */
   private readonly briefMaxBytes: number
@@ -320,10 +327,12 @@ export class LeadPlanner {
     call: LlmCaller,
     oracles: readonly string[],
     bounds: LeadPlannerBounds,
+    syncTranscript: TranscriptSync,
   ) {
     this.rt = rt
     this.board = board
     this.call = call
+    this.syncTranscript = syncTranscript
     this.bounds = bounds
     this.briefMaxBytes = resolveSwarmSessionBriefMaxBytes(bounds.contextWindow)
     this.messages = [{ role: 'system', content: buildSystemPrompt(rt, oracles) }]
@@ -337,7 +346,10 @@ export class LeadPlanner {
     let posted = 0
     for (;;) {
       const res = await this.wake(tools)
-      if (!res || res.toolCalls.length === 0) return posted
+      if (!res || res.toolCalls.length === 0) {
+        await this.flushTranscript()
+        return posted
+      }
       let planned = false
       for (const call of res.toolCalls) {
         const name = call.function.name
@@ -367,8 +379,11 @@ export class LeadPlanner {
         }
         this.messages.push({ role: 'tool', tool_call_id: call.id, content: output })
       }
-      if (planned) return posted
-      this.pushUserTurn('decomposition', null)
+      if (planned) {
+        await this.flushTranscript()
+        return posted
+      }
+      await this.pushUserTurn('decomposition', null)
     }
   }
 
@@ -384,7 +399,7 @@ export class LeadPlanner {
     if (!lead) throw new Error(`escalation for unknown lead '${packet.leadId}'`)
     this.board.escalations += 1
     this.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.escalations`)
-    this.pushUserTurn('escalation', this.escalationTurn(packet, lead))
+    await this.pushUserTurn('escalation', this.escalationTurn(packet, lead))
     const res = await this.wake(REFINE_TOOLS)
     const call = res?.toolCalls.find(c => c.function.name === 'refine_lead')
     for (const c of res?.toolCalls ?? []) {
@@ -392,6 +407,7 @@ export class LeadPlanner {
         c === call ? JSON.stringify({ ok: true }) : JSON.stringify({ error: 'call refine_lead' })
       this.messages.push({ role: 'tool', tool_call_id: c.id, content: output })
     }
+    await this.flushTranscript()
     if (!call) return { action: 'abandon', reason: 'coordinator_returned_no_refinement' }
     const args = parseArgs(call)
     for (const f of Array.isArray(args.facts) ? args.facts : []) this.board.postFact(str(f))
@@ -414,12 +430,13 @@ export class LeadPlanner {
    * conversation restarts as `[system (untouched), fresh bounded opening turn (+ this turn)]` under a new transcript
    * session id. Both parts are bounded by `briefMaxBytes`, which sits strictly below the checkpoint ratio.
    */
-  private pushUserTurn(phase: CoordinatorPhase, content: string | null): void {
+  private async pushUserTurn(phase: CoordinatorPhase, content: string | null): Promise<void> {
     const threshold = SWARM_SESSION_BUDGET_BOUNDS.checkpointRatio * this.bounds.contextWindow
     if (this.lastInputTokens < threshold) {
       if (content !== null) this.messages.push({ role: 'user', content })
       return
     }
+    await this.flushTranscript() // the reset drops these messages from context; keep them durable first
     this.checkpointResets += 1
     this.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.coordinator.checkpoint_resets`)
     this.messages.length = 1 // keep only messages[0] (the untouched system prompt)
@@ -523,6 +540,11 @@ export class LeadPlanner {
         boundedSection(this.rt, 'coordinator.omitted.board', digest, share, 'board'),
       ),
     ].join('')
+  }
+
+  /** Durably record the lead conversation's trailing (tool / assistant) messages for the current session. */
+  private flushTranscript(): Promise<void> {
+    return this.syncTranscript(this.messages, this.sessionId)
   }
 
   private async wake(tools: readonly RuntimeLlmToolDef[]): Promise<RuntimeLlmResponse | null> {

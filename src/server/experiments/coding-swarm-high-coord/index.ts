@@ -31,7 +31,7 @@ import { registerExperimentEngine } from '../registry.ts'
 import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
 import { isNonAuthzOracle } from '../../verify/compiler/non-authz-trace-verify.ts'
 import { floorSummaryFact, runSwarmDeterministicFloor } from '../swarm-shared.ts'
-import { callLlm, runEscalationSwarm, stopReason } from './escalation-swarm.ts'
+import { callLlm, runEscalationSwarm, stopReason, syncTranscript } from './escalation-swarm.ts'
 import type { SwarmContext } from './escalation-swarm.ts'
 import { EscalationBoard, LeadPlanner } from './lead-planner.ts'
 import type { HighCoordRuntime } from './lead-planner.ts'
@@ -104,6 +104,7 @@ async function runCodingSwarmHighCoord(
         (messages, tools, effort, sessionId) => callLlm(ctx, messages, tools, effort, sessionId),
         rt.kernel.listOracles?.() ?? [],
         { contextWindow, toolOutputMaxBytes: ctx.toolOutputMaxBytes },
+        (messages, sessionId) => syncTranscript(ctx, sessionId, messages),
       )
       ctx.planner = planner
       const leads = await planner.decompose(rt.vault.listTemplates())

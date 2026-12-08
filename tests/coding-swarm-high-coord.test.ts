@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict'
+import { readdirSync } from 'node:fs'
+import { join, relative, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import ts from 'typescript'
 import { describe, it } from 'node:test'
 import type {
   RuntimeLlmMessage,
@@ -30,6 +34,7 @@ import { loadExperimentEngines } from '../scripts/arena-race.ts'
 const codingSwarmHighCoordEngine = resolveExperimentEngine('coding-swarm-high-coord').engine
 
 const TARGET = 'http://127.0.0.1:9/'
+const srcServerDir = fileURLToPath(new URL('../src/server/', import.meta.url))
 const STAGE = 'control_premise'
 const REASON = 'victim_persona_not_bound'
 
@@ -45,12 +50,14 @@ const tc = (name: string, args: Record<string, unknown>): RuntimeLlmToolCall => 
   function: { name, arguments: JSON.stringify(args) },
 })
 
+const CACHED_INPUT_TOKENS = 40
+
 function reply(toolCalls: RuntimeLlmToolCall[], inputTokens = 100, text = ''): RuntimeLlmResponse {
   return {
     text,
     toolCalls,
     finishReason: toolCalls.length > 0 ? 'tool_calls' : 'stop',
-    usage: { inputTokens, cachedInputTokens: 0, outputTokens: 10, costUsd: 0.001 },
+    usage: { inputTokens, cachedInputTokens: CACHED_INPUT_TOKENS, outputTokens: 10, costUsd: 0.001 },
     model: 'mock/flash',
   }
 }
@@ -715,6 +722,7 @@ describe('coding-swarm-high-coord engine', () => {
     const sizes: number[] = []
     const systems = new Set<string>()
     const sessions = new Set<string>()
+    const recorded = new Map<string, RuntimeLlmMessage[]>()
     const planner = new LeadPlanner(
       rt,
       board,
@@ -735,6 +743,10 @@ describe('coding-swarm-high-coord engine', () => {
       },
       [],
       { contextWindow, toolOutputMaxBytes: 16_384 },
+      async (messages, sessionId) => {
+        const done = recorded.get(sessionId) ?? []
+        recorded.set(sessionId, [...done, ...messages.slice(done.length)])
+      },
     )
     for (let i = 0; i < 300; i += 1) {
       const history = Array.from({ length: 50 }, () => ({
@@ -759,6 +771,9 @@ describe('coding-swarm-high-coord engine', () => {
     for (const b of sizes) assert.ok(b <= ceiling + perWake, `${b} <= ${ceiling + perWake}`)
     assert.equal(systems.size, 1, 'messages[0] never mutated')
     assert.ok(sessions.size >= 3, 'each reset starts a fresh transcript session')
+    const all = [...recorded.values()].flat()
+    assert.equal(all.filter(m => m.role === 'assistant').length, 300, 'every wake recorded across resets')
+    assert.equal(all.filter(m => m.role === 'tool').length, 300, 'refine_lead acks recorded before resets')
     assert.ok((counters['coding_swarm_high_coord.coordinator.omitted.board'] ?? 0) > 0)
     assert.ok((counters['coding_swarm_high_coord.coordinator.omitted_bytes'] ?? 0) > 0)
   })
@@ -862,5 +877,52 @@ describe('coding-swarm-high-coord engine', () => {
       leadOps.length > 0 && !leadOps.includes('GET /api/health'),
       'no worker re-proves the floor op',
     )
+  })
+  it('records every LeadPlanner turn (high effort, cached tokens, trailing tool acks) to rt.transcript', async () => {
+    const { port, captured } = scriptedLlm()
+    const { rt, turns } = fakeRuntime({ llm: port })
+    await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5 })
+    const coordCalls = captured.filter(c => c.req.reasoningEffort === 'high').length
+    const lead = turns.filter(t => t.sessionId.startsWith('high-coord-lead'))
+    assert.equal(lead[0]?.role, 'system', 'coordinator system prompt recorded')
+    const assistant = lead.filter(t => t.role === 'assistant')
+    assert.equal(assistant.length, coordCalls, 'decomposition + escalation wake recorded')
+    for (const t of assistant) {
+      assert.equal(t.metadata?.reasoningEffort, 'high')
+      assert.equal(t.metadata?.cachedInputTokens, CACHED_INPUT_TOKENS)
+      assert.equal(typeof t.metadata?.inputTokens, 'number')
+    }
+    const toolAcks = lead.filter(t => t.role === 'tool').map(t => JSON.parse(t.content) as object)
+    assert.equal(toolAcks.length, coordCalls, 'emit_plan + refine_lead acks recorded (trailing turns)')
+    const worker = turns.filter(t => !t.sessionId.startsWith('high-coord-lead') && t.role === 'assistant')
+    assert.ok(worker.length > 0 && worker.every(t => t.metadata?.reasoningEffort === 'medium'))
+  })
+
+  it('imports nothing from src/server/app/ (promotable into src/server/engine/)', () => {
+    const dir = fileURLToPath(new URL('../src/server/experiments/coding-swarm-high-coord/', import.meta.url))
+    const roots = readdirSync(dir)
+      .filter(f => f.endsWith('.ts'))
+      .map(f => join(dir, f))
+    assert.ok(roots.length >= 5)
+    // Structural module graph (TypeScript AST over the directory's own modules), not source-text probes.
+    const program = ts.createProgram(roots, { noResolve: true, allowImportingTsExtensions: true })
+    let seen = 0
+    for (const file of roots) {
+      const sf = program.getSourceFile(file)
+      assert.ok(sf, `${file} parsed`)
+      for (const stmt of sf.statements) {
+        const spec =
+          (ts.isImportDeclaration(stmt) || ts.isExportDeclaration(stmt)) &&
+          stmt.moduleSpecifier &&
+          ts.isStringLiteral(stmt.moduleSpecifier)
+            ? stmt.moduleSpecifier.text
+            : null
+        if (spec === null) continue
+        seen += 1
+        const target = relative(srcServerDir, resolve(dir, spec)).split(sep)
+        assert.notEqual(target[0], 'app', `${relative(dir, file)} imports app/: ${spec}`)
+      }
+    }
+    assert.ok(seen > 0, 'import scan matched module specifiers')
   })
 })
