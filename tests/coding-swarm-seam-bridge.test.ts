@@ -468,6 +468,21 @@ describe('coding swarm seam bridge: kernel port', () => {
     await bridge.close()
   })
 
+  it('counts every runProofScript as a kernel.prove_calls attempt (script proofs are prove attempts)', async () => {
+    const h = harness({ transport: recordStoreTransport() })
+    const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-1' })
+    for (let i = 0; i < 2; i++) {
+      await bridge.runtime.kernel.runProofScript({
+        oracle: 'cross_tenant_read',
+        mode: 'read',
+        targetPath: '/api/records/101',
+        script: `await kovo.http('victim', { method: 'GET', url: '/api/records/101', role: 'control' });`,
+      })
+    }
+    assert.equal(bridge.snapshot().counters['kernel.prove_calls'], 2)
+    await bridge.close()
+  })
+
   it('sends proof-script exchanges single-hop while the public broker port keeps the broker default', async () => {
     const h = harness({ transport: recordStoreTransport() })
     const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-1' })
@@ -1307,6 +1322,73 @@ describe('coding swarm seam bridge: kovo.ws, explore rounds and the exact-value 
     } finally {
       rt.dispose()
       await new Promise<void>(resolve => srv.close(() => resolve()))
+    }
+  })
+})
+
+describe('coding swarm seam bridge: hosted prove telemetry and repo shell', () => {
+  it('hosted runtime counts runProofScript in kernel.prove_calls', async () => {
+    const srv = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end('{"ok":true}')
+    })
+    await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
+    const addr = srv.address()
+    assert.ok(addr && typeof addr !== 'string')
+    const rt = createKovoScanRuntime({
+      target: `http://127.0.0.1:${addr.port}`,
+      personas: { victim: { headers: { authorization: PERSONA_BEARER }, tenant: 'tenant-a' } },
+    })
+    try {
+      await rt.kernel.runProofScript({
+        oracle: 'cross_tenant_read',
+        mode: 'read',
+        targetPath: '/api/records/101',
+        script: `await kovo.http('victim', { method: 'GET', url: '/api/records/101', role: 'control' });`,
+      })
+      assert.equal(rt.counters()['kernel.prove_calls'], 1)
+    } finally {
+      rt.dispose()
+      await new Promise<void>(resolve => srv.close(() => resolve()))
+    }
+  })
+
+  it('repoDir alone never grants a host shell: sandbox.execBash is served only by a worker session', async () => {
+    const repo = mkdtempSync(join(tmpdir(), 'kovo-repo-shell-'))
+    const black = createKovoScanRuntime({ target: 'http://127.0.0.1:9' })
+    const white = createKovoScanRuntime({ target: 'http://127.0.0.1:9', repoDir: repo })
+    const calls: string[] = []
+    const bound = createKovoScanRuntime({
+      target: 'http://127.0.0.1:9',
+      repoDir: repo,
+      shellSession: {
+        shellExec: async req => {
+          calls.push(req.command)
+          return {
+            exitCode: 0,
+            stdout: 'ok',
+            stderr: '',
+            timedOut: false,
+            durationMs: 1,
+            signal: null,
+            totalBytes: 2,
+            truncated: false,
+          }
+        },
+      },
+    })
+    try {
+      assert.equal(black.sandbox, undefined)
+      assert.equal(white.sandbox, undefined, 'no host-side shell beside the worker shell_exec path')
+      const r = await bound.sandbox!.execBash({ command: 'ls' })
+      assert.equal(r.stdout, 'ok')
+      assert.deepEqual(calls, ['ls'])
+      assert.equal(bound.counters()['sandbox.shell_exec.calls'], 1)
+    } finally {
+      black.dispose()
+      white.dispose()
+      bound.dispose()
+      rmSync(repo, { recursive: true, force: true })
     }
   })
 })

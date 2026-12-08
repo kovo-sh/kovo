@@ -49,6 +49,7 @@ import type {
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import { createArenaCellTick } from './lib/arena-cell-tick.ts'
 import { hostCellStop, type CellHostStop } from './lib/arena-host-coverage.ts'
+import { createHostedRepoShell } from './lib/hosted-repo-shell.ts'
 import {
   arenaExitCode,
   buildScoreRows,
@@ -533,6 +534,8 @@ export async function runExperimentStep(
   const cellId = `${step.engineId}@${step.target}`
   const tick = createArenaCellTick(step) // live `[cell-tick]` heartbeat; env validated before any binding
   const transcriptRoot = cellTranscriptDir(opts, cellId)
+  // White-box cells: `sandbox.execBash` runs only in a Docker worker session over the staged repo.
+  const repoShell = createHostedRepoShell({ repoDir: opts.repoDir, runId: cellId })
   const transcript = createArenaTranscriptSink({
     directory: transcriptRoot.dir,
     cellId,
@@ -541,6 +544,7 @@ export async function runExperimentStep(
   const rt = createKovoScanRuntime({
     target: url,
     repoDir: opts.repoDir,
+    ...(repoShell.shellSession ? { shellSession: repoShell.shellSession } : {}),
     personas,
     seedTemplates,
     budgetUsd: step.budgetUsd,
@@ -588,6 +592,7 @@ export async function runExperimentStep(
     ['cell tick', () => tick.stop()],
     // Dispose the exact runtime handed to the engine (closure-bound; only its broker is wrapped).
     ['dispose', () => cellRt.dispose()],
+    ['repo shell close', () => repoShell.close()],
     ['transcript close', () => transcript.close()],
     ['surface removal', () => removeSurfaceDir(surfaceDir)],
   ])

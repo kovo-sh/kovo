@@ -248,7 +248,8 @@ export interface KovoScanRuntimeOptions {
   readonly repoDir?: string | null
   /**
    * Live worker session backing `sandbox.execBash` exclusively through `WorkerSession.shellExec` (session
-   * `shell_exec`); absent => no `sandbox` port. A session without `shellExec` fails fast at construction.
+   * `shell_exec`); absent => no `sandbox` port (white-box hosted runners open a worker session over `repoDir`).
+   * A session without `shellExec` fails fast at construction.
    */
   readonly shellSession?: RuntimeShellSession
   /** Optional pre-harvested surface directory path. */
@@ -943,7 +944,10 @@ function createRuntimeKernelPort(deps: {
   }
   return {
     listOracles: () => proveHost.listOracles(),
-    runProofScript: input => proveHost.runProofScript(input),
+    runProofScript: input => {
+      bump('kernel.prove_calls')
+      return proveHost.runProofScript(input)
+    },
     // Zero-custody explore round (`kovo.round === 0`): never settles, never reaches the kernel or a finding.
     runExploreScript: input => proveHost.runExploreScript(input),
     async prove(input) {
