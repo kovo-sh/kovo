@@ -20,9 +20,7 @@ import { VERIFY_RPC_CONTEXT_NAME, VERIFY_RPC_SOCKET_NAME, VERIFY_RPC_TOKEN_NAME 
 import { prepareVerifyScript } from '../../core/ports/runtime-execution-ports.ts'
 import * as sandboxDocker from './worker-backend-docker.ts'
 import { clamp, formatWorkerFailure, isContainerUid10001 } from './worker-backend-docker.ts'
-import {
-  resolveExistingReposDir, resolveReposMountArgs, resolveRpcMountArgs, resolveSurfaceMountArgs,
-} from './worker-backend-mounts.ts'
+import { resolveExistingReposDir, resolveReposMountArgs, resolveRpcMountArgs } from './worker-backend-mounts.ts'
 import {
   currentPidNamespace, inspectWorkerImageIdentity, isOwnerPidAlive, isOwnerProvablyDead, parseOwnerPid, readProcStartTicks,
 } from './worker-backend-owner.ts'
@@ -38,9 +36,8 @@ import {
   type AstVerifyRequest, type AstVerifyResult, type CallGraphRequest, type CallGraphResult, type ContainerArgsInput, type DockerRunner,
   type DoodScratchConfig, type OfflineScriptRequest, type OfflineScriptResult, type PreparedReadableMount, type PreparedReposMount,
   type InstalledLiveExitHooks, type LiveExitHookOptions, type SastEngine, type SastFinding, type SastScanRequest, type SastScanResult,
-  type SastSeverity, type SharedWarmPoolInput, type ShellExecRequest, type ShellExecResult, type StageReposLimits,
-  type VerifyScriptRequest, type VerifyScriptResult, type WorkerContainerStats, type WorkerHost, type WorkerJob, type WorkerResult,
-  type WorkerSessionOptions,
+  type SastSeverity, type SharedWarmPoolInput, type StageReposLimits, type VerifyScriptRequest,
+  type VerifyScriptResult, type WorkerContainerStats, type WorkerHost, type WorkerJob, type WorkerResult, type WorkerSessionOptions,
 } from './worker-backend-types.ts'
 
 export {
@@ -189,8 +186,6 @@ export interface WorkerSession extends Partial<AsyncDisposable> {
   ptcExec?(req: PtcExecRequest, signal: AbortSignal): Promise<PtcExecResult>
   verifyStaticAst(req: AstVerifyRequest, signal: AbortSignal): Promise<AstVerifyResult>
   callGraph?(req: CallGraphRequest, signal: AbortSignal): Promise<CallGraphResult>
-  /** Additive `shell_exec` session op: one shell command in the attached worker; existing ops are unchanged. */
-  shellExec?(req: ShellExecRequest, signal: AbortSignal): Promise<ShellExecResult>
   close(): Promise<void> // `[Symbol.asyncDispose]` (when present) = idempotent `close()` for `RunScope.use` reaping.
 }
 
@@ -477,7 +472,6 @@ export function workerContainerCreateArgs(input: ContainerArgsInput): string[] {
   const ownerStartTime = input.ownerStartTime !== undefined ? input.ownerStartTime : readProcStartTicks('self')
   const sessionId = input.sessionId ?? processSessionId
   const sharedGid = resolveWorkerSharedGid(input.env)
-  const env = input.env ?? process.env
   return [
     // No `--rm`: Docker's automatic removal races the explicit `rm --force` below and the
     // daemon answers "removal of container ... is already in progress", which previously
@@ -491,9 +485,8 @@ export function workerContainerCreateArgs(input: ContainerArgsInput): string[] {
     '--cpus', String(cpus),
     '--memory', `${memoryMb}m`, '--memory-swap', `${memoryMb}m`,
     '--tmpfs', `/tmp:rw,nosuid,nodev,noexec,size=${tmpfsMb}m,mode=1777`,
-    ...resolveReposMountArgs(options?.reposDir, env),
-    ...resolveSurfaceMountArgs(options?.surfaceDir, env),
-    ...(options?.rpcMountDir ? resolveRpcMountArgs(ensureRpcMountReadable(options.rpcMountDir), env) : []),
+    ...resolveReposMountArgs(options?.reposDir, input.env ?? process.env),
+    ...(options?.rpcMountDir ? resolveRpcMountArgs(ensureRpcMountReadable(options.rpcMountDir), input.env ?? process.env) : []),
     ...(input.verifyRootHostDir ? ['--mount', resolveDoodMountArg(realpathSync(input.verifyRootHostDir), `${VERIFY_ROOT_CONTAINER_DIR}/rpc`, { readonly: true, env: input.env })] : []),
     ...(input.ptcHostDir && !options?.rpcMountDir && !input.verifyRootHostDir ? ['--mount', resolveDoodMountArg(realpathSync(input.ptcHostDir), PTC_CONTAINER_DIR, { readonly: true, env: input.env })] : []),
     ...(input.ipcDir

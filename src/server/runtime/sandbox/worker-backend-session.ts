@@ -33,8 +33,6 @@ import {
   resultSchema,
   sastScanRequestSchema,
   sastScanResultSchema,
-  shellExecRequestSchema,
-  shellExecResultSchema,
   verifyScriptRequestSchema,
   verifyScriptResultSchema,
   type DockerRunner,
@@ -84,7 +82,7 @@ function requestInBandScratchReset(
 
 /** Interactive session layer over the container core; `LinuxWorkerBackend` adds the host reaping policy. */
 export abstract class WorkerSessionBackend extends WorkerBackendCore {
-  /** Stopped session containers with per-session mounts (rpc/surface/repos), reused only on an exact signature. */
+  /** Stopped session containers with per-session mounts (rpc, optionally repos), reused only on an exact signature. */
   protected readonly mountPool = new MountSignatureSessionPool(
     () => (this.host.warmWorkersEnabled() ? this.host.warmPoolCapacity() : 0),
     name => this.removeContainer(name).then(() => void this.host.liveContainers.delete(name)),
@@ -114,10 +112,7 @@ export abstract class WorkerSessionBackend extends WorkerBackendCore {
       ? await this.verifySemaphore.acquire(signal)
       : undefined
     const verifyRunKey =
-      options?.rpcMountDir &&
-      !options.reposDir &&
-      !options.surfaceDir &&
-      this.host.warmWorkersEnabled()
+      options?.rpcMountDir && !options.reposDir && this.host.warmWorkersEnabled()
         ? (this.resolveRunKeyForOptions(options) ?? readVerifyContextRunId(options.rpcMountDir))
         : undefined
     let verifyLease: RunVerifyAttemptLease | null = null
@@ -765,12 +760,6 @@ class WorkerSessionChannel {
           (parsed.timeoutMs ?? 60_000) + 15_000,
         )
         return ptcExecResultSchema.parse(res.result)
-      },
-      async shellExec(rawReq, opSignal) {
-        const parsed = shellExecRequestSchema.parse(rawReq)
-        const timeoutMs = (parsed.timeoutMs ?? 60_000) + 15_000
-        const res = await request({ op: 'shell_exec', ...parsed }, opSignal, timeoutMs)
-        return shellExecResultSchema.parse(res.result)
       },
       async verifyStaticAst(rawReq, opSignal) {
         const parsed = astVerifyRequestSchema.parse(rawReq)

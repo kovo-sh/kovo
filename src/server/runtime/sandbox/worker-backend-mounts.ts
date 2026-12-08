@@ -1,6 +1,6 @@
 /**
  * Worker container bind-mount argument builders, split from the `worker-backend.ts` host-policy facade: the
- * read-only `/repos` and `/surface` mounts, the per-session verification RPC mount at `/kovo-rpc` (the facade owns
+ * read-only `/repos` mount, the per-session verification RPC mount at `/kovo-rpc` (the facade owns
  * its UID `10001` readability hardening, `ensureRpcMountReadable`), their DooD scratch translation, and the
  * mount-signature session parking pool. Callers pass the resolved host env explicitly; the facade remains the single
  * `process.env` root.
@@ -72,51 +72,21 @@ export function resolveRpcMountArgs(resolved: string, env: NodeJS.ProcessEnv): s
   ]
 }
 
-/** Container mount point for the per-session read-only code surface (`surfaceDir`). */
-export const SURFACE_CONTAINER_DIR = '/surface'
-
-/**
- * Mount a host `surfaceDir` strictly read-only at `/surface`. Under DooD the directory must live inside the scratch
- * root: `resolveDoodMountArg` translates it to a `host_bind` source (`KOVO_HOST_SCRATCH_DIR`) or a `volume_subpath`
- * (`KOVO_WORKER_SCRATCH_VOLUME`) and rejects anything resolving outside `KOVO_CONTAINER_SCRATCH_DIR` (symlinks
- * included). Malformed, relative, `..`-bearing, or missing paths fail closed with a thrown error.
- */
-export function resolveSurfaceMountArgs(
-  surfaceDir: string | undefined,
-  env: NodeJS.ProcessEnv,
-): string[] {
-  if (surfaceDir === undefined) return []
-  if (
-    !surfaceDir.startsWith('/') ||
-    /[\0,\r\n]/.test(surfaceDir) ||
-    surfaceDir.split(/[\\/]+/).includes('..')
-  ) {
-    throw new Error('Invalid surface mount path.')
-  }
-  if (!existsSync(surfaceDir) || !statSync(surfaceDir).isDirectory()) {
-    throw new Error('Surface mount path must be an existing directory.')
-  }
-  const resolved = realpathSync(surfaceDir)
-  if (/[\0,\r\n]/.test(resolved)) throw new Error('Invalid resolved surface mount path.')
-  return ['--mount', resolveDoodMountArg(resolved, SURFACE_CONTAINER_DIR, { readonly: true, env })]
-}
-
 /**
  * Exact mount signature for parking a session container that carries per-session mounts the shared warm pool cannot
- * (`/kovo-rpc`, `/surface`, optionally `/repos`). `undefined` = not parkable: no run scope (no deterministic
+ * (`/kovo-rpc`, optionally `/repos`). `undefined` = not parkable: no run scope (no deterministic
  * disposal) or no per-session mount. Resource shape is part of the key, so only identical containers are reused.
  */
 export function sessionMountSignature(
   options: WorkerSessionOptions | undefined,
   runKey: string | undefined,
 ): string | undefined {
-  if (!runKey || !options || (!options.rpcMountDir && !options.surfaceDir)) return undefined
+  if (!runKey || !options || !options.rpcMountDir) return undefined
   const { reposDir, ...shape } = options
   return JSON.stringify({
     runKey,
     shape: workerOptionsSignature(shape),
     reposDir: normalizeReposDirKey(reposDir) ?? null,
-    surfaceDir: normalizeReposDirKey(options.surfaceDir) ?? null,
     rpcMountDir: normalizeReposDirKey(options.rpcMountDir) ?? null,
   })
 }
@@ -135,7 +105,7 @@ export interface ParkedSessionContainer {
 
 /**
  * Stopped, scratch-reset session containers parked by exact mount signature. A container only ever serves a session
- * with the byte-identical `(runKey, reposDir, surfaceDir, rpcMountDir, resources)` signature, so repos/surfaces never
+ * with the byte-identical `(runKey, reposDir, rpcMountDir, resources)` signature, so repos/RPC mounts never
  * cross runs. Bounded by the warm-pool capacity (oldest evicted first) and disposed per run via `evictRun`.
  */
 export class MountSignatureSessionPool {
@@ -188,7 +158,7 @@ export class MountSignatureSessionPool {
       const oldest = this.parked.shift()
       if (oldest) void this.discard(oldest)
     }
-    const mountDirs = [options?.rpcMountDir, options?.surfaceDir].filter(d => d !== undefined)
+    const mountDirs = options?.rpcMountDir ? [options.rpcMountDir] : []
     this.parked.push({ ...key, mountDirs, ...held })
     return true
   }
