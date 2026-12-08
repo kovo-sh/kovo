@@ -8,6 +8,7 @@ import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { Bash, defineCommand, InMemoryFs, MountableFs, OverlayFs, type Command } from 'just-bash'
 import { buildCallGraphFromFiles, runAnalyzer } from './analyzers.ts'
+import { createShellExecRunner } from './shell-exec.ts'
 import type {
   AstVerifyRequest,
   AstVerifyResult,
@@ -44,6 +45,8 @@ export type {
   SastScanRequest,
   SastScanResult,
   SastSeverity,
+  ShellExecRequest,
+  ShellExecResult,
   VerifyScriptRequest,
   VerifyScriptResult,
 } from './protocol.ts'
@@ -1886,6 +1889,7 @@ async function resetSessionScratch(inputDirectory: string): Promise<void> {
 async function runSession() {
   const { inputDirectory, scratch, shell } = await createSandbox(MAX_EXEC_TIMEOUT_MS)
   const stagedContents = new Map<string, string>()
+  const runShellExec = createShellExecRunner()
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity })
   const respond = (payload: Record<string, unknown>) => {
     respondNdjson(payload)
@@ -1936,6 +1940,8 @@ async function runSession() {
       } else if (msg.op === 'exec') {
         const result = await execCommand(shell, scratch, msg.command, msg.outputs, clampExecTimeoutMs(msg.timeoutMs))
         respond({ id: msg.id, ok: true, result })
+      } else if (msg.op === 'shell_exec') {
+        respond({ id: msg.id, ok: true, result: await runShellExec(msg) })
       } else if (msg.op === 'analyze') {
         if (msg.tool === 'call-graph' && typeof msg.args?.repo === 'string' && !Array.isArray(msg.args?.files)) {
           const cgResult = await runCallGraphIndex(msg.args as unknown as CallGraphRequest, msg.id, inputDirectory, stagedContents)

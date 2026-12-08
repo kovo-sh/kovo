@@ -101,6 +101,43 @@ export interface WorkerResultRef {
 }
 
 // ---------------------------------------------------------------------------
+// Native shell execution (session `shell_exec`: real `/bin/bash` on the immutable rootfs)
+// ---------------------------------------------------------------------------
+
+/** Session `shell_exec` request: `/bin/bash -c <command>` in its own process group with a sanitized env. */
+export interface ShellExecRequest {
+  command: string
+  /** Absolute working directory (defaults to `$KOVO_REPO` when present, else `$KOVO_SCRATCH`). */
+  cwd?: string
+  timeoutMs?: number
+  /** Overrides restricted to the shell env allowlist (`PATH`, `HOME`, `TMPDIR`, `KOVO_*` paths, `LANG`). */
+  env?: Record<string, string>
+  /** Inline combined stdout+stderr budget before the full output spills to `<scratch>/outputs/turn-<seq>.txt`. */
+  maxInlineBytes?: number
+}
+
+export interface ShellExecResult {
+  exitCode: number
+  /** Terminating signal of `/bin/bash` itself (`null` on a normal exit). */
+  signal: string | null
+  timedOut: boolean
+  durationMs: number
+  /** Full streams when `truncated` is false; empty when the combined output spilled to disk. */
+  stdout: string
+  stderr: string
+  /** Combined stdout+stderr bytes produced by the command (including bytes beyond the spill cap). */
+  totalBytes: number
+  truncated: boolean
+  /** Spill-only: leading / trailing slices of the interleaved combined output. */
+  head?: string
+  tail?: string
+  /** Spill-only: absolute path of the full raw output inside the worker scratch dir. */
+  outputPath?: string
+  /** Spill-only: `true` when the on-disk spill itself hit the worker disk ceiling. */
+  spillTruncated?: boolean
+}
+
+// ---------------------------------------------------------------------------
 // Offline SAST
 // ---------------------------------------------------------------------------
 
@@ -375,6 +412,7 @@ export type OneShotInput =
 export type SessionMessage =
   | { id: string; op: 'stage'; name: string; content: string }
   | { id: string; op: 'exec'; command: string; outputs: string[]; timeoutMs?: number }
+  | ({ id: string; op: 'shell_exec' } & ShellExecRequest)
   | { id: string; op: 'analyze'; tool: AnalyzerName; args: Record<string, unknown> }
   | ({ id: string; op: 'sast' } & SastScanRequest)
   | ({ id: string; op: 'script' } & OfflineScriptRequest)

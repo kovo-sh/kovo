@@ -76,7 +76,7 @@ assertTrue<Parity<
 assertTrue<MutuallyAssignable<P.CallGraphResult, P.HostCallGraphResult> extends true ? false : true>()
 assertTrue<P.CallGraphResult extends P.HostCallGraphResult ? true : false>()
 assertTrue<P.WorkerJob extends Extract<P.OneShotInput, { files: unknown }> ? true : false>()
-assertTrue<Equal<P.SessionOp, 'stage' | 'exec' | 'analyze' | 'sast' | 'script' | 'verify' | 'ptc' | 'ast_verify' | 'call_graph' | 'shutdown'>>()
+assertTrue<Equal<P.SessionOp, 'stage' | 'exec' | 'shell_exec' | 'analyze' | 'sast' | 'script' | 'verify' | 'ptc' | 'ast_verify' | 'call_graph' | 'shutdown'>>()
 
 // ---------------------------------------------------------------------------
 // Fixtures (benign synthetic QA values)
@@ -290,6 +290,7 @@ describe('golden: AST verify + call-graph schemas', () => {
 const SESSION_MESSAGES: { [Op in P.SessionOp]: Extract<P.SessionMessage, { op: Op }> } = {
   stage: { id: 'm-stage', op: 'stage', name: 'note.txt', content: 'hello' },
   exec: { id: 'm-exec', op: 'exec', command: 'true', outputs: [], timeoutMs: 1_000 },
+  shell_exec: { id: 'm-shell', op: 'shell_exec', command: 'true', cwd: '/tmp', timeoutMs: 1_000, maxInlineBytes: 4_096 },
   analyze: { id: 'm-analyze', op: 'analyze', tool: 'jwt-inspect', args: {} },
   sast: { id: 'm-sast', op: 'sast', ...SAST_REQUEST },
   script: { id: 'm-script', op: 'script', runtime: 'node', code: 'console.log(1)' },
@@ -302,7 +303,7 @@ const SESSION_MESSAGES: { [Op in P.SessionOp]: Extract<P.SessionMessage, { op: O
 
 describe('golden: session message variants', () => {
   test('every op has exactly one fixture and survives NDJSON serialization', () => {
-    assert.deepEqual(Object.keys(SESSION_MESSAGES), ['stage', 'exec', 'analyze', 'sast', 'script', 'verify', 'ptc', 'ast_verify', 'call_graph', 'shutdown'])
+    assert.deepEqual(Object.keys(SESSION_MESSAGES), ['stage', 'exec', 'shell_exec', 'analyze', 'sast', 'script', 'verify', 'ptc', 'ast_verify', 'call_graph', 'shutdown'])
     for (const message of Object.values(SESSION_MESSAGES)) {
       const line = JSON.stringify(message)
       assert.equal(line.includes('\n'), false)

@@ -62,7 +62,7 @@ RUN set -eux; \
 FROM node:24-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
 
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends python3 python3-venv git ca-certificates \
+  && apt-get install -y --no-install-recommends python3 python3-venv git ca-certificates ripgrep jq \
   && rm -rf /var/lib/apt/lists/* \
   && python3 -m venv /opt/kovo-venv \
   && /opt/kovo-venv/bin/pip install --no-cache-dir --upgrade pip \
@@ -132,7 +132,7 @@ RUN chmod -R a+rX /opt/kovo-rules \
   && XDG_CACHE_HOME=/nonexistent node -e 'const swc = require("@swc/core"); const m = swc.parseSync("export const x: number = 1;", { syntax: "typescript" }); if (m.type !== "Module") process.exit(1);' \
   && rm -rf /tmp/rule-check /tmp/.config /tmp/.cache
 
-COPY analyzers.ts js-ast-api-explorer.ts bridge.ts ./
+COPY analyzers.ts js-ast-api-explorer.ts bridge.ts shell-exec.ts ./
 COPY \
   analyzers/ast-utils.ts \
   analyzers/call-graph-model.ts \
@@ -142,8 +142,22 @@ COPY \
   analyzers/inspectors.ts \
   analyzers/js-harvest.ts \
   ./analyzers/
-RUN chmod 0644 /opt/kovo-worker/analyzers.ts /opt/kovo-worker/analyzers/*.ts /opt/kovo-worker/js-ast-api-explorer.ts /opt/kovo-worker/bridge.ts /opt/kovo-worker/package.json /opt/kovo-worker/package-lock.json \
+RUN chmod 0644 /opt/kovo-worker/analyzers.ts /opt/kovo-worker/analyzers/*.ts /opt/kovo-worker/js-ast-api-explorer.ts /opt/kovo-worker/bridge.ts /opt/kovo-worker/shell-exec.ts /opt/kovo-worker/package.json /opt/kovo-worker/package-lock.json \
   && chmod -R a+rX /opt/kovo-worker /opt/kovo-rules
+
+# Native-shell CLIs + canonical oracle examples live on the immutable rootfs (`/tmp` is tmpfs `noexec`).
+# `kovo-cli` passes its invoked name so the `kovo-{http,prove,board}` symlinks select the mode.
+COPY bin/kovo-cli.ts /opt/kovo-worker/bin/kovo-cli.ts
+COPY examples/ /opt/kovo-examples/
+RUN chmod 0755 /opt/kovo-worker/bin \
+  && chmod 0644 /opt/kovo-worker/bin/kovo-cli.ts \
+  && printf '#!/bin/sh\nexec node --max-old-space-size=256 /opt/kovo-worker/bin/kovo-cli.ts "$(basename "$0")" "$@"\n' > /usr/local/bin/kovo-cli \
+  && chmod 0755 /usr/local/bin/kovo-cli \
+  && for mode in http prove board; do ln -sf /usr/local/bin/kovo-cli "/usr/local/bin/kovo-${mode}"; done \
+  && chmod 0755 /opt/kovo-examples \
+  && chmod 0444 /opt/kovo-examples/*.js \
+  && test "$(KOVO_EXAMPLES=/opt/kovo-examples kovo-prove --list | wc -l)" -eq 6 \
+  && rg --version >/dev/null && jq --version >/dev/null
 
 ARG KOVO_WORKER_SOURCE_HASH=unknown
 ARG KOVO_WORKER_SDK_VERSION=kovo_verify/v8
@@ -158,7 +172,9 @@ ENV PATH="/opt/kovo-venv/bin:/opt/kovo-worker/node_modules/.bin:/usr/local/bin:/
     TRIVY_DISABLE_TELEMETRY="true" \
     SEMGREP_SEND_METRICS="off" \
     OPENGREP_SEND_METRICS="off" \
-    PYTHONDONTWRITEBYTECODE="1"
+    PYTHONDONTWRITEBYTECODE="1" \
+    KOVO_EXAMPLES="/opt/kovo-examples" \
+    KOVO_SCRATCH="/tmp/kovo-scratch"
 
 USER 10001:10001
 # Build-time non-root invariant: fail build immediately if any worker/rule file is unreadable by

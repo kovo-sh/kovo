@@ -1,0 +1,309 @@
+/**
+ * Session `shell_exec`: real `/bin/bash -c <command>` inside the air-gapped worker container.
+ *
+ * - Own process group (`detached: true`); the whole group is SIGKILLed on bash exit OR timeout, so
+ *   backgrounded subshells never outlive the turn.
+ * - Sanitized env: only the allowlisted path/locale keys below ever reach the shell (zero host secrets).
+ * - Write-time disk spill: once combined stdout+stderr exceeds `maxInlineBytes`, the full raw output streams to
+ *   `<scratch>/outputs/turn-<seq>.txt` and the response carries head + tail + `outputPath` + `totalBytes`.
+ *
+ * Executables stay on the immutable rootfs (`/usr/local/bin/kovo-*`); `/tmp` is mounted `noexec`.
+ * Runtime imports are `node:*` only and protocol imports are type-only (Node type stripping in the image).
+ */
+import { spawn } from 'node:child_process'
+import { closeSync, existsSync, mkdirSync, openSync, statSync, writeSync } from 'node:fs'
+import { isAbsolute, join } from 'node:path'
+import type { ShellExecRequest, ShellExecResult } from './protocol.ts'
+
+export type { ShellExecRequest, ShellExecResult } from './protocol.ts'
+
+/** The only env keys a `shell_exec` child can ever observe. */
+export const SHELL_ENV_ALLOWLIST: readonly string[] = Object.freeze([
+  'PATH',
+  'HOME',
+  'TMPDIR',
+  'KOVO_REPO',
+  'KOVO_SURFACE',
+  'KOVO_EXAMPLES',
+  'KOVO_SCRATCH',
+  'KOVO_BROKER_SOCK',
+  'KOVO_BROKER_TOKEN_FILE',
+  'LANG',
+])
+
+const SHELL_BIN = '/bin/bash'
+const DEFAULT_PATH =
+  '/opt/kovo-venv/bin:/opt/kovo-worker/node_modules/.bin:/usr/local/bin:/usr/bin:/bin'
+const DEFAULT_SCRATCH = '/tmp/kovo-scratch'
+const DEFAULT_EXAMPLES = '/opt/kovo-examples'
+const DEFAULT_REPO = '/repos'
+/** Inline output budget (combined stdout+stderr) before the write-time spill engages. */
+export const DEFAULT_SHELL_INLINE_BYTES = 16_384
+const MIN_SHELL_INLINE_BYTES = 1_024
+/** Stays well below the bridge NDJSON IPC spill threshold so typical replies remain single-line. */
+const MAX_SHELL_INLINE_BYTES = 32_768
+/** Disk ceiling per spill file (worker tmpfs safety bound); hitting it is reported as `spillTruncated`. */
+const MAX_SHELL_SPILL_BYTES = 64 * 1024 * 1024
+const DEFAULT_SHELL_TIMEOUT_MS = 60_000
+const MIN_SHELL_TIMEOUT_MS = 1_000
+const MAX_SHELL_TIMEOUT_MS = 120_000
+const MAX_SHELL_COMMAND_BYTES = 256 * 1024
+const MAX_ENV_VALUE_BYTES = 4_096
+
+function clampInt(value: unknown, fallback: number, min: number, max: number): number {
+  const n = typeof value === 'number' && Number.isFinite(value) ? Math.trunc(value) : fallback
+  return Math.max(min, Math.min(n, max))
+}
+
+/** Allowlisted env for the shell: defaults, then the bridge's own allowlisted env, then validated request overrides. */
+export function buildShellEnv(
+  scratchDir: string,
+  overrides: Record<string, string> | undefined,
+  base: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
+  const env: Record<string, string> = {
+    PATH: DEFAULT_PATH,
+    HOME: '/tmp',
+    TMPDIR: scratchDir,
+    KOVO_SCRATCH: scratchDir,
+    KOVO_EXAMPLES: DEFAULT_EXAMPLES,
+    LANG: 'C.UTF-8',
+  }
+  for (const key of SHELL_ENV_ALLOWLIST) {
+    const value = base[key]
+    if (typeof value === 'string' && value && key !== 'KOVO_SCRATCH' && key !== 'TMPDIR')
+      env[key] = value
+  }
+  if (overrides !== undefined) {
+    if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides))
+      throw new Error('shell_exec env must be an object of strings.')
+    for (const [key, value] of Object.entries(overrides)) {
+      if (!SHELL_ENV_ALLOWLIST.includes(key))
+        throw new Error(`shell_exec env key "${key}" is not in the shell env allowlist.`)
+      if (
+        typeof value !== 'string' ||
+        value.includes('\0') ||
+        Buffer.byteLength(value) > MAX_ENV_VALUE_BYTES
+      ) {
+        throw new Error(
+          `shell_exec env value for "${key}" must be a string without NUL bytes (<= ${MAX_ENV_VALUE_BYTES} bytes).`,
+        )
+      }
+      env[key] = value
+    }
+  }
+  return env
+}
+
+/** SIGKILL the whole process group; ESRCH (group already gone) is the only tolerated failure. */
+function killProcessGroup(pid: number | undefined): void {
+  if (!pid) return
+  try {
+    process.kill(-pid, 'SIGKILL')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+  }
+}
+
+/** Interleaved stdout+stderr capture that switches to a disk spill once the inline budget is exceeded. */
+class OutputCapture {
+  readonly chunks: Array<{ stream: 'stdout' | 'stderr'; data: Buffer }> = []
+  totalBytes = 0
+  private inlineBytes = 0
+  private fd: number | null = null
+  private spillBytes = 0
+  spillTruncated = false
+  private head: Buffer[] = []
+  private headBytes = 0
+  private tail: Buffer = Buffer.alloc(0)
+  private readonly sliceBytes: number
+  private readonly maxInlineBytes: number
+  private readonly spillPath: () => string
+  outputPath: string | undefined
+
+  constructor(maxInlineBytes: number, spillPath: () => string) {
+    this.maxInlineBytes = maxInlineBytes
+    this.sliceBytes = Math.floor(maxInlineBytes / 2)
+    this.spillPath = spillPath
+  }
+
+  push(stream: 'stdout' | 'stderr', data: Buffer): void {
+    this.totalBytes += data.length
+    if (this.fd === null) {
+      this.chunks.push({ stream, data })
+      this.inlineBytes += data.length
+      if (this.inlineBytes <= this.maxInlineBytes) return
+      this.outputPath = this.spillPath()
+      this.fd = openSync(this.outputPath, 'w', 0o600)
+      for (const chunk of this.chunks.splice(0)) this.spill(chunk.data)
+      return
+    }
+    this.spill(data)
+  }
+
+  private spill(data: Buffer): void {
+    if (this.headBytes < this.sliceBytes) {
+      const part = data.subarray(0, this.sliceBytes - this.headBytes)
+      this.head.push(part)
+      this.headBytes += part.length
+    }
+    const joined = Buffer.concat([this.tail, data])
+    this.tail =
+      joined.length > this.sliceBytes ? joined.subarray(joined.length - this.sliceBytes) : joined
+    const room = MAX_SHELL_SPILL_BYTES - this.spillBytes
+    if (room <= 0) {
+      this.spillTruncated = true
+      return
+    }
+    const slice = data.length > room ? data.subarray(0, room) : data
+    if (slice.length < data.length) this.spillTruncated = true
+    writeSync(this.fd as number, slice)
+    this.spillBytes += slice.length
+  }
+
+  close(): void {
+    if (this.fd === null) return
+    closeSync(this.fd)
+    this.fd = null
+  }
+
+  get truncated(): boolean {
+    return this.outputPath !== undefined
+  }
+
+  streamText(stream: 'stdout' | 'stderr'): string {
+    return Buffer.concat(this.chunks.filter(c => c.stream === stream).map(c => c.data)).toString(
+      'utf8',
+    )
+  }
+
+  headText(): string {
+    return Buffer.concat(this.head).toString('utf8')
+  }
+
+  tailText(): string {
+    return this.tail.toString('utf8')
+  }
+}
+
+export interface ShellExecRunnerOptions {
+  /** Scratch root (default `$KOVO_SCRATCH` or `/tmp/kovo-scratch`); spills land in `<scratch>/outputs/`. */
+  scratchDir?: string
+}
+
+/** Session-scoped runner: `seq` numbers spill files per session (`turn-<seq>.txt`). */
+export function createShellExecRunner(options: ShellExecRunnerOptions = {}) {
+  const scratchDir = options.scratchDir ?? (process.env.KOVO_SCRATCH?.trim() || DEFAULT_SCRATCH)
+  let seq = 0
+
+  return function runShellExec(req: ShellExecRequest): Promise<ShellExecResult> {
+    if (typeof req.command !== 'string' || !req.command.trim())
+      throw new Error('shell_exec requires a non-empty command.')
+    if (Buffer.byteLength(req.command) > MAX_SHELL_COMMAND_BYTES)
+      throw new Error('shell_exec command exceeds the worker limit.')
+    mkdirSync(join(scratchDir, 'outputs'), { recursive: true, mode: 0o700 })
+    const env = buildShellEnv(scratchDir, req.env)
+    const cwd = resolveCwd(req.cwd, env, scratchDir)
+    const timeoutMs = clampInt(
+      req.timeoutMs,
+      DEFAULT_SHELL_TIMEOUT_MS,
+      MIN_SHELL_TIMEOUT_MS,
+      MAX_SHELL_TIMEOUT_MS,
+    )
+    const maxInlineBytes = clampInt(
+      req.maxInlineBytes,
+      DEFAULT_SHELL_INLINE_BYTES,
+      MIN_SHELL_INLINE_BYTES,
+      MAX_SHELL_INLINE_BYTES,
+    )
+    seq += 1
+    const turn = seq
+    const capture = new OutputCapture(maxInlineBytes, () =>
+      join(scratchDir, 'outputs', `turn-${turn}.txt`),
+    )
+    const startedAt = Date.now()
+
+    return new Promise((resolve, reject) => {
+      let timedOut = false
+      let settled = false
+      const child = spawn(SHELL_BIN, ['-c', req.command], {
+        cwd,
+        env,
+        detached: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      const timer = setTimeout(() => {
+        timedOut = true
+        killProcessGroup(child.pid)
+      }, timeoutMs)
+      const fail = (error: unknown) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        capture.close()
+        reject(error instanceof Error ? error : new Error('shell_exec failed.'))
+      }
+      const onData = (stream: 'stdout' | 'stderr') => (chunk: Buffer) => {
+        if (settled) return
+        try {
+          capture.push(stream, chunk)
+        } catch (error) {
+          killProcessGroup(child.pid)
+          fail(error)
+        }
+      }
+      child.stdout.on('data', onData('stdout'))
+      child.stderr.on('data', onData('stderr'))
+      // bash exiting does not close the pipes while a backgrounded descendant holds them: reap the group first.
+      child.once('exit', () => killProcessGroup(child.pid))
+      child.once('error', fail)
+      child.once('close', (code, signal) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        capture.close()
+        const base = {
+          exitCode: timedOut ? 124 : (code ?? 1),
+          signal: signal ?? null,
+          timedOut,
+          durationMs: Date.now() - startedAt,
+          totalBytes: capture.totalBytes,
+          truncated: capture.truncated,
+        }
+        if (!capture.truncated) {
+          resolve({
+            ...base,
+            stdout: capture.streamText('stdout'),
+            stderr: capture.streamText('stderr'),
+          })
+          return
+        }
+        resolve({
+          ...base,
+          stdout: '',
+          stderr: '',
+          head: capture.headText(),
+          tail: capture.tailText(),
+          outputPath: capture.outputPath,
+          ...(capture.spillTruncated ? { spillTruncated: true } : {}),
+        })
+      })
+    })
+  }
+}
+
+function resolveCwd(
+  requested: string | undefined,
+  env: Record<string, string>,
+  scratchDir: string,
+): string {
+  if (requested !== undefined) {
+    if (typeof requested !== 'string' || !isAbsolute(requested) || requested.includes('\0'))
+      throw new Error('shell_exec cwd must be an absolute path.')
+    if (!existsSync(requested) || !statSync(requested).isDirectory())
+      throw new Error('shell_exec cwd does not exist.')
+    return requested
+  }
+  const repo = env.KOVO_REPO || DEFAULT_REPO
+  return existsSync(repo) && statSync(repo).isDirectory() ? repo : scratchDir
+}
