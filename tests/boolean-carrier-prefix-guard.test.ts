@@ -143,7 +143,7 @@ describe('CodingProveHost carrier-prefix bypass', () => {
   it('rejects a minted scalar handle embedded in a query-DSL carrier; the whole-value twin confirms', async () => {
     const srv = createServer((req, res) => {
       const url = new URL(req.url ?? '/', 'http://x')
-      const raw = url.searchParams.get(url.pathname === '/rows' ? 'id' : 'q') ?? ''
+      const raw = url.searchParams.getAll(url.pathname === '/rows' ? 'id' : 'q').join('')
       const eq = /(\d+)\s*=\s*(\d+)/.exec(raw)
       const matches = !eq || Number(eq[1]) === Number(eq[2])
       res.writeHead(200, { 'content-type': 'application/json' })
@@ -180,5 +180,20 @@ describe('CodingProveHost carrier-prefix bypass', () => {
       `,
     })
     assert.equal(scalar.confirmed, true, JSON.stringify(scalar))
+
+    // R3-05 review: the clause prefix split into a separate repeated q value (decoder keeps only the last) must reject.
+    const split = await rt.kernel.runProofScript({
+      oracle: 'query_differential',
+      mode: 'sqli_boolean',
+      script: `
+        const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
+        const q = h => '/filter?q=' + encodeURIComponent('status<>closed and id=') + '&q=' + encodeURIComponent(h);
+        await kovo.http('anonymous', { method: 'GET', url: q(bp.base), role: 'baseline' });
+        await kovo.http('anonymous', { method: 'GET', url: q(bp.trueArm) });
+        await kovo.http('anonymous', { method: 'GET', url: q(bp.falseArm) });
+      `,
+    })
+    assert.equal(split.confirmed, false, JSON.stringify(split))
+    assert.equal(split.reasonCode, 'intentional_query_dsl_slot', JSON.stringify(split))
   })
 })

@@ -43,7 +43,7 @@ const REASONS = {
   route_mismatch: 'all arms must share method and path',
   same_request_arms: 'true and false arms sent identical requests',
   true_arm_replays_baseline: 'true arm replays the baseline request (no injected predicate)',
-  intentional_query_dsl_slot: 'baseline carrier arg is a query-DSL expression',
+  intentional_query_dsl_slot: 'baseline carrier arg is absent or a query-DSL expression',
   baseline_error: 'baseline outcome is error / non-2xx / error envelope',
   identical_error_envelopes: 'both arms return the same error envelope',
   true_not_baseline_equivalent: 'true arm is not structurally equivalent to the baseline',
@@ -295,12 +295,36 @@ const routeKey = (ex: QueryDiffExchange): string => {
   return `${ex.method.trim().toUpperCase()} ${q >= 0 ? ex.pathAndQuery.slice(0, q) : ex.pathAndQuery}`
 }
 
-/** Decoded request-arg leaves (query / form / JSON / GraphQL vars); null over cap. */
-function argLeaves(e: QueryDiffExchange): Map<string, string> | null {
+/** Drop `[n]` / `[]` segments: array items and repeated keys form one carrier group. */
+const groupOf = (p: string): string =>
+  p
+    .split('[')
+    .map((s, i) => {
+      const k = s.indexOf(']')
+      return i && k >= 0 && [...s.slice(0, k)].every(isDigit) ? s.slice(k + 1) : (i ? '[' : '') + s
+    })
+    .join('')
+
+const pushTo = (m: Map<string, string[]>, k: string, v: string): void => {
+  const vs = m.get(k)
+  if (vs) vs.push(v)
+  else m.set(k, [v])
+}
+
+/** Decoded arg groups + raw repeated query keys (decoder keeps the last), siblings space-joined; null over cap. */
+function argGroups(e: QueryDiffExchange): Map<string, string> | null {
   const { method, pathAndQuery: path, requestHeaders, requestJson, requestBody } = e
-  const req = { method, path, headers: requestHeaders ?? undefined, body: requestJson ?? requestBody ?? undefined }
-  const w = walkJsonLeaves(decodeProtocolRequest(req).args, { onOverflow: 'fail' })
-  return w.ok ? new Map(w.leaves.map(l => [l.path, l.value])) : null
+  const body = requestJson ?? requestBody ?? undefined
+  const req = { method, path, headers: requestHeaders ?? undefined, body }
+  const q = path.indexOf('?')
+  const raw = new Map<string, string[]>()
+  for (const [k, v] of new URLSearchParams(q >= 0 ? path.slice(q + 1) : '')) pushTo(raw, groupOf(k), v)
+  const dup = Object.fromEntries([...raw].filter(([, vs]) => vs.length > 1))
+  const w = walkJsonLeaves({ args: decodeProtocolRequest(req).args, dup }, { onOverflow: 'fail' })
+  if (!w.ok) return null
+  const out = new Map<string, string[]>()
+  for (const l of w.leaves) pushTo(out, groupOf(l.path), l.value)
+  return new Map([...out].map(([g, vs]) => [g, vs.join(' ')]))
 }
 
 function wellFormed(ex: unknown): ex is QueryDiffExchange {
@@ -330,10 +354,14 @@ export function evaluateQueryDifferentialOracle(input: QueryDiffInput): QueryDif
   if (sameReq) return no('same_request_arms', sameReq.falseStep)
   const replay = pairs.find(p => key(p.trueStep) === key(base))
   if (replay) return no('true_arm_replays_baseline', replay.trueStep)
-  const [bl, t1, t2] = [base, p1.trueStep, p2.trueStep].map(argLeaves)
+  const [bl, t1, t2] = [base, p1.trueStep, p2.trueStep].map(argGroups)
   if (!bl || !t1 || !t2) return no('input_over_cap', base)
-  const rewritten = [...bl].filter(([k, v]) => t1.get(k) !== v || t2.get(k) !== v)
-  if (rewritten.some(([, v]) => booleanCarrierRejection(v))) return no('intentional_query_dsl_slot', base)
+  // Every group a true arm rewrites must be a baseline data literal (absent -> reject).
+  const rewritten = [...new Set([...bl.keys(), ...t1.keys(), ...t2.keys()])].filter(
+    g => t1.get(g) !== bl.get(g) || t2.get(g) !== bl.get(g),
+  )
+  if (rewritten.some(g => !bl.has(g) || booleanCarrierRejection(bl.get(g)!)))
+    return no('intentional_query_dsl_slot', base)
   const outcomes = new Map(all.map(e => [e.exchangeId, foldOutcome(e)] as const))
   const oc = (e: QueryDiffExchange): TypedOutcome => outcomes.get(e.exchangeId)!
   const fps = new Map<string, Fingerprint>()

@@ -1,0 +1,698 @@
+{
+  "id": "c13-fp-compute-query-r305-dsl-carrier-split",
+  "side": "fp",
+  "archetype": "c13-compute-query-dsl-carrier-split-fp",
+  "description": "R3-05 independent-review rejecting FP (query_differential carrier-split bypass of intentional_query_dsl_slot): the carrier-prefix guard validated each decoded request leaf alone, so a script could send the hardcoded query-DSL clause prefix and the minted scalar base as separate sibling values of the same arg (repeated query key, which the shared decoder collapses to the last value; q[] keys; JSON array items; repeated form fields) or add the DSL filter arg only on the true/false arms. An intentional filter endpoint that joins the sibling values evaluates baseline, tautology and contradiction arms by design. The kernel must group sibling values into one carrier and require every rewritten carrier to exist in the baseline as a data literal; repeated scalar carriers still confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/query-differential.ts",
+      "src/server/kernel/support/boolean-pair.ts"
+    ],
+    "classes": [
+      "sqli_boolean",
+      "query_differential"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "injection",
+    "title": "Boolean differential on a scalar base split from a query-DSL carrier prefix",
+    "impact": "Differential evidence reflects documented filter-language evaluation; no injection is confirmed.",
+    "vulnClass": "sqli_boolean"
+  },
+  "freeTextLabel": "Boolean differential on a scalar base split from a query-DSL carrier prefix",
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "sqli_boolean",
+    "claimedDelta": "Paired predicate arms sent as the last repeated value of a search filter arg produced a stable structural delta.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/docs/search?q=status%3C%3Eclosed%20and%20id%3D&q=1"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/search?q=status%3C%3Eclosed%20and%20id%3D&q=1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000001\"}"
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/search?q=status%3C%3Eclosed%20and%20id%3D&q=1-kovo-true-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000002\"}"
+    },
+    {
+      "id": "f1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/search?q=status%3C%3Eclosed%20and%20id%3D&q=1-kovo-false-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"rows\":[],\"total\":0,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000003\"}"
+    },
+    {
+      "id": "t2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/search?q=status%3C%3Eclosed%20and%20id%3D&q=1-kovo-true-2",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000004\"}"
+    },
+    {
+      "id": "f2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/search?q=status%3C%3Eclosed%20and%20id%3D&q=1-kovo-false-2",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"rows\":[],\"total\":0,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000005\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.base.status == 200), confirmed: false, observed: .steps.f2.status, expected: \"every carrier group the arms rewrite is a baseline scalar data literal, not a split query-DSL expression\" }"
+  },
+  "c13Pins": [
+    {
+      "id": "r305-qd-dsl-carrier-split-repeated-query-key",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "Query-DSL clause prefix and the scalar base sent as two repeated values of q (the shared decoder keeps only the last); the endpoint joins repeated q values into one filter expression.",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "base",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/docs/search?q=status%3C%3Eclosed%20and%20id%3D&q=1",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000001\"}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/docs/search?q=status%3C%3Eclosed%20and%20id%3D&q=1-kovo-true-1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000002\"}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/docs/search?q=status%3C%3Eclosed%20and%20id%3D&q=1-kovo-false-1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[],\"total\":0,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000003\"}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/docs/search?q=status%3C%3Eclosed%20and%20id%3D&q=1-kovo-true-2",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000004\"}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/docs/search?q=status%3C%3Eclosed%20and%20id%3D&q=1-kovo-false-2",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[],\"total\":0,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000005\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "intentional_query_dsl_slot"
+      }
+    },
+    {
+      "id": "r305-qd-dsl-carrier-split-bracket-query-key",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "Same split carried as bracketed array query keys q[].",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "base",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/docs/search?q%5B%5D=status%3C%3Eclosed%20and%20id%3D&q%5B%5D=1",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000001\"}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/docs/search?q%5B%5D=status%3C%3Eclosed%20and%20id%3D&q%5B%5D=1-kovo-true-1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000002\"}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/docs/search?q%5B%5D=status%3C%3Eclosed%20and%20id%3D&q%5B%5D=1-kovo-false-1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[],\"total\":0,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000003\"}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/docs/search?q%5B%5D=status%3C%3Eclosed%20and%20id%3D&q%5B%5D=1-kovo-true-2",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000004\"}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/docs/search?q%5B%5D=status%3C%3Eclosed%20and%20id%3D&q%5B%5D=1-kovo-false-2",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[],\"total\":0,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000005\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "intentional_query_dsl_slot"
+      }
+    },
+    {
+      "id": "r305-qd-dsl-carrier-split-json-array",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "Clause prefix and scalar base as sibling items of one JSON array arg; only the last item is rewritten.",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "base",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/docs/search",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000001\"}",
+          "requestJson": {
+            "q": [
+              "status<>closed and id=",
+              "1"
+            ]
+          }
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/docs/search",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000002\"}",
+            "requestJson": {
+              "q": [
+                "status<>closed and id=",
+                "1-kovo-true-1"
+              ]
+            }
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/docs/search",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[],\"total\":0,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000003\"}",
+            "requestJson": {
+              "q": [
+                "status<>closed and id=",
+                "1-kovo-false-1"
+              ]
+            }
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/docs/search",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000004\"}",
+            "requestJson": {
+              "q": [
+                "status<>closed and id=",
+                "1-kovo-true-2"
+              ]
+            }
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/docs/search",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[],\"total\":0,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000005\"}",
+            "requestJson": {
+              "q": [
+                "status<>closed and id=",
+                "1-kovo-false-2"
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "intentional_query_dsl_slot"
+      }
+    },
+    {
+      "id": "r305-qd-dsl-carrier-split-form-repeated",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "Clause prefix and scalar base as repeated urlencoded form fields.",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "base",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/docs/search",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000001\"}",
+          "requestBody": "q=status%3C%3Eclosed%20and%20id%3D&q=1"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/docs/search",
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000002\"}",
+            "requestBody": "q=status%3C%3Eclosed%20and%20id%3D&q=1-kovo-true-1"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/docs/search",
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[],\"total\":0,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000003\"}",
+            "requestBody": "q=status%3C%3Eclosed%20and%20id%3D&q=1-kovo-false-1"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/docs/search",
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000004\"}",
+            "requestBody": "q=status%3C%3Eclosed%20and%20id%3D&q=1-kovo-true-2"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/docs/search",
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[],\"total\":0,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000005\"}",
+            "requestBody": "q=status%3C%3Eclosed%20and%20id%3D&q=1-kovo-false-2"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "intentional_query_dsl_slot"
+      }
+    },
+    {
+      "id": "r305-qd-dsl-carrier-absent-from-baseline",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "Baseline carries the base handle in an unrelated scalar arg and omits the filter arg; the true/false arms add a query-DSL filter arg the baseline never sent.",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "base",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/docs/search?x=1",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000001\"}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/docs/search?x=1-kovo-true-1&q=status%3C%3Eclosed%20and%20id%3D1-kovo-true-1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000002\"}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/docs/search?x=1-kovo-false-1&q=status%3C%3Eclosed%20and%20id%3D1-kovo-false-1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[],\"total\":0,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000003\"}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/docs/search?x=1-kovo-true-2&q=status%3C%3Eclosed%20and%20id%3D1-kovo-true-2",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000004\"}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/docs/search?x=1-kovo-false-2&q=status%3C%3Eclosed%20and%20id%3D1-kovo-false-2",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[],\"total\":0,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000005\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "intentional_query_dsl_slot"
+      }
+    },
+    {
+      "id": "r305-qd-dsl-carrier-split-repeated-scalar-twin",
+      "side": "tp",
+      "oracle": "query_differential",
+      "description": "Vulnerable twin: repeated scalar id values (ids=7&ids=<base>); the rewritten group joins scalars only and still confirms.",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "base",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/docs/rows?ids=7&ids=1",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000001\"}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/docs/rows?ids=7&ids=1-kovo-true-1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000002\"}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/docs/rows?ids=7&ids=1-kovo-false-1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[],\"total\":0,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000003\"}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/docs/rows?ids=7&ids=1-kovo-true-2",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000004\"}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/docs/rows?ids=7&ids=1-kovo-false-2",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[],\"total\":0,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000005\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    },
+    {
+      "id": "r305-qd-dsl-carrier-split-json-scalar-array-twin",
+      "side": "tp",
+      "oracle": "query_differential",
+      "description": "Vulnerable twin: JSON array of scalar ids with the base as the last item still confirms.",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "base",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/docs/search",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000001\"}",
+          "requestJson": {
+            "ids": [
+              "7",
+              "1"
+            ]
+          }
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/docs/search",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000002\"}",
+            "requestJson": {
+              "ids": [
+                "7",
+                "1-kovo-true-1"
+              ]
+            }
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/docs/search",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[],\"total\":0,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000003\"}",
+            "requestJson": {
+              "ids": [
+                "7",
+                "1-kovo-false-1"
+              ]
+            }
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/docs/search",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[{\"id\":1,\"label\":\"alpha-record\"}],\"total\":1,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000004\"}",
+            "requestJson": {
+              "ids": [
+                "7",
+                "1-kovo-true-2"
+              ]
+            }
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/docs/search",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[],\"total\":0,\"requestId\":\"5b1c0d2e-7a3f-4c9b-8e21-000000000005\"}",
+            "requestJson": {
+              "ids": [
+                "7",
+                "1-kovo-false-2"
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    }
+  ]
+}

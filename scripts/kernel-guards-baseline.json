@@ -7,7 +7,7 @@
   },
   "totals": {
     "manifestFiles": 103,
-    "totalBytes": 2892662,
+    "totalBytes": 2893751,
     "over35KB": 11,
     "over160CharLines": 477,
     "is2xxCopies": 0,
@@ -323,7 +323,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/kernel/oracles/query-differential.ts": {
-      "bytes": 15936,
+      "bytes": 17025,
       "longLines": 0,
       "maxLineLength": 115,
       "is2xxCopies": 0,
