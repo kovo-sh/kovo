@@ -4,9 +4,12 @@
  * Resolves every enabled, credentialed profile from `$KOVO_DATA_DIR` through Kovo's canonical `Store` +
  * `privateModelProfiles` loader (HMAC credential pin verification, `ORDER BY priority DESC`), skips profiles
  * whose circuit breaker is `open`, and narrows by an optional explicit name/model/endpoint filter. The
- * failover port walks that ordered pool when a provider reports an account/capacity failure (HTTP 402,
- * 429 / 5xx after the per-profile retry ladder, or a transport failure), so one unfunded provider never
- * strands a run while healthy higher- or lower-priority credits sit unused. Secrets never appear in errors.
+ * failover port walks that ordered pool when a provider reports an account/capacity/policy failure (HTTP 402,
+ * a per-request 403 policy rejection, 429 / 5xx after the per-profile retry ladder, or a transport failure),
+ * so one unfunded or flaky provider never strands a run while healthy lower-priority credits sit unused.
+ * Only account exhaustion (402) or a profile failing on back-to-back calls demotes it for the rest of the run;
+ * a one-off failure hops for that call alone, keeping the top profile (and its prompt cache) for every other
+ * caller. Secrets never appear in errors.
  */
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -30,9 +33,24 @@ export class LlmUpstreamHttpError extends Error {
   }
 }
 
-/** Provider-level failures where the next profile in the pool may still serve the same request. */
+/**
+ * Provider-level failures where the next profile in the pool may still serve the same request: transport (`0`),
+ * account exhaustion (402), a per-request provider policy rejection (403, e.g. a content filter), rate limiting
+ * (429, after the per-profile `Retry-After` ladder), and 5xx. HTTP 400 stays a request-level rejection.
+ */
 export function isProfileFailoverStatus(status: number): boolean {
-  return status === 0 || status === 402 || status === 429 || (status >= 500 && status <= 599)
+  return (
+    status === 0 ||
+    status === 402 ||
+    status === 403 ||
+    status === 429 ||
+    (status >= 500 && status <= 599)
+  )
+}
+
+/** Account-level exhaustion: the profile cannot serve ANY further call, so the pool demotes it at once. */
+function isAccountExhaustedStatus(status: number): boolean {
+  return status === 402
 }
 
 function toRuntimeProfileConfig(p: ResolvedModelProfile): RuntimeLlmProfileConfig {
@@ -90,7 +108,7 @@ export function resolveEnabledProfilesFromDataDir(
 }
 
 export interface FailoverLlmPortOptions {
-  /** Called once per pool hop with the failing status and the index of the newly active profile. */
+  /** Called once per pool hop with the failing status and the index of the profile the call hops to. */
   readonly onFailover?: (status: number, nextIndex: number) => void
   /** Pool-wide pre-call guard (e.g. the run USD budget) given the summed spend of every profile client. */
   readonly beforeCall?: (spendUsd: number) => void
@@ -98,8 +116,11 @@ export interface FailoverLlmPortOptions {
 
 /**
  * Wrap an ordered profile pool as one `RuntimeLlmPort`. Each profile keeps its own client (retry ladder,
- * egress allowlist, spend meter); a failover status advances to the next profile and the switch is sticky
- * for the rest of the run. Non-failover errors (budget, 4xx request rejections) propagate unchanged.
+ * egress allowlist, spend meter). Every call starts at the run's primary profile and walks down the pool on a
+ * failover status. The hop is per call unless the failure demotes the profile run-wide: account exhaustion
+ * (402), or a failover status on a profile whose previous call also failed (no success in between). Demotion
+ * only ever moves the primary forward. Non-failover errors (budget, HTTP 400 request rejections) and an
+ * exhausted pool propagate the failing error unchanged.
  */
 export function createFailoverLlmPort(
   configs: readonly RuntimeLlmProfileConfig[],
@@ -109,7 +130,9 @@ export function createFailoverLlmPort(
   const first = configs[0]
   if (!first) throw new Error('createFailoverLlmPort requires at least one model profile')
   const ports: RuntimeLlmPort[] = [createPort(first)]
-  let active = 0
+  // Per-profile "the most recent settled call failed" bit (one per configured profile, run-scoped).
+  const lastCallFailed: boolean[] = configs.map(() => false)
+  let primary = 0
   const portAt = (i: number): RuntimeLlmPort => {
     while (ports.length <= i) ports.push(createPort(configs[ports.length]!))
     return ports[i]!
@@ -117,23 +140,24 @@ export function createFailoverLlmPort(
   const spendUsd = (): number => ports.reduce((n, p) => n + p.spendUsd(), 0)
   return {
     get model(): string {
-      return portAt(active).model
+      return portAt(primary).model
     },
     calls: () => ports.reduce((n, p) => n + p.calls(), 0),
     spendUsd,
     async complete(req: RuntimeLlmRequest): Promise<RuntimeLlmResponse> {
       opts.beforeCall?.(spendUsd())
-      for (;;) {
+      for (let i = primary; ; i += 1) {
         try {
-          return await portAt(active).complete(req)
+          const out = await portAt(i).complete(req)
+          lastCallFailed[i] = false
+          return out
         } catch (err) {
-          const canHop =
-            err instanceof LlmUpstreamHttpError &&
-            isProfileFailoverStatus(err.status) &&
-            active + 1 < configs.length
-          if (!canHop) throw err
-          active += 1
-          opts.onFailover?.(err.status, active)
+          if (!(err instanceof LlmUpstreamHttpError) || !isProfileFailoverStatus(err.status)) throw err
+          const demote = isAccountExhaustedStatus(err.status) || lastCallFailed[i] === true
+          lastCallFailed[i] = true
+          if (demote && primary <= i && i + 1 < configs.length) primary = i + 1
+          if (i + 1 >= configs.length) throw err
+          opts.onFailover?.(err.status, i + 1)
         }
       }
     },

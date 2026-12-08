@@ -179,23 +179,99 @@ function fakePorts(failWith: Record<string, number>) {
 describe('createFailoverLlmPort', () => {
   const req = { messages: [{ role: 'user' as const, content: 'hi' }] }
 
-  for (const status of [402, 429, 503, 0]) {
-    test(`HTTP ${status} on the top profile fails over to the next and stays there`, async () => {
-      const { hits, create } = fakePorts({ a: status })
+  test('HTTP 402 (account exhaustion) on the top profile demotes it run-wide at once', async () => {
+    const { hits, create } = fakePorts({ a: 402 })
+    const hops: number[] = []
+    const port = createFailoverLlmPort([fakeConfig('a'), fakeConfig('b')], create, {
+      onFailover: (s, next) => hops.push(s, next),
+    })
+    assert.equal(port.model, 'a')
+    assert.equal((await port.complete(req)).model, 'b')
+    assert.equal((await port.complete(req)).model, 'b')
+    assert.deepEqual(hits, ['a', 'b', 'b'], 'the 402 demotion is sticky')
+    assert.deepEqual(hops, [402, 1])
+    assert.equal(port.model, 'b')
+    assert.equal(port.calls(), 2)
+    assert.equal(port.spendUsd(), 1)
+  })
+
+  for (const status of [403, 429, 503, 0]) {
+    test(`a one-off HTTP ${status} hops for that call only; the top profile stays primary`, async () => {
+      const hits: string[] = []
+      const failOnce = new Set(['a'])
+      const create = (config: RuntimeLlmProfileConfig): RuntimeLlmPort => {
+        let calls = 0
+        return {
+          model: config.model,
+          calls: () => calls,
+          spendUsd: () => 0,
+          async complete() {
+            hits.push(config.model)
+            if (failOnce.delete(config.model)) throw new LlmUpstreamHttpError(status, 'x')
+            calls += 1
+            return okResponse(config.model)
+          },
+        }
+      }
       const hops: number[] = []
       const port = createFailoverLlmPort([fakeConfig('a'), fakeConfig('b')], create, {
         onFailover: (s, next) => hops.push(s, next),
       })
-      assert.equal(port.model, 'a')
-      assert.equal((await port.complete(req)).model, 'b')
-      assert.equal((await port.complete(req)).model, 'b')
-      assert.deepEqual(hits, ['a', 'b', 'b'], 'the switch is sticky')
+      assert.equal((await port.complete(req)).model, 'b', 'the affected call is served by prio 2')
+      assert.equal(port.model, 'a', 'no run-wide demotion on a single failure')
+      assert.equal((await port.complete(req)).model, 'a')
+      assert.equal((await port.complete(req)).model, 'a')
+      assert.deepEqual(hits, ['a', 'b', 'a', 'a'])
       assert.deepEqual(hops, [status, 1])
-      assert.equal(port.model, 'b')
-      assert.equal(port.calls(), 2)
-      assert.equal(port.spendUsd(), 1)
     })
   }
+
+  test('a per-request 403 on the top profile never blocks concurrent unaffected calls', async () => {
+    const hits: string[] = []
+    const create = (config: RuntimeLlmProfileConfig): RuntimeLlmPort => ({
+      model: config.model,
+      calls: () => 0,
+      spendUsd: () => 0,
+      async complete(r: { messages: readonly { content?: string | null }[] }) {
+        hits.push(config.model)
+        const filtered = config.model === 'a' && r.messages[0]?.content === 'filtered'
+        if (filtered) throw new LlmUpstreamHttpError(403, 'policy')
+        return okResponse(config.model)
+      },
+    })
+    const port = createFailoverLlmPort([fakeConfig('a'), fakeConfig('b')], create)
+    const filtered = { messages: [{ role: 'user' as const, content: 'filtered' }] }
+    const outs = await Promise.all([port.complete(filtered), port.complete(req), port.complete(req)])
+    assert.deepEqual(
+      outs.map(o => o.model),
+      ['b', 'a', 'a'],
+    )
+    assert.equal(port.model, 'a')
+    // Unaffected calls succeed on `a` in between, so a later filtered call is still a one-off hop.
+    assert.equal((await port.complete(filtered)).model, 'b')
+    assert.equal(port.model, 'a')
+  })
+
+  test('back-to-back failover failures on one profile demote it run-wide', async () => {
+    const { hits, create } = fakePorts({ a: 403 })
+    const port = createFailoverLlmPort([fakeConfig('a'), fakeConfig('b')], create)
+    assert.equal((await port.complete(req)).model, 'b')
+    assert.equal(port.model, 'a', 'first failure: per-call hop only')
+    assert.equal((await port.complete(req)).model, 'b')
+    assert.equal(port.model, 'b', 'second consecutive failure demotes the profile')
+    assert.equal((await port.complete(req)).model, 'b')
+    assert.deepEqual(hits, ['a', 'b', 'a', 'b', 'b'])
+  })
+
+  test('HTTP 403 propagates when every profile in the pool rejects', async () => {
+    const { hits, create } = fakePorts({ a: 403, b: 403, c: 403 })
+    const port = createFailoverLlmPort([fakeConfig('a'), fakeConfig('b'), fakeConfig('c')], create)
+    await assert.rejects(
+      port.complete(req),
+      (e: unknown) => e instanceof LlmUpstreamHttpError && e.status === 403,
+    )
+    assert.deepEqual(hits, ['a', 'b', 'c'])
+  })
 
   test('request-level rejections (HTTP 400) and an exhausted pool propagate', async () => {
     const bad = fakePorts({ a: 400 })
@@ -380,6 +456,59 @@ describe('createKovoScanRuntime loopback LLM transport', () => {
       assert.equal(funded.bodies.length, 1)
       assert.equal(rt.llm?.model, 'or-loopback')
       assert.equal(rt.counters()['llm.profile_failovers'], 1)
+    } finally {
+      rt.dispose()
+    }
+  })
+
+  test('HTTP 429 retries on the same profile (Retry-After honored) before a per-call failover', async () => {
+    let azureHits = 0
+    const azure = await loopbackLlm((_body, res) => {
+      azureHits += 1
+      // Call 1: a burst that clears after one retry. Call 2: a sustained 429 that outlasts the ladder.
+      if (azureHits !== 2) {
+        res.writeHead(429, { 'content-type': 'application/json', 'retry-after': '0' })
+        res.end('{}')
+        return
+      }
+      sendJson(res, 200, OK_RESPONSES_BODY)
+    })
+    const fallback = await loopbackLlm((_body, res) => sendJson(res, 200, OK_RESPONSES_BODY))
+    const dir = mkdtempSync(join(tmpdir(), 'kovo-priority-pool-429-'))
+    tempDirs.push(dir)
+    const storage = new Store(dir, { autoRecover: false })
+    try {
+      const save = (name: string, endpoint: string, model: string, priority: number) =>
+        saveModelProfile(
+          { ...baseProfile, name, endpoint, model, priority, key: `sk-${priority}-loopback-429` },
+          storage,
+          { skipConnectionCheck: true },
+        )
+      await save('Azure 429 Loopback', azure.endpoint, 'azure-429', 400)
+      await save('Fallback 429 Loopback', fallback.endpoint, 'fallback-429', 300)
+    } finally {
+      storage.close()
+    }
+    const sleeps: number[] = []
+    const rt = createKovoScanRuntime({
+      target: 'http://127.0.0.1:9',
+      dataDir: dir,
+      llmFetchImpl: realFetch,
+      llmSleepMs: async (ms: number) => {
+        sleeps.push(ms)
+      },
+    })
+    try {
+      assert.equal((await rt.llm!.complete(req)).text, 'ok')
+      assert.equal(azure.bodies.length, 2, 'a burst 429 is retried on the same profile')
+      assert.equal(fallback.bodies.length, 0, 'a cleared burst never touches the pool')
+      assert.equal(rt.counters()['llm.profile_failovers'], undefined)
+      assert.equal((await rt.llm!.complete(req)).text, 'ok')
+      assert.ok(azure.bodies.length > 3, 'a sustained 429 exhausts the per-profile ladder first')
+      assert.equal(fallback.bodies.length, 1, 'then the call fails over to prio 300')
+      assert.equal(rt.counters()['llm.profile_failovers'], 1)
+      assert.equal(rt.llm?.model, 'azure-429', 'a single rate-limited call does not demote Azure')
+      assert.ok(sleeps.length >= 2 && sleeps.every(ms => ms > 0))
     } finally {
       rt.dispose()
     }

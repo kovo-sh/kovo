@@ -607,15 +607,44 @@ test('overflow guard checkpoints into a NEW bounded session at the registered ra
   assert.equal(f.counters.get('coding_swarm_accelerated.worker.stop.stuck_overflow'), 1)
 })
 
-test('fail closed: a worker provider failure aborts siblings and rejects the run', async () => {
-  const llm = scriptedLlm({}, 'session_and_state')
-  const f = fixture({ llm: llm.port })
+test('isolation: one worker provider failure retires that worker alone; siblings finish and score', async () => {
+  const proof = { name: 'run_proof_script', args: { oracle: 'tenancy_canary', script: 'v2' } }
+  const llm = scriptedLlm({ authz_tenancy: [{ calls: [proof] }] }, 'session_and_state')
+  const f = fixture({
+    llm: llm.port,
+    proofScript: input => ({ confirmed: true, oracle: input.oracle, round: 2, receiptId: 'r-1' }),
+  })
+  const before = scratchDirs()
+  const res = await run(f, 5, PER_PACKET)
+  const c = (name: string) => f.counters.get(`coding_swarm_accelerated.${name}`)
+  assert.equal(res.confirmedCount, 1, 'the healthy sibling confirmation is kept')
+  assert.ok(res.turnsUsed > 0)
+  assert.equal(c('worker.failed'), 1)
+  assert.equal(c('worker.failed_isolated'), 1)
+  assert.equal(c('stop.worker_failed'), undefined, 'one flake never aborts the run')
+  const healthy = new Set(llm.requests.map(r => r.area).filter(a => a !== 'session_and_state'))
+  assert.equal(healthy.size, PER_PACKET - 1, 'every sibling area still ran')
+  assert.equal(scratchDirs(), before, 'scratch removed')
+  assert.equal(f.flushes(), 1)
+})
+
+test('fail closed: a total outage (every worker fails) aborts and rejects the run', async () => {
+  const f = fixture({
+    llm: {
+      model: MODEL,
+      complete: async () => {
+        throw new Error('provider exploded')
+      },
+    },
+  })
   const before = scratchDirs()
   await assert.rejects(
-    run(f),
-    (err: unknown) => err instanceof AggregateError && /worker failure/.test(err.message),
+    run(f, 5, PER_PACKET),
+    (err: unknown) => err instanceof AggregateError && /all 4 worker\(s\) failed/.test(err.message),
   )
   assert.equal(f.counters.get('coding_swarm_accelerated.stop.worker_failed'), 1)
+  assert.equal(f.counters.get('coding_swarm_accelerated.worker.failed'), PER_PACKET)
+  assert.equal(f.counters.get('coding_swarm_accelerated.worker.failed_isolated'), undefined)
   assert.equal(scratchDirs(), before, 'scratch removed on failure too')
   assert.equal(f.flushes(), 1)
 })

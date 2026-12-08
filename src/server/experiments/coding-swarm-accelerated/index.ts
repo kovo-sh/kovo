@@ -14,8 +14,9 @@
  *      run-shared `SurfaceFrontier` (other area lenses, newly observed surface, sibling confirmations) until it is
  *      drained and the worker signals exhaustion on two consecutive passes, or the operator budget stops the run.
  *
- * Every scored confirmation is an `rt.kernel` verdict carrying a host-minted receipt id; any worker failure fails the
- * run closed. Spend is bounded by the operator budget (`cfg.budgetUsd` vs `telemetry.spendUsd()`, optional
+ * Every scored confirmation is an `rt.kernel` verdict carrying a host-minted receipt id. A worker that throws (e.g. an
+ * upstream LLM / transport failure) is retired alone and counted (`worker.failed`) while its siblings finish; only a
+ * total outage (every worker failed) fails the run closed as `worker_failed`. Spend is bounded by the operator budget (`cfg.budgetUsd` vs `telemetry.spendUsd()`, optional
  * `cfg.maxTurns`) through one shared gate + `AbortSignal`. Registers itself in the quarantined experiment registry on
  * import (same path as the sibling swarms); only `scripts/arena-race.ts` and tests import this module (1-way fence).
  * Exports nothing.
@@ -154,7 +155,8 @@ async function runCodingSwarmAccelerated(
           frontier,
           concurrency,
         },
-        () => stop('worker_failed'),
+        // Per-worker isolation: a failed worker retires alone; siblings keep the shared signal and finish the run.
+        () => counter('worker.failed'),
       )
       for (const r of results) {
         counter(`worker.${r.area}.turns`, r.turns)
@@ -165,11 +167,12 @@ async function runCodingSwarmAccelerated(
         counter('worker.checkpoints', r.checkpoints)
         counter(`worker.${r.area}.continuations`, r.continuations)
       }
-      if (failures.length > 0) {
-        counter('worker.failed', failures.length)
+      if (failures.length > 0 && results.length > 0) counter('worker.failed_isolated', failures.length)
+      if (failures.length > 0 && results.length === 0) {
+        stop('worker_failed')
         throw new AggregateError(
           failures,
-          `${CODING_SWARM_ACCELERATED_ID}: ${failures.length} worker failure(s) (${results.length} settled); aborted`,
+          `${CODING_SWARM_ACCELERATED_ID}: all ${failures.length} worker(s) failed (total outage); aborted`,
         )
       }
     } finally {
