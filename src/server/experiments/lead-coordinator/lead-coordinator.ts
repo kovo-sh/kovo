@@ -368,7 +368,8 @@ async function seedFromRepo(
 /**
  * Seed route operations and facts from the host-projected `/surface/` (`rt.surface`): projected wire templates
  * (replay-confirmed templates seed first and post which personas got the 2xx), ledger-backed live role-denial pairs,
- * and (accelerated white-box) where repo tests exercise each route plus what the mining ceilings left unmined.
+ * (accelerated white-box) where repo tests exercise each route plus what the mining ceilings left unmined, and the
+ * repo priority hints (release-diff / variant-sibling focus files, pre-computed advisory variant leads).
  */
 function seedFromSurface(
   ctx: SliceContext,
@@ -413,6 +414,24 @@ function seedFromSurface(
           ? `live_2xx=${r.live2xxPersonas.join(',')}`
           : 'replay_unconfirmed',
       ].join(' '),
+    })
+  }
+  // Repo priority hints (advisory): ordered release-diff / variant-sibling focus files and pre-computed variant leads.
+  surface.priorityHints.focus.forEach((file, rank) => {
+    ctx.board.post({
+      kind: 'repo_fact',
+      sliceId: 'bootstrap',
+      area: '/',
+      note: `priority_focus=${file} rank=${rank + 1}`,
+    })
+  })
+  for (const lead of surface.priorityHints.variantLeads) {
+    ctx.board.post({
+      kind: 'repo_fact',
+      sliceId: 'bootstrap',
+      area: '/',
+      priority: lead.status === 'unpatched' ? 'high' : 'normal',
+      note: `variant_lead sibling=${lead.sibling} patched=${lead.patchedFile} status=${lead.status} score=${lead.score}`,
     })
   }
   const cov = surface.miningCoverage

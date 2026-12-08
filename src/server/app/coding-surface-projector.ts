@@ -22,6 +22,7 @@ import { isAbsolute, join } from 'node:path'
 import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
 import type {
   RuntimeSurfaceMiningCoverage,
+  RuntimeSurfacePriorityHints,
   RuntimeSurfaceRoleDenial,
   RuntimeSurfaceSnapshot,
   RuntimeSurfaceTemplate,
@@ -297,6 +298,7 @@ function projectGitPriority(
 }
 
 const VARIANT_LEADS_SCHEMA = 'kovo-ghsa-variant-leads/v1'
+const GIT_PRIORITY_SCHEMA: GitPrioritySurface['schema'] = 'kovo.git-priority-hints/v1'
 const L = 'ghsa-variant-leads.json'
 
 function nullableStr(row: Record<string, unknown>, key: string): string | null {
@@ -510,5 +512,45 @@ export function readCodingSurface(dir: string): RuntimeSurfaceSnapshot {
     roleDenials,
     testRoutes,
     miningCoverage: sinkMap ? miningCoverage(sinkMap, M) : null,
+    priorityHints: readPriorityHints(dir, target),
+  }
+}
+
+/** Reads back the priority docs `target.json` `priorityHints` says were written (a recorded doc must parse). */
+function readPriorityHints(
+  dir: string,
+  target: Record<string, unknown>,
+): RuntimeSurfacePriorityHints {
+  const G = 'git-priority-hints.json'
+  const hints = target.priorityHints
+  if (!hints || typeof hints !== 'object' || Array.isArray(hints)) {
+    throw new Error(`coding surface: target.json 'priorityHints' must be an object`)
+  }
+  const { gitPriorityHints, ghsaVariantLeads } = hints as Record<string, unknown>
+  const readJson = (name: string): Record<string, unknown> => {
+    const doc: unknown = JSON.parse(readFileSync(join(dir, name), 'utf8'))
+    if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
+      throw new Error(`coding surface: ${name} must be a JSON object`)
+    }
+    return doc as Record<string, unknown>
+  }
+  const git = gitPriorityHints === null ? null : readJson(G)
+  if (git && git.schema !== GIT_PRIORITY_SCHEMA) {
+    throw new Error(`coding surface: ${G} is not a ${GIT_PRIORITY_SCHEMA} document`)
+  }
+  const leads = ghsaVariantLeads === null ? null : readJson(L)
+  if (leads && leads.schema !== VARIANT_LEADS_SCHEMA) {
+    throw new Error(`coding surface: ${L} is not a ${VARIANT_LEADS_SCHEMA} document`)
+  }
+  return {
+    focus: git ? strList(git, 'focus', G) : [],
+    variantLeads: leads
+      ? rows(leads, 'leads', L).map(r => ({
+          sibling: str(r, 'sibling', L),
+          patchedFile: str(r, 'patchedFile', L),
+          status: str(r, 'status', L),
+          score: finite(r, 'score'),
+        }))
+      : [],
   }
 }

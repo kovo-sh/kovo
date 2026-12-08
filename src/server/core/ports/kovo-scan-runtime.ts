@@ -87,6 +87,23 @@ export interface RuntimeSurfaceMiningCoverage {
   readonly unreadableFiles: number
 }
 
+/** A validated pre-computed advisory variant lead (`/surface/ghsa-variant-leads.json`): an unedited sibling file. */
+export interface RuntimeSurfaceVariantLead {
+  /** Repo-relative sibling file that shares structure with a patched file. */
+  readonly sibling: string
+  /** Repo-relative file the advisory fix patched. */
+  readonly patchedFile: string
+  readonly status: string
+  readonly score: number
+}
+
+/** Repo priority hints (`/surface/git-priority-hints.json` + `/surface/ghsa-variant-leads.json`); advisory only. */
+export interface RuntimeSurfacePriorityHints {
+  /** Ordered repo-relative review focus: release-diff files, then unedited fix-commit variant siblings. */
+  readonly focus: readonly string[]
+  readonly variantLeads: readonly RuntimeSurfaceVariantLead[]
+}
+
 /** Parsed secret-free `/surface/` projection the host wrote for this run. */
 export interface RuntimeSurfaceSnapshot {
   readonly templates: readonly RuntimeSurfaceTemplate[]
@@ -94,6 +111,8 @@ export interface RuntimeSurfaceSnapshot {
   readonly testRoutes: readonly RuntimeSurfaceTestRoute[]
   /** `null` unless the projection mined a mounted repository (accelerated white-box). */
   readonly miningCoverage: RuntimeSurfaceMiningCoverage | null
+  /** Empty lists when the repo is not a git checkout (or black-box) and no variant-leads file was configured. */
+  readonly priorityHints: RuntimeSurfacePriorityHints
 }
 
 export type ProofScriptErrorClass = 'sandbox_timeout' | 'http_error' | 'script_error'

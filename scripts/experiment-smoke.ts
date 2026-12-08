@@ -5,6 +5,7 @@
  *   node scripts/experiment-smoke.ts --engine <id> [--target <url>] [--twin <url>] [--personas-json <path>]
  *        [--telemetry-json <path>] [--no-llm] [--dry-run] [--json] [--window-ms <ms>] [--budget-usd <usd>]
  *        [--data-dir <dir>] [--repo-dir <dir>] [--surface-mode minimal|accelerated] [--surface-dir <dir>]
+ *        [--since-ref <git-ref>] [--variant-leads <ghsa-variant-leads.json>]
  *
  * Six structural plumbing invariants — never recall — evaluated by the pure `evaluateSmokeLiveness`:
  *   1. process_clean_exit             exitCode === 0 && uncaughtErrors === 0 (no crash, hang, unhandled egress denial);
@@ -27,7 +28,9 @@
  * `/surface/` directory through the runtime host. `--surface-mode accelerated` with `--repo-dir` mines repo integration
  * tests and, on live runs, safely replays them through the runtime broker across the `--personas-json` personas;
  * without `--repo-dir` the projection is black-box. The engine reads the projection back through `rt.surface`. Live
- * runs pass `--data-dir` (model profile + credentials) and `--repo-dir` to `createKovoScanRuntime`.
+ * runs pass `--data-dir` (model profile + credentials) and `--repo-dir` to `createKovoScanRuntime`. `--since-ref`
+ * sets the release-diff base of `git-priority-hints.json` (default: the previous tag); `--variant-leads` projects a
+ * pre-computed `ghsa-variant-leads.json` (default: `KOVO_VARIANT_LEADS_PATH`).
  * Exit codes: 0 = alive, 1 = a liveness invariant failed, 2 = usage / malformed input.
  */
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -225,6 +228,8 @@ export interface SmokeOptions {
   repoDir: string | null
   surfaceMode: SurfaceMode
   surfaceDir: string | null
+  sinceRef: string | null
+  variantLeadsPath: string | null
 }
 
 export function parseSmokeArgs(argv: readonly string[]): SmokeOptions {
@@ -243,6 +248,8 @@ export function parseSmokeArgs(argv: readonly string[]): SmokeOptions {
     repoDir: null,
     surfaceMode: 'minimal',
     surfaceDir: null,
+    sinceRef: null,
+    variantLeadsPath: null,
   }
   const value = (i: number, flag: string): string => {
     const v = argv[i + 1]
@@ -270,6 +277,8 @@ export function parseSmokeArgs(argv: readonly string[]): SmokeOptions {
     else if (a === '--data-dir') opts.dataDir = resolve(value(i++, a))
     else if (a === '--repo-dir') opts.repoDir = resolve(value(i++, a))
     else if (a === '--surface-dir') opts.surfaceDir = resolve(value(i++, a))
+    else if (a === '--since-ref') opts.sinceRef = value(i++, a)
+    else if (a === '--variant-leads') opts.variantLeadsPath = resolve(value(i++, a))
     else if (a === '--surface-mode') {
       const mode = value(i++, a)
       if (!SURFACE_MODES.includes(mode as SurfaceMode))
@@ -369,6 +378,17 @@ export function removeSurfaceDir(dir: string): void {
   }
 }
 
+/** Priority-hint inputs of `rt.projectSurface` (`--since-ref`, `--variant-leads`); unset flags keep the defaults. */
+function priorityHintSpec(opts: Pick<SmokeOptions, 'sinceRef' | 'variantLeadsPath'>): {
+  sinceRef?: string
+  variantLeadsPath?: string
+} {
+  return {
+    ...(opts.sinceRef !== null ? { sinceRef: opts.sinceRef } : {}),
+    ...(opts.variantLeadsPath !== null ? { variantLeadsPath: opts.variantLeadsPath } : {}),
+  }
+}
+
 /** Dry-run projection (no replay, no engine): only when `--surface-dir` is set. */
 async function projectDryRunSurface(
   opts: SmokeOptions,
@@ -381,6 +401,7 @@ async function projectDryRunSurface(
       outDir: opts.surfaceDir,
       mode: opts.surfaceMode,
       replay: false,
+      ...priorityHintSpec(opts),
     })
   } finally {
     rt.dispose()
@@ -395,7 +416,16 @@ async function microRun(
   engineId: string,
   target: string,
   personas: Readonly<Record<string, RuntimePersonaWire>>,
-  opts: Pick<SmokeOptions, 'budgetUsd' | 'dataDir' | 'repoDir' | 'surfaceDir' | 'surfaceMode'>,
+  opts: Pick<
+    SmokeOptions,
+    | 'budgetUsd'
+    | 'dataDir'
+    | 'repoDir'
+    | 'surfaceDir'
+    | 'surfaceMode'
+    | 'sinceRef'
+    | 'variantLeadsPath'
+  >,
   twin: boolean,
 ): Promise<MicroRunObservation & { surface: ProjectCodingSurfaceResult }> {
   const budgetUsd = opts.budgetUsd
@@ -440,6 +470,7 @@ async function microRun(
       outDir: tempSurfaceDir ?? opts.surfaceDir!,
       mode: opts.surfaceMode,
       replay: true,
+      ...priorityHintSpec(opts),
     })
     const result = await engine.run(instrumented, { target, budgetUsd })
     const counters = rt.counters()

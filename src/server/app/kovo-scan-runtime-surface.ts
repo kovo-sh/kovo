@@ -33,6 +33,10 @@ export interface RuntimeSurfaceSpec {
   readonly mode: SurfaceMode
   /** Safe phased replay of mined repo-test templates through the broker (accelerated + repo only). */
   readonly replay: boolean
+  /** Release-diff base ref for `git-priority-hints.json`; omitted => the nearest tag strictly before HEAD. */
+  readonly sinceRef?: string
+  /** Pre-computed `ghsa-variant-leads.json`; omitted => `KOVO_VARIANT_LEADS_PATH`; neither => not projected. */
+  readonly variantLeadsPath?: string
 }
 
 export interface RuntimeSurfaceDeps {
@@ -94,6 +98,8 @@ export function createRuntimeSurfaceBinding(deps: RuntimeSurfaceDeps): RuntimeSu
         mode: spec.mode,
         capturedWireTemplates: deps.listTemplates(),
         ...(spec.replay ? { replayClients: clientsFor } : {}),
+        ...(spec.sinceRef !== undefined ? { sinceRef: spec.sinceRef } : {}),
+        ...(spec.variantLeadsPath !== undefined ? { variantLeadsPath: spec.variantLeadsPath } : {}),
         readRoleDenials: () =>
           deps.rolePairs().map(p => ({
             method: p.method,
@@ -128,8 +134,37 @@ export function createRuntimeSurfaceBinding(deps: RuntimeSurfaceDeps): RuntimeSu
           deps.bump(`surface.replay.phase.${p.phase}.templates`, p.templates)
         }
       }
+      bumpPriorityHints(deps.bump, result)
       return result
     },
     read: () => (dir === null ? null : readCodingSurface(dir)),
+  }
+}
+
+/**
+ * Secret-free priority-hint telemetry: projection counts, every git-hint ceiling truncation, and each structured
+ * skip reason (`surface.git_priority.<stage>_reason.<reason>`) so an unprojected release diff is never silent.
+ */
+function bumpPriorityHints(
+  bump: RuntimeSurfaceDeps['bump'],
+  result: ProjectCodingSurfaceResult,
+): void {
+  const git = result.gitPriority
+  if (git) {
+    if (git.written) bump('surface.git_priority.projected')
+    bump('surface.git_priority.release_diff_files', git.releaseDiffFiles)
+    bump('surface.git_priority.fix_commits', git.fixCommits)
+    bump('surface.git_priority.variant_siblings', git.variantSiblings)
+    bump('surface.git_priority.focus', git.focus)
+    bump('surface.git_priority.truncated', git.truncated)
+    if (git.releaseDiffReason !== null)
+      bump(`surface.git_priority.release_diff_reason.${git.releaseDiffReason}`)
+    if (git.fixVariantsReason !== null)
+      bump(`surface.git_priority.fix_variants_reason.${git.fixVariantsReason}`)
+  }
+  if (result.variantLeads) {
+    bump('surface.variant_leads.projected')
+    bump('surface.variant_leads.leads', result.variantLeads.leads)
+    bump('surface.variant_leads.unpatched', result.variantLeads.unpatchedLeads)
   }
 }
