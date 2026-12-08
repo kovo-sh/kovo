@@ -35,7 +35,8 @@ test('response view: ok, case-insensitive headers / header(), location fallback,
     headers: {
       Location: '/next',
       'Content-Type': 'text/html',
-      'set-cookie': 'sid=abc123; Path=/; HttpOnly\nprefs="dark"; Expires=Mon, 01 Jan 2035 00:00:00 GMT',
+      'set-cookie':
+        'sid=abc123; Path=/; HttpOnly\nprefs="dark"; Expires=Mon, 01 Jan 2035 00:00:00 GMT',
     },
   })
   assert.equal(r.ok, false)
@@ -52,7 +53,9 @@ test('response view: ok, case-insensitive headers / header(), location fallback,
   assert.equal(action.location, '/done;push')
   assert.equal(res().location, null)
   // Comma-joined Set-Cookie lines split without breaking an `Expires=` date.
-  const joined = res({ headers: { 'set-cookie': 'a=1; Expires=Tue, 02 Jan 2035 00:00:00 GMT, b=2' } })
+  const joined = res({
+    headers: { 'set-cookie': 'a=1; Expires=Tue, 02 Jan 2035 00:00:00 GMT, b=2' },
+  })
   assert.deepEqual({ ...joined.cookies }, { a: '1', b: '2' })
 })
 
@@ -64,7 +67,10 @@ test('response view: json() parses JSON and auto-decodes RSC Flight; malformed b
   })
   assert.deepEqual(flight.json(), { owner: 'u-2', items: [1, 2] })
   assert.equal(res({ body: '<html>' }).json(), undefined)
-  assert.equal(res({ body: '{broken', headers: { 'content-type': 'application/json' } }).json(), undefined)
+  assert.equal(
+    res({ body: '{broken', headers: { 'content-type': 'application/json' } }).json(),
+    undefined,
+  )
 })
 
 test('response view: match(), input() and meta() extract from HTML', () => {
@@ -111,11 +117,16 @@ test('multipartParts carry non-UTF-8 PNG bytes byte-exact through the broker byt
   assert.ok((staged.body as Buffer).includes(PNG), 'PNG magic + high bytes arrive unmodified')
   assert.match(headers['content-type'] ?? '', /^multipart\/form-data; boundary=/)
   // The legacy byte body accepts the same aliases through the one parse path.
-  assert.ok(buildMultipartBody([{ name: 'f', contentBase64: PNG.toString('base64') }]).bytes.includes(PNG))
+  assert.ok(
+    buildMultipartBody([{ name: 'f', contentBase64: PNG.toString('base64') }]).bytes.includes(PNG),
+  )
   // Canonical bodyBase64: whitespace-tolerant input, canonical output, empty fails closed.
   const b64 = PNG.toString('base64')
   assert.equal(canonicalBodyBase64(`${b64.slice(0, 4)}\n${b64.slice(4)}`), b64)
-  assert.throws(() => canonicalBodyBase64(''), (e: unknown) => (e as ProveHttpBodyError).reasonCode === 'invalid_base64')
+  assert.throws(
+    () => canonicalBodyBase64(''),
+    (e: unknown) => (e as ProveHttpBodyError).reasonCode === 'invalid_base64',
+  )
 })
 
 test('multipart file-path forms and ambiguous parts fail closed', () => {
@@ -128,15 +139,42 @@ test('multipart file-path forms and ambiguous parts fail closed', () => {
     }
     return 'no_error'
   }
-  assert.equal(code(() => buildMultipartParts([{ name: 'f', value: '@/etc/hosts' }])), 'sandbox_api_misuse')
-  assert.equal(code(() => buildMultipartParts([{ name: 'f', content: '@./local.bin' }])), 'sandbox_api_misuse')
-  assert.equal(code(() => buildMultipartParts([{ name: 'f', filePath: '/tmp/x' }])), 'sandbox_api_misuse')
-  assert.equal(code(() => buildMultipartBody([{ name: 'f', filePath: '/tmp/x' }])), 'sandbox_api_misuse')
-  assert.equal(code(() => buildMultipartParts([{ name: 'f', value: 'a', base64: 'YQ==' }])), 'invalid_multipart')
-  assert.equal(code(() => buildMultipartParts([{ name: 'f', value: 'a', content: 'b' }])), 'invalid_multipart')
-  assert.equal(code(() => buildMultipartParts([{ name: 'f', contentBase64: '%%%' }])), 'invalid_base64')
-  assert.equal(code(() => buildMultipartParts([])), 'invalid_multipart')
-  assert.equal(code(() => buildMultipartParts([{ name: 'handle', value: '@alice' }])), 'no_error')
+  assert.equal(
+    code(() => buildMultipartParts([{ name: 'f', value: '@/etc/hosts' }])),
+    'sandbox_api_misuse',
+  )
+  assert.equal(
+    code(() => buildMultipartParts([{ name: 'f', content: '@./local.bin' }])),
+    'sandbox_api_misuse',
+  )
+  assert.equal(
+    code(() => buildMultipartParts([{ name: 'f', filePath: '/tmp/x' }])),
+    'sandbox_api_misuse',
+  )
+  assert.equal(
+    code(() => buildMultipartBody([{ name: 'f', filePath: '/tmp/x' }])),
+    'sandbox_api_misuse',
+  )
+  assert.equal(
+    code(() => buildMultipartParts([{ name: 'f', value: 'a', base64: 'YQ==' }])),
+    'invalid_multipart',
+  )
+  assert.equal(
+    code(() => buildMultipartParts([{ name: 'f', value: 'a', content: 'b' }])),
+    'invalid_multipart',
+  )
+  assert.equal(
+    code(() => buildMultipartParts([{ name: 'f', contentBase64: '%%%' }])),
+    'invalid_base64',
+  )
+  assert.equal(
+    code(() => buildMultipartParts([])),
+    'invalid_multipart',
+  )
+  assert.equal(
+    code(() => buildMultipartParts([{ name: 'handle', value: '@alice' }])),
+    'no_error',
+  )
 })
 
 const scope = {
@@ -167,7 +205,13 @@ test('kovo.ws accepts (persona, url), (persona, req) and ({ persona, ... }) with
 
 test('kovo.ws misuse fails closed with the usage signature', () => {
   const bad = (fn: () => unknown): void =>
-    assert.throws(fn, (e: unknown) => e instanceof ProveWsRequestError && e.code === 'invalid_request' && /Usage:/.test(e.message))
+    assert.throws(
+      fn,
+      (e: unknown) =>
+        e instanceof ProveWsRequestError &&
+        e.code === 'invalid_request' &&
+        /Usage:/.test(e.message),
+    )
   bad(() => normalizeProveWsCall('alice', 42))
   bad(() => normalizeProveWsCall('alice', { url: '' }))
   bad(() => normalizeProveWsCall('alice', { url: '/ws', persona: 'bob' }))
@@ -178,7 +222,12 @@ test('kovo.ws misuse fails closed with the usage signature', () => {
   assert.throws(
     () =>
       planProveWebsocket(
-        { url: '/graphql', protocol: 'graphql-ws', subscribeMessage: 'subscription { a }', messages: ['x'] },
+        {
+          url: '/graphql',
+          protocol: 'graphql-ws',
+          subscribeMessage: 'subscription { a }',
+          messages: ['x'],
+        },
         scope,
         t => t,
       ),

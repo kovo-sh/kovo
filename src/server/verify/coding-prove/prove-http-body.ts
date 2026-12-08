@@ -111,7 +111,8 @@ function fileRefMisuse(field: string): ProveHttpBodyError {
 
 function parsePart(raw: unknown, index: number): ParsedPart {
   const at = `multipart[${index}]`
-  if (!isPlainObject(raw)) throw new ProveHttpBodyError('invalid_multipart', `${at} must be an object`)
+  if (!isPlainObject(raw))
+    throw new ProveHttpBodyError('invalid_multipart', `${at} must be an object`)
   for (const key of Object.keys(raw)) {
     if (key === 'filePath') throw fileRefMisuse(`${at}.${key}`)
     if (!PART_KEYS.has(key)) {
@@ -220,7 +221,9 @@ export function buildMultipartParts(parts: unknown): readonly ProveMultipartWire
     parsed.map(p =>
       Object.freeze({
         name: p.name,
-        ...(p.text !== undefined ? { value: p.text } : { contentBase64: p.bytes.toString('base64') }),
+        ...(p.text !== undefined
+          ? { value: p.text }
+          : { contentBase64: p.bytes.toString('base64') }),
         ...(p.filename !== undefined ? { filename: p.filename } : {}),
         ...(p.contentType !== undefined ? { contentType: p.contentType } : {}),
       }),

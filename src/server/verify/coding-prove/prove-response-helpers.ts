@@ -60,12 +60,14 @@ function normalizeHeaders(raw: ProveRawResponse['headers']): Readonly<Record<str
   for (const [k, v] of Object.entries(raw ?? {})) {
     const key = k.toLowerCase()
     const val = String(v)
-    out[key] = out[key] === undefined ? val : `${out[key]}${key === 'set-cookie' ? '\n' : ', '}${val}`
+    out[key] =
+      out[key] === undefined ? val : `${out[key]}${key === 'set-cookie' ? '\n' : ', '}${val}`
   }
   const frozen = Object.freeze(out)
   return new Proxy(frozen, {
     get: (t, p) => (typeof p === 'string' ? t[p.toLowerCase()] : undefined),
-    has: (t, p) => typeof p === 'string' && Object.prototype.hasOwnProperty.call(t, p.toLowerCase()),
+    has: (t, p) =>
+      typeof p === 'string' && Object.prototype.hasOwnProperty.call(t, p.toLowerCase()),
   })
 }
 
@@ -77,7 +79,11 @@ function parseCookies(setCookie: string | undefined): Readonly<Record<string, st
     if (eq <= 0) continue
     const name = pair.slice(0, eq).trim()
     const value = pair.slice(eq + 1).trim()
-    if (name) out[name] = value.length >= 2 && value.startsWith('"') && value.endsWith('"') ? value.slice(1, -1) : value
+    if (name)
+      out[name] =
+        value.length >= 2 && value.startsWith('"') && value.endsWith('"')
+          ? value.slice(1, -1)
+          : value
   }
   return Object.freeze(out)
 }
@@ -89,7 +95,8 @@ function tagAttributes(html: string, tag: 'input' | 'meta'): Record<string, stri
     const attrs: Record<string, string> = Object.create(null) as Record<string, string>
     for (const a of (m[1] ?? '').matchAll(TAG_ATTR_RE)) {
       const name = (a[1] ?? '').toLowerCase()
-      if (name && attrs[name] === undefined) attrs[name] = decodeEntities(a[2] ?? a[3] ?? a[4] ?? '')
+      if (name && attrs[name] === undefined)
+        attrs[name] = decodeEntities(a[2] ?? a[3] ?? a[4] ?? '')
     }
     out.push(attrs)
   }
@@ -147,6 +154,8 @@ export function buildProveResponseHelpers(raw: ProveRawResponse): ProveResponseV
     input: (name: string | RegExp): string | null =>
       tagAttributes(body, 'input').find(a => nameMatches(name, a['name']))?.['value'] ?? null,
     meta: (name: string): string | null =>
-      tagAttributes(body, 'meta').find(a => a['name'] === name || a['property'] === name)?.['content'] ?? null,
+      tagAttributes(body, 'meta').find(a => a['name'] === name || a['property'] === name)?.[
+        'content'
+      ] ?? null,
   })
 }

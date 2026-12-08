@@ -107,13 +107,15 @@ export function normalizeProveWsCall(first: unknown, second?: unknown): CodingPr
     throw wsMisuse('url must be a non-empty string')
   }
   for (const key of ['persona', 'protocol', 'role'] as const) {
-    if (raw[key] !== undefined && typeof raw[key] !== 'string') throw wsMisuse(`"${key}" must be a string`)
+    if (raw[key] !== undefined && typeof raw[key] !== 'string')
+      throw wsMisuse(`"${key}" must be a string`)
   }
   if (raw['messages'] !== undefined && !Array.isArray(raw['messages'])) {
     throw wsMisuse('"messages" must be an array of frames')
   }
   const rawHeaders = raw['headers']
-  if (rawHeaders !== undefined && !isPlainRecord(rawHeaders)) throw wsMisuse('"headers" must be a plain object')
+  if (rawHeaders !== undefined && !isPlainRecord(rawHeaders))
+    throw wsMisuse('"headers" must be a plain object')
   const headers = rawHeaders
     ? Object.freeze(Object.fromEntries(Object.entries(rawHeaders).map(([k, v]) => [k, String(v)])))
     : undefined
@@ -126,7 +128,9 @@ export function normalizeProveWsCall(first: unknown, second?: unknown): CodingPr
     ...str('role'),
     ...(raw['initMessage'] !== undefined ? { initMessage: raw['initMessage'] } : {}),
     ...(raw['subscribeMessage'] !== undefined ? { subscribeMessage: raw['subscribeMessage'] } : {}),
-    ...(typeof raw['untilFirstNext'] === 'boolean' ? { untilFirstNext: raw['untilFirstNext'] } : {}),
+    ...(typeof raw['untilFirstNext'] === 'boolean'
+      ? { untilFirstNext: raw['untilFirstNext'] }
+      : {}),
     ...(typeof raw['timeoutMs'] === 'number' ? { timeoutMs: raw['timeoutMs'] } : {}),
     ...(headers !== undefined ? { headers } : {}),
     ...(Array.isArray(raw['messages']) ? { messages: Object.freeze([...raw['messages']]) } : {}),
