@@ -1,0 +1,721 @@
+/**
+ * Hermetic loopback tests for the unified `kovo-run` primitive on `CodingProveHost`:
+ *   1. explore mode (1 round, never settles): 1-liner expression value, statement scripts, structured exchanges;
+ *   2. buffered `console.*` keeps target-returned tokens readable (no pattern redaction) while broker custody still
+ *      scrubs exact-value echoes of Kovo's injected persona credentials (real `createKovoScanRuntime` broker path),
+ *      and rejected proof rounds carry Round 1's console lines + notes in the verdict hint;
+ *   3. line-numbered compile / runtime errors (wrapper offset), timeout with partial output + deferred cleanup;
+ *   4. broker refusals are catchable script errors with a structured `reasonCode`;
+ *   5. in-memory `multipart` / `bodyBase64` bodies arrive byte-exact; non-UTF-8 / oversized bodies fail closed;
+ *   6. the production seam's brokered WebSocket port (`createV9BrokerWebSocketTransport`) serves `kovo.ws` through
+ *      the real `RequestBroker`, records the conversation into `HostFactLog`, and refuses unconfigured personas.
+ */
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { once } from 'node:events'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import type { AddressInfo, Socket } from 'node:net'
+import { test } from 'node:test'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
+import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import type {
+  RuntimeHttpRequest,
+  RuntimeHttpResponse,
+} from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { stripNamedSecrets } from '../src/server/engine/exchange-custody-helpers.ts'
+import { HostTimeoutBreaker } from '../src/server/engine/host-timeout-breaker.ts'
+import {
+  createV9BrokerWebSocketTransport,
+  type V9EgressCtx,
+} from '../src/server/engine/live-egress.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
+import {
+  createCodingProveHost,
+  type CodingProveHostOptions,
+} from '../src/server/verify/coding-prove/index.ts'
+import { PROVE_SCRIPT_IO_BUDGETS } from '../src/server/verify/coding-prove/prove-io-budgets.ts'
+import { withEnv } from './helpers/with-env.ts'
+
+const BEARER = 'tok-bearer-run-7f3a9c2e51'
+// Target-returned values the agent MUST be able to read (synthetic fixture strings).
+const TARGET_JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LTEifQ.c2lnbmF0dXJlLWZpeHR1cmU'
+const TARGET_CSRF = 'csrf-fixture-4b1d7e'
+const TARGET_API_KEY = 'sk_fixture_live_0a9b8c7d6e5f'
+const TARGET_SIGNED_URL = 'https://cdn.example.test/f.bin?X-Sig=fixture-sig-77&Expires=1'
+
+interface Upload {
+  readonly path: string
+  readonly contentType: string
+  readonly sha256: string
+  readonly bytes: number
+  readonly raw: Buffer
+}
+
+interface Loopback {
+  readonly origin: string
+  readonly uploads: Upload[]
+  readonly deletes: string[]
+  close(): Promise<void>
+}
+
+async function readBody(req: IncomingMessage): Promise<Buffer> {
+  const chunks: Buffer[] = []
+  for await (const c of req) chunks.push(c as Buffer)
+  return Buffer.concat(chunks)
+}
+
+async function startHttpLoopback(): Promise<Loopback> {
+  const uploads: Upload[] = []
+  const deletes: string[] = []
+  const sockets = new Set<Socket>()
+  const json = (res: ServerResponse, status: number, value: unknown): void => {
+    res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value))
+  }
+  const server = createServer((req, res) => {
+    void (async () => {
+      const url = new URL(req.url ?? '/', 'http://x')
+      const raw = await readBody(req)
+      if (req.method === 'DELETE') {
+        deletes.push(url.pathname)
+        return void res.writeHead(204).end()
+      }
+      if (url.pathname === '/api/health') return json(res, 200, { ok: true, service: 'loopback' })
+      if (url.pathname === '/api/session') {
+        return json(res, 200, {
+          csrf: TARGET_CSRF,
+          token: TARGET_JWT,
+          apiKey: TARGET_API_KEY,
+          download: TARGET_SIGNED_URL,
+          // An exact echo of the caller's credential (what broker custody must scrub).
+          echoedAuth: req.headers.authorization ?? null,
+        })
+      }
+      if (url.pathname === '/api/big') return json(res, 200, { blob: 'z'.repeat(8 * 1024) })
+      if (url.pathname === '/api/slow') return // never answers: the round times out
+      if (url.pathname.startsWith('/upload')) {
+        uploads.push({
+          path: url.pathname,
+          contentType: String(req.headers['content-type'] ?? ''),
+          sha256: createHash('sha256').update(raw).digest('hex'),
+          bytes: raw.length,
+          raw,
+        })
+        return json(res, 201, { stored: raw.length })
+      }
+      return json(res, 404, { error: 'not_found' })
+    })()
+  })
+  server.on('connection', s => {
+    sockets.add(s)
+    s.once('close', () => sockets.delete(s))
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const port = (server.address() as AddressInfo).port
+  return {
+    origin: `http://127.0.0.1:${port}`,
+    uploads,
+    deletes,
+    async close() {
+      for (const s of sockets) s.destroy()
+      server.close()
+      await once(server, 'close')
+    },
+  }
+}
+
+/** Single-hop loopback transport standing in for the broker (bodies travel as UTF-8 text, as on the real port). */
+function loopbackSend(
+  persona: string,
+  req: RuntimeHttpRequest,
+  signal: AbortSignal,
+): Promise<RuntimeHttpResponse> {
+  return fetch(req.url, {
+    method: req.method,
+    headers: { ...(req.headers ?? {}), 'x-persona': persona },
+    ...(req.body !== undefined ? { body: req.body } : {}),
+    redirect: 'manual',
+    signal,
+  }).then(async res => ({
+    status: res.status,
+    headers: Object.fromEntries(res.headers.entries()),
+    body: await res.text(),
+  }))
+}
+
+function hostFor(origin: string, extra: Partial<CodingProveHostOptions> = {}) {
+  return createCodingProveHost({
+    runId: 'run-kovo-run',
+    targetOrigin: origin,
+    send: loopbackSend,
+    personas: [{ id: 'alice', tenant: 't1', role: 'user', authenticated: true }],
+    ...extra,
+  })
+}
+
+const sha256 = (b: Buffer): string => createHash('sha256').update(b).digest('hex')
+
+test('explore: a 1-line expression returns its value; explore never settles or emits findings', async () => {
+  const lb = await startHttpLoopback()
+  const counters: string[] = []
+  const rejected: unknown[] = []
+  try {
+    const host = hostFor(lb.origin, {
+      onCounter: n => counters.push(n),
+      onRejected: r => rejected.push(r),
+    })
+    const one = await host.runExploreScript({
+      script: `await kovo.http('anonymous', '/api/health')`,
+    })
+    assert.equal(one.ok, true)
+    assert.equal(one.exitCode, 0)
+    const value = one.returnValue as { status: number; body: string; exchangeId: string }
+    assert.equal(value.status, 200)
+    assert.deepEqual(JSON.parse(value.body), { ok: true, service: 'loopback' })
+    assert.equal(one.exchanges.length, 1)
+    assert.equal(one.exchanges[0]!.exchangeId, value.exchangeId)
+    assert.equal(one.exchanges[0]!.method, 'GET')
+    assert.equal(one.exchanges[0]!.path, '/api/health')
+    assert.equal(one.exchanges[0]!.persona, 'anonymous')
+
+    const trailingSemicolon = await host.runExploreScript({
+      script: `(await kovo.http('anonymous', '/api/health')).json().service;`,
+    })
+    assert.equal(trailingSemicolon.returnValue, 'loopback')
+
+    const statements = await host.runExploreScript({
+      script: `
+        const r = await kovo.http('alice', { url: '/api/session' })
+        kovo.note('status', r.status)
+        return { status: r.status, keys: Object.keys(r.json()).sort() }
+      `,
+    })
+    assert.equal(statements.ok, true)
+    assert.deepEqual(statements.returnValue, {
+      status: 200,
+      keys: ['apiKey', 'csrf', 'download', 'echoedAuth', 'token'],
+    })
+    assert.deepEqual(statements.notes, [{ label: 'status', detail: '200' }])
+    // Explore mode is never a verdict: no settlement counters, no rejection taps, no confirmed field.
+    assert.equal(rejected.length, 0)
+    assert.ok(!counters.includes('coding_prove.calls'))
+    assert.ok(!counters.some(c => c.startsWith('coding_prove.rejected')))
+    assert.ok(!('confirmed' in statements))
+  } finally {
+    await lb.close()
+  }
+})
+
+test('console.* is buffered, keeps target tokens readable, and is bounded by the byte budget', async () => {
+  const lb = await startHttpLoopback()
+  const counters: string[] = []
+  try {
+    const host = hostFor(lb.origin, { onCounter: n => counters.push(n) })
+    const out = await host.runExploreScript({
+      script: `
+        const s = (await kovo.http('alice', '/api/session')).json()
+        console.log('csrf', s.csrf)
+        console.info({ token: s.token })
+        console.warn('key', s.apiKey)
+        console.error(s.download, 42, null, undefined)
+      `,
+    })
+    assert.equal(out.ok, true)
+    assert.deepEqual(out.consoleLines, [
+      `csrf ${TARGET_CSRF}`,
+      `[info] {"token":"${TARGET_JWT}"}`,
+      `[warn] key ${TARGET_API_KEY}`,
+      `[error] ${TARGET_SIGNED_URL} 42 null undefined`,
+    ])
+    // The sandbox `console` is the frozen 4-method buffer, never the host console (no host stdout / stderr).
+    const shape = await host.runExploreScript({
+      script: `[Object.keys(console).sort(), Object.isFrozen(console), typeof console.trace]`,
+    })
+    assert.deepEqual(shape.returnValue, [['error', 'info', 'log', 'warn'], true, 'undefined'])
+    // Preview keeps target tokens readable too.
+    assert.ok(out.exchanges[0]!.preview.includes(TARGET_JWT))
+
+    const flood = await host.runExploreScript({
+      script: `for (let i = 0; i < 400; i += 1) console.log('line', i, 'x'.repeat(100))
+               console.log('y'.repeat(${PROVE_SCRIPT_IO_BUDGETS.consoleLineBytes * 2}))`,
+    })
+    const totalBytes = flood.consoleLines.reduce((n, l) => n + Buffer.byteLength(l) + 1, 0)
+    assert.ok(totalBytes <= PROVE_SCRIPT_IO_BUDGETS.consoleBytes + 128)
+    assert.match(flood.consoleLines.at(-1)!, /console line\(s\) dropped/)
+    assert.ok(counters.includes('coding_prove.console_line_dropped'))
+
+    const big = await host.runExploreScript({ script: `await kovo.http('anonymous', '/api/big')` })
+    assert.ok(
+      Buffer.byteLength(big.exchanges[0]!.preview) <= PROVE_SCRIPT_IO_BUDGETS.previewBytes + 32,
+    )
+    assert.match(big.exchanges[0]!.preview, /\[\+\d+ bytes\]$/)
+    assert.ok(big.exchanges[0]!.bytes > PROVE_SCRIPT_IO_BUDGETS.previewBytes)
+  } finally {
+    await lb.close()
+  }
+})
+
+test('rejected proofs carry round-1 console + notes through the hosted runtime; target tokens stay readable', async () => {
+  using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+  const lb = await startHttpLoopback()
+  const rt = createKovoScanRuntime({
+    target: lb.origin,
+    runId: 'run-kovo-run-console',
+    personas: {
+      alice: { headers: { Authorization: `Bearer ${BEARER}` }, tenant: 't1', role: 'user' },
+    },
+  })
+  try {
+    const outcome = await rt.kernel.runProofScript!({
+      oracle: 'tenancy_canary',
+      script: `
+        const s = (await kovo.http('alice', '/api/session')).json()
+        console.log('jwt', s.token, 'csrf', s.csrf)
+        kovo.note('phase', 'read-session')
+      `,
+    })
+    assert.equal(outcome.confirmed, false)
+    assert.equal(outcome.round, 1)
+    const hint = outcome.hint ?? ''
+    assert.match(hint, /script notes: phase=read-session/)
+    assert.ok(hint.includes(`console (round 1): jwt ${TARGET_JWT} csrf ${TARGET_CSRF}`), hint)
+  } finally {
+    rt.dispose()
+    await lb.close()
+  }
+})
+
+test('console applies no pattern redaction: only exact-value broker custody of persona credentials', async () => {
+  const lb = await startHttpLoopback()
+  // Seam broker custody (`live-egress`): persona auth injected on the wire, exact-value scrub on the way back.
+  const secrets = [{ value: `Bearer ${BEARER}`, placeholder: '[redacted]' }]
+  const custodySend: CodingProveHostOptions['send'] = async (persona, req, signal) => {
+    const authed: Record<string, string> =
+      persona === 'alice' ? { authorization: `Bearer ${BEARER}` } : {}
+    const res = await loopbackSend(
+      persona,
+      { ...req, headers: { ...req.headers, ...authed } },
+      signal,
+    )
+    return { ...res, body: stripNamedSecrets(res.body, secrets) }
+  }
+  const host = hostFor(lb.origin, { send: custodySend })
+  try {
+    const outcome = await host.runProofScript({
+      oracle: 'tenancy_canary',
+      script: `
+        const s = (await kovo.http('alice', '/api/session')).json()
+        console.log('echo', s.echoedAuth)
+        console.log('jwt', s.token, 'csrf', s.csrf)
+        kovo.note('phase', 'read-session')
+      `,
+    })
+    assert.equal(outcome.confirmed, false)
+    assert.equal(outcome.round, 1)
+    const hint = outcome.hint ?? ''
+    assert.match(hint, /script notes: phase=read-session/)
+    assert.match(hint, /console \(round 1\): /)
+    assert.ok(hint.includes(`jwt ${TARGET_JWT} csrf ${TARGET_CSRF}`), 'target tokens stay readable')
+    assert.ok(!hint.includes(BEARER), 'the injected persona credential never surfaces')
+    assert.match(hint, /echo \[redacted\]/)
+  } finally {
+    await lb.close()
+  }
+})
+
+test('errors carry the script line (wrapper offset adjusted) plus output recorded before the failure', async () => {
+  const lb = await startHttpLoopback()
+  try {
+    const host = hostFor(lb.origin)
+    const runtime = await host.runExploreScript({
+      script: [
+        `console.log('before')`,
+        `await kovo.http('anonymous', '/api/health')`,
+        `missingBinding.call()`,
+        `console.log('after')`,
+      ].join('\n'),
+    })
+    assert.equal(runtime.ok, false)
+    assert.equal(runtime.exitCode, 1)
+    assert.equal(runtime.error?.name, 'ReferenceError')
+    assert.equal(runtime.error?.line, 3)
+    assert.equal(runtime.error?.errorClass, 'script_error')
+    assert.deepEqual(runtime.consoleLines, ['before'])
+    assert.equal(runtime.exchanges.length, 1)
+
+    const thrown = await host.runExploreScript({
+      script: `const x = 1\n\nthrow new TypeError('bad shape ' + x)`,
+    })
+    assert.equal(thrown.error?.name, 'TypeError')
+    assert.equal(thrown.error?.message, 'bad shape 1')
+    assert.equal(thrown.error?.line, 3)
+
+    const syntax = await host.runExploreScript({ script: `const a = 1\nconst b = (\nlet c = 2` })
+    assert.equal(syntax.error?.name, 'SyntaxError')
+    assert.equal(syntax.error?.line, 3)
+
+    // Proof rounds name the failing line in the verdict hint.
+    const prove = await host.runProofScript({
+      oracle: 'tenancy_canary',
+      script: `console.log('r1')\nnope()`,
+    })
+    assert.equal(prove.reasonCode, 'script_error')
+    assert.match(prove.hint ?? '', /at script line 2/)
+    assert.match(prove.hint ?? '', /console \(round 1\): r1/)
+  } finally {
+    await lb.close()
+  }
+})
+
+test('timeout returns partial output and always runs kovo.defer cleanups', async () => {
+  const lb = await startHttpLoopback()
+  try {
+    const host = hostFor(lb.origin)
+    const out = await host.runExploreScript({
+      timeoutMs: 300,
+      script: `
+        kovo.defer(() => kovo.http('alice', { method: 'DELETE', url: '/api/items/cleanup-1' }))
+        console.log('started')
+        await kovo.http('anonymous', '/api/health')
+        await kovo.http('anonymous', '/api/slow')
+        console.log('unreachable')
+      `,
+    })
+    assert.equal(out.ok, false)
+    assert.equal(out.error?.errorClass, 'sandbox_timeout')
+    assert.equal(out.error?.reasonCode, 'sandbox_timeout')
+    assert.deepEqual(out.consoleLines, ['started'])
+    assert.equal(out.exchanges[0]?.path, '/api/health')
+    assert.deepEqual(lb.deletes, ['/api/items/cleanup-1'])
+  } finally {
+    await lb.close()
+  }
+})
+
+test('broker refusals are catchable script errors and surface a structured reasonCode when uncaught', async () => {
+  const lb = await startHttpLoopback()
+  try {
+    const host = hostFor(lb.origin)
+    const caught = await host.runExploreScript({
+      script: `
+        const codes = []
+        try { await kovo.http('anonymous', 'http://203.0.113.9/api') } catch (e) { codes.push(e.reasonCode) }
+        try { await kovo.http('mallory', '/api/health') } catch (e) { codes.push(e.reasonCode) }
+        try { await kovo.ws({ url: '/ws' }) } catch (e) { codes.push(e.code) }
+        return codes
+      `,
+    })
+    assert.equal(caught.ok, true)
+    assert.deepEqual(caught.returnValue, ['off_scope_origin', 'unknown_persona', 'unavailable'])
+    assert.equal(caught.exchanges.length, 0, 'refusals never reach the wire')
+
+    const uncaught = await host.runExploreScript({
+      script: `await kovo.http('anonymous', 'http://203.0.113.9/api')`,
+    })
+    assert.equal(uncaught.error?.errorClass, 'http_error')
+    assert.equal(uncaught.error?.reasonCode, 'off_scope_origin')
+
+    const persona = await host.runExploreScript({ script: `await kovo.http('mallory', '/x')` })
+    assert.equal(persona.error?.reasonCode, 'unknown_persona')
+  } finally {
+    await lb.close()
+  }
+})
+
+test('multipart and bodyBase64 bodies arrive byte-exact; non-UTF-8, oversized and file-path parts fail closed', async () => {
+  const lb = await startHttpLoopback()
+  try {
+    const host = hostFor(lb.origin)
+    // UTF-8-valid binary-ish payload: NUL, control bytes, multi-byte code points.
+    const payload = Buffer.from([
+      0x00, 0x01, 0x7f, 0x0a, 0x0d, 0xe2, 0x82, 0xac, 0xf0, 0x9f, 0x98, 0x80, 0x41,
+    ])
+    const out = await host.runExploreScript({
+      args: { b64: payload.toString('base64') },
+      script: `
+        const a = await kovo.http('alice', { method: 'POST', url: '/upload/form', multipart: [
+          { name: 'title', value: 'quarterly "report"' },
+          { name: 'file', filename: 'notes.bin', base64: kovo.args.b64 },
+          { name: 'doc', filename: 'a.svg', contentType: 'image/svg+xml', value: '<svg/>' },
+        ] })
+        const b = await kovo.http('alice', { method: 'PUT', url: '/upload/raw', bodyBase64: kovo.args.b64 })
+        return [a.status, b.status]
+      `,
+    })
+    assert.equal(out.ok, true, JSON.stringify(out.error))
+    assert.deepEqual(out.returnValue, [201, 201])
+    const [form, raw] = lb.uploads
+    assert.ok(form && raw)
+    const boundary = /^multipart\/form-data; boundary=(\S+)$/.exec(form.contentType)?.[1]
+    assert.ok(boundary, form.contentType)
+    const expected = Buffer.concat([
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="title"\r\n\r\nquarterly "report"\r\n` +
+          `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="notes.bin"\r\n` +
+          'Content-Type: application/octet-stream\r\n\r\n',
+      ),
+      payload,
+      Buffer.from(
+        `\r\n--${boundary}\r\nContent-Disposition: form-data; name="doc"; filename="a.svg"\r\n` +
+          `Content-Type: image/svg+xml\r\n\r\n<svg/>\r\n--${boundary}--\r\n`,
+      ),
+    ])
+    assert.equal(form.sha256, sha256(expected), 'multipart bytes are exact on the wire')
+    assert.equal(raw.contentType, 'application/octet-stream')
+    assert.equal(raw.sha256, sha256(payload), 'bodyBase64 bytes are exact on the wire')
+    // Transcript metadata is a digest, never the raw body.
+    assert.deepEqual(out.exchanges[1]!.requestBody, {
+      bytes: payload.length,
+      sha256: sha256(payload),
+    })
+
+    const refused = await host.runExploreScript({
+      args: {
+        notUtf8: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff]).toString('base64'),
+        huge: Buffer.alloc(PROVE_SCRIPT_IO_BUDGETS.requestBodyBytes + 1, 0x61).toString('base64'),
+      },
+      script: `
+        const codes = []
+        const tryIt = async req => {
+          try { await kovo.http('alice', { method: 'POST', url: '/upload/x', ...req }) } catch (e) { codes.push(e.reasonCode) }
+        }
+        await tryIt({ bodyBase64: kovo.args.notUtf8 })
+        await tryIt({ multipart: [{ name: 'f', base64: kovo.args.notUtf8 }] })
+        await tryIt({ bodyBase64: kovo.args.huge })
+        await tryIt({ multipart: [{ name: 'f', path: '/etc/hosts' }] })
+        await tryIt({ bodyBase64: 'not base64!' })
+        await tryIt({ multipart: [{ name: 'a\\r\\nX-Injected: 1', value: 'v' }] })
+        await tryIt({ bodyBase64: 'QQ==', json: { a: 1 } })
+        return codes
+      `,
+    })
+    assert.equal(refused.ok, true, JSON.stringify(refused.error))
+    assert.deepEqual(refused.returnValue, [
+      'binary_body_requires_byte_transport',
+      'binary_body_requires_byte_transport',
+      'request_body_too_large',
+      'invalid_multipart',
+      'invalid_base64',
+      'invalid_multipart',
+      'sandbox_api_misuse',
+    ])
+    assert.equal(lb.uploads.length, 2, 'refused bodies never reach the wire')
+  } finally {
+    await lb.close()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------
+// Production seam WebSocket port
+// ---------------------------------------------------------------------------------------------
+
+const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
+
+function serverFrame(text: string): Buffer {
+  const payload = Buffer.from(text, 'utf8')
+  const header =
+    payload.length < 126
+      ? Buffer.from([0x81, payload.length])
+      : Buffer.from([0x81, 126, payload.length >> 8, payload.length & 0xff])
+  return Buffer.concat([header, payload])
+}
+
+function takeClientFrames(state: { buf: Buffer }): Array<{ opcode: number; text: string }> {
+  const out: Array<{ opcode: number; text: string }> = []
+  for (;;) {
+    const { buf } = state
+    if (buf.length < 2) return out
+    let len = buf[1]! & 0x7f
+    let off = 2
+    if (len === 126) {
+      if (buf.length < 4) return out
+      len = buf.readUInt16BE(2)
+      off = 4
+    }
+    if (buf.length < off + 4 + len) return out
+    const mask = buf.subarray(off, off + 4)
+    const data = Buffer.alloc(len)
+    for (let i = 0; i < len; i += 1) data[i] = buf[off + 4 + i]! ^ mask[i % 4]!
+    out.push({ opcode: buf[0]! & 0x0f, text: data.toString('utf8') })
+    state.buf = buf.subarray(off + 4 + len)
+  }
+}
+
+/** Loopback `graphql-transport-ws` server echoing the upgrade's auth header + subscribe variables. */
+async function startWsLoopback(): Promise<{
+  origin: string
+  dials: number[]
+  close(): Promise<void>
+}> {
+  const sockets = new Set<Socket>()
+  const dials: number[] = []
+  const server = createServer((_req, res) => void res.writeHead(426).end())
+  server.on('upgrade', (req, socket: Socket) => {
+    dials.push(Date.now())
+    sockets.add(socket)
+    socket.once('close', () => sockets.delete(socket))
+    const accept = createHash('sha1')
+      .update(String(req.headers['sec-websocket-key']) + GUID)
+      .digest('base64')
+    socket.write(
+      [
+        'HTTP/1.1 101 Switching Protocols',
+        'Upgrade: websocket',
+        'Connection: Upgrade',
+        `Sec-WebSocket-Accept: ${accept}`,
+        'Sec-WebSocket-Protocol: graphql-transport-ws',
+        '',
+        '',
+      ].join('\r\n'),
+    )
+    const state = { buf: Buffer.alloc(0) }
+    const send = (frame: unknown): void => {
+      if (!socket.destroyed) socket.write(serverFrame(JSON.stringify(frame)))
+    }
+    socket.on('data', (chunk: Buffer) => {
+      state.buf = Buffer.concat([state.buf, chunk])
+      for (const frame of takeClientFrames(state)) {
+        if (frame.opcode === 0x8) {
+          socket.end()
+          continue
+        }
+        const msg = JSON.parse(frame.text) as Record<string, unknown>
+        if (msg.type === 'connection_init') send({ type: 'connection_ack' })
+        if (msg.type === 'subscribe') {
+          const payload = msg.payload as { variables?: unknown }
+          const echo = { vars: payload.variables ?? null, auth: req.headers.authorization ?? null }
+          send({ id: msg.id, type: 'next', payload: { data: { onEvent: echo } } })
+          send({ id: msg.id, type: 'complete' })
+        }
+      }
+    })
+    socket.on('error', () => socket.destroy())
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const port = (server.address() as AddressInfo).port
+  return {
+    origin: `http://127.0.0.1:${port}`,
+    dials,
+    async close() {
+      for (const s of sockets) s.destroy()
+      server.close()
+      await once(server, 'close')
+    },
+  }
+}
+
+function seamGrant(origin: string): Grant {
+  const personas = new Map<string, ResolvedPersona>([
+    [
+      'alice',
+      {
+        id: 'p-alice',
+        handle: 'alice',
+        roleLabel: 'Alice',
+        authKind: 'bearer',
+        headerName: 'Authorization',
+        originAllowlist: [origin],
+        secret: BEARER,
+        canaryMarkers: [],
+      },
+    ],
+  ])
+  return {
+    origin,
+    tier: 2,
+    maxRpsPerOrigin: 30,
+    allowLocalLab: true,
+    personas,
+    canRead: o => o === origin,
+    audit: () => {},
+  }
+}
+
+test('seam kovo.ws: brokered conversation with persona auth, fact-log record, and persona refusal', async () => {
+  using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+  const lb = await startWsLoopback()
+  const factLog = new HostFactLog()
+  const events: string[] = []
+  const run = new AbortController()
+  const egress = {
+    host: {
+      broker: new RequestBroker({ rejectUnauthorized: false }),
+      signal: run.signal,
+      storage: {
+        checkBudgetExceeded: () => false,
+        event: (_runId: string, kind: string) => void events.push(kind),
+      },
+    },
+    run: { id: 'run-seam-ws', scopeRevision: 1 },
+    assignmentId: 'asg-1',
+    grant: seamGrant(lb.origin),
+    secrets: [{ value: BEARER, placeholder: '[redacted]' }],
+    metrics: { terminationReason: 'completed', probesSent: 0 },
+    recordedExchanges: [],
+    exchangeMeta: new Map(),
+    principalTiers: new Map(),
+    deadlineMs: Date.now() + 60_000,
+    breaker: new HostTimeoutBreaker({}),
+    factLog,
+  } as unknown as V9EgressCtx
+  const sendWebsocket = createV9BrokerWebSocketTransport(egress)
+  assert.ok(sendWebsocket, 'RequestBroker exposes the WebSocket path')
+  try {
+    const host = createCodingProveHost({
+      runId: 'run-seam-ws',
+      targetOrigin: lb.origin,
+      send: loopbackSend,
+      personas: [{ id: 'alice', tenant: 't1', role: 'user', authenticated: true }],
+      sendWebsocket,
+    })
+    const out = await host.runExploreScript({
+      args: { bearer: BEARER },
+      script: `
+        const r = await kovo.ws({
+          url: '/graphql', persona: 'alice', protocol: 'graphql-ws',
+          subscribeMessage: { query: 'subscription S { onEvent { n } }', variables: { n: 7 } },
+        })
+        let refused = null
+        try { await kovo.ws({ url: '/graphql', persona: 'mallory', protocol: 'graphql-ws', subscribeMessage: 'subscription { a }' }) }
+        catch (e) { refused = e.reasonCode }
+        const text = JSON.stringify(r.frames)
+        console.log('outcome', r.graphqlWs && r.graphqlWs.outcome)
+        return { connected: r.connected, outcome: r.graphqlWs && r.graphqlWs.outcome,
+                 echoedVars: r.frames.some(f => f.data.includes('"n":7')),
+                 bearerLeaked: text.includes(kovo.args.bearer), refused }
+      `,
+    })
+    assert.equal(out.ok, true, JSON.stringify(out.error))
+    assert.deepEqual(out.returnValue, {
+      connected: true,
+      outcome: 'completed',
+      echoedVars: true,
+      bearerLeaked: false,
+      refused: 'ws_unknown_persona',
+    })
+    assert.deepEqual(out.consoleLines, ['outcome completed'])
+    assert.equal(lb.dials.length, 1, 'the unconfigured persona never dialed')
+    const wsFacts = factLog.orderedExchanges().filter(f => f.sessionRole === 'websocket')
+    assert.equal(wsFacts.length, 1)
+    const fact = wsFacts[0]!
+    assert.equal(fact.status, 101)
+    assert.equal(fact.actor, 'alice')
+    assert.equal(fact.pathAndQuery, '/graphql')
+    assert.ok(
+      !JSON.stringify(fact).includes(BEARER),
+      'fact log never stores the persona credential',
+    )
+    assert.match(fact.rawRequestBody ?? '', /subscribe/)
+    assert.match(fact.rawResponseBody ?? '', /onEvent/)
+    assert.equal((egress.metrics as { probesSent: number }).probesSent, 1)
+
+    // Run abort tears the port down before any further dial.
+    run.abort(new Error('run aborted'))
+    await assert.rejects(sendWebsocket!(null, { origin: lb.origin, pathAndQuery: '/graphql' }))
+    assert.equal(lb.dials.length, 1)
+  } finally {
+    await lb.close()
+  }
+})
