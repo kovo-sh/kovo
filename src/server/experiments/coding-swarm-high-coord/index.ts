@@ -30,7 +30,7 @@ import type {
 import { registerExperimentEngine } from '../registry.ts'
 import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
 import { isNonAuthzOracle } from '../../verify/compiler/non-authz-trace-verify.ts'
-import { runSwarmDeterministicFloor } from '../swarm-shared.ts'
+import { floorSummaryFact, runSwarmDeterministicFloor } from '../swarm-shared.ts'
 import { callLlm, runEscalationSwarm, stopReason } from './escalation-swarm.ts'
 import type { SwarmContext } from './escalation-swarm.ts'
 import { EscalationBoard, LeadPlanner } from './lead-planner.ts'
@@ -94,6 +94,7 @@ async function runCodingSwarmHighCoord(
       counterPrefix: 'coding_swarm_high_coord',
     })
     board.recordFloorConfirmations(floor.confirmations)
+    board.postFact(floorSummaryFact(floor))
     if (!hrt.llm) {
       rt.telemetry.recordCounter('coding_swarm_high_coord.no_llm_floor_only')
     } else {

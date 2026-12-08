@@ -688,18 +688,22 @@ async function handleOutcome(
     return true
   }
   if (out.kind === 'finished') {
-    lead.status = 'abandoned'
+    ctx.board.abandon(lead, 'worker_finished_without_confirmation')
     if (out.note) ctx.board.postFact(`${lead.id}: ${out.note}`)
     return false
   }
   if (out.kind !== 'escalate') return false
   if (refinementExhausted(lead, out.packet) || !ctx.planner) {
-    lead.status = 'abandoned'
+    ctx.board.abandon(lead, ctx.planner ? 'refinement_exhausted' : 'no_coordinator')
     ctx.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.lead_abandoned_after_refinement`)
     return false
   }
   const ref = await ctx.planner.diagnose(out.packet)
-  return ctx.board.applyRefinement(lead, out.packet, ref)
+  const requeue = ctx.board.applyRefinement(lead, out.packet, ref)
+  if (ref.action === 'abandon') {
+    ctx.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.lead_abandoned_by_coordinator`)
+  }
+  return requeue
 }
 
 /** Drain the open leads with the host-resolved worker concurrency; refined / checkpointed leads re-enter the queue. */

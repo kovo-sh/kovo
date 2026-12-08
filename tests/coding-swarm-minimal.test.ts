@@ -521,6 +521,12 @@ describe('codingSwarmMinimalEngine', () => {
     const openings = agentic.llm.calls.filter(c => c.idx === 0).map(c => c.snapshot[1]!)
     assert.ok(openings.length > 0)
     for (const o of openings) assert.ok(o.includes('receipt floor-r-1') && o.includes('GET /'), o)
+    // The floor's persona pair and coverage summary (opsProbed / proveCalls) ride on the board beside the receipt.
+    for (const o of openings) {
+      assert.ok(o.includes('bola GET / differential personas: alice vs anonymous'), o)
+      const summary = 'deterministic floor: 1 parameter-free GET op(s) probed across personas'
+      assert.ok(o.includes(`${summary}, 1 kernel differential(s), 1 confirmed`), o)
+    }
   })
 
   it('fails the whole run closed when any single worker fails (no partial scored result)', async () => {
@@ -706,5 +712,50 @@ describe('runMinimalCodingWorker', () => {
     const tool = JSON.parse(llm.calls[1]!.snapshot.at(-1)!) as { content: string }
     assert.ok(tool.content.includes('must be a JSON object'))
     assert.equal(f.counters.get('coding_swarm_minimal.tool.malformed_args'), 1)
+  })
+
+  it('rejects non-string stdin and hypothesis-less --ref proofs as invalid_args (never runs them)', async () => {
+    const llm = mockLlm(c => {
+      if (c.idx > 0) return resp('done')
+      const r = resp('bad', [{ command: 'kovo-prove bola --op getUser --ref ex-1' }])
+      const stdinCall = {
+        id: 'stdin-obj',
+        type: 'function' as const,
+        function: {
+          name: 'bash',
+          arguments: JSON.stringify({ command: 'kovo-prove bola', stdin: { s: 1 } }),
+        },
+      }
+      return { ...r, toolCalls: [...r.toolCalls, stdinCall] }
+    })
+    const f = fakeRuntime(llm.port)
+    await runMinimalCodingWorker(baseOpts(llm.port, f))
+    const tools = llm.calls[1]!.snapshot.slice(-2).map(
+      m => (JSON.parse(m) as { content: string }).content,
+    )
+    assert.ok(tools[0]!.startsWith('exit=2\nkovo-prove: invalid_args: --ref proofs need'), tools[0])
+    assert.ok(
+      tools[1]!.startsWith('exit=2\nbash: invalid_args: "stdin" must be a string'),
+      tools[1],
+    )
+    assert.equal(f.proves.length, 0, 'no kernel prove with an empty hypothesis')
+    assert.equal(f.proofScripts.length, 0, 'never runs without the supplied stdin')
+    assert.equal(f.counters.get('coding_swarm_minimal.tool.invalid_args'), 2)
+  })
+
+  it('records provider cachedInputTokens on every assistant turn and in run telemetry', async () => {
+    const llm = mockLlm(c =>
+      c.idx === 0
+        ? resp('first', [{ command: 'ls' }], { cachedInputTokens: 6 })
+        : resp('done', [], { cachedInputTokens: 9 }),
+    )
+    const f = fakeRuntime(llm.port)
+    await runMinimalCodingWorker(baseOpts(llm.port, f))
+    const assistant = f.transcript.filter(t => t.role === 'assistant')
+    assert.deepEqual(
+      assistant.map(t => t.metadata?.cachedInputTokens),
+      [6, 9],
+    )
+    assert.equal(f.counters.get('coding_swarm_minimal.llm.cached_input_tokens'), 15)
   })
 })

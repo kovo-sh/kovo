@@ -647,6 +647,36 @@ describe('coding-swarm-high-coord engine', () => {
     assert.ok((counters['coding_swarm_high_coord.coordinator.omitted_bytes'] ?? 0) > 0)
   })
 
+  it('preserves the coordinator abandon reason on the lead, its digest line, and a board fact', () => {
+    const board = new EscalationBoard()
+    const lead = board.addLead({
+      oracle: 'bola',
+      method: 'get',
+      pathTemplate: '/api/x',
+      brief: 'b',
+    })
+    const history = [
+      { oracle: 'bola', method: 'GET', pathTemplate: '/api/x', failedStage: 's', reasonCode: 'r' },
+    ]
+    const packet = {
+      leadId: lead.id,
+      revision: 0,
+      cause: 'repeated_rejection' as const,
+      history,
+      workerNote: '',
+    }
+    const requeue = board.applyRefinement(lead, packet, {
+      action: 'abandon',
+      reason: 'route is public by design',
+    })
+    assert.equal(requeue, false)
+    assert.equal(lead.status, 'abandoned')
+    assert.equal(lead.abandonReason, 'route is public by design')
+    assert.ok(board.facts.includes(`${lead.id} abandoned: route is public by design`))
+    const line = JSON.parse(board.leadLines(['abandoned'])[0]!) as { abandonReason?: string }
+    assert.equal(line.abandonReason, 'route is public by design')
+  })
+
   it('no-LLM run executes the shared floor: cross-persona sends + one kernel prove per 2xx template', async () => {
     const { rt, counters, proves, sent } = fakeRuntime({ llm: null })
     const res = await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5 })
@@ -689,6 +719,16 @@ describe('coding-swarm-high-coord engine', () => {
     assert.equal(res.confirmedByOracle.bola, 1)
     const kickoff = captured.find(c => c.req.reasoningEffort === 'high')!.messages[1]!.content!
     assert.match(kickoff, /rcpt-floor-1/, 'coordinator sees the floor receipt')
+    assert.ok(
+      kickoff.includes('"personas":["alice","bob"]'),
+      'floor personas survive on the verdict',
+    )
+    assert.ok(
+      kickoff.includes(
+        'deterministic floor: 1 parameter-free GET op(s) probed across personas, 1 kernel differential(s), 1 confirmed',
+      ),
+      'coordinator sees the floor coverage summary (opsProbed / proveCalls)',
+    )
     assert.equal(counters['coding_swarm_high_coord.lead_skipped_already_confirmed'], 1)
     const brief = captured.find(c => c.req.reasoningEffort === 'medium')!.messages[1]!.content!
     assert.match(brief, /rcpt-floor-1/, 'workers see the floor receipt')

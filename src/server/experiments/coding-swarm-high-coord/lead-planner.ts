@@ -56,6 +56,8 @@ export interface VerificationLead {
   readonly rejections: RejectionRecord[]
   /** Rejection signatures (`failedStage/reasonCode`) the coordinator already diagnosed. */
   readonly diagnosed: Set<string>
+  /** Why the lead was abandoned (coordinator diagnosis or host reason code); set only with `status: 'abandoned'`. */
+  abandonReason?: string
 }
 
 export interface ConfirmedVerdict {
@@ -63,6 +65,8 @@ export interface ConfirmedVerdict {
   readonly oracle: string
   readonly opId: string
   readonly receiptId?: string
+  /** Deterministic floor only: the personas whose 2xx exchanges formed the kernel differential. */
+  readonly personas?: readonly string[]
 }
 
 /** Structured packet a stuck worker posts instead of looping blindly. */
@@ -264,8 +268,16 @@ export class EscalationBoard {
         oracle: c.oracle,
         opId: c.opId,
         receiptId: c.receiptId,
+        personas: c.personas,
       })
     }
+  }
+
+  /** Abandon `lead` with an auditable reason: kept on the lead (rendered in `leadLines`) and posted as a board fact. */
+  abandon(lead: VerificationLead, reason: string): void {
+    lead.status = 'abandoned'
+    lead.abandonReason = reason
+    this.postFact(`${lead.id} abandoned: ${reason}`)
   }
 
   /** True when the kernel already settled `oracle` on this operation (`METHOD /template` or its opId). */
@@ -277,7 +289,7 @@ export class EscalationBoard {
   applyRefinement(lead: VerificationLead, packet: EscalationPacket, ref: LeadRefinement): boolean {
     for (const r of packet.history) lead.diagnosed.add(rejectionSignature(r))
     if (ref.action === 'abandon') {
-      lead.status = 'abandoned'
+      this.abandon(lead, ref.reason)
       return false
     }
     if (ref.oracle) lead.oracle = ref.oracle
@@ -301,6 +313,7 @@ export class EscalationBoard {
           status: l.status,
           revision: l.revision,
           rejections: l.rejections.length,
+          ...(l.abandonReason ? { abandonReason: l.abandonReason } : {}),
         }),
       )
   }

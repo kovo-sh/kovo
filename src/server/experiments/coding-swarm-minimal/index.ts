@@ -30,7 +30,7 @@ import { registerExperimentEngine } from '../registry.ts'
 import { isAuthzVerifyFindingOracle } from '../../engine/tools/verify-finding.ts'
 import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
 import { resolveRunWorkerConcurrency } from '../../run-safety-budgets.ts'
-import { runSwarmDeterministicFloor } from '../swarm-shared.ts'
+import { floorSummaryFact, runSwarmDeterministicFloor } from '../swarm-shared.ts'
 import { MinimalSwarmBoard } from './board.ts'
 import { createSwarmRunLedger, runMinimalCodingWorker } from './worker-loop.ts'
 import type {
@@ -179,11 +179,20 @@ async function runCodingSwarmMinimal(
         subject: c.opId,
         receiptId: c.receiptId,
       })
-      if (posted) continue
+      if (posted) {
+        // The board's confirmed entry is keyed by oracle + op; the persona pair rides beside it as a fact.
+        board.postFact(
+          FLOOR_WORKER_ID,
+          FLOOR_AREA,
+          `${c.oracle} ${c.opId} differential personas: ${c.personas.join(' vs ')}`,
+        )
+        continue
+      }
       // Same oracle + op confirmed twice by the floor: keep the ledger equal to the board (never double-score).
       ledger.confirmedByOracle[c.oracle] = (ledger.confirmedByOracle[c.oracle] ?? 1) - 1
       counter('floor.confirmed_duplicate')
     }
+    board.postFact(FLOOR_WORKER_ID, FLOOR_AREA, floorSummaryFact(floor))
     if (llm) await runAgenticSwarm(llm)
     failures.push(...reconcileConfirmations(board, ledger, results, counter))
     if (failures.length > 0) {

@@ -132,6 +132,13 @@ export async function runSwarmDeterministicFloor(
   return { opsProbed, proveCalls, confirmations }
 }
 
+/** One-line, secret-free floor coverage summary posted on each engine's board (agentic sessions start from it). */
+export function floorSummaryFact(floor: SwarmFloorResult): string {
+  const { opsProbed, proveCalls, confirmations } = floor
+  const probed = `${opsProbed} parameter-free GET op(s) probed across personas`
+  return `deterministic floor: ${probed}, ${proveCalls} kernel differential(s), ${confirmations.length} confirmed`
+}
+
 export interface BoundedRender {
   readonly text: string
   /** Entries dropped (oldest first) to stay within the byte ceiling. */

@@ -299,6 +299,8 @@ function within(root: string, p: string): boolean {
 // ---- The worker ----
 
 type ToolOutput = { readonly text: string; readonly exitCode: number }
+/** Structured usage / invalid-args tool error (exit 2): the call never ran. */
+const usageError = (text: string): ToolOutput => ({ exitCode: 2, text })
 type TranscriptExtra = { readonly toolName?: string; readonly metadata?: Record<string, unknown> }
 
 /** One area-leased worker session. `messages` is append-only; an overflow reset swaps in a NEW array. */
@@ -371,6 +373,10 @@ class MinimalCodingWorker {
       this.o.ledger.turns += 1
       this.counter('turn')
       this.lastUsageTokens = res.usage.inputTokens + res.usage.outputTokens
+      // Provider KV-cache hits (prefix reuse of the append-only history) are recorded per turn and run-wide.
+      const { cachedInputTokens } = res.usage
+      this.counter('llm.cached_input_tokens', cachedInputTokens)
+      const toolNames = res.toolCalls.map(c => c.function.name)
       this.pendingBytes = 0
       this.lastAssistantText = res.text
       await this.append(
@@ -379,7 +385,7 @@ class MinimalCodingWorker {
           content: res.text,
           ...(res.toolCalls.length > 0 ? { tool_calls: res.toolCalls } : {}),
         },
-        { metadata: { toolCalls: res.toolCalls.map(c => c.function.name), model: res.model } },
+        { metadata: { toolCalls: toolNames, model: res.model, cachedInputTokens } },
       )
       if (res.toolCalls.length === 0) break
       for (const call of res.toolCalls) await this.executeToolCall(call)
@@ -490,8 +496,11 @@ class MinimalCodingWorker {
     } else if (typeof a !== 'object' || a === null || typeof a.command !== 'string') {
       this.counter('tool.malformed_args')
       out = { exitCode: 2, text: 'bash: arguments must be a JSON object with a string "command"' }
+    } else if (a.stdin !== undefined && typeof a.stdin !== 'string') {
+      this.counter('tool.invalid_args')
+      out = { exitCode: 2, text: 'bash: invalid_args: "stdin" must be a string when provided' }
     } else {
-      out = await this.runBash(a.command, typeof a.stdin === 'string' ? a.stdin : undefined)
+      out = await this.runBash(a.command, a.stdin)
     }
     const content = await this.shapeOutput(out)
     await this.append(
@@ -537,10 +546,7 @@ class MinimalCodingWorker {
     // Spill/checkpoint files live on the host: always serve them host-side.
     if (rt.sandbox && !rest.some(p => this.isScratchPath(p))) {
       if (stdin !== undefined) {
-        return {
-          exitCode: 2,
-          text: 'bash: stdin is only accepted by kovo-* builtins; use a heredoc',
-        }
+        return usageError('bash: stdin is only accepted by kovo-* builtins; use a heredoc')
       }
       this.counter('tool.sandbox_exec')
       const r = await rt.sandbox.execBash({
@@ -582,10 +588,9 @@ class MinimalCodingWorker {
       else positional.push(a)
     }
     if (positional.length !== 2) {
-      return {
-        exitCode: 2,
-        text: 'usage: kovo-http [--as <persona>] <METHOD> <url-or-path> [-H h]... [-d body]',
-      }
+      return usageError(
+        'usage: kovo-http [--as <persona>] <METHOD> <url-or-path> [-H h]... [-d body]',
+      )
     }
     const method = positional[0]!.toUpperCase()
     let url: URL
@@ -632,23 +637,25 @@ class MinimalCodingWorker {
     }
     const oracle = positional[0]
     if (!oracle || positional.length !== 1) {
-      return {
-        exitCode: 2,
-        text: 'usage: kovo-prove <oracle> [--op id] [--path p] [--hypothesis h] (stdin script | --ref id...)',
-      }
+      return usageError(
+        'usage: kovo-prove <oracle> [--op id] [--path p] [--hypothesis h] (stdin script | --ref id...)',
+      )
     }
     const script = stdin?.trim() ? stdin : undefined
     if (script === undefined && refs.length === 0) {
-      return {
-        exitCode: 2,
-        text: 'kovo-prove: provide a proof script on stdin or at least one --ref exchangeId',
-      }
+      return usageError(
+        'kovo-prove: provide a proof script on stdin or at least one --ref exchangeId',
+      )
     }
     if (script !== undefined && !rt.kernel.runProofScript) {
-      return {
-        exitCode: 2,
-        text: 'kovo-prove: script proofs unavailable on this host; use --ref exchange evidence',
-      }
+      return usageError(
+        'kovo-prove: script proofs unavailable on this host; use --ref exchange evidence',
+      )
+    }
+    const hypothesis = flags['hypothesis']?.trim()
+    if (script === undefined && !hypothesis) {
+      this.counter('tool.invalid_args')
+      return usageError('kovo-prove: invalid_args: --ref proofs need a non-empty --hypothesis')
     }
     this.counter('tool.kovo_prove')
     let confirmedNow: boolean
@@ -672,7 +679,7 @@ class MinimalCodingWorker {
       } else {
         const verdict = await rt.kernel.prove({
           oracle,
-          hypothesis: flags['hypothesis'] ?? '',
+          hypothesis: hypothesis!,
           ...(flags['op'] ? { opId: flags['op'] } : {}),
           evidenceRefs: refs,
         })
@@ -715,10 +722,7 @@ class MinimalCodingWorker {
       const e = board.postLead(workerId, area, targetArea!, text)
       return { exitCode: 0, text: `posted lead #${e.seq} for area ${e.targetArea}` }
     }
-    return {
-      exitCode: 2,
-      text: 'usage: kovo-board fact <text...> | kovo-board lead <targetArea> <text...>',
-    }
+    return usageError('usage: kovo-board fact <text...> | kovo-board lead <targetArea> <text...>')
   }
 
   private isScratchPath(p: string): boolean {
