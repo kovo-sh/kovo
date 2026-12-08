@@ -77,6 +77,7 @@ import {
   type SwarmRpcBoardPort,
   type SwarmRpcServer,
 } from '../verify/coding-prove/index.ts'
+import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../verify/coding-prove/persona-aliases.ts'
 
 /** Response header carrying the host fact-log exchange id an engine passes back as `kernel.prove` evidence. */
 export const RUNTIME_EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
@@ -856,6 +857,26 @@ function buildSingleHopProof(
 // Hosted KovoScanRuntime factory
 // ---------------------------------------------------------------------------
 
+/**
+ * Fail closed on unconfigured personas: only configured run personas, or an explicit unauthenticated
+ * alias (canonicalised to `anonymous`), may go on the wire. An unknown id is never sent uncredentialed
+ * while being recorded as an authenticated actor with label-inferred tenant/privilege.
+ */
+function resolveConfiguredPersona(
+  personasMap: Readonly<Record<string, RuntimePersonaWire>>,
+  persona: string,
+  bump: (name: string, delta?: number) => void,
+): string {
+  if (Object.hasOwn(personasMap, persona)) return persona
+  const canonical = canonicalPersonaId(persona)
+  if (canonical === ANONYMOUS_PERSONA) return canonical
+  bump('broker.unknown_persona_refused')
+  const valid = [...new Set([...Object.keys(personasMap), ANONYMOUS_PERSONA])].sort()
+  throw new Error(
+    `unknown_persona: broker refused persona "${persona}" (not a configured run persona; valid: ${valid.join(', ')})`,
+  )
+}
+
 function buildPersonaSummaries(
   personasMap: Readonly<Record<string, RuntimePersonaWire>>,
 ): readonly RuntimePersonaSummary[] {
@@ -915,6 +936,7 @@ async function executeSingleHop(params: {
   readonly method: string
   readonly headers: Record<string, string>
   readonly body: string | undefined
+  readonly signal?: AbortSignal
 }): Promise<{
   status: number
   respHeaders: Record<string, string>
@@ -922,13 +944,14 @@ async function executeSingleHop(params: {
   body: string
   truncated: boolean
 }> {
-  const { fetchImpl, usingDefaultEgress, egressPolicy, url, method, headers, body } = params
+  const { fetchImpl, usingDefaultEgress, egressPolicy, url, method, headers, body, signal } = params
   try {
     const res = await fetchImpl(url, {
       method,
       headers,
       body,
       redirect: 'manual',
+      ...(signal ? { signal } : {}),
     })
     const rawBody = await res.text()
     const { text, truncated } = truncateUtf8(rawBody, MAX_RESPONSE_BYTES)
@@ -1092,7 +1115,8 @@ function createRuntimeKernelPort(deps: {
             })()
       if (!res.confirmed) return reject(input.oracle, res.reason || 'kernel_rejected')
       bump('kernel.confirmed')
-      const receiptId = `${runId}:${refs.join('+')}`
+      // Canonical receipt id: reordered evidence for the same verdict maps to one id.
+      const receiptId = `${runId}:${[...refs].sort().join('+')}`
       // Relay the kernel's own verdict; the adapter never mints a constant confirmation.
       return {
         confirmed: res.confirmed,
@@ -1388,11 +1412,13 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
   const shell = createRuntimeSandboxBinding(opts.shellSession, bump)
 
   async function send(
-    persona: string,
+    requestedPersona: string,
     req: RuntimeHttpRequest,
     followRedirects = true,
+    signal?: AbortSignal,
   ): Promise<RuntimeHttpResponse> {
     if (disposed) throw new Error(`KovoScanRuntime ${runId} is disposed`)
+    const persona = resolveConfiguredPersona(personasMap, requestedPersona, bump)
     let currentUrl = new URL(req.url, targetUrl)
     if (!allowedOriginSet.has(currentUrl.origin)) {
       bump('broker.off_scope_refused')
@@ -1426,9 +1452,11 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
       })
       const exchangeId = `${runId}:x${++seq}`
       const startedAt = now()
+      signal?.throwIfAborted()
       let res: Awaited<ReturnType<typeof executeSingleHop>>
       try {
         res = await executeSingleHop({
+          ...(signal ? { signal } : {}),
           fetchImpl,
           usingDefaultEgress,
           egressPolicy,
@@ -1438,6 +1466,8 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
           body: currentBody,
         })
       } catch (err) {
+        // A caller-initiated abort (prove round timeout) is never origin latency/tarpit evidence.
+        if (signal?.aborted) throw err
         if (isWireTimeout(err)) {
           const tr = breaker.recordTimeout(currentUrl.origin)
           if (tr.newlyQuarantined) bump('broker.origin_quarantined')
@@ -1541,7 +1571,8 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     runId,
     targetOrigin: origin,
     allowedOrigins,
-    send: (persona, req) => send(persona, req),
+    // Single-hop: a prove exchange never pairs hop-1's request with a followed hop's response.
+    send: (persona, req, signal) => send(persona, req, false, signal),
     personas: personaSummaries,
     factLog,
     recordedIds,

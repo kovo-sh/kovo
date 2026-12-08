@@ -45,7 +45,7 @@ import {
   type BooleanPairStyle,
   type HostMintedBooleanPair,
 } from '../../kernel/support/boolean-pair.ts'
-import { normalizeRole, resolvePersonaIdentity, roleRank } from '../../oracle-invariants.ts'
+import { normalizeRole, roleRank } from '../../oracle-invariants.ts'
 import { HostMintedOracle } from '../../proof-receipt.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import {
@@ -53,6 +53,14 @@ import {
   type LiveDynamicDenialWitness,
 } from '../inline/live-dynamic-role-premises.ts'
 import proveDialectsRaw from './prove-dialects.data.json' with { type: 'json' }
+import { RouteFamilyRwLock, routeFamilyKeyOf } from './route-family-lock.ts'
+import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
+import {
+  closeAndDrainScope,
+  isProveTimeoutError,
+  runDeferredCleanups,
+  runRoundScriptWithTimeout,
+} from './prove-round-lifecycle.ts'
 import { describeRejection, openVmRejectionScope } from './vm-rejection-scope.ts'
 import {
   CANONICAL_PROVE_ORACLES,
@@ -242,77 +250,7 @@ export function parseProveDialectsCatalog(raw: unknown): ProveDialectsCatalog {
 export const DEFAULT_PROVE_DIALECTS_CATALOG: ProveDialectsCatalog =
   parseProveDialectsCatalog(proveDialectsRaw)
 
-/** Per-(origin, routeFamily) FIFO read/write proof lease. */
-export class RouteFamilyRwLock {
-  private readonly states = new Map<
-    string,
-    {
-      readers: number
-      writer: boolean
-      queue: Array<{ mode: 'read' | 'write'; grant: () => void }>
-    }
-  >()
-
-  async acquire(key: string, mode: 'read' | 'write'): Promise<() => void> {
-    let state = this.states.get(key)
-    if (!state) {
-      state = { readers: 0, writer: false, queue: [] }
-      this.states.set(key, state)
-    }
-    const canEnter =
-      mode === 'read'
-        ? !state.writer && state.queue.length === 0
-        : !state.writer && state.readers === 0 && state.queue.length === 0
-    if (!canEnter) {
-      await new Promise<void>(resolve => {
-        state!.queue.push({ mode, grant: resolve })
-      })
-    }
-    if (mode === 'read') state.readers += 1
-    else state.writer = true
-
-    let released = false
-    return () => {
-      if (released) return
-      released = true
-      if (mode === 'read') state!.readers -= 1
-      else state!.writer = false
-      this.drain(key, state!)
-    }
-  }
-
-  private drain(
-    key: string,
-    state: {
-      readers: number
-      writer: boolean
-      queue: Array<{ mode: 'read' | 'write'; grant: () => void }>
-    },
-  ): void {
-    if (state.writer) return
-    while (state.queue.length > 0) {
-      const next = state.queue[0]!
-      if (next.mode === 'write') {
-        if (state.readers > 0) return
-        state.queue.shift()
-        next.grant()
-        return
-      }
-      state.queue.shift()
-      next.grant()
-    }
-    if (state.readers === 0 && !state.writer && state.queue.length === 0) {
-      this.states.delete(key)
-    }
-  }
-}
-
-export function routeFamilyKeyOf(origin: string, rawPath: string): string {
-  const shape = normalizePathTemplate(rawPath)
-  const parts = shape.split('/').filter(Boolean)
-  const prefix = parts.length <= 2 ? shape : `/${parts[0]}/${parts[1]}`
-  return `${origin.toLowerCase()}|${prefix}`
-}
+export { RouteFamilyRwLock, routeFamilyKeyOf }
 
 export interface CodingProvePersonaInfo {
   readonly id: string
@@ -326,7 +264,16 @@ export interface CodingProveHostOptions {
   readonly runId: string
   readonly targetOrigin: string
   readonly allowedOrigins?: readonly string[]
-  readonly send: (persona: string, req: RuntimeHttpRequest) => Promise<RuntimeHttpResponse>
+  /**
+   * Single-hop brokered send: MUST NOT follow redirects (each recorded exchange pairs one request with
+   * its own response + exchange id). `signal` aborts the round's in-flight sends on script timeout.
+   */
+  readonly send: (
+    persona: string,
+    req: RuntimeHttpRequest,
+    signal: AbortSignal,
+  ) => Promise<RuntimeHttpResponse>
+  /** Configured run personas; any other persona (except unauthenticated aliases) is refused. */
   readonly personas: readonly CodingProvePersonaInfo[]
   readonly factLog?: HostFactLog
   readonly recordedIds?: ReadonlySet<string>
@@ -415,19 +362,14 @@ interface RoundState {
   readonly deferred: Array<() => unknown>
   readonly traversals: ExternalStaticTraversalWitness[]
   seq: number
+  /** Aborts this round's in-flight brokered sends (script timeout); swapped for a bounded one in cleanup. */
+  signal: AbortSignal
 }
 
 class ProveHttpTransportError extends Error {
   constructor(message: string) {
     super(message)
     this.name = 'ProveHttpTransportError'
-  }
-}
-
-class ProveSandboxTimeoutError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'ProveSandboxTimeoutError'
   }
 }
 
@@ -531,16 +473,6 @@ function toQueryDiffExchange(ex: RecordedRoundExchange): QueryDiffExchange {
   }
 }
 
-function isTimeoutError(err: unknown): boolean {
-  if (err instanceof ProveSandboxTimeoutError) return true
-  if (err && typeof err === 'object') {
-    const rec = err as { code?: unknown; message?: unknown }
-    if (rec.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') return true
-    if (typeof rec.message === 'string' && /timed out/i.test(rec.message)) return true
-  }
-  return false
-}
-
 interface RoundExecutionResult {
   readonly confirmed: boolean
   readonly pathTemplate?: string | undefined
@@ -555,10 +487,7 @@ export class CodingProveHost {
   private readonly runId: string
   private readonly targetOrigin: string
   private readonly allowedOrigins: ReadonlySet<string>
-  private readonly sendFn: (
-    persona: string,
-    req: RuntimeHttpRequest,
-  ) => Promise<RuntimeHttpResponse>
+  private readonly sendFn: CodingProveHostOptions['send']
   private readonly personaMap: ReadonlyMap<string, CodingProvePersonaInfo>
   private readonly factLog: HostFactLog | undefined
   private readonly recordedIds: ReadonlySet<string> | undefined
@@ -643,27 +572,27 @@ export class CodingProveHost {
     return resolveKernelVulnClass(oracle, vc => specs.resolveOracleSpec({ vulnClass: vc }) !== null)
   }
 
+  /**
+   * Configured persona metadata. Unconfigured ids are never treated as authenticated: an unauthenticated
+   * alias or unknown id classifies as unauthenticated with no tenant/role (no label inference).
+   */
   private personaInfoOf(persona: string): CodingProvePersonaInfo {
-    const known = this.personaMap.get(persona)
+    const known = this.personaMap.get(persona) ?? this.personaMap.get(canonicalPersonaId(persona))
     if (known) return known
-    if (persona === 'anonymous') {
-      return {
-        id: 'anonymous',
-        tenant: null,
-        role: null,
-        authenticated: false,
-      }
-    }
-    const inferred = resolvePersonaIdentity({
-      handle: persona,
-      roleLabel: persona,
-    })
-    return {
-      id: persona,
-      tenant: inferred.tenant,
-      role: inferred.role,
-      authenticated: true,
-    }
+    return { id: persona, tenant: null, role: null, authenticated: false }
+  }
+
+  /** Fail closed before dispatch: only configured personas or unauthenticated aliases go on the wire. */
+  private dispatchPersonaOf(persona: string): string {
+    if (this.personaMap.has(persona)) return persona
+    const canonical = canonicalPersonaId(persona)
+    if (canonical === ANONYMOUS_PERSONA || this.personaMap.has(canonical)) return canonical
+    this.onCounter?.('coding_prove.unknown_persona_refused')
+    const valid = [...new Set([...this.personaMap.keys(), ANONYMOUS_PERSONA])].sort()
+    throw new ProveSandboxApiMisuseError(
+      `unknown_persona: "${persona}" is not a configured run persona (valid: ${valid.join(', ')})`,
+      `kovo.http(persona, req) with persona in [${valid.join(', ')}]`,
+    )
   }
 
   private mintHandle(): string {
@@ -813,9 +742,15 @@ export class CodingProveHost {
 
   private async dispatchExchange(
     state: RoundState,
-    persona: string,
+    requestedPersona: string,
     rawReq: ProveHttpRequest,
   ): Promise<RecordedRoundExchange> {
+    const persona = this.dispatchPersonaOf(requestedPersona)
+    if (state.signal.aborted) {
+      throw new ProveHttpTransportError(
+        `round ${state.round} aborted: ${String(state.signal.reason)}`,
+      )
+    }
     const method = (rawReq.method ?? 'GET').toUpperCase()
     const rawHeaders: Record<string, string> = {}
     for (const [k, v] of Object.entries(rawReq.headers ?? {})) {
@@ -847,13 +782,17 @@ export class CodingProveHost {
 
     let res: RuntimeHttpResponse
     try {
-      res = await this.sendFn(persona, {
-        method,
-        url: resolvedHref,
-        headers: resolvedHeaders,
-        ...(resolvedBody !== undefined ? { body: resolvedBody } : {}),
-        ...(rawReq.skipOrigin !== undefined ? { skipOrigin: rawReq.skipOrigin } : {}),
-      })
+      res = await this.sendFn(
+        persona,
+        {
+          method,
+          url: resolvedHref,
+          headers: resolvedHeaders,
+          ...(resolvedBody !== undefined ? { body: resolvedBody } : {}),
+          ...(rawReq.skipOrigin !== undefined ? { skipOrigin: rawReq.skipOrigin } : {}),
+        },
+        state.signal,
+      )
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       throw new ProveHttpTransportError(msg)
@@ -1596,6 +1535,7 @@ export class CodingProveHost {
     usedPlaintexts: Set<string>,
     timeoutMs: number,
   ): Promise<RoundExecutionResult> {
+    const roundAbort = new AbortController()
     const state: RoundState = {
       round,
       mints: new Map(),
@@ -1606,6 +1546,7 @@ export class CodingProveHost {
       deferred: [],
       traversals: [],
       seq: 0,
+      signal: roundAbort.signal,
     }
 
     const kovoApi = Object.freeze({
@@ -1732,27 +1673,17 @@ export class CodingProveHost {
     // Floating script rejections stay attributable to this round's realm and never crash the host.
     const scope = openVmRejectionScope(vmContext)
 
-    let timer: ReturnType<typeof setTimeout> | undefined
     try {
       const wrappedSource = `(async () => {\n${input.script}\n})()`
-      const script = new Script(wrappedSource, {
-        filename: `kovo-prove-r${round}.js`,
+      const script = new Script(wrappedSource, { filename: `kovo-prove-r${round}.js` })
+      await runRoundScriptWithTimeout({
+        round,
+        timeoutMs,
+        start: () => script.runInContext(vmContext, { timeout: timeoutMs }),
+        scope,
+        abort: roundAbort,
+        onCounter: this.onCounter,
       })
-      const runPromise = Promise.resolve(
-        script.runInContext(vmContext, {
-          timeout: timeoutMs,
-        }) as Promise<unknown>,
-      )
-      const timeoutPromise = new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => {
-          reject(
-            new ProveSandboxTimeoutError(
-              `Verification script round ${round} exceeded ${timeoutMs}ms timeout`,
-            ),
-          )
-        }, timeoutMs)
-      })
-      await Promise.race([runPromise.then(() => scope.drain()), timeoutPromise])
       const floating = scope.unhandled()
       if (floating) {
         return {
@@ -1767,7 +1698,7 @@ export class CodingProveHost {
     } catch (err) {
       const pathTemplate = this.inferPathTemplate(input, state.exchanges)
       const msg = err instanceof Error ? err.message : String(err)
-      if (isTimeoutError(err)) {
+      if (isProveTimeoutError(err)) {
         return {
           confirmed: false,
           pathTemplate,
@@ -1806,15 +1737,11 @@ export class CodingProveHost {
         hint: msg,
       }
     } finally {
-      if (timer !== undefined) clearTimeout(timer)
-      for (const cleanup of [...state.deferred].reverse()) {
-        try {
-          await Promise.resolve(cleanup())
-        } catch {
-          // Deferred cleanup errors never mask the verification verdict.
-        }
-      }
-      scope.close()
+      // In-flight script sends were aborted + drained above; cleanups get their own bounded signal.
+      if (state.signal.aborted) state.signal = AbortSignal.timeout(timeoutMs)
+      await runDeferredCleanups(state.deferred, timeoutMs, this.onCounter)
+      // Nothing may still be on the wire when the caller releases the route-family write lease.
+      await closeAndDrainScope(scope, timeoutMs, this.onCounter)
     }
 
     const gate = traversalPreGate(state.traversals)
