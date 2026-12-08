@@ -696,15 +696,6 @@ export async function runWorkerSession(
 // Parallel pool
 // ---------------------------------------------------------------------------
 
-/** True when the coordinator already diagnosed every signature in the packet (its last refinement did not help). */
-function refinementExhausted(lead: VerificationLead, packet: EscalationPacket): boolean {
-  return (
-    packet.cause === 'repeated_rejection' &&
-    packet.history.length > 0 &&
-    packet.history.every(r => lead.diagnosed.has(rejectionSignature(r)))
-  )
-}
-
 async function handleOutcome(
   ctx: SwarmContext,
   lead: VerificationLead,
@@ -726,7 +717,7 @@ async function handleOutcome(
     return false
   }
   if (out.kind !== 'escalate') return false
-  if (refinementExhausted(lead, out.packet) || !ctx.planner) {
+  if (ctx.board.refinementExhausted(lead, out.packet) || !ctx.planner) {
     ctx.board.abandon(lead, ctx.planner ? 'refinement_exhausted' : 'no_coordinator')
     ctx.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.lead_abandoned_after_refinement`)
     return false
@@ -739,7 +730,11 @@ async function handleOutcome(
   return requeue
 }
 
-/** Drain the open leads with the host-resolved worker concurrency; refined / checkpointed leads re-enter the queue. */
+/**
+ * Drain the open leads with the host-resolved worker concurrency; refined / checkpointed leads re-enter the queue.
+ * An escalation never holds a worker slot: the serialized diagnosis settles in the background (counted in `active`,
+ * first failure fails the run) while the worker claims the next queued lead.
+ */
 export async function runEscalationSwarm(ctx: SwarmContext): Promise<void> {
   const queue = [...ctx.board.leads.values()].filter(l => l.status === 'open')
   const { concurrency } = resolveRunWorkerConcurrency({
@@ -750,13 +745,30 @@ export async function runEscalationSwarm(ctx: SwarmContext): Promise<void> {
   ctx.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.worker_concurrency`, concurrency)
   const tools = workerTools(ctx)
   let active = 0
+  let failure: { readonly err: unknown } | null = null
+  const inFlight = new Set<Promise<void>>()
   const waiters: (() => void)[] = []
   const wakeAll = (): void => {
     for (const w of waiters.splice(0)) w()
   }
+  const settleInBackground = (lead: VerificationLead, out: SessionOutcome): void => {
+    active += 1
+    ctx.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.escalations_dispatched_async`)
+    const p: Promise<void> = handleOutcome(ctx, lead, out)
+      .then(
+        requeue => void (requeue && queue.push(lead)),
+        (err: unknown) => void (failure ??= { err }),
+      )
+      .finally(() => {
+        active -= 1
+        inFlight.delete(p)
+        wakeAll()
+      })
+    inFlight.add(p)
+  }
   const worker = async (): Promise<void> => {
     for (;;) {
-      if (stopReason(ctx)) return
+      if (failure || stopReason(ctx)) return
       const lead = queue.shift()
       if (!lead) {
         if (active === 0) return
@@ -767,7 +779,8 @@ export async function runEscalationSwarm(ctx: SwarmContext): Promise<void> {
       try {
         const out = await runWorkerSession(ctx, lead, tools)
         if (out.kind === 'stopped') return
-        if (await handleOutcome(ctx, lead, out)) queue.push(lead)
+        if (out.kind === 'escalate') settleInBackground(lead, out)
+        else if (await handleOutcome(ctx, lead, out)) queue.push(lead)
       } finally {
         active -= 1
         wakeAll()
@@ -775,6 +788,9 @@ export async function runEscalationSwarm(ctx: SwarmContext): Promise<void> {
     }
   }
   const settled = await Promise.allSettled(Array.from({ length: concurrency }, () => worker()))
+  // A stopped pool still waits for in-flight diagnoses so no coordinator turn outlives the run's board.
+  while (inFlight.size > 0) await Promise.allSettled([...inFlight])
   const failed = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected')
   if (failed) throw failed.reason
+  if (failure) throw (failure as { readonly err: unknown }).err
 }
