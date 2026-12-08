@@ -78,8 +78,16 @@ async function assertProxyReleased(proxies: ReturnType<typeof makeFailingLaunchH
   assert.equal(proxies.length, 1, 'exactly one loopback proxy is created before launch')
   const [entry] = proxies
   assert.ok(entry)
-  assert.equal(entry.closeCalls, 1, 'loopback proxy is closed exactly once when Chromium launch rejects')
-  assert.equal(await portAcceptsConnections(entry.proxy.port), false, 'proxy listener socket is released')
+  assert.equal(
+    entry.closeCalls,
+    1,
+    'loopback proxy is closed exactly once when Chromium launch rejects',
+  )
+  assert.equal(
+    await portAcceptsConnections(entry.proxy.port),
+    false,
+    'proxy listener socket is released',
+  )
 }
 
 describe('scoped browser loopback proxy cleanup on launch failure', () => {
@@ -87,7 +95,12 @@ describe('scoped browser loopback proxy cleanup on launch failure', () => {
     const { scoped, host, proxies, launchError } = makeFailingLaunchHost()
     t.after(() => scoped.close())
     await assert.rejects(
-      runIsolatedVisit(host, { origin: TARGET, pathAndQuery: '/app' }, makeGrant(), AbortSignal.timeout(4_000)),
+      runIsolatedVisit(
+        host,
+        { origin: TARGET, pathAndQuery: '/app' },
+        makeGrant(),
+        AbortSignal.timeout(4_000),
+      ),
       err => err === launchError,
     )
     await assertProxyReleased(proxies)
