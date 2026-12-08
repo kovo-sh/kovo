@@ -24,7 +24,7 @@ import {
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
@@ -387,8 +387,12 @@ describe('replayMinedTemplates (discovery-SPI clients)', () => {
 
 // ---- surface projection through the runtime host -------------------------------------------------------------
 
+/** Every projected file, recursively (the live black-box harvest writes `js-bundles/<hash>.json`). */
 function readSurface(dir: string): { names: string[]; bytes: string } {
-  const names = readdirSync(dir).sort()
+  const names = readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter(e => e.isFile())
+    .map(e => relative(dir, join(e.parentPath, e.name)))
+    .sort()
   return { names, bytes: names.map(n => readFileSync(join(dir, n), 'utf8')).join('\n') }
 }
 
@@ -491,7 +495,11 @@ describe('rt.projectSurface -> rt.surface.read', () => {
       for (const p of res.replay!.phases) {
         assert.equal(counters[`surface.replay.phase.${p.phase}.templates`], p.templates, p.phase)
       }
-      assert.equal(counters['broker.exchanges'], res.replay!.requestsSent)
+      // The broker carries exactly the replay plus the anonymous live black-box harvest (Layer 3), nothing else.
+      assert.equal(
+        counters['broker.exchanges'],
+        res.replay!.requestsSent + counters['surface.blackbox.harvest_exchanges']!,
+      )
 
       const snap = rt.surface.read()!
       const denials = snap.roleDenials.map(

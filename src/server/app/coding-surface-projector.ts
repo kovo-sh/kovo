@@ -9,7 +9,15 @@
  *   route-sink-map.json (accelerated + repo) advisory route -> test source map + per-language stack summary;
  *   git-priority-hints.json (repo is a git checkout) release-diff focus (`sinceRef..HEAD`) + unedited variant siblings of
  *                       past fix commits (`buildGitPrioritySurface`); skipped when the repo has no `.git`;
- *   ghsa-variant-leads.json (leads file configured) validated, secret-free copy of pre-computed advisory variant leads.
+ *   ghsa-variant-leads.json (leads file configured) validated, secret-free copy of pre-computed advisory variant leads;
+ *   route-ir.json       (accelerated + repo) Layer 1: unified route + guard IR; its declaring files boost the git
+ *                       release-diff ranking (`routeFiles`);
+ *   sink-hypotheses.json (accelerated + repo) Layer 1: route-bound sink hypotheses over that IR (locations only, never
+ *                       code slices);
+ *   source-modules.json (accelerated + repo) Layer 2: `$0` framework-independent ranked source-module frontier, so a
+ *                       custom router / unsupported framework (zero IR routes) never yields an empty white-box surface;
+ *   openapi.json / graphql-schema.json / js-routes.json / js-bundles/ (always, white-box AND black-box) Layer 3: the
+ *                       live black-box harvest of the target's own published artifacts (`runBlackboxSurfaceHarvest`).
  *
  * `target.json` carries the manifest counts of both priority projections (`priorityHints`).
  *
@@ -19,6 +27,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
+import { indexSourceModules } from '../core/coverage/source-map-frontier.ts'
 import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
 import type {
   RuntimeSurfaceMiningCoverage,
@@ -42,6 +51,17 @@ import {
   buildGitPrioritySurface,
   type GitPrioritySurface,
 } from '../discovery/git-diff-variant-hints.ts'
+import {
+  buildRepoSourceIndex,
+  repoWalkPriority,
+} from '../discovery/audit/data-access-obligations.ts'
+import { compileSinkHypotheses } from '../discovery/audit/sink-hypothesis-compiler.ts'
+import {
+  runBlackboxSurfaceHarvest,
+  type HarvestFetch,
+  type SurfaceHarvestCounter,
+} from '../discovery/blackbox/index.ts'
+import { extractRouteGuardIR } from '../discovery/route-ir/index.ts'
 import { redact, redactJsonValue, type NamedSecret } from '../redact.ts'
 import { resolveDataAccessObligationScanBudgets } from '../run-safety-budgets.ts'
 
@@ -80,6 +100,38 @@ export interface ProjectCodingSurfaceInput {
   readonly sinceRef?: string
   /** Pre-computed `ghsa-variant-leads.json`; omitted => `KOVO_VARIANT_LEADS_PATH`; neither => not projected. */
   readonly variantLeadsPath?: string
+  /** Layer 3 harvest dialer (the runtime broker); omitted => the harvester's scope-pinned EgressGateway dialer. */
+  readonly harvestFetch?: HarvestFetch
+  /** Layer 3 harvest telemetry (`blackbox.harvest.*`: probes, fetch failures, body / bundle-fanout truncation). */
+  readonly onHarvestCounter?: (name: SurfaceHarvestCounter, delta: number) => void
+}
+
+/** Layer 1 projection outcome: route-guard IR + route-bound sink hypotheses (`null` unless accelerated + repo). */
+export interface RouteIrProjection {
+  readonly records: number
+  readonly filesScanned: number
+  /** Distinct repo-relative files declaring >= 1 route (the git release-diff `routeFiles` boost). */
+  readonly routeFiles: number
+  /** Route-IR budget ceilings hit (records / files / bytes / depth). */
+  readonly truncations: number
+  readonly sinkHypotheses: number
+  readonly sinkTruncated: boolean
+}
+
+/** Layer 2 projection outcome: framework-independent source-module frontier (`null` unless accelerated + repo). */
+export interface SourceModulesProjection {
+  readonly modules: number
+  readonly languages: Readonly<Record<string, number>>
+  readonly truncated: boolean
+  readonly oversizeSkipped: number
+}
+
+/** Layer 3 projection outcome: live black-box harvest (every run, white-box and black-box). */
+export interface LiveHarvestProjection {
+  readonly artifacts: readonly string[]
+  readonly jsRoutes: number
+  readonly openapiOperations: number
+  readonly graphqlOperations: number
 }
 
 /** `git-priority-hints.json` projection outcome (`null` on black-box runs). */
@@ -111,6 +163,9 @@ export interface ProjectCodingSurfaceResult {
   readonly replay: Omit<ReplayMinedTemplatesResult, 'working'> | null
   readonly gitPriority: GitPriorityProjection | null
   readonly variantLeads: VariantLeadsProjection | null
+  readonly routeIr: RouteIrProjection | null
+  readonly sourceModules: SourceModulesProjection | null
+  readonly liveHarvest: LiveHarvestProjection
 }
 
 interface ProjectedTemplate {
@@ -171,11 +226,18 @@ export async function projectCodingSurface(
   const writeRedacted = (name: string, doc: unknown): void =>
     write(name, redactJsonValue(doc, secrets))
 
+  const staticLayers =
+    input.mode === 'accelerated' && input.repoDir !== null
+      ? projectStaticLayers(input.repoDir, writeRedacted)
+      : null
   const gitPriority =
     input.repoDir === null
       ? null
       : projectGitPriority(
-          await buildGitPrioritySurface(input.repoDir, { sinceRef: input.sinceRef ?? '' }),
+          await buildGitPrioritySurface(input.repoDir, {
+            sinceRef: input.sinceRef ?? '',
+            ...(staticLayers ? { routeFiles: staticLayers.routeFiles } : {}),
+          }),
           writeRedacted,
         )
   const variantLeads = projectVariantLeads(
@@ -260,6 +322,14 @@ export async function projectCodingSurface(
     schema: SURFACE_SCHEMA,
     pairs: denials.map(d => ({ ...d, path: clean(d.path) })),
   })
+  // Layer 3 runs after the role-denial read so its anonymous harvest exchanges never feed this projection's pairs.
+  const harvest = await runBlackboxSurfaceHarvest({
+    surfaceDir: input.outDir,
+    origin: target.origin,
+    allowedOrigins: [...allowed].filter(o => o !== target.origin),
+    ...(input.harvestFetch ? { fetchImpl: input.harvestFetch } : {}),
+    ...(input.onHarvestCounter ? { onCounter: input.onHarvestCounter } : {}),
+  })
 
   return {
     dir: input.outDir,
@@ -272,6 +342,93 @@ export async function projectCodingSurface(
     replay: replay ? (({ working: _w, ...rest }) => rest)(replay) : null,
     gitPriority,
     variantLeads,
+    routeIr: staticLayers?.routeIr ?? null,
+    sourceModules: staticLayers?.sourceModules ?? null,
+    liveHarvest: {
+      artifacts: harvest.artifacts,
+      jsRoutes: harvest.surface.jsRoutes.length,
+      openapiOperations: harvest.surface.openapiOperations.length,
+      graphqlOperations: harvest.surface.graphqlOperations.length,
+    },
+  }
+}
+
+// ---- white-box static layers (route-guard IR + sink hypotheses, framework-independent source modules) ------------
+
+interface StaticLayers {
+  readonly routeIr: RouteIrProjection
+  readonly sourceModules: SourceModulesProjection
+  readonly routeFiles: ReadonlySet<string>
+}
+
+/**
+ * Layer 1 (`route-ir.json`, `sink-hypotheses.json`) + Layer 2 (`source-modules.json`). Both walks are the shared
+ * bounded repo walkers; every ceiling hit is carried in the doc and the projection outcome (never silent). Sink
+ * hypotheses are advisory leads: locations, operation keys, and unbound parameter names only (no code slices).
+ */
+function projectStaticLayers(
+  repoDir: string,
+  write: (name: string, doc: unknown) => void,
+): StaticLayers {
+  const ir = extractRouteGuardIR({ root: repoDir })
+  const routeFiles = new Set(ir.records.map(r => r.sourceFile))
+  write('route-ir.json', {
+    schema: SURFACE_SCHEMA,
+    advisory: true,
+    filesScanned: ir.filesScanned,
+    truncated: ir.truncated,
+    records: ir.records.map(r => ({
+      opKey: r.opKey,
+      protocol: r.protocol,
+      framework: r.framework,
+      method: r.method,
+      pathTemplate: r.pathTemplate,
+      sourceFile: r.sourceFile,
+      line: r.line,
+      guardChain: r.guardChain,
+      provenance: r.provenance,
+    })),
+  })
+  const sinks = compileSinkHypotheses({ repoDir, routeIr: ir.records })
+  write('sink-hypotheses.json', {
+    schema: SURFACE_SCHEMA,
+    advisory: true,
+    entrypoints: sinks.entrypoints,
+    unresolvedEntrypoints: sinks.unresolvedEntrypoints,
+    byKind: sinks.byKind,
+    truncated: sinks.truncated,
+    hypotheses: sinks.hypotheses.map(h => ({
+      id: h.id,
+      family: h.family,
+      kind: h.kind,
+      file: h.file,
+      line: h.line,
+      entrypointFile: h.entrypointFile,
+      entrypointLine: h.entrypointLine,
+      operationKey: h.operationKey,
+      hops: h.hops,
+      unboundParams: h.unboundParams,
+      suggestedOracle: h.suggestedOracle,
+    })),
+  })
+  const index = indexSourceModules(repoDir, buildRepoSourceIndex, repoWalkPriority)
+  write('source-modules.json', { schema: SURFACE_SCHEMA, advisory: true, ...index })
+  return {
+    routeFiles,
+    routeIr: {
+      records: ir.records.length,
+      filesScanned: ir.filesScanned,
+      routeFiles: routeFiles.size,
+      truncations: ir.truncated.length,
+      sinkHypotheses: sinks.hypotheses.length,
+      sinkTruncated: sinks.truncated,
+    },
+    sourceModules: {
+      modules: index.modules.length,
+      languages: index.languages,
+      truncated: index.truncated,
+      oversizeSkipped: index.oversizeSkipped,
+    },
   }
 }
 

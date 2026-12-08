@@ -75,7 +75,6 @@
     "src/server/core/scope/policy.ts::resolveEffectiveHttpMethod",
     "src/server/cve-broker.ts::parseDependencyManifests",
     "src/server/cve-broker.ts::parsePomDependencies",
-    "src/server/discovery/blackbox/index.ts::runBlackboxSurfaceHarvest",
     "src/server/discovery/graph/program-graph.ts::CODE_DATAFLOW_SLICE_EXPANDED_BYTES",
     "src/server/discovery/graph/program-graph.ts::attachCodeSlicesToHypotheses",
     "src/server/discovery/graph/program-graph.ts::describeGuardDiffs",
@@ -338,12 +337,6 @@
       "owner": "c23-w0-dead-corroborator-purge",
       "ticket": "C23-W0-CORROBORATOR-CASCADE-ORPHANS",
       "expires": "2026-12-19"
-    },
-    {
-      "key": "src/server/discovery/blackbox/index.ts::runBlackboxSurfaceHarvest",
-      "owner": "p2-blackbox-streaming-seeder",
-      "ticket": "P2-BLACKBOX-PHASE0-REPOLESS-WIRING",
-      "expires": "2026-12-22"
     },
     {
       "key": "src/server/discovery/graph/world-graph.ts::buildWorldGraphSnapshot",

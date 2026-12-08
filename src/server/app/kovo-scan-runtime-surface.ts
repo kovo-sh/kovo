@@ -8,6 +8,10 @@
  *   - replay budget: the registered workload-scaled pre-swarm hydration ceiling
  *     (`resolveStaticObligationFallbackBudget`), split evenly across persona clients;
  *   - role denials: `role-denials.json` is written from the ledger's pairs, never re-classified here;
+ *   - live black-box harvest (Layer 3, every run): dialed through the same broker as the anonymous persona with
+ *     redirect following disabled, so harvested exchanges stay scope-jailed and fact-logged;
+ *   - telemetry: `surface.route_ir.records`, `surface.sink_hypotheses`, `surface.source_modules`,
+ *     `surface.blackbox.artifacts_written` (+ per-layer truncation counters and `blackbox.harvest.*`);
  *   - read-back: `read()` parses the written directory (`readCodingSurface`), fail-closed on malformed documents.
  */
 import type {
@@ -17,6 +21,7 @@ import type {
   RuntimeWireTemplate,
 } from '../core/ports/kovo-scan-runtime.ts'
 import { resolveStaticObligationFallbackBudget } from '../core/budgets/run-safety-budgets-workload.ts'
+import type { HarvestFetch } from '../discovery/blackbox/index.ts'
 import { createScopedHttpClient } from '../discovery/surface/http.ts'
 import type { LiveRoleDenialPair } from '../engine/live-role-denial-ledger.ts'
 import {
@@ -27,6 +32,7 @@ import {
   type SurfacePersonaInput,
 } from './coding-surface-projector.ts'
 import { classifyTargetClass } from '../target-load-policy.ts'
+import { ANONYMOUS_PERSONA } from '../verify/coding-prove/persona-aliases.ts'
 
 export interface RuntimeSurfaceSpec {
   readonly outDir: string
@@ -87,6 +93,25 @@ export function createRuntimeSurfaceBinding(deps: RuntimeSurfaceDeps): RuntimeSu
       }),
     }))
   }
+  // Layer 3 dialer: the harvester reads bounded streams, so the broker's string body is re-wrapped as one.
+  const harvestFetch: HarvestFetch = async (url, init) => {
+    const headers: Record<string, string> = {}
+    new Headers(init.headers).forEach((v, k) => {
+      headers[k] = v
+    })
+    const res = await deps.sendNoRedirect(ANONYMOUS_PERSONA, {
+      method: (init.method ?? 'GET').toUpperCase(),
+      url,
+      ...(Object.keys(headers).length > 0 ? { headers } : {}),
+      ...(typeof init.body === 'string' ? { body: init.body } : {}),
+    })
+    deps.bump('surface.blackbox.harvest_exchanges')
+    return {
+      status: res.status,
+      headers: new Headers(res.headers),
+      body: new Response(res.body).body,
+    }
+  }
   return {
     async project(spec) {
       const result = await projectCodingSurface({
@@ -100,6 +125,8 @@ export function createRuntimeSurfaceBinding(deps: RuntimeSurfaceDeps): RuntimeSu
         ...(spec.replay ? { replayClients: clientsFor } : {}),
         ...(spec.sinceRef !== undefined ? { sinceRef: spec.sinceRef } : {}),
         ...(spec.variantLeadsPath !== undefined ? { variantLeadsPath: spec.variantLeadsPath } : {}),
+        harvestFetch,
+        onHarvestCounter: deps.bump,
         readRoleDenials: () =>
           deps.rolePairs().map(p => ({
             method: p.method,
@@ -135,6 +162,7 @@ export function createRuntimeSurfaceBinding(deps: RuntimeSurfaceDeps): RuntimeSu
         }
       }
       bumpPriorityHints(deps.bump, result)
+      bumpDiscoveryLayers(deps.bump, result)
       return result
     },
     read: () => (dir === null ? null : readCodingSurface(dir)),
@@ -167,4 +195,36 @@ function bumpPriorityHints(
     bump('surface.variant_leads.leads', result.variantLeads.leads)
     bump('surface.variant_leads.unpatched', result.variantLeads.unpatchedLeads)
   }
+}
+
+/**
+ * Secret-free discovery-layer telemetry: route-IR records / sink hypotheses (Layer 1), source modules per extension
+ * (Layer 2), and black-box artifacts (Layer 3), each with its truncation counter so an empty denominator is explicable.
+ */
+function bumpDiscoveryLayers(
+  bump: RuntimeSurfaceDeps['bump'],
+  result: ProjectCodingSurfaceResult,
+): void {
+  const ir = result.routeIr
+  if (ir) {
+    bump('surface.route_ir.records', ir.records)
+    bump('surface.route_ir.files_scanned', ir.filesScanned)
+    bump('surface.route_ir.route_files', ir.routeFiles)
+    bump('surface.route_ir.truncated', ir.truncations)
+    bump('surface.sink_hypotheses', ir.sinkHypotheses)
+    if (ir.sinkTruncated) bump('surface.sink_hypotheses.truncated')
+  }
+  const mods = result.sourceModules
+  if (mods) {
+    bump('surface.source_modules', mods.modules)
+    for (const [ext, n] of Object.entries(mods.languages))
+      bump(`surface.source_modules.ext${ext}`, n)
+    if (mods.truncated) bump('surface.source_modules.truncated')
+    bump('surface.source_modules.oversize_skipped', mods.oversizeSkipped)
+  }
+  const live = result.liveHarvest
+  bump('surface.blackbox.artifacts_written', live.artifacts.length)
+  bump('surface.blackbox.js_routes', live.jsRoutes)
+  bump('surface.blackbox.openapi_operations', live.openapiOperations)
+  bump('surface.blackbox.graphql_operations', live.graphqlOperations)
 }
