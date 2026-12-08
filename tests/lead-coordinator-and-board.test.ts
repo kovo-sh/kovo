@@ -349,7 +349,13 @@ describe('quarantine + arena wiring', () => {
         '--out',
         join(outDir, 'race.json'),
       ])
-      assert.equal(code, 0)
+      // The race completes (no host-binding throw / usage error = 2); the persona-less cell fails its smoke
+      // preflight, so the fairness gate reports COHORT_ASYMMETRY and exits 1 (INCONCLUSIVE) instead of a WINNER.
+      assert.equal(code, 1)
+      const race = JSON.parse(readFileSync(join(outDir, 'race.json'), 'utf8')) as {
+        fairness: { codes: string[] }
+      }
+      assert.deepEqual(race.fairness.codes, ['COHORT_ASYMMETRY'])
       assert.equal(
         await arenaMain(['--engines', 'lead-coordinator', '--apps', 'app1', '--local']),
         2,
@@ -416,11 +422,14 @@ describe('quarantine + arena wiring', () => {
         '--out',
         outPath,
       ])
-      assert.equal(code, 0)
+      // The dead bad-app cell is isolated (the race continues), but the fairness gate flags it: exit 1, INCONCLUSIVE.
+      assert.equal(code, 1)
       const doc = JSON.parse(readFileSync(outPath, 'utf8')) as {
         results: { target: string; distinct2xxOps: number }[]
         errors: { target: string; error: string }[]
+        fairness: { codes: string[] }
       }
+      assert.ok(doc.fairness.codes.includes('COHORT_ASYMMETRY'), 'failed bad-app cell breaks cohort symmetry')
       assert.equal(doc.results.length, 2)
       const goodRes = doc.results.find(r => r.target === 'good-app')
       assert.ok(goodRes && goodRes.distinct2xxOps >= 3, 'good-app still completed after bad-app')
