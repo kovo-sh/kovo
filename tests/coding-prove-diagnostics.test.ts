@@ -19,6 +19,7 @@ import {
   createCodingProveHost,
   type CodingProveHostOptions,
 } from '../src/server/verify/coding-prove/index.ts'
+import { machineCode } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
 
 const PERSONAS: CodingProveHostOptions['personas'] = [
   { id: 'alice', tenant: 't-a', role: 'admin', authenticated: true },
@@ -421,5 +422,96 @@ describe('protocol-faithful ensureAnonControl', () => {
     assert.equal(out.confirmed, true, JSON.stringify(out))
     assert.equal(anonControls.length, 2)
     assert.ok(anonControls.every(c => c.headers['next-action'] === 'act_7f3a'))
+  })
+})
+
+const MACHINE_CODE = /^[a-z0-9_.:-]+$/
+
+async function startAuthStateFixture() {
+  const srv = createServer((req, res) => {
+    const auth = Boolean(req.headers['x-session'])
+    res.writeHead(req.url?.startsWith('/api/admin/users') && !auth ? 401 : 200, {
+      'content-type': 'application/json',
+    })
+    res.end('{"ok":true}')
+  })
+  await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
+  const addr = srv.address()
+  assert.ok(addr && typeof addr !== 'string')
+  disposers.push(() => new Promise<void>(resolve => srv.close(() => resolve())))
+  const rt = createKovoScanRuntime({
+    target: `http://127.0.0.1:${addr.port}`,
+    personas: {
+      owner: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'admin' },
+      member: { headers: { 'x-session': 'tok-b' }, tenant: 'tenant-a', role: 'member' },
+    },
+  })
+  disposers.push(() => rt.dispose())
+  return rt
+}
+
+describe('structured reasonCode / failedStage (never prose)', () => {
+  it('machineCode keeps machine tokens and replaces prose with the fallback', () => {
+    assert.equal(
+      machineCode('fallback_code', 'missing_negative_control'),
+      'missing_negative_control',
+    )
+    assert.equal(machineCode('fallback_code', 'Control legitimacy rejected: x'), 'fallback_code')
+    assert.equal(machineCode('fallback_code', null, undefined, 'Prose.', 'v8:auth'), 'v8:auth')
+  })
+
+  for (const [name, script, controls] of [
+    [
+      'no control',
+      `await kovo.http('member', { method: 'GET', url: '/api/admin/users', role: 'probe' })`,
+      0,
+    ],
+    [
+      'control on a mismatched route that is not denied',
+      `await kovo.http('owner', { method: 'GET', url: '/api/other', role: 'control' })
+       await kovo.http('member', { method: 'GET', url: '/api/admin/users', role: 'probe' })`,
+      1,
+    ],
+  ] as const) {
+    it(`auth_state_machine control-legitimacy rejection (${name}) emits codes + an actionable hint`, async () => {
+      const rt = await startAuthStateFixture()
+      const out = await rt.kernel.runProofScript({ oracle: 'auth_state_machine', script })
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.match(out.reasonCode ?? '', MACHINE_CODE, JSON.stringify(out))
+      assert.match(out.failedStage ?? '', MACHINE_CODE, JSON.stringify(out))
+      assert.equal(out.failedStage, 'control_legitimacy')
+      assert.equal(out.reasonCode, 'missing_negative_control')
+      assert.match(out.hint ?? '', /Control legitimacy rejected/, 'prose stays in hint')
+      assert.ok(
+        out.hint?.includes(`Recorded role:'control' exchanges: ${controls}`),
+        out.hint ?? '',
+      )
+    })
+  }
+
+  it('tenancy / rbac rejections never copy prose into the code slots', async () => {
+    const host = createCodingProveHost({
+      runId: 'c40-codes',
+      targetOrigin: 'http://127.0.0.1:9',
+      personas: PERSONAS,
+      send: async () => ({
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      }),
+    })
+    for (const oracle of ['tenancy_canary', 'intra_tenant_rbac']) {
+      const out = await host.runProofScript({
+        oracle,
+        script: `
+          const c = kovo.mint('victimCanary')
+          await kovo.http('alice', { method: 'POST', url: '/api/notes', json: { note: c }, role: 'victimSetup' })
+          await kovo.http('bob', { method: 'GET', url: '/api/notes/1', role: 'probe' })
+        `,
+      })
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.match(out.reasonCode ?? '', MACHINE_CODE, `${oracle}: ${out.reasonCode}`)
+      assert.match(out.failedStage ?? '', MACHINE_CODE, `${oracle}: ${out.failedStage}`)
+    }
   })
 })
