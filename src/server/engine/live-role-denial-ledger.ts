@@ -100,6 +100,8 @@ const PARITY_EXCLUDED: ReadonlySet<string> = new Set([
   ...BROKER_OWNED_HEADERS,
   ...CSRF_HEADER_NAMES,
   'x-antiforgery-token',
+  // Broker-injected anti-forgery `Origin` (cookie-session personas only on unsafe methods): never request shape.
+  'origin',
   'connection',
   'transfer-encoding',
   'keep-alive',

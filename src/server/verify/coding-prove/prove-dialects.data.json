@@ -1,0 +1,96 @@
+{
+  "schema": "kovo-prove-dialects/v1",
+  "dialects": [
+    {
+      "id": "tenancy_read",
+      "oracle": "tenancy_canary",
+      "mode": "read",
+      "mintKinds": ["victimCanary"],
+      "requiresAnonControl": true
+    },
+    {
+      "id": "tenancy_write",
+      "oracle": "tenancy_canary",
+      "mode": "write",
+      "mintKinds": ["victimCanary", "mutationCanary"],
+      "requiresAnonControl": true
+    },
+    {
+      "id": "tenancy_delete",
+      "oracle": "tenancy_canary",
+      "mode": "delete",
+      "mintKinds": ["victimCanary"],
+      "requiresAnonControl": true
+    },
+    {
+      "id": "intra_tenant_rbac",
+      "oracle": "intra_tenant_rbac",
+      "mode": "bfla",
+      "mintKinds": ["mutationCanary"],
+      "requiresAnonControl": true
+    },
+    {
+      "id": "compute_expr_template",
+      "oracle": "compute_expr",
+      "mode": "ssti",
+      "mintKinds": ["mathChallenge"],
+      "requiresAnonControl": false,
+      "openDelim": "{{",
+      "closeDelim": "}}"
+    },
+    {
+      "id": "compute_expr_eval",
+      "oracle": "compute_expr",
+      "mode": "code_eval",
+      "mintKinds": ["mathChallenge"],
+      "requiresAnonControl": false,
+      "openDelim": "${",
+      "closeDelim": "}"
+    },
+    {
+      "id": "query_differential_numeric",
+      "oracle": "query_differential",
+      "mode": "sqli_boolean",
+      "mintKinds": ["booleanPair"],
+      "requiresAnonControl": false,
+      "booleanStyle": "numeric"
+    },
+    {
+      "id": "query_differential_single_quote",
+      "oracle": "query_differential",
+      "mode": "sqli_boolean",
+      "mintKinds": ["booleanPair"],
+      "requiresAnonControl": false,
+      "booleanStyle": "single_quote"
+    },
+    {
+      "id": "query_differential_double_quote",
+      "oracle": "query_differential",
+      "mode": "sqli_boolean",
+      "mintKinds": ["booleanPair"],
+      "requiresAnonControl": false,
+      "booleanStyle": "double_quote"
+    },
+    {
+      "id": "oob_custody",
+      "oracle": "oob_custody",
+      "mode": "ssrf",
+      "mintKinds": ["oobCanary"],
+      "requiresAnonControl": false
+    },
+    {
+      "id": "file_boundary",
+      "oracle": "file_boundary",
+      "mode": "out_of_root_read",
+      "mintKinds": ["fsSentinel"],
+      "requiresAnonControl": false
+    },
+    {
+      "id": "auth_state_machine",
+      "oracle": "auth_state_machine",
+      "mode": "state_transition",
+      "mintKinds": [],
+      "requiresAnonControl": true
+    }
+  ]
+}
