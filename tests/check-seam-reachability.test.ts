@@ -16,7 +16,7 @@ const SURFACE_SRC = [
   "import { BOARD_TOOL } from './board-tool.ts'",
   'const BASH_TOOL = {',
   "  type: 'function',",
-  "  function: { name: 'bash', description: ['Run one command:', '  kovo-http <M> <url>', '  kovo-prove <oracle>'].join('\\n'), parameters: {} },",
+  "  function: { name: 'bash', description: ['Run one command:', '  kovo-run <script>', '  kovo-run --prove <oracle>'].join('\\n'), parameters: {} },",
   '}',
   'export const BASH_PI_TOOL = { name: BASH_TOOL.function.name, parameters: {} }',
   'export const CODING_SWARM_TOOLS = [BASH_TOOL, BOARD_TOOL]',
@@ -29,8 +29,7 @@ const SURFACE_SRC = [
   '}',
   'function dispatchCodingSwarmBuiltin(argv, h) {',
   '  switch (argv[0]) {',
-  "    case 'kovo-http': return h.http(argv)",
-  "    case 'kovo-prove': return h.prove(argv)",
+  "    case 'kovo-run': return h.run(argv)",
   '    default: return h.shell(argv)',
   '  }',
   '}',
@@ -48,7 +47,7 @@ const BASE_FILES: Readonly<Record<string, string>> = {
   [SURFACE]: SURFACE_SRC,
   [DRIVER]: DRIVER_SRC,
   [`${ENGINE}/skill-loader.ts`]: "export const SKILL = 'chains.md'",
-  'src/skills/chains.md': 'Use `kovo-http` then `board(...)`; script SDK: `ctx.seal_capability(...)`.',
+  'src/skills/chains.md': 'Use `kovo-run` then `board(...)`; script SDK: `ctx.seal_capability(...)`.',
   'scripts/pipeline-flags-baseline.json': JSON.stringify({ pipelineFlags: ['KOVO_V10_OLD_STAGE'], orphanSkills: [], phantomSkillToolRefs: [] }),
 }
 
@@ -74,6 +73,7 @@ function cli(...args: string[]): { status: number; stdout: string; stderr: strin
 }
 
 describe('check-seam-reachability', () => {
+  // Live tree: green once C40-W2-A lands (tool-surface.ts dispatches + documents `kovo-run --prove`, no kovo-http/kovo-prove).
   test('real repo passes cleanly (single in-process CLI scan, exit 0)', () => {
     const res = cli('--json')
     assert.equal(res.status, 0, res.stderr)
@@ -138,17 +138,38 @@ describe('check-seam-reachability', () => {
   })
 
   test('a host builtin the bash schema never documents fails closed', () => {
-    const src = SURFACE_SRC.replace("    case 'kovo-prove':", "    case 'kovo-ghost': return h.ghost(argv)\n    case 'kovo-prove':")
+    const src = SURFACE_SRC.replace("    case 'kovo-run':", "    case 'kovo-ghost': return h.ghost(argv)\n    case 'kovo-run':")
     const report = run(fixture({ [SURFACE]: src }))
     assert.deepEqual(rules(report), ['unregistered_tool'])
     assert.ok(report.violations[0]!.detail.includes("builtin 'kovo-ghost'"), report.violations[0]!.detail)
   })
 
-  test('the kovo-prove verdict builtin orphaned from the dispatcher or the bash schema fails closed', () => {
-    const undispatched = SURFACE_SRC.replace("    case 'kovo-prove': return h.prove(argv)\n", '')
+  test('the kovo-run verdict builtin orphaned from the dispatcher or the bash schema fails closed', () => {
+    const undispatched = SURFACE_SRC.replace("    case 'kovo-run': return h.run(argv)\n", '')
     assert.deepEqual(rules(run(fixture({ [SURFACE]: undispatched }))), ['verdict_tool_orphan'])
-    const undocumented = SURFACE_SRC.replace(", '  kovo-prove <oracle>'", '')
+    const undocumented = SURFACE_SRC.replace(", '  kovo-run <script>', '  kovo-run --prove <oracle>'", '')
     assert.deepEqual(rules(run(fixture({ [SURFACE]: undocumented }))).sort(), ['unregistered_tool', 'verdict_tool_orphan'])
+  })
+
+  test('kovo-run documented without its --prove verdict mode fails closed', () => {
+    const report = run(fixture({ [SURFACE]: SURFACE_SRC.replace(", '  kovo-run --prove <oracle>'", '') }))
+    assert.deepEqual(rules(report), ['verdict_tool_orphan'])
+    assert.ok(report.violations[0]!.detail.includes("'kovo-run --prove'"), report.violations[0]!.detail)
+  })
+
+  test('a resurrected kovo-http / kovo-prove dual path beside kovo-run fails closed', () => {
+    for (const retired of ['kovo-http', 'kovo-prove']) {
+      const both = SURFACE_SRC
+        .replace("    case 'kovo-run':", `    case '${retired}': return h.legacy(argv)\n    case 'kovo-run':`)
+        .replace(", '  kovo-run --prove <oracle>'", `, '  kovo-run --prove <oracle>', '  ${retired} <args>'`)
+      const report = run(fixture({ [SURFACE]: both }))
+      assert.deepEqual(rules(report).sort(), ['retired_builtin', 'retired_builtin'], retired)
+      assert.ok(report.violations.every(v => v.detail.includes(`retired builtin '${retired}'`)))
+      const undocumented = SURFACE_SRC.replace("    case 'kovo-run':", `    case '${retired}': return h.legacy(argv)\n    case 'kovo-run':`)
+      assert.deepEqual(rules(run(fixture({ [SURFACE]: undocumented }))).sort(), ['retired_builtin', 'unregistered_tool'], retired)
+      const docOnly = SURFACE_SRC.replace(", '  kovo-run --prove <oracle>'", `, '  kovo-run --prove <oracle>', '  ${retired} <args>'`)
+      assert.deepEqual(rules(run(fixture({ [SURFACE]: docOnly }))), ['retired_builtin'], retired)
+    }
   })
 
   test('a missing tool surface module fails closed', () => {

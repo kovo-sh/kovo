@@ -24,8 +24,11 @@
  *      undeclared_driver_tool — a provider schema the live turn driver can offer (`OPTION7_PI_TOOLS` in
  *                             `src/server/engine/live-turn-driver.ts`) that is not a `CODING_SWARM_TOOLS` schema (a
  *                             dead / retired tool schema can never sneak back onto a provider turn).
- *   C3 verdict_tool_orphan  — the `kovo-prove` verdict builtin is missing from the builtin dispatcher or from the
- *                             `bash` schema description (the only path to a kernel verdict).
+ *   C3 verdict_tool_orphan  — the unified `kovo-run` builtin (C40) is missing from the builtin dispatcher, or the
+ *                             `bash` schema description never documents it together with its `--prove` verdict mode
+ *                             (the only path to a kernel verdict).
+ *      retired_builtin      — a retired pre-C40 builtin (`kovo-http`, `kovo-prove`) is dispatched by either dispatcher
+ *                             or still documented in the `bash` schema (no resurrected dual path beside `kovo-run`).
  *      orphan_skill         — a `src/skills/*.md` no `src/server|worker` source references (not in `orphanSkills`).
  *      phantom_skill_tool   — a bare `snake_case(` tool call in a skill that is neither offered nor dispatched
  *                             (not in `phantomSkillToolRefs`; `ctx.*` script-SDK calls are not tool calls).
@@ -62,12 +65,16 @@ export const DISPATCH_FN = 'dispatchCodingSwarmToolCall'
 export const BUILTIN_DISPATCH_FN = 'dispatchCodingSwarmBuiltin'
 /** The tool whose schema description documents every host builtin. */
 export const SHELL_TOOL = 'bash'
-export const VERDICT_BUILTIN = 'kovo-prove'
+export const VERDICT_BUILTIN = 'kovo-run'
+/** The `kovo-run` mode that submits a proof script to the confirmation kernel; the `bash` schema must document it. */
+export const VERDICT_PROVE_FLAG = '--prove'
+/** Builtins `kovo-run` replaced (C40 W2); dispatching or documenting either again forks the probe/verdict path. */
+export const RETIRED_BUILTINS: readonly string[] = Object.freeze(['kovo-http', 'kovo-prove'])
 const SKILL_TOOL_CALL_RE = /(?<![.\w$])([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\(/g
 
 export type SeamRule =
   | 'pipeline_flag' | 'unregistered_tool' | 'undispatched_tool' | 'unresolved_schema' | 'undeclared_driver_tool'
-  | 'verdict_tool_orphan' | 'orphan_skill' | 'phantom_skill_tool' | 'missing_seam_file'
+  | 'verdict_tool_orphan' | 'retired_builtin' | 'orphan_skill' | 'phantom_skill_tool' | 'missing_seam_file'
 export interface SeamViolation { readonly rule: SeamRule; readonly file: string; readonly line: number; readonly detail: string }
 export interface SeamBaseline { readonly pipelineFlags: readonly string[]; readonly orphanSkills: readonly string[]; readonly phantomSkillToolRefs: readonly string[] }
 export interface SeamReport {
@@ -341,6 +348,15 @@ function checkToolSurface(
   const verdict = (detail: string): void => { out.push({ rule: 'verdict_tool_orphan', file, line: 0, detail }) }
   if (!builtins.has(VERDICT_BUILTIN)) verdict(`verdict builtin '${VERDICT_BUILTIN}' is not dispatched by ${BUILTIN_DISPATCH_FN}`)
   if (!shellDoc.includes(VERDICT_BUILTIN)) verdict(`verdict builtin '${VERDICT_BUILTIN}' is not documented in the '${SHELL_TOOL}' schema`)
+  else if (!shellDoc.includes(VERDICT_PROVE_FLAG)) {
+    verdict(`verdict mode '${VERDICT_BUILTIN} ${VERDICT_PROVE_FLAG}' is not documented in the '${SHELL_TOOL}' schema`)
+  }
+  for (const retired of RETIRED_BUILTINS) {
+    const site = builtins.get(retired) ?? dispatched.get(retired)
+    const resurrected = (detail: string, line: number): void => { out.push({ rule: 'retired_builtin', file, line, detail }) }
+    if (site !== undefined) resurrected(`retired builtin '${retired}' is dispatched again (route it through '${VERDICT_BUILTIN}')`, site)
+    if (shellDoc.includes(retired)) resurrected(`retired builtin '${retired}' is still documented in the '${SHELL_TOOL}' schema`, 0)
+  }
   return out
 }
 
