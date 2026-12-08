@@ -26,6 +26,10 @@ import {
   LlmProfileHttpError,
   selectProfilePool,
 } from '../src/server/app/kovo-scan-runtime-llm-pool.ts'
+import {
+  buildResponsesInput,
+  buildResponsesPayload,
+} from '../src/server/app/kovo-scan-runtime-llm-wire.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/minimal-engine.ts'
 import type {
   MinimalSwarmRuntime,
@@ -880,4 +884,92 @@ describe('scripts default to the full enabled priority pool', () => {
       )
     },
   )
+})
+
+describe('Responses API input interleaves function_call / function_call_output pairs', () => {
+  const call = (id: string, name: string) => ({
+    id,
+    type: 'function' as const,
+    function: { name, arguments: '{}' },
+  })
+  const result = (id: string, content: string) => ({
+    role: 'tool' as const,
+    content,
+    tool_call_id: id,
+  })
+  const shape = (items: Record<string, unknown>[]) =>
+    items.map(i => (i.type ? `${String(i.type)}:${String(i.call_id)}` : `${String(i.role)}`))
+
+  test('3-call turn serializes as [fc1, out1, fc2, out2, fc3, out3] with preamble first', () => {
+    const payload = buildResponsesPayload(
+      { ...baseProfile, endpoint: AZURE_ENDPOINT, model: 'm', apiKey: 'k' },
+      {
+        messages: [
+          { role: 'system', content: 'sys' },
+          { role: 'user', content: 'go' },
+          {
+            role: 'assistant',
+            content: 'plan',
+            tool_calls: [call('c1', 'a'), call('c2', 'b'), call('c3', 'c')],
+          },
+          // Results arrive out of call order; pairing is by call_id, not position.
+          result('c2', 'r2'),
+          result('c1', 'r1'),
+          result('c3', 'r3'),
+          { role: 'user', content: 'next' },
+        ],
+      },
+    )
+    const input = payload.input as Record<string, unknown>[]
+    assert.deepEqual(shape(input), [
+      'system',
+      'user',
+      'assistant',
+      'function_call:c1',
+      'function_call_output:c1',
+      'function_call:c2',
+      'function_call_output:c2',
+      'function_call:c3',
+      'function_call_output:c3',
+      'user',
+    ])
+    assert.deepEqual(
+      input.filter(i => i.type === 'function_call_output').map(i => i.output),
+      ['r1', 'r2', 'r3'],
+    )
+    assert.equal(input[2]!.content, 'plan')
+  })
+
+  test('single-call turn is unchanged; orphans and unanswered calls are never dropped', () => {
+    assert.deepEqual(
+      shape(
+        buildResponsesInput([
+          { role: 'assistant', content: null, tool_calls: [call('s1', 'a')] },
+          result('s1', 'ok'),
+        ]),
+      ),
+      ['function_call:s1', 'function_call_output:s1'],
+    )
+    assert.deepEqual(
+      shape(
+        buildResponsesInput([
+          result('pre', 'orphan-before'),
+          { role: 'assistant', content: '', tool_calls: [call('x1', 'a'), call('x2', 'b')] },
+          result('zz', 'orphan'),
+          result('x2', 'r2'),
+          { role: 'user', content: 'u' },
+          result('late', 'orphan-after'),
+        ]),
+      ),
+      [
+        'function_call_output:pre',
+        'function_call:x1',
+        'function_call:x2',
+        'function_call_output:x2',
+        'function_call_output:zz',
+        'user',
+        'function_call_output:late',
+      ],
+    )
+  })
 })
