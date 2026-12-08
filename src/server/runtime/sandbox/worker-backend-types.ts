@@ -176,11 +176,19 @@ export const shellExecRequestSchema = z
     command: z
       .string()
       .min(1)
-      .refine(c => Buffer.byteLength(c) <= MAX_SHELL_COMMAND_BYTES, 'shell_exec command exceeds the worker limit.'),
+      .refine(
+        c => Buffer.byteLength(c) <= MAX_SHELL_COMMAND_BYTES,
+        'shell_exec command exceeds the worker limit.',
+      ),
     cwd: z.string().startsWith('/').optional(),
     timeoutMs: z.number().int().min(MIN_SHELL_TIMEOUT_MS).max(MAX_SHELL_TIMEOUT_MS).optional(),
     env: z.record(z.string(), z.string().max(MAX_SHELL_ENV_VALUE_BYTES)).optional(),
-    maxInlineBytes: z.number().int().min(MIN_SHELL_INLINE_BYTES).max(MAX_SHELL_INLINE_BYTES).optional(),
+    maxInlineBytes: z
+      .number()
+      .int()
+      .min(MIN_SHELL_INLINE_BYTES)
+      .max(MAX_SHELL_INLINE_BYTES)
+      .optional(),
   })
   .strict()
 const shellTextSchema = z.string().max(MAX_SHELL_INLINE_BYTES)

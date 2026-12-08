@@ -51,7 +51,10 @@ import {
 import { CSRF_HEADER_NAMES, CapturedWireVault } from '../engine/captured-wire-vault.ts'
 import { LiveRoleDenialLedger } from '../engine/live-role-denial-ledger.ts'
 import type { ProjectCodingSurfaceResult } from './coding-surface-projector.ts'
-import { createRuntimeSandboxBinding, type RuntimeShellSession } from './kovo-scan-runtime-sandbox.ts'
+import {
+  createRuntimeSandboxBinding,
+  type RuntimeShellSession,
+} from './kovo-scan-runtime-sandbox.ts'
 import {
   createRuntimeSurfaceBinding,
   type RuntimeSurfaceSpec,
