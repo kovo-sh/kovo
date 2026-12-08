@@ -46,6 +46,13 @@
     "src/server/boundary/egress/sanitizer.ts::describeJsonTopKeys",
     "src/server/boundary/egress/sanitizer.ts::extractSafeSealRegexMatch",
     "src/server/boundary/egress/sanitizer.ts::sanitizeHttpHeaders",
+    "src/server/boundary/external/external-canary-broker.ts::correlateExternalCanaryReceipts",
+    "src/server/boundary/external/external-canary-broker.ts::mintExternalCanaryRound",
+    "src/server/boundary/external/external-canary-broker.ts::resolveExternalCanaryBrokerConfig",
+    "src/server/boundary/external/in-band-static-traversal.ts::buildExternalStaticTraversalWitness",
+    "src/server/boundary/external/in-band-static-traversal.ts::runExternalStaticTraversalProbe",
+    "src/server/boundary/external/upload-browser-exec.ts::collectUploadBrowserExecWitness",
+    "src/server/boundary/external/upload-browser-exec.ts::runUploadBrowserExecRound",
     "src/server/boundary/transport/broker.ts::isPublicAddress",
     "src/server/boundary/transport/canary-broker.ts::resetSecondOrderSurfaceTracking",
     "src/server/boundary/transport/canary-broker.ts::trackedSecondOrderSurfaceCount",
@@ -211,6 +218,48 @@
     "src/server/verify/script/verify-support.ts::structuralSimilarity"
   ],
   "ticketedAdditions": [
+    {
+      "key": "src/server/boundary/external/external-canary-broker.ts::correlateExternalCanaryReceipts",
+      "owner": "p2-external-http",
+      "ticket": "P2-EXTERNAL-HTTP-ORACLE-WIRING",
+      "expires": "2026-12-31"
+    },
+    {
+      "key": "src/server/boundary/external/external-canary-broker.ts::mintExternalCanaryRound",
+      "owner": "p2-external-http",
+      "ticket": "P2-EXTERNAL-HTTP-ORACLE-WIRING",
+      "expires": "2026-12-31"
+    },
+    {
+      "key": "src/server/boundary/external/external-canary-broker.ts::resolveExternalCanaryBrokerConfig",
+      "owner": "p2-external-http",
+      "ticket": "P2-EXTERNAL-HTTP-ORACLE-WIRING",
+      "expires": "2026-12-31"
+    },
+    {
+      "key": "src/server/boundary/external/in-band-static-traversal.ts::buildExternalStaticTraversalWitness",
+      "owner": "p2-external-http",
+      "ticket": "P2-EXTERNAL-HTTP-ORACLE-WIRING",
+      "expires": "2026-12-31"
+    },
+    {
+      "key": "src/server/boundary/external/in-band-static-traversal.ts::runExternalStaticTraversalProbe",
+      "owner": "p2-external-http",
+      "ticket": "P2-EXTERNAL-HTTP-ORACLE-WIRING",
+      "expires": "2026-12-31"
+    },
+    {
+      "key": "src/server/boundary/external/upload-browser-exec.ts::collectUploadBrowserExecWitness",
+      "owner": "p2-external-http",
+      "ticket": "P2-EXTERNAL-HTTP-ORACLE-WIRING",
+      "expires": "2026-12-31"
+    },
+    {
+      "key": "src/server/boundary/external/upload-browser-exec.ts::runUploadBrowserExecRound",
+      "owner": "p2-external-http",
+      "ticket": "P2-EXTERNAL-HTTP-ORACLE-WIRING",
+      "expires": "2026-12-31"
+    },
     {
       "key": "src/server/capability-ledger.ts::parseHopCheckpointBriefJson",
       "owner": "purge-3-v8-orchestration",
