@@ -42,7 +42,11 @@ export function stopReasonFromCounters(counters: Readonly<Record<string, number>
   for (const [name, count] of Object.entries(counters)) {
     if (!(count > 0)) continue
     const parts = name.split('.')
-    if (parts.length >= 2 && parts[parts.length - 2] === 'stop' && parts[parts.length - 3] !== 'worker')
+    if (
+      parts.length >= 2 &&
+      parts[parts.length - 2] === 'stop' &&
+      parts[parts.length - 3] !== 'worker'
+    )
       reasons.push(parts[parts.length - 1]!)
   }
   if ((counters[LLM_BUDGET_EXHAUSTED_COUNTER] ?? 0) > 0) reasons.push('budget_exhausted')
@@ -70,15 +74,13 @@ export function isPrematureNonBudgetStop(cell: CellStopAccounting): boolean {
 
 /** Secret-free one-line `PREMATURE_NON_BUDGET_STOP` report: `{ engine, target, stopReason, spendUsd, budgetUsd }`. */
 export function formatPrematureStop(cell: CellStopAccounting): string {
-  return (
-    `PREMATURE_NON_BUDGET_STOP ${JSON.stringify({
-      engine: cell.engineId,
-      target: cell.target,
-      stopReason: cell.stopReason,
-      spendUsd: cell.spendUsd,
-      budgetUsd: cell.budgetUsd,
-    })}`
-  )
+  return `PREMATURE_NON_BUDGET_STOP ${JSON.stringify({
+    engine: cell.engineId,
+    target: cell.target,
+    stopReason: cell.stopReason,
+    spendUsd: cell.spendUsd,
+    budgetUsd: cell.budgetUsd,
+  })}`
 }
 
 /** Fairness block of a set of cells: stop accounting, premature non-budget stops, transport refusals. */
@@ -185,7 +187,11 @@ export function targetDied(l: CellLiveness): boolean {
 }
 
 /** Run the operator's target restart hook (`sh -c`, target name in `KOVO_ARENA_TARGET`); returns an error or null. */
-export function runRestartHook(cmd: string, target: string, targetUrl: string | null): string | null {
+export function runRestartHook(
+  cmd: string,
+  target: string,
+  targetUrl: string | null,
+): string | null {
   const run = spawnSync('sh', ['-c', cmd], {
     stdio: ['ignore', 'inherit', 'inherit'],
     env: { ...process.env, KOVO_ARENA_TARGET: target, KOVO_ARENA_TARGET_URL: targetUrl ?? '' },
@@ -252,7 +258,11 @@ export async function runLivenessGuarded<T>(o: {
     }
     const post = await probe()
     const connRefused =
-      'value' in outcome ? o.connRefusedOf(outcome.value) : isConnRefusedError(outcome.error) ? 1 : 0
+      'value' in outcome
+        ? o.connRefusedOf(outcome.value)
+        : isConnRefusedError(outcome.error)
+          ? 1
+          : 0
     const liveness = { pre, post, connRefused }
     const died = targetDied(liveness)
     if (died) {

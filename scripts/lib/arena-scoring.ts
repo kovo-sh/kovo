@@ -115,7 +115,7 @@ export function markTargetDied(cell: ArenaCellOutcome): ArenaCellOutcome {
   return { ...rest, stopReason, targetDied: true }
 }
 
-const cleanCell =(r: ArenaCellOutcome): boolean => r.cellFailed !== true && r.targetDied !== true
+const cleanCell = (r: ArenaCellOutcome): boolean => r.cellFailed !== true && r.targetDied !== true
 const isPremature = (r: ArenaCellOutcome): boolean => cleanCell(r) && isPrematureNonBudgetStop(r)
 
 /** Fold per-cell engine results into one row per engine; confirmations on twins count only as TWIN_FP. */
@@ -224,7 +224,9 @@ export function evaluateArenaFairness(
     }
   })
   const livenessLost = results.flatMap(r => [
-    ...(r.targetDied === true ? [{ engineId: r.engineId, target: r.target, reason: 'target_died' as const }] : []),
+    ...(r.targetDied === true
+      ? [{ engineId: r.engineId, target: r.target, reason: 'target_died' as const }]
+      : []),
     ...((r.connRefused ?? 0) > 0
       ? [{ engineId: r.engineId, target: r.target, reason: 'conn_refused' as const }]
       : []),
@@ -267,7 +269,9 @@ function fairnessLines(f: ArenaFairnessReport): string[] {
     lines.push(`  TARGET_LIVENESS_LOST engine=${l.engineId} target=${l.target} reason=${l.reason}`)
   if (f.asymmetricEngines.length > 0)
     lines.push(`  COHORT_ASYMMETRY engines=${f.asymmetricEngines.join(',')}`)
-  lines.push(`paired cohort (${f.pairedTargets.length} targets: ${f.pairedTargets.join(',') || '—'}):`)
+  lines.push(
+    `paired cohort (${f.pairedTargets.length} targets: ${f.pairedTargets.join(',') || '—'}):`,
+  )
   for (const p of f.paired)
     lines.push(
       `  ${p.engineId}: CONFIRMED=${p.confirmed} SPEND_USD=${p.spendUsd.toFixed(2)} ` +
@@ -310,7 +314,9 @@ export function formatArenaScorecard(
   if (vetoed.length > 0) lines.push(`veto (clean-twin FP > 0): ${vetoed.join(', ')}`)
   if (disqualified.length > 0)
     lines.push(`disqualified (clean-twin cell failed or skipped): ${disqualified.join(', ')}`)
-  const codes = fairness ? fairness.codes : FAIRNESS_ORDER.filter(c => rowFairnessCodes(rows).has(c))
+  const codes = fairness
+    ? fairness.codes
+    : FAIRNESS_ORDER.filter(c => rowFairnessCodes(rows).has(c))
   if (fairness) lines.push(...fairnessLines(fairness))
   else if (codes.length > 0) lines.push(`fairness: ${codes.join(', ')}`)
   if (codes.length > 0) lines.push(`INCONCLUSIVE (FAIRNESS_VIOLATION: ${codes.join(', ')})`)

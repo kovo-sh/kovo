@@ -45,7 +45,12 @@ const TWINS = ['app1-twin']
 const race = (cells: ArenaCellOutcome[]) => {
   const rows = buildScoreRows(cells, TWINS)
   const fairness = evaluateArenaFairness(cells, TWINS)
-  return { rows, fairness, out: formatArenaScorecard(rows, fairness), exit: arenaExitCode(rows, fairness) }
+  return {
+    rows,
+    fairness,
+    out: formatArenaScorecard(rows, fairness),
+    exit: arenaExitCode(rows, fairness),
+  }
 }
 
 const probes = (...seq: boolean[]) => {
@@ -115,7 +120,10 @@ describe('ARENA-FAIRNESS-GATE: structural invariants', () => {
     assert.doesNotMatch(out, /WINNER:/)
     assert.equal(exit, 1)
     // A budget-exhausted stop, or an early stop that confirmed something, is not premature.
-    assert.deepEqual(race([cell('a', 'app1', 1, { stopReason: 'run_end', spendUsd: 1 })]).fairness.codes, [])
+    assert.deepEqual(
+      race([cell('a', 'app1', 1, { stopReason: 'run_end', spendUsd: 1 })]).fairness.codes,
+      [],
+    )
   })
 
   it('TARGET_LIVENESS_LOST: a target dying mid-cell is target_died, excluded from scoring (never a 0)', async () => {

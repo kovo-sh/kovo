@@ -591,7 +591,13 @@ export async function runExperimentStep(
   if (!transcriptRoot.persisted) rmSync(transcriptRoot.dir, { recursive: true, force: true })
   console.error(`${cellId}: cell telemetry=${JSON.stringify(telemetry)}`)
   const stop = { stopReason: stopReasonFromCounters(counters), budgetUsd: step.budgetUsd }
-  const cell = { ...result, ...stop, connRefused: refused.count(), engineId: step.engineId, target: step.target }
+  const cell = {
+    ...result,
+    ...stop,
+    connRefused: refused.count(),
+    engineId: step.engineId,
+    target: step.target,
+  }
   if (isPrematureNonBudgetStop(cell)) console.error(`[arena-race] ${formatPrematureStop(cell)}`)
   return { ...cell, telemetry, teardownErrors }
 }
@@ -668,9 +674,13 @@ function runStep(step: ArenaStep): ArenaCellOutcome {
   const read = spawnSync(catBin!, catArgs, { encoding: 'utf8' })
   if (read.status !== 0)
     throw new Error(`${step.engineId}@${step.target}: cannot read bench result`)
-  const json = JSON.parse(read.stdout) as { stopReason?: unknown; summary?: { stopReason?: unknown } }
+  const json = JSON.parse(read.stdout) as {
+    stopReason?: unknown
+    summary?: { stopReason?: unknown }
+  }
   const reported = json.stopReason ?? json.summary?.stopReason
-  const stopReason = typeof reported === 'string' && reported !== '' ? reported : UNREPORTED_STOP_REASON
+  const stopReason =
+    typeof reported === 'string' && reported !== '' ? reported : UNREPORTED_STOP_REASON
   return { ...resultFromBenchJson(step, json), stopReason, budgetUsd: step.budgetUsd }
 }
 
@@ -747,7 +757,9 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       const note = (error: string): void => {
         errors.push({ engineId: s.engineId, target: s.target, error })
       }
-      const guarded = await runLivenessGuarded<ArenaCellOutcome & { teardownErrors?: readonly string[] }>({
+      const guarded = await runLivenessGuarded<
+        ArenaCellOutcome & { teardownErrors?: readonly string[] }
+      >({
         target: s.target,
         url: targetBaseUrl(opts, s.target),
         healthPath: opts.healthPath,
@@ -769,7 +781,8 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
         const msg = err instanceof Error ? err.message : String(err)
         console.error(`${s.engineId}@${s.target}: cell failed cleanly (${msg}); continuing race`)
         note(msg)
-        for (const error of err instanceof ArenaCellFailure ? err.teardownErrors : []) note(`teardown ${error}`)
+        for (const error of err instanceof ArenaCellFailure ? err.teardownErrors : [])
+          note(`teardown ${error}`)
         const spent = err instanceof ArenaCellFailure ? err.spendUsd : 0
         cell = failedCellResult(s, (Date.now() - started) / 1000, spent)
       }

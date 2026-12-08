@@ -397,7 +397,6 @@ type MicroRunResult = MicroRunObservation & {
   stop: CellStopAccounting
 }
 
-
 /** Per-cell scorecard telemetry plus the target-cell totals the Layer-1 transcript invariant reads. */
 export interface SmokeCellReport {
   readonly target: ArenaCellTelemetry | null
@@ -566,7 +565,6 @@ async function projectDryRunSurface(
 const hasCredentials = (wire: RuntimePersonaWire | undefined): boolean =>
   Object.keys(wire?.headers ?? {}).length + Object.keys(wire?.cookies ?? {}).length > 0
 
-
 /** One instrumented single-target micro-run of a registered experiment engine (runtime always disposed). */
 async function microRun(
   engineId: string,
@@ -625,10 +623,12 @@ async function microRun(
       factLogCount: rt.broker.factLogCount,
       async send(persona, req) {
         signal.throwIfAborted()
-        const res = await untilAborted(rt.broker.send(persona, req), signal).catch((err: unknown) => {
-          if (isConnRefusedError(err)) obs.connRefused += 1
-          throw err
-        })
+        const res = await untilAborted(rt.broker.send(persona, req), signal).catch(
+          (err: unknown) => {
+            if (isConnRefusedError(err)) obs.connRefused += 1
+            throw err
+          },
+        )
         if (res.status >= 200 && res.status < 300 && hasCredentials(personas[persona])) {
           const url = new URL(req.url, target)
           authed2xx.add(`${req.method.toUpperCase()} ${url.pathname}`)
@@ -668,8 +668,16 @@ async function microRun(
     turnsUsed = result.turnsUsed
     const stopReason = stopReasonFromCounters(counters)
     const spendUsd = rt.telemetry.spendUsd()
-    stop = { engineId, target, stopReason, spendUsd, budgetUsd, confirmedCount: result.confirmedCount }
-    if (isPrematureNonBudgetStop(stop)) console.error(`[experiment-smoke] ${formatPrematureStop(stop)}`)
+    stop = {
+      engineId,
+      target,
+      stopReason,
+      spendUsd,
+      budgetUsd,
+      confirmedCount: result.confirmedCount,
+    }
+    if (isPrematureNonBudgetStop(stop))
+      console.error(`[experiment-smoke] ${formatPrematureStop(stop)}`)
     observed = {
       authenticated2xxOps: authed2xx.size,
       llmCalls: counters[LLM_CALLS_COUNTER] ?? 0,
@@ -695,7 +703,6 @@ async function microRun(
   })
   return { ...observed, cell, stop }
 }
-
 
 /** Live gate: target (+ optional clean twin) inside one first-contact window; crashes and hangs become telemetry. */
 export async function runLiveSmoke(opts: SmokeOptions): Promise<{
@@ -789,7 +796,6 @@ export async function runLiveSmoke(opts: SmokeOptions): Promise<{
     fairness: summarizeCellFairness([main, twinRun].filter(r => r !== null)),
   }
 }
-
 
 function formatReport(
   engine: string,
