@@ -75,7 +75,7 @@ export function withSeamContractPreamble(
 
 export const OPUS_REVIEW_REASON = 'opus-review'
 /** `--auto-repair` re-dispatches an opus-review bounce at most this many times per row. */
-export const MAX_OPUS_REVIEW_REPAIRS = 1
+export const MAX_OPUS_REVIEW_REPAIRS = 2
 export const OPUS_FINDINGS_LINE = 'opus-review P0 findings: '
 export const OPUS_FINDINGS_DIRNAME = 'kovo-opus-findings'
 
