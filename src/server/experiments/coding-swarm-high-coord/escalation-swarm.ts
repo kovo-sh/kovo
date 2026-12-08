@@ -45,6 +45,7 @@ import {
   utf8Bytes,
 } from './coordinator-tools.ts'
 import { CODING_SWARM_PROOF_API_PREAMBLE, scriptOracleRedirect } from '../swarm-shared.ts'
+import { toolCallTranscriptMetadata } from '../transcript-tool-calls.ts'
 import { rejectionSignature } from './lead-planner.ts'
 import type {
   EscalationBoard,
@@ -113,14 +114,14 @@ async function recordTurn(
   const turnIndex = ctx.recorded.get(sessionId) ?? 0
   ctx.recorded.set(sessionId, turnIndex + 1)
   if (!ctx.rt.transcript) return
-  const content = msg.content ?? JSON.stringify(msg.tool_calls ?? [])
+  const content = msg.content ?? ''
   await ctx.rt.transcript.recordTurn({
     sessionId,
     turnIndex,
     role: msg.role,
     content,
     ...(msg.role === 'tool' && msg.name ? { toolName: msg.name } : {}),
-    ...(metadata ? { metadata } : {}),
+    metadata: { ...metadata, ...toolCallTranscriptMetadata(msg) },
     timestampMs: Date.now(),
   })
 }
