@@ -23,6 +23,13 @@ import { canonicalizeCallerHeaders, preferredPinnedAddress } from './broker-help
 import { BrokerRaceBase } from './broker-race.ts'
 import { BrokerDenied, normalizeHeaders, type PublicAddress } from './broker-types.ts'
 import type { Grant } from './broker.ts'
+import {
+  type GraphqlWsConversationSummary,
+  type GraphqlWsSubscriptionPlan,
+  graphqlWsAdmissionFrames,
+  graphqlWsSubprotocol,
+  isGraphqlWsDialect,
+} from './ws-broker.ts'
 
 export interface BrokerWebsocketRequest {
   origin: string
@@ -43,6 +50,11 @@ export interface BrokerWebsocketRequest {
    * legacy single-shot probe path runs unchanged.
    */
   turns?: BrokerWebsocketTurn[]
+  /**
+   * GraphQL-over-WS subscription conversation (`ws-broker.ts`). The dialect subprotocol replaces any
+   * caller offer; the init + subscribe frames pass the same admission as `sendMessages`.
+   */
+  graphqlSubscription?: GraphqlWsSubscriptionPlan
 }
 
 export interface BrokerWebsocketTurn {
@@ -78,6 +90,8 @@ export interface BrokerWebsocketResult {
   closeReason: string | null
   error: string | null
   durationMs: number
+  /** Structured GraphQL-over-WS conversation summary; `null` for raw frame probes. */
+  graphqlWs: GraphqlWsConversationSummary | null
 }
 
 export type WebsocketTransport = (
@@ -102,6 +116,8 @@ export type WebsocketTransport = (
   closeCode: number | null
   closeReason: string | null
   error: string | null
+  /** Set only by the GraphQL-over-WS conversation (`runGraphqlWsExchange`). */
+  graphqlWs?: GraphqlWsConversationSummary
 }>
 
 const defaultWsMaxFrames = 10
@@ -467,10 +483,18 @@ export abstract class BrokerWsBase extends BrokerRaceBase {
     const tier = grant.tier ?? 1
     const personaHandle = req.persona ?? req.personaHandle
     const sendMessages = (req.sendMessages ?? []).slice(0, hardWsMaxFrames)
-    const turnMessages = (req.turns ?? []).flatMap(turn =>
-      turn.send === undefined ? [] : [turn.send],
-    )
-    const subprotocols = req.subprotocols ?? []
+    const gqlPlan = req.graphqlSubscription ?? null
+    const gqlPlanValid =
+      gqlPlan === null ||
+      (isGraphqlWsDialect(gqlPlan.dialect) &&
+        typeof gqlPlan.query === 'string' &&
+        gqlPlan.query.trim().length > 0)
+    const turnMessages = [
+      ...(req.turns ?? []).flatMap(turn => (turn.send === undefined ? [] : [turn.send])),
+      ...(gqlPlan && gqlPlanValid ? graphqlWsAdmissionFrames(gqlPlan) : []),
+    ]
+    const subprotocols =
+      gqlPlan && gqlPlanValid ? [graphqlWsSubprotocol(gqlPlan.dialect)] : (req.subprotocols ?? [])
     let decision!: ReturnType<RequestAdmissionEngine['admit']>,
       initialOrigin!: string,
       url!: URL,
@@ -489,6 +513,13 @@ export abstract class BrokerWsBase extends BrokerRaceBase {
     let chosen!: PublicAddress, wsHeaders!: Record<string, string>, raw!: WebsocketWireResult
     const stages: ExchangeHooks['stages'] = {
       'request-admission': () => {
+        if (!gqlPlanValid) {
+          const reason = 'Invalid GraphQL-over-WebSocket subscription plan.'
+          const path = req.pathAndQuery
+          const audit = { reason, method: 'WS', path, ...(personaHandle ? { persona: personaHandle } : {}) }
+          this.auditDenied(grant, req.origin, audit, req.secrets)
+          throw new BrokerDenied(reason)
+        }
         if (subprotocols.some(protocol => !isValidWebsocketSubprotocol(protocol))) {
           this.auditDenied(
             grant,
@@ -659,6 +690,7 @@ export abstract class BrokerWsBase extends BrokerRaceBase {
             rejectUnauthorized: this.options.rejectUnauthorized ?? true,
           },
           session: sessionMode ? { turns: req.turns ?? [] } : null,
+          graphqlWs: gqlPlan,
         }
       },
       'response-capture': ctx => {
@@ -700,6 +732,7 @@ export abstract class BrokerWsBase extends BrokerRaceBase {
           closeReason: raw.closeReason ? redact(raw.closeReason, secrets) : null,
           error: raw.error ? redact(raw.error, secrets) : null,
           durationMs: Date.now() - started,
+          graphqlWs: raw.graphqlWs ?? null,
         }
       },
     }

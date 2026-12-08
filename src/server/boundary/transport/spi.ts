@@ -44,6 +44,7 @@ import type {
   WebsocketTransport,
 } from './broker.ts'
 import { websocketResultToExchange } from './wire-helpers.ts'
+import type { GraphqlWsSubscriptionPlan } from './ws-broker.ts'
 
 // ---------------------------------------------------------------------------------------------
 // Protocols & per-exchange context
@@ -97,6 +98,8 @@ export type WireRequest = WireRequestBase & (
     readonly options: WebsocketWireOptions
     /** Multi-turn session plan (`wsSessionEnabled` + `turns`); `null` for the one-shot probe. */
     readonly session: { readonly turns: readonly BrokerWebsocketTurn[] } | null
+    /** GraphQL-over-WS subscription conversation (`ws-broker.ts`); `null` for raw frame probes. */
+    readonly graphqlWs: GraphqlWsSubscriptionPlan | null
   }
 )
 

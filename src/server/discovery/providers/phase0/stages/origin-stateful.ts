@@ -20,6 +20,10 @@ import {
 } from '../js-harvest.ts'
 import { extractXmlHintTags } from '../js-params.ts'
 import { buildRuntimeGraphqlCatalogFromSchema } from '../runtime-catalogs.ts'
+import {
+  graphqlSubscriptionProbeQuery,
+  phase0GraphqlSubscriptionTransport,
+} from './origin-graphql-ws.ts'
 
 export async function phase0OriginStatefulProbes(
   run: Phase0RunCtx,
@@ -120,7 +124,8 @@ export async function phase0OriginStatefulProbes(
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           query:
-            '{__schema{queryType{name} mutationType{name} types{name kind fields{name args{name type{kind name ofType{kind name}}}}}}}',
+            '{__schema{queryType{name} mutationType{name} subscriptionType{name} types{name kind ' +
+            'fields{name args{name type{kind name ofType{kind name}}} type{kind name ofType{kind name}}}}}}',
         }),
       })
       if (introEx && introEx.status < 400) {
@@ -168,6 +173,10 @@ export async function phase0OriginStatefulProbes(
             })
             dynamicParams.add(arg)
             run.paramsDiscovered += 1
+          }
+          const subscriptionQuery = graphqlSubscriptionProbeQuery(schemaObj, schema)
+          if (subscriptionQuery) {
+            await phase0GraphqlSubscriptionTransport(run, oc, gqlPath, subscriptionQuery)
           }
         }
       }

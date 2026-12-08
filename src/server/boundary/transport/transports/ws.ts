@@ -3,13 +3,15 @@
  *
  * One-shot probes go through the broker's injected `WebsocketTransport` (`BrokerOptions.wsTransport`
  * or the default pinned RFC 6455 client). Multi-turn sessions (`wsSessionEnabled` + `turns`) run the
- * bounded turn loop below over `WebSocketSession`, connected to the DNS-pinned address. Frames are
+ * bounded turn loop below over `WebSocketSession`, connected to the DNS-pinned address; a staged
+ * GraphQL-over-WS plan (`graphqlSubscription`) runs `runGraphqlWsExchange` on that same pin. Frames are
  * returned pre-redaction; the `redaction-projection` stage redacts them. No `EgressGateway` use.
  */
 import type { BrokerWebsocketFrame, BrokerWebsocketTurn, PublicAddress, WebsocketTransport } from '../broker.ts'
 import type { ExchangeCtx, Transport, WebsocketWireOptions, WebsocketWireResult } from '../spi.ts'
 import { WebSocketSession } from '../transport.ts'
 import { openWire } from '../wire-helpers.ts'
+import { runGraphqlWsExchange } from '../ws-broker.ts'
 
 export interface WsTransportDeps {
   /** Resolves the one-shot WebSocket wire transport per exchange. */
@@ -85,9 +87,11 @@ export function createWsTransport(deps: WsTransportDeps): Transport {
       const wire = ctx.hop.wire
       if (wire?.protocol !== 'ws') throw new Error('ws transport: no ws wire request staged')
       openWire(ctx, wire)
-      const raw = wire.session
-        ? await runWebsocketSession(wire.url, wire.address, wire.options, wire.session.turns)
-        : await deps.wire()(wire.url, wire.address, wire.deadline, wire.options)
+      const raw = wire.graphqlWs
+        ? await runGraphqlWsExchange(wire.url, wire.address, wire.options, wire.graphqlWs, wire.deadline)
+        : wire.session
+          ? await runWebsocketSession(wire.url, wire.address, wire.options, wire.session.turns)
+          : await deps.wire()(wire.url, wire.address, wire.deadline, wire.options)
       ctx.response = { protocol: 'ws', raw }
     },
   })
