@@ -271,6 +271,42 @@ export const callGraphResultSchema = z.object({
   evidencePath: z.string().optional(),
   durationMs: z.number().int().min(0),
 })
+/** Session `shell_exec`: one shell command inside the attached `--network none` worker (host-side typed contract). */
+export const shellExecRequestSchema = z.object({
+  command: z
+    .string()
+    .min(1)
+    .max(16 * 1024),
+  cwd: z
+    .string()
+    .max(512)
+    .refine(
+      v => v.startsWith('/') && !/[\0\r\n]/.test(v) && !v.split('/').includes('..'),
+      'Invalid shell working directory.',
+    )
+    .optional(),
+  timeoutMs: z.number().int().min(1_000).max(120_000).optional(),
+  env: z
+    .record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/), z.string().max(4096))
+    .refine(v => Object.keys(v).length <= 32, 'Too many shell environment entries.')
+    .optional(),
+  maxInlineBytes: z
+    .number()
+    .int()
+    .min(1)
+    .max(256 * 1024)
+    .optional(),
+})
+export const shellExecResultSchema = z.object({
+  ok: z.boolean(),
+  exitCode: z.number().int(),
+  stdout: z.string().max(256 * 1024),
+  stderr: z.string().max(256 * 1024),
+  outputPath: z.string().max(512).optional(),
+  totalBytes: z.number().int().min(0).optional(),
+  truncated: z.boolean().optional(),
+  timedOut: z.boolean().optional(),
+})
 export type WorkerJob = z.input<typeof jobSchema>
 export type WorkerResult = z.output<typeof resultSchema>
 export type SastEngine = z.infer<typeof sastEngineSchema>
@@ -286,6 +322,8 @@ export type AstVerifyRequest = z.input<typeof astVerifyRequestSchema>
 export type AstVerifyResult = z.output<typeof astVerifyResultSchema>
 export type CallGraphRequest = z.input<typeof callGraphRequestSchema>
 export type CallGraphResult = z.output<typeof callGraphResultSchema>
+export type ShellExecRequest = z.input<typeof shellExecRequestSchema>
+export type ShellExecResult = z.output<typeof shellExecResultSchema>
 export interface WorkerSessionOptions {
   reposDir?: string
   /** Optional run identifier used to share a single immutable per-run `/repos` snapshot across workers. */
@@ -299,6 +337,11 @@ export interface WorkerSessionOptions {
    * at `/kovo-rpc`; the rest of the container filesystem stays read-only.
    */
   rpcMountDir?: string
+  /**
+   * Host directory (under the DooD scratch root when sibling-container scratch is configured) holding the
+   * per-session code surface, mounted strictly read-only at `/surface`.
+   */
+  surfaceDir?: string
   /**
    * Optional warm-pool policy key (`${runId}:${secretEpoch}`). When provided, `openSession`
    * acquires strictly from that policy's pool and never takes a container from another run's pool.
@@ -435,6 +478,7 @@ export function workerOptionsSignature(options?: WorkerSessionOptions): string {
     tmpfsMb: options?.tmpfsMb ?? null,
     reposDir: options?.reposDir ?? null,
     rpcMountDir: options?.rpcMountDir ?? null,
+    surfaceDir: options?.surfaceDir ?? null,
   })
 }
 

@@ -17,6 +17,7 @@ import {
 } from './worker-backend-docker.ts'
 import { WorkerBackendCore } from './worker-backend-exec.ts'
 import type { WarmWorkerPoolCore } from './worker-backend-helpers.ts'
+import { MountSignatureSessionPool, sessionMountSignature } from './worker-backend-mounts.ts'
 import {
   BoundedLineDecoder,
   astVerifyRequestSchema,
@@ -32,11 +33,14 @@ import {
   resultSchema,
   sastScanRequestSchema,
   sastScanResultSchema,
+  shellExecRequestSchema,
+  shellExecResultSchema,
   verifyScriptRequestSchema,
   verifyScriptResultSchema,
   type DockerRunner,
   type RunRepoSnapshotLease,
   type WarmPoolSlot,
+  type WorkerContainerStats,
   type WorkerHost,
   type WorkerSessionOptions,
 } from './worker-backend-types.ts'
@@ -80,6 +84,23 @@ function requestInBandScratchReset(
 
 /** Interactive session layer over the container core; `LinuxWorkerBackend` adds the host reaping policy. */
 export abstract class WorkerSessionBackend extends WorkerBackendCore {
+  /** Stopped session containers with per-session mounts (rpc/surface/repos), reused only on an exact signature. */
+  protected readonly mountPool = new MountSignatureSessionPool(
+    () => (this.host.warmWorkersEnabled() ? this.host.warmPoolCapacity() : 0),
+    name => this.removeContainer(name).then(() => void this.host.liveContainers.delete(name)),
+    dir => disposePtcHostDir(this.host, dir),
+  )
+
+  override async evictRunWarmPool(runId: string): Promise<void> {
+    await Promise.all([super.evictRunWarmPool(runId), this.mountPool.evictRun(runId)])
+  }
+  override async closeWarmPool(): Promise<void> {
+    await Promise.all([super.closeWarmPool(), this.mountPool.drain()])
+  }
+  override containerStats(): WorkerContainerStats {
+    const s = super.containerStats()
+    return { ...s, reused: s.reused + this.mountPool.reused, idle: s.idle + this.mountPool.idle }
+  }
   async openSession(
     assignmentId: string,
     signal: AbortSignal,
@@ -93,7 +114,10 @@ export abstract class WorkerSessionBackend extends WorkerBackendCore {
       ? await this.verifySemaphore.acquire(signal)
       : undefined
     const verifyRunKey =
-      options?.rpcMountDir && !options.reposDir && this.host.warmWorkersEnabled()
+      options?.rpcMountDir &&
+      !options.reposDir &&
+      !options.surfaceDir &&
+      this.host.warmWorkersEnabled()
         ? (this.resolveRunKeyForOptions(options) ?? readVerifyContextRunId(options.rpcMountDir))
         : undefined
     let verifyLease: RunVerifyAttemptLease | null = null
@@ -200,19 +224,23 @@ export abstract class WorkerSessionBackend extends WorkerBackendCore {
       releaseWarmRepos()
       releaseSlot()
     }
+    // Sessions with per-session mounts the shared warm pool cannot carry park/reuse by exact mount signature.
+    const mountSignature =
+      !verifyLease && warm === null ? sessionMountSignature(options, effectiveRunKey) : undefined
+    const parked = mountSignature ? this.mountPool.take(mountSignature) : undefined
     let pooled = warm !== null
-    let name = verifyLease?.containerName ?? warm ?? 'kovo-' + randomUUID()
+    let name = verifyLease?.containerName ?? warm ?? parked?.name ?? 'kovo-' + randomUUID()
     this.sessionsServed += 1
     if (pooled && activePool) this.pooled.set(name, activePool)
-    else if (!verifyLease) this.coldSessionCreates += 1
+    else if (!verifyLease && !parked) this.coldSessionCreates += 1
     if (!verifyLease) {
       this.activeContainers.add(name)
       this.host.trackLiveContainer(name)
     }
-    let repoAcquisition: { mountDir: string; release: () => void } | null = null
-    let coldPtcHostDir: string | undefined
-    let coldIpcDir: string | undefined
-    let sessionPtcHostDir: string | undefined = pooled ? activePool?.ptcHostDirFor(name) : undefined
+    let repoAcquisition: { mountDir: string; release: () => void } | null = parked?.repos ?? null
+    let coldPtcHostDir: string | undefined = parked?.ptcHostDir
+    let coldIpcDir: string | undefined = parked?.ipcDir
+    let sessionPtcHostDir = pooled ? activePool?.ptcHostDirFor(name) : parked?.ptcHostDir
     const cleanupRepos = () => {
       const current = repoAcquisition
       repoAcquisition = null
@@ -244,7 +272,14 @@ export abstract class WorkerSessionBackend extends WorkerBackendCore {
         AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
       )
     }
-    if (!pooled && !verifyLease) {
+    const parkMount = (containerName: string): boolean => {
+      const held = { repos: repoAcquisition, ipcDir: coldIpcDir, ptcHostDir: coldPtcHostDir }
+      const key = { name: containerName, signature: mountSignature!, runKey: effectiveRunKey! }
+      if (!this.mountPool.park(key, options, held)) return false
+      ;[repoAcquisition, coldIpcDir, coldPtcHostDir] = [null, undefined, undefined]
+      return true
+    }
+    if (!pooled && !verifyLease && !parked) {
       try {
         await createColdSessionContainer(name)
       } catch (error) {
@@ -276,7 +311,7 @@ export abstract class WorkerSessionBackend extends WorkerBackendCore {
         this.activeContainers.delete(name)
         this.host.liveContainers.delete(name)
       }
-      if (!pooled && !failedVerify) {
+      if (!pooled && !parked && !failedVerify) {
         releaseVerify?.()
         throw error
       }
@@ -311,6 +346,7 @@ export abstract class WorkerSessionBackend extends WorkerBackendCore {
       releaseWarmRepos,
       releaseSlot,
       releaseVerify,
+      parkMount: mountSignature && this.mountPool.enabled ? parkMount : undefined,
       host: this.host,
       docker: this.docker,
       activeContainers: this.activeContainers,
@@ -343,6 +379,8 @@ interface SessionChannelInput {
   releaseWarmRepos(): void
   releaseSlot(): void
   releaseVerify: (() => void) | undefined
+  /** Hand a stopped, scratch-reset container (and its mounts) to the mount-signature pool; false = remove it. */
+  parkMount: ((name: string) => boolean) | undefined
   host: WorkerHost
   docker: DockerRunner
   activeContainers: Set<string>
@@ -536,11 +574,12 @@ class WorkerSessionChannel {
       return
     }
     const reusable =
-      this.s.pooled &&
-      activePool?.enabled === true &&
-      activeSlot !== undefined &&
-      !activeSlot.retired &&
-      this.s.isCurrentSlot(activeSlot) &&
+      (this.s.parkMount !== undefined ||
+        (this.s.pooled &&
+          activePool?.enabled === true &&
+          activeSlot !== undefined &&
+          !activeSlot.retired &&
+          this.s.isCurrentSlot(activeSlot))) &&
       this.pending.size === 0 &&
       !this.exited
     let recycled = false
@@ -571,6 +610,12 @@ class WorkerSessionChannel {
       }
     }
     this.terminateChild()
+    // Park only a container whose attached child really exited (stopped): a live one is removed instead.
+    if (recycled && this.exited && this.s.parkMount?.(name)) {
+      this.s.activeContainers.delete(name)
+      this.releaseAll()
+      return
+    }
     if (recycled && activePool) {
       const kept = await activePool.release(name)
       if (kept) {
@@ -720,6 +765,12 @@ class WorkerSessionChannel {
           (parsed.timeoutMs ?? 60_000) + 15_000,
         )
         return ptcExecResultSchema.parse(res.result)
+      },
+      async shellExec(rawReq, opSignal) {
+        const parsed = shellExecRequestSchema.parse(rawReq)
+        const timeoutMs = (parsed.timeoutMs ?? 60_000) + 15_000
+        const res = await request({ op: 'shell_exec', ...parsed }, opSignal, timeoutMs)
+        return shellExecResultSchema.parse(res.result)
       },
       async verifyStaticAst(rawReq, opSignal) {
         const parsed = astVerifyRequestSchema.parse(rawReq)
