@@ -26,7 +26,8 @@ const DECOUPLED_MODULES = [
 /** Every static/dynamic import or re-export specifier in a TS source (module specifiers only, not prose). */
 function importSpecifiers(source: string): string[] {
   const out: string[] = []
-  const re = /(?:^|\n)\s*(?:import|export)\b[^'"]*?\bfrom\s+['"]([^'"]+)['"]|\bimport\(\s*['"]([^'"]+)['"]\s*\)/g
+  const re =
+    /(?:^|\n)\s*(?:import|export)\b[^'"]*?\bfrom\s+['"]([^'"]+)['"]|\bimport\(\s*['"]([^'"]+)['"]\s*\)/g
   for (const m of source.matchAll(re)) out.push(m[1] ?? m[2])
   return out
 }
@@ -36,7 +37,7 @@ describe('engine-contracts boundary (C38 W3-S0)', () => {
     it(`${rel} has zero option7-* imports`, () => {
       const specs = importSpecifiers(readFileSync(resolve(ROOT, rel), 'utf8'))
       assert.ok(specs.length > 0, `${rel}: expected at least one import specifier`)
-      const coupled = specs.filter((s) => /(?:^|\/)option7-[^/]*$/.test(s))
+      const coupled = specs.filter(s => /(?:^|\/)option7-[^/]*$/.test(s))
       assert.deepEqual(coupled, [], `${rel} still imports option7-* modules`)
     })
   }
