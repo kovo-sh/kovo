@@ -210,6 +210,14 @@ export interface GuardedCell<T> {
   readonly died: boolean
   /** Secret-free liveness / restart notes for the race error log. */
   readonly notes: readonly string[]
+  /** Attempts a restart retry superseded (oldest first): their spend and evidence are folded in, never discarded. */
+  readonly priorAttempts: readonly GuardedAttempt<T>[]
+}
+
+/** One completed attempt of a liveness-guarded cell. */
+export interface GuardedAttempt<T> {
+  readonly outcome: GuardedCellOutcome<T>
+  readonly liveness: CellLiveness
 }
 
 const probeNote = (p: LivenessProbe | null): string =>
@@ -221,6 +229,8 @@ const probeNote = (p: LivenessProbe | null): string =>
  * under retried) exactly once per cell. A cell whose target stays down still runs, so its failure mode is recorded
  * under the same settlement guarantees, but it is `target_died` (excluded from scoring). A thrown cell error is
  * captured, never re-thrown, so the post-cell probe always runs (a dead-target crash is not an engine failure).
+ * An attempt `keepAttempt` marks as fail-closed evidence (a clean-twin confirmation) is never retried away; every
+ * retried attempt is returned in `priorAttempts` so its spend and telemetry survive the retry.
  */
 export async function runLivenessGuarded<T>(o: {
   readonly target: string
@@ -229,6 +239,8 @@ export async function runLivenessGuarded<T>(o: {
   readonly restartHook: string | null
   readonly run: () => Promise<T>
   readonly connRefusedOf: (value: T) => number
+  /** True when the attempt holds fail-closed evidence a restart retry must never discard. */
+  readonly keepAttempt?: (outcome: GuardedCellOutcome<T>) => boolean
   readonly probe?: (url: string) => Promise<LivenessProbe>
 }): Promise<GuardedCell<T>> {
   const probe = async (): Promise<LivenessProbe | null> =>
@@ -236,6 +248,7 @@ export async function runLivenessGuarded<T>(o: {
       ? null
       : (o.probe ?? (u => probeTargetLiveness(u, { healthPath: o.healthPath })))(o.url)
   const notes: string[] = []
+  const priorAttempts: GuardedAttempt<T>[] = []
   let restarted = false
   const restart = (): boolean => {
     if (o.restartHook === null || restarted) return false
@@ -267,8 +280,75 @@ export async function runLivenessGuarded<T>(o: {
     const died = targetDied(liveness)
     if (died) {
       notes.push(`TARGET_LIVENESS_LOST pre=${probeNote(pre)} post=${probeNote(post)}`)
-      if (pre?.ok === true && restart()) continue
+      if (o.keepAttempt?.(outcome) === true) {
+        if (o.restartHook !== null && !restarted)
+          notes.push('restart retry skipped: attempt holds fail-closed evidence')
+      } else if (pre?.ok === true && restart()) {
+        priorAttempts.push({ outcome, liveness })
+        continue
+      }
     }
-    return { outcome, liveness, died, notes }
+    return { outcome, liveness, died, notes, priorAttempts }
   }
+}
+
+/** Cell fields a liveness restart retry must carry forward instead of discarding. */
+export interface RetryFoldableCell {
+  readonly confirmedCount: number
+  readonly spendUsd: number
+  readonly turnsUsed: number
+}
+
+/** What a liveness restart retry superseded, recorded on the final cell (spend and retry fairness never hidden). */
+export interface LivenessRetryTelemetry {
+  readonly attempts: number
+  readonly priorSpendUsd: number
+  readonly priorTurnsUsed: number
+  readonly priorConfirmedCount: number
+  readonly priorConnRefused: number
+  readonly priorLiveness: readonly CellLiveness[]
+}
+
+/**
+ * Settle a liveness-guarded cell into its scored result. Spend and turns of every retried attempt accumulate onto the
+ * final cell, with the retry recorded as `livenessRetry`. On a clean twin any confirmation is a veto: the largest
+ * confirmation count of any attempt survives the retry, and a confirming twin cell is never re-marked `target_died`
+ * (which would exclude it from the twin column), so a dying target can never erase a twin false positive.
+ */
+export function settleGuardedCell<T, C extends RetryFoldableCell>(o: {
+  readonly guarded: GuardedCell<T>
+  readonly cleanTwin: boolean
+  readonly toCell: (outcome: GuardedCellOutcome<T>) => C
+  readonly markDied: (cell: C) => C
+}): C & { readonly livenessRetry?: LivenessRetryTelemetry } {
+  const prior = o.guarded.priorAttempts.map(a => ({
+    cell: o.toCell(a.outcome),
+    liveness: a.liveness,
+  }))
+  const last = o.toCell(o.guarded.outcome)
+  const sum = (f: (c: C) => number): number => prior.reduce((n, p) => n + f(p.cell), 0)
+  const priorConfirmed = prior.reduce((n, p) => Math.max(n, p.cell.confirmedCount), 0)
+  const cell: C =
+    prior.length === 0
+      ? last
+      : {
+          ...last,
+          spendUsd: last.spendUsd + sum(c => c.spendUsd),
+          turnsUsed: last.turnsUsed + sum(c => c.turnsUsed),
+          confirmedCount: o.cleanTwin
+            ? Math.max(last.confirmedCount, priorConfirmed)
+            : last.confirmedCount,
+        }
+  const twinVeto = o.cleanTwin && cell.confirmedCount > 0
+  const settled = o.guarded.died && !twinVeto ? o.markDied(cell) : cell
+  if (prior.length === 0) return settled
+  const livenessRetry: LivenessRetryTelemetry = {
+    attempts: prior.length + 1,
+    priorSpendUsd: sum(c => c.spendUsd),
+    priorTurnsUsed: sum(c => c.turnsUsed),
+    priorConfirmedCount: priorConfirmed,
+    priorConnRefused: prior.reduce((n, p) => n + p.liveness.connRefused, 0),
+    priorLiveness: prior.map(p => p.liveness),
+  }
+  return { ...settled, livenessRetry }
 }

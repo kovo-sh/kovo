@@ -62,6 +62,7 @@ import {
   formatPrematureStop,
   isPrematureNonBudgetStop,
   runLivenessGuarded,
+  settleGuardedCell,
   stopReasonFromCounters,
   UNREPORTED_STOP_REASON,
 } from './lib/arena-fairness.ts'
@@ -754,9 +755,8 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
           continue
         }
       }
-      const note = (error: string): void => {
-        errors.push({ engineId: s.engineId, target: s.target, error })
-      }
+      const note = (error: string) => errors.push({ engineId: s.engineId, target: s.target, error })
+      const cleanTwin = opts.twins.includes(s.target)
       const guarded = await runLivenessGuarded<
         ArenaCellOutcome & { teardownErrors?: readonly string[] }
       >({
@@ -766,27 +766,27 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
         restartHook: opts.restartHook,
         run: async () => (s.benchCmd !== null ? runStep(s) : runExperimentStep(s, opts)),
         connRefusedOf: cell => cell.connRefused ?? 0,
+        keepAttempt: o => cleanTwin && 'value' in o && o.value.confirmedCount > 0,
       })
       for (const n of guarded.notes) {
         console.error(`[arena-race] ${s.engineId}@${s.target}: ${n}`)
         note(n)
       }
-      let cell: ArenaCellOutcome
-      if ('value' in guarded.outcome) {
-        for (const error of guarded.outcome.value.teardownErrors ?? []) note(`teardown ${error}`)
-        cell = guarded.outcome.value
-      } else {
-        const err = guarded.outcome.error
+      const toCell = (outcome: (typeof guarded)['outcome']): ArenaCellOutcome => {
+        if ('value' in outcome) {
+          for (const error of outcome.value.teardownErrors ?? []) note(`teardown ${error}`)
+          return outcome.value
+        }
+        const err = outcome.error
         if (err instanceof ArenaUsageError) throw err
         const msg = err instanceof Error ? err.message : String(err)
         console.error(`${s.engineId}@${s.target}: cell failed cleanly (${msg}); continuing race`)
         note(msg)
-        for (const error of err instanceof ArenaCellFailure ? err.teardownErrors : [])
-          note(`teardown ${error}`)
-        const spent = err instanceof ArenaCellFailure ? err.spendUsd : 0
-        cell = failedCellResult(s, (Date.now() - started) / 1000, spent)
+        const failure = err instanceof ArenaCellFailure ? err : null
+        for (const error of failure?.teardownErrors ?? []) note(`teardown ${error}`)
+        return failedCellResult(s, (Date.now() - started) / 1000, failure?.spendUsd ?? 0)
       }
-      results.push(guarded.died ? markTargetDied(cell) : cell)
+      results.push(settleGuardedCell({ guarded, cleanTwin, toCell, markDied: markTargetDied }))
       checkpoint(false)
     }
     const rows = checkpoint(true)

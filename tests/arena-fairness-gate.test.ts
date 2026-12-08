@@ -7,6 +7,7 @@ import {
   isConnRefusedError,
   probeTargetLiveness,
   runLivenessGuarded,
+  settleGuardedCell,
   stopReasonFromCounters,
   type LivenessProbe,
 } from '../scripts/lib/arena-fairness.ts'
@@ -205,6 +206,90 @@ describe('ARENA-FAIRNESS-GATE: structural invariants', () => {
     })
     assert.equal(ran, true)
     assert.equal(down.died, true)
+  })
+
+  it('liveness retry never erases an attempt-1 clean-twin FP or its spend', async () => {
+    // Attempt 1 confirms on the clean twin, then the target dies post-cell; attempt 2 (after restart) is 0-FP.
+    const twinAttempts = () => {
+      let runs = 0
+      const run = async (): Promise<ArenaCellOutcome> => {
+        runs += 1
+        return runs === 1
+          ? cell('alpha', 'app1-twin', 1, { spendUsd: 2, turnsUsed: 4, connRefused: 1 })
+          : cell('alpha', 'app1-twin', 0, { spendUsd: 3, turnsUsed: 5 })
+      }
+      return { run, runs: () => runs }
+    }
+    const settle = (guarded: Awaited<ReturnType<typeof runLivenessGuarded<ArenaCellOutcome>>>) =>
+      settleGuardedCell({
+        guarded,
+        cleanTwin: true,
+        toCell: o => ('value' in o ? o.value : failedCellResult(cell('alpha', 'app1-twin', 0), 0)),
+        markDied: markTargetDied,
+      })
+    const base = {
+      target: 'app1-twin',
+      url: 'http://127.0.0.1:1',
+      healthPath: null,
+      restartHook: 'true',
+      connRefusedOf: (c: ArenaCellOutcome) => c.connRefused ?? 0,
+    }
+    // Retry path: the restart retry still runs, but the twin FP and attempt-1 spend fold fail-closed into the cell.
+    const retried = twinAttempts()
+    const guarded = await runLivenessGuarded({
+      ...base,
+      run: retried.run,
+      probe: probes(true, false, true, true),
+    })
+    assert.equal(retried.runs(), 2)
+    assert.equal(guarded.died, false)
+    assert.equal(guarded.priorAttempts.length, 1)
+    const folded = settle(guarded)
+    assert.equal(folded.confirmedCount, 1, 'attempt-1 twin FP survives the retry')
+    assert.equal(folded.spendUsd, 5, 'attempt-1 spend accumulates')
+    assert.equal(folded.turnsUsed, 9)
+    assert.deepEqual([folded.livenessRetry?.attempts, folded.livenessRetry?.priorSpendUsd], [2, 2])
+    assert.equal(folded.livenessRetry?.priorConfirmedCount, 1)
+    assert.equal(folded.livenessRetry?.priorConnRefused, 1)
+    assert.equal(folded.livenessRetry?.priorLiveness[0]?.post?.ok, false)
+    // Production path (keepAttempt): a confirming twin attempt is never retried away, and its dead target never
+    // re-marks it target_died (which would drop it from the twin column).
+    const kept = twinAttempts()
+    const keptGuarded = await runLivenessGuarded({
+      ...base,
+      run: kept.run,
+      keepAttempt: o => 'value' in o && o.value.confirmedCount > 0,
+      probe: probes(true, false, true, true),
+    })
+    assert.equal(kept.runs(), 1, 'no retry once the twin has confirmed')
+    assert.equal(keptGuarded.died, true)
+    assert.ok(keptGuarded.notes.some(n => /restart retry skipped/.test(n)))
+    const keptCell = settle(keptGuarded)
+    assert.equal(keptCell.targetDied, undefined)
+    assert.equal(keptCell.livenessRetry, undefined)
+    for (const twinCell of [folded, keptCell]) {
+      const { rows, out, exit } = race([cell('alpha', 'app1', 2), twinCell])
+      assert.equal(rows[0]!.twinFp, 1)
+      assert.match(out, /1 VETO/)
+      assert.match(out, /veto \(clean-twin FP > 0\): alpha/)
+      assert.doesNotMatch(out, /WINNER: alpha/)
+      assert.equal(exit, 1)
+    }
+    assert.equal(race([cell('alpha', 'app1', 2), folded]).rows[0]!.spendUsd, 9)
+    // An app cell retried after a restart keeps attempt-2 recall but still pays attempt-1 spend.
+    let appRuns = 0
+    const app = settleGuardedCell({
+      guarded: await runLivenessGuarded({
+        ...base,
+        target: 'app1',
+        run: async () => cell('alpha', 'app1', ++appRuns === 1 ? 3 : 1, { spendUsd: appRuns }),
+        probe: probes(true, false, true, true),
+      }),
+      cleanTwin: false,
+      toCell: o => ('value' in o ? o.value : failedCellResult(cell('alpha', 'app1', 0), 0)),
+      markDied: markTargetDied,
+    })
+    assert.deepEqual([app.confirmedCount, app.spendUsd, app.targetDied], [1, 3, undefined])
   })
 
   it('ECONNREFUSED transport failures are counted and flag TARGET_LIVENESS_LOST', async () => {
