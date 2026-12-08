@@ -16,11 +16,21 @@
  * cross-area board leads enqueue new areas. Spend and wall-clock are bounded only by the operator budget
  * (`cfg.budgetUsd` vs `telemetry.spendUsd()`, optional `cfg.maxTurns`) through one shared turn gate + `AbortSignal`.
  * Every confirmation is a `rt.kernel` verdict.
+ *
+ * Worker failures are classified structurally (same rule as `coding-swarm-accelerated`): in area-lane mode, a typed
+ * host `LlmUpstreamHttpError` with a pool-failover status (the priority pool already walked every profile) retires
+ * that worker alone (`worker.failed_isolated.http_<status>`, engine stop `worker_degraded`) while sibling lanes keep
+ * draining areas. Any other throw, every failure in coverage mode (the host barrier cannot retire a claimed worker, so
+ * parked siblings would wait on it forever), or a total outage (no worker finished) fails the run closed.
  */
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { resolveToolOutputMaxBytes } from '../../core/budgets/run-safety-budgets-llm.ts'
+import {
+  isProfileFailoverStatus,
+  LlmUpstreamHttpError,
+} from '../../core/ports/kovo-scan-runtime.ts'
 import type {
   KovoEngine,
   KovoEngineConfig,
@@ -56,6 +66,13 @@ const CODING_SWARM_MINIMAL_ID = 'coding-swarm-minimal'
 /** Board identity of the deterministic floor's kernel confirmations. */
 const FLOOR_WORKER_ID = 'floor'
 const FLOOR_AREA = 'deterministic-floor'
+
+/** Upstream status of an LLM provider outage the priority pool could not route around, else `null` (fatal). */
+function upstreamOutageStatus(error: unknown): number | null {
+  return error instanceof LlmUpstreamHttpError && isProfileFailoverStatus(error.status)
+    ? error.status
+    : null
+}
 
 const isParamSegment = (seg: string): boolean =>
   seg.startsWith(':') || (seg.startsWith('{') && seg.endsWith('}'))
@@ -248,6 +265,8 @@ async function runCodingSwarmMinimal(
   ): Promise<void> {
     let active = 0
     let spawned = 0
+    /** Workers retired by an isolatable upstream LLM outage (area-lane mode only). */
+    const isolated: unknown[] = []
     let wake: () => void = () => {}
     let woken = new Promise<void>(r => (wake = r))
     const signalFinish = () => {
@@ -302,9 +321,16 @@ async function runCodingSwarmMinimal(
         results.push(result)
         noteStop(workerId, result.stopReason)
       } catch (err) {
+        counter('worker.failed')
+        const outage = coverage === null ? upstreamOutageStatus(err) : null
+        if (outage !== null) {
+          // Retire this worker alone; settled after the lanes (a total outage still fails closed).
+          isolated.push(err)
+          counter(`worker.failed_isolated.http_${outage}`)
+          return
+        }
         // Fail closed: a worker error stops the whole run and is rethrown below (never a partial scored result).
         failures.push(err)
-        counter('worker.failed')
         stop('worker_failed')
       } finally {
         release?.()
@@ -377,6 +403,14 @@ async function runCodingSwarmMinimal(
     const lane = areas === null && coverage !== null ? () => coverageLane(coverage) : areaLane
     const lanes = await Promise.allSettled(Array.from({ length: concurrency }, () => lane()))
     for (const l of lanes) if (l.status === 'rejected') failures.push(l.reason)
+    if (isolated.length > 0 && results.length === 0) {
+      // Total outage: no worker finished, so there is no degraded result to score.
+      failures.push(...isolated)
+      stop('worker_failed')
+    } else if (isolated.length > 0) {
+      counter('worker.failed_isolated', isolated.length)
+      stop('worker_degraded')
+    }
     for (const r of results) {
       counter(`worker.stop.${r.stopReason}`)
       counter('worker.tool_calls', r.toolCalls)
