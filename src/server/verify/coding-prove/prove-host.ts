@@ -1855,12 +1855,18 @@ export class CodingProveHost {
 
       this.onCounter?.('coding_prove.confirmed')
       const resolvedPath = r2.pathTemplate ?? r1.pathTemplate
+      const receiptExchangeIds = [r1.receipt, r2.receipt].flatMap(r => {
+        const ids = r?.['exchangeIds']
+        return Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : []
+      })
       return {
         confirmed: r1.confirmed && r2.confirmed,
         oracle: input.oracle,
         round: 2,
         ...(resolvedPath !== undefined ? { pathTemplate: resolvedPath } : {}),
         reasonCode: r2.reasonCode,
+        // Same id scheme as the adapter's exchange-evidence `prove` receipts: `<runId>:<exchangeIds>`.
+        receiptId: `${this.runId}:${[...new Set(receiptExchangeIds)].join('+')}`,
         receipt: {
           round1: r1.receipt ?? null,
           round2: r2.receipt ?? null,

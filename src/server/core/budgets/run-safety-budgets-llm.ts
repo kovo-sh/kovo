@@ -295,3 +295,23 @@ export function resolveCodeAuditorUsdCeiling(
   if (budget <= 0) return { ceilingUsd: Number.POSITIVE_INFINITY, fraction, source: 'unbudgeted' }
   return { ceilingUsd: budget * fraction, fraction, source: 'run_budget' }
 }
+
+/**
+ * Experiment swarm session budgets (shared by every quarantined swarm engine and its coordinator conversation).
+ * `checkpointRatio`: a session whose last reported input tokens reach this share of the model window checkpoints and
+ * restarts from a fresh opening turn. `briefShareRatio`: byte share of the window any fresh opening turn (run-scoped
+ * board digest, checkpoint notes, rejection history) may occupy. Structural invariant: `briefShareRatio <
+ * checkpointRatio`, so a checkpoint reset always lands strictly below the threshold and can never re-trigger on its
+ * own opening turn. Overflow is never silent: renderers drop the oldest entries first, print an explicit
+ * `…N older entries omitted` marker, and count the omission in telemetry.
+ */
+export const SWARM_SESSION_BUDGET_BOUNDS = Object.freeze({
+  checkpointRatio: 0.8,
+  briefShareRatio: 0.25,
+} as const)
+
+/** Byte ceiling for one swarm session's fresh opening turn (board digest + notes), scaled to the model window. */
+export function resolveSwarmSessionBriefMaxBytes(effectiveWindow: number): number {
+  const window = requireWindow(effectiveWindow, 'resolveSwarmSessionBriefMaxBytes')
+  return Math.floor(window * LLM_CHARS_PER_TOKEN * SWARM_SESSION_BUDGET_BOUNDS.briefShareRatio)
+}

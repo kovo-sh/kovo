@@ -1,0 +1,761 @@
+import assert from 'node:assert/strict'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, describe, it } from 'node:test'
+import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import type {
+  ProofScriptInput,
+  RuntimeProveInput,
+  RuntimeTranscriptTurn,
+} from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { isAuthzVerifyFindingOracle } from '../src/server/engine/tools/verify-finding.ts'
+import { SWARM_BOARD_ENTRY_TEXT_MAX_BYTES } from '../src/server/core/budgets/run-safety-budgets-swarm.ts'
+import {
+  MinimalSwarmBoard,
+  renderBoardDelta,
+} from '../src/server/experiments/coding-swarm-minimal/board.ts'
+import { resolveSwarmSessionBriefMaxBytes } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
+import '../src/server/experiments/coding-swarm-minimal/index.ts'
+import { resolveExperimentEngine } from '../src/server/experiments/registry.ts'
+import {
+  createSwarmRunLedger,
+  renderSandboxResult,
+  runMinimalCodingWorker,
+  splitCommandLine,
+} from '../src/server/experiments/coding-swarm-minimal/worker-loop.ts'
+import type {
+  MinimalSwarmRuntime,
+  SwarmLlmPort,
+  SwarmLlmRequest,
+  SwarmLlmResponse,
+} from '../src/server/experiments/coding-swarm-minimal/worker-loop.ts'
+
+const codingSwarmMinimalEngine = resolveExperimentEngine('coding-swarm-minimal').engine
+
+const TARGET = 'http://app.test'
+const scratchDirs: string[] = []
+const freshScratch = (): string => {
+  const d = mkdtempSync(join(tmpdir(), 'csm-test-'))
+  scratchDirs.push(d)
+  return d
+}
+after(() => {
+  for (const d of scratchDirs) rmSync(d, { recursive: true, force: true })
+})
+
+// ---- Mock LLM ----
+
+interface Call {
+  readonly workerId: string
+  readonly area: string
+  readonly idx: number
+  readonly snapshot: readonly string[]
+  readonly req: SwarmLlmRequest
+}
+type Step = (c: Call) => SwarmLlmResponse | Error
+
+let toolSeq = 0
+const resp = (
+  text: string,
+  cmds: readonly { command: string; stdin?: string }[] = [],
+  usage: Partial<SwarmLlmResponse['usage']> = {},
+): SwarmLlmResponse => ({
+  text,
+  toolCalls: cmds.map(c => ({
+    id: `call-${++toolSeq}`,
+    type: 'function' as const,
+    function: { name: 'bash', arguments: JSON.stringify(c) },
+  })),
+  finishReason: cmds.length > 0 ? 'tool_calls' : 'stop',
+  usage: { inputTokens: 10, cachedInputTokens: 0, outputTokens: 5, costUsd: 0, ...usage },
+  model: 'mock',
+})
+
+function mockLlm(step: Step, opts: { delayMs?: number } = {}) {
+  const calls: Call[] = []
+  let inflight = 0
+  let maxInflight = 0
+  const port: SwarmLlmPort = {
+    model: 'mock',
+    calls: () => calls.length,
+    spendUsd: () => 0,
+    async complete(req) {
+      const user = req.messages.find(m => m.role === 'user')?.content ?? ''
+      const workerId = /Worker id: (\S+)/.exec(user)?.[1] ?? '?'
+      const area = /Your area lease: (\S+)/.exec(user)?.[1] ?? '?'
+      const idx = calls.filter(c => c.workerId === workerId).length
+      // Serialize at call time: the byte-exact view the provider would cache against.
+      const call: Call = {
+        workerId,
+        area,
+        idx,
+        snapshot: req.messages.map(m => JSON.stringify(m)),
+        req,
+      }
+      calls.push(call)
+      inflight += 1
+      maxInflight = Math.max(maxInflight, inflight)
+      await new Promise(r => setTimeout(r, opts.delayMs ?? 5))
+      inflight -= 1
+      const out = step(call)
+      if (out instanceof Error) throw out
+      return out
+    },
+  }
+  return { port, calls, maxInflight: () => maxInflight }
+}
+
+// ---- Fake runtime ----
+
+const BIG = `HEAD-MARK\n${'x'.repeat(100_000)}\nTAIL-MARK`
+
+function fakeRuntime(llm: SwarmLlmPort, over: Partial<MinimalSwarmRuntime> = {}) {
+  const counters = new Map<string, number>()
+  const transcript: RuntimeTranscriptTurn[] = []
+  const sends: { persona: string; method: string; url: string }[] = []
+  const proofScripts: ProofScriptInput[] = []
+  const proves: RuntimeProveInput[] = []
+  let flushes = 0
+  const files = ['svc/api/users.ts', 'svc/api/big.txt', 'svc/web/index.ts', 'svc/jobs/run.ts']
+  const rt: MinimalSwarmRuntime = {
+    allowedOrigins: [TARGET],
+    llm,
+    personas: [
+      { id: 'alice', authenticated: true },
+      { id: 'anonymous', authenticated: false },
+    ],
+    broker: {
+      send: async (persona, req) => {
+        sends.push({ persona, method: req.method, url: req.url })
+        return {
+          status: 200,
+          headers: { 'x-kovo-exchange-id': `ex-${sends.length}` },
+          body: '{"ok":true}',
+        }
+      },
+      factLogCount: () => sends.length,
+    },
+    kernel: {
+      prove: async input => {
+        proves.push(input)
+        return { confirmed: false, oracle: input.oracle, reasonCode: 'insufficient_evidence' }
+      },
+      listOracles: () => ['bola'],
+      runProofScript: async input => {
+        proofScripts.push(input)
+        return {
+          confirmed: true,
+          oracle: input.oracle,
+          round: 2,
+          receiptId: `r-${proofScripts.length}`,
+          receipt: { round1: null, round2: null },
+        }
+      },
+    },
+    vault: { listTemplates: () => [], roleDenialCount: () => 0 },
+    browser: { navigate: async () => ({ status: 200 }) },
+    repo: {
+      rootDir: '/repo',
+      readSlice: async (p, s, e) => {
+        const body = p === 'svc/api/big.txt' ? BIG : `// ${p}\nexport const x = 1`
+        return body
+          .split('\n')
+          .slice(s - 1, e)
+          .join('\n')
+      },
+      listFiles: async () => files,
+    },
+    transcript: {
+      recordTurn: t => void transcript.push(t),
+      flush: async () => void (flushes += 1),
+    },
+    telemetry: {
+      recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
+      spendUsd: () => 0,
+      elapsedSec: () => 1,
+    },
+    surface: { read: () => null },
+    ...over,
+  }
+  return { rt, counters, transcript, sends, proofScripts, proves, flushes: () => flushes }
+}
+
+function assertAppendOnly(calls: readonly Call[]): void {
+  const byWorker = new Map<string, Call[]>()
+  for (const c of calls) byWorker.set(c.workerId, [...(byWorker.get(c.workerId) ?? []), c])
+  for (const [w, cs] of byWorker) {
+    for (let i = 1; i < cs.length; i++) {
+      const prev = cs[i - 1]!.snapshot
+      const next = cs[i]!.snapshot
+      assert.ok(next.length > prev.length, `${w}: call ${i} must strictly extend the history`)
+      for (let j = 0; j < prev.length; j++) {
+        assert.equal(
+          next[j],
+          prev[j],
+          `${w}: message ${j} rewritten between calls ${i - 1} and ${i}`,
+        )
+      }
+    }
+  }
+}
+
+// ---- Tests ----
+
+describe('MinimalSwarmBoard', () => {
+  it('leases areas exclusively and serves immutable sequence deltas', () => {
+    const b = new MinimalSwarmBoard(() => assert.fail('no truncation expected'))
+    assert.equal(b.claimArea('w1', 'a'), true)
+    assert.equal(b.claimArea('w2', 'a'), false)
+    assert.equal(b.claimArea('w1', 'a'), true)
+    b.releaseArea('w2', 'a')
+    assert.equal(b.claimArea('w2', 'a'), false, 'a non-owner release is a no-op')
+    b.releaseArea('w1', 'a')
+    assert.equal(b.claimArea('w2', 'a'), true)
+
+    b.postFact('w1', 'a', 'f1')
+    const d1 = b.snapshotDelta(0)
+    b.postLead('w2', 'a', 'b', 'follow')
+    const d2 = b.snapshotDelta(d1.seq)
+    assert.deepEqual(
+      d2.entries.map(e => e.seq),
+      [2],
+    )
+    assert.equal(d2.entries[0]!.targetArea, 'b')
+    assert.deepEqual(b.snapshotDelta(0).entries[0], d1.entries[0])
+    assert.throws(() => ((d1.entries[0] as { text: string }).text = 'mutated'))
+
+    const c = b.markConfirmed('w1', 'a', { oracle: 'o', subject: 's', receiptId: 'rcpt-9' })
+    assert.ok(c)
+    assert.equal(
+      b.markConfirmed('w2', 'b', { oracle: 'o', subject: 's', receiptId: 'rcpt-10' }),
+      null,
+    )
+    assert.equal(b.confirmations().length, 1)
+    // Siblings must be able to cite the kernel receipt from the rendered board.
+    assert.ok(renderBoardDelta({ seq: c.seq, entries: [c] }, c.seq - 1).includes('receipt rcpt-9'))
+    b.dispose()
+    assert.throws(() => b.postFact('w1', 'a', 'late'), /dispose/)
+  })
+
+  it('cuts board text only at the registered ceiling and reports every cut', () => {
+    const cuts: number[] = []
+    const b = new MinimalSwarmBoard(n => void cuts.push(n))
+    const long = 'y'.repeat(SWARM_BOARD_ENTRY_TEXT_MAX_BYTES + 10)
+    const e = b.postFact('w1', 'a', long)
+    assert.deepEqual(cuts, [10])
+    assert.ok(e.text.includes('[10 bytes omitted at the board entry ceiling]'))
+    b.postFact('w1', 'a', 'short')
+    assert.equal(cuts.length, 1)
+    b.dispose()
+  })
+
+  it('renders sandbox spill fields instead of dropping them', () => {
+    const text = renderSandboxResult({
+      exitCode: 0,
+      stdout: '',
+      stderr: '',
+      truncated: true,
+      totalBytes: 123_456,
+      head: 'HEAD-SLICE',
+      tail: 'TAIL-SLICE',
+      outputPath: '/scratch/out-1.txt',
+      spillTruncated: true,
+      signal: null,
+    })
+    for (const needle of [
+      'HEAD-SLICE',
+      'TAIL-SLICE',
+      '/scratch/out-1.txt',
+      '123456',
+      'disk ceiling',
+    ])
+      assert.ok(text.includes(needle), needle)
+    assert.equal(renderSandboxResult({ exitCode: 0, stdout: 'ok', stderr: '' }), 'ok')
+  })
+
+  it('splits command lines with POSIX-style quoting', () => {
+    assert.deepEqual(splitCommandLine(`kovo-http --as 'a b' GET "/x \\"y\\""`), [
+      'kovo-http',
+      '--as',
+      'a b',
+      'GET',
+      '/x "y"',
+    ])
+    assert.equal(splitCommandLine(`echo 'open`), null)
+  })
+})
+
+describe('codingSwarmMinimalEngine', () => {
+  it('ships a manifest matching the engine id and derives areas structurally', async () => {
+    const manifest = JSON.parse(
+      readFileSync(
+        new URL('../src/server/experiments/coding-swarm-minimal/EXPERIMENT.json', import.meta.url),
+        'utf8',
+      ),
+    ) as { id: string }
+    assert.equal(manifest.id, codingSwarmMinimalEngine.id)
+    assert.equal(codingSwarmMinimalEngine.experimental, true)
+
+    const areasFor = async (over: Partial<MinimalSwarmRuntime>): Promise<string[]> => {
+      const llm = mockLlm(() => resp('done'))
+      await codingSwarmMinimalEngine.run(fakeRuntime(llm.port, over).rt, {
+        target: TARGET,
+        budgetUsd: 1,
+      })
+      return llm.calls.map(c => c.area).sort()
+    }
+    const repo = (files: string[]): MinimalSwarmRuntime['repo'] => ({
+      rootDir: '/r',
+      readSlice: async () => '',
+      listFiles: async () => files,
+    })
+    assert.deepEqual(await areasFor({ repo: repo(['svc/api/a.ts', 'svc/web/b.ts', 'svc/c.ts']) }), [
+      'repo:svc',
+      'repo:svc/api',
+      'repo:svc/web',
+    ])
+    assert.deepEqual(await areasFor({ repo: repo(['a/b/c/d.ts']) }), ['repo:a/b/c'])
+    const templates = [
+      { method: 'GET', pathTemplate: '/{tenant}/orders/{id}' },
+      { method: 'GET', pathTemplate: '/users' },
+    ]
+    const vault = { listTemplates: () => templates, roleDenialCount: () => 0 }
+    assert.deepEqual(await areasFor({ repo: null, vault }), ['http:/orders', 'http:/users'])
+    assert.deepEqual(await areasFor({ repo: null }), [`origin:${TARGET}`])
+  })
+
+  it('runs concurrent area-leased workers, append-only histories, spills, and kernel-only confirmations', async () => {
+    // Spill-before-append: the file must already hold the full output when the preview reaches the model.
+    const spillSeen: { path: string; content: string; onDisk: string }[] = []
+    const llm = mockLlm(
+      c => {
+        const lead =
+          c.area === 'repo:svc/web'
+            ? [{ command: 'kovo-board lead repo:svc/extra worth a look' }]
+            : []
+        switch (c.idx) {
+          case 0:
+            return resp('start', [
+              { command: `kovo-board fact '${c.area} mapped'` },
+              { command: 'ls' },
+              ...lead,
+            ])
+          case 1:
+            return resp('probe', [{ command: `kovo-http GET /api/${c.workerId}` }])
+          case 2:
+            return resp('read', [{ command: 'cat svc/api/big.txt' }])
+          case 3: {
+            const msg = c.snapshot
+              .map(s => JSON.parse(s) as { role: string; content: string })
+              .find(m => m.role === 'tool' && m.content.includes('spilled to'))
+            if (msg) {
+              const path = /spilled to (\S+)\)/.exec(msg.content)![1]!
+              spillSeen.push({ path, content: msg.content, onDisk: readFileSync(path, 'utf8') })
+            }
+            return c.area === 'repo:svc/extra'
+              ? resp('I confirmed a critical finding myself.')
+              : resp('prove', [
+                  {
+                    command: `kovo-prove bola --op "op ${c.area}"`,
+                    stdin: 'proof-script-placeholder',
+                  },
+                  { command: 'kovo-prove bola --hypothesis h --ref ex-1' },
+                ])
+          }
+          default:
+            return resp('done')
+        }
+      },
+      { delayMs: 15 },
+    )
+    const f = fakeRuntime(llm.port)
+    {
+      const result = await codingSwarmMinimalEngine.run(f.rt, { target: TARGET, budgetUsd: 1 })
+
+      // Concurrency without lease collisions: one worker per area, lead-spawned area included.
+      const areaOwners = new Map<string, Set<string>>()
+      for (const c of llm.calls)
+        areaOwners.set(c.area, (areaOwners.get(c.area) ?? new Set()).add(c.workerId))
+      assert.deepEqual([...areaOwners.keys()].sort(), [
+        'repo:svc/api',
+        'repo:svc/extra',
+        'repo:svc/jobs',
+        'repo:svc/web',
+      ])
+      for (const owners of areaOwners.values()) assert.equal(owners.size, 1)
+      assert.ok(llm.maxInflight() > 1, 'workers must overlap')
+      assert.equal(f.counters.get('coding_swarm_minimal.lease.collision'), undefined)
+      assert.equal(f.counters.get('coding_swarm_minimal.areas.from_lead'), 1)
+
+      // Byte-identical prefix; one shared system prompt for every worker.
+      assertAppendOnly(llm.calls)
+      assert.equal(new Set(llm.calls.map(c => c.snapshot[0])).size, 1)
+      assert.ok(llm.calls.every(c => !('maxOutputTokens' in c.req)))
+
+      // Large stdout spilled to disk BEFORE append; preview keeps head + tail + path.
+      assert.equal(spillSeen.length, 4)
+      for (const sp of spillSeen) {
+        const [outputsDir, file] = sp.path.split('/').slice(-2)
+        assert.ok(outputsDir === 'outputs' && file!.startsWith('turn-') && file!.endsWith('.txt'))
+        assert.equal(sp.onDisk, BIG)
+        assert.ok(sp.content.includes('HEAD-MARK') && sp.content.includes('TAIL-MARK'))
+        assert.ok(Buffer.byteLength(sp.content) < BIG.length / 4)
+        // Run-scoped scratch is disposed deterministically at run end.
+        assert.equal(existsSync(sp.path), false)
+      }
+
+      // Confirmations only via rt.kernel; self-assertion counts for nothing; failed proves don't count.
+      // Floor: one differential prove for `GET /` (alice + anonymous both 2xx); workers add 3 more.
+      assert.equal(f.proofScripts.length, 3)
+      assert.equal(f.proves.length, 4)
+      assert.equal(f.proves[0]!.opId, 'GET /')
+      assert.equal(result.confirmedCount, 3)
+      assert.deepEqual(result.confirmedByOracle, { bola: 3 })
+      assert.equal(result.nonAuthzConfirmedCount, isAuthzVerifyFindingOracle('bola') ? 0 : 3)
+
+      // Durable transcripts.
+      // Broker traffic: 2 floor sends (one per persona) + 4 worker sends.
+      assert.equal(f.sends.length, 6)
+      assert.deepEqual(
+        f.sends.slice(0, 2).map(s => s.persona),
+        ['alice', 'anonymous'],
+      )
+      const workerSends = f.sends.slice(2)
+      assert.ok(workerSends.every(s => s.persona === 'alice' && s.url.startsWith(`${TARGET}/api/`)))
+      assert.equal(result.distinct2xxOps, 5)
+      assert.equal(result.twoXxRate, 1)
+      assert.equal(result.turnsUsed, llm.calls.length)
+      assert.ok(result.turnsUsed > 0 && f.transcript.length > 0)
+      assert.ok(f.transcript.some(t => t.role === 'tool' && t.toolName === 'bash'))
+      assert.equal(f.flushes(), 1)
+    }
+  })
+
+  it('stops at the operator turn budget', async () => {
+    const llm = mockLlm(() => resp('loop', [{ command: 'ls' }]))
+    const f = fakeRuntime(llm.port)
+    const result = await codingSwarmMinimalEngine.run(f.rt, {
+      target: TARGET,
+      budgetUsd: 1,
+      maxTurns: 5,
+    })
+    assert.equal(result.turnsUsed, 5)
+    assert.equal(f.counters.get('coding_swarm_minimal.stop.turn_budget'), 1)
+  })
+
+  // Floor kernel: confirms the cross-persona differential with a host receipt; workers prove nothing new.
+  const confirmingKernel = (proves: RuntimeProveInput[]): MinimalSwarmRuntime['kernel'] => ({
+    prove: async input => {
+      proves.push(input)
+      const receiptId = `floor-r-${proves.length}`
+      return { confirmed: true, oracle: input.oracle, reasonCode: 'confirmed', receiptId }
+    },
+    listOracles: () => ['bola'],
+  })
+
+  it('--no-llm runs the deterministic floor: sends per persona and a kernel differential prove', async () => {
+    const proves: RuntimeProveInput[] = []
+    const none = fakeRuntime(mockLlm(() => resp('unused')).port, {
+      llm: null,
+      kernel: confirmingKernel(proves),
+    })
+    const r = await codingSwarmMinimalEngine.run(none.rt, { target: TARGET, budgetUsd: 1 })
+    assert.equal(none.counters.get('coding_swarm_minimal.skipped.no_llm'), undefined)
+    assert.deepEqual(
+      none.sends.map(s => `${s.persona} ${s.method} ${s.url}`),
+      [`alice GET ${TARGET}/`, `anonymous GET ${TARGET}/`],
+    )
+    assert.equal(proves.length, 1)
+    assert.deepEqual(proves[0]!.evidenceRefs, ['ex-1', 'ex-2'])
+    assert.equal(r.turnsUsed, 0)
+    assert.equal(r.distinct2xxOps, 1)
+    assert.equal(r.twoXxRate, 1)
+    assert.equal(r.confirmedCount, 1)
+    assert.deepEqual(r.confirmedByOracle, { bola: 1 })
+    assert.equal(none.flushes(), 1)
+  })
+
+  it('--no-llm stops the floor at the operator USD budget (no sends)', async () => {
+    const none = fakeRuntime(mockLlm(() => resp('unused')).port, {
+      llm: null,
+      telemetry: { recordCounter: () => {}, spendUsd: () => 5, elapsedSec: () => 1 },
+    })
+    const r = await codingSwarmMinimalEngine.run(none.rt, { target: TARGET, budgetUsd: 1 })
+    assert.equal(none.sends.length, 0)
+    assert.equal(r.distinct2xxOps, 0)
+  })
+
+  it('agentic strictly dominates --no-llm on the same target; floor receipts reach workers', async () => {
+    const run = async (withLlm: boolean) => {
+      const proves: RuntimeProveInput[] = []
+      const llm = mockLlm(c =>
+        c.idx === 0
+          ? resp('probe', [
+              { command: `kovo-http GET /api/${c.workerId}` },
+              // Re-proving the floor's op is deduplicated on the board, never double-scored.
+              { command: 'kovo-prove bola --op "GET /" --hypothesis h --ref ex-1' },
+            ])
+          : resp('done'),
+      )
+      const f = fakeRuntime(llm.port, {
+        kernel: confirmingKernel(proves),
+        ...(withLlm ? {} : { llm: null }),
+      })
+      const result = await codingSwarmMinimalEngine.run(f.rt, { target: TARGET, budgetUsd: 1 })
+      return { result, llm, f }
+    }
+    const floorOnly = await run(false)
+    const agentic = await run(true)
+    const a = agentic.result
+    const n = floorOnly.result
+    assert.ok(a.confirmedCount >= n.confirmedCount)
+    assert.ok(a.distinct2xxOps > n.distinct2xxOps)
+    assert.ok(a.turnsUsed > n.turnsUsed)
+    for (const [oracle, k] of Object.entries(n.confirmedByOracle))
+      assert.ok((a.confirmedByOracle[oracle] ?? 0) >= k, oracle)
+    assert.equal(a.confirmedCount, 1, 'worker re-prove of the floor op is a board duplicate')
+    assert.ok((agentic.f.counters.get('coding_swarm_minimal.confirmed.duplicate') ?? 0) > 0)
+    assert.equal(agentic.f.counters.get('coding_swarm_minimal.confirmations.unrecorded'), undefined)
+    // Every worker's opening turn shows the floor confirmation with its citable receipt.
+    const openings = agentic.llm.calls.filter(c => c.idx === 0).map(c => c.snapshot[1]!)
+    assert.ok(openings.length > 0)
+    for (const o of openings) assert.ok(o.includes('receipt floor-r-1') && o.includes('GET /'), o)
+    // The floor's persona pair and coverage summary (opsProbed / proveCalls) ride on the board beside the receipt.
+    for (const o of openings) {
+      assert.ok(o.includes('bola GET / differential personas: alice vs anonymous'), o)
+      const summary = 'deterministic floor: 1 parameter-free GET op(s) probed across personas'
+      assert.ok(o.includes(`${summary}, 1 kernel differential(s), 1 confirmed`), o)
+    }
+  })
+
+  it('fails the whole run closed when any single worker fails (no partial scored result)', async () => {
+    const llm = mockLlm(c =>
+      c.area === 'repo:svc/web'
+        ? new Error('provider rejected request')
+        : resp('loop', [{ command: 'ls' }]),
+    )
+    const f = fakeRuntime(llm.port)
+    await assert.rejects(
+      codingSwarmMinimalEngine.run(f.rt, { target: TARGET, budgetUsd: 1, maxTurns: 50 }),
+      (err: unknown) => err instanceof AggregateError && /1 failure\(s\)/.test(err.message),
+    )
+    assert.equal(f.counters.get('coding_swarm_minimal.worker.failed'), 1)
+    assert.equal(f.counters.get('coding_swarm_minimal.stop.worker_failed'), 1)
+    assert.equal(f.flushes(), 1)
+  })
+
+  it('drives kovo-http through the hosted runtime broker (structural port compatibility)', async () => {
+    const seen: string[] = []
+    const fetchImpl = (async (input: URL | string) => {
+      seen.push(new URL(String(input)).pathname)
+      return new Response('{"id":1}', {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }) as typeof fetch
+    const llm = mockLlm(c =>
+      c.idx === 0 ? resp('probe', [{ command: 'kovo-http GET /items/1' }]) : resp('done'),
+    )
+    const hosted = createKovoScanRuntime({
+      target: TARGET,
+      runId: 'run-csm',
+      fetchImpl,
+      llm: llm.port,
+    })
+    try {
+      const rt: MinimalSwarmRuntime = hosted
+      const result = await codingSwarmMinimalEngine.run(rt, { target: TARGET, budgetUsd: 1 })
+      // The deterministic floor probes the seed path through the same hosted broker first.
+      assert.deepEqual(seen, ['/', '/items/1'])
+      assert.equal(result.distinct2xxOps, 2)
+      assert.equal(result.turnsUsed, 2)
+    } finally {
+      hosted.dispose()
+    }
+  })
+})
+
+describe('runMinimalCodingWorker', () => {
+  const baseOpts = (llm: SwarmLlmPort, f: ReturnType<typeof fakeRuntime>, extra = {}) => ({
+    rt: f.rt,
+    llm,
+    board: new MinimalSwarmBoard(() => {}),
+    ledger: createSwarmRunLedger(),
+    workerId: 'w1',
+    area: 'repo:svc/api',
+    target: TARGET,
+    sessionId: 's-w1',
+    scratchDir: join(freshScratch(), 'w1'),
+    signal: new AbortController().signal,
+    admitTurn: () => true,
+    contextWindow: 32_000,
+    toolOutputMaxBytes: 16_384,
+    ...extra,
+  })
+
+  it('carries the host-minted kernel receiptId onto the board and the worker result', async () => {
+    const llm = mockLlm(c =>
+      c.idx === 0
+        ? resp('prove', [{ command: 'kovo-prove bola --op getUser', stdin: 'proof-script-body' }])
+        : resp('done'),
+    )
+    const f = fakeRuntime(llm.port)
+    const opts = baseOpts(llm.port, f)
+    const r = await runMinimalCodingWorker(opts)
+    assert.deepEqual(r.confirmed, [{ oracle: 'bola', subject: 'getUser', receiptId: 'r-1' }])
+    assert.equal(opts.board.confirmations()[0]!.receiptId, 'r-1')
+  })
+
+  it('does not retry LLM errors itself (the hosted port owns transient retry)', async () => {
+    const timeout = Object.assign(new Error('timed out'), { name: 'TimeoutError' })
+    const llm = mockLlm(() => timeout)
+    await assert.rejects(
+      runMinimalCodingWorker(baseOpts(llm.port, fakeRuntime(llm.port))),
+      /timed out/,
+    )
+    assert.equal(llm.calls.length, 1)
+  })
+
+  it('fails fast on non-transient errors and stops cleanly on budget errors', async () => {
+    const fatal = mockLlm(() => Object.assign(new Error('bad request'), { status: 400 }))
+    await assert.rejects(
+      runMinimalCodingWorker(baseOpts(fatal.port, fakeRuntime(fatal.port))),
+      /bad request/,
+    )
+    const budget = mockLlm(() =>
+      Object.assign(new Error('spent'), { name: 'LlmBudgetExceededError' }),
+    )
+    const r = await runMinimalCodingWorker(baseOpts(budget.port, fakeRuntime(budget.port)))
+    assert.equal(r.stopReason, 'budget')
+  })
+
+  it('checkpoints into a fresh session only at 80% of the real context window', async () => {
+    const llm = mockLlm(c =>
+      c.idx === 0
+        ? resp('first', [{ command: 'kovo-board fact seen' }], { inputTokens: 700 })
+        : c.idx === 1
+          ? resp('second', [{ command: 'ls' }], { inputTokens: 850 })
+          : resp('done'),
+    )
+    const f = fakeRuntime(llm.port)
+    const opts = baseOpts(llm.port, f, { contextWindow: 1_000 })
+    const r = await runMinimalCodingWorker(opts)
+    assert.equal(r.checkpointResets, 1)
+    const cp = join(opts.scratchDir, 'checkpoint.md')
+    assert.ok(
+      existsSync(cp) && readFileSync(cp, 'utf8').includes('#1 [fact] (w1 @ repo:svc/api) seen'),
+    )
+    // Calls 0-1 are one append-only session; call 2 is a fresh session with the same system prompt.
+    assertAppendOnly(llm.calls.slice(0, 2))
+    const fresh = llm.calls[2]!.snapshot
+    assert.equal(fresh.length, 2)
+    assert.equal(fresh[0], llm.calls[0]!.snapshot[0])
+    assert.ok(fresh[1]!.includes('Resuming from checkpoint'))
+  })
+
+  it('bounds every opening turn by the brief budget so a large board never re-triggers a reset', async () => {
+    const contextWindow = 8_000
+    const briefMax = resolveSwarmSessionBriefMaxBytes(contextWindow)
+    const board = new MinimalSwarmBoard(() => {})
+    // A run-scoped board far larger than the window share (~20x the brief budget).
+    for (let i = 0; i < 1_000; i++)
+      board.postFact(`w${(i % 7) + 2}`, 'repo:x', `fact ${i} ${'z'.repeat(150)}`)
+    const llm = mockLlm(c =>
+      c.idx === 0
+        ? resp('overflow', [{ command: 'kovo-board fact mine' }], { inputTokens: 7_000 })
+        : c.idx < 3
+          ? resp('continue', [{ command: 'ls' }], { inputTokens: Math.ceil(briefMax / 4) + 200 })
+          : resp('done'),
+    )
+    const f = fakeRuntime(llm.port)
+    const opts = { ...baseOpts(llm.port, f, { contextWindow }), board }
+    const r = await runMinimalCodingWorker(opts)
+    assert.equal(
+      r.checkpointResets,
+      1,
+      'a fresh session must not start above the checkpoint threshold',
+    )
+    for (const i of [0, 2]) {
+      const opening = (JSON.parse(llm.calls[i]!.snapshot[1]!) as { content: string }).content
+      assert.ok(
+        Buffer.byteLength(opening, 'utf8') <= briefMax,
+        `opening ${i} exceeds the brief budget`,
+      )
+      assert.ok(opening.includes('older entries omitted') && opening.includes('board.md'))
+      // Newest entries survive; the oldest are dropped.
+      assert.ok(opening.includes('fact 999 ') && !opening.includes('fact 0 '))
+    }
+    const resumed = (JSON.parse(llm.calls[2]!.snapshot[1]!) as { content: string }).content
+    assert.ok(resumed.includes('Resuming from checkpoint'))
+    assert.ok(resumed.includes('[fact] (w1 @ repo:svc/api) mine'))
+    // Calls 2..3 are one append-only session (no second reset).
+    assertAppendOnly(llm.calls.slice(2))
+    assert.ok((f.counters.get('coding_swarm_minimal.brief.board_omitted') ?? 0) > 900)
+    const full = readFileSync(join(opts.scratchDir, 'board.md'), 'utf8')
+    assert.ok(full.includes('fact 0 ') && full.includes('fact 999 '))
+  })
+
+  it('rejects malformed tool arguments instead of falling back to {}', async () => {
+    const llm = mockLlm(c =>
+      c.idx === 0
+        ? {
+            ...resp('bad'),
+            toolCalls: [
+              { id: 'x', type: 'function', function: { name: 'bash', arguments: '{not json' } },
+            ],
+          }
+        : resp('done'),
+    )
+    const f = fakeRuntime(llm.port)
+    await runMinimalCodingWorker(baseOpts(llm.port, f))
+    const tool = JSON.parse(llm.calls[1]!.snapshot.at(-1)!) as { content: string }
+    assert.ok(tool.content.includes('must be a JSON object'))
+    assert.equal(f.counters.get('coding_swarm_minimal.tool.malformed_args'), 1)
+  })
+
+  it('rejects non-string stdin and hypothesis-less --ref proofs as invalid_args (never runs them)', async () => {
+    const llm = mockLlm(c => {
+      if (c.idx > 0) return resp('done')
+      const r = resp('bad', [{ command: 'kovo-prove bola --op getUser --ref ex-1' }])
+      const stdinCall = {
+        id: 'stdin-obj',
+        type: 'function' as const,
+        function: {
+          name: 'bash',
+          arguments: JSON.stringify({ command: 'kovo-prove bola', stdin: { s: 1 } }),
+        },
+      }
+      return { ...r, toolCalls: [...r.toolCalls, stdinCall] }
+    })
+    const f = fakeRuntime(llm.port)
+    await runMinimalCodingWorker(baseOpts(llm.port, f))
+    const tools = llm.calls[1]!.snapshot.slice(-2).map(
+      m => (JSON.parse(m) as { content: string }).content,
+    )
+    assert.ok(tools[0]!.startsWith('exit=2\nkovo-prove: invalid_args: --ref proofs need'), tools[0])
+    assert.ok(
+      tools[1]!.startsWith('exit=2\nbash: invalid_args: "stdin" must be a string'),
+      tools[1],
+    )
+    assert.equal(f.proves.length, 0, 'no kernel prove with an empty hypothesis')
+    assert.equal(f.proofScripts.length, 0, 'never runs without the supplied stdin')
+    assert.equal(f.counters.get('coding_swarm_minimal.tool.invalid_args'), 2)
+  })
+
+  it('records provider cachedInputTokens on every assistant turn and in run telemetry', async () => {
+    const llm = mockLlm(c =>
+      c.idx === 0
+        ? resp('first', [{ command: 'ls' }], { cachedInputTokens: 6 })
+        : resp('done', [], { cachedInputTokens: 9 }),
+    )
+    const f = fakeRuntime(llm.port)
+    await runMinimalCodingWorker(baseOpts(llm.port, f))
+    const assistant = f.transcript.filter(t => t.role === 'assistant')
+    assert.deepEqual(
+      assistant.map(t => t.metadata?.cachedInputTokens),
+      [6, 9],
+    )
+    assert.equal(f.counters.get('coding_swarm_minimal.llm.cached_input_tokens'), 15)
+  })
+})

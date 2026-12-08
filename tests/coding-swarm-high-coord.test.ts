@@ -1,0 +1,750 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import type {
+  RuntimeLlmMessage,
+  RuntimeLlmPort,
+  RuntimeLlmRequest,
+  RuntimeLlmResponse,
+  RuntimeLlmToolCall,
+} from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import {
+  resolveSwarmSessionBriefMaxBytes,
+  SWARM_SESSION_BUDGET_BOUNDS,
+} from '../src/server/core/budgets/run-safety-budgets-llm.ts'
+import type {
+  ProofScriptInput,
+  ProofScriptOutcome,
+  RuntimeProveInput,
+  RuntimeTranscriptTurn,
+} from '../src/server/core/ports/kovo-scan-runtime.ts'
+import '../src/server/experiments/coding-swarm-high-coord/index.ts'
+import {
+  EscalationBoard,
+  LeadPlanner,
+} from '../src/server/experiments/coding-swarm-high-coord/lead-planner.ts'
+import type { HighCoordRuntime } from '../src/server/experiments/coding-swarm-high-coord/lead-planner.ts'
+import { resolveProfileContextWindow } from '../src/server/provider-runtime-policy.ts'
+import { resolveExperimentEngine } from '../src/server/experiments/registry.ts'
+import { loadExperimentEngines } from '../scripts/arena-race.ts'
+
+const codingSwarmHighCoordEngine = resolveExperimentEngine('coding-swarm-high-coord').engine
+
+const TARGET = 'http://127.0.0.1:9/'
+const STAGE = 'control_premise'
+const REASON = 'victim_persona_not_bound'
+
+interface Captured {
+  readonly req: RuntimeLlmRequest
+  readonly messages: RuntimeLlmMessage[]
+}
+
+let callSeq = 0
+const tc = (name: string, args: Record<string, unknown>): RuntimeLlmToolCall => ({
+  id: `call_${(callSeq += 1)}`,
+  type: 'function',
+  function: { name, arguments: JSON.stringify(args) },
+})
+
+function reply(toolCalls: RuntimeLlmToolCall[], inputTokens = 100, text = ''): RuntimeLlmResponse {
+  return {
+    text,
+    toolCalls,
+    finishReason: toolCalls.length > 0 ? 'tool_calls' : 'stop',
+    usage: { inputTokens, cachedInputTokens: 0, outputTokens: 10, costUsd: 0.001 },
+    model: 'mock/flash',
+  }
+}
+
+const lastUser = (msgs: readonly RuntimeLlmMessage[]): string =>
+  [...msgs].reverse().find(m => m.role === 'user')?.content ?? ''
+const toolTurns = (msgs: readonly RuntimeLlmMessage[]): number =>
+  msgs.filter(m => m.role === 'assistant').length
+
+/** Scripted swarm: coordinator plans one lead; the worker is rejected twice the same way until re-planned. */
+function scriptedLlm(
+  opts: {
+    readonly readRepo?: boolean
+    readonly transientOnce?: boolean
+    readonly extraLeads?: readonly Record<string, unknown>[]
+  } = {},
+) {
+  const captured: Captured[] = []
+  let spend = 0
+  let threw = false
+  const port: RuntimeLlmPort = {
+    model: 'mock/flash',
+    calls: () => captured.length,
+    spendUsd: () => spend,
+    async complete(req) {
+      captured.push({ req, messages: req.messages.map(m => ({ ...m })) })
+      spend += 0.001
+      if (opts.transientOnce && !threw) {
+        threw = true
+        const err = new Error('upstream timed out')
+        err.name = 'TimeoutError'
+        throw err
+      }
+      const msgs = req.messages
+      if (req.reasoningEffort === 'high') {
+        const user = lastUser(msgs)
+        if (user.includes('initial_decomposition')) {
+          const sawRepo = msgs.some(m => m.role === 'tool')
+          if (opts.readRepo && !sawRepo) {
+            return reply([
+              tc('read_repo_slice', { path: 'src/routes.ts', startLine: 1, endLine: 20 }),
+            ])
+          }
+          return reply([
+            tc('emit_plan', {
+              facts: ['tenant boundary enforced by middleware on /api/*'],
+              leads: [
+                {
+                  oracle: 'tenancy_canary',
+                  method: 'GET',
+                  pathTemplate: '/api/docs/{id}',
+                  brief:
+                    'Cross-tenant read differential: control as owner, variant as foreign tenant.',
+                },
+                ...(opts.extraLeads ?? []),
+              ],
+            }),
+          ])
+        }
+        if (user.includes('"task":"escalation"')) {
+          return reply([
+            tc('refine_lead', {
+              leadId: 'lead-1',
+              action: 'pivot',
+              diagnosis: 'victim persona was never bound; bind the second tenant as victim',
+              brief: 'Bind victim=bob explicitly in kovo.args and re-run the 2-round script.',
+            }),
+          ])
+        }
+        return reply([])
+      }
+      // Bulk worker (medium).
+      const brief = msgs[1]?.content ?? ''
+      const turn = toolTurns(msgs)
+      if (brief.includes('victim=bob')) {
+        return reply([
+          tc('run_proof_script', {
+            oracle: 'tenancy_canary',
+            script: 'r2',
+            args: { victim: 'bob' },
+          }),
+        ])
+      }
+      if (turn === 0)
+        return reply([tc('http_request', { persona: 'alice', method: 'GET', path: '/api/docs/1' })])
+      return reply([
+        tc('run_proof_script', {
+          oracle: 'tenancy_canary',
+          script: `r1-${turn}`,
+          args: { victim: 'alice' },
+        }),
+      ])
+    },
+  }
+  return { port, captured }
+}
+
+function fakeRuntime(init: {
+  readonly llm: RuntimeLlmPort | null
+  readonly repo?: HighCoordRuntime['repo']
+  readonly bodyBytes?: number
+  readonly proveConfirms?: boolean
+}) {
+  const counters: Record<string, number> = {}
+  const turns: RuntimeTranscriptTurn[] = []
+  const scripts: ProofScriptInput[] = []
+  const proves: RuntimeProveInput[] = []
+  const sent: { persona: string; method: string; path: string }[] = []
+  let flushed = 0
+  let exchange = 0
+  const rt: HighCoordRuntime = {
+    allowedOrigins: [new URL(TARGET).origin],
+    personas: [
+      { id: 'alice', tenant: 't1', role: 'member', authenticated: true },
+      { id: 'bob', tenant: 't2', role: 'member', authenticated: true },
+    ],
+    llm: init.llm,
+    broker: {
+      async send(persona, req) {
+        sent.push({ persona, method: req.method, path: new URL(req.url).pathname })
+        const body = init.bodyBytes
+          ? 'x'.repeat(init.bodyBytes)
+          : JSON.stringify({ path: new URL(req.url).pathname })
+        const headers = {
+          'content-type': 'application/json',
+          'x-kovo-exchange-id': `ex-${++exchange}`,
+        }
+        return { status: 200, headers, body }
+      },
+      factLogCount: () => 0,
+    },
+    kernel: {
+      async prove(input) {
+        proves.push(input)
+        if (init.proveConfirms) {
+          return {
+            confirmed: true,
+            oracle: input.oracle,
+            reasonCode: 'confirmed',
+            receiptId: 'rcpt-floor-1',
+          }
+        }
+        return { confirmed: false, oracle: input.oracle, reasonCode: 'no_evidence' }
+      },
+      listOracles: () => ['tenancy_canary', 'sqli_boolean'],
+      async runProofScript(input): Promise<ProofScriptOutcome> {
+        scripts.push(input)
+        if ((input.args as { victim?: string } | undefined)?.victim === 'bob') {
+          return { confirmed: true, oracle: input.oracle, round: 2, receiptId: 'run:x1+x2' }
+        }
+        return {
+          confirmed: false,
+          oracle: input.oracle,
+          round: 1,
+          pathTemplate: '/api/docs/{id}',
+          failedStage: STAGE,
+          reasonCode: REASON,
+        }
+      },
+    },
+    vault: {
+      listTemplates: () => [
+        { method: 'GET', pathTemplate: '/api/health' },
+        { method: 'GET', pathTemplate: '/api/docs/{id}' },
+      ],
+      roleDenialCount: () => 0,
+    },
+    browser: { navigate: async () => ({ status: 200 }) },
+    repo: init.repo ?? null,
+    transcript: {
+      recordTurn: t => void turns.push(t),
+      flush: async () => void (flushed += 1),
+    },
+    telemetry: {
+      recordCounter: (name, delta = 1) => void (counters[name] = (counters[name] ?? 0) + delta),
+      spendUsd: () => init.llm?.spendUsd() ?? 0,
+      elapsedSec: () => 1,
+    },
+    surface: { read: () => null },
+  }
+  return { rt, counters, turns, scripts, proves, sent, flushed: () => flushed }
+}
+
+const sessionKey = (c: Captured): string =>
+  `${c.req.reasoningEffort}|${c.messages[1]?.content ?? ''}`
+
+describe('coding-swarm-high-coord engine', () => {
+  it('self-registers as a single-selector experiment (arena-race imports it like lead-coordinator)', async () => {
+    await loadExperimentEngines()
+    assert.equal(
+      resolveExperimentEngine('coding-swarm-high-coord').engine,
+      codingSwarmHighCoordEngine,
+    )
+    assert.equal(codingSwarmHighCoordEngine.experimental, true)
+  })
+
+  it('coordinator runs high, workers medium; stuck lead re-wakes coordinator and unlocks confirmation', async () => {
+    const { port, captured } = scriptedLlm()
+    const { rt, counters, turns, scripts, flushed } = fakeRuntime({ llm: port })
+    const res = await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5 })
+
+    const coord = captured.filter(c => c.req.reasoningEffort === 'high')
+    const workers = captured.filter(c => c.req.reasoningEffort === 'medium')
+    assert.equal(coord.length, 2, 'decomposition + one escalation wake')
+    assert.ok(workers.length >= 4)
+    assert.equal(
+      coord.length + workers.length,
+      captured.length,
+      'every request names its effort tier',
+    )
+    for (const c of captured)
+      assert.equal(c.req.maxOutputTokens, undefined, 'no max_output_tokens cap')
+
+    const wakeLines = lastUser(coord[1]!.messages).split('\n')
+    const wake = JSON.parse(wakeLines[0]!) as { task: string; packet: { cause: string } }
+    assert.equal(wake.task, 'escalation')
+    assert.equal(wake.packet.cause, 'repeated_rejection')
+    const history = wakeLines
+      .filter(l => l.startsWith('{"oracle"'))
+      .map(l => JSON.parse(l) as Record<string, string>)
+    assert.equal(history.length, 2)
+    for (const h of history) {
+      assert.deepEqual(
+        {
+          failedStage: h.failedStage,
+          reasonCode: h.reasonCode,
+          oracle: h.oracle,
+          pathTemplate: h.pathTemplate,
+        },
+        {
+          failedStage: STAGE,
+          reasonCode: REASON,
+          oracle: 'tenancy_canary',
+          pathTemplate: '/api/docs/{id}',
+        },
+      )
+    }
+
+    assert.equal(res.confirmedCount, 1)
+    assert.deepEqual(res.confirmedByOracle, { tenancy_canary: 1 })
+    assert.equal(res.nonAuthzConfirmedCount, 0)
+    assert.equal(
+      scripts.at(-1)?.args?.victim,
+      'bob',
+      'confirmation came from the refined worker attempt',
+    )
+    assert.equal(counters['coding_swarm_high_coord.escalations'], 1)
+    assert.ok(res.distinct2xxOps >= 2, 'liveness floor + worker probe')
+    assert.equal(
+      counters['coding_swarm_high_coord.coordinator_wakes'],
+      2,
+      'planner.wakes recorded once',
+    )
+    assert.equal(res.turnsUsed, captured.length)
+
+    // Append-only per session: each request's messages extend the previous request's messages exactly.
+    const bySession = new Map<string, Captured[]>()
+    for (const c of captured)
+      bySession.set(sessionKey(c), [...(bySession.get(sessionKey(c)) ?? []), c])
+    for (const reqs of bySession.values()) {
+      for (let i = 1; i < reqs.length; i += 1) {
+        const prev = reqs[i - 1]!.messages
+        assert.deepEqual(reqs[i]!.messages.slice(0, prev.length), prev, 'KV prefix preserved')
+        assert.ok(reqs[i]!.messages.length > prev.length)
+      }
+    }
+
+    // Durable transcript: every session recorded with contiguous turn indices, then flushed.
+    const sessions = new Map<string, number[]>()
+    for (const t of turns)
+      sessions.set(t.sessionId, [...(sessions.get(t.sessionId) ?? []), t.turnIndex])
+    assert.ok(sessions.has('high-coord-lead'))
+    assert.ok(sessions.size >= 3, 'coordinator + two worker sessions')
+    for (const idx of sessions.values())
+      assert.deepEqual(
+        idx,
+        idx.map((_, i) => i),
+      )
+    assert.equal(flushed(), 1)
+  })
+
+  it('works black-box (repo: null) and never offers repo tools', async () => {
+    const { port, captured } = scriptedLlm()
+    const { rt } = fakeRuntime({ llm: port, repo: null })
+    const res = await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5 })
+    assert.equal(res.confirmedCount, 1)
+    const coordTools = captured.find(c => c.req.reasoningEffort === 'high')!.req.tools ?? []
+    assert.ok(!coordTools.some(t => t.function.name === 'read_repo_slice'))
+  })
+
+  it('white-box coordinator reads repo slices before planning', async () => {
+    const { port, captured } = scriptedLlm({ readRepo: true })
+    const reads: string[] = []
+    const repo = {
+      rootDir: '/repo',
+      readSlice: async (p: string) => (
+        reads.push(p),
+        'router.get("/api/docs/:id", tenantGuard, handler)'
+      ),
+    }
+    const { rt } = fakeRuntime({ llm: port, repo })
+    const res = await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5 })
+    assert.deepEqual(reads, ['src/routes.ts'])
+    assert.equal(res.confirmedCount, 1)
+    assert.equal(captured.filter(c => c.req.reasoningEffort === 'high').length, 3)
+  })
+
+  it('spills oversized tool output at write time and names the spill file in context', async () => {
+    const { port, captured } = scriptedLlm()
+    const { rt, counters } = fakeRuntime({ llm: port, bodyBytes: 200_000 })
+    await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5 })
+    const spilled = captured
+      .flatMap(c => c.messages)
+      .find(m => m.role === 'tool' && m.content?.includes('[spilled to outputs/turn-'))
+    assert.ok(spilled, 'tool result references outputs/turn-<N>.txt')
+    assert.ok(Buffer.byteLength(spilled!.content!) < 200_000)
+    assert.ok((counters['coding_swarm_high_coord.tool_output_spilled'] ?? 0) >= 1)
+  })
+
+  it('fails fast on an LLM error the hosted port already gave up on (no second retry loop)', async () => {
+    const { port, captured } = scriptedLlm({ transientOnce: true })
+    const { rt, counters } = fakeRuntime({ llm: port })
+    await assert.rejects(
+      codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5 }),
+      /upstream timed out/,
+    )
+    assert.equal(captured.length, 1)
+    assert.equal(counters['coding_swarm_high_coord.llm_transient_retry'], undefined)
+  })
+
+  it('respects the USD budget and maxTurns', async () => {
+    const broke = scriptedLlm()
+    await codingSwarmHighCoordEngine.run(fakeRuntime({ llm: broke.port }).rt, {
+      target: TARGET,
+      budgetUsd: 0,
+    })
+    assert.equal(broke.captured.length, 0)
+
+    const capped = scriptedLlm()
+    const c = await codingSwarmHighCoordEngine.run(fakeRuntime({ llm: capped.port }).rt, {
+      target: TARGET,
+      budgetUsd: 5,
+      maxTurns: 2,
+    })
+    assert.equal(capped.captured.length, 2)
+    assert.equal(c.turnsUsed, 2)
+  })
+
+  it('folds a session only at the checkpoint ratio after progress, carrying the note forward', async () => {
+    const { port, captured } = scriptedLlm()
+    const big: RuntimeLlmPort = {
+      ...port,
+      async complete(req) {
+        const res = await port.complete(req)
+        // Overflow only once the session already executed a tool round (a progressing session).
+        return req.reasoningEffort === 'medium' && toolTurns(req.messages) >= 1
+          ? { ...res, usage: { ...res.usage, inputTokens: 1_000_000 } }
+          : res
+      },
+    }
+    const { rt, counters } = fakeRuntime({ llm: big })
+    await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5, maxTurns: 4 })
+    assert.ok((counters['coding_swarm_high_coord.context_checkpoint'] ?? 0) >= 1)
+    const resumed = captured.filter(c => c.req.reasoningEffort === 'medium').at(-1)!
+    assert.match(resumed.messages[1]!.content!, /context checkpoint/)
+  })
+
+  it('a session that overflows before any tool call stops re-queuing its lead (no livelock)', async () => {
+    const { port, captured } = scriptedLlm()
+    const full: RuntimeLlmPort = {
+      ...port,
+      async complete(req) {
+        const res = await port.complete(req)
+        return req.reasoningEffort === 'medium'
+          ? { ...res, usage: { ...res.usage, inputTokens: 1_000_000 } }
+          : res
+      },
+    }
+    const { rt, counters, sent } = fakeRuntime({ llm: full })
+    await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5, maxTurns: 50 })
+    assert.equal(captured.filter(c => c.req.reasoningEffort === 'medium').length, 1)
+    assert.equal(counters['coding_swarm_high_coord.context_checkpoint_without_progress'], 1)
+    assert.equal(counters['coding_swarm_high_coord.lead_stuck_checkpoint_livelock'], 1)
+    assert.equal(counters['coding_swarm_high_coord.worker_sessions'], 1)
+    assert.ok(
+      !sent.some(r => r.path === '/api/docs/1'),
+      'overflowing round never executes its tools',
+    )
+  })
+
+  it('bounds the worker opening turn under a huge board and many checkpoints', async () => {
+    const { port, captured } = scriptedLlm()
+    let n = 0
+    const facts = Array.from({ length: 3000 }, (_, i) => `fact ${i}: ${'f'.repeat(120)}`)
+    const flood: RuntimeLlmPort = {
+      ...port,
+      async complete(req) {
+        if (req.reasoningEffort === 'high') {
+          return reply([
+            tc('emit_plan', {
+              facts,
+              leads: [
+                {
+                  oracle: 'tenancy_canary',
+                  method: 'GET',
+                  pathTemplate: '/api/docs/{id}',
+                  brief: 'b',
+                },
+              ],
+            }),
+          ])
+        }
+        captured.push({ req, messages: req.messages.map(m => ({ ...m })) })
+        const progressed = toolTurns(req.messages) >= 1
+        n += 1
+        const call = tc('http_request', { persona: 'alice', method: 'GET', path: `/api/docs/${n}` })
+        return reply([call], progressed ? 1_000_000 : 100, 'n'.repeat(60_000))
+      },
+    }
+    const { rt, counters } = fakeRuntime({ llm: flood })
+    await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5, maxTurns: 41 })
+    const budget = resolveSwarmSessionBriefMaxBytes(
+      resolveProfileContextWindow({ model: 'mock/flash' }),
+    )
+    const openings = captured
+      .filter(c => c.req.reasoningEffort === 'medium')
+      .map(c => c.messages[1]!.content!)
+    assert.ok(openings.length >= 40)
+    assert.ok((counters['coding_swarm_high_coord.context_checkpoint'] ?? 0) >= 19)
+    for (const o of openings)
+      assert.ok(Buffer.byteLength(o) <= budget, `${Buffer.byteLength(o)} <= ${budget}`)
+    assert.match(openings.at(-1)!, /context checkpoint/)
+    assert.ok((counters['coding_swarm_high_coord.brief.omitted.board'] ?? 0) > 0)
+    assert.ok((counters['coding_swarm_high_coord.checkpoint_note.omitted_bytes'] ?? 0) > 0)
+    assert.ok((counters['coding_swarm_high_coord.checkpoint_note.dropped'] ?? 0) > 0)
+  })
+
+  it('rejects missing / mistyped worker tool args with a structured error and never sends', async () => {
+    const { port, captured } = scriptedLlm()
+    const bad: RuntimeLlmPort = {
+      ...port,
+      async complete(req) {
+        if (req.reasoningEffort === 'high') return port.complete(req)
+        captured.push({ req, messages: req.messages.map(m => ({ ...m })) })
+        if (toolTurns(req.messages) >= 1) return reply([tc('finish', { note: 'done' })])
+        return reply([
+          tc('http_request', { method: 'GET', path: '/api/docs/1' }),
+          tc('http_request', {
+            persona: 'alice',
+            method: 'GET',
+            path: '/api/docs/1',
+            headers: 'x',
+          }),
+          tc('http_request', {
+            persona: 'alice',
+            method: 'GET',
+            path: '/api/docs/1',
+            headers: { a: 1 },
+          }),
+          tc('http_request', { persona: 'alice', path: '/api/docs/1' }),
+          tc('prove', { oracle: 'tenancy_canary', hypothesis: 'h' }),
+          tc('run_proof_script', { script: 's' }),
+          tc('read_spill', { turn: 0, offset: 0 }),
+          tc('escalate', {}),
+        ])
+      },
+    }
+    const { rt, counters, sent, proves, scripts } = fakeRuntime({ llm: bad })
+    await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5 })
+    assert.ok(!sent.some(r => r.path === '/api/docs/1'), 'no defaulted request was sent')
+    assert.equal(proves.filter(p => p.oracle === 'tenancy_canary').length, 0)
+    assert.equal(scripts.length, 0)
+    assert.equal(counters['coding_swarm_high_coord.tool.invalid_args'], 8)
+    const next = captured.filter(c => c.req.reasoningEffort === 'medium')[1]!
+    const errors = next.messages
+      .filter(m => m.role === 'tool')
+      .map(
+        m =>
+          JSON.parse(m.content!) as {
+            error: string
+            tool: string
+            field: string
+            expected: string
+          },
+      )
+    assert.deepEqual(
+      errors.map(e => [e.error, e.tool, e.field]),
+      [
+        ['invalid_args', 'http_request', 'persona'],
+        ['invalid_args', 'http_request', 'headers'],
+        ['invalid_args', 'http_request', 'headers'],
+        ['invalid_args', 'http_request', 'method'],
+        ['invalid_args', 'prove', 'evidenceRefs'],
+        ['invalid_args', 'run_proof_script', 'oracle'],
+        ['invalid_args', 'read_spill', 'turn'],
+        ['invalid_args', 'escalate', 'note'],
+      ],
+    )
+  })
+
+  it('bounds coordinator repo slices and rejects invalid slice ranges', async () => {
+    const reads: string[] = []
+    const repo = {
+      rootDir: '/repo',
+      readSlice: async (p: string) => (reads.push(p), 'r'.repeat(500_000)),
+    }
+    const { port } = scriptedLlm()
+    const captured: RuntimeLlmMessage[][] = []
+    const coordinator: RuntimeLlmPort = {
+      ...port,
+      async complete(req) {
+        if (req.reasoningEffort !== 'high') return port.complete(req)
+        captured.push(req.messages.map(m => ({ ...m })))
+        const toolMsgs = req.messages.filter(m => m.role === 'tool').length
+        if (toolMsgs === 0)
+          return reply([tc('read_repo_slice', { path: 'a.ts', startLine: 9, endLine: 2 })])
+        if (toolMsgs === 1)
+          return reply([tc('read_repo_slice', { path: 'a.ts', startLine: 1, endLine: 9 })])
+        return reply([])
+      },
+    }
+    const { rt, counters } = fakeRuntime({ llm: coordinator, repo })
+    await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5 })
+    assert.deepEqual(reads, ['a.ts'], 'the invalid range never reached rt.repo')
+    const tools = captured
+      .at(-1)!
+      .filter(m => m.role === 'tool')
+      .map(m => m.content!)
+    assert.match(tools[0]!, /"error":"invalid_args".*"field":"endLine"/)
+    assert.ok(Buffer.byteLength(tools[1]!) < 100_000)
+    assert.match(tools[1]!, /bytes omitted; request a narrower line range/)
+    assert.equal(counters['coding_swarm_high_coord.coordinator.repo_slice_truncated'], 1)
+  })
+
+  it('coordinator history stays bounded across many escalation wakes (checkpoint reset, system kept)', async () => {
+    const contextWindow = 32_000
+    const { rt, counters } = fakeRuntime({ llm: null })
+    const board = new EscalationBoard()
+    const lead = board.addLead({
+      oracle: 'tenancy_canary',
+      method: 'GET',
+      pathTemplate: '/a/{id}',
+      brief: 'b',
+    })
+    let wake = 0
+    const sizes: number[] = []
+    const systems = new Set<string>()
+    const sessions = new Set<string>()
+    const planner = new LeadPlanner(
+      rt,
+      board,
+      async (messages, _tools, _effort, sessionId) => {
+        const bytes = messages.reduce((n, m) => n + Buffer.byteLength(JSON.stringify(m)), 0)
+        sizes.push(bytes)
+        systems.add(messages[0]!.content!)
+        sessions.add(sessionId)
+        wake += 1
+        const refine = tc('refine_lead', {
+          leadId: lead.id,
+          action: 'retry',
+          diagnosis: 'd'.repeat(400),
+          brief: 'next',
+          facts: [`fact-${wake}-${'x'.repeat(300)}`],
+        })
+        return reply([refine], Math.ceil(bytes / 4))
+      },
+      [],
+      { contextWindow, toolOutputMaxBytes: 16_384 },
+    )
+    for (let i = 0; i < 300; i += 1) {
+      const history = Array.from({ length: 50 }, () => ({
+        oracle: 'tenancy_canary',
+        method: 'GET',
+        pathTemplate: '/a/{id}',
+        failedStage: STAGE,
+        reasonCode: REASON,
+      }))
+      await planner.diagnose({
+        leadId: lead.id,
+        revision: i,
+        cause: 'repeated_rejection',
+        history,
+        workerNote: 'w'.repeat(20_000),
+      })
+    }
+    assert.equal(planner.wakes, 300)
+    assert.ok((counters['coding_swarm_high_coord.coordinator.checkpoint_resets'] ?? 0) >= 2)
+    const ceiling = contextWindow * 4 * SWARM_SESSION_BUDGET_BOUNDS.checkpointRatio
+    const perWake = resolveSwarmSessionBriefMaxBytes(contextWindow)
+    for (const b of sizes) assert.ok(b <= ceiling + perWake, `${b} <= ${ceiling + perWake}`)
+    assert.equal(systems.size, 1, 'messages[0] never mutated')
+    assert.ok(sessions.size >= 3, 'each reset starts a fresh transcript session')
+    assert.ok((counters['coding_swarm_high_coord.coordinator.omitted.board'] ?? 0) > 0)
+    assert.ok((counters['coding_swarm_high_coord.coordinator.omitted_bytes'] ?? 0) > 0)
+  })
+
+  it('preserves the coordinator abandon reason on the lead, its digest line, and a board fact', () => {
+    const board = new EscalationBoard()
+    const lead = board.addLead({
+      oracle: 'bola',
+      method: 'get',
+      pathTemplate: '/api/x',
+      brief: 'b',
+    })
+    const history = [
+      { oracle: 'bola', method: 'GET', pathTemplate: '/api/x', failedStage: 's', reasonCode: 'r' },
+    ]
+    const packet = {
+      leadId: lead.id,
+      revision: 0,
+      cause: 'repeated_rejection' as const,
+      history,
+      workerNote: '',
+    }
+    const requeue = board.applyRefinement(lead, packet, {
+      action: 'abandon',
+      reason: 'route is public by design',
+    })
+    assert.equal(requeue, false)
+    assert.equal(lead.status, 'abandoned')
+    assert.equal(lead.abandonReason, 'route is public by design')
+    assert.ok(board.facts.includes(`${lead.id} abandoned: route is public by design`))
+    const line = JSON.parse(board.leadLines(['abandoned'])[0]!) as { abandonReason?: string }
+    assert.equal(line.abandonReason, 'route is public by design')
+  })
+
+  it('no-LLM run executes the shared floor: cross-persona sends + one kernel prove per 2xx template', async () => {
+    const { rt, counters, proves, sent } = fakeRuntime({ llm: null })
+    const res = await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5 })
+    assert.deepEqual(
+      sent.map(r => `${r.persona} ${r.method} ${r.path}`),
+      ['alice GET /api/health', 'bob GET /api/health'],
+    )
+    assert.equal(proves.length, 1)
+    assert.equal(proves[0]!.opId, 'GET /api/health')
+    assert.equal(proves[0]!.oracle, 'bola')
+    assert.deepEqual(proves[0]!.evidenceRefs, ['ex-1', 'ex-2'])
+    assert.equal(res.confirmedCount, 0, 'kernel rejected: nothing confirmed')
+    assert.equal(res.distinct2xxOps, 1)
+    assert.equal(counters['coding_swarm_high_coord.no_llm_floor_only'], 1)
+    assert.equal(counters['coding_swarm_high_coord.floor.prove_calls'], 1)
+  })
+
+  it('agentic mode keeps the floor confirmation and never re-plans the settled operation', async () => {
+    const noLlm = await codingSwarmHighCoordEngine.run(
+      fakeRuntime({ llm: null, proveConfirms: true }).rt,
+      {
+        target: TARGET,
+        budgetUsd: 5,
+      },
+    )
+    assert.equal(noLlm.confirmedCount, 1)
+    const { port, captured } = scriptedLlm({
+      extraLeads: [
+        {
+          oracle: 'bola',
+          method: 'GET',
+          pathTemplate: '/api/health',
+          brief: 'persona differential',
+        },
+      ],
+    })
+    const { rt, counters } = fakeRuntime({ llm: port, proveConfirms: true })
+    const res = await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5 })
+    assert.ok(res.confirmedCount >= noLlm.confirmedCount, 'agentic dominates --no-llm')
+    assert.equal(res.confirmedByOracle.bola, 1)
+    const kickoff = captured.find(c => c.req.reasoningEffort === 'high')!.messages[1]!.content!
+    assert.match(kickoff, /rcpt-floor-1/, 'coordinator sees the floor receipt')
+    assert.ok(
+      kickoff.includes('"personas":["alice","bob"]'),
+      'floor personas survive on the verdict',
+    )
+    assert.ok(
+      kickoff.includes(
+        'deterministic floor: 1 parameter-free GET op(s) probed across personas, 1 kernel differential(s), 1 confirmed',
+      ),
+      'coordinator sees the floor coverage summary (opsProbed / proveCalls)',
+    )
+    assert.equal(counters['coding_swarm_high_coord.lead_skipped_already_confirmed'], 1)
+    const brief = captured.find(c => c.req.reasoningEffort === 'medium')!.messages[1]!.content!
+    assert.match(brief, /rcpt-floor-1/, 'workers see the floor receipt')
+    const leadOps = captured
+      .filter(c => c.req.reasoningEffort === 'medium')
+      .map(
+        c =>
+          (
+            JSON.parse(c.messages[1]!.content!.split('\n')[0]!.slice('LEAD '.length)) as {
+              op: string
+            }
+          ).op,
+      )
+    assert.ok(
+      leadOps.length > 0 && !leadOps.includes('GET /api/health'),
+      'no worker re-proves the floor op',
+    )
+  })
+})

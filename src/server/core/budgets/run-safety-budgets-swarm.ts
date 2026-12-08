@@ -9,6 +9,13 @@
 export const SWARM_ZERO_ACTION_STALL_CIRCUIT_WORKERS = 3
 
 /**
+ * `coding-swarm-minimal` facts & leads board: per-entry text ceiling (bytes). Board entries are a terse bulletin appended
+ * to every sibling worker's history (full evidence stays in the poster's spill files). Never silent: each cut is counted
+ * (`coding_swarm_minimal.board.text_truncated` + omitted bytes) and the entry carries an explicit omitted-bytes marker.
+ */
+export const SWARM_BOARD_ENTRY_TEXT_MAX_BYTES = 2_048
+
+/**
  * Hunter focus kickoff prompt-render display cap: at most this many of the focus module's high-signal leads are listed
  * in the Turn-1 briefing. Display-only — never silent: the overflow renders an explicit `…+N more (repo_search)` line and
  * the full lead set stays searchable via `repo_search`.

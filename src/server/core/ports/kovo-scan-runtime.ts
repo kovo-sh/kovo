@@ -142,6 +142,8 @@ export interface ProofScriptOutcome {
   readonly errorClass?: ProofScriptErrorClass
   readonly hint?: string
   readonly receipt?: Readonly<Record<string, unknown>>
+  /** Host-minted id of the confirmed 2-round receipt (`<runId>:<exchangeIds>`); absent unless `confirmed`. */
+  readonly receiptId?: string
 }
 
 export type ProofScriptVerdict = ProofScriptOutcome
