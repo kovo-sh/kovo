@@ -1,0 +1,117 @@
+/**
+ * C39-W0-A — pure, fail-closed classifier from a host prove verdict (`kernel.prove` / `kernel.runProofScript`)
+ * to the earned-completion obligation outcome, plus the exact-signature obligation key.
+ *
+ * Classification is an exact lookup over host-minted reason codes and the typed `errorClass` union — never
+ * substring / prefix / regex matching. Anything not in the closed table, or reason codes that disagree, stays
+ * `open`: an unrecognised rejection can never retire an obligation. `confirmed` additionally requires a
+ * host-minted `receiptId` (a bare `confirmed: true` is not trusted).
+ *
+ * Pure, synchronous, zero I/O, zero module-level mutable state.
+ */
+import type {
+  CoverageObligationSignature,
+  ObligationOutcome,
+  ProofScriptErrorClass,
+} from '../ports/kovo-scan-runtime.ts'
+
+/** Structural subset of `RuntimeProveResult` and `ProofScriptOutcome` the classifier reads. */
+export interface ProveOutcomeEvidence {
+  readonly confirmed: boolean
+  readonly receiptId?: string | undefined
+  readonly reasonCode?: string | undefined
+  readonly failedStage?: string | undefined
+  readonly errorClass?: ProofScriptErrorClass | undefined
+}
+
+type SettledClass = Exclude<ObligationOutcome, 'confirmed' | 'open'>
+
+/**
+ * Closed table of host-minted rejection codes with a settled meaning. `enforced_control` rows are the host's
+ * negative-edge settle reasons (`NegativeEdgeReason`); `missing_host_*` choreography omissions are deliberately
+ * absent — the worker can fix its script, so the obligation stays `open`.
+ */
+const REASON_CLASS: Readonly<Record<string, SettledClass>> = Object.freeze({
+  invariant_enforced_hardened: 'enforced_control',
+  control_blocked_cleanly: 'enforced_control',
+  decoy_guard_verified: 'enforced_control',
+
+  oracle_not_routable: 'not_applicable',
+  counterfactual_unsupported: 'not_applicable',
+  protocol_not_allowed: 'not_applicable',
+  origin_out_of_scope: 'not_applicable',
+  out_of_scope: 'not_applicable',
+
+  no_attacker_tenant: 'blocked_missing_prereq',
+  entity_factory_unavailable: 'blocked_missing_prereq',
+  binding_unavailable: 'blocked_missing_prereq',
+  no_isolated_id: 'blocked_missing_prereq',
+  tier_insufficient: 'blocked_missing_prereq',
+
+  sandbox_timeout: 'transient_error',
+  http_error: 'transient_error',
+  transport_timeout: 'transient_error',
+  timeout: 'transient_error',
+  rate_limited: 'transient_error',
+  verify_backend_unavailable: 'transient_error',
+  script_verifier_unavailable: 'transient_error',
+})
+
+/** `script_error` is the worker's own script defect: retry with a fixed script, so it stays `open`. */
+const ERROR_CLASS: Readonly<Record<ProofScriptErrorClass, ObligationOutcome>> = Object.freeze({
+  sandbox_timeout: 'transient_error',
+  http_error: 'transient_error',
+  script_error: 'open',
+})
+
+function codeClass(code: unknown): SettledClass | null {
+  if (typeof code !== 'string' || !Object.hasOwn(REASON_CLASS, code)) return null
+  return REASON_CLASS[code] ?? null
+}
+
+/** Map one prove verdict to its obligation outcome. Unknown, malformed, or conflicting evidence is `open`. */
+export function classifyProveOutcome(outcome: ProveOutcomeEvidence): ObligationOutcome {
+  if (typeof outcome !== 'object' || outcome === null) return 'open'
+  if (outcome.confirmed === true) {
+    return typeof outcome.receiptId === 'string' && outcome.receiptId.length > 0
+      ? 'confirmed'
+      : 'open'
+  }
+  if (outcome.confirmed !== false) return 'open'
+  const classes = new Set<ObligationOutcome>()
+  if (outcome.errorClass !== undefined) {
+    classes.add(
+      Object.hasOwn(ERROR_CLASS, outcome.errorClass) ? ERROR_CLASS[outcome.errorClass] : 'open',
+    )
+  }
+  for (const code of [outcome.reasonCode, outcome.failedStage]) {
+    const cls = codeClass(code)
+    if (cls !== null) classes.add(cls)
+  }
+  if (classes.size !== 1) return 'open'
+  const [only] = classes
+  return only ?? 'open'
+}
+
+/**
+ * Exact-signature obligation key over `(origin, method, pathTemplate, actorRole, oracleFamily,
+ * paramOrBodyShapeHash)`. Only the origin (URL-canonical) and method (upper-case) are normalised; every other
+ * component is kept verbatim so distinct attempts never collapse. Returns `null` (no key, so no short-circuit)
+ * when a component is empty or the origin does not parse.
+ */
+export function coverageObligationKey(sig: CoverageObligationSignature): string | null {
+  const parts = [
+    sig.origin,
+    sig.method,
+    sig.pathTemplate,
+    sig.actorRole,
+    sig.oracleFamily,
+    sig.paramOrBodyShapeHash,
+  ]
+  if (parts.some(p => typeof p !== 'string' || p.trim().length === 0)) return null
+  if (!URL.canParse(sig.origin)) return null
+  const origin = new URL(sig.origin).origin
+  if (origin === 'null') return null
+  const method = sig.method.trim().toUpperCase()
+  return `cov1:${JSON.stringify([origin, method, sig.pathTemplate, sig.actorRole, sig.oracleFamily, sig.paramOrBodyShapeHash])}`
+}
