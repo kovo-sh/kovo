@@ -5,7 +5,7 @@
  * (`reasoningEffort: 'medium'`) run the briefs through the host broker and the 2-round confirmation kernel.
  *
  * Works white-box (`rt.repo`) and black-box (`repo: null`); every confirmation is kernel-settled. The run stops on
- * the operator USD budget (`telemetry.spendUsd()`), `cfg.maxTurns`, or `rt.signal`. Without an LLM the engine
+ * the operator USD budget (`telemetry.spendUsd()`) or `cfg.maxTurns`. Without an LLM the engine
  * still runs the shared deterministic floor (GET liveness of parameter-free vault templates) for 2xx coverage.
  * Exports `codingSwarmHighCoordEngine` only; `registry.ts` registers it with `EXPERIMENT.json` (no import cycle).
  */
@@ -27,8 +27,6 @@ import { EscalationBoard, LeadPlanner } from './lead-planner.ts'
 import type { HighCoordRuntime } from './lead-planner.ts'
 
 const CODING_SWARM_HIGH_COORD_ID = 'coding-swarm-high-coord'
-
-const sleepMs = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
 
 /** Deterministic floor shared with `--no-llm`: GET liveness of every parameter-free read template. */
 async function livenessFloor(ctx: SwarmContext): Promise<void> {
@@ -81,7 +79,6 @@ async function runCodingSwarmHighCoord(
     contextWindow,
     toolOutputMaxBytes: resolveToolOutputMaxBytes(contextWindow),
     spillDir,
-    sleepMs,
     planner: null,
     turns: 0,
     spillSeq: 0,

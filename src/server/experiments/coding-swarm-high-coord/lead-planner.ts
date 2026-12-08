@@ -165,11 +165,10 @@ export class EscalationBoard {
   }
 }
 
-/** Structural runtime view: the hosted runtime exposes `llm` / `personas`; `signal` lets a host cancel the run. */
+/** Structural runtime view: the hosted runtime exposes `llm` / `personas`. */
 export interface HighCoordRuntime extends KovoScanRuntime {
   readonly llm?: RuntimeLlmPort | null
   readonly personas?: readonly RuntimePersonaSummary[]
-  readonly signal?: AbortSignal
 }
 
 export type LlmCaller = (

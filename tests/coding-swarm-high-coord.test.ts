@@ -132,7 +132,6 @@ function fakeRuntime(init: {
   readonly llm: RuntimeLlmPort | null
   readonly repo?: HighCoordRuntime['repo']
   readonly bodyBytes?: number
-  readonly signal?: AbortSignal
 }) {
   const counters: Record<string, number> = {}
   const turns: RuntimeTranscriptTurn[] = []
@@ -145,7 +144,6 @@ function fakeRuntime(init: {
       { id: 'bob', tenant: 't2', role: 'member', authenticated: true },
     ],
     llm: init.llm,
-    ...(init.signal ? { signal: init.signal } : {}),
     broker: {
       async send(_persona, req) {
         const body = init.bodyBytes
@@ -163,7 +161,7 @@ function fakeRuntime(init: {
       async runProofScript(input): Promise<ProofScriptOutcome> {
         scripts.push(input)
         if ((input.args as { victim?: string } | undefined)?.victim === 'bob') {
-          return { confirmed: true, oracle: input.oracle, round: 2, receipt: { id: 'rcpt-1' } }
+          return { confirmed: true, oracle: input.oracle, round: 2, receiptId: 'run:x1+x2' }
         }
         return {
           confirmed: false,
@@ -328,28 +326,18 @@ describe('coding-swarm-high-coord engine', () => {
     assert.ok((counters['coding_swarm_high_coord.tool_output_spilled'] ?? 0) >= 1)
   })
 
-  it('retries a transient TimeoutError and still completes', async () => {
-    const { port } = scriptedLlm({ transientOnce: true })
+  it('fails fast on an LLM error the hosted port already gave up on (no second retry loop)', async () => {
+    const { port, captured } = scriptedLlm({ transientOnce: true })
     const { rt, counters } = fakeRuntime({ llm: port })
-    const res = await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5 })
-    assert.equal(counters['coding_swarm_high_coord.llm_transient_retry'], 1)
-    assert.equal(res.confirmedCount, 1)
+    await assert.rejects(
+      codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5 }),
+      /upstream timed out/,
+    )
+    assert.equal(captured.length, 1)
+    assert.equal(counters['coding_swarm_high_coord.llm_transient_retry'], undefined)
   })
 
-  it('respects the abort signal, USD budget, and maxTurns', async () => {
-    const aborted = scriptedLlm()
-    const ac = new AbortController()
-    ac.abort()
-    const a = await codingSwarmHighCoordEngine.run(
-      fakeRuntime({ llm: aborted.port, signal: ac.signal }).rt,
-      {
-        target: TARGET,
-        budgetUsd: 5,
-      },
-    )
-    assert.equal(aborted.captured.length, 0)
-    assert.equal(a.confirmedCount, 0)
-
+  it('respects the USD budget and maxTurns', async () => {
     const broke = scriptedLlm()
     await codingSwarmHighCoordEngine.run(fakeRuntime({ llm: broke.port }).rt, {
       target: TARGET,

@@ -10,7 +10,8 @@
  * KV-cache discipline: `messages[]` is strictly append-only within a session. The system prompt is identical for
  * every worker of a run (shared cache prefix); area context lives in the first user turn; board deltas and tool
  * results are appended, never spliced in. Large tool outputs are spilled to `<scratch>/outputs/turn-<N>.txt`
- * BEFORE they are appended, leaving a head+tail preview and the spill path inline. The only reset is the physical
+ * BEFORE they are appended (above the registered `resolveToolOutputMaxBytes` bound), leaving a head+tail preview and
+ * the spill path inline. The only reset is the physical
  * overflow guard: at 80% of the model's real context window the worker writes `<scratch>/checkpoint.md` and starts
  * a fresh session from it (a new array — no earlier entry is ever edited).
  */
@@ -19,6 +20,7 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type {
   KovoScanRuntime,
   RuntimeHttpResponse,
+  RuntimeSandboxExecResult,
   RuntimeTranscriptTurn,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { renderBoardDelta } from './board.ts'
@@ -69,8 +71,6 @@ export interface SwarmLlmResponse {
 
 export interface SwarmLlmPort {
   readonly model: string
-  /** The model profile's real context window in tokens; the overflow guard is inert when it is unknown. */
-  readonly contextWindow?: number
   complete(req: SwarmLlmRequest): Promise<SwarmLlmResponse>
   calls(): number
   spendUsd(): number
@@ -121,7 +121,10 @@ export interface MinimalWorkerOptions {
   readonly signal: AbortSignal
   /** Shared turn admission: `false` once the run's USD / turn budget refuses another LLM turn. */
   readonly admitTurn: () => boolean
-  readonly sleepMs?: (ms: number, signal: AbortSignal) => Promise<void>
+  /** Resolved model-profile context window in tokens (`resolveProfileContextWindow`); drives the overflow guard. */
+  readonly contextWindow: number
+  /** Registered window-scaled in-context bound for one tool result (`resolveToolOutputMaxBytes`). */
+  readonly toolOutputMaxBytes: number
   readonly nowMs?: () => number
 }
 
@@ -140,18 +143,10 @@ export interface MinimalWorkerResult {
 
 // ---- Physical guards (bytes / ms) ----
 
-/** Tool outputs above this size are spilled to disk before being appended. */
-const INLINE_OUTPUT_BYTES = 8_192
-const PREVIEW_HEAD_BYTES = 3_072
-const PREVIEW_TAIL_BYTES = 3_072
 /** Physical overflow guard: checkpoint-reset at this fraction of the model's real context window. */
 const CONTEXT_CHECKPOINT_FRACTION = 0.8
 /** Rough bytes-per-token for estimating tokens appended since the last provider-reported usage. */
 const BYTES_PER_TOKEN_ESTIMATE = 4
-const RETRY_BACKOFF_BASE_MS = 1_000
-const RETRY_BACKOFF_CEILING_MS = 30_000
-/** Wall-clock window for retrying one transient LLM failure before it propagates. */
-const TRANSIENT_RETRY_WINDOW_MS = 300_000
 const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
 
 const MINIMAL_SWARM_TOOLS: readonly SwarmLlmToolDef[] = Object.freeze([
@@ -245,21 +240,6 @@ export function splitCommandLine(line: string): string[] | null {
   return out
 }
 
-function defaultSleep(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((res, rej) => {
-    if (signal.aborted) return rej(signal.reason)
-    const t = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort)
-      res()
-    }, ms)
-    const onAbort = () => {
-      clearTimeout(t)
-      rej(signal.reason)
-    }
-    signal.addEventListener('abort', onAbort, { once: true })
-  })
-}
-
 function errorStatus(err: unknown): number | undefined {
   if (typeof err !== 'object' || err === null) return undefined
   const e = err as { status?: unknown; statusCode?: unknown; cause?: unknown }
@@ -273,20 +253,35 @@ function errorName(err: unknown): string {
     : ''
 }
 
-/** Transient provider failures worth a backoff retry (timeouts, aborted sockets, 429, 5xx). */
-export function isTransientLlmError(err: unknown): boolean {
-  const name = errorName(err)
-  if (name === 'TimeoutError' || name === 'AbortError') return true
-  const status = errorStatus(err)
-  return status === 429 || (status !== undefined && status >= 500 && status <= 599)
-}
-
 const isBudgetError = (err: unknown): boolean => errorName(err) === 'LlmBudgetExceededError'
 
 function errorSummary(err: unknown): string {
   const status = errorStatus(err)
   const msg = err instanceof Error ? err.message : String(err)
   return `${errorName(err) || 'Error'}${status !== undefined ? ` (status ${status})` : ''}: ${msg}`
+}
+
+/**
+ * Render a sandbox exec result without dropping any port field: when the sandbox spilled the combined output
+ * (`truncated`, empty streams), the head / tail slices, total size and the in-sandbox `outputPath` are surfaced.
+ */
+export function renderSandboxResult(r: RuntimeSandboxExecResult): string {
+  const spill = r.truncated
+    ? [
+        r.head ?? '',
+        `… [sandbox output spilled: ${r.totalBytes ?? 'unknown'} bytes total; full output: ${r.outputPath ?? '(no path)'}` +
+          `${r.spillTruncated ? '; the spill itself hit the sandbox disk ceiling' : ''}; read ranges with sed -n] …`,
+        r.tail ?? '',
+      ]
+    : []
+  const parts = [
+    r.stdout,
+    r.stderr ? `[stderr]\n${r.stderr}` : '',
+    ...spill,
+    r.timedOut ? '[timed out]' : '',
+    r.signal ? `[terminated by ${r.signal}]` : '',
+  ]
+  return parts.filter(Boolean).join('\n')
 }
 
 function within(root: string, p: string): boolean {
@@ -313,7 +308,6 @@ class MinimalCodingWorker {
   private readonly outputsDir: string
   private readonly scratchRoot: string
   private readonly systemPrompt: string
-  private readonly sleep: (ms: number, signal: AbortSignal) => Promise<void>
   private readonly now: () => number
   private messages: SwarmLlmMessage[] = []
   private turns = 0
@@ -334,7 +328,6 @@ class MinimalCodingWorker {
     this.outputsDir = join(o.scratchDir, 'outputs')
     this.scratchRoot = resolve(o.scratchDir)
     this.systemPrompt = minimalSwarmSystemPrompt(o.rt, o.target)
-    this.sleep = o.sleepMs ?? defaultSleep
     this.now = o.nowMs ?? Date.now
   }
 
@@ -485,14 +478,18 @@ class MinimalCodingWorker {
     this.outputSeq += 1
     const header = `exit=${out.exitCode}`
     const buf = Buffer.from(out.text, 'utf8')
-    if (buf.byteLength <= INLINE_OUTPUT_BYTES) return `${header}\n${out.text}`
+    const inlineMax = this.o.toolOutputMaxBytes
+    if (buf.byteLength <= inlineMax) return `${header}\n${out.text}`
     const path = join(this.outputsDir, `turn-${this.outputSeq}.txt`)
     await writeFile(path, buf)
     this.spills += 1
     this.counter('spill')
-    const head = buf.subarray(0, PREVIEW_HEAD_BYTES).toString('utf8')
-    const tail = buf.subarray(buf.byteLength - PREVIEW_TAIL_BYTES).toString('utf8')
-    const omitted = buf.byteLength - PREVIEW_HEAD_BYTES - PREVIEW_TAIL_BYTES
+    // Head + tail preview together stay within the registered in-context bound.
+    const headBytes = Math.floor(inlineMax / 2)
+    const tailBytes = inlineMax - headBytes
+    const head = buf.subarray(0, headBytes).toString('utf8')
+    const tail = buf.subarray(buf.byteLength - tailBytes).toString('utf8')
+    const omitted = buf.byteLength - headBytes - tailBytes
     return [
       `${header} (output ${buf.byteLength} bytes spilled to ${path})`,
       head,
@@ -524,12 +521,7 @@ class MinimalCodingWorker {
         ...(rt.repo ? { cwd: rt.repo.rootDir } : {}),
         env: { KOVO_SCRATCH: this.scratchRoot },
       })
-      const parts = [
-        r.stdout,
-        r.stderr ? `[stderr]\n${r.stderr}` : '',
-        r.timedOut ? '[timed out]' : '',
-      ]
-      return { exitCode: r.exitCode, text: parts.filter(Boolean).join('\n') }
+      return { exitCode: r.exitCode, text: renderSandboxResult(r) }
     }
     this.counter('tool.read_only')
     return (
@@ -646,8 +638,7 @@ class MinimalCodingWorker {
         })
         confirmedNow = outcome.confirmed
         subject = flags['op'] ?? outcome.pathTemplate ?? subject
-        const rid = outcome.receipt?.['receiptId']
-        if (typeof rid === 'string') receiptId = rid
+        receiptId = outcome.receiptId
         report = { ...outcome }
       } else {
         const verdict = await rt.kernel.prove({
@@ -742,34 +733,21 @@ class MinimalCodingWorker {
     return null
   }
 
-  /** LLM call with transient retry (exponential backoff, no output-token cap). */
-  private async complete(): Promise<SwarmLlmResponse> {
-    const { llm, signal } = this.o
-    const started = this.now()
-    for (let attempt = 0; ; attempt++) {
-      try {
-        return await llm.complete({
-          messages: [...this.messages],
-          tools: MINIMAL_SWARM_TOOLS,
-          toolChoice: 'auto',
-        })
-      } catch (err) {
-        if (signal.aborted || !isTransientLlmError(err)) throw err
-        const delay = Math.min(RETRY_BACKOFF_BASE_MS * 2 ** attempt, RETRY_BACKOFF_CEILING_MS)
-        if (this.now() - started + delay > TRANSIENT_RETRY_WINDOW_MS) {
-          this.counter('llm.retry_window_exhausted')
-          throw err
-        }
-        this.counter('llm.retry')
-        await this.sleep(delay, signal)
-      }
-    }
+  /**
+   * One LLM call (no output-token cap). Transient provider failures are retried only by the hosted port's bounded
+   * retry; whatever still throws here is handled by `run()` (abort / budget stop, anything else fails the worker).
+   */
+  private complete(): Promise<SwarmLlmResponse> {
+    return this.o.llm.complete({
+      messages: [...this.messages],
+      tools: MINIMAL_SWARM_TOOLS,
+      toolChoice: 'auto',
+    })
   }
 
   /** Physical overflow guard ONLY: at 80% of the real context window, checkpoint and start a fresh session. */
   private async checkpointIfOverflowing(): Promise<void> {
-    const window = this.o.llm.contextWindow
-    if (window === undefined || !(window > 0)) return
+    const window = this.o.contextWindow
     const estimate = this.lastUsageTokens + Math.ceil(this.pendingBytes / BYTES_PER_TOKEN_ESTIMATE)
     if (estimate < window * CONTEXT_CHECKPOINT_FRACTION) return
     this.checkpointResets += 1

@@ -8,6 +8,7 @@
  * duplicate an investigation. Confirmations are recorded only from kernel outcomes (`markConfirmed`), never from
  * worker self-assertion.
  */
+import { SWARM_BOARD_ENTRY_TEXT_MAX_BYTES } from '../../core/budgets/run-safety-budgets-swarm.ts'
 
 export type MinimalBoardEntryKind = 'fact' | 'lead' | 'confirmed'
 
@@ -36,20 +37,19 @@ export interface MinimalConfirmation {
   readonly receiptId?: string
 }
 
-/** Physical per-entry text guard: board text is a terse bulletin, the full evidence stays in spill files. */
-const BOARD_ENTRY_TEXT_BYTES = 2_048
-
-function boundText(text: string): string {
-  const buf = Buffer.from(text.trim(), 'utf8')
-  if (buf.byteLength <= BOARD_ENTRY_TEXT_BYTES) return buf.toString('utf8')
-  return `${buf.subarray(0, BOARD_ENTRY_TEXT_BYTES).toString('utf8')}…`
-}
+/** Reports one board-text cut at the registered ceiling (`omittedBytes` > 0); wired to run telemetry by the engine. */
+export type BoardTruncationSink = (omittedBytes: number) => void
 
 export class MinimalSwarmBoard {
   private readonly log: MinimalBoardEntry[] = []
   private readonly leases = new Map<string, string>()
   private readonly confirmedKeys = new Set<string>()
   private disposed = false
+  private readonly onTruncated: BoardTruncationSink
+
+  constructor(onTruncated: BoardTruncationSink) {
+    this.onTruncated = onTruncated
+  }
 
   /** Current head sequence number (0 = empty board). */
   get seq(): number {
@@ -75,13 +75,19 @@ export class MinimalSwarmBoard {
   }
 
   postFact(workerId: string, area: string, text: string): MinimalBoardEntry {
-    return this.append({ kind: 'fact', workerId, area, text: boundText(text) })
+    return this.append({ kind: 'fact', workerId, area, text: this.boundText(text) })
   }
 
   postLead(workerId: string, area: string, targetArea: string, text: string): MinimalBoardEntry {
     const target = targetArea.trim()
     if (target.length === 0) throw new Error('postLead: targetArea must be non-empty')
-    return this.append({ kind: 'lead', workerId, area, targetArea: target, text: boundText(text) })
+    return this.append({
+      kind: 'lead',
+      workerId,
+      area,
+      targetArea: target,
+      text: this.boundText(text),
+    })
   }
 
   /**
@@ -96,7 +102,7 @@ export class MinimalSwarmBoard {
       kind: 'confirmed',
       workerId,
       area,
-      text: boundText(c.subject),
+      text: this.boundText(c.subject),
       oracle: c.oracle,
       ...(c.receiptId ? { receiptId: c.receiptId } : {}),
     })
@@ -126,6 +132,16 @@ export class MinimalSwarmBoard {
     const entry: MinimalBoardEntry = Object.freeze({ ...input, seq: this.log.length + 1 })
     this.log.push(entry)
     return entry
+  }
+
+  /** Registered per-entry ceiling (`SWARM_BOARD_ENTRY_TEXT_MAX_BYTES`); a cut is reported and marked inline. */
+  private boundText(text: string): string {
+    const buf = Buffer.from(text.trim(), 'utf8')
+    if (buf.byteLength <= SWARM_BOARD_ENTRY_TEXT_MAX_BYTES) return buf.toString('utf8')
+    const omitted = buf.byteLength - SWARM_BOARD_ENTRY_TEXT_MAX_BYTES
+    this.onTruncated(omitted)
+    const head = buf.subarray(0, SWARM_BOARD_ENTRY_TEXT_MAX_BYTES).toString('utf8')
+    return `${head}… [${omitted} bytes omitted at the board entry ceiling]`
   }
 
   private assertLive(): void {

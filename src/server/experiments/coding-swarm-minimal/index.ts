@@ -13,6 +13,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { resolveToolOutputMaxBytes } from '../../core/budgets/run-safety-budgets-llm.ts'
 import type {
   KovoEngine,
   KovoEngineConfig,
@@ -20,6 +21,7 @@ import type {
   KovoScanRuntime,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { isAuthzVerifyFindingOracle } from '../../engine/tools/verify-finding.ts'
+import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
 import { resolveRunWorkerConcurrency } from '../../run-safety-budgets.ts'
 import { MinimalSwarmBoard } from './board.ts'
 import { createSwarmRunLedger, runMinimalCodingWorker } from './worker-loop.ts'
@@ -101,7 +103,12 @@ async function runCodingSwarmMinimal(
     return emptyResult(rt, cfg)
   }
 
-  const board = new MinimalSwarmBoard()
+  const board = new MinimalSwarmBoard(omittedBytes => {
+    counter('board.text_truncated')
+    counter('board.text_truncated_bytes', omittedBytes)
+  })
+  const contextWindow = resolveProfileContextWindow({ model: llm.model })
+  const toolOutputMaxBytes = resolveToolOutputMaxBytes(contextWindow)
   const ledger = createSwarmRunLedger()
   const controller = new AbortController()
   // Run-scoped scratch (spills + checkpoints), removed deterministically at run end.
@@ -188,11 +195,15 @@ async function runCodingSwarmMinimal(
               scratchDir: join(scratchRoot, workerId),
               signal: controller.signal,
               admitTurn,
+              contextWindow,
+              toolOutputMaxBytes,
             }),
           )
         } catch (err) {
+          // Fail closed: a worker error stops the whole run and is rethrown below (never a partial scored result).
           failures.push(err)
           counter('worker.failed')
+          stop('worker_failed')
         } finally {
           board.releaseArea(workerId, area)
           active -= 1
@@ -209,10 +220,10 @@ async function runCodingSwarmMinimal(
       counter('worker.spills', r.spills)
       counter('worker.checkpoint_resets', r.checkpointResets)
     }
-    if (results.length === 0 && failures.length > 0) {
+    if (failures.length > 0) {
       throw new AggregateError(
         failures,
-        `coding-swarm-minimal: all ${failures.length} worker(s) failed`,
+        `coding-swarm-minimal: ${failures.length} worker(s) failed (${results.length} finished); run aborted`,
       )
     }
   } finally {

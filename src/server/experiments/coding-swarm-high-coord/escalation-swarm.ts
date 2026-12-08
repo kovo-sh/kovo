@@ -9,8 +9,8 @@
  *     host's `resolveToolOutputMaxBytes` and always names the spill file (`read_spill` pages the rest — never silent);
  *   - the only context ceiling is the physical overflow checkpoint at 80% of the resolved profile context window;
  *     no `maxOutputTokens` is ever sent;
- *   - transient `TimeoutError` / `AbortError` / `429` / `5xx` LLM failures are retried with backoff until the shared
- *     zero-progress streak (`OPTION7_BRANCH_STALL_TURNS`) is hit, then fail fast;
+ *   - transient provider failures are retried ONLY by the hosted LLM port's bounded retry (no second retry loop
+ *     here); anything that still throws fails the run fast, except the operator budget refusal, which stops it;
  *   - every turn is recorded through `rt.transcript?.recordTurn(...)`.
  * A worker that hits the same `{ failedStage, reasonCode }` kernel rejection twice, makes no progress, or asks
  * for help posts an `EscalationPacket` and the high-reasoning LeadCoordinator re-plans the lead.
@@ -40,7 +40,6 @@ import type {
 
 /** Physical overflow checkpoint: a session folds into a fresh one once input reaches this share of the window. */
 export const CONTEXT_CHECKPOINT_RATIO = 0.8
-const RETRY_BASE_DELAY_MS = 500
 
 export interface SwarmContext {
   readonly rt: HighCoordRuntime
@@ -53,7 +52,6 @@ export interface SwarmContext {
   /** Host-resolved in-context byte bound for one tool result (`resolveToolOutputMaxBytes`). */
   readonly toolOutputMaxBytes: number
   readonly spillDir: string
-  readonly sleepMs: (ms: number) => Promise<void>
   planner: LeadPlanner | null
   turns: number
   spillSeq: number
@@ -70,7 +68,6 @@ export interface SwarmContext {
 }
 
 export function stopReason(ctx: SwarmContext): string | null {
-  if (ctx.rt.signal?.aborted) return 'aborted'
   if (ctx.budgetExhausted || ctx.rt.telemetry.spendUsd() >= ctx.budgetUsd) {
     ctx.budgetExhausted = true
     return 'budget'
@@ -81,14 +78,6 @@ export function stopReason(ctx: SwarmContext): string | null {
 
 function isBudgetError(err: unknown): boolean {
   return err instanceof Error && err.name === 'LlmBudgetExceededError'
-}
-
-function isTransientLlmError(err: unknown): boolean {
-  if (!(err instanceof Error)) return false
-  if (err.name === 'TimeoutError' || err.name === 'AbortError') return true
-  const status = (err as { status?: unknown }).status
-  if (typeof status === 'number') return status === 429 || (status >= 500 && status <= 599)
-  return /\bHTTP (?:429|5\d\d)\b/.test(err.message)
 }
 
 async function recordTurn(
@@ -124,8 +113,8 @@ export async function syncTranscript(
 }
 
 /**
- * One LLM call with transient retry. Returns `null` when the run must stop (abort / budget / turn budget);
- * misconfiguration and exhausted transient streaks fail fast.
+ * One LLM call. Returns `null` when the run must stop (USD / turn budget). Transient provider failures are retried by
+ * the hosted port's own bounded retry; any other error (including an exhausted upstream retry) fails fast.
  */
 export async function callLlm(
   ctx: SwarmContext,
@@ -137,43 +126,38 @@ export async function callLlm(
   const llm = ctx.rt.llm
   if (!llm) throw new Error('coding-swarm-high-coord: LLM call attempted without rt.llm')
   await syncTranscript(ctx, sessionId, messages)
-  for (let transient = 0; ; transient += 1) {
-    const stop = stopReason(ctx)
-    if (stop) {
-      ctx.rt.telemetry.recordCounter(`coding_swarm_high_coord.stop.${stop}`)
-      return null
-    }
-    try {
-      const res = await llm.complete({
-        messages: [...messages],
-        tools,
-        toolChoice: 'auto',
-        reasoningEffort: effort,
-      })
-      ctx.turns += 1
-      ctx.rt.telemetry.recordCounter(`coding_swarm_high_coord.llm_calls.${effort}`)
-      await recordTurn(
-        ctx,
-        sessionId,
-        { role: 'assistant', content: res.text || null, tool_calls: res.toolCalls },
-        {
-          effort,
-          inputTokens: res.usage.inputTokens,
-          cachedInputTokens: res.usage.cachedInputTokens,
-        },
-      )
-      return res
-    } catch (err) {
-      if (isBudgetError(err)) {
-        ctx.budgetExhausted = true
-        continue
-      }
-      if (ctx.rt.signal?.aborted) continue
-      if (!isTransientLlmError(err) || transient + 1 >= OPTION7_BRANCH_STALL_TURNS) throw err
-      ctx.rt.telemetry.recordCounter('coding_swarm_high_coord.llm_transient_retry')
-      await ctx.sleepMs(RETRY_BASE_DELAY_MS * 2 ** transient)
-    }
+  const stopped = (reason: string): null => {
+    ctx.rt.telemetry.recordCounter(`coding_swarm_high_coord.stop.${reason}`)
+    return null
   }
+  const stop = stopReason(ctx)
+  if (stop) return stopped(stop)
+  let res: RuntimeLlmResponse
+  try {
+    res = await llm.complete({
+      messages: [...messages],
+      tools,
+      toolChoice: 'auto',
+      reasoningEffort: effort,
+    })
+  } catch (err) {
+    if (!isBudgetError(err)) throw err
+    ctx.budgetExhausted = true
+    return stopped('budget')
+  }
+  ctx.turns += 1
+  ctx.rt.telemetry.recordCounter(`coding_swarm_high_coord.llm_calls.${effort}`)
+  await recordTurn(
+    ctx,
+    sessionId,
+    { role: 'assistant', content: res.text || null, tool_calls: res.toolCalls },
+    {
+      effort,
+      inputTokens: res.usage.inputTokens,
+      cachedInputTokens: res.usage.cachedInputTokens,
+    },
+  )
+  return res
 }
 
 // ---------------------------------------------------------------------------
@@ -425,7 +409,7 @@ async function executeTool(
         failedStage: out.failedStage ?? out.errorClass ?? 'unspecified',
         reasonCode: out.reasonCode ?? 'unspecified',
       },
-      typeof out.receipt?.id === 'string' ? out.receipt.id : undefined,
+      out.receiptId,
     )
     return { output: JSON.stringify(out), effect }
   }

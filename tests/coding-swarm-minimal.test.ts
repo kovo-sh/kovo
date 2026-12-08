@@ -10,11 +10,12 @@ import type {
   RuntimeTranscriptTurn,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { isAuthzVerifyFindingOracle } from '../src/server/engine/tools/verify-finding.ts'
+import { SWARM_BOARD_ENTRY_TEXT_MAX_BYTES } from '../src/server/core/budgets/run-safety-budgets-swarm.ts'
 import { MinimalSwarmBoard } from '../src/server/experiments/coding-swarm-minimal/board.ts'
 import { codingSwarmMinimalEngine } from '../src/server/experiments/coding-swarm-minimal/index.ts'
 import {
   createSwarmRunLedger,
-  isTransientLlmError,
+  renderSandboxResult,
   runMinimalCodingWorker,
   splitCommandLine,
 } from '../src/server/experiments/coding-swarm-minimal/worker-loop.ts'
@@ -64,13 +65,12 @@ const resp = (
   model: 'mock',
 })
 
-function mockLlm(step: Step, opts: { contextWindow?: number; delayMs?: number } = {}) {
+function mockLlm(step: Step, opts: { delayMs?: number } = {}) {
   const calls: Call[] = []
   let inflight = 0
   let maxInflight = 0
   const port: SwarmLlmPort = {
     model: 'mock',
-    ...(opts.contextWindow !== undefined ? { contextWindow: opts.contextWindow } : {}),
     calls: () => calls.length,
     spendUsd: () => 0,
     async complete(req) {
@@ -101,7 +101,7 @@ function mockLlm(step: Step, opts: { contextWindow?: number; delayMs?: number } 
 
 // ---- Fake runtime ----
 
-const BIG = `HEAD-MARK\n${'x'.repeat(40_000)}\nTAIL-MARK`
+const BIG = `HEAD-MARK\n${'x'.repeat(100_000)}\nTAIL-MARK`
 
 function fakeRuntime(llm: SwarmLlmPort, over: Partial<MinimalSwarmRuntime> = {}) {
   const counters = new Map<string, number>()
@@ -141,7 +141,8 @@ function fakeRuntime(llm: SwarmLlmPort, over: Partial<MinimalSwarmRuntime> = {})
           confirmed: true,
           oracle: input.oracle,
           round: 2,
-          receipt: { receiptId: `r-${proofScripts.length}` },
+          receiptId: `r-${proofScripts.length}`,
+          receipt: { round1: null, round2: null },
         }
       },
     },
@@ -196,7 +197,7 @@ function assertAppendOnly(calls: readonly Call[]): void {
 
 describe('MinimalSwarmBoard', () => {
   it('leases areas exclusively and serves immutable sequence deltas', () => {
-    const b = new MinimalSwarmBoard()
+    const b = new MinimalSwarmBoard(() => assert.fail('no truncation expected'))
     assert.equal(b.claimArea('w1', 'a'), true)
     assert.equal(b.claimArea('w2', 'a'), false)
     assert.equal(b.claimArea('w1', 'a'), true)
@@ -222,6 +223,42 @@ describe('MinimalSwarmBoard', () => {
     assert.equal(b.confirmations().length, 1)
     b.dispose()
     assert.throws(() => b.postFact('w1', 'a', 'late'), /dispose/)
+  })
+
+  it('cuts board text only at the registered ceiling and reports every cut', () => {
+    const cuts: number[] = []
+    const b = new MinimalSwarmBoard(n => void cuts.push(n))
+    const long = 'y'.repeat(SWARM_BOARD_ENTRY_TEXT_MAX_BYTES + 10)
+    const e = b.postFact('w1', 'a', long)
+    assert.deepEqual(cuts, [10])
+    assert.ok(e.text.includes('[10 bytes omitted at the board entry ceiling]'))
+    b.postFact('w1', 'a', 'short')
+    assert.equal(cuts.length, 1)
+    b.dispose()
+  })
+
+  it('renders sandbox spill fields instead of dropping them', () => {
+    const text = renderSandboxResult({
+      exitCode: 0,
+      stdout: '',
+      stderr: '',
+      truncated: true,
+      totalBytes: 123_456,
+      head: 'HEAD-SLICE',
+      tail: 'TAIL-SLICE',
+      outputPath: '/scratch/out-1.txt',
+      spillTruncated: true,
+      signal: null,
+    })
+    for (const needle of [
+      'HEAD-SLICE',
+      'TAIL-SLICE',
+      '/scratch/out-1.txt',
+      '123456',
+      'disk ceiling',
+    ])
+      assert.ok(text.includes(needle), needle)
+    assert.equal(renderSandboxResult({ exitCode: 0, stdout: 'ok', stderr: '' }), 'ok')
   })
 
   it('splits command lines with POSIX-style quoting', () => {
@@ -391,6 +428,22 @@ describe('codingSwarmMinimalEngine', () => {
     assert.equal(none.counters.get('coding_swarm_minimal.skipped.no_llm'), 1)
   })
 
+  it('fails the whole run closed when any single worker fails (no partial scored result)', async () => {
+    const llm = mockLlm(c =>
+      c.area === 'repo:svc/web'
+        ? new Error('provider rejected request')
+        : resp('loop', [{ command: 'ls' }]),
+    )
+    const f = fakeRuntime(llm.port)
+    await assert.rejects(
+      codingSwarmMinimalEngine.run(f.rt, { target: TARGET, budgetUsd: 1, maxTurns: 50 }),
+      (err: unknown) => err instanceof AggregateError && /1 worker\(s\) failed/.test(err.message),
+    )
+    assert.equal(f.counters.get('coding_swarm_minimal.worker.failed'), 1)
+    assert.equal(f.counters.get('coding_swarm_minimal.stop.worker_failed'), 1)
+    assert.equal(f.flushes(), 1)
+  })
+
   it('drives kovo-http through the hosted runtime broker (structural port compatibility)', async () => {
     const seen: string[] = []
     const fetchImpl = (async (input: URL | string) => {
@@ -425,7 +478,7 @@ describe('runMinimalCodingWorker', () => {
   const baseOpts = (llm: SwarmLlmPort, f: ReturnType<typeof fakeRuntime>, extra = {}) => ({
     rt: f.rt,
     llm,
-    board: new MinimalSwarmBoard(),
+    board: new MinimalSwarmBoard(() => {}),
     ledger: createSwarmRunLedger(),
     workerId: 'w1',
     area: 'repo:svc/api',
@@ -434,25 +487,32 @@ describe('runMinimalCodingWorker', () => {
     scratchDir: join(freshScratch(), 'w1'),
     signal: new AbortController().signal,
     admitTurn: () => true,
+    contextWindow: 32_000,
+    toolOutputMaxBytes: 16_384,
     ...extra,
   })
 
-  it('retries transient TimeoutError / 429 / 5xx with exponential backoff', async () => {
-    const timeout = Object.assign(new Error('timed out'), { name: 'TimeoutError' })
-    const throttled = Object.assign(new Error('rate limited'), { status: 429 })
-    const upstream = Object.assign(new Error('bad gateway'), { cause: { status: 502 } })
-    let n = 0
-    const llm = mockLlm(() => [timeout, throttled, upstream][n++] ?? resp('done'))
-    const f = fakeRuntime(llm.port)
-    const delays: number[] = []
-    const r = await runMinimalCodingWorker(
-      baseOpts(llm.port, f, { sleepMs: async (ms: number) => void delays.push(ms) }),
+  it('carries the host-minted kernel receiptId onto the board and the worker result', async () => {
+    const llm = mockLlm(c =>
+      c.idx === 0
+        ? resp('prove', [{ command: 'kovo-prove bola --op getUser', stdin: 'proof-script-body' }])
+        : resp('done'),
     )
-    assert.deepEqual(delays, [1_000, 2_000, 4_000])
-    assert.equal(r.turns, 1)
-    assert.equal(r.stopReason, 'finished')
-    assert.equal(f.counters.get('coding_swarm_minimal.llm.retry'), 3)
-    assert.equal(isTransientLlmError(new Error('nope')), false)
+    const f = fakeRuntime(llm.port)
+    const opts = baseOpts(llm.port, f)
+    const r = await runMinimalCodingWorker(opts)
+    assert.deepEqual(r.confirmed, [{ oracle: 'bola', subject: 'getUser', receiptId: 'r-1' }])
+    assert.equal(opts.board.confirmations()[0]!.receiptId, 'r-1')
+  })
+
+  it('does not retry LLM errors itself (the hosted port owns transient retry)', async () => {
+    const timeout = Object.assign(new Error('timed out'), { name: 'TimeoutError' })
+    const llm = mockLlm(() => timeout)
+    await assert.rejects(
+      runMinimalCodingWorker(baseOpts(llm.port, fakeRuntime(llm.port))),
+      /timed out/,
+    )
+    assert.equal(llm.calls.length, 1)
   })
 
   it('fails fast on non-transient errors and stops cleanly on budget errors', async () => {
@@ -469,17 +529,15 @@ describe('runMinimalCodingWorker', () => {
   })
 
   it('checkpoints into a fresh session only at 80% of the real context window', async () => {
-    const llm = mockLlm(
-      c =>
-        c.idx === 0
-          ? resp('first', [{ command: 'kovo-board fact seen' }], { inputTokens: 700 })
-          : c.idx === 1
-            ? resp('second', [{ command: 'ls' }], { inputTokens: 850 })
-            : resp('done'),
-      { contextWindow: 1_000 },
+    const llm = mockLlm(c =>
+      c.idx === 0
+        ? resp('first', [{ command: 'kovo-board fact seen' }], { inputTokens: 700 })
+        : c.idx === 1
+          ? resp('second', [{ command: 'ls' }], { inputTokens: 850 })
+          : resp('done'),
     )
     const f = fakeRuntime(llm.port)
-    const opts = baseOpts(llm.port, f)
+    const opts = baseOpts(llm.port, f, { contextWindow: 1_000 })
     const r = await runMinimalCodingWorker(opts)
     assert.equal(r.checkpointResets, 1)
     const cp = join(opts.scratchDir, 'checkpoint.md')
