@@ -35,6 +35,8 @@ import {
 import { personaAdmitsUrl, type SwarmFloorLedger, type SwarmFloorPersona } from './swarm-floor.ts'
 import { toolCallTranscriptMetadata } from './transcript-tool-calls.ts'
 import { renderBoardDelta, renderBoardEntry } from './board.ts'
+import { renderCoverageWork, yieldToCoverage } from './coverage-yield.ts'
+import type { CoverageStopReason, CoverageWorkItem, SwarmCoveragePort } from './coverage-yield.ts'
 import type { MinimalConfirmation, MinimalSwarmBoard } from './board.ts'
 import {
   CODING_SWARM_TOOLS,
@@ -147,10 +149,14 @@ export interface MinimalWorkerOptions {
   readonly contextWindow: number
   /** Registered window-scaled in-context bound for one tool result (`resolveToolOutputMaxBytes`). */
   readonly toolOutputMaxBytes: number
+  /** Host earned-completion barrier (`rt.coverage`): a text-only reply yields to it instead of ending the session. */
+  readonly coverage?: SwarmCoveragePort
+  /** Coverage work item this worker was spawned on (rendered into its opening turn). */
+  readonly assignment?: CoverageWorkItem
   readonly nowMs?: () => number
 }
 
-export type MinimalWorkerStopReason = 'finished' | 'budget' | 'aborted'
+export type MinimalWorkerStopReason = 'finished' | 'budget' | 'aborted' | CoverageStopReason
 
 export interface MinimalWorkerResult {
   readonly workerId: string
@@ -273,6 +279,8 @@ class MinimalCodingWorker {
   private lastAssistantText = ''
   /** Turns served in the current (post-reset) conversation. */
   private sessionTurns = 0
+  /** Current coverage work item (re-briefed on a checkpoint reset). */
+  private work: CoverageWorkItem | undefined
 
   private readonly o: MinimalWorkerOptions
   private readonly toolHandlers: CodingSwarmToolHandlers = {
@@ -289,6 +297,7 @@ class MinimalCodingWorker {
     this.scratchRoot = resolve(o.scratchDir)
     this.systemPrompt = minimalSwarmSystemPrompt(o.rt, o.target)
     this.now = o.nowMs ?? Date.now
+    this.work = o.assignment
   }
 
   async run(): Promise<MinimalWorkerResult> {
@@ -353,7 +362,17 @@ class MinimalCodingWorker {
           },
         },
       )
-      if (res.toolCalls.length === 0) break
+      if (res.toolCalls.length === 0) {
+        // Text-only reply: the host barrier (if bound) appends the next work item or settles the worker.
+        const next = await yieldToCoverage(this.o, this.toolHandlers.counter)
+        if (next.kind === 'stop') {
+          stopReason = next.reason
+          break
+        }
+        this.work = next.work
+        await this.append({ role: 'user', content: next.content }, { metadata: next.metadata })
+        continue
+      }
       for (const call of res.toolCalls) await this.executeToolCall(call)
     }
     const { turns, toolCalls, spills, checkpointResets, confirmed, o } = this
@@ -406,7 +425,8 @@ class MinimalCodingWorker {
     this.seenSeq = snapshot.seq
     const entries = (own: boolean) =>
       snapshot.entries.filter(e => (e.workerId === workerId) === own).map(renderBoardEntry)
-    const head = [`Your area lease: ${area}`, `Worker id: ${workerId}`, cp?.header ?? '']
+    const work = this.work ? renderCoverageWork(this.work) : ''
+    const head = [`Your area lease: ${area}`, `Worker id: ${workerId}`, work, cp?.header ?? '']
     const tail = 'Investigate this area end to end, then reply without a tool call.'
     const fixed = Buffer.byteLength([...head, tail].join('\n\n'), 'utf8') + 3 * 2
     const spare = Math.max(0, resolveSwarmSessionBriefMaxBytes(this.o.contextWindow) - fixed)

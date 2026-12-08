@@ -1,5 +1,6 @@
 /**
- * C39-W1-A — run-scoped earned-completion coverage binding for `createKovoScanRuntime`.
+ * C39-W1-A — run-scoped earned-completion coverage binding shared by `createKovoScanRuntime` and the production
+ * `Execution` seam bridge (`coding-swarm/seam-runtime-bridge.ts`): ONE wiring of ledger + gate + estimator.
  *
  * Owns the run's `HostCoverageLedger` (which owns the single replay-proof `BlackBoxSaturationEstimator`) and its
  * `HostCompletionGate`, and feeds them passively from the host ports — no engine ceremony:
@@ -43,7 +44,6 @@ import {
 import type { HostExchangeFact, HostFactLog } from '../host-fact-log.ts'
 import { resolveOracleRoute } from '../verify/coding-prove/index.ts'
 import { ANONYMOUS_PERSONA } from '../verify/coding-prove/persona-aliases.ts'
-import type { ProjectCodingSurfaceResult } from './coding-surface-projector.ts'
 
 /** `rt.coverage`: the ledger port plus the completion barrier, summary, and resumable snapshot. */
 export interface HostedRuntimeCoveragePort extends RuntimeCoveragePort {
@@ -70,7 +70,7 @@ export interface RuntimeCoverageDeps {
 export interface RuntimeCoverageBinding {
   readonly port: HostedRuntimeCoveragePort
   /** Seed the ledger from the projected `/surface/` static layers; returns the projection unchanged. */
-  seedFromProjection(result: ProjectCodingSurfaceResult): ProjectCodingSurfaceResult
+  seedFromProjection<R extends CoverageProjectionSeed>(result: R): R
   /** C39-E3: mine one observed response for discovery edges. */
   observeExchange(exchange: ResponseExchange): void
   /** C39-E4: settle every `kernel.prove` verdict on its last (by fact-log seq) evidence exchange. */
@@ -105,6 +105,14 @@ const structuralFamilies: HostCoverageLedgerPorts['oracleFamiliesFor'] = surface
 ]
 
 // ---- projected static-layer docs (fail closed on malformed rows) ------------------------------------------------
+
+/** Structural slice of the app layer's `/surface/` projection result the ledger seeds from (engine may not import app). */
+export interface CoverageProjectionSeed {
+  /** The projected `/surface/` directory. */
+  readonly dir: string
+  readonly routeIr: object | null
+  readonly sourceModules: object | null
+}
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -263,7 +271,7 @@ export function createRuntimeCoverageBinding(deps: RuntimeCoverageDeps): Runtime
   }
 
   const port: HostedRuntimeCoveragePort = {
-    register: (signature, tier) => ledger.register(signature, tier),
+    register: (signature, tier, resumed) => ledger.register(signature, tier, resumed),
     settle: (key, outcome, reasonCode, receiptId) =>
       ledger.settle(key, outcome, reasonCode, receiptId),
     frontier: () => ledger.frontier(),
@@ -307,7 +315,10 @@ export function createRuntimeCoverageBinding(deps: RuntimeCoverageDeps): Runtime
         async prove(input) {
           const result = await kernel.prove(input)
           const refs = Array.isArray(input?.evidenceRefs) ? input.evidenceRefs : []
-          settle(factLog.orderedExchanges(refs).at(-1), canonicalFamily(result.oracle), result)
+          // Minimal fact-log stubs may omit `orderedExchanges`: no ordered exchange => nothing to settle against.
+          const ordered =
+            typeof factLog?.orderedExchanges === 'function' ? factLog.orderedExchanges(refs) : []
+          settle(ordered.at(-1), canonicalFamily(result.oracle), result)
           return result
         },
       }

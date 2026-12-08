@@ -7,7 +7,9 @@
  *   - the engine runs, then the concurrent pre-swarm stage is awaited (`preSwarm.settled()`; a crashed stage fails
  *     the run, as `settle` does for the default swarm);
  *   - resources close BEFORE completion is reported (durable transcript flushed + closed, sandbox turns aborted, the
- *     seam's REPL pool + repo bash closed);
+ *     seam's REPL pool + repo bash closed) and the run's `rt.coverage` ledger is mirrored onto its durable frontier, so
+ *     `closeRunSession` persists it in `reports.body.coverageSummary` (open rows = the `--resume-run` snapshot the
+ *     next bridge re-owes);
  *   - `v9.option7.completed` (+ `seam.onComplete`) or `v9.option7.failed` (+ `seam.onError`) is emitted once; a failed
  *     run still reports the bridge's measured `brokerRefusals` / `engineCounters` (snapshotted before close).
  */
@@ -206,6 +208,7 @@ function emitCompleted(
       repoDirResolved: Boolean(seam.v9RepoDir),
       brokerRefusals: snapshot.brokerRefusals,
       engineCounters: snapshot.counters,
+      coverage: snapshot.coverage,
       swarm: projectSwarmRunMetrics(projected.swarm),
     },
   )
@@ -245,6 +248,7 @@ export async function runCodingSwarmOnSeam(
         confirmedCount: m?.confirmedPersisted ?? 0,
         brokerRefusals: diag.snapshot?.brokerRefusals ?? {},
         engineCounters: diag.snapshot?.counters ?? {},
+        coverage: diag.snapshot?.coverage ?? null,
       },
     )
     seam.onError?.(err)

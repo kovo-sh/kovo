@@ -25,7 +25,10 @@ import {
   resolveOracleRoute,
   type CodingProvePersonaInfo,
 } from '../../verify/coding-prove/index.ts'
-import type { CodingProveRejection } from '../../verify/coding-prove/prove-host.ts'
+import type {
+  CodingProveHostOptions,
+  CodingProveRejection,
+} from '../../verify/coding-prove/prove-host.ts'
 import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-exchange-custody.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
 import {
@@ -154,6 +157,8 @@ export function createSeamKernelPort(
   proveSend: SeamProveSend,
   allowedOrigins: readonly string[],
   personas: readonly CodingProvePersonaInfo[],
+  /** C39-E4: each proof-script verdict + its decisive probe exchange (the run's coverage ledger settles on it). */
+  onOutcome?: CodingProveHostOptions['onOutcome'],
 ): SeamKernelPort {
   const verifyFinding: SeamVerifyFinding = st.seam.swarmRuntime!.verifyFinding!
   const ledger = st.seam.swarmRuntime?.liveRoleDenialLedger ?? null
@@ -167,6 +172,7 @@ export function createSeamKernelPort(
     ...(ledger ? { getRoleDenialWitnesses: filter => ledger.witnesses(filter) } : {}),
     onCounter: (name, delta) => st.bump(name, delta),
     onRejected: r => tapRoundRejection(st, r),
+    ...(onOutcome ? { onOutcome } : {}),
   })
   return {
     listOracles: () => proveHost.listOracles(),

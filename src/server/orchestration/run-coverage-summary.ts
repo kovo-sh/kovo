@@ -30,9 +30,13 @@ const OBLIGATION_LANE = 'lead'
 /** Feature a settling stage writes on a frontier row to attest its settlement tier (0 static, 1 runtime, 2 agentic). */
 const SETTLED_TIER_FEATURE = 'settledTier'
 
-const SETTLED_CLASSES: ReadonlySet<string> = new Set(
-  RUN_COVERAGE_OUTCOME_CLASSES.filter(c => c !== 'open'),
-)
+/** Only terminal classes are settled; `transient_error` stays owed and `blocked_missing_prereq` waits (ledger rule). */
+const SETTLED_CLASSES: ReadonlySet<string> = new Set<RunCoverageOutcomeClass>([
+  'confirmed',
+  'enforced_control',
+  'not_applicable',
+])
+const OUTCOME_CLASSES: ReadonlySet<string> = new Set(RUN_COVERAGE_OUTCOME_CLASSES)
 
 export interface RunCoverageSummaryInput {
   readonly routes: readonly Pick<GridRoute, 'origin' | 'method' | 'pathTemplate'>[]
@@ -91,12 +95,14 @@ export function buildRunCoverageSummary(input: RunCoverageSummaryInput): RunCove
   const openFrontierSnapshot: RunCoverageOpenObligation[] = []
   for (const item of input.obligations) {
     if (item.lane !== OBLIGATION_LANE) continue
-    if (!SETTLED_CLASSES.has(item.status)) {
-      outcomes.open += 1
+    const outcomeClass = OUTCOME_CLASSES.has(item.status)
+      ? (item.status as RunCoverageOutcomeClass)
+      : 'open'
+    outcomes[outcomeClass] += 1
+    if (!SETTLED_CLASSES.has(outcomeClass)) {
       openFrontierSnapshot.push(snapshotObligation(item, input.secrets))
       continue
     }
-    outcomes[item.status as RunCoverageOutcomeClass] += 1
     const tier = item.features[SETTLED_TIER_FEATURE]
     if (tier === 0) settledByTier.tier0 += 1
     else if (tier === 1) settledByTier.tier1 += 1

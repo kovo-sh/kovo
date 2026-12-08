@@ -55,7 +55,7 @@ import type { ResponseExchange } from '../discovery/blackbox/response-frontier-e
 import {
   createRuntimeCoverageBinding,
   type HostedRuntimeCoveragePort,
-} from './kovo-scan-runtime-coverage.ts'
+} from '../engine/runtime-coverage-binding.ts'
 import {
   createRuntimeSandboxBinding,
   type RuntimeShellSession,

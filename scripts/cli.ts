@@ -24,6 +24,7 @@ import { normalizePersonaExtraHeaders } from '../src/server/boundary/custody/per
 import { exportReportMarkdown } from '../src/server/report-export.ts'
 import { exportReportSarif, type SarifLog } from '../src/server/sarif-export.ts'
 import { Store } from '../src/server/store.ts'
+import { hydrateCliResumeRun, loadCliResumeRun } from './lib/cli-resume-run.ts'
 import {
   armRunCodeAuditorBackend, disarmRunCodeAuditorBackend, type CodeAuditorBackendConfig,
 } from '../src/server/engine/code-auditor-backend.ts'
@@ -61,6 +62,8 @@ export interface CliOptions {
   noLlm: boolean
   /** Dev-only stage ablation: `--seed-surface <json>` leads injected into the Lead Market at T=0 (discovery hints only). */
   seedSurfacePath?: string
+  /** `--resume-run <runId>`: re-owe the OPEN coverage obligations that prior run (same `--output-dir`) saved. */
+  resumeRunId?: string
   /** `--seed-surface-only`: run ONLY the seeded leads (no white-box pre-pass, matrix sweep, browser crawl, or hunters). */
   seedSurfaceOnly: boolean
   /** `--advisory-out <dir>`: Gate-6 auto-certify + local human-review advisory bundle per confirmed CVSS >= 7.0 finding. */
@@ -135,6 +138,7 @@ export function formatCliHelp(): string {
     '  --advisory-out <dir>       Gate-6 auto-certify + write local GitHub PVR advisory bundles for confirmed',
     '                             CVSS >= 7.0 findings (human review only; never submitted). See "kovo advisory --help"',
     '  --known-advisories <file>  Offline OSV/GHSA JSON records for the advisory duplicate check',
+    '  --resume-run <runId>       Resume the open coverage frontier a prior run in this --output-dir saved',
     ...AUDITOR_BACKEND_HELP,
     '  -h, --help                 Show this help message',
     '',
@@ -317,6 +321,9 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
         break
       case '--seed-surface-only':
         opts.seedSurfaceOnly = true
+        break
+      case '--resume-run':
+        opts.resumeRunId = nextValue(arg, i++).trim()
         break
       case '--output-dir':
         opts.outputDir = resolve(nextValue(arg, i))
@@ -868,6 +875,7 @@ export async function runCli(argv: readonly string[]): Promise<0 | 1 | 2> {
   try {
     const environment: 'public' | 'local-lab' = opts.localLab ? 'local-lab' : 'public'
     const budgetRequests = opts.budgetRequests ?? (opts.localLab ? 10_000 : 4_000)
+    const resume = opts.resumeRunId ? loadCliResumeRun(storage, opts.resumeRunId) : null // fail fast, before any boot
 
     // Boot multi-service --internal LabRunner stack when --local-lab + --repo is used without an external --origin
     // (or when --compose / --lab-seed / --iast explicitly requests managed container launch).
@@ -983,6 +991,7 @@ export async function runCli(argv: readonly string[]): Promise<0 | 1 | 2> {
       workerMaxTurns: 50,
     })
     scanSentinel.attach(runId)
+    if (resume) console.error(`[kovo] --resume-run ${resume.priorRunId}: ${JSON.stringify(hydrateCliResumeRun(storage, runId, resume))}`)
     if (opts.auditorBackend) armRunCodeAuditorBackend((auditorRunId = runId), opts.auditorBackend)
 
     if (seedLeads) {
