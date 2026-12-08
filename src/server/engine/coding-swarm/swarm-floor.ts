@@ -335,7 +335,7 @@ const SCRIPT_ORACLE_LINES = [...SCRIPT_ORACLE_SHAPES]
  * QA framing: every script is a control-vs-variant differential settled ONLY by the host confirmation kernel.
  */
 export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Proof-script API (verification scripts run in a host sandbox; the script return value is ignored):
-- await kovo.http(persona, url | { url, method?, headers?, query?, json?, form?, body?, multipart?, bodyBase64?, role? }, init?) -> { status, ok, headers, header(name), location, cookies, body, exchangeId, json(), match(), input(), meta() }. Verb shortcuts: kovo.get / kovo.post / kovo.put / kovo.patch / kovo.delete. url may be a path on the target origin. role tags the exchange for the kernel: 'victimSetup',
+- await kovo.http(persona, { url, method?, headers?, json?, body?, role? }) or kovo.http(persona, url, { method?, headers?, query?, json?, form?, body?, multipart?, bodyBase64?, role? }) -> { status, ok, headers, header(name), location, cookies, body, exchangeId, json(), match(), input(), meta() }. Verb shortcuts: kovo.get / kovo.post / kovo.put / kovo.patch / kovo.delete. url may be a path on the target origin. role tags the exchange for the kernel: 'victimSetup',
   'beforeRead', 'probe', 'afterRead', 'attackerBaseline', 'control', 'privilegedControl', 'baseline'.
 - await kovo.ws(persona, { url, protocol?, headers?, subscribeMessage?, send?, role? }) -> { status, frames, messages, exchangeId }.
 - kovo.mint(kind, opts?): 'victimCanary' | 'mutationCanary' | 'oobCanary' | 'fsSentinel' -> opaque handle string
