@@ -1049,7 +1049,9 @@ describe('coding-swarm-high-coord engine', () => {
       coordinator: async (user, msgs) => {
         const t = taskOf(user)
         if (t.task === 'initial_decomposition' && !msgs.some(m => m.role === 'tool')) {
-          return reply([tc('read_repo_slice', { path: 'src/routes.ts', startLine: 1, endLine: 20 })])
+          return reply([
+            tc('read_repo_slice', { path: 'src/routes.ts', startLine: 1, endLine: 20 }),
+          ])
         }
         if (t.task === 'initial_decomposition') {
           return reply([], 100, 'Emitting the fresh batch of differential leads.')
@@ -1071,7 +1073,11 @@ describe('coding-swarm-high-coord engine', () => {
     const nudge = coord[2]!.messages
     assert.equal(nudge.at(-2)?.role, 'assistant', 'prose turn kept (append-only)')
     assert.equal(taskOf(lastUser(nudge)).task, 'emit_plan_required')
-    assert.deepEqual(nudge.slice(0, coord[1]!.messages.length), coord[1]!.messages, 'KV prefix kept')
+    assert.deepEqual(
+      nudge.slice(0, coord[1]!.messages.length),
+      coord[1]!.messages,
+      'KV prefix kept',
+    )
     assert.equal(stopReasonFromCounters(counters), 'planner_exhausted')
   })
 
@@ -1107,7 +1113,9 @@ describe('coding-swarm-high-coord engine', () => {
       },
     }
     const broken = fakeRuntime({ llm: failing })
-    await assert.rejects(codingSwarmHighCoordEngine.run(broken.rt, { target: TARGET, budgetUsd: 5 }))
+    await assert.rejects(
+      codingSwarmHighCoordEngine.run(broken.rt, { target: TARGET, budgetUsd: 5 }),
+    )
     assert.equal(stopReasonFromCounters(broken.counters), 'engine_error')
     for (const c of [noLlm, turns, broken]) {
       assert.notEqual(stopReasonFromCounters(c.counters), UNREPORTED_STOP_REASON)

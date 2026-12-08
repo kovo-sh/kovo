@@ -425,7 +425,8 @@ export class LeadPlanner {
         continue
       }
       if (!res || res.toolCalls.length === 0) {
-        if (res) this.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.coordinator.prose_only_exits`)
+        if (res)
+          this.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.coordinator.prose_only_exits`)
         await this.flushTranscript()
         return posted
       }

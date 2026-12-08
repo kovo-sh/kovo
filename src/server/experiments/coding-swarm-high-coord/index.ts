@@ -48,12 +48,18 @@ const CONSECUTIVE_EMPTY_PLANS_TO_STOP = 2
  * gate reads (`stopReasonFromCounters`): run budgets (`budget` / `max_turns`, from `stopReason(ctx)`), the no-LLM
  * floor finishing, the coordinator declaring nothing uncovered on consecutive passes, or an error escaping the run.
  */
-type EngineStopReason = 'budget' | 'max_turns' | 'floor_complete' | 'planner_exhausted' | 'engine_error'
+type EngineStopReason =
+  | 'budget'
+  | 'max_turns'
+  | 'floor_complete'
+  | 'planner_exhausted'
+  | 'engine_error'
 
 function budgetStop(ctx: SwarmContext): EngineStopReason | null {
   const reason = stopReason(ctx)
   if (reason === null) return null
-  if (reason !== 'budget' && reason !== 'max_turns') throw new Error(`unknown swarm stop '${reason}'`)
+  if (reason !== 'budget' && reason !== 'max_turns')
+    throw new Error(`unknown swarm stop '${reason}'`)
   return reason
 }
 
