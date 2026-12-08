@@ -191,6 +191,15 @@ export class EscalationBoard {
     return this.confirmed.some(c => c.oracle === oracle && ops.includes(c.opId))
   }
 
+  /** True when the coordinator already diagnosed every signature in the packet (its last refinement did not help). */
+  refinementExhausted(lead: VerificationLead, packet: EscalationPacket): boolean {
+    return (
+      packet.cause === 'repeated_rejection' &&
+      packet.history.length > 0 &&
+      packet.history.every(r => lead.diagnosed.has(rejectionSignature(r)))
+    )
+  }
+
   /** Apply a coordinator refinement; returns `true` when the lead should be re-queued. */
   applyRefinement(lead: VerificationLead, packet: EscalationPacket, ref: LeadRefinement): boolean {
     for (const r of packet.history) lead.diagnosed.add(rejectionSignature(r))
@@ -316,7 +325,7 @@ interface LeadPlannerBounds {
   readonly toolOutputMaxBytes: number
 }
 
-type CoordinatorPhase = 'decomposition' | 'escalation'
+type CoordinatorPhase = 'decomposition' | 'replan' | 'escalation'
 
 const section = (title: string, body: string): string => `\n${title}:\n${body}`
 /** Fixed bytes of one `section()` wrapper beyond its title and body. */
@@ -327,6 +336,7 @@ export class LeadPlanner {
   wakes = 0
   private sessionId = 'high-coord-lead'
   private checkpointResets = 0
+  private replanPasses = 0
   private lastInputTokens = 0
   private templates: readonly RuntimeWireTemplate[] = []
   private readonly messages: RuntimeLlmMessage[]
@@ -357,9 +367,42 @@ export class LeadPlanner {
   }
 
   /** Turn 0: deep decomposition. Returns the number of leads posted to the board. */
-  async decompose(templates: readonly RuntimeWireTemplate[]): Promise<number> {
+  decompose(templates: readonly RuntimeWireTemplate[]): Promise<number> {
     this.templates = templates
-    this.messages.push({ role: 'user', content: this.openingTurn('decomposition') })
+    return this.serialized(() => {
+      this.messages.push({ role: 'user', content: this.openingTurn('decomposition') })
+      return this.planLoop('decomposition')
+    })
+  }
+
+  /**
+   * Re-decomposition pass, called by the engine whenever the lead queue drained while the run budget remains: appends
+   * a bounded coverage turn (explored leads, kernel-confirmed operations, wire templates no lead touched yet) to the
+   * same append-only conversation and asks for a fresh batch of uncovered leads. Returns the number of NEW leads posted.
+   */
+  replan(): Promise<number> {
+    return this.serialized(async () => {
+      this.replanPasses += 1
+      this.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.coordinator.replan_passes`)
+      await this.pushUserTurn('replan', this.replanTurn())
+      return this.planLoop('replan')
+    })
+  }
+
+  /** Re-wake on a stuck lead; serialized so the single coordinator conversation stays append-only. */
+  diagnose(packet: EscalationPacket): Promise<LeadRefinement> {
+    return this.serialized(() => this.diagnoseNow(packet))
+  }
+
+  /** Every coordinator turn runs on one chain so `messages[]` stays strictly append-only under concurrent callers. */
+  private serialized<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.chain.then(fn)
+    this.chain = next.catch(() => undefined)
+    return next
+  }
+
+  /** Plan-tool loop shared by the initial decomposition and every re-decomposition pass. */
+  private async planLoop(phase: 'decomposition' | 'replan'): Promise<number> {
     const tools = planToolsFor(this.rt.repo)
     let posted = 0
     for (;;) {
@@ -401,15 +444,8 @@ export class LeadPlanner {
         await this.flushTranscript()
         return posted
       }
-      await this.pushUserTurn('decomposition', null)
+      await this.pushUserTurn(phase, null)
     }
-  }
-
-  /** Re-wake on a stuck lead; serialized so the single coordinator conversation stays append-only. */
-  diagnose(packet: EscalationPacket): Promise<LeadRefinement> {
-    const next = this.chain.then(() => this.diagnoseNow(packet))
-    this.chain = next.catch(() => undefined)
-    return next
   }
 
   private async diagnoseNow(packet: EscalationPacket): Promise<LeadRefinement> {
@@ -492,8 +528,13 @@ export class LeadPlanner {
   private openingTurn(phase: CoordinatorPhase): string {
     const maxBytes =
       phase === 'decomposition' ? this.briefMaxBytes : Math.floor(this.briefMaxBytes / 2)
+    const task = {
+      decomposition: 'initial_decomposition',
+      replan: 'redecomposition',
+      escalation: 'checkpoint_resume',
+    }
     const header = JSON.stringify({
-      task: phase === 'decomposition' ? 'initial_decomposition' : 'checkpoint_resume',
+      task: task[phase],
       ...(this.checkpointResets > 0 ? { checkpointResets: this.checkpointResets } : {}),
       origins: this.rt.allowedOrigins ?? [],
       personas: (this.rt.personas ?? []).map(p => ({
@@ -506,9 +547,9 @@ export class LeadPlanner {
     const titles = ['WIRE TEMPLATES', 'OPEN LEADS', 'FACTS AND KERNEL-CONFIRMED (do not re-prove)']
     const overhead = titles.reduce((n, t) => n + utf8Bytes(t) + SECTION_OVERHEAD_BYTES, 0)
     const free = Math.max(0, maxBytes - utf8Bytes(header) - overhead)
-    const share = Math.floor(free / (phase === 'decomposition' ? 3 : 2))
+    const share = Math.floor(free / (phase === 'escalation' ? 2 : 3))
     const parts = [header]
-    if (phase === 'decomposition') {
+    if (phase !== 'escalation') {
       const lines = this.templates.map(t =>
         JSON.stringify({ method: t.method, pathTemplate: t.pathTemplate, opId: t.opId }),
       )
@@ -536,6 +577,56 @@ export class LeadPlanner {
       ),
     )
     return parts.join('')
+  }
+
+  /** Wire templates whose operation no lead targets and no kernel receipt settled yet (exact method + template). */
+  private uncoveredTemplates(): RuntimeWireTemplate[] {
+    const leads = [...this.board.leads.values()]
+    return this.templates.filter(t => {
+      const method = t.method.toUpperCase()
+      const ops = [`${method} ${t.pathTemplate}`, ...(t.opId ? [t.opId] : [])]
+      if (leads.some(l => l.method === method && l.pathTemplate === t.pathTemplate)) return false
+      return !this.board.confirmed.some(c => ops.includes(c.opId))
+    })
+  }
+
+  /** Re-decomposition turn bounded to half the brief budget (uncovered templates, explored leads, board: a third each). */
+  private replanTurn(): string {
+    const uncovered = this.uncoveredTemplates()
+    const header = JSON.stringify({
+      task: 'redecomposition',
+      pass: this.replanPasses,
+      leadsExplored: this.board.leads.size,
+      kernelConfirmed: this.board.confirmed.length,
+      uncoveredTemplates: uncovered.length,
+    })
+    const instruction = [
+      'The verification lead queue drained while run budget remains. Call emit_plan with a FRESH batch of leads',
+      'covering what is still unexplored: remaining repository directories / modules, state-mutating endpoints,',
+      'non-access-control sinks (query / filter builders, file, template, outbound), sibling routes of the',
+      'kernel-confirmed patterns, and deeper multi-step workflows. Never repeat an explored lead or re-prove a',
+      'kernel-confirmed operation. Emit no leads when nothing uncovered remains.',
+    ].join(' ')
+    const titles = [
+      'UNCOVERED WIRE TEMPLATES',
+      'EXPLORED LEADS',
+      'FACTS AND KERNEL-CONFIRMED (do not re-prove)',
+    ]
+    const overhead = titles.reduce((n, t) => n + utf8Bytes(t) + SECTION_OVERHEAD_BYTES, 0)
+    const fixed = utf8Bytes(header) + utf8Bytes(instruction) + 1 + overhead
+    const share = Math.floor(Math.max(0, Math.floor(this.briefMaxBytes / 2) - fixed) / 3)
+    const templates = uncovered.map(t =>
+      JSON.stringify({ method: t.method, pathTemplate: t.pathTemplate, opId: t.opId }),
+    )
+    const bounded = (counter: string, lines: string[], noun: string): string =>
+      boundedSection(this.rt, `coordinator.omitted.${counter}`, lines, share, noun)
+    return [
+      header,
+      `\n${instruction}`,
+      section(titles[0]!, bounded('templates', templates, 'templates')),
+      section(titles[1]!, bounded('leads', this.board.leadLines(), 'leads')),
+      section(titles[2]!, bounded('board', this.board.factAndConfirmedLines(), 'board')),
+    ].join('')
   }
 
   /** Escalation wake turn bounded to half the brief budget (brief, worker note, history and board each a quarter). */
@@ -615,6 +706,14 @@ export class LeadPlanner {
         continue
       }
       const opId = str(l.opId)
+      const explored = [...this.board.leads.values()].some(
+        x => x.oracle === oracle && x.method === method && x.pathTemplate === pathTemplate,
+      )
+      if (explored) {
+        // A re-decomposition pass repeated an already-explored lead: never re-queue it (and never count it as new).
+        this.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.lead_skipped_already_explored`)
+        continue
+      }
       if (this.board.isConfirmed(oracle, [`${method} ${pathTemplate}`, ...(opId ? [opId] : [])])) {
         // The deterministic floor (or an earlier lead) already holds a kernel receipt for this operation.
         this.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.lead_skipped_already_confirmed`)

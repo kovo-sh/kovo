@@ -40,6 +40,8 @@ import { EscalationBoard, LeadPlanner } from './lead-planner.ts'
 import type { HighCoordRuntime } from './lead-planner.ts'
 
 const CODING_SWARM_HIGH_COORD_ID = 'coding-swarm-high-coord'
+/** Planner-declared exhaustion: one empty pass may be a fluke, a second consecutive one means nothing uncovered remains. */
+const CONSECUTIVE_EMPTY_PLANS_TO_STOP = 2
 
 function totals(ctx: SwarmContext) {
   let confirmedCount = 0
@@ -110,9 +112,18 @@ async function runCodingSwarmHighCoord(
         (messages, sessionId) => syncTranscript(ctx, sessionId, messages),
       )
       ctx.planner = planner
-      const leads = await planner.decompose(rt.vault.listTemplates())
-      rt.telemetry.recordCounter('coding_swarm_high_coord.leads_planned', leads)
-      if (leads > 0) await runEscalationSwarm(ctx)
+      // Budget-driven planning loop: every time the lead queue drains with USD / turn budget left, the coordinator
+      // re-decomposes the uncovered surface on the same append-only conversation. Bounded only by `stopReason`
+      // (operator USD / turn budget) or the coordinator itself emitting no new leads on consecutive passes.
+      let leads = await planner.decompose(rt.vault.listTemplates())
+      let emptyStreak = 0
+      for (;;) {
+        rt.telemetry.recordCounter('coding_swarm_high_coord.leads_planned', leads)
+        if (leads > 0) await runEscalationSwarm(ctx)
+        emptyStreak = leads > 0 ? 0 : emptyStreak + 1
+        if (stopReason(ctx) !== null || emptyStreak >= CONSECUTIVE_EMPTY_PLANS_TO_STOP) break
+        leads = await planner.replan()
+      }
     }
   } finally {
     rt.telemetry.recordCounter('coding_swarm_high_coord.coordinator_escalations', board.escalations)
