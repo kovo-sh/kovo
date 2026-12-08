@@ -6,6 +6,9 @@
  * usage signature so the host classifies it as `sandbox_api_misuse` instead of an opaque `script_error`.
  */
 
+import { isNativeError, isPromise, isUint8Array } from 'node:util/types'
+import { createContext, Script } from 'node:vm'
+
 import {
   buildMultipartBody,
   decodeBodyBase64,
@@ -17,18 +20,37 @@ import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 const MINT_HANDLE_RE = /__KOVO_MINT_[a-f0-9]{16}__/g
 
 const KOVO_HTTP_REQ_FIELDS =
-  'url, method?, headers?, body? | json? | bodyBase64? | ' +
-  'multipart?: [{ name, value? | base64?, filename?, contentType? }], skipOrigin?, role?'
-const KOVO_HTTP_USAGE = `kovo.http(persona, url | { ${KOVO_HTTP_REQ_FIELDS} }) or kovo.http({ persona, ${KOVO_HTTP_REQ_FIELDS} })`
+  'method?, headers?, query?, cookies?, body? | json? | form? | bodyBase64? | ' +
+  'multipart?: [{ name, value? | base64?, filename?, contentType? }], skipOrigin?, role?, followRedirects?'
+const KOVO_HTTP_USAGE =
+  `kovo.http(persona, url, { ${KOVO_HTTP_REQ_FIELDS} }) | kovo.http(persona, { url, ... }) | ` +
+  'kovo.http({ persona, url, ... })'
 export const KOVO_DEFER_USAGE = 'kovo.defer(fn: () => unknown | Promise<unknown>)'
 const KOVO_NOTE_USAGE = 'kovo.note(label: string, detail?: unknown)'
+const KOVO_FETCH_USAGE =
+  'await kovo.http(persona, url, { method?, json?, form?, query?, headers? })'
 
 export function kovoMintUsage(kinds: Iterable<string>): string {
   return `kovo.mint(kind, opts?) with kind one of: [${[...kinds].join(', ')}]`
 }
 
+/**
+ * Mirrors of host errors handed into the VM realm (mirror -> original). `instanceof` on a host error class sees
+ * through its mirror, so host classification of a script-thrown/rejected host error survives the realm membrane.
+ */
+const HOST_ERROR_OF_MIRROR = new WeakMap<object, unknown>()
+
+function seeThroughHasInstance(this: unknown, value: unknown): boolean {
+  const original =
+    value !== null && typeof value === 'object' ? HOST_ERROR_OF_MIRROR.get(value) : undefined
+  return Function.prototype[Symbol.hasInstance].call(this, original ?? value)
+}
+
 /** A `kovo.*` call-shape error; the host maps it to its `reasonCode` (default `sandbox_api_misuse`). */
 export class ProveSandboxApiMisuseError extends TypeError {
+  static override [Symbol.hasInstance](value: unknown): boolean {
+    return seeThroughHasInstance.call(this, value)
+  }
   readonly reasonCode: string
   constructor(problem: string, usage: string, reasonCode = 'sandbox_api_misuse') {
     super(`${problem}. Usage: ${usage}`)
@@ -52,12 +74,34 @@ interface NormalizedProveHttpCall {
   readonly req: ProveHttpRequest
 }
 
+/** Every option key a `kovo.http` request object may carry; anything else is a misuse (never silently dropped). */
+const KOVO_HTTP_OPTION_KEYS: ReadonlySet<string> = new Set([
+  'url',
+  'method',
+  'headers',
+  'query',
+  'cookies',
+  'body',
+  'json',
+  'form',
+  'bodyBase64',
+  'multipart',
+  'skipOrigin',
+  'role',
+  'followRedirects',
+])
+const BODY_CARRIERS = ['json', 'form', 'multipart', 'body', 'bodyBase64'] as const
+
 function isPlainObject(val: unknown): val is Record<string, unknown> {
   return val !== null && typeof val === 'object' && !Array.isArray(val)
 }
 
 function misuse(problem: string): ProveSandboxApiMisuseError {
   return new ProveSandboxApiMisuseError(`kovo.http: ${problem}`, KOVO_HTTP_USAGE)
+}
+
+function isSet(raw: Record<string, unknown>, key: string): boolean {
+  return raw[key] !== undefined && raw[key] !== null
 }
 
 function optionalString(raw: Record<string, unknown>, key: string): string | undefined {
@@ -67,20 +111,70 @@ function optionalString(raw: Record<string, unknown>, key: string): string | und
   return val
 }
 
-/** Object `body` is auto-serialized as JSON (setting `content-type` when absent); strings pass through. */
-function normalizeBody(
-  raw: Record<string, unknown>,
-  headers: Record<string, string>,
-): string | undefined {
-  const body = raw['body']
-  if (body === undefined || body === null) return undefined
-  if (typeof body === 'string') return body
-  if (typeof body === 'number' || typeof body === 'boolean') return String(body)
-  if (typeof body !== 'object')
-    throw misuse('"body" must be a string or a JSON-serializable object')
-  const hasContentType = Object.keys(headers).some(k => k.toLowerCase() === 'content-type')
-  if (!hasContentType) headers['content-type'] = 'application/json'
-  return JSON.stringify(body)
+type Primitive = string | number | boolean | bigint
+
+function isPrimitive(v: unknown): v is Primitive {
+  return ['string', 'number', 'boolean', 'bigint'].includes(typeof v)
+}
+
+/** Host `URLSearchParams`, or the host instance behind a sandbox-realm `URLSearchParams` shim. */
+function hostSearchParamsOf(v: unknown): URLSearchParams | undefined {
+  if (v instanceof URLSearchParams) return v
+  return v !== null && typeof v === 'object' ? SEARCH_PARAMS_OF_SHIM.get(v) : undefined
+}
+
+function hostBytesOf(v: unknown): Uint8Array | undefined {
+  if (!isUint8Array(v)) return undefined
+  return Buffer.from(v.buffer, v.byteOffset, v.byteLength)
+}
+
+/** `query` / `form`: `URLSearchParams` or a record of primitives (`query` also takes primitive arrays). */
+function searchParamsOf(key: 'query' | 'form', val: unknown): URLSearchParams {
+  const host = hostSearchParamsOf(val)
+  if (host) return new URLSearchParams(host)
+  if (!isPlainObject(val)) throw misuse(`"${key}" must be a URLSearchParams or a plain object`)
+  const out = new URLSearchParams()
+  for (const [k, v] of Object.entries(val)) {
+    if (v === undefined) continue
+    const items = Array.isArray(v) && key === 'query' ? (v as unknown[]) : [v]
+    for (const item of items) {
+      if (!isPrimitive(item)) {
+        throw misuse(
+          `"${key}.${k}" must be a string, number, or boolean${key === 'query' ? ' (or an array of them)' : ''}`,
+        )
+      }
+      out.append(k, String(item))
+    }
+  }
+  return out
+}
+
+function withQuery(url: string, query: URLSearchParams): string {
+  const qs = query.toString()
+  if (qs.length === 0) return url
+  const hashAt = url.indexOf('#')
+  const base = hashAt === -1 ? url : url.slice(0, hashAt)
+  const hash = hashAt === -1 ? '' : url.slice(hashAt)
+  const sep = base.includes('?') ? (base.endsWith('?') || base.endsWith('&') ? '' : '&') : '?'
+  return `${base}${sep}${qs}${hash}`
+}
+
+function headerKeyOf(headers: Record<string, string>, name: string): string | undefined {
+  return Object.keys(headers).find(k => k.toLowerCase() === name)
+}
+
+/** `cookies` join any script-set `cookie` header; persona session cookies stay owned by the transport. */
+function applyCookies(headers: Record<string, string>, cookies: unknown): void {
+  if (cookies === undefined || cookies === null) return
+  if (!isPlainObject(cookies)) throw misuse('"cookies" must be a plain object of name -> value')
+  const pairs: string[] = []
+  for (const [k, v] of Object.entries(cookies)) {
+    if (!isPrimitive(v)) throw misuse(`"cookies.${k}" must be a string, number, or boolean`)
+    pairs.push(`${k}=${String(v)}`)
+  }
+  if (pairs.length === 0) return
+  const key = headerKeyOf(headers, 'cookie') ?? 'cookie'
+  headers[key] = [headers[key], ...pairs].filter(Boolean).join('; ')
 }
 
 function setContentType(headers: Record<string, string>, value: string, force: boolean): void {
@@ -90,30 +184,51 @@ function setContentType(headers: Record<string, string>, value: string, force: b
   headers['content-type'] = value
 }
 
-/**
- * In-memory byte bodies: `multipart` (the generated boundary always owns `content-type`) or `bodyBase64`
- * (`application/octet-stream` unless the script set a type). Mutually exclusive with `body` / `json`.
- */
-function normalizeByteBody(
+/** Wire text for `body`: strings pass through; bytes / form params / objects pick a matching content type. */
+function bodyText(body: unknown, headers: Record<string, string>): string {
+  if (typeof body === 'string') return body
+  if (typeof body === 'number' || typeof body === 'boolean') return String(body)
+  const bytes = hostBytesOf(body)
+  if (bytes) {
+    setContentType(headers, 'application/octet-stream', false)
+    return wireTextOfBytes(bytes)
+  }
+  const params = hostSearchParamsOf(body)
+  if (params) {
+    setContentType(headers, 'application/x-www-form-urlencoded', false)
+    return params.toString()
+  }
+  if (typeof body !== 'object' || body === null) {
+    throw misuse(
+      '"body" must be a string, Uint8Array, URLSearchParams, or a JSON-serializable object',
+    )
+  }
+  setContentType(headers, 'application/json', false)
+  return JSON.stringify(body)
+}
+
+/** Exactly one body carrier: `json` stays structured (the host serializes it), the rest become wire text. */
+function normalizeBody(
   raw: Record<string, unknown>,
   headers: Record<string, string>,
 ): string | undefined {
-  const shapes = ['body', 'json', 'multipart', 'bodyBase64'].filter(
-    k => raw[k] !== undefined && raw[k] !== null,
-  )
-  const byteShape = shapes.includes('multipart') || shapes.includes('bodyBase64')
-  if (byteShape && shapes.length > 1) throw misuse(`set only one of ${shapes.join(' / ')}`)
+  const carriers = BODY_CARRIERS.filter(k => isSet(raw, k))
+  if (carriers.length > 1) throw misuse(`set only one body carrier, got ${carriers.join(' + ')}`)
   try {
-    if (raw['multipart'] !== undefined && raw['multipart'] !== null) {
+    if (isSet(raw, 'multipart')) {
       const built = buildMultipartBody(raw['multipart'])
       setContentType(headers, built.contentType, true)
       return wireTextOfBytes(built.bytes)
     }
-    if (raw['bodyBase64'] !== undefined && raw['bodyBase64'] !== null) {
-      const text = wireTextOfBytes(decodeBodyBase64(raw['bodyBase64']))
+    if (isSet(raw, 'bodyBase64')) {
       setContentType(headers, 'application/octet-stream', false)
-      return text
+      return wireTextOfBytes(decodeBodyBase64(raw['bodyBase64']))
     }
+    if (isSet(raw, 'form')) {
+      setContentType(headers, 'application/x-www-form-urlencoded', false)
+      return searchParamsOf('form', raw['form']).toString()
+    }
+    return isSet(raw, 'body') ? bodyText(raw['body'], headers) : undefined
   } catch (err) {
     if (err instanceof ProveHttpBodyError) {
       throw new ProveSandboxApiMisuseError(
@@ -124,39 +239,69 @@ function normalizeByteBody(
     }
     throw err
   }
-  return normalizeBody(raw, headers)
 }
 
-/** Accept `kovo.http(persona, urlOrReq)` and `kovo.http({ persona, url, ... })`; throw usage on misuse. */
-export function normalizeProveHttpCall(first: unknown, second: unknown): NormalizedProveHttpCall {
-  let persona: unknown
-  let raw: Record<string, unknown>
+/** Resolve the accepted call shapes into `(persona, request object)`; anything else is a usage misuse. */
+function requestShapeOf(args: readonly unknown[]): {
+  readonly persona: unknown
+  readonly raw: Record<string, unknown>
+} {
+  const [first, second, third] = args
+  if (args.length > 3) throw misuse(`expected at most 3 arguments, got ${args.length}`)
   if (typeof first === 'string') {
-    persona = first
-    if (typeof second === 'string') raw = { url: second }
-    else if (isPlainObject(second)) raw = second
-    else throw misuse('second argument must be a url string or a request object')
-  } else if (isPlainObject(first) && second === undefined) {
-    persona = first['persona']
-    raw = first
-  } else {
-    throw misuse('expected (persona, req) or a single request object with persona')
+    if (args.length === 3 && third !== undefined) {
+      if (typeof second !== 'string') throw misuse('a 3rd options argument needs a url string 2nd')
+      if (!isPlainObject(third)) throw misuse('the 3rd argument must be an options object')
+      if ('url' in third)
+        throw misuse('pass the url once: as the 2nd argument, not also in options')
+      return { persona: first, raw: { ...third, url: second } }
+    }
+    if (typeof second === 'string') return { persona: first, raw: { url: second } }
+    if (isPlainObject(second)) return { persona: first, raw: second }
+    throw misuse('second argument must be a url string or a request object')
   }
+  if (isPlainObject(first) && args.length <= 1) {
+    const { persona, ...raw } = first
+    return { persona, raw }
+  }
+  throw misuse(
+    'expected (persona, url, options?), (persona, req), or a single request object with persona',
+  )
+}
+
+/**
+ * Accept `kovo.http(persona, url, init?)`, `kovo.http(persona, urlOrReq)` and `kovo.http({ persona, url, ... })`.
+ * Unknown option keys, conflicting body carriers, and 4+ arguments throw `ProveSandboxApiMisuseError`.
+ */
+export function normalizeProveHttpCall(...args: unknown[]): NormalizedProveHttpCall {
+  // Trailing `undefined`s are absent arguments (the host forwards optional parameters positionally).
+  let argc = args.length
+  while (argc > 1 && args[argc - 1] === undefined) argc--
+  const { persona, raw } = requestShapeOf(args.slice(0, argc))
   if (typeof persona !== 'string' || persona.trim().length === 0) {
     throw misuse('persona must be a non-empty string')
   }
-  const url = raw['url']
-  if (typeof url !== 'string' || url.trim().length === 0)
+  const unknownKeys = Object.keys(raw).filter(k => !KOVO_HTTP_OPTION_KEYS.has(k))
+  if (unknownKeys.length > 0) throw misuse(`unknown option key(s): ${unknownKeys.join(', ')}`)
+  const rawUrl = raw['url']
+  if (typeof rawUrl !== 'string' || rawUrl.trim().length === 0)
     throw misuse('url must be a non-empty string')
+  const url = isSet(raw, 'query')
+    ? withQuery(rawUrl, searchParamsOf('query', raw['query']))
+    : rawUrl
   const rawHeaders = raw['headers']
   if (rawHeaders !== undefined && rawHeaders !== null && !isPlainObject(rawHeaders)) {
     throw misuse('"headers" must be a plain object')
   }
   const headers: Record<string, string> = {}
   for (const [k, v] of Object.entries(rawHeaders ?? {})) headers[k] = String(v)
-  const body = normalizeByteBody(raw, headers)
+  applyCookies(headers, raw['cookies'])
+  const body = normalizeBody(raw, headers)
   const method = optionalString(raw, 'method')
   const role = optionalString(raw, 'role')
+  for (const key of ['skipOrigin', 'followRedirects']) {
+    if (isSet(raw, key) && typeof raw[key] !== 'boolean') throw misuse(`"${key}" must be a boolean`)
+  }
   const skipOrigin = raw['skipOrigin']
   return {
     persona,
@@ -261,42 +406,334 @@ export function substituteBodyHandles(
   return replaceHandlesRaw(rawBody, mints)
 }
 
+/** Host `URLSearchParams` behind each sandbox-realm `URLSearchParams` shim (read by the `kovo.http` normalizer). */
+const SEARCH_PARAMS_OF_SHIM = new WeakMap<object, URLSearchParams>()
+
+/** Strict realm options every proof-script context is created with (no string / wasm code generation). */
+export const PROVE_SANDBOX_CONTEXT_OPTIONS = Object.freeze({
+  codeGeneration: Object.freeze({ strings: false, wasm: false }),
+})
+
 /**
- * Proof-script VM globals: a frozen-API `kovo` object plus standard, side-effect-free intrinsics
- * (`TextEncoder` / `TextDecoder` for byte-level request shaping) and a buffered `console`. No timers, no I/O,
- * no `process`.
+ * Sandbox-realm toolkit, compiled inside each context. Everything the script can reach is built from the
+ * realm's OWN intrinsics, so `x.constructor.constructor` always lands on the realm `Function`, which
+ * `codeGeneration.strings: false` disables. Host functions only ever live in closures of these helpers.
+ */
+const REALM_TOOLKIT_SOURCE = `'use strict';
+(bridge) => {
+  const O = Object
+  const ADOPT = {}
+  let adopted
+  const wrapHost = call => (...args) => call(args)
+  const makeError = (typeErr, name, message, stack, extra) => {
+    const e = typeErr ? new TypeError(message) : new Error(message)
+    O.defineProperty(e, 'name', { value: name, writable: true, configurable: true })
+    if (typeof stack === 'string') O.defineProperty(e, 'stack', { value: stack, writable: true, configurable: true })
+    for (const k of O.keys(extra)) e[k] = extra[k]
+    return e
+  }
+  const pairs = h => bridge.pairs(h).map(([k, v]) => [k, v])
+  class URLSearchParams {
+    #h
+    constructor(init) {
+      if (init === ADOPT) { this.#h = adopted; adopted = undefined } else this.#h = bridge.newParams(init)
+      bridge.registerParams(this, this.#h)
+    }
+    get size() { return bridge.get(this.#h, 'size') }
+    append(k, v) { bridge.call(this.#h, 'append', [String(k), String(v)]) }
+    delete(k, v) { bridge.call(this.#h, 'delete', v === undefined ? [String(k)] : [String(k), String(v)]) }
+    get(k) { return bridge.call(this.#h, 'get', [String(k)]) }
+    getAll(k) { return [...bridge.call(this.#h, 'getAll', [String(k)])] }
+    has(k, v) { return bridge.call(this.#h, 'has', v === undefined ? [String(k)] : [String(k), String(v)]) }
+    set(k, v) { bridge.call(this.#h, 'set', [String(k), String(v)]) }
+    sort() { bridge.call(this.#h, 'sort', []) }
+    toString() { return bridge.call(this.#h, 'toString', []) }
+    entries() { return pairs(this.#h)[Symbol.iterator]() }
+    keys() { return pairs(this.#h).map(p => p[0])[Symbol.iterator]() }
+    values() { return pairs(this.#h).map(p => p[1])[Symbol.iterator]() }
+    forEach(cb, thisArg) { for (const [k, v] of pairs(this.#h)) cb.call(thisArg, v, k, this) }
+    [Symbol.iterator]() { return this.entries() }
+  }
+  const URL_PARTS = ['href', 'protocol', 'username', 'password', 'host', 'hostname', 'port', 'pathname', 'search', 'hash']
+  class URL {
+    #sp
+    constructor(url, base) { bridge.newUrl(this, String(url), base === undefined ? undefined : String(base)) }
+    static canParse(url, base) { return bridge.canParseUrl(String(url), base === undefined ? undefined : String(base)) }
+    get origin() { return bridge.urlPart(this, 'origin') }
+    get searchParams() {
+      if (!this.#sp) { adopted = bridge.urlParams(this); this.#sp = new URLSearchParams(ADOPT) }
+      return this.#sp
+    }
+    toString() { return bridge.urlPart(this, 'href') }
+    toJSON() { return bridge.urlPart(this, 'href') }
+  }
+  for (const part of URL_PARTS) {
+    O.defineProperty(URL.prototype, part, {
+      get() { return bridge.urlPart(this, part) },
+      set(v) { bridge.urlPart(this, part, String(v)) },
+      configurable: true,
+    })
+  }
+  class TextEncoder {
+    get encoding() { return 'utf-8' }
+    encode(input = '') { return new Uint8Array(bridge.encode(String(input))) }
+  }
+  class TextDecoder {
+    #h
+    constructor(label = 'utf-8', opts) {
+      this.#h = bridge.newDecoder(String(label), { fatal: !!(opts && opts.fatal), ignoreBOM: !!(opts && opts.ignoreBOM) })
+    }
+    get encoding() { return bridge.get(this.#h, 'encoding') }
+    decode(input, opts) { return bridge.call(this.#h, 'decode', input === undefined ? [] : [input, { stream: !!(opts && opts.stream) }]) }
+  }
+  const btoa = s => bridge.btoa(String(s))
+  const atob = s => bridge.atob(String(s))
+  const poison = name => () => { throw bridge.poison(name) }
+  for (const C of [Promise, Promise.prototype]) O.freeze(C)
+  O.preventExtensions(O.prototype)
+  return {
+    wrapHost, makeError,
+    newObject: () => ({}),
+    newArray: () => [],
+    newBytes: bytes => new Uint8Array(bytes),
+    newDate: ms => new Date(ms),
+    Promise,
+    ObjectProto: O.prototype,
+    FunctionProto: Function.prototype,
+    globals: { URL, URLSearchParams, TextEncoder, TextDecoder, btoa, atob, fetch: poison('fetch') },
+  }
+}`
+
+interface RealmToolkit {
+  readonly wrapHost: (call: (args: unknown[]) => unknown) => (...args: unknown[]) => unknown
+  readonly makeError: (
+    typeErr: boolean,
+    name: string,
+    message: string,
+    stack: string | undefined,
+    extra: object,
+  ) => object
+  readonly newObject: () => Record<string, unknown>
+  readonly newArray: () => unknown[]
+  readonly newBytes: (bytes: Uint8Array) => Uint8Array
+  readonly newDate: (ms: number) => Date
+  readonly Promise: PromiseConstructor
+  readonly ObjectProto: object
+  readonly FunctionProto: object
+  readonly globals: Record<string, unknown>
+}
+
+/** Host intrinsic error constructors are never patched (only host-defined error classes learn mirrors). */
+const HOST_INTRINSIC_ERRORS: ReadonlySet<unknown> = new Set([
+  Error,
+  TypeError,
+  RangeError,
+  SyntaxError,
+  ReferenceError,
+  EvalError,
+  URIError,
+  AggregateError,
+  globalThis.DOMException,
+])
+
+function isHostRealmValue(v: object, tk: RealmToolkit): boolean {
+  for (
+    let p = Object.getPrototypeOf(v) as object | null;
+    p !== null;
+    p = Object.getPrototypeOf(p) as object | null
+  ) {
+    if (p === tk.ObjectProto || p === tk.FunctionProto) return false
+  }
+  return true
+}
+
+/**
+ * Host -> sandbox value membrane: primitives pass; host functions become realm arrows; promises become realm
+ * promises; errors become realm mirrors (see-through `instanceof` host-side); data objects / arrays / bytes are
+ * copied into realm objects (frozen when the source was). Realm values pass through untouched.
+ */
+function createRealmMembrane(tk: RealmToolkit) {
+  const seen = new WeakMap<object, unknown>()
+  const toRealmError = (err: unknown): unknown => {
+    if (!(err instanceof Error)) return toRealm(err)
+    const ctor = (err as { constructor?: unknown }).constructor
+    if (
+      typeof ctor === 'function' &&
+      !HOST_INTRINSIC_ERRORS.has(ctor) &&
+      !Object.prototype.hasOwnProperty.call(ctor, Symbol.hasInstance)
+    ) {
+      // Host error classes learn to recognize their realm mirrors (host classification is by `instanceof`).
+      Object.defineProperty(ctor, Symbol.hasInstance, {
+        value: seeThroughHasInstance,
+        configurable: true,
+      })
+    }
+    const extra = tk.newObject()
+    for (const [k, v] of Object.entries(err)) if (isPrimitive(v) || v === null) extra[k] = v
+    const mirror = tk.makeError(err instanceof TypeError, err.name, err.message, err.stack, extra)
+    HOST_ERROR_OF_MIRROR.set(mirror, err)
+    return mirror
+  }
+  const wrapFn = (fn: (...a: unknown[]) => unknown) =>
+    tk.wrapHost(args => {
+      let out: unknown
+      try {
+        out = fn(...args.map(toHostArg))
+      } catch (err) {
+        throw toRealmError(err)
+      }
+      return toRealm(out)
+    })
+  // Realm callbacks handed to the host resolve thenables INSIDE the realm (a script thenable never sees host
+  // resolving functions).
+  const toHostArg = (arg: unknown): unknown =>
+    typeof arg === 'function'
+      ? (...a: unknown[]) => {
+          const out = (arg as (...x: unknown[]) => unknown)(...a)
+          return out !== null && (typeof out === 'object' || typeof out === 'function')
+            ? tk.Promise.resolve(out)
+            : out
+        }
+      : arg
+  function toRealm(v: unknown): unknown {
+    if (v === null || (typeof v !== 'object' && typeof v !== 'function')) return v
+    if (!isHostRealmValue(v, tk) && !isPromise(v) && !(v instanceof Error)) return v
+    const cached = seen.get(v)
+    if (cached !== undefined) return cached
+    let out: unknown
+    if (isPromise(v)) {
+      out = new tk.Promise((resolve, reject) => {
+        v.then(
+          r => resolve(toRealm(r)),
+          e => reject(toRealmError(e)),
+        )
+      })
+    } else if (v instanceof Error || isNativeError(v)) {
+      return toRealmError(v)
+    } else if (typeof v === 'function') {
+      out = wrapFn(v as (...a: unknown[]) => unknown)
+    } else if (isUint8Array(v)) {
+      out = tk.newBytes(v)
+    } else if (v instanceof Date) {
+      out = tk.newDate(v.getTime())
+    } else {
+      const copy = Array.isArray(v) ? tk.newArray() : tk.newObject()
+      seen.set(v, copy)
+      for (const key of Object.keys(v)) {
+        ;(copy as Record<string, unknown>)[key] = toRealm((v as Record<string, unknown>)[key])
+      }
+      out = Object.isFrozen(v) ? Object.freeze(copy) : copy
+    }
+    seen.set(v, out)
+    return out
+  }
+  return { toRealm, toRealmError }
+}
+
+function poisonedGlobalError(name: string): ProveSandboxApiMisuseError {
+  return new ProveSandboxApiMisuseError(
+    `${name} is not available in proof scripts; every request goes through the brokered kovo.http`,
+    KOVO_FETCH_USAGE,
+  )
+}
+
+/** Host side of the realm shims: every value it returns is a primitive or a realm value. */
+function realmShimBridge(membrane: ReturnType<typeof createRealmMembrane>) {
+  const guard =
+    <A extends unknown[], R>(fn: (...a: A) => R) =>
+    (...a: A): unknown => {
+      try {
+        return membrane.toRealm(fn(...a))
+      } catch (err) {
+        throw membrane.toRealmError(err)
+      }
+    }
+  const URL_OF_SHIM = new WeakMap<object, URL>()
+  const hostUrlOf = (shim: object): URL => {
+    const host = URL_OF_SHIM.get(shim)
+    if (!host) throw new TypeError('URL accessor called on a non-URL receiver')
+    return host
+  }
+  return {
+    newParams: (init: unknown) => {
+      try {
+        const host = hostSearchParamsOf(init)
+        return new URLSearchParams(
+          host ?? (init as ConstructorParameters<typeof URLSearchParams>[0]),
+        )
+      } catch (err) {
+        throw membrane.toRealmError(err)
+      }
+    },
+    registerParams: (shim: object, host: URLSearchParams) => {
+      SEARCH_PARAMS_OF_SHIM.set(shim, host)
+    },
+    newUrl: (shim: object, url: string, base?: string) => {
+      try {
+        URL_OF_SHIM.set(shim, new URL(url, base))
+      } catch (err) {
+        throw membrane.toRealmError(err)
+      }
+    },
+    canParseUrl: guard((url: string, base?: string) => URL.canParse(url, base)),
+    urlPart: guard((shim: object, part: string, next?: string) => {
+      const host = hostUrlOf(shim)
+      if (next !== undefined) Reflect.set(host, part, next)
+      return Reflect.get(host, part) as unknown
+    }),
+    /** Raw host params, handed only to realm-closure `#private` storage (never returned to the script). */
+    urlParams: (shim: object) => {
+      try {
+        return hostUrlOf(shim).searchParams
+      } catch (err) {
+        throw membrane.toRealmError(err)
+      }
+    },
+    get: guard((target: object, key: string) => (target as Record<string, unknown>)[key]),
+    call: guard((target: object, method: string, args: unknown[]) =>
+      (target as Record<string, (...a: unknown[]) => unknown>)[method]!(...args),
+    ),
+    pairs: guard((params: URLSearchParams) => [...params.entries()]),
+    encode: guard((text: string) => new TextEncoder().encode(text)),
+    newDecoder: (label: string, opts: { fatal: boolean; ignoreBOM: boolean }) => {
+      try {
+        return new TextDecoder(label, { fatal: opts.fatal, ignoreBOM: opts.ignoreBOM })
+      } catch (err) {
+        throw membrane.toRealmError(err)
+      }
+    },
+    btoa: guard((text: string) => btoa(text)),
+    atob: guard((text: string) => atob(text)),
+    poison: (name: string) => membrane.toRealmError(poisonedGlobalError(name)),
+  }
+}
+
+/**
+ * Proof-script sandbox: a contextified global object (created with {@link PROVE_SANDBOX_CONTEXT_OPTIONS}; a later
+ * `createContext` on it returns it unchanged) exposing a membrane-wrapped `kovo` and buffered `console`, realm
+ * shims for `URL` / `URLSearchParams` / `TextEncoder` / `TextDecoder` / `btoa` / `atob`, and a poisoned `fetch`
+ * (`require` stays undefined). Language intrinsics are the realm's own (never host constructors). No timers, no I/O, no `process`.
  */
 export function buildProveSandboxGlobals(
   kovo: object,
   /** Buffered, bounded `console` (`buildProveConsole`): never writes to the host's stdout / stderr. */
   consoleApi: object,
 ): Record<string, unknown> {
-  const sandbox = Object.create(null) as Record<string, unknown>
-  Object.assign(sandbox, {
-    kovo,
-    console: consoleApi,
-    URL,
-    URLSearchParams,
-    TextEncoder,
-    TextDecoder,
-    JSON,
-    Math,
-    Number,
-    String,
-    Boolean,
-    Array,
-    Object,
-    Map,
-    Set,
-    RegExp,
-    Date,
-    Error,
-    TypeError,
-    encodeURIComponent,
-    decodeURIComponent,
-    btoa,
-    atob,
-  })
+  const sandbox = createContext(
+    Object.create(null) as object,
+    PROVE_SANDBOX_CONTEXT_OPTIONS,
+  ) as Record<string, unknown>
+  // The realm shims call the bridge only at script time; it is filled in once the membrane exists.
+  const bridge: Record<string, unknown> = {}
+  const factory = new Script(REALM_TOOLKIT_SOURCE, {
+    filename: 'kovo-sandbox-realm.js',
+  }).runInContext(sandbox) as (b: object) => RealmToolkit
+  const tk = factory(bridge)
+  const membrane = createRealmMembrane(tk)
+  Object.assign(bridge, realmShimBridge(membrane))
+  sandbox['kovo'] = membrane.toRealm(kovo)
+  sandbox['console'] = membrane.toRealm(consoleApi)
+  for (const [name, value] of Object.entries(tk.globals)) sandbox[name] = value
   return sandbox
 }
 
