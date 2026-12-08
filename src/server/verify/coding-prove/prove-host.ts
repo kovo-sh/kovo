@@ -747,7 +747,9 @@ export class CodingProveHost {
   ): Promise<RecordedRoundExchange> {
     const persona = this.dispatchPersonaOf(requestedPersona)
     if (state.signal.aborted) {
-      throw new ProveHttpTransportError(`round ${state.round} aborted: ${String(state.signal.reason)}`)
+      throw new ProveHttpTransportError(
+        `round ${state.round} aborted: ${String(state.signal.reason)}`,
+      )
     }
     const method = (rawReq.method ?? 'GET').toUpperCase()
     const rawHeaders: Record<string, string> = {}
