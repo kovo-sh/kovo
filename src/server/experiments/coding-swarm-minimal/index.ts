@@ -29,7 +29,11 @@ import type {
 import { registerExperimentEngine } from '../registry.ts'
 import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
 import { resolveRunWorkerConcurrency } from '../../run-safety-budgets.ts'
-import { floorSummaryFact, isSwarmNonAuthzOracle, runSwarmDeterministicFloor } from '../swarm-shared.ts'
+import {
+  floorSummaryFact,
+  isSwarmNonAuthzOracle,
+  runSwarmDeterministicFloor,
+} from '../swarm-shared.ts'
 import { MinimalSwarmBoard } from './board.ts'
 import { createSwarmRunLedger, runMinimalCodingWorker } from './worker-loop.ts'
 import type {

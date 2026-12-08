@@ -29,7 +29,11 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { registerExperimentEngine } from '../registry.ts'
 import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
-import { floorSummaryFact, isSwarmNonAuthzOracle, runSwarmDeterministicFloor } from '../swarm-shared.ts'
+import {
+  floorSummaryFact,
+  isSwarmNonAuthzOracle,
+  runSwarmDeterministicFloor,
+} from '../swarm-shared.ts'
 import { callLlm, runEscalationSwarm, stopReason, syncTranscript } from './escalation-swarm.ts'
 import type { SwarmContext } from './escalation-swarm.ts'
 import { EscalationBoard, LeadPlanner } from './lead-planner.ts'

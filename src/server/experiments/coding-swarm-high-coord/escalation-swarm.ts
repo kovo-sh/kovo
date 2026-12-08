@@ -275,7 +275,10 @@ export function workerTools(ctx: SwarmContext): RuntimeLlmToolDef[] {
             hypothesis: { type: 'string' },
             opId: { type: 'string', description: "Defaults to the lead's opId when omitted." },
             targetPath: { type: 'string' },
-            mode: { type: 'string', description: 'Dialect mode listed beside the oracle (e.g. read).' },
+            mode: {
+              type: 'string',
+              description: 'Dialect mode listed beside the oracle (e.g. read).',
+            },
             args: { type: 'object' },
           },
           required: ['oracle', 'script'],
@@ -504,7 +507,8 @@ async function dispatchTool(
     const redirect = ctx.rt.kernel.runProofScript
       ? scriptOracleRedirect(out.oracle || oracle, out.reasonCode, scriptToolCall)
       : null
-    if (redirect) ctx.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.prove.script_oracle_redirect`, 1)
+    if (redirect)
+      ctx.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.prove.script_oracle_redirect`, 1)
     return { output: JSON.stringify(redirect ? { ...out, hint: redirect } : out), effect }
   }
   if (name === 'run_command' && ctx.rt.sandbox) {
