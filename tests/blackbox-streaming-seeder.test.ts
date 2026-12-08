@@ -329,7 +329,14 @@ function fakeSpaBrowser(dom: FakeElement[], clicked: string[]): PlaywrightBrowse
 
 async function withFakeDom<T>(dom: FakeElement[], fn: () => Promise<T>): Promise<T> {
   const g = globalThis as Record<string, unknown>
-  const names = ['window', 'document', 'HTMLButtonElement', 'HTMLInputElement', 'HTMLAnchorElement', 'HTMLFormElement']
+  const names = [
+    'window',
+    'document',
+    'HTMLButtonElement',
+    'HTMLInputElement',
+    'HTMLAnchorElement',
+    'HTMLFormElement',
+  ]
   const saved = names.map(n => [n, g[n]] as const)
   class Never {}
   Object.assign(g, {

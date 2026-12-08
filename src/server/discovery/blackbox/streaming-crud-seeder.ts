@@ -559,7 +559,13 @@ function pageControls(args: PageControlsArgs): unknown {
       el instanceof HTMLAnchorElement
         ? { ref, kind: 'link', href: el.href, label }
         : el instanceof HTMLFormElement
-          ? { ref, kind: 'form', method: (el.method || 'GET').toUpperCase(), action: el.action, label }
+          ? {
+              ref,
+              kind: 'form',
+              method: (el.method || 'GET').toUpperCase(),
+              action: el.action,
+              label,
+            }
           : { ref, kind: 'button', label }
     census.push({ el, control })
   }
@@ -582,7 +588,11 @@ function pageControls(args: PageControlsArgs): unknown {
     if (input.value || ['hidden', 'checkbox', 'radio', 'submit', 'button'].includes(input.type))
       continue
     input.value =
-      input.type === 'email' ? 'kovo-seed@example.test' : input.type === 'number' ? '1' : 'kovo-seed'
+      input.type === 'email'
+        ? 'kovo-seed@example.test'
+        : input.type === 'number'
+          ? '1'
+          : 'kovo-seed'
   }
   const submitter = form.querySelector(
     'button:not([type]), button[type=submit], input[type=submit]',
@@ -680,7 +690,8 @@ export function playwrightSeederBrowser(browser: PlaywrightBrowserLike): SeederB
             ref: observedRef,
             expect,
           })) as string | null
-          if (ref === null) throw new StaleSeederControlError('observed control is no longer on the page')
+          if (ref === null)
+            throw new StaleSeederControlError('observed control is no longer on the page')
           if (control.kind !== 'form') {
             await page.click(`[${SEED_REF_ATTR}="${ref}"]`)
           } else if (await page.evaluate(pageControls, { op: 'fill', ref })) {
