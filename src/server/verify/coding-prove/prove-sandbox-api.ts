@@ -6,9 +6,9 @@
  * usage signature so the host classifies it as `sandbox_api_misuse` instead of an opaque `script_error`.
  */
 
-export const MINT_HANDLE_RE = /__KOVO_MINT_[a-f0-9]{16}__/g
+const MINT_HANDLE_RE = /__KOVO_MINT_[a-f0-9]{16}__/g
 
-export const KOVO_HTTP_USAGE =
+const KOVO_HTTP_USAGE =
   'kovo.http(persona, url | { url, method?, headers?, body?, json?, skipOrigin?, role? }) or kovo.http({ persona, url, method?, headers?, body?, json?, skipOrigin?, role? })'
 export const KOVO_DEFER_USAGE = 'kovo.defer(fn: () => unknown | Promise<unknown>)'
 
@@ -34,7 +34,7 @@ export interface ProveHttpRequest {
   readonly role?: string | undefined
 }
 
-export interface NormalizedProveHttpCall {
+interface NormalizedProveHttpCall {
   readonly persona: string
   readonly req: ProveHttpRequest
 }

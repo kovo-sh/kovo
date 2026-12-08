@@ -7,7 +7,7 @@
  */
 
 /** Host settlement a canonical oracle is evaluated by (all settle through the confirmation kernel). */
-export type ProveSettlementKind =
+type ProveSettlementKind =
   | 'tenancy'
   | 'intra_tenant_rbac'
   | 'query_differential'
@@ -26,7 +26,7 @@ export interface ProveOracleRoute {
   readonly kernelVulnClass: string
 }
 
-export const ORACLE_ROUTES: readonly ProveOracleRoute[] = Object.freeze([
+const ORACLE_ROUTES: readonly ProveOracleRoute[] = Object.freeze([
   {
     canonical: 'cross_tenant_read',
     settlement: 'tenancy',
@@ -129,7 +129,7 @@ function editDistance(a: string, b: string): number {
 }
 
 /** Closest canonical oracle to an unroutable name (by edit distance over canonical names and aliases). */
-export function closestProveOracle(name: unknown): string {
+function closestProveOracle(name: unknown): string {
   const needle = typeof name === 'string' ? name.trim().toLowerCase() : ''
   let best = ORACLE_ROUTES[0]!
   let bestScore = Number.POSITIVE_INFINITY

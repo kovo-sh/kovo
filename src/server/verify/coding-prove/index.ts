@@ -18,11 +18,9 @@ export type { CodingProveWsSend } from './prove-ws-external.ts'
 
 export {
   CANONICAL_PROVE_ORACLES,
-  ORACLE_ROUTES,
   oracleNotRoutableHint,
   resolveKernelVulnClass,
   resolveOracleRoute,
-  type ProveOracleRoute,
 } from './prove-oracle-routing.ts'
 
 export {
