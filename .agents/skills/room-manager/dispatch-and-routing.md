@@ -80,11 +80,26 @@ node scripts/kovo-dispatch.mjs --stream "review-$STREAM" --prompt-file "$BRIEF" 
 
 # Parallel wave: ONE background task, ONE summary table
 node scripts/kovo-dispatch.mjs --batch jobs.json [--auto-merge] [--timeout-sec 5400]
-#   jobs.json = [{"stream","promptFile","model"?: "opus"|"fable","mode"?: "implement"|"research"|"review"|"ops","out"?}]
+#   jobs.json = [{"stream","promptFile","model"?: "opus"|"fable"|"sol"|"sol-61"|"astra","serviceTier"?,
+#                 "mode"?: "implement"|"research"|"review"|"ops","out"?}]
+
+# Optional Codex sub-agent (latency-sensitive quick research / factual answers / time-sensitive debugging)
+node scripts/kovo-dispatch.mjs --stream "$SLUG" --prompt-file "$BRIEF" --mode research --model sol --out "$OUT"
 ```
 
 - `--model opus` (default) pins `claude-opus-5-5`; `--model fable` pins `claude-fable-5-2` (`claude -p --model
   fable`, same watchdog). Implementation streams stay on `opus`; `fable` is for read-only council / research seats.
+- **Optional Codex CLI sub-agent** (`scripts/lib/dispatch-codex.mjs`, `codex exec --ephemeral --json`, prompt on
+  stdin): `--model sol` (alias `sol-62`) = `gpt-6.2-sol` + `-c service_tier="ultrafast"`, the default pick for
+  **latency-sensitive quick research, factual questions and time-sensitive debugging**; `--model sol-61` =
+  `gpt-6.1-sol` + `priority` (it rejects `ultrafast`); `--model astra` = `gpt-6.2-astra` + `priority` (extra council
+  seat); any `gpt-6.<n>-*` id passes through on `priority`. `--service-tier <t>` / `"serviceTier"` overrides (codex
+  only). The tier is ALWAYS passed explicitly because `~/.codex/config.toml` pins a global one. Sandbox per mode:
+  research/review `read-only`; ops `workspace-write` + network (SSH); implement `workspace-write` in the stream
+  worktree, and the host commits the diff after a clean exit. Codex jobs always run **local** (codex CLI +
+  `~/.codex` auth live there; `--pool remote` rejects them), skip the Claude usage-quota gate, and relay the final
+  `agent_message` to `--out` exactly like Claude seats. No Claude watchdog or exit-42 ladder: a codex failure exits
+  non-zero, so re-dispatch it on `opus`. `--dry-run` shows `backend: "codex"`, `expectedModel`, `serviceTier`, `codexArgv`.
 - `--pool auto` (default; `local` under CI / `KOVO_POOL_OFF=1`) | `local` | `remote`. An existing local
   `agents/<stream>` branch pins its job to `local` (resume in place; a remote pull-back never overwrites it).
 - `--auto-merge`: each implement job that exits `0` runs `bash scripts/merge-stream.sh agents/<stream>

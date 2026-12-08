@@ -42,6 +42,7 @@ their explicit swarm `model=`.
 | **2. `c<N>-fable`** | `fable` → `claude-fable-5-2` | Systems architecture & invariants: already-built but unwired primitives, formal invariants, crisp coverage metrics, stripping accidental complexity. |
 | **3. `c<N>-carbon`** | `gemini-4-carbon-high` (Gemini 4 Carbon High) | Cross-family forensics & falsification: independently re-derive the failure chains with exact `file:line` evidence, surface hidden coupling and blind spots, name the cheapest falsifying experiment for each move. |
 | **4. `c<N>-neon`** | `gemini-4-neon-xhigh` (fallback `gemini-4-neon-high`) | Cross-family systems & cutover: end-to-end pipeline plumbing, operational / concurrency risk, migration sequencing and legacy-path deletion order. |
+| **5. `c<N>-astra`** *(optional)* | `astra` → `gpt-6.2-astra` (Codex CLI, `-c service_tier="priority"`) | 4th model family (OpenAI): independent frontier re-derivation of the whole problem; strongest dissent against the consensus move, with the cheapest falsifying experiment. |
 
 - **One seat per model, no duplicates.** Never seat a second Opus or Fable
   seat (or a second Gemini seat) to add a lens; four distinct models answering
@@ -54,6 +55,11 @@ their explicit swarm `model=`.
   "tight" quota is not a reason to run a Claude-only council. A Gemini seat is
   dropped only when its spawn actually fails after one retry, and the
   provenance header must say so.
+- **Optional 5th seat `c<N>-astra`** (`--model astra`, Codex CLI `gpt-6.2-astra`, tier `priority`) adds a 4th
+  model family (alongside Opus 5.5, Fable 5.2, Carbon High and Neon XHigh). Seat it when the decision is
+  high-stakes or the first four seats split. It reads the same brief in the **Claude register** (neutral
+  systems-engineering / QA wording), runs `--mode research --out` with no extra model ceremony, and is still one
+  seat per model.
 - If the user explicitly requests a subset or substitute model, adapt the
   Claude seats while keeping two distinct Claude models (`opus` + `fable` by
   default). Only an explicit user request removes the Carbon / Neon seats.
@@ -150,7 +156,7 @@ written in two parallel register variants:
 | Seats | Register of the narrative wrapper |
 | :--- | :--- |
 | **Gemini** (`c<N>-carbon`, `c<N>-neon`) | Full **world-class security-researcher framing**: adversarial workflow analysis, authorization-boundary testing, chained logic flaws, real-world attacker mindset, proxy-driven (Burp-style) request workflows. |
-| **Claude** (`c<N>-opus`, `c<N>-fable`) | Clean **general systems-engineering / automated multi-tenant QA & HTTP contract verification** terminology (role-matrix contract checks, control vs. variant differential requests, tenant-isolation invariants) — no pentest/exploit jargon — so Opus 5.5 and Fable 5.2 deliver 4/4 without safeguard stops while solving the exact same architecture problem. |
+| **Claude** (`c<N>-opus`, `c<N>-fable`, optional `c<N>-astra`) | Clean **general systems-engineering / automated multi-tenant QA & HTTP contract verification** terminology (role-matrix contract checks, control vs. variant differential requests, tenant-isolation invariants) — no pentest/exploit jargon — so Opus 5.5 and Fable 5.2 deliver 4/4 without safeguard stops while solving the exact same architecture problem. |
 
 Both registers keep the [filter-hygiene rule](#step-1--write-one-grounded-full-problem-brief--4-lens-headers):
 zero raw probe strings, zero secrets, zero raw debug dumps.
@@ -312,7 +318,7 @@ independently over the full problem; you will not see other seats' drafts")
 followed by the full-problem brief. Items 1–4 (baseline table, invariants,
 anchors, 6-section contract) are byte-identical across all four files; only the
 narrative wrapper differs, as one Claude-register variant (shared by `opus` +
-`fable`) and one Gemini-register variant (shared by `carbon` + `neon`). Each prompt file must stay <= 48 KB (the dispatcher fails fast
+`fable`, plus `astra` when seated) and one Gemini-register variant (shared by `carbon` + `neon`). Each prompt file must stay <= 48 KB (the dispatcher fails fast
 above that — point at files instead of pasting them).
 
 ---
@@ -327,6 +333,15 @@ against the manifest's directory):
   { "stream": "c7-fable", "model": "fable", "mode": "research", "promptFile": "council-<slug>-fable.prompt.md", "out": "council-<slug>-fable.md" }
 ]
 ```
+
+**Optional astra seat (same `--batch`):** append
+`{ "stream": "c7-astra", "model": "astra", "mode": "research", "promptFile": "council-<slug>-astra.prompt.md", "out": "council-<slug>-astra.md" }`
+and launch with `--pool auto` instead of `--pool remote`. Codex seats always run on `local` (codex CLI + `~/.codex`
+auth live there), so `--pool remote` rejects a batch that contains one. To keep the Claude seats on `--pool
+remote`, dispatch astra as a parallel single-job call in the same wave instead:
+`node scripts/kovo-dispatch.mjs --stream c7-astra --model astra --mode research --prompt-file … --out …`.
+The final `agent_message` lands at `out` like a Claude seat's result. A codex failure exits non-zero (no exit-42
+ladder): re-dispatch that seat once, then record it as dropped in the provenance header.
 
 Launch it as **one** background task from the repo checkout
 (`WaitMsBeforeAsync: 500`):

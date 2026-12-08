@@ -228,6 +228,9 @@ Options:
                                        (12G on smaller hosts). Beats --mem-tier.
   --mem-tier <standard|heavy>          heavy = 32G for benchmark / VM / dogfood jobs (default: standard).
   --dry-run                            Print the JSON plan (incl. the systemd-run wrapper); spawn nothing.
+  --model <sol|sol-61|astra|gpt-6.*>   Optional Codex CLI backend (scripts/lib/dispatch-codex.mjs) instead of Claude:
+      [--service-tier <tier>] [--out p] sol = gpt-6.2-sol ultrafast, sol-61 = gpt-6.1-sol priority, astra = gpt-6.2-astra
+                                       priority; takes --mode --worktree --prompt[-file] --log --dry-run only.
   -h, --help                           Show this help.
 
 Env overrides: KOVO_DISPATCH_CLAUDE_BIN, KOVO_DISPATCH_OPENCODE_BIN (alias KOVO_OPENCODE_BIN),
@@ -1646,6 +1649,11 @@ async function main() {
   const onSignal = () => controller.abort()
   process.once('SIGINT', onSignal)
   process.once('SIGTERM', onSignal)
+  const codex = await import('./lib/dispatch-codex.mjs') // dynamic: the codex helper imports this module
+  if (codex.argvSelectsCodex(process.argv.slice(2))) {
+    process.exitCode = await codex.runCodexWorkerCli(process.argv.slice(2), { signal: controller.signal })
+    return
+  }
   let handle = null
   let exitCode = 1
   let oom = false
