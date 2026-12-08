@@ -144,7 +144,9 @@ function controlLegitimacyHint(
   ev: TerminalEvidence,
 ): string {
   const recorded = new Set(ev.refs)
-  const controls = exchanges.filter(e => recorded.has(e.exchangeId) && e.roleTag === CONTROL_ROLE_TAG)
+  const controls = exchanges.filter(
+    e => recorded.has(e.exchangeId) && e.roleTag === CONTROL_ROLE_TAG,
+  )
   const probe =
     exchanges.find(e => recorded.has(e.exchangeId) && e.roleTag === PROBE_ROLE_TAG) ??
     exchanges.findLast(e => recorded.has(e.exchangeId) && e.roleTag !== CONTROL_ROLE_TAG)
