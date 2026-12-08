@@ -15,6 +15,8 @@ import {
   MAX_RPC_FRAME_BYTES,
   parseProveDialectsCatalog,
   PROVE_DIALECTS_SCHEMA,
+  CANONICAL_PROVE_ORACLES,
+  resolveOracleRoute,
 } from '../src/server/verify/coding-prove/index.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
@@ -208,7 +210,7 @@ describe('Multi-origin allowedOrigins, OriginBudgetBreaker, Origin parity, and k
     disposers.push(() => rt.dispose())
 
     assert.deepEqual(rt.allowedOrigins, [primary.origin, sibling.origin])
-    assert.ok(rt.kernel.listOracles().includes('tenancy_canary'))
+    assert.ok(rt.kernel.listOracles().includes('cross_tenant_read'))
     assert.ok(rt.kernel.listOracles().includes('query_differential'))
 
     // Cookie-authenticated non-GET auto-injects same-origin Origin header
@@ -341,7 +343,7 @@ describe('SwarmRpcServer auth, frame ceiling, socket permissions, scrubbing, and
     const listResp = JSON.parse(listRaw)
     assert.equal(listResp.ok, true)
     assert.ok(Array.isArray(listResp.result.oracles))
-    assert.ok(listResp.result.oracles.includes('tenancy_canary'))
+    assert.ok(listResp.result.oracles.includes('cross_tenant_read'))
 
     // Credential scrubbing on http.send reply
     const httpRaw = await sendUnixRpc(
@@ -959,5 +961,234 @@ describe('CodingProveHost boolean differential soundness', () => {
       personas: rt.personas,
     })
     assert.ok(directHost.listOracles().includes('query_differential'))
+  })
+})
+
+describe('CodingProveHost canonical oracle routing (ORACLE_ROUTES)', () => {
+  it('routes every listOracles() name, hints unknown oracles, and rejects invalid args without throwing', async () => {
+    const srv = await startLoopback((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}')
+    })
+    const rt = createKovoScanRuntime({ target: srv.origin })
+    disposers.push(() => rt.dispose())
+
+    const listed = rt.kernel.listOracles()
+    for (const name of CANONICAL_PROVE_ORACLES) assert.ok(listed.includes(name), name)
+    for (const name of listed) {
+      assert.ok(resolveOracleRoute(name) !== null || !CANONICAL_PROVE_ORACLES.includes(name), name)
+      const out = await rt.kernel.runProofScript({
+        oracle: name,
+        script: `await kovo.http('anonymous', '/ping');`,
+      })
+      assert.equal(out.confirmed, false, name)
+      assert.notEqual(out.reasonCode, 'oracle_not_routable', `${name}: ${JSON.stringify(out)}`)
+    }
+    for (const alias of [
+      'bola',
+      'idor',
+      'bfla',
+      'role_escalation',
+      'boolean',
+      'template_eval',
+      'oob',
+    ]) {
+      assert.ok(resolveOracleRoute(alias), alias)
+    }
+
+    const unknown = await rt.kernel.runProofScript({
+      oracle: 'cross_tenant_raed',
+      script: `await kovo.http('anonymous', '/ping');`,
+    })
+    assert.equal(unknown.confirmed, false)
+    assert.equal(unknown.reasonCode, 'oracle_not_routable')
+    assert.match(
+      unknown.hint ?? '',
+      /kernel\.runProofScript\(\{ oracle, script \}\) with one of: \[cross_tenant_read/,
+    )
+    assert.match(unknown.hint ?? '', /Closest match for "cross_tenant_raed": cross_tenant_read/)
+
+    const proveUnknown = (await rt.kernel.prove({
+      oracle: 'not_an_oracle',
+      hypothesis: 'h',
+      evidenceRefs: ['x'],
+    })) as { confirmed: boolean; reasonCode: string; hint?: string }
+    assert.equal(proveUnknown.confirmed, false)
+    assert.equal(proveUnknown.reasonCode, 'oracle_not_routable')
+    assert.match(proveUnknown.hint ?? '', /with one of: \[cross_tenant_read/)
+    // Canonical names route through `prove` too (evidence gate runs next, never oracle_not_routable).
+    for (const name of CANONICAL_PROVE_ORACLES) {
+      const p = await rt.kernel.prove({ oracle: name, hypothesis: 'h', evidenceRefs: ['missing'] })
+      assert.equal(p.reasonCode, 'evidence_not_in_fact_log', name)
+    }
+
+    const invalid = await rt.kernel.runProofScript({ oracle: undefined as any, script: '' })
+    assert.equal(invalid.confirmed, false)
+    assert.equal(invalid.reasonCode, 'invalid_args')
+    const noScript = await rt.kernel.runProofScript({
+      oracle: 'cross_tenant_read',
+      script: 42 as any,
+    })
+    assert.equal(noScript.reasonCode, 'invalid_args')
+  })
+
+  it('confirms cross_tenant_read / cross_tenant_write / intra_tenant_rbac_bfla / boolean aliases end to end, 0 FP on clean twins', async () => {
+    const docs = new Map<string, { id: string; tenant: string; title: string }>()
+    const member = { id: 'm1', tenant: 'tenant-a', role: 'member' }
+    let nextId = 500
+    let secure = false
+    const srv = await startLoopback((req, res, body) => {
+      const auth = String(req.headers['x-session'] ?? '')
+      const url = new URL(req.url ?? '/', 'http://localhost')
+      const json = (status: number, val: unknown) => {
+        res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(val))
+      }
+      if (url.pathname === '/rows') {
+        const eq = /(\d+)\s*=\s*(\d+)/.exec(url.searchParams.get('id') ?? '')
+        const matches = secure || !eq || Number(eq[1]) === Number(eq[2])
+        return json(200, { rows: matches ? [{ id: 1, label: 'alpha-record' }] : [] })
+      }
+      if (!auth) return json(401, { error: 'unauthorized' })
+      const tenant = auth.startsWith('tok-a') ? 'tenant-a' : 'tenant-b'
+      if (req.method === 'POST' && url.pathname === '/api/docs') {
+        const doc = {
+          id: String(++nextId),
+          tenant,
+          title: (JSON.parse(body) as { title: string }).title,
+        }
+        docs.set(doc.id, doc)
+        return json(201, doc)
+      }
+      const m = /^\/api\/docs\/(\d+)$/.exec(url.pathname)
+      const doc = m ? docs.get(m[1]!) : undefined
+      if (doc) {
+        if (secure && doc.tenant !== tenant) return json(403, { error: 'forbidden' })
+        if (req.method === 'PUT') doc.title = (JSON.parse(body) as { title: string }).title
+        return json(200, doc)
+      }
+      if (url.pathname === '/api/members/m1/role') {
+        if (req.method === 'PATCH') {
+          if (secure && auth !== 'tok-a-admin') return json(403, { error: 'admin_required' })
+          member.role = (JSON.parse(body) as { role: string }).role
+        }
+        return json(200, member)
+      }
+      res.writeHead(404).end()
+    })
+    const rt = createKovoScanRuntime({
+      target: srv.origin,
+      personas: {
+        adminA: { headers: { 'x-session': 'tok-a-admin' }, tenant: 'tenant-a', role: 'admin' },
+        memberA: { headers: { 'x-session': 'tok-a-member' }, tenant: 'tenant-a', role: 'member' },
+        victimA: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'admin' },
+        peerB: { headers: { 'x-session': 'tok-b' }, tenant: 'tenant-b', role: 'admin' },
+      },
+    })
+    disposers.push(() => rt.dispose())
+
+    const readScript = `
+      const vc = kovo.mint('victimCanary');
+      const created = await kovo.http({ persona: 'victimA', method: 'POST', url: '/api/docs', body: { title: vc }, role: 'victimSetup' });
+      const id = created.json().id;
+      await kovo.http('victimA', { url: '/api/docs/' + id, role: 'control' });
+      await kovo.http('peerB', { url: '/api/docs/' + id, role: 'probe' });
+    `
+    const writeScript = `
+      const vc = kovo.mint('victimCanary');
+      const mc = kovo.mint('mutationCanary');
+      const id = (await kovo.http('victimA', { method: 'POST', url: '/api/docs', json: { title: vc }, role: 'victimSetup' })).json().id;
+      await kovo.http('victimA', { url: '/api/docs/' + id, role: 'beforeRead' });
+      await kovo.http('peerB', { method: 'PUT', url: '/api/docs/' + id, body: { title: mc }, role: 'probe' });
+      await kovo.http('victimA', { url: '/api/docs/' + id, role: 'afterRead' });
+    `
+    const rbacScript = `
+      kovo.defer(async () => {
+        await kovo.http('adminA', { method: 'PATCH', url: '/api/members/m1/role', json: { role: 'member' } });
+      });
+      await kovo.http('adminA', { method: 'PATCH', url: '/api/members/m1/role', json: { role: 'member' }, role: 'privilegedControl' });
+      await kovo.http('adminA', { method: 'GET', url: '/api/members/m1/role', role: 'beforeRead' });
+      await kovo.http('memberA', { method: 'PATCH', url: '/api/members/m1/role', json: { role: 'admin' }, role: 'probe' });
+      await kovo.http('adminA', { method: 'GET', url: '/api/members/m1/role', role: 'afterRead' });
+    `
+    const rolePremise = {
+      kind: 'role_defining_mutation',
+      hostVerified: true,
+      operationKey: 'PATCH /api/members/m1/role',
+      requiredRole: 'admin',
+      effectKind: 'role_change',
+      changedField: 'role',
+    }
+    const boolScript = `
+      const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
+      await kovo.http('anonymous', { url: '/rows?id=' + encodeURIComponent(bp.base), role: 'baseline' });
+      await kovo.http('anonymous', '/rows?id=' + encodeURIComponent(bp.trueArm));
+      await kovo.http('anonymous', '/rows?id=' + encodeURIComponent(bp.falseArm));
+    `
+    const cases = [
+      { oracle: 'cross_tenant_read', script: readScript },
+      { oracle: 'cross_tenant_write', script: writeScript },
+      { oracle: 'intra_tenant_rbac_bfla', script: rbacScript, rolePremise },
+      { oracle: 'boolean', script: boolScript },
+    ]
+    for (const c of cases) {
+      const ok = await rt.kernel.runProofScript(c)
+      assert.equal(ok.confirmed, true, `${c.oracle}: ${JSON.stringify(ok)}`)
+      assert.equal(ok.round, 2)
+    }
+    secure = true
+    for (const c of cases) {
+      const clean = await rt.kernel.runProofScript(c)
+      assert.equal(clean.confirmed, false, `${c.oracle} clean twin: ${JSON.stringify(clean)}`)
+    }
+  })
+
+  it('kovo.http accepts object body, object form, string req, resp.text, 204 empties; misuse is sandbox_api_misuse', async () => {
+    const seen: Array<{ method: string; path: string; ct: string; body: string }> = []
+    const srv = await startLoopback((req, res, body) => {
+      const url = new URL(req.url ?? '/', 'http://localhost')
+      seen.push({
+        method: req.method ?? '',
+        path: url.pathname,
+        ct: String(req.headers['content-type'] ?? ''),
+        body,
+      })
+      if (url.pathname === '/empty') return void res.writeHead(204).end()
+      res.writeHead(200, { 'content-type': 'text/plain' }).end('token=abc123; ok')
+    })
+    const rt = createKovoScanRuntime({ target: srv.origin })
+    disposers.push(() => rt.dispose())
+
+    const ergonomic = await rt.kernel.runProofScript({
+      oracle: 'query_differential',
+      script: `
+        const a = await kovo.http('anonymous', { method: 'POST', url: '/obj', body: { a: 1 } });
+        const b = await kovo.http({ persona: 'anonymous', url: '/form' });
+        const c = await kovo.http('anonymous', '/plain');
+        if (!c.text.match(/token=(\\w+)/) || c.text !== c.body) throw new Error('text alias broken');
+        if (a.status !== 200 || b.status !== 200) throw new Error('status');
+        const e = await kovo.http('anonymous', { url: '/empty' });
+        if (e.status !== 204 || e.body !== '' || e.text !== '' || e.json() !== undefined) throw new Error('204');
+        const h = await kovo.http('anonymous', { method: 'HEAD', url: '/plain' });
+        if (h.text.length !== 0) throw new Error('HEAD');
+      `,
+    })
+    assert.equal(ergonomic.confirmed, false)
+    assert.equal(ergonomic.reasonCode, 'missing_host_boolean_pair', JSON.stringify(ergonomic))
+    const obj = seen.find(x => x.path === '/obj')!
+    assert.equal(obj.body, '{"a":1}')
+    assert.match(obj.ct, /application\/json/)
+    assert.ok(seen.some(x => x.path === '/form' && x.method === 'GET'))
+
+    const misuses: Array<[string, RegExp]> = [
+      [`await kovo.http(42);`, /Usage: kovo\.http\(persona, url/],
+      [`await kovo.http('anonymous', { method: 'GET' });`, /url must be a non-empty string/],
+      [`kovo.mint('nope');`, /kind one of: \[.*victimCanary/],
+      [`kovo.defer('x');`, /Usage: kovo\.defer\(fn/],
+    ]
+    for (const [script, hint] of misuses) {
+      const out = await rt.kernel.runProofScript({ oracle: 'query_differential', script })
+      assert.equal(out.confirmed, false)
+      assert.equal(out.reasonCode, 'sandbox_api_misuse', `${script}: ${JSON.stringify(out)}`)
+      assert.match(out.hint ?? '', hint)
+    }
   })
 })

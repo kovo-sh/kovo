@@ -54,6 +54,26 @@ import {
 } from '../inline/live-dynamic-role-premises.ts'
 import proveDialectsRaw from './prove-dialects.data.json' with { type: 'json' }
 import { describeRejection, openVmRejectionScope } from './vm-rejection-scope.ts'
+import {
+  CANONICAL_PROVE_ORACLES,
+  oracleNotRoutableHint,
+  resolveKernelVulnClass,
+  resolveOracleRoute,
+  type ProveOracleRoute,
+} from './prove-oracle-routing.ts'
+import {
+  extractHandles,
+  frameProveHttpResponse,
+  KOVO_DEFER_USAGE,
+  kovoMintUsage,
+  normalizeProveHttpCall,
+  ProveSandboxApiMisuseError,
+  replaceHandlesRaw,
+  substituteBodyHandles,
+  substituteUrlHandles,
+  tryParseJson,
+  type ProveHttpRequest,
+} from './prove-sandbox-api.ts'
 import type { ExternalStaticTraversalWitness } from '../../boundary/external/index.ts'
 import {
   planProveWebsocket,
@@ -69,7 +89,6 @@ import {
 
 export const PROVE_DIALECTS_SCHEMA = 'kovo-prove-dialects/v1' as const
 export const DEFAULT_PROVE_ROUND_TIMEOUT_MS = 30_000
-const MINT_HANDLE_RE = /__KOVO_MINT_[a-f0-9]{16}__/g
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 
 export type ProveMintKind =
@@ -412,73 +431,8 @@ class ProveSandboxTimeoutError extends Error {
   }
 }
 
-function tryParseJson(text: string | undefined): unknown {
-  if (!text) return undefined
-  const trimmed = text.trim()
-  if (trimmed.length === 0) return undefined
-  const first = trimmed[0]
-  if (first !== '{' && first !== '[' && first !== '"') return undefined
-  try {
-    return JSON.parse(trimmed) as unknown
-  } catch {
-    return undefined
-  }
-}
-
-function extractHandles(text: string | undefined): string[] {
-  if (!text) return []
-  const matches = text.match(MINT_HANDLE_RE)
-  return matches ? [...new Set(matches)] : []
-}
-
-function replaceHandlesRaw(text: string, mints: ReadonlyMap<string, MintEntry>): string {
-  return text.replace(MINT_HANDLE_RE, token => mints.get(token)?.plaintext ?? token)
-}
-
-function replaceHandlesInJsonValue(val: unknown, mints: ReadonlyMap<string, MintEntry>): unknown {
-  if (typeof val === 'string') return replaceHandlesRaw(val, mints)
-  if (Array.isArray(val)) return val.map(v => replaceHandlesInJsonValue(v, mints))
-  if (val !== null && typeof val === 'object') {
-    const out: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
-      out[replaceHandlesRaw(k, mints)] = replaceHandlesInJsonValue(v, mints)
-    }
-    return out
-  }
-  return val
-}
-
-function substituteUrlHandles(
-  rawUrl: string,
-  targetOrigin: string,
-  mints: ReadonlyMap<string, MintEntry>,
-): string {
-  const parsed = new URL(rawUrl, targetOrigin)
-  parsed.pathname = replaceHandlesRaw(parsed.pathname, mints)
-  if (parsed.search.length > 0) {
-    const nextParams = new URLSearchParams()
-    for (const [k, v] of parsed.searchParams.entries()) {
-      nextParams.append(replaceHandlesRaw(k, mints), replaceHandlesRaw(v, mints))
-    }
-    const qs = nextParams.toString()
-    parsed.search = qs.length > 0 ? `?${qs}` : ''
-  }
-  return parsed.href
-}
-
-function substituteBodyHandles(
-  rawBody: string | undefined,
-  mints: ReadonlyMap<string, MintEntry>,
-): string | undefined {
-  if (rawBody === undefined) return undefined
-  const parsed = tryParseJson(rawBody)
-  if (parsed !== undefined) {
-    return JSON.stringify(replaceHandlesInJsonValue(parsed, mints))
-  }
-  return replaceHandlesRaw(rawBody, mints)
-}
-
-function scrubMintedSecretsFromBody(body: string, state: RoundState): string {
+function scrubMintedSecretsFromBody(body: unknown, state: RoundState): string {
+  if (typeof body !== 'string') return ''
   let out = body
   for (const entry of state.mints.values()) {
     if (entry.plaintext.length >= 4 && out.includes(entry.plaintext)) {
@@ -597,11 +551,6 @@ interface RoundExecutionResult {
   readonly receipt?: Readonly<Record<string, unknown>> | undefined
 }
 
-const TENANCY_ORACLES = new Set(['tenancy_canary'])
-const RBAC_ORACLES = new Set(['intra_tenant_rbac'])
-const COMPUTE_ORACLES = new Set(['compute_expr', 'ssti', 'cmdi', 'code_eval'])
-const QUERY_DIFF_ORACLES = new Set(['query_differential', 'sqli_boolean', 'sqli_error', 'nosqli'])
-
 export class CodingProveHost {
   private readonly runId: string
   private readonly targetOrigin: string
@@ -676,11 +625,22 @@ export class CodingProveHost {
     return projectProveWebsocket(res, t => scrubMintedSecretsFromBody(t, state))
   }
 
-  /** Dynamically list all oracles supported by the bound confirmation kernel and prove catalog. */
+  /** Canonical routable oracles (`ORACLE_ROUTES`) plus registered kernel v8 families — every name routes. */
   listOracles(): readonly string[] {
-    const names = new Set<string>(this.kernel.listTerminalOracleClasses())
-    for (const d of this.catalog.dialects) names.add(d.oracle)
-    return Object.freeze([...names].sort())
+    const v8 = [...this.kernel.terminalOracles.listRegisteredV8Families()].sort()
+    return Object.freeze([...new Set([...CANONICAL_PROVE_ORACLES, ...v8])])
+  }
+
+  /** True when `runProofScript` can settle `oracle` (route table, v8 family, or a kernel single-hop spec). */
+  private isRoutable(oracle: string, route: ProveOracleRoute | null): boolean {
+    if (route) return true
+    if (this.kernel.terminalOracles.listRegisteredV8Families().some(f => f === oracle)) return true
+    return this.kernelVulnClassOf(oracle) !== null
+  }
+
+  private kernelVulnClassOf(oracle: string): string | null {
+    const specs = this.kernel.terminalOracles
+    return resolveKernelVulnClass(oracle, vc => specs.resolveOracleSpec({ vulnClass: vc }) !== null)
   }
 
   private personaInfoOf(persona: string): CodingProvePersonaInfo {
@@ -854,15 +814,7 @@ export class CodingProveHost {
   private async dispatchExchange(
     state: RoundState,
     persona: string,
-    rawReq: {
-      readonly method?: string | undefined
-      readonly url: string
-      readonly headers?: Readonly<Record<string, string>> | undefined
-      readonly body?: string | undefined
-      readonly json?: unknown
-      readonly skipOrigin?: boolean | undefined
-      readonly role?: string | undefined
-    },
+    rawReq: ProveHttpRequest,
   ): Promise<RecordedRoundExchange> {
     const method = (rawReq.method ?? 'GET').toUpperCase()
     const rawHeaders: Record<string, string> = {}
@@ -907,8 +859,11 @@ export class CodingProveHost {
       throw new ProveHttpTransportError(msg)
     }
 
+    // 204 / HEAD / header-less transports: never let an absent body or header map crash the round.
+    const resHeaders: Readonly<Record<string, string>> = res.headers ?? {}
+    const resBody = typeof res.body === 'string' ? res.body : ''
     const seq = ++state.seq
-    const exchangeId = res.headers['x-kovo-exchange-id'] ?? `${this.runId}:r${state.round}:x${seq}`
+    const exchangeId = resHeaders['x-kovo-exchange-id'] ?? `${this.runId}:r${state.round}:x${seq}`
     const pInfo = this.personaInfoOf(persona)
     const credFp =
       pInfo.credentialFingerprint ??
@@ -941,9 +896,9 @@ export class CodingProveHost {
       requestBody: resolvedBody,
       requestJson: tryParseJson(resolvedBody),
       status: res.status,
-      responseHeaders: res.headers,
-      responseBody: res.body,
-      responseJson: tryParseJson(res.body),
+      responseHeaders: resHeaders,
+      responseBody: resBody,
+      responseJson: tryParseJson(resBody),
       actorPersona: persona,
       actorTenant: pInfo.tenant,
       actorRole: pInfo.role,
@@ -1592,15 +1547,14 @@ export class CodingProveHost {
             reasonCode: res.reason,
           }
     }
-    const resolvedSpec = this.kernel.terminalOracles.resolveOracleSpec({
-      vulnClass: input.oracle,
-    })
-    if (resolvedSpec === null) {
+    const vulnClass = this.kernelVulnClassOf(input.oracle)
+    if (vulnClass === null) {
       return {
         confirmed: false,
         pathTemplate,
         failedStage: 'oracle_not_routable',
         reasonCode: 'oracle_not_routable',
+        hint: oracleNotRoutableHint(input.oracle),
       }
     }
     const last = state.exchanges[state.exchanges.length - 1]!
@@ -1609,7 +1563,7 @@ export class CodingProveHost {
       {
         kind: 'single_hop',
         receipt: {
-          vulnClass: input.oracle,
+          vulnClass,
           target: {
             origin: last.origin,
             method: last.method,
@@ -1657,38 +1611,21 @@ export class CodingProveHost {
     const kovoApi = Object.freeze({
       round,
       args: Object.freeze({ ...(input.args ?? {}) }),
-      http: (
-        persona: string,
-        req: {
-          readonly method?: string
-          readonly url: string
-          readonly headers?: Readonly<Record<string, string>>
-          readonly body?: string
-          readonly json?: unknown
-          readonly skipOrigin?: boolean
-          readonly role?: string
-        },
-      ) =>
+      http: (personaOrReq: unknown, req?: unknown) =>
         scope.run(async () => {
-          if (typeof persona !== 'string' || persona.trim().length === 0) {
-            throw new TypeError('kovo.http requires a non-empty persona string')
-          }
-          if (!req || typeof req !== 'object' || typeof req.url !== 'string') {
-            throw new TypeError('kovo.http requires a request object with a url string')
-          }
-          const recorded = await this.dispatchExchange(state, persona, req)
-          const scrubbedBody = scrubMintedSecretsFromBody(recorded.responseBody, state)
-          return Object.freeze({
-            status: recorded.status,
-            headers: Object.freeze({ ...recorded.responseHeaders }),
-            body: scrubbedBody,
-            exchangeId: recorded.exchangeId,
-            json: () => tryParseJson(scrubbedBody),
-          })
+          const call = normalizeProveHttpCall(personaOrReq, req)
+          const recorded = await this.dispatchExchange(state, call.persona, call.req)
+          return frameProveHttpResponse(
+            recorded,
+            scrubMintedSecretsFromBody(recorded.responseBody, state),
+          )
         }),
       mint: (kind: ProveMintKind, mintOpts?: Record<string, unknown>) => {
         if (!ALLOWED_MINT_KINDS.has(kind)) {
-          throw new TypeError(`kovo.mint: unsupported mint kind "${String(kind)}"`)
+          throw new ProveSandboxApiMisuseError(
+            `kovo.mint: unsupported mint kind "${String(kind)}"`,
+            kovoMintUsage(ALLOWED_MINT_KINDS),
+          )
         }
         if (kind === 'victimCanary' || kind === 'mutationCanary') {
           const plaintext = this.mintUniqueSecret('kovo_tc', usedPlaintexts)
@@ -1761,7 +1698,7 @@ export class CodingProveHost {
         }),
       defer: (fn: unknown) => {
         if (typeof fn !== 'function') {
-          throw new TypeError('kovo.defer requires a function')
+          throw new ProveSandboxApiMisuseError('kovo.defer requires a function', KOVO_DEFER_USAGE)
         }
         state.deferred.push(fn as () => unknown)
       },
@@ -1840,6 +1777,16 @@ export class CodingProveHost {
           hint: msg,
         }
       }
+      if (err instanceof ProveSandboxApiMisuseError) {
+        return {
+          confirmed: false,
+          pathTemplate,
+          failedStage: 'sandbox_api_misuse',
+          reasonCode: 'sandbox_api_misuse',
+          errorClass: 'script_error',
+          hint: msg,
+        }
+      }
       if (err instanceof ProveHttpTransportError) {
         return {
           confirmed: false,
@@ -1877,36 +1824,76 @@ export class CodingProveHost {
       return { confirmed: false, pathTemplate, failedStage: 'external_pre_gate', ...gate }
     }
     // Settle strictly through the untouched confirmation kernel (script return value is ignored).
-    const oracleLower = input.oracle.trim().toLowerCase()
-    if (TENANCY_ORACLES.has(oracleLower)) {
-      return this.settleTenancy(state, input)
+    switch (resolveOracleRoute(input.oracle)?.settlement) {
+      case 'tenancy':
+        return this.settleTenancy(state, input)
+      case 'intra_tenant_rbac':
+        return this.settleIntraTenantRbac(state, input)
+      case 'compute_expr':
+        return this.settleComputeExpr(state, input, usedPlaintexts)
+      case 'query_differential':
+        return this.settleQueryDifferential(state, input, usedPlaintexts)
+      default:
+        return this.settleTerminalFallback(state, input)
     }
-    if (RBAC_ORACLES.has(oracleLower)) {
-      return this.settleIntraTenantRbac(state, input)
+  }
+
+  /** Validate args and routability BEFORE any round runs; apply the route's default `mode`. */
+  private preflightProofScript(
+    input: ProofScriptInput,
+  ):
+    | { readonly rejected: ProofScriptOutcome }
+    | { readonly input: ProofScriptInput; readonly route: ProveOracleRoute | null } {
+    const reject = (
+      reasonCode: string,
+      hint: string,
+    ): { readonly rejected: ProofScriptOutcome } => ({
+      rejected: {
+        confirmed: false,
+        oracle: typeof input?.oracle === 'string' ? input.oracle : String(input?.oracle),
+        round: 1,
+        failedStage: reasonCode,
+        reasonCode,
+        hint,
+      },
+    })
+    if (typeof input?.oracle !== 'string' || input.oracle.trim().length === 0) {
+      return reject(
+        'invalid_args',
+        `oracle must be a non-empty string. ${oracleNotRoutableHint(input?.oracle)}`,
+      )
     }
-    if (COMPUTE_ORACLES.has(oracleLower)) {
-      return this.settleComputeExpr(state, input, usedPlaintexts)
+    if (typeof input.script !== 'string' || input.script.trim().length === 0) {
+      return reject(
+        'invalid_args',
+        'script must be a non-empty string of async JS using kovo.http / kovo.mint / kovo.defer.',
+      )
     }
-    if (QUERY_DIFF_ORACLES.has(oracleLower)) {
-      return this.settleQueryDifferential(state, input, usedPlaintexts)
+    const route = resolveOracleRoute(input.oracle)
+    if (!this.isRoutable(input.oracle, route)) {
+      return reject('oracle_not_routable', oracleNotRoutableHint(input.oracle))
     }
-    return this.settleTerminalFallback(state, input)
+    const mode = input.mode ?? route?.defaultMode
+    return { input: mode === undefined ? input : { ...input, mode }, route }
   }
 
   /**
    * Execute a verification script in two strictly isolated rounds.
    * Confirmed ONLY when BOTH Round 1 and Round 2 independently confirm via the confirmation kernel.
    */
-  async runProofScript(input: ProofScriptInput): Promise<ProofScriptOutcome> {
+  async runProofScript(rawInput: ProofScriptInput): Promise<ProofScriptOutcome> {
     this.onCounter?.('coding_prove.calls')
+    const preflight = this.preflightProofScript(rawInput)
+    if ('rejected' in preflight) {
+      this.onCounter?.(`coding_prove.rejected.${preflight.rejected.reasonCode}`)
+      return preflight.rejected
+    }
+    const { input, route } = preflight
     const timeoutMs =
       typeof input.timeoutMs === 'number' && Number.isFinite(input.timeoutMs) && input.timeoutMs > 0
         ? Math.floor(input.timeoutMs)
         : this.defaultRoundTimeoutMs
-    const isReadOnly =
-      input.mode === 'read' ||
-      QUERY_DIFF_ORACLES.has(input.oracle.trim().toLowerCase()) ||
-      COMPUTE_ORACLES.has(input.oracle.trim().toLowerCase())
+    const isReadOnly = rawInput.mode === 'read' || route?.readOnly === true
     const lockKey = routeFamilyKeyOf(this.targetOrigin, input.targetPath ?? '/')
     const release = await this.rwLock.acquire(lockKey, isReadOnly ? 'read' : 'write')
     const usedPlaintexts = new Set<string>()

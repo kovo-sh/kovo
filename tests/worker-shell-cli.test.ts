@@ -587,7 +587,7 @@ describe('kovo-cli (http / prove / board) against the real host SwarmRpcServer',
     const list = await cli(['kovo-prove', '--list'])
     assert.equal(list.code, 0, list.stderr)
     assert.deepEqual(list.stdout.trim().split('\n'), [...rt.kernel.listOracles()])
-    assert.ok(list.stdout.includes('tenancy_canary'))
+    assert.ok(list.stdout.includes('cross_tenant_read'))
 
     const script = `
       const canary = kovo.mint('victimCanary');

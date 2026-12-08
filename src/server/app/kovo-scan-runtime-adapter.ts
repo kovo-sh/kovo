@@ -69,6 +69,9 @@ import { createRuntimeWebsocketSend } from './kovo-scan-runtime-ws.ts'
 import {
   createCodingProveHost,
   createSwarmRpcServer,
+  oracleNotRoutableHint,
+  resolveKernelVulnClass,
+  resolveOracleRoute,
   type CodingProveHost,
   type CodingProveWsSend,
   type SwarmRpcBoardPort,
@@ -762,6 +765,15 @@ export function createOpenRouterLlmPort(
 // ---------------------------------------------------------------------------
 
 const AUTHZ_SINGLE_HOP_ORACLES = new Set(['bola', 'idor', 'bfla', 'authorization'])
+/** Authz oracles incl. every tenancy / RBAC route alias (`cross_tenant_write`, ...) — fail closed on clean twins. */
+function isAuthzSingleHopOracle(oracle: string): boolean {
+  const settlement = resolveOracleRoute(oracle)?.settlement
+  return (
+    AUTHZ_SINGLE_HOP_ORACLES.has(oracle.toLowerCase()) ||
+    settlement === 'tenancy' ||
+    settlement === 'intra_tenant_rbac'
+  )
+}
 
 function buildSingleHopProof(
   factLog: HostFactLog,
@@ -819,7 +831,7 @@ function buildSingleHopProof(
     armOverrides.set(f.exchangeId, 'control')
   }
   // Never promote an authorized control actor into a probe on authz oracles (fail closed on clean twins).
-  if (!hasProbe && last2xx && !AUTHZ_SINGLE_HOP_ORACLES.has(input.oracle.toLowerCase())) {
+  if (!hasProbe && last2xx && !isAuthzSingleHopOracle(input.oracle)) {
     armOverrides.set(last2xx.exchangeId, 'probe')
     if (last2xx.actor && last2xx.actor !== 'anonymous') attackerPersonas.add(last2xx.actor)
   }
@@ -1006,26 +1018,38 @@ function createRuntimeKernelPort(deps: {
   readonly bump: (name: string, delta?: number) => void
 }): HostedKovoScanRuntime['kernel'] {
   const { runId, origin, factLog, recordedIds, kernel, proveHost, bump } = deps
-  const reject = (oracle: string, reasonCode: string): RuntimeProveResult => {
+  const reject = (oracle: string, reasonCode: string, hint?: string): RuntimeProveResult => {
     bump(`kernel.rejected.${reasonCode}`)
-    return { confirmed: false, oracle, reasonCode }
+    // `hint` rides along to the engine (JSON) so a misrouted oracle is recoverable in one turn.
+    const out: RuntimeProveResult & { readonly hint?: string } = {
+      confirmed: false,
+      oracle,
+      reasonCode,
+      ...(hint !== undefined ? { hint } : {}),
+    }
+    return out
   }
   return {
     listOracles: () => proveHost.listOracles(),
     runProofScript: input => proveHost.runProofScript(input),
     async prove(input) {
       bump('kernel.prove_calls')
+      if (typeof input?.oracle !== 'string' || input.oracle.trim().length === 0) {
+        return reject(String(input?.oracle), 'invalid_args', oracleNotRoutableHint(input?.oracle))
+      }
       const v8Family = kernel.terminalOracles
         .listRegisteredV8Families()
         .find(f => f === input.oracle)
-      const resolvedSpec =
+      // ORACLE_ROUTES: canonical names / aliases fall back to their route's kernel vulnClass.
+      const vulnClass =
         v8Family === undefined
-          ? kernel.terminalOracles.resolveOracleSpec({
-              vulnClass: input.oracle,
-            })
+          ? resolveKernelVulnClass(
+              input.oracle,
+              vc => kernel.terminalOracles.resolveOracleSpec({ vulnClass: vc }) !== null,
+            )
           : null
-      if (v8Family === undefined && resolvedSpec === null) {
-        return reject(input.oracle, 'oracle_not_routable')
+      if (v8Family === undefined && vulnClass === null) {
+        return reject(input.oracle, 'oracle_not_routable', oracleNotRoutableHint(input.oracle))
       }
       const refs = [...new Set(input.evidenceRefs)]
       if (refs.length === 0 || refs.some(r => !recordedIds.has(r))) {
@@ -1052,6 +1076,7 @@ function createRuntimeKernelPort(deps: {
                 origin,
                 {
                   ...input,
+                  oracle: vulnClass ?? input.oracle,
                   evidenceRefs: refs,
                 },
               )
