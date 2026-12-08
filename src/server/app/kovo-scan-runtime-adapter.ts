@@ -28,9 +28,13 @@ import { readdir, readFile, realpath } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type {
   KovoScanRuntime,
+  ProofScriptInput,
+  ProofScriptOutcome,
   RuntimeHttpRequest,
   RuntimeHttpResponse,
   RuntimeProveResult,
+  RuntimeSandboxPort,
+  RuntimeTranscriptPort,
   RuntimeWireTemplate,
 } from '../core/ports/kovo-scan-runtime.ts'
 import {
@@ -39,14 +43,27 @@ import {
   egressRawHttp1,
   resolveAndValidateHost,
 } from '../boundary/egress/gateway.ts'
+import {
+  OriginBudgetBreaker,
+  isWireTimeout,
+  type OriginBudgetBreakerConfig,
+  type OriginBudgetSnapshot,
+} from '../boundary/transport/origin-budget-breaker.ts'
 import { CSRF_HEADER_NAMES, CapturedWireVault } from '../engine/captured-wire-vault.ts'
 import { LiveRoleDenialLedger } from '../engine/live-role-denial-ledger.ts'
 import { HostFactLog } from '../host-fact-log.ts'
-import { createKernel } from '../kernel/index.ts'
+import { createKernel, type BoundKernel } from '../kernel/index.ts'
 import { normalizeRole, resolvePersonaIdentity, roleRank } from '../oracle-invariants.ts'
 import type { ImpactStep, RoleName } from '../oracle-invariants.ts'
 import { privateModelProfiles } from '../runtime/llm/model-settings.ts'
 import { Store } from '../store.ts'
+import {
+  createCodingProveHost,
+  createSwarmRpcServer,
+  type CodingProveHost,
+  type SwarmRpcBoardPort,
+  type SwarmRpcServer,
+} from '../verify/coding-prove/index.ts'
 
 /** Response header carrying the host fact-log exchange id an engine passes back as `kernel.prove` evidence. */
 export const RUNTIME_EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
@@ -165,8 +182,14 @@ export interface HostedRepoPort {
 }
 
 export interface KovoScanRuntimeOptions {
-  /** In-scope target URL; the broker refuses every other origin (fail-closed). */
+  /** In-scope target URL; the broker refuses origins outside `allowedOrigins` (fail-closed). */
   readonly target: string
+  /** Optional additional in-scope origins (defaults to `[new URL(target).origin]`). */
+  readonly allowedOrigins?: readonly string[]
+  /** Optional pre-built multi-origin budget + tarpit quarantine breaker. */
+  readonly originBudgetBreaker?: OriginBudgetBreaker
+  /** Optional configuration when instantiating a runtime-owned `OriginBudgetBreaker`. */
+  readonly originBudgetConfig?: OriginBudgetBreakerConfig
   readonly runId?: string
   readonly personas?: Readonly<Record<string, RuntimePersonaWire>>
   readonly fetchImpl?: typeof fetch
@@ -174,6 +197,20 @@ export interface KovoScanRuntimeOptions {
   readonly browserPages?: Readonly<Record<string, RuntimeBrowserPage>>
   /** Repository root for white-box runs; `null` / absent => black-box (`repo: null`). */
   readonly repoDir?: string | null
+  /** Optional sandbox port for shell command execution. */
+  readonly sandbox?: RuntimeSandboxPort
+  /** Optional pre-harvested surface directory path. */
+  readonly surfaceDir?: string | null
+  /** Optional durable transcript sink. */
+  readonly transcript?: RuntimeTranscriptPort
+  /** Optional per-round timeout in ms for `CodingProveHost` (minimum 30_000 ms default). */
+  readonly proveRoundTimeoutMs?: number
+  /** Optional Unix-domain socket path for lifecycle-managed `SwarmRpcServer`. */
+  readonly rpcSocketPath?: string
+  /** Per-worker bearer tokens required when `rpcSocketPath` is set. */
+  readonly rpcWorkerTokens?: Readonly<Record<string, string>>
+  /** Optional board port exposed through `SwarmRpcServer`. */
+  readonly boardPort?: SwarmRpcBoardPort
   /** Optional wire templates loaded from `--templates-json` to seed `vault.listTemplates()`. */
   readonly seedTemplates?: readonly RuntimeWireTemplate[]
   /** Hard USD budget enforced by the LLM port (optional). */
@@ -197,9 +234,16 @@ export interface KovoScanRuntimeOptions {
 
 export interface HostedKovoScanRuntime extends KovoScanRuntime {
   readonly runId: string
+  readonly allowedOrigins: readonly string[]
   readonly personas: readonly RuntimePersonaSummary[]
   readonly llm: RuntimeLlmPort | null
   readonly repo: HostedRepoPort | null
+  readonly rpcServer: SwarmRpcServer | null
+  readonly kernel: KovoScanRuntime['kernel'] & {
+    listOracles(): readonly string[]
+    runProofScript(input: ProofScriptInput): Promise<ProofScriptOutcome>
+  }
+  originBudgetSnapshot(): readonly OriginBudgetSnapshot[]
   counters(): Readonly<Record<string, number>>
   dispose(): void
 }
@@ -797,7 +841,12 @@ function buildPersonaSummaries(
       Boolean(wire.cookies && Object.keys(wire.cookies).length > 0),
   }))
   if (!list.some(p => p.id === 'anonymous')) {
-    list.push({ id: 'anonymous', tenant: null, role: null, authenticated: false })
+    list.push({
+      id: 'anonymous',
+      tenant: null,
+      role: null,
+      authenticated: false,
+    })
   }
   return Object.freeze(list)
 }
@@ -843,7 +892,12 @@ async function executeSingleHop(params: {
 }> {
   const { fetchImpl, usingDefaultEgress, egressPolicy, url, method, headers, body } = params
   try {
-    const res = await fetchImpl(url, { method, headers, body, redirect: 'manual' })
+    const res = await fetchImpl(url, {
+      method,
+      headers,
+      body,
+      redirect: 'manual',
+    })
     const rawBody = await res.text()
     const { text, truncated } = truncateUtf8(rawBody, MAX_RESPONSE_BYTES)
     const respHeaders = headersToRecord(res.headers)
@@ -874,7 +928,13 @@ async function executeSingleHop(params: {
           : rawSetCookie
             ? [rawSetCookie]
             : []
-        return { status: raw.status, respHeaders, setCookies, body: raw.body, truncated: true }
+        return {
+          status: raw.status,
+          respHeaders,
+          setCookies,
+          body: raw.body,
+          truncated: true,
+        }
       }
       return {
         status: 200,
@@ -914,15 +974,18 @@ function createRuntimeKernelPort(deps: {
   readonly origin: string
   readonly factLog: HostFactLog
   readonly recordedIds: ReadonlySet<string>
+  readonly kernel: BoundKernel
+  readonly proveHost: CodingProveHost
   readonly bump: (name: string, delta?: number) => void
-}): KovoScanRuntime['kernel'] {
-  const { runId, origin, factLog, recordedIds, bump } = deps
-  const kernel = createKernel()
+}): HostedKovoScanRuntime['kernel'] {
+  const { runId, origin, factLog, recordedIds, kernel, proveHost, bump } = deps
   const reject = (oracle: string, reasonCode: string): RuntimeProveResult => {
     bump(`kernel.rejected.${reasonCode}`)
     return { confirmed: false, oracle, reasonCode }
   }
   return {
+    listOracles: () => proveHost.listOracles(),
+    runProofScript: input => proveHost.runProofScript(input),
     async prove(input) {
       bump('kernel.prove_calls')
       const v8Family = kernel.terminalOracles
@@ -930,7 +993,9 @@ function createRuntimeKernelPort(deps: {
         .find(f => f === input.oracle)
       const resolvedSpec =
         v8Family === undefined
-          ? kernel.terminalOracles.resolveOracleSpec({ vulnClass: input.oracle })
+          ? kernel.terminalOracles.resolveOracleSpec({
+              vulnClass: input.oracle,
+            })
           : null
       if (v8Family === undefined && resolvedSpec === null) {
         return reject(input.oracle, 'oracle_not_routable')
@@ -958,7 +1023,10 @@ function createRuntimeKernelPort(deps: {
               const { receipt, armOverrides, attackerPersonas } = buildSingleHopProof(
                 factLog,
                 origin,
-                { ...input, evidenceRefs: refs },
+                {
+                  ...input,
+                  evidenceRefs: refs,
+                },
               )
               return kernel.evaluateTerminalOracle(
                 factLog,
@@ -970,11 +1038,134 @@ function createRuntimeKernelPort(deps: {
                 },
               )
             })()
-      if (!res.confirmed) return reject(input.oracle, 'kernel_rejected')
+      if (!res.confirmed) return reject(input.oracle, res.reason || 'kernel_rejected')
       bump('kernel.confirmed')
       const receiptId = `${runId}:${refs.join('+')}`
       // Relay the kernel's own verdict; the adapter never mints a constant confirmation.
-      return { confirmed: res.confirmed, oracle: input.oracle, reasonCode: res.reason, receiptId }
+      return {
+        confirmed: res.confirmed,
+        oracle: input.oracle,
+        reasonCode: res.reason,
+        receiptId,
+      }
+    },
+  }
+}
+
+function collectCredentialNeedles(
+  personasMap: Readonly<Record<string, RuntimePersonaWire>>,
+): string[] {
+  const needles = new Set<string>()
+  for (const wire of Object.values(personasMap)) {
+    for (const val of Object.values(wire.cookies ?? {})) {
+      if (val.length >= 4) needles.add(val)
+    }
+    for (const [name, val] of Object.entries(wire.headers ?? {})) {
+      const lower = name.toLowerCase()
+      if (
+        val.length >= 4 &&
+        (lower === 'authorization' ||
+          lower === 'cookie' ||
+          lower.includes('token') ||
+          lower.includes('key') ||
+          lower.includes('secret'))
+      ) {
+        needles.add(val)
+      }
+    }
+  }
+  return [...needles]
+}
+
+function normalizeAllowedOrigins(
+  targetOrigin: string,
+  extra?: readonly string[],
+): { readonly allowedOrigins: readonly string[]; readonly allowedOriginSet: ReadonlySet<string> } {
+  const allowedOriginSet = new Set<string>([targetOrigin])
+  for (const rawAllowed of extra ?? []) {
+    allowedOriginSet.add(new URL(rawAllowed).origin)
+  }
+  return { allowedOrigins: Object.freeze([...allowedOriginSet]), allowedOriginSet }
+}
+
+function buildHopRequestHeaders(params: {
+  readonly wireHeaders?: Readonly<Record<string, string>>
+  readonly customHeaders: Readonly<Record<string, string>>
+  readonly cookie: string | null
+  readonly csrfJar: ReadonlyMap<string, string>
+  readonly method: string
+  readonly origin: string
+  readonly skipOrigin?: boolean
+}): Record<string, string> {
+  const headers: Record<string, string> = { ...params.wireHeaders, ...params.customHeaders }
+  if (params.cookie !== null && headers.cookie === undefined) headers.cookie = params.cookie
+  if (!READ_METHODS.has(params.method)) {
+    for (const [name, value] of params.csrfJar) headers[name] ??= value
+    const hasCookieHeader =
+      params.cookie !== null ||
+      Object.keys(headers).some(k => k.toLowerCase() === 'cookie' && headers[k]!.trim().length > 0)
+    const hasOriginHeader = Object.keys(headers).some(k => k.toLowerCase() === 'origin')
+    if (hasCookieHeader && !params.skipOrigin && !hasOriginHeader) {
+      headers.origin = params.origin
+    }
+  }
+  return headers
+}
+
+function createRuntimeVaultPort(
+  vault: CapturedWireVault,
+  seedTemplates: readonly RuntimeWireTemplate[],
+  ledger: LiveRoleDenialLedger,
+): KovoScanRuntime['vault'] {
+  return {
+    listTemplates(limit?: number): readonly RuntimeWireTemplate[] {
+      const seen = new Map<string, RuntimeWireTemplate>()
+      for (const t of seedTemplates) {
+        const key = `${t.method.toUpperCase()} ${t.pathTemplate}`
+        if (!seen.has(key)) {
+          seen.set(key, {
+            method: t.method.toUpperCase(),
+            pathTemplate: t.pathTemplate,
+            opId: t.opId ?? key,
+          })
+        }
+      }
+      for (const f of vault.listTemplates(limit === undefined ? {} : { limit })) {
+        const key = `${f.method} ${f.pathTemplate}`
+        if (!seen.has(key)) {
+          seen.set(key, { method: f.method, pathTemplate: f.pathTemplate, opId: f.operationKey })
+        }
+      }
+      const all = [...seen.values()]
+      return limit !== undefined && limit >= 0 ? all.slice(0, limit) : all
+    },
+    roleDenialCount: () => ledger.pairsRecorded,
+  }
+}
+
+function createRuntimeBrowserPort(deps: {
+  readonly targetUrl: URL
+  readonly allowedOriginSet: ReadonlySet<string>
+  readonly browserPages?: Readonly<Record<string, RuntimeBrowserPage>>
+  readonly send: (persona: string, req: RuntimeHttpRequest) => Promise<RuntimeHttpResponse>
+  readonly bump: (name: string, delta?: number) => void
+}): KovoScanRuntime['browser'] {
+  return {
+    async navigate(persona: string, url: string) {
+      const page = deps.browserPages?.[persona]
+      if (page) {
+        const abs = new URL(url, deps.targetUrl)
+        if (!deps.allowedOriginSet.has(abs.origin)) {
+          throw new Error(`browser refused off-scope origin ${abs.origin}`)
+        }
+        const res = await page.goto(abs.href)
+        deps.bump('browser.page_navigations')
+        return { status: res?.status() ?? 0, title: await page.title() }
+      }
+      deps.bump('browser.http_fallback')
+      const res = await deps.send(persona, { method: 'GET', url })
+      const title = TITLE_RE.exec(res.body)?.[1]?.trim()
+      return title ? { status: res.status, title } : { status: res.status }
     },
   }
 }
@@ -982,11 +1173,13 @@ function createRuntimeKernelPort(deps: {
 export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoScanRuntime {
   const targetUrl = new URL(opts.target)
   const origin = targetUrl.origin
+  const { allowedOrigins, allowedOriginSet } = normalizeAllowedOrigins(origin, opts.allowedOrigins)
+  const allowedPrivateHosts = [...new Set(allowedOrigins.map(o => new URL(o).hostname))]
   const runId = opts.runId ?? `rt-${randomUUID()}`
-  // Default dialer is the canonical EgressGateway pinned to the in-scope origin (metadata blocked, manual redirects).
+  // Default dialer is the canonical EgressGateway pinned to the in-scope origins (metadata blocked, manual redirects).
   const egressPolicy = {
-    allowedOrigins: [origin],
-    allowedPrivateHosts: [targetUrl.hostname],
+    allowedOrigins: [...allowedOrigins],
+    allowedPrivateHosts,
     followRedirects: false as const,
     maxResponseBytes: MAX_RESPONSE_BYTES,
   }
@@ -996,6 +1189,13 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     ((input, init) => egressFetch(input instanceof Request ? input.url : input, init, egressPolicy))
   const now = opts.nowMs ?? Date.now
   const startedMs = now()
+  const ownsBreaker = opts.originBudgetBreaker === undefined
+  const breaker =
+    opts.originBudgetBreaker ??
+    new OriginBudgetBreaker({
+      ...opts.originBudgetConfig,
+      now: opts.originBudgetConfig?.now ?? now,
+    })
   const personasMap = opts.personas ?? {}
   const personaSummaries = buildPersonaSummaries(personasMap)
   const counters = new Map<string, number>()
@@ -1003,7 +1203,10 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     counters.set(name, (counters.get(name) ?? 0) + delta)
   }
   const llm = resolveRuntimeLlm(opts, bump)
-  const factLog = new HostFactLog({ signingKey: randomBytes(32).toString('hex'), runId })
+  const factLog = new HostFactLog({
+    signingKey: randomBytes(32).toString('hex'),
+    runId,
+  })
   const recordedIds = new Set<string>()
   const vault = new CapturedWireVault()
   vault.bindRun(runId)
@@ -1022,9 +1225,11 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
   async function send(persona: string, req: RuntimeHttpRequest): Promise<RuntimeHttpResponse> {
     if (disposed) throw new Error(`KovoScanRuntime ${runId} is disposed`)
     let currentUrl = new URL(req.url, targetUrl)
-    if (currentUrl.origin !== origin) {
+    if (!allowedOriginSet.has(currentUrl.origin)) {
       bump('broker.off_scope_refused')
-      throw new Error(`broker refused off-scope origin ${currentUrl.origin} (in scope: ${origin})`)
+      throw new Error(
+        `broker refused off-scope origin ${currentUrl.origin} (in scope: ${allowedOrigins.join(', ')})`,
+      )
     }
     let currentMethod = req.method.toUpperCase()
     let currentBody = req.body
@@ -1038,23 +1243,46 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     let currentCustomHeaders: Record<string, string> = { ...req.headers }
 
     for (let hop = 0; hop <= REDIRECT_HOP_DEPTH; hop += 1) {
-      const headers: Record<string, string> = { ...wire?.headers, ...currentCustomHeaders }
-      const cookie = cookieHeader(cookies)
-      if (cookie !== null && headers.cookie === undefined) headers.cookie = cookie
-      if (!READ_METHODS.has(currentMethod)) {
-        for (const [name, value] of jarFor(csrfJars, persona)) headers[name] ??= value
+      const permit = breaker.tryAcquireWirePermit(currentUrl.origin)
+      if (!permit.ok) {
+        bump(`broker.${permit.reason}`)
+        throw new Error(`broker denied ${currentUrl.origin}: ${permit.reason}`)
       }
+      const cookie = cookieHeader(cookies)
+      const headers = buildHopRequestHeaders({
+        ...(wire?.headers ? { wireHeaders: wire.headers } : {}),
+        customHeaders: currentCustomHeaders,
+        cookie,
+        csrfJar: jarFor(csrfJars, persona),
+        method: currentMethod,
+        origin: currentUrl.origin,
+        ...(req.skipOrigin !== undefined ? { skipOrigin: req.skipOrigin } : {}),
+      })
       const exchangeId = `${runId}:x${++seq}`
       const startedAt = now()
-      const res = await executeSingleHop({
-        fetchImpl,
-        usingDefaultEgress,
-        egressPolicy,
-        url: currentUrl,
-        method: currentMethod,
-        headers,
-        body: currentBody,
-      })
+      let res: Awaited<ReturnType<typeof executeSingleHop>>
+      try {
+        res = await executeSingleHop({
+          fetchImpl,
+          usingDefaultEgress,
+          egressPolicy,
+          url: currentUrl,
+          method: currentMethod,
+          headers,
+          body: currentBody,
+        })
+      } catch (err) {
+        if (isWireTimeout(err)) {
+          const tr = breaker.recordTimeout(currentUrl.origin)
+          if (tr.newlyQuarantined) bump('broker.origin_quarantined')
+        } else {
+          const tr = breaker.recordLatency(currentUrl.origin, Math.max(0, now() - startedAt))
+          if (tr.newlyQuarantined) bump('broker.origin_quarantined')
+        }
+        throw err
+      }
+      const latencyTr = breaker.recordLatency(currentUrl.origin, Math.max(0, now() - startedAt))
+      if (latencyTr.newlyQuarantined) bump('broker.origin_quarantined')
       if (res.truncated) bump('broker.response_truncated')
       absorbSetCookiesFromLines(cookies, res.setCookies)
       for (const name of CSRF_HEADER_NAMES) {
@@ -1065,7 +1293,7 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
       const status = res.status
       const common = {
         exchangeId,
-        origin,
+        origin: currentUrl.origin,
         method: currentMethod,
         pathAndQuery,
         status,
@@ -1092,9 +1320,13 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
         requestBody,
         responseBody: res.body,
       }
-      ledger.recordExchange({ ...common, ...ledgerEx, responseHeaders: res.respHeaders })
+      ledger.recordExchange({
+        ...common,
+        ...ledgerEx,
+        responseHeaders: res.respHeaders,
+      })
       vault.record({
-        origin,
+        origin: currentUrl.origin,
         method: currentMethod,
         path: pathAndQuery,
         requestHeaders: headers,
@@ -1115,7 +1347,7 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
         } catch {
           nextUrl = null
         }
-        if (nextUrl && nextUrl.origin === origin) {
+        if (nextUrl && allowedOriginSet.has(nextUrl.origin)) {
           bump('broker.redirects_followed')
           if (status === 303 || ((status === 301 || status === 302) && currentMethod === 'POST')) {
             currentMethod = 'GET'
@@ -1136,70 +1368,85 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
 
       return {
         status,
-        headers: { ...res.respHeaders, [RUNTIME_EXCHANGE_ID_HEADER]: exchangeId },
+        headers: {
+          ...res.respHeaders,
+          [RUNTIME_EXCHANGE_ID_HEADER]: exchangeId,
+        },
         body: res.body,
       }
     }
     throw new Error(`broker exceeded redirect hop depth (${REDIRECT_HOP_DEPTH})`)
   }
 
+  const kernel = createKernel()
+  const proveHost = createCodingProveHost({
+    runId,
+    targetOrigin: origin,
+    allowedOrigins,
+    send,
+    personas: personaSummaries,
+    factLog,
+    recordedIds,
+    getRoleDenialWitnesses: filter => ledger.witnesses(filter),
+    kernel,
+    ...(opts.proveRoundTimeoutMs !== undefined
+      ? { defaultRoundTimeoutMs: opts.proveRoundTimeoutMs }
+      : {}),
+    onCounter: bump,
+  })
+  const rpcServer: SwarmRpcServer | null =
+    opts.rpcSocketPath && opts.rpcWorkerTokens
+      ? createSwarmRpcServer({
+          socketPath: opts.rpcSocketPath,
+          workerTokens: opts.rpcWorkerTokens,
+          sendHttp: send,
+          proveHost,
+          ...(opts.boardPort ? { board: opts.boardPort } : {}),
+          credentialNeedles: collectCredentialNeedles(personasMap),
+          onCounter: bump,
+        })
+      : null
+
   return {
     runId,
+    allowedOrigins,
     personas: personaSummaries,
     llm,
+    rpcServer,
+    ...(opts.sandbox ? { sandbox: opts.sandbox } : {}),
+    ...(opts.surfaceDir !== undefined ? { surfaceDir: opts.surfaceDir } : {}),
+    ...(opts.transcript ? { transcript: opts.transcript } : {}),
     broker: { send, factLogCount: () => factLog.size },
-    kernel: createRuntimeKernelPort({ runId, origin, factLog, recordedIds, bump }),
-    vault: {
-      listTemplates(limit?: number): readonly RuntimeWireTemplate[] {
-        const seen = new Map<string, RuntimeWireTemplate>()
-        for (const t of seedTemplates) {
-          const key = `${t.method.toUpperCase()} ${t.pathTemplate}`
-          if (!seen.has(key)) {
-            seen.set(key, {
-              method: t.method.toUpperCase(),
-              pathTemplate: t.pathTemplate,
-              opId: t.opId ?? key,
-            })
-          }
-        }
-        for (const f of vault.listTemplates(limit === undefined ? {} : { limit })) {
-          const key = `${f.method} ${f.pathTemplate}`
-          if (!seen.has(key)) {
-            seen.set(key, { method: f.method, pathTemplate: f.pathTemplate, opId: f.operationKey })
-          }
-        }
-        const all = [...seen.values()]
-        return limit !== undefined && limit >= 0 ? all.slice(0, limit) : all
-      },
-      roleDenialCount: () => ledger.pairsRecorded,
-    },
-    browser: {
-      async navigate(persona: string, url: string) {
-        const page = opts.browserPages?.[persona]
-        if (page) {
-          const abs = new URL(url, targetUrl)
-          if (abs.origin !== origin)
-            throw new Error(`browser refused off-scope origin ${abs.origin}`)
-          const res = await page.goto(abs.href)
-          bump('browser.page_navigations')
-          return { status: res?.status() ?? 0, title: await page.title() }
-        }
-        bump('browser.http_fallback')
-        const res = await send(persona, { method: 'GET', url })
-        const title = TITLE_RE.exec(res.body)?.[1]?.trim()
-        return title ? { status: res.status, title } : { status: res.status }
-      },
-    },
+    kernel: createRuntimeKernelPort({
+      runId,
+      origin,
+      factLog,
+      recordedIds,
+      kernel,
+      proveHost,
+      bump,
+    }),
+    vault: createRuntimeVaultPort(vault, seedTemplates, ledger),
+    browser: createRuntimeBrowserPort({
+      targetUrl,
+      allowedOriginSet,
+      ...(opts.browserPages ? { browserPages: opts.browserPages } : {}),
+      send,
+      bump,
+    }),
     repo: createRuntimeRepoPort(opts.repoDir ?? null, bump),
     telemetry: {
       recordCounter: (name, delta = 1) => bump(name, delta),
       spendUsd: () => (opts.spendMeter?.() ?? 0) + (llm?.spendUsd() ?? 0),
       elapsedSec: () => (now() - startedMs) / 1000,
     },
+    originBudgetSnapshot: () => breaker.snapshot(),
     counters: () => Object.fromEntries([...counters].sort(([a], [b]) => a.localeCompare(b))),
     dispose(): void {
       if (disposed) return
       disposed = true
+      if (rpcServer) void rpcServer.close()
+      if (ownsBreaker) breaker.dispose()
       vault.dispose()
       ledger.dispose()
       recordedIds.clear()
