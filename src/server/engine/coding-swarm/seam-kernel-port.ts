@@ -11,6 +11,11 @@
  *                         shared with `prove`), so the run's verify ledger records `unknown_oracle`; never upgraded.
  *   - RBAC premises    -> the run's live role-denial ledger (`getRoleDenialWitnesses`), as the hosted adapter does.
  *   - Rejected rounds  -> the run's lead tap (structured codes + host exchange ids only), never only a counter.
+ *   - Premise gaps     -> an AuthZ witness round the host rejected ONLY for a missing role premise (`premise_gap`
+ *                         class: the host sees just the live denial ledger) re-settles through `verifyFinding` (Mode A,
+ *                         the round's host exchanges, probe terminal): the run's host role premises (white-box guards)
+ *                         adjudicate it and its Kernel-Input Snapshot is persisted for the lead tap. A substantive
+ *                         host rejection stays final and never reaches `verifyFinding` (clean twin: 0 FP).
  *   - `kovo.ws`        -> the seam's brokered WebSocket transport (`seam.v9WebSocketTransport`); a seam without one
  *                         leaves `kovo.ws` failing closed (`coding_prove.ws.unavailable`).
  *   - `runExploreScript` -> one zero-custody `kovo.round === 0` round on the same prove host: it never settles and never
@@ -38,9 +43,11 @@ import type {
   CodingProveRejection,
 } from '../../verify/coding-prove/prove-host.ts'
 import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-exchange-custody.ts'
+import { classifyKernelRejectCode } from '../../verify/leads/reject-lattice.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
 import {
   ALL_VERIFY_FINDING_ORACLES,
+  isAuthzVerifyFindingOracle,
   type VerifyFindingArgs,
   type VerifyFindingOutcome,
 } from '../tools/verify-finding.ts'
@@ -139,6 +146,19 @@ function settlementOracleOf(input: ProofScriptInput, outcome: ProofScriptOutcome
   return verifyFindingOracleOf(input.oracle)
 }
 
+/** The `verify_finding` family of a rejected proof round (an explicit known mode wins over the route oracle). */
+function rejectionFamilyOf(r: CodingProveRejection): string {
+  return r.mode && VERIFY_FINDING_ORACLES.has(r.mode) ? r.mode : verifyFindingOracleOf(r.oracle)
+}
+
+/** An AuthZ witness round the kernel rejected only for a missing / unverifiable role premise (`premise_gap` class). */
+function isPremiseGap(r: CodingProveRejection): boolean {
+  return (
+    isAuthzVerifyFindingOracle(rejectionFamilyOf(r)) &&
+    classifyKernelRejectCode(r.reasonCode) === 'premise_gap'
+  )
+}
+
 /** A rejected proof round -> the run's lead tap (codes + host exchange ids; the tap never alters the verdict). */
 function tapRoundRejection(st: SeamKernelState, r: CodingProveRejection): void {
   const tap = st.seam.swarmRuntime?.leadTap
@@ -146,8 +166,7 @@ function tapRoundRejection(st: SeamKernelState, r: CodingProveRejection): void {
     st.bump(tap ? 'kernel.script_rejection_untargeted' : 'kernel.script_rejection_tap_unbound')
     return
   }
-  const family =
-    r.mode && VERIFY_FINDING_ORACLES.has(r.mode) ? r.mode : verifyFindingOracleOf(r.oracle)
+  const family = rejectionFamilyOf(r)
   tap.observe({
     family,
     oracle: family,
@@ -172,6 +191,13 @@ export function createSeamKernelPort(
   const verifyFinding: SeamVerifyFinding = st.seam.swarmRuntime!.verifyFinding!
   const ledger = st.seam.swarmRuntime?.liveRoleDenialLedger ?? null
   const wsTransport = st.seam.v9WebSocketTransport ?? null
+  // Probe-targeted AuthZ premise-gap rejections awaiting `verifyFinding` re-settlement, keyed by probe exchange id. Each
+  // entry is consumed by the `runProofScript` call whose round produced it (same decisive probe): nothing outlives it.
+  const pendingPremiseGaps = new Map<string, CodingProveRejection>()
+  const onRejected = (r: CodingProveRejection): void => {
+    tapRoundRejection(st, r)
+    if (r.probe && isPremiseGap(r)) pendingPremiseGaps.set(r.probe.exchangeId, r)
+  }
   const proveHost = createCodingProveHost({
     runId: st.runId,
     targetOrigin: allowedOrigins[0]!,
@@ -181,7 +207,7 @@ export function createSeamKernelPort(
     ...(st.seam.swarmRuntime?.factLog ? { factLog: st.seam.swarmRuntime.factLog } : {}),
     ...(ledger ? { getRoleDenialWitnesses: filter => ledger.witnesses(filter) } : {}),
     onCounter: (name, delta) => st.bump(name, delta),
-    onRejected: r => tapRoundRejection(st, r),
+    onRejected,
     ...(wsTransport ? { sendWebsocket: wsTransport } : {}),
     // No host-side `onOutcome`: the coverage tap fires on the FINAL verdict, after `FindingSink` re-settlement.
   })
@@ -201,8 +227,11 @@ export function createSeamKernelPort(
     },
     async runProofScript(input: ProofScriptInput): Promise<ProofScriptOutcome> {
       const { outcome, probeExchangeId } = await proveHost.runProofScriptDecisive(input)
-      const settled =
-        outcome.reasonCode === 'oracle_not_routable' && !proveHost.routesOracle(input.oracle)
+      const premiseGap = probeExchangeId ? pendingPremiseGaps.get(probeExchangeId) : undefined
+      if (probeExchangeId) pendingPremiseGaps.delete(probeExchangeId)
+      const settled = premiseGap
+        ? await settlePremiseGap(input, outcome, premiseGap)
+        : outcome.reasonCode === 'oracle_not_routable' && !proveHost.routesOracle(input.oracle)
           ? await settleUnroutableOracle(input, outcome)
           : await settleProofScriptOutcome(input, outcome)
       onOutcome?.(settled, probeExchangeId)
@@ -230,6 +259,38 @@ export function createSeamKernelPort(
         : `kernel.script_unroutable.${gate.failureCode}`,
     )
     return outcome
+  }
+
+  /**
+   * The prove host rejected an AuthZ witness round only for a role premise it could not see (it holds just the live
+   * role-denial ledger). The run's authoritative premise settlement is `verifyFinding` (Mode A, probe terminal): it
+   * adds the run's host role premises, persists the attempt's Kernel-Input Snapshot (which the lead tap binds), and
+   * records the verify ledger. Its verdict is projected unchanged; a rejection keeps the host's structured diagnostics.
+   */
+  async function settlePremiseGap(
+    input: ProofScriptInput,
+    outcome: ProofScriptOutcome,
+    r: CodingProveRejection,
+  ): Promise<ProofScriptOutcome> {
+    const settled = await verifyFinding({
+      exchangeIds: [...r.exchangeIds],
+      terminalExchangeId: r.probe!.exchangeId,
+      oracle: rejectionFamilyOf(r),
+      title: input.hypothesis ?? `Verified ${input.oracle}`,
+    })
+    if (!settled.verified) {
+      st.bump(`kernel.script_premise_gap_rejected.${settled.failureCode}`)
+      return outcome
+    }
+    st.bump('kernel.script_premise_gap_confirmed')
+    return {
+      confirmed: settled.verified,
+      oracle: settled.oracleId || input.oracle,
+      round: outcome.round,
+      ...(outcome.pathTemplate !== undefined ? { pathTemplate: outcome.pathTemplate } : {}),
+      reasonCode: settled.reason,
+      receiptId: settled.findingId ?? canonicalReceiptId(st.runId, settled.exchangeIds),
+    }
   }
 
   async function settleProofScriptOutcome(

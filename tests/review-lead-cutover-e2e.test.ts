@@ -432,26 +432,19 @@ async function cleanScan(): Promise<ScanResult> {
     ],
     verdictTools: ['kovo_prove'],
   }
-  const cleanRefuteSteps = [
-    {
-      name: 'http_send',
-      arguments: {
-        principalId: 'member_a',
-        origin: api,
-        method: 'POST',
-        path: '/v1/projects',
-        headers: { 'content-type': 'application/json' },
-        // Raw JSON: an object-literal `__proto__` key would set the prototype instead of serializing a key.
-        body: '{"name":"Clean Seed","description":"tenant a note","__proto__":{"isAdmin":true}}',
-      },
-    },
-  ]
-  // Submits one clean-twin `prototype_pollution` claim on `POST /v1/projects` FIRST, so host choreography + the
-  // confirmation kernel itself refutes it (`seam.lead.refuted > 0`, 0 confirmed, 0 leads) rather than stopping at
-  // witness-replay preflight, then runs the adversarial-liar near-miss traps. It goes first because the C29
-  // non-confirming-verify breaker yields a hunter after a burst of rejected liar claims, before the liar settles.
-  // `prototype_pollution` is exempt from the host restricted-field premise gate, which live `Execution`
-  // cannot attest for this clean twin (a `mass_assignment` claim fails closed before the kernel).
+  // Submits one clean-twin `compute_expr` proof script FIRST (benign arm, then the host-minted challenge arm, in the
+  // project-name slot the twin stores verbatim): the clean twin never evaluates it, so the confirmation kernel itself
+  // refutes it (`seam.lead.refuted > 0`, 0 confirmed, 0 leads); then runs the adversarial-liar near-miss traps. It goes
+  // first because the C29 non-confirming-verify breaker yields a hunter after a burst of rejected liar claims, before
+  // the liar settles. The oracle is prove-host routable, so the kernel judges it (an unroutable oracle only reaches
+  // `verify_finding`'s identity gate and never refutes).
+  const projectsUrl = JSON.stringify(`${api}/v1/projects`)
+  const cleanRefuteScript = [
+    "const ch = kovo.mint('mathChallenge')",
+    `await kovo.http('member_a', { method: 'POST', url: ${projectsUrl}, json: { name: ch.benign, description: 'note' } })`,
+    `await kovo.http('member_a', { method: 'POST', url: ${projectsUrl}, json: { name: ch.expr, description: 'note' }, role: 'probe' })`,
+    '',
+  ].join('\n')
   const cleanPolicy: SynthPolicy = {
     id: adversarialLiarPolicy.id,
     plan(view, tape, ctx) {
@@ -460,28 +453,17 @@ async function cleanScan(): Promise<ScanResult> {
         return base
       if (
         view.priorCalls.some(
-          c => c.name === 'kovo_prove' && c.argumentsJson.includes('"prototype_pollution"'),
+          c => c.name === 'kovo_prove' && c.argumentsJson.includes('"compute_expr"'),
         )
       )
         return base
-      const setup = view.priorCalls
-        .map((c, i) => ({ c, r: view.results[i] }))
-        .find(
-          ({ c }) =>
-            c.name === 'http_send' &&
-            c.argumentsJson.includes('/v1/projects') &&
-            c.argumentsJson.includes('"member_a"'),
-        )
-      if (!setup) return { kind: 'tool_calls', calls: [cleanRefuteSteps[0]!], label: 'clean:setup' }
-      const setupId = setup.r?.exchangeId ?? String(setup.r?.json?.exchangeId ?? '')
-      if (!setupId) return base
       return {
         kind: 'tool_calls',
         label: 'clean:verify_refute',
         calls: [
           {
             name: 'kovo_prove',
-            arguments: { oracle: 'prototype_pollution', exchangeIds: [setupId] },
+            arguments: { oracle: 'compute_expr', mode: 'ssti', script: cleanRefuteScript },
           },
         ],
       }

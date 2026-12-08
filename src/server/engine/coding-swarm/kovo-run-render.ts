@@ -122,14 +122,15 @@ export function renderProveRun(
 ): RenderedProveRun {
   if (out.confirmed && out.receiptId) {
     const receiptMode = (out.receipt?.['round2'] as { mode?: unknown } | null | undefined)?.mode
+    // Relay the kernel's settled verdict unchanged; never mint a confirmation literal outside the kernel.
     const verdict = {
-      confirmed: true,
+      confirmed: out.confirmed,
       receiptId: out.receiptId,
       oracle: out.oracle || req.oracle,
       mode: req.mode ?? (typeof receiptMode === 'string' ? receiptMode : undefined),
       target: out.pathTemplate ?? req.target,
     }
-    return { text: JSON.stringify(verdict, null, 2), confirmed: true, diagnostics: false }
+    return { text: JSON.stringify(verdict, null, 2), confirmed: out.confirmed, diagnostics: false }
   }
   const receiptless = out.confirmed && !out.receiptId
   const rejection = {
