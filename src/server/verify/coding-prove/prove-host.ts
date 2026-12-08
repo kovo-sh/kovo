@@ -1534,7 +1534,7 @@ export class CodingProveHost {
         if (baseRejection) {
           throw new ProveSandboxApiMisuseError(
             `kovo.mint("booleanPair"): baseValue rejected (${baseRejection}); pass the plain scalar data literal ` +
-              `the parameter normally carries (a finite number for style "numeric"), never a query-DSL filter clause`,
+              `the parameter normally carries (a number or bare column identifier for style "numeric"), never a query-DSL filter clause`,
             'kovo.mint("booleanPair", { baseValue: "42", style: "numeric" | "single_quote" | "double_quote", param? })',
           )
         }

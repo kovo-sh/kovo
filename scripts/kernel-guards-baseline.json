@@ -7,7 +7,7 @@
   },
   "totals": {
     "manifestFiles": 103,
-    "totalBytes": 2892128,
+    "totalBytes": 2892069,
     "over35KB": 11,
     "over160CharLines": 477,
     "is2xxCopies": 0,
@@ -456,7 +456,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/kernel/support/boolean-base-scalar.ts": {
-      "bytes": 1482,
+      "bytes": 1423,
       "longLines": 0,
       "maxLineLength": 131,
       "is2xxCopies": 0,

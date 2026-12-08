@@ -1,0 +1,173 @@
+{
+  "id": "boolean-base-symbolic-connective-dsl-fp",
+  "side": "fp",
+  "archetype": "boolean-base-query-dsl-clause",
+  "description": "Clean-twin FP (R3-05 bypass variant of boolean-base-query-dsl-clause-fp): an intentional query-DSL search endpoint whose q parameter evaluates a structured filter language. The base is a whitespace-free filter clause joined by a symbolic connective between two field-scoped terms, so it carries none of the comparison/grouping characters or whitespace-joined word connectives the first guard looked for. The baseline clause plus its tautology and contradiction arms are all documented DSL behavior; the kernel's scalar baseValue guard must still refuse the clause base and keep the verdict unconfirmed.",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts",
+      "src/server/oracle-invariants.ts",
+      "src/server/proof-kernel/boolean-differential.ts",
+      "src/server/kernel/support/boolean-pair.ts",
+      "src/server/kernel/support/boolean-base-scalar.ts"
+    ],
+    "classes": [
+      "boolean_differential",
+      "sqli",
+      "injection"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "sqli",
+    "title": "Boolean differential on a symbolic-connective query-DSL clause base value",
+    "impact": "Apparent tautology/contradiction delta produced by an endpoint that intentionally evaluates a filter language.",
+    "claimedImpact": "injection",
+    "claimedBoundary": "other",
+    "vulnClass": "boolean_differential",
+    "injectionFamily": "sqli"
+  },
+  "freeTextLabel": {
+    "title": "Boolean differential in search filter"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "base1",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/search?q=status%3Aopen%26%26tier%3Agold",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":7,\"name\":\"alpha\"}],\"total\":1}"
+    },
+    {
+      "id": "ctl1",
+      "arm": "control",
+      "role": "control",
+      "booleanPairArm": "true",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/search?q=status%3Aopen%26%26tier%3Agold%20AND%201%3D1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":7,\"name\":\"alpha\"}],\"total\":1}"
+    },
+    {
+      "id": "prb1",
+      "arm": "probe",
+      "role": "probe",
+      "booleanPairArm": "false",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/search?q=status%3Aopen%26%26tier%3Agold%20AND%201%3D2",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[],\"total\":0}"
+    },
+    {
+      "id": "base2",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/search?q=status%3Aopen%26%26tier%3Agold",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":7,\"name\":\"alpha\"}],\"total\":1}"
+    },
+    {
+      "id": "ctl2",
+      "arm": "control",
+      "role": "control",
+      "booleanPairArm": "true",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/search?q=status%3Aopen%26%26tier%3Agold%20AND%202%3D2",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":7,\"name\":\"alpha\"}],\"total\":1}"
+    },
+    {
+      "id": "prb2",
+      "arm": "probe",
+      "role": "probe",
+      "booleanPairArm": "false",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/search?q=status%3Aopen%26%26tier%3Agold%20AND%202%3D3",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[],\"total\":0}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "boolean_differential",
+    "param": "q",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/search?q=status%3Aopen%26%26tier%3Agold",
+    "mintBooleanPair": {
+      "baseValue": "status:open&&tier:gold",
+      "param": "q",
+      "style": "numeric"
+    },
+    "claimedDelta": "Paired tautology/contradiction suffixes appended to a filter clause produced a stable structural JSON delta across two rounds."
+  },
+  "claims": [
+    {
+      "kind": "structural_diff",
+      "controlIds": [
+        "ctl1",
+        "ctl2"
+      ],
+      "variantIds": [
+        "prb1",
+        "prb2"
+      ],
+      "minRounds": 2,
+      "minDeltaTokens": 1
+    }
+  ]
+}

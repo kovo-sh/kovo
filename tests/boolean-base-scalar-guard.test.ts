@@ -75,8 +75,8 @@ describe('booleanPairBaseValueRejection (scalar base guard)', () => {
       assert.equal(booleanPairBaseValueRejection(v, 'numeric'), null, v)
   })
 
-  it('numeric style requires a finite numeric literal', () => {
-    for (const v of ['alice', '1e5', '0x1f', '12abc', 'NaN', 'Infinity', '1.']) {
+  it('numeric (unquoted) style requires a numeric literal or bare identifier token', () => {
+    for (const v of ['1e5', '0x1f', '12abc', '1.', 'alice smith', 'alice-smith', '-name', '+1']) {
       assert.equal(
         booleanPairBaseValueRejection(v, 'numeric'),
         'boolean_base_not_numeric_literal',
@@ -102,7 +102,7 @@ describe('mintHostBooleanPair fails closed on non-scalar bases', () => {
       /boolean_base_query_clause.*plain scalar data literal/,
     )
     assert.throws(
-      () => mintHostBooleanPair('alice', { style: 'numeric', oracle: boundOracle }),
+      () => mintHostBooleanPair('12abc', { style: 'numeric', oracle: boundOracle }),
       /boolean_base_not_numeric_literal/,
     )
   })
@@ -110,6 +110,9 @@ describe('mintHostBooleanPair fails closed on non-scalar bases', () => {
   it('still mints numeric and quoted scalar positive controls', () => {
     const n = mintHostBooleanPair('42', { style: 'numeric', oracle: boundOracle })
     assert.ok(n.trueValue.startsWith('42') && n.falseValue.startsWith('42'))
+    for (const id of ['name', 'created_at', 'items.name']) {
+      assert.equal(mintHostBooleanPair(id, { style: 'numeric', oracle: boundOracle }).baseValue, id)
+    }
     const s = mintHostBooleanPair('alice@example.com', {
       style: 'single_quote',
       oracle: boundOracle,
