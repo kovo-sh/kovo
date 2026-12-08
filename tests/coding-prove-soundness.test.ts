@@ -529,7 +529,10 @@ describe('CodingProveHost positive and negative tenancy & RBAC soundness', () =>
     assert.equal(ok.round, 2)
     assert.equal(ok.pathTemplate, '/api/records/:id')
     // Host-minted receipt id binds both rounds' exchanges (engines read `receiptId`, never the raw receipt shape).
-    const rounds = ok.receipt as { round1: { exchangeIds: string[] }; round2: { exchangeIds: string[] } }
+    const rounds = ok.receipt as {
+      round1: { exchangeIds: string[] }
+      round2: { exchangeIds: string[] }
+    }
     const roundIds = [...rounds.round1.exchangeIds, ...rounds.round2.exchangeIds]
     assert.ok(roundIds.length > 0)
     for (const id of roundIds) assert.ok(ok.receiptId?.includes(id), `receiptId binds ${id}`)
