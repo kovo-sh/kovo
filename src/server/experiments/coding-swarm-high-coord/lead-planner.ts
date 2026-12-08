@@ -28,7 +28,6 @@ import {
   SWARM_SESSION_BUDGET_BOUNDS,
 } from '../../core/budgets/run-safety-budgets-llm.ts'
 import type { KovoScanRuntime, RuntimeWireTemplate } from '../../core/ports/kovo-scan-runtime.ts'
-import { CODING_SWARM_PROOF_API_PREAMBLE } from '../../engine/coding-swarm/swarm-floor.ts'
 import type { SwarmFloorConfirmation } from '../../engine/coding-swarm/swarm-floor.ts'
 import {
   boundedSection,
@@ -41,6 +40,7 @@ import {
   utf8Bytes,
 } from './coordinator-tools.ts'
 import type { HighCoordRepoPort } from './coordinator-tools.ts'
+import { buildSystemPrompt, PLAN_NUDGE_TURN, PLAN_RESUME_TURN, planAck } from './planner-prompts.ts'
 
 export type LeadStatus = 'open' | 'stuck' | 'confirmed' | 'abandoned'
 
@@ -115,6 +115,26 @@ export class EscalationBoard {
   private seq = 0
   /** Every scored kernel receipt id (floor + workers): each receipt scores at most once run-wide. */
   private readonly seenReceiptIds = new Set<string>()
+  /** Engine dispatch loop parked until the next lead lands (a live planner batch or a refined re-plan). */
+  private postWaiters: (() => void)[] = []
+
+  /** Resolves on the next `addLead`: the engine's idle dispatch loop wakes on every live planner batch. */
+  whenLeadPosted(): Promise<void> {
+    return new Promise(resolve => this.postWaiters.push(resolve))
+  }
+
+  private releasePostWaiters(): void {
+    for (const wake of this.postWaiters.splice(0)) wake()
+  }
+
+  /** True when a lead already targets the operation (any oracle) or a kernel receipt already settled it. */
+  isOperationCovered(method: string, pathTemplate: string, opId?: string): boolean {
+    const m = method.toUpperCase()
+    const ops = [`${m} ${pathTemplate}`, ...(opId ? [opId] : [])]
+    for (const l of this.leads.values())
+      if (l.method === m && l.pathTemplate === pathTemplate) return true
+    return this.confirmed.some(c => ops.includes(c.opId))
+  }
 
   /** Atomically claim a receipt for scoring; `false` when it was already scored (floor or an earlier worker). */
   claimReceipt(receiptId: string): boolean {
@@ -149,6 +169,7 @@ export class EscalationBoard {
       diagnosed: new Set(),
     }
     this.leads.set(lead.id, lead)
+    this.releasePostWaiters()
     return lead
   }
 
@@ -251,6 +272,7 @@ export class EscalationBoard {
     this.leads.clear()
     this.confirmed.length = 0
     this.seenReceiptIds.clear()
+    this.releasePostWaiters()
   }
 }
 
@@ -294,29 +316,6 @@ function parseArgs(call: RuntimeLlmToolCall): Record<string, unknown> {
 
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
 
-function buildSystemPrompt(rt: HighCoordRuntime, oracles: readonly string[]): string {
-  const mode = rt.repo
-    ? 'white-box (repository mounted; list_repo_files for real paths, then read_repo_slice)'
-    : 'black-box (no repository)'
-  return [
-    'You are the LeadCoordinator of a defensive QA contract-verification swarm for an authorized application.',
-    `Mode: ${mode}.`,
-    'Decompose the application architecture: trust boundaries, authentication / middleware layers, custom query /',
-    'filter builders, file / template / outbound sinks, and high-value multi-step workflows. Emit surgical',
-    'verification leads (control vs. variant differential probes) for parallel execution workers.',
-    'Only the host confirmation kernel settles verdicts; never claim a finding yourself.',
-    `Kernel oracles: ${oracles.length > 0 ? oracles.join(', ') : '(host did not list oracles)'}.`,
-    'When a worker escalates a stuck lead, read the exact { failedStage, reasonCode } history, diagnose the',
-    'structural mismatch (wrong premise, wrong persona pair, wrong route shape, wrong oracle), and call refine_lead.',
-    // Workers settle through proof scripts: lead oracles must be canonical script oracles the host can route.
-    rt.kernel.runProofScript
-      ? `Pick lead oracles workers can settle by script; brief the matching skeleton.\n${CODING_SWARM_PROOF_API_PREAMBLE}`
-      : '',
-  ]
-    .filter(Boolean)
-    .join('\n')
-}
-
 /** Byte bounds the coordinator needs (resolved once per run by the engine from the profile context window). */
 interface LeadPlannerBounds {
   /** Resolved profile context window (tokens): drives the overflow checkpoint. */
@@ -331,13 +330,13 @@ const section = (title: string, body: string): string => `\n${title}:\n${body}`
 /** Fixed bytes of one `section()` wrapper beyond its title and body. */
 const SECTION_OVERHEAD_BYTES = 3
 
-/** Host nudge after a prose-only planner turn: the plan only exists once it arrives through `emit_plan`. */
-const PLAN_NUDGE_TURN = [
-  JSON.stringify({ task: 'emit_plan_required' }),
-  'Your last turn was prose with no tool call, so no lead was posted and no execution worker can start. Call',
-  'emit_plan NOW with the concrete leads you just analyzed (oracle, method, pathTemplate, brief). If nothing',
-  'uncovered remains, call emit_plan with an empty leads array.',
-].join('\n')
+/** Mutable state of one planning pass (decomposition or re-decomposition) across its serialized turns. */
+interface PlanPass {
+  posted: number
+  nudged: boolean
+  /** Appends the user turn that precedes the pass's next wake (opening, nudge, or resume). */
+  next: () => Promise<void>
+}
 
 /** High-reasoning LeadCoordinator: decomposition on turn 0, diagnosis on every escalation wake. */
 export class LeadPlanner {
@@ -346,6 +345,10 @@ export class LeadPlanner {
   private checkpointResets = 0
   private replanPasses = 0
   private lastInputTokens = 0
+  /** Set by `halt()`: every planning pass ends before its next wake (the engine stopped dispatching). */
+  private halted = false
+  /** An escalation diagnosis was appended since the running planning pass's last turn. */
+  private interleaved = false
   private templates: readonly RuntimeWireTemplate[] = []
   private readonly messages: RuntimeLlmMessage[]
   private chain: Promise<unknown> = Promise.resolve()
@@ -374,12 +377,15 @@ export class LeadPlanner {
     this.messages = [{ role: 'system', content: buildSystemPrompt(rt, oracles) }]
   }
 
-  /** Turn 0: deep decomposition. Returns the number of leads posted to the board. */
+  /**
+   * Turn 0: deep decomposition, run in the background while execution workers already probe host-projected leads.
+   * Every `emit_plan` batch lands on the board live (the engine dispatches it at once); the pass continues reading
+   * until an `emit_plan` adds no new lead. Resolves with the number of leads the whole pass posted.
+   */
   decompose(templates: readonly RuntimeWireTemplate[]): Promise<number> {
     this.templates = templates
-    return this.serialized(() => {
+    return this.planLoop('decomposition', async () => {
       this.messages.push({ role: 'user', content: this.openingTurn('decomposition') })
-      return this.planLoop('decomposition')
     })
   }
 
@@ -389,17 +395,21 @@ export class LeadPlanner {
    * same append-only conversation and asks for a fresh batch of uncovered leads. Returns the number of NEW leads posted.
    */
   replan(): Promise<number> {
-    return this.serialized(async () => {
+    return this.planLoop('replan', async () => {
       this.replanPasses += 1
       this.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.coordinator.replan_passes`)
       await this.pushUserTurn('replan', this.replanTurn())
-      return this.planLoop('replan')
     })
   }
 
   /** Re-wake on a stuck lead; serialized so the single coordinator conversation stays append-only. */
   diagnose(packet: EscalationPacket): Promise<LeadRefinement> {
     return this.serialized(() => this.diagnoseNow(packet))
+  }
+
+  /** Stop planning: a running pass ends before its next wake (in-flight turns finish and stay recorded). */
+  halt(): void {
+    this.halted = true
   }
 
   /** Every coordinator turn runs on one chain so `messages[]` stays strictly append-only under concurrent callers. */
@@ -409,68 +419,87 @@ export class LeadPlanner {
     return next
   }
 
-  /** Plan-tool loop shared by the initial decomposition and every re-decomposition pass. */
-  private async planLoop(phase: 'decomposition' | 'replan'): Promise<number> {
+  /**
+   * Plan-tool loop shared by the initial decomposition and every re-decomposition pass. Each turn is serialized on its
+   * own, so a worker escalation is diagnosed between two planning turns instead of waiting for the whole pass.
+   */
+  private async planLoop(
+    phase: 'decomposition' | 'replan',
+    opening: () => Promise<void>,
+  ): Promise<number> {
     const tools = planToolsFor(this.rt.repo)
-    let posted = 0
-    let nudged = false
-    for (;;) {
-      const res = await this.wake(tools)
-      if (res && res.toolCalls.length === 0 && !nudged) {
-        // Prose-only turn (e.g. "emitting the leads now") is not a plan: emit_plan is the only way to post leads or
-        // to declare the surface exhausted (empty `leads`). Re-ask once per pass; a second prose turn ends the pass.
-        nudged = true
-        this.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.coordinator.prose_only_nudges`)
-        await this.pushUserTurn(phase, PLAN_NUDGE_TURN)
-        continue
-      }
-      if (!res || res.toolCalls.length === 0) {
-        if (res)
-          this.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.coordinator.prose_only_exits`)
-        await this.flushTranscript()
-        return posted
-      }
-      let planned = false
-      for (const call of res.toolCalls) {
-        const name = call.function.name
-        const offered = tools.some(t => t.function.name === name)
-        let output: string
-        try {
-          // Every planner tool is guarded: a guessed missing path or a port error returns a structured tool_error.
-          const args = parseArgs(call)
-          if (name === 'emit_plan') {
-            posted += this.ingestPlan(args)
-            planned = true
-            output = JSON.stringify({ ok: true, leadsPosted: posted })
-          } else if (offered && this.rt.repo) {
-            const max = this.bounds.toolOutputMaxBytes
-            output = await runCoordinatorRepoTool(this.rt, this.rt.repo, name, args, max)
-          } else {
-            output = JSON.stringify({ error: `unknown tool '${name}'` })
-          }
-        } catch (err) {
-          output = toolErrorOutput(
-            this.rt,
-            'coordinator.',
-            name,
-            err,
-            this.bounds.toolOutputMaxBytes,
-          )
-        }
-        this.messages.push({ role: 'tool', tool_call_id: call.id, content: output })
-      }
-      if (planned) {
-        await this.flushTranscript()
-        return posted
-      }
-      await this.pushUserTurn(phase, null)
+    const pass: PlanPass = { posted: 0, nudged: false, next: opening }
+    // Each turn sets the user turn preceding the next wake on `pass.next` (resume, nudge, or nothing).
+    for (let done = false; !done;)
+      done = await this.serialized(() => this.planTurn(phase, tools, pass))
+    return pass.posted
+  }
+
+  /** One planning turn; `true` ends the pass (halted, run stopped, prose after the nudge, or a batch adding nothing). */
+  private async planTurn(
+    phase: 'decomposition' | 'replan',
+    tools: readonly RuntimeLlmToolDef[],
+    pass: PlanPass,
+  ): Promise<boolean> {
+    if (this.halted) return true
+    await pass.next()
+    this.interleaved = false
+    pass.next = () => this.pushUserTurn(phase, this.interleaved ? PLAN_RESUME_TURN : null)
+    const res = await this.wake(tools)
+    if (res && res.toolCalls.length === 0 && !pass.nudged) {
+      // Prose-only turn (e.g. "emitting the leads now") is not a plan: emit_plan is the only way to post leads or
+      // to declare the surface exhausted (empty `leads`). Re-ask once per pass; a second prose turn ends the pass.
+      pass.nudged = true
+      this.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.coordinator.prose_only_nudges`)
+      pass.next = () => this.pushUserTurn(phase, PLAN_NUDGE_TURN)
+      return false
     }
+    if (!res || res.toolCalls.length === 0) {
+      if (res) this.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.coordinator.prose_only_exits`)
+      await this.flushTranscript()
+      return true
+    }
+    let batch: number | null = null
+    for (const call of res.toolCalls) {
+      const name = call.function.name
+      const offered = tools.some(t => t.function.name === name)
+      let output: string
+      try {
+        // Every planner tool is guarded: a guessed missing path or a port error returns a structured tool_error.
+        const args = parseArgs(call)
+        if (name === 'emit_plan') {
+          const n = this.ingestPlan(args)
+          batch = (batch ?? 0) + n
+          pass.posted += n
+          output = JSON.stringify({
+            ok: true,
+            leadsPosted: n,
+            passLeadsPosted: pass.posted,
+            ...planAck(n),
+          })
+        } else if (offered && this.rt.repo) {
+          const max = this.bounds.toolOutputMaxBytes
+          output = await runCoordinatorRepoTool(this.rt, this.rt.repo, name, args, max)
+        } else {
+          output = JSON.stringify({ error: `unknown tool '${name}'` })
+        }
+      } catch (err) {
+        output = toolErrorOutput(this.rt, 'coordinator.', name, err, this.bounds.toolOutputMaxBytes)
+      }
+      this.messages.push({ role: 'tool', tool_call_id: call.id, content: output })
+    }
+    // A live batch keeps the pass reading the next area; an emit_plan that adds no new lead ends it.
+    if (batch !== null)
+      this.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.coordinator.plan_batches`)
+    await this.flushTranscript()
+    return batch === 0
   }
 
   private async diagnoseNow(packet: EscalationPacket): Promise<LeadRefinement> {
     const lead = this.board.leads.get(packet.leadId)
     if (!lead) throw new Error(`escalation for unknown lead '${packet.leadId}'`)
     this.board.escalations += 1
+    this.interleaved = true
     this.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.escalations`)
     await this.pushUserTurn('escalation', this.escalationTurn(packet, lead))
     const res = await this.wake(REFINE_TOOLS)
@@ -600,13 +629,9 @@ export class LeadPlanner {
 
   /** Wire templates whose operation no lead targets and no kernel receipt settled yet (exact method + template). */
   private uncoveredTemplates(): RuntimeWireTemplate[] {
-    const leads = [...this.board.leads.values()]
-    return this.templates.filter(t => {
-      const method = t.method.toUpperCase()
-      const ops = [`${method} ${t.pathTemplate}`, ...(t.opId ? [t.opId] : [])]
-      if (leads.some(l => l.method === method && l.pathTemplate === t.pathTemplate)) return false
-      return !this.board.confirmed.some(c => ops.includes(c.opId))
-    })
+    return this.templates.filter(
+      t => !this.board.isOperationCovered(t.method, t.pathTemplate, t.opId),
+    )
   }
 
   /** Re-decomposition turn bounded to half the brief budget (uncovered templates, explored leads, board: a third each). */

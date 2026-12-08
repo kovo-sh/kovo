@@ -3,6 +3,9 @@
  * (`reasoningEffort: 'high'`) decomposes the target architecture into surgical verification leads and re-plans
  * stuck leads from exact kernel `{ failedStage, reasonCode }` history, while parallel bulk execution workers
  * (`reasoningEffort: 'medium'`) run the briefs through the host broker and the 2-round confirmation kernel.
+ * Execution never waits on planning: the decomposition runs in the background and posts each `emit_plan` batch
+ * live, while worker waves start at once on host-projected surface leads (wire templates no lead or receipt covers
+ * yet); every wave drains the coordinator batches that landed so far first and tops up with projected leads.
  *
  * Works white-box (`rt.repo`) and black-box (`repo: null`); every confirmation is kernel-settled. The run stops on
  * the operator USD budget (`telemetry.spendUsd()`) or `cfg.maxTurns`. BOTH modes first run the shared deterministic
@@ -20,16 +23,19 @@ import {
   resolveToolOutputMaxBytes,
 } from '../../core/budgets/run-safety-budgets-llm.ts'
 import { readFileSync } from 'node:fs'
+import { resolveRunWorkerConcurrency } from '../../run-safety-budgets.ts'
 import type {
   ExperimentManifest,
   KovoEngine,
   KovoEngineConfig,
   KovoEngineResult,
   KovoScanRuntime,
+  RuntimeWireTemplate,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { registerExperimentEngine } from '../registry.ts'
 import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
 import {
+  FLOOR_DIFFERENTIAL_ORACLE,
   floorSummaryFact,
   isSwarmNonAuthzOracle,
   runSwarmDeterministicFloor,
@@ -77,6 +83,129 @@ function totals(ctx: SwarmContext) {
     distinct2xxOps: ctx.ok2xxOps.size,
     twoXxRate: ctx.sends > 0 ? ctx.sends2xx / ctx.sends : 0,
   }
+}
+
+/** A wire template (broker vault or host `/surface/` projection) awaiting a host-projected verification lead. */
+interface ProjectedTemplate extends RuntimeWireTemplate {
+  readonly personas2xx: readonly string[]
+}
+
+/** Vault + surface wire templates, one per `METHOD template` (live 2xx personas merged), in host order. */
+function surfaceTemplates(rt: HighCoordRuntime): ProjectedTemplate[] {
+  const byOp = new Map<string, ProjectedTemplate>()
+  const add = (t: RuntimeWireTemplate, personas2xx: readonly string[]): void => {
+    if (!t.pathTemplate.startsWith('/')) return
+    const key = `${t.method.toUpperCase()} ${t.pathTemplate}`
+    const prev = byOp.get(key)
+    const merged = [...new Set([...(prev?.personas2xx ?? []), ...personas2xx])]
+    byOp.set(key, { ...(prev ?? t), personas2xx: merged })
+  }
+  for (const t of rt.vault.listTemplates()) add(t, [])
+  for (const t of rt.surface.read()?.templates ?? []) add(t, t.personas2xx)
+  return [...byOp.values()]
+}
+
+/** Worker brief of a host-projected lead: the coordinator has not analyzed the operation yet. */
+function projectedBrief(t: ProjectedTemplate): string {
+  return [
+    'Host-projected surface lead (the coordinator is still decomposing the architecture): start from the wire shape.',
+    'Run a control vs. variant persona differential on this operation, resolving path parameters from live',
+    'responses first. If the observed behavior fits another kernel oracle better, settle that oracle instead;',
+    'call finish when no differential exists.',
+    t.personas2xx.length > 0 ? `Personas with a live 2xx replay: ${t.personas2xx.join(', ')}.` : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
+
+/** A background planning pass, observed without ever leaving its rejection unhandled. */
+interface PlanningPass {
+  done: boolean
+  posted: number
+  error: { readonly err: unknown } | null
+  settled: Promise<void>
+}
+
+function trackPlanning(run: Promise<number>): PlanningPass {
+  const pass: PlanningPass = { done: false, posted: 0, error: null, settled: Promise.resolve() }
+  pass.settled = run
+    .then(
+      n => void (pass.posted = n),
+      (err: unknown) => void (pass.error = { err }),
+    )
+    .finally(() => void (pass.done = true))
+  return pass
+}
+
+/** Leads posted and not yet claimed by a worker wave. */
+const openLeadCount = (board: EscalationBoard): number =>
+  [...board.leads.values()].filter(l => l.status === 'open').length
+
+/**
+ * Concurrent execution + planning. Each iteration tops the open queue up to the pool's worker concurrency with
+ * host-projected leads (coordinator batches already queued go first), runs one worker wave, and when nothing is
+ * open parks until the background planning pass posts its next live batch or ends. A drained queue after a finished
+ * pass starts a re-decomposition; two consecutive empty passes (or the run budget) end the run.
+ */
+async function dispatchWaves(ctx: SwarmContext, planner: LeadPlanner): Promise<EngineStopReason> {
+  const { rt, board } = ctx
+  const pending = surfaceTemplates(rt)
+  // Same registered resolver (and inputs) the worker pool sizes itself with: one wave fills every worker slot.
+  const { concurrency } = resolveRunWorkerConcurrency({
+    budgetUsd: ctx.budgetUsd,
+    approvedHosts: rt.allowedOrigins?.length ?? 1,
+    mountedRepos: rt.repo ? 1 : 0,
+  })
+  const project = (): void => {
+    let open = openLeadCount(board)
+    while (open < concurrency && pending.length > 0) {
+      const t = pending.shift()!
+      if (board.isOperationCovered(t.method, t.pathTemplate, t.opId)) continue
+      const opId = t.opId ? { opId: t.opId } : {}
+      board.addLead({
+        oracle: FLOOR_DIFFERENTIAL_ORACLE,
+        method: t.method,
+        pathTemplate: t.pathTemplate,
+        ...opId,
+        brief: projectedBrief(t),
+      })
+      rt.telemetry.recordCounter('coding_swarm_high_coord.projected_leads')
+      open += 1
+    }
+  }
+  let planning = trackPlanning(planner.decompose(rt.vault.listTemplates()))
+  let emptyStreak = 0
+  const loop = async (): Promise<EngineStopReason> => {
+    for (;;) {
+      if (planning.error) throw planning.error.err
+      const budget = budgetStop(ctx)
+      if (budget !== null) return budget
+      project()
+      if (openLeadCount(board) > 0) {
+        rt.telemetry.recordCounter('coding_swarm_high_coord.worker_waves')
+        await runEscalationSwarm(ctx)
+        continue
+      }
+      if (!planning.done) {
+        await Promise.race([planning.settled, board.whenLeadPosted()])
+        continue
+      }
+      rt.telemetry.recordCounter('coding_swarm_high_coord.leads_planned', planning.posted)
+      emptyStreak = planning.posted > 0 ? 0 : emptyStreak + 1
+      if (emptyStreak >= CONSECUTIVE_EMPTY_PLANS_TO_STOP) return 'planner_exhausted'
+      planning = trackPlanning(planner.replan())
+    }
+  }
+  let stop: EngineStopReason
+  try {
+    stop = await loop()
+  } finally {
+    // No planner turn outlives the run's board: stop the pass, then wait for its in-flight turn to land.
+    planner.halt()
+    await planning.settled
+  }
+  if (planning.error) throw planning.error.err
+  return stop
 }
 
 async function runCodingSwarmHighCoord(
@@ -135,22 +264,7 @@ async function runCodingSwarmHighCoord(
         (messages, sessionId) => syncTranscript(ctx, sessionId, messages),
       )
       ctx.planner = planner
-      // Budget-driven planning loop: every time the lead queue drains with USD / turn budget left, the coordinator
-      // re-decomposes the uncovered surface on the same append-only conversation. Bounded only by `stopReason`
-      // (operator USD / turn budget) or the coordinator itself emitting no new leads on consecutive passes.
-      let leads = await planner.decompose(rt.vault.listTemplates())
-      let emptyStreak = 0
-      for (;;) {
-        rt.telemetry.recordCounter('coding_swarm_high_coord.leads_planned', leads)
-        if (leads > 0) await runEscalationSwarm(ctx)
-        emptyStreak = leads > 0 ? 0 : emptyStreak + 1
-        const budget = budgetStop(ctx)
-        if (budget !== null || emptyStreak >= CONSECUTIVE_EMPTY_PLANS_TO_STOP) {
-          stop = budget ?? 'planner_exhausted'
-          break
-        }
-        leads = await planner.replan()
-      }
+      stop = await dispatchWaves(ctx, planner)
     }
   } finally {
     rt.telemetry.recordCounter(`coding_swarm_high_coord.stop.${stop}`)

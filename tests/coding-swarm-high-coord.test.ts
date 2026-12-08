@@ -20,6 +20,7 @@ import type {
   ProofScriptOutcome,
   RuntimeProveInput,
   RuntimeTranscriptTurn,
+  RuntimeWireTemplate,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import '../src/server/experiments/coding-swarm-high-coord/index.ts'
 import {
@@ -172,6 +173,8 @@ function fakeRuntime(init: {
   readonly repo?: HighCoordRuntime['repo']
   readonly bodyBytes?: number
   readonly proveConfirms?: boolean
+  /** Broker-vault wire templates (each one not floor-confirmed becomes a host-projected worker lead). */
+  readonly templates?: readonly RuntimeWireTemplate[]
 }) {
   const counters: Record<string, number> = {}
   const turns: RuntimeTranscriptTurn[] = []
@@ -231,10 +234,7 @@ function fakeRuntime(init: {
       },
     },
     vault: {
-      listTemplates: () => [
-        { method: 'GET', pathTemplate: '/api/health' },
-        { method: 'GET', pathTemplate: '/api/docs/{id}' },
-      ],
+      listTemplates: () => init.templates ?? [],
       roleDenialCount: () => 0,
     },
     browser: { navigate: async () => ({ status: 200 }) },
@@ -253,6 +253,14 @@ function fakeRuntime(init: {
   return { rt, counters, turns, scripts, proves, sent, flushed: () => flushed }
 }
 
+/** Two vault templates: a parameter-free GET (floor-probed) and a parameterized read (floor-skipped). */
+const VAULT_TEMPLATES: readonly RuntimeWireTemplate[] = [
+  { method: 'GET', pathTemplate: '/api/health' },
+  { method: 'GET', pathTemplate: '/api/docs/{id}' },
+]
+
+const HEALTH_ONLY: readonly RuntimeWireTemplate[] = [VAULT_TEMPLATES[0]!]
+
 const sessionKey = (c: Captured): string =>
   `${c.req.reasoningEffort}|${c.messages[1]?.content ?? ''}`
 
@@ -262,7 +270,7 @@ function routedLlm(handlers: {
     user: string,
     msgs: readonly RuntimeLlmMessage[],
   ) => Promise<RuntimeLlmResponse>
-  readonly worker: (op: string) => Promise<RuntimeLlmResponse>
+  readonly worker: (op: string, msgs: readonly RuntimeLlmMessage[]) => Promise<RuntimeLlmResponse>
 }) {
   const captured: Captured[] = []
   let spend = 0
@@ -276,7 +284,7 @@ function routedLlm(handlers: {
       if (req.reasoningEffort === 'high')
         return handlers.coordinator(lastUser(req.messages), req.messages)
       const head = (req.messages[1]?.content ?? '').split('\n')[0]!.slice('LEAD '.length)
-      return handlers.worker((JSON.parse(head) as { op: string }).op)
+      return handlers.worker((JSON.parse(head) as { op: string }).op, req.messages)
     },
   }
   return { port, captured }
@@ -288,6 +296,15 @@ const planLead = (path: string) => ({
   pathTemplate: path,
   brief: 'Cross-tenant read differential: control as owner, variant as foreign tenant.',
 })
+/** Resolves once `ready()` holds (checked every macrotask); rejects after 3s so a blocked engine fails, never hangs. */
+async function until(what: string, ready: () => boolean): Promise<void> {
+  const deadline = Date.now() + 3000
+  while (!ready()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+    await new Promise(r => setImmediate(r))
+  }
+}
+
 const taskOf = (user: string): { task: string; pass?: number } =>
   JSON.parse(user.split('\n')[0]!) as { task: string; pass?: number }
 const workerOps = (captured: readonly Captured[]): string[] => [
@@ -324,12 +341,12 @@ describe('coding-swarm-high-coord engine', () => {
     const workers = captured.filter(c => c.req.reasoningEffort === 'medium')
     assert.equal(
       coord.length,
-      4,
-      'decomposition + one escalation wake + two empty re-decompositions',
+      5,
+      'live decomposition batch + closing empty batch + one escalation wake + two empty re-decompositions',
     )
     assert.deepEqual(
       coord
-        .slice(2)
+        .slice(3)
         .map(c => (JSON.parse(lastUser(c.messages).split('\n')[0]!) as { task: string }).task),
       ['redecomposition', 'redecomposition'],
     )
@@ -342,7 +359,7 @@ describe('coding-swarm-high-coord engine', () => {
     for (const c of captured)
       assert.equal(c.req.maxOutputTokens, undefined, 'no max_output_tokens cap')
 
-    const wakeLines = lastUser(coord[1]!.messages).split('\n')
+    const wakeLines = lastUser(coord[2]!.messages).split('\n')
     const wake = JSON.parse(wakeLines[0]!) as { task: string; packet: { cause: string } }
     assert.equal(wake.task, 'escalation')
     assert.equal(wake.packet.cause, 'repeated_rejection')
@@ -379,7 +396,7 @@ describe('coding-swarm-high-coord engine', () => {
     assert.ok(res.distinct2xxOps >= 2, 'liveness floor + worker probe')
     assert.equal(
       counters['coding_swarm_high_coord.coordinator_wakes'],
-      4,
+      5,
       'planner.wakes recorded once',
     )
     assert.equal(res.turnsUsed, captured.length)
@@ -434,8 +451,8 @@ describe('coding-swarm-high-coord engine', () => {
     const res = await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5 })
     assert.deepEqual(reads, ['src/routes.ts'])
     assert.equal(res.confirmedCount, 1)
-    // read + emit_plan, then two empty re-decomposition passes once the queue drained.
-    assert.equal(captured.filter(c => c.req.reasoningEffort === 'high').length, 5)
+    // read + live emit_plan + closing empty batch, then two empty re-decomposition passes once the queue drained.
+    assert.equal(captured.filter(c => c.req.reasoningEffort === 'high').length, 6)
   })
 
   it('spills oversized tool output at write time and names the spill file in context', async () => {
@@ -492,7 +509,8 @@ describe('coding-swarm-high-coord engine', () => {
       },
     }
     const { rt, counters } = fakeRuntime({ llm: big })
-    await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5, maxTurns: 4 })
+    // decomposition batch + its concurrent closing turn + three worker turns (the last resumes from the note).
+    await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5, maxTurns: 5 })
     assert.ok((counters['coding_swarm_high_coord.context_checkpoint'] ?? 0) >= 1)
     const resumed = captured.filter(c => c.req.reasoningEffort === 'medium').at(-1)!
     assert.match(resumed.messages[1]!.content!, /context checkpoint/)
@@ -551,7 +569,8 @@ describe('coding-swarm-high-coord engine', () => {
       },
     }
     const { rt, counters } = fakeRuntime({ llm: flood })
-    await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5, maxTurns: 41 })
+    // Two planner turns (live batch + closing empty batch), the rest worker sessions.
+    await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5, maxTurns: 42 })
     const budget = resolveSwarmSessionBriefMaxBytes(
       resolveProfileContextWindow({ model: 'mock/flash' }),
     )
@@ -889,7 +908,7 @@ describe('coding-swarm-high-coord engine', () => {
   })
 
   it('no-LLM run executes the shared floor: cross-persona sends + one kernel prove per 2xx template', async () => {
-    const { rt, counters, proves, sent } = fakeRuntime({ llm: null })
+    const { rt, counters, proves, sent } = fakeRuntime({ llm: null, templates: VAULT_TEMPLATES })
     const res = await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5 })
     assert.deepEqual(
       sent.map(r => `${r.persona} ${r.method} ${r.path}`),
@@ -907,7 +926,7 @@ describe('coding-swarm-high-coord engine', () => {
 
   it('agentic mode keeps the floor confirmation and never re-plans the settled operation', async () => {
     const noLlm = await codingSwarmHighCoordEngine.run(
-      fakeRuntime({ llm: null, proveConfirms: true }).rt,
+      fakeRuntime({ llm: null, proveConfirms: true, templates: HEALTH_ONLY }).rt,
       {
         target: TARGET,
         budgetUsd: 5,
@@ -924,9 +943,14 @@ describe('coding-swarm-high-coord engine', () => {
         },
       ],
     })
-    const { rt, counters } = fakeRuntime({ llm: port, proveConfirms: true })
+    const { rt, counters } = fakeRuntime({ llm: port, proveConfirms: true, templates: HEALTH_ONLY })
     const res = await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5 })
     assert.ok(res.confirmedCount >= noLlm.confirmedCount, 'agentic dominates --no-llm')
+    assert.equal(
+      counters['coding_swarm_high_coord.projected_leads'],
+      undefined,
+      'settled op never projected',
+    )
     assert.equal(res.confirmedByOracle.bola, 1)
     const kickoff = captured.find(c => c.req.reasoningEffort === 'high')!.messages[1]!.content!
     assert.match(kickoff, /rcpt-floor-1/, 'coordinator sees the floor receipt')
@@ -940,7 +964,8 @@ describe('coding-swarm-high-coord engine', () => {
       ),
       'coordinator sees the floor coverage summary (opsProbed / proveCalls)',
     )
-    assert.equal(counters['coding_swarm_high_coord.lead_skipped_already_confirmed'], 1)
+    // The live batch and the closing re-emission both skip the floor-settled operation.
+    assert.equal(counters['coding_swarm_high_coord.lead_skipped_already_confirmed'], 2)
     const brief = captured.find(c => c.req.reasoningEffort === 'medium')!.messages[1]!.content!
     assert.match(brief, /rcpt-floor-1/, 'workers see the floor receipt')
     const leadOps = captured
@@ -1001,21 +1026,34 @@ describe('coding-swarm-high-coord engine', () => {
       },
       worker: async () => reply([tc('finish', { note: 'no differential observed' })]),
     })
-    const { rt, counters } = fakeRuntime({ llm: port })
+    const { rt, counters } = fakeRuntime({ llm: port, templates: VAULT_TEMPLATES })
     const res = await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5 })
     assert.ok(res.spendUsd < 5, 'stopped by the empty-plan streak, not the budget')
     assert.equal(stopReasonFromCounters(counters), 'planner_exhausted')
-    assert.deepEqual(workerOps(captured), ['GET /api/docs/{id}', 'GET /api/items/{id}'])
+    // Host-projected template leads (health, docs) run first; the planner's items lead lands in the replan pass.
+    assert.deepEqual(workerOps(captured), [
+      'GET /api/health',
+      'GET /api/docs/{id}',
+      'GET /api/items/{id}',
+    ])
+    assert.equal(counters['coding_swarm_high_coord.projected_leads'], 2)
     assert.equal(counters['coding_swarm_high_coord.coordinator.replan_passes'], 3)
-    assert.equal(counters['coding_swarm_high_coord.lead_skipped_already_explored'], 2)
+    // Each pass re-emitting only explored leads is its closing (empty) batch.
+    assert.equal(counters['coding_swarm_high_coord.lead_skipped_already_explored'], 5)
     const coord = captured.filter(c => c.req.reasoningEffort === 'high')
-    assert.equal(coord.length, 4, 'decomposition + replan with a new lead + two empty replans')
-    const pass1 = lastUser(coord[1]!.messages)
+    assert.equal(
+      coord.length,
+      6,
+      'decomposition (batch + close) + replan (batch + close) + two empty replans',
+    )
+    const pass1 = lastUser(coord[2]!.messages)
     assert.equal(taskOf(pass1).task, 'redecomposition')
     const uncovered = pass1.split('UNCOVERED WIRE TEMPLATES:')[1]!.split('EXPLORED LEADS:')
-    assert.match(uncovered[0]!, /\/api\/health/, 'untouched template offered as uncovered')
-    assert.doesNotMatch(uncovered[0]!, /\/api\/docs/, 'explored template not offered again')
-    assert.match(uncovered[1]!, /"lead":"lead-1".*"status":"abandoned"/, 'explored lead summarized')
+    assert.doesNotMatch(uncovered[0]!, /\/api\//, 'every template already had a (projected) lead')
+    assert.match(
+      uncovered[1]!,
+      /"lead":"lead-1","oracle":"bola","op":"GET \/api\/health".*"status":"abandoned"/,
+    )
     for (let i = 1; i < coord.length; i += 1) {
       const prev = coord[i - 1]!.messages
       assert.deepEqual(
@@ -1026,7 +1064,7 @@ describe('coding-swarm-high-coord engine', () => {
     }
   })
 
-  it('keeps re-decomposing fresh leads until the USD budget stops the run', async () => {
+  it('keeps streaming fresh live batches until the USD budget stops the run', async () => {
     let fresh = 0
     const { port, captured } = routedLlm({
       coordinator: async () => {
@@ -1040,8 +1078,10 @@ describe('coding-swarm-high-coord engine', () => {
     const res = await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd })
     assert.ok(res.spendUsd >= budgetUsd, 'ran until the operator budget was spent')
     assert.equal(stopReasonFromCounters(counters), 'budget')
-    assert.ok((counters['coding_swarm_high_coord.coordinator.replan_passes'] ?? 0) >= 5)
-    assert.ok(workerOps(captured).length >= 5, 'every re-decomposed batch was executed')
+    // A planner that never runs dry keeps one decomposition pass open; every batch is dispatched while it runs.
+    assert.ok((counters['coding_swarm_high_coord.coordinator.plan_batches'] ?? 0) >= 5)
+    assert.equal(counters['coding_swarm_high_coord.coordinator.replan_passes'], undefined)
+    assert.ok(workerOps(captured).length >= 5, 'every live batch was executed')
   })
 
   it('nudges a prose-only planner turn into emit_plan, then spawns execution workers', async () => {
@@ -1210,6 +1250,157 @@ describe('coding-swarm-high-coord engine', () => {
       assert.equal(ops.length, leadCount)
       assert.equal(sessions.length, leadCount)
     }
+  })
+
+  it('starts workers on host-projected leads while the planner reads, and picks up live emit_plan batches', async () => {
+    const events: string[] = []
+    let projectedHttp = false
+    let liveProof = false
+    let decompositionTurn = 0
+    const { port, captured } = routedLlm({
+      coordinator: async user => {
+        if (taskOf(user).task !== 'initial_decomposition')
+          return reply([tc('emit_plan', { leads: [] })])
+        decompositionTurn += 1
+        events.push(`plan:${decompositionTurn}`)
+        const read = tc('read_repo_slice', { path: 'src/routes.ts', startLine: 1, endLine: 20 })
+        switch (decompositionTurn) {
+          case 1:
+            return reply([read])
+          case 2:
+            // Blocking decompose(): no worker could ever send before the planner's first emit_plan -> timeout.
+            await until('a host-projected worker HTTP send', () => projectedHttp)
+            return reply([read])
+          case 3:
+            return reply([tc('emit_plan', { leads: [planLead('/api/a/{id}')] })])
+          case 4:
+            // The first live batch is executed (kernel proof run) while the decomposition pass is still open.
+            await until('a proof run on the live batch', () => liveProof)
+            return reply([read])
+          case 5:
+            return reply([tc('emit_plan', { leads: [planLead('/api/b/{id}')] })])
+          default:
+            return reply([tc('emit_plan', { leads: [] })])
+        }
+      },
+      worker: async (op, msgs) => {
+        const turn = toolTurns(msgs)
+        events.push(`work:${op}:${turn}`)
+        if (op === 'GET /api/a/{id}' || op === 'GET /api/b/{id}') {
+          if (turn > 0) {
+            liveProof = true
+            return reply([tc('finish', { note: 'kernel rejected the differential' })])
+          }
+          return reply([
+            tc('run_proof_script', {
+              oracle: 'tenancy_canary',
+              script: 'r1',
+              args: { victim: 'alice' },
+            }),
+          ])
+        }
+        if (turn > 0) {
+          projectedHttp = true
+          return reply([tc('finish', { note: 'no differential observed' })])
+        }
+        const path = op.slice('GET '.length).replace('{id}', '1')
+        return reply([tc('http_request', { persona: 'alice', method: 'GET', path })])
+      },
+    })
+    const repo = { rootDir: '/repo', readSlice: async () => 'router.get("/api/a/:id", h)' }
+    const { rt, counters, sent, scripts } = fakeRuntime({
+      llm: port,
+      repo,
+      templates: VAULT_TEMPLATES,
+    })
+    await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5 })
+
+    assert.equal(counters['coding_swarm_high_coord.projected_leads'], 2)
+    assert.ok(
+      sent.some(r => r.path === '/api/docs/1'),
+      'projected worker sent HTTP during planning',
+    )
+    assert.ok(
+      scripts.some(sc => sc.oracle === 'tenancy_canary'),
+      'live batch reached the kernel',
+    )
+    const at = (e: string): number => events.indexOf(e)
+    assert.ok(
+      at('work:GET /api/docs/{id}:0') < at('plan:3'),
+      'workers ran before the first emit_plan',
+    )
+    assert.ok(
+      at('work:GET /api/a/{id}:0') < at('plan:5'),
+      'live batch ran before decomposition ended',
+    )
+    assert.ok(at('work:GET /api/b/{id}:0') > at('plan:5'), 'second live batch dispatched too')
+    // Decomposition: two live batches + its closing empty batch; then two empty re-decomposition passes.
+    assert.equal(counters['coding_swarm_high_coord.coordinator.plan_batches'], 5)
+    assert.equal(counters['coding_swarm_high_coord.leads_planned'], 2)
+    assert.ok((counters['coding_swarm_high_coord.worker_waves'] ?? 0) >= 2)
+    assert.deepEqual(workerOps(captured).sort(), [
+      'GET /api/a/{id}',
+      'GET /api/b/{id}',
+      'GET /api/docs/{id}',
+      'GET /api/health',
+    ])
+    assert.equal(stopReasonFromCounters(counters), 'planner_exhausted')
+    const coord = captured.filter(c => c.req.reasoningEffort === 'high')
+    for (let i = 1; i < coord.length; i += 1) {
+      const prev = coord[i - 1]!.messages
+      assert.deepEqual(
+        coord[i]!.messages.slice(0, prev.length),
+        prev,
+        'coordinator KV prefix preserved',
+      )
+    }
+  })
+
+  it('diagnoses a worker escalation between decomposition turns, then resumes the planning pass', async () => {
+    let counters: Record<string, number> = {}
+    let decompositionTurn = 0
+    const { port, captured } = routedLlm({
+      coordinator: async user => {
+        const t = taskOf(user)
+        if (t.task === 'escalation') {
+          return reply([
+            tc('refine_lead', {
+              leadId: 'lead-1',
+              action: 'abandon',
+              diagnosis: 'premise unavailable',
+            }),
+          ])
+        }
+        if (t.task !== 'initial_decomposition') return reply([tc('emit_plan', { leads: [] })])
+        decompositionTurn += 1
+        if (decompositionTurn === 1)
+          return reply([tc('emit_plan', { leads: [planLead('/api/a/{id}')] })])
+        // Still reading: the worker's escalation is already queued behind this turn, ahead of the next one.
+        await until(
+          'the worker escalation',
+          () => (counters['coding_swarm_high_coord.escalations_dispatched_async'] ?? 0) > 0,
+        )
+        return reply([tc('read_repo_slice', { path: 'src/routes.ts', startLine: 1, endLine: 20 })])
+      },
+      worker: async () => reply([tc('escalate', { note: 'persona pair cannot bind the premise' })]),
+    })
+    const repo = { rootDir: '/repo', readSlice: async () => 'router.get("/api/a/:id", h)' }
+    const fake = fakeRuntime({ llm: port, repo })
+    counters = fake.counters
+    await codingSwarmHighCoordEngine.run(fake.rt, { target: TARGET, budgetUsd: 5 })
+    const tasks = captured
+      .filter(c => c.req.reasoningEffort === 'high')
+      .map(c => taskOf(lastUser(c.messages)).task)
+    assert.deepEqual(tasks, [
+      'initial_decomposition',
+      'initial_decomposition',
+      'escalation',
+      'resume_planning',
+      'redecomposition',
+      'redecomposition',
+    ])
+    assert.equal(counters['coding_swarm_high_coord.lead_abandoned_by_coordinator'], 1)
+    assert.equal(stopReasonFromCounters(counters), 'planner_exhausted')
   })
 
   it('imports nothing from src/server/app/ (promotable into src/server/engine/)', () => {
