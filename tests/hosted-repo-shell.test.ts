@@ -32,10 +32,16 @@ describe('hosted repo shell (single worker shell_exec path)', () => {
       ...(shell.shellSession ? { shellSession: shell.shellSession } : {}),
     })
     try {
-      assert.ok(rt.sandbox, 'white-box hosted runtime exposes sandbox.execBash via the worker shell')
+      assert.ok(
+        rt.sandbox,
+        'white-box hosted runtime exposes sandbox.execBash via the worker shell',
+      )
       await shell.close()
       await shell.close() // idempotent
-      await assert.rejects(shell.shellSession!.shellExec!({ command: 'ls' }, new AbortController().signal), /closed/)
+      await assert.rejects(
+        shell.shellSession!.shellExec!({ command: 'ls' }, new AbortController().signal),
+        /closed/,
+      )
     } finally {
       rt.dispose()
       rmSync(repo, { recursive: true, force: true })
@@ -48,7 +54,10 @@ describe('hosted repo shell (single worker shell_exec path)', () => {
     const shell = createHostedRepoShell({ repoDir: repo, runId: 'cell-abort', signal: ac.signal })
     ac.abort(new Error('cell deadline'))
     try {
-      await assert.rejects(shell.shellSession!.shellExec!({ command: 'ls' }, new AbortController().signal), /closed/)
+      await assert.rejects(
+        shell.shellSession!.shellExec!({ command: 'ls' }, new AbortController().signal),
+        /closed/,
+      )
     } finally {
       await shell.close()
       rmSync(repo, { recursive: true, force: true })
