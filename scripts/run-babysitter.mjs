@@ -14,6 +14,10 @@
  *   cell-done lines (`[cell-done] ...` or `arena-cluster-race.mjs`'s `[arena-cluster] cell-done ...`) with
  *   `status=fail|premature` or `fp=<n>=1+`, `SMOKE_PREFLIGHT_FAIL`, `FAIRNESS_VIOLATION`,
  *   `PREMATURE_NON_BUDGET_STOP`, `TARGET_LIVENESS_LOST`, `TWIN_CELL_FAILED`, and a non-zero child exit.
+ *   Live `[cell-tick]` heartbeats (`scripts/lib/arena-cell-tick.ts`, every `KOVO_CELL_TICK_SEC`) catch a doomed
+ *   cell mid-run: `fp>=1` (twin_fp), `exit127>=--max-exit127` (sandbox_exit127), `t>=--stall-sec` with
+ *   `turns>=--stall-turns` and `prove=0` (zero_prove_stall), `rej>=--reject-cliff` with `conf=0`
+ *   (dominant_reject_cliff). Each (cell, rule) is recorded once.
  * A run that exits 0 with zero anomalies writes `{ verdict: "GREEN", babysitterInvocations: 0 }` and never
  * invokes an LLM.
  *
@@ -24,7 +28,8 @@
  * metadata only (tag, argv, nodes, log path, the redacted trigger line). Its report must hold one JSON verdict:
  *   { "verdict": "CONTINUE|ABORT_SYSTEMIC|ABORT_TWIN_FP", "rootCause", "fileLine", "isKernelFile",
  *     "recommendedFixLease": [..], "fixSummary" }
- * ABORT_* -> surgical abort: SIGTERM (then SIGKILL after `--grace-ms`) to the wrapped child's process group only,
+ * ABORT_* -> surgical abort: when the run was launched in a `systemd-run --user --scope --unit=kovo-run-<tag>` unit
+ * that does not contain the babysitter itself, `systemctl --user stop kovo-run-<tag>.scope` first; then SIGTERM (then SIGKILL after `--grace-ms`) to the wrapped child's process group only,
  * then a sweep that TERMs only processes whose environment carries this exact `KOVO_RUN_TAG` (or, with
  * `--run-dir`, an `arena-race.ts` cmdline naming that run dir) on this host and on every `--nodes` host (ssh).
  * The sweep never touches `kovo-dispatch`, `dispatch-worker` or `claude` processes. Nothing on disk is deleted:
@@ -41,7 +46,7 @@
  * summary. Exit: 0 green (or CONTINUE + child exit 0), 3 aborted, 2 usage, 1 babysitter error, else child's code.
  */
 
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import {
   createWriteStream,
   existsSync,
@@ -69,6 +74,24 @@ export const STRUCTURAL_CODES = Object.freeze([
 ])
 /** Cell completion marker: `[cell-done]` (arena-race) or bare `cell-done` (`[arena-cluster] cell-done ...`). */
 const CELL_DONE_RE = /(?:\[cell-done\]|\bcell-done\b)/
+/** Live `[cell-tick]` heartbeat marker (`scripts/lib/arena-cell-tick.ts` `formatCellTick`). */
+const CELL_TICK_RE = /^\s*\[cell-tick\]\s+(\S+)\s/
+/**
+ * Live stall-detection thresholds (each overridable by its CLI flag): sandbox exit-127 count, the zero-prove stall
+ * window (elapsed seconds AND LLM turns with no prove call), and the rejection count with zero confirmations.
+ */
+export const CELL_TICK_THRESHOLDS = Object.freeze({
+  maxExit127: 3,
+  stallSec: 180,
+  stallTurns: 20,
+  rejectCliff: 15,
+})
+const TICK_THRESHOLD_FLAGS = Object.freeze({
+  '--max-exit127': 'maxExit127',
+  '--stall-sec': 'stallSec',
+  '--stall-turns': 'stallTurns',
+  '--reject-cliff': 'rejectCliff',
+})
 export const ABORT_EXIT_CODE = 3
 export const USAGE_EXIT_CODE = 2
 export const BABYSITTER_ERROR_EXIT_CODE = 1
@@ -86,7 +109,8 @@ const KERNEL_MANIFEST_REL = 'scripts/kernel-manifest.json'
 
 export const USAGE = `Usage: node scripts/run-babysitter.mjs [--tag <run-tag>] [--out <incident.json>] [--nodes <w1,w2>]
     [--run-dir <dir>] [--auto-fix] [--babysit-cmd <shell-cmd>] [--fix-cmd <shell-cmd>] [--model opus|fable]
-    [--grace-ms <ms>] -- <command> [args...]`
+    [--grace-ms <ms>] [--max-exit127 <n>] [--stall-sec <s>] [--stall-turns <n>] [--reject-cliff <n>]
+    -- <command> [args...]`
 
 export class BabysitterUsageError extends Error {}
 
@@ -106,6 +130,7 @@ export function parseArgs(argv) {
     model: 'opus',
   }
   opts.graceMs = SIGKILL_GRACE_MS
+  opts.tickThresholds = { ...CELL_TICK_THRESHOLDS }
   opts.command = argv.slice(sep + 1)
   const flags = argv.slice(0, sep)
   for (let i = 0; i < flags.length; i++) {
@@ -135,6 +160,11 @@ export function parseArgs(argv) {
       opts.graceMs = Number(take())
       if (!Number.isInteger(opts.graceMs) || opts.graceMs < 0)
         throw new BabysitterUsageError('--grace-ms must be a non-negative integer')
+    } else if (Object.hasOwn(TICK_THRESHOLD_FLAGS, flag)) {
+      const n = Number(take())
+      if (!Number.isInteger(n) || n < 1)
+        throw new BabysitterUsageError(`${flag} must be a positive integer`)
+      opts.tickThresholds[TICK_THRESHOLD_FLAGS[flag]] = n
     } else throw new BabysitterUsageError(`unknown flag ${flag}`)
   }
   if (opts.tag) assertTag(opts.tag)
@@ -164,12 +194,44 @@ function parseKv(line) {
   return kv
 }
 
+/** Non-negative integer from a tick token (`200s`, `12`), else NaN (a malformed tick never trips a rule). */
+const tickInt = v => (typeof v === 'string' && /^\d+s?$/.test(v) ? Number.parseInt(v, 10) : NaN)
+
+/**
+ * Classify one live `[cell-tick]` heartbeat. Returns null for a healthy tick, else
+ * `{ kind: 'twin_fp' | 'cell_stall', code, line, cell }`.
+ */
+export function classifyCellTick(line, thresholds = CELL_TICK_THRESHOLDS) {
+  const m = CELL_TICK_RE.exec(line)
+  if (!m) return null
+  const cell = m[1]
+  const kv = parseKv(line)
+  const [t, turns, prove, conf, fp, rej, exit127] = [
+    't',
+    'turns',
+    'prove',
+    'conf',
+    'fp',
+    'rej',
+    'exit127',
+  ].map(k => tickInt(kv[k]))
+  const hit = (kind, code) => ({ kind, code, line, cell })
+  if (fp >= 1) return hit('twin_fp', `tick_fp=${fp}`)
+  if (exit127 >= thresholds.maxExit127) return hit('cell_stall', 'sandbox_exit127')
+  if (t >= thresholds.stallSec && turns >= thresholds.stallTurns && prove === 0)
+    return hit('cell_stall', 'zero_prove_stall')
+  if (rej >= thresholds.rejectCliff && conf === 0) return hit('cell_stall', 'dominant_reject_cliff')
+  return null
+}
+
 /**
  * Classify one output line. Returns null for ordinary output, else `{ kind, code, line }` with kind
- * `twin_fp` | `cell_failed` | `structural_code`.
+ * `twin_fp` | `cell_failed` | `structural_code` | `cell_stall` (live `[cell-tick]`, which also carries `cell`).
  * @param {string} line
+ * @param {typeof CELL_TICK_THRESHOLDS} [thresholds]
  */
-export function classifyLine(line) {
+export function classifyLine(line, thresholds = CELL_TICK_THRESHOLDS) {
+  if (CELL_TICK_RE.test(line)) return classifyCellTick(line, thresholds)
   if (CELL_DONE_RE.test(line)) {
     const kv = parseKv(line)
     const fp = Number(kv.fp)
@@ -247,6 +309,7 @@ export function buildRemoteSweepScript(tag, runDir = '') {
   return [
     `# ${SWEEP_MARKER}`,
     `tag=${shQuote(tag)}; rd=${shQuote(runDir)}; me=$$`,
+    `systemctl --user stop ${shQuote(runScopeUnit(tag))} >/dev/null 2>&1`,
     'for d in /proc/[0-9]*; do p=${d#/proc/}; [ "$p" = "$me" ] && continue',
     'c=$(tr "\\000" " " < "$d/cmdline" 2>/dev/null) || continue',
     `case "$c" in *${SWEEP_MARKER}*|*kovo-dispatch*|*dispatch-worker*|*claude*) continue;; esac`,
@@ -254,6 +317,35 @@ export function buildRemoteSweepScript(tag, runDir = '') {
     'if [ "$hit" = 0 ] && [ -n "$rd" ]; then case "$c" in *arena-race.ts*"$rd"*|*"$rd"*arena-race.ts*) hit=1;; esac; fi',
     '[ "$hit" = 1 ] && kill -TERM "$p" 2>/dev/null && echo "$p"; done; exit 0',
   ].join('\n')
+}
+
+/** Transient `systemd-run --user --scope --unit=kovo-run-<tag>` unit a run may be launched in. */
+export const runScopeUnit = tag => `kovo-run-${tag}.scope`
+
+/**
+ * Stop the run's `kovo-run-<tag>.scope` unit when it is active and does NOT contain this babysitter (stopping our
+ * own scope would kill us before the incident report is written). Absent unit / no user bus / non-Linux ->
+ * `{ stopped: false, reason }` and the caller falls back to the PGID + tag sweep.
+ */
+export function stopRunScope(tag, deps = {}) {
+  const unit = runScopeUnit(tag)
+  const run =
+    deps.run ?? ((cmd, args) => spawnSync(cmd, args, { encoding: 'utf8', timeout: 10_000 }))
+  const readSelfCgroup =
+    deps.readSelfCgroup ??
+    (() => (existsSync('/proc/self/cgroup') ? readFileSync('/proc/self/cgroup', 'utf8') : ''))
+  const active = run('systemctl', ['--user', 'is-active', '--quiet', unit])
+  if (active?.error || active?.status !== 0) return { unit, stopped: false, reason: 'not_active' }
+  if (
+    readSelfCgroup()
+      .split('\n')
+      .some(l => l.endsWith(`/${unit}`))
+  )
+    return { unit, stopped: false, reason: 'babysitter_inside_scope' }
+  const stop = run('systemctl', ['--user', 'stop', unit])
+  if (stop?.error || stop?.status !== 0)
+    return { unit, stopped: false, reason: `stop_failed:${stop?.error?.code ?? stop?.status}` }
+  return { unit, stopped: true, reason: 'stopped' }
 }
 
 /** Local twin of `buildRemoteSweepScript` over `/proc` (absent off Linux: no-op). Returns the TERMed pids. */
@@ -434,6 +526,8 @@ async function consultBabysitter(ctx, attempt, event) {
 /** Surgical abort: TERM -> KILL the wrapped group, then tag-scoped sweeps locally and on every `--nodes` host. */
 async function abortRun(ctx, attempt) {
   const pid = attempt.child.pid
+  const scope = stopRunScope(attempt.runTag)
+  if (scope.stopped) process.stderr.write(`[run-babysitter] stopped ${scope.unit}\n`)
   const groupSignals = []
   if (!attempt.exited && pid && killGroup(pid, 'SIGTERM')) groupSignals.push('SIGTERM')
   if (!attempt.exited && pid) {
@@ -455,7 +549,7 @@ async function abortRun(ctx, attempt) {
       .map(Number)
     nodes.push({ node, exitCode: r.code, error: r.error ?? null, killed })
   }
-  return { groupSignals, localSwept, nodes, artifactsPreserved: true }
+  return { scope, groupSignals, localSwept, nodes, artifactsPreserved: true }
 }
 
 const delay = ms => new Promise(r => setTimeout(r, ms).unref())
@@ -498,11 +592,18 @@ export async function superviseRun(ctx, runTag) {
   ctx.activeChildren.add(child)
 
   let consultPromise = null
+  const seenTicks = new Set() // run-scoped: ticks repeat every period, record each (cell, rule) once
   const onAnomaly = event => {
+    if (event.cell) {
+      const key = `${event.cell}\0${event.kind === 'twin_fp' ? event.kind : event.code}`
+      if (seenTicks.has(key)) return
+      seenTicks.add(key)
+    }
     attempt.anomalies.push({
       kind: event.kind,
       code: event.code,
       line: redactLine(event.line),
+      ...(event.cell ? { cell: event.cell } : {}),
       atMs: Date.now() - started,
     })
     if (consultPromise) return
@@ -527,12 +628,12 @@ export async function superviseRun(ctx, runTag) {
       const lines = buf.split('\n')
       buf = lines.pop() ?? ''
       for (const line of lines) {
-        const ev = classifyLine(line)
+        const ev = classifyLine(line, ctx.tickThresholds)
         if (ev) onAnomaly(ev)
       }
     })
     stream.on('end', () => {
-      const ev = buf ? classifyLine(buf) : null
+      const ev = buf ? classifyLine(buf, ctx.tickThresholds) : null
       if (ev) onAnomaly(ev)
     })
   }
@@ -644,7 +745,7 @@ export function summarize(report) {
   if (v) lines.push(`  root cause: ${v.rootCause || '(none)'} @ ${v.fileLine || '?'}`)
   if (first.abort)
     lines.push(
-      `  abort: group=${first.abort.groupSignals.join('+') || 'already-exited'} swept=${first.abort.localSwept.length} nodes=${first.abort.nodes.length}`,
+      `  abort: scope=${first.abort.scope?.reason ?? 'n/a'} group=${first.abort.groupSignals.join('+') || 'already-exited'} swept=${first.abort.localSwept.length} nodes=${first.abort.nodes.length}`,
     )
   if (report.autoFix) lines.push(`  auto-fix: ${report.autoFix.autoFixStatus}`)
   if (report.attempts.length > 1)
