@@ -6,7 +6,10 @@
  * JSON / GraphQL-variable string) that carries the handle — via the shared protocol request decoder — substitutes the
  * pair's base value, and runs the kernel carrier validator on that full baseline carrier value.
  */
-import { booleanCarrierRejection, type BooleanPairStyle } from '../../kernel/support/boolean-pair.ts'
+import {
+  booleanCarrierRejection,
+  type BooleanPairStyle,
+} from '../../kernel/support/boolean-pair.ts'
 import { walkJsonLeaves } from '../../kernel/wire-leaves.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 

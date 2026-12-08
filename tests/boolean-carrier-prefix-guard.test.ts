@@ -27,12 +27,22 @@ after(async () => {
 })
 
 const DSL_PREFIXES = ['status<>closed and id=', 'space:Main and id:', 'hidden!=true && id=']
-const SCALAR_CARRIERS = ['1', '42', '550e8400-e29b-41d4-a716-446655440000', 'alice@example.com', '2026-12-08']
+const SCALAR_CARRIERS = [
+  '1',
+  '42',
+  '550e8400-e29b-41d4-a716-446655440000',
+  'alice@example.com',
+  '2026-12-08',
+]
 
 describe('booleanCarrierRejection (shared carrier validator)', () => {
   it('rejects a numeric base wrapped in query-DSL syntax and admits the bare literal', () => {
     for (const prefix of DSL_PREFIXES) {
-      assert.equal(booleanCarrierRejection(`${prefix}1`, 'numeric'), 'intentional_query_dsl_slot', prefix)
+      assert.equal(
+        booleanCarrierRejection(`${prefix}1`, 'numeric'),
+        'intentional_query_dsl_slot',
+        prefix,
+      )
       assert.equal(booleanCarrierRejection(`${prefix}1`), 'intentional_query_dsl_slot', prefix)
     }
     assert.equal(booleanCarrierRejection('1', 'numeric'), null)
@@ -41,7 +51,13 @@ describe('booleanCarrierRejection (shared carrier validator)', () => {
   })
 
   it('keeps plain scalar carriers (ids, UUIDs, emails, ISO dates, URLs, names, namespaced refs) admissible', () => {
-    for (const v of [...SCALAR_CARRIERS, 'John Smith', 'https://example.com/a', '2026-12-08T10:00:00Z', 'ns:item_77']) {
+    for (const v of [
+      ...SCALAR_CARRIERS,
+      'John Smith',
+      'https://example.com/a',
+      '2026-12-08T10:00:00Z',
+      'ns:item_77',
+    ]) {
       assert.equal(booleanCarrierRejection(v, 'single_quote'), null, v)
       assert.equal(booleanCarrierRejection(v), null, v)
     }
@@ -58,10 +74,15 @@ describe('booleanPairCarrierRejection (prove-host decoded carrier)', () => {
   })
   it('resolves query, form and JSON carriers enclosing the handle', () => {
     const q = encodeURIComponent(`status<>closed and id=${H}`)
-    assert.equal(booleanPairCarrierRejection(ex(`http://t/s?q=${q}`), H, '1', 'numeric'), 'intentional_query_dsl_slot')
+    assert.equal(
+      booleanPairCarrierRejection(ex(`http://t/s?q=${q}`), H, '1', 'numeric'),
+      'intentional_query_dsl_slot',
+    )
     const form = ex('/s', `q=${q}`, { 'content-type': 'application/x-www-form-urlencoded' })
     assert.equal(booleanPairCarrierRejection(form, H, '1', 'numeric'), 'intentional_query_dsl_slot')
-    const json = ex('/s', JSON.stringify({ filter: { expr: `doc.id:${H}` } }), { 'content-type': 'application/json' })
+    const json = ex('/s', JSON.stringify({ filter: { expr: `doc.id:${H}` } }), {
+      'content-type': 'application/json',
+    })
     assert.equal(booleanPairCarrierRejection(json, H, '1', 'numeric'), 'intentional_query_dsl_slot')
   })
   it('admits a whole-value scalar carrier', () => {
@@ -92,8 +113,14 @@ describe('evaluateQueryDifferentialOracle carrier-prefix bypass (@kernel)', () =
     return {
       vulnClass: 'sqli_boolean' as const,
       baseline: qx('base', `${prefix}1`, HIT),
-      pair1: { trueStep: qx('t1', prefix + a.trueValue, HIT), falseStep: qx('f1', prefix + a.falseValue, MISS) },
-      pair2: { trueStep: qx('t2', prefix + b.trueValue, HIT), falseStep: qx('f2', prefix + b.falseValue, MISS) },
+      pair1: {
+        trueStep: qx('t1', prefix + a.trueValue, HIT),
+        falseStep: qx('f1', prefix + a.falseValue, MISS),
+      },
+      pair2: {
+        trueStep: qx('t2', prefix + b.trueValue, HIT),
+        falseStep: qx('f2', prefix + b.falseValue, MISS),
+      },
     }
   }
 
