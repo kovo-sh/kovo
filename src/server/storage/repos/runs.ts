@@ -23,7 +23,7 @@ import {
   defaultBudgetRequests, defaultBudgetUsd, defaultLabBudgetRequests, defaultMaxRpsPerOrigin,
   defaultPublicBudgetRequests, defaultWorkerConcurrency, defaultWorkerMaxTurns,
   type ApprovalPolicy, type ApprovalScope, type ApprovedEndpointPattern,
-  type CapabilityTier, type Finding, type ReportBody, type RunCommand, type newRun,
+  type CapabilityTier, type Finding, type ReportBody, type RunCommand, type RunCoverageSummary, type newRun,
 } from '../../../domain.ts'
 import { canResumeRun, isTerminalRunStatus } from '../../run-status.ts'
 import {
@@ -550,7 +550,8 @@ export class RunsRepository extends RunsScopeRepository {
     }, input)
   }
 
-  writeReport(run: Run, partial: boolean) {
+  /** `extras.coverageSummary` (C39-W0-E) rides inside `reports.body` JSON: zero schema migrations. */
+  writeReport(run: Run, partial: boolean, extras?: { readonly coverageSummary?: RunCoverageSummary | null }) {
     const snapshot = this.runDetail(run.id)
     const scope = run.candidates.filter(candidate => run.approved.includes(candidate.id))
     const approvedOrigins = new Set(scope.map(asset => asset.origin))
@@ -633,6 +634,7 @@ export class RunsRepository extends RunsScopeRepository {
       confirmedFindings: reportProvenance.confirmedFindings,
       advisories: reportProvenance.advisories,
       gaps,
+      ...(extras?.coverageSummary ? { coverageSummary: extras.coverageSummary } : {}),
     }
 
     return this.session.transaction(() => {

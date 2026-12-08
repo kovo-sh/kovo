@@ -1,0 +1,255 @@
+/**
+ * scripts/lib/kovo-dispatch-kernel-guard.mjs — fail-fast kernel-manifest guard on kovo-dispatch implement jobs.
+ * A job that commits a confirmation-kernel file (scripts/kernel-manifest.json ∪ src/server/kernel/**) without
+ * `allowKernel` / `kernelReview` fails KERNEL_MANIFEST_VIOLATION from the real job-done hook before any merge,
+ * with the branch preserved. Hermetic: temp git repos only.
+ */
+import { describe, test, type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const load = (rel: string) => import(pathToFileURL(join(REPO_ROOT, rel)).href)
+const kg = await load('scripts/lib/kovo-dispatch-kernel-guard.mjs')
+const kd = await load('scripts/kovo-dispatch.mjs')
+
+const GIT_ENV = {
+  ...process.env,
+  GIT_AUTHOR_NAME: 'kg-test',
+  GIT_AUTHOR_EMAIL: 'kg@test.local',
+  GIT_COMMITTER_NAME: 'kg-test',
+  GIT_COMMITTER_EMAIL: 'kg@test.local',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_CONFIG_NOSYSTEM: '1',
+}
+const KERNEL_FILE = 'src/server/evidence-provenance.ts'
+
+function tmp(t: TestContext, prefix: string) {
+  const d = mkdtempSync(join(tmpdir(), prefix))
+  t.after(() => rmSync(d, { recursive: true, force: true }))
+  return d
+}
+
+/** main (with a kernel manifest) + agents/<stream> one commit ahead touching `files`. */
+function setup(t: TestContext, files: string[], { manifest = true } = {}) {
+  const repo = tmp(t, 'kovo-kg-repo-')
+  const git = (...args: string[]) => {
+    const r = spawnSync('git', args, { cwd: repo, encoding: 'utf8', env: GIT_ENV })
+    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
+    return r.stdout.trim()
+  }
+  const write = (file: string, body: string) => {
+    mkdirSync(dirname(join(repo, file)), { recursive: true })
+    writeFileSync(join(repo, file), body)
+  }
+  git('init', '-q', '-b', 'main')
+  write('README.md', 'base\n')
+  if (manifest) write('scripts/kernel-manifest.json', JSON.stringify({ files: [KERNEL_FILE] }))
+  git('add', '-A')
+  git('commit', '-q', '-m', 'base')
+  const base = git('rev-parse', 'HEAD')
+  git('checkout', '-q', '-b', 'agents/feat')
+  for (const f of files) write(f, `export const v = ${JSON.stringify(f)}\n`)
+  git('add', '-A')
+  git('commit', '-q', '-m', 'feat')
+  const tip = git('rev-parse', 'HEAD')
+  git('checkout', '-q', 'main')
+  const job = {
+    stream: 'feat',
+    mode: 'implement',
+    branch: 'agents/feat',
+    baseSha: base,
+    localWorktree: join(repo, 'absent'),
+  }
+  return { repo, git, base, tip, job }
+}
+
+/** Drive the real job-done hook (`runJobDoneWithResume`) with a plan-shaped ctx job. */
+async function jobDone(
+  t: TestContext,
+  s: ReturnType<typeof setup>,
+  planJob: Record<string, unknown>,
+) {
+  const dir = tmp(t, 'kovo-kg-ctx-')
+  const resultsDir = join(dir, 'results')
+  mkdirSync(resultsDir)
+  const ctxJob = {
+    ...s.job,
+    out: null,
+    autoMerge: true,
+    deferMerge: true, // a merge would only be queued: proves the guard stops the job before it
+    ...kg.kernelGuardJobCtx(
+      { mode: 'implement', ...planJob },
+      { kernelReview: false, kernelLane: false },
+    ),
+  }
+  const ctxFile = join(dir, 'ctx.json')
+  writeFileSync(ctxFile, JSON.stringify({ repoRoot: s.repo, resultsDir, jobs: { feat: ctxJob } }))
+  const err: string[] = []
+  const preGate: string[] = []
+  const code = await kd.runJobDoneWithResume(['--ctx', ctxFile], {
+    env: { ...GIT_ENV, JOB_NAME: 'feat', JOB_EXIT: '0' },
+    stderr: { write: (l: string) => err.push(l) },
+    preGateOxfmt: (j: { stream: string }) => preGate.push(j.stream),
+  })
+  assert.equal(code, 0)
+  const result = JSON.parse(readFileSync(join(resultsDir, 'feat.json'), 'utf8'))
+  return { result, err: err.join(''), preGate }
+}
+
+describe('kovo-dispatch kernel-manifest guard (job-done)', () => {
+  test('(a) a non-kernel job touching a kernel-manifest file fails KERNEL_MANIFEST_VIOLATION, branch preserved', async t => {
+    const s = setup(t, [KERNEL_FILE, 'scripts/feature.mjs'])
+    const { result, err, preGate } = await jobDone(t, s, {})
+    assert.equal(result.exit, 1)
+    assert.equal(result.detail, `KERNEL_MANIFEST_VIOLATION files=${KERNEL_FILE}`)
+    assert.equal(result.mergePending, undefined, 'never queued for merge')
+    assert.deepEqual(preGate, [], 'pre-gate oxfmt never runs')
+    assert.match(
+      err,
+      /KERNEL_MANIFEST_VIOLATION job=feat branch=agents\/feat \(preserved\) files=src\/server\/evidence-provenance\.ts/,
+    )
+    assert.equal(s.git('rev-parse', 'agents/feat'), s.tip, 'branch preserved for inspection')
+  })
+
+  test('(a) src/server/kernel/** counts even when absent from the manifest; every offending file is listed', async t => {
+    const s = setup(t, ['src/server/kernel/new-oracle.ts', KERNEL_FILE, 'scripts/feature.mjs'])
+    const { result } = await jobDone(t, s, {})
+    assert.equal(result.exit, 1)
+    assert.equal(
+      result.detail,
+      `KERNEL_MANIFEST_VIOLATION files=${KERNEL_FILE},src/server/kernel/new-oracle.ts`,
+    )
+  })
+
+  test('(b) "allowKernel": true lets the kernel diff through cleanly', async t => {
+    const s = setup(t, [KERNEL_FILE])
+    const { result, err, preGate } = await jobDone(t, s, { allowKernel: true })
+    assert.equal(result.exit, 0, err)
+    assert.equal(result.detail, null)
+    assert.equal(result.mergePending, true)
+    assert.deepEqual(preGate, ['feat'])
+    assert.match(err, /KERNEL_MANIFEST_ALLOWED job=feat files=1 via=allowKernel/)
+  })
+
+  test('(b) the R3-05 lane ("kernelReview": true) allows the kernel diff and still runs the chain', t => {
+    const s = setup(t, [KERNEL_FILE])
+    const ctx = kg.kernelGuardJobCtx(
+      { mode: 'implement', kernelReview: true },
+      { kernelReview: true, kernelLane: true },
+    )
+    assert.equal(ctx.allowKernel, true)
+    const lines: string[] = []
+    const chained: string[] = []
+    const r = kg.runKernelGuardedPreMerge(
+      { ...s.job, ...ctx, allowKernel: false },
+      { repoRoot: s.repo, say: (l: string) => lines.push(l) },
+      (j: { stream: string }) => {
+        chained.push(j.stream)
+        return { ok: true }
+      },
+    )
+    assert.deepEqual(r, { ok: true })
+    assert.deepEqual(chained, ['feat'])
+    assert.match(lines.join('\n'), /via=kernelReview/)
+  })
+
+  test('(c) a non-kernel job touching only normal files passes', async t => {
+    const s = setup(t, ['scripts/feature.mjs', 'tests/feature.test.ts'])
+    const { result, err, preGate } = await jobDone(t, s, {})
+    assert.equal(result.exit, 0, err)
+    assert.equal(result.mergePending, true)
+    assert.deepEqual(preGate, ['feat'])
+    assert.doesNotMatch(err, /KERNEL_MANIFEST/)
+  })
+
+  test('fails closed (never reports clean) when the manifest is missing', async t => {
+    const s = setup(t, ['scripts/feature.mjs'], { manifest: false })
+    const { result } = await jobDone(t, s, {})
+    assert.equal(result.exit, 1)
+    assert.match(result.detail, /^KERNEL_MANIFEST_GUARD_FAILED manifest: /)
+  })
+
+  test('a failing guard short-circuits the pre-merge chain', t => {
+    const s = setup(t, [KERNEL_FILE])
+    let chained = false
+    const r = kg.runKernelGuardedPreMerge(
+      { ...s.job, allowKernel: false },
+      { repoRoot: s.repo },
+      () => {
+        chained = true
+        return { ok: true }
+      },
+    )
+    assert.equal(r.ok, false)
+    assert.deepEqual(r.kernelFiles, [KERNEL_FILE])
+    assert.equal(chained, false)
+  })
+
+  test('ctx: the pre-merge trigger is on for every implement job; read-only jobs are untouched', () => {
+    const off = { kernelReview: false, kernelLane: false }
+    assert.deepEqual(kg.kernelGuardJobCtx({ mode: 'implement' }, off), {
+      kernelReview: true,
+      kernelLane: false,
+      allowKernel: false,
+    })
+    assert.deepEqual(kg.kernelGuardJobCtx({ mode: 'research', allowKernel: true }, off), {
+      ...off,
+      allowKernel: false,
+    })
+  })
+})
+
+describe('kovo-dispatch --allow-kernel / "allowKernel" parsing and plan', () => {
+  const prompt = (p: string) => (p.endsWith('.md') ? 'do the thing\n' : '')
+  const readFile = (p: string) =>
+    p.endsWith('jobs.json')
+      ? JSON.stringify([
+          { stream: 'a', promptFile: 'a.md', allowKernel: true },
+          { stream: 'b', promptFile: 'b.md' },
+        ])
+      : prompt(p)
+
+  test('--allow-kernel sets the run default; per-job "allowKernel" is validated', () => {
+    const opts = kd.parseDispatchArgs(
+      ['--stream', 's', '--prompt-file', 'p.md', '--allow-kernel'],
+      { readFile },
+    )
+    assert.equal(opts.allowKernel, true)
+    assert.equal(
+      kd.parseDispatchArgs(['--stream', 's', '--prompt-file', 'p.md'], { readFile }).allowKernel,
+      false,
+    )
+    const batch = kd.parseDispatchArgs(['--batch', 'jobs.json'], { readFile, cwd: '/x' })
+    assert.equal(batch.jobs[0].allowKernel, true)
+    assert.equal('allowKernel' in batch.jobs[1], false)
+    assert.throws(
+      () => kd.normalizeJob({ stream: 'a', promptFile: 'a.md', allowKernel: 'yes' }),
+      /allowKernel must be a boolean/,
+    )
+  })
+
+  test('buildJobPlan: allowKernel only applies to implement jobs (per-job value wins over the run default)', () => {
+    const ctx = {
+      repoRoot: '/r',
+      headSha: 'a'.repeat(40),
+      worktreeByBranch: new Map(),
+      worktreesDir: '/w',
+      localBranches: new Set(),
+    }
+    const plan = (job: Record<string, unknown>, allowKernel: boolean) =>
+      kd.buildJobPlan(
+        { stream: 's', promptFile: '/p.md', model: 'opus', mode: 'implement', ...job },
+        ctx,
+        { prompt: 'x', pool: 'local', allowKernel },
+      )
+    assert.equal(plan({}, true).allowKernel, true)
+    assert.equal(plan({ allowKernel: false }, true).allowKernel, false)
+    assert.equal(plan({ allowKernel: true }, false).allowKernel, true)
+    assert.equal(plan({ mode: 'research' }, true).allowKernel, false)
+  })
+})

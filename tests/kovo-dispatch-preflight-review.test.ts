@@ -64,6 +64,12 @@ function setup(t: TestContext, stream = 'feat') {
   }
   git(repo, 'init', '-q', '-b', 'main')
   commit(repo, 'scripts/worker-gate.sh', '#!/usr/bin/env bash\nexit 0\n')
+  // job-done's kernel-manifest guard fails closed without a manifest (scripts/lib/kovo-dispatch-kernel-guard.mjs).
+  commit(
+    repo,
+    'scripts/kernel-manifest.json',
+    JSON.stringify({ files: ['src/server/kernel/index.ts'] }),
+  )
   const base = git(repo, 'rev-parse', 'HEAD')
   const branch = `agents/${stream}`
   git(repo, 'worktree', 'add', '-q', '-b', branch, wt, 'main')

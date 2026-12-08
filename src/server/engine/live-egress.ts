@@ -2,6 +2,7 @@
  * C17 Live Broker Egress — HTTP, synchronized race burst, WebSocket transport adapters,
  * verbatim `hostExchangeId` + `arm` recording, and `HostFactLog` mirroring (split from `live-adapters.ts`).
  */
+import { randomUUID } from 'node:crypto'
 import {
   assertNoCrossTenantSelfGrant,
   CROSS_TENANT_SELF_GRANT_BLOCKED_EVENT,
@@ -16,7 +17,9 @@ import {
   type BrokerWebsocketResult,
   type Grant,
 } from '../boundary/transport/broker.ts'
+import type { GraphqlWsSubscriptionPlan } from '../boundary/transport/ws-broker.ts'
 import type { CredentialProvenanceStore } from '../core/auth/credential-provenance.ts'
+import { RUNTIME_PROVE_WS_BUDGETS } from '../core/budgets/run-safety-budgets-transport.ts'
 import { evaluateRequestBudget, unwrapOrThrow } from '../core/fx/index.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
 import {
@@ -65,6 +68,7 @@ import type { PersonaObjectLedger } from './persona-object-ledger.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
 import type { WireTemplateCatalog } from './wire-template-catalog.ts'
 import type { ProveExchangeStamper } from '../verify/coding-prove/prove-exchange-custody.ts'
+import type { CodingProveWsSend } from '../verify/coding-prove/prove-ws-external.ts'
 
 export type V9CsrfMode = 'auto' | 'omit'
 export type V9EngineHttpRequest = EngineHttpRequest & {
@@ -82,11 +86,13 @@ export interface V9WebSocketRequest {
   readonly principalId?: string
   readonly subprotocols?: readonly string[]
   readonly sendMessages?: readonly string[]
+  readonly graphqlSubscription?: GraphqlWsSubscriptionPlan
   readonly maxFrames?: number
   readonly maxBytes?: number
   readonly timeoutMs?: number
 }
-export type V9WebSocketTransport = (req: V9WebSocketRequest) => Promise<BrokerWebsocketResult>
+/** The seam's brokered WebSocket port: exactly `CodingProveHostOptions.sendWebsocket` (sandbox `kovo.ws`). */
+export type V9WebSocketTransport = CodingProveWsSend
 export interface V9WebSocketCapableBroker {
   executeWebSocket?(
     req: BrokerWebsocketRequest,
@@ -308,6 +314,7 @@ export async function executeV9BrokerWebSocket(
       ...(usePersona && req.principalId ? { persona: req.principalId } : {}),
       ...(req.subprotocols ? { subprotocols: [...req.subprotocols] } : {}),
       ...(req.sendMessages ? { sendMessages: [...req.sendMessages] } : {}),
+      ...(req.graphqlSubscription ? { graphqlSubscription: req.graphqlSubscription } : {}),
       ...(req.maxFrames !== undefined ? { maxFrames: req.maxFrames } : {}),
       ...(req.maxBytes !== undefined ? { maxBytes: req.maxBytes } : {}),
       ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
@@ -334,18 +341,110 @@ const hostBreakerHooks = (e: V9EgressCtx): Parameters<typeof sendThroughHostBrea
 const viaHostBreaker = <T>(e: V9EgressCtx, origin: string, send: () => Promise<T>): Promise<T> =>
   sendThroughHostBreaker(e.breaker, origin, hostBreakerHooks(e), send)
 
+/** A refused seam WebSocket request (thrown before any dial); `code` is the structured reason. */
+class V9WebSocketRefused extends Error {
+  readonly code: string
+  constructor(code: string, message: string) {
+    super(message)
+    this.name = 'V9WebSocketRefused'
+    this.code = code
+  }
+}
+
+/** Mirror one brokered WebSocket conversation into the fact log (frames already broker-redacted; secrets stripped). */
+function recordV9WebSocketExchange(
+  e: V9EgressCtx,
+  actor: string | null,
+  res: BrokerWebsocketResult,
+  sentAtMs: number,
+): void {
+  e.metrics.probesSent += 1
+  if (!e.factLog) return
+  const clean = (v: string): string => stripNamedSecrets(v, e.secrets)
+  const framesOf = (dir: 'sent' | 'received'): string =>
+    JSON.stringify(res.frames.filter(f => f.direction === dir).map(f => clean(f.data)))
+  const clock = liveExchangeWallClock({ sentAtMs, durationMs: res.durationMs })
+  const pRec = actor ? e.grant.personas?.get(actor) : undefined
+  e.factLog.recordExchange({
+    exchangeId: `${e.run.id}:ws:${randomUUID()}`,
+    origin: res.origin,
+    method: 'GET',
+    pathAndQuery: res.pathAndQuery,
+    status: res.upgradeStatus,
+    requestHeaders: res.originHeader ? { origin: res.originHeader } : {},
+    rawRequestBody: framesOf('sent'),
+    responseHeaders: Object.fromEntries(
+      Object.entries(res.upgradeHeaders).map(([k, v]) => [k, clean(v)]),
+    ),
+    rawResponseBody: framesOf('received'),
+    actor,
+    actorTenant: pRec?.tenantRef ?? null,
+    actorPrivilege: pRec?.privilege ?? null,
+    sessionRole: 'websocket',
+    durationMs: res.durationMs,
+    startedAt: clock.startedAt,
+    endedAt: clock.endedAt,
+  })
+}
+
+/**
+ * The seam's brokered WebSocket port (`kovo.ws` on the production seam): the run grant's persona auth, the host
+ * timeout breaker (tarpit quarantine), the registered `RUNTIME_PROVE_WS_BUDGETS` envelope (frame / byte caps,
+ * clamped wall clock), socket teardown on run abort or deadline, and a `HostFactLog` record per conversation.
+ * An unconfigured persona is refused before any dial (never silently downgraded to anonymous).
+ */
 export function createV9BrokerWebSocketTransport(e: V9EgressCtx): V9WebSocketTransport | null {
   const broker = e.host.broker as unknown as V9WebSocketCapableBroker
   if (typeof broker.executeWebSocket !== 'function' && typeof broker.probeWebsocket !== 'function')
     return null
-  return async req => {
+  const B = RUNTIME_PROVE_WS_BUDGETS
+  return async (persona, req) => {
     assertRunLimit(e.host, e.run.id, e.metrics, e.deadlineMs)
-    return viaHostBreaker(e, req.origin, () =>
-      executeV9BrokerWebSocket(broker, e.grant, e.host.signal, e.secrets, {
-        ...req,
-        timeoutMs: req.timeoutMs ?? e.breaker.requestTimeoutMs,
+    const actor = persona && persona !== 'anonymous' ? persona : null
+    if (actor && !e.grant.personas?.has(actor)) {
+      throw new V9WebSocketRefused('unknown_persona', `"${actor}" is not a configured run persona`)
+    }
+    const timeoutMs = Math.max(1, Math.min(req.timeoutMs ?? B.defaultTimeoutMs, B.maxTimeoutMs))
+    const signal = AbortSignal.any([
+      e.host.signal,
+      AbortSignal.timeout(timeoutMs + B.admissionGraceMs),
+    ])
+    const sentAtMs = Date.now()
+    const res = await viaHostBreaker(e, req.origin, () =>
+      executeV9BrokerWebSocket(broker, e.grant, signal, e.secrets, {
+        origin: req.origin,
+        path: req.pathAndQuery,
+        originHeader: req.originHeader ?? req.origin,
+        ...(req.headers ? { headers: req.headers } : {}),
+        ...(actor ? { principalId: actor } : {}),
+        ...(req.subprotocols ? { subprotocols: req.subprotocols } : {}),
+        ...(req.sendMessages ? { sendMessages: req.sendMessages } : {}),
+        ...(req.graphqlSubscription ? { graphqlSubscription: req.graphqlSubscription } : {}),
+        maxFrames: B.maxFrames,
+        maxBytes: B.maxBytes,
+        timeoutMs,
       }),
     )
+    const gql = res.graphqlWs?.outcome
+    const frameBudget = res.receivedFrames >= B.maxFrames || gql === 'frame_budget_exhausted'
+    const byteBudget = res.totalBytes >= B.maxBytes || gql === 'byte_budget_exhausted'
+    if (frameBudget || byteBudget) {
+      // Never-silent envelope accounting (secret-free: counts and budget names only).
+      e.host.storage.event(
+        e.run.id,
+        'broker.ws_budget_reached',
+        'WebSocket conversation hit its envelope',
+        {
+          assignmentId: e.assignmentId,
+          frameBudget,
+          byteBudget,
+          receivedFrames: res.receivedFrames,
+          totalBytes: res.totalBytes,
+        },
+      )
+    }
+    recordV9WebSocketExchange(e, actor, res, sentAtMs)
+    return res
   }
 }
 

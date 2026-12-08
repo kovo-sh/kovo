@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import type { AccessPolicySnapshot } from './access-policy.ts'
 import type { CvssV31Components } from './shared/cvss-v31.ts'
+import type { RunCoverageSummary } from './shared/coverage-summary.ts'
+export type { RunCoverageOpenObligation, RunCoverageSummary } from './shared/coverage-summary.ts'
 
 export const id = z.uuid()
 export const shortText = z.string().trim().min(1).max(160)
@@ -1245,6 +1247,8 @@ export interface ReportBody {
   }[]
   findings: Finding[]
   gaps: string[]
+  /** C39-W0-E: plain host coverage summary written by `closeRunSession`; absent on legacy reports. */
+  coverageSummary?: RunCoverageSummary
 }
 
 export const DEFAULT_PROVIDER = {
