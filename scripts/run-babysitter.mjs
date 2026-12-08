@@ -11,8 +11,9 @@
  * Layer 1 ($0 LLM): spawns <command> in its OWN process group (`detached: true`, so `-pid` is exactly the wrapped
  * tree) with a unique `KOVO_RUN_TAG`, tees stdout/stderr to the console and a log under the kovo scratch dir
  * (`$KOVO_TMPDIR`, default `~/.cache/kovo/tmp`, never `/tmp`) and classifies every line as it streams:
- *   `[cell-done] ... status=fail|premature`, `[cell-done] ... fp=<n>=1+`, `SMOKE_PREFLIGHT_FAIL`,
- *   `FAIRNESS_VIOLATION`, `PREMATURE_NON_BUDGET_STOP`, `TARGET_LIVENESS_LOST`, and a non-zero child exit.
+ *   cell-done lines (`[cell-done] ...` or `arena-cluster-race.mjs`'s `[arena-cluster] cell-done ...`) with
+ *   `status=fail|premature` or `fp=<n>=1+`, `SMOKE_PREFLIGHT_FAIL`, `FAIRNESS_VIOLATION`,
+ *   `PREMATURE_NON_BUDGET_STOP`, `TARGET_LIVENESS_LOST`, `TWIN_CELL_FAILED`, and a non-zero child exit.
  * A run that exits 0 with zero anomalies writes `{ verdict: "GREEN", babysitterInvocations: 0 }` and never
  * invokes an LLM.
  *
@@ -64,7 +65,10 @@ export const STRUCTURAL_CODES = Object.freeze([
   'FAIRNESS_VIOLATION',
   'PREMATURE_NON_BUDGET_STOP',
   'TARGET_LIVENESS_LOST',
+  'TWIN_CELL_FAILED',
 ])
+/** Cell completion marker: `[cell-done]` (arena-race) or bare `cell-done` (`[arena-cluster] cell-done ...`). */
+const CELL_DONE_RE = /(?:\[cell-done\]|\bcell-done\b)/
 export const ABORT_EXIT_CODE = 3
 export const USAGE_EXIT_CODE = 2
 export const BABYSITTER_ERROR_EXIT_CODE = 1
@@ -166,7 +170,7 @@ function parseKv(line) {
  * @param {string} line
  */
 export function classifyLine(line) {
-  if (line.includes('[cell-done]')) {
+  if (CELL_DONE_RE.test(line)) {
     const kv = parseKv(line)
     const fp = Number(kv.fp)
     if (Number.isInteger(fp) && fp >= 1) return { kind: 'twin_fp', code: `fp=${fp}`, line }
@@ -328,7 +332,7 @@ whether the remaining cells are worth waiting for. The run is still LIVE unless 
 
 ## Rules
 - Inspect the log and any \`kovo.sqlite\` / report JSON only through short structured queries (grep for
-  \`[cell-done]\`, counters, reason codes, \`top_rejected_attempts\` tuples). Never print raw HTTP bodies, probe
+  \`cell-done\`, counters, reason codes, \`top_rejected_attempts\` tuples). Never print raw HTTP bodies, probe
   strings, tokens, cookies, or keys. Do not edit, kill, or delete anything.
 - \`CONTINUE\`: an isolated flake (one transient cell, infra blip) that does not doom the remaining cells.
 - \`ABORT_SYSTEMIC\`: a shared root cause that will fail the remaining cells too (pipeline bug, misconfiguration,

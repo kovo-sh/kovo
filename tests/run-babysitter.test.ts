@@ -35,7 +35,8 @@ fs.writeFileSync(path.join(dir, 'kovo.sqlite'), 'forensics')
 const sleeper = spawn('sleep', ['30'], { stdio: 'ignore' })
 fs.writeFileSync(path.join(dir, 'pids-' + process.env.KOVO_RUN_TAG + '.json'), JSON.stringify([process.pid, sleeper.pid]))
 const first = fixed || mode === 'green' ? 'status=pass fp=0' : mode === 'fp' ? 'status=pass fp=1' : 'status=fail fp=0'
-console.log('[cell-done] cell=1 app=alpha ' + first + ' tag=' + process.env.KOVO_RUN_TAG)
+if (mode === 'arena') console.log(process.env.CHILD_FIRST_LINE)
+else console.log('[cell-done] cell=1 app=alpha ' + first + ' tag=' + process.env.KOVO_RUN_TAG)
 const gap = mode === 'green' || mode === 'flake' || fixed ? 200 : 20000
 setTimeout(() => { console.log('[cell-done] cell=2 app=beta status=pass fp=0'); sleeper.kill(); process.exit(0) }, gap)
 `
@@ -116,6 +117,12 @@ const calls = (dir: string) =>
         .map(l => JSON.parse(l))
     : []
 
+/** Exact `foundry/scripts/arena-cluster-race.mjs` progress lines (bare `cell-done`, `[arena-cluster]` prefix). */
+const ARENA_FAIL_LINE =
+  '[arena-cluster] cell-done coding-swarm-minimal@xwiki-clean (kovo-worker-2): confirmed=0 fp=0 $0.03 (163s) status=fail'
+const ARENA_PREMATURE_FP_LINE =
+  '[arena-cluster] cell-done coding-swarm-high-coord@grafana-clean (kovo-worker-3): confirmed=0 fp=1 $0.07 (718s) status=premature'
+
 describe('run-babysitter pure helpers', () => {
   it('classifies cell failures, twin FPs and structural codes; ignores green cells', () => {
     assert.equal(bs.classifyLine('[cell-done] cell=1 status=pass fp=0'), null)
@@ -124,6 +131,30 @@ describe('run-babysitter pure helpers', () => {
     assert.equal(bs.classifyLine('[cell-done] cell=3 status=pass fp=2').kind, 'twin_fp')
     assert.equal(bs.classifyLine('INCONCLUSIVE (FAIRNESS_VIOLATION: x)').code, 'FAIRNESS_VIOLATION')
     assert.equal(bs.classifyLine('cell beta TARGET_LIVENESS_LOST').kind, 'structural_code')
+    assert.equal(bs.classifyLine('INCONCLUSIVE (TWIN_CELL_FAILED)').code, 'TWIN_CELL_FAILED')
+  })
+
+  it('classifies arena-cluster `[arena-cluster] cell-done ...` lines (no brackets around cell-done)', () => {
+    assert.deepEqual(bs.classifyLine(ARENA_FAIL_LINE), {
+      kind: 'cell_failed',
+      code: 'status=fail',
+      line: ARENA_FAIL_LINE,
+    })
+    assert.deepEqual(bs.classifyLine(ARENA_PREMATURE_FP_LINE), {
+      kind: 'twin_fp',
+      code: 'fp=1',
+      line: ARENA_PREMATURE_FP_LINE,
+    })
+    assert.equal(
+      bs.classifyLine(
+        '[arena-cluster] cell-done coding-swarm-minimal@xwiki-clean (kovo-worker-2): confirmed=0 fp=0 $0.03 (163s) status=pass',
+      ),
+      null,
+    )
+    assert.equal(
+      bs.classifyLine('[arena-cluster] waiting status=fail fp=0 (no completed cell)'),
+      null,
+    )
   })
 
   it('parses fenced / wrapped verdicts and fails closed on a missing isKernelFile', () => {
@@ -216,6 +247,25 @@ describe('run-babysitter end-to-end (dummy multi-cell child, stub babysitter)', 
     assert.equal(calls(dir)[0].trigger, 'twin_fp')
     assert.ok(r.report.attempts[0].abort)
   })
+
+  for (const [name, line, trigger] of [
+    ['status=fail', ARENA_FAIL_LINE, 'cell_failed'],
+    ['status=premature fp=1', ARENA_PREMATURE_FP_LINE, 'twin_fp'],
+  ] as const) {
+    it(`arena-cluster \`cell-done ... ${name}\` -> immediate wake while later cells still run`, async () => {
+      const dir = setup()
+      const r = await runBabysitter(dir, 'arena', [], {
+        STUB_VERDICT: 'ABORT_SYSTEMIC',
+        CHILD_FIRST_LINE: line,
+      })
+      assert.equal(r.code, bs.ABORT_EXIT_CODE)
+      assert.ok(r.ms < 15000, `woke early (${r.ms}ms), not after cell #2`)
+      assert.equal(r.report.babysitterInvocations, 1)
+      assert.equal(calls(dir)[0].trigger, trigger)
+      assert.equal(r.report.attempts[0].anomalies[0].line, line)
+      assert.doesNotMatch(readFileSync(r.report.attempts[0].logPath, 'utf8'), /cell=2/)
+    })
+  }
 
   it('isolated flake CONTINUE -> run finishes cleanly, no abort', async () => {
     const dir = setup()
