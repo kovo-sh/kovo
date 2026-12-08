@@ -195,6 +195,8 @@ describe('arena scorecard', () => {
     turns: 20,
     spendUsd,
     wallSec: 90,
+    failedCells: 0,
+    twinFailedCells: 0,
   })
 
   it('vetoes any engine with a clean-twin FP even when it has the most confirmations', () => {

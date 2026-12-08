@@ -43,6 +43,14 @@ import type {
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import {
+  arenaExitCode,
+  buildScoreRows,
+  failedCellResult,
+  formatArenaScorecard,
+  type ArenaCellOutcome,
+  type ArenaScoreRow,
+} from './lib/arena-scoring.ts'
+import {
   ArenaUsageError,
   buildArenaCellTelemetry,
   createArenaTranscriptSink,
@@ -74,6 +82,8 @@ interface WarmFarmTopologyLib {
   homeNodeFor(topology: unknown, target: string): string | null
 }
 
+export { buildScoreRows, formatArenaScorecard, type ArenaScoreRow } from './lib/arena-scoring.ts'
+
 export const DEFAULT_ENGINE_ID = 'default'
 const DEFAULT_BUDGET_USD = 4
 const ROOT = resolve(fileURLToPath(import.meta.url), '../..')
@@ -100,18 +110,6 @@ export interface ArenaOptions {
   dryRun: boolean
   local: boolean
   out: string | null
-}
-
-export interface ArenaScoreRow {
-  engineId: string
-  confirmed: number
-  nonAuthz: number
-  twinFp: number
-  twoXxRate: number
-  distinct2xxOps: number
-  turns: number
-  spendUsd: number
-  wallSec: number
 }
 
 export interface ArenaStep {
@@ -342,72 +340,6 @@ export function buildArenaPlan(
   )
 }
 
-/** Fold per-cell engine results into one row per engine; confirmations on twins count only as TWIN_FP. */
-export function buildScoreRows(
-  results: readonly KovoEngineResult[],
-  twins: readonly string[],
-): ArenaScoreRow[] {
-  const twinSet = new Set(twins)
-  const rows = new Map<string, ArenaScoreRow & { rateSum: number; cells: number }>()
-  for (const r of results) {
-    const row = rows.get(r.engineId) ?? {
-      engineId: r.engineId,
-      confirmed: 0,
-      nonAuthz: 0,
-      twinFp: 0,
-      twoXxRate: 0,
-      distinct2xxOps: 0,
-      turns: 0,
-      spendUsd: 0,
-      wallSec: 0,
-      rateSum: 0,
-      cells: 0,
-    }
-    if (twinSet.has(r.target)) row.twinFp += r.confirmedCount
-    else {
-      row.confirmed += r.confirmedCount
-      row.nonAuthz += r.nonAuthzConfirmedCount
-      row.distinct2xxOps += r.distinct2xxOps
-      row.rateSum += r.twoXxRate
-      row.cells += 1
-    }
-    row.turns += r.turnsUsed
-    row.spendUsd += r.spendUsd
-    row.wallSec += r.elapsedSec
-    rows.set(r.engineId, row)
-  }
-  return [...rows.values()].map(({ rateSum, cells, ...row }) => ({
-    ...row,
-    twoXxRate: cells > 0 ? rateSum / cells : 0,
-  }))
-}
-
-/** Markdown scorecard + strict 0 clean-twin FP veto (a vetoed engine can never win). */
-export function formatArenaScorecard(rows: readonly ArenaScoreRow[]): string {
-  const head =
-    '| ENGINE | CONFIRMED | NON_AUTHZ | TWIN_FP | 2XX% | OPS | TURNS | $/FINDING | WALL_S |'
-  const lines = [head, '|---|---:|---:|---:|---:|---:|---:|---:|---:|']
-  for (const r of rows) {
-    const perFinding = r.confirmed > 0 ? (r.spendUsd / r.confirmed).toFixed(2) : '—'
-    const fp = r.twinFp > 0 ? `${r.twinFp} VETO` : '0'
-    lines.push(
-      `| ${r.engineId} | ${r.confirmed} | ${r.nonAuthz} | ${fp} | ${(r.twoXxRate * 100).toFixed(1)} | ${r.distinct2xxOps} | ` +
-        `${r.turns} | ${perFinding} | ${Math.round(r.wallSec)} |`,
-    )
-  }
-  const eligible = rows.filter(r => r.twinFp === 0)
-  const winner = [...eligible].sort(
-    (a, b) => b.confirmed - a.confirmed || a.spendUsd - b.spendUsd,
-  )[0]
-  const vetoed = rows.filter(r => r.twinFp > 0).map(r => r.engineId)
-  lines.push('')
-  if (vetoed.length > 0) lines.push(`veto (clean-twin FP > 0): ${vetoed.join(', ')}`)
-  lines.push(
-    winner ? `winner: ${winner.engineId} (0 twin FP)` : 'winner: none (every engine vetoed)',
-  )
-  return lines.join('\n')
-}
-
 const RESULT_FIELDS = [
   'confirmedCount',
   'nonAuthzConfirmedCount',
@@ -509,9 +441,12 @@ export function settleOrStrand<T>(work: Promise<T>, label: string): Promise<T> {
 /** A failed in-process cell, carrying its own teardown failures so the race records both. */
 export class ArenaCellFailure extends Error {
   readonly teardownErrors: readonly string[]
-  constructor(cause: unknown, teardownErrors: readonly string[]) {
+  /** Spend the runtime metered before the failure (never zeroed: a crash is not a free cell). */
+  readonly spendUsd: number
+  constructor(cause: unknown, teardownErrors: readonly string[], spendUsd = 0) {
     super(cause instanceof Error ? cause.message : String(cause), { cause })
     this.teardownErrors = teardownErrors
+    this.spendUsd = spendUsd
   }
 }
 
@@ -605,6 +540,7 @@ export async function runExperimentStep(
   } catch (error) {
     outcome = { error }
   }
+  const spentBeforeTeardown = rt.telemetry.spendUsd()
   const teardownErrors = await runCellTeardown(cellId, [
     ['dispose', () => rt.dispose()],
     ['transcript close', () => transcript.close()],
@@ -612,7 +548,7 @@ export async function runExperimentStep(
   ])
   if ('error' in outcome) {
     if (outcome.error instanceof ArenaUsageError) throw outcome.error
-    throw new ArenaCellFailure(outcome.error, teardownErrors)
+    throw new ArenaCellFailure(outcome.error, teardownErrors, spentBeforeTeardown)
   }
   const { result, counters } = outcome
   const telemetry = buildArenaCellTelemetry({
@@ -701,21 +637,6 @@ function runStep(step: ArenaStep): KovoEngineResult {
   return resultFromBenchJson(step, JSON.parse(read.stdout))
 }
 
-function failedCellResult(step: ArenaStep, elapsedSec: number): KovoEngineResult {
-  return {
-    engineId: step.engineId,
-    target: step.target,
-    confirmedCount: 0,
-    nonAuthzConfirmedCount: 0,
-    confirmedByOracle: {},
-    distinct2xxOps: 0,
-    twoXxRate: 0,
-    turnsUsed: 0,
-    spendUsd: 0,
-    elapsedSec,
-  }
-}
-
 export async function main(argv: readonly string[] = process.argv.slice(2)): Promise<number> {
   try {
     const opts = parseArenaArgs(argv)
@@ -744,7 +665,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       return 0
     }
     for (const s of plan) if (s.benchCmd === null) experimentTargetUrl(opts, s.target)
-    const results: KovoEngineResult[] = []
+    const results: ArenaCellOutcome[] = []
     const errors: ArenaCellError[] = []
     const preflight = new Map<string, SmokePreflightRecord>()
     // Checkpoint the result doc after every cell so finished cell summaries survive any later abort.
@@ -800,13 +721,14 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
         errors.push({ engineId: s.engineId, target: s.target, error: msg })
         for (const error of err instanceof ArenaCellFailure ? err.teardownErrors : [])
           errors.push({ engineId: s.engineId, target: s.target, error: `teardown ${error}` })
-        results.push(failedCellResult(s, (Date.now() - started) / 1000))
+        const spent = err instanceof ArenaCellFailure ? err.spendUsd : 0
+        results.push(failedCellResult(s, (Date.now() - started) / 1000, spent))
       }
       checkpoint(false)
     }
     const rows = checkpoint(true)
     console.log(formatArenaScorecard(rows))
-    return rows.some(r => r.twinFp > 0) ? 1 : 0
+    return arenaExitCode(rows)
   } catch (err) {
     console.error(`arena-race: ${(err as Error).message}`)
     return err instanceof ArenaUsageError ? 2 : 1
