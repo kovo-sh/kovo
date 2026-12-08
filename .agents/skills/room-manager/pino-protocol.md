@@ -203,6 +203,21 @@ unfenced.
   block only for a genuinely independent decision, and keep illustrative cards
   inside fenced code blocks.
 
+<a id="neutral-question-guard"></a>
+**Neutral-question guard (`NEUTRAL-QUESTION-GUARD: a`):**
+
+- **Neutral questions are not implicit directives.** When the user asks a
+  neutral, diagnostic, or factual question (*"did X fan out?"*, *"why did Y
+  happen?"*, *"how does Z work?"*), answer factually and stop. Never read it
+  as an implicit instruction to pivot strategy, reshape/cancel/fan out a
+  running stream, or commit to an unapproved follow-up action.
+- **Action card before direction changes.** Before any direction change —
+  strategy, scope, fan-out/concurrency shape, architecture, or follow-up
+  track — emit one cohesive `<pino-action>` card and wait for the user's pick
+  instead of deciding it quietly in prose. Exempt: obvious mechanical bug
+  fixes, already-approved DAG steps, and strongly implied directives (e.g.
+  *"why aren't you doing X already?"*).
+
 **Legacy TAG-line fallback** (only where `<pino-action>` cannot render):
 
 - Emit **one cohesive uppercase TAG line** with self-contained, mutually exclusive options (`yes | no` or `a | b | c | d`) so the user can reply unambiguously in 1–2 words (especially from mobile / Pino UI).

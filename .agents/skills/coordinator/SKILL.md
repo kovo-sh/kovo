@@ -138,3 +138,4 @@ then merge via `scripts/merge-stream.sh`. Exact recipe:
    merge starts its Red-Blue loop now. Promoting a Wave 2 challenger? **Read the arena `fairness:` block first.**
 8. Nothing actionable? **`swarm_wait(since=<last_seq>)` only (B1); speak only on change (B2); `DECISION:` lines
    (M1); recall before re-asking (M2); `HANDOFF-READY` on request (M3).**
+9. Neutral/diagnostic question? **Answer factually and stop; `<pino-action>` card before any direction change (`NEUTRAL-QUESTION-GUARD`).**
