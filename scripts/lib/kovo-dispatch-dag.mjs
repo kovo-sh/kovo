@@ -47,6 +47,7 @@ import {
 import { opusFindingsOf, p0Findings } from './kovo-dispatch-velocity.mjs'
 import { leaseGlobsOverlap } from './kovo-dispatch-greening.mjs'
 import { auditNodeLease } from './kovo-dispatch-dag-lease.mjs'
+import { OPS_MODE } from './dispatch-ops-mode.mjs'
 export {
   DAG_LEASE_LEDGER_FILES,
   auditLeaseFiles,
@@ -124,6 +125,10 @@ function parseDagEntry(raw, where, { baseDir, normalizeJob, UsageError }) {
   const id = raw.id ?? job.stream
   if (typeof id !== 'string' || !ID_RE.test(id))
     throw new UsageError(`${where}: invalid id ${JSON.stringify(id)}`)
+  if (job.mode === OPS_MODE && raw.autoMerge)
+    throw new UsageError(
+      `${where} (${id}): autoMerge does not apply to mode ops (no commits, never merges)`,
+    )
   const lease =
     raw.lease === undefined ? undefined : parseLease(raw.lease, `${where} (${id})`, UsageError)
   const deps = [...new Set(dependsOn)]

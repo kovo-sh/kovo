@@ -69,13 +69,18 @@ node scripts/kovo-dispatch.mjs --stream "$STREAM" --prompt-file "$BRIEF" [--auto
 # final result text written locally to --out (also from a remote node)
 node scripts/kovo-dispatch.mjs --stream "$STREAM" --prompt-file "$BRIEF" --mode research --out "$OUT"
 
+# Live ops: SSH w1..w3 / Docker / SQLite / VM / verify-flip-gates.sh / arena-cluster-race.mjs
+# (under run-babysitter.mjs): Bash,Read,Grep,Glob (never Edit/Write), ALWAYS local, current
+# checkout (no worktree, no bundle, no commits); not with --auto-merge/--enqueue-merge/--kernel-review
+node scripts/kovo-dispatch.mjs --stream "$SLUG" --prompt-file "$BRIEF" --mode ops --out "$OUT"
+
 # Independent R3-05 kernel review in a FRESH Opus session (read-only; run from the
 # branch's worktree so HEAD is the reviewed tree)
 node scripts/kovo-dispatch.mjs --stream "review-$STREAM" --prompt-file "$BRIEF" --mode review --out "$OUT"
 
 # Parallel wave: ONE background task, ONE summary table
 node scripts/kovo-dispatch.mjs --batch jobs.json [--auto-merge] [--timeout-sec 5400]
-#   jobs.json = [{"stream","promptFile","model"?: "opus"|"fable","mode"?: "implement"|"research"|"review","out"?}]
+#   jobs.json = [{"stream","promptFile","model"?: "opus"|"fable","mode"?: "implement"|"research"|"review"|"ops","out"?}]
 ```
 
 - `--model opus` (default) pins `claude-opus-5-5`; `--model fable` pins `claude-fable-5-2` (`claude -p --model
@@ -97,8 +102,11 @@ node scripts/kovo-dispatch.mjs --batch jobs.json [--auto-merge] [--timeout-sec 5
   available for non-Claude jobs and debugging, but room and coordinator dispatches of Claude Code workers go
   through `kovo-dispatch.mjs`.
 - Run dispatches as background tasks.
-- `--mode research` never writes into `$REPO`: on escalation its `.kovo-handoff.json` lands outside the repo
-  (`$KOVO_DISPATCH_RESEARCH_HANDOFF_DIR`, default `$TMPDIR/kovo-research-handoffs/`; the path is printed on stderr).
+- `--mode research` / `--mode ops` never write their handoff into `$REPO`: on escalation `.kovo-handoff.json` lands
+  outside the repo (`$KOVO_DISPATCH_RESEARCH_HANDOFF_DIR`, default `$TMPDIR/kovo-research-handoffs/`; path on stderr).
+- **Live ops route to `--mode ops` by default** (Tier 1 Claude Code `opus`): SSH, Docker, SQLite, VM,
+  `verify-flip-gates.sh`, benchmark race runners, cluster diagnostics. `invoke_subagent(typeName: "self")` is the
+  fallback ONLY when the ops job exits `42` or is quota-gated (exit `3`).
 - **Never** call `claude -p` directly and **never** pass `--fallback-model`.
 
 ## 4. Bridge guarantees (`scripts/dispatch-worker.mjs`)
@@ -110,7 +118,7 @@ The per-node engine under every Tier 1 job is a hard no-`opus-4-8`-fallback brid
   never passed; `cwd` is the worker worktree; the prompt goes on stdin.
 - **Mode flags:** `implement` -> `--permission-mode bypassPermissions`; `review` and `research` -> `--safe-mode
   --tools "Read,Grep,Glob"` (read-only, no Worker Velocity preamble, skips the ~26k hook/CLAUDE.md cache
-  overhead); all add `--no-session-persistence --model opus --output-format stream-json --verbose`.
+  overhead); `ops` -> `--permission-mode bypassPermissions --tools "Bash,Read,Grep,Glob"` (no Edit/Write); all add `--no-session-persistence --model opus --output-format stream-json --verbose`.
 - **`--mode research`** targets any repo directory (typically the main checkout; no scratch worktree) and never
   writes into it: its handoff record goes to `$KOVO_DISPATCH_RESEARCH_HANDOFF_DIR` (default
   `$TMPDIR/kovo-research-handoffs/<repo>-<ts>-<pid>.kovo-handoff.json`), its OpenCode fallback prompt is

@@ -45,6 +45,8 @@
  *    default `$TMPDIR/kovo-research-handoffs/`) so a refusal never dirties a tracked tree,
  *    its OpenCode fallback prompt is prefixed with a read-only directive, and its registry
  *    entry is keyed `research:<dir>:<pid>` so it never shadows a writer stream's row.
+ *  - Live ops (`--mode ops`, scripts/lib/dispatch-ops-mode.mjs): `--tools "Bash,Read,Grep,Glob"` (no Edit/Write)
+ *    in the given checkout for SSH / Docker / SQLite / VM diagnostics; no commits, research-style handoff + watchdog.
  *
  *  - Quiet output (token budget): the raw worker stream (claude `stream-json`, opencode stdout,
  *    child stderr) goes to a log file OUTSIDE the repo (`$KOVO_DISPATCH_LOG_DIR`, default
@@ -96,6 +98,7 @@ import {
 import { appendSafetyStopLedger, buildSafetyStopEntry, withDefensiveQaBanner } from './check-worker-brief.mjs'
 import { createSubagentInvocationCounter, SUBAGENT_PARALLELISM_LINES } from './lib/dispatch-subagent-velocity.mjs'
 import { createOpencodeResultCollector } from './lib/opencode-json-events.mjs'
+import { OPS_MODE, OPS_OPENCODE_DIRECTIVE, OPS_TOOLS, OUT_OF_REPO_HANDOFF_MODES, opsClaudeModeArgs } from './lib/dispatch-ops-mode.mjs'
 import {
   HANDOFF_POSTCOMMIT_STATUS,
   postCommitStop,
@@ -163,9 +166,9 @@ export const SUMMARY_MAX_LINES = 25
 export const SUMMARY_TRUNCATION_MARKER = '…(see log)'
 
 export const TIERS = Object.freeze(['standard', 'security-adjacent'])
-export const MODES = Object.freeze(['implement', 'review', 'research'])
-/** Modes that run claude with read-only tools only (no writes, no Bash). */
-export const READ_ONLY_MODES = Object.freeze(['review', 'research'])
+export const MODES = Object.freeze(['implement', 'review', 'research', OPS_MODE])
+/** Modes that never edit or commit (no Edit/Write tools; tree must stay untouched). Only ops adds Bash. */
+export const READ_ONLY_MODES = Object.freeze(['review', 'research', OPS_MODE])
 export const FALLBACKS = Object.freeze(['handoff', 'opencode'])
 /** `--auto-fallback` / `KOVO_DISPATCH_AUTO_FALLBACK`: self-heal a genuine Opus exit-42 stop on the preserved worktree. */
 export const AUTO_FALLBACKS = Object.freeze(['opencode', 'none'])
@@ -188,8 +191,8 @@ Options:
   --no-preamble                        Do not prepend the Worker Velocity & Headroom preamble.
   --tier <standard|security-adjacent>  Risk tier (default: standard). security-adjacent
                                        never spawns claude (pre-routed handoff).
-  --worktree <dir>                     Worker git worktree (default: cwd). research mode: any repo
-                                       directory (e.g. a main checkout); it is only read.
+  --worktree <dir>                     Worker git worktree (default: cwd). research / ops mode: any repo
+                                       directory (e.g. a main checkout); no worktree is created.
   --prompt <str>                       Task prompt (sent to claude on stdin).
   --prompt-file <path>                 Read the task prompt from a UTF-8 file.
   --expected-model <id>                Pinned model id (default: ${DEFAULT_EXPECTED_MODEL}).
@@ -198,6 +201,8 @@ Options:
                                        --tools "${RESEARCH_TOOLS}" + a read-only --agents explorer (read-only,
                                        no velocity preamble). research writes ${HANDOFF_FILENAME} outside
                                        the repo (default $TMPDIR/${RESEARCH_HANDOFF_DIRNAME}/) (default: implement).
+  --mode ops                           Live SSH/Docker/SQLite/VM ops: --permission-mode bypassPermissions
+                                       --tools "${OPS_TOOLS}" (never Edit/Write), no commits, research-style handoff.
   --fallback <handoff|opencode>        On violation: handoff -> write ${HANDOFF_FILENAME}, exit ${HANDOFF_EXIT_CODE};
                                        opencode -> write ${HANDOFF_FILENAME}, run
                                        opencode run ${OPENCODE_FORMAT_ARGS.join(' ')} -m ${OPENCODE_MODEL} --auto --archived <prompt>
@@ -437,11 +442,13 @@ export function resolveWorkerEnv(baseEnv = process.env) {
 export function buildClaudeInvocation({ mode = 'implement', worktree, prompt, baseEnv = process.env, claudeBin = 'claude' }) {
   assertChoice('--mode', mode, MODES)
   const modeArgs =
-    mode === 'research'
-      ? ['--safe-mode', '--tools', RESEARCH_TOOLS, '--agents', JSON.stringify(RESEARCH_AGENTS)]
-      : READ_ONLY_MODES.includes(mode)
-        ? ['--safe-mode', '--tools', REVIEW_TOOLS]
-        : ['--permission-mode', 'bypassPermissions']
+    mode === OPS_MODE
+      ? opsClaudeModeArgs()
+      : mode === 'research'
+        ? ['--safe-mode', '--tools', RESEARCH_TOOLS, '--agents', JSON.stringify(RESEARCH_AGENTS)]
+        : READ_ONLY_MODES.includes(mode)
+          ? ['--safe-mode', '--tools', REVIEW_TOOLS]
+          : ['--permission-mode', 'bypassPermissions']
   const args = ['-p', ...modeArgs, '--no-session-persistence', '--model', 'opus', '--output-format', 'stream-json', '--verbose']
   const envOverrides = { ...CLAUDE_KILL_SWITCH_ENV }
   const workerEnv = resolveWorkerEnv(baseEnv)
@@ -455,7 +462,8 @@ export function buildClaudeInvocation({ mode = 'implement', worktree, prompt, ba
  */
 export function buildOpencodeInvocation({ worktree, prompt, mode = 'implement', baseEnv = process.env, opencodeBin = 'opencode' }) {
   const workerEnv = resolveWorkerEnv(baseEnv)
-  const text = mode === 'research' ? `${RESEARCH_OPENCODE_DIRECTIVE}${prompt}` : prompt
+  const directive = mode === 'research' ? RESEARCH_OPENCODE_DIRECTIVE : mode === OPS_MODE ? OPS_OPENCODE_DIRECTIVE : ''
+  const text = `${directive}${prompt}`
   return {
     command: opencodeBin,
     args: ['run', ...OPENCODE_FORMAT_ARGS, '-m', OPENCODE_MODEL, '--auto', '--archived', text],
@@ -656,11 +664,11 @@ export function buildHandoffRecord({
 
 /**
  * Where a dispatch writes its handoff record. Writer modes: `<worktree>/.kovo-handoff.json`
- * (the escalated tier resumes on that preserved worktree). `research`: a unique file OUTSIDE
+ * (the escalated tier resumes on that preserved worktree). `research` / `ops`: a unique file OUTSIDE
  * the repo so a read-only dispatch against a main checkout never dirties a tracked tree.
  */
 export function resolveHandoffPath({ mode, worktree, env = process.env, now = Date.now(), pid = process.pid }) {
-  if (mode !== 'research') return join(worktree, HANDOFF_FILENAME)
+  if (!OUT_OF_REPO_HANDOFF_MODES.includes(mode)) return join(worktree, HANDOFF_FILENAME)
   const dir = env?.KOVO_DISPATCH_RESEARCH_HANDOFF_DIR?.trim() || join(tmpdir(), RESEARCH_HANDOFF_DIRNAME)
   return join(resolve(dir), `${basename(worktree)}-${now}-${pid}${HANDOFF_FILENAME}`)
 }
@@ -884,6 +892,7 @@ export function buildPlan(opts, { worktree, prompt, workerPrompt = prompt, veloc
     mode: opts.mode,
     worktree,
     readOnly: READ_ONLY_MODES.includes(opts.mode),
+    ...(opts.mode === OPS_MODE ? { tools: OPS_TOOLS, worktreeCreated: false } : {}),
     handoffPath: resolveHandoffPath({ mode: opts.mode, worktree, env: baseEnv }),
     expectedModel: opts.expectedModel,
     fallback: opts.fallback,
