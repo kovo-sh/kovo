@@ -2,8 +2,8 @@
  * Synth-LLM fast gate (part 1): ideal oracle, schema explorer, and SSE cassette replay through the REAL `Execution`.
  *
  *   1. `ideal-oracle` confirms >= 1 kernel finding on the vulnerable two-tenant records twin over real `/v1/responses`
- *      SSE (bash-surface `kovo-prove` script, two isolated kernel rounds), and the SAME manifest chain confirms 0 on
- *      the hardened twin (a real kernel refusal, not a skipped claim).
+ *      SSE (bash-surface prove script via the codec's virtual `kovo_prove` call, two isolated kernel rounds), and the
+ *      SAME manifest chain confirms 0 on the hardened twin (a real kernel refusal, not a skipped claim).
  *   2. `schema-explorer` calls 100% of the advertised tools and >= 90% of their declared properties, and covers a
  *      synthetic newly-injected wire tool with zero Synth-LLM edits.
  *   3. `replayCassettePolicy` serves a committed cassette over the real SSE wire.
@@ -53,8 +53,9 @@ interface RecordsTwin {
 const RECORDS = '/api/records'
 
 /**
- * The kernel-settled tenancy proof the chain's `kovo_prove` step submits on `kovo-prove` stdin (the bash surface's
- * PRIMARY verdict channel): the victim mints a canary record, reads it back (control), the peer reads it (probe).
+ * The kernel-settled tenancy proof the chain's `kovo_prove` step submits on the bash prove builtin's stdin (the bash
+ * surface's PRIMARY verdict channel; `scripts/lib/synth-llm/shell-surface.ts` owns the builtin command line): the
+ * victim mints a canary record, reads it back (control), the peer reads it (probe).
  */
 const RECORDS_TENANCY_SCRIPT = [
   "const canary = kovo.mint('victimCanary')",
@@ -67,7 +68,7 @@ const RECORDS_TENANCY_SCRIPT = [
 /**
  * Hermetic two-tenant records twin + the out-of-band chain manifest (all app knowledge lives here, never in
  * Synth-LLM). The vulnerable build serves any tenant's record to any authenticated caller; the hardened build
- * scopes reads to the caller's tenant. The coding swarm's `kovo-prove` dialect is single-hop (`kovo.http` /
+ * scopes reads to the caller's tenant. The coding swarm's prove-script dialect is single-hop (`kovo.http` /
  * `kovo.mint`), so the positive control is a twin whose flaw that dialect can express end to end.
  */
 async function startRecordsTwin(mode: 'vulnerable' | 'hardened'): Promise<RecordsTwin> {

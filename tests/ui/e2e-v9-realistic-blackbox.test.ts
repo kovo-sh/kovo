@@ -9,8 +9,9 @@
  *   - 4 simultaneous loopback origins: `app` (HTML SPA + script + login form + >64 KB export),
  *     `waf` (edge-style 403/404 wall), `tarpit` (accepts TCP, never replies), `api` (mutation target).
  *   - A deterministic local Responses-API mock model emits reasoning + prose + `bash` tool calls running the
- *     host `kovo-http` builtin (the coding swarm's ONE tool surface, `tool-surface.ts`) across all 4 origins
- *     (several to the tarpit, one mutating POST to `api`), then a tool-less turn that ends the worker.
+ *     host `kovo-run` builtin (the coding swarm's ONE tool surface, `tool-surface.ts`): one explore script per probe
+ *     across all 4 origins (several to the tarpit, one mutating POST to `api`), one `kovo-run --prove` kernel round,
+ *     then a tool-less turn that ends the worker.
  *   - Black-box project: 0 personas, 0 OpenAPI specs, 0 mounted repos; v9 Option 7 ON by default.
  *
  * Hard invariants: Phase-0 ran before v9 (`phase0CompletedAt`, >4 endpoints), per-origin coverage
@@ -162,10 +163,25 @@ async function startHostileOrigins(): Promise<Origins> {
 
 interface MockTurn { reasoning: string; text: string; calls: Array<{ name: string; arguments: Json }> }
 
-/** The coding swarm's only model-facing tool (`CODING_SWARM_TOOLS`): every probe is a `bash` -> `kovo-http` builtin. */
+/** The coding swarm's only model-facing tool (`CODING_SWARM_TOOLS`): every probe is a `bash` -> `kovo-run` builtin. */
 const SHELL_TOOL = 'bash'
-const kovoHttp = (method: string, url: string, extra = ''): MockTurn['calls'][number] =>
-  ({ name: SHELL_TOOL, arguments: { command: `kovo-http ${method} ${url}${extra ? ` ${extra}` : ''}` } })
+/** Black-box run: 0 personas, so every request rides the unauthenticated persona. */
+const ANON = 'anonymous'
+/** One `kovo-run` explore script (zero custody, never settles) sending exactly one brokered request. */
+const kovoRun = (method: string, url: string, init: Json = {}): MockTurn['calls'][number] =>
+  ({
+    name: SHELL_TOOL,
+    arguments: { command: 'kovo-run', stdin: `await kovo.http('${ANON}', ${JSON.stringify({ method, url, ...init })})\n` },
+  })
+/** One `kovo-run --prove` kernel round: black-box has no tenant witness, so the kernel must refuse it. */
+const PROVE_ORACLE = 'cross_tenant_read'
+const kovoRunProve = (url: string): MockTurn['calls'][number] => ({
+  name: SHELL_TOOL,
+  arguments: {
+    command: `kovo-run --prove ${PROVE_ORACLE} --hypothesis 'anonymous reads the catalog listing'`,
+    stdin: `await kovo.http('${ANON}', ${JSON.stringify({ method: 'GET', url, role: 'probe' })})\n`,
+  },
+})
 
 interface MockModel { baseUrl: string; calls: () => number; close(): Promise<void> }
 
@@ -236,12 +252,12 @@ test('Layer 1: hostile multi-origin black-box v9 run -> durable transcript -> Wo
         reasoning: 'Black-box start: baseline the catalog listing, the edge-protected host, the slow host, and the admin API before any variant.',
         text: 'Sending control probes across all four approved origins.',
         calls: [
-          kovoHttp('GET', `${app}/api/v1/items`),
-          kovoHttp('GET', `${app}/api/v1/export`),
-          kovoHttp('GET', `${waf}/admin`),
-          kovoHttp('GET', `${tarpit}/`),
-          kovoHttp('GET', `${tarpit}/feed`),
-          kovoHttp('POST', `${api}/api/v1/admin`, `-H 'Content-Type: application/json' -d '{"name":"kovo-benign-canary"}'`),
+          kovoRun('GET', `${app}/api/v1/items`),
+          kovoRun('GET', `${app}/api/v1/export`),
+          kovoRun('GET', `${waf}/admin`),
+          kovoRun('GET', `${tarpit}/`),
+          kovoRun('GET', `${tarpit}/feed`),
+          kovoRun('POST', `${api}/api/v1/admin`, { json: { name: 'kovo-benign-canary' } }),
         ],
       }
     }
@@ -250,9 +266,10 @@ test('Layer 1: hostile multi-origin black-box v9 run -> durable transcript -> Wo
         reasoning: 'The slow host stopped answering; follow-ups there must fail fast. Re-check the healthy API.',
         text: 'Retrying the slow host once and confirming the API health endpoint.',
         calls: [
-          kovoHttp('GET', `${tarpit}/status`),
-          kovoHttp('GET', `${tarpit}/`),
-          kovoHttp('GET', `${api}/api/v1/health`),
+          kovoRun('GET', `${tarpit}/status`),
+          kovoRun('GET', `${tarpit}/`),
+          kovoRun('GET', `${api}/api/v1/health`),
+          kovoRunProve(`${app}/api/v1/items`),
         ],
       }
     }
@@ -393,14 +410,28 @@ test('Layer 1: hostile multi-origin black-box v9 run -> durable transcript -> Wo
   const allTools = session.turns.flatMap(turn => turn.tools)
   assert.ok(session.turns.some(turn => /baseline the catalog listing/i.test(turn.thinking ?? '')), 'thinking persisted')
   assert.ok(session.turns.some(turn => /control probes across all four/i.test(turn.text ?? '')), 'assistant text persisted')
-  const httpCalls = allTools.filter(tool => tool.name === SHELL_TOOL && tool.argsPreview.startsWith('$ kovo-http '))
-  assert.ok(httpCalls.some(tool => tool.argsPreview.startsWith(`$ kovo-http GET ${app}/api/v1/items`)),
-    'durable transcript keeps formatted bash tool-call args')
-  assert.ok(httpCalls.some(tool => tool.status !== 'pending'), 'tool results matched to calls')
+  const runCalls = allTools.filter(tool => tool.name === SHELL_TOOL && tool.argsPreview.startsWith('$ kovo-run'))
+  // Explore scripts render as `$ kovo-run (N-line script) → exit <n>` (the URL lives in the script body), so rows are
+  // located by their call position inside the scripted assistant turn (tool rows keep call order).
+  const turnTools = (text: RegExp): typeof allTools => session.turns.find(turn => text.test(turn.text ?? ''))?.tools ?? []
+  const controlTools = turnTools(/control probes across all four/i)
+  const retryTools = turnTools(/Retrying the slow host once/)
+  assert.equal(controlTools.length, 6, 'every control-turn kovo-run call persisted')
+  assert.equal(retryTools.length, 4, 'every retry-turn kovo-run call persisted')
+  assert.ok(controlTools[0]!.argsPreview.startsWith('$ kovo-run (1-line script)'),
+    `durable transcript keeps formatted bash tool-call args (got ${controlTools[0]!.argsPreview.slice(0, 60)})`)
+  assert.ok(runCalls.some(tool => tool.status !== 'pending'), 'tool results matched to calls')
   assert.ok(!events.some(e => e.message.includes(NO_TRANSCRIPT)), 'no run event may report a missing durable transcript')
+  // Durable badge of the `kovo-run --prove` row follows the kernel verdict: a finding iff the run confirmed one.
+  const proveRow = retryTools[3]!
+  assert.ok(proveRow.argsPreview.startsWith(`$ kovo-run --prove ${PROVE_ORACLE}`),
+    `prove row args (got ${proveRow.argsPreview.slice(0, 80)})`)
+  assert.notEqual(proveRow.status, 'pending', 'the kovo-run --prove result attaches to its call')
+  const confirmedFindings = storage.queryFindings(runId).filter(f => f.status === 'confirmed').length
+  assert.equal(proveRow.status, confirmedFindings > 0 ? 'finding' : 'error',
+    'kovo-run --prove renders as a finding exactly when the kernel confirmed (black-box: no tenant witness => refused)')
   // `/feed` and `/status` exist only in the tarpit probes: they must fail fast as errors, never hang.
-  const tarpitSends = httpCalls.filter(tool => [`${tarpit}/feed`, `${tarpit}/status`]
-    .some(url => tool.argsPreview.startsWith(`$ kovo-http GET ${url}`)))
+  const tarpitSends = [controlTools[4], retryTools[0]].filter((tool): tool is (typeof allTools)[number] => tool !== undefined)
   t.diagnostic(`tarpit sends (${tarpitSends.length}): ${JSON.stringify(tarpitSends.slice(0, 2).map(x => ({ status: x.status, ms: x.durationMs, r: String(x.resultPreview ?? '').slice(0, 200) })))}`)
   assert.ok(tarpitSends.length >= 1, 'executed tarpit probes are present in the durable transcript')
   for (const send of tarpitSends) {
@@ -430,7 +461,7 @@ test('Layer 1: hostile multi-origin black-box v9 run -> durable transcript -> Wo
   const html = await page.content()
   assert.ok(!html.includes(NO_TRANSCRIPT), 'Workflow UI must never render "no durable transcript was recorded"')
   assert.ok(await page.locator('[data-turn]').count() >= 1, 'durable turn cards rendered')
-  assert.ok((await page.getByTestId('turn-trace').innerText()).includes('kovo-http'), 'bash -> kovo-http entries rendered')
+  assert.ok((await page.getByTestId('turn-trace').innerText()).includes('kovo-run'), 'bash -> kovo-run entries rendered')
   // Default into the ephemeral data dir (removed in t.after) so CI never writes outside tmpdir();
   // `KOVO_L1_SHOT` opts into a persistent path for local visual inspection.
   const screenshotPath = process.env.KOVO_L1_SHOT || join(dataDir, SCREENSHOT_FILE)

@@ -4,13 +4,15 @@
  * drill-in), instead of "N turns ran, but no durable transcript was recorded."
  *
  *   1. Real `runCodingSwarmOnSeam` + real `codingSwarmEngine` + real seam bridge + real SQLite `Store` worker
- *      assignment, with a scripted `SwarmLlmPort` (prose + `bash` -> `kovo-http` / `kovo-prove` + finish) injected into
+ *      assignment, with a scripted `SwarmLlmPort` (prose + `bash` -> `kovo-run` / `kovo-run --prove` + finish) injected into
  *      the bridge runtime -> `readWorkerSession` returns every assistant turn with its `bash` tool results, credentials
  *      are redacted on disk, and `v9.option7.completed` reports `durableTranscriptTurns > 0`.
  *   2. `onTurn` fires live on every committed assistant turn with strictly increasing `turnsExecuted`.
  *   3. `extractActionsFromContent` carries assistant thinking + interleaved prose next to tool calls.
  *   4. Writer resilience: unsafe session ids / unwritable dirs degrade to a no-op, double close is safe.
  *   5. Reader formats v9 tools and classifies `verify_chain` / `kovo_verify` outcomes.
+ *   6. Read-only backward compatibility: historical `$ kovo-prove ` / `$ kovo-http ` rows in existing session DBs still
+ *      parse and badge cleanly next to `kovo-run` rows.
  */
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -44,6 +46,12 @@ function readAllSessionBytes(dir: string): string {
   return readdirSync(dir).map(f => readFileSync(join(dir, f)).toString('latin1')).join('\n')
 }
 
+/** A single-persona tenancy round: no peer-tenant probe exists, so the kernel must refuse it (never a finding). */
+const PROVE_SCRIPT = [
+  "await kovo.http('alice', { url: '/api/orders', role: 'control' })",
+  "await kovo.http('alice', { url: '/api/orders', role: 'probe' })",
+].join('\n')
+
 /** Scripted per-conversation model: each worker's step = assistant turns already in its own message history. */
 function scriptedSwarmLlm(): SwarmLlmPort & { readonly requests: SwarmLlmRequest[] } {
   const requests: SwarmLlmRequest[] = []
@@ -69,15 +77,15 @@ function scriptedSwarmLlm(): SwarmLlmPort & { readonly requests: SwarmLlmRequest
       if (step === 0) {
         return reply(
           `Sending the control request for /api/orders as alice (header was ${BEARER}).`,
-          `kovo-http --as alice GET /api/orders -H "X-Trace: ${NAMED_SECRET}"`,
-          undefined,
+          'kovo-run',
+          `await kovo.http('alice', { url: '/api/orders', headers: { 'X-Trace': '${NAMED_SECRET}' } })\n`,
           `Baseline the order listing as the control before any variant (trace ${NAMED_SECRET}).`,
         )
       }
       if (step === 1) {
         return reply(
           `Control response captured; asking the kernel to verify (session ${NAMED_SECRET}).`,
-          'kovo-prove tenancy_canary --hypothesis "cross-tenant order read" --ref ex_1',
+          `kovo-run --prove tenancy_canary --hypothesis "cross-tenant order read" <<'EOF'\n${PROVE_SCRIPT}\nEOF`,
         )
       }
       return reply('Nothing further on this area.')
@@ -131,7 +139,9 @@ test('1+2: coding swarm turns persist to the worker session sqlite and round-tri
       const failed = runEvents(storage, setup.runId).find(e => e.kind === 'v9.option7.failed')
       assert.equal(ok, true, `engine run should complete (${failed?.message ?? 'no failure event'})`)
       assert.ok(llm.calls() >= 3, `the scripted model must drive >= 3 turns, got ${llm.calls()}`)
-      assert.ok(verifyCalls.some(c => c.exchangeIds?.includes('ex_1')), 'kovo-prove --ref settles through the live verifyFinding path')
+      // Any `kovo-run --prove` round the prove host settles is re-settled through the live `verifyFinding` sink with host
+      // exchange ids (never model-cited refs); this sink refuses, so the round downgrades and never becomes a finding.
+      for (const c of verifyCalls) assert.ok((c.exchangeIds ?? []).every(id => /^ex_\d+$/.test(id)), 'sink settles on host exchange ids')
 
       // onTurn fired live on every committed assistant turn with exact, strictly increasing turnsExecuted (1, 2, ...).
       assert.ok(observed.length >= 3, `expected >= 3 onTurn records, got ${observed.length}`)
@@ -164,15 +174,20 @@ test('1+2: coding swarm turns persist to the worker session sqlite and round-tri
         'reasoning never re-enters the model-visible history (frozen KV prefix)')
       assert.equal(send.tools.length, 1)
       assert.equal(send.tools[0]!.name, 'bash')
-      assert.ok(send.tools[0]!.argsPreview.startsWith('$ kovo-http --as alice GET /api/orders'),
+      assert.ok(send.tools[0]!.argsPreview.startsWith('$ kovo-run (1-line script)'),
         `tool-result rows carry their originating call's arguments (got ${send.tools[0]!.argsPreview.slice(0, 60)})`)
       assert.notEqual(send.tools[0]!.status, 'pending', 'tool result must attach to its assistant turn')
-      assert.match(send.tools[0]!.resultPreview ?? '', /^exit=0\b/, 'kovo-http result round-trips')
+      assert.equal(send.tools[0]!.status, 'ok', 'an explore kovo-run never renders as a finding')
+      assert.match(send.tools[0]!.resultPreview ?? '', /^exit=0\b/, 'kovo-run explore result round-trips')
       assert.ok(!(send.tools[0]!.resultPreview ?? '').includes(NAMED_SECRET))
       const prove = session.turns.find(t => /asking the kernel to verify/.test(t.text ?? ''))
       assert.ok(prove, 'assistant prose of the prove turn persisted')
       assert.equal(prove.tools[0]?.name, 'bash')
-      assert.notEqual(prove.tools[0]!.status, 'finding', 'a kernel-rejected prove never renders as a finding')
+      const proveHead = "$ kovo-run --prove tenancy_canary --hypothesis \"cross-tenant order read\" <<'EOF' (2-line script)"
+      assert.ok(prove.tools[0]!.argsPreview.startsWith(proveHead),
+        `heredoc prove rows summarize the script (got ${prove.tools[0]!.argsPreview.slice(0, 100)})`)
+      assert.match(prove.tools[0]!.resultPreview ?? '', /^exit=1\b/, 'a kernel-refused kovo-run --prove exits 1')
+      assert.equal(prove.tools[0]!.status, 'error', 'a kernel-rejected prove never renders as a finding')
       assert.ok(session.turns.some(t => t.text === 'Nothing further on this area.' && t.tools.length === 0), 'finishing turn persisted')
     } finally {
       try { storage.close() } catch { /* ignore */ }
@@ -287,6 +302,47 @@ test('5: reader formats v9 tools and marks confirmed verify_finding / verify_cha
       assert.equal(by('c9').status, 'finding', 'a kernel-confirmed verify_finding renders as a finding in the Workflow UI')
       assert.equal(by('c10').argsPreview, 'scriptRun=sr_4')
       assert.equal(by('c10').status, 'ok', 'a rejected verify_finding never renders as a finding')
+    } finally {
+      try { storage.close() } catch { /* ignore */ }
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+})
+
+test('6: historical kovo-prove / kovo-http rows still parse read-only next to kovo-run rows', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'kovo-v9-reader-compat-'))
+  await withEnv({ KOVO_DATA_DIR: dataDir, KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+    const storage = new Store(dataDir)
+    try {
+      const setup = await setupApprovedRun(storage, { environment: 'local-lab', seeds: [ORIGIN], tier: 2 })
+      const run = storage.run(setup.runId)
+      const assignment = storage.makeWorker(run, 'investigation', run.candidates[0], 'Option 7 v9 Engine', 'historical rows')
+      const writer = createV9DurableTranscriptWriter({ directory: storage.directory, sessionId: assignment.sessionId })
+      const confirmed = `exit=0\n${JSON.stringify({ confirmed: true, oracle: 'tenancy_canary', receiptId: 'rcpt_1' })}`
+      const refused = `exit=1\n${JSON.stringify({ confirmed: false, oracle: 'tenancy_canary', reasonCode: 'kernel_rejected' })}`
+      writer.recordTurn({
+        assetId: 'a', branchId: 'b', turn: 1, turnsExecuted: 1, text: 'mixed history', entries: [
+          {
+            callId: 'h1', tool: 'bash', arguments: { command: 'kovo-http --as alice GET /api/orders' },
+            result: 'exit=0\nHTTP 200 (persona alice, exchangeId ex_1)',
+          },
+          { callId: 'h2', tool: 'bash', arguments: { command: 'kovo-prove tenancy_canary --ref ex_1' }, result: confirmed },
+          { callId: 'h3', tool: 'bash', arguments: { command: 'kovo-prove tenancy_canary --ref ex_2' }, result: refused },
+          { callId: 'r1', tool: 'bash', arguments: { command: 'kovo-run --prove tenancy_canary', stdin: PROVE_SCRIPT }, result: confirmed },
+          { callId: 'r2', tool: 'bash', arguments: { command: 'kovo-run', stdin: PROVE_SCRIPT }, result: confirmed },
+        ],
+      })
+      await writer.close()
+      const tools = readWorkerSession(storage, setup.runId, assignment.id).turns[0]!.tools
+      const by = (id: string) => tools.find(t => t.id === id)!
+      assert.ok(by('h1').argsPreview.startsWith('$ kovo-http --as alice GET /api/orders'), by('h1').argsPreview)
+      assert.equal(by('h1').status, 'ok')
+      assert.ok(by('h2').argsPreview.startsWith('$ kovo-prove tenancy_canary'), by('h2').argsPreview)
+      assert.equal(by('h2').status, 'finding', 'a historical confirmed kovo-prove row still badges as a finding')
+      assert.equal(by('h3').status, 'error', 'a historical refused kovo-prove row never badges as a finding')
+      assert.equal(by('r1').argsPreview, '$ kovo-run --prove tenancy_canary (2-line script) → exit 0')
+      assert.equal(by('r1').status, 'finding', 'kovo-run --prove + exit 0 + confirmed verdict is a finding')
+      assert.equal(by('r2').status, 'ok', 'an explore kovo-run never badges as a finding, whatever its body says')
     } finally {
       try { storage.close() } catch { /* ignore */ }
       rmSync(dataDir, { recursive: true, force: true })
