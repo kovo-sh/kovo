@@ -8,7 +8,10 @@
  *   2. Mode parity: the shared deterministic floor (`runSwarmDeterministicFloor`) runs FIRST in both `--no-llm` and
  *      agentic mode, writing into the run ledger; its kernel receipts are cited to the workers (never re-proved).
  *   3. Agentic increment (model bound): one concurrent append-only area specialist per packet (`runAreaWorkers`) with
- *      registered spill / overflow-checkpoint budgets and exact kernel rejection feedback.
+ *      registered spill / overflow-checkpoint budgets and exact kernel rejection feedback. A finished packet is a pass,
+ *      not the end: while the budget admits turns each worker refills from the run-shared `SurfaceFrontier` (other
+ *      area lenses, newly observed surface, sibling confirmations) until it is drained and the worker signals
+ *      exhaustion on two consecutive passes, or the operator budget stops the run.
  *
  * Every scored confirmation is an `rt.kernel` verdict carrying a host-minted receipt id; any worker failure fails the
  * run closed. Spend is bounded by the operator budget (`cfg.budgetUsd` vs `telemetry.spendUsd()`, optional
@@ -40,7 +43,7 @@ import type {
 } from './area-tools.ts'
 import { runAreaWorkers } from './area-workers.ts'
 import type { AcceleratedLlmPort } from './area-workers.ts'
-import { seedSurface } from './surface-seeder.ts'
+import { seedSurface, SurfaceFrontier } from './surface-seeder.ts'
 import type { SeededSurface } from './surface-seeder.ts'
 
 const CODING_SWARM_ACCELERATED_ID = 'coding-swarm-accelerated'
@@ -117,6 +120,7 @@ async function runCodingSwarmAccelerated(
     const contextWindow = resolveProfileContextWindow({ model: llm.model })
     // Run-scoped scratch (packets, spills, checkpoints), removed deterministically once every worker settled.
     const scratchRoot = await mkdtemp(join(tmpdir(), `${CODING_SWARM_ACCELERATED_ID}-`))
+    const frontier = new SurfaceFrontier(art, seeded)
     try {
       const { results, failures } = await runAreaWorkers(
         {
@@ -135,6 +139,7 @@ async function runCodingSwarmAccelerated(
           admitTurn,
           contextWindow,
           toolOutputMaxBytes: resolveToolOutputMaxBytes(contextWindow),
+          frontier,
         },
         () => stop('worker_failed'),
       )
@@ -145,6 +150,7 @@ async function runCodingSwarmAccelerated(
         counter(`worker.${r.area}.rejected`, r.rejected.length)
         counter('worker.spills', r.spills)
         counter('worker.checkpoints', r.checkpoints)
+        counter(`worker.${r.area}.continuations`, r.continuations)
       }
       if (failures.length > 0) {
         counter('worker.failed', failures.length)
@@ -154,6 +160,7 @@ async function runCodingSwarmAccelerated(
         )
       }
     } finally {
+      frontier.dispose()
       await rm(scratchRoot, { recursive: true, force: true })
     }
   }

@@ -744,3 +744,179 @@ test('ENOENT + transient port errors return structured tool_error results; the r
   assert.equal(f.counters.get('coding_swarm_accelerated.tool.error.read_repo_slice'), 1)
   assert.equal(f.counters.get('coding_swarm_accelerated.tool.error_code.ENOENT'), 2)
 })
+
+const AREAS = ['authz_tenancy', 'query_and_expr', 'file_and_oob', 'session_and_state'] as const
+const areaOf = (msgs: readonly AcceleratedLlmMessage[]): string =>
+  /Your area: ([a-z_]+)/.exec(msgs.find(m => m.role === 'user')?.content ?? '')?.[1] ?? 'unknown'
+/** Continuation user turns (every user turn after the opening packet) of one append-only session. */
+const continuationTurns = (msgs: readonly AcceleratedLlmMessage[]) =>
+  msgs
+    .filter(m => m.role === 'user')
+    .slice(1)
+    .map(m => m.content ?? '')
+const sliceLines = (turn: string): Record<string, unknown>[] =>
+  turn
+    .split('\n')
+    .filter(l => l.startsWith('{'))
+    .map(l => JSON.parse(l) as Record<string, unknown>)
+
+test('budget-driven refill: a text_stop ends a pass, not the worker; workers refill until the USD budget stops the run', async () => {
+  // Every broker send surfaces a NEW vault template, so the frontier never drains: only the budget may stop the run.
+  const vault: RuntimeWireTemplate[] = [{ method: 'GET', pathTemplate: '/api/items/:id' }]
+  const requests: { area: string; messages: readonly AcceleratedLlmMessage[] }[] = []
+  let seq = 0
+  const f = fixture({
+    vault,
+    respond: (_p, req) => {
+      vault.push({ method: 'GET', pathTemplate: new URL(req.url).pathname })
+      return { status: 200, headers: {}, body: '{"ok":true}' }
+    },
+  })
+  const port: AcceleratedLlmPort = {
+    model: MODEL,
+    async complete(req) {
+      f.spend.usd += 0.01
+      // A real provider call is I/O: yield a macrotask so concurrent workers interleave as they do live.
+      await new Promise(r => setImmediate(r))
+      requests.push({ area: areaOf(req.messages), messages: req.messages })
+      // First turn of each pass sends one request; the next turn replies without a tool call (pass over).
+      const passStart = req.messages.at(-1)!.role === 'user'
+      // Letter-only segment: digits would normalize into one `:id` template (one op, not a growing surface).
+      const word = (++seq)
+        .toString(26)
+        .replace(/./g, d => String.fromCharCode(97 + parseInt(d, 26)))
+      const url = `/api/discovered/${word}`
+      return {
+        text: passStart ? '' : 'slice exhausted',
+        toolCalls: passStart
+          ? [
+              {
+                id: `c-${seq}`,
+                type: 'function' as const,
+                function: {
+                  name: 'http_request',
+                  arguments: JSON.stringify({ persona: 'user-a', method: 'GET', url }),
+                },
+              },
+            ]
+          : [],
+        usage: { inputTokens: 100, cachedInputTokens: 40, outputTokens: 10 },
+        model: MODEL,
+      }
+    },
+  }
+  f.rt.llm = port
+  const res = await run(f, 0.5)
+  const c = (name: string) => f.counters.get(`coding_swarm_accelerated.${name}`)
+  assert.equal(res.turnsUsed, 50, 'every admitted turn up to the USD budget was used')
+  assert.equal(c('stop.usd_budget'), 1)
+  assert.equal(c('worker.stop.budget'), 4, 'every worker ran until the budget stopped it')
+  assert.equal(c('worker.stop.finished'), undefined, 'no worker exited after its first packet')
+  assert.ok((c('frontier.new_ops') ?? 0) > 4, 'surface observed mid-run joins the frontier')
+  for (const area of AREAS) {
+    const own = requests.filter(r => r.area === area)
+    assert.ok(own.length > 2, `${area} continued past its packet`)
+    for (let i = 1; i < own.length; i += 1) {
+      const prev = own[i - 1]!.messages
+      assert.deepEqual(own[i]!.messages.slice(0, prev.length), prev, `${area} append-only`)
+    }
+    const msgs = own.at(-1)!.messages
+    const firstContinuation = msgs.findIndex((m, i) => i > 1 && m.role === 'user')
+    assert.ok(firstContinuation > 0, `${area} received a continuation`)
+    const before = msgs[firstContinuation - 1]!
+    assert.equal(before.role, 'assistant')
+    assert.equal(before.tool_calls, undefined, 'continuation follows a text_stop')
+    assert.match(
+      msgs[firstContinuation]!.content ?? '',
+      new RegExp(`Continuation for area '${area}'`),
+    )
+    for (const t of continuationTurns(msgs))
+      assert.ok(Buffer.byteLength(t, 'utf8') <= resolveSwarmSessionBriefMaxBytes(WINDOW))
+    assert.ok(
+      continuationTurns(msgs).some(t => sliceLines(t).length > 0),
+      `${area} claimed a non-empty uncovered slice`,
+    )
+  }
+  assert.equal(c(`worker.authz_tenancy.continuations`)! > 0, true)
+  assert.equal(f.flushes(), 1)
+})
+
+test('refill drains the frontier exactly once per (item, lens), deals sibling facts, then stops on 2 silent passes', async () => {
+  // Siblings' first tool call parks on the broker until authz_tenancy confirmed, so the follow-up is order-independent.
+  const wait = {
+    name: 'http_request',
+    args: { persona: 'user-a', method: 'GET', url: '/api/wait' },
+  }
+  const llm = scriptedLlm({
+    authz_tenancy: [
+      { calls: [{ name: 'run_proof_script', args: { oracle: 'sqli_boolean', script: 'v2' } }] },
+    ],
+    ...Object.fromEntries(AREAS.slice(1).map(a => [a, [{ calls: [wait] }]])),
+  })
+  let confirmed!: () => void
+  const authzConfirmed = new Promise<void>(r => (confirmed = r))
+  const f = fixture({
+    proofScript: input => {
+      if (input.script === 'v2') confirmed()
+      return { confirmed: true, oracle: input.oracle, round: 2, receiptId: 'r-1' }
+    },
+  })
+  const broker = f.rt.broker
+  const send: typeof broker.send = async (persona, req) => {
+    if (req.url.endsWith('/api/wait')) await authzConfirmed
+    return broker.send(persona, req)
+  }
+  ;(f.rt as { broker: typeof broker }).broker = { ...broker, send }
+  f.rt.llm = {
+    model: MODEL,
+    complete: async req => {
+      await new Promise(r => setImmediate(r))
+      return llm.port.complete(req)
+    },
+  }
+  const seeded = seedSurface(fixture({}).rt)
+  const res = await run(f)
+  const c = (name: string) => f.counters.get(`coding_swarm_accelerated.${name}`)
+  assert.equal(c('worker.stop.finished'), 4, 'finite surface: every worker signalled exhaustion')
+  assert.equal(c('stop.usd_budget'), undefined)
+  assert.equal(res.turnsUsed, llm.requests.length)
+
+  const opPairs: string[] = []
+  const leadPairs: string[] = []
+  for (const p of seeded.packets) {
+    for (const op of p.ops) opPairs.push(`${p.area}|${op.opId}`)
+    for (const lead of p.priority) leadPairs.push(`${p.area}|${lead.path}`)
+  }
+  const followUps = new Map<string, string[]>()
+  for (const area of AREAS) {
+    const own = llm.requests.filter(r => r.area === area)
+    const msgs = own.at(-1)!.messages
+    // The last two assistant replies were tool-call-free over a drained frontier.
+    const replies = msgs.filter(m => m.role === 'assistant')
+    assert.equal(replies.at(-1)!.tool_calls, undefined)
+    for (const turn of continuationTurns(msgs)) {
+      for (const item of sliceLines(turn)) {
+        const op = item.op as { opId: string } | undefined
+        const lead = item.sourceFile as { path: string } | undefined
+        if (op) opPairs.push(`${String(item.lens)}|${op.opId}`)
+        if (lead) leadPairs.push(`${String(item.lens)}|${lead.path}`)
+        const fact = item.siblingConfirmed as { receiptId: string } | undefined
+        if (fact) followUps.set(area, [...(followUps.get(area) ?? []), fact.receiptId])
+      }
+    }
+  }
+  const ops = seeded.packets.flatMap(p => p.ops.map(o => o.opId))
+  const leads = seeded.packets.flatMap(p => p.priority.map(l => l.path))
+  const expect = (ids: readonly string[]) => AREAS.flatMap(a => ids.map(id => `${a}|${id}`)).sort()
+  assert.deepEqual([...opPairs].sort(), expect(ops), 'every (op, lens) pair dealt exactly once')
+  assert.deepEqual(
+    [...leadPairs].sort(),
+    expect(leads),
+    'every (lead, lens) pair dealt exactly once',
+  )
+  assert.equal(followUps.get('authz_tenancy'), undefined, 'own confirmation is never dealt back')
+  for (const area of AREAS.slice(1))
+    assert.deepEqual(followUps.get(area), ['r-1'], `${area} follow-up`)
+  assert.equal(c('frontier.follow_ups'), 1)
+  assert.ok((c('worker.frontier_drained_pass') ?? 0) >= 8)
+})

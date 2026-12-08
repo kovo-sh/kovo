@@ -339,14 +339,16 @@ function partitionSurface(
 // Entry point
 // ---------------------------------------------------------------------------------------------------------------
 
-/** Seed the run's surface from the host's $0 advisory sources and partition it into disjoint area packets. */
-export function seedSurface(rt: SeederRuntime): SeededSurface {
-  const counter = (name: string, delta = 1) =>
-    rt.telemetry.recordCounter(`coding_swarm_accelerated.seed.${name}`, delta)
+/** One $0 fold of the host's advisory surface (vault + `/surface/` read-back); re-run by the frontier on refill. */
+function foldSurface(rt: SeederRuntime): {
+  readonly ops: SurfaceOp[]
+  readonly leads: PriorityLead[]
+  readonly projected: boolean
+  readonly unmatchedDenials: number
+} {
   const folder = new OpFolder()
   for (const t of rt.vault.listTemplates()) folder.add(t.method, t.pathTemplate, t.opId, ['vault'])
   const snapshot = rt.surface.read()
-  if (!snapshot) counter('surface_unprojected')
   for (const t of snapshot?.templates ?? []) {
     folder.add(t.method, t.pathTemplate, t.opId, t.sources, t.personas2xx)
   }
@@ -355,14 +357,22 @@ export function seedSurface(rt: SeederRuntime): SeededSurface {
   }
   let unmatchedDenials = 0
   for (const d of snapshot?.roleDenials ?? []) if (!folder.noteRoleDenial(d)) unmatchedDenials += 1
-  if (unmatchedDenials > 0) counter('role_denial_own_op', unmatchedDenials)
   const leads = snapshot ? priorityLeadsOf(snapshot.priorityHints) : []
+  return { ops: folder.freeze(), leads, projected: snapshot !== null, unmatchedDenials }
+}
+
+/** Seed the run's surface from the host's $0 advisory sources and partition it into disjoint area packets. */
+export function seedSurface(rt: SeederRuntime): SeededSurface {
+  const counter = (name: string, delta = 1) =>
+    rt.telemetry.recordCounter(`coding_swarm_accelerated.seed.${name}`, delta)
+  const { ops, leads, projected, unmatchedDenials } = foldSurface(rt)
+  if (!projected) counter('surface_unprojected')
+  if (unmatchedDenials > 0) counter('role_denial_own_op', unmatchedDenials)
   counter('priority_leads', leads.length)
   counter('variant_leads', leads.filter(l => l.variantOf !== null).length)
 
   const personas = [...(rt.personas ?? [])].sort((a, b) => a.id.localeCompare(b.id))
   const anonymous = new Set(personas.filter(p => !p.authenticated).map(p => p.id))
-  const ops = folder.freeze()
   const oracleCatalog = [...(rt.kernel.listOracles?.() ?? [])].sort()
   const packets = partitionSurface(ops, oracleCatalog, leads, anonymous)
   counter('ops', ops.length)
@@ -375,6 +385,163 @@ export function seedSurface(rt: SeederRuntime): SeededSurface {
     packets,
     oracleCatalog,
     personas,
-    surfaceProjected: snapshot !== null,
+    surfaceProjected: projected,
   }
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Continuation frontier (budget-driven multi-pass refill)
+// ---------------------------------------------------------------------------------------------------------------
+
+/** A kernel-receipted confirmation one area worker posted to the shared facts board. */
+export interface FrontierFact {
+  readonly area: AreaFamily
+  readonly oracle: string
+  readonly receiptId: string
+  readonly opId: string | null
+  readonly pathTemplate: string | null
+}
+
+/** One unit of continuation work: an op or priority lead under one area lens, or a sibling's confirmed fact. */
+export type FrontierItem =
+  | { readonly kind: 'op'; readonly lens: AreaFamily; readonly op: SurfaceOp }
+  | { readonly kind: 'lead'; readonly lens: AreaFamily; readonly lead: PriorityLead }
+  | { readonly kind: 'follow_up'; readonly fact: FrontierFact }
+
+/** The single rendering of a frontier item (slice byte accounting and the worker's prompt share it). */
+export function renderFrontierItem(item: FrontierItem): string {
+  switch (item.kind) {
+    case 'op':
+      return JSON.stringify({ lens: item.lens, op: item.op })
+    case 'lead':
+      return JSON.stringify({ lens: item.lens, sourceFile: item.lead })
+    case 'follow_up':
+      return JSON.stringify({ siblingConfirmed: item.fact })
+  }
+}
+
+/**
+ * Run-shared continuation frontier. Coverage is the (item, area-lens) pair: the seeded packets cover each op / lead
+ * under exactly one lens, so every other lens is still uncovered surface (a state-mutating op partitioned into AuthZ
+ * was never examined for non-AuthZ sinks). Each claim first re-folds the host's $0 surface so ops the broker observed
+ * since seeding join as fresh surface, then deals unseen sibling confirmations (follow-ups: sibling variants of a proven
+ * pattern; each dealt once to every other area), then the claimant's own-lens pairs by structural affinity / lead
+ * rank, then (own lens drained) the most-loaded other lens. Op / lead pairs are dealt exclusively run-wide. Slices
+ * are bounded only by the caller's byte budget; the frontier is finite (lenses x folded surface), so a drained
+ * frontier is what lets a worker signal exhaustion.
+ */
+export class SurfaceFrontier {
+  private readonly rt: SeederRuntime
+  private readonly anonymous: ReadonlySet<string>
+  private readonly ops = new Map<string, SurfaceOp>()
+  private readonly leads = new Map<string, PriorityLead>()
+  private readonly covered = new Set<string>()
+  private readonly facts: FrontierFact[] = []
+  private readonly factCursor = new Map<AreaFamily, number>()
+
+  constructor(rt: SeederRuntime, seeded: SeededSurface) {
+    this.rt = rt
+    this.anonymous = new Set(seeded.personas.filter(p => !p.authenticated).map(p => p.id))
+    for (const packet of seeded.packets) {
+      for (const op of packet.ops) {
+        this.ops.set(op.opId, op)
+        this.covered.add(pairKey(packet.area, 'op', op.opId))
+      }
+      for (const lead of packet.priority) {
+        this.leads.set(lead.path, lead)
+        this.covered.add(pairKey(packet.area, 'lead', lead.path))
+      }
+    }
+  }
+
+  /** Post a kernel-receipted confirmation; every OTHER area worker is dealt it once as a follow-up. */
+  noteConfirmed(fact: FrontierFact): void {
+    this.facts.push(fact)
+    this.counter('follow_ups')
+  }
+
+  /** Claim the next uncovered slice for `area` within `budgetBytes` (always at least one item when any remains). */
+  claim(area: AreaFamily, budgetBytes: number): { items: FrontierItem[]; adopted: boolean } {
+    this.refresh()
+    const items: FrontierItem[] = []
+    let used = 0
+    const take = (item: FrontierItem): boolean => {
+      const bytes = Buffer.byteLength(renderFrontierItem(item), 'utf8') + 1
+      if (items.length > 0 && used + bytes > budgetBytes) return false
+      items.push(item)
+      used += bytes
+      return true
+    }
+    let cursor = this.factCursor.get(area) ?? 0
+    for (; cursor < this.facts.length; cursor += 1) {
+      const fact = this.facts[cursor]!
+      if (fact.area !== area && !take({ kind: 'follow_up', fact })) break
+    }
+    this.factCursor.set(area, cursor)
+    let pool = this.uncovered(area)
+    const adopted = pool.length === 0
+    if (adopted) {
+      const lens = AREA_FAMILIES.map(a => ({ a, n: this.uncovered(a).length })).reduce((hi, x) =>
+        x.n > hi.n ? x : hi,
+      )
+      pool = this.uncovered(lens.a)
+    }
+    for (const item of pool) {
+      if (!take(item)) break
+      if (item.kind !== 'follow_up') this.covered.add(itemKey(item))
+    }
+    return { items, adopted: adopted && pool.length > 0 }
+  }
+
+  /** Drop all run-scoped state (called once every worker settled). */
+  dispose(): void {
+    this.ops.clear()
+    this.leads.clear()
+    this.covered.clear()
+    this.facts.length = 0
+    this.factCursor.clear()
+  }
+
+  private counter(name: string, delta = 1): void {
+    this.rt.telemetry.recordCounter(`coding_swarm_accelerated.frontier.${name}`, delta)
+  }
+
+  /** Fold newly observed surface in ($0 host read-back); new ops / leads are uncovered under every lens. */
+  private refresh(): void {
+    const { ops, leads } = foldSurface(this.rt)
+    let newOps = 0
+    for (const op of ops) {
+      if (!this.ops.has(op.opId)) newOps += 1
+      this.ops.set(op.opId, op)
+    }
+    let newLeads = 0
+    for (const lead of leads) {
+      if (!this.leads.has(lead.path)) newLeads += 1
+      this.leads.set(lead.path, lead)
+    }
+    if (newOps > 0) this.counter('new_ops', newOps)
+    if (newLeads > 0) this.counter('new_leads', newLeads)
+  }
+
+  /** Uncovered pairs under one lens: ops by that lens' structural affinity, then leads by rank. */
+  private uncovered(lens: AreaFamily): FrontierItem[] {
+    const ops = [...this.ops.values()]
+      .filter(op => !this.covered.has(pairKey(lens, 'op', op.opId)))
+      .map(op => ({ op, score: areaAffinity(op, this.anonymous)[lens] }))
+      .sort((a, b) => b.score - a.score || a.op.opId.localeCompare(b.op.opId))
+      .map(({ op }): FrontierItem => ({ kind: 'op', lens, op }))
+    const leads = [...this.leads.values()]
+      .filter(lead => !this.covered.has(pairKey(lens, 'lead', lead.path)))
+      .sort((a, b) => a.rank - b.rank)
+      .map((lead): FrontierItem => ({ kind: 'lead', lens, lead }))
+    return [...ops, ...leads]
+  }
+}
+
+const pairKey = (lens: AreaFamily, kind: 'op' | 'lead', id: string): string =>
+  `${lens}\u0000${kind}\u0000${id}`
+
+const itemKey = (item: Exclude<FrontierItem, { kind: 'follow_up' }>): string =>
+  item.kind === 'op'
+    ? pairKey(item.lens, 'op', item.op.opId)
+    : pairKey(item.lens, 'lead', item.lead.path)

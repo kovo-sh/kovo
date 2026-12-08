@@ -12,6 +12,12 @@
  * checkpoint ratio, so the brief can never re-trigger the reset). A window that closes without a single kernel
  * verdict is `stuck_overflow` and stops instead of burning another window.
  *
+ * Budget-driven continuation: a reply without a tool call ends a PASS, not the worker. While the run's budget admits
+ * turns, the worker claims the next uncovered slice from the run-shared `SurfaceFrontier` (other area lenses, surface
+ * observed since seeding, sibling confirmations) and appends it as a user turn (append-only, cache-preserving). It
+ * finishes only when the frontier is drained AND it answered without a tool call on two consecutive passes (its
+ * explicit "nothing uncovered remains" signal) — no wave or pass count bound.
+ *
  * Spend is bounded only by the operator budget through the shared `admitTurn` gate; transient provider failures are
  * retried by the hosted LLM port alone. Any other worker failure is returned to the engine, which fails the run.
  */
@@ -38,7 +44,8 @@ import type {
   ConfirmedVerdict,
   RejectedAttempt,
 } from './area-tools.ts'
-import type { AreaFamily, AreaPacket, SeededSurface } from './surface-seeder.ts'
+import { renderFrontierItem } from './surface-seeder.ts'
+import type { AreaFamily, AreaPacket, SeededSurface, SurfaceFrontier } from './surface-seeder.ts'
 
 // ---- Structural LLM port (mirrors the hosted adapter's `RuntimeLlmPort`; no `app/` import) ----
 
@@ -87,6 +94,8 @@ export interface AreaWorkersInput {
   readonly contextWindow: number
   /** Registered window-scaled in-context bound for one tool result. */
   readonly toolOutputMaxBytes: number
+  /** Run-shared continuation frontier: next uncovered slices + the sibling facts board. */
+  readonly frontier: SurfaceFrontier
 }
 
 type AreaWorkerStopReason = 'finished' | 'budget' | 'aborted' | 'stuck_overflow'
@@ -97,6 +106,8 @@ export interface AreaWorkerResult {
   readonly toolCalls: number
   readonly spills: number
   readonly checkpoints: number
+  /** Continuation slices claimed after a pass ended while the budget still admitted turns. */
+  readonly continuations: number
   readonly confirmed: readonly ConfirmedVerdict[]
   readonly rejected: readonly RejectedAttempt[]
   readonly stopReason: AreaWorkerStopReason
@@ -107,6 +118,11 @@ const COUNTER_PREFIX = 'coding_swarm_accelerated'
 const BYTES_PER_TOKEN_ESTIMATE = 4
 /** Upper bound on one `renderNewestWithinBytes` omission marker line, excluding its hint. */
 const OMISSION_MARKER_RESERVE_BYTES = 64
+/**
+ * Consecutive tool-call-free passes over a drained frontier that end a worker: the first could be a slip, the second
+ * confirms it (the exhaustion signal the continuation prompt asks for); never a spend bound.
+ */
+const EXHAUSTION_SIGNAL_PASSES = 2
 
 const isBudgetError = (err: unknown): boolean =>
   err instanceof Error && err.name === 'LlmBudgetExceededError'
@@ -134,7 +150,8 @@ function systemPrompt(input: AreaWorkersInput): string {
     'Discipline: pair every variant request with a clean control; settle every candidate through run_proof_script or',
     'prove_kernel (only a kernel verdict with a receiptId counts — never claim a finding yourself); on a rejection read',
     'failedStage, reasonCode, and hint and repair the proof on the next turn. Large outputs are spilled to your',
-    'scratch dir: read them with read_scratch_slice. Reply without a tool call once your packet is exhausted.',
+    'scratch dir: read them with read_scratch_slice. Reply without a tool call once your packet (or continuation slice)',
+    'is exhausted: while budget remains the host then assigns your next uncovered slice of the surface.',
     // run_proof_script is the primary verification path whenever the host bound it (static per run).
     rt.kernel.runProofScript ? CODING_SWARM_PROOF_API_PREAMBLE : '',
   ]
@@ -158,6 +175,11 @@ class AreaWorker {
   private lastAssistantText = ''
   private verdictsAtWindowStart = 0
   private readonly spillPaths: string[] = []
+  private continuations = 0
+  private passToolCalls = 0
+  private exhaustedPasses = 0
+  /** Rendered items of the current continuation slice (survive an overflow checkpoint). */
+  private slice: string[] = []
 
   private readonly input: AreaWorkersInput
   private readonly packet: AreaPacket
@@ -233,11 +255,24 @@ class AreaWorker {
         },
         { metadata: { model: res.model, cachedInputTokens, toolCalls: res.toolCalls.length } },
       )
-      if (res.toolCalls.length === 0) break
+      if (res.toolCalls.length === 0) {
+        if (signal.aborted) continue
+        const next = this.continuation()
+        if (next === null) break
+        await this.append(
+          { role: 'user', content: next },
+          { metadata: { continuation: this.continuations } },
+        )
+        continue
+      }
       for (const call of res.toolCalls) {
         if (signal.aborted) break
         this.toolCalls += 1
+        this.passToolCalls += 1
+        const posted = this.ctx.confirmed.length
         const content = await this.spillIfLarge(await executeAreaTool(call, this.ctx))
+        for (const c of this.ctx.confirmed.slice(posted))
+          this.input.frontier.noteConfirmed({ area: this.packet.area, ...c })
         await this.append(
           { role: 'tool', tool_call_id: call.id, content },
           { toolName: call.function.name },
@@ -245,7 +280,7 @@ class AreaWorker {
       }
     }
     this.counter(`worker.stop.${stopReason}`)
-    const { turns, toolCalls, spills, checkpoints } = this
+    const { turns, toolCalls, spills, checkpoints, continuations } = this
     const { confirmed, rejected } = this.ctx
     return {
       area: this.packet.area,
@@ -253,6 +288,7 @@ class AreaWorker {
       toolCalls,
       spills,
       checkpoints,
+      continuations,
       confirmed,
       rejected,
       stopReason,
@@ -360,6 +396,45 @@ class AreaWorker {
     ].join('\n\n')
   }
 
+  /**
+   * A pass just ended (reply without a tool call). Returns the next continuation turn, or `null` once the frontier is
+   * drained and this worker signalled exhaustion on `EXHAUSTION_SIGNAL_PASSES` consecutive tool-call-free passes.
+   */
+  private continuation(): string | null {
+    const silent = this.passToolCalls === 0
+    this.passToolCalls = 0
+    const head = `Continuation for area '${this.packet.area}' (pass ${this.continuations + 2}).`
+    const intro = [
+      head,
+      'Next uncovered slice. `lens` is the area to examine each item under (its focus oracles in the catalog);',
+      '`siblingConfirmed` facts are kernel receipts from sibling areas: hunt the same pattern on other operations,',
+      'never re-prove the receipt. Verify every candidate through the kernel, then reply without a tool call.',
+    ].join('\n')
+    // The whole continuation turn (intro + one line per item) stays within the registered brief budget.
+    const spare = Math.max(0, this.briefBytes() - Buffer.byteLength(intro, 'utf8'))
+    const { items, adopted } = this.input.frontier.claim(this.packet.area, spare)
+    if (items.length > 0) {
+      this.exhaustedPasses = 0
+      this.continuations += 1
+      this.slice = items.map(renderFrontierItem)
+      this.counter('worker.continuation')
+      this.counter('worker.continuation_items', items.length)
+      if (adopted) this.counter('worker.continuation_adopted')
+      return [intro, ...this.slice].join('\n')
+    }
+    this.exhaustedPasses = silent ? this.exhaustedPasses + 1 : 0
+    this.counter('worker.frontier_drained_pass')
+    if (this.exhaustedPasses >= EXHAUSTION_SIGNAL_PASSES) return null
+    this.continuations += 1
+    this.slice = []
+    return [
+      head,
+      'The shared frontier has no unassigned surface right now. Self-directed pass: go deeper where coverage is thin',
+      '(unexplored repo files and routes, state-mutating endpoints, non-AuthZ sinks, sibling patterns of past fixes or',
+      'release diffs, follow-ups on your rejected attempts). Reply without a tool call only if nothing uncovered remains.',
+    ].join('\n')
+  }
+
   private briefBytes(): number {
     return resolveSwarmSessionBriefMaxBytes(this.input.contextWindow)
   }
@@ -375,12 +450,14 @@ class AreaWorker {
       confirmed,
       rejected,
       spills: this.spillPaths,
+      slice: this.slice,
       messages: this.messages,
     }
     await writeFile(join(this.scratchDir, file), JSON.stringify(full, null, 2))
     const head = [
       `Resuming your area '${this.packet.area}' after a context checkpoint (${this.turns} turn(s) so far).`,
-      'Continue with the unverified operations of your packet (packet.json); never re-prove a confirmed receipt.',
+      'Continue with the unverified operations of your packet (packet.json) and your current continuation slice;',
+      'never re-prove a confirmed receipt.',
     ].join('\n')
     const spare = Math.max(0, this.briefBytes() - Buffer.byteLength(head, 'utf8'))
     const opening = [
@@ -400,6 +477,7 @@ class AreaWorker {
         'rejected',
       ),
       this.section('Spilled outputs:', this.spillPaths, spare / 8, file, 'spills'),
+      this.section('Current continuation slice:', this.slice, spare / 8, file, 'slice'),
       this.section(
         'Last reasoning:',
         (this.lastAssistantText || '(none)').split('\n'),
