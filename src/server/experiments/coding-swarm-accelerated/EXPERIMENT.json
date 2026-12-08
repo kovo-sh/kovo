@@ -1,0 +1,9 @@
+{
+  "id": "coding-swarm-accelerated",
+  "owner": "coordinator",
+  "createdAt": "2026-12-08T00:00:00Z",
+  "hypothesis": "Pre-seeding disjoint area-and-oracle work packets (authz_tenancy, query_and_expr, file_and_oob, session_and_state) from $0 host-harvested advisory surface artifacts and git priority hints, then running concurrent append-only KV-cache-preserving coding specialists with dynamic oracle discovery and exact kernel rejection feedback, increases kernel-confirmed findings across both AuthZ and non-AuthZ families per USD without single-family starvation.",
+  "winMetric": "kernel-confirmed findings per USD across AuthZ and non-AuthZ oracle families on dev and held-out targets at 0 clean-twin FP",
+  "killCriterion": "no confirmed-per-USD lift over the default engine across two consecutive arena races, or any clean-twin FP",
+  "status": "active"
+}
