@@ -49,6 +49,7 @@ import { opusFindingsOf, p0Findings } from './kovo-dispatch-velocity.mjs'
 import { leaseGlobsOverlap } from './kovo-dispatch-greening.mjs'
 import { auditNodeLease } from './kovo-dispatch-dag-lease.mjs'
 import { OPS_MODE } from './dispatch-ops-mode.mjs'
+import { LABEL_KEYS, labelLogFields, normalizeLabels, waveTitleLogField } from './dispatch-title-why.mjs'
 export {
   DAG_LEASE_LEDGER_FILES,
   auditLeaseFiles,
@@ -113,14 +114,15 @@ function parseDagEntry(raw, where, { baseDir, normalizeJob, UsageError }) {
       throw new UsageError(`${where}: a cmd job needs an id ([A-Za-z0-9._-], max 64)`)
     }
     if (
-      Object.keys(jobFields).length ||
+      Object.keys(jobFields).some(k => !LABEL_KEYS.includes(k)) ||
       raw.autoMerge !== undefined ||
       raw.lease !== undefined ||
       raw.allowLedgers !== undefined
     ) {
-      throw new UsageError(`${where} (${raw.id}): a cmd job takes only id, dependsOn and cmd`)
+      throw new UsageError(`${where} (${raw.id}): a cmd job takes only id, dependsOn, cmd, title and why`)
     }
-    return { id: raw.id, kind: 'cmd', cmd: raw.cmd, dependsOn: [...new Set(dependsOn)] }
+    const labels = normalizeLabels(raw, `${where} (${raw.id})`, UsageError)
+    return { id: raw.id, kind: 'cmd', cmd: raw.cmd, dependsOn: [...new Set(dependsOn)], ...labels }
   }
   const job = normalizeJob(jobFields, { baseDir, where })
   const id = raw.id ?? job.stream
@@ -238,18 +240,19 @@ export function dagWaves(nodes) {
 function describeNode(n, autoMerge) {
   const [first, ...more] = n.kind === 'cmd' ? n.cmd.split('\n') : []
   if (n.kind === 'cmd')
-    return `${n.id} [cmd] ${first}${more.length ? ` (+${more.length} lines)` : ''}`
+    return `${n.id} [cmd] ${first}${more.length ? ` (+${more.length} lines)` : ''}${labelLogFields(n)}`
   const merge = (n.autoMerge ?? autoMerge) && n.job.mode === 'implement' ? ' auto-merge' : ''
   const lease = n.lease ? ` lease=${n.lease.join(',')}` : ''
-  return `${n.id} [${n.job.mode}/${n.job.model}${merge}]${lease}`
+  return `${n.id} [${n.job.mode}/${n.job.model}${merge}]${lease}${labelLogFields(n.job)}`
 }
 
 /** Human `--dag --dry-run` plan: one line per wave, then each job's dependencies. */
-export function formatDagPlan(nodes, { autoMerge = false } = {}) {
+export function formatDagPlan(nodes, { autoMerge = false, waveTitle = '' } = {}) {
   const byId = new Map(nodes.map(n => [n.id, n]))
   const waves = dagWaves(nodes)
   const lines = [
-    `[kovo-dispatch] DAG dry-run jobs=${nodes.length} waves=${waves.length} (eager launch; no wave barriers)`,
+    `[kovo-dispatch] DAG dry-run jobs=${nodes.length} waves=${waves.length} (eager launch; no wave barriers)` +
+      waveTitleLogField(waveTitle),
   ]
   waves.forEach((ids, i) => {
     lines.push(`wave ${i + 1}: ${ids.join(', ')}`)
@@ -583,6 +586,8 @@ export function runDagCmd(node, deps) {
   if (abort?.aborted) return Promise.resolve({ exit: ABORT_EXIT_CODE, detail: 'aborted' })
   return new Promise(resolveExit => {
     const stdio = ['ignore', 'pipe', 'pipe']
+    const labels = labelLogFields(node)
+    if (labels) stderr.write(`[kovo-dispatch] DAG_CMD_START id=${node.id}${labels}\n`)
     const child = spawnImpl('bash', ['-c', node.cmd], { cwd: repoRoot, env, stdio, detached: true })
     abort?.children.add(child)
     let timedOut = false
@@ -673,7 +678,7 @@ export async function runDagDispatch(opts, host) {
   const { planFor, executePlan, poolOk, env, stdout, stderr, cmdSpawn, remerge } = host
   const signalTarget = host.signalTarget ?? process
   if (opts.dryRun) {
-    stdout.write(formatDagPlan(opts.dag, { autoMerge: opts.autoMerge }))
+    stdout.write(formatDagPlan(opts.dag, { autoMerge: opts.autoMerge, waveTitle: opts.waveTitle }))
     return 0
   }
   let repoRoot

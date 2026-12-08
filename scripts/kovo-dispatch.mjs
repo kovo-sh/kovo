@@ -58,6 +58,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildClaudeInvocation, HANDOFF_EXIT_CODE, HANDOFF_FILENAME, RESEARCH_HANDOFF_DIRNAME } from './dispatch-worker.mjs'
 import { registerWorkerExit, registerWorkerStart, runDispatch } from './dispatch-worker.mjs'
 import { WORKER_STREAM_ENV } from './lib/worker-registry.mjs'
+import { labelArgv, labelEnvShellLines, labelLogFields, labelsFromEnv, normalizeLabels } from './lib/dispatch-title-why.mjs'
+import { unwrapManifest, waveTitleLogField, withoutLabelEnv } from './lib/dispatch-title-why.mjs'
 import { DEFAULT_AUTO_REPAIR, MAX_AUTO_REPAIR, parseDagManifest, repairMergeFailedRow, runDagDispatch } from './lib/kovo-dispatch-dag.mjs'
 import { PREFLIGHT_REVIEW_USAGE, PREMERGE_FLAGS, premergeJobCtx, premergePlan } from './lib/kovo-dispatch-preflight-review.mjs'
 import { runPreMergeChain, validatePremergeOpts } from './lib/kovo-dispatch-preflight-review.mjs'
@@ -124,16 +126,16 @@ const SHA_RE = /^[0-9a-f]{40}$/
 /** Local-only resume tip handoff (older worker-exec versions ignore unknown env, unlike unknown flags). */
 const RESUME_TIP_ENV = 'KOVO_RESUME_TIP'
 const JOB_KEYS = new Set(['stream', 'promptFile', 'model', 'mode', 'out', 'kernelReview', 'allowKernel', 'targetMirror', 'jobKind', 'lane'])
-JOB_KEYS.add('allowRawSecurityTerms').add('serviceTier')
+JOB_KEYS.add('allowRawSecurityTerms').add('serviceTier').add('title').add('why')
 
 export const USAGE = `Usage:
   node scripts/kovo-dispatch.mjs --stream <name> --prompt-file <path> [--model opus|fable|sol|sol-61|astra] [--service-tier <t>]
       [--mode implement|research|review|ops] [--out <path>] [--pool auto|local|remote] [--auto-merge | --enqueue-merge]
       [--kernel-review] [--preflight-review] [--timeout-sec <n>] [--dry-run] [--target-mirror <dir>] [--job-kind <kind>]
-      [--lane <lane>] [--no-seam-preamble] [--allow-raw-security-terms]
+      [--lane <lane>] [--no-seam-preamble] [--allow-raw-security-terms] [--title <str>] [--why <str>]
   node scripts/kovo-dispatch.mjs --batch <jobs.json> | --dag <dag.json> [--pool auto|local|remote]
       [--auto-merge] [--kernel-review] [--auto-repair <n>] [--timeout-sec <n>] [--red-lock-wait-sec <n>] [--dry-run]
-      [--target-branch <ref> [--promote-main]] [--preflight-review] [--enqueue-merge]
+      [--target-branch <ref> [--promote-main]] [--preflight-review] [--enqueue-merge] [--wave-title <str>]
 
 One declarative Claude Code dispatcher for the compute pool (local + the headless workers). Every job (a
 single job too) is placed by scripts/pool-scheduler.mjs on the node with the most headroom and runs
@@ -160,8 +162,11 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
                          every lane; priority_and_r305 (weekly 10-25%) runs r305-review + priority; r305_only (< 10%)
                          runs only r305-review. A gated job is not spawned: STATUS quota-gated:<tier>, exit ${WAIT_EXIT_CODE}.
   --batch <jobs.json>    JSON array of {"stream", "promptFile", "model"?, "mode"?, "out"?, "kernelReview"?,
-                         "allowKernel"?, "targetMirror"?, "jobKind"?, "lane"?, "serviceTier"?}; relative
-                         paths resolve against the manifest's directory. Unknown keys are rejected.
+                         "allowKernel"?, "targetMirror"?, "jobKind"?, "lane"?, "serviceTier"?, "title"?, "why"?};
+                         or {"title"?: "<wave title>", "jobs": [...]}. Relative paths resolve against the
+                         manifest's directory. Unknown keys are rejected.
+  --title / --why <str>  Display-only label (<= 8 words) + 1-line purpose (<= 15 words) for Pino's Activity panel;
+                         echoed JSON-quoted on start lines and stored in worker-registry.json. --wave-title labels a batch.
   --dag <dag.json>       Dependency DAG: --batch fields plus "id"? (default stream), "dependsOn"?: [ids],
                          "autoMerge"? (per-job override) or a local {"id", "cmd", "dependsOn"?} shell job.
                          Validated up front (missing ref / cycle). Each job starts the moment its upstreams
@@ -282,6 +287,7 @@ export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {
     ...(raw.allowKernel !== undefined ? { allowKernel: raw.allowKernel } : {}),
     ...(allowRaw !== undefined ? { allowRawSecurityTerms: allowRaw } : {}),
     ...(raw.serviceTier !== undefined ? { serviceTier: raw.serviceTier } : {}),
+    ...normalizeLabels(raw, `${where} (${stream})`, KovoDispatchUsageError),
   }
 }
 
@@ -302,6 +308,7 @@ function normalizeTargetMirror(dir, mode, { baseDir, where, stream }) {
 }
 
 const SINGLE_FLAGS = { '--stream': 'stream', '--prompt-file': 'promptFile', '--model': 'model', '--mode': 'mode', '--out': 'out' }
+Object.assign(SINGLE_FLAGS, { '--title': 'title', '--why': 'why' })
 Object.assign(SINGLE_FLAGS, { '--target-mirror': 'targetMirror', '--job-kind': 'jobKind', '--lane': 'lane', '--service-tier': 'serviceTier' })
 const BOOL_FLAGS = { '--dry-run': 'dryRun', '--auto-merge': 'autoMerge', '--kernel-review': 'kernelReview', '--allow-kernel': 'allowKernel' }
 Object.assign(BOOL_FLAGS, { '--promote-main': 'promoteMain', '--no-seam-preamble': 'noSeamPreamble' }, PREMERGE_FLAGS)
@@ -317,8 +324,9 @@ function intFlag(flag, v, min, max) {
 function readManifest(flag, file, { readFile, cwd }) {
   const path = resolve(cwd, file)
   try {
-    return { path, list: JSON.parse(readFile(path)) }
+    return { path, ...unwrapManifest(JSON.parse(readFile(path)), flag, KovoDispatchUsageError) }
   } catch (err) {
+    if (err instanceof KovoDispatchUsageError) throw err
     throw new KovoDispatchUsageError(`cannot read ${flag} ${file}: ${err?.message ?? err}`)
   }
 }
@@ -347,6 +355,7 @@ export function parseDispatchArgs(argv, { readFile = (p) => readFileSync(p, 'utf
     if (flag === '-h' || flag === '--help') opts.help = true
     else if (BOOL_FLAGS[flag]) opts[BOOL_FLAGS[flag]] = true
     else if (flag === '--target-branch') opts.targetBranch = take()
+    else if (flag === '--wave-title') opts.waveTitle = normalizeLabels({ title: take() }, '--wave-title').title ?? ''
     else if (SINGLE_FLAGS[flag]) single[SINGLE_FLAGS[flag]] = take()
     else if (flag === '--batch') batch = take()
     else if (flag === '--dag') dag = take()
@@ -365,11 +374,13 @@ export function parseDispatchArgs(argv, { readFile = (p) => readFileSync(p, 'utf
     throw new KovoDispatchUsageError(`${manifestFlag} cannot be combined with ${flags.join(', ')} (put them in the manifest)`)
   }
   if (dag !== undefined) {
-    const { path, list } = readManifest('--dag', dag, { readFile, cwd })
+    const { path, list, waveTitle } = readManifest('--dag', dag, { readFile, cwd })
+    opts.waveTitle ||= waveTitle
     opts.dag = parseDagManifest(list, { baseDir: dirname(path), normalizeJob, UsageError: KovoDispatchUsageError })
     opts.jobs = opts.dag.filter((n) => n.job).map((n) => n.job)
   } else if (batch !== undefined) {
-    const { path, list } = readManifest('--batch', batch, { readFile, cwd })
+    const { path, list, waveTitle } = readManifest('--batch', batch, { readFile, cwd })
+    opts.waveTitle ||= waveTitle
     if (!Array.isArray(list) || list.length === 0) throw new KovoDispatchUsageError(`--batch ${batch} must be a non-empty JSON array of jobs`)
     list.forEach((raw, i) => opts.jobs.push(normalizeJob(raw, { baseDir: dirname(path), where: `--batch[${i}]` })))
   } else {
@@ -489,7 +500,7 @@ export function detachResumeWorktree({ worktree, git = defaultGit }) {
 }
 
 /** The dispatch-worker argv a node runs (the prompt file is materialized on that node). */
-export function buildWorkerArgv({ mode, model, worktree, promptFile }) {
+export function buildWorkerArgv({ mode, model, worktree, promptFile, labels }) {
   const { expectedModel } = resolveModel(model)
   return [
     '--tier', 'standard',
@@ -499,6 +510,7 @@ export function buildWorkerArgv({ mode, model, worktree, promptFile }) {
     '--expected-model', expectedModel,
     '--worktree', worktree,
     '--prompt-file', promptFile,
+    ...labelArgv(labels),
   ]
 }
 
@@ -508,7 +520,7 @@ export function buildWorkerArgv({ mode, model, worktree, promptFile }) {
  * TMPDIR / KOVO_TMPDIR default to `$HOME/.cache/kovo/tmp` on whichever node runs it.
  */
 export function buildJobCommand({
-  stream, mode, model, baseSha, localWorktree, promptB64, resumeTip = null, targetMirror = null, serviceTier = null,
+  stream, mode, model, baseSha, localWorktree, promptB64, resumeTip = null, targetMirror = null, serviceTier = null, labels = {},
 }) {
   const args = [
     'worker-exec',
@@ -525,6 +537,7 @@ export function buildJobCommand({
   return [
     // Scratch on the executing node's $HOME (remote nodes too), never the inode-capped /tmp tmpfs.
     KOVO_TMPDIR_SHELL_PRELUDE,
+    ...labelEnvShellLines(labels, shellQuote), // display-only title / why (ACT-TITLES); unset when absent
     `if [ "\${KOVO_POOL_REMOTE:-0}" = 1 ]; then PATH="${REMOTE_PATH_PREFIX}:$PATH"; export PATH; if [ -f "${ANTHROPIC_ENV_FILE}" ]; then . "${ANTHROPIC_ENV_FILE}"; fi; fi`,
     // The resume tip rides a local-only env var, never a CLI flag: a remote worktree is a fresh checkout of the
     // branch tip whose (possibly older) worker-exec rejects unknown flags, and it never needs re-attaching.
@@ -584,9 +597,10 @@ export function buildJobPlan(job, ctx, opts = {}) {
   const resume = resumeFor(branch, ctx, remoteEligible)
   const remoteBaseRef = resume?.branchTipSha ?? ctx.headSha
   const promptB64 = Buffer.from(prompt, 'utf8').toString('base64')
+  const labels = normalizeLabels(job, job.stream, KovoDispatchUsageError)
   const cmd = buildJobCommand({
     stream: job.stream, mode: job.mode, model: job.model, baseSha: ctx.headSha, localWorktree: implement ? localWorktree : null, promptB64,
-    resumeTip: resume?.branchTipSha ?? null, targetMirror: job.targetMirror ?? null, serviceTier: job.serviceTier ?? null,
+    resumeTip: resume?.branchTipSha ?? null, targetMirror: job.targetMirror ?? null, serviceTier: job.serviceTier ?? null, labels,
   })
   return {
     stream: job.stream,
@@ -594,6 +608,7 @@ export function buildJobPlan(job, ctx, opts = {}) {
     model: job.model,
     claudeModel: alias,
     expectedModel,
+    ...labels,
     kind,
     lane: job.lane ?? defaultQuotaLane(job.mode),
     ...(job.targetMirror ? { targetMirror: job.targetMirror } : {}),
@@ -634,7 +649,10 @@ export function buildJobPlan(job, ctx, opts = {}) {
       : null,
     worker: {
       script: 'scripts/dispatch-worker.mjs',
-      argv: buildWorkerArgv({ mode: job.mode, model: job.model, worktree: implement ? localWorktree : '<node repo dir>', promptFile: '<node temp prompt file>' }),
+      argv: buildWorkerArgv({
+        mode: job.mode, model: job.model, worktree: implement ? localWorktree : '<node repo dir>',
+        promptFile: '<node temp prompt file>', labels,
+      }),
       claudeArgs: ['-p', '--model', alias],
       memoryMax: 'dispatch-worker default (12G scope)',
     },
@@ -710,6 +728,7 @@ export function buildDispatchPlan(opts, ctx, { readFile = (p) => readFileSync(p,
     dryRun: Boolean(opts.dryRun),
     repoRoot: ctx.repoRoot,
     baseSha: ctx.headSha,
+    ...(opts.waveTitle ? { waveTitle: opts.waveTitle } : {}),
     pool: opts.pool,
     autoMerge: mainMerge,
     autoRepair: repairBudget(opts, mainMerge),
@@ -867,6 +886,7 @@ export async function runWorkerExec(argv, deps = {}) {
   const stderr = deps.stderr ?? process.stderr
   const cwd = deps.cwd ?? process.cwd()
   const o = parseWorkerExecArgs(argv)
+  const labels = labelsFromEnv(env) // display-only title / why exported by buildJobCommand
   const remote = env.KOVO_POOL_REMOTE === '1'
   const node = env.KOVO_POOL_NODE || (remote ? env.KOVO_POOL_HOST || 'remote' : 'local')
   const { alias, expectedModel, backend } = resolveModel(o.model, o.serviceTier)
@@ -916,8 +936,9 @@ export async function runWorkerExec(argv, deps = {}) {
       res = await (deps.runCodexWorker ?? runCodexWorker)({ ...codexOpts, spawnImpl: deps.codexSpawnImpl })
       for (const w of res.warnings ?? []) stderr.write(`[dispatch-codex] WARN ${w}\n`)
       capture.write(`${formatCodexDone(res, { mode: o.mode })}\n`)
-    } else res = await (deps.runDispatch ?? runDispatch)(buildWorkerArgv({ mode: o.mode, model: o.model, worktree, promptFile }), {
-      env: { ...env, [WORKER_STREAM_ENV]: o.stream }, // shared-checkout (ops/research/review) registry key + log name
+    } else res = await (deps.runDispatch ?? runDispatch)(buildWorkerArgv({ mode: o.mode, model: o.model, worktree, promptFile, labels }), {
+      // Labels ride explicit worker argv; the env copies are dropped so nested dispatches never inherit them.
+      env: { ...withoutLabelEnv(env), [WORKER_STREAM_ENV]: o.stream }, // shared-checkout registry key + log name
       stdout: capture,
       stderr,
       signal: controller.signal,
@@ -1031,6 +1052,8 @@ export async function runJobDoneWithResume(argv, deps = {}) {
 }
 
 /** run-batch + job-done hooks + post-job cooldown leases + deferred batch merge + auto-repair for one plan -> { exitCode, rows }. */
+const labelFieldsOf = (j) => labelLogFields({ title: j.title, why: j.why })
+
 async function executePlan(plan, opts, deps) {
   const env = ensureKovoTmpEnv(deps.env ?? process.env) // run-batch, hooks, remote-exec stay off /tmp tmpfs
   const stderr = deps.stderr ?? process.stderr
@@ -1057,7 +1080,10 @@ async function executePlan(plan, opts, deps) {
   const jobsLine = plan.jobs.map((j) => `${j.stream}:${j.mode}/${j.model}${j.placement.pinnedLocal ? '@local' : ''}`).join(' ')
   const target = plan.targetBranch ? ` target=${plan.targetBranch.ref}` : ''
   const head = `jobs=${plan.jobs.length} pool=${plan.pool} base=${plan.baseSha.slice(0, 8)} auto_merge=${plan.autoMerge ? 1 : 0}${target}`
-  stderr.write(`[kovo-dispatch] start ${head} ${jobsLine}\n`)
+  const labelled = plan.jobs.filter((j) => j.title || j.why)
+  const soloLabels = plan.jobs.length === 1 ? labelFieldsOf(plan.jobs[0]) : ''
+  stderr.write(`[kovo-dispatch] start ${head}${waveTitleLogField(plan.waveTitle)} ${jobsLine}${soloLabels}\n`)
+  if (plan.jobs.length > 1) for (const j of labelled) stderr.write(`[kovo-dispatch] spawn job=${j.stream}${labelFieldsOf(j)}\n`)
   try {
     const sink = { write: () => true } // run-batch's own table is replaced by the summary below
     const { inflightLedger, poolNodes } = deps

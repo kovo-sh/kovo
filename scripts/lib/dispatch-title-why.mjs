@@ -1,0 +1,111 @@
+/**
+ * Human-readable dispatch labels (`ACT-TITLES: a`): an optional plain-English `title` and 1-line `why`
+ * per dispatched job (plus an optional batch/DAG `wave_title`), so Pino's Activity panel can show what a
+ * job does and why instead of a bare stream slug.
+ *
+ * Labels are display metadata only: they never affect placement, merging, or the worker prompt. They are
+ * sanitized to one line (control characters / newlines collapse to a single space) and echoed JSON-quoted
+ * in `[kovo-dispatch] start` / `[dispatch-worker] start` lines and persisted on the worker-registry entry.
+ * Omitting them keeps every existing caller byte-for-byte unchanged.
+ */
+
+export const WORKER_TITLE_ENV = 'KOVO_WORKER_TITLE'
+export const WORKER_WHY_ENV = 'KOVO_WORKER_WHY'
+export const LABEL_KEYS = Object.freeze(['title', 'why'])
+const LABEL_ENV = Object.freeze({ title: WORKER_TITLE_ENV, why: WORKER_WHY_ENV })
+const MANIFEST_OBJECT_KEYS = new Set(['title', 'jobs'])
+
+/** One display line: control chars / newlines -> single space, whitespace collapsed, trimmed. */
+export function sanitizeLabel(value) {
+  if (value === undefined || value === null) return ''
+  return String(value)
+    .replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** JSON-quoted single-line label (safe to embed in a `key="..."` log token). */
+export function quoteLabel(value) {
+  return JSON.stringify(sanitizeLabel(value))
+}
+
+/** Validate + sanitize `{ title?, why? }` from a job object; empty-after-sanitize labels are dropped. */
+export function normalizeLabels(raw, where, UsageError = Error) {
+  const out = {}
+  for (const key of LABEL_KEYS) {
+    if (raw?.[key] === undefined) continue
+    if (typeof raw[key] !== 'string') throw new UsageError(`${where}: ${key} must be a string`)
+    const clean = sanitizeLabel(raw[key])
+    if (clean) out[key] = clean
+  }
+  return out
+}
+
+/** Labels from `KOVO_WORKER_TITLE` / `KOVO_WORKER_WHY` (sanitized; absent/blank -> omitted). */
+export function labelsFromEnv(env = {}) {
+  const out = {}
+  for (const key of LABEL_KEYS) {
+    const clean = sanitizeLabel(env?.[LABEL_ENV[key]])
+    if (clean) out[key] = clean
+  }
+  return out
+}
+
+/** Explicit labels win over env labels, key by key. */
+export function resolveLabels(explicit, env) {
+  return { ...labelsFromEnv(env), ...normalizeLabels(explicit, 'labels') }
+}
+
+/** ` title="..." why="..."` (leading space) for the labels that are set; '' when none. */
+export function labelLogFields(labels = {}) {
+  return LABEL_KEYS.filter(k => labels[k])
+    .map(k => ` ${k}=${quoteLabel(labels[k])}`)
+    .join('')
+}
+
+/** ` wave_title="..."` (leading space) when set; '' otherwise. */
+export function waveTitleLogField(waveTitle) {
+  const clean = sanitizeLabel(waveTitle)
+  return clean ? ` wave_title=${JSON.stringify(clean)}` : ''
+}
+
+/** `--title <t> --why <w>` worker argv for the labels that are set. */
+export function labelArgv(labels = {}) {
+  return LABEL_KEYS.flatMap(k => (labels[k] ? [`--${k}`, labels[k]] : []))
+}
+
+/**
+ * Shell lines that pin the label env for the job's node. Absent labels are `unset` so a dispatch launched
+ * from inside another worker never inherits that parent's title / why.
+ */
+export function labelEnvShellLines(labels = {}, shellQuote) {
+  return LABEL_KEYS.map(k => {
+    const name = LABEL_ENV[k]
+    return labels[k] ? `${name}=${shellQuote(labels[k])}; export ${name}` : `unset ${name}`
+  })
+}
+
+/** Env copy without the label vars (labels then travel explicitly as worker argv). */
+export function withoutLabelEnv(env = {}) {
+  const out = { ...env }
+  for (const key of LABEL_KEYS) delete out[LABEL_ENV[key]]
+  return out
+}
+
+/**
+ * Unwrap a `--batch` / `--dag` manifest: a bare job array, or `{ "title"?: "...", "jobs": [...] }`.
+ * Returns `{ list, waveTitle }` (`waveTitle` '' when absent).
+ */
+export function unwrapManifest(parsed, flag, UsageError = Error) {
+  if (Array.isArray(parsed)) return { list: parsed, waveTitle: '' }
+  if (!parsed || typeof parsed !== 'object') return { list: parsed, waveTitle: '' }
+  const unknown = Object.keys(parsed).filter(k => !MANIFEST_OBJECT_KEYS.has(k))
+  if (unknown.length) {
+    throw new UsageError(
+      `${flag} manifest object has unknown key(s): ${unknown.join(', ')} (allowed: title, jobs)`,
+    )
+  }
+  if (parsed.title !== undefined && typeof parsed.title !== 'string')
+    throw new UsageError(`${flag} manifest title must be a string`)
+  return { list: parsed.jobs, waveTitle: sanitizeLabel(parsed.title) }
+}

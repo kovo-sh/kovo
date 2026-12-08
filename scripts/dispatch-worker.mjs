@@ -97,6 +97,7 @@ import {
   workerRegistryPath,
   workerStreamName,
 } from './lib/worker-registry.mjs'
+import { labelLogFields, normalizeLabels, resolveLabels } from './lib/dispatch-title-why.mjs'
 import { appendSafetyStopLedger, buildSafetyStopEntry, withDefensiveQaBanner } from './check-worker-brief.mjs'
 import { createSubagentInvocationCounter, SUBAGENT_PARALLELISM_LINES } from './lib/dispatch-subagent-velocity.mjs'
 import { createOpencodeResultCollector } from './lib/opencode-json-events.mjs'
@@ -229,6 +230,8 @@ Options:
                                        Default \$KOVO_WORKER_MEM_MAX, else 18G on hosts with >= 64 GiB RAM
                                        (12G on smaller hosts). Beats --mem-tier.
   --mem-tier <standard|heavy>          heavy = 32G for benchmark / VM / dogfood jobs (default: standard).
+  --title <str> / --why <str>          Display-only job title + 1-line purpose (default \$KOVO_WORKER_TITLE /
+                                       \$KOVO_WORKER_WHY): echoed on the start line + stored in worker-registry.json.
   --dry-run                            Print the JSON plan (incl. the systemd-run wrapper); spawn nothing.
   --model <sol|sol-61|astra|gpt-6.*>   Optional Codex CLI backend (scripts/lib/dispatch-codex.mjs) instead of Claude:
       [--service-tier <tier>] [--out p] sol = gpt-6.2-sol ultrafast, sol-61 = gpt-6.1-sol priority, astra = gpt-6.2-astra
@@ -274,6 +277,8 @@ export const DEFAULT_OPTIONS = Object.freeze({
   log: undefined,
   memMax: undefined,
   memTier: undefined,
+  title: undefined,
+  why: undefined,
 })
 
 const VALUE_FLAGS = new Map([
@@ -288,6 +293,8 @@ const VALUE_FLAGS = new Map([
   ['--log', 'log'],
   ['--mem-max', 'memMax'],
   ['--mem-tier', 'memTier'],
+  ['--title', 'title'],
+  ['--why', 'why'],
 ])
 
 function assertChoice(flag, value, choices) {
@@ -1383,7 +1390,9 @@ export async function runDispatch(options, deps = {}) {
       stdout.write(USAGE)
       return { exitCode: 0, action: 'help' }
     }
-    opts = { ...opts, autoFallback: resolveAutoFallback(opts, env) }
+    // Display-only title / why (ACT-TITLES): explicit flags win over KOVO_WORKER_TITLE / KOVO_WORKER_WHY.
+    const labels = resolveLabels(normalizeLabels(opts, 'dispatch-worker', DispatchUsageError), env)
+    opts = { ...opts, title: labels.title, why: labels.why, autoFallback: resolveAutoFallback(opts, env) }
     worktree = resolveWorktree(opts.worktree)
     prompt = resolvePrompt(opts)
     retryDelayMs = deps.transientRetryDelayMs ?? resolveTransientRetryDelayMs(env)
@@ -1430,8 +1439,9 @@ export async function runDispatch(options, deps = {}) {
   if (opts.dryRun) {
     const opencodeAvailable = opts.autoFallback === 'opencode' ? Boolean(resolveExecutable(opencodeBin, env)) : null
     const plan = buildPlan(opts, { worktree, prompt, workerPrompt, velocity, claudeBin, opencodeBin, baseEnv: env, memCap, opencodeAvailable })
-    stdout.write(`${JSON.stringify(plan, null, 2)}\n`)
-    return { exitCode: 0, action: 'dry-run', plan }
+    const labelled = { ...plan, ...(opts.title ? { title: opts.title } : {}), ...(opts.why ? { why: opts.why } : {}) }
+    stdout.write(`${JSON.stringify(labelled, null, 2)}\n`)
+    return { exitCode: 0, action: 'dry-run', plan: labelled }
   }
 
   const quiet = !opts.stream
@@ -1446,7 +1456,7 @@ export async function runDispatch(options, deps = {}) {
   writeLine(
     stderr,
     `[dispatch-worker] start tier=${opts.tier} mode=${opts.mode} model=${startModel(opts)} ` +
-      `mem_cap=${memCapToken(memCap)} log=${log?.path ?? '-'}${quiet ? '' : ' (stream)'}`,
+      `mem_cap=${memCapToken(memCap)} log=${log?.path ?? '-'}${quiet ? '' : ' (stream)'}${labelLogFields(opts)}`,
   )
 
   // Raw JSONL stays untouched in the log; only the summary/verifier read the parsed assistant text.
@@ -1634,7 +1644,13 @@ export async function runDispatch(options, deps = {}) {
 }
 
 // Worker registry + live priorities sync live in scripts/lib/worker-registry.mjs (re-exported for callers).
-const registerWorkerStart = (info, deps) => registerWorkerStartImpl({ ...info, model: startModel(info.opts) }, deps)
+const registerWorkerStart = (info, deps) => {
+  const handle = registerWorkerStartImpl({ ...info, model: startModel(info.opts) }, deps)
+  const labels = normalizeLabels(info.opts, 'worker registry')
+  // Pino Activity panel labels; undefined clears a previous run's title/why on a reused registry key.
+  if (handle) upsertWorkerRegistry(handle.path, handle.stream, { title: labels.title, why: labels.why })
+  return handle
+}
 export { registerWorkerExit, registerWorkerModel, registerWorkerStart, registryExitStatus, upsertWorkerRegistry }
 export { SYNC_PRIORITIES_SCRIPT, workerRegistryKey, workerRegistryPath }
 

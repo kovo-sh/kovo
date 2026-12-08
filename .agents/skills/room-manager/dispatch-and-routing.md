@@ -81,7 +81,11 @@ node scripts/kovo-dispatch.mjs --stream "review-$STREAM" --prompt-file "$BRIEF" 
 # Parallel wave: ONE background task, ONE summary table
 node scripts/kovo-dispatch.mjs --batch jobs.json [--auto-merge] [--timeout-sec 5400]
 #   jobs.json = [{"stream","promptFile","model"?: "opus"|"fable"|"sol"|"sol-61"|"astra","serviceTier"?,
-#                 "mode"?: "implement"|"research"|"review"|"ops","out"?}]
+#                 "mode"?: "implement"|"research"|"review"|"ops","out"?,"title"?,"why"?}]
+#   or {"title": "<wave title>", "jobs": [...]} (or --wave-title "<str>")
+
+# Readable Activity-panel labels (ACT-TITLES): ALWAYS pass --title "<= 8 plain words" --why "<= 15-word purpose"
+# (single job) or per-job "title"/"why" (batch/DAG); echoed on start lines + stored in worker-registry.json.
 
 # Optional Codex sub-agent (latency-sensitive quick research / factual answers / time-sensitive debugging)
 node scripts/kovo-dispatch.mjs --stream "$SLUG" --prompt-file "$BRIEF" --mode research --model sol --out "$OUT"
