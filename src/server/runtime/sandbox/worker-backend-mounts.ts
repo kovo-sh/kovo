@@ -1,9 +1,8 @@
 /**
  * Worker container bind-mount argument builders, split from the `worker-backend.ts` host-policy facade: the
- * read-only `/repos` mount, the per-session verification RPC mount at `/kovo-rpc` (the facade owns
- * its UID `10001` readability hardening, `ensureRpcMountReadable`), their DooD scratch translation, and the
- * mount-signature session parking pool. Callers pass the resolved host env explicitly; the facade remains the single
- * `process.env` root.
+ * read-only `/repos` mount and the per-session verification RPC mount at `/kovo-rpc` (the facade owns its UID `10001`
+ * readability hardening, `ensureRpcMountReadable`), and their DooD scratch translation. Callers pass the resolved host env explicitly; the facade
+ * remains the single `process.env` root.
  */
 import { existsSync, realpathSync, statSync } from 'node:fs'
 import {
@@ -16,11 +15,6 @@ import {
   VERIFY_RPC_TOKEN_NAME,
 } from '../../core/ports/runtime-and-boundary.ts'
 import { resolveDoodMountArg } from './worker-backend-docker.ts'
-import {
-  normalizeReposDirKey,
-  workerOptionsSignature,
-  type WorkerSessionOptions,
-} from './worker-backend-types.ts'
 
 /**
  * Validate a host `reposDir` (no NUL/comma/newline, existing directory) and return its realpath, or `null` when it is
@@ -70,118 +64,4 @@ export function resolveRpcMountArgs(resolved: string, env: NodeJS.ProcessEnv): s
     '--env',
     `${VERIFY_RPC_CONTEXT_ENV}=${VERIFY_RPC_CONTAINER_DIR}/${VERIFY_RPC_CONTEXT_NAME}`,
   ]
-}
-
-/**
- * Exact mount signature for parking a session container that carries per-session mounts the shared warm pool cannot
- * (`/kovo-rpc`, optionally `/repos`). `undefined` = not parkable: no run scope (no deterministic
- * disposal) or no per-session mount. Resource shape is part of the key, so only identical containers are reused.
- */
-export function sessionMountSignature(
-  options: WorkerSessionOptions | undefined,
-  runKey: string | undefined,
-): string | undefined {
-  if (!runKey || !options || !options.rpcMountDir) return undefined
-  const { reposDir, ...shape } = options
-  return JSON.stringify({
-    runKey,
-    shape: workerOptionsSignature(shape),
-    reposDir: normalizeReposDirKey(reposDir) ?? null,
-    rpcMountDir: normalizeReposDirKey(options.rpcMountDir) ?? null,
-  })
-}
-
-export interface ParkedSessionContainer {
-  name: string
-  signature: string
-  runKey: string
-  /** Per-session mounts that must still exist for the stopped container to restart. */
-  mountDirs: string[]
-  /** Host resources the stopped container still binds; handed back to the next session on `take`. */
-  repos: { mountDir: string; release(): void } | null
-  ipcDir: string | undefined
-  ptcHostDir: string | undefined
-}
-
-/**
- * Stopped, scratch-reset session containers parked by exact mount signature. A container only ever serves a session
- * with the byte-identical `(runKey, reposDir, rpcMountDir, resources)` signature, so repos/RPC mounts never
- * cross runs. Bounded by the warm-pool capacity (oldest evicted first) and disposed per run via `evictRun`.
- */
-export class MountSignatureSessionPool {
-  private readonly parked: ParkedSessionContainer[] = []
-  private readonly capacity: () => number
-  private readonly dispose: (name: string) => Promise<void>
-  private readonly disposeDir: (dir: string | undefined) => void
-  reused = 0
-  constructor(
-    capacity: () => number,
-    dispose: (name: string) => Promise<void>,
-    disposeDir: (dir: string | undefined) => void,
-  ) {
-    this.capacity = capacity
-    this.dispose = dispose
-    this.disposeDir = disposeDir
-  }
-
-  /** False when warm workers are disabled (`KOVO_WARM_WORKERS=0`) or capacity is zero: sessions never park. */
-  get enabled(): boolean {
-    return this.capacity() > 0
-  }
-
-  get idle(): number {
-    return this.parked.length
-  }
-
-  take(signature: string): ParkedSessionContainer | undefined {
-    const idx = this.parked.findIndex(entry => entry.signature === signature)
-    if (idx === -1) return undefined
-    const entry = this.parked.splice(idx, 1)[0]
-    if (!entry) return undefined
-    if (entry.mountDirs.every(dir => existsSync(dir))) {
-      this.reused += 1
-      return entry
-    }
-    void this.discard(entry)
-    return undefined
-  }
-
-  /** Park a stopped container; returns false (caller removes it) when the pool has no capacity. */
-  park(
-    key: { name: string; signature: string; runKey: string },
-    options: WorkerSessionOptions | undefined,
-    held: Pick<ParkedSessionContainer, 'repos' | 'ipcDir' | 'ptcHostDir'>,
-  ): boolean {
-    const capacity = Math.max(0, this.capacity())
-    if (capacity === 0) return false
-    while (this.parked.length >= capacity) {
-      const oldest = this.parked.shift()
-      if (oldest) void this.discard(oldest)
-    }
-    const mountDirs = options?.rpcMountDir ? [options.rpcMountDir] : []
-    this.parked.push({ ...key, mountDirs, ...held })
-    return true
-  }
-
-  async evictRun(runKey: string): Promise<void> {
-    const normalized = runKey.trim()
-    const evicted = this.parked.filter(entry => entry.runKey === normalized)
-    this.parked.splice(0, this.parked.length, ...this.parked.filter(e => e.runKey !== normalized))
-    await Promise.all(evicted.map(entry => this.discard(entry)))
-  }
-
-  async drain(): Promise<void> {
-    await Promise.all(this.parked.splice(0).map(entry => this.discard(entry)))
-  }
-
-  /** Remove the stopped container, then release the repo lease and IPC/PTC dirs it still bound. */
-  private async discard(entry: ParkedSessionContainer): Promise<void> {
-    try {
-      await this.dispose(entry.name)
-    } finally {
-      entry.repos?.release()
-      this.disposeDir(entry.ptcHostDir)
-      this.disposeDir(entry.ipcDir)
-    }
-  }
 }
