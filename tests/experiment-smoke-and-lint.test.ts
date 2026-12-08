@@ -242,34 +242,60 @@ describe('check-experiments invariant #5 (no_custom_plumbing)', () => {
 describe('runLiveSmoke (in-process micro-run against a loopback target)', () => {
   let base = ''
   let hits = 0
+  let lastAuth = ''
   const server = createServer((req, res) => {
     hits += 1
+    lastAuth = String(req.headers.authorization ?? '')
     const authed = req.headers.authorization === 'Bearer smoke'
     res.statusCode = authed ? 200 : 401
     res.setHeader('content-type', 'application/json')
     res.end('{"id":1}')
   })
+  // The clean twin listens on its own port (a distinct origin) and records which credential reached it.
+  let twinOrigin = ''
+  let twinAuth = ''
+  const twinServer = createServer((req, res) => {
+    twinAuth = String(req.headers.authorization ?? '')
+    res.statusCode = 401
+    res.end('{}')
+  })
   before(async () => {
     await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    await new Promise<void>(r => twinServer.listen(0, '127.0.0.1', r))
+    twinOrigin = `http://127.0.0.1:${(twinServer.address() as AddressInfo).port}`
   })
-  after(() => server.close())
+  after(() => {
+    server.close()
+    twinServer.close()
+  })
 
-  const personasFile = (): string => {
+  const personasFile = (
+    doc: unknown = { member: { headers: { authorization: 'Bearer smoke' } } },
+  ): string => {
     const dir = mkdtempSync(join(tmpdir(), 'kovo-smoke-personas-'))
     tmpRoots.push(dir)
     const p = join(dir, 'personas.json')
-    writeFileSync(p, JSON.stringify({ member: { headers: { authorization: 'Bearer smoke' } } }))
+    writeFileSync(p, JSON.stringify(doc))
     return p
   }
+  /** Engine-observed credential headers per target origin (proves which persona map reached which cell). */
+  const seenAuth = new Map<string, string[]>()
 
-  const register = (id: string, run: (rt: KovoScanRuntime, target: string) => Promise<number>) => {
+  const register = (
+    id: string,
+    run: (
+      rt: KovoScanRuntime,
+      target: string,
+    ) => Promise<number | { confirmed: number; turns: number }>,
+  ) => {
     const manifest: ExperimentManifest = { ...expManifest(id), status: 'active' }
     const engine: KovoEngine = {
       id,
       experimental: true,
       async run(rt, cfg): Promise<KovoEngineResult> {
-        const confirmed = await run(rt, cfg.target)
+        const out = await run(rt, cfg.target)
+        const { confirmed, turns } = typeof out === 'number' ? { confirmed: out, turns: 0 } : out
         return {
           engineId: id,
           target: cfg.target,
@@ -278,7 +304,7 @@ describe('runLiveSmoke (in-process micro-run against a loopback target)', () => 
           confirmedByOracle: {},
           distinct2xxOps: 0,
           twoXxRate: 0,
-          turnsUsed: 0,
+          turnsUsed: turns,
           spendUsd: 0,
           elapsedSec: rt.telemetry.elapsedSec(),
         }
@@ -287,15 +313,27 @@ describe('runLiveSmoke (in-process micro-run against a loopback target)', () => 
     registerExperimentEngine(manifest, engine)
   }
 
-  register('smoke-probe-alive', async rt => {
+  register('smoke-probe-alive', async (rt, target) => {
     const res = await rt.broker.send('member', { method: 'GET', url: '/api/items/1' })
     rt.telemetry.recordCounter('llm.calls', 2)
+    rt.telemetry.recordCounter('llm.input_tokens', 100)
+    rt.telemetry.recordCounter('llm.cached_input_tokens', 40)
+    rt.transcript!.recordTurn({ sessionId: 's1', turnIndex: 0, role: 'assistant', content: 'plan' })
     const verdict = await rt.kernel.prove({
       oracle: 'not-a-routable-oracle',
       hypothesis: 'liveness',
       evidenceRefs: [res.headers['x-kovo-exchange-id']!],
     })
-    return verdict.confirmed ? 1 : 0
+    return { confirmed: verdict.confirmed ? 1 : 0, turns: 1 }
+  })
+  register('smoke-probe-auth-echo', async (rt, target) => {
+    await rt.broker.send('member', { method: 'GET', url: '/api/items/1' })
+    const origin = new URL(target).origin
+    seenAuth.set(origin, [
+      ...(seenAuth.get(origin) ?? []),
+      origin === twinOrigin ? twinAuth : lastAuth,
+    ])
+    return 0
   })
   register('smoke-probe-crash', async () => {
     throw new Error('boom')
@@ -315,8 +353,17 @@ describe('runLiveSmoke (in-process micro-run against a loopback target)', () => 
     ...extra,
   })
 
+  const twinBase = (): string => twinOrigin
+  const twinPersonas = (): string =>
+    personasFile({
+      origin: twinBase(),
+      personas: { member: { authKind: 'bearer', secret: 'twin-only' } },
+    })
+
   it('observes credentialed 2xx ops, LLM counters and kernel bridge calls end to end', async () => {
-    const { telemetry, errors } = await runLiveSmoke(opts('smoke-probe-alive', { twin: base }))
+    const { telemetry, errors, cells } = await runLiveSmoke(
+      opts('smoke-probe-alive', { twin: twinBase(), twinPersonasJson: twinPersonas() }),
+    )
     assert.deepEqual(errors, [])
     assert.deepEqual(telemetry, {
       exitCode: 0,
@@ -329,6 +376,86 @@ describe('runLiveSmoke (in-process micro-run against a loopback target)', () => 
       cleanTwinConfirmed: 0,
     })
     assert.equal(evaluateSmokeLiveness(telemetry).ok, true)
+    assert.equal(
+      cells.target?.durableTranscriptTurns,
+      1,
+      'turnsUsed > 0 => durableTranscriptTurns > 0',
+    )
+    assert.equal(cells.target?.cachedInputTokens, 40)
+    assert.equal(cells.twin?.durableTranscriptTurns, 1)
+    assert.equal(cells.transcriptInvariantOk, true)
+  })
+
+  it('persists per-cell durable transcripts under --transcript-dir', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kovo-smoke-transcripts-'))
+    tmpRoots.push(dir)
+    const { cells } = await runLiveSmoke(opts('smoke-probe-alive', { transcriptDir: dir }))
+    assert.equal(cells.target?.transcriptDir, join(dir, 'smoke-probe-alive_target'))
+    const sessions = readdirSync(join(dir, 'smoke-probe-alive_target', 'agent-sessions'))
+    assert.ok(sessions.some(f => f.endsWith('.sqlite')))
+  })
+
+  it('runs the clean twin with its OWN warm-farm personas, never the target credentials', async () => {
+    seenAuth.clear()
+    await runLiveSmoke(
+      opts('smoke-probe-auth-echo', { twin: twinBase(), twinPersonasJson: twinPersonas() }),
+    )
+    assert.deepEqual(seenAuth.get(base), ['Bearer smoke'])
+    assert.deepEqual(seenAuth.get(new URL(twinBase()).origin), ['Bearer twin-only'])
+  })
+
+  it('auto-discovers the twin personas.json by origin beside a warm-farm --personas-json', async () => {
+    const state = mkdtempSync(join(tmpdir(), 'kovo-smoke-state-'))
+    tmpRoots.push(state)
+    const write = (name: string, doc: unknown): string => {
+      mkdirSync(join(state, name))
+      writeFileSync(join(state, name, 'personas.json'), JSON.stringify(doc))
+      return join(state, name, 'personas.json')
+    }
+    const appFile = write('app', {
+      origin: base,
+      personas: { member: { authKind: 'bearer', secret: 'smoke' } },
+    })
+    write('app-clean', {
+      origin: twinBase(),
+      personas: { member: { authKind: 'bearer', secret: 'twin-auto' } },
+    })
+    seenAuth.clear()
+    const run = parseSmokeArgs([
+      ...['--engine', 'smoke-probe-auth-echo', '--target', base, '--twin', twinBase()],
+      ...['--personas-json', appFile, '--no-llm'],
+    ])
+    const { errors } = await runLiveSmoke(run)
+    assert.deepEqual(errors, [])
+    assert.deepEqual(seenAuth.get(base), ['Bearer smoke'])
+    assert.deepEqual(seenAuth.get(new URL(twinBase()).origin), ['Bearer twin-auto'])
+  })
+
+  it('fails closed when the twin has no persona source or reuses a target credential', async () => {
+    await assert.rejects(
+      runLiveSmoke(opts('smoke-probe-alive', { twin: twinBase() })),
+      /own personas/,
+    )
+    const reuse = personasFile({ member: { headers: { authorization: 'Bearer smoke' } } })
+    await assert.rejects(
+      runLiveSmoke(opts('smoke-probe-alive', { twin: twinBase(), twinPersonasJson: reuse })),
+      /reuses target credential\(s\): \[persona:member:header:authorization\]/,
+    )
+    assert.throws(
+      () => parseSmokeArgs(['--engine', 'x', '--target', base, '--twin-personas', reuse]),
+      /--twin-personas needs --twin/,
+    )
+  })
+
+  it('rejects a warm-farm persona file whose origin is not the cell target', async () => {
+    const wrong = personasFile({
+      origin: 'http://127.0.0.1:1',
+      personas: { member: { authKind: 'bearer', secret: 'smoke' } },
+    })
+    await assert.rejects(
+      runLiveSmoke({ ...opts('smoke-probe-alive'), personasJson: wrong }),
+      /does not match cell target/,
+    )
   })
 
   it('turns an engine crash into process_clean_exit failure', async () => {

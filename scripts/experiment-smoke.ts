@@ -3,6 +3,7 @@
  * First-Contact Liveness Gate (FIX-SPIKE-QUALITY a): a 60-second "is the plumbing alive?" smoke for one engine.
  *
  *   node scripts/experiment-smoke.ts --engine <id> [--target <url>] [--twin <url>] [--personas-json <path>]
+ *        [--twin-personas <path>] [--personas-dir <warm-farm state>] [--transcript-dir <dir>]
  *        [--telemetry-json <path>] [--no-llm] [--dry-run] [--json] [--window-ms <ms>] [--budget-usd <usd>]
  *        [--data-dir <dir>] [--repo-dir <dir>] [--surface-mode minimal|accelerated] [--surface-dir <dir>]
  *        [--since-ref <git-ref>] [--variant-leads <ghsa-variant-leads.json>]
@@ -31,11 +32,22 @@
  * runs pass `--data-dir` (model profile + credentials) and `--repo-dir` to `createKovoScanRuntime`. `--since-ref`
  * sets the release-diff base of `git-priority-hints.json` (default: the previous tag); `--variant-leads` projects a
  * pre-computed `ghsa-variant-leads.json` (default: `KOVO_VARIANT_LEADS_PATH`).
+ *
+ * Personas (shared with `arena-race.ts` via `scripts/lib/arena-cell-runtime.ts`): `--personas-json` accepts legacy
+ * wire maps and warm-farm `personas.json` (`{ origin, personas: { <id>: { authKind, secret, headerName, ... } } }`),
+ * framed through the product's static persona framing; a file `origin` that differs from the cell URL fails closed.
+ * The clean twin NEVER reuses the target's credentials: it loads `--twin-personas`, else the warm-farm
+ * `personas.json` whose `origin` matches `--twin` under `--personas-dir` (default `KOVO_WARM_FARM_STATE_DIR`, else
+ * the state root beside a warm-farm `--personas-json`); a credentialed target with no twin persona source, or a twin
+ * persona that repeats a target credential value, is a usage error.
+ * Transcripts: each micro-run binds a durable `RuntimeTranscriptPort` (`agent-sessions/<session>.sqlite`, persisted
+ * under `--transcript-dir`, else ephemeral) closed in `finally`; the JSON result carries per-cell
+ * `durableTranscriptTurns` / `cachedInputTokens` telemetry (`cells`) plus their target totals.
  * Exit codes: 0 = alive, 1 = a liveness invariant failed, 2 = usage / malformed input.
  */
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { RuntimePersonaWire } from '../src/server/app/kovo-scan-runtime-adapter.ts'
@@ -50,6 +62,14 @@ import {
   resolveExperimentEngine,
 } from '../src/server/experiments/registry.ts'
 import { DEFAULT_ENGINE_ID, loadExperimentEngines } from './arena-race.ts'
+import {
+  ArenaUsageError,
+  buildArenaCellTelemetry,
+  createArenaTranscriptSink,
+  loadArenaPersonas,
+  personaSecrets,
+  type ArenaCellTelemetry,
+} from './lib/arena-cell-runtime.ts'
 
 export const SMOKE_PLAN_SCHEMA = 'kovo-experiment-smoke-plan/v1'
 export const SMOKE_RESULT_SCHEMA = 'kovo-experiment-smoke-result/v1'
@@ -218,6 +238,12 @@ export interface SmokeOptions {
   target: string | null
   twin: string | null
   personasJson: string | null
+  /** The clean twin's OWN persona file (never the target's). */
+  twinPersonasJson: string | null
+  /** Warm-farm state root (`<dir>/<name>/personas.json`) searched by origin for the twin's personas. */
+  personasDir: string | null
+  /** Durable transcript root (`<dir>/<cell>/agent-sessions/*.sqlite`); `null` = ephemeral per-cell dir. */
+  transcriptDir: string | null
   telemetryJson: string | null
   requiresLlm: boolean
   dryRun: boolean
@@ -238,6 +264,9 @@ export function parseSmokeArgs(argv: readonly string[]): SmokeOptions {
     target: null,
     twin: null,
     personasJson: null,
+    twinPersonasJson: null,
+    personasDir: null,
+    transcriptDir: null,
     telemetryJson: null,
     requiresLlm: true,
     dryRun: false,
@@ -271,6 +300,9 @@ export function parseSmokeArgs(argv: readonly string[]): SmokeOptions {
     else if (a === '--target') opts.target = value(i++, a)
     else if (a === '--twin') opts.twin = value(i++, a)
     else if (a === '--personas-json') opts.personasJson = value(i++, a)
+    else if (a === '--twin-personas') opts.twinPersonasJson = value(i++, a)
+    else if (a === '--personas-dir') opts.personasDir = resolve(value(i++, a))
+    else if (a === '--transcript-dir') opts.transcriptDir = resolve(value(i++, a))
     else if (a === '--telemetry-json') opts.telemetryJson = value(i++, a)
     else if (a === '--window-ms') opts.windowMs = positive(value(i++, a), a)
     else if (a === '--budget-usd') opts.budgetUsd = positive(value(i++, a), a)
@@ -295,6 +327,8 @@ export function parseSmokeArgs(argv: readonly string[]): SmokeOptions {
       throw new SmokeUsageError(`${flag} must be an http(s) URL`)
   }
   if (opts.twin !== null && opts.target === null) throw new SmokeUsageError('--twin needs --target')
+  if (opts.twinPersonasJson !== null && opts.twin === null)
+    throw new SmokeUsageError('--twin-personas needs --twin')
   if (!opts.dryRun && opts.telemetryJson === null && opts.target === null) {
     throw new SmokeUsageError('pass --telemetry-json <path>, --target <url>, or --dry-run')
   }
@@ -343,6 +377,20 @@ export function buildSmokePlan(opts: SmokeOptions): Record<string, unknown> {
   }
 }
 
+type MicroRunResult = MicroRunObservation & {
+  surface: ProjectCodingSurfaceResult
+  /** Secret-free durable-transcript + LLM token / KV-cache telemetry (shared arena cell shape). */
+  cell: ArenaCellTelemetry
+}
+
+/** Per-cell scorecard telemetry plus the target-cell totals the Layer-1 transcript invariant reads. */
+export interface SmokeCellReport {
+  readonly target: ArenaCellTelemetry | null
+  readonly twin: ArenaCellTelemetry | null
+  /** `turnsUsed > 0 => durableTranscriptTurns > 0` on every completed cell. */
+  readonly transcriptInvariantOk: boolean
+}
+
 interface MicroRunObservation {
   authenticated2xxOps: number
   llmCalls: number
@@ -352,30 +400,121 @@ interface MicroRunObservation {
   confirmedCount: number
 }
 
-function loadPersonas(path: string | null): Record<string, RuntimePersonaWire> {
+/** Persona wire map from one file (legacy wire map or warm-farm `{ origin, personas }`), origin-checked vs `url`. */
+function loadPersonaFile(
+  path: string | null,
+  url: string | null,
+): Record<string, RuntimePersonaWire> {
   if (path === null) return {}
-  const raw = JSON.parse(readFileSync(path, 'utf8')) as unknown
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new SmokeUsageError(
-      '--personas-json must be an object of persona -> { headers?, cookies?, tenant? }',
-    )
+  // The cell URL is the arena target label: no per-target slice or meta file can shadow this explicit file.
+  return loadArenaPersonas(url ?? path, {
+    personasJson: path,
+    personasDir: null,
+    isTwin: false,
+    targetUrl: url,
+  })
+}
+
+const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
+const originKey = (raw: string): string => {
+  const u = new URL(raw)
+  return `${u.protocol}//${LOOPBACK.has(u.hostname) ? 'loopback' : u.hostname}:${u.port}`
+}
+
+/** Twin search root: `--personas-dir`, env, else the state root beside a warm-farm `--personas-json`. */
+function warmFarmStateDir(opts: Pick<SmokeOptions, 'personasDir' | 'personasJson'>): string | null {
+  if (opts.personasDir !== null) return opts.personasDir
+  const env = process.env.KOVO_WARM_FARM_STATE_DIR?.trim()
+  if (env) return resolve(env)
+  // Only a warm-farm document (`{ origin, personas }` at `<state>/<name>/personas.json`) implies a state layout.
+  if (opts.personasJson === null || basename(opts.personasJson) !== 'personas.json') return null
+  const doc = JSON.parse(readFileSync(opts.personasJson, 'utf8')) as Record<string, unknown> | null
+  const warmFarm = typeof doc?.origin === 'string' && typeof doc.personas === 'object'
+  return warmFarm ? dirname(dirname(resolve(opts.personasJson))) : null
+}
+
+/** The warm-farm `<state>/<name>/personas.json` whose declared `origin` is the twin's (exactly one, else `null`). */
+function discoverTwinPersonaName(stateDir: string, twinUrl: string): string | null {
+  if (!existsSync(stateDir)) return null
+  const want = originKey(twinUrl)
+  const matches: string[] = []
+  for (const entry of readdirSync(stateDir, { withFileTypes: true })) {
+    const file = join(stateDir, entry.name, 'personas.json')
+    if (!entry.isDirectory() || !existsSync(file)) continue
+    const doc = JSON.parse(readFileSync(file, 'utf8')) as { origin?: unknown }
+    if (typeof doc?.origin === 'string' && originKey(doc.origin) === want) matches.push(entry.name)
   }
-  return raw as Record<string, RuntimePersonaWire>
+  if (matches.length > 1)
+    throw new SmokeUsageError(
+      `--twin origin matches ${matches.length} warm-farm persona files (${matches.join(', ')}); pass --twin-personas`,
+    )
+  return matches[0] ?? null
+}
+
+export interface SmokePersonaSet {
+  readonly target: Record<string, RuntimePersonaWire>
+  readonly twin: Record<string, RuntimePersonaWire>
+}
+
+/**
+ * Target + clean-twin persona maps. The twin loads only its OWN source (`--twin-personas`, else the origin-matched
+ * warm-farm file) and fails closed when the target is credentialed but the twin has no source, or when any twin
+ * credential value equals a target credential value (vulnerable-instance sessions must never reach the twin).
+ */
+export function loadSmokePersonas(opts: SmokeOptions): SmokePersonaSet {
+  const target = loadPersonaFile(opts.personasJson, opts.target)
+  if (opts.twin === null) return { target, twin: {} }
+  let twin: Record<string, RuntimePersonaWire> = {}
+  if (opts.twinPersonasJson !== null) twin = loadPersonaFile(opts.twinPersonasJson, opts.twin)
+  else {
+    const stateDir = warmFarmStateDir(opts)
+    const name = stateDir === null ? null : discoverTwinPersonaName(stateDir, opts.twin)
+    if (name !== null)
+      twin = loadArenaPersonas(name, {
+        personasJson: null,
+        personasDir: stateDir,
+        isTwin: true,
+        targetUrl: opts.twin,
+      })
+  }
+  const targetSecrets = personaSecrets(target)
+  if (targetSecrets.length > 0 && Object.keys(twin).length === 0)
+    throw new SmokeUsageError(
+      'clean twin needs its own personas (--twin-personas <path> or a warm-farm personas.json whose origin is ' +
+        '--twin under --personas-dir); refusing to run the twin with the target personas',
+    )
+  const targetValues = new Set(targetSecrets.map(s => s.value))
+  const reused = personaSecrets(twin).filter(s => targetValues.has(s.value))
+  if (reused.length > 0)
+    throw new SmokeUsageError(
+      `clean twin reuses target credential(s): ${reused.map(s => s.placeholder).join(', ')}`,
+    )
+  return { target, twin }
 }
 
 /** Temp `/surface/` dir for a runtime without an explicit `--surface-dir` (twins always); `null` = use `--surface-dir`. */
 const autoSurfaceDir = (opts: Pick<SmokeOptions, 'surfaceDir'>, twin: boolean): string | null =>
   opts.surfaceDir !== null && !twin ? null : mkdtempSync(join(tmpdir(), 'kovo-smoke-surface-'))
 
-/** Best-effort removal of a run-scoped projection dir; a failure is reported on stderr, never thrown from `finally`. */
-export function removeSurfaceDir(dir: string): void {
+/** Best-effort removal of a run-scoped temp dir; a failure is reported on stderr, never thrown from `finally`. */
+export function removeSurfaceDir(dir: string, label = 'surface'): void {
   try {
     rmSync(dir, { recursive: true, force: true })
   } catch (err) {
     console.error(
-      `surface: could not remove temp projection dir (${(err as NodeJS.ErrnoException).code ?? 'error'})`,
+      `${label}: could not remove temp run dir (${(err as NodeJS.ErrnoException).code ?? 'error'})`,
     )
   }
+}
+
+/** Durable transcript root for one micro-run: `--transcript-dir/<cell>` (persisted), else an ephemeral temp dir. */
+function cellTranscriptDir(
+  transcriptDir: string | null,
+  cellId: string,
+): { dir: string; persisted: boolean } {
+  if (transcriptDir === null)
+    return { dir: mkdtempSync(join(tmpdir(), 'kovo-smoke-transcript-')), persisted: false }
+  return { dir: join(transcriptDir, cellId.replace(/[^A-Za-z0-9._-]/g, '_')), persisted: true }
 }
 
 /** Priority-hint inputs of `rt.projectSurface` (`--since-ref`, `--variant-leads`); unset flags keep the defaults. */
@@ -439,19 +578,28 @@ async function microRun(
     | 'surfaceMode'
     | 'sinceRef'
     | 'variantLeadsPath'
+    | 'transcriptDir'
   >,
   twin: boolean,
   signal: AbortSignal,
-): Promise<MicroRunObservation & { surface: ProjectCodingSurfaceResult }> {
+): Promise<MicroRunResult> {
   signal.throwIfAborted()
   const budgetUsd = opts.budgetUsd
   const { engine } = resolveExperimentEngine(engineId)
+  const cellId = `${engineId}@${twin ? 'twin' : 'target'}`
+  const transcriptRoot = cellTranscriptDir(opts.transcriptDir, cellId)
+  const transcript = createArenaTranscriptSink({
+    directory: transcriptRoot.dir,
+    cellId,
+    secrets: personaSecrets(personas),
+  })
   const rt = createKovoScanRuntime({
     target,
     personas,
     budgetUsd,
     dataDir: opts.dataDir,
     repoDir: opts.repoDir,
+    transcript,
   })
   const tempSurfaceDir = autoSurfaceDir(opts, twin)
   const authed2xx = new Set<string>()
@@ -495,6 +643,9 @@ async function microRun(
       },
     },
   }
+  let observed: MicroRunObservation & { surface: ProjectCodingSurfaceResult }
+  let turnsUsed: number
+  let counters: Readonly<Record<string, number>>
   try {
     const surface = await untilAborted(
       rt.projectSurface({
@@ -506,8 +657,9 @@ async function microRun(
       signal,
     )
     const result = await untilAborted(engine.run(instrumented, { target, budgetUsd }), signal)
-    const counters = rt.counters()
-    return {
+    counters = rt.counters()
+    turnsUsed = result.turnsUsed
+    observed = {
       authenticated2xxOps: authed2xx.size,
       llmCalls: counters[LLM_CALLS_COUNTER] ?? 0,
       toolArgParseErrors: counters[TOOL_ARG_PARSE_ERRORS_COUNTER] ?? 0,
@@ -520,7 +672,17 @@ async function microRun(
     rt.dispose()
     // Auto-created projections are run-scoped: removed after dispose (best-effort; never masks the run outcome).
     if (tempSurfaceDir !== null) removeSurfaceDir(tempSurfaceDir)
+    // Durable transcript sessions are flushed + closed on every path; an ephemeral root is removed afterwards.
+    await transcript.close()
+    if (!transcriptRoot.persisted) removeSurfaceDir(transcriptRoot.dir, 'transcript')
   }
+  const cell = buildArenaCellTelemetry({
+    counters,
+    turnsUsed,
+    sink: transcript,
+    persisted: transcriptRoot.persisted,
+  })
+  return { ...observed, cell }
 }
 
 /**
@@ -548,13 +710,14 @@ export async function runLiveSmoke(opts: SmokeOptions): Promise<{
   telemetry: ExperimentSmokeTelemetry
   errors: string[]
   surface: ProjectCodingSurfaceResult | null
+  cells: SmokeCellReport
 }> {
   if (resolveEngineKind(opts.engine) === 'default') {
     throw new SmokeUsageError(
       "live mode runs registered experiments; smoke the 'default' engine via kovo-bench --out + --telemetry-json",
     )
   }
-  const personas = loadPersonas(opts.personasJson)
+  const personas = loadSmokePersonas(opts)
   const errors: string[] = []
   let uncaughtErrors = 0
   const onUncaught = (err: unknown): void => {
@@ -574,15 +737,16 @@ export async function runLiveSmoke(opts: SmokeOptions): Promise<{
   const controller = new AbortController()
   const { signal } = controller
   const work = (async () => {
-    const main = await microRun(opts.engine, opts.target!, personas, opts, false, signal)
+    const main = await microRun(opts.engine, opts.target!, personas.target, opts, false, signal)
     const twin =
       opts.twin === null
         ? null
-        : await microRun(opts.engine, opts.twin, personas, opts, true, signal)
+        : await microRun(opts.engine, opts.twin, personas.twin, opts, true, signal)
     return { main, twin }
   })()
   let exitCode = 0
-  let main: (MicroRunObservation & { surface: ProjectCodingSurfaceResult }) | null = null
+  let main: MicroRunResult | null = null
+  let twinCell: ArenaCellTelemetry | null = null
   let twinConfirmed = 0
   try {
     const outcome = await Promise.race([work, deadline])
@@ -596,6 +760,7 @@ export async function runLiveSmoke(opts: SmokeOptions): Promise<{
     } else {
       main = outcome.main
       twinConfirmed = outcome.twin?.confirmedCount ?? 0
+      twinCell = outcome.twin?.cell ?? null
     }
   } catch (err) {
     exitCode = 1
@@ -621,6 +786,11 @@ export async function runLiveSmoke(opts: SmokeOptions): Promise<{
     },
     errors,
     surface: main?.surface ?? null,
+    cells: {
+      target: main?.cell ?? null,
+      twin: twinCell,
+      transcriptInvariantOk: [main?.cell, twinCell].every(c => !c || c.transcriptInvariantOk),
+    },
   }
 }
 
@@ -628,8 +798,19 @@ function formatReport(
   engine: string,
   report: SmokeLivenessReport,
   errors: readonly string[],
+  cells: SmokeCellReport | null,
 ): string {
   const lines = [`experiment-smoke: engine=${engine}`]
+  for (const [role, c] of [
+    ['target', cells?.target],
+    ['twin', cells?.twin],
+  ] as const) {
+    if (!c) continue
+    lines.push(
+      `  cell ${role}: durableTranscriptTurns=${c.durableTranscriptTurns} cachedInputTokens=${c.cachedInputTokens}` +
+        ` transcriptInvariantOk=${c.transcriptInvariantOk}`,
+    )
+  }
   for (const c of report.checks) {
     const mark = !c.applicable ? 'SKIP' : c.ok ? 'PASS' : 'FAIL'
     lines.push(`  ${mark} ${c.id}  expected ${c.expected}; observed ${c.observed}`)
@@ -646,19 +827,20 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     await loadExperimentEngines()
     const plan = buildSmokePlan(opts)
     if (opts.dryRun) {
-      const surface = await projectDryRunSurface(opts, loadPersonas(opts.personasJson))
+      const surface = await projectDryRunSurface(opts, loadSmokePersonas(opts).target)
       const doc = { ...plan, surfaceProjection: surface }
       console.log(
         opts.json ? JSON.stringify(doc, null, 2) : `experiment-smoke plan: ${JSON.stringify(doc)}`,
       )
       return 0
     }
-    const { telemetry, errors, surface } =
+    const { telemetry, errors, surface, cells } =
       opts.telemetryJson !== null
         ? {
             telemetry: parseSmokeTelemetry(JSON.parse(readFileSync(opts.telemetryJson, 'utf8'))),
             errors: [] as string[],
             surface: null,
+            cells: null,
           }
         : await runLiveSmoke(opts)
     const report = evaluateSmokeLiveness(telemetry, { requiresLlm: opts.requiresLlm })
@@ -671,18 +853,22 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
               telemetry,
               errors,
               surface,
+              cells,
+              durableTranscriptTurns: cells?.target?.durableTranscriptTurns ?? null,
+              cachedInputTokens: cells?.target?.cachedInputTokens ?? null,
               ...report,
             },
             null,
             2,
           )
-        : formatReport(opts.engine, report, errors),
+        : formatReport(opts.engine, report, errors, cells),
     )
     return report.ok ? 0 : 1
   } catch (err) {
     console.error(`experiment-smoke: ${(err as Error).message}`)
     const usage =
       err instanceof SmokeUsageError ||
+      err instanceof ArenaUsageError ||
       err instanceof ExperimentRegistryError ||
       err instanceof SyntaxError
     return usage ? 2 : 1
