@@ -84,6 +84,8 @@ import { JOB_PROFILES, PoolConfigError, REMOTE_PATH_PREFIX, WAIT_EXIT_CODE, load
 import { QUOTA_LANES, defaultQuotaLane, quotaAdmission, readUsageQuota } from './lib/pool-disk-quota.mjs'
 import { MirrorSpecError, resolveTargetMirror } from './lib/oss-mirror-cache.mjs'
 import { OPS_LOCAL_PIN_REASON, OPS_MODE, OPS_TOOLS, OUT_OF_REPO_HANDOFF_MODES, opsFlagConflict, opsJobPlanFields } from './lib/dispatch-ops-mode.mjs'
+import { CODEX_BACKEND, CODEX_MODEL_ALIASES, codexJobPlanFields, codexLocalPinReason, isCodexModel } from './lib/dispatch-codex.mjs'
+import { formatCodexDone, resolveCodexModel, runCodexWorker } from './lib/dispatch-codex.mjs'
 import { MAX_JOB_TIMEOUT_SEC, TIMEOUT_EXIT_CODE, createInflightLedger, poolOffByEnv, runBatch } from './run-batch.mjs'
 import { POOL_UNAVAILABLE_EXIT_CODE } from './run-batch.mjs'
 
@@ -121,10 +123,10 @@ const SHA_RE = /^[0-9a-f]{40}$/
 /** Local-only resume tip handoff (older worker-exec versions ignore unknown env, unlike unknown flags). */
 const RESUME_TIP_ENV = 'KOVO_RESUME_TIP'
 const JOB_KEYS = new Set(['stream', 'promptFile', 'model', 'mode', 'out', 'kernelReview', 'allowKernel', 'targetMirror', 'jobKind', 'lane'])
-JOB_KEYS.add('allowRawSecurityTerms')
+JOB_KEYS.add('allowRawSecurityTerms').add('serviceTier')
 
 export const USAGE = `Usage:
-  node scripts/kovo-dispatch.mjs --stream <name> --prompt-file <path> [--model opus|fable]
+  node scripts/kovo-dispatch.mjs --stream <name> --prompt-file <path> [--model opus|fable|sol|sol-61|astra] [--service-tier <t>]
       [--mode implement|research|review|ops] [--out <path>] [--pool auto|local|remote] [--auto-merge | --enqueue-merge]
       [--kernel-review] [--preflight-review] [--timeout-sec <n>] [--dry-run] [--target-mirror <dir>] [--job-kind <kind>]
       [--lane <lane>] [--no-seam-preamble] [--allow-raw-security-terms]
@@ -139,6 +141,10 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
   --stream <name>        Stream name ([A-Za-z0-9._-], max 64). implement writes branch agents/<name>.
   --prompt-file <path>   UTF-8 brief (max ${MAX_PROMPT_BYTES} bytes).
   --model opus|fable     opus -> claude-opus-5-5 (default); fable -> claude-fable-5-2.
+  --model sol|sol-61|astra  Optional Codex CLI backend (scripts/lib/dispatch-codex.mjs; always local, prompt on stdin):
+                         sol (sol-62) -> gpt-6.2-sol ultrafast, sol-61 -> gpt-6.1-sol priority (latency-sensitive quick
+                         research / debugging); astra -> gpt-6.2-astra priority (council seat); gpt-6.<n>-* passes through.
+  --service-tier <t>     Codex only: override the model's default service tier (always passed as -c service_tier).
   --mode <m>             implement (default): own worktree + branch agents/<stream>;
                          research | review: read-only (Read,Grep,Glob), no commits;
                          ops: live SSH/Docker/SQLite/VM ops (${OPS_TOOLS}, never Edit/Write) in the repo root,
@@ -153,7 +159,7 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
                          every lane; priority_and_r305 (weekly 10-25%) runs r305-review + priority; r305_only (< 10%)
                          runs only r305-review. A gated job is not spawned: STATUS quota-gated:<tier>, exit ${WAIT_EXIT_CODE}.
   --batch <jobs.json>    JSON array of {"stream", "promptFile", "model"?, "mode"?, "out"?, "kernelReview"?,
-                         "allowKernel"?, "targetMirror"?, "jobKind"?, "lane"?}; relative
+                         "allowKernel"?, "targetMirror"?, "jobKind"?, "lane"?, "serviceTier"?}; relative
                          paths resolve against the manifest's directory. Unknown keys are rejected.
   --dag <dag.json>       Dependency DAG: --batch fields plus "id"? (default stream), "dependsOn"?: [ids],
                          "autoMerge"? (per-job override) or a local {"id", "cmd", "dependsOn"?} shell job.
@@ -240,8 +246,12 @@ export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {
     throw new KovoDispatchUsageError(`${where}: ${err?.message ?? err}`)
   }
   if (typeof promptFile !== 'string' || !promptFile.trim()) throw new KovoDispatchUsageError(`${where} (${stream}): promptFile is required`)
-  const model = choice(`${where} (${stream}) model`, raw.model ?? DEFAULT_MODEL, Object.keys(MODEL_MAP))
+  const model = modelChoice(`${where} (${stream}) model`, raw.model ?? DEFAULT_MODEL)
   const mode = choice(`${where} (${stream}) mode`, raw.mode ?? DEFAULT_MODE, DISPATCH_MODES)
+  if (raw.serviceTier !== undefined) {
+    if (!isCodexModel(model)) throw new KovoDispatchUsageError(`${where} (${stream}): serviceTier only applies to codex models`)
+    resolveModel(model, raw.serviceTier)
+  }
   if (raw.out !== undefined) {
     if (typeof raw.out !== 'string' || !raw.out.trim()) throw new KovoDispatchUsageError(`${where} (${stream}): out must be a non-empty path`)
     if (!READ_ONLY_MODES.includes(mode)) throw new KovoDispatchUsageError(`${where} (${stream}): out only applies to research/review/ops (implement results land on agents/${stream})`)
@@ -270,7 +280,13 @@ export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {
     ...(raw.kernelReview !== undefined ? { kernelReview: raw.kernelReview } : {}),
     ...(raw.allowKernel !== undefined ? { allowKernel: raw.allowKernel } : {}),
     ...(allowRaw !== undefined ? { allowRawSecurityTerms: allowRaw } : {}),
+    ...(raw.serviceTier !== undefined ? { serviceTier: raw.serviceTier } : {}),
   }
+}
+
+/** Claude alias (MODEL_MAP) or a codex alias / gpt-6.* id (scripts/lib/dispatch-codex.mjs). */
+function modelChoice(flag, value) {
+  return isCodexModel(value) ? value : choice(flag, value, [...Object.keys(MODEL_MAP), ...CODEX_MODEL_ALIASES])
 }
 
 /** `--target-mirror`: read-only modes only; an existing local directory (resolved against `baseDir`). */
@@ -285,7 +301,7 @@ function normalizeTargetMirror(dir, mode, { baseDir, where, stream }) {
 }
 
 const SINGLE_FLAGS = { '--stream': 'stream', '--prompt-file': 'promptFile', '--model': 'model', '--mode': 'mode', '--out': 'out' }
-Object.assign(SINGLE_FLAGS, { '--target-mirror': 'targetMirror', '--job-kind': 'jobKind', '--lane': 'lane' })
+Object.assign(SINGLE_FLAGS, { '--target-mirror': 'targetMirror', '--job-kind': 'jobKind', '--lane': 'lane', '--service-tier': 'serviceTier' })
 const BOOL_FLAGS = { '--dry-run': 'dryRun', '--auto-merge': 'autoMerge', '--kernel-review': 'kernelReview', '--allow-kernel': 'allowKernel' }
 Object.assign(BOOL_FLAGS, { '--promote-main': 'promoteMain', '--no-seam-preamble': 'noSeamPreamble' }, PREMERGE_FLAGS)
 BOOL_FLAGS[ALLOW_RAW_SECURITY_TERMS_FLAG] = 'allowRawSecurityTerms'
@@ -387,7 +403,9 @@ function validateTargetOpts(opts) {
 /** Effective --auto-repair budget for a job: explicit value, else 2 under auto-merge, else 0. */
 const repairBudget = (opts, autoMerge) => (autoMerge ? opts.autoRepair ?? DEFAULT_AUTO_REPAIR : 0)
 
-export function resolveModel(model) {
+export function resolveModel(model, serviceTier) {
+  const codex = resolveCodexModel(model, serviceTier, { UsageError: KovoDispatchUsageError })
+  if (codex) return { alias: model, expectedModel: codex.model, backend: CODEX_BACKEND, serviceTier: codex.serviceTier }
   const m = MODEL_MAP[model]
   if (!m) throw new KovoDispatchUsageError(`unknown model ${JSON.stringify(model)} (use ${Object.keys(MODEL_MAP).join('|')})`)
   return m
@@ -488,12 +506,15 @@ export function buildWorkerArgv({ mode, model, worktree, promptFile }) {
  * Remote nodes source the Anthropic env + mise shims; KOVO_DISPATCH_CLAUDE_BIN resolves to claude on PATH.
  * TMPDIR / KOVO_TMPDIR default to `$HOME/.cache/kovo/tmp` on whichever node runs it.
  */
-export function buildJobCommand({ stream, mode, model, baseSha, localWorktree, promptB64, resumeTip = null, targetMirror = null }) {
+export function buildJobCommand({
+  stream, mode, model, baseSha, localWorktree, promptB64, resumeTip = null, targetMirror = null, serviceTier = null,
+}) {
   const args = [
     'worker-exec',
     '--stream', stream,
     '--mode', mode,
     '--model', model,
+    ...(serviceTier ? ['--service-tier', serviceTier] : []),
     '--base', baseSha,
     ...(localWorktree ? ['--local-worktree', localWorktree] : []),
     ...(targetMirror ? ['--target-mirror', targetMirror] : []),
@@ -521,6 +542,7 @@ export function localPinReason(job, ctx, { pool } = {}) {
   if (!ctx.selfInHead) return `${SELF_REL} is not committed in HEAD (remote worktrees would lack it)`
   if (job.targetMirror) return `target mirror ${job.targetMirror} is a local read-only directory`
   if (job.mode === OPS_MODE) return OPS_LOCAL_PIN_REASON
+  if (isCodexModel(job.model)) return codexLocalPinReason(job)
   if (job.mode !== 'implement') return null
   const branch = `${BRANCH_PREFIX}${job.stream}`
   const wt = ctx.worktreeByBranch.get(branch)
@@ -549,7 +571,7 @@ export function buildJobPlan(job, ctx, opts = {}) {
   const promptBytes = Buffer.byteLength(prompt, 'utf8')
   if (promptBytes === 0) throw new KovoDispatchUsageError(`${job.stream}: prompt file ${job.promptFile} is empty`)
   if (promptBytes > MAX_PROMPT_BYTES) throw new KovoDispatchUsageError(`${job.stream}: prompt is ${promptBytes} bytes (max ${MAX_PROMPT_BYTES}); trim the brief and point at files instead`)
-  const { alias, expectedModel } = resolveModel(job.model)
+  const { alias, expectedModel } = resolveModel(job.model, job.serviceTier)
   const implement = job.mode === 'implement'
   const branch = implement ? `${BRANCH_PREFIX}${job.stream}` : null
   const pin = pool === 'local' ? null : localPinReason(job, ctx, { pool })
@@ -563,7 +585,7 @@ export function buildJobPlan(job, ctx, opts = {}) {
   const promptB64 = Buffer.from(prompt, 'utf8').toString('base64')
   const cmd = buildJobCommand({
     stream: job.stream, mode: job.mode, model: job.model, baseSha: ctx.headSha, localWorktree: implement ? localWorktree : null, promptB64,
-    resumeTip: resume?.branchTipSha ?? null, targetMirror: job.targetMirror ?? null,
+    resumeTip: resume?.branchTipSha ?? null, targetMirror: job.targetMirror ?? null, serviceTier: job.serviceTier ?? null,
   })
   return {
     stream: job.stream,
@@ -615,6 +637,7 @@ export function buildJobPlan(job, ctx, opts = {}) {
       claudeArgs: ['-p', '--model', alias],
       memoryMax: 'dispatch-worker default (12G scope)',
     },
+    ...codexJobPlanFields(job, { cwd: implement ? localWorktree : readOnlyDir }),
     autoMerge: implement && autoMerge ? { cmd: buildMergeCommand(branch), lock: ctx.mergeLockDir } : null,
     kernelReview: implement && Boolean(job.kernelReview ?? kernelReview),
     allowKernel: implement && Boolean(job.allowKernel ?? allowKernel),
@@ -749,7 +772,8 @@ function parseWorkerExecArgs(argv) {
     }
     if (flag === '--stream') o.stream = val()
     else if (flag === '--mode') o.mode = choice('worker-exec --mode', val(), DISPATCH_MODES)
-    else if (flag === '--model') o.model = choice('worker-exec --model', val(), Object.keys(MODEL_MAP))
+    else if (flag === '--model') o.model = modelChoice('worker-exec --model', val())
+    else if (flag === '--service-tier') o.serviceTier = val()
     else if (flag === '--base') o.base = val()
     else if (flag === '--local-worktree') o.localWorktree = val()
     else if (flag === '--prompt-b64') o.promptB64 = val()
@@ -844,10 +868,10 @@ export async function runWorkerExec(argv, deps = {}) {
   const o = parseWorkerExecArgs(argv)
   const remote = env.KOVO_POOL_REMOTE === '1'
   const node = env.KOVO_POOL_NODE || (remote ? env.KOVO_POOL_HOST || 'remote' : 'local')
-  const { alias, expectedModel } = resolveModel(o.model)
+  const { alias, expectedModel, backend } = resolveModel(o.model, o.serviceTier)
 
   // Fail fast if dispatch-worker stops pinning `--model opus` (the fable seam would silently no-op).
-  if (alias !== 'opus') {
+  if (alias !== 'opus' && backend !== CODEX_BACKEND) {
     const probe = buildClaudeInvocation({ mode: o.mode, worktree: cwd, prompt: '', baseEnv: {} }).args
     if (rewriteClaudeModelArgs(probe, alias) === probe) {
       stderr.write(`[kovo-dispatch] error: dispatch-worker claude args no longer carry --model opus; cannot pin ${alias}\n`)
@@ -886,7 +910,12 @@ export async function runWorkerExec(argv, deps = {}) {
   let handle = null
   let res = { exitCode: 1 }
   try {
-    res = await (deps.runDispatch ?? runDispatch)(buildWorkerArgv({ mode: o.mode, model: o.model, worktree, promptFile }), {
+    if (backend === CODEX_BACKEND) {
+      const codexOpts = { ...o, worktree, prompt: readFileSync(promptFile, 'utf8'), env, signal: controller.signal }
+      res = await (deps.runCodexWorker ?? runCodexWorker)({ ...codexOpts, spawnImpl: deps.codexSpawnImpl })
+      for (const w of res.warnings ?? []) stderr.write(`[dispatch-codex] WARN ${w}\n`)
+      capture.write(`${formatCodexDone(res, { mode: o.mode })}\n`)
+    } else res = await (deps.runDispatch ?? runDispatch)(buildWorkerArgv({ mode: o.mode, model: o.model, worktree, promptFile }), {
       env,
       stdout: capture,
       stderr,
@@ -905,10 +934,10 @@ export async function runWorkerExec(argv, deps = {}) {
 
   const exitCode = res.exitCode
   const lines = []
-  if (exitCode === 0 && READ_ONLY_MODES.includes(o.mode) && res.logPath) {
-    let text = null
+  if (exitCode === 0 && READ_ONLY_MODES.includes(o.mode) && (res.text || res.logPath)) {
+    let text = res.text ?? null // codex workers return their final agent_message directly
     try {
-      text = extractFinalResult(readFileSync(res.logPath, 'utf8'))
+      text ??= extractFinalResult(readFileSync(res.logPath, 'utf8'))
     } catch {
       text = null
     }
@@ -1198,7 +1227,8 @@ async function landRowsOnTarget(res, plan, deps, { env, say }) {
  */
 export function applyQuotaGate(plan, opts, { env, say, planFor, readQuota = readUsageQuota }) {
   const quota = readQuota({ env })
-  const refused = plan.jobs.filter((j) => !quotaAdmission({ jobKind: j.kind, lane: j.lane, quota }).ok)
+  // Codex jobs spend no Claude quota: never gated by the Claude usage lanes.
+  const refused = plan.jobs.filter((j) => j.backend !== CODEX_BACKEND && !quotaAdmission({ jobKind: j.kind, lane: j.lane, quota }).ok)
   if (refused.length === 0) return { plan, opts, rows: [] }
   const pct = (v) => (v == null ? '-' : `${v}%`)
   const rows = refused.map((j) => {

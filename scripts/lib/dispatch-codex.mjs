@@ -1,0 +1,495 @@
+/**
+ * Optional Codex CLI sub-agent backend for scripts/dispatch-worker.mjs + scripts/kovo-dispatch.mjs.
+ *
+ *  - `--model sol` (alias `sol-62`, id `gpt-6.2-sol`, tier `ultrafast`) / `--model sol-61` (`gpt-6.1-sol`, tier
+ *    `priority`; it rejects `ultrafast`): latency-sensitive quick research, factual answers, time-sensitive debugging.
+ *  - `--model astra` (`gpt-6.2-astra`, tier `priority`): an extra frontier council seat (`--mode research --out`).
+ *  - Any other `gpt-6.<n>-<name>` id passes through with tier `priority`; `--service-tier <tier>` overrides.
+ *
+ * `~/.codex/config.toml` may pin a global `service_tier`, so every call passes `-c service_tier="<tier>"` explicitly,
+ * plus `-c approval_policy="never"` (non-interactive) and an explicit `-s` sandbox per mode. The prompt is piped on
+ * stdin (`-`), never on argv (no `ps` leak). `--json` events are folded by `createCodexEventCollector` into the final
+ * `agent_message` text + token usage, which feeds the same `--out` / RESULT relay contract as Claude Code workers.
+ *
+ * Codex jobs always run on the local node (the codex binary + `~/.codex` auth are local); implement jobs run in
+ * the stream worktree under `workspace-write` and the host commits the worktree diff after a clean exit.
+ */
+
+import { spawn as nodeSpawn } from 'node:child_process'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { basename, join, resolve } from 'node:path'
+import { withDefensiveQaBanner } from '../check-worker-brief.mjs'
+import { createLogSink, HANDOFF_FILENAME, resolveWorkerLogPath } from '../dispatch-worker.mjs'
+import { OPS_MODE, OPS_OPENCODE_DIRECTIVE } from './dispatch-ops-mode.mjs'
+import { ABORT_EXIT_CODE, defaultGit } from './kovo-dispatch-results.mjs'
+import { checkpointWorktree } from './kovo-dispatch-timeout-rescue.mjs'
+
+export const CODEX_BACKEND = 'codex'
+export const CODEX_BIN_ENV = 'KOVO_DISPATCH_CODEX_BIN'
+export const CODEX_MISE_WRAPPER_REL = '.local/share/mise/command-wrappers/bin/codex'
+export const CODEX_PASSTHROUGH_TIER = 'priority'
+export const CODEX_DONE_PREFIX = '[dispatch-codex] DONE'
+
+const entry = (model, serviceTier, extra = {}) => Object.freeze({ model, serviceTier, ...extra })
+const SOL_62 = entry('gpt-6.2-sol', 'ultrafast', { latencySensitive: true })
+const SOL_61 = entry('gpt-6.1-sol', 'priority', {
+  latencySensitive: true,
+  rejectsTiers: Object.freeze(['ultrafast']),
+})
+const ASTRA = entry('gpt-6.2-astra', 'priority')
+
+/** Alias / exact id -> { model, default serviceTier, latencySensitive?, rejectsTiers? }. */
+export const CODEX_MODELS = Object.freeze({
+  sol: SOL_62,
+  'sol-62': SOL_62,
+  'sol-61': SOL_61,
+  astra: ASTRA,
+  'gpt-6.2-sol': SOL_62,
+  'gpt-6.1-sol': SOL_61,
+  'gpt-6.2-astra': ASTRA,
+})
+export const CODEX_MODEL_ALIASES = Object.freeze(Object.keys(CODEX_MODELS))
+const CODEX_PASSTHROUGH_RE = /^gpt-6\.\d+(?:-[a-z0-9]+)+$/
+const SERVICE_TIER_RE = /^[a-z][a-z0-9_-]*$/
+
+/** Sandbox per dispatch mode: research/review read-only; ops + implement workspace-write (ops adds network for SSH). */
+export const CODEX_SANDBOX_BY_MODE = Object.freeze({
+  research: 'read-only',
+  review: 'read-only',
+  [OPS_MODE]: 'workspace-write',
+  implement: 'workspace-write',
+})
+
+const READ_ONLY_DIRECTIVE =
+  'READ-ONLY TASK: inspect files and run read-only commands as needed, but do not create, modify, delete, ' +
+  'stage, or commit any file. Your final message is the deliverable.\n\n'
+const IMPLEMENT_DIRECTIVE =
+  'IMPLEMENT TASK: edit files inside this worktree only. Do not run git commit, git push, git checkout, or ' +
+  'git reset: the dispatcher commits your worktree changes after you exit. End with a concise summary of what ' +
+  'changed and how you validated it.\n\n'
+const MODE_DIRECTIVES = Object.freeze({
+  research: READ_ONLY_DIRECTIVE,
+  review: READ_ONLY_DIRECTIVE,
+  [OPS_MODE]: OPS_OPENCODE_DIRECTIVE,
+  implement: IMPLEMENT_DIRECTIVE,
+})
+const CHECKPOINT_EXCLUDES = Object.freeze([HANDOFF_FILENAME, 'node_modules', 'worker/node_modules'])
+
+export function isCodexModel(model) {
+  return (
+    typeof model === 'string' &&
+    (Object.hasOwn(CODEX_MODELS, model) || CODEX_PASSTHROUGH_RE.test(model))
+  )
+}
+
+/**
+ * Resolve a codex alias / id + optional `--service-tier` override. Returns null for non-codex models; throws
+ * `UsageError` on an invalid tier or a tier the model is known to reject (gpt-6.1-sol + ultrafast).
+ */
+export function resolveCodexModel(model, serviceTier, { UsageError = Error } = {}) {
+  if (!isCodexModel(model)) return null
+  const known = Object.hasOwn(CODEX_MODELS, model) ? CODEX_MODELS[model] : null
+  const id = known?.model ?? model
+  if (
+    serviceTier !== undefined &&
+    serviceTier !== null &&
+    !SERVICE_TIER_RE.test(String(serviceTier))
+  ) {
+    throw new UsageError(
+      `--service-tier must match ${SERVICE_TIER_RE} (got ${JSON.stringify(serviceTier)})`,
+    )
+  }
+  const tier = serviceTier ?? known?.serviceTier ?? CODEX_PASSTHROUGH_TIER
+  if (known?.rejectsTiers?.includes(tier)) {
+    throw new UsageError(`${id} does not support service tier ${tier} (use ${known.serviceTier})`)
+  }
+  return { model: id, serviceTier: tier, latencySensitive: Boolean(known?.latencySensitive) }
+}
+
+/** `codex exec` argv (prompt on stdin via `-`); explicit tier, approval policy, and sandbox on every call. */
+export function buildCodexExecArgv({ mode, model, serviceTier, cwd }) {
+  const sandbox = CODEX_SANDBOX_BY_MODE[mode]
+  if (!sandbox) throw new Error(`codex backend: unsupported mode ${JSON.stringify(mode)}`)
+  if (!model || !serviceTier || !cwd)
+    throw new Error('codex backend: model, serviceTier and cwd are required')
+  return [
+    'exec',
+    '--ephemeral',
+    '--skip-git-repo-check',
+    '--json',
+    '--color',
+    'never',
+    '-m',
+    model,
+    '-c',
+    `service_tier="${serviceTier}"`,
+    '-c',
+    'approval_policy="never"',
+    '-s',
+    sandbox,
+    ...(mode === OPS_MODE ? ['-c', 'sandbox_workspace_write.network_access=true'] : []),
+    '-C',
+    cwd,
+    '-',
+  ]
+}
+
+/** The stdin prompt: per-mode directive + brief, behind the defensive-QA banner (same as Claude workers). */
+export function codexPrompt(mode, prompt) {
+  return withDefensiveQaBanner(`${MODE_DIRECTIVES[mode] ?? ''}${prompt}`, { mode }).prompt
+}
+
+/** codex binary: `$KOVO_DISPATCH_CODEX_BIN`, else the mise command wrapper when present, else `codex` on PATH. */
+export function resolveCodexBin(env = process.env, { exists = existsSync, home = homedir() } = {}) {
+  const fromEnv = env[CODEX_BIN_ENV]?.trim()
+  if (fromEnv) return fromEnv
+  const wrapper = join(home, CODEX_MISE_WRAPPER_REL)
+  return exists(wrapper) ? wrapper : 'codex'
+}
+
+const firstLine = v => String(v ?? '').split('\n')[0]
+
+/**
+ * Streaming fold over `codex exec --json` JSONL: keeps only the latest `agent_message` text, summed
+ * `turn.completed` usage, the thread id, warning items, and the terminal error (`turn.failed` / last `error`).
+ */
+export function createCodexEventCollector() {
+  const state = {
+    text: null,
+    usage: null,
+    threadId: null,
+    warnings: [],
+    error: null,
+    turnCompleted: false,
+  }
+  let pending = ''
+  const onEvent = ev => {
+    if (ev.type === 'thread.started') state.threadId = ev.thread_id ?? null
+    else if (
+      ev.type === 'item.completed' &&
+      ev.item?.type === 'agent_message' &&
+      typeof ev.item.text === 'string'
+    ) {
+      state.text = ev.item.text
+    } else if (ev.type === 'item.completed' && ev.item?.type === 'error')
+      state.warnings.push(firstLine(ev.item.message))
+    else if (ev.type === 'turn.completed') {
+      state.turnCompleted = true
+      state.error = null
+      const usage = { ...(state.usage ?? {}) }
+      for (const [k, v] of Object.entries(ev.usage ?? {}))
+        if (Number.isFinite(v)) usage[k] = (usage[k] ?? 0) + v
+      state.usage = usage
+    } else if (ev.type === 'turn.failed')
+      state.error = firstLine(ev.error?.message ?? 'turn failed')
+    else if (ev.type === 'error') state.error = firstLine(ev.message)
+  }
+  const onLine = line => {
+    const t = line.trim()
+    if (!t.startsWith('{')) return
+    let ev
+    try {
+      ev = JSON.parse(t)
+    } catch {
+      state.warnings.push('unparseable codex event line')
+      return
+    }
+    if (ev && typeof ev.type === 'string') onEvent(ev)
+  }
+  return {
+    push(chunk) {
+      pending += chunk
+      const lines = pending.split('\n')
+      pending = lines.pop()
+      for (const l of lines) onLine(l)
+    },
+    finish() {
+      if (pending) onLine(pending)
+      pending = ''
+      return { ...state, warnings: [...state.warnings] }
+    },
+  }
+}
+
+/** Parse a whole `codex exec --json` stream: `{ text, usage, threadId, warnings, error, turnCompleted }`. */
+export function parseCodexJsonlOutput(jsonlText) {
+  const c = createCodexEventCollector()
+  c.push(String(jsonlText ?? ''))
+  return c.finish()
+}
+
+/** kovo-dispatch placement: codex jobs never leave the local node (binary + auth are local-only). */
+export function codexLocalPinReason(job) {
+  const c = resolveCodexModel(job.model, job.serviceTier)
+  if (!c) return null
+  return c.latencySensitive
+    ? `codex ${c.model} (${c.serviceTier}) is latency-sensitive: runs on the local node, no git bundle`
+    : `codex ${c.model} runs on the local node (codex CLI + ~/.codex auth are local)`
+}
+
+/** Extra kovo-dispatch job-plan fields (`--dry-run`) for a codex job; `{}` for Claude models. */
+export function codexJobPlanFields(job, { cwd, env = process.env }) {
+  const c = resolveCodexModel(job.model, job.serviceTier)
+  if (!c) return {}
+  const codexArgv = buildCodexExecArgv({
+    mode: job.mode,
+    model: c.model,
+    serviceTier: c.serviceTier,
+    cwd,
+  })
+  return {
+    backend: CODEX_BACKEND,
+    claudeModel: null,
+    expectedModel: c.model,
+    serviceTier: c.serviceTier,
+    codexArgv,
+    worker: {
+      script: 'scripts/lib/dispatch-codex.mjs runCodexWorker',
+      bin: resolveCodexBin(env),
+      argv: codexArgv,
+      prompt: 'stdin',
+      sandbox: CODEX_SANDBOX_BY_MODE[job.mode],
+      ...(job.mode === 'implement' ? { commit: 'host checkpoint commit after a clean exit' } : {}),
+    },
+  }
+}
+
+function spawnCodex({ bin, argv, cwd, env, input, signal, spawnImpl, sink }) {
+  return new Promise(settle => {
+    const collector = createCodexEventCollector()
+    let done = false
+    let stdinError = null
+    const finish = (code, spawnError = null) => {
+      if (done) return
+      done = true
+      signal?.removeEventListener('abort', onAbort)
+      settle({
+        code,
+        spawnError,
+        stdinError,
+        aborted: Boolean(signal?.aborted),
+        events: collector.finish(),
+      })
+    }
+    let child
+    const onAbort = () => child?.kill('SIGTERM')
+    try {
+      child = spawnImpl(bin, argv, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] })
+    } catch (err) {
+      finish(null, err?.code ?? 'spawn-throw')
+      return
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    if (signal?.aborted) onAbort()
+    child.stdout.setEncoding('utf8')
+    child.stdout.on('data', c => {
+      sink.write(c)
+      collector.push(c)
+    })
+    child.stderr.on('data', c => sink.write(c))
+    child.on('error', err => finish(null, err?.code ?? 'spawn-error'))
+    child.on('close', code => finish(code))
+    child.stdin.on('error', err => {
+      stdinError = err?.code ?? 'stdin-error'
+    })
+    child.stdin.end(input)
+  })
+}
+
+function codexExit(r) {
+  if (r.aborted) return { exitCode: ABORT_EXIT_CODE, reason: 'aborted' }
+  if (r.spawnError) return { exitCode: 1, reason: `codex-spawn-error:${r.spawnError}` }
+  if (r.code !== 0) return { exitCode: r.code || 1, reason: `codex-exit:${r.code}` }
+  if (r.events.error && !r.events.turnCompleted) return { exitCode: 1, reason: 'codex-turn-failed' }
+  if (!r.events.text) return { exitCode: 1, reason: 'codex-no-agent-message' }
+  return { exitCode: 0, reason: null }
+}
+
+/**
+ * Run one codex worker (any mode) and fold its result. Implement: a clean exit is checkpointed into ONE host
+ * commit on the worktree branch. Returns `{ exitCode, reason, text, usage, warnings, logPath, committed, ... }`.
+ */
+export async function runCodexWorker(o) {
+  const {
+    mode,
+    worktree,
+    prompt,
+    env = process.env,
+    signal,
+    spawnImpl = nodeSpawn,
+    git = defaultGit,
+  } = o
+  const c = resolveCodexModel(o.model, o.serviceTier)
+  if (!c) throw new Error(`not a codex model: ${JSON.stringify(o.model)}`)
+  const argv = buildCodexExecArgv({
+    mode,
+    model: c.model,
+    serviceTier: c.serviceTier,
+    cwd: worktree,
+  })
+  const bin = resolveCodexBin(env)
+  const logPath = o.logPath ?? resolveWorkerLogPath({ worktree, branch: o.stream ?? null, env })
+  const sink = createLogSink(logPath)
+  let r
+  try {
+    r = await spawnCodex({
+      bin,
+      argv,
+      cwd: worktree,
+      env,
+      input: codexPrompt(mode, prompt),
+      signal,
+      spawnImpl,
+      sink,
+    })
+  } finally {
+    sink.close()
+  }
+  const { exitCode, reason } = codexExit(r)
+  let committed = false
+  if (exitCode === 0 && mode === 'implement') {
+    const subject = `chore(${o.stream ?? basename(worktree)}): codex ${c.model} implement`
+    const ck = checkpointWorktree(worktree, { subject, git, excludes: CHECKPOINT_EXCLUDES })
+    if (ck.error) return { ...result(), exitCode: 1, reason: `codex-commit:${ck.error}` }
+    committed = ck.committed
+  }
+  return result()
+  function result() {
+    const { text, usage, warnings, threadId, error } = r.events
+    const ex = { text, usage, warnings, threadId, error, stdinError: r.stdinError }
+    return {
+      exitCode,
+      reason,
+      ...ex,
+      committed,
+      logPath: sink.path,
+      bin,
+      argv,
+      model: c.model,
+      serviceTier: c.serviceTier,
+    }
+  }
+}
+
+/** One secret-free summary line (no prompt, no result text). */
+export function formatCodexDone(res, { mode }) {
+  const u = res.usage ?? {}
+  const status =
+    res.exitCode === 0 ? 'clean' : res.exitCode === ABORT_EXIT_CODE ? 'aborted' : 'error'
+  return [
+    `${CODEX_DONE_PREFIX} status=${status} exit=${res.exitCode} backend=${CODEX_BACKEND} mode=${mode}`,
+    `model=${res.model} tier=${res.serviceTier}`,
+    `tokens_in=${u.input_tokens ?? '-'} tokens_cached=${u.cached_input_tokens ?? '-'} tokens_out=${u.output_tokens ?? '-'}`,
+    ...(mode === 'implement' ? [`committed=${res.committed ? 1 : 0}`] : []),
+    ...(res.reason ? [`reason=${res.reason}`] : []),
+    `log=${res.logPath ?? '-'}`,
+  ].join(' ')
+}
+
+const CLI_VALUE_FLAGS = new Map([
+  ['--model', 'model'],
+  ['--service-tier', 'serviceTier'],
+  ['--mode', 'mode'],
+  ['--worktree', 'worktree'],
+  ['--prompt', 'prompt'],
+  ['--prompt-file', 'promptFile'],
+  ['--out', 'out'],
+  ['--log', 'log'],
+])
+
+export class CodexUsageError extends Error {
+  constructor(message) {
+    super(message)
+    this.name = 'CodexUsageError'
+  }
+}
+
+/** Parse dispatch-worker's codex argv (`--model <codex>` selects this path). Pure. */
+export function parseCodexWorkerArgs(argv, { cwd = process.cwd() } = {}) {
+  const o = { mode: 'implement', dryRun: false }
+  for (let i = 0; i < argv.length; i++) {
+    const raw = argv[i]
+    if (raw === '--dry-run') {
+      o.dryRun = true
+      continue
+    }
+    const eq = raw.startsWith('--') ? raw.indexOf('=') : -1
+    const flag = eq > 0 ? raw.slice(0, eq) : raw
+    const key = CLI_VALUE_FLAGS.get(flag)
+    if (!key)
+      throw new CodexUsageError(
+        `codex backend: unsupported option ${flag} (Claude-only flags do not apply)`,
+      )
+    if (eq < 0 && i + 1 >= argv.length) throw new CodexUsageError(`${flag} requires a value`)
+    o[key] = eq > 0 ? raw.slice(eq + 1) : argv[++i]
+  }
+  if (!CODEX_SANDBOX_BY_MODE[o.mode])
+    throw new CodexUsageError(`invalid --mode ${JSON.stringify(o.mode)}`)
+  if (!isCodexModel(o.model))
+    throw new CodexUsageError(`--model ${JSON.stringify(o.model)} is not a codex model`)
+  if ((o.prompt === undefined) === (o.promptFile === undefined)) {
+    throw new CodexUsageError('exactly one of --prompt / --prompt-file is required')
+  }
+  if (o.out !== undefined && o.mode === 'implement')
+    throw new CodexUsageError('--out applies to research/review/ops')
+  o.codex = resolveCodexModel(o.model, o.serviceTier, { UsageError: CodexUsageError })
+  o.worktree = resolve(cwd, o.worktree ?? '.')
+  return o
+}
+
+/** True when a dispatch-worker argv selects the codex backend (`--model <codex>`). */
+export function argvSelectsCodex(argv) {
+  const i = argv.findIndex(a => a === '--model' || a.startsWith('--model='))
+  if (i < 0) return false
+  return isCodexModel(argv[i].includes('=') ? argv[i].slice(argv[i].indexOf('=') + 1) : argv[i + 1])
+}
+
+/** dispatch-worker CLI path for codex models: dry-run plan, or run + DONE line (+ `--out` result). */
+export async function runCodexWorkerCli(argv, deps = {}) {
+  const stdout = deps.stdout ?? process.stdout
+  const stderr = deps.stderr ?? process.stderr
+  const env = deps.env ?? process.env
+  let o
+  try {
+    o = parseCodexWorkerArgs(argv, { cwd: deps.cwd })
+  } catch (err) {
+    if (!(err instanceof CodexUsageError)) throw err
+    stderr.write(`[dispatch-codex] error: ${err.message}\n`)
+    return 2
+  }
+  const { model, serviceTier } = o.codex
+  if (o.dryRun) {
+    const codexArgv = buildCodexExecArgv({ mode: o.mode, model, serviceTier, cwd: o.worktree })
+    const plan = {
+      backend: CODEX_BACKEND,
+      mode: o.mode,
+      model,
+      serviceTier,
+      sandbox: CODEX_SANDBOX_BY_MODE[o.mode],
+    }
+    Object.assign(plan, {
+      bin: resolveCodexBin(env),
+      codexArgv,
+      worktree: o.worktree,
+      prompt: 'stdin',
+      out: o.out ? resolve(o.out) : null,
+    })
+    stdout.write(`${JSON.stringify(plan, null, 2)}\n`)
+    return 0
+  }
+  const prompt = o.prompt ?? readFileSync(resolve(o.promptFile), 'utf8')
+  const res = await runCodexWorker({
+    ...o,
+    prompt,
+    env,
+    signal: deps.signal,
+    spawnImpl: deps.spawnImpl,
+    logPath: o.log,
+  })
+  for (const w of res.warnings) stderr.write(`[dispatch-codex] WARN ${w}\n`)
+  stdout.write(`${formatCodexDone(res, { mode: o.mode })}\n`)
+  if (res.exitCode === 0 && o.out) writeFileSync(resolve(o.out), res.text)
+  else if (res.exitCode === 0 && res.text) stdout.write(`${res.text}\n`)
+  return res.exitCode
+}

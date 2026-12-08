@@ -516,7 +516,15 @@ export async function repairMergeFailedRow(row, deps) {
     // Keep the parent job's kernel opt-in: the repaired branch still carries its original kernel diff.
     const allowKernel = Boolean(job?.allowKernel || job?.kernelReview)
     const jobs = [
-      { stream: row.stream, promptFile, model: row.model, mode: 'implement', allowKernel },
+      // serviceTier: a codex (scripts/lib/dispatch-codex.mjs) job repairs on the same tier it ran with.
+      {
+        stream: row.stream,
+        promptFile,
+        model: row.model,
+        mode: 'implement',
+        allowKernel,
+        ...(job?.serviceTier ? { serviceTier: job.serviceTier } : {}),
+      },
     ]
     const timeoutSec = plan.timeoutSec ?? undefined
     // opus-review: the worker only commits; landing goes through merge-batch.mjs (8-Rule seam gate), never
