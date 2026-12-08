@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
-import { readdirSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import test from 'node:test'
+import ts from 'typescript'
 import type {
   KovoEngineResult,
   ProofScriptInput,
@@ -19,6 +22,11 @@ import {
   resolveToolOutputMaxBytes,
 } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
 import '../src/server/experiments/coding-swarm-accelerated/index.ts'
+import {
+  areaWorkerTools,
+  CODING_SWARM_ACCELERATED_TOOLS,
+} from '../src/server/experiments/coding-swarm-accelerated/area-tools.ts'
+import type { AcceleratedWorkerRuntime } from '../src/server/experiments/coding-swarm-accelerated/area-tools.ts'
 import type {
   AcceleratedLlmMessage,
   AcceleratedLlmPort,
@@ -527,4 +535,115 @@ test('operator USD budget refuses every LLM turn once spent', async () => {
   assert.equal(llm.requests.length, 0)
   assert.equal(res.turnsUsed, 0)
   assert.equal(f.counters.get('coding_swarm_accelerated.stop.usd_budget'), 1)
+})
+
+const ACCEL_DIR = new URL('../src/server/experiments/coding-swarm-accelerated/', import.meta.url)
+const enoent = (path: string): Error =>
+  Object.assign(new Error(`ENOENT: no such file or directory, open '${path}'`), { code: 'ENOENT' })
+
+test('static tool table: complete strict schemas, unique names, port-gated offer with persona enum', () => {
+  const names = CODING_SWARM_ACCELERATED_TOOLS.map(t => t.function.name)
+  assert.equal(new Set(names).size, names.length, 'tool names unique')
+  for (const t of CODING_SWARM_ACCELERATED_TOOLS) {
+    const p = t.function.parameters
+    assert.equal(t.type, 'function')
+    assert.ok(t.function.description.length > 0, `${t.function.name} described`)
+    assert.equal(p.type, 'object')
+    assert.equal(p.additionalProperties, false, `${t.function.name} rejects unknown keys`)
+    for (const key of p.required ?? []) assert.ok(p.properties && key in p.properties)
+    for (const [key, sub] of Object.entries(p.properties ?? {}))
+      assert.ok(sub.description, `${t.function.name}.${key} described`)
+  }
+  const full = fixture({ repo: true }).rt as AcceleratedWorkerRuntime
+  const withAll: AcceleratedWorkerRuntime = {
+    ...full,
+    repo: { ...full.repo!, listFiles: async () => [] },
+    sandbox: { execBash: async () => ({ exitCode: 0, stdout: '', stderr: '' }) },
+  } as AcceleratedWorkerRuntime
+  const offered = areaWorkerTools(withAll, ['user-a', 'user-b'])
+  assert.deepEqual(
+    offered.map(t => t.function.name),
+    names,
+  )
+  const http = offered.find(t => t.function.name === 'http_request')!
+  assert.deepEqual(http.function.parameters.properties?.persona?.enum, ['user-a', 'user-b'])
+  const blackBox = { ...full, repo: null, kernel: { ...full.kernel, runProofScript: undefined } }
+  assert.deepEqual(
+    areaWorkerTools(blackBox as AcceleratedWorkerRuntime, []).map(t => t.function.name),
+    ['http_request', 'prove_kernel', 'browser_navigate', 'read_scratch_slice'],
+  )
+  assert.equal(
+    areaWorkerTools(full, [])[0]!.function.parameters.properties?.persona?.enum,
+    undefined,
+    'no persona set: no enum narrowing',
+  )
+})
+
+test('zero src/server/app/ imports in coding-swarm-accelerated (core/ports types only)', () => {
+  const appDir = fileURLToPath(new URL('../src/server/app/', import.meta.url))
+  const files = readdirSync(ACCEL_DIR).filter(n => n.endsWith('.ts'))
+  assert.ok(files.length > 0)
+  for (const name of files) {
+    const abs = fileURLToPath(new URL(name, ACCEL_DIR))
+    const imported = ts.preProcessFile(readFileSync(abs, 'utf8'), true, true).importedFiles
+    assert.ok(imported.length > 0, `${name} parsed`)
+    const intoApp = imported
+      .map(f => resolve(dirname(abs), f.fileName))
+      .filter(target => target.startsWith(appDir))
+    assert.deepEqual(intoApp, [], `${name} must not import src/server/app/`)
+  }
+})
+
+test('ENOENT + transient port errors return structured tool_error results; the run never crashes', async () => {
+  const llm = scriptedLlm({
+    authz_tenancy: [
+      {
+        calls: [
+          { name: 'read_repo_slice', args: { relPath: 'src/gone.ts', startLine: 1, endLine: 5 } },
+          {
+            name: 'read_scratch_slice',
+            args: { relPath: 'outputs/never-written.txt', startLine: 1, endLine: 1 },
+          },
+          { name: 'http_request', args: { persona: 'user-a', method: 'GET', url: '/api/flaky' } },
+          { name: 'read_repo_slice', args: { relPath: 'src/ok.ts', startLine: 1, endLine: 2 } },
+        ],
+      },
+      { text: 'done' },
+    ],
+  })
+  const f = fixture({
+    llm: llm.port,
+    repo: true,
+    respond: (_p, req) => {
+      if (req.url.endsWith('/api/flaky')) throw new Error('socket hang up')
+      return { status: 404, headers: {}, body: '{}' }
+    },
+  })
+  const repo = f.rt.repo!
+  ;(f.rt as { repo: typeof repo }).repo = {
+    ...repo,
+    readSlice: async (p, s, e) => {
+      if (p === 'src/gone.ts') throw enoent(`/repo/${p}`)
+      return repo.readSlice(p, s, e)
+    },
+  }
+  const res = await run(f)
+  assert.ok(res.turnsUsed > 0)
+  const authz = llm.requests.filter(r => r.area === 'authz_tenancy')
+  assert.ok(authz.length >= 2, 'worker continued after the tool errors')
+  const [gone, scratch, flaky, ok] = toolResults(authz[1]!.messages)
+    .slice(-4)
+    .map(c => JSON.parse(c))
+  assert.deepEqual(
+    [gone.ok, gone.error, gone.tool, gone.code],
+    [false, 'tool_error', 'read_repo_slice', 'ENOENT'],
+  )
+  assert.deepEqual(
+    [scratch.error, scratch.tool, scratch.code],
+    ['tool_error', 'read_scratch_slice', 'ENOENT'],
+  )
+  assert.deepEqual([flaky.error, flaky.tool, flaky.code], ['tool_error', 'http_request', 'Error'])
+  assert.equal(ok.content, 'src/ok.ts:1-2', 'later calls in the same turn still execute')
+  assert.equal(f.counters.get('coding_swarm_accelerated.tool.error.read_repo_slice'), 1)
+  assert.equal(f.counters.get('coding_swarm_accelerated.tool.error_code.ENOENT'), 2)
 })
