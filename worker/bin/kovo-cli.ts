@@ -1,36 +1,41 @@
 /**
- * `kovo-cli` — zero-dependency (Node 24, `node:*` only) worker-side CLI for the host broker.
+ * `kovo-cli` — zero-dependency (Node 24, `node:*` only) worker-side CLI for the host verification RPC
+ * (`VerifyRpcServer`, `src/server/verify/rpc/verify-rpc.ts`), the same per-session channel the `kovo_verify` SDK uses.
  *
- * Installed on the immutable rootfs as `/usr/local/bin/kovo-cli` with `kovo-http`, `kovo-prove`, `kovo-board`
- * symlinks (`/tmp` is `noexec`). The mode comes from the invoked name or the first positional
- * (`http | prove | board`, `kovo-*` aliases accepted).
+ * Installed on the immutable rootfs as `/usr/local/bin/kovo-cli` with `kovo-http` / `kovo-prove` symlinks
+ * (`/tmp` is `noexec`). The mode comes from the invoked name or the first positional (`http | prove`).
  *
- * Wire: JSON-over-HTTP across the Unix socket `$KOVO_BROKER_SOCK` (`--socket` overrides): `POST /rpc` with
- * `{ op, args }` and `authorization: Bearer <token from $KOVO_BROKER_TOKEN_FILE>`; replies are
- * `{ ok, result?, error? }`. Exit `0` on success, `1` on broker rejection or any error. The token is never printed.
+ * Wire: `POST /rpc` `{ op, args }` over the host-mounted socket `$KOVO_RPC_SOCKET` (default `/kovo-rpc/verify.sock`,
+ * `--socket` overrides) with `x-kovo-rpc-token` (`$KOVO_RPC_TOKEN_FILE`), `x-kovo-verify-nonce` and
+ * `x-kovo-sdk-version` (both from the host-written `$KOVO_RPC_CONTEXT_FILE`). Ops: `http` (persona-scoped broker
+ * exchange) and `prove.<method>` (host-run arms settled by the confirmation kernel). Replies are
+ * `{ ok, result?, error? }`. Exit `0` on success, `1` on host rejection or any error. The token is never printed.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
 import { basename, join } from 'node:path'
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util'
 
-type CliMode = 'http' | 'prove' | 'board'
+type CliMode = 'http' | 'prove'
 
-const DEFAULT_SOCKET = '/kovo-broker/broker.sock'
-const DEFAULT_TOKEN_FILE = '/kovo-broker/token'
+const DEFAULT_SOCKET = '/kovo-rpc/verify.sock'
+const DEFAULT_TOKEN_FILE = '/kovo-rpc/token'
+const DEFAULT_CONTEXT_FILE = '/kovo-rpc/context.json'
+const RPC_TOKEN_HEADER = 'x-kovo-rpc-token'
+const RPC_NONCE_HEADER = 'x-kovo-verify-nonce'
+const RPC_SDK_HEADER = 'x-kovo-sdk-version'
 const DEFAULT_EXAMPLES_DIR = '/opt/kovo-examples'
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024
-const MAX_SCRIPT_BYTES = 256 * 1024
+const MAX_SPEC_BYTES = 256 * 1024
 const DEFAULT_TIMEOUT_MS = 120_000
-const ORACLE_RE = /^[a-z][a-z0-9_]{0,63}$/
-const MODES: readonly CliMode[] = ['http', 'prove', 'board']
+/** `prove.<method>` selector shape; the host dispatcher is the single authority on which methods exist. */
+const PROVE_METHOD_RE = /^[a-z][A-Za-z0-9]{0,63}$/
+const MODES: readonly CliMode[] = ['http', 'prove']
 
 const USAGE: Record<CliMode, string> = {
   http: "usage: kovo-http --persona <name> [--method GET] --path </x> [--header \"K: V\" ...] [--json '{...}'] [--body '...']",
   prove:
-    'usage: kovo-prove --oracle <oracle> --script <file.js> | kovo-prove --list | kovo-prove --example <oracle>',
-  board:
-    'usage: kovo-board read [--since <seq>] | kovo-board post --kind <k> --area <a> --summary "..." [--links ...] | kovo-board claim --area <a>',
+    "usage: kovo-prove --op <method> (--spec <file.json> | --json '{...}') | kovo-prove --list | kovo-prove --example <method>",
 }
 
 class CliError extends Error {}
@@ -41,10 +46,17 @@ interface Io {
   env: NodeJS.ProcessEnv
 }
 
-interface BrokerTarget {
+interface RpcTarget {
   socket: string
   tokenFile: string
+  contextFile: string
   timeoutMs: number
+}
+
+interface RpcCredentials {
+  token: string
+  nonce: string
+  sdkVersion: string | null
 }
 
 function modeFromName(name: string): CliMode | null {
@@ -61,27 +73,34 @@ function resolveMode(argv1: string, args: readonly string[]): { mode: CliMode; r
   if (rest[0] === 'kovo-cli') rest.shift()
   const mode = rest[0] ? modeFromName(rest[0]) : null
   if (!mode)
-    throw new CliError(`usage: kovo-cli <http|prove|board> ...\n${Object.values(USAGE).join('\n')}`)
+    throw new CliError(`usage: kovo-cli <http|prove> ...\n${Object.values(USAGE).join('\n')}`)
   return { mode, rest: rest.slice(1) }
 }
 
-function readToken(tokenFile: string): string {
+/** Token + per-session nonce from the host-written verify RPC mount (fail closed when either is missing). */
+function readCredentials(target: RpcTarget): RpcCredentials {
   let token: string
   try {
-    token = readFileSync(tokenFile, 'utf8').trim()
+    token = readFileSync(target.tokenFile, 'utf8').trim()
   } catch {
-    throw new CliError('broker token file is unreadable (set KOVO_BROKER_TOKEN_FILE).')
+    throw new CliError('verify RPC token file is unreadable (set KOVO_RPC_TOKEN_FILE).')
   }
-  if (!token) throw new CliError('broker token file is empty.')
-  return token
+  if (!token) throw new CliError('verify RPC token file is empty.')
+  let context: { nonce?: unknown; sdkVersion?: unknown }
+  try {
+    context = JSON.parse(readFileSync(target.contextFile, 'utf8')) as typeof context
+  } catch {
+    throw new CliError('verify RPC context file is unreadable (set KOVO_RPC_CONTEXT_FILE).')
+  }
+  if (typeof context.nonce !== 'string' || !context.nonce)
+    throw new CliError('verify RPC context has no session nonce.')
+  const sdkVersion =
+    typeof context.sdkVersion === 'string' && context.sdkVersion ? context.sdkVersion : null
+  return { token, nonce: context.nonce, sdkVersion }
 }
 
-function callBroker(
-  target: BrokerTarget,
-  op: string,
-  args: Record<string, unknown>,
-): Promise<unknown> {
-  const token = readToken(target.tokenFile)
+function callRpc(target: RpcTarget, op: string, args: Record<string, unknown>): Promise<unknown> {
+  const creds = readCredentials(target)
   const payload = JSON.stringify({ op, args })
   return new Promise((resolve, reject) => {
     const req = httpRequest(
@@ -93,7 +112,9 @@ function callBroker(
         headers: {
           'content-type': 'application/json',
           'content-length': Buffer.byteLength(payload),
-          authorization: `Bearer ${token}`,
+          [RPC_TOKEN_HEADER]: creds.token,
+          [RPC_NONCE_HEADER]: creds.nonce,
+          ...(creds.sdkVersion ? { [RPC_SDK_HEADER]: creds.sdkVersion } : {}),
         },
       },
       res => {
@@ -102,7 +123,7 @@ function callBroker(
         res.on('data', (chunk: Buffer) => {
           size += chunk.length
           if (size > MAX_RESPONSE_BYTES) {
-            res.destroy(new CliError('broker response exceeded the 8 MiB CLI limit.'))
+            res.destroy(new CliError('verify RPC response exceeded the 8 MiB CLI limit.'))
             return
           }
           chunks.push(chunk)
@@ -114,7 +135,9 @@ function callBroker(
           try {
             envelope = JSON.parse(raw) as typeof envelope
           } catch {
-            reject(new CliError(`broker returned malformed JSON (HTTP ${res.statusCode ?? 0}).`))
+            reject(
+              new CliError(`verify RPC returned malformed JSON (HTTP ${res.statusCode ?? 0}).`),
+            )
             return
           }
           if ((res.statusCode ?? 500) >= 400 || envelope.ok !== true) {
@@ -122,19 +145,19 @@ function callBroker(
               typeof envelope.error === 'string' && envelope.error
                 ? envelope.error
                 : `HTTP ${res.statusCode ?? 0}`
-            reject(new CliError(`broker rejected "${op}": ${detail}`))
+            reject(new CliError(`verify RPC rejected "${op}": ${detail}`))
             return
           }
           resolve(envelope.result)
         })
       },
     )
-    req.on('timeout', () => req.destroy(new CliError(`broker call "${op}" timed out.`)))
+    req.on('timeout', () => req.destroy(new CliError(`verify RPC call "${op}" timed out.`)))
     req.on('error', error =>
       reject(
         error instanceof CliError
           ? error
-          : new CliError(`broker connection failed: ${error.message}`),
+          : new CliError(`verify RPC connection failed: ${error.message}`),
       ),
     )
     req.end(payload)
@@ -165,15 +188,16 @@ function parse(
   }
 }
 
-function brokerTarget(values: Record<string, unknown>, env: NodeJS.ProcessEnv): BrokerTarget {
+function rpcTarget(values: Record<string, unknown>, env: NodeJS.ProcessEnv): RpcTarget {
   const rawTimeout = values['timeout-ms']
   const timeoutMs =
     typeof rawTimeout === 'string' ? Number.parseInt(rawTimeout, 10) : DEFAULT_TIMEOUT_MS
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0)
     throw new CliError('--timeout-ms must be a positive integer.')
   return {
-    socket: (values.socket as string | undefined) || env.KOVO_BROKER_SOCK || DEFAULT_SOCKET,
-    tokenFile: env.KOVO_BROKER_TOKEN_FILE || DEFAULT_TOKEN_FILE,
+    socket: (values.socket as string | undefined) || env.KOVO_RPC_SOCKET || DEFAULT_SOCKET,
+    tokenFile: env.KOVO_RPC_TOKEN_FILE || DEFAULT_TOKEN_FILE,
+    contextFile: env.KOVO_RPC_CONTEXT_FILE || DEFAULT_CONTEXT_FILE,
     timeoutMs,
   }
 }
@@ -229,13 +253,14 @@ async function runHttp(rest: string[], io: Io): Promise<unknown> {
     }
   }
   if (typeof values.body === 'string') args.body = values.body
-  return callBroker(brokerTarget(values, io.env), 'http', args)
+  return callRpc(rpcTarget(values, io.env), 'http', args)
 }
 
 function examplesDir(env: NodeJS.ProcessEnv): string {
   return env.KOVO_EXAMPLES || DEFAULT_EXAMPLES_DIR
 }
 
+/** Example `prove.<method>` arg specs shipped read-only on the rootfs (`<method>.json`). */
 function listExamples(env: NodeJS.ProcessEnv): string[] {
   const dir = examplesDir(env)
   let names: string[]
@@ -245,9 +270,9 @@ function listExamples(env: NodeJS.ProcessEnv): string[] {
     throw new CliError(`examples directory is unreadable: ${dir}`)
   }
   return names
-    .filter(name => name.endsWith('.js'))
-    .map(name => name.slice(0, -3))
-    .filter(name => ORACLE_RE.test(name))
+    .filter(name => name.endsWith('.json'))
+    .map(name => name.slice(0, -5))
+    .filter(name => PROVE_METHOD_RE.test(name))
     .sort()
 }
 
@@ -258,16 +283,29 @@ function readBoundedFile(file: string, label: string): string {
   } catch {
     throw new CliError(`${label} not found: ${file}`)
   }
-  if (size > MAX_SCRIPT_BYTES) throw new CliError(`${label} exceeds ${MAX_SCRIPT_BYTES} bytes.`)
+  if (size > MAX_SPEC_BYTES) throw new CliError(`${label} exceeds ${MAX_SPEC_BYTES} bytes.`)
   return readFileSync(file, 'utf8')
+}
+
+function parseSpec(raw: string, label: string): Record<string, unknown> {
+  let spec: unknown
+  try {
+    spec = JSON.parse(raw)
+  } catch {
+    throw new CliError(`${label} must be valid JSON.`)
+  }
+  if (!spec || typeof spec !== 'object' || Array.isArray(spec))
+    throw new CliError(`${label} must be a JSON object of prove arguments.`)
+  return spec as Record<string, unknown>
 }
 
 async function runProve(rest: string[], io: Io): Promise<unknown> {
   const { values } = parse(
     rest,
     {
-      oracle: { type: 'string' },
-      script: { type: 'string' },
+      op: { type: 'string' },
+      spec: { type: 'string' },
+      json: { type: 'string' },
       list: { type: 'boolean' },
       example: { type: 'string' },
     },
@@ -279,65 +317,24 @@ async function runProve(rest: string[], io: Io): Promise<unknown> {
     return undefined
   }
   if (typeof values.example === 'string') {
-    if (!ORACLE_RE.test(values.example) || !listExamples(io.env).includes(values.example)) {
+    if (!PROVE_METHOD_RE.test(values.example) || !listExamples(io.env).includes(values.example)) {
       throw new CliError(
-        `unknown example oracle "${values.example.slice(0, 64)}" (see kovo-prove --list).`,
+        `unknown example "${values.example.slice(0, 64)}" (see kovo-prove --list).`,
       )
     }
-    io.stdout(readBoundedFile(join(examplesDir(io.env), `${values.example}.js`), 'example'))
+    io.stdout(readBoundedFile(join(examplesDir(io.env), `${values.example}.json`), 'example'))
     return undefined
   }
-  const oracle = requireString(values, 'oracle', 'prove')
-  if (!ORACLE_RE.test(oracle)) throw new CliError('--oracle must be a snake_case oracle id.')
-  const scriptPath = requireString(values, 'script', 'prove')
-  const script = readBoundedFile(scriptPath, 'script')
-  return callBroker(brokerTarget(values, io.env), 'prove', {
-    oracle,
-    script,
-    scriptName: basename(scriptPath),
-  })
-}
-
-async function runBoard(rest: string[], io: Io): Promise<unknown> {
-  const { values, positionals } = parse(
-    rest,
-    {
-      since: { type: 'string' },
-      kind: { type: 'string' },
-      area: { type: 'string' },
-      summary: { type: 'string' },
-      links: { type: 'string', multiple: true },
-    },
-    'board',
-  )
-  if (values.help) return usage('board', io)
-  const action = positionals[0]
-  const target = () => brokerTarget(values, io.env)
-  if (action === 'read') {
-    const args: Record<string, unknown> = {}
-    if (typeof values.since === 'string') {
-      const since = Number.parseInt(values.since, 10)
-      if (!Number.isInteger(since) || since < 0)
-        throw new CliError('--since must be a non-negative integer.')
-      args.since = since
-    }
-    return callBroker(target(), 'board.read', args)
-  }
-  if (action === 'post') {
-    const links = ((values.links as string[] | undefined) ?? [])
-      .flatMap(v => v.split(','))
-      .map(v => v.trim())
-      .filter(Boolean)
-    return callBroker(target(), 'board.post', {
-      kind: requireString(values, 'kind', 'board'),
-      area: requireString(values, 'area', 'board'),
-      summary: requireString(values, 'summary', 'board'),
-      ...(links.length ? { links } : {}),
-    })
-  }
-  if (action === 'claim')
-    return callBroker(target(), 'board.claim', { area: requireString(values, 'area', 'board') })
-  throw new CliError(USAGE.board)
+  const method = requireString(values, 'op', 'prove')
+  if (!PROVE_METHOD_RE.test(method))
+    throw new CliError('--op must be a camelCase prove method (e.g. accessBoundary).')
+  if ((values.spec === undefined) === (values.json === undefined))
+    throw new CliError(`pass exactly one of --spec or --json.\n${USAGE.prove}`)
+  const args =
+    typeof values.spec === 'string'
+      ? parseSpec(readBoundedFile(values.spec, 'spec'), '--spec')
+      : parseSpec(String(values.json), '--json')
+  return callRpc(rpcTarget(values, io.env), `prove.${method}`, args)
 }
 
 function usage(mode: CliMode, io: Io): undefined {
@@ -348,7 +345,6 @@ function usage(mode: CliMode, io: Io): undefined {
 const RUNNERS: Record<CliMode, (rest: string[], io: Io) => Promise<unknown>> = {
   http: runHttp,
   prove: runProve,
-  board: runBoard,
 }
 
 /** CLI entry: returns the process exit code (0 success, 1 rejection/error). */

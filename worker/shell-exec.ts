@@ -26,8 +26,9 @@ export const SHELL_ENV_ALLOWLIST: readonly string[] = Object.freeze([
   'KOVO_SURFACE',
   'KOVO_EXAMPLES',
   'KOVO_SCRATCH',
-  'KOVO_BROKER_SOCK',
-  'KOVO_BROKER_TOKEN_FILE',
+  'KOVO_RPC_SOCKET',
+  'KOVO_RPC_TOKEN_FILE',
+  'KOVO_RPC_CONTEXT_FILE',
   'LANG',
 ])
 

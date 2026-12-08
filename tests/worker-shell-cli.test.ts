@@ -1,8 +1,8 @@
 /**
- * Worker native shell (`shell_exec` session op) + `kovo-{http,prove,board}` CLI + canonical examples.
+ * Worker native shell (`shell_exec` session op) + `kovo-{http,prove}` CLI + canonical prove specs.
  *
- * Hermetic: local `node worker/bridge.ts --session` children and a temp Unix-socket mock broker only
- * (no Docker / network / LLM).
+ * Hermetic: local `node worker/bridge.ts --session` children, and the CLI driven end to end against the REAL host
+ * `VerifyRpcServer` (per-session socket + token + nonce context) fronting a loopback target (no Docker / LLM).
  */
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
@@ -15,29 +15,27 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { createServer, type IncomingMessage, type Server } from 'node:http'
+import { once } from 'node:events'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { after, before, describe, test } from 'node:test'
-import { pathToFileURL } from 'node:url'
 
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
+import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import { disposeRunScope } from '../src/server/run-disposers.ts'
+import { VERIFY_RPC_CONTEXT_NAME, VERIFY_RPC_TOKEN_NAME } from '../src/server/verify-claims.ts'
+import { VerifyRpcServer } from '../src/server/verify/rpc/verify-rpc.ts'
 import type { SessionMessage, ShellExecResult } from '../worker/protocol.ts'
 
 const ROOT = join(import.meta.dirname, '..')
 const BRIDGE = join(ROOT, 'worker', 'bridge.ts')
 const CLI = join(ROOT, 'worker', 'bin', 'kovo-cli.ts')
 const EXAMPLES = join(ROOT, 'worker', 'examples')
-const ORACLES = [
-  'compute_expr',
-  'cross_tenant_read',
-  'cross_tenant_write',
-  'intra_tenant_rbac',
-  'oob_custody',
-  'query_differential',
-]
+const PROVE_EXAMPLES = ['accessBoundary', 'persistedMutation']
 const SECRET_SENTINEL = 'shell-host-secret-sentinel-value'
-const TOKEN = 'shell-broker-token-sentinel'
 
 // ---------------------------------------------------------------------------
 // shell_exec via a real bridge session
@@ -118,8 +116,9 @@ describe('worker shell_exec session op', () => {
       'KOVO_SURFACE',
       'KOVO_EXAMPLES',
       'KOVO_SCRATCH',
-      'KOVO_BROKER_SOCK',
-      'KOVO_BROKER_TOKEN_FILE',
+      'KOVO_RPC_SOCKET',
+      'KOVO_RPC_TOKEN_FILE',
+      'KOVO_RPC_CONTEXT_FILE',
       'LANG',
     ])
     // bash itself exports PWD / SHLVL / `_`.
@@ -188,85 +187,137 @@ describe('worker shell_exec session op', () => {
 })
 
 // ---------------------------------------------------------------------------
-// kovo-cli against a mock broker on a temp Unix socket
+// kovo-cli against the real host verification RPC (`/kovo-rpc` transport)
 // ---------------------------------------------------------------------------
 
-interface Received {
-  op: string
-  args: Record<string, unknown>
-  auth: string | undefined
+// The loopback target is a local lab origin (same opt-in as the other VerifyRpcServer loopback suites).
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+
+const PERSONA_SECRETS: Record<string, string> = {
+  principal_a: 'cli-persona-a-credential-sentinel',
+  principal_b: 'cli-persona-b-credential-sentinel',
 }
 
-function readBody(req: IncomingMessage): Promise<string> {
-  return new Promise(resolve => {
-    const chunks: Buffer[] = []
-    req.on('data', (c: Buffer) => chunks.push(c))
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
-  })
+function grantFor(origin: string): Grant {
+  const personas = new Map<string, ResolvedPersona>(
+    Object.entries(PERSONA_SECRETS).map(([handle, secret]) => [
+      handle,
+      {
+        id: `p-${handle}`,
+        handle,
+        roleLabel: 'member',
+        privilege: 1,
+        tenantRef: `org-${handle}`,
+        originAllowlist: [origin],
+        authKind: 'bearer',
+        headerName: null,
+        secret,
+        canaryMarkers: [],
+      } as unknown as ResolvedPersona,
+    ]),
+  )
+  return {
+    canRead: o => {
+      try {
+        return new URL(o).origin === origin
+      } catch {
+        return o === origin
+      }
+    },
+    audit: () => undefined,
+    allowLocalLab: true,
+    maxRpsPerOrigin: 300,
+    tier: 3,
+    isStateChangeApproved: () => true,
+    personas,
+  }
 }
 
-describe('kovo-cli (http / prove / board)', () => {
+interface TargetHit {
+  method: string
+  path: string
+  persona: string | null
+  body: string
+}
+
+describe('kovo-cli (http / prove) against the real host VerifyRpcServer', () => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-shell-cli-'))
-  const socket = join(dir, 'broker.sock')
   const eofSocket = join(dir, 'eof.sock')
-  const tokenFile = join(dir, 'token')
-  writeFileSync(tokenFile, `${TOKEN}\n`, { mode: 0o600 })
-  const received: Received[] = []
-  let server: Server
+  const runId = `run-shell-cli-${process.pid}`
+  const hits: TargetHit[] = []
+  let target: Server
   let eofServer: Server
+  let rpc: VerifyRpcServer
+  let rpcEnv: Record<string, string>
 
   before(async () => {
-    server = createServer(async (req, res) => {
-      const parsed = JSON.parse(await readBody(req)) as {
-        op: string
-        args: Record<string, unknown>
-      }
-      received.push({ ...parsed, auth: req.headers.authorization })
-      const reply = (status: number, body: unknown) => {
+    // Loopback target: one shared object readable by any authenticated persona.
+    target = createServer((req, res) => {
+      const chunks: Buffer[] = []
+      req.on('data', (c: Buffer) => chunks.push(c))
+      req.on('end', () => {
+        const auth = String(req.headers.authorization ?? '')
+        const persona =
+          Object.entries(PERSONA_SECRETS).find(([, v]) => auth === `Bearer ${v}`)?.[0] ?? null
+        hits.push({
+          method: req.method ?? '',
+          path: req.url ?? '',
+          persona,
+          body: Buffer.concat(chunks).toString('utf8'),
+        })
+        const status = persona ? 200 : 401
+        const text = JSON.stringify(persona ? { id: 'obj-1', label: 'stable' } : { error: 'auth' })
         res.writeHead(status, { 'content-type': 'application/json' })
-        res.end(JSON.stringify(body))
-      }
-      if (req.headers.authorization !== `Bearer ${TOKEN}`)
-        return reply(401, { ok: false, error: 'unauthorized' })
-      if (parsed.op === 'prove' && parsed.args.oracle === 'cross_tenant_write')
-        return reply(200, { ok: false, error: 'oracle rejected' })
-      reply(200, { ok: true, result: { op: parsed.op, echo: parsed.args } })
+        res.end(text)
+      })
     })
+    target.listen(0, '127.0.0.1')
+    await once(target, 'listening')
+    const origin = `http://127.0.0.1:${(target.address() as AddressInfo).port}`
+    rpc = new VerifyRpcServer({
+      broker: new RequestBroker({ transportConfig: { http2: false } }),
+      grant: grantFor(origin),
+      runId,
+      assignmentId: `asg-${runId}`,
+      targetOrigins: [origin],
+    })
+    await rpc.start()
+    rpcEnv = {
+      KOVO_RPC_SOCKET: rpc.socketPath,
+      KOVO_RPC_TOKEN_FILE: join(rpc.hostDir, VERIFY_RPC_TOKEN_NAME),
+      KOVO_RPC_CONTEXT_FILE: join(rpc.hostDir, VERIFY_RPC_CONTEXT_NAME),
+    }
     eofServer = createServer(req => req.socket.destroy())
-    await new Promise<void>(resolve => server.listen(socket, resolve))
     await new Promise<void>(resolve => eofServer.listen(eofSocket, resolve))
   })
   after(async () => {
-    await new Promise(resolve => server.close(resolve))
+    await rpc.close()
+    await new Promise(resolve => target.close(resolve))
     await new Promise(resolve => eofServer.close(resolve))
+    await disposeRunScope(runId)
     rmSync(dir, { recursive: true, force: true })
   })
 
   const cli = (args: string[], env: Record<string, string> = {}) =>
     new Promise<{ code: number; stdout: string; stderr: string }>(resolve => {
       const child = spawn(process.execPath, [CLI, ...args], {
-        env: {
-          PATH: process.env.PATH,
-          KOVO_BROKER_SOCK: socket,
-          KOVO_BROKER_TOKEN_FILE: tokenFile,
-          KOVO_EXAMPLES: EXAMPLES,
-          ...env,
-        },
+        env: { PATH: process.env.PATH, ...rpcEnv, KOVO_EXAMPLES: EXAMPLES, ...env },
       })
       let stdout = ''
       let stderr = ''
       child.stdout.on('data', c => (stdout += c))
       child.stderr.on('data', c => (stderr += c))
       child.on('close', code => {
-        assert.ok(
-          !stdout.includes(TOKEN) && !stderr.includes(TOKEN),
-          'broker token leaked to CLI output',
-        )
+        for (const secret of [rpc.token, ...Object.values(PERSONA_SECRETS)])
+          assert.ok(
+            !stdout.includes(secret) && !stderr.includes(secret),
+            'RPC token or persona credential leaked to CLI output',
+          )
         resolve({ code: code ?? -1, stdout, stderr })
       })
     })
 
-  test('http mode sends an authenticated request (argv0-style alias + subcommand)', async () => {
+  test('http mode runs a persona-scoped exchange through the host broker', async () => {
     const res = await cli([
       'kovo-http',
       '--persona',
@@ -274,182 +325,140 @@ describe('kovo-cli (http / prove / board)', () => {
       '--method',
       'post',
       '--path',
-      '/x',
+      '/objects',
       '--header',
       'X-A: 1',
       '--json',
       '{"k":2}',
     ])
     assert.equal(res.code, 0, res.stderr)
-    const last = received.at(-1)!
-    assert.equal(last.op, 'http')
-    assert.equal(last.auth, `Bearer ${TOKEN}`)
-    assert.deepEqual(last.args, {
-      persona: 'principal_a',
-      method: 'POST',
-      path: '/x',
-      headers: { 'X-A': '1' },
-      json: { k: 2 },
-    })
-    assert.equal(JSON.parse(res.stdout).op, 'http')
+    const hit = hits.at(-1)!
+    assert.deepEqual(
+      { method: hit.method, path: hit.path, persona: hit.persona, body: JSON.parse(hit.body) },
+      { method: 'POST', path: '/objects', persona: 'principal_a', body: { k: 2 } },
+    )
+    const out = JSON.parse(res.stdout) as { exchangeId?: unknown; status?: unknown }
+    assert.equal(out.status, 200)
+    assert.ok(typeof out.exchangeId === 'string' && rpc.transcript.get(out.exchangeId))
 
-    const viaCli = await cli([
-      'kovo-cli',
-      'http',
-      '--persona',
-      'principal_b',
-      '--path',
-      '/y',
-      '--body',
-      'raw',
-    ])
+    const viaCli = await cli(['kovo-cli', 'http', '--persona', 'principal_b', '--path', '/y'])
     assert.equal(viaCli.code, 0, viaCli.stderr)
-    assert.deepEqual(received.at(-1)!.args, {
-      persona: 'principal_b',
-      method: 'GET',
-      path: '/y',
-      headers: {},
-      body: 'raw',
-    })
+    assert.deepEqual(
+      { method: hits.at(-1)!.method, persona: hits.at(-1)!.persona },
+      { method: 'GET', persona: 'principal_b' },
+    )
 
     assert.equal((await cli(['http', '--persona', 'p', '--path', '/z', '--json', '{bad'])).code, 1)
     assert.equal((await cli(['http', '--path', '/z'])).code, 1)
+    const unknownPersona = await cli(['http', '--persona', 'nobody', '--path', '/z'])
+    assert.equal(unknownPersona.code, 1)
+    assert.match(unknownPersona.stderr, /verify RPC rejected "http"/)
   })
 
   test('prove --list / --example are served from the examples dir', async () => {
     const list = await cli(['prove', '--list'])
     assert.equal(list.code, 0)
-    assert.deepEqual(list.stdout.trim().split('\n'), ORACLES)
-    const ex = await cli(['prove', '--example', 'oob_custody'])
+    assert.deepEqual(list.stdout.trim().split('\n'), PROVE_EXAMPLES)
+    const ex = await cli(['prove', '--example', 'accessBoundary'])
     assert.equal(ex.code, 0)
-    assert.equal(ex.stdout, readFileSync(join(EXAMPLES, 'oob_custody.js'), 'utf8'))
+    assert.equal(ex.stdout, readFileSync(join(EXAMPLES, 'accessBoundary.json'), 'utf8'))
     assert.equal((await cli(['prove', '--example', 'nope'])).code, 1)
   })
 
-  test('prove --script submits the script; broker rejection exits 1', async () => {
-    const ok = await cli([
-      'prove',
-      '--oracle',
-      'cross_tenant_read',
-      '--script',
-      join(EXAMPLES, 'cross_tenant_read.js'),
-    ])
-    assert.equal(ok.code, 0, ok.stderr)
-    const last = received.at(-1)!
-    assert.equal(last.op, 'prove')
-    assert.equal(last.args.oracle, 'cross_tenant_read')
-    assert.equal(last.args.script, readFileSync(join(EXAMPLES, 'cross_tenant_read.js'), 'utf8'))
+  test('prove --op forwards the spec to the host prove.<method> kernel dispatch', async () => {
+    const before = hits.length
+    const spec = join(dir, 'access.json')
+    writeFileSync(
+      spec,
+      readFileSync(join(EXAMPLES, 'accessBoundary.json'), 'utf8').replace('OBJECT_ID', 'obj-1'),
+    )
+    const res = await cli(['prove', '--op', 'accessBoundary', '--spec', spec])
+    assert.equal(res.code, 0, res.stderr)
+    const out = JSON.parse(res.stdout) as { claim?: { kind?: unknown }; confirmed?: unknown }
+    assert.equal(out.claim?.kind, 'boundary')
+    assert.equal(typeof out.confirmed, 'boolean')
+    // The host ran both arms with the named personas (control then probe).
+    assert.deepEqual(
+      hits.slice(before).map(h => [h.method, h.path, h.persona]),
+      [
+        ['GET', '/api/objects/obj-1', 'principal_a'],
+        ['GET', '/api/objects/obj-1', 'principal_b'],
+      ],
+    )
 
-    const rejected = await cli([
+    const mutBefore = hits.length
+    const mutation = await cli([
       'prove',
-      '--oracle',
-      'cross_tenant_write',
-      '--script',
-      join(EXAMPLES, 'cross_tenant_write.js'),
+      '--op',
+      'persistedMutation',
+      '--json',
+      readFileSync(join(EXAMPLES, 'persistedMutation.json'), 'utf8').replaceAll(
+        'OBJECT_ID',
+        'obj-1',
+      ),
     ])
-    assert.equal(rejected.code, 1)
-    assert.match(rejected.stderr, /oracle rejected/)
+    assert.equal(mutation.code, 0, mutation.stderr)
+    // Read (principal_a) -> mutate (principal_b) -> read-back (principal_a), all host-run.
+    assert.deepEqual(
+      hits.slice(mutBefore).map(h => [h.method, h.persona]),
+      [
+        ['GET', 'principal_a'],
+        ['PATCH', 'principal_b'],
+        ['GET', 'principal_a'],
+      ],
+    )
+
+    const unknownOp = await cli(['prove', '--op', 'notAMethod', '--json', '{}'])
+    assert.equal(unknownOp.code, 1)
+    assert.match(unknownOp.stderr, /Unsupported verification RPC operation/)
+    assert.equal((await cli(['prove', '--op', 'accessBoundary'])).code, 1)
+    assert.equal((await cli(['prove', '--op', 'accessBoundary', '--json', '[1]'])).code, 1)
+    assert.equal((await cli(['prove', '--op', 'prove.x', '--json', '{}'])).code, 1)
   })
 
-  test('board read / post / claim', async () => {
-    assert.equal((await cli(['board', 'read', '--since', '4'])).code, 0)
-    assert.deepEqual(received.at(-1), {
-      op: 'board.read',
-      args: { since: 4 },
-      auth: `Bearer ${TOKEN}`,
-    })
-    const post = await cli([
-      'board',
-      'post',
-      '--kind',
-      'lead',
-      '--area',
-      'a1',
-      '--summary',
-      'note',
-      '--links',
-      'x,y',
-      '--links',
-      'z',
-    ])
-    assert.equal(post.code, 0, post.stderr)
-    assert.deepEqual(received.at(-1)!.args, {
-      kind: 'lead',
-      area: 'a1',
-      summary: 'note',
-      links: ['x', 'y', 'z'],
-    })
-    assert.equal((await cli(['board', 'claim', '--area', 'a1'])).code, 0)
-    assert.deepEqual(received.at(-1)!.args, { area: 'a1' })
-    assert.equal((await cli(['board', 'bogus'])).code, 1)
-  })
-
-  test('wrong token, socket EOF, and missing socket exit 1 (and --socket overrides env)', async () => {
+  test('wrong token, stale nonce, socket EOF and missing mount files exit 1', async () => {
     const badToken = join(dir, 'bad-token')
     writeFileSync(badToken, 'nope')
-    const unauth = await cli(['board', 'read'], { KOVO_BROKER_TOKEN_FILE: badToken })
+    const args = ['http', '--persona', 'principal_a', '--path', '/x']
+    const unauth = await cli(args, { KOVO_RPC_TOKEN_FILE: badToken })
     assert.equal(unauth.code, 1)
-    assert.match(unauth.stderr, /unauthorized/)
-    const eof = await cli(['board', 'read', '--socket', eofSocket])
+    assert.match(unauth.stderr, /Invalid verification RPC capability/)
+    const staleCtx = join(dir, 'stale-context.json')
+    writeFileSync(staleCtx, JSON.stringify({ nonce: 'f'.repeat(32) }))
+    const stale = await cli(args, { KOVO_RPC_CONTEXT_FILE: staleCtx })
+    assert.equal(stale.code, 1)
+    assert.match(stale.stderr, /Stale verification nonce/)
+    const eof = await cli([...args, '--socket', eofSocket])
     assert.equal(eof.code, 1)
-    assert.match(eof.stderr, /broker connection failed/)
-    assert.equal((await cli(['board', 'read', '--socket', join(dir, 'missing.sock')])).code, 1)
-    assert.equal(
-      (await cli(['board', 'read'], { KOVO_BROKER_TOKEN_FILE: join(dir, 'absent') })).code,
-      1,
-    )
+    assert.match(eof.stderr, /verify RPC connection failed/)
+    assert.equal((await cli([...args, '--socket', join(dir, 'missing.sock')])).code, 1)
+    assert.equal((await cli(args, { KOVO_RPC_TOKEN_FILE: join(dir, 'absent') })).code, 1)
+    assert.equal((await cli(args, { KOVO_RPC_CONTEXT_FILE: join(dir, 'absent') })).code, 1)
   })
 })
 
 // ---------------------------------------------------------------------------
-// Canonical examples contract
+// Canonical prove-spec examples contract
 // ---------------------------------------------------------------------------
 
 describe('canonical /opt/kovo-examples contract', () => {
-  test('exactly the six oracles ship, each concise and using neutral nouns only', async () => {
+  test('only prove.<method> JSON specs ship, using neutral identifiers only', () => {
     const files = readdirSync(EXAMPLES).sort()
     assert.deepEqual(
       files,
-      ORACLES.map(o => `${o}.js`),
+      PROVE_EXAMPLES.map(m => `${m}.json`),
     )
-    for (const oracle of ORACLES) {
-      const file = join(EXAMPLES, `${oracle}.js`)
-      const src = readFileSync(file, 'utf8')
-      assert.ok(src.split('\n').length <= 20, `${oracle} example is too long`)
-      // Probe material stays host-rendered behind opaque `kovo.mint(...)` handles: only identifier literals.
-      const code = src.replace(/\/\/.*$/gm, '')
-      assert.ok(!/[`"]/.test(code), `${oracle} must only use plain identifier string literals`)
-      for (const lit of code.matchAll(/'([^']*)'/g))
-        assert.match(lit[1]!, /^[A-Za-z0-9_]+$/, `${oracle} literal`)
-
-      const calls: Array<Record<string, unknown>> = []
-      let n = 0
-      const kovo = {
-        mint: async (label: string) => `cap:${label}:${++n}`,
-        route: (name: string, params: Record<string, string> = {}) =>
-          `/${name}${Object.values(params)
-            .map(v => `/${v}`)
-            .join('')}`,
-        http: async (req: Record<string, unknown>) => (
-          calls.push(req),
-          { exchangeId: `ex-${calls.length}` }
-        ),
-        oob: { wait: async () => ({ id: 'oob-1', hit: true }) },
+    for (const method of PROVE_EXAMPLES) {
+      const spec = JSON.parse(readFileSync(join(EXAMPLES, `${method}.json`), 'utf8')) as unknown
+      assert.ok(spec && typeof spec === 'object' && !Array.isArray(spec), method)
+      const leaves: string[] = []
+      const walk = (v: unknown): void => {
+        if (typeof v === 'string') leaves.push(v)
+        else if (v && typeof v === 'object') Object.values(v).forEach(walk)
       }
-      const mod = (await import(pathToFileURL(file).href)) as {
-        default: (k: typeof kovo) => Promise<Record<string, unknown>>
-      }
-      const out = await mod.default(kovo)
-      assert.equal(out.oracle, oracle)
-      assert.match(String(out.control_arm), /^ex-\d+$/)
-      assert.match(String(out.variant_arm), /^ex-\d+$/)
-      assert.notEqual(out.control_arm, out.variant_arm)
-      assert.ok(calls.every(c => typeof c.path === 'string' && c.path.startsWith('/')))
-      for (const call of calls)
-        assert.ok(
-          ['principal_a', 'principal_b'].includes(String(call.persona)),
-          String(call.persona),
-        )
+      walk(spec)
+      for (const leaf of leaves)
+        assert.match(leaf, /^(?:\/[A-Za-z0-9_]+)+$|^[A-Za-z0-9_]+$/, `${method} literal`)
     }
   })
 
@@ -457,11 +466,11 @@ describe('canonical /opt/kovo-examples contract', () => {
     const df = readFileSync(join(ROOT, 'worker', 'Dockerfile'), 'utf8')
     assert.match(df, /ripgrep jq/)
     assert.match(df, /COPY bin\/kovo-cli\.ts \/opt\/kovo-worker\/bin\/kovo-cli\.ts/)
-    assert.match(df, /for mode in http prove board; do ln -sf \/usr\/local\/bin\/kovo-cli/)
-    assert.match(df, /chmod 0444 \/opt\/kovo-examples\/\*\.js/)
+    assert.match(df, /for mode in http prove; do ln -sf \/usr\/local\/bin\/kovo-cli/)
+    assert.match(df, /chmod 0444 \/opt\/kovo-examples\/\*\.json/)
     assert.match(df, /COPY analyzers\.ts js-ast-api-explorer\.ts bridge\.ts shell-exec\.ts/)
     assert.ok(
-      !/\/tmp\/[^\s]*kovo-(?:http|prove|board|cli)/.test(df),
+      !/\/tmp\/[^\s]*kovo-(?:http|prove|cli)/.test(df),
       'CLIs must never be staged into /tmp',
     )
     assert.ok(existsSync(CLI) && statSync(CLI).isFile())
