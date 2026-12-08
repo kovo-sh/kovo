@@ -28,7 +28,7 @@ import {
   renderNewestWithinBytes,
 } from '../swarm-shared.ts'
 import type { SwarmFloorResult } from '../swarm-shared.ts'
-import { executeAreaTool } from './area-tools.ts'
+import { executeAreaTool, isGracefulStop } from './area-tools.ts'
 import type {
   AcceleratedRunLedger,
   AcceleratedWorkerRuntime,
@@ -192,7 +192,7 @@ class AreaWorker {
     let stopReason: AreaWorkerStopReason = 'finished'
     for (;;) {
       if (signal.aborted) {
-        stopReason = 'aborted'
+        stopReason = isGracefulStop(signal) ? 'budget' : 'aborted'
         break
       }
       if (this.overflowing()) {
@@ -211,7 +211,7 @@ class AreaWorker {
         // No output-token cap; transient provider failures are retried only by the hosted port's bounded retry.
         res = await llm.complete({ messages: [...this.messages], tools, toolChoice: 'auto' })
       } catch (err) {
-        if (signal.aborted) stopReason = 'aborted'
+        if (signal.aborted) stopReason = isGracefulStop(signal) ? 'budget' : 'aborted'
         else if (isBudgetError(err)) stopReason = 'budget'
         else throw err
         break

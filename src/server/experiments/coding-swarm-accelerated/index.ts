@@ -32,8 +32,12 @@ import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
 import { registerExperimentEngine } from '../registry.ts'
 import { isSwarmNonAuthzOracle, runSwarmDeterministicFloor } from '../swarm-shared.ts'
 import type { SwarmFloorResult } from '../swarm-shared.ts'
-import { areaWorkerTools, receiptKey } from './area-tools.ts'
-import type { AcceleratedRunLedger, AcceleratedWorkerRuntime } from './area-tools.ts'
+import { AcceleratedRunStop, areaWorkerTools, receiptKey } from './area-tools.ts'
+import type {
+  AcceleratedRunLedger,
+  AcceleratedStopReason,
+  AcceleratedWorkerRuntime,
+} from './area-tools.ts'
 import { runAreaWorkers } from './area-workers.ts'
 import type { AcceleratedLlmPort } from './area-workers.ts'
 import { seedSurface } from './surface-seeder.ts'
@@ -65,10 +69,11 @@ async function runCodingSwarmAccelerated(
   const controller = new AbortController()
   let admitted = 0
 
-  const stop = (reason: string): false => {
+  // Budget / run-end stops are graceful (in-flight tool errors stay structured results); `worker_failed` is hard.
+  const stop = (reason: AcceleratedStopReason): false => {
     if (!controller.signal.aborted) {
       counter(`stop.${reason}`)
-      controller.abort(new Error(`${CODING_SWARM_ACCELERATED_ID} stopped: ${reason}`))
+      controller.abort(new AcceleratedRunStop(CODING_SWARM_ACCELERATED_ID, reason))
     }
     return false
   }

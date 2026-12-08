@@ -541,6 +541,45 @@ test('fail closed: a worker provider failure aborts siblings and rejects the run
   assert.equal(f.flushes(), 1)
 })
 
+test('graceful budget stop: an in-flight tool error after the shared abort keeps confirmations and settles', async () => {
+  const inflight = { persona: 'user-a', method: 'GET', url: '/api/inflight' }
+  const probe = { name: 'read_scratch_slice', args: {} }
+  const llm = scriptedLlm({
+    authz_tenancy: [
+      { calls: [{ name: 'run_proof_script', args: { oracle: 'tenancy_canary', script: 'v2' } }] },
+      { calls: [{ name: 'http_request', args: inflight }] },
+    ],
+    // A sibling keeps asking for turns, so it is the one whose admission trips the USD stop mid-flight.
+    query_and_expr: Array.from({ length: 64 }, () => ({ calls: [probe] })),
+  })
+  const f = fixture({
+    llm: llm.port,
+    proofScript: input => ({ confirmed: true, oracle: input.oracle, round: 2, receiptId: 'r-1' }),
+  })
+  const stopped = () => f.counters.get('coding_swarm_accelerated.stop.usd_budget') === 1
+  const broker = f.rt.broker
+  const send: typeof broker.send = async (persona, req) => {
+    if (!req.url.endsWith('/api/inflight')) return broker.send(persona, req)
+    f.spend.usd = 10
+    for (let i = 0; i < 1000 && !stopped(); i++) await new Promise(r => setImmediate(r))
+    assert.ok(stopped(), 'budget stop fired while the tool call was in flight')
+    throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })
+  }
+  ;(f.rt as { broker: typeof broker }).broker = { ...broker, send }
+  const res = await run(f)
+  assert.equal(res.confirmedCount, 1, 'confirmation preserved')
+  assert.equal(res.spendUsd, 10, 'spend telemetry preserved')
+  assert.ok(res.turnsUsed >= 2)
+  const c = (name: string) => f.counters.get(`coding_swarm_accelerated.${name}`)
+  assert.equal(c('stop.worker_failed'), undefined)
+  assert.equal(c('worker.failed'), undefined)
+  assert.equal(c('tool.error_after_graceful_stop'), 1)
+  assert.equal(c('tool.error_code.ECONNRESET'), 1)
+  assert.ok((c('worker.stop.budget') ?? 0) >= 2, 'stopped workers report a budget stop')
+  assert.equal(c('worker.stop.aborted'), undefined)
+  assert.equal(f.flushes(), 1)
+})
+
 test('operator USD budget refuses every LLM turn once spent', async () => {
   const llm = scriptedLlm({})
   const f = fixture({ llm: llm.port })
