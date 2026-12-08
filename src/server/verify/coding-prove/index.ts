@@ -15,6 +15,12 @@ export {
 } from './prove-host.ts'
 
 export type { CodingProveWsSend } from './prove-ws-external.ts'
+export type {
+  ProveExploreExchange,
+  ProveExploreInput,
+  ProveExploreOutcome,
+  ProveScriptErrorInfo,
+} from './prove-explore.ts'
 
 export {
   CANONICAL_PROVE_ORACLES,

@@ -7,7 +7,7 @@
  *   - mandatory anonymous controls and untouched confirmation-kernel settlement.
  */
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { type Context, createContext, Script } from 'node:vm'
+import { type Context, createContext } from 'node:vm'
 import type {
   ProofScriptErrorClass,
   ProofScriptInput,
@@ -87,6 +87,17 @@ import {
   runRoundScriptWithTimeout,
 } from './prove-round-lifecycle.ts'
 import { settleTerminalOracle } from './prove-terminal-evidence.ts'
+import { buildProveConsole, ProveConsoleBuffer, withProveConsole } from './prove-console.ts'
+import {
+  compileProveScript,
+  describeProveScriptError,
+  lineSuffixOf,
+  projectExploreValue,
+  summarizeExploreExchange,
+  type ProveExploreInput,
+  type ProveExploreOutcome,
+  type ProveScriptErrorInfo,
+} from './prove-explore.ts'
 import {
   describeRejection,
   openVmRejectionScope,
@@ -272,13 +283,36 @@ interface RoundState {
   readonly signal: AbortSignal
   /** `kovo.note` diagnostics, surfaced on non-confirmed verdicts. */
   readonly notes: Map<string, ProveScriptNote>
+  /** Buffered, bounded sandbox `console.*` output (never host stdout / stderr). */
+  readonly console: ProveConsoleBuffer
 }
 
+/**
+ * A brokered-send refusal or failure, thrown INTO the script as a catchable error. `reasonCode` is structural:
+ * host-detected refusals name themselves; a transport-raised error contributes its own string `code` when it has one.
+ */
 class ProveHttpTransportError extends Error {
-  constructor(message: string) {
+  readonly reasonCode: string
+  constructor(message: string, reasonCode: string) {
     super(message)
     this.name = 'ProveHttpTransportError'
+    this.reasonCode = reasonCode
   }
+}
+
+function transportReasonCodeOf(err: unknown): string {
+  const code =
+    err !== null && typeof err === 'object' ? (err as { code?: unknown }).code : undefined
+  return typeof code === 'string' && code.length > 0 ? code : 'transport_error'
+}
+
+/** Structured reason of a typed host error raised inside a round (`undefined` for plain script errors). */
+function hostReasonCodeOf(err: unknown): string | undefined {
+  if (err instanceof ProveHttpTransportError || err instanceof ProveSandboxApiMisuseError) {
+    return err.reasonCode
+  }
+  if (err instanceof ProveWsRequestError) return `ws_${err.code}`
+  return undefined
 }
 
 const BOOLEAN_ARM_OF = {
@@ -486,7 +520,14 @@ export class CodingProveHost {
       if (err instanceof ProveWsRequestError) this.onCounter?.(`coding_prove.ws.${err.code}`)
       throw err
     }
-    const res = await this.wsSend(req.persona ?? null, req)
+    let res: Awaited<ReturnType<CodingProveWsSend>>
+    try {
+      res = await this.wsSend(req.persona ?? null, req)
+    } catch (err) {
+      // Broker refusals (scope, admission, tarpit circuit) are catchable script errors with a structured code.
+      const msg = err instanceof Error ? err.message : String(err)
+      throw new ProveHttpTransportError(`kovo.ws: ${msg}`, `ws_${transportReasonCodeOf(err)}`)
+    }
     return projectProveWebsocket(res, t => scrubMintedSecretsFromBody(t, state))
   }
 
@@ -536,6 +577,7 @@ export class CodingProveHost {
     throw new ProveSandboxApiMisuseError(
       `unknown_persona: "${persona}" is not a configured run persona (valid: ${valid.join(', ')})`,
       `kovo.http(persona, req) with persona in [${valid.join(', ')}]`,
+      'unknown_persona',
     )
   }
 
@@ -683,7 +725,10 @@ export class CodingProveHost {
     const persona = this.dispatchPersonaOf(requestedPersona)
     const signal = effectiveRoundSignal(state.signal)
     if (signal.aborted) {
-      throw new ProveHttpTransportError(`round ${state.round} aborted: ${String(signal.reason)}`)
+      throw new ProveHttpTransportError(
+        `round ${state.round} aborted: ${String(signal.reason)}`,
+        'round_aborted',
+      )
     }
     const method = (rawReq.method ?? 'GET').toUpperCase()
     const rawHeaders: Record<string, string> = {}
@@ -706,7 +751,10 @@ export class CodingProveHost {
     const resolvedHref = substituteUrlHandles(rawReq.url, this.targetOrigin, state.mints)
     const resolvedUrl = new URL(resolvedHref)
     if (!this.allowedOrigins.has(resolvedUrl.origin)) {
-      throw new ProveHttpTransportError(`origin "${resolvedUrl.origin}" is outside allowedOrigins`)
+      throw new ProveHttpTransportError(
+        `origin "${resolvedUrl.origin}" is outside allowedOrigins`,
+        'off_scope_origin',
+      )
     }
     const resolvedHeaders: Record<string, string> = {}
     for (const [k, v] of Object.entries(rawHeaders)) {
@@ -730,7 +778,7 @@ export class CodingProveHost {
       )
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      throw new ProveHttpTransportError(msg)
+      throw new ProveHttpTransportError(msg, transportReasonCodeOf(err))
     }
 
     // 204 / HEAD / header-less transports: never let an absent body or header map crash the round.
@@ -1371,14 +1419,22 @@ export class CodingProveHost {
     return settleTerminalOracle(deps, input, state.exchanges, pathTemplate)
   }
 
-  private async runIsolatedRound(
+  /**
+   * One round's isolated sandbox (fresh state, `kovo.*` API, buffered `console`, VM realm, rejection scope, call
+   * gate). Shared by proof rounds and explore rounds so both run under exactly the same capabilities and bounds.
+   */
+  private openRoundSandbox(
     round: 1 | 2,
-    input: ProofScriptInput,
+    input: Pick<ProofScriptInput, 'args' | 'mode'>,
     usedPlaintexts: Set<string>,
-    timeoutMs: number,
     notes: Map<string, ProveScriptNote>,
     exchanges: RecordedRoundExchange[],
-  ): Promise<RoundExecutionResult> {
+  ): {
+    readonly state: RoundState
+    readonly roundAbort: AbortController
+    readonly vmContext: Context
+    readonly scope: VmRejectionScope
+  } {
     const roundAbort = new AbortController()
     const state: RoundState = {
       round,
@@ -1392,6 +1448,7 @@ export class CodingProveHost {
       seq: 0,
       signal: roundAbort.signal,
       notes,
+      console: new ProveConsoleBuffer(t => scrubMintedSecretsFromBody(t, state), this.onCounter),
     }
 
     const kovoApi = Object.freeze({
@@ -1499,7 +1556,7 @@ export class CodingProveHost {
       note: (label: unknown, detail?: unknown) => recordProveNote(state.notes, label, detail),
     })
 
-    const sandbox = buildProveSandboxGlobals(kovoApi)
+    const sandbox = buildProveSandboxGlobals(kovoApi, buildProveConsole(state.console))
 
     const vmContext = createContext(sandbox, {
       codeGeneration: { strings: false, wasm: false },
@@ -1513,7 +1570,20 @@ export class CodingProveHost {
       scriptSignal: state.signal,
       onCounter: this.onCounter,
     })
+    return { state, roundAbort, vmContext, scope }
+  }
 
+  private async runIsolatedRound(
+    round: 1 | 2,
+    input: ProofScriptInput,
+    usedPlaintexts: Set<string>,
+    timeoutMs: number,
+    notes: Map<string, ProveScriptNote>,
+    exchanges: RecordedRoundExchange[],
+    consoleOut: { lines: readonly string[] },
+  ): Promise<RoundExecutionResult> {
+    const sandbox = this.openRoundSandbox(round, input, usedPlaintexts, notes, exchanges)
+    const { state, roundAbort, vmContext, scope } = sandbox
     try {
       const scriptFailure = await this.runRoundScriptPhase(round, input, state, vmContext, scope, {
         roundAbort,
@@ -1530,6 +1600,7 @@ export class CodingProveHost {
       await runDeferredCleanups(state.deferred, timeoutMs, this.onCounter)
       // Nothing may still be on the wire when the caller releases the route-family write lease.
       await closeAndDrainScope(scope, timeoutMs, this.onCounter)
+      consoleOut.lines = state.console.snapshot()
     }
   }
 
@@ -1543,9 +1614,9 @@ export class CodingProveHost {
     opts: { readonly roundAbort: AbortController; readonly timeoutMs: number },
   ): Promise<RoundExecutionResult | null> {
     const { roundAbort, timeoutMs } = opts
+    const filename = `kovo-prove-r${round}.js`
     try {
-      const wrappedSource = `(async () => {\n${input.script}\n})()`
-      const script = new Script(wrappedSource, { filename: `kovo-prove-r${round}.js` })
+      const { script } = compileProveScript(input.script, filename, false)
       await runRoundScriptWithTimeout({
         round,
         timeoutMs,
@@ -1567,7 +1638,7 @@ export class CodingProveHost {
       }
     } catch (err) {
       const pathTemplate = this.inferPathTemplate(input, state.exchanges)
-      const msg = err instanceof Error ? err.message : String(err)
+      const msg = `${err instanceof Error ? err.message : String(err)}${lineSuffixOf(err, filename)}`
       if (isProveTimeoutError(err)) {
         return {
           confirmed: false,
@@ -1585,7 +1656,7 @@ export class CodingProveHost {
           failedStage: 'sandbox_api_misuse',
           reasonCode: 'sandbox_api_misuse',
           errorClass: 'script_error',
-          hint: msg,
+          hint: err.reasonCode === 'sandbox_api_misuse' ? msg : `${err.reasonCode}: ${msg}`,
         }
       }
       if (err instanceof ProveHttpTransportError) {
@@ -1595,7 +1666,7 @@ export class CodingProveHost {
           failedStage: 'http_error',
           reasonCode: 'http_error',
           errorClass: 'http_error',
-          hint: msg,
+          hint: `${err.reasonCode}: ${msg}`,
         }
       }
       return {
@@ -1675,6 +1746,104 @@ export class CodingProveHost {
     return { input: mode === undefined ? input : { ...input, mode }, route }
   }
 
+  private roundTimeoutOf(requested: number | undefined): number {
+    return typeof requested === 'number' && Number.isFinite(requested) && requested > 0
+      ? Math.floor(requested)
+      : this.defaultRoundTimeoutMs
+  }
+
+  /** Structured diagnostics of a script / host error raised during an explore round. */
+  private exploreErrorOf(err: unknown, filename: string): ProveScriptErrorInfo {
+    if (isProveTimeoutError(err)) {
+      return describeProveScriptError(err, filename, 'sandbox_timeout', 'sandbox_timeout')
+    }
+    const reasonCode = hostReasonCodeOf(err)
+    const errorClass = err instanceof ProveHttpTransportError ? 'http_error' : 'script_error'
+    return describeProveScriptError(err, filename, errorClass, reasonCode)
+  }
+
+  /**
+   * Explore mode: ONE isolated sandbox round with exactly the proof rounds' capabilities (`kovo.http` / `ws` /
+   * `mint` / `defer` / `note`, buffered `console`), timeout and route-family write lease, `kovo.defer` cleanups
+   * always run. It NEVER settles: no confirmation kernel, no `FindingSink`, no confirmed finding. A 1-line
+   * expression returns its value. Console lines, notes and exchanges recorded before an error or timeout are
+   * returned with the error's script line and structured `reasonCode`.
+   */
+  async runExploreScript(input: ProveExploreInput): Promise<ProveExploreOutcome> {
+    this.onCounter?.('coding_prove.explore.calls')
+    if (typeof input?.script !== 'string' || input.script.trim().length === 0) {
+      return {
+        ok: false,
+        exitCode: 1,
+        consoleLines: [],
+        notes: [],
+        exchanges: [],
+        error: {
+          name: 'TypeError',
+          message: 'script must be a non-empty string of JS (or a 1-line expression) using kovo.*',
+          errorClass: 'script_error',
+          reasonCode: 'invalid_args',
+        },
+      }
+    }
+    const timeoutMs = this.roundTimeoutOf(input.timeoutMs)
+    const lockKey = routeFamilyKeyOf(this.targetOrigin, input.targetPath ?? '/')
+    const release = await this.rwLock.acquire(lockKey, 'write')
+    const [notes, exchanges] = [new Map<string, ProveScriptNote>(), [] as RecordedRoundExchange[]]
+    const args = input.args ? { args: input.args } : {}
+    const sandbox = this.openRoundSandbox(1, args, new Set(), notes, exchanges)
+    const { state, roundAbort, vmContext, scope } = sandbox
+    const filename = 'kovo-explore.js'
+    let returned: unknown
+    let error: ProveScriptErrorInfo | undefined
+    try {
+      const { script } = compileProveScript(input.script, filename, true)
+      await runRoundScriptWithTimeout({
+        round: 1,
+        timeoutMs,
+        start: () =>
+          Promise.resolve(script.runInContext(vmContext, { timeout: timeoutMs })).then(v => {
+            returned = v
+          }),
+        scope,
+        abort: roundAbort,
+        onCounter: this.onCounter,
+      })
+      const floating = scope.unhandled()
+      if (floating) {
+        const code = hostReasonCodeOf(floating.reason) ?? 'unhandled_script_rejection'
+        error = describeProveScriptError(floating.reason, filename, 'script_error', code)
+      }
+    } catch (err) {
+      error = this.exploreErrorOf(err, filename)
+    } finally {
+      roundAbort.abort(new Error('explore script phase ended'))
+      try {
+        await runDeferredCleanups(state.deferred, timeoutMs, this.onCounter)
+        await closeAndDrainScope(scope, timeoutMs, this.onCounter)
+      } finally {
+        release()
+      }
+    }
+    const scrub = (t: string): string => scrubMintedSecretsFromBody(t, state)
+    const clipped = (what: string) => () => this.onCounter?.(`coding_prove.explore_${what}_clipped`)
+    this.onCounter?.(
+      error
+        ? `coding_prove.explore.failed.${error.reasonCode ?? error.errorClass}`
+        : 'coding_prove.explore.ok',
+    )
+    const value = error ? undefined : projectExploreValue(returned, clipped('return_value'))
+    return {
+      ok: error === undefined,
+      exitCode: error === undefined ? 0 : 1,
+      ...(value !== undefined ? { returnValue: value } : {}),
+      consoleLines: state.console.snapshot(),
+      notes: [...notes.values()].map(n => ({ ...n })),
+      exchanges: exchanges.map(ex => summarizeExploreExchange(ex, scrub, clipped('preview'))),
+      ...(error ? { error } : {}),
+    }
+  }
+
   /**
    * Execute a verification script in two strictly isolated rounds.
    * Confirmed ONLY when BOTH Round 1 and Round 2 independently confirm via the confirmation kernel.
@@ -1687,14 +1856,13 @@ export class CodingProveHost {
       return preflight.rejected
     }
     const { input, route } = preflight
-    const timeoutMs =
-      typeof input.timeoutMs === 'number' && Number.isFinite(input.timeoutMs) && input.timeoutMs > 0
-        ? Math.floor(input.timeoutMs)
-        : this.defaultRoundTimeoutMs
+    const timeoutMs = this.roundTimeoutOf(input.timeoutMs)
     const isReadOnly = rawInput.mode === 'read' || route?.readOnly === true
     const lockKey = routeFamilyKeyOf(this.targetOrigin, input.targetPath ?? '/')
     const release = await this.rwLock.acquire(lockKey, isReadOnly ? 'read' : 'write')
     const usedPlaintexts = new Set<string>()
+    const console1: { lines: readonly string[] } = { lines: [] }
+    const console2: { lines: readonly string[] } = { lines: [] }
     try {
       const rejected = (
         round: 1 | 2,
@@ -1704,7 +1872,9 @@ export class CodingProveHost {
       ) => {
         this.onCounter?.(`coding_prove.rejected.${r.reasonCode}`)
         this.onRejected?.(roundRejection(input, round, r, exchanges))
-        const hint = withProveNotes(r.hint, notes)
+        // Round 1's console + the rejecting round's notes (and console, when Round 2 rejected): 1-turn debugging.
+        const withR1 = withProveConsole(withProveNotes(r.hint, notes), 'round 1', console1.lines)
+        const hint = round === 2 ? withProveConsole(withR1, 'round 2', console2.lines) : withR1
         return {
           confirmed: false,
           oracle: input.oracle,
@@ -1717,11 +1887,27 @@ export class CodingProveHost {
         }
       }
       const [notes1, ex1] = [new Map<string, ProveScriptNote>(), [] as RecordedRoundExchange[]]
-      const r1 = await this.runIsolatedRound(1, input, usedPlaintexts, timeoutMs, notes1, ex1)
+      const r1 = await this.runIsolatedRound(
+        1,
+        input,
+        usedPlaintexts,
+        timeoutMs,
+        notes1,
+        ex1,
+        console1,
+      )
       if (!r1.confirmed) return rejected(1, r1, notes1, ex1)
 
       const [notes2, ex2] = [new Map<string, ProveScriptNote>(), [] as RecordedRoundExchange[]]
-      const r2 = await this.runIsolatedRound(2, input, usedPlaintexts, timeoutMs, notes2, ex2)
+      const r2 = await this.runIsolatedRound(
+        2,
+        input,
+        usedPlaintexts,
+        timeoutMs,
+        notes2,
+        ex2,
+        console2,
+      )
       if (!r2.confirmed) return rejected(2, r2, notes2, ex2)
 
       this.onCounter?.('coding_prove.confirmed')

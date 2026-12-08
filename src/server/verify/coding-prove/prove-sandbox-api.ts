@@ -6,10 +6,20 @@
  * usage signature so the host classifies it as `sandbox_api_misuse` instead of an opaque `script_error`.
  */
 
+import {
+  buildMultipartBody,
+  decodeBodyBase64,
+  ProveHttpBodyError,
+  wireTextOfBytes,
+} from './prove-http-body.ts'
+import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
+
 const MINT_HANDLE_RE = /__KOVO_MINT_[a-f0-9]{16}__/g
 
-const KOVO_HTTP_USAGE =
-  'kovo.http(persona, url | { url, method?, headers?, body?, json?, skipOrigin?, role? }) or kovo.http({ persona, url, method?, headers?, body?, json?, skipOrigin?, role? })'
+const KOVO_HTTP_REQ_FIELDS =
+  'url, method?, headers?, body? | json? | bodyBase64? | ' +
+  'multipart?: [{ name, value? | base64?, filename?, contentType? }], skipOrigin?, role?'
+const KOVO_HTTP_USAGE = `kovo.http(persona, url | { ${KOVO_HTTP_REQ_FIELDS} }) or kovo.http({ persona, ${KOVO_HTTP_REQ_FIELDS} })`
 export const KOVO_DEFER_USAGE = 'kovo.defer(fn: () => unknown | Promise<unknown>)'
 const KOVO_NOTE_USAGE = 'kovo.note(label: string, detail?: unknown)'
 
@@ -17,11 +27,13 @@ export function kovoMintUsage(kinds: Iterable<string>): string {
   return `kovo.mint(kind, opts?) with kind one of: [${[...kinds].join(', ')}]`
 }
 
-/** A `kovo.*` call-shape error; the host maps it to `reasonCode: 'sandbox_api_misuse'`. */
+/** A `kovo.*` call-shape error; the host maps it to its `reasonCode` (default `sandbox_api_misuse`). */
 export class ProveSandboxApiMisuseError extends TypeError {
-  constructor(problem: string, usage: string) {
+  readonly reasonCode: string
+  constructor(problem: string, usage: string, reasonCode = 'sandbox_api_misuse') {
     super(`${problem}. Usage: ${usage}`)
     this.name = 'ProveSandboxApiMisuseError'
+    this.reasonCode = reasonCode
   }
 }
 
@@ -71,6 +83,50 @@ function normalizeBody(
   return JSON.stringify(body)
 }
 
+function setContentType(headers: Record<string, string>, value: string, force: boolean): void {
+  const existing = Object.keys(headers).filter(k => k.toLowerCase() === 'content-type')
+  if (existing.length > 0 && !force) return
+  for (const k of existing) delete headers[k]
+  headers['content-type'] = value
+}
+
+/**
+ * In-memory byte bodies: `multipart` (the generated boundary always owns `content-type`) or `bodyBase64`
+ * (`application/octet-stream` unless the script set a type). Mutually exclusive with `body` / `json`.
+ */
+function normalizeByteBody(
+  raw: Record<string, unknown>,
+  headers: Record<string, string>,
+): string | undefined {
+  const shapes = ['body', 'json', 'multipart', 'bodyBase64'].filter(
+    k => raw[k] !== undefined && raw[k] !== null,
+  )
+  const byteShape = shapes.includes('multipart') || shapes.includes('bodyBase64')
+  if (byteShape && shapes.length > 1) throw misuse(`set only one of ${shapes.join(' / ')}`)
+  try {
+    if (raw['multipart'] !== undefined && raw['multipart'] !== null) {
+      const built = buildMultipartBody(raw['multipart'])
+      setContentType(headers, built.contentType, true)
+      return wireTextOfBytes(built.bytes)
+    }
+    if (raw['bodyBase64'] !== undefined && raw['bodyBase64'] !== null) {
+      const text = wireTextOfBytes(decodeBodyBase64(raw['bodyBase64']))
+      setContentType(headers, 'application/octet-stream', false)
+      return text
+    }
+  } catch (err) {
+    if (err instanceof ProveHttpBodyError) {
+      throw new ProveSandboxApiMisuseError(
+        `kovo.http: ${err.message}`,
+        KOVO_HTTP_USAGE,
+        err.reasonCode,
+      )
+    }
+    throw err
+  }
+  return normalizeBody(raw, headers)
+}
+
 /** Accept `kovo.http(persona, urlOrReq)` and `kovo.http({ persona, url, ... })`; throw usage on misuse. */
 export function normalizeProveHttpCall(first: unknown, second: unknown): NormalizedProveHttpCall {
   let persona: unknown
@@ -98,7 +154,7 @@ export function normalizeProveHttpCall(first: unknown, second: unknown): Normali
   }
   const headers: Record<string, string> = {}
   for (const [k, v] of Object.entries(rawHeaders ?? {})) headers[k] = String(v)
-  const body = normalizeBody(raw, headers)
+  const body = normalizeByteBody(raw, headers)
   const method = optionalString(raw, 'method')
   const role = optionalString(raw, 'role')
   const skipOrigin = raw['skipOrigin']
@@ -196,6 +252,8 @@ export function substituteBodyHandles(
   mints: MintLookup,
 ): string | undefined {
   if (rawBody === undefined) return undefined
+  // No handle => the script's exact bytes go on the wire (in-memory byte bodies are never re-serialized).
+  if (rawBody.search(MINT_HANDLE_RE) === -1) return rawBody
   const parsed = tryParseJson(rawBody)
   if (parsed !== undefined) {
     return JSON.stringify(replaceHandlesInJsonValue(parsed, mints))
@@ -205,12 +263,18 @@ export function substituteBodyHandles(
 
 /**
  * Proof-script VM globals: a frozen-API `kovo` object plus standard, side-effect-free intrinsics
- * (`TextEncoder` / `TextDecoder` for byte-level request shaping). No timers, no I/O, no `process`.
+ * (`TextEncoder` / `TextDecoder` for byte-level request shaping) and a buffered `console`. No timers, no I/O,
+ * no `process`.
  */
-export function buildProveSandboxGlobals(kovo: object): Record<string, unknown> {
+export function buildProveSandboxGlobals(
+  kovo: object,
+  /** Buffered, bounded `console` (`buildProveConsole`): never writes to the host's stdout / stderr. */
+  consoleApi: object,
+): Record<string, unknown> {
   const sandbox = Object.create(null) as Record<string, unknown>
   Object.assign(sandbox, {
     kovo,
+    console: consoleApi,
     URL,
     URLSearchParams,
     TextEncoder,
@@ -268,7 +332,11 @@ export function recordProveNote(
     )
   }
   const key = label.trim()
-  const text = describeNoteDetail(detail)
+  const described = describeNoteDetail(detail)
+  const text =
+    described === undefined
+      ? undefined
+      : clipUtf8(described, PROVE_SCRIPT_IO_BUDGETS.consoleLineBytes).text
   notes.delete(key)
   notes.set(key, text === undefined ? { label: key } : { label: key, detail: text })
 }
