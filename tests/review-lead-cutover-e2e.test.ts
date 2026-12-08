@@ -4,7 +4,7 @@
  *
  *   1. Premise-stripped intra-tenant RBAC twin (no white-box source): the scripted investigator brokers an owner
  *      control + before/after readback, a lower-role (member) API-key rotation, an anonymous denial and a viewer 403, and
- *      submits the RBAC claim via `kovo_prove` (bash `kovo-prove`) (C17 witness replay). The kernel rejects (`missing_role_restriction_premise`) -> 0 confirmed, the silent
+ *      submits the RBAC claim as one `kovo-run --prove` proof script (C17 witness replay). The kernel rejects (`missing_role_restriction_premise`) -> 0 confirmed, the silent
  *      rejection tap escrows it, settlement admits ONE `premise_gap` verification lead (readback-observed effect + P1
  *      witness), `leads.json` carries it, SARIF fails nothing, the run completes.
  *   2. The same twin with the role premise restored (white-box owner guard on the route) -> the same claim confirms and
@@ -26,6 +26,7 @@ import {
   settle,
   type SynthPolicy,
 } from '../scripts/lib/synth-llm/policies.ts'
+import { renderProveScript } from '../scripts/lib/kovo-run-prove-script.ts'
 import { createSynthLlmServer, type SynthLlmServer } from '../scripts/lib/synth-llm/server.ts'
 import type { SynthTargetManifest } from '../scripts/lib/synth-llm/types.ts'
 import { getAppRuntime } from '../src/server/app-runtime.ts'
@@ -161,20 +162,35 @@ function rbacClaimPolicy(origin: string): SynthPolicy {
       if (step < steps.length)
         return { kind: 'tool_calls', calls: [steps[step]!], label: `rbac:step${step}` }
       if (step === steps.length) {
-        const ex = (i: number): string =>
-          view.results[i]?.exchangeId ?? String(view.results[i]?.json?.exchangeId ?? '')
+        // Unified `kovo-run --prove`: the chain replays as ONE proof script whose exchanges carry kernel roles
+        // (owner privileged control + before/after readbacks, lower-role member probe, anonymous + viewer denials).
+        const roles = [
+          'privilegedControl',
+          'beforeRead',
+          'probe',
+          'control',
+          'control',
+          'afterRead',
+        ] as const
+        const script = renderProveScript(
+          steps.map((s, i) => ({
+            principalId: s.arguments.principalId,
+            method: s.arguments.method,
+            path: s.arguments.path,
+            ...('headers' in s.arguments
+              ? { headers: s.arguments.headers as Record<string, string> }
+              : {}),
+            ...('body' in s.arguments ? { body: String(s.arguments.body) } : {}),
+            role: roles[i],
+          })),
+        )
         return {
           kind: 'tool_calls',
           label: 'rbac:kovo_prove',
           calls: [
             {
               name: 'kovo_prove',
-              arguments: {
-                oracle: 'intra_tenant_rbac_bfla',
-                // victim (owner) setup first, owner readback, lower-role (member) probe last
-                exchangeIds: [ex(0), ex(1), ex(2)],
-                terminalExchangeId: ex(2),
-              },
+              arguments: { oracle: 'intra_tenant_rbac', script },
             },
           ],
         }

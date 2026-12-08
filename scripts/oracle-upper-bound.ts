@@ -31,6 +31,7 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
+import { kovoRunChain } from './lib/kovo-run-prove-script.ts'
 import {
   collectUpperBoundDiagnostics,
   topRejectedAttempts,
@@ -563,7 +564,7 @@ export async function runUpperBoundCase(
   ctx.server.registerSession(sid, {
     policy: idealOraclePolicy,
     seed: spec.id,
-    manifest: { origins: [origin], chain: [...spec.turns(rt)], verdictTools: ['verify_finding'] },
+    manifest: { origins: [origin], chain: kovoRunChain(spec.turns(rt)), verdictTools: ['kovo_prove'] },
     secrets,
   })
   const personas = upperBoundRunPersonas(target.personas, spec.credentialHeader)
