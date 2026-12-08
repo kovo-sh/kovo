@@ -26,6 +26,9 @@
  * engine runs the 60s `scripts/experiment-smoke.ts` micro-run (`runLiveSmoke` + `evaluateSmokeLiveness`) on the
  * first app. A failing engine stops with `SMOKE_PREFLIGHT_FAIL` and none of its cells run; other engines proceed.
  * `--skip-smoke` disables the preflight for debugging only.
+ * Settlement: every cell / preflight await runs under `settleOrStrand` — if the event loop drains while it is still
+ * pending (a stranded engine promise: dropped callback, unref'd timer), it fails with `ArenaCellStrandedError` instead
+ * of Node's `exit=13` (unsettled top-level await). Teardown always runs, and `--out` is checkpointed after every cell.
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -454,7 +457,81 @@ export function experimentTargetUrl(opts: ArenaOptions, target: string): string 
 }
 
 /** One in-process experiment cell's result plus its secret-free transcript / token telemetry. */
-export type ArenaCellResult = KovoEngineResult & { readonly telemetry: ArenaCellTelemetry }
+export type ArenaCellResult = KovoEngineResult & {
+  readonly telemetry: ArenaCellTelemetry
+  /** Teardown failures (dispose / transcript close / surface removal) recorded without discarding the result. */
+  readonly teardownErrors: readonly string[]
+}
+
+/** An arena await whose promise can no longer settle: the event loop drained while it was still pending. */
+export class ArenaCellStrandedError extends Error {}
+
+const strandedWaiters = new Set<() => void>()
+function failStrandedWaiters(): void {
+  for (const strand of [...strandedWaiters]) strand()
+  // One more loop turn: Node re-emits `beforeExit` only if the loop had work, so follow-on awaits (teardown of the
+  // stranded cell) that strand again are still caught on the next drain instead of exiting 13.
+  setImmediate(() => {})
+}
+
+/**
+ * Await `work`, but if the event loop drains while it is still pending (`beforeExit` — the exact condition under
+ * which Node would exit 13 on the top-level await) reject with `ArenaCellStrandedError` so the race tears the cell
+ * down, records it, and keeps going. The `beforeExit` listener lives only while a guarded await is pending.
+ */
+export function settleOrStrand<T>(work: Promise<T>, label: string): Promise<T> {
+  return new Promise<T>((resolvePromise, rejectPromise) => {
+    const release = (): void => {
+      strandedWaiters.delete(strand)
+      if (strandedWaiters.size === 0) process.off('beforeExit', failStrandedWaiters)
+    }
+    const strand = (): void => {
+      release()
+      rejectPromise(
+        new ArenaCellStrandedError(`${label}: stranded (event loop drained before it settled)`),
+      )
+    }
+    if (strandedWaiters.size === 0) process.on('beforeExit', failStrandedWaiters)
+    strandedWaiters.add(strand)
+    work.then(
+      value => {
+        release()
+        resolvePromise(value)
+      },
+      (err: unknown) => {
+        release()
+        rejectPromise(err)
+      },
+    )
+  })
+}
+
+/** A failed in-process cell, carrying its own teardown failures so the race records both. */
+export class ArenaCellFailure extends Error {
+  readonly teardownErrors: readonly string[]
+  constructor(cause: unknown, teardownErrors: readonly string[]) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause })
+    this.teardownErrors = teardownErrors
+  }
+}
+
+/** Run every teardown step even if earlier ones throw or strand; returns their errors (never throws). */
+async function runCellTeardown(
+  cellId: string,
+  steps: ReadonlyArray<readonly [string, () => unknown]>,
+): Promise<string[]> {
+  const errors: string[] = []
+  for (const [name, step] of steps) {
+    try {
+      await settleOrStrand(Promise.resolve().then(step), `${cellId} teardown ${name}`)
+    } catch (err) {
+      const msg = `${name}: ${err instanceof Error ? err.message : String(err)}`
+      console.error(`${cellId}: teardown failed (${msg})`)
+      errors.push(msg)
+    }
+  }
+  return errors
+}
 
 /** Durable transcript root for one cell: `--transcript-dir`, else `<out>.transcripts`, else ephemeral. */
 function cellTranscriptDir(
@@ -497,16 +574,24 @@ export async function runExperimentStep(
   // Scored cells read the same `/surface/` projection the smoke gate projects (`rt.surface` feeds engine seeding).
   // The projection lives in a per-cell temp dir (never inside `--repo-dir`) removed once the runtime is disposed.
   const surfaceDir = mkdtempSync(join(tmpdir(), 'kovo-arena-surface-'))
-  let result: KovoEngineResult
-  let counters: Readonly<Record<string, number>>
+  type CellOutcome =
+    | { readonly result: KovoEngineResult; readonly counters: Readonly<Record<string, number>> }
+    | { readonly error: unknown }
+  let outcome: CellOutcome
   try {
-    const projection = await rt.projectSurface({
-      outDir: surfaceDir,
-      mode: opts.repoDir !== null ? 'accelerated' : 'minimal',
-      replay: true,
-    })
-    result = await engine.run(rt, { target: url, budgetUsd: step.budgetUsd })
-    counters = rt.counters()
+    const projection = await settleOrStrand(
+      rt.projectSurface({
+        outDir: surfaceDir,
+        mode: opts.repoDir !== null ? 'accelerated' : 'minimal',
+        replay: true,
+      }),
+      `${cellId} surface projection`,
+    )
+    const result = await settleOrStrand(
+      engine.run(rt, { target: url, budgetUsd: step.budgetUsd }),
+      `${cellId} engine run`,
+    )
+    const counters = rt.counters()
     // Secret-free projection telemetry: mining coverage (incl. oversize skips) and every replay skip reason / phase.
     const surface = {
       templates: projection.templatesProjected,
@@ -516,11 +601,20 @@ export async function runExperimentStep(
     }
     const head = `${cellId}: llm=${rt.llm?.model ?? 'none'} personas=${rt.personas.length}`
     console.error(`${head} surface=${JSON.stringify(surface)} runtime=${JSON.stringify(counters)}`)
-  } finally {
-    rt.dispose()
-    await transcript.close()
-    removeSurfaceDir(surfaceDir)
+    outcome = { result, counters }
+  } catch (error) {
+    outcome = { error }
   }
+  const teardownErrors = await runCellTeardown(cellId, [
+    ['dispose', () => rt.dispose()],
+    ['transcript close', () => transcript.close()],
+    ['surface removal', () => removeSurfaceDir(surfaceDir)],
+  ])
+  if ('error' in outcome) {
+    if (outcome.error instanceof ArenaUsageError) throw outcome.error
+    throw new ArenaCellFailure(outcome.error, teardownErrors)
+  }
+  const { result, counters } = outcome
   const telemetry = buildArenaCellTelemetry({
     counters,
     turnsUsed: result.turnsUsed,
@@ -529,7 +623,7 @@ export async function runExperimentStep(
   })
   if (!transcriptRoot.persisted) rmSync(transcriptRoot.dir, { recursive: true, force: true })
   console.error(`${cellId}: cell telemetry=${JSON.stringify(telemetry)}`)
-  return { ...result, engineId: step.engineId, target: step.target, telemetry }
+  return { ...result, engineId: step.engineId, target: step.target, telemetry, teardownErrors }
 }
 
 /** Preflight plan: experiment engines only (the `default` engine is smoked via kovo-bench + --telemetry-json). */
@@ -574,6 +668,21 @@ export async function runSmokePreflight(
     return { engineId, target, ok: report.ok, failedChecks: report.failedChecks, errors }
   } finally {
     rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+/** Preflight under `settleOrStrand`: a thrown or stranded smoke run fails this engine's gate, never the race. */
+async function guardedSmokePreflight(
+  engineId: string,
+  opts: ArenaOptions,
+): Promise<SmokePreflightRecord> {
+  try {
+    return await settleOrStrand(runSmokePreflight(engineId, opts), `${engineId} smoke preflight`)
+  } catch (err) {
+    if (err instanceof ArenaUsageError) throw err
+    const msg = err instanceof Error ? err.message : String(err)
+    const target = opts.apps[0] ?? ''
+    return { engineId, target, ok: false, failedChecks: ['preflight_error'], errors: [msg] }
   }
 }
 
@@ -638,12 +747,29 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     const results: KovoEngineResult[] = []
     const errors: ArenaCellError[] = []
     const preflight = new Map<string, SmokePreflightRecord>()
+    // Checkpoint the result doc after every cell so finished cell summaries survive any later abort.
+    const checkpoint = (complete: boolean): ArenaScoreRow[] => {
+      const rows = buildScoreRows(results, opts.twins)
+      if (opts.out) {
+        const smokePreflight = [...preflight.values()]
+        const doc = {
+          schema: 'kovo-arena-result/v1',
+          complete,
+          results,
+          rows,
+          errors,
+          smokePreflight,
+        }
+        writeFileSync(opts.out, `${JSON.stringify(doc, null, 2)}\n`)
+      }
+      return rows
+    }
     for (const s of plan) {
       const started = Date.now()
       if (s.benchCmd === null && !opts.skipSmoke) {
         let gate = preflight.get(s.engineId)
         if (!gate) {
-          gate = await runSmokePreflight(s.engineId, opts)
+          gate = await guardedSmokePreflight(s.engineId, opts)
           preflight.set(s.engineId, gate)
           if (!gate.ok)
             console.error(
@@ -655,36 +781,31 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
           const msg = `SMOKE_PREFLIGHT_FAIL failedChecks=${gate.failedChecks.join(',')}`
           errors.push({ engineId: s.engineId, target: s.target, error: msg })
           results.push(failedCellResult(s, 0))
+          checkpoint(false)
           continue
         }
       }
       try {
-        results.push(s.benchCmd === null ? await runExperimentStep(s, opts) : runStep(s))
+        if (s.benchCmd !== null) results.push(runStep(s))
+        else {
+          const cell = await runExperimentStep(s, opts)
+          for (const error of cell.teardownErrors)
+            errors.push({ engineId: s.engineId, target: s.target, error: `teardown ${error}` })
+          results.push(cell)
+        }
       } catch (err) {
         if (err instanceof ArenaUsageError) throw err
         const msg = err instanceof Error ? err.message : String(err)
         console.error(`${s.engineId}@${s.target}: cell failed cleanly (${msg}); continuing race`)
         errors.push({ engineId: s.engineId, target: s.target, error: msg })
+        for (const error of err instanceof ArenaCellFailure ? err.teardownErrors : [])
+          errors.push({ engineId: s.engineId, target: s.target, error: `teardown ${error}` })
         results.push(failedCellResult(s, (Date.now() - started) / 1000))
       }
+      checkpoint(false)
     }
-    const rows = buildScoreRows(results, opts.twins)
+    const rows = checkpoint(true)
     console.log(formatArenaScorecard(rows))
-    if (opts.out)
-      writeFileSync(
-        opts.out,
-        `${JSON.stringify(
-          {
-            schema: 'kovo-arena-result/v1',
-            results,
-            rows,
-            errors,
-            smokePreflight: [...preflight.values()],
-          },
-          null,
-          2,
-        )}\n`,
-      )
     return rows.some(r => r.twinFp > 0) ? 1 : 0
   } catch (err) {
     console.error(`arena-race: ${(err as Error).message}`)
