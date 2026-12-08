@@ -38,6 +38,7 @@ import {
   mergeFailureDetail,
 } from './kovo-dispatch-results.mjs'
 import { finalExitCode, formatSummary, runDeferredMerges } from './kovo-dispatch-results.mjs'
+import { withMergeLockReleased } from './kovo-dispatch-merge-lock.mjs'
 import { TIMEOUT_EXIT_CODE } from '../run-batch.mjs'
 import {
   MAX_OPUS_REVIEW_REPAIRS,
@@ -467,6 +468,7 @@ export function repairPoolFor({ rebase, pool, env = {} }) {
  * single-job implement plan (auto-merge on, auto-repair off; pool from repairPoolFor) and resolves `{ rows }`.
  * opus-review repairs dispatch with auto-merge OFF, require the branch tip to advance, then land via
  * merge-batch.mjs (`requireBatch`) so the repaired tip re-runs the full Opus seam gate + worker-gate + R3-05.
+ * The repo-wide merge lock is never held while the repair worker runs (`withMergeLockReleased`).
  */
 export async function repairMergeFailedRow(row, deps) {
   const {
@@ -531,13 +533,13 @@ export async function repairMergeFailedRow(row, deps) {
     // the single-job merge-stream.sh path, and only when the branch provably advanced past the blocked tip.
     const blockedSha = opus ? tipOf() : null
     if (opus && !blockedSha) return { exit: 1, detail: 'repair-tip-unreadable', merge: null }
-    const { rows } = await dispatchRepair({
-      jobs,
-      pool: repairPoolFor({ rebase: lastRebase, pool: deps.pool ?? plan.pool, env }),
-      autoMerge: !opus,
-      autoRepair: 0,
-      timeoutSec,
-    })
+    // Never hold the repo-wide merge lock across the LLM repair worker: release it for the spawn and
+    // re-acquire it only for the merge gate that follows (the worker's own merge-stream.sh locks to land).
+    const pool = repairPoolFor({ rebase: lastRebase, pool: deps.pool ?? plan.pool, env })
+    const spawnRepair = () =>
+      dispatchRepair({ jobs, pool, autoMerge: !opus, autoRepair: 0, timeoutSec })
+    const lockDeps = { ...mergeDeps?.lockDeps, say }
+    const { rows } = await withMergeLockReleased(plan.mergeLock, spawnRepair, lockDeps)
     if (!opus) return rows[0]
     const worker = rows[0] ?? { exit: 1, detail: 'no-result' }
     if (worker.exit !== 0) return { ...worker, merge: null }
