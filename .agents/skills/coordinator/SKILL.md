@@ -17,7 +17,7 @@ moving — **not** doing hands-on codebase digging or editing yourself.
 
 **Shared rules live in three single-owner docs (read on demand; never restate them here):**
 - [`../room-manager/dispatch-and-routing.md`](../room-manager/dispatch-and-routing.md) — 3-tier ladder, `OPUS-GUARD: a`, bridge guarantees, memory caps, `SAFE-PROMPT-ENCODING: a`, Neon Medium host + `consult-neon`, R3-05 review.
-- [`../room-manager/cadence-and-autonomy.md`](../room-manager/cadence-and-autonomy.md) — consult & push cadence, `PACE-RULES: a`, Anti-Debt execution, Proactive Reflexes, B1/B2/A1/A2, M1–M3, pulse, autonomous lease, priorities hygiene (`scripts/plans.mjs`).
+- [`../room-manager/cadence-and-autonomy.md`](../room-manager/cadence-and-autonomy.md) — consult & push cadence, `PACE-RULES: a`, Anti-Debt execution, Proactive Reflexes, B1/B2/A1/A2, M1–M3, pulse, autonomous lease, priorities hygiene (`scripts/plans.mjs`), and the 6 wall-time velocity principles (`VELOCITY: a`, §2).
 - [`../room-manager/pino-protocol.md`](../room-manager/pino-protocol.md) — `@<room>` handoffs, `DELEGATE: b`, `<pino-action>` cards, `<pino-secret>`.
 
 > **Room sessions:** the top-level room host also loads [`room-manager/SKILL.md`](../room-manager/SKILL.md).
@@ -138,7 +138,8 @@ then merge via `scripts/merge-stream.sh`. Exact recipe:
    banned). Kernel diffs → **fresh Claude `opus` review** (sync or `Post-review: pending <review-id>`).
 6. Hard call (architecture, roadmap/priority, security-adjacent triage, irreversible design, "think hard")? →
    **one-shot read-only `consult-neon`, killed once it answers.**
-7. Launching a multi-cell benchmark, warm-farm race, or KVM VM run? **Wrap it in `scripts/run-babysitter.mjs`** —
+7. Launching a multi-cell benchmark, warm-farm race, or KVM VM run? **Live canary first
+   (`node scripts/preflight-provider-canary.mjs`, <60s), then wrap it in `scripts/run-babysitter.mjs`** —
    never fire-and-forget (`--auto-fix` is opt-in; kernel leases stop at `requires_r305_review`).
 8. Clean branch ready and main checkout free? **Merge, gate, kill the worker**; a `Post-review: pending` kernel
    merge starts its Red-Blue loop now. Promoting a Wave 2 challenger? **Read the arena `fairness:` block first.**

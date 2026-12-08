@@ -200,6 +200,72 @@ describe('run-babysitter pure helpers', () => {
   })
 })
 
+/**
+ * Cross-repo contract: classify the `cell-done` lines the REAL producer emits (`foundry/scripts/arena-cluster-race.mjs`
+ * `formatCellDone`, written through `runCluster`'s default `[arena-cluster]` logger), never a format typed from memory.
+ * Skips only when the sibling foundry checkout is absent (standalone CI); override with `KOVO_FOUNDRY_DIR`.
+ */
+const FOUNDRY_DIR = process.env.KOVO_FOUNDRY_DIR ?? resolve(REPO_ROOT, '../foundry')
+const ARENA_RACE = join(FOUNDRY_DIR, 'scripts/arena-cluster-race.mjs')
+
+describe('run-babysitter x arena-cluster-race.mjs cell-done contract', () => {
+  it(
+    'classifies the producer cell-done lines: status=fail/premature -> cell_failed, fp=1 -> twin_fp, ok -> null',
+    { skip: existsSync(ARENA_RACE) ? false : `foundry checkout absent (${FOUNDRY_DIR})` },
+    async () => {
+      const race = (await import(pathToFileURL(ARENA_RACE).href)) as Rec
+      assert.equal(typeof race.formatCellDone, 'function', 'producer still exports formatCellDone')
+      // The producer's default emitter: `cellDone = log` with `log = msg => console.error(`[arena-cluster] ${msg}`)`.
+      const producerSrc = readFileSync(ARENA_RACE, 'utf8')
+      const prefix = '[arena-cluster] '
+      assert.ok(
+        producerSrc.includes('console.error(`[arena-cluster] ${msg}`)'),
+        'default logger prefix',
+      )
+      assert.ok(producerSrc.includes('cellDone = log,'), 'cellDone defaults to the prefixed logger')
+
+      const cell = {
+        engineId: 'coding-swarm-minimal',
+        target: 'xwiki-clean',
+        host: 'kovo-worker-2',
+      }
+      const timing = { wallSec: 163, budgetUsd: 1 }
+      const vuln = (confirmedCount: number, spendUsd: number) => ({
+        role: 'vuln',
+        result: { confirmedCount, spendUsd },
+      })
+      const twin = (confirmedCount: number, spendUsd: number) => ({
+        role: 'twin',
+        result: { confirmedCount, spendUsd },
+      })
+      const cases: [string, Rec[], Rec | null][] = [
+        [
+          'fail',
+          [{ role: 'vuln', failed: true }, twin(0, 0.5)],
+          { kind: 'cell_failed', code: 'status=fail' },
+        ],
+        [
+          'premature',
+          [vuln(0, 0.01), twin(0, 0.01)],
+          { kind: 'cell_failed', code: 'status=premature' },
+        ],
+        ['twin fp', [vuln(1, 0.5), twin(1, 0.5)], { kind: 'twin_fp', code: 'fp=1' }],
+        ['premature + twin fp', [vuln(0, 0.01), twin(1, 0.01)], { kind: 'twin_fp', code: 'fp=1' }],
+        ['ok', [vuln(2, 0.5), twin(0, 0.5)], null],
+      ]
+      for (const [name, recs, expected] of cases) {
+        const raw = race.formatCellDone(cell, recs, timing) as string
+        assert.ok(raw.startsWith('cell-done '), `${name}: producer line shape (${raw})`)
+        for (const line of [raw, prefix + raw]) {
+          const ev = bs.classifyLine(line)
+          assert.deepEqual(ev && { kind: ev.kind, code: ev.code }, expected, `${name}: ${line}`)
+          if (ev) assert.equal(ev.line, line)
+        }
+      }
+    },
+  )
+})
+
 describe('run-babysitter end-to-end (dummy multi-cell child, stub babysitter)', () => {
   it('green multi-cell run -> GREEN, zero babysitter invocations, exit 0', async () => {
     const dir = setup()
