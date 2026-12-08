@@ -80,6 +80,11 @@ import {
 import { LlmUpstreamHttpError } from '../core/ports/kovo-scan-runtime.ts'
 import { createRuntimeWebsocketSend } from './kovo-scan-runtime-ws.ts'
 import {
+  buildChatCompletionsPayload,
+  buildResponsesPayload,
+  normalizeToolCallArguments,
+} from './kovo-scan-runtime-llm-wire.ts'
+import {
   reasoningUnsupportedRetryBody,
   withReasoningCapability,
 } from '../runtime/llm/reasoning-capability.ts'
@@ -217,6 +222,7 @@ export class LlmBudgetExceededError extends Error {
 }
 
 export { resolveEnabledProfilesFromDataDir } from './kovo-scan-runtime-llm-pool.ts'
+export { normalizeToolCallArguments } from './kovo-scan-runtime-llm-wire.ts'
 
 export interface HostedRepoPort {
   readonly rootDir: string
@@ -419,137 +425,6 @@ async function listJailedFiles(rootDir: string, prefix?: string): Promise<string
 // ---------------------------------------------------------------------------
 // OpenRouter / OpenAI-compatible LLM port
 // ---------------------------------------------------------------------------
-
-/**
- * Guarantee strictly single-stringified JSON object arguments for `tool_calls[].function.arguments`.
- * Unwraps accidental double-stringified JSON strings (`"{\"a\":1}"` -> `'{"a":1}'`) and stringifies
- * raw objects once, so turn 2+ replay never double-encodes tool call arguments.
- */
-export function normalizeToolCallArguments(raw: unknown): string {
-  if (raw === null || raw === undefined) return '{}'
-  if (typeof raw === 'string') {
-    const trimmed = raw.trim()
-    if (trimmed === '') return '{}'
-    try {
-      const parsed: unknown = JSON.parse(trimmed)
-      if (typeof parsed === 'string') {
-        const inner = parsed.trim()
-        if (inner.startsWith('{') || inner.startsWith('[')) {
-          try {
-            const innerParsed: unknown = JSON.parse(inner)
-            if (innerParsed && typeof innerParsed === 'object') return JSON.stringify(innerParsed)
-          } catch {
-            return inner
-          }
-        }
-        return JSON.stringify({ value: parsed })
-      }
-      if (parsed && typeof parsed === 'object') return JSON.stringify(parsed)
-      return JSON.stringify({ value: parsed })
-    } catch {
-      return trimmed
-    }
-  }
-  if (typeof raw === 'object') return JSON.stringify(raw)
-  return JSON.stringify({ value: raw })
-}
-
-function normalizeToolCalls(
-  calls: readonly RuntimeLlmToolCall[] | undefined,
-): RuntimeLlmToolCall[] {
-  if (!calls || calls.length === 0) return []
-  return calls.map((c, idx) => ({
-    id: c.id || `call_${idx + 1}`,
-    type: 'function',
-    function: {
-      name: c.function.name,
-      arguments: normalizeToolCallArguments(c.function.arguments),
-    },
-  }))
-}
-
-function buildChatCompletionsPayload(
-  config: RuntimeLlmProfileConfig,
-  req: RuntimeLlmRequest,
-): Record<string, unknown> {
-  const effort = req.reasoningEffort ?? config.reasoningEffort ?? 'medium'
-  const messages = req.messages.map(m => {
-    if (m.role === 'assistant' && m.tool_calls && m.tool_calls.length > 0) {
-      return {
-        role: 'assistant',
-        content: m.content ?? null,
-        tool_calls: normalizeToolCalls(m.tool_calls),
-      }
-    }
-    if (m.role === 'tool') {
-      return {
-        role: 'tool',
-        tool_call_id: m.tool_call_id ?? '',
-        content: m.content ?? '',
-      }
-    }
-    return {
-      role: m.role,
-      content: m.content ?? '',
-      ...(m.name ? { name: m.name } : {}),
-    }
-  })
-  return {
-    model: config.model,
-    messages,
-    ...(req.maxOutputTokens !== undefined ? { max_tokens: req.maxOutputTokens } : {}),
-    reasoning: { effort },
-    ...(req.temperature !== undefined ? { temperature: req.temperature } : {}),
-    ...(req.tools && req.tools.length > 0
-      ? { tools: req.tools, tool_choice: req.toolChoice ?? 'auto' }
-      : {}),
-  }
-}
-
-function buildResponsesPayload(
-  config: RuntimeLlmProfileConfig,
-  req: RuntimeLlmRequest,
-): Record<string, unknown> {
-  const effort = req.reasoningEffort ?? config.reasoningEffort ?? 'medium'
-  const input: Record<string, unknown>[] = []
-  for (const m of req.messages) {
-    if (m.role === 'tool') {
-      input.push({
-        type: 'function_call_output',
-        call_id: m.tool_call_id ?? '',
-        output: m.content ?? '',
-      })
-      continue
-    }
-    if (m.role === 'assistant' && m.tool_calls && m.tool_calls.length > 0) {
-      if (m.content) input.push({ role: 'assistant', content: m.content })
-      for (const tc of normalizeToolCalls(m.tool_calls)) {
-        input.push({
-          type: 'function_call',
-          call_id: tc.id,
-          name: tc.function.name,
-          arguments: tc.function.arguments,
-        })
-      }
-      continue
-    }
-    input.push({ role: m.role, content: m.content ?? '' })
-  }
-  const tools = (req.tools ?? []).map(t => ({
-    type: 'function',
-    name: t.function.name,
-    description: t.function.description,
-    parameters: t.function.parameters,
-  }))
-  return {
-    model: config.model,
-    input,
-    ...(req.maxOutputTokens !== undefined ? { max_output_tokens: req.maxOutputTokens } : {}),
-    reasoning: { effort },
-    ...(req.temperature !== undefined ? { temperature: req.temperature } : {}),
-    ...(tools.length > 0 ? { tools, tool_choice: req.toolChoice ?? 'auto' } : {}),
-  }
-}
 
 function computeUsageUsd(
   config: RuntimeLlmProfileConfig,
