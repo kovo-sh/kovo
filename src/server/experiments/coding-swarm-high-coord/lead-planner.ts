@@ -528,7 +528,11 @@ export class LeadPlanner {
   private openingTurn(phase: CoordinatorPhase): string {
     const maxBytes =
       phase === 'decomposition' ? this.briefMaxBytes : Math.floor(this.briefMaxBytes / 2)
-    const task = { decomposition: 'initial_decomposition', replan: 'redecomposition', escalation: 'checkpoint_resume' }
+    const task = {
+      decomposition: 'initial_decomposition',
+      replan: 'redecomposition',
+      escalation: 'checkpoint_resume',
+    }
     const header = JSON.stringify({
       task: task[phase],
       ...(this.checkpointResets > 0 ? { checkpointResets: this.checkpointResets } : {}),
@@ -603,7 +607,11 @@ export class LeadPlanner {
       'kernel-confirmed patterns, and deeper multi-step workflows. Never repeat an explored lead or re-prove a',
       'kernel-confirmed operation. Emit no leads when nothing uncovered remains.',
     ].join(' ')
-    const titles = ['UNCOVERED WIRE TEMPLATES', 'EXPLORED LEADS', 'FACTS AND KERNEL-CONFIRMED (do not re-prove)']
+    const titles = [
+      'UNCOVERED WIRE TEMPLATES',
+      'EXPLORED LEADS',
+      'FACTS AND KERNEL-CONFIRMED (do not re-prove)',
+    ]
     const overhead = titles.reduce((n, t) => n + utf8Bytes(t) + SECTION_OVERHEAD_BYTES, 0)
     const fixed = utf8Bytes(header) + utf8Bytes(instruction) + 1 + overhead
     const share = Math.floor(Math.max(0, Math.floor(this.briefMaxBytes / 2) - fixed) / 3)

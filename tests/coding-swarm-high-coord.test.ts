@@ -256,7 +256,10 @@ const sessionKey = (c: Captured): string =>
 
 /** Port routing coordinator (high) and worker (medium) calls to scripted handlers; $0.001 per call. */
 function routedLlm(handlers: {
-  readonly coordinator: (user: string, msgs: readonly RuntimeLlmMessage[]) => Promise<RuntimeLlmResponse>
+  readonly coordinator: (
+    user: string,
+    msgs: readonly RuntimeLlmMessage[],
+  ) => Promise<RuntimeLlmResponse>
   readonly worker: (op: string) => Promise<RuntimeLlmResponse>
 }) {
   const captured: Captured[] = []
@@ -268,7 +271,8 @@ function routedLlm(handlers: {
     async complete(req) {
       captured.push({ req, messages: req.messages.map(m => ({ ...m })) })
       spend += 0.001
-      if (req.reasoningEffort === 'high') return handlers.coordinator(lastUser(req.messages), req.messages)
+      if (req.reasoningEffort === 'high')
+        return handlers.coordinator(lastUser(req.messages), req.messages)
       const head = (req.messages[1]?.content ?? '').split('\n')[0]!.slice('LEAD '.length)
       return handlers.worker((JSON.parse(head) as { op: string }).op)
     },
@@ -288,7 +292,14 @@ const workerOps = (captured: readonly Captured[]): string[] => [
   ...new Set(
     captured
       .filter(c => c.req.reasoningEffort === 'medium')
-      .map(c => (JSON.parse(c.messages[1]!.content!.split('\n')[0]!.slice('LEAD '.length)) as { op: string }).op),
+      .map(
+        c =>
+          (
+            JSON.parse(c.messages[1]!.content!.split('\n')[0]!.slice('LEAD '.length)) as {
+              op: string
+            }
+          ).op,
+      ),
   ),
 ]
 
@@ -309,9 +320,15 @@ describe('coding-swarm-high-coord engine', () => {
 
     const coord = captured.filter(c => c.req.reasoningEffort === 'high')
     const workers = captured.filter(c => c.req.reasoningEffort === 'medium')
-    assert.equal(coord.length, 4, 'decomposition + one escalation wake + two empty re-decompositions')
+    assert.equal(
+      coord.length,
+      4,
+      'decomposition + one escalation wake + two empty re-decompositions',
+    )
     assert.deepEqual(
-      coord.slice(2).map(c => (JSON.parse(lastUser(c.messages).split('\n')[0]!) as { task: string }).task),
+      coord
+        .slice(2)
+        .map(c => (JSON.parse(lastUser(c.messages).split('\n')[0]!) as { task: string }).task),
       ['redecomposition', 'redecomposition'],
     )
     assert.ok(workers.length >= 4)
@@ -973,7 +990,9 @@ describe('coding-swarm-high-coord engine', () => {
           return reply([tc('emit_plan', { leads: [planLead('/api/docs/{id}')] })])
         }
         if (t.pass === 1) {
-          return reply([tc('emit_plan', { leads: [planLead('/api/docs/{id}'), planLead('/api/items/{id}')] })])
+          return reply([
+            tc('emit_plan', { leads: [planLead('/api/docs/{id}'), planLead('/api/items/{id}')] }),
+          ])
         }
         if (t.pass === 2) return reply([tc('emit_plan', { leads: [planLead('/api/items/{id}')] })])
         return reply([])
@@ -996,7 +1015,11 @@ describe('coding-swarm-high-coord engine', () => {
     assert.match(uncovered[1]!, /"lead":"lead-1".*"status":"abandoned"/, 'explored lead summarized')
     for (let i = 1; i < coord.length; i += 1) {
       const prev = coord[i - 1]!.messages
-      assert.deepEqual(coord[i]!.messages.slice(0, prev.length), prev, 'coordinator KV prefix preserved')
+      assert.deepEqual(
+        coord[i]!.messages.slice(0, prev.length),
+        prev,
+        'coordinator KV prefix preserved',
+      )
     }
   })
 
@@ -1018,7 +1041,11 @@ describe('coding-swarm-high-coord engine', () => {
   })
 
   it('idle workers keep claiming queued leads while other leads wait on the serialized coordinator', async () => {
-    const { concurrency } = resolveRunWorkerConcurrency({ budgetUsd: 5, approvedHosts: 1, mountedRepos: 0 })
+    const { concurrency } = resolveRunWorkerConcurrency({
+      budgetUsd: 5,
+      approvedHosts: 1,
+      mountedRepos: 0,
+    })
     const lastPath = `/api/r${concurrency}/{id}`
     let releaseLast!: () => void
     const lastClaimed = new Promise<void>(resolve => (releaseLast = resolve))
@@ -1026,14 +1053,19 @@ describe('coding-swarm-high-coord engine', () => {
       coordinator: async user => {
         const t = taskOf(user)
         if (t.task === 'initial_decomposition') {
-          const leads = Array.from({ length: concurrency + 1 }, (_, i) => planLead(`/api/r${i}/{id}`))
+          const leads = Array.from({ length: concurrency + 1 }, (_, i) =>
+            planLead(`/api/r${i}/{id}`),
+          )
           return reply([tc('emit_plan', { leads })])
         }
         if (t.task !== 'escalation') return reply([])
         // A blocking diagnosis: before the fix every worker slot waited here and the last lead was never claimed.
         let timer: NodeJS.Timeout | undefined
         const stalled = new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error('last lead never claimed while escalating')), 3000)
+          timer = setTimeout(
+            () => reject(new Error('last lead never claimed while escalating')),
+            3000,
+          )
         })
         await Promise.race([lastClaimed, stalled]).finally(() => clearTimeout(timer))
         return reply([tc('refine_lead', { action: 'abandon', diagnosis: 'premise unavailable' })])
