@@ -1,0 +1,148 @@
+/**
+ * Experiment `coding-swarm-minimal` — prefix-stable facts & leads board with disjoint area leases.
+ *
+ * The board is an append-only, sequence-numbered log: an entry is never rewritten or reordered once posted, so a
+ * worker that has seen everything up to `seq` only ever needs `snapshotDelta(seq)` — a compact increment it can
+ * append to its own message history without touching any earlier turn (KV-cache prefix stays byte-identical).
+ * Area leases are exclusive: at most one live worker owns an area at a time, so concurrent workers never
+ * duplicate an investigation. Confirmations are recorded only from kernel outcomes (`markConfirmed`), never from
+ * worker self-assertion.
+ */
+
+export type MinimalBoardEntryKind = 'fact' | 'lead' | 'confirmed'
+
+export interface MinimalBoardEntry {
+  readonly seq: number
+  readonly kind: MinimalBoardEntryKind
+  readonly workerId: string
+  readonly area: string
+  readonly text: string
+  /** Lead only: the area a follow-up worker should investigate. */
+  readonly targetArea?: string
+  /** Confirmed only: the kernel oracle and receipt that settled the verdict. */
+  readonly oracle?: string
+  readonly receiptId?: string
+}
+
+export interface MinimalBoardDelta {
+  /** Highest sequence number included; pass it back as `sinceSeq` next time. */
+  readonly seq: number
+  readonly entries: readonly MinimalBoardEntry[]
+}
+
+export interface MinimalConfirmation {
+  readonly oracle: string
+  readonly subject: string
+  readonly receiptId?: string
+}
+
+/** Physical per-entry text guard: board text is a terse bulletin, the full evidence stays in spill files. */
+const BOARD_ENTRY_TEXT_BYTES = 2_048
+
+function boundText(text: string): string {
+  const buf = Buffer.from(text.trim(), 'utf8')
+  if (buf.byteLength <= BOARD_ENTRY_TEXT_BYTES) return buf.toString('utf8')
+  return `${buf.subarray(0, BOARD_ENTRY_TEXT_BYTES).toString('utf8')}…`
+}
+
+export class MinimalSwarmBoard {
+  private readonly log: MinimalBoardEntry[] = []
+  private readonly leases = new Map<string, string>()
+  private readonly confirmedKeys = new Set<string>()
+  private disposed = false
+
+  /** Current head sequence number (0 = empty board). */
+  get seq(): number {
+    return this.log.length
+  }
+
+  /** Claim `area` for `workerId`; `false` when another worker already holds it (re-claim by the owner is ok). */
+  claimArea(workerId: string, area: string): boolean {
+    this.assertLive()
+    const owner = this.leases.get(area)
+    if (owner !== undefined && owner !== workerId) return false
+    this.leases.set(area, workerId)
+    return true
+  }
+
+  /** Release `area` if `workerId` holds it; releasing a lease held by another worker is a no-op. */
+  releaseArea(workerId: string, area: string): void {
+    if (this.leases.get(area) === workerId) this.leases.delete(area)
+  }
+
+  leaseOwner(area: string): string | undefined {
+    return this.leases.get(area)
+  }
+
+  postFact(workerId: string, area: string, text: string): MinimalBoardEntry {
+    return this.append({ kind: 'fact', workerId, area, text: boundText(text) })
+  }
+
+  postLead(workerId: string, area: string, targetArea: string, text: string): MinimalBoardEntry {
+    const target = targetArea.trim()
+    if (target.length === 0) throw new Error('postLead: targetArea must be non-empty')
+    return this.append({ kind: 'lead', workerId, area, targetArea: target, text: boundText(text) })
+  }
+
+  /**
+   * Record a kernel-settled confirmation. Returns `null` when the same oracle + subject was already confirmed, so
+   * a duplicate proof never inflates the run's confirmed count.
+   */
+  markConfirmed(workerId: string, area: string, c: MinimalConfirmation): MinimalBoardEntry | null {
+    const key = `${c.oracle}\u0000${c.subject}`
+    if (this.confirmedKeys.has(key)) return null
+    this.confirmedKeys.add(key)
+    return this.append({
+      kind: 'confirmed',
+      workerId,
+      area,
+      text: boundText(c.subject),
+      oracle: c.oracle,
+      ...(c.receiptId ? { receiptId: c.receiptId } : {}),
+    })
+  }
+
+  /** Entries with `seq > sinceSeq`, in posting order. Earlier entries are immutable, so deltas compose. */
+  snapshotDelta(sinceSeq: number): MinimalBoardDelta {
+    const from = Math.max(0, Math.floor(sinceSeq))
+    return { seq: this.log.length, entries: this.log.slice(from) }
+  }
+
+  /** Every confirmation on the board (kernel-settled only). */
+  confirmations(): MinimalBoardEntry[] {
+    return this.log.filter(e => e.kind === 'confirmed')
+  }
+
+  /** Drop all run-scoped state; the board refuses further writes afterwards. */
+  dispose(): void {
+    this.disposed = true
+    this.log.length = 0
+    this.leases.clear()
+    this.confirmedKeys.clear()
+  }
+
+  private append(input: Omit<MinimalBoardEntry, 'seq'>): MinimalBoardEntry {
+    this.assertLive()
+    const entry: MinimalBoardEntry = Object.freeze({ ...input, seq: this.log.length + 1 })
+    this.log.push(entry)
+    return entry
+  }
+
+  private assertLive(): void {
+    if (this.disposed) throw new Error('MinimalSwarmBoard used after dispose()')
+  }
+}
+
+/** Render a delta as one compact, deterministic text block for appending to a worker's history. */
+export function renderBoardDelta(delta: MinimalBoardDelta, sinceSeq: number): string {
+  const lines = delta.entries.map(e => {
+    const tag =
+      e.kind === 'lead'
+        ? `lead -> ${e.targetArea}`
+        : e.kind === 'confirmed'
+          ? `confirmed ${e.oracle}`
+          : 'fact'
+    return `#${e.seq} [${tag}] (${e.workerId} @ ${e.area}) ${e.text}`
+  })
+  return [`Board update (seq ${sinceSeq + 1}..${delta.seq}):`, ...lines].join('\n')
+}

@@ -1,0 +1,9 @@
+{
+  "id": "coding-swarm-minimal",
+  "owner": "c38-challenger-minimal",
+  "createdAt": "2026-12-08T00:00:00Z",
+  "hypothesis": "A zero-ceremony concurrent swarm of area-leased single-tool (bash + kovo-http / kovo-prove) coding workers with 100% append-only, spill-to-disk KV-cache-preserving histories converts more kernel-confirmed findings per USD than the default engine, because shared prompt prefixes and append-only sessions keep cached-input discounts near-total.",
+  "winMetric": "kernel-confirmed findings per USD on dev targets at 0 clean-twin FP, strictly above the default engine on the same arena race",
+  "killCriterion": "no confirmed-per-USD lift over the default engine across two consecutive arena races, or any clean-twin FP",
+  "status": "active"
+}
