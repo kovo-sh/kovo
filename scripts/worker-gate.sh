@@ -210,6 +210,10 @@ static_checks_declare() {
   if [[ -f scripts/check-agents-md-size.ts && -f AGENTS.md ]]; then
     static_check "AGENTS.md 22 KB size cap" node scripts/check-agents-md-size.ts
   fi
+  # .agents/skills/**/*.md read_file single-read hard gate (<=46,080 B AND <=800 lines; <10ms). Exports main().
+  if [[ -f scripts/check-skill-read-limits.ts && -d .agents/skills ]]; then
+    static_check "skill docs read_file single-read limit (46,080 B / 800 lines)" node scripts/check-skill-read-limits.ts
+  fi
   # C8-S6 (<100ms): matrix-sweep actors resolve only through the N-tenant x M-role PrincipalTopologyGraph — no
   # tenant-label literals/preferences, no role-literal actor picks, no local victim resolvers. Exports main().
   # Registered only when the tree ships the topology module (synthetic fixture mini-repos copy worker-gate.sh

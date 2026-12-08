@@ -1,0 +1,155 @@
+#!/usr/bin/env node
+/**
+ * `.agents/skills/**` single-read hard gate (<10ms, hermetic, read-only).
+ *
+ * The `read_file` tool silently truncates any file over its platform single-read boundary (46,080 bytes OR
+ * 800 lines), so an oversized skill loses its bottom sections for every agent that loads it — the same failure
+ * class `scripts/check-agents-md-size.ts` guards for `AGENTS.md`. This check walks every `*.md` file under
+ * `.agents/skills/` and fails closed when any one exceeds either boundary, or when the tree cannot be read.
+ * Fix an over-limit skill by moving a topic into an on-demand reference doc beside its `SKILL.md`
+ * (e.g. `.agents/skills/room-manager/dispatch-and-routing.md`) behind a one-line relative link.
+ *
+ * Exit 0 when every file fits, 1 otherwise.
+ *   node scripts/check-skill-read-limits.ts [--json] [--root <repo-dir>]
+ */
+import { readdirSync, readFileSync } from 'node:fs'
+import { join, relative, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
+
+/** `read_file` single-read platform byte boundary (45 KB). */
+export const MAX_SKILL_READ_BYTES = 46_080 // kovo-cap: physical:READ_FILE_SINGLE_READ_BYTES
+/** `read_file` single-read platform line boundary. */
+export const MAX_SKILL_READ_LINES = 800 // kovo-cap: physical:READ_FILE_SINGLE_READ_LINES
+
+export const SKILLS_DIR = join('.agents', 'skills')
+
+export interface SkillFileReport {
+  file: string
+  bytes: number
+  lines: number
+  ok: boolean
+}
+
+export interface SkillReadLimitsReport {
+  ok: boolean
+  root: string
+  maxBytes: number
+  maxLines: number
+  files: SkillFileReport[]
+  /** One actionable line per violation (over-limit file or unreadable tree); empty on PASS. */
+  errors: string[]
+}
+
+/** Line count as a single-read tool sees it: a trailing newline does not open an extra line. */
+export function countLines(text: string): number {
+  if (text.length === 0) return 0
+  const breaks = text.split('\n').length - 1
+  return text.endsWith('\n') ? breaks : breaks + 1
+}
+
+function listMarkdown(dir: string): string[] {
+  const out: string[] = []
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name)
+    if (entry.isDirectory()) out.push(...listMarkdown(path))
+    else if (entry.isFile() && entry.name.endsWith('.md')) out.push(path)
+  }
+  return out.sort()
+}
+
+/** Pure check over `<root>/.agents/skills/**\/*.md`. Never throws. */
+export function checkSkillReadLimits(
+  root: string = REPO_ROOT,
+  maxBytes: number = MAX_SKILL_READ_BYTES,
+  maxLines: number = MAX_SKILL_READ_LINES,
+): SkillReadLimitsReport {
+  const absRoot = resolve(root)
+  const report: SkillReadLimitsReport = {
+    ok: false,
+    root: absRoot,
+    maxBytes,
+    maxLines,
+    files: [],
+    errors: [],
+  }
+  let paths: string[]
+  try {
+    paths = listMarkdown(join(absRoot, SKILLS_DIR))
+  } catch (err) {
+    report.errors.push(
+      `cannot read ${join(absRoot, SKILLS_DIR)}: ${err instanceof Error ? err.message : String(err)}`,
+    )
+    return report
+  }
+  if (paths.length === 0) report.errors.push(`no *.md files under ${join(absRoot, SKILLS_DIR)}`)
+  for (const path of paths) {
+    const file = relative(absRoot, path)
+    let buf: Buffer
+    try {
+      buf = readFileSync(path)
+    } catch (err) {
+      report.errors.push(`cannot read ${file}: ${err instanceof Error ? err.message : String(err)}`)
+      continue
+    }
+    const bytes = buf.length
+    const lines = countLines(buf.toString('utf8'))
+    const ok = bytes <= maxBytes && lines <= maxLines
+    report.files.push({ file, bytes, lines, ok })
+    if (!ok) {
+      const over = [
+        bytes > maxBytes ? `${bytes} bytes > ${maxBytes}` : '',
+        lines > maxLines ? `${lines} lines > ${maxLines}` : '',
+      ].filter(Boolean)
+      report.errors.push(
+        `${file} is over the read_file single-read limit (${over.join(', ')}); read_file silently truncates it. ` +
+          'Move a topic into an on-demand reference doc beside its SKILL.md behind a one-line relative link.',
+      )
+    }
+  }
+  report.ok = report.errors.length === 0
+  return report
+}
+
+export function formatSkillReadLimitsReport(r: SkillReadLimitsReport): string {
+  if (r.ok) {
+    const maxB = Math.max(0, ...r.files.map(f => f.bytes))
+    const maxL = Math.max(0, ...r.files.map(f => f.lines))
+    return `skill-read-limits PASS ${r.files.length} files (largest ${maxB}/${r.maxBytes} bytes, ${maxL}/${r.maxLines} lines)`
+  }
+  return `skill-read-limits FAIL\n${r.errors.map(e => `  ${e}`).join('\n')}`
+}
+
+/** CLI entry; exported so `scripts/run-static-checks.ts` runs it in-process (returns the exit code, never exits). */
+export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
+  const rootIdx = argv.indexOf('--root')
+  if (rootIdx >= 0 && !argv[rootIdx + 1]) {
+    console.error('check-skill-read-limits: FAIL — --root requires a directory')
+    return 1
+  }
+  const root = rootIdx >= 0 ? resolve(argv[rootIdx + 1]!) : REPO_ROOT
+  const report = checkSkillReadLimits(root)
+  const out = argv.includes('--json')
+    ? JSON.stringify(report, null, 2)
+    : formatSkillReadLimitsReport(report)
+  if (report.ok) console.log(out)
+  else console.error(out)
+  return report.ok ? 0 : 1
+}
+
+const isMain =
+  process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+if (isMain) {
+  main().then(
+    code => {
+      process.exitCode = code
+    },
+    (err: unknown) => {
+      console.error(
+        `check-skill-read-limits: FAIL — ${err instanceof Error ? err.message : String(err)}`,
+      )
+      process.exitCode = 1
+    },
+  )
+}
