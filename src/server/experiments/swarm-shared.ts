@@ -13,6 +13,10 @@
  * - `scriptOracleRedirect`: actionable redirect when a script-settled oracle reaches single-hop `rt.kernel.prove`.
  * - `isSwarmNonAuthzOracle`: the single non-AuthZ tally classifier shared by every challenger's result totals.
  */
+import {
+  isWireTimeout,
+  type OriginBudgetDenialReason,
+} from '../boundary/transport/origin-budget-breaker.ts'
 import type { KovoScanRuntime } from '../core/ports/kovo-scan-runtime.ts'
 import { DEFAULT_PROVE_DIALECTS_CATALOG } from '../verify/coding-prove/index.ts'
 import {
@@ -49,6 +53,10 @@ export interface SwarmFloorResult {
   readonly opsProbed: number
   readonly proveCalls: number
   readonly confirmations: readonly SwarmFloorConfirmation[]
+  /** Why the floor ended before covering every op (wire stop / operator gate); `null` when it ran to completion. */
+  readonly stoppedBy: string | null
+  /** Single-request transport/route-cooldown throws that were counted and skipped (never a run crash). */
+  readonly transportErrors: number
 }
 
 export interface SwarmFloorInput {
@@ -63,6 +71,54 @@ export interface SwarmFloorInput {
 }
 
 const is2xx = (status: number): boolean => status >= 200 && status < 300
+
+/** Host wire-permit denials (closed enum) that end the floor's single target origin for the rest of the run. */
+const WIRE_STOP_REASONS = [
+  'budget_exhausted',
+  'origin_quarantined',
+] as const satisfies readonly OriginBudgetDenialReason[]
+const ERRNO_CODE_RE = /^(?:E[A-Z0-9_]+|UND_ERR_[A-Z_]+)$/
+
+/** `stop` ends the floor cleanly; `skip` drops one request and moves on. */
+interface FloorThrow {
+  readonly kind: 'stop' | 'skip'
+  readonly code: string
+}
+
+type ErrorLink = {
+  name?: unknown
+  code?: unknown
+  message?: unknown
+  scope?: unknown
+  cause?: unknown
+}
+
+/**
+ * Structural classifier for a throw out of `rt.broker.send` / `rt.kernel.prove` (error name, closed wire-denial
+ * enum, errno/undici code along the `cause` chain). `null` = unrecognized: the caller rethrows (fail closed).
+ */
+function classifyFloorThrow(err: unknown, stopRequested: boolean): FloorThrow | null {
+  if (stopRequested) return { kind: 'stop', code: 'operator_stop' }
+  const seen = new Set<unknown>()
+  let transport: string | null = null
+  for (let cur = err as ErrorLink | null; cur && typeof cur === 'object' && !seen.has(cur);) {
+    seen.add(cur)
+    const message = typeof cur.message === 'string' ? cur.message : ''
+    const denial = WIRE_STOP_REASONS.find(r => cur!.code === r || message.endsWith(`: ${r}`))
+    if (denial) return { kind: 'stop', code: denial }
+    if (cur.name === 'BrokerCircuitOpen')
+      return cur.scope === 'route'
+        ? { kind: 'skip', code: 'route_circuit_open' }
+        : { kind: 'stop', code: 'circuit_open' }
+    if (transport === null) {
+      if (isWireTimeout(cur)) transport = 'timeout'
+      else if (cur.name === 'AbortError') transport = 'aborted_request'
+      else if (typeof cur.code === 'string' && ERRNO_CODE_RE.test(cur.code)) transport = cur.code
+    }
+    cur = cur.cause as ErrorLink | null
+  }
+  return transport === null ? null : { kind: 'skip', code: transport }
+}
 
 /** Parameter-free GET operations from the broker vault + host surface projection; the seed path when both are empty. */
 function floorOps(rt: KovoScanRuntime, target: string): string[] {
@@ -92,8 +148,24 @@ export async function runSwarmDeterministicFloor(
   const confirmations: SwarmFloorConfirmation[] = []
   let opsProbed = 0
   let proveCalls = 0
-  for (const path of floorOps(rt, target)) {
+  let stoppedBy: string | null = null
+  let transportErrors = 0
+  /** Classify a send/prove throw: `true` = floor must stop; `false` = request skipped; rethrows the unrecognized. */
+  const absorb = (stage: 'send' | 'prove', err: unknown): boolean => {
+    const t = classifyFloorThrow(err, shouldStop())
+    if (!t) throw err
+    if (t.kind === 'stop') {
+      stoppedBy = t.code
+      counter(`stopped.${t.code}`)
+      return true
+    }
+    transportErrors += 1
+    counter(`${stage}_error.${t.code}`)
+    return false
+  }
+  ops: for (const path of floorOps(rt, target)) {
     if (shouldStop()) {
+      stoppedBy = 'operator_stop'
       counter('stopped')
       break
     }
@@ -101,7 +173,13 @@ export async function runSwarmDeterministicFloor(
     const ok: { persona: string; authenticated: boolean; exchangeId: string }[] = []
     for (const p of personas) {
       if (shouldStop()) break
-      const res = await rt.broker.send(p.id, { method: 'GET', url: new URL(path, target).href })
+      let res: Awaited<ReturnType<KovoScanRuntime['broker']['send']>>
+      try {
+        res = await rt.broker.send(p.id, { method: 'GET', url: new URL(path, target).href })
+      } catch (err) {
+        if (absorb('send', err)) break ops
+        continue
+      }
       ledger.sends += 1
       counter('sends')
       if (!is2xx(res.status)) continue
@@ -115,12 +193,18 @@ export async function runSwarmDeterministicFloor(
     // Differential only: ≥2 personas reached the same operation and at least one was credentialed.
     if (ok.length < 2 || !ok.some(o => o.authenticated)) continue
     proveCalls += 1
-    const verdict = await rt.kernel.prove({
-      oracle: FLOOR_DIFFERENTIAL_ORACLE,
-      hypothesis: `persona differential on ${opId}: ${ok.map(o => o.persona).join(' vs ')} all 2xx`,
-      opId,
-      evidenceRefs: ok.map(o => o.exchangeId),
-    })
+    let verdict: Awaited<ReturnType<KovoScanRuntime['kernel']['prove']>>
+    try {
+      verdict = await rt.kernel.prove({
+        oracle: FLOOR_DIFFERENTIAL_ORACLE,
+        hypothesis: `persona differential on ${opId}: ${ok.map(o => o.persona).join(' vs ')} all 2xx`,
+        opId,
+        evidenceRefs: ok.map(o => o.exchangeId),
+      })
+    } catch (err) {
+      if (absorb('prove', err)) break
+      continue
+    }
     counter(`prove.${verdict.confirmed ? 'confirmed' : verdict.reasonCode}`)
     if (!verdict.confirmed) continue
     if (!verdict.receiptId) {
@@ -138,14 +222,22 @@ export async function runSwarmDeterministicFloor(
   }
   counter('ops_probed', opsProbed)
   counter('prove_calls', proveCalls)
-  return { opsProbed, proveCalls, confirmations }
+  counter('transport_errors', transportErrors)
+  return { opsProbed, proveCalls, confirmations, stoppedBy, transportErrors }
 }
 
 /** One-line, secret-free floor coverage summary posted on each engine's board (agentic sessions start from it). */
 export function floorSummaryFact(floor: SwarmFloorResult): string {
   const { opsProbed, proveCalls, confirmations } = floor
   const probed = `${opsProbed} parameter-free GET op(s) probed across personas`
-  return `deterministic floor: ${probed}, ${proveCalls} kernel differential(s), ${confirmations.length} confirmed`
+  const notes = [
+    floor.stoppedBy ? `stopped early (${floor.stoppedBy})` : '',
+    floor.transportErrors > 0
+      ? `${floor.transportErrors} transient transport error(s) skipped`
+      : '',
+  ].filter(Boolean)
+  const tail = notes.length > 0 ? `; ${notes.join('; ')}` : ''
+  return `deterministic floor: ${probed}, ${proveCalls} kernel differential(s), ${confirmations.length} confirmed${tail}`
 }
 
 export interface BoundedRender {
