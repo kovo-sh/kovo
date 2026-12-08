@@ -4,7 +4,8 @@
  *
  *   - explore (`kovo-run`, script on a heredoc / `stdin`): one zero-custody round (`rt.kernel.runExploreScript`) that
  *     never settles. Rendered as a `[r<N>]` table of the host-recorded exchanges (persona, method, path, status,
- *     length, host-scrubbed preview), buffered `console.*` lines, `kovo.note` labels, and the return value;
+ *     length, host-scrubbed preview), an `ids:` line of host exchange ids by row (`#1=<exchangeId>`), buffered
+ *     `console.*` lines, `kovo.note` labels, and the return value;
  *   - prove (`kovo-run --prove <oracle> [--mode m] [--from r<N>]`): two fresh isolated rounds settled ONLY by the host
  *     confirmation kernel (`rt.kernel.runProofScript`). A confirmation renders as a slim JSON verdict; a rejection as
  *     the structured diagnostics the host computed (trace, roundDiff, expectedRoles, literalIdLint, console,
@@ -76,6 +77,11 @@ export function renderExploreRun(scriptId: string, out: ExploreScriptOutcome): s
         `${snippet ? ` ${snippet}` : ''}`,
     )
   })
+  // Host exchange ids keyed by row number (`ids: #1=<exchangeId> ...`), so a later step can cite an exact exchange.
+  const ids = out.exchanges.flatMap((ex, i) =>
+    ex.exchangeId ? [`#${i + 1}=${ex.exchangeId}`] : [],
+  )
+  if (ids.length > 0) lines.push(`ids: ${ids.join(' ')}`)
   if (out.consoleLines.length > 0) lines.push('console:', ...out.consoleLines.map(l => `  ${l}`))
   if (out.notes.length > 0) {
     lines.push('notes:', ...out.notes.map(x => `  ${x.label}${x.detail ? `: ${x.detail}` : ''}`))

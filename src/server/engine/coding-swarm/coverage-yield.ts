@@ -152,7 +152,7 @@ export function renderCoverageWork(work: CoverageWorkItem): string {
       return [
         `Coverage obligation (tier ${o.tier}, ${o.kind}): ${o.method} ${o.origin}${o.pathTemplate}`,
         `as persona '${o.actorRole}', oracle family '${o.oracleFamily}' (${history.join('; ')}).`,
-        'Settle it with kovo-prove (the host records the verdict on this exact signature),',
+        'Settle it with kovo-run --prove (the host records the verdict on this exact signature),',
         'then reply without a tool call.',
       ].join('\n')
     }
@@ -166,7 +166,7 @@ export function renderCoverageWork(work: CoverageWorkItem): string {
       return [
         `Coverage obligation: black-box discovery is not saturated (${s.distinctSpecies} species,`,
         `${s.singletons} singletons over ${s.observations} observations). Explore reachable pages and endpoints`,
-        'with kovo-http, then reply without a tool call.',
+        "with kovo-run <<'EOF' explore scripts, then reply without a tool call.",
       ].join('\n')
     }
   }

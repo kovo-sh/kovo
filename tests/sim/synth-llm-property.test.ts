@@ -29,10 +29,12 @@ import {
   type SynthPolicy,
 } from '../../scripts/lib/synth-llm/policies.ts'
 import { synthesizeArgsFromSchema } from '../../scripts/lib/synth-llm/schema-synth.ts'
+import { resolvePlaceholders } from '../../scripts/lib/synth-llm/placeholders.ts'
 import {
   encodeShellCalls,
   SHELL_HTTP_TOOL,
   SHELL_PROVE_TOOL,
+  shellManifest,
   virtualizeShellView,
 } from '../../scripts/lib/synth-llm/shell-surface.ts'
 import { createSynthLlmServer, type SynthLlmServer } from '../../scripts/lib/synth-llm/server.ts'
@@ -47,6 +49,10 @@ import type {
   SynthTelemetry,
 } from '../../scripts/lib/synth-llm/types.ts'
 import { parseCodingSwarmCommand } from '../../src/server/engine/coding-swarm/builtin-command-parser.ts'
+import {
+  parseKovoRunArgv,
+  renderExploreRun,
+} from '../../src/server/engine/coding-swarm/kovo-run-render.ts'
 import { streamExportInLightWorker } from '../helpers/run-export-in-worker.ts'
 
 let server: SynthLlmServer
@@ -253,9 +259,11 @@ function shellView(calls: ReadonlyArray<{ callId: string; args: unknown; output:
 
 const REFUSED_OUTCOME = {
   ok: false,
-  exitCode: 1,
+  exitCode: 1 as const,
+  consoleLines: [],
+  notes: [],
   exchanges: [],
-  error: { name: 'E', message: 'refused', errorClass: 'http_error' },
+  error: { name: 'E', message: 'refused [origin]', errorClass: 'http_error' as const },
 }
 
 test('shell codec: virtual calls encode to kovo-run explore / --prove and decode back losslessly', () => {
@@ -276,26 +284,39 @@ test('shell codec: virtual calls encode to kovo-run explore / --prove and decode
     { name: SHELL_HTTP_TOOL, arguments: probe, callId: 'c1' },
     { name: SHELL_PROVE_TOOL, arguments: proof, callId: 'c2' },
     { name: SHELL_PROVE_TOOL, arguments: { oracle: 'tenancy_canary', exchangeIds: ['ex_1'] } },
+    { name: SHELL_PROVE_TOOL, arguments: { oracle: 'tenancy_canary', from: 'r1', mode: 'read' } },
   ])
   assert.ok(encoded.every(c => c.name === 'bash'))
   const wire = encoded.map(c => c.arguments as { command: string; stdin?: string })
   // Every encoded call is a single `kovo-run` builtin the product parser accepts (never a legacy builtin).
   const parsed = wire.map(a => parseCodingSwarmCommand(a.command, a.stdin))
-  for (const p of parsed)
+  for (const p of parsed) {
     assert.ok(p.kind === 'builtin' && p.builtin === 'kovo-run', JSON.stringify(p))
+    // ...and its argv passes the product's strict `kovo-run` grammar (no unsupported `--ref`).
+    assert.equal(typeof parseKovoRunArgv(p.argv), 'object', JSON.stringify(p))
+  }
   assert.deepEqual(wire[0]!.command, 'kovo-run')
   assert.deepEqual(wire[1], {
     command: "kovo-run --prove 'tenancy_canary' --mode 'read'",
     stdin: proof.script,
   })
+  // A citation-only claim rides a proof script returning the cited ids; `from` replays an explore round.
+  assert.deepEqual(wire[2], {
+    command: "kovo-run --prove 'tenancy_canary' --hypothesis 'synth verdict claim'",
+    stdin: 'return ["ex_1"]',
+  })
+  assert.deepEqual(wire[3], {
+    command:
+      "kovo-run --prove 'tenancy_canary' --from 'r1' --hypothesis 'synth verdict claim' --mode 'read'",
+  })
   assert.deepEqual(
     wire.map(a => isProveCall(JSON.stringify(a))),
-    [false, true, true],
+    [false, true, true, true],
   )
 
   const exploreOut = {
     ok: true,
-    exitCode: 0,
+    exitCode: 0 as const,
     consoleLines: [],
     notes: [],
     exchanges: [
@@ -313,7 +334,8 @@ test('shell codec: virtual calls encode to kovo-run explore / --prove and decode
   const verdict = { ok: true, confirmed: true, status: 'confirmed' }
   const view = virtualizeShellView(
     shellView([
-      { callId: 'c1', args: wire[0], output: `exit=0\n${JSON.stringify(exploreOut)}` },
+      // The product's own explore renderer is the wire contract the decoder reads.
+      { callId: 'c1', args: wire[0], output: `exit=0\n${renderExploreRun('r1', exploreOut)}` },
       { callId: 'c2', args: wire[1], output: `exit=0\n${JSON.stringify(verdict)}` },
       // A heredoc proof and a model-authored explore script: the former is a verdict, the latter not a probe.
       {
@@ -330,7 +352,7 @@ test('shell codec: virtual calls encode to kovo-run explore / --prove and decode
       {
         callId: 'c5',
         args: wire[0],
-        output: `exit=1\n${JSON.stringify(REFUSED_OUTCOME)}`,
+        output: `exit=1\n${renderExploreRun('r2', REFUSED_OUTCOME)}`,
       },
     ]),
   )
@@ -346,15 +368,82 @@ test('shell codec: virtual calls encode to kovo-run explore / --prove and decode
   })
   const [r1, r2, r3, , r5] = view.results
   assert.deepEqual(
-    [r1!.json?.status, r1!.json?.wireSent, r1!.exchangeId, r1!.json?.body],
-    [201, true, 'ex_9', '{"id":7}'],
+    [r1!.json?.status, r1!.json?.wireSent, r1!.exchangeId, r1!.json?.body, r1!.json?.scriptId],
+    [201, true, 'ex_9', '{"id":7}', 'r1'],
   )
   assert.deepEqual(
     [r2!.verified, r3!.verified, r3!.reasonCode],
     [true, false, 'control_not_denied'],
   )
   assert.equal(r5!.json?.wireSent, false)
+  assert.equal(r5!.json?.status, undefined)
   assert.deepEqual(view.exchangeIds, ['ex_9'])
+  // `<capture:N:...>` / `<exchange:N>` bindings resolve against the decoded table.
+  const scope = { origins: [], results: view.results }
+  assert.deepEqual(
+    resolvePlaceholders(['<capture:0:id>', '<exchange:0>', '<capture:0:scriptId>'], scope),
+    [7, 'ex_9', 'r1'],
+  )
+})
+
+test('shell manifest: legacy reproducer / exchange-citation claims prove --from the terminal explore round', () => {
+  const send = (path: string) => ({
+    tool: 'http_send',
+    args: { principalId: 'user-a', method: 'GET', path },
+  })
+  const { chain } = shellManifest({
+    origins: [],
+    chain: [
+      send('/a'),
+      send('/b'),
+      {
+        tool: 'verify_finding',
+        args: {
+          oracle: 'tenancy_canary',
+          exchangeIds: ['<exchange:0>'],
+          terminalExchangeId: '<exchange:1>',
+        },
+      },
+      {
+        tool: 'verify_finding',
+        args: {
+          oracle: 'tenancy_canary',
+          title: 't',
+          reproducer: [
+            { principalId: 'user-a', method: 'POST', path: '/n' },
+            { principalId: 'user-b', method: 'GET', path: '/n/{{step0.id}}' },
+          ],
+        },
+      },
+      // A free-form citation names no chain step: inexpressible, it stays on the legacy tool.
+      { tool: 'verify_finding', args: { oracle: 'tenancy_canary', exchangeIds: ['ex_raw'] } },
+    ],
+  })
+  assert.deepEqual(
+    chain!.map(s => s.tool),
+    [
+      SHELL_HTTP_TOOL,
+      SHELL_HTTP_TOOL,
+      SHELL_PROVE_TOOL,
+      SHELL_HTTP_TOOL,
+      SHELL_HTTP_TOOL,
+      SHELL_PROVE_TOOL,
+      'verify_finding',
+    ],
+  )
+  assert.equal(chain![2]!.args.from, '<capture:1:scriptId>')
+  assert.equal(chain![4]!.args.path, '/n/<capture:3:id>')
+  assert.equal(chain![5]!.args.from, '<capture:4:scriptId>')
+  for (const s of chain!.filter(s => s.tool === SHELL_PROVE_TOOL)) {
+    assert.equal(s.args.exchangeIds, undefined)
+    const [call] = encodeShellCalls('bash', [
+      { name: s.tool, arguments: { ...s.args, from: 'r4' } },
+    ])
+    const { command, stdin } = call!.arguments as { command: string; stdin?: string }
+    const p = parseCodingSwarmCommand(command, stdin)
+    assert.ok(p.kind === 'builtin' && typeof parseKovoRunArgv(p.argv) === 'object', command)
+    assert.equal(stdin, undefined)
+  }
 })
 
 /**

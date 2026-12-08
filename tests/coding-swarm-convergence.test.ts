@@ -15,7 +15,10 @@ import {
 } from '../src/server/core/coverage/host-coverage-ledger.ts'
 import type { SourceModuleRank } from '../src/server/core/coverage/source-map-frontier.ts'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import type { SwarmCoveragePort } from '../src/server/engine/coding-swarm/coverage-yield.ts'
+import {
+  renderCoverageWork,
+  type SwarmCoveragePort,
+} from '../src/server/engine/coding-swarm/coverage-yield.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/minimal-engine.ts'
 import type {
   MinimalSwarmRuntime,
@@ -291,6 +294,44 @@ describe('coding swarm earned completion (rt.coverage barrier)', () => {
     assert.equal(nudges, GATING.length - 1)
     assert.equal(new Set(calls.map(c => sha256(c.messages.slice(0, 2)))).size, 1)
     r.host.dispose()
+  })
+
+  it('coverage work prompts name only the live kovo-run builtin, never a retired exit=127 tombstone', () => {
+    const ledger = new HostCoverageLedger({
+      actors: [{ role: 'alice', authenticated: true }],
+      oracleFamiliesFor: () => ['tenancy_read'],
+      whiteBox: false,
+      dynamicDiscovery: false,
+    })
+    ledger.seedRouteIr(TARGET, [
+      {
+        method: 'GET',
+        pathTemplate: '/orders/{id}',
+        sourceFile: 'src/orders.ts',
+        guardChain: [],
+        paramSlots: [],
+      },
+    ])
+    const gate = new HostCompletionGate(ledger)
+    const obligation = gate.claim('w1')
+    assert.equal(obligation?.kind, 'obligation')
+    const saturation = {
+      distinctSpecies: 3,
+      singletons: 2,
+      doubletons: 1,
+      observations: 5,
+      replaysIgnored: 0,
+      gtC: 0.6,
+      chao1LowerBound: 5,
+      isSaturated: false,
+    }
+    const prompts = [obligation!, { kind: 'discovery_frontier' as const, saturation }].map(
+      renderCoverageWork,
+    )
+    assert.match(prompts[0]!, /Settle it with kovo-run --prove /)
+    assert.match(prompts[1]!, /with kovo-run <<'EOF' explore scripts/)
+    for (const p of prompts) assert.doesNotMatch(p, /kovo-(?:http|prove)\b/)
+    gate.dispose()
   })
 
   for (const twin of ['vulnerable', 'clean'] as const) {
