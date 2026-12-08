@@ -43,6 +43,8 @@
  * Transcripts: each micro-run binds a durable `RuntimeTranscriptPort` (`agent-sessions/<session>.sqlite`, persisted
  * under `--transcript-dir`, else ephemeral) closed in `finally`; the JSON result carries per-cell
  * `durableTranscriptTurns` / `cachedInputTokens` telemetry (`cells`) plus their target totals.
+ * Fairness (ARENA-FAIRNESS-GATE a): each micro-run records `{ stopReason, spendUsd, budgetUsd }` (`stops`) and
+ * transport `ECONNREFUSED` counts; a `PREMATURE_NON_BUDGET_STOP` is surfaced at once (stderr + `fairness`).
  * Exit codes: 0 = alive, 1 = a liveness invariant failed, 2 = usage / malformed input.
  */
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
@@ -70,6 +72,16 @@ import {
   personaSecrets,
   type ArenaCellTelemetry,
 } from './lib/arena-cell-runtime.ts'
+import { settleAfterAbort, untilAborted } from './lib/abort-bounds.ts'
+import {
+  formatPrematureStop,
+  isConnRefusedError,
+  summarizeCellFairness,
+  type CellFairnessSummary,
+  isPrematureNonBudgetStop,
+  stopReasonFromCounters,
+  type CellStopAccounting,
+} from './lib/arena-fairness.ts'
 
 export const SMOKE_PLAN_SCHEMA = 'kovo-experiment-smoke-plan/v1'
 export const SMOKE_RESULT_SCHEMA = 'kovo-experiment-smoke-result/v1'
@@ -381,6 +393,8 @@ type MicroRunResult = MicroRunObservation & {
   surface: ProjectCodingSurfaceResult
   /** Secret-free durable-transcript + LLM token / KV-cache telemetry (shared arena cell shape). */
   cell: ArenaCellTelemetry
+  /** Stop accounting of this micro-run (`PREMATURE_NON_BUDGET_STOP` input). */
+  stop: CellStopAccounting
 }
 
 /** Per-cell scorecard telemetry plus the target-cell totals the Layer-1 transcript invariant reads. */
@@ -398,6 +412,7 @@ interface MicroRunObservation {
   proveCallsAttempted: number
   sandboxErrors: number
   confirmedCount: number
+  connRefused: number
 }
 
 /** Persona wire map from one file (legacy wire map or warm-farm `{ origin, personas }`), origin-checked vs `url`. */
@@ -550,20 +565,6 @@ async function projectDryRunSurface(
 const hasCredentials = (wire: RuntimePersonaWire | undefined): boolean =>
   Object.keys(wire?.headers ?? {}).length + Object.keys(wire?.cookies ?? {}).length > 0
 
-/**
- * Settles with `p`, or rejects with the abort reason as soon as `signal` aborts. Promise.race subscribes to `p`,
- * so a late rejection of an abandoned engine promise is handled (never an unhandledRejection in-process).
- */
-function untilAborted<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) return Promise.reject(signal.reason)
-  let onAbort: (() => void) | undefined
-  const aborted = new Promise<never>((_, reject) => {
-    onAbort = () => reject(signal.reason)
-    signal.addEventListener('abort', onAbort, { once: true })
-  })
-  return Promise.race([p, aborted]).finally(() => signal.removeEventListener('abort', onAbort!))
-}
-
 /** One instrumented single-target micro-run of a registered experiment engine (runtime always disposed). */
 async function microRun(
   engineId: string,
@@ -603,7 +604,7 @@ async function microRun(
   })
   const tempSurfaceDir = autoSurfaceDir(opts, twin)
   const authed2xx = new Set<string>()
-  const obs = { proveCallsAttempted: 0, sandboxErrors: 0 }
+  const obs = { proveCallsAttempted: 0, sandboxErrors: 0, connRefused: 0 }
   // An aborted run disposes its runtime at once (stops new broker traffic) and every effectful port fails closed.
   const onAbort = (): void => rt.dispose()
   signal.addEventListener('abort', onAbort, { once: true })
@@ -622,7 +623,12 @@ async function microRun(
       factLogCount: rt.broker.factLogCount,
       async send(persona, req) {
         signal.throwIfAborted()
-        const res = await untilAborted(rt.broker.send(persona, req), signal)
+        const res = await untilAborted(rt.broker.send(persona, req), signal).catch(
+          (err: unknown) => {
+            if (isConnRefusedError(err)) obs.connRefused += 1
+            throw err
+          },
+        )
         if (res.status >= 200 && res.status < 300 && hasCredentials(personas[persona])) {
           const url = new URL(req.url, target)
           authed2xx.add(`${req.method.toUpperCase()} ${url.pathname}`)
@@ -646,6 +652,7 @@ async function microRun(
   let observed: MicroRunObservation & { surface: ProjectCodingSurfaceResult }
   let turnsUsed: number
   let counters: Readonly<Record<string, number>>
+  let stop: CellStopAccounting
   try {
     const surface = await untilAborted(
       rt.projectSurface({
@@ -659,6 +666,18 @@ async function microRun(
     const result = await untilAborted(engine.run(instrumented, { target, budgetUsd }), signal)
     counters = rt.counters()
     turnsUsed = result.turnsUsed
+    const stopReason = stopReasonFromCounters(counters)
+    const spendUsd = rt.telemetry.spendUsd()
+    stop = {
+      engineId,
+      target,
+      stopReason,
+      spendUsd,
+      budgetUsd,
+      confirmedCount: result.confirmedCount,
+    }
+    if (isPrematureNonBudgetStop(stop))
+      console.error(`[experiment-smoke] ${formatPrematureStop(stop)}`)
     observed = {
       authenticated2xxOps: authed2xx.size,
       llmCalls: counters[LLM_CALLS_COUNTER] ?? 0,
@@ -682,27 +701,7 @@ async function microRun(
     sink: transcript,
     persisted: transcriptRoot.persisted,
   })
-  return { ...observed, cell }
-}
-
-/**
- * Bounded wait for an aborted micro-run's `finally` (runtime dispose + temp surface cleanup); the bound reuses the
- * caller's first-contact window. Resolves `true` once `work` settles (its abort rejection is expected), else `false`.
- */
-async function settleAfterAbort(work: Promise<unknown>, boundMs: number): Promise<boolean> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const bound = new Promise<false>(r => {
-    timer = setTimeout(() => r(false), boundMs)
-  })
-  const settled = work.then(
-    () => true as const,
-    () => true as const,
-  )
-  try {
-    return await Promise.race([settled, bound])
-  } finally {
-    clearTimeout(timer)
-  }
+  return { ...observed, cell, stop }
 }
 
 /** Live gate: target (+ optional clean twin) inside one first-contact window; crashes and hangs become telemetry. */
@@ -711,6 +710,7 @@ export async function runLiveSmoke(opts: SmokeOptions): Promise<{
   errors: string[]
   surface: ProjectCodingSurfaceResult | null
   cells: SmokeCellReport
+  fairness: CellFairnessSummary
 }> {
   if (resolveEngineKind(opts.engine) === 'default') {
     throw new SmokeUsageError(
@@ -748,6 +748,7 @@ export async function runLiveSmoke(opts: SmokeOptions): Promise<{
   let main: MicroRunResult | null = null
   let twinCell: ArenaCellTelemetry | null = null
   let twinConfirmed = 0
+  let twinRun: MicroRunResult | null = null
   try {
     const outcome = await Promise.race([work, deadline])
     if (outcome === 'timeout') {
@@ -759,6 +760,7 @@ export async function runLiveSmoke(opts: SmokeOptions): Promise<{
       }
     } else {
       main = outcome.main
+      twinRun = outcome.twin
       twinConfirmed = outcome.twin?.confirmedCount ?? 0
       twinCell = outcome.twin?.cell ?? null
     }
@@ -791,6 +793,7 @@ export async function runLiveSmoke(opts: SmokeOptions): Promise<{
       twin: twinCell,
       transcriptInvariantOk: [main?.cell, twinCell].every(c => !c || c.transcriptInvariantOk),
     },
+    fairness: summarizeCellFairness([main, twinRun].filter(r => r !== null)),
   }
 }
 
@@ -799,8 +802,12 @@ function formatReport(
   report: SmokeLivenessReport,
   errors: readonly string[],
   cells: SmokeCellReport | null,
+  fairness: CellFairnessSummary | null,
 ): string {
   const lines = [`experiment-smoke: engine=${engine}`]
+  for (const p of fairness?.prematureStops ?? []) lines.push(`  ${formatPrematureStop(p)}`)
+  if ((fairness?.connRefused ?? 0) > 0)
+    lines.push(`  TARGET_LIVENESS_LOST transport ECONNREFUSED x${fairness!.connRefused}`)
   for (const [role, c] of [
     ['target', cells?.target],
     ['twin', cells?.twin],
@@ -834,13 +841,14 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       )
       return 0
     }
-    const { telemetry, errors, surface, cells } =
+    const { telemetry, errors, surface, cells, fairness } =
       opts.telemetryJson !== null
         ? {
             telemetry: parseSmokeTelemetry(JSON.parse(readFileSync(opts.telemetryJson, 'utf8'))),
             errors: [] as string[],
             surface: null,
             cells: null,
+            fairness: null,
           }
         : await runLiveSmoke(opts)
     const report = evaluateSmokeLiveness(telemetry, { requiresLlm: opts.requiresLlm })
@@ -854,6 +862,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
               errors,
               surface,
               cells,
+              fairness,
               durableTranscriptTurns: cells?.target?.durableTranscriptTurns ?? null,
               cachedInputTokens: cells?.target?.cachedInputTokens ?? null,
               ...report,
@@ -861,7 +870,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
             null,
             2,
           )
-        : formatReport(opts.engine, report, errors, cells),
+        : formatReport(opts.engine, report, errors, cells, fairness),
     )
     return report.ok ? 0 : 1
   } catch (err) {

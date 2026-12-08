@@ -695,7 +695,11 @@ and pace rule 6 above). Every DAG stream declares `Landing: main | cutover`.
    - Layer 1 + Layer 2 via `scripts/verify-flip-gates.sh` whenever the wave
      touches an engine, planner, or pipeline stage (AGENTS.md *Live Public + UI
      Dogfood Gate*);
-   - a live warm-farm `0` FP run.
+   - a live warm-farm `0` FP run;
+   - **Arena fairness gate (`ARENA-FAIRNESS-GATE: a`).** Before promoting a Wave 2 challenger to Wave 3 cutover, an
+     autonomous coordinator MUST read the `fairness:` block of `scripts/arena-race.ts` / `scripts/experiment-smoke.ts`.
+     Any `PREMATURE_NON_BUDGET_STOP` or `TARGET_LIVENESS_LOST` is fixed and the race re-run first. An `INCONCLUSIVE
+     (FAIRNESS_VIOLATION: ...)` banner is never a win, and a non-empty `codes` list is never read as one.
 3. **Merge ON unconditionally, legacy deleted in the same merge.** The int
    branch lands on `main` with every *Legacy Dual Paths Deleted* row removed in
    the same merge. No default-OFF pipeline flag is left behind. A wave that
