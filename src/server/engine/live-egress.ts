@@ -18,6 +18,7 @@ import {
   type Grant,
 } from '../boundary/transport/broker.ts'
 import type { GraphqlWsSubscriptionPlan } from '../boundary/transport/ws-broker.ts'
+import { buildPersonaSecretNeedles } from '../boundary/custody/vault.ts'
 import type { CredentialProvenanceStore } from '../core/auth/credential-provenance.ts'
 import { RUNTIME_PROVE_WS_BUDGETS } from '../core/budgets/run-safety-budgets-transport.ts'
 import { evaluateRequestBudget, unwrapOrThrow } from '../core/fx/index.ts'
@@ -64,6 +65,13 @@ import {
   type RawResponseCapture,
 } from './engine-contracts.ts'
 import { hasDuplicateJsonKey } from '../trace-proof-compiler.ts'
+import {
+  brokerBodyFields,
+  brokerSessionHandle,
+  projectExactScrubbedWireView,
+  recordedRequestBody,
+  requestBodyTextView,
+} from './live-wire-body.ts'
 import type { PersonaObjectLedger } from './persona-object-ledger.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
 import type { WireTemplateCatalog } from './wire-template-catalog.ts'
@@ -243,7 +251,7 @@ export function toBrokerRequest(
     personaHandle: usePersona ? req.principalId : null,
     method,
     url: pathAndQuery,
-    bodyText: req.body ?? null,
+    bodyText: requestBodyTextView(req),
   })
   const omitCsrf = req.csrfMode === 'omit'
   const isAuthMutation = usePersona && MUTATION_METHODS.has(method)
@@ -261,8 +269,10 @@ export function toBrokerRequest(
       method,
       pathAndQuery,
       headers,
-      ...(req.body !== undefined ? { body: req.body } : {}),
+      ...brokerBodyFields(req),
       ...(usePersona && req.principalId ? { persona: req.principalId } : {}),
+      // Round-isolated jar: Set-Cookie / CSRF captured on any method (GET included) stays inside this session key.
+      ...(req.session !== undefined ? { session: brokerSessionHandle(req.session) } : {}),
       // Every authenticated mutation binds CSRF: a header-credential persona's jar can still hold a passive server
       // session (`sessionid` + `csrftoken` Set-Cookie) that the framework CSRF-checks once it rides the request.
       ...(isAuthMutation && !omitCsrf ? { csrfBind: true } : {}),
@@ -484,6 +494,7 @@ function recordV9Exchange(
   sentAtMs: number,
 ): EngineHttpResponse {
   const { host, run, assignmentId, secrets } = e
+  const sentBody = recordedRequestBody(req)
   // Read the host clock once, as the response lands: the fact log's startedAt/endedAt is the clock OOB custody binds to.
   const clock = liveExchangeWallClock({ sentAtMs, durationMs: res.durationMs })
   e.metrics.probesSent += 1
@@ -525,7 +536,7 @@ function recordV9Exchange(
     credentialProvenance: e.credentialProvenance ?? null,
     sentPathAndQuery: sent.pathAndQuery,
     secrets,
-    requestBody: req.body,
+    requestBody: sentBody,
     requestJson: reqJson,
     responseBody: traceBody,
     responseJson: respJson,
@@ -543,7 +554,7 @@ function recordV9Exchange(
     origin: res.origin,
     method: res.method,
     pathAndQuery: sent.pathAndQuery,
-    requestBody: req.body ?? null,
+    requestBody: sentBody ?? null,
   })
   e.factLog?.recordExchange({
     ...custody,
@@ -553,7 +564,7 @@ function recordV9Exchange(
     pathAndQuery: sent.pathAndQuery,
     status: res.status,
     requestHeaders: { ...(sent.headers ?? {}) },
-    rawRequestBody: req.body ?? null,
+    rawRequestBody: sentBody ?? null,
     responseHeaders: traceHeaders,
     rawResponseBody: traceBody,
     actor: actorPersona,
@@ -573,7 +584,7 @@ function recordV9Exchange(
     credKey: actorPersona,
     tenant: pRec?.tenantRef ?? null,
     requestHeaders: sent.headers ?? {},
-    requestBody: req.body ?? null,
+    requestBody: sentBody ?? null,
     responseHeaders: traceHeaders,
     responseBody: traceBody,
   })
@@ -621,17 +632,25 @@ function recordV9Exchange(
           : undefined,
     })
   }
-  return attachRawCapture(
-    {
-      status: res.status,
-      exchangeId: saved.id,
-      headers: res.respHeaders,
-      bodyText: stripNamedSecrets(res.body, secrets),
-      durationMs: res.durationMs,
-      stateMutated:
-        MUTATION_METHODS.has(res.method.toUpperCase()) && res.status >= 200 && res.status < 300,
-    },
-    raw,
+  // Agent wire view: exact-value scrub of Kovo's persona secrets (current grant credentials included) over the raw
+  // capture; target-returned tokens stay readable. Without a capture it falls back to the broker-redacted body.
+  const live = e.grant.personas
+    ? buildPersonaSecretNeedles(e.grant.personas, { refreshFromDisk: false })
+    : []
+  const exact = [...secrets, ...live]
+  return projectExactScrubbedWireView(
+    attachRawCapture(
+      {
+        status: res.status,
+        exchangeId: saved.id,
+        headers: res.respHeaders,
+        bodyText: stripNamedSecrets(res.body, secrets),
+        durationMs: res.durationMs,
+        stateMutated:
+          MUTATION_METHODS.has(res.method.toUpperCase()) && res.status >= 200 && res.status < 300,
+      },
+      raw ? { ...raw, secrets: exact } : null,
+    ),
   )
 }
 

@@ -31,7 +31,13 @@ import { unwrapOrThrow } from '../../core/fx/index.ts'
 import { BrokerAdmissionBase } from './broker-admission.ts'
 import { resolveGrantMaxRps } from './broker-admission-helpers.ts'
 import { parseCookieHeaderPairs, type SessionJar } from './broker-jar.ts'
-import { canonicalizeCallerHeaders, encodeMultipartParts } from './broker-helpers.ts'
+import { canonicalizeCallerHeaders } from './broker-helpers.ts'
+import {
+  admissionViewOf,
+  type BinaryBodyTelemetry,
+  decodeBrokerBodyBase64,
+  stageBrokerRequestBody,
+} from './broker-request-body.ts'
 import {
   BrokerDenied,
   type BrokerHttpRequest,
@@ -134,7 +140,10 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
       Boolean(req.authMutation)
     this.assertRedactionCapacityBeforeSend(scopeRunId, req, grant, usesRedactionRegistry)
     const syntheticAuth = isSyntheticAuthMutation(req.authMutation)
-    const admissionReq = this.toAdmissionRequest(req, options, grant)
+    const binaryBody = this.auditedBodyStage(req, grant, req.origin, personaHandle, () =>
+      decodeBrokerBodyBase64(req, options.preAdmitted !== undefined),
+    )
+    const admissionReq = this.toAdmissionRequest(admissionViewOf(req, binaryBody), options, grant)
     const auditCtx = {
       pathAndQuery: req.pathAndQuery,
       persona: personaHandle,
@@ -201,44 +210,17 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
         })),
     }
     const ephemeralObservedAuth = Boolean(decision.ephemeralObservedAuth)
-    const hasMultipart = Array.isArray(req.multipartParts) && req.multipartParts.length > 0
-    let preparedBody: string | Buffer | undefined = req.body
-    if (hasMultipart) {
-      try {
-        const encoded = encodeMultipartParts(req.multipartParts!)
-        preparedBody = encoded.body
-        for (const existingKey of Object.keys(cleanHeaders)) {
-          if (existingKey.toLowerCase() === 'content-type') delete cleanHeaders[existingKey]
-        }
-        cleanHeaders['content-type'] = encoded.contentType
-        if (Buffer.isBuffer(encoded.body)) {
-          this.emitBinaryMultipartEvent(req, grant, {
-            partCount: req.multipartParts!.length,
-            binaryPartCount: req.multipartParts!.filter(p => p.contentBase64 !== undefined).length,
-            binaryBytes: encoded.body.byteLength,
-            contentType: encoded.contentType,
-          })
-        }
-      } catch (err) {
-        const reason = err instanceof Error ? err.message : String(err)
-        this.auditDenied(
-          grant,
-          initialOrigin,
-          {
-            reason,
-            method: req.method,
-            path: req.pathAndQuery,
-            ...(personaHandle ? { persona: personaHandle } : {}),
-          },
-          req.secrets,
-        )
-        throw err
-      }
-    }
+    const staged = this.auditedBodyStage(req, grant, initialOrigin, personaHandle, () =>
+      stageBrokerRequestBody(req, binaryBody, cleanHeaders),
+    )
+    const preparedBody = staged.body
+    if (staged.binary) this.emitBinaryMultipartEvent(req, grant, staged.binary)
 
     const timeoutMs = Math.max(1_000, Math.min(req.timeoutMs ?? defaultRequestTimeoutMs, 60_000))
     const secrets = this.collectRequestSecrets(req, grant)
-    const followRedirects = rawPath !== undefined ? false : (req.followRedirects ?? true)
+    // A raw binary body is never replayed onto a redirect hop (hop admission cannot read it).
+    const followRedirects =
+      rawPath !== undefined || binaryBody ? false : (req.followRedirects ?? true)
     const defaultRps = tier === 3 ? 3 : defaultMaxRpsPerOrigin
     const maxRps = resolveGrantMaxRps(grant, defaultRps)
 
@@ -261,16 +243,30 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
     }
   }
 
-  /** Best-effort structured event for one binary multipart body staged for the wire (never throws). */
+  /** Run one body-staging step; a refusal is audited (secret-free) before it propagates. */
+  private auditedBodyStage<T>(
+    req: BrokerHttpRequest,
+    grant: Grant,
+    origin: string,
+    personaHandle: string | undefined,
+    stage: () => T,
+  ): T {
+    try {
+      return stage()
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err)
+      const audit = { reason, method: req.method, path: req.pathAndQuery }
+      const detail = personaHandle ? { ...audit, persona: personaHandle } : audit
+      this.auditDenied(grant, origin, detail, req.secrets)
+      throw err
+    }
+  }
+
+  /** Best-effort structured event for one binary body (multipart or raw) staged for the wire (never throws). */
   private emitBinaryMultipartEvent(
     req: BrokerHttpRequest,
     grant: Grant,
-    detail: {
-      partCount: number
-      binaryPartCount: number
-      binaryBytes: number
-      contentType: string
-    },
+    detail: BinaryBodyTelemetry,
   ): void {
     try {
       const runKey = this.resolveScopeRunKey(req, grant)

@@ -17,6 +17,18 @@ export type ArmScopedPrincipalPolicy = PrincipalScopePolicy & {
   readonly armOnlyPrincipalIds?: readonly string[]
 }
 
+/**
+ * One in-memory multipart/form-data part on the engine seam: exactly one of `value` (UTF-8 text) or `contentBase64`
+ * (raw binary bytes, sent verbatim as a `Buffer` on the wire). Never a host filesystem path.
+ */
+export interface EngineMultipartPart {
+  readonly name: string
+  readonly value?: string
+  readonly contentBase64?: string
+  readonly filename?: string
+  readonly contentType?: string
+}
+
 export interface EngineHttpRequest {
   readonly origin: string
   readonly method: string
@@ -24,6 +36,12 @@ export interface EngineHttpRequest {
   readonly headers: Readonly<Record<string, string>>
   readonly query?: Readonly<Record<string, string>>
   readonly body?: string
+  /** Structured multipart body (mutually exclusive with `body` / `bodyBase64`). */
+  readonly multipartParts?: readonly EngineMultipartPart[]
+  /** Raw non-UTF-8 request body as canonical base64 (mutually exclusive with `body` / `multipartParts`). */
+  readonly bodyBase64?: string
+  /** Isolated cookie/CSRF jar key (`explore:N`, prove rounds): exchanges sharing a key share one jar. */
+  readonly session?: string
   readonly principalId?: string
   readonly capabilityId?: string
   readonly arm?: NonProbeArm
@@ -64,6 +82,11 @@ export function attachRawCapture(
 ): EngineHttpResponse {
   if (raw) RAW_CAPTURES.set(res, raw)
   return res
+}
+
+/** Host-only read of the pre-heuristic-redaction capture attached to a live response (`null` when none). */
+export function readRawCapture(res: EngineHttpResponse): RawResponseCapture | null {
+  return RAW_CAPTURES.get(res) ?? null
 }
 
 /** Pre-swarm `$0` stage summary (projected from the unified Plane-1 Autorize stage). */
