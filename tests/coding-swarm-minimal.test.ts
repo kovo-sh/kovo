@@ -174,7 +174,15 @@ function fakeRuntime(llm: SwarmLlmPort, over: Partial<MinimalSwarmRuntime> = {})
           const res = await send(m[1]!, { method: 'GET', url: new URL(m[2]!, TARGET).href })
           const id = res.headers['x-kovo-exchange-id']
           const preview = res.body
-          exchanges.push({ exchangeId: id, persona: m[1]!, method: 'GET', path: m[2]!, status: res.status, bytes: preview.length, preview })
+          exchanges.push({
+            exchangeId: id,
+            persona: m[1]!,
+            method: 'GET',
+            path: m[2]!,
+            status: res.status,
+            bytes: preview.length,
+            preview,
+          })
         }
         return { ok: true, exitCode: 0 as const, consoleLines: [], notes: [], exchanges }
       },
@@ -204,7 +212,16 @@ function fakeRuntime(llm: SwarmLlmPort, over: Partial<MinimalSwarmRuntime> = {})
     surface: { read: () => null },
     ...over,
   }
-  return { rt, counters, transcript, sends, proofScripts, exploreScripts, proves, flushes: () => flushes }
+  return {
+    rt,
+    counters,
+    transcript,
+    sends,
+    proofScripts,
+    exploreScripts,
+    proves,
+    flushes: () => flushes,
+  }
 }
 
 function assertAppendOnly(calls: readonly Call[]): void {
@@ -674,7 +691,9 @@ describe('codingSwarmMinimalEngine', () => {
     }) as typeof fetch
     const llm = mockLlm(c =>
       c.idx === 0
-        ? resp('probe', [{ command: "kovo-run <<'EOF'\nawait kovo.get('anonymous', '/items/1')\nEOF" }])
+        ? resp('probe', [
+            { command: "kovo-run <<'EOF'\nawait kovo.get('anonymous', '/items/1')\nEOF" },
+          ])
         : resp('done'),
     )
     const hosted = createKovoScanRuntime({
@@ -724,7 +743,9 @@ describe('runMinimalCodingWorker', () => {
   it('carries the host-minted kernel receiptId onto the board and the worker result', async () => {
     const llm = mockLlm(c =>
       c.idx === 0
-        ? resp('prove', [{ command: 'kovo-run --prove bola --op getUser', stdin: 'proof-script-body' }])
+        ? resp('prove', [
+            { command: 'kovo-run --prove bola --op getUser', stdin: 'proof-script-body' },
+          ])
         : resp('done'),
     )
     const f = fakeRuntime(llm.port)
@@ -893,7 +914,10 @@ describe('runMinimalCodingWorker', () => {
     await runMinimalCodingWorker(baseOpts(llm.port, f))
     const tools = firstTurnTools(llm.calls, 4)
     assert.ok(tools[0]!.startsWith('exit=2\nkovo-run --prove: provide the proof script'), tools[0])
-    assert.ok(tools[1]!.startsWith("exit=2\nkovo-run: unknown or evicted explore script 'r9'"), tools[1])
+    assert.ok(
+      tools[1]!.startsWith("exit=2\nkovo-run: unknown or evicted explore script 'r9'"),
+      tools[1],
+    )
     assert.ok(tools[2]!.startsWith('exit=2\nkovo-run: --mode is only valid with --prove'), tools[2])
     assert.ok(
       tools[3]!.startsWith('exit=2\nbash: invalid_args: "stdin" must be a string'),
@@ -958,7 +982,10 @@ describe('runMinimalCodingWorker', () => {
     await runMinimalCodingWorker(baseOpts(llm.port, f))
     const [http, prove] = firstTurnTools(llm.calls, 2)
     assert.ok(http!.startsWith("exit=127\nbash: kovo-http was retired; use kovo-run <<'EOF'"), http)
-    assert.ok(prove!.startsWith('exit=127\nbash: kovo-prove was retired; use kovo-run --prove'), prove)
+    assert.ok(
+      prove!.startsWith('exit=127\nbash: kovo-prove was retired; use kovo-run --prove'),
+      prove,
+    )
     assert.equal(f.sends.length, 0, 'a tombstone never reaches the broker')
     assert.equal(f.proves.length + f.proofScripts.length + f.exploreScripts.length, 0)
     assert.equal(f.counters.get('coding_swarm_minimal.tool.retired_builtin'), 2)
@@ -1003,7 +1030,10 @@ describe('runMinimalCodingWorker', () => {
       oracle: 'tenancy_canary',
       mode: 'read',
     })
-    assert.ok(chained!.startsWith('exit=2\nbash: kovo-run is a host builtin and cannot be piped'), chained)
+    assert.ok(
+      chained!.startsWith('exit=2\nbash: kovo-run is a host builtin and cannot be piped'),
+      chained,
+    )
     assert.equal(f.exploreScripts.length, 1, 'the chained call never ran')
   })
 
@@ -1023,7 +1053,12 @@ describe('runMinimalCodingWorker', () => {
     const f = fakeRuntime(llm.port)
     await runMinimalCodingWorker(baseOpts(llm.port, f, { contextWindow }))
     const [, , evicted, kept] = firstTurnTools(llm.calls, 4)
-    assert.ok(evicted!.startsWith("exit=2\nkovo-run: unknown or evicted explore script 'r1' (available: r2)"), evicted)
+    assert.ok(
+      evicted!.startsWith(
+        "exit=2\nkovo-run: unknown or evicted explore script 'r1' (available: r2)",
+      ),
+      evicted,
+    )
     assert.ok(kept!.startsWith('exit=0\n'), kept)
     assert.equal(f.proofScripts.length, 1)
     assert.ok(f.proofScripts[0]!.script.endsWith("'/b')"))
@@ -1033,7 +1068,9 @@ describe('runMinimalCodingWorker', () => {
   it('renders rejected proofs as structured diagnostics (no receipt dump) and counts them', async () => {
     const llm = mockLlm(c =>
       c.idx === 0
-        ? resp('prove', [{ command: 'kovo-run --prove tenancy_canary --mode read', stdin: 'proof' }])
+        ? resp('prove', [
+            { command: 'kovo-run --prove tenancy_canary --mode read', stdin: 'proof' },
+          ])
         : resp('done'),
     )
     const f = fakeRuntime(llm.port)
@@ -1047,8 +1084,20 @@ describe('runMinimalCodingWorker', () => {
         reasonCode: 'round_divergence',
         receipt: { round1: { exchangeIds: ['ex-1'] } },
         trace: ['#1 alice [probe] GET /api/items -> 403 application/json | sent:[] seen:{}'],
-        roundDiff: { step: 1, persona: 'alice', method: 'GET', path: '/api/items', r1Status: 200, r2Status: 403 },
-        expectedRoles: { settlement: 'tenancy', required: ['probe', 'control'], present: ['probe'], missing: ['control'] },
+        roundDiff: {
+          step: 1,
+          persona: 'alice',
+          method: 'GET',
+          path: '/api/items',
+          r1Status: 200,
+          r2Status: 403,
+        },
+        expectedRoles: {
+          settlement: 'tenancy',
+          required: ['probe', 'control'],
+          present: ['probe'],
+          missing: ['control'],
+        },
         console: { round1: ['seen 1'], round2: [] },
         hint: 'add an anonymous control',
       }

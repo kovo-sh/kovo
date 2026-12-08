@@ -41,7 +41,7 @@ const BASH_TOOL: SwarmLlmToolDef = {
     description: [
       'Run one command. Host builtins (always available; never pipe or chain them):',
       "  kovo-run <<'EOF' ... EOF   explore: run a kovo.* script once (never settles); output is tagged [r<N>]",
-      '  kovo-run --prove <oracle> [--mode <mode>] [--from r<N>] [--op <opId>] [--path <targetPath>] [<<\'EOF\' script]',
+      "  kovo-run --prove <oracle> [--mode <mode>] [--from r<N>] [--op <opId>] [--path <targetPath>] [<<'EOF' script]",
       '    (verdict: the script (or explore script r<N>) runs in two isolated rounds settled by the kernel)',
       '  kovo-board fact <text...> | kovo-board lead <targetArea> <text...>',
       '  (retired: kovo-http and kovo-prove exit 127; use kovo-run)',
@@ -55,7 +55,8 @@ const BASH_TOOL: SwarmLlmToolDef = {
         command: { type: 'string', description: 'The command line.' },
         stdin: {
           type: 'string',
-          description: 'Optional stdin (kovo-run script or board text); a heredoc in command is equivalent.',
+          description:
+            'Optional stdin (kovo-run script or board text); a heredoc in command is equivalent.',
         },
       },
       required: ['command'],

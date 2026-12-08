@@ -334,7 +334,10 @@ describe('coding swarm earned completion (rt.coverage barrier)', () => {
           work && /\): (\S+) (\S+)\nas persona '([^']+)', oracle family '([^']+)'/.exec(work)
         if (!m) return resp('done')
         const op = `${m[1]} ${m[2]!.slice(TARGET.length)} ${m[3]}`
-        return resp('prove', { command: `kovo-run --prove ${m[4]} --op "${op}"`, stdin: 'proof-script' })
+        return resp('prove', {
+          command: `kovo-run --prove ${m[4]} --op "${op}"`,
+          stdin: 'proof-script',
+        })
       })
       const f = fakeRuntime(llm.port, host.port)
       const kernel = { ...f.rt.kernel, runProofScript, listOracles: () => ['tenancy_read'] }

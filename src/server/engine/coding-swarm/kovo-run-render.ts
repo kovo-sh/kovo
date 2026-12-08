@@ -31,7 +31,7 @@ export interface KovoRunArgs {
 
 export const KOVO_RUN_USAGE =
   "usage: kovo-run <<'EOF' (explore script) | kovo-run --prove <oracle> [--mode <mode>] [--from r<N>] " +
-  '[--op <opId>] [--path <targetPath>] [--hypothesis <text>] [<<\'EOF\' proof script]'
+  "[--op <opId>] [--path <targetPath>] [--hypothesis <text>] [<<'EOF' proof script]"
 
 const KOVO_RUN_FLAGS = ['prove', 'mode', 'from', 'op', 'path', 'hypothesis'] as const
 type KovoRunFlag = (typeof KOVO_RUN_FLAGS)[number]

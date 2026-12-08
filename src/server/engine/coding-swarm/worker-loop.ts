@@ -570,7 +570,9 @@ class MinimalCodingWorker {
     }
     if (source === undefined) {
       this.counter('tool.invalid_args')
-      return usageError("kovo-run --prove: provide the proof script (<<'EOF' or stdin) or --from r<N>")
+      return usageError(
+        "kovo-run --prove: provide the proof script (<<'EOF' or stdin) or --from r<N>",
+      )
     }
     return this.kovoRunProve(args.prove, source, args)
   }
@@ -658,12 +660,19 @@ class MinimalCodingWorker {
       return { exitCode: 1, text: `kovo-run --prove: kernel error: ${errorSummary(err)}` }
     }
     const target = args.op ?? outcome.pathTemplate ?? args.path
-    const r = renderProveRun({ oracle, ...(args.mode ? { mode: args.mode } : {}), ...(target ? { target } : {}) }, outcome)
+    const r = renderProveRun(
+      { oracle, ...(args.mode ? { mode: args.mode } : {}), ...(target ? { target } : {}) },
+      outcome,
+    )
     if (outcome.confirmed && !r.confirmed) {
       // A confirmation without a host receipt can be neither audited nor cited: fail closed (count, never score).
       this.counter('prove.confirmed_without_receipt')
     } else if (r.confirmed && outcome.receiptId) {
-      const c: MinimalConfirmation = { oracle, subject: target ?? oracle, receiptId: outcome.receiptId }
+      const c: MinimalConfirmation = {
+        oracle,
+        subject: target ?? oracle,
+        receiptId: outcome.receiptId,
+      }
       if (board.markConfirmed(workerId, area, c)) {
         this.confirmed.push(c)
         ledger.confirmedByOracle[oracle] = (ledger.confirmedByOracle[oracle] ?? 0) + 1
