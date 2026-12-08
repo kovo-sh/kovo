@@ -6,7 +6,9 @@
  *                         expression challenges carry per-exchange custody stamps into the run fact log (the transport
  *                         binds them to the recorded exchange id), so a 2-round confirmation re-settles through
  *                         `verifyFinding` custody under the EXACT host-settled class (`sqli_error`, `nosqli`, `cmdi`,
- *                         ...); a sink rejection downgrades the outcome (fail closed).
+ *                         ...); a sink rejection downgrades the outcome (fail closed). An oracle the host
+ *                         cannot route settles its identity through `verifyFinding` (the ONE oracle-identity gate,
+ *                         shared with `prove`), so the run's verify ledger records `unknown_oracle`; never upgraded.
  *   - RBAC premises    -> the run's live role-denial ledger (`getRoleDenialWitnesses`), as the hosted adapter does.
  *   - Rejected rounds  -> the run's lead tap (structured codes + host exchange ids only), never only a counter.
  *   - `kovo.ws`        -> the seam's brokered WebSocket transport (`seam.v9WebSocketTransport`); a seam without one
@@ -199,10 +201,35 @@ export function createSeamKernelPort(
     },
     async runProofScript(input: ProofScriptInput): Promise<ProofScriptOutcome> {
       const { outcome, probeExchangeId } = await proveHost.runProofScriptDecisive(input)
-      const settled = await settleProofScriptOutcome(input, outcome)
+      const settled =
+        outcome.reasonCode === 'oracle_not_routable' && !proveHost.routesOracle(input.oracle)
+          ? await settleUnroutableOracle(input, outcome)
+          : await settleProofScriptOutcome(input, outcome)
       onOutcome?.(settled, probeExchangeId)
       return settled
     },
+  }
+
+  /**
+   * The host refused to route `input.oracle`: the oracle id is adjudicated by `verifyFinding`'s identity gate (the
+   * same one `prove` reaches), which records the structured `unknown_oracle` rejection in the run's verify ledger.
+   * The host rejection (and its routable-oracle hint) is returned unchanged: this path never confirms.
+   */
+  async function settleUnroutableOracle(
+    input: ProofScriptInput,
+    outcome: ProofScriptOutcome,
+  ): Promise<ProofScriptOutcome> {
+    const gate = await verifyFinding({
+      exchangeIds: [],
+      oracle: verifyFindingOracleOf(input.oracle),
+      title: input.hypothesis ?? `Unroutable ${input.oracle}`,
+    })
+    st.bump(
+      gate.verified
+        ? 'kernel.script_unroutable_gate_confirmed_refused'
+        : `kernel.script_unroutable.${gate.failureCode}`,
+    )
+    return outcome
   }
 
   async function settleProofScriptOutcome(

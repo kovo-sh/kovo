@@ -515,6 +515,11 @@ export class CodingProveHost {
   }
 
   /** True when `runProofScript` can settle `oracle` (route table, v8 family, or a kernel single-hop spec). */
+  /** The preflight routability decision for `oracle` (route table, registered v8 family, or kernel vulnClass). */
+  routesOracle(oracle: string): boolean {
+    return this.isRoutable(oracle, resolveOracleRoute(oracle))
+  }
+
   private isRoutable(oracle: string, route: ProveOracleRoute | null): boolean {
     if (route) return true
     if (this.kernel.terminalOracles.listRegisteredV8Families().some(f => f === oracle)) return true
