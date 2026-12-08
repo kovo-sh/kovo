@@ -23,7 +23,7 @@ export type {
 import { disposableTwinProbe, evaluateDisposableTwin, twinReadbackBound } from './intra-tenant-rbac-twin.ts'
 import {
   buildOracleFactGraph, canonicalBodyText, isAnonExchange, isDeniedOrNotFoundFact, isNamedTenant,
-  normStr, oracleFactId, requestContainsLiteral, sameConcreteTarget,
+  normStr, oracleFactId, priorRunGrantVeto, requestContainsLiteral, sameConcreteTarget,
 } from './tenancy-visibility.ts'
 
 export type RoleDefiningEffectKind =
@@ -57,7 +57,7 @@ export interface IntraTenantRbacInput {
   readonly capabilityUnlockBeforeExchange?: Ex; readonly capabilityUnlockAfterExchange?: Ex
   readonly controlExchanges?: readonly Ex[]; readonly anonExchanges?: readonly Ex[]
   /** Host-complete transcript; targetTenant = probe tenant. */
-  readonly transcript?: readonly Ex[]; readonly targetTenant?: string
+  readonly transcript?: readonly Ex[]; readonly targetTenant?: string; readonly priorRunGrants?: readonly Ex[]
   /** Host-minted marker + field showing it post-mutation. */
   readonly readbackMarker?: string; readonly readbackField?: string
 }
@@ -119,7 +119,7 @@ function validatePremise(
   const reqRole = normStr(premise.requiredRole)
   if (!reqRole || !below(reqRole)) return no('actor_role_not_below_required', `actor not below ${reqRole}`)
   if (premise.kind === 'whitebox_guard') {
-    // C20-M1: sibling = lattice write on a non-self subject; C21: `route` (router guard) only for tenant_resource_admin.
+    // C20-M1: sibling = lattice write on non-self subject; C21: `route` only for tenant_resource_admin.
     const tra = premise.effectKind === 'tenant_resource_admin'
     const sib = (premise.scope === 'sibling' || (tra && premise.scope === 'route')) && Object.hasOwn(LATTICE, premise.effectKind!)
       && !pf.isReadOperation && isNonSelfLatticeSubject(pf, premise.targetSubject, premise.actorSubject)
@@ -147,7 +147,7 @@ function validatePremise(
   return { ok: true, requiredRole: reqRole }
 }
 
-/** R3-05: non-REST mutation control equal to the probe modulo its host-marker leaves (shared with host parity). */
+/** Non-REST mutation control equal to the probe modulo host-marker leaves (host parity). */
 export function markerSwapControl(cf: FactExchange, pf: FactExchange, marker: string | undefined): boolean {
   if (!marker || !HOST_MARKER_RE.test(marker) || pf.transport === 'rest' || cf.transport !== pf.transport) return false
   if (pf.isReadOperation || cf.isReadOperation || cf.origin !== pf.origin || cf.method !== pf.method) return false
@@ -179,10 +179,10 @@ function verifyPrivilegedControl(
   if ((fa && fa === normStr(probe.credentialFingerprint)) || (k && k === credKey(pf))) {
     return bad('same_principal_credential_fingerprint')
   }
-  // C26-W2 / R3-05 F6: a distinct-entity REST DELETE or RPC mutation control (plain premise) must be an attested twin.
+  // C26-W2/F6: distinct-entity REST DELETE or RPC mutation control (plain premise) must be an attested twin.
   const dt = allowTwin && sameTenant && disposableTwinProbe(pf) && !sameConcreteTarget(privF, pf) && !twin(privF)
     ? evaluateDisposableTwin(graph, priv, privF, probe, pf, tenant) : null
-  // A non-twin-shaped RPC control keeps the legacy same-target verdict code.
+  // Non-twin-shaped RPC control: legacy same-target verdict code.
   if (dt && !dt.ok) return bad(pf.transport !== 'rest' && dt.code === 'disposable_twin_operation_mismatch' ? 'invalid_privileged_control' : dt.code)
   const sameTarget = dt !== null || (sameTenant ? sameConcreteTarget(privF, pf) || twin(privF)
     : privF.origin === pf.origin && privF.operationKey === pf.operationKey)
@@ -194,6 +194,10 @@ function verifyPrivilegedControl(
 
 /** Intra-tenant RBAC/BFLA proof (member runs owner-only op). */
 export function evaluateIntraTenantRbac(input: IntraTenantRbacInput): IntraTenantRbacVerdict {
+  const v = rbacCore(input)
+  return priorRunGrantVeto(input, v, v.evidence.tenant)
+}
+function rbacCore(input: IntraTenantRbacInput): IntraTenantRbacVerdict {
   const mk = (confirmed: boolean, rejectedBy: string | null, reason: string, transport: ProtocolTransport | 'unknown' = 'unknown',
     operationKey: string | null = null, ev?: Partial<IntraTenantRbacVerdict['evidence']>): IntraTenantRbacVerdict => ({
     confirmed, oracleId: 'intra_tenant_rbac_bfla', transport, operationKey, rejectedBy, reason,
@@ -252,14 +256,14 @@ export function evaluateIntraTenantRbac(input: IntraTenantRbacInput): IntraTenan
   const windowBefore = input.capabilityUnlockBeforeExchange ?? input.beforeReadExchange
   const rr = intraTenantRoleRank(prem.requiredRole), mark = input.readbackMarker
   const deleteEffectProbe = isOrgDelete || (premiseKind === 'role_defining_mutation' && eff === 'owner_invite_or_remove')
-  // R3-05: marker-swap twin (never delete effects) only while no non-probe exchange carries the host marker.
+  // Marker-swap twin (never delete effects) only while no non-probe exchange carries the marker.
   const twin = (f: FactExchange) => !deleteEffectProbe && markerSwapControl(f, probeFact, mark)
     && !graph.exchanges.some(g => g.exchangeId !== probeKey && hasReflectionInRequest(g, mark!))
   const privRes = verifyPrivilegedControl(graph, input.privilegedControlExchange, probe, windowBefore, probeFact, tenant,
     atLeastFor(prem.requiredRole), isOrgDelete, twin, !deleteEffectProbe && !eff)
   if (privRes.err) return fail(privRes.err, 'privileged control invalid', evBase)
   const usedPeerControl = privRes.usedPeerControl, dTwin = privRes.twin
-  // C26-W2: a disposable-twin control proves the probe only through delete custody on its own minted target.
+  // C26-W2: disposable-twin control proves only via delete custody on its own minted target.
   const dynDel = isDynamicDeleteProbe(input.premise!, probeFact)
   const delProbe = deleteEffectProbe || dTwin !== undefined || dynDel
   if (!isOk(probeFact)) return fail('probe_not_ok', `probe "${probeFact.semanticOutcome}"`, evBase)
@@ -294,7 +298,7 @@ export function evaluateIntraTenantRbac(input: IntraTenantRbacInput): IntraTenan
   if (!probeFact.isReadOperation) {
     const evRb = { ...evBase, anonControlId }
     if (eff === 'tenant_resource_admin') {
-      // C21: shared tenant resource state = host-marker readback bound to the non-self subject, never the actor's own rows.
+      // C21: tenant resource state = host-marker readback bound to the non-self subject, not actor rows.
       const { targetSubject: ts = '', actorSubject: as = '' } = input.premise as { targetSubject?: string; actorSubject?: string }
       const unbound = (x: Ex | undefined) => {
         const f = x && graph.exchangesById.get(oracleFactId(x))
@@ -372,7 +376,7 @@ export function evaluateIntraTenantRbac(input: IntraTenantRbacInput): IntraTenan
         const delEffect = delProbe && (!dTwin || twinReadbackBound(bFact, aFact, probeFact, dTwin)) && isOk(bFact)
           && sameConcreteTarget(bFact, aFact)
           && (isNotFoundOutcome(aFact) || aFact.semanticOutcome === 'not_found' || isGraphqlNullDelete(before, bFact, after, aFact))
-        // R3-05 review: a twin control proves only target delete custody (never marker / enum-role readbacks).
+        // Twin control proves only target delete custody (never marker / enum-role readbacks).
         if (dTwin && !delEffect) return fail('readback_operation_mismatch', 'twin control needs target delete custody', evRb)
         if (dynDel && !delEffect && premiseKind === 'dynamic_sibling_denial') {
           return fail('non_monotonic_sibling_effect_rank', 'rank-2 delete probe requires durable delete readback', evRb)
