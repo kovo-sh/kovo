@@ -299,7 +299,10 @@ function parseScriptHeader(name: string, source: string): ScriptTemplate {
   const missing = SCRIPT_HEADER_KEYS.filter(key => !header.get(key))
   if (missing.length > 0)
     throw new CliError(`script template "${name}" lacks // kovo:${missing.join(', kovo:')} header.`)
-  const args = header.get('args')!.split(',').map(a => a.trim())
+  const args = header
+    .get('args')!
+    .split(',')
+    .map(a => a.trim())
   if (args.some(a => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(a)))
     throw new CliError(`script template "${name}" declares a malformed kovo:args list.`)
   return { name, oracle: header.get('oracle')!, mode: header.get('mode')!, args }
