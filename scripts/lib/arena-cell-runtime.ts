@@ -1,0 +1,361 @@
+/**
+ * arena-race cell runtime helpers (extracted from `scripts/arena-race.ts`):
+ *
+ * - Persona loading: legacy wire maps (`headers` / `cookies` / `cookie` / `authorization`) AND warm-farm
+ *   `personas.json` entries (`{ authKind, secret, headerName, headers, tenantRef, privilege, roleLabel }`). Static
+ *   warm-farm credentials are framed through the product's own `staticPersonaFrame` + `normalizePersonaExtraHeaders`
+ *   (one authoritative path). Every target — and every clean twin — loads its OWN persona file: a clean twin never
+ *   inherits a shared flat persona map, and a warm-farm file whose `origin` differs from the cell's base URL fails
+ *   closed, so vulnerable-instance tokens can never reach a twin.
+ * - Durable transcripts: a `RuntimeTranscriptPort` backed by one `V9DurableTranscriptWriter` per engine session
+ *   (`<dir>/agent-sessions/<session>.sqlite`), so `turnsUsed > 0 => durableTranscriptTurns > 0` is measurable per cell.
+ * - Cell telemetry: durable turns + LLM token / KV-cache counters folded into each cell's scorecard JSON.
+ *
+ * Errors name personas, files, and origins only — never a secret value.
+ */
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import type { RuntimePersonaWire } from '../../src/server/app/kovo-scan-runtime-adapter.ts'
+import type { NamedSecret } from '../../src/server/redact.ts'
+import type {
+  RuntimeTranscriptPort,
+  RuntimeTranscriptTurn,
+} from '../../src/server/core/ports/kovo-scan-runtime.ts'
+import {
+  createV9DurableTranscriptWriter,
+  type V9DurableTranscriptWriter,
+} from '../../src/server/engine/live-transcript-writer.ts'
+import {
+  normalizePersonaExtraHeaders,
+  staticPersonaFrame,
+} from '../../src/server/boundary/custody/persona-extra-headers.ts'
+import type { ResolvedPersona } from '../../src/server/boundary/custody/vault-types.ts'
+
+/** Operator misconfiguration: fatal for the whole race (exit 2), never swallowed per cell. */
+export class ArenaUsageError extends Error {}
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  Boolean(v) && typeof v === 'object' && !Array.isArray(v)
+
+function toStringRecord(raw: unknown): Record<string, string> | undefined {
+  if (!isRecord(raw)) return undefined
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(raw)) if (typeof v === 'string') out[k] = v
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+function splitCookieHeader(raw: string, into: Record<string, string>): void {
+  for (const part of raw.split(';')) {
+    const eq = part.indexOf('=')
+    if (eq > 0) into[part.slice(0, eq).trim()] = part.slice(eq + 1).trim()
+  }
+}
+
+/** True when `v` looks like ONE persona entry (vs. a per-target slice of persona entries). */
+export function isPersonaWireObject(v: unknown): v is Record<string, unknown> {
+  if (!isRecord(v)) return false
+  return [
+    'headers',
+    'cookies',
+    'tenant',
+    'role',
+    'cookie',
+    'authorization',
+    'authKind',
+    'secret',
+  ].some(k => k in v)
+}
+
+const optString = (v: unknown): string | undefined =>
+  typeof v === 'string' && v.trim() ? v.trim() : undefined
+
+/** Primary credential for a warm-farm `basic` persona: `user:pass` is encoded, a pre-encoded token passes through. */
+function basicAuthorization(secret: string): string {
+  if (/^basic\s/i.test(secret)) return secret
+  return `Basic ${secret.includes(':') ? Buffer.from(secret, 'utf8').toString('base64') : secret}`
+}
+
+/** Frame one warm-farm `{ authKind, secret, headerName, headers }` entry through the product's static framing. */
+function warmFarmWire(id: string, rec: Record<string, unknown>): RuntimePersonaWire {
+  const kind = String(rec.authKind)
+  const secret = typeof rec.secret === 'string' ? rec.secret.trim() : ''
+  if (!secret) throw new ArenaUsageError(`persona '${id}' (authKind=${kind}) has no secret`)
+  const headerName = optString(rec.headerName) ?? null
+  let persona: Pick<ResolvedPersona, 'authKind' | 'headerName' | 'extraHeaders'>
+  let primary = secret
+  if (kind === 'cookie' || kind === 'header') persona = { authKind: kind, headerName }
+  else if (kind === 'bearer') {
+    persona = { authKind: 'bearer', headerName: null }
+    primary = secret.replace(/^bearer\s+/i, '')
+  } else if (kind === 'basic') {
+    persona = { authKind: 'header', headerName: 'Authorization' }
+    primary = basicAuthorization(secret)
+  } else {
+    throw new ArenaUsageError(
+      `persona '${id}' has unsupported authKind '${kind}' (arena supports cookie, bearer, header, basic)`,
+    )
+  }
+  try {
+    persona.extraHeaders = normalizePersonaExtraHeaders(rec.headers, persona)
+  } catch (err) {
+    throw new ArenaUsageError(`persona '${id}': ${(err as Error).message}`)
+  }
+  const frame = staticPersonaFrame(persona as ResolvedPersona, primary)
+  const headers: Record<string, string> = {}
+  const cookies: Record<string, string> = {}
+  for (const [name, value] of Object.entries(frame.headers)) {
+    if (name.toLowerCase() === 'cookie') splitCookieHeader(value, cookies)
+    else headers[name] = value
+  }
+  if (typeof rec.cookie === 'string') splitCookieHeader(rec.cookie, cookies)
+  const tenant = optString(rec.tenantRef) ?? optString(rec.tenant)
+  const role = optString(rec.privilege) ?? optString(rec.role) ?? optString(rec.roleLabel)
+  return {
+    ...(Object.keys(headers).length > 0 ? { headers } : {}),
+    ...(Object.keys(cookies).length > 0 ? { cookies } : {}),
+    ...(tenant ? { tenant } : {}),
+    ...(role ? { role } : {}),
+  }
+}
+
+/** Legacy wire entry: `headers` / `authorization` / `cookies` / `cookie` + `tenant` / `role`. */
+function legacyWire(rec: Record<string, unknown>): RuntimePersonaWire {
+  const headers: Record<string, string> = { ...(toStringRecord(rec.headers) ?? {}) }
+  if (typeof rec.authorization === 'string' && !headers.authorization)
+    headers.authorization = rec.authorization
+  const cookies: Record<string, string> = { ...(toStringRecord(rec.cookies) ?? {}) }
+  if (typeof rec.cookie === 'string' && rec.cookie.trim()) splitCookieHeader(rec.cookie, cookies)
+  return {
+    ...(Object.keys(headers).length > 0 ? { headers } : {}),
+    ...(Object.keys(cookies).length > 0 ? { cookies } : {}),
+    ...(typeof rec.tenant === 'string' ? { tenant: rec.tenant } : {}),
+    ...(typeof rec.role === 'string' ? { role: rec.role } : {}),
+  }
+}
+
+/** Parse a persona map (legacy wire entries and/or warm-farm `authKind` entries). */
+export function parsePersonaMap(raw: unknown): Record<string, RuntimePersonaWire> {
+  if (!isRecord(raw)) return {}
+  const out: Record<string, RuntimePersonaWire> = {}
+  for (const [id, entry] of Object.entries(raw)) {
+    if (!isRecord(entry)) continue
+    out[id] = typeof entry.authKind === 'string' ? warmFarmWire(id, entry) : legacyWire(entry)
+  }
+  return out
+}
+
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]'])
+
+/** Origin equality where loopback aliases (127.0.0.1 / localhost / ::1) name the same host. */
+function sameOrigin(a: string, b: string): boolean {
+  const [x, y] = [new URL(a), new URL(b)]
+  const host = (u: URL) => (LOOPBACK_HOSTS.has(u.hostname) ? 'loopback' : u.hostname)
+  return x.protocol === y.protocol && x.port === y.port && host(x) === host(y)
+}
+
+export interface ArenaPersonaSources {
+  /** `--personas-json`: a flat map, `{ personas }`, or a per-target `{ <target>: ... }` map. */
+  readonly personasJson: string | null
+  /** `--personas-dir` / `KOVO_WARM_FARM_STATE_DIR`: warm-farm state root holding `<target>/personas.json`. */
+  readonly personasDir: string | null
+  /** Clean twins only accept a persona source scoped to the twin itself. */
+  readonly isTwin: boolean
+  /** Cell base URL (when known); a warm-farm file's `origin` must match it. */
+  readonly targetUrl: string | null
+}
+
+function readJsonFile(filePath: string): unknown {
+  return JSON.parse(readFileSync(filePath, 'utf8')) as unknown
+}
+
+/** A target-scoped persona document (`{ origin?, personas }` or a bare persona map) for exactly one target. */
+function scopedPersonas(
+  doc: unknown,
+  label: string,
+  src: ArenaPersonaSources,
+): Record<string, RuntimePersonaWire> {
+  if (!isRecord(doc)) return {}
+  const origin = optString(doc.origin)
+  if (origin && src.targetUrl && !sameOrigin(origin, src.targetUrl))
+    throw new ArenaUsageError(
+      `${label}: persona origin ${origin} does not match cell target ${new URL(src.targetUrl).origin}`,
+    )
+  return parsePersonaMap(isRecord(doc.personas) ? doc.personas : doc)
+}
+
+/**
+ * Load the persona wire map for one arena target. Precedence: the target's own warm-farm
+ * `<personasDir>/<target>/personas.json`, then a `<target>` slice of `--personas-json`, then
+ * `KOVO_WARM_FARM_META_DIR/<target>.json`, then (apps only) a shared flat `--personas-json`.
+ */
+export function loadArenaPersonas(
+  target: string,
+  src: ArenaPersonaSources,
+): Record<string, RuntimePersonaWire> {
+  if (src.personasDir) {
+    const own = join(resolve(src.personasDir), target, 'personas.json')
+    if (existsSync(own)) return scopedPersonas(readJsonFile(own), own, src)
+  }
+  let shared: unknown
+  if (src.personasJson) {
+    const filePath = resolve(src.personasJson)
+    if (!existsSync(filePath))
+      throw new ArenaUsageError(`--personas-json not found: ${src.personasJson}`)
+    const parsed = readJsonFile(filePath)
+    const slice = isRecord(parsed) ? parsed[target] : undefined
+    if (isRecord(slice) && !isPersonaWireObject(slice))
+      return scopedPersonas(slice, `${src.personasJson}[${target}]`, src)
+    shared = parsed
+  }
+  const metaDir = process.env.KOVO_WARM_FARM_META_DIR
+  const metaFile = metaDir ? resolve(metaDir, `${target}.json`) : null
+  if (metaFile && existsSync(metaFile)) return scopedPersonas(readJsonFile(metaFile), metaFile, src)
+  if (shared === undefined) return {}
+  if (src.isTwin)
+    throw new ArenaUsageError(
+      `clean twin '${target}' must load its own personas (--personas-dir <state>/${target}/personas.json ` +
+        `or a '${target}' key in --personas-json); refusing the shared persona map`,
+    )
+  return scopedPersonas(shared, src.personasJson!, src)
+}
+
+/** Named secrets (every persona header / cookie value) scrubbed from durable transcripts. */
+export function personaSecrets(
+  personas: Readonly<Record<string, RuntimePersonaWire>>,
+): NamedSecret[] {
+  const out: NamedSecret[] = []
+  for (const [id, wire] of Object.entries(personas)) {
+    for (const [name, value] of Object.entries(wire.headers ?? {}))
+      out.push({ value, placeholder: `[persona:${id}:header:${name}]` })
+    for (const [name, value] of Object.entries(wire.cookies ?? {}))
+      out.push({ value, placeholder: `[persona:${id}:cookie:${name}]` })
+  }
+  return out
+}
+
+export interface ArenaTranscriptSink extends RuntimeTranscriptPort {
+  /** Root holding `agent-sessions/<session>.sqlite`. */
+  readonly directory: string
+  /** Turns committed across every session (valid after `flush()` / `close()`). */
+  durableTurns(): number
+  /** Writer diagnostics (secret-free, at most one per session). */
+  errors(): readonly string[]
+  /** Flush + close every session writer and release them (idempotent). */
+  close(): Promise<void>
+}
+
+/** Writer-safe, collision-free session id for one engine session inside one arena cell. */
+function cellSessionId(cellId: string, sessionId: string): string {
+  return `arena-${createHash('sha256').update(`${cellId}\0${sessionId}`).digest('hex')}`
+}
+
+/** `RuntimeTranscriptPort` over one `V9DurableTranscriptWriter` per engine session. */
+export function createArenaTranscriptSink(opts: {
+  readonly directory: string
+  readonly cellId: string
+  readonly secrets: readonly NamedSecret[]
+}): ArenaTranscriptSink {
+  const writers = new Map<string, V9DurableTranscriptWriter>()
+  const errors: string[] = []
+  let committed = 0
+  let closed = false
+  const writerFor = (sessionId: string): V9DurableTranscriptWriter => {
+    let w = writers.get(sessionId)
+    if (!w) {
+      w = createV9DurableTranscriptWriter({
+        directory: opts.directory,
+        sessionId: cellSessionId(opts.cellId, sessionId),
+        secrets: opts.secrets,
+        onError: message => {
+          errors.push(message)
+          console.error(`[arena-race] transcript ${opts.cellId}: ${message}`)
+        },
+      })
+      writers.set(sessionId, w)
+    }
+    return w
+  }
+  const recordTurn = (turn: RuntimeTranscriptTurn): void => {
+    if (closed) {
+      errors.push(`turn ${turn.turnIndex} recorded after close`)
+      return
+    }
+    const isTool = turn.role === 'tool'
+    writerFor(turn.sessionId).recordTurn({
+      assetId: opts.cellId,
+      branchId: turn.sessionId,
+      turn: turn.turnIndex,
+      turnsExecuted: turn.turnIndex + 1,
+      ...(isTool
+        ? {}
+        : { text: turn.role === 'assistant' ? turn.content : `[${turn.role}] ${turn.content}` }),
+      entries: isTool
+        ? [
+            {
+              callId: `t${turn.turnIndex}`,
+              tool: turn.toolName ?? 'tool',
+              arguments: {},
+              result: turn.content,
+            },
+          ]
+        : [],
+    })
+  }
+  const total = (): number =>
+    committed + [...writers.values()].reduce((n, w) => n + w.turnsWritten(), 0)
+  return {
+    directory: opts.directory,
+    recordTurn,
+    flush: async () => {
+      await Promise.all([...writers.values()].map(w => w.flush()))
+    },
+    durableTurns: total,
+    errors: () => errors,
+    close: async () => {
+      closed = true
+      await Promise.all([...writers.values()].map(w => w.close()))
+      committed = total()
+      writers.clear()
+    },
+  }
+}
+
+/** Secret-free per-cell telemetry folded into the arena result JSON. */
+export interface ArenaCellTelemetry {
+  readonly durableTranscriptTurns: number
+  /** `turnsUsed > 0 => durableTranscriptTurns > 0`. */
+  readonly transcriptInvariantOk: boolean
+  readonly transcriptErrors: number
+  /** Persisted transcript root, or `null` when the cell used an ephemeral (removed) directory. */
+  readonly transcriptDir: string | null
+  readonly llmCalls: number
+  readonly inputTokens: number
+  readonly cachedInputTokens: number
+  readonly outputTokens: number
+  /** `cachedInputTokens / inputTokens` (0 with no input tokens). */
+  readonly cacheHitRatio: number
+}
+
+export function buildArenaCellTelemetry(input: {
+  readonly counters: Readonly<Record<string, number>>
+  readonly turnsUsed: number
+  readonly sink: ArenaTranscriptSink
+  readonly persisted: boolean
+}): ArenaCellTelemetry {
+  const c = (k: string): number => input.counters[k] ?? 0
+  const durable = input.sink.durableTurns()
+  const inputTokens = c('llm.input_tokens')
+  const cachedInputTokens = c('llm.cached_input_tokens')
+  return {
+    durableTranscriptTurns: durable,
+    transcriptInvariantOk: input.turnsUsed <= 0 || durable > 0,
+    transcriptErrors: input.sink.errors().length,
+    transcriptDir: input.persisted ? input.sink.directory : null,
+    llmCalls: c('llm.calls'),
+    inputTokens,
+    cachedInputTokens,
+    outputTokens: c('llm.output_tokens'),
+    cacheHitRatio: inputTokens > 0 ? cachedInputTokens / inputTokens : 0,
+  }
+}

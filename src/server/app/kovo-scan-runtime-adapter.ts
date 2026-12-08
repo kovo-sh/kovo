@@ -879,7 +879,12 @@ function resolveRuntimeLlm(
     ...(opts.budgetUsd !== undefined ? { budgetUsd: opts.budgetUsd } : {}),
     ...(opts.llmFetchImpl ? { fetchImpl: opts.llmFetchImpl } : {}),
     ...(opts.llmSleepMs ? { sleepMs: opts.llmSleepMs } : {}),
-    onCall: () => bump('llm.calls'),
+    onCall: usage => {
+      bump('llm.calls')
+      bump('llm.input_tokens', usage.inputTokens)
+      bump('llm.cached_input_tokens', usage.cachedInputTokens)
+      bump('llm.output_tokens', usage.outputTokens)
+    },
     onRetry: () => bump('llm.retries'),
     onBudgetExhausted: () => bump('llm.budget_exhausted'),
   })
@@ -971,7 +976,14 @@ function createRuntimeRepoPort(
   return {
     rootDir: resolve(repoDir),
     readSlice: async (relPath, startLine, endLine) => {
-      const slice = await readJailedSlice(repoDir, relPath, startLine, endLine)
+      const slice = await readJailedSlice(repoDir, relPath, startLine, endLine).catch(err => {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+        bump('repo.not_found')
+        // Stable `code` + repo-relative message: never leak the host's absolute repo path to engines.
+        throw Object.assign(new Error(`repo.readSlice: no such file: ${relPath}`), {
+          code: 'ENOENT',
+        })
+      })
       bump(slice === null ? 'repo.jail_refused' : 'repo.slices_read')
       if (slice === null)
         throw new Error(`repo.readSlice refused path outside the jail: ${relPath}`)
