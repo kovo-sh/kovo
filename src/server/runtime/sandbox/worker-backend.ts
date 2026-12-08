@@ -1,8 +1,6 @@
 /**
- * Linux Docker worker backend facade (Council 15 split). The mechanism lives in `worker-backend-{types,docker,
- * helpers,exec,session,mounts,owner}.ts`; this module is the single host-policy root: it owns every `process.env`
- * read, the process-exit live-resource ledger, the container-create argument builder, and the stale container reaper,
- * injects them as one `WorkerHost`, and re-exports the unchanged public surface.
+ * Linux Docker worker facade (Council 15 split; mechanism in `worker-backend-{types,docker,helpers,exec,session,mounts,owner}.ts`). Sole
+ * host-policy root: owns `process.env` reads, the exit live-resource ledger, container-create args, the stale reaper; re-exports the API.
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -36,8 +34,7 @@ import {
   type AstVerifyRequest, type AstVerifyResult, type CallGraphRequest, type CallGraphResult, type ContainerArgsInput, type DockerRunner,
   type DoodScratchConfig, type OfflineScriptRequest, type OfflineScriptResult, type PreparedReadableMount, type PreparedReposMount,
   type InstalledLiveExitHooks, type LiveExitHookOptions, type SastEngine, type SastFinding, type SastScanRequest, type SastScanResult,
-  type SastSeverity, type SharedWarmPoolInput, type ShellExecRequest, type ShellExecResult, type StageReposLimits,
-  type VerifyScriptRequest,
+  type SastSeverity, type SharedWarmPoolInput, type ShellExecRequest, type ShellExecResult, type StageReposLimits, type VerifyScriptRequest,
   type VerifyScriptResult, type WorkerContainerStats, type WorkerHost, type WorkerJob, type WorkerResult, type WorkerSessionOptions,
 } from './worker-backend-types.ts'
 
@@ -53,9 +50,8 @@ export type {
   AstVerifyRequest, AstVerifyResult, CallGraphRequest, CallGraphResult, DockerRunner, DoodScratchConfig, OfflineScriptRequest,
   OfflineScriptResult, PreparedReadableMount, PreparedReposMount, SastEngine, SastFinding, SastScanRequest, SastScanResult, SastSeverity,
   ShellExecRequest, ShellExecResult, StageReposLimits, VerifyScriptRequest, VerifyScriptResult, WorkerContainerStats, WorkerJob,
-  WorkerResult, WorkerSessionOptions,
+  WorkerResult, WorkerSessionOptions, InstalledLiveExitHooks, LiveExitHookOptions, LiveExitHookTarget,
 } from './worker-backend-types.ts'
-export type { InstalledLiveExitHooks, LiveExitHookOptions, LiveExitHookTarget } from './worker-backend-types.ts'
 export { DOCKER_VERIFY_MAX_CEILING, DOCKER_VERIFY_RAM_GB_PER_SLOT, DockerVerifySemaphore, formatWorkerFailure } from './worker-backend-docker.ts'
 export { DEFAULT_MAX_STAGE_BYTES, DEFAULT_MAX_STAGE_DEPTH, DEFAULT_MAX_STAGE_FILES, RepoStagingQuotaExceededError } from './worker-backend-helpers.ts'
 export { MAX_WARM_POOL_CAPACITY }
@@ -179,16 +175,9 @@ export const WORKER_SESSION_LABEL = sessionNamespace
 export interface WorkerSession extends Partial<AsyncDisposable> {
   readonly ptcHostDir?: string
   stage(name: string, content: string, signal: AbortSignal): Promise<string>
-  /**
-   * Legacy `just-bash` session `exec` (sliced command, staged `outputs`): kept ONLY for its existing callers until
-   * the Wave 3 cutover deletes them. Never route `KovoScanRuntime.sandbox.execBash` here — that is `shellExec`.
-   */
+  /** Legacy `just-bash` `exec` for existing callers until the Wave 3 cutover; `sandbox.execBash` routes to `shellExec`. */
   exec(command: string, outputs: string[], signal: AbortSignal, timeoutMs?: number): Promise<WorkerResult>
-  /**
-   * Native `/bin/bash -c` on the worker rootfs (session `shell_exec`) over the existing stdio bridge (no `docker
-   * exec`; `docker-proxy EXEC=0` compatible). The sole backend of `KovoScanRuntime.sandbox.execBash`; output past
-   * `maxInlineBytes` spills to `outputPath` with head/tail + `totalBytes` (`spillTruncated` at the disk ceiling).
-   */
+  /** Native `/bin/bash -c` (`shell_exec`) over the stdio bridge (`EXEC=0` safe); sole `sandbox.execBash` backend. */
   shellExec?(req: ShellExecRequest, signal: AbortSignal): Promise<ShellExecResult>
   analyze(tool: WorkerProtocol.AnalyzerName, args: Record<string, unknown>, signal: AbortSignal): Promise<Record<string, unknown>>
   sast(req: SastScanRequest, signal: AbortSignal): Promise<SastScanResult>
