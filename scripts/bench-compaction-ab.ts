@@ -284,7 +284,7 @@ export async function runLiveStage(opts: {
   const plan = cells.map(c => ({
     ...c,
     contextWindowTokens: c.arm,
-    command: `kovo-bench run --suite mechanism-kit --target ${c.target} --mode agentic --profile-filter OpenRouter`,
+    command: `kovo-bench run --suite mechanism-kit --target ${c.target} --mode agentic`,
   }))
   if (!opts.db || !existsSync(opts.db))
     return { stage: 'live', target: opts.target, plan, runs: [] }

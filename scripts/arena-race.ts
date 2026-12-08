@@ -6,7 +6,7 @@
  *        [--budget 4] [--target-urls <app=url,...>] [--repo <dir> | --repo-dir <dir>]
  *        [--personas-json <path>] [--personas-dir <warm-farm state>] [--transcript-dir <dir>]
  *        [--templates-json <path>] [--data-dir <dir>]
- *        [--profile-filter OpenRouter] [--no-llm] [--skip-smoke] [--dry-run] [--local] [--out <json>]
+ *        [--profile-filter <substr>] [--no-llm] [--skip-smoke] [--dry-run] [--local] [--out <json>]
  *        [--health-path <path>] [--restart-hook <shell cmd>]
  *
  * Engines: `default` (the production engine via `kovo-bench`) plus quarantined experiments, each resolved by a
@@ -15,14 +15,13 @@
  * Placement: every app / twin runs on its topology home node (`scripts/lib/warm-farm-topology.mjs`); `--local`
  * runs on this host instead. `--budget` is the USD cap per (engine, target) cell.
  * Live experiment cells run in-process: `createKovoScanRuntime` (`src/server/app/kovo-scan-runtime-adapter.ts`) binds the
- * host runtime ports (broker, kernel, vault, browser, repo, personas, OpenRouter LLM) against the target's
+ * host runtime ports (broker, kernel, vault, browser, repo, personas, priority-pool LLM) against the target's
  * `--target-urls` base URL, then `engine.run(rt, cfg)` executes. Per-target errors are caught and reported without
  * aborting the remaining cells in the race.
  *
- * Scorecard: `ENGINE | CONFIRMED | NON_AUTHZ | TWIN_FP | 2XX% | OPS | TURNS | $/FINDING | WALL_S` with a strict
- * clean-twin veto — any engine with >= 1 confirmed finding on a clean twin is disqualified, whatever its recall.
- * `--dry-run` prints the full JSON race plan (placement matrix, resolved engines, budget, smoke preflight) and
- * runs nothing.
+ * Scorecard: `ENGINE | CONFIRMED | NON_AUTHZ | TWIN_FP | … | TIER0% | CONVERGED | GT_C` with a strict clean-twin
+ * veto — any engine with >= 1 confirmed finding on a clean twin is disqualified, whatever its recall. `--dry-run`
+ * prints the full JSON race plan (placement matrix, resolved engines, budget, smoke preflight) and runs nothing.
  * First-Contact Liveness preflight (FIX-SPIKE-QUALITY a): before a live race burns the matrix, every experiment
  * engine runs the 60s `scripts/experiment-smoke.ts` micro-run (`runLiveSmoke` + `evaluateSmokeLiveness`) on the
  * first app. A failing engine stops with `SMOKE_PREFLIGHT_FAIL` and none of its cells run; other engines proceed.
@@ -30,10 +29,11 @@
  * Settlement: every cell / preflight await runs under `settleOrStrand` — if the event loop drains while it is still
  * pending (a stranded engine promise: dropped callback, unref'd timer), it fails with `ArenaCellStrandedError` instead
  * of Node's `exit=13` (unsettled top-level await). Teardown always runs, and `--out` is checkpointed after every cell.
- * Fairness gate (ARENA-FAIRNESS-GATE a): every cell records `stopReason` + `budgetUsd`; the target is probed before
- * and after every cell (`--health-path`, 2xx/3xx = alive) and a target that dies is `target_died` (retried once after
- * `--restart-hook` when configured, never scored as 0). `PREMATURE_NON_BUDGET_STOP`, `TARGET_LIVENESS_LOST`,
- * `COHORT_ASYMMETRY`, or `TWIN_CELL_FAILED` turn the `WINNER:` line into `INCONCLUSIVE (FAIRNESS_VIOLATION: ...)`.
+ * Fairness gate (ARENA-FAIRNESS-GATE a): every cell records `stopReason` + `budgetUsd` (in-process cells also the host
+ * `rt.getCoverageSummary()`, read before dispose: C39-E7); the target is probed before and after every cell
+ * (`--health-path`, 2xx/3xx = alive) and a target that dies is `target_died` (retried once after `--restart-hook`
+ * when configured, never scored as 0). `PREMATURE_NON_BUDGET_STOP`, `TARGET_LIVENESS_LOST`, `COHORT_ASYMMETRY`, or
+ * `TWIN_CELL_FAILED` turn the `WINNER:` line into `INCONCLUSIVE (FAIRNESS_VIOLATION: ...)`.
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -47,6 +47,7 @@ import type {
   RuntimeWireTemplate,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { hostCellStop, type CellHostStop } from './lib/arena-host-coverage.ts'
 import {
   arenaExitCode,
   buildScoreRows,
@@ -63,7 +64,6 @@ import {
   isPrematureNonBudgetStop,
   runLivenessGuarded,
   settleGuardedCell,
-  stopReasonFromCounters,
   UNREPORTED_STOP_REASON,
 } from './lib/arena-fairness.ts'
 import {
@@ -135,6 +135,7 @@ export interface ArenaOptions {
   transcriptDir: string | null
   templatesJson: string | null
   dataDir: string | null
+  /** Optional profile name/model/endpoint substring; `''` = full enabled priority pool (highest priority first). */
   profileFilter: string
   noLlm: boolean
   /** Debug-only: skip the First-Contact Liveness preflight before live experiment cells. */
@@ -198,7 +199,7 @@ export function parseArenaArgs(argv: readonly string[]): ArenaOptions {
     transcriptDir: null,
     templatesJson: null,
     dataDir: null,
-    profileFilter: 'OpenRouter',
+    profileFilter: '',
     noLlm: false,
     skipSmoke: false,
     dryRun: false,
@@ -373,8 +374,7 @@ export function buildArenaPlan(
             t,
             '--mode',
             'agentic',
-            '--profile-filter',
-            opts.profileFilter,
+            ...(opts.profileFilter ? ['--profile-filter', opts.profileFilter] : []),
           ],
     })),
   )
@@ -556,9 +556,8 @@ export async function runExperimentStep(
   const surfaceDir = mkdtempSync(join(tmpdir(), 'kovo-arena-surface-'))
   const refused = countConnRefused(rt.broker)
   const cellRt = { ...rt, broker: refused.broker }
-  type CellOutcome =
-    | { readonly result: KovoEngineResult; readonly counters: Readonly<Record<string, number>> }
-    | { readonly error: unknown }
+  type CellRun = { result: KovoEngineResult; counters: Record<string, number>; stop: CellHostStop }
+  type CellOutcome = Readonly<CellRun> | { readonly error: unknown }
   let outcome: CellOutcome
   try {
     const projection = await settleOrStrand(
@@ -583,7 +582,7 @@ export async function runExperimentStep(
     }
     const head = `${cellId}: llm=${rt.llm?.model ?? 'none'} personas=${rt.personas.length}`
     console.error(`${head} surface=${JSON.stringify(surface)} runtime=${JSON.stringify(counters)}`)
-    outcome = { result, counters }
+    outcome = { result, counters, stop: hostCellStop(rt, counters, step.budgetUsd) }
   } catch (error) {
     outcome = { error }
   }
@@ -598,7 +597,7 @@ export async function runExperimentStep(
     if (outcome.error instanceof ArenaUsageError) throw outcome.error
     throw new ArenaCellFailure(outcome.error, teardownErrors, spentBeforeTeardown)
   }
-  const { result, counters } = outcome
+  const { result, counters, stop } = outcome
   const telemetry = buildArenaCellTelemetry({
     counters,
     turnsUsed: result.turnsUsed,
@@ -607,7 +606,6 @@ export async function runExperimentStep(
   })
   if (!transcriptRoot.persisted) rmSync(transcriptRoot.dir, { recursive: true, force: true })
   console.error(`${cellId}: cell telemetry=${JSON.stringify(telemetry)}`)
-  const stop = { stopReason: stopReasonFromCounters(counters), budgetUsd: step.budgetUsd }
   const cell = {
     ...result,
     ...stop,
