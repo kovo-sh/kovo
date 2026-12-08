@@ -84,6 +84,8 @@ export interface BrokerHttpRequest {
   headers?: Record<string, string>
   body?: string
   multipartParts?: BrokerMultipartPart[]
+  /** Raw binary body as canonical base64 (exclusive with `body` / `multipartParts`); sent verbatim as `Buffer` bytes. */
+  bodyBase64?: string
   persona?: string
   personaHandle?: string
   personaHeaders?: Record<string, string>
