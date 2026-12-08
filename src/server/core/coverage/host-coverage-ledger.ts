@@ -30,6 +30,7 @@ import type {
   CoverageObligationSignature,
   ObligationOutcome,
   ObligationTier,
+  ResumedObligationState,
   RuntimeCoveragePort,
   YieldDecision,
 } from '../ports/kovo-scan-runtime.ts'
@@ -327,13 +328,22 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
   // ---- RuntimeCoveragePort -----------------------------------------------------------------------------------
 
   /** Idempotent by exact signature key; throws when the signature cannot be keyed (fail closed, never a wildcard). */
-  register(signature: CoverageObligationSignature, tier: ObligationTier): LedgerObligation {
+  register(
+    signature: CoverageObligationSignature,
+    tier: ObligationTier,
+    resumed?: ResumedObligationState,
+  ): LedgerObligation {
     const result = this.mint(signature, tier, 'attempt', null, null)
     const key = coverageObligationKey(signature)
-    const obligation = key === null ? undefined : this.obligations.get(key)
-    if (result === 'rejected' || !obligation)
+    const minted = key === null ? undefined : this.obligations.get(key)
+    if (result === 'rejected' || !minted || key === null)
       throw new Error('coverage obligation signature has no exact key')
-    if (result === 'added') this.progress()
+    if (result !== 'added') return minted
+    // Resumed state: blocked rows get one retry in the resumed run (same rule as `hydrateFromSnapshot`).
+    const obligation = resumed ? { ...minted, outcome: resumed.outcome, attempts: resumed.attempts } : minted
+    this.obligations.set(key, obligation)
+    if (obligation.outcome === 'blocked_missing_prereq') this.blockedAt.set(key, -1)
+    this.progress()
     return obligation
   }
 

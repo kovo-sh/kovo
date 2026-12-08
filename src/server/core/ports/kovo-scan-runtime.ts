@@ -255,9 +255,22 @@ export interface RuntimeCoverageSummary {
   readonly frontier: OpenFrontierSnapshot
 }
 
+/** Non-terminal state a resumed (`--resume-run`) obligation carries over from its prior run. */
+export interface ResumedObligationState {
+  readonly outcome: Exclude<ObligationOutcome, 'confirmed' | 'enforced_control' | 'not_applicable'>
+  readonly attempts: number
+}
+
 export interface RuntimeCoveragePort {
-  /** Idempotent by exact signature key: re-registering returns the existing obligation. */
-  register(signature: CoverageObligationSignature, tier: ObligationTier): CoverageObligation
+  /**
+   * Idempotent by exact signature key: re-registering returns the existing obligation. `resumed` seeds a NEWLY minted
+   * obligation with its prior run's non-terminal outcome + attempt count (ignored when the key already exists).
+   */
+  register(
+    signature: CoverageObligationSignature,
+    tier: ObligationTier,
+    resumed?: ResumedObligationState,
+  ): CoverageObligation
   /** Settle one classified attempt (`classifyProveOutcome`) against exactly one obligation key. */
   settle(
     key: string,

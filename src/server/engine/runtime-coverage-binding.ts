@@ -271,7 +271,7 @@ export function createRuntimeCoverageBinding(deps: RuntimeCoverageDeps): Runtime
   }
 
   const port: HostedRuntimeCoveragePort = {
-    register: (signature, tier) => ledger.register(signature, tier),
+    register: (signature, tier, resumed) => ledger.register(signature, tier, resumed),
     settle: (key, outcome, reasonCode, receiptId) =>
       ledger.settle(key, outcome, reasonCode, receiptId),
     frontier: () => ledger.frontier(),
@@ -315,7 +315,10 @@ export function createRuntimeCoverageBinding(deps: RuntimeCoverageDeps): Runtime
         async prove(input) {
           const result = await kernel.prove(input)
           const refs = Array.isArray(input?.evidenceRefs) ? input.evidenceRefs : []
-          settle(factLog.orderedExchanges(refs).at(-1), canonicalFamily(result.oracle), result)
+          // Minimal fact-log stubs may omit `orderedExchanges`: no ordered exchange => nothing to settle against.
+          const ordered =
+            typeof factLog?.orderedExchanges === 'function' ? factLog.orderedExchanges(refs) : []
+          settle(ordered.at(-1), canonicalFamily(result.oracle), result)
           return result
         },
       }

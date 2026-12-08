@@ -1215,6 +1215,57 @@ describe('coding swarm seam bridge: earned-completion coverage port', () => {
     await resumed.close()
   })
 
+  it('resumes transient_error + blocked_missing_prereq rows with their attempts and never counts them settled', async () => {
+    const db = frontierDb()
+    const first = buildCodingSwarmRuntimeFromSeam(
+      harness({ factLog, frontierStore: { db, runId: 'run-1' } }).seam,
+      { id: 'run-1' },
+    )
+    const cov = first.runtime.coverage
+    const flaky = cov.register(signature('/api/flaky'), 1)
+    cov.settle(flaky.key, 'transient_error', 'upstream_timeout', null)
+    cov.settle(flaky.key, 'transient_error', 'upstream_timeout', null)
+    const parked = cov.register(signature('/api/parked'), 2)
+    cov.settle(parked.key, 'blocked_missing_prereq', 'missing_fixture', null)
+    const done = cov.register(signature('/api/done'), 0)
+    cov.settle(done.key, 'not_applicable', 'no_surface', null)
+    await first.close()
+
+    const persisted = summaryOf(db, 'run-1')
+    assert.equal(persisted.outcomes.transient_error, 1)
+    assert.equal(persisted.outcomes.blocked_missing_prereq, 1)
+    assert.deepEqual(persisted.settledByTier, { tier0: 1, tier1: 0, tier2: 0, unattributed: 0 })
+    assert.deepEqual(
+      persisted.openFrontierSnapshot?.map(o => [o.itemKey, o.status, o.attempts]).sort(),
+      [
+        [`coverage:${flaky.key}`, 'transient_error', 2],
+        [`coverage:${parked.key}`, 'blocked_missing_prereq', 1],
+      ],
+    )
+
+    const next = new FrontierStore({ db, runId: 'run-2' })
+    try {
+      hydrateResumeRunFrontier(next, persisted.openFrontierSnapshot ?? [])
+    } finally {
+      next.close()
+    }
+    const resumed = buildCodingSwarmRuntimeFromSeam(
+      harness({ factLog, frontierStore: { db, runId: 'run-2' } }).seam,
+      { id: 'run-2' },
+    )
+    const frontier = resumed.runtime.coverage.frontier()
+    assert.deepEqual(
+      frontier.pending.map(o => [o.key, o.outcome, o.attempts, o.tier]),
+      [[flaky.key, 'transient_error', 2, 1]],
+    )
+    assert.deepEqual(
+      frontier.blocked.map(o => [o.key, o.outcome, o.attempts, o.tier]),
+      [[parked.key, 'blocked_missing_prereq', 1, 2]],
+    )
+    assert.equal(resumed.snapshot().counters['coverage.frontier_resumed'], 2)
+    await resumed.close()
+  })
+
   it('reports ledger counts on v9.option7.completed and persists them before seam.onComplete', async () => {
     const db = frontierDb()
     const h = harness({ factLog, frontierStore: { db, runId: 'run-1' } })

@@ -109,14 +109,18 @@ test('buildRunCoverageSummary: routes/modules inspected, Good-Turing gtC, outcom
     transient_error: 1,
     open: 1,
   })
-  assert.deepEqual(summary.settledByTier, { tier0: 1, tier1: 1, tier2: 1, unattributed: 1 })
+  assert.deepEqual(
+    summary.settledByTier,
+    { tier0: 1, tier1: 1, tier2: 1, unattributed: 0 },
+    'only terminal classes are settled: transient_error is still owed',
+  )
   assert.equal(summary.stopReason, 'budget_exhausted')
   assert.deepEqual(
     summary.openFrontierSnapshot?.map(o => o.itemKey),
-    ['e'],
-    'only OPEN obligation-lane rows are saved',
+    ['d', 'e'],
+    'only non-terminal obligation-lane rows are saved',
   )
-  const payloadJson = summary.openFrontierSnapshot?.[0]?.payloadJson ?? ''
+  const payloadJson = summary.openFrontierSnapshot?.find(o => o.itemKey === 'e')?.payloadJson ?? ''
   assert.equal(payloadJson.includes(secret), false, 'saved payloads are secret-redacted')
   assert.equal(Object.hasOwn(summary, 'overallScore'), false, 'no composite score')
 
@@ -197,8 +201,9 @@ test('closeRunSession persists coverageSummary in reports.body, exports its coun
   const frontier = new FrontierStore({ db: storage.client, runId })
   frontier.put(item({ itemKey: 'settled-1', status: 'confirmed', features: { settledTier: 1 } }))
   frontier.put(
-    item({ itemKey: 'blocked-1', status: 'blocked_missing_prereq', features: { settledTier: 0 } }),
+    item({ itemKey: 'blocked-1', status: 'blocked_missing_prereq', attempts: 1 }),
   )
+  frontier.put(item({ itemKey: 'transient-1', status: 'transient_error', attempts: 3 }))
   frontier.put(item({ itemKey: 'open-1', status: 'queued', attempts: 2 }))
   frontier.put(item({ itemKey: 'open-2', status: 'queued' }))
   frontier.close()
@@ -224,10 +229,20 @@ test('closeRunSession persists coverageSummary in reports.body, exports its coun
   assert.equal(persisted.gtC, 0.75, 'GET /api/notes/:id x3 + POST /api/notes x1')
   assert.equal(persisted.outcomes.confirmed, 1)
   assert.equal(persisted.outcomes.blocked_missing_prereq, 1)
+  assert.equal(persisted.outcomes.transient_error, 1)
   assert.equal(persisted.outcomes.open, 2)
-  assert.deepEqual(persisted.settledByTier, { tier0: 1, tier1: 1, tier2: 0, unattributed: 0 })
+  assert.deepEqual(
+    persisted.settledByTier,
+    { tier0: 0, tier1: 1, tier2: 0, unattributed: 0 },
+    'blocked / transient rows are never counted settled',
+  )
   assert.equal(persisted.stopReason, 'completed')
-  assert.deepEqual(persisted.openFrontierSnapshot?.map(o => o.itemKey).sort(), ['open-1', 'open-2'])
+  assert.deepEqual(persisted.openFrontierSnapshot?.map(o => o.itemKey).sort(), [
+    'blocked-1',
+    'open-1',
+    'open-2',
+    'transient-1',
+  ])
 
   // Portable export: counts only, never the resume snapshot.
   const bundle = exportRunReceiptBundle(storage, runId, {
@@ -246,8 +261,16 @@ test('closeRunSession persists coverageSummary in reports.body, exports its coun
   })
   t.after(() => resumed.close())
   resumed.put(item({ itemKey: 'open-2', status: 'enforced_control' }))
-  assert.deepEqual(hydrateResumeRunFrontier(resumed, snapshot), { hydrated: 1, alreadyPresent: 1 })
+  assert.deepEqual(hydrateResumeRunFrontier(resumed, snapshot), { hydrated: 3, alreadyPresent: 1 })
   assert.equal(resumed.get('open-1')?.attempts, 2, 'attempt counts carry over')
+  assert.deepEqual(
+    ['blocked-1', 'transient-1'].map(k => [resumed.get(k)?.status, resumed.get(k)?.attempts]),
+    [
+      ['blocked_missing_prereq', 1],
+      ['transient_error', 3],
+    ],
+    'non-terminal rows resume with their class and attempts',
+  )
   assert.deepEqual(resumed.get('open-1')?.payload, { op: 'open-1' })
   assert.equal(
     resumed.get('open-2')?.status,
@@ -258,7 +281,7 @@ test('closeRunSession persists coverageSummary in reports.body, exports its coun
 
   // Session-open hydration of the same run (a paused run resuming): rows already durable => nothing re-seeded.
   const reopened = resumeRunFrontierOnOpen(graph, runId)
-  assert.deepEqual(reopened, { hydrated: 0, alreadyPresent: 2 })
+  assert.deepEqual(reopened, { hydrated: 0, alreadyPresent: 4 })
 })
 
 test('legacy reports without coverageSummary and runs without a report load as a clean null', async t => {
