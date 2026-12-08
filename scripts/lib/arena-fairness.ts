@@ -1,0 +1,264 @@
+/**
+ * Arena fairness primitives (ARENA-FAIRNESS-GATE a): stop-reason attestation, target liveness probing, and transport
+ * `ECONNREFUSED` detection shared by `scripts/arena-race.ts` and `scripts/experiment-smoke.ts`.
+ *
+ * Every rule is a structural invariant (no numeric hard-fail thresholds):
+ *   - `PREMATURE_NON_BUDGET_STOP` — a cell ended on a stop that is neither budget- nor clock-exhausted, with budget
+ *     left unspent and nothing confirmed. The stop reason is read from the engine's own `*.stop.<reason>` runtime
+ *     counter (attested runtime value), never guessed; an engine that reports none is `unreported` (non-budget).
+ *   - `TARGET_LIVENESS_LOST` — the target answered the pre-cell probe but not the post-cell probe, or the cell's
+ *     transport saw `ECONNREFUSED` (errno code on the error / cause chain).
+ */
+import { spawnSync } from 'node:child_process'
+import type { KovoScanRuntime } from '../../src/server/core/ports/kovo-scan-runtime.ts'
+
+/** Stop reason recorded when an engine finishes without emitting any `*.stop.<reason>` counter. */
+export const UNREPORTED_STOP_REASON = 'unreported'
+
+/** Closed set of engine stop reasons that mean "budget or wall-clock exhausted" (the only fair early exits). */
+const BUDGET_OR_CLOCK_STOP_REASONS: ReadonlySet<string> = new Set([
+  'budget',
+  'usd_budget',
+  'turn_budget',
+  'max_turns',
+  'budget_exhausted',
+  'wall_clock',
+  'deadline',
+])
+
+/** Runtime counter the LLM port bumps when the USD meter refuses a call (a budget stop even without an engine stop). */
+const LLM_BUDGET_EXHAUSTED_COUNTER = 'llm.budget_exhausted'
+
+export function isBudgetOrClockStop(stopReason: string): boolean {
+  return BUDGET_OR_CLOCK_STOP_REASONS.has(stopReason)
+}
+
+/**
+ * Engine-level stop reason from runtime counters: `<prefix>.stop.<reason>` (worker-level `*.worker.stop.*` counters
+ * are per-worker exits, not the engine stop). A budget/clock stop wins over any other recorded stop.
+ */
+export function stopReasonFromCounters(counters: Readonly<Record<string, number>>): string {
+  const reasons: string[] = []
+  for (const [name, count] of Object.entries(counters)) {
+    if (!(count > 0)) continue
+    const parts = name.split('.')
+    if (parts.length >= 2 && parts[parts.length - 2] === 'stop' && parts[parts.length - 3] !== 'worker')
+      reasons.push(parts[parts.length - 1]!)
+  }
+  if ((counters[LLM_BUDGET_EXHAUSTED_COUNTER] ?? 0) > 0) reasons.push('budget_exhausted')
+  return reasons.find(isBudgetOrClockStop) ?? reasons.sort()[0] ?? UNREPORTED_STOP_REASON
+}
+
+/** One cell's stop accounting: what ended it and how much of its budget it used. */
+export interface CellStopAccounting {
+  readonly engineId: string
+  readonly target: string
+  readonly stopReason: string
+  readonly spendUsd: number
+  readonly budgetUsd: number
+  readonly confirmedCount: number
+}
+
+/** `PREMATURE_NON_BUDGET_STOP`: non-budget/clock stop, budget unspent, nothing confirmed. */
+export function isPrematureNonBudgetStop(cell: CellStopAccounting): boolean {
+  return (
+    !isBudgetOrClockStop(cell.stopReason) &&
+    cell.spendUsd < cell.budgetUsd &&
+    cell.confirmedCount === 0
+  )
+}
+
+/** Secret-free one-line `PREMATURE_NON_BUDGET_STOP` report: `{ engine, target, stopReason, spendUsd, budgetUsd }`. */
+export function formatPrematureStop(cell: CellStopAccounting): string {
+  return (
+    `PREMATURE_NON_BUDGET_STOP ${JSON.stringify({
+      engine: cell.engineId,
+      target: cell.target,
+      stopReason: cell.stopReason,
+      spendUsd: cell.spendUsd,
+      budgetUsd: cell.budgetUsd,
+    })}`
+  )
+}
+
+/** Fairness block of a set of cells: stop accounting, premature non-budget stops, transport refusals. */
+export interface CellFairnessSummary {
+  readonly stops: readonly CellStopAccounting[]
+  readonly prematureStops: readonly CellStopAccounting[]
+  readonly connRefused: number
+}
+
+export function summarizeCellFairness(
+  cells: readonly { readonly stop: CellStopAccounting; readonly connRefused: number }[],
+): CellFairnessSummary {
+  const stops = cells.map(c => c.stop)
+  const connRefused = cells.reduce((n, c) => n + c.connRefused, 0)
+  return { stops, prematureStops: stops.filter(isPrematureNonBudgetStop), connRefused }
+}
+
+/** True when `err` (or any `cause` in its chain) carries the `ECONNREFUSED` errno code. */
+export function isConnRefusedError(err: unknown): boolean {
+  const seen = new Set<unknown>()
+  let cur: unknown = err
+  while (cur !== null && typeof cur === 'object' && !seen.has(cur)) {
+    seen.add(cur)
+    const rec = cur as { code?: unknown; cause?: unknown; errors?: unknown }
+    if (rec.code === 'ECONNREFUSED') return true
+    if (Array.isArray(rec.errors) && rec.errors.some(isConnRefusedError)) return true
+    cur = rec.cause
+  }
+  return false
+}
+
+/** Wrap a runtime broker so every transport `ECONNREFUSED` it throws is counted (the error still propagates). */
+export function countConnRefused(broker: KovoScanRuntime['broker']): {
+  readonly broker: KovoScanRuntime['broker']
+  readonly count: () => number
+} {
+  let refused = 0
+  return {
+    broker: {
+      factLogCount: () => broker.factLogCount(),
+      async send(persona, req) {
+        try {
+          return await broker.send(persona, req)
+        } catch (err) {
+          if (isConnRefusedError(err)) refused += 1
+          throw err
+        }
+      },
+    },
+    count: () => refused,
+  }
+}
+
+/** Result of one HTTP liveness probe. */
+export interface LivenessProbe {
+  readonly ok: boolean
+  readonly status: number | null
+  readonly connRefused: boolean
+  readonly error: string | null
+}
+
+/** Wall-clock bound of one liveness probe request. */
+const LIVENESS_PROBE_TIMEOUT_MS = 5_000
+
+export type LivenessFetch = (url: string, init: RequestInit) => Promise<{ status: number }>
+
+/**
+ * Probe `baseUrl` once. A configured health path must answer 2xx/3xx; the bare base URL proves liveness with any
+ * non-5xx HTTP answer (auth-gated roots answer 401/403 while alive). Transport errors and 5xx are never alive.
+ */
+export async function probeTargetLiveness(
+  baseUrl: string,
+  opts: { readonly healthPath?: string | null; readonly fetchImpl?: LivenessFetch } = {},
+): Promise<LivenessProbe> {
+  const url = opts.healthPath ? new URL(opts.healthPath, baseUrl).href : baseUrl
+  const fetchImpl = opts.fetchImpl ?? ((u, init) => fetch(u, init))
+  try {
+    const res = await fetchImpl(url, {
+      method: 'GET',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(LIVENESS_PROBE_TIMEOUT_MS),
+    })
+    const ok = res.status >= 200 && res.status < (opts.healthPath ? 400 : 500)
+    return { ok, status: res.status, connRefused: false, error: ok ? null : `HTTP ${res.status}` }
+  } catch (err) {
+    const name = err instanceof Error ? err.name : 'Error'
+    const code = isConnRefusedError(err) ? 'ECONNREFUSED' : name
+    return { ok: false, status: null, connRefused: code === 'ECONNREFUSED', error: code }
+  }
+}
+
+/** Liveness of one cell: pre/post probes (null = target has no probe-able URL) and transport refusals observed. */
+export interface CellLiveness {
+  readonly pre: LivenessProbe | null
+  readonly post: LivenessProbe | null
+  readonly connRefused: number
+}
+
+/** `target_died`: unreachable before the cell, or alive before it but unreachable after it. */
+export function targetDied(l: CellLiveness): boolean {
+  if (l.pre !== null && !l.pre.ok) return true
+  if (l.pre?.ok === true && l.post !== null && !l.post.ok) return true
+  return false
+}
+
+/** Run the operator's target restart hook (`sh -c`, target name in `KOVO_ARENA_TARGET`); returns an error or null. */
+export function runRestartHook(cmd: string, target: string, targetUrl: string | null): string | null {
+  const run = spawnSync('sh', ['-c', cmd], {
+    stdio: ['ignore', 'inherit', 'inherit'],
+    env: { ...process.env, KOVO_ARENA_TARGET: target, KOVO_ARENA_TARGET_URL: targetUrl ?? '' },
+  })
+  if (run.error) return `restart hook failed: ${run.error.message}`
+  return run.status === 0 ? null : `restart hook exited ${run.status ?? run.signal}`
+}
+
+/** Outcome of one liveness-guarded cell: its value or its thrown error. */
+export type GuardedCellOutcome<T> = { readonly value: T } | { readonly error: unknown }
+
+export interface GuardedCell<T> {
+  readonly outcome: GuardedCellOutcome<T>
+  readonly liveness: CellLiveness
+  /** `target_died` on the final attempt: the cell must be excluded from scoring, never read as 0 confirmed. */
+  readonly died: boolean
+  /** Secret-free liveness / restart notes for the race error log. */
+  readonly notes: readonly string[]
+}
+
+const probeNote = (p: LivenessProbe | null): string =>
+  p === null ? 'unprobed' : p.ok ? `ok(${p.status})` : `down(${p.error ?? 'unknown'})`
+
+/**
+ * Run one arena cell between a pre-cell and a post-cell liveness probe. A target that is down before the cell, or
+ * that dies during it, is `target_died`; with a restart hook configured the target is restarted (and a cell it died
+ * under retried) exactly once per cell. A cell whose target stays down still runs, so its failure mode is recorded
+ * under the same settlement guarantees, but it is `target_died` (excluded from scoring). A thrown cell error is
+ * captured, never re-thrown, so the post-cell probe always runs (a dead-target crash is not an engine failure).
+ */
+export async function runLivenessGuarded<T>(o: {
+  readonly target: string
+  readonly url: string | null
+  readonly healthPath: string | null
+  readonly restartHook: string | null
+  readonly run: () => Promise<T>
+  readonly connRefusedOf: (value: T) => number
+  readonly probe?: (url: string) => Promise<LivenessProbe>
+}): Promise<GuardedCell<T>> {
+  const probe = async (): Promise<LivenessProbe | null> =>
+    o.url === null
+      ? null
+      : (o.probe ?? (u => probeTargetLiveness(u, { healthPath: o.healthPath })))(o.url)
+  const notes: string[] = []
+  let restarted = false
+  const restart = (): boolean => {
+    if (o.restartHook === null || restarted) return false
+    restarted = true
+    const err = runRestartHook(o.restartHook, o.target, o.url)
+    notes.push(err === null ? `target restarted via restart hook` : err)
+    return err === null
+  }
+  for (;;) {
+    const pre = await probe()
+    if (pre !== null && !pre.ok && o.restartHook !== null && !restarted) {
+      notes.push(`TARGET_LIVENESS_LOST pre-cell probe ${probeNote(pre)}`)
+      if (restart()) continue
+    }
+    let outcome: GuardedCellOutcome<T>
+    try {
+      outcome = { value: await o.run() }
+    } catch (error) {
+      outcome = { error }
+    }
+    const post = await probe()
+    const connRefused =
+      'value' in outcome ? o.connRefusedOf(outcome.value) : isConnRefusedError(outcome.error) ? 1 : 0
+    const liveness = { pre, post, connRefused }
+    const died = targetDied(liveness)
+    if (died) {
+      notes.push(`TARGET_LIVENESS_LOST pre=${probeNote(pre)} post=${probeNote(post)}`)
+      if (pre?.ok === true && restart()) continue
+    }
+    return { outcome, liveness, died, notes }
+  }
+}

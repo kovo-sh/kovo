@@ -194,9 +194,13 @@ describe('arena scorecard', () => {
     distinct2xxOps: 10,
     turns: 20,
     spendUsd,
+    budgetUsd: spendUsd,
     wallSec: 90,
     failedCells: 0,
     twinFailedCells: 0,
+    targetDiedCells: 0,
+    prematureStops: 0,
+    connRefusedCells: 0,
   })
 
   it('vetoes any engine with a clean-twin FP even when it has the most confirmations', () => {
@@ -207,8 +211,8 @@ describe('arena scorecard', () => {
     )
     assert.match(out, /\| exp-greedy \| 9 \| 1 \| 1 VETO \|/)
     assert.match(out, /veto \(clean-twin FP > 0\): exp-greedy/)
-    assert.match(out, /winner: default \(0 twin FP\)/)
-    assert.match(formatArenaScorecard([row('a', 5, 2)]), /winner: none/)
+    assert.match(out, /WINNER: default \(0 twin FP\)/)
+    assert.match(formatArenaScorecard([row('a', 5, 2)]), /WINNER: none/)
   })
 
   it('folds twin confirmations into TWIN_FP only', () => {
@@ -219,6 +223,8 @@ describe('arena scorecard', () => {
       turnsUsed: 3,
       spendUsd: 1,
       elapsedSec: 10,
+      stopReason: 'usd_budget',
+      budgetUsd: 1,
     }
     const rows = buildScoreRows(
       [

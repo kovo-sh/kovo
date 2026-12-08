@@ -440,6 +440,11 @@ Files under `${KOVO_STATE_DIR:-~/.config/kovo}` (host state outside the repo), e
 3. **Never point native workers at `tests/fixtures/multihop-compat/apps/*/truth/blueprint.ts` (or raw truth/solver files):** Native models (both Gemini and Claude) frequently trip content-safety filters on `truth/blueprint.ts` and raw truth/solver files. Keep native subagents and swarm workers scoped to `src/server/` plus numeric/structured metadata; if a task genuinely requires inspecting `truth/blueprint.ts` or raw truth/solver files and a native worker hits a filter block, immediately route that inspection through the OpenCode fallback below (`opencode run ...`).
 4. **Brief Hygiene Rule:** In coordinator prompts, briefs, and summaries, **NEVER** inline concrete fixture file paths, XML entity snippets, or secret-pattern regexes — always pass `file:line` + symbol/function name only (letting the isolated worker read the lines in its own worktree) to avoid false-positive content-safety filter triggers in the main thread.
 
+5. **Arena fairness gate (`ARENA-FAIRNESS-GATE: a`).** Before promoting a Wave 2 challenger to Wave 3 cutover, an
+   autonomous coordinator MUST read the `fairness:` block of `scripts/arena-race.ts` / `scripts/experiment-smoke.ts`.
+   Any `PREMATURE_NON_BUDGET_STOP` or `TARGET_LIVENESS_LOST` is fixed and the race re-run first. An `INCONCLUSIVE
+   (FAIRNESS_VIOLATION: ...)` banner is never a win, and a non-empty `codes` list is never read as one.
+
 ## Content-Block Fallback: Delegate to OpenCode
 
 When a native swarm worker hits a content-safety filter block — e.g.:

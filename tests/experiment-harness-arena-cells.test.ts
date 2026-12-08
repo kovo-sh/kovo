@@ -364,7 +364,8 @@ function runSettleDriver(mode: 'strand' | 'throw'): { status: number | null; doc
 describe('arena cell settlement', () => {
   it('a stranded engine promise + hanging dispose exits 0 (never 13) and still writes the cell summary', () => {
     const { status, doc } = runSettleDriver('strand')
-    assert.equal(status, 0)
+    // Never Node's exit 13; the failed cell makes the race INCONCLUSIVE (COHORT_ASYMMETRY) => exit 1.
+    assert.equal(status, 1)
     assert.equal(doc.complete, true)
     assert.deepEqual(
       doc.results.map(r => [r.engineId, r.confirmedCount]),
@@ -384,7 +385,7 @@ describe('arena cell settlement', () => {
 
   it('a throwing engine + throwing dispose records both and still writes the cell summary', () => {
     const { status, doc } = runSettleDriver('throw')
-    assert.equal(status, 0)
+    assert.equal(status, 1, 'failed cell => INCONCLUSIVE (COHORT_ASYMMETRY) exit 1, never 13')
     assert.equal(doc.complete, true)
     assert.equal(doc.results.length, 1)
     const errs = doc.errors.map(e => e.error)

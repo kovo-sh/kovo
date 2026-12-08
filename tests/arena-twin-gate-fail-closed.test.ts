@@ -24,6 +24,8 @@ const cell = (
   turnsUsed: 2,
   spendUsd,
   elapsedSec: 5,
+  stopReason: 'usd_budget',
+  budgetUsd: spendUsd,
 })
 
 describe('arena clean-twin gate fails closed on failed or skipped cells', () => {
@@ -33,7 +35,7 @@ describe('arena clean-twin gate fails closed on failed or skipped cells', () => 
         cell('steady', 'app1', 2),
         cell('steady', 'app1-twin', 0),
         cell('crashy', 'app1', 5),
-        failedCellResult({ engineId: 'crashy', target: 'app1-twin' }, 3, 0.75),
+        failedCellResult({ engineId: 'crashy', target: 'app1-twin', budgetUsd: 1 }, 3, 0.75),
       ],
       ['app1-twin'],
     )
@@ -49,30 +51,32 @@ describe('arena clean-twin gate fails closed on failed or skipped cells', () => 
     const out = formatArenaScorecard(rows)
     assert.match(out, /\| crashy \| 5 \| 0 \| DISQUALIFIED \(twin_cell_failed\) \|/)
     assert.match(out, /disqualified \(clean-twin cell failed or skipped\): crashy/)
-    assert.match(out, /winner: steady \(0 twin FP\)/)
+    // A failed twin cell makes the race unfair: no engine is crowned, even the one with a clean twin.
+    assert.match(out, /INCONCLUSIVE \(FAIRNESS_VIOLATION: COHORT_ASYMMETRY, TWIN_CELL_FAILED\)/)
+    assert.doesNotMatch(out, /WINNER:/)
     assert.equal(arenaExitCode(rows), 1)
   })
 
   it('a skipped (preflight-failed) engine on twin + app never wins and fails the race exit code', () => {
     const rows = buildScoreRows(
       [
-        failedCellResult({ engineId: 'skipped', target: 'app1' }, 0),
-        failedCellResult({ engineId: 'skipped', target: 'app1-twin' }, 0),
+        failedCellResult({ engineId: 'skipped', target: 'app1', budgetUsd: 1 }, 0),
+        failedCellResult({ engineId: 'skipped', target: 'app1-twin', budgetUsd: 1 }, 0),
       ],
       ['app1-twin'],
     )
     assert.match(
       formatArenaScorecard(rows),
-      /winner: none \(no engine cleared the clean-twin gate\)/,
+      /INCONCLUSIVE \(FAIRNESS_VIOLATION: COHORT_ASYMMETRY, TWIN_CELL_FAILED\)/,
     )
     assert.equal(arenaExitCode(rows), 1)
   })
 
-  it('a failed app cell loses the spend tie-break to an engine with no failed cells', () => {
+  it('a failed app cell makes the race INCONCLUSIVE (cohort asymmetry) and fails the exit code', () => {
     const rows = buildScoreRows(
       [
         cell('cheap-but-failed', 'app1', 1, 0.1),
-        failedCellResult({ engineId: 'cheap-but-failed', target: 'app2' }, 1),
+        failedCellResult({ engineId: 'cheap-but-failed', target: 'app2', budgetUsd: 1 }, 1),
         cell('cheap-but-failed', 'app1-twin', 0, 0.1),
         cell('complete', 'app1', 1, 2),
         cell('complete', 'app2', 0, 2),
@@ -80,8 +84,11 @@ describe('arena clean-twin gate fails closed on failed or skipped cells', () => 
       ],
       ['app1-twin'],
     )
-    assert.match(formatArenaScorecard(rows), /winner: complete \(0 twin FP\)/)
-    assert.equal(arenaExitCode(rows), 0)
+    assert.match(
+      formatArenaScorecard(rows),
+      /INCONCLUSIVE \(FAIRNESS_VIOLATION: COHORT_ASYMMETRY\)/,
+    )
+    assert.equal(arenaExitCode(rows), 1)
   })
 
   it('all twin cells ran clean => exit 0', () => {

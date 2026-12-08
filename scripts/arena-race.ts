@@ -7,6 +7,7 @@
  *        [--personas-json <path>] [--personas-dir <warm-farm state>] [--transcript-dir <dir>]
  *        [--templates-json <path>] [--data-dir <dir>]
  *        [--profile-filter OpenRouter] [--no-llm] [--skip-smoke] [--dry-run] [--local] [--out <json>]
+ *        [--health-path <path>] [--restart-hook <shell cmd>]
  *
  * Engines: `default` (the production engine via `kovo-bench`) plus quarantined experiments, each resolved by a
  * single slug through `src/server/experiments/registry.ts` (experiments never compose). Every experiment dir is
@@ -29,6 +30,10 @@
  * Settlement: every cell / preflight await runs under `settleOrStrand` — if the event loop drains while it is still
  * pending (a stranded engine promise: dropped callback, unref'd timer), it fails with `ArenaCellStrandedError` instead
  * of Node's `exit=13` (unsettled top-level await). Teardown always runs, and `--out` is checkpointed after every cell.
+ * Fairness gate (ARENA-FAIRNESS-GATE a): every cell records `stopReason` + `budgetUsd`; the target is probed before
+ * and after every cell (`--health-path`, 2xx/3xx = alive) and a target that dies is `target_died` (retried once after
+ * `--restart-hook` when configured, never scored as 0). `PREMATURE_NON_BUDGET_STOP`, `TARGET_LIVENESS_LOST`,
+ * `COHORT_ASYMMETRY`, or `TWIN_CELL_FAILED` turn the `WINNER:` line into `INCONCLUSIVE (FAIRNESS_VIOLATION: ...)`.
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -45,11 +50,21 @@ import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapt
 import {
   arenaExitCode,
   buildScoreRows,
+  evaluateArenaFairness,
   failedCellResult,
   formatArenaScorecard,
+  markTargetDied,
   type ArenaCellOutcome,
   type ArenaScoreRow,
 } from './lib/arena-scoring.ts'
+import {
+  countConnRefused,
+  formatPrematureStop,
+  isPrematureNonBudgetStop,
+  runLivenessGuarded,
+  stopReasonFromCounters,
+  UNREPORTED_STOP_REASON,
+} from './lib/arena-fairness.ts'
 import {
   ArenaUsageError,
   buildArenaCellTelemetry,
@@ -110,6 +125,10 @@ export interface ArenaOptions {
   dryRun: boolean
   local: boolean
   out: string | null
+  /** Liveness probe path on every target (default: the target base URL itself). */
+  healthPath: string | null
+  /** Shell command restarting a dead target (`KOVO_ARENA_TARGET` / `KOVO_ARENA_TARGET_URL` set); one retry per cell. */
+  restartHook: string | null
 }
 
 export interface ArenaStep {
@@ -168,6 +187,8 @@ export function parseArenaArgs(argv: readonly string[]): ArenaOptions {
     dryRun: false,
     local: false,
     out: null,
+    healthPath: null,
+    restartHook: null,
   }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!
@@ -190,6 +211,8 @@ export function parseArenaArgs(argv: readonly string[]): ArenaOptions {
     else if (a === '--profile-filter') opts.profileFilter = val()
     else if (a === '--no-llm') opts.noLlm = true
     else if (a === '--skip-smoke') opts.skipSmoke = true
+    else if (a === '--health-path') opts.healthPath = val()
+    else if (a === '--restart-hook') opts.restartHook = val()
     else if (a === '--target-urls') {
       for (const pair of csv(val())) {
         const eq = pair.indexOf('=')
@@ -378,9 +401,14 @@ export function resultFromBenchJson(step: ArenaStep, json: unknown): KovoEngineR
   }
 }
 
+/** Base URL of `target` when known (`--target-urls`, else the target itself if a URL); null = not probe-able. */
+export function targetBaseUrl(opts: ArenaOptions, target: string): string | null {
+  return opts.targetUrls[target] ?? (/^https?:\/\//.test(target) ? target : null)
+}
+
 /** Base URL of an in-process experiment cell: an explicit `--target-urls` mapping, else the target itself if a URL. */
 export function experimentTargetUrl(opts: ArenaOptions, target: string): string {
-  const url = opts.targetUrls[target] ?? (/^https?:\/\//.test(target) ? target : null)
+  const url = targetBaseUrl(opts, target)
   if (url === null)
     throw new ArenaUsageError(
       `experiment cell '${target}' needs --target-urls ${target}=<base url>`,
@@ -389,7 +417,7 @@ export function experimentTargetUrl(opts: ArenaOptions, target: string): string 
 }
 
 /** One in-process experiment cell's result plus its secret-free transcript / token telemetry. */
-export type ArenaCellResult = KovoEngineResult & {
+export type ArenaCellResult = ArenaCellOutcome & {
   readonly telemetry: ArenaCellTelemetry
   /** Teardown failures (dispose / transcript close / surface removal) recorded without discarding the result. */
   readonly teardownErrors: readonly string[]
@@ -509,6 +537,8 @@ export async function runExperimentStep(
   // Scored cells read the same `/surface/` projection the smoke gate projects (`rt.surface` feeds engine seeding).
   // The projection lives in a per-cell temp dir (never inside `--repo-dir`) removed once the runtime is disposed.
   const surfaceDir = mkdtempSync(join(tmpdir(), 'kovo-arena-surface-'))
+  const refused = countConnRefused(rt.broker)
+  const cellRt = { ...rt, broker: refused.broker }
   type CellOutcome =
     | { readonly result: KovoEngineResult; readonly counters: Readonly<Record<string, number>> }
     | { readonly error: unknown }
@@ -523,7 +553,7 @@ export async function runExperimentStep(
       `${cellId} surface projection`,
     )
     const result = await settleOrStrand(
-      engine.run(rt, { target: url, budgetUsd: step.budgetUsd }),
+      engine.run(cellRt, { target: url, budgetUsd: step.budgetUsd }),
       `${cellId} engine run`,
     )
     const counters = rt.counters()
@@ -542,7 +572,8 @@ export async function runExperimentStep(
   }
   const spentBeforeTeardown = rt.telemetry.spendUsd()
   const teardownErrors = await runCellTeardown(cellId, [
-    ['dispose', () => rt.dispose()],
+    // Dispose the exact runtime handed to the engine (closure-bound; only its broker is wrapped).
+    ['dispose', () => cellRt.dispose()],
     ['transcript close', () => transcript.close()],
     ['surface removal', () => removeSurfaceDir(surfaceDir)],
   ])
@@ -559,7 +590,10 @@ export async function runExperimentStep(
   })
   if (!transcriptRoot.persisted) rmSync(transcriptRoot.dir, { recursive: true, force: true })
   console.error(`${cellId}: cell telemetry=${JSON.stringify(telemetry)}`)
-  return { ...result, engineId: step.engineId, target: step.target, telemetry, teardownErrors }
+  const stop = { stopReason: stopReasonFromCounters(counters), budgetUsd: step.budgetUsd }
+  const cell = { ...result, ...stop, connRefused: refused.count(), engineId: step.engineId, target: step.target }
+  if (isPrematureNonBudgetStop(cell)) console.error(`[arena-race] ${formatPrematureStop(cell)}`)
+  return { ...cell, telemetry, teardownErrors }
 }
 
 /** Preflight plan: experiment engines only (the `default` engine is smoked via kovo-bench + --telemetry-json). */
@@ -622,7 +656,7 @@ async function guardedSmokePreflight(
   }
 }
 
-function runStep(step: ArenaStep): KovoEngineResult {
+function runStep(step: ArenaStep): ArenaCellOutcome {
   const outPath = `/tmp/kovo-arena-${process.pid}-${step.engineId}-${step.target}.json`
   const cmd = [...step.benchCmd!, '--out', outPath]
   const via = (argv: string[]): string[] => (step.node ? ['ssh', step.node, '--', ...argv] : argv)
@@ -634,7 +668,10 @@ function runStep(step: ArenaStep): KovoEngineResult {
   const read = spawnSync(catBin!, catArgs, { encoding: 'utf8' })
   if (read.status !== 0)
     throw new Error(`${step.engineId}@${step.target}: cannot read bench result`)
-  return resultFromBenchJson(step, JSON.parse(read.stdout))
+  const json = JSON.parse(read.stdout) as { stopReason?: unknown; summary?: { stopReason?: unknown } }
+  const reported = json.stopReason ?? json.summary?.stopReason
+  const stopReason = typeof reported === 'string' && reported !== '' ? reported : UNREPORTED_STOP_REASON
+  return { ...resultFromBenchJson(step, json), stopReason, budgetUsd: step.budgetUsd }
 }
 
 export async function main(argv: readonly string[] = process.argv.slice(2)): Promise<number> {
@@ -678,6 +715,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
           complete,
           results,
           rows,
+          fairness: evaluateArenaFairness(results, opts.twins),
           errors,
           smokePreflight,
         }
@@ -706,29 +744,42 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
           continue
         }
       }
-      try {
-        if (s.benchCmd !== null) results.push(runStep(s))
-        else {
-          const cell = await runExperimentStep(s, opts)
-          for (const error of cell.teardownErrors)
-            errors.push({ engineId: s.engineId, target: s.target, error: `teardown ${error}` })
-          results.push(cell)
-        }
-      } catch (err) {
+      const note = (error: string): void => {
+        errors.push({ engineId: s.engineId, target: s.target, error })
+      }
+      const guarded = await runLivenessGuarded<ArenaCellOutcome & { teardownErrors?: readonly string[] }>({
+        target: s.target,
+        url: targetBaseUrl(opts, s.target),
+        healthPath: opts.healthPath,
+        restartHook: opts.restartHook,
+        run: async () => (s.benchCmd !== null ? runStep(s) : runExperimentStep(s, opts)),
+        connRefusedOf: cell => cell.connRefused ?? 0,
+      })
+      for (const n of guarded.notes) {
+        console.error(`[arena-race] ${s.engineId}@${s.target}: ${n}`)
+        note(n)
+      }
+      let cell: ArenaCellOutcome
+      if ('value' in guarded.outcome) {
+        for (const error of guarded.outcome.value.teardownErrors ?? []) note(`teardown ${error}`)
+        cell = guarded.outcome.value
+      } else {
+        const err = guarded.outcome.error
         if (err instanceof ArenaUsageError) throw err
         const msg = err instanceof Error ? err.message : String(err)
         console.error(`${s.engineId}@${s.target}: cell failed cleanly (${msg}); continuing race`)
-        errors.push({ engineId: s.engineId, target: s.target, error: msg })
-        for (const error of err instanceof ArenaCellFailure ? err.teardownErrors : [])
-          errors.push({ engineId: s.engineId, target: s.target, error: `teardown ${error}` })
+        note(msg)
+        for (const error of err instanceof ArenaCellFailure ? err.teardownErrors : []) note(`teardown ${error}`)
         const spent = err instanceof ArenaCellFailure ? err.spendUsd : 0
-        results.push(failedCellResult(s, (Date.now() - started) / 1000, spent))
+        cell = failedCellResult(s, (Date.now() - started) / 1000, spent)
       }
+      results.push(guarded.died ? markTargetDied(cell) : cell)
       checkpoint(false)
     }
     const rows = checkpoint(true)
-    console.log(formatArenaScorecard(rows))
-    return arenaExitCode(rows)
+    const fairness = evaluateArenaFairness(results, opts.twins)
+    console.log(formatArenaScorecard(rows, fairness))
+    return arenaExitCode(rows, fairness)
   } catch (err) {
     console.error(`arena-race: ${(err as Error).message}`)
     return err instanceof ArenaUsageError ? 2 : 1

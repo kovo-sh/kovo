@@ -645,7 +645,8 @@ describe('arena-race First-Contact Liveness preflight', () => {
 
   it('stops an unhealthy engine before burning later targets while healthy engines proceed', async () => {
     const { code, doc } = await race([])
-    assert.equal(code, 0)
+    // The preflight-skipped engine's cells are failed => COHORT_ASYMMETRY => INCONCLUSIVE race (exit 1).
+    assert.equal(code, 1)
     assert.equal(runs.dead, 1, 'only the preflight micro-run touched the dead engine')
     assert.equal(runs.alive, 4, 'healthy engine ran its preflight plus every target')
     const dead = doc.smokePreflight.find(p => p.engineId === 'arena-smoke-dead')
