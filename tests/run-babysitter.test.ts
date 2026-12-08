@@ -10,6 +10,13 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import {
+  cellTickSnapshot,
+  createArenaCellTick,
+  formatCellTick,
+  resolveCellTickSec,
+  type CellTickSnapshot,
+} from '../scripts/lib/arena-cell-tick.ts'
 
 type Rec = Record<string, any>
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -123,6 +130,124 @@ const ARENA_FAIL_LINE =
 const ARENA_PREMATURE_FP_LINE =
   '[arena-cluster] cell-done coding-swarm-high-coord@grafana-clean (kovo-worker-3): confirmed=0 fp=1 $0.07 (718s) status=premature'
 
+/** A healthy, progressing live tick; each pathology overrides one dimension. */
+const tick = (over: Partial<CellTickSnapshot> = {}): string =>
+  formatCellTick({
+    engineId: 'coding-swarm-high-coord',
+    target: 'grafana-clean',
+    elapsedSec: 240.7,
+    turns: 30,
+    proveCalls: 4,
+    confirmed: 1,
+    fp: 0,
+    rejected: 6,
+    exit127: 0,
+    topRejection: { code: 'missing_role_restriction_premise', count: 4 },
+    spendUsd: 0.1234,
+    ...over,
+  })
+
+describe('live [cell-tick] heartbeat contract (formatCellTick -> classifyLine)', () => {
+  it('formats the exact one-line heartbeat', () => {
+    assert.equal(
+      tick(),
+      '[cell-tick] coding-swarm-high-coord@grafana-clean t=240s turns=30 prove=4 conf=1 fp=0 rej=6 ' +
+        'exit127=0 topRej=missing_role_restriction_premise:4 spend=$0.1234',
+    )
+    assert.match(tick({ topRejection: null }), / topRej=none /)
+    assert.match(tick({ topRejection: { code: 'a b=c', count: 2 } }), / topRej=a_b_c:2 /)
+  })
+
+  it('returns null for healthy progressing ticks (and early quiet ticks)', () => {
+    assert.equal(bs.classifyLine(tick()), null)
+    assert.equal(bs.classifyLine(tick({ elapsedSec: 30, turns: 25, proveCalls: 0 })), null)
+    assert.equal(bs.classifyLine(tick({ exit127: 2 })), null)
+    assert.equal(bs.classifyLine(tick({ rejected: 40, confirmed: 2 })), null)
+  })
+
+  it('flags all four live pathologies', () => {
+    const cell = 'coding-swarm-high-coord@grafana-clean'
+    const cases: Array<[Partial<CellTickSnapshot>, string, string]> = [
+      [{ fp: 1 }, 'twin_fp', 'tick_fp=1'],
+      [{ exit127: 3 }, 'cell_stall', 'sandbox_exit127'],
+      [
+        { elapsedSec: 180, turns: 20, proveCalls: 0, confirmed: 0 },
+        'cell_stall',
+        'zero_prove_stall',
+      ],
+      [{ rejected: 15, confirmed: 0 }, 'cell_stall', 'dominant_reject_cliff'],
+    ]
+    for (const [over, kind, code] of cases) {
+      const line = tick(over)
+      assert.deepEqual(bs.classifyLine(line), { kind, code, line, cell }, code)
+    }
+  })
+
+  it('honors overridden thresholds (--max-exit127 / --stall-* / --reject-cliff)', () => {
+    const t = { maxExit127: 1, stallSec: 60, stallTurns: 5, rejectCliff: 50 }
+    assert.equal(bs.classifyLine(tick({ exit127: 1 }), t).code, 'sandbox_exit127')
+    assert.equal(
+      bs.classifyLine(tick({ elapsedSec: 61, turns: 5, proveCalls: 0 }), t).code,
+      'zero_prove_stall',
+    )
+    assert.equal(bs.classifyLine(tick({ rejected: 15, confirmed: 0 }), t), null)
+    const opts = bs.parseArgs(['--max-exit127', '1', '--stall-sec', '60', '--', 'true'])
+    assert.deepEqual(opts.tickThresholds, {
+      ...bs.CELL_TICK_THRESHOLDS,
+      maxExit127: 1,
+      stallSec: 60,
+    })
+    assert.throws(() => bs.parseArgs(['--reject-cliff', '0', '--', 'true']), /positive integer/)
+  })
+
+  it('folds host counters into a snapshot (fp only on clean twins)', () => {
+    const counters = {
+      'llm.calls': 7,
+      'kernel.prove_calls': 3,
+      'kernel.confirmed': 2,
+      'kernel.rejected.a': 1,
+      'kernel.rejected.b': 5,
+    }
+    const base = { engineId: 'e', target: 't', elapsedSec: 1, counters, exit127: 0, spendUsd: 0 }
+    const app = cellTickSnapshot({ ...base, cleanTwin: false })
+    assert.deepEqual(
+      [app.turns, app.proveCalls, app.confirmed, app.fp, app.rejected, app.topRejection],
+      [7, 3, 2, 0, 6, { code: 'b', count: 5 }],
+    )
+    assert.equal(cellTickSnapshot({ ...base, cleanTwin: true }).fp, 2)
+  })
+
+  it('KOVO_CELL_TICK_SEC: unset -> 30, 0 disables, garbage fails fast', () => {
+    assert.equal(resolveCellTickSec({}), 30)
+    assert.equal(resolveCellTickSec({ KOVO_CELL_TICK_SEC: '0' }), 0)
+    assert.equal(resolveCellTickSec({ KOVO_CELL_TICK_SEC: '5' }), 5)
+    assert.throws(() => resolveCellTickSec({ KOVO_CELL_TICK_SEC: 'abc' }), /KOVO_CELL_TICK_SEC/)
+  })
+
+  it('live ticker counts sandbox exit 127 and writes classifiable ticks until stopped', async () => {
+    const lines: string[] = []
+    const t = createArenaCellTick(
+      { engineId: 'e', target: 'twin-x', role: 'twin' },
+      { env: { KOVO_CELL_TICK_SEC: '0.02' }, write: l => lines.push(l) },
+    )
+    const counters = { 'llm.calls': 1, 'kernel.confirmed': 0 }
+    const rt = t.start({
+      sandbox: { execBash: async () => ({ exitCode: 127 }) },
+      telemetry: { spendUsd: () => 0.5 },
+      counters: () => counters,
+    } as any)
+    for (let i = 0; i < 3; i++) await rt.sandbox!.execBash({ command: 'x' } as any)
+    await new Promise(r => setTimeout(r, 60))
+    t.stop()
+    const n = lines.length
+    await new Promise(r => setTimeout(r, 50))
+    assert.equal(lines.length, n, 'no ticks after stop()')
+    const last = lines[n - 1]!
+    assert.match(last, /^\[cell-tick\] e@twin-x .* exit127=3 .* spend=\$0\.5000$/)
+    assert.equal(bs.classifyLine(last).code, 'sandbox_exit127')
+  })
+})
+
 describe('run-babysitter pure helpers', () => {
   it('classifies cell failures, twin FPs and structural codes; ignores green cells', () => {
     assert.equal(bs.classifyLine('[cell-done] cell=1 status=pass fp=0'), null)
@@ -188,9 +313,34 @@ describe('run-babysitter pure helpers', () => {
     )
   })
 
+  it('stops an active kovo-run-<tag>.scope unless the babysitter lives inside it', () => {
+    const seen: string[][] = []
+    const run = (active: boolean) => (cmd: string, args: string[]) => {
+      seen.push([cmd, ...args])
+      return { status: args[1] === 'is-active' ? (active ? 0 : 3) : 0 }
+    }
+    const outside = () => '0::/user.slice/user-1000.slice/user@1000.service/app.slice/x.scope'
+    assert.deepEqual(bs.stopRunScope('babysit-s1', { run: run(true), readSelfCgroup: outside }), {
+      unit: 'kovo-run-babysit-s1.scope',
+      stopped: true,
+      reason: 'stopped',
+    })
+    assert.deepEqual(seen.at(-1), ['systemctl', '--user', 'stop', 'kovo-run-babysit-s1.scope'])
+    assert.equal(
+      bs.stopRunScope('babysit-s1', { run: run(false), readSelfCgroup: outside }).reason,
+      'not_active',
+    )
+    const inside = () => '0::/user.slice/app.slice/kovo-run-babysit-s1.scope'
+    assert.equal(
+      bs.stopRunScope('babysit-s1', { run: run(true), readSelfCgroup: inside }).reason,
+      'babysitter_inside_scope',
+    )
+  })
+
   it('remote sweep script is tag-scoped and protects coding workers', () => {
     const s = bs.buildRemoteSweepScript('babysit-abc-1', '/runs/r1')
     assert.match(s, /KOVO_RUN_TAG=\$tag/)
+    assert.match(s, /systemctl --user stop 'kovo-run-babysit-abc-1\.scope'/)
     assert.match(s, /\*kovo-dispatch\*\|\*dispatch-worker\*\|\*claude\*\) continue/)
     assert.throws(() => bs.buildRemoteSweepScript("x'; rm -rf ~", ''))
     assert.ok(
@@ -332,6 +482,22 @@ describe('run-babysitter end-to-end (dummy multi-cell child, stub babysitter)', 
       assert.doesNotMatch(readFileSync(r.report.attempts[0].logPath, 'utf8'), /cell=2/)
     })
   }
+
+  it('live `[cell-tick]` zero_prove_stall -> immediate mid-cell wake + surgical abort', async () => {
+    const dir = setup()
+    const line = tick({ elapsedSec: 200, turns: 25, proveCalls: 0, confirmed: 0 })
+    const r = await runBabysitter(dir, 'arena', [], {
+      STUB_VERDICT: 'ABORT_SYSTEMIC',
+      CHILD_FIRST_LINE: line,
+    })
+    assert.equal(r.code, bs.ABORT_EXIT_CODE)
+    assert.ok(r.ms < 15000, `woke mid-cell (${r.ms}ms)`)
+    assert.equal(calls(dir)[0].trigger, 'cell_stall')
+    const a = r.report.attempts[0]
+    assert.equal(a.anomalies[0].code, 'zero_prove_stall')
+    assert.equal(a.anomalies[0].cell, 'coding-swarm-high-coord@grafana-clean')
+    assert.equal(a.abort.scope.reason, 'not_active')
+  })
 
   it('isolated flake CONTINUE -> run finishes cleanly, no abort', async () => {
     const dir = setup()

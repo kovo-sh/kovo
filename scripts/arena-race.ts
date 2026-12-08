@@ -47,6 +47,7 @@ import type {
   RuntimeWireTemplate,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { createArenaCellTick } from './lib/arena-cell-tick.ts'
 import { hostCellStop, type CellHostStop } from './lib/arena-host-coverage.ts'
 import {
   arenaExitCode,
@@ -270,12 +271,8 @@ function normalizeTemplates(raw: unknown): RuntimeWireTemplate[] {
     if (!item || typeof item !== 'object') continue
     const rec = item as Record<string, unknown>
     const method = typeof rec.method === 'string' ? rec.method.toUpperCase() : 'GET'
-    const pathTemplate =
-      typeof rec.pathTemplate === 'string'
-        ? rec.pathTemplate
-        : typeof rec.path === 'string'
-          ? rec.path
-          : null
+    const rawPath = typeof rec.pathTemplate === 'string' ? rec.pathTemplate : rec.path
+    const pathTemplate = typeof rawPath === 'string' ? rawPath : null
     if (!pathTemplate) continue
     out.push({
       method,
@@ -290,9 +287,8 @@ function normalizeTemplates(raw: unknown): RuntimeWireTemplate[] {
 export function loadTemplatesForTarget(opts: ArenaOptions, target: string): RuntimeWireTemplate[] {
   if (!opts.templatesJson) return []
   const filePath = resolve(opts.templatesJson)
-  if (!existsSync(filePath)) {
+  if (!existsSync(filePath))
     throw new ArenaUsageError(`--templates-json not found: ${opts.templatesJson}`)
-  }
   const parsed: unknown = JSON.parse(readFileSync(filePath, 'utf8'))
   if (Array.isArray(parsed)) return normalizeTemplates(parsed)
   if (parsed && typeof parsed === 'object') {
@@ -535,6 +531,7 @@ export async function runExperimentStep(
   const seedTemplates = loadTemplatesForTarget(opts, step.target)
   const dataDir = resolveDataDirForRun(opts)
   const cellId = `${step.engineId}@${step.target}`
+  const tick = createArenaCellTick(step) // live `[cell-tick]` heartbeat; env validated before any binding
   const transcriptRoot = cellTranscriptDir(opts, cellId)
   const transcript = createArenaTranscriptSink({
     directory: transcriptRoot.dir,
@@ -555,7 +552,7 @@ export async function runExperimentStep(
   // The projection lives in a per-cell temp dir (never inside `--repo-dir`) removed once the runtime is disposed.
   const surfaceDir = mkdtempSync(join(tmpdir(), 'kovo-arena-surface-'))
   const refused = countConnRefused(rt.broker)
-  const cellRt = { ...rt, broker: refused.broker }
+  const cellRt = tick.start({ ...rt, broker: refused.broker })
   type CellRun = { result: KovoEngineResult; counters: Record<string, number>; stop: CellHostStop }
   type CellOutcome = Readonly<CellRun> | { readonly error: unknown }
   let outcome: CellOutcome
@@ -588,6 +585,7 @@ export async function runExperimentStep(
   }
   const spentBeforeTeardown = rt.telemetry.spendUsd()
   const teardownErrors = await runCellTeardown(cellId, [
+    ['cell tick', () => tick.stop()],
     // Dispose the exact runtime handed to the engine (closure-bound; only its broker is wrapped).
     ['dispose', () => cellRt.dispose()],
     ['transcript close', () => transcript.close()],
