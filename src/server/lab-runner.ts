@@ -537,54 +537,22 @@ export class LabRunner extends LabRunnerBase {
       throw new Error(`Lab repository directory does not exist: ${params.repoDir}`)
     }
 
+    // Per-run single-flight claimed before any await (an active run is relaunched below); `finally` releases it.
+    if (this.supervisor.isBooting(params.runId)) {
+      throw new Error(`Lab run ${params.runId} is already booting; a concurrent startLabTarget is refused.`)
+    }
+    this.supervisor.markBooting(params.runId)
     const labConfig: LabConfig = params.labConfig ?? {}
     const containerUser = resolveLabContainerUser(this.env)
-
-    // Strict pre-launch validation BEFORE touching Docker or creating any networks/containers!
-    const safeComposeEnv = this.env !== process.env ? this.env : {}
-    const composeDocument = await parseLabCompose(params, labConfig, safeComposeEnv)
-    const { primaryService, sidecarServices } = resolveLabStackServices({
-      labConfig,
-      composeDocument,
-      env: safeComposeEnv,
-    })
-
-    if (this.supervisor.hasActiveRun(params.runId)) {
-      await this.stopLabTarget(params.runId)
-    }
-
-    // Guard against concurrent recoverAll() reaping containers while this run is mid-boot (H4).
-    this.supervisor.markBooting(params.runId)
-
-    // The implicit single-service stack pre-fills `:8080` + `/health`; only real configuration counts as explicit.
-    const implicitStack = !composeDocument && !labConfig.services?.length
-    const explicitPort = implicitStack ? labConfig.internalPort : primaryService.internalPort ?? labConfig.internalPort
-    const explicitHealthPath = implicitStack
-      ? labConfig.healthPath
-      : primaryService.healthPath ?? deriveHealthPathFromHealthcheck(primaryService.healthcheck) ?? labConfig.healthPath
-    let internalPort = explicitPort ?? LAB_PORT_ENV_DEFAULT
-    let healthPath = explicitHealthPath ?? LAB_HEALTH_PATH_CANDIDATES[0]
-    const runSlug = params.runId.replace(/[^a-z0-9]/gi, '').slice(0, 8).toLowerCase() || 'run'
-    const shortRand = createHash('sha256').update(`${params.runId}:${randomUUID()}`).digest('hex').slice(0, 8)
-    const networkName = `kovo-lab-${runSlug}-${shortRand}`
-
-    const staged = stageSanitizedRepo(realpathSync(params.repoDir), LAB_PATHS.repoPrefix)
-    const sanitizedRepoDir = staged.dir
-    labRunEvent(params.storage, params.runId, 'lab.sandbox_staged', 'Repo staged on disk-backed CoW scratch', staged.detail)
-
-    const { telemetryDir, ownsTelemetryDir, ephemeralTelemetryDir } = provisionRunTelemetryDir({
-      iastEnabled: labConfig.iastEnabled,
-      baseTelemetryDir: params.telemetryDir,
-      runId: params.runId,
-      containerUser,
-    })
-
-    const proxyDir = createLabProxyDir(params.runId, containerUser)
-    const proxyContainerName = `kovo-lab-proxy-${shortRand}`
-    const socketMode = labProxySocketMode(containerUser)
-
+    // Run-scoped cleanup only once any previous stack for this runId is stopped (never reap a live run's resources).
+    let stackStarted = false
+    let sanitizedRepoDir: string | undefined
+    let telemetry: ReturnType<typeof provisionRunTelemetryDir> | undefined
+    let proxyDir: string | undefined
     let networkCreated = false
     let proxyStarted = false
+    let networkName = ''
+    let proxyContainerName = ''
     const containerNames: string[] = []
     const containerIds: string[] = []
     const builtImages: string[] = []
@@ -592,6 +560,36 @@ export class LabRunner extends LabRunnerBase {
     let forwarder: TcpServer | undefined
 
     try {
+      // Strict pre-launch validation BEFORE touching Docker or creating any networks/containers!
+      const safeComposeEnv = this.env !== process.env ? this.env : {}
+      const composeDocument = await parseLabCompose(params, labConfig, safeComposeEnv)
+      const { primaryService, sidecarServices } = resolveLabStackServices({ labConfig, composeDocument, env: safeComposeEnv })
+      if (this.supervisor.hasActiveRun(params.runId)) {
+        await this.stopLabTarget(params.runId)
+      }
+      stackStarted = true
+      // The implicit single-service stack pre-fills `:8080` + `/health`; only real configuration counts as explicit.
+      const implicitStack = !composeDocument && !labConfig.services?.length
+      const explicitPort = implicitStack ? labConfig.internalPort : primaryService.internalPort ?? labConfig.internalPort
+      const explicitHealthPath = implicitStack
+        ? labConfig.healthPath
+        : primaryService.healthPath ?? deriveHealthPathFromHealthcheck(primaryService.healthcheck) ?? labConfig.healthPath
+      let internalPort = explicitPort ?? LAB_PORT_ENV_DEFAULT
+      let healthPath = explicitHealthPath ?? LAB_HEALTH_PATH_CANDIDATES[0]
+      const runSlug = params.runId.replace(/[^a-z0-9]/gi, '').slice(0, 8).toLowerCase() || 'run'
+      const shortRand = createHash('sha256').update(`${params.runId}:${randomUUID()}`).digest('hex').slice(0, 8)
+      networkName = `kovo-lab-${runSlug}-${shortRand}`
+      const staged = stageSanitizedRepo(realpathSync(params.repoDir), LAB_PATHS.repoPrefix)
+      sanitizedRepoDir = staged.dir
+      labRunEvent(params.storage, params.runId, 'lab.sandbox_staged', 'Repo staged on disk-backed CoW scratch', staged.detail)
+      telemetry = provisionRunTelemetryDir({
+        iastEnabled: labConfig.iastEnabled, baseTelemetryDir: params.telemetryDir, runId: params.runId, containerUser,
+      })
+      const { telemetryDir, ownsTelemetryDir } = telemetry
+      proxyDir = createLabProxyDir(params.runId, containerUser)
+      proxyContainerName = `kovo-lab-proxy-${shortRand}`
+      const socketMode = labProxySocketMode(containerUser)
+
       this.launchProfiles.set(params.runId, {
         buildNetworkMode: params.buildNetworkMode ?? 'none',
         ...(params.fsSentinelMount ? { fsSentinelMount: params.fsSentinelMount } : {}),
@@ -754,6 +752,7 @@ export class LabRunner extends LabRunnerBase {
 
       return handle
     } catch (err) {
+      if (!stackStarted) throw err
       if (forwarder) {
         await new Promise<void>(res => forwarder!.close(() => res())).catch(() => undefined)
       }
@@ -773,7 +772,7 @@ export class LabRunner extends LabRunnerBase {
       })
       safeRemoveLabTempDir(sanitizedRepoDir, [LAB_PATHS.repoPrefix])
       safeRemoveLabTempDir(proxyDir, [LAB_PATHS.proxyPrefix])
-      if (ephemeralTelemetryDir && telemetryDir) safeRemoveLabTempDir(telemetryDir)
+      if (telemetry?.ephemeralTelemetryDir && telemetry.telemetryDir) safeRemoveLabTempDir(telemetry.telemetryDir)
       removeLabRunRecord(this.stateDir, params.runId)
       this.launchProfiles.delete(params.runId)
       forgetLabProvisioning(params.runId)
