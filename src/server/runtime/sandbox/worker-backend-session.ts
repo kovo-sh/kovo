@@ -611,7 +611,8 @@ class WorkerSessionChannel {
       this.releaseAll()
       return
     }
-    if (recycled && activePool) {
+    // Only a container the shared pool created may return to it; an unparked cold one is destroyed below.
+    if (recycled && this.s.pooled && activePool) {
       const kept = await activePool.release(name)
       if (kept) {
         this.s.pooledContainers.delete(name)

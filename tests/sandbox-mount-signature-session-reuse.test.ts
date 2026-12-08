@@ -36,7 +36,7 @@ interface Harness {
   createArgs: Map<string, string[]>
 }
 
-function harness(t: test.TestContext): Harness {
+function harness(t: test.TestContext, opts: { hangOnStop?: boolean } = {}): Harness {
   const states = new Map<string, string>()
   const stopHooks = new Map<string, () => void>()
   const h: Omit<Harness, 'backend'> = {
@@ -57,7 +57,7 @@ function harness(t: test.TestContext): Harness {
       return `${states.get(name) ?? 'missing'}\n`
     } else if (verb === 'stop') {
       states.set(name, 'exited')
-      stopHooks.get(name)?.()
+      if (!opts.hangOnStop) stopHooks.get(name)?.()
     } else if (verb === 'rm') {
       for (const arg of args.slice(2).filter(a => !a.startsWith('-'))) {
         states.delete(arg)
@@ -84,7 +84,8 @@ function harness(t: test.TestContext): Harness {
       child.emit('close', 0)
     }
     child.kill = () => {
-      finish()
+      // hangOnStop: the attached child outlives stop + kill (the 2s stop race misses).
+      if (!opts.hangOnStop) finish()
       return true
     }
     stopHooks.set(name, finish)
@@ -195,4 +196,51 @@ test('warm session reuse: no run scope or KOVO_WARM_WORKERS=0 never parks', asyn
     assert.equal(h.created.length, 2)
     assert.deepEqual(h.removed, h.created)
   }
+})
+
+test('cold mount-signature session whose stop race misses is destroyed, never handed to the shared warm pool', async t => {
+  using _env = withEnv({ KOVO_WARM_WORKERS: undefined, KOVO_WARM_SLOTS: '4' })
+  const h = harness(t, { hangOnStop: true })
+  const dirs = mountDirs(t)
+  // An installed run warm pool gives the cold session an `activePool` it must never release into.
+  h.backend.setWarmPoolPolicy('run-race:gen1')
+  const slots = (
+    h.backend as unknown as {
+      warmPools: Map<string, { pool: { release(n: string): Promise<boolean> } }>
+    }
+  ).warmPools
+  const pool = slots.get('run-race:gen1')!.pool
+  const released: string[] = []
+  const realRelease = pool.release.bind(pool)
+  pool.release = async name => {
+    released.push(name)
+    return realRelease(name)
+  }
+  const opts = { runId: 'run-race', reposDir: dirs.reposDir, rpcMountDir: dirs.rpcMountDir }
+  const leases = () =>
+    [
+      ...(
+        h.backend as unknown as { runRepoSnapshots: Map<string, { activeLeases: number }> }
+      ).runRepoSnapshots.values(),
+    ].map(lease => lease.activeLeases)
+
+  const session = await h.backend.openSession('asgn-race', AbortSignal.timeout(10_000), opts)
+  const cold = h.spawned[0]!
+  assert.ok(
+    h.createArgs.get(cold)?.some(a => a.includes('target=/kovo-rpc')),
+    'cold per-session container',
+  )
+  assert.deepEqual(leases(), [1], 'the cold session holds the run repo-snapshot lease')
+  await session.close()
+
+  assert.deepEqual(released, [], 'a cold container is never handed to activePool.release()')
+  assert.ok(
+    h.removed.includes(cold),
+    'the unparked cold container is removed, not kept by the shared pool',
+  )
+  assert.deepEqual(leases(), [0], 'releaseAll() returned the repo-snapshot lease')
+
+  const next = await h.backend.openSession('asgn-race-2', AbortSignal.timeout(10_000), opts)
+  assert.notEqual(h.spawned[1], cold, 'a later session never reuses the cold container')
+  void next.close()
 })
