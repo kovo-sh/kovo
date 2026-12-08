@@ -11,6 +11,7 @@
  * `RequestCompiler`, so a nested slot is written with Invariant I1 (operation identity) enforced.
  */
 import type { BooleanPairStyle } from '../../proof-receipt.ts'
+import { booleanPairBaseValueRejection } from '../../kernel/support/boolean-pair.ts'
 import { resolveEntitySlots } from '../../protocol/entity-slot.ts'
 import {
   compileVariant,
@@ -259,6 +260,8 @@ export function extractFloorBooleanBaseAndStyle(
     : sample.includes('"')
       ? 'double_quote'
       : 'numeric'
+  // Same fail-closed scalar base guard as the agentic mint (mode parity): no query-DSL clause bases.
+  if (booleanPairBaseValueRejection(strippedBase, style)) return null
   return { baseValue: strippedBase, style, carrier, ...(slotPath ? { slotPath } : {}) }
 }
 

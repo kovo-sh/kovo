@@ -40,6 +40,7 @@ import type {
   QueryDiffVulnClass,
 } from '../../kernel/oracles/query-differential.ts'
 import {
+  booleanPairBaseValueRejection,
   mintHostBooleanPair,
   verifyBooleanArmBaseParity,
   type BooleanPairStyle,
@@ -1529,6 +1530,14 @@ export class CodingProveHost {
           typeof mintOpts?.style === 'string' && ALLOWED_BOOLEAN_STYLES.has(mintOpts.style)
             ? (mintOpts.style as BooleanPairStyle)
             : 'numeric'
+        const baseRejection = booleanPairBaseValueRejection(baseValue, style)
+        if (baseRejection) {
+          throw new ProveSandboxApiMisuseError(
+            `kovo.mint("booleanPair"): baseValue rejected (${baseRejection}); pass the plain scalar data literal ` +
+              `the parameter normally carries (a finite number for style "numeric"), never a query-DSL filter clause`,
+            'kovo.mint("booleanPair", { baseValue: "42", style: "numeric" | "single_quote" | "double_quote", param? })',
+          )
+        }
         const param = typeof mintOpts?.param === 'string' ? mintOpts.param : null
         const rec = this.mintBooleanPairRecord(state, usedPlaintexts, {
           baseValue,

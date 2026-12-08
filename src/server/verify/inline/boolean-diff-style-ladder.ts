@@ -3,7 +3,11 @@
  * (`ctx.prove.booleanDiff` / `ctx.prove.timingDiff`).
  */
 import booleanDiffStylesJson from './boolean-diff-styles.data.json' with { type: 'json' }
-import { mintHostBooleanPair, type BooleanPairStyle } from '../../kernel/support/boolean-pair.ts'
+import {
+  booleanPairBaseValueRejection,
+  mintHostBooleanPair,
+  type BooleanPairStyle,
+} from '../../kernel/support/boolean-pair.ts'
 import {
   normalizeStructuralTokens,
   structuralDiffNormalized,
@@ -474,6 +478,20 @@ export function prepareBooleanCandidate(
 ):
   | { ok: true; plan: PreparedDifferentialPlan; style: BooleanPairStyle }
   | { ok: false; response: Record<string, unknown> } {
+  const baseRejection = booleanPairBaseValueRejection(baseVal, style)
+  if (baseRejection) {
+    return {
+      ok: false,
+      response: rejectDifferential(
+        host,
+        'boolean',
+        'boolean_base_mismatch',
+        baseRejection,
+        `Boolean base value is not a plain scalar literal for style "${style}" (${baseRejection}); ` +
+          'pass the plain data value the parameter normally carries, never a query-DSL filter clause.',
+      ),
+    }
+  }
   const mintBinding = proveMintBinding(host)
   const booleanPair = mintHostBooleanPair(baseVal, {
     style,
@@ -601,9 +619,12 @@ export async function probeBooleanStyleLadder(
     baseLadder,
     contextVariants.map(v => v.kind),
   )
-  const ladder: readonly BooleanPairStyle[] = preferredStyle
+  const orderedLadder: readonly BooleanPairStyle[] = preferredStyle
     ? [preferredStyle, ...contextualLadder.filter(s => s !== preferredStyle)]
     : contextualLadder
+  // Styles whose scalar base guard rejects `baseVal` are skipped; when none admit it, the first rejects.
+  const admissible = orderedLadder.filter(s => booleanPairBaseValueRejection(baseVal, s) === null)
+  const ladder = admissible.length > 0 ? admissible : orderedLadder
   const candidateMatrix: BooleanPairCandidateEntry[] = []
   const ladderSummary: Array<Record<string, unknown>> = []
   const twoXx: Array<{

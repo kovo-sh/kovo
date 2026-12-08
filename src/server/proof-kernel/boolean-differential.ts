@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { flattenJson, isBooleanDifferentialEchoOnly } from './reflection.ts'
 import { jsonParamHits, legacyLeafKey, maskJsonLeaf, maskRawJsonLeaf, parseIndexedJsonPath, type JsonPathSegment } from './json-leaf-path.ts'
 import type { ImpactAssessment, ImpactStep } from '../oracle-invariants.ts'
+import { booleanBaseClauseRejection } from '../kernel/support/boolean-base-scalar.ts'
 import type {
   BooleanPairArm, BooleanPairStyle, HostMintedBooleanPairChallenge,
   HostMintedOracle, ReceiptTranscriptEntry,
@@ -466,6 +467,7 @@ export function verifyBooleanTriangleBinding(input: {
   }
   if (bVal === null || vA === null || vB === null || !bVal.trim()) return fail('base_binding', `Non-empty "${param}" required uniquely in all 3 arms.`)
   if (canonicalPredicateSkeleton(bVal) || parseBooleanPredicateCore(bVal, true, true, bVal)) return fail('predicate', 'Baseline must be non-predicate.')
+  if (booleanBaseClauseRejection(bVal)) return fail('base_binding', 'Baseline must be a scalar literal, not a query clause.')
   if (hostPair && (bVal !== hostPair.baseValue || !pairDir(hostPair, vA, vB))) return fail('base_binding', `"${param}" != host-minted boolean pair.`)
   const pA = canonicalPredicateSkeleton(vA), pB = canonicalPredicateSkeleton(vB)
   if (!pA || !pB || pA.truth === pB.truth) return fail('predicate', 'Arms must carry opposite, explicit non-empty-base boolean predicate expressions.')

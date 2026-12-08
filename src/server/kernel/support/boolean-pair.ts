@@ -8,6 +8,9 @@
  */
 import { verifyBooleanArmBaseParityCore } from '../../proof-kernel/boolean-differential.ts'
 import type { HostMintedBooleanPairChallenge } from '../../proof-receipt.ts'
+import { booleanPairBaseValueRejection } from './boolean-base-scalar.ts'
+
+export { booleanPairBaseValueRejection }
 
 export type BooleanPairStyle = 'numeric' | 'single_quote' | 'double_quote'
 
@@ -35,7 +38,7 @@ export interface BooleanPairMintOracle {
  * R4-C-1 / R3-C-4: Mint a host-owned boolean predicate pair bound to a non-empty `baseValue` through the
  * kernel oracle seam (e.g. `defaultHostMintedOracle`) so the minted pair is registered in the kernel
  * oracle; the oracle enforces the equal-length, same-character-multiset digit-permutation invariants.
- * Fails closed on an empty / non-string base value or a missing oracle (no unregistered fallback mint).
+ * Fails closed on an empty / non-scalar base value or a missing oracle (no unregistered fallback mint).
  */
 export function mintHostBooleanPair(
   baseValue: string,
@@ -48,6 +51,13 @@ export function mintHostBooleanPair(
     throw new Error('mintHostBooleanPair requires the kernel host-minted oracle (unregistered standalone boolean pairs are forbidden).')
   }
   const style: BooleanPairStyle = options.style ?? 'numeric'
+  const rejected = booleanPairBaseValueRejection(baseValue, style)
+  if (rejected) {
+    throw new Error(
+      `mintHostBooleanPair rejected baseValue (${rejected}): pass a plain scalar data literal matching style "${style}", ` +
+        'never a query-DSL filter clause.',
+    )
+  }
   return options.oracle.mintBooleanPair(baseValue, {
     style,
     ...(options.param !== undefined ? { param: options.param } : {}),

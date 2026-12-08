@@ -6,8 +6,8 @@
     "maxFileBytes": 35840
   },
   "totals": {
-    "manifestFiles": 102,
-    "totalBytes": 2890034,
+    "manifestFiles": 103,
+    "totalBytes": 2892128,
     "over35KB": 11,
     "over160CharLines": 477,
     "is2xxCopies": 0,
@@ -455,8 +455,15 @@
       "is2xxCopies": 0,
       "deniedStatusCopies": 0
     },
+    "src/server/kernel/support/boolean-base-scalar.ts": {
+      "bytes": 1482,
+      "longLines": 0,
+      "maxLineLength": 131,
+      "is2xxCopies": 0,
+      "deniedStatusCopies": 0
+    },
     "src/server/kernel/support/boolean-pair.ts": {
-      "bytes": 3205,
+      "bytes": 3605,
       "longLines": 0,
       "maxLineLength": 137,
       "is2xxCopies": 0,
@@ -582,7 +589,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/proof-kernel/boolean-differential.ts": {
-      "bytes": 35586,
+      "bytes": 35798,
       "longLines": 1,
       "maxLineLength": 265,
       "is2xxCopies": 0,
