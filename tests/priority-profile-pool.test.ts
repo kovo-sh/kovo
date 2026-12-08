@@ -23,8 +23,15 @@ import {
 } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import {
   createFailoverLlmPort,
+  LlmProfileHttpError,
   selectProfilePool,
 } from '../src/server/app/kovo-scan-runtime-llm-pool.ts'
+import { codingSwarmEngine } from '../src/server/engine/coding-swarm/minimal-engine.ts'
+import type {
+  MinimalSwarmRuntime,
+  SwarmLlmPort,
+  SwarmLlmResponse,
+} from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { LlmUpstreamHttpError } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   privateModelProfiles,
@@ -334,6 +341,94 @@ describe('createFailoverLlmPort', () => {
   })
 })
 
+describe('createFailoverLlmPort concurrent demotion + transient cooldown', () => {
+  const req = { messages: [{ role: 'user' as const, content: 'hi' }] }
+
+  /** Four-profile pool on a fake clock; `down` profiles throw the given error from their client. */
+  function clockedPool(down: Map<string, () => Error>) {
+    let clock = 1_000_000
+    const hits: string[] = []
+    const create = (config: RuntimeLlmProfileConfig): RuntimeLlmPort => ({
+      model: config.model,
+      calls: () => 0,
+      spendUsd: () => 0,
+      async complete() {
+        hits.push(config.model)
+        await new Promise(r => setTimeout(r, 1))
+        const fail = down.get(config.model)
+        if (fail) throw fail()
+        return okResponse(config.model)
+      },
+    })
+    const hops: number[] = []
+    const port = createFailoverLlmPort(['a', 'b', 'c', 'd'].map(fakeConfig), create, {
+      nowMs: () => clock,
+      onFailover: (_s, next) => hops.push(next),
+    })
+    return { port, hits, hops, advance: (ms: number) => (clock += ms) }
+  }
+
+  test('8 concurrent 429s on profile 0 advance the primary by exactly one, then 0 recovers', async () => {
+    const down = new Map([['a', () => new LlmUpstreamHttpError(429, 'HTTP 429')]])
+    const pool = clockedPool(down)
+    const outs = await Promise.all(Array.from({ length: 8 }, () => pool.port.complete(req)))
+    assert.deepEqual(new Set(outs.map(o => o.model)), new Set(['b']), 'every caller lands on b')
+    assert.deepEqual(new Set(pool.hops), new Set([1]), 'no caller ever skips to c / d')
+    assert.equal(pool.port.model, 'b', 'concurrent back-to-back 429s demote a (cooldown only)')
+    assert.ok(!pool.hits.includes('c') && !pool.hits.includes('d'))
+    down.delete('a')
+    pool.hits.length = 0
+    assert.equal((await pool.port.complete(req)).model, 'b', 'a is still cooling down')
+    assert.deepEqual(pool.hits, ['b'], 'a cooling profile is skipped, not re-probed')
+    pool.advance(30_000)
+    assert.equal(pool.port.model, 'a', 'the cooldown elapsed: the primary recovers to a')
+    assert.equal((await pool.port.complete(req)).model, 'a')
+  })
+
+  test('a provider Retry-After longer than the default cooldown is honored', async () => {
+    const down = new Map([['a', () => new LlmProfileHttpError(503, 'HTTP 503', 120_000)]])
+    const pool = clockedPool(down)
+    await Promise.all([pool.port.complete(req), pool.port.complete(req)])
+    down.delete('a')
+    pool.advance(60_000)
+    assert.equal(pool.port.model, 'b', 'still inside the provider Retry-After window')
+    pool.advance(60_000)
+    assert.equal((await pool.port.complete(req)).model, 'a')
+  })
+
+  test('HTTP 402 stays a run-wide demotion even after the transient cooldown window', async () => {
+    const down = new Map([['a', () => new LlmUpstreamHttpError(402, 'HTTP 402')]])
+    const pool = clockedPool(down)
+    await Promise.all(Array.from({ length: 4 }, () => pool.port.complete(req)))
+    down.delete('a')
+    pool.advance(3_600_000)
+    assert.equal(pool.port.model, 'b')
+    assert.equal((await pool.port.complete(req)).model, 'b')
+  })
+
+  test('a cooling-down profile is skipped mid-walk; a fully cooling pool still probes and propagates', async () => {
+    const down = new Map([
+      ['a', () => new LlmUpstreamHttpError(429, 'HTTP 429')],
+      ['b', () => new LlmUpstreamHttpError(429, 'HTTP 429')],
+    ])
+    const pool = clockedPool(down)
+    await Promise.all([pool.port.complete(req), pool.port.complete(req)])
+    assert.equal(pool.port.model, 'c', 'both a and b are cooling')
+    for (const m of ['c', 'd']) down.set(m, () => new LlmUpstreamHttpError(429, 'HTTP 429'))
+    await Promise.allSettled([pool.port.complete(req), pool.port.complete(req)])
+    pool.hits.length = 0
+    await assert.rejects(
+      pool.port.complete(req),
+      (e: unknown) => e instanceof LlmUpstreamHttpError && e.status === 429,
+    )
+    assert.equal(
+      pool.hits.length,
+      1,
+      'with every profile cooling, one probe then the error propagates',
+    )
+  })
+})
+
 type LoopbackHandler = (body: Record<string, unknown>, res: ServerResponse) => void
 
 /** Loopback mock LLM upstream recording every request body it receives. */
@@ -516,6 +611,170 @@ describe('createKovoScanRuntime loopback LLM transport', () => {
     } finally {
       rt.dispose()
     }
+  })
+})
+
+describe('upstream HTTP error diagnostics (profile + sanitized error code)', () => {
+  const req = { messages: [{ role: 'user' as const, content: 'hi' }] }
+  const KEY = 'sk-diagnostic-secret-key-0123456789'
+
+  for (const [status, type, code] of [
+    [403, 'permission_error', 'plan_ended'],
+    [402, 'billing_error', 'insufficient_quota'],
+    [429, 'rate_limit_error', 'rate_limit_exceeded'],
+  ] as const) {
+    test(`HTTP ${status} surfaces the profile name and ${type}/${code} without leaking secrets`, async () => {
+      const upstream = await loopbackLlm((_body, res) =>
+        sendJson(res, status, {
+          error: {
+            type,
+            code,
+            message: `prompt echo hi; key ${KEY}; Authorization: Bearer ${KEY}`,
+          },
+        }),
+      )
+      const rt = createKovoScanRuntime({
+        target: 'http://127.0.0.1:9',
+        llmConfig: {
+          ...baseProfile,
+          name: 'Primary Diagnostics',
+          endpoint: upstream.endpoint,
+          model: 'diag-model',
+          apiKey: KEY,
+        },
+        llmFetchImpl: realFetch,
+        llmSleepMs: async () => {},
+      })
+      try {
+        await assert.rejects(rt.llm!.complete(req), (e: unknown) => {
+          assert.ok(e instanceof LlmUpstreamHttpError)
+          assert.equal(e.status, status)
+          assert.match(
+            e.message,
+            new RegExp(`^LLM upstream Primary Diagnostics .*HTTP ${status} \\(${type}/${code}\\)$`),
+          )
+          assert.doesNotMatch(e.message, /sk-|Bearer|prompt echo|diagnostic-secret/)
+          return true
+        })
+      } finally {
+        rt.dispose()
+      }
+    })
+  }
+
+  test('a code echoing the key or free text is dropped; no name falls back to the model id', async () => {
+    const upstream = await loopbackLlm((_body, res) =>
+      sendJson(res, 403, { error: { type: 'bad key here', code: KEY } }),
+    )
+    const rt = createKovoScanRuntime({
+      target: 'http://127.0.0.1:9',
+      llmConfig: { ...baseProfile, endpoint: upstream.endpoint, model: 'diag-model', apiKey: KEY },
+      llmFetchImpl: realFetch,
+    })
+    try {
+      await assert.rejects(rt.llm!.complete(req), (e: unknown) => {
+        assert.ok(e instanceof LlmUpstreamHttpError)
+        assert.equal(e.message, 'LLM upstream diag-model rejected request with HTTP 403')
+        return true
+      })
+    } finally {
+      rt.dispose()
+    }
+  })
+})
+
+describe('coding-swarm-minimal isolates single-worker upstream LLM outages', () => {
+  const TARGET = 'http://app.test'
+  const done = (): SwarmLlmResponse => ({
+    text: 'done',
+    toolCalls: [],
+    finishReason: 'stop',
+    usage: { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, costUsd: 0 },
+    model: 'mock',
+  })
+
+  function swarmRuntime(failArea: (area: string) => Error | null) {
+    const counters = new Map<string, number>()
+    const llm: SwarmLlmPort = {
+      model: 'mock',
+      calls: () => 0,
+      spendUsd: () => 0,
+      async complete(r) {
+        const user = r.messages.find(m => m.role === 'user')?.content ?? ''
+        const err = failArea(/Your area lease: (\S+)/.exec(user)?.[1] ?? '?')
+        if (err) throw err
+        return done()
+      },
+    }
+    let sends = 0
+    const rt: MinimalSwarmRuntime = {
+      allowedOrigins: [TARGET],
+      llm,
+      personas: [
+        { id: 'alice', authenticated: true },
+        { id: 'anonymous', authenticated: false },
+      ],
+      broker: {
+        send: async () => ({
+          status: 200,
+          headers: { 'x-kovo-exchange-id': `ex-${++sends}` },
+          body: '{}',
+        }),
+        factLogCount: () => sends,
+      },
+      kernel: {
+        prove: async i => ({
+          confirmed: false,
+          oracle: i.oracle,
+          reasonCode: 'insufficient_evidence',
+        }),
+        listOracles: () => ['bola'],
+      },
+      vault: { listTemplates: () => [], roleDenialCount: () => 0 },
+      browser: { navigate: async () => ({ status: 200 }) },
+      repo: {
+        rootDir: '/repo',
+        readSlice: async () => '',
+        listFiles: async () => ['svc/api/a.ts', 'svc/web/b.ts', 'svc/jobs/c.ts'],
+      },
+      transcript: { recordTurn: () => {}, flush: async () => {} },
+      telemetry: {
+        recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
+        spendUsd: () => 0,
+        elapsedSec: () => 1,
+      },
+      surface: { read: () => null },
+    }
+    return { rt, counters }
+  }
+  const c = (m: Map<string, number>, k: string) => m.get(`coding_swarm_minimal.${k}`)
+
+  test('one worker hitting a pool-exhausted 429 is retired alone; the run degrades, not fails', async () => {
+    const f = swarmRuntime(area =>
+      area.endsWith('svc/web') ? new LlmUpstreamHttpError(429, 'HTTP 429') : null,
+    )
+    await codingSwarmEngine.run(f.rt, { target: TARGET, budgetUsd: 1 })
+    assert.equal(c(f.counters, 'worker.failed_isolated'), 1)
+    assert.equal(c(f.counters, 'worker.failed_isolated.http_429'), 1)
+    assert.equal(c(f.counters, 'stop.worker_degraded'), 1)
+    assert.equal(c(f.counters, 'stop.worker_failed'), undefined)
+  })
+
+  test('a total upstream outage and a non-failover HTTP 400 still fail the run closed', async () => {
+    const outage = swarmRuntime(() => new LlmUpstreamHttpError(503, 'HTTP 503'))
+    await assert.rejects(
+      codingSwarmEngine.run(outage.rt, { target: TARGET, budgetUsd: 1 }),
+      (e: unknown) => e instanceof AggregateError && /3 failure\(s\)/.test(e.message),
+    )
+    assert.equal(c(outage.counters, 'stop.worker_failed'), 1)
+    const rejected = swarmRuntime(area =>
+      area.endsWith('svc/web') ? new LlmUpstreamHttpError(400, 'HTTP 400') : null,
+    )
+    await assert.rejects(
+      codingSwarmEngine.run(rejected.rt, { target: TARGET, budgetUsd: 1 }),
+      AggregateError,
+    )
+    assert.equal(c(rejected.counters, 'worker.failed_isolated'), undefined)
   })
 })
 

@@ -70,7 +70,9 @@ import { normalizeRole, resolvePersonaIdentity, roleRank } from '../oracle-invar
 import type { ImpactStep, RoleName } from '../oracle-invariants.ts'
 import {
   createFailoverLlmPort,
+  readUpstreamErrorBody,
   resolveEnabledProfilesFromDataDir,
+  upstreamProfileHttpError,
 } from './kovo-scan-runtime-llm-pool.ts'
 import { LlmUpstreamHttpError } from '../core/ports/kovo-scan-runtime.ts'
 import { createRuntimeWebsocketSend } from './kovo-scan-runtime-ws.ts'
@@ -182,6 +184,8 @@ export interface RuntimeLlmPort {
 }
 
 export interface RuntimeLlmProfileConfig {
+  /** Operator-facing profile name, used only to label upstream failures (falls back to `model`). */
+  readonly name?: string
   readonly endpoint: string
   readonly model: string
   readonly protocol: 'responses' | 'chat-completions'
@@ -709,17 +713,16 @@ export function createOpenRouterLlmPort(
           throw lastErr
         }
         if (res.status === 429 || (res.status >= 500 && res.status <= 599)) {
-          const retryDelay = parseRetryAfterMs(res.headers.get('retry-after'), attempt)
-          lastErr = new LlmUpstreamHttpError(res.status, `LLM upstream returned HTTP ${res.status}`)
           if (attempt < LLM_RETRY_DEPTH) {
+            await res.body?.cancel()
             opts.onRetry?.(res.status, attempt + 1)
-            await sleep(retryDelay)
+            await sleep(parseRetryAfterMs(res.headers.get('retry-after'), attempt))
             continue
           }
-          throw lastErr
+          throw await upstreamProfileHttpError(config, res, 'returned')
         }
         if (!res.ok) {
-          const errText = res.status === 400 ? await res.text() : ''
+          const errText = await readUpstreamErrorBody(res)
           // Self-bounding: a stripped body carries no reasoning knobs, so it can never re-enter this branch.
           const stripped = reasoningUnsupportedRetryBody(config, body, res.status, errText)
           if (stripped !== null) {
@@ -728,8 +731,7 @@ export function createOpenRouterLlmPort(
             attempt -= 1
             continue
           }
-          const rejected = `LLM upstream rejected request with HTTP ${res.status}`
-          throw new LlmUpstreamHttpError(res.status, rejected)
+          throw await upstreamProfileHttpError(config, res, 'rejected request with', errText)
         }
         const parsed = (await res.json()) as Record<string, unknown>
         const out =
@@ -911,6 +913,7 @@ function resolveRuntimeLlm(
         onRetry: () => bump('llm.retries'),
       }),
     {
+      ...(opts.nowMs ? { nowMs: opts.nowMs } : {}),
       onFailover: () => bump('llm.profile_failovers'),
       beforeCall: spendUsd => {
         if (budgetUsd === undefined || spendUsd < budgetUsd) return
