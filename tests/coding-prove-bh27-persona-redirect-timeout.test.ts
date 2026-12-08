@@ -1,0 +1,166 @@
+import assert from 'node:assert/strict'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { after, describe, it } from 'node:test'
+import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
+
+const disposers: Array<() => Promise<void> | void> = []
+after(async () => {
+  for (const fn of disposers.reverse()) await fn()
+})
+
+async function startLoopback(
+  handler: (req: IncomingMessage, res: ServerResponse) => void,
+): Promise<{ origin: string; hits: string[] }> {
+  const hits: string[] = []
+  const srv = createServer((req, res) => {
+    req.resume()
+    req.on('end', () => {
+      hits.push(`${req.method} ${req.url}`)
+      handler(req, res)
+    })
+  })
+  await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
+  const addr = srv.address()
+  assert.ok(addr && typeof addr !== 'string')
+  disposers.push(() => new Promise<void>(resolve => srv.close(() => resolve())))
+  return { origin: `http://127.0.0.1:${addr.port}`, hits }
+}
+
+describe('BH27 phantom-persona identity laundering', () => {
+  it('hosted broker send fails closed on an unconfigured persona and lists valid ids', async () => {
+    const app = await startLoopback((_req, res) => res.writeHead(200).end('ok'))
+    const rt = createKovoScanRuntime({
+      target: app.origin,
+      personas: { alice: { headers: { 'x-session': 'tok-a' }, tenant: 't-a', role: 'member' } },
+    })
+    disposers.push(() => rt.dispose())
+
+    await assert.rejects(
+      () => rt.broker.send('tenant-b-admin', { method: 'GET', url: '/api/x' }),
+      (err: Error) =>
+        /unknown_persona/.test(err.message) && /valid: alice, anonymous/.test(err.message),
+    )
+    assert.equal(app.hits.length, 0, 'no request may go on the wire for an unknown persona')
+    assert.equal(rt.broker.factLogCount(), 0, 'no exchange may be recorded for an unknown persona')
+    assert.equal(rt.counters()['broker.unknown_persona_refused'], 1)
+
+    // Configured persona and explicit unauthenticated aliases still work.
+    assert.equal((await rt.broker.send('alice', { method: 'GET', url: '/a' })).status, 200)
+    for (const alias of ['anon', 'anonymous', 'unauthenticated']) {
+      assert.equal((await rt.broker.send(alias, { method: 'GET', url: '/a' })).status, 200)
+    }
+    assert.equal(app.hits.length, 4)
+  })
+
+  it('CodingProveHost refuses unknown personas before dispatch and never marks them authenticated', async () => {
+    const sent: string[] = []
+    const host = createCodingProveHost({
+      runId: 'bh27-persona',
+      targetOrigin: 'http://127.0.0.1:9',
+      personas: [{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true }],
+      send: async (persona: string) => {
+        sent.push(persona)
+        return { status: 200, headers: {}, body: '{}' }
+      },
+    })
+    const unknown = await host.runProofScript({
+      oracle: 'tenancy_canary',
+      script: `await kovo.http('tenant-b-admin', { method: 'GET', url: '/api/x' });`,
+    })
+    assert.equal(unknown.confirmed, false)
+    assert.equal(unknown.reasonCode, 'sandbox_api_misuse')
+    assert.match(unknown.hint ?? '', /unknown_persona/)
+    assert.deepEqual(sent, [], 'unknown persona must never reach the transport')
+
+    const alias = await host.runProofScript({
+      oracle: 'tenancy_canary',
+      script: `const r = await kovo.http('anon', { method: 'GET', url: '/api/x' }); if (r.status !== 200) throw new Error('x')`,
+    })
+    assert.notEqual(alias.reasonCode, 'sandbox_api_misuse')
+    assert.ok(sent.length > 0 && sent.every(p => p === 'anonymous'), 'alias canonicalised')
+  })
+})
+
+describe('BH27 redirect-hop exchange conflation', () => {
+  it('prove exchanges are single-hop: a 3xx is recorded with its own request, never the followed hop', async () => {
+    const app = await startLoopback((req, res) => {
+      if (req.url === '/api/admin/x') res.writeHead(302, { location: '/dashboard' }).end()
+      else res.writeHead(200, { 'content-type': 'application/json' }).end('{"page":"dashboard"}')
+    })
+    const rt = createKovoScanRuntime({ target: app.origin })
+    disposers.push(() => rt.dispose())
+    const out = await rt.kernel.runProofScript({
+      oracle: 'tenancy_canary',
+      targetPath: '/api/admin/x',
+      script: `
+        const r = await kovo.http('anonymous', { method: 'POST', url: '/api/admin/x', json: {} });
+        if (r.status !== 302) throw new Error('hop conflated: status ' + r.status);
+      `,
+    })
+    assert.notEqual(out.reasonCode, 'script_error', JSON.stringify(out))
+    assert.ok(
+      !app.hits.includes('GET /dashboard'),
+      'the prove host must not follow the redirect behind the recorded exchange',
+    )
+    // The hosted broker port keeps following redirects (each hop recorded separately in the fact log).
+    const followed = await rt.broker.send('anonymous', { method: 'POST', url: '/api/admin/x' })
+    assert.equal(followed.status, 200)
+    assert.ok(app.hits.includes('GET /dashboard'))
+  })
+})
+
+describe('BH27 timeout releases route lock with in-flight writes', () => {
+  it('aborts and drains in-flight sends before deferred cleanups and before the write lease is released', async () => {
+    const events: string[] = []
+    let inflightSignal: AbortSignal | undefined
+    const host = createCodingProveHost({
+      runId: 'bh27-timeout',
+      targetOrigin: 'http://127.0.0.1:9',
+      personas: [{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true }],
+      send: (_persona: string, req: RuntimeHttpRequest, signal: AbortSignal) => {
+        if (req.url.endsWith('/cleanup')) {
+          events.push('cleanup-send')
+          return Promise.resolve({ status: 204, headers: {}, body: '' })
+        }
+        if (req.url.endsWith('/second')) {
+          events.push('second-round-send')
+          return Promise.resolve({ status: 200, headers: {}, body: '{}' })
+        }
+        events.push('write-start')
+        inflightSignal = signal
+        // A slow write that ignores abort for a short while: the lease must still wait for it.
+        return new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => {
+            setTimeout(() => {
+              events.push('write-settled')
+              reject(new Error('aborted'))
+            }, 40)
+          })
+        })
+      },
+    })
+    const first = host.runProofScript({
+      oracle: 'tenancy_canary',
+      timeoutMs: 60,
+      targetPath: '/api/items/1',
+      script: `
+        kovo.defer(async () => { await kovo.http('alice', { method: 'DELETE', url: '/api/items/cleanup' }) });
+        await kovo.http('alice', { method: 'POST', url: '/api/items/1', json: {} });
+      `,
+    })
+    // Same route family, write mode: must queue behind the first round's lease.
+    await new Promise(r => setTimeout(r, 10))
+    const second = host.runProofScript({
+      oracle: 'tenancy_canary',
+      targetPath: '/api/items/2',
+      script: `await kovo.http('alice', { method: 'GET', url: '/api/items/second' });`,
+    })
+    const timedOut = await first
+    await second
+    assert.equal(timedOut.reasonCode, 'sandbox_timeout')
+    assert.equal(inflightSignal?.aborted, true, 'round signal aborted on timeout')
+    assert.deepEqual(events, ['write-start', 'write-settled', 'cleanup-send', 'second-round-send'])
+  })
+})
