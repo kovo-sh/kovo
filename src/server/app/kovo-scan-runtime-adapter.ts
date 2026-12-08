@@ -1307,7 +1307,10 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
   const origin = targetUrl.origin
   const { allowedOrigins, allowedOriginSet } = normalizeAllowedOrigins(origin, opts.allowedOrigins)
   const runId = opts.runId ?? `rt-${randomUUID()}`
-  const { egressPolicy, usingDefaultEgress, fetchImpl } = runtimeEgress(allowedOrigins, opts.fetchImpl)
+  const { egressPolicy, usingDefaultEgress, fetchImpl } = runtimeEgress(
+    allowedOrigins,
+    opts.fetchImpl,
+  )
   const now = opts.nowMs ?? Date.now
   const startedMs = now()
   const ownsBreaker = opts.originBudgetBreaker === undefined
