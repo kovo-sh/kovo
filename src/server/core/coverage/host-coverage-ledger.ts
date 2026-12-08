@@ -24,7 +24,11 @@
  *                       Route-IR routes), black-box saturation holds (dynamic discovery);
  *   blocked_fixed_point every worker quiescent and the remainder made zero progress (blocked prerequisites, or work
  *                       handed out and yielded back with no ledger progress since).
- * Zero-progress detection is structural (a ledger progress epoch), never a numeric attempt or turn cap.
+ * Zero-progress detection is structural (a ledger progress epoch), never a numeric attempt or turn cap. The epoch
+ * advances only on new knowledge (host seeds, a new surface / route / discovery species, a module inspection, a
+ * confirmation's expansion) — never on a worker-explored attempt shape, an open / transient retry, or a refuted
+ * attempt. Every non-terminal settle parks its exact key at the current epoch (an exact-signature witness), so an
+ * already-attempted row is re-dispatched only after the ledger learns something new.
  */
 import type {
   CoverageObligationSignature,
@@ -102,8 +106,8 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
   private readonly surfaces = new Map<string, CoverageSurface>()
   private readonly routes = new Set<string>()
   private readonly modules = new Map<string, CoverageSourceModule>()
-  /** Epoch at which each obligation entered `blocked_missing_prereq`; retryable once the ledger progresses. */
-  private readonly blockedAt = new Map<string, number>()
+  /** Epoch at which each non-terminal obligation was last attempted; claimable again once the ledger progresses. */
+  private readonly parkedAt = new Map<string, number>()
   private readonly listeners = new Set<() => void>()
   private saturation = new BlackBoxSaturationEstimator()
   private routeIrRecords = 0
@@ -119,7 +123,7 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     this.dynamicDiscovery = options.dynamicDiscovery
   }
 
-  /** Monotone progress epoch: bumps on a new obligation / surface / species, an outcome change, or an inspection. */
+  /** Monotone discovery epoch: bumps on a host-seeded obligation / surface / species, an inspection, or a confirm. */
   get epoch(): number {
     return this.progressEpoch
   }
@@ -344,14 +348,15 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
       ? { ...minted, outcome: resumed.outcome, attempts: resumed.attempts }
       : minted
     this.obligations.set(key, obligation)
-    if (obligation.outcome === 'blocked_missing_prereq') this.blockedAt.set(key, -1)
+    if (obligation.outcome === 'blocked_missing_prereq') this.parkedAt.set(key, -1)
     this.progress()
     return obligation
   }
 
   /**
    * Settle one classified attempt against exactly one key. Terminal outcomes are sticky witnesses (only an upgrade to
-   * `confirmed` replaces one); `confirmed` requires a host receipt id and triggers post-confirm expansion.
+   * `confirmed` replaces one); `confirmed` requires a host receipt id and triggers post-confirm expansion (progress).
+   * A non-terminal settle parks the key at the current epoch: it is not re-dispatched until the ledger progresses.
    */
   settle(
     key: string,
@@ -374,11 +379,12 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
       receiptId: nextOutcome === 'confirmed' ? (current.receiptId ?? receiptId) : null,
     }
     this.obligations.set(key, next)
-    if (nextOutcome === current.outcome) return next
-    if (nextOutcome === 'blocked_missing_prereq') this.blockedAt.set(key, this.progressEpoch + 1)
-    else this.blockedAt.delete(key)
-    if (nextOutcome === 'confirmed') this.expandConfirmed(next)
-    this.progress()
+    if (nextOutcome === 'confirmed' && current.outcome !== 'confirmed') {
+      this.expandConfirmed(next)
+      this.progress()
+    }
+    if (isTerminalOutcome(nextOutcome)) this.parkedAt.delete(key)
+    else this.parkedAt.set(key, this.progressEpoch)
     return next
   }
 
@@ -408,7 +414,8 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
 
   /**
    * Classify a host prove verdict (`classifyProveOutcome`) and settle it on the attempt's exact signature, minting an
-   * `attempt` obligation when the worker exercised a signature nothing seeded. `null` when the signature has no key.
+   * `attempt` obligation when the worker exercised a signature nothing seeded. A worker-explored shape is not new
+   * knowledge: minting it never advances the epoch (it is settled, hence parked, at once). `null` when unkeyable.
    */
   recordProveAttempt(
     signature: CoverageObligationSignature,
@@ -419,7 +426,8 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
       this.seedsRejected += 1
       return null
     }
-    if (!this.obligations.has(key)) this.register(signature, this.attemptTier(signature))
+    if (!this.obligations.has(key))
+      this.mint(signature, this.attemptTier(signature), 'attempt', null, null)
     const outcome = classifyProveOutcome(evidence)
     return this.settle(
       key,
@@ -515,14 +523,15 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     return this.dynamicDiscovery ? this.saturation.getStats() : null
   }
 
-  /** Every claimable work item, best tier first (obligations before modules within a tier), discovery last. */
+  /**
+   * Every claimable work item, best tier first (obligations before modules within a tier), discovery last. Pending /
+   * blocked rows already attempted at the current epoch are withheld (zero-progress fixed point, no re-dispatch).
+   */
   openWork(): readonly CoverageWorkItem[] {
-    const blockedRetry = [...this.obligations.values()].filter(
-      o =>
-        o.outcome === 'blocked_missing_prereq' &&
-        (this.blockedAt.get(o.key) ?? -1) < this.progressEpoch,
-    )
-    const obligations = [...this.frontier().pending, ...blockedRetry].sort(compareObligations)
+    const f = this.frontier()
+    const obligations = [...f.pending, ...f.blocked]
+      .filter(o => (this.parkedAt.get(o.key) ?? -1) < this.progressEpoch)
+      .sort(compareObligations)
     const modules = this.gatingModules().sort((a, b) => a.tier - b.tier || byString(a.rel, b.rel))
     const items: CoverageWorkItem[] = []
     let m = 0
@@ -592,7 +601,7 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     for (const m of s.sourceModules) ledger.modules.set(m.rel, m)
     for (const o of s.obligations) {
       ledger.obligations.set(o.key, o)
-      if (o.outcome === 'blocked_missing_prereq') ledger.blockedAt.set(o.key, -1)
+      if (o.outcome === 'blocked_missing_prereq') ledger.parkedAt.set(o.key, -1)
     }
     return ledger
   }
@@ -603,7 +612,7 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     this.surfaces.clear()
     this.routes.clear()
     this.modules.clear()
-    this.blockedAt.clear()
+    this.parkedAt.clear()
     this.listeners.clear()
     this.saturation.dispose()
   }

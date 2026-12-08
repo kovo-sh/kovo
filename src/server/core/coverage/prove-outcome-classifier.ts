@@ -28,14 +28,31 @@ type SettledClass = Exclude<ObligationOutcome, 'confirmed' | 'open'>
 
 /**
  * Closed table of host-minted rejection codes with a settled meaning. `enforced_control` rows are the host's
- * negative-edge settle reasons (`NegativeEdgeReason`); `missing_host_*` choreography omissions are deliberately
- * absent — the worker can fix its script, so the obligation stays `open`.
+ * negative-edge settle reasons (`NegativeEdgeReason`) plus the confirmation kernel's decisive-probe denials, which
+ * the kernel only reaches AFTER its control stage passed (tenancy: victim anchor / setup verified; RBAC: host-verified
+ * role premise) — so the host itself observed the target refusing this exact actor / operation. `not_applicable`
+ * rows are structural kernel verdicts that the oracle cannot apply to this signature (actor shares the victim's
+ * tenant, actor already holds the required role, no role restriction exists on the operation). `missing_host_*`
+ * choreography omissions, `sandbox_api_misuse`, and script errors are deliberately absent — the worker can fix its
+ * script, so the obligation stays `open`.
  */
 const REASON_CLASS: Readonly<Record<string, SettledClass>> = Object.freeze({
   invariant_enforced_hardened: 'enforced_control',
   control_blocked_cleanly: 'enforced_control',
   decoy_guard_verified: 'enforced_control',
+  control_denied_or_enforced: 'enforced_control',
+  enforced_control: 'enforced_control',
+  probe_not_ok_or_empty_data: 'enforced_control',
+  probe_not_ok: 'enforced_control',
+  probe_not_2xx: 'enforced_control',
+  probe_empty_data: 'enforced_control',
+  capability_unlock_after_not_ok: 'enforced_control',
+  cross_tenant_denial_not_role_premise: 'enforced_control',
 
+  not_applicable: 'not_applicable',
+  same_tenant_not_cross_tenant: 'not_applicable',
+  missing_role_restriction_premise: 'not_applicable',
+  actor_role_not_below_required: 'not_applicable',
   oracle_not_routable: 'not_applicable',
   counterfactual_unsupported: 'not_applicable',
   protocol_not_allowed: 'not_applicable',
