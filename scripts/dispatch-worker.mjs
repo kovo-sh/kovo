@@ -78,10 +78,21 @@ import { accessSync, closeSync, constants as fsConstants, existsSync, mkdirSync,
 import { tmpdir, totalmem } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { fileURLToPath, pathToFileURL } from 'node:url'
-import { kovoStateDir, readJson, reconcileRegistry, writeFileAtomic } from './sync-priorities.mjs'
+import { pathToFileURL } from 'node:url'
+import { kovoStateDir } from './sync-priorities.mjs'
 import { buildScopeArgs, createMemCap, DEFAULT_WORKER_MEM_MAX, memCapToken, MEM_TIERS, OOM_EXIT_CODE, parseMemSize, resolveMemCapConfig, WORKERS_SLICE } from './lib/worker-memcap.mjs'
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
+import {
+  HANDOFF_EXIT_CODE,
+  registerWorkerExit,
+  registerWorkerModel,
+  registerWorkerStart as registerWorkerStartImpl,
+  registryExitStatus,
+  SYNC_PRIORITIES_SCRIPT,
+  upsertWorkerRegistry,
+  workerRegistryKey,
+  workerRegistryPath,
+} from './lib/worker-registry.mjs'
 import { appendSafetyStopLedger, buildSafetyStopEntry, withDefensiveQaBanner } from './check-worker-brief.mjs'
 import { createSubagentInvocationCounter, SUBAGENT_PARALLELISM_LINES } from './lib/dispatch-subagent-velocity.mjs'
 import { createOpencodeResultCollector } from './lib/opencode-json-events.mjs'
@@ -98,7 +109,7 @@ import {
 export { createSubagentInvocationCounter, SUBAGENT_PARALLELISM_LINES }
 export { classifyDispatchOutcome, isTransientViolation }
 
-export const HANDOFF_EXIT_CODE = 42
+export { HANDOFF_EXIT_CODE }
 export const USAGE_EXIT_CODE = 2
 export const HANDOFF_FILENAME = '.kovo-handoff.json'
 export const DEFAULT_EXPECTED_MODEL = 'claude-opus-5-5'
@@ -1606,95 +1617,14 @@ export async function runDispatch(options, deps = {}) {
   return { ...res, logPath: log?.path ?? null, summary, subagents }
 }
 
-// ---------------------------------------------------------------------------
-// Worker registry (`${KOVO_STATE_DIR:-~/.config/kovo}/worker-registry.json`) + live
-// priorities sync. Feeds the AUTO:LIVE block rendered by scripts/sync-priorities.mjs.
-// Best-effort only: a registry or sync failure never blocks or fails a dispatch.
-// ---------------------------------------------------------------------------
-
-export const SYNC_PRIORITIES_SCRIPT = fileURLToPath(new URL('./sync-priorities.mjs', import.meta.url))
-
-export function workerRegistryPath(env = process.env) {
-  return join(kovoStateDir(env), 'worker-registry.json')
-}
-
-/** Map a dispatch exit code to a registry status. */
-export function registryExitStatus(exitCode, action) {
-  if (action === 'oom') return 'oom'
-  if (exitCode === 0) return 'done'
-  if (exitCode === HANDOFF_EXIT_CODE) return 'handoff'
-  return 'failed'
-}
-
-/** Atomically upsert `workers[key]` (after reconciling stale PIDs and pruning old entries). */
-export function upsertWorkerRegistry(path, key, patch, { now = Date.now(), isAlive } = {}) {
-  const reg = reconcileRegistry(readJson(path), { now, ...(isAlive ? { isAlive } : {}) })
-  reg.workers[key] = { ...reg.workers[key], ...patch, updatedAt: new Date(now).toISOString() }
-  writeFileAtomic(path, `${JSON.stringify(reg, null, 2)}\n`)
-  return reg.workers[key]
-}
+// Worker registry + live priorities sync live in scripts/lib/worker-registry.mjs (re-exported for callers).
+const registerWorkerStart = (info, deps) => registerWorkerStartImpl({ ...info, model: startModel(info.opts) }, deps)
+export { registerWorkerExit, registerWorkerModel, registerWorkerStart, registryExitStatus, upsertWorkerRegistry }
+export { SYNC_PRIORITIES_SCRIPT, workerRegistryKey, workerRegistryPath }
 
 function gitOut(cwd, args) {
   const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 5000 })
   return r.status === 0 ? r.stdout.trim() : null
-}
-
-function syncPrioritiesArgs(registryPath) {
-  return [SYNC_PRIORITIES_SCRIPT, '--quiet', '--registry', registryPath]
-}
-
-/** Record a worker start; returns a handle for `registerWorkerExit`, or null when disabled. */
-export function registerWorkerStart({ worktree, opts }, { env = process.env, stderr = process.stderr, spawnImpl = nodeSpawn } = {}) {
-  if (env.KOVO_WORKER_REGISTRY === '0') return null
-  if (env.NODE_TEST_CONTEXT && !env.KOVO_STATE_DIR) return null // hermetic: tests never touch the real registry
-  try {
-    const branch = gitOut(worktree, ['rev-parse', '--abbrev-ref', 'HEAD'])
-    if (!branch) return null // not a git worktree: nothing a stream table could track
-    const path = workerRegistryPath(env)
-    // Read-only research runs against shared checkouts: key them per-process and omit `branch`
-    // so they never overwrite or shadow the writer stream row for the same worktree/branch.
-    const research = opts.mode === 'research'
-    const stream = research ? `research:${basename(worktree)}:${process.pid}` : basename(worktree)
-    const startedAt = new Date().toISOString()
-    upsertWorkerRegistry(path, stream, {
-      stream, worktree, ...(research ? { checkoutBranch: branch } : { branch }), tier: opts.tier, mode: opts.mode, model: startModel(opts),
-      pid: process.pid, status: 'running', startedAt, exitCode: null, finishedAt: null, headSha: null,
-    })
-    const child = spawnImpl(process.execPath, syncPrioritiesArgs(path), { detached: true, stdio: ['ignore', 'ignore', 'inherit'], env })
-    child.on?.('error', () => {})
-    child.unref?.()
-    return { path, stream, worktree, env }
-  } catch (err) {
-    writeLine(stderr, `[dispatch-worker] worker registry start skipped: ${err?.message ?? err}`)
-    return null
-  }
-}
-
-/** Record the model a running worker switched to (e.g. the opencode fallback). */
-export function registerWorkerModel(handle, model, { stderr = process.stderr } = {}) {
-  if (!handle) return
-  try {
-    upsertWorkerRegistry(handle.path, handle.stream, { model })
-  } catch (err) {
-    writeLine(stderr, `[dispatch-worker] worker registry model skipped: ${err?.message ?? err}`)
-  }
-}
-
-/** Record a worker exit (done / handoff / failed) and synchronously refresh priorities.md. */
-export function registerWorkerExit(handle, exitCode, { stderr = process.stderr, oom = false, subagents } = {}) {
-  if (!handle) return
-  try {
-    upsertWorkerRegistry(handle.path, handle.stream, {
-      status: registryExitStatus(exitCode, oom ? 'oom' : undefined),
-      exitCode,
-      finishedAt: new Date().toISOString(),
-      headSha: gitOut(handle.worktree, ['rev-parse', '--short', 'HEAD']),
-      ...(Number.isInteger(subagents) ? { subagents } : {}),
-    })
-    spawnSync(process.execPath, syncPrioritiesArgs(handle.path), { stdio: ['ignore', 'ignore', 'inherit'], env: handle.env, timeout: 5000 })
-  } catch (err) {
-    writeLine(stderr, `[dispatch-worker] worker registry exit skipped: ${err?.message ?? err}`)
-  }
 }
 
 async function main() {

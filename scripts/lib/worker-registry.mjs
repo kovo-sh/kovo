@@ -1,0 +1,161 @@
+// Worker registry (`${KOVO_STATE_DIR:-~/.config/kovo}/worker-registry.json`) + live priorities sync.
+// Feeds the AUTO:LIVE block rendered by scripts/sync-priorities.mjs. Best-effort only: a registry or
+// sync failure never blocks or fails a dispatch. Extracted from scripts/dispatch-worker.mjs (re-exported there).
+import { spawn as nodeSpawn, spawnSync } from 'node:child_process'
+import { basename, dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { kovoStateDir, readJson, reconcileRegistry, writeFileAtomic } from '../sync-priorities.mjs'
+
+export const HANDOFF_EXIT_CODE = 42
+/** Basename every `pool-scheduler.mjs remote-exec` / `pool-exec.mjs` worktree shares (`$REMOTE_TMP/wt`). */
+export const REMOTE_WORKTREE_BASENAME = 'wt'
+export const SYNC_PRIORITIES_SCRIPT = fileURLToPath(
+  new URL('../sync-priorities.mjs', import.meta.url),
+)
+
+function writeLine(stream, text) {
+  stream?.write?.(text.endsWith('\n') ? text : `${text}\n`)
+}
+
+export function workerRegistryPath(env = process.env) {
+  return join(kovoStateDir(env), 'worker-registry.json')
+}
+
+/** Map a dispatch exit code to a registry status. */
+export function registryExitStatus(exitCode, action) {
+  if (action === 'oom') return 'oom'
+  if (exitCode === 0) return 'done'
+  if (exitCode === HANDOFF_EXIT_CODE) return 'handoff'
+  return 'failed'
+}
+
+/**
+ * Writer-row key for a worktree. Local worktrees (`<worktrees>/<stream>`) keep their unique basename.
+ * Remote-exec worktrees all share the basename `wt`, so key them by the target stream
+ * (`KOVO_REMOTE_BRANCH` minus `agents/`), else the checked-out job branch, else `<parent>/wt`.
+ */
+export function workerRegistryKey(worktree, branch, env = process.env) {
+  const base = basename(worktree)
+  if (base !== REMOTE_WORKTREE_BASENAME) return base
+  const remote = String(env.KOVO_REMOTE_BRANCH ?? '').trim()
+  const named = remote || (branch && branch !== 'HEAD' ? branch : '')
+  if (named) return named.replace(/^agents\//, '')
+  return `${basename(dirname(worktree))}/${base}`
+}
+
+/**
+ * Atomically upsert `workers[key]` (after reconciling stale PIDs and pruning old entries).
+ * With `ownerPid`, a row now owned by a different live PID is left untouched and `null` is returned,
+ * so a finishing process can never clobber another worker's row.
+ */
+export function upsertWorkerRegistry(
+  path,
+  key,
+  patch,
+  { now = Date.now(), isAlive, ownerPid } = {},
+) {
+  const reg = reconcileRegistry(readJson(path), { now, ...(isAlive ? { isAlive } : {}) })
+  const existing = reg.workers[key]
+  if (ownerPid != null && existing?.pid != null && existing.pid !== ownerPid) return null
+  reg.workers[key] = { ...existing, ...patch, updatedAt: new Date(now).toISOString() }
+  writeFileAtomic(path, `${JSON.stringify(reg, null, 2)}\n`)
+  return reg.workers[key]
+}
+
+function gitOut(cwd, args) {
+  const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 5000 })
+  return r.status === 0 ? r.stdout.trim() : null
+}
+
+function syncPrioritiesArgs(registryPath) {
+  return [SYNC_PRIORITIES_SCRIPT, '--quiet', '--registry', registryPath]
+}
+
+/** Record a worker start; returns a handle for `registerWorkerExit`, or null when disabled. */
+export function registerWorkerStart(
+  { worktree, opts, model },
+  { env = process.env, stderr = process.stderr, spawnImpl = nodeSpawn, pid = process.pid } = {},
+) {
+  if (env.KOVO_WORKER_REGISTRY === '0') return null
+  if (env.NODE_TEST_CONTEXT && !env.KOVO_STATE_DIR) return null // hermetic: tests never touch the real registry
+  try {
+    const branch = gitOut(worktree, ['rev-parse', '--abbrev-ref', 'HEAD'])
+    if (!branch) return null // not a git worktree: nothing a stream table could track
+    const path = workerRegistryPath(env)
+    // Read-only research runs against shared checkouts: key them per-process and omit `branch`
+    // so they never overwrite or shadow the writer stream row for the same worktree/branch.
+    const research = opts.mode === 'research'
+    const stream = research
+      ? `research:${basename(worktree)}:${pid}`
+      : workerRegistryKey(worktree, branch, env)
+    const startedAt = new Date().toISOString()
+    upsertWorkerRegistry(path, stream, {
+      stream,
+      worktree,
+      ...(research ? { checkoutBranch: branch } : { branch }),
+      tier: opts.tier,
+      mode: opts.mode,
+      model,
+      pid,
+      status: 'running',
+      startedAt,
+      exitCode: null,
+      finishedAt: null,
+      headSha: null,
+    })
+    const child = spawnImpl(process.execPath, syncPrioritiesArgs(path), {
+      detached: true,
+      stdio: ['ignore', 'ignore', 'inherit'],
+      env,
+    })
+    child.on?.('error', () => {})
+    child.unref?.()
+    return { path, stream, worktree, env, pid }
+  } catch (err) {
+    writeLine(stderr, `[dispatch-worker] worker registry start skipped: ${err?.message ?? err}`)
+    return null
+  }
+}
+
+/** Record the model a running worker switched to (e.g. the opencode fallback). */
+export function registerWorkerModel(handle, model, { stderr = process.stderr } = {}) {
+  if (!handle) return
+  try {
+    upsertWorkerRegistry(handle.path, handle.stream, { model }, { ownerPid: handle.pid })
+  } catch (err) {
+    writeLine(stderr, `[dispatch-worker] worker registry model skipped: ${err?.message ?? err}`)
+  }
+}
+
+/** Record a worker exit (done / handoff / failed) and synchronously refresh priorities.md. */
+export function registerWorkerExit(
+  handle,
+  exitCode,
+  { stderr = process.stderr, oom = false, subagents } = {},
+) {
+  if (!handle) return
+  try {
+    const patch = {
+      status: registryExitStatus(exitCode, oom ? 'oom' : undefined),
+      exitCode,
+      finishedAt: new Date().toISOString(),
+      headSha: gitOut(handle.worktree, ['rev-parse', '--short', 'HEAD']),
+      ...(Number.isInteger(subagents) ? { subagents } : {}),
+    }
+    const row = upsertWorkerRegistry(handle.path, handle.stream, patch, { ownerPid: handle.pid })
+    if (!row) {
+      writeLine(
+        stderr,
+        `[dispatch-worker] worker registry exit skipped: row ${handle.stream} now owned by another pid`,
+      )
+      return
+    }
+    spawnSync(process.execPath, syncPrioritiesArgs(handle.path), {
+      stdio: ['ignore', 'ignore', 'inherit'],
+      env: handle.env,
+      timeout: 5000,
+    })
+  } catch (err) {
+    writeLine(stderr, `[dispatch-worker] worker registry exit skipped: ${err?.message ?? err}`)
+  }
+}
