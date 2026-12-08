@@ -6,7 +6,9 @@
  *   3. `rt.projectSurface` writes the secret-free `/surface/` directory through the runtime broker (role denials from
  *      the host ledger) in minimal, accelerated, and black-box modes; `rt.surface.read` feeds the engine bootstrap;
  *   4. `readWorkerSession` renders `repo_bash` durable transcript rows;
- *   5. `scripts/experiment-smoke.ts` accepts the surface flags in `--dry-run --json`.
+ *   5. `scripts/experiment-smoke.ts` accepts the surface flags in `--dry-run --json`;
+ *   6. `projectCodingSurface` projects `git-priority-hints.json` (release diff + fix-commit variant siblings) from a
+ *      git checkout, skips it for non-git / black-box runs, and copies a validated `ghsa-variant-leads.json` summary.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -35,7 +37,11 @@ import {
   type ReplayPersonaClient,
 } from '../src/server/discovery/repo-test-request-miner.ts'
 import { createScopedHttpClient } from '../src/server/discovery/surface/http.ts'
-import { readCodingSurface } from '../src/server/app/coding-surface-projector.ts'
+import {
+  projectCodingSurface,
+  readCodingSurface,
+  type ProjectCodingSurfaceInput,
+} from '../src/server/app/coding-surface-projector.ts'
 import type {
   ExperimentManifest,
   KovoEngine,
@@ -919,5 +925,230 @@ describe('projection wiring in scored runs', () => {
       env[Symbol.dispose]()
     }
     assert.deepEqual(leaked(isolatedTmp, 'kovo-smoke-surface-'), [])
+  })
+})
+
+// ---- git priority hints + pre-computed variant leads -----------------------------------------------------------
+
+const GIT_FIXTURE_ENV = {
+  ...process.env,
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_AUTHOR_NAME: 'fixture',
+  GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
+  GIT_COMMITTER_NAME: 'fixture',
+  GIT_COMMITTER_EMAIL: 'fixture@example.invalid',
+}
+
+function gitFixture(dir: string, ...args: string[]): void {
+  const res = spawnSync('git', ['-C', dir, ...args], { env: GIT_FIXTURE_ENV, encoding: 'utf8' })
+  assert.equal(res.status, 0, `git ${args[0]} failed`)
+}
+
+const SCOPE_IMPORT = "import { scopeToOwner } from '../shared/scope-helper'\n"
+
+/** Tag v1.0.0, then a structured fix commit on one filter (unedited sibling shares its import), then a new route. */
+function writeGitRepo(): string {
+  const repo = writeRepo({
+    'src/shared/scope-helper.ts': 'export const scopeToOwner = (q: unknown) => q\n',
+    'src/filters/contacts-filter.ts': `${SCOPE_IMPORT}export const contacts = 1\n`,
+    'src/filters/conversations-filter.ts': `${SCOPE_IMPORT}export const conversations = 1\n`,
+  })
+  gitFixture(repo, 'init', '-q', '-b', 'main')
+  gitFixture(repo, 'add', '-A')
+  gitFixture(repo, 'commit', '-q', '-m', 'chore: initial import')
+  gitFixture(repo, 'tag', 'v1.0.0')
+  writeFileSync(
+    join(repo, 'src/filters/contacts-filter.ts'),
+    `${SCOPE_IMPORT}export function contacts(q: unknown) {\n  return scopeToOwner(q)\n}\n`,
+  )
+  gitFixture(repo, 'add', '-A')
+  gitFixture(repo, 'commit', '-q', '-m', 'fix(filters): apply owner scope to contact listing')
+  mkdirSync(join(repo, 'src/routes'), { recursive: true })
+  writeFileSync(join(repo, 'src/routes/reports.controller.ts'), 'export const reports = []\n')
+  gitFixture(repo, 'add', '-A')
+  gitFixture(repo, 'commit', '-q', '-m', 'feat: reports listing')
+  return repo
+}
+
+const LEAD_ROW = {
+  rank: 1,
+  score: 7.5,
+  status: 'unpatched',
+  sibling: 'src/filters/conversations-filter.ts',
+  sibling_layer: 'filter',
+  patched_file: 'src/filters/contacts-filter.ts',
+  advisory_id: 'GHSA-2c3f-4g5h-6j7m',
+  source: 'advisory',
+  severity: 'high',
+  cve_id: null,
+  fix_commit: 'abcdef012345',
+  reasons: ['shares-helper'],
+  shared_imports: ['../shared/scope-helper'],
+  shared_helpers: ['scopeToOwner'],
+  helper_categories: ['scope'],
+  missing_fix_tokens: ['scopeToOwner'],
+  present_fix_tokens: [],
+  hint: `free-text hint ${MEMBER_COOKIE}`,
+}
+
+function writeLeads(
+  leads: readonly Record<string, unknown>[],
+  schema = 'kovo-ghsa-variant-leads/v1',
+): string {
+  const path = join(tmp('kovo-c38-leads-'), 'ghsa-variant-leads.json')
+  writeFileSync(
+    path,
+    JSON.stringify({
+      schema,
+      repo: 'owner/name',
+      summary: { leads: leads.length },
+      leads,
+      advisories: [{ id: 'GHSA-2c3f-4g5h-6j7m', summary: 'advisory free text' }],
+    }),
+  )
+  return path
+}
+
+function surfaceInput(over: Partial<ProjectCodingSurfaceInput>): ProjectCodingSurfaceInput {
+  return {
+    outDir: join(tmp('kovo-c38-prio-'), 'surface'),
+    targetUrl: 'http://127.0.0.1:9/app',
+    allowedOrigins: [],
+    personas: [{ name: 'beta', tenant: 't1', role: 'viewer', cookies: { sid: MEMBER_COOKIE } }],
+    repoDir: null,
+    mode: 'minimal',
+    capturedWireTemplates: [],
+    readRoleDenials: () => [],
+    ...over,
+  }
+}
+
+const readJson = (dir: string, name: string): Record<string, unknown> =>
+  JSON.parse(readFileSync(join(dir, name), 'utf8')) as Record<string, unknown>
+
+describe('projectCodingSurface priority hints', () => {
+  it('projects release-diff focus + fix-commit variant siblings and a validated variant-leads summary', async () => {
+    const input = surfaceInput({
+      repoDir: writeGitRepo(),
+      variantLeadsPath: writeLeads([LEAD_ROW]),
+    })
+    const res = await projectCodingSurface(input)
+    assert.ok(res.filesWritten.includes('git-priority-hints.json'))
+    assert.ok(res.filesWritten.includes('ghsa-variant-leads.json'))
+    assert.equal(res.gitPriority?.written, true)
+    assert.equal(res.gitPriority?.releaseDiffReason, null)
+    assert.equal(res.gitPriority?.fixVariantsReason, null)
+    assert.ok((res.gitPriority?.fixCommits ?? 0) >= 1)
+    assert.deepEqual(res.variantLeads, { leads: 1, unpatchedLeads: 1 })
+
+    const hints = readJson(input.outDir, 'git-priority-hints.json') as {
+      schema: string
+      advisory: boolean
+      releaseDiff: { sinceRef: string; sinceRefSource: string; files: { path: string }[] }
+      fixVariants: { siblings: { path: string; fixedPaths: string[] }[] }
+      focus: string[]
+    }
+    assert.equal(hints.schema, 'kovo.git-priority-hints/v1')
+    assert.equal(hints.advisory, true)
+    assert.equal(hints.releaseDiff.sinceRef, 'refs/tags/v1.0.0')
+    assert.equal(hints.releaseDiff.sinceRefSource, 'previous_tag')
+    const diffPaths = hints.releaseDiff.files.map(f => f.path)
+    assert.ok(diffPaths.includes('src/routes/reports.controller.ts'))
+    assert.ok(diffPaths.includes('src/filters/contacts-filter.ts'))
+    const sibling = hints.fixVariants.siblings.find(
+      s => s.path === 'src/filters/conversations-filter.ts',
+    )
+    assert.deepEqual(sibling?.fixedPaths, ['src/filters/contacts-filter.ts'])
+    assert.ok(hints.focus.includes('src/filters/conversations-filter.ts'))
+    assert.equal(res.gitPriority?.releaseDiffFiles, hints.releaseDiff.files.length)
+    assert.equal(res.gitPriority?.focus, hints.focus.length)
+
+    const leads = readJson(input.outDir, 'ghsa-variant-leads.json') as {
+      summary: unknown
+      leads: Record<string, unknown>[]
+    }
+    assert.deepEqual(leads.summary, { leads: 1, unpatchedLeads: 1 })
+    assert.equal(leads.leads[0]?.sibling, 'src/filters/conversations-filter.ts')
+    assert.equal(leads.leads[0]?.advisoryId, 'GHSA-2c3f-4g5h-6j7m')
+    assert.equal('hint' in (leads.leads[0] ?? {}), false, 'free-text hints are never projected')
+
+    const target = readJson(input.outDir, 'target.json')
+    assert.deepEqual(target.priorityHints, {
+      gitPriorityHints: {
+        releaseDiffFiles: hints.releaseDiff.files.length,
+        variantSiblings: hints.fixVariants.siblings.length,
+      },
+      ghsaVariantLeads: 1,
+    })
+    const bytes = readSurface(input.outDir).bytes
+    assert.ok(!bytes.includes(MEMBER_COOKIE) && !bytes.includes('free text'))
+    assert.deepEqual(readCodingSurface(input.outDir).templates, [])
+  })
+
+  it('honours an explicit sinceRef', async () => {
+    const input = surfaceInput({ repoDir: writeGitRepo(), sinceRef: 'v1.0.0' })
+    const res = await projectCodingSurface(input)
+    assert.equal(res.variantLeads, null)
+    const hints = readJson(input.outDir, 'git-priority-hints.json') as {
+      releaseDiff: { sinceRefSource: string }
+    }
+    assert.equal(hints.releaseDiff.sinceRefSource, 'explicit')
+    const manifest = readJson(input.outDir, 'target.json').priorityHints as Record<string, unknown>
+    assert.notEqual(manifest.gitPriorityHints, null)
+    assert.equal(manifest.ghsaVariantLeads, null)
+  })
+
+  it('skips git hints for non-git and black-box runs; reads KOVO_VARIANT_LEADS_PATH; fails closed on bad leads', async () => {
+    const plain = surfaceInput({ repoDir: writeRepo({ 'src/a.ts': 'export {}\n' }) })
+    const plainRes = await projectCodingSurface(plain)
+    assert.equal(plainRes.gitPriority?.written, false)
+    assert.equal(plainRes.gitPriority?.releaseDiffReason, 'not_a_git_repo')
+    assert.ok(!plainRes.filesWritten.includes('git-priority-hints.json'))
+    assert.deepEqual(readJson(plain.outDir, 'target.json').priorityHints, {
+      gitPriorityHints: null,
+      ghsaVariantLeads: null,
+    })
+
+    const bb = surfaceInput({})
+    const env = withEnv({
+      KOVO_VARIANT_LEADS_PATH: writeLeads([LEAD_ROW, { ...LEAD_ROW, status: 'likely-patched' }]),
+    })
+    try {
+      const bbRes = await projectCodingSurface(bb)
+      assert.equal(bbRes.gitPriority, null)
+      assert.deepEqual(bbRes.variantLeads, { leads: 2, unpatchedLeads: 1 })
+      assert.deepEqual(bbRes.filesWritten.sort(), [
+        'ghsa-variant-leads.json',
+        'personas.json',
+        'role-denials.json',
+        'target.json',
+        'wire-templates.json',
+      ])
+    } finally {
+      env[Symbol.dispose]()
+    }
+
+    const missing = join(tmp('kovo-c38-leads-gone-'), 'ghsa-variant-leads.json')
+    await assert.rejects(
+      projectCodingSurface(surfaceInput({ variantLeadsPath: missing })),
+      /not a readable file/,
+    )
+    await assert.rejects(
+      projectCodingSurface(surfaceInput({ variantLeadsPath: writeLeads([LEAD_ROW], 'other/v1') })),
+      /is not a kovo-ghsa-variant-leads\/v1 document/,
+    )
+    await assert.rejects(
+      projectCodingSurface(
+        surfaceInput({ variantLeadsPath: writeLeads([{ ...LEAD_ROW, sibling: '../outside.ts' }]) }),
+      ),
+      /'sibling' must be a repo-relative path/,
+    )
+    await assert.rejects(
+      projectCodingSurface(
+        surfaceInput({ variantLeadsPath: writeLeads([{ ...LEAD_ROW, score: 'high' }]) }),
+      ),
+      /'score' must be a finite number/,
+    )
   })
 })

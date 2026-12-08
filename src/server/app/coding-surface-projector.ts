@@ -6,14 +6,20 @@
  *   personas.json       persona name / tenant / role / authenticated flag — NEVER headers, cookies, or tokens;
  *   wire-templates.json `METHOD /path` templates (host-captured, repo-test mined, replay-confirmed);
  *   role-denials.json   live role-denial pairs from the host's authoritative ledger (read after the replay);
- *   route-sink-map.json (accelerated + repo) advisory route -> test source map + per-language stack summary.
+ *   route-sink-map.json (accelerated + repo) advisory route -> test source map + per-language stack summary;
+ *   git-priority-hints.json (repo is a git checkout) release-diff focus (`sinceRef..HEAD`) + unedited variant siblings of
+ *                       past fix commits (`buildGitPrioritySurface`); skipped when the repo has no `.git`;
+ *   ghsa-variant-leads.json (leads file configured) validated, secret-free copy of pre-computed advisory variant leads.
+ *
+ * `target.json` carries the manifest counts of both priority projections (`priorityHints`).
  *
  * The projector owns no transport and no role classifier: the safe replay runs through host-built, persona-bound
  * discovery clients, and role-denial pairs come from the host ledger. Projection is advisory (never a verdict); any
  * I/O failure throws. Every path string is query-stripped and redacted against persona secret values.
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { isAbsolute, join } from 'node:path'
+import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
 import type {
   RuntimeSurfaceMiningCoverage,
   RuntimeSurfaceRoleDenial,
@@ -31,7 +37,12 @@ import {
   type ReplayPersonaClient,
   type RepoTestMiningResult,
 } from '../discovery/repo-test-request-miner.ts'
+import {
+  buildGitPrioritySurface,
+  type GitPrioritySurface,
+} from '../discovery/git-diff-variant-hints.ts'
 import { redact, type NamedSecret } from '../redact.ts'
+import { resolveDataAccessObligationScanBudgets } from '../run-safety-budgets.ts'
 
 const SURFACE_SCHEMA = 'kovo-coding-surface/v1'
 export type SurfaceMode = 'minimal' | 'accelerated'
@@ -64,6 +75,28 @@ export interface ProjectCodingSurfaceInput {
   readonly replayClients?: (plannedRequests: number) => readonly ReplayPersonaClient[]
   /** Authoritative live role-denial pairs, read after the replay. */
   readonly readRoleDenials: () => readonly RuntimeSurfaceRoleDenial[]
+  /** Release-diff base ref for `git-priority-hints.json`; omitted => the nearest tag strictly before HEAD. */
+  readonly sinceRef?: string
+  /** Pre-computed `ghsa-variant-leads.json`; omitted => `KOVO_VARIANT_LEADS_PATH`; neither => not projected. */
+  readonly variantLeadsPath?: string
+}
+
+/** `git-priority-hints.json` projection outcome (`null` on black-box runs). */
+export interface GitPriorityProjection {
+  readonly written: boolean
+  readonly releaseDiffReason: string | null
+  readonly fixVariantsReason: string | null
+  readonly releaseDiffFiles: number
+  readonly fixCommits: number
+  readonly variantSiblings: number
+  readonly focus: number
+  readonly truncated: number
+}
+
+/** `ghsa-variant-leads.json` projection outcome (`null` when no leads file is configured). */
+export interface VariantLeadsProjection {
+  readonly leads: number
+  readonly unpatchedLeads: number
 }
 
 export interface ProjectCodingSurfaceResult {
@@ -75,6 +108,8 @@ export interface ProjectCodingSurfaceResult {
   readonly blackbox: boolean
   readonly mining: Omit<RepoTestMiningResult, 'templates'> | null
   readonly replay: Omit<ReplayMinedTemplatesResult, 'working'> | null
+  readonly gitPriority: GitPriorityProjection | null
+  readonly variantLeads: VariantLeadsProjection | null
 }
 
 interface ProjectedTemplate {
@@ -131,6 +166,21 @@ export async function projectCodingSurface(
     writeFileSync(join(input.outDir, name), `${JSON.stringify(doc, null, 2)}\n`)
     filesWritten.push(name)
   }
+  // Priority docs carry repo paths / git identifiers: redact the serialized bytes against persona secrets too.
+  const writeRedacted = (name: string, doc: unknown): void =>
+    write(name, JSON.parse(redact(JSON.stringify(doc), secrets)))
+
+  const gitPriority =
+    input.repoDir === null
+      ? null
+      : projectGitPriority(
+          await buildGitPrioritySurface(input.repoDir, { sinceRef: input.sinceRef ?? '' }),
+          writeRedacted,
+        )
+  const variantLeads = projectVariantLeads(
+    input.variantLeadsPath ?? defaultRuntimeEnv().env.KOVO_VARIANT_LEADS_PATH ?? '',
+    writeRedacted,
+  )
 
   write('target.json', {
     schema: SURFACE_SCHEMA,
@@ -140,6 +190,15 @@ export async function projectCodingSurface(
     mode: input.mode,
     blackbox,
     repoMounted: !blackbox,
+    priorityHints: {
+      gitPriorityHints: gitPriority?.written
+        ? {
+            releaseDiffFiles: gitPriority.releaseDiffFiles,
+            variantSiblings: gitPriority.variantSiblings,
+          }
+        : null,
+      ghsaVariantLeads: variantLeads?.leads ?? null,
+    },
   })
   write('personas.json', {
     schema: SURFACE_SCHEMA,
@@ -210,7 +269,104 @@ export async function projectCodingSurface(
     blackbox,
     mining: mining ? (({ templates: _t, ...rest }) => rest)(mining) : null,
     replay: replay ? (({ working: _w, ...rest }) => rest)(replay) : null,
+    gitPriority,
+    variantLeads,
   }
+}
+
+// ---- priority hints (release diff, fix-commit variant siblings, pre-computed advisory variant leads) -------------
+
+/** Writes `git-priority-hints.json` unless the repo is not a git checkout (structured reasons stay in the doc). */
+function projectGitPriority(
+  surface: GitPrioritySurface,
+  write: (name: string, doc: unknown) => void,
+): GitPriorityProjection {
+  const { releaseDiff, fixVariants } = surface
+  const notGit = releaseDiff.reason === 'not_a_git_repo' && fixVariants.reason === 'not_a_git_repo'
+  if (!notGit) write('git-priority-hints.json', { ...surface, advisory: true })
+  return {
+    written: !notGit,
+    releaseDiffReason: releaseDiff.reason ?? null,
+    fixVariantsReason: fixVariants.reason ?? null,
+    releaseDiffFiles: releaseDiff.files.length,
+    fixCommits: fixVariants.fixCommits.length,
+    variantSiblings: fixVariants.siblings.length,
+    focus: surface.focus.length,
+    truncated: releaseDiff.truncated.length + fixVariants.truncated.length,
+  }
+}
+
+const VARIANT_LEADS_SCHEMA = 'kovo-ghsa-variant-leads/v1'
+const L = 'ghsa-variant-leads.json'
+
+function nullableStr(row: Record<string, unknown>, key: string): string | null {
+  return row[key] === null || row[key] === undefined ? null : str(row, key, L)
+}
+
+function repoRelative(row: Record<string, unknown>, key: string): string {
+  const v = str(row, key, L)
+  if (v === '' || isAbsolute(v) || v.split(/[\\/]/).includes('..')) {
+    throw new Error(`coding surface: ${L} row '${key}' must be a repo-relative path`)
+  }
+  return v
+}
+
+function finite(row: Record<string, unknown>, key: string): number {
+  const v = row[key]
+  if (typeof v !== 'number' || !Number.isFinite(v)) {
+    throw new Error(`coding surface: ${L} row '${key}' must be a finite number`)
+  }
+  return v
+}
+
+/**
+ * Validates a configured `ghsa-variant-leads.json` and writes its secret-free lead summary (structured fields only;
+ * free-text hints and advisory summaries are dropped). A configured file that is missing, oversize (registered
+ * white-box `maxTotalBytes`), or malformed throws: a misconfigured leads handoff never degrades silently.
+ */
+function projectVariantLeads(
+  path: string,
+  write: (name: string, doc: unknown) => void,
+): VariantLeadsProjection | null {
+  if (path === '') return null
+  if (!existsSync(path) || !statSync(path).isFile()) {
+    throw new Error(`coding surface: configured ${L} is not a readable file`)
+  }
+  const maxBytes = resolveDataAccessObligationScanBudgets().maxTotalBytes
+  if (statSync(path).size > maxBytes) {
+    throw new Error(
+      `coding surface: configured ${L} exceeds the registered ${maxBytes}-byte ceiling`,
+    )
+  }
+  const doc: unknown = JSON.parse(readFileSync(path, 'utf8'))
+  if (
+    !doc ||
+    typeof doc !== 'object' ||
+    (doc as { schema?: unknown }).schema !== VARIANT_LEADS_SCHEMA
+  ) {
+    throw new Error(`coding surface: ${L} is not a ${VARIANT_LEADS_SCHEMA} document`)
+  }
+  const leads = rows(doc as Record<string, unknown>, 'leads', L).map(r => ({
+    sibling: repoRelative(r, 'sibling'),
+    patchedFile: repoRelative(r, 'patched_file'),
+    status: str(r, 'status', L),
+    score: finite(r, 'score'),
+    advisoryId: nullableStr(r, 'advisory_id'),
+    severity: nullableStr(r, 'severity'),
+    fixCommit: nullableStr(r, 'fix_commit'),
+    siblingLayer: nullableStr(r, 'sibling_layer'),
+    sharedImports: strList(r, 'shared_imports', L),
+    sharedHelpers: strList(r, 'shared_helpers', L),
+    missingFixTokens: strList(r, 'missing_fix_tokens', L),
+  }))
+  const unpatchedLeads = leads.filter(l => l.status === 'unpatched').length
+  write(L, {
+    schema: VARIANT_LEADS_SCHEMA,
+    advisory: true,
+    summary: { leads: leads.length, unpatchedLeads },
+    leads,
+  })
+  return { leads: leads.length, unpatchedLeads }
 }
 
 /** Advisory route -> test-source summary (where each mined route is exercised) + per-language stack counts. */
