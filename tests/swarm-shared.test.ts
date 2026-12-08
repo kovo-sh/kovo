@@ -8,8 +8,10 @@ import type {
   KovoScanRuntime,
   RuntimeProveInput,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { BrokerCircuitOpen } from '../src/server/boundary/transport/broker-types.ts'
 import {
   EXCHANGE_ID_HEADER,
+  floorSummaryFact,
   renderNewestWithinBytes,
   runSwarmDeterministicFloor,
 } from '../src/server/experiments/swarm-shared.ts'
@@ -22,6 +24,10 @@ function fakeRt(opts: {
   status: (persona: string, url: string) => number
   confirm?: boolean
   receiptId?: string
+  /** Return an error to throw it out of `broker.send` for that persona/url. */
+  sendThrow?: (persona: string, url: string) => unknown
+  /** Return an error to throw it out of `kernel.prove` for that op. */
+  proveThrow?: (opId: string) => unknown
 }) {
   const proves: RuntimeProveInput[] = []
   const counters = new Map<string, number>()
@@ -29,6 +35,8 @@ function fakeRt(opts: {
   const rt = {
     broker: {
       async send(persona: string, req: { url: string }) {
+        const thrown = opts.sendThrow?.(persona, req.url)
+        if (thrown) throw thrown
         seq += 1
         return {
           status: opts.status(persona, req.url),
@@ -41,6 +49,8 @@ function fakeRt(opts: {
     kernel: {
       async prove(input: RuntimeProveInput) {
         proves.push(input)
+        const thrown = opts.proveThrow?.(input.opId ?? '')
+        if (thrown) throw thrown
         return {
           confirmed: opts.confirm === true,
           oracle: input.oracle,
@@ -157,6 +167,93 @@ describe('runSwarmDeterministicFloor', () => {
     })
     assert.equal(stopped.sends, 0)
     assert.equal(r.opsProbed, 0)
+  })
+})
+
+describe('runSwarmDeterministicFloor broker/kernel throw handling', () => {
+  const TPL = ['/a', '/b', '/c', '/d'].map(pathTemplate => ({ method: 'GET', pathTemplate }))
+  const run = (rt: KovoScanRuntime, l = ledger()) =>
+    runSwarmDeterministicFloor({
+      rt,
+      personas: PERSONAS,
+      target: TARGET,
+      ledger: l,
+      shouldStop: () => false,
+      counterPrefix: 't',
+    })
+
+  it('a wire-permit budget denial stops the floor cleanly and keeps earlier confirmations', async () => {
+    const f = fakeRt({
+      templates: TPL,
+      status: () => 200,
+      confirm: true,
+      receiptId: 'rcpt',
+      // Host runtime adapter shape: a plain Error naming the closed-enum wire denial.
+      sendThrow: (_p, url) =>
+        url.endsWith('/c')
+          ? new Error('broker denied http://127.0.0.1:9: budget_exhausted')
+          : undefined,
+    })
+    const l = ledger()
+    const r = await run(f.rt, l)
+    assert.deepEqual(
+      r.confirmations.map(c => c.opId),
+      ['GET /a', 'GET /b'],
+    )
+    assert.equal(r.stoppedBy, 'budget_exhausted')
+    assert.equal(l.sends, 6, 'no sends after the denial (op /d never dialed)')
+    assert.equal(l.confirmedByOracle['bola'], 2)
+    assert.equal(f.counters.get('t.floor.stopped.budget_exhausted'), 1)
+    assert.match(floorSummaryFact(r), /2 confirmed; stopped early \(budget_exhausted\)$/)
+  })
+
+  it('a transient transport throw is counted and skipped; remaining personas and ops still prove', async () => {
+    const reset = new TypeError('fetch failed', {
+      cause: Object.assign(new Error('socket'), { code: 'ECONNRESET' }),
+    })
+    const f = fakeRt({
+      templates: TPL,
+      status: () => 200,
+      confirm: true,
+      receiptId: 'rcpt',
+      sendThrow: (p, url) => (p === 'bob' && url.endsWith('/a') ? reset : undefined),
+    })
+    const r = await run(f.rt)
+    assert.equal(r.confirmations.length, 4)
+    assert.deepEqual(r.confirmations[0]!.personas, ['alice', 'anonymous'])
+    assert.equal(r.stoppedBy, null)
+    assert.equal(r.transportErrors, 1)
+    assert.equal(f.counters.get('t.floor.send_error.ECONNRESET'), 1)
+    assert.match(floorSummaryFact(r), /; 1 transient transport error\(s\) skipped$/)
+  })
+
+  it('an origin circuit-open throw from kernel.prove stops cleanly and preserves prior confirmations', async () => {
+    const f = fakeRt({
+      templates: TPL,
+      status: () => 200,
+      confirm: true,
+      receiptId: 'rcpt',
+      proveThrow: op =>
+        op === 'GET /b'
+          ? new BrokerCircuitOpen('http://127.0.0.1:9', 'pre-dial origin_quarantined')
+          : undefined,
+    })
+    const r = await run(f.rt)
+    assert.deepEqual(
+      r.confirmations.map(c => c.opId),
+      ['GET /a'],
+    )
+    assert.equal(r.stoppedBy, 'circuit_open')
+    assert.equal(f.proves.length, 2)
+  })
+
+  it('an unrecognized throw still fails closed (rethrown, never silently swallowed)', async () => {
+    const f = fakeRt({
+      templates: TPL,
+      status: () => 200,
+      sendThrow: () => new Error('runtime disposed'),
+    })
+    await assert.rejects(run(f.rt), /runtime disposed/)
   })
 })
 
