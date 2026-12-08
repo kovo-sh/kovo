@@ -256,7 +256,11 @@ function parseSaturation(v: unknown): BlackBoxSaturationSnapshot {
       rows(sources, 'saturation sources').map(src => str(src, 'saturation source')),
     ] as const
   })
-  return { version: 1, species, replaysIgnored: count(v.replaysIgnored, 'saturation replaysIgnored') }
+  return {
+    version: 1,
+    species,
+    replaysIgnored: count(v.replaysIgnored, 'saturation replaysIgnored'),
+  }
 }
 
 /** Validate an untrusted (JSON-parsed) snapshot; throws on an unknown version or any malformed row. */

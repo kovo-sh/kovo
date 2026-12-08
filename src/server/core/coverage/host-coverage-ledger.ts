@@ -141,9 +141,11 @@ const canonicalOrigin = (origin: string): string | null => {
   const o = new URL(origin).origin
   return o === 'null' ? null : o
 }
-const surfaceKey = (s: Pick<CoverageSurface, 'origin' | 'method' | 'pathTemplate' | 'paramOrBodyShapeHash'>) =>
-  JSON.stringify([s.origin, s.method, s.pathTemplate, s.paramOrBodyShapeHash])
-const routeKey = (origin: string, method: string, pathTemplate: string) => JSON.stringify([origin, method, pathTemplate])
+const surfaceKey = (
+  s: Pick<CoverageSurface, 'origin' | 'method' | 'pathTemplate' | 'paramOrBodyShapeHash'>,
+) => JSON.stringify([s.origin, s.method, s.pathTemplate, s.paramOrBodyShapeHash])
+const routeKey = (origin: string, method: string, pathTemplate: string) =>
+  JSON.stringify([origin, method, pathTemplate])
 const byString = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 const normalizeRel = (p: string): string => p.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '')
 
@@ -226,7 +228,12 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     for (const h of hypotheses) {
       const { method: head, path } = splitLeadOperationKey(h.operationKey)
       const method = head.substring(head.lastIndexOf(':') + 1)
-      if (o === null || method.length === 0 || method !== method.toUpperCase() || path.length === 0) {
+      if (
+        o === null ||
+        method.length === 0 ||
+        method !== method.toUpperCase() ||
+        path.length === 0
+      ) {
         this.seedsRejected += 1
         continue
       }
@@ -234,7 +241,9 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
         origin: o,
         method,
         pathTemplate: path,
-        paramOrBodyShapeHash: paramShapeHash(h.unboundParams.map(name => ({ name, location: 'input' }))),
+        paramOrBodyShapeHash: paramShapeHash(
+          h.unboundParams.map(name => ({ name, location: 'input' })),
+        ),
         handlerRef: normalizeRel(h.entrypointFile),
         guarded: this.isGuardedRoute(o, method, path),
         callerControlledInput: h.unboundParams.length > 0,
@@ -287,7 +296,12 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
       }
       this.addSurface(surface)
       changed = true
-      added += this.seedSurface(surface, this.ports.oracleFamiliesFor(surface), 'blackbox_frontier', false)
+      added += this.seedSurface(
+        surface,
+        this.ports.oracleFamiliesFor(surface),
+        'blackbox_frontier',
+        false,
+      )
     }
     if (changed) this.progress()
     return added
@@ -301,7 +315,13 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
 
   private isGuardedRoute(origin: string, method: string, pathTemplate: string): boolean {
     for (const s of this.surfaces.values()) {
-      if (s.guarded && s.origin === origin && s.method === method && s.pathTemplate === pathTemplate) return true
+      if (
+        s.guarded &&
+        s.origin === origin &&
+        s.method === method &&
+        s.pathTemplate === pathTemplate
+      )
+        return true
     }
     return false
   }
@@ -329,7 +349,9 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     return added
   }
 
-  private signatureOf(s: CoverageSurface): Omit<CoverageObligationSignature, 'actorRole' | 'oracleFamily'> {
+  private signatureOf(
+    s: CoverageSurface,
+  ): Omit<CoverageObligationSignature, 'actorRole' | 'oracleFamily'> {
     return {
       origin: s.origin,
       method: s.method,
@@ -384,7 +406,8 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     const result = this.mint(signature, tier, 'attempt', null, null)
     const key = coverageObligationKey(signature)
     const obligation = key === null ? undefined : this.obligations.get(key)
-    if (result === 'rejected' || !obligation) throw new Error('coverage obligation signature has no exact key')
+    if (result === 'rejected' || !obligation)
+      throw new Error('coverage obligation signature has no exact key')
     if (result === 'added') this.progress()
     return obligation
   }
@@ -514,7 +537,11 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     }
     for (const s of siblings.values()) {
       for (const actor of this.ports.actors) {
-        const sig = { ...this.signatureOf(s), actorRole: actor.role, oracleFamily: parent.oracleFamily }
+        const sig = {
+          ...this.signatureOf(s),
+          actorRole: actor.role,
+          oracleFamily: parent.oracleFamily,
+        }
         this.mint(sig, 0, 'variant_sweep', s.handlerRef, parent.key)
       }
     }
@@ -535,7 +562,10 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
   // ---- frontier views for the completion gate ----------------------------------------------------------------
 
   private gatingModules(): CoverageSourceModule[] {
-    if (!sourceModulesGateCompletion({ whiteBox: this.whiteBox, routeIrRecords: this.routeIrRecords })) return []
+    if (
+      !sourceModulesGateCompletion({ whiteBox: this.whiteBox, routeIrRecords: this.routeIrRecords })
+    )
+      return []
     return [...this.modules.values()].filter(m => !m.inspected && m.tier < 2)
   }
 
@@ -546,7 +576,9 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
   /** Every claimable work item, best tier first (obligations before modules within a tier), discovery last. */
   openWork(): readonly CoverageWorkItem[] {
     const blockedRetry = [...this.obligations.values()].filter(
-      o => o.outcome === 'blocked_missing_prereq' && (this.blockedAt.get(o.key) ?? -1) < this.progressEpoch,
+      o =>
+        o.outcome === 'blocked_missing_prereq' &&
+        (this.blockedAt.get(o.key) ?? -1) < this.progressEpoch,
     )
     const obligations = [...this.frontier().pending, ...blockedRetry].sort(compareObligations)
     const modules = this.gatingModules().sort((a, b) => a.tier - b.tier || byString(a.rel, b.rel))
@@ -560,7 +592,8 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     }
     for (; m < modules.length; m++) items.push({ kind: 'source_module', module: modules[m]! })
     const saturation = this.saturationStats()
-    if (saturation !== null && !saturation.isSaturated) items.push({ kind: 'discovery_frontier', saturation })
+    if (saturation !== null && !saturation.isSaturated)
+      items.push({ kind: 'discovery_frontier', saturation })
     return items
   }
 
@@ -600,9 +633,16 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
    * Rebuild from an untrusted (`JSON.parse`d) snapshot for `--resume-run`; fails closed on any malformed row or
    * forged key. Worker claims are not persisted; blocked obligations get one retry in the resumed run.
    */
-  static hydrateFromSnapshot(snapshot: unknown, ports: HostCoverageLedgerPorts): HostCoverageLedger {
+  static hydrateFromSnapshot(
+    snapshot: unknown,
+    ports: HostCoverageLedgerPorts,
+  ): HostCoverageLedger {
     const s = parseCoverageLedgerSnapshot(snapshot)
-    const ledger = new HostCoverageLedger({ ...ports, whiteBox: s.whiteBox, dynamicDiscovery: s.dynamicDiscovery })
+    const ledger = new HostCoverageLedger({
+      ...ports,
+      whiteBox: s.whiteBox,
+      dynamicDiscovery: s.dynamicDiscovery,
+    })
     ledger.saturation = BlackBoxSaturationEstimator.fromSnapshot(s.saturation)
     ledger.routeIrRecords = s.routeIrRecords
     ledger.seedsRejected = s.seedsRejected
@@ -639,7 +679,10 @@ export type CompletionDirective =
       /** Resolves when sibling progress makes work claimable, the run reaches a terminal decision, or on dispose. */
       readonly wake: Promise<CompletionWakeReason>
     }
-  | { readonly decision: 'coverage_converged' | 'blocked_fixed_point'; readonly summary: CoverageSummary }
+  | {
+      readonly decision: 'coverage_converged' | 'blocked_fixed_point'
+      readonly summary: CoverageSummary
+    }
 
 type TerminalDecision = 'coverage_converged' | 'blocked_fixed_point'
 
@@ -650,7 +693,11 @@ interface WorkerSlot {
 }
 
 const workItemId = (w: CoverageWorkItem): string =>
-  w.kind === 'obligation' ? w.obligation.key : w.kind === 'source_module' ? `module:${w.module.rel}` : 'discovery'
+  w.kind === 'obligation'
+    ? w.obligation.key
+    : w.kind === 'source_module'
+      ? `module:${w.module.rel}`
+      : 'discovery'
 
 export class HostCompletionGate {
   private readonly ledger: HostCoverageLedger
@@ -714,7 +761,8 @@ export class HostCompletionGate {
   }
 
   private release(slot: WorkerSlot): void {
-    if (slot.claim && slot.claim.epoch === this.ledger.epoch) this.stalledAt.set(slot.claim.id, slot.claim.epoch)
+    if (slot.claim && slot.claim.epoch === this.ledger.epoch)
+      this.stalledAt.set(slot.claim.id, slot.claim.epoch)
     slot.claim = null
   }
 
@@ -737,7 +785,9 @@ export class HostCompletionGate {
 
   /** Phase 2: every worker is quiescent — latch the terminal decision and release parked siblings to observe it. */
   private settleTerminal(workerId: string | null): TerminalDecision {
-    const decision: TerminalDecision = this.ledger.remainderBlocked() ? 'blocked_fixed_point' : 'coverage_converged'
+    const decision: TerminalDecision = this.ledger.remainderBlocked()
+      ? 'blocked_fixed_point'
+      : 'coverage_converged'
     this.lastDecision = decision
     for (const [id, w] of this.workers) {
       if (id !== workerId && w.state !== 'parked') continue
