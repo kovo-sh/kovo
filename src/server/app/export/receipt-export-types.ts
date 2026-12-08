@@ -7,6 +7,7 @@ import type {
   FindingBackingKind,
   FindingDisposition,
 } from '../../../findings-view.ts'
+import type { RunCoverageSummary } from '../../../domain.ts'
 import type { VerifiedReplaySpecSummary } from '../../../replay-spec.ts'
 import type {
   CausalEdgeKind,
@@ -211,6 +212,8 @@ export interface ProofReceiptExportPayload {
   records: PortableReceiptRecord[]
   compositeReceipts?: PortableCompositeReceiptRecord[]
   coverageGaps: CoverageGapReport
+  /** C39-W0-E plain host coverage summary of the run's latest report (counts only; absent on legacy reports). */
+  coverageSummary?: Omit<RunCoverageSummary, 'openFrontierSnapshot'>
 }
 
 export interface SignedProofReceiptBundle {

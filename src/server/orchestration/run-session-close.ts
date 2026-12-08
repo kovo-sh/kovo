@@ -11,7 +11,9 @@ import {
   settleV9SeededSteps,
 } from '../engine/live-seam-helpers.ts'
 import { releaseV9RunWorldState } from '../engine/run-world-state.ts'
+import type { RunCoverageSummary } from '../../domain.ts'
 import { FrontierStore } from '../storage/repos/frontier-store.ts'
+import { collectRunCoverageSummary } from './run-coverage-summary.ts'
 import type { RunSession } from './run-session.ts'
 import { settleRunSessionLeads } from './run-session-leads.ts'
 
@@ -108,7 +110,14 @@ export function closeRunSession(
   }
   // C19 W1 (C19-E2..E5): every worker settled; flush + admit + persist review leads BEFORE the report is written.
   settleRunSessionLeads(graph, run, session.reviewLeadEscrow)
-  if (input.runStatus) settleRunStatus(session, input.runStatus, input.partialReport)
+  if (input.runStatus) {
+    const coverageSummary = summarizeRunCoverage(session)
+    if (
+      settleRunStatus(session, input.runStatus, input.partialReport, coverageSummary) &&
+      coverageSummary
+    )
+      graph.trace.count('seam.coverage_summary.persisted')
+  }
   graph.trace.count('seam.session.closed')
   try {
     storage.event(
@@ -139,28 +148,58 @@ function countPersistedFrontier(graph: LiveRunGraph): number {
   }
 }
 
+/**
+ * C39-W0-E plain host coverage summary for the closing report (same for both turn sources). A failure is recorded as a
+ * structured run event and the report is written without a summary — never a fabricated one.
+ */
+function summarizeRunCoverage(session: RunSession): RunCoverageSummary | null {
+  try {
+    return collectRunCoverageSummary(session)
+  } catch (err) {
+    try {
+      session.graph.storage.event(
+        session.run.id,
+        'seam.coverage_summary.failed',
+        'Run coverage summary could not be built; the report omits it.',
+        {
+          assignmentId: session.assignment.id,
+          errorName: err instanceof Error ? err.name : typeof err,
+        },
+      )
+    } catch {
+      /* ignore if closed */
+    }
+    return null
+  }
+}
+
+/** Settle the run row and write its report; `true` only when a report was written. */
 function settleRunStatus(
   session: RunSession,
   status: NonNullable<LiveRunSessionClose['runStatus']>,
   partialReport: boolean,
-): void {
+  coverageSummary: RunCoverageSummary | null,
+): boolean {
   const { storage } = session.graph
   const runId = session.run.id
+  const extras = { coverageSummary }
   try {
-    storage.transaction(() => {
+    return storage.transaction(() => {
       const fresh = storage.run(runId)
-      if (fresh.status !== 'running') return
+      if (fresh.status !== 'running') return false
       if (status !== 'complete') {
         storage.setStatus(fresh, status)
-        storage.writeReport(storage.run(runId), true)
-        return
+        storage.writeReport(storage.run(runId), true, extras)
+        return true
       }
       storage.updateRun(runId, { phase: 'complete' })
       storage.setStatus(storage.run(runId), 'complete')
-      storage.writeReport(storage.run(runId), partialReport)
+      storage.writeReport(storage.run(runId), partialReport, extras)
+      return true
     })
   } catch {
     /* ignore if closed */
+    return false
   }
 }
 

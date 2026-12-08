@@ -2,7 +2,7 @@
  * C17 Live Bootstrap Helpers — Phase-0 route/catalog/SDL merging, principal scope projection,
  * and shared `LiveRunGraph` / `LiveRunSession` contracts (split from `live-adapters.ts` to keep every module <= 500L).
  */
-import type { HttpMethod } from '../../domain.ts'
+import type { HttpMethod, RunCoverageOpenObligation } from '../../domain.ts'
 import type { PersonaAuthManager } from '../boundary/auth/persona-auth.ts'
 import type { ScopedBrowser } from '../boundary/browser/scoped-browser.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
@@ -18,6 +18,8 @@ import type { MissingRoleGuardLead } from '../discovery/audit/policy-model-extra
 import { normalizeAuthScheme } from '../boundary/transport/route-binding.ts'
 import { classifyPersonaMetadata } from '../persona-privilege.ts'
 import type { NamedSecret } from '../redact.ts'
+import type { FrontierBacking } from '../storage/repos/frontier-store.ts'
+import { latestRunCoverageSummary } from '../storage/repos/run-coverage-reads.ts'
 import type { ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
 import type { WorkerBackend } from '../runtime/sandbox/worker-backend.ts'
 import type { Assignment, Run, Store } from '../store.ts'
@@ -616,4 +618,55 @@ export function projectV9Principals(personas: ReadonlyMap<string, ResolvedPerson
 export const normalizeHttpMethod = (raw?: string): HttpMethod => {
   const u = (raw ?? 'GET').trim().toUpperCase()
   return (VALID_METHODS.has(u) ? u : 'GET') as HttpMethod
+}
+
+/**
+ * C39-W0-E `--resume-run` loader: the OPEN obligations a prior run saved in its latest report
+ * (`reports.body.coverageSummary.openFrontierSnapshot`). `null` when that run has no report, or its report predates C39
+ * (legacy body without a summary) or carries a malformed summary; `[]` when it closed with nothing open.
+ */
+export function loadResumeRunOpenFrontier(
+  storage: Pick<Store, 'db'>,
+  priorRunId: string,
+): readonly RunCoverageOpenObligation[] | null {
+  const summary = latestRunCoverageSummary(storage.db, priorRunId)
+  return summary ? (summary.openFrontierSnapshot ?? []) : null
+}
+
+/** Saved payload JSON text back to a value; a redaction-dropped (`null`) or corrupt payload hydrates as `null`. */
+function parseSavedPayload(payloadJson: string | null): unknown {
+  if (payloadJson === null) return null
+  try {
+    return JSON.parse(payloadJson) as unknown
+  } catch {
+    return null // fail closed: the obligation row still resumes; its engine re-derives the payload
+  }
+}
+
+/**
+ * Hydrate saved OPEN obligations into the resumed run's durable frontier. A row already present (settled or reopened by
+ * this run) is never overwritten, so settled work is never re-probed and attempt counts are carried, not reset.
+ */
+export function hydrateResumeRunFrontier(
+  frontier: Pick<FrontierBacking, 'get' | 'put' | 'transaction'>,
+  snapshot: readonly RunCoverageOpenObligation[],
+): { readonly hydrated: number; readonly alreadyPresent: number } {
+  return frontier.transaction(() => {
+    let hydrated = 0
+    let alreadyPresent = 0
+    for (const item of snapshot) {
+      if (frontier.get(item.itemKey)) {
+        alreadyPresent += 1
+        continue
+      }
+      const { payloadJson, ...row } = item
+      frontier.put({
+        ...row,
+        features: { ...item.features },
+        payload: parseSavedPayload(payloadJson),
+      })
+      hydrated += 1
+    }
+    return { hydrated, alreadyPresent }
+  })
 }

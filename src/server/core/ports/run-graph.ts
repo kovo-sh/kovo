@@ -52,6 +52,8 @@ const SEAM_COUNTERS = [
   'seam.compose.run',
   'seam.session.personas',
   'seam.frontier.persisted',
+  'seam.frontier.resumed',
+  'seam.coverage_summary.persisted',
   'seam.canary.detached',
   'seam.credprov.instances',
   'seam.breaker.observed',

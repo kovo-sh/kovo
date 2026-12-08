@@ -154,7 +154,6 @@
     "src/server/public-suffix.ts::publicSuffix",
     "src/server/receipt-export.ts::getReceiptSigningPublicKey",
     "src/server/receipt-export.ts::verifyProofReceiptBundle",
-    "src/server/redact.ts::redactExactValues",
     "src/server/remediation/github-repo-sync.ts::getSharedRepoWorkspaceManager",
     "src/server/remediation/github-repo-sync.ts::measureDirectoryBytes",
     "src/server/remediation/patch-workflow.ts::summarizeCompositePatchClosure",
@@ -608,12 +607,6 @@
       "owner": "d2-delete-jq-vm",
       "ticket": "D2-RETAINED-DECLARATIVE-PARITY-ASSESSORS",
       "expires": "2026-12-12"
-    },
-    {
-      "key": "src/server/redact.ts::redactExactValues",
-      "owner": "purge-2-dead-v8-verify",
-      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
     },
     {
       "key": "src/server/replay-feedback.ts::verifyReplaySpecInline",

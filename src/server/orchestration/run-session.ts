@@ -58,6 +58,7 @@ import {
 import type { AutorizeAnomalyDossier } from '../engine/autorize-dossier.ts'
 import { LiveRoleDenialLedger } from '../engine/live-role-denial-ledger.ts'
 import { loadRuntimeServerActionsFromStorage } from '../engine/probing-helpers.ts'
+import { resumeRunFrontierOnOpen } from './run-coverage-summary.ts'
 import { closeRunSession } from './run-session-close.ts'
 import { createRunSessionLeadEscrow, observeLeadConfirmed } from './run-session-leads.ts'
 import { adoptV9RunWorldState } from '../engine/run-world-state.ts'
@@ -181,6 +182,7 @@ export function openRunSession(
     terminationReason: 'completed',
   }
   markV9InvestigationPhase(graph, run)
+  resumeRunFrontierOnOpen(graph, run.id) // C39-W0-E: re-seed OPEN obligations a prior (paused) close saved
   emitLabFsSentinelAvailability(
     (kind, message, detail) => storage.event(run.id, kind, message, detail),
     peekSharedLabRunner()?.fsSentinelFor(run.id), // the same lookup `agent-script-proof` resolves

@@ -33,6 +33,7 @@ import {
 } from './app/export/receipt-export-composite.ts'
 import {
   buildFindingTranscript,
+  buildReceiptExportCoverageSummary,
   buildReceiptExportVerification,
   buildVerifiedReplaySpecExport,
   scrubPersistedProofReceipt,
@@ -299,6 +300,7 @@ export function exportRunReceiptBundle(
     .sort((a, b) => a.chainId.localeCompare(b.chainId) || (a.findingId ?? '').localeCompare(b.findingId ?? ''))
 
   const coverageGaps = buildCoverageGapReport(storage, run.id, { secrets, zdr, now: nowMs })
+  const coverageSummary = buildReceiptExportCoverageSummary(storage.db, run.id)
   const payload: ProofReceiptExportPayload = {
     schemaVersion: 1,
     exportedAt: new Date(nowMs).toISOString(),
@@ -316,6 +318,7 @@ export function exportRunReceiptBundle(
     records,
     ...(compositeReceipts.length > 0 ? { compositeReceipts } : {}),
     coverageGaps,
+    ...(coverageSummary ? { coverageSummary } : {}),
   }
   const payloadSha256 = sha256Hex(canonicalJson(payload))
   const signing: ReceiptBundleSignOptions = options.signing ?? resolveDefaultSigningOptions(storage)
