@@ -91,7 +91,6 @@ import { settleTerminalOracle } from './prove-terminal-evidence.ts'
 import { buildProveConsole, ProveConsoleBuffer } from './prove-console.ts'
 import {
   compileProveScript,
-  foldKovoHttpArgs,
   sandboxScopeMetadataOf,
   kovoHttpVerbs,
   lineSuffixOf,
@@ -118,12 +117,15 @@ import {
   frameProveHttpResponse,
   KOVO_DEFER_USAGE,
   kovoMintUsage,
+  normalizeProveByteHttpCall,
+  normalizeProveHttpCall,
   ProveSandboxApiMisuseError,
   replaceHandlesRaw,
   substituteBodyHandles,
   substituteUrlHandles,
   recordProveNote,
   tryParseJson,
+  type ProveHttpRequest,
   type ProveScriptNote,
 } from './prove-sandbox-api.ts'
 import { buildProveResponseHelpers } from './prove-response-helpers.ts'
@@ -136,15 +138,14 @@ import {
 } from './prove-exchange-views.ts'
 import {
   mapProveWireBodyText,
-  normalizeProveWireCall,
   proveWireBodyOf,
   proveWireBodyTranscript,
   rememberProveWireBody,
   replayProveWireBody,
-  type ProveWireHttpRequest,
 } from './prove-wire-body.ts'
 import type { ExternalStaticTraversalWitness } from '../../boundary/external/index.ts'
 import {
+  normalizeProveWsCall,
   planProveWebsocket,
   ProveWsRequestError,
   projectProveWebsocket,
@@ -428,16 +429,14 @@ export class CodingProveHost {
    * `Origin` are host-pinned; persona auth + credential scrubbing ride the runtime port; minted secrets
    * are substituted on egress and scrubbed on ingress.
    */
-  private async runWebsocket(
-    input: CodingProveWsInput,
-    state: RoundState,
-  ): Promise<CodingProveWsOutcome> {
+  private async runWebsocket(args: unknown[], state: RoundState): Promise<CodingProveWsOutcome> {
     this.onCounter?.('coding_prove.ws.calls')
     const resolve = (t: string): string => replaceHandlesRaw(t, state.mints)
+    const input = normalizeProveWsCall(...args) // (persona, req) | ({ persona?, ... }); misuse fails closed
     // Same persona gate as `kovo.http`: unknown personas fail closed before any wire write.
     let persona: string
     try {
-      persona = this.dispatchPersonaOf(input?.persona ?? ANONYMOUS_PERSONA)
+      persona = this.dispatchPersonaOf(input.persona ?? ANONYMOUS_PERSONA)
     } catch (err) {
       const code = hostReasonCodeOf(err) ?? 'unknown_persona'
       throw new ProveHttpTransportError(`kovo.ws: ${(err as Error).message}`, `ws_${code}`)
@@ -463,15 +462,15 @@ export class CodingProveHost {
       const msg = err instanceof Error ? err.message : String(err)
       throw new ProveHttpTransportError(`kovo.ws: ${msg}`, `ws_${transportReasonCodeOf(err)}`)
     }
-    this.recordWebsocketExchange(state, persona, input.url, req, res)
+    this.recordWebsocketExchange(state, persona, input, req, res)
     return projectProveWebsocket(res, t => scrubMintedSecretsFromBody(t, state))
   }
 
-  /** Record a `kovo.ws` conversation as a round exchange (`method: 'WS'`, upgrade status, frames as bodies). */
+  /** Record a `kovo.ws` conversation as a round exchange (`method: 'WS'`, upgrade status, frames, role tag). */
   private recordWebsocketExchange(
     state: RoundState,
     persona: string,
-    rawUrl: string,
+    input: CodingProveWsInput,
     req: Parameters<CodingProveWsSend>[1],
     res: Awaited<ReturnType<CodingProveWsSend>>,
   ): void {
@@ -490,7 +489,7 @@ export class CodingProveHost {
       path: url.pathname,
       pathAndQuery: req.pathAndQuery,
       query: queryRecordOf(url),
-      rawRequestUrl: rawUrl,
+      rawRequestUrl: input.url,
       rawRequestHeaders: {},
       rawRequestBody: sent || undefined,
       requestHeaders: {},
@@ -504,6 +503,7 @@ export class CodingProveHost {
       actorTenant: pInfo.tenant,
       actorRole: pInfo.role,
       credentialFingerprint: this.credentialFingerprintOf(persona),
+      ...(input.role ? { roleTag: input.role } : {}),
       usedHandles: [],
     })
   }
@@ -698,7 +698,7 @@ export class CodingProveHost {
   private async dispatchExchange(
     state: RoundState,
     requestedPersona: string,
-    rawReq: ProveWireHttpRequest,
+    rawReq: ProveHttpRequest,
     followRedirects = false,
   ): Promise<RecordedRoundExchange> {
     if (followRedirects && !state.explore) {
@@ -1470,15 +1470,15 @@ export class CodingProveHost {
       session: `${round === 0 ? 'explore' : `r${round}`}:${++this.sessionSeq}`,
     }
 
-    const http = (personaOrReq: unknown, req?: unknown, opts?: unknown) =>
+    const normalize = this.wire.byteBodies ? normalizeProveByteHttpCall : normalizeProveHttpCall
+    const http = (...args: unknown[]) =>
       callGate(async () => {
-        const folded = foldKovoHttpArgs(personaOrReq, req, opts)
-        const call = normalizeProveWireCall(folded.first, folded.second, this.wire.byteBodies)
+        const call = normalize(...args)
         const recorded = await this.dispatchExchange(
           state,
           call.persona,
           call.req,
-          folded.followRedirects,
+          call.followRedirects,
         )
         // The scrubbed frozen frame, viewed through the polyglot response helpers (`ok`, `header()`, `cookies`, ...).
         const scrubbed = scrubMintedSecretsFromBody(recorded.responseBody, state)
@@ -1553,7 +1553,7 @@ export class CodingProveHost {
           falseArm: rec.falseHandle,
         })
       },
-      ws: (req: CodingProveWsInput) => callGate(() => this.runWebsocket(req, state)),
+      ws: (...args: unknown[]) => callGate(() => this.runWebsocket(args, state)),
       externalTraversal: (req: CodingProveTraversalInput) =>
         callGate(async () => {
           const witness = await runProveTraversal(this.targetOrigin, req, async (origin, path) => {

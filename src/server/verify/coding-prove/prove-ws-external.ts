@@ -25,6 +25,7 @@ import {
   type ExternalTraversalFetch,
   type ExternalTraversalIndicator,
 } from '../../boundary/external/index.ts'
+import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 
 /** Brokered WebSocket port (`RequestBroker.probeWebsocket` bound to the run grant + signal). */
 export type CodingProveWsSend = (
@@ -80,15 +81,34 @@ function isPlainRecord(val: unknown): val is Record<string, unknown> {
   return val !== null && typeof val === 'object' && !Array.isArray(val)
 }
 
-function wsMisuse(problem: string): ProveWsRequestError {
-  return new ProveWsRequestError('invalid_request', `kovo.ws: ${problem}. Usage: ${KOVO_WS_USAGE}`)
+/** Every key a `kovo.ws` request object may carry; anything else is a misuse (never silently dropped). */
+const KOVO_WS_KEYS: ReadonlySet<string> = new Set([
+  'url',
+  'persona',
+  'protocol',
+  'initMessage',
+  'subscribeMessage',
+  'messages',
+  'headers',
+  'role',
+  'untilFirstNext',
+  'timeoutMs',
+])
+
+/** Call-shape misuse: `sandbox_api_misuse` with the exact usage signature, same class as `kovo.http`. */
+function wsMisuse(problem: string): ProveSandboxApiMisuseError {
+  return new ProveSandboxApiMisuseError(`kovo.ws: ${problem}`, KOVO_WS_USAGE)
 }
 
 /**
  * Accept `kovo.ws(persona, urlOrReq)` and `kovo.ws({ persona?, url, ... })` (symmetric with `kovo.http`), returning
  * one validated request. Misuse fails closed with the exact usage signature before anything is planned or sent.
  */
-export function normalizeProveWsCall(first: unknown, second?: unknown): CodingProveWsInput {
+export function normalizeProveWsCall(...args: unknown[]): CodingProveWsInput {
+  // Trailing `undefined`s are absent arguments; anything past `(persona, req)` is never silently dropped.
+  while (args.length > 1 && args.at(-1) === undefined) args = args.slice(0, -1)
+  if (args.length > 2) throw wsMisuse(`expected at most 2 arguments, got ${args.length}`)
+  const [first, second] = args
   let raw: Record<string, unknown>
   if (typeof first === 'string') {
     if (typeof second === 'string') raw = { url: second, persona: first }
@@ -103,8 +123,20 @@ export function normalizeProveWsCall(first: unknown, second?: unknown): CodingPr
   } else {
     throw wsMisuse('expected (persona, req) or a single request object')
   }
+  const unknownKeys = Object.keys(raw).filter(k => !KOVO_WS_KEYS.has(k))
+  if (unknownKeys.length > 0) throw wsMisuse(`unknown option key(s): ${unknownKeys.join(', ')}`)
   if (typeof raw['url'] !== 'string' || raw['url'].trim().length === 0) {
     throw wsMisuse('url must be a non-empty string')
+  }
+  if (raw['untilFirstNext'] !== undefined && typeof raw['untilFirstNext'] !== 'boolean') {
+    throw wsMisuse('"untilFirstNext" must be a boolean')
+  }
+  const timeoutMs = raw['timeoutMs']
+  if (
+    timeoutMs !== undefined &&
+    !(typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0)
+  ) {
+    throw wsMisuse('"timeoutMs" must be a positive finite number')
   }
   for (const key of ['persona', 'protocol', 'role'] as const) {
     if (raw[key] !== undefined && typeof raw[key] !== 'string')

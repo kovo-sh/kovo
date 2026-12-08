@@ -19,6 +19,9 @@ import {
   planProveWebsocket,
   ProveWsRequestError,
 } from '../src/server/verify/coding-prove/prove-ws-external.ts'
+import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
+import type { BrokerWebsocketRequest } from '../src/server/boundary/transport/broker-ws.ts'
+import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 
 const res = (over: Partial<Parameters<typeof buildProveResponseHelpers>[0]> = {}) =>
   buildProveResponseHelpers({
@@ -208,8 +211,8 @@ test('kovo.ws misuse fails closed with the usage signature', () => {
     assert.throws(
       fn,
       (e: unknown) =>
-        e instanceof ProveWsRequestError &&
-        e.code === 'invalid_request' &&
+        e instanceof ProveSandboxApiMisuseError &&
+        e.reasonCode === 'sandbox_api_misuse' &&
         /Usage:/.test(e.message),
     )
   bad(() => normalizeProveWsCall('alice', 42))
@@ -218,6 +221,10 @@ test('kovo.ws misuse fails closed with the usage signature', () => {
   bad(() => normalizeProveWsCall({ url: '/ws', messages: 'nope' }))
   bad(() => normalizeProveWsCall({ url: '/ws', headers: ['x'] }))
   bad(() => normalizeProveWsCall(7))
+  bad(() => normalizeProveWsCall('alice', { url: '/ws', send: 'x' }))
+  bad(() => normalizeProveWsCall('alice', '/ws', { role: 'probe' }))
+  bad(() => normalizeProveWsCall({ url: '/ws', untilFirstNext: 'yes' }))
+  bad(() => normalizeProveWsCall({ url: '/ws', timeoutMs: Number.POSITIVE_INFINITY }))
   // GraphQL dialect frames are host-owned: raw messages[] are refused.
   assert.throws(
     () =>
@@ -233,4 +240,106 @@ test('kovo.ws misuse fails closed with the usage signature', () => {
       ),
     ProveWsRequestError,
   )
+})
+
+const ORIGIN = 'http://127.0.0.1:9'
+
+function liveHost(wsCalls: { persona: string | null; req: BrokerWebsocketRequest }[]) {
+  const httpSent: string[] = []
+  const host = createCodingProveHost({
+    runId: 'ws-live',
+    targetOrigin: ORIGIN,
+    personas: [
+      { id: 'alice', tenant: 't1', role: 'user', authenticated: true },
+      { id: 'bob', tenant: 't2', role: 'user', authenticated: true },
+    ],
+    send: async (_persona, req) => {
+      httpSent.push(`${req.method} ${new URL(req.url).pathname}`)
+      return { status: 200, headers: { 'content-type': 'application/json' }, body: '{}' }
+    },
+    sendWebsocket: async (persona, req) => {
+      wsCalls.push({ persona, req })
+      return {
+        origin: req.origin,
+        pathAndQuery: req.pathAndQuery,
+        personaHandle: persona,
+        originHeader: req.originHeader ?? null,
+        connected: true,
+        upgradeStatus: 101,
+        upgradeHeaders: {},
+        subprotocol: null,
+        sentFrames: req.sendMessages?.length ?? 0,
+        receivedFrames: 1,
+        totalBytes: 2,
+        frames: [...(req.sendMessages ?? []), '{"ok":true}'].map((data, i, all) => ({
+          direction: i < all.length - 1 ? ('sent' as const) : ('received' as const),
+          opcode: 'text' as const,
+          data,
+          bytes: data.length,
+          timestamp: 0,
+        })),
+        closeCode: 1000,
+        closeReason: null,
+        error: null,
+        durationMs: 1,
+        graphqlWs: null,
+      }
+    },
+  })
+  return { host, httpSent }
+}
+
+test('live sandbox: kovo.ws(persona, req) dials as that persona and records the role tag', async () => {
+  const wsCalls: { persona: string | null; req: BrokerWebsocketRequest }[] = []
+  const { host } = liveHost(wsCalls)
+  const out = await host.runProofScript({
+    oracle: 'tenancy_canary',
+    script: `
+      const r = await kovo.ws('alice', { url: '/ws', role: 'probe', subscribeMessage: { op: 'sub' } })
+      kovo.note('ws', [r.connected, r.upgradeStatus, r.frames.length].join(','))
+    `,
+  })
+  assert.equal(out.confirmed, false)
+  assert.equal(wsCalls.length, 1)
+  assert.equal(wsCalls[0]!.persona, 'alice', 'the 1st argument is the persona, never spread')
+  assert.equal(wsCalls[0]!.req.pathAndQuery, '/ws')
+  assert.deepEqual(wsCalls[0]!.req.sendMessages, ['{"op":"sub"}'])
+  assert.ok(out.expectedRoles?.present.includes('probe'), 'settlement sees the WS probe role')
+  assert.match(out.trace?.[0] ?? '', /^#1 alice \[probe\] WS \/ws -> 101 /)
+  assert.match(out.hint ?? '', /ws=true,101,2/)
+})
+
+test('live sandbox: kovo.ws / kovo.http call-shape misuse fails closed before any wire write', async () => {
+  const wsCalls: { persona: string | null; req: BrokerWebsocketRequest }[] = []
+  const { host, httpSent } = liveHost(wsCalls)
+  const out = await host.runExploreScript({
+    script: `
+      const codes = []
+      const attempt = async fn => { try { await fn(); codes.push('sent') } catch (e) { codes.push(e.reasonCode) } }
+      await attempt(() => kovo.ws('alice', { url: '/ws', send: 'frame' }))
+      await attempt(() => kovo.ws({ persona: 'alice', url: '/ws', bogus: 1 }))
+      await attempt(() => kovo.ws('alice', { url: '/ws', persona: 'bob' }))
+      await attempt(() => kovo.ws('alice', '/ws', { role: 'probe' }))
+      await attempt(() => kovo.http('alice', '/api', { url: '/other' }))
+      await attempt(() => kovo.http('alice', 'POST /api', { method: 'GET' }))
+      await attempt(() => kovo.get('alice', '/api', 'POST'))
+      await attempt(() => kovo.http('alice', '/api', {}, {}))
+      await attempt(() => kovo.http('alice', 'DELETE /api/items/1'))
+      return codes
+    `,
+  })
+  assert.equal(out.ok, true, JSON.stringify(out.error))
+  assert.deepEqual(out.returnValue, [
+    'sandbox_api_misuse',
+    'sandbox_api_misuse',
+    'sandbox_api_misuse',
+    'sandbox_api_misuse',
+    'sandbox_api_misuse',
+    'sandbox_api_misuse',
+    'sandbox_api_misuse',
+    'sandbox_api_misuse',
+    'sent',
+  ])
+  assert.equal(wsCalls.length, 0, 'misused kovo.ws never dials')
+  assert.deepEqual(httpSent, ['DELETE /api/items/1'], 'only the well-formed call reaches the wire')
 })

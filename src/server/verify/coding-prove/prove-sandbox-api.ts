@@ -9,13 +9,9 @@
 import { isNativeError, isPromise, isUint8Array } from 'node:util/types'
 import { createContext, Script } from 'node:vm'
 
-import {
-  buildMultipartBody,
-  decodeBodyBase64,
-  ProveHttpBodyError,
-  wireTextOfBytes,
-} from './prove-http-body.ts'
+import { ProveHttpBodyError } from './prove-http-body.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
+import { binaryCarrierBodyOf, type ProveWireBody } from './prove-wire-body.ts'
 
 const MINT_HANDLE_RE = /__KOVO_MINT_[a-f0-9]{16}__/g
 
@@ -23,7 +19,7 @@ const KOVO_HTTP_REQ_FIELDS =
   'method?, headers?, query?, cookies?, body? | json? | form? | bodyBase64? | ' +
   'multipart?: [{ name, value? | base64?, filename?, contentType? }], skipOrigin?, role?, followRedirects?'
 const KOVO_HTTP_USAGE =
-  `kovo.http(persona, url, { ${KOVO_HTTP_REQ_FIELDS} }) | kovo.http(persona, { url, ... }) | ` +
+  `kovo.http(persona, url | 'METHOD /path', { ${KOVO_HTTP_REQ_FIELDS} }) | kovo.http(persona, { url, ... }) | ` +
   'kovo.http({ persona, url, ... })'
 export const KOVO_DEFER_USAGE = 'kovo.defer(fn: () => unknown | Promise<unknown>)'
 const KOVO_NOTE_USAGE = 'kovo.note(label: string, detail?: unknown)'
@@ -59,7 +55,7 @@ export class ProveSandboxApiMisuseError extends TypeError {
   }
 }
 
-export interface ProveHttpRequest {
+export interface ProveHttpRequest extends ProveWireBody {
   readonly method?: string | undefined
   readonly url: string
   readonly headers?: Readonly<Record<string, string>> | undefined
@@ -72,6 +68,8 @@ export interface ProveHttpRequest {
 interface NormalizedProveHttpCall {
   readonly persona: string
   readonly req: ProveHttpRequest
+  /** The caller's explore-only redirect request (the host decides whether it is allowed). */
+  readonly followRedirects: boolean
 }
 
 /** Every option key a `kovo.http` request object may carry; anything else is a misuse (never silently dropped). */
@@ -123,11 +121,6 @@ function hostSearchParamsOf(v: unknown): URLSearchParams | undefined {
   return v !== null && typeof v === 'object' ? SEARCH_PARAMS_OF_SHIM.get(v) : undefined
 }
 
-function hostBytesOf(v: unknown): Uint8Array | undefined {
-  if (!isUint8Array(v)) return undefined
-  return Buffer.from(v.buffer, v.byteOffset, v.byteLength)
-}
-
 /** `query` / `form`: `URLSearchParams` or a record of primitives (`query` also takes primitive arrays). */
 function searchParamsOf(key: 'query' | 'form', val: unknown): URLSearchParams {
   const host = hostSearchParamsOf(val)
@@ -177,22 +170,18 @@ function applyCookies(headers: Record<string, string>, cookies: unknown): void {
   headers[key] = [headers[key], ...pairs].filter(Boolean).join('; ')
 }
 
-function setContentType(headers: Record<string, string>, value: string, force: boolean): void {
-  const existing = Object.keys(headers).filter(k => k.toLowerCase() === 'content-type')
+/** `ct: null` drops every content type (the byte transport owns the multipart boundary). */
+function setContentType(h: Record<string, string>, ct: string | null, force: boolean): void {
+  const existing = Object.keys(h).filter(k => k.toLowerCase() === 'content-type')
   if (existing.length > 0 && !force) return
-  for (const k of existing) delete headers[k]
-  headers['content-type'] = value
+  for (const k of existing) delete h[k]
+  if (ct !== null) h['content-type'] = ct
 }
 
-/** Wire text for `body`: strings pass through; bytes / form params / objects pick a matching content type. */
+/** Wire text for a non-binary `body`: strings pass through; form params / objects pick a matching content type. */
 function bodyText(body: unknown, headers: Record<string, string>): string {
   if (typeof body === 'string') return body
   if (typeof body === 'number' || typeof body === 'boolean') return String(body)
-  const bytes = hostBytesOf(body)
-  if (bytes) {
-    setContentType(headers, 'application/octet-stream', false)
-    return wireTextOfBytes(bytes)
-  }
   const params = hostSearchParamsOf(body)
   if (params) {
     setContentType(headers, 'application/x-www-form-urlencoded', false)
@@ -207,28 +196,26 @@ function bodyText(body: unknown, headers: Record<string, string>): string {
   return JSON.stringify(body)
 }
 
-/** Exactly one body carrier: `json` stays structured (the host serializes it), the rest become wire text. */
+/** Exactly one body carrier: `json` stays structured (the host serializes it); binary carriers go through the one
+ *  `binaryCarrierBodyOf` projection (structured wire body on a byte transport, byte-exact UTF-8 text otherwise). */
 function normalizeBody(
   raw: Record<string, unknown>,
   headers: Record<string, string>,
-): string | undefined {
+  byteBodies: boolean,
+): { readonly body?: string; readonly wire?: ProveWireBody } {
   const carriers = BODY_CARRIERS.filter(k => isSet(raw, k))
   if (carriers.length > 1) throw misuse(`set only one body carrier, got ${carriers.join(' + ')}`)
   try {
-    if (isSet(raw, 'multipart')) {
-      const built = buildMultipartBody(raw['multipart'])
-      setContentType(headers, built.contentType, true)
-      return wireTextOfBytes(built.bytes)
-    }
-    if (isSet(raw, 'bodyBase64')) {
-      setContentType(headers, 'application/octet-stream', false)
-      return wireTextOfBytes(decodeBodyBase64(raw['bodyBase64']))
+    const bin = binaryCarrierBodyOf(raw, byteBodies)
+    if (bin) {
+      setContentType(headers, bin.contentType, bin.force)
+      return bin.wire ? { wire: bin.wire } : { body: bin.text! }
     }
     if (isSet(raw, 'form')) {
       setContentType(headers, 'application/x-www-form-urlencoded', false)
-      return searchParamsOf('form', raw['form']).toString()
+      return { body: searchParamsOf('form', raw['form']).toString() }
     }
-    return isSet(raw, 'body') ? bodyText(raw['body'], headers) : undefined
+    return isSet(raw, 'body') ? { body: bodyText(raw['body'], headers) } : {}
   } catch (err) {
     if (err instanceof ProveHttpBodyError) {
       throw new ProveSandboxApiMisuseError(
@@ -241,6 +228,20 @@ function normalizeBody(
   }
 }
 
+/** `'METHOD /path'` url-string sugar folded with optional 3rd-argument options; the url is passed exactly once. */
+function urlStringRequest(url: string, options: Record<string, unknown>): Record<string, unknown> {
+  if ('url' in options) throw misuse('pass the url once: as the 2nd argument, not also in options')
+  const verb = /^([A-Za-z]+)\s+(\S.*)$/.exec(url.trim())
+  if (!verb) return { ...options, url }
+  const method = verb[1]!.toUpperCase()
+  if (isSet(options, 'method') && String(options['method']).toUpperCase() !== method) {
+    throw misuse(
+      `method given twice: "${method}" in the url string and "${String(options['method'])}"`,
+    )
+  }
+  return { ...options, url: verb[2]!, method }
+}
+
 /** Resolve the accepted call shapes into `(persona, request object)`; anything else is a usage misuse. */
 function requestShapeOf(args: readonly unknown[]): {
   readonly persona: unknown
@@ -249,14 +250,12 @@ function requestShapeOf(args: readonly unknown[]): {
   const [first, second, third] = args
   if (args.length > 3) throw misuse(`expected at most 3 arguments, got ${args.length}`)
   if (typeof first === 'string') {
-    if (args.length === 3 && third !== undefined) {
+    if (args.length === 3) {
       if (typeof second !== 'string') throw misuse('a 3rd options argument needs a url string 2nd')
       if (!isPlainObject(third)) throw misuse('the 3rd argument must be an options object')
-      if ('url' in third)
-        throw misuse('pass the url once: as the 2nd argument, not also in options')
-      return { persona: first, raw: { ...third, url: second } }
+      return { persona: first, raw: urlStringRequest(second, third) }
     }
-    if (typeof second === 'string') return { persona: first, raw: { url: second } }
+    if (typeof second === 'string') return { persona: first, raw: urlStringRequest(second, {}) }
     if (isPlainObject(second)) return { persona: first, raw: second }
     throw misuse('second argument must be a url string or a request object')
   }
@@ -269,11 +268,17 @@ function requestShapeOf(args: readonly unknown[]): {
   )
 }
 
-/**
- * Accept `kovo.http(persona, url, init?)`, `kovo.http(persona, urlOrReq)` and `kovo.http({ persona, url, ... })`.
- * Unknown option keys, conflicting body carriers, and 4+ arguments throw `ProveSandboxApiMisuseError`.
- */
+/** The one `kovo.http` normalizer (text-only transport): `(persona, url | 'METHOD /path', init?)`, `(persona, urlOrReq)`,
+ *  `({ persona, url, ... })`. Unknown keys, conflicting carriers, a url passed twice and 4+ args are misuse. */
 export function normalizeProveHttpCall(...args: unknown[]): NormalizedProveHttpCall {
+  return normalizeHttpArgs(args, false)
+}
+/** `normalizeProveHttpCall` for a byte-capable transport: binary carriers ride as a structured `ProveWireBody`. */
+export function normalizeProveByteHttpCall(...args: unknown[]): NormalizedProveHttpCall {
+  return normalizeHttpArgs(args, true)
+}
+
+function normalizeHttpArgs(args: unknown[], byteBodies: boolean): NormalizedProveHttpCall {
   // Trailing `undefined`s are absent arguments (the host forwards optional parameters positionally).
   let argc = args.length
   while (argc > 1 && args[argc - 1] === undefined) argc--
@@ -296,7 +301,7 @@ export function normalizeProveHttpCall(...args: unknown[]): NormalizedProveHttpC
   const headers: Record<string, string> = {}
   for (const [k, v] of Object.entries(rawHeaders ?? {})) headers[k] = String(v)
   applyCookies(headers, raw['cookies'])
-  const body = normalizeBody(raw, headers)
+  const { body, wire } = normalizeBody(raw, headers, byteBodies)
   const method = optionalString(raw, 'method')
   const role = optionalString(raw, 'role')
   for (const key of ['skipOrigin', 'followRedirects']) {
@@ -305,11 +310,13 @@ export function normalizeProveHttpCall(...args: unknown[]): NormalizedProveHttpC
   const skipOrigin = raw['skipOrigin']
   return {
     persona,
+    followRedirects: raw['followRedirects'] === true,
     req: {
       url,
       headers,
       ...(method !== undefined ? { method } : {}),
       ...(body !== undefined ? { body } : {}),
+      ...wire,
       ...(raw['json'] !== undefined ? { json: raw['json'] } : {}),
       ...(typeof skipOrigin === 'boolean' ? { skipOrigin } : {}),
       ...(role !== undefined ? { role } : {}),

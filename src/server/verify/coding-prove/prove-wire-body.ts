@@ -1,11 +1,12 @@
 /**
- * Brokered byte-transport request bodies for `CodingProveHost` (`layer: verify`).
+ * Binary request-body carriers for `CodingProveHost` (`layer: verify`).
  *
- * A byte-capable transport (`CodingProveHostOptions.send.byteBodies`) receives a script's binary body carriers
- * (`multipart`, `bodyBase64`, a non-empty `Uint8Array` `body`) as structured `multipartParts` (`buildMultipartParts`)
- * or canonical `bodyBase64` (`canonicalBodyBase64`), so PNG / PDF / ZIP bytes reach the wire byte-identical instead of
- * failing closed through the UTF-8 text projection. Every other call shape (and every carrier on a text-only
- * transport) stays on the strict `normalizeProveHttpCall` path.
+ * `binaryCarrierBodyOf` is the ONE body projection for a script's binary carriers (`multipart`, `bodyBase64`, a
+ * `Uint8Array` `body`), called only by the strict `normalizeProveHttpCall` normalizer. A byte-capable transport
+ * (`CodingProveHostOptions.send.byteBodies`) receives them as structured `multipartParts` (`buildMultipartParts`) or
+ * canonical `bodyBase64` (`canonicalBodyBase64`), so PNG / PDF / ZIP bytes reach the wire byte-identical; a text-only
+ * transport gets the byte-exact UTF-8 projection (`wireTextOfBytes`), failing closed
+ * (`binary_body_requires_byte_transport`) on non-UTF-8 bytes.
  *
  * Recorded exchanges carry a secret-free text transcript of the wire body (text part values verbatim for mint-handle
  * custody, binary payloads only as a content digest); the original wire body is kept host-side per recorded exchange
@@ -15,16 +16,13 @@ import { createHash } from 'node:crypto'
 import { isUint8Array } from 'node:util/types'
 
 import {
+  buildMultipartBody,
   buildMultipartParts,
   canonicalBodyBase64,
-  ProveHttpBodyError,
+  decodeBodyBase64,
+  wireTextOfBytes,
   type ProveMultipartWirePart,
 } from './prove-http-body.ts'
-import {
-  normalizeProveHttpCall,
-  ProveSandboxApiMisuseError,
-  type ProveHttpRequest,
-} from './prove-sandbox-api.ts'
 
 /** Structured byte-transport body: exactly one of `multipartParts` / `bodyBase64` (never beside a text `body`). */
 export interface ProveWireBody {
@@ -32,84 +30,45 @@ export interface ProveWireBody {
   readonly bodyBase64?: string
 }
 
-export type ProveWireHttpRequest = ProveHttpRequest & ProveWireBody
-
-const BINARY_CARRIERS = ['multipart', 'bodyBase64'] as const
-const TEXT_CARRIERS = ['json', 'form', 'body'] as const
-const WIRE_USAGE =
-  'kovo.http(persona, url, { method, multipart: [{ name, value? | base64?, filename?, contentType? }] | bodyBase64 | body: Uint8Array })'
-
-const isPlainRecord = (v: unknown): v is Record<string, unknown> =>
-  v !== null && typeof v === 'object' && !Array.isArray(v)
-const isSet = (raw: Record<string, unknown>, key: string): boolean =>
-  raw[key] !== undefined && raw[key] !== null
-/** A non-empty in-memory byte `body` (any realm); an empty one stays an empty text body. */
-const isByteBody = (raw: Record<string, unknown>): boolean =>
-  isUint8Array(raw['body']) && raw['body'].byteLength > 0
-
-function withContentType(
-  headers: Readonly<Record<string, string>> | undefined,
-  value: string | null,
-): Record<string, string> {
-  const out: Record<string, string> = {}
-  let present = false
-  for (const [k, v] of Object.entries(headers ?? {})) {
-    const isContentType = k.toLowerCase() === 'content-type'
-    present ||= isContentType
-    // Multipart (`value === null`): the transport owns the boundary, so a script content type is dropped.
-    if (!(isContentType && value === null)) out[k] = v
-  }
-  if (value !== null && !present) out['content-type'] = value
-  return out
-}
-
-/** The wire body of one binary carrier (bounded, strictly validated; refusals keep their structured reason). */
-function wireBodyOf(raw: Record<string, unknown>, carrier: string): ProveWireBody {
-  try {
-    if (carrier === 'multipart') return { multipartParts: buildMultipartParts(raw['multipart']) }
-    const value = raw[carrier]
-    const b64 = isUint8Array(value)
-      ? Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString('base64')
-      : value
-    return { bodyBase64: canonicalBodyBase64(b64) }
-  } catch (err) {
-    if (!(err instanceof ProveHttpBodyError)) throw err
-    throw new ProveSandboxApiMisuseError(`kovo.http: ${err.message}`, WIRE_USAGE, err.reasonCode)
-  }
-}
-
 /**
- * Normalize one folded `kovo.http` call. With `byteBodies`, a binary carrier is lifted off the request object, the rest
- * of the call is normalized by the strict sandbox normalizer, and the carrier rides as a structured wire body.
+ * The projected body of a request's binary carrier (`multipart` / `bodyBase64` / `Uint8Array` `body`; the caller has
+ * already refused conflicting carriers), or `undefined` when it carries none. `contentType: null` drops any script
+ * content type (the byte transport owns the multipart boundary); `force` replaces a script content type.
+ * Refusals throw `ProveHttpBodyError` with their structured reason.
  */
-export function normalizeProveWireCall(
-  first: unknown,
-  second: unknown,
+export function binaryCarrierBodyOf(
+  raw: Readonly<Record<string, unknown>>,
   byteBodies: boolean,
-): { readonly persona: string; readonly req: ProveWireHttpRequest } {
-  const inSecond = isPlainRecord(second)
-  const raw = inSecond ? second : isPlainRecord(first) ? first : undefined
-  const binary = raw
-    ? [...BINARY_CARRIERS.filter(k => isSet(raw, k)), ...(isByteBody(raw) ? ['body'] : [])]
-    : []
-  if (!byteBodies || !raw || binary.length === 0) return normalizeProveHttpCall(first, second)
-  const carriers = [...new Set([...binary, ...TEXT_CARRIERS.filter(k => isSet(raw, k))])]
-  if (carriers.length > 1) {
-    throw new ProveSandboxApiMisuseError(
-      `kovo.http: set only one body carrier, got ${carriers.join(' + ')}`,
-      WIRE_USAGE,
-    )
+):
+  | {
+      readonly text?: string
+      readonly wire?: ProveWireBody
+      readonly contentType: string | null
+      readonly force: boolean
+    }
+  | undefined {
+  const octet = { contentType: 'application/octet-stream', force: false } as const
+  if (raw['multipart'] !== undefined && raw['multipart'] !== null) {
+    if (byteBodies) {
+      const multipartParts = buildMultipartParts(raw['multipart'])
+      return { wire: { multipartParts }, contentType: null, force: true }
+    }
+    const built = buildMultipartBody(raw['multipart'])
+    return { text: wireTextOfBytes(built.bytes), contentType: built.contentType, force: true }
   }
-  const carrier = binary[0]!
-  const rest = { ...raw }
-  delete rest[carrier]
-  const call = normalizeProveHttpCall(inSecond ? first : rest, inSecond ? rest : second)
-  const body = wireBodyOf(raw, carrier)
-  const contentType = body.multipartParts ? null : 'application/octet-stream'
-  return {
-    persona: call.persona,
-    req: { ...call.req, headers: withContentType(call.req.headers, contentType), ...body },
+  if (raw['bodyBase64'] !== undefined && raw['bodyBase64'] !== null) {
+    if (byteBodies)
+      return { wire: { bodyBase64: canonicalBodyBase64(raw['bodyBase64']) }, ...octet }
+    return { text: wireTextOfBytes(decodeBodyBase64(raw['bodyBase64'])), ...octet }
   }
+  const view = raw['body']
+  if (!isUint8Array(view)) return undefined
+  const bytes = Buffer.from(view.buffer, view.byteOffset, view.byteLength)
+  // An empty in-memory byte `body` stays an empty text body on every transport.
+  if (byteBodies && bytes.byteLength > 0) {
+    return { wire: { bodyBase64: bytes.toString('base64') }, ...octet }
+  }
+  return { text: wireTextOfBytes(bytes), ...octet }
 }
 
 /** The structured wire body a request carries, if any. */

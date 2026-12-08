@@ -30,7 +30,7 @@ import {
   runDeferredCleanups,
   runRoundScriptWithTimeout,
 } from './prove-round-lifecycle.ts'
-import { ProveSandboxApiMisuseError, type ProveScriptNote } from './prove-sandbox-api.ts'
+import type { ProveScriptNote } from './prove-sandbox-api.ts'
 import type { VmRejectionScope } from './vm-rejection-scope.ts'
 
 /** Wrapper lines that precede the script's first line (`(async () => {` / `(async () => (`). */
@@ -274,40 +274,8 @@ export async function runExploreRound(
   }
 }
 
-const KOVO_HTTP_SUGAR_USAGE =
-  "kovo.http(persona, 'METHOD /path' | url, { json?, body?, headers?, role?, followRedirects? })"
-
 function isPlainRecord(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === 'object' && !Array.isArray(v)
-}
-
-/**
- * `kovo.http` call-shape sugar shared by proof and explore rounds, resolved BEFORE the strict sandbox normalizer:
- * a `'METHOD /path'` url string and an optional 3rd options argument fold into one request object. Returns the
- * normalizer's `(first, second)` pair plus the caller's `followRedirects` request (the host decides if it is allowed).
- */
-export function foldKovoHttpArgs(
-  first: unknown,
-  second: unknown,
-  third: unknown,
-): { readonly first: unknown; readonly second: unknown; readonly followRedirects: boolean } {
-  if (third !== undefined && (typeof second !== 'string' || !isPlainRecord(third))) {
-    throw new ProveSandboxApiMisuseError(
-      'kovo.http: a 3rd options argument needs (persona, url string, options object)',
-      KOVO_HTTP_SUGAR_USAGE,
-    )
-  }
-  let req = second
-  if (typeof second === 'string') {
-    const verb = /^([A-Za-z]+)\s+(\S.*)$/.exec(second.trim())
-    const url = verb ? verb[2]! : second
-    const method = verb ? verb[1]!.toUpperCase() : undefined
-    if (verb || third !== undefined) {
-      req = { ...(isPlainRecord(third) ? third : {}), url, ...(method ? { method } : {}) }
-    }
-  }
-  const reqObj = isPlainRecord(req) ? req : isPlainRecord(first) ? first : undefined
-  return { first, second: req, followRedirects: reqObj?.['followRedirects'] === true }
 }
 
 /** `kovo.get/post/put/patch/delete(persona, url, options?)` over the round's `kovo.http`. */
@@ -317,7 +285,8 @@ export function kovoHttpVerbs(
   Record<'get' | 'post' | 'put' | 'patch' | 'delete', (...a: unknown[]) => Promise<unknown>>
 > {
   const verb = (method: string) => (persona: unknown, url: unknown, opts?: unknown) =>
-    http(persona, url, { ...(isPlainRecord(opts) ? opts : {}), method })
+    // Non-object options reach the strict normalizer unchanged (fail closed, never silently dropped).
+    http(persona, url, opts === undefined || isPlainRecord(opts) ? { ...opts, method } : opts)
   return {
     get: verb('GET'),
     post: verb('POST'),
