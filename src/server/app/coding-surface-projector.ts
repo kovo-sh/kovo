@@ -42,7 +42,13 @@ import {
   buildGitPrioritySurface,
   type GitPrioritySurface,
 } from '../discovery/git-diff-variant-hints.ts'
-import { redact, type NamedSecret } from '../redact.ts'
+import {
+  compileSecretMatcher,
+  redact,
+  redactWithMatcher,
+  type NamedSecret,
+  type SecretMatcher,
+} from '../redact.ts'
 import { resolveDataAccessObligationScanBudgets } from '../run-safety-budgets.ts'
 
 const SURFACE_SCHEMA = 'kovo-coding-surface/v1'
@@ -130,6 +136,33 @@ function personaSecrets(personas: readonly SurfacePersonaInput[]): NamedSecret[]
   return out
 }
 
+/**
+ * Redact every string (keys and values) inside a structured JSON value against persona secrets, BEFORE serialization.
+ * Booleans / numbers / null stay typed and JSON syntax is never regex-edited, so a secret equal to a JSON token
+ * (`true`, `null`) or text with escaped quotes cannot corrupt the document. Cycles fail closed (as `JSON.stringify`).
+ */
+function redactJsonStrings(value: unknown, matcher: SecretMatcher | undefined): unknown {
+  const ancestors = new WeakSet<object>()
+  const walk = (v: unknown): unknown => {
+    if (typeof v === 'string') return redactWithMatcher(v, matcher)
+    if (!v || typeof v !== 'object') return v
+    if (ancestors.has(v))
+      throw new Error('coding surface: cannot redact a cyclic priority document')
+    ancestors.add(v)
+    const out = Array.isArray(v)
+      ? v.map(walk)
+      : Object.fromEntries(
+          Object.entries(v as Record<string, unknown>).map(([k, x]) => [
+            redactWithMatcher(k, matcher),
+            walk(x),
+          ]),
+        )
+    ancestors.delete(v)
+    return out
+  }
+  return walk(value)
+}
+
 const isAuthenticated = (p: SurfacePersonaInput): boolean =>
   Object.keys(p.headers ?? {}).length + Object.keys(p.cookies ?? {}).length > 0
 
@@ -167,9 +200,10 @@ export async function projectCodingSurface(
     writeFileSync(join(input.outDir, name), `${JSON.stringify(doc, null, 2)}\n`)
     filesWritten.push(name)
   }
-  // Priority docs carry repo paths / git identifiers: redact the serialized bytes against persona secrets too.
+  // Priority docs carry repo paths / git identifiers: redact their string values against persona secrets too.
+  const matcher = secrets.length > 0 ? compileSecretMatcher(secrets, { minLength: 4 }) : undefined
   const writeRedacted = (name: string, doc: unknown): void =>
-    write(name, JSON.parse(redact(JSON.stringify(doc), secrets)))
+    write(name, redactJsonStrings(doc, matcher))
 
   const gitPriority =
     input.repoDir === null
