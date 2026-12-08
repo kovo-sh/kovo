@@ -6,7 +6,15 @@
 import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -175,6 +183,125 @@ describe('buildCanaryPlan / formatCanaryTable / scorecard rows', () => {
   })
 })
 
+describe('prove-call source (cell host counter vs transcript)', () => {
+  const rec = (role: string, result: Rec) => ({ engineId: 'eng-a', role, failed: false, result })
+  const t = { proveCalls: 4, exit127: 0, sessions: 1, unreadableSessions: 0, rejects: [] }
+
+  it('prefers the cell JSON host counter when every scored cell reports it', () => {
+    const doc = {
+      records: [
+        rec('vuln', { confirmedCount: 1, kernel: { prove_calls: 32 } }),
+        rec('twin', { confirmedCount: 0, proveCalls: 28 }),
+      ],
+    }
+    const [raw] = rc.engineRowsFromRace(doc, { engines: ['eng-a'] })
+    assert.equal(raw.cellProveCalls, 60)
+    const [row] = rc.mergeCanaryRows([raw], { 'eng-a': t })
+    assert.deepEqual([row.proveCalls, row.proveCallsSource], [60, 'cell'])
+  })
+
+  it('falls back to the transcript count when any scored cell lacks the counter', () => {
+    const doc = {
+      records: [
+        rec('vuln', { confirmedCount: 1, counters: { 'kernel.prove_calls': 7 } }),
+        rec('twin', { confirmedCount: 0 }),
+      ],
+    }
+    const [raw] = rc.engineRowsFromRace(doc, { engines: ['eng-a'] })
+    assert.equal(raw.cellProveCalls, null)
+    const [row] = rc.mergeCanaryRows([raw], { 'eng-a': t })
+    assert.deepEqual([row.proveCalls, row.proveCallsSource], [4, 'transcript'])
+    const [gone] = rc.mergeCanaryRows([{ ...raw, cellProveCalls: 9 }], null)
+    assert.deepEqual([gone.proveCalls, gone.telemetry], [null, false])
+  })
+})
+
+describe('preflight data-dir snapshot (never the live dir or its process lock)', () => {
+  const liveDataDir = () => {
+    const src = tmp()
+    const db = new DatabaseSync(join(src, 'kovo.sqlite'))
+    db.exec(
+      'PRAGMA journal_mode=WAL; CREATE TABLE model_profiles (id TEXT); INSERT INTO model_profiles VALUES (1)',
+    )
+    mkdirSync(join(src, 'credentials'), { mode: 0o700 })
+    writeFileSync(join(src, 'credentials', 'profile-1'), 'k', { mode: 0o600 })
+    // A live local scan: holds the data dir's exclusive process lock for the whole test.
+    const lock = new DatabaseSync(join(src, 'process-lock.sqlite'))
+    lock.exec('BEGIN EXCLUSIVE')
+    return { src, db, lock, lockMtime: statSync(join(src, 'process-lock.sqlite')).mtimeMs }
+  }
+
+  it('plan: snapshot source = KOVO_DATA_DIR, scratch under ~/.cache/kovo/tmp, --data-dir appended at run time', () => {
+    const plan = rc.buildCanaryPlan(rc.parseCanaryArgs(['--run-id', 'c', '--foundry-dir', '/f']), {
+      HOME: '/home/op',
+      KOVO_DATA_DIR: '/data/kovo',
+    })
+    const step = plan.steps.preflight
+    assert.equal(step.sourceDataDir, '/data/kovo')
+    assert.equal(step.scratchRoot, '/home/op/.cache/kovo/tmp')
+    assert.deepEqual(step.argv.slice(-2), ['--json', '--data-dir'])
+    assert.ok(!step.argv.includes('/data/kovo'))
+    const dflt = rc.buildCanaryPlan(rc.parseCanaryArgs(['--run-id', 'c']), { HOME: '/home/op' })
+    assert.equal(dflt.steps.preflight.sourceDataDir, '/home/op/guardian-data')
+  })
+
+  it('runs the preflight on an owner-only snapshot while a live scan holds process-lock, then removes it', async () => {
+    const live = liveDataDir()
+    const scratchRoot = join(tmp(), '.cache', 'kovo', 'tmp')
+    let seen: Rec | null = null
+    const r = await rc.runPreflightOnSnapshot(
+      { sourceDataDir: live.src, scratchRoot, argv: ['node', 'preflight', '--json', '--data-dir'] },
+      async (argv: string[]) => {
+        const dir = argv.at(-1) as string
+        const snap = new DatabaseSync(join(dir, 'kovo.sqlite'), { readOnly: true })
+        const rows = snap.prepare('SELECT count(*) AS n FROM model_profiles').get() as Rec
+        snap.close()
+        seen = {
+          parent: dirname(dir),
+          dirMode: statSync(dir).mode & 0o777,
+          files: readdirSync(dir).sort(),
+          credMode: statSync(join(dir, 'credentials', 'profile-1')).mode & 0o777,
+          dbMode: statSync(join(dir, 'kovo.sqlite')).mode & 0o777,
+          rows: rows.n,
+          dir,
+        }
+        return { code: 0, stdout: '{"verdict":"PASS"}' }
+      },
+    )
+    assert.equal(r.code, 0)
+    assert.ok(seen)
+    const s = seen as Rec
+    assert.equal(s.parent, scratchRoot)
+    assert.deepEqual([s.dirMode, s.credMode, s.dbMode, s.rows], [0o700, 0o600, 0o600, 1])
+    assert.deepEqual(s.files, ['credentials', 'kovo.sqlite'])
+    assert.ok(!s.files.some((f: string) => f.startsWith('process-lock')))
+    assert.equal(existsSync(s.dir), false, 'snapshot removed after the preflight')
+    // The live lock was never touched: same mtime, still exclusively held by the "scan".
+    assert.equal(statSync(join(live.src, 'process-lock.sqlite')).mtimeMs, live.lockMtime)
+    const probe = new DatabaseSync(join(live.src, 'process-lock.sqlite'), { timeout: 0 })
+    assert.throws(() => probe.exec('BEGIN EXCLUSIVE'))
+    probe.close()
+    live.lock.exec('ROLLBACK')
+    live.lock.close()
+    live.db.close()
+  })
+
+  it('a failing snapshot fails the preflight closed and leaves no scratch dir behind', async () => {
+    const src = tmp()
+    writeFileSync(join(src, 'kovo.sqlite'), 'not a sqlite database')
+    const scratchRoot = join(tmp(), 'scratch')
+    let ran = false
+    const r = await rc.runPreflightOnSnapshot(
+      { sourceDataDir: src, scratchRoot, argv: ['x'] },
+      async () => ((ran = true), { code: 0, stdout: '' }),
+    )
+    assert.equal(r.code, 1)
+    assert.match(r.error, /^snapshot_failed:/)
+    assert.equal(ran, false)
+    assert.deepEqual(readdirSync(scratchRoot), [])
+  })
+})
+
 describe('collectTranscriptTelemetry (worker side)', () => {
   it('counts prove calls, exit=127 results and rejection tuples inside SQLite', () => {
     const root = tmp()
@@ -202,6 +329,20 @@ describe('collectTranscriptTelemetry (worker side)', () => {
           call('kovo-run --prove --oracle oracle_x'),
           call('kovo-run --op list'),
           call('ls'),
+          {
+            type: 'toolCall',
+            id: 'p1',
+            name: 'run_proof_script',
+            arguments: { oracle: 'oracle_x' },
+          },
+          {
+            type: 'toolCall',
+            id: 'p2',
+            name: 'run_proof_script',
+            arguments: { oracle: 'oracle_x' },
+          },
+          { type: 'toolCall', id: 'p3', name: 'prove_kernel', arguments: { oracle: 'oracle_x' } },
+          { type: 'toolCall', id: 'h1', name: 'http_send', arguments: { method: 'GET' } },
         ],
       },
       result(`exit=1\n${rejection}`),
@@ -215,7 +356,8 @@ describe('collectTranscriptTelemetry (worker side)', () => {
       engines: ['eng-a', 'eng-b'],
       targets: ['formbricks'],
     })
-    assert.equal(t['eng-a'].proveCalls, 1)
+    // 1 bash `kovo-run --prove` + 2 run_proof_script + 1 prove_kernel; `--op list`, ls, http_send excluded.
+    assert.equal(t['eng-a'].proveCalls, 4)
     assert.equal(t['eng-a'].exit127, 1)
     assert.deepEqual(t['eng-a'].rejects, [
       { oracle: 'oracle_x', failedStage: 'round2', reasonCode: 'no_diff', count: 2 },
