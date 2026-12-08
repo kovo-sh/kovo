@@ -15,6 +15,7 @@
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { egressFetchStream } from '../../boundary/egress/gateway.ts'
 import { redact } from '../../core/redact/redact-heuristic.ts'
 import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
 import { parseGraphqlIntrospection } from '../../probes/graphql.ts'
@@ -26,6 +27,9 @@ import {
 
 // kovo-cap: physical:BLACKBOX_BODY_READ_GUARD — bytes read from any one harvested response (2 MiB).
 const MAX_BODY_BYTES = 2 * 1024 * 1024
+// kovo-cap: physical:BLACKBOX_EGRESS_STREAM_BACKSTOP — gateway stream ceiling; sits above the read guard so
+// `readBounded` truncates (and counts) before the gateway fails the stream.
+const EGRESS_STREAM_BACKSTOP_BYTES = 2 * MAX_BODY_BYTES
 // kovo-cap: physical:BLACKBOX_BUNDLE_FANOUT_GUARD — distinct JS bundles fetched per harvest (chunk-chain tarpit guard).
 const MAX_BUNDLES = 256
 
@@ -145,9 +149,19 @@ async function readBounded(
   return { text: Buffer.concat(chunks).toString('utf8'), bytes, truncated }
 }
 
-const defaultFetch: HarvestFetch = async (url, init) => {
-  const res = await fetch(url, init)
-  return { status: res.status, headers: res.headers, body: res.body }
+/** Default dialer: the canonical EgressGateway pinned to the harvest scope (metadata blocked, manual redirects). */
+function scopedEgressFetch(scope: ReadonlySet<string>): HarvestFetch {
+  const origins = [...scope]
+  const policy = {
+    allowedOrigins: origins,
+    allowedPrivateHosts: origins.map(o => new URL(o).hostname),
+    followRedirects: false,
+    maxResponseBytes: EGRESS_STREAM_BACKSTOP_BYTES,
+  }
+  return async (url, init) => {
+    const res = await egressFetchStream(url, init, policy)
+    return { status: res.status, headers: res.headers, body: res.body }
+  }
 }
 
 function parseJson(text: string): unknown {
@@ -233,7 +247,7 @@ export async function harvestBlackboxSurface(
 ): Promise<SurfaceHarvestResult> {
   const origin = new URL(opts.origin).origin
   const scope = new Set([origin, ...(opts.allowedOrigins ?? []).map(o => new URL(o).origin)])
-  const fetchImpl = opts.fetchImpl ?? defaultFetch
+  const fetchImpl = opts.fetchImpl ?? scopedEgressFetch(scope)
   const signal = opts.signal ?? new AbortController().signal
   const count = (name: SurfaceHarvestCounter, delta = 1): void => opts.onCounter?.(name, delta)
 
