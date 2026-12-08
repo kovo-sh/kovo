@@ -1177,6 +1177,64 @@ function createRuntimeBrowserPort(deps: {
   }
 }
 
+/** Projects the runtime persona wire map into the surface binding's persona descriptors. */
+function surfaceBindingPersonas(
+  personasMap: NonNullable<KovoScanRuntimeOptions['personas']>,
+): Parameters<typeof createRuntimeSurfaceBinding>[0]['personas'] {
+  return Object.entries(personasMap).map(([name, w]) => ({
+    name,
+    tenant: w.tenant ?? null,
+    role: w.role ?? null,
+    ...(w.headers ? { headers: w.headers } : {}),
+    ...(w.cookies ? { cookies: w.cookies } : {}),
+  }))
+}
+
+interface RedirectHopState {
+  readonly url: URL
+  readonly method: string
+  readonly body: string | undefined
+  readonly customHeaders: Record<string, string>
+}
+
+/**
+ * Resolves the next in-scope redirect hop, or null when the response is not a followable redirect.
+ * Applies the 303 / POST-301/302 method rewrite (drops body and entity headers). Off-scope or
+ * unparseable `Location` targets stop the chain and bump `broker.cross_origin_redirect_stopped`.
+ */
+function resolveRedirectHop(
+  params: RedirectHopState & {
+    status: number
+    location: string | undefined
+    allowedOriginSet: ReadonlySet<string>
+    bump: (name: string) => void
+  },
+): RedirectHopState | null {
+  const { status, location, method } = params
+  if (!REDIRECT_STATUSES.has(status) || !location) return null
+  let nextUrl: URL | null = null
+  try {
+    nextUrl = new URL(location, params.url)
+  } catch {
+    nextUrl = null
+  }
+  if (!nextUrl || !params.allowedOriginSet.has(nextUrl.origin)) {
+    params.bump('broker.cross_origin_redirect_stopped')
+    return null
+  }
+  params.bump('broker.redirects_followed')
+  if (status === 303 || ((status === 301 || status === 302) && method === 'POST')) {
+    const cleaned: Record<string, string> = {}
+    for (const [k, v] of Object.entries(params.customHeaders)) {
+      const lower = k.toLowerCase()
+      if (lower === 'content-type' || lower === 'content-length') continue
+      cleaned[k] = v
+    }
+    return { url: nextUrl, method: 'GET', body: undefined, customHeaders: cleaned }
+  }
+  return { url: nextUrl, method, body: params.body, customHeaders: params.customHeaders }
+}
+
 export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoScanRuntime {
   const targetUrl = new URL(opts.target)
   const origin = targetUrl.origin
@@ -1350,36 +1408,23 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
       })
       bump('broker.exchanges')
 
-      const location = res.respHeaders.location
-      if (
-        followRedirects &&
-        REDIRECT_STATUSES.has(status) &&
-        location &&
-        hop < REDIRECT_HOP_DEPTH
-      ) {
-        let nextUrl: URL | null = null
-        try {
-          nextUrl = new URL(location, currentUrl)
-        } catch {
-          nextUrl = null
-        }
-        if (nextUrl && allowedOriginSet.has(nextUrl.origin)) {
-          bump('broker.redirects_followed')
-          if (status === 303 || ((status === 301 || status === 302) && currentMethod === 'POST')) {
-            currentMethod = 'GET'
-            currentBody = undefined
-            const cleaned: Record<string, string> = {}
-            for (const [k, v] of Object.entries(currentCustomHeaders)) {
-              const lower = k.toLowerCase()
-              if (lower === 'content-type' || lower === 'content-length') continue
-              cleaned[k] = v
-            }
-            currentCustomHeaders = cleaned
-          }
-          currentUrl = nextUrl
-          continue
-        }
-        bump('broker.cross_origin_redirect_stopped')
+      const next =
+        followRedirects && hop < REDIRECT_HOP_DEPTH
+          ? resolveRedirectHop({
+              status,
+              location: res.respHeaders.location,
+              url: currentUrl,
+              method: currentMethod,
+              body: currentBody,
+              customHeaders: currentCustomHeaders,
+              allowedOriginSet,
+              bump,
+            })
+          : null
+      if (next) {
+        ;({ url: currentUrl, method: currentMethod, body: currentBody } = next)
+        currentCustomHeaders = next.customHeaders
+        continue
       }
 
       return {
@@ -1427,13 +1472,7 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     origin,
     targetUrl: targetUrl.href,
     repoDir: opts.repoDir ?? null,
-    personas: Object.entries(personasMap).map(([name, w]) => ({
-      name,
-      tenant: w.tenant ?? null,
-      role: w.role ?? null,
-      ...(w.headers ? { headers: w.headers } : {}),
-      ...(w.cookies ? { cookies: w.cookies } : {}),
-    })),
+    personas: surfaceBindingPersonas(personasMap),
     sendNoRedirect: (persona, req) => send(persona, req, false),
     listTemplates: () => vaultPort.listTemplates(),
     rolePairs: () => ledger.pairs(),
