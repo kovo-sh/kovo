@@ -7,7 +7,7 @@
  *        [--personas-json <path>] [--personas-dir <warm-farm state>] [--transcript-dir <dir>]
  *        [--templates-json <path>] [--data-dir <dir>]
  *        [--profile-filter <substr>] [--no-llm] [--skip-smoke] [--dry-run] [--local] [--out <json>]
- *        [--health-path <path>] [--restart-hook <shell cmd>]
+ *        [--health-path <path>] [--restart-hook <shell cmd>] [--timeout-sec <n> | --cell-timeout-sec <n>]
  *
  * Engines: `default` (the production engine via `kovo-bench`) plus quarantined experiments, each resolved by a
  * single slug through `src/server/experiments/registry.ts` (experiments never compose). Every experiment dir is
@@ -29,6 +29,8 @@
  * Settlement: every cell / preflight await runs under `settleOrStrand` — if the event loop drains while it is still
  * pending (a stranded engine promise: dropped callback, unref'd timer), it fails with `ArenaCellStrandedError` instead
  * of Node's `exit=13` (unsettled top-level await). Teardown always runs, and `--out` is checkpointed after every cell.
+ * Graceful stop (`lib/arena-graceful-stop.ts`): `--timeout-sec` (per cell) / SIGTERM / SIGINT stop the running cell
+ * with a host-attested partial result (`stopReason: wall_clock | signal`); `--out` is written before the first cell.
  * Fairness gate (ARENA-FAIRNESS-GATE a): every cell records `stopReason` + `budgetUsd` (in-process cells also the host
  * `rt.getCoverageSummary()`, read before dispose: C39-E7); the target is probed before and after every cell
  * (`--health-path`, 2xx/3xx = alive) and a target that dies is `target_died` (retried once after `--restart-hook`
@@ -48,8 +50,9 @@ import type {
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import { createArenaCellTick } from './lib/arena-cell-tick.ts'
-import { hostCellStop, type CellHostStop } from './lib/arena-host-coverage.ts'
+import type { CellHostStop } from './lib/arena-host-coverage.ts'
 import { createHostedRepoShell } from './lib/hosted-repo-shell.ts'
+import * as arenaStop from './lib/arena-graceful-stop.ts'
 import {
   arenaExitCode,
   buildScoreRows,
@@ -101,6 +104,8 @@ interface WarmFarmTopologyLib {
 }
 
 export { buildScoreRows, formatArenaScorecard, type ArenaScoreRow } from './lib/arena-scoring.ts'
+export { ArenaCellStrandedError, settleOrStrand } from './lib/arena-graceful-stop.ts'
+const { runCellTeardown, settleOrStrand } = arenaStop
 
 export const DEFAULT_ENGINE_ID = 'default'
 
@@ -437,49 +442,6 @@ export type ArenaCellResult = ArenaCellOutcome & {
   readonly teardownErrors: readonly string[]
 }
 
-/** An arena await whose promise can no longer settle: the event loop drained while it was still pending. */
-export class ArenaCellStrandedError extends Error {}
-
-const strandedWaiters = new Set<() => void>()
-function failStrandedWaiters(): void {
-  for (const strand of [...strandedWaiters]) strand()
-  // One more loop turn: Node re-emits `beforeExit` only if the loop had work, so follow-on awaits (teardown of the
-  // stranded cell) that strand again are still caught on the next drain instead of exiting 13.
-  setImmediate(() => {})
-}
-
-/**
- * Await `work`, but if the event loop drains while it is still pending (`beforeExit` — the exact condition under
- * which Node would exit 13 on the top-level await) reject with `ArenaCellStrandedError` so the race tears the cell
- * down, records it, and keeps going. The `beforeExit` listener lives only while a guarded await is pending.
- */
-export function settleOrStrand<T>(work: Promise<T>, label: string): Promise<T> {
-  return new Promise<T>((resolvePromise, rejectPromise) => {
-    const release = (): void => {
-      strandedWaiters.delete(strand)
-      if (strandedWaiters.size === 0) process.off('beforeExit', failStrandedWaiters)
-    }
-    const strand = (): void => {
-      release()
-      rejectPromise(
-        new ArenaCellStrandedError(`${label}: stranded (event loop drained before it settled)`),
-      )
-    }
-    if (strandedWaiters.size === 0) process.on('beforeExit', failStrandedWaiters)
-    strandedWaiters.add(strand)
-    work.then(
-      value => {
-        release()
-        resolvePromise(value)
-      },
-      (err: unknown) => {
-        release()
-        rejectPromise(err)
-      },
-    )
-  })
-}
-
 /** A failed in-process cell, carrying its own teardown failures so the race records both. */
 export class ArenaCellFailure extends Error {
   readonly teardownErrors: readonly string[]
@@ -490,24 +452,6 @@ export class ArenaCellFailure extends Error {
     this.teardownErrors = teardownErrors
     this.spendUsd = spendUsd
   }
-}
-
-/** Run every teardown step even if earlier ones throw or strand; returns their errors (never throws). */
-async function runCellTeardown(
-  cellId: string,
-  steps: ReadonlyArray<readonly [string, () => unknown]>,
-): Promise<string[]> {
-  const errors: string[] = []
-  for (const [name, step] of steps) {
-    try {
-      await settleOrStrand(Promise.resolve().then(step), `${cellId} teardown ${name}`)
-    } catch (err) {
-      const msg = `${name}: ${err instanceof Error ? err.message : String(err)}`
-      console.error(`${cellId}: teardown failed (${msg})`)
-      errors.push(msg)
-    }
-  }
-  return errors
 }
 
 /** Durable transcript root for one cell: `--transcript-dir`, else `<out>.transcripts`, else ephemeral. */
@@ -525,6 +469,7 @@ function cellTranscriptDir(
 export async function runExperimentStep(
   step: ArenaStep,
   opts: ArenaOptions,
+  raceStop = arenaStop.unarmedArenaRaceStop(),
 ): Promise<ArenaCellResult> {
   const url = experimentTargetUrl(opts, step.target)
   const { engine } = resolveExperimentEngine(step.engineId)
@@ -557,6 +502,7 @@ export async function runExperimentStep(
   const surfaceDir = mkdtempSync(join(tmpdir(), 'kovo-arena-surface-'))
   const refused = countConnRefused(rt.broker)
   const cellRt = tick.start({ ...rt, broker: refused.broker })
+  const cellStop = raceStop.cell(rt, step) // `--timeout-sec` / SIGTERM: host-attested partial result
   type CellRun = { result: KovoEngineResult; counters: Record<string, number>; stop: CellHostStop }
   type CellOutcome = Readonly<CellRun> | { readonly error: unknown }
   let outcome: CellOutcome
@@ -570,7 +516,7 @@ export async function runExperimentStep(
       `${cellId} surface projection`,
     )
     const result = await settleOrStrand(
-      engine.run(cellRt, { target: url, budgetUsd: step.budgetUsd }),
+      cellStop.run(engine.run(cellRt, { target: url, budgetUsd: step.budgetUsd })),
       `${cellId} engine run`,
     )
     const counters = rt.counters()
@@ -583,13 +529,14 @@ export async function runExperimentStep(
     }
     const head = `${cellId}: llm=${rt.llm?.model ?? 'none'} personas=${rt.personas.length}`
     console.error(`${head} surface=${JSON.stringify(surface)} runtime=${JSON.stringify(counters)}`)
-    outcome = { result, counters, stop: hostCellStop(rt, counters, step.budgetUsd) }
+    outcome = { result, counters, stop: cellStop.hostStop(counters, step.budgetUsd) }
   } catch (error) {
     outcome = { error }
   }
   const spentBeforeTeardown = rt.telemetry.spendUsd()
   const teardownErrors = await runCellTeardown(cellId, [
     ['cell tick', () => tick.stop()],
+    ['cell stop', () => cellStop.dispose()],
     // Dispose the exact runtime handed to the engine (closure-bound; only its broker is wrapped).
     ['dispose', () => cellRt.dispose()],
     ['repo shell close', () => repoShell.close()],
@@ -703,8 +650,9 @@ function runStep(step: ArenaStep): ArenaCellOutcome {
 }
 
 export async function main(argv: readonly string[] = process.argv.slice(2)): Promise<number> {
+  const raceStop = arenaStop.createArenaRaceStop()
   try {
-    const opts = parseArenaArgs(argv)
+    const opts = parseArenaArgs(raceStop.parseArgs(argv))
     await loadExperimentEngines()
     const topo = (await import(
       pathToFileURL(join(ROOT, 'scripts/lib/warm-farm-topology.mjs')).href
@@ -751,7 +699,9 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       }
       return rows
     }
+    checkpoint(false) // a valid `--out` exists before any cell runs
     for (const s of plan) {
+      if (raceStop.interrupted()) break
       const started = Date.now()
       if (s.benchCmd === null && !opts.skipSmoke) {
         let gate = preflight.get(s.engineId)
@@ -781,7 +731,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
         url: targetBaseUrl(opts, s.target),
         healthPath: opts.healthPath,
         restartHook: opts.restartHook,
-        run: async () => (s.benchCmd !== null ? runStep(s) : runExperimentStep(s, opts)),
+        run: async () => (s.benchCmd !== null ? runStep(s) : runExperimentStep(s, opts, raceStop)),
         connRefusedOf: cell => cell.connRefused ?? 0,
         keepAttempt: o => cleanTwin && 'value' in o && o.value.confirmedCount > 0,
       })
@@ -806,15 +756,17 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       results.push(settleGuardedCell({ guarded, cleanTwin, toCell, markDied: markTargetDied }))
       checkpoint(false)
     }
-    const rows = checkpoint(true)
+    const rows = checkpoint(!raceStop.interrupted())
     const fairness = evaluateArenaFairness(results, opts.twins)
     console.log(formatArenaScorecard(rows, fairness))
     return arenaExitCode(rows, fairness)
   } catch (err) {
     console.error(`arena-race: ${(err as Error).message}`)
     return err instanceof ArenaUsageError ? 2 : 1
+  } finally {
+    raceStop.dispose()
   }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href)
-  process.exitCode = await main()
+  arenaStop.exitAfterArenaStop(await main())
