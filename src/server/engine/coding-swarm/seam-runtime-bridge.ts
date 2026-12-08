@@ -285,6 +285,10 @@ function createSeamSend(
       path: `${url.pathname}${url.search}`,
       headers: { ...(req.headers ?? {}) },
       ...(req.body !== undefined ? { body: req.body } : {}),
+      // In-memory bytes ride the broker byte staging verbatim; `live-egress` rejects conflicting body shapes.
+      ...(req.multipartParts !== undefined ? { multipartParts: req.multipartParts } : {}),
+      ...(req.bodyBase64 !== undefined ? { bodyBase64: req.bodyBase64 } : {}),
+      ...(req.session !== undefined ? { session: req.session } : {}),
       ...(anonymous ? {} : { principalId: persona }),
       ...(proveHop ? { followRedirects: follow } : {}),
       ...(custody ? { hostCustody: custody } : {}),
@@ -302,7 +306,16 @@ function createSeamSend(
   }
   return {
     send: (persona, req) => dispatch(persona, req, false),
-    proveSend: (persona, req, signal, custody) => dispatch(persona, req, true, signal, custody),
+    // The broker carries `multipartParts` / `bodyBase64` as raw bytes (the prove host's byte-body capability).
+    proveSend: Object.assign(
+      (
+        persona: string,
+        req: RuntimeHttpRequest,
+        signal: AbortSignal,
+        custody?: ProveExchangeStamper,
+      ) => dispatch(persona, req, true, signal, custody),
+      { byteBodies: true as const },
+    ),
   }
 }
 

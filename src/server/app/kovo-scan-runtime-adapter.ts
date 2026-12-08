@@ -93,6 +93,12 @@ import {
   type SwarmRpcServer,
 } from '../verify/coding-prove/index.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../verify/coding-prove/persona-aliases.ts'
+import {
+  hostedJarKey,
+  hostedWireBodyOf,
+  releaseHostedSessionJars,
+  withHostedContentType,
+} from './kovo-scan-runtime-wire-body.ts'
 
 /** Response header carrying the host fact-log exchange id an engine passes back as `kernel.prove` evidence. */
 export const RUNTIME_EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
@@ -937,7 +943,7 @@ async function executeSingleHop(params: {
   readonly url: URL
   readonly method: string
   readonly headers: Record<string, string>
-  readonly body: string | undefined
+  readonly body: string | Buffer | undefined
   readonly signal?: AbortSignal
 }): Promise<{
   status: number
@@ -951,7 +957,8 @@ async function executeSingleHop(params: {
     const res = await fetchImpl(url, {
       method,
       headers,
-      body,
+      // In-memory bytes go out verbatim (an owned `ArrayBuffer` view, as `fetch` requires).
+      body: typeof body === 'string' || body === undefined ? body : new Uint8Array(body),
       redirect: 'manual',
       ...(signal ? { signal } : {}),
     })
@@ -1357,7 +1364,7 @@ function surfaceBindingPersonas(
 interface RedirectHopState {
   readonly url: URL
   readonly method: string
-  readonly body: string | undefined
+  readonly body: string | Buffer | undefined
   readonly customHeaders: Record<string, string>
 }
 
@@ -1517,8 +1524,9 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     if (!jar) m.set(persona, (jar = new Map()))
     return jar
   }
-  const personaCookies = (persona: string): Map<string, string> =>
-    seedCookieJar(jarFor(cookieJars, persona), personasMap[persona])
+  // A round `session` gets its own persona jar (seeded from the persona's wire cookies), released at round end.
+  const personaCookies = (persona: string, session?: string): Map<string, string> =>
+    seedCookieJar(jarFor(cookieJars, hostedJarKey(persona, session)), personasMap[persona])
   let seq = 0
   let disposed = false
   const shell = createRuntimeSandboxBinding(opts.shellSession, bump)
@@ -1548,12 +1556,14 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
       )
     }
     let currentMethod = req.method.toUpperCase()
-    let currentBody = req.body
+    const wireBody = hostedWireBodyOf(req)
+    let currentBody = wireBody.wire
     const wire = personasMap[persona]
-    const cookies = personaCookies(persona)
+    const cookies = personaCookies(persona, req.session)
+    const csrfJar = jarFor(csrfJars, hostedJarKey(persona, req.session))
     const tenant = inferTenant(persona, wire?.tenant)
     const actorPrivilege = inferPrivilege(persona, wire?.role)
-    let currentCustomHeaders: Record<string, string> = { ...req.headers }
+    let currentCustomHeaders = withHostedContentType(req.headers, wireBody)
 
     for (let hop = 0; hop <= REDIRECT_HOP_DEPTH; hop += 1) {
       const permit = breaker.tryAcquireWirePermit(currentUrl.origin)
@@ -1566,7 +1576,7 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
         ...(wire?.headers ? { wireHeaders: wire.headers } : {}),
         customHeaders: currentCustomHeaders,
         cookie,
-        csrfJar: jarFor(csrfJars, persona),
+        csrfJar,
         method: currentMethod,
         origin: currentUrl.origin,
         ...(req.skipOrigin !== undefined ? { skipOrigin: req.skipOrigin } : {}),
@@ -1604,7 +1614,7 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
       absorbSetCookiesFromLines(cookies, res.setCookies)
       for (const name of CSRF_HEADER_NAMES) {
         const v = res.respHeaders[name]
-        if (v) jarFor(csrfJars, persona).set(name, v)
+        if (v) csrfJar.set(name, v)
       }
       const status = res.status
       const hopReq = {
@@ -1612,7 +1622,7 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
         url: currentUrl,
         method: currentMethod,
         headers,
-        body: currentBody,
+        body: currentBody === undefined ? undefined : wireBody.recorded,
       }
       recordRuntimeHop(hopSink, {
         ...hopReq,
@@ -1648,6 +1658,8 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
         status,
         headers: {
           ...res.respHeaders,
+          // Target-returned `Set-Cookie` stays readable to the agent (seam parity); persona secrets are exact-scrubbed.
+          ...(res.setCookies.length > 0 ? { 'set-cookie': res.setCookies.join('\n') } : {}),
           [RUNTIME_EXCHANGE_ID_HEADER]: exchangeId,
         },
         body: res.body,
@@ -1663,7 +1675,12 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     allowedOrigins,
     // Single-hop: a prove exchange never pairs hop-1's request with a followed hop's response. Only an explore hop may
     // opt into `followRedirects` (the prove host refuses it under `--prove`); each followed hop is still recorded.
-    send: (persona, req, signal) => send(persona, req, req.followRedirects === true, signal),
+    send: Object.assign(
+      (persona: string, req: RuntimeHttpRequest, signal: AbortSignal) =>
+        send(persona, req, req.followRedirects === true, signal),
+      { byteBodies: true as const },
+    ),
+    endSession: session => releaseHostedSessionJars([cookieJars, csrfJars], session),
     personas: personaSummaries,
     factLog,
     recordedIds,

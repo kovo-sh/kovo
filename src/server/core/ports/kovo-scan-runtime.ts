@@ -6,11 +6,32 @@
  * path to `confirmed: true` — engines report counts from proven receipts, never self-assert a verdict.
  */
 
+/** One in-memory `multipart/form-data` part: text `value` XOR canonical base64 `contentBase64` bytes. */
+export interface RuntimeMultipartPart {
+  readonly name: string
+  readonly value?: string
+  readonly contentBase64?: string
+  readonly filename?: string
+  readonly contentType?: string
+}
+
 export interface RuntimeHttpRequest {
   readonly method: string
   readonly url: string
   readonly headers?: Readonly<Record<string, string>>
   readonly body?: string
+  /**
+   * Structured multipart body sent as raw bytes (the transport owns the boundary and `content-type`). Mutually
+   * exclusive with `body` / `bodyBase64`.
+   */
+  readonly multipartParts?: readonly RuntimeMultipartPart[]
+  /** Raw binary body as canonical base64, sent verbatim as bytes. Mutually exclusive with `body` / `multipartParts`. */
+  readonly bodyBase64?: string
+  /**
+   * Round-isolated cookie/CSRF jar key (`explore:<n>`, `r1:<n>`, `r2:<n>`): a `Set-Cookie` (any method, GET included)
+   * rides only later sends of the same key and persona, never another round. Absent => the persona's run jar.
+   */
+  readonly session?: string
   /** When true, suppresses automatic same-origin `Origin` header injection on cookie-authenticated non-GET calls. */
   readonly skipOrigin?: boolean
   /**

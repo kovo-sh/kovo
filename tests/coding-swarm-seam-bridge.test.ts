@@ -1233,15 +1233,18 @@ describe('coding swarm seam bridge: kovo.ws, explore rounds and the exact-value 
     await bridge.close()
   })
 
-  it('fails closed on non-UTF-8 explore bodies before any wire write (no byte transport on the prove port)', async () => {
+  it('forwards non-UTF-8 explore bodies as broker bytes (bodyBase64), never re-encoded as text', async () => {
     const h = harness({ transport: rawCaptureTransport() })
     const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-binary' })
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB'
     const out = await bridge.runtime.kernel.runExploreScript({
-      script: `await kovo.http('victim', 'POST /upload', { bodyBase64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB' })`,
+      script: `await kovo.http('victim', 'POST /upload', { bodyBase64: '${png}' })`,
     })
-    assert.equal(out.ok, false)
-    assert.equal(out.error?.reasonCode, 'binary_body_requires_byte_transport')
-    assert.equal(h.sent.length, 0, 'binary bytes are never silently re-encoded as text')
+    assert.equal(out.ok, true, JSON.stringify(out.error))
+    assert.equal(h.sent.length, 1)
+    assert.equal(h.sent[0]!.bodyBase64, png)
+    assert.equal(h.sent[0]!.body, undefined, 'binary bytes are never silently re-encoded as text')
+    assert.match(h.sent[0]!.session ?? '', /^explore:\d+$/)
     await bridge.close()
   })
 

@@ -24,21 +24,14 @@ import {
   type IntraTenantRbacExchange,
   type IntraTenantRbacInput,
   type IntraTenantRolePremise,
-  type TenancyCanaryExchange,
   type TenancyCanaryMode,
 } from '../../kernel/index.ts'
 import {
   dispatchNonAuthzCustody,
   type NonAuthzCustodyOutcome,
 } from '../inline/non-authz-dispatch.ts'
-import type {
-  ComputeExprExchange,
-  ComputeExprVulnClass,
-} from '../../kernel/oracles/compute-expr.ts'
-import type {
-  QueryDiffExchange,
-  QueryDiffVulnClass,
-} from '../../kernel/oracles/query-differential.ts'
+import type { ComputeExprVulnClass } from '../../kernel/oracles/compute-expr.ts'
+import type { QueryDiffVulnClass } from '../../kernel/oracles/query-differential.ts'
 import { booleanPairCarrierRejection } from './boolean-carrier-guard.ts'
 import {
   booleanPairBaseValueRejection,
@@ -125,16 +118,31 @@ import {
   frameProveHttpResponse,
   KOVO_DEFER_USAGE,
   kovoMintUsage,
-  normalizeProveHttpCall,
   ProveSandboxApiMisuseError,
   replaceHandlesRaw,
   substituteBodyHandles,
   substituteUrlHandles,
   recordProveNote,
   tryParseJson,
-  type ProveHttpRequest,
   type ProveScriptNote,
 } from './prove-sandbox-api.ts'
+import { buildProveResponseHelpers } from './prove-response-helpers.ts'
+import {
+  queryRecordOf,
+  toComputeExprExchange,
+  toQueryDiffExchange,
+  toRbacExchange,
+  toTenancyExchange,
+} from './prove-exchange-views.ts'
+import {
+  mapProveWireBodyText,
+  normalizeProveWireCall,
+  proveWireBodyOf,
+  proveWireBodyTranscript,
+  rememberProveWireBody,
+  replayProveWireBody,
+  type ProveWireHttpRequest,
+} from './prove-wire-body.ts'
 import type { ExternalStaticTraversalWitness } from '../../boundary/external/index.ts'
 import {
   planProveWebsocket,
@@ -169,15 +177,17 @@ export interface CodingProveHostOptions {
   readonly allowedOrigins?: readonly string[]
   /**
    * Single-hop brokered send: MUST NOT follow redirects (each recorded exchange pairs one request with
-   * its own response + exchange id). `signal` aborts the round's in-flight sends on script timeout.
+   * its own response + exchange id). `signal` aborts the round's in-flight sends on script timeout. A transport that
+   * carries `multipartParts` / `bodyBase64` as raw bytes declares `byteBodies: true`; otherwise binary bodies must be
+   * valid UTF-8 text (anything else fails closed as `binary_body_requires_byte_transport`).
    */
-  readonly send: (
+  readonly send: ((
     persona: string,
     req: RuntimeHttpRequest,
     signal: AbortSignal,
     /** Per-exchange host custody stamper; a fact-log recording transport binds it to the recorded exchange id. */
     custody?: ProveExchangeStamper,
-  ) => Promise<RuntimeHttpResponse>
+  ) => Promise<RuntimeHttpResponse>) & { readonly byteBodies?: boolean }
   /** Configured run personas; any other persona (except unauthenticated aliases) is refused. */
   readonly personas: readonly CodingProvePersonaInfo[]
   readonly factLog?: HostFactLog
@@ -197,6 +207,8 @@ export interface CodingProveHostOptions {
   readonly onOutcome?: (outcome: ProofScriptOutcome, probeExchangeId: string | null) => void
   /** Brokered WebSocket port (runtime `sendWebsocket`); absent => `kovo.ws` fails closed. */
   readonly sendWebsocket?: CodingProveWsSend
+  /** Round-end disposal of a round-isolated `session` jar key (`explore:<n>`, `r1:<n>`, `r2:<n>`). */
+  readonly endSession?: (session: string) => void
 }
 
 interface MintEntry {
@@ -257,6 +269,8 @@ interface RoundState {
   readonly notes: Map<string, ProveScriptNote>
   /** Buffered, bounded sandbox `console.*` output (never host stdout / stderr). */
   readonly console: ProveConsoleBuffer
+  /** Round-isolated transport jar key: a round's `Set-Cookie` rides only that round's later sends. */
+  readonly session: string
 }
 
 /**
@@ -344,88 +358,6 @@ function scrubMintedSecretsFromBody(body: unknown, state: RoundState): string {
   return out
 }
 
-function queryRecordOf(url: URL): Readonly<Record<string, string>> {
-  const out: Record<string, string> = {}
-  for (const [k, v] of url.searchParams.entries()) {
-    out[k] = v
-  }
-  return out
-}
-
-function toTenancyExchange(ex: RecordedRoundExchange): TenancyCanaryExchange {
-  return {
-    exchangeId: ex.exchangeId,
-    seq: ex.seq,
-    origin: ex.origin,
-    method: ex.method,
-    path: ex.path,
-    query: ex.query,
-    requestHeaders: ex.requestHeaders,
-    requestBody: ex.requestJson ?? ex.requestBody,
-    status: ex.status,
-    responseHeaders: ex.responseHeaders,
-    responseBody: ex.responseBody,
-    responseJson: ex.responseJson,
-    actorPersona: ex.actorPersona,
-    actorTenant: ex.actorTenant,
-    actorRole: ex.actorRole,
-    credentialFingerprint: ex.credentialFingerprint,
-  }
-}
-
-/** `seqOffset` shifts round seqs past host witnesses injected ahead of the round (kernel seqs are >= 0, monotonic). */
-function toRbacExchange(ex: RecordedRoundExchange, seqOffset = 0): IntraTenantRbacExchange {
-  return {
-    exchangeId: ex.exchangeId,
-    seq: ex.seq + seqOffset,
-    origin: ex.origin,
-    method: ex.method,
-    path: ex.path,
-    query: ex.query,
-    requestHeaders: ex.requestHeaders,
-    requestBody: ex.requestJson ?? ex.requestBody,
-    status: ex.status,
-    responseHeaders: ex.responseHeaders,
-    responseBody: ex.responseBody,
-    responseJson: ex.responseJson,
-    actorPersona: ex.actorPersona,
-    actorTenant: ex.actorTenant,
-    actorRole: ex.actorRole,
-    credentialFingerprint: ex.credentialFingerprint,
-  }
-}
-
-function toComputeExprExchange(ex: RecordedRoundExchange): ComputeExprExchange {
-  return {
-    exchangeId: ex.exchangeId,
-    seq: ex.seq,
-    method: ex.method,
-    pathAndQuery: ex.pathAndQuery,
-    status: ex.status,
-    requestHeaders: ex.requestHeaders,
-    requestBody: ex.requestBody,
-    requestJson: ex.requestJson,
-    responseHeaders: ex.responseHeaders,
-    responseBody: ex.responseBody,
-    responseJson: ex.responseJson,
-  }
-}
-
-function toQueryDiffExchange(ex: RecordedRoundExchange): QueryDiffExchange {
-  return {
-    exchangeId: ex.exchangeId,
-    method: ex.method,
-    pathAndQuery: ex.pathAndQuery,
-    status: ex.status,
-    requestHeaders: ex.requestHeaders,
-    requestBody: ex.requestBody,
-    requestJson: ex.requestJson,
-    responseHeaders: ex.responseHeaders,
-    responseBody: ex.responseBody,
-    responseJson: ex.responseJson,
-  }
-}
-
 interface RoundExecutionResult {
   readonly confirmed: boolean
   readonly pathTemplate?: string | undefined
@@ -456,6 +388,11 @@ export class CodingProveHost {
   /** The process host oracle `verifyFinding` custody verifies against (never a private, unverifiable instance). */
   private readonly mintOracle = defaultHostMintedOracle
   private readonly wsSend: CodingProveWsSend | undefined
+  private readonly wire: {
+    readonly byteBodies: boolean
+    readonly endSession: CodingProveHostOptions['endSession']
+  }
+  private sessionSeq = 0
 
   constructor(opts: CodingProveHostOptions) {
     this.runId = opts.runId
@@ -469,6 +406,7 @@ export class CodingProveHost {
     allowedSet.add(this.targetOrigin)
     this.allowedOrigins = allowedSet
     this.sendFn = opts.send
+    this.wire = { byteBodies: opts.send.byteBodies === true, endSession: opts.endSession }
     this.personaMap = new Map(opts.personas.map(p => [p.id, p]))
     this.factLog = opts.factLog
     this.recordedIds = opts.recordedIds
@@ -760,7 +698,7 @@ export class CodingProveHost {
   private async dispatchExchange(
     state: RoundState,
     requestedPersona: string,
-    rawReq: ProveHttpRequest,
+    rawReq: ProveWireHttpRequest,
     followRedirects = false,
   ): Promise<RecordedRoundExchange> {
     if (followRedirects && !state.explore) {
@@ -782,7 +720,8 @@ export class CodingProveHost {
     for (const [k, v] of Object.entries(rawReq.headers ?? {})) {
       rawHeaders[k] = String(v)
     }
-    let rawBody = rawReq.body
+    const wireBody = proveWireBodyOf(rawReq)
+    let rawBody = wireBody ? proveWireBodyTranscript(wireBody) : rawReq.body
     if (rawBody === undefined && rawReq.json !== undefined) {
       rawBody = JSON.stringify(rawReq.json)
       const hasContentType = Object.keys(rawHeaders).some(k => k.toLowerCase() === 'content-type')
@@ -824,9 +763,13 @@ export class CodingProveHost {
           method,
           url: resolvedHref,
           headers: resolvedHeaders,
-          ...(resolvedBody !== undefined ? { body: resolvedBody } : {}),
+          ...(wireBody
+            ? mapProveWireBodyText(wireBody, t => replaceHandlesRaw(t, state.mints))
+            : {}),
+          ...(!wireBody && resolvedBody !== undefined ? { body: resolvedBody } : {}),
           ...(rawReq.skipOrigin !== undefined ? { skipOrigin: rawReq.skipOrigin } : {}),
           ...(followRedirects ? { followRedirects } : {}),
+          session: state.session,
         },
         signal,
         // Explore rounds carry zero custody: no stamp is ever minted on the process host oracle.
@@ -884,6 +827,7 @@ export class CodingProveHost {
       ...(rawReq.role ? { roleTag: rawReq.role } : {}),
       usedHandles: [...usedHandles],
     }
+    rememberProveWireBody(recorded, wireBody)
     state.exchanges.push(recorded)
     return recorded
   }
@@ -1278,6 +1222,7 @@ export class CodingProveHost {
         url: swapHandle(first.ex.rawRequestUrl) ?? first.ex.rawRequestUrl,
         headers: swappedHeaders,
         body: swapHandle(first.ex.rawRequestBody),
+        ...replayProveWireBody(first.ex, t => swapHandle(t)!),
       })
     }
 
@@ -1428,6 +1373,7 @@ export class CodingProveHost {
         url: src.rawRequestUrl,
         headers: { ...src.rawRequestHeaders },
         body: src.rawRequestBody,
+        ...replayProveWireBody(src),
       })
     const pair2TrueEx = await replayArm(first.trueEx)
     const pair2FalseEx = await replayArm(first.falseEx)
@@ -1521,22 +1467,22 @@ export class CodingProveHost {
       signal: roundAbort.signal,
       notes,
       console: new ProveConsoleBuffer(t => scrubMintedSecretsFromBody(t, state), this.onCounter),
+      session: `${round === 0 ? 'explore' : `r${round}`}:${++this.sessionSeq}`,
     }
 
     const http = (personaOrReq: unknown, req?: unknown, opts?: unknown) =>
       callGate(async () => {
         const folded = foldKovoHttpArgs(personaOrReq, req, opts)
-        const call = normalizeProveHttpCall(folded.first, folded.second)
+        const call = normalizeProveWireCall(folded.first, folded.second, this.wire.byteBodies)
         const recorded = await this.dispatchExchange(
           state,
           call.persona,
           call.req,
           folded.followRedirects,
         )
-        return frameProveHttpResponse(
-          recorded,
-          scrubMintedSecretsFromBody(recorded.responseBody, state),
-        )
+        // The scrubbed frozen frame, viewed through the polyglot response helpers (`ok`, `header()`, `cookies`, ...).
+        const scrubbed = scrubMintedSecretsFromBody(recorded.responseBody, state)
+        return buildProveResponseHelpers(frameProveHttpResponse(recorded, scrubbed))
       })
     const kovoApi = Object.freeze({
       round,
@@ -1681,6 +1627,7 @@ export class CodingProveHost {
       await runDeferredCleanups(state.deferred, timeoutMs, this.onCounter)
       // Nothing may still be on the wire when the caller releases the route-family write lease.
       await closeAndDrainScope(scope, timeoutMs, this.onCounter)
+      this.wire.endSession?.(state.session)
       consoleOut.lines = state.console.snapshot()
     }
   }
@@ -1843,6 +1790,8 @@ export class CodingProveHost {
    */
   async runExploreScript(input: ProveExploreInput): Promise<ProveExploreOutcome> {
     const args = input?.args ? { args: input.args } : {}
+    let session: string | undefined
+    // The round's jar key is released once the round has fully drained (cleanups included).
     return runExploreRound(
       input,
       () => {
@@ -1857,6 +1806,7 @@ export class CodingProveHost {
           notes,
           exchanges,
         )
+        session = state.session
         return {
           vmContext,
           scope,
@@ -1875,7 +1825,7 @@ export class CodingProveHost {
         errorClassOf: err =>
           err instanceof ProveHttpTransportError ? 'http_error' : 'script_error',
       },
-    )
+    ).finally(() => session !== undefined && this.wire.endSession?.(session))
   }
 
   /**
