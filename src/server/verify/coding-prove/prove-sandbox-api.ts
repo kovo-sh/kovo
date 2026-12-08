@@ -262,7 +262,10 @@ export function recordProveNote(
   detail?: unknown,
 ): void {
   if (typeof label !== 'string' || label.trim().length === 0) {
-    throw new ProveSandboxApiMisuseError('kovo.note requires a non-empty string label', KOVO_NOTE_USAGE)
+    throw new ProveSandboxApiMisuseError(
+      'kovo.note requires a non-empty string label',
+      KOVO_NOTE_USAGE,
+    )
   }
   const key = label.trim()
   const text = describeNoteDetail(detail)

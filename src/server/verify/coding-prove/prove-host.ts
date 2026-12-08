@@ -1739,7 +1739,11 @@ export class CodingProveHost {
     const release = await this.rwLock.acquire(lockKey, isReadOnly ? 'read' : 'write')
     const usedPlaintexts = new Set<string>()
     try {
-      const rejected = (round: 1 | 2, r: RoundExecutionResult, notes: Map<string, ProveScriptNote>) => {
+      const rejected = (
+        round: 1 | 2,
+        r: RoundExecutionResult,
+        notes: Map<string, ProveScriptNote>,
+      ) => {
         this.onCounter?.(`coding_prove.rejected.${r.reasonCode}`)
         const hint = withProveNotes(r.hint, notes)
         return {
