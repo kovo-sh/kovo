@@ -46,7 +46,12 @@ import {
   resolveExperimentEngine,
 } from '../src/server/experiments/registry.ts'
 import { formatExperimentsReport, validateExperimentsDir } from './check-experiments.ts'
-import { evaluateSmokeLiveness, parseSmokeArgs, runLiveSmoke } from './experiment-smoke.ts'
+import {
+  evaluateSmokeLiveness,
+  parseSmokeArgs,
+  removeSurfaceDir,
+  runLiveSmoke,
+} from './experiment-smoke.ts'
 
 /** Typed view of the zero-dependency `scripts/lib/warm-farm-topology.mjs` exports this runner uses. */
 interface WarmFarmTopologyLib {
@@ -522,7 +527,15 @@ export async function runExperimentStep(
     dataDir,
     profileFilter: opts.profileFilter,
   })
+  // Scored cells read the same `/surface/` projection the smoke gate projects (`rt.surface` feeds engine seeding).
+  // The projection lives in a per-cell temp dir (never inside `--repo-dir`) removed once the runtime is disposed.
+  const surfaceDir = mkdtempSync(join(tmpdir(), 'kovo-arena-surface-'))
   try {
+    await rt.projectSurface({
+      outDir: surfaceDir,
+      mode: opts.repoDir !== null ? 'accelerated' : 'minimal',
+      replay: true,
+    })
     const result = await engine.run(rt, { target: url, budgetUsd: step.budgetUsd })
     console.error(
       `${step.engineId}@${step.target}: llm=${rt.llm?.model ?? 'none'} personas=${rt.personas.length} runtime=${JSON.stringify(rt.counters())}`,
@@ -530,6 +543,7 @@ export async function runExperimentStep(
     return { ...result, engineId: step.engineId, target: step.target }
   } finally {
     rt.dispose()
+    removeSurfaceDir(surfaceDir)
   }
 }
 

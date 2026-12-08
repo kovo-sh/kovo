@@ -110,6 +110,7 @@ export function createRuntimeSurfaceBinding(deps: RuntimeSurfaceDeps): RuntimeSu
       if (result.mining) {
         deps.bump('surface.mining.test_files_scanned', result.mining.testFilesScanned)
         if (result.mining.truncated) deps.bump('surface.mining.truncated')
+        deps.bump('surface.mining.depth_truncated_dirs', result.mining.depthTruncatedDirs)
         deps.bump(
           'surface.mining.unreadable',
           result.mining.unreadableDirs + result.mining.unreadableFiles,

@@ -213,6 +213,7 @@ function routeSinkMap(
     advisory: true,
     stacks: mining.byLanguage,
     truncated: mining.truncated,
+    depthTruncatedDirs: mining.depthTruncatedDirs,
     unreadable: { dirs: mining.unreadableDirs, files: mining.unreadableFiles },
     routes: mining.templates.map(t => ({
       method: t.method,

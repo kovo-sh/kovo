@@ -49,8 +49,13 @@ export interface RepoTestMiningResult {
   readonly templates: MinedRequestTemplate[]
   readonly testFilesScanned: number
   readonly bytesRead: number
-  /** Walk hit a registered scan budget (`maxFiles` / `maxTotalBytes`); the remaining tree was not mined. */
+  /**
+   * Walk hit a registered scan budget: `maxFiles` / `maxTotalBytes` (the remaining tree was not mined) or `maxDepth`
+   * (the subtrees counted in `depthTruncatedDirs` were not mined). Never silent.
+   */
   readonly truncated: boolean
+  /** Directories skipped because they sit below the registered `maxDepth` ceiling (subtree not mined). */
+  readonly depthTruncatedDirs: number
   readonly oversizeSkipped: number
   /** Subdirectories whose listing failed (subtree not mined). */
   readonly unreadableDirs: number
@@ -256,6 +261,7 @@ export function mineRepoTestRequests(
   let testFilesScanned = 0
   let bytesRead = 0
   let truncated = false
+  let depthTruncatedDirs = 0
   let oversizeSkipped = 0
   let unreadableDirs = 0
   let unreadableFiles = 0
@@ -287,6 +293,7 @@ export function mineRepoTestRequests(
       if (!st || st.isSymbolicLink()) continue
       if (st.isDirectory()) {
         if (depth < budgets.maxDepth) walk(childAbs, childRel, depth + 1)
+        else depthTruncatedDirs += 1 // depth ceiling: subtree not mined, reported (sibling files still mined)
         continue
       }
       const lang = LANG_BY_EXT[extOf(name)]
@@ -319,7 +326,8 @@ export function mineRepoTestRequests(
     templates,
     testFilesScanned,
     bytesRead,
-    truncated,
+    truncated: truncated || depthTruncatedDirs > 0,
+    depthTruncatedDirs,
     oversizeSkipped,
     unreadableDirs,
     unreadableFiles,

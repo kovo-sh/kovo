@@ -36,6 +36,15 @@ import {
 } from '../src/server/discovery/repo-test-request-miner.ts'
 import { createScopedHttpClient } from '../src/server/discovery/surface/http.ts'
 import { readCodingSurface } from '../src/server/app/coding-surface-projector.ts'
+import type {
+  ExperimentManifest,
+  KovoEngine,
+  KovoScanRuntime,
+  RuntimeSurfaceSnapshot,
+} from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { registerExperimentEngine } from '../src/server/experiments/registry.ts'
+import { parseArenaArgs, runExperimentStep } from '../scripts/arena-race.ts'
+import { parseSmokeArgs, runLiveSmoke } from '../scripts/experiment-smoke.ts'
 import { createV9DurableTranscriptWriter } from '../src/server/engine/index.ts'
 import { formatRepoBashToolResult } from '../src/server/engine/repo-bash.ts'
 import { FactsLeadsBoard } from '../src/server/experiments/lead-coordinator/facts-leads-board.ts'
@@ -162,6 +171,33 @@ describe('mineRepoTestRequests', () => {
     })
     assert.equal(res.truncated, true)
     assert.equal(res.testFilesScanned, 1)
+  })
+
+  it('never truncates silently at the depth ceiling: counts skipped subtrees and keeps mining siblings', () => {
+    const repo = writeRepo({
+      'a.test.ts': "request(app).get('/a')\n",
+      'l1/b.test.ts': "request(app).get('/b')\n",
+      'l1/l2/c.test.ts': "request(app).get('/c')\n",
+      'l1/l2b/d.test.ts': "request(app).get('/d')\n",
+      'z.test.ts': "request(app).get('/z')\n",
+    })
+    const res = mineRepoTestRequests(repo, {
+      maxFiles: 100,
+      maxFileBytes: 4096,
+      maxTotalBytes: 1 << 20,
+      maxDepth: 1,
+      maxObligations: 1,
+      maxSitesPerFile: 1,
+    })
+    assert.equal(res.truncated, true, 'a depth-skipped subtree is a truncation')
+    assert.equal(res.depthTruncatedDirs, 2)
+    assert.deepEqual(
+      res.templates.map(t => t.path),
+      ['/a', '/b', '/z'],
+    )
+    const shallow = mineRepoTestRequests(repo)
+    assert.equal(shallow.depthTruncatedDirs, 0)
+    assert.equal(shallow.truncated, false)
   })
 
   it('throws on an unreadable root and counts unreadable subtrees instead of erasing them', () => {
@@ -713,5 +749,110 @@ describe('experiment-smoke surface flags', () => {
     const res = smoke(['--engine', 'lead-coordinator', '--surface-mode', 'turbo', '--dry-run'])
     assert.equal(res.status, 2)
     assert.match(res.stderr, /--surface-mode must be one of minimal, accelerated/)
+  })
+})
+
+// ---- scored arena cells + smoke temp-dir hygiene ---------------------------------------------------------------
+
+describe('projection wiring in scored runs', () => {
+  const snapshots: (RuntimeSurfaceSnapshot | null)[] = []
+  const register = (id: string, onRun: (rt: KovoScanRuntime) => void): void => {
+    const manifest: ExperimentManifest = {
+      id,
+      owner: 'arena-team',
+      createdAt: '2026-11-07T00:00:00Z',
+      hypothesis: 'h',
+      winMetric: 'confirmed at 0 twin FP',
+      killCriterion: 'no lift',
+      status: 'active',
+    }
+    const engine: KovoEngine = {
+      id,
+      experimental: true,
+      async run(rt, cfg) {
+        onRun(rt)
+        return {
+          engineId: id,
+          target: cfg.target,
+          confirmedCount: 0,
+          nonAuthzConfirmedCount: 0,
+          confirmedByOracle: {},
+          distinct2xxOps: 0,
+          twoXxRate: 0,
+          turnsUsed: 0,
+          spendUsd: 0,
+          elapsedSec: rt.telemetry.elapsedSec(),
+        }
+      },
+    }
+    registerExperimentEngine(manifest, engine)
+  }
+  register('surface-probe-arena', rt => snapshots.push(rt.surface.read()))
+  register('surface-probe-smoke', () => {})
+
+  const leaked = (dir: string, prefix: string): string[] =>
+    readdirSync(dir).filter(n => n.startsWith(prefix))
+
+  it('runExperimentStep projects /surface/ before the engine runs (rt.surface.read() is live) and removes it', async () => {
+    const isolatedTmp = tmp('kovo-c38-arena-tmp-')
+    const dir = tmp('kovo-c38-arena-')
+    const personasJson = join(dir, 'personas.json')
+    writeFileSync(personasJson, JSON.stringify(WIRES))
+    const templatesJson = join(dir, 'templates.json')
+    writeFileSync(templatesJson, JSON.stringify([{ method: 'GET', pathTemplate: '/api/accounts' }]))
+    const repo = writeRepo({ 'test/api.test.ts': "await request(app).get('/api/public')\n" })
+    const opts = {
+      ...parseArenaArgs(['--engines', 'surface-probe-arena', '--apps', 'loop']),
+      targetUrls: { loop: base },
+      repoDir: repo,
+      personasJson,
+      templatesJson,
+      noLlm: true,
+    }
+    snapshots.length = 0
+    const env = withEnv({ TMPDIR: isolatedTmp })
+    try {
+      const step = {
+        engineId: 'surface-probe-arena',
+        target: 'loop',
+        role: 'app' as const,
+        node: null,
+        budgetUsd: 0.01,
+        benchCmd: null,
+      }
+      const res = await runExperimentStep(step, opts)
+      assert.equal(res.engineId, 'surface-probe-arena')
+    } finally {
+      env[Symbol.dispose]()
+    }
+    assert.equal(snapshots.length, 1)
+    const snap = snapshots[0]
+    assert.ok(snap, 'rt.surface.read() must return the projection inside runExperimentStep')
+    assert.ok(snap.templates.some(t => t.pathTemplate === '/api/accounts'))
+    assert.ok(
+      snap.testRoutes.some(r => r.path === '/api/public' && r.testFile === 'test/api.test.ts'),
+    )
+    assert.deepEqual(
+      leaked(isolatedTmp, 'kovo-arena-surface-'),
+      [],
+      'per-cell projection dir removed',
+    )
+    assert.deepEqual(readdirSync(repo), ['test'], 'projection never written into --repo-dir')
+  })
+
+  it('runLiveSmoke without --surface-dir leaves zero temp projection dirs (main + twin)', async () => {
+    const isolatedTmp = tmp('kovo-c38-smoke-tmp-')
+    const env = withEnv({ TMPDIR: isolatedTmp })
+    try {
+      const { telemetry, errors } = await runLiveSmoke({
+        ...parseSmokeArgs(['--engine', 'surface-probe-smoke', '--target', base]),
+        twin: base,
+      })
+      assert.deepEqual(errors, [])
+      assert.equal(telemetry.exitCode, 0)
+    } finally {
+      env[Symbol.dispose]()
+    }
+    assert.deepEqual(leaked(isolatedTmp, 'kovo-smoke-surface-'), [])
   })
 })

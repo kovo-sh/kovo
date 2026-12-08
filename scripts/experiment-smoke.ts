@@ -30,7 +30,7 @@
  * runs pass `--data-dir` (model profile + credentials) and `--repo-dir` to `createKovoScanRuntime`.
  * Exit codes: 0 = alive, 1 = a liveness invariant failed, 2 = usage / malformed input.
  */
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -354,11 +354,20 @@ function loadPersonas(path: string | null): Record<string, RuntimePersonaWire> {
   return raw as Record<string, RuntimePersonaWire>
 }
 
-/** `/surface/` output dir for one runtime: `--surface-dir` (main target) or a fresh temp dir. */
-const surfaceOutDir = (opts: Pick<SmokeOptions, 'surfaceDir'>, twin: boolean): string =>
-  opts.surfaceDir !== null && !twin
-    ? opts.surfaceDir
-    : mkdtempSync(join(tmpdir(), 'kovo-smoke-surface-'))
+/** Temp `/surface/` dir for a runtime without an explicit `--surface-dir` (twins always); `null` = use `--surface-dir`. */
+const autoSurfaceDir = (opts: Pick<SmokeOptions, 'surfaceDir'>, twin: boolean): string | null =>
+  opts.surfaceDir !== null && !twin ? null : mkdtempSync(join(tmpdir(), 'kovo-smoke-surface-'))
+
+/** Best-effort removal of a run-scoped projection dir; a failure is reported on stderr, never thrown from `finally`. */
+export function removeSurfaceDir(dir: string): void {
+  try {
+    rmSync(dir, { recursive: true, force: true })
+  } catch (err) {
+    console.error(
+      `surface: could not remove temp projection dir (${(err as NodeJS.ErrnoException).code ?? 'error'})`,
+    )
+  }
+}
 
 /** Dry-run projection (no replay, no engine): only when `--surface-dir` is set. */
 async function projectDryRunSurface(
@@ -398,17 +407,7 @@ async function microRun(
     dataDir: opts.dataDir,
     repoDir: opts.repoDir,
   })
-  let surface: ProjectCodingSurfaceResult
-  try {
-    surface = await rt.projectSurface({
-      outDir: surfaceOutDir(opts, twin),
-      mode: opts.surfaceMode,
-      replay: true,
-    })
-  } catch (err) {
-    rt.dispose()
-    throw err
-  }
+  const tempSurfaceDir = autoSurfaceDir(opts, twin)
   const authed2xx = new Set<string>()
   const obs = { proveCallsAttempted: 0, sandboxErrors: 0 }
   const instrumented: KovoScanRuntime = {
@@ -437,6 +436,11 @@ async function microRun(
     },
   }
   try {
+    const surface = await rt.projectSurface({
+      outDir: tempSurfaceDir ?? opts.surfaceDir!,
+      mode: opts.surfaceMode,
+      replay: true,
+    })
     const result = await engine.run(instrumented, { target, budgetUsd })
     const counters = rt.counters()
     return {
@@ -449,6 +453,8 @@ async function microRun(
     }
   } finally {
     rt.dispose()
+    // Auto-created projections are run-scoped: removed after dispose (best-effort; never masks the run outcome).
+    if (tempSurfaceDir !== null) removeSurfaceDir(tempSurfaceDir)
   }
 }
 
