@@ -57,6 +57,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildClaudeInvocation, HANDOFF_EXIT_CODE, HANDOFF_FILENAME, RESEARCH_HANDOFF_DIRNAME } from './dispatch-worker.mjs'
 import { registerWorkerExit, registerWorkerStart, runDispatch } from './dispatch-worker.mjs'
+import { WORKER_STREAM_ENV } from './lib/worker-registry.mjs'
 import { DEFAULT_AUTO_REPAIR, MAX_AUTO_REPAIR, parseDagManifest, repairMergeFailedRow, runDagDispatch } from './lib/kovo-dispatch-dag.mjs'
 import { PREFLIGHT_REVIEW_USAGE, PREMERGE_FLAGS, premergeJobCtx, premergePlan } from './lib/kovo-dispatch-preflight-review.mjs'
 import { runPreMergeChain, validatePremergeOpts } from './lib/kovo-dispatch-preflight-review.mjs'
@@ -916,7 +917,7 @@ export async function runWorkerExec(argv, deps = {}) {
       for (const w of res.warnings ?? []) stderr.write(`[dispatch-codex] WARN ${w}\n`)
       capture.write(`${formatCodexDone(res, { mode: o.mode })}\n`)
     } else res = await (deps.runDispatch ?? runDispatch)(buildWorkerArgv({ mode: o.mode, model: o.model, worktree, promptFile }), {
-      env,
+      env: { ...env, [WORKER_STREAM_ENV]: o.stream }, // shared-checkout (ops/research/review) registry key + log name
       stdout: capture,
       stderr,
       signal: controller.signal,

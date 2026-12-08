@@ -9,6 +9,31 @@ import { kovoStateDir, readJson, reconcileRegistry, writeFileAtomic } from '../s
 export const HANDOFF_EXIT_CODE = 42
 /** Basename every `pool-scheduler.mjs remote-exec` / `pool-exec.mjs` worktree shares (`$REMOTE_TMP/wt`). */
 export const REMOTE_WORKTREE_BASENAME = 'wt'
+/**
+ * Env var carrying the logical dispatch stream (kovo-dispatch `worker-exec --stream`) into dispatch-worker.
+ * Read-only modes run in the SHARED current checkout (every local ops / research / review job sees the same
+ * worktree + branch), so their registry rows and log names are keyed by this stream instead.
+ */
+export const WORKER_STREAM_ENV = 'KOVO_WORKER_STREAM'
+/** Modes that run against a shared checkout (no per-stream worktree / branch). */
+export const SHARED_CHECKOUT_MODES = Object.freeze(['research', 'review', 'ops'])
+const STREAM_NAME_RE = /^[A-Za-z0-9._-]{1,64}$/
+
+/** The validated logical stream name from `$KOVO_WORKER_STREAM`, else null. */
+export function workerStreamName(env = process.env) {
+  const s = String(env?.[WORKER_STREAM_ENV] ?? '').trim()
+  return STREAM_NAME_RE.test(s) ? s : null
+}
+
+/**
+ * Worker log label: shared-checkout modes with a known stream are named after the stream (never the shared
+ * checkout's branch, e.g. `main`); everything else keeps its branch label (null = caller falls back).
+ */
+export function workerLogLabel({ mode, branch, stream }) {
+  if (stream && SHARED_CHECKOUT_MODES.includes(mode)) return stream
+  return branch
+}
+
 export const SYNC_PRIORITIES_SCRIPT = fileURLToPath(
   new URL('../sync-priorities.mjs', import.meta.url),
 )
@@ -73,29 +98,30 @@ function syncPrioritiesArgs(registryPath) {
 
 /** Record a worker start; returns a handle for `registerWorkerExit`, or null when disabled. */
 export function registerWorkerStart(
-  { worktree, opts, model },
+  info,
   { env = process.env, stderr = process.stderr, spawnImpl = nodeSpawn, pid = process.pid } = {},
 ) {
+  const { worktree, opts } = info
   if (env.KOVO_WORKER_REGISTRY === '0') return null
   if (env.NODE_TEST_CONTEXT && !env.KOVO_STATE_DIR) return null // hermetic: tests never touch the real registry
   try {
     const branch = gitOut(worktree, ['rev-parse', '--abbrev-ref', 'HEAD'])
     if (!branch) return null // not a git worktree: nothing a stream table could track
     const path = workerRegistryPath(env)
-    // Read-only research runs against shared checkouts: key them per-process and omit `branch`
-    // so they never overwrite or shadow the writer stream row for the same worktree/branch.
-    const research = opts.mode === 'research'
-    const stream = research
-      ? `research:${basename(worktree)}:${pid}`
-      : workerRegistryKey(worktree, branch, env)
+    // Read-only (research / review / ops) runs share the current checkout: key them `<mode>:<stream>:<pid>`
+    // (stream = logical dispatch stream, else the checkout basename) and omit `branch`, so overlapping jobs
+    // never overwrite each other or shadow the writer stream row for the same worktree/branch.
+    const shared = SHARED_CHECKOUT_MODES.includes(opts.mode)
+    const label = info.stream ?? workerStreamName(env) ?? basename(worktree)
+    const stream = shared ? `${opts.mode}:${label}:${pid}` : workerRegistryKey(worktree, branch, env)
     const startedAt = new Date().toISOString()
     upsertWorkerRegistry(path, stream, {
       stream,
       worktree,
-      ...(research ? { checkoutBranch: branch } : { branch }),
+      ...(shared ? { checkoutBranch: branch } : { branch }),
       tier: opts.tier,
       mode: opts.mode,
-      model,
+      model: info.model,
       pid,
       status: 'running',
       startedAt,
