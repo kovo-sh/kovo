@@ -6,7 +6,8 @@
 # (it adds no new scan path) and folds their results into one structured JSON verdict:
 #
 #   --layer1  Hermetic Hostile Multi-Origin Black-Box + Playwright Workflow UI Durable Transcript E2E
-#             1. `npm run build` (the Workflow UI leg boots the production server bundle; --skip-build reuses it)
+#             1. `npm run build` (the Workflow UI leg boots the production server bundle; --skip-build reuses it);
+#                runs ONCE as a shared prebuild before either layer forks
 #             2. hermetic unit suites: tests/v9-phase0-and-multi-origin.test.ts, tests/v9-durable-transcript.test.ts
 #             3. tests/ui/e2e-v9-realistic-blackbox.test.ts (4 loopback origins incl. a tarpit, $0 mock model,
 #                real Execution -> SQLite -> serve.ts -> Chromium Workflow UI)
@@ -43,12 +44,20 @@
 #   --rescore <dir>  Re-score a previous run's artifact dir (its saved exit codes, TAP, and org-sim scorecard)
 #             without running anything — e.g. after a parser fix, or to re-check one layer.
 #
+#   Leg execution: after the shared prebuild, Layer 1 and Layer 2 run CONCURRENTLY (separate ephemeral ports,
+#             artifact subdirs, processes). Each leg runs in its own process group with stdout+stderr captured to
+#             <artifacts>/layer{1,2}/leg.log, replayed compactly once it finishes; INT/TERM tears down both legs.
+#             --sequential runs Layer 1 then Layer 2 (low-memory debugging, or if host load flakes the E2E's
+#             wall-clock bounds).
+#             => { legs: { mode, prebuildOnce, layer1: { exit, log }, layer2: { exit, log } } }
+#
 #   --dry-run Print the exact plan (argv-exact commands, env, invariants) plus the hermetic static topology
 #             check as the same JSON schema with measured fields = null, and exit 0. Runs no suites, no Docker.
 #
 # Usage:
 #   bash scripts/verify-flip-gates.sh [--layer1] [--layer2] [--with-v10-flags] [--dry-run]
-#        [--skip-build] [--skip-org-ui] [--no-cache] [--artifacts <dir> | --rescore <dir>] [--out <file.json>]
+#        [--skip-build] [--skip-org-ui] [--no-cache] [--sequential]
+#        [--artifacts <dir> | --rescore <dir>] [--out <file.json>]
 #   bash scripts/verify-flip-gates.sh --print-input-sha   (prints the Layer-2 image input sha and exits)
 #   (no layer flag = both layers; Layer 2 needs Docker: newgrp docker -c 'bash scripts/verify-flip-gates.sh --layer2')
 #
@@ -56,7 +65,8 @@
 # Only structured counters/booleans are emitted — never raw HTTP bodies, probe strings, or keys. Inspect the raw
 # TAP/org-sim artifacts with `node -e`, not by pasting them into a model.
 #
-# Exit: 0 every selected layer passed + 0 open kernel post-reviews (or --dry-run), 1 a gate failed, 2 bad arguments, 3 missing prerequisites.
+# Exit: 0 every selected layer passed + 0 open kernel post-reviews (or --dry-run), 1 a gate failed, 2 bad arguments,
+#       3 missing prerequisites, 130/143 interrupted (INT/TERM; both legs torn down).
 set -euo pipefail
 umask 077
 
@@ -87,13 +97,14 @@ RESCORE=0
 SKIP_BUILD=0
 SKIP_ORG_UI=0
 NO_CACHE=0
+SEQUENTIAL=0
 PRINT_INPUT_SHA=0
 ART_DIR=""
 OUT_FILE=""
 
 log() { printf '[%s] %s\n' "$SCRIPT_NAME" "$*" >&2; }
 usage_error() { log "ERROR: $*"; log "Run with --help for usage."; exit 2; }
-usage() { sed -n '2,59p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "${BASH_SOURCE[0]}"; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -104,6 +115,7 @@ while [[ $# -gt 0 ]]; do
     --skip-build) SKIP_BUILD=1; shift ;;
     --skip-org-ui) SKIP_ORG_UI=1; shift ;;
     --no-cache) NO_CACHE=1; shift ;;
+    --sequential) SEQUENTIAL=1; shift ;;
     --print-input-sha) PRINT_INPUT_SHA=1; shift ;;
     --artifacts) [[ $# -ge 2 && -n "$2" ]] || usage_error "--artifacts needs a directory"; ART_DIR="$2"; shift 2 ;;
     --rescore) [[ $# -ge 2 && -n "$2" ]] || usage_error "--rescore needs an artifact directory"; RESCORE=1; ART_DIR="$2"; shift 2 ;;
@@ -171,20 +183,33 @@ L2_RC=""
 L2_PREREQ=""
 L2_IMAGE=""
 L2_IMAGE_SHA=""
-if [[ "$RESCORE" == 1 ]]; then
-  [[ -f "$ART_DIR/exit-codes" ]] || usage_error "--rescore: $ART_DIR/exit-codes not found (not a verify-flip-gates artifact dir)"
+LEG_MODE="$([[ "$SEQUENTIAL" == 1 ]] && echo sequential || echo parallel)"
+L1_LEG_RC=""
+L2_LEG_RC=""
+# One validated KEY=value reader for both the saved exit-codes file (--rescore) and each leg's leg.state.
+load_state() { # <file>
+  local key value
   while IFS='=' read -r key value; do
-    [[ "$value" =~ ^[a-z0-9_=\ ]*$ ]] || usage_error "--rescore: malformed $key in $ART_DIR/exit-codes"
+    [[ "$value" =~ ^[a-z0-9_=\ ]*$ ]] || usage_error "malformed $key in $1"
     case "$key" in
       L1_RCS) L1_RCS="$value" ;;
+      L1_LEG_RCS) L1_RCS+="$value" ;;
       L2_RC) L2_RC="$value" ;;
       L2_PREREQ) L2_PREREQ="$value" ;;
       L2_IMAGE) L2_IMAGE="$value" ;;
       L2_IMAGE_SHA) L2_IMAGE_SHA="$value" ;;
+      LEG_MODE) LEG_MODE="$value" ;;
+      L1_LEG_RC) L1_LEG_RC="$value" ;;
+      L2_LEG_RC) L2_LEG_RC="$value" ;;
       # The flag state the artifacts were produced under wins over the rescore command line.
       WITH_V10) WITH_V10="$([[ "$value" == 1 ]] && echo 1 || echo 0)" ;;
     esac
-  done <"$ART_DIR/exit-codes"
+  done <"$1"
+}
+if [[ "$RESCORE" == 1 ]]; then
+  [[ -f "$ART_DIR/exit-codes" ]] || usage_error "--rescore: $ART_DIR/exit-codes not found (not a verify-flip-gates artifact dir)"
+  LEG_MODE=""  # artifacts from before parallel legs record no mode
+  load_state "$ART_DIR/exit-codes"
   log "rescore: re-scoring $ART_DIR (no suites or Docker are run)"
 fi
 
@@ -236,29 +261,27 @@ fi
 # ------------------------------------------------------------------------------------------------
 EXECUTE=1
 [[ "$DRY_RUN" == 1 || "$RESCORE" == 1 ]] && EXECUTE=0
-if [[ "$EXECUTE" == 1 && "$RUN_L1" == 1 ]]; then
-  if [[ "$SKIP_BUILD" == 0 ]]; then
-    log "layer1: building the production bundle (npm run build)..."
-    rc=0; "${L1_BUILD_CMD[@]}" >"$ART_DIR/layer1/build.log" 2>&1 || rc=$?
-    L1_RCS+="build=$rc "
-  fi
+
+# Layer-1 leg (runs in its own process group; results leave the subshell only through leg.state).
+layer1_leg() {
+  local i rc rcs="" pids=()
   if [[ ! -f build/server/server.js ]]; then
     log "layer1: build/server/server.js missing — the Workflow UI leg cannot boot (drop --skip-build)"
   fi
   log "layer1: hermetic unit suites (${L1_UNIT_SUITES[*]})..."
-  pids=()
   for i in "${!L1_UNIT_SUITES[@]}"; do
     "${FLAG_ENV[@]}" node --test --test-reporter=tap "${L1_UNIT_SUITES[$i]}" >"$ART_DIR/layer1/unit$i.tap" 2>&1 &
     pids+=("$!")
   done
-  for i in "${!pids[@]}"; do rc=0; wait "${pids[$i]}" || rc=$?; L1_RCS+="unit$i=$rc "; done
-  # The E2E runs alone: it asserts wall-clock bounds (v9 leg < 6s, run < 35s) that parallel load would flake.
+  for i in "${!pids[@]}"; do rc=0; wait "${pids[$i]}" || rc=$?; rcs+="unit$i=$rc "; done
+  # The E2E runs after the unit suites: it asserts wall-clock bounds (v9 leg < 6s, run < 35s); if the concurrent
+  # Layer-2 Docker leg starves it on a small host, re-run with --sequential.
   log "layer1: hostile multi-origin black-box + Workflow UI durable transcript E2E ($L1_E2E_SUITE)..."
   rc=0; "${L1_E2E_CMD[@]}" >"$ART_DIR/layer1/e2e.tap" 2>&1 || rc=$?
-  L1_RCS+="e2e=$rc"
-fi
+  rcs+="e2e=$rc"
+  printf 'L1_LEG_RCS=%s\n' "$rcs" >"$ART_DIR/layer1/leg.state"
+}
 
-# Sets L2_IMAGE (decision) + L2_IMAGE_SHA. Only a reuse whose content sha matches EXACTLY skips the build;
 # every other path rebuilds (BuildKit layer cache) or hands the build to the runner's own fingerprint check.
 label_of() { docker image inspect -f "{{index .Config.Labels \"$1\"}}" "$FLIP_KOVO_IMAGE" 2>/dev/null || true; }
 prepare_kovo_image() {
@@ -286,7 +309,9 @@ prepare_kovo_image() {
     --build-arg "KOVO_WORKER_IMAGE=$FLIP_WORKER_IMAGE" -t "$FLIP_KOVO_IMAGE" "$ROOT" >/dev/null 2>>"$blog" || L2_IMAGE="build_failed"
 }
 
-if [[ "$EXECUTE" == 1 && "$RUN_L2" == 1 ]]; then
+# Layer-2 leg (own process group; results leave the subshell only through leg.state).
+layer2_leg() {
+  local rc
   if ! command -v docker >/dev/null 2>&1; then
     L2_PREREQ="docker_cli_missing"
   elif ! docker info >/dev/null 2>&1; then
@@ -307,10 +332,73 @@ if [[ "$EXECUTE" == 1 && "$RUN_L2" == 1 ]]; then
       L2_RC="$rc"
     fi
   fi
+  printf 'L2_RC=%s\nL2_PREREQ=%s\nL2_IMAGE=%s\nL2_IMAGE_SHA=%s\n' "$L2_RC" "$L2_PREREQ" "$L2_IMAGE" "$L2_IMAGE_SHA" \
+    >"$ART_DIR/layer2/leg.state"
+}
+
+# Each leg is a background job in its OWN process group (set -m), stdout+stderr captured to <layer>/leg.log, so
+# an interrupt tears down the whole leg tree (node test runners, docker build, the org-sim runner whose own
+# INT/TERM trap runs `compose down`) instead of orphaning it.
+declare -A LEG_PID=()
+start_leg() { # <layer1|layer2>
+  set -m
+  "$1_leg" >"$ART_DIR/$1/leg.log" 2>&1 &
+  LEG_PID[$1]=$!
+  set +m
+  log "$1: started ($LEG_MODE, pid ${LEG_PID[$1]}, log $ART_DIR/$1/leg.log)"
+}
+finish_leg() { # <layer1|layer2>: wait, fold leg.state into the globals, replay the captured progress compactly
+  local name="$1" rc=0
+  wait "${LEG_PID[$name]}" || rc=$?
+  unset "LEG_PID[$name]"
+  if [[ -f "$ART_DIR/$name/leg.state" ]]; then
+    load_state "$ART_DIR/$name/leg.state"
+  else
+    log "$name: leg exited $rc without recording results (fails closed)"
+  fi
+  if [[ "$name" == layer1 ]]; then
+    L1_LEG_RC="$rc"
+    log "$name: done (leg exit $rc; $L1_RCS)"
+  else
+    L2_LEG_RC="$rc"; [[ -n "$L2_RC" || -n "$L2_PREREQ" ]] || L2_RC=1
+    log "$name: done (leg exit $rc; runner exit ${L2_RC:-n/a}${L2_PREREQ:+; prerequisite $L2_PREREQ}; image ${L2_IMAGE:-n/a})"
+  fi
+  sed "s/^/  [$name] /" "$ART_DIR/$name/leg.log" >&2 || true
+}
+on_leg_signal() { # <signal> <exit code>
+  local name
+  trap - INT TERM
+  for name in "${!LEG_PID[@]}"; do kill -TERM -- "-${LEG_PID[$name]}" 2>/dev/null || true; done
+  wait 2>/dev/null || true
+  log "interrupted ($1): tore down every running leg (artifacts: $ART_DIR)"
+  exit "$2"
+}
+
+if [[ "$EXECUTE" == 1 ]]; then
+  trap 'on_leg_signal INT 130' INT
+  trap 'on_leg_signal TERM 143' TERM
+  # Shared prebuild runs ONCE, before any leg forks: Layer 1 boots build/server, and Layer 2 hashes the build
+  # context, so nothing may still be writing to the tree while either leg runs.
+  if [[ "$RUN_L1" == 1 && "$SKIP_BUILD" == 0 ]]; then
+    log "prebuild: building the production bundle once (npm run build)..."
+    rc=0; "${L1_BUILD_CMD[@]}" >"$ART_DIR/layer1/build.log" 2>&1 || rc=$?
+    L1_RCS+="build=$rc "
+  fi
+  if [[ "$LEG_MODE" == parallel ]]; then
+    [[ "$RUN_L1" == 1 ]] && start_leg layer1
+    [[ "$RUN_L2" == 1 ]] && start_leg layer2
+    [[ "$RUN_L1" == 1 ]] && finish_leg layer1
+    [[ "$RUN_L2" == 1 ]] && finish_leg layer2
+  else
+    if [[ "$RUN_L1" == 1 ]]; then start_leg layer1; finish_leg layer1; fi
+    if [[ "$RUN_L2" == 1 ]]; then start_leg layer2; finish_leg layer2; fi
+  fi
+  trap - INT TERM
 fi
 
-[[ "$EXECUTE" == 1 ]] && printf 'L1_RCS=%s\nL2_RC=%s\nL2_PREREQ=%s\nL2_IMAGE=%s\nL2_IMAGE_SHA=%s\nWITH_V10=%s\n' \
-  "$L1_RCS" "$L2_RC" "$L2_PREREQ" "$L2_IMAGE" "$L2_IMAGE_SHA" "$WITH_V10" >"$ART_DIR/exit-codes"
+[[ "$EXECUTE" == 1 ]] && printf '%s\n' "L1_RCS=$L1_RCS" "L2_RC=$L2_RC" "L2_PREREQ=$L2_PREREQ" "L2_IMAGE=$L2_IMAGE" \
+  "L2_IMAGE_SHA=$L2_IMAGE_SHA" "WITH_V10=$WITH_V10" "LEG_MODE=$LEG_MODE" "L1_LEG_RC=$L1_LEG_RC" "L2_LEG_RC=$L2_LEG_RC" \
+  >"$ART_DIR/exit-codes"
 
 if [[ "$DRY_RUN" == 1 && "$RUN_L2" == 1 ]]; then L2_IMAGE_SHA="$(flip_input_sha 2>/dev/null)" || L2_IMAGE_SHA=""; fi
 
@@ -526,6 +614,16 @@ function layer2() {
 }
 
 const flagWiring = kv(E.FG_FLAG_WIRING)
+// Leg runner: both layers fork after ONE shared prebuild (parallel by default, --sequential opts out). A leg whose
+// subshell itself exited non-zero (crash, kill) fails its layer closed even if partial artifacts look green.
+const legExit = v => v == null || v === '' ? null : Number(v)
+const legs = {
+  mode: E.FG_LEG_MODE || null,
+  prebuildOnce: E.FG_BUILD_ONCE === '1',
+  ...(runL1 ? { layer1: { exit: dry ? null : legExit(E.FG_L1_LEG_RC), log: dry ? null : join(art, 'layer1', 'leg.log') } } : {}),
+  ...(runL2 ? { layer2: { exit: dry ? null : legExit(E.FG_L2_LEG_RC), log: dry ? null : join(art, 'layer2', 'leg.log') } } : {}),
+}
+const legOk = l => l == null || l.exit == null || l.exit === 0
 const result = {
   schema: E.FG_SCHEMA,
   dryRun: dry,
@@ -541,10 +639,12 @@ const result = {
     ...(runL2 ? { layer2: { commands: lines(E.FG_PLAN_L2), invariants: ['docker-proxy EXEC: "0"', 'no docker.sock on kovo', 'kovo-worker siblings spawned only through docker-proxy', 'Web-RPC scan reaches terminal complete'] } } : {}),
   },
   staticTopology,
+  legs,
   kernelPostReview: kernelPostReview(),
   ...(runL1 ? { layer1: dry ? nullL1 : layer1() } : {}),
   ...(runL2 ? { layer2: dry ? { ...nullL2, imageCache, v10FlagsForwarded: withV10 ? staticTopology.orgSimForwardsV10Flags : null } : layer2() } : {}),
 }
+if (!dry) for (const k of ['layer1', 'layer2']) if (result[k] && !legOk(legs[k])) result[k].passed = false
 result.passed = dry ? null : result.kernelPostReview.passed === true && [runL1 && result.layer1, runL2 && result.layer2].filter(Boolean).every(l => l.passed === true)
 process.stdout.write(JSON.stringify(result) + '\n')
 EOF
@@ -554,6 +654,8 @@ SUMMARY="$(FG_ROOT="$ROOT" FG_ART="$ART_DIR" FG_SCHEMA="$SCHEMA" FG_DRY_RUN="$DR
   FG_RUN_L1="$RUN_L1" FG_RUN_L2="$RUN_L2" FG_FLAGS="${V10_FLAGS[*]}" FG_FLAG_WIRING="$FLAG_WIRING" \
   FG_PLAN_L1="$PLAN_L1" FG_PLAN_L2="$PLAN_L2" FG_L1_UNITS="${L1_UNIT_SUITES[*]}" FG_L1_E2E="$L1_E2E_SUITE" FG_L1_RCS="$L1_RCS" \
   FG_L2_RC="$L2_RC" FG_L2_PREREQ="$L2_PREREQ" FG_L2_IMAGE="$L2_IMAGE" FG_L2_IMAGE_SHA="$L2_IMAGE_SHA" FG_IMAGE="$FLIP_KOVO_IMAGE" \
+  FG_LEG_MODE="$LEG_MODE" FG_L1_LEG_RC="$L1_LEG_RC" FG_L2_LEG_RC="$L2_LEG_RC" \
+  FG_BUILD_ONCE="$([[ "$RUN_L1" == 1 && "$SKIP_BUILD" == 0 ]] && echo 1 || echo 0)" \
   FG_NO_CACHE="$NO_CACHE" FG_KR_RC="$KR_RC" FG_KR_JSON="$KR_JSON" FG_README_COMPOSE="$README_COMPOSE" FG_ORG_SIM_COMPOSE="$ORG_SIM_COMPOSE" \
   node --input-type=module - < <(summary_js))"
 
