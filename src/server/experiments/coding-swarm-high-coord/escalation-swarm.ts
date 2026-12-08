@@ -13,6 +13,8 @@
  *     making any tool call fails closed (lead marked stuck, never re-queued); no `maxOutputTokens` is ever sent;
  *   - tool arguments are validated strictly: a missing / mistyped field returns a structured `invalid_args` error
  *     to the model (counted) and the tool never runs on a defaulted value;
+ *   - a tool that throws (broker / kernel / sandbox / spill error) returns a counted structured `tool_error` result to
+ *     the model and the session continues; an operator budget refusal also marks the run budget-exhausted;
  *   - transient provider failures are retried ONLY by the hosted LLM port's bounded retry (no second retry loop
  *     here); anything that still throws fails the run fast, except the operator budget refusal, which stops it;
  *   - every turn is recorded through `rt.transcript?.recordTurn(...)`.
@@ -38,10 +40,11 @@ import {
   headWithinBytes,
   HIGH_COORD_COUNTER,
   invalidToolArgs,
-  rejectionSignature,
   ToolArgs,
+  toolErrorOutput,
   utf8Bytes,
-} from './lead-planner.ts'
+} from './coordinator-tools.ts'
+import { rejectionSignature } from './lead-planner.ts'
 import type {
   EscalationBoard,
   EscalationPacket,
@@ -363,7 +366,24 @@ function settle(
   return { kind: 'rejected', repeated }
 }
 
+/** Guarded dispatch: any tool failure becomes a structured `tool_error` result; it never crashes the swarm. */
 async function executeTool(
+  ctx: SwarmContext,
+  lead: VerificationLead,
+  call: RuntimeLlmToolCall,
+): Promise<{ output: string; effect: ToolEffect }> {
+  try {
+    return await dispatchTool(ctx, lead, call)
+  } catch (err) {
+    // The operator budget refusal stops the run at the next LLM call (stopReason), never mid-tool.
+    if (isBudgetError(err)) ctx.budgetExhausted = true
+    const name = call.function.name
+    const output = toolErrorOutput(ctx.rt, '', name, err, ctx.toolOutputMaxBytes)
+    return { output, effect: { kind: 'none' } }
+  }
+}
+
+async function dispatchTool(
   ctx: SwarmContext,
   lead: VerificationLead,
   call: RuntimeLlmToolCall,

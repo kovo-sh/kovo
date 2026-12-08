@@ -339,6 +339,7 @@ describe('coding-swarm-high-coord engine', () => {
     assert.equal(res.confirmedCount, 1)
     const coordTools = captured.find(c => c.req.reasoningEffort === 'high')!.req.tools ?? []
     assert.ok(!coordTools.some(t => t.function.name === 'read_repo_slice'))
+    assert.ok(!coordTools.some(t => t.function.name === 'list_repo_files'))
   })
 
   it('white-box coordinator reads repo slices before planning', async () => {
@@ -583,6 +584,121 @@ describe('coding-swarm-high-coord engine', () => {
     assert.ok(Buffer.byteLength(tools[1]!) < 100_000)
     assert.match(tools[1]!, /bytes omitted; request a narrower line range/)
     assert.equal(counters['coding_swarm_high_coord.coordinator.repo_slice_truncated'], 1)
+  })
+
+  it('coordinator survives a guessed missing repo path (ENOENT tool_error) and lists real files', async () => {
+    const reads: string[] = []
+    const listed: (string | undefined)[] = []
+    const repo = {
+      rootDir: '/repo',
+      async readSlice(p: string) {
+        reads.push(p)
+        if (p !== 'app/routes.rb') {
+          const err = new Error(`ENOENT: no such file or directory, realpath '/repo/${p}'`)
+          Object.assign(err, { code: 'ENOENT' })
+          throw err
+        }
+        return 'resources :docs'
+      },
+      async listFiles(prefix?: string) {
+        listed.push(prefix)
+        return ['app/routes.rb', 'app/models/doc.rb']
+      },
+    }
+    const { port } = scriptedLlm()
+    const coordMsgs: RuntimeLlmMessage[][] = []
+    const coordTools: string[][] = []
+    const coordinator: RuntimeLlmPort = {
+      ...port,
+      async complete(req) {
+        if (req.reasoningEffort !== 'high') return port.complete(req)
+        coordMsgs.push(req.messages.map(m => ({ ...m })))
+        coordTools.push((req.tools ?? []).map(t => t.function.name))
+        const toolMsgs = req.messages.filter(m => m.role === 'tool').length
+        if (toolMsgs === 0)
+          return reply([
+            tc('read_repo_slice', { path: 'app/guessed.rb', startLine: 1, endLine: 5 }),
+          ])
+        if (toolMsgs === 1) return reply([tc('list_repo_files', { prefix: 'app' })])
+        if (toolMsgs === 2)
+          return reply([tc('read_repo_slice', { path: 'app/routes.rb', startLine: 1, endLine: 5 })])
+        return port.complete(req)
+      },
+    }
+    const { rt, counters } = fakeRuntime({ llm: coordinator, repo })
+    const res = await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5 })
+    assert.equal(res.confirmedCount, 1, 'the run completes after the missing-file read')
+    assert.deepEqual(reads, ['app/guessed.rb', 'app/routes.rb'])
+    assert.deepEqual(listed, ['app'])
+    assert.ok(coordTools[0]!.includes('list_repo_files'))
+    const toolOut = coordMsgs[3]!.filter(m => m.role === 'tool').map(m => m.content!)
+    const err = JSON.parse(toolOut[0]!) as Record<string, unknown>
+    assert.equal(err.ok, false)
+    assert.equal(err.error, 'tool_error')
+    assert.equal(err.tool, 'read_repo_slice')
+    assert.equal(err.code, 'ENOENT')
+    assert.match(toolOut[1]!, /2 file\(s\) under app:\napp\/routes\.rb\napp\/models\/doc\.rb/)
+    assert.equal(toolOut[2], 'resources :docs')
+    assert.equal(counters['coding_swarm_high_coord.coordinator.tool_errors'], 1)
+  })
+
+  it('coordinator returns tool_error for non-JSON planner args instead of throwing', async () => {
+    const { port } = scriptedLlm()
+    let first = true
+    const coordinator: RuntimeLlmPort = {
+      ...port,
+      async complete(req) {
+        if (req.reasoningEffort !== 'high' || !first) return port.complete(req)
+        first = false
+        const bad = tc('emit_plan', {})
+        return reply([{ ...bad, function: { ...bad.function, arguments: '{"leads": [' } }])
+      },
+    }
+    const { rt, counters } = fakeRuntime({ llm: coordinator })
+    const res = await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5 })
+    assert.equal(res.confirmedCount, 1, 'the coordinator re-emits a valid plan on the next wake')
+    assert.equal(counters['coding_swarm_high_coord.coordinator.tool_errors'], 1)
+  })
+
+  it('a throwing worker tool returns a structured tool_error and never crashes the swarm', async () => {
+    const { port, captured } = scriptedLlm()
+    const { rt, counters, scripts } = fakeRuntime({ llm: port })
+    const send = rt.broker.send
+    // The shared floor runs before any LLM call; fail only the agentic worker's broker send.
+    rt.broker.send = async (persona, req) => {
+      if (captured.length === 0) return send(persona, req)
+      throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })
+    }
+    const runScript = rt.kernel.runProofScript!
+    let scriptCalls = 0
+    rt.kernel.runProofScript = async input => {
+      scriptCalls += 1
+      if (scriptCalls === 1) throw new TypeError('script runner exploded')
+      return runScript(input)
+    }
+    const res = await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5 })
+    assert.equal(res.confirmedCount, 1, 'the lead still confirms after both tool failures')
+    const toolErrors = captured
+      .flatMap(c => c.messages)
+      .filter(m => m.role === 'tool' && m.content?.includes('"error":"tool_error"'))
+      .map(m => JSON.parse(m.content!) as Record<string, unknown>)
+    const codes = new Set(toolErrors.map(e => `${e.tool}:${e.code}`))
+    assert.ok(codes.has('http_request:ECONNRESET'))
+    assert.ok(codes.has('run_proof_script:TypeError'))
+    assert.equal(counters['coding_swarm_high_coord.tool_errors'], 2)
+    assert.ok(scripts.length >= 1)
+  })
+
+  it('a budget refusal thrown by a worker tool stops the run cleanly (no uncaught error)', async () => {
+    const { port } = scriptedLlm()
+    const { rt, counters } = fakeRuntime({ llm: port })
+    rt.kernel.runProofScript = async () => {
+      throw Object.assign(new Error('budget exhausted'), { name: 'LlmBudgetExceededError' })
+    }
+    const res = await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5 })
+    assert.equal(res.confirmedCount, 0)
+    assert.equal(counters['coding_swarm_high_coord.tool_errors'], 1)
+    assert.equal(counters['coding_swarm_high_coord.stop.budget'], 1)
   })
 
   it('coordinator history stays bounded across many escalation wakes (checkpoint reset, system kept)', async () => {
