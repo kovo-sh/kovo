@@ -1481,8 +1481,10 @@ export class CodingProveHost {
           call.followRedirects,
         )
         // The scrubbed frozen frame, viewed through the polyglot response helpers (`ok`, `header()`, `cookies`, ...).
-        const scrubbed = scrubMintedSecretsFromBody(recorded.responseBody, state)
-        return buildProveResponseHelpers(frameProveHttpResponse(recorded, scrubbed))
+        const scrub = (t: unknown) => scrubMintedSecretsFromBody(t, state)
+        return buildProveResponseHelpers(
+          frameProveHttpResponse(recorded, scrub(recorded.responseBody), scrub),
+        )
       })
     const kovoApi = Object.freeze({
       round,
@@ -1833,10 +1835,18 @@ export class CodingProveHost {
    * Confirmed ONLY when BOTH Round 1 and Round 2 independently confirm via the confirmation kernel.
    */
   async runProofScript(rawInput: ProofScriptInput): Promise<ProofScriptOutcome> {
+    const { outcome, probeExchangeId } = await this.runProofScriptDecisive(rawInput)
+    this.onOutcome?.(outcome, probeExchangeId)
+    return outcome
+  }
+
+  /** The verdict + decisive probe exchange WITHOUT the `onOutcome` tap (a re-settling caller taps its final verdict). */
+  async runProofScriptDecisive(
+    rawInput: ProofScriptInput,
+  ): Promise<{ readonly outcome: ProofScriptOutcome; readonly probeExchangeId: string | null }> {
     const decisive: { probe: string | null } = { probe: null }
     const outcome = await this.settleProofScript(rawInput, decisive)
-    this.onOutcome?.(outcome, decisive.probe)
-    return outcome
+    return { outcome, probeExchangeId: decisive.probe }
   }
 
   private async settleProofScript(

@@ -332,10 +332,14 @@ export function frameProveHttpResponse(
     readonly exchangeId: string
   },
   scrubbedBody: string,
+  scrub: (text: string) => string,
 ) {
+  // Header values get the same minted-plaintext scrub as the body (`Location`, `Set-Cookie` reflections).
+  const headers: Record<string, string> = {}
+  for (const [k, v] of Object.entries(rec.responseHeaders ?? {})) headers[k] = scrub(v)
   return Object.freeze({
     status: rec.status,
-    headers: Object.freeze({ ...(rec.responseHeaders ?? {}) }),
+    headers: Object.freeze(headers),
     body: scrubbedBody,
     text: scrubbedBody,
     exchangeId: rec.exchangeId,
@@ -543,6 +547,11 @@ const HOST_INTRINSIC_ERRORS: ReadonlySet<unknown> = new Set([
   globalThis.DOMException,
 ])
 
+/**
+ * Host-realm membership by prototype chain. A null-prototype chain is realm-ambiguous: inert data may be copied, but a
+ * promise or function is host-realm ONLY when its chain reaches the host `Object.prototype` (a script can strip the
+ * prototype of its own promise / function, which must never be driven by host resolvers or host-arg callbacks).
+ */
 function isHostRealmValue(v: object, tk: RealmToolkit): boolean {
   for (
     let p = Object.getPrototypeOf(v) as object | null;
@@ -550,8 +559,9 @@ function isHostRealmValue(v: object, tk: RealmToolkit): boolean {
     p = Object.getPrototypeOf(p) as object | null
   ) {
     if (p === tk.ObjectProto || p === tk.FunctionProto) return false
+    if (p === Object.prototype) return true
   }
-  return true
+  return typeof v !== 'function' && !isPromise(v)
 }
 
 /**
@@ -561,6 +571,8 @@ function isHostRealmValue(v: object, tk: RealmToolkit): boolean {
  */
 function createRealmMembrane(tk: RealmToolkit) {
   const seen = new WeakMap<object, unknown>()
+  // Captured before any script runs (realm `Promise.prototype` is frozen): script code cannot swap either `then`.
+  const [hostThen, realmThen] = [Promise.prototype.then, tk.Promise.prototype.then]
   const toRealmError = (err: unknown): unknown => {
     if (!(err instanceof Error)) return toRealm(err)
     const ctor = (err as { constructor?: unknown }).constructor
@@ -604,16 +616,25 @@ function createRealmMembrane(tk: RealmToolkit) {
       : arg
   function toRealm(v: unknown): unknown {
     if (v === null || (typeof v !== 'object' && typeof v !== 'function')) return v
-    if (!isHostRealmValue(v, tk) && !isPromise(v) && !(v instanceof Error)) return v
+    const promise = isPromise(v)
+    if (!promise && !isHostRealmValue(v, tk)) return v
     const cached = seen.get(v)
     if (cached !== undefined) return cached
     let out: unknown
-    if (isPromise(v)) {
+    if (promise) {
+      // Never `v.then` (a realm promise may carry a script-owned `then`): the captured intrinsic `then` of the
+      // promise's own realm, with callbacks of that realm, so no host function ever reaches script code.
+      const host = isHostRealmValue(v, tk)
       out = new tk.Promise((resolve, reject) => {
-        v.then(
-          r => resolve(toRealm(r)),
-          e => reject(toRealmError(e)),
-        )
+        const onValue = (r: unknown) => resolve(toRealm(r))
+        const onError = (e: unknown) => reject(toRealmError(e))
+        if (host) hostThen.call(v, onValue, onError)
+        else
+          realmThen.call(
+            v,
+            tk.wrapHost(a => onValue(a[0])),
+            tk.wrapHost(a => onError(a[0])),
+          )
       })
     } else if (v instanceof Error || isNativeError(v)) {
       return toRealmError(v)

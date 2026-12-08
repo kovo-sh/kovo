@@ -1167,6 +1167,16 @@ function collectCredentialNeedles(
           lower.includes('secret'))
       ) {
         needles.add(val)
+        // Production broker parity: the bare credential (auth scheme stripped) and each `Cookie` pair's value are
+        // needles too, so a target echoing only the token / one cookie value never leaks the persona credential.
+        const bare = /^[A-Za-z][\w-]*\s+(\S+)\s*$/.exec(val)?.[1]
+        if (lower !== 'cookie' && bare !== undefined && bare.length >= 4) needles.add(bare)
+        if (lower === 'cookie') {
+          for (const pair of val.split(';')) {
+            const v = pair.slice(pair.indexOf('=') + 1).trim()
+            if (pair.includes('=') && v.length >= 4) needles.add(v)
+          }
+        }
       }
     }
   }

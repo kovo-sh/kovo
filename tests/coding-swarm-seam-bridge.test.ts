@@ -1311,6 +1311,46 @@ describe('coding swarm seam bridge: kovo.ws, explore rounds and the exact-value 
   })
 })
 
+describe('coding swarm seam bridge: hosted exact-scrub needles', () => {
+  it('scrubs the bare bearer token and each Cookie pair value, not just the full header value', async () => {
+    const bare = PERSONA_BEARER.slice('Bearer '.length)
+    const sid = 'persona-sid-4c19e7'
+    const srv = createServer((req, res) => {
+      const cookie = String(req.headers.cookie ?? '')
+      const echoed = {
+        bare: String(req.headers.authorization ?? '').replace(/^Bearer\s+/, ''),
+        sid: /(?:^|;\s*)sid=([^;]+)/.exec(cookie)?.[1] ?? '',
+      }
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(echoed))
+    })
+    await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
+    const addr = srv.address()
+    assert.ok(addr && typeof addr !== 'string')
+    const rt = createKovoScanRuntime({
+      target: `http://127.0.0.1:${addr.port}`,
+      personas: {
+        victim: {
+          headers: { authorization: PERSONA_BEARER, cookie: `sid=${sid}; lang=en` },
+          tenant: 'tenant-a',
+        },
+      },
+    })
+    try {
+      const out = await rt.kernel.runExploreScript({
+        script: `const r = await kovo.http('victim', 'GET /echo'); return r.json()`,
+      })
+      assert.equal(out.ok, true, JSON.stringify(out.error))
+      assert.deepEqual(out.returnValue, { bare: '[redacted]', sid: '[redacted]' })
+      const text = JSON.stringify(out)
+      assert.ok(!text.includes(bare) && !text.includes(sid), 'no persona credential fragment leaks')
+    } finally {
+      rt.dispose()
+      await new Promise<void>(resolve => srv.close(() => resolve()))
+    }
+  })
+})
+
 describe('coding swarm seam bridge: earned-completion coverage port', () => {
   const signature = (pathTemplate: string) => ({
     origin: ORIGIN,
@@ -1390,6 +1430,38 @@ describe('coding swarm seam bridge: earned-completion coverage port', () => {
     const snap = await bridge.close()
     assert.equal(snap.coverage.byOutcome.confirmed, 1)
     assert.equal(snap.coverage.obligations, summary.obligations + 1)
+  })
+
+  it('taps coverage on the FINAL settled proof-script verdict: a FindingSink rejection never counts confirmed', async () => {
+    let verdict: (a: VerifyFindingArgs) => VerifyFindingOutcome = rejectedVerdict
+    const h = harness({
+      transport: recordStoreTransport(),
+      verify: a => verdict(a),
+      factLog: { ...factLog, getExchange: (id: string) => ({ ...fact, exchangeId: id }) },
+    })
+    const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-1' })
+    const script = `
+      const canary = kovo.mint('victimCanary');
+      const created = await kovo.http('victim', { method: 'POST', url: '/api/records', json: { note: canary }, role: 'victimSetup' });
+      const rec = created.json();
+      await kovo.http('victim', { method: 'GET', url: '/api/records/' + rec.id, role: 'control' });
+      await kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id, role: 'probe' });
+    `
+    const input = { oracle: 'tenancy_canary', mode: 'read', targetPath: '/api/records/101', script }
+    const rejected = await bridge.runtime.kernel.runProofScript(input)
+    assert.equal(rejected.failedStage, 'finding_sink_settlement', JSON.stringify(rejected))
+    assert.equal(
+      h.verifyCalls.length,
+      1,
+      'the host confirmed both rounds; the sink rejected the settlement',
+    )
+    assert.equal(bridge.runtime.getCoverageSummary().byOutcome.confirmed, 0)
+    assert.equal(bridge.snapshot().counters['coverage.prove_outcomes_classified'], 1)
+    verdict = confirmedVerdict
+    const ok = await bridge.runtime.kernel.runProofScript(input)
+    assert.equal(ok.confirmed, true, JSON.stringify(ok))
+    assert.equal(bridge.runtime.getCoverageSummary().byOutcome.confirmed, 1)
+    await bridge.close()
   })
 
   it('mirrors the ledger onto the durable frontier the run report summarizes, and resumes its open rows', async () => {

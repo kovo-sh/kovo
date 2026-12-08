@@ -181,7 +181,7 @@ export function createSeamKernelPort(
     onCounter: (name, delta) => st.bump(name, delta),
     onRejected: r => tapRoundRejection(st, r),
     ...(wsTransport ? { sendWebsocket: wsTransport } : {}),
-    ...(onOutcome ? { onOutcome } : {}),
+    // No host-side `onOutcome`: the coverage tap fires on the FINAL verdict, after `FindingSink` re-settlement.
   })
   return {
     listOracles: () => proveHost.listOracles(),
@@ -198,33 +198,42 @@ export function createSeamKernelPort(
       return settleProveResult(st.runId, input.oracle, out)
     },
     async runProofScript(input: ProofScriptInput): Promise<ProofScriptOutcome> {
-      const outcome = await proveHost.runProofScript(input)
-      if (!outcome.confirmed) return outcome
-      // The prove host settled two rounds; the run's FindingSink is the one persistence authority, so the receipt's
-      // exchanges are re-settled through the live `verifyFinding` path. A sink rejection downgrades the outcome.
-      const ids = receiptExchangeIds(outcome)
-      const settled = await verifyFinding({
-        exchangeIds: ids,
-        oracle: settlementOracleOf(input, outcome),
-        title: input.hypothesis ?? `Verified ${input.oracle}`,
-      })
-      if (settled.verified) {
-        st.bump('kernel.script_persisted')
-        return {
-          ...outcome,
-          receiptId: settled.findingId ?? outcome.receiptId ?? canonicalReceiptId(st.runId, ids),
-        }
-      }
-      st.bump(`kernel.script_sink_rejected.${settled.failureCode}`)
-      return {
-        confirmed: false,
-        oracle: input.oracle,
-        round: outcome.round,
-        ...(outcome.pathTemplate !== undefined ? { pathTemplate: outcome.pathTemplate } : {}),
-        failedStage: 'finding_sink_settlement',
-        reasonCode: settled.failureCode,
-        hint: settled.nextHint,
-      }
+      const { outcome, probeExchangeId } = await proveHost.runProofScriptDecisive(input)
+      const settled = await settleProofScriptOutcome(input, outcome)
+      onOutcome?.(settled, probeExchangeId)
+      return settled
     },
+  }
+
+  async function settleProofScriptOutcome(
+    input: ProofScriptInput,
+    outcome: ProofScriptOutcome,
+  ): Promise<ProofScriptOutcome> {
+    if (!outcome.confirmed) return outcome
+    // The prove host settled two rounds; the run's FindingSink is the one persistence authority, so the receipt's
+    // exchanges are re-settled through the live `verifyFinding` path. A sink rejection downgrades the outcome.
+    const ids = receiptExchangeIds(outcome)
+    const settled = await verifyFinding({
+      exchangeIds: ids,
+      oracle: settlementOracleOf(input, outcome),
+      title: input.hypothesis ?? `Verified ${input.oracle}`,
+    })
+    if (settled.verified) {
+      st.bump('kernel.script_persisted')
+      return {
+        ...outcome,
+        receiptId: settled.findingId ?? outcome.receiptId ?? canonicalReceiptId(st.runId, ids),
+      }
+    }
+    st.bump(`kernel.script_sink_rejected.${settled.failureCode}`)
+    return {
+      confirmed: false,
+      oracle: input.oracle,
+      round: outcome.round,
+      ...(outcome.pathTemplate !== undefined ? { pathTemplate: outcome.pathTemplate } : {}),
+      failedStage: 'finding_sink_settlement',
+      reasonCode: settled.failureCode,
+      hint: settled.nextHint,
+    }
   }
 }

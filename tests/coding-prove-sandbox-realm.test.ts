@@ -75,6 +75,8 @@ describe('S0 sandbox realm purity', () => {
     defer: (fn: unknown) => {
       deferred.push(fn as () => unknown)
     },
+    /** Host reads a script-owned property (a getter may throw ANY realm value through the host frame). */
+    read: (o: unknown) => (o as { x?: unknown }).x,
   })
   const deferred: (() => unknown)[] = []
 
@@ -148,6 +150,31 @@ describe('S0 sandbox realm purity', () => {
     )
   })
 
+  it('a realm promise thrown through a host frame is never driven by host resolvers (custom own then)', () => {
+    const ctx = realm()
+    const out = new Script(
+      `(() => {
+        const calls = []
+        const arm = p => {
+          p.then = (onF, onR) => {
+            calls.push('then')
+            for (const f of [onF, onR]) try { f.constructor('${ESCAPE_BODY}')() } catch {}
+          }
+          return p
+        }
+        const plain = arm(Promise.resolve(1))
+        const bare = arm(Object.setPrototypeOf(Promise.resolve(2), null))
+        const thrown = []
+        for (const p of [plain, bare]) {
+          try { kovo.read({ get x() { throw p } }) } catch (e) { thrown.push(e instanceof Promise) }
+        }
+        return calls.length + '|' + thrown.join(',')
+      })()`,
+    ).runInContext(ctx)
+    assert.equal(out, '0|true,true', 'a script-owned own `then` is never called by the membrane')
+    assert.equal((globalThis as Record<string, unknown>)[ESCAPE_FLAG], undefined)
+  })
+
   it('realm values are plain realm data (instanceof realm intrinsics, frozen when the host value was)', () => {
     const ctx = realm()
     const out = new Script(
@@ -193,6 +220,25 @@ describe('S0 sandbox realm purity', () => {
         }
       `,
     })
+    const thrown = await host.runProofScript({
+      oracle: 'tenancy_canary',
+      script: `
+        const p = Promise.resolve(1)
+        p.then = (onF, onR) => {
+          kovo.note('then', 'called')
+          for (const f of [onF, onR]) try { f.constructor('${ESCAPE_BODY}')() } catch {}
+        }
+        try { kovo.mint('mathChallenge', { get openDelim() { throw p } }) } catch (e) {
+          kovo.note('caught', String(e instanceof Promise))
+        }
+      `,
+    })
+    assert.deepEqual(
+      notesOf(thrown.hint),
+      { caught: 'true' },
+      'the realm promise crosses; its `then` is never called',
+    )
+    assert.equal((globalThis as Record<string, unknown>)[ESCAPE_FLAG], undefined)
     assert.deepEqual(notesOf(escape.hint), {
       res: 'blocked',
       http: 'blocked',
@@ -205,6 +251,39 @@ describe('S0 sandbox realm purity', () => {
 })
 
 describe('fetch-shaped kovo.http', () => {
+  it('scrubs host-minted plaintexts from response headers exactly like the body', async () => {
+    let reflected = ''
+    const host = createCodingProveHost({
+      runId: 'realm-headers',
+      targetOrigin: 'http://127.0.0.1:9',
+      personas: [...PERSONAS],
+      send: async (_persona, req) => {
+        reflected = String(req.body ?? '').replace(/^.*"note":"([^"]+)".*$/, '$1')
+        return {
+          status: 200,
+          headers: { location: `/next?c=${reflected}`, 'set-cookie': `seen=${reflected}; Path=/` },
+          body: reflected,
+        }
+      },
+    })
+    const out = await host.runProofScript({
+      oracle: 'tenancy_canary',
+      script: `
+        const c = kovo.mint('victimCanary')
+        const r = await kovo.http('alice', '/api/items', { method: 'POST', json: { note: c } })
+        const views = [r.headers.location, r.headers['set-cookie'], r.header('location'), r.body]
+        kovo.note('handle', String(views.every(v => v.includes(c))))
+        kovo.note('n', String(views.length))
+      `,
+    })
+    assert.ok(reflected.length >= 4, 'the canary plaintext reached the wire')
+    assert.deepEqual(notesOf(out.hint), { handle: 'true', n: '4' })
+    assert.ok(
+      !JSON.stringify(out).includes(reflected),
+      'the plaintext never surfaces to the script',
+    )
+  })
+
   it('3-arg (persona, url, init) sends POST with a JSON body (never a silent GET)', async () => {
     const sent: SentRequest[] = []
     const host = hostWith(sent)
