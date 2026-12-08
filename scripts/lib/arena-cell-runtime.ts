@@ -332,7 +332,11 @@ export function createArenaTranscriptSink(opts: {
   }
   /** Per session: the latest assistant tool-call turn, held until every call's result turn arrives. */
   const openTurns = new Map<string, OpenToolTurn>()
-  const write = (turn: RuntimeTranscriptTurn, text: string | undefined, entries: Option7TurnEntry[]) => {
+  const write = (
+    turn: RuntimeTranscriptTurn,
+    text: string | undefined,
+    entries: Option7TurnEntry[],
+  ) => {
     writerFor(turn.sessionId).recordTurn({
       assetId: opts.cellId,
       branchId: turn.sessionId,
@@ -348,7 +352,12 @@ export function createArenaTranscriptSink(opts: {
     if (!open) return
     openTurns.delete(sessionId)
     const entries = open.calls.map(c =>
-      toTurnEntry(c.id, c.name, parseToolArguments(c.arguments), c.result ?? TOOL_RESULT_NOT_RECORDED),
+      toTurnEntry(
+        c.id,
+        c.name,
+        parseToolArguments(c.arguments),
+        c.result ?? TOOL_RESULT_NOT_RECORDED,
+      ),
     )
     write(open.turn, open.turn.content, entries)
   }

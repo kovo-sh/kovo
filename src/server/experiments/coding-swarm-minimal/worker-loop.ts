@@ -437,7 +437,10 @@ class MinimalCodingWorker {
     this.pendingBytes += Buffer.byteLength(content, 'utf8')
     if (msg.tool_calls)
       this.pendingBytes += Buffer.byteLength(JSON.stringify(msg.tool_calls), 'utf8')
-    await this.record(msg.role, content, { ...extra, metadata: { ...extra?.metadata, ...toolCallTranscriptMetadata(msg) } })
+    await this.record(msg.role, content, {
+      ...extra,
+      metadata: { ...extra?.metadata, ...toolCallTranscriptMetadata(msg) },
+    })
   }
 
   /**
