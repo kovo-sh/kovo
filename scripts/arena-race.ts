@@ -4,7 +4,8 @@
  *
  *   node scripts/arena-race.ts --engines <e1,e2,...> --apps <a1,a2,...> [--twins <t1,t2,...>]
  *        [--budget 4] [--target-urls <app=url,...>] [--repo <dir> | --repo-dir <dir>]
- *        [--personas-json <path>] [--templates-json <path>] [--data-dir <dir>]
+ *        [--personas-json <path>] [--personas-dir <warm-farm state>] [--transcript-dir <dir>]
+ *        [--templates-json <path>] [--data-dir <dir>]
  *        [--profile-filter OpenRouter] [--no-llm] [--skip-smoke] [--dry-run] [--local] [--out <json>]
  *
  * Engines: `default` (the production engine via `kovo-bench`) plus quarantined experiments, each resolved by a
@@ -38,6 +39,14 @@ import type {
   RuntimeWireTemplate,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import {
+  ArenaUsageError,
+  buildArenaCellTelemetry,
+  createArenaTranscriptSink,
+  loadArenaPersonas,
+  personaSecrets,
+  type ArenaCellTelemetry,
+} from './lib/arena-cell-runtime.ts'
 import type { RuntimePersonaWire } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import '../src/server/experiments/coding-swarm-high-coord/index.ts'
 import '../src/server/experiments/coding-swarm-minimal/index.ts'
@@ -74,6 +83,10 @@ export interface ArenaOptions {
   targetUrls: Record<string, string>
   repoDir: string | null
   personasJson: string | null
+  /** Warm-farm state root: every target (and clean twin) loads `<dir>/<target>/personas.json`. */
+  personasDir: string | null
+  /** Durable per-cell transcript root (default `<out>.transcripts`, else an ephemeral per-cell dir). */
+  transcriptDir: string | null
   templatesJson: string | null
   dataDir: string | null
   profileFilter: string
@@ -128,8 +141,6 @@ export interface SmokePreflightPlan {
   readonly engines: readonly string[]
 }
 
-class ArenaUsageError extends Error {}
-
 const csv = (v: string | undefined): string[] =>
   (v ?? '')
     .split(',')
@@ -145,6 +156,8 @@ export function parseArenaArgs(argv: readonly string[]): ArenaOptions {
     targetUrls: {},
     repoDir: null,
     personasJson: null,
+    personasDir: null,
+    transcriptDir: null,
     templatesJson: null,
     dataDir: null,
     profileFilter: 'OpenRouter',
@@ -168,6 +181,8 @@ export function parseArenaArgs(argv: readonly string[]): ArenaOptions {
     else if (a === '--out') opts.out = val()
     else if (a === '--repo-dir' || a === '--repo') opts.repoDir = val()
     else if (a === '--personas-json') opts.personasJson = val()
+    else if (a === '--personas-dir') opts.personasDir = val()
+    else if (a === '--transcript-dir') opts.transcriptDir = val()
     else if (a === '--templates-json') opts.templatesJson = val()
     else if (a === '--data-dir') opts.dataDir = val()
     else if (a === '--profile-filter') opts.profileFilter = val()
@@ -192,90 +207,17 @@ export function parseArenaArgs(argv: readonly string[]): ArenaOptions {
   return opts
 }
 
-function isPersonaWireObject(v: unknown): v is Record<string, unknown> {
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return false
-  const rec = v as Record<string, unknown>
-  return (
-    'headers' in rec ||
-    'cookies' in rec ||
-    'tenant' in rec ||
-    'role' in rec ||
-    'cookie' in rec ||
-    'authorization' in rec
-  )
-}
-
-function toStringRecord(raw: unknown): Record<string, string> | undefined {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
-  const out: Record<string, string> = {}
-  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    if (typeof v === 'string') out[k] = v
-  }
-  return Object.keys(out).length > 0 ? out : undefined
-}
-
-function parsePersonaMap(raw: unknown): Record<string, RuntimePersonaWire> {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
-  const out: Record<string, RuntimePersonaWire> = {}
-  for (const [id, entry] of Object.entries(raw as Record<string, unknown>)) {
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
-    const rec = entry as Record<string, unknown>
-    const headers: Record<string, string> = { ...(toStringRecord(rec.headers) ?? {}) }
-    if (typeof rec.authorization === 'string' && !headers.authorization) {
-      headers.authorization = rec.authorization
-    }
-    const cookies: Record<string, string> = { ...(toStringRecord(rec.cookies) ?? {}) }
-    if (typeof rec.cookie === 'string' && rec.cookie.trim()) {
-      for (const part of rec.cookie.split(';')) {
-        const eq = part.indexOf('=')
-        if (eq > 0) cookies[part.slice(0, eq).trim()] = part.slice(eq + 1).trim()
-      }
-    }
-    out[id] = {
-      ...(Object.keys(headers).length > 0 ? { headers } : {}),
-      ...(Object.keys(cookies).length > 0 ? { cookies } : {}),
-      ...(typeof rec.tenant === 'string' ? { tenant: rec.tenant } : {}),
-      ...(typeof rec.role === 'string' ? { role: rec.role } : {}),
-    }
-  }
-  return out
-}
-
-/** Load persona wire map for `target` from `--personas-json` (supports flat map, `{ personas }`, or per-target map). */
+/** Load persona wire map for `target`: its own warm-farm `personas.json` first; clean twins never share a flat map. */
 export function loadPersonasForTarget(
   opts: ArenaOptions,
   target: string,
 ): Record<string, RuntimePersonaWire> {
-  const candidates: string[] = []
-  if (opts.personasJson) candidates.push(resolve(opts.personasJson))
-  const metaDir = process.env.KOVO_WARM_FARM_META_DIR
-  if (metaDir) candidates.push(resolve(metaDir, `${target}.json`))
-
-  for (const filePath of candidates) {
-    if (!existsSync(filePath)) {
-      if (opts.personasJson && filePath === resolve(opts.personasJson)) {
-        throw new ArenaUsageError(`--personas-json not found: ${opts.personasJson}`)
-      }
-      continue
-    }
-    const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as Record<string, unknown>
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue
-    if (parsed.personas && typeof parsed.personas === 'object') {
-      return parsePersonaMap(parsed.personas)
-    }
-    const targetSlice = parsed[target]
-    if (
-      targetSlice &&
-      typeof targetSlice === 'object' &&
-      !Array.isArray(targetSlice) &&
-      !isPersonaWireObject(targetSlice)
-    ) {
-      const inner = targetSlice as Record<string, unknown>
-      return parsePersonaMap(inner.personas ?? inner)
-    }
-    return parsePersonaMap(parsed)
-  }
-  return {}
+  return loadArenaPersonas(target, {
+    personasJson: opts.personasJson,
+    personasDir: opts.personasDir ?? process.env.KOVO_WARM_FARM_STATE_DIR?.trim() ?? null,
+    isTwin: opts.twins.includes(target),
+    targetUrl: opts.targetUrls[target] ?? (/^https?:\/\//.test(target) ? target : null),
+  })
 }
 
 function normalizeTemplates(raw: unknown): RuntimeWireTemplate[] {
@@ -510,16 +452,30 @@ export function experimentTargetUrl(opts: ArenaOptions, target: string): string 
   return url
 }
 
+/** One in-process experiment cell's result plus its secret-free transcript / token telemetry. */
+export type ArenaCellResult = KovoEngineResult & { readonly telemetry: ArenaCellTelemetry }
+
+/** Durable transcript root for one cell: `--transcript-dir`, else `<out>.transcripts`, else ephemeral. */
+function cellTranscriptDir(opts: ArenaOptions, cellId: string): { dir: string; persisted: boolean } {
+  const root = opts.transcriptDir ?? (opts.out ? `${opts.out}.transcripts` : null)
+  if (root === null) return { dir: mkdtempSync(join(tmpdir(), 'kovo-arena-transcript-')), persisted: false }
+  return { dir: join(resolve(root), cellId.replace(/[^A-Za-z0-9._-]/g, '_')), persisted: true }
+}
+
 /** Live experiment cell: bind the host runtime and run the resolved engine in-process (always disposed). */
-export async function runExperimentStep(
-  step: ArenaStep,
-  opts: ArenaOptions,
-): Promise<KovoEngineResult> {
+export async function runExperimentStep(step: ArenaStep, opts: ArenaOptions): Promise<ArenaCellResult> {
   const url = experimentTargetUrl(opts, step.target)
   const { engine } = resolveExperimentEngine(step.engineId)
   const personas = loadPersonasForTarget(opts, step.target)
   const seedTemplates = loadTemplatesForTarget(opts, step.target)
   const dataDir = resolveDataDirForRun(opts)
+  const cellId = `${step.engineId}@${step.target}`
+  const transcriptRoot = cellTranscriptDir(opts, cellId)
+  const transcript = createArenaTranscriptSink({
+    directory: transcriptRoot.dir,
+    cellId,
+    secrets: personaSecrets(personas),
+  })
   const rt = createKovoScanRuntime({
     target: url,
     repoDir: opts.repoDir,
@@ -528,17 +484,21 @@ export async function runExperimentStep(
     budgetUsd: step.budgetUsd,
     dataDir,
     profileFilter: opts.profileFilter,
+    transcript,
   })
   // Scored cells read the same `/surface/` projection the smoke gate projects (`rt.surface` feeds engine seeding).
   // The projection lives in a per-cell temp dir (never inside `--repo-dir`) removed once the runtime is disposed.
   const surfaceDir = mkdtempSync(join(tmpdir(), 'kovo-arena-surface-'))
+  let result: KovoEngineResult
+  let counters: Readonly<Record<string, number>>
   try {
     const projection = await rt.projectSurface({
       outDir: surfaceDir,
       mode: opts.repoDir !== null ? 'accelerated' : 'minimal',
       replay: true,
     })
-    const result = await engine.run(rt, { target: url, budgetUsd: step.budgetUsd })
+    result = await engine.run(rt, { target: url, budgetUsd: step.budgetUsd })
+    counters = rt.counters()
     // Secret-free projection telemetry: mining coverage (incl. oversize skips) and every replay skip reason / phase.
     const surface = {
       templates: projection.templatesProjected,
@@ -546,15 +506,22 @@ export async function runExperimentStep(
       mining: projection.mining,
       replay: projection.replay,
     }
-    const head = `${step.engineId}@${step.target}: llm=${rt.llm?.model ?? 'none'} personas=${rt.personas.length}`
-    console.error(
-      `${head} surface=${JSON.stringify(surface)} runtime=${JSON.stringify(rt.counters())}`,
-    )
-    return { ...result, engineId: step.engineId, target: step.target }
+    const head = `${cellId}: llm=${rt.llm?.model ?? 'none'} personas=${rt.personas.length}`
+    console.error(`${head} surface=${JSON.stringify(surface)} runtime=${JSON.stringify(counters)}`)
   } finally {
     rt.dispose()
+    await transcript.close()
     removeSurfaceDir(surfaceDir)
   }
+  const telemetry = buildArenaCellTelemetry({
+    counters,
+    turnsUsed: result.turnsUsed,
+    sink: transcript,
+    persisted: transcriptRoot.persisted,
+  })
+  if (!transcriptRoot.persisted) rmSync(transcriptRoot.dir, { recursive: true, force: true })
+  console.error(`${cellId}: cell telemetry=${JSON.stringify(telemetry)}`)
+  return { ...result, engineId: step.engineId, target: step.target, telemetry }
 }
 
 /** Preflight plan: experiment engines only (the `default` engine is smoked via kovo-bench + --telemetry-json). */
