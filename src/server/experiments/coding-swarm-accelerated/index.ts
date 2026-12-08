@@ -181,10 +181,14 @@ async function runCodingSwarmAccelerated(
       if (fatal.length > 0 || (failures.length > 0 && results.length === 0)) {
         stop('worker_failed')
         for (const f of fatal) counter(`worker.failed_fatal.${f.area}`)
+        // Name every failure's own reason (fatal first): a bare count masks e.g. an upstream HTTP 400 cause.
+        const reasons = [...fatal, ...failures.filter(f => !fatal.includes(f))]
+          .map(f => `${f.area}: ${f.error instanceof Error ? f.error.message : String(f.error)}`)
+          .join('; ')
         throw new AggregateError(
           failures.map(f => f.error),
           `${CODING_SWARM_ACCELERATED_ID}: ${failures.length} of ${failures.length + results.length} worker(s) ` +
-            `failed (${fatal.length} non-isolatable); aborted`,
+            `failed (${fatal.length} non-isolatable); aborted: ${reasons}`,
         )
       }
       for (const f of failures)

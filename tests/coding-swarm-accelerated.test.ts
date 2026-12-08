@@ -656,6 +656,7 @@ for (const [label, failWith] of [
       (err: unknown) =>
         err instanceof AggregateError &&
         /1 non-isolatable/.test(err.message) &&
+        err.message.includes(`session_and_state: ${failWith().message}`) &&
         err.errors.length === 1,
     )
     const c = (name: string) => f.counters.get(`coding_swarm_accelerated.${name}`)
@@ -682,7 +683,8 @@ test('fail closed: a total upstream outage (every worker fails) aborts and rejec
     run(f, 5, PER_PACKET),
     (err: unknown) =>
       err instanceof AggregateError &&
-      /4 of 4 worker\(s\) failed \(0 non-isolatable\)/.test(err.message),
+      /4 of 4 worker\(s\) failed \(0 non-isolatable\)/.test(err.message) &&
+      err.message.includes('LLM upstream returned HTTP 503'),
   )
   assert.equal(f.counters.get('coding_swarm_accelerated.stop.worker_failed'), 1)
   assert.equal(f.counters.get('coding_swarm_accelerated.worker.failed'), PER_PACKET)
