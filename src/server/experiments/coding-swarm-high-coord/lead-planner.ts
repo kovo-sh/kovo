@@ -113,6 +113,15 @@ export class EscalationBoard {
   readonly confirmed: ConfirmedVerdict[] = []
   escalations = 0
   private seq = 0
+  /** Every scored kernel receipt id (floor + workers): each receipt scores at most once run-wide. */
+  private readonly seenReceiptIds = new Set<string>()
+
+  /** Atomically claim a receipt for scoring; `false` when it was already scored (floor or an earlier worker). */
+  claimReceipt(receiptId: string): boolean {
+    if (this.seenReceiptIds.has(receiptId)) return false
+    this.seenReceiptIds.add(receiptId)
+    return true
+  }
 
   postFact(fact: string): void {
     const clean = fact.trim()
@@ -159,6 +168,7 @@ export class EscalationBoard {
   /** Seed the board with the deterministic floor's kernel receipts so no lead re-proves a settled operation. */
   recordFloorConfirmations(list: readonly SwarmFloorConfirmation[]): void {
     for (const c of list) {
+      this.seenReceiptIds.add(c.receiptId)
       this.confirmed.push({
         leadId: FLOOR_LEAD_ID,
         oracle: c.oracle,
@@ -231,6 +241,7 @@ export class EscalationBoard {
     this.facts.length = 0
     this.leads.clear()
     this.confirmed.length = 0
+    this.seenReceiptIds.clear()
   }
 }
 
@@ -409,14 +420,32 @@ export class LeadPlanner {
     await this.pushUserTurn('escalation', this.escalationTurn(packet, lead))
     const res = await this.wake(REFINE_TOOLS)
     const call = res?.toolCalls.find(c => c.function.name === 'refine_lead')
+    // Guarded like `decompose`: malformed refine_lead args become a structured tool_error, never a worker crash.
+    let args: Record<string, unknown> | null = null
+    let argsError: string | null = null
+    if (call) {
+      try {
+        args = parseArgs(call)
+      } catch (err) {
+        argsError = toolErrorOutput(
+          this.rt,
+          'coordinator.',
+          call.function.name,
+          err,
+          this.bounds.toolOutputMaxBytes,
+        )
+      }
+    }
     for (const c of res?.toolCalls ?? []) {
       const output =
-        c === call ? JSON.stringify({ ok: true }) : JSON.stringify({ error: 'call refine_lead' })
+        c !== call
+          ? JSON.stringify({ error: 'call refine_lead' })
+          : (argsError ?? JSON.stringify({ ok: true }))
       this.messages.push({ role: 'tool', tool_call_id: c.id, content: output })
     }
     await this.flushTranscript()
     if (!call) return { action: 'abandon', reason: 'coordinator_returned_no_refinement' }
-    const args = parseArgs(call)
+    if (!args) return { action: 'abandon', reason: 'coordinator_refinement_args_invalid' }
     for (const f of Array.isArray(args.facts) ? args.facts : []) this.board.postFact(str(f))
     const action = str(args.action)
     const brief = str(args.brief)
