@@ -460,7 +460,12 @@ test('one evidence set scores ONCE across floor + agentic under bola / idor / te
         {
           calls: ['bola', 'idor', 'tenancy_canary'].map(oracle => ({
             name: 'prove_kernel',
-            args: { oracle, hypothesis: `alias ${oracle}`, opId: `op-${oracle}`, evidenceRefs: refs },
+            args: {
+              oracle,
+              hypothesis: `alias ${oracle}`,
+              opId: `op-${oracle}`,
+              evidenceRefs: refs,
+            },
           })),
         },
       ],

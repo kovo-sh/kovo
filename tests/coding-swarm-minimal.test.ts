@@ -556,8 +556,12 @@ describe('codingSwarmMinimalEngine', () => {
       const llm = mockLlm(c =>
         c.idx === 0
           ? resp('alias re-proves', [
-              { command: `kovo-prove bola --op "a ${c.workerId}" --hypothesis h --ref ex-1 --ref ex-2` },
-              { command: `kovo-prove idor --op "b ${c.workerId}" --hypothesis h --ref ex-2 --ref ex-1` },
+              {
+                command: `kovo-prove bola --op "a ${c.workerId}" --hypothesis h --ref ex-1 --ref ex-2`,
+              },
+              {
+                command: `kovo-prove idor --op "b ${c.workerId}" --hypothesis h --ref ex-2 --ref ex-1`,
+              },
               {
                 command: `kovo-prove tenancy_canary --op "c ${c.workerId}" --hypothesis h --ref ex-1 --ref ex-2`,
               },
