@@ -62,6 +62,7 @@ import {
   createRuntimeSandboxBinding,
   type RuntimeShellSession,
 } from './kovo-scan-runtime-sandbox.ts'
+import { createRuntimeRepoShellBinding } from './kovo-scan-runtime-repo-shell.ts'
 import {
   createRuntimeSurfaceBinding,
   type RuntimeSurfaceSpec,
@@ -248,7 +249,8 @@ export interface KovoScanRuntimeOptions {
   readonly repoDir?: string | null
   /**
    * Live worker session backing `sandbox.execBash` exclusively through `WorkerSession.shellExec` (session
-   * `shell_exec`); absent => no `sandbox` port. A session without `shellExec` fails fast at construction.
+   * `shell_exec`); absent => the jailed read-only host repo shell when `repoDir` is set, else no `sandbox` port.
+   * A session without `shellExec` fails fast at construction.
    */
   readonly shellSession?: RuntimeShellSession
   /** Optional pre-harvested surface directory path. */
@@ -943,7 +945,10 @@ function createRuntimeKernelPort(deps: {
   }
   return {
     listOracles: () => proveHost.listOracles(),
-    runProofScript: input => proveHost.runProofScript(input),
+    runProofScript: input => {
+      bump('kernel.prove_calls')
+      return proveHost.runProofScript(input)
+    },
     // Zero-custody explore round (`kovo.round === 0`): never settles, never reaches the kernel or a finding.
     runExploreScript: input => proveHost.runExploreScript(input),
     async prove(input) {
@@ -1417,7 +1422,11 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     seedCookieJar(jarFor(cookieJars, hostedJarKey(persona, session)), personasMap[persona])
   let seq = 0
   let disposed = false
-  const shell = createRuntimeSandboxBinding(opts.shellSession, bump)
+  // White-box parity without a worker session: a staged `repoDir` gets the jailed read-only host repo shell.
+  const shell =
+    opts.shellSession === undefined && opts.repoDir
+      ? createRuntimeRepoShellBinding(opts.repoDir, bump)
+      : createRuntimeSandboxBinding(opts.shellSession, bump)
   const coverage = createRuntimeCoverageBinding({
     origin,
     personas: personaSummaries,

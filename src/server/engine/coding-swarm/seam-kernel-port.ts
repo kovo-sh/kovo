@@ -226,6 +226,7 @@ export function createSeamKernelPort(
       return settleProveResult(st.runId, input.oracle, out)
     },
     async runProofScript(input: ProofScriptInput): Promise<ProofScriptOutcome> {
+      st.bump('kernel.prove_calls')
       const { outcome, probeExchangeId } = await proveHost.runProofScriptDecisive(input)
       const premiseGap = probeExchangeId ? pendingPremiseGaps.get(probeExchangeId) : undefined
       if (probeExchangeId) pendingPremiseGaps.delete(probeExchangeId)
