@@ -267,7 +267,10 @@ async function recordGitPriorityHints(
       const qualified = repoQualifiedPath(route.codeLocation)
       if (qualified.startsWith(prefix)) routeFiles.add(qualified.slice(prefix.length))
     }
-    const surface = await buildGitPrioritySurface(join(reposDir, repo), { routeFiles, signal: run.signal })
+    const surface = await buildGitPrioritySurface(join(reposDir, repo), {
+      routeFiles,
+      signal: run.signal,
+    })
     for (const t of [...surface.releaseDiff.truncated, ...surface.fixVariants.truncated]) {
       run.noteTruncation(`git_priority_${t.stage}`, t.maxBytes, t.observedBytes)
     }
