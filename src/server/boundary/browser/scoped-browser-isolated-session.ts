@@ -12,7 +12,7 @@ import { personaSecrets } from '../custody/vault.ts'
 import { grantAllowsLocalLab } from '../../core/config/index.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { installWireTap, isXhrRecord } from './wire-tap.ts'
-import { buildDomSinkHookScript, launchChromium } from './scoped-browser-launch-guards.ts'
+import { buildDomSinkHookScript } from './scoped-browser-launch-guards.ts'
 import { BrowserWirePlaceholderVault } from './scoped-browser-wire-vault.ts'
 import { wireTapDeps } from './scoped-browser-request-policy.ts'
 import { runInteractiveActions } from './scoped-browser-interactive.ts'
@@ -26,6 +26,7 @@ import type { ValidatedSessionStep } from './scoped-browser-visit-validation.ts'
 import {
   captureConsoleMessages,
   installIsolatedContextGuards,
+  launchIsolatedBrowser,
   scopedContextOptions,
 } from './scoped-browser-isolated-visit.ts'
 import type { IsolatedBrowserHost } from './scoped-browser-isolated-visit.ts'
@@ -465,9 +466,7 @@ export async function runIsolatedSession(
     wireVault: sessionWireVault,
     getBlockedOrigins: () => stepBlockedOrigins,
   })
-  const browser = await (host.options.launchBrowser
-    ? host.options.launchBrowser()
-    : launchChromium())
+  const browser = await launchIsolatedBrowser(host, loopbackProxy, sessionWireVault)
 
   let closed = false
   const s: SessionRunState = {

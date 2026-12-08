@@ -47,6 +47,7 @@ import type {
   BrowserXhrRecord,
   HostExecutionAttestor,
   PlaywrightContext,
+  PlaywrightBrowserLike,
   PlaywrightPage,
   ScopedBrowserOptions,
 } from './scoped-browser-types.ts'
@@ -151,6 +152,25 @@ export function captureConsoleMessages(
   })
 }
 
+/**
+ * Launch Chromium for an isolated visit / session whose loopback proxy is already listening. A launch rejection
+ * (missing binary, timeout, resource limit) happens before the caller's `try/finally`, so the proxy listener and
+ * wire-vault placeholders are released here before the launch error propagates unchanged.
+ */
+export async function launchIsolatedBrowser(
+  host: Pick<IsolatedBrowserHost, 'options'>,
+  loopbackProxy: Pick<EgressLoopbackProxy, 'close'>,
+  wireVault: Pick<BrowserWirePlaceholderVault, 'clear'>,
+): Promise<PlaywrightBrowserLike> {
+  try {
+    return await (host.options.launchBrowser ? host.options.launchBrowser() : launchChromium())
+  } catch (launchError) {
+    wireVault.clear()
+    await loopbackProxy.close().catch(() => undefined)
+    throw launchError
+  }
+}
+
 /** Validate a one-shot visit before any Chromium launch; returns the normalized target. */
 function validateIsolatedVisit(host: IsolatedBrowserHost, req: BrowserVisitRequest, grant: Grant) {
   const { hasDestructiveInput } = host.helpers
@@ -226,9 +246,7 @@ export async function runIsolatedVisit(
     wireVault,
     getBlockedOrigins: () => blockedOrigins,
   })
-  const browser = await (host.options.launchBrowser
-    ? host.options.launchBrowser()
-    : launchChromium())
+  const browser = await launchIsolatedBrowser(host, loopbackProxy, wireVault)
   let context: PlaywrightContext | undefined
   let page: PlaywrightPage | undefined
   let closed = false
