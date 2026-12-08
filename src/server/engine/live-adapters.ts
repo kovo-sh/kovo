@@ -94,12 +94,11 @@ import { resolveMatrixSweepActors } from './principal-topology.ts'
 import {
   attachSessionContextBudget,
   attachSessionStaticSurface,
-  type NonProbeArm,
   type Option7FactRecord,
   type Option7RunResult,
   type Option7TurnDriver,
 } from './option7-coordinator.ts'
-import type { Option7PreSwarmHandoff } from './option7-types.ts'
+import type { NonProbeArm, Option7PreSwarmHandoff } from './engine-contracts.ts'
 import { createScriptProofEndpointTracker, type ConfirmedEndpointHint } from './option7-tool-executors.ts'
 import { createV9LiveOracleHandlers } from './oracle-tool-handlers.ts'
 import type { GridPrincipal } from './proxy-grid.ts'

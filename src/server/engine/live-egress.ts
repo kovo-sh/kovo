@@ -59,8 +59,8 @@ import {
   type NonProbeArm,
   type Option7RaceTransport,
   type RawResponseCapture,
-} from './option7-coordinator.ts'
-import { hasDuplicateJsonKey } from './option7-helpers.ts'
+} from './engine-contracts.ts'
+import { hasDuplicateJsonKey } from '../trace-proof-compiler.ts'
 import type { PersonaObjectLedger } from './persona-object-ledger.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
 import type { WireTemplateCatalog } from './wire-template-catalog.ts'

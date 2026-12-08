@@ -13,7 +13,7 @@ import { formatUnverifiedLeadsJson, selectStoredLeads, selectUnverifiedLeads } f
 import { getAppRuntime } from '../src/server/app-runtime.ts'
 import { autoCertifyAdvisoriesForRun, runAdvisoryCli } from '../src/server/app/cli/advisory-cli.ts'
 import { loadKnownAdvisoriesFile, type KnownAdvisoryRecord } from '../src/server/app/export/advisory-export.ts'
-import { armRunSeedSurface, disarmRunSeedSurface, parseSeedSurfaceLeads, type SeedSurfaceLead } from '../src/server/engine/index.ts'
+import { armRunSeedSurface, disarmRunSeedSurface, parseSeedSurfaceLeads, type SeedSurfaceLead } from '../src/server/engine/seed-surface.ts'
 import { Execution, productionTurnTimeouts } from '../src/server/execution.ts'
 import { projectReposDir } from '../src/server/remediation/github-connector.ts'
 import { assertLocalLabAllowed, getSharedLabRunner, LabRunner } from '../src/server/lab-runner.ts'

@@ -43,7 +43,7 @@ import type {
   PreSwarmHandle,
   PreSwarmOutcome,
   PreSwarmSettlement,
-} from '../engine/option7-types.ts'
+} from '../engine/engine-contracts.ts'
 import { runStaticObligationSweep } from '../engine/static-obligation-sweep.ts'
 import {
   publishPreSwarmUnits,

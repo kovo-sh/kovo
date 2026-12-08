@@ -26,7 +26,7 @@ import {
   type RunFindingSinkSlot,
   type V9CoverageRecorder,
   type V9PriorQuarantine,
-} from '../../engine/live-adapters.ts'
+} from '../../engine/live-graph-types.ts'
 import type { V9TurnTimeoutOverrides } from '../../engine/live-turn-driver.ts'
 import { PersonaObjectLedger } from '../../engine/persona-object-ledger.ts'
 import { resolveRunCapturedWireVault } from '../../engine/run-world-state.ts'

@@ -24,7 +24,7 @@ import type { ReplayTranscriptExchange } from '../engine/finding-narrative.ts'
 import type { RunEntityFactory } from '../engine/entity-factory.ts'
 import { inferEntityKindFromPath } from '../engine/persona-object-ledger.ts'
 import type { LiveRoleDenialLedger } from '../engine/live-role-denial-ledger.ts'
-import type { PreSwarmConfirmedOutcome } from '../engine/option7-types.ts'
+import type { PreSwarmConfirmedOutcome } from '../engine/engine-contracts.ts'
 import type { IntraTenantRolePremise } from '../kernel/index.ts'
 import {
   adjudicateTranscriptWithChoreography,
