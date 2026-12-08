@@ -942,6 +942,7 @@ const PINNED_FP_SIGNATURES: Readonly<Record<string, string>> = {
     mk-c5k-verify-claims-dup-header-proto-jsonpath-fp`,
   'claims/boundary+impact': `
     r4-c2-h7-fp r3-05-self-scoped-org-lookup-shared-email-fp r3-05-self-scoped-org-lookup-shared-member-fp
+    r3-05-self-scoped-directed-invite-lone-read-fp
     r305-codec-rest-2xx-denial-message-echo-fp r305-socketio-connect-error-200-poll-fp
     r305-socketio-eio-query-rest-envelope-diversion-fp
     anon-control-authz-fp arch-w4a1-floor-replay-demotion-fp bfla-in-policy-fp cross-tenant-bola-public-fp

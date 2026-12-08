@@ -1433,14 +1433,14 @@ export function verifyReceipt(
       evidence: assessment.evidence,
     }
   }
-  // BOLA/IDOR: bare collection GET
-  // needs foreign disclosure (no inverted
-  // own-collection role denial). Reads only.
+  // BOLA/IDOR bare collection GET needs foreign
+  // data (no own-collection role denial); R3-05:
+  // crossTenant ALSO needs write provenance.
   if (!mutatingProbe && /^(?:bola|idor|cross_tenant|cross_tenant_read)$/i.test(receipt.vulnClass)) {
     const readProbe = steps.find(step => step.arm === 'probe' && is2xxStatus(step.status))
     if (readProbe && !isObjectScopedRequest(readProbe)) {
-      // R3-05: no crossTenant short-circuit; needs foreign data or write provenance.
-      const hasForeign = crossTenantReadBindsVictimRecord(readProbe, { steps, objectScoped: false }).bound ||
+      const hasForeign = (Object(assessment.evidence).crossTenant === true &&
+        crossTenantReadBindsVictimRecord(readProbe, { steps, objectScoped: false }).bound) ||
         hasForeignTenantOrOwnerDisclosure(steps, readProbe, null)
       if (!hasForeign) {
         return reject(

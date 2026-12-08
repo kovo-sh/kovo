@@ -224,6 +224,25 @@ describe('R3-05 self-scoped org lookup: shared member values are never cross-ten
     assert.equal(receiptVerdict(steps).confirmed, false)
   })
 
+  it('review bypass: write provenance narrows a self-scoped differential, it never replaces the other-principal control', () => {
+    const c = loadCase('r3-05-self-scoped-directed-invite-lone-read-fp')
+    const steps = c.exchanges.map(ex =>
+      step(ex.id, ex.arm, ex.persona, ex.status, JSON.parse(ex.body), {
+        method: ex.method,
+        path: ex.pathAndQuery,
+        requestJson: (ex as CorpusExchange & { requestJson?: unknown }).requestJson,
+      }),
+    )
+    const probe = steps.find(s => s.arm === 'probe')!
+    assert.equal(
+      crossTenantReadBindsVictimRecord(probe, { steps, objectScoped: false }).bound,
+      true,
+    )
+    const res = assessReadDisclosure({ steps, probe })
+    assert.equal(res.satisfied, false)
+    assert.match(res.reason, /lone read with no control arm from another principal/)
+  })
+
   it('object-addressed reads keep served-value victim binding (no recall loss on classic BOLA)', () => {
     const invoice = {
       id: 'inv_victim_9',

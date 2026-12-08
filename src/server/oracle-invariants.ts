@@ -1732,14 +1732,14 @@ export function assessReadDisclosure(args: {
   }
   if (probeOwnsServedRecord(probe, steps)) return no('The served record names the probe actor as its owner (self-read).')
   if (!stepServesRecord(probe)) return no('The probe 2xx is a semantic denial/error envelope, not a served record.')
-  // RT-authz #1: no other principal's control (or proven boundary) = no privacy proof. R3-05: on a
-  // self-scoped (object-ID-free) read only foreign data, a canary or victim write provenance binds.
+  // RT-authz #1: no other principal's control (or proven boundary) = no privacy proof. R3-05: an object-ID-free
+  // read ALSO needs foreign data, a canary or victim write provenance.
   if (!allowSameTenantOrgFields &&
     !hasForeignTenantOrOwnerDisclosure(steps, probe) &&
-    (isObjectScopedRequest(probe)
-      ? !steps.some(st => st !== probe && st.arm === 'control' && !(probe.actor.handle && st.actor.handle === probe.actor.handle))
-      : !crossTenantReadBindsVictimRecord(probe, { steps, objectScoped: false }).bound)) {
-    return no('The probe is a lone read with no other-principal control arm, or a self-scoped read binding no foreign record.')
+    (!steps.some(st => st !== probe && st.arm === 'control' && !(probe.actor.handle && st.actor.handle === probe.actor.handle)) ||
+      (!isObjectScopedRequest(probe) && !crossTenantReadBindsVictimRecord(probe, { steps, objectScoped: false }).bound))) {
+    return no('The probe is a lone read with no control arm from another principal (no differential) ' +
+      'or binds no foreign record.')
   }
   const probeFields = flattenJson(probe.json)
   const controls = steps.filter(step => step.arm === 'control' && step.json !== undefined && step.json !== null)
