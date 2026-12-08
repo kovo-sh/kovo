@@ -7,8 +7,12 @@
  *   - `messages[]` is strictly append-only (the KV-cache prefix — system prompt + tool table — never changes);
  *   - every tool output is written to `outputs/turn-<N>.txt` at write time; the in-context copy is bounded by the
  *     host's `resolveToolOutputMaxBytes` and always names the spill file (`read_spill` pages the rest — never silent);
- *   - the only context ceiling is the physical overflow checkpoint at 80% of the resolved profile context window;
- *     no `maxOutputTokens` is ever sent;
+ *   - the only context ceiling is the physical overflow checkpoint (`SWARM_SESSION_BUDGET_BOUNDS.checkpointRatio` of
+ *     the resolved profile context window); the next session's opening turn (brief, checkpoint notes, rejection
+ *     history, board digest) is bounded by `resolveSwarmSessionBriefMaxBytes`, and a session that overflows before
+ *     making any tool call fails closed (lead marked stuck, never re-queued); no `maxOutputTokens` is ever sent;
+ *   - tool arguments are validated strictly: a missing / mistyped field returns a structured `invalid_args` error
+ *     to the model (counted) and the tool never runs on a defaulted value;
  *   - transient provider failures are retried ONLY by the hosted LLM port's bounded retry (no second retry loop
  *     here); anything that still throws fails the run fast, except the operator budget refusal, which stops it;
  *   - every turn is recorded through `rt.transcript?.recordTurn(...)`.
@@ -23,12 +27,21 @@ import type {
   RuntimeLlmToolCall,
   RuntimeLlmToolDef,
 } from '../../app/kovo-scan-runtime-adapter.ts'
+import { SWARM_SESSION_BUDGET_BOUNDS } from '../../core/budgets/run-safety-budgets-llm.ts'
 import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   OPTION7_BRANCH_STALL_TURNS,
   resolveRunWorkerConcurrency,
 } from '../../run-safety-budgets.ts'
-import { rejectionSignature } from './lead-planner.ts'
+import {
+  boundedSection,
+  headWithinBytes,
+  HIGH_COORD_COUNTER,
+  invalidToolArgs,
+  rejectionSignature,
+  ToolArgs,
+  utf8Bytes,
+} from './lead-planner.ts'
 import type {
   EscalationBoard,
   EscalationPacket,
@@ -38,8 +51,11 @@ import type {
   VerificationLead,
 } from './lead-planner.ts'
 
-/** Physical overflow checkpoint: a session folds into a fresh one once input reaches this share of the window. */
-export const CONTEXT_CHECKPOINT_RATIO = 0.8
+/** Bounded overflow checkpoint notes of one lead (oldest dropped first; drops are counted and shown). */
+interface CheckpointNotes {
+  readonly notes: string[]
+  dropped: number
+}
 
 export interface SwarmContext {
   readonly rt: HighCoordRuntime
@@ -51,6 +67,8 @@ export interface SwarmContext {
   readonly contextWindow: number
   /** Host-resolved in-context byte bound for one tool result (`resolveToolOutputMaxBytes`). */
   readonly toolOutputMaxBytes: number
+  /** Byte ceiling of one worker session's opening turn (`resolveSwarmSessionBriefMaxBytes`). */
+  readonly briefMaxBytes: number
   readonly spillDir: string
   planner: LeadPlanner | null
   turns: number
@@ -63,8 +81,8 @@ export interface SwarmContext {
   readonly confirmedByOracle: Record<string, number>
   /** Per-session transcript cursor (messages already recorded). */
   readonly recorded: Map<string, number>
-  /** Overflow checkpoint notes carried into the next session of the same lead. */
-  readonly checkpoints: Map<string, string[]>
+  /** Overflow checkpoint notes carried into the next session of the same lead (bounded per lead). */
+  readonly checkpoints: Map<string, CheckpointNotes>
 }
 
 export function stopReason(ctx: SwarmContext): string | null {
@@ -173,7 +191,7 @@ export function spillToolOutput(ctx: SwarmContext, output: string): string {
   const buf = Buffer.from(output, 'utf8')
   writeFileSync(join(dir, `turn-${n}.txt`), buf)
   if (buf.byteLength <= ctx.toolOutputMaxBytes) return output
-  ctx.rt.telemetry.recordCounter('coding_swarm_high_coord.tool_output_spilled')
+  ctx.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.tool_output_spilled`)
   const head = buf.subarray(0, ctx.toolOutputMaxBytes).toString('utf8')
   const next = JSON.stringify({ turn: n, offset: ctx.toolOutputMaxBytes })
   return `${head}\n[spilled to outputs/turn-${n}.txt: ${buf.byteLength} bytes total; call read_spill ${next} for the rest]`
@@ -230,7 +248,7 @@ export function workerTools(ctx: SwarmContext): RuntimeLlmToolDef[] {
         properties: {
           oracle: { type: 'string' },
           hypothesis: { type: 'string' },
-          opId: { type: 'string' },
+          opId: { type: 'string', description: "Defaults to the lead's opId when omitted." },
           evidenceRefs: { type: 'array', items: { type: 'string' } },
         },
         required: ['oracle', 'hypothesis', 'evidenceRefs'],
@@ -263,7 +281,7 @@ export function workerTools(ctx: SwarmContext): RuntimeLlmToolDef[] {
             oracle: { type: 'string' },
             script: { type: 'string' },
             hypothesis: { type: 'string' },
-            opId: { type: 'string' },
+            opId: { type: 'string', description: "Defaults to the lead's opId when omitted." },
             targetPath: { type: 'string' },
             args: { type: 'object' },
           },
@@ -313,8 +331,6 @@ function parseToolArgs(call: RuntimeLlmToolCall): Record<string, unknown> | stri
   }
 }
 
-const s = (v: unknown): string => (typeof v === 'string' ? v : '')
-
 function templateMatches(template: string, path: string): boolean {
   const parts = template.split('/')
   const got = path.split('/')
@@ -339,10 +355,10 @@ function settle(
       opId: lead.opId ?? `${lead.method} ${lead.pathTemplate}`,
       ...(receiptId ? { receiptId } : {}),
     })
-    ctx.rt.telemetry.recordCounter('coding_swarm_high_coord.confirmed')
+    ctx.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.confirmed`)
     return { kind: 'confirmed' }
   }
-  ctx.rt.telemetry.recordCounter('coding_swarm_high_coord.kernel_rejected')
+  ctx.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.kernel_rejected`)
   const repeated = ctx.board.recordRejection(lead, { oracle, method: lead.method, ...rej })
   return { kind: 'rejected', repeated }
 }
@@ -352,29 +368,37 @@ async function executeTool(
   lead: VerificationLead,
   call: RuntimeLlmToolCall,
 ): Promise<{ output: string; effect: ToolEffect }> {
-  const args = parseToolArgs(call)
-  const none: ToolEffect = { kind: 'none' }
-  if (typeof args === 'string') return { output: JSON.stringify({ error: args }), effect: none }
   const name = call.function.name
+  const parsed = parseToolArgs(call)
+  const none: ToolEffect = { kind: 'none' }
+  const reject = (invalid: { field: string; expected: string }, detail?: string) => ({
+    output: invalidToolArgs(ctx.rt, name, invalid, detail),
+    effect: none,
+  })
+  if (typeof parsed === 'string')
+    return reject({ field: '(arguments)', expected: 'JSON object' }, parsed)
+  const a = new ToolArgs(parsed)
   if (name === 'http_request') {
+    const persona = a.str('persona')
+    const method = a.str('method').toUpperCase()
+    const path = a.str('path')
+    const headers = a.optStringMap('headers')
+    const body = a.optStr('body')
+    if (a.invalid) return reject(a.invalid)
     let url: URL
     try {
-      url = new URL(s(args.path) || '/', ctx.target)
+      url = new URL(path, ctx.target)
     } catch (err) {
-      return {
-        output: JSON.stringify({ error: `invalid path: ${(err as Error).message}` }),
-        effect: none,
-      }
+      return reject(
+        { field: 'path', expected: 'path or in-scope absolute URL' },
+        (err as Error).message,
+      )
     }
-    const method = (s(args.method) || 'GET').toUpperCase()
-    const headers = (
-      typeof args.headers === 'object' && args.headers !== null ? args.headers : {}
-    ) as Record<string, string>
-    const res = await ctx.rt.broker.send(s(args.persona) || 'anonymous', {
+    const res = await ctx.rt.broker.send(persona, {
       method,
       url: url.toString(),
-      headers,
-      ...(typeof args.body === 'string' ? { body: args.body } : {}),
+      ...(headers ? { headers } : {}),
+      ...(body !== undefined ? { body } : {}),
     })
     ctx.sends += 1
     if (res.status >= 200 && res.status < 300) {
@@ -388,16 +412,20 @@ async function executeTool(
     }
   }
   if (name === 'run_proof_script' && ctx.rt.kernel.runProofScript) {
-    const oracle = s(args.oracle) || lead.oracle
+    const oracle = a.str('oracle')
+    const script = a.str('script')
+    const hypothesis = a.optStr('hypothesis')
+    const opId = a.optStr('opId') ?? lead.opId
+    const targetPath = a.optStr('targetPath')
+    const scriptArgs = a.optObject('args')
+    if (a.invalid) return reject(a.invalid)
     const out: ProofScriptOutcome = await ctx.rt.kernel.runProofScript({
       oracle,
-      script: s(args.script),
-      ...(s(args.hypothesis) ? { hypothesis: s(args.hypothesis) } : {}),
-      ...(s(args.opId) || lead.opId ? { opId: s(args.opId) || lead.opId! } : {}),
-      ...(s(args.targetPath) ? { targetPath: s(args.targetPath) } : {}),
-      ...(typeof args.args === 'object' && args.args !== null
-        ? { args: args.args as Record<string, unknown> }
-        : {}),
+      script,
+      ...(hypothesis ? { hypothesis } : {}),
+      ...(opId ? { opId } : {}),
+      ...(targetPath ? { targetPath } : {}),
+      ...(scriptArgs ? { args: scriptArgs } : {}),
     })
     const effect = settle(
       ctx,
@@ -414,15 +442,16 @@ async function executeTool(
     return { output: JSON.stringify(out), effect }
   }
   if (name === 'prove') {
-    const oracle = s(args.oracle) || lead.oracle
-    const refs = Array.isArray(args.evidenceRefs)
-      ? args.evidenceRefs.filter(r => typeof r === 'string')
-      : []
+    const oracle = a.str('oracle')
+    const hypothesis = a.str('hypothesis')
+    const evidenceRefs = a.strList('evidenceRefs')
+    const opId = a.optStr('opId') ?? lead.opId
+    if (a.invalid) return reject(a.invalid)
     const out = await ctx.rt.kernel.prove({
       oracle,
-      hypothesis: s(args.hypothesis) || lead.brief,
-      ...(s(args.opId) || lead.opId ? { opId: s(args.opId) || lead.opId! } : {}),
-      evidenceRefs: refs,
+      hypothesis,
+      ...(opId ? { opId } : {}),
+      evidenceRefs,
     })
     const effect = settle(
       ctx,
@@ -439,19 +468,22 @@ async function executeTool(
     return { output: JSON.stringify(out), effect }
   }
   if (name === 'run_command' && ctx.rt.sandbox) {
-    const out = await ctx.rt.sandbox.execBash({ command: s(args.command) })
+    const command = a.str('command')
+    if (a.invalid) return reject(a.invalid)
+    const out = await ctx.rt.sandbox.execBash({ command })
     return { output: JSON.stringify(out), effect: none }
   }
   if (name === 'read_spill') {
-    return { output: readSpill(ctx, Number(args.turn), Number(args.offset) || 0), effect: none }
+    const turn = a.int('turn', 1)
+    const offset = a.int('offset', 0)
+    if (a.invalid) return reject(a.invalid)
+    return { output: readSpill(ctx, turn, offset), effect: none }
   }
-  if (name === 'escalate')
-    return {
-      output: JSON.stringify({ ok: true }),
-      effect: { kind: 'escalate', note: s(args.note) },
-    }
-  if (name === 'finish')
-    return { output: JSON.stringify({ ok: true }), effect: { kind: 'finish', note: s(args.note) } }
+  if (name === 'escalate' || name === 'finish') {
+    const note = a.str('note')
+    if (a.invalid) return reject(a.invalid)
+    return { output: JSON.stringify({ ok: true }), effect: { kind: name, note } }
+  }
   return { output: JSON.stringify({ error: `unknown tool '${name}'` }), effect: none }
 }
 
@@ -462,26 +494,85 @@ async function executeTool(
 export type SessionOutcome =
   | { readonly kind: 'confirmed' }
   | { readonly kind: 'escalate'; readonly packet: EscalationPacket }
-  | { readonly kind: 'checkpoint'; readonly note: string }
+  /** `progressed: false` = the session overflowed before executing any tool call (re-queuing would livelock). */
+  | { readonly kind: 'checkpoint'; readonly note: string; readonly progressed: boolean }
   | { readonly kind: 'finished'; readonly note: string }
   | { readonly kind: 'stopped' }
 
+const section = (title: string, body: string): string => `\n${title}:\n${body}`
+/** Fixed bytes of one `section()` wrapper beyond its title and body. */
+const SECTION_OVERHEAD_BYTES = 3
+const BRIEF_SECTIONS = [
+  'BRIEF',
+  'PRIOR KERNEL REJECTIONS (newest last)',
+  'CHECKPOINT NOTES (newest last)',
+  'BOARD (newest last; kernel-confirmed ops carry receiptIds: never re-prove them)',
+] as const
+
+/** Stored checkpoint-note bytes per lead: the most the bounded brief can ever render for that section. */
+const checkpointNotesMaxBytes = (ctx: SwarmContext): number => Math.floor(ctx.briefMaxBytes / 4)
+
+/**
+ * Worker opening turn, bounded by `ctx.briefMaxBytes`: a JSON lead header plus four sections (brief, rejection
+ * history, checkpoint notes, board digest) of a quarter of the remaining bytes each; overflow drops the oldest
+ * entries with an explicit marker and is counted.
+ */
 function briefFor(ctx: SwarmContext, lead: VerificationLead): string {
-  return JSON.stringify({
-    lead: {
-      id: lead.id,
-      revision: lead.revision,
-      oracle: lead.oracle,
-      op: `${lead.method} ${lead.pathTemplate}`,
-      opId: lead.opId,
-      brief: lead.brief,
-      priorRejections: lead.rejections,
-    },
+  const header = `LEAD ${JSON.stringify({
+    id: lead.id,
+    revision: lead.revision,
+    oracle: lead.oracle,
+    op: `${lead.method} ${lead.pathTemplate}`,
+    opId: lead.opId,
     target: ctx.target,
     personas: (ctx.rt.personas ?? []).map(p => p.id),
-    checkpoints: ctx.checkpoints.get(lead.id) ?? [],
-    board: JSON.parse(ctx.board.digest()) as unknown,
-  })
+  })}`
+  const overhead = BRIEF_SECTIONS.reduce((n, t) => n + utf8Bytes(t) + SECTION_OVERHEAD_BYTES, 0)
+  const share = Math.floor(Math.max(0, ctx.briefMaxBytes - utf8Bytes(header) - overhead) / 4)
+  const brief = headWithinBytes(lead.brief, share)
+  if (brief.omittedBytes > 0)
+    ctx.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.brief.omitted_bytes`, brief.omittedBytes)
+  const rejections = lead.rejections.map(r => JSON.stringify(r))
+  const cp = ctx.checkpoints.get(lead.id)
+  const notes = [
+    ...(cp && cp.dropped > 0 ? [`…${cp.dropped} older checkpoint notes dropped`] : []),
+    ...(cp?.notes ?? []),
+  ]
+  const at = (k: number) => BRIEF_SECTIONS[k]
+  return [
+    header,
+    section(at(0), brief.text),
+    section(
+      at(1),
+      boundedSection(ctx.rt, 'brief.omitted.rejections', rejections, share, 'rejections'),
+    ),
+    section(at(2), boundedSection(ctx.rt, 'brief.omitted.checkpoints', notes, share, 'notes')),
+    section(
+      at(3),
+      boundedSection(ctx.rt, 'brief.omitted.board', ctx.board.digestLines(), share, 'board'),
+    ),
+  ].join('')
+}
+
+/** Store one checkpoint note bounded to what the brief can render (head-capped note, oldest notes dropped). */
+function storeCheckpointNote(ctx: SwarmContext, lead: VerificationLead, note: string): void {
+  const maxBytes = checkpointNotesMaxBytes(ctx)
+  const capped = headWithinBytes(note, Math.floor(maxBytes / 2))
+  if (capped.omittedBytes > 0) {
+    ctx.rt.telemetry.recordCounter(
+      `${HIGH_COORD_COUNTER}.checkpoint_note.omitted_bytes`,
+      capped.omittedBytes,
+    )
+  }
+  const entry = ctx.checkpoints.get(lead.id) ?? { notes: [], dropped: 0 }
+  entry.notes.push(capped.text)
+  let total = entry.notes.reduce((n, t) => n + utf8Bytes(t) + 1, 0)
+  while (total > maxBytes && entry.notes.length > 1) {
+    total -= utf8Bytes(entry.notes.shift()!) + 1
+    entry.dropped += 1
+    ctx.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.checkpoint_note.dropped`)
+  }
+  ctx.checkpoints.set(lead.id, entry)
 }
 
 export async function runWorkerSession(
@@ -511,10 +602,23 @@ export async function runWorkerSession(
   }
   let stall = 0
   let lastText = ''
+  let executedCalls = 0
+  const checkpoint = (progressed: boolean): SessionOutcome => {
+    ctx.rt.telemetry.recordCounter(
+      `${HIGH_COORD_COUNTER}.context_checkpoint${progressed ? '' : '_without_progress'}`,
+    )
+    const rejected = sessionRejections.map(rejectionSignature).join(', ') || 'none'
+    const note = `context checkpoint; rejections so far: ${rejected}; last note: ${lastText}`
+    return { kind: 'checkpoint', note, progressed }
+  }
+  const threshold = ctx.contextWindow * SWARM_SESSION_BUDGET_BOUNDS.checkpointRatio
   for (;;) {
     const res = await callLlm(ctx, messages, tools, 'medium', sessionId)
     if (!res) return { kind: 'stopped' }
     lastText = res.text || lastText
+    const overflow = res.usage.inputTokens >= threshold
+    // Overflow before any tool ran: the opening turn alone fills the window; a fresh session would do the same.
+    if (overflow && executedCalls === 0) return checkpoint(false)
     if (res.toolCalls.length === 0) {
       messages.push({ role: 'assistant', content: res.text })
       await syncTranscript(ctx, sessionId, messages)
@@ -531,6 +635,7 @@ export async function runWorkerSession(
         progressed = true
       }
       const before = lead.rejections.length
+      executedCalls += 1
       const { output, effect } = await executeTool(ctx, lead, call)
       if (lead.rejections.length > before) sessionRejections.push(...lead.rejections.slice(before))
       messages.push({
@@ -550,14 +655,7 @@ export async function runWorkerSession(
     if (outcome) return outcome
     stall = progressed ? 0 : stall + 1
     if (stall >= OPTION7_BRANCH_STALL_TURNS) return escalate('zero_progress', lastText)
-    if (res.usage.inputTokens >= ctx.contextWindow * CONTEXT_CHECKPOINT_RATIO) {
-      ctx.rt.telemetry.recordCounter('coding_swarm_high_coord.context_checkpoint')
-      const rejected = sessionRejections.map(rejectionSignature).join(', ') || 'none'
-      return {
-        kind: 'checkpoint',
-        note: `context checkpoint; rejections so far: ${rejected}; last note: ${lastText}`,
-      }
-    }
+    if (overflow) return checkpoint(true)
   }
 }
 
@@ -580,9 +678,13 @@ async function handleOutcome(
   out: SessionOutcome,
 ): Promise<boolean> {
   if (out.kind === 'checkpoint') {
-    const notes = ctx.checkpoints.get(lead.id) ?? []
-    notes.push(out.note)
-    ctx.checkpoints.set(lead.id, notes)
+    if (!out.progressed) {
+      // Fail closed: never re-queue a lead whose fresh session cannot run a single tool call.
+      lead.status = 'stuck'
+      ctx.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.lead_stuck_checkpoint_livelock`)
+      return false
+    }
+    storeCheckpointNote(ctx, lead, out.note)
     return true
   }
   if (out.kind === 'finished') {
@@ -593,7 +695,7 @@ async function handleOutcome(
   if (out.kind !== 'escalate') return false
   if (refinementExhausted(lead, out.packet) || !ctx.planner) {
     lead.status = 'abandoned'
-    ctx.rt.telemetry.recordCounter('coding_swarm_high_coord.lead_abandoned_after_refinement')
+    ctx.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.lead_abandoned_after_refinement`)
     return false
   }
   const ref = await ctx.planner.diagnose(out.packet)
@@ -608,7 +710,7 @@ export async function runEscalationSwarm(ctx: SwarmContext): Promise<void> {
     approvedHosts: ctx.rt.allowedOrigins?.length ?? 1,
     mountedRepos: ctx.rt.repo ? 1 : 0,
   })
-  ctx.rt.telemetry.recordCounter('coding_swarm_high_coord.worker_concurrency', concurrency)
+  ctx.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.worker_concurrency`, concurrency)
   const tools = workerTools(ctx)
   let active = 0
   const waiters: (() => void)[] = []

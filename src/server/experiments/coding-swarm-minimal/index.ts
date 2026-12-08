@@ -1,33 +1,49 @@
 /**
  * Experiment `coding-swarm-minimal` (C38 Wave 1 Challenger #1) — minimal bare coding swarm.
  *
+ * Mode parity: the shared deterministic floor (`runSwarmDeterministicFloor`) runs FIRST in both `--no-llm` and agentic
+ * mode, writing into the same run ledger; its kernel confirmations are posted (receipt ids included) onto the board
+ * so workers cite instead of re-proving. With a model bound, the agentic swarm then runs on top (strictly additive).
+ *
  * Zero pre-surface ceremony: areas come straight from the repo directory structure (white-box), the broker-observed
  * wire templates, or — when neither exists — the in-scope seed origins. A dynamic lane pool (width from the
  * registered workload-scaled `resolveRunWorkerConcurrency`) runs one area-leased `runMinimalCodingWorker` per area;
  * cross-area leads posted on the shared board enqueue new areas. Spend and wall-clock are bounded only by the
  * operator budget (`cfg.budgetUsd` vs `telemetry.spendUsd()`, optional `cfg.maxTurns`) through one shared turn
  * gate + `AbortSignal`. Every confirmation is a `rt.kernel` verdict.
- * Exports `codingSwarmMinimalEngine` only; registration (with `EXPERIMENT.json`) happens in the experiment registry
- * wiring, so this module never imports `registry.ts` (no registry <-> engine import cycle).
+ * Registers itself in the quarantined experiment registry on import (same path as `lead-coordinator`); only
+ * `scripts/arena-race.ts` and tests import this module (1-way fence). Exports nothing.
  */
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { resolveToolOutputMaxBytes } from '../../core/budgets/run-safety-budgets-llm.ts'
+import { readFileSync } from 'node:fs'
 import type {
+  ExperimentManifest,
   KovoEngine,
   KovoEngineConfig,
   KovoEngineResult,
   KovoScanRuntime,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import { registerExperimentEngine } from '../registry.ts'
 import { isAuthzVerifyFindingOracle } from '../../engine/tools/verify-finding.ts'
 import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
 import { resolveRunWorkerConcurrency } from '../../run-safety-budgets.ts'
+import { runSwarmDeterministicFloor } from '../swarm-shared.ts'
 import { MinimalSwarmBoard } from './board.ts'
 import { createSwarmRunLedger, runMinimalCodingWorker } from './worker-loop.ts'
-import type { MinimalSwarmRuntime, MinimalWorkerResult } from './worker-loop.ts'
+import type {
+  MinimalSwarmRuntime,
+  MinimalWorkerResult,
+  SwarmLlmPort,
+  SwarmRunLedger,
+} from './worker-loop.ts'
 
 const CODING_SWARM_MINIMAL_ID = 'coding-swarm-minimal'
+/** Board identity of the deterministic floor's kernel confirmations. */
+const FLOOR_WORKER_ID = 'floor'
+const FLOOR_AREA = 'deterministic-floor'
 
 const isParamSegment = (seg: string): boolean =>
   seg.startsWith(':') || (seg.startsWith('{') && seg.endsWith('}'))
@@ -74,19 +90,41 @@ async function discoverAreas(rt: MinimalSwarmRuntime, target: string): Promise<s
   return origins.map(o => `origin:${o}`)
 }
 
-function emptyResult(rt: KovoScanRuntime, cfg: KovoEngineConfig): KovoEngineResult {
-  return {
-    engineId: CODING_SWARM_MINIMAL_ID,
-    target: cfg.target,
-    confirmedCount: 0,
-    nonAuthzConfirmedCount: 0,
-    confirmedByOracle: {},
-    distinct2xxOps: 0,
-    twoXxRate: 0,
-    turnsUsed: 0,
-    spendUsd: rt.telemetry.spendUsd(),
-    elapsedSec: rt.telemetry.elapsedSec(),
+/** Host-minted receipt ids are unique per kernel verdict: oracle + receipt identifies one confirmation. */
+const confirmationKey = (c: { readonly oracle?: string; readonly receiptId?: string }) =>
+  `${c.oracle}\u0000${c.receiptId}`
+
+/**
+ * Consume every worker's kernel confirmations: each must be on the board with the same receipt (the board is what
+ * siblings cite), and the ledger total must equal the board's confirmation count. Any mismatch fails the run closed.
+ */
+function reconcileConfirmations(
+  board: MinimalSwarmBoard,
+  ledger: SwarmRunLedger,
+  results: readonly MinimalWorkerResult[],
+  counter: (name: string, delta?: number) => void,
+): Error[] {
+  const onBoard = board.confirmations()
+  const boardKeys = new Set(onBoard.map(e => confirmationKey(e)))
+  const errors: Error[] = []
+  for (const r of results) {
+    for (const c of r.confirmed) {
+      if (boardKeys.has(confirmationKey(c))) {
+        counter(`confirmations.worker.${c.oracle}`)
+        continue
+      }
+      counter('confirmations.unrecorded')
+      errors.push(
+        new Error(`${r.workerId}: kernel receipt ${c.receiptId} (${c.oracle}) absent from board`),
+      )
+    }
   }
+  const ledgerTotal = Object.values(ledger.confirmedByOracle).reduce((a, n) => a + n, 0)
+  if (ledgerTotal !== onBoard.length) {
+    counter('confirmations.ledger_mismatch')
+    errors.push(new Error(`ledger confirmations (${ledgerTotal}) != board (${onBoard.length})`))
+  }
+  return errors
 }
 
 async function runCodingSwarmMinimal(
@@ -96,23 +134,13 @@ async function runCodingSwarmMinimal(
   const srt = rt as MinimalSwarmRuntime
   const counter = (name: string, delta = 1) =>
     rt.telemetry.recordCounter(`coding_swarm_minimal.${name}`, delta)
-  const llm = srt.llm
-  if (!llm) {
-    // `--no-llm` arm: this engine is model-driven end to end; report the explicit zero floor.
-    counter('skipped.no_llm')
-    return emptyResult(rt, cfg)
-  }
-
+  const llm = srt.llm ?? null
   const board = new MinimalSwarmBoard(omittedBytes => {
     counter('board.text_truncated')
     counter('board.text_truncated_bytes', omittedBytes)
   })
-  const contextWindow = resolveProfileContextWindow({ model: llm.model })
-  const toolOutputMaxBytes = resolveToolOutputMaxBytes(contextWindow)
   const ledger = createSwarmRunLedger()
   const controller = new AbortController()
-  // Run-scoped scratch (spills + checkpoints), removed deterministically at run end.
-  const scratchRoot = await mkdtemp(join(tmpdir(), `${CODING_SWARM_MINIMAL_ID}-`))
   const results: MinimalWorkerResult[] = []
   const failures: unknown[] = []
   let admitted = 0
@@ -124,15 +152,71 @@ async function runCodingSwarmMinimal(
     }
     return false
   }
-  const admitTurn = (): boolean => {
+  // One operator gate for both phases: abort + USD budget always; the turn budget only meters LLM turns.
+  const withinBudget = (): boolean => {
     if (controller.signal.aborted) return false
-    if (rt.telemetry.spendUsd() >= cfg.budgetUsd) return stop('usd_budget')
+    return rt.telemetry.spendUsd() >= cfg.budgetUsd ? stop('usd_budget') : true
+  }
+  const admitTurn = (): boolean => {
+    if (!withinBudget()) return false
     if (cfg.maxTurns !== undefined && admitted >= cfg.maxTurns) return stop('turn_budget')
     admitted += 1
     return true
   }
 
   try {
+    const floor = await runSwarmDeterministicFloor({
+      rt,
+      personas: srt.personas,
+      target: cfg.target,
+      ledger,
+      shouldStop: () => !withinBudget(),
+      counterPrefix: 'coding_swarm_minimal',
+    })
+    for (const c of floor.confirmations) {
+      const posted = board.markConfirmed(FLOOR_WORKER_ID, FLOOR_AREA, {
+        oracle: c.oracle,
+        subject: c.opId,
+        receiptId: c.receiptId,
+      })
+      if (posted) continue
+      // Same oracle + op confirmed twice by the floor: keep the ledger equal to the board (never double-score).
+      ledger.confirmedByOracle[c.oracle] = (ledger.confirmedByOracle[c.oracle] ?? 1) - 1
+      counter('floor.confirmed_duplicate')
+    }
+    if (llm) await runAgenticSwarm(llm)
+    failures.push(...reconcileConfirmations(board, ledger, results, counter))
+    if (failures.length > 0) {
+      throw new AggregateError(
+        failures,
+        `coding-swarm-minimal: ${failures.length} failure(s) (${results.length} worker(s) finished); aborted`,
+      )
+    }
+  } finally {
+    stop('run_end')
+    await rt.transcript?.flush()
+    board.dispose()
+  }
+
+  /** Agentic increment on top of the floor: area-leased workers sharing the run ledger + board. */
+  async function runAgenticSwarm(llm: SwarmLlmPort): Promise<void> {
+    const contextWindow = resolveProfileContextWindow({ model: llm.model })
+    const toolOutputMaxBytes = resolveToolOutputMaxBytes(contextWindow)
+    // Run-scoped scratch (spills + checkpoints), removed deterministically once every lane settled.
+    const root = await mkdtemp(join(tmpdir(), `${CODING_SWARM_MINIMAL_ID}-`))
+    try {
+      await runLanes(llm, root, contextWindow, toolOutputMaxBytes)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }
+
+  async function runLanes(
+    llm: SwarmLlmPort,
+    root: string,
+    contextWindow: number,
+    toolOutputMaxBytes: number,
+  ): Promise<void> {
     const areas = await discoverAreas(srt, cfg.target)
     counter('areas.discovered', areas.length)
     const queue = [...areas]
@@ -192,7 +276,7 @@ async function runCodingSwarmMinimal(
               area,
               target: cfg.target,
               sessionId: `${srt.runId ?? CODING_SWARM_MINIMAL_ID}:${workerId}`,
-              scratchDir: join(scratchRoot, workerId),
+              scratchDir: join(root, workerId),
               signal: controller.signal,
               admitTurn,
               contextWindow,
@@ -220,17 +304,6 @@ async function runCodingSwarmMinimal(
       counter('worker.spills', r.spills)
       counter('worker.checkpoint_resets', r.checkpointResets)
     }
-    if (failures.length > 0) {
-      throw new AggregateError(
-        failures,
-        `coding-swarm-minimal: ${failures.length} worker(s) failed (${results.length} finished); run aborted`,
-      )
-    }
-  } finally {
-    stop('run_end')
-    await rt.transcript?.flush()
-    board.dispose()
-    await rm(scratchRoot, { recursive: true, force: true })
   }
 
   let confirmedCount = 0
@@ -253,8 +326,14 @@ async function runCodingSwarmMinimal(
   }
 }
 
-export const codingSwarmMinimalEngine: KovoEngine = Object.freeze({
+const engine: KovoEngine = Object.freeze({
   id: CODING_SWARM_MINIMAL_ID,
   experimental: true,
   run: runCodingSwarmMinimal,
 })
+
+const manifestUrl = new URL('./EXPERIMENT.json', import.meta.url)
+registerExperimentEngine(
+  JSON.parse(readFileSync(manifestUrl, 'utf8')) as ExperimentManifest,
+  engine,
+)

@@ -11,19 +11,26 @@
  * every worker of a run (shared cache prefix); area context lives in the first user turn; board deltas and tool
  * results are appended, never spliced in. Large tool outputs are spilled to `<scratch>/outputs/turn-<N>.txt`
  * BEFORE they are appended (above the registered `resolveToolOutputMaxBytes` bound), leaving a head+tail preview and
- * the spill path inline. The only reset is the physical
- * overflow guard: at 80% of the model's real context window the worker writes `<scratch>/checkpoint.md` and starts
- * a fresh session from it (a new array — no earlier entry is ever edited).
+ * the spill path inline. The only reset is the physical overflow guard: at the registered checkpoint ratio of the
+ * model's real context window the worker writes `<scratch>/checkpoint.md` and starts a fresh session from it (a new
+ * array — no earlier entry is ever edited). Every opening turn is bounded by `resolveSwarmSessionBriefMaxBytes`
+ * (strictly below the checkpoint ratio), so a run-scoped board of any size never re-triggers the reset by replay.
  */
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import type {
   KovoScanRuntime,
   RuntimeHttpResponse,
   RuntimeSandboxExecResult,
   RuntimeTranscriptTurn,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import { renderBoardDelta } from './board.ts'
+import {
+  resolveSwarmSessionBriefMaxBytes,
+  SWARM_SESSION_BUDGET_BOUNDS,
+} from '../../core/budgets/run-safety-budgets-llm.ts'
+import { EXCHANGE_ID_HEADER, renderNewestWithinBytes } from '../swarm-shared.ts'
+import type { SwarmFloorLedger, SwarmFloorPersona } from '../swarm-shared.ts'
+import { renderBoardDelta, renderBoardEntry } from './board.ts'
 import type { MinimalConfirmation, MinimalSwarmBoard } from './board.ts'
 
 // ---- Structural LLM port (mirrors the hosted adapter's `RuntimeLlmPort`; no `app/` import) ----
@@ -76,10 +83,7 @@ export interface SwarmLlmPort {
   spendUsd(): number
 }
 
-export interface SwarmPersonaSummary {
-  readonly id: string
-  readonly authenticated: boolean
-}
+export type SwarmPersonaSummary = SwarmFloorPersona
 
 /** Structural extension of `KovoScanRuntime` satisfied by the hosted runtime without importing `app/`. */
 export interface MinimalSwarmRuntime extends KovoScanRuntime {
@@ -93,13 +97,10 @@ export interface MinimalSwarmRuntime extends KovoScanRuntime {
     | null
 }
 
-export interface SwarmRunLedger {
+/** Run ledger: the deterministic floor and every worker write into the same one (agentic adds to the floor). */
+export interface SwarmRunLedger extends SwarmFloorLedger {
   /** Completed LLM turns across all workers (including workers that later fail). */
   turns: number
-  sends: number
-  sends2xx: number
-  readonly ok2xxOps: Set<string>
-  readonly confirmedByOracle: Record<string, number>
 }
 
 export function createSwarmRunLedger(): SwarmRunLedger {
@@ -143,11 +144,17 @@ export interface MinimalWorkerResult {
 
 // ---- Physical guards (bytes / ms) ----
 
-/** Physical overflow guard: checkpoint-reset at this fraction of the model's real context window. */
-const CONTEXT_CHECKPOINT_FRACTION = 0.8
 /** Rough bytes-per-token for estimating tokens appended since the last provider-reported usage. */
 const BYTES_PER_TOKEN_ESTIMATE = 4
-const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
+/** Upper bound on one `renderNewestWithinBytes` omission marker line, excluding its hint. */
+const OMISSION_MARKER_RESERVE_BYTES = 64
+
+/** Bounded checkpoint header (counters + paths) + last reasoning; the full checkpoint stays on disk at `path`. */
+type CheckpointBrief = {
+  readonly header: string
+  readonly reasoning: string
+  readonly path: string
+}
 
 const MINIMAL_SWARM_TOOLS: readonly SwarmLlmToolDef[] = Object.freeze([
   {
@@ -291,20 +298,12 @@ function within(root: string, p: string): boolean {
 
 // ---- The worker ----
 
-interface ToolOutput {
-  readonly text: string
-  readonly exitCode: number
-}
-
-interface TranscriptExtra {
-  readonly toolName?: string
-  readonly metadata?: Record<string, unknown>
-}
+type ToolOutput = { readonly text: string; readonly exitCode: number }
+type TranscriptExtra = { readonly toolName?: string; readonly metadata?: Record<string, unknown> }
 
 /** One area-leased worker session. `messages` is append-only; an overflow reset swaps in a NEW array. */
 class MinimalCodingWorker {
   private readonly confirmed: MinimalConfirmation[] = []
-  private readonly ownPosts: string[] = []
   private readonly outputsDir: string
   private readonly scratchRoot: string
   private readonly systemPrompt: string
@@ -355,7 +354,13 @@ class MinimalCodingWorker {
       }
       let res: SwarmLlmResponse
       try {
-        res = await this.complete()
+        // No output-token cap; transient provider failures are retried only by the hosted port's bounded retry.
+        const messages = [...this.messages]
+        res = await this.o.llm.complete({
+          messages,
+          tools: MINIMAL_SWARM_TOOLS,
+          toolChoice: 'auto',
+        })
       } catch (err) {
         if (signal.aborted) stopReason = 'aborted'
         else if (isBudgetError(err)) stopReason = 'budget'
@@ -379,17 +384,9 @@ class MinimalCodingWorker {
       if (res.toolCalls.length === 0) break
       for (const call of res.toolCalls) await this.executeToolCall(call)
     }
-    const { turns, toolCalls, spills, checkpointResets, confirmed } = this
-    return {
-      workerId,
-      area: this.o.area,
-      turns,
-      toolCalls,
-      spills,
-      checkpointResets,
-      confirmed,
-      stopReason,
-    }
+    const { turns, toolCalls, spills, checkpointResets, confirmed, o } = this
+    const counts = { turns, toolCalls, spills, checkpointResets }
+    return { workerId, area: o.area, ...counts, confirmed, stopReason }
   }
 
   private counter(name: string, delta = 1): void {
@@ -423,29 +420,59 @@ class MinimalCodingWorker {
     await this.record(msg.role, content, extra)
   }
 
-  private openingUser(checkpoint?: string): string {
-    const snapshot = this.o.board.snapshotDelta(0)
+  /**
+   * Fresh-session opening turn, bounded by the registered brief budget: sibling board entries (and, on a checkpoint
+   * resume, this worker's own posts + last reasoning) render newest-first within their share of the budget. Every
+   * drop is counted and stays readable in a scratch file (`board.md` / `checkpoint.md`) via `sed -n`.
+   */
+  private async openingUser(cp?: CheckpointBrief): Promise<string> {
+    const { board, workerId, area, scratchDir } = this.o
+    const snapshot = board.snapshotDelta(0)
     this.seenSeq = snapshot.seq
-    return [
-      `Your area lease: ${this.o.area}`,
-      `Worker id: ${this.o.workerId}`,
-      snapshot.entries.length > 0 ? renderBoardDelta(snapshot, 0) : 'Board is empty so far.',
-      checkpoint
-        ? `Resuming from checkpoint (fresh session after context overflow):\n${checkpoint}`
-        : '',
-      'Investigate this area end to end, then reply without a tool call.',
+    const entries = (own: boolean) =>
+      snapshot.entries.filter(e => (e.workerId === workerId) === own).map(renderBoardEntry)
+    const head = [`Your area lease: ${area}`, `Worker id: ${workerId}`, cp?.header ?? '']
+    const tail = 'Investigate this area end to end, then reply without a tool call.'
+    const fixed = Buffer.byteLength([...head, tail].join('\n\n'), 'utf8') + 3 * 2
+    const spare = Math.max(0, resolveSwarmSessionBriefMaxBytes(this.o.contextWindow) - fixed)
+    const boardPath = join(scratchDir, 'board.md')
+    const title = `Board (seq 1..${snapshot.seq}, sibling entries):`
+    const parts = [
+      await this.brief(title, entries(false), spare * (cp ? 0.5 : 1), boardPath, 'board'),
     ]
-      .filter(Boolean)
-      .join('\n\n')
+    if (cp) {
+      parts.push(
+        await this.brief('My board posts:', entries(true), spare / 4, cp.path, 'own_posts'),
+      )
+      const reasoning = (cp.reasoning || '(none)').split('\n')
+      parts.push(await this.brief('Last reasoning:', reasoning, spare / 4, cp.path, 'reasoning'))
+    }
+    return [...head, ...parts, tail].filter(Boolean).join('\n\n')
   }
 
-  private async startSession(checkpoint?: string): Promise<void> {
+  /**
+   * One opening-turn section within `share` bytes (title + omission marker included). Drops are counted as
+   * `brief.<key>_omitted`; the full board is persisted to `path` (checkpoint sections already live there).
+   */
+  private async brief(t: string, lines: string[], share: number, path: string, key: string) {
+    if (lines.length === 0) return `${t} none`
+    const hint = `full text: sed -n 'A,Bp' ${path}`
+    const reserve = Buffer.byteLength(`${t}\n${hint}`, 'utf8') + OMISSION_MARKER_RESERVE_BYTES
+    const r = renderNewestWithinBytes(lines, Math.max(0, Math.floor(share) - reserve), hint)
+    if (r.omitted > 0) {
+      this.counter(`brief.${key}_omitted`, r.omitted)
+      if (key === 'board') await writeFile(path, lines.join('\n'))
+    }
+    return `${t}\n${r.text}`
+  }
+
+  private async startSession(checkpoint?: CheckpointBrief): Promise<void> {
     this.messages = []
     this.pendingBytes = 0
     this.lastUsageTokens = 0
     await this.append({ role: 'system', content: this.systemPrompt })
     const meta = checkpoint ? { metadata: { checkpointReset: this.checkpointResets } } : undefined
-    await this.append({ role: 'user', content: this.openingUser(checkpoint) }, meta)
+    await this.append({ role: 'user', content: await this.openingUser(checkpoint) }, meta)
   }
 
   private async executeToolCall(call: SwarmLlmToolCall): Promise<void> {
@@ -582,7 +609,9 @@ class MinimalCodingWorker {
     ledger.sends += 1
     if (res.status >= 200 && res.status < 300) {
       ledger.sends2xx += 1
-      ledger.ok2xxOps.add(`${method} ${url.origin}${url.pathname}`)
+      // Same op key as the deterministic floor (`GET /path` on the target origin) so a floor op never counts twice.
+      const where = url.origin === new URL(target).origin ? '' : url.origin
+      ledger.ok2xxOps.add(`${method} ${where}${url.pathname}`)
     }
     const exchangeId = res.headers[EXCHANGE_ID_HEADER] ?? 'none'
     const headerLines = Object.entries(res.headers).map(([k, v]) => `${k}: ${v}`)
@@ -655,8 +684,11 @@ class MinimalCodingWorker {
       this.counter('prove.error')
       return { exitCode: 1, text: `kovo-prove: kernel error: ${errorSummary(err)}` }
     }
-    if (confirmedNow) {
-      const c: MinimalConfirmation = { oracle, subject, ...(receiptId ? { receiptId } : {}) }
+    if (confirmedNow && !receiptId) {
+      // A confirmation without a host receipt can be neither audited nor cited: fail closed (count, never score).
+      this.counter('prove.confirmed_without_receipt')
+    } else if (confirmedNow && receiptId) {
+      const c: MinimalConfirmation = { oracle, subject, receiptId }
       if (board.markConfirmed(workerId, area, c)) {
         this.confirmed.push(c)
         ledger.confirmedByOracle[oracle] = (ledger.confirmedByOracle[oracle] ?? 0) + 1
@@ -674,7 +706,6 @@ class MinimalCodingWorker {
       const text = rest.join(' ') || stdin || ''
       if (!text.trim()) return { exitCode: 2, text: 'kovo-board fact: empty text' }
       const e = board.postFact(workerId, area, text)
-      this.ownPosts.push(`#${e.seq} fact: ${e.text}`)
       return { exitCode: 0, text: `posted fact #${e.seq}` }
     }
     if (kind === 'lead' && rest.length >= 1) {
@@ -682,7 +713,6 @@ class MinimalCodingWorker {
       const text = words.join(' ') || stdin || ''
       if (!text.trim()) return { exitCode: 2, text: 'kovo-board lead: empty text' }
       const e = board.postLead(workerId, area, targetArea!, text)
-      this.ownPosts.push(`#${e.seq} lead -> ${e.targetArea}: ${e.text}`)
       return { exitCode: 0, text: `posted lead #${e.seq} for area ${e.targetArea}` }
     }
     return {
@@ -733,38 +763,27 @@ class MinimalCodingWorker {
     return null
   }
 
-  /**
-   * One LLM call (no output-token cap). Transient provider failures are retried only by the hosted port's bounded
-   * retry; whatever still throws here is handled by `run()` (abort / budget stop, anything else fails the worker).
-   */
-  private complete(): Promise<SwarmLlmResponse> {
-    return this.o.llm.complete({
-      messages: [...this.messages],
-      tools: MINIMAL_SWARM_TOOLS,
-      toolChoice: 'auto',
-    })
-  }
-
-  /** Physical overflow guard ONLY: at 80% of the real context window, checkpoint and start a fresh session. */
+  /** Physical overflow guard ONLY: at the registered checkpoint ratio, checkpoint and start a fresh session. */
   private async checkpointIfOverflowing(): Promise<void> {
-    const window = this.o.contextWindow
+    const { contextWindow: window, board, workerId, area, scratchDir } = this.o
     const estimate = this.lastUsageTokens + Math.ceil(this.pendingBytes / BYTES_PER_TOKEN_ESTIMATE)
-    if (estimate < window * CONTEXT_CHECKPOINT_FRACTION) return
+    if (estimate < window * SWARM_SESSION_BUDGET_BOUNDS.checkpointRatio) return
     this.checkpointResets += 1
     this.counter('checkpoint_reset')
-    const spillFiles = (await readdir(this.outputsDir)).sort().map(f => join(this.outputsDir, f))
-    const confirmedLine = this.confirmed.map(c => `${c.oracle} ${c.subject}`).join('; ') || 'none'
-    const checkpoint = [
-      `# Checkpoint ${this.checkpointResets} — ${this.o.workerId} @ ${this.o.area}`,
-      `Turns so far: ${this.turns}; tool calls: ${this.toolCalls}`,
-      `Kernel-confirmed so far: ${confirmedLine}`,
-      `My board posts:\n${this.ownPosts.join('\n') || 'none'}`,
-      `Spilled outputs (readable with sed -n):\n${spillFiles.join('\n') || 'none'}`,
-      `Last reasoning:\n${this.lastAssistantText || '(none)'}`,
-    ].join('\n\n')
-    const path = join(this.o.scratchDir, 'checkpoint.md')
-    await writeFile(path, checkpoint)
-    await this.startSession(`(also saved at ${path})\n${checkpoint}`)
+    const path = join(scratchDir, 'checkpoint.md')
+    const header = [
+      `# Resuming from checkpoint ${this.checkpointResets} — ${workerId} @ ${area} (fresh session after context overflow)`,
+      `Turns so far: ${this.turns}; tool calls: ${this.toolCalls}; full checkpoint: ${path}`,
+      `Spilled outputs: ${this.spills} file(s) under ${this.outputsDir} (ls it; read ranges with sed -n)`,
+    ].join('\n')
+    // Own posts (facts, leads, receipt-bearing confirmations) come from the board itself: no per-worker copy.
+    const own = board.snapshotDelta(0).entries.filter(e => e.workerId === workerId)
+    const posts = `My board posts:\n${own.map(renderBoardEntry).join('\n') || 'none'}`
+    await writeFile(
+      path,
+      [header, posts, `Last reasoning:\n${this.lastAssistantText || '(none)'}`].join('\n\n'),
+    )
+    await this.startSession({ header, reasoning: this.lastAssistantText, path })
   }
 }
 

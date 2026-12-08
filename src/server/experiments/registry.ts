@@ -6,12 +6,8 @@
  * `scripts/arena-race.ts` and bench tooling; the 1-way fence (`scripts/check-experiments.ts`,
  * `scripts/check-layer-boundaries.ts`) forbids every `src/server/**` module outside `src/server/experiments/**`
  * from importing it, so the default production engine can never pick an experiment up implicitly.
- * Engines that export without self-registering are registered statically at the bottom of this module.
  */
-import { readFileSync } from 'node:fs'
 import type { ExperimentManifest, KovoEngine } from '../core/ports/kovo-scan-runtime.ts'
-import { codingSwarmHighCoordEngine } from './coding-swarm-high-coord/index.ts'
-import { codingSwarmMinimalEngine } from './coding-swarm-minimal/index.ts'
 
 export interface RegisteredExperiment {
   readonly manifest: Readonly<ExperimentManifest>
@@ -65,18 +61,4 @@ export function resolveExperimentEngine(slug: string): RegisteredExperiment {
 /** Every registered experiment, sorted by id (inventory visibility for arena / bench tooling). */
 export function listExperimentEngines(): RegisteredExperiment[] {
   return [...entries.values()].sort((a, b) => a.manifest.id.localeCompare(b.manifest.id))
-}
-
-/** Statically wired experiment engines: slug -> engine, each paired with its `<slug>/EXPERIMENT.json`. */
-const STATIC_ENGINES: Readonly<Record<string, KovoEngine>> = {
-  'coding-swarm-minimal': codingSwarmMinimalEngine,
-  'coding-swarm-high-coord': codingSwarmHighCoordEngine,
-}
-
-for (const [slug, engine] of Object.entries(STATIC_ENGINES)) {
-  const manifestUrl = new URL(`./${slug}/EXPERIMENT.json`, import.meta.url)
-  registerExperimentEngine(
-    JSON.parse(readFileSync(manifestUrl, 'utf8')) as ExperimentManifest,
-    engine,
-  )
 }

@@ -5,46 +5,38 @@
  * (`reasoningEffort: 'medium'`) run the briefs through the host broker and the 2-round confirmation kernel.
  *
  * Works white-box (`rt.repo`) and black-box (`repo: null`); every confirmation is kernel-settled. The run stops on
- * the operator USD budget (`telemetry.spendUsd()`) or `cfg.maxTurns`. Without an LLM the engine
- * still runs the shared deterministic floor (GET liveness of parameter-free vault templates) for 2xx coverage.
- * Exports `codingSwarmHighCoordEngine` only; `registry.ts` registers it with `EXPERIMENT.json` (no import cycle).
+ * the operator USD budget (`telemetry.spendUsd()`) or `cfg.maxTurns`. BOTH modes first run the shared deterministic
+ * floor (`runSwarmDeterministicFloor`: cross-persona GET liveness + one kernel `prove` differential per operation);
+ * agentic mode strictly adds to it — the floor's kernel receipts seed the EscalationBoard, so the coordinator never
+ * plans (and workers never re-prove) an operation the floor already settled.
+ * Registers itself in the quarantined experiment registry on import (same path as `lead-coordinator`); only
+ * `scripts/arena-race.ts` and tests import this module (1-way fence). Exports nothing.
  */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { resolveToolOutputMaxBytes } from '../../core/budgets/run-safety-budgets-llm.ts'
+import {
+  resolveSwarmSessionBriefMaxBytes,
+  resolveToolOutputMaxBytes,
+} from '../../core/budgets/run-safety-budgets-llm.ts'
+import { readFileSync } from 'node:fs'
 import type {
+  ExperimentManifest,
   KovoEngine,
   KovoEngineConfig,
   KovoEngineResult,
   KovoScanRuntime,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import { registerExperimentEngine } from '../registry.ts'
 import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
 import { isNonAuthzOracle } from '../../verify/compiler/non-authz-trace-verify.ts'
+import { runSwarmDeterministicFloor } from '../swarm-shared.ts'
 import { callLlm, runEscalationSwarm, stopReason } from './escalation-swarm.ts'
 import type { SwarmContext } from './escalation-swarm.ts'
 import { EscalationBoard, LeadPlanner } from './lead-planner.ts'
 import type { HighCoordRuntime } from './lead-planner.ts'
 
 const CODING_SWARM_HIGH_COORD_ID = 'coding-swarm-high-coord'
-
-/** Deterministic floor shared with `--no-llm`: GET liveness of every parameter-free read template. */
-async function livenessFloor(ctx: SwarmContext): Promise<void> {
-  const persona = ctx.rt.personas?.find(p => p.authenticated)?.id ?? 'anonymous'
-  for (const t of ctx.rt.vault.listTemplates()) {
-    if (stopReason(ctx)) return
-    if (t.method.toUpperCase() !== 'GET' || t.pathTemplate.includes('{')) continue
-    const res = await ctx.rt.broker.send(persona, {
-      method: 'GET',
-      url: new URL(t.pathTemplate, ctx.target).toString(),
-    })
-    ctx.sends += 1
-    if (res.status >= 200 && res.status < 300) {
-      ctx.sends2xx += 1
-      ctx.ok2xxOps.add(`GET ${t.pathTemplate}`)
-    }
-  }
-}
 
 function totals(ctx: SwarmContext) {
   let confirmedCount = 0
@@ -78,6 +70,7 @@ async function runCodingSwarmHighCoord(
     ...(cfg.maxTurns !== undefined ? { maxTurns: cfg.maxTurns } : {}),
     contextWindow,
     toolOutputMaxBytes: resolveToolOutputMaxBytes(contextWindow),
+    briefMaxBytes: resolveSwarmSessionBriefMaxBytes(contextWindow),
     spillDir,
     planner: null,
     turns: 0,
@@ -92,7 +85,15 @@ async function runCodingSwarmHighCoord(
     checkpoints: new Map(),
   }
   try {
-    await livenessFloor(ctx)
+    const floor = await runSwarmDeterministicFloor({
+      rt,
+      personas: hrt.personas,
+      target: cfg.target,
+      ledger: ctx,
+      shouldStop: () => stopReason(ctx) !== null,
+      counterPrefix: 'coding_swarm_high_coord',
+    })
+    board.recordFloorConfirmations(floor.confirmations)
     if (!hrt.llm) {
       rt.telemetry.recordCounter('coding_swarm_high_coord.no_llm_floor_only')
     } else {
@@ -101,6 +102,7 @@ async function runCodingSwarmHighCoord(
         board,
         (messages, tools, effort, sessionId) => callLlm(ctx, messages, tools, effort, sessionId),
         rt.kernel.listOracles?.() ?? [],
+        { contextWindow, toolOutputMaxBytes: ctx.toolOutputMaxBytes },
       )
       ctx.planner = planner
       const leads = await planner.decompose(rt.vault.listTemplates())
@@ -110,6 +112,7 @@ async function runCodingSwarmHighCoord(
   } finally {
     rt.telemetry.recordCounter('coding_swarm_high_coord.coordinator_escalations', board.escalations)
     rt.telemetry.recordCounter('coding_swarm_high_coord.worker_sessions', ctx.sessions)
+    rt.telemetry.recordCounter('coding_swarm_high_coord.coordinator_wakes', ctx.planner?.wakes ?? 0)
     await rt.transcript?.flush()
     board.dispose()
     ctx.recorded.clear()
@@ -126,8 +129,14 @@ async function runCodingSwarmHighCoord(
   }
 }
 
-export const codingSwarmHighCoordEngine: KovoEngine = Object.freeze({
+const engine: KovoEngine = Object.freeze({
   id: CODING_SWARM_HIGH_COORD_ID,
   experimental: true,
   run: runCodingSwarmHighCoord,
 })
+
+const manifestUrl = new URL('./EXPERIMENT.json', import.meta.url)
+registerExperimentEngine(
+  JSON.parse(readFileSync(manifestUrl, 'utf8')) as ExperimentManifest,
+  engine,
+)

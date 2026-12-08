@@ -34,7 +34,8 @@ export interface MinimalBoardDelta {
 export interface MinimalConfirmation {
   readonly oracle: string
   readonly subject: string
-  readonly receiptId?: string
+  /** Host-minted kernel receipt: a confirmation without one is never recorded (fail closed). */
+  readonly receiptId: string
 }
 
 /** Reports one board-text cut at the registered ceiling (`omittedBytes` > 0); wired to run telemetry by the engine. */
@@ -70,10 +71,6 @@ export class MinimalSwarmBoard {
     if (this.leases.get(area) === workerId) this.leases.delete(area)
   }
 
-  leaseOwner(area: string): string | undefined {
-    return this.leases.get(area)
-  }
-
   postFact(workerId: string, area: string, text: string): MinimalBoardEntry {
     return this.append({ kind: 'fact', workerId, area, text: this.boundText(text) })
   }
@@ -104,7 +101,7 @@ export class MinimalSwarmBoard {
       area,
       text: this.boundText(c.subject),
       oracle: c.oracle,
-      ...(c.receiptId ? { receiptId: c.receiptId } : {}),
+      receiptId: c.receiptId,
     })
   }
 
@@ -149,16 +146,19 @@ export class MinimalSwarmBoard {
   }
 }
 
+/** One board entry as a single deterministic line (confirmations cite their kernel receipt id). */
+export function renderBoardEntry(e: MinimalBoardEntry): string {
+  const tag =
+    e.kind === 'lead'
+      ? `lead -> ${e.targetArea}`
+      : e.kind === 'confirmed'
+        ? `confirmed ${e.oracle} receipt ${e.receiptId}`
+        : 'fact'
+  return `#${e.seq} [${tag}] (${e.workerId} @ ${e.area}) ${e.text}`
+}
+
 /** Render a delta as one compact, deterministic text block for appending to a worker's history. */
 export function renderBoardDelta(delta: MinimalBoardDelta, sinceSeq: number): string {
-  const lines = delta.entries.map(e => {
-    const tag =
-      e.kind === 'lead'
-        ? `lead -> ${e.targetArea}`
-        : e.kind === 'confirmed'
-          ? `confirmed ${e.oracle}`
-          : 'fact'
-    return `#${e.seq} [${tag}] (${e.workerId} @ ${e.area}) ${e.text}`
-  })
+  const lines = delta.entries.map(renderBoardEntry)
   return [`Board update (seq ${sinceSeq + 1}..${delta.seq}):`, ...lines].join('\n')
 }
