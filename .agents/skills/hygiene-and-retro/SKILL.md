@@ -4,22 +4,13 @@ description: >-
   Daily 06:00 local (off-peak) Hygiene, Vestigial Code Sweep & Productivity
   Retro playbook for the room host / coordinator, also invocable on demand
   ("run hygiene retro", "vestigial sweep", "velocity retro"). Every night it
-  runs the fast `$0`-LLM check of ALL Playbooks A–H unconditionally, stays
-  silent only when all eight are green, and on any red or drift surfaces one
-  morning card plus Opus fix workers. Playbook A is a
-  telemetry-grounded velocity retro: a ~1s `$0`-LLM structured `node -e`
-  metrics check over the worker registry, merge-log summary lines, and the
-  room transcript. It stays silent on green days and dispatches 3 read-only
-  lenses plus one morning `<pino-action>` card on anomaly. Playbook B is a
-  weekly or post-milestone 6-slice vestigial code and dead-path sweep with
-  grep-caller proof that feeds `~/.config/kovo/vestigial-ledger.md` and bounded
-  Tier-A deletion batches. Playbooks C–H cover test-suite health, downward
-  baseline ratchets, prompt/runtime/skill drift, GC on every pool node,
-  warm-farm / `$0`-cassette freshness, and AGENTS.md / skill meta-hygiene
-  (byte budget, dedup, stale citations). Deep sweeps fan out broadly
-  (6–12 read-only Opus lenses in one `run-batch.mjs` batch paced by
-  `--pool auto`). Heavy fixes and deep sweeps yield to an active P0
-  recall/release wave; the nightly `$0` checks never do.
+  runs the fast `$0`-LLM check of ALL Playbooks A–H, stays silent when all are
+  green, and on any red surfaces one morning card plus Opus fix workers.
+  A velocity retro, B vestigial sweep, C test health, D baseline ratchet,
+  E prompt/runtime/skill drift, F pool GC, G warm-farm / cassette freshness,
+  H AGENTS.md + skill meta-hygiene, I idle-cluster single-read file diet.
+  Deep sweeps fan out 6–12 read-only Opus lenses in one
+  `kovo-dispatch.mjs --batch`; heavy work yields to an active P0 wave.
 ---
 
 # Hygiene, Vestigial Code Sweep & Productivity Retro
@@ -30,17 +21,15 @@ the playbook for an on-demand "retro" or "sweep" request. Every heavy step is
 delegated, read-only by default, and leaves no trace in chat on green days.
 
 > Loaded alongside [`coordinator/SKILL.md`](../coordinator/SKILL.md) and
-> [`room-manager/SKILL.md`](../room-manager/SKILL.md). This skill shares their
-> 3-tier ladder and never overrides it: Opus via `scripts/dispatch-worker.mjs
-> --tier standard`, Gemini Neon only on `exit 42`, and OpenCode last.
+> [`room-manager/SKILL.md`](../room-manager/SKILL.md). It never overrides the
+> [3-tier ladder](../room-manager/dispatch-and-routing.md): Opus via
+> `scripts/kovo-dispatch.mjs`, Gemini Neon only on `exit 42`, OpenCode last.
 
 ## Scheduling
 
-- **Daily trigger:** use a room-host timer at `0 6 * * *` local, for example
-  `CronCreate` or the user's systemd timer. The prompt is "run hygiene-and-retro".
-- **Cadence:** every playbook has a nightly `$0` check (next section). The
-  Monday column lists the deep LLM passes, which also run on any night that
-  playbook's `$0` check is red.
+- **Daily trigger:** a room-host timer at `0 6 * * *` local (`CronCreate` or a systemd timer), prompt "run hygiene-and-retro".
+- **Cadence:** every playbook has a nightly `$0` check (next section); the Monday column's deep LLM passes also
+  run on any night that playbook's `$0` check is red.
 
   | Playbook | Daily 06:00 (`$0` check, always) | Monday 06:00 / post-milestone / on red |
   | :--- | :--- | :--- |
@@ -52,19 +41,17 @@ delegated, read-only by default, and leaves no trace in chat on green days.
   | F — worktree / Docker / log GC | F GC (every pool node) + disk / pool reachability | yes |
   | G — warm-farm & cassette freshness | G1–G3 | yes |
   | H — `AGENTS.md` & skills meta-hygiene | H1 byte budget + H3 stale citations | H2 lenses + H4 diet branch |
+| I — single-read file diet | I gate (also `30 */2 * * *` idle-cluster daemon) | Opus modularization splits on `DISPATCH` |
 
   A milestone merge is a release cut or a P0 acceptance gate flipping green.
 - **On demand:** run the same steps. Step 0 still applies.
 
 ## Nightly `$0` sweep — ALL Playbooks A–H (every night, unconditional)
 
-Every 06:00 run executes the fast `$0`-LLM check of **all eight playbooks**,
-whatever the weekday and whatever Step 0 reports. The checks are read-only,
-make no model calls, and take seconds (F also deletes GC targets only after its
-dry-run). Step 0 "busy" defers only the **fixes** and the deep fan-out, never
-the checks. Each check prints one structured JSON line and is classified
-`green` or `red`. **Drift** (a baseline with slack, stale citations, a stale
-image) counts as red.
+Every 06:00 run executes the fast `$0`-LLM check of **all eight playbooks**, whatever the weekday and whatever
+Step 0 reports: read-only, no model calls, seconds (F deletes GC targets only after its dry-run). Step 0 "busy"
+defers only the **fixes** and the deep fan-out, never the checks. Each check prints one structured JSON line,
+classified `green` or `red`; **drift** (baseline slack, stale citations, a stale image) counts as red.
 
 | Playbook | `$0` check (structured output only) | Green when |
 | :--- | :--- | :--- |
@@ -78,46 +65,35 @@ image) counts as red.
 | H | H1 byte budget + H3 stale citations | not `warn`/`over`, `stale: 0` |
 
 - **ALL of A–H green → silent.** Write the 6 log lines (A3) and post nothing.
-- **Any red → one morning card + Opus fixes.** Fold every red playbook into
-  the single A4 card (one row per red playbook: metric, proposed fix branch).
-  For each red with a concrete mechanism, dispatch an Opus implement worker on
-  its playbook's fix path (A4 step 2 flakes, B Tier-A batch proposal, C
+- **Any red → one morning card + Opus fixes.** Fold every red playbook into the single A4 card (one row each:
+  metric, proposed fix branch); for each red with a concrete mechanism, dispatch an Opus implement worker on its
+  playbook's fix path (A4 step 2 flakes, B Tier-A batch proposal, C
   `agents/test-batch-*`, D `agents/ratchet-<date>`, E drift batch, F refused
   step on the card only, G G1–G2 retries then card, H `agents/meta-hygiene-<date>`).
   The deep lenses of every red playbook join the one 06:00 fan-out batch.
-- **Busy (Step 0):** still run all eight checks and log them. Put the reds on
-  the card marked `queued behind P0`, and dispatch fixes only once the P0
-  queue is empty. Kernel / telemetry rows stay report-only (Step 0).
+- **Busy (Step 0):** still run and log all eight checks; reds go on the card marked `queued behind P0`, fixes
+  dispatch only once the P0 queue is empty. Kernel / telemetry rows stay report-only (Step 0).
 
 ## Broad fan-out rule (deep sweeps & audits)
 
-06:00 is off-peak and Opus quota is abundant. **Do not be shy about fanning
-out.** Whenever a playbook runs a deep sweep or audit (A4 deep pass, B, C
-full pass, E, H), launch **6–12 parallel read-only Claude Opus lenses** in one
-background batch. `--pool auto` (the default) paces launches by live +
+06:00 is off-peak and Opus quota is abundant: every deep sweep or audit (A4 deep pass, B, C full pass, E, H)
+launches **6–12 parallel read-only Claude Opus lenses** in one background batch, paced by `--pool auto` live +
 predicted headroom (`scripts/pool-scheduler.mjs`), not a static cap:
 
 ```bash
-node scripts/run-batch.mjs --pool auto --job-kind coding-worker \
-  --job 'b-engine=node scripts/dispatch-worker.mjs --tier standard --mode research --prompt-file <brief>' \
-  --job 'e-drift-foundry=node scripts/dispatch-worker.mjs --tier standard --mode research --worktree ~/foundry --prompt-file <brief>' \
-  ...   # 6–12 jobs total
+node scripts/kovo-dispatch.mjs --pool auto --batch lenses.json   # 6–12 jobs total, e.g.
+# [{"stream":"b-engine","promptFile":"<brief>","mode":"research","out":"<out>"},
+#  {"stream":"e-drift-foundry","promptFile":"<brief>","mode":"research","targetMirror":"/abs/foundry","out":"<out>"}]
 ```
 
-- **Cover all three layers:** `guardian` (`src/`, `scripts/`, `.agents/skills/`),
-  `foundry` (`~/foundry`, via `--worktree ~/foundry`), and test/CI
-  (`tests/`, `scripts/worker-gate.sh`, `scripts/run-fast-tests.sh`,
-  `.github/workflows/`). Split a playbook's scope into narrow lenses rather
-  than one broad lens. Narrow lenses return sharper, grep-provable rows.
-- **Combine playbooks.** When B, C, E, and H are all due, put their lenses in
-  one batch (for example 6 B slices, 2 C lenses, 2 E lenses, 2 H lenses =
-  12 jobs).
-- **Still bounded:** every lens is `--mode research` (read-only), gets a
-  narrow scope plus the structured metrics only, and returns a ≤30-line
-  structured table. No raw logs, bodies, test strings, or secrets
-  (AGENTS.md *Gemini Coding Guidelines*). `exit 42` follows the normal ladder.
-- **Step 0 still wins for heavy work.** If a P0 or release wave is busy, the
-  fan-out waits for the next 06:00 (the nightly `$0` checks still run). Quota is abundant; merge bandwidth is not.
+- **Cover all three layers** with narrow lenses (sharper, grep-provable rows): `guardian` (`src/`, `scripts/`,
+  `.agents/skills/`), `foundry` (`"targetMirror"`), and test/CI (`tests/`, `scripts/worker-gate.sh`,
+  `scripts/run-fast-tests.sh`, `.github/workflows/`). Due playbooks share one batch (e.g. 6 B + 2 C + 2 E + 2 H).
+- **Still bounded:** every lens is `--mode research` (read-only), gets a narrow scope plus the structured metrics
+  only, and returns a ≤30-line structured table. No raw logs, bodies, test strings, or secrets (AGENTS.md
+  *Gemini Coding Guidelines*). `exit 42` follows the normal ladder.
+- **Step 0 still wins for heavy work:** a busy P0/release wave defers the fan-out to the next 06:00 (the nightly
+  `$0` checks still run). Quota is abundant; merge bandwidth is not.
 
 ## 0. Busy / P0 guardrail (always first, ~1s)
 
@@ -146,7 +122,7 @@ console.log(JSON.stringify({runningWorkers:r.length,mergeReady:q,mainRed:red,p0O
   If a lens or slice flags something there, record it in the ledger as
   `kernel-review-needed` or `telemetry-owner-needed` and leave the code alone.
   That work goes through the R3-05 lane or the telemetry owner, never this
-  skill.
+  skill (Playbook I kernel splits ARE that lane: `--kernel-review`).
 - Never push, never touch `main` directly. Every change lands through
   `scripts/merge-stream.sh <branch>`.
 
@@ -223,20 +199,15 @@ JS
 | `unwiredBaselineDelta` (`scripts/unwired-baseline.json` entries vs `main` `RETRO_HOURS` ago) | `<= 0` | Playbook B (`scripts/skills` + owning slice) |
 | `unjustified_gemini_spawns` (room-transcript `swarm` `add` calls with `model` `gemini-*` whose worker name is not a read-only `c*-carbon`/`c*-neon` seat and whose brief does not cite `exit=42` + the `worker-logs/…log` path + the `.kovo-handoff.json` path; `null` = no transcript) | `0` (**`> 0` trips the morning anomaly card**) | `coordinator/kovo-worker-1` (orchestration waste) + card lists `unjustifiedGeminiWorkers` |
 
-Static `FAIL-FAST` guards (kernel-guards ratchet, unwired-export, trailer lint)
-are deterministic worker errors, not flakes. Count them in `staticFails`. If
-one guard keeps recurring, it is a skill or brief gap. Route it to the
+Static `FAIL-FAST` guards (kernel-guards ratchet, unwired-export, trailer lint) are deterministic worker errors,
+not flakes: count them in `staticFails`; a recurring guard is a skill or brief gap for the
 `coordinator/kovo-worker-1` lens.
 
-`unjustified_gemini_spawns` enforces the `coordinator/SKILL.md` *HARD BAN — no
-Gemini implementation spawn without `exit=42` proof* (mirrored in
-`room-manager` §3). There are no "quick/tiny/doc/non-kernel" exemptions in the
-count. One-shot Neon High consults stay uncounted only when spawned read-only
-as `consult-neon`. Always set `KOVO_ROOM_TRANSCRIPT` on the nightly run; a
-`null` value means the guard did not run and is logged as `n/a`. On a trip, the
-card names the workers (never their briefs) and recommends re-routing each
-still-live stream to `scripts/dispatch-worker.mjs --tier standard --fallback
-handoff`.
+`unjustified_gemini_spawns` enforces the *HARD BAN — no Gemini implementation
+spawn without `exit=42` proof* ([`dispatch-and-routing.md` §2](../room-manager/dispatch-and-routing.md#2-hard-ban--no-gemini-implementation-spawn-without-exit42-proof-opus-guard-a)). No "quick/tiny/doc/non-kernel"
+exemptions; one-shot Neon High consults stay uncounted only when spawned read-only as `consult-neon`. Always set
+`KOVO_ROOM_TRANSCRIPT` on the nightly run (`null` = the guard did not run, logged `n/a`). On a trip, the card
+names the workers (never their briefs) and recommends re-routing each still-live stream to `scripts/kovo-dispatch.mjs`.
 
 ### A2b. `$0` 5-tripwire velocity gate (daily 06:00 retro + 6h Velocity Kaizen cron)
 
@@ -259,7 +230,7 @@ raw bodies. Missing telemetry is `sampleCount: 0`, which is green.
   ZERO edits to `scripts/`.
 - **`action === "TRIPPED"`:** yield (log only) while a P0 release cut or an
   active big-bang cutover is in flight. Otherwise dispatch **ONE** targeted
-  Opus fix (`scripts/dispatch-worker.mjs --tier standard`) scoped strictly to
+  Opus fix (`scripts/kovo-dispatch.mjs`) scoped strictly to
   the exact tripped metric `id` and its `detail`. If the fix would change core
   merge/CI policy (merge-stream gating, red-lock rules, pool sizing), surface
   one `<pino-action>` proposal card instead of dispatching.
@@ -293,10 +264,8 @@ same step-3 card.
    brief. Do not paste logs into the brief.
 
    ```bash
-   node scripts/run-batch.mjs --pool auto --job-kind coding-worker \
-     --job 'retro-stragglers=node scripts/dispatch-worker.mjs --tier standard --mode research --prompt-file <brief-stragglers>' \
-     --job 'retro-flakes=node scripts/dispatch-worker.mjs --tier standard --mode research --prompt-file <brief-flakes>' \
-     --job 'retro-coord=node scripts/dispatch-worker.mjs --tier standard --mode research --prompt-file <brief-coord>'
+   node scripts/kovo-dispatch.mjs --pool auto --batch retro-lenses.json
+   # 3 "mode": "research" jobs: retro-stragglers, retro-flakes, retro-coord
    ```
 
    | Lens | Question | Returns (structured, ≤30 lines) |
@@ -305,18 +274,13 @@ same step-3 card.
    | `merge/flakes` | Which test files went FAIL→PASS without a code change? Is the cause order, time, port, shared state, or a timeout? | `{test file, failure class, root-cause file:line, proposed deterministic fix}` |
    | `coordinator/kovo-worker-1` | Look for orchestration waste: lockstep straggler waits, serial merges, gates run twice, idle dispatch gaps, recurring static `FAIL-FAST` brief gaps, and `kovo-worker-1` warm-farm idle or utilization. | `{waste class, minutes lost, rule or skill edit to propose}` |
 
-   Lenses may grep their own log slices internally. They return only the
-   structured summary, with zero raw bodies, test strings, or secrets
-   (AGENTS.md *Gemini Coding Guidelines*). An `exit 42` lens follows the normal
-   ladder.
+   Lenses may grep their own log slices internally but return only the structured summary (zero raw bodies,
+   test strings, or secrets). An `exit 42` lens follows the normal ladder.
 
-2. **Auto-fix concrete gate flakes.** For each `merge/flakes` row that has a
-   concrete root cause (file:line plus a deterministic fix), dispatch one
-   implement worker on `agents/fix-gate-flake-<slug>` with a `fix(gate):` /
-   `test(worker-gate):` commit. Fix the mechanism: deterministic ordering,
-   isolated state, injected clocks. Do not bump timeouts or add retries, and
-   do not quarantine unless the fix is not tractable. Any quarantine follows
-   the `tests/QUARANTINE.json` rules. Gate-repair commits are **`tests/` only**
+2. **Auto-fix concrete gate flakes.** Each `merge/flakes` row with a concrete root cause (file:line + a
+   deterministic fix) gets one implement worker on `agents/fix-gate-flake-<slug>` (`fix(gate):` /
+   `test(worker-gate):`). Fix the mechanism (deterministic ordering, isolated state, injected clocks); never bump
+   timeouts or add retries, and quarantine (per `tests/QUARANTINE.json` rules) only when the fix is intractable. Gate-repair commits are **`tests/` only**
    unless they carry `Kernel-change:` + `Reviewed-by:` (R3-05 §4). Merge them
    through `scripts/merge-stream.sh` only when the P0 queue is empty.
    Stragglers and coordinator findings are **proposals**, not auto-fixes.
@@ -342,9 +306,9 @@ Run Playbook B only when Step 0 reports not busy and `main` is green
 (`main-red.lock` clear, last merge-gate PASS).
 
 1. **Dispatch 6–12 parallel read-only Opus slices** (`--mode research`, one
-   `run-batch.mjs --pool auto` batch). Each slice reads only its scope.
+   `kovo-dispatch.mjs --batch`). Each slice reads only its scope.
    Split a large slice (for example `engine` or `tests`) into two narrower
-   lenses, and add a `foundry` slice (`--worktree ~/foundry`) for `~/foundry/scripts/`:
+   lenses, and add a `foundry` slice (`"targetMirror"` = absolute `~/foundry` path) for `~/foundry/scripts/`:
 
    | Slice | Scope |
    | :--- | :--- |
@@ -378,14 +342,11 @@ Run Playbook B only when Step 0 reports not busy and `main` is green
    Dedupe against existing rows. Re-verify the proof of every `open` row each
    sweep and close rows that no longer hold.
 
-4. **Propose bounded Tier-A deletion batches**, on green `main` only. Use one
-   `<pino-action>` card that offers ≤3 batches. Each batch has disjoint file
-   leases, a budget of ≤~1.5k deleted LOC, and one `agents/vestigial-<slice>-<n>`
-   branch. After approval, each worker deletes, prunes
-   `scripts/unwired-baseline.json` / fixture inlines (see the dead-code
-   cascade notes in memory), validates with targeted tests,
-   `npx tsc --noEmit --incremental`, `bash scripts/worker-gate.sh --preflight`,
-   and `bash scripts/sim-gate.sh`, and merges via `scripts/merge-stream.sh`.
+4. **Propose bounded Tier-A deletion batches**, on green `main` only: one `<pino-action>` card offering ≤3
+   batches, each with disjoint leases, ≤~1.5k deleted LOC, and one `agents/vestigial-<slice>-<n>` branch. After
+   approval each worker deletes, prunes `scripts/unwired-baseline.json` / fixture inlines, validates (targeted
+   tests, `npx tsc --noEmit --incremental`, `bash scripts/worker-gate.sh --preflight`, `bash scripts/sim-gate.sh`),
+   and merges via `scripts/merge-stream.sh`.
    Tier B goes out as a refactor ticket with reviewer sign-off (*Systemic
    fixes* §6). Tier C items ride along in the slice's batch only when they are
    pure doc or flag removals with a guard. Any change to kernel or telemetry
@@ -429,9 +390,8 @@ verdict, or `0`-FP assertion to make a test faster or greener.** Any
    gh run list --workflow verify.yml --status failure --limit 20 --json databaseId,headBranch,createdAt,conclusion
    ```
 
-   Any file not already on a fix branch or in `tests/QUARANTINE.json` goes to
-   the `merge/flakes` lens and the A4 step 2 auto-fix path (`tests/` only,
-   deterministic fix, no timeouts or retries).
+   Any file not already on a fix branch or in `tests/QUARANTINE.json` goes to the `merge/flakes` lens and the
+   A4 step 2 auto-fix path.
 4. **C4 — Dead / never-run tests.** A lens lists `tests/**/*.test.ts` files
    that no runner discovers (not in fast discovery, `sim-gate.sh`, the UI
    suites, or a CI workflow), `QUARANTINE.json` entries past their expiry
@@ -457,8 +417,7 @@ the Monday run), tighten each baseline on one `agents/ratchet-<date>` branch:
 - Keep edits line-neutral where a file sits at a ledger fingerprint or size
   cap (see the static-gate gotchas in memory). Record a moved file in
   `scripts/path-moves.json` rather than dropping its baseline entry.
-- Log the before/after totals in the retro log line. Validate with
-  `bash scripts/worker-gate.sh --preflight` and merge via
+- Log before/after totals; validate with `bash scripts/worker-gate.sh --preflight`; merge via
   `scripts/merge-stream.sh` only when the P0 queue is empty.
 
 ## Playbook E — Prompt ↔ runtime ↔ skill drift audit (E0 nightly; lenses weekly / after schema/prompt merges / on red)
@@ -471,7 +430,7 @@ rule):
 | :--- | :--- | :--- |
 | `tool-schemas` | tool names, params, and caps registered in `src/server/engine/live-turn-driver.ts` and the handlers it routes to | tool lists and examples in `src/server/engine/prompt-views.ts` and `src/server/runtime/agent/agent-prompts.ts` |
 | `prompts` | budgets and ceilings in `src/server/run-safety-budgets.ts`, receipt stages, RPC selectors | every numeric cap, stage name, and selector quoted in prompt text |
-| `skills` | the same runtime surfaces | `.agents/skills/*/SKILL.md`; cited script paths and flags are Playbook H3's job |
+| `skills` | the same runtime surfaces | `.agents/skills/**/*.md`; cited script paths and flags are Playbook H3's job |
 | `foundry` (optional) | `~/foundry/scripts/*.sh` usage blocks | flags cited in guardian skills and AGENTS.md |
 
 - Each row is `{surface, file:line, drift class (stale tool name | removed
@@ -513,21 +472,16 @@ Dry-run first, print counts only, then delete.
 6. **Capacity:** `df -P /` free `>= 15%` on each host, and
    `node scripts/pool-scheduler.mjs status --json` shows every pool node
    `online` (an `offline` node silently shrinks batch capacity).
-7. Log `{branchesDeleted, worktreesRemoved, logsDeleted, dockerReclaimedGB}`
-   per host in the retro log line. No card unless a step was refused
-   (dirty worktree, owner unknown), disk is below `15%` free, or a pool node
-   is offline.
+7. Log `{branchesDeleted, worktreesRemoved, logsDeleted, dockerReclaimedGB}` per host. Card only on a refused
+   step (dirty worktree, owner unknown), `< 15%` disk free, or an offline pool node.
 
 ## Playbook G — Warm-farm & `$0`-cassette freshness (daily)
 
 Goal: the 2–3 min inner loop (AGENTS.md *Meta-process* §4, §6) is ready
 before anyone needs it.
 
-1. **Warm farm healthy:**
-   `foundry/scripts/warm-oss-farm.sh status --json`, run on the node from its
-   foundry checkout (`ssh -o BatchMode=yes -- <node> …`),
-   on each headless node; the 4+4 split lives in `~/.config/kovo/warm-farm-topology.json`
-   (`appToNode`). Expect every app mapped to that node up and healthy, with
+1. **Warm farm healthy:** `foundry/scripts/warm-oss-farm.sh status --json` from each headless node's foundry
+   checkout (`ssh -o BatchMode=yes -- <node> …`); the split lives in `~/.config/kovo/warm-farm-topology.json` (`appToNode`). Expect every app mapped to that node up and healthy, with
    standing containers `<= maxStandingContainers` (pulse `CONTAINERS_OVER_CAP`). A down
    or unhealthy target gets one `warm-oss-farm.sh up --targets <app>` retry,
    then a `reset --target <app>`. A second failure goes on the card.
@@ -542,43 +496,35 @@ before anyone needs it.
 3. **Committed cassettes green in `$0` playback:**
    `node --test tests/sim/v9-cassette-replay.test.ts tests/sim/recall-default-on-replay.test.ts`
    (~3s, no network, no model calls), or the full `bash scripts/sim-gate.sh`.
-   A red replay means runtime drifted from a recorded cassette. Route it to
-   the `merge/flakes` lens as a deterministic regression (find the commit
-   range). Never re-record over it until the cause is known. Keep the
-   `<= 8` cassette / `<= 100 KB` bloat caps.
+   A red replay = runtime drifted from a recorded cassette: route it to the `merge/flakes` lens as a deterministic
+   regression (find the commit range) and never re-record over it until the cause is known. Keep the `<= 8`
+   cassette / `<= 100 KB` caps.
 4. Log `{farm: up/total, imageFresh, cassettes: pass/total}` in the retro log
    line. Silent when all three are green.
 
 ## Playbook H — Meta-hygiene: `AGENTS.md` & `.agents/skills/**` dedup, byte budget & drift (H1 + H3 nightly; H2/H4 weekly / post-milestone / on red)
 
-Goal: every agent loads `AGENTS.md` and these six skills, so they must stay
-small, non-contradictory, and point only at things that still exist. Scope is
-`AGENTS.md` plus `.agents/skills/{coordinator,room-manager,max-throughput,hygiene-and-retro,council-plan,release-kovo}/SKILL.md`.
-Playbook E owns prompt ↔ runtime drift (tool names, caps, selectors). H owns
-doc ↔ doc duplication and citations of repo paths, scripts, and flags. Run H1
-and H3 inline (`$0`, ~1s each). Run H2 as **2–3 read-only Opus lenses** in
-the 06:00 fan-out batch (for example `h-dedup-agents-vs-coord-room`,
-`h-dedup-agents-vs-other-skills`, and `h-conflicts`).
+Goal: `AGENTS.md` and every `.agents/skills/**/*.md` stay small, non-contradictory, and point only at things
+that still exist. E owns prompt ↔ runtime drift; H owns doc ↔ doc duplication and citations of repo paths,
+scripts, and flags. H1 and H3 run inline (`$0`, ~1s each); H2 runs as **2–3 read-only Opus lenses** in the 06:00
+fan-out batch (e.g. `h-dedup-agents-vs-coord-room`, `h-dedup-agents-vs-other-skills`, `h-conflicts`).
 
-1. **H1 — `AGENTS.md` byte budget.** `agy` truncates `AGENTS.md` near
-   ~24 KB and silently drops its bottom sections, so
-   `node scripts/check-agents-md-size.ts` fails the gate closed above
-   **22528 bytes**. Log the headroom and per-skill sizes:
+1. **H1 — `AGENTS.md` byte budget.** `agy` truncates `AGENTS.md` near ~24 KB, so
+   `node scripts/check-agents-md-size.ts` fails closed above **22528 bytes**. Log headroom and per-skill sizes:
 
    ```bash
-   node -e 'const fs=require("fs"),S=["coordinator","room-manager","max-throughput","hygiene-and-retro","council-plan","release-kovo"],b=fs.statSync("AGENTS.md").size;
-   console.log(JSON.stringify({agentsMd:b,cap:22528,headroom:22528-b,warn:b>=21000,over:b>22528,skills:Object.fromEntries(S.map(n=>[n,fs.statSync(`.agents/skills/${n}/SKILL.md`).size]))}))'
+   node -e 'const fs=require("fs"),b=fs.statSync("AGENTS.md").size;
+   console.log(JSON.stringify({agentsMd:b,cap:22528,headroom:22528-b,warn:b>=21000,over:b>22528,skills:Object.fromEntries(fs.globSync(".agents/skills/**/*.md").map(f=>[f.slice(15),fs.statSync(f).size]))}))'
    ```
 
-   - `over` means `worker-gate` is red for every branch that touches
-     `AGENTS.md`. Treat it as Step 0 busy: dispatch the diet branch first.
-   - `warn` (`>= 21000` bytes) means the next H run **must** propose a
-     net-negative `AGENTS.md` diet. Move orchestrator-only content to
-     `room-manager` / `coordinator` behind a one-line pointer, collapse H2
-     duplicates, and drop H3 stale lines. Never trim by deleting a rule
-     outright (H4).
-   - Also log week-over-week skill growth. A skill that grew `> 15%` with no
-     new playbook or stage gets an H2 lens pass.
+   - **Single-read telemetry (informational):** log `node scripts/check-skill-read-limits.ts --json`; any skill doc
+     near the `read_file` boundary (46,080 B / 800 lines) gets an H2 split proposal before `worker-gate` hard-fails it.
+
+   - `over` = `worker-gate` red for every branch touching `AGENTS.md`: treat it as Step 0 busy, diet branch first.
+   - `warn` (`>= 21000` bytes): the next H run **must** propose a net-negative `AGENTS.md` diet (move
+     orchestrator-only content to the `room-manager` docs behind a one-line pointer, collapse H2 duplicates, drop
+     H3 stale lines). Never trim by deleting a rule outright (H4).
+   - Log week-over-week skill growth; a skill that grew `> 15%` with no new playbook or stage gets an H2 lens pass.
 2. **H2 — Duplicated or conflicting rules (single source of truth).** Each
    rule has exactly one owner, which holds the full text. Every other file
    carries at most a pointer (`see AGENTS.md *Section* §n` or
@@ -587,18 +533,18 @@ the 06:00 fan-out batch (for example `h-dedup-agents-vs-coord-room`,
    | Owner | Rules it owns |
    | :--- | :--- |
    | `AGENTS.md` | every-worker invariants: defensive framing, credentials, telemetry privacy, flip gate, R3-05 kernel lane, systemic fixes, meta-process, coding/UI guidelines |
-   | `room-manager` | hill-climb consult, push cadence, parallelization, parallel pulse, room hosting, Opus-first ladder, `<pino-action>` cards, critical-path focus |
-   | `coordinator` | dispatch ladder mechanics, merge queue, stream leases |
+   | `room-manager/SKILL.md` | room identity, thin-orchestrator role, trivial-edit escape hatch |
+   | `room-manager/dispatch-and-routing.md` | Opus-first ladder, `OPUS-GUARD`, bridge, memory caps, safe prompts, host model, R3-05 dispatch |
+   | `room-manager/cadence-and-autonomy.md` | consult & push cadence, parallelization, pace rules, Anti-Debt, reflexes, pulse, lease, priorities |
+   | `room-manager/pino-protocol.md` | handoffs, rooms, `DELEGATE`, `<pino-action>` cards, secrets |
+   | `coordinator` | 1-call budget, `DELEGATE` intake, benchmark hygiene, arena fairness gate |
    | `max-throughput`, `council-plan`, `release-kovo`, `hygiene-and-retro` | their own workflow only; they cite `AGENTS.md` invariants and never restate them |
 
-   Lenses return `{class (duplicate | conflict | orphan-pointer), rule,
-   locations file:line, owner, action (pointer | delete-copy | fix-pointer |
-   card)}`, with no rule bodies. A **duplicate** collapses to the owner. A
-   **conflict** (a different number, order, tier, flag, or trailer for the
-   same rule) is never auto-resolved. If the runtime or gate script settles
-   it (cite `file:line`), match that. Otherwise it goes on the card, and on
-   safety, telemetry, kernel, or `0`-FP rules the **stricter reading stays
-   in force** until a human decides.
+   Lenses return `{class (duplicate | conflict | orphan-pointer), rule, locations file:line, owner, action}`, no
+   rule bodies. A **duplicate** collapses to the owner. A **conflict** (different number, order, tier, flag, or
+   trailer for the same rule) is never auto-resolved: match the runtime/gate script if it settles it (cite
+   `file:line`), else card it; on safety, telemetry, kernel, or `0`-FP rules the **stricter reading stays in
+   force** until a human decides.
 3. **H3 — Stale citations.** Find backticked repo paths that no longer exist
    (with the commit that deleted or renamed them) and `--flags` that the
    cited script no longer contains:
@@ -606,7 +552,7 @@ the 06:00 fan-out batch (for example `h-dedup-agents-vs-coord-room`,
    ```bash
    node -e '
 const fs=require("fs"),os=require("os"),p=require("path"),{execFileSync:x}=require("child_process");
-const F=["AGENTS.md",...["coordinator","room-manager","max-throughput","hygiene-and-retro","council-plan","release-kovo"].map(n=>`.agents/skills/${n}/SKILL.md`)];
+const F=["AGENTS.md",...fs.globSync(".agents/skills/**/*.md")];
 const abs=r=>r.startsWith("foundry/")?p.join(process.env.FOUNDRY_DIR||p.join(os.homedir(),"foundry"),r.slice(8)):r;
 const ok=r=>{const a=abs(r);return a.includes("*")?fs.globSync(a).length>0:fs.existsSync(a)};
 const gone=r=>r.startsWith("foundry/")?"":x("git",["log","-1","--diff-filter=DR","--format=%h","--","*"+r.replace(/\*.*$/,"").replace(/^.*\//,"/")+"*"],{encoding:"utf8"}).trim();
@@ -618,33 +564,26 @@ const rows=[];for(const f of F)fs.readFileSync(f,"utf8").split("\n").forEach((l,
 console.log(JSON.stringify({files:F.length,stale:rows.length,rows:rows.slice(0,40)}))'
    ```
 
-   Each row needs a fix: point at the successor (from `goneIn`'s commit or
-   `git log --follow`), or delete the line if the workflow itself was
-   retired (deleted `benchmark-*.ts` harnesses, old merge commands,
-   superseded certify scripts). `foundry/` paths resolve against
-   `FOUNDRY_DIR` (default `~/foundry`). Verify a flagged `--flag` with
-   `--help` before editing, because the flag may live in a sourced helper.
-   Bare-word workflow names outside backticks go to an H2 lens.
+   Fix each row: point at the successor (`goneIn`'s commit or `git log --follow`), or delete the line if the
+   workflow was retired. `foundry/` paths resolve against `FOUNDRY_DIR` (default `~/foundry`). Verify a flagged
+   `--flag` with `--help` first (it may live in a sourced helper). Bare-word workflow names go to an H2 lens.
 4. **H4 — Tighten only, diff-verified.** H proposes **one**
    `agents/meta-hygiene-<date>` branch, never an auto-merge. It must:
-   - **never weaken** a safety, telemetry, kernel, or `0`-FP invariant. The
-     *Telemetry privacy invariant* and *Independent kernel review lane*
-     sections of `AGENTS.md` are **report-only** here (Step 0). Rows that
-     touch them go to the telemetry owner or the R3-05 lane;
+   - **never weaken** a safety, telemetry, kernel, or `0`-FP invariant; the `AGENTS.md` *Telemetry privacy
+     invariant* and *Independent kernel review lane* are **report-only** here (rows go to their owners);
    - keep `AGENTS.md` bytes **net-negative or equal**. It must never grow;
-   - before removing any phrase, `grep -rln '<phrase>' tests scripts` for
-     string-pinning tests (`check-agents-md-size`, `release-kovo-skill`,
-     `telemetry-privacy`, `r3-kernel-cosmetic-gate`,
+   - before removing any phrase, `grep -rln '<phrase>' tests scripts` for string-pinning tests
+     (`check-agents-md-size`, `release-kovo-skill`, `telemetry-privacy`, `r3-kernel-cosmetic-gate`,
      `suite-governance-ratchets`). Move the phrase, never break the pin;
    - pass the **dropped-normative-sentence check** against `main`. Every
      sentence that carries never / must / only / fail-closed / opt-in /
-     `0` FP / a governance trailer and vanished from the union of all seven
+     `0` FP / a governance trailer and vanished from the union of all in-scope
      files is listed:
 
      ```bash
      BASE=main node -e '
 const fs=require("fs"),{execFileSync:x}=require("child_process"),B=process.env.BASE||"main";
-const F=["AGENTS.md",...["coordinator","room-manager","max-throughput","hygiene-and-retro","council-plan","release-kovo"].map(n=>`.agents/skills/${n}/SKILL.md`)];
+const F=[...new Set(["AGENTS.md",...fs.globSync(".agents/skills/**/*.md"),...x("git",["ls-tree","-r","--name-only",B,".agents/skills"],{encoding:"utf8"}).split("\n").filter(f=>f.endsWith(".md"))])];
 const RX=/\b(never|must|only|fail[- ]closed|kill-switch|opt-in|default[- ]off|0`? (?:TP\/)?FP|Reviewed-by|Verdict-flip|Kernel-|Expedited-|Post-review|NEVER)\b/i;
 const sents=t=>t.replace(/^[ \t]*>[ \t]?/gm,"").replace(/\s+/g," ").split(/(?<=[.;:!?])\s+(?=[A-Z`*(\[\d])|\s(?=\d+\. |- |#+ )/).map(s=>s.replace(/^[-*>#\d. ]+/,"").trim()).filter(s=>s.length>24&&RX.test(s));
 const all=get=>new Set(F.flatMap(f=>sents(get(f))));
@@ -654,41 +593,44 @@ const dropped=[...before].filter(s=>!after.has(s));
 console.log(JSON.stringify({base:B,normativeBefore:before.size,normativeAfter:after.size,dropped:dropped.length,sample:dropped.slice(0,20).map(s=>s.slice(0,140))}))'
      ```
 
-     `dropped` must be `0`. Otherwise the PR body justifies each listed
-     sentence as a duplicate whose owner copy still exists (`file:line`).
-     An unjustified drop rejects the batch;
+     `dropped` must be `0`, or the PR body justifies each listed sentence as a duplicate whose owner copy still
+     exists (`file:line`). An unjustified drop rejects the batch;
    - validate with `node scripts/check-agents-md-size.ts`,
-     `node --test tests/check-agents-md-size.test.ts tests/release-kovo-skill.test.ts tests/sys-contract-canary.test.ts`,
+     `node scripts/check-skill-read-limits.ts`,
+     `node --test tests/check-agents-md-size.test.ts tests/check-skill-read-limits.test.ts tests/release-kovo-skill.test.ts tests/sys-contract-canary.test.ts`,
      and `bash scripts/worker-gate.sh --preflight`, then merge via
      `scripts/merge-stream.sh` only when the P0 queue is empty.
 5. Log `{agentsMdBytes, headroom, dupes, conflicts, stale, dropped}` in the
    retro log line. Card only on `over`, an unresolved conflict, or a
    proposed diet branch.
 
+## Playbook I — Idle-Cluster Single-Read File Diet (`scripts/single-read-diet-gate.mjs`, `BG-FILE-DIET: b`)
+
+Triggered on the daily 06:00 run AND the recurring idle-cluster daemon (`30 */2 * * *`):
+`node scripts/single-read-diet-gate.mjs --json`.
+
+- **`YIELD`** (red main, an active P0 recall/cutover wave, low headless headroom, or high Claude weekly quota use):
+  stay 100% silent — no card, no dispatch.
+- **`DISPATCH`:** dispatch disjoint Opus modularization splits (one candidate per stream, never one of its active
+  leases) that bring each hot `> 800L / > 46,080B` file — `src/server/kernel/**` included — under both `read_file`
+  boundaries, ratcheting `scripts/size-baseline.json` downward in the same branch.
+- **Kernel candidates (`isKernel: true`)** ALWAYS run with `--kernel-review --auto-merge` (fresh independent Opus
+  R3-05 review + `check-kernel-review.ts --fail-on-pending`, zero open post-reviews), or carry an AST-verified
+  `Kernel-cosmetic:` trailer when the extraction is purely mechanical. Non-kernel candidates run with `--auto-merge`.
+
 ## Exit checklist
 
-- [ ] Step 0 ran first. Heavy work was deferred if P0 or release was busy.
-- [ ] The nightly `$0` checks ran for ALL of A–H, busy or not. Silent only
-      when all eight were green; otherwise one card and Opus fix workers.
-- [ ] Metrics came only from the A1 structured check. No raw worker or merge
-      logs entered context.
-- [ ] All green: 6 log lines and zero chat. Any red: A lenses (if A red),
-      concrete fixes dispatched per red playbook, exactly one card.
-- [ ] Sweep (if due): 6–12 slices, every candidate has grep proof, the ledger
-      is updated, and Tier-A batches are bounded and proposed (not auto-merged).
-- [ ] Deep sweeps fanned out broadly: 6–12 read-only Opus lenses via
-      `run-batch.mjs --pool auto` across guardian, foundry, and test/CI.
-- [ ] C3 new-flake check ran. Weekly: C1 slow files, C2 census, C4 dead tests;
-      zero kernel or `0`-FP assertions weakened.
-- [ ] D: baselines only moved down (unwired, size, empty-catch).
-- [ ] E (if due): drift rows carry runtime proof; fixes keep
-      `sys-contract-canary` green.
-- [ ] F: GC dry-run counted first; nothing live, unmerged, dirty, or
-      merge-slot touched, locally or on `kovo-worker-1`.
+- [ ] Step 0 ran first; heavy work deferred if P0 or release was busy.
+- [ ] Nightly `$0` checks ran for ALL of A–H, busy or not: silent only when all eight were green, else one card +
+      Opus fix workers (A lenses if A red). Metrics came only from the A1 structured check — no raw logs.
+- [ ] Sweep (if due): 6–12 slices with grep proof, ledger updated, Tier-A batches bounded and proposed (not
+      auto-merged); deep sweeps fanned out via `kovo-dispatch.mjs --batch` across guardian, foundry, and test/CI.
+- [ ] C3 new-flake check ran; weekly C1/C2/C4; zero kernel or `0`-FP assertions weakened.
+- [ ] D: baselines only moved down. E (if due): drift rows carry runtime proof; `sys-contract-canary` green.
+- [ ] F: GC dry-run counted first; nothing live, unmerged, dirty, or merge-slot touched, locally or on `kovo-worker-1`.
 - [ ] G: farm, `kovo:local-dev` freshness, and cassette playback logged.
-- [ ] H (if due): `AGENTS.md` ≤ 22528 bytes (diet proposed at ≥ 21000);
-      duplicates collapsed to one owner; stale citations fixed; diet branch
-      shows `dropped: 0` (or a justified owner copy) with no safety,
-      telemetry, kernel, or `0`-FP invariant weakened.
-- [ ] No kernel or telemetry edits. No pushes. `main` was touched only via
+- [ ] H (if due): `AGENTS.md` ≤ 22528 bytes (diet at ≥ 21000); duplicates collapsed to one owner; stale citations
+      fixed; diet branch shows `dropped: 0` (or a justified owner copy) with no invariant weakened.
+- [ ] I: diet gate ran; silent on `YIELD`; kernel splits only via `--kernel-review` or `Kernel-cosmetic:`.
+- [ ] No kernel or telemetry edits outside Playbook I's R3-05-reviewed splits. No pushes; `main` only via
       `merge-stream.sh`.
