@@ -5,19 +5,26 @@
  */
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
+import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import { BrokerCircuitOpen, BrokerDenied } from '../src/server/boundary/transport/broker-types.ts'
+import type {
+  BrokerWebsocketRequest,
+  BrokerWebsocketResult,
+} from '../src/server/boundary/transport/broker-ws.ts'
 import type { KovoEngine, KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   buildCodingSwarmRuntimeFromSeam,
   runCodingSwarmOnSeam,
 } from '../src/server/engine/coding-swarm/index.ts'
-import type {
-  EngineHttpRequest,
-  EngineHttpResponse,
-  PreSwarmHandle,
+import {
+  attachRawCapture,
+  type EngineHttpRequest,
+  type EngineHttpResponse,
+  type PreSwarmHandle,
 } from '../src/server/engine/engine-contracts.ts'
 import { HostQuarantinedError } from '../src/server/engine/host-timeout-breaker.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
@@ -61,6 +68,7 @@ interface HarnessOptions {
   readonly quarantined?: ReadonlySet<string>
   readonly pool?: object
   readonly preSwarm?: PreSwarmHandle
+  readonly ws?: (persona: string | null, req: BrokerWebsocketRequest) => Promise<BrokerWebsocketResult>
 }
 
 const confirmedVerdict = (args: VerifyFindingArgs): VerifyFindingOutcome => ({
@@ -160,6 +168,7 @@ function harness(opts: HarnessOptions = {}): Harness {
       h.sent.push(req)
       return transport(req, ++n)
     },
+    ...(opts.ws ? { v9WebSocketTransport: opts.ws } : {}),
     allowedOrigins: [ORIGIN, SECOND_ORIGIN],
     hostRolePremises: [],
     principals: [
@@ -1072,5 +1081,203 @@ describe('coding swarm seam bridge: live role-denial premises and rejection lead
     assert.equal(lead.path, `${PROJECT}/settings`)
     assert.ok((lead.exchangeIds ?? []).includes(lead.probeExchangeId!))
     assert.equal(clean.counters['kernel.script_rejection_tapped'], 1)
+  })
+})
+
+// Target-returned values an agent must read verbatim, and the broker-injected persona credential it must never see.
+const TARGET_CSRF = 'csrf-7f3a9c2e81d4b605'
+const TARGET_JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LTQyIiwicm9sZSI6InVzZXIifQ.c2lnbmF0dXJlLWJ5dGVz'
+const PERSONA_BEARER = 'Bearer persona-secret-9d41c7'
+
+const EXPLORE_ECHO_SCRIPT = `
+  const r = await kovo.http('victim', 'GET /account')
+  return { round: kovo.round, status: r.status, csrf: r.json().csrf, jwt: r.json().jwt, echoed: r.json().auth }
+`
+
+function wsResult(req: BrokerWebsocketRequest): BrokerWebsocketResult {
+  const frame = (direction: 'sent' | 'received', data: string) => ({
+    direction,
+    opcode: 'text' as const,
+    data,
+    bytes: data.length,
+    timestamp: 1,
+  })
+  return {
+    origin: req.origin,
+    pathAndQuery: req.pathAndQuery,
+    personaHandle: null,
+    originHeader: req.originHeader ?? null,
+    connected: true,
+    upgradeStatus: 101,
+    upgradeHeaders: {},
+    subprotocol: null,
+    sentFrames: 1,
+    receivedFrames: 1,
+    totalBytes: 8,
+    frames: [frame('sent', 'ping'), frame('received', 'pong')],
+    closeCode: 1000,
+    closeReason: null,
+    error: null,
+    durationMs: 1,
+    graphqlWs: null,
+  }
+}
+
+/** Live-egress shaped response: heuristically redacted `bodyText` + the raw capture carrying the persona needle. */
+function rawCaptureTransport(): (req: EngineHttpRequest, n: number) => Promise<EngineHttpResponse> {
+  return async (req, n) => {
+    if (req.path === '/start') {
+      return { status: 302, exchangeId: `ex-${n}`, headers: { location: '/account' }, bodyText: '' }
+    }
+    const raw = JSON.stringify({ csrf: TARGET_CSRF, jwt: TARGET_JWT, auth: PERSONA_BEARER })
+    return attachRawCapture(
+      {
+        status: 200,
+        exchangeId: `ex-${n}`,
+        headers: { 'content-type': 'application/json', 'x-csrf-token': TARGET_CSRF },
+        bodyText: JSON.stringify({ csrf: '[REDACTED]', jwt: '[REDACTED]', auth: '[REDACTED]' }),
+      },
+      {
+        body: raw,
+        headers: { 'content-type': 'application/json', 'x-csrf-token': TARGET_CSRF },
+        secrets: [{ value: PERSONA_BEARER, placeholder: '[REDACTED]' }],
+      },
+    )
+  }
+}
+
+describe('coding swarm seam bridge: kovo.ws, explore rounds and the exact-value wire view', () => {
+  it('drives kovo.ws over the seam brokered WebSocket transport and fails closed without one', async () => {
+    const wsCalls: (string | null)[] = []
+    const h = harness({
+      ws: async (persona, req) => {
+        wsCalls.push(persona)
+        return wsResult(req)
+      },
+    })
+    const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-ws' })
+    const script = `
+      const r = await kovo.ws({ persona: 'victim', url: '/ws/events', subscribeMessage: 'ping' })
+      return { connected: r.connected, frames: r.frames.map(f => f.data) }
+    `
+    const out = await bridge.runtime.kernel.runExploreScript({ script })
+    assert.equal(out.ok, true, JSON.stringify(out.error))
+    assert.deepEqual(out.returnValue, { connected: true, frames: ['ping', 'pong'] })
+    assert.deepEqual(wsCalls, ['victim'])
+    const counters = bridge.snapshot().counters
+    assert.ok((counters['coding_prove.ws.calls'] ?? 0) > 0, JSON.stringify(counters))
+    assert.equal(counters['coding_prove.ws.unavailable'] ?? 0, 0)
+    await bridge.close()
+
+    const bare = harness()
+    const bareBridge = buildCodingSwarmRuntimeFromSeam(bare.seam, { id: 'run-ws-bare' })
+    const refused = await bareBridge.runtime.kernel.runExploreScript({ script })
+    assert.equal(refused.ok, false)
+    assert.equal(bareBridge.snapshot().counters['coding_prove.ws.unavailable'], 1)
+    await bareBridge.close()
+  })
+
+  it('runs explore at kovo.round 0 with zero FindingSink calls over the exact-scrubbed raw capture', async () => {
+    const h = harness({ transport: rawCaptureTransport() })
+    const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-explore' })
+    const out = await bridge.runtime.kernel.runExploreScript({ script: EXPLORE_ECHO_SCRIPT })
+    assert.equal(out.ok, true, JSON.stringify(out.error))
+    assert.deepEqual(out.returnValue, {
+      round: 0,
+      status: 200,
+      csrf: TARGET_CSRF,
+      jwt: TARGET_JWT,
+      echoed: '[REDACTED]',
+    })
+    assert.equal(h.verifyCalls.length, 0, 'explore never settles through the FindingSink')
+    assert.ok(!JSON.stringify(out).includes(PERSONA_BEARER))
+    const sent = await bridge.runtime.broker.send('victim', { method: 'GET', url: `${ORIGIN}/account` })
+    assert.equal(sent.headers['x-csrf-token'], TARGET_CSRF)
+    assert.ok(sent.body.includes(TARGET_JWT) && !sent.body.includes(PERSONA_BEARER))
+    assert.equal(bridge.snapshot().counters['seam.raw_exact_scrub_projected'], 2)
+    await bridge.close()
+  })
+
+  it('forwards explore followRedirects (default false) and keeps proof hops single-hop', async () => {
+    const h = harness({ transport: rawCaptureTransport() })
+    const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-follow' })
+    const out = await bridge.runtime.kernel.runExploreScript({
+      script: `
+        await kovo.http('victim', 'GET /start')
+        await kovo.http('victim', 'GET /start', { followRedirects: true })
+      `,
+    })
+    assert.equal(out.ok, true, JSON.stringify(out.error))
+    const hops = h.sent as (EngineHttpRequest & { followRedirects?: boolean })[]
+    assert.deepEqual(
+      hops.map(r => r.followRedirects),
+      [false, true],
+    )
+    assert.equal(bridge.snapshot().counters['broker.explore_follow_redirects'], 1)
+    const proof = await bridge.runtime.kernel.runProofScript({
+      oracle: 'cross_tenant_read',
+      mode: 'read',
+      targetPath: '/start',
+      script: `await kovo.http('victim', 'GET /start', { followRedirects: true, role: 'control' })`,
+    })
+    assert.equal(proof.confirmed, false)
+    assert.equal(proof.reasonCode, 'sandbox_api_misuse')
+    assert.equal(h.sent.length, 2, '--prove refuses followRedirects before any wire write')
+    await bridge.close()
+  })
+
+  it('fails closed on non-UTF-8 explore bodies before any wire write (no byte transport on the prove port)', async () => {
+    const h = harness({ transport: rawCaptureTransport() })
+    const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-binary' })
+    const out = await bridge.runtime.kernel.runExploreScript({
+      script: `await kovo.http('victim', 'POST /upload', { bodyBase64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB' })`,
+    })
+    assert.equal(out.ok, false)
+    assert.equal(out.error?.reasonCode, 'binary_body_requires_byte_transport')
+    assert.equal(h.sent.length, 0, 'binary bytes are never silently re-encoded as text')
+    await bridge.close()
+  })
+
+  it('hosted runtime parity: explore at round 0, target tokens readable, persona credential scrubbed', async () => {
+    const srv = createServer((req, res) => {
+      if (req.url === '/start') {
+        res.writeHead(302, { location: '/account' })
+        return void res.end()
+      }
+      const body = { csrf: TARGET_CSRF, jwt: TARGET_JWT, auth: String(req.headers.authorization ?? '') }
+      res.writeHead(200, { 'content-type': 'application/json', 'x-csrf-token': TARGET_CSRF })
+      res.end(JSON.stringify(body))
+    })
+    await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
+    const addr = srv.address()
+    assert.ok(addr && typeof addr !== 'string')
+    const rt = createKovoScanRuntime({
+      target: `http://127.0.0.1:${addr.port}`,
+      personas: { victim: { headers: { authorization: PERSONA_BEARER }, tenant: 'tenant-a' } },
+    })
+    try {
+      const out = await rt.kernel.runExploreScript({ script: EXPLORE_ECHO_SCRIPT })
+      assert.equal(out.ok, true, JSON.stringify(out.error))
+      assert.deepEqual(out.returnValue, {
+        round: 0,
+        status: 200,
+        csrf: TARGET_CSRF,
+        jwt: TARGET_JWT,
+        echoed: '[redacted]',
+      })
+      assert.ok(!JSON.stringify(out).includes(PERSONA_BEARER))
+      assert.equal(rt.counters()['kernel.prove_calls'], undefined, 'explore never reaches the kernel')
+      const follow = await rt.kernel.runExploreScript({
+        script: `
+          const a = await kovo.http('victim', 'GET /start')
+          const b = await kovo.http('victim', 'GET /start', { followRedirects: true })
+          return [a.status, b.status]
+        `,
+      })
+      assert.deepEqual(follow.returnValue, [302, 200])
+    } finally {
+      rt.dispose()
+      await new Promise<void>(resolve => srv.close(() => resolve()))
+    }
   })
 })

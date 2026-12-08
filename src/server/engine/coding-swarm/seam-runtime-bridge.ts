@@ -15,7 +15,11 @@
  *                           confirmation only counts once `verifyFinding` re-settles its receipt exchanges into the
  *                           `FindingSink` (fail closed otherwise). Fallback receipt ids are canonical (sorted refs).
  *                           The kernel port (`seam-kernel-port.ts`) carries host custody stamps, live role-denial
- *                           premises and rejected-round leads.
+ *                           premises and rejected-round leads. `kernel.runExploreScript` rides the same send; only an
+ *                           explore hop may opt into `followRedirects` (default `false`), a proof hop never does.
+ *   - responses          -> the agent wire view: the transport's raw capture with only Kovo's broker-injected persona
+ *                           secrets exact-scrubbed (`projectExactScrubbedWireView`), so target-returned CSRF tokens,
+ *                           JWTs, reset tokens and cookies stay readable; persisted surfaces keep heuristic redaction.
  *   - `transcript`       -> `createV9DurableTranscriptWriter(seam.transcript)` (`agent-sessions/<sessionId>.sqlite`);
  *                           every committed assistant turn also reaches `seam.onTurn` (live `turnsUsed`).
  *   - `sandbox`          -> `seam.swarmRuntime.sandboxReplPool` leases (`<assignmentId>-repl-<slot>` sessions),
@@ -44,11 +48,12 @@ import { TURN_ERROR_REASON_MAX_CHARS } from '../../run-safety-budgets.ts'
 import type { CodingProvePersonaInfo } from '../../verify/coding-prove/index.ts'
 import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-exchange-custody.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../verify/coding-prove/persona-aliases.ts'
-import type { EngineHttpResponse } from '../engine-contracts.ts'
+import { readRawCapture, type EngineHttpResponse } from '../engine-contracts.ts'
 import { normalizeOriginAllowlist, V9BrokerPolicyRejection } from '../broker-policy.ts'
 import { HostQuarantinedError } from '../host-timeout-breaker.ts'
 import { resolveV9RunBudget, type V9Option7ExecutionSeam, type V9Option7RunRef } from '../index.ts'
 import type { V9EngineHttpRequest } from '../live-egress.ts'
+import { projectExactScrubbedWireView } from '../live-wire-body.ts'
 import {
   createV9DurableTranscriptWriter,
   type Option7TurnEntry,
@@ -198,11 +203,18 @@ function classifyRefusal(err: unknown, origin: string): SeamBrokerRefusal | null
   return null
 }
 
-function toRuntimeResponse(res: EngineHttpResponse): RuntimeHttpResponse {
+/**
+ * The engine-facing response: projected from the transport's pre-heuristic raw capture through the shared exact-value
+ * scrub of the capture's persona secrets. A response without a capture keeps the transport's redacted view (counted).
+ */
+function toRuntimeResponse(st: BridgeState, res: EngineHttpResponse): RuntimeHttpResponse {
+  const hasRaw = readRawCapture(res) !== null
+  st.bump(hasRaw ? 'seam.raw_exact_scrub_projected' : 'seam.raw_capture_absent')
+  const view = projectExactScrubbedWireView(res)
   return {
-    status: res.status,
-    headers: { ...(res.headers ?? {}), [EXCHANGE_ID_HEADER]: res.exchangeId },
-    body: res.bodyText ?? '',
+    status: view.status,
+    headers: { ...(view.headers ?? {}), [EXCHANGE_ID_HEADER]: view.exchangeId },
+    body: view.bodyText ?? '',
   }
 }
 
@@ -248,12 +260,18 @@ function createSeamSend(
   const dispatch = async (
     requested: string,
     req: RuntimeHttpRequest,
-    singleHop: boolean,
+    proveHop: boolean,
     signal?: AbortSignal,
     custody?: ProveExchangeStamper,
   ): Promise<RuntimeHttpResponse> => {
     const url = new URL(req.url)
     if (req.skipOrigin) refuse(new SeamBrokerRefusal('SKIP_ORIGIN_UNSUPPORTED', url.origin, null))
+    // Prove-host hops are single-hop unless an explore hop opts in; a custody-stamped (proof) exchange never follows.
+    const follow = proveHop && req.followRedirects === true
+    if (follow && custody) {
+      throw new TypeError('coding-swarm seam bridge: a custody-stamped proof exchange is single-hop.')
+    }
+    if (follow) st.bump('broker.explore_follow_redirects')
     const persona = resolveSendPersona(personaIds, requested, url.origin, refuse)
     const anonymous = persona === ANONYMOUS_PERSONA
     // A timed-out prove round never starts a new wire write; an in-flight one settles and is drained by the host.
@@ -266,7 +284,7 @@ function createSeamSend(
       headers: { ...(req.headers ?? {}) },
       ...(req.body !== undefined ? { body: req.body } : {}),
       ...(anonymous ? {} : { principalId: persona }),
-      ...(singleHop ? { followRedirects: false } : {}),
+      ...(proveHop ? { followRedirects: follow } : {}),
       ...(custody ? { hostCustody: custody } : {}),
     }
     let res: EngineHttpResponse
@@ -278,7 +296,7 @@ function createSeamSend(
       throw err
     }
     st.visited.add(url.origin.toLowerCase())
-    return toRuntimeResponse(res)
+    return toRuntimeResponse(st, res)
   }
   return {
     send: (persona, req) => dispatch(persona, req, false),

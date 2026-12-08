@@ -26,6 +26,8 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { readdir, readFile, realpath } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type {
+  ExploreScriptInput,
+  ExploreScriptOutcome,
   KovoScanRuntime,
   ProofScriptInput,
   ProofScriptOutcome,
@@ -68,6 +70,7 @@ import { HostFactLog } from '../host-fact-log.ts'
 import { createKernel, type BoundKernel } from '../kernel/index.ts'
 import { normalizeRole, resolvePersonaIdentity, roleRank } from '../oracle-invariants.ts'
 import type { ImpactStep, RoleName } from '../oracle-invariants.ts'
+import { redactExactValues, type NamedSecret } from '../redact.ts'
 import {
   createFailoverLlmPort,
   LlmUpstreamHttpError,
@@ -279,6 +282,7 @@ export interface HostedKovoScanRuntime extends KovoScanRuntime {
   readonly kernel: KovoScanRuntime['kernel'] & {
     listOracles(): readonly string[]
     runProofScript(input: ProofScriptInput): Promise<ProofScriptOutcome>
+    runExploreScript(input: ExploreScriptInput): Promise<ExploreScriptOutcome>
   }
   /** Host-owned earned-completion ledger + quiescence barrier (C39), fed passively by every host port. */
   readonly coverage: HostedRuntimeCoveragePort
@@ -1055,6 +1059,8 @@ function createRuntimeKernelPort(deps: {
   return {
     listOracles: () => proveHost.listOracles(),
     runProofScript: input => proveHost.runProofScript(input),
+    // Zero-custody explore round (`kovo.round === 0`): never settles, never reaches the kernel or a finding.
+    runExploreScript: input => proveHost.runExploreScript(input),
     async prove(input) {
       bump('kernel.prove_calls')
       if (typeof input?.oracle !== 'string' || input.oracle.trim().length === 0) {
@@ -1155,6 +1161,25 @@ function collectCredentialNeedles(
     }
   }
   return [...needles]
+}
+
+/**
+ * The engine-facing response view: exact-value scrub of the configured persona credentials only (production seam
+ * `projectExactScrubbedWireView` parity), so target-returned CSRF tokens, JWTs and cookies stay readable.
+ */
+function personaSecretScrubber(
+  personasMap: Readonly<Record<string, RuntimePersonaWire>>,
+): (res: RuntimeHttpResponse) => RuntimeHttpResponse {
+  const secrets: NamedSecret[] = collectCredentialNeedles(personasMap).map(value => ({
+    value,
+    placeholder: '[redacted]',
+  }))
+  const scrub = (text: string): string => redactExactValues(text, secrets)
+  return res => ({
+    status: res.status,
+    headers: Object.fromEntries(Object.entries(res.headers).map(([k, v]) => [k, scrub(v)])),
+    body: scrub(res.body),
+  })
 }
 
 /** Default dialer: the canonical EgressGateway pinned to the in-scope origins (metadata blocked, manual redirects). */
@@ -1470,6 +1495,7 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     })
   const personasMap = opts.personas ?? {}
   const personaSummaries = buildPersonaSummaries(personasMap)
+  const agentView = personaSecretScrubber(personasMap)
   const counters = new Map<string, number>()
   const bump = (name: string, delta = 1): void => {
     counters.set(name, (counters.get(name) ?? 0) + delta)
@@ -1618,14 +1644,14 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
         continue
       }
 
-      return {
+      return agentView({
         status,
         headers: {
           ...res.respHeaders,
           [RUNTIME_EXCHANGE_ID_HEADER]: exchangeId,
         },
         body: res.body,
-      }
+      })
     }
     throw new Error(`broker exceeded redirect hop depth (${REDIRECT_HOP_DEPTH})`)
   }
@@ -1635,8 +1661,9 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     runId,
     targetOrigin: origin,
     allowedOrigins,
-    // Single-hop: a prove exchange never pairs hop-1's request with a followed hop's response.
-    send: (persona, req, signal) => send(persona, req, false, signal),
+    // Single-hop: a prove exchange never pairs hop-1's request with a followed hop's response. Only an explore hop may
+    // opt into `followRedirects` (the prove host refuses it under `--prove`); each followed hop is still recorded.
+    send: (persona, req, signal) => send(persona, req, req.followRedirects === true, signal),
     personas: personaSummaries,
     factLog,
     recordedIds,

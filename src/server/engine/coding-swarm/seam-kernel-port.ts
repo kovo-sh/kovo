@@ -9,8 +9,14 @@
  *                         ...); a sink rejection downgrades the outcome (fail closed).
  *   - RBAC premises    -> the run's live role-denial ledger (`getRoleDenialWitnesses`), as the hosted adapter does.
  *   - Rejected rounds  -> the run's lead tap (structured codes + host exchange ids only), never only a counter.
+ *   - `kovo.ws`        -> the seam's brokered WebSocket transport (`seam.v9WebSocketTransport`); a seam without one
+ *                         leaves `kovo.ws` failing closed (`coding_prove.ws.unavailable`).
+ *   - `runExploreScript` -> one zero-custody `kovo.round === 0` round on the same prove host: it never settles and never
+ *                         reaches `verifyFinding` / the `FindingSink`.
  */
 import type {
+  ExploreScriptInput,
+  ExploreScriptOutcome,
   KovoScanRuntime,
   ProofScriptInput,
   ProofScriptOutcome,
@@ -45,6 +51,7 @@ export type SeamProveSend = (
 export type SeamKernelPort = KovoScanRuntime['kernel'] & {
   listOracles(): readonly string[]
   runProofScript(input: ProofScriptInput): Promise<ProofScriptOutcome>
+  runExploreScript(input: ExploreScriptInput): Promise<ExploreScriptOutcome>
 }
 
 /** The bridge state the kernel port reads (run id, seam, counter sink). */
@@ -157,6 +164,7 @@ export function createSeamKernelPort(
 ): SeamKernelPort {
   const verifyFinding: SeamVerifyFinding = st.seam.swarmRuntime!.verifyFinding!
   const ledger = st.seam.swarmRuntime?.liveRoleDenialLedger ?? null
+  const wsTransport = st.seam.v9WebSocketTransport ?? null
   const proveHost = createCodingProveHost({
     runId: st.runId,
     targetOrigin: allowedOrigins[0]!,
@@ -167,9 +175,12 @@ export function createSeamKernelPort(
     ...(ledger ? { getRoleDenialWitnesses: filter => ledger.witnesses(filter) } : {}),
     onCounter: (name, delta) => st.bump(name, delta),
     onRejected: r => tapRoundRejection(st, r),
+    ...(wsTransport ? { sendWebsocket: wsTransport } : {}),
   })
   return {
     listOracles: () => proveHost.listOracles(),
+    // Zero custody, never settled: the outcome is returned as-is (no `verifyFinding`, no `FindingSink`).
+    runExploreScript: input => proveHost.runExploreScript(input),
     async prove(input: RuntimeProveInput): Promise<RuntimeProveResult> {
       st.bump('kernel.prove_calls')
       const out = await verifyFinding({
