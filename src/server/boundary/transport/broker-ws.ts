@@ -516,7 +516,12 @@ export abstract class BrokerWsBase extends BrokerRaceBase {
         if (!gqlPlanValid) {
           const reason = 'Invalid GraphQL-over-WebSocket subscription plan.'
           const path = req.pathAndQuery
-          const audit = { reason, method: 'WS', path, ...(personaHandle ? { persona: personaHandle } : {}) }
+          const audit = {
+            reason,
+            method: 'WS',
+            path,
+            ...(personaHandle ? { persona: personaHandle } : {}),
+          }
           this.auditDenied(grant, req.origin, audit, req.secrets)
           throw new BrokerDenied(reason)
         }
