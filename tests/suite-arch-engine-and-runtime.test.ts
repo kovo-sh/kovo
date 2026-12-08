@@ -703,6 +703,7 @@ describe('W2-A transport and broker pipeline', () => {
         ...base,
         protocol: 'ws',
         session: null,
+        graphqlWs: null,
         options: { headers: {}, sendMessages: [], maxFrames: 1, maxBytes: 1024, timeoutMs: 500, rejectUnauthorized: true },
       }
     } else if (ctx.protocol === 'h2') {
@@ -763,6 +764,7 @@ describe('W2-A transport and broker pipeline', () => {
               origin: 'https://app.w2a.example', pathAndQuery: '/path', personaHandle: null, originHeader: null,
               connected: true, upgradeStatus: 101, upgradeHeaders: {}, subprotocol: null, sentFrames: 0,
               receivedFrames: 0, totalBytes: 0, frames: [], closeCode: null, closeReason: null, error: null, durationMs: 1,
+              graphqlWs: null,
             }
           } else {
             ctx.result = { status: 200 } as ExchangeCtx['result']

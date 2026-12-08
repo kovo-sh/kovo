@@ -96,6 +96,14 @@ export function phase0PrepareRun(run: Phase0RunCtx): void {
   run.navigationEndpoints = 0
   run.authRequests = 0
   run.soft404Rejected = 0
+  run.graphqlWsTransport = {
+    conversations: 0,
+    acked: 0,
+    nextDelivered: 0,
+    truncatedFrames: 0,
+    truncatedBytes: 0,
+    outcomes: {},
+  }
   // Sensitivity-check accounting for inferred parameters (checked / passed / dropped as dead).
   const paramSensitivity = { checked: 0, passed: 0, dropped: 0 }
   run.paramSensitivity = paramSensitivity

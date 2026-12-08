@@ -416,6 +416,9 @@ export async function phase0BuildResult(run: Phase0RunCtx): Promise<Phase0ReconR
     ...(skippedDeadHosts.length > 0 ? { skippedDeadHosts } : {}),
     ...(edgeProtectedOrigins.length > 0 ? { edgeProtectedOrigins } : {}),
     ...(run.skippedBrowserNonHtml > 0 ? { skippedBrowserNonHtml: run.skippedBrowserNonHtml } : {}),
+    ...(run.graphqlWsTransport.conversations > 0
+      ? { graphqlWsTransport: run.graphqlWsTransport }
+      : {}),
     ...(truncations.length > 0 ? { truncations } : {}),
   })
   // Ledger + SPI surface (RouteGuardIR) land in `endpoints` BEFORE Phase-0 is marked complete.
