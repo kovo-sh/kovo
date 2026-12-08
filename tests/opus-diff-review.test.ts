@@ -53,6 +53,11 @@ else if (mode === 'shard' || mode === 'shardfail') {
   findings.push({ severity: 'P1', ruleId: 'R7', file: 'src/shared.ts', line: 1, proof: 'cross-shard duplicate' })
   out(findings.some((x) => x.severity === 'P0') ? 'BLOCK' : 'PASS', findings)
 }
+else if (mode === 'harness') {
+  const prompt = readFileSync(process.env.KOVO_REVIEW_PROMPT_FILE, 'utf8')
+  const mockOnly = prompt.includes('mock-only script & harness tests') && prompt.includes('tests/runner-dry.test.ts')
+  out(mockOnly ? 'BLOCK' : 'PASS', mockOnly ? [f('P0', 'R6', 'scripts/runner.mjs')] : [])
+}
 else if (mode === 'blame') {
   const files = execFileSync('git', ['diff', '--name-only', process.env.KOVO_REVIEW_BASE, process.env.KOVO_REVIEW_HEAD], { encoding: 'utf8' })
   if (files.split('\\n').includes('src/bad.ts')) out('BLOCK', [f('P0', 'R3', 'src/bad.ts')])
@@ -132,6 +137,17 @@ describe('opus-diff-review CLI', () => {
     for (const e of q) { assert.equal(e.type, 'P1_FINDING'); assert.equal(e.ruleId, 'R8'); assert.equal(e.base, env.base) }
   })
 
+  test('mock-only scripts/** harness tests block as an R6 P0 through the real CLI', (t) => {
+    const env = setup(t)
+    const files = { 'scripts/runner.mjs': 'export function main() { return 0 }\n', 'tests/runner-dry.test.ts': '// --dry-run only\n' }
+    env.commit(files, 'runner')
+    const r = env.run('harness')
+    assert.equal(r.code, 1)
+    assert.equal(r.out.verdict, 'BLOCK')
+    assert.deepEqual(r.out.files, ['scripts/runner.mjs'])
+    assert.deepEqual(r.out.blocking.map((b: { ruleId: string; file: string }) => [b.ruleId, b.file]), [['R6', 'scripts/runner.mjs']])
+  })
+
   test('Review-override trailer downgrades the matching rule and records an audit entry', (t) => {
     const env = setup(t)
     env.commit({ 'src/feature.ts': 'export const f = 1\n' }, 'feature\n\nReview-override: r2 protocol framing parser')
@@ -196,6 +212,22 @@ describe('opus-diff-review helpers', () => {
     assert.throws(() => odr.parseReviewOutput(JSON.stringify({ result: inner, is_error: true })), /error envelope/)
     assert.throws(() => odr.parseReviewOutput('{"verdict":"PASS","findings":[{"severity":"P0","ruleId":"R9"}]}'), /invalid ruleId/)
     assert.throws(() => odr.parseReviewOutput('{"verdict":"MAYBE","findings":[]}'), /missing verdict/)
+  })
+
+  test('reviewer prompt carries the blocking real-process harness rule under the R6 contract ID', () => {
+    const text: string = odr.HARNESS_REAL_PROCESS_RULE_TEXT
+    assert.match(text, /scripts\/\*\*/)
+    assert.match(text, /--dry-run/)
+    assert.match(text, /real-process test/)
+    assert.match(text, /< 5s/)
+    assert.match(text, /P0, report as ruleId "R6"/)
+    const prompt: string = odr.buildPrompt({ base: 'a'.repeat(40), head: 'b'.repeat(40), files: ['scripts/x.mjs'], diff: '' })
+    assert.equal(prompt.split(text).length, 2, 'harness rule rendered exactly once')
+    assert.ok(prompt.indexOf(text) < prompt.indexOf('Reply with STRICT JSON ONLY'), 'rule precedes the verdict contract')
+    const finding = { severity: 'P0', ruleId: 'R6', file: 'scripts/runner.mjs', line: 1, proof: 'tests only exercise --dry-run' }
+    const parsed = odr.parseReviewOutput(JSON.stringify({ verdict: 'BLOCK', findings: [finding] }))
+    assert.deepEqual(parsed.findings, [finding])
+    assert.equal(odr.applyOverrides(parsed.findings, []).verdict, 'BLOCK')
   })
 
   test('appendQueue keeps a bounded history', (t) => {
