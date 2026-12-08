@@ -18,6 +18,7 @@ import {
 } from '../src/server/verify/coding-prove/index.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
+const processEmitAtLoad = process.emit
 after(async () => {
   for (const fn of disposers.reverse()) {
     try {
@@ -834,6 +835,55 @@ describe('CodingProveHost expression evaluation and error classification', () =>
     assert.equal(scriptErr.confirmed, false)
     assert.equal(scriptErr.errorClass, 'script_error')
     assert.equal(scriptErr.failedStage, 'script_error')
+  })
+
+  it('contains floating script rejections as structured verdicts without a process unhandledRejection', async () => {
+    const srv = await startLoopback((_req, res) => {
+      res.writeHead(200).end('ok')
+    })
+    const rt = createKovoScanRuntime({ target: srv.origin })
+    disposers.push(() => rt.dispose())
+    {
+      const floatingScripts = [
+        `void Promise.reject(new Error('boom'));`,
+        `kovo.http('anonymous', { method: 'GET', url: 'http://127.0.0.1:1/offscope' });`,
+        `kovo.http('anonymous', { method: 'GET', url: '/' }).then(() => { throw new Error('late'); });`,
+        `(async () => { throw new TypeError('inner'); })();`,
+      ]
+      for (const script of floatingScripts) {
+        const out = await rt.kernel.runProofScript({ oracle: 'tenancy_canary', script })
+        assert.equal(out.confirmed, false, script)
+        assert.equal(out.errorClass, 'script_error', script)
+        assert.equal(out.failedStage, 'script_execution', script)
+        assert.equal(out.reasonCode, 'unhandled_script_rejection', script)
+      }
+
+      // A rejection observed later by the script (parallel fan-out) is handled, not a floating error.
+      const lateHandled = await rt.kernel.runProofScript({
+        oracle: 'tenancy_canary',
+        script: `
+          const p = kovo.http('anonymous', { method: 'GET', url: 'http://127.0.0.1:1/offscope' });
+          await kovo.http('anonymous', { method: 'GET', url: '/' });
+          await new Promise(r => kovo.http('anonymous', { method: 'GET', url: '/' }).then(r));
+          try { await p } catch {}
+        `,
+      })
+      assert.notEqual(lateHandled.reasonCode, 'unhandled_script_rejection')
+
+      // Never-settling script times out cleanly and leaves no pending timer behind.
+      const timedOut = await rt.kernel.runProofScript({
+        oracle: 'tenancy_canary',
+        timeoutMs: 60,
+        script: `await new Promise(() => {});`,
+      })
+      assert.equal(timedOut.errorClass, 'sandbox_timeout')
+      const timers = process.getActiveResourcesInfo().filter(r => r === 'Timeout')
+      assert.equal(timers.length, 0)
+      await new Promise(r => setImmediate(r))
+      await new Promise(r => setImmediate(r))
+    }
+    // Rejection interception is released with the last round (deterministic disposal).
+    assert.equal(process.emit, processEmitAtLoad)
   })
 })
 

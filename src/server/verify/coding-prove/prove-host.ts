@@ -53,6 +53,7 @@ import {
   type LiveDynamicDenialWitness,
 } from '../inline/live-dynamic-role-premises.ts'
 import proveDialectsRaw from './prove-dialects.data.json' with { type: 'json' }
+import { describeRejection, openVmRejectionScope } from './vm-rejection-scope.ts'
 import type { ExternalStaticTraversalWitness } from '../../boundary/external/index.ts'
 import {
   planProveWebsocket,
@@ -1656,7 +1657,7 @@ export class CodingProveHost {
     const kovoApi = Object.freeze({
       round,
       args: Object.freeze({ ...(input.args ?? {}) }),
-      http: async (
+      http: (
         persona: string,
         req: {
           readonly method?: string
@@ -1667,23 +1668,24 @@ export class CodingProveHost {
           readonly skipOrigin?: boolean
           readonly role?: string
         },
-      ) => {
-        if (typeof persona !== 'string' || persona.trim().length === 0) {
-          throw new TypeError('kovo.http requires a non-empty persona string')
-        }
-        if (!req || typeof req !== 'object' || typeof req.url !== 'string') {
-          throw new TypeError('kovo.http requires a request object with a url string')
-        }
-        const recorded = await this.dispatchExchange(state, persona, req)
-        const scrubbedBody = scrubMintedSecretsFromBody(recorded.responseBody, state)
-        return Object.freeze({
-          status: recorded.status,
-          headers: Object.freeze({ ...recorded.responseHeaders }),
-          body: scrubbedBody,
-          exchangeId: recorded.exchangeId,
-          json: () => tryParseJson(scrubbedBody),
-        })
-      },
+      ) =>
+        scope.run(async () => {
+          if (typeof persona !== 'string' || persona.trim().length === 0) {
+            throw new TypeError('kovo.http requires a non-empty persona string')
+          }
+          if (!req || typeof req !== 'object' || typeof req.url !== 'string') {
+            throw new TypeError('kovo.http requires a request object with a url string')
+          }
+          const recorded = await this.dispatchExchange(state, persona, req)
+          const scrubbedBody = scrubMintedSecretsFromBody(recorded.responseBody, state)
+          return Object.freeze({
+            status: recorded.status,
+            headers: Object.freeze({ ...recorded.responseHeaders }),
+            body: scrubbedBody,
+            exchangeId: recorded.exchangeId,
+            json: () => tryParseJson(scrubbedBody),
+          })
+        }),
       mint: (kind: ProveMintKind, mintOpts?: Record<string, unknown>) => {
         if (!ALLOWED_MINT_KINDS.has(kind)) {
           throw new TypeError(`kovo.mint: unsupported mint kind "${String(kind)}"`)
@@ -1736,26 +1738,27 @@ export class CodingProveHost {
           falseArm: rec.falseHandle,
         })
       },
-      ws: (req: CodingProveWsInput) => this.runWebsocket(req, state),
-      externalTraversal: async (req: CodingProveTraversalInput) => {
-        const witness = await runProveTraversal(this.targetOrigin, req, async (origin, path) => {
-          const ex = await this.dispatchExchange(state, 'anonymous', {
-            url: `${origin}${path}`,
-            role: 'anon',
+      ws: (req: CodingProveWsInput) => scope.run(() => this.runWebsocket(req, state)),
+      externalTraversal: (req: CodingProveTraversalInput) =>
+        scope.run(async () => {
+          const witness = await runProveTraversal(this.targetOrigin, req, async (origin, path) => {
+            const ex = await this.dispatchExchange(state, 'anonymous', {
+              url: `${origin}${path}`,
+              role: 'anon',
+            })
+            return {
+              status: ex.status,
+              headers: ex.responseHeaders,
+              body: ex.responseBody,
+              receivedAt: Date.now(),
+            }
           })
-          return {
-            status: ex.status,
-            headers: ex.responseHeaders,
-            body: ex.responseBody,
-            receivedAt: Date.now(),
-          }
-        })
-        state.traversals.push(witness)
-        return Object.freeze({
-          differentialHeld: witness.differentialHeld,
-          rejections: [...witness.rejections],
-        })
-      },
+          state.traversals.push(witness)
+          return Object.freeze({
+            differentialHeld: witness.differentialHeld,
+            rejections: [...witness.rejections],
+          })
+        }),
       defer: (fn: unknown) => {
         if (typeof fn !== 'function') {
           throw new TypeError('kovo.defer requires a function')
@@ -1779,7 +1782,6 @@ export class CodingProveHost {
     sandbox.Set = Set
     sandbox.RegExp = RegExp
     sandbox.Date = Date
-    sandbox.Promise = Promise
     sandbox.Error = Error
     sandbox.TypeError = TypeError
     sandbox.encodeURIComponent = encodeURIComponent
@@ -1790,6 +1792,8 @@ export class CodingProveHost {
     const vmContext = createContext(sandbox, {
       codeGeneration: { strings: false, wasm: false },
     })
+    // Floating script rejections stay attributable to this round's realm and never crash the host.
+    const scope = openVmRejectionScope(vmContext)
 
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
@@ -1811,7 +1815,18 @@ export class CodingProveHost {
           )
         }, timeoutMs)
       })
-      await Promise.race([runPromise, timeoutPromise])
+      await Promise.race([runPromise.then(() => scope.drain()), timeoutPromise])
+      const floating = scope.unhandled()
+      if (floating) {
+        return {
+          confirmed: false,
+          pathTemplate: this.inferPathTemplate(input, state.exchanges),
+          failedStage: 'script_execution',
+          reasonCode: 'unhandled_script_rejection',
+          errorClass: 'script_error',
+          hint: `Unawaited promise rejected: ${describeRejection(floating.reason)}; await every kovo.* call`,
+        }
+      }
     } catch (err) {
       const pathTemplate = this.inferPathTemplate(input, state.exchanges)
       const msg = err instanceof Error ? err.message : String(err)
@@ -1852,6 +1867,7 @@ export class CodingProveHost {
           // Deferred cleanup errors never mask the verification verdict.
         }
       }
+      scope.close()
     }
 
     const gate = traversalPreGate(state.traversals)
