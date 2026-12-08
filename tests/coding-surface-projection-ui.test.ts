@@ -1178,7 +1178,7 @@ describe('projectCodingSurface priority hints', () => {
     assert.throws(() => readCodingSurface(input.outDir), /is not a kovo.git-priority-hints\/v1/)
   })
 
-  it('redacts priority docs value-wise: escaped quotes and JSON-token persona secrets keep valid, typed JSON', async () => {
+  it('redacts priority docs structurally: escaped quotes and JSON-token persona secrets keep valid JSON', async () => {
     const quoted = 'const password = "secret-val";'
     const input = surfaceInput({
       personas: [
@@ -1202,7 +1202,8 @@ describe('projectCodingSurface priority hints', () => {
       advisory: unknown
       leads: { advisoryId: unknown; score: unknown; missingFixTokens: string[] }[]
     }
-    assert.equal(doc.advisory, true)
+    // Shared redactJsonValue: a boolean leaf equal to a persona secret becomes the placeholder; null stays typed.
+    assert.equal(doc.advisory, '[redacted]')
     assert.equal(doc.leads[0]?.advisoryId, null)
     assert.equal(typeof doc.leads[0]?.score, 'number')
     const [assignment, escaped] = doc.leads[0]?.missingFixTokens ?? []
