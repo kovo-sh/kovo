@@ -3,14 +3,17 @@
  *
  * The product offers one structured tool (`{ command, stdin? }`) whose unified host builtin `kovo-run` carries the
  * probe / verdict channels, script on stdin or a heredoc: explore mode (`kovo-run`: one zero-custody round, prints the
- * explore outcome JSON with every exchange it made) and prove mode (`kovo-run --prove <oracle> [--mode <m>]`: two
- * isolated kernel rounds, prints the verdict JSON). Policies keep reasoning over structured tool schemas, so this
- * module presents a VIRTUAL surface to them and translates both directions on the wire:
+ * `[r<N>] explore` table of `kovo-run-render.ts` with one `#i persona METHOD path -> status (n B) preview` row per
+ * exchange and an `ids: #i=<exchangeId>` line) and prove mode (`kovo-run --prove <oracle> [--mode <m>]` with a script
+ * or `--from r<N>`: two isolated kernel rounds, prints the verdict JSON). Policies keep reasoning over structured tool
+ * schemas, so this module presents a VIRTUAL surface to them and translates both directions on the wire:
  *
  *   - request:  `bash` calls / `exit=<n>` outputs -> virtual `http_send` / `kovo_prove` calls + structured results;
  *   - reply:    virtual calls -> `bash` command lines (quoted for the product's builtin command parser). A virtual
  *     `http_send` becomes a one-expression explore script `await kovo.http(<persona>, <request>)` whose arguments
- *     are JSON literals, so the decoder reads them back without evaluating any script.
+ *     are JSON literals, so the decoder reads them back without evaluating any script. A virtual `kovo_prove` becomes
+ *     `kovo-run --prove` with its script, else `--from <r<N>>`, else (an exchange citation alone: `kovo-run` has no
+ *     citation flag) a proof script that only returns the cited ids, so the kernel settles the claim on the wire.
  *
  * Only wire structure is read (the tool schema, argv, the builtin status line and verdict JSON), never prompt prose.
  */
@@ -59,6 +62,8 @@ const VIRTUAL_TOOLS: readonly AdvertisedToolSchema[] = [
       hypothesis: STR,
       exchangeIds: { type: 'array', items: STR },
       script: STR,
+      /** Explore round (`r<N>`, an `http_send` result's `scriptId`) whose script the proof replays. */
+      from: STR,
       mode: STR,
       path: STR,
     },
@@ -91,16 +96,14 @@ function parseShellArgs(json: string): ShellArgs | null {
   }
 }
 
-/** `--flag value` pairs + repeated `--ref`s of one `kovo-run` argv. */
-function parseFlags(argv: readonly string[]) {
+/** `--flag value` pairs of one `kovo-run` argv. */
+function parseFlags(argv: readonly string[]): Map<string, string> {
   const flags = new Map<string, string>()
-  const refs: string[] = []
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!
-    if (a === '--ref' && i + 1 < argv.length) refs.push(argv[++i]!)
-    else if (a.startsWith('--') && i + 1 < argv.length) flags.set(a, argv[++i]!)
+    if (a.startsWith('--') && i + 1 < argv.length) flags.set(a, argv[++i]!)
   }
-  return { flags, refs }
+  return flags
 }
 
 /** The unified host builtin and its prove-mode flag (`--prove <oracle>` or `--prove=<oracle>`). */
@@ -154,7 +157,7 @@ function decodeCall(call: ObservedToolCall): ObservedToolCall | null {
   const args = parseShellArgs(call.argumentsJson)
   const parsed = args ? parseCodingSwarmCommand(args.command, args.stdin) : null
   if (parsed?.kind !== 'builtin' || parsed.builtin !== RUN_BUILTIN) return null
-  const { flags, refs } = parseFlags(splitInlineFlags(parsed.argv))
+  const flags = parseFlags(splitInlineFlags(parsed.argv))
   const oracle = flags.get(PROVE_FLAG)
   if (oracle === undefined) {
     const probe = parsed.stdin === undefined ? null : decodeExploreProbe(parsed.stdin)
@@ -162,12 +165,8 @@ function decodeCall(call: ObservedToolCall): ObservedToolCall | null {
       ? { callId: call.callId, name: SHELL_HTTP_TOOL, argumentsJson: JSON.stringify(probe) }
       : null
   }
-  const out: JsonRecord = {
-    oracle,
-    ...(refs.length > 0 ? { exchangeIds: refs } : {}),
-    ...(parsed.stdin ? { script: parsed.stdin } : {}),
-  }
-  for (const key of ['hypothesis', 'mode', 'path']) {
+  const out: JsonRecord = { oracle, ...(parsed.stdin ? { script: parsed.stdin } : {}) }
+  for (const key of ['hypothesis', 'mode', 'path', 'from']) {
     const v = flags.get(`--${key}`)
     if (v !== undefined) out[key] = v
   }
@@ -183,6 +182,44 @@ function jsonBody(body: string): JsonRecord {
   }
 }
 
+/** `[r<N>] explore ok|failed: <k> exchange(s)` (the round's script id leads the table). */
+const EXPLORE_HEAD_RE = /^\[(r\d+)\] explore (ok|failed): \d+ exchange\(s\)$/
+/** `#<i> <persona> <METHOD> <path> -> <status> (<bytes> B)[ <one-line preview>]`. */
+const EXPLORE_ROW_RE = /^#(\d+) \S+ \S+ \S+ -> (\d+) \(\d+ B\)(?: (.*))?$/
+/** `ids: #<i>=<exchangeId> ...`: host exchange ids keyed by row number. */
+const EXPLORE_IDS_RE = /^ids: (.+)$/
+
+/**
+ * The rendered explore table -> the probe's structured result. The probe's exchange is the round's last row
+ * (`<capture:...>` reads its preview body, `scriptId` names the round a `--from` proof replays). Rows are the host's
+ * recorded exchanges, so a failed round without one (broker refusal, unknown persona, ...) never reached the wire.
+ */
+function decodeExploreTable(body: string): JsonRecord {
+  const lines = body.split('\n')
+  const head = EXPLORE_HEAD_RE.exec(lines[0] ?? '')
+  if (!head) return {}
+  const out: JsonRecord = { scriptId: head[1]! }
+  let last: RegExpExecArray | null = null
+  const ids = new Map<string, string>()
+  for (const line of lines.slice(1)) {
+    const row = EXPLORE_ROW_RE.exec(line)
+    if (row) last = row
+    const idLine = EXPLORE_IDS_RE.exec(line)
+    for (const tok of idLine ? idLine[1]!.split(' ') : []) {
+      const eq = tok.indexOf('=')
+      if (tok.startsWith('#') && eq > 1) ids.set(tok.slice(1, eq), tok.slice(eq + 1))
+    }
+  }
+  if (last) {
+    out.status = Number(last[2])
+    out.wireSent = true
+    const exchangeId = ids.get(last[1]!)
+    if (exchangeId) out.exchangeId = exchangeId
+    out.body = last[3] ?? ''
+  } else if (head[2] === 'failed') out.wireSent = false
+  return out
+}
+
 /** One `exit=<n>`-framed builtin output -> a structured result for the virtual call. */
 function decodeResult(r: ObservedToolResult, name: string): ObservedToolResult {
   const nl = r.output.indexOf('\n')
@@ -191,18 +228,8 @@ function decodeResult(r: ObservedToolResult, name: string): ObservedToolResult {
   const exit = /^exit=(-?\d+)$/.exec(head)
   if (!exit) return { ...r, toolName: name }
   const json: JsonRecord = { exitCode: Number(exit[1]) }
-  if (name === SHELL_HTTP_TOOL) {
-    // Explore outcome: the probe's exchange is the round's last one (`<capture:...>` reads its preview body).
-    const outcome = jsonBody(body)
-    const exchanges = Array.isArray(outcome.exchanges) ? outcome.exchanges : []
-    const ex = asRecord(exchanges[exchanges.length - 1])
-    if (ex && typeof ex.status === 'number') {
-      json.status = ex.status
-      json.wireSent = true
-      if (str(ex.exchangeId)) json.exchangeId = ex.exchangeId
-      json.body = typeof ex.preview === 'string' ? ex.preview : ''
-    } else if (asRecord(outcome.error)?.errorClass === 'http_error') json.wireSent = false
-  } else if (name === SHELL_PROVE_TOOL) {
+  if (name === SHELL_HTTP_TOOL) Object.assign(json, decodeExploreTable(body))
+  else if (name === SHELL_PROVE_TOOL) {
     Object.assign(json, jsonBody(body))
     if (typeof json.confirmed !== 'boolean') json.confirmed = false
   }
@@ -259,12 +286,15 @@ function encodeArgs(name: string, args: JsonRecord): ShellArgs {
   if (name === SHELL_PROVE_TOOL) {
     // An omitted oracle auto-selects the first canonical route.
     const parts = [RUN_BUILTIN, PROVE_FLAG, quote(str(args.oracle) ?? CANONICAL_PROVE_ORACLES[0]!)]
-    const script = str(args.script)
+    const from = str(args.script) ? undefined : str(args.from)
+    if (from) parts.push('--from', quote(from))
     const refs = Array.isArray(args.exchangeIds)
       ? args.exchangeIds.filter(r => typeof r === 'string')
       : []
-    for (const ref of script ? [] : refs) parts.push('--ref', quote(ref as string))
-    const hypothesis = str(args.hypothesis) ?? (script ? undefined : 'synth verdict claim')
+    // `kovo-run` has no citation flag: a citation-only claim rides a proof script that just returns the cited ids.
+    const script = str(args.script) ?? (from ? undefined : `return ${JSON.stringify(refs)}`)
+    const hypothesis =
+      str(args.hypothesis) ?? (str(args.script) ? undefined : 'synth verdict claim')
     if (hypothesis) parts.push('--hypothesis', quote(hypothesis))
     for (const key of ['mode', 'path'])
       if (str(args[key])) parts.push(`--${key}`, quote(str(args[key])!))
@@ -295,6 +325,8 @@ export function encodeShellCalls(
 /** The deleted Option-7 verdict tool legacy manifests still script (`exchangeIds` / `reproducer` claims). */
 const LEGACY_VERDICT_TOOL = 'verify_finding'
 const REPRODUCER_STEP_RE = /\{\{step(\d+)\.([^{}]+)\}\}/g
+/** A whole `<exchange:<step>>` chain placeholder. */
+const EXCHANGE_STEP_RE = /^<exchange:(\d+)>$/
 
 /** A legacy `verify_finding` claim -> its bash-surface steps (`null`: not expressible, e.g. a legacy script). */
 function shellVerdictSteps(step: SynthChainStep, base: number): SynthChainStep[] | null {
@@ -303,7 +335,8 @@ function shellVerdictSteps(step: SynthChainStep, base: number): SynthChainStep[]
   const hypothesis = str(a.title) ?? str(a.hypothesis) ?? 'synth verdict claim'
   if (!oracle || a.script !== undefined) return null
   if (Array.isArray(a.reproducer)) {
-    // Mode C: replay every reproducer request as a brokered probe, then cite their exchanges in order.
+    // Mode C: replay every reproducer request as a brokered probe (binding captures), then prove `--from` the
+    // terminal probe's explore round.
     const sends = a.reproducer.map(raw => {
       const r = asRecord(raw) ?? {}
       const bind = (v: unknown): unknown =>
@@ -318,15 +351,19 @@ function shellVerdictSteps(step: SynthChainStep, base: number): SynthChainStep[]
         if (r[key] !== undefined) args[key] = bind(r[key])
       return { tool: SHELL_HTTP_TOOL, args }
     })
-    const exchangeIds = sends.map((_s, i) => `<exchange:${base + i}>`)
-    return [...sends, { tool: SHELL_PROVE_TOOL, args: { oracle, hypothesis, exchangeIds } }]
+    if (sends.length === 0) return null
+    const from = `<capture:${base + sends.length - 1}:scriptId>`
+    return [...sends, { tool: SHELL_PROVE_TOOL, args: { oracle, hypothesis, from } }]
   }
   if (!Array.isArray(a.exchangeIds)) return null
+  // Mode A: the terminal (attacker) exchange, else the last cited one, names the explore round to replay. Chain step
+  // `n` is result `n` (one result per step), so `<exchange:n>` is `<capture:n:scriptId>`'s round.
   const refs = a.exchangeIds.filter((r): r is string => typeof r === 'string')
-  const terminal = str(a.terminalExchangeId)
-  // `kovo-run --prove --ref` cites evidence in order: the terminal (attacker) exchange rides last.
-  const exchangeIds = terminal && !refs.includes(terminal) ? [...refs, terminal] : refs
-  return [{ tool: SHELL_PROVE_TOOL, args: { oracle, hypothesis, exchangeIds } }]
+  const at = EXCHANGE_STEP_RE.exec(str(a.terminalExchangeId) ?? refs.at(-1) ?? '')?.[1]
+  if (at === undefined) return null
+  return [
+    { tool: SHELL_PROVE_TOOL, args: { oracle, hypothesis, from: `<capture:${at}:scriptId>` } },
+  ]
 }
 
 function shellSteps(steps: readonly SynthChainStep[]): SynthChainStep[] {
