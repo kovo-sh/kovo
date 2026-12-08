@@ -324,9 +324,3 @@ export function bindRunFunnelLedger(
     },
   }
 }
-
-/** The run's bound funnel ledger, or `null` when unbound / torn down / storage has no SQLite handle. */
-export function runFunnelLedger(runId: string): RunFunnelLedgerRepository | null {
-  const scope = runId.trim() ? liveRunScope(runId) : undefined
-  return (scope && ledgersByScope.get(scope)) ?? null
-}

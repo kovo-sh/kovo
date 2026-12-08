@@ -1,45 +1,24 @@
 /**
  * C29 W0A swarm scheduling primitives (pure, hermetic, `$0` LLM):
- *   (b) finite work-class turn leases, the single progress renewal, the non-confirming verify breaker and wind-down;
- *   (c) burn-rate pacer widens 16 -> 32 while spend lags, never past the LLM concurrency governor limit;
+ *   (b) finite work-class turn leases;
  *   (d) resource-grouped Autorize coalescing packs 4-8 operations per unit without dropping any dossier;
  *   (e) the asset pool width never short-circuits on an internally scaled `run.workerConcurrency`.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { maxWorkerConcurrency } from '../src/domain.ts'
-import { LLM_CONCURRENCY_GOVERNOR_BOUNDS } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
 import {
-  CODE_AUDITOR_POOL_BOUNDS,
   SWARM_AUTORIZE_COALESCE,
-  SWARM_BURN_RATE_PACER,
   SWARM_WORK_CLASS_LEASES,
 } from '../src/server/core/budgets/run-safety-budgets-swarm.ts'
-import { resolveCodeAuditorUsdCeiling } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
 import {
-  CODE_AUDITOR_SCHEDULER_BOUNDS,
-  missionUsdCap,
-  missionWorkerCap,
-} from '../src/server/engine/code-auditor-scheduler.ts'
-import { buildAppKnowledgeIndex } from '../src/server/engine/app-knowledge-index.ts'
-import { runSwarm } from '../src/server/engine/swarm-coordinator.ts'
-import {
-  AUTORIZE_UNIT_COALESCE_GROUPS,
   autorizeResourcePrefix,
   autorizeUnitModuleOf,
-  isAutorizeUnitModule,
   planAutorizeWorkUnits,
+  SWARM_AUTORIZE_UNIT_PREFIX,
 } from '../src/server/engine/autorize-handoff.ts'
 import type { AutorizeAnomalyDossier } from '../src/server/engine/autorize-dossier.ts'
-import { resolveBurnRatePoolWidth } from '../src/server/engine/swarm-lane-scheduler.ts'
-import {
-  advanceTurnLease,
-  createTurnLeaseState,
-  evaluateTurnLease,
-  resolveWorkClassLease,
-  turnLeaseLimit,
-  type TurnLeaseState,
-} from '../src/server/engine/swarm-turn-leases.ts'
+import { resolveWorkClassLease } from '../src/server/engine/swarm-turn-leases.ts'
 import {
   resolveV9AssetConcurrency,
   sessionAssetSurface,
@@ -63,143 +42,6 @@ describe('finite work-class turn leases', () => {
       assert.equal(lease.baseTurns, turns, JSON.stringify(u))
       assert.equal(lease.maxTurns, turns + L.progressRenewalTurns)
     }
-  })
-
-  it('exhausts at the base lease; grants exactly one progress renewal', () => {
-    const run = (s: TurnLeaseState, turns: number): TurnLeaseState => {
-      for (let i = 0; i < turns; i++) s = advanceTurnLease(s, { kind: 'turn' })
-      return s
-    }
-    let s = run(
-      createTurnLeaseState({ module: 'autorize/rest/op' }),
-      SWARM_WORK_CLASS_LEASES.autorize,
-    )
-    assert.deepEqual(evaluateTurnLease(s, {}), {
-      action: 'yield',
-      reason: 'lease_exhausted',
-      turnsRemaining: 0,
-    })
-    s = run(createTurnLeaseState({ module: 'bp/b1' }), 5)
-    s = advanceTurnLease(s, { kind: 'verify', confirmed: true })
-    s = advanceTurnLease(s, { kind: 'verify', confirmed: true })
-    assert.equal(
-      turnLeaseLimit(s),
-      SWARM_WORK_CLASS_LEASES.bp + SWARM_WORK_CLASS_LEASES.progressRenewalTurns,
-    )
-    s = run(s, turnLeaseLimit(s) - 6)
-    assert.equal(evaluateTurnLease(s).action, 'continue')
-    s = run(s, 1)
-    assert.equal(evaluateTurnLease(s, {}).reason, 'lease_exhausted')
-    const stale = advanceTurnLease(createTurnLeaseState({ module: 'bp/b2' }), {
-      kind: 'verify',
-      confirmed: false,
-    })
-    assert.equal(stale.renewed, false, 'a non-confirming verdict is not progress')
-  })
-
-  it('trips the non-confirming verify breaker; a confirmation resets it; wind-down preempts at 80%', () => {
-    let s = createTurnLeaseState({ module: 'hyp/xss/c', structuralPriorityTier: 16 })
-    for (let i = 0; i < SWARM_WORK_CLASS_LEASES.maxConsecutiveNonConfirmingVerify - 1; i++)
-      s = advanceTurnLease(s, { kind: 'verify', confirmed: false })
-    assert.equal(evaluateTurnLease(s).action, 'continue')
-    const reset = advanceTurnLease(s, { kind: 'verify', confirmed: true })
-    assert.equal(reset.consecutiveNonConfirmingVerify, 0)
-    s = advanceTurnLease(s, { kind: 'verify', confirmed: false })
-    assert.equal(evaluateTurnLease(s).reason, 'non_confirming_verify_breaker')
-    const fresh = createTurnLeaseState({ role: 'scout' })
-    assert.equal(evaluateTurnLease(fresh, { runElapsedFraction: 0.79 }).action, 'continue')
-    assert.equal(evaluateTurnLease(fresh, { runElapsedFraction: 0.8 }).reason, 'wind_down')
-  })
-})
-
-describe('burn-rate pool pacer', () => {
-  const base = {
-    baseWidth: 16,
-    budgetUsd: 8,
-    windowMs: 30 * 60_000,
-    throttleRate: 0,
-    governorLimit: LLM_CONCURRENCY_GOVERNOR_BOUNDS.initialLimit,
-  }
-  it('widens 16 -> 32 while spend lags, pinned at the pacer max inside the governor', () => {
-    let width = 16
-    const seen: number[] = []
-    for (let minute = 1; minute <= 6; minute++) {
-      const r = resolveBurnRatePoolWidth({
-        ...base,
-        currentWidth: width,
-        spentUsd: 0.01,
-        elapsedMs: minute * 60_000,
-      })
-      assert.ok(r.width <= LLM_CONCURRENCY_GOVERNOR_BOUNDS.initialLimit)
-      width = r.width
-      seen.push(width)
-    }
-    assert.deepEqual(seen, [20, 24, 28, 32, 32, 32])
-    assert.equal(SWARM_BURN_RATE_PACER.maxWidth, maxWorkerConcurrency)
-    const pinned = resolveBurnRatePoolWidth({
-      ...base,
-      currentWidth: 32,
-      spentUsd: 0,
-      elapsedMs: 60_000,
-    })
-    assert.equal(pinned.clampedBy, 'max_width')
-  })
-
-  it('never exceeds a narrowed governor; shrinks on throttling or overspend; holds at T=0', () => {
-    const capped = resolveBurnRatePoolWidth({
-      ...base,
-      governorLimit: 22,
-      currentWidth: 20,
-      spentUsd: 0,
-      elapsedMs: 600_000,
-    })
-    assert.deepEqual([capped.width, capped.clampedBy], [22, 'governor'])
-    const throttled = resolveBurnRatePoolWidth({
-      ...base,
-      currentWidth: 28,
-      spentUsd: 0,
-      elapsedMs: 600_000,
-      throttleRate: 0.02,
-    })
-    assert.deepEqual([throttled.width, throttled.reason], [24, 'throttled'])
-    const floor = resolveBurnRatePoolWidth({
-      ...base,
-      currentWidth: 16,
-      spentUsd: 0,
-      elapsedMs: 600_000,
-      throttleRate: 1,
-    })
-    assert.equal(floor.width, 16)
-    const ahead = resolveBurnRatePoolWidth({
-      ...base,
-      currentWidth: 24,
-      spentUsd: 7,
-      elapsedMs: 600_000,
-    })
-    assert.deepEqual([ahead.width, ahead.reason], [20, 'ahead'])
-    const start = resolveBurnRatePoolWidth({ ...base, currentWidth: 16, spentUsd: 0, elapsedMs: 0 })
-    assert.deepEqual([start.width, start.reason], [16, 'on_pace'])
-  })
-})
-
-describe('C29/C30 central budgets', () => {
-  it('code auditor pool: the CAM scheduler reads the registered bounds (one registry)', () => {
-    const b = CODE_AUDITOR_POOL_BOUNDS
-    const s = CODE_AUDITOR_SCHEDULER_BOUNDS
-    assert.deepEqual(
-      [s.minWorkers, s.maxWorkers, s.missionGovernorShare, s.missionMaxTurns, s.coverageRatio],
-      [b.minSlots, b.maxSlots, b.governorShare, b.missionMaxTurns, b.missionMinReadFraction],
-    )
-    assert.equal(missionWorkerCap(undefined), b.minSlots)
-    assert.equal(missionWorkerCap(1_000), b.maxSlots)
-    assert.equal(missionUsdCap(8), resolveCodeAuditorUsdCeiling(8).ceilingUsd)
-    assert.equal(missionUsdCap(Number.POSITIVE_INFINITY), Number.POSITIVE_INFINITY)
-  })
-
-  it('code auditor Flash USD ceiling scales with the run budget; unbudgeted is unbounded', () => {
-    assert.equal(resolveCodeAuditorUsdCeiling(8).ceilingUsd, 3.2)
-    assert.equal(resolveCodeAuditorUsdCeiling(undefined).ceilingUsd, Number.POSITIVE_INFINITY)
-    assert.equal(resolveCodeAuditorUsdCeiling(Number.NaN).source, 'unbudgeted')
   })
 })
 
@@ -259,7 +101,7 @@ describe('resource-grouped Autorize unit coalescing', () => {
     for (const u of units) {
       const ops = (u.brief ?? '').split('\n').filter(l => l.startsWith('## ')).length
       assert.ok(ops >= lo && ops <= hi, `${u.module}: ${ops} ops`)
-      assert.ok(isAutorizeUnitModule(u.module))
+      assert.ok(u.module.startsWith(SWARM_AUTORIZE_UNIT_PREFIX))
       assert.equal(u.module.split('/')[1], u.module.includes('/trpc/') ? 'trpc' : 'rest')
       assert.ok(u.brief?.includes('Turn lease: 16 turns (autorize)'))
     }
@@ -277,33 +119,6 @@ describe('resource-grouped Autorize unit coalescing', () => {
       units.map(u => u.module),
       'every multi-op unit is reported once',
     )
-  })
-
-  it('the swarm coordinator emits one autorize_groups_created event per coalesced unit', async () => {
-    const ds = Array.from({ length: 6 }, (_, i) => dossier('rest', 'GET', `/api/coal/:id/s${i}`))
-    const events: Array<[string, Readonly<Record<string, unknown>>]> = []
-    let turns = 0
-    await runSwarm({
-      runId: 'run_autorize_coalesce_seam',
-      origins: [ORIGIN],
-      routes: [],
-      knowledge: buildAppKnowledgeIndex({ routes: [] }),
-      autorizeDossiers: ds,
-      driver: async req => ({
-        actions: [{ tool: 'complete', callId: `c_${req.workerId}`, reason: 'done' }],
-      }),
-      executeTool: async () => '{"ok":true}',
-      transcript: {
-        recordTurn: () => void (turns += 1),
-        flush: async () => undefined,
-        turnsWritten: () => turns,
-      },
-      maxTotalTurns: 50,
-      onEvent: (kind, detail) => void events.push([kind, detail]),
-    })
-    const groups = events.filter(([k]) => k === AUTORIZE_UNIT_COALESCE_GROUPS).map(([, d]) => d)
-    assert.equal(groups.length, 1)
-    assert.equal(groups[0]!.operations, 6)
   })
 
   it('keeps the legacy single-op unit for a lone operation (streamed dossiers)', () => {

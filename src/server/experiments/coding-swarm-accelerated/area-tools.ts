@@ -19,7 +19,7 @@ import type {
   RuntimeHttpRequest,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
-import type { SwarmFloorLedger } from '../swarm-shared.ts'
+import type { SwarmFloorLedger } from '../../engine/coding-swarm/swarm-floor.ts'
 import type { AreaFamily, SeederRuntime } from './surface-seeder.ts'
 
 /** Structural extension of `KovoScanRuntime` satisfied by the hosted runtime without importing `app/`. */

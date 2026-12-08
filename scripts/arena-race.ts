@@ -77,13 +77,13 @@ import {
 import type { RuntimePersonaWire } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import '../src/server/experiments/coding-swarm-accelerated/index.ts'
 import '../src/server/experiments/coding-swarm-high-coord/index.ts'
-import '../src/server/experiments/coding-swarm-minimal/index.ts'
 import '../src/server/experiments/lead-coordinator/index.ts'
 import {
   listExperimentEngines,
   registerExperimentEngine,
   resolveExperimentEngine,
 } from '../src/server/experiments/registry.ts'
+import { codingSwarmEngine } from '../src/server/engine/coding-swarm/minimal-engine.ts'
 import { formatExperimentsReport, validateExperimentsDir } from './check-experiments.ts'
 import {
   evaluateSmokeLiveness,
@@ -101,6 +101,22 @@ interface WarmFarmTopologyLib {
 export { buildScoreRows, formatArenaScorecard, type ArenaScoreRow } from './lib/arena-scoring.ts'
 
 export const DEFAULT_ENGINE_ID = 'default'
+
+// The graduated production coding swarm keeps its arena slug so it still races the remaining challengers in-process
+// (the registry only admits `experimental` arms; the engine itself is the production `codingSwarmEngine`).
+registerExperimentEngine(
+  {
+    id: codingSwarmEngine.id,
+    owner: 'c38-cutover',
+    createdAt: '2026-12-08T00:00:00Z',
+    hypothesis:
+      'Graduated (C38 W3): the production coding swarm, raced in-process against challengers.',
+    winMetric: 'kernel-confirmed findings per USD at 0 clean-twin FP',
+    killCriterion: 'any clean-twin FP',
+    status: 'graduating',
+  },
+  Object.freeze({ id: codingSwarmEngine.id, experimental: true, run: codingSwarmEngine.run }),
+)
 const DEFAULT_BUDGET_USD = 4
 const ROOT = resolve(fileURLToPath(import.meta.url), '../..')
 

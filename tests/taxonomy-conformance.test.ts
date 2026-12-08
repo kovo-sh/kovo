@@ -4,7 +4,6 @@
  * Cross-checks all live vulnerability taxonomy tables read-only without introducing a single-source
  * refactor yet (`cq-10` remains decoupled):
  *   - `CWE_TO_RECEIPT_CLASS` (`src/server/floor-recipe-engine.ts`)
- *   - `SEVERITY_BY_CLASS` (`src/server/floor-recipe-engine.ts`)
  *   - `IMPACT_CLASS_CWES` (`src/server/oracle-invariants.ts`)
  *   - `cweFamilyForReceiptClass` (`src/server/exec-verify.ts`)
  *   - `inferInjectionFamily` (`src/server/verify-claims.ts`)
@@ -40,12 +39,11 @@ import {
   agentProofAttribution,
   bindConfirmedFindingIdentity,
   cweFamilyForReceiptClass,
-  deriveSeverityBandForClass,
   isCweConsistentWithReceiptClass,
   isSensitiveRepoEntry as execVerifyIsSensitiveRepoEntry,
   isSensitiveRepoRelativePath as execVerifyIsSensitiveRepoRelativePath,
 } from '../src/server/verify/inline/exec-verify.ts'
-import { CWE_TO_RECEIPT_CLASS, SEVERITY_BY_CLASS, receiptVulnClassFor } from '../src/server/verify/floor/floor-recipe-engine.ts'
+import { CWE_TO_RECEIPT_CLASS, receiptVulnClassFor } from '../src/server/verify/floor/floor-recipe-engine.ts'
 import {
   IMPACT_CLASS_CWES,
   classifyBoundaryClaim,
@@ -154,7 +152,7 @@ function collectCrossTableDisagreements(): string[] {
 
   // 4. OWASP coverage category projection vs exec-verify category
   const distinctClasses = [
-    ...new Set([...Object.values(CWE_TO_RECEIPT_CLASS), ...Object.keys(SEVERITY_BY_CLASS)]),
+    ...new Set(Object.values(CWE_TO_RECEIPT_CLASS)),
   ].sort()
   for (const cls of distinctClasses) {
     const owasp = categoryToOwaspCoverageCategory(cls)
@@ -637,14 +635,6 @@ test('R2-15 severity derivation + IMMUTABLE_CONFIRMED_FINDING_FIELDS includes se
     'IMMUTABLE_CONFIRMED_FINDING_FIELDS must include severity',
   )
 
-  // open_redirect derives 'medium' deterministically regardless of spec/model severity literal.
-  assert.equal(deriveSeverityBandForClass({ receiptVulnClass: 'open_redirect', fallback: 'low' }), 'medium')
-  assert.equal(deriveSeverityBandForClass({ cwe: 'CWE-601', fallback: 'low' }), 'medium')
-  assert.equal(deriveSeverityBandForClass({ cwe: 'CWE-601', fallback: 'critical' }), 'medium')
-  assert.equal(deriveSeverityBandForClass({ receiptVulnClass: 'race_double_spend', fallback: 'low' }), 'critical')
-  assert.equal(deriveSeverityBandForClass({ cwe: 'CWE-78', fallback: 'medium' }), 'critical')
-  assert.equal(deriveSeverityBandForClass({ receiptVulnClass: 'xxe', fallback: 'low' }), 'high')
-  assert.equal(deriveSeverityBandForClass({ receiptVulnClass: 'ssrf', fallback: 'low' }), 'high')
 
   const openRedirectFinding: Finding = {
     id: 'f-open-redirect-1',
@@ -715,7 +705,6 @@ test('R2-15 severity derivation + IMMUTABLE_CONFIRMED_FINDING_FIELDS includes se
   )
   assert.equal(bound.severity, 'medium', 'bindConfirmedFindingIdentity must derive medium severity for open_redirect')
   assert.equal(bound.cwe, 'CWE-601')
-  assert.equal(SEVERITY_BY_CLASS.open_redirect, 'medium')
 })
 
 test('R3-11: live mislabels eliminated (cross_tenant_read/write, injection CWE-89/943, xss/xxe/csrf/webhook_forgery OWASP parity)', () => {
@@ -793,7 +782,6 @@ test('R3-11: every known receipt class resolves without CWE-200 fallthrough and 
   const ALL_RECEIPT_CLASSES = [
     ...new Set([
       ...Object.values(CWE_TO_RECEIPT_CLASS),
-      ...Object.keys(SEVERITY_BY_CLASS),
       ...REGISTERED_V8_ORACLE_FAMILIES,
       // Single-hop receiptRuleFor classes from src/server/proof-receipt.ts
       'ssrf', 'xxe', 'blind_ssrf', 'blind_xxe', 'oob', 'webhook_forgery',

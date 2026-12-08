@@ -6,9 +6,6 @@
  * - `shapeTrpc` / `shapeGql` / `shapeNextAction`: the acting persona's observed tenant headers ride every shaped
  *   request; an explicit caller header always wins (cross-tenant header swaps stay exact).
  * - `ctx.captured()`: concrete captured frames with numbers / booleans intact and cookies / credentials / CSRF gone.
- * - `ctx.replay(captureId, { persona, patch, headers })` against a loopback tRPC v11 + SuperJSON + tenant-header app:
- *   200 on the first call, `hostExchangeId` mirrored into `HostFactLog`, `autorize.repl.template_replays` counted.
- * - Persona World State renders the Live Wire Contract, persona tenant headers, and captured anomalies.
  * - `ctx.prove.*` request specs settle a captured template by `captureId`.
  */
 import assert from 'node:assert/strict'
@@ -16,25 +13,13 @@ import { randomBytes } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import test from 'node:test'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
-import { liveWireContractLanes } from '../src/server/engine/app-knowledge-briefing.ts'
 import { buildExploreProtocolSurface } from '../src/server/engine/app-knowledge-unit-dossier.ts'
-import { renderPersonaWorldState } from '../src/server/engine/prompt-views.ts'
-import {
-  createLocalLoopbackReplBackend,
-  createSandboxReplPool,
-  runSandboxScript,
-} from '../src/server/engine/sandbox-repl.ts'
 import { WireTemplateCatalog } from '../src/server/engine/wire-template-catalog.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createCanaryVault } from '../src/server/verify/rpc/canary-vault.ts'
 import {
-  AUTORIZE_REPL_TEMPLATE_REPLAYS,
   buildCapturedReplay,
   scrubCapturedFrame,
   type ExploreCapturedFrame,
-  type ExploreCapturedWireStore,
 } from '../src/server/verify/rpc/explore-rpc-captured.ts'
 import {
   detectTrpcSuperjson,
@@ -44,11 +29,6 @@ import {
   tenantHeaderDefaults,
   type ExplorePersonaLedgerPort,
 } from '../src/server/verify/rpc/explore-rpc-protocol.ts'
-import {
-  ExploreRpcServer,
-  type ExploreRpcServerOptions,
-  type ExploreSeamEvent,
-} from '../src/server/verify/rpc/explore-rpc.ts'
 import {
   handleUniversalProve,
   type UniversalProveHost,
@@ -121,34 +101,6 @@ const port = (app.address() as AddressInfo).port
 const origin = `http://127.0.0.1:${port}`
 test.after(() => new Promise<void>(r => app.close(() => r())))
 
-function persona(handle: string): ResolvedPersona {
-  return {
-    id: `persona-${handle}`,
-    handle,
-    roleLabel: 'owner',
-    originAllowlist: [origin],
-    authKind: 'header',
-    headerName: 'X-User',
-    secret: SECRETS[handle]!,
-    canaryMarkers: [],
-    tenantRef: TEAM[handle],
-    privilege: 'owner',
-  } as ResolvedPersona
-}
-
-function grant(): Grant {
-  return {
-    origin,
-    tier: 2,
-    allowLocalLab: true,
-    allowedPorts: [port],
-    maxRpsPerOrigin: 1000,
-    personas: new Map(Object.keys(SECRETS).map(h => [h, persona(h)])),
-    canRead: candidate => candidate === origin,
-    audit: () => {},
-  }
-}
-
 /** A captured working tRPC SuperJSON query by org_a_owner (store-side: still carries credential headers). */
 function capturedFrame(): ExploreCapturedFrame {
   return {
@@ -175,40 +127,6 @@ function capturedFrame(): ExploreCapturedFrame {
     exchangeIds: ['ex-seed-1', 'ex-seed-2'],
   }
 }
-
-const store = (frames: ExploreCapturedFrame[]): ExploreCapturedWireStore => ({
-  list: () => frames,
-  get: id => frames.find(f => f.captureId === id),
-})
-
-function harness(extra: Partial<ExploreRpcServerOptions> = {}) {
-  const factLog = new HostFactLog()
-  const events: ExploreSeamEvent[] = []
-  const servers: ExploreRpcServer[] = []
-  const pool = createSandboxReplPool({
-    backend: createLocalLoopbackReplBackend(),
-    assignmentId: 'captured-replay',
-    runId: 'run-captured-replay',
-    createServer: () => {
-      const s = new ExploreRpcServer({
-        broker: new RequestBroker(),
-        grant: grant(),
-        runId: 'run-captured-replay',
-        assignmentId: 'captured-replay',
-        targetOrigins: [origin],
-        factLog,
-        personaLedger: ledger,
-        onSeamEvent: ev => events.push(ev),
-        ...extra,
-      })
-      servers.push(s)
-      return s
-    },
-  })
-  return { pool, factLog, events, servers }
-}
-
-const signal = () => AbortSignal.timeout(15_000)
 
 // ---- 1. SuperJSON detection -------------------------------------------------------------------------------------
 
@@ -369,161 +287,6 @@ test('scrubCapturedFrame keeps concrete numbers/booleans and strips cookies, cre
         },
       ),
     /matches no captured slot/,
-  )
-})
-
-// ---- 4. ctx.captured() / ctx.replay() over the live loopback ----------------------------------------------------
-
-test('ctx.replay(captureId, { persona, patch }) hits a tRPC v11 + SuperJSON + tenant-header target 200 on the first call', async () => {
-  const { pool, factLog, events, servers } = harness({
-    capturedWireStore: store([capturedFrame()]),
-  })
-  try {
-    const code = `async (ctx) => {
-      const listed = await ctx.captured({ anomalyOnly: true })
-      const id = listed.templates[0].captureId
-      const asB = await ctx.replay(id, { persona: 'org_b_owner', patch: { teamId: 99 } })
-      const swap = await ctx.replay(id, { persona: 'org_b_owner', headers: { 'x-team-id': 'team-a1' } })
-      const viaTrpc = await ctx.trpc('org_b_owner', 'team.get', { teamId: 5 })
-      return { listed, asB: { status: asB.status, data: asB.data, id: asB.exchangeId, patched: asB.patched,
-        captureId: asB.captureId }, swap: swap.data, trpc: { status: viaTrpc.status, data: viaTrpc.data } }
-    }`
-    const out = await runSandboxScript(pool, { code }, signal())
-    assert.equal(out.ok, true, out.error ?? out.stderr)
-    const result = out.result as {
-      listed: { templates: Array<Record<string, unknown>>; total: number }
-      asB: {
-        status: number
-        data: Record<string, unknown>
-        id: string
-        patched: string[]
-        captureId: string
-      }
-      swap: Record<string, unknown>
-      trpc: { status: number; data: Record<string, unknown> }
-    }
-    const text = JSON.stringify(result.listed)
-    for (const leaked of [SECRETS.org_a_owner!, COOKIE, STALE_CSRF])
-      assert.ok(!text.includes(leaked))
-    assert.equal(result.listed.total, 1)
-    assert.equal(result.asB.status, 200, 'first replay call succeeds')
-    assert.equal(result.asB.captureId, 'cw-1')
-    assert.deepEqual(result.asB.patched, ['query.input.json.teamId'])
-    assert.deepEqual(result.asB.data, {
-      who: 'org_b_owner',
-      team: 'team-b1',
-      input: { teamId: 99, archived: false },
-      cookie: null,
-      csrf: null,
-    })
-    assert.equal(
-      result.swap.team,
-      'team-a1',
-      'explicit header override drives the cross-tenant swap',
-    )
-    assert.equal(result.swap.who, 'org_b_owner')
-    assert.equal(
-      result.trpc.status,
-      200,
-      'ctx.trpc auto-detects SuperJSON from the captured frames',
-    )
-    assert.equal(
-      result.trpc.data.team,
-      'team-b1',
-      'ctx.trpc auto-attaches the observed tenant header',
-    )
-    assert.ok(
-      factLog.orderedExchanges([result.asB.id]).length === 1,
-      'hostExchangeId mirrored into HostFactLog',
-    )
-    const replays = events.filter(e => e.name === AUTORIZE_REPL_TEMPLATE_REPLAYS)
-    assert.equal(replays.length, 2)
-    assert.equal(servers[0]!.getSeamCounters()[AUTORIZE_REPL_TEMPLATE_REPLAYS], 2)
-  } finally {
-    await pool.close()
-  }
-})
-
-test('without a captured-wire store ctx.captured() lists recorded exchanges and ctx.replay re-sends them', async () => {
-  const { pool } = harness()
-  try {
-    const code = `async (ctx) => {
-      const first = await ctx.http({ path: '/api/trpc/team.get?input=' + encodeURIComponent('{"json":{"teamId":1}}'),
-        persona: 'org_a_owner', headers: { 'x-team-id': 'team-a1' } })
-      const listed = await ctx.captured({ transport: 'trpc' })
-      const replay = await ctx.replay(listed.templates[0].captureId, { persona: 'org_b_owner' })
-      let unknown = null
-      try { await ctx.replay('wire:nope') } catch (e) { unknown = String(e.message) }
-      return { first: first.exchangeId, listed, replay: { status: replay.status, data: replay.data }, unknown }
-    }`
-    const out = await runSandboxScript(pool, { code }, signal())
-    assert.equal(out.ok, true, out.error ?? out.stderr)
-    const r = out.result as {
-      first: string
-      listed: {
-        templates: Array<{
-          captureId: string
-          exchangeIds: string[]
-          replayHeaders: Record<string, string>
-        }>
-      }
-      replay: { status: number; data: Record<string, unknown> }
-      unknown: string
-    }
-    assert.equal(r.listed.templates[0]!.captureId, `wire:${r.first}`)
-    assert.deepEqual(r.listed.templates[0]!.exchangeIds, [r.first])
-    assert.ok(!JSON.stringify(r.listed).includes(SECRETS.org_a_owner!))
-    assert.equal(r.replay.status, 200)
-    assert.equal(r.replay.data.who, 'org_b_owner')
-    assert.equal(r.replay.data.team, 'team-b1')
-    assert.match(r.unknown, /unknown captureId/)
-  } finally {
-    await pool.close()
-  }
-})
-
-// ---- 5. Turn-1 Live Wire Contract briefing ----------------------------------------------------------------------
-
-test('Persona World State renders the Live Wire Contract, persona tenant headers, and captured anomalies', () => {
-  const catalog = new WireTemplateCatalog()
-  catalog.record({
-    origin,
-    method: 'GET',
-    path: `/api/trpc/team.get?input=${encodeURIComponent('{"json":{"teamId":1}}')}`,
-    requestHeaders: { 'x-trpc-source': 'react', cookie: COOKIE },
-    responseStatus: 200,
-    personaLabel: 'org_a_owner',
-  })
-  const fullLedger = {
-    size: 0,
-    list: () => [],
-    listTenantHeaders: () => ledger.listTenantHeaders(),
-  } as unknown as Parameters<typeof renderPersonaWorldState>[0]['personaLedger']
-  const text = renderPersonaWorldState({
-    personaLedger: fullLedger,
-    wireCatalog: catalog,
-    capturedAnomalies: [
-      {
-        captureId: 'cw-1',
-        operationKey: 'GET /api/trpc/team.get',
-        diffClass: 'cross_persona_body_equal',
-        persona: 'org_b_owner',
-        exchangeIds: ['ex-seed-1', 'ex-seed-2'],
-      },
-    ],
-  })
-  assert.ok(text.includes('tRPC transformer: superjson'), text)
-  assert.ok(text.includes('org_a_owner: x-team-id=team-a1'))
-  assert.ok(text.includes('org_b_owner: x-team-id=team-b1'))
-  assert.ok(text.includes('captureId=cw-1 GET /api/trpc/team.get diff=cross_persona_body_equal'))
-  assert.ok(text.includes('hostExchangeIds=ex-seed-1,ex-seed-2'))
-  assert.ok(text.includes('ctx.replay("cw-1", { persona })'))
-  assert.ok(!text.includes(COOKIE))
-  const lanes = liveWireContractLanes({})
-  assert.deepEqual(
-    lanes.map(l => l.items.length),
-    [0, 0, 0],
-    'empty input renders no rows',
   )
 })
 

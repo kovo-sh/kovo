@@ -17,15 +17,10 @@ import {
   type AutorizeReplayTransport,
 } from '../src/server/engine/autorize-replay.ts'
 import { CapturedWireVault } from '../src/server/engine/captured-wire-vault.ts'
-import {
-  runOption7V9Engine,
-  type Option7EngineDeps,
-} from '../src/server/engine/option7-coordinator.ts'
 import { resolveMatrixSweepSlotStop } from '../src/server/orchestration/run-session-pre-swarm.ts'
 import { PersonaObjectLedger } from '../src/server/engine/persona-object-ledger.ts'
 import type { GridPrincipal, GridRoute } from '../src/server/engine/proxy-grid.ts'
 import { runStaticObligationSweep } from '../src/server/engine/static-obligation-sweep.ts'
-import { WireTemplateCatalog } from '../src/server/engine/wire-template-catalog.ts'
 
 const ORIGIN = 'http://127.0.0.1:4777'
 const RUN_BUDGET = 800
@@ -182,48 +177,38 @@ test('static-obligation-sweep: speculative /:id fallbacks over a 250-route stati
 })
 
 /**
- * The agentic RunSession order: the shared pre-swarm Plane-1 Autorize stage sweeps under the pre-investigator
- * slot stop (as `runSessionPreSwarmStage` wires it), THEN the engine launches with the frozen `preSwarm` handoff.
+ * The agentic RunSession pre-investigator order: the shared pre-swarm Plane-1 Autorize stage sweeps under the
+ * pre-investigator slot stop (as `runSessionPreSwarmStage` wires it); whatever it leaves is the agent's reserve.
  */
-async function runEngine(phase0Spent: number) {
+async function runPrepass(phase0Spent: number) {
   let spent = phase0Spent,
     monoSends = 0,
-    blindIdProbes = 0,
-    sweepEndSpent = phase0Spent
-  const turns: number[] = [],
-    events: string[] = []
+    blindIdProbes = 0
+  const events: string[] = []
   const runStop = () => (spent >= RUN_BUDGET ? 'budget_exhausted' : null)
   const onEvent = (kind: string) => {
     events.push(kind)
   }
-  const transport: Option7EngineDeps['transport'] = async req => {
-    spent += 1
-    if (req.path.startsWith('/api/mono/')) {
-      monoSends += 1
-      if (/\/module\d+\/[^/]+$/.test(req.path)) blindIdProbes += 1
-      return { status: 404, exchangeId: `ex_${spent}`, bodyText: '{}' }
-    }
-    return { status: 200, exchangeId: `ex_${spent}`, bodyText: '{"ok":true}' }
-  }
   const replayTransport: AutorizeReplayTransport = async req => {
-    const r = await transport({
-      origin: req.origin,
-      method: req.method,
-      path: req.pathAndQuery,
-      headers: req.headers,
-      ...(req.body !== undefined ? { body: req.body } : {}),
-      ...(req.persona ? { principalId: req.persona } : {}),
-    })
+    spent += 1
+    const path = req.pathAndQuery
+    let status = 200
+    let body = '{"ok":true}'
+    if (path.startsWith('/api/mono/')) {
+      monoSends += 1
+      if (/\/module\d+\/[^/]+$/.test(path)) blindIdProbes += 1
+      status = 404
+      body = '{}'
+    }
     return {
-      status: r.status,
-      responseHeaders: r.headers ?? { 'content-type': 'application/json' },
-      responseBody: r.bodyText ?? '',
-      hostExchangeId: r.exchangeId,
+      status,
+      responseHeaders: { 'content-type': 'application/json' },
+      responseBody: body,
+      hostExchangeId: `ex_${spent}`,
     }
   }
   const personaLedger = seededLedger(),
-    vault = new CapturedWireVault(),
-    wireCatalog = new WireTemplateCatalog({ vault })
+    vault = new CapturedWireVault()
   const personas = new Map<string, ResolvedPersona>(
     PRINCIPALS.map(p => [
       p.id,
@@ -243,7 +228,7 @@ async function runEngine(phase0Spent: number) {
     spentRequests: () => spent,
     onEvent,
   })
-  const fallback = await runStaticObligationSweep({
+  await runStaticObligationSweep({
     vault,
     personaLedger,
     principals: PRINCIPALS,
@@ -252,7 +237,7 @@ async function runEngine(phase0Spent: number) {
     transport: replayTransport,
     shouldStop: slot.shouldStop,
   })
-  const replay = await executeAutorizeReplay({
+  await executeAutorizeReplay({
     vault,
     personaLedger,
     principals: PRINCIPALS,
@@ -261,51 +246,14 @@ async function runEngine(phase0Spent: number) {
     transport: replayTransport,
     shouldStop: slot.shouldStop,
   })
-  const deps: Option7EngineDeps = {
-    hostRolePremises: [],
-    runId: `run_prepass_reserve_${phase0Spent}`,
-    routes: ROUTES,
-    principals: PRINCIPALS,
-    allowedOrigins: [ORIGIN],
-    assetConcurrency: 1,
-    maxTurnsPerBranch: 2,
-    personaLedger,
-    wireCatalog,
-    preSwarm: {
-      matrixSweep: {
-        sweepId: 'autorize_prepass_test',
-        slotsPlanned: fallback.requestsSent + replay.framesConsidered,
-        slotsExecuted: fallback.requestsSent + replay.armsSent,
-        anomaliesFound: replay.anomalies.length,
-        confirmedCount: 0,
-        leadsProduced: [],
-        aborted: replay.aborted,
-        elapsedMs: fallback.elapsedMs + replay.elapsedMs,
-        enrichedRoutesCount: ROUTES.length,
-      },
-      confirmed: [],
-      autorizeDossiers: [],
-    },
-    shouldStop: runStop,
-    onEvent,
-    transport,
-    verifier: async () => ({ verified: false, reason: 'control and variant identical' }),
-    turnDriver: async req => {
-      if (turns.length === 0) sweepEndSpent = spent
-      turns.push(req.turn)
-      return [{ tool: 'complete' }]
-    },
-  }
-  await runOption7V9Engine(deps)
-  return { spent, monoSends, blindIdProbes, sweepEndSpent, turns, events }
+  return { spent, monoSends, blindIdProbes, sweepEndSpent: spent, events }
 }
 
-test('engine: 250 static /:id routes + budgetRequests 800 never exhaust the run before the investigator takes a turn', async () => {
-  const out = await runEngine(238) // the org-in-a-box Phase-0 spend
+test('prepass: 250 static /:id routes + budgetRequests 800 never exhaust the run before the investigator', async () => {
+  const out = await runPrepass(238) // the org-in-a-box Phase-0 spend
   const { ceiling, reservedForAgent } = resolvePrepassRequestCeiling({
     runBudgetRequests: RUN_BUDGET,
   })!
-  assert.ok(out.turns.length > 0, 'investigator took at least one turn')
   assert.ok(out.spent < RUN_BUDGET, `spent=${out.spent}`)
   // a slot may finish its in-flight variant/anon/victim arms after the ceiling trips
   assert.ok(out.sweepEndSpent <= ceiling + 4, `pre-investigator spend=${out.sweepEndSpent}`)
@@ -319,12 +267,11 @@ test('engine: 250 static /:id routes + budgetRequests 800 never exhaust the run 
   )
 })
 
-test('engine: a Phase-0 that already used the pre-investigator share leaves the sweep 0 requests and the agent its reserve', async () => {
+test('prepass: a Phase-0 that already used the pre-investigator share leaves the sweep 0 requests', async () => {
   const ceiling = resolvePrepassRequestCeiling({ runBudgetRequests: RUN_BUDGET })!.ceiling
-  const out = await runEngine(ceiling)
+  const out = await runPrepass(ceiling)
   assert.ok(out.events.includes('run.prepass_request_ceiling'), 'structured ceiling event emitted')
   assert.equal(out.monoSends, 0)
   assert.ok(out.sweepEndSpent <= ceiling + 4, `pre-investigator spend=${out.sweepEndSpent}`)
-  assert.ok(out.turns.length > 0, 'investigator still runs')
   assert.ok(out.spent < RUN_BUDGET, `spent=${out.spent}`)
 })

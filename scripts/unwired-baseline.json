@@ -213,6 +213,8 @@
     "src/server/verify/inline/exec-verify.ts::runV8AgentScriptProof",
     "src/server/verify/replay/replay-verifier.ts::assertNotRecipeWiredLegacyCall",
     "src/server/verify/rpc/verify-rpc.ts::createLocalAttemptFactory",
+    "src/server/verify/script/plain-reproducer-shim.ts::NON_AUTHZ_PROVE_SDK_METHODS",
+    "src/server/verify/script/plain-reproducer-shim.ts::UNIVERSAL_PROVE_SDK_METHODS",
     "src/server/verify/script/verify-support.ts::getRunAsyncPollBudgetUsage",
     "src/server/verify/script/verify-support.ts::structuralSimilarity"
   ],
@@ -738,6 +740,18 @@
       "owner": "tierb-trim-det-engine",
       "ticket": "TIERB-N4-DET-ENGINE-CASCADE-ORPHANS",
       "expires": "2026-12-17"
+    },
+    {
+      "key": "src/server/verify/script/plain-reproducer-shim.ts::NON_AUTHZ_PROVE_SDK_METHODS",
+      "owner": "c38-cutover",
+      "ticket": "C38-W3-S8A-PROVE-SDK-TABLES",
+      "expires": "2026-12-31"
+    },
+    {
+      "key": "src/server/verify/script/plain-reproducer-shim.ts::UNIVERSAL_PROVE_SDK_METHODS",
+      "owner": "c38-cutover",
+      "ticket": "C38-W3-S8A-PROVE-SDK-TABLES",
+      "expires": "2026-12-31"
     }
   ]
 }

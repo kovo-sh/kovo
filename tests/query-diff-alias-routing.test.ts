@@ -1,12 +1,10 @@
 /**
  * Query-differential alias routing: every free-form SQLi / ORM-injection / NoSQLi label normalized by
- * `normalizeQueryDiffAlias` reaches the `query_differential` path in blueprint planning, auditor family credit,
- * claim-less script custody, `verify_finding` oracle resolution and boolean-arm normalization. Non-family labels keep
- * their prior (non-query-differential) route.
+ * `normalizeQueryDiffAlias` reaches the `query_differential` path in claim-less script custody, `verify_finding`
+ * oracle resolution and boolean-arm normalization. Non-family labels keep their prior (non-query-differential) route.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { queryDiffOracleOf } from '../src/server/engine/swarm-unit-planning.ts'
 import { executeVerifyFinding } from '../src/server/engine/tools/verify-finding.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { scriptNonAuthzCustodyOracleFor } from '../src/server/verify/adjudicator/script-nonauthz-custody.ts'
@@ -25,15 +23,6 @@ const ALIASES: ReadonlyArray<readonly [string, 'sqli_boolean' | 'nosqli']> = [
 const NON_FAMILY = ['ssti', 'xss_reflected', 'intra_tenant_rbac_bfla', 'injection', '']
 
 describe('query-diff alias routing', () => {
-  it('blueprint planning emits the Mode D boolean-pair oracle for every alias', () => {
-    for (const [raw, want] of ALIASES) {
-      assert.equal(queryDiffOracleOf(raw), want, raw)
-      assert.equal(queryDiffOracleOf('custom_label', `${raw} via ctx.prove.booleanDiff`), want, raw)
-    }
-    assert.equal(queryDiffOracleOf('sqli_error'), 'sqli_boolean')
-    for (const raw of NON_FAMILY) assert.equal(queryDiffOracleOf(raw), null, raw)
-  })
-
   it('claim-less script custody routes aliases to the query_differential oracle', () => {
     for (const [raw, want] of ALIASES) assert.equal(scriptNonAuthzCustodyOracleFor(raw), want, raw)
     assert.equal(scriptNonAuthzCustodyOracleFor('sqli_error'), 'sqli_error')

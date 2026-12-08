@@ -1,5 +1,5 @@
 /**
- * `code_graph` agent tool: bounded, zero-shell CodeGraphPort queries dispatched through `executeOracleToolAction`.
+ * `code_graph` agent tool: bounded, zero-shell CodeGraphPort queries through `CodeGraphToolSession.query`.
  * Covers all five actions on the mechanism-kit apps (Ruby `railforge`, PHP `laradesk`, TS `edgekit`), fail-closed
  * root/arg handling, result + byte caps, path-jail sanitization of adapter output, and per-run disposal.
  */
@@ -9,28 +9,20 @@ import { test } from 'node:test'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { CodeGraphPort } from '../src/server/discovery/graph/code-graph-port.ts'
 import type { Assignment, Run } from '../src/server/store.ts'
-import type { CrownJewelAsset } from '../src/server/engine/engine-types.ts'
 import { createCodeGraphToolSession, type CodeGraphToolSession } from '../src/server/engine/code-graph-tool.ts'
 import type { V9LiveMetrics, LiveRunGraph } from '../src/server/engine/live-adapters.ts'
-import { createV9LiveOracleHandlers, executeOracleToolAction } from '../src/server/engine/oracle-tool-handlers.ts'
+import { createV9LiveOracleHandlers } from '../src/server/engine/oracle-tool-handlers.ts'
 
 const KIT = resolve(import.meta.dirname, 'fixtures/mechanism-kit-twins')
 const ORIGIN = 'http://127.0.0.1:4810'
-const asset = { assetId: 'a1', origins: [ORIGIN], routes: [], invariants: [] } as unknown as CrownJewelAsset
 
 type Json = Record<string, any>
 
-async function call(session: CodeGraphToolSession | null, args: Record<string, unknown>): Promise<Json> {
-  const ctx = { allowedOrigins: [ORIGIN], oracleHandlers: session ? { codeGraph: session } : null, confirmed: [], notes: [] }
-  const out = await executeOracleToolAction(ctx, asset, { tool: 'code_graph', ...args } as never)
-  return JSON.parse(out) as Json
+async function call(session: CodeGraphToolSession, args: Record<string, unknown>): Promise<Json> {
+  return JSON.parse(JSON.stringify(session.query(args as never))) as Json
 }
 
 const kit = (app: string) => createCodeGraphToolSession({ repoRoot: resolve(KIT, app) })
-
-test('code_graph is recognised as an oracle tool action', () => {
-  assert.equal(typeof executeOracleToolAction, 'function')
-})
 
 test('Ruby railforge: route_handler, middleware_chain, definitions and callers', async () => {
   const s = kit('railforge/vulnerable')
@@ -83,8 +75,6 @@ test('missing / relative / non-directory repo roots fail closed', async () => {
     const out = await call(createCodeGraphToolSession({ repoRoot }), { action: 'stats' })
     assert.deepEqual([out.ok, out.errorCode, out.wireSent], [false, 'REPO_ROOT_UNAVAILABLE', false], String(repoRoot))
   }
-  const unconfigured = await call(null, { action: 'stats' })
-  assert.deepEqual([unconfigured.ok, unconfigured.errorCode], [false, 'CODE_GRAPH_UNAVAILABLE'])
 })
 
 test('invalid actions and arguments are rejected before the index is built', async () => {

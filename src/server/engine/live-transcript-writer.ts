@@ -24,8 +24,6 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import type { ConversationId, EntryId } from '@earendil-works/pi-durable'
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
 import { compileSecretMatcher, redactJsonValue, redactWithMatcher, type NamedSecret, type SecretMatcher } from '../redact.ts'
-import type { InvestigatorAction, Option7TurnDriver } from './option7-coordinator.ts'
-import { TURN_ERROR_REASON_MAX_CHARS } from '../run-safety-budgets.ts'
 
 /** One executed tool action inside a completed investigator turn. */
 export interface Option7TurnEntry {
@@ -36,7 +34,7 @@ export interface Option7TurnEntry {
   isError?: boolean
 }
 
-/** Live per-turn record emitted through `Option7EngineDeps.onTurn` (durable transcripts, UI streaming). */
+/** Live per-turn record emitted through the live seam's `onTurn` (durable transcripts, UI streaming). */
 export interface Option7TurnRecord {
   assetId: string
   branchId: string
@@ -58,7 +56,10 @@ export function attachAssistantOutput<T extends readonly object[]>(actions: T, o
   return actions
 }
 
-export const assistantOutputOf = (actions: readonly object[]): Option7AssistantOutput | undefined => ASSISTANT_OUTPUTS.get(actions)
+/** Consumer side of `attachAssistantOutput`: the thinking/prose a turn driver attached to `actions`, if any. */
+export function readAssistantOutput(actions: readonly object[]): Option7AssistantOutput | undefined {
+  return ASSISTANT_OUTPUTS.get(actions)
+}
 
 const TEXT_ONLY_SETTLES = new WeakSet<object>()
 
@@ -71,66 +72,16 @@ export function markTextOnlySettle<T extends object>(action: T): T {
   return action
 }
 
-export const isTextOnlySettle = (action: object): boolean => TEXT_ONLY_SETTLES.has(action)
-
-/** Host-handled turn owners whose drivers are recorded outside the engine branch loop. */
-export type HostTurnOwner = 'lead_market' | 'world_seeder'
+/** True for the synthetic settle a turn driver substituted for a zero-tool-call assistant turn. */
+export function isTextOnlySettle(action: object): boolean {
+  return TEXT_ONLY_SETTLES.has(action)
+}
 
 /** Build a turn entry; structured `{"ok":false,...}` tool summaries are flagged as errors. */
 export function toTurnEntry(callId: string, tool: string, args: Record<string, unknown>, result: string): Option7TurnEntry {
   let isError = false
   if (result.startsWith('{')) { try { isError = (JSON.parse(result) as { ok?: unknown }).ok === false } catch { /* non-JSON summary */ } }
   return { callId, tool, arguments: args, result, ...(isError ? { isError: true } : {}) }
-}
-
-/**
- * Per-engine turn emitter: skips empty turns, merges assistant output, and isolates observer failures
- * (the first one is reported through `onObserverError`; later ones are dropped, never rethrown).
- */
-function createTurnEmitter(
-  observer: () => ((record: Option7TurnRecord) => void) | undefined,
-  onObserverError: (note: string) => void,
-): (base: Omit<Option7TurnRecord, 'thinking' | 'text'>, assistant: Option7AssistantOutput | undefined) => void {
-  let failed = false
-  return (base, assistant) => {
-    const onTurn = observer()
-    if (!onTurn || (base.entries.length === 0 && !assistant)) return
-    try {
-      onTurn({ ...base, ...(assistant?.thinking?.trim() ? { thinking: assistant.thinking } : {}), ...(assistant?.text?.trim() ? { text: assistant.text } : {}) })
-    } catch (err) {
-      if (failed) return
-      failed = true
-      onObserverError(`onTurn observer error on ${base.branchId} turn ${base.turn}: ${(err instanceof Error ? err.message : String(err)).slice(0, 140)}`)
-    }
-  }
-}
-
-/**
- * Durable row for a turn whose driver threw (every provider failed / stalled after the request may already have been
- * billed): the transcript says the turn failed — never a fabricated success, never a silent gap.
- */
-export function failedTurnEntry(callId: string, err: unknown): Option7TurnEntry {
-  return toTurnEntry(callId, 'turn_error', {}, JSON.stringify({ ok: false, error: 'TURN_FAILED', ...turnErrorDetail(err) }))
-}
-
-/**
- * Error reason for a failed / unwound turn row, bounded by `TURN_ERROR_REASON_MAX_CHARS`. An over-ceiling reason is
- * never silently clipped: it carries `truncated`, the original `detailChars` and the `detailBudget` it was clipped to.
- */
-function turnErrorDetail(err: unknown): { detail: string; truncated?: true; detailChars?: number; detailBudget?: string } {
-  const raw = err instanceof Error ? err.message : String(err)
-  if (raw.length <= TURN_ERROR_REASON_MAX_CHARS) return { detail: raw }
-  const detail = raw.slice(0, TURN_ERROR_REASON_MAX_CHARS)
-  return { detail, truncated: true, detailChars: raw.length, detailBudget: 'TURN_ERROR_REASON_MAX_CHARS' }
-}
-
-/**
- * B3: a call of a turn whose execution unwound (run stop / budget / abort) before its result existed. The durable
- * transcript records it as not completed — never dropped, never a fabricated success.
- */
-export function unwoundCallEntry(callId: string, action: { readonly tool: string }, err: unknown): Option7TurnEntry {
-  const { tool, callId: _c, ...args } = action as { tool: string; callId?: unknown } & Record<string, unknown>
-  return toTurnEntry(callId, tool, args, JSON.stringify({ ok: false, error: 'TURN_UNWOUND', ...turnErrorDetail(err) }))
 }
 
 /**

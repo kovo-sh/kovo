@@ -9,7 +9,7 @@ import { checkBudgetSingleSource, main } from '../scripts/check-budget-single-so
 const SCRIPT = join(import.meta.dirname, '..', 'scripts', 'check-budget-single-source.ts')
 
 const CANONICAL = [
-  `import { resolveSwarmTurnWindow, resolveV9GlobalTurnBudget } from '../run-safety-budgets.ts'`,
+  `import { resolveSwarmTurnWindow, resolveV9GlobalTurnBudget } from '../../run-safety-budgets.ts'`,
   `export function resolveSwarmGlobalTurnCeiling(input: any) {`,
   `  const window = resolveSwarmTurnWindow(input)`,
   `  return { window, maxTurns: resolveV9GlobalTurnBudget({ maxDurationMs: window.windowMs }).maxTurns }`,
@@ -24,7 +24,7 @@ const CANONICAL = [
 ].join('\n')
 
 const CLEAN_DRIVER = [
-  `import { resolveSwarmGlobalTurnCeiling } from './option7-coordinator.ts'`,
+  `import { resolveSwarmGlobalTurnCeiling } from './coding-swarm/turn-ceiling.ts'`,
   `export function driverCeiling(deps: any) {`,
   `  const { maxTurns: maxGlobalTurns } = resolveSwarmGlobalTurnCeiling({`,
   `    maxDurationMs: deps.maxDurationMs, deadlineMs: deps.deadlineMs, nowMs: Date.now(), budgetUsd: deps.usd,`,
@@ -35,7 +35,7 @@ const CLEAN_DRIVER = [
 
 /** Split-brain twin: omits maxDurationMs, recomputes the ceiling locally, and calls a primitive directly. */
 const DIVERGENT_DRIVER = [
-  `import { resolveSwarmGlobalTurnCeiling } from './option7-coordinator.ts'`,
+  `import { resolveSwarmGlobalTurnCeiling } from './coding-swarm/turn-ceiling.ts'`,
   `import { resolveV9GlobalTurnBudget } from '../run-safety-budgets.ts'`,
   `export function driverCeiling(deps: any) {`,
   `  const { maxTurns } = resolveSwarmGlobalTurnCeiling({ deadlineMs: deps.deadlineMs, nowMs: Date.now(), budgetUsd: deps.usd })`,
@@ -49,7 +49,8 @@ function withEngineTree(driver: string, fn: (root: string) => void): void {
   try {
     const engine = join(root, 'src', 'server', 'engine')
     mkdirSync(engine, { recursive: true })
-    writeFileSync(join(engine, 'option7-coordinator.ts'), `${CANONICAL}\n`)
+    mkdirSync(join(engine, 'coding-swarm'), { recursive: true })
+    writeFileSync(join(engine, 'coding-swarm', 'turn-ceiling.ts'), `${CANONICAL}\n`)
     writeFileSync(join(engine, 'live-turn-driver.ts'), `${driver}\n`)
     writeFileSync(
       join(engine, 'live-turn-driver.test.ts'),
@@ -101,7 +102,7 @@ describe('turn-budget single-source check', () => {
   test('a missing canonical resolver fails closed', () => {
     withEngineTree(CLEAN_DRIVER, root => {
       writeFileSync(
-        join(root, 'src', 'server', 'engine', 'option7-coordinator.ts'),
+        join(root, 'src', 'server', 'engine', 'coding-swarm', 'turn-ceiling.ts'),
         'export const x = 1\n',
       )
       const rules = checkBudgetSingleSource(root).violations.map(v => v.rule)

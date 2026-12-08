@@ -26,19 +26,13 @@ const C22_LLM_SEAM_COUNTERS = [
   'llm.tool_result.bytes_recorded',
 ] as const
 
-/** C29 + C30 swarm scheduler, unit coalescing, Code Auditor mission and blueprint-gate seam edges. */
+/** C29 + C30 swarm scheduler, unit coalescing and blueprint-gate seam edges. */
 const C29_C30_SWARM_SEAM_COUNTERS = [
   'swarm.scheduler.lane_admitted',
   'swarm.scheduler.lane_admitted.leads',
   'swarm.scheduler.lane_admitted.surface',
   'swarm.worker.lease_yielded',
   'swarm.unit_coalesce.autorize_groups_created',
-  'swarm.code_auditor.missions_planned',
-  'swarm.code_auditor.mission_started',
-  'swarm.code_auditor.variant_minted',
-  'swarm.code_auditor.variant_truncated',
-  'swarm.code_auditor.callchain_truncated',
-  'swarm.code_auditor.blueprint_skeptic',
   'swarm.blueprint_gate.evaluated',
   'swarm.blueprint_gate.refuted_patterns_recorded',
 ] as const

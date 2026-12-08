@@ -15,6 +15,12 @@ import {
   type SynthPolicy,
 } from './policies.ts'
 import { exercisedKeys, mutateToolCalls } from './schema-synth.ts'
+import {
+  encodeShellCalls,
+  isShellSurface,
+  shellManifest,
+  virtualizeShellView,
+} from './shell-surface.ts'
 import type {
   JsonRecord,
   PlannedSynthReply,
@@ -263,6 +269,7 @@ function planTurn(
   st: SessionState,
   view: SynthRequestView,
   seq: number,
+  manifest: SynthTargetManifest | undefined,
 ): { reply: PlannedSynthReply; calls: SynthToolCall[]; attempt: number; verdicts: number } {
   const attemptKey = `${view.sessionKey}|${view.conversationTurn}|${view.itemHashes.at(-1) ?? ''}`
   const attempt = st.attempts.get(attemptKey) ?? 0
@@ -271,7 +278,7 @@ function planTurn(
   const ctx = {
     coverage: st.coverage,
     attempt,
-    ...(st.config.manifest ? { manifest: st.config.manifest } : {}),
+    ...(manifest ? { manifest } : {}),
   }
   const reply = st.config.policy.plan(view, tape, ctx)
   st.labels.push(reply.label)
@@ -295,7 +302,7 @@ function planTurn(
       for (const k of exercisedKeys(call)) hit.add(k)
       st.coverage.exercised.set(call.name, hit)
     }
-    const verdict = offered ? isVerdictTool(offered, st.config.manifest) : false
+    const verdict = offered ? isVerdictTool(offered, manifest) : false
     if (verdict) verdicts += 1
     const callId = call.callId ?? `call_${seq}_${i}`
     const prev = st.emitted.get(callId) // duplicate_call_id twins share one id: OR-merge, never downgrade a fault
@@ -387,7 +394,10 @@ export async function createSynthLlmServer(
       return sendJson(res, 400, {
         error: { message: 'Invalid JSON body.', type: 'invalid_request_error' },
       })
-    const view = parseResponsesRequest({ body, headers: req.headers })
+    const wireView = parseResponsesRequest({ body, headers: req.headers })
+    // The coding swarm's single `bash` surface: policies plan over virtual probe / verdict tools (`shell-surface.ts`).
+    const shellTool = isShellSurface(wireView) ? wireView.tools[0]!.name : null
+    const view = shellTool ? virtualizeShellView(wireView) : wireView
     const usage: WireUsage = { ...DEFAULT_USAGE, ...(st.config.usage ?? {}) }
     const model = st.config.model ?? (view.model || 'kovo-synth')
     if (view.isPing) {
@@ -417,7 +427,12 @@ export async function createSynthLlmServer(
     const kvUsage = simulateKv(st, body, view.sessionKey)
     if (kvUsage && 'kind' in kvUsage) return sendKvRejection(res, kvUsage)
     const n = ++st.seq
-    const { reply, calls, attempt, verdicts } = planTurn(st, view, n)
+    const { reply, calls, attempt, verdicts } = planTurn(
+      st,
+      view,
+      n,
+      shellTool && st.config.manifest ? shellManifest(st.config.manifest) : st.config.manifest,
+    )
     recompute(st)
     const faults = reply.faults
     if (faults?.http) {
@@ -430,7 +445,7 @@ export async function createSynthLlmServer(
       responseId: `resp_${n}`,
       model,
       text: reply.kind === 'text' ? reply.text : (reply.text ?? ''),
-      calls: prepareCalls(calls, n),
+      calls: prepareCalls(shellTool ? encodeShellCalls(shellTool, calls) : calls, n),
       usage: kvUsage ? { ...usage, ...kvUsage } : usage,
     }
     if (!view.stream) return sendJson(res, 200, responsesJson(wire))

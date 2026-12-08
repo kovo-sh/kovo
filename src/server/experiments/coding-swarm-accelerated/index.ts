@@ -35,8 +35,11 @@ import type {
 import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
 import { resolveRunWorkerConcurrency } from '../../run-safety-budgets.ts'
 import { registerExperimentEngine } from '../registry.ts'
-import { isSwarmNonAuthzOracle, runSwarmDeterministicFloor } from '../swarm-shared.ts'
-import type { SwarmFloorResult } from '../swarm-shared.ts'
+import {
+  isSwarmNonAuthzOracle,
+  runSwarmDeterministicFloor,
+} from '../../engine/coding-swarm/swarm-floor.ts'
+import type { SwarmFloorResult } from '../../engine/coding-swarm/swarm-floor.ts'
 import { AcceleratedRunStop, areaWorkerTools } from './area-tools.ts'
 import type {
   AcceleratedRunLedger,

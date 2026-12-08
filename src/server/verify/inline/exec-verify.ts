@@ -95,7 +95,6 @@ export {
   agentProofAttribution,
   bindConfirmedFindingIdentity,
   cweFamilyForReceiptClass,
-  deriveSeverityBandForClass,
   extractSpecEndpointAndMethod,
   isLiveRuntimeVerificationRun,
   probeCanaryClass,

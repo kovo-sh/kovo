@@ -1,0 +1,253 @@
+/**
+ * Production engine entry (C38 W3): `RunSession`'s LLM turn source runs the promoted coding swarm
+ * (`minimal-engine.ts`, `codingSwarmEngine`) — or any injected `KovoEngine` — over the live execution seam. The bridge
+ * (`seam-runtime-bridge.ts`) binds the engine's `KovoScanRuntime` ports to the run's broker, kernel, `FindingSink`,
+ * durable transcript and REPL pool; this module owns the lifecycle and the Layer 1/2 event contract:
+ *
+ *   - the engine runs, then the concurrent pre-swarm stage is awaited (`preSwarm.settled()`; a crashed stage fails
+ *     the run, as `settle` does for the default swarm);
+ *   - resources close BEFORE completion is reported (durable transcript flushed + closed, sandbox turns aborted, the
+ *     seam's REPL pool + repo bash closed);
+ *   - `v9.option7.completed` (+ `seam.onComplete`) or `v9.option7.failed` (+ `seam.onError`) is emitted once; a failed
+ *     run still reports the bridge's measured `brokerRefusals` / `engineCounters` (snapshotted before close).
+ */
+import type { KovoEngine, KovoEngineResult } from '../../core/ports/kovo-scan-runtime.ts'
+import { isPreSwarmHandle } from '../engine-contracts.ts'
+import type { V9Option7ExecutionSeam, V9Option7RunRef } from '../index.ts'
+import { codingSwarmEngine } from './minimal-engine.ts'
+import { projectSwarmRunMetrics } from '../swarm-wind-down.ts'
+import { initialToolCounts } from '../tools/index.ts'
+import {
+  buildCodingSwarmRuntimeFromSeam,
+  seamFailureMessage,
+  type SeamBridgeSnapshot,
+  type SeamRuntimeBridge,
+} from './seam-runtime-bridge.ts'
+
+export { buildCodingSwarmRuntimeFromSeam }
+
+type SeamRunResult = Parameters<NonNullable<V9Option7ExecutionSeam['onComplete']>>[0]
+
+interface EngineRunOutcome {
+  readonly result: KovoEngineResult
+  readonly snapshot: SeamBridgeSnapshot
+}
+
+/** Await the concurrent pre-swarm stage (never rejects); a crashed stage is rethrown so the run fails closed. */
+async function settlePreSwarm(seam: V9Option7ExecutionSeam, runId: string): Promise<void> {
+  if (!isPreSwarmHandle(seam.preSwarm)) return
+  const outcome = await seam.preSwarm.settled()
+  if (outcome.ok) return
+  seam.storage.event(
+    runId,
+    'v9.option7.pre_swarm_failed',
+    `Pre-swarm stage failed: ${seamFailureMessage(outcome.error)}`,
+    {},
+  )
+  throw outcome.error instanceof Error
+    ? outcome.error
+    : new Error(seamFailureMessage(outcome.error))
+}
+
+/** Close the seam-owned resources (REPL pool, repo bash); a close failure is reported, never swallowed. */
+async function closeSeamResources(seam: V9Option7ExecutionSeam, runId: string): Promise<void> {
+  const closers: [string, (() => Promise<void>) | undefined][] = [
+    ['v9.sandbox_repl.error', seam.swarmRuntime?.closeSandboxRepl],
+    ['v9.repo_bash.error', seam.closeRepoBash],
+  ]
+  for (const [kind, close] of closers) {
+    if (!close) continue
+    try {
+      await close()
+    } catch (err) {
+      seam.storage.event(runId, kind, `close failed: ${seamFailureMessage(err)}`, {})
+    }
+  }
+}
+
+/** Failure diagnostics: the bridge snapshot taken BEFORE `close()` releases its per-run counters. */
+interface EngineFailureDiagnostics {
+  snapshot: SeamBridgeSnapshot | null
+}
+
+async function runEngineBody(
+  engine: KovoEngine,
+  seam: V9Option7ExecutionSeam,
+  run: V9Option7RunRef,
+  diag: EngineFailureDiagnostics,
+): Promise<EngineRunOutcome> {
+  let bridge: SeamRuntimeBridge | null = null
+  let preSwarmAwaited = false
+  try {
+    bridge = buildCodingSwarmRuntimeFromSeam(seam, run)
+    if (!('llm' in bridge.runtime)) {
+      // Surfaced, never silent: without a seam LLM port the engine runs its deterministic floor only.
+      const detail = { engineId: engine.id }
+      const msg = `Kovo Swarm (${engine.id}) has no seam LLM port: deterministic floor only.`
+      seam.storage.event(run.id, 'v9.option7.llm_unbound', msg, detail)
+    }
+    const result = await engine.run(bridge.runtime, bridge.config)
+    preSwarmAwaited = true
+    await settlePreSwarm(seam, run.id)
+    return { result, snapshot: await bridge.close() }
+  } catch (err) {
+    diag.snapshot = bridge?.snapshot() ?? null
+    throw err
+  } finally {
+    // The concurrent stage must settle before the resources it shares close (it never rejects).
+    if (!preSwarmAwaited && isPreSwarmHandle(seam.preSwarm)) await seam.preSwarm.settled()
+    await bridge?.close()
+    await closeSeamResources(seam, run.id)
+  }
+}
+
+/**
+ * The engine's measured outcome in the run's completion contract (`finalizeRun` -> `RunSession.close`). Counters only
+ * the default swarm produces (forks, blackboard recipes, provider circuits, ...) are zero for a `KovoEngine` run.
+ */
+function projectSeamRunResult(
+  runId: string,
+  engine: KovoEngine,
+  outcome: EngineRunOutcome,
+): SeamRunResult {
+  const { result, snapshot } = outcome
+  const turnsUsed = Math.max(result.turnsUsed, snapshot.turnsExecuted)
+  const policyDenials =
+    (snapshot.brokerRefusals['BROKER_DENIED'] ?? 0) +
+    (snapshot.brokerRefusals['PRINCIPAL_SCOPE_DENIED'] ?? 0)
+  const zeroQueue = { queued: 0, launched: 0, confirmed: 0, refuted: 0, inconclusive: 0 }
+  return {
+    runId,
+    assets: [],
+    forksCreated: 0,
+    prefixCachePreservedCount: 0,
+    negativeCacheHits: 0,
+    raceBurstsExecuted: 0,
+    autoCompiledDrafts: 0,
+    confirmedFindings: [],
+    policyDenials,
+    toolCounts: initialToolCounts(),
+    authXRaySummary: null,
+    circuitBreakerSnapshot: {
+      providers: {},
+      totals: {
+        trips: 0,
+        stickyHits: 0,
+        stickyFailovers: 0,
+        avoidedRetries: 0,
+        allOpenFallbacks: 0,
+        activeStickySessions: 0,
+      },
+    },
+    turnsExecuted: turnsUsed,
+    notes: [`engine:${engine.id}`],
+    swarm: {
+      runId,
+      workers: [],
+      autorizeUnits: 0,
+      confirmedFindings: [],
+      turnsUsed,
+      durableTranscriptTurns: snapshot.durableTranscriptTurns,
+      transcriptInvariantOk: turnsUsed === 0 || snapshot.durableTranscriptTurns > 0,
+      originsVisited: snapshot.originsVisited,
+      originsQuarantined: snapshot.originsQuarantined,
+      originsUncovered: snapshot.originsUncovered,
+      siblingSweepsSpawned: 0,
+      spawnRejected: 0,
+      peakConcurrency: 0,
+      blackboard: {
+        tenantIds: [],
+        recipes: 0,
+        activeClaims: 0,
+        confirmedFindings: result.confirmedCount,
+        antipatterns: 0,
+        observations: 0,
+        blueprints: 0,
+        originsVisited: snapshot.originsVisited,
+        truncated: {},
+      },
+      codeAuditor: null,
+      windDown: null,
+      blueprintVerification: zeroQueue,
+    },
+  }
+}
+
+function emitCompleted(
+  seam: V9Option7ExecutionSeam,
+  run: V9Option7RunRef,
+  engine: KovoEngine,
+  outcome: EngineRunOutcome,
+  projected: SeamRunResult,
+  startedAt: number,
+): void {
+  const m = seam.getMetrics?.()
+  const { result, snapshot } = outcome
+  const confirmedCount = m?.confirmedPersisted ?? result.confirmedCount
+  seam.storage.event(
+    run.id,
+    'v9.option7.completed',
+    `Kovo Swarm (${engine.id}) completed: ${confirmedCount} confirmed finding(s) across ${snapshot.originsVisited.length} origin(s).`,
+    {
+      engineId: engine.id,
+      assets: 0,
+      probes: m?.probesSent ?? 0,
+      confirmedCount,
+      confirmedFindings: result.confirmedCount,
+      nonAuthzConfirmedCount: result.nonAuthzConfirmedCount,
+      confirmedByOracle: result.confirmedByOracle,
+      distinct2xxOps: result.distinct2xxOps,
+      costUsd: m?.costUsd ?? result.spendUsd,
+      tokens: m?.tokens ?? 0,
+      elapsedMs: m?.elapsedMs ?? Date.now() - startedAt,
+      terminationReason: m?.terminationReason ?? 'completed',
+      turnsExecuted: projected.turnsExecuted,
+      engineTurnsUsed: result.turnsUsed,
+      repoDirResolved: Boolean(seam.v9RepoDir),
+      brokerRefusals: snapshot.brokerRefusals,
+      engineCounters: snapshot.counters,
+      swarm: projectSwarmRunMetrics(projected.swarm),
+    },
+  )
+}
+
+/**
+ * Run `engine` (default: the production coding swarm) on the live seam: `true` when it completed
+ * (`v9.option7.completed` + `seam.onComplete`), `false` when it failed (`v9.option7.failed` + `seam.onError`).
+ * Resources are always closed first.
+ */
+export async function runCodingSwarmOnSeam(
+  seam: V9Option7ExecutionSeam,
+  run: V9Option7RunRef,
+  engine: KovoEngine = codingSwarmEngine,
+): Promise<boolean> {
+  const startedAt = Date.now()
+  const diag: EngineFailureDiagnostics = { snapshot: null }
+  try {
+    const outcome = await runEngineBody(engine, seam, run, diag)
+    const projected = projectSeamRunResult(run.id, engine, outcome)
+    emitCompleted(seam, run, engine, outcome, projected, startedAt)
+    seam.onComplete?.(projected)
+    return true
+  } catch (err) {
+    const m = seam.getMetrics?.()
+    const message = seamFailureMessage(err)
+    seam.storage.event(
+      run.id,
+      'v9.option7.failed',
+      `Kovo Swarm (${engine.id}) failed: ${message}`,
+      {
+        engineId: engine.id,
+        errorName: err instanceof Error ? err.name : typeof err,
+        error: message,
+        elapsedMs: m?.elapsedMs ?? Date.now() - startedAt,
+        probes: m?.probesSent ?? 0,
+        confirmedCount: m?.confirmedPersisted ?? 0,
+        brokerRefusals: diag.snapshot?.brokerRefusals ?? {},
+        engineCounters: diag.snapshot?.counters ?? {},
+      },
+    )
+    seam.onError?.(err)
+    return false
+  }
+}

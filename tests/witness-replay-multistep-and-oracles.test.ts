@@ -18,7 +18,6 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import {
   ALL_VERIFY_FINDING_ORACLES,
   executeVerifyFinding,
-  VERIFY_FINDING_PI_TOOL,
   type VerifyFindingArgs,
   type VerifyFindingDeps,
 } from '../src/server/engine/tools/verify-finding.ts'
@@ -646,9 +645,7 @@ test('mass_assignment dispatches to evaluateAuthorityTwinMassAssign end-to-end; 
 
 test('flow_canary, tenancy_secondary_fk and identity_binding dispatch through the witness kernel path', async t => {
   for (const id of ['tenancy_secondary_fk', 'flow_canary', 'identity_binding'])
-    assert.ok(
-      ALL_VERIFY_FINDING_ORACLES.includes(id) && VERIFY_FINDING_PI_TOOL.description.includes(id),
-    )
+    assert.ok(ALL_VERIFY_FINDING_ORACLES.includes(id))
   const read: Step = {
     persona: 'org_b_owner',
     method: 'GET',

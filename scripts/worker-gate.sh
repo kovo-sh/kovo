@@ -179,7 +179,7 @@ static_checks_declare() {
   # ceiling resolves only through resolveSwarmGlobalTurnCeiling (no primitive calls elsewhere, one option-bag key
   # set incl. maxDurationMs, no ad-hoc maxGlobalTurns/maxTotalTurns). Exports main(). Registered only when the tree
   # ships the canonical resolver file (synthetic fixture mini-repos copy worker-gate.sh without it).
-  if [[ -f scripts/check-budget-single-source.ts && -f src/server/engine/option7-coordinator.ts ]]; then
+  if [[ -f scripts/check-budget-single-source.ts && -f src/server/engine/coding-swarm/turn-ceiling.ts ]]; then
     static_check "single-source turn-budget resolver AST check" node scripts/check-budget-single-source.ts
   fi
   static_check "extension footprint schema check" node scripts/check-extension-footprint.ts --self-check
@@ -222,8 +222,10 @@ static_checks_declare() {
     static_check "principal-topology guard (no 2-tenant singleton resolver)" node scripts/check-principal-topology.ts
   fi
   # Plan L3 S5 / M4 seam-reachability guard (<1.5s, parser-only): zero NEW pipeline feature flags (down-only
-  # ratchet in scripts/pipeline-flags-baseline.json), every executeInvestigatorAction tool has an OPTION7_PI_TOOLS
-  # schema, prove_hypothesis stays wired (schema + dispatch + prompt), no new orphan/phantom skills. Exports main().
+  # ratchet in scripts/pipeline-flags-baseline.json), CODING_SWARM_TOOLS schemas == dispatchCodingSwarmToolCall cases,
+  # every host builtin (the kovo-prove verdict channel included) is dispatched + documented in the bash schema, every
+  # live-driver provider schema (OPTION7_PI_TOOLS) is a CODING_SWARM_TOOLS schema, no new orphan/phantom skills.
+  # Exports main().
   # Registered only when the tree ships the baseline (synthetic fixture mini-repos copy worker-gate.sh without it).
   if [[ -f scripts/check-seam-reachability.ts && -f scripts/pipeline-flags-baseline.json ]]; then
     static_check "seam reachability + zero-new-pipeline-flags ratchet" node scripts/check-seam-reachability.ts

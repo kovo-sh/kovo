@@ -14,8 +14,8 @@ import {
   floorSummaryFact,
   renderNewestWithinBytes,
   runSwarmDeterministicFloor,
-} from '../src/server/experiments/swarm-shared.ts'
-import type { SwarmFloorLedger } from '../src/server/experiments/swarm-shared.ts'
+} from '../src/server/engine/coding-swarm/swarm-floor.ts'
+import type { SwarmFloorLedger } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 
 const TARGET = 'http://127.0.0.1:9/'
 

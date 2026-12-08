@@ -17,7 +17,7 @@ import {
   loadCassetteFile,
   normalizeLoopbackOrigins,
 } from '../../src/server/engine/cassette.ts'
-import type { Option7TurnRequest } from '../../src/server/engine/option7-coordinator.ts'
+import type { Option7TurnRequest } from '../../src/server/engine/engine-contracts.ts'
 import { replayCassettePolicy } from '../../scripts/lib/synth-llm/replay-policies.ts'
 import { createSynthLlmServer } from '../../scripts/lib/synth-llm/server.ts'
 import { discoverCassettes, MAX_CASSETTE_BYTES, MAX_COMMITTED_CASSETTES } from './cassette-replay-harness.ts'

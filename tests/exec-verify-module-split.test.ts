@@ -62,7 +62,6 @@ describe('exec-verify facade re-exports', () => {
       [facade.agentProofAttribution, identity.agentProofAttribution],
       [facade.bindConfirmedFindingIdentity, identity.bindConfirmedFindingIdentity],
       [facade.cweFamilyForReceiptClass, identity.cweFamilyForReceiptClass],
-      [facade.deriveSeverityBandForClass, identity.deriveSeverityBandForClass],
       [facade.extractSpecEndpointAndMethod, identity.extractSpecEndpointAndMethod],
       [facade.isLiveRuntimeVerificationRun, identity.isLiveRuntimeVerificationRun],
       [facade.probeCanaryClass, identity.probeCanaryClass],
@@ -73,7 +72,6 @@ describe('exec-verify facade re-exports', () => {
   })
 
   test('re-exported helpers keep their behavior', () => {
-    assert.equal(facade.deriveSeverityBandForClass({ receiptVulnClass: 'open_redirect' }), 'medium')
     assert.deepEqual(facade.probeCanaryClass('xxe:general_entity (https://app.test)'), {
       vulnClass: 'xxe',
       origin: 'https://app.test',

@@ -2,24 +2,14 @@
  * Auth-state-machine (account takeover) routing + per-op high-impact telemetry (hermetic, <5s, no network):
  *   (a) the `auth_state` high-impact sink compiles to the kernel `auth_state_machine` oracle (never `protocol-state`);
  *   (b) `verify_finding` intercepts account-takeover aliases: script only (`auth_takeover_needs_script` + recipe);
- *   (c) the unit dossier, Tier-0 hunter brief and blueprint brief carry the `ctx.prove.authTakeover` recipe, and the
- *       code-auditor lane credits the `high_impact` sink family;
+ *   (c) the `ctx.prove.authTakeover` recipe names its proof preconditions;
  *   (d) `prove.authTakeover` / `prove.fileBoundary` bump `rpc.prove.<op>.{calls,refused,confirmed,rejected}`;
  *   (e) a kernel-attested authenticated takeover scores PR:L (pre-auth bypass stays PR:N).
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { CompiledSinkHypothesis } from '../src/server/discovery/audit/sink-hypothesis-compiler.ts'
 import { HIGH_IMPACT_KIND_META } from '../src/server/discovery/audit/sink-high-impact-families.ts'
-import { buildAppKnowledgeIndex } from '../src/server/engine/app-knowledge-index.ts'
-import { buildUnitSinkDossier } from '../src/server/engine/app-knowledge-unit-dossier.ts'
-import { AUTH_STATE_MACHINE_LANE } from '../src/server/engine/code-auditor-emit.ts'
-import { hypothesisUnitModuleOf } from '../src/server/engine/swarm-blackboard.ts'
-import { blueprintBrief, hypothesisUnitRecipe } from '../src/server/engine/swarm-unit-planning.ts'
-import {
-  executeVerifyFinding,
-  VERIFY_FINDING_PROMPT_RULE,
-} from '../src/server/engine/tools/verify-finding.ts'
+import { executeVerifyFinding } from '../src/server/engine/tools/verify-finding.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { confirmedCvssOf } from '../src/server/verify/confirmed-finding-copy.ts'
 import {
@@ -31,8 +21,6 @@ import {
   proveOutcomeOf,
 } from '../src/server/verify/rpc/prove-high-impact-handlers.ts'
 import type { UniversalProveHost } from '../src/server/verify/rpc/universal-prove-handlers.ts'
-
-const ORIGIN = 'http://127.0.0.1:9'
 
 describe('auth_state high-impact sink routing', () => {
   it('compiles auth_state_transition to the auth_state_machine kernel oracle', () => {
@@ -92,78 +80,10 @@ describe('verify_finding auth-takeover intercept', () => {
     assert.notEqual(out.failureCode, 'unknown_oracle')
     assert.equal(routed, undefined, 'no worker-chosen class is handed to the script proof')
   })
-
-  it('the prompt rule names both high-impact script-only proofs', () => {
-    assert.match(VERIFY_FINDING_PROMPT_RULE, /script only via ctx\.prove\.authTakeover/)
-    assert.match(VERIFY_FINDING_PROMPT_RULE, /script only via ctx\.prove\.fileBoundary/)
-  })
 })
 
-describe('auth-takeover recipe in dossiers, hunter briefs and the auditor lane', () => {
-  const hyp: CompiledSinkHypothesis = {
-    id: 'h_auth_state',
-    family: 'high_impact',
-    kind: 'auth_state_transition',
-    file: 'src/routes/invites.ts',
-    line: 42,
-    entrypointFile: 'src/routes/invites.ts',
-    entrypointLine: 30,
-    entrypointKind: 'http',
-    operationKey: 'http:POST /api/invites/accept',
-    hops: 0,
-    unboundParams: ['token'],
-    codeSlice: '',
-    suggestedOracle: HIGH_IMPACT_KIND_META.auth_state_transition[1],
-    summary: 'caller input reaches an auth / token state',
-  }
-
-  it('the unit dossier carries the ctx.prove.authTakeover recipe once', () => {
-    const index = buildAppKnowledgeIndex({
-      routes: [],
-      staticSurface: {
-        routeIr: [],
-        sinkHypotheses: [hyp, { ...hyp, id: 'h_auth_state_2', line: 50 }],
-        serverActions: { sourceOnly: [] },
-      },
-    })
-    const dossier = buildUnitSinkDossier(index, {
-      module: hypothesisUnitModuleOf(hyp),
-      origin: ORIGIN,
-    })
-    assert.equal(dossier.listed, 2)
-    assert.match(dossier.text, /suggested oracle: auth_state_machine/)
-    assert.equal(dossier.text.split(`prove recipe: ${AUTH_TAKEOVER_PROVE_RECIPE}`).length - 1, 1)
-  })
-
-  it('Tier-0 and blueprint briefs route to ctx.prove.authTakeover; the auditor lane names it', () => {
-    assert.match(
-      hypothesisUnitRecipe('high_impact', new Set(['auth_state_transition'])),
-      /authTakeover/,
-    )
-    assert.match(
-      hypothesisUnitRecipe('high_impact', new Set(['outbound_fetch_url'])),
-      /ctx\.prove\.oob/,
-    )
-    const brief = blueprintBrief({
-      vulnClass: 'account_takeover',
-      origin: ORIGIN,
-      method: 'POST',
-      endpoint: '/api/invites/accept',
-      sinkFile: hyp.file,
-      emittedBy: 'auditor-1',
-    })
-    assert.ok(brief.includes(AUTH_TAKEOVER_PROVE_RECIPE))
-    const viaProof = blueprintBrief({
-      vulnClass: 'broken_auth',
-      oracleId: 'auth_state_machine via ctx.prove.authTakeover',
-      origin: ORIGIN,
-      method: 'POST',
-      endpoint: '/api/invites/accept',
-      sinkFile: hyp.file,
-      emittedBy: 'auditor-1',
-    })
-    assert.ok(viaProof.includes(AUTH_TAKEOVER_PROVE_RECIPE))
-    assert.match(AUTH_STATE_MACHINE_LANE, /proveMethod ctx\.prove\.authTakeover/)
+describe('auth-takeover prove recipe', () => {
+  it('names the takeover proof preconditions', () => {
     for (const rule of [
       'low-privilege',
       'denied',

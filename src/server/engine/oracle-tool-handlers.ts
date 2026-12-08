@@ -1,7 +1,7 @@
 /**
  * V10 Phase 2 — Multi-Oracle Tool Handlers (`mint_canary`, `check_canary`, `browser_verify`, `submit_verify_script`).
  *
- * Kept outside `live-adapters.ts` (792/800 LOC) and `option7-coordinator.ts` (798/800 LOC).
+ * Kept outside `live-adapters.ts` (800-line file cap).
  * Wires Kovo's existing host security oracles directly into the Option 7 investigator loop:
  *   - `mint_canary` / `check_canary`: host `CanaryBroker` -> OOB SSRF / webhook / PDF fetch verification
  *   - `browser_verify`: host `resolveScopedBrowserDriverForVerify` -> DOM execution (XSS/CSRF) & redirect oracles
@@ -37,17 +37,14 @@ import { buildCompositeVerifyOptionsFromGrant, runAgentScriptProof, type AgentSc
 import type { BooleanDiffPreflightRejection } from '../verify/inline/boolean-diff-style-ladder.ts'
 import { resolveScopedBrowserDriverForVerify } from '../verify/script/verify-support.ts'
 import { liveClaimOpId, liveKisSink, liveTelemetryCounterSink } from '../verify/replay/live-kis-sink.ts'
-import type { CrownJewelAsset } from './engine-types.ts'
-import { createCodeGraphToolSession, type CodeGraphToolAction, type CodeGraphToolSession } from './code-graph-tool.ts'
+import { createCodeGraphToolSession, type CodeGraphToolSession } from './code-graph-tool.ts'
 import { claimProbeExchangeId, roleTaggedClaimSteps, type ReplayTranscriptExchange } from './finding-narrative.ts'
 import { createUniversalProveSinkTap, persistConfirmedScriptProofFinding, settleUniversalWithScriptReceipt } from './script-proof-finding.ts'
 import type { V9LiveMetrics, LiveRunGraph } from './live-adapters.ts'
-import type { InvestigatorAction, Option7ConfirmedFinding } from './option7-coordinator.ts'
 import { classifyV9VerifyRejection, type V9VerifyRejectCodes, withOobBoundaryPivot } from './verify-reject-telemetry.ts'
 import { tapAdjudicationOutcome, tapScriptProofRejection } from './verify-reject-leads.ts'
 import type { LeadRejectionTap } from '../verify/leads/rejection-tap.ts'
 import type { ExploreCapturedWireStore } from '../verify/rpc/explore-rpc-captured.ts'
-import type { ConfirmedEndpointLedger } from './confirmed-endpoint-ledger.ts'
 import { v9PersonaAdmitsOrigin, v9PersonaOriginScopesFromGrant } from './verify-persona-scope.ts'
 
 function validateVerifyScript(script: string): { ok: boolean; reason?: string } {
@@ -200,19 +197,6 @@ export interface Option7OracleHandlers {
   readonly getVerifyScriptBudget?: () => VerifyScriptSubmissionBudget
   /** Run-scoped `code_graph` session (bound to the run's repo root; `dispose()` releases its cached index). */
   readonly codeGraph?: CodeGraphToolSession
-}
-
-export type OracleToolAction =
-  | Extract<InvestigatorAction, { tool: 'mint_canary' | 'check_canary' | 'browser_verify' }>
-  | CodeGraphToolAction
-
-export interface OracleToolDispatchContext {
-  readonly allowedOrigins: readonly string[]
-  readonly oracleHandlers?: Option7OracleHandlers | null
-  readonly confirmed: Option7ConfirmedFinding[]
-  readonly confirmedEndpoints?: ConfirmedEndpointLedger
-  readonly notes: string[]
-  readonly onWireProgress?: () => void
 }
 
 function normalizeTargetUrl(
@@ -691,71 +675,5 @@ export function createV9LiveOracleHandlers(deps: V9LiveOracleHandlerDeps): Optio
         domPreview: redact(visit.html, secrets).slice(0, 600),
       }
     },
-  }
-}
-
-/** Execute one of the multi-oracle tool actions (incl. `code_graph`) inside the Option 7 coordinator loop. */
-export async function executeOracleToolAction(
-  ctx: OracleToolDispatchContext,
-  asset: CrownJewelAsset,
-  action: OracleToolAction,
-): Promise<string> {
-  const handlers = ctx.oracleHandlers
-  switch (action.tool) {
-    case 'code_graph': {
-      if (!handlers?.codeGraph) {
-        const message = 'code_graph is not configured for this run.'
-        return JSON.stringify({ ok: false, tool: 'code_graph', errorCode: 'CODE_GRAPH_UNAVAILABLE', wireSent: false, message })
-      }
-      const { tool: _tool, callId: _callId, ...args } = action
-      return JSON.stringify(handlers.codeGraph.query(args))
-    }
-    case 'mint_canary': {
-      if (!handlers?.mintCanary) {
-        return JSON.stringify({ ok: false, tool: 'mint_canary', errorCode: 'CANARY_BROKER_UNAVAILABLE', wireSent: false, message: 'OOB canary broker is not configured for this run.' })
-      }
-      const principalId = (action as { readonly principalId?: unknown }).principalId, seed = action.purpose === 'victim_seed' || action.purpose === 'attacker_mutation'
-      const res = await handlers.mintCanary({
-        ...(action.label ? { label: action.label } : {}), ...(action.purpose ? { purpose: action.purpose } : {}), ...(action.origin ? { origin: action.origin } : {}),
-        ...(typeof principalId === 'string' && principalId.trim() ? { principalId: principalId.trim() } : {}),
-      })
-      return JSON.stringify({
-        ok: true, tool: 'mint_canary', wireSent: false, ...res,
-        hint: seed && !res.httpUrl
-          ? 'Tenancy canary: write `token` into a resource created AS the owning principalId (ONE create; never reuse the token in any other request), read it back as that owner, then probe as the other persona and cite the exchanges in verify_chain / verify_claim, or run every arm in one run_experiment.'
-          : 'Inject `httpUrl` (or `dnsHost`) into the outbound webhook/URL/PDF sink via http_send, then call check_canary({"token":"..."}).',
-      })
-    }
-    case 'check_canary': {
-      if (!handlers?.checkCanary) {
-        return JSON.stringify({ ok: false, tool: 'check_canary', errorCode: 'CANARY_BROKER_UNAVAILABLE', wireSent: false, message: 'OOB canary broker is not configured for this run.' })
-      }
-      const token = typeof action.token === 'string' ? action.token.trim() : ''
-      if (!token) {
-        return JSON.stringify({ ok: false, tool: 'check_canary', errorCode: 'INVALID_TOOL_ARGS', wireSent: false, message: 'check_canary requires a non-empty token returned by mint_canary.' })
-      }
-      const res = await handlers.checkCanary({ token })
-      if (res.hit) ctx.onWireProgress?.()
-      return JSON.stringify({ ok: true, tool: 'check_canary', wireSent: res.hit, ...res })
-    }
-    case 'browser_verify': {
-      if (!handlers?.browserVerify) {
-        return JSON.stringify({ ok: false, tool: 'browser_verify', errorCode: 'BROWSER_DRIVER_UNAVAILABLE', wireSent: false, message: 'Browser verification oracle is not configured for this run.' })
-      }
-      const checkUrl = normalizeTargetUrl(action, ctx.allowedOrigins)
-      if (!checkUrl.ok) {
-        return JSON.stringify({ ok: false, tool: 'browser_verify', errorCode: checkUrl.errorCode, wireSent: false, message: checkUrl.message })
-      }
-      const res = await handlers.browserVerify({
-        url: checkUrl.url,
-        origin: checkUrl.origin,
-        ...(action.principalId ? { principalId: action.principalId } : {}),
-        ...(action.waitForSelector ? { waitForSelector: action.waitForSelector } : {}),
-        ...(action.expectedSentinel ? { expectedSentinel: action.expectedSentinel } : {}),
-        ...(action.timeoutMs !== undefined ? { timeoutMs: action.timeoutMs } : {}),
-      })
-      if (res.wireSent) ctx.onWireProgress?.()
-      return JSON.stringify({ tool: 'browser_verify', ...res })
-    }
   }
 }

@@ -19,32 +19,18 @@
  * unverified static leads cannot flood Flash's queue. Ranking is purely structural (path / symbol token
  * overlap and field filters) — no vocabulary lists or semantic regexes.
  */
-import type {
-  DataAccessObligation,
-  GraphqlSdlOperation,
-} from '../discovery/audit/data-access-obligations.ts'
+import type { GraphqlSdlOperation } from '../discovery/audit/data-access-obligations.ts'
 import {
   bindServerActionsToPolicyLeads,
   type MissingRoleGuardLead,
 } from '../discovery/audit/policy-model-extractor.ts'
-import type { CodeGraphStats, RouteHandlerBinding } from '../discovery/graph/code-graph-port.ts'
 import type { CompiledSinkHypothesis } from '../discovery/audit/sink-hypothesis-compiler.ts'
 import type { RouteGuardIRRecord } from '../discovery/route-ir/index.ts'
-import { APP_KNOWLEDGE_BRIEFING_MAX_CHARS } from '../run-safety-budgets.ts'
-import {
-  graphqlMountByOpOf,
-  renderTurnOneBriefing,
-  type TurnOneBriefingStats,
-} from './app-knowledge-briefing.ts'
-import {
-  pairStaticServerActions,
-  staticHttpRoutes,
-  type SourceOnlyActionDraft,
-} from './app-knowledge-static-ops.ts'
-import type { AuthXRayReport } from './auth-xray.ts'
+import { type TurnOneBriefingStats } from './app-knowledge-briefing.ts'
+import { type SourceOnlyActionDraft } from './app-knowledge-static-ops.ts'
 import type { CamAdvisoryLead } from './code-auditor-missions.ts'
 import { rankGraphqlOperations, type RankedGraphqlOperation } from './graphql-op-priority.ts'
-import { resolveGraphqlSurface, type GraphqlOperationAtMount } from './matrix-sweep-graphql-ops.ts'
+import { resolveGraphqlSurface } from './matrix-sweep-graphql-ops.ts'
 import { enrichMatrixSweepRoutes } from './static-obligation-sweep.ts'
 import { isTrpcPath } from './matrix-sweep-protocol-slots.ts'
 import {
@@ -52,11 +38,9 @@ import {
   type StaticTenantHeaderHint,
 } from './matrix-sweep-tenant-headers.ts'
 import { mergeServerActions } from './next-action-hydrate.ts'
-import { allocatePromptBudget, architectureMapLanes, promptLineChars } from './prompt-budget.ts'
-import type { PromptBudgetAllocatedEvent } from './prompt-budget.ts'
 import type { RuntimeServerAction } from './probing-helpers.ts'
 import type { GridRoute } from './proxy-grid.ts'
-import { routeModuleOf, sinkHypothesisRisk } from './swarm-blackboard.ts'
+import { sinkHypothesisRisk } from './swarm-blackboard.ts'
 import { orderHypothesisUnitsByFamilyDiversity } from './swarm-hypothesis-unit-order.ts'
 import { resolveTrpcMountPrefix } from './trpc-mount-prefix.ts'
 import {
@@ -104,31 +88,6 @@ export interface AppKnowledgeEntry {
   readonly unguarded?: boolean
 }
 
-export interface AppKnowledgeIndexInput {
-  readonly routes: readonly GridRoute[]
-  readonly authXRay?: AuthXRayReport | null
-  readonly obligations?: readonly DataAccessObligation[]
-  readonly policyLeads?: readonly MissingRoleGuardLead[]
-  readonly sdlOperations?: readonly GraphqlSdlOperation[]
-  readonly serverActions?: readonly RuntimeServerAction[]
-  /** Static route-IR records (App Router `route.ts` / HTTP handlers + page-bound `'use server'` actions, with `file:line`). */
-  readonly staticRoutes?: readonly RouteGuardIRRecord[]
-  /** The run session's static surface: its route IR supersedes `staticRoutes`; sink hypotheses + source-only actions. */
-  readonly staticSurface?: AppKnowledgeStaticSurface | null
-  readonly codeGraph?: {
-    readonly stats: CodeGraphStats
-    readonly routeHandlers?: readonly RouteHandlerBinding[]
-  } | null
-  /** Tenant-context header names observed on live persona traffic (`PersonaObjectLedger`), as the sweep planner merges. */
-  readonly observedTenantHeaders?: readonly string[]
-  /** The session's full host role premises (`buildHostRolePremisesFromPolicy` over every policy role premise). */
-  readonly hostRolePremises?: readonly IntraTenantRolePremise[]
-  /** Character budget shared by the architecture map and the Turn-1 briefing (default: the context-window ceiling). */
-  readonly maxMapChars?: number
-  /** Structured `swarm.prompt_budget.allocated` telemetry of the architecture map's lane allocation. */
-  readonly onPromptBudget?: (event: PromptBudgetAllocatedEvent) => void
-}
-
 export interface AppKnowledgeIndexStats {
   readonly byKind: Readonly<Partial<Record<AppKnowledgeKind, number>>>
   readonly origins: readonly string[]
@@ -151,313 +110,6 @@ export interface AppKnowledgeIndex {
   readonly routeIr?: readonly RouteGuardIRRecord[]
   /** Advisory policy leads for Code Auditor missions, kept apart from the kernel's host role premises. */
   readonly advisoryPolicyLeads?: readonly CamAdvisoryLead[]
-}
-
-export interface AppKnowledgeQuery {
-  readonly text?: string
-  readonly kinds?: readonly AppKnowledgeKind[]
-  readonly origin?: string
-  readonly method?: string
-  readonly pathPrefix?: string
-  readonly file?: string
-  readonly limit?: number
-}
-
-export interface AppKnowledgeMatch {
-  readonly entry: AppKnowledgeEntry
-  readonly score: number
-}
-
-export const DEFAULT_APP_KNOWLEDGE_QUERY_LIMIT = 20 // kovo-cap: render:repo-search-result-page
-const MAX_QUERY_LIMIT = 100 // kovo-cap: render:repo-search-result-page
-
-/** Structural tokens: lowercase alphanumeric runs of a path / symbol / file (path params dropped). */
-export function knowledgeTokens(...parts: readonly (string | undefined)[]): string[] {
-  const out = new Set<string>()
-  for (const part of parts) {
-    if (!part) continue
-    const spaced = part.replace(/\{[^}]*\}|:[A-Za-z_]\w*/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2')
-    for (const tok of spaced.toLowerCase().split(/[^a-z0-9]+/)) if (tok.length > 1) out.add(tok)
-  }
-  return [...out]
-}
-
-/** `module` overrides the path-derived module when the entry's op template differs from its display path. */
-type Draft = Omit<AppKnowledgeEntry, 'tokens' | 'module'> & { readonly module?: string }
-const at = (file: string, line: number, symbol?: string) => ({ file, line, symbol })
-
-const staticRoutesOf = (input: AppKnowledgeIndexInput): readonly RouteGuardIRRecord[] | undefined =>
-  input.staticSurface?.routeIr ?? input.staticRoutes
-
-function collectDrafts(input: AppKnowledgeIndexInput, surface: ProtocolSurface): Draft[] {
-  const drafts: Draft[] = []
-  // Sink hypotheses lead the index (risk-ranked): kernel leads with the sink `file:line`, never findings.
-  for (const h of surface.sinkHypotheses) {
-    const params = h.unboundParams.length > 0 ? ` unbound=${h.unboundParams.join(',')}` : ''
-    // Entrypoint, guarded sibling and dispatch-guard request shape reach architectureMap + repo_search verbatim.
-    const distinctEntry =
-      h.entrypointFile && (h.entrypointFile !== h.file || h.entrypointLine !== h.line)
-    const entry = distinctEntry ? ` entry=${h.entrypointFile}:${h.entrypointLine}` : ''
-    const sibling = h.guardedSibling ? ` [guarded sibling: ${h.guardedSibling}]` : ''
-    const shape = h.requestShapeHint ? ` [request shape: ${h.requestShapeHint}]` : ''
-    drafts.push({
-      id: `sink:${h.id}`,
-      kind: 'sink_hypothesis',
-      module: routeModuleOf(h.operationKey),
-      ...at(h.file, h.line),
-      summary:
-        `${h.kind} ${h.operationKey}${entry} hops=${h.hops}${params} oracle=${h.suggestedOracle}: ` +
-        `${h.summary}${sibling}${shape}`,
-    })
-  }
-  for (const r of input.routes) {
-    const summary = `${r.method} ${r.pathTemplate}${r.isMutation ? ' (mutation)' : ''}`
-    drafts.push({
-      id: `live:${r.routeKey}`,
-      kind: 'live_route',
-      origin: r.origin,
-      method: r.method,
-      pathTemplate: r.pathTemplate,
-      summary,
-    })
-  }
-  for (const r of input.authXRay?.routes ?? []) {
-    const guards = r.guards.map(g => g.name).join(',') || 'none'
-    drafts.push({
-      id: `xray:${r.id}`,
-      kind: 'static_route',
-      method: r.method,
-      pathTemplate: r.path,
-      ...at(r.file, r.line, r.handlerName),
-      summary: `${r.service} ${r.method} ${r.path} guards=${guards}`,
-      ...(r.guards.length === 0 ? { unguarded: true } : {}),
-    })
-  }
-  // Route-IR HTTP handlers (App Router `route.ts`, Pages API, mounted routers) the AuthXRay pass did not already list.
-  for (const r of staticHttpRoutes(staticRoutesOf(input), input.authXRay?.routes ?? [])) {
-    drafts.push({
-      id: `ir:${r.sourceFile}:${r.line}:${r.opKey}`,
-      kind: 'static_route',
-      method: r.method,
-      pathTemplate: r.pathTemplate,
-      ...at(r.sourceFile, r.line),
-      summary: `${r.framework} ${r.method} ${r.pathTemplate} guards=${r.guardChain.join(',') || 'none'}`,
-      ...(r.guardChain.length === 0 ? { unguarded: true } : {}),
-    })
-  }
-  for (const a of input.authXRay?.asymmetries ?? []) {
-    const summary = `${a.severity} ${a.kind}: ${a.method} ${a.path} lacks ${a.expectedGuard} (${a.peerEnforcedCount}/${a.peerTotalCount} peers)`
-    drafts.push({
-      id: `asym:${a.id}`,
-      kind: 'guard_asymmetry',
-      method: a.method,
-      pathTemplate: a.path,
-      ...at(a.file, a.line),
-      summary,
-    })
-  }
-  for (const o of input.obligations ?? []) {
-    drafts.push({
-      id: `orm:${o.id}`,
-      kind: 'orm_obligation',
-      ...at(o.file, o.line, o.enclosingSymbol),
-      summary: `${o.kind} ${o.model}: ${o.summary}`,
-    })
-  }
-  for (const p of input.policyLeads ?? []) {
-    const summary = `${p.reason} ${p.resource} ${p.operationHint} requires ${p.requiredRoles.join('|')}`
-    drafts.push({
-      id: `policy:${p.id}`,
-      kind: 'role_premise',
-      pathTemplate: p.routeHint,
-      ...at(p.file, p.line, p.enclosingSymbol),
-      summary,
-    })
-  }
-  for (const p of surface.rolePremises) {
-    if (p.source !== 'session_premise') continue
-    drafts.push({
-      id: p.leadId,
-      kind: 'role_premise',
-      ...(p.file ? at(p.file, p.line) : {}),
-      summary: `${p.reason} ${p.operationKey} requires ${p.requiredRoles.join('|')}`,
-    })
-  }
-  // SDL + route/policy-lead suffix ops (one merged list, as the sweep sees it), each on its resolved transport mount.
-  const sdlByKey = new Map(
-    (input.sdlOperations ?? []).map(op => [`${op.type}:${op.field}`, op] as const),
-  )
-  for (const op of surface.graphqlOperations) {
-    const src = sdlByKey.get(`${op.type}:${op.field}`)
-    drafts.push({
-      id: `sdl:${op.type}:${op.field}`,
-      kind: 'sdl_operation',
-      method: 'POST',
-      pathTemplate: op.mount,
-      module: routeModuleOf(graphqlOpTemplate(op)),
-      ...at(src?.file ?? op.mount, src?.line ?? 0, op.field),
-      summary: `GraphQL ${op.type}.${op.field} @ ${op.mount}`,
-    })
-  }
-  for (const h of surface.tenantHeaders) {
-    const hints = h.routeHints.length > 0 ? `; route hints ${h.routeHints.join(', ')}` : ''
-    drafts.push({
-      id: `tenant_header:${h.headerName}`,
-      kind: 'tenant_header',
-      ...(h.files[0] ? at(h.files[0], 0) : {}),
-      symbol: h.headerName,
-      summary: `tenant-context header ${h.headerName} read in ${h.files.length} file(s)${hints}`,
-    })
-  }
-  const actionSources = pairStaticServerActions(input.serverActions ?? [], staticRoutesOf(input))
-  for (const { action: a, source: src } of actionSources.live) {
-    const page = a.pageRoute ?? a.pagePath
-    const name = a.exportName ?? a.actionId.slice(0, 12) // kovo-cap: render:action-id-excerpt
-    drafts.push({
-      id: `action:${a.actionId}`,
-      kind: 'server_action',
-      origin: a.origin,
-      pathTemplate: page,
-      ...(page ? { module: routeModuleOf(`${page}#next-action:${a.actionId}`) } : {}),
-      ...(src ? at(src.file, src.line) : {}),
-      symbol: a.exportName,
-      summary: `server action ${name}${page ? ` on ${page}` : ''}${src ? ` (source ${src.file}:${src.line})` : ''}`,
-    })
-  }
-  for (const d of input.staticSurface?.serverActions.sourceOnly ?? actionSources.sourceOnly)
-    drafts.push({ ...d, kind: 'server_action' })
-  for (const h of input.codeGraph?.routeHandlers ?? []) {
-    const summary = `${h.framework} ${h.method} ${h.path} -> ${h.handler} mw=${h.middleware.length}`
-    drafts.push({
-      id: `handler:${h.file}:${h.line}:${h.method}:${h.path}`,
-      kind: 'route_handler',
-      method: h.method,
-      pathTemplate: h.path,
-      ...at(h.handlerFile ?? h.file, h.handlerLine ?? h.line, h.handler),
-      summary,
-    })
-  }
-  return drafts
-}
-
-/** Live action id (lower-cased) -> the static `'use server'` export `file:line` it paired with. */
-function pairedLiveSourceMap(
-  live: ReturnType<typeof pairStaticServerActions>['live'],
-): Map<string, { readonly file: string; readonly line: number }> {
-  const out = new Map<string, { readonly file: string; readonly line: number }>()
-  for (const { action, source } of live) {
-    const id = action.actionId.trim().toLowerCase()
-    if (source && id && !out.has(id)) out.set(id, { file: source.file, line: source.line })
-  }
-  return out
-}
-
-/** Build the frozen read-only index (inputs pre-bounded by their own scan budgets; the only I/O is the bounded
- * static tenant-header scan shared with the `--no-llm` planner). */
-export function buildAppKnowledgeIndex(input: AppKnowledgeIndexInput): AppKnowledgeIndex {
-  const staticRoutes = staticRoutesOf(input)
-  const pairing = pairStaticServerActions(input.serverActions ?? [], staticRoutes)
-  const sourceOnly = input.staticSurface?.serverActions.sourceOnly ?? pairing.sourceOnly
-  const pairedLiveSources = pairedLiveSourceMap(pairing.live)
-  // The engine's AuthXRay report carries the repo root the `--no-llm` tenant-header planner scans (seam parity).
-  const surface = buildProtocolSurface({
-    ...(sourceOnly.length > 0 ? { staticServerActions: sourceOnly } : {}),
-    ...(pairedLiveSources.size > 0 ? { pairedLiveSources } : {}),
-    ...(input.staticSurface ? { sinkHypotheses: input.staticSurface.sinkHypotheses } : {}),
-    routes: input.routes,
-    ...(input.policyLeads ? { policyLeads: input.policyLeads } : {}),
-    ...(input.sdlOperations ? { sdlOperations: input.sdlOperations } : {}),
-    ...(input.serverActions ? { serverActions: input.serverActions } : {}),
-    ...(input.observedTenantHeaders ? { observedTenantHeaders: input.observedTenantHeaders } : {}),
-    ...(input.hostRolePremises ? { hostRolePremises: input.hostRolePremises } : {}),
-    repoDir: input.authXRay?.repoDir ?? null,
-    ...(input.authXRay ? { authXRay: input.authXRay } : {}),
-  })
-  const drafts = collectDrafts(input, surface)
-  const seen = new Set<string>()
-  const entries: AppKnowledgeEntry[] = []
-  for (const d of drafts) {
-    if (seen.has(d.id)) continue
-    seen.add(d.id)
-    const module = d.module ?? (d.pathTemplate ? routeModuleOf(d.pathTemplate) : undefined)
-    const tokens = knowledgeTokens(d.pathTemplate, d.symbol, d.file, d.summary)
-    const entry = { ...d, ...(module ? { module } : {}), tokens: Object.freeze(tokens) }
-    entries.push(Object.freeze(entry))
-  }
-  const byKind: Partial<Record<AppKnowledgeKind, number>> = {}
-  for (const e of entries) byKind[e.kind] = (byKind[e.kind] ?? 0) + 1
-  const origins = [...new Set(input.routes.map(r => r.origin))].sort()
-  const actionRecords = (staticRoutes ?? []).filter(r => r.protocol === 'server_action')
-  const staticExports = new Set(actionRecords.map(r => `${r.sourceFile}:${r.line}`)).size
-  const stats = Object.freeze({
-    byKind: Object.freeze(byKind),
-    origins: Object.freeze(origins),
-    staticActionsCount: Math.max(staticExports, sourceOnly.length),
-  })
-  const pageChars = Math.max(400, input.maxMapChars ?? APP_KNOWLEDGE_BRIEFING_MAX_CHARS)
-  const architectureMap = allocatePromptBudget(
-    pageChars,
-    architectureMapLanes(entries, stats, input, routeModuleOf),
-    { surface: 'architecture_map', cost: promptLineChars, onAllocated: input.onPromptBudget },
-  ).text
-  const graphqlMountByOp = graphqlMountByOpOf(surface.graphqlOperations)
-  const briefing = renderTurnOneBriefing(surface, pageChars, graphqlMountByOp)
-  return Object.freeze({
-    entries: Object.freeze(entries),
-    stats,
-    architectureMap,
-    surface,
-    graphqlMountByOp,
-    turnOneBriefing: briefing.text,
-    briefingStats: briefing.stats,
-    routeIr: staticRoutes ?? [],
-    advisoryPolicyLeads: input.staticSurface?.advisoryPolicyLeads ?? [],
-  })
-}
-
-/** Structured lookup (filters first, then token-overlap ranking; stable tie-break by index order). */
-export function queryAppKnowledgeIndex(
-  index: AppKnowledgeIndex,
-  query: AppKnowledgeQuery,
-): AppKnowledgeMatch[] {
-  const limit = Math.min(
-    MAX_QUERY_LIMIT,
-    Math.max(1, query.limit ?? DEFAULT_APP_KNOWLEDGE_QUERY_LIMIT),
-  )
-  const kinds = query.kinds && query.kinds.length > 0 ? new Set(query.kinds) : null
-  const method = query.method?.toUpperCase()
-  const wanted = knowledgeTokens(query.text)
-  const matches: AppKnowledgeMatch[] = []
-  for (const entry of index.entries) {
-    if (kinds && !kinds.has(entry.kind)) continue
-    if (query.origin && entry.origin !== undefined && entry.origin !== query.origin) continue
-    if (method && entry.method !== undefined && entry.method.toUpperCase() !== method) continue
-    if (query.pathPrefix && !(entry.pathTemplate ?? '').startsWith(query.pathPrefix)) continue
-    if (query.file && !(entry.file ?? '').includes(query.file)) continue
-    let score = 1
-    if (wanted.length > 0) {
-      const have = new Set(entry.tokens)
-      const hits = wanted.filter(t => have.has(t)).length
-      if (hits === 0) continue
-      score = hits / wanted.length
-    }
-    matches.push({ entry, score })
-  }
-  return matches.sort((a, b) => b.score - a.score).slice(0, limit)
-}
-
-/** Compact tool-result rendering for `repo_search` (structured fields only). */
-export function renderKnowledgeMatches(matches: readonly AppKnowledgeMatch[]): string {
-  if (matches.length === 0) return JSON.stringify({ ok: true, matches: [] })
-  const rows = matches.map(({ entry: e, score }) => ({
-    id: e.id,
-    kind: e.kind,
-    score: Math.round(score * 100) / 100,
-    summary: e.summary,
-    ...(e.origin ? { origin: e.origin } : {}),
-    ...(e.file ? { file: e.file, line: e.line } : {}),
-  }))
-  return JSON.stringify({ ok: true, matches: rows })
 }
 
 // ---- Shared protocol surface + Turn-1 Action/World Briefing ----------------------------------------------------------
@@ -518,8 +170,6 @@ export interface ProtocolSurfaceInput {
   readonly observedTenantHeaders?: readonly string[]
   readonly hostRolePremises?: readonly IntraTenantRolePremise[]
   readonly repoDir?: string | null
-  /** Precomputed AuthXRay report for `repoDir` (skips a re-scan in the shared route enrichment). */
-  readonly authXRay?: AuthXRayReport | null
   /** Static `'use server'` exports no live id paired with (`SessionStaticSurface.serverActions.sourceOnly`). */
   readonly staticServerActions?: readonly SourceOnlyActionDraft[]
   /** Live action id (lower-cased) -> paired static export `file:line` (`pairStaticServerActions(...).live`). */
@@ -754,11 +404,5 @@ function trpcSurfaceRoutes(input: ProtocolSurfaceInput): readonly GridRoute[] {
     baseRoutes: input.routes,
     primaryOrigin: input.routes.find(r => !r.isAuthInfra)?.origin ?? input.routes[0]?.origin,
     repoDir: input.repoDir,
-    ...(input.authXRay !== undefined ? { precomputedAuthXRay: input.authXRay } : {}),
   })
-}
-
-/** Op-suffixed route template of a GraphQL operation (`/graphql#gql:mutation:updateOrder`), the live-route form. */
-export function graphqlOpTemplate(op: GraphqlOperationAtMount): string {
-  return `${op.mount}#gql:${op.type === 'Mutation' ? 'mutation' : 'query'}:${op.field}`
 }

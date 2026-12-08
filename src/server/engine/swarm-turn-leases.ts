@@ -12,7 +12,6 @@
  */
 import {
   SWARM_FAIR_SCHEDULING_BUDGETS,
-  SWARM_HUNTER_WIND_DOWN_RUN_FRACTION,
   SWARM_WORK_CLASS_LEASES,
 } from '../core/budgets/run-safety-budgets-swarm.ts'
 import { isHypothesisUnitModule, SWARM_PROTOCOL_UNIT_PREFIX } from './swarm-blackboard.ts'
@@ -77,66 +76,4 @@ export const renderWorkClassLeaseLine = (lease: WorkClassLease): string =>
   `Turn lease: ${lease.baseTurns} turns (${lease.workClass}); +${lease.renewalTurns} once on a kernel confirmation; ` +
   `${lease.maxConsecutiveNonConfirmingVerify} non-confirming verify_finding verdicts in a row end the unit.`
 
-export interface TurnLeaseState {
-  readonly lease: WorkClassLease
-  readonly turnsUsed: number
-  readonly renewed: boolean
-  readonly consecutiveNonConfirmingVerify: number
-}
-
-export type TurnLeaseEvent =
-  | { readonly kind: 'turn' }
-  | { readonly kind: 'verify'; readonly confirmed: boolean }
-
 export type TurnLeaseYieldReason = 'lease_exhausted' | 'non_confirming_verify_breaker' | 'wind_down'
-
-export interface TurnLeaseDecision {
-  readonly action: 'continue' | 'yield'
-  readonly reason: TurnLeaseYieldReason | null
-  readonly turnsRemaining: number
-}
-
-export const createTurnLeaseState = (unit: LeaseUnit): TurnLeaseState => ({
-  lease: resolveWorkClassLease(unit),
-  turnsUsed: 0,
-  renewed: false,
-  consecutiveNonConfirmingVerify: 0,
-})
-
-/** Current turn limit: base lease, plus the single renewal once granted. */
-export const turnLeaseLimit = (s: TurnLeaseState): number =>
-  s.lease.baseTurns + (s.renewed ? s.lease.renewalTurns : 0)
-
-/** Apply one host-observed event. Progress (a kernel confirmation) grants the renewal at most once. Pure. */
-export function advanceTurnLease(state: TurnLeaseState, event: TurnLeaseEvent): TurnLeaseState {
-  switch (event.kind) {
-    case 'turn':
-      return { ...state, turnsUsed: state.turnsUsed + 1 }
-    case 'verify':
-      return event.confirmed
-        ? { ...state, renewed: true, consecutiveNonConfirmingVerify: 0 }
-        : { ...state, consecutiveNonConfirmingVerify: state.consecutiveNonConfirmingVerify + 1 }
-  }
-}
-
-/**
- * Continue or yield. Breaker first (a unit burning verdicts without confirmation), then the finite lease, then the
- * run-level wind-down preemption (`runElapsedFraction >= SWARM_HUNTER_WIND_DOWN_RUN_FRACTION`).
- */
-export function evaluateTurnLease(
-  state: TurnLeaseState,
-  ctx: { readonly runElapsedFraction?: number } = {},
-): TurnLeaseDecision {
-  const turnsRemaining = Math.max(0, turnLeaseLimit(state) - state.turnsUsed)
-  const fraction = ctx.runElapsedFraction ?? 0
-  const reason: TurnLeaseYieldReason | null =
-    state.consecutiveNonConfirmingVerify >= state.lease.maxConsecutiveNonConfirmingVerify
-      ? 'non_confirming_verify_breaker'
-      : turnsRemaining === 0
-        ? 'lease_exhausted'
-        : Number.isFinite(fraction) && fraction >= SWARM_HUNTER_WIND_DOWN_RUN_FRACTION
-          ? 'wind_down'
-          : null
-  if (reason === null) return { action: 'continue', reason, turnsRemaining }
-  return { action: 'yield', reason, turnsRemaining }
-}

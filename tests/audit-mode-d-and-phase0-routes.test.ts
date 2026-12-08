@@ -1,10 +1,8 @@
 /**
- * Hollow-seam audit guards (P0 #3, P1 #12/#13, credential-header unification):
- *   1. A Mode-D `verify_finding` script verdict is attributed to the endpoint the script proof actually confirmed,
- *      never to whichever exchange happened to be recorded last.
- *   2. Phase-0 endpoint metadata (`authRequirement`, ownership guard, sinks, code location) survives the v9 route
+ * Hollow-seam audit guards (P1 #12/#13, credential-header unification):
+ *   1. Phase-0 endpoint metadata (`authRequirement`, ownership guard, sinks, code location) survives the v9 route
  *      bootstrap, and `runtime_spa_routes` API calls become live route candidates.
- *   3. One authoritative credential-header vocabulary is shared by the broker, wire provenance, and the
+ *   2. One authoritative credential-header vocabulary is shared by the broker, wire provenance, and the
  *      non-AuthZ replay header builder.
  */
 import assert from 'node:assert/strict'
@@ -21,24 +19,12 @@ import {
   BROKER_OWNED_HEADERS,
   CREDENTIAL_HEADERS,
 } from '../src/server/core/http/credential-headers.ts'
-import { ConfirmedEndpointLedger } from '../src/server/engine/confirmed-endpoint-ledger.ts'
-import type { CrownJewelAsset } from '../src/server/engine/engine-types.ts'
 import {
   bootstrapV9Routes,
   loadPhase0RuntimeCatalogsFromStorage,
   mergePhase0CatalogRoutes,
 } from '../src/server/engine/live-bootstrap.ts'
-import {
-  createScriptProofEndpointTracker,
-  executeVerifyFindingAction,
-} from '../src/server/engine/option7-tool-executors.ts'
-import type { Option7ToolContext } from '../src/server/engine/option7-tools.ts'
-import {
-  executeVerifyFinding,
-  type VerifyFindingArgs,
-} from '../src/server/engine/tools/verify-finding.ts'
 import { Store } from '../src/server/store.ts'
-import { createHostFactLog } from '../src/server/verify/compiler/trace-to-kernel.ts'
 import {
   buildReplayHeaders,
   CREDENTIAL_HEADERS as CHOREO_CREDENTIAL_HEADERS,
@@ -46,139 +32,6 @@ import {
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
-const ASSET = { assetId: 'asset_docs', origins: [ORIGIN] } as unknown as CrownJewelAsset
-
-/** Minimal tool context: the last recorded exchange is an UNRELATED route (the pre-fix attribution source). */
-function toolContext(
-  verifyFinding: (args: VerifyFindingArgs) => ReturnType<typeof executeVerifyFinding>,
-) {
-  const ledger = new ConfirmedEndpointLedger()
-  const published: Array<Record<string, unknown>> = []
-  const ctx = {
-    deps: { verifyFinding, principals: [], runId: 'run_audit' },
-    factLog: createHostFactLog(),
-    exchanges: [
-      {
-        exchangeId: 'ex_unrelated',
-        seq: 1,
-        origin: ORIGIN,
-        method: 'GET',
-        path: '/api/health',
-        status: 200,
-        personaId: 'member',
-      },
-    ],
-    allowedOrigins: [ORIGIN],
-    confirmed: [],
-    confirmedEndpoints: ledger,
-    scriptRunExchanges: new Map(),
-    bus: { publish: (ev: Record<string, unknown>) => published.push(ev) },
-  } as unknown as Option7ToolContext
-  return { ctx, ledger, published }
-}
-
-/** Mode-D script verdict through the real `executeVerifyFinding` + the live adapter's endpoint tracker. */
-function modeDVerifyFinding(proof: { origin?: string; method?: string; path?: string }) {
-  const tracker = createScriptProofEndpointTracker()
-  return async (args: VerifyFindingArgs) =>
-    tracker.attach(
-      await executeVerifyFinding(args, {
-        factLog: createHostFactLog(),
-        personas: new Map(),
-        runId: 'run_audit',
-        repoRoot: null,
-        transport: async () => {
-          throw new Error('Mode D never replays a cited trace')
-        },
-        runScriptProof: async () => {
-          const res = {
-            confirmed: true,
-            reason: 'kernel confirmed',
-            vulnClass: 'sqli',
-            findingId: 'fnd_script_1',
-            ...proof,
-          }
-          return { ...res, ...(tracker.note(res) ?? {}) }
-        },
-      }),
-    )
-}
-
-describe('P0 #3: Mode-D script verdict endpoint attribution', () => {
-  test('records the script-confirmed endpoint, not ctx.exchanges.at(-1)', async () => {
-    const { ctx, ledger } = toolContext(
-      modeDVerifyFinding({ origin: ORIGIN, method: 'post', path: '/api/reports/search' }),
-    )
-    const out = JSON.parse(
-      await executeVerifyFindingAction(ctx, ASSET, {
-        tool: 'verify_finding',
-        callId: 'c1',
-        script: 'export default async function (ctx) { return true }',
-        title: 'report search differential',
-      } as Parameters<typeof executeVerifyFindingAction>[2]),
-    ) as Record<string, unknown>
-    assert.equal(out.verified, true)
-    assert.equal(out.mode, 'D')
-    assert.deepEqual([out.origin, out.method, out.path], [ORIGIN, 'POST', '/api/reports/search'])
-    assert.equal(ctx.confirmed.length, 1)
-    assert.deepEqual(
-      { ...ctx.confirmed[0]!.terminal, impactTier: undefined },
-      { origin: ORIGIN, method: 'POST', path: '/api/reports/search', impactTier: undefined },
-    )
-    assert.notEqual(
-      ctx.confirmed[0]!.principalId,
-      'member',
-      'the unrelated exchange actor is not attributed',
-    )
-    const recorded = ledger.list()
-    assert.equal(recorded.length, 1)
-    assert.equal(recorded[0]!.pathTemplate, '/api/reports/search')
-    assert.equal(recorded[0]!.method, 'POST')
-    assert.equal(
-      ledger.match({ origin: ORIGIN, method: 'GET', path: '/api/health', vulnClass: 'sqli' }),
-      undefined,
-      'the unrelated last exchange is never suppressed as confirmed',
-    )
-  })
-
-  test('a proof without a full endpoint keeps the legacy fallback (no fabricated attribution)', async () => {
-    const { ctx } = toolContext(modeDVerifyFinding({ origin: ORIGIN, method: 'POST' }))
-    const out = JSON.parse(
-      await executeVerifyFindingAction(ctx, ASSET, {
-        tool: 'verify_finding',
-        callId: 'c2',
-        script: 'export default async function (ctx) { return true }',
-      } as Parameters<typeof executeVerifyFindingAction>[2]),
-    ) as Record<string, unknown>
-    assert.equal(out.verified, true)
-    assert.deepEqual([out.method, out.path], ['GET', '/api/health'])
-  })
-
-  test('tracker never re-attaches an endpoint to a rejected or different finding', () => {
-    const tracker = createScriptProofEndpointTracker()
-    assert.equal(
-      tracker.note({
-        confirmed: false,
-        findingId: 'f1',
-        origin: ORIGIN,
-        method: 'GET',
-        path: '/a',
-      }),
-      null,
-    )
-    assert.ok(
-      tracker.note({ confirmed: true, findingId: 'f2', origin: ORIGIN, method: 'GET', path: '/b' }),
-    )
-    const other = tracker.attach({ verified: true, findingId: 'f3' } as unknown as Awaited<
-      ReturnType<typeof executeVerifyFinding>
-    >)
-    assert.equal('confirmedEndpoint' in other, false)
-    const match = tracker.attach({ verified: true, findingId: 'f2' } as unknown as Awaited<
-      ReturnType<typeof executeVerifyFinding>
-    >)
-    assert.deepEqual(match.confirmedEndpoint, { origin: ORIGIN, method: 'GET', path: '/b' })
-  })
-})
 
 describe('P1 #12/#13: Phase-0 route metadata survives the v9 bootstrap', () => {
   test('projects the persisted authRequirement into bootstrap route auth schemes', async () => {

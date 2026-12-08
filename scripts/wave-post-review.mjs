@@ -42,7 +42,7 @@ export const ENTRYPOINTS = Object.freeze([
   'src/cli.ts',
   'src/server/execution.ts',
   'src/server/engine/live-turn-driver.ts',
-  'src/server/engine/option7-coordinator.ts',
+  'src/server/engine/coding-swarm/index.ts',
   'src/server/discovery/providers/phase0-recon.ts',
   'src/server/orchestration/run-session.ts',
 ])

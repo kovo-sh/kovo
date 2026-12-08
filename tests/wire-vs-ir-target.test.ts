@@ -1,20 +1,16 @@
 /**
  * Wire request-target vs operation-IR identity: a synthetic opKey suffix (`#gql:` / `#next-action:` / `#trpc:` / ...)
  * is an operation identity and must never reach the wire. Covers the pure `translateSyntheticWireTarget` primitive and
- * all three wire egress entrypoints: option7 `normalizeHttpOriginAndPath`, live `toBrokerRequest`, and the verification
- * RPC bridge `parseHttpArgs`.
+ * both wire egress entrypoints: live `toBrokerRequest` and the verification RPC bridge `parseHttpArgs`.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { toBrokerRequest, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
-import { normalizeHttpOriginAndPath } from '../src/server/engine/option7-helpers.ts'
 import type { WireTemplateCatalog } from '../src/server/engine/wire-template-catalog.ts'
-import { forkTelemetryCounters } from '../src/server/protocol/fork-captured-request.ts'
 import {
   SyntheticWireTargetError,
   translateSyntheticWireTarget,
-  WIRE_TARGET_SYNTHETIC_OP_TRANSLATED,
 } from '../src/server/protocol/wire-target.ts'
 import { VerifyRpcServer } from '../src/server/verify/rpc/verify-rpc.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
@@ -114,26 +110,6 @@ describe('translateSyntheticWireTarget (pure)', () => {
   })
 })
 
-describe('entrypoint 1: option7 normalizeHttpOriginAndPath', () => {
-  test('keeps the canonical suffix as operation identity, including on a full-URL path', () => {
-    const rel = normalizeHttpOriginAndPath(ORIGIN, '/graphql#gql:query:tables')
-    assert.ok(rel.ok)
-    assert.equal(rel.path, '/graphql#gql:query:tables')
-    const full = normalizeHttpOriginAndPath(ORIGIN, `${ORIGIN}/dash?tab=1#next-action:${ACTION_ID}`)
-    assert.ok(full.ok)
-    assert.equal(full.path, `/dash?tab=1#next-action:${ACTION_ID}`)
-  })
-
-  test('malformed synthetic suffix -> MALFORMED_PATH; unknown #foo untouched', () => {
-    const bad = normalizeHttpOriginAndPath(ORIGIN, '/dash#next-action:zz')
-    assert.equal(bad.ok, false)
-    if (!bad.ok) assert.equal(bad.errorCode, 'MALFORMED_PATH')
-    const unknown = normalizeHttpOriginAndPath(ORIGIN, '/x#foo')
-    assert.ok(unknown.ok)
-    assert.equal(unknown.path, '/x#foo')
-  })
-})
-
 function egress(catalog?: Pick<WireTemplateCatalog, 'list'>) {
   return {
     run: { id: 'run-wire-target', scopeRevision: 1 },
@@ -144,9 +120,8 @@ function egress(catalog?: Pick<WireTemplateCatalog, 'list'>) {
   } as unknown as Pick<V9EgressCtx, 'run' | 'assignmentId' | 'grant' | 'secrets' | 'wireCatalog'>
 }
 
-describe('entrypoint 2: live toBrokerRequest', () => {
-  test('#gql: with an empty query record still strips the suffix (and bumps the live-trace counter)', () => {
-    const before = forkTelemetryCounters()[WIRE_TARGET_SYNTHETIC_OP_TRANSLATED] ?? 0
+describe('entrypoint 1: live toBrokerRequest', () => {
+  test('#gql: with an empty query record still strips the suffix', () => {
     const { brokerReq } = toBrokerRequest(
       egress(),
       {
@@ -160,7 +135,6 @@ describe('entrypoint 2: live toBrokerRequest', () => {
       () => {},
     )
     assert.equal(brokerReq.pathAndQuery, '/graphql')
-    assert.equal(forkTelemetryCounters()[WIRE_TARGET_SYNTHETIC_OP_TRANSLATED], before + 1)
   })
 
   test('#gql: routes to the mount observed on captured exemplars; an ambiguous opId keeps the base path', () => {
@@ -216,7 +190,7 @@ describe('entrypoint 2: live toBrokerRequest', () => {
   })
 })
 
-describe('entrypoint 3: verify RPC parseHttpArgs', () => {
+describe('entrypoint 2: verify RPC parseHttpArgs', () => {
   const rpc = new VerifyRpcServer({
     broker: {} as RequestBroker,
     grant: makeLabGrant(ORIGIN, { tier: 3 }),

@@ -1,15 +1,8 @@
 /**
  * Generic template syntax / dialect recovery hints for `compute_expr` (`ssti` / `cmdi` / `code_eval`):
- *   1. `buildUnitSinkDossier` appends a structural `template syntax check:` pointer (naming `entrypointFile` and,
- *      on multi-hop chains, `file`) for `expression_eval` hypotheses only — reaching both `hyp/expression_eval/*`
- *      and `bp/*` hunters.
- *   2. `computeExprProveRecipe` teaches reading file headers/prologs + enclosing macro/directive wrappers before
- *      probing, keeping `k=v` dispatch-guard parity on both arms, and re-aligning the dialect + retrying
- *      `alternate routes:` on `probe_unhealthy`, propagating to `blueprintBrief`, `planSwarmWorkUnits`, and
- *      `EXPRESSION_EVAL_HYPOTHESIS_KICKOFF_RULE`.
- *   3. `nonAuthzScriptUsageHint` / `nonAuthzFamilyScriptHint` stay strictly <= 320 chars while steering
+ *   1. `nonAuthzScriptUsageHint` / `nonAuthzFamilyScriptHint` stay strictly <= 320 chars while steering
  *      `probe_unhealthy` rejections toward file-header dialect alignment and alternate routes.
- *   4. Hermetic loopback vulnerable vs. clean-twin (0 FP) differential over the real verify RPC seam proves
+ *   2. Hermetic loopback vulnerable vs. clean-twin (0 FP) differential over the real verify RPC seam proves
  *      shell-escaped primary routes, wrong-dialect `probe_unhealthy` errors, and missing dispatch guards reject
  *      with the dialect/alt-route hint (zero leaked operands), while aligned dialect + `fmt=feed` parity on the
  *      alternate route confirms on the vulnerable twin and rejects on the clean twin.
@@ -25,22 +18,6 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
-import type { CompiledSinkHypothesis } from '../src/server/discovery/audit/sink-hypothesis-compiler.ts'
-import { buildAppKnowledgeIndex } from '../src/server/engine/app-knowledge-index.ts'
-import { buildUnitSinkDossier } from '../src/server/engine/app-knowledge-unit-dossier.ts'
-import {
-  hypothesisUnitModuleOf,
-  planSwarmWorkUnits,
-  SwarmBlackboard,
-  type SwarmExploitBlueprint,
-} from '../src/server/engine/swarm-blackboard.ts'
-import { EXPRESSION_EVAL_HYPOTHESIS_KICKOFF_RULE } from '../src/server/engine/swarm-module-signals.ts'
-import { blueprintBrief, computeExprProveRecipe } from '../src/server/engine/swarm-unit-planning.ts'
-import {
-  buildSwarmHunterPrompt,
-  swarmModuleSignals,
-  swarmUnitFocus,
-} from '../src/server/engine/swarm-worker.ts'
 import { executeVerifyFinding } from '../src/server/engine/tools/verify-finding.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type {
@@ -67,10 +44,8 @@ import { runAgentScriptProof } from '../src/server/verify/script/agent-script-pr
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
-const STATIC_ORIGIN = 'http://127.0.0.1:9'
 const VIEW_ROUTE = '/app/view/SpaceA/DocEntry'
 const RAW_ROUTE = '/app/get/SpaceA/DocEntry'
-const SHAPE = `GET query params: fmt=feed, q=<expr>; alternate routes: ${RAW_ROUTE}`
 const AUTHZ_HELPERS = ['prove_access_boundary', 'ctx.prove.isolation', 'controlPersona'] as const
 const RAW_TEMPLATE_DELIMITER_RE = /\{\{|\$\{|#\{|<%|\*\{|#set\b|#eval\b/
 
@@ -79,260 +54,6 @@ function assertNoRawTemplateDelimiters(text: string, label: string): void {
   const scrubbed = text.replaceAll('{{expr}}', '')
   assert.doesNotMatch(scrubbed, RAW_TEMPLATE_DELIMITER_RE, `${label}: zero raw template delimiters`)
 }
-
-function makeHypothesis(
-  over: Partial<CompiledSinkHypothesis> &
-    Pick<CompiledSinkHypothesis, 'id' | 'family' | 'kind' | 'file' | 'operationKey'>,
-): CompiledSinkHypothesis {
-  return {
-    line: 85,
-    entrypointFile: over.file,
-    entrypointLine: 1,
-    entrypointKind: 'template',
-    hops: 0,
-    unboundParams: ['q'],
-    codeSlice: 'render(request.q)',
-    suggestedOracle: 'compute_expr',
-    summary: 'caller query reaches the template evaluator',
-    ...over,
-  }
-}
-
-describe('buildUnitSinkDossier template syntax-header pointer', () => {
-  it('appends a generic template syntax check for expression_eval (0-hop and multi-hop) before summary', () => {
-    const singleFile = makeHypothesis({
-      id: 'h_tpl_0hop',
-      family: 'expression_eval',
-      kind: 'template_expression_eval',
-      file: 'templates/SpaceA/DocEntry.xml',
-      entrypointFile: 'templates/SpaceA/DocEntry.xml',
-      operationKey: `http:GET ${VIEW_ROUTE}`,
-      requestShapeHint: SHAPE,
-    })
-    const multiHop = makeHypothesis({
-      id: 'h_tpl_1hop',
-      family: 'expression_eval',
-      kind: 'template_expression_eval',
-      file: 'templates/SpaceA/Macros.xml',
-      entrypointFile: 'templates/SpaceA/Entry.xml',
-      hops: 1,
-      operationKey: `http:GET ${VIEW_ROUTE}`,
-      requestShapeHint: SHAPE,
-    })
-    const index = buildAppKnowledgeIndex({
-      routes: [],
-      staticSurface: {
-        routeIr: [],
-        sinkHypotheses: [singleFile, multiHop],
-        serverActions: { sourceOnly: [] },
-      },
-    })
-    const dossier = buildUnitSinkDossier(index, {
-      module: hypothesisUnitModuleOf(singleFile),
-      origin: STATIC_ORIGIN,
-    })
-    assert.equal(dossier.total, 2)
-    assert.equal(dossier.listed, 2)
-    const blocks = dossier.text.split('### ').slice(1)
-    assert.equal(blocks.length, 2)
-
-    const single = blocks.find(b => b.includes('id=h_tpl_0hop'))!
-    assert.ok(single, '0-hop block rendered')
-    assert.ok(
-      single.includes(
-        'template syntax check: inspect the top/header of templates/SpaceA/DocEntry.xml with read_source',
-      ),
-      '0-hop hypothesis names entrypointFile once',
-    )
-    assert.equal(
-      single.includes('templates/SpaceA/DocEntry.xml and templates/SpaceA/DocEntry.xml'),
-      false,
-      '0-hop hypothesis does not duplicate the same file',
-    )
-    assert.ok(
-      single.indexOf('template syntax check:') < single.indexOf(singleFile.summary),
-      'pointer precedes hypothesis summary',
-    )
-    assert.ok(single.includes('declared syntax/prolog and enclosing macro/directive wrappers'))
-    assert.ok(single.includes('wraps {{expr}}'))
-
-    const hop = blocks.find(b => b.includes('id=h_tpl_1hop'))!
-    assert.ok(hop, 'multi-hop block rendered')
-    assert.ok(
-      hop.includes(
-        'template syntax check: inspect the top/header of templates/SpaceA/Entry.xml and ' +
-          'templates/SpaceA/Macros.xml with read_source',
-      ),
-      'multi-hop hypothesis names both entrypointFile and sink file',
-    )
-    assertNoRawTemplateDelimiters(dossier.text, 'expression_eval dossier')
-  })
-
-  it('reaches bp/* blueprint hunters bound through routeModule and omits non-expression_eval families', () => {
-    const exprHyp = makeHypothesis({
-      id: 'h_expr',
-      family: 'expression_eval',
-      kind: 'template_expression_eval',
-      file: 'templates/SpaceA/DocEntry.xml',
-      operationKey: `http:GET ${VIEW_ROUTE}`,
-      requestShapeHint: SHAPE,
-    })
-    const sqlHyp = makeHypothesis({
-      id: 'h_sql',
-      family: 'query_injection',
-      kind: 'dynamic_sql_query',
-      file: 'src/db/reports.ts',
-      entrypointKind: 'http',
-      operationKey: 'http:GET /api/reports',
-      suggestedOracle: 'sqli_boolean',
-      summary: 'query parameter enters dynamic query',
-    })
-    const authHyp = makeHypothesis({
-      id: 'h_auth',
-      family: 'authentication',
-      kind: 'missing_authentication',
-      file: 'src/api/upload.ts',
-      entrypointKind: 'http',
-      operationKey: 'http:POST /api/upload',
-      suggestedOracle: 'missing_authentication',
-      summary: 'handler lacks an identity guard',
-    })
-    const index = buildAppKnowledgeIndex({
-      routes: [],
-      staticSurface: {
-        routeIr: [],
-        sinkHypotheses: [exprHyp, sqlHyp, authHyp],
-        serverActions: { sourceOnly: [] },
-      },
-    })
-
-    const board = new SwarmBlackboard()
-    const bp: SwarmExploitBlueprint = {
-      vulnClass: 'ssti',
-      origin: STATIC_ORIGIN,
-      method: 'GET',
-      endpoint: VIEW_ROUTE,
-      sinkFile: 'templates/SpaceA/DocEntry.xml',
-      sinkLine: 85,
-      requestShape: SHAPE,
-      oracleId: 'ssti via ctx.prove.injection',
-      emittedBy: 'code_auditor',
-    }
-    const enq = board.enqueueBlueprintUnit(bp)
-    assert.ok(enq.enqueued)
-    const prompt = buildSwarmHunterPrompt(
-      {
-        workerId: 'h-bp',
-        role: 'hunter',
-        brief: enq.unit.brief ?? '',
-        focus: swarmUnitFocus(enq.unit, enq.unit.claimKey),
-        maxTurns: 8,
-      },
-      index,
-    )
-    assert.ok(prompt.dossier?.text.includes('template syntax check: inspect the top/header of'))
-    assert.ok(
-      String(prompt.kickoff.content).includes('template syntax check: inspect the top/header of'),
-    )
-
-    const sqlDossier = buildUnitSinkDossier(index, { module: 'hyp/query_injection/api/reports' })
-    assert.equal(sqlDossier.total, 1)
-    assert.equal(sqlDossier.text.includes('template syntax check:'), false)
-
-    const authDossier = buildUnitSinkDossier(index, { module: 'hyp/authentication/api/upload' })
-    assert.equal(authDossier.total, 1)
-    assert.equal(authDossier.text.includes('template syntax check:'), false)
-  })
-})
-
-describe('computeExprProveRecipe dialect guidance and propagation', () => {
-  it('teaches header/prolog inspection, dispatch-guard parity, and probe_unhealthy recovery for every oracle', () => {
-    for (const oracle of ['ssti', 'cmdi', 'code_eval'] as const) {
-      const recipe = computeExprProveRecipe(oracle)
-      assert.ok(recipe.includes(`verify_finding({ oracle: "${oracle}", script })`))
-      assert.ok(recipe.includes(INJECTION_SCRIPT_EXAMPLE))
-      assert.ok(recipe.includes(`vulnClass: '${oracle}'`))
-      assert.ok(recipe.includes('Never settle it with a run_sandbox_script scriptRunId.'))
-      assert.ok(
-        recipe.includes(
-          'read the entrypoint and sink file header/prolog and enclosing macro/directive wrappers with read_source',
-        ),
-      )
-      assert.ok(
-        recipe.includes(
-          'Send every k=v dispatch-guard param from `request shape:` on BOTH the control and probe arms.',
-        ),
-      )
-      assert.ok(
-        recipe.includes(
-          'On probe_unhealthy (host-computed output absent), re-check the declared syntax/macro nesting via read_source',
-        ),
-      )
-      assert.ok(
-        recipe.includes('retry each listed `alternate routes:` route for raw unescaped output.'),
-      )
-      for (const authz of AUTHZ_HELPERS) assert.equal(recipe.includes(authz), false)
-      assertNoRawTemplateDelimiters(recipe, `computeExprProveRecipe(${oracle})`)
-    }
-    assert.equal(computeExprProveRecipe(), computeExprProveRecipe('ssti'))
-  })
-
-  it('propagates to blueprintBrief, planSwarmWorkUnits hyp/expression_eval/*, and kickoff rules', () => {
-    const bpText = blueprintBrief({
-      vulnClass: 'ssti',
-      origin: STATIC_ORIGIN,
-      method: 'GET',
-      endpoint: VIEW_ROUTE,
-      sinkFile: 'templates/SpaceA/DocEntry.xml',
-      sinkLine: 85,
-      requestShape: SHAPE,
-      oracleId: 'ssti via ctx.prove.injection',
-      emittedBy: 'code_auditor',
-    })
-    assert.ok(bpText.includes(computeExprProveRecipe('ssti')))
-    assertNoRawTemplateDelimiters(bpText, 'blueprintBrief(ssti)')
-
-    const authzBp = blueprintBrief({
-      vulnClass: 'idor',
-      origin: STATIC_ORIGIN,
-      method: 'GET',
-      endpoint: '/api/items/:id',
-      sinkFile: 'src/api/items.ts',
-      sinkLine: 10,
-      oracleId: 'tenancy-visibility',
-      emittedBy: 'code_auditor',
-    })
-    assert.equal(authzBp.includes('probe_unhealthy'), false)
-
-    const index = buildAppKnowledgeIndex({
-      routes: [],
-      staticSurface: {
-        routeIr: [],
-        sinkHypotheses: [
-          makeHypothesis({
-            id: 'h_expr_plan',
-            family: 'expression_eval',
-            kind: 'template_expression_eval',
-            file: 'templates/SpaceA/DocEntry.xml',
-            operationKey: `http:GET ${VIEW_ROUTE}`,
-            requestShapeHint: SHAPE,
-          }),
-        ],
-        serverActions: { sourceOnly: [] },
-      },
-    })
-    const units = planSwarmWorkUnits([STATIC_ORIGIN], [], swarmModuleSignals(index), {
-      hypotheses: index.surface.sinkHypotheses,
-    })
-    const unit = units.find(u => u.module.startsWith('hyp/expression_eval/'))
-    assert.ok(unit?.brief?.includes(computeExprProveRecipe('ssti')))
-    assert.ok(EXPRESSION_EVAL_HYPOTHESIS_KICKOFF_RULE.includes(computeExprProveRecipe('ssti')))
-    assertNoRawTemplateDelimiters(
-      EXPRESSION_EVAL_HYPOTHESIS_KICKOFF_RULE,
-      'EXPRESSION_EVAL_HYPOTHESIS_KICKOFF_RULE',
-    )
-  })
-})
 
 describe('nonAuthzScriptUsageHint compute_expr recovery hint (<= 320 chars)', () => {
   it('steers compute_expr oracles and aliases to align file header dialect and alt routes within 320 chars', () => {

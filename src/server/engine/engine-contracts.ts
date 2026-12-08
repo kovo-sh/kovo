@@ -1,12 +1,16 @@
 /**
  * Engine-neutral shared contracts: the HTTP egress request/response shapes, raw-capture side table, and the
- * Plane-1 pre-swarm handoff/stream types. Surviving production modules (`run-session-*`, `live-egress.ts`,
- * `live-adapters.ts`) import from here instead of the engine-specific `option7-types.ts`, which re-exports them.
+ * Plane-1 pre-swarm handoff/stream types, and the engine turn/fact/run-result contracts the live seam
+ * (`live-adapters.ts`, `coding-swarm/`) and its turn sources share.
  */
 import type { NamedSecret } from '../redact.ts'
 import type { AutorizeAnomalyDossier } from './autorize-dossier.ts'
-import type { ExecutableLeadInput } from './engine-types.ts'
+import type { ContextMessage } from './context-fork.ts'
+import type { CrownJewelAsset, ExecutableLeadInput, SecurityInvariantKind } from './engine-types.ts'
+import type { ProviderCircuitRouterSnapshot } from './provider-circuit-breaker.ts'
 import type { PrincipalScopePolicy } from './proxy-grid.ts'
+import type { SwarmRunResult } from './swarm-wind-down.ts'
+import type { InvestigatorAction, Option7ToolMixCounts } from './tools/index.ts'
 
 export type NonProbeArm = 'setup' | 'control'
 export type ArmScopedPrincipalPolicy = PrincipalScopePolicy & {
@@ -60,10 +64,6 @@ export function attachRawCapture(
 ): EngineHttpResponse {
   if (raw) RAW_CAPTURES.set(res, raw)
   return res
-}
-
-export function getRawCapture(res: EngineHttpResponse): RawResponseCapture | undefined {
-  return RAW_CAPTURES.get(res)
 }
 
 /** Pre-swarm `$0` stage summary (projected from the unified Plane-1 Autorize stage). */
@@ -157,7 +157,7 @@ export interface PreSwarmSettlement {
 
 /**
  * C32 W1: the typed live handle of the agentic pre-swarm stage that streams CONCURRENTLY with the T=0 swarm
- * (`startAsyncPreSwarmStream`), handed to the engine as `Option7EngineDeps.preSwarm` (no side channel). Unconfirmed
+ * (`startAsyncPreSwarmStream`), handed to the engine as the seam's `preSwarm` (no side channel). Unconfirmed
  * dossiers ride the run's swarm unit stream; kernel-confirmed outcomes reach the engine live through
  * `subscribeConfirmed` (buffered until it subscribes); `settle` holds the drained run open until the stage settles,
  * counts late units, emits `swarm.pre_swarm_async_settled` and rethrows a crashed stage. `settled` never rejects.
@@ -171,7 +171,85 @@ export interface PreSwarmHandle {
   ): Promise<PreSwarmSettlement>
 }
 
-/** Narrow `Option7EngineDeps.preSwarm` to the live concurrent-stage handle (vs a frozen handoff). */
+/** Narrow the seam's `preSwarm` to the live concurrent-stage handle (vs a frozen handoff). */
 export const isPreSwarmHandle = (
   p: Option7PreSwarmHandoff | PreSwarmHandle | null | undefined,
 ): p is PreSwarmHandle => p != null && 'kind' in p && p.kind === 'stream'
+
+export interface Option7FactRecord {
+  readonly kind: 'auth' | 'endpoint' | 'note' | 'policy_gap'
+  readonly origin: string
+  readonly summary: string
+  readonly data?: Record<string, unknown>
+}
+
+export interface Option7TurnRequest {
+  readonly asset: CrownJewelAsset
+  readonly branchId: string
+  readonly turn: number
+  readonly messages: readonly ContextMessage[]
+  readonly toolNames: readonly string[]
+  readonly role?: 'tactical' | 'reasoning'
+  readonly signal?: AbortSignal
+  readonly settlesResults?: boolean
+  /** Code Auditor shard size: scales the shard's reasoning-pool turn cap (`ReasoningPoolGovernor`). */
+  readonly shardOps?: number
+}
+
+export type Option7TurnDriver = (
+  request: Option7TurnRequest,
+) => Promise<readonly InvestigatorAction[]>
+
+export interface Option7Wave2Stats {
+  readonly rounds: number
+  readonly slices: number
+  readonly turns: number
+  readonly turnCap: number | null
+  readonly skippedReason?: string
+}
+
+export interface Option7ConfirmedFinding {
+  readonly findingId: string
+  readonly assetId: string
+  readonly invariantKind: SecurityInvariantKind
+  readonly principalId: string
+  readonly draftId: string
+  readonly summary: string
+  readonly terminal: {
+    readonly origin: string
+    readonly method: string
+    readonly path: string
+    readonly impactTier: string
+  }
+  readonly verifierReason: string
+}
+
+/** The engine run result the live seam reports through `onComplete` (projected by `coding-swarm/index.ts`). */
+export interface Option7RunResult {
+  readonly runId: string
+  readonly assets: readonly CrownJewelAsset[]
+  readonly forksCreated: number
+  readonly prefixCachePreservedCount: number
+  readonly negativeCacheHits: number
+  readonly raceBurstsExecuted: number
+  readonly autoCompiledDrafts: number
+  readonly confirmedFindings: readonly Option7ConfirmedFinding[]
+  readonly policyDenials: number
+  readonly toolCounts: Option7ToolMixCounts
+  readonly authXRaySummary: {
+    readonly filesScanned: number
+    readonly totalRoutes: number
+    readonly asymmetryCount: number
+    readonly highSeverityAsymmetryCount: number
+    readonly crossServiceEdgeCount: number
+    readonly guardConsistencyRatio: number
+    readonly briefChars: number
+    readonly error?: string
+  } | null
+  readonly circuitBreakerSnapshot: ProviderCircuitRouterSnapshot
+  readonly turnsExecuted: number
+  readonly notes: readonly string[]
+  readonly matrixSweep?: MatrixSweepResult
+  readonly swarm: SwarmRunResult
+  readonly wave2?: Option7Wave2Stats
+}

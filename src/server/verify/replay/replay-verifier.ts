@@ -19,7 +19,6 @@ import {
   CWE_TO_RECEIPT_CLASS,
   RETIRED_LEGACY_SPEC_KINDS,
   RETIRED_LEGACY_SPEC_REASON,
-  SEVERITY_BY_CLASS,
   browserSessionSeam,
   hasDestructiveContent,
   inconclusiveResult,
@@ -40,7 +39,6 @@ export {
   CWE_TO_RECEIPT_CLASS,
   RETIRED_LEGACY_SPEC_KINDS,
   RETIRED_LEGACY_SPEC_REASON,
-  SEVERITY_BY_CLASS,
   inconclusiveResult,
 } from '../floor/floor-recipe-engine.ts'
 export { MAX_REPLAY_REGEX_HAYSTACK_LENGTH, MAX_REPLAY_REGEX_PATTERN_LENGTH, isSafeRegexPattern, proofReceiptMode, safeRegexTest } from '../../proof-receipt.ts'

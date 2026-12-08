@@ -66,7 +66,7 @@ export { proofReceiptMode }
 // Public surface of the split sibling modules (same symbols the pre-split engine exported).
 export { cacheDifferentialDecision, mutationBindingError, rceWitnessDecision, tier1HostSigner, tier1PrimitiveForRecipe, tier1TranscriptRecords } from './floor-recipe-engine-tier1.ts'
 export type { PersistedFloorRecipeArgs, PersistedFloorRecipeId } from './floor-recipe-engine-tier1.ts'
-export { SEVERITY_BY_CLASS, browserSessionSeam, recipeRetestResult } from './floor-recipe-engine-results.ts'
+export { browserSessionSeam, recipeRetestResult } from './floor-recipe-engine-results.ts'
 export type { FloorRecipePlan } from './floor-recipe-engine-results.ts'
 export { runStaticAstProofRecipe, summarizeExchange } from './floor-recipe-engine-runner-support.ts'
 export type { LegacySpecRunnerContext } from './floor-recipe-engine-runner-support.ts'

@@ -10,9 +10,6 @@
     "src/server/boundary/transport/canary-broker.ts": 1,
     "src/server/boundary/transport/origin-budget-breaker.ts": 1,
     "src/server/engine/entity-factory.ts": 1,
-    "src/server/engine/index.ts": 1,
-    "src/server/engine/option7-coordinator.ts": 1,
-    "src/server/engine/proxy-grid.ts": 1,
     "src/server/engine/run-provider-circuit.ts": 1,
     "src/server/engine/run-world-state.ts": 1,
     "src/server/engine/wire-template-catalog.ts": 1,
@@ -26,13 +23,10 @@
     "src/server/verify/script/verify-support.ts": 1
   },
   "optionalDeps": {
-    "Option7EngineDeps": 41,
     "RunGraph": 0,
-    "V9Option7ExecutionSeam": 40
+    "V9Option7ExecutionSeam": 39
   },
   "toolNameSets": {
-    "src/server/engine/option7-helpers.ts": 1,
-    "src/server/engine/source-call-budgets.ts": 1,
     "src/server/worker-session-reader.ts": 2
   },
   "envReads": {

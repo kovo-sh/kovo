@@ -1,8 +1,8 @@
 /**
  * The two `TurnSource`s of the shared `RunSession` (`run-session.ts`): the mode is ONLY who produces turns.
  *
- * - `createLlmTurnSource`: the live Option 7 engine (fails fast without a tactical model profile; the asset pool width is
- *   routed through the authoritative `scaleRunWorkerConcurrency` primitive).
+ * - `createLlmTurnSource`: the live coding swarm (`runCodingSwarmOnSeam`; fails fast without a tactical model profile; the
+ *   asset pool width is routed through the authoritative `scaleRunWorkerConcurrency` primitive).
  * - `createNullTurnSource`: `--no-llm` (`$0`-LLM) — the Recall v10 matrix sweep + host confirmation kernel over the SAME
  *   session personas, catalogs, breaker, `FindingSink` and `ExchangeRecorder` the agentic engine uses.
  */
@@ -11,10 +11,10 @@ import { stripNamedSecrets } from '../engine/exchange-custody-helpers.ts'
 import {
   assertV9ModelConfigured,
   buildV9LiveSeam,
-  maybeRunV9Option7Engine,
   type MatrixSweepConfirmResult,
   type MatrixSweepResult,
 } from '../engine/index.ts'
+import { runCodingSwarmOnSeam } from '../engine/coding-swarm/index.ts'
 import { buildProtocolSurface } from '../engine/app-knowledge-index.ts'
 import {
   armedRunCodeAuditorBackend,
@@ -136,7 +136,7 @@ function codeAuditorSeamSession(session: RunSession): RunSession {
   return Object.create(session, { graph: { value: graph } }) as RunSession
 }
 
-/** Live Option 7 engine turns; a seam that does not start is a hard failure, never a silent fallback. */
+/** Live coding-swarm turns; a seam the bridge cannot back fails the run (`v9.option7.failed`), never a silent fallback. */
 export function createLlmTurnSource(
   concurrency?: ScaleRunWorkerConcurrencyInput,
 ): TurnSource<void> {
@@ -199,18 +199,12 @@ async function driveLiveEngine(
   })
   const withFloor = armedRunSeedSurface(session.run.id)?.only !== true
   const preSwarm = withFloor ? startAsyncPreSwarmStream(session, executed) : null
-  const started = maybeRunV9Option7Engine(
+  // Settles the concurrent stage before closing the seam's resources; the outcome is reported through the seam's
+  // `v9.option7.completed` / `v9.option7.failed` events + `onComplete` / `onError` (the `RunSession` close path).
+  await runCodingSwarmOnSeam(
     { ...seam, assetConcurrency: asset.concurrency, ...(preSwarm ? { preSwarm } : {}) },
     session.run,
   )
-  if (started === null) {
-    // Never orphan the concurrent stage's requests past the failing drive: let it settle first.
-    await preSwarm?.settled()
-    throw new Error(
-      'Option 7 v9 engine did not start for a live run (no v9 turn driver/transport/verifier).',
-    )
-  }
-  await started
 }
 
 /** `$0`-LLM turns for `--no-llm`: the Recall v10 matrix sweep is the sole null-source driver (zero LLM profiles). */

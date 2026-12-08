@@ -44,8 +44,11 @@ import {
   toolErrorOutput,
   utf8Bytes,
 } from './coordinator-tools.ts'
-import { CODING_SWARM_PROOF_API_PREAMBLE, scriptOracleRedirect } from '../swarm-shared.ts'
-import { toolCallTranscriptMetadata } from '../transcript-tool-calls.ts'
+import {
+  CODING_SWARM_PROOF_API_PREAMBLE,
+  scriptOracleRedirect,
+} from '../../engine/coding-swarm/swarm-floor.ts'
+import { toolCallTranscriptMetadata } from '../../engine/coding-swarm/transcript-tool-calls.ts'
 import { rejectionSignature } from './lead-planner.ts'
 import type {
   EscalationBoard,

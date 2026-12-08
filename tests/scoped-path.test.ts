@@ -16,7 +16,6 @@ import {
   mintScopedScratchPath,
 } from '../src/server/core/fs/scoped-path.ts'
 import type { ScopedRepoReadPolicy } from '../src/server/core/fs/scoped-path.ts'
-import { executeReadSource } from '../src/server/engine/source-tools.ts'
 import { safeResolveUnderRoot } from '../src/server/runtime/lab/lab-runner-repo-sandbox.ts'
 import { isSecretWorkspacePath } from '../src/server/static-workspace-snapshot.ts'
 import { writeArtifactFileOnDisk } from '../src/server/storage/store-session-files.ts'
@@ -117,21 +116,6 @@ test('repo reads reject secret files; allowSecretDirList admits secret directori
   assert.equal(mintScopedRepoPath(root, '.ssh', dirList), join(root, '.ssh'))
   assert.equal(mintScopedRepoPath(root, '.env', dirList), null, 'secret files are never minted')
   assert.equal(mintScopedRepoPath(root, '.ssh/id_rsa', dirList), null)
-})
-
-test('read_source mints its target through the repo jail: symlinks and secret files fail closed', t => {
-  const { root } = fixture(t)
-  const code = (path: string): unknown => JSON.parse(executeReadSource(root, { path })).errorCode
-  assert.equal(code('src/lib/a.ts'), undefined, 'a plain in-root source file reads')
-  assert.equal(
-    code('inside-link/lib/a.ts'),
-    'SYMLINK_ESCAPE',
-    'in-root symlink components are refused too',
-  )
-  assert.equal(code('escape-file'), 'SYMLINK_ESCAPE')
-  assert.equal(code('.env'), 'SECRET_PATH')
-  assert.equal(code('.ssh/id_rsa'), 'SECRET_PATH')
-  assert.equal(code('../outside/loot.txt'), 'PATH_TRAVERSAL')
 })
 
 test('patch application resolves through the scratch jail: every symlink component is refused', t => {

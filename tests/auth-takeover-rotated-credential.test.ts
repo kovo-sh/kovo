@@ -26,7 +26,6 @@ import {
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import type { ConfirmedOutcome, FindingSink } from '../src/server/verify/finding-sink.ts'
-import { VERIFY_FINDING_MODE_D_PROVE_GUIDE } from '../src/server/verify/script/plain-reproducer-shim.ts'
 import {
   VERIFY_NONCE_HEADER,
   VERIFY_RPC_HEADER,
@@ -635,7 +634,7 @@ describe('prove.authTakeover already-sent / control-identical / invalid credenti
   })
 })
 
-describe('SDK typing and Mode-D guide parity for readbackCredential', () => {
+describe('SDK typing for readbackCredential', () => {
   test('createVerifyProveApi.authTakeover accepts typed AuthTakeoverInput with readbackCredential', async () => {
     const sent: Array<{ op: string; args: Record<string, unknown> }> = []
     const host: ProofHost = {
@@ -661,7 +660,5 @@ describe('SDK typing and Mode-D guide parity for readbackCredential', () => {
     assert.equal(out.confirmed, true)
     assert.equal(sent[0]?.op, 'prove.authTakeover')
     assert.deepEqual(sent[0]?.args.readbackCredential, input.readbackCredential)
-    assert.equal(VERIFY_FINDING_MODE_D_PROVE_GUIDE.split('\n').length, 6)
-    assert.ok(VERIFY_FINDING_MODE_D_PROVE_GUIDE.includes('readbackCredential'))
   })
 })

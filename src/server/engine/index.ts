@@ -1,105 +1,72 @@
 /**
- * C17 Swarm Engine public barrel + production cutover hook (`maybeRunV9Option7Engine`).
- *
- * Wires `SwarmCoordinator` + `SwarmBlackboard` + `AppKnowledgeIndex` + `run_sandbox_script` +
- * unified `verify_finding` + parallel Lane 0 `$0`-LLM `matrix_sweep` + `V9DurableTranscriptWriter`
- * into live `Execution` runs with zero pipeline flags and zero legacy dual paths.
+ * Engine public barrel + the live execution seam contract (`V9Option7ExecutionSeam`) that `buildV9LiveSeam`
+ * (`live-adapters.ts`) produces and the coding swarm (`coding-swarm/index.ts`) consumes.
  */
-import { ENGINE_LIST_ENDPOINTS_BUDGET } from '../core/budgets/run-safety-budgets-workload.ts'
 import { readEngineRunConfig } from '../core/config/index.ts'
-import type { DataAccessObligation } from '../discovery/audit/data-access-obligations.ts'
+import type { ResolvedPersona } from '../boundary/custody/vault.ts'
+import type { CredentialProvenanceStore } from '../core/auth/credential-provenance.ts'
+import type { CapturedWireVaultPort } from '../core/ports/run-graph.ts'
+import type { DataAccessObligation, GraphqlSdlOperation } from '../discovery/audit/data-access-obligations.ts'
+import type { MissingRoleGuardLead } from '../discovery/audit/policy-model-extractor.ts'
 import { attestSiblingRolePremise } from '../discovery/audit/sibling-role-attestation.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
+import type { LeadRejectionTap } from '../verify/leads/rejection-tap.ts'
+import type { LiveRoleDenialLedger } from './live-role-denial-ledger.ts'
 import type { NamedSecret } from '../redact.ts'
 import type { ResourceSampleRow } from '../resource-harvest.ts'
 import { ExploreRpcServer, SWARM_REPL_BROKER_EXCHANGES_RECORDED } from '../verify/rpc/explore-rpc.ts'
-import { buildAppKnowledgeIndex } from './app-knowledge-index.ts'
-import { analyzeRepoAuthXRay, type AuthXRayReport } from './auth-xray.ts'
+import type { IntraTenantRolePremise } from '../verify/inline/live-tenancy-verifier.ts'
 import type {
+  EngineHttpRequest,
+  EngineHttpResponse,
+  EngineRaceBurstRequest,
+  Option7ConfirmedFinding,
+  Option7FactRecord,
+  Option7HttpTransport,
+  Option7PreSwarmHandoff,
+  Option7RaceTransport,
+  Option7RunResult,
+  Option7TurnDriver,
+  Option7TurnRequest,
+  Option7Wave2Stats,
+  PreSwarmHandle,
+} from './engine-contracts.ts'
+import type {
+  AssetFrontierStoreOptions,
   CodeAuditHypothesis,
   CrownJewelAsset,
   SecurityInvariant,
   SecurityInvariantKind,
 } from './engine-types.ts'
 import { computeV9DeadlineMs, type V9WebSocketTransport } from './live-adapters.ts'
-import {
-  createV9DurableTranscriptWriter,
-  type V9DurableTranscriptWriter,
-} from './live-transcript-writer.ts'
-import {
-  runOption7V9Engine,
-  type EngineHttpRequest,
-  type EngineHttpResponse,
-  type EngineRaceBurstRequest,
-  type InvestigatorAction,
-  type Option7ConfirmedFinding,
-  type Option7EngineDeps,
-  type Option7FactRecord,
-  type Option7HttpTransport,
-  type Option7RaceTransport,
-  type Option7RunResult,
-  type Option7ToolMixCounts,
-  type Option7TurnDriver,
-  type Option7TurnRequest,
-  type Option7Verifier,
-  type Option7VerifyRequest,
-  type Option7VerifyVerdict,
-  type Option7Wave2Stats,
-} from './option7-coordinator.ts'
+import { createV9DurableTranscriptWriter, type Option7TurnRecord } from './live-transcript-writer.ts'
 import type { Option7OracleHandlers } from './oracle-tool-handlers.ts'
 import { PersonaObjectLedger } from './persona-object-ledger.ts'
-import { loadRuntimeServerActionsFromStorage, type RuntimeServerAction } from './probing-helpers.ts'
+import type { RuntimeServerAction } from './probing-helpers.ts'
+import type { GridPrincipal, GridRoute, PrincipalScopePolicy } from './proxy-grid.ts'
 import type { RepoBashExecutor } from './repo-bash.ts'
 import {
-  buildReplScript,
   createLocalLoopbackReplBackend,
   createSandboxReplPool,
-  RUN_SANDBOX_SCRIPT_PI_TOOL,
-  runSandboxScript,
-  SWARM_REPL_SCRIPTS_EXECUTED,
   type SandboxReplPool,
 } from './sandbox-repl.ts'
-import {
-  applySeedSurface,
-  scopeAuthXRayToSeedSurface,
-  seedSurfaceOnlySeam,
-  type AppliedSeedSurface,
-} from './seed-surface.ts'
-import { SwarmBlackboard } from './swarm-blackboard.ts'
-import { runSwarm, SwarmCoordinator, type SwarmQuarantineView } from './swarm-coordinator.ts'
-import { projectSwarmRunMetrics } from './swarm-wind-down.ts'
+import type { SwarmQuarantineView } from './swarm-wind-down.ts'
+import type { InvestigatorAction, Option7ToolMixCounts } from './tools/index.ts'
 import {
   executeVerifyFinding,
-  VERIFY_FINDING_PI_TOOL,
-  VERIFY_FINDING_PROMPT_RULE,
   type VerifyFindingArgs,
   type VerifyFindingOutcome,
 } from './tools/verify-finding.ts'
-import {
-  registerRunWireCatalog,
-  unregisterRunWireCatalog,
-  WireTemplateCatalog,
-} from './wire-template-catalog.ts'
+import type { WireTemplateCatalog } from './wire-template-catalog.ts'
 
 export {
   attestSiblingRolePremise,
-  buildAppKnowledgeIndex,
-  buildReplScript,
   createLocalLoopbackReplBackend,
   createSandboxReplPool,
   createV9DurableTranscriptWriter,
   executeVerifyFinding,
   ExploreRpcServer,
-  RUN_SANDBOX_SCRIPT_PI_TOOL,
-  runOption7V9Engine,
-  runSandboxScript,
-  runSwarm,
   SWARM_REPL_BROKER_EXCHANGES_RECORDED,
-  SWARM_REPL_SCRIPTS_EXECUTED,
-  SwarmBlackboard,
-  SwarmCoordinator,
-  VERIFY_FINDING_PI_TOOL,
-  VERIFY_FINDING_PROMPT_RULE,
 }
 export type {
   CodeAuditHypothesis,
@@ -109,7 +76,6 @@ export type {
   EngineRaceBurstRequest,
   InvestigatorAction,
   Option7ConfirmedFinding,
-  Option7EngineDeps,
   Option7FactRecord,
   Option7HttpTransport,
   Option7RaceTransport,
@@ -117,9 +83,6 @@ export type {
   Option7ToolMixCounts,
   Option7TurnDriver,
   Option7TurnRequest,
-  Option7Verifier,
-  Option7VerifyRequest,
-  Option7VerifyVerdict,
   Option7Wave2Stats,
   SecurityInvariant,
   SecurityInvariantKind,
@@ -157,7 +120,6 @@ export type {
   V9WebSocketRequest,
   V9WebSocketTransport,
 } from './live-adapters.ts'
-export { executeGrepSource, executeReadSource } from './source-tools.ts'
 export type { GrepSourceArgs, ReadSourceArgs } from './source-tools.ts'
 export {
   armedRunSeedSurface,
@@ -167,8 +129,6 @@ export {
   parseSeedSurfaceLeads,
 } from './seed-surface.ts'
 export type { SeedSurfaceConfig, SeedSurfaceLead } from './seed-surface.ts'
-export { correlateServiceOrigins, renderPersonaWorldState } from './prompt-views.ts'
-export type { PersonaWorldStateInput } from './prompt-views.ts'
 export {
   extractDeepEntityIds,
   hydratePersonaLedgerFromStorage,
@@ -207,13 +167,13 @@ export type {
   MatrixSweepConfirmResult,
   MatrixSweepResult,
   MatrixSweepTelemetry,
-} from './option7-types.ts'
+} from './engine-contracts.ts'
 export {
   enrichMatrixSweepRoutes,
   extractRouteHintsFromObligationFile,
   type EnrichMatrixSweepRoutesInput,
 } from './static-obligation-sweep.ts'
-export { createV9LiveOracleHandlers, executeOracleToolAction } from './oracle-tool-handlers.ts'
+export { createV9LiveOracleHandlers } from './oracle-tool-handlers.ts'
 export type {
   BrowserVerifyArgs,
   BrowserVerifyOutcome,
@@ -263,36 +223,47 @@ export interface V9Option7StorageSeam {
   listResourceSamples?(runId: string): ReadonlyArray<ResourceSampleRow>
 }
 
+/** The run's live turn driver (failover, provider circuit, KV-prefix guard, metering) + the pool it serves. */
+export interface V9SeamLlm {
+  readonly turnDriver: Option7TurnDriver
+  readonly model: string
+  readonly contextWindow: number
+}
+
 export interface V9Option7ExecutionSeam {
   readonly storage: V9Option7StorageSeam
-  readonly v9TurnDriver?: Option7TurnDriver | null
+  /** The run's live LLM port: its ONE turn driver + the tactical pool's model and effective context window. */
+  readonly v9Llm?: V9SeamLlm | null
   readonly v9Transport?: Option7HttpTransport | null
   readonly v9RaceTransport?: Option7RaceTransport | null
   readonly v9WebSocketTransport?: V9WebSocketTransport | null
   readonly personaLedger?: PersonaObjectLedger | null
   readonly wireCatalog?: WireTemplateCatalog | null
-  readonly v9Verifier?: Option7Verifier | null
-  readonly credentialProvenance?: Option7EngineDeps['credentialProvenance']
-  readonly frontierStore?: Option7EngineDeps['frontierStore']
+  readonly credentialProvenance?: CredentialProvenanceStore | null
+  readonly frontierStore?: AssetFrontierStoreOptions
   readonly v9OracleHandlers?: Option7OracleHandlers | null
-  /** C24 pre-swarm `$0` Autorize / matrix-sweep handoff + the run's Plane-1 captured wire (`RunSession` / `RunGraph`). */
-  readonly preSwarm?: Option7EngineDeps['preSwarm']
-  readonly capturedWireVault?: Option7EngineDeps['capturedWireVault']
-  readonly policyLeads?: Option7EngineDeps['policyLeads']
-  readonly hostRolePremises: Option7EngineDeps['hostRolePremises']
-  readonly sdlOperations?: Option7EngineDeps['sdlOperations']
-  readonly onEvent?: Option7EngineDeps['onEvent']
+  /**
+   * C24 pre-swarm `$0` Autorize / matrix-sweep stage: a frozen result, or the live concurrent-stage handle (agentic
+   * `RunSession`) + the run's Plane-1 captured wire (`RunSession` / `RunGraph`).
+   */
+  readonly preSwarm?: Option7PreSwarmHandoff | PreSwarmHandle | null
+  readonly capturedWireVault?: Pick<CapturedWireVaultPort, 'listTemplates' | 'getById'> | null
+  readonly policyLeads?: readonly MissingRoleGuardLead[]
+  /** The session's full host role premises (parity with the `--no-llm` floor). */
+  readonly hostRolePremises: readonly IntraTenantRolePremise[]
+  readonly sdlOperations?: readonly GraphqlSdlOperation[]
+  readonly onEvent?: (kind: string, message: string, detail: Record<string, unknown>) => void
   readonly v9RepoDir?: string | null
   readonly codeAuditHypotheses?: readonly CodeAuditHypothesis[]
   readonly dataAccessObligations?: readonly DataAccessObligation[]
   readonly runtimeServerActions?: readonly RuntimeServerAction[]
-  readonly routes?: Option7EngineDeps['routes']
-  readonly allowedOrigins?: Option7EngineDeps['allowedOrigins']
-  readonly assetConcurrency?: Option7EngineDeps['assetConcurrency']
-  readonly maxTurnsPerBranch?: Option7EngineDeps['maxTurnsPerBranch']
-  readonly principals?: Option7EngineDeps['principals']
-  readonly principalScopePolicy?: Option7EngineDeps['principalScopePolicy']
-  readonly edgeProtectedOrigins?: Option7EngineDeps['edgeProtectedOrigins']
+  readonly routes?: readonly GridRoute[]
+  readonly allowedOrigins?: readonly string[]
+  readonly assetConcurrency?: number
+  readonly maxTurnsPerBranch?: number
+  readonly principals?: readonly GridPrincipal[]
+  readonly principalScopePolicy?: PrincipalScopePolicy | readonly string[]
+  readonly edgeProtectedOrigins?: readonly string[]
   readonly repoBash?: RepoBashExecutor
   readonly closeRepoBash?: () => Promise<void>
   readonly swarmRuntime?: {
@@ -302,15 +273,19 @@ export interface V9Option7ExecutionSeam {
     readonly verifyFinding?: ((args: VerifyFindingArgs) => Promise<VerifyFindingOutcome>) | null
     readonly scriptRunExchanges?: Map<string, readonly string[]>
     readonly hostBreaker?: SwarmQuarantineView | null
-    readonly personas?: Option7EngineDeps['personas']
+    readonly personas?: ReadonlyMap<string, ResolvedPersona>
+    /** The run's live same-tenant role-denial ledger (fed by broker egress): RBAC premise witnesses. */
+    readonly liveRoleDenialLedger?: LiveRoleDenialLedger | null
+    /** The run's silent kernel-rejection tap (`ReviewLeadEscrow`): rejected proof rounds become leads. */
+    readonly leadTap?: LeadRejectionTap | null
   }
   readonly deadlineMs?: number
   readonly maxDurationMs?: number
   readonly budgetUsd?: number
   readonly signal?: AbortSignal
   readonly shouldStop?: () => string | null
-  readonly onFact?: Option7EngineDeps['onFact']
-  readonly onTurn?: Option7EngineDeps['onTurn']
+  readonly onFact?: (fact: Option7FactRecord) => void
+  readonly onTurn?: (record: Option7TurnRecord) => void
   readonly transcript?: { readonly directory: string; readonly sessionId: string; readonly secrets?: readonly NamedSecret[] } | null
   readonly getMetrics?: () => {
     readonly probesSent: number
@@ -324,14 +299,23 @@ export interface V9Option7ExecutionSeam {
   readonly onError?: (err: unknown) => void
 }
 
+/** The run's wall-clock deadline + USD budget, as the seam carries them. */
+export interface V9RunBudget {
+  readonly deadlineMs?: number
+  readonly runStartedAtMs?: number
+  readonly budgetUsd?: number
+  readonly spentUsd?: () => number
+}
+
 const positiveNum = (v: unknown): number | undefined =>
   typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined
 
-function resolveV9RunBudget(
+/** Resolve the run's wall-clock deadline + USD budget from the seam (shared by every seam-hosted engine). */
+export function resolveV9RunBudget(
   seam: V9Option7ExecutionSeam,
   runId: string,
   fallbackStartedAt: number,
-): Pick<Option7EngineDeps, 'deadlineMs' | 'runStartedAtMs' | 'budgetUsd' | 'spentUsd'> {
+): V9RunBudget {
   const elapsed = seam.getMetrics?.().elapsedMs
   const runStartedAtMs =
     typeof elapsed === 'number' && Number.isFinite(elapsed) && elapsed >= 0 ? Date.now() - elapsed : fallbackStartedAt
@@ -345,281 +329,5 @@ function resolveV9RunBudget(
   return {
     ...(deadlineMs !== undefined ? { deadlineMs, runStartedAtMs } : {}),
     ...(budgetUsd !== undefined ? { budgetUsd, spentUsd } : {}),
-  }
-}
-
-export function composeV9ShouldStop(
-  seam: Pick<V9Option7ExecutionSeam, 'shouldStop' | 'getMetrics'>,
-): (() => string | null) | undefined {
-  if (!seam.shouldStop && !seam.getMetrics) return undefined
-  return () => {
-    const host = seam.shouldStop?.() ?? null
-    if (host !== null) return host
-    const reason = seam.getMetrics?.().terminationReason
-    return typeof reason === 'string' && reason.length > 0 && reason !== 'completed' ? `turn_driver_${reason}` : null
-  }
-}
-
-/** The run's stored endpoints as base routes, bounded by `ENGINE_LIST_ENDPOINTS_BUDGET` (reported when exceeded). */
-function storedBaseRoutes(seam: V9Option7ExecutionSeam, runId: string): Option7EngineDeps['routes'] {
-  const { maxRows } = ENGINE_LIST_ENDPOINTS_BUDGET
-  // kovo-cap: physical:ENGINE_LIST_ENDPOINTS_BUDGET (one probe row past the ceiling detects truncation)
-  const rows = seam.storage.listEndpoints(runId, { limit: maxRows + 1 })
-  if (rows.length > maxRows) {
-    seam.storage.event(runId, 'v9.engine.endpoints_truncated', `v9 engine base routes truncated at ${maxRows} stored endpoints.`, {
-      maxRows,
-    })
-  }
-  return routesFromEndpoints(rows.slice(0, maxRows))
-}
-
-function routesFromEndpoints(
-  endpoints: ReadonlyArray<{ origin: string; method: string; pathTemplate: string }>,
-): Option7EngineDeps['routes'] {
-  return endpoints.map(ep => ({
-    routeKey: `${ep.origin.toLowerCase()} ${ep.method.toUpperCase()} ${ep.pathTemplate}`,
-    origin: ep.origin,
-    method: ep.method,
-    pathTemplate: ep.pathTemplate,
-    authSchemes: [],
-    isMutation: ['POST', 'PUT', 'PATCH', 'DELETE'].includes(ep.method.toUpperCase()),
-    isAuthInfra: false,
-    authoritative: true,
-  }))
-}
-
-function principalsFromApproved(approved: readonly string[]): Option7EngineDeps['principals'] {
-  return approved.map(id => ({
-    id, tenantId: 'unresolved', role: 'unknown', privilegeTier: 'low' as const, authState: 'active' as const, multiTenant: false,
-  }))
-}
-
-function resolveAllowedOriginsForPlan(seam: V9Option7ExecutionSeam, routes: Option7EngineDeps['routes']): string[] {
-  const raw = seam.allowedOrigins && seam.allowedOrigins.length > 0 ? seam.allowedOrigins : routes.map(r => r.origin)
-  const out = new Set<string>()
-  for (const item of raw) {
-    if (typeof item !== 'string') continue
-    const t = item.trim().toLowerCase()
-    if (t.startsWith('http://') || t.startsWith('https://')) out.add(t)
-  }
-  return [...out]
-}
-
-function openV9Transcript(seam: V9Option7ExecutionSeam, runId: string): V9DurableTranscriptWriter | null {
-  const t = seam.transcript
-  if (!t || !t.directory || !t.sessionId) return null
-  return createV9DurableTranscriptWriter({
-    directory: t.directory,
-    sessionId: t.sessionId,
-    ...(t.secrets ? { secrets: t.secrets } : {}),
-    onError: message => {
-      try {
-        seam.storage.event(runId, 'v9.option7.transcript_error', `Durable transcript degraded: ${message}`, {
-          sessionId: t.sessionId,
-        })
-      } catch {
-        /* ignore */
-      }
-    },
-  })
-}
-
-function composeOnTurn(
-  transcript: V9DurableTranscriptWriter | null,
-  observer: Option7EngineDeps['onTurn'],
-): Option7EngineDeps['onTurn'] {
-  if (!transcript && !observer) return undefined
-  return record => {
-    transcript?.recordTurn(record)
-    observer?.(record)
-  }
-}
-
-async function closeResources(seam: V9Option7ExecutionSeam, runId: string): Promise<void> {
-  if (seam.swarmRuntime?.closeSandboxRepl) {
-    try { await seam.swarmRuntime.closeSandboxRepl() } catch { /* ignore */ }
-  }
-  if (seam.closeRepoBash) {
-    try { await seam.closeRepoBash() } catch (err) {
-      try {
-        const msg = `repo_bash close failed: ${err instanceof Error ? err.message : String(err)}`.slice(0, 300)
-        seam.storage.event(runId, 'v9.repo_bash.error', msg, {})
-      } catch {
-        /* ignore */
-      }
-    }
-  }
-}
-
-export function maybeRunV9Option7Engine(seam: V9Option7ExecutionSeam, runRef: V9Option7RunRef): Promise<boolean> | null {
-  const hasFullCallbacks =
-    seam.v9TurnDriver !== undefined &&
-    seam.v9TurnDriver !== null &&
-    seam.v9Transport !== undefined &&
-    seam.v9Transport !== null
-  if (!hasFullCallbacks) {
-    try {
-      const endpoints = seam.storage.listEndpoints(runRef.id, { limit: 200 })
-      const current = seam.storage.run(runRef.id)
-      seam.storage.event(runRef.id, 'v9.option7.deferred', `Kovo Swarm armed (${endpoints.length} routes) without live callbacks.`, {
-        seededRoutes: endpoints.length,
-        approvedPersonas: (current.approvedPersonaIds ?? []).length,
-      })
-    } catch { /* ignore */ }
-    void closeResources(seam, runRef.id)
-    return null
-  }
-  const startedAt = Date.now()
-  const execution = (async () => {
-    try { return await runV9EngineBody(seam, runRef, startedAt) } finally { await closeResources(seam, runRef.id) }
-  })()
-  return execution
-    .then(result => {
-      const m = seam.getMetrics?.()
-      const elapsedMs = m?.elapsedMs ?? Date.now() - startedAt
-      const confirmedCount = m?.confirmedPersisted ?? result.confirmedFindings.length
-      const costUsd = Math.round((m?.costUsd ?? 0) * 1_000_000) / 1_000_000
-      seam.storage.event(
-        runRef.id,
-        'v9.option7.completed',
-        `Kovo Swarm completed: ${confirmedCount} confirmed finding(s) across ${result.swarm.originsVisited.length} origin(s).`,
-        {
-          assets: result.assets.length,
-          probes: m?.probesSent ?? 0,
-          confirmedCount,
-          confirmedFindings: result.confirmedFindings.length,
-          costUsd,
-          tokens: m?.tokens ?? 0,
-          elapsedMs,
-          terminationReason: m?.terminationReason ?? 'completed',
-          turnsExecuted: result.turnsExecuted,
-          repoDirResolved: Boolean(seam.v9RepoDir),
-          authXRayRoutes: result.authXRaySummary?.totalRoutes ?? 0,
-          authXRayAsymmetries: result.authXRaySummary?.asymmetryCount ?? 0,
-          toolCounts: result.toolCounts,
-          swarm: projectSwarmRunMetrics(result.swarm),
-          ...(result.matrixSweep ? {
-            matrixSweep: {
-              slotsPlanned: result.matrixSweep.slotsPlanned,
-              slotsExecuted: result.matrixSweep.slotsExecuted,
-              anomaliesFound: result.matrixSweep.anomaliesFound,
-              confirmedCount: result.matrixSweep.confirmedCount ?? 0,
-              elapsedMs: result.matrixSweep.elapsedMs,
-              aborted: result.matrixSweep.aborted,
-            },
-          } : {}),
-        },
-      )
-      seam.onComplete?.(result)
-      return true
-    })
-    .catch((err: unknown) => {
-      const m = seam.getMetrics?.()
-      const message = (err instanceof Error ? err.message : String(err)).slice(0, 400)
-      seam.storage.event(runRef.id, 'v9.option7.failed', `Kovo Swarm failed: ${message}`, {
-        errorName: err instanceof Error ? err.name : typeof err,
-        error: message,
-        elapsedMs: m?.elapsedMs ?? Date.now() - startedAt,
-        probes: m?.probesSent ?? 0,
-        confirmedCount: m?.confirmedPersisted ?? 0,
-      })
-      seam.onError?.(err)
-      return false
-    })
-}
-
-async function runV9EngineBody(
-  rawSeam: V9Option7ExecutionSeam,
-  runRef: V9Option7RunRef,
-  startedAt: number,
-): Promise<Option7RunResult> {
-  const baseRoutes = rawSeam.routes ?? storedBaseRoutes(rawSeam, runRef.id)
-  const seed = applySeedSurface(rawSeam.storage, runRef.id, baseRoutes, resolveAllowedOriginsForPlan(rawSeam, baseRoutes))
-  const seam = seed?.only ? seedSurfaceOnlySeam(rawSeam, seed) : rawSeam
-  const routes = seed ? seed.routes : baseRoutes
-  const principals = seam.principals ?? principalsFromApproved(seam.storage.run(runRef.id).approvedPersonaIds ?? [])
-  const repoDir = typeof seam.v9RepoDir === 'string' && seam.v9RepoDir.trim().length > 0 ? seam.v9RepoDir.trim() : null
-  const transcript = openV9Transcript(seam, runRef.id)
-  try {
-    return await runV9EngineWithTranscript(seam, runRef, startedAt, routes, principals, repoDir, transcript, seed)
-  } finally {
-    await transcript?.close()
-  }
-}
-
-async function runV9EngineWithTranscript(
-  seam: V9Option7ExecutionSeam,
-  runRef: V9Option7RunRef,
-  startedAt: number,
-  routes: Option7EngineDeps['routes'],
-  principals: Option7EngineDeps['principals'],
-  repoDir: string | null,
-  transcript: V9DurableTranscriptWriter | null,
-  seed: AppliedSeedSurface | null,
-): Promise<Option7RunResult> {
-  const onTurn = composeOnTurn(transcript, seam.onTurn)
-  let precomputedAuthXRay: AuthXRayReport | null = null
-  if (repoDir && !seam.signal?.aborted) {
-    try {
-      const knownLivePaths = routes.map(r => r.pathTemplate)
-      precomputedAuthXRay = analyzeRepoAuthXRay(repoDir, knownLivePaths.length > 0 ? { knownLivePaths } : {})
-    } catch {
-      precomputedAuthXRay = null
-    }
-  }
-  if (seed?.only && precomputedAuthXRay) precomputedAuthXRay = scopeAuthXRayToSeedSurface(precomputedAuthXRay, seed)
-  const runtimeServerActions = seam.runtimeServerActions ?? loadRuntimeServerActionsFromStorage(seam.storage, runRef.id)
-  // The run session's `SessionStaticSurface` (`orchestration/session-static-surface.ts`) collected the ORM data-access
-  // obligations ONCE for both modes; the engine never re-walks the workspace.
-  const obligations = seam.dataAccessObligations ?? []
-  const wireCatalog = seam.wireCatalog ?? new WireTemplateCatalog()
-  const ownsCatalog = !seam.wireCatalog
-  if (ownsCatalog) registerRunWireCatalog(runRef.id, wireCatalog)
-  const runBudget = resolveV9RunBudget(seam, runRef.id, startedAt)
-  const shouldStop = composeV9ShouldStop(seam)
-  try {
-    return await runOption7V9Engine({
-      runId: runRef.id,
-      routes,
-      principals,
-      transport: seam.v9Transport!,
-      ...(seam.v9RaceTransport ? { raceTransport: seam.v9RaceTransport } : {}),
-      ...(seam.v9Verifier ? { verifier: seam.v9Verifier } : {}),
-      ...(seam.v9OracleHandlers ? { oracleHandlers: seam.v9OracleHandlers } : {}),
-      turnDriver: seam.v9TurnDriver!,
-      repoDir,
-      ...(seam.repoBash ? { repoBash: seam.repoBash } : {}),
-      ...(precomputedAuthXRay ? { precomputedAuthXRay } : {}),
-      ...(obligations.length > 0 ? { dataAccessObligations: obligations } : {}),
-      ...(runtimeServerActions.length > 0 ? { runtimeServerActions } : {}),
-      ...(seam.policyLeads ? { policyLeads: seam.policyLeads } : {}),
-      hostRolePremises: seam.hostRolePremises,
-      ...(seam.sdlOperations ? { sdlOperations: seam.sdlOperations } : {}),
-      ...(seam.allowedOrigins ? { allowedOrigins: seam.allowedOrigins } : {}),
-      ...(seam.assetConcurrency !== undefined ? { assetConcurrency: seam.assetConcurrency } : {}),
-      ...(seam.maxTurnsPerBranch !== undefined ? { maxTurnsPerBranch: seam.maxTurnsPerBranch } : {}),
-      ...(seam.principalScopePolicy ? { principalScopePolicy: seam.principalScopePolicy } : {}),
-      ...(seam.edgeProtectedOrigins ? { edgeProtectedOrigins: seam.edgeProtectedOrigins } : {}),
-      ...(seam.personaLedger ? { personaLedger: seam.personaLedger } : {}),
-      wireCatalog,
-      ...(seam.preSwarm ? { preSwarm: seam.preSwarm } : {}),
-      ...(seam.capturedWireVault ? { capturedWireVault: seam.capturedWireVault } : {}),
-      ...(seam.credentialProvenance ? { credentialProvenance: seam.credentialProvenance } : {}),
-      ...(seam.frontierStore ? { frontierStore: seam.frontierStore } : {}),
-      ...(seam.swarmRuntime?.factLog ? { factLog: seam.swarmRuntime.factLog } : {}),
-      ...(seam.swarmRuntime?.sandboxReplPool ? { sandboxReplPool: seam.swarmRuntime.sandboxReplPool } : {}),
-      ...(seam.swarmRuntime?.verifyFinding ? { verifyFinding: seam.swarmRuntime.verifyFinding } : {}),
-      ...(seam.swarmRuntime?.scriptRunExchanges ? { scriptRunExchanges: seam.swarmRuntime.scriptRunExchanges } : {}),
-      ...(seam.swarmRuntime?.hostBreaker ? { hostBreaker: seam.swarmRuntime.hostBreaker } : {}),
-      ...(seam.swarmRuntime?.personas ? { personas: seam.swarmRuntime.personas } : {}),
-      ...(seam.signal ? { signal: seam.signal } : {}),
-      ...(shouldStop ? { shouldStop } : {}),
-      ...(seam.onFact ? { onFact: seam.onFact } : {}),
-      ...(onTurn ? { onTurn } : {}),
-      ...(seam.onEvent ? { onEvent: seam.onEvent } : {}),
-      ...runBudget,
-    })
-  } finally {
-    if (ownsCatalog) unregisterRunWireCatalog(runRef.id)
   }
 }

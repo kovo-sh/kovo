@@ -2,7 +2,7 @@
  * Multi-line static-file path-join sink compilation (Go / Python / TS): a request-derived path segment flows into a
  * path-join local (`filepath.Join` / `os.path.join` / `pathlib.Path` / `path.join`) on one line and a filesystem read
  * (`os.ReadFile` / `os.Open` / `FileResponse(open(..))` / `.read_bytes()` / `readFile`) on a later line. The route-bound
- * scope binds it as `path_archive_write` -> `fileBoundaryProveRecipe()`; the clean twin with a canonical containment
+ * scope binds it as `path_archive_write` (`path_traversal` oracle); the clean twin with a canonical containment
  * check on the joined local (`strings.HasPrefix` / `startswith` / `path.relative`) emits nothing. Hermetic, < 5s.
  */
 import assert from 'node:assert/strict'
@@ -13,10 +13,6 @@ import { after, describe, it } from 'node:test'
 import { classifySinkLine } from '../src/server/discovery/audit/sink-high-impact-families.ts'
 import { compileSinkHypotheses } from '../src/server/discovery/audit/sink-hypothesis-compiler.ts'
 import type { RouteGuardIRRecord } from '../src/server/discovery/route-ir/types.ts'
-import {
-  boundaryProveRecipeOf,
-  fileBoundaryProveRecipe,
-} from '../src/server/engine/swarm-unit-planning.ts'
 
 const roots: string[] = []
 after(() => {
@@ -61,7 +57,6 @@ function leads(
   const hi = hs.filter(h => h.family === 'high_impact' && h.file === file)
   for (const h of hi.filter(x => x.kind === 'path_archive_write')) {
     assert.equal(h.suggestedOracle, 'path_traversal')
-    assert.equal(boundaryProveRecipeOf(h.kind), fileBoundaryProveRecipe())
   }
   return hi.map(h => `${h.line}:${h.kind}`)
 }

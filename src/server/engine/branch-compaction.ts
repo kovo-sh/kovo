@@ -10,18 +10,6 @@
  * arrays (`conversationPrefixReuseBytes`, `conversationPrefixInvalidations`) so `messages[2..N]` thrash is visible.
  */
 import { hashContextPrefix, type ContextMessage } from './context-fork.ts'
-import { VERDICT_TOOLS } from './tools/index.ts'
-
-// kovo-cap: render:prompt index window; evicted entries fold into the aggregated ledger summary, pins are evicted last
-export const DEFAULT_BRANCH_EXCHANGE_INDEX_ENTRIES = 24
-
-export interface BranchExchangeIndexEntry {
-  readonly exchangeId: string
-  readonly method?: string
-  readonly url?: string
-  readonly status?: number
-  readonly principalId?: string
-}
 
 /** One tool call inside an assistant turn (`id` pairs it with the `tool` message carrying the same `name`). */
 export interface AssistantToolCall {
@@ -36,26 +24,10 @@ export interface AssistantTurn {
   readonly calls: readonly AssistantToolCall[]
 }
 
-const MUTATING_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
-const EXCHANGE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/
-const EXCHANGE_ID_SCAN_RE = /"(?:exchangeId|exchangeIds)"\s*:\s*(?:"([^"\\]{1,80})"|\[([^\]]{0,4000})\])/g
-const METHOD_RE = /^[A-Z]{1,10}$/
-const PRINCIPAL_RE = /^[A-Za-z0-9_.:@-]{1,64}$/
-const MAX_URL_CHARS = 160
-const TOKENISH_SEGMENT_RE = /^(?:[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}|[A-Za-z0-9_~+=-]{41,})$/
-
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 function parseJson(text: string): unknown {
   try { return JSON.parse(text) } catch { return undefined }
-}
-
-/** Encode one assistant turn (prose + grouped tool calls) as a single history message; tool results follow by call id. */
-export function encodeAssistantTurn(turn: AssistantTurn): ContextMessage {
-  const text = turn.text?.trim()
-  const toolCalls = turn.calls.map(c => ({ id: c.id, tool: c.tool, arguments: c.arguments }))
-  const content = JSON.stringify({ ...(text ? { text } : {}), toolCalls })
-  return { role: 'assistant', ...(toolCalls[0] ? { name: toolCalls[0].id } : {}), content }
 }
 
 /**
@@ -77,151 +49,6 @@ export function decodeAssistantTurn(msg: ContextMessage): AssistantTurn | null {
     return { calls: [{ id: msg.name ?? '', tool: parsed.tool, arguments: isRecord(parsed.arguments) ? parsed.arguments : {} }] }
   }
   return msg.content.trim() ? { text: msg.content, calls: [] } : { calls: [] }
-}
-
-function cleanExchangeId(v: unknown): string | undefined {
-  return typeof v === 'string' && EXCHANGE_ID_RE.test(v.trim()) ? v.trim() : undefined
-}
-
-/** origin + path with query/fragment stripped and token-like path segments masked; never a body. */
-export function cleanUrl(origin: unknown, path: unknown): string | undefined {
-  const rawPath = typeof path === 'string' ? path.trim() : ''
-  const rawOrigin = typeof origin === 'string' ? origin.trim() : ''
-  if (!rawPath && !rawOrigin) return undefined
-  let base = rawOrigin.replace(/\/+$/, '')
-  let p = rawPath
-  const abs = /^https?:\/\/[^/?#]+/i.exec(p)
-  if (abs) { base = abs[0]; p = p.slice(abs[0].length) }
-  base = base.replace(/^(https?:\/\/)[^@/]*@/i, '$1') // drop userinfo
-  p = p.split(/[?#]/, 1)[0] ?? ''
-  const maskedPath = p.split('/').map(seg => (TOKENISH_SEGMENT_RE.test(seg) ? '{token}' : seg)).join('/')
-  const url = `${base}${maskedPath && !maskedPath.startsWith('/') ? '/' : ''}${maskedPath}`
-  return url ? (url.length > MAX_URL_CHARS ? `${url.slice(0, MAX_URL_CHARS - 3)}...` : url) : undefined
-}
-
-function cleanStatus(v: unknown): number | undefined {
-  return typeof v === 'number' && Number.isInteger(v) && v >= 100 && v <= 599 ? v : undefined
-}
-
-function entryFrom(exchangeId: string, args: Record<string, unknown> | undefined, status: number | undefined, defaultMethod?: string): BranchExchangeIndexEntry {
-  const method = typeof args?.method === 'string' ? args.method.trim().toUpperCase() : defaultMethod
-  const principalId = typeof args?.principalId === 'string' ? args.principalId.trim() : undefined
-  const url = args ? cleanUrl(args.origin, args.path ?? args.url) : undefined
-  return {
-    exchangeId,
-    ...(method && METHOD_RE.test(method) ? { method } : {}),
-    ...(url ? { url } : {}),
-    ...(status !== undefined ? { status } : {}),
-    ...(principalId && PRINCIPAL_RE.test(principalId) ? { principalId } : {}),
-  }
-}
-
-/** Fallback for truncated / non-JSON tool results: recover IDs only from `exchangeId(s)` keys. */
-function scanExchangeIds(text: string): string[] {
-  const out: string[] = []
-  for (const m of text.matchAll(EXCHANGE_ID_SCAN_RE)) {
-    if (m[1] !== undefined) { const id = cleanExchangeId(m[1]); if (id) out.push(id) }
-    else for (const q of (m[2] ?? '').matchAll(/"([^"\\]{1,80})"/g)) { const id = cleanExchangeId(q[1]); if (id) out.push(id) }
-  }
-  return out
-}
-
-/** Extract the structured exchange index from a run of delta messages (chronological, not yet deduped). */
-export function extractBranchExchangeIndex(messages: readonly ContextMessage[]): BranchExchangeIndexEntry[] {
-  const argsByCall = new Map<string, { tool: string; args: Record<string, unknown> }>()
-  const out: BranchExchangeIndexEntry[] = []
-  for (const msg of messages) {
-    if (msg.role === 'assistant') {
-      for (const call of decodeAssistantTurn(msg)?.calls ?? []) {
-        if (call.id) argsByCall.set(call.id, { tool: call.tool, args: call.arguments })
-      }
-      continue
-    }
-    if (msg.role !== 'tool') continue
-    const call = msg.name ? argsByCall.get(msg.name) : undefined
-    const result = parseJson(msg.content)
-    if (!isRecord(result)) {
-      for (const id of scanExchangeIds(msg.content)) out.push(entryFrom(id, call?.args, undefined))
-      continue
-    }
-    const defaultMethod = call?.tool === 'race_burst' ? 'POST' : undefined
-    const single = cleanExchangeId(result.exchangeId)
-    if (single) out.push(entryFrom(single, call?.args, cleanStatus(result.status), defaultMethod))
-    const host = cleanExchangeId(result.hostExchangeId)
-    if (host) out.push(entryFrom(host, call?.args, cleanStatus(result.status), defaultMethod))
-    // run_sandbox_script: per-exchange `{ hostExchangeId, method, path, status }` rows carry their own wire facts.
-    if (Array.isArray(result.exchanges)) {
-      for (const ex of result.exchanges) {
-        const id = isRecord(ex) ? cleanExchangeId(ex.hostExchangeId ?? ex.exchangeId) : undefined
-        if (id && isRecord(ex)) out.push(entryFrom(id, ex, cleanStatus(ex.status)))
-      }
-    }
-    // race_burst only records 2xx successes; individual statuses are not in the summary.
-    for (const list of [result.exchangeIds, result.hostExchangeIds]) {
-      if (!Array.isArray(list)) continue
-      for (const raw of list) {
-        const id = cleanExchangeId(raw)
-        if (id) out.push(entryFrom(id, call?.args, undefined, defaultMethod))
-      }
-    }
-  }
-  return out
-}
-
-/** Anomaly receipt: a server error, or a successful state-changing request (a potential terminal / setup exchange). */
-export function isAnomalyReceipt(e: BranchExchangeIndexEntry): boolean {
-  if (e.status === undefined) return false
-  return e.status >= 500 || (e.status >= 200 && e.status < 300 && e.method !== undefined && MUTATING_METHODS.has(e.method))
-}
-
-/** Exchange IDs cited as arguments of a verdict tool call (`*ExchangeId` / `*ExchangeIds` keys at any depth). */
-export function extractVerdictCitedExchangeIds(messages: readonly ContextMessage[]): string[] {
-  const out: string[] = []
-  const walk = (node: unknown, depth: number): void => {
-    if (depth > 6 || node === null || typeof node !== 'object') return
-    if (Array.isArray(node)) { for (const x of node) walk(x, depth + 1); return }
-    for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
-      const key = k.toLowerCase()
-      if (key.endsWith('exchangeid')) { const id = cleanExchangeId(v); if (id) out.push(id) }
-      else if (key.endsWith('exchangeids') && Array.isArray(v)) { for (const x of v) { const id = cleanExchangeId(x); if (id) out.push(id) } }
-      else if (v && typeof v === 'object') walk(v, depth + 1)
-    }
-  }
-  for (const msg of messages) {
-    for (const call of decodeAssistantTurn(msg)?.calls ?? []) if (VERDICT_TOOLS.has(call.tool)) walk(call.arguments, 0)
-  }
-  return out
-}
-
-/** Aggregate ledger key of one evicted entry: never an id, body, or query — method, status, principal, path-free. */
-export const exchangeLedgerKey = (e: BranchExchangeIndexEntry): string => `${e.method ?? '?'} ${e.status ?? '?'} ${e.principalId ?? '?'}`
-
-export interface BranchExchangeIndexSelection {
-  readonly kept: BranchExchangeIndexEntry[]
-  readonly evicted: BranchExchangeIndexEntry[]
-}
-
-/**
- * Dedupe by exchangeId (later sightings fill missing fields, keep latest position), then fitness-select `max` entries:
- * pinned receipts (verdict-cited / anomaly) are evicted last, otherwise the oldest entry goes first. Kept entries stay in
- * chronological order; evicted entries are returned for aggregate summarization (never silently dropped).
- */
-export function selectBranchExchangeIndex(entries: readonly BranchExchangeIndexEntry[], max = DEFAULT_BRANCH_EXCHANGE_INDEX_ENTRIES, pinned: ReadonlySet<string> = new Set()): BranchExchangeIndexSelection {
-  const merged = new Map<string, BranchExchangeIndexEntry>()
-  for (const e of entries) {
-    const prev = merged.get(e.exchangeId)
-    merged.delete(e.exchangeId)
-    merged.set(e.exchangeId, prev ? { ...prev, ...e } : e)
-  }
-  const all = [...merged.values()]
-  const cap = Math.max(0, Math.floor(max))
-  if (all.length <= cap) return { kept: all, evicted: [] }
-  const isPinned = (e: BranchExchangeIndexEntry): boolean => pinned.has(e.exchangeId) || isAnomalyReceipt(e)
-  const plain = all.filter(e => !isPinned(e)), pins = all.filter(isPinned)
-  // Evict oldest plain entries first; only when pins alone exceed the cap do the oldest pins go.
-  const evictCount = all.length - cap
-  const evictedIds = new Set([...plain, ...pins].slice(0, evictCount).map(e => e.exchangeId))
-  return { kept: all.filter(e => !evictedIds.has(e.exchangeId)), evicted: all.filter(e => evictedIds.has(e.exchangeId)) }
 }
 
 /** Default frozen head: `messages[0]` (system prompt + static tool rules) and `messages[1]` (immutable branch dossier). */

@@ -2,7 +2,8 @@
 /**
  * C29-LATENCY S6 single-source turn-budget AST check (parser-only `ts.createSourceFile`, <100ms) over
  * `src/server/engine/**` (minus tests). The swarm's global turn ceiling has ONE resolver, `resolveSwarmGlobalTurnCeiling`
- * in `option7-coordinator.ts`, shared by the v9 turn driver and the coordinator's CAM pool share. Fails closed on:
+ * in the coding swarm's `coding-swarm/turn-ceiling.ts`, shared by the coding-swarm seam bridge (`cfg.maxTurns`) and the v9
+ * turn driver. Fails closed on:
  *   1. `primitive-call-outside-resolver`: a window/turn primitive (PRIMITIVES) called outside that resolver's body;
  *   2. `opaque-option-bag` / `missing-required-key` / `divergent-option-bag`: a resolver call whose option bag is not an
  *      object literal, omits REQUIRED_KEYS (`maxDurationMs`, ...), or differs in keys from another call site;
@@ -18,7 +19,7 @@ import ts from 'typescript'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 export const SCAN_DIR = 'src/server/engine'
-export const CANONICAL_FILE = 'src/server/engine/option7-coordinator.ts'
+export const CANONICAL_FILE = 'src/server/engine/coding-swarm/turn-ceiling.ts'
 export const CANONICAL_FN = 'resolveSwarmGlobalTurnCeiling'
 const PRIMITIVES = new Set([
   'resolveSwarmTurnWindow',

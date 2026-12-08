@@ -23,7 +23,7 @@ import { RunScope } from '../src/server/core/fx/index.ts'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { LinuxWorkerBackend, type DockerRunner, type WorkerBackend, type WorkerResult, type WorkerSession } from '../src/server/runtime/sandbox/worker-backend.ts'
-import { createWorkerRepoBashHandle, REPO_BASH_READONLY_COMMANDS, repoBashReadOnlyViolation } from '../src/server/engine/repo-bash.ts'
+import { createWorkerRepoBashHandle, repoBashReadOnlyViolation } from '../src/server/engine/repo-bash.ts'
 import { astGrepInvocationViolation, createAstGrepCommands, WORKER_AST_GREP_COMMANDS } from '../worker/bridge.ts'
 
 const REPO_ROOT = join(import.meta.dirname, '..')
@@ -209,8 +209,7 @@ describe('fx-1 worker session handles', () => {
 })
 
 describe('fx-1 worker ast-grep / sg read-only commands', () => {
-  it('mirrors the host repo_bash allowlist and refuses rewrite / interactive flags on both sides', () => {
-    for (const name of WORKER_AST_GREP_COMMANDS) assert.ok(REPO_BASH_READONLY_COMMANDS.includes(name), `${name} is advertised host-side`)
+  it('refuses rewrite / interactive flags on both sides', () => {
     for (const flag of ['-U', '--update-all', '-i', '--interactive', '-r', '--rewrite', '--fix', '--rewrite=x']) {
       for (const name of WORKER_AST_GREP_COMMANDS) {
         assert.match(astGrepInvocationViolation(name, ['run', '-p', 'foo($A)', flag], '/repos/app') ?? '', /^readonly_violation/, `${name} ${flag} refused in worker`)

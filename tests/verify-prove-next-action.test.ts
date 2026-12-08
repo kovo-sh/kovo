@@ -9,8 +9,6 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import type { RouteGuardIRRecord } from '../src/server/discovery/route-ir/index.ts'
-import { buildAppKnowledgeIndex } from '../src/server/engine/app-knowledge-index.ts'
 import { buildExploreProtocolSurface } from '../src/server/engine/app-knowledge-unit-dossier.ts'
 import { attachServerActionShapes } from '../src/server/engine/next-action-hydrate.ts'
 import type { GridRoute } from '../src/server/engine/proxy-grid.ts'
@@ -256,34 +254,9 @@ describe('protocol surface carries Server Action source + param shape', () => {
   ]
   const actionFile =
     'apps/web/app/(app)/environments/[environmentId]/surveys/[surveyId]/summary/actions.ts'
-  const routeIr: RouteGuardIRRecord[] = [
-    {
-      opKey: `server_action:POST ${PAGE}#action:deleteSurveyAction`,
-      protocol: 'server_action',
-      framework: 'next-server-action',
-      method: 'POST',
-      pathTemplate: PAGE,
-      sourceFile: actionFile,
-      line: 42,
-      mountChain: [],
-      guardChain: ['authenticatedActionClient'],
-      paramSlots: [],
-      provenance: 'proven',
-      confidence: 1,
-    },
-  ]
   const serverActions = [
     { origin: ORIGIN, actionId: ACTION_ID, exportName: 'deleteSurveyAction', pageRoute: PAGE },
   ]
-
-  it('buildAppKnowledgeIndex attaches file:line on paired live BriefingServerAction rows', () => {
-    const index = buildAppKnowledgeIndex({ routes, serverActions, staticRoutes: routeIr })
-    const row = index.surface.serverActions.find(a => a.actionId === ACTION_ID)
-    assert.ok(row)
-    assert.equal(row.file, actionFile)
-    assert.equal(row.line, 42)
-    assert.equal(row.sourceOnly, undefined)
-  })
 
   it('buildExploreProtocolSurface attaches the static paramShape by export name', () => {
     attachServerActionShapes(routes, [

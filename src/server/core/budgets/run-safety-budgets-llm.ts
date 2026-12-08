@@ -272,28 +272,10 @@ export function resolveCodeAuditorReasoningShardTurnCap(
   return { cap, scaled, clampedBy: scaled < b.min ? 'min' : scaled > b.max ? 'max' : null }
 }
 
-/**
- * C29 W0: Code Auditor tactical (Flash) pool USD share. The auditor's Flash-pool missions stop admitting new turns once
- * their observed spend reaches `CODE_AUDITOR_FLASH_USD_FRACTION` of the run USD budget, so hunters always keep the
- * remaining share. An unbudgeted run (no finite positive USD budget) resolves `Infinity`: the global run budget and
- * wall clock govern alone.
- */
-export const CODE_AUDITOR_FLASH_USD_FRACTION = 0.4
-
 export interface CodeAuditorUsdCeiling {
   readonly ceilingUsd: number
   readonly fraction: number
   readonly source: 'run_budget' | 'unbudgeted'
-}
-
-/** Code Auditor Flash-pool USD ceiling scaled to the run budget (see `CODE_AUDITOR_FLASH_USD_FRACTION`). Pure. */
-export function resolveCodeAuditorUsdCeiling(
-  runBudgetUsd: number | undefined,
-): CodeAuditorUsdCeiling {
-  const fraction = CODE_AUDITOR_FLASH_USD_FRACTION
-  const budget = positiveFinite(runBudgetUsd)
-  if (budget <= 0) return { ceilingUsd: Number.POSITIVE_INFINITY, fraction, source: 'unbudgeted' }
-  return { ceilingUsd: budget * fraction, fraction, source: 'run_budget' }
 }
 
 /**

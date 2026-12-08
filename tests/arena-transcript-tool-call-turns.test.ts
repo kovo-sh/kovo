@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it } from 'node:test'
 import { createArenaTranscriptSink } from '../scripts/lib/arena-cell-runtime.ts'
-import { toolCallTranscriptMetadata } from '../src/server/experiments/transcript-tool-calls.ts'
+import { toolCallTranscriptMetadata } from '../src/server/engine/coding-swarm/transcript-tool-calls.ts'
 
 const roots: string[] = []
 after(() => roots.forEach(d => rmSync(d, { recursive: true, force: true })))

@@ -13,13 +13,6 @@ import {
   type GraphqlOperationAtMount,
 } from './matrix-sweep-graphql-ops.ts'
 
-/** Oracle families a guard-bound privileged GraphQL mutation is verified under (rendered on its work-unit lead). */
-export const PRIVILEGED_GRAPHQL_ORACLES: readonly string[] = Object.freeze([
-  'intra_tenant_rbac_bfla',
-  'identity_binding',
-  'missing_authentication',
-])
-
 export interface RankedGraphqlOperation extends GraphqlOperationAtMount {
   /** Guard evidence (role-guard lead or host role premise) binds this operation. */
   readonly policyBound?: true

@@ -1,10 +1,8 @@
 /**
- * Async concurrent pre-swarm streaming (agentic T=0 swarm launch) + `--no-llm` seam parity.
+ * Async concurrent pre-swarm streaming + `--no-llm` seam parity.
  *
  * Class-level guards (hermetic fake drivers / loopback-free broker, < 5s):
- *   - the swarm launches at T=0 while a slow pre-swarm stage is still pending; units the stage streams mid-run are
- *     admitted live (`swarm.pre_swarm_units_admitted` > 0) and the settled handoff is merged after the swarm drains;
- *   - a crashed concurrent stage is never an unhandled rejection: settling rethrows it; late units are counted;
+ *   - the pre-swarm stream buffers confirmed outcomes until a subscriber attaches;
  *   - `startAsyncPreSwarmStream` returns before the shared stage completes, honours the registered wall-clock fraction
  *     with truncation telemetry, and the stage it runs reports the same probe/anomaly shape as the `--no-llm` stage.
  */
@@ -23,13 +21,6 @@ import {
   PRE_SWARM_WALLCLOCK_CEILING_STOP_REASON,
   resolvePreSwarmWallclockCeiling,
 } from '../src/server/core/budgets/run-safety-budgets-swarm.ts'
-import { buildAppKnowledgeIndex } from '../src/server/engine/app-knowledge-index.ts'
-import type { Option7PreSwarmHandoff } from '../src/server/engine/option7-types.ts'
-import type { GridRoute } from '../src/server/engine/proxy-grid.ts'
-import { swarmClaimKey, type SwarmWorkUnit } from '../src/server/engine/swarm-blackboard.ts'
-import { runSwarm, type SwarmTranscriptSink } from '../src/server/engine/swarm-coordinator.ts'
-import { publishPreSwarmUnits } from '../src/server/engine/swarm-unit-planning.ts'
-import type { SwarmWorkerTurnDriver } from '../src/server/engine/swarm-worker.ts'
 import { openRunSession, runRunSession } from '../src/server/orchestration/run-session.ts'
 import {
   PreSwarmStream,
@@ -44,133 +35,9 @@ import { Store } from '../src/server/store.ts'
 import type { RecordedRequestExchange } from '../src/server/verify/compiler/trace-proof-compiler-types.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
-const A = 'https://a.test'
 const ORIGIN = 'https://async-preswarm.example.test'
 
-const route = (method: string, pathTemplate: string): GridRoute => ({
-  routeKey: `${method} ${A}${pathTemplate}`,
-  origin: A,
-  method,
-  pathTemplate,
-  authSchemes: [],
-  isMutation: method !== 'GET',
-  isAuthInfra: false,
-  authoritative: true,
-})
-
-const unit = (module: string): SwarmWorkUnit => ({
-  origin: A,
-  module,
-  claimKey: swarmClaimKey(A, module),
-  track: 'autorize',
-})
-
-function memorySink(): SwarmTranscriptSink {
-  let n = 0
-  return { recordTurn: () => void (n += 1), flush: async () => undefined, turnsWritten: () => n }
-}
-
-function deferred<T>(): {
-  promise: Promise<T>
-  resolve: (v: T) => void
-  reject: (e: unknown) => void
-} {
-  let resolve!: (v: T) => void
-  let reject!: (e: unknown) => void
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res
-    reject = rej
-  })
-  return { promise, resolve, reject }
-}
-
-const emptyHandoff = (): Option7PreSwarmHandoff => ({
-  matrixSweep: null,
-  confirmed: [],
-  autorizeDossiers: [],
-})
-
-describe('engine: T=0 swarm launch beside a slow concurrent pre-swarm stage', () => {
-  it('launches before the stage settles, admits mid-run streamed units, then settles the handoff', async () => {
-    const breaker = { check: () => ({ quarantined: false }) }
-    const stage = deferred<Option7PreSwarmHandoff>()
-    const channel = new PreSwarmStream(breaker, Date.now())
-    channel.track(stage.promise)
-    let stageSettled = false
-    void channel.settled().then(() => void (stageSettled = true))
-
-    const scoutGate = deferred<void>()
-    const driver: SwarmWorkerTurnDriver = async req => {
-      if (req.workerId.startsWith('scout')) await scoutGate.promise
-      return { actions: [{ tool: 'complete', reason: 'done' }] }
-    }
-    const events: { kind: string; detail: Record<string, unknown> }[] = []
-    const swarmRun = runSwarm({
-      runId: 'run-async-preswarm',
-      origins: [A],
-      routes: [route('GET', '/home')],
-      knowledge: buildAppKnowledgeIndex({ routes: [route('GET', '/home')] }),
-      driver,
-      executeTool: async () => '{"ok":true}',
-      transcript: memorySink(),
-      breaker,
-      hunterPoolMin: 1,
-      hunterPoolMax: 1,
-      maxTotalTurns: 50,
-      onEvent: (kind, detail) => void events.push({ kind, detail: { ...detail } }),
-    })
-    // T=0: the swarm started synchronously while the pre-swarm stage is still pending.
-    assert.ok(
-      events.some(e => e.kind === 'swarm_started'),
-      'swarm launched at T=0',
-    )
-    assert.equal(stageSettled, false, 'pre-swarm stage still running at swarm launch')
-
-    // The stage streams a dossier unit mid-run: a live subscriber admits it at once.
-    assert.equal(publishPreSwarmUnits(breaker, [unit('autorize/rest/invoices')]), 'streamed')
-    const admitted = events.find(e => e.kind === 'swarm.pre_swarm_units_admitted')
-    assert.ok(admitted, 'admission counter emitted')
-    assert.ok(Number(admitted.detail.admitted) > 0, 'streamed unit admitted into the live swarm')
-
-    scoutGate.resolve()
-    stage.resolve({ ...emptyHandoff(), autorizeDossiers: [] })
-    const swarm = await swarmRun
-    assert.ok(swarm.turnsUsed > 0)
-    const settledEvents: Record<string, unknown>[] = []
-    const settlement = await channel.settle((kind, _m, detail) => {
-      if (kind === 'swarm.pre_swarm_async_settled') settledEvents.push(detail)
-    })
-    assert.deepEqual(settlement.handoff, emptyHandoff())
-    assert.equal(settlement.unadmittedUnits, 0)
-    assert.equal(settledEvents.length, 1)
-    assert.equal(settledEvents[0]?.ok, true)
-  })
-
-  it('a crashed stage settles without an unhandled rejection, rethrows, and counts late units', async () => {
-    const breaker = { check: () => ({ quarantined: false }) }
-    const stage = deferred<Option7PreSwarmHandoff>()
-    const channel = new PreSwarmStream(breaker, Date.now())
-    channel.track(stage.promise)
-    stage.reject(new Error('stage crashed'))
-    await new Promise(resolve => setImmediate(resolve)) // a bare rejection would surface here
-    const detail: Record<string, unknown>[] = []
-    const settling = channel.settle((_k, _m, d) => void detail.push(d))
-    await assert.rejects(settling, /stage crashed/)
-    assert.equal(detail[0]?.ok, false)
-
-    const late = new PreSwarmStream(breaker, Date.now())
-    const lateStage = deferred<Option7PreSwarmHandoff>()
-    late.track(lateStage.promise)
-    const lateSettle = late.settle(() => undefined)
-    publishPreSwarmUnits(breaker, [unit('autorize/rest/late')])
-    lateStage.resolve(emptyHandoff())
-    assert.equal(
-      (await lateSettle).unadmittedUnits,
-      1,
-      'units published after the swarm drained are counted',
-    )
-  })
-
+describe('pre-swarm stream channel', () => {
   it('buffers confirmed outcomes until the engine subscribes', () => {
     const channel = new PreSwarmStream({}, 0)
     const outcome = { oracleId: 'tenancy_canary' } as never

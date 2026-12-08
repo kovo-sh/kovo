@@ -15,8 +15,6 @@ export const MAX_TRACKED_RUN_TELEMETRY = 512
 const MAX_RUN_ID_CHARS = 128
 const MAX_PROVIDER_KEY_CHARS = 96
 const MAX_PROVIDERS_PER_RUN_TELEMETRY = 64
-// kovo-cap: physical:TELEMETRY_TOOL_BUCKETS (bounded per-run map; overflow aggregates into `__other__`)
-const TOOL_BUCKETS_PER_RUN_TELEMETRY = 128
 const OVERFLOW_TOOL_BUCKET = '__other__'
 const CONTROL_OR_SPACE_RE = /[\s\0-\x1f\x7f]+/g
 const CONTROL_CHAR_RE = /[\0-\x1f\x7f]+/g
@@ -463,38 +461,6 @@ export function recordTurnContext(input: TurnContextTelemetryInput): void {
     bucket.maxElapsedMs = Math.max(bucket.maxElapsedMs, input.elapsedMs)
   }
   state.maxTurnInputTokens = Math.max(state.maxTurnInputTokens, inputTokens)
-}
-
-function sanitizeToolName(toolName: unknown): string {
-  if (typeof toolName !== 'string') return ''
-  return toolName.replace(CONTROL_OR_SPACE_RE, '_').trim().slice(0, MAX_PROVIDER_KEY_CHARS)
-}
-
-/**
- * Record one tool result's inline byte size (and whether it spilled) so `topToolResultDrivers` ranks the real
- * context-bloat drivers. Tool names only; never bodies or arguments.
- */
-export function recordToolResultSizeTelemetry(input: ToolResultSizeTelemetryInput): void {
-  const runId = normalizeRunId(input.runId)
-  const rawName = sanitizeToolName(input.toolName)
-  if (!runId || !rawName) return
-  const state = getOrCreateRunState(runId)
-  const toolName = state.toolResultBytesByTool.has(rawName) || state.toolResultBytesByTool.size < TOOL_BUCKETS_PER_RUN_TELEMETRY
-    ? rawName
-    : OVERFLOW_TOOL_BUCKET
-  let stats = state.toolResultBytesByTool.get(toolName)
-  if (!stats) {
-    stats = { calls: 0, bytes: 0, spilledCount: 0 }
-    state.toolResultBytesByTool.set(toolName, stats)
-  }
-  const bytes = nonNegInt(input.bytes)
-  stats.calls += 1
-  stats.bytes += bytes
-  state.totalToolResultBytes += bytes
-  if (input.spilled) {
-    stats.spilledCount += 1
-    state.toolResultSpills += 1
-  }
 }
 
 function summarizeTurnContext(state: RunTokenTelemetryState | undefined): TurnContextTelemetrySummary {

@@ -25,36 +25,17 @@ import type { Run, Store } from '../store.ts'
 import { createKvPrefixGuard, decodeAssistantTurn, type KvPrefixTelemetry } from './branch-compaction.ts'
 import { createCassetteRecorder } from './cassette.ts'
 import type { ContextMessage } from './context-fork.ts'
-import type { ContextTurnUsage } from './context-compactor.ts'
+import type { ContextTurnUsage } from './swarm-worker.ts'
 import { attachAssistantOutput, markTextOnlySettle } from './live-transcript-writer.ts'
 import { estimatePromptTokens } from './prompt-budget.ts'
 import { attachTurnUsage } from './swarm-worker.ts'
 import { createHash } from 'node:crypto'
-import { resolveSwarmGlobalTurnCeiling, terminatedTurn, type InvestigatorAction, type Option7TurnDriver, type Option7TurnRequest } from './option7-coordinator.ts'
+import { resolveSwarmGlobalTurnCeiling } from './coding-swarm/turn-ceiling.ts'
+import { CODING_SWARM_BASH_PI_TOOL } from './coding-swarm/tool-surface.ts'
+import type { Option7TurnDriver, Option7TurnRequest } from './engine-contracts.ts'
+import type { InvestigatorAction } from './tools/index.ts'
 import type { ProviderCircuitFailureKind } from './provider-circuit-breaker.ts'
 import { runProviderCircuit } from './run-provider-circuit.ts'
-import { RUN_SANDBOX_SCRIPT_PI_TOOL } from './sandbox-repl.ts'
-import { VERIFY_FINDING_PI_TOOL } from './tools/verify-finding.ts'
-import { READ_CALL_CHAIN_TOOL } from './code-auditor-callchain-pack.ts'
-import { EMIT_BLUEPRINT_TOOL } from './code-auditor-emit.ts'
-import {
-  HTTP_SEND_TOOL,
-  INSPECT_EXCHANGE_TOOL,
-  SPAWN_WORKER_TOOL,
-  CLAIM_WORK_TOOL,
-  REPO_SEARCH_TOOL,
-  RECORD_RECIPE_TOOL,
-  HMAC_SIGN_TOOL,
-  RACE_BURST_TOOL,
-  MINT_CANARY_TOOL,
-  CHECK_CANARY_TOOL,
-  BROWSER_VERIFY_TOOL,
-  READ_SOURCE_TOOL,
-  GREP_SOURCE_TOOL,
-  REPO_BASH_TOOL,
-  CODE_GRAPH_TOOL,
-  COMPLETE_TOOL,
-} from './tools/registry.ts'
 import { readEngineRunConfig } from '../core/config/index.ts'
 
 export interface V9TurnTimeoutOverrides {
@@ -103,42 +84,17 @@ export function isOneShotPlannerRequest(req: Pick<Option7TurnRequest, 'asset' | 
   return req.toolNames.length === 0
 }
 
-/** Provider tool schemas (declared once in the tool registry; a static list so the seam guard resolves every name). */
-export const OPTION7_PI_TOOLS: readonly Tool[] = [
-  HTTP_SEND_TOOL,
-  INSPECT_EXCHANGE_TOOL,
-  RUN_SANDBOX_SCRIPT_PI_TOOL,
-  VERIFY_FINDING_PI_TOOL,
-  SPAWN_WORKER_TOOL,
-  CLAIM_WORK_TOOL,
-  REPO_SEARCH_TOOL,
-  RECORD_RECIPE_TOOL,
-  HMAC_SIGN_TOOL,
-  RACE_BURST_TOOL,
-  MINT_CANARY_TOOL,
-  CHECK_CANARY_TOOL,
-  BROWSER_VERIFY_TOOL,
-  READ_SOURCE_TOOL,
-  GREP_SOURCE_TOOL,
-  REPO_BASH_TOOL,
-  CODE_GRAPH_TOOL,
-  READ_CALL_CHAIN_TOOL,
-  EMIT_BLUEPRINT_TOOL,
-  COMPLETE_TOOL,
-]
+/**
+ * Provider tool schemas the live driver can offer: exactly the coding swarm's `CODING_SWARM_TOOLS` surface (in provider
+ * shape). `scripts/check-seam-reachability.ts` fails any element that is not a `CODING_SWARM_TOOLS` schema.
+ */
+export const OPTION7_PI_TOOLS: readonly Tool[] = [CODING_SWARM_BASH_PI_TOOL]
 
-/** Turn request with an explicit tool-surface mode (`expand: false` offers `toolNames` verbatim). */
-export interface Option7SurfaceTurnRequest extends Option7TurnRequest { readonly expand?: boolean }
-/** Static C17 surface: when any verification/probe tool is offered and `expand` is true, always include `inspect_exchange` + `verify_finding`. */
-export function expandOption7ToolNames(toolNames: readonly string[], expand = true): string[] {
-  const unique = [...new Set(toolNames)]
-  if (!expand || unique.length === 0) return unique
-  if (!unique.some(t => t === 'http_send' || t === 'run_sandbox_script' || t === 'verify_finding')) return unique
-  return [...new Set([...unique, 'inspect_exchange', 'verify_finding'])]
-}
+/** Turn request served by the live driver; `toolNames` are offered verbatim (`expand` admits only `false`). */
+export interface Option7SurfaceTurnRequest extends Option7TurnRequest { readonly expand?: false }
 /** Provider tool schemas offered on one turn (declared `OPTION7_PI_TOOLS` filtered by the turn surface; empty turn => none). */
-export function option7ActiveTools(toolNames: readonly string[], expand = true): Tool[] {
-  const allowed = new Set(expandOption7ToolNames(toolNames, expand))
+export function option7ActiveTools(toolNames: readonly string[]): Tool[] {
+  const allowed = new Set(toolNames)
   return OPTION7_PI_TOOLS.filter(t => allowed.has(t.name))
 }
 
@@ -417,7 +373,7 @@ async function runCandidateAttempt(
     }))
     const { systemPrompt, piMessages, assistantTextPreserved } = toV9PiMessages(req.messages, model)
     if (assistantTextPreserved > 0) bumpTraceCounter(deps, ASSISTANT_TEXT_PRESERVED_COUNTER)
-    const activeTools = option7ActiveTools(req.toolNames, req.expand !== false)
+    const activeTools = option7ActiveTools(req.toolNames)
     const stream = models.stream(model, { systemPrompt, messages: piMessages, ...(activeTools.length > 0 ? { tools: activeTools } : {}) }, { sessionId: sessionKey, signal: attemptSignal })
     for await (const ev of stream) {
       const type = (ev as { type?: unknown }).type
@@ -542,12 +498,12 @@ export function createV9TurnDriver(deps: V9TurnDriverDeps): Option7TurnDriver {
         })
       } catch { /* telemetry is additive; the stop signal above is authoritative */ }
     }
-    return terminatedTurn('budget_exhausted')
+    return Object.freeze([])
   }
-  /** Tag an unserved turn with the run's stop reason (or a request-scoped abort when the run itself is live). */
+  /** An unserved turn: no actions; `checkRunLimit` latches the run's stop reason on `metrics`. */
   const terminated = (): readonly InvestigatorAction[] => {
-    const stop = deps.checkRunLimit()
-    return terminatedTurn(stop === null ? 'request_aborted' : stop === 'completed' ? 'aborted' : stop)
+    deps.checkRunLimit()
+    return Object.freeze([])
   }
   // Multi-turn branches send a byte-frozen messages[0..1]; upstream prefix rewrites ride in an append-only tail delta.
   const guardKvPrefix = (req: Option7TurnRequest): Option7TurnRequest => {

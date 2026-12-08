@@ -22,7 +22,7 @@ import { privateModelProfiles, saveModelProfile } from '../src/server/runtime/ll
 import { Store } from '../src/server/store.ts'
 import { Execution } from '../src/server/execution.ts'
 import { hydrateWireCatalogFromStoredExchanges, openV9RunWorldState, releaseV9RunWorldState } from '../src/server/engine/run-world-state.ts'
-import type { Option7RunResult } from '../src/server/engine/option7-coordinator.ts'
+import type { Option7RunResult } from '../src/server/engine/engine-contracts.ts'
 import { classifyV9VerifyRejection, toVerifyRejectCode, type V9VerifyGap } from '../src/server/engine/verify-reject-telemetry.ts'
 import { REGISTERED_SINGLE_HOP_RULES } from '../src/server/oracle-spec.ts'
 import { getRunWireCatalog, WireTemplateCatalog } from '../src/server/engine/wire-template-catalog.ts'
@@ -227,7 +227,7 @@ test('live v9 seam adopts the pre-Phase-0 catalog, backfills Phase-0 exchanges i
     assert.ok((seam.personaLedger?.list() ?? []).some(e => e.resourceId === entityId), 'WorldState ledger is populated at engine start')
     // C17: the only verdict path is the unified `verify_finding` tool (`seam.swarmRuntime.verifyFinding`). A rejected
     // live verify_finding emits enum-safe failedStage / rejectedBy codes the dogfood scorecard tallies verbatim.
-    assert.equal(seam.v9Verifier, undefined, 'C17 retired the factory verifier; verify rides on swarmRuntime')
+    assert.equal('v9Verifier' in seam, false, 'C17 retired the factory verifier; verify rides on swarmRuntime')
     const verifyFinding = seam.swarmRuntime?.verifyFinding
     assert.ok(verifyFinding, 'the live seam wires verify_finding')
     const verdict = await verifyFinding({ exchangeIds: ['ex-missing'] })

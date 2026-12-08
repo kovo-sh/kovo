@@ -33,7 +33,7 @@ import { resolveExperimentEngine } from '../src/server/experiments/registry.ts'
 import {
   CODING_SWARM_PROOF_API_PREAMBLE,
   isSwarmNonAuthzOracle,
-} from '../src/server/experiments/swarm-shared.ts'
+} from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import { loadExperimentEngines } from '../scripts/arena-race.ts'
 
 const codingSwarmHighCoordEngine = resolveExperimentEngine('coding-swarm-high-coord').engine

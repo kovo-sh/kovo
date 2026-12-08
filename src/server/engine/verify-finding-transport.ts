@@ -9,7 +9,7 @@
  */
 import type { LiveChoreographTransport } from '../verify/inline/verify-auto-choreograph.ts'
 import type { V9EngineHttpRequest } from './live-egress.ts'
-import type { EngineHttpResponse } from './option7-types.ts'
+import type { EngineHttpResponse } from './engine-contracts.ts'
 
 export type V9BrokerSend = (req: V9EngineHttpRequest) => Promise<EngineHttpResponse>
 

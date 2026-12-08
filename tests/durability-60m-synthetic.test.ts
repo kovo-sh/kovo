@@ -1,7 +1,6 @@
 /**
- * 30m–60m durability suite (synthetic, < 5s): bounded wind-down tail, duration-scaled run budgets, lossless compaction
- * anchors across folds, batched WAL transcript commits under concurrent workers, soft-200 RPC session-expiry reauth with
- * the `PersonaSessionKeeper`, and the `ScanContinuationLedger` SQLite round trip.
+ * 30m–60m durability suite (synthetic, < 5s): batched WAL transcript commits under concurrent workers and soft-200
+ * RPC session-expiry reauth with the `PersonaSessionKeeper`.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -9,19 +8,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, it } from 'node:test'
-import {
-  boundedWindDownFraction,
-  resolveSwarmRunProgress,
-  SWARM_WIND_DOWN_BUDGET_FRACTION,
-  SWARM_WIND_DOWN_MAX_TAIL_MS,
-  swarmWindDownTrigger,
-} from '../src/server/engine/swarm-wind-down.ts'
-import { COMPACTOR_ANCHOR_SCAN_DEPTH } from '../src/server/core/budgets/run-safety-budgets-run-scale.ts'
-import {
-  createContextCompactor,
-  LOSSLESS_ANCHOR_FOLD_EVENT,
-  workerCompactorSeams,
-} from '../src/server/engine/context-compactor.ts'
 import {
   createV9DurableTranscriptWriter,
   type Option7TurnEntry,
@@ -31,51 +17,6 @@ import { PersonaSessionKeeper } from '../src/server/boundary/auth/session-expiry
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { SOFT200_RPC_REAUTH_CHECKED_EVENT } from '../src/server/boundary/transport/broker-exchange-stages.ts'
-import {
-  classifyContinuationOutcome,
-  scanContinuationLedgerFor,
-} from '../src/server/engine/scan-continuation-ledger.ts'
-
-const MIN = 60_000
-
-describe('bounded wind-down tail', () => {
-  it('never freezes exploration for more than the final 3 minutes on 30m / 60m runs', () => {
-    for (const minutes of [30, 60]) {
-      const window = minutes * MIN
-      const progress = resolveSwarmRunProgress({
-        nowMs: window - 200_000,
-        runStartedAtMs: 0,
-        deadlineMs: window,
-      })
-      assert.ok(progress.wallClockThreshold !== undefined)
-      assert.equal(
-        swarmWindDownTrigger(progress),
-        null,
-        `${minutes}m run still explores 200s before the deadline`,
-      )
-      const freezeAt = window * boundedWindDownFraction(window)
-      assert.ok(window - freezeAt <= SWARM_WIND_DOWN_MAX_TAIL_MS)
-      const late = resolveSwarmRunProgress({
-        nowMs: window - 170_000,
-        runStartedAtMs: 0,
-        deadlineMs: window,
-      })
-      assert.equal(swarmWindDownTrigger(late)?.trigger, 'wall_clock')
-    }
-  })
-
-  it('keeps the 0.8 fraction on short runs and for spend', () => {
-    const progress = resolveSwarmRunProgress({
-      nowMs: 12 * MIN,
-      runStartedAtMs: 0,
-      deadlineMs: 15 * MIN,
-    })
-    assert.equal(progress.wallClockThreshold, undefined)
-    assert.equal(swarmWindDownTrigger(progress)?.threshold, SWARM_WIND_DOWN_BUDGET_FRACTION)
-    const spend = swarmWindDownTrigger({ wallClock: 0.5, spend: 0.81, wallClockThreshold: 0.95 })
-    assert.equal(spend?.trigger, 'spend')
-  })
-})
 
 const entry = (
   callId: string,
@@ -87,132 +28,6 @@ const entry = (
   tool,
   arguments: args,
   result: typeof result === 'string' ? result : JSON.stringify(result),
-})
-
-describe('lossless compaction anchors', () => {
-  it('preserves capture / exchange handles, victims, rejection tuples and read files across 5 folds', () => {
-    const events: Array<[string, Readonly<Record<string, unknown>>]> = []
-    const compactor = createContextCompactor({
-      triggerTokens: 100_000,
-      keepRecentFloorTurns: 1,
-      ...workerCompactorSeams((kind, detail) => events.push([kind, detail]), 'swarm.compactor'),
-    })
-    const origin = 'http://app.test'
-    compactor.push(1, 'baseline', [
-      entry(
-        'c1',
-        'http_send',
-        { origin, method: 'GET', path: '/api/items/41', persona: 'member' },
-        {
-          ok: true,
-          exchangeId: 'hx-41',
-          status: 200,
-          captureId: 'cw-7',
-        },
-      ),
-      entry(
-        'c2',
-        'read_source',
-        { path: 'src/items/service.ts', startLine: 10, endLine: 90 },
-        'export const x = 1',
-      ),
-    ])
-    compactor.push(2, 'seed victim', [
-      entry(
-        'c3',
-        'run_sandbox_script',
-        {},
-        {
-          ok: true,
-          scriptRunId: 'sr-2',
-          result: { ok: true, entityId: 'item-9', createExchangeId: 'hx-50', kind: 'item' },
-          exchanges: [
-            { hostExchangeId: 'hx-50', origin, method: 'POST', path: '/api/items', status: 201 },
-          ],
-        },
-      ),
-    ])
-    compactor.push(3, 'verify', [
-      entry(
-        'c4',
-        'verify_finding',
-        { oracle: 'tenancy_canary', exchangeIds: ['hx-50', 'hx-41'] },
-        {
-          verified: false,
-          failureCode: 'probe_target_object_mismatch',
-          rejectedBy: 'kernel:tenancy',
-        },
-      ),
-    ])
-    let folds = 0
-    for (let round = 0, turn = 4; round < 5; round += 1) {
-      for (let k = 0; k < 3; k += 1, turn += 1)
-        compactor.push(turn, `turn ${turn}`, [
-          entry(`c${turn + 10}`, 'grep_source', { pattern: `p${turn}` }, 'x'.repeat(400)),
-        ])
-      if (compactor.compactEmergency()) folds += 1
-    }
-    assert.equal(folds, 5)
-    const summary = compactor.messages()[0]!.content
-    for (const needle of [
-      'cw-7',
-      'hx-41',
-      'sr-2',
-      'item-9',
-      'src/items/service.ts:10-90',
-      'probe_target_object_mismatch',
-    ])
-      assert.ok(summary.includes(needle), `anchor ${needle} lost across folds`)
-    const anchors = compactor.anchors().snapshot()
-    assert.equal(anchors.rejections[0]?.opKey, `${origin} GET /api/items/:id`)
-    assert.equal(compactor.anchors().opKeyOf({ scriptRunId: 'sr-2' }), `${origin} POST /api/items`)
-    const anchorFolds = events.filter(([k]) => k === LOSSLESS_ANCHOR_FOLD_EVENT)
-    assert.equal(anchorFolds.length, 5)
-    assert.equal(events.filter(([k]) => k === 'swarm.compactor.folded').length, 5)
-    assert.ok(compactor.stats().sourceCalls >= 10)
-  })
-
-  it('worker seams record pushed source calls, forget them on fold and emit amnesia rereads', () => {
-    const events: Array<[string, Readonly<Record<string, unknown>>]> = []
-    const compactor = createContextCompactor({
-      triggerTokens: 100_000,
-      keepRecentFloorTurns: 1,
-      ...workerCompactorSeams((kind, detail) => events.push([kind, detail]), 'swarm.compactor'),
-    })
-    const read = { path: 'src/items/service.ts', startLine: 1, endLine: 40 }
-    compactor.push(1, 'read', [entry('a1', 'read_source', read, 'x'.repeat(400))])
-    compactor.push(2, 'tail', [entry('a2', 'grep_source', { pattern: 'q' }, 'x'.repeat(400))])
-    assert.equal(compactor.stats().sourceCalls, 2)
-    assert.equal(compactor.compactEmergency(), true)
-    assert.ok(compactor.stats().compactionForgets >= 1, 'fold must forget the evicted read')
-    compactor.push(3, 'reread', [entry('a3', 'read_source', read, 'x')])
-    assert.equal(compactor.stats().amnesiaRereads, 1)
-    assert.equal(events.filter(([k]) => k === 'swarm.compactor.amnesia_rereads').length, 1)
-  })
-
-  it('counts anchor-scan subtrees past COMPACTOR_ANCHOR_SCAN_DEPTH and surfaces them on the fold event', () => {
-    const events: Array<[string, Readonly<Record<string, unknown>>]> = []
-    const compactor = createContextCompactor({
-      triggerTokens: 100_000,
-      keepRecentFloorTurns: 1,
-      ...workerCompactorSeams((kind, detail) => events.push([kind, detail]), 'swarm.compactor'),
-    })
-    let nested: Record<string, unknown> = { captureId: 'cw-deep' }
-    for (let d = 0; d < COMPACTOR_ANCHOR_SCAN_DEPTH + 2; d += 1) nested = { inner: nested }
-    compactor.push(1, 'deep', [
-      entry('d1', 'http_send', {}, { ok: true, exchangeId: 'hx-top', nested }),
-    ])
-    compactor.push(2, 'tail', [entry('d2', 'grep_source', { pattern: 'p' }, 'x'.repeat(400))])
-    assert.equal(compactor.compactEmergency(), true)
-    const snap = compactor.anchors().snapshot()
-    assert.ok(snap.depthTruncated > 0, 'depth truncation must be counted')
-    assert.ok(snap.handles.some(h => h.id === 'hx-top'))
-    assert.ok(!snap.handles.some(h => h.id === 'cw-deep'))
-    const folded = events.find(([k]) => k === 'swarm.compactor.folded')?.[1] as
-      | { anchors: { depthTruncated: number } }
-      | undefined
-    assert.ok((folded?.anchors.depthTruncated ?? 0) > 0)
-  })
 })
 
 describe('batched WAL transcript commits', () => {
@@ -396,54 +211,6 @@ describe('soft-200 RPC session expiry', () => {
     assert.equal(reauthCalls, 1)
     assert.equal(retried.body, '0:{}', 'retried with the refreshed session')
     assert.ok(events.includes(SOFT200_RPC_REAUTH_CHECKED_EVENT))
-  })
-})
-
-describe('ScanContinuationLedger', () => {
-  it('round-trips outcomes through SQLite, deduplicates pairs, and never downgrades', () => {
-    const runKey = {}
-    const ledger = scanContinuationLedgerFor(runKey)
-    assert.equal(scanContinuationLedgerFor(runKey), ledger, 'one ledger per run blackboard')
-    const capped = JSON.stringify({
-      ok: false,
-      verified: false,
-      error: 'verify_non_progress_budget_exhausted',
-    })
-    const exhausted = classifyContinuationOutcome(capped)!
-    assert.equal(exhausted.outcome, 'exhausted_structural')
-    ledger.record({
-      operationKey: 'http://app.test POST /api/items',
-      oracle: 'tenancy_canary',
-      ...exhausted,
-    })
-    const kept = ledger.record({
-      operationKey: 'HTTP://app.test POST /api/items',
-      oracle: 'TENANCY_CANARY',
-      outcome: 'transient_retryable',
-    })
-    assert.equal(kept.outcome, 'exhausted_structural')
-    ledger.record({
-      operationKey: 'http://app.test GET /api/items/{id}',
-      oracle: 'auto',
-      outcome: 'transient_retryable',
-    })
-    assert.equal(ledger.shouldSkip('http://app.test POST /api/items', 'tenancy_canary'), true)
-    assert.equal(ledger.shouldSkip('http://app.test GET /api/items/{id}', 'auto'), false)
-    assert.equal(
-      classifyContinuationOutcome(JSON.stringify({ verified: true }))?.outcome,
-      'confirmed',
-    )
-    ledger.record({
-      operationKey: 'http://app.test POST /api/items',
-      oracle: 'tenancy_canary',
-      outcome: 'confirmed',
-    })
-    assert.equal(ledger.shouldSkip('http://app.test POST /api/items', 'tenancy_canary'), false)
-    assert.equal(
-      scanContinuationLedgerFor({}).shouldSkip('http://app.test POST /api/items', 'tenancy_canary'),
-      false,
-      'runs never share a ledger',
-    )
   })
 })
 

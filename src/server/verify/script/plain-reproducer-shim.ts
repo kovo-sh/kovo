@@ -82,21 +82,6 @@ export const NON_AUTHZ_PROVE_SDK_METHODS = Object.freeze([
   'oob',
 ] as const)
 export type NonAuthzProveSdkMethod = (typeof NON_AUTHZ_PROVE_SDK_METHODS)[number]
-const NON_AUTHZ_PROVE_GUIDE_ARGS: Readonly<Record<NonAuthzProveSdkMethod, string>> = Object.freeze({
-  booleanDiff:
-    "{method, path, persona: '<non-owner>', booleanBase: '<valid>', json: {..: '{{bool}}'}} 1-template or 3-arm " +
-    '{{boolBase}}/{{boolTrue}}/{{boolFalse}} (SQLi/NoSQLi boolean pairs; Mode D script only)',
-  timingDiff: '{control, variant} with {{delayToken}} (blind time SQLi/CMDi doses)',
-  injection:
-    '{control, probe} with {{expr}} (SSTI/CMDi/code eval: 2 host-minted math challenges); stored / workflow 2-step: ' +
-    "{storeRequest: {method, path, json: {..: '{{expr}}'}}, triggerRequest: {path}} (host stores then renders each)",
-  oob:
-    "{inject: c => ... c.url / c.readbackUrl / c.readbackJsonUrl / c.imdsUrl / c.dnsHost} or " +
-    "{inject: {target, method, body: {url: '{{canaryUrl}}'}, persona, readback?: {target, method}}} " +
-    '(object body is sent as JSON; {{canaryUrl}} defaults to readback for SSRF; ' +
-    '{{readbackUrl}}/{{readbackJsonUrl}}/{{imdsUrl}}/{{canaryHost}} render in target/body; ' +
-    'optional readback step interpolates {{probe.<jsonPath>}} for 2-step stored fetch)',
-})
 /**
  * CWE-306 `missing_authentication` Mode D recipe (the `nextHint` / blueprint brief for every non-script citation): the
  * kernel settles it only from ONE script that records the anonymous sibling auth guard AND the control/probe pair.
@@ -114,32 +99,6 @@ export const MISSING_AUTH_PROVE_RECIPE =
   "%PDF-1.4 ... %%EOF document>\\r\\n--B--\\r\\n' with headers { 'content-type': 'multipart/form-data; boundary=B' }. " +
   "When CSRF middleware applies send the same-origin Origin header (headers { origin: '<origin:0>' }, the target origin; " +
   'a transport header) on BOTH arms.'
-/** Concise 6-line Mode D guide (rendered inside `VERIFY_FINDING_PROMPT_RULE`): when to hand choreography to the host. */
-export const VERIFY_FINDING_MODE_D_PROVE_GUIDE =
-  '- Mode D universal proofs: verify_finding({"script":"export default async function (ctx) { await ctx.prove.<method>({...}) }"}) (oracle optional); the host runs every arm, the kernel settles 2x and persists the finding, so never self-report a verdict.\n' +
-  '  - ctx.prove.isolation({controlPersona|controlArm, probePersona|probeArm, route, method}) / ctx.prove.mutation({readRoute, mutation:{method,path,body}, fieldPath}): arbitrary CSRF / GraphQL / tRPC / Flight read or write choreography across principals; ' +
-  "missing_authentication (CWE-306, omit oracle): in ONE script first an anonymous ctx.http.get of a guarded same-verb sibling " +
-  "or deeper sub-route (must be 401/403), then ctx.prove.isolation({vulnClass:'missing_authentication', route, method:'POST', " +
-  "controlPersona, probePersona: null}) with identical controlOptions/probeOptions body, no probe query string or custom headers.\n" +
-  "  - ctx.prove.headerContract({mode:'cors_credentialed_read', path, persona}) | ({mode:'open_redirect', path, param}): credentialed CORS / open redirects; ctx.prove.revocation({persona|arm, readRoute, revocation:{method,path}, effectRoute}): post-logout / rotation reuse of a revoked session.\n" +
-  "  - ctx.prove.conservation({persona|arm, readRoute, leafPath:'json:$.balance', mutation:{method,path}, reset, count}): " +
-  'race over-admission (serial twin + concurrent burst; values come only from host wire leaves); ' +
-  "ctx.prove.fileBoundary({mode:'out_of_root_read', persona, baseline, control, variant:{path:'<p>'}}) where <p> prefixes " +
-  "enough '../' segments to {{sentinelPath}} (e.g. '../../../..{{sentinelPath}}') or passes absolute {{sentinelPath}} | " +
-  "({mode:'out_of_root_write'|'archive_slip', control, variant} with {{sentinelDir}}/{{fileNonce}}): path traversal / " +
-  'zip slip, proven only by the host-planted lab FS sentinel; ' +
-  "ctx.prove.authTakeover({persona|arm, baseline:{path}, control:{method,path,json}, transition:{method,path,json}, " +
-  'flawedParameter, readbackCredential?:{setCookie}|{jsonPath,headerName?,headerPrefix?}}): reset / OAuth / ' +
-  'session-fixation / impersonation chains (denied baseline B -> paired control N -> transition T -> readback R). ' +
-  'One logged-in low-priv persona; B is a read it is denied; N byte-identical to T minus flawedParameter (>= 3 chars) ' +
-  'and N must fail; no other persona traffic; readbackCredential seals a fresh Set-Cookie/JSON token from T for R; ' +
-  'R is automatic; 1 round. ' +
-  "ctx.prove.bindingHijack({mode:'invite_hijack'|'oauth_state_swap', grantorPersona, actorPersona, readback, " +
-  'inviteCreate?, redeem?, oauthStart?, callback?}): two-person invite or OAuth state-binding hijack. ' +
-  'ctx.prove.artifactReplay({persona|arm, mint, redeem, liveRead, artifactLeafPath?}): ' +
-  'sequential reuse of a rotated single-use credential artifact.\n' +
-  `  - Non-authz: ${NON_AUTHZ_PROVE_SDK_METHODS.map(m => `ctx.prove.${m}(${NON_AUTHZ_PROVE_GUIDE_ARGS[m]})`).join('; ')}.\n` +
-  "  - ctx.promoteCapability({exchangeId, leafPath:'json:$.token', target:'bearer'}): bind a leaked credential from a host-recorded response as a promoted arm, then pass it as arm for multi-hop token promotion (raw strings are refused)."
 /** Host RPC op behind `ctx.canary.mint({ purpose: 'victim_seed' | 'attacker_mutation' })` (served by `verify-rpc.ts`). */
 export const TENANCY_CANARY_RPC_OP = 'mint_tenancy_canary'
 /** The appended plain-JS bridge; `defaultPurpose` is the host-derived purpose for purpose-less `ctx.canary.mint` calls. */

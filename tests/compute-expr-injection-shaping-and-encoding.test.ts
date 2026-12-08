@@ -14,7 +14,6 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
-import { computeExprProveRecipe } from '../src/server/engine/swarm-unit-planning.ts'
 import type {
   VerifyScriptResult,
   WorkerBackend,
@@ -551,12 +550,6 @@ describe('injection arg shaping & URL encoding units', () => {
       probe: `${ROUTE}?fmt=feed&q=a&b=[[{{expr}}]]`,
     })
     assert.equal(checkArmIdentityParity(STATIC_ORIGIN, ampSplit.control, ampSplit.probe).ok, false)
-  })
-
-  test('computeExprProveRecipe teaches structured query objects and optional omitted control', () => {
-    const recipe = computeExprProveRecipe('ssti')
-    assert.ok(recipe.includes('structured query: { ... } objects'))
-    assert.ok(recipe.includes('omit control to auto-derive'))
   })
 })
 

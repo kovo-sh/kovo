@@ -36,9 +36,10 @@ export interface ReplayCassettePolicy extends SynthPolicy {
 }
 
 /**
- * Replay a committed `kovo-v9-cassette-v1` file over SSE. Entries are claimed by the asset key embedded in the
- * session key (`v9:<assetKey>[:<branch>]`) and turn index; `<origin:k>` / `<exchange:last>` bind to `origins` and
- * the exchanges observed in the conversation.
+ * Replay a committed `kovo-v9-cassette-v1` file over SSE. Entries are claimed by a session-key segment equal to the
+ * entry's asset key (`*`: any session) and turn index. A recorded asset key is ONE conversation: the first session
+ * that claims it owns its entries, so concurrent workers sharing a segment (`v9:coding-swarm:w<n>`) never interleave
+ * one recording. `<origin:k>` / `<exchange:last>` bind to `origins` and the exchanges observed in the conversation.
  */
 export function replayCassettePolicy(
   filePath: string,
@@ -46,7 +47,12 @@ export function replayCassettePolicy(
 ): ReplayCassettePolicy {
   const { entries } = loadCassetteFile(filePath)
   const consumed = new Array<boolean>(entries.length).fill(false)
-  const claim = (pred: (e: CassetteTurnEntry) => boolean): CassetteTurnEntry | null => {
+  /** Recorded asset key -> the session key replaying it (bounded by the file's distinct asset keys). */
+  const owners = new Map<string, string>()
+  const claim = (
+    sessionKey: string,
+    pred: (e: CassetteTurnEntry) => boolean,
+  ): CassetteTurnEntry | null => {
     for (let i = 0; i < entries.length; i += 1) {
       if (!consumed[i] && pred(entries[i]!)) {
         consumed[i] = true
@@ -64,9 +70,12 @@ export function replayCassettePolicy(
       const segments = view.sessionKey.split(':')
       const turnIndex = view.conversationTurn + 1
       const matchesKey = (e: CassetteTurnEntry): boolean =>
-        e.callKind === 'turn' && (e.assetKey === '*' || segments.includes(e.assetKey))
+        e.callKind === 'turn' &&
+        (e.assetKey === '*' || segments.includes(e.assetKey)) &&
+        (owners.get(e.assetKey) ?? view.sessionKey) === view.sessionKey
       const entry =
-        claim(e => matchesKey(e) && e.turnIndex === turnIndex) ?? claim(e => matchesKey(e))
+        claim(view.sessionKey, e => matchesKey(e) && e.turnIndex === turnIndex) ??
+        claim(view.sessionKey, matchesKey)
       if (!entry) return settle(view, 'replay:unmatched')
       const scope = { origins, results: view.results }
       const calls = entry.toolCalls

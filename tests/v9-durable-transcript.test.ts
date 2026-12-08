@@ -1,12 +1,13 @@
 /**
- * V9 durable transcripts — round-trip proof that Option 7 investigator turns land in the worker's
- * `<dataDir>/agent-sessions/<sessionId>.sqlite` and render through the real `readWorkerSession()`
- * (Workflow UI worker drill-in), instead of "N turns ran, but no durable transcript was recorded."
+ * V9 durable transcripts — round-trip proof that the promoted coding swarm's worker turns land in the run worker's
+ * `<dataDir>/agent-sessions/<sessionId>.sqlite` and render through the real `readWorkerSession()` (Workflow UI worker
+ * drill-in), instead of "N turns ran, but no durable transcript was recorded."
  *
- *   1. Real `maybeRunV9Option7Engine` + real SQLite `Store` worker assignment + stubbed turn driver
- *      (thinking + prose + `http_send` + `verify_chain` + `complete`) -> `readWorkerSession` returns
- *      every turn intact, with v9 tool summaries, toolResults, and credentials redacted on disk.
- *   2. `onTurn` fires live on every turn with monotonically increasing `turnsExecuted`.
+ *   1. Real `runCodingSwarmOnSeam` + real `codingSwarmEngine` + real seam bridge + real SQLite `Store` worker
+ *      assignment, with a scripted `SwarmLlmPort` (prose + `bash` -> `kovo-http` / `kovo-prove` + finish) injected into
+ *      the bridge runtime -> `readWorkerSession` returns every assistant turn with its `bash` tool results, credentials
+ *      are redacted on disk, and `v9.option7.completed` reports `durableTranscriptTurns > 0`.
+ *   2. `onTurn` fires live on every committed assistant turn with strictly increasing `turnsExecuted`.
  *   3. `extractActionsFromContent` carries assistant thinking + interleaved prose next to tool calls.
  *   4. Writer resilience: unsafe session ids / unwritable dirs degrade to a no-op, double close is safe.
  *   5. Reader formats v9 tools and classifies `verify_chain` / `kovo_verify` outcomes.
@@ -18,9 +19,15 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { Store } from '../src/server/store.ts'
-import { createV9DurableTranscriptWriter, maybeRunV9Option7Engine, type InvestigatorAction, type Option7TurnRecord, type Option7TurnRequest } from '../src/server/engine/index.ts'
+import type { KovoEngine, KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { runCodingSwarmOnSeam } from '../src/server/engine/coding-swarm/index.ts'
+import { codingSwarmEngine } from '../src/server/engine/coding-swarm/minimal-engine.ts'
+import type { SwarmLlmPort, SwarmLlmRequest, SwarmLlmResponse } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import type { EngineHttpRequest, EngineHttpResponse } from '../src/server/engine/engine-contracts.ts'
+import { createV9DurableTranscriptWriter, type Option7TurnRecord, type V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
+import type { VerifyFindingArgs, VerifyFindingOutcome } from '../src/server/engine/tools/verify-finding.ts'
 import { extractActionsFromContent } from '../src/server/engine/live-turn-driver.ts'
-import { assistantOutputOf, attachAssistantOutput, MAX_TRANSCRIPT_STRING_CHARS } from '../src/server/engine/live-transcript-writer.ts'
+import { attachAssistantOutput, MAX_TRANSCRIPT_STRING_CHARS } from '../src/server/engine/live-transcript-writer.ts'
 import { readWorkerSession } from '../src/server/worker-session-reader.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -29,70 +36,114 @@ const ORIGIN = 'http://127.0.0.1:49997'
 const BEARER = 'Bearer secret-123'
 const NAMED_SECRET = 'persona-session-tok-9f3c2a7b'
 
+function runEvents(storage: Store, runId: string): Array<{ kind: string; message: string }> {
+  return storage.client.prepare('SELECT kind, message FROM events WHERE run_id = ? ORDER BY id ASC').all(runId) as Array<{ kind: string; message: string }>
+}
+
 function readAllSessionBytes(dir: string): string {
   return readdirSync(dir).map(f => readFileSync(join(dir, f)).toString('latin1')).join('\n')
 }
 
-test('1+2: Option 7 turns persist to the worker session sqlite and round-trip through readWorkerSession', async () => {
+/** Scripted per-conversation model: each worker's step = assistant turns already in its own message history. */
+function scriptedSwarmLlm(): SwarmLlmPort & { readonly requests: SwarmLlmRequest[] } {
+  const requests: SwarmLlmRequest[] = []
+  const reply = (text: string, command?: string, stdin?: string, thinking?: string): SwarmLlmResponse => ({
+    text,
+    ...(thinking !== undefined ? { thinking } : {}),
+    toolCalls: command === undefined ? [] : [{
+      id: `call_${requests.length}`, type: 'function',
+      function: { name: 'bash', arguments: JSON.stringify({ command, ...(stdin !== undefined ? { stdin } : {}) }) },
+    }],
+    finishReason: command === undefined ? 'stop' : 'tool_calls',
+    usage: { inputTokens: 200, cachedInputTokens: 0, outputTokens: 40, costUsd: 0 },
+    model: 'kovo-transcript-mock',
+  })
+  return {
+    model: 'kovo-transcript-mock',
+    requests,
+    calls: () => requests.length,
+    spendUsd: () => 0,
+    async complete(req) {
+      requests.push(req)
+      const step = req.messages.filter(m => m.role === 'assistant').length
+      if (step === 0) {
+        return reply(
+          `Sending the control request for /api/orders as alice (header was ${BEARER}).`,
+          `kovo-http --as alice GET /api/orders -H "X-Trace: ${NAMED_SECRET}"`,
+          undefined,
+          `Baseline the order listing as the control before any variant (trace ${NAMED_SECRET}).`,
+        )
+      }
+      if (step === 1) {
+        return reply(
+          `Control response captured; asking the kernel to verify (session ${NAMED_SECRET}).`,
+          'kovo-prove tenancy_canary --hypothesis "cross-tenant order read" --ref ex_1',
+        )
+      }
+      return reply('Nothing further on this area.')
+    },
+  }
+}
+
+test('1+2: coding swarm turns persist to the worker session sqlite and round-trip through readWorkerSession', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'kovo-v9-transcript-'))
-  await withEnv({ KOVO_DATA_DIR: dataDir, KOVO_ALLOW_LOCAL_LAB: '1', KOVO_V9_ENGINE: '1', KOVO_MAX_DURATION_MS: undefined }, async () => {
+  await withEnv({ KOVO_DATA_DIR: dataDir, KOVO_ALLOW_LOCAL_LAB: '1', KOVO_MAX_DURATION_MS: undefined }, async () => {
     const storage = new Store(dataDir)
     try {
       const setup = await setupApprovedRun(storage, { environment: 'local-lab', seeds: [ORIGIN], tier: 2, budgetUsd: 2, budgetRequests: 50 })
       const run = storage.run(setup.runId)
-      const assignment = storage.makeWorker(run, 'investigation', run.candidates[0], 'Option 7 v9 Engine', 'v9 durable transcript round-trip')
+      const assignment = storage.makeWorker(run, 'investigation', run.candidates[0], 'Option 7 v9 Engine', 'coding swarm durable transcript round-trip')
 
-      const steps = new Map<string, number>()
-      const driver = async (req: Option7TurnRequest): Promise<readonly InvestigatorAction[]> => {
-        const key = `${req.asset.assetId}:${req.branchId}`
-        const step = (steps.get(key) ?? 0) + 1
-        steps.set(key, step)
-        if (step === 1) {
-          return attachAssistantOutput([{
-            tool: 'http_send', callId: `call_send_${key}`, principalId: 'alice', origin: ORIGIN, method: 'GET', path: '/api/orders',
-            headers: { Authorization: BEARER, 'X-Trace': NAMED_SECRET },
-          } as InvestigatorAction], {
-            thinking: `Baseline the order listing as alice before any cross-tenant variant (header was ${BEARER}).`,
-            text: 'Sending the control request for /api/orders.',
-          })
-        }
-        if (step === 2) {
-          const verifyAction: InvestigatorAction = {
-            tool: 'verify_finding',
-            callId: `call_verify_${key}`,
-            exchangeIds: ['ex_1'],
-            oracle: 'tenancy_canary',
-          }
-          return attachAssistantOutput([verifyAction], {
-            text: `Control response captured; asking the kernel to verify (session ${NAMED_SECRET}).`,
-          })
-        }
-        return attachAssistantOutput([{ tool: 'complete', summary: 'asset sweep settled' } as InvestigatorAction], { text: 'Nothing further on this asset.' })
+      const llm = scriptedSwarmLlm()
+      // The production engine over the production bridge; only the model port is injected (the hosted LLM binding).
+      const engine: KovoEngine = {
+        id: codingSwarmEngine.id,
+        run: (rt, cfg) => codingSwarmEngine.run({ ...rt, llm } as KovoScanRuntime, cfg),
       }
-
       const observed: Option7TurnRecord[] = []
+      const verifyCalls: VerifyFindingArgs[] = []
+      let completed: { swarm: { turnsUsed: number; durableTranscriptTurns: number; transcriptInvariantOk: boolean } } | undefined
       let seq = 0
-      const ok = await maybeRunV9Option7Engine({
+      const seam = {
         hostRolePremises: [],
         storage,
-        v9TurnDriver: driver,
-        v9Transport: async () => ({ status: 200, exchangeId: `ex_${++seq}`, bodyText: `{"orders":[],"session":"${NAMED_SECRET}"}` }),
-        v9Verifier: async () => ({ verified: false, reason: 'control and variant identical' }),
+        v9Transport: async (req: EngineHttpRequest): Promise<EngineHttpResponse> => ({
+          status: 200, exchangeId: `ex_${++seq}`, headers: { 'content-type': 'application/json' },
+          bodyText: `{"orders":[],"path":"${req.path}","session":"${NAMED_SECRET}"}`,
+        }),
         routes: [{ routeKey: `${ORIGIN} GET /api/orders`, origin: ORIGIN, method: 'GET', pathTemplate: '/api/orders', authSchemes: [], isMutation: false, isAuthInfra: false, authoritative: true }],
         principals: [{ id: 'alice', tenantId: 't1', role: 'member', privilegeTier: 'low', authState: 'active', multiTenant: false }],
-        assetConcurrency: 1,
+        swarmRuntime: {
+          factLog: { size: 0 },
+          verifyFinding: async (args: VerifyFindingArgs): Promise<VerifyFindingOutcome> => {
+            verifyCalls.push(args)
+            return {
+              verified: false, failureCode: 'probe_not_ok_or_empty_data', rejectedBy: 'kernel:tenancy_canary', offendingKey: null,
+              responsePreview: '', nextHint: 'control and variant identical', round: 1, mode: null,
+            } as VerifyFindingOutcome
+          },
+        },
         transcript: { directory: storage.directory, sessionId: assignment.sessionId, secrets: [{ value: NAMED_SECRET, placeholder: '[redacted]' }] },
-        onTurn: record => { observed.push(record) },
-      }, { id: setup.runId })
-      assert.equal(ok, true, 'engine run should complete')
+        onTurn: (record: Option7TurnRecord) => { observed.push(record) },
+        onComplete: (result: typeof completed) => { completed = result },
+      } as unknown as V9Option7ExecutionSeam
+      const ok = await runCodingSwarmOnSeam(seam, { id: setup.runId }, engine)
+      const failed = runEvents(storage, setup.runId).find(e => e.kind === 'v9.option7.failed')
+      assert.equal(ok, true, `engine run should complete (${failed?.message ?? 'no failure event'})`)
+      assert.ok(llm.calls() >= 3, `the scripted model must drive >= 3 turns, got ${llm.calls()}`)
+      assert.ok(verifyCalls.some(c => c.exchangeIds?.includes('ex_1')), 'kovo-prove --ref settles through the live verifyFinding path')
 
-      // onTurn fired live on every turn with exact, strictly increasing turnsExecuted (1, 2, ...).
+      // onTurn fired live on every committed assistant turn with exact, strictly increasing turnsExecuted (1, 2, ...).
       assert.ok(observed.length >= 3, `expected >= 3 onTurn records, got ${observed.length}`)
       assert.deepEqual(observed.map(r => r.turnsExecuted), observed.map((_, i) => i + 1))
-      const first = observed[0]!
-      assert.equal(first.turn, 1)
-      assert.equal(first.entries[0]?.tool, 'http_send')
-      assert.match(first.thinking ?? '', /Baseline the order listing/)
+      assert.equal(observed[0]!.entries[0]?.tool, 'bash')
+
+      // turnsUsed > 0 => durableTranscriptTurns > 0, reported on the completion contract.
+      assert.ok(completed, 'seam.onComplete must receive the projected run result')
+      assert.ok(completed.swarm.turnsUsed > 0)
+      assert.ok(completed.swarm.durableTranscriptTurns > 0, 'durable transcript turns must be recorded')
+      assert.equal(completed.swarm.transcriptInvariantOk, true)
+      assert.ok(!runEvents(storage, setup.runId).some(e => e.message.includes('no durable transcript was recorded')))
 
       // Credentials never reach disk (raw bytes of db + WAL).
       const sessionsDir = join(dataDir, 'agent-sessions')
@@ -103,30 +154,26 @@ test('1+2: Option 7 turns persist to the worker session sqlite and round-trip th
 
       const session = readWorkerSession(storage, setup.runId, assignment.id)
       assert.equal(session.sessionId, assignment.sessionId)
-      assert.ok(session.turns.length >= 2, `expected durable turns, got ${session.turns.length}`)
-      // Lead-market turns are durable too: host-handled ones carry the `lead_market` placeholder, while full-duplex hunter
-      // turns (`hunter_*` branches) record their REAL executed results. Pin the investigator branch.
-      const hostTurn = (tc: { id: string; resultPreview?: string }): boolean =>
-        tc.id.includes(':hunter_') || (tc.resultPreview ?? '').includes('lead_market')
-      // C17: the swarm runs the scout and a hunter concurrently on the shared driver, so durable turns interleave
-      // across workers; pin the first worker's own turns (its scripted call ids embed `<assetId>:<branchId>`).
-      const branchOf = (t: { tools: readonly { id: string }[] }): string => /^call_send_(.+)$/.exec(t.tools[0]?.id ?? '')?.[1] ?? ''
-      const firstBranch = branchOf(session.turns.find(t => branchOf(t) !== '')!)
-      const [t1, t2] = session.turns.filter(t => !t.tools.some(hostTurn) && t.tools.some(tc => tc.id.endsWith(firstBranch)))
-      assert.match(t1!.thinking ?? '', /Baseline the order listing as alice/)
-      assert.equal(t1!.text, 'Sending the control request for /api/orders.')
-      const send = t1!.tools[0]!
-      assert.equal(send.name, 'http_send')
-      assert.equal(send.argsPreview, 'GET /api/orders [alice]')
-      assert.notEqual(send.status, 'pending', 'toolResult must be matched by toolCallId')
-      assert.ok((send.resultPreview ?? '').length > 0, 'toolResult preview must round-trip')
-      assert.ok(!(send.resultPreview ?? '').includes(NAMED_SECRET))
-      assert.match(t2!.text ?? '', /asking the kernel to verify/)
-      const verify = t2!.tools[0]!
-      assert.equal(verify.name, 'verify_finding')
-      assert.equal(verify.argsPreview, 'exchanges=ex_1 oracle=tenancy_canary')
-      assert.ok(verify.status === 'ok' || verify.status === 'error', `unconfirmed verify must not render as a finding (got ${verify.status})`)
-      assert.ok(session.turns.some(t => t.tools.some(tc => tc.name === 'complete' && tc.argsPreview === 'asset sweep settled')))
+      assert.ok(session.turns.length >= 3, `expected durable turns, got ${session.turns.length}`)
+      const send = session.turns.find(t => /Sending the control request for \/api\/orders/.test(t.text ?? ''))
+      assert.ok(send, 'assistant prose of the control turn persisted')
+      // Provider reasoning rides the durable turn record (host-private; redacted like prose).
+      assert.match(send.thinking ?? '', /Baseline the order listing as the control/, 'thinking persisted')
+      assert.ok(!(send.thinking ?? '').includes(NAMED_SECRET), 'named secrets are redacted from persisted thinking')
+      assert.ok(!llm.requests.some(r => JSON.stringify(r.messages).includes('Baseline the order listing')),
+        'reasoning never re-enters the model-visible history (frozen KV prefix)')
+      assert.equal(send.tools.length, 1)
+      assert.equal(send.tools[0]!.name, 'bash')
+      assert.ok(send.tools[0]!.argsPreview.startsWith('$ kovo-http --as alice GET /api/orders'),
+        `tool-result rows carry their originating call's arguments (got ${send.tools[0]!.argsPreview.slice(0, 60)})`)
+      assert.notEqual(send.tools[0]!.status, 'pending', 'tool result must attach to its assistant turn')
+      assert.match(send.tools[0]!.resultPreview ?? '', /^exit=0\b/, 'kovo-http result round-trips')
+      assert.ok(!(send.tools[0]!.resultPreview ?? '').includes(NAMED_SECRET))
+      const prove = session.turns.find(t => /asking the kernel to verify/.test(t.text ?? ''))
+      assert.ok(prove, 'assistant prose of the prove turn persisted')
+      assert.equal(prove.tools[0]?.name, 'bash')
+      assert.notEqual(prove.tools[0]!.status, 'finding', 'a kernel-rejected prove never renders as a finding')
+      assert.ok(session.turns.some(t => t.text === 'Nothing further on this area.' && t.tools.length === 0), 'finishing turn persisted')
     } finally {
       try { storage.close() } catch { /* ignore */ }
       rmSync(dataDir, { recursive: true, force: true })
@@ -134,7 +181,7 @@ test('1+2: Option 7 turns persist to the worker session sqlite and round-trip th
   })
 })
 
-test('3: extractActionsFromContent keeps thinking + interleaved prose beside tool calls', () => {
+test('3: extractActionsFromContent maps tool calls and settles a prose-only turn as complete', () => {
   const actions = extractActionsFromContent([
     { type: 'thinking', thinking: '  check tenant scoping  ' },
     { type: 'text', text: 'First the control.' },
@@ -144,12 +191,9 @@ test('3: extractActionsFromContent keeps thinking + interleaved prose beside too
   ])
   assert.equal(actions.length, 1)
   assert.equal(actions[0]!.tool, 'http_send')
-  assert.deepEqual(assistantOutputOf(actions), { thinking: 'check tenant scoping', text: 'First the control.\nThen the variant.' })
 
   const settled = extractActionsFromContent([{ type: 'text', text: 'All done.' }])
   assert.deepEqual(settled, [{ tool: 'complete', summary: 'All done.' }])
-  assert.deepEqual(assistantOutputOf(settled), { text: 'All done.' })
-  assert.equal(assistantOutputOf(extractActionsFromContent([{ type: 'toolCall', id: 'c2', name: 'complete', arguments: {} }])), undefined)
 })
 
 test('4: transcript writer degrades to a no-op on bad input and closes idempotently', async () => {

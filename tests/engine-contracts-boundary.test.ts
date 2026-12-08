@@ -1,16 +1,12 @@
 /**
  * C38 W3-S0 leaf extraction boundary: surviving production modules must not import any `option7-*` module, so the
  * Wave 3 engine cutover can delete them without breaking these callers. The shared contracts they need live in
- * `engine/engine-contracts.ts` / `engine/live-graph-types.ts`, and `option7-types.ts` keeps re-exporting them
- * (same runtime identity) until the cutover deletes it.
+ * `engine/engine-contracts.ts` / `engine/live-graph-types.ts`.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, it } from 'node:test'
-
-import * as contracts from '../src/server/engine/engine-contracts.ts'
-import * as option7Types from '../src/server/engine/option7-types.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 
@@ -46,15 +42,5 @@ describe('engine-contracts boundary (C38 W3-S0)', () => {
     const specs = importSpecifiers(readFileSync(resolve(ROOT, 'scripts/cli.ts'), 'utf8'))
     assert.ok(specs.includes('../src/server/engine/seed-surface.ts'))
     assert.ok(!specs.includes('../src/server/engine/index.ts'))
-  })
-
-  it('option7-types re-exports the moved runtime helpers with identical identity', () => {
-    assert.equal(option7Types.attachRawCapture, contracts.attachRawCapture)
-    assert.equal(option7Types.getRawCapture, contracts.getRawCapture)
-    assert.equal(option7Types.isPreSwarmHandle, contracts.isPreSwarmHandle)
-    const res = { status: 200, exchangeId: 'x1' }
-    const raw = { body: '{}', headers: {} }
-    option7Types.attachRawCapture(res, raw)
-    assert.equal(contracts.getRawCapture(res), raw)
   })
 })

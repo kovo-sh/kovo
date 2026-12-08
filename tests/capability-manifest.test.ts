@@ -101,30 +101,34 @@ function findFirstNode<T extends ts.Node>(root: ts.Node, pred: (n: ts.Node) => n
 }
 
 /**
- * Extract the exact pure-v9 investigator action set dispatched by `executeInvestigatorAction()`
- * (`src/server/engine/option7-tools.ts`) via TypeScript AST, so any added or removed live tool
- * immediately shows up in the capability manifest diff. Kill-v8 Stage 2 deleted the v8
- * `ExecWorkerRunner` handler bundle; Option 7 is the only live LLM tool surface.
+ * Extract the live model-facing tool surface of the production coding swarm (C38 W3) via TypeScript AST over
+ * `src/server/engine/coding-swarm/tool-surface.ts`: every tool `dispatchCodingSwarmToolCall()` dispatches
+ * (`switch (call.function.name)`) plus every host builtin `dispatchCodingSwarmBuiltin()` serves (`switch (head)`), so
+ * any added or removed tool / builtin immediately shows up in the capability manifest diff.
  */
 function discoverV9InvestigatorActions(): string[] {
-  const toolsSf = parseSourceFile('src/server/engine/option7-tools.ts')
-  const dispatchFn = findFirstNode(
-    toolsSf,
-    (n): n is ts.FunctionDeclaration =>
-      ts.isFunctionDeclaration(n) && Boolean(n.name && n.name.text === 'executeInvestigatorAction'),
-  )
-  assert.ok(dispatchFn?.body, 'option7-tools.ts executeInvestigatorAction() not found')
-  const toolSwitch = findFirstNode(
-    dispatchFn.body,
-    (n): n is ts.SwitchStatement => ts.isSwitchStatement(n) && n.expression.getText(toolsSf) === 'action.tool',
-  )
-  assert.ok(toolSwitch, 'executeInvestigatorAction() must dispatch on switch (action.tool)')
-  const actions = new Set<string>()
-  for (const clause of toolSwitch.caseBlock.clauses) {
-    if (ts.isCaseClause(clause) && ts.isStringLiteral(clause.expression)) actions.add(clause.expression.text)
+  const sf = parseSourceFile('src/server/engine/coding-swarm/tool-surface.ts')
+  const switchCases = (fnName: string, subject: string): string[] => {
+    const fn = findFirstNode(
+      sf,
+      (n): n is ts.FunctionDeclaration => ts.isFunctionDeclaration(n) && n.name?.text === fnName,
+    )
+    assert.ok(fn?.body, `tool-surface.ts ${fnName}() not found`)
+    const sw = findFirstNode(
+      fn.body,
+      (n): n is ts.SwitchStatement => ts.isSwitchStatement(n) && n.expression.getText(sf) === subject,
+    )
+    assert.ok(sw, `${fnName}() must dispatch on switch (${subject})`)
+    return sw.caseBlock.clauses.flatMap(c =>
+      ts.isCaseClause(c) && ts.isStringLiteral(c.expression) ? [c.expression.text] : [],
+    )
   }
-  assert.ok(actions.has('http_send'), 'v9 investigator surface must expose http_send')
-  assert.ok(actions.has('verify_finding'), 'v9 investigator surface must expose verify_finding')
+  const actions = new Set([
+    ...switchCases('dispatchCodingSwarmToolCall', 'call.function.name'),
+    ...switchCases('dispatchCodingSwarmBuiltin', 'head'),
+  ])
+  assert.ok(actions.has('kovo-http'), 'the coding swarm surface must expose the kovo-http probe builtin')
+  assert.ok(actions.has('kovo-prove'), 'the coding swarm surface must expose the kovo-prove verdict builtin')
   return [...actions].sort()
 }
 
@@ -390,7 +394,7 @@ test('verify-script support is PRESENT on docker and DooD and ABSENT on local-jq
 
   assert.equal(manifest.backends.docker.supportsVerifyScript, true)
   assert.equal(manifest.backends.docker.doodMode, 'none')
-  assert.ok(manifest.backends.docker.registeredTools.includes('verify_finding'), 'docker must register verify_finding')
+  assert.ok(manifest.backends.docker.registeredTools.includes('kovo-prove'), 'docker must register kovo-prove')
 
   assert.equal(manifest.backends.dood.supportsVerifyScript, true)
   assert.equal(manifest.backends.dood.doodMode, 'host_bind')
@@ -431,12 +435,12 @@ test('Reachable recipes, terminal oracle families, and approval binders are comp
 test('diffCapabilityManifests flags removed capabilities for Contract-change review', async () => {
   const base = await liveCapabilityManifest()
   const degraded: CapabilityManifest = structuredClone(base)
-  degraded.backends.docker.registeredTools = degraded.backends.docker.registeredTools.filter(t => t !== 'verify_finding')
+  degraded.backends.docker.registeredTools = degraded.backends.docker.registeredTools.filter(t => t !== 'kovo-prove')
   degraded.backends.docker.oracleFamilies.v8Families = degraded.backends.docker.oracleFamilies.v8Families.filter(f => f !== 'dual_tenant_abac')
   degraded.backends.docker.approvalBinders.brokerReauthWired = false
 
   const diff = diffCapabilityManifests(base, degraded)
-  assert.ok(diff.removed.includes('docker.registeredTools:verify_finding'))
+  assert.ok(diff.removed.includes('docker.registeredTools:kovo-prove'))
   assert.ok(diff.removed.includes('docker.oracleFamilies.v8Families:dual_tenant_abac'))
   assert.ok(diff.removed.includes('docker.approvalBinders.brokerReauthWired'))
   assert.deepEqual(diff.added, [])

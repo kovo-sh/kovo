@@ -26,11 +26,7 @@ import {
 } from '../src/server/discovery/audit/sink-template-compile.ts'
 import { templateSites } from '../src/server/discovery/audit/sink-template-family.ts'
 import { orderSinkHypothesesByFamilyDiversity } from '../src/server/engine/app-knowledge-index.ts'
-import {
-  isHypothesisUnitModule,
-  planSwarmWorkUnits,
-  sinkHypothesisRisk,
-} from '../src/server/engine/swarm-blackboard.ts'
+import { sinkHypothesisRisk } from '../src/server/engine/swarm-blackboard.ts'
 import {
   APP_KNOWLEDGE_BRIEFING_MAX_CHARS,
   MAX_SINK_CALL_DEPTH,
@@ -300,7 +296,7 @@ describe('18-band structuralPriorityTier (single authoritative slice + risk prim
     )
   })
 
-  it('schedules a same-space dispatch-guarded multi-action unit first among 10 unguarded exact pages', () => {
+  it('orders a same-space dispatch-guarded multi-action hypothesis first among 10 unguarded exact pages', () => {
     const tpl = (
       id: string,
       path: string,
@@ -330,9 +326,6 @@ describe('18-band structuralPriorityTier (single authoritative slice + risk prim
     const guarded = tpl('DocEntry', '/app/view/SpaceA/DocEntry', 2, GUARD_ALT)
     const all = [...pages, guarded]
     assert.equal(orderSinkHypothesesByFamilyDiversity(all)[0]!.id, 'DocEntry')
-    const units = planSwarmWorkUnits(['http://app.test'], [], [], { hypotheses: all })
-    const first = units.find(u => isHypothesisUnitModule(u.module))
-    assert.ok(first?.module.toLowerCase().endsWith('/docentry'), first?.module ?? '')
   })
 })
 

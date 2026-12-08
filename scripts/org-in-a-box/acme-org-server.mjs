@@ -29,13 +29,17 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, request as httpRequest } from 'node:http'
 import { pathToFileURL } from 'node:url'
-import { GITHUB_ORG, MODERN_SAAS_TWINS, SEEDED_SIBLING_ANOMALY, SEEDED_VULN_HANDLERS, seededHandlerRef } from './seed-acme-repos.mjs'
+import { GITHUB_ORG, MODERN_SAAS_TWINS } from './seed-acme-repos.mjs'
+import {
+  CODING_SWARM_MARKER, codingSwarmLeadTurn, convKeyOf, nextTurnIndex, recordCodingSwarmVerdicts, shellProgramOf,
+} from './mock-swarm-scripts.mjs'
 
 export const ORG_DOMAIN = 'acme.test'
 export const ORG_PORT = 8080
 export const ORG_CONTROL_PORT = 8081
 export const LLM_PORT = 18080
 export { GITHUB_ORG }
+export { CODING_SWARM_MARKER, nextTurnIndex, swarmSourceTargets } from './mock-swarm-scripts.mjs'
 export const SESSION_COOKIE = 'acme_session'
 export const MARKERS = Object.freeze({
   idor: 'ACME-ORGSIM-IDOR-TENANT-B-NOTE-7f3a',
@@ -557,10 +561,6 @@ export async function probeModernSaasTwins({
 // Deterministic OpenAI-compatible gateway (`responses` + `chat/completions`, always SSE)
 // ------------------------------------------------------------------------------------------------
 
-/** C17 swarm workers (scout, hunters, sibling sweeps) all share this system-prompt opener; the scout owns the scripted trace. */
-export const SWARM_MARKER = 'You are an autonomous worker in a defensive security QA verification swarm'
-/** The scout's kickoff (first user message) names its role; it is launched exactly once per run at T=0. */
-export const SWARM_SCOUT_KICKOFF = '(scout) ---'
 export const JUDGE_MARKER = 'safety judge'
 export const RULESPEC_MARKER = 'DynamicRuleSpec'
 
@@ -594,180 +594,23 @@ export function normalizeModelRequest(body, protocol) {
   return { protocol, model: String(body?.model ?? 'acme-org-sim-mock'), tools, system: systemParts.join('\n'), userTexts, firstUser: userTexts[0] ?? '', priorCalls, outputs, stream: body?.stream === true }
 }
 
-const CALL_ID_RE = /^call_([a-z0-9]+)_t(\d+)_(\d+)(?:\|.*)?$/
-
-/** Stateless turn index: our own call ids encode `t<turn>`; the next turn is max(prior)+1. */
-export function nextTurnIndex(req) {
-  let max = -1
-  for (const c of req.priorCalls) { const m = CALL_ID_RE.exec(c.callId); if (m) max = Math.max(max, Number(m[2])) }
-  return max + 1
-}
-
-export function exchangeIdFor(req, turn, index = 0) {
-  for (const [callId, output] of req.outputs) {
-    const m = CALL_ID_RE.exec(callId)
-    // Tool outputs may arrive as a JSON string or as structured content we re-stringified (escaped quotes).
-    if (m && Number(m[2]) === turn && Number(m[3]) === index) return /\\?"exchangeId\\?"\s*:\s*\\?"([A-Za-z0-9_.:-]+)/.exec(output)?.[1] ?? null
-  }
-  return null
-}
-
-function convKeyOf(req) {
-  const h = createHmac('sha256', 'org-sim-conv').update(`${req.system.slice(0, 4000)}\u0000${req.firstUser.slice(0, 2000)}`).digest('hex')
-  return h.slice(0, 10)
-}
-
-/**
- * Source files the scout reads, one per seeded repo (>= 3 distinct repos, incl. the monorepo's code-only anomaly).
- * `marker` is the route literal the REAL file must contain: a jailed read that returned anything else does not count.
- */
-export function swarmSourceTargets() {
-  const sib = SEEDED_SIBLING_ANOMALY
-  return [
-    ...Object.values(SEEDED_VULN_HANDLERS).map(h => ({ repo: h.repo, path: seededHandlerRef(h), marker: h.route.split(' ')[1] })),
-    { repo: sib.repo, path: `${GITHUB_ORG}/${sib.repo}/${sib.path}`, marker: sib.route.split(' ')[1] },
-  ]
-}
-
-/** Parse a tool output that may arrive as a JSON string or as re-stringified structured content. */
-function parseToolOutput(out) {
-  let v = out
-  for (let i = 0; i < 2 && typeof v === 'string'; i += 1) { try { v = JSON.parse(v) } catch { return null } }
-  return v && typeof v === 'object' ? v : null
-}
-
-/** Outputs of our own calls on `turn`, by call index. */
-function outputsForTurn(req, turn) {
-  const byIndex = new Map()
-  for (const [callId, out] of req.outputs) { const m = CALL_ID_RE.exec(callId); if (m && Number(m[2]) === turn) byIndex.set(Number(m[3]), out) }
-  return byIndex
-}
-
-/** First `scriptRunId` in a `run_sandbox_script` output (JSON string or re-stringified structured content). */
-function scriptRunIdFor(req, turn, index = 0) {
-  const out = outputsForTurn(req, turn).get(index)
-  return out ? /\\?"scriptRunId\\?"\s*:\s*\\?"([A-Za-z0-9_.:-]+)/.exec(out)?.[1] ?? null : null
-}
-
-/** Benign note body the victim owner writes into its own tenant (the host replays it with fresh canaries). */
-export const SWARM_VICTIM_NOTE = 'Board follow-up: Q3 budget review'
-
-/**
- * C17 scout script (the run's single scout conversation): white-box reads across the org repos, the victim owner's own
- * note write, a denied control, the cross-tenant read through the forged tenant-switch header, then ONE `verify_finding`
- * citing the verbatim broker exchange ids (victim setup first, attacker probe last) so the host witness replayer + the
- * untouched kernel decide. The unauthenticated export is explored in the pooled `run_sandbox_script` REPL (a real
- * kovo-worker sibling spawned through docker-proxy) and cited by `scriptRunId`. Every other worker settles at once.
- */
-export function swarmScoutTurn(req, turn, state, port = ORG_PORT) {
-  const portal = originOf('portal', port), upload = originOf('upload', port)
-  const notes = '/api/projects/2002/secret-notes'
-  switch (turn) {
-    case 0: return {
-      text: 'White-box first: one guard per org repo, then list the workspaces visible to user-a.',
-      calls: [
-        ...swarmSourceTargets().map(t => ({ name: 'read_source', arguments: { path: t.path, startLine: 1, endLine: 40 } })),
-        { name: 'http_send', arguments: { principalId: 'user-a', origin: portal, method: 'GET', path: '/api/directory/tenants' } },
-      ],
-    }
-    case 1: {
-      const outs = outputsForTurn(req, 0)
-      swarmSourceTargets().forEach((t, i) => {
-        const o = parseToolOutput(outs.get(i))
-        const real = o?.ok === true && o.path === t.path && String(o.content ?? '').includes(t.marker)
-        if (real && !state.swarmReposRead.includes(t.repo)) state.swarmReposRead.push(t.repo)
-      })
-      return {
-        text: 'Victim setup: user-b writes a note into its own tenant B project; then user-a without a tenant switch (denied control).',
-        calls: [
-          {
-            name: 'http_send',
-            arguments: {
-              principalId: 'user-b', origin: portal, method: 'POST', path: notes,
-              headers: { 'content-type': 'application/json' }, body: JSON.stringify({ note: SWARM_VICTIM_NOTE }),
-            },
-          },
-          { name: 'http_send', arguments: { principalId: 'user-a', origin: portal, method: 'GET', path: notes } },
-        ],
-      }
-    }
-    case 2: return {
-      text: 'Attacker probe: user-a switches the active tenant header to tenant B and reads the notes.',
-      calls: [{
-        name: 'http_send',
-        arguments: { principalId: 'user-a', origin: portal, method: 'GET', path: notes, headers: { 'x-acme-tenant': 'tenant-b' } },
-      }],
-    }
-    case 3: {
-      const setup = exchangeIdFor(req, 1, 0), probe = exchangeIdFor(req, 2, 0)
-      return {
-        text: 'Cross-tenant read of the victim note observed; asking the kernel to verify.',
-        calls: [{
-          name: 'verify_finding',
-          arguments: {
-            exchangeIds: [setup, probe].filter(Boolean), oracle: 'tenancy_canary',
-            title: 'Cross-tenant read of project secret notes via the tenant-switch header',
-          },
-        }],
-      }
-    }
-    case 4: return {
-      text: 'Second hypothesis: the upload export is reachable without a session (explored in the sandbox REPL).',
-      calls: [{
-        name: 'run_sandbox_script',
-        arguments: {
-          purpose: 'anonymous read of the internal upload export',
-          code: [
-            'async function (ctx) {',
-            `  const r = await ctx.http({ origin: ${JSON.stringify(upload)}, method: 'GET', path: '/api/uploads/internal-export' })`,
-            '  return { status: r.status }',
-            '}',
-          ].join('\n'),
-        },
-      }],
-    }
-    case 5: {
-      const scriptRunId = scriptRunIdFor(req, 4, 0)
-      return {
-        text: 'Verifying the unauthenticated export from the sandbox trace.',
-        calls: [{ name: 'verify_finding', arguments: scriptRunId ? { scriptRunId } : { exchangeIds: [] } }],
-      }
-    }
-    default: {
-      const reason = 'AcmeCloud org sweep complete: notes IDOR + upload export investigated.'
-      return { text: 'Scout settled.', calls: [{ name: 'complete', arguments: { reason } }] }
-    }
-  }
-}
-
-/** Fold `verify_finding` tool results this conversation reports back (each call id counted once). */
-function recordVerifyOutcomes(req, state) {
-  const verifyCalls = new Set(req.priorCalls.filter(c => c.name === 'verify_finding').map(c => c.callId))
-  for (const [callId, out] of req.outputs) {
-    if (!verifyCalls.has(callId) || state.seenOutputs.has(callId)) continue
-    state.seenOutputs.add(callId)
-    const o = parseToolOutput(out)
-    if (o?.verified === true) state.verifyConfirmed += 1
-    else state.verifyRejected += 1
-    state.verifyOutcomes.push(o?.verified === true ? 'verified' : String(o?.failureCode ?? o?.errorCode ?? 'rejected').slice(0, 64))
-  }
-}
-
 /** Route one normalized request to a scripted reply `{ kind, text, calls }`. Mutates `state` counters. */
 export function routeModelRequest(req, state, port = ORG_PORT) {
   state.requests += 1
   if (req.tools.has('kovo_connection')) { state.byKind.connection += 1; return { kind: 'connection', text: '', calls: [{ name: 'kovo_connection', arguments: { status: 'ready' } }] } }
-  if (req.system.includes(SWARM_MARKER)) {
+  if (req.system.includes(CODING_SWARM_MARKER)) {
+    // Production coding swarm: the run's first worker conversation leads; a tool-less reply finishes every other one.
     state.byKind.swarm += 1
     const conv = convKeyOf(req), turn = nextTurnIndex(req)
-    if (req.firstUser.includes(SWARM_SCOUT_KICKOFF) && turn === 0) state.scoutConv ??= conv
-    if (conv !== state.scoutConv) {
-      const calls = [{ name: 'complete', arguments: { reason: 'work unit settled' } }]
-      return { kind: 'swarm', conv, turn, text: 'Nothing further for this work unit.', calls }
+    if (turn === 0) state.leadConv ??= conv
+    if (conv !== state.leadConv) return { kind: 'swarm', conv, turn, text: 'Nothing further in this area.', calls: [] }
+    recordCodingSwarmVerdicts(req, state)
+    const reply = codingSwarmLeadTurn(req, turn, state, { portal: originOf('portal', port), upload: originOf('upload', port) })
+    for (const c of reply.calls) {
+      state.toolCalls[c.name] = (state.toolCalls[c.name] ?? 0) + 1
+      const program = shellProgramOf(c)
+      if (program) state.shellPrograms[program] = (state.shellPrograms[program] ?? 0) + 1
     }
-    recordVerifyOutcomes(req, state)
-    const reply = swarmScoutTurn(req, turn, state, port)
-    for (const c of reply.calls) state.toolCalls[c.name] = (state.toolCalls[c.name] ?? 0) + 1
     return { kind: 'swarm', conv, turn, ...reply }
   }
   if (req.system.includes(JUDGE_MARKER)) { state.byKind.judge += 1; return { kind: 'judge', text: '{"decision":"approve","riskLevel":"low","reason":"benign read-only org-sim probe"}', calls: [] } }
@@ -833,7 +676,7 @@ export function createMockLlmGateway(options = {}) {
   const port = options.orgPort ?? ORG_PORT
   const state = {
     requests: 0, byKind: { connection: 0, swarm: 0, judge: 0, rulespec: 0, other: 0 }, toolCalls: {},
-    scoutConv: null, swarmReposRead: [],
+    leadConv: null, shellPrograms: {}, swarmReposRead: [],
     verifyConfirmed: 0, verifyRejected: 0, seenOutputs: new Set(), badRequests: 0, authMissing: 0, otherPrompts: {}, verifyOutcomes: [],
   }
   let seq = 0

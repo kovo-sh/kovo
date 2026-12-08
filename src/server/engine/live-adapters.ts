@@ -91,15 +91,13 @@ import {
 import { createV9TurnDriver } from './live-turn-driver.ts'
 import { bindCodeAuditorReasoningPool } from './swarm-impact-rank.ts'
 import { resolveMatrixSweepActors } from './principal-topology.ts'
-import {
-  attachSessionContextBudget,
-  attachSessionStaticSurface,
-  type Option7FactRecord,
-  type Option7RunResult,
-  type Option7TurnDriver,
-} from './option7-coordinator.ts'
-import type { NonProbeArm, Option7PreSwarmHandoff } from './engine-contracts.ts'
-import { createScriptProofEndpointTracker, type ConfirmedEndpointHint } from './option7-tool-executors.ts'
+import type {
+  NonProbeArm,
+  Option7FactRecord,
+  Option7PreSwarmHandoff,
+  Option7RunResult,
+  Option7TurnDriver,
+} from './engine-contracts.ts'
 import { createV9LiveOracleHandlers } from './oracle-tool-handlers.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
 import { buildV9LiveRepoBashSeam, resolveV9RepoDir } from './repo-bash.ts'
@@ -372,7 +370,6 @@ export function buildV9LiveSeam(session: LiveSeamSession, handoff: LiveSeamHando
   const poolMinContextWindow = resolvePoolMinContextWindow(pool)
   const runtimePolicy = resolveProviderRuntimePolicy(pool[0], { role: 'tactical', purpose: 'worker', poolMinContextWindow })
   const contextBudget = resolveSwarmContextBudget(runtimePolicy.contextBudget)
-  attachSessionContextBudget(factLog, contextBudget)
   onEvent('llm.runtime_profile.resolved', `LLM runtime profile resolved (${runtimePolicy.model}, window ${contextBudget.effectiveContextWindow})`, {
     model: runtimePolicy.model, cacheStrategy: runtimePolicy.cacheStrategy, poolSize: pool.length, ...contextBudget,
   })
@@ -397,8 +394,6 @@ export function buildV9LiveSeam(session: LiveSeamSession, handoff: LiveSeamHando
       }
     : baseOracleHandlers
 
-  // C21 W1-B: the engine reads the session's static surface (route IR, sink hypotheses, source-only actions).
-  if (session.staticSurface) attachSessionStaticSurface(factLog, session.staticSurface)
   const replBackend = host.backend ?? (allowLocal && isLocalLabAllowed() ? createLocalLoopbackReplBackend(SDK_DIR) : null)
   // REPL `ctx.actions()` / `ctx.nextAction` / `ctx.trpc` catalog over the session inputs (built once, on first lease).
   let exploreSurface: ReturnType<typeof buildExploreProtocolSurface> | undefined
@@ -432,7 +427,6 @@ export function buildV9LiveSeam(session: LiveSeamSession, handoff: LiveSeamHando
         // One warm slot per concurrent hunter (slots open lazily): sized to the surface-scaled swarm width, so a 16-32
         // hunter swarm is never serialized behind the run's base worker count (operator env override still wins).
         capacity: liveSeamReplCapacity(session, handoff.assetConcurrency),
-        onSeamEvent: ev => onEvent(ev.name, `Sandbox REPL script completed (ok=${ev.ok}, exchanges=${ev.exchangeCount})`, { ...ev }),
       })
     : null
 
@@ -449,16 +443,13 @@ export function buildV9LiveSeam(session: LiveSeamSession, handoff: LiveSeamHando
       ], grant.personas ?? new Map(), args.script?.trim() ? [...approvedOrigins] : []),
     }))
   const reportGovernor = createLlmGovernorRunReporter(onEvent)
-  // P0 #3: a script proof's persisted terminal endpoint (keyed by findingId) re-attached to the verify_finding verdict,
-  // so attribution never falls back to whichever exchange happened to be recorded last.
-  const scriptProofEndpoints = createScriptProofEndpointTracker()
   const verifyFindingTransport = createVerifyFindingTransport(v9Transport)
   const lookupFactExchange = factLogExchangeResolver(factLog) // REPL-cited ids live only in the fact log
   // C32-E5: the session route-guard IR (the CAM guard contracts' source) as host-verifiable guard anchors, projected once.
   const camGuardAnchors = projectCamGuardAnchors(session.staticSurface?.routeIr ?? [])
-  const verifyFinding = async (args: VerifyFindingArgs): Promise<VerifyFindingOutcome & ConfirmedEndpointHint> => {
+  const verifyFinding = async (args: VerifyFindingArgs): Promise<VerifyFindingOutcome> => {
     const citedIds = args.exchangeIds ?? (args.scriptRunId ? scriptRunExchanges.get(args.scriptRunId.trim()) : undefined) ?? []
-    const out = scriptProofEndpoints.attach(await custodyGate(args, citedIds, () => executeVerifyFinding(args, {
+    const out = await custodyGate(args, citedIds, () => executeVerifyFinding(args, {
       factLog, personas: grant.personas ?? new Map(), runId: run.id, repoRoot: v9RepoDir,
       entityFactory: entityFactory.port, personaLedger, observedTenantHeaders: observedTenantHeaders(),
       allowedOrigins: [...approvedOrigins],
@@ -476,7 +467,6 @@ export function buildV9LiveSeam(session: LiveSeamSession, handoff: LiveSeamHando
                 ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
               })
               return {
-                ...(scriptProofEndpoints.note(res) ?? {}),
                 confirmed: res.confirmed, reason: res.reason,
                 ...(res.vulnClass ? { vulnClass: res.vulnClass } : {}),
                 ...(res.findingId ? { findingId: res.findingId } : {}),
@@ -500,7 +490,7 @@ export function buildV9LiveSeam(session: LiveSeamSession, handoff: LiveSeamHando
       emit: ev => onEvent(ev.type, ev.type, { ...ev }), kisSink: () => liveKisSink(host.storage, run.id),
       // C32-E6/E7: the run's live same-tenant denial ledger (fed by broker egress) + trace counters for premise fallback.
       liveRoleDenialLedger: session.liveRoleDenialLedger, camGuardAnchors, count: (m, n) => void countSeamCounter(host.trace, m, n),
-    } satisfies LiveVerifyFindingDeps)))
+    } satisfies LiveVerifyFindingDeps))
     const settled = settleVerifyFindingRejection(session.coverage, leadTap, args, out, citedIds, recordedExchanges,
       session.staticSurface?.policyOperationIndex, lookupFactExchange) // C19 coverage + tap
     onEvent('v9.option7.verify_result', `verify_finding ${out.verified ? 'confirmed' : 'rejected'}`, {
@@ -549,7 +539,8 @@ export function buildV9LiveSeam(session: LiveSeamSession, handoff: LiveSeamHando
   }
 
   return {
-    storage: host.storage, v9TurnDriver, v9Transport, v9RaceTransport,
+    storage: host.storage, v9Transport, v9RaceTransport,
+    v9Llm: { turnDriver: v9TurnDriver, model: runtimePolicy.model, contextWindow: contextBudget.effectiveContextWindow },
     ...(v9WebSocketTransport ? { v9WebSocketTransport } : {}),
     v9OracleHandlers, v9RepoDir, routes, allowedOrigins: [...approvedOrigins],
     personaLedger, wireCatalog, credentialProvenance, frontierStore: host.frontierStore,
@@ -562,6 +553,8 @@ export function buildV9LiveSeam(session: LiveSeamSession, handoff: LiveSeamHando
       scriptRunExchanges,
       hostBreaker: breaker,
       personas: grant.personas ?? new Map(),
+      liveRoleDenialLedger: session.liveRoleDenialLedger, // RBAC premise witnesses for the coding prove host
+      leadTap, // rejected proof rounds -> review leads (same tap as verify_finding rejections)
     },
     ...(session.obligations.length > 0 ? { dataAccessObligations: session.obligations } : {}),
     ...(policyLeads.length > 0 ? { policyLeads } : {}),

@@ -1,0 +1,1076 @@
+/**
+ * Hermetic Layer-1 contract suite for the production `V9Option7ExecutionSeam -> KovoScanRuntime` bridge: every port
+ * binding (broker safety gate + shared breaker, kernel -> FindingSink, durable transcript + live `onTurn`, REPL-pool
+ * `shell_exec` sandbox) and the `runCodingSwarmOnSeam` lifecycle run against a stubbed live seam.
+ */
+import assert from 'node:assert/strict'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, describe, it } from 'node:test'
+import { BrokerCircuitOpen, BrokerDenied } from '../src/server/boundary/transport/broker-types.ts'
+import type { KovoEngine, KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import {
+  buildCodingSwarmRuntimeFromSeam,
+  runCodingSwarmOnSeam,
+} from '../src/server/engine/coding-swarm/index.ts'
+import type {
+  EngineHttpRequest,
+  EngineHttpResponse,
+  PreSwarmHandle,
+} from '../src/server/engine/engine-contracts.ts'
+import { HostQuarantinedError } from '../src/server/engine/host-timeout-breaker.ts'
+import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
+import {
+  executeVerifyFinding,
+  type VerifyFindingArgs,
+  type VerifyFindingOutcome,
+} from '../src/server/engine/tools/verify-finding.ts'
+import type { V9EngineHttpRequest } from '../src/server/engine/live-egress.ts'
+import { createVerifyFindingTransport } from '../src/server/engine/verify-finding-transport.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
+import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
+import type { LeadRejectionObservation } from '../src/server/verify/leads/rejection-tap.ts'
+import type { ConfirmedOutcome } from '../src/server/verify/finding-sink.ts'
+
+const ORIGIN = 'http://app.test:8080'
+const SECOND_ORIGIN = 'http://api.test:8081'
+const dirs: string[] = []
+after(() => {
+  for (const d of dirs) rmSync(d, { recursive: true, force: true })
+})
+
+const cast = <T>(value: object): T => value as unknown as T
+
+interface Harness {
+  readonly seam: V9Option7ExecutionSeam
+  readonly events: { kind: string; detail: Record<string, unknown> }[]
+  readonly sent: EngineHttpRequest[]
+  readonly verifyCalls: VerifyFindingArgs[]
+  readonly turns: number[]
+  readonly order: string[]
+  readonly sessionPath: string
+  completed: unknown
+  failed: unknown
+}
+
+interface HarnessOptions {
+  readonly transport?: (req: EngineHttpRequest, n: number) => Promise<EngineHttpResponse>
+  readonly verify?: (args: VerifyFindingArgs) => VerifyFindingOutcome
+  readonly quarantined?: ReadonlySet<string>
+  readonly pool?: object
+  readonly preSwarm?: PreSwarmHandle
+}
+
+const confirmedVerdict = (args: VerifyFindingArgs): VerifyFindingOutcome => ({
+  verified: true,
+  oracleId: args.oracle ?? 'tenancy_canary',
+  vulnClass: 'tenancy',
+  reason: 'kernel_confirmed',
+  roundsConfirmed: 2,
+  exchangeIds: args.exchangeIds ?? [],
+  findingId: 'finding-1',
+  findingCreated: true,
+  mode: 'B',
+})
+
+const rejectedVerdict = (): VerifyFindingOutcome => ({
+  verified: false,
+  failureCode: 'probe_not_ok_or_empty_data',
+  rejectedBy: 'kernel:tenancy_canary',
+  offendingKey: null,
+  responsePreview: '',
+  nextHint: 'boundary held',
+  round: 1,
+  mode: 'B',
+})
+
+/** Two-tenant record store: any persona can read any record (the cross-tenant read the canary oracle must catch). */
+function recordStoreTransport(
+  isolated = false,
+): (req: EngineHttpRequest, n: number) => Promise<EngineHttpResponse> {
+  const records = new Map<string, { id: string; tenant: string; note: unknown }>()
+  const tenants: Record<string, string> = { victim: 'tenant-a', peer: 'tenant-b' }
+  return async (req, n) => {
+    const json = { 'content-type': 'application/json' }
+    if (req.method === 'POST' && req.path === '/api/records') {
+      const id = String(100 + records.size + 1)
+      const body = JSON.parse(req.body ?? '{}') as { note?: unknown }
+      const rec = { id, tenant: tenants[req.principalId ?? ''] ?? 'anon', note: body.note }
+      records.set(id, rec)
+      return { status: 201, exchangeId: `ex-${n}`, headers: json, bodyText: JSON.stringify(rec) }
+    }
+    if (!req.principalId)
+      return { status: 401, exchangeId: `ex-${n}`, headers: json, bodyText: '{}' }
+    const rec = records.get(req.path.split('/').pop() ?? '')
+    if (isolated && rec && rec.tenant !== tenants[req.principalId]) {
+      return { status: 403, exchangeId: `ex-${n}`, headers: json, bodyText: '{}' }
+    }
+    if (req.method === 'GET' && rec) {
+      return { status: 200, exchangeId: `ex-${n}`, headers: json, bodyText: JSON.stringify(rec) }
+    }
+    return { status: 404, exchangeId: `ex-${n}`, headers: json, bodyText: '{}' }
+  }
+}
+
+function harness(opts: HarnessOptions = {}): Harness {
+  const dir = mkdtempSync(join(tmpdir(), 'seam-bridge-'))
+  dirs.push(dir)
+  const h: Harness = {
+    events: [],
+    sent: [],
+    verifyCalls: [],
+    turns: [],
+    order: [],
+    sessionPath: join(dir, 'agent-sessions', 'session-1.sqlite'),
+    completed: undefined,
+    failed: undefined,
+    seam: cast<V9Option7ExecutionSeam>({}),
+  }
+  let n = 0
+  const transport =
+    opts.transport ??
+    (async (_req: EngineHttpRequest, i: number) => ({
+      status: 200,
+      exchangeId: `ex-${i}`,
+      headers: {},
+      bodyText: '<title>Home</title>',
+    }))
+  const seam = {
+    storage: {
+      event: (
+        _runId: string | null,
+        kind: string,
+        _message: string,
+        detail: Record<string, unknown> = {},
+      ) => {
+        h.events.push({ kind, detail })
+        h.order.push(`event:${kind}`)
+      },
+      listEndpoints: () => [],
+      run: (id: string) => ({
+        id,
+        approvedPersonaIds: ['victim', 'peer'],
+        budgetUsd: 5,
+        spentUsd: 0,
+      }),
+    },
+    v9Transport: async (req: EngineHttpRequest) => {
+      h.sent.push(req)
+      return transport(req, ++n)
+    },
+    allowedOrigins: [ORIGIN, SECOND_ORIGIN],
+    hostRolePremises: [],
+    principals: [
+      // Production `live-bootstrap.ts` prepends this synthetic unauthenticated principal to every grid: it must stay
+      // the `anonymous` persona, never a credentialed one (no `anon` persona, no `anon` prove actor).
+      {
+        id: 'anon',
+        tenantId: 'public',
+        role: 'unauthenticated',
+        privilegeTier: 'anon',
+        authState: 'active',
+        multiTenant: false,
+      },
+      {
+        id: 'victim',
+        tenantId: 'tenant-a',
+        role: 'admin',
+        privilegeTier: 'high',
+        authState: 'active',
+        multiTenant: false,
+      },
+      {
+        id: 'peer',
+        tenantId: 'tenant-b',
+        role: 'admin',
+        privilegeTier: 'high',
+        authState: 'active',
+        multiTenant: false,
+      },
+    ],
+    swarmRuntime: {
+      factLog: { size: 7 },
+      personas: new Map([
+        ['victim', {}],
+        ['peer', {}],
+      ]),
+      verifyFinding: async (args: VerifyFindingArgs) => {
+        h.verifyCalls.push(args)
+        return (opts.verify ?? confirmedVerdict)(args)
+      },
+      hostBreaker: { check: (o: string) => ({ quarantined: opts.quarantined?.has(o) ?? false }) },
+      ...(opts.pool ? { sandboxReplPool: opts.pool } : {}),
+      closeSandboxRepl: async () => void h.order.push('closeSandboxRepl'),
+    },
+    ...(opts.preSwarm ? { preSwarm: opts.preSwarm } : {}),
+    transcript: { directory: dir, sessionId: 'session-1' },
+    onTurn: (record: { turnsExecuted: number }) => void h.turns.push(record.turnsExecuted),
+    getMetrics: () => ({
+      probesSent: n,
+      costUsd: 0.25,
+      tokens: 10,
+      confirmedPersisted: 1,
+      elapsedMs: 5,
+      terminationReason: 'completed',
+    }),
+    onComplete: (result: unknown) => {
+      h.completed = result
+      h.order.push('onComplete')
+    },
+    onError: (err: unknown) => {
+      h.failed = err
+      h.order.push('onError')
+    },
+  }
+  return Object.assign(h, { seam: cast<V9Option7ExecutionSeam>(seam) })
+}
+
+const refusalOf = async (p: Promise<unknown>): Promise<Record<string, unknown>> => {
+  try {
+    await p
+  } catch (err) {
+    return err as Record<string, unknown>
+  }
+  assert.fail('expected a broker refusal')
+}
+
+describe('coding swarm seam bridge: broker port', () => {
+  it('routes sends through the seam broker transport with persona binding and exchange ids', async () => {
+    const h = harness()
+    const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-1' })
+    const res = await bridge.runtime.broker.send('victim', {
+      method: 'get',
+      url: `${ORIGIN}/api/items?page=2`,
+    })
+    assert.equal(res.status, 200)
+    assert.equal(res.headers['x-kovo-exchange-id'], 'ex-1')
+    assert.deepEqual(
+      {
+        origin: h.sent[0]!.origin,
+        method: h.sent[0]!.method,
+        path: h.sent[0]!.path,
+        principalId: h.sent[0]!.principalId,
+      },
+      { origin: ORIGIN, method: 'GET', path: '/api/items?page=2', principalId: 'victim' },
+    )
+    await bridge.runtime.broker.send('anonymous', { method: 'GET', url: `${ORIGIN}/` })
+    assert.equal(h.sent[1]!.principalId, undefined)
+    assert.equal(bridge.runtime.broker.factLogCount(), 7)
+    assert.deepEqual(
+      bridge.runtime.personas.map(p => p.id),
+      ['anonymous', 'peer', 'victim'],
+    )
+    const nav = await bridge.runtime.browser.navigate('victim', `${ORIGIN}/`)
+    assert.deepEqual(nav, { status: 200, title: 'Home' })
+    await bridge.close()
+  })
+
+  it('returns a structured BROKER_DENIED refusal when the prod_readonly gate blocks an unapproved mutation', async () => {
+    const h = harness({
+      transport: async (req, n) => {
+        if (req.method !== 'GET')
+          throw new BrokerDenied('prod_readonly: mutating request not approved', 'prod_readonly')
+        return { status: 200, exchangeId: `ex-${n}`, headers: {}, bodyText: '' }
+      },
+    })
+    const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-1' })
+    const refusal = await refusalOf(
+      bridge.runtime.broker.send('victim', {
+        method: 'POST',
+        url: `${ORIGIN}/api/items`,
+        body: '{}',
+      }),
+    )
+    assert.equal(refusal['ok'], false)
+    assert.equal(refusal['error'], 'BROKER_DENIED')
+    assert.equal(refusal['reasonCode'], 'prod_readonly')
+    assert.equal(
+      (await bridge.runtime.broker.send('victim', { method: 'GET', url: `${ORIGIN}/api/items` }))
+        .status,
+      200,
+    )
+    const unknown = await refusalOf(
+      bridge.runtime.broker.send('mallory', { method: 'GET', url: `${ORIGIN}/` }),
+    )
+    assert.equal(unknown['error'], 'UNKNOWN_PERSONA')
+    assert.equal(unknown['reasonCode'], 'mallory')
+    assert.match(
+      String((unknown as unknown as Error).message),
+      /valid personas: anonymous, peer, victim/,
+    )
+    assert.equal(h.sent.length, 2, 'an unknown persona never reaches the broker')
+    for (const alias of ['anon', 'unauthenticated']) {
+      await bridge.runtime.broker.send(alias, { method: 'GET', url: `${ORIGIN}/` })
+      assert.equal(h.sent.at(-1)!.principalId, undefined, `${alias} canonicalises to anonymous`)
+    }
+    const snap = await bridge.close()
+    assert.deepEqual(snap.brokerRefusals, { BROKER_DENIED: 1, UNKNOWN_PERSONA: 1 })
+  })
+
+  it('propagates BROKER_CIRCUIT_OPEN from the shared origin breaker without a bridge-side breaker', async () => {
+    const h = harness({
+      quarantined: new Set([ORIGIN]),
+      transport: async (req, n) => {
+        if (req.origin === ORIGIN)
+          throw new HostQuarantinedError(ORIGIN, 'consecutive request timeouts')
+        if (req.path === '/route-cooling')
+          throw new BrokerCircuitOpen(SECOND_ORIGIN, 'route cooldown', 'route', '/route-cooling')
+        return { status: 204, exchangeId: `ex-${n}`, headers: {}, bodyText: '' }
+      },
+    })
+    const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-1' })
+    for (let i = 0; i < 2; i += 1) {
+      const refusal = await refusalOf(
+        bridge.runtime.broker.send('victim', { method: 'GET', url: `${ORIGIN}/slow` }),
+      )
+      assert.equal(refusal['ok'], false)
+      assert.equal(refusal['error'], 'BROKER_CIRCUIT_OPEN')
+      assert.equal(refusal['origin'], ORIGIN)
+    }
+    const route = await refusalOf(
+      bridge.runtime.broker.send('victim', {
+        method: 'GET',
+        url: `${SECOND_ORIGIN}/route-cooling`,
+      }),
+    )
+    assert.equal(route['error'], 'BROKER_CIRCUIT_OPEN')
+    assert.equal(
+      (await bridge.runtime.broker.send('victim', { method: 'GET', url: `${SECOND_ORIGIN}/ok` }))
+        .status,
+      204,
+    )
+    assert.equal(
+      h.sent.length,
+      4,
+      'every attempt is decided by the seam breaker, never short-circuited by the bridge',
+    )
+    const snap = await bridge.close()
+    assert.deepEqual(snap.originsQuarantined, [ORIGIN])
+    assert.deepEqual(snap.originsVisited, [SECOND_ORIGIN])
+    assert.deepEqual(snap.originsUncovered, [ORIGIN])
+  })
+})
+
+describe('coding swarm seam bridge: kernel port', () => {
+  it('settles kernel.prove through verifyFinding (FindingSink) and fails closed on rejection', async () => {
+    let verdict: (a: VerifyFindingArgs) => VerifyFindingOutcome = confirmedVerdict
+    const h = harness({ verify: a => verdict(a) })
+    const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-1' })
+    const ok = await bridge.runtime.kernel.prove({
+      oracle: 'tenancy_canary',
+      hypothesis: 'cross-tenant read',
+      evidenceRefs: ['ex-1', 'ex-2'],
+    })
+    assert.deepEqual(ok, {
+      confirmed: true,
+      oracle: 'tenancy_canary',
+      reasonCode: 'kernel_confirmed',
+      receiptId: 'finding-1',
+    })
+    assert.deepEqual(h.verifyCalls[0], {
+      exchangeIds: ['ex-1', 'ex-2'],
+      oracle: 'tenancy_canary',
+      title: 'cross-tenant read',
+    })
+    verdict = rejectedVerdict
+    const no = await bridge.runtime.kernel.prove({
+      oracle: 'tenancy_canary',
+      hypothesis: 'h',
+      evidenceRefs: ['ex-3'],
+    })
+    assert.deepEqual(no, {
+      confirmed: false,
+      oracle: 'tenancy_canary',
+      reasonCode: 'probe_not_ok_or_empty_data',
+    })
+    assert.ok(bridge.runtime.kernel.listOracles().includes('cross_tenant_read'))
+    await bridge.close()
+  })
+
+  it('mints canonical (sorted) receipt ids so reordered evidence maps to one receipt', async () => {
+    const h = harness({ verify: a => ({ ...confirmedVerdict(a), findingId: null }) })
+    const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-1' })
+    const prove = (evidenceRefs: string[]) =>
+      bridge.runtime.kernel.prove({ oracle: 'tenancy_canary', hypothesis: 'h', evidenceRefs })
+    const a = await prove(['ex-2', 'ex-10', 'ex-1'])
+    const b = await prove(['ex-1', 'ex-2', 'ex-10'])
+    assert.equal(a.receiptId, 'run-1:ex-1+ex-10+ex-2')
+    assert.equal(b.receiptId, a.receiptId)
+    await bridge.close()
+  })
+
+  it('resolves prove-route oracle names to their verify_finding oracle (CodingProveHost routing parity)', async () => {
+    const h = harness({ transport: recordStoreTransport() })
+    const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-1' })
+    const cases: [string, string][] = [
+      ['cross_tenant_read', 'tenancy_canary'],
+      ['cross_tenant_write', 'tenancy_canary'],
+      ['bola', 'tenancy_canary'],
+      ['intra_tenant_rbac', 'intra_tenant_rbac_bfla'],
+      ['query_differential', 'sqli_boolean'],
+      ['compute_expr', 'ssti'],
+      ['oob_custody', 'ssrf'],
+      ['sqli_error', 'sqli_error'],
+      ['file_boundary', 'file_boundary'],
+      ['not_an_oracle', 'not_an_oracle'],
+    ]
+    for (const [oracle] of cases)
+      await bridge.runtime.kernel.prove({ oracle, hypothesis: 'h', evidenceRefs: ['ex-1'] })
+    assert.deepEqual(
+      h.verifyCalls.map(c => c.oracle),
+      cases.map(([, expected]) => expected),
+    )
+    // Every advertised oracle that verify_finding can settle reaches it under a name it knows.
+    const script = `
+      const canary = kovo.mint('victimCanary');
+      const created = await kovo.http('victim', { method: 'POST', url: '/api/records', json: { note: canary }, role: 'victimSetup' });
+      const rec = created.json();
+      await kovo.http('victim', { method: 'GET', url: '/api/records/' + rec.id, role: 'control' });
+      await kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id, role: 'probe' });
+    `
+    for (const oracle of ['cross_tenant_read', 'tenancy_canary']) {
+      const before = h.verifyCalls.length
+      const out = await bridge.runtime.kernel.runProofScript({
+        oracle,
+        mode: 'read',
+        targetPath: '/api/records/101',
+        script,
+      })
+      assert.equal(out.confirmed, true, `${oracle}: ${JSON.stringify(out)}`)
+      assert.equal(h.verifyCalls.length, before + 1)
+      assert.equal(h.verifyCalls.at(-1)!.oracle, 'tenancy_canary')
+    }
+    await bridge.close()
+  })
+
+  it('sends proof-script exchanges single-hop while the public broker port keeps the broker default', async () => {
+    const h = harness({ transport: recordStoreTransport() })
+    const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-1' })
+    await bridge.runtime.broker.send('victim', { method: 'GET', url: `${ORIGIN}/api/records/1` })
+    const publicHop = h.sent[0] as EngineHttpRequest & { followRedirects?: boolean }
+    assert.equal(publicHop.followRedirects, undefined)
+    const out = await bridge.runtime.kernel.runProofScript({
+      oracle: 'cross_tenant_read',
+      mode: 'read',
+      targetPath: '/api/records/101',
+      script: `await kovo.http('victim', { method: 'GET', url: '/api/records/101', role: 'control' });`,
+    })
+    const proveHops = h.sent.slice(1) as (EngineHttpRequest & { followRedirects?: boolean })[]
+    assert.ok(proveHops.length > 0, JSON.stringify(out))
+    assert.ok(
+      proveHops.every(r => r.followRedirects === false),
+      'a prove exchange never pairs hop-1 with a followed hop',
+    )
+    await bridge.close()
+  })
+
+  it('refuses unconfigured personas in proof scripts before any wire write', async () => {
+    const h = harness({ transport: recordStoreTransport() })
+    const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-1' })
+    const out = await bridge.runtime.kernel.runProofScript({
+      oracle: 'cross_tenant_read',
+      mode: 'read',
+      targetPath: '/api/records/101',
+      script: `await kovo.http('mallory', { method: 'GET', url: '/api/records/101', role: 'probe' });`,
+    })
+    assert.equal(out.confirmed, false)
+    assert.equal(h.sent.length, 0, 'an invented persona is never sent uncredentialed')
+    assert.equal(h.verifyCalls.length, 0)
+    await bridge.close()
+  })
+
+  it('runs proof scripts over the seam broker and persists confirmations only through the FindingSink', async () => {
+    let verdict: (a: VerifyFindingArgs) => VerifyFindingOutcome = confirmedVerdict
+    const h = harness({ transport: recordStoreTransport(), verify: a => verdict(a) })
+    const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-1' })
+    const script = `
+      const canary = kovo.mint('victimCanary');
+      const created = await kovo.http('victim', { method: 'POST', url: '/api/records', json: { note: canary }, role: 'victimSetup' });
+      const rec = created.json();
+      await kovo.http('victim', { method: 'GET', url: '/api/records/' + rec.id, role: 'control' });
+      await kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id, role: 'probe' });
+    `
+    const input = { oracle: 'tenancy_canary', mode: 'read', targetPath: '/api/records/101', script }
+    const ok = await bridge.runtime.kernel.runProofScript(input)
+    assert.equal(ok.confirmed, true, JSON.stringify(ok))
+    assert.equal(ok.receiptId, 'finding-1')
+    assert.ok(
+      h.sent.length > 0 && h.sent.every(r => r.origin === ORIGIN),
+      'proof HTTP rides the seam broker',
+    )
+    const cited = h.verifyCalls.at(-1)!.exchangeIds ?? []
+    assert.ok(
+      cited.length > 0 && cited.every(id => h.sent.length >= Number(id.slice(3))),
+      JSON.stringify(cited),
+    )
+    verdict = rejectedVerdict
+    const downgraded = await bridge.runtime.kernel.runProofScript(input)
+    assert.equal(downgraded.confirmed, false)
+    assert.equal(downgraded.failedStage, 'finding_sink_settlement')
+    assert.equal(downgraded.reasonCode, 'probe_not_ok_or_empty_data')
+    assert.equal(downgraded.receiptId, undefined)
+    await bridge.close()
+
+    // Clean twin: a tenant-isolated store never confirms and never reaches the FindingSink (0 FP).
+    const twin = harness({ transport: recordStoreTransport(true) })
+    const twinBridge = buildCodingSwarmRuntimeFromSeam(twin.seam, { id: 'run-2' })
+    const clean = await twinBridge.runtime.kernel.runProofScript(input)
+    assert.equal(clean.confirmed, false, JSON.stringify(clean))
+    assert.equal(twin.verifyCalls.length, 0)
+    await twinBridge.close()
+  })
+})
+
+describe('coding swarm seam bridge: transcript and sandbox ports', () => {
+  it('commits each assistant turn (with its tool results) durably and reports it through seam.onTurn', async () => {
+    const h = harness()
+    const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-1' })
+    const t = bridge.runtime.transcript
+    const meta = { area: 'src/api', cachedInputTokens: 42 }
+    await t.recordTurn({ sessionId: 'w1', turnIndex: 0, role: 'system', content: 'sys' })
+    await t.recordTurn({
+      sessionId: 'w1',
+      turnIndex: 1,
+      role: 'assistant',
+      content: '',
+      metadata: meta,
+    })
+    await t.recordTurn({
+      sessionId: 'w1',
+      turnIndex: 2,
+      role: 'tool',
+      toolName: 'bash',
+      content: 'exit 0',
+    })
+    await t.recordTurn({
+      sessionId: 'w1',
+      turnIndex: 3,
+      role: 'assistant',
+      content: 'done',
+      metadata: { thinking: 'plan' },
+    })
+    assert.deepEqual(h.turns, [1], 'a turn reaches onTurn when it commits')
+    await t.flush()
+    assert.deepEqual(h.turns, [1, 2])
+    const snap = await bridge.close()
+    assert.equal(snap.turnsExecuted, 2)
+    assert.equal(snap.durableTranscriptTurns, 2)
+    assert.equal(snap.counters['llm.cached_input_tokens'], 42)
+    assert.ok(existsSync(h.sessionPath), 'agent-sessions/<sessionId>.sqlite exists')
+  })
+
+  it('forwards execBash to the leased REPL session shell_exec and fails closed without it', async () => {
+    const calls: { label: string; command: string }[] = []
+    const releases: boolean[] = []
+    let shell = true
+    const pool = {
+      acquire: async () => {
+        const label = 'assign-1-repl-0'
+        const session = {
+          close: async () => undefined,
+          verifyScript: async () => ({
+            exitCode: 0,
+            result: null,
+            stdout: '',
+            stderr: '',
+            durationMs: 0,
+            timedOut: false,
+          }),
+          ...(shell
+            ? {
+                shellExec: async (req: { command: string }) => {
+                  calls.push({ label, command: req.command })
+                  return {
+                    exitCode: 0,
+                    signal: null,
+                    timedOut: false,
+                    durationMs: 1,
+                    stdout: 'ok',
+                    stderr: '',
+                    totalBytes: 2,
+                    truncated: false,
+                  }
+                },
+              }
+            : {}),
+        }
+        return {
+          server: {},
+          session,
+          release: async (broken = false) => void releases.push(broken),
+        }
+      },
+    }
+    const h = harness({ pool })
+    const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-1' })
+    const sandbox = bridge.runtime.sandbox!
+    const res = await sandbox.execBash({ command: 'ls /repos' })
+    assert.equal(res.stdout, 'ok')
+    assert.deepEqual(calls, [{ label: 'assign-1-repl-0', command: 'ls /repos' }])
+    shell = false
+    await assert.rejects(sandbox.execBash({ command: 'true' }), /shell_exec/)
+    assert.deepEqual(releases, [false, false], 'every lease is released')
+    await bridge.close()
+    await assert.rejects(sandbox.execBash({ command: 'true' }), /closed/)
+  })
+})
+
+describe('coding swarm seam bridge: runCodingSwarmOnSeam lifecycle', () => {
+  const engine = (body: (rt: KovoScanRuntime) => Promise<void>): KovoEngine => ({
+    id: 'test-engine',
+    async run(rt, cfg) {
+      await body(rt)
+      return {
+        engineId: 'test-engine',
+        target: cfg.target,
+        confirmedCount: 1,
+        nonAuthzConfirmedCount: 0,
+        confirmedByOracle: { tenancy_canary: 1 },
+        distinct2xxOps: 1,
+        twoXxRate: 1,
+        turnsUsed: 1,
+        spendUsd: rt.telemetry.spendUsd(),
+        elapsedSec: rt.telemetry.elapsedSec(),
+      }
+    },
+  })
+  const preSwarm = (
+    order: string[],
+    outcome: Awaited<ReturnType<PreSwarmHandle['settled']>>,
+  ): PreSwarmHandle => ({
+    kind: 'stream',
+    settled: async () => {
+      await new Promise(r => setTimeout(r, 5))
+      order.push('preSwarm.settled')
+      return outcome
+    },
+    subscribeConfirmed: () => () => undefined,
+    settle: async () => ({ handoff: null, unadmittedUnits: 0 }),
+  })
+
+  it('awaits preSwarm.settled, closes resources, then emits v9.option7.completed and seam.onComplete', async () => {
+    const order: string[] = []
+    const h = harness({
+      preSwarm: preSwarm(order, {
+        ok: true,
+        handoff: { matrixSweep: null, confirmed: [], autorizeDossiers: [] },
+      }),
+    })
+    const ok = await runCodingSwarmOnSeam(
+      h.seam,
+      { id: 'run-1' },
+      engine(async rt => {
+        assert.equal(rt.telemetry.spendUsd(), 0.25)
+        await rt.broker.send('victim', { method: 'GET', url: `${ORIGIN}/` })
+        await rt.transcript!.recordTurn({
+          sessionId: 'w1',
+          turnIndex: 0,
+          role: 'assistant',
+          content: 'probe',
+        })
+        await rt.kernel.prove({ oracle: 'tenancy_canary', hypothesis: 'h', evidenceRefs: ['ex-1'] })
+      }),
+    )
+    assert.equal(ok, true)
+    assert.deepEqual(order, ['preSwarm.settled'])
+    const completed = h.events.find(e => e.kind === 'v9.option7.completed')!
+    const swarm = completed.detail['swarm'] as Record<string, unknown>
+    assert.equal(swarm['turnsUsed'], 1)
+    assert.equal(swarm['durableTranscriptTurns'], 1)
+    assert.equal(swarm['transcriptInvariantOk'], true)
+    assert.equal(completed.detail['engineId'], 'test-engine')
+    assert.deepEqual(h.turns, [1])
+    assert.equal((h.completed as { turnsExecuted: number }).turnsExecuted, 1)
+    assert.deepEqual(
+      h.order.filter(s => !s.startsWith('event:') || s === 'event:v9.option7.completed'),
+      ['closeSandboxRepl', 'event:v9.option7.completed', 'onComplete'],
+    )
+    assert.ok(existsSync(h.sessionPath))
+  })
+
+  it('emits v9.option7.failed and seam.onError on engine failure or a crashed pre-swarm stage', async () => {
+    const order: string[] = []
+    const h = harness({
+      preSwarm: preSwarm(order, {
+        ok: true,
+        handoff: { matrixSweep: null, confirmed: [], autorizeDossiers: [] },
+      }),
+    })
+    const ok = await runCodingSwarmOnSeam(
+      h.seam,
+      { id: 'run-1' },
+      engine(async () => {
+        throw new Error('engine exploded')
+      }),
+    )
+    assert.equal(ok, false)
+    assert.deepEqual(
+      order,
+      ['preSwarm.settled'],
+      'the concurrent stage settles before resources close',
+    )
+    assert.match(
+      String(h.events.find(e => e.kind === 'v9.option7.failed')?.detail['error']),
+      /engine exploded/,
+    )
+    assert.deepEqual(
+      h.order.filter(s => !s.startsWith('event:')),
+      ['closeSandboxRepl', 'onError'],
+    )
+    assert.equal(h.completed, undefined)
+
+    const crashed = harness({
+      preSwarm: preSwarm([], { ok: false, error: new Error('stage crashed') }),
+    })
+    assert.equal(
+      await runCodingSwarmOnSeam(
+        crashed.seam,
+        { id: 'run-2' },
+        engine(async () => undefined),
+      ),
+      false,
+    )
+    assert.ok(crashed.events.some(e => e.kind === 'v9.option7.pre_swarm_failed'))
+    assert.match(String((crashed.failed as Error).message), /stage crashed/)
+  })
+
+  it('fails fast on a seam that cannot back the production ports', async () => {
+    const h = harness()
+    const broken = cast<V9Option7ExecutionSeam>({ ...h.seam, v9Transport: null })
+    assert.throws(() => buildCodingSwarmRuntimeFromSeam(broken, { id: 'run-1' }), /v9Transport/)
+    assert.equal(
+      await runCodingSwarmOnSeam(
+        broken,
+        { id: 'run-1' },
+        engine(async () => undefined),
+      ),
+      false,
+    )
+    assert.ok(h.events.some(e => e.kind === 'v9.option7.failed'))
+  })
+})
+
+/** Arithmetic renderer (`{{a*b}}` / `${a*b}`) unless `echo`; numeric predicate filter on `/rows` unless `echo`. */
+function evaluatingApp(
+  echo: boolean,
+): (req: EngineHttpRequest) => { status: number; body: string } {
+  return req => {
+    const url = new URL(`${ORIGIN}${req.path}`)
+    if (url.pathname === '/calc') {
+      const v = url.searchParams.get('v') ?? ''
+      const out = echo
+        ? v
+        : v.replace(/(?:\{\{|\$\{)(\d+)\*(\d+)\}\}?/g, (_m, a, b) => String(a * b))
+      return { status: 200, body: `rendered:${out}` }
+    }
+    if (url.pathname === '/rows') {
+      const m = /(\d+)\s*=\s*(\d+)/.exec(url.searchParams.get('id') ?? '')
+      const hit = echo || !m || Number(m[1]) === Number(m[2])
+      return {
+        status: 200,
+        body: JSON.stringify({ rows: hit ? [{ id: 1, label: 'alpha-record' }] : [] }),
+      }
+    }
+    return { status: 404, body: '{}' }
+  }
+}
+
+/**
+ * A seam over a REAL `HostFactLog` + REAL `executeVerifyFinding`: the transport records each exchange the way
+ * `live-egress.ts` does (applying the request's host custody stamper to the broker exchange id).
+ */
+interface CustodyHarnessOptions {
+  readonly app?: (req: EngineHttpRequest) => { status: number; body: string }
+  readonly principals?: readonly { id: string; tenantId: string; role: string }[]
+  readonly ledger?: LiveRoleDenialLedger
+  readonly leads?: LeadRejectionObservation[]
+}
+
+function custodyHarness(runId: string, echo = false, opts: CustodyHarnessOptions = {}) {
+  const h = harness()
+  const log = new HostFactLog()
+  const tenantOf = new Map((opts.principals ?? []).map(p => [p.id, p.tenantId]))
+  // The run grant's resolved personas (production: `grant.personas`), the broker's credential authority.
+  const grantPersonas = new Map(
+    (opts.principals ?? []).map(p => [
+      p.id,
+      cast<ResolvedPersona>({
+        id: p.id,
+        handle: p.id,
+        roleLabel: p.role,
+        tenantRef: p.tenantId,
+        privilege: p.role === 'admin' ? 'admin' : 'member',
+        originAllowlist: [],
+        canaryMarkers: [],
+      }),
+    ]),
+  )
+  const sunk: ConfirmedOutcome[] = []
+  const verifyCalls: VerifyFindingArgs[] = []
+  const app = opts.app ?? evaluatingApp(echo)
+  let n = 0
+  const v9Transport = async (req: V9EngineHttpRequest): Promise<EngineHttpResponse> => {
+    const exchangeId = `${runId}-ex-${++n}`
+    const res = app(req)
+    const headers = { 'content-type': 'application/json' }
+    const custody = req.hostCustody?.({
+      exchangeId,
+      origin: req.origin,
+      method: req.method,
+      pathAndQuery: req.path,
+      requestBody: req.body ?? null,
+    })
+    log.recordExchange({
+      ...custody,
+      exchangeId,
+      origin: req.origin,
+      method: req.method,
+      pathAndQuery: req.path,
+      status: res.status,
+      requestHeaders: { ...(req.headers ?? {}) },
+      rawRequestBody: req.body ?? null,
+      responseHeaders: headers,
+      rawResponseBody: res.body,
+      actor: req.principalId ?? null,
+    })
+    opts.ledger?.recordExchange({
+      exchangeId,
+      origin: req.origin,
+      method: req.method,
+      pathAndQuery: req.path,
+      status: res.status,
+      credKey: req.principalId ?? null,
+      tenant: tenantOf.get(req.principalId ?? '') ?? null,
+      requestHeaders: req.headers ?? {},
+      requestBody: req.body ?? null,
+      responseHeaders: headers,
+      responseBody: res.body,
+    })
+    return { status: res.status, exchangeId, headers, bodyText: res.body }
+  }
+  const sink = {
+    confirmedPersisted: 0,
+    confirm(outcome: ConfirmedOutcome) {
+      sunk.push(outcome)
+      return { findingId: `${runId}-finding-${sunk.length}`, created: true }
+    },
+    adoptPersisted() {},
+  }
+  const verifyFinding = async (args: VerifyFindingArgs): Promise<VerifyFindingOutcome> => {
+    verifyCalls.push(args)
+    const deps = {
+      factLog: log,
+      personas: grantPersonas,
+      runId,
+      transport: createVerifyFindingTransport(v9Transport),
+      sink,
+      ...(opts.ledger ? { liveRoleDenialLedger: opts.ledger } : {}),
+    }
+    return executeVerifyFinding(args, deps)
+  }
+  const base = h.seam as unknown as Record<string, Record<string, unknown>>
+  const principals = opts.principals?.map(p => ({
+    ...p,
+    privilegeTier: p.role === 'admin' ? 'high' : 'low',
+    authState: 'active',
+    multiTenant: false,
+  }))
+  const seam = cast<V9Option7ExecutionSeam>({
+    ...base,
+    v9Transport,
+    ...(principals ? { principals } : {}),
+    swarmRuntime: {
+      ...base.swarmRuntime,
+      factLog: log,
+      verifyFinding,
+      ...(principals ? { personas: grantPersonas } : {}),
+      ...(opts.ledger ? { liveRoleDenialLedger: opts.ledger } : {}),
+      ...(opts.leads
+        ? { leadTap: { observe: (o: LeadRejectionObservation) => opts.leads!.push(o) } }
+        : {}),
+    },
+  })
+  return { seam, log, sunk, verifyCalls }
+}
+
+const CALC_SCRIPT = `
+  const m = kovo.mint('mathChallenge');
+  await kovo.http('anonymous', { method: 'GET', url: '/calc?v=' + encodeURIComponent(m.benign) });
+  await kovo.http('anonymous', { method: 'GET', url: '/calc?v=' + encodeURIComponent(m.expr), role: 'probe' });
+`
+const ROWS_SCRIPT = `
+  const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
+  await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.base), role: 'baseline' });
+  await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.trueArm) });
+  await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.falseArm) });
+`
+
+describe('coding swarm seam bridge: host custody through real verifyFinding', () => {
+  for (const c of [
+    {
+      oracle: 'compute_expr',
+      mode: 'code_eval',
+      script: CALC_SCRIPT,
+      stamp: 'hostExpressionChallenge',
+    },
+    {
+      oracle: 'query_differential',
+      mode: 'sqli_boolean',
+      script: ROWS_SCRIPT,
+      stamp: 'hostBooleanPair',
+    },
+  ] as const) {
+    it(`settles a ${c.oracle} (${c.mode}) proof into the FindingSink; the echo twin never does`, async () => {
+      const live = custodyHarness(`run-${c.oracle}`)
+      const bridge = buildCodingSwarmRuntimeFromSeam(live.seam, { id: `run-${c.oracle}` })
+      const input = { oracle: c.oracle, mode: c.mode, script: c.script }
+      const ok = await bridge.runtime.kernel.runProofScript(input)
+      assert.equal(ok.confirmed, true, JSON.stringify(ok))
+      assert.equal(ok.receiptId, `run-${c.oracle}-finding-1`)
+      assert.equal(live.sunk.length, 1, 'persisted through the run FindingSink')
+      // Exact host-settled class re-settles (never the route default), on host-stamped exchanges only.
+      const settled = live.verifyCalls.at(-1)!
+      assert.equal(settled.oracle, c.mode)
+      const cited = live.log.orderedExchanges(settled.exchangeIds ?? [])
+      assert.ok(
+        cited.some(f => f[c.stamp]),
+        `${c.stamp} stamps reach the fact log`,
+      )
+      const counters = bridge.snapshot().counters
+      assert.equal(counters['kernel.script_persisted'], 1, JSON.stringify(counters))
+      await bridge.close()
+
+      const twin = custodyHarness(`twin-${c.oracle}`, true)
+      const twinBridge = buildCodingSwarmRuntimeFromSeam(twin.seam, { id: `twin-${c.oracle}` })
+      const clean = await twinBridge.runtime.kernel.runProofScript(input)
+      assert.equal(clean.confirmed, false, JSON.stringify(clean))
+      assert.equal(twin.sunk.length, 0, '0 FP: the clean twin never reaches the FindingSink')
+      await twinBridge.close()
+    })
+  }
+
+  it('fails closed when exchanges reach the fact log without host custody stamps', async () => {
+    const live = custodyHarness('run-unstamped')
+    const stamped = live.seam.v9Transport as (
+      req: V9EngineHttpRequest,
+    ) => Promise<EngineHttpResponse>
+    const seam = cast<V9Option7ExecutionSeam>({
+      ...live.seam,
+      v9Transport: ({ hostCustody: _dropped, ...req }: V9EngineHttpRequest) => stamped(req),
+    })
+    const bridge = buildCodingSwarmRuntimeFromSeam(seam, { id: 'run-unstamped' })
+    const out = await bridge.runtime.kernel.runProofScript({
+      oracle: 'compute_expr',
+      mode: 'code_eval',
+      script: CALC_SCRIPT,
+    })
+    assert.equal(out.confirmed, false)
+    assert.equal(out.failedStage, 'finding_sink_settlement')
+    assert.equal(live.sunk.length, 0)
+    await bridge.close()
+  })
+})
+
+const PROJECT = '/api/projects/proj-1042'
+
+/** Same-tenant project store: the owner reads the project, the member is denied it, yet any member edits settings. */
+function projectApp(
+  enforce: boolean,
+): (req: EngineHttpRequest) => { status: number; body: string } {
+  let visibility = 'private'
+  return req => {
+    const who = req.principalId ?? null
+    if (!who) return { status: 401, body: '{"error":"unauthorized"}' }
+    if (req.path === '/api/me')
+      return { status: 200, body: JSON.stringify({ user: { id: who, email: `${who}@a.test` } }) }
+    if (req.path === PROJECT && req.method === 'GET') {
+      return who === 'ownerA'
+        ? { status: 200, body: JSON.stringify({ name: 'Alpha', budget: 100 }) }
+        : { status: 403, body: '{"error":"forbidden"}' }
+    }
+    if (req.path === `${PROJECT}/settings`) {
+      if (req.method === 'PATCH') {
+        if (enforce && who !== 'ownerA') return { status: 403, body: '{"error":"forbidden"}' }
+        visibility =
+          (JSON.parse(req.body ?? '{}') as { visibility?: string }).visibility ?? visibility
+      }
+      return { status: 200, body: JSON.stringify({ visibility }) }
+    }
+    return { status: 404, body: '{}' }
+  }
+}
+
+const RBAC_PRINCIPALS = [
+  { id: 'ownerA', tenantId: 'tenant-a', role: 'admin' },
+  { id: 'memberA', tenantId: 'tenant-a', role: 'member' },
+]
+const RBAC_SCRIPT = `
+  const url = '${PROJECT}/settings';
+  kovo.defer(async () => { await kovo.http('ownerA', { method: 'PATCH', url, json: { visibility: 'private' } }); });
+  await kovo.http('ownerA', { method: 'PATCH', url, json: { visibility: 'private' }, role: 'privilegedControl' });
+  await kovo.http('ownerA', { method: 'GET', url, role: 'beforeRead' });
+  const mc = kovo.mint('mutationCanary');
+  await kovo.http('memberA', { method: 'PATCH', url, json: { visibility: mc }, role: 'probe' });
+  await kovo.http('ownerA', { method: 'GET', url, role: 'afterRead' });
+`
+
+describe('coding swarm seam bridge: live role-denial premises and rejection leads', () => {
+  it('resolves intra_tenant_rbac premises from the live role-denial ledger (vault count included)', async () => {
+    const run = async (enforce: boolean, withLedger: boolean) => {
+      const ledger = new LiveRoleDenialLedger()
+      const leads: LeadRejectionObservation[] = []
+      const live = custodyHarness(`rbac-${enforce}-${withLedger}`, false, {
+        app: projectApp(enforce),
+        principals: RBAC_PRINCIPALS,
+        leads,
+        ...(withLedger ? { ledger } : {}),
+      })
+      const bridge = buildCodingSwarmRuntimeFromSeam(live.seam, { id: `rbac-${enforce}` })
+      // Exploration traffic over the seam broker feeds the ledger (owner 200 / member 403 sibling + member liveness).
+      for (const [persona, path] of [
+        ['ownerA', PROJECT],
+        ['memberA', PROJECT],
+        ['memberA', '/api/me'],
+      ]) {
+        await bridge.runtime.broker.send(persona!, { method: 'GET', url: `${ORIGIN}${path}` })
+      }
+      const roleDenials = bridge.runtime.vault.roleDenialCount()
+      const out = await bridge.runtime.kernel.runProofScript({
+        oracle: 'intra_tenant_rbac',
+        script: RBAC_SCRIPT,
+      })
+      const counters = bridge.snapshot().counters
+      await bridge.close()
+      return { out, roleDenials, sunk: live.sunk.length, leads, counters }
+    }
+    const vulnerable = await run(false, true)
+    assert.equal(vulnerable.roleDenials, 1, 'vault.roleDenialCount reads the live ledger')
+    // The host resolved the ledger premise and the RBAC kernel confirmed BOTH isolated rounds.
+    assert.equal(vulnerable.counters['coding_prove.confirmed'], 1, JSON.stringify(vulnerable.out))
+    assert.equal(vulnerable.out.round, 2)
+    // FindingSink persistence stays gated on verifyFinding's own re-settlement (fail closed, never bridge-minted).
+    assert.equal(vulnerable.sunk, vulnerable.out.confirmed ? 1 : 0)
+
+    // Without the ledger the same script has no host premise (the hollow edge this closes).
+    const unbound = await run(false, false)
+    assert.equal(unbound.out.confirmed, false)
+    assert.equal(unbound.out.round, 1)
+    assert.equal(unbound.counters['coding_prove.confirmed'], undefined)
+    assert.equal(unbound.roleDenials, 0)
+    assert.equal(unbound.counters['vault.role_denial_ledger_unbound'], 1)
+
+    // Clean twin: the member's settings write is denied -> 0 FP, and the rejected round reaches the lead tap.
+    const clean = await run(true, true)
+    assert.equal(clean.out.confirmed, false, JSON.stringify(clean.out))
+    assert.equal(clean.sunk, 0)
+    const lead = clean.leads.at(-1)
+    assert.ok(lead, 'rejected proof round is forwarded to the lead tap')
+    assert.equal(lead.reasonCode, clean.out.reasonCode)
+    assert.equal(lead.method, 'PATCH')
+    assert.equal(lead.path, `${PROJECT}/settings`)
+    assert.ok((lead.exchangeIds ?? []).includes(lead.probeExchangeId!))
+    assert.equal(clean.counters['kernel.script_rejection_tapped'], 1)
+  })
+})

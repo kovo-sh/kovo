@@ -64,11 +64,14 @@ import { hasDuplicateJsonKey } from '../trace-proof-compiler.ts'
 import type { PersonaObjectLedger } from './persona-object-ledger.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
 import type { WireTemplateCatalog } from './wire-template-catalog.ts'
+import type { ProveExchangeStamper } from '../verify/coding-prove/prove-exchange-custody.ts'
 
 export type V9CsrfMode = 'auto' | 'omit'
 export type V9EngineHttpRequest = EngineHttpRequest & {
   readonly csrfMode?: V9CsrfMode
   readonly followRedirects?: boolean
+  /** Host custody stamper (prove-host minted challenges), bound to the recorded exchange id in the fact log. */
+  readonly hostCustody?: ProveExchangeStamper
 }
 export interface V9WebSocketRequest {
   readonly origin: string
@@ -374,7 +377,7 @@ function ingestV9RedirectIds(
 
 function recordV9Exchange(
   e: V9EgressCtx,
-  req: EngineHttpRequest,
+  req: V9EngineHttpRequest,
   usePersona: boolean,
   sent: Pick<BrokerHttpRequest, 'headers' | 'pathAndQuery'>,
   res: BrokerExchangeResult,
@@ -436,7 +439,15 @@ function recordV9Exchange(
   e.recordedExchanges.push(recorded)
   const actorPersona = usePersona ? (res.personaHandle ?? req.principalId ?? null) : null
   const pRec = actorPersona ? e.grant.personas?.get(actorPersona) : undefined
+  const custody = req.hostCustody?.({
+    exchangeId: saved.id,
+    origin: res.origin,
+    method: res.method,
+    pathAndQuery: sent.pathAndQuery,
+    requestBody: req.body ?? null,
+  })
   e.factLog?.recordExchange({
+    ...custody,
     exchangeId: saved.id,
     origin: res.origin,
     method: res.method,

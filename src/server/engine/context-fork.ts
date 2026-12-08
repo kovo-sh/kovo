@@ -40,12 +40,6 @@ export type ForkBranchResult =
   | { readonly ok: true; readonly branch: ForkBranch }
   | { readonly ok: false; readonly code: ForkRejectionCode; readonly message: string }
 
-export interface ForkBranchOptions {
-  readonly reason: string
-  readonly directive: string
-  readonly branchId?: string
-}
-
 /** Deterministic SHA-256 digest over the serialized message sequence (byte-identity contract). */
 export function hashContextPrefix(messages: readonly ContextMessage[]): string {
   const serialized = JSON.stringify(

@@ -14,7 +14,6 @@ import {
   normalizeQueryDiffAlias,
 } from '../src/server/verify/compiler/non-authz-script-hints.ts'
 import { nonAuthzScriptUsageHint } from '../src/server/verify/compiler/non-authz-trace-verify.ts'
-import { VERIFY_FINDING_MODE_D_PROVE_GUIDE } from '../src/server/verify/script/plain-reproducer-shim.ts'
 
 type Recorded = {
   readonly claims: Array<{ ok: boolean; count: number }>
@@ -142,17 +141,6 @@ describe('file-boundary alias routing', () => {
     assert.equal(fileBoundaryAliasHint('sqli_boolean'), null)
     assert.equal(fileBoundaryAliasHint(undefined), null)
     assert.equal(nonAuthzScriptUsageHint('tenancy_canary'), null)
-  })
-
-  test('the Mode D guide teaches the traversal depth and the authTakeover wire rules on one line each', () => {
-    const lines = VERIFY_FINDING_MODE_D_PROVE_GUIDE.split('\n')
-    assert.equal(lines.length, 6)
-    const line = lines.find(l => l.includes('ctx.prove.fileBoundary(')) ?? ''
-    assert.ok(line.includes("enough '../' segments") && line.includes('absolute {{sentinelPath}}'))
-    assert.ok(
-      line.includes('ctx.prove.authTakeover(') && line.includes('flawedParameter (>= 3 chars)'),
-    )
-    assert.ok(line.includes('R is automatic; 1 round.'))
   })
 })
 

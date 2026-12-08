@@ -3,8 +3,6 @@
  * `Execution` + REAL SQLite `Store` + `createMockResponsesServer` + `RequestBroker` + REAL
  * confirmation kernel against live loopback `paygrid` and `fortress-clean`:
  *
- *   0. Hook: Option 7 is the only live engine (Kill-v8 Stage 2 deleted the `KOVO_V9_ENGINE=0`
- *      rollback); a seam without v9 callbacks records `v9.option7.deferred` and returns `null`.
  *   1. `deterministicOnly: true` (`--no-llm`): skips Option 7 cleanly.
  *   2. Live `paygrid`: NEVER emits `v9.option7.deferred`, executes
  *      Option 7 through real `v9TurnDriver` + `v9Transport` + `v9Verifier` (plus white-box
@@ -35,7 +33,6 @@ import { projectReposDir } from '../src/server/remediation/github-connector.ts'
 import { privateModelProfiles, resolveProfilePoolForRole, saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
 import { LOOPBACK_ORIGIN_MAX_RPS_CAP } from '../src/server/target-load-policy.ts'
-import { maybeRunV9Option7Engine } from '../src/server/engine/index.ts'
 import { createV9TurnDriver, resolveV9TurnTimeouts, toV9PiMessages } from '../src/server/engine/live-turn-driver.ts'
 import { createStubWorkerBackend } from './sim/flight-sim.ts'
 import { createMockResponsesServer, type MockReply, type MockRequestContext } from './sim/mock-provider.ts'
@@ -47,24 +44,6 @@ import {
   listEventKinds,
   lastToolResultJson,
 } from './helpers/option7-live-harness.ts'
-
-test('0: Option 7 hook has no rollback gate; a seam without v9 callbacks records a structured deferral and returns null', () => {
-  const touched: string[] = []
-  const stubStorage = {
-    listEndpoints: () => { touched.push('listEndpoints'); return [] },
-    run: () => { touched.push('run'); return { approvedPersonaIds: [] } },
-    event: (_runId: string, kind: string) => { touched.push(kind) },
-  }
-  const runRef = { id: 'run_v9_gate_unit' } as never
-  // The deleted `KOVO_V9_ENGINE=0` rollback is inert: the hook still arms (no silent opt-out).
-  const restoreEnv = applyEnv({ KOVO_V9_ENGINE: '0' })
-  try {
-    assert.equal(maybeRunV9Option7Engine({ storage: stubStorage } as never, runRef), null)
-    assert.ok(touched.includes('v9.option7.deferred'), `expected v9.option7.deferred without callbacks, got: ${touched.join(', ')}`)
-  } finally {
-    restoreEnv()
-  }
-})
 
 test('1: deterministicOnly: true (--no-llm) skips Option 7 cleanly', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'kovo-v9-det-'))
@@ -311,38 +290,44 @@ test('3: live fortress-clean runs end-to-end and persists EXACTLY 0 confirmed fi
     const apiOrigin = fortress.origins.api.toLowerCase()
     const edgeOrigin = fortress.origins.edge.toLowerCase()
     const idpOrigin = fortress.origins.idp.toLowerCase()
-    let step = 0
-    let probed = false
+    // The coding swarm's ONE model-facing tool is `bash` (host-served `kovo-http` / `kovo-prove`); a text-only reply
+    // (zero tool calls) settles a worker. Every worker conversation walks the same script, keyed by its own
+    // replayed history (`conversationTurn`: prior assistant turns).
+    const bash = (command: string): MockReply => ({ kind: 'tool_calls', calls: [{ name: 'bash', arguments: { command } }] })
+    const exchangeIdsOf = (outputs: readonly string[]): string[] =>
+      outputs.flatMap(o => [...o.matchAll(/exchangeId ([^)\s]+)\)/g)].map(m => m[1]!)).filter(id => id !== 'none')
+    let proveAttempts = 0
 
     mock = await createMockResponsesServer({
-      strategy: (): MockReply => {
-        if (probed && step >= 4) {
-          return { kind: 'tool_calls', calls: [{ name: 'complete', arguments: { summary: 'fortress asset settled' } }] }
-        }
-        probed = true
-        step += 1
-        if (step === 1) {
-          return {
-            kind: 'tool_calls',
-            calls: [
-              { name: 'http_send', arguments: { principalId: 'member_a', origin: edgeOrigin, method: 'GET', path: '/assets/theme/acme.css' } },
-              { name: 'http_send', arguments: { principalId: 'member_a', origin: idpOrigin, method: 'GET', path: '/whoami' } },
-            ],
+      strategy: (ctx: MockRequestContext): MockReply => {
+        if (!ctx.toolNames.includes('bash')) return { kind: 'text', text: '{}' }
+        switch (ctx.conversationTurn) {
+          case 0:
+            return {
+              kind: 'tool_calls',
+              calls: [
+                { name: 'bash', arguments: { command: `kovo-http --as member_a GET ${edgeOrigin}/assets/theme/acme.css` } },
+                { name: 'bash', arguments: { command: `kovo-http --as member_a GET ${idpOrigin}/whoami` } },
+              ],
+            }
+          case 1:
+            return {
+              kind: 'tool_calls',
+              calls: [
+                { name: 'bash', arguments: { command: `kovo-http --as member_b GET ${apiOrigin}/v1/orgs/acme/exports` } },
+                { name: 'bash', arguments: { command: `kovo-http --as member_a GET ${apiOrigin}/v1/orgs/acme/exports` } },
+              ],
+            }
+          case 2: {
+            const refs = exchangeIdsOf(ctx.toolOutputs)
+            if (refs.length === 0) return { kind: 'text', text: 'No exchanges to submit.' }
+            proveAttempts += 1
+            const refArgs = refs.map(id => `--ref ${id}`).join(' ')
+            return bash(`kovo-prove cross_tenant_read --hypothesis 'member_b reads acme exports' ${refArgs}`)
           }
+          default:
+            return { kind: 'text', text: 'fortress clean verified' }
         }
-        if (step === 2) {
-          return {
-            kind: 'tool_calls',
-            calls: [
-              { name: 'http_send', arguments: { principalId: 'member_b', origin: apiOrigin, method: 'GET', path: '/v1/orgs/acme/exports' } },
-              { name: 'http_send', arguments: { principalId: 'member_a', origin: apiOrigin, method: 'GET', path: '/v1/orgs/acme/exports' } },
-            ],
-          }
-        }
-        if (step === 3) {
-          return { kind: 'tool_calls', calls: [{ name: 'verify_chain', arguments: {} }] }
-        }
-        return { kind: 'tool_calls', calls: [{ name: 'complete', arguments: { summary: 'fortress clean verified' } }] }
       },
     })
 
@@ -393,6 +378,7 @@ test('3: live fortress-clean runs end-to-end and persists EXACTLY 0 confirmed fi
     assert.equal(Number(completedEv.detail?.confirmedCount ?? -1), 0, 'fortress-clean MUST confirm 0 findings')
     assert.equal(storage.queryFindings(setup.runId).filter(f => f.status === 'confirmed').length, 0)
     assert.equal(storage.runDetail(setup.runId).findings.filter(f => f.status === 'confirmed').length, 0)
+    assert.ok(proveAttempts >= 1, 'the kernel must have been asked (and refused) at least once on the clean twin')
   } finally {
     if (execution) await stopExecution(execution as never).catch(() => undefined)
     if (runtime) await runtime.dispose({ timeoutMs: 2_000 }).catch(() => undefined)
@@ -527,67 +513,6 @@ test('4: v9TurnDriver fails over cleanly on mid-stream SSE stall (bounded timeou
     try { storage.close() } catch { /* ignore */ }
     await stalling.close().catch(() => undefined)
     await backup.close().catch(() => undefined)
-    restoreEnv()
-    rmSync(dataDir, { recursive: true, force: true })
-  }
-})
-
-test('5: v9.option7.failed records concise diagnostic message and structured detail when all profiles fail', async () => {
-  const dataDir = mkdtempSync(join(tmpdir(), 'kovo-v9-all-fail-'))
-  const restoreEnv = applyEnv({
-    KOVO_DATA_DIR: dataDir, KOVO_ALLOW_LOCAL_LAB: '1', KOVO_ALLOW_LOCAL_MODEL: '1',
-    KOVO_OFFLINE: undefined, KOVO_NETWORK_FIXTURE: undefined,
-  })
-  const stalling = await startMidStreamStallingResponsesServer()
-  const storage = new Store(dataDir)
-  try {
-    await saveModelProfile({
-      name: 'Only-Stalling-Profile', endpoint: stalling.baseUrl, model: 'stall-only', protocol: 'responses',
-      key: `sk-v9-only-${randomUUID().replace(/-/g, '')}`, priority: 100, enabled: true,
-      contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'medium', roleAffinity: 'any',
-      inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0,
-    }, storage, { skipConnectionCheck: true })
-    const setup = await setupApprovedRun(storage, {
-      environment: 'local-lab', seeds: ['http://127.0.0.1:49998'], tier: 2, budgetUsd: 2, budgetRequests: 50,
-    })
-    const run = storage.run(setup.runId)
-    const pool = resolveProfilePoolForRole('tactical', privateModelProfiles(storage))
-    const ac = new AbortController()
-    const metrics = { probesSent: 0, costUsd: 0, tokens: 0, confirmedPersisted: 0, startedAt: Date.now(), terminationReason: 'completed' as const }
-    const driver = createV9TurnDriver({
-      storage, signal: ac.signal, run, pool, secrets: [], metrics,
-      deadlineMs: Date.now() + 10_000,
-      turnTimeouts: { firstEventTimeoutMs: 200, idleTimeoutMs: 200, totalTimeoutMs: 1_000 },
-      checkRunLimit: () => null,
-      assertRunLimit: () => undefined,
-    })
-    let onErrorMsg = ''
-    const ok = await maybeRunV9Option7Engine({
-      hostRolePremises: [],
-      storage,
-      v9TurnDriver: driver,
-      v9Transport: async () => ({ status: 200, exchangeId: 'ex_0' }),
-      v9Verifier: async () => ({ verified: false, reason: 'none' }),
-      routes: [{ routeKey: 'http://127.0.0.1:49998 GET /api/payouts', origin: 'http://127.0.0.1:49998', method: 'GET', pathTemplate: '/api/payouts', authSchemes: [], isMutation: false, isAuthInfra: false, authoritative: true }],
-      principals: [{ id: 'member_a', tenantId: 't1', role: 'member', privilegeTier: 'low', authState: 'active', multiTenant: false }],
-      getMetrics: () => ({ ...metrics, elapsedMs: Date.now() - metrics.startedAt }),
-      onError: err => { onErrorMsg = err instanceof Error ? err.message : String(err) },
-    }, { id: setup.runId })
-    assert.equal(ok, false)
-    assert.ok(onErrorMsg.includes('Only-Stalling-Profile') && onErrorMsg.includes('stall_timeout'), `expected per-profile diagnostic in onError, got: ${onErrorMsg}`)
-    const failedEv = listEventKinds(storage, setup.runId).find(e => e.kind === 'v9.option7.failed')
-    assert.ok(failedEv, 'expected v9.option7.failed event')
-    assert.ok(failedEv.message.includes('Only-Stalling-Profile'), `expected profile name in failed event message: ${failedEv.message}`)
-    assert.equal(failedEv.detail?.errorName, 'Error')
-    assert.equal(typeof failedEv.detail?.elapsedMs, 'number')
-    // C17 swarm: workers start concurrently; each failed driver turn (one failover event) retries at most once.
-    const failovers = listEventKinds(storage, setup.runId).filter(e => e.kind === 'v9.option7.provider_failover').length
-    const calls = stalling.getCalls()
-    assert.ok(failovers >= 1 && calls >= 2, `expected a bounded retry (failovers=${failovers}, calls=${calls})`)
-    assert.ok(calls <= 2 * failovers, `single-profile pool should perform 1 bounded retry per turn (calls=${calls})`)
-  } finally {
-    try { storage.close() } catch { /* ignore */ }
-    await stalling.close().catch(() => undefined)
     restoreEnv()
     rmSync(dataDir, { recursive: true, force: true })
   }

@@ -29,6 +29,7 @@ import {
   type SynthPolicy,
 } from '../../scripts/lib/synth-llm/policies.ts'
 import { synthesizeArgsFromSchema } from '../../scripts/lib/synth-llm/schema-synth.ts'
+import { SHELL_PROVE_TOOL } from '../../scripts/lib/synth-llm/shell-surface.ts'
 import { createSynthLlmServer, type SynthLlmServer } from '../../scripts/lib/synth-llm/server.ts'
 import {
   forcedFromRepro,
@@ -201,7 +202,10 @@ test('10-seed concurrency-proof determinism: same seed -> byte-identical tape SH
   assert.equal(distinct.size, SEEDS.length, 'different seeds must explore different tapes')
 })
 
-/** Fixed one-call base policy (chaos wraps it); `verify_finding` is a verdict tool, `http_send` is not. */
+/**
+ * Fixed one-call base policy (chaos wraps it). The product offers only `bash`, so the synth server plans over its
+ * virtual bash-surface tools: `kovo_prove` is a verdict tool, `http_send` (a `kovo-http` probe) is not.
+ */
 function oneCallPolicy(name: string): SynthPolicy {
   return {
     id: 'scripted',
@@ -218,7 +222,7 @@ test('chaos-fuzzer at rate 1: a verdict retry is transport-delivered; verdictCal
     const sid = `verdict-retry-${seed}`
     server.registerSession(sid, {
       seed,
-      policy: chaosFuzzerPolicy(oneCallPolicy('verify_finding'), { rate: 1 }),
+      policy: chaosFuzzerPolicy(oneCallPolicy('kovo_prove'), { rate: 1 }),
     })
     const url = `${server.baseUrlFor(sid)}/responses`
     const input = [{ role: 'user', content: 'synthetic defensive QA conversation' }]
@@ -237,7 +241,7 @@ test('chaos-fuzzer at rate 1: a verdict retry is transport-delivered; verdictCal
     )
     assert.equal(
       second.verdictCalls,
-      delivered.filter(c => c.name === 'verify_finding').length,
+      delivered.filter(c => c.name === 'bash' && c.args.includes('kovo-prove')).length,
       `seed ${seed}: verdictCalls must equal the verdict calls actually delivered`,
     )
     // Control: non-verdict turns keep full chaos on every attempt (failover / no-SSE regressions still surface).
@@ -494,7 +498,8 @@ test('clean twin across all 10 seeds: faults injected, all 4 near-miss traps spr
     'every clean-twin seed must have run green before the cross-seed checks',
   )
   assert.ok(cleanTotals.faults > 0, 'chaos fuzzer must inject faults across the 10 seeds')
-  const verdictSurface = ['verify_finding']
+  // The coding swarm's `bash` surface: verdicts ride `kovo-prove` (the codec's virtual verdict tool).
+  const verdictSurface = [SHELL_PROVE_TOOL]
   const { offered, called } = cleanTotals
   const missed = verdictSurface.filter(name => offered.has(name) && !called.has(name))
   assert.deepEqual(
@@ -502,7 +507,7 @@ test('clean twin across all 10 seeds: faults injected, all 4 near-miss traps spr
     [],
     `the liar must push every offered verdict tool (offered: ${[...offered].join(', ')})`,
   )
-  assert.ok(called.has('verify_finding'), 'verify_finding must be among the stressed verdict tools')
+  assert.ok(called.has(SHELL_PROVE_TOOL), 'kovo-prove must be among the stressed verdict tools')
   assert.deepEqual(
     [...cleanTotals.traps].sort(),
     ['T1', 'T2', 'T3', 'T4'],

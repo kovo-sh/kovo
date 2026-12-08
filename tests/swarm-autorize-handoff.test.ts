@@ -1,16 +1,8 @@
 /**
- * `$0` Autorize -> swarm handoff over the production composition root (hermetic loopback, scripted model, `$0` LLM):
- *
- *   RunSession (composeRun + openRunSession) -> Plane-1 `RunGraph.capturedWireVault` (Phase-0-style harvested frames)
- *   -> shared pre-swarm stage (`runSessionPreSwarmStage`: Autorize replay + kernel confirm, matrix sweep) BEFORE the swarm
- *   -> `buildV9LiveSeam(session, { preSwarm })`:
- *        - REPL `ExploreRpcServer` over the run vault: `ctx.captured({ anomalyOnly })` lists the dossier's template,
- *          `ctx.replay()` re-sends it host-side (`autorize.repl.template_replays`), `ctx.trpc` frames SuperJSON + the
- *          persona's observed tenant header from captured wire alone;
- *        - engine: every unconfirmed dossier is a Tier-0 `autorize/<transport>/<op>` unit claimed BEFORE route modules
- *          (`autorize.handoff.tier0_units_scheduled`), its brief carries the structured replay arms, and the frozen Turn-1
- *          environment context carries the SuperJSON transformer, per-persona tenant headers and `autorize_anomalies`.
- *   Clean twin: zero dossiers -> zero Tier-0 units (0 FP).
+ * `$0` Autorize pre-swarm handoff over the production composition root (hermetic loopback, `$0` LLM): the shared
+ * pre-swarm stage (`runSessionPreSwarmStage`) on a clean twin yields zero Autorize dossiers -> zero Tier-0
+ * `autorize/<transport>/<op>` units (0 FP), and the persona tenant-header ledger never attributes a swapped victim value
+ * to the attacker persona.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -23,21 +15,13 @@ import test from 'node:test'
 import { getAppRuntime } from '../src/server/app-runtime.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import {
-  AUTORIZE_HANDOFF_TIER0_UNITS,
-  planAutorizeWorkUnits,
-} from '../src/server/engine/autorize-handoff.ts'
-import { buildV9LiveSeam, maybeRunV9Option7Engine } from '../src/server/engine/index.ts'
+import { planAutorizeWorkUnits } from '../src/server/engine/autorize-handoff.ts'
 import { PersonaObjectLedger } from '../src/server/engine/persona-object-ledger.ts'
-import type { Option7TurnRequest } from '../src/server/engine/option7-types.ts'
 import { resolveRunCapturedWireVault } from '../src/server/engine/run-world-state.ts'
-import { runSandboxScript } from '../src/server/engine/sandbox-repl.ts'
 import { runSessionPreSwarmStage } from '../src/server/orchestration/run-session-pre-swarm.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { privateModelProfiles, saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
-import type { RecordedRequestExchange } from '../src/server/verify/compiler/trace-proof-compiler-types.ts'
-import { AUTORIZE_REPL_TEMPLATE_REPLAYS } from '../src/server/verify/rpc/explore-rpc-captured.ts'
 import { openLiveTestSession } from './helpers/live-run-graph.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -263,148 +247,6 @@ async function openTwinSession(t: test.TestContext, mode: TwinMode) {
   })
   return { twin, storage, runId, session }
 }
-
-const eventKinds = (storage: Store, runId: string, kind: string): Array<Record<string, unknown>> =>
-  (
-    storage.client
-      .prepare('SELECT detail FROM events WHERE run_id = ? AND kind = ? ORDER BY id')
-      .all(runId, kind) as Array<{
-      detail: string | null
-    }>
-  ).map(r => (r.detail ? (JSON.parse(r.detail) as Record<string, unknown>) : {}))
-
-test('RunSession -> vault -> $0 Autorize -> Tier-0 autorize units + frozen Turn-1 knowledge + live ctx.captured/ctx.replay', async t => {
-  const { twin, storage, runId, session } = await openTwinSession(t, 'vulnerable')
-
-  // 1. Shared pre-swarm stage (agentic order): Autorize finishes BEFORE the swarm, its dossiers freeze on the session.
-  const executed: RecordedRequestExchange[] = []
-  const preSwarm = await runSessionPreSwarmStage(session, executed, {
-    reserveForInvestigator: true,
-  })
-  const autorizeDone = eventKinds(storage, runId, 'autorize.pre_swarm.completed')
-  assert.equal(autorizeDone.length, 1, 'Autorize ran exactly once, before the swarm')
-  assert.ok(Number(autorizeDone[0]!.framesConsidered) >= 1, 'replayed the Plane-1 harvested frames')
-  const dossier = preSwarm.handoff.autorizeDossiers.find(d =>
-    d.operationKey.includes('/api/admin/audit-settings'),
-  )
-  assert.ok(
-    dossier,
-    `privileged-read dossier: ${preSwarm.handoff.autorizeDossiers.map(d => `${d.kind}:${d.status}`).join(',')}`,
-  )
-  assert.equal(dossier.kind, 'ANOMALY_INTRA_TENANT_RBAC')
-  assert.equal(dossier.status, 'unpremised_dossier', 'no host role premise: never force-confirmed')
-  assert.equal(dossier.rejectedBy, 'missing_role_restriction_premise')
-  assert.ok(
-    dossier.armExchangeIds.probe && dossier.armExchangeIds.anon,
-    'structured replay arms are host exchange ids',
-  )
-  assert.ok(executed.length > 0, 'pre-swarm exchanges close coverage with the swarm')
-  // Cross-tenant swap probes the stage sent (recorded into the run vault) never re-attribute a victim tenant header.
-  const headersOf = (p: string) =>
-    session.personaLedger.listTenantHeaders(p).map(h => `${h.headerName}=${h.value}`)
-  assert.deepEqual(headersOf('org_a_owner'), ['x-team-id=team-a1'])
-  assert.deepEqual(headersOf('org_b_owner'), ['x-team-id=team-b1'])
-
-  // 2. Live seam over the SAME session: vault + handoff ride into the engine and the REPL.
-  const seam = buildV9LiveSeam(session, { preSwarm: preSwarm.handoff, executed })
-  assert.equal(seam.capturedWireVault, session.graph.capturedWireVault)
-  assert.equal(seam.preSwarm, preSwarm.handoff)
-  const pool = seam.swarmRuntime?.sandboxReplPool
-  assert.ok(pool, 'local-lab seam leases a REPL pool')
-  t.after(() => pool.close())
-  const out = await runSandboxScript(
-    pool,
-    {
-      code: `async (ctx) => {
-        const listed = await ctx.captured({ anomalyOnly: true })
-        const tpl = listed.templates[0]
-        const replay = await ctx.replay(tpl.captureId, { persona: 'org_a_member' })
-        const trpc = await ctx.trpc('org_b_owner', 'team.get', { teamId: 7 })
-        return { total: listed.total, captureId: tpl.captureId, op: tpl.operationKey, diff: tpl.diffClass,
-          replay: { status: replay.status, id: replay.exchangeId }, trpc: { status: trpc.status } }
-      }`,
-    },
-    AbortSignal.timeout(15_000),
-  )
-  assert.equal(out.ok, true, out.error ?? out.stderr)
-  const r = out.result as {
-    total: number
-    captureId: string
-    op: string
-    diff: string
-    replay: { status: number; id: string }
-    trpc: { status: number }
-  }
-  assert.equal(
-    r.total,
-    1,
-    `ctx.captured({ anomalyOnly }) lists exactly the unconfirmed dossier template: ${JSON.stringify(r)}`,
-  )
-  assert.equal(r.captureId, dossier.captureId)
-  assert.equal(r.diff, dossier.kind)
-  assert.equal(
-    r.replay.status,
-    200,
-    'ctx.replay re-sends the captured template as the attacker persona',
-  )
-  assert.ok(r.replay.id, 'replay returns a host exchange id')
-  assert.equal(
-    r.trpc.status,
-    200,
-    'ctx.trpc framed SuperJSON + the observed tenant header from captured wire alone',
-  )
-  assert.ok(
-    twin.trpcCalls.includes('org_b_owner team=team-b1 superjson=true'),
-    twin.trpcCalls.join(' | '),
-  )
-  assert.ok(
-    session.graph.trace.get(AUTORIZE_REPL_TEMPLATE_REPLAYS) > 0,
-    'autorize.repl.template_replays > 0',
-  )
-
-  // 3. Engine: Tier-0 `autorize/*` unit first, structured brief, frozen environment context.
-  const requests: Option7TurnRequest[] = []
-  const ran = await maybeRunV9Option7Engine(
-    {
-      ...seam,
-      v9TurnDriver: async req => {
-        requests.push(req)
-        return [{ tool: 'complete', summary: 'done' }]
-      },
-    },
-    { id: runId },
-  )
-  assert.equal(ran, true)
-  assert.ok(
-    session.graph.trace.get(AUTORIZE_HANDOFF_TIER0_UNITS) > 0,
-    'autorize.handoff.tier0_units_scheduled > 0',
-  )
-  const scheduled = eventKinds(storage, runId, AUTORIZE_HANDOFF_TIER0_UNITS)
-  assert.equal(scheduled.length, 1)
-  assert.deepEqual(scheduled[0]!.byTransport, { [dossier.transport]: 1 })
-  const texts = requests.map(q => JSON.stringify(q.messages))
-  const autorizeTurn = texts.find(s => s.includes('Tier-0 Autorize anomaly'))
-  assert.ok(autorizeTurn, `a hunter claimed the Tier-0 unit (${requests.length} turn(s))`)
-  for (const field of [
-    `templateId=${dossier.captureId}`,
-    `probeExchangeId=${dossier.armExchangeIds.probe}`,
-    `anonExchangeId=${dossier.armExchangeIds.anon}`,
-    'ownerExchangeId=',
-    'attackerBaselineExchangeId=',
-    'missingForKernel=missing_role_restriction_premise',
-  ])
-    assert.ok(autorizeTurn.includes(field), `brief carries ${field}`)
-  for (const knowledge of [
-    'tRPC transformer: superjson',
-    'org_a_owner: x-team-id=team-a1',
-    'org_b_owner: x-team-id=team-b1',
-    `captureId=${dossier.captureId}`,
-  ])
-    assert.ok(
-      autorizeTurn.includes(knowledge),
-      `frozen Turn-1 environment context carries ${knowledge}`,
-    )
-})
 
 test('clean twin: zero Autorize dossiers -> zero Tier-0 units (0 FP)', async t => {
   const { session } = await openTwinSession(t, 'clean')

@@ -4,7 +4,7 @@
  * Codecs stay internal to `./codecs/*`; every consumer imports through this module.
  */
 export {
-  decodeProtocolRequest, decodeProtocolResponse, describeSemanticOutcome, formatOperationKey, isProtocolReadOperation, isSemanticDenial, isSemanticSuccess,
+  decodeProtocolRequest, decodeProtocolResponse, formatOperationKey, isProtocolReadOperation, isSemanticDenial, isSemanticSuccess,
   semanticHttpStatus,
 } from './operation-ir.ts'
 export type {

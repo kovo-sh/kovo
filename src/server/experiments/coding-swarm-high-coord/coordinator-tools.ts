@@ -8,7 +8,7 @@
  */
 import type { RuntimeLlmToolDef } from './llm-port.ts'
 import type { KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
-import { renderNewestWithinBytes } from '../swarm-shared.ts'
+import { renderNewestWithinBytes } from '../../engine/coding-swarm/swarm-floor.ts'
 
 /** Repo port with the hosted runtime's optional file listing (structural; `app/` is never imported). */
 export type HighCoordRepoPort = NonNullable<KovoScanRuntime['repo']> & {

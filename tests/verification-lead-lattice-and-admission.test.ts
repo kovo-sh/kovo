@@ -12,7 +12,6 @@ import ts from 'typescript'
 
 import type { Finding } from '../src/domain.ts'
 import type { LeadHostExchange, VerificationLead } from '../src/lead.ts'
-import { isGlueOrPreflightVerifyReject } from '../src/server/engine/confirmed-endpoint-ledger.ts'
 import {
   evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,
@@ -132,39 +131,6 @@ test('lattice is total over every kernel oracle reject literal; unknown codes fa
     classifyKernelRejectCode('singleton_destructive_unprovable'),
     'safety_blocked_destructive',
   )
-})
-
-/** String literals of the engine's (unexported) `GLUE_REJECT_CODES` set, via the TypeScript AST. */
-function engineGlueRejectCodes(): string[] {
-  const file = join(REPO_ROOT, 'src/server/engine/confirmed-endpoint-ledger.ts')
-  const sf = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
-  const out: string[] = []
-  const collect = (n: ts.Node): void => {
-    if (ts.isStringLiteralLike(n)) out.push(n.text)
-    ts.forEachChild(n, collect)
-  }
-  const visit = (n: ts.Node): void => {
-    if (
-      ts.isVariableDeclaration(n) &&
-      ts.isIdentifier(n.name) &&
-      n.name.text === 'GLUE_REJECT_CODES' &&
-      n.initializer
-    ) {
-      collect(n.initializer)
-    }
-    ts.forEachChild(n, visit)
-  }
-  visit(sf)
-  return out
-}
-
-test('glue class mirrors every engine verify-reject glue code', () => {
-  const engineGlue = engineGlueRejectCodes()
-  assert.ok(engineGlue.length >= 10)
-  for (const code of engineGlue) {
-    assert.equal(isGlueOrPreflightVerifyReject({ reasonCode: code }), true, code)
-    assert.equal(classifyKernelRejectCode(code), 'glue', code)
-  }
 })
 
 test('victim_anchor_public_or_shared is refuted unless a same-object anon 401/403 witness is bound', () => {

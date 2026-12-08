@@ -13,20 +13,22 @@
  *                             `scripts/pipeline-flags-baseline.json#pipelineFlags`. Operational config (timeouts,
  *                             budgets, caps, dirs: `OPERATIONAL_FLAG_RE`) is exempt. Comments and `*_ENV` const
  *                             identifiers are not reads. Plan M3 ratchets the baseline to `[]`.
- *   C2 unregistered_tool    — a tool literal dispatched by `executeInvestigatorAction` (`option7-tools.ts`) with no
- *                             schema in `OPTION7_PI_TOOLS` (`live-turn-driver.ts`, imported entries such as
- *                             `PROVE_HYPOTHESIS_PI_TOOL` resolved through their declaring module).
- *      unresolved_schema    — an `OPTION7_PI_TOOLS` element whose `name` cannot be statically resolved.
- *   C3 verdict_tool_orphan  — `prove_hypothesis` missing from the schema list, the dispatcher, or `prompt-views.ts`
- *                             (which must render the declaring module's `PROVE_HYPOTHESIS_PROMPT_RULE`).
+ *   The production tool surface is the coding swarm's (`src/server/engine/coding-swarm/tool-surface.ts`, C38 W3):
+ *   C2 unregistered_tool    — a tool literal dispatched by `dispatchCodingSwarmToolCall` with no schema in the static
+ *                             `CODING_SWARM_TOOLS` list (identifier elements resolved through their declaring module),
+ *                             or a host builtin dispatched by `dispatchCodingSwarmBuiltin` that the `bash` schema the
+ *                             model sees never documents.
+ *      undispatched_tool    — a `CODING_SWARM_TOOLS` schema with no `dispatchCodingSwarmToolCall` case (exhaustive).
+ *      unresolved_schema    — a `CODING_SWARM_TOOLS` / `OPTION7_PI_TOOLS` element whose `name` cannot be statically
+ *                             resolved.
+ *      undeclared_driver_tool — a provider schema the live turn driver can offer (`OPTION7_PI_TOOLS` in
+ *                             `src/server/engine/live-turn-driver.ts`) that is not a `CODING_SWARM_TOOLS` schema (a
+ *                             dead / retired tool schema can never sneak back onto a provider turn).
+ *   C3 verdict_tool_orphan  — the `kovo-prove` verdict builtin is missing from the builtin dispatcher or from the
+ *                             `bash` schema description (the only path to a kernel verdict).
  *      orphan_skill         — a `src/skills/*.md` no `src/server|worker` source references (not in `orphanSkills`).
  *      phantom_skill_tool   — a bare `snake_case(` tool call in a skill that is neither offered nor dispatched
  *                             (not in `phantomSkillToolRefs`; `ctx.*` script-SDK calls are not tool calls).
- *   C4 code_auditor_surface — the Code Auditor tool manifest (`codeAuditorToolNames`, `code-auditor-worker.ts`) must
- *                             list `emit_blueprint` as a direct, unconditional element; every name it can return
- *                             (conditional spreads included) must have a schema in `OPTION7_PI_TOOLS`; and the swarm
- *                             launch (`option7-coordinator.ts`) must build it via `assertCodeAuditorToolSurface(
- *                             codeAuditorToolNames(...))` (never a hand-built list that can silently drop a tool).
  *
  * Baseline lists only move DOWN: entries no longer present are reported as lowerable (PASS) and
  * `--update-baseline` rewrites them away; it refuses (exit 1) while any current entry is missing from the baseline.
@@ -51,25 +53,21 @@ const SOURCE_EXT_RE = /\.(?:[cm]?ts|[cm]?js)$/
 const TEST_FILE_RE = /\.(?:test|spec)\.[cm]?[jt]s$/
 const SKIP_DIRS: ReadonlySet<string> = new Set(['node_modules', 'dist', 'build', '.git', 'tests', '__tests__'])
 
-export const TOOLS_FILE = 'src/server/engine/option7-tools.ts'
-export const SCHEMA_FILE = 'src/server/engine/live-turn-driver.ts'
-export const PROMPT_FILE = 'src/server/engine/swarm-worker.ts'
+export const TOOL_SURFACE_FILE = 'src/server/engine/coding-swarm/tool-surface.ts'
+export const LIVE_DRIVER_FILE = 'src/server/engine/live-turn-driver.ts'
+export const LIVE_DRIVER_SCHEMA_CONST = 'OPTION7_PI_TOOLS'
 export const SKILLS_DIR = 'src/skills'
-export const DISPATCH_FN = 'executeInvestigatorAction'
-export const SCHEMA_CONST = 'OPTION7_PI_TOOLS'
-export const VERDICT_TOOL = 'verify_finding'
-export const VERDICT_SCHEMA_CONST = 'VERIFY_FINDING_PI_TOOL'
-export const VERDICT_PROMPT_CONST = 'VERIFY_FINDING_PROMPT_RULE'
-export const AUDITOR_FILE = 'src/server/engine/code-auditor-worker.ts'
-export const AUDITOR_MANIFEST_FN = 'codeAuditorToolNames'
-export const AUDITOR_ASSERT_FN = 'assertCodeAuditorToolSurface'
-export const AUDITOR_LAUNCH_FILE = 'src/server/engine/option7-coordinator.ts'
-export const AUDITOR_REQUIRED_TOOL = 'emit_blueprint'
+export const SCHEMA_CONST = 'CODING_SWARM_TOOLS'
+export const DISPATCH_FN = 'dispatchCodingSwarmToolCall'
+export const BUILTIN_DISPATCH_FN = 'dispatchCodingSwarmBuiltin'
+/** The tool whose schema description documents every host builtin. */
+export const SHELL_TOOL = 'bash'
+export const VERDICT_BUILTIN = 'kovo-prove'
 const SKILL_TOOL_CALL_RE = /(?<![.\w$])([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\(/g
 
 export type SeamRule =
-  | 'pipeline_flag' | 'unregistered_tool' | 'unresolved_schema' | 'verdict_tool_orphan' | 'orphan_skill' | 'phantom_skill_tool'
-  | 'code_auditor_surface' | 'missing_seam_file'
+  | 'pipeline_flag' | 'unregistered_tool' | 'undispatched_tool' | 'unresolved_schema' | 'undeclared_driver_tool'
+  | 'verdict_tool_orphan' | 'orphan_skill' | 'phantom_skill_tool' | 'missing_seam_file'
 export interface SeamViolation { readonly rule: SeamRule; readonly file: string; readonly line: number; readonly detail: string }
 export interface SeamBaseline { readonly pipelineFlags: readonly string[]; readonly orphanSkills: readonly string[]; readonly phantomSkillToolRefs: readonly string[] }
 export interface SeamReport {
@@ -79,7 +77,10 @@ export interface SeamReport {
   readonly current: SeamBaseline
   /** Baseline entries that no longer occur (lower them with `--update-baseline`). */
   readonly lowerable: SeamBaseline
-  readonly stats: { readonly flagFilesScanned: number; readonly schemaTools: number; readonly dispatchedTools: number; readonly skills: number }
+  readonly stats: {
+    readonly flagFilesScanned: number; readonly schemaTools: number; readonly dispatchedTools: number
+    readonly driverTools: number; readonly builtins: number; readonly skills: number
+  }
 }
 
 const toPosix = (p: string): string => p.split('\\').join('/')
@@ -127,7 +128,7 @@ export function listScanFiles(root: string): string[] {
   return out.sort()
 }
 
-type Resolved = { name: string } | { error: string }
+type Resolved = { name: string; description: string } | { error: string }
 
 /** Find a top-level `const <name> = <init>` initializer in a source file. */
 function findConstInit(sf: ts.SourceFile, name: string): ts.Expression | undefined {
@@ -155,9 +156,29 @@ function resolveString(ctx: SeamCtx, sfRel: string, expr: ts.Expression | undefi
   const lit = literalText(expr)
   if (lit !== null || !expr || depth > 4) return lit
   if (ts.isAsExpression(expr) || ts.isSatisfiesExpression(expr) || ts.isParenthesizedExpression(expr)) return resolveString(ctx, sfRel, expr.expression, depth + 1)
+  if (ts.isPropertyAccessExpression(expr)) {
+    const base = resolveObject(ctx, sfRel, expr.expression, depth + 1)
+    return base ? resolveString(ctx, base.file, propInit(base.obj, expr.name.text), depth + 1) : null
+  }
   if (!ts.isIdentifier(expr)) return null
   const located = locateConst(ctx, sfRel, expr.text)
   return located ? resolveString(ctx, located.file, located.init, depth + 1) : null
+}
+
+/** Resolve an expression to an object literal: inline, a local/imported const, or a property-access chain into one. */
+function resolveObject(
+  ctx: SeamCtx, sfRel: string, expr: ts.Expression | undefined, depth = 0,
+): { file: string; obj: ts.ObjectLiteralExpression } | null {
+  if (!expr || depth > 4) return null
+  const e = unwrapExpr(expr)
+  if (ts.isObjectLiteralExpression(e)) return { file: sfRel, obj: e }
+  if (ts.isIdentifier(e)) {
+    const located = locateConst(ctx, sfRel, e.text)
+    return located ? resolveObject(ctx, located.file, located.init, depth + 1) : null
+  }
+  if (!ts.isPropertyAccessExpression(e)) return null
+  const base = resolveObject(ctx, sfRel, e.expression, depth + 1)
+  return base ? resolveObject(ctx, base.file, propInit(base.obj, e.name.text), depth + 1) : null
 }
 
 function locateConst(ctx: SeamCtx, sfRel: string, name: string): { file: string; init: ts.Expression } | undefined {
@@ -171,7 +192,26 @@ function locateConst(ctx: SeamCtx, sfRel: string, name: string): { file: string;
   return from && init ? { file: from, init } : undefined
 }
 
-/** Resolve one `OPTION7_PI_TOOLS` element (inline object literal or identifier of an imported/local `Tool` const). */
+const unwrapExpr = (e: ts.Expression): ts.Expression =>
+  ts.isAsExpression(e) || ts.isSatisfiesExpression(e) || ts.isParenthesizedExpression(e) ? unwrapExpr(e.expression) : e
+const propInit = (obj: ts.ObjectLiteralExpression, key: string): ts.Expression | undefined =>
+  obj.properties.find((p): p is ts.PropertyAssignment =>
+    ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text === key)?.initializer
+
+/** Every string-literal / template text inside an expression (a `[...].join('\n')` description included). */
+function literalTexts(node: ts.Node): string {
+  const out: string[] = []
+  const visit = (n: ts.Node): void => {
+    const text = ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isTemplateHead(n)
+      || ts.isTemplateMiddle(n) || ts.isTemplateTail(n)
+    if (text) out.push(n.text)
+    ts.forEachChild(n, visit)
+  }
+  visit(node)
+  return out.join('\n')
+}
+
+/** Resolve one `CODING_SWARM_TOOLS` element (inline object literal or identifier of a local/imported tool const). */
 function resolveSchemaElement(ctx: SeamCtx, sfRel: string, el: ts.Expression): Resolved {
   let file = sfRel, obj: ts.Expression = el
   if (ts.isIdentifier(el)) {
@@ -179,11 +219,16 @@ function resolveSchemaElement(ctx: SeamCtx, sfRel: string, el: ts.Expression): R
     if (!located) return { error: `cannot locate declaration of '${el.text}'` }
     file = located.file; obj = located.init
   }
-  while (ts.isAsExpression(obj) || ts.isSatisfiesExpression(obj) || ts.isParenthesizedExpression(obj)) obj = obj.expression
+  obj = unwrapExpr(obj)
   if (!ts.isObjectLiteralExpression(obj)) return { error: `element '${el.getText().slice(0, 60)}' is not an object literal` }
-  const prop = obj.properties.find((p): p is ts.PropertyAssignment => ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text === 'name')
-  const name = prop ? resolveString(ctx, file, prop.initializer) : null
-  return name !== null ? { name } : { error: `element '${el.getText().slice(0, 60)}' has no statically resolvable name` }
+  // Provider function-tool shape (`{ type: 'function', function: { name, description } }`) or a flat `{ name }` schema.
+  const fnInit = propInit(obj, 'function')
+  const fn = fnInit ? unwrapExpr(fnInit) : undefined
+  const decl = fn && ts.isObjectLiteralExpression(fn) ? fn : obj
+  const name = resolveString(ctx, file, propInit(decl, 'name'))
+  const description = propInit(decl, 'description')
+  if (name === null) return { error: `element '${el.getText().slice(0, 60)}' has no statically resolvable name` }
+  return { name, description: description ? literalTexts(description) : '' }
 }
 
 interface SeamCtx { readonly root: string; source(rel: string): ts.SourceFile | undefined }
@@ -199,29 +244,58 @@ function makeCtx(root: string): SeamCtx {
   }
 }
 
-/** Schema tool names offered by `OPTION7_PI_TOOLS` (+ how each element resolved). */
-export function collectSchemaTools(root: string, ctx: SeamCtx = makeCtx(root)): { names: Map<string, string>; violations: SeamViolation[] } {
-  const names = new Map<string, string>(), violations: SeamViolation[] = []
-  const sf = ctx.source(SCHEMA_FILE)
-  const init = sf ? findConstInit(sf, SCHEMA_CONST) : undefined
+type SchemaList = { names: Map<string, string>; lines: Map<string, number>; violations: SeamViolation[] }
+
+/** Tool names (+ literal description text) of the static schema array `constName` declared in `file`. */
+function collectSchemaList(ctx: SeamCtx, file: string, constName: string): SchemaList {
+  const names = new Map<string, string>(), lines = new Map<string, number>(), violations: SeamViolation[] = []
+  const sf = ctx.source(file)
+  const raw = sf ? findConstInit(sf, constName) : undefined
+  const init = raw ? unwrapExpr(raw) : undefined
   if (!sf || !init || !ts.isArrayLiteralExpression(init)) {
-    violations.push({ rule: 'missing_seam_file', file: SCHEMA_FILE, line: 0, detail: `cannot find array literal '${SCHEMA_CONST}'` })
-    return { names, violations }
+    violations.push({ rule: 'missing_seam_file', file, line: 0, detail: `cannot find array literal '${constName}'` })
+    return { names, lines, violations }
   }
   for (const el of init.elements) {
-    const r = ts.isSpreadElement(el) ? { error: 'spread elements hide schema names from static review' } : resolveSchemaElement(ctx, SCHEMA_FILE, el)
-    if ('name' in r) names.set(r.name, ts.isIdentifier(el) ? el.text : 'inline')
-    else violations.push({ rule: 'unresolved_schema', file: SCHEMA_FILE, line: lineOf(sf, el), detail: `${SCHEMA_CONST}: ${r.error}` })
+    const r = ts.isSpreadElement(el)
+      ? { error: 'spread elements hide schema names from static review' }
+      : resolveSchemaElement(ctx, file, el)
+    if ('name' in r) { names.set(r.name, r.description); lines.set(r.name, lineOf(sf, el)) }
+    else violations.push({ rule: 'unresolved_schema', file, line: lineOf(sf, el), detail: `${constName}: ${r.error}` })
   }
-  return { names, violations }
+  return { names, lines, violations }
 }
 
-/** Tool literals dispatched by `executeInvestigatorAction`: `case '<tool>'` and `tool|x.tool ===/!== '<tool>'`. */
-export function collectDispatchedTools(root: string, ctx: SeamCtx = makeCtx(root)): { tools: Map<string, number>; violations: SeamViolation[] } {
+/** Schema tool names offered by `CODING_SWARM_TOOLS` (+ each tool's literal description text). */
+export function collectSchemaTools(root: string, ctx: SeamCtx = makeCtx(root)): SchemaList {
+  return collectSchemaList(ctx, TOOL_SURFACE_FILE, SCHEMA_CONST)
+}
+
+/** Provider schemas the live turn driver can offer (`OPTION7_PI_TOOLS`). */
+export function collectDriverTools(root: string, ctx: SeamCtx = makeCtx(root)): SchemaList {
+  return collectSchemaList(ctx, LIVE_DRIVER_FILE, LIVE_DRIVER_SCHEMA_CONST)
+}
+
+/** D4: every live-driver provider schema is a `CODING_SWARM_TOOLS` schema (no dead schema on a provider turn). */
+function checkDriverTools(schema: ReadonlyMap<string, string>, driver: SchemaList): SeamViolation[] {
+  const out: SeamViolation[] = []
+  for (const [tool, line] of driver.lines) {
+    if (schema.has(tool)) continue
+    const detail = `'${tool}' is offered by ${LIVE_DRIVER_SCHEMA_CONST} but is not a ${SCHEMA_CONST} schema (dead provider schema)`
+    out.push({ rule: 'undeclared_driver_tool', file: LIVE_DRIVER_FILE, line, detail })
+  }
+  return out
+}
+
+/** `case '<x>'` literals (+ `tool|x.tool ===/!== '<x>'` comparisons) inside top-level function `fnName`. */
+function collectCaseLiterals(ctx: SeamCtx, fnName: string): { tools: Map<string, number>; violations: SeamViolation[] } {
   const tools = new Map<string, number>()
-  const sf = ctx.source(TOOLS_FILE)
-  const fn = sf?.statements.find((s): s is ts.FunctionDeclaration => ts.isFunctionDeclaration(s) && s.name?.text === DISPATCH_FN)
-  if (!sf || !fn?.body) return { tools, violations: [{ rule: 'missing_seam_file', file: TOOLS_FILE, line: 0, detail: `cannot find function '${DISPATCH_FN}'` }] }
+  const sf = ctx.source(TOOL_SURFACE_FILE)
+  const fn = sf?.statements.find((s): s is ts.FunctionDeclaration => ts.isFunctionDeclaration(s) && s.name?.text === fnName)
+  if (!sf || !fn?.body) {
+    const detail = `cannot find function '${fnName}'`
+    return { tools, violations: [{ rule: 'missing_seam_file', file: TOOL_SURFACE_FILE, line: 0, detail }] }
+  }
   const isToolRef = (n: ts.Expression): boolean => (ts.isIdentifier(n) && n.text === 'tool') || (ts.isPropertyAccessExpression(n) && n.name.text === 'tool')
   const visit = (node: ts.Node): void => {
     const caseLit = ts.isCaseClause(node) ? literalText(node.expression) : null
@@ -238,94 +312,35 @@ export function collectDispatchedTools(root: string, ctx: SeamCtx = makeCtx(root
   return { tools, violations: [] }
 }
 
-/** C3a: the single verdict tool is offered, dispatched, and rendered in the prompt from the declaring module. */
-function checkVerdictTool(ctx: SeamCtx, schema: Map<string, string>, dispatched: Map<string, number>): SeamViolation[] {
-  const out: SeamViolation[] = [], push = (file: string, detail: string): void => { out.push({ rule: 'verdict_tool_orphan', file, line: 0, detail }) }
-  if (!schema.has(VERDICT_TOOL)) push(SCHEMA_FILE, `'${VERDICT_TOOL}' has no schema in ${SCHEMA_CONST}`)
-  else if (schema.get(VERDICT_TOOL) !== VERDICT_SCHEMA_CONST) push(SCHEMA_FILE, `'${VERDICT_TOOL}' schema must be the shared ${VERDICT_SCHEMA_CONST} (found ${schema.get(VERDICT_TOOL)})`)
-  if (!dispatched.has(VERDICT_TOOL)) push(TOOLS_FILE, `'${VERDICT_TOOL}' is not dispatched by ${DISPATCH_FN}`)
-  const schemaSf = ctx.source(SCHEMA_FILE), promptSf = ctx.source(PROMPT_FILE)
-  const schemaFrom = schemaSf ? importSourceOf(ctx.root, SCHEMA_FILE, schemaSf, VERDICT_SCHEMA_CONST) : undefined
-  const promptFrom = promptSf ? importSourceOf(ctx.root, PROMPT_FILE, promptSf, VERDICT_PROMPT_CONST) : undefined
-  if (!promptSf) { push(PROMPT_FILE, 'prompt view file missing'); return out }
-  if (!promptFrom) push(PROMPT_FILE, `must import ${VERDICT_PROMPT_CONST} (the '${VERDICT_TOOL}' operating rule)`)
-  else if (schemaFrom && promptFrom !== schemaFrom) push(PROMPT_FILE, `${VERDICT_PROMPT_CONST} comes from ${promptFrom} but ${VERDICT_SCHEMA_CONST} from ${schemaFrom} (one declaring module)`)
-  let used = false
-  const visit = (node: ts.Node): void => {
-    if (used || ts.isImportDeclaration(node)) return
-    if (ts.isIdentifier(node) && node.text === VERDICT_PROMPT_CONST) used = true
-    ts.forEachChild(node, visit)
-  }
-  visit(promptSf)
-  if (promptFrom && !used) push(PROMPT_FILE, `${VERDICT_PROMPT_CONST} is imported but never rendered`)
-  return out
+/** Tool literals dispatched by `dispatchCodingSwarmToolCall`. */
+export function collectDispatchedTools(root: string, ctx: SeamCtx = makeCtx(root)): { tools: Map<string, number>; violations: SeamViolation[] } {
+  return collectCaseLiterals(ctx, DISPATCH_FN)
 }
 
-/** Resolve a manifest element (`'x'`, `CONST`, or `X_TOOL.name`) to its tool name. */
-function resolveToolNameRef(ctx: SeamCtx, sfRel: string, el: ts.Expression): string | null {
-  if (ts.isPropertyAccessExpression(el) && el.name.text === 'name' && ts.isIdentifier(el.expression)) {
-    const r = resolveSchemaElement(ctx, sfRel, el.expression)
-    return 'name' in r ? r.name : null
+/** C2 (exhaustive both ways) + C3: tool cases ⊆ schemas ⊆ tool cases; every builtin (verdict included) is documented. */
+function checkToolSurface(
+  schema: ReadonlyMap<string, string>, dispatched: ReadonlyMap<string, number>, builtins: ReadonlyMap<string, number>,
+): SeamViolation[] {
+  const out: SeamViolation[] = [], file = TOOL_SURFACE_FILE
+  for (const [tool, line] of dispatched) {
+    if (schema.has(tool)) continue
+    const detail = `'${tool}' is dispatched by ${DISPATCH_FN} but has no schema in ${SCHEMA_CONST} (the model can never call it)`
+    out.push({ rule: 'unregistered_tool', file, line, detail })
   }
-  return resolveString(ctx, sfRel, el)
-}
-
-/**
- * C4: the Code Auditor manifest always exposes `emit_blueprint` (direct element), every name it may return has a
- * provider schema, and the swarm launch builds it through the resolver + completeness assertion.
- */
-function checkCodeAuditorSurface(ctx: SeamCtx, schema: ReadonlyMap<string, string>): SeamViolation[] {
-  const out: SeamViolation[] = []
-  const push = (file: string, line: number, detail: string): void => {
-    out.push({ rule: 'code_auditor_surface', file, line, detail })
+  for (const tool of schema.keys()) {
+    if (dispatched.has(tool)) continue
+    const detail = `'${tool}' is offered by ${SCHEMA_CONST} but ${DISPATCH_FN} has no case for it (hollow schema)`
+    out.push({ rule: 'undispatched_tool', file, line: 0, detail })
   }
-  const sf = ctx.source(AUDITOR_FILE)
-  const fn = sf?.statements.find(
-    (s): s is ts.FunctionDeclaration => ts.isFunctionDeclaration(s) && s.name?.text === AUDITOR_MANIFEST_FN,
-  )
-  if (!sf || !fn?.body) {
-    return [{ rule: 'missing_seam_file', file: AUDITOR_FILE, line: 0, detail: `cannot find function '${AUDITOR_MANIFEST_FN}'` }]
+  const shellDoc = schema.get(SHELL_TOOL) ?? ''
+  for (const [builtin, line] of builtins) {
+    if (shellDoc.includes(builtin)) continue
+    const where = `dispatched by ${BUILTIN_DISPATCH_FN} but the '${SHELL_TOOL}' schema never documents it`
+    out.push({ rule: 'unregistered_tool', file, line, detail: `builtin '${builtin}' is ${where} (the model can never call it)` })
   }
-  const arrays: ts.ArrayLiteralExpression[] = []
-  const visit = (node: ts.Node): void => { if (ts.isArrayLiteralExpression(node)) arrays.push(node); ts.forEachChild(node, visit) }
-  visit(fn.body)
-  // The manifest is the outermost array literal; nested arrays only live inside conditional spreads.
-  const manifest = arrays.find(a => !arrays.some(o => o !== a && o.pos <= a.pos && a.end <= o.end))
-  if (!manifest) {
-    push(AUDITOR_FILE, lineOf(sf, fn), `${AUDITOR_MANIFEST_FN} must return an array literal of tool names`)
-    return out
-  }
-  const direct = manifest.elements.filter(e => !ts.isSpreadElement(e)).map(e => resolveToolNameRef(ctx, AUDITOR_FILE, e))
-  if (!direct.includes(AUDITOR_REQUIRED_TOOL)) {
-    const detail = `${AUDITOR_MANIFEST_FN} must list '${AUDITOR_REQUIRED_TOOL}' as a direct, unconditional element`
-    push(AUDITOR_FILE, lineOf(sf, manifest), detail)
-  }
-  for (const arr of arrays) {
-    for (const el of arr.elements) {
-      if (ts.isSpreadElement(el)) continue
-      const name = resolveToolNameRef(ctx, AUDITOR_FILE, el)
-      const ref = el.getText().slice(0, 60)
-      if (name === null) push(AUDITOR_FILE, lineOf(sf, el), `${AUDITOR_MANIFEST_FN}: element '${ref}' has no statically resolvable tool name`)
-      else if (!schema.has(name)) {
-        push(AUDITOR_FILE, lineOf(sf, el), `Code Auditor tool '${name}' has no schema in ${SCHEMA_CONST} (the live driver would drop it silently)`)
-      }
-    }
-  }
-  const launch = ctx.source(AUDITOR_LAUNCH_FILE)
-  let built = false
-  const scan = (node: ts.Node): void => {
-    if (built) return
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === AUDITOR_ASSERT_FN) {
-      const arg = node.arguments[0]
-      built = arg !== undefined && ts.isCallExpression(arg) && ts.isIdentifier(arg.expression)
-        && arg.expression.text === AUDITOR_MANIFEST_FN
-    }
-    ts.forEachChild(node, scan)
-  }
-  if (launch) scan(launch)
-  if (!built) {
-    push(AUDITOR_LAUNCH_FILE, 0, `the Code Auditor launch must build its surface via ${AUDITOR_ASSERT_FN}(${AUDITOR_MANIFEST_FN}(...))`)
-  }
+  const verdict = (detail: string): void => { out.push({ rule: 'verdict_tool_orphan', file, line: 0, detail }) }
+  if (!builtins.has(VERDICT_BUILTIN)) verdict(`verdict builtin '${VERDICT_BUILTIN}' is not dispatched by ${BUILTIN_DISPATCH_FN}`)
+  if (!shellDoc.includes(VERDICT_BUILTIN)) verdict(`verdict builtin '${VERDICT_BUILTIN}' is not documented in the '${SHELL_TOOL}' schema`)
   return out
 }
 
@@ -368,13 +383,16 @@ export function checkSeamReachability(root: string = REPO_ROOT, baseline: SeamBa
     if (!allowedFlags.has(flag)) violations.push({ rule: 'pipeline_flag', file: site.file, line: site.line, detail: `new pipeline feature flag '${flag}' (Zero Pipeline Feature Flags: certify on an integration branch, never ship a default-OFF flag on main)` })
   }
   const schema = collectSchemaTools(root, ctx), dispatched = collectDispatchedTools(root, ctx)
-  violations.push(...schema.violations, ...dispatched.violations)
-  for (const [tool, line] of dispatched.tools) {
-    if (!schema.names.has(tool)) violations.push({ rule: 'unregistered_tool', file: TOOLS_FILE, line, detail: `'${tool}' is dispatched by ${DISPATCH_FN} but has no schema in ${SCHEMA_CONST} (the model can never call it)` })
+  const builtins = collectCaseLiterals(ctx, BUILTIN_DISPATCH_FN), driver = collectDriverTools(root, ctx)
+  const surfaceMissing = [...schema.violations, ...dispatched.violations, ...builtins.violations]
+  const driverMissing = driver.violations.filter(v => v.rule === 'missing_seam_file')
+  violations.push(...surfaceMissing, ...driverMissing)
+  // A missing declaration is the root cause: cross-checks against an empty side would only add noise.
+  if (!surfaceMissing.some(v => v.rule === 'missing_seam_file')) {
+    violations.push(...checkToolSurface(schema.names, dispatched.tools, builtins.tools))
+    if (driverMissing.length === 0) violations.push(...driver.violations, ...checkDriverTools(schema.names, driver))
   }
-  violations.push(...checkVerdictTool(ctx, schema.names, dispatched.tools))
-  violations.push(...checkCodeAuditorSurface(ctx, schema.names))
-  const known = new Set([...schema.names.keys(), ...dispatched.tools.keys()])
+  const known = new Set([...schema.names.keys(), ...dispatched.tools.keys(), ...builtins.tools.keys()])
   const skills = scanSkills(root, texts, known)
   const allowedOrphans = new Set(baseline.orphanSkills), allowedPhantoms = new Set(baseline.phantomSkillToolRefs)
   for (const rel of skills.orphans) if (!allowedOrphans.has(rel)) violations.push({ rule: 'orphan_skill', file: rel, line: 0, detail: 'skill file is referenced by no src/server or worker source (wire a loader or delete it)' })
@@ -382,7 +400,11 @@ export function checkSeamReachability(root: string = REPO_ROOT, baseline: SeamBa
   const current: SeamBaseline = { pipelineFlags: sortedUnique(flagSites.keys()), orphanSkills: skills.orphans, phantomSkillToolRefs: skills.phantoms }
   const gone = (base: readonly string[], now: readonly string[]): string[] => base.filter(x => !now.includes(x))
   const lowerable: SeamBaseline = { pipelineFlags: gone(baseline.pipelineFlags, current.pipelineFlags), orphanSkills: gone(baseline.orphanSkills, current.orphanSkills), phantomSkillToolRefs: gone(baseline.phantomSkillToolRefs, current.phantomSkillToolRefs) }
-  return { ok: violations.length === 0, violations, current, lowerable, stats: { flagFilesScanned: files.length, schemaTools: schema.names.size, dispatchedTools: dispatched.tools.size, skills: skills.skills.length } }
+  const stats = {
+    flagFilesScanned: files.length, schemaTools: schema.names.size, dispatchedTools: dispatched.tools.size,
+    driverTools: driver.names.size, builtins: builtins.tools.size, skills: skills.skills.length,
+  }
+  return { ok: violations.length === 0, violations, current, lowerable, stats }
 }
 
 const countOf = (b: SeamBaseline): number => b.pipelineFlags.length + b.orphanSkills.length + b.phantomSkillToolRefs.length
@@ -422,7 +444,11 @@ export function main(argv: string[] = process.argv.slice(2)): number {
   if (argv.includes('--json')) console.log(JSON.stringify(report, null, 2))
   else if (report.ok) {
     const lower = countOf(report.lowerable) > 0 ? `; ${countOf(report.lowerable)} baseline entr${countOf(report.lowerable) === 1 ? 'y' : 'ies'} lowerable (run --update-baseline): ${[...report.lowerable.pipelineFlags, ...report.lowerable.orphanSkills, ...report.lowerable.phantomSkillToolRefs].join(', ')}` : ''
-    console.log(`${TAG}: PASS (${report.stats.flagFilesScanned} files; ${report.current.pipelineFlags.length} baselined pipeline flag(s) ratcheting to 0; ${report.stats.dispatchedTools} dispatched tools ⊆ ${report.stats.schemaTools} schemas; ${report.stats.skills} skill file(s))${lower}`)
+    const { stats } = report
+    const flags = `${report.current.pipelineFlags.length} baselined pipeline flag(s) ratcheting to 0`
+    const tools = `${stats.dispatchedTools} dispatched tools = ${stats.schemaTools} schemas`
+      + ` ⊇ ${stats.driverTools} live-driver schema(s); ${stats.builtins} documented builtins`
+    console.log(`${TAG}: PASS (${stats.flagFilesScanned} files; ${flags}; ${tools}; ${stats.skills} skill file(s))${lower}`)
   } else {
     console.error(`${TAG}: FAIL — ${report.violations.length} violation(s)`)
     for (const v of report.violations) console.error(`  ${v.file}:${v.line} [${v.rule}] ${v.detail}`)
