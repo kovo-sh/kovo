@@ -342,6 +342,9 @@ interface SeamTranscriptBinding {
  * Engine transcript turns -> durable v9 turn records. An assistant turn opens one record per engine session; the tool
  * results that follow attach to it; the next turn of that session (or `flush`) commits it to the durable writer AND
  * `seam.onTurn`, so `turnsUsed` never runs ahead of the durable rows. System / user prompts are not investigator turns.
+ * A record's `turnsExecuted` is its COMMIT sequence, not its open order: concurrent sessions (and each worker's final
+ * text-only turn, which stays open until `flush`) commit out of open order, and the durable rows + `onTurn` stream
+ * must stay strictly increasing (1, 2, ...) in the order they are emitted.
  */
 function createSeamTranscript(
   st: BridgeState,
@@ -350,13 +353,17 @@ function createSeamTranscript(
   const open = new Map<string, Option7TurnRecord>()
   /** Per open assistant turn: its tool calls' parsed arguments by call id (released on commit). */
   const openCalls = new Map<string, Map<string, Record<string, unknown>>>()
+  /** Assistant turns executed (opened). */
   let turnsExecuted = 0
+  /** Assistant turns committed to the writer + `onTurn` (the emitted `turnsExecuted` sequence). */
+  let turnsCommitted = 0
   let closed = false
   const commit = (sessionId: string): void => {
     const record = open.get(sessionId)
     if (!record) return
     open.delete(sessionId)
     openCalls.delete(sessionId)
+    record.turnsExecuted = ++turnsCommitted
     if (!record.text && !record.thinking && record.entries.length === 0)
       record.text = '(no assistant text)'
     writer.recordTurn(record)
@@ -378,7 +385,7 @@ function createSeamTranscript(
         assetId,
         branchId: turn.sessionId,
         turn: turn.turnIndex,
-        turnsExecuted,
+        turnsExecuted: turnsCommitted,
         entries: [toolEntry(turn, undefined)],
       })
       return
@@ -396,7 +403,7 @@ function createSeamTranscript(
       assetId,
       branchId: turn.sessionId,
       turn: turn.turnIndex,
-      turnsExecuted,
+      turnsExecuted: 0, // assigned on commit
       ...(turn.content.trim() ? { text: turn.content } : {}),
       ...(thinking ? { thinking } : {}),
       entries: [],
