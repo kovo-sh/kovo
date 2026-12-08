@@ -6,10 +6,10 @@
     "maxFileBytes": 35840
   },
   "totals": {
-    "manifestFiles": 103,
-    "totalBytes": 2893751,
+    "manifestFiles": 104,
+    "totalBytes": 2898970,
     "over35KB": 11,
-    "over160CharLines": 477,
+    "over160CharLines": 476,
     "is2xxCopies": 0,
     "deniedStatusCopies": 0
   },
@@ -575,7 +575,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/oracle-invariants.ts": {
-      "bytes": 230427,
+      "bytes": 230424,
       "longLines": 103,
       "maxLineLength": 888,
       "is2xxCopies": 0,
@@ -616,8 +616,15 @@
       "is2xxCopies": 0,
       "deniedStatusCopies": 0
     },
+    "src/server/proof-kernel/owner-binding.ts": {
+      "bytes": 4856,
+      "longLines": 0,
+      "maxLineLength": 123,
+      "is2xxCopies": 0,
+      "deniedStatusCopies": 0
+    },
     "src/server/proof-kernel/publicness.ts": {
-      "bytes": 34966,
+      "bytes": 35338,
       "longLines": 5,
       "maxLineLength": 272,
       "is2xxCopies": 0,
@@ -631,7 +638,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/proof-receipt.ts": {
-      "bytes": 229396,
+      "bytes": 229395,
       "longLines": 91,
       "maxLineLength": 630,
       "is2xxCopies": 0,

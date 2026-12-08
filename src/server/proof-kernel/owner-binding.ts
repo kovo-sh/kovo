@@ -1,0 +1,90 @@
+/**
+ * Proof Kernel — owner binding of a cross-tenant read on an object-ID-free (self-scoped) request (R3-05).
+ *
+ * A request that addresses no object (no identifier in path, query or body, and no victim-only value named) is scoped
+ * by the caller's own session: two principals in different tenants each read THEIR OWN view of the route. A value both
+ * views carry (a member of both organizations, a seeded default row, a shared identity) is therefore never evidence that
+ * the probe read the victim's record. On such a read the victim binds ONLY through:
+ *   - a host-minted canary registered to the victim tenant (`isVictimCanary`, supplied by the caller), or
+ *   - victim write provenance: values the victim principal itself wrote through a successful mutating exchange recorded
+ *     before the probe, fresh at write time (absent from every earlier exchange), never carried by a non-victim exchange
+ *     other than the probe, and co-located in ONE probe record (at least two distinct values), so a single coincident
+ *     label/enum the probe's own rows also hold can never bind.
+ */
+
+import { hasSubstantiveJson } from '../kernel/fact-graph/predicates.ts'
+import type { ActorIdentity, ImpactStep } from '../oracle-invariants.ts'
+import { flattenJson } from './reflection.ts'
+
+export const TRIVIAL_VALUES: ReadonlySet<string> = new Set(['', '0', 'null', 'true', 'false', 'undefined'])
+
+export function deRedactIdentityValue(value: string): string {
+  return value.replace(/\[persona:([a-z0-9_.-]+):secret\]/gi, '$1').toLowerCase()
+}
+
+/** Not trivial and not a bare denial token (whitespace-insensitive). */
+export const isContentValue = (v: string): boolean => !TRIVIAL_VALUES.has(v) && hasSubstantiveJson(v.replace(/\s+/g, ''))
+export const normVal = (v: string | null | undefined): string => deRedactIdentityValue((v ?? '').trim())
+
+/** De-redacted scalar leaf values of a JSON payload (`[[indexFreePath, value]]`). */
+export const leaves = (json: unknown): [string, string][] =>
+  json && typeof json === 'object' ? [...flattenJson(json)].map(([p, v]) => [p.replace(/\[\d+\]/g, '[]'), normVal(v)]) : []
+
+/** Every value an exchange carried on the wire (request path tokens + JSON body, response JSON or text body). */
+function carried(step: ImpactStep): string[] {
+  const path = (step.pathAndQuery ?? step.route ?? '').split(/[/?&=#;]/).map(normVal)
+  const text = step.json === undefined ? [normVal(step.body)] : []
+  return [...path, ...text, ...[...leaves(step.requestJson), ...leaves(step.json)].map(([, v]) => v)]
+}
+
+/**
+ * Fresh victim-written values: content values a victim principal wrote (JSON request body) through a successful mutating
+ * exchange recorded before the probe that no earlier exchange carried, minus anything a non-victim exchange (other than
+ * the probe) carried anywhere in the transcript.
+ */
+export function victimWrittenValues(args: {
+  probe: ImpactStep
+  steps: readonly ImpactStep[]
+  isVictim: (actor: ActorIdentity) => boolean
+  isWrite: (step: ImpactStep) => boolean
+}): Set<string> {
+  const { probe, steps, isVictim, isWrite } = args
+  const probeAt = steps.indexOf(probe), prior = new Set<string>(), out = new Set<string>()
+  for (const [i, st] of steps.entries()) {
+    if (probeAt >= 0 && i >= probeAt) break
+    if (st !== probe && isVictim(st.actor) && isWrite(st)) {
+      for (const [, v] of leaves(st.requestJson)) if (isContentValue(v) && !prior.has(v)) out.add(v)
+    }
+    for (const v of carried(st)) prior.add(v)
+  }
+  for (const st of steps) if (st !== probe && !isVictim(st.actor)) for (const v of carried(st)) out.delete(v)
+  return out
+}
+
+/** Record key of a flattened JSON path: everything up to its innermost array index (`''` = the whole document). */
+const recordOf = (path: string): string => /^(.*\[\d+\])/.exec(path)?.[1] ?? ''
+
+/**
+ * Object-ID-free read binding: the probe's served payload carries a victim-tenant canary, or one record carrying at
+ * least two distinct fresh victim-written values. `excluded` drops request echoes and protocol-structure leaves.
+ */
+export function objectFreeReadBindsVictim(args: {
+  probe: ImpactStep
+  written: ReadonlySet<string>
+  isVictimCanary: (value: string) => boolean
+  excluded: (path: string, value: string) => boolean
+}): boolean {
+  const { probe, written, isVictimCanary, excluded } = args
+  if (!probe.json || typeof probe.json !== 'object') return isVictimCanary(normVal(probe.body))
+  const perRecord = new Map<string, Set<string>>()
+  for (const [path, raw] of flattenJson(probe.json)) {
+    const v = normVal(raw)
+    if (!isContentValue(v) || excluded(path, v)) continue
+    if (isVictimCanary(v)) return true
+    if (!written.has(v)) continue
+    const rec = recordOf(path), seen = perRecord.get(rec) ?? new Set<string>()
+    perRecord.set(rec, seen.add(v))
+    if (seen.size > 1) return true
+  }
+  return false
+}

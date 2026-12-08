@@ -38,7 +38,7 @@ describe('hos-restore: read-only GraphQL classification', () => {
     const actor = (handle: string, role: ActorIdentity['role'], tenant: string): ActorIdentity => ({
       handle, role, tenant, auth: 'bearer', sameSite: null,
     })
-    const graphqlQuery = { query: 'query($id: ID!){ user(id: $id){ id tenantId invoices { id memo } } }' }
+    const graphqlQuery = { query: 'query($id: ID!){ user(id: $id){ id tenantId invoices { id memo } } }', variables: { id: 'u-owner' } }
     const body = JSON.stringify({ data: { user: { id: 'u-owner', tenantId: 'tenant-a', invoices: [{ id: '7', memo: 'renewal' }] } } })
     const step = (id: string, arm: 'control' | 'probe', handle: string, role: ActorIdentity['role'], tenant: string): ImpactStep => ({
       id, arm, method: 'POST', route: '/graphql', status: 200,
