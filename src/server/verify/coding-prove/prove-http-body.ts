@@ -1,21 +1,40 @@
 /**
  * In-memory `kovo.http` request bodies for `CodingProveHost` (`layer: verify`): `multipart` form-data and
- * `bodyBase64`. Strictly in-memory: part values come only from the script (`value` text or `base64` bytes); there
- * is no file-path form and the host filesystem is never read.
+ * `bodyBase64`. Strictly in-memory: part values come only from the script (`value` / `content` text or `base64` /
+ * `contentBase64` bytes); file-path forms (`filePath` key, `@/path` value) fail closed as `sandbox_api_misuse` and
+ * the host filesystem is never read.
  *
- * Bodies are built as bytes, bounded by `PROVE_SCRIPT_IO_BUDGETS.requestBodyBytes`, and carried on the brokered
- * transport's text body. The runtime HTTP port (`RuntimeHttpRequest.body`) and the broker egress are UTF-8 text
- * end to end, so bytes that are valid UTF-8 travel byte-exact; any other byte sequence fails closed BEFORE the wire
- * (`binary_body_requires_byte_transport`) instead of being silently re-encoded.
+ * Every shape is bounded by `PROVE_SCRIPT_IO_BUDGETS.requestBodyBytes` and parsed through one path. Binary payloads
+ * ride the brokered byte transport as structured `multipartParts` (`buildMultipartParts`) or canonical `bodyBase64`
+ * (`canonicalBodyBase64`), so non-UTF-8 bytes are sent as raw `Buffer`s. The legacy text-body projection
+ * (`wireTextOfBytes`) is byte-exact for valid UTF-8 and fails closed (`binary_body_requires_byte_transport`) on
+ * anything else instead of silently re-encoding.
  */
 import { createHash, randomBytes } from 'node:crypto'
 import { PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 
-/** One `multipart` part: text `value` XOR binary `base64`, optional `filename` / `contentType`. */
+/**
+ * One `multipart` part: text `value` (alias `content`) XOR binary `base64` (alias `contentBase64`), optional
+ * `filename` / `contentType`. File-path forms (`filePath` key, curl-style `@/path` value) fail closed.
+ */
 export interface ProveMultipartPart {
   readonly name: string
   readonly value?: string
+  readonly content?: string
   readonly base64?: string
+  readonly contentBase64?: string
+  readonly filename?: string
+  readonly contentType?: string
+}
+
+/**
+ * Structured wire part for the brokered byte transport (`multipartParts`): text `value` XOR canonical
+ * `contentBase64`, carried as raw `Buffer` bytes end to end (never UTF-8 re-encoded).
+ */
+export interface ProveMultipartWirePart {
+  readonly name: string
+  readonly value?: string
+  readonly contentBase64?: string
   readonly filename?: string
   readonly contentType?: string
 }
@@ -30,15 +49,19 @@ export class ProveHttpBodyError extends TypeError {
   }
 }
 
+const TEXT_KEYS = ['value', 'content'] as const
+const BYTE_KEYS = ['base64', 'contentBase64'] as const
 const PART_KEYS: ReadonlySet<string> = new Set([
   'name',
-  'value',
-  'base64',
+  ...TEXT_KEYS,
+  ...BYTE_KEYS,
   'filename',
   'contentType',
 ])
 const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/
 const HEADER_BREAK_RE = /[\r\n\0]/
+/** Curl-style `@<path>` file reference: the sandbox never reads the host filesystem. */
+const FILE_REF_RE = /^@(?:~?\/|\.{1,2}\/|[A-Za-z]:[\\/])/
 const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 function isPlainObject(val: unknown): val is Record<string, unknown> {
@@ -70,44 +93,80 @@ function headerText(value: unknown, field: string): string {
 /** RFC 7578 quoted-string parameter: the quote is percent-encoded (as browsers do). */
 const quoteParam = (value: string): string => `"${value.replace(/"/g, '%22')}"`
 
-function partBytes(raw: unknown, index: number): { readonly head: string; readonly body: Buffer } {
-  if (!isPlainObject(raw)) {
-    throw new ProveHttpBodyError('invalid_multipart', `multipart[${index}] must be an object`)
-  }
+/** One validated part: the single parse path behind both the byte body and the structured wire parts. */
+interface ParsedPart {
+  readonly name: string
+  readonly filename: string | undefined
+  readonly contentType: string | undefined
+  readonly text: string | undefined
+  readonly bytes: Buffer
+}
+
+function fileRefMisuse(field: string): ProveHttpBodyError {
+  return new ProveHttpBodyError(
+    'sandbox_api_misuse',
+    `${field} is a file-path reference; parts are in-memory only (pass "value" text or "base64" bytes)`,
+  )
+}
+
+function parsePart(raw: unknown, index: number): ParsedPart {
+  const at = `multipart[${index}]`
+  if (!isPlainObject(raw)) throw new ProveHttpBodyError('invalid_multipart', `${at} must be an object`)
   for (const key of Object.keys(raw)) {
+    if (key === 'filePath') throw fileRefMisuse(`${at}.${key}`)
     if (!PART_KEYS.has(key)) {
       throw new ProveHttpBodyError(
         'invalid_multipart',
-        `multipart[${index}].${key} is not supported (in-memory parts only: ${[...PART_KEYS].join(', ')})`,
+        `${at}.${key} is not supported (in-memory parts only: ${[...PART_KEYS].join(', ')})`,
       )
     }
   }
-  const name = headerText(raw['name'], `multipart[${index}].name`)
-  const hasValue = raw['value'] !== undefined
-  const hasBase64 = raw['base64'] !== undefined
-  if (hasValue === hasBase64) {
+  const name = headerText(raw['name'], `${at}.name`)
+  const given = [...TEXT_KEYS, ...BYTE_KEYS].filter(k => raw[k] !== undefined)
+  if (given.length !== 1) {
     throw new ProveHttpBodyError(
       'invalid_multipart',
-      `multipart[${index}] needs exactly one of "value" (text) or "base64" (bytes)`,
+      `${at} needs exactly one of "value" | "content" (text) or "base64" | "contentBase64" (bytes)`,
     )
   }
-  if (hasValue && typeof raw['value'] !== 'string') {
-    throw new ProveHttpBodyError('invalid_multipart', `multipart[${index}].value must be a string`)
+  const key = given[0]!
+  const isText = (TEXT_KEYS as readonly string[]).includes(key)
+  let text: string | undefined
+  if (isText) {
+    if (typeof raw[key] !== 'string') {
+      throw new ProveHttpBodyError('invalid_multipart', `${at}.${key} must be a string`)
+    }
+    text = raw[key] as string
+    if (FILE_REF_RE.test(text)) throw fileRefMisuse(`${at}.${key}`)
   }
-  const body = hasValue
-    ? Buffer.from(raw['value'] as string, 'utf8')
-    : decodeStrictBase64(raw['base64'], `multipart[${index}].base64`)
-  let disposition = `form-data; name=${quoteParam(name)}`
-  if (raw['filename'] !== undefined) {
-    disposition += `; filename=${quoteParam(headerText(raw['filename'], `multipart[${index}].filename`))}`
-  }
+  const bytes = isText ? Buffer.from(text!, 'utf8') : decodeStrictBase64(raw[key], `${at}.${key}`)
+  const filename =
+    raw['filename'] !== undefined ? headerText(raw['filename'], `${at}.filename`) : undefined
+  const contentType =
+    raw['contentType'] !== undefined
+      ? headerText(raw['contentType'], `${at}.contentType`)
+      : filename !== undefined || !isText
+        ? 'application/octet-stream'
+        : undefined
+  return { name, filename, contentType, text, bytes }
+}
+
+function partHead(p: ParsedPart): string {
+  let disposition = `form-data; name=${quoteParam(p.name)}`
+  if (p.filename !== undefined) disposition += `; filename=${quoteParam(p.filename)}`
   const lines = [`Content-Disposition: ${disposition}`]
-  if (raw['contentType'] !== undefined) {
-    lines.push(`Content-Type: ${headerText(raw['contentType'], `multipart[${index}].contentType`)}`)
-  } else if (raw['filename'] !== undefined || hasBase64) {
-    lines.push('Content-Type: application/octet-stream')
+  if (p.contentType !== undefined) lines.push(`Content-Type: ${p.contentType}`)
+  return lines.join('\r\n')
+}
+
+function parseParts(parts: unknown): readonly ParsedPart[] {
+  if (!Array.isArray(parts) || parts.length === 0) {
+    throw new ProveHttpBodyError(
+      'invalid_multipart',
+      'multipart must be a non-empty array of parts',
+    )
   }
-  return { head: lines.join('\r\n'), body }
+  return parts.map((p, i) => parsePart(p, i))
 }
 
 function assertBodyBound(bytes: number): void {
@@ -125,13 +184,7 @@ export function buildMultipartBody(parts: unknown): {
   readonly bytes: Buffer
   readonly contentType: string
 } {
-  if (!Array.isArray(parts) || parts.length === 0) {
-    throw new ProveHttpBodyError(
-      'invalid_multipart',
-      'multipart must be a non-empty array of parts',
-    )
-  }
-  const built = parts.map((p, i) => partBytes(p, i))
+  const built = parseParts(parts).map(p => ({ head: partHead(p), body: p.bytes }))
   assertBodyBound(built.reduce((n, p) => n + p.body.length + p.head.length, 0))
   const boundary = `----KovoFormBoundary${randomBytes(12).toString('hex')}`
   const needle = Buffer.from(`--${boundary}`, 'latin1')
@@ -153,6 +206,38 @@ export function buildMultipartBody(parts: unknown): {
   const bytes = Buffer.concat(chunks)
   assertBodyBound(bytes.length)
   return { bytes, contentType: `multipart/form-data; boundary=${boundary}` }
+}
+
+/**
+ * Structured `multipartParts` for the brokered byte transport: text parts keep `value`, binary parts carry canonical
+ * `contentBase64` (PNG / JPEG / PDF / ZIP bytes travel as raw `Buffer`s, never through a UTF-8 text body). The broker
+ * owns the boundary; the bound covers every part's bytes.
+ */
+export function buildMultipartParts(parts: unknown): readonly ProveMultipartWirePart[] {
+  const parsed = parseParts(parts)
+  assertBodyBound(parsed.reduce((n, p) => n + p.bytes.length + partHead(p).length, 0))
+  return Object.freeze(
+    parsed.map(p =>
+      Object.freeze({
+        name: p.name,
+        ...(p.text !== undefined ? { value: p.text } : { contentBase64: p.bytes.toString('base64') }),
+        ...(p.filename !== undefined ? { filename: p.filename } : {}),
+        ...(p.contentType !== undefined ? { contentType: p.contentType } : {}),
+      }),
+    ),
+  )
+}
+
+/**
+ * Canonical, bounded, non-empty `bodyBase64` for the brokered byte transport (the broker sends it verbatim as
+ * `Buffer` bytes, so arbitrary non-UTF-8 payloads arrive byte-exact).
+ */
+export function canonicalBodyBase64(text: unknown): string {
+  const bytes = decodeBodyBase64(text)
+  if (bytes.length === 0) {
+    throw new ProveHttpBodyError('invalid_base64', 'bodyBase64 must decode to at least one byte')
+  }
+  return bytes.toString('base64')
 }
 
 /** Decode a `bodyBase64` request body (bounded). */

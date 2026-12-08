@@ -42,6 +42,12 @@ export interface CodingProveWsInput {
   readonly initMessage?: unknown
   /** GraphQL: query string or `{ query, variables?, operationName? }`; raw: frame text / JSON value. */
   readonly subscribeMessage?: unknown
+  /** Raw protocol only: extra ordered frames sent after `initMessage` / `subscribeMessage` (multi-frame flows). */
+  readonly messages?: readonly unknown[]
+  /** Upgrade request headers (scope, `Origin` and persona auth stay host-owned). */
+  readonly headers?: Readonly<Record<string, string>>
+  /** Script-declared differential role label (`anon` / `control` / `probe`), recorded with the exchange. */
+  readonly role?: string
   readonly untilFirstNext?: boolean
   readonly timeoutMs?: number
 }
@@ -66,6 +72,67 @@ export class ProveWsRequestError extends Error {
   }
 }
 
+const KOVO_WS_FIELDS =
+  'url, protocol?, headers?, initMessage?, subscribeMessage?, messages?: unknown[], role?, untilFirstNext?, timeoutMs?'
+export const KOVO_WS_USAGE = `kovo.ws(persona, url | { ${KOVO_WS_FIELDS} }) or kovo.ws({ persona?, ${KOVO_WS_FIELDS} })`
+
+function isPlainRecord(val: unknown): val is Record<string, unknown> {
+  return val !== null && typeof val === 'object' && !Array.isArray(val)
+}
+
+function wsMisuse(problem: string): ProveWsRequestError {
+  return new ProveWsRequestError('invalid_request', `kovo.ws: ${problem}. Usage: ${KOVO_WS_USAGE}`)
+}
+
+/**
+ * Accept `kovo.ws(persona, urlOrReq)` and `kovo.ws({ persona?, url, ... })` (symmetric with `kovo.http`), returning
+ * one validated request. Misuse fails closed with the exact usage signature before anything is planned or sent.
+ */
+export function normalizeProveWsCall(first: unknown, second?: unknown): CodingProveWsInput {
+  let raw: Record<string, unknown>
+  if (typeof first === 'string') {
+    if (typeof second === 'string') raw = { url: second, persona: first }
+    else if (isPlainRecord(second)) {
+      if (second['persona'] !== undefined && second['persona'] !== first) {
+        throw wsMisuse('persona given twice with different values')
+      }
+      raw = { ...second, persona: first }
+    } else throw wsMisuse('second argument must be a url string or a request object')
+  } else if (isPlainRecord(first) && second === undefined) {
+    raw = first
+  } else {
+    throw wsMisuse('expected (persona, req) or a single request object')
+  }
+  if (typeof raw['url'] !== 'string' || raw['url'].trim().length === 0) {
+    throw wsMisuse('url must be a non-empty string')
+  }
+  for (const key of ['persona', 'protocol', 'role'] as const) {
+    if (raw[key] !== undefined && typeof raw[key] !== 'string') throw wsMisuse(`"${key}" must be a string`)
+  }
+  if (raw['messages'] !== undefined && !Array.isArray(raw['messages'])) {
+    throw wsMisuse('"messages" must be an array of frames')
+  }
+  const rawHeaders = raw['headers']
+  if (rawHeaders !== undefined && !isPlainRecord(rawHeaders)) throw wsMisuse('"headers" must be a plain object')
+  const headers = rawHeaders
+    ? Object.freeze(Object.fromEntries(Object.entries(rawHeaders).map(([k, v]) => [k, String(v)])))
+    : undefined
+  const str = (key: 'persona' | 'protocol' | 'role') =>
+    typeof raw[key] === 'string' ? { [key]: raw[key] } : {}
+  return Object.freeze({
+    url: raw['url'],
+    ...str('persona'),
+    ...str('protocol'),
+    ...str('role'),
+    ...(raw['initMessage'] !== undefined ? { initMessage: raw['initMessage'] } : {}),
+    ...(raw['subscribeMessage'] !== undefined ? { subscribeMessage: raw['subscribeMessage'] } : {}),
+    ...(typeof raw['untilFirstNext'] === 'boolean' ? { untilFirstNext: raw['untilFirstNext'] } : {}),
+    ...(typeof raw['timeoutMs'] === 'number' ? { timeoutMs: raw['timeoutMs'] } : {}),
+    ...(headers !== undefined ? { headers } : {}),
+    ...(Array.isArray(raw['messages']) ? { messages: Object.freeze([...raw['messages']]) } : {}),
+  })
+}
+
 function frameText(value: unknown): string {
   return typeof value === 'string' ? value : JSON.stringify(value)
 }
@@ -79,6 +146,12 @@ function graphqlPlanOf(
     throw new ProveWsRequestError(
       'invalid_request',
       'kovo.ws: initMessage is host-owned for GraphQL dialects (persona auth rides the upgrade headers)',
+    )
+  }
+  if (input.messages !== undefined && input.messages.length > 0) {
+    throw new ProveWsRequestError(
+      'invalid_request',
+      'kovo.ws: messages[] is raw-protocol only (GraphQL dialect frames are host-owned)',
     )
   }
   const sub = input.subscribeMessage
@@ -107,19 +180,30 @@ function graphqlPlanOf(
   }
 }
 
+/** Caller upgrade headers with mint handles resolved; the broker still enforces its forbidden-caller-header policy. */
+function headersOf(
+  raw: CodingProveWsInput['headers'],
+  resolve: (text: string) => string,
+): { readonly headers: Record<string, string> } | null {
+  if (raw === undefined) return null
+  if (!isPlainRecord(raw)) throw wsMisuse('"headers" must be a plain object')
+  const entries = Object.entries(raw)
+  if (entries.length === 0) return null
+  return { headers: Object.fromEntries(entries.map(([k, v]) => [k, resolve(String(v))])) }
+}
+
 /**
  * Plan one brokered WebSocket request: resolve against the target origin, map `ws(s):` onto the HTTP
  * scope origin, refuse anything outside `allowedOrigins`, and pin a same-origin `Origin` header.
- * `resolve` substitutes host mint handles into outbound frames (identity for RPC callers).
+ * `resolve` substitutes host mint handles into outbound frames (identity for RPC callers). The request is first
+ * validated through `normalizeProveWsCall` (the one `kovo.ws` call-shape path).
  */
 export function planProveWebsocket(
-  input: CodingProveWsInput,
+  call: CodingProveWsInput,
   scope: { readonly targetOrigin: string; readonly allowedOrigins: ReadonlySet<string> },
   resolve: (text: string) => string,
 ): BrokerWebsocketRequest {
-  if (!input || typeof input !== 'object' || typeof input.url !== 'string') {
-    throw new ProveWsRequestError('invalid_request', 'kovo.ws requires a request object with a url')
-  }
+  const input = normalizeProveWsCall(call)
   const url = new URL(resolve(input.url), scope.targetOrigin)
   if (url.protocol === 'ws:') url.protocol = 'http:'
   else if (url.protocol === 'wss:') url.protocol = 'https:'
@@ -137,6 +221,7 @@ export function planProveWebsocket(
     origin: url.origin,
     pathAndQuery: `${url.pathname}${url.search}`,
     originHeader: url.origin,
+    ...(headersOf(input.headers, resolve) ?? {}),
     ...(persona && persona !== 'anonymous' ? { persona } : {}),
     ...(typeof input.timeoutMs === 'number' &&
     Number.isFinite(input.timeoutMs) &&
@@ -147,7 +232,7 @@ export function planProveWebsocket(
   if (isGraphqlWsDialect(input.protocol)) {
     return { ...base, graphqlSubscription: graphqlPlanOf(input.protocol, input, resolve) }
   }
-  const sendMessages = [input.initMessage, input.subscribeMessage]
+  const sendMessages = [input.initMessage, input.subscribeMessage, ...(input.messages ?? [])]
     .filter(m => m !== undefined)
     .map(m => resolve(frameText(m)))
   return {
