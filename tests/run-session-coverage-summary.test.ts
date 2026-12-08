@@ -200,9 +200,7 @@ test('closeRunSession persists coverageSummary in reports.body, exports its coun
   }
   const frontier = new FrontierStore({ db: storage.client, runId })
   frontier.put(item({ itemKey: 'settled-1', status: 'confirmed', features: { settledTier: 1 } }))
-  frontier.put(
-    item({ itemKey: 'blocked-1', status: 'blocked_missing_prereq', attempts: 1 }),
-  )
+  frontier.put(item({ itemKey: 'blocked-1', status: 'blocked_missing_prereq', attempts: 1 }))
   frontier.put(item({ itemKey: 'transient-1', status: 'transient_error', attempts: 3 }))
   frontier.put(item({ itemKey: 'open-1', status: 'queued', attempts: 2 }))
   frontier.put(item({ itemKey: 'open-2', status: 'queued' }))

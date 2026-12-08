@@ -340,7 +340,9 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
       throw new Error('coverage obligation signature has no exact key')
     if (result !== 'added') return minted
     // Resumed state: blocked rows get one retry in the resumed run (same rule as `hydrateFromSnapshot`).
-    const obligation = resumed ? { ...minted, outcome: resumed.outcome, attempts: resumed.attempts } : minted
+    const obligation = resumed
+      ? { ...minted, outcome: resumed.outcome, attempts: resumed.attempts }
+      : minted
     this.obligations.set(key, obligation)
     if (obligation.outcome === 'blocked_missing_prereq') this.blockedAt.set(key, -1)
     this.progress()
