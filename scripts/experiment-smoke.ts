@@ -7,6 +7,7 @@
  *        [--telemetry-json <path>] [--no-llm] [--dry-run] [--json] [--window-ms <ms>] [--budget-usd <usd>]
  *        [--data-dir <dir>] [--repo-dir <dir>] [--surface-mode minimal|accelerated] [--surface-dir <dir>]
  *        [--since-ref <git-ref>] [--variant-leads <ghsa-variant-leads.json>] [--coverage-dir <dir>]
+ *        [--profile-filter <substr>]  (narrow the `--data-dir` priority pool; default: every enabled profile)
  *
  * Six structural plumbing invariants — never recall — evaluated by the pure `evaluateSmokeLiveness`:
  *   1. process_clean_exit             exitCode === 0 && uncaughtErrors === 0 (no crash, hang, unhandled egress denial);
@@ -281,6 +282,8 @@ export interface SmokeOptions {
   variantLeadsPath: string | null
   /** Per-cell coverage ledger snapshot dir: resumed from when present, rewritten after a non-aborted run. */
   coverageDir: string | null
+  /** Optional name/model/endpoint narrowing of the `--data-dir` priority pool; `null` = full enabled pool. */
+  profileFilter: string | null
 }
 
 export function parseSmokeArgs(argv: readonly string[]): SmokeOptions {
@@ -305,6 +308,7 @@ export function parseSmokeArgs(argv: readonly string[]): SmokeOptions {
     sinceRef: null,
     variantLeadsPath: null,
     coverageDir: null,
+    profileFilter: null,
   }
   const value = (i: number, flag: string): string => {
     const v = argv[i + 1]
@@ -338,6 +342,7 @@ export function parseSmokeArgs(argv: readonly string[]): SmokeOptions {
     else if (a === '--since-ref') opts.sinceRef = value(i++, a)
     else if (a === '--variant-leads') opts.variantLeadsPath = resolve(value(i++, a))
     else if (a === '--coverage-dir') opts.coverageDir = resolve(value(i++, a))
+    else if (a === '--profile-filter') opts.profileFilter = value(i++, a)
     else if (a === '--surface-mode') {
       const mode = value(i++, a)
       if (!SURFACE_MODES.includes(mode as SurfaceMode))
@@ -600,6 +605,7 @@ async function microRun(
     | 'variantLeadsPath'
     | 'transcriptDir'
     | 'coverageDir'
+    | 'profileFilter'
   >,
   twin: boolean,
   signal: AbortSignal,
@@ -622,6 +628,7 @@ async function microRun(
     budgetUsd,
     dataDir: opts.dataDir,
     repoDir: opts.repoDir,
+    ...(opts.profileFilter !== null ? { profileFilter: opts.profileFilter } : {}),
     transcript,
     ...(coverageFile !== null && existsSync(coverageFile)
       ? { coverageResume: JSON.parse(readFileSync(coverageFile, 'utf8')) as unknown }

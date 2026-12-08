@@ -1,4 +1,4 @@
-/** V10-P2 cross-tenant canary-taint oracle: pure fail-closed proof verifier. */
+/** V10-P2 cross-tenant canary-taint oracle (pure, fail-closed). */
 import {
   canonicalArgShape, graphqlCollectionSelectionMatches, type ProtocolTransport,
 } from '../../protocol/operation-ir.ts'
@@ -15,7 +15,7 @@ import {
 } from './tenancy-secondary-fk.ts'
 import {
   PUBLIC_TENANTS, ambiguousTarget, boundedContains, buildOracleFactGraph, isAnonExchange, isDeniedOrNotFoundFact,
-  isEffectiveGrant, isNamedTenant, isShareOrGrantFact, normStr, oracleFactId, requestContainsLiteral, sameConcreteTarget,
+  isEffectiveGrant, isNamedTenant, isShareOrGrantFact, normStr, oracleFactId, priorRunGrantVeto, requestContainsLiteral, sameConcreteTarget,
   serverDefaultedEnums, stableJson, type OracleExchangeLike,
 } from './tenancy-visibility.ts'
 import { evaluateBoundaryWitness } from './boundary-witness.ts'
@@ -23,7 +23,8 @@ import { createdObjectIdForProbe } from './tenancy-created-id.ts'
 import { assessPeerIsolation, assessPeerTier, assessUnauthClaim, assessUnauthPrivateWitness } from './tenancy-peer-unauth.ts'
 import { walkJsonLeaves } from '../wire-leaves.ts'
 import {
-  canaryOwnershipVeto, deleteParentFk, innermostCanaryObjectId, objectBoundCanary, responseLeaf, subtreeContainsCanary, tenantContextSwap, victimCanaryDeleted,
+  canaryOwnershipVeto, deleteParentFk, hasQueryConflict, innermostCanaryObjectId, objectBoundCanary, responseLeaf, subtreeContainsCanary,
+  tenantContextSwap, victimCanaryDeleted,
 } from './tenancy-context-swap.ts'
 
 export type TenancyCanaryMode = 'read' | 'write' | 'delete' | 'secondary_fk_write'
@@ -47,6 +48,7 @@ export interface TenancyCanaryInput {
   readonly controlExchanges?: readonly TenancyCanaryExchange[]
   readonly anonExchanges?: readonly TenancyCanaryExchange[]
   readonly transcript?: readonly TenancyCanaryExchange[]
+  readonly priorRunGrants?: readonly TenancyCanaryExchange[] // R305: run-wide, pre-probe
   readonly peerIsolation?: boolean // same-tenant peer claim
 }
 export interface TenancyCanaryEvidence {
@@ -104,7 +106,7 @@ function stripVoidArgs(args: Readonly<Record<string, unknown>>): Record<string, 
   }
   return out
 }
-/** Canonical arg leaves (`walkJsonLeaves`, fail-closed past its bounds; env keys skipped). */
+/** Canonical arg leaves (`walkJsonLeaves`, fail-closed past bounds; env keys skipped). */
 function collectArgLeaves(node: unknown, out: Map<string, { k: string; v: string }>): boolean {
   const walk = walkJsonLeaves(node, { maxDepth: 6, maxLeaves: 256, maxArrayItems: 64, onOverflow: 'fail', sortKeys: true, skipKey: isEnvKey })
   if (!walk.ok) return false
@@ -127,15 +129,6 @@ function argsAlignedForCollection(
 }
 const tenantArgSwap = (p: Readonly<Record<string, unknown>>, b: Readonly<Record<string, unknown>>, vT: string, aT: string): number =>
   !argsAlignedForCollection(p, b, vT, aT) ? -1 : stableJson(stripVoidArgs(p)) === stableJson(stripVoidArgs(b)) ? 0 : 1
-function hasQueryConflict(ex: TenancyCanaryExchange): boolean {
-  const qi = ex.path.indexOf('?'); if (qi < 0) return false
-  const seen = new Set<string>()
-  for (const [k, v] of new URLSearchParams(ex.path.slice(qi + 1).split('#')[0])) {
-    if (seen.has(k) || (ex.query && Object.hasOwn(ex.query, k) && ex.query[k] !== v)) return true
-    seen.add(k)
-  }
-  return false
-}
 export function isCanonicalUnfilteredReadSingle(
   ex: TenancyCanaryExchange, fact: FactExchange, forbiddenTokens: readonly string[],
 ): boolean {
@@ -145,7 +138,7 @@ export function isCanonicalUnfilteredReadSingle(
   if (sels === null || sels.some(v => forbiddenTokens.some(tok => tok.length > 0 && (v === tok || boundedContains(v, tok))))) return false
   return !hasNarrowingArgs(fact.args)
 }
-/** IR check: victim setup & attacker baseline are canonical, unfiltered, shape-matched collection reads. */
+/** IR: victim setup & attacker baseline are canonical unfiltered shape-matched collection reads. */
 export function isCanonicalUnfilteredCollectionRead(opts: {
   readonly victimEx: TenancyCanaryExchange; readonly victimFact: FactExchange
   readonly attackerEx: TenancyCanaryExchange; readonly attackerFact: FactExchange
@@ -230,7 +223,7 @@ function verifyBaselineAttribution(
   return okT || okP ? null : 'baseline_victim_marker_absent'
 }
 
-/** BH4-03: canonical unfiltered collection/search read whose data binds the seed canary to the victim object. */
+/** BH4-03: canonical unfiltered collection read binding the seed canary to the victim object. */
 function isSeedCollectionProbe(
   probe: TenancyCanaryExchange, pf: FactExchange, victimId: string, canary: string, gqlPartial: unknown,
 ): boolean {
@@ -259,6 +252,10 @@ function findDeniedControl(
 }
 
 export function evaluateTenancyCanary(input: TenancyCanaryInput): TenancyCanaryVerdict {
+  const v = canaryCore(input)
+  return priorRunGrantVeto(input, v, v.evidence.victimTenant, { interveningShareFree: false })
+}
+function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
   const reject = (mode: TenancyCanaryMode | 'unknown', rejectedBy: string, reason: string,
     transport: ProtocolTransport | 'unknown' = 'unknown', operationKey: string | null = null, ev?: Partial<TenancyCanaryEvidence>,
   ): TenancyCanaryVerdict => ({
@@ -355,7 +352,7 @@ export function evaluateTenancyCanary(input: TenancyCanaryInput): TenancyCanaryV
   if (!anchorOk) return fail('victim_anchor_unverified', 'victim anchor unverified', ev)
   const uc = unauth && assessUnauthClaim(anchor, anchorFact, probe, probeFact, input)
   if (uc) return fail(uc, 'unauth', ev)
-  // R3-05 W10: non-echoing creates bind their created id (tenancy-created-id.ts).
+  // W10: non-echoing creates bind their created id (tenancy-created-id.ts).
   const victimId = isBaseline ? input.victimCanary : innermostCanaryObjectId(stripErrorSubtrees(responseLeaf(anchorFact)), input.victimCanary)
     ?? (mode === 'read' && !peer && !unauth ? createdObjectIdForProbe(anchorFact, probe, probeFact, input.victimCanary) : null)
   const team = (mode === 'read' && !isBaseline && !peer && !unauth && serverDefaultedEnums(graph, pending, anchorFact, probeFact, anchor)) || null
@@ -411,7 +408,7 @@ export function evaluateTenancyCanary(input: TenancyCanaryInput): TenancyCanaryV
     for (const ex of attPool) {
       const ek = oracleFactId(ex); if (seen.has(ek) || ek === probeKey) continue; seen.add(ek)
       const ef = graph.exchangesById.get(ek); if (!ef || sameConcreteTarget(ef, probeFact)) continue
-      // BH4-04: post-probe crawls never veto, except the probe's REST parent collection.
+      // BH4-04: post-probe crawls never veto, except the probe's REST parent.
       if (ex.seq! > probe.seq! && !(ef.transport === 'rest' && ef.pathTemplate === probeFact.pathTemplate.replace(/\/[^/]+\/?$/, ''))) continue
       if (!isAnonExchange(ex) && normStr(ex.actorTenant) === attackerTenant && ef.isReadOperation && isHttp2xx(ef.status)
         && (rawResponseContainsCanary(ex, victimId) || dataPayloadContainsCanary(ex, ef, victimId))) {

@@ -138,6 +138,7 @@ export interface SettleKernelVerdictInput {
   readonly emit?: (event: SettleKernelEvent) => void
   /** Fresh diagnostic KIS sink per tenancy / RBAC kernel evaluation (feeds the C19 review-lead tap); never alters a verdict. */
   readonly kisSink?: () => V11KisSink | undefined
+  readonly runLog?: HostFactLog // R305-GRANT-01: run-wide sibling-worker log, all before the replayed probe
 }
 
 export interface KernelVerdictConfirmed {
@@ -380,6 +381,7 @@ function judgeLiveRound(
     mode: secondaryFk ? 'secondary_fk_write' : replay.mode,
     personas: input.personas,
     recordedExchanges: withRoundRscJson(round, buildRecordedExchangesFromFactLog(round.factLog)),
+    ...(input.runLog && { priorRunExchanges: buildRecordedExchangesFromFactLog(input.runLog) }),
     scopedMintLedger: round.mintLedger,
     // The RBAC path attributes its mutation readback marker from the host mint ledger: the round's own mints only.
     hostMintLedger: round.mintLedger,

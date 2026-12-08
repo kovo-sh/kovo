@@ -370,6 +370,11 @@ on_leg_signal() { # <signal> <exit code>
   trap - INT TERM
   for name in "${!LEG_PID[@]}"; do kill -TERM -- "-${LEG_PID[$name]}" 2>/dev/null || true; done
   wait 2>/dev/null || true
+  # `wait` only reaps the leg subshells (which die at once); grandchildren such as the org-sim runner may still
+  # be running their own teardown trap (`compose down`). Block until every leg process group is empty.
+  for name in "${!LEG_PID[@]}"; do
+    while kill -0 -- "-${LEG_PID[$name]}" 2>/dev/null; do sleep 0.05; done
+  done
   log "interrupted ($1): tore down every running leg (artifacts: $ART_DIR)"
   exit "$2"
 }

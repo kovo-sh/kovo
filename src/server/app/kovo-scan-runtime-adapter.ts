@@ -23,7 +23,6 @@
  * The host owns disposal: `dispose()` clears every per-run store.
  */
 import { randomBytes, randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
 import { readdir, readFile, realpath } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type {
@@ -69,9 +68,16 @@ import { HostFactLog } from '../host-fact-log.ts'
 import { createKernel, type BoundKernel } from '../kernel/index.ts'
 import { normalizeRole, resolvePersonaIdentity, roleRank } from '../oracle-invariants.ts'
 import type { ImpactStep, RoleName } from '../oracle-invariants.ts'
-import { privateModelProfiles } from '../runtime/llm/model-settings.ts'
-import { Store } from '../store.ts'
+import {
+  createFailoverLlmPort,
+  LlmUpstreamHttpError,
+  resolveEnabledProfilesFromDataDir,
+} from './kovo-scan-runtime-llm-pool.ts'
 import { createRuntimeWebsocketSend } from './kovo-scan-runtime-ws.ts'
+import {
+  reasoningUnsupportedRetryBody,
+  withReasoningCapability,
+} from '../runtime/llm/reasoning-capability.ts'
 import {
   createCodingProveHost,
   createSwarmRpcServer,
@@ -197,6 +203,8 @@ export class LlmBudgetExceededError extends Error {
   }
 }
 
+export { resolveEnabledProfilesFromDataDir } from './kovo-scan-runtime-llm-pool.ts'
+
 export interface HostedRepoPort {
   readonly rootDir: string
   readSlice(relPath: string, startLine: number, endLine: number): Promise<string>
@@ -246,7 +254,7 @@ export interface KovoScanRuntimeOptions {
   readonly llmConfig?: RuntimeLlmProfileConfig | null
   /** Kovo data directory containing `kovo.sqlite` + `credentials/` for OpenRouter profile lookup. */
   readonly dataDir?: string | null
-  /** Profile name/model filter when loading from `dataDir` (default `'OpenRouter'`). */
+  /** Optional name/model/endpoint filter over the `dataDir` priority pool (default: every enabled profile). */
   readonly profileFilter?: string
   /** Injectable fetch implementation for the OpenRouter LLM client (for unit tests). */
   readonly llmFetchImpl?: typeof fetch
@@ -630,55 +638,6 @@ function parseRetryAfterMs(headerVal: string | null, attempt: number): number {
   return Math.min(LLM_RETRY_MAX_MS, LLM_RETRY_BASE_MS * 2 ** attempt)
 }
 
-/**
- * Load an enabled OpenRouter (or filter-matching) model profile from `$KOVO_DATA_DIR` through Kovo's
- * canonical `Store` + `privateModelProfiles` loader (preserving HMAC credential pin verification).
- * Returns `null` if no matching enabled profile exists. Never logs or returns secrets in errors.
- */
-export function resolveOpenRouterProfileFromDataDir(
-  dataDir: string,
-  profileFilter = 'OpenRouter',
-): RuntimeLlmProfileConfig | null {
-  const resolvedDir = resolve(dataDir)
-  if (!existsSync(join(resolvedDir, 'kovo.sqlite'))) return null
-  const store = new Store(resolvedDir)
-  try {
-    const profiles = privateModelProfiles(store)
-    if (profiles.length === 0) return null
-    const needle = profileFilter.trim().toLowerCase()
-    const matching = needle
-      ? profiles.filter(
-          p =>
-            p.name.toLowerCase().includes(needle) ||
-            p.model.toLowerCase().includes(needle) ||
-            p.endpoint.toLowerCase().includes(needle),
-        )
-      : profiles
-    const picked = matching[0] ?? profiles[0]
-    if (!picked) return null
-    const protocol: 'responses' | 'chat-completions' =
-      picked.protocol === 'responses' ? 'responses' : 'chat-completions'
-    const reasoningEffort: RuntimeReasoningEffort =
-      picked.thinkingLevel === 'low' ||
-      picked.thinkingLevel === 'medium' ||
-      picked.thinkingLevel === 'high'
-        ? picked.thinkingLevel
-        : 'medium'
-    return {
-      endpoint: picked.endpoint.replace(/\/+$/, ''),
-      model: picked.model,
-      protocol,
-      apiKey: picked.key,
-      inputCostPerMtok: picked.inputCostPerMtok,
-      cachedInputCostPerMtok: picked.cachedInputCostPerMtok,
-      outputCostPerMtok: picked.outputCostPerMtok,
-      reasoningEffort,
-    }
-  } finally {
-    store.close()
-  }
-}
-
 export function createOpenRouterLlmPort(
   config: RuntimeLlmProfileConfig,
   opts: {
@@ -727,6 +686,8 @@ export function createOpenRouterLlmPort(
         'http-referer': 'https://kovo.sh',
         'x-title': 'Kovo Defensive Scanner',
       }
+      // Shared (endpoint, model) reasoning-capability cache: known non-reasoning pairs are stripped pre-egress.
+      let body = withReasoningCapability(config, JSON.stringify(payload))
       let lastErr: Error | null = null
       for (let attempt = 0; attempt <= LLM_RETRY_DEPTH; attempt += 1) {
         let res: Response
@@ -734,11 +695,12 @@ export function createOpenRouterLlmPort(
           res = await llmFetch(endpointUrl, {
             method: 'POST',
             headers,
-            body: JSON.stringify(payload),
+            body,
             redirect: 'manual',
           })
         } catch (err) {
-          lastErr = err instanceof Error ? err : new Error(String(err))
+          const msg = err instanceof Error ? err.message : String(err)
+          lastErr = new LlmUpstreamHttpError(0, `LLM transport failure: ${msg}`)
           if (attempt < LLM_RETRY_DEPTH) {
             opts.onRetry?.(0, attempt + 1)
             await sleep(parseRetryAfterMs(null, attempt))
@@ -748,7 +710,7 @@ export function createOpenRouterLlmPort(
         }
         if (res.status === 429 || (res.status >= 500 && res.status <= 599)) {
           const retryDelay = parseRetryAfterMs(res.headers.get('retry-after'), attempt)
-          lastErr = new Error(`LLM upstream returned HTTP ${res.status}`)
+          lastErr = new LlmUpstreamHttpError(res.status, `LLM upstream returned HTTP ${res.status}`)
           if (attempt < LLM_RETRY_DEPTH) {
             opts.onRetry?.(res.status, attempt + 1)
             await sleep(retryDelay)
@@ -757,7 +719,17 @@ export function createOpenRouterLlmPort(
           throw lastErr
         }
         if (!res.ok) {
-          throw new Error(`LLM upstream rejected request with HTTP ${res.status}`)
+          const errText = res.status === 400 ? await res.text() : ''
+          // Self-bounding: a stripped body carries no reasoning knobs, so it can never re-enter this branch.
+          const stripped = reasoningUnsupportedRetryBody(config, body, res.status, errText)
+          if (stripped !== null) {
+            body = stripped
+            opts.onRetry?.(res.status, attempt + 1)
+            attempt -= 1
+            continue
+          }
+          const rejected = `LLM upstream rejected request with HTTP ${res.status}`
+          throw new LlmUpstreamHttpError(res.status, rejected)
         }
         const parsed = (await res.json()) as Record<string, unknown>
         const out =
@@ -917,23 +889,36 @@ function resolveRuntimeLlm(
   bump: (name: string, delta?: number) => void,
 ): RuntimeLlmPort | null {
   if (opts.llm !== undefined) return opts.llm
-  const resolvedConfig =
-    opts.llmConfig ??
-    (opts.dataDir ? resolveOpenRouterProfileFromDataDir(opts.dataDir, opts.profileFilter) : null)
-  if (!resolvedConfig) return null
-  return createOpenRouterLlmPort(resolvedConfig, {
-    ...(opts.budgetUsd !== undefined ? { budgetUsd: opts.budgetUsd } : {}),
-    ...(opts.llmFetchImpl ? { fetchImpl: opts.llmFetchImpl } : {}),
-    ...(opts.llmSleepMs ? { sleepMs: opts.llmSleepMs } : {}),
-    onCall: usage => {
-      bump('llm.calls')
-      bump('llm.input_tokens', usage.inputTokens)
-      bump('llm.cached_input_tokens', usage.cachedInputTokens)
-      bump('llm.output_tokens', usage.outputTokens)
+  const pool = opts.llmConfig
+    ? [opts.llmConfig]
+    : opts.dataDir
+      ? resolveEnabledProfilesFromDataDir(opts.dataDir, opts.profileFilter)
+      : []
+  if (pool.length === 0) return null
+  const budgetUsd = opts.budgetUsd
+  return createFailoverLlmPort(
+    pool,
+    config =>
+      createOpenRouterLlmPort(config, {
+        ...(opts.llmFetchImpl ? { fetchImpl: opts.llmFetchImpl } : {}),
+        ...(opts.llmSleepMs ? { sleepMs: opts.llmSleepMs } : {}),
+        onCall: usage => {
+          bump('llm.calls')
+          bump('llm.input_tokens', usage.inputTokens)
+          bump('llm.cached_input_tokens', usage.cachedInputTokens)
+          bump('llm.output_tokens', usage.outputTokens)
+        },
+        onRetry: () => bump('llm.retries'),
+      }),
+    {
+      onFailover: () => bump('llm.profile_failovers'),
+      beforeCall: spendUsd => {
+        if (budgetUsd === undefined || spendUsd < budgetUsd) return
+        bump('llm.budget_exhausted')
+        throw new LlmBudgetExceededError(spendUsd, budgetUsd)
+      },
     },
-    onRetry: () => bump('llm.retries'),
-    onBudgetExhausted: () => bump('llm.budget_exhausted'),
-  })
+  )
 }
 
 async function executeSingleHop(params: {

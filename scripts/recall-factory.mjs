@@ -383,7 +383,7 @@ export function liftCommands(opts) {
   const cassettes = opts.cassettes ?? '<cassette-dir>'
   const baseline = opts.baseline ?? '<baseline-scorecard.json>'
   return {
-    record: `kovo-bench run --suite mechanism-kit --target ${target} --mode agentic --profile-filter OpenRouter --record-cassettes ${cassettes} --out ${baseline}`,
+    record: `kovo-bench run --suite mechanism-kit --target ${target} --mode agentic --record-cassettes ${cassettes} --out ${baseline}`,
     playback: `kovo-bench run --suite mechanism-kit --target ${target} --mode agentic --playback-cassettes ${cassettes} --out <candidate-scorecard.json>`,
     verifyLift: `node scripts/recall-factory.mjs verify-lift --baseline ${baseline} --candidate <candidate-scorecard.json>`,
   }

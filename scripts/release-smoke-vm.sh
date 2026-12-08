@@ -52,10 +52,13 @@ umask 077
 
 readonly SCRIPT_NAME="release-smoke-vm"
 readonly SEMVER_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
-readonly MODEL_NAME="OpenRouter DeepSeek V4.1 Flash"
-readonly MODEL_ID="deepseek/deepseek-v4.1-flash-1017"
-readonly MODEL_ENDPOINT="https://openrouter.ai/api/v1"
-readonly MODEL_PROTOCOL="responses"
+# Default model identity (used with --key-file / the legacy key); auto-discovery rebinds all four from
+# the highest-priority enabled healthy profile in $KOVO_HOST_DATA_DIR/kovo.sqlite.
+MODEL_NAME="OpenRouter DeepSeek V4.1 Flash"
+MODEL_ID="deepseek/deepseek-v4.1-flash-1017"
+MODEL_ENDPOINT="https://openrouter.ai/api/v1"
+MODEL_PROTOCOL="responses"
+MODEL_OVERRIDE=""
 readonly UBUNTU_IMAGE_NAME="ubuntu-24.04-minimal-cloudimg-amd64.img"
 readonly UBUNTU_IMAGE_BASE_URL="https://cloud-images.ubuntu.com/minimal/releases/noble/release"
 readonly VM_MEMORY_MB=6144
@@ -113,9 +116,11 @@ Options:
   --image-owner <owner>  GHCR namespace owner (default: kovo-sh)
   --source-repo <o/r>    GitHub repo whose docker-compose.yml + docker/chromium-seccomp.json are
                          fetched at the release tag (default: <image-owner>/kovo)
-  --key-file <path>      Owner-only (0600) OpenRouter key file. Default: auto-discover the enabled
-                         OpenRouter profile credential in $KOVO_DATA_DIR (~/guardian-data)/credentials/,
-                         else ~/.config/guardian-fixtures/openrouter.key. The value is never printed.
+  --key-file <path>      Owner-only (0600) OpenRouter key file. Default: auto-discover the highest-priority
+                         enabled healthy profile (any provider; endpoint/model/protocol + credential) in
+                         $KOVO_DATA_DIR (~/guardian-data)/kovo.sqlite, else
+                         ~/.config/guardian-fixtures/openrouter.key. The value is never printed.
+  --model <id>           Model ID override (with --key-file; or narrows auto-discovery to that model).
   --rebuild-base         Discard and re-bake the cached read-only Docker-ready base image.
   --no-docker-cache      Skip the Docker-ready base; boot the raw Ubuntu image and apt-install
                          docker.io/docker-compose-v2/curl/jq via cloud-init on this run (slow legacy path).
@@ -147,6 +152,7 @@ parse_args() {
       --image-owner) need_value "$1" "${2-}"; IMAGE_OWNER="$2"; shift 2 ;;
       --source-repo) need_value "$1" "${2-}"; SOURCE_REPO="$2"; shift 2 ;;
       --key-file) need_value "$1" "${2-}"; KEY_FILE="$2"; shift 2 ;;
+      --model) need_value "$1" "${2-}"; MODEL_OVERRIDE="$2"; shift 2 ;;
       --rebuild-base) REBUILD_BASE=1; shift ;;
       --no-docker-cache) USE_DOCKER_BASE=0; shift ;;
       --dry-run) DRY_RUN=1; shift ;;
@@ -184,6 +190,10 @@ validate_args() {
   fi
   if [[ -n "$KEY_FILE" && "$KEY_FILE" == *$'\n'* ]]; then
     usage_error "Invalid --key-file path."
+  fi
+  if [[ -n "$MODEL_OVERRIDE" ]]; then
+    [[ "$MODEL_OVERRIDE" =~ ^[A-Za-z0-9._:/@-]{1,200}$ ]] || usage_error "Invalid --model '$MODEL_OVERRIDE'."
+    MODEL_ID="$MODEL_OVERRIDE"
   fi
   [[ -n "$SOURCE_REPO" ]] || SOURCE_REPO="${IMAGE_OWNER}/kovo"
   [[ "$SOURCE_REPO" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$ && "$SOURCE_REPO" != *..* ]] \
@@ -297,23 +307,40 @@ assert_key_file_safe() {
     || die "OpenRouter key file must be owner-only (0600/0400), found $mode: $path"
 }
 
+# Highest-priority enabled, breaker-closed profile whose credential file exists (tab-separated
+# name/endpoint/model/protocol/credential_id rows; `--model` narrows to that model). Values are
+# shape-checked before use; the credential is only ever referenced by path.
+discover_priority_profile() {
+  local db="$KOVO_HOST_DATA_DIR/kovo.sqlite" name endpoint model protocol cred_id
+  [[ -f "$db" ]] && command -v sqlite3 >/dev/null 2>&1 || return 1
+  while IFS=$'\t' read -r name endpoint model protocol cred_id; do
+    [[ -z "$MODEL_OVERRIDE" || "$model" == "$MODEL_OVERRIDE" ]] || continue
+    [[ "$name" =~ ^[A-Za-z0-9\ ._()/:+,-]{1,120}$ ]] || continue
+    [[ "$endpoint" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$ ]] || continue
+    [[ "$model" =~ ^[A-Za-z0-9._:/@-]{1,200}$ ]] || continue
+    [[ "$protocol" == "responses" || "$protocol" == "chat-completions" ]] || continue
+    [[ "$cred_id" =~ ^[A-Za-z0-9._-]+$ && -f "$KOVO_HOST_DATA_DIR/credentials/$cred_id" ]] || continue
+    MODEL_NAME="$name"; MODEL_ENDPOINT="${endpoint%/}"; MODEL_ID="$model"; MODEL_PROTOCOL="$protocol"
+    KEY_FILE="$KOVO_HOST_DATA_DIR/credentials/$cred_id"
+    return 0
+  done < <(sqlite3 -readonly -separator $'\t' "$db" \
+    "SELECT name, endpoint, model, protocol, credential_id FROM model_profiles
+       WHERE enabled = 1 AND health_state != 'open' ORDER BY priority DESC, updated_at DESC;" \
+    2>/dev/null || true)
+  return 1
+}
+
 discover_key_file() {
   if [[ -n "$KEY_FILE" ]]; then
     assert_key_file_safe "$KEY_FILE"
     return 0
   fi
-  local db="$KOVO_HOST_DATA_DIR/kovo.sqlite" cred_id=""
-  if [[ -f "$db" ]] && command -v sqlite3 >/dev/null 2>&1; then
-    cred_id="$(sqlite3 -readonly "$db" \
-      "SELECT credential_id FROM model_profiles WHERE endpoint LIKE 'https://openrouter.ai/%' AND enabled = 1 ORDER BY (model = '${MODEL_ID}') DESC, priority DESC LIMIT 1;" \
-      2>/dev/null || true)"
-  fi
-  if [[ -n "$cred_id" && "$cred_id" =~ ^[A-Za-z0-9._-]+$ && -f "$KOVO_HOST_DATA_DIR/credentials/$cred_id" ]]; then
-    KEY_FILE="$KOVO_HOST_DATA_DIR/credentials/$cred_id"
+  if discover_priority_profile; then
+    :
   elif [[ -f "$LEGACY_KEY_FILE" ]]; then
     KEY_FILE="$LEGACY_KEY_FILE"
   else
-    die "No OpenRouter key found. Pass --key-file <0600 file>, or configure the '$MODEL_NAME' profile in $KOVO_HOST_DATA_DIR."
+    die "No model key found. Pass --key-file <0600 file>, or enable a healthy model profile in $KOVO_HOST_DATA_DIR."
   fi
   assert_key_file_safe "$KEY_FILE"
 }
@@ -327,7 +354,8 @@ print_plan() {
   if [[ -n "$KEY_FILE" ]]; then
     key_desc="$KEY_FILE (value redacted; never read in dry-run)"
   else
-    key_desc="auto-discover at run time: enabled OpenRouter profile credential in $KOVO_HOST_DATA_DIR/credentials/, else $LEGACY_KEY_FILE (value redacted)"
+    key_desc="auto-discover at run time: highest-priority enabled healthy profile in $KOVO_HOST_DATA_DIR/kovo.sqlite"
+    key_desc+=" (model below is the fallback), else $LEGACY_KEY_FILE (value redacted)"
   fi
   if [[ "$USE_DOCKER_BASE" -eq 1 ]]; then
     # Read-only peek at the cache sidecar (no download, no mkdir) to show the resolved bake hash.
@@ -1605,7 +1633,7 @@ main() {
   printf 'Prerequisite check:\n' >&2
   check_prereqs >&2 || { log "Missing prerequisites; run with --check-prereqs for install hints."; exit 3; }
   discover_key_file
-  log "openrouter key: using $KEY_FILE (value redacted)"
+  log "model profile: $MODEL_NAME ($MODEL_ID, $MODEL_PROTOCOL @ $MODEL_ENDPOINT); key file $KEY_FILE (value redacted)"
 
   install_traps
   ensure_base_image
