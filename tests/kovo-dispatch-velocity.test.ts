@@ -1,6 +1,6 @@
 /**
  * kovo-dispatch velocity primitives (hermetic, zero LLM / network): the implement-brief seam-contract
- * preamble, the one-shot structured BLOCKED_OPUS_REVIEW auto-repair, and the fail-closed salvage of a
+ * preamble, the budgeted structured BLOCKED_OPUS_REVIEW auto-repair, and the fail-closed salvage of a
  * summary-time exit 42 whose clean worker commit passes tsc + sim-gate (stubbed).
  */
 import { describe, it, after } from 'node:test'
@@ -238,38 +238,83 @@ describe('--auto-repair on BLOCKED_OPUS_REVIEW', () => {
     merge: { exit: 1, line: OPUS_LINE, summary: OPUS_LINE, opusFindings: FINDINGS },
     ...extra,
   })
-  const stub = (prompts: string[], say: string[], next: () => Mod) => ({
-    attempts: 3,
+  const stub = (prompts: string[], say: string[], next: () => Mod, attempts = 3) => ({
+    attempts,
     say: (l: string) => say.push(l),
     rebase: async () => ({ ok: true, conflict: false, note: 'rebased onto main' }),
     remerge: async () => assert.fail('opus-review needs a worker, not a bare re-merge'),
     redispatch: async (_r: unknown, prompt: string) => (prompts.push(prompt), next()),
   })
 
-  it('repairs at most ONCE with every P0 ruleId / file:line / proof / edge embedded verbatim', async () => {
+  it('budgets MAX_OPUS_REVIEW_REPAIRS = 2 opus-review repairs per row', () => {
+    assert.equal(vel.MAX_OPUS_REVIEW_REPAIRS, 2)
+  })
+
+  it('repairs at most TWICE with every P0 ruleId / file:line / proof / edge embedded verbatim', async () => {
     const prompts: string[] = []
     const say: string[] = []
     const out = await dag.runAutoRepair(
       blocked(),
       stub(prompts, say, () => blocked()),
     )
-    assert.equal(prompts.length, 1)
-    assert.equal(out.repaired, 1)
+    assert.equal(prompts.length, 2)
+    assert.equal(out.repaired, 2)
     assert.equal(out.exit, 1)
-    for (const f of FINDINGS.slice(0, 2)) {
-      assert.ok(prompts[0].includes(`${f.ruleId} \`${f.file}:${f.line}\``))
-      assert.ok(prompts[0].includes(f.proof))
-      if (f.edge) assert.ok(prompts[0].includes(f.edge))
+    for (const prompt of prompts) {
+      for (const f of FINDINGS.slice(0, 2)) {
+        assert.ok(prompt.includes(`${f.ruleId} \`${f.file}:${f.line}\``))
+        assert.ok(prompt.includes(f.proof))
+        if (f.edge) assert.ok(prompt.includes(f.edge))
+      }
+      assert.ok(!prompt.includes('p1 only'), 'only P0 findings are repaired')
+      assert.match(prompt, /NEVER bypass the review: no `--no-opus-review`/)
+      assert.match(prompt, /NEVER touch the R3-05 kernel review lane/)
+      assert.match(prompt, /sim-gate\.sh/)
     }
-    assert.ok(!prompts[0].includes('p1 only'), 'only P0 findings are repaired')
-    assert.match(prompts[0], /NEVER bypass the review: no `--no-opus-review`/)
-    assert.match(prompts[0], /NEVER touch the R3-05 kernel review lane/)
-    assert.match(prompts[0], /sim-gate\.sh/)
     assert.ok(say.includes('[kovo-dispatch] AUTO_REPAIR job=s attempt=1/3 reason=opus-review p0=2'))
+    assert.ok(say.includes('[kovo-dispatch] AUTO_REPAIR job=s attempt=2/3 reason=opus-review p0=2'))
+    assert.ok(!say.some(l => l.includes('attempt=3/3')), 'third attempt never dispatches')
     assert.match(
       say.at(-1) ?? '',
-      /AUTO_REPAIR_STOP job=s reason=opus-review \(opus-review repair budget 1 spent\)/,
+      /AUTO_REPAIR_STOP job=s reason=opus-review \(opus-review repair budget 2 spent\)/,
     )
+  })
+
+  it('--auto-repair 2 resolves a second-round 1-finding bounce on the 2nd attempt', async () => {
+    const prompts: string[] = []
+    const say: string[] = []
+    const secondRound = blocked({
+      merge: { exit: 1, line: OPUS_LINE, summary: OPUS_LINE, opusFindings: FINDINGS.slice(0, 1) },
+    })
+    const rounds = [
+      () => secondRound,
+      () => ({ exit: 0, detail: null, merge: { exit: 0, line: 'ok' } }),
+    ]
+    const out = await dag.runAutoRepair(
+      blocked(),
+      stub(prompts, say, () => rounds[prompts.length - 1](), 2),
+    )
+    assert.equal(prompts.length, 2)
+    assert.equal(out.repaired, 2)
+    assert.equal(out.exit, 0)
+    assert.ok(say.includes('[kovo-dispatch] AUTO_REPAIR job=s attempt=2/2 reason=opus-review p0=1'))
+    assert.ok(prompts[1].includes(FINDINGS[0].proof))
+    assert.ok(!prompts[1].includes(FINDINGS[1].proof), 'round-2 prompt carries only fresh findings')
+    assert.ok(!say.some(l => l.includes('AUTO_REPAIR_STOP')))
+  })
+
+  it('stops after 2 opus-review repairs under --auto-repair 2, and after 1 under --auto-repair 1', async () => {
+    for (const attempts of [2, 1]) {
+      const prompts: string[] = []
+      const say: string[] = []
+      const out = await dag.runAutoRepair(
+        blocked(),
+        stub(prompts, say, () => blocked(), attempts),
+      )
+      assert.equal(prompts.length, attempts)
+      assert.equal(out.repaired, attempts)
+      assert.equal(out.exit, 1)
+    }
   })
 
   it('a successful repair returns the clean row', async () => {
