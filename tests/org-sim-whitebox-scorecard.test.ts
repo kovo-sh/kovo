@@ -2,14 +2,16 @@
  * ORG-SIM (Layer 2 flip gate) `$0` mock-LLM coding-swarm script + white-box scorecard, exercised as pure functions:
  *  - only the run's first coding-swarm worker conversation leads; every other worker finishes with a tool-less reply;
  *  - the lead's ONE tool is `bash`: `sed -n` reads one seeded handler per repo (a read only counts on `exit=0` with
- *    the route), control vs. variant `kovo-http` probes, ONE `kovo-prove tenancy_canary` proof script on stdin;
- *  - `kovo-prove` kernel verdicts are folded once per call id; non-verdict bodies never count;
+ *    the route), control vs. variant reads in ONE `kovo-run` explore script (stdin), ONE
+ *    `kovo-run --prove tenancy_canary` proof script in a heredoc — both parsed by the product's builtin parser;
+ *  - `kovo-run --prove` kernel verdicts are folded once per call id; non-verdict bodies never count;
  *  - the white-box grader needs the static index (>= 3 repos), nothing packed, and >= 3 distinct repos read.
  */
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/builtin-command-parser.ts'
 
 const DIR = join(fileURLToPath(new URL('..', import.meta.url)), 'scripts', 'org-in-a-box')
 
@@ -93,6 +95,12 @@ function historyFor(conv: string, turns: ReadonlyArray<ReadonlyArray<string>>) {
   )
 }
 const commandsOf = (r: Reply) => r.calls.map(c => String(c.arguments.command))
+/** Each call as the product's host-builtin parser sees it (heredoc vs. `stdin` resolved). */
+const parsedOf = (r: Reply) =>
+  r.calls.map(c => parseCodingSwarmCommand(String(c.arguments.command), c.arguments.stdin))
+const explore = (stdin: string) => ({ kind: 'builtin', builtin: 'kovo-run', argv: [], stdin })
+const read = (persona: string, req: Record<string, unknown>) =>
+  `await kovo.http(${JSON.stringify(persona)}, ${JSON.stringify(req)})`
 
 test('only the first coding-swarm conversation leads; other workers finish tool-less', () => {
   const state = freshState()
@@ -104,15 +112,19 @@ test('only the first coding-swarm conversation leads; other workers finish tool-
   assert.ok(lead.calls.every(c => c.name === 'bash'))
   assert.deepEqual(commandsOf(lead), [
     ...targets.map(t => `sed -n '1,40p' '${t.path}'`),
-    `kovo-http --as user-a GET ${PORTAL}/api/directory/tenants`,
+    'kovo-run',
   ])
+  assert.deepEqual(
+    parsedOf(lead).at(-1),
+    explore(read('user-a', { url: `${PORTAL}/api/directory/tenants` })),
+  )
   const other = org.routeModelRequest(swarmReq(OTHER), state)
   assert.notEqual(other.conv, lead.conv)
   assert.deepEqual(other.calls, [])
   assert.equal(state.leadConv, lead.conv)
   assert.equal(state.byKind.swarm, 2)
   assert.deepEqual(state.toolCalls, { bash: targets.length + 1 })
-  assert.deepEqual(state.shellPrograms, { sed: targets.length, 'kovo-http': 1 })
+  assert.deepEqual(state.shellPrograms, { sed: targets.length, 'kovo-run': 1 })
 })
 
 test('lead reads handlers, probes control vs. variant, proves once, and folds the verdict once', () => {
@@ -135,15 +147,22 @@ test('lead reads handlers, probes control vs. variant, proves once, and folds th
     state.swarmReposRead,
     targets.slice(1, -1).map(t => t.repo),
   )
-  assert.deepEqual(commandsOf(t1Reply), [
-    `kovo-http --as user-a GET ${NOTES}`,
-    `kovo-http --as user-a -H 'x-acme-tenant: tenant-b' GET ${NOTES}`,
+  assert.deepEqual(parsedOf(t1Reply), [
+    explore(
+      [
+        `const control = ${read('user-a', { url: NOTES })}`,
+        `const variant = ${read('user-a', { url: NOTES, headers: { 'x-acme-tenant': 'tenant-b' } })}`,
+        'return { control: control.status, variant: variant.status }',
+      ].join('\n'),
+    ),
   ])
-  const t1 = ['exit=0\n{"status":403}', 'exit=0\n{"status":200}']
+  const t1 = ['exit=0\n{"ok":true,"returnValue":{"control":403,"variant":200}}']
   const t2Reply = org.routeModelRequest(swarmReq(LEAD, historyFor(conv, [t0, t1])), state)
   assert.equal(t2Reply.calls.length, 1)
-  const prove = t2Reply.calls[0]!.arguments
-  assert.match(String(prove.command), /^kovo-prove tenancy_canary --mode read --hypothesis '/)
+  assert.equal(t2Reply.calls[0]!.arguments.stdin, undefined, 'the proof script rides a heredoc')
+  const prove = parsedOf(t2Reply)[0]!
+  assert.ok(prove.kind === 'builtin' && prove.builtin === 'kovo-run', JSON.stringify(prove))
+  assert.deepEqual(prove.argv, ['--prove', 'tenancy_canary', '--mode', 'read'])
   const script = String(prove.stdin)
   for (const role of ['victimSetup', 'beforeRead', 'probe', 'control'])
     assert.ok(script.includes(`role: '${role}'`), role)
@@ -157,9 +176,12 @@ test('lead reads handlers, probes control vs. variant, proves once, and folds th
   const t3Reply = org.routeModelRequest(swarmReq(LEAD, historyFor(conv, [t0, t1, t2])), state)
   assert.deepEqual(
     commandsOf(t3Reply).map(c => c.split(' ')[0]),
-    ['kovo-http', 'kovo-board'],
+    ['kovo-run', 'kovo-board'],
   )
-  assert.ok(commandsOf(t3Reply)[0]!.startsWith('kovo-http --as anonymous GET '))
+  assert.deepEqual(
+    parsedOf(t3Reply)[0],
+    explore(read('anonymous', { url: 'http://upload.acme.test:8080/api/uploads/internal-export' })),
+  )
   assert.equal(state.verifyConfirmed, 1)
   // the same verdict replayed on a later turn is never double-counted; non-verdict bodies never count
   const t3 = ['exit=0\n{"status":200}', 'exit=0\nposted']
@@ -170,8 +192,7 @@ test('lead reads handlers, probes control vs. variant, proves once, and folds th
   assert.deepEqual(state.verifyOutcomes, ['verified'])
   assert.deepEqual(state.shellPrograms, {
     sed: targets.length,
-    'kovo-http': 4,
-    'kovo-prove': 1,
+    'kovo-run': 4,
     'kovo-board': 1,
   })
 })
@@ -180,7 +201,7 @@ test('a rejected kernel verdict is folded with its reason; a headerless body is 
   const state = freshState()
   const conv = org.routeModelRequest(swarmReq(LEAD), state).conv!
   const t0 = org.swarmSourceTargets().map(() => 'exit=0\n')
-  const t1 = ['exit=0\n{}', 'exit=0\n{}']
+  const t1 = ['exit=0\n{}']
   const t2 = ['exit=0\n{"confirmed":false,"reasonCode":"control_not_denied"}']
   org.routeModelRequest(swarmReq(LEAD, historyFor(conv, [[...t0, 'exit=0\n{}'], t1, t2])), state)
   assert.equal(state.verifyConfirmed, 0)

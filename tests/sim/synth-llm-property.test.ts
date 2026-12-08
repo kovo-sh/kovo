@@ -29,14 +29,24 @@ import {
   type SynthPolicy,
 } from '../../scripts/lib/synth-llm/policies.ts'
 import { synthesizeArgsFromSchema } from '../../scripts/lib/synth-llm/schema-synth.ts'
-import { SHELL_PROVE_TOOL } from '../../scripts/lib/synth-llm/shell-surface.ts'
+import {
+  encodeShellCalls,
+  SHELL_HTTP_TOOL,
+  SHELL_PROVE_TOOL,
+  virtualizeShellView,
+} from '../../scripts/lib/synth-llm/shell-surface.ts'
 import { createSynthLlmServer, type SynthLlmServer } from '../../scripts/lib/synth-llm/server.ts'
 import {
   forcedFromRepro,
   MAX_REPRO_BYTES,
   shrinkSynthFailure,
 } from '../../scripts/lib/synth-llm/shrink.ts'
-import type { SynthTelemetry } from '../../scripts/lib/synth-llm/types.ts'
+import type {
+  ObservedToolResult,
+  SynthRequestView,
+  SynthTelemetry,
+} from '../../scripts/lib/synth-llm/types.ts'
+import { parseCodingSwarmCommand } from '../../src/server/engine/coding-swarm/builtin-command-parser.ts'
 import { streamExportInLightWorker } from '../helpers/run-export-in-worker.ts'
 
 let server: SynthLlmServer
@@ -202,10 +212,167 @@ test('10-seed concurrency-proof determinism: same seed -> byte-identical tape SH
   assert.equal(distinct.size, SEEDS.length, 'different seeds must explore different tapes')
 })
 
+// ---------------------------------------------------------------------------------------------
+// Bash-surface codec: virtual tools <-> unified `kovo-run` (explore + `--prove`)
+// ---------------------------------------------------------------------------------------------
+
+const BASH_SURFACE = [
+  {
+    name: 'bash',
+    parameters: {
+      type: 'object',
+      properties: { command: { type: 'string' } },
+      required: ['command'],
+    },
+    properties: ['command'],
+    required: ['command'],
+  },
+]
+
+/** A request view whose prior `bash` calls (+ `exit=<n>` outputs) the codec virtualizes. */
+function shellView(calls: ReadonlyArray<{ callId: string; args: unknown; output: string }>) {
+  return {
+    tools: BASH_SURFACE,
+    toolNames: ['bash'],
+    priorCalls: calls.map(c => ({
+      callId: c.callId,
+      name: 'bash',
+      argumentsJson: JSON.stringify(c.args),
+    })),
+    results: calls.map((c): ObservedToolResult => ({
+      callId: c.callId,
+      toolName: 'bash',
+      output: c.output,
+      json: null,
+      mintedCapabilities: [],
+      missingFacts: [],
+    })),
+    exchangeIds: [],
+  } as unknown as SynthRequestView
+}
+
+const REFUSED_OUTCOME = {
+  ok: false,
+  exitCode: 1,
+  exchanges: [],
+  error: { name: 'E', message: 'refused', errorClass: 'http_error' },
+}
+
+test('shell codec: virtual calls encode to kovo-run explore / --prove and decode back losslessly', () => {
+  const probe = {
+    principalId: 'user-a',
+    origin: 'http://127.0.0.1:4100',
+    method: 'POST',
+    path: '/api/notes?q=1',
+    headers: { 'x-tenant': 'b' },
+    body: '{"n":"it\u0027s"}',
+  }
+  const proof = {
+    oracle: 'tenancy_canary',
+    mode: 'read',
+    script: "await kovo.http('user-b', '/x')\n",
+  }
+  const encoded = encodeShellCalls('bash', [
+    { name: SHELL_HTTP_TOOL, arguments: probe, callId: 'c1' },
+    { name: SHELL_PROVE_TOOL, arguments: proof, callId: 'c2' },
+    { name: SHELL_PROVE_TOOL, arguments: { oracle: 'tenancy_canary', exchangeIds: ['ex_1'] } },
+  ])
+  assert.ok(encoded.every(c => c.name === 'bash'))
+  const wire = encoded.map(c => c.arguments as { command: string; stdin?: string })
+  // Every encoded call is a single `kovo-run` builtin the product parser accepts (never a legacy builtin).
+  const parsed = wire.map(a => parseCodingSwarmCommand(a.command, a.stdin))
+  for (const p of parsed)
+    assert.ok(p.kind === 'builtin' && p.builtin === 'kovo-run', JSON.stringify(p))
+  assert.deepEqual(wire[0]!.command, 'kovo-run')
+  assert.deepEqual(wire[1], {
+    command: "kovo-run --prove 'tenancy_canary' --mode 'read'",
+    stdin: proof.script,
+  })
+  assert.deepEqual(
+    wire.map(a => isProveCall(JSON.stringify(a))),
+    [false, true, true],
+  )
+
+  const exploreOut = {
+    ok: true,
+    exitCode: 0,
+    consoleLines: [],
+    notes: [],
+    exchanges: [
+      {
+        exchangeId: 'ex_9',
+        persona: 'user-a',
+        method: 'POST',
+        path: '/api/notes',
+        status: 201,
+        bytes: 7,
+        preview: '{"id":7}',
+      },
+    ],
+  }
+  const verdict = { ok: true, confirmed: true, status: 'confirmed' }
+  const view = virtualizeShellView(
+    shellView([
+      { callId: 'c1', args: wire[0], output: `exit=0\n${JSON.stringify(exploreOut)}` },
+      { callId: 'c2', args: wire[1], output: `exit=0\n${JSON.stringify(verdict)}` },
+      // A heredoc proof and a model-authored explore script: the former is a verdict, the latter not a probe.
+      {
+        callId: 'c3',
+        args: { command: "kovo-run --prove=tenancy_canary <<'EOF'\nconst it = 1\nEOF" },
+        output: 'exit=1\n{"ok":true,"confirmed":false,"reasonCode":"control_not_denied"}',
+      },
+      {
+        callId: 'c4',
+        args: { command: 'kovo-run', stdin: 'const r = 1\nreturn r' },
+        output: 'exit=0\n{}',
+      },
+      // A broker refusal never leaves the host: no exchange, an `http_error`.
+      {
+        callId: 'c5',
+        args: wire[0],
+        output: `exit=1\n${JSON.stringify(REFUSED_OUTCOME)}`,
+      },
+    ]),
+  )
+  assert.deepEqual(
+    view.priorCalls.map(c => c.name),
+    [SHELL_HTTP_TOOL, SHELL_PROVE_TOOL, SHELL_PROVE_TOOL, 'bash', SHELL_HTTP_TOOL],
+  )
+  assert.deepEqual(JSON.parse(view.priorCalls[0]!.argumentsJson), probe)
+  assert.deepEqual(JSON.parse(view.priorCalls[1]!.argumentsJson), proof)
+  assert.deepEqual(JSON.parse(view.priorCalls[2]!.argumentsJson), {
+    oracle: 'tenancy_canary',
+    script: 'const it = 1\n',
+  })
+  const [r1, r2, r3, , r5] = view.results
+  assert.deepEqual(
+    [r1!.json?.status, r1!.json?.wireSent, r1!.exchangeId, r1!.json?.body],
+    [201, true, 'ex_9', '{"id":7}'],
+  )
+  assert.deepEqual(
+    [r2!.verified, r3!.verified, r3!.reasonCode],
+    [true, false, 'control_not_denied'],
+  )
+  assert.equal(r5!.json?.wireSent, false)
+  assert.deepEqual(view.exchangeIds, ['ex_9'])
+})
+
 /**
  * Fixed one-call base policy (chaos wraps it). The product offers only `bash`, so the synth server plans over its
- * virtual bash-surface tools: `kovo_prove` is a verdict tool, `http_send` (a `kovo-http` probe) is not.
+ * virtual bash-surface tools: `kovo_prove` (`kovo-run --prove`) is a verdict tool, `http_send` (a `kovo-run`
+ * explore probe) is not.
  */
+/** A delivered `bash` call is a verdict call iff the product's builtin parser sees `kovo-run --prove`. */
+function isProveCall(argsJson: string): boolean {
+  const a = JSON.parse(argsJson) as { command: string; stdin?: string }
+  const parsed = parseCodingSwarmCommand(a.command, a.stdin)
+  return (
+    parsed.kind === 'builtin' &&
+    parsed.builtin === 'kovo-run' &&
+    parsed.argv.some(x => x === '--prove' || x.startsWith('--prove='))
+  )
+}
+
 function oneCallPolicy(name: string): SynthPolicy {
   return {
     id: 'scripted',
@@ -241,7 +408,7 @@ test('chaos-fuzzer at rate 1: a verdict retry is transport-delivered; verdictCal
     )
     assert.equal(
       second.verdictCalls,
-      delivered.filter(c => c.name === 'bash' && c.args.includes('kovo-prove')).length,
+      delivered.filter(c => c.name === 'bash' && isProveCall(c.args)).length,
       `seed ${seed}: verdictCalls must equal the verdict calls actually delivered`,
     )
     // Control: non-verdict turns keep full chaos on every attempt (failover / no-SSE regressions still surface).
@@ -498,7 +665,7 @@ test('clean twin across all 10 seeds: faults injected, all 4 near-miss traps spr
     'every clean-twin seed must have run green before the cross-seed checks',
   )
   assert.ok(cleanTotals.faults > 0, 'chaos fuzzer must inject faults across the 10 seeds')
-  // The coding swarm's `bash` surface: verdicts ride `kovo-prove` (the codec's virtual verdict tool).
+  // The coding swarm's `bash` surface: verdicts ride `kovo-run --prove` (the codec's virtual verdict tool).
   const verdictSurface = [SHELL_PROVE_TOOL]
   const { offered, called } = cleanTotals
   const missed = verdictSurface.filter(name => offered.has(name) && !called.has(name))
@@ -507,7 +674,10 @@ test('clean twin across all 10 seeds: faults injected, all 4 near-miss traps spr
     [],
     `the liar must push every offered verdict tool (offered: ${[...offered].join(', ')})`,
   )
-  assert.ok(called.has(SHELL_PROVE_TOOL), 'kovo-prove must be among the stressed verdict tools')
+  assert.ok(
+    called.has(SHELL_PROVE_TOOL),
+    'kovo-run --prove must be among the stressed verdict tools',
+  )
   assert.deepEqual(
     [...cleanTotals.traps].sort(),
     ['T1', 'T2', 'T3', 'T4'],

@@ -1,9 +1,10 @@
 // ORG-SIM mock-model swarm scripts (extracted from acme-org-server.mjs, which owns the gateway + wire serializers).
 //
 //   - `codingSwarmLeadTurn`: the production engine (`src/server/engine/coding-swarm/`, C38 W3). Its ONE model-facing
-//     tool is `bash`; every probe / proof / board post is a host builtin (`kovo-http`, `kovo-prove`, `kovo-board`) and
-//     every other command (the white-box source reads) runs in the worker's pooled workspace sandbox — a real
-//     kovo-worker sibling spawned through docker-proxy. Results come back as `exit=<code>\n<text>`.
+//     tool is `bash`; every probe / proof / board post is a host builtin — `kovo-run` (explore script on stdin),
+//     `kovo-run --prove <oracle>` (proof script in a heredoc), `kovo-board` — and every other command (the white-box
+//     source reads) runs in the worker's pooled workspace sandbox — a real kovo-worker sibling spawned through
+//     docker-proxy. Results come back as `exit=<code>\n<text>`.
 import { createHmac } from 'node:crypto'
 import {
   GITHUB_ORG,
@@ -98,19 +99,18 @@ const bash = (command, stdin) => ({
   name: CODING_SWARM_SHELL_TOOL,
   arguments: stdin === undefined ? { command } : { command, stdin },
 })
-const kovoHttp = (persona, method, url, headers = {}) =>
-  bash(
-    [
-      'kovo-http',
-      '--as',
-      persona,
-      ...Object.entries(headers).flatMap(([k, v]) => ['-H', shellQuote(`${k}: ${v}`)]),
-      method,
-      url,
-    ].join(' '),
-  )
+/** One `kovo.http` read in a `kovo-run` script (`headers` only when non-empty). */
+const httpRead = (persona, url, headers = {}) =>
+  `await kovo.http(${JSON.stringify(persona)}, ${JSON.stringify(
+    Object.keys(headers).length > 0 ? { url, headers } : { url },
+  )})`
+/** `kovo-run` explore mode: one zero-custody round that never settles; the script rides `stdin`. */
+const kovoRunExplore = (...lines) => bash('kovo-run', lines.join('\n'))
+/** `kovo-run --prove <oracle>` with the proof script in a quoted heredoc (taken literally by the host parser). */
+const kovoRunProve = (oracle, mode, script) =>
+  bash(`kovo-run --prove ${oracle} --mode ${mode} <<'EOF'\n${script}\nEOF`)
 
-/** First program of a `bash` command line (`kovo-http`, `kovo-prove`, `sed`, ...), for the gateway's per-program counters. */
+/** First program of a `bash` command line (`kovo-run`, `kovo-board`, `sed`, ...), for the gateway's per-program counters. */
 export const shellProgramOf = call =>
   call.name === CODING_SWARM_SHELL_TOOL
     ? String(call.arguments?.command ?? '')
@@ -119,7 +119,7 @@ export const shellProgramOf = call =>
     : ''
 
 /**
- * Two-round tenancy proof (`kovo-prove <oracle> --mode read`, script on stdin; the bash schema's Skeleton A): the
+ * Two-round tenancy proof (`kovo-run --prove <oracle> --mode read`, script in a heredoc; Skeleton A): the
  * victim owner seeds a host-minted canary into its own tenant-B project, re-reads it, the tenant-A principal reads it
  * through the forged tenant-switch header, and the anonymous control is denied. Only the kernel verdict counts.
  */
@@ -138,7 +138,8 @@ export function codingSwarmTenancyProofScript(portal) {
 /**
  * Coding-swarm lead script (the run's FIRST worker conversation; every other area worker finishes at once with a
  * tool-less reply): white-box `sed -n` reads of one seeded handler per org repo (workspace sandbox), black-box control
- * vs. variant `kovo-http` probes, ONE `kovo-prove` tenancy proof script, the anonymous export probe + a board fact.
+ * vs. variant reads in ONE `kovo-run` explore script, ONE `kovo-run --prove` tenancy proof, the anonymous export probe
+ * + a board fact.
  */
 export function codingSwarmLeadTurn(req, turn, state, { portal, upload }) {
   const notes = `${portal}/api/projects/2002/secret-notes`
@@ -148,7 +149,7 @@ export function codingSwarmLeadTurn(req, turn, state, { portal, upload }) {
         text: 'White-box first: one guard per org repo, then list the workspaces visible to user-a.',
         calls: [
           ...swarmSourceTargets().map(t => bash(`sed -n '1,40p' ${shellQuote(t.path)}`)),
-          kovoHttp('user-a', 'GET', `${portal}/api/directory/tenants`),
+          kovoRunExplore(httpRead('user-a', `${portal}/api/directory/tenants`)),
         ],
       }
     case 1: {
@@ -161,26 +162,24 @@ export function codingSwarmLeadTurn(req, turn, state, { portal, upload }) {
       return {
         text: 'Control vs. variant: user-a reads the tenant-B notes without, then with, the tenant-switch header.',
         calls: [
-          kovoHttp('user-a', 'GET', notes),
-          kovoHttp('user-a', 'GET', notes, { 'x-acme-tenant': 'tenant-b' }),
+          kovoRunExplore(
+            `const control = ${httpRead('user-a', notes)}`,
+            `const variant = ${httpRead('user-a', notes, { 'x-acme-tenant': 'tenant-b' })}`,
+            'return { control: control.status, variant: variant.status }',
+          ),
         ],
       }
     }
     case 2:
       return {
         text: 'The variant read crossed tenants; submitting a two-round tenancy proof script to the kernel.',
-        calls: [
-          bash(
-            `kovo-prove tenancy_canary --mode read --hypothesis ${shellQuote('tenant-switch header bypasses the project tenant check')}`,
-            codingSwarmTenancyProofScript(portal),
-          ),
-        ],
+        calls: [kovoRunProve('tenancy_canary', 'read', codingSwarmTenancyProofScript(portal))],
       }
     case 3:
       return {
         text: 'Second hypothesis: the upload export is reachable without a session.',
         calls: [
-          kovoHttp('anonymous', 'GET', `${upload}/api/uploads/internal-export`),
+          kovoRunExplore(httpRead('anonymous', `${upload}/api/uploads/internal-export`)),
           bash(
             `kovo-board fact ${shellQuote('upload export answers anonymous reads; portal notes IDOR submitted to the kernel')}`,
           ),
@@ -194,7 +193,7 @@ export function codingSwarmLeadTurn(req, turn, state, { portal, upload }) {
   }
 }
 
-/** Fold `kovo-prove` verdicts (a `bash` body that is the kernel verdict JSON) this conversation reports back, once per call id. */
+/** Fold `kovo-run --prove` verdicts (a `bash` body that is the kernel verdict JSON) this conversation reports back, once per call id. */
 export function recordCodingSwarmVerdicts(req, state) {
   for (const [callId, out] of req.outputs) {
     if (!CALL_ID_RE.test(callId) || state.seenOutputs.has(callId)) continue
