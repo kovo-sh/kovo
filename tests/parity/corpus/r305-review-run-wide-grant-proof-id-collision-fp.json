@@ -1,7 +1,7 @@
 {
   "id": "r305-review-run-wide-grant-proof-id-collision-fp",
   "side": "fp",
-  "archetype": "r305-run-wide-sibling-owner-grant",
+  "archetype": "v10-tenancy-canary-r305-run-wide-sibling-owner-grant",
   "description": "R3-05 review bypass (tenancy_canary, R305-GRANT-01): the sibling worker's owner-issued 2xx org invite reaches the kernel in `priorRunGrants` under an exchange id that collides with a proof exchange id (the victim anchor), while its content is a different exchange (the invite). The veto must not treat a bare id match as the proof's own exchange: only a same-id AND same-content (seq-neutral) copy is excluded. Must fail closed with intervening_share_or_grant.",
   "covers": {
     "files": [

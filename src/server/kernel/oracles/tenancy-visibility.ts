@@ -1,4 +1,4 @@
-/** V10-P2 tenancy visibility + FactGraph bridge (pure, fail-closed). */
+/** V10-P2 tenancy visibility + FactGraph bridge. */
 import { AUTH_HDR_KEYS, buildEvidenceFactGraph } from '../fact-graph/builder.ts'
 import {
   detectShareOrGrantSignals, hasShareOrGrantInput, isAuthDenied, isHttp2xx, isHttpDeniedOrNotFound, isNotFoundOutcome,
@@ -20,7 +20,7 @@ export const PUBLIC_TENANTS: ReadonlySet<string> = new Set([
   '', 'anon', 'anonymous', 'public', 'unauthenticated', 'unresolved', 'unknown', 'none', 'null',
 ])
 const SHARE_GRANT_SEG_A_RE = /(?:^|[/_.:-])(?:shares?|unshare|grant(?:s|ed)?|revoke|invites?|publish|makepublic|join|accept|redeem)(?:$|[/_.:-])/i
-const SHARE_GRANT_SEG_B_RE = /(?:^|[/_.:-])(?:member(?:s|ships?)?|permissions?|access|acl|roles?|collaborators?|allowpublic)(?:$|[/_.:-])/i
+const SHARE_GRANT_SEG_B_RE = /(?:^|[/_.:-])(?:members?|permissions?|access|acl|roles?|collaborators?|allowpublic)(?:$|[/_.:-])/i
 const SHARE_GRANT_SEG_C_RE = /(?:^|[/_.:-])(?:transferownership|setvisibility|visibility|collaboratorids?|share[dt]with)(?:$|[/_.:-])/i
 const SHARE_GRANT_KEYS: ReadonlySet<string> = new Set([
   'sharewith', 'sharedwith', 'ispublic', 'public', 'visibility', 'grantee', 'grantees', 'invitee', 'invitees',
@@ -287,7 +287,7 @@ export function objectHasShareKey(node: unknown, depth = 0, res?: Nouns): boolea
 }
 /** Not an explicitly private value. */
 const valueIsNonPrivate = (v: unknown): boolean => (typeof v === 'boolean' ? !v : nonEmptyGrantValue(v))
-/** F1: `neg` inverts booleans only (`"none"` public); `ambig`: either. */
+/** F1: `neg` inverts booleans (`"none"` public); `ambig`: either. */
 const posReading = (v: unknown): boolean => (typeof v === 'boolean' ? v === true : valueIsNonPrivate(v))
 const negReading = (v: unknown): boolean => {
   if (typeof v === 'boolean') return v === false
@@ -328,7 +328,7 @@ export function objectHasPublicShareIntent(node: unknown, depth = 0, res?: Nouns
   }
   return false
 }
-/** BH4-01/C29: `victimId`/`canary` bound response scan; `scopes`: attested ids. */
+/** BH4-01/C29: victim/canary-bound response scan; `scopes`: attested ids. */
 export function isShareOrGrantFact(
   f0: FactExchange, explicitFlag?: boolean, includeResponse = false, victimId: string | null = null, dflt: ReadonlySet<string> | null = null,
   canary: string | null = null, scopes: readonly string[] = [],
@@ -346,7 +346,7 @@ export function isShareOrGrantFact(
   if (hit(fact.requestJson) || (fullResponse && hit(fact.responseJson)) || (cs !== null && pubFlag(fact.responseJson, res))) return true
   return scope !== null && responseScopeHasShare(scope, res)
 }
-/** C29 own-tenant caps: `*id` attested ids, else caller-relation enums. */
+/** C29 own-tenant caps: attested `*id`s, else caller-relation enums. */
 const OUTSIDER_RE = /guest|extern|shar|invit|grant|collab|link/, ID_TAIL_RE = /ids?$/
 const plainKey = (k: string): boolean => !OUTSIDER_RE.test(nk(k)) && !publicishScalar(k) && visibilityKeyPolarity(k, undefined) === null
 const ownId = (v: unknown, own: ReadonlySet<string>): boolean => isScalar(v) && own.has(normStr(String(v)))
@@ -385,9 +385,9 @@ export function isEffectiveGrant(fact: FactExchange, explicitFlag?: boolean): bo
   if (safeRead && explicitFlag !== true && !SHARE_GRANT_SEG_A_RE.test(pathPart) && !SHARE_GRANT_SEG_A_RE.test(fact.opId)
     && !SHARE_GRANT_SEG_C_RE.test(pathPart) && !ACTION_SEG_RE.test(pathPart) && !PUBLISH_SEG_RE.test(pathPart)
     && !hasShareOrGrantInput({ pathAndQuery: fact.pathAndQuery })) return false
-  return isShareOrGrantFact(fact, explicitFlag, false)
+  return isShareOrGrantFact(fact, explicitFlag, false) || (!safeRead && /(?:^|[/_.:-])memberships?(?:$|[/_.:-])/i.test(pathPart))
 }
-/** R305-GRANT-01: run-wide owner-tenant grant (not prober's; not an id+content proof copy) vetoes `v`. */
+/** R305-GRANT-01: run-wide owner-tenant grant (not prober's, not a proof copy) vetoes `v`. */
 export function priorRunGrantVeto<V extends { confirmed: boolean; evidence: object }>(
   i: { readonly priorRunGrants?: readonly OracleExchangeLike[]; readonly probeExchange: OracleExchangeLike }, v: V, owner: string | null, ev = {},
 ): V {
@@ -422,7 +422,7 @@ function victimResponseScope(node: unknown, id: string, d = 0, out: unknown[] = 
   out.push(ownFields(rec, true))
   return out
 }
-/** Scalars + share keys (narrow: no roster/non-share relation); `wide` adds metadata. */
+/** Scalars + share keys (narrow: no roster/relation); `wide` adds metadata. */
 const ownFields = (rec: object, wide: boolean): unknown => Object.fromEntries(Object.entries(rec).filter(([k, x]) => isScalar(x)
   || (Array.isArray(x) && x.every(isScalar)) || VIS_SCOPE_RE.test(k.toLowerCase()) || (wide && isObj(x) && entityFree(x))
   || (SHAREY_KEY_RE.test(nk(k)) && (wide || narrowKeep(nk(k), x)))))
@@ -468,7 +468,7 @@ function nonEmptyGrantValue(v: unknown): boolean {
 }
 /** Capability-map keys (`canRead`): the reader's own rights. */
 const CAPABILITY_KEY_RE = /^(?:can|may|has|is|allow|read|write|edit|view|update|delete|create|manage|admin|own|execute|list)/
-/** Public-ish scalar, grantee array, `acl`, or non-capability map entry. */
+/** Public-ish scalar, grantee array, `acl`, or non-capability map. */
 function callerRelationIsShare(norm: string, v: unknown): boolean {
   if (isScalar(v)) return publicishScalar(v)
   if (norm === 'acl') return nonEmptyGrantValue(v)
@@ -515,7 +515,7 @@ function collectSent(n: unknown, out: Set<string>, d = 0): boolean {
   if (n === null || typeof n !== 'object') return n === null || n === undefined || Boolean(out.add(nk(String(n))))
   return Object.entries(n).every(([k, v]) => (Array.isArray(n) || out.add(nk(k))) && collectSent(v, out, d + 1))
 }
-/** Unsent enums on 'pos' keys; `false` when deep or on unsent links. */
+/** Unsent enums on 'pos' keys; `false` if deep or unsent links. */
 function collectDefaults(n: unknown, sent: ReadonlySet<string>, out: Set<string>, d = 0): boolean {
   if (d > 8) return false
   return !n || typeof n !== 'object' || Object.entries(n).every(([k, v]) => {

@@ -1,7 +1,7 @@
 {
   "id": "r305-run-wide-sibling-invite-grant-fp",
   "side": "fp",
-  "archetype": "r305-run-wide-sibling-owner-grant",
+  "archetype": "v10-tenancy-canary-r305-run-wide-sibling-owner-grant",
   "description": "R305-GRANT-01 rejecting FP (tenancy_canary): a sibling worker's owner persona of tenant-a legitimately invites tenant-b's owner into tenant-a (2xx org invite) earlier in the run. A later cross-tenant read of a tenant-a annotation by tenant-b's owner succeeds because that membership now authorizes it. The invite is not in the proof's own transcript, only in the run-wide host fact log (`priorRunGrants`). Must fail closed with intervening_share_or_grant. Recall twins (no owner grant, refused owner grant, prober self-invite, third-tenant grant) are pinned in tests/tenancy-run-wide-grant-poisoning.test.ts.",
   "covers": {
     "files": [
