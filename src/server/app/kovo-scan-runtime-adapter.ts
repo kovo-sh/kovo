@@ -1115,11 +1115,10 @@ function seedCookieJar(
   return jar
 }
 
-/** `kovo.ws` port: the run's scope, breaker permits and persona credential headers on pinned egress. */
+/** `kovo.ws` port: the run's scope, breaker accounting and persona credential headers over `RequestBroker.probeWebsocket`. */
 function runtimeWebsocketSend(
   run: {
     readonly allowedOriginSet: ReadonlySet<string>
-    readonly egressPolicy: ReturnType<typeof runtimeEgress>['egressPolicy']
     readonly breaker: OriginBudgetBreaker
     readonly personasMap: Readonly<Record<string, RuntimePersonaWire>>
     readonly bump: (name: string, delta?: number) => void
@@ -1130,8 +1129,10 @@ function runtimeWebsocketSend(
 ): CodingProveWsSend {
   return createRuntimeWebsocketSend({
     allowedOriginSet: run.allowedOriginSet,
-    egressPolicy: run.egressPolicy,
     acquirePermit: o => run.breaker.tryAcquireWirePermit(o),
+    recordLatency: (o, ms) => run.breaker.recordLatency(o, ms),
+    recordTimeout: o => run.breaker.recordTimeout(o),
+    isWireTimeout,
     personaHeaders: (persona, origin) => {
       const [cookies, csrfJar] = jarsFor(persona)
       const wireHeaders = run.personasMap[persona]?.headers
@@ -1514,7 +1515,7 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
       : {}),
     onCounter: bump,
     sendWebsocket: runtimeWebsocketSend(
-      { allowedOriginSet, egressPolicy, breaker, personasMap, bump, now },
+      { allowedOriginSet, breaker, personasMap, bump, now },
       persona => [personaCookies(persona), jarFor(csrfJars, persona)],
       () => disposed,
     ),

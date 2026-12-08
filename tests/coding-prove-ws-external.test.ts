@@ -281,11 +281,14 @@ test('createKovoScanRuntime wires kovo.ws end to end; off-scope, malformed and p
         })
         let offScope = 'none'
         try { await kovo.ws({ url: 'ws://127.0.0.2:9/graphql', persona: 'alice' }) } catch (e) { offScope = e.code }
+        let badSubprotocol = 'dialed'
+        try { await kovo.ws({ url: '/graphql', persona: 'alice', protocol: 'a b' }) } catch { badSubprotocol = 'refused' }
         await kovo.http('alice', { method: 'POST', url: '/report', json: {
           outcome: r.graphqlWs && r.graphqlWs.outcome,
           connected: r.connected,
           bearerLeaked: JSON.stringify(r.frames).includes(kovo.args.bearer),
           offScope,
+          badSubprotocol,
         } })
       `,
       args: { bearer: BEARER },
@@ -296,13 +299,16 @@ test('createKovoScanRuntime wires kovo.ws end to end; off-scope, malformed and p
       connected: true,
       bearerLeaked: false,
       offScope: 'off_scope',
+      badSubprotocol: 'refused',
     })
     // Persona auth comes from the runtime persona wire; Origin is host-pinned same-origin.
     assert.equal(lb.upgrades[0]?.authorization, `Bearer ${BEARER}`)
     assert.equal(lb.upgrades[0]?.origin, lb.origin)
-    assert.equal(lb.upgrades.length, 1, 'the off-scope request never dialed')
+    assert.equal(lb.upgrades.length, 1, 'the off-scope / invalid-subprotocol requests never dialed')
     const counters = rt.counters()
     assert.equal(counters['broker.ws_exchanges'], 1)
+    // The broker pipeline's subprotocol validation refuses (and audits) before the dial.
+    assert.equal(counters['broker.ws_denied'], 1)
     assert.equal(counters['coding_prove.ws.off_scope'], 1)
   } finally {
     rt.dispose()
