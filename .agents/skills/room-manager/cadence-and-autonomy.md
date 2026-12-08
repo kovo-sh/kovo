@@ -38,6 +38,15 @@ the parallel pulse, the autonomous lease, and priorities hygiene. These rules mo
 
 Read-only audits, compatibility analysis, docs, and verifier-only changes are usually parallelizable even when the main engine is busy — use them.
 
+### Universal wall-time velocity principles (`VELOCITY: a`)
+
+1. **Live multi-tool canary before any wide matrix.** Before fanning out an N-app × M-engine race, run the <60s live canary `node scripts/preflight-provider-canary.mjs` (every enabled profile in parallel through the production Responses/Chat wire serializer, one `[fc1, out1, fc2, out2]` multi-tool turn) plus one micro-cell, so wire/provider/adapter bugs die in 60s instead of 15m.
+2. **Zero-loss error observability at every boundary.** Every LLM adapter, broker, worker engine, and wrapper surfaces the exact provider, HTTP status, structured error code, and root cause on the first failure — never discard error bodies (beyond secret redaction) or mask fatal errors.
+3. **Contract-test every automation against real producer output.** Every watcher, babysitter, and parser is contract-tested against the actual output the real producer emits (e.g. `tests/run-babysitter.test.ts` reads `foundry/scripts/arena-cluster-race.mjs`'s `cell-done` formatter), never against regexes written from memory.
+4. **Eliminate every straggler.** Balance equal-width shards (1 unit per node), shard gates `1..K`, slice coding streams to `<= 5` files / `< 10m`, and run independent verifiers (Layer 1 ∥ Layer 2 ∥ 4-Lens Audit) concurrently.
+5. **Push mechanical inner loops into autonomous Claude Code workers.** The coordinator owns DAG topology and strategy; mechanical repair loops (`--auto-repair`, `--kernel-review`, `--preflight-review`, active babysitter) run inside autonomous Claude workers.
+6. **Shift-left adversarial verification & decoupled value streams.** Spend abundant parallel Claude early on read-only audits, reviews, and falsification; decouple independent value streams so unrelated work never blocks a high-signal measurement.
+
 ## 3. Standing pace rules (`PACE-RULES: a`)
 
 Operator-approved and permanent; they override any slower default above.
