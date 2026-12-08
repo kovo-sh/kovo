@@ -178,6 +178,7 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   inert_control_missing: true,
   insufficient_baseline: true,
   insufficient_invalid_burst: true,
+  intentional_query_dsl_slot: true,
   intervening_grant: true,
   intervening_mutation: true,
   intervening_role_mutation: true,

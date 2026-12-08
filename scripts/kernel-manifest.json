@@ -858,6 +858,7 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict",
+        "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/support/boolean-pair.ts::mintHostBooleanPair"
       ]
     },
@@ -871,7 +872,9 @@
         "mintHostBooleanPair",
         "verifyBooleanArmBaseParity"
       ],
-      "reachableFrom": []
+      "reachableFrom": [
+        "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle"
+      ]
     },
     {
       "file": "src/server/kernel/support/capability-lattice.ts",

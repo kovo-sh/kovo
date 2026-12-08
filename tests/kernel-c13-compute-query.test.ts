@@ -391,11 +391,20 @@ describe('query_differential oracle guards (@kernel)', () => {
 })
 
 describe('c13 oracle purity (@kernel)', () => {
-  it('imports only the TypedOutcome fold and never reads clocks, randomness, or I/O', () => {
+  it('imports only pure kernel support (TypedOutcome fold; query_differential adds the boolean-pair carrier guard + shared request decoder) and never reads clocks, randomness, or I/O', () => {
+    const allowed: Record<string, string[]> = {
+      [COVER.compute_expr]: ['../support/typed-outcome.ts'],
+      [COVER.query_differential]: [
+        '../support/typed-outcome.ts',
+        '../support/boolean-pair.ts',
+        '../../protocol/operation-ir.ts',
+        '../wire-leaves.ts',
+      ],
+    }
     for (const f of Object.values(COVER)) {
       const src = readFileSync(join(ROOT, f), 'utf8')
       const imports = [...src.matchAll(/^import [^;]*? from '([^']+)'/gms)].map(m => m[1])
-      assert.deepEqual(imports, ['../support/typed-outcome.ts'], f)
+      assert.deepEqual(imports, allowed[f], f)
       for (const banned of [
         'Date.now',
         'new Date(',

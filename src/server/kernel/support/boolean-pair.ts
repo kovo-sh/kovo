@@ -1,18 +1,18 @@
-/**
- * Pure R3-05 confirmation-kernel host-minted boolean pair primitives (W4-A3, R4-C-1 / R3-C-4).
- *
- * Boolean predicate pairs are minted ONLY through the kernel host-minted oracle seam
- * (`defaultHostMintedOracle.mintBooleanPair`, which registers and binds every pair). W4-A3 retired the
- * former standalone, unregistered mint fallback (a second minting path never used in production), so
- * `mintHostBooleanPair` requires the oracle. This module also holds the canonical predicate parity guard.
- */
+/** Pure kernel boolean pair primitives: oracle-seam-only minting (no unregistered fallback), parity + carrier guards. */
 import { verifyBooleanArmBaseParityCore } from '../../proof-kernel/boolean-differential.ts'
 import type { HostMintedBooleanPairChallenge } from '../../proof-receipt.ts'
-import { booleanPairBaseValueRejection } from './boolean-base-scalar.ts'
+import { booleanBaseClauseRejection, booleanPairBaseValueRejection } from './boolean-base-scalar.ts'
 
 export { booleanPairBaseValueRejection }
 
 export type BooleanPairStyle = 'numeric' | 'single_quote' | 'double_quote'
+
+/** Decoded arg enclosing a boolean base must be a scalar literal, not a DSL clause (`numeric`: the literal itself). */
+export function booleanCarrierRejection(carrier: string, style?: BooleanPairStyle): 'intentional_query_dsl_slot' | null {
+  const c = carrier.trim()
+  const clause = style === 'numeric' ? booleanPairBaseValueRejection(c, style) : booleanBaseClauseRejection(c)
+  return clause ? 'intentional_query_dsl_slot' : null
+}
 
 export interface HostMintedBooleanPair {
   readonly challengeId: string
@@ -26,7 +26,6 @@ export interface HostMintedBooleanPair {
   readonly mintedAtMs: number
 }
 
-/** Shape of the kernel host-minted oracle seam that registers + binds every minted boolean pair. */
 export interface BooleanPairMintOracle {
   mintBooleanPair(
     baseValue: string,
@@ -34,12 +33,7 @@ export interface BooleanPairMintOracle {
   ): HostMintedBooleanPairChallenge
 }
 
-/**
- * R4-C-1 / R3-C-4: Mint a host-owned boolean predicate pair bound to a non-empty `baseValue` through the
- * kernel oracle seam (e.g. `defaultHostMintedOracle`) so the minted pair is registered in the kernel
- * oracle; the oracle enforces the equal-length, same-character-multiset digit-permutation invariants.
- * Fails closed on an empty / non-scalar base value or a missing oracle (no unregistered fallback mint).
- */
+/** Mint a registered host pair via the kernel oracle seam; fails closed on a non-scalar base or missing oracle. */
 export function mintHostBooleanPair(
   baseValue: string,
   options: { style?: BooleanPairStyle; param?: string | null; oracle: BooleanPairMintOracle },
@@ -64,11 +58,7 @@ export function mintHostBooleanPair(
   })
 }
 
-/**
- * R4-C-1 / R3-17: Handler-side defense-in-depth wrapper into `proof-kernel/boolean-differential.ts`
- * enforcing byte-identical non-empty base values, canonical predicate skeletons, and
- * equal-length/same-character-multiset invariants before probe dispatch.
- */
+/** Handler-side defense-in-depth wrapper over `verifyBooleanArmBaseParityCore`. */
 export function verifyBooleanArmBaseParity(input: {
   controlValue: string
   variantValue: string

@@ -7,7 +7,7 @@
   },
   "totals": {
     "manifestFiles": 103,
-    "totalBytes": 2892069,
+    "totalBytes": 2893751,
     "over35KB": 11,
     "over160CharLines": 477,
     "is2xxCopies": 0,
@@ -323,7 +323,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/kernel/oracles/query-differential.ts": {
-      "bytes": 14830,
+      "bytes": 17025,
       "longLines": 0,
       "maxLineLength": 115,
       "is2xxCopies": 0,
@@ -463,7 +463,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/kernel/support/boolean-pair.ts": {
-      "bytes": 3605,
+      "bytes": 3092,
       "longLines": 0,
       "maxLineLength": 137,
       "is2xxCopies": 0,

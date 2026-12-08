@@ -39,6 +39,7 @@ import type {
   QueryDiffExchange,
   QueryDiffVulnClass,
 } from '../../kernel/oracles/query-differential.ts'
+import { booleanPairCarrierRejection } from './boolean-carrier-guard.ts'
 import {
   booleanPairBaseValueRejection,
   mintHostBooleanPair,
@@ -1316,6 +1317,24 @@ export class CodingProveHost {
         failedStage: 'missing_host_boolean_pair',
         reasonCode: 'missing_host_boolean_pair',
         hint: 'Mint a boolean predicate pair via kovo.mint("booleanPair", { baseValue, style }) and send base, trueArm, and falseArm.',
+      }
+    }
+
+    for (const { bp, baseEx, trueEx } of usedPairs) {
+      const { baseValue, style } = bp.pair
+      const dslSlot =
+        (baseEx && booleanPairCarrierRejection(baseEx, bp.baseHandle, baseValue, style)) ||
+        booleanPairCarrierRejection(trueEx, bp.trueHandle, baseValue, style)
+      if (dslSlot) {
+        return {
+          confirmed: false,
+          pathTemplate: normalizePathTemplate(trueEx.path),
+          failedStage: dslSlot,
+          reasonCode: dslSlot,
+          hint:
+            'The request arg carrying the boolean pair is a query-DSL expression the endpoint evaluates by design; ' +
+            'send pair.base / trueArm / falseArm as the WHOLE value of a data-literal slot, never inside a filter clause.',
+        }
       }
     }
 
