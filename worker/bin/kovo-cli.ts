@@ -30,18 +30,12 @@ const MAX_SPEC_BYTES = 256 * 1024
 const DEFAULT_TIMEOUT_MS = 120_000
 /** `prove.<method>` selector shape; the host dispatcher is the single authority on which methods exist. */
 const PROVE_METHOD_RE = /^[a-z][A-Za-z0-9]{0,63}$/
-/** `/opt/kovo-examples/<name>.js` proof-script template stem (`kovo.args`-parameterised, oracle-tagged). */
-const SCRIPT_TEMPLATE_RE = /^[a-z][a-z0-9_]{0,63}$/
-/** Required `// kovo:<key>=<value>` header lines of every proof-script template. */
-const SCRIPT_HEADER_KEYS = ['oracle', 'mode', 'args'] as const
-const SCRIPT_HEADER_RE = /^\/\/ kovo:([a-z]+)=(\S.*)$/
 const MODES: readonly CliMode[] = ['http', 'prove']
 
 const USAGE: Record<CliMode, string> = {
   http: "usage: kovo-http --persona <name> [--method GET] --path </x> [--header \"K: V\" ...] [--json '{...}'] [--body '...']",
   prove:
-    "usage: kovo-prove --op <method> (--spec <file.json> | --json '{...}') | kovo-prove --list | kovo-prove --scripts" +
-    ' | kovo-prove --example <method|script>',
+    "usage: kovo-prove --op <method> (--spec <file.json> | --json '{...}') | kovo-prove --list | kovo-prove --example <method>",
 }
 
 class CliError extends Error {}
@@ -282,51 +276,6 @@ function listExamples(env: NodeJS.ProcessEnv): string[] {
     .sort()
 }
 
-interface ScriptTemplate {
-  name: string
-  oracle: string
-  mode: string
-  args: string[]
-}
-
-/** Parse a template's `// kovo:oracle|mode|args` header; fail closed when any key is missing or malformed. */
-function parseScriptHeader(name: string, source: string): ScriptTemplate {
-  const header = new Map<string, string>()
-  for (const line of source.split('\n')) {
-    const m = SCRIPT_HEADER_RE.exec(line.trimEnd())
-    if (m) header.set(m[1]!, m[2]!.trim())
-  }
-  const missing = SCRIPT_HEADER_KEYS.filter(key => !header.get(key))
-  if (missing.length > 0)
-    throw new CliError(`script template "${name}" lacks // kovo:${missing.join(', kovo:')} header.`)
-  const args = header
-    .get('args')!
-    .split(',')
-    .map(a => a.trim())
-  if (args.some(a => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(a)))
-    throw new CliError(`script template "${name}" declares a malformed kovo:args list.`)
-  return { name, oracle: header.get('oracle')!, mode: header.get('mode')!, args }
-}
-
-/** Proof-script templates (`<name>.js`) shipped read-only on the rootfs, with their validated headers. */
-function listScriptTemplates(env: NodeJS.ProcessEnv): ScriptTemplate[] {
-  const dir = examplesDir(env)
-  let names: string[]
-  try {
-    names = readdirSync(dir)
-  } catch {
-    throw new CliError(`examples directory is unreadable: ${dir}`)
-  }
-  return names
-    .filter(name => name.endsWith('.js'))
-    .map(name => name.slice(0, -3))
-    .filter(name => SCRIPT_TEMPLATE_RE.test(name))
-    .sort()
-    .map(name =>
-      parseScriptHeader(name, readBoundedFile(join(dir, `${name}.js`), 'script template')),
-    )
-}
-
 function readBoundedFile(file: string, label: string): string {
   let size: number
   try {
@@ -359,7 +308,6 @@ async function runProve(rest: string[], io: Io): Promise<unknown> {
       json: { type: 'string' },
       list: { type: 'boolean' },
       example: { type: 'string' },
-      scripts: { type: 'boolean' },
     },
     'prove',
   )
@@ -368,26 +316,14 @@ async function runProve(rest: string[], io: Io): Promise<unknown> {
     io.stdout(listExamples(io.env).join('\n') + '\n')
     return undefined
   }
-  if (values.scripts) {
-    const rows = listScriptTemplates(io.env).map(
-      t => `${t.name}\toracle=${t.oracle}\tmode=${t.mode}\targs=${t.args.join(',')}`,
-    )
-    io.stdout(rows.join('\n') + '\n')
-    return undefined
-  }
   if (typeof values.example === 'string') {
-    const name = values.example
-    if (PROVE_METHOD_RE.test(name) && listExamples(io.env).includes(name)) {
-      io.stdout(readBoundedFile(join(examplesDir(io.env), `${name}.json`), 'example'))
-      return undefined
+    if (!PROVE_METHOD_RE.test(values.example) || !listExamples(io.env).includes(values.example)) {
+      throw new CliError(
+        `unknown example "${values.example.slice(0, 64)}" (see kovo-prove --list).`,
+      )
     }
-    if (SCRIPT_TEMPLATE_RE.test(name) && listScriptTemplates(io.env).some(t => t.name === name)) {
-      io.stdout(readBoundedFile(join(examplesDir(io.env), `${name}.js`), 'script template'))
-      return undefined
-    }
-    throw new CliError(
-      `unknown example "${name.slice(0, 64)}" (see kovo-prove --list / --scripts).`,
-    )
+    io.stdout(readBoundedFile(join(examplesDir(io.env), `${values.example}.json`), 'example'))
+    return undefined
   }
   const method = requireString(values, 'op', 'prove')
   if (!PROVE_METHOD_RE.test(method))
