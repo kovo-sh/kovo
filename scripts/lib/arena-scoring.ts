@@ -343,9 +343,7 @@ function coverageColumns(r: ArenaScoreRow): string {
   const c = r.coverage
   if (c === undefined) return '— | — | —'
   const tier0 =
-    c.tier0Total > 0
-      ? `${(((c.tier0Total - c.tier0Open) / c.tier0Total) * 100).toFixed(1)}%`
-      : '—'
+    c.tier0Total > 0 ? `${(((c.tier0Total - c.tier0Open) / c.tier0Total) * 100).toFixed(1)}%` : '—'
   const gtc = c.gtcCells > 0 ? `${c.gtcCovered}/${c.gtcTotal}` : '—'
   return `${tier0} | ${c.convergedCells}/${c.cells} | ${gtc}`
 }
@@ -361,7 +359,10 @@ export function formatArenaScorecard(
   const head =
     '| ENGINE | CONFIRMED | NON_AUTHZ | TWIN_FP | 2XX% | OPS | TURNS | $/FINDING | WALL_S | FAILED_CELLS |' +
     ' CONFIRMED/$ | BUDGET_UTIL | TIER0% | CONVERGED | GT_C |'
-  const lines = [head, '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|']
+  const lines = [
+    head,
+    '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
+  ]
   for (const r of rows) {
     const perFinding = r.confirmed > 0 ? (r.spendUsd / r.confirmed).toFixed(2) : '—'
     const util = r.budgetUsd > 0 ? `${((r.spendUsd / r.budgetUsd) * 100).toFixed(1)}%` : '—'
