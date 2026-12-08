@@ -48,6 +48,13 @@ Never flip an engine, planner, or pipeline stage ON by default (default flag/env
 
 **Zero Pipeline Feature Flags.** Never add a new pipeline/stage flag (`KOVO_V<n>_*`, `KOVO_ENABLE_*`, `KOVO_*_V<n>`) to `main`. Certify a new stage on an integration branch (Layers 1–2), then merge it ON as the only path. `scripts/check-seam-reachability.ts` (worker-gate) fails any flag not in `scripts/pipeline-flags-baseline.json`, a down-only ratchet that Plan M3 drives to `[]` (`--update-baseline` only lowers it). The same guard fails dispatched tools that lack an `OPTION7_PI_TOOLS` schema, as well as an orphaned `prove_hypothesis` wiring or skill file.
 
+### Zero Mock-Only Script & Harness Tests (`< 5s` Real-Process Loopback Standard)
+
+- **Real-process E2E for every `scripts/**` CLI/harness:** any new or modified CLI, runner, watchdog, or orchestrator under `scripts/**` needs `>= 1` test spawning the actual script end to end (not `--dry-run`/stub-only tests bypassing `main()`).
+- **Fast `< 5s` loopback boundary:** stub only external wire boundaries (`127.0.0.1` HTTP/SSE server, `ssh` shim on `PATH`); never Docker, real SSH/LLMs, or multi-second sleeps.
+- **Real timeouts, `SIGTERM`, lock contention:** scripts wrapping timeouts, subprocesses, or `kovo.sqlite` test a real `1–2s` timeout / `SIGTERM` (artifacts flush cleanly) and concurrent `process-lock.sqlite` contention.
+- **Real producer/consumer contracts on ALL engines:** watchers (`run-babysitter.mjs`, `recall-canary.mjs`, `velocity-watchdog.mjs`) import the real producer formatter or test real sibling output on `minimal` + `high-coord` + `accelerated`, not paraphrases. `opus-diff-review.mjs` blocks violations as `R6` P0.
+
 ## Independent kernel review lane (R3-05)
 
 1. **`ACTION MERGE NOW` does NOT apply to confirmation-kernel branches.** Any branch touching a file in the confirmation-kernel set (`scripts/kernel-manifest.json` / `CONFIRMATION_KERNEL_FILE_RE`) must clear the independent kernel review lane (`scripts/check-kernel-review.ts`, enforced by `scripts/merge-stream.sh` before fast-forwarding `main`; synchronously or via item 7) rather than merging immediately on pulse. Kernel feature streams queue behind an open security batch on the same oracle family.

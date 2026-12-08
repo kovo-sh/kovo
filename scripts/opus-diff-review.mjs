@@ -53,6 +53,17 @@ export const REVIEW_MODEL = DEFAULT_EXPECTED_MODEL
  * (`scripts/lib/seam-rules-contract.mjs`) — the same source the worker preamble renders from.
  */
 const REVIEWER_RULES_TEXT = renderSeamReviewerRules()
+/**
+ * Blocking R6 scope extension (AGENTS.md "Zero Mock-Only Script & Harness Tests"): reported as ruleId R6 / P0 so it
+ * stays inside the shared contract's rule IDs. The diff stat lists the range's tests/** files for the reviewer to read.
+ */
+export const HARNESS_REAL_PROCESS_RULE_TEXT = `R6 scope extension: mock-only script & harness tests (P0, report as ruleId "R6"):
+  a diff that adds or modifies executable scripts/** CLI/runner/watchdog/orchestrator logic (main(), argv handling,
+  subprocess/timeout/SIGTERM/lock handling) whose accompanying tests only exercise --dry-run, imported helpers, or
+  stubbed child outputs, with no >= 1 real-process test that spawns the actual script end to end against a fast
+  (< 5s) loopback boundary (127.0.0.1 HTTP/SSE server or a PATH shim). Read the changed tests/** files in the diff stat
+  to verify. Allowlist: pure doc/JSON/config edits, helper-only library modules under scripts/lib/** with no main(),
+  and scripts already covered by an existing real-process test that the diff keeps exercising.`
 const RULE_SPAN = `${SEAM_RULE_IDS[0]}-${SEAM_RULE_IDS.at(-1)}`
 const VERDICT_SHAPE =
   '{"verdict":"PASS"|"BLOCK","findings":[{"severity":"P0"|"P1",' +
@@ -164,6 +175,7 @@ EXHAUSTIVE CONTRACT (one pass, no follow-up rounds):
 
 Rules (report a finding only when the rule is clearly violated AND not covered by its allowlist):
 ${REVIEWER_RULES_TEXT}
+${HARNESS_REAL_PROCESS_RULE_TEXT}
 
 Reply with STRICT JSON ONLY (no prose, no markdown fences), exactly this shape:
 ${VERDICT_SHAPE}
@@ -199,7 +211,8 @@ ${diff}
 
 /** Review-contract version for the verdict cache: any prompt/contract edit invalidates every cached verdict. */
 export const REVIEW_CONTRACT_VERSION = sha256(
-  [buildPrompt.toString(), REVIEWER_RULES_TEXT, VERDICT_SHAPE, MAX_PROMPT_DIFF_BYTES, REVIEW_MODEL].join('\n'),
+  [buildPrompt.toString(), REVIEWER_RULES_TEXT, HARNESS_REAL_PROCESS_RULE_TEXT, VERDICT_SHAPE, MAX_PROMPT_DIFF_BYTES, REVIEW_MODEL]
+    .join('\n'),
 ).slice(0, 16)
 
 /** Compact `git diff --stat` over the whole range, bounded by MAX_PROMPT_DIFF_STAT_BYTES. */
