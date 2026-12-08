@@ -28,6 +28,7 @@
  *   - implement + remote: the remote-exec worktree; a non-zero exit (42 handoff, oom, error) is
  *     rescued into one WIP commit + a RESCUE marker so the commits are pulled back and the run-level
  *     hook re-creates the preserved worktree + `.kovo-handoff.json` LOCALLY (Tier-2 ladder intact);
+ *   - ops: always local, in the repo root (Bash,Read,Grep,Glob; no worktree / bundle / commits / merge);
  *   - research/review: read-only, on the repo root (local) or the shipped HEAD (remote); on exit 0
  *     the final `result` frame of the worker JSONL log is relayed (base64 RESULT marker) and written
  *     to `--out <path>` locally.
@@ -82,6 +83,7 @@ import { ALLOW_RAW_SECURITY_TERMS_FLAG, formatBriefLintFailure, lintDispatchJobs
 import { JOB_PROFILES, PoolConfigError, REMOTE_PATH_PREFIX, WAIT_EXIT_CODE, loadPoolConfig, shellQuote, validateBranchName } from './pool-scheduler.mjs'
 import { QUOTA_LANES, defaultQuotaLane, quotaAdmission, readUsageQuota } from './lib/pool-disk-quota.mjs'
 import { MirrorSpecError, resolveTargetMirror } from './lib/oss-mirror-cache.mjs'
+import { OPS_LOCAL_PIN_REASON, OPS_MODE, OPS_TOOLS, OUT_OF_REPO_HANDOFF_MODES, opsFlagConflict, opsJobPlanFields } from './lib/dispatch-ops-mode.mjs'
 import { MAX_JOB_TIMEOUT_SEC, TIMEOUT_EXIT_CODE, createInflightLedger, poolOffByEnv, runBatch } from './run-batch.mjs'
 import { POOL_UNAVAILABLE_EXIT_CODE } from './run-batch.mjs'
 
@@ -94,8 +96,9 @@ export const MODEL_MAP = Object.freeze({
   fable: Object.freeze({ alias: 'fable', expectedModel: 'claude-fable-5-2' }),
 })
 export const DEFAULT_MODEL = 'opus'
-export const DISPATCH_MODES = Object.freeze(['implement', 'research', 'review'])
-export const READ_ONLY_MODES = Object.freeze(['research', 'review'])
+export const DISPATCH_MODES = Object.freeze(['implement', 'research', 'review', OPS_MODE])
+/** No-commit modes: run in the repo root (or a mirror), relay their final text to --out. */
+export const READ_ONLY_MODES = Object.freeze(['research', 'review', OPS_MODE])
 export const DEFAULT_MODE = 'implement'
 export const POOL_CHOICES = Object.freeze(['auto', 'local', 'remote'])
 export const JOB_KIND = 'coding-worker'
@@ -122,7 +125,7 @@ JOB_KEYS.add('allowRawSecurityTerms')
 
 export const USAGE = `Usage:
   node scripts/kovo-dispatch.mjs --stream <name> --prompt-file <path> [--model opus|fable]
-      [--mode implement|research|review] [--out <path>] [--pool auto|local|remote] [--auto-merge | --enqueue-merge]
+      [--mode implement|research|review|ops] [--out <path>] [--pool auto|local|remote] [--auto-merge | --enqueue-merge]
       [--kernel-review] [--preflight-review] [--timeout-sec <n>] [--dry-run] [--target-mirror <dir>] [--job-kind <kind>]
       [--lane <lane>] [--no-seam-preamble] [--allow-raw-security-terms]
   node scripts/kovo-dispatch.mjs --batch <jobs.json> | --dag <dag.json> [--pool auto|local|remote]
@@ -137,8 +140,11 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
   --prompt-file <path>   UTF-8 brief (max ${MAX_PROMPT_BYTES} bytes).
   --model opus|fable     opus -> claude-opus-5-5 (default); fable -> claude-fable-5-2.
   --mode <m>             implement (default): own worktree + branch agents/<stream>;
-                         research | review: read-only (Read,Grep,Glob), no commits.
-  --out <path>           research/review: write the worker's final result text here (local path).
+                         research | review: read-only (Read,Grep,Glob), no commits;
+                         ops: live SSH/Docker/SQLite/VM ops (${OPS_TOOLS}, never Edit/Write) in the repo root,
+                         always local (even --pool auto), no worktree/bundle/commits; not with --auto-merge,
+                         --enqueue-merge, --kernel-review.
+  --out <path>           research/review/ops: write the worker's final result text here (local path).
   --target-mirror <dir>  research/review: run the read-only worker INSIDE this external repo mirror (e.g. a
                          $HOME/.cache/kovo/oss-mirrors/<slug>/<sha> checkout); pins the job local. Default kind code-audit.
   --job-kind <kind>      Pool job kind for placement + quota (${DISPATCH_JOB_KINDS.join(' | ')}; default ${JOB_KIND}).
@@ -238,7 +244,7 @@ export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {
   const mode = choice(`${where} (${stream}) mode`, raw.mode ?? DEFAULT_MODE, DISPATCH_MODES)
   if (raw.out !== undefined) {
     if (typeof raw.out !== 'string' || !raw.out.trim()) throw new KovoDispatchUsageError(`${where} (${stream}): out must be a non-empty path`)
-    if (!READ_ONLY_MODES.includes(mode)) throw new KovoDispatchUsageError(`${where} (${stream}): out only applies to research/review (implement results land on agents/${stream})`)
+    if (!READ_ONLY_MODES.includes(mode)) throw new KovoDispatchUsageError(`${where} (${stream}): out only applies to research/review/ops (implement results land on agents/${stream})`)
   }
   for (const key of ['kernelReview', 'allowKernel']) {
     if (raw[key] === undefined || typeof raw[key] === 'boolean') continue
@@ -360,6 +366,8 @@ export function parseDispatchArgs(argv, { readFile = (p) => readFileSync(p, 'utf
   }
   opts.pool ??= poolOffByEnv(env) ? 'local' : 'auto'
   validateTargetOpts(opts)
+  const opsConflict = opsFlagConflict(opts)
+  if (opsConflict) throw new KovoDispatchUsageError(opsConflict)
   validatePremergeOpts(opts, KovoDispatchUsageError)
   return opts
 }
@@ -512,6 +520,7 @@ export function buildJobCommand({ stream, mode, model, baseSha, localWorktree, p
 export function localPinReason(job, ctx, { pool } = {}) {
   if (!ctx.selfInHead) return `${SELF_REL} is not committed in HEAD (remote worktrees would lack it)`
   if (job.targetMirror) return `target mirror ${job.targetMirror} is a local read-only directory`
+  if (job.mode === OPS_MODE) return OPS_LOCAL_PIN_REASON
   if (job.mode !== 'implement') return null
   const branch = `${BRANCH_PREFIX}${job.stream}`
   const wt = ctx.worktreeByBranch.get(branch)
@@ -571,6 +580,7 @@ export function buildJobPlan(job, ctx, opts = {}) {
     promptBytes,
     promptSha256: createHash('sha256').update(prompt).digest('hex'),
     ...(job.out ? { out: job.out } : {}),
+    ...opsJobPlanFields(job),
     placement: {
       scheduler: 'scripts/pool-scheduler.mjs selectNode (via run-batch runBatch)',
       pool,
@@ -915,7 +925,8 @@ export async function runWorkerExec(argv, deps = {}) {
     if (remote) transportExit = 0 // the RESCUE marker carries the real code
   }
   // Research handoffs live outside the repo (on whichever node ran): relay the record for the <synthetic> retry.
-  const researchHandoff = o.mode === 'research' && exitCode === HANDOFF_EXIT_CODE ? readOr(res.handoffPath, null) : null
+  const outOfRepoHandoff = OUT_OF_REPO_HANDOFF_MODES.includes(o.mode) && exitCode === HANDOFF_EXIT_CODE
+  const researchHandoff = outOfRepoHandoff ? readOr(res.handoffPath, null) : null
   if (researchHandoff) stdout.write(`${RESEARCH_HANDOFF_MARKER}${Buffer.from(researchHandoff, 'utf8').toString('base64')}\n`)
   stdout.write(capture.text())
   for (const l of lines) stdout.write(`${l}\n`)
@@ -1094,7 +1105,7 @@ async function executePlan(plan, opts, deps) {
  * handoff path (and its one transient `<synthetic>` retry) on local and remote nodes alike.
  */
 export function handoffPathFor(job, row, env = process.env) {
-  if (job.mode !== 'research') return join(job.local.worktree, HANDOFF_FILENAME)
+  if (!OUT_OF_REPO_HANDOFF_MODES.includes(job.mode)) return join(job.local.worktree, HANDOFF_FILENAME)
   const line = readOr(row?.log, '').split('\n').findLast((l) => l.startsWith(RESEARCH_HANDOFF_MARKER))
   if (!line) return null
   const dir = join(resolveKovoTmpDir(env), RESEARCH_HANDOFF_DIRNAME)

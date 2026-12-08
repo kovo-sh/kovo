@@ -73,7 +73,7 @@ according to this table (the `PreToolUse` hook hard-blocks violations):
 | :------------ | :------- | :---------------------- |
 | Trivial orchestration check (max **1** call/turn: `git status`/`log`, `kovo-bench` scorecard, `merge-stream.sh`, `parallel-pulse.sh`, `pool-scheduler.mjs status`, `npm run worker:build`, `manage_task`, `uptime`, `df`, `ls`) | **Coordinator (direct)** | Scorecard, merge, branch status, build, or host-health check only. Never chain inline digging after an orchestration check. |
 | Local codebase / benchmark / log forensics (`read_file` on `src/`/`worker/`/`benchmarks/`, `report.json` reject signatures, `.meta.json` details, deep code traces) | **Tier 1:** `node scripts/kovo-dispatch.mjs --stream <s> --prompt-file <brief> --mode research --out <path>` (read-only Claude Code `opus`); Tier 2/3 only per the [ladder](../room-manager/dispatch-and-routing.md#5-tier-2--tier-3-escalation-same-preserved-worktree-throughout) | Read-only inspection; returns concise structural summary (files, line numbers, mechanism class, recommended lease split; zero raw bodies/probes). |
-| Live VM / SSH / Docker / DB / network debugging (`ssh`, `docker exec`, `sqlite3`, container logs, port/network probes) | `invoke_subagent(typeName: "self")` | Isolated shell/SSH/Docker/DB investigation; returns a **<=10-line** structured summary of findings and next action. |
+| Live VM / SSH / Docker / DB / network debugging (`ssh`, `docker exec`, `sqlite3`, container logs, port/network probes), `verify-flip-gates.sh`, benchmark race runners (`arena-cluster-race.mjs` under `run-babysitter.mjs`), live probes | **Tier 1:** `node scripts/kovo-dispatch.mjs --stream <slug> --mode ops --prompt-file <brief> --out <path>` (local Claude Code `opus`, `Bash,Read,Grep,Glob`, zero worktree); `invoke_subagent(typeName: "self")` ONLY on ops exit `42` or quota-gated exit `3` | Isolated shell/SSH/Docker/DB investigation (no repo edits, no commits); returns a **<=10-line** structured summary of findings and next action. |
 | Code edits / fixes / tests / scripts / docs (kernel / security-adjacent included; zero "quick"/"tiny" exceptions) | `node scripts/kovo-dispatch.mjs --stream <s> --prompt-file <brief>` (or `--batch`); ONLY on exit `42` with the [`exit=42` proof](../room-manager/dispatch-and-routing.md#2-hard-ban--no-gemini-implementation-spawn-without-exit42-proof-opus-guard-a): Gemini Neon `workspace="share"` | Exclusive disjoint file lease in an isolated worktree; commits locally and reports SHA + summary (OpenCode on a Neon content-safety block). |
 
 ## Worker Dispatch & Model Routing
@@ -128,7 +128,9 @@ then merge via `scripts/merge-stream.sh`. Exact recipe:
 ## Per-Turn Coordinator Checklist
 
 1. **1-call budget:** at most 1 trivial orchestration check here; forensics → Tier 1 `--mode research`; live
-   VM/SSH/Docker/DB → `invoke_subagent(typeName: "self")`; edits → `kovo-dispatch.mjs`.
+   VM/SSH/Docker/DB, flip gates, race runners → Tier 1 `kovo-dispatch.mjs --mode ops --out <path>` (local
+   Claude `opus`, `Bash,Read,Grep,Glob`; `invoke_subagent(typeName: "self")` only on its exit `42` / quota-gated
+   exit `3`); edits → `kovo-dispatch.mjs`.
 2. About to `ssh` / `docker exec` / `sqlite3`, `read_file` `src/`/`worker/`/`benchmarks/`, or print benchmark
    forensics? **Stop — scorecard-only; delegate.**
 3. All active writers (native swarm + OpenCode worktrees) on **100% disjoint leases**?
