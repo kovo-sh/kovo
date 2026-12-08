@@ -14,8 +14,12 @@
  *      run-shared `SurfaceFrontier` (other area lenses, newly observed surface, sibling confirmations) until it is
  *      drained and the worker signals exhaustion on two consecutive passes, or the operator budget stops the run.
  *
- * Every scored confirmation is an `rt.kernel` verdict carrying a host-minted receipt id; any worker failure fails the
- * run closed. Spend is bounded by the operator budget (`cfg.budgetUsd` vs `telemetry.spendUsd()`, optional
+ * Every scored confirmation is an `rt.kernel` verdict carrying a host-minted receipt id. Worker failures are classified
+ * structurally: only a typed host `LlmUpstreamHttpError` with a pool-failover status (the priority pool already walked
+ * every profile) retires that worker alone, recorded per area + status (`worker.failed_isolated.<area>.http_<status>`)
+ * and attested as the engine stop `worker_degraded`. Any other throw (host I/O, transcript, tool invariant, HTTP 400)
+ * or a total outage aborts the siblings and fails the run closed as `worker_failed` with an `AggregateError` of every
+ * cause. Spend is bounded by the operator budget (`cfg.budgetUsd` vs `telemetry.spendUsd()`, optional
  * `cfg.maxTurns`) through one shared gate + `AbortSignal`. Registers itself in the quarantined experiment registry on
  * import (same path as the sibling swarms); only `scripts/arena-race.ts` and tests import this module (1-way fence).
  * Exports nothing.
@@ -25,6 +29,10 @@ import { readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { resolveToolOutputMaxBytes } from '../../core/budgets/run-safety-budgets-llm.ts'
+import {
+  isProfileFailoverStatus,
+  LlmUpstreamHttpError,
+} from '../../core/ports/kovo-scan-runtime.ts'
 import type {
   ExperimentManifest,
   KovoEngine,
@@ -47,7 +55,7 @@ import type {
   AcceleratedWorkerRuntime,
 } from './area-tools.ts'
 import { runAreaWorkers } from './area-workers.ts'
-import type { AcceleratedLlmPort } from './area-workers.ts'
+import type { AcceleratedLlmPort, AreaWorkerFailure } from './area-workers.ts'
 import { seedSurface, SurfaceFrontier } from './surface-seeder.ts'
 import type { SeededSurface } from './surface-seeder.ts'
 
@@ -154,7 +162,11 @@ async function runCodingSwarmAccelerated(
           frontier,
           concurrency,
         },
-        () => stop('worker_failed'),
+        // Per-worker isolation is earned only by a typed upstream outage; anything else aborts the siblings.
+        failure => {
+          counter('worker.failed')
+          if (upstreamOutageStatus(failure) === null) stop('worker_failed')
+        },
       )
       for (const r of results) {
         counter(`worker.${r.area}.turns`, r.turns)
@@ -165,12 +177,21 @@ async function runCodingSwarmAccelerated(
         counter('worker.checkpoints', r.checkpoints)
         counter(`worker.${r.area}.continuations`, r.continuations)
       }
-      if (failures.length > 0) {
-        counter('worker.failed', failures.length)
+      const fatal = failures.filter(f => upstreamOutageStatus(f) === null)
+      if (fatal.length > 0 || (failures.length > 0 && results.length === 0)) {
+        stop('worker_failed')
+        for (const f of fatal) counter(`worker.failed_fatal.${f.area}`)
         throw new AggregateError(
-          failures,
-          `${CODING_SWARM_ACCELERATED_ID}: ${failures.length} worker failure(s) (${results.length} settled); aborted`,
+          failures.map(f => f.error),
+          `${CODING_SWARM_ACCELERATED_ID}: ${failures.length} of ${failures.length + results.length} worker(s) ` +
+            `failed (${fatal.length} non-isolatable); aborted`,
         )
+      }
+      for (const f of failures)
+        counter(`worker.failed_isolated.${f.area}.http_${upstreamOutageStatus(f)}`)
+      if (failures.length > 0) {
+        counter('worker.failed_isolated', failures.length)
+        stop('worker_degraded')
       }
     } finally {
       frontier.dispose()
@@ -196,6 +217,17 @@ async function runCodingSwarmAccelerated(
     spendUsd: rt.telemetry.spendUsd(),
     elapsedSec: rt.telemetry.elapsedSec(),
   }
+}
+
+/**
+ * The upstream status of a worker retired by an LLM provider outage the priority pool could not route around (typed
+ * host `LlmUpstreamHttpError` with a pool-failover status), else `null`: every other failure is non-isolatable.
+ */
+function upstreamOutageStatus(failure: AreaWorkerFailure): number | null {
+  const { error } = failure
+  return error instanceof LlmUpstreamHttpError && isProfileFailoverStatus(error.status)
+    ? error.status
+    : null
 }
 
 const engine: KovoEngine = Object.freeze({
