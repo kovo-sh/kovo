@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 /**
- * remote-sharded-gate: 2-node parallel sharded fast gate for `scripts/worker-gate.sh`.
+ * remote-sharded-gate: K-node parallel sharded fast gate for `scripts/worker-gate.sh`.
  *
  * Invoked by `worker-gate.sh --sharded-nodes` / `KOVO_GATE_SHARD_NODES=2` (never directly by a shard
  * child: `KOVO_GATE_SHARD_CHILD=1` stops recursion). When the resolved gate scope is FULL and >= 2
- * online pool nodes keep >= MIN_HEADROOM (headless first; the local node runs shard 1 whenever it is
- * picked, so trailer/contract checks see the authoritative refs), it:
+ * online pool nodes keep >= MIN_HEADROOM, it shards across ALL K such ready nodes (`1/K .. K/K`, so K
+ * tracks the pool as nodes join/leave; headless first; the local node runs shard 1 whenever it is
+ * picked, so trailer/contract checks see the authoritative refs). It:
  *   1. takes the authoritative fast-test inventory (`run-fast-tests.sh --check-only --json --shard k/N`)
  *      and proves the N shard lists are an exact disjoint cover of `--shard 1/1` (fail-closed);
  *   2. runs `worker-gate.sh --shard 1/N` (static checks + tsc + unwired + prod-deps + fast shard 1) on
@@ -34,7 +35,8 @@ import {
 } from '../pool-scheduler.mjs'
 import { UI_BUILD_INPUT_RE_SRC } from '../sync-remote-main.mjs'
 
-export const GATE_SHARD_TOTAL = 2
+/** Sharding needs >= 2 nodes; fewer falls back to the single-node gate. */
+const GATE_SHARD_MIN = 2
 export const SHARD_CHILD_ENV = 'KOVO_GATE_SHARD_CHILD'
 const SHA_RE = /^[0-9a-f]{40}$/
 const SHARD_SPEC_RE = /^([1-9][0-9]*)\/([1-9][0-9]*)$/
@@ -69,14 +71,19 @@ export function verifyExactCover(allFiles, shardLists) {
 }
 
 /**
- * Pick `want` shard nodes: online, headroom >= minHeadroom, headless before interactive, then by
- * headroom. A remote whose checkout lacks node_modules is skipped (`remoteReady`). The local node,
+ * Pick shard nodes: online, headroom >= minHeadroom, headless before interactive, then by headroom.
+ * Default (`want` unset) takes EVERY eligible ready node (K = all of them) and succeeds when K >= 2;
+ * an explicit `want` takes exactly that many (fails when fewer qualify). A remote whose checkout
+ * lacks node_modules is skipped (`remoteReady`). The local node,
  * when picked, is moved first so it owns shard 1 (static + trailer checks need local refs).
  */
 export async function selectShardNodes(
   nodes,
-  { want = GATE_SHARD_TOTAL, minHeadroom = MIN_HEADROOM, remoteReady = async () => true } = {},
+  { want, minHeadroom = MIN_HEADROOM, remoteReady = async () => true } = {},
 ) {
+  if (want !== undefined && !(Number.isInteger(want) && want >= GATE_SHARD_MIN))
+    throw new Error(`invalid shard node count '${want}' (expected an integer >= ${GATE_SHARD_MIN})`)
+  const need = want ?? GATE_SHARD_MIN
   const ratio = n => Number(n.headroom?.effectiveFreeRatio ?? -1)
   const eligible = (nodes ?? [])
     .filter(n => n?.online && n.headroom && ratio(n) >= minHeadroom)
@@ -89,12 +96,12 @@ export async function selectShardNodes(
   const picked = []
   const skipped = []
   for (const n of eligible) {
-    if (picked.length >= want) break
+    if (want !== undefined && picked.length >= want) break
     if (n.local || (await remoteReady(n))) picked.push(n)
     else skipped.push(n.name)
   }
-  if (picked.length < want) {
-    const why = `${picked.length} eligible node(s) with >= ${minHeadroom} headroom (need ${want})`
+  if (picked.length < need) {
+    const why = `${picked.length} eligible node(s) with >= ${minHeadroom} headroom (need ${need})`
     return { ok: false, reason: skipped.length ? `${why}; not ready: ${skipped.join(', ')}` : why }
   }
   const primary = picked.find(n => n.local) ?? picked[0]
@@ -113,7 +120,7 @@ function runCapture(cmd, args, { cwd, env }) {
 /** Authoritative inventory (+ quarantine/orphan validation) for 1/1 and every k/total shard. */
 export function planGateShards({
   root,
-  total = GATE_SHARD_TOTAL,
+  total = GATE_SHARD_MIN,
   env = process.env,
   exec = runCapture,
 }) {
@@ -374,21 +381,23 @@ export async function runShardedGate({
     (async n =>
       (await probeRemoteNodeModules(n.host ?? n.name, { env }).catch(() => ({ ready: false })))
         .ready)
-  const sel = await selectShardNodes(nodes, { want: GATE_SHARD_TOTAL, remoteReady })
+  const sel = await selectShardNodes(nodes, { remoteReady })
   if (!sel.ok) return single(sel.reason)
+  const total = sel.nodes.length
 
-  const plan = (deps.planShards ?? planGateShards)({ root, total: GATE_SHARD_TOTAL, env })
+  const plan = (deps.planShards ?? planGateShards)({ root, total, env })
   if (!plan.ok) return single(plan.reason)
-  if (!plan.cover.ok) {
+  if (plan.shards.length !== total || !plan.cover.ok) {
     const c = plan.cover
     err.write(
       `[sharded-gate] FAIL: shard plan is not an exact disjoint cover (missing=${c.missing.length}, ` +
-        `duplicated=${c.duplicated.length}, extraneous=${c.extraneous.length})\n`,
+        `duplicated=${c.duplicated.length}, extraneous=${c.extraneous.length}, ` +
+        `shards=${plan.shards.length}/${total})\n`,
     )
     out.write(`\nworker-gate: FAIL (${Math.round((Date.now() - t0) / 1000)}s)\n`)
     return 1
   }
-  const specs = sel.nodes.map((_, i) => `${i + 1}/${GATE_SHARD_TOTAL}`)
+  const specs = sel.nodes.map((_, i) => `${i + 1}/${total}`)
   const expected = Object.fromEntries(specs.map((s, i) => [s, plan.shards[i].length]))
   const mergeBase = () =>
     spawnSync('git', ['merge-base', 'main', 'HEAD'], { cwd: root, env, encoding: 'utf8' })

@@ -1,8 +1,8 @@
 /**
- * 2-node sharded fast gate (`scripts/lib/remote-sharded-gate.mjs` + `worker-gate.sh --shard`), hermetic, < 5s:
- *  1. the real fast-test inventory splits into a 2-way exact disjoint cover (union == all, intersection == empty);
+ * K-node sharded fast gate (`scripts/lib/remote-sharded-gate.mjs` + `worker-gate.sh --shard`), hermetic, < 5s:
+ *  1. the real fast-test inventory splits into a K-way (2, 3, 4) exact disjoint cover (union == all, no overlap);
  *  2. shard aggregation fails closed (any shard exit/verdict/marker/count/stale failure, missing shard);
- *  3. node selection (headless first, local owns shard 1, < 2 eligible -> single-node fallback);
+ *  3. node selection (all K eligible nodes, headless first, local owns shard 1, < 2 eligible -> fallback);
  *  4. the orchestrator end to end with injected pool deps (parallel shards, unreachable -> local rerun);
  *  5. worker-gate `--shard` validation and headless gate-node fast-test scaling (`--print-parallelism`);
  *  6. the warm `.kovo/tsc.tsbuildinfo` reuse rule (`tsc_should_seed`), executed from worker-gate.sh itself.
@@ -83,6 +83,20 @@ describe('sharded worker gate: partition + fail-closed aggregation', () => {
     assert.equal(plan.cover.ok, true)
   })
 
+  test('real fast-test inventory: K = 3 and K = 4 shards are exact disjoint balanced covers', () => {
+    for (const total of [3, 4]) {
+      const plan = planGateShards({ root: REPO_ROOT, total })
+      assert.equal(plan.ok, true, plan.reason)
+      assert.equal(plan.shards.length, total)
+      assert.equal(plan.cover.ok, true, `K=${total} cover`)
+      const flat = plan.shards.flat()
+      assert.equal(flat.length, plan.all.length, `K=${total}: every file in exactly one shard`)
+      assert.deepEqual(new Set(flat), new Set(plan.all))
+      const sizes = plan.shards.map((l: string[]) => l.length)
+      assert.ok(Math.max(...sizes) - Math.min(...sizes) <= 1, `K=${total} balanced ${sizes}`)
+    }
+  })
+
   test('verifyExactCover reports missing, duplicated and extraneous files', () => {
     assert.equal(verifyExactCover(['a', 'b', 'c'], [['a'], ['b', 'c']]).ok, true)
     const bad = verifyExactCover(
@@ -153,7 +167,14 @@ describe('sharded worker gate: node selection + orchestration', () => {
     const w1 = node('kovo-worker-1', 0.6)
     const w2 = node('kovo-worker-2', 0.9)
     const sat = node('kovo-worker-3', 0.05)
-    const two = await selectShardNodes([local, w1, w2, sat])
+    const all = await selectShardNodes([local, w1, w2, sat])
+    assert.equal(all.ok, true)
+    assert.deepEqual(
+      all.nodes.map((n: { name: string }) => n.name),
+      ['local', 'kovo-worker-2', 'kovo-worker-1'],
+      'default takes every eligible node (K = 3), local first',
+    )
+    const two = await selectShardNodes([local, w1, w2, sat], { want: 2 })
     assert.equal(two.ok, true)
     assert.deepEqual(
       two.nodes.map((n: { name: string }) => n.name),
@@ -168,6 +189,8 @@ describe('sharded worker gate: node selection + orchestration', () => {
     assert.equal(unready.ok, false)
     assert.match(unready.reason, /not ready: kovo-worker-1/)
     assert.equal((await selectShardNodes([local, sat, { ...w1, online: false }])).ok, false)
+    assert.equal((await selectShardNodes([local, w1], { want: 3 })).ok, false, 'explicit want > K')
+    await assert.rejects(() => selectShardNodes([local, w1], { want: 1 }))
   })
 
   test('remote shard command reuses build/ only through the stamp guard', () => {
@@ -244,6 +267,77 @@ describe('sharded worker gate: node selection + orchestration', () => {
     })
     assert.equal(failed, 1)
     assert.match(out2.text(), /worker-gate: FAIL/)
+  })
+
+  test('K tracks the ready pool: 3 healthy nodes -> 1/3..3/3; one down -> 1/2, 2/2', async () => {
+    const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map(f => `tests/${f}.test.ts`)
+    const pool = [
+      node('local', 0.5, { local: true, interactive: true }),
+      node('w1', 0.8),
+      node('w2', 0.7),
+      node('w3', 0.6),
+    ]
+    const run = async (nodes: ReturnType<typeof node>[]) => {
+      const totals: number[] = []
+      const specs: Record<string, string> = {}
+      const planShards = ({ total }: { total: number }) => {
+        totals.push(total)
+        const shards = Array.from({ length: total }, (_, k) => files.filter((_, i) => i % total === k))
+        return { ok: true, all: files, shards, cover: verifyExactCover(files, shards) }
+      }
+      const runPoolExec = async (opts: any, cmd: string[]) => {
+        const spec = /--shard (\d+\/\d+)/.exec(cmd.join(' '))![1]
+        specs[opts.node] = spec
+        const [k, n] = spec.split('/').map(Number)
+        opts.stdout.write(gateOutput(spec, files.filter((_, i) => i % n === k - 1).length))
+        return { exitCode: 0, node: opts.node }
+      }
+      const out = sink()
+      const code = await runShardedGate({
+        root: REPO_ROOT,
+        env: { ...process.env, CI: '' },
+        deps: {
+          ...baseDeps({ shards: [] }),
+          probeNodes: async () => nodes,
+          planShards,
+          runPoolExec,
+          stdout: out,
+          stderr: sink(),
+        },
+      })
+      return { code, totals, specs, out: out.text() }
+    }
+    const three = await run(pool.slice(1))
+    assert.equal(three.code, 0, three.out)
+    assert.deepEqual(three.totals, [3])
+    assert.deepEqual(three.specs, { w1: '1/3', w2: '2/3', w3: '3/3' })
+    assert.match(three.out, /files 7\/7 \(cover 7\)/)
+
+    const four = await run(pool)
+    assert.equal(four.code, 0, four.out)
+    assert.deepEqual(four.specs, { local: '1/4', w1: '2/4', w2: '3/4', w3: '4/4' })
+
+    const down = await run([pool[1], { ...pool[2], online: false }, pool[3]])
+    assert.equal(down.code, 0, down.out)
+    assert.deepEqual(down.totals, [2])
+    assert.deepEqual(down.specs, { w1: '1/2', w3: '2/2' })
+  })
+
+  test('a plan whose shard count differs from K fails closed', async () => {
+    const plan = { shards: [['tests/a.test.ts'], ['tests/b.test.ts']] }
+    const out = sink()
+    const code = await runShardedGate({
+      root: REPO_ROOT,
+      env: { ...process.env, CI: '' },
+      deps: {
+        ...baseDeps(plan),
+        probeNodes: async () => [node('w1', 0.8), node('w2', 0.7), node('w3', 0.6)],
+        stdout: out,
+        stderr: sink(),
+      },
+    })
+    assert.equal(code, 1)
+    assert.match(out.text(), /worker-gate: FAIL/)
   })
 
   test('unreachable remote reruns its shard locally; < 2 nodes or narrow scope run the single-node gate', async () => {
