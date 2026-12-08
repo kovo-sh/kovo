@@ -67,7 +67,8 @@ describe('S0 sandbox realm purity', () => {
   const fakeKovo = Object.freeze({
     round: 1,
     args: Object.freeze({ nested: Object.freeze({ list: Object.freeze([1, 2]) }) }),
-    http: async () => Object.freeze({ status: 200, headers: Object.freeze({}), json: () => ({ a: [1] }) }),
+    http: async () =>
+      Object.freeze({ status: 200, headers: Object.freeze({}), json: () => ({ a: [1] }) }),
     fail: () => {
       throw new ProveSandboxApiMisuseError('kovo.fail: always', 'kovo.fail()')
     },
@@ -140,7 +141,9 @@ describe('S0 sandbox realm purity', () => {
     ])
     assert.equal((globalThis as Record<string, unknown>)[ESCAPE_FLAG], undefined)
     assert.equal(
-      new Script(`Object.isFrozen(Promise.prototype) && !Object.isExtensible(Object.prototype)`).runInContext(ctx),
+      new Script(
+        `Object.isFrozen(Promise.prototype) && !Object.isExtensible(Object.prototype)`,
+      ).runInContext(ctx),
       true,
     )
   })
@@ -172,7 +175,10 @@ describe('S0 sandbox realm purity', () => {
   it('end to end: uncaught misuse / fetch keep sandbox_api_misuse; no escape through the real host', async () => {
     const sent: SentRequest[] = []
     const host = hostWith(sent, 'realm-e2e')
-    const fetchOut = await host.runProofScript({ oracle: 'tenancy_canary', script: `await fetch('/x')` })
+    const fetchOut = await host.runProofScript({
+      oracle: 'tenancy_canary',
+      script: `await fetch('/x')`,
+    })
     assert.equal(fetchOut.reasonCode, 'sandbox_api_misuse')
     assert.match(fetchOut.hint ?? '', /kovo\.http\(persona, url/)
     const escape = await host.runProofScript({
@@ -243,7 +249,11 @@ describe('fetch-shaped kovo.http', () => {
     const form = normalizeProveHttpCall('alice', '/x', { body: new URLSearchParams({ a: '1' }) })
     assert.equal(form.req.body, 'a=1')
     assert.equal(form.req.headers?.['content-type'], 'application/x-www-form-urlencoded')
-    const bytes = normalizeProveHttpCall({ persona: 'alice', url: '/x', body: new Uint8Array([104, 105]) })
+    const bytes = normalizeProveHttpCall({
+      persona: 'alice',
+      url: '/x',
+      body: new Uint8Array([104, 105]),
+    })
     assert.equal(bytes.req.body, 'hi')
     assert.equal(bytes.req.headers?.['content-type'], 'application/octet-stream')
     const twoArg = normalizeProveHttpCall('alice', { url: '/x', method: 'DELETE' }, undefined)

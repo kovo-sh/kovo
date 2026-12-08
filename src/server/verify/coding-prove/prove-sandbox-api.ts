@@ -27,7 +27,8 @@ const KOVO_HTTP_USAGE =
   'kovo.http({ persona, url, ... })'
 export const KOVO_DEFER_USAGE = 'kovo.defer(fn: () => unknown | Promise<unknown>)'
 const KOVO_NOTE_USAGE = 'kovo.note(label: string, detail?: unknown)'
-const KOVO_FETCH_USAGE = 'await kovo.http(persona, url, { method?, json?, form?, query?, headers? })'
+const KOVO_FETCH_USAGE =
+  'await kovo.http(persona, url, { method?, json?, form?, query?, headers? })'
 
 export function kovoMintUsage(kinds: Iterable<string>): string {
   return `kovo.mint(kind, opts?) with kind one of: [${[...kinds].join(', ')}]`
@@ -198,7 +199,9 @@ function bodyText(body: unknown, headers: Record<string, string>): string {
     return params.toString()
   }
   if (typeof body !== 'object' || body === null) {
-    throw misuse('"body" must be a string, Uint8Array, URLSearchParams, or a JSON-serializable object')
+    throw misuse(
+      '"body" must be a string, Uint8Array, URLSearchParams, or a JSON-serializable object',
+    )
   }
   setContentType(headers, 'application/json', false)
   return JSON.stringify(body)
@@ -239,16 +242,18 @@ function normalizeBody(
 }
 
 /** Resolve the accepted call shapes into `(persona, request object)`; anything else is a usage misuse. */
-function requestShapeOf(
-  args: readonly unknown[],
-): { readonly persona: unknown; readonly raw: Record<string, unknown> } {
+function requestShapeOf(args: readonly unknown[]): {
+  readonly persona: unknown
+  readonly raw: Record<string, unknown>
+} {
   const [first, second, third] = args
   if (args.length > 3) throw misuse(`expected at most 3 arguments, got ${args.length}`)
   if (typeof first === 'string') {
     if (args.length === 3 && third !== undefined) {
       if (typeof second !== 'string') throw misuse('a 3rd options argument needs a url string 2nd')
       if (!isPlainObject(third)) throw misuse('the 3rd argument must be an options object')
-      if ('url' in third) throw misuse('pass the url once: as the 2nd argument, not also in options')
+      if ('url' in third)
+        throw misuse('pass the url once: as the 2nd argument, not also in options')
       return { persona: first, raw: { ...third, url: second } }
     }
     if (typeof second === 'string') return { persona: first, raw: { url: second } }
@@ -259,7 +264,9 @@ function requestShapeOf(
     const { persona, ...raw } = first
     return { persona, raw }
   }
-  throw misuse('expected (persona, url, options?), (persona, req), or a single request object with persona')
+  throw misuse(
+    'expected (persona, url, options?), (persona, req), or a single request object with persona',
+  )
 }
 
 /**
@@ -279,7 +286,9 @@ export function normalizeProveHttpCall(...args: unknown[]): NormalizedProveHttpC
   const rawUrl = raw['url']
   if (typeof rawUrl !== 'string' || rawUrl.trim().length === 0)
     throw misuse('url must be a non-empty string')
-  const url = isSet(raw, 'query') ? withQuery(rawUrl, searchParamsOf('query', raw['query'])) : rawUrl
+  const url = isSet(raw, 'query')
+    ? withQuery(rawUrl, searchParamsOf('query', raw['query']))
+    : rawUrl
   const rawHeaders = raw['headers']
   if (rawHeaders !== undefined && rawHeaders !== null && !isPlainObject(rawHeaders)) {
     throw misuse('"headers" must be a plain object')
@@ -528,7 +537,11 @@ const HOST_INTRINSIC_ERRORS: ReadonlySet<unknown> = new Set([
 ])
 
 function isHostRealmValue(v: object, tk: RealmToolkit): boolean {
-  for (let p = Object.getPrototypeOf(v) as object | null; p !== null; p = Object.getPrototypeOf(p) as object | null) {
+  for (
+    let p = Object.getPrototypeOf(v) as object | null;
+    p !== null;
+    p = Object.getPrototypeOf(p) as object | null
+  ) {
     if (p === tk.ObjectProto || p === tk.FunctionProto) return false
   }
   return true
@@ -550,7 +563,10 @@ function createRealmMembrane(tk: RealmToolkit) {
       !Object.prototype.hasOwnProperty.call(ctor, Symbol.hasInstance)
     ) {
       // Host error classes learn to recognize their realm mirrors (host classification is by `instanceof`).
-      Object.defineProperty(ctor, Symbol.hasInstance, { value: seeThroughHasInstance, configurable: true })
+      Object.defineProperty(ctor, Symbol.hasInstance, {
+        value: seeThroughHasInstance,
+        configurable: true,
+      })
     }
     const extra = tk.newObject()
     for (const [k, v] of Object.entries(err)) if (isPrimitive(v) || v === null) extra[k] = v
@@ -642,7 +658,9 @@ function realmShimBridge(membrane: ReturnType<typeof createRealmMembrane>) {
     newParams: (init: unknown) => {
       try {
         const host = hostSearchParamsOf(init)
-        return new URLSearchParams(host ?? (init as ConstructorParameters<typeof URLSearchParams>[0]))
+        return new URLSearchParams(
+          host ?? (init as ConstructorParameters<typeof URLSearchParams>[0]),
+        )
       } catch (err) {
         throw membrane.toRealmError(err)
       }
@@ -701,10 +719,10 @@ export function buildProveSandboxGlobals(
   /** Buffered, bounded `console` (`buildProveConsole`): never writes to the host's stdout / stderr. */
   consoleApi: object,
 ): Record<string, unknown> {
-  const sandbox = createContext(Object.create(null) as object, PROVE_SANDBOX_CONTEXT_OPTIONS) as Record<
-    string,
-    unknown
-  >
+  const sandbox = createContext(
+    Object.create(null) as object,
+    PROVE_SANDBOX_CONTEXT_OPTIONS,
+  ) as Record<string, unknown>
   // The realm shims call the bridge only at script time; it is filled in once the membrane exists.
   const bridge: Record<string, unknown> = {}
   const factory = new Script(REALM_TOOLKIT_SOURCE, {
