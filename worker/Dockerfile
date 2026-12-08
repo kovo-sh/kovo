@@ -156,7 +156,7 @@ RUN chmod 0755 /opt/kovo-worker/bin \
   && chmod 0755 /usr/local/bin/kovo-cli \
   && for mode in http prove; do ln -sf /usr/local/bin/kovo-cli "/usr/local/bin/kovo-${mode}"; done \
   && chmod 0755 /opt/kovo-examples \
-  && chmod 0444 /opt/kovo-examples/*.json \
+  && chmod 0444 /opt/kovo-examples/*.json /opt/kovo-examples/*.js \
   && test "$(KOVO_EXAMPLES=/opt/kovo-examples kovo-prove --list | wc -l)" -eq 2 \
   && rg --version >/dev/null && jq --version >/dev/null
 

@@ -460,8 +460,10 @@ describe('kovo-cli (http / prove) against the real host VerifyRpcServer', () => 
 // ---------------------------------------------------------------------------
 
 describe('canonical /opt/kovo-examples contract', () => {
-  test('only prove.<method> JSON specs ship, using neutral identifiers only', () => {
-    const files = readdirSync(EXAMPLES).sort()
+  test('prove.<method> JSON specs use neutral identifiers only (*.js proof scripts: worker-examples-contract)', () => {
+    const files = readdirSync(EXAMPLES)
+      .filter(f => f.endsWith('.json'))
+      .sort()
     assert.deepEqual(
       files,
       PROVE_EXAMPLES.map(m => `${m}.json`),
