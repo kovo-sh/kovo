@@ -112,6 +112,17 @@ Operator-approved and permanent; they override any slower default above.
    micro-repair jobs behind a pre-round `main-sync` check and ahead of one serialized `ratchet` node
    (baseline / oxfmt / kernel-manifest refresh); run it with
    `node scripts/kovo-dispatch.mjs --dag <dag.json> --auto-merge [--target-branch agents/c<N>-cutover]`.
+9. **Shift-left cutover + parallel failure-cluster greening.** Right after the FIRST compiling commit on
+   `agents/c<N>-cutover`, run Layer 1 + 2 `scripts/verify-flip-gates.sh` AND the read-only 4-lens seam audit
+   (§4 B) on it, so every flip-gate and seam-audit fix lands in ONE parallel batch, never in serial
+   end-of-branch waves. A red int branch with several failing fast suites: run `scripts/run-fast-tests.sh`
+   once, cluster the failures by disjoint subsystem with `scripts/kovo-dispatch-greening.mjs`, and fan out
+   parallel small Opus micro-fixers (`--dag`), never serial 20m retries on one worker. Size slices from the
+   failure clusters; never invent numeric caps (`NO-ARBITRARY-CAPS-PROPOSALS`).
+10. **Kernel-manifest guard (fail-fast).** `kovo-dispatch` fails any `implement` job whose own commits touch
+   a `scripts/kernel-manifest.json` / `src/server/kernel/**` file with `KERNEL_MANIFEST_VIOLATION <files>`
+   before any merge (branch kept). Declare kernel work up front: `"allowKernel": true` (`--allow-kernel`) or
+   `"kernelReview": true` (`--kernel-review`, the R3-05 lane); otherwise re-lease the stream off the kernel.
 
 ## 4. Anti-Debt Protocol execution
 
