@@ -405,6 +405,18 @@ export function buildKernelReviewPrompt({ dossier, stream, kernelFiles, branch }
   ].join('\n')
 }
 
+/**
+ * kovo-dispatch argv for a heal (or its R3-05 review) worker. `--allow-kernel` opts into the dispatch
+ * kernel-manifest guard: a heal may legitimately touch the kernel, and this script gates such branches
+ * itself (detectKernelFiles -> fresh Opus R3-05 review dispatch -> merge-stream check-kernel-review).
+ */
+function healDispatchArgv(stream, promptFile) {
+  return [
+    'scripts/kovo-dispatch.mjs', '--stream', stream, '--prompt-file', promptFile,
+    '--model', 'opus', '--mode', 'implement', '--pool', 'auto', '--allow-kernel',
+  ]
+}
+
 /** Files a branch touches that are in the confirmation-kernel manifest. */
 export function detectKernelFiles({ exec, root, base, head }) {
   let manifest
@@ -650,7 +662,7 @@ export function runCiAutoHeal(opts, deps = {}) {
       const promptFile = join(paths.promptDir, `ci-heal-${runId}-attempt${attempt}.prompt.md`)
       mkdirSync(paths.promptDir, { recursive: true })
       writeFileSync(promptFile, buildHealPrompt({ dossier, attempt, maxAttempts: opts.maxAttempts, branch: opts.branch, stream }))
-      const dispatchArgv = ['scripts/kovo-dispatch.mjs', '--stream', stream, '--prompt-file', promptFile, '--model', 'opus', '--mode', 'implement', '--pool', 'auto']
+      const dispatchArgv = healDispatchArgv(stream, promptFile)
       const mergeArgv = ['scripts/merge-stream.sh', healBranch, '--base', opts.branch, '--clear-red-lock', '--remote-gate', 'auto', '--json']
       const pushArgv = ['-C', root, 'push', 'origin', opts.branch]
       if (dry) {
@@ -672,7 +684,8 @@ export function runCiAutoHeal(opts, deps = {}) {
       if (kernel.files.length > 0) {
         const reviewFile = join(paths.promptDir, `ci-heal-${runId}-attempt${attempt}-kernel-review.prompt.md`)
         writeFileSync(reviewFile, buildKernelReviewPrompt({ dossier, stream, kernelFiles: kernel.files, branch: opts.branch }))
-        const rv = exec('node', ['scripts/kovo-dispatch.mjs', '--stream', stream, '--prompt-file', reviewFile, '--model', 'opus', '--mode', 'implement', '--pool', 'auto'], { cwd: root, inheritStderr: true, maxBuffer: 64 * 1024 * 1024 })
+        const rvOpts = { cwd: root, inheritStderr: true, maxBuffer: 64 * 1024 * 1024 }
+        const rv = exec('node', healDispatchArgv(stream, reviewFile), rvOpts)
         if (rv.code !== 0) { finish('kernel_review_failed', { exit: rv.code, kernelFiles: kernel.files }); continue }
       }
       // KOVO_DEFER_RED_LOCK_CLEAR: merge-stream bypasses main-red.lock but leaves it in place; it is
