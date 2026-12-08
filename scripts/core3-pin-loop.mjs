@@ -28,7 +28,7 @@ const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 export const DEFAULT_FARM = join(REPO_ROOT, 'foundry/scripts/warm-oss-farm.sh')
 export const USAGE = `Usage: node scripts/core3-pin-loop.mjs --target <name[:clean|:vuln][=url]>...
   [--duration-min ${DEFAULT_DURATION_MIN}] [--budget-usd ${DEFAULT_BUDGET_USD}] [--record-cassettes <dir>]
-  [--playback-cassettes <dir>] [--reset] [--out <json>] [--dry-run]`
+  [--playback-cassettes <dir>] [--profile-filter <substr>] [--reset] [--out <json>] [--dry-run]`
 const METRICS = ['confirmed', 'leads', 'verifyRejected', 'turnsUsed', 'durableTranscriptTurns']
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
 const CODE_RE = /^[A-Za-z0-9_.:{}/ -]{1,120}$/
@@ -85,6 +85,7 @@ export function parseArgs(argv) {
     else if (a === '--budget-usd') opts.budgetUsd = positiveNumber(a, value())
     else if (a === '--record-cassettes') opts.recordCassettes = value()
     else if (a === '--playback-cassettes') opts.playbackCassettes = value()
+    else if (a === '--profile-filter') opts.profileFilter = value()
     else if (a === '--out') opts.out = value()
     else throw new PinLoopUsageError(`unknown flag ${a}`)
   }
@@ -113,7 +114,7 @@ export function buildPlan(opts, env = process.env, workDir = '<workdir>') {
     const benchArgs = [
       ...bench.slice(1),
       ...['run', '--suite', 'mechanism-kit', '--target', t.name, '--mode', 'agentic'],
-      ...['--profile-filter', 'OpenRouter'],
+      ...(opts.profileFilter ? ['--profile-filter', opts.profileFilter] : []),
       ...(t.url ? ['--target-url', t.url] : []),
       ...(opts.recordCassettes ? ['--record-cassettes', cassette(opts.recordCassettes)] : []),
       ...(opts.playbackCassettes ? ['--playback-cassettes', cassette(opts.playbackCassettes)] : []),

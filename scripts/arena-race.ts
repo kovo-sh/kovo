@@ -6,7 +6,7 @@
  *        [--budget 4] [--target-urls <app=url,...>] [--repo <dir> | --repo-dir <dir>]
  *        [--personas-json <path>] [--personas-dir <warm-farm state>] [--transcript-dir <dir>]
  *        [--templates-json <path>] [--data-dir <dir>]
- *        [--profile-filter OpenRouter] [--no-llm] [--skip-smoke] [--dry-run] [--local] [--out <json>]
+ *        [--profile-filter <substr>] [--no-llm] [--skip-smoke] [--dry-run] [--local] [--out <json>]
  *        [--health-path <path>] [--restart-hook <shell cmd>]
  *
  * Engines: `default` (the production engine via `kovo-bench`) plus quarantined experiments, each resolved by a
@@ -15,7 +15,7 @@
  * Placement: every app / twin runs on its topology home node (`scripts/lib/warm-farm-topology.mjs`); `--local`
  * runs on this host instead. `--budget` is the USD cap per (engine, target) cell.
  * Live experiment cells run in-process: `createKovoScanRuntime` (`src/server/app/kovo-scan-runtime-adapter.ts`) binds the
- * host runtime ports (broker, kernel, vault, browser, repo, personas, OpenRouter LLM) against the target's
+ * host runtime ports (broker, kernel, vault, browser, repo, personas, priority-pool LLM) against the target's
  * `--target-urls` base URL, then `engine.run(rt, cfg)` executes. Per-target errors are caught and reported without
  * aborting the remaining cells in the race.
  *
@@ -135,6 +135,7 @@ export interface ArenaOptions {
   transcriptDir: string | null
   templatesJson: string | null
   dataDir: string | null
+  /** Optional profile name/model/endpoint substring; `''` = full enabled priority pool (highest priority first). */
   profileFilter: string
   noLlm: boolean
   /** Debug-only: skip the First-Contact Liveness preflight before live experiment cells. */
@@ -198,7 +199,7 @@ export function parseArenaArgs(argv: readonly string[]): ArenaOptions {
     transcriptDir: null,
     templatesJson: null,
     dataDir: null,
-    profileFilter: 'OpenRouter',
+    profileFilter: '',
     noLlm: false,
     skipSmoke: false,
     dryRun: false,
@@ -373,8 +374,7 @@ export function buildArenaPlan(
             t,
             '--mode',
             'agentic',
-            '--profile-filter',
-            opts.profileFilter,
+            ...(opts.profileFilter ? ['--profile-filter', opts.profileFilter] : []),
           ],
     })),
   )
