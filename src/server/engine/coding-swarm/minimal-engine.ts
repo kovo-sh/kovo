@@ -7,12 +7,15 @@
  * mode, writing into the same run ledger; its kernel confirmations are posted (receipt ids included) onto the board
  * so workers cite instead of re-proving. With a model bound, the agentic swarm then runs on top (strictly additive).
  *
- * Zero pre-surface ceremony: areas come straight from the repo directory structure (white-box), the broker-observed
- * wire templates, or — when neither exists — the in-scope seed origins. A dynamic lane pool (width from the
- * registered workload-scaled `resolveRunWorkerConcurrency`) runs one area-leased `runMinimalCodingWorker` per area;
- * cross-area leads posted on the shared board enqueue new areas. Spend and wall-clock are bounded only by the
- * operator budget (`cfg.budgetUsd` vs `telemetry.spendUsd()`, optional `cfg.maxTurns`) through one shared turn
- * gate + `AbortSignal`. Every confirmation is a `rt.kernel` verdict.
+ * Earned completion (C39): when the host binds `rt.coverage` with claimable work, a dynamic lane pool (width from the
+ * registered workload-scaled `resolveRunWorkerConcurrency`) spawns workers on host-claimed work items (Tier 0 -> 1 -> 2
+ * obligations, gating source modules, the unsaturated discovery frontier); a worker's text-only reply yields to the
+ * barrier, which appends its next item, parks it at `$0`, or settles the run (`host.stop.coverage_converged` /
+ * `host.stop.blocked_fixed_point`). Without seeded coverage, areas come straight from the repo directory structure
+ * (white-box), the broker-observed wire templates, or the in-scope seed origins, one area-leased worker per area, and
+ * cross-area board leads enqueue new areas. Spend and wall-clock are bounded only by the operator budget
+ * (`cfg.budgetUsd` vs `telemetry.spendUsd()`, optional `cfg.maxTurns`) through one shared turn gate + `AbortSignal`.
+ * Every confirmation is a `rt.kernel` verdict.
  */
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -32,10 +35,19 @@ import {
   runSwarmDeterministicFloor,
 } from './swarm-floor.ts'
 import { MinimalSwarmBoard } from './board.ts'
+import {
+  awaitCoverageAssignment,
+  coverageWorkLabel,
+  resolveSwarmCoverage,
+  type CoverageStopReason,
+  type SwarmCoveragePort,
+} from './coverage-yield.ts'
+import type { CoverageWorkItem } from '../../core/coverage/host-coverage-ledger.ts'
 import { createSwarmRunLedger, runMinimalCodingWorker } from './worker-loop.ts'
 import type {
   MinimalSwarmRuntime,
   MinimalWorkerResult,
+  MinimalWorkerStopReason,
   SwarmLlmPort,
   SwarmRunLedger,
 } from './worker-loop.ts'
@@ -134,6 +146,9 @@ async function runCodingSwarmMinimal(
   const counter = (name: string, delta = 1) =>
     rt.telemetry.recordCounter(`coding_swarm_minimal.${name}`, delta)
   const llm = srt.llm ?? null
+  const coverage = resolveSwarmCoverage(rt.coverage)
+  /** Latest terminal decision the host barrier handed a worker (`null` until earned). */
+  let coverageStop: CoverageStopReason | null = null
   const board = new MinimalSwarmBoard(omittedBytes => {
     counter('board.text_truncated')
     counter('board.text_truncated_bytes', omittedBytes)
@@ -144,9 +159,9 @@ async function runCodingSwarmMinimal(
   const failures: unknown[] = []
   let admitted = 0
 
-  const stop = (reason: string): false => {
+  const stop = (reason: string, scope = 'stop'): false => {
     if (!controller.signal.aborted) {
-      counter(`stop.${reason}`)
+      counter(`${scope}.${reason}`)
       controller.abort(new Error(`coding-swarm-minimal stopped: ${reason}`))
     }
     return false
@@ -203,6 +218,7 @@ async function runCodingSwarmMinimal(
       )
     }
   } finally {
+    if (coverageStop !== null && failures.length === 0) stop(coverageStop, 'host.stop')
     stop('run_end')
     await rt.transcript?.flush()
     board.dispose()
@@ -230,11 +246,6 @@ async function runCodingSwarmMinimal(
     contextWindow: number,
     toolOutputMaxBytes: number,
   ): Promise<void> {
-    const areas = await discoverAreas(srt, cfg.target)
-    counter('areas.discovered', areas.length)
-    const queue = [...areas]
-    const queued = new Set(areas)
-    let leadSeq = 0
     let active = 0
     let spawned = 0
     let wake: () => void = () => {}
@@ -243,6 +254,91 @@ async function runCodingSwarmMinimal(
       wake()
       woken = new Promise<void>(r => (wake = r))
     }
+    const nextWorkerId = (): string => `w${++spawned}`
+
+    const { concurrency } = resolveRunWorkerConcurrency({
+      budgetUsd: cfg.budgetUsd,
+      approvedHosts: (rt.allowedOrigins ?? [new URL(cfg.target).origin]).length,
+      mountedRepos: rt.repo ? 1 : 0,
+    })
+    counter('concurrency', concurrency)
+
+    const noteStop = (workerId: string, reason: MinimalWorkerStopReason): void => {
+      if (reason === 'coverage_converged' || reason === 'blocked_fixed_point') coverageStop = reason
+      // A refused turn is a run-level refusal: stop every lane (and every `$0`-parked sibling) with it.
+      else if (reason === 'budget') stop('worker_budget')
+      else if (reason === 'finished' && coverage !== null) {
+        // Fail closed: a worker that bypassed the barrier would leave parked siblings waiting on it forever.
+        failures.push(new Error(`${workerId}: stopped without yielding to rt.coverage`))
+        stop('coverage_yield_bypassed')
+      }
+    }
+
+    const runWorker = async (
+      workerId: string,
+      area: string,
+      assignment?: CoverageWorkItem,
+      release?: () => void,
+    ): Promise<void> => {
+      active += 1
+      try {
+        const result = await runMinimalCodingWorker({
+          rt: srt,
+          llm,
+          board,
+          ledger,
+          workerId,
+          area,
+          target: cfg.target,
+          sessionId: `${srt.runId ?? CODING_SWARM_MINIMAL_ID}:${workerId}`,
+          scratchDir: join(root, workerId),
+          signal: controller.signal,
+          admitTurn,
+          contextWindow,
+          toolOutputMaxBytes,
+          ...(coverage !== null ? { coverage } : {}),
+          ...(assignment !== undefined ? { assignment } : {}),
+        })
+        results.push(result)
+        noteStop(workerId, result.stopReason)
+      } catch (err) {
+        // Fail closed: a worker error stops the whole run and is rethrown below (never a partial scored result).
+        failures.push(err)
+        counter('worker.failed')
+        stop('worker_failed')
+      } finally {
+        release?.()
+        active -= 1
+        signalFinish()
+      }
+    }
+
+    /**
+     * One coverage lane = one worker session for the whole run. The first claim is synchronous so every lane is
+     * attached to the barrier before any sibling can yield (no early convergence); a lane with nothing claimable
+     * parks at `$0` before its worker exists, and spawns it only once the barrier hands it work.
+     */
+    const coverageLane = async (port: SwarmCoveragePort): Promise<void> => {
+      const workerId = nextWorkerId()
+      const claimed = port.claimNextObligation(workerId)
+      const first =
+        claimed !== null
+          ? ({ kind: 'work', work: claimed } as const)
+          : await awaitCoverageAssignment(port, workerId, controller.signal, counter)
+      if (first.kind === 'stop') {
+        if (first.reason !== 'aborted') noteStop(workerId, first.reason)
+        return
+      }
+      counter(`coverage.claimed.${first.work.kind}`)
+      await runWorker(workerId, coverageWorkLabel(first.work), first.work)
+    }
+
+    /** Structural areas (no seeded coverage): one area-leased worker per area; board leads enqueue new areas. */
+    const areas =
+      coverage?.yieldDecision() === 'continue' ? null : await discoverAreas(srt, cfg.target)
+    const queue = [...(areas ?? [])]
+    const queued = new Set(queue)
+    let leadSeq = 0
     const pullLeads = () => {
       const delta = board.snapshotDelta(leadSeq)
       leadSeq = delta.seq
@@ -253,15 +349,7 @@ async function runCodingSwarmMinimal(
         counter('areas.from_lead')
       }
     }
-
-    const { concurrency } = resolveRunWorkerConcurrency({
-      budgetUsd: cfg.budgetUsd,
-      approvedHosts: (rt.allowedOrigins ?? [new URL(cfg.target).origin]).length,
-      mountedRepos: rt.repo ? 1 : 0,
-    })
-    counter('concurrency', concurrency)
-
-    const lane = async (): Promise<void> => {
+    const areaLane = async (): Promise<void> => {
       for (;;) {
         if (controller.signal.aborted) return
         pullLeads()
@@ -271,44 +359,22 @@ async function runCodingSwarmMinimal(
           await woken
           continue
         }
-        spawned += 1
-        const workerId = `w${spawned}`
+        const workerId = nextWorkerId()
         if (!board.claimArea(workerId, area)) {
           counter('lease.collision')
           continue
         }
-        active += 1
-        try {
-          results.push(
-            await runMinimalCodingWorker({
-              rt: srt,
-              llm,
-              board,
-              ledger,
-              workerId,
-              area,
-              target: cfg.target,
-              sessionId: `${srt.runId ?? CODING_SWARM_MINIMAL_ID}:${workerId}`,
-              scratchDir: join(root, workerId),
-              signal: controller.signal,
-              admitTurn,
-              contextWindow,
-              toolOutputMaxBytes,
-            }),
-          )
-        } catch (err) {
-          // Fail closed: a worker error stops the whole run and is rethrown below (never a partial scored result).
-          failures.push(err)
-          counter('worker.failed')
-          stop('worker_failed')
-        } finally {
-          board.releaseArea(workerId, area)
-          active -= 1
-          signalFinish()
-        }
+        await runWorker(workerId, area, undefined, () => board.releaseArea(workerId, area))
       }
     }
 
+    if (coverage !== null) {
+      const { pending, blocked } = coverage.frontier()
+      counter('coverage.obligations_seeded', pending.length + blocked.length)
+      if (areas !== null) counter('coverage.unseeded_area_fallback')
+    }
+    if (areas !== null) counter('areas.discovered', areas.length)
+    const lane = areas === null && coverage !== null ? () => coverageLane(coverage) : areaLane
     const lanes = await Promise.allSettled(Array.from({ length: concurrency }, () => lane()))
     for (const l of lanes) if (l.status === 'rejected') failures.push(l.reason)
     for (const r of results) {
