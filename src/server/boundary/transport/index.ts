@@ -53,3 +53,14 @@ export type {
   WireRequest,
   WireResponse,
 } from './spi.ts'
+export { WsBroker } from './ws-broker.ts'
+export type {
+  GraphqlWsDialect,
+  WsBrokerOptions,
+  WsConversationOutcome,
+  WsPersonaCredential,
+  WsRecordedFrame,
+  WsRecordedStatus,
+  WsSubscriptionRequest,
+  WsSubscriptionResult,
+} from './ws-broker.ts'
