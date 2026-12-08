@@ -23,7 +23,10 @@ import {
   type ProtocolResponseInput,
 } from '../protocol/operation-ir.ts'
 import type { ActorIdentity, ImpactStep, RegisteredCanaryMarker } from '../oracle-invariants.ts'
-import { hasSubstantiveJson, isSubstantiveMetaKey } from '../kernel/fact-graph/predicates.ts'
+import { isSubstantiveMetaKey } from '../kernel/fact-graph/predicates.ts'
+import {
+  deRedactIdentityValue, isContentValue, leaves, normVal, objectFreeReadBindsVictim, TRIVIAL_VALUES, victimWrittenValues,
+} from './owner-binding.ts'
 
 export type PublicnessReplayEnvironmentMode = 'prod_readonly' | 'staging_isolated' | 'ephemeral_lab'
 
@@ -188,10 +191,6 @@ function stepActorsShareTenant(a: Pick<ActorIdentity, 'tenant' | 'tenants'>, b: 
   return false
 }
 
-function deRedactIdentityValue(value: string): string {
-  return value.replace(/\[persona:([a-z0-9_.-]+):secret\]/gi, '$1').toLowerCase()
-}
-
 function matchesLocalCanary(value: string, extra?: ReadonlyArray<string | RegisteredCanaryMarker> | null): boolean {
   if (!value || !extra || extra.length === 0) return false
   for (const raw of extra) {
@@ -254,13 +253,6 @@ function hasPayload(step: ImpactStep): boolean {
 }
 
 const leafOf = (path: string): string => path.replace(/\[\d*\]/g, '').split('.').pop() ?? ''
-const TRIVIAL_VALUES: ReadonlySet<string> = new Set(['', '0', 'null', 'true', 'false', 'undefined'])
-/** Not trivial and not a bare denial token (whitespace-insensitive). */
-const isContentValue = (v: string): boolean => !TRIVIAL_VALUES.has(v) && hasSubstantiveJson(v.replace(/\s+/g, ''))
-const normVal = (v: string | null | undefined): string => deRedactIdentityValue((v ?? '').trim())
-/** De-redacted scalar leaf values of a JSON payload (`[[indexFreePath, value]]`). */
-const leaves = (json: unknown): [string, string][] => json && typeof json === 'object'
-  ? [...flattenJson(json)].map(([p, v]) => [p.replace(/\[\d+\]/g, '[]'), normVal(v)]) : []
 const served = (st: ImpactStep): string[] => (isSuccessStatus(st.status) ? leaves(st.json).map(([, v]) => v) : [])
 const tenantsOf = (steps: readonly ImpactStep[]): string[] => steps.flatMap(st => [...stepActorTenants(st.actor)])
 const requestEcho = (st: ImpactStep): string => normalizeRequestCarrier({ pathAndQuery: st.pathAndQuery ?? st.route ?? null,
@@ -319,20 +311,33 @@ export function stepServesRecord(step: ImpactStep): boolean {
  * RT-authz #2: a served cross-tenant record binds the victim only via a non-envelope content value that is victim-bound
  * (handle, victim-tenant canary, victim-control-only value) or, when the probe addressed a victim-only id, any non-echo,
  * non-tenant-wide content value. Envelope keys and GraphQL reserved `__` fields are protocol structure, not content.
+ * R3-05: on an object-ID-free read (`objectScoped: false`, no victim-only value addressed) every principal reads its own
+ * view, so only a victim-tenant canary or victim write provenance binds (`owner-binding.ts`), never shared values.
  */
 export function crossTenantReadBindsVictimRecord(probe: ImpactStep, ctx: {
   steps: readonly ImpactStep[]
+  objectScoped: boolean
   canaryMarkers?: ReadonlyArray<string | RegisteredCanaryMarker> | null
   matchCanary?: (value: string, extra?: ReadonlyArray<string | RegisteredCanaryMarker> | null) => RegisteredCanaryMarker | null
 }): { bound: boolean; reason: string } {
   if (!stepServesRecord(probe)) return { bound: false, reason: 'the probe 2xx is a semantic denial/error envelope, not a served record' }
   const own = stepActorTenants(probe.actor), echo = requestEcho(probe), wide = isTenantWideValue(probe, ctx.steps), body = normVal(probe.body)
-  const { values, addressed } = victimValues(probe, ctx.steps, a =>
-    !isAnonymousActor(a) && a.handle !== probe.actor.handle && !stepActorsShareTenant(a, probe.actor))
+  const isVictim = (a: ActorIdentity): boolean =>
+    !isAnonymousActor(a) && a.handle !== probe.actor.handle && !stepActorsShareTenant(a, probe.actor)
+  const { values, addressed } = victimValues(probe, ctx.steps, isVictim)
   const canary = (v: string): boolean => { const t = normVal(ctx.matchCanary?.(v, ctx.canaryMarkers)?.tenant); return t !== '' && !own.has(t) }
+  const structural = (p: string): boolean => { const k = leafOf(p); return k.startsWith('__') || isSubstantiveMetaKey(k) }
+  if (!ctx.objectScoped && !addressed) {
+    const isWrite = (st: ImpactStep): boolean => !isStepReadOp(st) && isStepSemanticSuccess(st)
+    const written = victimWrittenValues({ probe, steps: ctx.steps, isVictim, isWrite })
+    const excluded = (p: string, v: string): boolean => structural(p) || echo.includes(v)
+    return { bound: objectFreeReadBindsVictim({ probe, written, isVictimCanary: canary, excluded }),
+      reason: 'the object-ID-free (self-scoped) probe read carries no victim-tenant canary and no record of victim-written values; '
+        + 'values shared by two principals\' own views are not cross-tenant ownership evidence' }
+  }
   const binds = (v: string): boolean => isContentValue(v) && !echo.includes(v) && (values.has(v) || canary(v) || (addressed && !wide(v)))
   const bound = probe.json && typeof probe.json === 'object'
-    ? leaves(probe.json).some(([p, v]) => { const k = leafOf(p); return !k.startsWith('__') && !isSubstantiveMetaKey(k) && binds(v) })
+    ? leaves(probe.json).some(([p, v]) => !structural(p) && binds(v))
     : binds(body) || [...values].some(v => v.length >= 4 && body.includes(v))
   return { bound, reason: 'the probe 2xx carries no record content bound to the victim (only metadata, own identity, denial tokens or echoes)' }
 }

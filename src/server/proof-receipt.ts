@@ -72,7 +72,7 @@ import {
   type RequestCarrierInput,
 } from './proof-kernel/reflection.ts'
 import { assertLegitimateControl, transcriptEntryToControlExchange } from './proof-kernel/control-legitimacy.ts'
-import { evaluateMustBeNonPublicStage } from './proof-kernel/publicness.ts'
+import { crossTenantReadBindsVictimRecord, evaluateMustBeNonPublicStage } from './proof-kernel/publicness.ts'
 export { normalizeRequestCarrier }
 export type { NormalizedRequestCarrier, RequestCarrierInput }
 import { hasBracketingBaselineDelta, selectVerifiedPostMutationReadback } from './kernel/invariants/state-witness.ts'; import { evaluateOriginParity, extractTenantMarkers, intermediateLifecycleState, isCapabilityMintReadback, isJobOrHandleStub, normalizeExchangeOrigin } from './v8-oracle-families.ts'
@@ -1377,8 +1377,8 @@ export function verifyReceipt(
       'terminal_impact_unproven: probe response is only an intermediate job/handle/ack stub without substantive post-probe terminal impact.',
     )
   }
-  // Bind target to mutating probe (not GET readback).
-  // Prevents readback route substitution.
+  // Target = mutating probe, not GET
+  // readback (no route substitution).
   const mutatingProbeEntry = citedEntries.find(entry =>
     entry.step.arm === 'probe' && stepMutatesState(entry.step) && entry.step.status !== null && entry.step.status >= 200 && entry.step.status < 300)
   const mutatingProbe = mutatingProbeEntry?.step
@@ -1433,14 +1433,14 @@ export function verifyReceipt(
       evidence: assessment.evidence,
     }
   }
-  // BOLA/IDOR: bare collection GET needs foreign disclosure.
-  // Rejects inverted role denial on own collection.
-  // Read-only access classes only.
+  // BOLA/IDOR: bare collection GET
+  // needs foreign disclosure (no inverted
+  // own-collection role denial). Reads only.
   if (!mutatingProbe && /^(?:bola|idor|cross_tenant|cross_tenant_read)$/i.test(receipt.vulnClass)) {
     const readProbe = steps.find(step => step.arm === 'probe' && is2xxStatus(step.status))
     if (readProbe && !isObjectScopedRequest(readProbe)) {
-      const evidence = assessment.evidence as { crossTenant?: boolean } | undefined
-      const hasForeign = evidence?.crossTenant === true ||
+      // R3-05: no crossTenant short-circuit; needs foreign data or write provenance.
+      const hasForeign = crossTenantReadBindsVictimRecord(readProbe, { steps, objectScoped: false }).bound ||
         hasForeignTenantOrOwnerDisclosure(steps, readProbe, null)
       if (!hasForeign) {
         return reject(
@@ -1451,10 +1451,10 @@ export function verifyReceipt(
       }
     }
   }
-  // Anon-control authz guard: anon/isolation denials need foreign disclosure.
-  // Rejects login-only enforcement without foreign data.
-  // Applies to authz/bfla/disclosure.
-  // Requires identity or credential headers on denied controls.
+  // Anon-control authz guard: anon/isolation
+  // denials need foreign disclosure (no login-only
+  // enforcement). authz/bfla/disclosure only;
+  // denied controls need identity/credential headers.
   if (impactClass === 'authorization' || impactClass === 'bfla' || impactClass === 'disclosure') {
     const stepHasAuth = (s: ImpactStep): boolean =>
       Boolean(s.actor.handle) ||

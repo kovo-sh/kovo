@@ -1573,14 +1573,14 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
         return no(`Cross-tenant claim dismissed: the route declares itself public and ${disclosure.reason}`)
       }
     }
-    // Evidence-based publicness: a non-owner/anonymous caller served the owner reference's *same* payload reads a public
-    // (catalog) object; a genuine crossing differs, or binds owner-scoped data.
+    // Evidence-based publicness: a non-owner/anon caller served the owner's *same* payload reads a public
+    // (catalog) object; a real crossing differs or binds owner-scoped data.
     const publicness = assessPublicness({ steps, probe, canaryMarkers: input.canaryMarkers })
     if (publicness.public && !roleDifferential) {
       return no(`Cross-tenant claim dismissed (publicness): ${publicness.reason}.`)
     }
-    // A cross-tenant read backed ONLY by a parent-collection listing (no same-route owner reference or denied control)
-    // must expose an owner-scoped principal id, tenant canary, or secret fingerprint, or any public item would pass.
+    // A cross-tenant read backed ONLY by a parent listing (no same-route owner reference or denied control) must
+    // expose an owner-scoped principal id, tenant canary or secret fingerprint, or any public item passes.
     const sameRouteControlRead = controls.some(control =>
       stepReadsState(control) &&
       isSuccess(control.status) &&
@@ -1591,9 +1591,9 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
       const probeFlat = probe.json !== undefined && probe.json !== null && typeof probe.json === 'object'
         ? flattenJson(probe.json)
         : null
-      // R2-H-12 / H-17: only a structured, non-header, non-CSRF/session secret matching a
-      // victim-held value may satisfy the cross-tenant publicness guard (never rotating cookies
-      // or bare unstructured secretMatches).
+      // R2-H-12 / H-17: only a structured, non-header,
+      // non-CSRF/session victim-held secret satisfies
+      // this guard (never cookies or bare secretMatches).
       const victimSecrets = findVictimDisclosedFingerprints({
         probe,
         controls,
@@ -1613,9 +1613,9 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
         return no('Cross-tenant claim dismissed (publicness): no same-route owner reference or denied control establishes non-publicness on this route, and the response exposes no owner-scoped principal identifier, tenant canary, or victim-held body secret.')
       }
     }
-    // RT-authz #2/#4: victim content only — never a 2xx denial/echo envelope or the probe's own sibling object.
+    // RT-authz #2/#4: victim content only, never a 2xx denial/echo envelope or the probe's own sibling.
     const bind = responseScopedToOwnTenant(probe, steps, resourceTenant) || probeOwnsServedRecord(probe, steps) ? { bound: false, reason:
-      'the served record is scoped to the probe actor\'s own tenant/owner' } : crossTenantReadBindsVictimRecord(probe, { steps, canaryMarkers: input.canaryMarkers, matchCanary: matchRegisteredCanary })
+      'the served record is scoped to the probe actor\'s own tenant/owner' } : crossTenantReadBindsVictimRecord(probe, { steps, objectScoped: probeIsObjectScoped, canaryMarkers: input.canaryMarkers, matchCanary: matchRegisteredCanary })
     if (!bind.bound) return no(`Cross-tenant claim dismissed (victim binding): ${bind.reason}.`)
     return {
       required: true, satisfied: true,
@@ -1720,10 +1720,8 @@ export function assessReadDisclosure(args: {
   steps: readonly ImpactStep[]
   probe: ImpactStep
   /**
-   * When true (e.g. caller already proved a cross-tenant crossing, role differential, or
-   * authenticated peer denial), allow non-secret org-shared fields on same-tenant reads.
-   * Defaults to false so direct callers (such as bare-claim implicit read disclosure) fail closed
-   * on honest same-tenant org-shared reads paired with an anonymous 401 login wall.
+   * True when the caller proved a boundary (cross-tenant crossing, role differential, peer denial): allows
+   * org-shared fields on same-tenant reads. Default false: direct (bare-claim) callers fail closed.
    */
   allowSameTenantOrgFields?: boolean
 }): ReadDisclosureResult {
@@ -1734,10 +1732,14 @@ export function assessReadDisclosure(args: {
   }
   if (probeOwnsServedRecord(probe, steps)) return no('The served record names the probe actor as its owner (self-read).')
   if (!stepServesRecord(probe)) return no('The probe 2xx is a semantic denial/error envelope, not a served record.')
-  // RT-authz #1: with no other principal's control arm (or caller-proven boundary), field names cannot prove privacy.
-  if (!allowSameTenantOrgFields && !hasForeignTenantOrOwnerDisclosure(steps, probe) &&
-      !steps.some(st => st !== probe && st.arm === 'control' && !(probe.actor.handle && st.actor.handle === probe.actor.handle))) {
-    return no('The probe is a lone read with no control arm from another principal (no differential).')
+  // RT-authz #1: no other principal's control (or proven boundary) = no privacy proof. R3-05: on a
+  // self-scoped (object-ID-free) read only foreign data, a canary or victim write provenance binds.
+  if (!allowSameTenantOrgFields &&
+    !hasForeignTenantOrOwnerDisclosure(steps, probe) &&
+    (isObjectScopedRequest(probe)
+      ? !steps.some(st => st !== probe && st.arm === 'control' && !(probe.actor.handle && st.actor.handle === probe.actor.handle))
+      : !crossTenantReadBindsVictimRecord(probe, { steps, objectScoped: false }).bound)) {
+    return no('The probe is a lone read with no other-principal control arm, or a self-scoped read binding no foreign record.')
   }
   const probeFields = flattenJson(probe.json)
   const controls = steps.filter(step => step.arm === 'control' && step.json !== undefined && step.json !== null)
@@ -1751,9 +1753,7 @@ export function assessReadDisclosure(args: {
     return no('The probe body is byte-identical to an anonymous control read, so the response is public data rather than an entitlement crossing.')
   }
   const probeBaseline = steps.find(step =>
-    step !== probe &&
-    isSuccess(step.status) &&
-    step.actor.handle !== null &&
+    step !== probe && isSuccess(step.status) && step.actor.handle !== null &&
     step.actor.handle === probe.actor.handle &&
     step.json !== undefined)
   const baselineFields = probeBaseline?.json !== undefined ? flattenJson(probeBaseline.json) : null
