@@ -241,7 +241,11 @@ describe('createFailoverLlmPort', () => {
     })
     const port = createFailoverLlmPort([fakeConfig('a'), fakeConfig('b')], create)
     const filtered = { messages: [{ role: 'user' as const, content: 'filtered' }] }
-    const outs = await Promise.all([port.complete(filtered), port.complete(req), port.complete(req)])
+    const outs = await Promise.all([
+      port.complete(filtered),
+      port.complete(req),
+      port.complete(req),
+    ])
     assert.deepEqual(
       outs.map(o => o.model),
       ['b', 'a', 'a'],

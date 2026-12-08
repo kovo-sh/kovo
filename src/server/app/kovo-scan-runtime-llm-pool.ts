@@ -152,7 +152,8 @@ export function createFailoverLlmPort(
           lastCallFailed[i] = false
           return out
         } catch (err) {
-          if (!(err instanceof LlmUpstreamHttpError) || !isProfileFailoverStatus(err.status)) throw err
+          if (!(err instanceof LlmUpstreamHttpError) || !isProfileFailoverStatus(err.status))
+            throw err
           const demote = isAccountExhaustedStatus(err.status) || lastCallFailed[i] === true
           lastCallFailed[i] = true
           if (demote && primary <= i && i + 1 < configs.length) primary = i + 1

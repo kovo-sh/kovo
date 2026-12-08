@@ -167,7 +167,8 @@ async function runCodingSwarmAccelerated(
         counter('worker.checkpoints', r.checkpoints)
         counter(`worker.${r.area}.continuations`, r.continuations)
       }
-      if (failures.length > 0 && results.length > 0) counter('worker.failed_isolated', failures.length)
+      if (failures.length > 0 && results.length > 0)
+        counter('worker.failed_isolated', failures.length)
       if (failures.length > 0 && results.length === 0) {
         stop('worker_failed')
         throw new AggregateError(
