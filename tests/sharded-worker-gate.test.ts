@@ -282,7 +282,9 @@ describe('sharded worker gate: node selection + orchestration', () => {
       const specs: Record<string, string> = {}
       const planShards = ({ total }: { total: number }) => {
         totals.push(total)
-        const shards = Array.from({ length: total }, (_, k) => files.filter((_, i) => i % total === k))
+        const shards = Array.from({ length: total }, (_, k) =>
+          files.filter((_, i) => i % total === k),
+        )
         return { ok: true, all: files, shards, cover: verifyExactCover(files, shards) }
       }
       const runPoolExec = async (opts: any, cmd: string[]) => {
