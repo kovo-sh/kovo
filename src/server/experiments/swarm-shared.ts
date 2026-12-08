@@ -319,6 +319,8 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Proof-script API (verifi
   'booleanPair' (opts { baseValue, style: 'numeric'|'single_quote'|'double_quote' }) -> { challengeId, base,
   trueArm, falseArm }. Never invent canary or challenge values: only host-minted handles count.
 - kovo.defer(fn) registers cleanup run after the round; kovo.args = read-only tool args; kovo.round = 1 | 2.
+- kovo.note(label, detail?) records a non-failing diagnostic (latest detail per label wins); notes are echoed
+  in the hint of a non-confirmed verdict so you can see which branch your script took.
 - The unauthenticated persona id is 'anonymous'. Use only configured personas.
 Canonical proof-script oracles (pass exactly one as \`oracle\` plus its \`mode\`; single-hop prove cannot settle them):
 ${SCRIPT_ORACLE_LINES}

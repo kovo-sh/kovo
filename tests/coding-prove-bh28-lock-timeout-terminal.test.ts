@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { TerminalOraclePointerRef } from '../src/server/terminal-oracle-registry.ts'
 import type { HostFactLog } from '../src/server/host-fact-log.ts'
+import { CODING_SWARM_PROOF_API_PREAMBLE } from '../src/server/experiments/swarm-shared.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { RouteFamilyRwLock } from '../src/server/verify/coding-prove/route-family-lock.ts'
@@ -277,5 +278,32 @@ describe('BH28 sandbox ergonomics', () => {
 
     const misuse = await host.runProofScript({ oracle: 'tenancy_canary', script: `kovo.note('')` })
     assert.equal(misuse.reasonCode, 'sandbox_api_misuse')
+  })
+
+  it('every runtime kovo.* sandbox member is documented in the LLM-facing proof-script API preamble', async () => {
+    const host = createCodingProveHost({
+      runId: 'bh28-note-contract',
+      targetOrigin: 'http://127.0.0.1:9',
+      personas: [...PERSONAS],
+      send: async () => ({ status: 200, headers: {}, body: '{}' }),
+    })
+    const out = await host.runProofScript({
+      oracle: 'tenancy_canary',
+      script: `
+        kovo.note('members', Object.keys(kovo).sort().join(','))
+        await kovo.http('alice', { url: '/api/x' })
+      `,
+    })
+    const members = /script notes: members=([\w,]+)/.exec(out.hint ?? '')?.[1]?.split(',') ?? []
+    assert.ok(members.indexOf('note') >= 0, `runtime members: ${members.join(',')}`)
+    // Down-only: pre-existing members (774fccc9) not yet in the preamble. Shrink, never grow.
+    const knownUndocumented = new Set(['externalTraversal', 'ws'])
+    for (const m of members) {
+      if (knownUndocumented.has(m)) continue
+      assert.ok(
+        CODING_SWARM_PROOF_API_PREAMBLE.indexOf(`kovo.${m}`) >= 0,
+        `preamble documents kovo.${m}`,
+      )
+    }
   })
 })

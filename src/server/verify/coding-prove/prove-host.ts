@@ -1707,7 +1707,7 @@ export class CodingProveHost {
     if (typeof input.script !== 'string' || input.script.trim().length === 0) {
       return reject(
         'invalid_args',
-        'script must be a non-empty string of async JS using kovo.http / kovo.mint / kovo.defer.',
+        'script must be a non-empty string of async JS using kovo.http / kovo.mint / kovo.defer / kovo.note.',
       )
     }
     const route = resolveOracleRoute(input.oracle)
