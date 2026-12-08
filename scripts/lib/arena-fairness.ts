@@ -6,6 +6,11 @@
  *   - `PREMATURE_NON_BUDGET_STOP` — a cell ended on a stop that is neither budget- nor clock-exhausted, with budget
  *     left unspent and nothing confirmed. The stop reason is read from the engine's own `*.stop.<reason>` runtime
  *     counter (attested runtime value), never guessed; an engine that reports none is `unreported` (non-budget).
+ *     When the host attaches a `coverageSummary` (C39-W0-F), it is verified on EVERY cell, confirmed or not: an early
+ *     stop is earned only on `coverage_converged` with zero open tier-0 / open-at-stop work (white-box: no
+ *     uninspected critical frontier; black-box: saturated `gtC`). Any other early stop is premature even after a
+ *     confirmation, closing the "confirm one easy bug and stop" loophole. Legacy cells without a summary keep the
+ *     `confirmedCount === 0` rule.
  *   - `TARGET_LIVENESS_LOST` — the target answered the pre-cell probe but not the post-cell probe, or the cell's
  *     transport saw `ECONNREFUSED` (errno code on the error / cause chain).
  */
@@ -53,6 +58,32 @@ export function stopReasonFromCounters(counters: Readonly<Record<string, number>
   return reasons.find(isBudgetOrClockStop) ?? reasons.sort()[0] ?? UNREPORTED_STOP_REASON
 }
 
+/** Engine stop reason that claims coverage convergence (the only non-budget stop a coverage summary can earn). */
+export const COVERAGE_CONVERGED_STOP_REASON = 'coverage_converged'
+
+/** Fairness counter bumped once per cell whose host-produced `coverageSummary` was verified. */
+export const COVERAGE_SUMMARY_VERIFIED_COUNTER = 'fairness.coverage_summary_verified'
+
+/** Black-box ground-truth coverage: in-scope surface units reached out of those the host enumerated. */
+export interface GroundTruthCoverage {
+  readonly covered: number
+  readonly total: number
+}
+
+/**
+ * Host-produced coverage accounting at the moment the engine stopped (never engine self-report). `tier0Open` counts
+ * tier-0 obligations still open; `openAtStop` counts every frontier item still open. White-box cells report
+ * `uninspectedCriticalFrontier`; black-box cells report `gtC` (ground-truth coverage).
+ */
+export interface HostCoverageSummary {
+  readonly mode: 'white_box' | 'black_box'
+  readonly tier0Total: number
+  readonly tier0Open: number
+  readonly openAtStop: number
+  readonly uninspectedCriticalFrontier?: number
+  readonly gtC?: GroundTruthCoverage
+}
+
 /** One cell's stop accounting: what ended it and how much of its budget it used. */
 export interface CellStopAccounting {
   readonly engineId: string
@@ -61,10 +92,42 @@ export interface CellStopAccounting {
   readonly spendUsd: number
   readonly budgetUsd: number
   readonly confirmedCount: number
+  /** Host coverage summary; absent on legacy cells (which keep the `confirmedCount === 0` rule). */
+  readonly coverageSummary?: HostCoverageSummary
 }
 
-/** `PREMATURE_NON_BUDGET_STOP`: non-budget/clock stop, budget unspent, nothing confirmed. */
+/**
+ * Verdict of a host coverage summary: `absent` (legacy cell), `not_early` (budget/clock stop or budget spent),
+ * `earned` (converged early stop with nothing open), `premature` (early stop with open work or no convergence).
+ */
+export type CoverageVerdict = 'absent' | 'not_early' | 'earned' | 'premature'
+
+const gtCSaturated = (g: GroundTruthCoverage | undefined): boolean =>
+  g !== undefined && g.total > 0 && g.covered >= g.total
+
+/** True when the host summary shows the mode-specific frontier fully exhausted (no open tier-0 or frontier work). */
+export function coverageConverged(s: HostCoverageSummary): boolean {
+  if (s.tier0Open !== 0 || s.openAtStop !== 0) return false
+  return s.mode === 'white_box' ? (s.uninspectedCriticalFrontier ?? 0) === 0 : gtCSaturated(s.gtC)
+}
+
+/** Verify a cell's host `coverageSummary` against its stop: applies to every cell, confirmed or not. */
+export function verifyHostCoverageSummary(cell: CellStopAccounting): CoverageVerdict {
+  const s = cell.coverageSummary
+  if (s === undefined) return 'absent'
+  if (isBudgetOrClockStop(cell.stopReason) || !(cell.spendUsd < cell.budgetUsd)) return 'not_early'
+  return cell.stopReason === COVERAGE_CONVERGED_STOP_REASON && coverageConverged(s)
+    ? 'earned'
+    : 'premature'
+}
+
+/**
+ * `PREMATURE_NON_BUDGET_STOP`: non-budget/clock stop with budget unspent. With a host coverage summary the stop is
+ * premature unless earned by convergence (regardless of confirmations); legacy cells: only when nothing confirmed.
+ */
 export function isPrematureNonBudgetStop(cell: CellStopAccounting): boolean {
+  const verdict = verifyHostCoverageSummary(cell)
+  if (verdict !== 'absent') return verdict === 'premature'
   return (
     !isBudgetOrClockStop(cell.stopReason) &&
     cell.spendUsd < cell.budgetUsd &&
@@ -72,14 +135,18 @@ export function isPrematureNonBudgetStop(cell: CellStopAccounting): boolean {
   )
 }
 
-/** Secret-free one-line `PREMATURE_NON_BUDGET_STOP` report: `{ engine, target, stopReason, spendUsd, budgetUsd }`. */
+/** Secret-free one-line `PREMATURE_NON_BUDGET_STOP` report: `{ engine, target, stopReason, spend, budget, … }`. */
 export function formatPrematureStop(cell: CellStopAccounting): string {
+  const s = cell.coverageSummary
   return `PREMATURE_NON_BUDGET_STOP ${JSON.stringify({
     engine: cell.engineId,
     target: cell.target,
     stopReason: cell.stopReason,
     spendUsd: cell.spendUsd,
     budgetUsd: cell.budgetUsd,
+    ...(s === undefined
+      ? {}
+      : { confirmedCount: cell.confirmedCount, tier0Open: s.tier0Open, openAtStop: s.openAtStop }),
   })}`
 }
 
