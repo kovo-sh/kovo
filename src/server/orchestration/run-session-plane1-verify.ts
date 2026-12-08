@@ -550,6 +550,7 @@ export async function verifyPlane1Anomalies(
   const stopped = (): boolean => deps.signal.aborted || deps.shouldStop() !== null
   const sizeBefore = deps.capture.size
   let setupWriteExchanges = 0
+  const committing = new Set<AutorizeAnomaly>()
 
   const attempt = async (anomaly: AutorizeAnomaly): Promise<AttemptStep | null> => {
     const route = ORACLE_ROUTE[anomaly.kind]
@@ -647,6 +648,10 @@ export async function verifyPlane1Anomalies(
       if (minted) out = minted
     }
     if (out.confirmed && out.receiptRow) {
+      // Deadline fence: an attempt the stage already abandoned never persists (no row behind an unconfirmed lead).
+      // No await between this check and `persist`, so a commit that starts is awaited by the stage (`committing`).
+      if (deps.signal.aborted) return null
+      committing.add(anomaly)
       const persisted = await deps.persist(
         out,
         deps.capture.stepsFor(out.exchangeIds),
@@ -753,15 +758,18 @@ export async function verifyPlane1Anomalies(
     }
   }
   // Each attempt is abandoned (never awaited) past the stage deadline: its anomaly stays unreached -> lead.
+  const inFlight: Array<Promise<AttemptStep | null>> = []
   const steps = await mapAutorizePool(
     deps.anomalies,
     lanes,
-    a => raceStageSignal(guarded(a), deps.signal),
+    (a, i) => raceStageSignal((inFlight[i] = guarded(a)), deps.signal),
     stopped,
   )
-  steps.forEach((step, i) => {
-    if (step) settle(deps.anomalies[i]!, step)
-  })
+  // An attempt abandoned mid-persist still settles: a persisted row always reports confirmed (no split-brain).
+  for (const [i, a] of deps.anomalies.entries()) {
+    const step = steps[i] ?? (committing.has(a) ? await inFlight[i] : null)
+    if (step) settle(a, step)
+  }
   return Object.freeze({
     confirmed: Object.freeze(confirmed),
     findingIds: Object.freeze(findingIds),
