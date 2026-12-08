@@ -128,7 +128,7 @@ function settled(
 ): TerminalSettlementResult {
   return res.confirmed
     ? {
-        confirmed: true,
+        confirmed: res.confirmed,
         pathTemplate,
         reasonCode: res.reason,
         receipt: { oracle, exchangeIds: [...refs] },
