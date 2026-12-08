@@ -87,7 +87,7 @@ import {
   type CodingProveRejection,
   type RecordedProveExchange as RecordedRoundExchange,
 } from './prove-rejection-diagnostics.ts'
-import { settleTerminalOracle } from './prove-terminal-evidence.ts'
+import { machineCode, settleTerminalOracle } from './prove-terminal-evidence.ts'
 import { buildProveConsole, ProveConsoleBuffer } from './prove-console.ts'
 import {
   compileProveScript,
@@ -990,15 +990,15 @@ export class CodingProveHost {
       return {
         confirmed: false,
         pathTemplate: resolvedPath,
-        failedStage: verdict.rejectedBy ?? 'tenancy_canary_rejected',
-        reasonCode: verdict.rejectedBy ?? verdict.reason,
+        failedStage: machineCode('tenancy_canary_rejected', verdict.rejectedBy),
+        reasonCode: machineCode('tenancy_canary_rejected', verdict.rejectedBy),
         hint: verdict.reason,
       }
     }
     return {
       confirmed: verdict.confirmed,
       pathTemplate: resolvedPath,
-      reasonCode: verdict.reason,
+      reasonCode: machineCode('kernel_confirmed', verdict.reason),
       receipt: {
         oracle: verdict.oracleId,
         mode: verdict.mode,
@@ -1136,15 +1136,15 @@ export class CodingProveHost {
       return {
         confirmed: false,
         pathTemplate: resolvedPath,
-        failedStage: verdict.rejectedBy ?? 'intra_tenant_rbac_rejected',
-        reasonCode: verdict.rejectedBy ?? verdict.reason,
+        failedStage: machineCode('intra_tenant_rbac_rejected', verdict.rejectedBy),
+        reasonCode: machineCode('intra_tenant_rbac_rejected', verdict.rejectedBy),
         hint: verdict.reason,
       }
     }
     return {
       confirmed: verdict.confirmed,
       pathTemplate: resolvedPath,
-      reasonCode: verdict.reason,
+      reasonCode: machineCode('kernel_confirmed', verdict.reason),
       receipt: {
         oracle: verdict.oracleId,
         operationKey: verdict.operationKey,
@@ -1259,15 +1259,15 @@ export class CodingProveHost {
       return {
         confirmed: false,
         pathTemplate: resolvedPath,
-        failedStage: out.reasonCode,
-        reasonCode: out.reasonCode,
+        failedStage: machineCode('custody_oracle_rejected', out.reasonCode),
+        reasonCode: machineCode('custody_oracle_rejected', out.reasonCode),
         hint: out.reason,
       }
     }
     return {
       confirmed: out.confirmed,
       pathTemplate: resolvedPath,
-      reasonCode: out.reasonCode,
+      reasonCode: machineCode('kernel_confirmed', out.reasonCode),
       receipt: {
         oracle: out.oracle,
         vulnClass,
@@ -1364,7 +1364,7 @@ export class CodingProveHost {
           confirmed: false,
           pathTemplate: normalizePathTemplate(row.trueEx.path),
           failedStage: 'boolean_arm_parity_failed',
-          reasonCode: parity.reason,
+          reasonCode: 'boolean_arm_parity_failed',
           hint: `Host boolean arm parity check failed: ${parity.reason}`,
         }
       }
@@ -1403,15 +1403,15 @@ export class CodingProveHost {
       return {
         confirmed: false,
         pathTemplate: resolvedPath,
-        failedStage: out.reasonCode,
-        reasonCode: out.reasonCode,
+        failedStage: machineCode('custody_oracle_rejected', out.reasonCode),
+        reasonCode: machineCode('custody_oracle_rejected', out.reasonCode),
         hint: out.reason,
       }
     }
     return {
       confirmed: out.confirmed,
       pathTemplate: resolvedPath,
-      reasonCode: out.reasonCode,
+      reasonCode: machineCode('kernel_confirmed', out.reasonCode),
       receipt: {
         oracle: out.oracle,
         vulnClass,

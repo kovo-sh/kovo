@@ -120,20 +120,80 @@ export interface TerminalSettlementDeps {
   readonly kernelVulnClassOf: (oracle: string) => string | null
 }
 
+type TerminalOracleVerdict = ReturnType<BoundKernel['evaluateTerminalOracle']>
+
+/** Shape every `reasonCode` / `failedStage` must satisfy: a stable machine token, never a prose sentence. */
+export const MACHINE_CODE_SHAPE = /^[a-z0-9_.:-]+$/
+
+/**
+ * The first candidate that is a machine-code-shaped string, else `fallback`. Prose explanations from upstream
+ * verdicts never reach a code slot; callers keep them in `hint`.
+ */
+export function machineCode(fallback: string, ...candidates: readonly unknown[]): string {
+  for (const c of candidates) if (typeof c === 'string' && MACHINE_CODE_SHAPE.test(c)) return c
+  return fallback
+}
+
+const routeOf = (e: TerminalEvidenceExchange): string =>
+  `${e.method.toUpperCase()} ${e.pathAndQuery.split('?')[0] ?? ''}`
+
+/** Actionable control-legitimacy guidance from the round's recorded `control`-tagged exchanges (counts only). */
+function controlLegitimacyHint(
+  reason: string,
+  exchanges: readonly TerminalEvidenceExchange[],
+  ev: TerminalEvidence,
+): string {
+  const recorded = new Set(ev.refs)
+  const controls = exchanges.filter(
+    e => recorded.has(e.exchangeId) && e.roleTag === CONTROL_ROLE_TAG,
+  )
+  const probe =
+    exchanges.find(e => recorded.has(e.exchangeId) && e.roleTag === PROBE_ROLE_TAG) ??
+    exchanges.findLast(e => recorded.has(e.exchangeId) && e.roleTag !== CONTROL_ROLE_TAG)
+  const sameRoute = probe ? controls.filter(e => routeOf(e) === routeOf(probe)).length : 0
+  return [
+    `Kernel control-legitimacy stage rejected the round: ${reason}`,
+    `Recorded role:'control' exchanges: ${controls.length} (denied 401/403/404: ${ev.negativeControlIds.length};` +
+      ` same method+path as the probe: ${sameRoute}).`,
+    "Send at least one negative control tagged role:'control' on the probe's exact method and path, as a persona" +
+      " (or anonymous) the target must deny, and tag the attack request role:'probe'.",
+  ].join(' ')
+}
+
 function settled(
-  res: { readonly confirmed: boolean; readonly reason: string },
-  oracle: string,
-  refs: readonly string[],
-  pathTemplate: string | undefined,
+  res: TerminalOracleVerdict,
+  failedKernelStage: string | null,
+  ctx: {
+    readonly oracle: string
+    readonly ev: TerminalEvidence
+    readonly exchanges: readonly TerminalEvidenceExchange[]
+    readonly pathTemplate: string | undefined
+  },
 ): TerminalSettlementResult {
-  return res.confirmed
-    ? {
-        confirmed: res.confirmed,
-        pathTemplate,
-        reasonCode: res.reason,
-        receipt: { oracle, exchangeIds: [...refs] },
-      }
-    : { confirmed: false, pathTemplate, failedStage: res.reason, reasonCode: res.reason }
+  const { oracle, ev, exchanges, pathTemplate } = ctx
+  if (res.confirmed) {
+    return {
+      confirmed: res.confirmed,
+      pathTemplate,
+      reasonCode: machineCode('kernel_confirmed', res.reason),
+      receipt: { oracle, exchangeIds: [...ev.refs] },
+    }
+  }
+  const failedStage = failedKernelStage ?? 'terminal_oracle'
+  const specific = [res.evidence?.['rejectedBy'], res.modernSaasVerdict?.rejectedBy].filter(
+    c => c !== failedStage,
+  )
+  const reasonCode = machineCode(
+    `${failedStage}_rejected`,
+    ...specific,
+    res.reason,
+    res.singleHop?.failureCode,
+  )
+  const hint =
+    failedKernelStage === 'control_legitimacy'
+      ? controlLegitimacyHint(res.reason, exchanges, ev)
+      : res.reason
+  return { confirmed: false, pathTemplate, failedStage, reasonCode, hint }
 }
 
 /** Settle a terminal-routed oracle strictly through the confirmation kernel. */
@@ -164,7 +224,15 @@ export function settleTerminalOracle(
     }
   }
   const claimedDelta = input.hypothesis ?? `Verified ${input.oracle}`
-  const policy = { runId: deps.runId, allowedExchangeIds: new Set(refs) }
+  let failedKernelStage: string | null = null
+  const policy = {
+    runId: deps.runId,
+    allowedExchangeIds: new Set(refs),
+    onKernelStageExecuted: (e: { readonly stage: string; readonly ok: boolean }) => {
+      if (!e.ok && failedKernelStage === null) failedKernelStage = e.stage
+    },
+  }
+  const ctx = { oracle: input.oracle, ev, exchanges, pathTemplate }
   const v8Family = deps.kernel.terminalOracles
     .listRegisteredV8Families()
     .find(f => f === input.oracle)
@@ -190,7 +258,7 @@ export function settleTerminalOracle(
       },
       policy,
     )
-    return settled(res, input.oracle, refs, pathTemplate)
+    return settled(res, failedKernelStage, ctx)
   }
   const vulnClass = deps.kernelVulnClassOf(input.oracle)
   if (vulnClass === null) {
@@ -218,5 +286,5 @@ export function settleTerminalOracle(
     },
     policy,
   )
-  return settled(res, input.oracle, refs, pathTemplate)
+  return settled(res, failedKernelStage, ctx)
 }
