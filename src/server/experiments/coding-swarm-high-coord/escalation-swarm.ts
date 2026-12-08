@@ -492,7 +492,10 @@ async function dispatchTool(
       : null
     if (redirect)
       ctx.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.prove.script_oracle_redirect`, 1)
-    return { output: settledOutput(redirect ? { ...out, hint: redirect } : out, st), effect: st.effect }
+    return {
+      output: settledOutput(redirect ? { ...out, hint: redirect } : out, st),
+      effect: st.effect,
+    }
   }
   if (name === 'run_command' && ctx.rt.sandbox) {
     const command = a.str('command')
