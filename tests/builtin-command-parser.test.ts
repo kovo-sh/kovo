@@ -7,7 +7,7 @@ import { describe, it } from 'node:test'
 import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/builtin-command-parser.ts'
 
 const SCRIPT = [
-  "// the owner's record isn't visible to \"other\" tenants",
+  '// the owner\'s record isn\'t visible to "other" tenants',
   'const r = await kovo.http("GET", `/api/items/${id}`)',
   "console.log('done')",
 ].join('\n')
@@ -15,7 +15,10 @@ const SCRIPT = [
 describe('heredoc extraction', () => {
   for (const marker of ["<<'EOF'", '<<"EOF"', '<<EOF', "<< 'EOF'"]) {
     it(`kovo-run ${marker} keeps apostrophes/quotes in the body out of argv splitting`, () => {
-      const p = parseCodingSwarmCommand(`kovo-run --hypothesis "cross-tenant read" ${marker}\n${SCRIPT}\nEOF`, undefined)
+      const p = parseCodingSwarmCommand(
+        `kovo-run --hypothesis "cross-tenant read" ${marker}\n${SCRIPT}\nEOF`,
+        undefined,
+      )
       assert.equal(p.kind, 'builtin')
       if (p.kind !== 'builtin') return
       assert.equal(p.builtin, 'kovo-run')
@@ -25,8 +28,16 @@ describe('heredoc extraction', () => {
   }
 
   it('<<- strips leading tabs from body and terminator; trailing newline after the terminator is fine', () => {
-    const p = parseCodingSwarmCommand("kovo-run --prove tenancy <<-'END'\n\tline one\n\tEND\n", undefined)
-    assert.deepEqual(p, { kind: 'builtin', builtin: 'kovo-run', argv: ['--prove', 'tenancy'], stdin: 'line one\n' })
+    const p = parseCodingSwarmCommand(
+      "kovo-run --prove tenancy <<-'END'\n\tline one\n\tEND\n",
+      undefined,
+    )
+    assert.deepEqual(p, {
+      kind: 'builtin',
+      builtin: 'kovo-run',
+      argv: ['--prove', 'tenancy'],
+      stdin: 'line one\n',
+    })
   })
 
   it('unterminated heredoc on a host builtin fails closed with exit 2', () => {
@@ -39,8 +50,16 @@ describe('heredoc extraction', () => {
   })
 
   it('kovo-board heredoc supplies the board text', () => {
-    const p = parseCodingSwarmCommand("kovo-board fact <<'EOF'\nthe tenant id isn't checked\nEOF", undefined)
-    assert.deepEqual(p, { kind: 'builtin', builtin: 'kovo-board', argv: ['fact'], stdin: "the tenant id isn't checked\n" })
+    const p = parseCodingSwarmCommand(
+      "kovo-board fact <<'EOF'\nthe tenant id isn't checked\nEOF",
+      undefined,
+    )
+    assert.deepEqual(p, {
+      kind: 'builtin',
+      builtin: 'kovo-board',
+      argv: ['fact'],
+      stdin: "the tenant id isn't checked\n",
+    })
   })
 
   it('more than one heredoc on a host builtin is refused', () => {
@@ -80,7 +99,10 @@ describe('piped / chained host builtins are refused (exit 2)', () => {
   })
 
   it('operators inside a heredoc body are not chaining', () => {
-    const p = parseCodingSwarmCommand("kovo-run <<'EOF'\nif (a && b || c) { x(); y() }\nEOF", undefined)
+    const p = parseCodingSwarmCommand(
+      "kovo-run <<'EOF'\nif (a && b || c) { x(); y() }\nEOF",
+      undefined,
+    )
     assert.equal(p.kind, 'builtin')
   })
 })
@@ -113,17 +135,28 @@ describe('stdin handling', () => {
 
 describe('plain parsing', () => {
   it('kovo-run explore without stdin', () => {
-    assert.deepEqual(parseCodingSwarmCommand('  kovo-run --hypothesis \'it\'"s fine"  ', undefined), {
-      kind: 'builtin',
-      builtin: 'kovo-run',
-      argv: ['--hypothesis', "its fine"],
-      stdin: undefined,
-    })
+    assert.deepEqual(
+      parseCodingSwarmCommand('  kovo-run --hypothesis \'it\'"s fine"  ', undefined),
+      {
+        kind: 'builtin',
+        builtin: 'kovo-run',
+        argv: ['--hypothesis', 'its fine'],
+        stdin: undefined,
+      },
+    )
   })
 
   it('kovo-board lead with quoted text', () => {
-    const p = parseCodingSwarmCommand('kovo-board lead /api/orders "owner check missing"', undefined)
-    assert.deepEqual(p, { kind: 'builtin', builtin: 'kovo-board', argv: ['lead', '/api/orders', 'owner check missing'], stdin: undefined })
+    const p = parseCodingSwarmCommand(
+      'kovo-board lead /api/orders "owner check missing"',
+      undefined,
+    )
+    assert.deepEqual(p, {
+      kind: 'builtin',
+      builtin: 'kovo-board',
+      argv: ['lead', '/api/orders', 'owner check missing'],
+      stdin: undefined,
+    })
   })
 
   it('historical kovo-prove still parses as a builtin', () => {
@@ -132,7 +165,11 @@ describe('plain parsing', () => {
   })
 
   it('non-builtin commands (including pipelines and heredocs) pass through to the shell untouched', () => {
-    for (const cmd of ['rg -n foo src | head -5', "cat > /tmp/x.js <<'EOF'\nit's\nEOF", "echo 'unbalanced"]) {
+    for (const cmd of [
+      'rg -n foo src | head -5',
+      "cat > /tmp/x.js <<'EOF'\nit's\nEOF",
+      "echo 'unbalanced",
+    ]) {
       assert.deepEqual(parseCodingSwarmCommand(cmd, undefined), { kind: 'shell', command: cmd })
     }
   })

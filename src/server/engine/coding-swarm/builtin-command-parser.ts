@@ -15,7 +15,12 @@
  */
 
 /** Host builtins served by the coding swarm host (never by the sandbox shell). */
-export const CODING_SWARM_HOST_BUILTINS: ReadonlySet<string> = new Set(['kovo-run', 'kovo-board', 'kovo-http', 'kovo-prove'])
+export const CODING_SWARM_HOST_BUILTINS: ReadonlySet<string> = new Set([
+  'kovo-run',
+  'kovo-board',
+  'kovo-http',
+  'kovo-prove',
+])
 
 export type ParsedCodingSwarmCommand =
   | {
@@ -144,7 +149,8 @@ function lex(command: string): { segments: Segment[]; operators: Operator[] } | 
       if (stripTabs) i += 1
       while (i < command.length && isBlank(command[i]!)) i += 1
       const delimiter = readWord()
-      if (delimiter === null) return { error: 'bash: malformed heredoc operator (expected <<\'EOF\')' }
+      if (delimiter === null)
+        return { error: "bash: malformed heredoc operator (expected <<'EOF')" }
       pending.push({ delimiter, stripTabs, segment: seg() })
     } else if (ch === '\n') {
       pushOp('\n')
@@ -187,9 +193,14 @@ function lex(command: string): { segments: Segment[]; operators: Operator[] } | 
     }
   }
   flush()
-  if (pending.length) return { error: `bash: unterminated heredoc (missing closing ${pending[0]!.delimiter} line)` }
+  if (pending.length)
+    return { error: `bash: unterminated heredoc (missing closing ${pending[0]!.delimiter} line)` }
   // Trailing blank lines / separators leave empty segments: they are not extra commands.
-  while (segments.length > 1 && isEmpty(segments[segments.length - 1]!) && operators[operators.length - 1] === '\n') {
+  while (
+    segments.length > 1 &&
+    isEmpty(segments[segments.length - 1]!) &&
+    operators[operators.length - 1] === '\n'
+  ) {
     segments.pop()
     operators.pop()
   }
@@ -211,12 +222,17 @@ function closingDoubleQuote(s: string, from: number): number {
  * Parse one coding swarm `bash` call. Pure; never throws. `stdin === ''` is treated as absent (models routinely
  * send empty optional fields), any other `stdin` together with a heredoc is a conflict.
  */
-export function parseCodingSwarmCommand(command: string, stdin: string | undefined): ParsedCodingSwarmCommand {
+export function parseCodingSwarmCommand(
+  command: string,
+  stdin: string | undefined,
+): ParsedCodingSwarmCommand {
   const trimmed = command.trim()
   if (!trimmed) return usage('bash: empty command')
   const lexed = lex(trimmed)
   const builtinHeads = (segs: readonly Segment[]): string | undefined =>
-    segs.map(s => s.words[0]).find((w): w is string => w !== undefined && CODING_SWARM_HOST_BUILTINS.has(w))
+    segs
+      .map(s => s.words[0])
+      .find((w): w is string => w !== undefined && CODING_SWARM_HOST_BUILTINS.has(w))
   if ('error' in lexed) {
     // A malformed command whose first word is not a host builtin is the real shell's job to report.
     const head = trimmed.split(/[\s|&;<>]/, 1)[0] ?? ''
