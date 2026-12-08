@@ -7,11 +7,12 @@
  *      `session_and_state`) with a starvation repair pass, in white-box and black-box (`repo: null`) runs alike.
  *   2. Mode parity: the shared deterministic floor (`runSwarmDeterministicFloor`) runs FIRST in both `--no-llm` and
  *      agentic mode, writing into the run ledger; its kernel receipts are cited to the workers (never re-proved).
- *   3. Agentic increment (model bound): one concurrent append-only area specialist per packet (`runAreaWorkers`) with
- *      registered spill / overflow-checkpoint budgets and exact kernel rejection feedback. A finished packet is a pass,
- *      not the end: while the budget admits turns each worker refills from the run-shared `SurfaceFrontier` (other
- *      area lenses, newly observed surface, sibling confirmations) until it is drained and the worker signals
- *      exhaustion on two consecutive passes, or the operator budget stops the run.
+ *   3. Agentic increment (model bound): concurrent append-only area specialists (`runAreaWorkers`), sized by the
+ *      registered workload-scaled run worker concurrency (at least one per packet; extra slots split the most-loaded
+ *      packets into disjoint shards), with registered spill / overflow-checkpoint budgets and exact kernel rejection
+ *      feedback. A finished packet is a pass, not the end: while the budget admits turns each worker refills from the
+ *      run-shared `SurfaceFrontier` (other area lenses, newly observed surface, sibling confirmations) until it is
+ *      drained and the worker signals exhaustion on two consecutive passes, or the operator budget stops the run.
  *
  * Every scored confirmation is an `rt.kernel` verdict carrying a host-minted receipt id; any worker failure fails the
  * run closed. Spend is bounded by the operator budget (`cfg.budgetUsd` vs `telemetry.spendUsd()`, optional
@@ -32,6 +33,7 @@ import type {
   KovoScanRuntime,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
+import { resolveRunWorkerConcurrency } from '../../run-safety-budgets.ts'
 import { registerExperimentEngine } from '../registry.ts'
 import { isSwarmNonAuthzOracle, runSwarmDeterministicFloor } from '../swarm-shared.ts'
 import type { SwarmFloorResult } from '../swarm-shared.ts'
@@ -121,6 +123,13 @@ async function runCodingSwarmAccelerated(
     // Run-scoped scratch (packets, spills, checkpoints), removed deterministically once every worker settled.
     const scratchRoot = await mkdtemp(join(tmpdir(), `${CODING_SWARM_ACCELERATED_ID}-`))
     const frontier = new SurfaceFrontier(art, seeded)
+    // Registered workload-scaled pool size (`KOVO_WORKER_CONCURRENCY` overrides); extra slots shard the packets.
+    const { concurrency } = resolveRunWorkerConcurrency({
+      budgetUsd: cfg.budgetUsd,
+      approvedHosts: (art.allowedOrigins ?? [new URL(cfg.target).origin]).length,
+      mountedRepos: art.repo ? 1 : 0,
+    })
+    counter('worker_concurrency', concurrency)
     try {
       const { results, failures } = await runAreaWorkers(
         {
@@ -140,6 +149,7 @@ async function runCodingSwarmAccelerated(
           contextWindow,
           toolOutputMaxBytes: resolveToolOutputMaxBytes(contextWindow),
           frontier,
+          concurrency,
         },
         () => stop('worker_failed'),
       )

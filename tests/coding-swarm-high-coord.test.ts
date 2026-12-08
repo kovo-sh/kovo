@@ -1085,6 +1085,51 @@ describe('coding-swarm-high-coord engine', () => {
     assert.equal(counters['coding_swarm_high_coord.lead_abandoned_by_coordinator'], concurrency)
   })
 
+  it('default pool drains leads with >= 6 concurrent workers; KOVO_WORKER_CONCURRENCY scales it', async () => {
+    const scaled = resolveRunWorkerConcurrency({ budgetUsd: 2, approvedHosts: 1, mountedRepos: 0 })
+    assert.ok(scaled.concurrency >= 6, 'a $2 cell defaults to at least 6 concurrent workers')
+    const leadCount = 12
+    for (const workers of [undefined, 8]) {
+      let inflight = 0
+      let maxInflight = 0
+      const { port, captured } = routedLlm({
+        coordinator: async user =>
+          taskOf(user).task === 'initial_decomposition'
+            ? reply([
+                tc('emit_plan', {
+                  leads: Array.from({ length: leadCount }, (_, i) => planLead(`/api/c${i}/{id}`)),
+                }),
+              ])
+            : reply([]),
+        worker: async () => {
+          inflight += 1
+          maxInflight = Math.max(maxInflight, inflight)
+          await new Promise(r => setTimeout(r, 10))
+          inflight -= 1
+          return reply([tc('finish', { note: 'no differential observed' })])
+        },
+      })
+      const { rt, counters } = fakeRuntime({ llm: port })
+      const saved = process.env.KOVO_WORKER_CONCURRENCY
+      if (workers === undefined) delete process.env.KOVO_WORKER_CONCURRENCY
+      else process.env.KOVO_WORKER_CONCURRENCY = String(workers)
+      try {
+        await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 2 })
+      } finally {
+        if (saved === undefined) delete process.env.KOVO_WORKER_CONCURRENCY
+        else process.env.KOVO_WORKER_CONCURRENCY = saved
+      }
+      const expected = workers ?? scaled.concurrency
+      assert.equal(counters['coding_swarm_high_coord.worker_concurrency'], expected)
+      assert.equal(maxInflight, expected, 'every worker slot claims a lead at once')
+      // Each lead is claimed by exactly one worker session (no duplicate claims across concurrent workers).
+      const sessions = captured.filter(c => c.req.reasoningEffort === 'medium')
+      const ops = workerOps(captured)
+      assert.equal(ops.length, leadCount)
+      assert.equal(sessions.length, leadCount)
+    }
+  })
+
   it('imports nothing from src/server/app/ (promotable into src/server/engine/)', () => {
     const dir = fileURLToPath(
       new URL('../src/server/experiments/coding-swarm-high-coord/', import.meta.url),

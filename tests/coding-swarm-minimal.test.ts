@@ -17,6 +17,7 @@ import {
 import { resolveSwarmSessionBriefMaxBytes } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
 import '../src/server/experiments/coding-swarm-minimal/index.ts'
 import { resolveExperimentEngine } from '../src/server/experiments/registry.ts'
+import { resolveRunWorkerConcurrency } from '../src/server/run-safety-budgets.ts'
 import {
   createSwarmRunLedger,
   renderSandboxResult,
@@ -206,6 +207,23 @@ function assertAppendOnly(calls: readonly Call[]): void {
         )
       }
     }
+  }
+}
+
+/** Pin the registered run worker concurrency override for one run (product default when omitted); restored after. */
+async function withWorkerConcurrency<T>(
+  workers: number | undefined,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const key = 'KOVO_WORKER_CONCURRENCY'
+  const saved = process.env[key]
+  if (workers === undefined) delete process.env[key]
+  else process.env[key] = String(workers)
+  try {
+    return await fn()
+  } finally {
+    if (saved === undefined) delete process.env[key]
+    else process.env[key] = saved
   }
 }
 
@@ -591,6 +609,32 @@ describe('codingSwarmMinimalEngine', () => {
     assert.equal(f.counters.get('coding_swarm_minimal.worker.failed'), 1)
     assert.equal(f.counters.get('coding_swarm_minimal.stop.worker_failed'), 1)
     assert.equal(f.flushes(), 1)
+  })
+
+  it('default pool runs >= 6 concurrent area-leased workers; KOVO_WORKER_CONCURRENCY scales it', async () => {
+    const files = Array.from({ length: 10 }, (_, i) => `svc/a${i}/x.ts`)
+    const scaled = resolveRunWorkerConcurrency({ budgetUsd: 2, approvedHosts: 1, mountedRepos: 1 })
+    assert.ok(scaled.concurrency >= 6, 'a $2 cell defaults to at least 6 concurrent workers')
+    for (const workers of [undefined, 8]) {
+      const llm = mockLlm(() => resp('done'), { delayMs: 10 })
+      const repo = { rootDir: '/repo', readSlice: async () => '', listFiles: async () => files }
+      const f = fakeRuntime(llm.port, { repo })
+      await withWorkerConcurrency(workers, () =>
+        codingSwarmMinimalEngine.run(f.rt, { target: TARGET, budgetUsd: 2 }),
+      )
+      const expected = workers ?? scaled.concurrency
+      assert.equal(f.counters.get('coding_swarm_minimal.concurrency'), expected)
+      assert.equal(llm.maxInflight(), expected, 'every lane holds a worker at once')
+      const owners = new Map<string, Set<string>>()
+      for (const c of llm.calls)
+        owners.set(c.area, (owners.get(c.area) ?? new Set()).add(c.workerId))
+      assert.equal(owners.size, files.length, 'every area drained')
+      for (const o of owners.values()) assert.equal(o.size, 1, 'one leaseholder per area')
+      assert.equal(new Set(llm.calls.map(c => c.workerId)).size, files.length)
+      assert.equal(f.counters.get('coding_swarm_minimal.lease.collision'), undefined)
+      assert.equal(f.counters.get('coding_swarm_minimal.worker.failed'), undefined)
+      assertAppendOnly(llm.calls)
+    }
   })
 
   it('drives kovo-http through the hosted runtime broker (structural port compatibility)', async () => {

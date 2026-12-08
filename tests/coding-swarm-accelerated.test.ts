@@ -27,10 +27,12 @@ import {
   CODING_SWARM_ACCELERATED_TOOLS,
 } from '../src/server/experiments/coding-swarm-accelerated/area-tools.ts'
 import type { AcceleratedWorkerRuntime } from '../src/server/experiments/coding-swarm-accelerated/area-tools.ts'
+import { shardAreaPackets } from '../src/server/experiments/coding-swarm-accelerated/area-workers.ts'
 import type {
   AcceleratedLlmMessage,
   AcceleratedLlmPort,
 } from '../src/server/experiments/coding-swarm-accelerated/area-workers.ts'
+import { resolveRunWorkerConcurrency } from '../src/server/run-safety-budgets.ts'
 import { seedSurface } from '../src/server/experiments/coding-swarm-accelerated/surface-seeder.ts'
 import type {
   SeederRuntime,
@@ -194,8 +196,12 @@ interface Turn {
 
 /** Scripted model: one turn list per area (read from the opening user turn); records every request. */
 function scriptedLlm(script: Partial<Record<string, readonly Turn[]>>, fail?: string) {
-  const requests: { area: string; messages: readonly AcceleratedLlmMessage[]; tools: string[] }[] =
-    []
+  const requests: {
+    area: string
+    worker: string
+    messages: readonly AcceleratedLlmMessage[]
+    tools: string[]
+  }[] = []
   const cursor = new Map<string, number>()
   let callSeq = 0
   const port: AcceleratedLlmPort = {
@@ -204,15 +210,18 @@ function scriptedLlm(script: Partial<Record<string, readonly Turn[]>>, fail?: st
       const opening = req.messages.find(m => m.role === 'user')?.content ?? ''
       const area = /Your area: ([a-z_]+)|Resuming your area '([a-z_]+)'/.exec(opening)
       const name = area?.[1] ?? area?.[2] ?? 'unknown'
+      const worker = workerOf(req.messages)
       requests.push({
         area: name,
+        worker,
         messages: req.messages,
         tools: req.tools.map(t => t.function.name),
       })
       if (name === fail) throw new Error('provider exploded')
-      const i = cursor.get(name) ?? 0
-      cursor.set(name, i + 1)
-      const turn = script[name]?.[i] ?? { text: 'area exhausted' }
+      const i = cursor.get(worker) ?? 0
+      cursor.set(worker, i + 1)
+      // Per-shard script first (`<area>.<n>`), else the area's script (every shard of the area runs it).
+      const turn = (script[worker] ?? script[name])?.[i] ?? { text: 'area exhausted' }
       return {
         text: turn.text ?? '',
         toolCalls: (turn.calls ?? []).map(c => ({
@@ -231,8 +240,34 @@ function scriptedLlm(script: Partial<Record<string, readonly Turn[]>>, fail?: st
   return { port, requests }
 }
 
-const run = (f: Fixture, budgetUsd = 5): Promise<KovoEngineResult> =>
-  engine().run(f.rt, { target: TARGET, budgetUsd })
+const WORKERS_ENV = 'KOVO_WORKER_CONCURRENCY'
+/** Seeded fixture packets: pinning the pool to this runs exactly one (unsharded) worker per area packet. */
+const PER_PACKET = 4
+
+/**
+ * Run the engine with the run worker concurrency pinned through the registered env override (restored after), or the
+ * workload-scaled product default when `workers` is omitted (a developer-shell override never leaks into tests).
+ */
+async function run(f: Fixture, budgetUsd = 5, workers?: number): Promise<KovoEngineResult> {
+  const saved = process.env[WORKERS_ENV]
+  if (workers === undefined) delete process.env[WORKERS_ENV]
+  else process.env[WORKERS_ENV] = String(workers)
+  try {
+    return await engine().run(f.rt, { target: TARGET, budgetUsd })
+  } finally {
+    if (saved === undefined) delete process.env[WORKERS_ENV]
+    else process.env[WORKERS_ENV] = saved
+  }
+}
+
+/** Shard-qualified worker id from the opening turn: `<area>` unsharded, `<area>.<n>` for shard n. */
+function workerOf(msgs: readonly AcceleratedLlmMessage[]): string {
+  const opening = msgs.find(m => m.role === 'user')?.content ?? ''
+  const area = /Your area: ([a-z_]+)|Resuming your area '([a-z_]+)'/.exec(opening)
+  const name = area?.[1] ?? area?.[2] ?? 'unknown'
+  const shard = /Your shard: (\d+)\/\d+/.exec(opening)?.[1]
+  return shard ? `${name}.${shard}` : name
+}
 
 const scratchDirs = () =>
   readdirSync(tmpdir()).filter(n => n.startsWith('coding-swarm-accelerated-')).length
@@ -379,7 +414,7 @@ test('agentic workers: strict invalid_args, exact rejection feedback, receipt-ga
               hint: 'include a clean control request',
             },
   })
-  const res = await run(f)
+  const res = await run(f, 5, PER_PACKET)
   assert.ok(f.proves.length >= 1, 'agentic mode also runs the deterministic floor (mode parity)')
 
   // Only the one valid http_request reached the broker (the floor sends GETs on its own ops).
@@ -528,7 +563,7 @@ test('large tool outputs spill before append and are readable via read_scratch_s
   })
   const f = fixture({ llm: llm.port, respond: () => ({ status: 200, headers: {}, body: big }) })
   const before = scratchDirs()
-  await run(f)
+  await run(f, 5, PER_PACKET)
   assert.equal(scratchDirs(), before, 'run-scoped scratch removed after the run')
   const q = llm.requests.filter(r => r.area === 'query_and_expr')
   const inline = toolResults(q[1]!.messages).at(-1)!
@@ -724,7 +759,7 @@ test('ENOENT + transient port errors return structured tool_error results; the r
       return repo.readSlice(p, s, e)
     },
   }
-  const res = await run(f)
+  const res = await run(f, 5, PER_PACKET)
   assert.ok(res.turnsUsed > 0)
   const authz = llm.requests.filter(r => r.area === 'authz_tenancy')
   assert.ok(authz.length >= 2, 'worker continued after the tool errors')
@@ -746,8 +781,6 @@ test('ENOENT + transient port errors return structured tool_error results; the r
 })
 
 const AREAS = ['authz_tenancy', 'query_and_expr', 'file_and_oob', 'session_and_state'] as const
-const areaOf = (msgs: readonly AcceleratedLlmMessage[]): string =>
-  /Your area: ([a-z_]+)/.exec(msgs.find(m => m.role === 'user')?.content ?? '')?.[1] ?? 'unknown'
 /** Continuation user turns (every user turn after the opening packet) of one append-only session. */
 const continuationTurns = (msgs: readonly AcceleratedLlmMessage[]) =>
   msgs
@@ -761,84 +794,99 @@ const sliceLines = (turn: string): Record<string, unknown>[] =>
     .map(l => JSON.parse(l) as Record<string, unknown>)
 
 test('budget-driven refill: a text_stop ends a pass, not the worker; workers refill until the USD budget stops the run', async () => {
-  // Every broker send surfaces a NEW vault template, so the frontier never drains: only the budget may stop the run.
-  const vault: RuntimeWireTemplate[] = [{ method: 'GET', pathTemplate: '/api/items/:id' }]
-  const requests: { area: string; messages: readonly AcceleratedLlmMessage[] }[] = []
-  let seq = 0
-  const f = fixture({
-    vault,
-    respond: (_p, req) => {
-      vault.push({ method: 'GET', pathTemplate: new URL(req.url).pathname })
-      return { status: 200, headers: {}, body: '{"ok":true}' }
-    },
-  })
-  const port: AcceleratedLlmPort = {
-    model: MODEL,
-    async complete(req) {
-      f.spend.usd += 0.01
-      // A real provider call is I/O: yield a macrotask so concurrent workers interleave as they do live.
-      await new Promise(r => setImmediate(r))
-      requests.push({ area: areaOf(req.messages), messages: req.messages })
-      // First turn of each pass sends one request; the next turn replies without a tool call (pass over).
-      const passStart = req.messages.at(-1)!.role === 'user'
-      // Letter-only segment: digits would normalize into one `:id` template (one op, not a growing surface).
-      const word = (++seq)
-        .toString(26)
-        .replace(/./g, d => String.fromCharCode(97 + parseInt(d, 26)))
-      const url = `/api/discovered/${word}`
-      return {
-        text: passStart ? '' : 'slice exhausted',
-        toolCalls: passStart
-          ? [
-              {
-                id: `c-${seq}`,
-                type: 'function' as const,
-                function: {
-                  name: 'http_request',
-                  arguments: JSON.stringify({ persona: 'user-a', method: 'GET', url }),
+  // Pinned one-worker-per-packet pool and the workload-scaled (sharded) default pool.
+  for (const pool of [PER_PACKET, undefined]) {
+    // Every broker send surfaces a NEW vault template, so the frontier never drains: only the budget may stop the run.
+    const vault: RuntimeWireTemplate[] = [{ method: 'GET', pathTemplate: '/api/items/:id' }]
+    const requests: { worker: string; messages: readonly AcceleratedLlmMessage[] }[] = []
+    let seq = 0
+    const f = fixture({
+      vault,
+      respond: (_p, req) => {
+        vault.push({ method: 'GET', pathTemplate: new URL(req.url).pathname })
+        return { status: 200, headers: {}, body: '{"ok":true}' }
+      },
+    })
+    const port: AcceleratedLlmPort = {
+      model: MODEL,
+      async complete(req) {
+        f.spend.usd += 0.01
+        // A real provider call is I/O: yield a macrotask so concurrent workers interleave as they do live.
+        await new Promise(r => setImmediate(r))
+        requests.push({ worker: workerOf(req.messages), messages: req.messages })
+        // First turn of each pass sends one request; the next turn replies without a tool call (pass over).
+        const passStart = req.messages.at(-1)!.role === 'user'
+        // Letter-only segment: digits would normalize into one `:id` template (one op, not a growing surface).
+        const word = (++seq)
+          .toString(26)
+          .replace(/./g, d => String.fromCharCode(97 + parseInt(d, 26)))
+        const url = `/api/discovered/${word}`
+        return {
+          text: passStart ? '' : 'slice exhausted',
+          toolCalls: passStart
+            ? [
+                {
+                  id: `c-${seq}`,
+                  type: 'function' as const,
+                  function: {
+                    name: 'http_request',
+                    arguments: JSON.stringify({ persona: 'user-a', method: 'GET', url }),
+                  },
                 },
-              },
-            ]
-          : [],
-        usage: { inputTokens: 100, cachedInputTokens: 40, outputTokens: 10 },
-        model: MODEL,
-      }
-    },
-  }
-  f.rt.llm = port
-  const res = await run(f, 0.5)
-  const c = (name: string) => f.counters.get(`coding_swarm_accelerated.${name}`)
-  assert.equal(res.turnsUsed, 50, 'every admitted turn up to the USD budget was used')
-  assert.equal(c('stop.usd_budget'), 1)
-  assert.equal(c('worker.stop.budget'), 4, 'every worker ran until the budget stopped it')
-  assert.equal(c('worker.stop.finished'), undefined, 'no worker exited after its first packet')
-  assert.ok((c('frontier.new_ops') ?? 0) > 4, 'surface observed mid-run joins the frontier')
-  for (const area of AREAS) {
-    const own = requests.filter(r => r.area === area)
-    assert.ok(own.length > 2, `${area} continued past its packet`)
-    for (let i = 1; i < own.length; i += 1) {
-      const prev = own[i - 1]!.messages
-      assert.deepEqual(own[i]!.messages.slice(0, prev.length), prev, `${area} append-only`)
+              ]
+            : [],
+          usage: { inputTokens: 100, cachedInputTokens: 40, outputTokens: 10 },
+          model: MODEL,
+        }
+      },
     }
-    const msgs = own.at(-1)!.messages
-    const firstContinuation = msgs.findIndex((m, i) => i > 1 && m.role === 'user')
-    assert.ok(firstContinuation > 0, `${area} received a continuation`)
-    const before = msgs[firstContinuation - 1]!
-    assert.equal(before.role, 'assistant')
-    assert.equal(before.tool_calls, undefined, 'continuation follows a text_stop')
-    assert.match(
-      msgs[firstContinuation]!.content ?? '',
-      new RegExp(`Continuation for area '${area}'`),
-    )
-    for (const t of continuationTurns(msgs))
-      assert.ok(Buffer.byteLength(t, 'utf8') <= resolveSwarmSessionBriefMaxBytes(WINDOW))
-    assert.ok(
-      continuationTurns(msgs).some(t => sliceLines(t).length > 0),
-      `${area} claimed a non-empty uncovered slice`,
-    )
+    f.rt.llm = port
+    const res = await run(f, 0.5, pool)
+    const c = (name: string) => f.counters.get(`coding_swarm_accelerated.${name}`)
+    const workers = c('worker.spawned')!
+    assert.equal(res.turnsUsed, 50, 'every admitted turn up to the USD budget was used')
+    assert.equal(c('stop.usd_budget'), 1)
+    assert.equal(c('worker.stop.budget'), workers, 'every worker ran until the budget stopped it')
+    assert.equal(c('worker.stop.finished'), undefined, 'no worker exited after its first packet')
+    assert.ok((c('frontier.new_ops') ?? 0) > 4, 'surface observed mid-run joins the frontier')
+    const ids = [...new Set(requests.map(r => r.worker))].sort()
+    assert.equal(ids.length, workers, 'one append-only session per spawned worker')
+    for (const area of AREAS)
+      assert.ok(
+        ids.some(id => id.split('.')[0] === area),
+        `${area} staffed`,
+      )
+    const claimedAreas = new Set<string>()
+    for (const worker of ids) {
+      const area = worker.split('.')[0]!
+      const own = requests.filter(r => r.worker === worker)
+      assert.ok(own.length > 2, `${worker} continued past its packet`)
+      for (let i = 1; i < own.length; i += 1) {
+        const prev = own[i - 1]!.messages
+        assert.deepEqual(own[i]!.messages.slice(0, prev.length), prev, `${worker} append-only`)
+      }
+      const msgs = own.at(-1)!.messages
+      const firstContinuation = msgs.findIndex((m, i) => i > 1 && m.role === 'user')
+      assert.ok(firstContinuation > 0, `${worker} received a continuation`)
+      const before = msgs[firstContinuation - 1]!
+      assert.equal(before.role, 'assistant')
+      assert.equal(before.tool_calls, undefined, 'continuation follows a text_stop')
+      assert.match(
+        msgs[firstContinuation]!.content ?? '',
+        new RegExp(`Continuation for area '${area}'`),
+      )
+      for (const t of continuationTurns(msgs))
+        assert.ok(Buffer.byteLength(t, 'utf8') <= resolveSwarmSessionBriefMaxBytes(WINDOW))
+      if (continuationTurns(msgs).some(t => sliceLines(t).length > 0)) claimedAreas.add(area)
+    }
+    // One worker per packet: every area refills from its own lens. Sharded pools: a shard whose lens drained adopts the
+    // most-loaded lens (exactly-once coverage, pinned by the drain test), so only the pool as a whole must refill.
+    if (pool === PER_PACKET)
+      assert.deepEqual([...claimedAreas].sort(), [...AREAS].sort(), 'every area claimed a slice')
+    else assert.ok(claimedAreas.size > 0, 'the sharded pool claimed uncovered slices')
+    assert.equal(c(`worker.authz_tenancy.continuations`)! > 0, true)
+    assert.equal(f.flushes(), 1)
   }
-  assert.equal(c(`worker.authz_tenancy.continuations`)! > 0, true)
-  assert.equal(f.flushes(), 1)
 })
 
 test('refill drains the frontier exactly once per (item, lens), deals sibling facts, then stops on 2 silent passes', async () => {
@@ -877,7 +925,13 @@ test('refill drains the frontier exactly once per (item, lens), deals sibling fa
   const seeded = seedSurface(fixture({}).rt)
   const res = await run(f)
   const c = (name: string) => f.counters.get(`coding_swarm_accelerated.${name}`)
-  assert.equal(c('worker.stop.finished'), 4, 'finite surface: every worker signalled exhaustion')
+  const workers = c('worker.spawned')!
+  assert.ok(workers > PER_PACKET, 'the default pool shards packets beyond one worker per area')
+  assert.equal(
+    c('worker.stop.finished'),
+    workers,
+    'finite surface: every worker signalled exhaustion',
+  )
   assert.equal(c('stop.usd_budget'), undefined)
   assert.equal(res.turnsUsed, llm.requests.length)
 
@@ -888,8 +942,9 @@ test('refill drains the frontier exactly once per (item, lens), deals sibling fa
     for (const lead of p.priority) leadPairs.push(`${p.area}|${lead.path}`)
   }
   const followUps = new Map<string, string[]>()
-  for (const area of AREAS) {
-    const own = llm.requests.filter(r => r.area === area)
+  for (const worker of new Set(llm.requests.map(r => r.worker))) {
+    const area = worker.split('.')[0]!
+    const own = llm.requests.filter(r => r.worker === worker)
     const msgs = own.at(-1)!.messages
     // The last two assistant replies were tool-call-free over a drained frontier.
     const replies = msgs.filter(m => m.role === 'assistant')
@@ -917,6 +972,92 @@ test('refill drains the frontier exactly once per (item, lens), deals sibling fa
   assert.equal(followUps.get('authz_tenancy'), undefined, 'own confirmation is never dealt back')
   for (const area of AREAS.slice(1))
     assert.deepEqual(followUps.get(area), ['r-1'], `${area} follow-up`)
-  assert.equal(c('frontier.follow_ups'), 1)
-  assert.ok((c('worker.frontier_drained_pass') ?? 0) >= 8)
+  assert.equal(c('frontier.follow_ups'), 1, 'sibling shards re-proving r-1 never re-post it')
+  assert.ok((c('worker.frontier_drained_pass') ?? 0) >= 2 * workers)
+})
+
+test('shardAreaPackets: disjoint shards whose union is each packet, most-loaded packets split first', () => {
+  const seeded = seedSurface(fixture({}).rt)
+  const load = (p: (typeof seeded.packets)[number]) => p.ops.length + p.priority.length
+  const items = seeded.packets.reduce((n, p) => n + load(p), 0)
+  for (const concurrency of [1, PER_PACKET, 6, 8, items, items + 3]) {
+    const { shards, unfilled } = shardAreaPackets(seeded.packets, concurrency)
+    assert.equal(shards.length, Math.min(Math.max(concurrency, PER_PACKET), items))
+    assert.equal(unfilled, Math.max(0, concurrency - Math.max(PER_PACKET, items)))
+    assert.equal(new Set(shards.map(s => s.id)).size, shards.length, 'unique worker ids')
+    assert.deepEqual(shardAreaPackets(seeded.packets, concurrency), { shards, unfilled })
+    for (const packet of seeded.packets) {
+      const own = shards.filter(s => s.packet.area === packet.area)
+      assert.ok(own.length >= 1, `${packet.area} keeps a worker`)
+      if (own.length > 1) for (const s of own) assert.ok(load(s.packet) >= 1, `${s.id} non-empty`)
+      const ops = own.flatMap(s => s.packet.ops.map(o => o.opId))
+      const leads = own.flatMap(s => s.packet.priority.map(l => l.path))
+      assert.equal(new Set(ops).size, ops.length, `${packet.area} ops disjoint across shards`)
+      assert.equal(new Set(leads).size, leads.length, `${packet.area} leads disjoint across shards`)
+      assert.deepEqual(ops.sort(), packet.ops.map(o => o.opId).sort())
+      assert.deepEqual(leads.sort(), packet.priority.map(l => l.path).sort())
+    }
+  }
+  // Below the packet count every area still keeps exactly one unsharded worker.
+  const single = shardAreaPackets(seeded.packets, 1).shards
+  assert.deepEqual(
+    single.map(s => s.id),
+    seeded.packets.map(p => p.area),
+  )
+  // The first extra slot goes to the highest items-per-worker packet.
+  const heaviest = seeded.packets.reduce((hi, p) => (load(p) > load(hi) ? p : hi))
+  const five = shardAreaPackets(seeded.packets, PER_PACKET + 1).shards
+  assert.equal(five.filter(s => s.packet.area === heaviest.area).length, 2)
+})
+
+test('default pool runs >= 6 concurrent disjoint shard workers; env override scales it; receipts dedupe run-wide', async () => {
+  const scaled = resolveRunWorkerConcurrency({ budgetUsd: 2, approvedHosts: 1, mountedRepos: 0 })
+  assert.ok(scaled.concurrency >= 6, 'a $2 cell defaults to at least 6 concurrent workers')
+  const seeded = seedSurface(fixture({}).rt)
+  const items = seeded.packets.reduce((n, p) => n + p.ops.length + p.priority.length, 0)
+  for (const workers of [undefined, 8]) {
+    let inflight = 0
+    let maxInflight = 0
+    const proof = { name: 'run_proof_script', args: { oracle: 'sqli_boolean', script: 'v2' } }
+    const llm = scriptedLlm(Object.fromEntries(AREAS.map(a => [a, [{ calls: [proof] }]])))
+    const f = fixture({
+      proofScript: input => ({ confirmed: true, oracle: input.oracle, round: 2, receiptId: 'r-1' }),
+    })
+    f.rt.llm = {
+      model: MODEL,
+      complete: async req => {
+        inflight += 1
+        maxInflight = Math.max(maxInflight, inflight)
+        await new Promise(r => setTimeout(r, 5))
+        inflight -= 1
+        return llm.port.complete(req)
+      },
+    }
+    const res = await run(f, 2, workers)
+    const c = (name: string) => f.counters.get(`coding_swarm_accelerated.${name}`)
+    const expected = Math.min(workers ?? scaled.concurrency, items)
+    assert.equal(c('worker_concurrency'), workers ?? scaled.concurrency)
+    assert.equal(c('worker.spawned'), expected)
+    assert.equal(c('worker.failed'), undefined)
+    assert.equal(maxInflight, expected, 'every worker is in flight at once')
+    // One durable transcript session and opening assignment per worker; openings are disjoint.
+    const sessions = new Set(f.transcript.map(t => t.sessionId))
+    assert.equal(sessions.size, expected)
+    const openings = new Map<string, string[]>()
+    for (const r of llm.requests) {
+      const opening = r.messages.find(m => m.role === 'user')!.content ?? ''
+      const assigned = opening.split('Assigned operations')[1] ?? ''
+      openings.set(
+        r.worker,
+        sliceLines(assigned).map(o => String(o.opId)),
+      )
+    }
+    assert.equal(openings.size, expected)
+    const opened = [...openings.values()].flat()
+    assert.equal(new Set(opened).size, opened.length, 'no op is assigned to two concurrent workers')
+    // Every worker confirmed the same evidence: the canonical receiptId scores it exactly once.
+    assert.equal(res.confirmedCount, 1)
+    assert.equal(c('worker.stop.finished'), expected)
+    assert.equal(f.flushes(), 1)
+  }
 })
