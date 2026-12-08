@@ -3,6 +3,8 @@
  * dispatcher under its size ratchet):
  *  - `SUBAGENT_PARALLELISM_LINES`: the In-Worktree Subagent Parallelism & Checkpointing block of
  *    the implement-mode Worker Velocity & Headroom preamble.
+ *  - `WORKER_SPEED_RULE_LINES`: the 4 Worker-Speed Rules (canonical owner:
+ *    `.agents/skills/room-manager/cadence-and-autonomy.md` `SPEED-RULES`), appended to the block above.
  *  - `createSubagentInvocationCounter()`: counts DISTINCT subagent invocations seen in Claude Code
  *    `stream-json` frames (root `Agent` / `Task` tool_use ids ∪ subagent `parent_tool_use_id` roots).
  */
@@ -14,6 +16,19 @@ export const SUBAGENT_TOOL_NAMES = Object.freeze(['Agent', 'Task'])
 export const PARALLEL_FILE_THRESHOLD = 4
 export const WIP_CHECKPOINT_FILE_THRESHOLD = 10
 export const WIP_CHECKPOINT_MINUTES = 15
+
+/** Worker-Speed Rules (mirrors cadence-and-autonomy.md `SPEED-RULES: a`; targets, not gate-enforced caps). */
+export const WORKER_SPEED_RULE_LINES = Object.freeze([
+  '- Worker-speed rules (`SPEED-RULES: a`, room-manager/cadence-and-autonomy.md):',
+  '  1. One feature = one narrow worker: stay inside one subsystem and aim to finish in under ~8 minutes; never pack ' +
+    'several independent features into one session — hand the rest back as follow-up streams.',
+  '  2. Never hold a global lock across an LLM call: `.git/kovo-dispatch-merge.lock` covers only mechanical merge gates ' +
+    '(`merge-batch.mjs` / `merge-stream.sh`); it is released before any AUTO_REPAIR worker spawns.',
+  '  3. New sibling module over monolith editing: to add behavior to a large file (> ~600 lines), put the new logic + ' +
+    'tests in fresh sibling files and keep the monolith change to a short (~15-line) wiring call.',
+  '  4. Strict targeted verification: run only the 1–2 test files you touched + one incremental `tsc` (plus the ' +
+    'preflight/sim-gate above); never full-repo `npm test` sweeps or temporary base-diff worktrees.',
+])
 
 export const SUBAGENT_PARALLELISM_LINES = Object.freeze([
   '- In-worktree subagent parallelism & checkpointing:',
@@ -27,6 +42,7 @@ export const SUBAGENT_PARALLELISM_LINES = Object.freeze([
     'no `index.lock` races or file clobbers.',
   `  - ${WIP_CHECKPOINT_MINUTES}-minute WIP checkpoint: on large refactors (>= ${WIP_CHECKPOINT_FILE_THRESHOLD} files), make a clean, ` +
     'compiling WIP commit once the core production files compile, BEFORE chasing cascading test migrations.',
+  ...WORKER_SPEED_RULE_LINES,
 ])
 
 function contentBlocks(frame) {

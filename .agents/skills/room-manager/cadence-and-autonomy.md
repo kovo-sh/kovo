@@ -47,6 +47,15 @@ Read-only audits, compatibility analysis, docs, and verifier-only changes are us
 5. **Push mechanical inner loops into autonomous Claude Code workers.** The coordinator owns DAG topology and strategy; mechanical repair loops (`--auto-repair`, `--kernel-review`, `--preflight-review`, active babysitter) run inside autonomous Claude workers.
 6. **Shift-left adversarial verification & decoupled value streams.** Spend abundant parallel Claude early on read-only audits, reviews, and falsification; decouple independent value streams so unrelated work never blocks a high-signal measurement.
 
+### Worker-speed rules (`SPEED-RULES: a`)
+
+Canonical owner; every implement worker also sees them in the auto-injected Worker Velocity preamble (`WORKER_SPEED_RULE_LINES` in `scripts/lib/dispatch-subagent-velocity.mjs`). They are sizing targets for briefs, not gate-enforced caps.
+
+1. **1 feature = 1 narrow worker.** One subsystem per worker, targeting under ~8 minutes of wall-clock. Never pack 3–4 independent features into one brief; split them into separate streams with disjoint leases (§2.1) and let the DAG run them in parallel.
+2. **Never hold a global lock across an LLM call.** `<git-common-dir>/kovo-dispatch-merge.lock` covers only the mechanical merge gates (`merge-batch.mjs` / `merge-stream.sh`). `--auto-repair` releases it before spawning a repair worker and re-acquires it only for the re-run merge gate (`withMergeLockReleased` in `scripts/lib/kovo-dispatch-merge-lock.mjs`, pinned by `tests/kovo-dispatch-merge-lock.test.ts`), so other green batches in `MERGE_WAIT` are never stuck behind a multi-minute repair.
+3. **New sibling module over monolith editing.** To add behavior to a large file (over ~600 lines), put the new logic and its tests in fresh sibling files and keep the monolith change to a short (~15-line) wiring call. This avoids multi-pass `Edit` / `python3`-patch thrashing and size-ratchet bounces.
+4. **Strict targeted verification inside workers.** Workers run only the 1–2 touched test files plus one incremental `tsc` (and `worker-gate.sh --preflight` / `sim-gate.sh` where the brief asks). Never run full-repo `npm test` sweeps or temporary base-diff worktrees; the merge train runs the authoritative gate once on the merged tree.
+
 ## 3. Standing pace rules (`PACE-RULES: a`)
 
 Operator-approved and permanent; they override any slower default above.

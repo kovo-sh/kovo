@@ -2,7 +2,7 @@
  * kovo-dispatch post-job results (extracted from scripts/kovo-dispatch.mjs; never imports it back):
  *   - worker-exec log markers (RESULT / RESCUE / DONE), true-exit resolution and the summary table;
  *   - the run-level `job-done` hook (writes --out, re-creates rescued remote handoffs, auto-merges);
- *   - repo-wide mkdir-atomic merge lock (stale-owner reclaim) serializing merges across jobs AND runs;
+ *   - re-exports the repo-wide merge lock (kovo-dispatch-merge-lock.mjs: held only for mechanical merge gates);
  *   - `merge-stream.sh` / `merge-batch.mjs` runners + merge-batch `--json` verdict parsing;
  *   - `extractMergeErrorSummary()`: concise (<= 60 lines), secret-redacted failure excerpt of a merge log;
  *   - `classifyMergeFailure()`: mechanical (auto-repairable) bounces vs. hard stops (red main, R3-05);
@@ -12,14 +12,14 @@
  */
 
 import { spawnSync as nodeSpawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { hostname } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { HANDOFF_EXIT_CODE, HANDOFF_FILENAME } from '../dispatch-worker.mjs'
 import { parseHandoffRecord } from './dispatch-outcome.mjs'
 import { POOL_UNAVAILABLE_EXIT_CODE, TIMEOUT_EXIT_CODE } from '../run-batch.mjs'
 import { runKernelReviewChain } from './kovo-dispatch-kernel-review.mjs'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
+import { withMergeLock } from './kovo-dispatch-merge-lock.mjs'
 import {
   extractOpusFindings,
   parseOpusFindingsText,
@@ -33,6 +33,14 @@ export const RESULT_MARKER = '[kovo-dispatch] RESULT b64='
 export const RESCUE_MARKER = '[kovo-dispatch] RESCUE '
 export const DONE_PREFIX = '[kovo-dispatch] DONE'
 export class KovoDispatchUsageError extends Error {}
+export {
+  MERGE_LOCK_NAME,
+  MERGE_LOCK_ORPHAN_MS,
+  MERGE_LOCK_POLL_MS,
+  MERGE_LOCK_TIMEOUT_MS,
+  withMergeLock,
+  withMergeLockReleased,
+} from './kovo-dispatch-merge-lock.mjs'
 
 export function defaultGit(cwd, args) {
   const r = nodeSpawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' })
@@ -47,11 +55,6 @@ export const readOr = (path, fallback) => {
   }
 }
 
-export const MERGE_LOCK_NAME = 'kovo-dispatch-merge.lock'
-export const MERGE_LOCK_POLL_MS = 2000
-export const MERGE_LOCK_TIMEOUT_MS = 6 * 3600 * 1000
-/** Stale lock without a readable owner file (crash between mkdir and write) is reclaimed after this. */
-export const MERGE_LOCK_ORPHAN_MS = 60_000
 export const MERGE_REMOTE_GATE = 'auto'
 export const MERGE_BATCH_SCRIPT = 'scripts/merge-batch.mjs'
 /** merge-batch.mjs per-branch statuses that count as landed. */
@@ -65,63 +68,6 @@ export function buildMergeCommand(branch) {
 
 export function buildMergeBatchCommand(branches) {
   return ['node', MERGE_BATCH_SCRIPT, ...branches, '--remote-gate', MERGE_REMOTE_GATE, '--json']
-}
-
-function pidAlive(pid) {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (err) {
-    return err?.code === 'EPERM'
-  }
-}
-
-const sleepMs = ms => new Promise(r => setTimeout(r, ms))
-
-function lockIsStale(lockDir, ownerFile, isAlive, now) {
-  try {
-    const owner = JSON.parse(readFileSync(ownerFile, 'utf8'))
-    return owner.host === hostname() && Number.isInteger(owner.pid) && !isAlive(owner.pid)
-  } catch {
-    try {
-      return now() - statSync(lockDir).mtimeMs > MERGE_LOCK_ORPHAN_MS
-    } catch {
-      return false // vanished between mkdir and stat: just retry
-    }
-  }
-}
-
-export async function withMergeLock(lockDir, fn, deps = {}) {
-  const { pollMs = MERGE_LOCK_POLL_MS, timeoutMs = MERGE_LOCK_TIMEOUT_MS } = deps
-  const { isAlive = pidAlive, sleep = sleepMs, now = Date.now, onWait } = deps
-  const ownerFile = join(lockDir, 'owner.json')
-  const startedAt = now()
-  let waited = false
-  for (;;) {
-    try {
-      mkdirSync(lockDir)
-      const owner = { pid: process.pid, host: hostname(), at: new Date(now()).toISOString() }
-      writeFileSync(ownerFile, JSON.stringify(owner))
-      break
-    } catch (err) {
-      if (err?.code !== 'EEXIST') throw err
-    }
-    if (lockIsStale(lockDir, ownerFile, isAlive, now)) {
-      rmSync(lockDir, { recursive: true, force: true })
-      continue
-    }
-    if (now() - startedAt > timeoutMs) {
-      throw new Error(`merge lock ${lockDir} still held after ${Math.round(timeoutMs / 1000)}s`)
-    }
-    if (!waited) onWait?.()
-    waited = true
-    await sleep(pollMs)
-  }
-  try {
-    return await fn()
-  } finally {
-    rmSync(lockDir, { recursive: true, force: true })
-  }
 }
 
 const mergeText = r => `${r.stdout ?? ''}\n${r.stderr ?? ''}`
