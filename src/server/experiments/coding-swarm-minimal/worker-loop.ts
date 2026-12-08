@@ -35,6 +35,7 @@ import {
   scriptOracleRedirect,
 } from '../swarm-shared.ts'
 import type { SwarmFloorLedger, SwarmFloorPersona } from '../swarm-shared.ts'
+import { toolCallTranscriptMetadata } from '../transcript-tool-calls.ts'
 import { renderBoardDelta, renderBoardEntry } from './board.ts'
 import type { MinimalConfirmation, MinimalSwarmBoard } from './board.ts'
 
@@ -390,7 +391,6 @@ class MinimalCodingWorker {
       // Provider KV-cache hits (prefix reuse of the append-only history) are recorded per turn and run-wide.
       const { cachedInputTokens } = res.usage
       this.counter('llm.cached_input_tokens', cachedInputTokens)
-      const toolNames = res.toolCalls.map(c => c.function.name)
       this.pendingBytes = 0
       this.lastAssistantText = res.text
       await this.append(
@@ -399,7 +399,7 @@ class MinimalCodingWorker {
           content: res.text,
           ...(res.toolCalls.length > 0 ? { tool_calls: res.toolCalls } : {}),
         },
-        { metadata: { toolCalls: toolNames, model: res.model, cachedInputTokens } },
+        { metadata: { model: res.model, cachedInputTokens } },
       )
       if (res.toolCalls.length === 0) break
       for (const call of res.toolCalls) await this.executeToolCall(call)
@@ -437,7 +437,7 @@ class MinimalCodingWorker {
     this.pendingBytes += Buffer.byteLength(content, 'utf8')
     if (msg.tool_calls)
       this.pendingBytes += Buffer.byteLength(JSON.stringify(msg.tool_calls), 'utf8')
-    await this.record(msg.role, content, extra)
+    await this.record(msg.role, content, { ...extra, metadata: { ...extra?.metadata, ...toolCallTranscriptMetadata(msg) } })
   }
 
   /**

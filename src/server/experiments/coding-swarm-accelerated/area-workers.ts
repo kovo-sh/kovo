@@ -38,6 +38,7 @@ import {
   renderNewestWithinBytes,
 } from '../swarm-shared.ts'
 import type { SwarmFloorResult } from '../swarm-shared.ts'
+import { toolCallTranscriptMetadata } from '../transcript-tool-calls.ts'
 import { executeAreaTool, isGracefulStop } from './area-tools.ts'
 import type {
   AcceleratedRunLedger,
@@ -269,7 +270,7 @@ class AreaWorker {
           content: res.text,
           ...(res.toolCalls.length > 0 ? { tool_calls: res.toolCalls } : {}),
         },
-        { metadata: { model: res.model, cachedInputTokens, toolCalls: res.toolCalls.length } },
+        { metadata: { model: res.model, cachedInputTokens } },
       )
       if (res.toolCalls.length === 0) {
         if (signal.aborted) continue
@@ -342,7 +343,12 @@ class AreaWorker {
       content,
       timestampMs: Date.now(),
       ...(extra?.toolName ? { toolName: extra.toolName } : {}),
-      metadata: { area: this.packet.area, worker: this.shard.id, ...(extra?.metadata ?? {}) },
+      metadata: {
+        area: this.packet.area,
+        worker: this.shard.id,
+        ...(extra?.metadata ?? {}),
+        ...toolCallTranscriptMetadata(msg),
+      },
     }
     await sink.recordTurn(turn)
   }

@@ -24,8 +24,11 @@ import type {
 } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   createV9DurableTranscriptWriter,
+  toTurnEntry,
+  type Option7TurnEntry,
   type V9DurableTranscriptWriter,
 } from '../../src/server/engine/live-transcript-writer.ts'
+import type { TranscriptToolCall } from '../../src/server/experiments/transcript-tool-calls.ts'
 import {
   normalizePersonaExtraHeaders,
   staticPersonaFrame,
@@ -250,6 +253,57 @@ function cellSessionId(cellId: string, sessionId: string): string {
   return `arena-${createHash('sha256').update(`${cellId}\0${sessionId}`).digest('hex')}`
 }
 
+interface OpenToolCall {
+  readonly id: string
+  readonly name: string
+  readonly arguments: string
+  result?: string
+}
+
+interface OpenToolTurn {
+  readonly turn: RuntimeTranscriptTurn
+  readonly calls: OpenToolCall[]
+}
+
+/** Durable result of a call whose tool-result turn never arrived (run stop / abort): recorded, never fabricated. */
+const TOOL_RESULT_NOT_RECORDED = JSON.stringify({ ok: false, error: 'TOOL_RESULT_NOT_RECORDED' })
+
+/** Provider argument string -> object; a non-object payload is kept verbatim, never coerced to `{}`. */
+function parseToolArguments(raw: string): Record<string, unknown> {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return { malformedArguments: raw }
+  }
+  return isRecord(parsed) ? parsed : { malformedArguments: raw }
+}
+
+/** `metadata.toolCalls` written by `toolCallTranscriptMetadata`; malformed entries are reported, not dropped silently. */
+function readToolCalls(
+  metadata: RuntimeTranscriptTurn['metadata'],
+  errors: string[],
+): Pick<OpenToolCall, 'id' | 'name' | 'arguments'>[] {
+  const raw = metadata?.toolCalls
+  if (raw === undefined) return []
+  const calls = Array.isArray(raw) ? raw : [raw]
+  const valid = calls.filter(
+    (c): c is TranscriptToolCall =>
+      isRecord(c) &&
+      typeof c.id === 'string' &&
+      typeof c.name === 'string' &&
+      typeof c.arguments === 'string',
+  )
+  if (valid.length !== calls.length)
+    errors.push(`malformed metadata.toolCalls (${calls.length - valid.length} entries)`)
+  return valid
+}
+
+function readToolCallId(metadata: RuntimeTranscriptTurn['metadata']): string | undefined {
+  const id = metadata?.toolCallId
+  return typeof id === 'string' && id.length > 0 ? id : undefined
+}
+
 /** `RuntimeTranscriptPort` over one `V9DurableTranscriptWriter` per engine session. */
 export function createArenaTranscriptSink(opts: {
   readonly directory: string
@@ -276,31 +330,59 @@ export function createArenaTranscriptSink(opts: {
     }
     return w
   }
-  const recordTurn = (turn: RuntimeTranscriptTurn): void => {
-    if (closed) {
-      errors.push(`turn ${turn.turnIndex} recorded after close`)
-      return
-    }
-    const isTool = turn.role === 'tool'
+  /** Per session: the latest assistant tool-call turn, held until every call's result turn arrives. */
+  const openTurns = new Map<string, OpenToolTurn>()
+  const write = (turn: RuntimeTranscriptTurn, text: string | undefined, entries: Option7TurnEntry[]) => {
     writerFor(turn.sessionId).recordTurn({
       assetId: opts.cellId,
       branchId: turn.sessionId,
       turn: turn.turnIndex,
       turnsExecuted: turn.turnIndex + 1,
-      ...(isTool
-        ? {}
-        : { text: turn.role === 'assistant' ? turn.content : `[${turn.role}] ${turn.content}` }),
-      entries: isTool
-        ? [
-            {
-              callId: `t${turn.turnIndex}`,
-              tool: turn.toolName ?? 'tool',
-              arguments: {},
-              result: turn.content,
-            },
-          ]
-        : [],
+      ...(text !== undefined ? { text } : {}),
+      entries,
     })
+  }
+  /** Persist the open tool-call turn: prose + every call with its real arguments and (or missing) result. */
+  const settle = (sessionId: string): void => {
+    const open = openTurns.get(sessionId)
+    if (!open) return
+    openTurns.delete(sessionId)
+    const entries = open.calls.map(c =>
+      toTurnEntry(c.id, c.name, parseToolArguments(c.arguments), c.result ?? TOOL_RESULT_NOT_RECORDED),
+    )
+    write(open.turn, open.turn.content, entries)
+  }
+  const recordTurn = (turn: RuntimeTranscriptTurn): void => {
+    if (closed) {
+      errors.push(`turn ${turn.turnIndex} recorded after close`)
+      return
+    }
+    if (turn.role === 'tool') {
+      const open = openTurns.get(turn.sessionId)
+      const callId = readToolCallId(turn.metadata)
+      const call = open?.calls.find(
+        c => c.result === undefined && (callId ? c.id === callId : c.name === turn.toolName),
+      )
+      if (open && call) {
+        call.result = turn.content
+        if (open.calls.every(c => c.result !== undefined)) settle(turn.sessionId)
+        return
+      }
+      // A result with no recorded assistant call: persisted standalone (its arguments were never observed).
+      const tool = turn.toolName ?? 'tool'
+      write(turn, undefined, [toTurnEntry(callId ?? `t${turn.turnIndex}`, tool, {}, turn.content)])
+      return
+    }
+    settle(turn.sessionId)
+    const calls = turn.role === 'assistant' ? readToolCalls(turn.metadata, errors) : []
+    if (calls.length > 0) {
+      openTurns.set(turn.sessionId, { turn, calls: calls.map(c => ({ ...c })) })
+      return
+    }
+    write(turn, turn.role === 'assistant' ? turn.content : `[${turn.role}] ${turn.content}`, [])
+  }
+  const settleAll = (): void => {
+    for (const sessionId of [...openTurns.keys()]) settle(sessionId)
   }
   const total = (): number =>
     committed + [...writers.values()].reduce((n, w) => n + w.turnsWritten(), 0)
@@ -308,11 +390,13 @@ export function createArenaTranscriptSink(opts: {
     directory: opts.directory,
     recordTurn,
     flush: async () => {
+      settleAll()
       await Promise.all([...writers.values()].map(w => w.flush()))
     },
     durableTurns: total,
     errors: () => errors,
     close: async () => {
+      settleAll()
       closed = true
       await Promise.all([...writers.values()].map(w => w.close()))
       committed = total()
