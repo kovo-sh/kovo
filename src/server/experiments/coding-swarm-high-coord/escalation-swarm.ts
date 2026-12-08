@@ -54,6 +54,8 @@ import type {
   RejectionRecord,
   VerificationLead,
 } from './lead-planner.ts'
+import { settle, validPersonaIds } from './worker-settle.ts'
+import type { Settlement, ToolEffect } from './worker-settle.ts'
 
 /** Bounded overflow checkpoint notes of one lead (oldest dropped first; drops are counted and shown). */
 interface CheckpointNotes {
@@ -333,13 +335,6 @@ const workerSystemPrompt = (ctx: SwarmContext): string =>
 const scriptToolCall = (oracle: string): string =>
   `run_proof_script({"oracle":"${oracle}","mode":"<mode>","script":"<verification script>"})`
 
-type ToolEffect =
-  | { readonly kind: 'none' }
-  | { readonly kind: 'confirmed' }
-  | { readonly kind: 'rejected'; readonly repeated: boolean }
-  | { readonly kind: 'escalate'; readonly note: string }
-  | { readonly kind: 'finish'; readonly note: string }
-
 function parseToolArgs(call: RuntimeLlmToolCall): Record<string, unknown> | string {
   try {
     const v = JSON.parse(call.function.arguments) as unknown
@@ -360,28 +355,9 @@ function templateMatches(template: string, path: string): boolean {
   )
 }
 
-function settle(
-  ctx: SwarmContext,
-  lead: VerificationLead,
-  oracle: string,
-  confirmed: boolean,
-  rej: Omit<RejectionRecord, 'oracle' | 'method'>,
-  receiptId?: string,
-): ToolEffect {
-  if (confirmed) {
-    ctx.confirmedByOracle[oracle] = (ctx.confirmedByOracle[oracle] ?? 0) + 1
-    ctx.board.recordConfirmed(lead, {
-      oracle,
-      opId: lead.opId ?? `${lead.method} ${lead.pathTemplate}`,
-      ...(receiptId ? { receiptId } : {}),
-    })
-    ctx.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.confirmed`)
-    return { kind: 'confirmed' }
-  }
-  ctx.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.kernel_rejected`)
-  const repeated = ctx.board.recordRejection(lead, { oracle, method: lead.method, ...rej })
-  return { kind: 'rejected', repeated }
-}
+/** Kernel outcome JSON for the worker, plus the host scoring note when the confirmation did not score. */
+const settledOutput = (out: object, st: Settlement): string =>
+  JSON.stringify(st.scoring ? { ...out, scoring: st.scoring } : out)
 
 /** Guarded dispatch: any tool failure becomes a structured `tool_error` result; it never crashes the swarm. */
 async function executeTool(
@@ -422,6 +398,13 @@ async function dispatchTool(
     const headers = a.optStringMap('headers')
     const body = a.optStr('body')
     if (a.invalid) return reject(a.invalid)
+    const personas = validPersonaIds(ctx)
+    if (!personas.includes(persona)) {
+      ctx.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.tool.unknown_persona`)
+      const message = `unknown persona '${persona}'`
+      const err = { ok: false, error: 'tool_error', tool: name, code: 'unknown_persona', message }
+      return { output: JSON.stringify({ ...err, validPersonas: personas }), effect: none }
+    }
     let url: URL
     try {
       url = new URL(path, ctx.target)
@@ -466,7 +449,7 @@ async function dispatchTool(
       ...(mode ? { mode } : {}),
       ...(scriptArgs ? { args: scriptArgs } : {}),
     })
-    const effect = settle(
+    const st = settle(
       ctx,
       lead,
       out.oracle || oracle,
@@ -478,7 +461,7 @@ async function dispatchTool(
       },
       out.receiptId,
     )
-    return { output: JSON.stringify(out), effect }
+    return { output: settledOutput(out, st), effect: st.effect }
   }
   if (name === 'prove') {
     const oracle = a.str('oracle')
@@ -492,7 +475,7 @@ async function dispatchTool(
       ...(opId ? { opId } : {}),
       evidenceRefs,
     })
-    const effect = settle(
+    const st = settle(
       ctx,
       lead,
       out.oracle || oracle,
@@ -509,7 +492,10 @@ async function dispatchTool(
       : null
     if (redirect)
       ctx.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.prove.script_oracle_redirect`, 1)
-    return { output: JSON.stringify(redirect ? { ...out, hint: redirect } : out), effect }
+    return {
+      output: settledOutput(redirect ? { ...out, hint: redirect } : out, st),
+      effect: st.effect,
+    }
   }
   if (name === 'run_command' && ctx.rt.sandbox) {
     const command = a.str('command')
@@ -688,8 +674,11 @@ export async function runWorkerSession(
         name: call.function.name,
         content: spillToolOutput(ctx, output),
       })
-      if (outcome) continue
+      // A kernel confirmation settles the lead even after an earlier escalation / rejection in this turn,
+      // and nothing later in the turn can re-open it.
+      if (outcome?.kind === 'confirmed') continue
       if (effect.kind === 'confirmed') outcome = { kind: 'confirmed' }
+      else if (outcome) continue
       else if (effect.kind === 'finish') outcome = { kind: 'finished', note: effect.note }
       else if (effect.kind === 'escalate') outcome = await escalate('worker_requested', effect.note)
       else if (effect.kind === 'rejected' && effect.repeated)
