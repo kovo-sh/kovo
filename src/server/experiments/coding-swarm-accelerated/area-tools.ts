@@ -32,10 +32,10 @@ export interface AcceleratedWorkerRuntime extends SeederRuntime {
     | null
 }
 
-export interface AreaToolDef {
+export interface AreaToolDef<N extends string = string> {
   readonly type: 'function'
   readonly function: {
-    readonly name: string
+    readonly name: N
     readonly description: string
     readonly parameters: JsonSchema
   }
@@ -110,146 +110,176 @@ const obj = (
   properties: Readonly<Record<string, JsonSchema>>,
   required: readonly string[],
 ): JsonSchema => ({ type: 'object', properties, required, additionalProperties: false })
-const tool = (name: string, description: string, parameters: JsonSchema): AreaToolDef => ({
-  type: 'function',
-  function: { name, description, parameters },
-})
+const tool = <N extends string>(
+  name: N,
+  description: string,
+  parameters: JsonSchema,
+): AreaToolDef<N> => ({ type: 'function', function: { name, description, parameters } })
+
+const persona = str('Configured persona id.')
+const url = str('Absolute in-scope URL, or a path resolved against the target.')
+
+/**
+ * The static area-worker tool table (single authoritative contract). `areaWorkerTools` offers the subset whose host
+ * port is bound and narrows every `persona` field to the run's persona enum; `dispatch` handles every entry.
+ */
+export const CODING_SWARM_ACCELERATED_TOOLS = Object.freeze([
+  tool(
+    'http_request',
+    'Send one request through the host broker as a configured persona (the broker injects persona auth). ' +
+      'Result: one JSON line {status, headers}, then the raw body. The x-kovo-exchange-id response header is ' +
+      'the evidence ref prove_kernel accepts.',
+    obj(
+      {
+        persona,
+        method: str('HTTP method.'),
+        url,
+        headers: {
+          type: 'object',
+          additionalProperties: { type: 'string' },
+          description: 'Extra non-credential headers.',
+        },
+        body: optStr('Serialized request body.'),
+        skipOrigin: {
+          type: 'boolean',
+          description: 'Suppress same-origin Origin injection on cookie-authed non-GET calls.',
+        },
+      },
+      ['persona', 'method', 'url'],
+    ),
+  ),
+  tool(
+    'prove_kernel',
+    'Submit exchange-id evidence to the confirmation kernel; only its verdict counts.',
+    obj(
+      {
+        oracle: str('Kernel oracle id from the catalog.'),
+        hypothesis: str('Concise contract-verification hypothesis.'),
+        opId: optStr('Operation id under verification.'),
+        evidenceRefs: {
+          type: 'array',
+          minItems: 1,
+          items: str('x-kovo-exchange-id value.'),
+          description: 'Exchange ids of the control and variant requests.',
+        },
+      },
+      ['oracle', 'hypothesis', 'evidenceRefs'],
+    ),
+  ),
+  tool(
+    'browser_navigate',
+    'Load a page in the host browser as a configured persona; returns status and title.',
+    obj({ persona, url }, ['persona', 'url']),
+  ),
+  tool(
+    'read_scratch_slice',
+    'Read a 1-based inclusive line range of a file in your scratch dir (spilled outputs, packet.json, checkpoints).',
+    obj(
+      {
+        relPath: str('Path relative to your scratch dir (e.g. outputs/turn-3.txt).'),
+        startLine: line('First line (1-based).'),
+        endLine: line('Last line (inclusive).'),
+      },
+      ['relPath', 'startLine', 'endLine'],
+    ),
+  ),
+  tool(
+    'run_proof_script',
+    'Run an isolated 2-round verification script settled by the host confirmation kernel. A rejection returns ' +
+      'the exact failedStage, reasonCode, and hint: repair the proof on the next turn.',
+    obj(
+      {
+        oracle: str('Kernel oracle id from the catalog.'),
+        script: str('Verification script body.'),
+        hypothesis: optStr('Concise contract-verification hypothesis.'),
+        opId: optStr('Operation id under verification.'),
+        targetPath: optStr('Target path or route template.'),
+        mode: optStr('Oracle-specific verification mode.'),
+        timeoutMs: { type: 'integer', minimum: 1, description: 'Per-round timeout in ms.' },
+        args: { type: 'object', description: 'Read-only structured arguments (kovo.args).' },
+      },
+      ['oracle', 'script'],
+    ),
+  ),
+  tool(
+    'read_repo_slice',
+    'Read a 1-based inclusive line range of a source file (white-box).',
+    obj(
+      {
+        relPath: str('Repository-relative file path.'),
+        startLine: line('First line (1-based).'),
+        endLine: line('Last line (inclusive).'),
+      },
+      ['relPath', 'startLine', 'endLine'],
+    ),
+  ),
+  tool(
+    'list_repo_files',
+    'List source files under an optional repository-relative prefix (white-box).',
+    obj({ prefix: optStr('Directory prefix.') }, []),
+  ),
+  tool(
+    'sandbox_bash',
+    'Run a command in the isolated workspace sandbox.',
+    obj(
+      {
+        command: str('Shell command.'),
+        cwd: optStr('Working directory inside the sandbox.'),
+        timeoutMs: { type: 'integer', minimum: 1, description: 'Execution timeout in ms.' },
+      },
+      ['command'],
+    ),
+  ),
+] as const)
+
+export type AreaToolName = (typeof CODING_SWARM_ACCELERATED_TOOLS)[number]['function']['name']
+
+const isAreaToolName = (name: string): name is AreaToolName =>
+  CODING_SWARM_ACCELERATED_TOOLS.some(t => t.function.name === name)
+
+/** Whether the host bound the port a tool needs (no tool is offered that could only answer "unavailable"). */
+function portBound(name: AreaToolName, rt: AcceleratedWorkerRuntime): boolean {
+  switch (name) {
+    case 'run_proof_script':
+      return typeof rt.kernel.runProofScript === 'function'
+    case 'read_repo_slice':
+      return rt.repo !== null
+    case 'list_repo_files':
+      return typeof rt.repo?.listFiles === 'function'
+    case 'sandbox_bash':
+      return Boolean(rt.sandbox)
+    case 'http_request':
+    case 'prove_kernel':
+    case 'browser_navigate':
+    case 'read_scratch_slice':
+      return true
+  }
+}
+
+/** Narrow every top-level `persona` field to the run's persona enum (unchanged when the run has no personas). */
+function withPersonaEnum(def: AreaToolDef, personaIds: readonly string[]): AreaToolDef {
+  const props = def.function.parameters.properties
+  if (personaIds.length === 0 || !props || !Object.hasOwn(props, 'persona')) return def
+  const narrowed: JsonSchema = { ...props.persona, enum: personaIds }
+  return {
+    type: 'function',
+    function: {
+      ...def.function,
+      parameters: { ...def.function.parameters, properties: { ...props, persona: narrowed } },
+    },
+  }
+}
 
 /** Run-constant tool list, derived from the bound ports (identical for every worker of the run). */
 export function areaWorkerTools(
   rt: AcceleratedWorkerRuntime,
   personaIds: readonly string[],
 ): readonly AreaToolDef[] {
-  const persona: JsonSchema =
-    personaIds.length > 0
-      ? { type: 'string', enum: personaIds, description: 'Configured persona id.' }
-      : str('Configured persona id.')
-  const url = str('Absolute in-scope URL, or a path resolved against the target.')
-  const tools: AreaToolDef[] = [
-    tool(
-      'http_request',
-      'Send one request through the host broker as a configured persona (the broker injects persona auth). ' +
-        'Result: one JSON line {status, headers}, then the raw body. The x-kovo-exchange-id response header is ' +
-        'the evidence ref prove_kernel accepts.',
-      obj(
-        {
-          persona,
-          method: str('HTTP method.'),
-          url,
-          headers: {
-            type: 'object',
-            additionalProperties: { type: 'string' },
-            description: 'Extra non-credential headers.',
-          },
-          body: optStr('Serialized request body.'),
-          skipOrigin: {
-            type: 'boolean',
-            description: 'Suppress same-origin Origin injection on cookie-authed non-GET calls.',
-          },
-        },
-        ['persona', 'method', 'url'],
-      ),
+  return Object.freeze(
+    CODING_SWARM_ACCELERATED_TOOLS.filter(t => portBound(t.function.name, rt)).map(t =>
+      withPersonaEnum(t, personaIds),
     ),
-    tool(
-      'prove_kernel',
-      'Submit exchange-id evidence to the confirmation kernel; only its verdict counts.',
-      obj(
-        {
-          oracle: str('Kernel oracle id from the catalog.'),
-          hypothesis: str('Concise contract-verification hypothesis.'),
-          opId: optStr('Operation id under verification.'),
-          evidenceRefs: {
-            type: 'array',
-            minItems: 1,
-            items: str('x-kovo-exchange-id value.'),
-            description: 'Exchange ids of the control and variant requests.',
-          },
-        },
-        ['oracle', 'hypothesis', 'evidenceRefs'],
-      ),
-    ),
-    tool(
-      'browser_navigate',
-      'Load a page in the host browser as a configured persona; returns status and title.',
-      obj({ persona, url }, ['persona', 'url']),
-    ),
-    tool(
-      'read_scratch_slice',
-      'Read a 1-based inclusive line range of a file in your scratch dir (spilled outputs, packet.json, checkpoints).',
-      obj(
-        {
-          relPath: str('Path relative to your scratch dir (e.g. outputs/turn-3.txt).'),
-          startLine: line('First line (1-based).'),
-          endLine: line('Last line (inclusive).'),
-        },
-        ['relPath', 'startLine', 'endLine'],
-      ),
-    ),
-  ]
-  if (rt.kernel.runProofScript) {
-    tools.push(
-      tool(
-        'run_proof_script',
-        'Run an isolated 2-round verification script settled by the host confirmation kernel. A rejection returns ' +
-          'the exact failedStage, reasonCode, and hint: repair the proof on the next turn.',
-        obj(
-          {
-            oracle: str('Kernel oracle id from the catalog.'),
-            script: str('Verification script body.'),
-            hypothesis: optStr('Concise contract-verification hypothesis.'),
-            opId: optStr('Operation id under verification.'),
-            targetPath: optStr('Target path or route template.'),
-            mode: optStr('Oracle-specific verification mode.'),
-            timeoutMs: { type: 'integer', minimum: 1, description: 'Per-round timeout in ms.' },
-            args: { type: 'object', description: 'Read-only structured arguments (kovo.args).' },
-          },
-          ['oracle', 'script'],
-        ),
-      ),
-    )
-  }
-  if (rt.repo) {
-    tools.push(
-      tool(
-        'read_repo_slice',
-        'Read a 1-based inclusive line range of a source file (white-box).',
-        obj(
-          {
-            relPath: str('Repository-relative file path.'),
-            startLine: line('First line (1-based).'),
-            endLine: line('Last line (inclusive).'),
-          },
-          ['relPath', 'startLine', 'endLine'],
-        ),
-      ),
-    )
-    if (rt.repo.listFiles) {
-      tools.push(
-        tool(
-          'list_repo_files',
-          'List source files under an optional repository-relative prefix (white-box).',
-          obj({ prefix: optStr('Directory prefix.') }, []),
-        ),
-      )
-    }
-  }
-  if (rt.sandbox) {
-    tools.push(
-      tool(
-        'sandbox_bash',
-        'Run a command in the isolated workspace sandbox.',
-        obj(
-          {
-            command: str('Shell command.'),
-            cwd: optStr('Working directory inside the sandbox.'),
-            timeoutMs: { type: 'integer', minimum: 1, description: 'Execution timeout in ms.' },
-          },
-          ['command'],
-        ),
-      ),
-    )
-  }
-  return Object.freeze(tools)
+  )
 }
 
 // ---- Strict argument validation against the offered schema ----
@@ -389,7 +419,7 @@ const supplied = <K extends string, T>(
 ): { [P in K]?: T } => (typeof a[key] === type ? ({ [key]: a[key] } as { [P in K]?: T }) : {})
 
 async function dispatch(
-  name: string,
+  name: AreaToolName,
   a: Record<string, unknown>,
   ctx: AreaToolContext,
 ): Promise<string | InvalidArg> {
@@ -481,7 +511,20 @@ async function dispatch(
         }),
       )
   }
-  throw new Error(`area tool '${name}' is offered but has no handler`)
+}
+
+/**
+ * Structured, counted tool failure returned to the model instead of crashing the worker (a guessed missing repo or
+ * scratch path, a transient broker / kernel / browser / sandbox error). `code` is the Node errno code (`ENOENT`, ...)
+ * or the error name, so the model can tell "no such file" from a transient fault and repair the call.
+ */
+function toolError(ctx: AreaToolContext, tool: AreaToolName, err: unknown): string {
+  const errno = (err as { code?: unknown } | null)?.code
+  const code = typeof errno === 'string' ? errno : err instanceof Error ? err.name : typeof err
+  ctx.counter(`tool.error.${tool}`)
+  ctx.counter(`tool.error_code.${code}`)
+  const message = err instanceof Error ? err.message : String(err)
+  return json({ ok: false, error: 'tool_error', tool, code, message })
 }
 
 /**
@@ -491,14 +534,15 @@ async function dispatch(
 export async function executeAreaTool(call: AreaToolCall, ctx: AreaToolContext): Promise<string> {
   const name = call.function.name
   const def = ctx.tools.find(t => t.function.name === name)
-  if (!def) {
+  if (!def || !isAreaToolName(name)) {
     ctx.counter('tool.unknown')
-    return json({ error: 'unknown_tool', tool: name, offered: ctx.tools.map(t => t.function.name) })
+    const offered = ctx.tools.map(t => t.function.name)
+    return json({ ok: false, error: 'unknown_tool', tool: name, offered })
   }
   const parsed = parseArgs(def, call.function.arguments)
   const invalid = (bad: InvalidArg) => {
     ctx.counter(`tool.invalid_args.${name}`)
-    return json({ error: 'invalid_args', tool: name, ...bad })
+    return json({ ok: false, error: 'invalid_args', tool: name, ...bad })
   }
   if ('invalid' in parsed) return invalid(parsed.invalid)
   ctx.counter(`tool.${name}`)
@@ -507,8 +551,6 @@ export async function executeAreaTool(call: AreaToolCall, ctx: AreaToolContext):
     return typeof out === 'string' ? out : invalid(out)
   } catch (err) {
     if (ctx.signal.aborted) throw err
-    ctx.counter(`tool.error.${name}`)
-    const message = err instanceof Error ? `${err.name}: ${err.message}` : String(err)
-    return json({ error: 'tool_error', tool: name, message })
+    return toolError(ctx, name, err)
   }
 }
