@@ -136,6 +136,8 @@ behind unattended (Autonomous Mode auto-picks it) — never on irreversible step
 or proposed hard numeric caps (`NO-ARBITRARY-CAPS-PROPOSALS`). Request
 credentials with `<pino-secret name purpose/>` and consume them only via
 `pino-secret exec`. Full spec: [`pino-protocol.md` §4–§5](pino-protocol.md#4-short-tagged-decisions-pino-action).
+**Neutral-question guard:** answer neutral/diagnostic questions factually and stop — never as implicit pivots;
+card any direction change first ([`pino-protocol.md` §4](pino-protocol.md#neutral-question-guard)).
 
 ## 6. Orchestration cadence: consult, parallelize, pulse
 
@@ -194,3 +196,5 @@ Full owner text: [`cadence-and-autonomy.md`](cadence-and-autonomy.md).
    `history.md` tail and/or `agy-recall.mjs --room <room> "<query>"` before
    acting or re-asking Will (M2). Handoff requested? → write it, reply exactly
    `HANDOFF-READY` (M3).
+9. Neutral/diagnostic question ("did X fan out?", "why Y?")? → answer factually and stop; any direction change
+   (strategy, scope, fan-out, architecture, follow-up track) → `<pino-action>` card first (`NEUTRAL-QUESTION-GUARD`).
