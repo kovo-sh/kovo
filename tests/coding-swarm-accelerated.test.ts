@@ -37,6 +37,15 @@ import type {
   SurfacePersona,
 } from '../src/server/experiments/coding-swarm-accelerated/surface-seeder.ts'
 import { resolveExperimentEngine } from '../src/server/experiments/registry.ts'
+import {
+  CODING_SWARM_PROOF_API_PREAMBLE,
+  isSwarmNonAuthzOracle,
+} from '../src/server/experiments/swarm-shared.ts'
+import { DEFAULT_PROVE_DIALECTS_CATALOG } from '../src/server/verify/coding-prove/index.ts'
+
+const SCRIPT_SETTLED_ORACLES = [
+  ...new Set(DEFAULT_PROVE_DIALECTS_CATALOG.dialects.map(d => d.oracle)),
+]
 import { resolveProfileContextWindow } from '../src/server/provider-runtime-policy.ts'
 
 const TARGET = 'http://app.test'
@@ -424,6 +433,11 @@ test('agentic workers: strict invalid_args, exact rejection feedback, receipt-ga
   }
   const systems = new Set(llm.requests.map(r => r.messages[0]!.content))
   assert.equal(systems.size, 1, 'system prompt byte-identical across area workers')
+  // Shared proof-script API contract (kovo.http / kovo.mint / canonical script oracles) on every area worker.
+  const [system] = [...systems]
+  assert.ok(system!.includes(CODING_SWARM_PROOF_API_PREAMBLE))
+  for (const oracle of SCRIPT_SETTLED_ORACLES) assert.ok(system!.includes(`- ${oracle} (`), oracle)
+  assert.equal(isSwarmNonAuthzOracle('bola'), false, 'bola is the AuthZ differential oracle')
   assert.equal(new Set(llm.requests.map(r => r.tools.join(','))).size, 1)
   assert.deepEqual(
     new Set(llm.requests.map(r => r.area)),

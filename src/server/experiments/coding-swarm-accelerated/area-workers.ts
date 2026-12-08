@@ -22,7 +22,11 @@ import {
   resolveSwarmSessionBriefMaxBytes,
   SWARM_SESSION_BUDGET_BOUNDS,
 } from '../../core/budgets/run-safety-budgets-llm.ts'
-import { floorSummaryFact, renderNewestWithinBytes } from '../swarm-shared.ts'
+import {
+  CODING_SWARM_PROOF_API_PREAMBLE,
+  floorSummaryFact,
+  renderNewestWithinBytes,
+} from '../swarm-shared.ts'
 import type { SwarmFloorResult } from '../swarm-shared.ts'
 import { executeAreaTool } from './area-tools.ts'
 import type {
@@ -131,6 +135,8 @@ function systemPrompt(input: AreaWorkersInput): string {
     'prove_kernel (only a kernel verdict with a receiptId counts — never claim a finding yourself); on a rejection read',
     'failedStage, reasonCode, and hint and repair the proof on the next turn. Large outputs are spilled to your',
     'scratch dir: read them with read_scratch_slice. Reply without a tool call once your packet is exhausted.',
+    // run_proof_script is the primary verification path whenever the host bound it (static per run).
+    rt.kernel.runProofScript ? CODING_SWARM_PROOF_API_PREAMBLE : '',
   ]
     .filter(Boolean)
     .join('\n')

@@ -27,10 +27,9 @@ import type {
   KovoScanRuntime,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { registerExperimentEngine } from '../registry.ts'
-import { isAuthzVerifyFindingOracle } from '../../engine/tools/verify-finding.ts'
 import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
 import { resolveRunWorkerConcurrency } from '../../run-safety-budgets.ts'
-import { floorSummaryFact, runSwarmDeterministicFloor } from '../swarm-shared.ts'
+import { floorSummaryFact, isSwarmNonAuthzOracle, runSwarmDeterministicFloor } from '../swarm-shared.ts'
 import { MinimalSwarmBoard } from './board.ts'
 import { createSwarmRunLedger, runMinimalCodingWorker } from './worker-loop.ts'
 import type {
@@ -319,7 +318,7 @@ async function runCodingSwarmMinimal(
   let nonAuthzConfirmedCount = 0
   for (const [oracle, n] of Object.entries(ledger.confirmedByOracle)) {
     confirmedCount += n
-    if (!isAuthzVerifyFindingOracle(oracle)) nonAuthzConfirmedCount += n
+    if (isSwarmNonAuthzOracle(oracle)) nonAuthzConfirmedCount += n
   }
   return {
     engineId: CODING_SWARM_MINIMAL_ID,

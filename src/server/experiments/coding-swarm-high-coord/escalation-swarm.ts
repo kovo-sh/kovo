@@ -44,6 +44,7 @@ import {
   toolErrorOutput,
   utf8Bytes,
 } from './coordinator-tools.ts'
+import { CODING_SWARM_PROOF_API_PREAMBLE, scriptOracleRedirect } from '../swarm-shared.ts'
 import { rejectionSignature } from './lead-planner.ts'
 import type {
   EscalationBoard,
@@ -230,7 +231,7 @@ const fn = (
 
 /** Static per-run tool table (part of the KV-cache prefix; never reordered mid-run). */
 export function workerTools(ctx: SwarmContext): RuntimeLlmToolDef[] {
-  const tools = [
+  const tools: RuntimeLlmToolDef[] = [
     fn('http_request', 'Send ONE HTTP request through the host broker as a configured persona.', {
       type: 'object',
       properties: {
@@ -245,20 +246,6 @@ export function workerTools(ctx: SwarmContext): RuntimeLlmToolDef[] {
       },
       required: ['persona', 'method', 'path'],
     }),
-    fn(
-      'prove',
-      'Submit kernel evidence refs (exchange ids) for one oracle; the kernel alone settles verdicts.',
-      {
-        type: 'object',
-        properties: {
-          oracle: { type: 'string' },
-          hypothesis: { type: 'string' },
-          opId: { type: 'string', description: "Defaults to the lead's opId when omitted." },
-          evidenceRefs: { type: 'array', items: { type: 'string' } },
-        },
-        required: ['oracle', 'hypothesis', 'evidenceRefs'],
-      },
-    ),
     fn('read_spill', 'Page a spilled tool output (outputs/turn-<N>.txt) from a byte offset.', {
       type: 'object',
       properties: { turn: { type: 'integer' }, offset: { type: 'integer' } },
@@ -279,7 +266,7 @@ export function workerTools(ctx: SwarmContext): RuntimeLlmToolDef[] {
     tools.push(
       fn(
         'run_proof_script',
-        'Run an isolated 2-round verification script settled by the host confirmation kernel.',
+        'PRIMARY verification path: run an isolated 2-round verification script settled by the host confirmation kernel.',
         {
           type: 'object',
           properties: {
@@ -288,6 +275,7 @@ export function workerTools(ctx: SwarmContext): RuntimeLlmToolDef[] {
             hypothesis: { type: 'string' },
             opId: { type: 'string', description: "Defaults to the lead's opId when omitted." },
             targetPath: { type: 'string' },
+            mode: { type: 'string', description: 'Dialect mode listed beside the oracle (e.g. read).' },
             args: { type: 'object' },
           },
           required: ['oracle', 'script'],
@@ -295,6 +283,23 @@ export function workerTools(ctx: SwarmContext): RuntimeLlmToolDef[] {
       ),
     )
   }
+  tools.push(
+    fn(
+      'prove',
+      'Single-hop exchange-evidence proof (kernel evidence refs for one oracle); script-settled oracles need ' +
+        'run_proof_script. The kernel alone settles verdicts.',
+      {
+        type: 'object',
+        properties: {
+          oracle: { type: 'string' },
+          hypothesis: { type: 'string' },
+          opId: { type: 'string', description: "Defaults to the lead's opId when omitted." },
+          evidenceRefs: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['oracle', 'hypothesis', 'evidenceRefs'],
+      },
+    ),
+  )
   if (ctx.rt.sandbox) {
     tools.push(
       fn(
@@ -311,12 +316,19 @@ export function workerTools(ctx: SwarmContext): RuntimeLlmToolDef[] {
   return tools
 }
 
-const WORKER_SYSTEM_PROMPT = [
+const WORKER_SYSTEM_PROMPT_BASE = [
   'You are a bulk execution worker in a defensive QA contract-verification swarm for an authorized application.',
   'Execute the LeadCoordinator brief: at most one HTTP request or command per step, then verify through the',
   'host confirmation kernel (run_proof_script when available, else prove). The kernel alone settles verdicts.',
   'If the kernel rejects the same way twice, or you cannot make progress, call escalate with what you observed.',
 ].join('\n')
+/** Run-constant worker prompts (byte-stable per host capability: KV-cache prefix shared by every session). */
+const WORKER_SYSTEM_PROMPT_WITH_SCRIPTS = `${WORKER_SYSTEM_PROMPT_BASE}\n${CODING_SWARM_PROOF_API_PREAMBLE}`
+const workerSystemPrompt = (ctx: SwarmContext): string =>
+  ctx.rt.kernel.runProofScript ? WORKER_SYSTEM_PROMPT_WITH_SCRIPTS : WORKER_SYSTEM_PROMPT_BASE
+/** `run_proof_script` call form for one script-settled oracle (the prove redirect hint's tool syntax). */
+const scriptToolCall = (oracle: string): string =>
+  `run_proof_script({"oracle":"${oracle}","mode":"<mode>","script":"<verification script>"})`
 
 type ToolEffect =
   | { readonly kind: 'none' }
@@ -439,6 +451,7 @@ async function dispatchTool(
     const hypothesis = a.optStr('hypothesis')
     const opId = a.optStr('opId') ?? lead.opId
     const targetPath = a.optStr('targetPath')
+    const mode = a.optStr('mode')
     const scriptArgs = a.optObject('args')
     if (a.invalid) return reject(a.invalid)
     const out: ProofScriptOutcome = await ctx.rt.kernel.runProofScript({
@@ -447,6 +460,7 @@ async function dispatchTool(
       ...(hypothesis ? { hypothesis } : {}),
       ...(opId ? { opId } : {}),
       ...(targetPath ? { targetPath } : {}),
+      ...(mode ? { mode } : {}),
       ...(scriptArgs ? { args: scriptArgs } : {}),
     })
     const effect = settle(
@@ -487,7 +501,11 @@ async function dispatchTool(
       },
       out.receiptId,
     )
-    return { output: JSON.stringify(out), effect }
+    const redirect = ctx.rt.kernel.runProofScript
+      ? scriptOracleRedirect(out.oracle || oracle, out.reasonCode, scriptToolCall)
+      : null
+    if (redirect) ctx.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.prove.script_oracle_redirect`, 1)
+    return { output: JSON.stringify(redirect ? { ...out, hint: redirect } : out), effect }
   }
   if (name === 'run_command' && ctx.rt.sandbox) {
     const command = a.str('command')
@@ -605,7 +623,7 @@ export async function runWorkerSession(
   ctx.sessions += 1
   const sessionId = `high-coord-worker-${ctx.sessions}-${lead.id}-r${lead.revision}`
   const messages: RuntimeLlmMessage[] = [
-    { role: 'system', content: WORKER_SYSTEM_PROMPT },
+    { role: 'system', content: workerSystemPrompt(ctx) },
     { role: 'user', content: briefFor(ctx, lead) },
   ]
   const sessionRejections: RejectionRecord[] = []

@@ -28,6 +28,7 @@ import {
   SWARM_SESSION_BUDGET_BOUNDS,
 } from '../../core/budgets/run-safety-budgets-llm.ts'
 import type { KovoScanRuntime, RuntimeWireTemplate } from '../../core/ports/kovo-scan-runtime.ts'
+import { CODING_SWARM_PROOF_API_PREAMBLE } from '../swarm-shared.ts'
 import type { SwarmFloorConfirmation } from '../swarm-shared.ts'
 import {
   boundedSection,
@@ -287,7 +288,13 @@ function buildSystemPrompt(rt: HighCoordRuntime, oracles: readonly string[]): st
     `Kernel oracles: ${oracles.length > 0 ? oracles.join(', ') : '(host did not list oracles)'}.`,
     'When a worker escalates a stuck lead, read the exact { failedStage, reasonCode } history, diagnose the',
     'structural mismatch (wrong premise, wrong persona pair, wrong route shape, wrong oracle), and call refine_lead.',
-  ].join('\n')
+    // Workers settle through proof scripts: lead oracles must be canonical script oracles the host can route.
+    rt.kernel.runProofScript
+      ? `Pick lead oracles workers can settle by script; brief the matching skeleton.\n${CODING_SWARM_PROOF_API_PREAMBLE}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n')
 }
 
 /** Byte bounds the coordinator needs (resolved once per run by the engine from the profile context window). */

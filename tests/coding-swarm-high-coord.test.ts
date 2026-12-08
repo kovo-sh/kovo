@@ -29,6 +29,10 @@ import {
 import type { HighCoordRuntime } from '../src/server/experiments/coding-swarm-high-coord/lead-planner.ts'
 import { resolveProfileContextWindow } from '../src/server/provider-runtime-policy.ts'
 import { resolveExperimentEngine } from '../src/server/experiments/registry.ts'
+import {
+  CODING_SWARM_PROOF_API_PREAMBLE,
+  isSwarmNonAuthzOracle,
+} from '../src/server/experiments/swarm-shared.ts'
 import { loadExperimentEngines } from '../scripts/arena-race.ts'
 
 const codingSwarmHighCoordEngine = resolveExperimentEngine('coding-swarm-high-coord').engine
@@ -945,5 +949,76 @@ describe('coding-swarm-high-coord engine', () => {
       }
     }
     assert.ok(seen > 0, 'import scan matched module specifiers')
+  })
+
+  it('coordinator and workers share the static proof-script API preamble; scripts are the primary tool', async () => {
+    const { port, captured } = scriptedLlm()
+    const { rt } = fakeRuntime({ llm: port })
+    await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5 })
+    const systems = new Set(captured.map(c => c.messages[0]!.content!))
+    assert.equal(systems.size, 2, 'one byte-stable prompt per tier (coordinator, worker)')
+    for (const system of systems) assert.ok(system.includes(CODING_SWARM_PROOF_API_PREAMBLE))
+    const worker = captured.find(c => c.req.reasoningEffort === 'medium')!
+    const names = (worker.req.tools ?? []).map(t => t.function.name)
+    assert.ok(names.indexOf('run_proof_script') >= 0)
+    assert.ok(names.indexOf('run_proof_script') < names.indexOf('prove'), names.join(','))
+  })
+
+  it('redirects a script-settled oracle sent to prove and forwards the dialect mode', async () => {
+    const port: RuntimeLlmPort = {
+      model: 'mock/flash',
+      calls: () => 0,
+      spendUsd: () => 0,
+      async complete(req) {
+        if (req.reasoningEffort === 'high') {
+          if (!lastUser(req.messages).includes('initial_decomposition')) return reply([])
+          const lead = {
+            oracle: 'tenancy_canary',
+            method: 'GET',
+            pathTemplate: '/api/docs/{id}',
+            brief: 'b',
+          }
+          return reply([tc('emit_plan', { facts: [], leads: [lead] })])
+        }
+        const turn = toolTurns(req.messages)
+        if (turn === 0) {
+          return reply([
+            tc('prove', { oracle: 'tenancy_canary', hypothesis: 'h', evidenceRefs: ['ex-1'] }),
+          ])
+        }
+        if (turn === 1) {
+          const args = { victim: 'bob' }
+          return reply([
+            tc('run_proof_script', { oracle: 'tenancy_canary', mode: 'read', script: 's', args }),
+          ])
+        }
+        return reply([tc('finish', { note: 'done' })])
+      },
+    }
+    const { rt, counters, scripts } = fakeRuntime({ llm: port })
+    const prove = rt.kernel.prove
+    rt.kernel.prove = async input =>
+      input.oracle === 'tenancy_canary'
+        ? { confirmed: false, oracle: input.oracle, reasonCode: 'oracle_not_routable' }
+        : prove(input)
+    const captured: RuntimeLlmMessage[][] = []
+    const complete = port.complete.bind(port)
+    port.complete = async req => {
+      captured.push(req.messages.map(m => ({ ...m })))
+      return complete(req)
+    }
+    const res = await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5 })
+    const proveOut = captured
+      .flat()
+      .filter(m => m.role === 'tool' && m.content?.includes('oracle_not_routable'))
+      .map(m => JSON.parse(m.content!) as { hint?: string })
+    assert.ok(proveOut.length > 0)
+    const hint = proveOut[0]!.hint ?? ''
+    assert.ok(hint.includes('run_proof_script({"oracle":"tenancy_canary"'), hint)
+    assert.equal(counters['coding_swarm_high_coord.prove.script_oracle_redirect'], 1)
+    assert.equal(scripts[0]?.mode, 'read')
+    assert.equal(res.confirmedCount, 1)
+    assert.equal(res.nonAuthzConfirmedCount, 0, 'tenancy_canary is AuthZ')
+    assert.equal(isSwarmNonAuthzOracle('bola'), false)
   })
 })

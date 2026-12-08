@@ -130,7 +130,7 @@ const isFamily = (v: string): v is NonAuthzOracleFamily =>
  * Authoritative area of one kernel oracle id: AuthZ witness / host-claim oracles, then non-AuthZ oracles (by id or by
  * custody-family dialect name). `null` = outside every host family table (catalog-only, never scored as non-AuthZ).
  */
-export function areaOfOracle(oracle: string): AreaFamily | null {
+function areaOfOracle(oracle: string): AreaFamily | null {
   if (AUTHZ_ORACLE_SET.has(oracle)) return 'authz_tenancy'
   const family = Object.prototype.hasOwnProperty.call(NON_AUTHZ_ORACLE_FAMILY, oracle)
     ? NON_AUTHZ_ORACLE_FAMILY[oracle]

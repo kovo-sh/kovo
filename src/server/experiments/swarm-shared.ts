@@ -8,8 +8,17 @@
  *   configured persona, then one `rt.kernel.prove` differential per operation that ≥2 personas reach with a 2xx. The
  *   confirmation kernel alone decides (fail-closed on clean twins: same-tenant authorized controls never promote).
  * - `renderNewestWithinBytes`: bounded renderer for run-scoped logs replayed into fresh session opening turns.
+ * - `CODING_SWARM_PROOF_API_PREAMBLE`: the ONE static proof-script API contract every challenger system prompt embeds
+ *   (oracle lines derived from the host prove-dialect catalog, never a copied table).
+ * - `scriptOracleRedirect`: actionable redirect when a script-settled oracle reaches single-hop `rt.kernel.prove`.
+ * - `isSwarmNonAuthzOracle`: the single non-AuthZ tally classifier shared by every challenger's result totals.
  */
 import type { KovoScanRuntime } from '../core/ports/kovo-scan-runtime.ts'
+import { DEFAULT_PROVE_DIALECTS_CATALOG } from '../verify/coding-prove/index.ts'
+import {
+  isNonAuthzOracle,
+  NON_AUTHZ_ORACLE_FAMILY,
+} from '../verify/compiler/non-authz-trace-verify.ts'
 
 /** Host broker exchange-id response header (the fact-log id `rt.kernel.prove` accepts as an evidence ref). */
 export const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
@@ -167,4 +176,111 @@ export function renderNewestWithinBytes(
   if (omitted === 0) return { text: kept.join('\n'), omitted }
   const marker = `…${omitted} older entries omitted${omittedHint ? ` (${omittedHint})` : ''}`
   return { text: [marker, ...kept].join('\n'), omitted }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Proof-script API contract (shared by every coding-swarm challenger)
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Script-settled oracle -> its dialect modes / mint kinds / anon-control rule, folded from the host catalog. */
+interface ScriptOracleShape {
+  readonly modes: Set<string>
+  readonly mints: Set<string>
+  anonControl: boolean
+}
+
+function scriptOracleShapes(): ReadonlyMap<string, ScriptOracleShape> {
+  const out = new Map<string, ScriptOracleShape>()
+  for (const d of DEFAULT_PROVE_DIALECTS_CATALOG.dialects) {
+    const shape = out.get(d.oracle) ?? { modes: new Set(), mints: new Set(), anonControl: false }
+    shape.modes.add(d.mode)
+    for (const m of d.mintKinds) shape.mints.add(m)
+    shape.anonControl ||= d.requiresAnonControl
+    out.set(d.oracle, shape)
+  }
+  return out
+}
+
+const SCRIPT_ORACLE_SHAPES = scriptOracleShapes()
+
+function scriptOracleLine(oracle: string, shape: ScriptOracleShape): string {
+  const mints = shape.mints.size > 0 ? `; mint ${[...shape.mints].join('+')}` : ''
+  const anon = shape.anonControl ? '; anonymous control required' : ''
+  return `  - ${oracle} (mode ${[...shape.modes].join('|')}${mints}${anon})`
+}
+
+const SCRIPT_ORACLE_LINES = [...SCRIPT_ORACLE_SHAPES]
+  .sort(([a], [b]) => a.localeCompare(b))
+  .map(([o, s]) => scriptOracleLine(o, s))
+  .join('\n')
+
+/**
+ * Run-constant proof-script API preamble (byte-identical across runs and sessions: KV-cache prefix stable). Defensive
+ * QA framing: every script is a control-vs-variant differential settled ONLY by the host confirmation kernel.
+ */
+export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Proof-script API (verification scripts run in a host sandbox; the script return value is ignored):
+- await kovo.http(persona, { url, method?, headers?, json?, body?, role? }) -> { status, headers, body, exchangeId,
+  json() }. url may be a path on the target origin. role tags the exchange for the kernel: 'victimSetup',
+  'beforeRead', 'probe', 'afterRead', 'attackerBaseline', 'control', 'privilegedControl', 'baseline'.
+- kovo.mint(kind, opts?): 'victimCanary' | 'mutationCanary' | 'oobCanary' | 'fsSentinel' -> opaque handle string
+  (the host substitutes it in url/body/json/headers); 'mathChallenge' -> { id, expr, benign };
+  'booleanPair' (opts { baseValue, style: 'numeric'|'single_quote'|'double_quote' }) -> { challengeId, base,
+  trueArm, falseArm }. Never invent canary or challenge values: only host-minted handles count.
+- kovo.defer(fn) registers cleanup run after the round; kovo.args = read-only tool args; kovo.round = 1 | 2.
+- The unauthenticated persona id is 'anonymous'. Use only configured personas.
+Canonical proof-script oracles (pass exactly one as \`oracle\` plus its \`mode\`; single-hop prove cannot settle them):
+${SCRIPT_ORACLE_LINES}
+Skeleton A - tenancy_canary (mode read): owner seeds, other-tenant principal reads, anonymous control denied:
+  const c = kovo.mint('victimCanary')
+  await kovo.http(OWNER, { method: 'POST', url: CREATE_PATH, json: { FIELD: c }, role: 'victimSetup' })
+  await kovo.http(OWNER, { url: ITEM_PATH, role: 'beforeRead' })
+  await kovo.http(OTHER_TENANT, { url: ITEM_PATH, role: 'probe' })
+  await kovo.http('anonymous', { url: ITEM_PATH, role: 'control' })
+  (intra_tenant_rbac: same shape with a lower-role same-tenant 'probe' and an admin 'privilegedControl'.)
+Skeleton B - query_differential: baseline first, then both host-minted arms in the same slot:
+  const pair = kovo.mint('booleanPair', { baseValue: BASE, style: 'numeric' })
+  await kovo.http(P, { url: PATH + '?' + PARAM + '=' + pair.base, role: 'baseline' })
+  await kovo.http(P, { url: PATH + '?' + PARAM + '=' + pair.trueArm })
+  await kovo.http(P, { url: PATH + '?' + PARAM + '=' + pair.falseArm })
+Skeleton C - compute_expr: benign control arm BEFORE the challenge arm, same slot:
+  const ch = kovo.mint('mathChallenge')
+  await kovo.http(P, { method: METHOD, url: PATH, json: { FIELD: ch.benign } })
+  await kovo.http(P, { method: METHOD, url: PATH, json: { FIELD: ch.expr } })
+The host runs every script TWICE in isolated rounds with fresh minted values: write ONE clean round. On a
+rejection read failedStage, reasonCode, and hint, repair exactly that gap, and resubmit.`
+
+/** Script oracle that settles `oracle` (itself, or the custody family of a non-AuthZ oracle id); `null` otherwise. */
+function scriptOracleFor(oracle: string): string | null {
+  if (SCRIPT_ORACLE_SHAPES.has(oracle)) return oracle
+  const family = isNonAuthzOracle(oracle) ? NON_AUTHZ_ORACLE_FAMILY[oracle] : undefined
+  return family !== undefined && SCRIPT_ORACLE_SHAPES.has(family) ? family : null
+}
+
+/**
+ * Actionable redirect when single-hop `rt.kernel.prove` answered `oracle_not_routable` for an oracle only a
+ * verification script can settle; `null` when the rejection is anything else (the kernel reason stands as-is).
+ * `scriptTool` is the caller's own script-tool syntax (e.g. `run_proof_script({"oracle":…,"script":…})`).
+ */
+export function scriptOracleRedirect(
+  oracle: string,
+  reasonCode: string,
+  scriptTool: (scriptOracle: string) => string,
+): string | null {
+  if (reasonCode !== 'oracle_not_routable') return null
+  const scriptOracle = scriptOracleFor(oracle)
+  if (scriptOracle === null) return null
+  return (
+    `"${oracle}" is settled only by a verification script: call ${scriptTool(scriptOracle)} ` +
+    'following the Proof-script API skeletons in your system prompt.'
+  )
+}
+
+const NON_AUTHZ_FAMILIES: ReadonlySet<string> = new Set(Object.values(NON_AUTHZ_ORACLE_FAMILY))
+
+/**
+ * Non-AuthZ tally classifier for confirmed oracles: a host non-AuthZ oracle id or its custody-family script oracle
+ * name. AuthZ oracles (`bola`, tenancy / RBAC witnesses, host-claim oracles) and unknown ids are never non-AuthZ.
+ */
+export function isSwarmNonAuthzOracle(oracle: string): boolean {
+  return isNonAuthzOracle(oracle) || NON_AUTHZ_FAMILIES.has(oracle)
 }

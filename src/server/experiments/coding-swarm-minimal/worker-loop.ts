@@ -28,7 +28,12 @@ import {
   resolveSwarmSessionBriefMaxBytes,
   SWARM_SESSION_BUDGET_BOUNDS,
 } from '../../core/budgets/run-safety-budgets-llm.ts'
-import { EXCHANGE_ID_HEADER, renderNewestWithinBytes } from '../swarm-shared.ts'
+import {
+  CODING_SWARM_PROOF_API_PREAMBLE,
+  EXCHANGE_ID_HEADER,
+  renderNewestWithinBytes,
+  scriptOracleRedirect,
+} from '../swarm-shared.ts'
 import type { SwarmFloorLedger, SwarmFloorPersona } from '../swarm-shared.ts'
 import { renderBoardDelta, renderBoardEntry } from './board.ts'
 import type { MinimalConfirmation, MinimalSwarmBoard } from './board.ts'
@@ -165,7 +170,8 @@ const MINIMAL_SWARM_TOOLS: readonly SwarmLlmToolDef[] = Object.freeze([
         'Run one command. Host builtins (always available):',
         '  kovo-http [--as <persona>] <METHOD> <url-or-path> [-H "Name: value"]... [-d <body>]  (body may also come from stdin)',
         '  kovo-prove <oracle> [--op <opId>] [--path <targetPath>] [--hypothesis <text>] [--mode <mode>] < stdin=proof script',
-        '  kovo-prove <oracle> --hypothesis <text> --ref <exchangeId> [--ref <exchangeId>]...   (exchange-evidence proof)',
+        '    (PRIMARY: verification script on stdin, settled by the kernel in two isolated rounds)',
+        '  kovo-prove <oracle> --hypothesis <text> --ref <exchangeId> [--ref <exchangeId>]...   (single-hop exchange evidence)',
         '  kovo-board fact <text...> | kovo-board lead <targetArea> <text...>',
         'Other commands run in the workspace sandbox when one is bound; otherwise only read-only',
         '`ls [dir]`, `cat <file>`, `sed -n "A,Bp" <file>` are available. Large outputs are spilled to a file;',
@@ -187,6 +193,10 @@ const MINIMAL_SWARM_TOOLS: readonly SwarmLlmToolDef[] = Object.freeze([
   },
 ])
 
+/** `kovo-prove` script-proof syntax for one script-settled oracle (the redirect hint's tool form). */
+const scriptKovoProve = (oracle: string): string =>
+  `kovo-prove ${oracle} --mode <mode> --path <targetPath> with the script on stdin`
+
 /** Run-constant system prompt: byte-identical for every worker of a run so all workers share one cache prefix. */
 function minimalSwarmSystemPrompt(rt: MinimalSwarmRuntime, target: string): string {
   const personas = rt.personas ?? []
@@ -206,6 +216,10 @@ function minimalSwarmSystemPrompt(rt: MinimalSwarmRuntime, target: string): stri
     'Workflow: read code / probe the live target with control vs. variant requests across personas, post terse',
     'facts and cross-area leads with kovo-board, and submit every candidate to kovo-prove. Only the kernel verdict',
     'counts; never claim a finding yourself. Reply without a tool call when your area is exhausted.',
+    // Script proofs are the primary path: the API contract is static per host capability (KV-prefix stable).
+    rt.kernel.runProofScript
+      ? `Submit proof scripts as: kovo-prove <oracle> --mode <mode> (script on stdin).\n${CODING_SWARM_PROOF_API_PREAMBLE}`
+      : '',
   ]
     .filter(Boolean)
     .join('\n')
@@ -685,7 +699,11 @@ class MinimalCodingWorker {
         })
         confirmedNow = verdict.confirmed
         receiptId = verdict.receiptId
-        report = { ...verdict }
+        const redirect = rt.kernel.runProofScript
+          ? scriptOracleRedirect(verdict.oracle || oracle, verdict.reasonCode, scriptKovoProve)
+          : null
+        if (redirect) this.counter('prove.script_oracle_redirect')
+        report = redirect ? { ...verdict, hint: redirect } : { ...verdict }
       }
     } catch (err) {
       this.counter('prove.error')

@@ -29,8 +29,7 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { registerExperimentEngine } from '../registry.ts'
 import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
-import { isNonAuthzOracle } from '../../verify/compiler/non-authz-trace-verify.ts'
-import { floorSummaryFact, runSwarmDeterministicFloor } from '../swarm-shared.ts'
+import { floorSummaryFact, isSwarmNonAuthzOracle, runSwarmDeterministicFloor } from '../swarm-shared.ts'
 import { callLlm, runEscalationSwarm, stopReason, syncTranscript } from './escalation-swarm.ts'
 import type { SwarmContext } from './escalation-swarm.ts'
 import { EscalationBoard, LeadPlanner } from './lead-planner.ts'
@@ -43,7 +42,7 @@ function totals(ctx: SwarmContext) {
   let nonAuthzConfirmedCount = 0
   for (const [oracle, n] of Object.entries(ctx.confirmedByOracle)) {
     confirmedCount += n
-    if (isNonAuthzOracle(oracle)) nonAuthzConfirmedCount += n
+    if (isSwarmNonAuthzOracle(oracle)) nonAuthzConfirmedCount += n
   }
   return {
     confirmedCount,

@@ -9,7 +9,6 @@ import type {
   RuntimeProveInput,
   RuntimeTranscriptTurn,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { isAuthzVerifyFindingOracle } from '../src/server/engine/tools/verify-finding.ts'
 import { SWARM_BOARD_ENTRY_TEXT_MAX_BYTES } from '../src/server/core/budgets/run-safety-budgets-swarm.ts'
 import {
   MinimalSwarmBoard,
@@ -30,6 +29,16 @@ import type {
   SwarmLlmRequest,
   SwarmLlmResponse,
 } from '../src/server/experiments/coding-swarm-minimal/worker-loop.ts'
+
+import {
+  CODING_SWARM_PROOF_API_PREAMBLE,
+  isSwarmNonAuthzOracle,
+} from '../src/server/experiments/swarm-shared.ts'
+import { DEFAULT_PROVE_DIALECTS_CATALOG } from '../src/server/verify/coding-prove/index.ts'
+
+const SCRIPT_SETTLED_ORACLES = [
+  ...new Set(DEFAULT_PROVE_DIALECTS_CATALOG.dialects.map(d => d.oracle)),
+]
 
 const codingSwarmMinimalEngine = resolveExperimentEngine('coding-swarm-minimal').engine
 
@@ -412,7 +421,8 @@ describe('codingSwarmMinimalEngine', () => {
       assert.equal(f.proves[0]!.opId, 'GET /')
       assert.equal(result.confirmedCount, 3)
       assert.deepEqual(result.confirmedByOracle, { bola: 3 })
-      assert.equal(result.nonAuthzConfirmedCount, isAuthzVerifyFindingOracle('bola') ? 0 : 3)
+      // `bola` is the AuthZ differential oracle: it never counts toward the non-AuthZ tally.
+      assert.equal(result.nonAuthzConfirmedCount, 0)
 
       // Durable transcripts.
       // Broker traffic: 2 floor sends (one per persona) + 4 worker sends.
@@ -633,13 +643,13 @@ describe('runMinimalCodingWorker', () => {
   it('checkpoints into a fresh session only at 80% of the real context window', async () => {
     const llm = mockLlm(c =>
       c.idx === 0
-        ? resp('first', [{ command: 'kovo-board fact seen' }], { inputTokens: 700 })
+        ? resp('first', [{ command: 'kovo-board fact seen' }], { inputTokens: 7_000 })
         : c.idx === 1
-          ? resp('second', [{ command: 'ls' }], { inputTokens: 850 })
+          ? resp('second', [{ command: 'ls' }], { inputTokens: 8_500 })
           : resp('done'),
     )
     const f = fakeRuntime(llm.port)
-    const opts = baseOpts(llm.port, f, { contextWindow: 1_000 })
+    const opts = baseOpts(llm.port, f, { contextWindow: 10_000 })
     const r = await runMinimalCodingWorker(opts)
     assert.equal(r.checkpointResets, 1)
     const cp = join(opts.scratchDir, 'checkpoint.md')
@@ -757,5 +767,66 @@ describe('runMinimalCodingWorker', () => {
       [6, 9],
     )
     assert.equal(f.counters.get('coding_swarm_minimal.llm.cached_input_tokens'), 15)
+  })
+
+  it('embeds the shared proof-script API preamble in the static system prompt', async () => {
+    const llm = mockLlm(c => (c.idx === 0 ? resp('look', [{ command: 'ls' }]) : resp('done')))
+    const f = fakeRuntime(llm.port)
+    await runMinimalCodingWorker(baseOpts(llm.port, f))
+    const first = llm.calls.map(c => c.req.messages[0]!)
+    assert.ok(first.every(m => m.role === 'system'))
+    const system = first[0]!.content ?? ''
+    assert.ok(system.includes(CODING_SWARM_PROOF_API_PREAMBLE))
+    assert.ok(system.includes('kovo.http(persona, { url, method?, headers?, json?, body?'))
+    assert.ok(system.includes("kovo.mint('booleanPair'"))
+    assert.ok(system.includes("kovo.mint('mathChallenge')"))
+    for (const oracle of SCRIPT_SETTLED_ORACLES) assert.ok(system.includes(`- ${oracle} (`), oracle)
+    // Byte-identical across turns (KV-cache prefix stable).
+    assert.equal(new Set(first.map(m => m.content)).size, 1)
+
+    const noScripts = mockLlm(() => resp('done'))
+    const g = fakeRuntime(noScripts.port)
+    const kernel = { prove: g.rt.kernel.prove, listOracles: g.rt.kernel.listOracles }
+    await runMinimalCodingWorker(baseOpts(noScripts.port, fakeRuntime(noScripts.port, { kernel })))
+    const bare = noScripts.calls[0]!.req.messages[0]!.content ?? ''
+    assert.ok(!bare.includes(CODING_SWARM_PROOF_API_PREAMBLE))
+  })
+
+  it('redirects a script-settled oracle sent through --ref prove to the script path', async () => {
+    const llm = mockLlm(c =>
+      c.idx === 0
+        ? resp('prove', [
+            { command: 'kovo-prove tenancy_canary --hypothesis cross-tenant --ref ex-1' },
+            { command: 'kovo-prove bola --hypothesis differential --ref ex-1' },
+          ])
+        : resp('done'),
+    )
+    const f = fakeRuntime(llm.port, {})
+    f.rt.kernel.prove = async input => {
+      f.proves.push(input)
+      const routable = input.oracle === 'bola'
+      return {
+        confirmed: false,
+        oracle: input.oracle,
+        reasonCode: routable ? 'insufficient_evidence' : 'oracle_not_routable',
+      }
+    }
+    await runMinimalCodingWorker(baseOpts(llm.port, f))
+    const [redirected, plain] = llm.calls[1]!.snapshot.slice(-2).map(m =>
+      JSON.parse((JSON.parse(m) as { content: string }).content.replace(/^exit=\d+\n/, '')),
+    ) as { reasonCode: string; hint?: string }[]
+    assert.equal(redirected!.reasonCode, 'oracle_not_routable')
+    const hint = redirected!.hint ?? ''
+    assert.ok(hint.includes('kovo-prove tenancy_canary --mode <mode>'), hint)
+    assert.equal(plain!.hint, undefined, 'routable rejections keep the bare kernel verdict')
+    assert.equal(f.counters.get('coding_swarm_minimal.prove.script_oracle_redirect'), 1)
+  })
+
+  it('classifies bola as AuthZ and script custody families as non-AuthZ', () => {
+    assert.equal(isSwarmNonAuthzOracle('bola'), false)
+    assert.equal(isSwarmNonAuthzOracle('tenancy_canary'), false)
+    assert.equal(isSwarmNonAuthzOracle('sqli_boolean'), true)
+    assert.equal(isSwarmNonAuthzOracle('query_differential'), true)
+    assert.equal(isSwarmNonAuthzOracle('compute_expr'), true)
   })
 })

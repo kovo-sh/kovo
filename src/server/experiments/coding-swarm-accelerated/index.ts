@@ -30,13 +30,13 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
 import { registerExperimentEngine } from '../registry.ts'
-import { runSwarmDeterministicFloor } from '../swarm-shared.ts'
+import { isSwarmNonAuthzOracle, runSwarmDeterministicFloor } from '../swarm-shared.ts'
 import type { SwarmFloorResult } from '../swarm-shared.ts'
 import { areaWorkerTools, receiptKey } from './area-tools.ts'
 import type { AcceleratedRunLedger, AcceleratedWorkerRuntime } from './area-tools.ts'
 import { runAreaWorkers } from './area-workers.ts'
 import type { AcceleratedLlmPort } from './area-workers.ts'
-import { areaOfOracle, seedSurface } from './surface-seeder.ts'
+import { seedSurface } from './surface-seeder.ts'
 import type { SeededSurface } from './surface-seeder.ts'
 
 const CODING_SWARM_ACCELERATED_ID = 'coding-swarm-accelerated'
@@ -157,8 +157,7 @@ async function runCodingSwarmAccelerated(
   let nonAuthzConfirmedCount = 0
   for (const [oracle, n] of Object.entries(ledger.confirmedByOracle)) {
     confirmedCount += n
-    const area = areaOfOracle(oracle)
-    if (area !== null && area !== 'authz_tenancy') nonAuthzConfirmedCount += n
+    if (isSwarmNonAuthzOracle(oracle)) nonAuthzConfirmedCount += n
   }
   return {
     engineId: CODING_SWARM_ACCELERATED_ID,
