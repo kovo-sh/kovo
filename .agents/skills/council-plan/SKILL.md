@@ -238,6 +238,20 @@ never re-run whole with a longer timeout. A red merged-tree gate greens via
   runs do not prove that the seams are wired. Always run the ~2.5m read-only
   4-lens seam audit ([`room-manager` §6 B](../room-manager/SKILL.md#anti-debt-protocol-execution)) on the
   merged tree. Close every `hollow` / `broken` edge before ticking `Exit Gate`.
+- **Shift-left cutover.** Run Layer 1 + 2 `scripts/verify-flip-gates.sh` AND the
+  4-lens seam audit immediately after the FIRST compiling commit on
+  `agents/c<N>-cutover`, so all flip-gate and seam-audit fixes land in ONE
+  parallel batch instead of serial end-of-branch waves.
+- **Parallel failure-cluster greening.** A red int branch with several failing
+  fast suites: run `scripts/run-fast-tests.sh` once, cluster failures by
+  disjoint subsystem via `scripts/kovo-dispatch-greening.mjs`, and fan out
+  parallel small Opus micro-fixers (`kovo-dispatch.mjs --dag`), never serial
+  20m retries on one worker. Size from the clusters; never invent numeric caps
+  (`NO-ARBITRARY-CAPS-PROPOSALS`).
+- **Kernel streams declare it up front.** A DAG stream that must edit a
+  `scripts/kernel-manifest.json` file carries `"allowKernel": true` or
+  `"kernelReview": true`; any other `implement` job touching one fails fast with
+  `KERNEL_MANIFEST_VIOLATION` (`room-manager` pace rule 10).
 
 ### 6. Kernel Councils: Adversarial Clean-Twin Counterexample Checklist
 

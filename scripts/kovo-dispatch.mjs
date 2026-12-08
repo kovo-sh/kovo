@@ -59,6 +59,7 @@ import { registerWorkerExit, registerWorkerStart, runDispatch } from './dispatch
 import { DEFAULT_AUTO_REPAIR, MAX_AUTO_REPAIR, parseDagManifest, repairMergeFailedRow, runDagDispatch } from './lib/kovo-dispatch-dag.mjs'
 import { PREFLIGHT_REVIEW_USAGE, PREMERGE_FLAGS, premergeJobCtx, premergePlan } from './lib/kovo-dispatch-preflight-review.mjs'
 import { runPreMergeChain, validatePremergeOpts } from './lib/kovo-dispatch-preflight-review.mjs'
+import { kernelGuardJobCtx, runKernelGuardedPreMerge } from './lib/kovo-dispatch-kernel-guard.mjs'
 import { DEFAULT_RED_LOCK_WAIT_SEC, MAX_RED_LOCK_WAIT_SEC } from './lib/kovo-dispatch-dag.mjs'
 import { MERGE_BATCH_SCRIPT, MERGE_LOCK_NAME, MERGE_LOCK_TIMEOUT_MS, MERGE_REMOTE_GATE } from './lib/kovo-dispatch-results.mjs'
 import { buildMergeBatchCommand, buildMergeCommand, runDeferredMerges } from './lib/kovo-dispatch-results.mjs'
@@ -116,7 +117,7 @@ const STREAM_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 const SHA_RE = /^[0-9a-f]{40}$/
 /** Local-only resume tip handoff (older worker-exec versions ignore unknown env, unlike unknown flags). */
 const RESUME_TIP_ENV = 'KOVO_RESUME_TIP'
-const JOB_KEYS = new Set(['stream', 'promptFile', 'model', 'mode', 'out', 'kernelReview', 'targetMirror', 'jobKind', 'lane'])
+const JOB_KEYS = new Set(['stream', 'promptFile', 'model', 'mode', 'out', 'kernelReview', 'allowKernel', 'targetMirror', 'jobKind', 'lane'])
 JOB_KEYS.add('allowRawSecurityTerms')
 
 export const USAGE = `Usage:
@@ -146,7 +147,7 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
                          every lane; priority_and_r305 (weekly 10-25%) runs r305-review + priority; r305_only (< 10%)
                          runs only r305-review. A gated job is not spawned: STATUS quota-gated:<tier>, exit ${WAIT_EXIT_CODE}.
   --batch <jobs.json>    JSON array of {"stream", "promptFile", "model"?, "mode"?, "out"?, "kernelReview"?,
-                         "targetMirror"?, "jobKind"?, "lane"?}; relative
+                         "allowKernel"?, "targetMirror"?, "jobKind"?, "lane"?}; relative
                          paths resolve against the manifest's directory. Unknown keys are rejected.
   --dag <dag.json>       Dependency DAG: --batch fields plus "id"? (default stream), "dependsOn"?: [ids],
                          "autoMerge"? (per-job override) or a local {"id", "cmd", "dependsOn"?} shell job.
@@ -173,6 +174,9 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
                          independent claude-opus-5-5 session runs the R3-05 review on agents/<stream>, then
                          check-kernel-review.ts (--base main and --fail-on-pending) must pass, else the job
                          fails closed and never merges. Per job: "kernelReview": true|false.
+  --allow-kernel         implement jobs may touch scripts/kernel-manifest.json / src/server/kernel/** files. Without it
+                         (or --kernel-review), such a job fails KERNEL_MANIFEST_VIOLATION <files> before any merge (branch
+                         kept). Per job: "allowKernel": true|false.
 ${PREFLIGHT_REVIEW_USAGE.trimEnd()}
   --timeout-sec <n>      Kill a job (or --dag cmd job) still running after n seconds (exit ${TIMEOUT_EXIT_CODE}).
   --red-lock-wait-sec <n> --dag: a job whose merge is blocked by main-red.lock waits up to n seconds
@@ -236,8 +240,9 @@ export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {
     if (typeof raw.out !== 'string' || !raw.out.trim()) throw new KovoDispatchUsageError(`${where} (${stream}): out must be a non-empty path`)
     if (!READ_ONLY_MODES.includes(mode)) throw new KovoDispatchUsageError(`${where} (${stream}): out only applies to research/review (implement results land on agents/${stream})`)
   }
-  if (raw.kernelReview !== undefined && typeof raw.kernelReview !== 'boolean') {
-    throw new KovoDispatchUsageError(`${where} (${stream}): kernelReview must be a boolean`)
+  for (const key of ['kernelReview', 'allowKernel']) {
+    if (raw[key] === undefined || typeof raw[key] === 'boolean') continue
+    throw new KovoDispatchUsageError(`${where} (${stream}): ${key} must be a boolean`)
   }
   const allowRaw = raw.allowRawSecurityTerms
   if (allowRaw !== undefined && typeof allowRaw !== 'boolean') {
@@ -257,6 +262,7 @@ export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {
     mode,
     ...(raw.out !== undefined ? { out: resolve(baseDir, raw.out) } : {}),
     ...(raw.kernelReview !== undefined ? { kernelReview: raw.kernelReview } : {}),
+    ...(raw.allowKernel !== undefined ? { allowKernel: raw.allowKernel } : {}),
     ...(allowRaw !== undefined ? { allowRawSecurityTerms: allowRaw } : {}),
   }
 }
@@ -274,7 +280,7 @@ function normalizeTargetMirror(dir, mode, { baseDir, where, stream }) {
 
 const SINGLE_FLAGS = { '--stream': 'stream', '--prompt-file': 'promptFile', '--model': 'model', '--mode': 'mode', '--out': 'out' }
 Object.assign(SINGLE_FLAGS, { '--target-mirror': 'targetMirror', '--job-kind': 'jobKind', '--lane': 'lane' })
-const BOOL_FLAGS = { '--dry-run': 'dryRun', '--auto-merge': 'autoMerge', '--kernel-review': 'kernelReview' }
+const BOOL_FLAGS = { '--dry-run': 'dryRun', '--auto-merge': 'autoMerge', '--kernel-review': 'kernelReview', '--allow-kernel': 'allowKernel' }
 Object.assign(BOOL_FLAGS, { '--promote-main': 'promoteMain', '--no-seam-preamble': 'noSeamPreamble' }, PREMERGE_FLAGS)
 BOOL_FLAGS[ALLOW_RAW_SECURITY_TERMS_FLAG] = 'allowRawSecurityTerms'
 
@@ -297,7 +303,7 @@ function readManifest(flag, file, { readFile, cwd }) {
 /** Parse dispatcher argv. `readFile` and `env` are injectable (env only picks the default pool). */
 export function parseDispatchArgs(argv, { readFile = (p) => readFileSync(p, 'utf8'), env = {}, cwd = process.cwd() } = {}) {
   const opts = {
-    jobs: [], dag: null, pool: undefined, autoMerge: false, kernelReview: false, autoRepair: undefined,
+    jobs: [], dag: null, pool: undefined, autoMerge: false, kernelReview: false, allowKernel: false, autoRepair: undefined,
     timeoutSec: undefined, redLockWaitSec: undefined, dryRun: false, help: false, targetBranch: null, promoteMain: false,
   }
   const single = {}
@@ -529,7 +535,8 @@ function resumeFor(branch, ctx, remoteEligible) {
 
 /** Pure plan for one job. `prompt` is the brief text. */
 export function buildJobPlan(job, ctx, opts = {}) {
-  const { prompt, pool = 'auto', autoMerge = false, kernelReview = false, pathPreflight = [], fileSizeWarnings = [], seamPreamble } = opts
+  const { prompt, pool = 'auto', autoMerge = false, kernelReview = false, allowKernel = false, seamPreamble } = opts
+  const { pathPreflight = [], fileSizeWarnings = [] } = opts
   const promptBytes = Buffer.byteLength(prompt, 'utf8')
   if (promptBytes === 0) throw new KovoDispatchUsageError(`${job.stream}: prompt file ${job.promptFile} is empty`)
   if (promptBytes > MAX_PROMPT_BYTES) throw new KovoDispatchUsageError(`${job.stream}: prompt is ${promptBytes} bytes (max ${MAX_PROMPT_BYTES}); trim the brief and point at files instead`)
@@ -600,6 +607,7 @@ export function buildJobPlan(job, ctx, opts = {}) {
     },
     autoMerge: implement && autoMerge ? { cmd: buildMergeCommand(branch), lock: ctx.mergeLockDir } : null,
     kernelReview: implement && Boolean(job.kernelReview ?? kernelReview),
+    allowKernel: implement && Boolean(job.allowKernel ?? allowKernel),
     ...(pathPreflight.length ? { pathPreflight } : {}),
     ...(fileSizeWarnings.length ? { fileSizeWarnings } : {}),
     ...(seamPreamble && implement ? { seamPreamble: seamPreamble.applied ? 'applied' : `skipped:${seamPreamble.reason}` } : {}),
@@ -653,8 +661,9 @@ export function buildDispatchPlan(opts, ctx, { readFile = (p) => readFileSync(p,
     tracked ??= indexTrackedFiles(listTrackedFiles(ctx.repoRoot))
     const pre = preflightPrompt(prompt, tracked, countLines)
     const seam = withSeamContractPreamble(pre.prompt, { mode: job.mode, disabled: opts.noSeamPreamble, maxBytes: MAX_PROMPT_BYTES })
-    const { pool, kernelReview } = opts
-    const jp = buildJobPlan(job, ctx, { ...pre, prompt: seam.prompt, pool, autoMerge: mainMerge, kernelReview, seamPreamble: seam })
+    const { pool, kernelReview, allowKernel } = opts
+    const kernel = { kernelReview, allowKernel }
+    const jp = buildJobPlan(job, ctx, { ...pre, prompt: seam.prompt, pool, autoMerge: mainMerge, ...kernel, seamPreamble: seam })
     const lock = target ? targetLockDir(ctx.commonDir, target) : null
     if (!target || !opts.autoMerge || jp.mode !== 'implement') return jp
     return { ...jp, targetMerge: { into: target, lock, gate: 'none (promotion gates)' } }
@@ -975,7 +984,9 @@ export async function runJobDoneWithResume(argv, deps = {}) {
     }
     if (job?.resume) syncResumeWorktree(job.stream, job.resume, { git: deps.git, say: (l) => stderr.write(`${l}\n`) })
   }
-  return runJobDone(argv, { preGateOxfmt: preGateOxfmtWithScratch, runKernelReview: runPreMergeChain, ...deps })
+  // Every implement job: fail-fast kernel-manifest guard (KERNEL_MANIFEST_VIOLATION), then the pre-merge chain.
+  const runKernelReview = (job, gateDeps) => runKernelGuardedPreMerge(job, gateDeps, runPreMergeChain)
+  return runJobDone(argv, { preGateOxfmt: preGateOxfmtWithScratch, runKernelReview, ...deps })
 }
 
 /** run-batch + job-done hooks + post-job cooldown leases + deferred batch merge + auto-repair for one plan -> { exitCode, rows }. */
@@ -994,7 +1005,8 @@ async function executePlan(plan, opts, deps) {
     plan.jobs.map((j) => [
       j.stream,
       { stream: j.stream, mode: j.mode, branch: j.branch, baseSha: j.baseSha, localWorktree: j.local.worktree, out: j.out ?? null,
-        autoMerge: Boolean(j.autoMerge), deferMerge: Boolean(j.autoMerge?.deferred), ...premergeJobCtx(j, plan.premerge),
+        autoMerge: Boolean(j.autoMerge), deferMerge: Boolean(j.autoMerge?.deferred),
+        ...kernelGuardJobCtx(j, premergeJobCtx(j, plan.premerge)),
         startTip: j.branch ? branchStartTip(plan.repoRoot, j.branch, git) : null,
         ...(j.resume?.detachDuringRemote ? { resume: { branch: j.branch, worktree: j.resume.worktree } } : {}) },
     ]),

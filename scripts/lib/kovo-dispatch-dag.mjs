@@ -508,7 +508,11 @@ export async function repairMergeFailedRow(row, deps) {
   const redispatch = async (_row, prompt, k, { opus = false } = {}) => {
     const promptFile = join(tmp, `repair-${k}.md`)
     writeFileSync(promptFile, prompt, { mode: 0o600 })
-    const jobs = [{ stream: row.stream, promptFile, model: row.model, mode: 'implement' }]
+    // Keep the parent job's kernel opt-in: the repaired branch still carries its original kernel diff.
+    const allowKernel = Boolean(job?.allowKernel || job?.kernelReview)
+    const jobs = [
+      { stream: row.stream, promptFile, model: row.model, mode: 'implement', allowKernel },
+    ]
     const timeoutSec = plan.timeoutSec ?? undefined
     // opus-review: the worker only commits; landing goes through merge-batch.mjs (8-Rule seam gate), never
     // the single-job merge-stream.sh path, and only when the branch provably advanced past the blocked tip.
