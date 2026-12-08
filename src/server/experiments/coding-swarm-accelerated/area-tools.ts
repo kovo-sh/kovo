@@ -100,6 +100,25 @@ export interface AreaToolContext {
   readonly counter: (name: string, delta?: number) => void
 }
 
+/** Why the run's shared stop signal fired: operator budgets and the normal run end are graceful; a worker failure is not. */
+export type AcceleratedStopReason = 'usd_budget' | 'turn_budget' | 'run_end' | 'worker_failed'
+
+/** Typed abort reason for the run's shared `AbortController`, so in-flight work can tell a graceful stop from a hard one. */
+export class AcceleratedRunStop extends Error {
+  readonly reason: AcceleratedStopReason
+  readonly graceful: boolean
+  constructor(engineId: string, reason: AcceleratedStopReason) {
+    super(`${engineId} stopped: ${reason}`)
+    this.name = 'AcceleratedRunStop'
+    this.reason = reason
+    this.graceful = reason !== 'worker_failed'
+  }
+}
+
+/** `true` only when `signal` was aborted by a graceful {@link AcceleratedRunStop} (budget / turn budget / run end). */
+export const isGracefulStop = (signal: AbortSignal): boolean =>
+  signal.aborted && signal.reason instanceof AcceleratedRunStop && signal.reason.graceful
+
 export const receiptKey = (oracle: string, receiptId: string): string =>
   `${oracle}\u0000${receiptId}`
 
@@ -529,7 +548,8 @@ function toolError(ctx: AreaToolContext, tool: AreaToolName, err: unknown): stri
 
 /**
  * Execute one model tool call. Unknown tools and invalid arguments return structured errors (counted) without
- * executing; a port failure returns a structured `tool_error` (counted) unless the run was aborted (rethrown).
+ * executing; a port failure returns a structured `tool_error` (counted). After a graceful budget/turn stop the
+ * in-flight failure is still a structured result (the worker then exits cleanly); only a hard abort rethrows.
  */
 export async function executeAreaTool(call: AreaToolCall, ctx: AreaToolContext): Promise<string> {
   const name = call.function.name
@@ -550,7 +570,8 @@ export async function executeAreaTool(call: AreaToolCall, ctx: AreaToolContext):
     const out = await dispatch(name, parsed.args, ctx)
     return typeof out === 'string' ? out : invalid(out)
   } catch (err) {
-    if (ctx.signal.aborted) throw err
+    if (ctx.signal.aborted && !isGracefulStop(ctx.signal)) throw err
+    if (ctx.signal.aborted) ctx.counter('tool.error_after_graceful_stop')
     return toolError(ctx, name, err)
   }
 }
