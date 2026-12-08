@@ -33,6 +33,7 @@ import type {
   AcceleratedLlmPort,
 } from '../src/server/experiments/coding-swarm-accelerated/area-workers.ts'
 import { resolveRunWorkerConcurrency } from '../src/server/run-safety-budgets.ts'
+import { LlmUpstreamHttpError } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { seedSurface } from '../src/server/experiments/coding-swarm-accelerated/surface-seeder.ts'
 import type {
   SeederRuntime,
@@ -195,7 +196,11 @@ interface Turn {
 }
 
 /** Scripted model: one turn list per area (read from the opening user turn); records every request. */
-function scriptedLlm(script: Partial<Record<string, readonly Turn[]>>, fail?: string) {
+function scriptedLlm(
+  script: Partial<Record<string, readonly Turn[]>>,
+  fail?: string,
+  failWith: () => unknown = () => new Error('provider exploded'),
+) {
   const requests: {
     area: string
     worker: string
@@ -217,7 +222,7 @@ function scriptedLlm(script: Partial<Record<string, readonly Turn[]>>, fail?: st
         messages: req.messages,
         tools: req.tools.map(t => t.function.name),
       })
-      if (name === fail) throw new Error('provider exploded')
+      if (name === fail) throw failWith()
       const i = cursor.get(worker) ?? 0
       cursor.set(worker, i + 1)
       // Per-shard script first (`<area>.<n>`), else the area's script (every shard of the area runs it).
@@ -607,15 +612,81 @@ test('overflow guard checkpoints into a NEW bounded session at the registered ra
   assert.equal(f.counters.get('coding_swarm_accelerated.worker.stop.stuck_overflow'), 1)
 })
 
-test('fail closed: a worker provider failure aborts siblings and rejects the run', async () => {
-  const llm = scriptedLlm({}, 'session_and_state')
-  const f = fixture({ llm: llm.port })
+test('isolation: one worker upstream LLM outage retires that worker alone; siblings finish and score', async () => {
+  const proof = { name: 'run_proof_script', args: { oracle: 'tenancy_canary', script: 'v2' } }
+  const llm = scriptedLlm(
+    { authz_tenancy: [{ calls: [proof] }] },
+    'session_and_state',
+    () => new LlmUpstreamHttpError(429, 'LLM upstream returned HTTP 429'),
+  )
+  const f = fixture({
+    llm: llm.port,
+    proofScript: input => ({ confirmed: true, oracle: input.oracle, round: 2, receiptId: 'r-1' }),
+  })
+  const before = scratchDirs()
+  const res = await run(f, 5, PER_PACKET)
+  const c = (name: string) => f.counters.get(`coding_swarm_accelerated.${name}`)
+  assert.equal(res.confirmedCount, 1, 'the healthy sibling confirmation is kept')
+  assert.ok(res.turnsUsed > 0)
+  assert.equal(c('worker.failed'), 1)
+  assert.equal(c('worker.failed_isolated'), 1)
+  assert.equal(c('worker.failed_isolated.session_and_state.http_429'), 1, 'area + status recorded')
+  assert.equal(c('stop.worker_failed'), undefined, 'one upstream outage never aborts the run')
+  assert.equal(c('stop.worker_degraded'), 1, 'the engine stop attests the degradation')
+  assert.equal(c('stop.run_end'), undefined, 'a degraded run never reads as a clean run_end')
+  const healthy = new Set(llm.requests.map(r => r.area).filter(a => a !== 'session_and_state'))
+  assert.equal(healthy.size, PER_PACKET - 1, 'every sibling area still ran')
+  assert.equal(scratchDirs(), before, 'scratch removed')
+  assert.equal(f.flushes(), 1)
+})
+
+for (const [label, failWith] of [
+  ['an untyped host error', () => new Error('scratch write failed')],
+  [
+    'a request-level HTTP 400',
+    () => new LlmUpstreamHttpError(400, 'LLM upstream returned HTTP 400'),
+  ],
+] as const) {
+  test(`fail closed: ${label} in one worker aborts siblings and rejects the run`, async () => {
+    const llm = scriptedLlm({}, 'session_and_state', failWith)
+    const f = fixture({ llm: llm.port })
+    const before = scratchDirs()
+    await assert.rejects(
+      run(f, 5, PER_PACKET),
+      (err: unknown) =>
+        err instanceof AggregateError &&
+        /1 non-isolatable/.test(err.message) &&
+        err.errors.length === 1,
+    )
+    const c = (name: string) => f.counters.get(`coding_swarm_accelerated.${name}`)
+    assert.equal(c('stop.worker_failed'), 1)
+    assert.equal(c('worker.failed_fatal.session_and_state'), 1)
+    assert.equal(c('worker.failed_isolated'), undefined, 'never isolated')
+    assert.equal(c('stop.worker_degraded'), undefined)
+    assert.equal(scratchDirs(), before, 'scratch removed on failure too')
+    assert.equal(f.flushes(), 1)
+  })
+}
+
+test('fail closed: a total upstream outage (every worker fails) aborts and rejects the run', async () => {
+  const f = fixture({
+    llm: {
+      model: MODEL,
+      complete: async () => {
+        throw new LlmUpstreamHttpError(503, 'LLM upstream returned HTTP 503')
+      },
+    },
+  })
   const before = scratchDirs()
   await assert.rejects(
-    run(f),
-    (err: unknown) => err instanceof AggregateError && /worker failure/.test(err.message),
+    run(f, 5, PER_PACKET),
+    (err: unknown) =>
+      err instanceof AggregateError &&
+      /4 of 4 worker\(s\) failed \(0 non-isolatable\)/.test(err.message),
   )
   assert.equal(f.counters.get('coding_swarm_accelerated.stop.worker_failed'), 1)
+  assert.equal(f.counters.get('coding_swarm_accelerated.worker.failed'), PER_PACKET)
+  assert.equal(f.counters.get('coding_swarm_accelerated.worker.failed_isolated'), undefined)
   assert.equal(scratchDirs(), before, 'scratch removed on failure too')
   assert.equal(f.flushes(), 1)
 })

@@ -57,7 +57,7 @@ import type { ResponseExchange } from '../discovery/blackbox/response-frontier-e
 import {
   createRuntimeCoverageBinding,
   type HostedRuntimeCoveragePort,
-} from './kovo-scan-runtime-coverage.ts'
+} from '../engine/runtime-coverage-binding.ts'
 import {
   createRuntimeSandboxBinding,
   type RuntimeShellSession,
@@ -73,9 +73,9 @@ import type { ImpactStep, RoleName } from '../oracle-invariants.ts'
 import { redactExactValues, type NamedSecret } from '../redact.ts'
 import {
   createFailoverLlmPort,
-  LlmUpstreamHttpError,
   resolveEnabledProfilesFromDataDir,
 } from './kovo-scan-runtime-llm-pool.ts'
+import { LlmUpstreamHttpError } from '../core/ports/kovo-scan-runtime.ts'
 import { createRuntimeWebsocketSend } from './kovo-scan-runtime-ws.ts'
 import {
   reasoningUnsupportedRetryBody,

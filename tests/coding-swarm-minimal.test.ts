@@ -661,7 +661,14 @@ describe('codingSwarmMinimalEngine', () => {
       // The deterministic floor probes the seed path through the same hosted broker first.
       assert.deepEqual(seen, ['/', '/items/1'])
       assert.equal(result.distinct2xxOps, 2)
-      assert.equal(result.turnsUsed, 2)
+      // The hosted `rt.coverage` barrier owns completion: the worker's text stop yields to it once (its sends grew
+      // the black-box discovery frontier), then the stalled unsaturated frontier settles `blocked_fixed_point`.
+      assert.equal(result.turnsUsed, 3)
+      const counters = hosted.counters()
+      assert.equal(counters['coding_swarm_minimal.coverage.claimed.discovery_frontier'], 1)
+      assert.equal(counters['coding_swarm_minimal.coverage.yield.continue'], 1)
+      assert.equal(counters['coding_swarm_minimal.host.stop.blocked_fixed_point'], 1)
+      assert.equal(counters['coding_swarm_minimal.stop.run_end'], undefined)
     } finally {
       hosted.dispose()
     }

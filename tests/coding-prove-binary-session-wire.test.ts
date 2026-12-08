@@ -211,7 +211,7 @@ function seamRuntime(): RuntimeUnderTest {
     hostRolePremises: [],
     principals: [principal('victim', 'tenant-a'), principal('peer', 'tenant-b')],
     swarmRuntime: {
-      factLog: { size: 0 },
+      factLog: { size: 0, getExchange: () => undefined },
       personas: new Map([
         ['victim', {}],
         ['peer', {}],

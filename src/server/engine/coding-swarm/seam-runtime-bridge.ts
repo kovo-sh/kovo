@@ -24,12 +24,17 @@
  *                           every committed assistant turn also reaches `seam.onTurn` (live `turnsUsed`).
  *   - `sandbox`          -> `seam.swarmRuntime.sandboxReplPool` leases (`<assignmentId>-repl-<slot>` sessions),
  *                           `execBash` forwarded to the worker session's `shellExec` (`docker-proxy EXEC=0` safe).
+ *   - `coverage`         -> the SAME earned-completion binding `createKovoScanRuntime` uses
+ *                           (`runtime-coverage-binding.ts`), fed passively by every broker hop, `kernel.prove` /
+ *                           proof-script verdict, `repo.readSlice` and workspace shell read; resumed from the run's
+ *                           open mirrored frontier rows and mirrored back onto it at `close()` (`seam-coverage-frontier.ts`).
  *
  * Every per-run map / set / timer is released by `close()` (idempotent).
  */
 import { relative } from 'node:path'
 import { realpathSync } from 'node:fs'
 import { BrokerCircuitOpen, BrokerDenied } from '../../boundary/transport/broker-types.ts'
+import type { CoverageSummary } from '../../core/coverage/coverage-summary.ts'
 import type {
   KovoEngineConfig,
   KovoScanRuntime,
@@ -41,7 +46,9 @@ import type {
   RuntimeTranscriptPort,
   RuntimeTranscriptTurn,
   RuntimeWireTemplate,
+  RuntimeCoverageSummary,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import type { ResponseExchange } from '../../discovery/blackbox/response-frontier-extractor.ts'
 import { walkRepoFiles } from '../../discovery/providers/phase0/repo-files.ts'
 import type { WorkerSession } from '../../runtime/sandbox/worker-backend.ts'
 import { TURN_ERROR_REASON_MAX_CHARS } from '../../run-safety-budgets.ts'
@@ -61,12 +68,18 @@ import {
   type V9DurableTranscriptWriter,
 } from '../live-transcript-writer.ts'
 import { PrincipalScopeDeniedError } from '../proxy-grid.ts'
+import {
+  createRuntimeCoverageBinding,
+  type HostedRuntimeCoveragePort,
+  type RuntimeCoverageBinding,
+} from '../runtime-coverage-binding.ts'
 import type { SandboxReplPool, SandboxReplSessionPort } from '../sandbox-repl.ts'
 import { loadJailedSourceLines } from '../source-tools.ts'
 import { resolveSwarmGlobalTurnCeiling } from './turn-ceiling.ts'
 import { createSeamLlmPort } from './seam-llm-port.ts'
 import { readTranscriptToolCalls } from './transcript-tool-calls.ts'
 import { SeamBrokerRefusal, type SeamBrokerRefusalCode } from './broker-refusal.ts'
+import { mirrorCoverageToFrontier, resumeCoverageFromFrontier } from './seam-coverage-frontier.ts'
 import type { SwarmLlmPort } from './worker-loop.ts'
 import {
   createSeamKernelPort,
@@ -96,6 +109,9 @@ export interface SeamCodingSwarmRuntime extends KovoScanRuntime {
   /** The run's live turn driver as the swarm LLM port (absent: the engine runs its deterministic floor only). */
   readonly llm?: SwarmLlmPort
   readonly kernel: SeamKernelPort
+  /** The run's earned-completion ledger + completion barrier (parity with `createKovoScanRuntime`). */
+  readonly coverage: HostedRuntimeCoveragePort
+  getCoverageSummary(): CoverageSummary
   readonly repo:
     | (NonNullable<KovoScanRuntime['repo']> & {
         listFiles(prefix?: string): Promise<readonly string[]>
@@ -112,6 +128,8 @@ export interface SeamBridgeSnapshot {
   readonly originsUncovered: readonly string[]
   readonly brokerRefusals: Readonly<Record<string, number>>
   readonly counters: Readonly<Record<string, number>>
+  /** Ledger outcome counts at snapshot time (the full summary rides the durable frontier into the run report). */
+  readonly coverage: Pick<RuntimeCoverageSummary, 'obligations' | 'byOutcome' | 'yieldDecision'>
 }
 
 export interface SeamRuntimeBridge {
@@ -250,6 +268,7 @@ function resolveSendPersona(
 function createSeamSend(
   st: BridgeState,
   personaIds: ReadonlySet<string>,
+  observe: (exchange: ResponseExchange) => void,
 ): { send: SeamSend; proveSend: SeamProveSend } {
   const transport = st.seam.v9Transport!
   const refuse = (refusal: SeamBrokerRefusal): never => {
@@ -302,6 +321,8 @@ function createSeamSend(
       throw err
     }
     st.visited.add(url.origin.toLowerCase())
+    const { status, headers = {}, bodyText = '' } = res
+    observe({ url: url.href, method: wire.method, status, headers, body: bodyText })
     return toRuntimeResponse(st, res)
   }
   return {
@@ -354,6 +375,9 @@ interface SeamTranscriptBinding {
  * Engine transcript turns -> durable v9 turn records. An assistant turn opens one record per engine session; the tool
  * results that follow attach to it; the next turn of that session (or `flush`) commits it to the durable writer AND
  * `seam.onTurn`, so `turnsUsed` never runs ahead of the durable rows. System / user prompts are not investigator turns.
+ * A record's `turnsExecuted` is its COMMIT sequence, not its open order: concurrent sessions (and each worker's final
+ * text-only turn, which stays open until `flush`) commit out of open order, and the durable rows + `onTurn` stream
+ * must stay strictly increasing (1, 2, ...) in the order they are emitted.
  */
 function createSeamTranscript(
   st: BridgeState,
@@ -362,13 +386,17 @@ function createSeamTranscript(
   const open = new Map<string, Option7TurnRecord>()
   /** Per open assistant turn: its tool calls' parsed arguments by call id (released on commit). */
   const openCalls = new Map<string, Map<string, Record<string, unknown>>>()
+  /** Assistant turns executed (opened). */
   let turnsExecuted = 0
+  /** Assistant turns committed to the writer + `onTurn` (the emitted `turnsExecuted` sequence). */
+  let turnsCommitted = 0
   let closed = false
   const commit = (sessionId: string): void => {
     const record = open.get(sessionId)
     if (!record) return
     open.delete(sessionId)
     openCalls.delete(sessionId)
+    record.turnsExecuted = ++turnsCommitted
     if (!record.text && !record.thinking && record.entries.length === 0)
       record.text = '(no assistant text)'
     writer.recordTurn(record)
@@ -390,7 +418,7 @@ function createSeamTranscript(
         assetId,
         branchId: turn.sessionId,
         turn: turn.turnIndex,
-        turnsExecuted,
+        turnsExecuted: turnsCommitted,
         entries: [toolEntry(turn, undefined)],
       })
       return
@@ -408,7 +436,7 @@ function createSeamTranscript(
       assetId,
       branchId: turn.sessionId,
       turn: turn.turnIndex,
-      turnsExecuted,
+      turnsExecuted: 0, // assigned on commit
       ...(turn.content.trim() ? { text: turn.content } : {}),
       ...(thinking ? { thinking } : {}),
       entries: [],
@@ -486,7 +514,10 @@ function createSeamSandbox(
   }
 }
 
-function createSeamRepoPort(repoDir: string | null | undefined): SeamCodingSwarmRuntime['repo'] {
+function createSeamRepoPort(
+  repoDir: string | null | undefined,
+  onRead: (relPath: string) => void,
+): SeamCodingSwarmRuntime['repo'] {
   const rootDir = typeof repoDir === 'string' && repoDir.trim().length > 0 ? repoDir.trim() : null
   if (!rootDir) return null
   return {
@@ -504,6 +535,7 @@ function createSeamRepoPort(repoDir: string | null | undefined): SeamCodingSwarm
       }
       const loaded = loadJailedSourceLines(rootDir, relPath)
       if (!loaded.ok) throw new Error(`${loaded.errorCode}: ${loaded.message}`)
+      onRead(relPath)
       return loaded.lines.slice(startLine - 1, endLine).join('\n')
     },
     async listFiles(prefix) {
@@ -623,6 +655,55 @@ function assertSeamCapabilities(seam: V9Option7ExecutionSeam, runId: string): vo
   }
 }
 
+/**
+ * The run's coverage binding (white-box when the seam resolved a repo). A resumed run (`--resume-run`, or a
+ * `budget_paused` run re-opened) re-owes the OPEN obligations its durable frontier carries; a seam without a frontier
+ * store tracks coverage in memory only and says so (`coverage.frontier_unbound`).
+ */
+function bindSeamCoverage(
+  st: BridgeState,
+  origin: string,
+  personas: readonly SeamSwarmPersona[],
+): RuntimeCoverageBinding {
+  const { seam } = st
+  const coverage = createRuntimeCoverageBinding({
+    origin,
+    personas,
+    whiteBox: typeof seam.v9RepoDir === 'string' && seam.v9RepoDir.trim().length > 0,
+    factLog: seam.swarmRuntime!.factLog!,
+    bump: st.bump,
+  })
+  if (!seam.frontierStore) {
+    st.bump('coverage.frontier_unbound')
+    return coverage
+  }
+  const { resumed, rejected } = resumeCoverageFromFrontier(seam.frontierStore, coverage.port)
+  if (resumed > 0) st.bump('coverage.frontier_resumed', resumed)
+  if (rejected > 0) st.bump('coverage.frontier_resume_rejected', rejected)
+  return coverage
+}
+
+/** Close-time hand-off: every ledger obligation onto the run's durable frontier, BEFORE `closeRunSession` reads it. */
+function mirrorSeamCoverage(st: BridgeState, coverage: RuntimeCoverageBinding): void {
+  if (!st.seam.frontierStore) return
+  try {
+    const obligations = coverage.port.exportSnapshot().obligations
+    st.bump(
+      'coverage.frontier_mirrored',
+      mirrorCoverageToFrontier(st.seam.frontierStore, obligations),
+    )
+  } catch (err) {
+    // Surfaced, never silent: the report then summarizes the frontier without this run's ledger rows.
+    st.bump('coverage.frontier_mirror_failed')
+    st.seam.storage.event(
+      st.runId,
+      'v9.option7.coverage_mirror_failed',
+      `Coverage ledger could not be persisted: ${seamFailureMessage(err)}`,
+      { errorName: err instanceof Error ? err.name : typeof err },
+    )
+  }
+}
+
 /** Build the production `KovoScanRuntime` (+ engine config) for one run over its live execution seam. */
 export function buildCodingSwarmRuntimeFromSeam(
   seam: V9Option7ExecutionSeam,
@@ -641,10 +722,13 @@ export function buildCodingSwarmRuntimeFromSeam(
     bump: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
   }
   const personas = resolvePersonas(seam)
-  const { send, proveSend } = createSeamSend(st, new Set(personas.prove.map(p => p.id)))
   const transcript = createSeamTranscript(st, openSeamTranscriptWriter(seam, run.id))
+  const coverage = bindSeamCoverage(st, allowedOrigins[0]!, personas.summaries)
+  const personaIds = new Set(personas.prove.map(p => p.id))
+  const { send, proveSend } = createSeamSend(st, personaIds, coverage.observeExchange)
   const pool = seam.swarmRuntime?.sandboxReplPool ?? null
   const sandbox = pool ? createSeamSandbox(st, pool) : null
+  const observed = coverage.observeSandbox(sandbox ? { sandbox: sandbox.port } : {})
   const factLog = seam.swarmRuntime!.factLog!
   const startedAtMs = Date.now()
   const runtime: SeamCodingSwarmRuntime = {
@@ -652,13 +736,23 @@ export function buildCodingSwarmRuntimeFromSeam(
     allowedOrigins,
     personas: personas.summaries,
     broker: { send, factLogCount: () => factLog.size },
-    kernel: createSeamKernelPort(st, proveSend, allowedOrigins, personas.prove),
+    kernel: coverage.observeKernel(
+      createSeamKernelPort(
+        st,
+        proveSend,
+        allowedOrigins,
+        personas.prove,
+        coverage.observeProofScript,
+      ),
+    ),
+    coverage: coverage.port,
+    getCoverageSummary: () => coverage.port.getSummary(),
     vault: createSeamVaultPort(st, allowedOrigins),
     browser: createSeamBrowserPort(st, send),
     surface: { read: () => null },
     surfaceDir: null,
-    repo: createSeamRepoPort(seam.v9RepoDir),
-    ...(sandbox ? { sandbox: sandbox.port } : {}),
+    repo: createSeamRepoPort(seam.v9RepoDir, coverage.observeSourceRead),
+    ...observed,
     ...(seam.v9Llm ? { llm: createSeamLlmPort(seam.v9Llm, allowedOrigins) } : {}),
     transcript: transcript.port,
     telemetry: {
@@ -671,6 +765,7 @@ export function buildCodingSwarmRuntimeFromSeam(
   const snapshot = (): SeamBridgeSnapshot => {
     const visited = [...st.visited].sort()
     const breaker = seam.swarmRuntime?.hostBreaker ?? null
+    const { obligations, byOutcome, yieldDecision } = coverage.port.getSummary()
     return {
       turnsExecuted: transcript.turnsExecuted(),
       durableTranscriptTurns: transcript.turnsWritten(),
@@ -679,6 +774,7 @@ export function buildCodingSwarmRuntimeFromSeam(
       originsUncovered: allowedOrigins.filter(o => !st.visited.has(o)),
       brokerRefusals: Object.fromEntries(st.refusals),
       counters: Object.fromEntries([...counters].sort(([a], [b]) => a.localeCompare(b))),
+      coverage: { obligations, byOutcome, yieldDecision },
     }
   }
   let closing: Promise<SeamBridgeSnapshot> | null = null
@@ -686,7 +782,9 @@ export function buildCodingSwarmRuntimeFromSeam(
     (closing ??= (async () => {
       sandbox?.dispose()
       await transcript.close()
+      mirrorSeamCoverage(st, coverage)
       const final = snapshot()
+      coverage.dispose()
       counters.clear()
       st.refusals.clear()
       st.visited.clear()

@@ -222,6 +222,9 @@ Operator-approved defaults; trigger automatically without pausing for permission
 9. **Trajectory Audit (break local optima):** When `next-council-gate.mjs` returns `RECOMMEND_TRAJECTORY_AUDIT` (completed councils plateau on `recallPct`, or LOC rises while recall stays flat / non-AuthZ classes stay at `0`), or the operator says `"run trajectory-audit"`, load [`trajectory-audit/SKILL.md`](../trajectory-audit/SKILL.md) instead of queueing another incremental seam council.
    It runs a `$0` outside-view snapshot, a 3-family clean-slate consult (Opus + Carbon + Neon, read-only), and ends in ONE human-gated `TRAJECTORY-AUDIT-<N>` card.
    Snooze with `--snooze trajectory-audit --hours 24`; `YIELD` guards (`main_red_lock`, full pipeline, quota) always win.
+10. **Babysit Every Long Run (never fire-and-forget):** Every multi-cell benchmark, warm-farm race (`arena-cluster-race.mjs`), or KVM VM run (`oss-dogfood-vm.sh`, `kovo-bench`) MUST launch under `node scripts/run-babysitter.mjs [--nodes <w1,w2>] [--out <incident.json>] -- <command>`.
+   Layer 1 streams the run at `$0` (green = zero LLM calls); on the FIRST `[cell-done] status=fail|premature`, twin `fp>=1`, `SMOKE_PREFLIGHT_FAIL` / `FAIRNESS_VIOLATION` / `PREMATURE_NON_BUDGET_STOP` / `TARGET_LIVENESS_LOST`, or non-zero exit it wakes a pinned Opus babysitter while later cells still run.
+   `ABORT_SYSTEMIC` / `ABORT_TWIN_FP` surgically stop only that `KOVO_RUN_TAG` (never `kovo-dispatch` / `dispatch-worker` / `claude` workers) and keep `kovo.sqlite`, reports, and cassettes. `--auto-fix` (opt-in) dispatches one non-kernel fix + one verification relaunch; kernel leases fail closed to `requires_r305_review`. Read only the <=8-line summary and the `--out` verdict.
 
 ## 6. Quiet wakeups & change-only updates
 

@@ -89,6 +89,10 @@ Neon content-safety block; never sticky; the coordinator stays on
 - **NEVER freeze `main`** (`workspace: "inherit"`) for long M2/M3/M4 Docker benchmark runs.
 - Always run long benchmark verifiers in an isolated `workspace: "share"` (or detached `git worktree add --detach`) snapshot pinned to `<sha>`.
 - Pin an immutable per-SHA Docker image (`docker tag kovo-worker:v4 kovo-worker:<sha>` + `KOVO_WORKER_IMAGE=kovo-worker:<sha>`) so `main` can keep merging PRs, rebuilding `kovo-worker:v4`, and refreshing `:8000` with zero interference.
+- **Never fire-and-forget a long run:** every multi-cell benchmark, warm-farm race, or KVM VM run MUST launch under
+  `node scripts/run-babysitter.mjs [--nodes <w1,w2>] [--out <incident.json>] -- <command>`. It costs `$0` when green
+  and wakes a pinned Opus babysitter on the first failed / premature cell, twin `fp>=1`, or fairness / liveness code,
+  surgically aborting only that `KOVO_RUN_TAG` (artifacts kept). Read only its <=8-line summary + `--out` JSON verdict.
 - Avoid launching heavy full-repo Docker builds or 264-file test sweeps simultaneously during peak 12-container benchmark load; normal merges, `tsc --noEmit`, targeted unit tests, and `vite build` are fine.
 
 ## Benchmark Output & Content-Filter Hygiene
@@ -134,8 +138,10 @@ then merge via `scripts/merge-stream.sh`. Exact recipe:
    banned). Kernel diffs → **fresh Claude `opus` review** (sync or `Post-review: pending <review-id>`).
 6. Hard call (architecture, roadmap/priority, security-adjacent triage, irreversible design, "think hard")? →
    **one-shot read-only `consult-neon`, killed once it answers.**
-7. Clean branch ready and main checkout free? **Merge, gate, kill the worker**; a `Post-review: pending` kernel
+7. Launching a multi-cell benchmark, warm-farm race, or KVM VM run? **Wrap it in `scripts/run-babysitter.mjs`** —
+   never fire-and-forget (`--auto-fix` is opt-in; kernel leases stop at `requires_r305_review`).
+8. Clean branch ready and main checkout free? **Merge, gate, kill the worker**; a `Post-review: pending` kernel
    merge starts its Red-Blue loop now. Promoting a Wave 2 challenger? **Read the arena `fairness:` block first.**
-8. Nothing actionable? **`swarm_wait(since=<last_seq>)` only (B1); speak only on change (B2); `DECISION:` lines
+9. Nothing actionable? **`swarm_wait(since=<last_seq>)` only (B1); speak only on change (B2); `DECISION:` lines
    (M1); recall before re-asking (M2); `HANDOFF-READY` on request (M3).**
-9. Neutral/diagnostic question? **Answer factually and stop; `<pino-action>` card before any direction change (`NEUTRAL-QUESTION-GUARD`).**
+10. Neutral/diagnostic question? **Answer factually and stop; `<pino-action>` card before any direction change (`NEUTRAL-QUESTION-GUARD`).**

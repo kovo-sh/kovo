@@ -43,6 +43,26 @@ const CODING_SWARM_HIGH_COORD_ID = 'coding-swarm-high-coord'
 /** Planner-declared exhaustion: one empty pass may be a fluke, a second consecutive one means nothing uncovered remains. */
 const CONSECUTIVE_EMPTY_PLANS_TO_STOP = 2
 
+/**
+ * Truthful engine stop reasons, attested as the `coding_swarm_high_coord.stop.<reason>` counter the arena fairness
+ * gate reads (`stopReasonFromCounters`): run budgets (`budget` / `max_turns`, from `stopReason(ctx)`), the no-LLM
+ * floor finishing, the coordinator declaring nothing uncovered on consecutive passes, or an error escaping the run.
+ */
+type EngineStopReason =
+  | 'budget'
+  | 'max_turns'
+  | 'floor_complete'
+  | 'planner_exhausted'
+  | 'engine_error'
+
+function budgetStop(ctx: SwarmContext): EngineStopReason | null {
+  const reason = stopReason(ctx)
+  if (reason === null) return null
+  if (reason !== 'budget' && reason !== 'max_turns')
+    throw new Error(`unknown swarm stop '${reason}'`)
+  return reason
+}
+
 function totals(ctx: SwarmContext) {
   let confirmedCount = 0
   let nonAuthzConfirmedCount = 0
@@ -67,6 +87,8 @@ async function runCodingSwarmHighCoord(
   const board = new EscalationBoard()
   const contextWindow = resolveProfileContextWindow(hrt.llm ? { model: hrt.llm.model } : undefined)
   const spillDir = mkdtempSync(join(tmpdir(), 'kovo-high-coord-'))
+  // Stays `engine_error` unless a branch below reaches a deliberate stop: an escaping error is still reported.
+  let stop: EngineStopReason = 'engine_error'
   const ctx: SwarmContext = {
     rt: hrt,
     board,
@@ -102,6 +124,7 @@ async function runCodingSwarmHighCoord(
     board.postFact(floorSummaryFact(floor))
     if (!hrt.llm) {
       rt.telemetry.recordCounter('coding_swarm_high_coord.no_llm_floor_only')
+      stop = budgetStop(ctx) ?? 'floor_complete'
     } else {
       const planner = new LeadPlanner(
         hrt,
@@ -121,11 +144,16 @@ async function runCodingSwarmHighCoord(
         rt.telemetry.recordCounter('coding_swarm_high_coord.leads_planned', leads)
         if (leads > 0) await runEscalationSwarm(ctx)
         emptyStreak = leads > 0 ? 0 : emptyStreak + 1
-        if (stopReason(ctx) !== null || emptyStreak >= CONSECUTIVE_EMPTY_PLANS_TO_STOP) break
+        const budget = budgetStop(ctx)
+        if (budget !== null || emptyStreak >= CONSECUTIVE_EMPTY_PLANS_TO_STOP) {
+          stop = budget ?? 'planner_exhausted'
+          break
+        }
         leads = await planner.replan()
       }
     }
   } finally {
+    rt.telemetry.recordCounter(`coding_swarm_high_coord.stop.${stop}`)
     rt.telemetry.recordCounter('coding_swarm_high_coord.coordinator_escalations', board.escalations)
     rt.telemetry.recordCounter('coding_swarm_high_coord.worker_sessions', ctx.sessions)
     rt.telemetry.recordCounter('coding_swarm_high_coord.coordinator_wakes', ctx.planner?.wakes ?? 0)

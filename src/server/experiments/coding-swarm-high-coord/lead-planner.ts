@@ -331,6 +331,14 @@ const section = (title: string, body: string): string => `\n${title}:\n${body}`
 /** Fixed bytes of one `section()` wrapper beyond its title and body. */
 const SECTION_OVERHEAD_BYTES = 3
 
+/** Host nudge after a prose-only planner turn: the plan only exists once it arrives through `emit_plan`. */
+const PLAN_NUDGE_TURN = [
+  JSON.stringify({ task: 'emit_plan_required' }),
+  'Your last turn was prose with no tool call, so no lead was posted and no execution worker can start. Call',
+  'emit_plan NOW with the concrete leads you just analyzed (oracle, method, pathTemplate, brief). If nothing',
+  'uncovered remains, call emit_plan with an empty leads array.',
+].join('\n')
+
 /** High-reasoning LeadCoordinator: decomposition on turn 0, diagnosis on every escalation wake. */
 export class LeadPlanner {
   wakes = 0
@@ -405,9 +413,20 @@ export class LeadPlanner {
   private async planLoop(phase: 'decomposition' | 'replan'): Promise<number> {
     const tools = planToolsFor(this.rt.repo)
     let posted = 0
+    let nudged = false
     for (;;) {
       const res = await this.wake(tools)
+      if (res && res.toolCalls.length === 0 && !nudged) {
+        // Prose-only turn (e.g. "emitting the leads now") is not a plan: emit_plan is the only way to post leads or
+        // to declare the surface exhausted (empty `leads`). Re-ask once per pass; a second prose turn ends the pass.
+        nudged = true
+        this.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.coordinator.prose_only_nudges`)
+        await this.pushUserTurn(phase, PLAN_NUDGE_TURN)
+        continue
+      }
       if (!res || res.toolCalls.length === 0) {
+        if (res)
+          this.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.coordinator.prose_only_exits`)
         await this.flushTranscript()
         return posted
       }

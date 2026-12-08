@@ -102,7 +102,16 @@ export interface AreaToolContext {
 }
 
 /** Why the run's shared stop signal fired: operator budgets and the normal run end are graceful; a worker failure is not. */
-export type AcceleratedStopReason = 'usd_budget' | 'turn_budget' | 'run_end' | 'worker_failed'
+/**
+ * Engine stop reasons. `worker_degraded`: the run ended with every worker settled but at least one retired by an
+ * isolated upstream LLM outage, so the attested stop never reads like a clean `run_end`.
+ */
+export type AcceleratedStopReason =
+  | 'usd_budget'
+  | 'turn_budget'
+  | 'run_end'
+  | 'worker_degraded'
+  | 'worker_failed'
 
 /** Typed abort reason for the run's shared `AbortController`, so in-flight work can tell a graceful stop from a hard one. */
 export class AcceleratedRunStop extends Error {
