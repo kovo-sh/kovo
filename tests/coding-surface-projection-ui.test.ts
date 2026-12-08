@@ -1178,6 +1178,39 @@ describe('projectCodingSurface priority hints', () => {
     assert.throws(() => readCodingSurface(input.outDir), /is not a kovo.git-priority-hints\/v1/)
   })
 
+  it('redacts priority docs structurally: escaped quotes and JSON-token persona secrets keep valid JSON', async () => {
+    const quoted = 'const password = "secret-val";'
+    const input = surfaceInput({
+      personas: [
+        {
+          name: 'beta',
+          tenant: 't1',
+          role: 'viewer',
+          cookies: { sid: 'secret-val', flag: 'true' },
+        },
+        { name: 'gamma', tenant: 't2', role: 'viewer', headers: { 'x-mode': 'null' } },
+      ],
+      variantLeadsPath: writeLeads([
+        { ...LEAD_ROW, advisory_id: null, missing_fix_tokens: [quoted, 'plain\\"quote'] },
+      ]),
+    })
+    const res = await projectCodingSurface(input)
+    assert.deepEqual(res.variantLeads, { leads: 1, unpatchedLeads: 1 })
+    const raw = readFileSync(join(input.outDir, 'ghsa-variant-leads.json'), 'utf8')
+    assert.ok(!raw.includes('secret-val'))
+    const doc = JSON.parse(raw) as {
+      advisory: unknown
+      leads: { advisoryId: unknown; score: unknown; missingFixTokens: string[] }[]
+    }
+    // Shared redactJsonValue: a boolean leaf equal to a persona secret becomes the placeholder; null stays typed.
+    assert.equal(doc.advisory, '[redacted]')
+    assert.equal(doc.leads[0]?.advisoryId, null)
+    assert.equal(typeof doc.leads[0]?.score, 'number')
+    const [assignment, escaped] = doc.leads[0]?.missingFixTokens ?? []
+    assert.match(assignment ?? '', /^const .*\[redacted\];$/)
+    assert.equal(escaped, 'plain\\"quote')
+  })
+
   it('honours an explicit sinceRef', async () => {
     const input = surfaceInput({ repoDir: writeGitRepo(), sinceRef: 'v1.0.0' })
     const res = await projectCodingSurface(input)

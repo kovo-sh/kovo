@@ -42,7 +42,7 @@ import {
   buildGitPrioritySurface,
   type GitPrioritySurface,
 } from '../discovery/git-diff-variant-hints.ts'
-import { redact, type NamedSecret } from '../redact.ts'
+import { redact, redactJsonValue, type NamedSecret } from '../redact.ts'
 import { resolveDataAccessObligationScanBudgets } from '../run-safety-budgets.ts'
 
 const SURFACE_SCHEMA = 'kovo-coding-surface/v1'
@@ -167,9 +167,9 @@ export async function projectCodingSurface(
     writeFileSync(join(input.outDir, name), `${JSON.stringify(doc, null, 2)}\n`)
     filesWritten.push(name)
   }
-  // Priority docs carry repo paths / git identifiers: redact the serialized bytes against persona secrets too.
+  // Priority docs carry repo paths / git identifiers: redact them structurally (never serialized JSON syntax).
   const writeRedacted = (name: string, doc: unknown): void =>
-    write(name, JSON.parse(redact(JSON.stringify(doc), secrets)))
+    write(name, redactJsonValue(doc, secrets))
 
   const gitPriority =
     input.repoDir === null
