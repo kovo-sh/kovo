@@ -23,6 +23,7 @@ import { buildRuntimeGraphqlCatalogFromSchema } from '../runtime-catalogs.ts'
 import {
   graphqlSubscriptionProbeQuery,
   phase0GraphqlSubscriptionTransport,
+  tallyPhase0GraphqlWsTransport,
 } from './origin-graphql-ws.ts'
 
 export async function phase0OriginStatefulProbes(
@@ -176,7 +177,13 @@ export async function phase0OriginStatefulProbes(
           }
           const subscriptionQuery = graphqlSubscriptionProbeQuery(schemaObj, schema)
           if (subscriptionQuery) {
-            await phase0GraphqlSubscriptionTransport(run, oc, gqlPath, subscriptionQuery)
+            const wsResult = await phase0GraphqlSubscriptionTransport(
+              run,
+              oc,
+              gqlPath,
+              subscriptionQuery,
+            )
+            if (wsResult) tallyPhase0GraphqlWsTransport(run, origin, wsResult)
           }
         }
       }

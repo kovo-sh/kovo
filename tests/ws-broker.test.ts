@@ -8,6 +8,7 @@
  *   3. `untilFirstNext` client `complete` and wire-deadline `timeout` with zero leaked sockets;
  *   4. fail-closed frame budget (truncation counted) and fail-closed admission (bad plan, out of scope);
  *   5. Phase-0 subscription root -> brokered handshake -> recorded `WS` endpoint (+ dialect fallback).
+ *   6. Phase-0 non-acked terminals (`connection_error`, pre-ack frame budget) emit the transport event + run tally.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -26,6 +27,7 @@ import type {
 import {
   graphqlSubscriptionProbeQuery,
   phase0GraphqlSubscriptionTransport,
+  tallyPhase0GraphqlWsTransport,
 } from '../src/server/discovery/providers/phase0/stages/origin-graphql-ws.ts'
 import { parseGraphqlIntrospection } from '../src/server/probes/graphql.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -526,5 +528,147 @@ test('Phase-0 subscription root drives a brokered handshake and records the WS e
     )
   } finally {
     await lb.close()
+  }
+})
+
+/** Phase-0 run/origin doubles capturing events, recorded endpoints, run tally, and truncation notes. */
+function phase0Doubles(origin: string) {
+  const recorded: unknown[][] = []
+  const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
+  const truncations: Array<{ category: string; cap: number; observed: number; origin?: string }> =
+    []
+  const run = {
+    signal: AbortSignal.timeout(10_000),
+    grant: labGrant(origin),
+    perOriginCap: 10,
+    prepassCeiling: 10,
+    requestTimeoutMs: 5_000,
+    runId: 'run-ws-p0-nonack',
+    requestsUsed: 0,
+    prepassBlocked: 0,
+    stoppedReason: null,
+    graphqlWsTransport: {
+      conversations: 0,
+      acked: 0,
+      nextDelivered: 0,
+      truncatedFrames: 0,
+      truncatedBytes: 0,
+      outcomes: {},
+    },
+    noteTruncation: (category: string, cap: number, observed: number, o?: string) => {
+      if (observed > cap) truncations.push({ category, cap, observed, origin: o })
+    },
+    storage: {
+      event: (_runId: string, kind: string, _msg: string, detail: Record<string, unknown>) => {
+        events.push({ kind, detail })
+      },
+    },
+  }
+  const oc = {
+    origin,
+    originHalted: false,
+    originUsed: 0,
+    recordEndpoint: (...args: unknown[]) => {
+      recorded.push(args)
+      return { id: 'ep-ws-err' }
+    },
+  }
+  return { run, oc, recorded, events, truncations }
+}
+
+async function runPhase0Transport(origin: string, d: ReturnType<typeof phase0Doubles>) {
+  return withLab(async broker => {
+    const ctx = { ...d.run, broker } as unknown as Phase0RunCtx
+    const result = await phase0GraphqlSubscriptionTransport(
+      ctx,
+      d.oc as unknown as Phase0OriginCtx,
+      '/graphql',
+      'subscription { onEvent { __typename } }',
+    )
+    if (result) tallyPhase0GraphqlWsTransport(ctx, origin, result)
+    return result
+  })
+}
+
+test('Phase-0 non-acked terminals emit graphql_ws_transport: connection_error records the endpoint, truncation is counted', async () => {
+  // Legacy server rejecting the anonymous connection_init: the endpoint exists, auth is not attested.
+  const legacyOnly = (offer: string | undefined) => (offer === 'graphql-ws' ? 'graphql-ws' : '')
+  const rejecting = await startLoopback(legacyOnly, (msg, send) => {
+    if (msg.type === 'connection_init')
+      send({ type: 'connection_error', payload: { message: 'init rejected' } })
+  })
+  try {
+    const origin = `http://127.0.0.1:${rejecting.port}`
+    const d = phase0Doubles(origin)
+    const result = await runPhase0Transport(origin, d)
+    assert.equal(result?.graphqlWs?.outcome, 'connection_error')
+    assert.deepEqual(d.recorded, [
+      [
+        'WS',
+        '/graphql',
+        'graphql',
+        { framework: 'subscriptions-transport-ws', riskScore: 85, authRequirement: null },
+      ],
+    ])
+    assert.equal(d.events.length, 1)
+    const { kind, detail } = d.events[0]!
+    assert.equal(kind, 'phase0.graphql_ws_transport')
+    assert.equal(detail.outcome, 'connection_error')
+    assert.equal(detail.acked, false)
+    assert.equal(detail.endpointId, 'ep-ws-err')
+    assert.equal(detail.truncatedFrames, 0)
+    assert.equal(detail.truncatedBytes, 0)
+    const sample = detail.redactedFrameSample as Array<{ preview: string; clippedChars: number }>
+    assert.equal(sample.length, 1, 'only the received server frame is previewed')
+    assert.match(sample[0]!.preview, /connection_error/)
+    assert.equal(sample[0]!.clippedChars, 0)
+    assert.equal(detail.redactedFrameSampleOmitted, 0)
+    assert.equal(d.run.graphqlWsTransport.conversations, 1)
+    assert.equal(d.run.graphqlWsTransport.acked, 0)
+    assert.deepEqual(d.run.graphqlWsTransport.outcomes, { connection_error: 1 })
+    assert.deepEqual(d.truncations, [])
+  } finally {
+    await rejecting.close()
+  }
+
+  // Legacy server flooding keepalives before any ack: the broker frame budget fails closed pre-ack.
+  const flooding = await startLoopback(legacyOnly, (msg, send) => {
+    if (msg.type === 'connection_init') for (let i = 0; i < 80; i++) send({ type: 'ka' })
+  })
+  try {
+    const origin = `http://127.0.0.1:${flooding.port}`
+    const d = phase0Doubles(origin)
+    const result = await runPhase0Transport(origin, d)
+    assert.equal(result?.graphqlWs?.outcome, 'frame_budget_exhausted')
+    assert.deepEqual(d.recorded, [], 'a pre-ack budget exhaustion attests no endpoint')
+    assert.equal(d.events.length, 1)
+    const { kind, detail } = d.events[0]!
+    assert.equal(kind, 'phase0.graphql_ws_transport')
+    assert.equal(detail.outcome, 'frame_budget_exhausted')
+    assert.equal(detail.acked, false)
+    assert.equal(detail.endpointId, null)
+    assert.ok((detail.truncatedFrames as number) > 0)
+    assert.ok((detail.truncatedBytes as number) > 0)
+    const sample = detail.redactedFrameSample as unknown[]
+    assert.equal(
+      sample.length,
+      4,
+      'preview bounded by PHASE0_GRAPHQL_WS_EVENT_BUDGETS.maxSampleFrames',
+    )
+    assert.ok((detail.redactedFrameSampleOmitted as number) > 0, 'omitted frames are counted')
+    const tally = d.run.graphqlWsTransport
+    assert.equal(tally.conversations, 1)
+    assert.equal(tally.truncatedFrames, detail.truncatedFrames)
+    assert.deepEqual(tally.outcomes, { frame_budget_exhausted: 1 })
+    assert.equal(d.truncations.length, 1)
+    assert.equal(d.truncations[0]!.category, 'graphql_ws_frames')
+    assert.equal(d.truncations[0]!.origin, origin)
+    assert.equal(
+      d.truncations[0]!.observed - d.truncations[0]!.cap,
+      detail.truncatedFrames,
+      'truncation note counts exactly the frames the broker refused to record',
+    )
+  } finally {
+    await flooding.close()
   }
 })

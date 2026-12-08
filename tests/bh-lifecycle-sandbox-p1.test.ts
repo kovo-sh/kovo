@@ -44,6 +44,7 @@ function abortedPhase0Ctx(stamps: number[]): Phase0RunCtx {
     dynamicParams: new Set<string>(),
     prepassCeiling: 10,
     prepassBlocked: 0,
+    graphqlWsTransport: { conversations: 0 },
     truncations: [],
     perOriginCap: 10,
     frameworksDetected: new Set<string>(),

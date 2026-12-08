@@ -24,6 +24,7 @@ import type { EndpointRow, Store } from '../../../store.ts'
 import type { EndpointSource, ParamLocation } from '../../../../domain.ts'
 import type { ResponseSignalEdgeKind } from '../../../resource-harvest.ts'
 import type { BrokerExchangeResult } from '../../../boundary/transport/broker.ts'
+import type { GraphqlWsConversationOutcome } from '../../../boundary/transport/ws-broker.ts'
 import type { RouteMapParamBinding } from './js-harvest.ts'
 
 export type Phase0StageId =
@@ -33,6 +34,16 @@ export type Phase0StageId =
   | 'api_templates'
   | 'auth_privileged'
   | 'param_discovery'
+
+/** Fixed-size run tally of Phase-0 GraphQL-over-WS conversations (reported on `phase0.discovery`). */
+export interface Phase0GraphqlWsTally {
+  conversations: number
+  acked: number
+  nextDelivered: number
+  truncatedFrames: number
+  truncatedBytes: number
+  outcomes: Partial<Record<GraphqlWsConversationOutcome, number>>
+}
 
 export interface Phase0RunCtx {
   params: Phase0ReconParams
@@ -63,6 +74,7 @@ export interface Phase0RunCtx {
   navigationEndpoints: number
   authRequests: number
   soft404Rejected: number
+  graphqlWsTransport: Phase0GraphqlWsTally
   paramSensitivity: { checked: number; passed: number; dropped: number }
   visibleToPersonasUnion: Map<string, Set<string>>
   privilegedSurface: Array<{

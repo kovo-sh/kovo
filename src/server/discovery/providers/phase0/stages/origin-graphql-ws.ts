@@ -13,6 +13,7 @@
 import {
   BrokerCircuitOpen,
   BrokerDenied,
+  type BrokerWebsocketFrame,
   type BrokerWebsocketResult,
 } from '../../../../boundary/transport/broker.ts'
 import type {
@@ -20,6 +21,7 @@ import type {
   GraphqlWsSubscriptionPlan,
 } from '../../../../boundary/transport/ws-broker.ts'
 import type { GraphqlParsedSchema } from '../../../../probes/graphql.ts'
+import { PHASE0_GRAPHQL_WS_EVENT_BUDGETS } from '../../../../core/budgets/run-safety-budgets-transport.ts'
 import type { Phase0OriginCtx, Phase0RunCtx } from '../context.ts'
 
 const GRAPHQL_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/
@@ -104,29 +106,76 @@ export async function phase0GraphqlSubscriptionTransport(
     }
     const summary = result.graphqlWs
     if (!summary) throw new Error('probeWebsocket dropped the staged GraphQL-over-WS plan.')
-    if (summary.acked) {
-      const ep = oc.recordEndpoint('WS', gqlPath, 'graphql', {
-        framework: dialect,
-        riskScore: 85,
-        authRequirement: summary.nextCount > 0 ? 'none' : null,
-      })
-      storage.event(
-        runId,
-        'phase0.graphql_ws_transport',
-        `GraphQL subscription transport (${dialect}) acknowledged on ${origin}.`,
-        {
-          origin,
-          endpointId: ep.id,
-          dialect,
-          outcome: summary.outcome,
-          nextCount: summary.nextCount,
-          truncatedFrames: summary.truncatedFrames,
-          truncatedBytes: summary.truncatedBytes,
-        },
-      )
-      return result
-    }
-    if (!DIALECT_MISMATCH.has(summary.outcome)) return result
+    if (!summary.acked && DIALECT_MISMATCH.has(summary.outcome)) continue
+    // `connection_ack`, or a legacy `connection_error` reply to the anonymous `connection_init`, proves the mount
+    // speaks this dialect; other pre-ack terminals (timeout / closed / budget) attest no endpoint.
+    const ep =
+      summary.acked || summary.outcome === 'connection_error'
+        ? oc.recordEndpoint('WS', gqlPath, 'graphql', {
+            framework: dialect,
+            riskScore: 85,
+            authRequirement: summary.nextCount > 0 ? 'none' : null,
+          })
+        : null
+    storage.event(
+      runId,
+      'phase0.graphql_ws_transport',
+      summary.acked
+        ? `GraphQL subscription transport (${dialect}) acknowledged on ${origin}.`
+        : `GraphQL subscription transport (${dialect}) on ${origin} ended ${summary.outcome} before acknowledgement.`,
+      {
+        origin,
+        endpointId: ep?.id ?? null,
+        dialect,
+        outcome: summary.outcome,
+        acked: summary.acked,
+        nextCount: summary.nextCount,
+        truncatedFrames: summary.truncatedFrames,
+        truncatedBytes: summary.truncatedBytes,
+        ...redactedFrameSample(result.frames),
+      },
+    )
+    return result
   }
   return null
+}
+
+/**
+ * Bounded preview of the broker-redacted received frames (the server replies backing `connection_error` /
+ * anonymous `next` delivery). Frames past the sample and chars past the per-frame preview are counted, never dropped silently.
+ */
+function redactedFrameSample(frames: readonly BrokerWebsocketFrame[]) {
+  const { maxSampleFrames, maxSampleFrameChars } = PHASE0_GRAPHQL_WS_EVENT_BUDGETS
+  const received = frames.filter(f => f.direction === 'received')
+  return {
+    redactedFrameSample: received.slice(0, maxSampleFrames).map(f => ({
+      opcode: f.opcode,
+      bytes: f.bytes,
+      preview: f.data.slice(0, maxSampleFrameChars),
+      clippedChars: Math.max(0, f.data.length - maxSampleFrameChars),
+    })),
+    redactedFrameSampleOmitted: Math.max(0, received.length - maxSampleFrames),
+  }
+}
+
+/**
+ * Fold one returned conversation into the run-scoped tally reported on `phase0.discovery`; frames the broker frame /
+ * byte budget refused to record are noted as a `graphql_ws_frames` truncation (fail-closed, never silent).
+ */
+export function tallyPhase0GraphqlWsTransport(
+  run: Phase0RunCtx,
+  origin: string,
+  result: BrokerWebsocketResult,
+): void {
+  const summary = result.graphqlWs
+  if (!summary) return
+  const tally = run.graphqlWsTransport
+  tally.conversations += 1
+  if (summary.acked) tally.acked += 1
+  tally.nextDelivered += summary.nextCount
+  tally.truncatedFrames += summary.truncatedFrames
+  tally.truncatedBytes += summary.truncatedBytes
+  tally.outcomes[summary.outcome] = (tally.outcomes[summary.outcome] ?? 0) + 1
+  const recorded = result.frames.length
+  run.noteTruncation('graphql_ws_frames', recorded, recorded + summary.truncatedFrames, origin)
 }
