@@ -136,10 +136,24 @@ export interface RuntimeSandboxExecRequest {
 
 export interface RuntimeSandboxExecResult {
   readonly exitCode: number
+  /** Full streams when `truncated` is false; empty when the combined output spilled to `outputPath`. */
   readonly stdout: string
   readonly stderr: string
   readonly timedOut?: boolean
   readonly durationMs?: number
+  /** Terminating signal of the shell itself (`null` on a normal exit). */
+  readonly signal?: string | null
+  /** Combined stdout+stderr bytes produced (including bytes past the spill ceiling). */
+  readonly totalBytes?: number
+  /** `true` when the combined output exceeded the inline budget and spilled to `outputPath`. */
+  readonly truncated?: boolean
+  /** Spill-only: leading / trailing slices of the interleaved combined output. */
+  readonly head?: string
+  readonly tail?: string
+  /** Spill-only: absolute path of the full raw output inside the sandbox scratch dir. */
+  readonly outputPath?: string
+  /** Spill-only: the on-disk spill itself hit the sandbox disk ceiling. */
+  readonly spillTruncated?: boolean
 }
 
 export interface RuntimeSandboxPort {

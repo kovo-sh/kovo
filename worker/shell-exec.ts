@@ -38,18 +38,22 @@ const DEFAULT_PATH =
 const DEFAULT_SCRATCH = '/tmp/kovo-scratch'
 const DEFAULT_EXAMPLES = '/opt/kovo-examples'
 const DEFAULT_REPO = '/repos'
-/** Inline output budget (combined stdout+stderr) before the write-time spill engages. */
-export const DEFAULT_SHELL_INLINE_BYTES = 16_384
-const MIN_SHELL_INLINE_BYTES = 1_024
-/** Stays well below the bridge NDJSON IPC spill threshold so typical replies remain single-line. */
-const MAX_SHELL_INLINE_BYTES = 32_768
-/** Disk ceiling per spill file (worker tmpfs safety bound); hitting it is reported as `spillTruncated`. */
-const MAX_SHELL_SPILL_BYTES = 64 * 1024 * 1024
-const DEFAULT_SHELL_TIMEOUT_MS = 60_000
-const MIN_SHELL_TIMEOUT_MS = 1_000
-const MAX_SHELL_TIMEOUT_MS = 120_000
-const MAX_SHELL_COMMAND_BYTES = 256 * 1024
-const MAX_ENV_VALUE_BYTES = 4_096
+// kovo-cap: physical:SHELL_EXEC_BUDGETS — byte-identical mirror of the registered host table in
+// `src/server/core/budgets/run-safety-budgets-shell.ts` (the image is built from `worker/` alone, so it cannot import
+// it); `tests/worker-shell-cli.test.ts` fails on any drift. The host always sends explicit `timeoutMs` /
+// `maxInlineBytes`; these defaults/clamps are the worker's own fail-closed bound against a malformed request.
+export const SHELL_EXEC_WORKER_LIMITS = Object.freeze({
+  defaultInlineBytes: 16_384,
+  minInlineBytes: 1_024,
+  maxInlineBytes: 32_768,
+  maxSpillBytes: 64 * 1024 * 1024,
+  defaultTimeoutMs: 60_000,
+  minTimeoutMs: 1_000,
+  maxTimeoutMs: 120_000,
+  maxCommandBytes: 256 * 1024,
+  maxEnvValueBytes: 4_096,
+} as const)
+const LIMITS = SHELL_EXEC_WORKER_LIMITS
 
 function clampInt(value: unknown, fallback: number, min: number, max: number): number {
   const n = typeof value === 'number' && Number.isFinite(value) ? Math.trunc(value) : fallback
@@ -84,10 +88,10 @@ export function buildShellEnv(
       if (
         typeof value !== 'string' ||
         value.includes('\0') ||
-        Buffer.byteLength(value) > MAX_ENV_VALUE_BYTES
+        Buffer.byteLength(value) > LIMITS.maxEnvValueBytes
       ) {
         throw new Error(
-          `shell_exec env value for "${key}" must be a string without NUL bytes (<= ${MAX_ENV_VALUE_BYTES} bytes).`,
+          `shell_exec env value for "${key}" must be a string without NUL bytes (<= ${LIMITS.maxEnvValueBytes} bytes).`,
         )
       }
       env[key] = value
@@ -151,7 +155,7 @@ class OutputCapture {
     const joined = Buffer.concat([this.tail, data])
     this.tail =
       joined.length > this.sliceBytes ? joined.subarray(joined.length - this.sliceBytes) : joined
-    const room = MAX_SHELL_SPILL_BYTES - this.spillBytes
+    const room = LIMITS.maxSpillBytes - this.spillBytes
     if (room <= 0) {
       this.spillTruncated = true
       return
@@ -200,22 +204,22 @@ export function createShellExecRunner(options: ShellExecRunnerOptions = {}) {
   return function runShellExec(req: ShellExecRequest): Promise<ShellExecResult> {
     if (typeof req.command !== 'string' || !req.command.trim())
       throw new Error('shell_exec requires a non-empty command.')
-    if (Buffer.byteLength(req.command) > MAX_SHELL_COMMAND_BYTES)
+    if (Buffer.byteLength(req.command) > LIMITS.maxCommandBytes)
       throw new Error('shell_exec command exceeds the worker limit.')
     mkdirSync(join(scratchDir, 'outputs'), { recursive: true, mode: 0o700 })
     const env = buildShellEnv(scratchDir, req.env)
     const cwd = resolveCwd(req.cwd, env, scratchDir)
     const timeoutMs = clampInt(
       req.timeoutMs,
-      DEFAULT_SHELL_TIMEOUT_MS,
-      MIN_SHELL_TIMEOUT_MS,
-      MAX_SHELL_TIMEOUT_MS,
+      LIMITS.defaultTimeoutMs,
+      LIMITS.minTimeoutMs,
+      LIMITS.maxTimeoutMs,
     )
     const maxInlineBytes = clampInt(
       req.maxInlineBytes,
-      DEFAULT_SHELL_INLINE_BYTES,
-      MIN_SHELL_INLINE_BYTES,
-      MAX_SHELL_INLINE_BYTES,
+      LIMITS.defaultInlineBytes,
+      LIMITS.minInlineBytes,
+      LIMITS.maxInlineBytes,
     )
     seq += 1
     const turn = seq

@@ -16,6 +16,10 @@ import {
   formatWorkerFailure,
 } from './worker-backend-docker.ts'
 import { WorkerBackendCore } from './worker-backend-exec.ts'
+import {
+  SHELL_EXEC_BUDGETS,
+  SHELL_EXEC_RPC_GRACE_MS,
+} from '../../core/budgets/run-safety-budgets-shell.ts'
 import type { WarmWorkerPoolCore } from './worker-backend-helpers.ts'
 import {
   BoundedLineDecoder,
@@ -32,6 +36,8 @@ import {
   resultSchema,
   sastScanRequestSchema,
   sastScanResultSchema,
+  shellExecRequestSchema,
+  shellExecResultSchema,
   verifyScriptRequestSchema,
   verifyScriptResultSchema,
   type DockerRunner,
@@ -720,6 +726,18 @@ class WorkerSessionChannel {
           (parsed.timeoutMs ?? 60_000) + 15_000,
         )
         return ptcExecResultSchema.parse(res.result)
+      },
+      async shellExec(rawReq, opSignal) {
+        // Resolve the registered defaults host-side so the worker never runs on its own mirror defaults.
+        const parsed = shellExecRequestSchema.parse(rawReq)
+        const timeoutMs = parsed.timeoutMs ?? SHELL_EXEC_BUDGETS.defaultTimeoutMs
+        const maxInlineBytes = parsed.maxInlineBytes ?? SHELL_EXEC_BUDGETS.defaultInlineBytes
+        const res = await request(
+          { op: 'shell_exec', ...parsed, timeoutMs, maxInlineBytes },
+          opSignal,
+          timeoutMs + SHELL_EXEC_RPC_GRACE_MS,
+        )
+        return shellExecResultSchema.parse(res.result)
       },
       async verifyStaticAst(rawReq, opSignal) {
         const parsed = astVerifyRequestSchema.parse(rawReq)

@@ -33,7 +33,6 @@ import type {
   RuntimeHttpRequest,
   RuntimeHttpResponse,
   RuntimeProveResult,
-  RuntimeSandboxPort,
   RuntimeTranscriptPort,
   RuntimeWireTemplate,
 } from '../core/ports/kovo-scan-runtime.ts'
@@ -52,6 +51,7 @@ import {
 import { CSRF_HEADER_NAMES, CapturedWireVault } from '../engine/captured-wire-vault.ts'
 import { LiveRoleDenialLedger } from '../engine/live-role-denial-ledger.ts'
 import type { ProjectCodingSurfaceResult } from './coding-surface-projector.ts'
+import { createRuntimeSandboxBinding, type RuntimeShellSession } from './kovo-scan-runtime-sandbox.ts'
 import {
   createRuntimeSurfaceBinding,
   type RuntimeSurfaceSpec,
@@ -202,8 +202,11 @@ export interface KovoScanRuntimeOptions {
   readonly browserPages?: Readonly<Record<string, RuntimeBrowserPage>>
   /** Repository root for white-box runs; `null` / absent => black-box (`repo: null`). */
   readonly repoDir?: string | null
-  /** Optional sandbox port for shell command execution. */
-  readonly sandbox?: RuntimeSandboxPort
+  /**
+   * Live worker session backing `sandbox.execBash` exclusively through `WorkerSession.shellExec` (session
+   * `shell_exec`); absent => no `sandbox` port. A session without `shellExec` fails fast at construction.
+   */
+  readonly shellSession?: RuntimeShellSession
   /** Optional pre-harvested surface directory path. */
   readonly surfaceDir?: string | null
   /** Optional durable transcript sink. */
@@ -1286,6 +1289,7 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
   }
   let seq = 0
   let disposed = false
+  const shell = createRuntimeSandboxBinding(opts.shellSession, bump)
 
   async function send(
     persona: string,
@@ -1485,7 +1489,7 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     personas: personaSummaries,
     llm,
     rpcServer,
-    ...(opts.sandbox ? { sandbox: opts.sandbox } : {}),
+    ...shell.fields,
     ...(opts.surfaceDir !== undefined ? { surfaceDir: opts.surfaceDir } : {}),
     ...(opts.transcript ? { transcript: opts.transcript } : {}),
     broker: { send: (persona, req) => send(persona, req), factLogCount: () => factLog.size },
@@ -1519,6 +1523,7 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     dispose(): void {
       if (disposed) return
       disposed = true
+      shell.dispose()
       if (rpcServer) void rpcServer.close()
       if (ownsBreaker) breaker.dispose()
       vault.dispose()

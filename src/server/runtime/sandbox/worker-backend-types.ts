@@ -7,6 +7,14 @@ import { realpathSync } from 'node:fs'
 import { resolve as resolvePath } from 'node:path'
 import { z } from 'zod'
 import type { WarmWorkerPoolCore } from './worker-backend-helpers.ts'
+import {
+  MAX_SHELL_COMMAND_BYTES,
+  MAX_SHELL_ENV_VALUE_BYTES,
+  MAX_SHELL_INLINE_BYTES,
+  MAX_SHELL_TIMEOUT_MS,
+  MIN_SHELL_INLINE_BYTES,
+  MIN_SHELL_TIMEOUT_MS,
+} from '../../core/budgets/run-safety-budgets-shell.ts'
 
 export const pathSchema = z
   .string()
@@ -159,6 +167,39 @@ export const verifyScriptResultSchema = z.object({
   durationMs: z.number().int().min(0),
   timedOut: z.boolean(),
 })
+/**
+ * Session `shell_exec` (`worker/shell-exec.ts`): real `/bin/bash -c` on the worker rootfs. Mirrors `worker/protocol.ts`
+ * `ShellExecRequest` / `ShellExecResult` exactly (`.strict()`: any envelope drift fails closed, never silently drops).
+ */
+export const shellExecRequestSchema = z
+  .object({
+    command: z
+      .string()
+      .min(1)
+      .refine(c => Buffer.byteLength(c) <= MAX_SHELL_COMMAND_BYTES, 'shell_exec command exceeds the worker limit.'),
+    cwd: z.string().startsWith('/').optional(),
+    timeoutMs: z.number().int().min(MIN_SHELL_TIMEOUT_MS).max(MAX_SHELL_TIMEOUT_MS).optional(),
+    env: z.record(z.string(), z.string().max(MAX_SHELL_ENV_VALUE_BYTES)).optional(),
+    maxInlineBytes: z.number().int().min(MIN_SHELL_INLINE_BYTES).max(MAX_SHELL_INLINE_BYTES).optional(),
+  })
+  .strict()
+const shellTextSchema = z.string().max(MAX_SHELL_INLINE_BYTES)
+export const shellExecResultSchema = z
+  .object({
+    exitCode: z.number().int(),
+    signal: z.string().nullable(),
+    timedOut: z.boolean(),
+    durationMs: z.number().int().min(0),
+    stdout: shellTextSchema,
+    stderr: shellTextSchema,
+    totalBytes: z.number().int().min(0),
+    truncated: z.boolean(),
+    head: shellTextSchema.optional(),
+    tail: shellTextSchema.optional(),
+    outputPath: z.string().startsWith('/').optional(),
+    spillTruncated: z.boolean().optional(),
+  })
+  .strict()
 export const astVerifyRequestSchema = z
   .object({
     repo: repoIdentifierSchema,
@@ -282,6 +323,8 @@ export type OfflineScriptRequest = z.input<typeof offlineScriptRequestSchema>
 export type OfflineScriptResult = z.output<typeof offlineScriptResultSchema>
 export type VerifyScriptRequest = z.input<typeof verifyScriptRequestSchema>
 export type VerifyScriptResult = z.output<typeof verifyScriptResultSchema>
+export type ShellExecRequest = z.input<typeof shellExecRequestSchema>
+export type ShellExecResult = z.output<typeof shellExecResultSchema>
 export type AstVerifyRequest = z.input<typeof astVerifyRequestSchema>
 export type AstVerifyResult = z.output<typeof astVerifyResultSchema>
 export type CallGraphRequest = z.input<typeof callGraphRequestSchema>

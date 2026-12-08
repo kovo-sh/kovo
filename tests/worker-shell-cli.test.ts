@@ -29,6 +29,23 @@ import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { VERIFY_RPC_CONTEXT_NAME, VERIFY_RPC_TOKEN_NAME } from '../src/server/verify-claims.ts'
 import { VerifyRpcServer } from '../src/server/verify/rpc/verify-rpc.ts'
 import type { SessionMessage, ShellExecResult } from '../worker/protocol.ts'
+import { SHELL_EXEC_WORKER_LIMITS } from '../worker/shell-exec.ts'
+import {
+  DEFAULT_SHELL_INLINE_BYTES,
+  DEFAULT_SHELL_TIMEOUT_MS,
+  MAX_SHELL_INLINE_BYTES,
+  MAX_SHELL_SPILL_BYTES,
+  MAX_SHELL_TIMEOUT_MS,
+  MIN_SHELL_INLINE_BYTES,
+  SHELL_EXEC_BUDGETS,
+} from '../src/server/core/budgets/run-safety-budgets-shell.ts'
+import {
+  shellExecRequestSchema,
+  shellExecResultSchema,
+  type ShellExecRequest as HostShellExecRequest,
+  type ShellExecResult as HostShellExecResult,
+} from '../src/server/runtime/sandbox/worker-backend.ts'
+import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 
 const ROOT = join(import.meta.dirname, '..')
 const BRIDGE = join(ROOT, 'worker', 'bridge.ts')
@@ -85,7 +102,8 @@ describe('worker shell_exec session op', () => {
   const run = async (msg: Parameters<typeof send>[0]): Promise<ShellExecResult> => {
     const res = await send(msg)
     assert.equal(res.ok, true, String(res.error))
-    return res.result as ShellExecResult
+    // Every real bridge reply must pass the host's strict envelope schema (no worker/host drift).
+    return shellExecResultSchema.parse(res.result)
   }
 
   after(() => {
@@ -475,5 +493,131 @@ describe('canonical /opt/kovo-examples contract', () => {
     )
     assert.ok(existsSync(CLI) && statSync(CLI).isFile())
     assert.equal(spawnSync(process.execPath, ['--check', CLI]).status, 0)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Host contract: registered budgets, envelope parity, KovoScanRuntime.sandbox.execBash -> WorkerSession.shellExec
+// ---------------------------------------------------------------------------
+
+// Compile-time envelope parity: the host zod types and `worker/protocol.ts` are mutually assignable.
+type Assert<T extends true> = T
+type Mutual<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
+export type ShellResultParity = Assert<Mutual<HostShellExecResult, ShellExecResult>>
+export type ShellRequestParity = Assert<
+  Mutual<HostShellExecRequest, Omit<Extract<SessionMessage, { op: 'shell_exec' }>, 'id' | 'op'>>
+>
+
+describe('shell_exec registered budgets', () => {
+  test('worker/shell-exec.ts mirrors the registered SHELL_EXEC_BUDGETS byte-for-byte', () => {
+    assert.deepEqual({ ...SHELL_EXEC_WORKER_LIMITS }, { ...SHELL_EXEC_BUDGETS })
+    assert.equal(SHELL_EXEC_BUDGETS.defaultInlineBytes, DEFAULT_SHELL_INLINE_BYTES)
+    assert.equal(SHELL_EXEC_BUDGETS.maxSpillBytes, MAX_SHELL_SPILL_BYTES)
+    assert.equal(SHELL_EXEC_BUDGETS.defaultTimeoutMs, DEFAULT_SHELL_TIMEOUT_MS)
+    assert.ok(MIN_SHELL_INLINE_BYTES <= DEFAULT_SHELL_INLINE_BYTES)
+    assert.ok(DEFAULT_SHELL_INLINE_BYTES <= MAX_SHELL_INLINE_BYTES)
+    assert.ok(DEFAULT_SHELL_TIMEOUT_MS <= MAX_SHELL_TIMEOUT_MS)
+  })
+
+  test('worker/shell-exec.ts carries no unregistered numeric ceilings', () => {
+    const src = readFileSync(join(ROOT, 'worker', 'shell-exec.ts'), 'utf8')
+    assert.doesNotMatch(src, /^\s*(?:export\s+)?const\s+(?:MAX|MIN|DEFAULT)_[A-Z_]+\s*=\s*\d/m)
+  })
+
+  test('host request schema fails closed outside the registered bounds', () => {
+    assert.throws(() =>
+      shellExecRequestSchema.parse({ command: 'true', timeoutMs: MAX_SHELL_TIMEOUT_MS + 1 }),
+    )
+    assert.throws(() =>
+      shellExecRequestSchema.parse({ command: 'true', maxInlineBytes: MAX_SHELL_INLINE_BYTES + 1 }),
+    )
+    assert.throws(() => shellExecRequestSchema.parse({ command: 'true', outputs: [] }))
+    assert.throws(() => shellExecRequestSchema.parse({ command: '' }))
+  })
+})
+
+describe('KovoScanRuntime.sandbox.execBash -> WorkerSession.shellExec', () => {
+  const SPILL: HostShellExecResult = {
+    exitCode: 3,
+    signal: null,
+    timedOut: false,
+    durationMs: 12,
+    stdout: '',
+    stderr: '',
+    totalBytes: MAX_SHELL_SPILL_BYTES + 7,
+    truncated: true,
+    head: 'line-1\n',
+    tail: 'tail-marker\n',
+    outputPath: '/tmp/kovo-scratch/outputs/turn-1.txt',
+    spillTruncated: true,
+  }
+
+  test('invokes shellExec (never legacy exec) and preserves every result field', async () => {
+    const calls: Array<{ req: HostShellExecRequest; signal: AbortSignal }> = []
+    const shellSession = {
+      async shellExec(req: HostShellExecRequest, signal: AbortSignal) {
+        calls.push({ req, signal })
+        return SPILL
+      },
+      async exec() {
+        throw new Error('legacy exec must never back sandbox.execBash')
+      },
+    }
+    const rt = createKovoScanRuntime({ target: 'http://127.0.0.1:9/', shellSession })
+    try {
+      assert.ok(rt.sandbox, 'sandbox port is bound when a shell session is supplied')
+      const res = await rt.sandbox.execBash({
+        command: 'printf x',
+        cwd: '/repos',
+        env: { LANG: 'C.UTF-8' },
+        timeoutMs: 5_000,
+      })
+      assert.equal(calls.length, 1)
+      assert.deepEqual(calls[0]?.req, {
+        command: 'printf x',
+        cwd: '/repos',
+        env: { LANG: 'C.UTF-8' },
+        timeoutMs: 5_000,
+      })
+      const { exitCode, head, tail, totalBytes, outputPath, truncated, spillTruncated } = res
+      assert.deepEqual(
+        { exitCode, head, tail, totalBytes, outputPath, truncated, spillTruncated },
+        {
+          exitCode: SPILL.exitCode,
+          head: SPILL.head,
+          tail: SPILL.tail,
+          totalBytes: SPILL.totalBytes,
+          outputPath: SPILL.outputPath,
+          truncated: true,
+          spillTruncated: true,
+        },
+      )
+      assert.deepEqual(res, SPILL)
+      const counters = rt.counters()
+      assert.equal(counters['sandbox.shell_exec.calls'], 1)
+      assert.equal(counters['sandbox.shell_exec.spilled'], 1)
+      assert.equal(counters['sandbox.shell_exec.spill_truncated'], 1)
+
+      assert.equal(calls[0]?.signal.aborted, false)
+      rt.dispose()
+      assert.equal(calls[0]?.signal.aborted, true, 'dispose aborts in-flight shell turns')
+      await assert.rejects(rt.sandbox.execBash({ command: 'true' }), /disposed/)
+      assert.equal(calls.length, 1)
+    } finally {
+      rt.dispose()
+    }
+  })
+
+  test('no shell session => no sandbox port; a session without shellExec fails fast', () => {
+    const rt = createKovoScanRuntime({ target: 'http://127.0.0.1:9/' })
+    try {
+      assert.equal(rt.sandbox, undefined)
+    } finally {
+      rt.dispose()
+    }
+    assert.throws(
+      () => createKovoScanRuntime({ target: 'http://127.0.0.1:9/', shellSession: {} }),
+      /shellExec/,
+    )
   })
 })

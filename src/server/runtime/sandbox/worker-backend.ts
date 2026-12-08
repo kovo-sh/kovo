@@ -36,7 +36,8 @@ import {
   type AstVerifyRequest, type AstVerifyResult, type CallGraphRequest, type CallGraphResult, type ContainerArgsInput, type DockerRunner,
   type DoodScratchConfig, type OfflineScriptRequest, type OfflineScriptResult, type PreparedReadableMount, type PreparedReposMount,
   type InstalledLiveExitHooks, type LiveExitHookOptions, type SastEngine, type SastFinding, type SastScanRequest, type SastScanResult,
-  type SastSeverity, type SharedWarmPoolInput, type StageReposLimits, type VerifyScriptRequest,
+  type SastSeverity, type SharedWarmPoolInput, type ShellExecRequest, type ShellExecResult, type StageReposLimits,
+  type VerifyScriptRequest,
   type VerifyScriptResult, type WorkerContainerStats, type WorkerHost, type WorkerJob, type WorkerResult, type WorkerSessionOptions,
 } from './worker-backend-types.ts'
 
@@ -45,13 +46,14 @@ export {
   WORKER_OWNER_PID_NS_LABEL, WORKER_OWNER_START_TIME_LABEL, WORKER_POOL_INSTANCE_LABEL,
   astVerifyRequestSchema, astVerifyResultSchema, callGraphRequestSchema, callGraphResultSchema,
   callGraphSinkKindSchema, offlineScriptRequestSchema, offlineScriptResultSchema, sastEngineSchema, sastFindingSchema,
-  sastScanRequestSchema, sastScanResultSchema, sastSeveritySchema, verifyScriptRequestSchema, verifyScriptResultSchema,
-  workerOptionsSignature, WorkerOutputStreamError,
+  sastScanRequestSchema, sastScanResultSchema, sastSeveritySchema, shellExecRequestSchema, shellExecResultSchema,
+  verifyScriptRequestSchema, verifyScriptResultSchema, workerOptionsSignature, WorkerOutputStreamError,
 } from './worker-backend-types.ts'
 export type {
   AstVerifyRequest, AstVerifyResult, CallGraphRequest, CallGraphResult, DockerRunner, DoodScratchConfig, OfflineScriptRequest,
   OfflineScriptResult, PreparedReadableMount, PreparedReposMount, SastEngine, SastFinding, SastScanRequest, SastScanResult, SastSeverity,
-  StageReposLimits, VerifyScriptRequest, VerifyScriptResult, WorkerContainerStats, WorkerJob, WorkerResult, WorkerSessionOptions,
+  ShellExecRequest, ShellExecResult, StageReposLimits, VerifyScriptRequest, VerifyScriptResult, WorkerContainerStats, WorkerJob,
+  WorkerResult, WorkerSessionOptions,
 } from './worker-backend-types.ts'
 export type { InstalledLiveExitHooks, LiveExitHookOptions, LiveExitHookTarget } from './worker-backend-types.ts'
 export { DOCKER_VERIFY_MAX_CEILING, DOCKER_VERIFY_RAM_GB_PER_SLOT, DockerVerifySemaphore, formatWorkerFailure } from './worker-backend-docker.ts'
@@ -177,7 +179,17 @@ export const WORKER_SESSION_LABEL = sessionNamespace
 export interface WorkerSession extends Partial<AsyncDisposable> {
   readonly ptcHostDir?: string
   stage(name: string, content: string, signal: AbortSignal): Promise<string>
+  /**
+   * Legacy `just-bash` session `exec` (sliced command, staged `outputs`): kept ONLY for its existing callers until
+   * the Wave 3 cutover deletes them. Never route `KovoScanRuntime.sandbox.execBash` here — that is `shellExec`.
+   */
   exec(command: string, outputs: string[], signal: AbortSignal, timeoutMs?: number): Promise<WorkerResult>
+  /**
+   * Native `/bin/bash -c` on the worker rootfs (session `shell_exec`) over the existing stdio bridge (no `docker
+   * exec`; `docker-proxy EXEC=0` compatible). The sole backend of `KovoScanRuntime.sandbox.execBash`; output past
+   * `maxInlineBytes` spills to `outputPath` with head/tail + `totalBytes` (`spillTruncated` at the disk ceiling).
+   */
+  shellExec?(req: ShellExecRequest, signal: AbortSignal): Promise<ShellExecResult>
   analyze(tool: WorkerProtocol.AnalyzerName, args: Record<string, unknown>, signal: AbortSignal): Promise<Record<string, unknown>>
   sast(req: SastScanRequest, signal: AbortSignal): Promise<SastScanResult>
   runScript(req: OfflineScriptRequest, signal: AbortSignal): Promise<OfflineScriptResult>
