@@ -428,6 +428,7 @@ export function buildV9LiveSeam(session: LiveSeamSession, handoff: LiveSeamHando
             surface: exploreCatalog(), personaLedger, // `ctx.actions()` / `ctx.ids()` over host-known state
             capturedWireStore, // `ctx.captured()` / `ctx.replay()` over the run's Plane-1 vault
             hostMintLedger, // exploration canary mints share the run's authoritative ledger (as `submit_verify_script` does)
+            oobCustodySink: host.oobCustodySink, // SL2-01: K4 boundaries reach the run's late-OOB promotion drain
             entityFactory: entityFactory.port, // `ctx.setupVictim` (factory victim seed / list baseline)
             onSeamEvent: ev => onEvent(ev.name, `ExploreRpcServer recorded ${ev.count} exchange(s) via ${ev.op}`, { ...ev }),
           })

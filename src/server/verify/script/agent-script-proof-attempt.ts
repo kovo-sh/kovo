@@ -123,6 +123,7 @@ export function createAgentScriptAttemptOpener(
       ...(params.hostMintLedger ? { hostMintLedger: params.hostMintLedger } : {}),
       ...(params.findingSink ? { findingSink: params.findingSink } : {}),
       ...(params.exchangeRecorder ? { exchangeRecorder: params.exchangeRecorder } : {}),
+      ...(params.oobCustodySink ? { oobCustodySink: params.oobCustodySink } : {}),
       ...(params.capturedWireStore ? { capturedWireStore: params.capturedWireStore } : {}),
       ...(params.defaultVulnClass ? { defaultVulnClass: params.defaultVulnClass } : {}),
       ...(fsSentinel ? { fsSentinel } : {}),

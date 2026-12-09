@@ -854,6 +854,7 @@ export class Execution extends ExecutionScheduling {
         return h ? () => { this.claimRegistry.unregister(a.id, h.lease) } : null
       },
       priorQuarantine: r => [...this.reconPlanner.getQuarantinedOriginRecords(r).values()],
+      oobCustodySink: attestation => this.verifier.attestOobCustody(run.id, attestation),
     }
   }
 

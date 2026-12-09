@@ -85,6 +85,7 @@ const SEAM_COUNTERS = [
   'seam.lead.settled',
   'seam.lead.event_dropped',
   'finding.cvss_v31.calibrated',
+  'seam.oob_custody.unbound',
   ...C22_LLM_SEAM_COUNTERS,
   ...C29_C30_SWARM_SEAM_COUNTERS,
   ...C32_RBAC_SEAM_COUNTERS,
@@ -304,6 +305,7 @@ interface RunGraphBindings {
   readonly findingSink: unknown
   readonly exchangeRecorder: unknown
   readonly tenantCustodyLease: unknown
+  readonly oobCustodySink: unknown
 }
 
 /** The frozen, zero-optional per-run service graph built once by `composeRun`. */
@@ -331,6 +333,8 @@ export interface RunGraph<T extends RunGraphBindings> {
   readonly exchangeRecorder: T['exchangeRecorder']
   /** C20: the run's ONE per-tenant custody lease, held by every proof pass's `seed -> probe -> anon` window. */
   readonly tenantCustodyLease: T['tenantCustodyLease']
+  /** SL2-01: the run's ONE OOB custody sink (K4-confirmed boundaries -> the late-promotion drain). */
+  readonly oobCustodySink: T['oobCustodySink']
   /** C24 W0-A: the run's ONE Plane-1 lossless wire capture store (shared by browser, broker, and replay lanes). */
   readonly capturedWireVault: CapturedWireVaultPort
   readonly scope: RunScope
