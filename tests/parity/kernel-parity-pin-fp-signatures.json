@@ -138,6 +138,7 @@
     "w4a3-final-runners-neon-fp"
   ],
   "claims/boundary+impact+terminal_impact_unproven": [
+    "c42-w1-09-r305-trace-echo-victim-id-fp",
     "job-handle-stub-fp",
     "r3-14-claude-bypass-review-fp"
   ],
