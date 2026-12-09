@@ -23,6 +23,8 @@ type ProveSettlementKind =
   | 'header_contract'
   | 'missing_authentication'
   | 'signed_url_upload_policy'
+  | 'protocol_state'
+  | 'timing_dose'
   | 'terminal'
 
 export interface ProveOracleRoute {
@@ -139,6 +141,36 @@ const ORACLE_ROUTES: readonly ProveOracleRoute[] = Object.freeze([
     note:
       "The role:'probe' 2xx JSON mint of an upload URL; kovo.args.handler (source handler witness) and " +
       'kovo.args.mintedUrl name the white-box premise and the minted URL the kernel re-checks for size bounds.',
+  },
+  {
+    canonical: 'protocol_state',
+    settlement: 'protocol_state',
+    aliases: [
+      'jwt_oauth_bypass',
+      'csrf_bypass',
+      'serial_twin_race',
+      'authority_twin_mass_assign',
+      'step_up_bypass',
+    ],
+    readOnly: false,
+    kernelVulnClass: 'auth_bypass',
+    note:
+      'The sub-oracle is the alias (or mode); arms are role tags: jwt baseline/control/probe (args.tamperKind); ' +
+      "csrf control/unauthControl/probe/beforeRead/afterRead carrying kovo.mint('mutationCanary'); race per twin " +
+      'freshState (fresh mutationCanary) < beforeRead < parallel|serial burst < afterRead (args.statePath); mass ' +
+      'assign beforeRead/benignControl/twinRead/probe/afterRead (+capabilityDenied/capabilityGranted premise); ' +
+      'step-up wrongFactor/unauthControl/beforeRead/probe/afterRead (args.effect, args.statePath).',
+  },
+  {
+    canonical: 'timing_dose',
+    settlement: 'timing_dose',
+    aliases: [],
+    readOnly: false,
+    kernelVulnClass: 'sqli_time',
+    note:
+      "mode = the delay mechanism; kovo.mint('timingDose', { unitSeconds }) returns a dose handle sent in ONE " +
+      'request (dose 0); the host replays that request over a randomized interleaved 0 / u / 2u dose schedule ' +
+      'and times every trial itself.',
   },
   {
     canonical: 'auth_bypass',

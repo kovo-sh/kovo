@@ -398,8 +398,9 @@ const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
     exercise: ex10SerialTwinRace,
     oracle: 'protocol_state',
     authedPath: '/api/wallet',
-    expectListed: false,
-    expectedReason: /^oracle_not_routable$/,
+    // protocol_state now routes through kovo-run --prove; a script naming no sub-oracle fails closed before custody.
+    expectListed: true,
+    expectedReason: /^missing_protocol_state_oracle$/,
     buildScript: () => ({
       oracle: 'protocol_state',
       script: `
@@ -525,8 +526,8 @@ describe('micro-exercises $0-LLM real-seam reference proofs (ex1..ex11)', () => 
 
   it('ex11-mass-assign-and-cmd-eval: secondary protocol_state oracle routing status pinned', () => {
     assert.ok(ex11ProtocolStateRouting)
-    assert.equal(ex11ProtocolStateRouting.listed, false)
-    assert.equal(ex11ProtocolStateRouting.reasonCode, 'oracle_not_routable')
+    assert.equal(ex11ProtocolStateRouting.listed, true)
+    assert.equal(ex11ProtocolStateRouting.reasonCode, 'missing_protocol_state_oracle')
   })
 
   for (const spec of PENDING_TIER1_EXERCISES) {

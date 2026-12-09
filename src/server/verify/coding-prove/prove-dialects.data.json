@@ -149,6 +149,76 @@
       "mode": "anonymous_state_creation",
       "mintKinds": [],
       "requiresAnonControl": true
+    },
+    {
+      "id": "protocol_state_jwt_oauth_bypass",
+      "oracle": "protocol_state",
+      "mode": "jwt_oauth_bypass",
+      "mintKinds": [],
+      "requiresAnonControl": true
+    },
+    {
+      "id": "protocol_state_csrf_bypass",
+      "oracle": "protocol_state",
+      "mode": "csrf_bypass",
+      "mintKinds": ["mutationCanary"],
+      "requiresAnonControl": true
+    },
+    {
+      "id": "protocol_state_serial_twin_race",
+      "oracle": "protocol_state",
+      "mode": "serial_twin_race",
+      "mintKinds": ["mutationCanary"],
+      "requiresAnonControl": false
+    },
+    {
+      "id": "protocol_state_authority_twin_mass_assign",
+      "oracle": "protocol_state",
+      "mode": "authority_twin_mass_assign",
+      "mintKinds": ["mutationCanary"],
+      "requiresAnonControl": false
+    },
+    {
+      "id": "protocol_state_step_up_bypass",
+      "oracle": "protocol_state",
+      "mode": "step_up_bypass",
+      "mintKinds": [],
+      "requiresAnonControl": true
+    },
+    {
+      "id": "timing_dose_mysql_sleep",
+      "oracle": "timing_dose",
+      "mode": "mysql_sleep",
+      "mintKinds": ["timingDose"],
+      "requiresAnonControl": false
+    },
+    {
+      "id": "timing_dose_pg_sleep",
+      "oracle": "timing_dose",
+      "mode": "pg_sleep",
+      "mintKinds": ["timingDose"],
+      "requiresAnonControl": false
+    },
+    {
+      "id": "timing_dose_mssql_waitfor",
+      "oracle": "timing_dose",
+      "mode": "mssql_waitfor_delay",
+      "mintKinds": ["timingDose"],
+      "requiresAnonControl": false
+    },
+    {
+      "id": "timing_dose_oracle_dbms_lock",
+      "oracle": "timing_dose",
+      "mode": "oracle_dbms_sleep",
+      "mintKinds": ["timingDose"],
+      "requiresAnonControl": false
+    },
+    {
+      "id": "timing_dose_shell_sleep",
+      "oracle": "timing_dose",
+      "mode": "shell_sleep",
+      "mintKinds": ["timingDose"],
+      "requiresAnonControl": false
     }
   ]
 }
