@@ -11,7 +11,10 @@
  *     `closeRunSession` persists it in `reports.body.coverageSummary` (open rows = the `--resume-run` snapshot the
  *     next bridge re-owes);
  *   - `v9.option7.completed` (+ `seam.onComplete`) or `v9.option7.failed` (+ `seam.onError`) is emitted once; a failed
- *     run still reports the bridge's measured `brokerRefusals` / `engineCounters` (snapshotted before close).
+ *     run still reports the bridge's measured `brokerRefusals` / `engineCounters` (snapshotted before close);
+ *   - both events carry the measured per-role LLM cost (`roleCost`, `types.ts`: coordinator vs worker spend and cached
+ *     input shares; all-zero without an LLM port), and a run with no attested termination metric reports
+ *     `unknown_termination`, never `completed`.
  */
 import type { KovoEngine, KovoEngineResult } from '../../core/ports/kovo-scan-runtime.ts'
 import { isPreSwarmHandle } from '../engine-contracts.ts'
@@ -25,6 +28,13 @@ import {
   type SeamBridgeSnapshot,
   type SeamRuntimeBridge,
 } from './seam-runtime-bridge.ts'
+import {
+  createSwarmRoleMeter,
+  EMPTY_SWARM_ROLE_BREAKDOWN,
+  swarmRoleCostOf,
+  UNKNOWN_TERMINATION_REASON,
+  type SwarmRoleCost,
+} from './types.ts'
 
 export { buildCodingSwarmRuntimeFromSeam }
 
@@ -33,6 +43,7 @@ type SeamRunResult = Parameters<NonNullable<V9Option7ExecutionSeam['onComplete']
 interface EngineRunOutcome {
   readonly result: KovoEngineResult
   readonly snapshot: SeamBridgeSnapshot
+  readonly roleCost: SwarmRoleCost
 }
 
 /** Await the concurrent pre-swarm stage (never rejects); a crashed stage is rethrown so the run fails closed. */
@@ -70,6 +81,7 @@ async function closeSeamResources(seam: V9Option7ExecutionSeam, runId: string): 
 /** Failure diagnostics: the bridge snapshot taken BEFORE `close()` releases its per-run counters. */
 interface EngineFailureDiagnostics {
   snapshot: SeamBridgeSnapshot | null
+  roleCost: SwarmRoleCost
 }
 
 async function runEngineBody(
@@ -80,6 +92,7 @@ async function runEngineBody(
 ): Promise<EngineRunOutcome> {
   let bridge: SeamRuntimeBridge | null = null
   let preSwarmAwaited = false
+  const roleMeter = createSwarmRoleMeter()
   try {
     bridge = buildCodingSwarmRuntimeFromSeam(seam, run)
     if (!('llm' in bridge.runtime)) {
@@ -88,12 +101,15 @@ async function runEngineBody(
       const msg = `Kovo Swarm (${engine.id}) has no seam LLM port: deterministic floor only.`
       seam.storage.event(run.id, 'v9.option7.llm_unbound', msg, detail)
     }
-    const result = await engine.run(bridge.runtime, bridge.config)
+    const { llm } = bridge.runtime
+    const runtime = llm ? { ...bridge.runtime, llm: roleMeter.wrap(llm) } : bridge.runtime
+    const result = await engine.run(runtime, bridge.config)
     preSwarmAwaited = true
     await settlePreSwarm(seam, run.id)
-    return { result, snapshot: await bridge.close() }
+    return { result, snapshot: await bridge.close(), roleCost: roleMeter.snapshot() }
   } catch (err) {
     diag.snapshot = bridge?.snapshot() ?? null
+    diag.roleCost = roleMeter.snapshot()
     throw err
   } finally {
     // The concurrent stage must settle before the resources it shares close (it never rejects).
@@ -212,7 +228,7 @@ function emitCompleted(
       costUsd: m?.costUsd ?? result.spendUsd,
       tokens: m?.tokens ?? 0,
       elapsedMs: m?.elapsedMs ?? Date.now() - startedAt,
-      terminationReason: m?.terminationReason ?? 'completed',
+      terminationReason: m?.terminationReason ?? UNKNOWN_TERMINATION_REASON,
       turnsExecuted: projected.turnsExecuted,
       engineTurnsUsed: result.turnsUsed,
       repoDirResolved: Boolean(seam.v9RepoDir),
@@ -220,6 +236,7 @@ function emitCompleted(
       engineCounters: snapshot.counters,
       transcriptDurability: snapshot.transcriptDurability,
       coverage: snapshot.coverage,
+      roleCost: outcome.roleCost,
       swarm: projectSwarmRunMetrics(projected.swarm),
     },
   )
@@ -236,7 +253,10 @@ export async function runCodingSwarmOnSeam(
   engine: KovoEngine = codingSwarmEngine,
 ): Promise<boolean> {
   const startedAt = Date.now()
-  const diag: EngineFailureDiagnostics = { snapshot: null }
+  const diag: EngineFailureDiagnostics = {
+    snapshot: null,
+    roleCost: swarmRoleCostOf(EMPTY_SWARM_ROLE_BREAKDOWN),
+  }
   try {
     const outcome = await runEngineBody(engine, seam, run, diag)
     const projected = projectSeamRunResult(run.id, engine, outcome)
@@ -261,6 +281,7 @@ export async function runCodingSwarmOnSeam(
         engineCounters: diag.snapshot?.counters ?? {},
         transcriptDurability: diag.snapshot?.transcriptDurability ?? null,
         coverage: diag.snapshot?.coverage ?? null,
+        roleCost: diag.roleCost,
       },
     )
     seam.onError?.(err)

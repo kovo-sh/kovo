@@ -9,8 +9,9 @@
  *        [--dry-run] [--local] [--out <json>] [--health-path <path>] [--restart-hook <shell cmd>]
  *        [--timeout-sec <n> | --cell-timeout-sec <n>] [--record-cassettes <dir> | --playback-cassettes <dir>]
  *
- * Engines: `default` (the production engine via `kovo-bench`) plus quarantined experiments, each resolved by one slug
- * (or a short swarm alias, `lib/swarm-engine-aliases.ts`) through `src/server/experiments/registry.ts` (never composed).
+ * Engines: `default` (the production engine via `kovo-bench`; `--no-llm` races `--mode no-llm`, `--budget-usd` always
+ * forwarded) plus quarantined experiments, each resolved by one slug (or a short swarm alias, incl. the single-lane
+ * `solo` baseline: `lib/arena-engine-arms.ts`) through `src/server/experiments/registry.ts` (never composed).
  * Every experiment dir is validated by `scripts/check-experiments.ts` first and its inventory (count/ageDays/loc) is printed.
  * Placement: every app / twin runs on its topology home node (`scripts/lib/warm-farm-topology.mjs`); `--local`
  * runs on this host instead. `--budget` is the USD cap per (engine, target) cell.
@@ -38,6 +39,7 @@
  * `TWIN_CELL_FAILED` turn the `WINNER:` line into `INCONCLUSIVE (FAIRNESS_VIOLATION: ...)`.
  * LLM cassettes (`lib/arena-cassette.mts`): every cell records to / replays `$0` (Synth-LLM SSE replay lane) from
  * `<dir>/<engine>__<target>.jsonl`; cells carry `cassetteMode` + `cassettePath` (+ playback `cassetteTelemetry`).
+ * Role cost: in-process cells carry `roleCost` (coordinator vs worker USD + cached-input shares), printed per engine.
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -51,6 +53,11 @@ import type {
   RuntimeWireTemplate,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import {
+  createSwarmRoleMeter,
+  type SwarmRoleCost,
+} from '../src/server/engine/coding-swarm/types.ts'
+import * as arms from './lib/arena-engine-arms.ts'
 import { createArenaCellTick } from './lib/arena-cell-tick.ts'
 import { openArenaCellCassette, resolveArenaCassetteMode } from './lib/arena-cassette.mts'
 import type { CellHostStop } from './lib/arena-host-coverage.ts'
@@ -88,9 +95,7 @@ import {
   registerExperimentEngine,
   resolveExperimentEngine,
 } from '../src/server/experiments/registry.ts'
-import { codingSwarmEngine } from '../src/server/engine/coding-swarm/minimal-engine.ts'
 import { formatExperimentsReport, validateExperimentsDir } from './check-experiments.ts'
-import { resolveEngineAlias } from './lib/swarm-engine-aliases.ts'
 import {
   evaluateSmokeLiveness,
   parseSmokeArgs,
@@ -111,21 +116,8 @@ const { runCellTeardown, settleOrStrand } = arenaStop
 
 export const DEFAULT_ENGINE_ID = 'default'
 
-// The graduated production coding swarm keeps its arena slug so it still races the remaining challengers in-process
-// (the registry only admits `experimental` arms; the engine itself is the production `codingSwarmEngine`).
-registerExperimentEngine(
-  {
-    id: codingSwarmEngine.id,
-    owner: 'c38-cutover',
-    createdAt: '2026-12-08T00:00:00Z',
-    hypothesis:
-      'Graduated (C38 W3): the production coding swarm, raced in-process against challengers.',
-    winMetric: 'kernel-confirmed findings per USD at 0 clean-twin FP',
-    killCriterion: 'any clean-twin FP',
-    status: 'graduating',
-  },
-  Object.freeze({ id: codingSwarmEngine.id, experimental: true, run: codingSwarmEngine.run }),
-)
+// The graduated production coding swarm keeps its arena slug (and the `solo` single-lane baseline races beside it).
+arms.registerArenaSwarmArms()
 const DEFAULT_BUDGET_USD = 4
 const ROOT = resolve(fileURLToPath(import.meta.url), '../..')
 
@@ -214,7 +206,7 @@ export function parseArenaArgs(argv: readonly string[]): ArenaOptions {
       if (v === undefined || v.startsWith('--')) throw new ArenaUsageError(`${a} needs a value`)
       return v
     }
-    if (a === '--engines') opts.engines = csv(val()).map(resolveEngineAlias)
+    if (a === '--engines') opts.engines = csv(val()).map(arms.resolveArenaEngineSelector)
     else if (a === '--apps') opts.apps = csv(val())
     else if (a === '--twins') opts.twins = csv(val())
     else if (a === '--budget') opts.budgetUsd = Number(val())
@@ -368,18 +360,7 @@ export function buildArenaPlan(
       budgetUsd: opts.budgetUsd,
       benchCmd: experimental.has(engineId)
         ? null
-        : [
-            'kovo-bench',
-            'run',
-            '--suite',
-            'mechanism-kit',
-            '--target',
-            t,
-            '--mode',
-            'agentic',
-            ...(opts.profileFilter ? ['--profile-filter', opts.profileFilter] : []),
-            ...(opts.cassette.dir ? [`--${opts.cassette.mode}-cassettes`, opts.cassette.dir] : []),
-          ],
+        : arms.defaultBenchCommand({ ...opts, target: t }),
     })),
   )
 }
@@ -442,6 +423,8 @@ export type ArenaCellResult = ArenaCellOutcome & {
   readonly telemetry: ArenaCellTelemetry
   /** Teardown failures (dispose / transcript close / surface removal) recorded without discarding the result. */
   readonly teardownErrors: readonly string[]
+  /** Measured per-role LLM cost (all-zero when the cell bound no LLM port). */
+  readonly roleCost: SwarmRoleCost
 }
 
 /** A failed in-process cell, carrying its own teardown failures so the race records both. */
@@ -489,6 +472,7 @@ export async function runExperimentStep(
     origins: [url],
     secrets,
   })
+  const roleMeter = createSwarmRoleMeter() // per-cell coordinator vs worker LLM cost (observing decorator)
   // Any binding failure before the cell's teardown list owns it still stops the cassette's replay listener.
   const bound = await (async () => {
     try {
@@ -518,7 +502,8 @@ export async function runExperimentStep(
       // The projection lives in a per-cell temp dir (never inside `--repo-dir`) removed once the runtime is disposed.
       const surfaceDir = mkdtempSync(join(tmpdir(), 'kovo-arena-surface-'))
       const refused = countConnRefused(rt.broker)
-      const cellRt = tick.start({ ...rt, broker: refused.broker, llm: cassette.wrap(rt.llm) })
+      const llm = cassette.wrap(rt.llm)
+      const cellRt = tick.start({ ...rt, broker: refused.broker, llm: llm && roleMeter.wrap(llm) })
       return { tick, transcriptRoot, repoShell, transcript, rt, surfaceDir, refused, cellRt }
     } catch (err) {
       await cassette.close()
@@ -593,6 +578,7 @@ export async function runExperimentStep(
     ...result,
     ...stop,
     connRefused: refused.count(),
+    roleCost: roleMeter.snapshot(),
     ...cassetteSummary,
     engineId: step.engineId,
     target: step.target,
@@ -784,6 +770,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     const interrupted = raceStop.interrupted()
     const { rows, fairness } = checkpoint(!interrupted)
     console.log(formatArenaScorecard(rows, fairness, interrupted))
+    console.log(arms.formatRoleCostLines(arms.buildRoleCostRows(results)).join('\n'))
     return interrupted ? 1 : arenaExitCode(rows, fairness)
   } catch (err) {
     console.error(`arena-race: ${(err as Error).message}`)
