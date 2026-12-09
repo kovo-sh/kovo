@@ -7,7 +7,10 @@ import { test } from 'node:test'
 import { createArenaRaceStop, type ArenaStopRuntime } from '../scripts/lib/arena-graceful-stop.ts'
 import { atomicWriteJsonSync } from '../scripts/lib/atomic-json.mts'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
-import type { KovoEngineResult, ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import type {
+  KovoEngineResult,
+  ProofScriptInput,
+} from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
 import { CodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 
@@ -17,16 +20,21 @@ const proof = { oracle, script: '', hypothesis: 'confirmed' }
 const rejectedProof = { ...proof, hypothesis: 'rejected' }
 
 // Stub only the verdict boundary. Both production kernel ports still account for the returned verdicts.
-async function settleScript(input: ProofScriptInput): ReturnType<CodingProveHost['runProofScriptDecisive']> {
+async function settleScript(
+  input: ProofScriptInput,
+): ReturnType<CodingProveHost['runProofScriptDecisive']> {
   return {
     probeExchangeId: null,
-    outcome: input.hypothesis === 'confirmed'
-      ? {
-          confirmed: true, oracle, round: 2,
-          receipt: { round2: { exchangeIds: ['script-ref'] } },
-          receiptId: 'run:script-ref',
-        }
-      : { confirmed: false, oracle, round: 1, reasonCode: 'negative_control' },
+    outcome:
+      input.hypothesis === 'confirmed'
+        ? {
+            confirmed: true,
+            oracle,
+            round: 2,
+            receipt: { round2: { exchangeIds: ['script-ref'] } },
+            receiptId: 'run:script-ref',
+          }
+        : { confirmed: false, oracle, round: 1, reasonCode: 'negative_control' },
   }
 }
 
@@ -70,7 +78,11 @@ test('signal stop counts final seam verdicts once, including a separate direct p
     {
       runId: 'run',
       seam: {
-        storage: { event() {}, listEndpoints: () => [], run: id => ({ id, approvedPersonaIds: [] }) },
+        storage: {
+          event() {},
+          listEndpoints: () => [],
+          run: id => ({ id, approvedPersonaIds: [] }),
+        },
         hostRolePremises: [],
         swarmRuntime: {
           verifyFinding: async ({ exchangeIds }) => {
@@ -91,14 +103,18 @@ test('signal stop counts final seam verdicts once, including a separate direct p
       },
       bump: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
     },
-    async () => { throw new Error('Unexpected network request') },
+    async () => {
+      throw new Error('Unexpected network request')
+    },
     [target],
     [],
   )
   const runtime: ArenaStopRuntime = {
     allowedOrigins: [target],
     broker: {
-      async send() { throw new Error('Unexpected network request') },
+      async send() {
+        throw new Error('Unexpected network request')
+      },
       factLogCount: () => 0,
     },
     kernel,

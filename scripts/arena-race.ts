@@ -757,7 +757,8 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
         run: async () => (s.benchCmd !== null ? runStep(s) : runExperimentStep(s, opts, raceStop)),
         connRefusedOf: cell => cell.connRefused ?? 0,
         keepAttempt: o =>
-          'value' in o && (o.value.stopReason === 'signal' || (cleanTwin && o.value.confirmedCount > 0)),
+          'value' in o &&
+          (o.value.stopReason === 'signal' || (cleanTwin && o.value.confirmedCount > 0)),
       })
       for (const n of guarded.notes) {
         console.error(`[arena-race] ${s.engineId}@${s.target}: ${n}`)

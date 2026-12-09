@@ -944,7 +944,11 @@ function createRuntimeKernelPort(deps: {
       bump('kernel.prove_calls')
       // The host settles directly, bypassing the public prove() counter path.
       const outcome = await proveHost.runProofScript(input)
-      bump(outcome.confirmed ? 'kernel.confirmed' : `kernel.rejected.${outcome.reasonCode ?? 'kernel_rejected'}`)
+      bump(
+        outcome.confirmed
+          ? 'kernel.confirmed'
+          : `kernel.rejected.${outcome.reasonCode ?? 'kernel_rejected'}`,
+      )
       return outcome
     },
     // Zero-custody explore round (`kovo.round === 0`): never settles, never reaches the kernel or a finding.

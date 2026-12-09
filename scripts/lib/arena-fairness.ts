@@ -132,9 +132,7 @@ export function isPrematureNonBudgetStop(cell: CellStopAccounting): boolean {
   const verdict = verifyHostCoverageSummary(cell)
   if (verdict !== 'absent') return verdict === 'premature'
   return (
-    !isExpectedStop(cell.stopReason) &&
-    cell.spendUsd < cell.budgetUsd &&
-    cell.confirmedCount === 0
+    !isExpectedStop(cell.stopReason) && cell.spendUsd < cell.budgetUsd && cell.confirmedCount === 0
   )
 }
 

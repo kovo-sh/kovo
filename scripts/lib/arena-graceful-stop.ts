@@ -55,7 +55,8 @@ export function checkpointArenaRace(
 ) {
   const rows = buildScoreRows(snapshot.results, twins)
   const fairness = evaluateArenaFairness(snapshot.results, twins)
-  if (path) atomicWriteJsonSync(path, { schema: 'kovo-arena-result/v1', ...snapshot, rows, fairness })
+  if (path)
+    atomicWriteJsonSync(path, { schema: 'kovo-arena-result/v1', ...snapshot, rows, fairness })
   return { rows, fairness }
 }
 
@@ -341,7 +342,9 @@ export function createArenaRaceStop(proc: StopProcess = process): ArenaRaceStop 
       const label = `${step.engineId}@${step.target}`
       const exchangeMetrics = observeCellExchanges(rt)
       /** Set only when the stop (not the engine) settled the run: a deadline firing after the engine returned is moot. */
-      let stopped: { readonly reason: ArenaStopReason; readonly counters: Readonly<Record<string, number>> } | undefined
+      let stopped:
+        | { readonly reason: ArenaStopReason; readonly counters: Readonly<Record<string, number>> }
+        | undefined
       return {
         run: work =>
           raceCellStop(work, ctl.signal, label, () => {
