@@ -5,7 +5,7 @@
 import { describe, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -97,7 +97,92 @@ function setup(t: TestContext) {
   return { repo, aux, base, git, commit, run, queue, queueFile, stub, stubCalls }
 }
 
+function installCodexStub(env: ReturnType<typeof setup>) {
+  const bin = join(env.aux, 'bin')
+  mkdirSync(bin)
+  const cmd = join(bin, 'codex')
+  writeFileSync(cmd, `#!/usr/bin/env node
+const fs = require('node:fs')
+fs.writeFileSync(process.env.CODEX_CALL, JSON.stringify({ argv: process.argv.slice(2), prompt: fs.readFileSync(0, 'utf8') }))
+if (process.env.CODEX_FAIL === '1') process.exit(42)
+const findings = process.env.CODEX_P0 === '1'
+  ? [{ severity: 'P0', ruleId: 'R1', file: 'src/feature.ts', line: 1, proof: 'stub seam defect' }] : []
+console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: JSON.stringify({
+  verdict: findings.length ? 'BLOCK' : 'PASS', findings,
+}) } }))
+console.log(JSON.stringify({ type: 'turn.completed', usage: {} }))
+`)
+  chmodSync(cmd, 0o755)
+  return { bin, call: join(env.aux, 'codex-call.json') }
+}
+
+function runRush(env: ReturnType<typeof setup>, bin: string, call: string, extraEnv: Record<string, string> = {}) {
+  const r = spawnSync(process.execPath,
+    [SCRIPT, '--base', env.base, '--cwd', env.repo, '--queue-file', env.queueFile, '--json'], {
+      encoding: 'utf8', env: { ...GIT_ENV, KOVO_RUSH_MODE: '1', KOVO_OPUS_REVIEW_CMD: `node ${env.stub}`,
+        STUB_MODE: 'pass', STUB_CALLS: join(env.aux, 'calls.txt'), CODEX_CALL: call,
+        PATH: `${bin}:${process.env.PATH}`, ...extraEnv },
+    })
+  return { code: r.status, out: JSON.parse(r.stdout.trim()), stderr: r.stderr }
+}
+
 describe('opus-diff-review CLI', () => {
+  test('rush non-kernel review uses read-only sol-fast flags and parses PASS and P0', (t) => {
+    const env = setup(t)
+    env.commit({ 'src/feature.ts': 'export const f = 1\n' }, 'feature')
+    const { bin, call } = installCodexStub(env)
+    for (const [p0, verdict, code] of [['0', 'PASS', 0], ['1', 'BLOCK', 1]] as const) {
+      const r = runRush(env, bin, call, { CODEX_P0: p0 })
+      assert.equal(r.code, code, r.stderr)
+      assert.equal(r.out.verdict, verdict)
+      assert.equal(r.out.reviewerModel, 'sol-fast')
+      assert.equal(r.out.blocking.length, p0 === '1' ? 1 : 0)
+      const invocation = JSON.parse(readFileSync(call, 'utf8'))
+      const args: string[] = invocation.argv
+      assert.deepEqual(args.slice(0, 4), ['exec', '--ephemeral', '--skip-git-repo-check', '--json'])
+      assert.deepEqual(args.slice(args.indexOf('-m'), args.indexOf('-m') + 2), ['-m', 'gpt-6.2-sol'])
+      assert.ok(args.includes('service_tier="fast"'))
+      assert.ok(args.includes('model_reasoning_effort="high"'))
+      assert.deepEqual(args.slice(args.indexOf('--sandbox'), args.indexOf('--sandbox') + 2), ['--sandbox', 'read-only'])
+      assert.match(invocation.prompt, /Rules \(report a finding only/)
+    }
+    assert.deepEqual(env.stubCalls(), [])
+  })
+
+  test('rush kernel-manifest diff pins fresh opus and never invokes codex', (t) => {
+    const env = setup(t)
+    env.commit({ 'src/server/composite-receipt.ts': 'export const receipt = 1\n' }, 'kernel')
+    const { bin, call } = installCodexStub(env)
+    const r = runRush(env, bin, call)
+    assert.equal(r.code, 0, r.stderr)
+    assert.equal(r.out.verdict, 'PASS')
+    assert.equal(r.out.reviewerModel, 'opus')
+    assert.match(r.stderr, /kernel-manifest diff detected — pinning fresh opus/)
+    assert.equal(existsSync(call), false)
+    assert.deepEqual(env.stubCalls(), ['pass 1/1'])
+  })
+
+  test('sol-fast failure falls back to opus for this review', (t) => {
+    const env = setup(t)
+    env.commit({ 'src/feature.ts': 'export const f = 1\n' }, 'feature')
+    const { bin, call } = installCodexStub(env)
+    const r = runRush(env, bin, call, { CODEX_FAIL: '1' })
+    assert.equal(r.code, 0, r.stderr)
+    assert.equal(r.out.reviewerModel, 'opus')
+    assert.match(r.stderr, /falling back to fresh opus/)
+    assert.equal(existsSync(call), true)
+    assert.deepEqual(env.stubCalls(), ['pass 1/1'])
+    const retry = runRush(env, bin, call)
+    assert.equal(retry.code, 0, retry.stderr)
+    assert.equal(retry.out.reviewerModel, 'sol-fast', 'fallback is not sticky')
+    assert.deepEqual(env.stubCalls(), ['pass 1/1'])
+  })
+
+  test('--model validates both reviewer selections', () => {
+    assert.equal(odr.parseArgs(['--base', 'sha', '--model', 'sol-fast']).model, 'sol-fast')
+    assert.equal(odr.parseArgs(['--base', 'sha']).model, 'opus')
+    assert.throws(() => odr.parseArgs(['--base', 'sha', '--model', 'other']), /--model must be opus or sol-fast/)
+  })
   test('pure test/docs diff fast-skips without invoking the reviewer', (t) => {
     const env = setup(t)
     env.commit({ 'tests/x.test.ts': 'test\n', 'docs/a.md': 'doc\n', 'scripts/README.md': 'doc\n', 'scripts/baseline.json': '{}\n' }, 'tests + docs')
@@ -515,6 +600,19 @@ describe('merge-batch parallel Opus review', () => {
   const run = (env: ReturnType<typeof setup>, branches: string[], deps: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) =>
     mb.runMergeBatch({ repo: env.repo, branches, base: 'main', remoteGate: 'off', stateDir: join(env.aux, 'state'), ...extra },
       { kernelReview: () => ({ ok: true }), skipSync: true, gate: async () => ({ ok: true, host: 'mock' }), ...deps })
+
+  test('rush review selection is passed to the reviewer and labeled in the merge result', async (t) => {
+    assert.equal(mb.parseArgs(['a', '--review-model', 'sol-fast']).reviewModel, 'sol-fast')
+    assert.throws(() => mb.parseArgs(['a', '--review-model', 'unknown']), /--review-model/)
+    const env = branchRepo(t, { a: { 'src/a.ts': 'export const a = 1\n' } })
+    let selected = ''
+    const s = await run(env, ['a'], { opusReview: ({ reviewModel }: { reviewModel: string }) => {
+      selected = reviewModel
+      return { verdict: 'PASS', findings: [], reviewerModel: 'sol-fast' }
+    } }, { reviewModel: 'sol-fast' })
+    assert.equal(selected, 'sol-fast')
+    assert.match(s.results[0].note, /review=sol-fast:PASS/)
+  })
 
   test('P0 ejects ONLY the blamed branch; the clean sibling still lands', async (t) => {
     const env = branchRepo(t, { good: { 'src/good.ts': 'export const g = 1\n' }, bad: { 'src/bad.ts': 'export const b = 1\n' } })
