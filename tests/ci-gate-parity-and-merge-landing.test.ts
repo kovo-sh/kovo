@@ -1,5 +1,5 @@
 /**
- * SL4 fix stream 6 Rung-1 guard (<5s, hermetic temp repos + PATH shims, real processes):
+ * CI <-> worker-gate static parity + merge-batch landing Rung-1 guard (<5s; temp repos, PATH shims, real processes):
  *   1. `run-static-checks.ts --resolve-ci-base` / `--require` (the single-source CI static-ratchet entry);
  *   2. run-fast-tests.sh quarantine-cap base: `main` -> `origin/main` -> fail closed (never HEAD vs HEAD);
  *   3. worker-gate.sh `--full`: reverify-v5.sh is retried without newgrp ONLY when newgrp cannot run;
@@ -74,59 +74,55 @@ function run(cmd: string, args: string[], cwd: string, env: NodeJS.ProcessEnv = 
 }
 
 // Independent temp repos / state dirs per test: run every group concurrently to stay inside the Rung-1 budget.
-describe('SL4-6 fix stream 6 Rung-1 guard', { concurrency: true }, () => {
-  describe(
-    'SL4-6 #1 single-source static runner: CI base + mandatory floor',
-    { concurrency: true },
-    () => {
-      test('--resolve-ci-base: event SHA, all-zero / pruned before -> HEAD~1, neither -> exit 2', t => {
-        const { repo, commit } = makeRepo(t)
-        const c1 = commit({ 'a.txt': '1' }, 'c1')
-        const c2 = commit({ 'a.txt': '2' }, 'c2')
-        commit({ 'a.txt': '3' }, 'c3')
-        const resolveBase = (base: string) =>
-          run(process.execPath, [RUNNER, '--resolve-ci-base', base], repo)
-        assert.equal(resolveBase(c1).stdout, `KOVO_GATE_BASE_REF=${c1}\n`)
-        assert.equal(resolveBase('0'.repeat(40)).stdout, `KOVO_GATE_BASE_REF=${c2}\n`)
-        assert.equal(resolveBase('').stdout, `KOVO_GATE_BASE_REF=${c2}\n`)
-        assert.equal(resolveBase('deadbeef'.repeat(5)).stdout, `KOVO_GATE_BASE_REF=${c2}\n`)
+describe('CI gate parity + merge-batch landing guard', { concurrency: true }, () => {
+  describe('single-source static runner: CI base + mandatory floor', { concurrency: true }, () => {
+    test('--resolve-ci-base: event SHA, all-zero / pruned before -> HEAD~1, neither -> exit 2', t => {
+      const { repo, commit } = makeRepo(t)
+      const c1 = commit({ 'a.txt': '1' }, 'c1')
+      const c2 = commit({ 'a.txt': '2' }, 'c2')
+      commit({ 'a.txt': '3' }, 'c3')
+      const resolveBase = (base: string) =>
+        run(process.execPath, [RUNNER, '--resolve-ci-base', base], repo)
+      assert.equal(resolveBase(c1).stdout, `KOVO_GATE_BASE_REF=${c1}\n`)
+      assert.equal(resolveBase('0'.repeat(40)).stdout, `KOVO_GATE_BASE_REF=${c2}\n`)
+      assert.equal(resolveBase('').stdout, `KOVO_GATE_BASE_REF=${c2}\n`)
+      assert.equal(resolveBase('deadbeef'.repeat(5)).stdout, `KOVO_GATE_BASE_REF=${c2}\n`)
 
-        const lone = makeRepo(t)
-        lone.commit({ 'a.txt': '1' }, 'root')
-        const r = run(process.execPath, [RUNNER, '--resolve-ci-base', '0'.repeat(40)], lone.repo)
-        assert.equal(r.code, 2, r.out)
-        assert.equal(r.stdout, '', 'no base line may reach $GITHUB_ENV when resolution fails')
-        assert.match(r.out, /cannot resolve a static-check base/)
-      })
+      const lone = makeRepo(t)
+      lone.commit({ 'a.txt': '1' }, 'root')
+      const r = run(process.execPath, [RUNNER, '--resolve-ci-base', '0'.repeat(40)], lone.repo)
+      assert.equal(r.code, 2, r.out)
+      assert.equal(r.stdout, '', 'no base line may reach $GITHUB_ENV when resolution fails')
+      assert.match(r.out, /cannot resolve a static-check base/)
+    })
 
-      test('--require fails closed (exit 2) when the registry stops declaring a mandatory check', t => {
-        const dir = tempDir(t, 'specs')
-        mkdirSync(join(dir, 'scripts'))
-        writeFileSync(join(dir, 'scripts/check-ok.mjs'), "console.log('ok-ran')\n")
-        writeFileSync(
-          join(dir, 'specs.tsv'),
-          'ok check\tnode\tscripts/check-ok.mjs\t--base\tabc123\n',
+    test('--require fails closed (exit 2) when the registry stops declaring a mandatory check', t => {
+      const dir = tempDir(t, 'specs')
+      mkdirSync(join(dir, 'scripts'))
+      writeFileSync(join(dir, 'scripts/check-ok.mjs'), "console.log('ok-ran')\n")
+      writeFileSync(
+        join(dir, 'specs.tsv'),
+        'ok check\tnode\tscripts/check-ok.mjs\t--base\tabc123\n',
+      )
+      const runner = (...req: string[]) =>
+        run(
+          process.execPath,
+          [RUNNER, '--specs', 'specs.tsv', ...req.flatMap(r => ['--require', r])],
+          dir,
         )
-        const runner = (...req: string[]) =>
-          run(
-            process.execPath,
-            [RUNNER, '--specs', 'specs.tsv', ...req.flatMap(r => ['--require', r])],
-            dir,
-          )
-        const pass = runner('node scripts/check-ok.mjs --base')
-        assert.equal(pass.code, 0, pass.out)
-        assert.match(pass.out, /ok-ran/)
-        for (const missing of ['node scripts/check-ok.mjs --bas', 'node scripts/check-gone.ts']) {
-          const r = runner('node scripts/check-ok.mjs', missing)
-          assert.equal(r.code, 2, r.out)
-          assert.match(r.out, /--require: registry no longer declares/)
-          assert.doesNotMatch(r.out, /ok-ran/, 'a broken floor must abort before any check runs')
-        }
-      })
-    },
-  )
+      const pass = runner('node scripts/check-ok.mjs --base')
+      assert.equal(pass.code, 0, pass.out)
+      assert.match(pass.out, /ok-ran/)
+      for (const missing of ['node scripts/check-ok.mjs --bas', 'node scripts/check-gone.ts']) {
+        const r = runner('node scripts/check-ok.mjs', missing)
+        assert.equal(r.code, 2, r.out)
+        assert.match(r.out, /--require: registry no longer declares/)
+        assert.doesNotMatch(r.out, /ok-ran/, 'a broken floor must abort before any check runs')
+      }
+    })
+  })
 
-  describe('SL4-6 #2 run-fast-tests.sh quarantine-cap base fallback', { concurrency: true }, () => {
+  describe('run-fast-tests.sh quarantine-cap base fallback', { concurrency: true }, () => {
     function fastTestRepo(t: TestContext) {
       const env = makeRepo(t, 'trunk')
       mkdirSync(join(env.repo, 'scripts'))
@@ -184,7 +180,7 @@ describe('SL4-6 fix stream 6 Rung-1 guard', { concurrency: true }, () => {
   })
 
   describe(
-    'SL4-6 #3 worker-gate.sh --full: newgrp fallback only when newgrp cannot run',
+    'worker-gate.sh --full: newgrp fallback only when newgrp cannot run',
     { concurrency: true },
     () => {
       const gateSrc = readFileSync(join(REPO_ROOT, 'scripts/worker-gate.sh'), 'utf8')
@@ -257,7 +253,7 @@ describe('SL4-6 fix stream 6 Rung-1 guard', { concurrency: true }, () => {
   )
 
   describe(
-    'SL4-6 #4/#5 merge-batch landing parity + flock-held merge-gate stamp',
+    'merge-batch landing parity + flock-held merge-gate stamp',
     { concurrency: true },
     () => {
       function batchRepo(t: TestContext) {
@@ -320,7 +316,7 @@ describe('SL4-6 fix stream 6 Rung-1 guard', { concurrency: true }, () => {
       const fidelityTest = (pass: boolean) =>
         `import test from 'node:test'\ntest('fidelity', () => { if (${!pass}) throw new Error('boundary drift') })\n`
 
-      test('#4 a failing Docker boundary fidelity suite blocks the landing (base untouched)', t => {
+      test('a failing Docker boundary fidelity suite blocks the landing (base untouched)', t => {
         const env = batchRepo(t)
         const before = env.git('rev-parse', 'main')
         env.git('checkout', '-q', '-b', 'feat')
@@ -343,7 +339,7 @@ describe('SL4-6 fix stream 6 Rung-1 guard', { concurrency: true }, () => {
         assert.equal(env.git('rev-parse', 'main'), before)
       })
 
-      test('#4 a passing fidelity suite lands with the merge-gate PASS stamp', t => {
+      test('a passing fidelity suite lands with the merge-gate PASS stamp', t => {
         const env = batchRepo(t)
         env.git('checkout', '-q', '-b', 'feat')
         const tip = env.commit(
@@ -364,7 +360,7 @@ describe('SL4-6 fix stream 6 Rung-1 guard', { concurrency: true }, () => {
         )
       })
 
-      test('#4 --integration runs the early Layer-1 flip gate on an engine diff before landing', t => {
+      test('--integration runs the early Layer-1 flip gate on an engine diff before landing', t => {
         const env = batchRepo(t)
         const before = env.git('rev-parse', 'main')
         env.git('checkout', '-q', '-b', 'feat')
@@ -388,7 +384,7 @@ describe('SL4-6 fix stream 6 Rung-1 guard', { concurrency: true }, () => {
         assert.equal(landed.summary.results[0]!.status, 'MERGED', landed.out)
       })
 
-      test('#5 a concurrent merge-gate note writer -> FF_FAILED stamp_failed, base never moves', t => {
+      test('a concurrent merge-gate note writer -> FF_FAILED stamp_failed, base never moves', t => {
         const env = batchRepo(t)
         const before = env.git('rev-parse', 'main')
         env.git('checkout', '-q', '-b', 'feat')

@@ -6,7 +6,7 @@
  * on a non-expired ticketed allowlist. Prevents check scripts from landing unwired and going
  * silently red without blocking merges.
  *
- * SL4-6 parity: CI and `worker-gate.sh` run the SAME static registry. verify.yml must invoke
+ * CI parity: CI and `worker-gate.sh` run the SAME static registry. verify.yml must invoke
  * `scripts/run-static-checks.ts --from-gate` (the gate's `--print-static-checks` list), must never
  * re-list a registry check inline (drift), and every gate phase outside the registry (unwired,
  * strict-scope job) is mirrored in CI command-for-command.
@@ -156,7 +156,7 @@ describe('R3-09 Gate Registry: every scripts/check-*.ts is wired into worker-gat
   })
 })
 
-describe('SL4-6 CI <-> worker-gate.sh static-check parity (single-source registry)', () => {
+describe('CI <-> worker-gate.sh static-check parity (single-source registry)', () => {
   const verifyYml = readFileSync(VERIFY_YML_PATH, 'utf8')
   const staticJob = staticJobBlock(verifyYml)
   const registry = gateRegistry()
