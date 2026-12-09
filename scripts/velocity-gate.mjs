@@ -4,7 +4,7 @@
  *
  * Reads ONLY structured local telemetry over a trailing window and never prints raw log bodies:
  *   1. merge_median_sec      median `elapsed=<n>s` of recent `merge-stream:` status lines (>= 3 samples, > 75s)
- *   2. merge_bounce_rate     GATE_FAILED|BASE_MOVED|CONFLICT / (those + PASS) (>= 4 samples, > 0.20)
+ *   2. merge_bounce_rate     counted bounce statuses / (those + PASS) (>= 4 samples, > 0.20)
  *   3. red_lock_stall_min    minutes main-red.lock has been held (+ GHA timed_out minutes unless --skip-gh) (> 10)
  *   4. pool_saturation_rate  worker logs showing POOL_WAIT|POOL_FLOOR / worker logs (>= 4 samples, > 0.30)
  *   5. slow_fast_test_sec    max per-file seconds in fast-test-timings.json, minus `// @isolated` files,
@@ -19,6 +19,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { BOUNCE_STATUSES, isMergeStatus, MERGE_STATUS } from './lib/merge-status.mts'
 
 export const THRESHOLDS = Object.freeze({
   merge_median_sec: 75,
@@ -32,7 +33,6 @@ const MIN_SAMPLES = Object.freeze({
   merge_bounce_rate: 4,
   pool_saturation_rate: 4,
 })
-const BOUNCE_STATUSES = new Set(['GATE_FAILED', 'BASE_MOVED', 'CONFLICT'])
 const STATUS_RE = /^merge-stream: ([A-Z_]+)\b.*\belapsed=(\d+)s/
 const POOL_RE = /\bPOOL_(?:WAIT|FLOOR)\b/
 const ISOLATED_RE = /^\s*\/\/\s*@isolated\b/m
@@ -81,7 +81,8 @@ function mergeSamples(dir, since) {
   for (const file of recentFiles(dir, since)) {
     const lines = readText(file).split('\n')
     const m = lines.map(l => STATUS_RE.exec(l.trim())).findLast(Boolean)
-    if (m) samples.push({ status: m[1], elapsedSec: Number(m[2]) })
+    if (m && isMergeStatus(m[1]) && m[1] !== MERGE_STATUS.LOCKED_RED)
+      samples.push({ status: m[1], elapsedSec: Number(m[2]) })
   }
   return samples
 }
@@ -170,8 +171,10 @@ export function computeVelocity(opts = {}) {
 
   const merges = mergeSamples(mergeDir, since)
   const elapsed = merges.map(s => s.elapsedSec)
-  const decided = merges.filter(s => s.status === 'PASS' || BOUNCE_STATUSES.has(s.status))
-  const bounces = decided.filter(s => BOUNCE_STATUSES.has(s.status)).length
+  const decided = merges.filter(
+    s => s.status === MERGE_STATUS.PASS || BOUNCE_STATUSES.includes(s.status),
+  )
+  const bounces = decided.filter(s => BOUNCE_STATUSES.includes(s.status)).length
 
   let lockMin = 0
   let lockHeld = false

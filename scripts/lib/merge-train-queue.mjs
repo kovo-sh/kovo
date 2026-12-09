@@ -42,6 +42,14 @@ import {
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parseMergeBatchResultV1 } from './harness-contracts.mts'
+import {
+  isMergeStatus,
+  LANDED_STATUSES,
+  MERGE_STATUS,
+  NEUTRAL_STATUSES,
+  RETRY_STATUSES,
+} from './merge-status.mts'
 
 const SCRIPT_DIR = dirname(dirname(fileURLToPath(import.meta.url)))
 export const QUEUE_SCHEMA = 'kovo.merge-train-queue/v1'
@@ -54,10 +62,6 @@ const LOCK_WAIT_SEC = 15
 const GH_TIMEOUT_MS = 4000
 const MAX_DIAG_ITEMS = 12
 const SHA_RE = /^[0-9a-f]{40}$/
-const LANDED = new Set(['MERGED', 'NOOP'])
-const REQUEUE = new Set(['CONFLICT_DEFERRED', 'BASE_MOVED', 'GATE_UNAVAILABLE', 'UNRESOLVED'])
-/** Outcomes that say nothing about the branch itself: re-queue without spending an attempt. */
-const NEUTRAL = new Set(['BLOCKED_RED_MAIN', 'WOULD_MERGE'])
 const PLACEHOLDER_REVIEWERS = new Set(['', 'self', 'tbd', 'none', 'claude', 'opus', 'unknown'])
 
 function log(msg) {
@@ -266,10 +270,10 @@ export function markFailed(
 
 function verdictPatch(r, attempts) {
   const base = { status: r.status, reason: r.note || '' }
-  if (LANDED.has(r.status)) return [{ ...base, state: 'landed' }, 'landed']
-  if (NEUTRAL.has(r.status))
+  if (LANDED_STATUSES.includes(r.status)) return [{ ...base, state: 'landed' }, 'landed']
+  if (NEUTRAL_STATUSES.includes(r.status))
     return [{ ...base, state: 'queued', attempts: Math.max(0, attempts - 1) }, 'requeued']
-  if (!REQUEUE.has(r.status)) return [{ ...base, state: 'failed' }, 'failed']
+  if (!RETRY_STATUSES.includes(r.status)) return [{ ...base, state: 'failed' }, 'failed']
   if (attempts < MAX_ATTEMPTS) return [{ ...base, state: 'queued' }, 'requeued']
   return [
     {
@@ -291,7 +295,10 @@ export function applyBatchResults(claimed, results, { file = queuePath() } = {})
   return withQueue(file, q => {
     const out = { landed: [], requeued: [], failed: [], stale: [] }
     for (const c of claimed) {
-      const r = byBranch.get(c.branch) || { status: 'UNRESOLVED', note: 'no merge-batch verdict' }
+      const row = byBranch.get(c.branch)
+      const r = isMergeStatus(row?.status)
+        ? row
+        : { status: MERGE_STATUS.UNRESOLVED, note: 'no valid merge-batch verdict' }
       const cur = q.entries.find(x => x.branch === c.branch)
       const attempts = cur ? cur.attempts || 0 : 0
       const [patch, bucket] = verdictPatch(r, attempts)
@@ -487,23 +494,13 @@ export function spawnMergeBatchCycle(opts) {
     child.stdout.on('data', c => chunks.push(c))
     child.on('error', err => resolveP({ code: 127, error: `spawn merge-batch: ${err.message}` }))
     child.on('close', code => {
-      const last = Buffer.concat(chunks).toString('utf8').trim().split('\n').pop() || ''
-      try {
-        const s = JSON.parse(last)
-        const queue = s.queue || null
-        resolveP({
-          code,
-          dequeued: queue ? queue.dequeued : 0,
-          merged: s.merged || [],
-          results: s.results || [],
-          queue,
-        })
-      } catch (err) {
-        resolveP({
-          code,
-          error: `merge-batch emitted no JSON summary (rc=${code}): ${err.message}`,
-        })
+      const parsed = parseMergeBatchResultV1(Buffer.concat(chunks).toString('utf8'))
+      if (!parsed.ok || !parsed.value.queue || !parsed.value.merged) {
+        const field = parsed.ok ? 'queue or merged' : parsed.reason
+        return resolveP({ code, error: `invalid merge-batch summary (rc=${code}): ${field}` })
       }
+      const { merged, results, queue } = parsed.value
+      resolveP({ code, dequeued: queue.dequeued, merged, results, queue })
     })
   })
 }

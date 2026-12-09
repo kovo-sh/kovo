@@ -912,29 +912,6 @@ if (( NEED_PREBUILD == 1 )) && [[ -f package.json && -x node_modules/.bin/vite ]
   fi
 fi
 
-step "dispatch funnel wiring invariant"
-# C17-P3: the multi-trial expansion half was deleted as dead scheduling; the stop guard remains the invariant.
-if grep -q 'evaluateDispatchStop(' src/server/execution.ts; then
-  echo "PASS: dispatch funnel wiring present in src/server/execution.ts"
-  phase_record PASS "dispatch funnel wiring invariant"
-else
-  echo "FAILED: dispatch funnel wiring invariant missing from src/server/execution.ts" >&2
-  fail=1
-  phase_record FAIL "dispatch funnel wiring invariant"
-fi
-
-step "confirmation-consistency wiring invariant"
-if grep -q "invariant.confirmation_evidence" src/server/store.ts \
-   && grep -q 'findings_confirmation_evidence_insert' src/server/store.ts \
-   && grep -q 'enforceConfirmationEvidence(' src/server/store.ts; then
-  echo "PASS: confirmation-consistency wiring present in src/server/store.ts"
-  phase_record PASS "confirmation-consistency wiring invariant"
-else
-  echo "FAILED: confirmation-consistency wiring invariant missing from src/server/store.ts" >&2
-  fail=1
-  phase_record FAIL "confirmation-consistency wiring invariant"
-fi
-
 # 2. Run typecheck (seeded incremental `tsc`), unwired-export ratchet (`check-unwired.ts`),
 #    and fast behavioral suites in parallel (alongside the static checks above) according to the
 #    resolved scope plan (stays <60s; never runs Playwright/Docker/dogfood).

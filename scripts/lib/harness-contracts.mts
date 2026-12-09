@@ -12,6 +12,8 @@
  *
  * Real TypeScript (`.mts`), run natively by Node's type stripping: no enums, no parameter properties.
  */
+import { BATCH_STATUSES, isMergeStatus, MERGE_STATUS, type MergeStatus } from './merge-status.mts'
+
 // The `.mjs` collector ships no declaration file: load it by URL and validate the one table we share (fail closed).
 const collect: unknown = await import(new URL('./recall-canary-collect.mjs', import.meta.url).href)
 const proveToolNames: unknown = (collect as { PROVE_TOOL_NAMES?: unknown }).PROVE_TOOL_NAMES
@@ -127,6 +129,7 @@ export function parseCellResultV1(raw: unknown): ContractResult<CellResultV1> {
   const role = raw.role
   if (role !== 'app' && role !== 'twin') return reject('role')
   if (raw.failed === true) return reject('cell_failed')
+  if (raw.failed !== undefined && raw.failed !== false) return reject('failed')
   const res = raw.result
   if (!isRecord(res)) return reject('missing_result')
   if (!isCount(res.confirmedCount)) return reject('confirmedCount')
@@ -139,6 +142,114 @@ export function parseCellResultV1(raw: unknown): ContractResult<CellResultV1> {
     ok: true,
     value: { role, confirmedCount: res.confirmedCount, cleanTwinFp: derived, spendUsd: spend },
   }
+}
+
+interface MergeBatchRowV1 {
+  branch: string
+  status: MergeStatus
+  sha: string
+  elapsedMs?: number
+  note?: string
+  logPath?: string
+}
+
+interface MergeBatchResultV1 {
+  base: string
+  baseSha?: string
+  dryRun?: boolean
+  gateCalls?: number
+  landings?: number
+  elapsedMs?: number
+  results: MergeBatchRowV1[]
+  merged?: string[]
+  failed?: string[]
+  opusFindings?: unknown[]
+  queue?: { dequeued: number; settled: Record<string, string[]> | null }
+}
+
+const isStringArray = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every(item => typeof item === 'string')
+
+/** Parse merge-batch --json output. Require branch verdicts and validate optional summary metadata when present. */
+export function parseMergeBatchResultV1(raw: unknown): ContractResult<MergeBatchResultV1> {
+  let parsed = toValue(raw)
+  if (!parsed.ok && typeof raw === 'string' && parsed.reason === 'invalid_json') {
+    const trimmed = raw.trim()
+    parsed = toValue(trimmed.slice(trimmed.lastIndexOf('\n') + 1))
+  }
+  if (!parsed.ok) return reject(parsed.reason)
+  const r = parsed.value
+  if (!isRecord(r)) return reject('not_object')
+  if (typeof r.base !== 'string' || r.base === '') return reject('base')
+  if ('dryRun' in r && typeof r.dryRun !== 'boolean') return reject('dryRun')
+  for (const key of ['gateCalls', 'landings', 'elapsedMs']) {
+    if (key in r && !isCount(r[key])) return reject(key)
+  }
+  if (!Array.isArray(r.results)) return reject('results')
+  if ('opusFindings' in r && !Array.isArray(r.opusFindings)) return reject('opusFindings')
+  if (
+    typeof r.baseSha !== 'string' &&
+    !(r.baseSha === undefined && isRecord(r.queue) && r.queue.dequeued === 0)
+  )
+    return reject('baseSha')
+  const seen = new Set<string>()
+  const results: MergeBatchRowV1[] = []
+  for (const [index, row] of r.results.entries()) {
+    if (
+      !isRecord(row) ||
+      typeof row.branch !== 'string' ||
+      row.branch === '' ||
+      seen.has(row.branch)
+    )
+      return reject(`results[${index}].branch`)
+    if (!isMergeStatus(row.status) || !BATCH_STATUSES.includes(row.status))
+      return reject(`results[${index}].status`)
+    if (
+      typeof row.sha !== 'string' ||
+      ('elapsedMs' in row && !isCount(row.elapsedMs)) ||
+      ('note' in row && typeof row.note !== 'string') ||
+      ('logPath' in row && typeof row.logPath !== 'string')
+    )
+      return reject(`results[${index}].fields`)
+    seen.add(row.branch)
+    results.push({ ...row, branch: row.branch, status: row.status, sha: row.sha })
+  }
+  const merged = results.filter(
+    row => row.status === MERGE_STATUS.MERGED || row.status === MERGE_STATUS.WOULD_MERGE,
+  )
+  const failed = results.filter(row => row.status === MERGE_STATUS.GATE_FAILED)
+  const { merged: mergedBranches, failed: failedBranches } = r
+  if (
+    'merged' in r &&
+    (!isStringArray(mergedBranches) ||
+      mergedBranches.length !== merged.length ||
+      merged.some((row, i) => row.branch !== mergedBranches[i]))
+  )
+    return reject('merged')
+  if (
+    'failed' in r &&
+    (!isStringArray(failedBranches) ||
+      failedBranches.length !== failed.length ||
+      failed.some((row, i) => row.branch !== failedBranches[i]))
+  )
+    return reject('failed')
+  const value: MergeBatchResultV1 = { ...r, results, base: r.base }
+  if ('queue' in r) {
+    const queue = r.queue
+    if (!isRecord(queue) || queue.dequeued !== results.length || !isCount(queue.dequeued))
+      return reject('queue.dequeued')
+    const settled = queue.settled
+    if (queue.dequeued === 0) {
+      if (settled !== null) return reject('queue.settled')
+      value.queue = { dequeued: 0, settled: null }
+    } else {
+      if (!isRecord(settled)) return reject('queue.settled')
+      const { landed, requeued, failed, stale } = settled
+      if (![landed, requeued, failed, stale].every(isStringArray)) return reject('queue.settled')
+      value.queue = { dequeued: queue.dequeued, settled: settled as Record<string, string[]> }
+    }
+  }
+  return { ok: true, value }
 }
 
 /** Whitespace tokenization of a shell command line (no quote handling: a quoted `--prove` stays one token). */

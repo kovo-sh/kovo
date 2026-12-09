@@ -1049,17 +1049,7 @@ resolve_remote_gate_host() {
       ${exclude:+--exclude-node "$exclude"} 2>/dev/null)"
     set -e
     # One parse -> action, leaseId, remote host, wait reason, best=<node>:<pct> (\x1f keeps empty fields).
-    fields="$(PICK_JSON="$pick_json" node -e '
-      let d = null
-      try { d = JSON.parse(process.env.PICK_JSON || "") } catch (e) { d = { reason: "unparsable_pick_output" } }
-      if (!d || typeof d !== "object") d = { reason: "unparsable_pick_output" }
-      const s = (v, re) => (typeof v === "string" && re.test(v) ? v : "")
-      const placed = d.action === "place"
-      const pct = typeof d.bestHeadroom === "number" ? `${Math.round(d.bestHeadroom * 100)}%` : "-"
-      process.stdout.write([placed ? "place" : "wait", s(d.leaseId, /^[\w.-]{1,80}$/),
-        placed && d.local === false ? s(d.host, /^[^\s\x1f]{1,255}$/) : "", s(d.reason, /^[\w.:-]{1,64}$/) || "unknown",
-        `${s(d.bestNode, /^[\w.-]{1,64}$/) || "-"}:${pct}`].join("\x1f"))
-    ' 2>/dev/null || true)"
+    fields="$(node "${SCRIPT_DIR}/lib/merge-gate-placement.mjs" pick-fields <<<"$pick_json")" || return 1
     IFS=$'\x1f' read -r action lease_id host reason best <<<"$fields" || true
     [[ -n "$lease_id" ]] && printf '%s\n' "$lease_id" >"$MERGE_GATE_LEASE_FILE" 2>/dev/null || true
     [[ "$action" == "place" ]] && break
@@ -1336,7 +1326,7 @@ acquire_merge_lock() {
     MERGE_LOCK_STATE="inherited"
     return 0
   fi
-  local timeout="${KOVO_MERGE_LOCK_WAIT_SEC:-3600}" start me owner pid host stale mtime announced=0
+  local timeout="${KOVO_MERGE_LOCK_WAIT_SEC:-3600}" start me owner pid same_host stale mtime announced=0
   [[ "$timeout" =~ ^[0-9]+$ ]] || timeout=3600
   me="$(uname -n 2>/dev/null || echo unknown)"
   start="$(date +%s)"
@@ -1358,11 +1348,13 @@ acquire_merge_lock() {
       sleep 0.2
       continue
     fi
-    owner="$(cat "${MERGE_LOCK_PATH}/owner.json" 2>/dev/null || true)"
-    pid="$(printf '%s' "$owner" | grep -oE '"pid":[0-9]+' | head -1 | cut -d: -f2 || true)"
-    host="$(printf '%s' "$owner" | grep -oE '"host":"[^"]*"' | head -1 | sed -e 's/^"host":"//' -e 's/"$//' || true)"
+    owner="$(node -e '
+      let o; try { o = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")) } catch { process.exit(0) }
+      if (Number.isSafeInteger(o?.pid) && o.pid > 0) process.stdout.write(`${o.pid} ${Number(o.host === process.argv[2])}`)
+    ' "${MERGE_LOCK_PATH}/owner.json" "$me" 2>/dev/null)" || owner=unknown
+    read -r pid same_host <<<"$owner"
     stale=0
-    if [[ -n "$pid" && "$host" == "$me" ]]; then
+    if [[ "$same_host" == 1 ]]; then
       if pid_is_ancestor "$pid"; then
         MERGE_LOCK_STATE="inherited"
         break

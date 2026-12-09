@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import ts from 'typescript'
 
 type Rec = Record<string, any>
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -196,8 +197,32 @@ describe('buildCanaryPlan / formatCanaryTable / scorecard rows', () => {
 })
 
 describe('prove-call source (cell host counter vs transcript)', () => {
-  const rec = (role: string, result: Rec) => ({ engineId: 'eng-a', role, failed: false, result })
+  const rec = (role: string, result: Rec) => ({
+    engineId: 'eng-a',
+    role,
+    failed: false,
+    result: { spendUsd: 0, ...result },
+  })
   const t = { proveCalls: 4, exit127: 0, sessions: 1, unreadableSessions: 0, rejects: [] }
+
+  it('fails closed when a twin scorecard record renames confirmedCount', () => {
+    const plan = { engines: ['eng-a'] }
+    const records = [rec('vuln', { confirmedCount: 1 }), rec('twin', { confirmed: 3 })]
+    const [raw] = rc.engineRowsFromRace({ records }, plan)
+    assert.deepEqual([raw.confirmed, raw.twinRan, raw.cellErrors], [1, false, 1])
+    const rows = rc.mergeCanaryRows([raw], { 'eng-a': t })
+    assert.deepEqual(
+      rc.evaluateCanaryGate(rows, plan).failures.map((f: Rec) => f.reason),
+      ['twin_cell_failed'],
+    )
+
+    records.push(rec('twin', { confirmedCount: 0 }))
+    const mixed = rc.mergeCanaryRows(rc.engineRowsFromRace({ records }, plan), { 'eng-a': t })
+    assert.deepEqual(
+      rc.evaluateCanaryGate(mixed, plan).failures.map((f: Rec) => f.reason),
+      ['cell_result_invalid'],
+    )
+  })
 
   it('prefers the cell JSON host counter when every scored cell reports it', () => {
     const doc = {
@@ -226,6 +251,125 @@ describe('prove-call source (cell host counter vs transcript)', () => {
     const [gone] = rc.mergeCanaryRows([{ ...raw, cellProveCalls: 9 }], null)
     assert.deepEqual([gone.proveCalls, gone.telemetry], [null, false])
   })
+})
+
+it('every versioned harness parser has a production importer', () => {
+  const contract = 'scripts/lib/harness-contracts.mts'
+  const parseFile = (path: string, source: string) =>
+    ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true)
+  const sf = parseFile(contract, readFileSync(join(REPO_ROOT, contract), 'utf8'))
+  const exportedNames = sf.statements.flatMap(stmt => {
+    if (ts.isExportDeclaration(stmt) && stmt.exportClause && ts.isNamedExports(stmt.exportClause))
+      return stmt.exportClause.elements.map(specifier => specifier.name.text)
+    if (
+      !ts.canHaveModifiers(stmt) ||
+      !ts.getModifiers(stmt)?.some(mod => mod.kind === ts.SyntaxKind.ExportKeyword)
+    )
+      return []
+    if (ts.isFunctionDeclaration(stmt) && stmt.name) return [stmt.name.text]
+    if (ts.isVariableStatement(stmt))
+      return stmt.declarationList.declarations.flatMap(decl =>
+        ts.isIdentifier(decl.name) ? [decl.name.text] : [],
+      )
+    return []
+  })
+  const unimported = new Set(exportedNames.filter(name => /^parse\w+V1$/.test(name)))
+  assert.ok(unimported.size > 0)
+  for (const dir of ['scripts', 'src', 'worker']) {
+    for (const entry of readdirSync(join(REPO_ROOT, dir), {
+      recursive: true,
+      withFileTypes: true,
+    })) {
+      if (
+        !entry.isFile() ||
+        !/\.[cm]?[jt]sx?$/.test(entry.name) ||
+        /\.(test|spec)\./.test(entry.name) ||
+        /(?:^|\/)(?:tests|__tests__|fixtures)(?:\/|$)/.test(entry.parentPath)
+      )
+        continue
+      const path = join(entry.parentPath, entry.name)
+      const source = readFileSync(path, 'utf8')
+      if (!source.includes('harness-contracts.mts')) continue
+      for (const stmt of parseFile(path, source).statements) {
+        if (
+          !ts.isImportDeclaration(stmt) ||
+          !ts.isStringLiteral(stmt.moduleSpecifier) ||
+          resolve(entry.parentPath, stmt.moduleSpecifier.text) !== join(REPO_ROOT, contract)
+        )
+          continue
+        const clause = stmt.importClause
+        if (
+          !clause ||
+          clause.isTypeOnly ||
+          !clause.namedBindings ||
+          !ts.isNamedImports(clause.namedBindings)
+        )
+          continue
+        for (const entry of clause.namedBindings.elements) {
+          if (!entry.isTypeOnly) unimported.delete((entry.propertyName ?? entry.name).text)
+        }
+      }
+    }
+  }
+  assert.deepEqual([...unimported], [])
+})
+
+it('the seam CLI rejects declaration-only wiring and experiment tools without matching handlers', () => {
+  const root = tmp()
+  const high = 'src/server/experiments/coding-swarm-high-coord'
+  const area = 'src/server/experiments/coding-swarm-accelerated/area-tools.ts'
+  const files = {
+    'scripts/pipeline-flags-baseline.json': JSON.stringify({
+      pipelineFlags: [],
+      orphanSkills: [],
+      phantomSkillToolRefs: [],
+    }),
+    'src/server/execution.ts': `function evaluateDispatchStop() {}\n// evaluateDispatchStop('comment')`,
+    'src/server/store.ts': `class Store { enforceConfirmationEvidence() {} }
+const trigger = ['invariant.confirmation_evidence', 'findings_confirmation_evidence_insert']`,
+    [area]: `const CODING_SWARM_ACCELERATED_TOOLS = Object.freeze([tool('offered_only')])
+function dispatch(name) {
+  switch ('irrelevant') { case 'offered_only': break }
+  switch (name) { case 'handled_only': return true }
+}`,
+    [`${high}/coordinator-tools.ts`]: `const PLAN_TOOLS = [ { name: 'emit_plan' } ]
+const REFINE_TOOLS = [ { name: 'refine_lead' } ]`,
+    [`${high}/lead-planner.ts`]: `class Planner {
+  planTurn(name) { if (name === 'emit_plan') return true }
+  diagnoseNow(calls) { return calls.find(c => c.function.name === 'handled_refine') }
+}`,
+  }
+  for (const [rel, source] of Object.entries(files)) {
+    const target = join(root, rel)
+    mkdirSync(dirname(target), { recursive: true })
+    writeFileSync(target, source)
+  }
+  const r = spawnSync(
+    process.execPath,
+    [join(REPO_ROOT, 'scripts/check-seam-reachability.ts'), '--root', root, '--json'],
+    {
+      encoding: 'utf8',
+      timeout: 5000,
+    },
+  )
+  assert.equal(r.status, 1, r.stderr)
+  const violations = JSON.parse(r.stdout).violations as Rec[]
+  assert.deepEqual(
+    violations.filter(v => v.rule === 'missing_seam_call').map(v => v.file),
+    ['src/server/execution.ts', 'src/server/store.ts'],
+  )
+  const toolViolations = violations.filter(v =>
+    ['undispatched_tool', 'unregistered_tool'].includes(v.rule),
+  )
+  assert.deepEqual(
+    toolViolations.map(v => [v.rule, v.detail.split("'")[1]]),
+    [
+      ['undispatched_tool', 'refine_lead'],
+      ['unregistered_tool', 'handled_refine'],
+      ['undispatched_tool', 'offered_only'],
+      ['unregistered_tool', 'handled_only'],
+    ],
+  )
 })
 
 describe('preflight data-dir snapshot (never the live dir or its process lock)', () => {
