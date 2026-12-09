@@ -104,6 +104,16 @@ async function runEngineBody(
 }
 
 /**
+ * `turnsUsed > 0 => durableTranscriptTurns > 0 && durableTranscriptTurns === recorded rows`: every row handed to the
+ * durable writer must be commit-ACKed, so a refused later batch is never masked by an earlier committed row.
+ */
+function transcriptDurabilityOk(turnsUsed: number, snapshot: SeamBridgeSnapshot): boolean {
+  const d = snapshot.transcriptDurability
+  if (turnsUsed === 0) return true
+  return snapshot.durableTranscriptTurns > 0 && d.dropped === 0 && d.committed === d.recorded
+}
+
+/**
  * The engine's measured outcome in the run's completion contract (`finalizeRun` -> `RunSession.close`). Counters only
  * the default swarm produces (forks, blackboard recipes, provider circuits, ...) are zero for a `KovoEngine` run.
  */
@@ -150,7 +160,7 @@ function projectSeamRunResult(
       confirmedFindings: [],
       turnsUsed,
       durableTranscriptTurns: snapshot.durableTranscriptTurns,
-      transcriptInvariantOk: turnsUsed === 0 || snapshot.durableTranscriptTurns > 0,
+      transcriptInvariantOk: transcriptDurabilityOk(turnsUsed, snapshot),
       originsVisited: snapshot.originsVisited,
       originsQuarantined: snapshot.originsQuarantined,
       originsUncovered: snapshot.originsUncovered,
@@ -208,6 +218,7 @@ function emitCompleted(
       repoDirResolved: Boolean(seam.v9RepoDir),
       brokerRefusals: snapshot.brokerRefusals,
       engineCounters: snapshot.counters,
+      transcriptDurability: snapshot.transcriptDurability,
       coverage: snapshot.coverage,
       swarm: projectSwarmRunMetrics(projected.swarm),
     },
@@ -248,6 +259,7 @@ export async function runCodingSwarmOnSeam(
         confirmedCount: m?.confirmedPersisted ?? 0,
         brokerRefusals: diag.snapshot?.brokerRefusals ?? {},
         engineCounters: diag.snapshot?.counters ?? {},
+        transcriptDurability: diag.snapshot?.transcriptDurability ?? null,
         coverage: diag.snapshot?.coverage ?? null,
       },
     )

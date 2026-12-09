@@ -65,6 +65,7 @@ import {
   createV9DurableTranscriptWriter,
   type Option7TurnEntry,
   type Option7TurnRecord,
+  type TranscriptDurability,
   type V9DurableTranscriptWriter,
 } from '../live-transcript-writer.ts'
 import { PrincipalScopeDeniedError } from '../proxy-grid.ts'
@@ -76,7 +77,7 @@ import {
 import { createSeamSandbox } from './seam-workspace.ts'
 import { createSeamRepoPort } from './seam-repo-port.ts'
 import { createSeamLlmPort } from './seam-llm-port.ts'
-import { readTranscriptToolCalls } from './transcript-tool-calls.ts'
+import { readTranscriptToolCalls, type TranscriptTurnCalls } from './transcript-tool-calls.ts'
 import { SeamBrokerRefusal, type SeamBrokerRefusalCode } from './broker-refusal.ts'
 import { mirrorCoverageToFrontier, resumeCoverageFromFrontier } from './seam-coverage-frontier.ts'
 import type { MinimalSwarmRuntime, SwarmLlmPort } from './worker-loop.ts'
@@ -122,7 +123,10 @@ export interface SeamCodingSwarmRuntime extends KovoScanRuntime {
 /** Measured bridge state projected into the run's completion contract (never estimated). */
 export interface SeamBridgeSnapshot {
   readonly turnsExecuted: number
+  /** Transcript rows SQLite acknowledged (`transcriptDurability.committed`), never the enqueue count. */
   readonly durableTranscriptTurns: number
+  /** Recorded / committed / dropped rows + first failure: the completion contract demands `committed === recorded`. */
+  readonly transcriptDurability: TranscriptDurability
   readonly originsVisited: readonly string[]
   readonly originsQuarantined: readonly string[]
   readonly originsUncovered: readonly string[]
@@ -346,54 +350,43 @@ const stringField = (
   return typeof v === 'string' && v.trim().length > 0 ? v : undefined
 }
 
-/** One tool-result turn -> its durable entry; `args` = the originating assistant call's parsed arguments. */
-function toolEntry(
-  turn: RuntimeTranscriptTurn,
-  callArgs: ReadonlyMap<string, Record<string, unknown>> | undefined,
-): Option7TurnEntry {
-  const callId = stringField(turn.metadata, 'toolCallId')
-  const args = callId !== undefined ? callArgs?.get(callId) : undefined
-  return {
-    callId: callId ?? `${turn.sessionId}:${turn.turnIndex}`,
-    tool: turn.toolName ?? 'tool',
-    arguments: args ? { ...args } : {},
-    result: turn.content,
-    ...(turn.metadata?.['isError'] === true ? { isError: true } : {}),
-  }
-}
-
 interface SeamTranscriptBinding {
   readonly port: RuntimeTranscriptPort
   turnsExecuted(): number
-  turnsWritten(): number
+  durability(): TranscriptDurability
   close(): Promise<void>
 }
 
 /**
  * Engine transcript turns -> durable v9 turn records. An assistant turn opens one record per engine session; the tool
- * results that follow attach to it; the next turn of that session (or `flush`) commits it to the durable writer AND
- * `seam.onTurn`, so `turnsUsed` never runs ahead of the durable rows. System / user prompts are not investigator turns.
- * A record's `turnsExecuted` is its COMMIT sequence, not its open order: concurrent sessions (and each worker's final
- * text-only turn, which stays open until `flush`) commit out of open order, and the durable rows + `onTurn` stream
- * must stay strictly increasing (1, 2, ...) in the order they are emitted.
+ * results that follow pair with its calls (`readTranscriptToolCalls`: provider id, else deterministic
+ * `${turnId}:${callIndex}`); the next turn of that session (or `flush`) commits it, entries in call order, to the durable
+ * writer AND `seam.onTurn`. System / user prompts are not investigator turns. A record's `turnsExecuted` is its COMMIT
+ * sequence, not its open order: concurrent sessions (and each worker's final text-only turn, which stays open until
+ * `flush`) commit out of open order, and the durable rows + `onTurn` stream must stay strictly increasing (1, 2, ...).
+ * Durability is the writer's commit ACK (`durability()`), never the enqueue count.
  */
 function createSeamTranscript(
   st: BridgeState,
   writer: V9DurableTranscriptWriter,
 ): SeamTranscriptBinding {
-  const open = new Map<string, Option7TurnRecord>()
-  /** Per open assistant turn: its tool calls' parsed arguments by call id (released on commit). */
-  const openCalls = new Map<string, Map<string, Record<string, unknown>>>()
+  const open = new Map<string, { record: Option7TurnRecord; calls: TranscriptTurnCalls }>()
   /** Assistant turns executed (opened). */
   let turnsExecuted = 0
   /** Assistant turns committed to the writer + `onTurn` (the emitted `turnsExecuted` sequence). */
   let turnsCommitted = 0
   let closed = false
+  const seal = (calls: TranscriptTurnCalls): Option7TurnEntry[] => {
+    const entries = calls.finish()
+    for (const d of calls.diagnostics) st.bump(`transcript.${d.defect}`)
+    return entries
+  }
   const commit = (sessionId: string): void => {
-    const record = open.get(sessionId)
-    if (!record) return
+    const held = open.get(sessionId)
+    if (!held) return
     open.delete(sessionId)
-    openCalls.delete(sessionId)
+    const { record } = held
+    record.entries = seal(held.calls)
     record.turnsExecuted = ++turnsCommitted
     if (!record.text && !record.thinking && record.entries.length === 0)
       record.text = '(no assistant text)'
@@ -405,19 +398,24 @@ function createSeamTranscript(
     const assetId = stringField(turn.metadata, 'area') ?? turn.sessionId
     if (turn.role === 'tool') {
       const pending = open.get(turn.sessionId)
-      if (pending) {
-        const entry = toolEntry(turn, openCalls.get(turn.sessionId))
-        if (Object.keys(entry.arguments).length === 0)
-          st.bump('transcript.tool_result_without_call_args')
-        return void pending.entries.push(entry)
-      }
+      const calls =
+        pending?.calls ?? readTranscriptToolCalls(undefined, `${turn.sessionId}:${turn.turnIndex}`)
+      const toolCallId = stringField(turn.metadata, 'toolCallId')
+      calls.addResult({
+        ...(toolCallId !== undefined ? { toolCallId } : {}),
+        ...(turn.toolName ? { toolName: turn.toolName } : {}),
+        content: turn.content,
+        isError: turn.metadata?.['isError'] === true,
+      })
+      if (pending) return
       st.bump('transcript.orphan_tool_result')
+      const entries = seal(calls)
       writer.recordTurn({
         assetId,
         branchId: turn.sessionId,
         turn: turn.turnIndex,
         turnsExecuted: turnsCommitted,
-        entries: [toolEntry(turn, undefined)],
+        entries,
       })
       return
     }
@@ -429,15 +427,17 @@ function createSeamTranscript(
       st.bump('llm.cached_input_tokens', cached)
     const thinking =
       stringField(turn.metadata, 'thinking') ?? stringField(turn.metadata, 'reasoning')
-    openCalls.set(turn.sessionId, readTranscriptToolCalls(turn.metadata))
     open.set(turn.sessionId, {
-      assetId,
-      branchId: turn.sessionId,
-      turn: turn.turnIndex,
-      turnsExecuted: 0, // assigned on commit
-      ...(turn.content.trim() ? { text: turn.content } : {}),
-      ...(thinking ? { thinking } : {}),
-      entries: [],
+      calls: readTranscriptToolCalls(turn.metadata, `${turn.sessionId}:${turn.turnIndex}`),
+      record: {
+        assetId,
+        branchId: turn.sessionId,
+        turn: turn.turnIndex,
+        turnsExecuted: 0, // assigned on commit
+        ...(turn.content.trim() ? { text: turn.content } : {}),
+        ...(thinking ? { thinking } : {}),
+        entries: [],
+      },
     })
   }
   const flush = async (): Promise<void> => {
@@ -447,13 +447,12 @@ function createSeamTranscript(
   return {
     port: { recordTurn, flush },
     turnsExecuted: () => turnsExecuted,
-    turnsWritten: () => writer.turnsWritten(),
+    durability: () => writer.durability(),
     close: async () => {
       if (closed) return
       await flush()
       closed = true
       open.clear()
-      openCalls.clear()
       await writer.close()
     },
   }
@@ -721,9 +720,11 @@ export function buildCodingSwarmRuntimeFromSeam(
     const visited = [...st.visited].sort()
     const breaker = seam.swarmRuntime?.hostBreaker ?? null
     const { obligations, byOutcome, yieldDecision } = coverage.port.getSummary()
+    const transcriptDurability = transcript.durability()
     return {
       turnsExecuted: transcript.turnsExecuted(),
-      durableTranscriptTurns: transcript.turnsWritten(),
+      durableTranscriptTurns: transcriptDurability.committed,
+      transcriptDurability,
       originsVisited: visited,
       originsQuarantined: breaker ? allowedOrigins.filter(o => breaker.check(o).quarantined) : [],
       originsUncovered: allowedOrigins.filter(o => !st.visited.has(o)),
