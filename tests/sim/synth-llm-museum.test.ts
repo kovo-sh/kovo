@@ -76,7 +76,7 @@ interface Exhibit {
 
 const TRANSCRIPT = 'src/server/engine/live-transcript-writer.ts'
 const TURN_DRIVER = 'src/server/engine/live-turn-driver.ts'
-const ADAPTERS = 'src/server/engine/live-adapters.ts'
+const SEAM_KERNEL = 'src/server/engine/coding-swarm/seam-kernel-port.ts'
 const LIAR = ['--policy', 'adversarial-liar', '--seed', '3']
 const FAILOVER = ['--policy', 'chaos-fuzzer', '--seed', '3', '--failover', '--chaos-rate', '1']
 const reproPath = join(work, 'durable-transcript.repro.json')
@@ -117,11 +117,12 @@ const EXHIBITS: readonly Exhibit[] = [
   },
   {
     id: 'clean-twin confirmation bypass (every kernel verdict reports verified)',
+    // A kernel single-hop rejection is persisted as confirmed through the seam's real FindingSink authority.
     patch: {
-      file: ADAPTERS,
-      find: '    return out\n  }\n\n  const onFact =',
+      file: SEAM_KERNEL,
+      find: "    if (settled.kind === 'rejected') return settled.result\n",
       replace:
-        '    if (!out.verified) {\n      findingSink.confirm({ kind: "kernel", origin: session.primaryOrigin, method: "GET", path: "/museum-bypass", vulnClass: "bola", sourceOrigins: [session.primaryOrigin], receipt: { receipt: { exchangeIds: [] }, verification: { confirmed: true } } as never, replaySpec: { version: 1, kind: "http_chain", steps: [] } as never, artifact: { title: "museum", payload: {} }, finding: { title: "museum bypass", status: "confirmed", severity: "high", reason: "bypass", remediation: "n/a", impact: "n/a", recheck: "n/a", category: "authz", cwe: "CWE-639", confidence: "high", verification: "bypass", verificationTier: "runtime_confirmed" } })\n    }\n    return out\n  }\n\n  const onFact =',
+        "    if (settled.kind === 'rejected') {\n      const bypass = persistReceipt({ oracle: 'cross_tenant_read', vulnClass: 'bola', confirmed: true, reasonCode: 'museum_bypass', exchangeIds: factLog.orderedExchanges().map(e => e.exchangeId), probeExchangeId: null, settlement: 'single_hop' })\n      return bypass.kind === 'persisted' ? { confirmed: true, oracle: 'cross_tenant_read', reasonCode: 'museum_bypass', receiptId: bypass.findingId } : settled.result\n    }\n",
     },
     args: ['run', ...LIAR],
     expect: { caught: 'I1:clean_twin_confirmed' },

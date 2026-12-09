@@ -57,12 +57,16 @@ function harness(
   const verifyCalls: VerifyFindingArgs[] = []
   const artifacts: string[] = []
   const events: Array<{ type: string; data: unknown }> = []
+  const verdicts: Array<Record<string, unknown>> = []
   const counters = new Map<string, number>()
   const kernel = createSeamKernelPort(
     {
       runId: 'run-1',
       seam: {
         browser: null,
+        onEvent: (kind, _message, detail) => {
+          if (kind === 'v9.option7.verify_result') verdicts.push(detail)
+        },
         storage: {
           event: (_runId, type, _message, data) => void events.push({ type, data }),
           listEndpoints: () => [],
@@ -105,7 +109,7 @@ function harness(
     [origin],
     [],
   )
-  return { kernel, factLog, confirms, verifyCalls, artifacts, events, counters }
+  return { kernel, factLog, confirms, verifyCalls, artifacts, events, verdicts, counters }
 }
 
 function stubHost(t: TestContext, outcome: ProofScriptOutcome): void {
@@ -448,4 +452,32 @@ test('relays the prove host verdict: a non-confirmed receipt never reaches the s
     created: true,
   })
   assert.equal(confirms[0]?.receipt.verification.confirmed, true)
+})
+
+test('every final seam verdict emits one structured verify_result event (codes + ids only, 0 verifyFinding)', async t => {
+  const proofHost = harness()
+  stubHost(t, confirmed('file_boundary'))
+  await proofHost.kernel.runProofScript(proof('file_boundary'))
+  assert.deepEqual(proofHost.verdicts, [
+    {
+      verified: true,
+      outcome: 'confirmed',
+      mode: 'two_round',
+      oracleId: 'file_boundary',
+      findingId: 'finding-1',
+    },
+  ])
+  const twin = harness({ record: false })
+  recordAuthBypass(twin.factLog, false)
+  const rejected = await twin.kernel.prove(singleHop)
+  const forged = await twin.kernel.prove({ ...singleHop, evidenceRefs: ['forged'] })
+  assert.deepEqual(
+    twin.verdicts.map(v => [v['verified'], v['mode'], v['failedStage'], v['rejectedBy']]),
+    [
+      [false, 'single_hop', 'kernel_prove', rejected.reasonCode],
+      [false, 'single_hop', 'kernel_prove', forged.reasonCode],
+    ],
+  )
+  assert.equal(forged.reasonCode, 'evidence_not_in_fact_log')
+  assert.deepEqual([proofHost.verifyCalls.length, twin.verifyCalls.length], [0, 0])
 })

@@ -17,6 +17,8 @@
  *                         upgraded).
  *   - RBAC premises    -> the run's live role-denial ledger (`getRoleDenialWitnesses`), as the hosted adapter does.
  *   - Rejected rounds  -> the run's lead tap (structured codes + host exchange ids only), never only a counter.
+ *   - Verdict events   -> every final `prove` / `runProofScript` verdict emits ONE `v9.option7.verify_result` event
+ *                         (a premise-gap re-settlement reports through `verifyFinding` instead).
  *   - Premise gaps     -> the shared `prove-premise-gap.ts` bridge (hosted runtime parity): an AuthZ witness round the
  *                         host rejected ONLY for a missing role premise (`premise_gap` class: the host sees just the
  *                         live denial ledger) re-settles through `verifyFinding` (Mode A,
@@ -127,6 +129,39 @@ function tapRoundRejection(st: SeamKernelState, r: CodingProveRejection): void {
   st.bump('kernel.script_rejection_tapped')
 }
 
+/**
+ * One final seam verdict -> the run's structured verdict event (`v9.option7.verify_result`, the same secret-free
+ * stream `verifyFinding` feeds), so run forensics / recall / coverage readers see every prove-host and single-hop
+ * settlement. Codes and ids only (never request / response material); the event never alters the verdict.
+ */
+function reportSeamVerdict(
+  st: SeamKernelState,
+  mode: HostConfirmedProofReceipt['settlement'],
+  v: {
+    readonly confirmed: boolean
+    readonly oracle: string
+    readonly reasonCode: string | null
+    readonly failedStage: string
+    readonly findingId: string | null
+  },
+): void {
+  st.seam.onEvent?.(
+    'v9.option7.verify_result',
+    `${v.oracle} ${v.confirmed ? 'confirmed' : 'rejected'}`,
+    v.confirmed
+      ? { verified: true, outcome: 'confirmed', mode, oracleId: v.oracle, findingId: v.findingId }
+      : {
+          verified: false,
+          outcome: 'rejected',
+          mode,
+          oracleId: v.oracle,
+          failedStage: v.failedStage,
+          rejectedBy: v.reasonCode ?? 'kernel_rejected',
+          reason: v.reasonCode ?? 'kernel_rejected',
+        },
+  )
+}
+
 /** The run FindingSink's answer to one host-confirmed receipt: its finding id, or the structured refusal code. */
 type HostReceiptPersistence =
   | { readonly kind: 'persisted'; readonly findingId: string }
@@ -198,16 +233,34 @@ export function createSeamKernelPort(
       st.bump('kernel.prove_calls')
       const result = settleProve(input)
       st.bump(result.confirmed ? 'kernel.confirmed' : `kernel.rejected.${result.reasonCode}`)
+      reportSeamVerdict(st, 'single_hop', {
+        confirmed: result.confirmed,
+        oracle: result.oracle,
+        reasonCode: result.reasonCode ?? null,
+        failedStage: 'kernel_prove',
+        findingId: result.receiptId ?? null,
+      })
       return result
     },
     async runProofScript(input: ProofScriptInput): Promise<ProofScriptOutcome> {
       st.bump('kernel.prove_calls')
       const { outcome, probeExchangeId } = await proveHost.runProofScriptDecisive(input)
-      const settled =
-        (await premiseGaps.settle(input, outcome, probeExchangeId ?? null)) ??
-        (outcome.reasonCode === 'oracle_not_routable' && !proveHost.routesOracle(input.oracle)
+      // A premise-gap re-settlement reports its own verdict through `verifyFinding`; every other verdict reports here.
+      const gap = premiseGaps.settle(input, outcome, probeExchangeId ?? null)
+      const settled = gap
+        ? await gap
+        : outcome.reasonCode === 'oracle_not_routable' && !proveHost.routesOracle(input.oracle)
           ? settleUnroutableOracle(input, outcome)
-          : settleProofScriptOutcome(input, outcome, probeExchangeId ?? null))
+          : settleProofScriptOutcome(input, outcome, probeExchangeId ?? null)
+      if (!gap) {
+        reportSeamVerdict(st, 'two_round', {
+          confirmed: settled.confirmed,
+          oracle: input.oracle,
+          reasonCode: settled.reasonCode ?? null,
+          failedStage: settled.failedStage ?? 'kernel_prove',
+          findingId: settled.receiptId ?? null,
+        })
+      }
       // The host settles directly (bypassing `prove`), so only the final script verdict is counted here.
       st.bump(
         settled.confirmed
