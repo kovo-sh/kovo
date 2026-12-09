@@ -5,7 +5,7 @@
  * Strictly depends only on `store-session.ts` within storage.
  */
 import { randomUUID } from 'node:crypto'
-import { and, desc, eq, inArray } from 'drizzle-orm'
+import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import type { z } from 'zod'
 import { shortText } from '../../domain.ts'
 import type { importProjectSpec } from '../../domain.ts'
@@ -268,6 +268,12 @@ export abstract class ProjectsRepositoryCore {
 
   projectDetail(projectId: string) {
     const project = this.project(projectId)
+    // Scoped tenants see only runs whose effective tenant (run override, else project) matches.
+    const tenantId = this.session.tenantId ?? null
+    const runTenantFilter = tenantId
+      ? sql`COALESCE(NULLIF(${tables.runs.tenantId}, 'default'),
+          (SELECT p.tenant_id FROM projects p WHERE p.id = ${tables.runs.projectId}), 'default') = ${tenantId}`
+      : undefined
     const runRows = this.session.db
       .select({
         id: tables.runs.id,
@@ -283,7 +289,7 @@ export abstract class ProjectsRepositoryCore {
         createdAt: tables.runs.createdAt,
       })
       .from(tables.runs)
-      .where(eq(tables.runs.projectId, projectId))
+      .where(and(eq(tables.runs.projectId, projectId), runTenantFilter))
       .orderBy(desc(tables.runs.createdAt))
       .all()
     const opConfirmedSql = operatorConfirmedFindingPredicateSql('f')
@@ -297,9 +303,11 @@ export abstract class ProjectsRepositoryCore {
         (SELECT count(*) FROM approval_requests ar WHERE ar.run_id = r.id AND ar.status = 'pending') AS pendingApprovals,
         (SELECT count(*) FROM lab_containers lc WHERE lc.run_id = r.id AND lc.status = 'running') AS activeLabContainers
       FROM runs r
+      LEFT JOIN projects p ON p.id = r.project_id
       WHERE r.project_id = ? AND r.workspace_id = ?
+        AND (? IS NULL OR COALESCE(NULLIF(r.tenant_id, 'default'), p.tenant_id, 'default') = ?)
     `)
-      .all(projectId, this.session.workspace.id) as {
+      .all(projectId, this.session.workspace.id, tenantId, tenantId) as {
       runId: string
       findingCount: number
       confirmedCount: number

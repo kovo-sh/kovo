@@ -176,6 +176,18 @@ export class ProjectsRepository extends ProjectsRepositoryInventory {
       if (this.session.tenantId && projectTenant !== this.session.tenantId) {
         throw new TenantIsolationError(this.session.tenantId, projectTenant, projectId)
       }
+      if (this.session.tenantId) {
+        // Fail closed before any row/file deletion if a run was reassigned to a foreign tenant.
+        const foreignRun = this.session.client.prepare(`
+          SELECT r.id AS id, COALESCE(NULLIF(r.tenant_id, 'default'), p.tenant_id, 'default') AS tenant
+          FROM runs r
+          LEFT JOIN projects p ON p.id = r.project_id
+          WHERE r.project_id = ? AND r.workspace_id = ?
+            AND COALESCE(NULLIF(r.tenant_id, 'default'), p.tenant_id, 'default') != ?
+          LIMIT 1
+        `).get(projectId, this.session.workspace.id, this.session.tenantId) as { id: string; tenant: string } | undefined
+        if (foreignRun) throw new TenantIsolationError(this.session.tenantId, foreignRun.tenant, foreignRun.id)
+      }
       const runRows = this.session.db.select({ id: tables.runs.id })
         .from(tables.runs)
         .where(and(eq(tables.runs.projectId, projectId), eq(tables.runs.workspaceId, this.session.workspace.id)))
