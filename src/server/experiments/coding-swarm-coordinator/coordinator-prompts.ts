@@ -14,10 +14,10 @@
  * Zero framework hints and zero ranked probe-class prescriptions: the model decides what to do from the facts.
  */
 import { describeOracles } from '../../verify/coding-prove/prove-oracle-routing.ts'
-import { personaPromptLabel } from './advisory-surface-map.ts'
-import { assertNever, type TargetMode } from './seam-contracts.ts'
-import { codingSwarmProofApiPreamble, renderNewestWithinBytes } from './swarm-floor.ts'
-import type { SwarmFloorPersona } from './swarm-floor.ts'
+import { personaPromptLabel } from '../../engine/coding-swarm/advisory-surface-map.ts'
+import { assertNever, type TargetMode } from '../../engine/coding-swarm/seam-contracts.ts'
+import { codingSwarmProofApiPreamble, renderNewestWithinBytes } from '../../engine/coding-swarm/swarm-floor.ts'
+import type { SwarmFloorPersona } from '../../engine/coding-swarm/swarm-floor.ts'
 
 /** One line per canonical kernel oracle: settlement, aliases, default mode and the catalog dialect modes. */
 export function renderOracleCatalog(): string {

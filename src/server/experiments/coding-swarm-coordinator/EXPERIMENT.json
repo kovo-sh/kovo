@@ -1,0 +1,9 @@
+{
+  "id": "coding-swarm-coordinator",
+  "owner": "c43-w1-01-coordinator-engine",
+  "createdAt": "2026-12-09T00:00:00Z",
+  "hypothesis": "A 1-slot Solo-Lead that ramps online into an event-driven Coordinator + Dynamic Workers (untruncated briefs, warm-prefix steering, isolated outage recovery, physical context-window handoff) confirms more per USD.",
+  "winMetric": "kernel-confirmed findings per USD at 0 clean-twin FP vs minimal / solo / coord-v2",
+  "killCriterion": "any clean-twin FP",
+  "status": "graduating"
+}

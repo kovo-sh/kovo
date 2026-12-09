@@ -7,8 +7,9 @@
  * `scripts/check-layer-boundaries.ts`) forbids every `src/server/**` module outside `src/server/experiments/**`
  * from importing it, so the default production engine can never pick an experiment up implicitly.
  */
+import { readFileSync } from 'node:fs'
 import type { ExperimentManifest, KovoEngine } from '../core/ports/kovo-scan-runtime.ts'
-import { codingSwarmCoordinatorEngine } from '../engine/coding-swarm/coordinator-engine.ts'
+import { codingSwarmCoordinatorEngine } from './coding-swarm-coordinator/coordinator-engine.ts'
 
 export interface RegisteredExperiment {
   readonly manifest: Readonly<ExperimentManifest>
@@ -66,20 +67,13 @@ export function listExperimentEngines(): RegisteredExperiment[] {
 
 /**
  * C43 W1: the permanent Coordinator + Dynamic Workers engine (`coding-swarm-coordinator`, alias `coordinator`) races
- * in-process against `minimal` / `solo` / `coord-v2` until the cutover stream promotes it; the registry only admits
- * `experimental` arms, the engine itself is `codingSwarmCoordinatorEngine`.
+ * in-process against `minimal` / `solo` / `coord-v2` until the cutover stream promotes it into `engine/coding-swarm/`
+ * with a product caller; the registry only admits `experimental` arms, the engine itself is
+ * `codingSwarmCoordinatorEngine`. Its manifest is `coding-swarm-coordinator/EXPERIMENT.json`.
  */
 registerExperimentEngine(
-  {
-    id: codingSwarmCoordinatorEngine.id,
-    owner: 'c43-w1-01-coordinator-engine',
-    createdAt: '2026-12-09T00:00:00Z',
-    hypothesis:
-      'A 1-slot Solo-Lead that ramps online into an event-driven Coordinator + Dynamic Workers (untruncated briefs, ' +
-      'warm-prefix steering, isolated outage recovery, physical context-window handoff) confirms more per USD.',
-    winMetric: 'kernel-confirmed findings per USD at 0 clean-twin FP vs minimal / solo / coord-v2',
-    killCriterion: 'any clean-twin FP',
-    status: 'graduating',
-  },
+  JSON.parse(
+    readFileSync(new URL('./coding-swarm-coordinator/EXPERIMENT.json', import.meta.url), 'utf8'),
+  ) as ExperimentManifest,
   Object.freeze({ ...codingSwarmCoordinatorEngine, experimental: true }),
 )

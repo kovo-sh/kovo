@@ -29,17 +29,20 @@ import {
   CODING_SWARM_COORDINATOR_ID,
   codingSwarmCoordinatorEngine,
   type CoordinatorEngineResult,
-} from '../src/server/engine/coding-swarm/coordinator-engine.ts'
-import { COORDINATOR_HANDOFF_CONTEXT_RATIO } from '../src/server/engine/coding-swarm/coordinator-loop.ts'
-import { buildCoordinatorSystemPrompt } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
-import { resolveSwarmStartMode, runSoloLead } from '../src/server/engine/coding-swarm/solo-lead.ts'
+} from '../src/server/experiments/coding-swarm-coordinator/coordinator-engine.ts'
+import { COORDINATOR_HANDOFF_CONTEXT_RATIO } from '../src/server/experiments/coding-swarm-coordinator/coordinator-loop.ts'
+import { buildCoordinatorSystemPrompt } from '../src/server/experiments/coding-swarm-coordinator/coordinator-prompts.ts'
+import {
+  resolveSwarmStartMode,
+  runSoloLead,
+} from '../src/server/experiments/coding-swarm-coordinator/solo-lead.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
   CoordinatedSwarmBoard,
   isolatableOutageStatus,
   SwarmWorkerPool,
   type SwarmWakeReason,
-} from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
+} from '../src/server/experiments/coding-swarm-coordinator/swarm-worker-loop.ts'
 import { createSwarmRunLedger } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import type {
   MinimalSwarmRuntime,

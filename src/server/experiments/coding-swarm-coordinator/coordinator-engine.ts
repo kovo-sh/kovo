@@ -54,24 +54,24 @@ import {
   type ObservedSurfaceLine,
   type ObservedSurfaceSummary,
 } from './coordinator-prompts.ts'
-import { WorkerScratch, type SwarmWorkspace } from './run-artifacts.ts'
-import { assertNever, type RunTimeHorizon, type TargetMode } from './seam-contracts.ts'
+import { WorkerScratch, type SwarmWorkspace } from '../../engine/coding-swarm/run-artifacts.ts'
+import { assertNever, type RunTimeHorizon, type TargetMode } from '../../engine/coding-swarm/seam-contracts.ts'
 import { resolveSwarmStartMode, runSoloLead } from './solo-lead.ts'
-import { SwarmBoard } from './swarm-board.ts'
+import { SwarmBoard } from '../../engine/coding-swarm/swarm-board.ts'
 import {
   floorSummaryFact,
   isSwarmNonAuthzOracle,
   renderNewestWithinBytes,
   runSwarmDeterministicFloor,
-} from './swarm-floor.ts'
+} from '../../engine/coding-swarm/swarm-floor.ts'
 import { CoordinatedSwarmBoard, SwarmWorkerPool } from './swarm-worker-loop.ts'
 import {
   createSwarmRoleMeter,
   SWARM_COORDINATOR_CONVERSATION_ID,
   type SwarmRoleCost,
-} from './types.ts'
-import { createSwarmRunLedger } from './worker-loop.ts'
-import type { MinimalSwarmRuntime, SwarmLlmPort, SwarmRunLedger } from './worker-loop.ts'
+} from '../../engine/coding-swarm/types.ts'
+import { createSwarmRunLedger } from '../../engine/coding-swarm/worker-loop.ts'
+import type { MinimalSwarmRuntime, SwarmLlmPort, SwarmRunLedger } from '../../engine/coding-swarm/worker-loop.ts'
 
 export const CODING_SWARM_COORDINATOR_ID = 'coding-swarm-coordinator'
 const FLOOR_ID = 'floor'
