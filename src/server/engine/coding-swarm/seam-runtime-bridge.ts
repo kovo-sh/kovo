@@ -113,6 +113,8 @@ export interface SeamCodingSwarmRuntime extends KovoScanRuntime {
   readonly repo:
     | (NonNullable<KovoScanRuntime['repo']> & {
         listFiles(prefix?: string): Promise<readonly string[]>
+        /** Remove the run's staged filtered repo mount (bridge `close()`). */
+        dispose(): Promise<void>
       })
     | null
   /** One dedicated workspace container per swarm worker (absent when the run has no REPL pool). */
@@ -739,7 +741,7 @@ export function buildCodingSwarmRuntimeFromSeam(
       try {
         await transcript.close()
       } finally {
-        await sandbox?.dispose()
+        await Promise.all([sandbox?.dispose(), runtime.repo?.dispose()])
       }
       mirrorSeamCoverage(st, coverage)
       const final = snapshot()

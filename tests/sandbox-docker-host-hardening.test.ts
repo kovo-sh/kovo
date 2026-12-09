@@ -17,10 +17,8 @@ import {
 import { EgressDeniedError } from '../src/server/boundary/egress/gateway-types.ts'
 import * as facade from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { scanTrustedLabRunRecords } from '../src/server/runtime/sandbox/container-supervisor-records.ts'
-import {
-  executeSearchRepoScan,
-  readRegularFileNoFollow,
-} from '../src/server/runtime/sandbox/untrusted-compute-pool-search-repo.ts'
+import { readRegularFile } from '../src/server/core/fs/read-regular-file.ts'
+import { executeSearchRepoScan } from '../src/server/runtime/sandbox/untrusted-compute-pool-search-repo.ts'
 
 function withEnv(key: string, value: string | undefined, fn: () => Promise<void>): Promise<void> {
   const prev = process.env[key]
@@ -110,12 +108,15 @@ describe('search_repo O_NOFOLLOW reads', () => {
       mkdirSync(repo)
       writeFileSync(join(repo, 'a.txt'), 'needle-inside\n')
       symlinkSync(secret, join(repo, 'b.txt'))
-      assert.equal(readRegularFileNoFollow(join(repo, 'b.txt'), 1024), null)
-      assert.equal(readRegularFileNoFollow(repo, 1024), null, 'directories are not regular files')
+      assert.equal(readRegularFile(join(repo, 'b.txt'), { maxBytes: 1024 }).ok, false)
+      const dirRead = readRegularFile(repo, { maxBytes: 1024 })
       assert.equal(
-        readRegularFileNoFollow(join(repo, 'a.txt'), 1024)?.toString(),
-        'needle-inside\n',
+        dirRead.ok ? null : dirRead.reason,
+        'not_regular',
+        'directories are not regular files',
       )
+      const fileRead = readRegularFile(join(repo, 'a.txt'), { maxBytes: 1024 })
+      assert.equal(fileRead.ok ? fileRead.bytes.toString() : null, 'needle-inside\n')
 
       // Direct-file target that is a symlink is also refused (swap after host canonicalization).
       const direct = executeSearchRepoScan({

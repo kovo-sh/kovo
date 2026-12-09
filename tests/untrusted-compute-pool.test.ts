@@ -10,7 +10,7 @@
  *      reaping (keeping SQLite rows `'orphaned'` if Docker `rm` fails), and shared supervisor/runner
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -94,6 +94,32 @@ test('parseComposeInWorker parses valid compose YAML in worker_threads and prese
   })
   assert.deepEqual(parsedEnv, { PORT: '8080', HOST: '127.0.0.1' })
   assert.equal(typeof parseComposeDocument, 'function')
+})
+
+test('search_repo worker skips .env/.pem/.netrc/.git/config, escaping symlinks and empty files', async t => {
+  const base = mkdtempSync(join(tmpdir(), 'kovo-search-repo-filter-'))
+  t.after(async () => {
+    rmSync(base, { recursive: true, force: true })
+    await getSharedUntrustedComputePool().close()
+  })
+  writeFileSync(join(base, 'outside.txt'), 'needle OUTSIDE_SECRET\n')
+  const repo = join(base, 'repo')
+  mkdirSync(join(repo, 'src'), { recursive: true })
+  mkdirSync(join(repo, '.git'))
+  writeFileSync(join(repo, 'src/app.ts'), 'const needle = 1\n')
+  writeFileSync(join(repo, 'src/empty.ts'), '')
+  writeFileSync(join(repo, '.env'), 'needle ENV_SECRET\n')
+  writeFileSync(join(repo, 'server.pem'), 'needle PEM_SECRET\n')
+  writeFileSync(join(repo, '.netrc'), 'needle NETRC_SECRET\n')
+  writeFileSync(join(repo, '.git/config'), 'needle GIT_SECRET\n')
+  symlinkSync(join(base, 'outside.txt'), join(repo, 'src/escape.txt'))
+
+  const res = await runUntrustedTask<{ matches: Array<{ path: string }>; filesScanned: number }>(
+    'search_repo',
+    { realTarget: repo, relPosix: '', query: 'needle', regex: false, caseSensitive: true, maxMatches: 50 },
+  )
+  assert.deepEqual(res.matches.map(m => m.path), ['/repos/src/app.ts'])
+  assert.equal(res.filesScanned, 1, 'the empty file is skipped (reject policy), never counted')
 })
 
 test('UntrustedComputePool terminates infinite/pathological worker tasks on timeoutMs while main event loop stays responsive', async t => {

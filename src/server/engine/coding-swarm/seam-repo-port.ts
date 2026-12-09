@@ -3,22 +3,30 @@
  * `seam-runtime-bridge.ts`: jailed `readSlice` (`loadJailedSourceLines`), `listFiles`, and `search` — the ONE bounded
  * repository scanner (`search_repo` host-compute task: skip-list + sensitive-file hygiene, registered
  * `searchRepoMaxBytes` / `searchRepoDeadlineMs`), run off the host event loop, so sandboxless runs still search code.
- * `search` is a literal (fixed-string) match; `glob` narrows it to a jailed repo-relative path prefix.
+ * `search` is a literal (fixed-string) match; `glob` narrows it to a jailed repo-relative path prefix. It scans the
+ * run's pre-filtered repo mount (`stageFilteredRepoMount`, staged once on first search — the same secret-free tree a
+ * `:ro` `/repos` bind mount exposes to container `rg`), so a secret is absent from the searched tree, not merely
+ * skipped; `dispose()` (bridge `close()`) removes it.
  */
 import { realpathSync } from 'node:fs'
-import { relative } from 'node:path'
+import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, relative } from 'node:path'
+import { runtimeConfigEnv } from '../../core/config/index.ts'
 import { mintScopedRepoPath } from '../../core/fs/scoped-path.ts'
+import { isSensitiveRepoPath } from '../../core/repo-sensitive-filter.ts'
+import { liveStagedScratchDirRegistry } from '../../core/scratch/live-staged-scratch-dirs.ts'
 import type {
   RuntimeRepoSearchOptions,
   RuntimeRepoSearchResult,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { walkRepoFiles } from '../../discovery/providers/phase0/repo-files.ts'
+import { stageFilteredRepoMount } from '../../runtime/sandbox/repo-mount-stage.ts'
 import { runUntrustedTask } from '../../runtime/sandbox/untrusted-compute-pool.ts'
 import type {
   SearchRepoWorkerRequest,
   SearchRepoWorkerResult,
 } from '../../runtime/sandbox/untrusted-compute-pool-search-repo.ts'
-import { isSecretWorkspacePath } from '../../static-workspace-snapshot.ts'
 import { loadJailedSourceLines } from '../source-tools.ts'
 import type { SeamCodingSwarmRuntime } from './seam-runtime-bridge.ts'
 
@@ -46,8 +54,34 @@ export function createSeamRepoPort(
 ): SeamCodingSwarmRuntime['repo'] {
   const rootDir = typeof repoDir === 'string' && repoDir.trim().length > 0 ? repoDir.trim() : null
   if (!rootDir) return null
+  // One filtered mount per port (run): staged lazily so runs that never search copy nothing.
+  let mountParent: string | null = null
+  let mount: Promise<string> | null = null
+  const searchRoot = (): Promise<string> =>
+    (mount ??= (async () => {
+      mountParent = await realpath(await mkdtemp(join(tmpdir(), 'kovo-repos-')))
+      liveStagedScratchDirRegistry().add(mountParent)
+      const stage = await stageFilteredRepoMount(rootDir, join(mountParent, 'repos'), {
+        env: runtimeConfigEnv(),
+      })
+      bump('repo.mount.staged_files', stage.stagedFiles)
+      bump('repo.mount.excluded_sensitive', stage.excludedSensitive)
+      bump('repo.mount.excluded_symlinks', stage.excludedSymlinks)
+      return stage.mountDir
+    })())
   return {
     rootDir,
+    async dispose() {
+      const parent = mountParent
+      if (parent === null) return
+      await Promise.allSettled([mount]) // a failed stage already surfaced on its search call
+      mountParent = null
+      try {
+        await rm(parent, { recursive: true, force: true })
+      } finally {
+        liveStagedScratchDirRegistry().delete(parent)
+      }
+    },
     async readSlice(relPath, startLine, endLine) {
       if (
         !Number.isInteger(startLine) ||
@@ -74,8 +108,8 @@ export function createSeamRepoPort(
       opts: RuntimeRepoSearchOptions = {},
     ): Promise<RuntimeRepoSearchResult> {
       const relPosix = globPrefix(opts.glob)
-      const root = realpathSync(rootDir)
-      const realTarget = mintScopedRepoPath(root, relPosix, { isSecretPath: isSecretWorkspacePath })
+      const root = await searchRoot()
+      const realTarget = mintScopedRepoPath(root, relPosix, { isSecretPath: isSensitiveRepoPath })
       if (realTarget === null)
         throw new Error(`repo.search: path outside the repository: ${relPosix}`)
       bump('repo.search.calls')
