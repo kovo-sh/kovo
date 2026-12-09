@@ -205,7 +205,8 @@ async function runTwin(
       runId: r.runId,
       stopReason: r.stopReason,
       error: r.error,
-      confirmedCount: r.engine?.confirmedCount ?? (m.kind === 'measured' ? m.confirmedPersisted : 0),
+      confirmedCount:
+        r.engine?.confirmedCount ?? (m.kind === 'measured' ? m.confirmedPersisted : 0),
       confirmedByOracle: r.engine?.confirmedByOracle ?? {},
       terminalMetrics: m,
       spendUsd: r.spendUsd,
