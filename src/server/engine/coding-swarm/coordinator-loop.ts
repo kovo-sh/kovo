@@ -24,7 +24,7 @@ import { join } from 'node:path'
 import type { Tool } from '@earendil-works/pi-ai'
 import { isRunRefusal, type TurnProgress } from '../../core/budgets/turn-gate.ts'
 import type { RuntimeSandboxPort } from '../../core/ports/kovo-scan-runtime.ts'
-import { ProviderFailureError } from '../../runtime/llm/provider-core-errors.ts'
+import { isContextLengthRejection } from './swarm-llm-types.ts'
 import type { CoordinatedSwarmBoard, SwarmWorkerPool } from './swarm-worker-loop.ts'
 import { COORDINATOR_BOARD_ID } from './swarm-worker-loop.ts'
 import {
@@ -141,11 +141,6 @@ export interface CoordinatorSessionOptions {
 
 /** Scratch file the Coordinator's handoff note is saved to. */
 export const HANDOFF_FILE = 'handoff.md'
-
-/** `true` for a typed provider context-length rejection (`context_overflow`, HTTP 400); never message matching. */
-export function isContextLengthRejection(err: unknown): boolean {
-  return err instanceof ProviderFailureError && err.kind === 'context_overflow'
-}
 
 /** One raw `SwarmBoard` event as a single line (footer deltas and handoff seeds). */
 export function renderSwarmBoardEvent(e: SwarmBoardEvent): string {

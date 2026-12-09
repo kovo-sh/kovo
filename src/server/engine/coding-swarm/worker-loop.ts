@@ -50,6 +50,7 @@ import {
 } from './tool-surface.ts'
 import { errorSummary, WorkerScratch, type SwarmWorkspace } from './run-artifacts.ts'
 import { runKovoBoardCommand, WorkerActivity } from './worker-activity.ts'
+import { isContextLengthRejection } from './swarm-llm-types.ts'
 import type {
   SwarmLlmToolCall,
   SwarmLlmMessage,
@@ -263,7 +264,14 @@ class MinimalCodingWorker {
       } catch (err) {
         if (signal.aborted) stopReason = 'aborted'
         else if (isRunRefusal(err)) stopReason = 'budget'
-        else throw err
+        else if (isContextLengthRejection(err) && this.sessionTurns > 0) {
+          // Reactive twin of the proactive guard (Coordinator parity): the provider rejected the physical window
+          // (e.g. parallel tool outputs landed between estimates) -> the same checkpoint + fresh session, never a
+          // rewrite of the rejected history. A fresh session (0 turns) that still overflows has nothing to shed.
+          this.counter('checkpoint_reset.reactive_context_overflow')
+          await this.checkpointAndReset()
+          continue
+        } else throw err
         break
       }
       this.turns += 1
@@ -715,9 +723,15 @@ class MinimalCodingWorker {
 
   /** Physical overflow guard ONLY: at the registered checkpoint ratio, checkpoint and start a fresh session. */
   private async checkpointIfOverflowing(): Promise<void> {
-    const { contextWindow: window, board, workerId, area, scratchDir } = this.o
+    const { contextWindow: window } = this.o
     const estimate = this.lastUsageTokens + Math.ceil(this.pendingBytes / BYTES_PER_TOKEN_ESTIMATE)
     if (estimate < window * SWARM_SESSION_BUDGET_BOUNDS.checkpointRatio) return
+    await this.checkpointAndReset()
+  }
+
+  /** Save the scratch checkpoint and open a fresh session (`<worker>.r<N>`) briefed from it. */
+  private async checkpointAndReset(): Promise<void> {
+    const { board, workerId, area, scratchDir } = this.o
     this.checkpointResets += 1
     this.counter('checkpoint_reset')
     const path = join(scratchDir, 'checkpoint.md')

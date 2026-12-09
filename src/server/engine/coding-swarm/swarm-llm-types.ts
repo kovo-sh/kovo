@@ -2,6 +2,13 @@
  * Structural LLM port of the shared coding worker (mirrors the hosted adapter's `RuntimeLlmPort`; no `app/` import).
  * Re-exported by `worker-loop.ts`, its historical home.
  */
+import { ProviderFailureError } from '../../runtime/llm/provider-core-errors.ts'
+
+/** `true` for a typed provider context-length rejection (`context_overflow`, HTTP 400); never message matching. */
+export function isContextLengthRejection(err: unknown): boolean {
+  return err instanceof ProviderFailureError && err.kind === 'context_overflow'
+}
+
 export interface SwarmLlmToolCall {
   readonly id: string
   readonly type: 'function'

@@ -30,6 +30,7 @@ import {
   type SwarmLlmPort,
   type SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { ProviderFailureError } from '../src/server/runtime/llm/provider-core-errors.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const TARGET = 'http://app.test'
@@ -393,6 +394,49 @@ describe('runMinimalCodingWorker (shared by every Solo-Lead / Coordinator worker
     assert.equal(fresh.length, 2)
     assert.equal(fresh[0], llm.calls[0]!.snapshot[0])
     assert.ok(fresh[1]!.includes('Resuming from checkpoint 1'))
+  })
+
+  it('resets reactively into a fresh session when the provider rejects the context window', async () => {
+    // Usage stays far below the proactive threshold; the provider still rejects turn 1 (e.g. parallel tool outputs).
+    const overflow = () =>
+      new ProviderFailureError('ctx', { kind: 'context_overflow', status: 400 })
+    const llm = scriptedLlm(c =>
+      c.idx === 0
+        ? resp('first', [{ command: 'kovo-board fact seen' }])
+        : c.idx === 1
+          ? overflow()
+          : resp('done'),
+    )
+    const f = fakeRuntime(llm.port)
+    const opts = baseOpts(llm.port, f)
+    const r = await runMinimalCodingWorker(opts)
+    assert.equal(r.stopReason, 'finished')
+    assert.equal(r.checkpointResets, 1)
+    assert.equal(r.turns, 2, 'the rejected request is not a served turn')
+    assert.equal(f.counters.get('coding_swarm_minimal.checkpoint_reset'), 1)
+    assert.equal(
+      f.counters.get('coding_swarm_minimal.checkpoint_reset.reactive_context_overflow'),
+      1,
+    )
+    assert.deepEqual(
+      llm.calls.map(c => `${c.id}#${c.turn}`),
+      ['w1#0', 'w1#1', 'w1.r1#0'],
+    )
+    const fresh = llm.calls[2]!.snapshot
+    assert.equal(
+      fresh.length,
+      2,
+      'fresh session: system prompt + checkpoint brief, no rejected history',
+    )
+    assert.equal(fresh[0], llm.calls[0]!.snapshot[0])
+    assert.ok(fresh[1]!.includes('Resuming from checkpoint 1'))
+    assert.ok(readFileSync(join(opts.scratchDir, 'checkpoint.md'), 'utf8').includes('seen'))
+
+    // A fresh session that still overflows has nothing left to shed: fail fast, never a reset loop.
+    const stuck = scriptedLlm(() => overflow())
+    const g = fakeRuntime(stuck.port)
+    await assert.rejects(runMinimalCodingWorker(baseOpts(stuck.port, g)), ProviderFailureError)
+    assert.equal(stuck.calls.length, 1)
   })
 })
 
