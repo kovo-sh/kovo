@@ -170,9 +170,15 @@ export interface FeedSocket {
   close(): Promise<void>
 }
 
+/** Node's (undici) WebSocket accepts upgrade-request headers; the DOM lib typing of the global does not declare them. */
+const NodeWebSocket = WebSocket as unknown as new (
+  url: string,
+  init: { headers: Record<string, string> },
+) => WebSocket
+
 export async function openFeed(app: LaunchedExercise, as: ExercisePersonaId): Promise<FeedSocket> {
   const token = app.personas.find(p => p.id === as)!.token
-  const ws = new WebSocket(`${app.origin.replace(/^http/, 'ws')}/api/realtime`, {
+  const ws = new NodeWebSocket(`${app.origin.replace(/^http/, 'ws')}/api/realtime`, {
     headers: { authorization: `Bearer ${token}` },
   })
   const frames: Frame[] = []
