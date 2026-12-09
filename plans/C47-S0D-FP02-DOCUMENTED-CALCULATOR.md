@@ -14,6 +14,9 @@
 
 - Corpus: `tests/parity/corpus/c47-fp02-documented-calculator.json` (`side: fp`; 5 rejecting bypass variants + 2 confirming twins).
 - Rung-1: `tests/kernel-compute-expr-calculator-fp.test.ts`; clean stressor `FP-02` in `tests/helpers/quirk-kit/clean-stressors.ts`.
+- R3-05 review: `tests/parity/corpus/r305-fp02-calculator-json-escaped-whitespace.json` (JSON-escaped whitespace
+  `\n` / `\t` / `\r\n` / `\uXXXX` in a raw serialized plane read as code syntax and bypassed the veto; grammar now
+  admits JSON string escapes).
 
 ## Residual (needs an intent input or an extra differential arm)
 

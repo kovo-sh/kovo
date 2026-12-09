@@ -19,6 +19,14 @@ import { CLEAN_STRESSORS } from './helpers/quirk-kit/clean-stressors.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CORPUS = join(ROOT, 'tests', 'parity', 'corpus', 'c47-fp02-documented-calculator.json')
+/** R3-05 review pin: JSON-escaped whitespace (`\n`, `\t`, `\r\n`, `\u00a0`) in a raw plane is not code syntax. */
+const REVIEW_CORPUS = join(
+  ROOT,
+  'tests',
+  'parity',
+  'corpus',
+  'r305-fp02-calculator-json-escaped-whitespace.json',
+)
 
 interface Pin {
   readonly id: string
@@ -35,6 +43,7 @@ interface CorpusCase {
 }
 
 const corpus = JSON.parse(readFileSync(CORPUS, 'utf8')) as CorpusCase
+const review = JSON.parse(readFileSync(REVIEW_CORPUS, 'utf8')) as CorpusCase
 
 /** Deep copy with every `{{expr}}` carrier in the challenge requests unwrapped to the bare expression. */
 function unwrapCarriers(input: ComputeExprInput): ComputeExprInput {
@@ -58,7 +67,14 @@ describe('compute_expr documented-calculator FP-02 guard (@kernel)', () => {
     for (const p of corpus.c13Pins) assert.equal(p.oracle, 'compute_expr', p.id)
   })
 
-  for (const p of corpus.c13Pins) {
+  it('ships the R3-05 review case: rejecting fp with a confirming escaped-template twin', () => {
+    assert.equal(review.side, 'fp')
+    assert.equal(review.expected.confirmed, false)
+    assert.ok(review.c13Pins.some(p => p.id === review.id && p.side === 'fp'))
+    assert.ok(review.c13Pins.some(p => p.side === 'tp'))
+  })
+
+  for (const p of [...corpus.c13Pins, ...review.c13Pins]) {
     it(`${p.side} ${p.id} -> ${p.expected.reasonCode}`, () => {
       const v = evaluateComputeExprOracle(p.input)
       assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.reasonCode}`)

@@ -495,7 +495,8 @@
     "r305-c23-fp-cors-ambient-auth-preflighted-method",
     "r305-c23-fp-multipart-disposition-param-smuggling",
     "r305-c23-fp-revocation-downgrade-control-other-principal",
-    "r305-c23-fp-revocation-scoped-403-effect-decoy"
+    "r305-c23-fp-revocation-scoped-403-effect-decoy",
+    "r305-fp02-calculator-json-escaped-whitespace"
   ],
   "proof_receipt/oob:oracle_disagreement": [
     "c10-fp-abuse-oob-cross-run-oob-token",

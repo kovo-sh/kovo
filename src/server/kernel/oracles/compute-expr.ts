@@ -360,11 +360,11 @@ function wellFormedExchange(ex: unknown): ex is ComputeExprExchange {
 }
 
 /**
- * Calculator grammar: letters (function names, `x`, `e`), digits, whitespace and arithmetic/grouping/comparison
- * operators. An endpoint evaluating such text is indistinguishable from a documented calculator, so the text a
- * challenge adds over the benign control must carry syntax outside it (template / interpolation / shell / string).
+ * Calculator grammar: letters, digits, whitespace, arithmetic/grouping/comparison operators, and JSON string escapes
+ * of those (raw serialized planes). A calculator evaluates such text by design, so a challenge's wrapper must carry
+ * syntax outside it (template / interpolation / shell / string).
  */
-const CALCULATOR_GRAMMAR_RE = /^[\sA-Za-z0-9+\-*/%^().,=!]*$/
+const CALCULATOR_GRAMMAR_RE = /^(?:[\sA-Za-z0-9+\-*/%^().,=!]|\\[bfnrt/]|\\u[\dA-Fa-f]{4})*$/
 
 const ARITHMETIC_LITERAL_RE = /^[\s0-9.,+\-*/%^()]*$/
 /** The control witnesses a text-rendering slot: a non-arithmetic literal is rendered verbatim, not evaluated. */
