@@ -25,6 +25,7 @@
 | RJ-13 | JSON-RPC / WS | 3xx auth redirects read as ok. | Auth redirects deny (`auth_redirect`). |
 | RJ-14 | JSON-RPC / WS | 204 / empty replies read as ok for calls expecting a result; empty upgrade bodies were `msg:unknown`. | Empty is ok only for notification-only calls; an empty upgrade body is `msg:handshake`. |
 | RJ-15 | Operation IR | JSON-RPC batch replies were correlated by array index. | Correlation by `id`; notifications get no slot; repeated ids are ambiguous (anon side credits every candidate). |
+| RJ-16 | JSON-RPC | snake_case `verb_noun` mutators (`delete_list`, `mark_read`) read as reads: the lowercase veto needed a leading `_` and the tail rule stripped the verb head. | Snake names are PascalCased into the one verb veto; a `ns_` tail reads only when camelCase (`eth_getBalance`). Pinned in `tests/jsonrpc-read-method-fail-closed.test.ts`. |
 | WD-03 | Operation IR | `application/graphql` matched by substring. | Exact media type. |
 | WD-04 | JSON-RPC | Same defect class as RJ-01 (request side). | See RJ-01. |
 | WD-05 | WebSocket | GraphQL `payload.errors` on `next` / `data` frames read as ok. | Payload errors / REST error envelopes on payload or data classify. |

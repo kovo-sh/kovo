@@ -18,13 +18,15 @@ import {
 const MAX_BATCH = 32
 const METHOD_RE = /^[A-Za-z_][\w.:/-]{0,127}$/
 const READ_VERB_RE = /^(?:get|list|read|fetch|find|search|query|describe|count|lookup|show|view)(?:[A-Z_.]|$)/
-const COMPOUND_MUTATING_RE = /(?:(?:And|Or)[A-Z]|(?:_and_|_or_)|(?:Create|Update|Delete|Remove|Modify|Lock|Purge|Set|Write|Grant|Revoke|Transfer|Approve|Execute|Upsert|Insert|Drop|Clear|Reset|Mutate|Patch|Put|Post|Save|Publish|Share|Cancel|Close|Disable|Enable|Ban|Mint|Sign|Pay|Charge|Refund|Withdraw|Deposit)(?:[A-Z_]|$)|_(?:create|update|delete|remove|modify|lock|purge|set|write|grant|revoke|transfer|approve|execute|upsert|insert|drop|clear|reset|mutate|patch|put|post|save|publish|share|cancel|close|disable|enable|ban|mint|sign|pay|charge|refund|withdraw|deposit)(?:_|$))/
+const COMPOUND_MUTATING_RE = /(?:(?:And|Or)[A-Z]|(?:_and_|_or_)|(?:Create|Update|Delete|Remove|Modify|Lock|Purge|Set|Write|Grant|Revoke|Transfer|Approve|Execute|Upsert|Insert|Drop|Clear|Reset|Mutate|Patch|Put|Post|Save|Publish|Share|Cancel|Close|Disable|Enable|Ban|Mint|Sign|Pay|Charge|Refund|Withdraw|Deposit)(?:[A-Z_]|$))/
+const CAMEL_TAIL_RE = /^[a-z]+[A-Z]/
 const INVALID_RPC_CODES: ReadonlySet<number> = new Set([-32600, -32601, -32602, -32700])
 const WS_TYPE_KEYS = ['type', 'event', 'action', 'op'] as const
 const WS_ERROR_TYPE_RE = /(?:^|[._:-])(?:error|err|fail(?:ed|ure)?|denied|unauthori[sz]ed|forbidden|reject(?:ed)?)$/i
 /** Socket.IO v4 EVENT packet: Engine.IO `4` + Socket.IO `2`, optional `/namespace,` and ack id, then a JSON array. */
 const SOCKET_IO_EVENT_RE = /^42(?:(\/[^,[]{0,64}),)?\d{0,16}(\[[\s\S]*\])$/
 const OVERFLOW_MARKER = '+overflow'
+const toPascal = (t: string): string => t.replace(/(?:^|_)([a-z])/g, (_m, c: string) => c.toUpperCase())
 const camelToSnake = (t: string): string => t.replace(/([a-z\d])([A-Z])/g, '$1_$2')
 
 /** Stable JSON-RPC id key for batch correlation (`''` = notification, i.e. no `id` member). */
@@ -40,12 +42,12 @@ function asRpcCall(v: unknown): RpcCall | null {
   return { method: v.method, params: v.params }
 }
 
-/** True when a JSON-RPC method name reads like a side-effect-free accessor (`getUser`, `users.list`, `eth_getBalance`), excluding compound/mutating verbs (`getOrCreate*`, `findAndModify`, `fetchAndLock`, `list_and_purge`). */
+/** True when a JSON-RPC method name reads like a side-effect-free accessor (`getUser`, `users.list`, `eth_getBalance`), excluding compound/mutating verbs (`getOrCreate*`, `findAndModify`, `fetchAndLock`, `list_and_purge`, `delete_list`)); a snake tail reads only if camelCase (not `mark_read`). */
 function isReadMethod(method: string): boolean {
   const last = method.split(/[./:]/).pop() ?? method
-  if (COMPOUND_MUTATING_RE.test(last)) return false
-  const tail = last.includes('_') ? last.slice(last.indexOf('_') + 1) : last
-  return READ_VERB_RE.test(last) || READ_VERB_RE.test(tail)
+  if (COMPOUND_MUTATING_RE.test(last) || COMPOUND_MUTATING_RE.test(toPascal(last))) return false
+  const tail = last.slice(last.indexOf('_') + 1)
+  return READ_VERB_RE.test(last) || (CAMEL_TAIL_RE.test(tail) && READ_VERB_RE.test(tail))
 }
 
 function paramSlots(params: unknown, prefix: string, args: Record<string, unknown>): ArgSlot[] {
