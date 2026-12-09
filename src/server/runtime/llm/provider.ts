@@ -62,6 +62,7 @@ import {
 } from './provider-stream.ts'
 import type { SecretSource } from './provider-stream.ts'
 import { runProviderBeforeRequestHooks, runProviderResponseCooldownHooks } from './provider-transport-hooks.ts'
+import { withParallelToolCalls } from './parallel-tool-calls.ts'
 import { reasoningUnsupportedRetryBody, withReasoningCapability } from './reasoning-capability.ts'
 import { computeProviderRetryBackoffMs } from './retry-backoff.ts'
 import type { ProviderUsageTelemetryOutcome } from './token-telemetry.ts'
@@ -263,8 +264,9 @@ function makeFetch(
       throw new ProviderRequestMutationError(`Local provider request integrity check failed: protected protocol field "${integrityViolation}" was corrupted before egress.`)
     }
     const locallyMutated = scrubbedPayload !== payload
+    const outboundPayload = withParallelToolCalls(settings.protocol, scrubbedPayload) // tool-bearing -> parallel_tool_calls: true
     // Known reasoning-unsupported `(endpoint, model)` pairs are stripped before egress (no repeat 400 round-trip).
-    let outboundRaw = withReasoningCapability(settings, locallyMutated ? JSON.stringify(scrubbedPayload) : raw)
+    let outboundRaw = withReasoningCapability(settings, outboundPayload !== payload ? JSON.stringify(outboundPayload) : raw)
     if (outboundRaw !== raw && Buffer.byteLength(outboundRaw) > maxRequestBytes) throw new Error('The model request exceeded Kovo’s size limit.')
     const estimatedRequestInputTokens = Math.max(1, Math.ceil(Buffer.byteLength(outboundRaw, 'utf8') / 4))
     const emitPreStreamAbortUsage = () => { // prompt spend of an attempt stalled/aborted before any response
