@@ -159,7 +159,12 @@ export function buildAdvisorySurfaceMap(input: AdvisorySurfaceMapInput): Advisor
   const addRoute = (
     pathTemplate: string,
     method: string | undefined,
-    opts?: { readonly opId?: string; readonly actionName?: string; readonly openDelta?: number; readonly attempts?: number },
+    opts?: {
+      readonly opId?: string
+      readonly actionName?: string
+      readonly openDelta?: number
+      readonly attempts?: number
+    },
   ): void => {
     if (!pathTemplate || hasStaticAssetExtension(pathTemplate)) return
     const family = extractRouteFamily(pathTemplate)

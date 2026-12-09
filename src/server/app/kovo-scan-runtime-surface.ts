@@ -23,7 +23,10 @@ import type {
 import { resolveStaticObligationFallbackBudget } from '../core/budgets/run-safety-budgets-workload.ts'
 import type { HarvestFetch } from '../discovery/blackbox/index.ts'
 import { createScopedHttpClient } from '../discovery/surface/http.ts'
-import { NextPageChunkHarvester, extractNextPageChunkRefs } from '../discovery/next-page-chunk-harvest.ts'
+import {
+  NextPageChunkHarvester,
+  extractNextPageChunkRefs,
+} from '../discovery/next-page-chunk-harvest.ts'
 import { NextServerActionLedger } from '../discovery/nextjs-server-actions.ts'
 import { appRouterCanonicalPaths } from '../discovery/next-flight-canonical.ts'
 import { extractHtmlLinksAndScripts } from '../discovery/providers/phase0/surface-parsers.ts'
@@ -119,9 +122,10 @@ export function createRuntimeSurfaceBinding(deps: RuntimeSurfaceDeps): RuntimeSu
     }
   }
   const harvestNextActions = async () => {
-    const persona = deps.personas.find(p =>
-      p.name !== ANONYMOUS_PERSONA &&
-      (Object.keys(p.headers ?? {}).length > 0 || Object.keys(p.cookies ?? {}).length > 0),
+    const persona = deps.personas.find(
+      p =>
+        p.name !== ANONYMOUS_PERSONA &&
+        (Object.keys(p.headers ?? {}).length > 0 || Object.keys(p.cookies ?? {}).length > 0),
     )
     if (!persona) return []
     const ledger = new NextServerActionLedger()
@@ -142,7 +146,9 @@ export function createRuntimeSurfaceBinding(deps: RuntimeSurfaceDeps): RuntimeSu
         const res = await deps.sendNoRedirect(persona.name, { method: 'GET', url: url.href })
         deps.bump('surface.next_actions.harvest_exchanges')
         if (![301, 302, 303, 307, 308].includes(res.status)) return { url, res }
-        const location = Object.entries(res.headers).find(([key]) => key.toLowerCase() === 'location')?.[1]
+        const location = Object.entries(res.headers).find(
+          ([key]) => key.toLowerCase() === 'location',
+        )?.[1]
         if (!location) return { url, res }
         let next: URL
         try {

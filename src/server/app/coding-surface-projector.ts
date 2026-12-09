@@ -109,7 +109,9 @@ export interface ProjectCodingSurfaceInput {
   /** Layer 3 harvest dialer (the runtime broker); omitted => the harvester's scope-pinned EgressGateway dialer. */
   readonly harvestFetch?: HarvestFetch
   /** Persona-bound App Router page/chunk harvest through the hosted broker. */
-  readonly harvestNextActions?: () => Promise<readonly (RuntimeWireTemplate & { readonly exportName?: string })[]>
+  readonly harvestNextActions?: () => Promise<
+    readonly (RuntimeWireTemplate & { readonly exportName?: string })[]
+  >
   /** Layer 3 harvest telemetry (`blackbox.harvest.*`: probes, fetch failures, body / bundle-fanout truncation). */
   readonly onHarvestCounter?: (name: SurfaceHarvestCounter, delta: number) => void
 }
@@ -224,7 +226,9 @@ function mergeTemplates(all: readonly ProjectedTemplate[]): ProjectedTemplate[] 
       ...prev,
       ...(prev.opId === undefined && t.opId !== undefined ? { opId: t.opId } : {}),
       ...(prev.protocol === undefined && t.protocol !== undefined ? { protocol: t.protocol } : {}),
-      ...(prev.exportName === undefined && t.exportName !== undefined ? { exportName: t.exportName } : {}),
+      ...(prev.exportName === undefined && t.exportName !== undefined
+        ? { exportName: t.exportName }
+        : {}),
       sources: [...new Set([...prev.sources, ...t.sources])],
       personas2xx: [...new Set([...prev.personas2xx, ...t.personas2xx])],
     })
@@ -299,19 +303,23 @@ export async function projectCodingSurface(
   })
 
   const harvestedActions = (await input.harvestNextActions?.()) ?? []
-  const projected: ProjectedTemplate[] = [...input.capturedWireTemplates, ...harvestedActions].map(t => ({
-    method: t.method.toUpperCase(),
-    pathTemplate: t.pathTemplate,
-    ...projectedOpId(t, secrets),
-    ...(harvestedActions.includes(t) ? {
-      protocol: 'next-action' as const,
-      ...('exportName' in t && typeof t.exportName === 'string'
-        ? { exportName: redact(t.exportName, secrets) }
+  const projected: ProjectedTemplate[] = [...input.capturedWireTemplates, ...harvestedActions].map(
+    t => ({
+      method: t.method.toUpperCase(),
+      pathTemplate: t.pathTemplate,
+      ...projectedOpId(t, secrets),
+      ...(harvestedActions.includes(t)
+        ? {
+            protocol: 'next-action' as const,
+            ...('exportName' in t && typeof t.exportName === 'string'
+              ? { exportName: redact(t.exportName, secrets) }
+              : {}),
+          }
         : {}),
-    } : {}),
-    sources: ['captured'],
-    personas2xx: [],
-  }))
+      sources: ['captured'],
+      personas2xx: [],
+    }),
+  )
   let mining: RepoTestMiningResult | null = null
   let replay: ReplayMinedTemplatesResult | null = null
 
