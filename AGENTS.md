@@ -33,16 +33,24 @@ Orchestrator-only rules live in `.agents/skills/room-manager/SKILL.md` §6 (room
 
 ## Meta-process: product-first and the inner loop
 
-1. **Freeze harness-only recall work.** New detection/verification capability must land in `src/server/` and be scored through real `Execution`. A PR that only lifts the standalone harness is not acceptance.
-2. **Report both product metrics & enforce agentic dominance.** Every capability claim states `--no-llm` (deterministic floor) and `agentic` (increment over that floor), on dev **and** held-out/clean twins (`0` FP). Agentic mode must strictly dominate `--no-llm` on the same target — never let seam wiring silently drop shared capabilities (`sdlOperations`, `policyLeads`, `onMatrixConfirmed`, static route enrichment) between modes; lock seam parity with a contract test.
-3. **One authoritative merged-tree gate — don't double-run.** Workers validate with targeted tests + `npx tsc --noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo` + `scripts/sim-gate.sh`; `scripts/merge-stream.sh <branch>` runs `scripts/worker-gate.sh` once on the merged tree.
+1. **Freeze harness-only recall work.** Land new detection and verification in `src/server/` and score it through real `Execution`.
+2. **Product metrics and agentic dominance.** Report the `--no-llm` floor and `agentic` increment on dev and held-out/clean twins
+   (`0` FP). Agentic must strictly beat the floor on the same target. Contract-test parity for `sdlOperations`, `policyLeads`,
+   `onMatrixConfirmed`, static route enrichment, and other shared capabilities.
+3. **One merged-tree gate.** Workers run targeted tests, `npx tsc --noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo`,
+   and `scripts/sim-gate.sh`. `scripts/merge-stream.sh <branch>` runs `scripts/worker-gate.sh` once on the merged tree.
 4. **4-Rung Vertical Verification Ladder (`SHIFT-LEFT-VERTICAL-LADDER: a`): never skip a rung; a live run is never the first test.**
    - **Rung 1 (`<10s`, `$0`, `worker-gate`):** real-process loopback over real wire seams (`arena-race` → engine → `prove-host` → untouched kernel → `recall-canary-collect`). Each live-run bug's fix PR adds a Rung 1 guard before the next live run.
    - **Rung 2 (`~3s`, `$0`):** record live runs (`--record-cassettes <dir>`), prove deterministic host/engine fixes via `--playback-cassettes <dir>` before another live LLM/SSH round. Promote only trimmed samples (`<= 8` / `<= 100 KB` in `tests/sim/cassettes/`).
    - **Rung 3 (`~2m`, 1 engine × 1 target):** verify target ground truth (air-gapped foundry manifest), then `>= 1` finding at `0` FP / `0` twin FP with `--engine minimal` (`kovo-bench run --suite mechanism-kit --target <app> --mode agentic --profile-filter OpenRouter`, keep `kovo.sqlite`).
    - **Rung 4 (multi-engine/multi-app bake-off):** only once Rungs 1–3 are green (KVM cert: `cadence-and-autonomy.md` §3); never re-run a gauntlet to test a fix. Live LLM runs only explore new prompt/triage behavior or certify milestones.
-5. **5-Hop Funnel Check before any live-run fix.** Check **1. target truth → 2. surface/protocol capture → 3. route/exploration selection → 4. prove choreography → 5. kernel verdict** in order; fix the EARLIEST broken hop. No blind counter-driven fixes: start from the exact secret-free `top_rejected_attempts` tuple (kept `kovo.sqlite`) via `node -e`.
-6. **One shared runtime spine, thin engine wrappers.** Surface discovery, static-asset filtering, protocol classification (`next-action`/GraphQL/tRPC/REST), LLM route triage, and `prove-host` choreography live once in `src/server/` (`core/coverage/`, `verify/coding-prove/`, `engine/coding-swarm/seam-runtime-bridge.ts`); engines (`minimal`, `high-coord`, `accelerated`) differ ONLY in coordination topology (Opus R5 P0, `tests/engine-surface-parity-contract.test.ts`).
+5. **5-Hop Funnel Check before any live-run fix.** Read the exact secret-free `top_rejected_attempts` tuple from the retained
+   `kovo.sqlite` via `node -e`. Fix the earliest broken hop in order: target truth → surface/protocol capture →
+   route/exploration selection → prove choreography → kernel verdict.
+6. **One shared runtime spine.** Discovery, asset filtering, protocol classification (next-action/GraphQL/tRPC/REST),
+   LLM route triage, and `prove-host` choreography share `src/server/` code in `core/coverage/`, `verify/coding-prove/`,
+   and `engine/coding-swarm/seam-runtime-bridge.ts`. Engines differ only in coordination topology (Opus R5 P0,
+   `tests/engine-surface-parity-contract.test.ts`).
 
 ## Live Public + UI Dogfood Gate (Zero Toy-Fixture Flips)
 
@@ -77,16 +85,40 @@ Never flip an engine, planner, or pipeline stage ON by default (default flag/env
 
 ## Systemic fixes over point patches
 
-Before writing a fix for any bug, benchmark drop, or audit finding, classify the **failure class** — not just the failing test case — and eliminate the class:
+Classify the **failure class** before fixing a bug, benchmark drop, or audit finding.
 
-1. **Fix the mechanism, not the symptom.** If a failure comes from a hardcoded micro-cap, a dual code path, runtime↔prompt drift, silent error/JSON erasure, or manual LLM wiring of host-known state, fix the shared primitive across all callers instead of adding a local `if` branch or bumping one constant.
-2. **One authoritative path (retire dual paths).** Never keep two mechanisms doing the same job (e.g., `kovo_verify` vs. legacy `propose_chain_finding` on live targets, duplicate role/arm classifiers, or copy-pasted heuristic tables). When a stronger primitive lands, route all callers through it, delete or gate off the legacy path, and add a static guard so it cannot regress.
-3. **Contract-test every cross-layer boundary.** Any change to RPC selectors, SDK methods, receipt stages, or tool schemas must update prompts/skills in the same batch and stay green under `tests/sys-contract-canary.test.ts` (in `scripts/worker-gate.sh`) so runtime, JSON schema, and prompt/skill examples can never drift.
-4. **No silent fallbacks or unscaled micro-caps.** Put run/worker/discovery ceilings in `src/server/run-safety-budgets.ts` (scaled to run workload, bounded by finite OOM/DoS caps) and emit structured truncation telemetry when hit. Never silently swallow errors into `catch {}`, `{}` tool args, or an unintended `deterministic-no-llm` fallback — fail fast on misconfiguration and surface actionable diagnostics.
-   **No invented caps (`NO-ARBITRARY-CAPS-PROPOSALS`).** Never propose arbitrary numeric caps (`<= 3` experiments, `14d`/`60s` TTL hard-fails, LOC/turn/item limits) in proposals, blueprints, briefs, or scripts; use structural invariants + informational telemetry. A cap that is truly needed (beyond operator spend/time ceilings or `run-safety-budgets.ts` OOM/DoS bounds) needs a human-only `<pino-action>` card (no `recommended`), never auto-picked. `scripts/check-no-arbitrary-caps.ts` ratchets `src/server/` and `scripts/` down-only.
-5. **Turn every real-run failure into a fast class-level guard.** Unit tests on 1-shot happy paths miss scale, rotation, and messy-LLM bugs. Every live-scan or benchmark regression must add a fast (<5s) class-level guard (run-scale stress, malformed/messy input, or multi-cell concurrency) to `scripts/worker-gate.sh` before re-running long benchmarks.
-6. **Escalate repeat patches to an architecture move (across rounds).** If the same subsystem or file needs a second point patch within a batch OR across audit rounds (surfaced by `scripts/parallel-pulse.sh`'s `ESCALATE ARCHITECTURE MOVE` repeat-patch tripwire over recent fix commits and `Fixes:` history), pause and open a systemic refactor ticket with reviewer sign-off instead of stacking another workaround. The tripwire escalates and never blocks an urgent critical security fix.
-7. **Build host capabilities over prompt patches and manual LLM ceremony.** When LLMs repeatedly fail multi-step verification choreography (ordered controls, before/after readbacks, victim canary binding, cross-protocol request shaping), do not stack prompt hints or per-app heuristics. Build a general, fail-closed **host-side capability** (e.g., 1-call host-brokered auto-choreography feeding the untouched confirmation kernel, shared protocol slot planning, cross-file policy extraction) and lock it with both a vulnerable and clean-twin (`0` FP) loopback test.
+1. **Fix the shared primitive across callers.** Address micro-caps, dual paths, runtime/prompt drift, silent error or JSON
+   erasure, and manual LLM wiring of host-known state at the source.
+2. **One authoritative path.** Route all callers through the stronger primitive, retire or gate off its predecessor, and
+   add a static guard. This applies to `kovo_verify` and legacy `propose_chain_finding` on live targets,
+   role and arm classifiers, and heuristic tables.
+3. **Contract-test every cross-layer boundary.** RPC selector, SDK method, receipt stage, or tool schema changes must update
+   prompts and skills in the same batch. Keep `tests/sys-contract-canary.test.ts` green in `scripts/worker-gate.sh`.
+4. **Scale ceilings and surface failures.** Register run, worker, and discovery ceilings in `src/server/run-safety-budgets.ts`.
+   Scale to workload within OOM/DoS bounds and emit structured truncation telemetry. Fail fast with actionable diagnostics
+   on misconfiguration. Avoid silent `catch {}`, `{}` tool args, and unintended `deterministic-no-llm` fallbacks.
+   **No invented caps (`NO-ARBITRARY-CAPS-PROPOSALS`).** Use structural invariants and informational telemetry in proposals,
+   blueprints, briefs, and scripts. Caps beyond operator spend/time limits or registered OOM/DoS bounds require a human-only
+   `<pino-action>` card without `recommended`. `scripts/check-no-arbitrary-caps.ts` ratchets `src/server/` and `scripts/` down.
+5. **Guard the failure class.** Before rerunning long benchmarks after a live-scan or benchmark regression, add a fast
+   (<5s) test to `scripts/worker-gate.sh` covering the relevant scale, malformed input, or concurrency.
+6. **Escalate repeat patches.** A second point patch in the same subsystem or file within or across rounds requires a systemic
+   refactor ticket with reviewer sign-off. `scripts/parallel-pulse.sh` flags repeats from fix commits and `Fixes:` history.
+   Urgent critical security fixes may proceed.
+7. **Broker repeated verification choreography on the host.** For repeated failures with ordered controls, readbacks,
+   canary binding, or cross-protocol requests, build a general fail-closed primitive that feeds the untouched kernel.
+   Verify it with vulnerable and clean-twin (`0` FP) loopback tests.
+
+### Bitter-Lesson Primitive Rule (`BITTER-LESSON-PRIMITIVE-RULE: a`)
+
+- Before any Hop-2 / Phase-0 discovery fix, ask: *"Could a strong human researcher with the LLM's tools (`read source`,
+  `kovo.get`/`kovo.fetchPageBundles`, `prove`) resolve and call this endpoint in <= 3 calls WITHOUT Phase-0 pre-harvesting it?"*
+- **Yes.** Fix the generic LLM capability or prompt guidance so it works across frameworks. Leave framework-specific
+  crawlers and regexes out of Phase-0.
+- **No.** Build a framework-agnostic host primitive, such as auth custody, wire codecs, `prove-host` / kernel,
+  or untruncated bundle inspection.
+- The host owns auth custody, universal wire codecs, `prove-host`, the untouched `0`-FP kernel, and an advisory
+  starting `/surface/` map. The LLM owns framework-specific live navigation, bundle/ID resolution, and multi-step reasoning.
 
 ## Agent Context & Slice-Only Guidelines
 

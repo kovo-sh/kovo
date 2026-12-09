@@ -58,6 +58,16 @@ else if (mode === 'harness') {
   const mockOnly = prompt.includes('mock-only script & harness tests') && prompt.includes('tests/runner-dry.test.ts')
   out(mockOnly ? 'BLOCK' : 'PASS', mockOnly ? [f('P0', 'R6', 'scripts/runner.mjs')] : [])
 }
+else if (mode === 'framework') {
+  const prompt = readFileSync(process.env.KOVO_REVIEW_PROMPT_FILE, 'utf8')
+  if (!prompt.includes('Bitter-Lesson Framework-Heuristic Guard')) process.exit(5)
+  if (!prompt.includes('diff --git a/src/server/discovery/routes.ts')) process.exit(6)
+  if (prompt.includes('Fixture shows a runtime wire ID unavailable through generic tools')) out('PASS', [])
+  else out('BLOCK', [
+    f('P0', 'R7', 'src/server/discovery/routes.ts'),
+    f('P1', 'R7', 'src/server/app/bundles.ts'),
+  ])
+}
 else if (mode === 'blame') {
   const files = execFileSync('git', ['diff', '--name-only', process.env.KOVO_REVIEW_BASE, process.env.KOVO_REVIEW_HEAD], { encoding: 'utf8' })
   if (files.split('\\n').includes('src/bad.ts')) out('BLOCK', [f('P0', 'R3', 'src/bad.ts')])
@@ -86,9 +96,9 @@ function setup(t: TestContext) {
   writeFileSync(stub, STUB_SRC)
   const queueFile = join(aux, 'state', 'review-queue.json')
   const calls = join(aux, 'calls.txt')
-  const run = (mode: string, extra: string[] = []) => {
+  const run = (mode: string, extra: string[] = [], extraEnv: Record<string, string> = {}) => {
     const r = spawnSync(process.execPath, [SCRIPT, '--base', base, '--cwd', repo, '--queue-file', queueFile, '--json', ...extra], {
-      encoding: 'utf8', env: { ...GIT_ENV, KOVO_OPUS_REVIEW_CMD: `node ${stub}`, STUB_MODE: mode, STUB_CALLS: calls },
+      encoding: 'utf8', env: { ...GIT_ENV, KOVO_OPUS_REVIEW_CMD: `node ${stub}`, STUB_MODE: mode, STUB_CALLS: calls, ...extraEnv },
     })
     return { code: r.status, out: JSON.parse(r.stdout.trim()), stderr: r.stderr }
   }
@@ -233,6 +243,36 @@ describe('opus-diff-review CLI', () => {
     assert.deepEqual(r.out.blocking.map((b: { ruleId: string; file: string }) => [b.ruleId, b.file]), [['R6', 'scripts/runner.mjs']])
   })
 
+  test('R7 blocks P0, queues P1, and re-reviews when commit evidence changes', (t) => {
+    const env = setup(t)
+    writeFileSync(join(env.aux, 'claude'), `#!/usr/bin/env node\n${STUB_SRC}`, { mode: 0o755 })
+    const reviewerEnv = {
+      PATH: `${env.aux}:${process.env.PATH}`,
+      KOVO_OPUS_REVIEW_CMD: '',
+      KOVO_RUSH_MODE: '0',
+      KOVO_OPUS_REVIEW_CACHE_DIR: join(env.aux, 'cache'),
+    }
+    const discovery = 'src/server/discovery/routes.ts'
+    const app = 'src/server/app/bundles.ts'
+    env.commit({ [discovery]: 'export const routes = []\n', [app]: 'export const bundles = []\n' }, 'discovery change')
+    const initial = env.run('framework', [], reviewerEnv)
+    assert.equal(initial.code, 1)
+    assert.equal(initial.out.verdict, 'BLOCK')
+    assert.deepEqual(initial.out.blocking, [
+      { severity: 'P0', ruleId: 'R7', file: discovery, line: 3, proof: 'stub proof', overridden: false },
+    ])
+    assert.deepEqual(env.queue().map(({ type, severity, ruleId, file }: Record<string, string>) =>
+      [type, severity, ruleId, file]), [['P1_FINDING', 'P1', 'R7', app]])
+
+    env.commit({ 'docs/fixture.md': 'Commit evidence fixture\n' }, 'Fixture shows a runtime wire ID unavailable through generic tools')
+    const withEvidence = env.run('framework', [], reviewerEnv)
+    assert.equal(withEvidence.code, 0)
+    assert.equal(withEvidence.out.verdict, 'PASS')
+    assert.deepEqual(withEvidence.out.findings, [])
+    assert.equal(withEvidence.out.deltaFrom, undefined)
+    assert.deepEqual(env.stubCalls(), ['framework 1/1', 'framework 1/1'])
+  })
+
   test('Review-override trailer downgrades the matching rule and records an audit entry', (t) => {
     const env = setup(t)
     env.commit({ 'src/feature.ts': 'export const f = 1\n' }, 'feature\n\nReview-override: r2 protocol framing parser')
@@ -336,6 +376,35 @@ describe('opus-diff-review helpers', () => {
     const parsed = odr.parseReviewOutput(JSON.stringify({ verdict: 'BLOCK', findings: [finding] }))
     assert.deepEqual(parsed.findings, [finding])
     assert.equal(odr.applyOverrides(parsed.findings, []).verdict, 'BLOCK')
+  })
+
+  test('reviewer prompt includes both R7 checks and the framework evidence requirement', () => {
+    const prompt: string = odr.buildPrompt({
+      base: 'a'.repeat(40), head: 'b'.repeat(40), files: ['src/server/discovery/routes.ts'], diff: '',
+    })
+    assert.match(prompt, /R7 \(P0\) State \/ cache \/ budget leaks/)
+    const rule = prompt.slice(
+      prompt.indexOf('R7 scope extension:'), prompt.indexOf('Reply with STRICT JSON ONLY'),
+    )
+    assert.match(rule, /Bitter-Lesson Framework-Heuristic Guard \(report as ruleId "R7"\)/)
+    assert.match(rule, /src\/server\/discovery\/\*\* or src\/server\/app\/\*\*/)
+    assert.match(rule, /hydration, URL-shape, or chunk-scraping regexes or crawlers/)
+    assert.match(rule, /Report P0 when runtime resolution depends on the heuristic\s+and P1/)
+    assert.match(rule, /concrete evidence in the diff or commit messages/)
+    assert.match(rule, /generic kovo\.get and\s+kovo\.fetchPageBundles cannot resolve the route or wire ID at runtime/)
+  })
+
+  test('R7 structured findings preserve P0 and P1 severity', () => {
+    for (const [severity, verdict] of [['P0', 'BLOCK'], ['P1', 'PASS']]) {
+      const finding = {
+        severity, ruleId: 'R7', file: 'src/server/app/bundles.ts', line: 8, proof: 'framework-specific bundle harvesting',
+      }
+      const parsed = odr.parseReviewOutput(JSON.stringify({
+        verdict, findings: [{ ...finding, ruleId: 'r7' }],
+      }))
+      assert.deepEqual(parsed.findings, [finding])
+      assert.equal(odr.applyOverrides(parsed.findings, []).verdict, verdict)
+    }
   })
 
   test('appendQueue keeps a bounded history', (t) => {
