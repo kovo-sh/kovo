@@ -1427,7 +1427,8 @@ describe('R2-WS18 DooD worker and repo staging', () => {
       image: 'kovo-worker:v4',
       dockerRunner: async args => {
         const mountArg = args.find(a => a.includes('target=/repos,readonly')) ?? ''
-        observedStagedDir = /^type=bind,source=([^,]+),target=\/repos,readonly$/.exec(mountArg)?.[1] ?? ''
+        // Only the create carries the mount; the follow-up orphan `rm --force` calls must not blank it.
+        if (mountArg) observedStagedDir = /^type=bind,source=([^,]+),target=\/repos,readonly$/.exec(mountArg)?.[1] ?? ''
         throw new Error('simulated docker create failure')
       },
       runLabel: 'run-fail-clean',
