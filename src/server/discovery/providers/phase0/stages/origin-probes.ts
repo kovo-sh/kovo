@@ -16,6 +16,8 @@ import {
 import { PHASE0_INNER_CONCURRENCY } from '../origin-runtime.ts'
 import { isUsefulParamName, recordQueryParamsForEndpoint } from '../param-discovery.ts'
 
+const MAX_TEMPLATE_PROBE_REQUESTS = 8
+
 export async function phase0OriginCandidateProbes(
   run: Phase0RunCtx,
   oc: Phase0OriginCtx,
@@ -241,7 +243,7 @@ export async function phase0OriginNavigation(
     capTemplateProbeIds,
     sanitizePathCandidate,
   } = run.host
-  const { signal, storage, runId, dynamicParams, perOriginCap } = run
+  const { signal, storage, runId, dynamicParams, perOriginCap, noteTruncation } = run
   const {
     navQueue,
     navCap,
@@ -372,19 +374,21 @@ export async function phase0OriginNavigation(
   // 2d-bis. Templated entry routes: probe with concrete ids harvested from their collection
   // listings (never with placeholder literals). This is what turns a route-map `…/:id` entry into a
   // confirmed live route; the remaining budget slice is reserved by the navigation cap above.
-  let templateProbes = 0
+  let templateProbeCandidates = 0
   for (const template of [...new Set(discoveredTemplates)]) {
-    if (templateProbes >= 8 || oc.originHalted || oc.originUsed >= perOriginCap || signal.aborted)
-      break
+    if (oc.originHalted || signal.aborted) break
     const templateMatch = /^(.*?)\/:[A-Za-z_][A-Za-z0-9_-]*(.*)$/.exec(template)
     if (!templateMatch) continue
     const [, base = '', rest = ''] = templateMatch
     const ids = idsByCollection.get(normalizeDiscoveryTemplate(base)) ?? []
-    for (const id of capTemplateProbeIds(ids)) {
-      if (templateProbes >= 8 || oc.originHalted || oc.originUsed >= perOriginCap || signal.aborted)
-        break
-      templateProbes += 1
+    const boundedIds = capTemplateProbeIds(ids)
+    noteTruncation('template_probe_ids', boundedIds.length, ids.length, origin)
+    for (const id of boundedIds) {
+      if (oc.originHalted || signal.aborted) break
+      templateProbeCandidates += 1
+      if (templateProbeCandidates > MAX_TEMPLATE_PROBE_REQUESTS || oc.originUsed >= perOriginCap) continue
       await probeDiscovered(`${base}/${encodeURIComponent(id)}${rest}`)
     }
   }
+  noteTruncation('template_probe_candidates', MAX_TEMPLATE_PROBE_REQUESTS, templateProbeCandidates, origin)
 }

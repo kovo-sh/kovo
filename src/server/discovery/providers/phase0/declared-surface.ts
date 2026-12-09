@@ -148,31 +148,36 @@ export function ingestDeclaredApiSurfaceWithDocs(
       /* metrics only */
     }
   }
+  let sdlParseErrors = 0
+  let sdlWithoutRootFields = 0
   for (const [specIndex, spec] of specs.slice(0, MAX_DECLARED_SPECS).entries()) {
     const head = spec.content.slice(0, 400)
     if (
       spec.kind === 'graphql' ||
       /\btype\s+(?:Query|Mutation|Subscription)\s*\{/.test(spec.content)
     ) {
+      let catalog: ReturnType<typeof buildRuntimeGraphqlCatalogFromSchema> | undefined
       try {
         const schema = parseGraphqlSdl(spec.content)
-        const catalog = buildRuntimeGraphqlCatalogFromSchema(schema, '/graphql', origin)
-        if (catalog.fields.length > 0) {
-          result.graphqlCatalogs = [...(result.graphqlCatalogs ?? []), catalog]
-          storage.upsertEndpoint({
-            runId,
-            scopeRevision,
-            origin,
-            method: 'POST',
-            pathTemplate: '/graphql',
-            source: 'graphql',
-            framework: 'graphql',
-            riskScore: 85,
-          })
-          noteDeclared('POST', '/graphql')
-        }
+        catalog = buildRuntimeGraphqlCatalogFromSchema(schema, '/graphql', origin)
       } catch {
-        /* ignore malformed SDL */
+        sdlParseErrors += 1
+      }
+      if (catalog?.fields.length) {
+        result.graphqlCatalogs = [...(result.graphqlCatalogs ?? []), catalog]
+        storage.upsertEndpoint({
+          runId,
+          scopeRevision,
+          origin,
+          method: 'POST',
+          pathTemplate: '/graphql',
+          source: 'graphql',
+          framework: 'graphql',
+          riskScore: 85,
+        })
+        noteDeclared('POST', '/graphql')
+      } else if (catalog) {
+        sdlWithoutRootFields += 1
       }
       if (spec.kind === 'graphql') continue
     }
@@ -271,6 +276,14 @@ export function ingestDeclaredApiSurfaceWithDocs(
       }
       noteDeclared(op.method, op.pathTemplate)
     }
+  }
+
+  if (sdlParseErrors + sdlWithoutRootFields > 0) {
+    storage.event(runId, 'phase0.graphql_sdl_skipped', 'Some declared GraphQL schemas yielded no catalog.', {
+      origin,
+      parseErrors: sdlParseErrors,
+      withoutRootFields: sdlWithoutRootFields,
+    })
   }
 
   // Integrity read: `seen` must be fully visible through the same paged ingestion view.

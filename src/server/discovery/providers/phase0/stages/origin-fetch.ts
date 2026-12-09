@@ -69,6 +69,9 @@ export function phase0OriginSafeGet(run: Phase0RunCtx, oc: Phase0OriginCtx): voi
     },
   ): Promise<BrokerExchangeResult | null> => {
     if (oc.originHalted || signal.aborted) return null
+    // A discovered route template is catalog metadata, not a concrete HTTP target.
+    const pathname = pathAndQuery.split(/[?#]/, 1)[0] ?? ''
+    if (/\/:[A-Za-z_]/.test(pathname)) return null
     const effectiveCap = opts?.exceedCap ? perOriginCap + navOverflow : perOriginCap
     if (opts?.lane ? opts.lane.used >= opts.lane.ceiling : oc.originUsed >= effectiveCap)
       return null
