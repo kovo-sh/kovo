@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import {
-  confirmLoginToken,
+  selectLoginToken,
   discoverLoginTokenCandidates,
 } from '../src/server/boundary/auth/persona-token-discovery.ts'
 import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
@@ -93,13 +93,13 @@ test('discovery truncation fails closed instead of guessing', async () => {
   for (let i = 0; i < 40; i += 1) deep = { n: deep }
   const discovery = discoverLoginTokenCandidates(deep)
   assert.equal(discovery.truncated, true)
-  const verdict = await confirmLoginToken(discovery, { hasCookieSession: false, probe: null })
+  const verdict = await selectLoginToken(discovery, { hasCookieSession: false, probe: null })
   assert.equal(verdict.token, null)
 })
 
 test('ambiguous candidates without a replay probe stay unconfirmed', async () => {
   const discovery = discoverLoginTokenCandidates({ x: OPAQUE_A, y: OPAQUE_B })
-  const verdict = await confirmLoginToken(discovery, { hasCookieSession: false, probe: null })
+  const verdict = await selectLoginToken(discovery, { hasCookieSession: false, probe: null })
   assert.equal(verdict.verdict, 'ambiguous')
 })
 

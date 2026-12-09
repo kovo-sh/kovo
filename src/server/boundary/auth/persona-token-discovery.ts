@@ -33,7 +33,7 @@ export type TokenReplayProbe = (
   withCookieSession: boolean,
 ) => Promise<{ status: number; body: string } | null>
 
-export type LoginTokenVerdict =
+export type LoginTokenSelection =
   | { verdict: 'confirmed' | 'unambiguous'; token: LoginTokenCandidate }
   | { verdict: 'none' | 'ambiguous' | 'refuted'; token: null; reason: string }
 
@@ -120,10 +120,10 @@ export function discoverLoginTokenCandidates(
  * candidate answers non-error and differently from that baseline. Probe target binding (allowlist) and
  * cookie scoping to the probe target are the caller's responsibility.
  */
-export async function confirmLoginToken(
+export async function selectLoginToken(
   discovery: LoginTokenDiscovery,
   options: { hasCookieSession: boolean; probe: TokenReplayProbe | null },
-): Promise<LoginTokenVerdict> {
+): Promise<LoginTokenSelection> {
   const { candidates } = discovery
   if (!candidates.length) {
     return {

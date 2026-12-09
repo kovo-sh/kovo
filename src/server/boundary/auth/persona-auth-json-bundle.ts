@@ -8,7 +8,7 @@ import { cookiesToHeader, readSetCookieRecords } from './persona-auth-cookies.ts
 import { decodeJwtPayload, extractBearerToken, getJsonPath } from './persona-auth-tokens.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import { mergeBundleCookies } from './persona-cookie-jar.ts'
-import { confirmLoginToken, discoverLoginTokenCandidates } from './persona-token-discovery.ts'
+import { selectLoginToken, discoverLoginTokenCandidates } from './persona-token-discovery.ts'
 
 /** Allowlist-bound replay of a GET on the probe target; `cookies` (when set) is scoped to that target by the caller. */
 export type JsonLoginReplayProbe = (
@@ -82,13 +82,13 @@ async function readLoginToken(
     probe &&
     ((bearer: string | null, withSession: boolean) =>
       probe(bearer, withSession ? bundle : undefined))
-  const verdict = await confirmLoginToken(discovery, { hasCookieSession, probe: replay })
-  if (verdict.token) return { token: verdict.token.value, path: verdict.token.path }
-  if (verdict.verdict !== 'none' && !hasCookieSession) {
+  const selection = await selectLoginToken(discovery, { hasCookieSession, probe: replay })
+  if (selection.token) return { token: selection.token.value, path: selection.token.path }
+  if (selection.verdict !== 'none' && !hasCookieSession) {
     throw new PersonaAuthError(
       'AUTH_FAILED',
       `JSON login returned HTTP ${res.status} with ${discovery.candidates.length} credential-shaped fields ` +
-        `but none could be confirmed (${verdict.reason}). Specify tokenJsonPath or verifyPath.`,
+        `but none could be confirmed (${selection.reason}). Specify tokenJsonPath or verifyPath.`,
     )
   }
   return null
