@@ -18,13 +18,16 @@ To build `kovo` from your local checkout instead of pulling from GHCR:
 
 ```sh
 npm run worker:build
-docker compose up --build
+KOVO_WORKER_IMAGE=kovo-worker:local docker compose up --build
 ```
+
+`KOVO_WORKER_IMAGE` feeds both the `kovo` build arg and its runtime environment, so the locally built `kovo` spawns the `kovo-worker:local` sandbox you just built instead of pulling `ghcr.io/kovo-sh/kovo-worker`. When unset it defaults to `ghcr.io/kovo-sh/kovo-worker:${KOVO_VERSION:-latest}`, keeping the worker tag in lockstep with the `kovo` tag.
 
 ### Common environment overrides
 
 - `KOVO_PORT` (default `8000`): host port published to `127.0.0.1:${KOVO_PORT}` (set before `docker compose up`, e.g. `KOVO_PORT=8080 docker compose up`).
-- `KOVO_VERSION` (default `latest`): image tag for `ghcr.io/kovo-sh/kovo`.
+- `KOVO_VERSION` (default `latest`): image tag for `ghcr.io/kovo-sh/kovo` and (unless `KOVO_WORKER_IMAGE` is set) `ghcr.io/kovo-sh/kovo-worker`.
+- `KOVO_WORKER_IMAGE` (default `ghcr.io/kovo-sh/kovo-worker:${KOVO_VERSION:-latest}`): worker sandbox image passed to both the `kovo` build and runtime.
 - `KOVO_PUBLIC_ORIGIN`: optional static HTTPS origin override if terminating TLS behind a reverse proxy. When omitted, opening your HTTPS proxy URL (`X-Forwarded-Proto: https`) and signing in with the one-time setup token automatically pins that single origin in `/data/pinned-origin` (mode `0600`) across restarts.
 
 ## GHCR images & tags
