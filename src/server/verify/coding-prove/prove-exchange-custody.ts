@@ -79,12 +79,14 @@ function carrierSlot(
   matches: (value: string) => boolean,
   parts?: readonly ProveMultipartWirePart[],
 ): string | null {
-  const query = paramMapFromArmArgs({ path: target.pathAndQuery })
+  // The real method reaches the shared document view: only a GET carries a tRPC / GraphQL document in its query.
+  const query = paramMapFromArmArgs({ path: target.pathAndQuery, method: target.method })
   const multipart = multipartSlotsOf(parts, target.requestBody)
   const params = multipart
     ? { ...query, ...multipart }
     : paramMapFromArmArgs({
         path: target.pathAndQuery,
+        method: target.method,
         ...(target.requestBody ? { body: target.requestBody } : {}),
       })
   const keys = Object.keys(params).filter(k => matches(params[k]!))

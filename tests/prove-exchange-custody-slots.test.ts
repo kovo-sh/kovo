@@ -16,10 +16,14 @@ import type { ProveMultipartWirePart } from '../src/server/verify/coding-prove/p
 const RUN = 'custody-slots'
 const ORIGIN = 'http://127.0.0.1:9'
 
-const target = (pathAndQuery: string, requestBody?: string): ProveExchangeCustodyTarget => ({
+const target = (
+  pathAndQuery: string,
+  requestBody?: string,
+  method = 'POST',
+): ProveExchangeCustodyTarget => ({
   exchangeId: `x-${Math.random().toString(16).slice(2)}`,
   origin: ORIGIN,
-  method: 'POST',
+  method,
   pathAndQuery,
   ...(requestBody !== undefined ? { requestBody } : {}),
 })
@@ -127,6 +131,22 @@ describe('prove exchange custody slot extraction', () => {
     const out = stamp!(target('/upload', transcriptOf(parts)))
     assert.ok('hostExpressionChallenge' in out)
     assert.equal(out.hostExpressionChallenge.nonceStamp?.param, 'body:template')
+  })
+
+  it('a GET-carried tRPC input stamps the same document leaf as its POST twin; the method gates it', () => {
+    const challenge = oracle.mintExpressionChallenge('ssti', '*', { runId: RUN })
+    const input = JSON.stringify({ json: { id: `a ${challenge.expressionSyntax} b` } })
+    const path = `/api/trpc/item.get?${new URLSearchParams({ input })}`
+    const stamp = proveExchangeStamper(oracle, [{ kind: 'expression', challenge }])!
+    const paramOf = (t: ProveExchangeCustodyTarget) => {
+      const out = stamp(t)
+      assert.ok('hostExpressionChallenge' in out)
+      return out.hostExpressionChallenge.nonceStamp?.param
+    }
+    assert.equal(paramOf(target(path, undefined, 'GET')), 'body:json.id')
+    assert.equal(paramOf(target('/api/trpc/item.get', input)), 'body:json.id')
+    // A POST never carries its document in the URL: the raw query key is the slot.
+    assert.equal(paramOf(target(path)), 'input')
   })
 
   it('an ambiguous carrier (the value in two multipart parts) stamps no param (custody fails closed)', () => {

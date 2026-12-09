@@ -95,8 +95,14 @@ const custodyExchange = (f: Fact): CustodyExchange =>
     responseBody: f.rawResponseBody ?? '',
   })
 
+/** Same document view as the arm that sent it: method gates GET-carried documents, content-type gates multipart. */
 const paramsOf = (f: Fact): Record<string, string> =>
-  paramMapFromArmArgs({ path: f.pathAndQuery, body: f.rawRequestBody ?? undefined })
+  paramMapFromArmArgs({
+    path: f.pathAndQuery,
+    method: f.method,
+    headers: f.requestHeaders,
+    body: f.rawRequestBody ?? undefined,
+  })
 
 /** The single slot where control and probe differ (stamp-bound param first, else the sole differing key). */
 function injectedSlot(control: Fact, probe: Fact, stampParam: string | null | undefined) {
