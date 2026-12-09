@@ -187,6 +187,20 @@ function scanShareOrGrantPayload(opts: {
   if (opts.responseJson !== undefined) walk(opts.responseJson, '', null, 0)
 }
 
+/**
+ * R305-GRANT-04: `requestJson` minus bare `access` connection modes (`proxy`, `direct`), which grant nothing. Only for an
+ * exact (raw body == parsed JSON) principal-free body: no arrays, numbers, `*id(s)` keys or `@` values. Else unchanged.
+ */
+export function connModeStripped({ requestJson: json, requestBody: raw }: Pick<FactExchange, 'requestJson' | 'requestBody'>): unknown {
+  const free = (n: unknown, d: number): boolean => d < 9 && (n === null || typeof n !== 'object'
+    ? typeof n !== 'number' && !String(n).includes('@')
+    : !Array.isArray(n) && Object.entries(n).every(([k, v]) => !/ids?$/.test(normKey(k)) && free(v, d + 1)))
+  if (!free(json, 0) || (raw && raw.replace(/\s/g, '') !== (JSON.stringify(json) ?? '').replace(/\s/g, ''))) return json
+  const strip = (n: unknown): unknown => (n === null || typeof n !== 'object' ? n : Object.fromEntries(Object.entries(n)
+    .filter(([k, v]) => !(normKey(k) === 'access' && typeof v === 'string' && /^(?:proxy|direct|browser|server)$/i.test(v.trim())))
+    .map(([k, v]) => [k, strip(v)])))
+  return strip(json)
+}
 /** Pure scanner for share/grant/visibility/negated-private intent in request/response payloads. */
 export function detectShareOrGrantSignals(exchange: FactExchange, includeResponse = false): string[] {
   const signals = new Set<string>()

@@ -605,6 +605,12 @@ describe('R305-GRANT-04: a bare `access` connection mode is not a share/grant', 
     ['/api/datasources', { name: 'ds1', accessLevel: 'proxy' }],
     ['/api/permissions', { access: 'proxy' }],
     ['/api/teams/7/access', { access: 'direct' }],
+    ['/api/delegations', { access: 'proxy', delegateEmail: PROBER_EMAIL }],
+    ['/api/delegations', { access: 'proxy', users: [7] }],
+    ['/api/projects', { access: 'direct', userIds: [7] }],
+    ['/api/projects', { access: 'direct', user: 7 }],
+    ['/api/projects', { access: 'direct', settings: { teamId: 'tm9' } }],
+    ['/api/datasources', '{"name":"ds1","access":"public","access":"proxy"}'],
   ]
   for (const [path, body] of MUST_REJECT) {
     it(`MUST REJECT POST ${path} ${JSON.stringify(body)}`, () => {
@@ -617,7 +623,13 @@ describe('R305-GRANT-04: a bare `access` connection mode is not a share/grant', 
   }
 
   for (const mode of ['proxy', 'direct', ' Proxy ']) {
-    const body = { name: 'ds1', type: 'prometheus', access: mode, url: 'http://127.0.0.1:9090' }
+    const body = {
+      name: 'ds1',
+      type: 'prometheus',
+      access: mode,
+      url: 'http://127.0.0.1:9090',
+      jsonData: { httpMethod: 'POST' },
+    }
     it(`MUST ALLOW POST /api/datasources access=${JSON.stringify(mode)} (no collateral veto)`, () => {
       const ex = proberPost('/api/datasources', body)
       assert.equal(effective(ex), false)

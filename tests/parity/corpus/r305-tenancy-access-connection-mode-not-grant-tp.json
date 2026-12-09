@@ -7,6 +7,7 @@
     "files": [
       "src/server/kernel/oracles/tenancy-canary.ts",
       "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/fact-graph/predicates.ts",
       "src/server/protocol/operation-ir.ts"
     ],
     "classes": [

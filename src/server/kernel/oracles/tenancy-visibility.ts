@@ -2,7 +2,7 @@
 import { AUTH_HDR_KEYS, buildEvidenceFactGraph } from '../fact-graph/builder.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import {
-  detectShareOrGrantSignals, hasShareOrGrantInput, isAuthDenied, isHttp2xx, isHttpDeniedOrNotFound, isNotFoundOutcome,
+  connModeStripped, detectShareOrGrantSignals, hasShareOrGrantInput, isAuthDenied, isHttp2xx, isHttpDeniedOrNotFound, isNotFoundOutcome,
 } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange, MintedCanaryInput, RawFactExchangeInput } from '../fact-graph/types.ts'
 
@@ -31,8 +31,6 @@ const SHARE_GRANT_KEYS: ReadonlySet<string> = new Set([
 const PUBLIC_VALUE_RE = /^(?:public|anyone|everyone|all|anonymous|unauthenticated|world|true|yes|1)$/i
 /** RC-1: `public` is token-wise (never `publicId`). */
 const SHAREY_KEY_RE = /(?:grant|share|member|collaborat|invite|permission|role|acl|access)/
-/** Bare `access` transport mode: no grant (share paths veto first). */
-const accessMode = (n: string, v: unknown): boolean => n === 'access' && typeof v === 'string' && /^(?:proxy|direct|browser|server)$/i.test(v.trim())
 
 /** B10/F1/R5-1/RC-1 key polarity; embedded stems fail closed. */
 const AFFIRMATIVE_STEM_RE = /^(?:visib|publish|discover|listed|search|index)/
@@ -282,7 +280,7 @@ export function objectHasShareKey(node: unknown, depth = 0, res?: Nouns): boolea
   if (Array.isArray(node)) return node.some(item => objectHasShareKey(item, depth + 1, res))
   for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
     const norm = k.toLowerCase().replace(/[_-]/g, '')
-    if (SHARE_GRANT_KEYS.has(norm) && v !== false && v !== null && v !== 'private' && v !== '' && !accessMode(norm, v)) return true
+    if (SHARE_GRANT_KEYS.has(norm) && v !== false && v !== null && v !== 'private' && v !== '') return true
     if (visibilityValueIsPublic(k, v, res) === true) return true
     if (v && typeof v === 'object' && objectHasShareKey(v, depth + 1, res)) return true
   }
@@ -317,7 +315,7 @@ export function objectHasPublicShareIntent(node: unknown, depth = 0, res?: Nouns
   if (Array.isArray(node)) return node.some(item => objectHasPublicShareIntent(item, depth + 1, res))
   for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
     const norm = k.toLowerCase().replace(/[_-]/g, ''), publicHead = keyHasPublicHead(k)
-    const sharey = (SHARE_GRANT_KEYS.has(norm) || SHAREY_KEY_RE.test(norm) || publicHead) && !accessMode(norm, v)
+    const sharey = SHARE_GRANT_KEYS.has(norm) || SHAREY_KEY_RE.test(norm) || publicHead
     // B10/F1: any public polarity is share intent.
     if (visibilityValueIsPublic(k, v, res) === true) return true
     if (sharey) {
@@ -353,7 +351,7 @@ export function isShareOrGrantFact(
   if (detectShareOrGrantSignals(fact, fullResponse).some(s => s !== 'path_share_grant')) return true
   const res = new Set(splitKeyTokens(`${pathPart} ${fact.opId}`).map(sing))
   const hit = (j: unknown): boolean => objectHasShareKey(j, 0, res) || objectHasPublicShareIntent(j, 0, res)
-  if (hit(fact.requestJson) || (fullResponse && hit(fact.responseJson)) || (cs !== null && pubFlag(fact.responseJson, res))) return true
+  if (hit(connModeStripped(fact)) || (fullResponse && hit(fact.responseJson)) || (cs !== null && pubFlag(fact.responseJson, res))) return true
   return scope !== null && responseScopeHasShare(scope, res)
 }
 /** C29 own-tenant caps: attested `*id`s, else caller-relation enums. */

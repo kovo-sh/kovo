@@ -534,6 +534,8 @@
     "r305-grant-scope-prober-account-invite-fp",
     "r305-grant-scope-public-share-fp",
     "r305-grant-scope-same-resource-permission-fp",
+    "r305-review-bare-access-proxy-delegate-fp",
+    "r305-review-bare-access-proxy-grant-parent-fp",
     "r305-review-run-wide-grant-proof-id-collision-fp",
     "r305-run-wide-sibling-invite-grant-fp",
     "r305-run-wide-sibling-invite-write-grant-fp",

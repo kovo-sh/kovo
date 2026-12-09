@@ -386,6 +386,7 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'v10-tenancy-canary-reflection-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
   ...Object.fromEntries([
     'r305-tenancy-access-connection-mode-not-grant-tp', 'r305-tenancy-bare-access-grant-value-fp', 'r305-tenancy-bare-access-grant-path-fp',
+    'r305-review-bare-access-proxy-delegate-fp', 'r305-review-bare-access-proxy-grant-parent-fp',
   ].map(id => [id, {
     mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, ds: 2, prb: 3, denied: 4 },
   } satisfies TenancyPin])),
