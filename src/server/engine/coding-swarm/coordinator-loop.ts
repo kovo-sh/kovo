@@ -344,7 +344,7 @@ class CoordinatorSession {
       case 'spawn_worker':
         return this.spawn(args)
       case 'wait_for_workers':
-        return JSON.stringify(await this.o.pool.wait(this.o.signal), null, 1)
+        return this.waitForWorkers(args)
       case 'message_worker':
         return this.message(args)
       case 'finish_scan':
@@ -367,6 +367,21 @@ class CoordinatorSession {
         return `spawn_worker refused: ${out.reason}`
       default:
         return assertNever(out, 'SwarmSpawnOutcome')
+    }
+  }
+
+  /** Forward the advertised `waitSec` / `timeoutSec` heartbeat to the pool; its range refusal is the tool error. */
+  private async waitForWorkers(args: ToolArgs): Promise<string> {
+    const { waitSec, timeoutSec } = args
+    if (waitSec !== undefined && typeof waitSec !== 'number')
+      return 'wait_for_workers: waitSec must be a number'
+    if (timeoutSec !== undefined && typeof timeoutSec !== 'number')
+      return 'wait_for_workers: timeoutSec must be a number'
+    try {
+      return JSON.stringify(await this.o.pool.wait(this.o.signal, waitSec, timeoutSec), null, 1)
+    } catch (err) {
+      if (err instanceof RangeError) return err.message
+      throw err
     }
   }
 
