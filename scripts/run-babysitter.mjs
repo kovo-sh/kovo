@@ -5,7 +5,7 @@
  * on blindly after cell #1 already died or hit a clean-twin FP.
  *
  *   node scripts/run-babysitter.mjs [--tag <run-tag>] [--out <incident.json>] [--nodes <w1,w2,w3>] [--run-dir <dir>]
- *     [--auto-fix] [--babysit-cmd <shell-cmd>] [--fix-cmd <shell-cmd>] [--model opus|fable] [--grace-ms <ms>]
+ *     [--auto-fix] [--babysit-cmd <shell-cmd>] [--fix-cmd <shell-cmd>] [--model sol|opus|fable] [--grace-ms <ms>]
  *     -- <command> [args...]
  *
  * Layer 1 ($0 LLM): spawns <command> in its OWN process group (`detached: true`, so `-pid` is exactly the wrapped
@@ -21,11 +21,13 @@
  * A run that exits 0 with zero anomalies writes `{ verdict: "GREEN", babysitterInvocations: 0 }` and never
  * invokes an LLM.
  *
- * Layer 2 (pinned Claude Code, default `opus`): on the FIRST anomaly (cells still running) a read-only diagnostic
- * session is dispatched (`node scripts/kovo-dispatch.mjs --stream babysit-<tag> --mode research --model opus
- * --pool local --out <report> --prompt-file <brief>`; `--babysit-cmd` replaces it in hermetic tests and gets
+ * Layer 2 (pinned dispatch model, default `sol` = local gpt-6.2-sol, so triage never hits an Opus turn-1 exit 42):
+ * on the FIRST anomaly (cells still running) a read-only diagnostic session is dispatched (`node
+ * scripts/kovo-dispatch.mjs --stream babysit-<tag> --mode research --model sol --pool local --out <report>
+ * --prompt-file <brief>`; `--babysit-cmd` replaces it in hermetic tests and gets
  * KOVO_BABYSIT_BRIEF / KOVO_BABYSIT_OUT / KOVO_BABYSIT_TAG / KOVO_BABYSIT_TRIGGER). The brief carries structured
- * metadata only (tag, argv, nodes, log path, the redacted trigger line). Its report must hold one JSON verdict:
+ * metadata only (tag, argv, nodes, log path, the redacted trigger line), with the `os.homedir()` prefix rewritten
+ * to `$HOME` (scripts/check-worker-brief.mjs rejects host home paths). Its report must hold one JSON verdict:
  *   { "verdict": "CONTINUE|ABORT_SYSTEMIC|ABORT_TWIN_FP", "rootCause", "fileLine", "isKernelFile",
  *     "recommendedFixLease": [..], "fixSummary" }
  * ABORT_* -> surgical abort: when the run was launched in a `systemd-run --user --scope --unit=kovo-run-<tag>` unit
@@ -55,6 +57,7 @@ import {
   readFileSync,
   writeFileSync,
 } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { loadKernelManifest } from './lib/kovo-dispatch-kernel-review.mjs'
@@ -95,11 +98,39 @@ const KERNEL_DIR_PREFIX = 'src/server/kernel/'
 const KERNEL_MANIFEST_REL = 'scripts/kernel-manifest.json'
 
 export const USAGE = `Usage: node scripts/run-babysitter.mjs [--tag <run-tag>] [--out <incident.json>] [--nodes <w1,w2>]
-    [--run-dir <dir>] [--auto-fix] [--babysit-cmd <shell-cmd>] [--fix-cmd <shell-cmd>] [--model opus|fable]
+    [--run-dir <dir>] [--auto-fix] [--babysit-cmd <shell-cmd>] [--fix-cmd <shell-cmd>] [--model sol|opus|fable]
     [--grace-ms <ms>] [--max-exit127 <n>] [--stall-sec <s>] [--stall-turns <n>] [--reject-cliff <n>]
     -- <command> [args...]`
 
 export class BabysitterUsageError extends Error {}
+
+/** Diagnostic-session models (kovo-dispatch aliases); `sol` is the default, `--model` overrides it. */
+export const DIAG_MODELS = Object.freeze(['sol', 'opus', 'fable'])
+export const DEFAULT_DIAG_MODEL = 'sol'
+
+const PATH_CHAR_RE = /[A-Za-z0-9._-]/
+
+/**
+ * Rewrite the `home` prefix (default `os.homedir()`) to `$HOME` wherever it starts a path in a generated prompt:
+ * worker nodes have different home directories and scripts/check-worker-brief.mjs rejects host home paths
+ * (`hardcoded-home-repo-path`). Only whole path components match (`/home/u` never rewrites `/home/u2`).
+ */
+export function sanitizeHomePaths(text, home = homedir()) {
+  const root = home.replace(/\/+$/, '')
+  if (!root) return text
+  let out = ''
+  let from = 0
+  for (let i = text.indexOf(root); i >= 0; i = text.indexOf(root, i + root.length)) {
+    const prev = text[i - 1]
+    const next = text[i + root.length]
+    const startsPath = prev === undefined || !(prev === '/' || PATH_CHAR_RE.test(prev))
+    const endsComponent = next === undefined || !PATH_CHAR_RE.test(next)
+    if (!startsPath || !endsComponent) continue
+    out += `${text.slice(from, i)}$HOME`
+    from = i + root.length
+  }
+  return out + text.slice(from)
+}
 
 /** @param {string[]} argv */
 export function parseArgs(argv) {
@@ -114,7 +145,7 @@ export function parseArgs(argv) {
     autoFix: false,
     babysitCmd: '',
     fixCmd: '',
-    model: 'opus',
+    model: DEFAULT_DIAG_MODEL,
   }
   opts.graceMs = SIGKILL_GRACE_MS
   opts.tickThresholds = { ...CELL_TICK_THRESHOLDS }
@@ -141,8 +172,8 @@ export function parseArgs(argv) {
     else if (flag === '--fix-cmd') opts.fixCmd = take()
     else if (flag === '--model') {
       opts.model = take()
-      if (!['opus', 'fable'].includes(opts.model))
-        throw new BabysitterUsageError(`--model must be opus|fable`)
+      if (!DIAG_MODELS.includes(opts.model))
+        throw new BabysitterUsageError(`--model must be ${DIAG_MODELS.join('|')}`)
     } else if (flag === '--grace-ms') {
       opts.graceMs = Number(take())
       if (!Number.isInteger(opts.graceMs) || opts.graceMs < 0)
@@ -339,7 +370,7 @@ function runAux(argv, env) {
 }
 
 export function buildBabysitBrief({ tag, command, nodes, logPath, event, model }) {
-  return `# Run babysitter diagnosis: ${tag}
+  return sanitizeHomePaths(`# Run babysitter diagnosis: ${tag}
 
 A babysat long-running verification run hit its first structural anomaly. Diagnose it (read-only) and decide
 whether the remaining cells are worth waiting for. The run is still LIVE unless the anomaly is a non-zero exit.
@@ -375,11 +406,11 @@ End with exactly one fenced \`json\` block:
   "fixSummary": "..."
 }
 \`\`\`
-`
+`)
 }
 
 export function buildFixBrief({ tag, command, verdict, logPath }) {
-  return `# Babysitter auto-fix: ${tag}
+  return sanitizeHomePaths(`# Babysitter auto-fix: ${tag}
 
 The babysat run \`${JSON.stringify(command.map(redactLine))}\` (KOVO_RUN_TAG \`${tag}\`, log \`${logPath}\`) was aborted
 with \`${verdict.verdict}\`. Fix the diagnosed root cause; the babysitter re-launches the run once after you merge.
@@ -397,7 +428,7 @@ ${verdict.recommendedFixLease.map(p => `- \`${p}\``).join('\n')}
 1. Targeted \`node --test\` for the touched behavior, adding a fast class-level guard for this failure.
 2. \`npx tsc --noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo\` and \`bash scripts/sim-gate.sh\`.
 3. Commit cleanly (do NOT push).
-`
+`)
 }
 
 /**
