@@ -1,5 +1,5 @@
 /**
- * C44-W0-03 Rung-1 loopback: the run-shared `/kovo-shared` plane.
+ * Run-shared `/kovo-shared` plane (Rung-1 loopback):
  *
  *   (a) wire-index / `RuntimeBrowserExchange` request templates keep non-credential header values (`x-team-id: 42`,
  *       `x-org-id`, `x-workspace-id`) while `authorization` / `cookie` stay strictly `[redacted]` and an exact persona
@@ -42,7 +42,8 @@ const APP = 'https://app.example'
 const PERSONA_NEEDLE = 'kovo-persona-canary-c44a7e'
 const COOKIE_CANARY = 'sid-canary-c44-0b9f3e71'
 const MARKER = 'routeRef:"/internal/c44-marker"'
-const scrub = (t: string) => redactExactValues(t, [{ value: PERSONA_NEEDLE, placeholder: '[redacted:persona]' }])
+const scrub = (t: string) =>
+  redactExactValues(t, [{ value: PERSONA_NEEDLE, placeholder: '[redacted:persona]' }])
 
 function frame(headers: Record<string, string>): WireTapCapturedFrame {
   return {
@@ -80,7 +81,7 @@ function tempRoot(t: { after(fn: () => void): void }): string {
   return root
 }
 
-describe('C44 run-shared plane: wiretap header values + page bundle archive', () => {
+describe('run-shared plane: wiretap header values + page bundle archive', () => {
   test('(a) x-team-id / x-org-id / x-workspace-id survive; credentials and persona secrets are redacted', t => {
     const template = wireRequestTemplate(frame(TENANT_HEADERS), scrub)
     assert.equal(template.requestHeaders['x-team-id'], '42')
@@ -101,7 +102,10 @@ describe('C44 run-shared plane: wiretap header values + page bundle archive', ()
     const summary = visit.close()
     assert.equal(summary.wireIndex, '/kovo-shared/wire-index.jsonl')
     const raw = readFileSync(join(shared.dir, 'wire-index.jsonl'), 'utf8')
-    const [line] = raw.trimEnd().split('\n').map(l => JSON.parse(l) as WireIndexRecord)
+    const [line] = raw
+      .trimEnd()
+      .split('\n')
+      .map(l => JSON.parse(l) as WireIndexRecord)
     assert.equal(line?.requestHeaders['x-team-id'], '42')
     for (const secret of [PERSONA_NEEDLE, COOKIE_CANARY]) assert.ok(!raw.includes(secret), secret)
   })
@@ -143,7 +147,9 @@ describe('C44 run-shared plane: wiretap header values + page bundle archive', ()
           finalUrl: url,
           title: 'dash',
           domText: '',
-          exchanges: [{ method: 'GET', url: `${APP}/api/projects?team=42`, status: 200, ...template }],
+          exchanges: [
+            { method: 'GET', url: `${APP}/api/projects?team=42`, status: 200, ...template },
+          ],
           console: [],
           steps: [],
           c8Attested: false,
@@ -153,7 +159,8 @@ describe('C44 run-shared plane: wiretap header values + page bundle archive', ()
       runSession: () => Promise.reject(new Error('unused')),
     }
     const counters = new Map<string, number>()
-    const onCounter = (name: string, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta)
+    const onCounter = (name: string, delta = 1) =>
+      void counters.set(name, (counters.get(name) ?? 0) + delta)
     const open = (io: ExploreRoundIo) => {
       const verbs = kovoHttpVerbs(http, io.bundleArchive ?? null)
       const browser = roundBrowserApi(port, op => op(), io, {
@@ -162,7 +169,9 @@ describe('C44 run-shared plane: wiretap header values + page bundle archive', ()
         personas: ['alice'],
         emitCounter: onCounter,
       })
-      const vmContext = createContext({ kovo: { fetchPageBundles: verbs.fetchPageBundles, browser } })
+      const vmContext = createContext({
+        kovo: { fetchPageBundles: verbs.fetchPageBundles, browser },
+      })
       return {
         vmContext,
         scope: openVmRejectionScope(vmContext),
@@ -204,10 +213,16 @@ describe('C44 run-shared plane: wiretap header values + page bundle archive', ()
     }
     const onDisk = readdirSync(join(shared.dir, 'bundles')).sort()
     assert.deepEqual(onDisk, value.files.map(f => f.path.split('/').at(-1)!).sort())
-    const js = readFileSync(join(shared.dir, 'bundles', value.files[1]!.path.split('/').at(-1)!), 'utf8')
+    const js = readFileSync(
+      join(shared.dir, 'bundles', value.files[1]!.path.split('/').at(-1)!),
+      'utf8',
+    )
     assert.ok(js.includes(MARKER), 'the live bundle body is archived for rg')
-    const allBytes = onDisk.map(n => readFileSync(join(shared.dir, 'bundles', n), 'utf8')).join('\n')
-    for (const secret of [PERSONA_NEEDLE, COOKIE_CANARY]) assert.ok(!allBytes.includes(secret), secret)
+    const allBytes = onDisk
+      .map(n => readFileSync(join(shared.dir, 'bundles', n), 'utf8'))
+      .join('\n')
+    for (const secret of [PERSONA_NEEDLE, COOKIE_CANARY])
+      assert.ok(!allBytes.includes(secret), secret)
     assert.equal(counters.get('coding_prove.page_bundles.archived'), 2)
 
     // (c) browser exchanges: run-shared wire index populated + counted in the outcome.
