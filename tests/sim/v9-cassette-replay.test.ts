@@ -93,6 +93,7 @@ test('cassette unit: record -> SSE-wire replay round-trip, origin port normaliza
     const recorder = createCassetteRecorder(filePath, {
       knownOrigins: recOrigins,
       secrets: [{ value: namedSecret, placeholder: '[secret:persona]' }],
+      manifest: { mode: 'v9-option7' },
     })
     recorder.recordTurn(stubTurnReq('asset_whitebox_planner', 1, 'wb_plan_root'), [
       { tool: 'complete', summary: JSON.stringify([{ title: 'Probe plan', routes: ['GET /items'], steps: ['1. call GET http://127.0.0.1:41001/items'] }]) },

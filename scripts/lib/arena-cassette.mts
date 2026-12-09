@@ -91,6 +91,8 @@ export class ArenaCassetteError extends Error {
 
 /** Fail-closed reason when the replay wire saw a registered secret (parity: `warm-farm-cassette-replay.mjs`). */
 export const CASSETTE_SECRET_LEAK = 'cassette_secret_leak_detected' as const
+/** Fail-closed reason when strict playback did not follow the recording (unmatched / out-of-order / dropped calls). */
+export const CASSETTE_REPLAY_DIVERGED = 'cassette_replay_diverged' as const
 
 /** Cassette mode for the race from `--record-cassettes <dir>` / `--playback-cassettes <dir>` (mutually exclusive). */
 export function resolveArenaCassetteMode({
@@ -163,6 +165,11 @@ function recordingPort(
           callId: tc.id,
         })),
         stopReason: res.finishReason ?? 'stop',
+        usage: {
+          inputTokens: res.usage.inputTokens,
+          outputTokens: res.usage.outputTokens,
+          cachedInputTokens: res.usage.cachedInputTokens,
+        },
       })
       return res
     },
@@ -178,7 +185,8 @@ const NO_CASSETTE: ArenaCellCassette = Object.freeze<ArenaCellCassette>({
 
 /**
  * Playback summary over the replay lane's wire telemetry (snapshotted at `close()`, before the listener stops).
- * Fails closed with `cassette_secret_leak_detected` when a registered secret reached the replay wire.
+ * Fails closed with `cassette_secret_leak_detected` when a registered secret reached the replay wire, and with
+ * `cassette_replay_diverged` when strict replay silently diverged from the recording.
  */
 function playbackFinalSummary(
   summary: ArenaCellCassetteSummary,
@@ -186,14 +194,29 @@ function playbackFinalSummary(
   cellId: string,
 ): ArenaCellCassetteSummary {
   const { served, remaining, sseStreamsCompleted, secretLeaksDetected } = telemetry
+  const { unmatched, outOfOrder, droppedCalls } = telemetry
   if (secretLeaksDetected > 0)
     throw new ArenaCassetteError(
       `${CASSETTE_SECRET_LEAK}: ${secretLeaksDetected} registered secret(s) reached the replay wire for ${cellId}`,
       CASSETTE_SECRET_LEAK,
     )
+  if (unmatched + outOfOrder + droppedCalls > 0)
+    throw new ArenaCassetteError(
+      `${CASSETTE_REPLAY_DIVERGED}: ${cellId} replay diverged ` +
+        `(unmatched=${unmatched} outOfOrder=${outOfOrder} droppedCalls=${droppedCalls})`,
+      CASSETTE_REPLAY_DIVERGED,
+    )
   return {
     ...summary,
-    cassetteTelemetry: { served, remaining, sseStreamsCompleted, secretLeaksDetected },
+    cassetteTelemetry: {
+      served,
+      remaining,
+      sseStreamsCompleted,
+      secretLeaksDetected,
+      unmatched,
+      outOfOrder,
+      droppedCalls,
+    },
   }
 }
 
@@ -221,13 +244,26 @@ export async function openArenaCellCassette({
   const summary: ArenaCellCassetteSummary = { cassetteMode: mode, cassettePath: path }
   if (mode === 'playback') {
     if (!existsSync(path)) throw new ArenaCassetteError(`cassette not found for playback: ${path}`)
-    // `--playback-cassettes` is the explicit operator opt-in for the loopback replay endpoint.
+    // `--playback-cassettes` is the explicit operator opt-in for the loopback replay endpoint, scoped to this cell:
+    // `close()` (or a failed start) restores the operator's prior value.
+    const hadLocalModel = Object.hasOwn(env, LOCAL_MODEL_ENV)
+    const priorLocalModel = env[LOCAL_MODEL_ENV]
+    const restoreLocalModel = (): void => {
+      if (hadLocalModel) env[LOCAL_MODEL_ENV] = priorLocalModel
+      else delete env[LOCAL_MODEL_ENV]
+    }
     env[LOCAL_MODEL_ENV] = '1'
-    const replay = await startReplay({
-      cassette: path,
-      origins,
-      dataDir: mkdtempSync(join(tmpdir(), 'kovo-arena-replay-')), // removed by `close()`
-    })
+    let replay: Awaited<ReturnType<typeof startReplay>>
+    try {
+      replay = await startReplay({
+        cassette: path,
+        origins,
+        dataDir: mkdtempSync(join(tmpdir(), 'kovo-arena-replay-')), // removed by `close()`
+      })
+    } catch (err) {
+      restoreLocalModel()
+      throw err
+    }
     let telemetry: ArenaCassetteTelemetry | null = null
     const snapshot = () => (telemetry ??= replay.telemetry())
     return {
@@ -239,7 +275,11 @@ export async function openArenaCellCassette({
       },
       close: async () => {
         snapshot()
-        await replay.close()
+        try {
+          await replay.close()
+        } finally {
+          restoreLocalModel()
+        }
       },
       finalSummary: () => playbackFinalSummary(summary, snapshot(), `${engineId}@${target}`),
     }

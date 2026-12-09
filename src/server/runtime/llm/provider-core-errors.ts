@@ -2,7 +2,7 @@
  * Typed provider failure errors plus the HTTP/body helpers that build them (quota bodies,
  * Retry-After parsing, local request-mutation 400 diagnostics). Classification lives in `provider.ts`.
  */
-import type { ProviderFailureKind } from '../../core/ports/llm-judge.ts'
+import type { ProviderFailureKind, UsageCallback, UsageEvent } from '../../core/ports/llm-judge.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { failureKindPolicy, type FailureStatusRule } from './failure-policy.ts'
 import { redactProviderText } from './provider-stream.ts'
@@ -134,6 +134,61 @@ export function isQuotaBody(body: string): boolean {
   return /(?:insufficient[_\s]?(?:credits?|quota|balance|funds)|exceeded your current quota|billing|spend.?limit|credit.?limit|out of credits)/i.test(
     lower,
   )
+}
+
+/** JSON body or `undefined` when the body is not JSON (only `SyntaxError` is absorbed). */
+function parseJsonBody(body: string): unknown {
+  try {
+    return JSON.parse(body)
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined
+    throw error
+  }
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
+}
+
+/**
+ * Machine-readable error tokens (`error.code`, `error.type`, top-level `code`/`type`) of a provider
+ * error body; free-form `message` prose is never included. Top-level `type: "error"` is only the
+ * Anthropic envelope discriminator, so it carries no classification signal.
+ */
+function structuredErrorTokens(body: string): string[] {
+  const parsed = asRecord(parseJsonBody(body))
+  if (!parsed) return []
+  const nested = asRecord(parsed.error)
+  const candidates = [nested?.code, nested?.type, parsed.code, parsed.type === 'error' ? undefined : parsed.type]
+  const tokens: string[] = []
+  for (const value of candidates) {
+    if (typeof value === 'string' && value.trim()) tokens.push(value.trim())
+    else if (typeof value === 'number' && Number.isFinite(value)) tokens.push(String(value))
+  }
+  return tokens
+}
+
+/**
+ * Quota (hard-open 402) vs rate-limit decision for an HTTP 429 body. Structured code/type fields win:
+ * numeric `402` is quota, otherwise only the joined non-numeric tokens are scanned (numeric `429`
+ * alone is a rate limit). The legacy whole-body scan runs only when no structured field exists.
+ */
+export function isQuotaResponseBody(body: string): boolean {
+  const tokens = structuredErrorTokens(body)
+  if (tokens.length === 0) return isQuotaBody(body)
+  if (tokens.includes('402')) return true
+  const named = tokens.filter(token => !/^\d+$/.test(token))
+  return named.length > 0 && isQuotaBody(named.join(' '))
+}
+
+/** Delivers one usage record; an observer throw is reported (error name only) and never breaks the stream. */
+export function notifyUsageObserver(onUsage: UsageCallback | undefined, event: UsageEvent): void {
+  if (!onUsage) return
+  try {
+    onUsage(event)
+  } catch (error) {
+    console.warn(`[provider] usage observer threw; record dropped: ${error instanceof Error ? error.name : typeof error}`)
+  }
 }
 
 export function parseRetryAfterMs(
