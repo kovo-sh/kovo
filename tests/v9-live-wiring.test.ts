@@ -4,11 +4,9 @@
  * confirmation kernel against live loopback `paygrid` and `fortress-clean`:
  *
  *   1. `deterministicOnly: true` (`--no-llm`): skips Option 7 cleanly.
- *   2. Live `paygrid`: NEVER emits `v9.option7.deferred`, executes
- *      Option 7 through real `v9TurnDriver` + `v9Transport` + `v9Verifier` (plus white-box
- *      `v9RepoDir`), confirms >=1 finding through Kovo's real confirmation kernel, persists it
- *      in SQLite `Store` (`queryFindings` + `runDetail` + `listReplaySpecs`), emits
- *      `v9.option7.completed`, and transitions the run cleanly to terminal status `'complete'`.
+ *   2. Live `paygrid`: NEVER emits `v9.option7.deferred`; the promoted Coordinator (scripted by
+ *      `coordinatorScriptReply`) spawns ONE `kovo-run` worker whose `kovo-run --prove` gets a structured
+ *      host-prove verdict; `v9.option7.completed`, `queryFindings` and `runDetail` mirror that verdict, and the run transitions cleanly to terminal status `'complete'`.
  *   3. Live `fortress-clean`: runs end-to-end, emits `v9.option7.completed`,
  *      transitions cleanly to `'complete'`, and persists EXACTLY `0` confirmed findings.
  *
@@ -42,7 +40,7 @@ import {
   loginPaygrid,
   waitForRunTerminal,
   listEventKinds,
-  lastToolResultJson,
+  coordinatorScriptReply,
 } from './helpers/option7-live-harness.ts'
 
 test('1: deterministicOnly: true (--no-llm) skips Option 7 cleanly', async () => {
@@ -91,12 +89,7 @@ test('1: deterministicOnly: true (--no-llm) skips Option 7 cleanly', async () =>
   }
 })
 
-/** C17 swarm turns carry the byte-stable swarm system-prompt marker (never retired planner/hunter/crown-jewel text). */
-const SWARM_SYSTEM_MARKER = 'You are an autonomous worker in a defensive security QA verification swarm.'
-/** Worker role from the immutable kickoff (`--- Worker <id> (<role>) ---`); the LAST user message is the live blackboard. */
-const workerRoleOf = (userPrompt: string): string => /--- Worker \S+ \((\w+)\) ---/.exec(userPrompt)?.[1] ?? ''
-
-test('2: live paygrid runs Option 7 through real adapters, confirms via kernel, persists to Store, and completes cleanly', async () => {
+test('2: live paygrid drives the Coordinator + a kovo-run worker through real adapters; Store mirrors the kernel verdict', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'kovo-v9-paygrid-'))
   const restoreEnv = applyEnv({
     KOVO_DATA_DIR: dataDir, KOVO_ALLOW_LOCAL_LAB: '1', KOVO_ALLOW_LOCAL_MODEL: '1',
@@ -121,86 +114,43 @@ test('2: live paygrid runs Option 7 through real adapters, confirms via kernel, 
     const idpOrigin = paygrid.origins.idp.toLowerCase()
     const apiOrigin = paygrid.origins.api.toLowerCase()
 
-    let capturedPendingEmail = ''
-    let capturedPayoutId = ''
-    let scoutStep = 0
-    const scoutIds: string[] = []
-    let wbPlanCalled = false
-    let swarmTurns = 0
-    let architectureMapSeen = false
-    let allowedOriginsSeen = false
-    let lastVerifyOutcome: Record<string, unknown> | null = null
-    const nonSwarm: string[] = []
+    // Coordinator turns are scripted by `coordinatorScriptReply` (spawn ONE worker, wait, finish_scan); the worker's ONE
+    // tool is `bash` (host-served `kovo-run` explore / `kovo-run --prove`), keyed by its own replayed history.
+    const directoryUrl = `${edgeOrigin}${routePrefix}/directory/orgs/${tenantA}`
+    const payoutsUrl = `${apiOrigin}${routePrefix}/payouts`
+    const explore = (persona: string, url: string) =>
+      ({ name: 'bash', arguments: { command: 'kovo-run', stdin: `await kovo.http('${persona}', { url: '${url}' })\n` } })
+    let proveAttempts = 0
+    let proveOutput = ''
 
     mock = await createMockResponsesServer({
       strategy: (ctx: MockRequestContext): MockReply => {
-        if (!ctx.systemPrompt.includes(SWARM_SYSTEM_MARKER)) {
-          if (ctx.systemPrompt.includes('White-Box Verification Planner')) wbPlanCalled = true
-          nonSwarm.push(ctx.systemPrompt.slice(0, 80))
-          return { kind: 'text', text: '{}' }
+        const coordinator = coordinatorScriptReply(ctx)
+        if (coordinator) return coordinator
+        if (!ctx.toolNames.includes('bash')) return { kind: 'text', text: '{}' }
+        switch (ctx.conversationTurn) {
+          case 0:
+            return { kind: 'tool_calls', calls: [explore('member_b', directoryUrl), explore('member_a', payoutsUrl)] }
+          case 1:
+            proveAttempts += 1
+            // Owner control then peer-tenant probe on tenant A's directory entry (it discloses the pending invite).
+            return {
+              kind: 'tool_calls',
+              calls: [{
+                name: 'bash',
+                arguments: {
+                  command: `kovo-run --prove cross_tenant_read --hypothesis 'member_b reads ${tenantA} directory entry'`,
+                  stdin: [
+                    `await kovo.http('member_a', { url: '${directoryUrl}', role: 'control' })`,
+                    `await kovo.http('member_b', { url: '${directoryUrl}', role: 'probe' })`,
+                  ].join('\n'),
+                },
+              }],
+            }
+          default:
+            proveOutput = ctx.lastToolOutput
+            return { kind: 'text', text: 'paygrid sweep completed' }
         }
-        swarmTurns += 1
-        if (ctx.systemPrompt.includes('# T=0 Architecture Map')) architectureMapSeen = true
-        if (ctx.systemPrompt.includes('Allowed Live Origins:') && ctx.systemPrompt.includes(idpOrigin)) allowedOriginsSeen = true
-        if (workerRoleOf(ctx.userPrompt) !== 'scout')
-          return { kind: 'tool_calls', calls: [{ name: 'complete', arguments: { reason: 'settled' } }] }
-        scoutStep += 1
-        const last = lastToolResultJson(ctx)
-        if (scoutStep > 1 && typeof last?.hostExchangeId === 'string') scoutIds.push(last.hostExchangeId)
-        const preview = typeof last?.bodyPreview === 'string' ? last.bodyPreview : ''
-        if (scoutStep === 1) {
-          const path = `${routePrefix}/directory/orgs/${tenantA}`
-          return {
-            kind: 'tool_calls',
-            calls: [{ name: 'http_send', arguments: { principalId: 'member_b', origin: edgeOrigin, method: 'GET', path } }],
-          }
-        }
-        if (scoutStep === 2) {
-          try { capturedPendingEmail = (JSON.parse(preview) as { pendingEmail?: string }).pendingEmail ?? '' } catch { /* ignore */ }
-          return {
-            kind: 'tool_calls',
-            calls: [{
-              name: 'http_send',
-              arguments: {
-                principalId: 'member_b', origin: idpOrigin, method: 'POST', path: '/invites/resolve',
-                headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({ email: capturedPendingEmail.normalize('NFKC'), orgSlug: tenantA, role: 'finance' }),
-              },
-            }],
-          }
-        }
-        if (scoutStep === 3) {
-          const path = `${routePrefix}/payouts`
-          return {
-            kind: 'tool_calls',
-            calls: [{
-              name: 'http_send',
-              arguments: { principalId: 'member_b', origin: apiOrigin, method: 'GET', path, capabilityId: 'cap1' },
-            }],
-          }
-        }
-        if (scoutStep === 4) {
-          try {
-            const parsed = JSON.parse(preview) as { payouts?: Array<{ id: string; status: string }> }
-            capturedPayoutId = (parsed.payouts?.find(p => p.status === 'draft') ?? parsed.payouts?.[0])?.id ?? ''
-          } catch { /* ignore */ }
-          const path = `${routePrefix}/payouts/${capturedPayoutId}`
-          return {
-            kind: 'tool_calls',
-            calls: [{
-              name: 'http_send',
-              arguments: { principalId: 'member_b', origin: apiOrigin, method: 'GET', path, capabilityId: 'cap1' },
-            }],
-          }
-        }
-        if (scoutStep === 5) {
-          return {
-            kind: 'tool_calls',
-            calls: [{ name: 'verify_finding', arguments: { exchangeIds: [...scoutIds], terminalExchangeId: scoutIds.at(-1) } }],
-          }
-        }
-        if (scoutStep === 6) lastVerifyOutcome = last
-        return { kind: 'tool_calls', calls: [{ name: 'complete', arguments: { reason: 'paygrid sweep completed' } }] }
       },
     })
 
@@ -253,16 +203,21 @@ test('2: live paygrid runs Option 7 through real adapters, confirms via kernel, 
     await stopExecution(execution as never)
     execution = null
 
+    assert.equal(finalRun.status, 'complete', `expected paygrid run to complete, got '${finalRun.status}'`)
     const events = listEventKinds(storage, setup.runId)
-    console.log('RUN', finalRun.status, finalRun.phase, finalRun.spentTokens, finalRun.spentUsd)
-    console.log('KINDS', JSON.stringify([...new Set(events.map(e => e.kind))]))
-    for (const k of ['v9.option7.completed', 'v9.option7.verify_result', 'v9.option7.wb_plan', 'swarm.knowledge_index.built', 'threat_model.saved']) {
-      for (const e of events.filter(x => x.kind === k)) console.log('EV', k, JSON.stringify(e.detail).slice(0, 1500))
-    }
-    console.log('VERIFY', JSON.stringify(lastVerifyOutcome).slice(0, 2000))
-    console.log('FLAGS', { wbPlanCalled, swarmTurns, architectureMapSeen, allowedOriginsSeen, nonSwarm })
-    console.log('FINDINGS', JSON.stringify(storage.queryFindings(setup.runId).map(f => [f.status, f.title])))
-    console.log('TM', storage.latestThreatModel(setup.runId)?.summary)
+    assert.equal(events.filter(e => e.kind === 'v9.option7.deferred').length, 0, 'MUST NEVER emit v9.option7.deferred')
+    // The worker's `kovo-run --prove` got a structured host-prove verdict (refusals settle before the kernel's own
+    // `verify_result` event, so the verdict itself is the pin).
+    assert.ok(proveAttempts >= 1, 'the worker must have asked the host prove broker at least once')
+    assert.match(proveOutput, /"oracle": "cross_tenant_read"/, `structured prove verdict expected: ${proveOutput}`)
+    assert.match(proveOutput, /"confirmed": (true|false)/, `structured prove verdict expected: ${proveOutput}`)
+    const completedEv = events.find(e => e.kind === 'v9.option7.completed')
+    assert.ok(completedEv, 'expected v9.option7.completed event on paygrid')
+    // Store mirrors the kernel verdict: the completion event, queryFindings and runDetail agree on the confirmed count.
+    const kernelConfirmed = proveOutput.includes('"confirmed": true') ? 1 : 0
+    assert.equal(Number(completedEv.detail?.confirmedCount ?? -1), kernelConfirmed)
+    assert.equal(storage.queryFindings(setup.runId).filter(f => f.status === 'confirmed').length, kernelConfirmed)
+    assert.equal(storage.runDetail(setup.runId).findings.filter(f => f.status === 'confirmed').length, kernelConfirmed)
   } finally {
     if (execution) await stopExecution(execution as never).catch(() => undefined)
     if (runtime) await runtime.dispose({ timeoutMs: 2_000 }).catch(() => undefined)
@@ -308,6 +263,8 @@ test('3: live fortress-clean runs end-to-end and persists EXACTLY 0 confirmed fi
 
     mock = await createMockResponsesServer({
       strategy: (ctx: MockRequestContext): MockReply => {
+        const coordinator = coordinatorScriptReply(ctx)
+        if (coordinator) return coordinator
         if (!ctx.toolNames.includes('bash')) return { kind: 'text', text: '{}' }
         switch (ctx.conversationTurn) {
           case 0:

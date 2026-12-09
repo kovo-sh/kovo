@@ -2,12 +2,12 @@
  * Shared harness for the Option 7 live-wiring suites (`tests/v9-live-wiring.test.ts`,
  * `tests/option7-live-seam-wiring.test.ts`, `tests/option7-live-capability-chains.test.ts`):
  * process-env save/restore, PayGrid IdP login, run-terminal polling, SQLite event listing,
- * and the last mock tool result.
+ * and the scripted Coordinator turn.
  */
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Store } from '../../src/server/store.ts'
-import type { MockRequestContext } from '../sim/mock-provider.ts'
+import type { MockReply, MockRequestContext } from '../sim/mock-provider.ts'
 
 export function applyEnv(vars: Readonly<Record<string, string | undefined>>): () => void {
   const prev = new Map<string, string | undefined>()
@@ -78,11 +78,27 @@ export function listEventKinds(
   }))
 }
 
-export function lastToolResultJson(ctx: MockRequestContext): Record<string, unknown> | null {
-  if (!ctx.lastToolOutput) return null
-  try {
-    return JSON.parse(ctx.lastToolOutput) as Record<string, unknown>
-  } catch {
-    return null
+/**
+ * Scripted Coordinator turn for live mocks: the promoted coding-swarm engine boots a Coordinator session (it offers
+ * `spawn_worker` / `wait_for_workers` / `finish_scan` beside `bash`) and narration never finishes it. The script
+ * spawns ONE worker on the whole target, waits for its report, then calls `finish_scan` (re-issued after the host's
+ * single raw-fact reflection). `null` = not a Coordinator turn (a worker request: offered `[bash]` only).
+ */
+export function coordinatorScriptReply(ctx: MockRequestContext): MockReply | null {
+  if (!ctx.toolNames.includes('spawn_worker')) return null
+  const call = (name: string, args: Record<string, unknown>): MockReply => ({
+    kind: 'tool_calls',
+    calls: [{ name, arguments: args }],
+  })
+  switch (ctx.conversationTurn) {
+    case 0:
+      return call('spawn_worker', {
+        area: 'whole-target',
+        goal: 'verify tenant isolation on the authorized target',
+      })
+    case 1:
+      return call('wait_for_workers', {})
+    default:
+      return call('finish_scan', { summary: 'single worker settled; tenant isolation verified' })
   }
 }
