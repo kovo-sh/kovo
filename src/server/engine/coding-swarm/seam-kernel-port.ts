@@ -197,13 +197,19 @@ export function createSeamKernelPort(
     // The port's one bound confirmation kernel; round session jars live in (and are released by) the run broker.
     kernel: createProveHostKernel(),
     endSession: NO_SESSION_JARS,
-    ...(ledger ? { getRoleDenialWitnesses: filter => ledger.witnesses(filter) } : {}),
+    getRoleDenialWitnesses: ledger
+      ? { kind: 'bound', witnesses: filter => ledger.witnesses(filter) }
+      : { kind: 'unavailable', reason: 'seam_live_role_denial_ledger_absent' },
     guardAnchors: camGuardAnchorPortOf(st.seam.v9RepoDir ?? null, c => st.bump(c)),
     onCounter: (name, delta) => st.bump(name, delta),
     onRejected,
-    ...(wsTransport ? { sendWebsocket: wsTransport } : {}),
+    sendWebsocket: wsTransport
+      ? { kind: 'bound', send: wsTransport }
+      : { kind: 'unavailable', reason: 'seam_websocket_transport_absent' },
     // `kovo.browser`: the run's ONE broker-proxied `ScopedBrowser` (absent => every call fails closed).
-    ...(st.seam.browser ? { browserPort: st.seam.browser } : {}),
+    browserPort: st.seam.browser
+      ? { kind: 'bound', port: st.seam.browser }
+      : { kind: 'unavailable', reason: 'seam_browser_absent' },
     // The run's canary broker: real `kovo.mint('oobCanary')` callbacks + fact-log OOB events on the receipt.
     oobCustody: st.seam.swarmRuntime?.oobCustody ?? {
       kind: 'unavailable',

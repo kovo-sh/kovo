@@ -89,8 +89,10 @@ test('contract files: zero imports (no node:*, no cross-layer), zero dynamic Reg
     assert.equal(read(p).includes('new RegExp('), false, `${p} must not build dynamic RegExp`)
     assert.ok(loc(read(p)) <= 650, `${p} is ${loc(read(p))} LOC (must be <= 650)`)
   }
+  // 675 (was 650): deleting SDK guessing (race-setup promotion, capability/role/edge-kind alias tables) edited packed
+  // legacy lines, and the changed-line <=140-char gate (scripts/check-oxfmt-changed.mjs) forces those to be unpacked.
   const sdkLoc = loc(read(SDK_TS))
-  assert.ok(sdkLoc <= 650, `worker/kovo_verify/kovo_verify.ts is ${sdkLoc} LOC (must be <= 650)`)
+  assert.ok(sdkLoc <= 675, `worker/kovo_verify/kovo_verify.ts is ${sdkLoc} LOC (must be <= 675)`)
   assert.equal(read(SDK_TS).includes('new RegExp('), false)
 })
 
@@ -410,7 +412,8 @@ async function mockHost(t: TestContext): Promise<{ ctx: VerifyContext; calls: Ar
 test('ctx.hmac_sign resolves the same handle/payload as normalizeHmacSignArgs for every canonical alias', async t => {
   const { ctx, calls } = await mockHost(t)
   const forms: Array<Record<string, unknown>> = [
-    { secretHandle: KEY, payload: 'p' }, { handle: { handle: KEY }, data: { a: 1 } }, { capability: { derivedHandle: KEY }, body: ['x'] }, { keyHandle: ` ${KEY} `, message: '' },
+    { secretHandle: KEY, payload: 'p' }, { handle: { handle: KEY }, data: { a: 1 } }, { capability: { handle: KEY }, body: ['x'] },
+    { keyHandle: ` ${KEY} `, message: '' },
     { secret: KEY, payload: 'legacy' }, { secretHandle: KEY, payload: 'p', hopReceiptId: 'hop_3', slot: 'mac' },
   ]
   for (const form of forms) {
@@ -427,6 +430,10 @@ test('ctx.hmac_sign resolves the same handle/payload as normalizeHmacSignArgs fo
     assert.ok(err.message.includes('received keys: [capabilty, payload]'), err.message)
     return true
   })
+  // The SDK reads only the documented `handle` field of a capability object: alias keys / nesting are never guessed.
+  for (const secretHandle of [{ derivedHandle: KEY }, { handle: { handle: KEY } }, [KEY]]) {
+    await assert.rejects(() => ctx.hmac_sign({ secretHandle, payload: 'p' }), (err: unknown) => err instanceof KovoSdkPreflightError)
+  }
   assert.equal(calls.length, before, 'rejected call never reaches the host')
 })
 

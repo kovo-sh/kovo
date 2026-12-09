@@ -33,6 +33,8 @@ import {
   roundRejection,
   type CodingProveRejection,
   type RecordedProveExchange as RecordedRoundExchange,
+  type RejectedProofRounds,
+  type RejectedRoundRecord,
 } from './prove-rejection-diagnostics.ts'
 import { ProveHttpTransportError, settlementTransportRejection } from './prove-transport-error.ts'
 import {
@@ -78,6 +80,24 @@ export { DEFAULT_PROVE_DIALECTS_CATALOG, parseProveDialectsCatalog, PROVE_DIALEC
 export type { CodingProveRejection, ProveDialectEntry, ProveDialectsCatalog }
 export type { CodingProveHostOptions, CodingProvePersonaInfo, ProveMintKind }
 
+/** A proof round's out-facts for rejection diagnostics: its console snapshot and its exact-value mint scrub. */
+interface ProveRoundOut {
+  lines: readonly string[]
+  scrub: (text: string) => string
+}
+
+const pendingRoundOut = (): ProveRoundOut => ({
+  lines: [],
+  scrub: () => {
+    throw new Error('prove round scrub read before its round opened')
+  },
+})
+
+const roundRecordOf = (
+  exchanges: readonly RecordedRoundExchange[],
+  out: ProveRoundOut,
+): RejectedRoundRecord => ({ exchanges, console: out.lines, scrub: out.scrub })
+
 export class CodingProveHost {
   private readonly core: ProveHostCore
   private readonly defaultRoundTimeoutMs: number
@@ -116,7 +136,7 @@ export class CodingProveHost {
     timeoutMs: number,
     notes: Map<string, ProveScriptNote>,
     exchanges: RecordedRoundExchange[],
-    consoleOut: { lines: readonly string[] },
+    roundOut: ProveRoundOut,
   ): Promise<RoundExecutionResult> {
     const sandbox = openRoundSandbox(
       this.core,
@@ -129,6 +149,7 @@ export class CodingProveHost {
       PROOF_ROUND_IO,
     )
     const { state, roundAbort, vmContext, scope } = sandbox
+    roundOut.scrub = t => scrubMintedSecretsFromBody(t, state)
     try {
       const scriptFailure = await this.runRoundScriptPhase(round, input, state, vmContext, scope, {
         roundAbort,
@@ -155,7 +176,7 @@ export class CodingProveHost {
       // Nothing may still be on the wire when the caller releases the route-family write lease.
       await closeAndDrainScope(scope, timeoutMs, this.onCounter)
       this.core.wire.endSession(state.session)
-      consoleOut.lines = state.console.snapshot()
+      roundOut.lines = state.console.snapshot()
     }
   }
 
@@ -368,46 +389,35 @@ export class CodingProveHost {
     const lockKey = routeFamilyKeyOf(this.core.targetOrigin, input.targetPath ?? '/')
     const release = await this.core.rwLock.acquire(lockKey, isReadOnly ? 'read' : 'write')
     const usedPlaintexts = new Set<string>()
-    const console1: { lines: readonly string[] } = { lines: [] }
-    const console2: { lines: readonly string[] } = { lines: [] }
+    const [out1, out2] = [pendingRoundOut(), pendingRoundOut()]
     try {
       const rejected = (
-        round: 1 | 2,
         r: RoundExecutionResult,
         notes: Map<string, ProveScriptNote>,
-        round2?: readonly RecordedRoundExchange[],
+        rounds: RejectedProofRounds,
       ) => {
-        const exchanges = round2 ?? ex1
+        const { exchanges } = rounds.round === 2 ? rounds.round2 : rounds.round1
         this.onCounter?.(`coding_prove.rejected.${r.reasonCode}`)
         decisive.probe = probeExchange(exchanges)?.exchangeId ?? null
-        this.onRejected?.(roundRejection(input, round, r, exchanges))
-        const consoles = { console1: console1.lines, console2: console2.lines }
-        const ctx = { input, round, result: r, notes, round1: ex1, onCounter: this.onCounter }
-        return rejectedProofOutcome({ ...ctx, ...consoles, ...(round2 ? { round2 } : {}) })
+        this.onRejected?.(roundRejection(input, rounds.round, r, exchanges))
+        return rejectedProofOutcome({
+          ...rounds,
+          input,
+          result: r,
+          notes,
+          onCounter: this.onCounter,
+        })
       }
       const [notes1, ex1] = [new Map<string, ProveScriptNote>(), [] as RecordedRoundExchange[]]
-      const r1 = await this.runIsolatedRound(
-        1,
-        input,
-        usedPlaintexts,
-        timeoutMs,
-        notes1,
-        ex1,
-        console1,
-      )
-      if (!r1.confirmed) return rejected(1, r1, notes1)
+      const r1 = await this.runIsolatedRound(1, input, usedPlaintexts, timeoutMs, notes1, ex1, out1)
+      const round1 = roundRecordOf(ex1, out1)
+      if (!r1.confirmed) return rejected(r1, notes1, { round: 1, round1 })
 
       const [notes2, ex2] = [new Map<string, ProveScriptNote>(), [] as RecordedRoundExchange[]]
-      const r2 = await this.runIsolatedRound(
-        2,
-        input,
-        usedPlaintexts,
-        timeoutMs,
-        notes2,
-        ex2,
-        console2,
-      )
-      if (!r2.confirmed) return rejected(2, r2, notes2, ex2)
+      const r2 = await this.runIsolatedRound(2, input, usedPlaintexts, timeoutMs, notes2, ex2, out2)
+      if (!r2.confirmed) {
+        return rejected(r2, notes2, { round: 2, round1, round2: roundRecordOf(ex2, out2) })
+      }
 
       this.onCounter?.('coding_prove.confirmed')
       decisive.probe = probeExchange(ex2)?.exchangeId ?? null

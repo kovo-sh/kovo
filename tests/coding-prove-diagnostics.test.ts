@@ -273,8 +273,9 @@ describe('structured rejection diagnostics', () => {
     assert.deepEqual(out.expectedRoles?.missing, [])
     assert.match(
       out.trace?.[0] ?? '',
-      /^#1 victim \[victimSetup\] POST \/api\/records -> 409 json \| sent:\[note,slug\] seen:\[error\] err:\{error="conflict"\}$/,
+      /^#1 victim \[victimSetup\] POST \/api\/records -> 409 json \| sent:\[note,slug\] seen:\[error\] ct:"application\/json" /,
     )
+    assert.match(out.trace?.[0] ?? '', / ct:"application\/json" body:\{error="conflict"\}$/)
     assert.ok(
       !(out.trace ?? []).join('\n').includes('kovo_tc_'),
       'trace never carries minted values',
@@ -299,7 +300,7 @@ describe('structured rejection diagnostics', () => {
     assert.deepEqual(missing.expectedRoles?.missing, ['probe', 'privilegedControl|control'])
     assert.match(
       missing.trace?.[0] ?? '',
-      /^#1 bob \[-\] GET \/api\/admin\/users -> 200 - \| sent:\[\] seen:\[ok\]$/,
+      /^#1 bob \[-\] GET \/api\/admin\/users -> 200 - \| sent:\[\] seen:\[ok\] body:\{ok=true\}$/,
     )
 
     const thrown = await host.runProofScript({
@@ -579,7 +580,7 @@ async function startValidationFixture() {
   return rt
 }
 
-describe('non-2xx structural error tags', () => {
+describe('raw-wire trace tags', () => {
   it('422 setup + 500 baseline + 401 probe: scrubbed validation leaves, isolated setup status, probe denial', async () => {
     const rt = await startValidationFixture()
     const out = await rt.kernel.runProofScript({
@@ -595,15 +596,15 @@ describe('non-2xx structural error tags', () => {
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'setup_rejected_non2xx', JSON.stringify(out))
     const trace = out.trace ?? []
-    assert.match(trace[0] ?? '', / -> 500 json \| .* err:\{error="internal"\}$/)
+    assert.match(trace[0] ?? '', / -> 500 json \| .* body:\{error="internal"\}$/)
     assert.match(
       trace[1] ?? '',
-      /err:\{code="VALIDATION_ERROR", message="Invalid project \\"__KOVO_MINT_[0-9a-f]{16}__\\" for .*", /,
+      /body:\{code="VALIDATION_ERROR", message="Invalid project \\"__KOVO_MINT_[0-9a-f]{16}__\\" for .*", /,
     )
     assert.match(trace[1] ?? '', /, issues\.0\.message="Required", issues\.0\.path\.0="slug"\}$/)
     assert.match(
       trace[2] ?? '',
-      /#3 peer \[probe\] GET \/api\/projects\/1 -> 401 .* err:\{error="unauthorized"\}$/,
+      /#3 peer \[probe\] GET \/api\/projects\/1 -> 401 .* body:\{error="unauthorized"\}$/,
     )
     const all = `${trace.join('\n')}\n${out.hint ?? ''}`
     assert.doesNotMatch(all, /kovo_tc_[A-Za-z0-9_-]/, 'no minted plaintext in the trace or hint')
@@ -619,8 +620,12 @@ describe('non-2xx structural error tags', () => {
     )
   })
 
-  it('fails closed (err:withheld) when a mint substitution cannot be recovered; markup collapses to text', () => {
-    const base: RecordedProveExchange = {
+  it('scrubs each exchange on its own: an unaligned request or a WS frame never withholds the other bodies', () => {
+    const plaintext = 'kovo_tc_secretvalue'
+    const handle = '__KOVO_MINT_0123456789abcdef__'
+    // The round's exact-value mint scrub (minted plaintext -> handle), as `scrubMintedSecretsFromBody` binds it.
+    const scrub = (t: string) => t.split(plaintext).join(handle)
+    const html: RecordedProveExchange = {
       exchangeId: 'x1',
       seq: 1,
       origin: 'http://o',
@@ -644,22 +649,97 @@ describe('non-2xx structural error tags', () => {
       credentialFingerprint: 'fa',
       usedHandles: [],
     }
-    assert.deepEqual(
-      traceOf([base], t => t),
-      ['#1 alice [-] POST /api/a -> 403 html | sent:[] seen:[] err:"Forbidden no access"'],
-    )
-    const handle = '__KOVO_MINT_0123456789abcdef__'
+    const ws: RecordedProveExchange = {
+      ...html,
+      exchangeId: 'x0',
+      method: 'WS',
+      path: '/ws',
+      pathAndQuery: '/ws',
+      rawRequestUrl: '/ws',
+      requestBody: `{"name":"${plaintext}"}`,
+      status: 101,
+      responseHeaders: {},
+      responseBody: '',
+    }
     const unaligned: RecordedProveExchange = {
-      ...base,
+      ...html,
+      exchangeId: 'x2',
       rawRequestBody: `{"name":"${handle}"}`,
-      requestBody: '{"title":"kovo_tc_secretvalue"}',
+      requestBody: `{"title":"${plaintext}"}`,
       status: 422,
       responseHeaders: { 'content-type': 'application/json' },
-      responseBody: '{"message":"kovo_tc_secretvalue taken"}',
-      responseJson: { message: 'kovo_tc_secretvalue taken' },
+      responseBody: `{"message":"${plaintext} taken"}`,
+      responseJson: { message: `${plaintext} taken` },
     }
-    const [line] = traceOf([unaligned], t => t)
-    assert.match(line ?? '', / err:withheld$/)
-    assert.doesNotMatch(line ?? '', /secretvalue/)
+    assert.deepEqual(
+      traceOf([ws, unaligned, html], t => t, scrub),
+      [
+        '#1 alice [-] WS /ws -> 101 - | sent:[] seen:[]',
+        `#2 alice [-] POST /api/a -> 422 json | sent:[] seen:[message] ct:"application/json" body:{message="${handle} taken"}`,
+        '#3 alice [-] POST /api/a -> 403 html | sent:[] seen:[] ct:"text/html; charset=utf-8" body:"Forbidden no access"',
+      ],
+    )
+  })
+
+  it('every status carries raw-wire facts: 3xx Location + content-type, 2xx JSON / text excerpts', () => {
+    const plaintext = 'kovo_tc_secretvalue'
+    const handle = '__KOVO_MINT_0123456789abcdef__'
+    const scrub = (t: string) => t.split(plaintext).join(handle)
+    const redirect: RecordedProveExchange = {
+      exchangeId: 'x1',
+      seq: 1,
+      origin: 'http://o',
+      method: 'POST',
+      path: '/session',
+      pathAndQuery: '/session',
+      query: {},
+      rawRequestUrl: '/session',
+      rawRequestHeaders: {},
+      rawRequestBody: undefined,
+      requestHeaders: {},
+      requestBody: undefined,
+      requestJson: undefined,
+      status: 302,
+      responseHeaders: {
+        'Content-Type': 'text/html; charset=utf-8',
+        Location: `/cb?next=${plaintext}&access_token=abcdef1234567`,
+      },
+      responseBody: '<a href="/cb">Found</a>',
+      responseJson: undefined,
+      actorPersona: 'alice',
+      actorTenant: 't-a',
+      actorRole: 'admin',
+      credentialFingerprint: 'fa',
+      usedHandles: [],
+    }
+    const json: RecordedProveExchange = {
+      ...redirect,
+      method: 'GET',
+      status: 200,
+      responseHeaders: { 'content-type': 'application/json' },
+      responseBody: '{"items":[{"id":1,"name":"a"}]}',
+      responseJson: { items: [{ id: 1, name: 'a' }] },
+    }
+    const text: RecordedProveExchange = {
+      ...json,
+      responseHeaders: { 'content-type': 'text/plain' },
+      responseBody: `  ok\n${plaintext}  `,
+      responseJson: undefined,
+    }
+    const [loc, items, plain] = traceOf([redirect, json, text], t => t, scrub)
+    assert.equal(
+      loc,
+      '#1 alice [-] POST /session -> 302 html | sent:[] seen:[] ct:"text/html; charset=utf-8" ' +
+        `loc:"/cb?next=${handle}&[redacted]" body:"Found"`,
+    )
+    assert.match(
+      items ?? '',
+      / -> 200 json \| .* ct:"application\/json" body:\{items\.0\.id=1, items\.0\.name="a"\}$/,
+    )
+    assert.match(
+      plain ?? '',
+      / -> 200 plain \| .* ct:"text\/plain" body:"ok __KOVO_MINT_0123456789abcdef__"$/,
+    )
+    assert.doesNotMatch([loc, items, plain].join('\n'), /secretvalue|abcdef1234567/)
   })
 })
