@@ -249,7 +249,7 @@ describe('preflight-provider-canary', () => {
       }
       assert.equal(await canary.main(['--json', '--data-dir', '/nonexistent'], deps), 1)
       const report = JSON.parse(logs[0]!)
-      assert.equal(report.schema, 'kovo.preflight-provider-canary/v1')
+      assert.equal(report.schema, 'kovo.preflight-canary/v1')
       assert.equal(report.reason, 'required_profile_failed')
       assert.equal(logs[1], 'FAIL alpha provider=alpha.example.test status=402 error.code=402')
       assert.equal(
