@@ -97,6 +97,17 @@ const ORACLE_ROUTES: readonly ProveOracleRoute[] = Object.freeze([
     readOnly: false,
     kernelVulnClass: 'auth_bypass',
   },
+  {
+    canonical: 'auth_bypass',
+    settlement: 'terminal',
+    aliases: [],
+    readOnly: false,
+    kernelVulnClass: 'auth_bypass',
+    note:
+      "Single-request bypass: a role:'control' the target denies anonymously (401/403, or a 3xx redirect leaving " +
+      "the probed path) plus a role:'probe' on the same method + route differing only in a client-supplied " +
+      'identity header/cookie that the target answers 2xx.',
+  },
 ] satisfies readonly ProveOracleRoute[])
 
 /** One manifest row: a canonical route plus the catalog dialects (script modes / mint kinds) it settles. */

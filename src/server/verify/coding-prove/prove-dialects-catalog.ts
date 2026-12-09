@@ -122,6 +122,12 @@ export function parseProveDialectsCatalog(raw: unknown): ProveDialectsCatalog {
     if (typeof item.requiresAnonControl !== 'boolean') {
       throw new TypeError(`prove-dialects: dialects[${i}].requiresAnonControl must be a boolean`)
     }
+    // A mint-free dialect has no host-minted premise: its only premise is the anonymous denied control arm.
+    if (mintKinds.length === 0 && !item.requiresAnonControl) {
+      throw new TypeError(
+        `prove-dialects: dialects[${i}] mints nothing, so it must require an anonymous denied control`,
+      )
+    }
     let openDelim: string | undefined
     let closeDelim: string | undefined
     if (item.openDelim !== undefined || item.closeDelim !== undefined) {
