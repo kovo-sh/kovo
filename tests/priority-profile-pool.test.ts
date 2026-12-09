@@ -30,7 +30,7 @@ import {
   buildResponsesInput,
   buildResponsesPayload,
 } from '../src/server/app/kovo-scan-runtime-llm-wire.ts'
-import { codingSwarmEngine } from '../src/server/engine/coding-swarm/minimal-engine.ts'
+import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import type {
   MinimalSwarmRuntime,
   SwarmLlmPort,

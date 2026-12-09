@@ -14,7 +14,7 @@ import type {
   VerifyFindingArgs,
   VerifyFindingOutcome,
 } from '../src/server/engine/tools/verify-finding.ts'
-import { COORDINATOR_WORKFLOW_LINE } from '../src/server/experiments/swarm-prompt-doctrine.ts'
+import { COORDINATOR_WORKFLOW_LINE } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { CodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { kovoHttpVerbs } from '../src/server/verify/coding-prove/prove-explore.ts'
 import type { CodingProveRejection } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'

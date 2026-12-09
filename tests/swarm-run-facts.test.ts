@@ -17,7 +17,7 @@ import {
 import { SWARM_BOARD_ENTRY_TEXT_MAX_BYTES } from '../src/server/core/budgets/run-safety-budgets-swarm.ts'
 import type { KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
-import { codingSwarmEngine } from '../src/server/engine/coding-swarm/minimal-engine.ts'
+import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import type {
   MinimalSwarmRuntime,
   SwarmLlmPort,

@@ -15,7 +15,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
-import { codingSwarmEngine } from '../src/server/engine/coding-swarm/minimal-engine.ts'
+import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { createSeamLlmPort } from '../src/server/engine/coding-swarm/seam-llm-port.ts'
 import type {
   MinimalSwarmRuntime,

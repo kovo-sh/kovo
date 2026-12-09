@@ -19,7 +19,7 @@ import {
   yieldToCoverage,
   type SwarmCoveragePort,
 } from '../src/server/engine/coding-swarm/coverage-yield.ts'
-import { codingSwarmEngine } from '../src/server/engine/coding-swarm/minimal-engine.ts'
+import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import type {
   MinimalSwarmRuntime,
   SwarmLlmPort,

@@ -14,7 +14,7 @@ import {
   type RouteTriageCaller,
 } from '../src/server/core/coverage/llm-route-triage.ts'
 import { extractRouteFamily } from '../src/server/core/coverage/obligation-priority.ts'
-import { codingSwarmEngine } from '../src/server/engine/coding-swarm/minimal-engine.ts'
+import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { createSeamLlmPort } from '../src/server/engine/coding-swarm/seam-llm-port.ts'
 import type { InvestigatorAction } from '../src/server/engine/tools/index.ts'
 import type { V9SeamLlm } from '../src/server/engine/index.ts'

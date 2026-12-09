@@ -35,7 +35,7 @@ import { runsRpc } from '../src/server/app/rpc/runs.ts'
 import { resolveRunScratchRoot } from '../src/server/core/scratch/run-scratch-root.ts'
 import { prepareStickyScratchDir } from '../src/server/runtime/sandbox/worker-backend-mounts.ts'
 import { createSeamSandbox } from '../src/server/engine/coding-swarm/seam-workspace.ts'
-import { codingSwarmEngine } from '../src/server/engine/coding-swarm/minimal-engine.ts'
+import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import type {
   MinimalSwarmRuntime,
   SwarmLlmPort,

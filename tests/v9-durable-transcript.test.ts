@@ -26,7 +26,7 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { Store } from '../src/server/store.ts'
 import type { KovoEngine, KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { runCodingSwarmOnSeam } from '../src/server/engine/coding-swarm/index.ts'
-import { codingSwarmEngine } from '../src/server/engine/coding-swarm/minimal-engine.ts'
+import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import type { SwarmLlmPort, SwarmLlmRequest, SwarmLlmResponse } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import type { EngineHttpRequest, EngineHttpResponse } from '../src/server/engine/engine-contracts.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
@@ -99,7 +99,7 @@ function scriptedSwarmLlm(): SwarmLlmPort & { readonly requests: SwarmLlmRequest
 
 test('1+2: coding swarm turns persist to the worker session sqlite and round-trip through readWorkerSession', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'kovo-v9-transcript-'))
-  await withEnv({ KOVO_DATA_DIR: dataDir, KOVO_ALLOW_LOCAL_LAB: '1', KOVO_MAX_DURATION_MS: undefined }, async () => {
+  await withEnv({ KOVO_DATA_DIR: dataDir, KOVO_ALLOW_LOCAL_LAB: '1', KOVO_MAX_DURATION_MS: undefined, KOVO_WORKER_CONCURRENCY: '1' }, async () => {
     const storage = new Store(dataDir)
     try {
       const setup = await setupApprovedRun(storage, { environment: 'local-lab', seeds: [ORIGIN], tier: 2, budgetUsd: 2, budgetRequests: 50 })

@@ -27,16 +27,16 @@ import type {
 import { LlmUpstreamHttpError } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   CODING_SWARM_COORDINATOR_ID,
-  codingSwarmCoordinatorEngine,
+  codingSwarmEngine,
   type CoordinatorEngineResult,
-} from '../src/server/experiments/coding-swarm-coordinator/coordinator-engine.ts'
-import { COORDINATOR_HANDOFF_CONTEXT_RATIO } from '../src/server/experiments/coding-swarm-coordinator/coordinator-loop.ts'
+} from '../src/server/engine/coding-swarm/coordinator-engine.ts'
+import { COORDINATOR_HANDOFF_CONTEXT_RATIO } from '../src/server/engine/coding-swarm/coordinator-loop.ts'
 import {
   buildCoordinatorSystemPrompt,
   renderCoordinatorOpening,
   renderSoloLeadBrief,
   renderWorkerBrief,
-} from '../src/server/experiments/coding-swarm-coordinator/coordinator-prompts.ts'
+} from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import {
   COORDINATOR_SYSTEM_PROMPT as V2_SYSTEM_PROMPT,
   renderCoordinatorOpening as renderV2Opening,
@@ -48,18 +48,18 @@ import {
   OBSERVED_SURFACE_SEED_NOTE,
   SWARM_IMPACT_GOAL,
   WORKER_WORKFLOW_LINE,
-} from '../src/server/experiments/swarm-prompt-doctrine.ts'
+} from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import {
   resolveSwarmStartMode,
   runSoloLead,
-} from '../src/server/experiments/coding-swarm-coordinator/solo-lead.ts'
+} from '../src/server/engine/coding-swarm/solo-lead.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
   CoordinatedSwarmBoard,
   isolatableOutageStatus,
   SwarmWorkerPool,
   type SwarmWakeReason,
-} from '../src/server/experiments/coding-swarm-coordinator/swarm-worker-loop.ts'
+} from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
 import { createSwarmRunLedger } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import type {
   MinimalSwarmRuntime,
@@ -230,7 +230,7 @@ const runEngine = (
   rt: MinimalSwarmRuntime,
   cfg: Partial<KovoEngineConfig> = {},
 ): Promise<CoordinatorEngineResult> =>
-  codingSwarmCoordinatorEngine.run(rt, {
+  codingSwarmEngine.run(rt, {
     target: `${ORIGIN}/`,
     budgetUsd: 50,
     ...cfg,
@@ -996,7 +996,7 @@ describe('coding-swarm-coordinator registration', () => {
   it('registers in the experiment registry and resolves the `coordinator` alias', () => {
     const { engine, manifest } = resolveExperimentEngine(CODING_SWARM_COORDINATOR_ID)
     assert.equal(engine.experimental, true)
-    assert.equal(engine.run, codingSwarmCoordinatorEngine.run)
+    assert.equal(engine.run, codingSwarmEngine.run)
     assert.equal(manifest.id, CODING_SWARM_COORDINATOR_ID)
     assert.equal(resolveEngineAlias('coordinator'), CODING_SWARM_COORDINATOR_ID)
   })
