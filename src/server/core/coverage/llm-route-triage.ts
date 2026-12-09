@@ -14,12 +14,12 @@
  */
 import type { OpenFrontierSnapshot } from '../ports/kovo-scan-runtime.ts'
 import { hasStaticAssetExtension } from '../discovery/harvest-route-class.ts'
+import { canonicalRoute, erasedRoute } from '../url/route-shape.ts'
 import {
   byString,
   detectOperationProtocol,
   extractApiNamespace,
   extractRouteFamily,
-  normalizeRouteShape,
   operationProtocolOpId,
   SAFE_METHODS,
   type FamilyPriorityRanks,
@@ -31,7 +31,7 @@ export interface RouteCatalogEntry {
   readonly family: string
   readonly namespace: string
   readonly methods: string[]
-  /** Distinct route shapes of the family (object-id segments collapsed to `{id}`). */
+  /** Distinct param-preserving route shapes (`canonicalRoute`: `{orgId}` / `:itemId` kept, concrete ids -> `{id}`). */
   readonly samplePaths: string[]
   readonly parameterized: boolean
   readonly routeCount: number
@@ -91,7 +91,7 @@ export function buildCompactRouteCatalog(
     g.count += 1
     const method = r.method?.trim().toUpperCase()
     if (method) g.methods.add(method)
-    g.shapes.add(normalizeRouteShape(r.pathTemplate))
+    g.shapes.add(canonicalRoute(r.pathTemplate))
     if (r.sourceFile) g.files.add(r.sourceFile)
     g.protocols.add(detectOperationProtocol(r.pathTemplate, r.opId))
     const opId = operationProtocolOpId(r.pathTemplate, r.opId)
@@ -101,12 +101,13 @@ export function buildCompactRouteCatalog(
     .sort((a, b) => byString(a[0], b[0]))
     .map(([family, g]) => {
       const samplePaths = [...g.shapes].sort(byString)
+      const parameterized = samplePaths.some(p => erasedRoute(p).split('/').includes('{id}'))
       return {
         family,
         namespace: familyNamespace(family),
         methods: [...g.methods].sort(byString),
         samplePaths,
-        parameterized: samplePaths.some(p => p.split('/').includes('{id}')),
+        parameterized,
         routeCount: g.count,
         ...(g.files.size > 0 ? { sourceFiles: [...g.files].sort(byString) } : {}),
         protocol: familyProtocol(g.protocols),
