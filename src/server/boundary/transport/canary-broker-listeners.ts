@@ -10,6 +10,7 @@ import type { Server as HttpsServer } from 'node:https'
 import { isIP, type Server as NetServer } from 'node:net'
 import { createHash, randomBytes } from 'node:crypto'
 import { CanaryListenerErrorSink } from './canary-broker-listener-errors.ts'
+import { writeStaticCanaryResponse } from './canary-broker-http-response.ts'
 import { redact } from '../../redact.ts'
 import { canaryListenerHosts, canaryUrlHost } from '../../core/config/canary-host.ts'
 import {
@@ -66,7 +67,8 @@ type CallbackListenerRole = 'external' | 'imds'
 const IMDS_ROLE_NAME = 'kovo-lab-role'
 const IMDS_CREDENTIALS_PATH = '/latest/meta-data/iam/security-credentials'
 const TEXT = 'text/plain; charset=utf-8'
-const JSON_CONTENT_TYPE = 'application/json'
+const JSON_MEDIA_TYPE = 'application/json'
+const JSON_CONTENT_TYPE = `${JSON_MEDIA_TYPE}; charset=utf-8`
 const IMDS_TOKEN_PATH_RE =
   /^\/i\/(kovo-canary-[a-f0-9]{24})(?:\/(kovo-canary-[a-f0-9]{24}))?(?=\/|$)/i
 const METADATA_PATH_RE = /^\/(?:i|latest)(?:\/|$)/i
@@ -151,7 +153,7 @@ function acceptsJson(accept: string | undefined): boolean {
   return accept.split(',').some(part => {
     const [rawMedia, ...params] = part.trim().toLowerCase().split(';')
     const media = (rawMedia ?? '').trim()
-    if (media !== JSON_CONTENT_TYPE && !/^application\/[a-z0-9.+-]+\+json$/.test(media)) {
+    if (media !== JSON_MEDIA_TYPE && !/^application\/[a-z0-9.+-]+\+json$/.test(media)) {
       return false
     }
     return !params.some(p => /^q\s*=\s*0(?:\.0+)?$/.test(p.trim()))
@@ -189,7 +191,7 @@ function imdsReply(
     responseBodyMode: 'imds_json',
     imdsCanaryTokenSha256: sha256Hex(plan.secret),
   } as const
-  return { status: 200, contentType: 'application/json', body, token, receipt }
+  return { status: 200, contentType: JSON_CONTENT_TYPE, body, token, receipt }
 }
 
 export abstract class CanaryBrokerListenerBase {
@@ -590,14 +592,18 @@ export abstract class CanaryBrokerListenerBase {
       if (!rate.allowed) {
         req.resume()
         const retryAfterSec = Math.max(1, Math.ceil(Math.max(0, rate.resetAt - now) / 1000))
-        res
-          .writeHead(429, {
-            'content-type': 'text/plain; charset=utf-8',
+        writeStaticCanaryResponse(
+          res,
+          429,
+          'kovo-canary-rate-limited',
+          TEXT,
+          {
             'cache-control': 'no-store',
             'retry-after': String(retryAfterSec),
             connection: 'close',
-          })
-          .end('kovo-canary-rate-limited')
+          },
+          req.method === 'HEAD',
+        )
         return
       }
       const maxCallbackBodyBytes = 4096
@@ -665,13 +671,14 @@ export abstract class CanaryBrokerListenerBase {
           // Ignore malformed URLs on callback listener; still return benign 200.
           reply = null
         }
-        res
-          .writeHead(reply?.status ?? 200, {
-            'content-type': reply?.contentType ?? TEXT,
-            'cache-control': 'no-store',
-            connection: 'close',
-          })
-          .end(reply?.body ?? 'kovo-canary-ok')
+        writeStaticCanaryResponse(
+          res,
+          reply?.status ?? 200,
+          reply?.body ?? 'kovo-canary-ok',
+          reply?.contentType ?? TEXT,
+          { 'cache-control': 'no-store', connection: 'close' },
+          req.method === 'HEAD',
+        )
       }
       req.on('end', finish)
       req.on('close', () => {
@@ -722,12 +729,14 @@ export abstract class CanaryBrokerListenerBase {
           answer = null
         }
         if (answer) {
-          res
-            .writeHead(answer.status ?? 200, {
-              'content-type': answer.contentType ?? 'text/plain; charset=utf-8',
-              'cache-control': 'no-store',
-            })
-            .end(answer.body)
+          writeStaticCanaryResponse(
+            res,
+            answer.status ?? 200,
+            answer.body,
+            answer.contentType ?? TEXT,
+            { 'cache-control': 'no-store' },
+            req.method === 'HEAD',
+          )
           return
         }
       }
