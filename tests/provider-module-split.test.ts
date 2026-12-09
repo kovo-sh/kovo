@@ -31,6 +31,7 @@ const FACADE_VALUE_EXPORTS = [
   'isQuotaBody',
   'orderProfiles',
   'provider',
+  'providerEgressGet',
   'providerPool',
   'testProvider',
 ]
