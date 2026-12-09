@@ -36,7 +36,7 @@ test('refresh_succeeded after the failure clears the banner', () => {
 })
 
 test('persona.authenticated after the failure clears the banner (handle normalised)', () => {
-  const ok = ev('persona.authenticated', 200, { personaId: 'p-user-b', handle: '@User-B', adapter: 'form' })
+  const ok = ev('persona.authenticated', 200, { personaId: 'p-user-b', handle: '@User-B', adapter: 'browser_session' })
   assert.deepEqual(activeAuthIssues([refreshFailed('user-b', 100), ok]), [])
 })
 

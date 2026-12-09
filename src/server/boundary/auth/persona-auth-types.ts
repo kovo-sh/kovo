@@ -1,6 +1,6 @@
 /**
  * Persona-auth shared types: the error taxonomy, authentication results, the minimal Playwright surfaces the
- * form/OIDC login strategies drive, session-pool contracts, and the manager primitives
+ * browser login strategy drives, session-pool contracts, and the manager primitives
  * (`PersonaAuthStrategyDeps`) that the strategy modules call back into. Re-exported unchanged by the
  * `persona-auth.ts` facade.
  */
@@ -41,7 +41,8 @@ export class PersonaAuthError extends Error {
 export interface AuthenticateResult {
   personaId: string
   handle: string
-  adapterUsed: Exclude<PersonaLoginAdapter, 'auto'> | 'oidc' | 'import' | 'browser_session'
+  /** The universal adapter that minted the session, or `import` for an operator storageState/HAR import. */
+  adapterUsed: PersonaLoginAdapter | 'import'
   headerType: 'cookie' | 'bearer' | 'header'
   /** Adapters compute these conditionally; `undefined` means "not applicable" (no expiry / no refresh loop). */
   expiresAt?: number | undefined
@@ -268,8 +269,6 @@ export interface PersonaAuthStrategyDeps {
   readonly launchBrowserSession:
     | ((opts: BrowserSessionChromiumLaunchOptions) => Promise<PlaywrightBrowserLike>)
     | undefined
-  /** Default Clerk session refresh cadence (seconds) when the persona config does not set one. */
-  readonly clerkRefreshSec: number
   /** Operator-facing MFA abort copy (owned by the facade beside its remediation guidance). */
   readonly mfaAbortMessage: (email: string) => string
   assertCredentialTarget(
@@ -300,13 +299,6 @@ export interface PersonaAuthStrategyDeps {
     scopeForSubresources: readonly string[]
     pinnedHosts: ReadonlyMap<string, readonly string[]>
   }): Promise<EgressLoopbackProxy>
-  inspectTargetOrigin(
-    targetOrigin: string,
-    allowlist: readonly string[],
-    signal?: AbortSignal,
-    operatorLoginUrl?: string,
-    tenantId?: string | null,
-  ): Promise<{ clerkFapiOrigin: string | null }>
   resolveBrowserRefresherHostInputs(
     storage: PersonaAuthStore,
     projectId: string,

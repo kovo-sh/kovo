@@ -13,7 +13,6 @@ import { test } from 'node:test'
 import * as facade from '../src/server/boundary/auth/persona-auth.ts'
 import * as browser from '../src/server/boundary/auth/persona-auth-browser.ts'
 import * as cookies from '../src/server/boundary/auth/persona-auth-cookies.ts'
-import * as login from '../src/server/boundary/auth/persona-auth-login.ts'
 import * as pool from '../src/server/boundary/auth/persona-auth-pool.ts'
 import * as tokens from '../src/server/boundary/auth/persona-auth-tokens.ts'
 import * as types from '../src/server/boundary/auth/persona-auth-types.ts'
@@ -30,9 +29,8 @@ const FACADE_VALUE_EXPORTS = [
   'classifyAddress',
   'cookieRecordsFromHeader',
   'createPinnedLookup',
-  'decodeClerkPublishableKey',
+  'describeLoginAdapter',
   'detectSessionExpiry',
-  'extractSupabaseConfigFromText',
   'fingerprintLoginShell',
   'formChromiumLaunchArgs',
   'formatChromiumSandboxError',
@@ -40,12 +38,9 @@ const FACADE_VALUE_EXPORTS = [
   'importHar',
   'importStorageState',
   'isChromiumSandboxFailure',
-  'isClerkCredentialHost',
   'isHostInScope',
-  'isHostedSupabaseHost',
   'isInsecureNoSandboxEnabled',
   'isOriginInScope',
-  'isSupabaseCredentialHost',
   'launchDefaultChromium',
   'launchPlaywrightChromium',
   'normalizeTotpSeed',
@@ -62,7 +57,6 @@ test('persona-auth facade keeps its exact runtime export surface', () => {
 test('every moved facade export is the sub-module binding itself (re-export, never a copy)', () => {
   const owners: Array<[string, Record<string, unknown>]> = [
     ['PersonaAuthError', types],
-    ['decodeClerkPublishableKey', tokens],
     ['generateTotp', tokens],
     ['normalizeTotpSeed', tokens],
     ['isHostInScope', cookies],
@@ -70,7 +64,6 @@ test('every moved facade export is the sub-module binding itself (re-export, nev
     ['PersonaSessionPool', pool],
     ['PersonaSessionCloneImpl', pool],
     ['personaPoolKey', pool],
-    ['isClerkCredentialHost', login],
     ['formChromiumLaunchArgs', browser],
     ['buildFormChromiumLaunchOptions', browser],
     ['launchDefaultChromium', browser],
@@ -121,7 +114,7 @@ test('credential-response guard renders the caller-supplied MFA copy and ignores
   )
 })
 
-test('extracted Clerk strategy still raises the facade-owned MFA remediation copy through the manager', async t => {
+test('extracted JSON strategy still raises the facade-owned MFA remediation copy through the manager', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-persona-split-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const storage = new Store(dir)
@@ -141,14 +134,15 @@ test('extracted Clerk strategy still raises the facade-owned MFA remediation cop
     originAllowlist: [targetOrigin],
     authKind: 'login',
     loginConfig: {
-      adapter: 'clerk',
+      adapter: 'json',
       email: 'split@app.split.example',
-      loginUrl: 'https://clerk.split.example',
+      loginUrl: `${targetOrigin}/api/auth/login`,
     },
     secret: 'Password123!',
     canaryMarkers: [],
   })
   const manager = new facade.PersonaAuthManager({
+    resolveHost: async () => ['93.184.216.34'],
     fetchImpl: async () =>
       new Response(JSON.stringify({ response: { status: 'needs_second_factor' } }), {
         status: 200,
@@ -160,7 +154,8 @@ test('extracted Clerk strategy still raises the facade-owned MFA remediation cop
     err =>
       err instanceof facade.PersonaAuthError &&
       err.code === 'MFA_REQUIRED' &&
-      err.message.includes('Clerk __client cookie (auto-refresh)'),
+      err.message.includes('import a cookie/token (imported adapter)') &&
+      err.message.includes('split@app.split.example'),
   )
 })
 

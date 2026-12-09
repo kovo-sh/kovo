@@ -453,7 +453,7 @@
   "tests/ux-approvals-simplify.test.ts": 800,
   "tests/ux-auth-banner-recovery.test.ts": 100,
   "tests/ux-autoreview-high.test.ts": 100,
-  "tests/ux-clerk-client-cookie.test.ts": 400,
+  "tests/persona-imported-credential.test.ts": 400,
   "tests/ux-consent-sticky.test.ts": 3800,
   "tests/ux-delete-project-run.test.ts": 400,
   "tests/ux-edit-proj-guard.test.ts": 400,

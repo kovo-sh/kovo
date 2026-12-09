@@ -11,6 +11,7 @@ import type { z } from 'zod'
 import type {
   PersonaLoginConfig, PersonaPrivilege, PublicPersona, createPersona, deletePersona, updatePersona,
 } from '../../../domain.ts'
+import { canonicalPersonaLoginAdapter } from '../../../domain.ts'
 import type { NamedSecret } from '../../redact.ts'
 import {
   isIpLiteralHost, isMultiTenantPublicSuffix, normalizeHostname, registrableApex,
@@ -27,7 +28,7 @@ import {
   type LoginCredentialFilePayload, type ResolvedPersona,
 } from './vault-types.ts'
 import {
-  normalizeClerkClientCookie, readLoginCredentialFile, readVerifiedSecretFile,
+  normalizeImportedSecret, readLoginCredentialFile, readVerifiedSecretFile,
   readVerifiedSessionFile,
 } from './vault-credential-files.ts'
 import { bundleSecrets, createSecretNeedleBuilder } from './vault-secret-needles.ts'
@@ -50,7 +51,7 @@ export {
 } from './vault-bundle.ts'
 export type { PersonaBrowserAttachment } from './vault-credential-files.ts'
 export {
-  normalizeClerkClientCookie, readLoginCredentialFile, refreshPersonaSecret, refreshPersonaSession,
+  normalizeImportedSecret, readLoginCredentialFile, refreshPersonaSecret, refreshPersonaSession,
   buildPersonaHeader, buildPersonaBrowserAttachment,
 } from './vault-credential-files.ts'
 export { deletePersonaCredentialFiles } from '../../core/ports/storage-upward.ts'
@@ -99,7 +100,7 @@ export function createProjectPersona(storage: Store, input: z.output<typeof crea
 
     if (input.authKind === 'login') {
       const isBrowserSession = isBrowserSessionConfig(input.loginConfig as { adapter?: string } | undefined)
-      const isClerkClient = input.loginConfig?.adapter === 'clerk_client'
+      const isImported = canonicalPersonaLoginAdapter(input.loginConfig?.adapter) === 'imported'
       if (isBrowserSession) {
         const targetOrigin = input.originAllowlist[0]
         initialBrowserBundle = normalizeBrowserStorageBundle(input.secret, targetOrigin)
@@ -112,17 +113,14 @@ export function createProjectPersona(storage: Store, input: z.output<typeof crea
         } as PersonaLoginConfig
         fileBody = JSON.stringify(initialBrowserBundle)
       } else {
-        if (!input.loginConfig || (!isClerkClient && !input.loginConfig.email)) {
+        if (!input.loginConfig || (!isImported && !input.loginConfig.email)) {
           throw new Error('Email and login configuration are required for Email + Password personas.')
         }
         const email = input.loginConfig.email?.trim() ?? ''
         let password = input.secret
-        if (isClerkClient) {
-          const normalized = normalizeClerkClientCookie(input.secret)
-          if (!normalized) {
-            throw new Error('Paste a valid Clerk __client cookie value (raw token, __client=<value>, or Cookie header containing __client=…).')
-          }
-          password = normalized
+        if (isImported) {
+          password = normalizeImportedSecret(input.secret)
+          if (!password) throw new Error('Paste the imported Cookie header, "Bearer <token>", or JWT.')
         }
         const { email: _omitEmail, ...restLoginConfig } = input.loginConfig
         storedLoginConfig = {
@@ -225,13 +223,13 @@ export function updateProjectPersona(storage: Store, input: z.output<typeof upda
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     chmodSync(dir, 0o700)
 
-    const existingIsClerkClient = existing.authKind === 'login' && existing.loginConfig?.adapter === 'clerk_client'
-    const nextIsClerkClient = input.authKind === 'login' && input.loginConfig?.adapter === 'clerk_client'
+    const existingIsImported = existing.authKind === 'login' && canonicalPersonaLoginAdapter(existing.loginConfig?.adapter) === 'imported'
+    const nextIsImported = input.authKind === 'login' && canonicalPersonaLoginAdapter(input.loginConfig?.adapter) === 'imported'
     const existingIsBrowserSession = existing.authKind === 'login' && isBrowserSessionConfig(existing.loginConfig as { adapter?: string } | null)
     const nextIsBrowserSession = input.authKind === 'login' && isBrowserSessionConfig(input.loginConfig as { adapter?: string } | undefined)
     const sameAuthKind =
       existing.authKind === input.authKind &&
-      existingIsClerkClient === nextIsClerkClient &&
+      existingIsImported === nextIsImported &&
       existingIsBrowserSession === nextIsBrowserSession
 
     const rawSecret = input.secret ?? ''
@@ -240,8 +238,8 @@ export function updateProjectPersona(storage: Store, input: z.output<typeof upda
       throw new Error(
         nextIsBrowserSession
           ? 'A captured or imported browser session (storageState) is required when switching to Browser Session.'
-          : nextIsClerkClient
-            ? 'Clerk __client cookie value is required when switching sign-in method.'
+          : nextIsImported
+            ? 'Imported cookie or token value is required when switching sign-in method.'
             : 'Credential secret is required when switching sign-in method.',
       )
     }
@@ -265,7 +263,7 @@ export function updateProjectPersona(storage: Store, input: z.output<typeof upda
           newFileBody = JSON.stringify(nextBrowserBundle)
         }
       } else {
-        if (!input.loginConfig || (!nextIsClerkClient && !input.loginConfig.email)) {
+        if (!input.loginConfig || (!nextIsImported && !input.loginConfig.email)) {
           throw new Error('Email and login configuration are required for Email + Password personas.')
         }
         const email = input.loginConfig.email?.trim() ?? ''
@@ -279,16 +277,13 @@ export function updateProjectPersona(storage: Store, input: z.output<typeof upda
         }
         if (hasNewSecret) {
           let password = rawSecret
-          if (nextIsClerkClient) {
-            const normalized = normalizeClerkClientCookie(rawSecret)
-            if (!normalized) {
-              throw new Error('Paste a valid Clerk __client cookie value (raw token, __client=<value>, or Cookie header containing __client=…).')
-            }
-            password = normalized
+          if (nextIsImported) {
+            password = normalizeImportedSecret(rawSecret)
+            if (!password) throw new Error('Paste the imported Cookie header, "Bearer <token>", or JWT.')
           }
           const payload: LoginCredentialFilePayload = { v: 1, email, password }
           newFileBody = JSON.stringify(payload)
-        } else if (!nextIsClerkClient) {
+        } else if (!nextIsImported) {
           // Preserve existing password while keeping stored login email in sync.
           const oldPath = join(dir, existing.credentialId)
           try {
@@ -602,7 +597,7 @@ export function resolveRunPersonas(storage: Store, projectId: string, approvedPe
         continue
       }
 
-      const allowEmptyEmail = row.loginConfig?.adapter === 'clerk_client'
+      const allowEmptyEmail = canonicalPersonaLoginAdapter(row.loginConfig?.adapter) === 'imported'
       const { password, mtimeMs, ino } = readLoginCredentialFile(path, { allowEmptyEmail })
       const history: string[] = [password]
       if (sessionRead) {

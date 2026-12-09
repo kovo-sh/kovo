@@ -32,7 +32,6 @@ import { createKovoLocalServer, isBootstrapAuthorized, isSessionAuthorized } fro
 import { formatBoardDelta, maxBoardBodyLength, runCommand } from '../src/domain.ts'
 import {
   classifyAddress,
-  decodeClerkPublishableKey,
   isHostInScope,
   PersonaAuthError,
   PersonaAuthManager,
@@ -1218,65 +1217,6 @@ describe('local session auth and browser-auth scoping', () => {
     assert.equal(isHostInScope('app.example.co.uk.attacker.example', allowlist), false)
   })
 
-  test('Clerk discovery rejects an out-of-scope publishable-key host and falls back to the eTLD+1', async t => {
-    const dir = mkdtempSync(join(tmpdir(), 'kovo-clerk-scope-'))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
-    const storage = new Store(dir)
-    t.after(() => storage.close())
-    const { id: projectId } = storage.createProject({
-      requestId: randomUUID(), name: 'Clerk scope', seeds: [coUkTarget], environment: 'public',
-    })
-    const persona = createProjectPersona(storage, {
-      requestId: randomUUID(),
-      projectId,
-      handle: 'clerk_user',
-      roleLabel: 'Clerk User',
-      originAllowlist: [coUkTarget],
-      authKind: 'login',
-      loginConfig: { adapter: 'clerk', email: 'clerk@example.co.uk' },
-      secret: 'ClerkScopePassword!7',
-      canaryMarkers: [],
-    })
-
-    const evilKey = `pk_live_${Buffer.from('attacker.co.uk$').toString('base64')}`
-    assert.equal(decodeClerkPublishableKey(evilKey), 'https://attacker.co.uk')
-    const requested: string[] = []
-    const jwt = (() => {
-      const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url')
-      const body = Buffer.from(JSON.stringify({ sub: 'u1', exp: 1_760_001_000 })).toString('base64url')
-      return `${header}.${body}.clerk_scope_signature_1234567890`
-    })()
-
-    const manager = new PersonaAuthManager({
-      resolveHost: async () => ['93.184.216.34'],
-      fetchImpl: async (input, init) => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-        requested.push(url)
-        if (url === coUkTarget) {
-          return new Response(`<html><script data-clerk-publishable-key="${evilKey}"></script></html>`, {
-            status: 200,
-            headers: { 'content-type': 'text/html', 'x-clerk-auth-status': 'signed-out' },
-          })
-        }
-        if (url === 'https://clerk.example.co.uk/v1/client/sign_ins') {
-          assert.equal(init?.redirect, 'manual')
-          return new Response(JSON.stringify({
-            response: { status: 'complete', created_session_id: 'sess_1' },
-            client: { sessions: [{ id: 'sess_1', last_active_token: { jwt } }] },
-          }), { status: 200, headers: { 'content-type': 'application/json' } })
-        }
-        return new Response('unexpected', { status: 404 })
-      },
-    })
-    t.after(() => manager.stopAll())
-
-    const result = await manager.authenticatePersona(storage, projectId, persona.id)
-    assert.equal(result.adapterUsed, 'clerk')
-    assert.equal(requested.some(url => url.includes('attacker.co.uk')), false)
-    assert.ok(requested.includes('https://clerk.example.co.uk/v1/client/sign_ins'))
-    assert.ok(resolveRunPersonas(storage, projectId, [persona.id]).get('clerk_user'))
-  })
-
   test('credential POSTs never follow redirects and are rejected before replay', async t => {
     const dir = mkdtempSync(join(tmpdir(), 'kovo-login-redirect-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -1378,50 +1318,7 @@ describe('local session auth and browser-auth scoping', () => {
     assert.equal(classifyAddress('fe80::1'), 'blocked')
   })
 
-  test('provider discovery does not follow redirects to attacker-controlled hosts', async t => {
-    const dir = mkdtempSync(join(tmpdir(), 'kovo-provider-redirect-'))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
-    const storage = new Store(dir)
-    t.after(() => storage.close())
-    const { id: projectId } = storage.createProject({
-      requestId: randomUUID(), name: 'Provider redirect', seeds: [targetOrigin], environment: 'public',
-    })
-    const persona = createProjectPersona(storage, {
-      requestId: randomUUID(),
-      projectId,
-      handle: 'auto_user',
-      roleLabel: 'Auto User',
-      originAllowlist: [targetOrigin],
-      authKind: 'login',
-      loginConfig: { adapter: 'auto', email: 'auto@northstar.example', loginUrl: `${targetOrigin}/api/login` },
-      secret: 'AutoPassword!1',
-      canaryMarkers: [],
-    })
-
-    const requested: string[] = []
-    const manager = new PersonaAuthManager({
-      resolveHost: async () => ['93.184.216.34'],
-      fetchImpl: async (input, init) => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-        requested.push(url)
-        if (url === targetOrigin) {
-          assert.equal(init?.redirect, 'manual')
-          return new Response('', { status: 302, headers: { location: 'https://attacker.example/clerk' } })
-        }
-        if (url === `${targetOrigin}/api/login`) {
-          return new Response(JSON.stringify({ access_token: 'opaque7Kq2Zt9Lm4Xv8Rp3Wn5' }), {
-            status: 200, headers: { 'content-type': 'application/json' },
-          })
-        }
-        return new Response('', { status: 404 })
-      },
-    })
-    const result = await manager.authenticatePersona(storage, projectId, persona.id)
-    assert.equal(result.adapterUsed, 'json')
-    assert.equal(requested.some(url => url.includes('attacker.example')), false)
-  })
-
-  test('form login blocks off-scope subresources and DNS-rebound origins before they load', async t => {
+  test('browser login blocks off-scope subresources and DNS-rebound origins before they load', async t => {
     const dir = mkdtempSync(join(tmpdir(), 'kovo-form-egress-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
     const storage = new Store(dir)
@@ -1436,7 +1333,7 @@ describe('local session auth and browser-auth scoping', () => {
       roleLabel: 'Form Egress',
       originAllowlist: [targetOrigin],
       authKind: 'login',
-      loginConfig: { adapter: 'form', email: 'form@northstar.example', loginUrl: `${targetOrigin}/login` },
+      loginConfig: { adapter: 'browser_session', email: 'form@northstar.example', loginUrl: `${targetOrigin}/login` },
       secret: 'FormEgressPassword!1',
       canaryMarkers: [],
     })
@@ -1445,6 +1342,8 @@ describe('local session auth and browser-auth scoping', () => {
       let router: ((route: unknown) => Promise<void> | void) | undefined
       let aborted = false
       let continued = false
+      // Credential inputs and the submit control render until the form is submitted; no OTP step is ever shown.
+      let submitted = false
       const browser = {
         newContext: async () => ({
           route: async (_pattern: string, handler: (route: any) => Promise<void> | void) => { router = handler },
@@ -1466,11 +1365,11 @@ describe('local session auth and browser-auth scoping', () => {
             url: () => `${targetOrigin}/login`,
             frames: () => [{ url: () => `${targetOrigin}/login` }],
             evaluate: async () => ({ captcha: false, mfa: false }) as never,
-            locator: () => ({
-              count: async () => 1,
+            locator: (selector: string) => ({
+              count: async () => (submitted || selector.includes('one-time-code') ? 0 : 1),
               first() { return this },
               fill: async () => undefined,
-              click: async () => undefined,
+              click: async () => { submitted = true },
             }),
             close: async () => undefined,
           }),

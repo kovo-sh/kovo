@@ -38,6 +38,7 @@ import {
   isSwarmNonAuthzOracle,
   runSwarmDeterministicFloor,
 } from '../../engine/coding-swarm/swarm-floor.ts'
+import { assertNever } from '../../engine/coding-swarm/seam-contracts.ts'
 import { createSwarmRunLedger } from '../../engine/coding-swarm/worker-loop.ts'
 import type {
   MinimalSwarmRuntime,
@@ -48,7 +49,7 @@ import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
 import { createAdaptiveWorkerConcurrency } from '../../run-safety-budgets.ts'
 import { registerExperimentEngine } from '../registry.ts'
 import { runCoordinator } from './coordinator-loop.ts'
-import type { CoordinatorResult } from './coordinator-loop.ts'
+import type { CoordinatorResult, CoordinatorStop } from './coordinator-loop.ts'
 
 const CODING_SWARM_COORD_V2_ID = 'coding-swarm-coord-v2'
 const COUNTER_PREFIX = 'coding_swarm_coord_v2'
@@ -195,6 +196,23 @@ async function runCoordinatorSwarm(i: SwarmRunInput): Promise<CoordinatorResult>
   }
 }
 
+/** The run's stop counter for a coordinator that returned (`null` = `--no-llm` floor only); exhaustive over its stops. */
+function coordinatorStopReason(stop: CoordinatorStop | null): string {
+  switch (stop) {
+    case null:
+      return 'floor_complete'
+    case 'context_full':
+      return 'coordinator_context_full'
+    case 'refused':
+      return 'budget'
+    case 'finished':
+    case 'aborted':
+      return 'finished'
+    default:
+      return assertNever(stop, 'CoordinatorStop')
+  }
+}
+
 /** Every worker's kernel confirmation must be on the board, and the ledger total must equal the board's. */
 function reconcile(
   board: MinimalSwarmBoard,
@@ -243,13 +261,7 @@ async function runCodingSwarmCoordV2(
       result = await runCoordinatorSwarm(input)
     }
     failures.push(...reconcile(board, ledger, result))
-    const done =
-      result === null
-        ? 'floor_complete'
-        : result.stop === 'context_full'
-          ? 'coordinator_context_full'
-          : 'finished'
-    stop = gate.reason() ?? (result?.stop === 'refused' ? 'budget' : done)
+    stop = gate.reason() ?? coordinatorStopReason(result?.stop ?? null)
     if (failures.length > 0) {
       const reasons = failures.map(f => (f instanceof Error ? f.message : String(f))).join('; ')
       throw new AggregateError(

@@ -12,6 +12,7 @@
  */
 import { CREDENTIAL_PROVENANCE_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { credentialShape, traceCredentialProvenance } from './credential-provenance.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import { decodeJwtPayloadObject } from './persona-auth-tokens.ts'
@@ -45,8 +46,39 @@ export type CustodyEvent =
 
 export type CustodyEventSink = (event: CustodyEvent) => void
 
-/** Default sink: one structured JSON line per decision (secret-free by construction). */
+/** Process-lifetime decision counters behind the default sink (fixed-size scalars, never per-run state). */
+export interface CustodyTelemetryCounts {
+  /** `auth.custody_manifest.enforced` decisions (allowed + denied). */
+  readonly custodyManifestEnforced: number
+  readonly custodyManifestDenied: number
+  /** `auth.exp_refresh.scheduled` decisions. */
+  readonly expRefreshScheduled: number
+}
+
+const custodyCounts = {
+  custodyManifestEnforced: 0,
+  custodyManifestDenied: 0,
+  expRefreshScheduled: 0,
+}
+
+/** Snapshot of the default sink's counters (read by `PersonaAuthManager.custodyTelemetry()`). */
+export function custodyTelemetrySnapshot(): CustodyTelemetryCounts {
+  return { ...custodyCounts }
+}
+
+/** Default sink: counts each decision and writes one structured JSON line (secret-free by construction). */
 const logCustodyEvent: CustodyEventSink = event => {
+  switch (event.type) {
+    case 'auth.custody_manifest.enforced':
+      custodyCounts.custodyManifestEnforced += 1
+      if (!event.allowed) custodyCounts.custodyManifestDenied += 1
+      break
+    case 'auth.exp_refresh.scheduled':
+      custodyCounts.expRefreshScheduled += 1
+      break
+    default:
+      assertNever(event, 'Unhandled custody event')
+  }
   console.info(JSON.stringify(event))
 }
 

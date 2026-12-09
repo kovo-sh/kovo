@@ -837,7 +837,7 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
     assert.deepEqual(await runWs('wss://cdn.example/ws'), { connected: false, closedCode: 1008 })
   })
 
-  test('C5: persona-auth.ts routes form Chromium through authenticated loopback proxy, strips unsafe pinned IPs, and checks WS host safety', async t => {
+  test('C5: browser login routes Chromium via authenticated loopback proxy, strips unsafe pinned IPs, checks WS host safety', async t => {
     const dir = mkdtempSync(join(tmpdir(), 'kovo-form-proxy-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
     const storage = new Store(dir)
@@ -859,7 +859,7 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
       authKind: 'login',
       secret: JSON.stringify({ email: 'u@app.example.com', password: 'pw-secret-value-123' }),
       canaryMarkers: [],
-      loginConfig: { adapter: 'form', email: 'u@app.example.com', loginUrl: `${targetOrigin}/login` },
+      loginConfig: { adapter: 'browser_session', email: 'u@app.example.com', loginUrl: `${targetOrigin}/login` },
     })
 
     const args = formChromiumLaunchArgs({ pinnedHosts: new Map([['app.example.com', ['93.184.216.34']]]) })
@@ -897,6 +897,7 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
               proxyMeta403Checked = /^HTTP\/1\.1 403 /.test(meta.statusLine)
             }
             let wsHandler: ((ws: { url(): string; close(o?: { code?: number }): Promise<void>; connectToServer(): Promise<void> }) => Promise<void>) | null = null
+            let submitted = false
             return {
               addInitScript: async () => undefined,
               route: async () => undefined,
@@ -913,12 +914,14 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
                 waitForTimeout: async () => undefined,
                 waitForLoadState: async () => undefined,
                 url: () => `${targetOrigin}/dashboard`,
-                locator: () => {
+                // Single-page login form: credential inputs + submit render until the submit click; no OTP step.
+                locator: (selector: string) => {
+                  const present = () => !/one-time-code/.test(selector) && !(submitted && /type="password"/.test(selector))
                   const loc = {
-                    count: async () => 1,
+                    count: async () => (present() ? 1 : 0),
                     first: () => loc,
                     fill: async () => undefined,
-                    click: async () => undefined,
+                    click: async () => { submitted = true },
                   }
                   return loc
                 },
@@ -936,9 +939,9 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
 
     await manager.authenticatePersona(storage, projectId, persona.id)
     const proxyCfg = seenContextOpts.proxy as { server?: string; username?: string; password?: string } | undefined
-    assert.ok(proxyCfg?.server && proxyCfg.username && proxyCfg.password, 'form login context MUST receive authenticated loopback proxy')
-    assert.equal(proxy407Checked, true, 'form login loopback proxy must reject unauthenticated clients with 407')
-    assert.equal(proxyMeta403Checked, true, 'form login loopback proxy must refuse cloud metadata CONNECT with 403')
+    assert.ok(proxyCfg?.server && proxyCfg.username && proxyCfg.password, 'browser login context MUST receive authenticated loopback proxy')
+    assert.equal(proxy407Checked, true, 'browser login loopback proxy must reject unauthenticated clients with 407')
+    assert.equal(proxyMeta403Checked, true, 'browser login loopback proxy must refuse cloud metadata CONNECT with 403')
     assert.deepEqual(seenPinnedHosts?.get('app.example.com'), ['93.184.216.34'])
     assert.equal(seenPinnedHosts?.has('rebind.example.com'), false, 'metadata-resolving host must NEVER be pinned into Chromium resolver rules')
     assert.equal(wsDeniedCode, 1008, 'routeWebSocket must block metadata-rebound WebSocket upgrade via browserHostSafety')

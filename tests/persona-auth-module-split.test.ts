@@ -1,9 +1,8 @@
 /**
- * `persona-auth.ts` trim: the manager is a facade subclass over `PersonaAuthManagerBase`, and the JSON, Clerk
- * `__client` cookie, and Supabase strategies run as `persona-auth-*.ts` functions over `PersonaAuthStrategyDeps`
- * plus facade-owned host inputs (the rejection pattern / provider discovery host). These cases drive the
- * extracted seams with fake deps: binding identity, the shared exact-origin allowlist helper, the hoisted JSON
- * bearer refresh loop, and the injected Clerk rejection pattern.
+ * `persona-auth.ts` trim: the manager is a facade subclass over `PersonaAuthManagerBase`, and the JSON and
+ * `imported` custody strategies run as `persona-auth-*.ts` functions over `PersonaAuthStrategyDeps`. These cases
+ * drive the extracted seams with fake deps: binding identity, the shared exact-origin allowlist helper, the hoisted
+ * JSON bearer refresh loop, and the imported credential's structural form / JWT expiry classification.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -12,10 +11,9 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import * as facade from '../src/server/boundary/auth/persona-auth.ts'
 import { PersonaAuthManagerBase } from '../src/server/boundary/auth/persona-auth-manager-base.ts'
-import { clerkClientCookieLoginStrategy } from '../src/server/boundary/auth/persona-auth-clerk-client.ts'
 import { isExactAllowlistedOrigin } from '../src/server/boundary/auth/persona-auth-cookies.ts'
+import { importedLoginStrategy } from '../src/server/boundary/auth/persona-auth-imported.ts'
 import { jsonLoginStrategy } from '../src/server/boundary/auth/persona-auth-json.ts'
-import * as provider from '../src/server/boundary/auth/persona-auth-supabase.ts'
 import type {
   PersonaAuthStrategyDeps,
   ValidatedCredentialTarget,
@@ -49,7 +47,6 @@ function fakeDeps(respond: (url: string, call: number) => Response): {
       throw new Error('browser not used')
     },
     launchBrowserSession: undefined,
-    clerkRefreshSec: 35,
     mfaAbortMessage: email => `mfa:${email}`,
     assertCredentialTarget: async rawUrl =>
       ({
@@ -69,7 +66,6 @@ function fakeDeps(respond: (url: string, call: number) => Response): {
     createFormLoopbackProxy: async () => {
       throw new Error('proxy not used')
     },
-    inspectTargetOrigin: async () => ({ clerkFapiOrigin: null }),
     resolveBrowserRefresherHostInputs: () => {
       throw new Error('refresher inputs not used')
     },
@@ -91,7 +87,7 @@ function persona(sessionPath: string, allowlist: readonly string[] = [ORIGIN]): 
   } as unknown as ResolvedPersona
 }
 
-test('facade manager extends the base layer and re-exports provider host helpers by identity', () => {
+test('facade manager extends the base layer', () => {
   const manager = new facade.PersonaAuthManager()
   try {
     assert.ok(manager instanceof PersonaAuthManagerBase)
@@ -100,10 +96,6 @@ test('facade manager extends the base layer and re-exports provider host helpers
   } finally {
     manager.stopAll()
   }
-  assert.equal(facade.isHostedSupabaseHost, provider.isHostedSupabaseHost)
-  assert.equal(facade.isSupabaseCredentialHost, provider.isSupabaseCredentialHost)
-  assert.equal(facade.isHostedSupabaseHost('https://abcdefgh.supabase.co'), true)
-  assert.equal(facade.isHostedSupabaseHost('https://abcdefgh.supabase.co.evil.example'), false)
 })
 
 test('exact allowlisted origin matches scheme, host, and port and ignores malformed entries', () => {
@@ -184,32 +176,74 @@ test('JSON strategy without a refresh URL returns no refresh loop and persist=fa
   assert.equal(sessionWrites.has(sessionPath), false)
 })
 
-test('Clerk __client strategy classifies a failed lookup through the injected rejection pattern', async () => {
-  const fapi = 'https://clerk.app.split.example'
-  const allowlist = [ORIGIN, fapi]
-  const config = { adapter: 'clerk_client', loginUrl: fapi } as unknown as PersonaLoginConfig
-  const run = (pattern: RegExp) => {
-    const { deps, calls } = fakeDeps(() =>
-      Response.json({ errors: [{ message: 'zz-lookup-marker' }] }, { status: 400 }),
-    )
-    const pending = clerkClientCookieLoginStrategy(
+test('imported strategy fails closed on a malformed credential and an expired JWT without minting', async () => {
+  const config = { adapter: 'imported' } as unknown as PersonaLoginConfig
+  const sessionPath = join(tmpdir(), `kovo-persona-imported-none-${process.pid}.json`)
+  const run = (secret: string) => {
+    const { deps, calls } = fakeDeps(() => {
+      throw new Error('imported custody never fetches')
+    })
+    const pending = importedLoginStrategy(
       deps,
-      pattern,
-      persona('', allowlist),
+      persona(sessionPath),
       config,
-      '__client=abc123',
+      () => ({ secret, sessionPath }),
       ORIGIN,
     )
     return { pending, calls }
   }
-  const matched = run(/zz-lookup-marker/)
+  const malformed = run('not a cookie header or token')
   await assert.rejects(
-    matched.pending,
+    malformed.pending,
     err => err instanceof facade.PersonaAuthError && err.code === 'INVALID_CREDENTIALS',
   )
-  assert.equal(matched.calls[0]?.url, `${fapi}/v1/client`)
+  assert.equal(malformed.calls.length, 0)
+  const expired = jwt({ sub: 'u', exp: Math.floor(Date.now() / 1000) - 60 })
   await assert.rejects(
-    run(/never-matches/).pending,
-    err => err instanceof facade.PersonaAuthError && err.code === 'AUTH_FAILED',
+    run(`Bearer ${expired}`).pending,
+    err =>
+      err instanceof facade.PersonaAuthError &&
+      err.code === 'AUTH_FAILED' &&
+      !err.message.includes(expired),
   )
+  assert.equal(sessionWrites.has(sessionPath), false)
+})
+
+test('imported strategy mints a cookie session and schedules a custody re-read refresh from the JWT exp', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-persona-imported-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const sessionPath = join(dir, 'session.json')
+  const now = Math.floor(Date.now() / 1000)
+  const first = jwt({ sub: 'u', iat: now, exp: now + 600 })
+  const second = jwt({ sub: 'u', iat: now + 1, exp: now + 1_200 })
+  let custody = `sid=${first}; theme=dark`
+  const { deps, calls } = fakeDeps(() => {
+    throw new Error('imported custody never fetches')
+  })
+  const result = await importedLoginStrategy(
+    deps,
+    persona(sessionPath),
+    { adapter: 'imported' } as unknown as PersonaLoginConfig,
+    () => ({ secret: custody, sessionPath }),
+    ORIGIN,
+  )
+  assert.equal(result.adapterUsed, 'imported')
+  assert.equal(result.headerType, 'cookie')
+  assert.equal(result.session?.value, `sid=${first}; theme=dark`)
+  assert.equal(result.expiresAt, (now + 600) * 1000)
+  assert.ok(result.session?.scrubTokens?.includes(first))
+  assert.equal(typeof result.refresh, 'function')
+  assert.equal(typeof result.refreshIntervalSec, 'number')
+
+  custody = `Bearer ${second}`
+  await result.refresh!()
+  assert.equal(calls.length, 0)
+  const persisted = sessionWrites.get(sessionPath) as {
+    value?: string
+    headerType?: string
+    adapterUsed?: string
+  }
+  assert.equal(persisted.value, second)
+  assert.equal(persisted.headerType, 'bearer')
+  assert.equal(persisted.adapterUsed, 'imported')
 })

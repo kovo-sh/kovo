@@ -80,6 +80,16 @@ import { createSeamLlmPort } from './seam-llm-port.ts'
 import { readTranscriptToolCalls, type TranscriptTurnCalls } from './transcript-tool-calls.ts'
 import { SeamBrokerRefusal, type SeamBrokerRefusalCode } from './broker-refusal.ts'
 import { mirrorCoverageToFrontier, resumeCoverageFromFrontier } from './seam-coverage-frontier.ts'
+import {
+  assertNever,
+  horizonEngineBounds,
+  resolveCodingSwarmSeamContract,
+  seamContractCounters,
+  targetModeRepoRoot,
+  type CodingSwarmSeamContract,
+  type RunBrowserPort,
+  type RunTimeHorizon,
+} from './seam-contracts.ts'
 import type { MinimalSwarmRuntime, SwarmLlmPort } from './worker-loop.ts'
 import {
   createSeamKernelPort,
@@ -105,8 +115,8 @@ export interface SeamCodingSwarmRuntime extends KovoScanRuntime {
   readonly allowedOrigins: readonly string[]
   readonly personas: readonly SeamSwarmPersona[]
   readonly transcript: RuntimeTranscriptPort
-  /** The run's live turn driver as the swarm LLM port (absent: the engine runs its deterministic floor only). */
-  readonly llm?: SwarmLlmPort
+  /** The run's live turn driver as the swarm LLM port (`null`: the engine runs its deterministic floor only). */
+  readonly llm: SwarmLlmPort | null
   readonly kernel: SeamKernelPort
   /** The run's earned-completion ledger + completion barrier (parity with `createKovoScanRuntime`). */
   readonly coverage: HostedRuntimeCoveragePort
@@ -499,15 +509,15 @@ function createSeamVaultPort(
 }
 
 /**
- * Rendered navigation through the run's real `ScopedBrowser` (`seam.browser`), persona-gated exactly like
- * `broker.send` (unconfigured personas refused before any page load). Without a bound browser every call fails
- * closed with an actionable error — never an HTTP GET passed off as a rendered visit.
+ * Rendered navigation through the run's real `ScopedBrowser` (`RunBrowserPort`), persona-gated exactly like
+ * `broker.send` (unconfigured personas refused before any page load). An `unavailable` port fails every call
+ * closed with its named reason — never an HTTP GET passed off as a rendered visit.
  */
 function createSeamBrowserPort(
   st: BridgeState,
   personaIds: ReadonlySet<string>,
+  port: RunBrowserPort,
 ): KovoScanRuntime['browser'] {
-  const browser = st.seam.browser ?? null
   const persona = (requested: string, url: string): string => {
     const refuse = (refusal: SeamBrokerRefusal): never => {
       st.bump(`browser.refused.${refusal.error}`)
@@ -516,11 +526,17 @@ function createSeamBrowserPort(
     return resolveSendPersona(personaIds, requested, new URL(url).origin, refuse)
   }
   const bound = (): NonNullable<V9Option7ExecutionSeam['browser']> => {
-    if (browser) return browser
-    st.bump('browser.unbound')
-    throw new Error(
-      `coding-swarm seam bridge: run ${st.runId} has no ScopedBrowser bound (seam.browser).`,
-    )
+    switch (port.kind) {
+      case 'available':
+        return port.browser
+      case 'unavailable':
+        st.bump('browser.unbound')
+        throw new Error(
+          `coding-swarm seam bridge: run ${st.runId} has no ScopedBrowser bound (seam.browser: ${port.reason}).`,
+        )
+      default:
+        return assertNever(port, 'RunBrowserPort')
+    }
   }
   return {
     async navigate(requested, url) {
@@ -571,19 +587,14 @@ function resolveEngineConfig(
   seam: V9Option7ExecutionSeam,
   runId: string,
   target: string,
+  horizon: RunTimeHorizon,
 ): KovoEngineConfig {
   const stored = seam.storage.run(runId)
   // No operator budget configured => the engine is bounded by the run deadline / broker run-limit checks only. No
   // wall-clock-derived turn ceiling either: the operator's `budgetUsd` + the deadline `AbortSignal` bound the run.
   const budgetUsd =
     positive(seam.budgetUsd) ?? positive(stored.budgetUsd) ?? Number.POSITIVE_INFINITY
-  const deadlineMs = positive(seam.deadlineMs)
-  return {
-    target,
-    budgetUsd,
-    ...(deadlineMs !== undefined ? { deadlineMs } : {}),
-    ...(seam.signal ? { signal: seam.signal } : {}),
-  }
+  return { target, budgetUsd, ...horizonEngineBounds(horizon, seam) }
 }
 
 /** Fail fast on a seam that cannot back the production ports (no silent `deterministic-no-llm`-style fallback). */
@@ -605,14 +616,14 @@ function assertSeamCapabilities(seam: V9Option7ExecutionSeam, runId: string): vo
  */
 function bindSeamCoverage(
   st: BridgeState,
-  origin: string,
+  contract: CodingSwarmSeamContract,
   personas: readonly SeamSwarmPersona[],
 ): RuntimeCoverageBinding {
   const { seam } = st
   const coverage = createRuntimeCoverageBinding({
-    origin,
+    origin: contract.targetMode.liveBaseUrl,
     personas,
-    whiteBox: typeof seam.v9RepoDir === 'string' && seam.v9RepoDir.trim().length > 0,
+    whiteBox: targetModeRepoRoot(contract.targetMode) !== null,
     factLog: seam.swarmRuntime!.factLog!,
     bump: st.bump,
   })
@@ -654,7 +665,13 @@ export function buildCodingSwarmRuntimeFromSeam(
 ): SeamRuntimeBridge {
   assertSeamCapabilities(seam, run.id)
   const allowedOrigins = resolveAllowedOrigins(seam, run.id)
-  const config = resolveEngineConfig(seam, run.id, allowedOrigins[0]!)
+  const contract = resolveCodingSwarmSeamContract(seam, allowedOrigins[0]!)
+  const config = resolveEngineConfig(
+    seam,
+    run.id,
+    contract.targetMode.liveBaseUrl,
+    contract.horizon,
+  )
   const counters = new Map<string, number>()
   const st: BridgeState = {
     runId: run.id,
@@ -664,9 +681,10 @@ export function buildCodingSwarmRuntimeFromSeam(
     visited: new Set(),
     bump: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
   }
+  for (const name of seamContractCounters(contract)) st.bump(name)
   const personas = resolvePersonas(seam)
   const transcript = createSeamTranscript(st, openSeamTranscriptWriter(seam, run.id))
-  const coverage = bindSeamCoverage(st, allowedOrigins[0]!, personas.summaries)
+  const coverage = bindSeamCoverage(st, contract, personas.summaries)
   const personaIds = new Set(personas.prove.map(p => p.id))
   const { send, proveSend } = createSeamSend(st, personaIds, coverage.observeExchange)
   const pool = seam.swarmRuntime?.sandboxReplPool ?? null
@@ -711,15 +729,19 @@ export function buildCodingSwarmRuntimeFromSeam(
     coverage: coverage.port,
     getCoverageSummary: () => coverage.port.getSummary(),
     vault: createSeamVaultPort(st, allowedOrigins),
-    browser: createSeamBrowserPort(st, personaIds),
+    browser: createSeamBrowserPort(st, personaIds, contract.browser),
     // The live seam has no `/surface/` projector yet: `surfaceDir` stays null and nothing is mounted at /kovo-surface.
     surface: { read: () => null },
     surfaceDir: null,
-    repo: createSeamRepoPort(seam.v9RepoDir, coverage.observeSourceRead, st.bump),
+    repo: createSeamRepoPort(
+      targetModeRepoRoot(contract.targetMode),
+      coverage.observeSourceRead,
+      st.bump,
+    ),
     ...observed,
     ...(openWorkspace ? { openWorkspace } : {}),
     runScratchDir,
-    ...(seam.v9Llm ? { llm: createSeamLlmPort(seam.v9Llm, allowedOrigins) } : {}),
+    llm: seam.v9Llm ? createSeamLlmPort(seam.v9Llm, allowedOrigins) : null,
     transcript: transcript.port,
     telemetry: {
       recordCounter: (name, delta = 1) => st.bump(name, delta),

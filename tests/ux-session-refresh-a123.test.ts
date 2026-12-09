@@ -131,64 +131,64 @@ test('A1a: sessionPool.rotate() updates headers seen by an already-cloned worker
 
   const initialCookieSession: MintedPersonaSession = {
     headerType: 'cookie',
-    value: '__session=clerk_jwt_v1_aaaaaaaaaaaaaaaa; __client_uat=1700000001',
-    adapterUsed: 'clerk_client',
+    value: 'sid=imported_cookie_v1_aaaaaaaaaaaaaaaa; uat=1700000001',
+    adapterUsed: 'imported',
   }
-  pool.register('clerk_user', { session: initialCookieSession, allowlist: [APP_ORIGIN] })
-  const baseClerkPersona: ResolvedPersona = {
-    id: 'p-clerk',
-    handle: 'clerk_user',
+  pool.register('cookie_user', { session: initialCookieSession, allowlist: [APP_ORIGIN] })
+  const baseCookiePersona: ResolvedPersona = {
+    id: 'p-cookie',
+    handle: 'cookie_user',
     roleLabel: 'Member',
     originAllowlist: [APP_ORIGIN],
     authKind: 'login',
     headerName: null,
-    secret: 'client-cookie-secret',
+    secret: 'imported-cookie-secret',
     canaryMarkers: [],
     session: initialCookieSession,
   }
-  const clonedClerk = cloneWorkerPersona(baseClerkPersona, 'w-clerk-1', (h, wid) => pool.clone(h, wid))
-  assert.ok(clonedClerk)
+  const clonedCookie = cloneWorkerPersona(baseCookiePersona, 'w-cookie-1', (h, wid) => pool.clone(h, wid))
+  assert.ok(clonedCookie)
   assert.equal(
-    buildPersonaHeader(clonedClerk.persona, APP_ORIGIN)?.Cookie,
-    '__session=clerk_jwt_v1_aaaaaaaaaaaaaaaa; __client_uat=1700000001',
+    buildPersonaHeader(clonedCookie.persona, APP_ORIGIN)?.Cookie,
+    'sid=imported_cookie_v1_aaaaaaaaaaaaaaaa; uat=1700000001',
   )
 
-  // Rotate Clerk 60s __session JWT (flat cookie, no v2 bundle)
-  pool.rotate('clerk_user', {
+  // Rotate a short-lived imported session cookie (flat cookie, no v2 bundle)
+  pool.rotate('cookie_user', {
     headerType: 'cookie',
-    value: '__session=clerk_jwt_v2_bbbbbbbbbbbbbbbb; __client_uat=1700000036',
-    adapterUsed: 'clerk_client',
+    value: 'sid=imported_cookie_v2_bbbbbbbbbbbbbbbb; uat=1700000036',
+    adapterUsed: 'imported',
   })
   assert.equal(
-    buildPersonaHeader(clonedClerk.persona, APP_ORIGIN)?.Cookie,
-    '__session=clerk_jwt_v2_bbbbbbbbbbbbbbbb; __client_uat=1700000036',
-    'already-cloned flat cookie persona must immediately reflect rotated Clerk __session JWT',
+    buildPersonaHeader(clonedCookie.persona, APP_ORIGIN)?.Cookie,
+    'sid=imported_cookie_v2_bbbbbbbbbbbbbbbb; uat=1700000036',
+    'already-cloned flat cookie persona must immediately reflect the rotated session cookie',
   )
 
-  // Flat bearer (Supabase / JSON login) rotation on 3-arg cloneWorkerPersona
+  // Flat bearer (JSON login) rotation on 3-arg cloneWorkerPersona
   const initialBearer: MintedPersonaSession = {
     headerType: 'bearer',
-    value: 'supabase_access_token_v1_aaaa',
-    adapterUsed: 'supabase',
+    value: 'json_access_token_v1_aaaa',
+    adapterUsed: 'json',
   }
-  pool.register('supa_user', { session: initialBearer, allowlist: [APP_ORIGIN] })
-  const clonedSupa = cloneWorkerPersona({
-    ...baseClerkPersona,
-    id: 'p-supa',
-    handle: 'supa_user',
+  pool.register('bearer_user', { session: initialBearer, allowlist: [APP_ORIGIN] })
+  const clonedBearer = cloneWorkerPersona({
+    ...baseCookiePersona,
+    id: 'p-bearer',
+    handle: 'bearer_user',
     session: initialBearer,
-  }, 'w-supa-1', (h, wid) => pool.clone(h, wid))
-  assert.ok(clonedSupa)
-  assert.deepEqual(buildPersonaHeader(clonedSupa.persona, APP_ORIGIN), {
-    Authorization: 'Bearer supabase_access_token_v1_aaaa',
+  }, 'w-bearer-1', (h, wid) => pool.clone(h, wid))
+  assert.ok(clonedBearer)
+  assert.deepEqual(buildPersonaHeader(clonedBearer.persona, APP_ORIGIN), {
+    Authorization: 'Bearer json_access_token_v1_aaaa',
   })
-  pool.rotate('supa_user', {
+  pool.rotate('bearer_user', {
     headerType: 'bearer',
-    value: 'supabase_access_token_v2_bbbb',
-    adapterUsed: 'supabase',
+    value: 'json_access_token_v2_bbbb',
+    adapterUsed: 'json',
   })
-  assert.deepEqual(buildPersonaHeader(clonedSupa.persona, APP_ORIGIN), {
-    Authorization: 'Bearer supabase_access_token_v2_bbbb',
+  assert.deepEqual(buildPersonaHeader(clonedBearer.persona, APP_ORIGIN), {
+    Authorization: 'Bearer json_access_token_v2_bbbb',
   })
 
   // Part 2: End-to-end through Execution.buildGrant() + RequestBroker + sibling logout isolation
@@ -197,26 +197,26 @@ test('A1a: sessionPool.rotate() updates headers seen by an already-cloned worker
   const createdPersona = createProjectPersona(storage, createPersona.parse({
     requestId: randomUUID(),
     projectId,
-    handle: 'clerk_live',
-    roleLabel: 'Clerk User',
+    handle: 'imported_live',
+    roleLabel: 'Imported User',
     originAllowlist: [APP_ORIGIN],
     authKind: 'login',
-    secret: 'unused',
-    loginConfig: { adapter: 'clerk_client', clientCookie: '__client=secret_clerk_client_cookie_value_1234' },
+    secret: 'sid=imported_secret_cookie_value_1234',
+    loginConfig: { adapter: 'imported' },
   }))
   approveScopeForRun(storage, runId, { approvedPersonaIds: [createdPersona.id] })
-  const resolved = resolveRunPersonas(storage, projectId, [createdPersona.id]).get('clerk_live')!
+  const resolved = resolveRunPersonas(storage, projectId, [createdPersona.id]).get('imported_live')!
   const v1: MintedPersonaSession = {
     headerType: 'cookie',
-    value: '__session=live_clerk_jwt_v1_1111111111111111; __client_uat=100',
-    adapterUsed: 'clerk_client',
+    value: 'sid=live_imported_cookie_v1_1111111111111111; uat=100',
+    adapterUsed: 'imported',
   }
   writePersonaSessionFile(resolved.sessionPath!, v1)
 
   const calls: Array<{ method: string; url: string; headers: Record<string, string> }> = []
   const execution = new Execution(storage, { broker: makeStubBroker(calls) })
   t.after(() => execution.stop())
-  execution.personaAuth.registerSession('clerk_live', { session: v1, allowlist: [APP_ORIGIN] })
+  execution.personaAuth.registerSession('imported_live', { session: v1, allowlist: [APP_ORIGIN] })
 
   const workerA = buildExecutionGrant(execution, storage, runId)
   const workerB = buildExecutionGrant(execution, storage, runId)
@@ -225,40 +225,40 @@ test('A1a: sessionPool.rotate() updates headers seen by an already-cloned worker
     origin: APP_ORIGIN,
     method: 'GET',
     pathAndQuery: '/api/me',
-    persona: 'clerk_live',
+    persona: 'imported_live',
   }, workerA.grant, AbortSignal.timeout(5_000))
-  assert.equal(calls[0]!.headers.Cookie, '__session=live_clerk_jwt_v1_1111111111111111; __client_uat=100')
+  assert.equal(calls[0]!.headers.Cookie, 'sid=live_imported_cookie_v1_1111111111111111; uat=100')
 
   // Simulate 35s background refresher rotating sessionPool without rebuilding grants
   const v2: MintedPersonaSession = {
     headerType: 'cookie',
-    value: '__session=live_clerk_jwt_v2_2222222222222222; __client_uat=135',
-    adapterUsed: 'clerk_client',
+    value: 'sid=live_imported_cookie_v2_2222222222222222; uat=135',
+    adapterUsed: 'imported',
   }
-  execution.personaAuth.sessions.rotate('clerk_live', v2)
+  execution.personaAuth.sessions.rotate('imported_live', v2)
 
   // Next request from ALREADY-CLONED workerA sends v2 immediately!
   await execution.broker.executeHttp({
     origin: APP_ORIGIN,
     method: 'GET',
     pathAndQuery: '/api/me',
-    persona: 'clerk_live',
+    persona: 'imported_live',
   }, workerA.grant, AbortSignal.timeout(5_000))
-  assert.equal(calls[1]!.headers.Cookie, '__session=live_clerk_jwt_v2_2222222222222222; __client_uat=135')
+  assert.equal(calls[1]!.headers.Cookie, 'sid=live_imported_cookie_v2_2222222222222222; uat=135')
 
   // Newly rotated token is also visible to personaSecrets() / currentSecrets() for redaction
   const secrets = workerA.currentSecrets()
   assert.ok(
-    secrets.some(s => s.value.includes('live_clerk_jwt_v2_2222222222222222')),
+    secrets.some(s => s.value.includes('live_imported_cookie_v2_2222222222222222')),
     'currentSecrets() must include the rotated session token',
   )
 
   // Logging out workerB still isolates workerB while workerA keeps receiving v2
   assert.equal(execution.logoutWorkerSession(workerB.assignmentId), 1)
-  assert.equal(buildPersonaHeader(workerB.grant.personas!.get('clerk_live')!, APP_ORIGIN), null)
+  assert.equal(buildPersonaHeader(workerB.grant.personas!.get('imported_live')!, APP_ORIGIN), null)
   assert.equal(
-    buildPersonaHeader(workerA.grant.personas!.get('clerk_live')!, APP_ORIGIN)?.Cookie,
-    '__session=live_clerk_jwt_v2_2222222222222222; __client_uat=135',
+    buildPersonaHeader(workerA.grant.personas!.get('imported_live')!, APP_ORIGIN)?.Cookie,
+    'sid=live_imported_cookie_v2_2222222222222222; uat=135',
   )
 })
 
@@ -307,20 +307,20 @@ test('A1b: Execution.createBroker() wires reauth so a persona-bound 401 refreshe
     roleLabel: 'Member',
     originAllowlist: [labOrigin],
     authKind: 'login',
-    secret: 'unused',
-    loginConfig: { adapter: 'clerk_client', clientCookie: '__client=clerk_reauth_secret_123456' },
+    secret: 'sid=imported_reauth_secret_123456',
+    loginConfig: { adapter: 'imported' },
   }))
   approveScopeForRun(storage, runId, { approvedPersonaIds: [createdPersona.id] })
   const resolved = resolveRunPersonas(storage, projectId, [createdPersona.id]).get('auto_reauth_user')!
   const staleSession: MintedPersonaSession = {
     headerType: 'cookie',
-    value: '__session=stale_jwt_token_000000000000',
-    adapterUsed: 'clerk_client',
+    value: 'sid=stale_jwt_token_000000000000',
+    adapterUsed: 'imported',
   }
   const freshSession: MintedPersonaSession = {
     headerType: 'cookie',
-    value: '__session=refreshed_jwt_token_999999999999',
-    adapterUsed: 'clerk_client',
+    value: 'sid=refreshed_jwt_token_999999999999',
+    adapterUsed: 'imported',
   }
   writePersonaSessionFile(resolved.sessionPath!, staleSession)
 

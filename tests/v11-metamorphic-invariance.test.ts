@@ -74,22 +74,16 @@ const TARGET_APP_WORDS = ['formbricks', 'documenso', 'twenty', 'calcom', 'supaba
 /** Multi-word brands matched as adjacent word tokens (`cal.com`, `cal-com`, `CalCom`). */
 const TARGET_APP_BIGRAMS = [['cal', 'com']] as const
 /**
- * `supabase` is also a first-class *auth-provider platform* (the built-in Supabase GoTrue auth adapter, its hosted
- * origin allowlist, the supabase-js data-access vocabulary and public-suffix data). Those integrations are generic
- * platform support, not target-app heuristics, so they are pinned here as a monotone ceiling: any new file, or more
- * occurrences in a listed file, fails; a listed file that drops to zero must be removed from this table.
+ * `supabase` is also an *auth-provider platform* (its token-refresh path segment and credential-cookie needle, the
+ * supabase-js data-access vocabulary and public-suffix data). Those integrations are generic platform support, not
+ * target-app heuristics, so they are pinned here as a monotone ceiling: any new file, or more occurrences in a
+ * listed file, fails; a listed file that drops to zero must be removed from this table.
  */
 const PLATFORM_INTEGRATION_CEILINGS: Readonly<Record<string, Readonly<Record<string, number>>>> = {
-  'src/server/boundary/auth/adapters/supabase.ts': { supabase: 4 },
-  'src/server/boundary/auth/browser-session-auth.ts': { supabase: 2 },
-  'src/server/boundary/auth/persona-auth-supabase.ts': { supabase: 70 },
-  'src/server/boundary/auth/persona-auth.ts': { supabase: 85 },
-  'src/server/boundary/auth/registry.ts': { supabase: 3 },
-  'src/server/boundary/auth/spi.ts': { supabase: 2 },
+  'src/server/boundary/auth/browser-session-auth.ts': { supabase: 1 },
   'src/server/boundary/custody/vault-secret-needles.ts': { supabase: 1 },
   'src/server/engine/static-route-vocab.ts': { supabase: 3 },
   'src/server/public-suffix-list.ts': { supabase: 5 },
-  'src/server/worker-session-reader.ts': { supabase: 2 },
 }
 
 /** Split a token into lower-case words on camelCase, digits and every non-alphanumeric separator. */

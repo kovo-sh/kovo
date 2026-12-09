@@ -407,7 +407,8 @@ export function bugClassFromVulnClassHint(vulnClassHint: string | null | undefin
   if (hint.includes('race') || hint.includes('economic') || hint.includes('double_spend') || hint.includes('conservation')) return 'race_state'
   if (/sqli|ssti|cmdi|code_eval|template_expression|expression_eval|traversal|lfi|injection/.test(hint)) return 'injection_file_read'
   if (hint.includes('missing_auth') || hint.includes('unauth')) return 'authz_anon'
-  const registered = resolveHypothesisClass(hint) // authoritative authz alias table (taxonomy + Lead Market + oracle ids)
+  // Authoritative authz alias table (taxonomy + Lead Market + oracle ids); no operation in hand here.
+  const registered = resolveHypothesisClass(hint, { kind: 'familyOnly' })
   if (registered && !registered.umbrella) return registered.bugClass
   if (hint.includes('bfla') || hint.includes('rbac') || hint.includes('privilege')) return 'authz_rbac'
   if (hint.includes('tenant') || hint.includes('bola') || hint.includes('idor')) return 'authz_tenancy'

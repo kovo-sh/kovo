@@ -1,4 +1,5 @@
 import type { projectData } from '../../actions.ts'
+import { canonicalPersonaLoginAdapter } from '../../domain.ts'
 import type { PersonaLoginAdapter, PublicPersona } from '../../domain.ts'
 
 export type ProjectTabId = 'overview' | 'runs' | 'inventory' | 'personas' | 'sources' | 'guardrails'
@@ -32,12 +33,9 @@ export interface DiscoveredGithubRepo {
 }
 
 export const LOGIN_URL_PLACEHOLDERS: Record<PersonaLoginAdapter, string> = {
-  auto: 'Optional — auto-detected for Clerk',
-  clerk: 'Optional — auto-detected for Clerk',
-  clerk_client: 'Optional — auto-detected, or https://<instance>.clerk.accounts.dev',
+  browser_session: 'Optional — defaults to <origin>/login',
   json: 'https://app.example.com/api/auth/sign-in/email',
-  supabase: 'Optional — defaults to <origin>/auth/v1/token?grant_type=password',
-  form: 'Optional — defaults to <origin>/login',
+  imported: 'Not used — the imported cookie/token is sent as-is',
 }
 
 export function safeHost(origin: string): string {
@@ -52,10 +50,8 @@ export function safeHost(origin: string): string {
 export function formatPersonaAuthBadge(persona: PublicPersona): string {
   if (persona.authKind === 'login') {
     const email = persona.loginConfig?.email
-    const adapter = persona.loginConfig?.adapter ?? 'auto'
-    if (adapter === 'clerk_client') {
-      return email ? `${email} · Clerk __client (auto-refresh)` : 'Clerk __client (auto-refresh)'
-    }
+    const adapter = canonicalPersonaLoginAdapter(persona.loginConfig?.adapter) ?? 'browser_session'
+    if (adapter === 'imported') return email ? `${email} · imported cookie/token` : 'imported cookie/token'
     return email ? `${email} · login (${adapter})` : `login (${adapter})`
   }
   return persona.headerName ? `${persona.authKind} · ${persona.headerName}` : persona.authKind

@@ -528,7 +528,7 @@ export function createSecretNeedleBuilder(): SecretNeedleBuilder {
           addRaw(placeholder, persona.secret, 'heuristic_derived')
         }
       } else {
-        // bearer, header, or login email+password / clerk_client password: ALWAYS primary_credential!
+        // bearer, header, or login email+password / imported cookie or token: ALWAYS primary_credential!
         addRaw(placeholder, persona.secret, 'primary_credential')
       }
     }

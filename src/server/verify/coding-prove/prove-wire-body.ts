@@ -16,6 +16,7 @@ import { createHash } from 'node:crypto'
 import { isUtf8 } from 'node:buffer'
 import { isUint8Array } from 'node:util/types'
 
+import type { BinaryCarrierProjection } from '../../protocol/request-body-encoder.ts'
 import {
   buildMultipartBody,
   buildMultipartParts,
@@ -40,36 +41,34 @@ export interface ProveWireBody {
 export function binaryCarrierBodyOf(
   raw: Readonly<Record<string, unknown>>,
   byteBodies: boolean,
-):
-  | {
-      readonly text?: string
-      readonly wire?: ProveWireBody
-      readonly contentType: string | null
-      readonly force: boolean
-    }
-  | undefined {
+): BinaryCarrierProjection<ProveWireBody> | undefined {
   const octet = { contentType: 'application/octet-stream', force: false } as const
   if (raw['multipart'] !== undefined && raw['multipart'] !== null) {
     if (byteBodies) {
       const multipartParts = buildMultipartParts(raw['multipart'])
-      return { wire: { multipartParts }, contentType: null, force: true }
+      return { kind: 'wire', wire: { multipartParts }, contentType: null, force: true }
     }
     const built = buildMultipartBody(raw['multipart'])
-    return { text: wireTextOfBytes(built.bytes), contentType: built.contentType, force: true }
+    const text = wireTextOfBytes(built.bytes)
+    return { kind: 'text', text, contentType: built.contentType, force: true }
   }
   if (raw['bodyBase64'] !== undefined && raw['bodyBase64'] !== null) {
     if (byteBodies)
-      return { wire: { bodyBase64: canonicalBodyBase64(raw['bodyBase64']) }, ...octet }
-    return { text: wireTextOfBytes(decodeBodyBase64(raw['bodyBase64'])), ...octet }
+      return {
+        kind: 'wire',
+        wire: { bodyBase64: canonicalBodyBase64(raw['bodyBase64']) },
+        ...octet,
+      }
+    return { kind: 'text', text: wireTextOfBytes(decodeBodyBase64(raw['bodyBase64'])), ...octet }
   }
   const view = raw['body']
   if (!isUint8Array(view)) return undefined
   const bytes = Buffer.from(view.buffer, view.byteOffset, view.byteLength)
   // An empty in-memory byte `body` stays an empty text body on every transport.
   if (byteBodies && bytes.byteLength > 0) {
-    return { wire: { bodyBase64: bytes.toString('base64') }, ...octet }
+    return { kind: 'wire', wire: { bodyBase64: bytes.toString('base64') }, ...octet }
   }
-  return { text: wireTextOfBytes(bytes), ...octet }
+  return { kind: 'text', text: wireTextOfBytes(bytes), ...octet }
 }
 
 /** The structured wire body a request carries, if any. */
