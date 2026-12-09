@@ -10,8 +10,10 @@
  * merged + deduplicated by `(ruleId, file, floor(line / 5))` (`corroboratedBy` lists every seat that flagged the
  * same location), appended to the review queue's `waves` through opus-diff-review's shared updateReviewQueue
  * (lock + atomic rename, bounded history, preserves the Tier 1 gate's `entries`), and — with `--dispatch-fix` —
- * open non-kernel P0s become one Opus fix stream (`kovo-dispatch.mjs --pool auto --auto-merge`). Findings in
- * confirmation-kernel files (scripts/kernel-manifest.json) are tagged NEEDS_R305_LANE and never auto-dispatched.
+ * open non-kernel P0s become one Opus fix stream (`kovo-dispatch.mjs --pool auto --auto-merge`). Finding paths are
+ * normalized repo-relative (`./`, `a/`, `b/`, absolute-under-root); findings in confirmation-kernel files
+ * (scripts/kernel-manifest.json, src/server/kernel/**) or on unresolvable absolute paths are tagged NEEDS_R305_LANE
+ * and never auto-dispatched.
  *
  * Hermetic seam: KOVO_WAVE_REVIEW_DISPATCH_CMD replaces `node scripts/kovo-dispatch.mjs` (run via `sh -c`).
  * Exit: 0 clean / queued / dry-run; 1 invalid args or crash. Never blocks a merge.
@@ -20,7 +22,7 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, posix, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { extractFinalResult, parseJobLog } from './kovo-dispatch.mjs'
 import { QUEUE_MAX_WAVES, ReviewQueueFormatError, updateReviewQueue } from './opus-diff-review.mjs'
@@ -161,8 +163,33 @@ export function parseSeatOutput(text) {
   return null
 }
 
-/** Validate one seat's findings; invalid rows are counted (never silently kept). */
-export function normalizeFindings(raw, seat) {
+/**
+ * Seat-reported path -> repo-relative path. Strips `./` and git-diff `a/` / `b/` prefixes and maps absolute paths under
+ * `root` to repo-relative. An absolute (or root-escaping) path that cannot be resolved inside `root` is `unresolved`:
+ * the caller cannot prove it is outside the kernel, so it is held for the R3-05 lane (fail closed).
+ */
+export function normalizeFindingPath(file, root = null) {
+  let p = String(file ?? '').trim().replace(/\\/g, '/')
+  if (/^[A-Za-z]:\//.test(p)) return { file: p, unresolved: true }
+  if (isAbsolute(p)) {
+    const rel = root ? relative(resolve(root), p) : ''
+    if (!rel || rel.startsWith('../') || rel === '..' || isAbsolute(rel)) return { file: p, unresolved: true }
+    p = rel
+  }
+  p = p.replace(/^(?:\.\/)+/, '')
+  if (/^[ab]\/./.test(p)) p = p.slice(2).replace(/^(?:\.\/)+/, '')
+  p = posix.normalize(p)
+  if (p === '.' || p === '..' || p.startsWith('../') || p.startsWith('/')) return { file: p, unresolved: true }
+  return { file: p, unresolved: false }
+}
+
+/** Fail-closed kernel predicate over a normalized repo-relative path. */
+export function isKernelPath(p, kernelFiles) {
+  return kernelFiles.has(p) || p === 'scripts/kernel-manifest.json' || p.startsWith('src/server/kernel/')
+}
+
+/** Validate one seat's findings; invalid rows are counted (never silently kept). Paths are normalized against `root`. */
+export function normalizeFindings(raw, seat, root = null) {
   const findings = []
   let dropped = 0
   for (const f of Array.isArray(raw) ? raw : []) {
@@ -171,34 +198,45 @@ export function normalizeFindings(raw, seat) {
       dropped++
       continue
     }
-    findings.push({ severity: f.severity, ruleId: f.ruleId, file: f.file.trim().replace(/^\.\//, ''), line, edge: clip(f.edge), proof: clip(f.proof), seat })
+    const { file, unresolved } = normalizeFindingPath(f.file, root)
+    const row = { severity: f.severity, ruleId: f.ruleId, file, line, edge: clip(f.edge), proof: clip(f.proof), seat }
+    findings.push(unresolved ? { ...row, unresolved } : row)
   }
   return { findings, dropped }
 }
 
 export const findingKey = (f) => `${f.ruleId}|${f.file}|${Math.floor(f.line / DEDUPE_LINE_BUCKET)}`
 
-/** Merge per-seat findings; same `(ruleId, file, line bucket)` collapses and records every corroborating seat. */
+/**
+ * Merge per-seat findings; same `(ruleId, file, line bucket)` collapses and records every corroborating seat.
+ * Kernel routing is fail closed: a finding is NEEDS_R305_LANE (never `open`, never auto-dispatched) when its path is
+ * unresolved, or when either the given path or its normalized form hits the kernel predicate — so a caller that skipped
+ * normalizeFindings cannot smuggle `a/`, `./`, or absolute kernel paths into the fix stream.
+ */
 export function mergeSeatFindings(perSeat, kernelFiles = new Set()) {
   const byKey = new Map()
   for (const [seat, list] of Object.entries(perSeat)) {
     for (const f of list) {
+      const norm = normalizeFindingPath(f.file)
+      const held = Boolean(f.unresolved) || norm.unresolved || isKernelPath(f.file, kernelFiles) || isKernelPath(norm.file, kernelFiles)
       const key = findingKey(f)
       const cur = byKey.get(key)
       if (!cur) {
-        byKey.set(key, { key, severity: f.severity, ruleId: f.ruleId, file: f.file, line: f.line, edge: f.edge, proof: f.proof, seats: [seat] })
+        const { severity, ruleId, file, line, edge, proof } = f
+        byKey.set(key, { key, severity, ruleId, file, line, edge, proof, seats: [seat], held })
         continue
       }
+      if (held) cur.held = true
       if (!cur.seats.includes(seat)) cur.seats.push(seat)
       if (f.severity === 'P0' && cur.severity !== 'P0') Object.assign(cur, { severity: 'P0', line: f.line, edge: f.edge, proof: f.proof })
     }
   }
   return [...byKey.values()]
-    .map(({ seats, ...f }) => ({
+    .map(({ seats, held, ...f }) => ({
       ...f,
       seats,
       ...(seats.length > 1 ? { corroboratedBy: [...seats].sort((x, y) => SEATS.indexOf(x) - SEATS.indexOf(y)) } : {}),
-      status: kernelFiles.has(f.file) ? NEEDS_R305_LANE : 'open',
+      status: held ? NEEDS_R305_LANE : 'open',
     }))
     .sort((x, y) => (x.severity === y.severity ? (y.seats.length - x.seats.length) || x.file.localeCompare(y.file) || x.line - y.line : x.severity === 'P0' ? -1 : 1))
 }
@@ -301,7 +339,7 @@ export function runWaveReview(o, env = process.env) {
     const seat = job.model
     const { text, source } = collectSeatText({ seat, stream: job.stream, outFile: job.out, dispatchStdout: d.stdout })
     const parsed = parseSeatOutput(text)
-    const { findings, dropped } = normalizeFindings(parsed?.findings, seat)
+    const { findings, dropped } = normalizeFindings(parsed?.findings, seat, root)
     perSeat[seat] = findings
     seatReports[seat] = { ok: Boolean(parsed), source, findings: findings.length, droppedInvalid: dropped, ...(parsed ? {} : { error: text ? 'unparseable_output' : 'no_output' }) }
   }

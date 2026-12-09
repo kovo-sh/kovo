@@ -31,6 +31,8 @@ const tmp = (p: string) => {
 const KERNEL_FILE = 'src/server/kernel/oracles/flow-canary.ts'
 const EXEC_FILE = 'src/server/execution.ts'
 const CLI_FILE = 'src/cli.ts'
+const KERNEL_INDEX = 'src/server/kernel/index.ts'
+const UNLISTED_KERNEL_FILE = 'src/server/kernel/new-oracle.ts'
 const f = (severity: string, ruleId: string, file: string, line: number, edge = 'producer -> consumer') => ({ severity, ruleId, file, line, edge, proof: `${file}:${line} seam` })
 
 describe('wave-post-review aggregation', () => {
@@ -49,6 +51,35 @@ describe('wave-post-review aggregation', () => {
     // Same rule + file but a different 5-line bucket stays distinct.
     const split = wave.mergeSeatFindings({ opus: wave.normalizeFindings([f('P1', 'R3', 'a.ts', 4)], 'opus').findings, fable: wave.normalizeFindings([f('P1', 'R3', 'a.ts', 5)], 'fable').findings })
     assert.equal(split.length, 2)
+  })
+
+  it('normalizes a/, b/, ./, and absolute-worktree paths; kernel or unresolved paths never stay open', () => {
+    const root = '/work/repo/wt'
+    const norm = (p: string) => wave.normalizeFindingPath(p, root)
+    assert.deepEqual(norm(`a/${KERNEL_FILE}`), { file: KERNEL_FILE, unresolved: false })
+    assert.deepEqual(norm(`b/${EXEC_FILE}`), { file: EXEC_FILE, unresolved: false })
+    assert.deepEqual(norm(`././${KERNEL_FILE}`), { file: KERNEL_FILE, unresolved: false })
+    assert.deepEqual(norm(`${root}/${KERNEL_FILE}`), { file: KERNEL_FILE, unresolved: false })
+    assert.equal(norm(`/other/worktree/${EXEC_FILE}`).unresolved, true, 'absolute path outside root is unresolved')
+    assert.equal(wave.normalizeFindingPath(`${root}/${EXEC_FILE}`).unresolved, true, 'absolute path without a root is unresolved')
+    assert.equal(norm('../escape.ts').unresolved, true)
+    assert.equal(norm('C:/repo/src/cli.ts').unresolved, true)
+    const kernel = new Set([KERNEL_FILE])
+    const variants = [`a/${KERNEL_FILE}`, `b/${KERNEL_FILE}`, `./${KERNEL_FILE}`, `${root}/${KERNEL_FILE}`, `/elsewhere/wt/${KERNEL_INDEX}`,
+      `a/${UNLISTED_KERNEL_FILE}`, 'b/scripts/kernel-manifest.json', `/other/worktree/${EXEC_FILE}`]
+    const seat = wave.normalizeFindings(variants.map((p, i) => f('P0', 'R1', p, i * 10)), 'opus', root)
+    assert.equal(seat.findings.length, variants.length)
+    for (const m of wave.mergeSeatFindings({ opus: seat.findings }, kernel)) assert.equal(m.status, wave.NEEDS_R305_LANE, m.file)
+    // Callers that skip normalizeFindings still route raw prefixed/absolute kernel paths to the lane (fail closed).
+    const rawMerged = wave.mergeSeatFindings({ opus: variants.map((p, i) => f('P0', 'R1', p, i * 10)) }, kernel)
+    for (const m of rawMerged) assert.equal(m.status, wave.NEEDS_R305_LANE, m.file)
+    // Clean twin: a prefixed non-kernel path normalizes, dedupes with its plain twin, and stays open (0 FP).
+    const twin = wave.mergeSeatFindings({
+      opus: wave.normalizeFindings([f('P0', 'R1', `a/${EXEC_FILE}`, 3)], 'opus', root).findings,
+      fable: wave.normalizeFindings([f('P0', 'R1', `${root}/${EXEC_FILE}`, 4)], 'fable', root).findings,
+    }, kernel)
+    assert.equal(twin.length, 1)
+    assert.deepEqual([twin[0].file, twin[0].status, twin[0].corroboratedBy], [EXEC_FILE, 'open', ['opus', 'fable']])
   })
 
   it('parses raw, fenced, and prose-embedded seat JSON; rejects non-findings output', () => {
@@ -98,7 +129,7 @@ describe('wave-post-review queue persistence', () => {
   })
 })
 
-/** Temp repo with two commits + a kernel manifest; a stub dispatcher answers per seat and logs every call. */
+/** Temp repo with two commits + a kernel manifest; a stub dispatcher answers per seat (`@ROOT@` -> repo path) and logs every call. */
 function waveSandbox(seatOutputs: Record<string, unknown>, { stdoutSeats = [] as string[], prodFile = false } = {}) {
   const dir = tmp('wave-review-')
   const repo = join(dir, 'repo')
@@ -122,7 +153,7 @@ function waveSandbox(seatOutputs: Record<string, unknown>, { stdoutSeats = [] as
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 const argv = process.argv.slice(2)
 appendFileSync(${JSON.stringify(calls)}, JSON.stringify(argv) + '\\n')
-const seats = ${JSON.stringify(seatOutputs)}
+const seats = ${JSON.stringify(seatOutputs).replaceAll('@ROOT@', repo)}
 const viaStdout = ${JSON.stringify(stdoutSeats)}
 if (argv[0] === '--dag') {
   for (const job of JSON.parse(readFileSync(argv[1], 'utf8'))) {
@@ -191,6 +222,34 @@ describe('wave-post-review CLI (stub dispatcher)', () => {
     assert.equal(r.json.seats.fable.ok, false)
     assert.equal(r.json.seats.fable.error, 'unparseable_output')
     assert.equal(r.json.fix, undefined)
+  })
+
+  it('--dispatch-fix holds a/, b/, ./, and absolute-worktree kernel paths; prefixed non-kernel P0 still dispatches', () => {
+    const sb = waveSandbox({
+      opus: {
+        findings: [
+          f('P0', 'R1', `a/${KERNEL_FILE}`, 1),
+          f('P0', 'R2', `./${KERNEL_FILE}`, 20),
+          f('P0', 'R3', `b/${UNLISTED_KERNEL_FILE}`, 3),
+        ],
+      },
+      fable: { findings: [f('P0', 'R4', `/foreign/worktree/${KERNEL_INDEX}`, 4), f('P0', 'R5', 'b/scripts/kernel-manifest.json', 5),
+        f('P0', 'R6', `b/${EXEC_FILE}`, 6), f('P0', 'R7', `@ROOT@/${KERNEL_FILE}`, 7)] },
+    })
+    const r = sb.run(['--dispatch-fix'])
+    assert.equal(r.code, 0, r.stderr)
+    const byRule = Object.fromEntries(r.json.findings.map((x: any) => [x.ruleId, x]))
+    for (const rule of ['R1', 'R2', 'R3', 'R4', 'R5', 'R7']) assert.equal(byRule[rule].status, wave.NEEDS_R305_LANE, rule)
+    assert.equal(byRule.R7.file, KERNEL_FILE, 'absolute path inside --root resolves repo-relative')
+    assert.equal(byRule.R1.file, KERNEL_FILE)
+    assert.equal(byRule.R6.file, EXEC_FILE)
+    assert.equal(byRule.R6.status, 'fix_dispatched')
+    assert.equal(r.json.counts.kernelHeld, 6)
+    assert.equal(r.calls.length, 2)
+    const fixCall = r.calls[1]
+    const prompt = readFileSync(fixCall[fixCall.indexOf('--prompt-file') + 1], 'utf8')
+    const items = prompt.split('\n').filter((l: string) => l.startsWith('- '))
+    assert.deepEqual(items.map((l: string) => l.split(' ')[1]), [`${EXEC_FILE}:6`], 'no kernel path variant joins the auto-merge fix stream')
   })
 
   it('clean wave queues CLEAN; --dry-run spawns nothing; bad args exit 1', () => {
