@@ -22,7 +22,18 @@ import type { Run } from '../store-session.ts'
 export interface RunCoTransitionContext {
   client: DatabaseSync
   event: (runId: string | null, kind: string, message: string, detail?: Record<string, unknown>) => void
-  refreshReadyChainSteps?: (runId: string, goalRevision: number) => void
+  refreshReadyChainSteps: (runId: string, goalRevision: number) => void
+}
+
+/**
+ * Explicit `approval_leases` presence probe: legacy schemas may predate the table, but once present every
+ * lease UPDATE fault (lock, constraint, trigger, corruption) must propagate instead of reporting `0` rows.
+ */
+function approvalLeasesTablePresent(client: DatabaseSync): boolean {
+  const row = client.prepare(
+    `SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'approval_leases'`,
+  ).get() as { present?: number } | undefined
+  return row?.present === 1
 }
 
 export interface RunCoTransitionReport {
@@ -74,15 +85,13 @@ function settleTerminalRunEntitiesSql(
   ).run(now, runId)
 
   let leasesUpdated = 0
-  try {
+  if (approvalLeasesTablePresent(client)) {
     const leaseChanges = client.prepare(
       `UPDATE approval_leases
        SET status = 'revoked', updated_at = ?
        WHERE run_id = ? AND status = 'active'`,
     ).run(now, runId)
     leasesUpdated = Number((leaseChanges as { changes?: number }).changes ?? 0)
-  } catch {
-    // Legacy test schemas without approval_leases table.
   }
 
   return {
@@ -181,7 +190,7 @@ export function applyRunStatusCoTransitions(
 
       const chainStepsUpdated = Number((stepChanges as { changes?: number }).changes ?? 0)
       if (chainStepsUpdated > 0) {
-        ctx.refreshReadyChainSteps?.(run.id, run.goalRevision)
+        ctx.refreshReadyChainSteps(run.id, run.goalRevision)
       }
 
       return {
@@ -407,7 +416,7 @@ export function reconcilePersistedCrashRecovery(
   ).run(now, now, ctx.workspaceId) as { changes?: number }
   report.expiredApprovals = Number(expiredApprovals.changes ?? 0)
 
-  try {
+  if (approvalLeasesTablePresent(ctx.client)) {
     const expiredLeases = ctx.client.prepare(
       `UPDATE approval_leases
        SET status = 'expired', updated_at = ?
@@ -415,8 +424,6 @@ export function reconcilePersistedCrashRecovery(
          AND run_id IN (SELECT id FROM runs WHERE workspace_id = ?)`,
     ).run(now, now, ctx.workspaceId) as { changes?: number }
     report.expiredLeases = Number(expiredLeases.changes ?? 0)
-  } catch {
-    // Legacy test schemas without approval_leases table.
   }
 
   // Reclaim ALL running/orphaned lab_containers across ALL runs in this workspace (any RunStatus).

@@ -155,7 +155,6 @@ test('R3-H-16: AppRuntime and StorageMaintenanceController disable automatic exc
   assert.equal(DEFAULT_MAINTENANCE_TTL_POLICY.artifactTtlMs, 0)
   assert.equal(DEFAULT_MAINTENANCE_TTL_POLICY.tempFileTtlMs, 0)
   assert.equal(DEFAULT_MAINTENANCE_TTL_POLICY.preserveConfirmedEvidence, true)
-  assert.equal(DEFAULT_MAINTENANCE_TTL_POLICY.skipActiveRuns, true)
 
   // Policy resolution: empty/invalid/zero env stays OFF; positive days env enables only configured TTLs; explicit false always wins.
   assert.equal(resolveStorageMaintenancePolicy(undefined, {}), false)
@@ -169,7 +168,6 @@ test('R3-H-16: AppRuntime and StorageMaintenanceController disable automatic exc
   assert.equal(envExchangeOnly.exchangeTtlMs, 30 * DAY_MS)
   assert.equal(envExchangeOnly.artifactTtlMs, 0)
   assert.equal(envExchangeOnly.preserveConfirmedEvidence, true)
-  assert.equal(envExchangeOnly.skipActiveRuns, true)
 
   const envBoth = resolveStorageMaintenancePolicy(undefined, {
     KOVO_EXCHANGE_TTL_DAYS: '21',
@@ -604,6 +602,8 @@ test('R3-H-16: TTL pruning and orphan sweeping skip ALL non-terminal runs (runni
       exchangeTtlMs: DAY_MS,
       artifactTtlMs: DAY_MS,
       now,
+      runGuard: { kind: 'terminal_only', protectedRunIds: new Set() },
+      pinnedRunIds: new Set(),
     })
     assert.equal(directRes.runsScanned, 0, `direct TTL purge must skip ${target.label} run`)
     assert.equal(directRes.exchangesDeleted, 0)

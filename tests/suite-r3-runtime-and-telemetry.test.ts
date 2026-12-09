@@ -69,7 +69,7 @@ import type {
 } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { buildSarifLog, exportReportSarif } from '../src/server/sarif-export.ts'
 import { deleteProjectWithActiveGuard, deleteRunWithActiveGuard, Store } from '../src/server/store.ts'
-import type { DeleteExecutionControl, DeleteLabControl } from '../src/server/store.ts'
+import { makeDeleteControls } from './helpers/delete-controls.ts'
 import type { FloorRecipeExecution } from '../src/server/verify/floor/floor-recipes.ts'
 import { retestPersistedAgentScript, runAgentScriptProof } from '../src/server/verify/replay/replay-verifier.ts'
 import {
@@ -1041,14 +1041,7 @@ describe('derived RunActivity, STEP_STATUS report metrics, and confirmed parity'
       assert.equal(isRunDeleteBlocked(projRun.activity), true, 'parked approval blocks unconfirmed delete')
 
       // Delete guard must refuse silently discarding a parked operator approval unless stopActive: true.
-      const mockExec: DeleteExecutionControl = {
-        wake: () => undefined,
-        getLabTargetHandle: () => undefined,
-      }
-      const mockLab: DeleteLabControl = {
-        getTarget: () => undefined,
-        stopLabTarget: async () => undefined,
-      }
+      const { exec: mockExec, lab: mockLab } = makeDeleteControls()
 
       await assert.rejects(
         () => deleteRunWithActiveGuard(store, mockExec, mockLab, { runId }),

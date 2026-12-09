@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto'
 import { lstatSync, readdirSync, rmdirSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { collectProtectedEvidenceIdsForRun } from '../evidence-citations.ts'
-import { isEligibleForArtifactTtlPurge, isTerminalRunStatus } from '../run-status.ts'
+import { assertNever, isEligibleForArtifactTtlPurge, isTerminalRunStatus } from '../run-status.ts'
 import type { Store } from '../store.ts'
 
 export { isTerminalRunStatus }
@@ -34,19 +34,31 @@ export interface ArtifactTtlPolicy {
   runId?: string
   /** Scope purge to a single tenant (projects/runs belonging to this tenant). */
   tenantId?: string
-  /**
-   * Skip all non-terminal runs (only prune strictly terminal runs: `complete`, `stopped`, `failed`)
-   * and any run listed in `activeRunIds`. Default true.
-   */
-  skipActiveRuns?: boolean
-  /** Optional set of in-memory active run IDs (e.g. from `AppRuntime`) that must be skipped. */
-  activeRunIds?: ReadonlySet<string>
   /** Extra temporary directories to scan in addition to `<dataDir>/tmp`. */
   tempDirs?: string[]
   /** Actor recorded in the append-only tenant audit log. Default `'system'`. */
   actor?: string
   /** Injectable clock for deterministic tests. */
   now?: number
+}
+
+/**
+ * Which runs a purge may touch (SEAM-ADT-AUDIT Lens 11). `terminal_only` prunes strictly terminal runs
+ * (`complete`, `stopped`, `failed`) minus `protectedRunIds` (in-memory active runs); `hard_wipe` is the
+ * explicit ZDR sweep that ignores run lifecycle. Neither kind bypasses `pinnedRunIds`.
+ */
+export type ArtifactTtlRunGuard =
+  | { kind: 'terminal_only'; protectedRunIds: ReadonlySet<string> }
+  | { kind: 'hard_wipe'; reason: 'zdr' }
+
+/** One purge invocation: retention config plus the run-liveness guards resolved at call time. */
+export interface ArtifactTtlPurgeRequest extends ArtifactTtlPolicy {
+  runGuard: ArtifactTtlRunGuard
+  /**
+   * Runs owning pinned evidence (`evidence_pins`). ALWAYS skipped entirely, under every `runGuard`
+   * kind; pass an empty set to clear pins deliberately.
+   */
+  pinnedRunIds: ReadonlySet<string>
 }
 
 export interface ArtifactTtlPurgeResult {
@@ -65,14 +77,13 @@ export interface ArtifactTtlPurgeResult {
 }
 
 export const DEFAULT_ZDR_TTL_POLICY: Required<
-  Pick<ArtifactTtlPolicy, 'exchangeTtlMs' | 'artifactTtlMs' | 'tempFileTtlMs' | 'keepLatestExchanges' | 'preserveConfirmedEvidence' | 'skipActiveRuns'>
+  Pick<ArtifactTtlPolicy, 'exchangeTtlMs' | 'artifactTtlMs' | 'tempFileTtlMs' | 'keepLatestExchanges' | 'preserveConfirmedEvidence'>
 > = {
   exchangeTtlMs: 60 * 60_000,
   artifactTtlMs: 60 * 60_000,
   tempFileTtlMs: 15 * 60_000,
   keepLatestExchanges: 0,
   preserveConfirmedEvidence: false,
-  skipActiveRuns: true,
 }
 
 function artifactBucket(id: string): string {
@@ -191,11 +202,11 @@ function purgeTempDirectory(
  */
 export function purgeExpiredArtifacts(
   storage: Store,
-  policy: ArtifactTtlPolicy,
+  policy: ArtifactTtlPurgeRequest,
 ): ArtifactTtlPurgeResult {
   storage.flushNow()
   const now = policy.now ?? Date.now()
-  const skipNonTerminal = policy.skipActiveRuns ?? true
+  const { runGuard, pinnedRunIds } = policy
   const preserveEvidence = policy.preserveConfirmedEvidence ?? true
   const keepLatest = Math.max(0, Math.trunc(policy.keepLatestExchanges ?? 0))
 
@@ -215,9 +226,16 @@ export function purgeExpiredArtifacts(
   }
 
   const isRunEligible = (row: { id: string; status: string }): boolean => {
-    if (!skipNonTerminal) return true
-    if (policy.activeRunIds?.has(row.id)) return false
-    return isEligibleForArtifactTtlPurge(row.status)
+    // Pinned evidence is enforced before any run-guard decision, including `hard_wipe`.
+    if (pinnedRunIds.has(row.id)) return false
+    switch (runGuard.kind) {
+      case 'terminal_only':
+        return !runGuard.protectedRunIds.has(row.id) && isEligibleForArtifactTtlPurge(row.status)
+      case 'hard_wipe':
+        return true
+      default:
+        return assertNever(runGuard, 'Unhandled ArtifactTtlRunGuard kind')
+    }
   }
 
   // 1. Resolve candidate runs respecting optional runId, tenantId, and strict terminal-run safety.
