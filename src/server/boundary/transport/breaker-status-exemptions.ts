@@ -3,24 +3,16 @@
  * host/route outage signals. Origin-down gateway/edge statuses (502–504, 520–526), timeouts, and transport failures
  * are NEVER exempt — they always count toward `broker.circuit_open`.
  */
-import { TARGET_LOAD_POLICY_DEFAULTS } from '../../target-load-policy.ts'
+import { PROBE_INDUCED_EXEMPT_HTTP_STATUSES } from '../../target-load-policy.ts'
 
 /**
- * Probe classes whose payloads legitimately provoke parser/DB/template errors. Only plain
- * 500/501 responses from these are bounded target evidence; origin-down gateway/edge 5xx
- * statuses (`ORIGIN_DOWN_HTTP_STATUSES`) and transport failures are NEVER exempt.
+ * Plain 500/501 are application-level errors (parser/DB/template exceptions that differential and error probing
+ * provoke by design), never availability evidence: they are accounted but never trip a route or origin breaker.
+ * Exemption is status-only — no probe-class or payload heuristics. Origin-down gateway/edge 5xx
+ * (`ORIGIN_DOWN_HTTP_STATUSES`) and transport failures are NEVER exempt.
  */
-const errorInducingProbePattern = /(?:sqli|ssti|xxe|xpath|ldap|nosql|injection|traversal|deserial|template|expression|parser)/i
-
-export function isErrorInducingProbe(probeClass: string | undefined): boolean {
-  return Boolean(probeClass && errorInducingProbePattern.test(probeClass))
-}
-
-export function resolveProbeInduced5xxThreshold(threshold5xx: number): number {
-  return Math.max(
-    TARGET_LOAD_POLICY_DEFAULTS.minProbeInduced5xxThreshold,
-    threshold5xx * TARGET_LOAD_POLICY_DEFAULTS.probeInduced5xxThresholdMultiplier,
-  )
+export function isApplicationErrorStatus(status: number): boolean {
+  return PROBE_INDUCED_EXEMPT_HTTP_STATUSES.has(status)
 }
 
 /** True for a `POST` carrying a (non-empty) Next.js `Next-Action` Server Action header (case-insensitive name). */
