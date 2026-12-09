@@ -2,21 +2,27 @@
  * sync-remote-main.mjs: incremental post-merge sync of refs/heads/main to remote pool nodes.
  * Hermetic: real temp git repos, but `ssh`/`scp` are local shims (KOVO_SSH_BIN / KOVO_SCP_BIN) that run
  * the remote script with `sh -c` against a temp "remote" clone, and `npm` is a recording stub. Zero SSH.
+ * State isolation: KOVO_STATE_DIR / KOVO_TMPDIR point into this suite's scratch root before any env is captured, so
+ * neither the in-process calls nor spawned CLIs touch ~/.config/kovo (pool-events.jsonl, locks, sync-remote.log).
  */
 import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPT = join(REPO_ROOT, 'scripts', 'sync-remote-main.mjs')
 const sync = await import(pathToFileURL(SCRIPT).href)
+const { resolveKovoTmpDir } = await import(pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'kovo-tmpdir.mjs')).href)
 
-const ROOT = mkdtempSync(join(tmpdir(), 'sync-remote-main-'))
+const ROOT = mkdtempSync(join(resolveKovoTmpDir(), 'sync-remote-main-'))
 after(() => rmSync(ROOT, { recursive: true, force: true }))
+process.env.KOVO_STATE_DIR = join(ROOT, 'suite-state')
+process.env.KOVO_TMPDIR = join(ROOT, 'suite-tmp')
+delete process.env.KOVO_POOL_EVENTS_PATH
+mkdirSync(process.env.KOVO_TMPDIR, { recursive: true })
 let seq = 0
 const fresh = (name: string) => {
   const d = join(ROOT, `${name}-${++seq}`)
@@ -24,7 +30,16 @@ const fresh = (name: string) => {
   return d
 }
 
-const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' }
+/** PATH without any host `sandbox-dev`, so the remote npm leg deterministically takes the --ignore-scripts fallback. */
+const PATH_NO_SANDBOX = String(process.env.PATH).split(':').filter((d) => d && !existsSync(join(d, 'sandbox-dev'))).join(':')
+const GIT_ENV = {
+  ...process.env,
+  PATH: PATH_NO_SANDBOX,
+  GIT_AUTHOR_NAME: 't',
+  GIT_AUTHOR_EMAIL: 't@example.invalid',
+  GIT_COMMITTER_NAME: 't',
+  GIT_COMMITTER_EMAIL: 't@example.invalid',
+}
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { env: GIT_ENV, encoding: 'utf8' }).trim()
 function commit(repo: string, file: string, body: string) {
   mkdirSync(dirname(join(repo, file)), { recursive: true })
@@ -51,7 +66,7 @@ function fixture() {
   const log = join(dir, 'calls.log')
   // ssh shim: drop `-o X` pairs + `--`, log the host, run the remote script locally.
   writeFileSync(join(bin, 'ssh'), `#!/bin/sh\nwhile [ "$1" = -o ]; do shift 2; done\n[ "$1" = -- ] && shift\necho "ssh $1" >> ${JSON.stringify(log)}\nshift\nexec sh -c "$1"\n`)
-  writeFileSync(join(bin, 'scp'), `#!/bin/sh\nshift\nwhile [ "$1" = -o ]; do shift 2; done\n[ "$1" = -- ] && shift\necho "scp" >> ${JSON.stringify(log)}\nexec cp "$1" "\${2#*:}"\n`)
+  writeFileSync(join(bin, 'scp'), `#!/bin/sh\nshift\nwhile [ "$1" = -o ]; do shift 2; done\n[ "$1" = -- ] && shift\necho "scp \${2#*:}" >> ${JSON.stringify(log)}\nexec cp "$1" "\${2#*:}"\n`)
   // npm stub on the remote PATH prefix ($HOME/.local/bin): records cwd, never installs anything.
   writeFileSync(join(home, '.local', 'bin', 'npm'), `#!/bin/sh\necho "npm $* @ $(basename "$PWD")" >> ${JSON.stringify(join(dir, 'npm.log'))}\n`)
   for (const f of ['ssh', 'scp']) chmodSync(join(bin, f), 0o755)
@@ -117,8 +132,14 @@ describe('sync-remote-main: pool discovery + CLI parsing', () => {
     assert.equal(sync.parseQuery('garbage'), null)
     assert.deepEqual(sync.parseQuery('REPO=missing\n'), { repo: 'missing' })
     const sha = 'a'.repeat(40)
-    assert.deepEqual(sync.parseQuery(`REPO=ok\nSHA=${sha}\nCHECKED_OUT=refs/heads/main\nDEPS=x,none\n`), { repo: 'ok', sha, checkedOut: 'refs/heads/main', deps: ['x', 'none'] })
+    assert.deepEqual(sync.parseQuery(`REPO=ok\nSHA=${sha}\nCHECKED_OUT=refs/heads/main\nGIT_DIR=/r/.git\nDEPS=x,none\n`), {
+      repo: 'ok', sha, checkedOut: 'refs/heads/main', gitDir: '/r/.git', deps: ['x', 'none'],
+    })
     assert.equal(sync.parseQuery('REPO=ok\nSHA=none\nDEPS=\n').sha, null)
+    assert.match(s, /echo "GIT_DIR=\$\(git rev-parse --absolute-git-dir\)"/)
+    for (const bad of ['', 'rel/.git', '/r/../etc', '/r/a b/.git', "/r/'x"]) {
+      assert.equal(sync.parseQuery(`REPO=ok\nSHA=none\nGIT_DIR=${bad}\n`).gitDir, null, `unsafe git dir ${JSON.stringify(bad)}`)
+    }
   })
 })
 
@@ -153,9 +174,11 @@ describe('sync-remote-main: plan (injected runner)', () => {
       sync.buildApplyScript({ repoDir: '/r', branch: 'main', remoteBundle: '/tmp/x.bundle', bundleRef: 'refs/kovo-sync/h-1', oldSha: R, targetSha: T, checkedOut: 'refs/heads/main', drift, stamp: ['a', 'b'] })
     assert.doesNotMatch(apply([false, false]), /npm ci/)
     assert.match(apply([false, false]), /reset -q --hard 'refs\/remotes\/local-sync\/main'/)
-    assert.match(apply([true, false]), /nohup sh -c .*npm ci --no-audit --no-fund/)
+    assert.match(apply([true, false]), /nohup sh -c .*then sandbox-dev npm ci --no-audit --no-fund; else npm ci --ignore-scripts --no-audit --no-fund; fi/)
+    assert.match(apply([true, false]), /\.kovo-pool-join-lock\.sha256/, 'root install refreshes the pool-join stamp')
     assert.doesNotMatch(apply([true, false]), /worker/)
-    assert.match(apply([false, true]), /\(cd .*worker.* && npm ci/)
+    assert.match(apply([false, true]), /\(cd .*worker.* && if command -v sandbox-dev/)
+    assert.doesNotMatch(apply([false, true]), /kovo-pool-join-lock/, 'worker install leaves the root stamp alone')
   })
 })
 
@@ -227,7 +250,7 @@ describe('sync-remote-main: end-to-end against a shimmed remote', () => {
     const stamp = join(fx.remote, '.git', 'kovo-sync-deps')
     const want = `${git(fx.local, 'rev-parse', `${c2}:package-lock.json`)},${git(fx.local, 'rev-parse', `${c2}:worker/package-lock.json`)}\n`
     assert.ok(await waitFor(() => existsSync(stamp) && readFileSync(stamp, 'utf8') === want), 'stamp re-recorded after background npm ci')
-    assert.match(fx.npmLog(), /^npm ci --no-audit --no-fund @ worker\n$/)
+    assert.match(fx.npmLog(), /^npm ci --ignore-scripts --no-audit --no-fund @ worker\n$/, 'no sandbox-dev -> lifecycle scripts off')
 
     commit(fx.local, 'more.txt', 'm')
     r = (await sync.syncRemoteMain(fx.opts(), deps)).results[0]
@@ -269,6 +292,68 @@ describe('sync-remote-main: end-to-end against a shimmed remote', () => {
     assert.equal(git(fx.remote, 'rev-parse', 'main'), fx.base, 'remote untouched')
     assert.deepEqual(fx.calls(), ['ssh fakehost'])
     assert.equal(existsSync(join(fx.state, 'sync-remote-fakehost.lock')), false)
+  })
+
+  it('bundle scratch: local copy under KOVO_TMPDIR, remote copy inside the remote $GIT_DIR (never /tmp), both removed', async () => {
+    const fx = fixture()
+    const kovoTmp = fresh('kovo-tmp')
+    const env = { ...fx.env, KOVO_TMPDIR: kovoTmp }
+    const bundles: string[] = []
+    const run = async (cmd: string, args: string[], o?: object) => {
+      const i = args.indexOf('create')
+      if (args.includes('bundle') && i > 0) bundles.push(args[i + 2])
+      return sync.defaultRun(cmd, args, { env, ...o })
+    }
+    commit(fx.local, 'g.txt', 'g')
+    const r = (await sync.syncRemoteMain(fx.opts(), { env, repoRoot: fx.local, run, lockDir: fx.state })).results[0]
+    assert.equal(r.status, 'SYNCED', JSON.stringify(r))
+    assert.equal(bundles.length, 1)
+    assert.ok(bundles[0].startsWith(`${kovoTmp}/kovo-sync-`), `local bundle under KOVO_TMPDIR: ${bundles[0]}`)
+    assert.deepEqual(readdirSync(kovoTmp), [], 'local scratch removed')
+    const scp = fx.calls().find((c) => c.startsWith('scp '))
+    const gitDir = git(fx.remote, 'rev-parse', '--absolute-git-dir')
+    assert.match(scp ?? '', new RegExp(`^scp ${gitDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/kovo-sync-fakehost-\\d+-\\d+\\.bundle$`))
+    assert.deepEqual(readdirSync(gitDir).filter((n) => n.endsWith('.bundle')), [], 'remote bundle removed by the apply trap')
+  })
+
+  it('unsafe remote $GIT_DIR fails closed before any bundle is shipped', async () => {
+    const fx = fixture()
+    commit(fx.local, 'u.txt', 'u')
+    const run = async (cmd: string, args: string[], o?: object) => {
+      const res = await sync.defaultRun(cmd, args, { env: fx.env, ...o })
+      return cmd.endsWith('ssh') ? { ...res, stdout: res.stdout.replace(/^GIT_DIR=.*$/m, 'GIT_DIR=/r/a b/.git') } : res
+    }
+    const deps = { env: fx.env, repoRoot: fx.local, run, tmpRoot: fx.dir, lockDir: fx.state }
+    const r = (await sync.syncRemoteMain(fx.opts(), deps)).results[0]
+    assert.equal(r.status, 'ERROR')
+    assert.equal(r.error, 'unsafe_remote_git_dir')
+    assert.deepEqual(fx.calls(), ['ssh fakehost'])
+    assert.equal(git(fx.remote, 'rev-parse', 'main'), fx.base)
+  })
+
+  it('sandbox-dev on the node PATH wraps npm ci; a root install refreshes the shared pool-join stamp', async () => {
+    const fx = fixture()
+    const sandboxLog = join(fx.dir, 'sandbox.log')
+    const shim = join(fx.env.HOME, '.local', 'bin', 'sandbox-dev')
+    writeFileSync(shim, `#!/bin/sh\necho "sandbox-dev $*" >> ${JSON.stringify(sandboxLog)}\nexec "$@"\n`)
+    chmodSync(shim, 0o755)
+    const c1 = commit(fx.local, 'package-lock.json', '{"v":2}\n')
+    const r = (await sync.syncRemoteMain(fx.opts(), { env: fx.env, repoRoot: fx.local, tmpRoot: fx.dir, lockDir: fx.state })).results[0]
+    assert.equal(r.status, 'SYNCED', JSON.stringify(r))
+    assert.equal(r.npmCi, 'triggered')
+    const depsStamp = join(fx.remote, '.git', 'kovo-sync-deps')
+    const rootLock = git(fx.local, 'rev-parse', `${c1}:package-lock.json`)
+    assert.ok(await waitFor(() => existsSync(depsStamp) && readFileSync(depsStamp, 'utf8').startsWith(rootLock)))
+    assert.equal(readFileSync(sandboxLog, 'utf8'), 'sandbox-dev npm ci --no-audit --no-fund\n')
+    assert.equal(fx.npmLog(), 'npm ci --no-audit --no-fund @ remote\n')
+    const sha256 = execFileSync('sha256sum', [join(fx.remote, 'package-lock.json')], { encoding: 'utf8' }).split(' ')[0]
+    assert.equal(readFileSync(join(fx.remote, 'node_modules', '.kovo-pool-join-lock.sha256'), 'utf8'), `${sha256}\n`)
+  })
+
+  it('suite state is isolated: default state + scratch dirs resolve under the suite root, never ~/.config/kovo', () => {
+    assert.equal(sync.stateDir(), join(ROOT, 'suite-state'))
+    assert.equal(resolveKovoTmpDir(), join(ROOT, 'suite-tmp'))
+    for (const env of [GIT_ENV, fixture().env]) assert.ok(String(env.KOVO_STATE_DIR).startsWith(ROOT))
   })
 
   it('--async spawns itself detached + unref()ed with output appended to sync-remote.log', () => {

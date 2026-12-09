@@ -24,12 +24,18 @@
 #
 # Post-sync node checks (opt-in; never on --dry-run), run after the node reports SYNCED / ALREADY_SYNCED:
 #   --browser-parity  the node must hold the Playwright `chromium_headless_shell-<rev>` this checkout pins (resolved
-#                     locally via `scripts/preflight-node-capabilities.ts --print-headless-shell-dir`) under
-#                     `~/.cache/ms-playwright/`; when absent and the local ~/.cache/ms-playwright has it, that revision
-#                     dir is rsync'ed over (same ssh transport), then re-checked. Still absent -> BROWSER_MISSING (exit 1).
+#                     locally via `scripts/preflight-node-capabilities.ts --print-headless-shell-dir`; its stderr is
+#                     surfaced on failure) under the node's `${PLAYWRIGHT_BROWSERS_PATH:-~/.cache/ms-playwright}`. When
+#                     absent: if the local `${PLAYWRIGHT_BROWSERS_PATH:-~/.cache/ms-playwright}` has it AND `uname -m`
+#                     matches, that revision dir is rsync'ed over (same ssh transport); otherwise (coordinator lacks
+#                     the cache, or architectures differ) the node installs it natively from its own checkout with
+#                     `npx --no-install playwright install chromium-headless-shell`. Then re-checked; still absent ->
+#                     BROWSER_MISSING (exit 1).
 #   --preflight       implies --browser-parity, then runs `node scripts/preflight-node-capabilities.ts --json` inside
 #                     the remote checkout; any failed check -> PREFLIGHT_FAILED codes=... (exit 1).
 #
+# Every remote command runs with REMOTE_PATH_PREFIX (`$HOME/.local/bin:$HOME/.local/share/mise/shims`, the same
+# prefix as scripts/pool-scheduler.mjs) on PATH: non-interactive ssh shells skip the rc files that add node/npx.
 # Bundles carry committed history only: no untracked files, no working-tree state, no secrets. Local
 # scratch lives under ${KOVO_TMPDIR:-~/.cache/kovo/tmp} (never /tmp) and is removed on exit.
 #
@@ -136,37 +142,81 @@ else
   REMOTE_CD="'${REMOTE_REPO}'"
 fi
 
-remote() { "$SSH_BIN" -o BatchMode=yes -o ConnectTimeout="$CONNECT_TIMEOUT" -- "$HOST" "$1"; }
+# Local scratch (bundle, captured stderr) off /tmp; removed on exit.
+TMP_ROOT="${KOVO_TMPDIR:-$HOME/.cache/kovo/tmp}"
+mkdir -p "$TMP_ROOT"
+WORK="$(mktemp -d "${TMP_ROOT%/}/sync-warm-farm.XXXXXX")"
+trap 'rm -rf -- "$WORK"' EXIT
+
+# shellcheck disable=SC2016 # $HOME / $PATH expand on the REMOTE host
+REMOTE_PATH_PREFIX='$HOME/.local/bin:$HOME/.local/share/mise/shims'
+remote() {
+  "$SSH_BIN" -o BatchMode=yes -o ConnectTimeout="$CONNECT_TIMEOUT" -- "$HOST" \
+    "PATH=\"${REMOTE_PATH_PREFIX}:\$PATH\"; export PATH; $1"
+}
+# Last line of a captured stderr file, reduced to a status-line-safe token.
+err_tail() { tail -n1 "$1" 2>/dev/null | tr -d '\n' | tr -c 'A-Za-z0-9._:/=,-' '_' | cut -c1-160; }
 
 # Post-sync node checks (--browser-parity / --preflight); exits non-zero on the first failing check.
 browser_parity() {
-  local hs_dir local_dir rc=0 found probe_cmd
-  hs_dir="$(node "${SCRIPT_DIR}/preflight-node-capabilities.ts" --print-headless-shell-dir 2>/dev/null)" || rc=$?
+  local hs_dir local_dir local_arch node_arch node_root probe probe_cmd rc=0 source via
+  hs_dir="$(node "${SCRIPT_DIR}/preflight-node-capabilities.ts" --print-headless-shell-dir 2>"${WORK}/hs.err")" || rc=$?
   if (( rc != 0 )) || [[ ! "$hs_dir" =~ ^chromium_headless_shell-[A-Za-z0-9._-]+$ ]]; then
-    emit "BROWSER_MISSING host=${HOST} reason=local-revision-unresolved rc=${rc}"
+    cat "${WORK}/hs.err" >&2
+    emit "BROWSER_MISSING host=${HOST} reason=local-revision-unresolved rc=${rc} stderr=$(err_tail "${WORK}/hs.err")"
     exit 1
   fi
-  # shellcheck disable=SC2016 # $HOME / $f expand on the REMOTE host
-  probe_cmd='mkdir -p "$HOME/.cache/ms-playwright" && for f in "$HOME/.cache/ms-playwright/'"${hs_dir}"'"/*/chrome-headless-shell; '\
-'do [ -x "$f" ] && { echo "$f"; exit 0; }; done; exit 4'
-  rc=0; found="$(remote "$probe_cmd" </dev/null 2>/dev/null)" || rc=$?
+  # Node side: arch + browsers root (its PLAYWRIGHT_BROWSERS_PATH, else ~/.cache/ms-playwright); exit 0 when present.
+  # shellcheck disable=SC2016 # $HOME / $r / $f expand on the REMOTE host
+  probe_cmd='r="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"; echo "arch=$(uname -m)"; echo "root=$r"; '\
+'mkdir -p "$r" && for f in "$r/'"${hs_dir}"'"/*/chrome-headless-shell; do [ -x "$f" ] && exit 0; done; exit 4'
+  rc=0; probe="$(remote "$probe_cmd" </dev/null 2>/dev/null)" || rc=$?
   if (( rc == 255 )); then
     emit "UNREACHABLE host=${HOST} reason=ssh-exit-255-during-browser-parity"
     exit "$UNREACHABLE_EXIT"
   fi
   if (( rc == 0 )); then emit "BROWSER_OK host=${HOST} dir=${hs_dir}"; return 0; fi
-  local_dir="${HOME}/.cache/ms-playwright/${hs_dir}"
-  if [[ ! -d "$local_dir" ]]; then
-    emit "BROWSER_MISSING host=${HOST} dir=${hs_dir} reason=absent-on-node-and-locally"
+  node_arch="$(printf '%s\n' "$probe" | sed -n 's/^arch=//p' | head -n1)"
+  node_root="$(printf '%s\n' "$probe" | sed -n 's/^root=//p' | head -n1)"
+  if (( rc != 4 )) || [[ ! "$node_root" =~ ^/[A-Za-z0-9._/+-]+$ || "$node_root" == *..* ]]; then
+    emit "BROWSER_MISSING host=${HOST} dir=${hs_dir} reason=node-probe-failed rc=${rc}"
     exit 1
   fi
+  local_dir="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+  local_dir="${local_dir%/}/${hs_dir}"
+  local_arch="$(uname -m)"
+  if [[ ! -d "$local_dir" ]]; then via=absent-locally
+  elif [[ "$node_arch" != "$local_arch" ]]; then via="arch-mismatch:${local_arch}:${node_arch//[^A-Za-z0-9_]/_}"
+  else via=""
+  fi
   rc=0
-  "$RSYNC_BIN" -a --delete -e "$SSH_BIN -o BatchMode=yes -o ConnectTimeout=$CONNECT_TIMEOUT" \
-    "$local_dir" "${HOST}:.cache/ms-playwright/" </dev/null >/dev/null 2>&1 || rc=$?
-  if (( rc != 0 )); then emit "BROWSER_MISSING host=${HOST} dir=${hs_dir} reason=rsync-failed rc=${rc}"; exit 1; fi
-  rc=0; found="$(remote "$probe_cmd" </dev/null 2>/dev/null)" || rc=$?
-  if (( rc != 0 )); then emit "BROWSER_MISSING host=${HOST} dir=${hs_dir} reason=absent-after-rsync rc=${rc}"; exit 1; fi
-  emit "BROWSER_SYNCED host=${HOST} dir=${hs_dir} source=local-ms-playwright"
+  if [[ -z "$via" ]]; then
+    source=local-ms-playwright
+    "$RSYNC_BIN" -a --delete -e "$SSH_BIN -o BatchMode=yes -o ConnectTimeout=$CONNECT_TIMEOUT" \
+      "$local_dir" "${HOST}:${node_root}/" </dev/null >/dev/null 2>"${WORK}/rsync.err" || rc=$?
+    if (( rc != 0 )); then
+      emit "BROWSER_MISSING host=${HOST} dir=${hs_dir} reason=rsync-failed rc=${rc} stderr=$(err_tail "${WORK}/rsync.err")"
+      exit 1
+    fi
+  else
+    # The coordinator cannot ship a runnable copy: install natively from the node's pinned checkout (no registry
+    # fallback: --no-install refuses to fetch an unpinned playwright package).
+    source=node-playwright-install
+    remote "cd ${REMOTE_CD} && npx --no-install playwright install chromium-headless-shell" \
+      </dev/null >/dev/null 2>"${WORK}/install.err" || rc=$?
+    if (( rc == 255 )); then
+      emit "UNREACHABLE host=${HOST} reason=ssh-exit-255-during-browser-install"
+      exit "$UNREACHABLE_EXIT"
+    fi
+    if (( rc != 0 )); then
+      emit "BROWSER_MISSING host=${HOST} dir=${hs_dir} reason=node-install-failed via=${via} rc=${rc}" \
+        "stderr=$(err_tail "${WORK}/install.err")"
+      exit 1
+    fi
+  fi
+  rc=0; remote "$probe_cmd" </dev/null >/dev/null 2>&1 || rc=$?
+  if (( rc != 0 )); then emit "BROWSER_MISSING host=${HOST} dir=${hs_dir} reason=absent-after-${source} rc=${rc}"; exit 1; fi
+  emit "BROWSER_SYNCED host=${HOST} dir=${hs_dir} source=${source}${via:+ via=${via}}"
 }
 
 node_preflight() {
@@ -236,10 +286,6 @@ if (( DRY_RUN == 1 )); then
 fi
 
 # 3. Bundle locally (scratch off /tmp), stream over ssh stdin, verify + fetch + CAS reset remotely.
-TMP_ROOT="${KOVO_TMPDIR:-$HOME/.cache/kovo/tmp}"
-mkdir -p "$TMP_ROOT"
-WORK="$(mktemp -d "${TMP_ROOT%/}/sync-warm-farm.XXXXXX")"
-trap 'rm -rf -- "$WORK"' EXIT
 BUNDLE="${WORK}/sync.bundle"
 BUNDLE_ARGS=("$REF_FULL")
 [[ "$MODE" == "incremental" ]] && BUNDLE_ARGS=("^${REMOTE_SHA}" "$REF_FULL")
@@ -283,7 +329,7 @@ if (( apply_rc == 5 )); then
   exit 1
 fi
 if (( apply_rc != 0 )); then
-  reason="$(tail -n1 "${WORK}/remote.err" 2>/dev/null | tr -c 'A-Za-z0-9._:/-' '_' | cut -c1-120)"
+  reason="$(err_tail "${WORK}/remote.err")"
   emit "FAILED host=${HOST} ref=${REF} mode=${MODE} rc=${apply_rc} reason=${reason:-remote-apply-failed}"
   exit 1
 fi

@@ -9,6 +9,8 @@
  * Also drives `scripts/sync-warm-farm.sh --browser-parity / --preflight` end to end through a local ssh shim (a fake
  * node home) and the real rsync: a node lacking the pinned `chromium_headless_shell-<rev>` receives it from the local
  * Playwright cache, a failing node preflight fails the sync closed, and a node with no browser anywhere is refused.
+ * The Docker-enabled preflight leg runs against a `docker` PATH shim (image present / absent), the per-run FS sentinel
+ * is pinned 0444 under umask 0077, and `scripts/dev-bootstrap.sh` runs end to end against PATH shims + stub scripts.
  *
  * Defensive QA verification only: temp dirs, benign canary contents, no external network.
  */
@@ -16,17 +18,22 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
+import { REMOTE_PATH_PREFIX } from '../scripts/pool-scheduler.mjs'
+import { mintLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const PREFLIGHT = join(REPO_ROOT, 'scripts/preflight-node-capabilities.ts')
@@ -56,11 +63,17 @@ function tempDir(t: TestContext, prefix: string): string {
 function runPreflight(
   t: TestContext,
   args: string[],
+  docker: { pathPrefix: string } | null = null,
 ): { status: number | null; report: Report; scratch: string } {
   const scratch = tempDir(t, 'kovo-preflight-test-')
-  const r = spawnSync(process.execPath, [PREFLIGHT, '--json', '--no-docker', ...args], {
+  const dockerArgs = docker ? [] : ['--no-docker']
+  const r = spawnSync(process.execPath, [PREFLIGHT, '--json', ...dockerArgs, ...args], {
     cwd: REPO_ROOT,
-    env: { ...process.env, KOVO_TMPDIR: scratch },
+    env: {
+      ...process.env,
+      KOVO_TMPDIR: scratch,
+      ...(docker ? { PATH: `${docker.pathPrefix}:${process.env.PATH}` } : {}),
+    },
     encoding: 'utf8',
     timeout: 20_000,
   })
@@ -127,6 +140,70 @@ describe('preflight-node-capabilities.ts', () => {
     assert.doesNotMatch(report.checks.shared.detail ?? '', /repo-tree\.md/)
   })
 
+  test('Docker leg: worker image present -> container read + spill round-trip + tool probe use hardened run flags', t => {
+    const bin = tempDir(t, 'kovo-preflight-docker-')
+    const log = join(bin, 'docker.log')
+    writeFileSync(
+      join(bin, 'docker'),
+      [
+        '#!/bin/sh',
+        `echo "$*" >> ${JSON.stringify(log)}`,
+        'if [ "$1 $2" = "image inspect" ]; then echo sha256:feedface; exit 0; fi',
+        'case "$*" in *"command -v"*) printf "rg\\njq\\n" ;; esac',
+        'exit 0',
+        '',
+      ].join('\n'),
+      { mode: 0o755 },
+    )
+    const { status, report } = runPreflight(t, ['--no-browser'], { pathPrefix: bin })
+    assert.equal(status, 0, JSON.stringify(report))
+    assert.deepEqual(report.codes, [])
+    const checks = report.checks as Record<string, CheckRow & Record<string, unknown>>
+    assert.equal(checks.shared!.container, 'read')
+    assert.equal(checks.scratch!.container, 'round-trip')
+    assert.equal(checks.node!.imageId, 'sha256:feedface')
+    assert.deepEqual(checks.node!.tools, { rg: true, jq: true, curl: false })
+    const runs = readFileSync(log, 'utf8')
+      .trim()
+      .split('\n')
+      .filter(l => l.startsWith('run '))
+    assert.equal(runs.length, 4, 'shared cat + scratch write + spill read + tool probe')
+    for (const r of runs) {
+      assert.match(r, /--pull never --network none --user 10001:10001 /)
+      assert.match(r, /--read-only --cap-drop ALL --security-opt no-new-privileges /)
+    }
+  })
+
+  test('Docker leg: worker image absent fails closed as WORKER_IMAGE_MISSING; container legs report the skip', t => {
+    const bin = tempDir(t, 'kovo-preflight-docker-')
+    writeFileSync(
+      join(bin, 'docker'),
+      '#!/bin/sh\necho "Error: No such image: kovo-worker:v4" >&2\nexit 1\n',
+      { mode: 0o755 },
+    )
+    const { status, report } = runPreflight(t, ['--no-browser'], { pathPrefix: bin })
+    assert.equal(status, 1)
+    assert.deepEqual(report.codes, ['WORKER_IMAGE_MISSING'])
+    assert.match(report.checks.node.detail ?? '', /kovo-worker:v4: Error: No such image/)
+    assert.equal(report.checks.shared.status, 'skipped')
+    const scratch = report.checks.scratch as CheckRow & { container?: string }
+    assert.equal(scratch.container, 'skipped (worker image missing)')
+  })
+
+  test('FS sentinel read file stays 0444 under umask 0077 (container uid can read the canary)', t => {
+    const base = tempDir(t, 'kovo-sentinel-umask-')
+    const prev = process.umask(0o077)
+    let mount: ReturnType<typeof mintLabFsSentinel>
+    try {
+      mount = mintLabFsSentinel({ baseDir: base })
+    } finally {
+      process.umask(prev)
+    }
+    assert.equal(statSync(join(mount.hostDir, 'read')).mode & 0o777, 0o444)
+    assert.equal(statSync(join(mount.hostDir, 'write')).mode & 0o777, 0o777)
+    assert.equal(readFileSync(join(mount.hostDir, 'read'), 'utf8'), `${mount.readSecret}\n`)
+  })
+
   test('usage errors exit 2', () => {
     for (const bad of [['--bogus'], ['--playwright-exec'], ['--shared-check-dir', '--json']]) {
       const r = spawnSync(process.execPath, [PREFLIGHT, ...bad], { encoding: 'utf8' })
@@ -145,7 +222,18 @@ const GIT_ENV = {
   GIT_CONFIG_NOSYSTEM: '1',
 }
 
-/** Local "node": an ssh shim (drops options, runs the command under FAKE_HOME) + a local Playwright cache under HOME. */
+/** Process env without a host PLAYWRIGHT_BROWSERS_PATH: each test sets the coordinator / node browser roots itself. */
+function envWithoutBrowsersPath(): NodeJS.ProcessEnv {
+  const env = { ...process.env }
+  delete env.PLAYWRIGHT_BROWSERS_PATH
+  return env
+}
+
+/**
+ * Local "node": an ssh shim (drops options, runs the command under FAKE_HOME with the node's PLAYWRIGHT_BROWSERS_PATH =
+ * FAKE_NODE_PBP when set), an `npx` shim on the node's `$HOME/.local/bin` (reached only through the script's remote
+ * PATH prefix; FAKE_NPX=install materialises the pinned shell, anything else fails) + a local Playwright cache.
+ */
 function farmNode(t: TestContext) {
   const root = tempDir(t, 'kovo-preflight-farm-')
   const [bin, nodeHome, localHome, local] = ['bin', 'node-home', 'local-home', 'local'].map(d =>
@@ -158,6 +246,8 @@ function farmNode(t: TestContext) {
       '#!/usr/bin/env bash',
       'while [[ $# -gt 0 ]]; do case "$1" in -o) shift 2 ;; --) shift; break ;; -*) shift ;; *) break ;; esac; done',
       'shift',
+      'unset PLAYWRIGHT_BROWSERS_PATH',
+      '[ -n "${FAKE_NODE_PBP:-}" ] && export PLAYWRIGHT_BROWSERS_PATH="$FAKE_NODE_PBP"',
       'cd "$FAKE_HOME" && HOME="$FAKE_HOME" exec bash -c "$*"',
       '',
     ].join('\n'),
@@ -193,11 +283,26 @@ function farmNode(t: TestContext) {
   )
   mkdirSync(localShell, { recursive: true })
   writeFileSync(join(localShell, 'chrome-headless-shell'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+  const nodeBin = join(nodeHome!, '.local', 'bin')
+  mkdirSync(nodeBin, { recursive: true })
+  const npxLog = join(root, 'npx.log')
+  writeFileSync(
+    join(nodeBin, 'npx'),
+    [
+      '#!/bin/sh',
+      `echo "$(basename "$PWD"): $*" >> ${JSON.stringify(npxLog)}`,
+      '[ "${FAKE_NPX:-}" = install ] || { echo "npm error could not determine executable to run" >&2; exit 1; }',
+      `d="\${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}/${hsDir}/chrome-headless-shell-linux64"`,
+      'mkdir -p "$d" && printf "#!/bin/sh\\nexit 0\\n" > "$d/chrome-headless-shell" && chmod 755 "$d/chrome-headless-shell"',
+      '',
+    ].join('\n'),
+    { mode: 0o755 },
+  )
   const sync = (env: Record<string, string>, ...args: string[]) =>
-    spawnSync('bash', [SYNC_SH, '--host', 'node-a', ...args], {
+    spawnSync('bash', [env.SYNC_SH ?? SYNC_SH, '--host', 'node-a', ...args], {
       cwd: local,
       env: {
-        ...process.env,
+        ...envWithoutBrowsersPath(),
         ...GIT_ENV,
         HOME: localHome,
         KOVO_SSH_BIN: join(bin!, 'ssh'),
@@ -211,12 +316,19 @@ function farmNode(t: TestContext) {
     })
   const nodeBrowserDir = join(nodeHome!, '.cache', 'ms-playwright', hsDir)
   return {
+    root: root!,
     sync,
     hsDir,
+    nodeHome: nodeHome!,
+    nodeBin,
     nodeBrowserDir,
+    npxCalls: () => (existsSync(npxLog) ? readFileSync(npxLog, 'utf8').trim().split('\n') : []),
     localBrowserRoot: join(localHome!, '.cache', 'ms-playwright'),
   }
 }
+
+const SHELL_SUFFIX = join('chrome-headless-shell-linux64', 'chrome-headless-shell')
+const LOCAL_ARCH = spawnSync('uname', ['-m'], { encoding: 'utf8' }).stdout.trim()
 
 describe(
   'sync-warm-farm.sh --browser-parity / --preflight',
@@ -232,12 +344,9 @@ describe(
         'sync-warm-farm: PREFLIGHT_OK host=node-a',
       ])
       assert.match(first.stdout, /^sync-warm-farm: ALREADY_SYNCED host=node-a ref=main /)
-      const shipped = join(
-        f.nodeBrowserDir,
-        'chrome-headless-shell-linux64',
-        'chrome-headless-shell',
-      )
+      const shipped = join(f.nodeBrowserDir, SHELL_SUFFIX)
       assert.ok(statSync(shipped).mode & 0o100, 'shipped headless shell stays executable')
+      assert.deepEqual(f.npxCalls(), [], 'matching arch + local cache never installs on the node')
 
       const failing = f.sync({ FAKE_PREFLIGHT_OK: '0' }, '--preflight')
       assert.equal(failing.status, 1, failing.stdout + failing.stderr)
@@ -251,7 +360,58 @@ describe(
       )
     })
 
-    test('browser absent on the node and locally fails closed before any preflight', t => {
+    test('PLAYWRIGHT_BROWSERS_PATH is honoured on both ends: rsync from the custom local root into the node root', t => {
+      const f = farmNode(t)
+      const localRoot = join(f.root, 'custom-local-pw')
+      mkdirSync(localRoot)
+      spawnSync('mv', [join(f.localBrowserRoot, f.hsDir), localRoot])
+      const nodeRoot = join(f.nodeHome, 'custom-node-pw')
+      const r = f.sync(
+        { PLAYWRIGHT_BROWSERS_PATH: localRoot, FAKE_NODE_PBP: nodeRoot },
+        '--browser-parity',
+      )
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+      assert.match(r.stdout, /BROWSER_SYNCED host=node-a dir=\S+ source=local-ms-playwright$/m)
+      assert.ok(statSync(join(nodeRoot, f.hsDir, SHELL_SUFFIX)).mode & 0o100)
+      assert.ok(!existsSync(f.nodeBrowserDir), 'default node cache untouched')
+    })
+
+    test('coordinator without the cache: the node installs natively from its checkout via the remote PATH prefix', t => {
+      const f = farmNode(t)
+      rmSync(f.localBrowserRoot, { recursive: true, force: true })
+      const r = f.sync({ FAKE_PREFLIGHT_OK: '1', FAKE_NPX: 'install' }, '--preflight')
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+      assert.match(
+        r.stdout,
+        new RegExp(
+          `^sync-warm-farm: BROWSER_SYNCED host=node-a dir=${f.hsDir} source=node-playwright-install via=absent-locally$`,
+          'm',
+        ),
+      )
+      assert.match(r.stdout, /^sync-warm-farm: PREFLIGHT_OK host=node-a$/m)
+      assert.deepEqual(f.npxCalls(), [
+        'repo: --no-install playwright install chromium-headless-shell',
+      ])
+      assert.ok(statSync(join(f.nodeBrowserDir, SHELL_SUFFIX)).mode & 0o100)
+    })
+
+    test('architecture mismatch never rsyncs a foreign binary: the node installs natively instead', t => {
+      const f = farmNode(t)
+      const foreign = LOCAL_ARCH === 'aarch64' ? 'x86_64' : 'aarch64'
+      writeFileSync(join(f.nodeBin, 'uname'), `#!/bin/sh\necho ${foreign}\n`, { mode: 0o755 })
+      const r = f.sync({ FAKE_NPX: 'install' }, '--browser-parity')
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+      assert.match(
+        r.stdout,
+        new RegExp(
+          `source=node-playwright-install via=arch-mismatch:${LOCAL_ARCH}:${foreign}$`,
+          'm',
+        ),
+      )
+      assert.equal(f.npxCalls().length, 1)
+    })
+
+    test('browser absent on the node and locally with a failing node install fails closed before any preflight', t => {
       const f = farmNode(t)
       rmSync(f.localBrowserRoot, { recursive: true, force: true })
       const r = f.sync({ FAKE_PREFLIGHT_OK: '1' }, '--preflight')
@@ -259,15 +419,194 @@ describe(
       assert.match(
         r.stdout,
         new RegExp(
-          `^sync-warm-farm: BROWSER_MISSING host=node-a dir=${f.hsDir} reason=absent-on-node-and-locally$`,
+          `^sync-warm-farm: BROWSER_MISSING host=node-a dir=${f.hsDir} reason=node-install-failed via=absent-locally ` +
+            'rc=1 stderr=npm_error_could_not_determine_executable_to_run$',
           'm',
         ),
       )
       assert.doesNotMatch(r.stdout, /PREFLIGHT_/)
-      assert.ok(!existsSync(f.nodeBrowserDir))
+      assert.ok(!existsSync(join(f.nodeBrowserDir, SHELL_SUFFIX)))
       const plain = f.sync({})
       assert.equal(plain.status, 0, 'without the opt-in flags the sync never checks browsers')
       assert.equal(plain.stdout.trim().split('\n').length, 1)
     })
+
+    test('an unresolvable local revision surfaces the --print-headless-shell-dir stderr', t => {
+      const f = farmNode(t)
+      const scripts = join(f.root, 'copy', 'scripts')
+      mkdirSync(scripts, { recursive: true })
+      copyFileSync(SYNC_SH, join(scripts, 'sync-warm-farm.sh'))
+      writeFileSync(
+        join(scripts, 'preflight-node-capabilities.ts'),
+        'process.stderr.write("Error: Cannot find module \'playwright-core/package.json\'\\n")\n' +
+          'process.exitCode = 1\n',
+      )
+      const r = f.sync({ SYNC_SH: join(scripts, 'sync-warm-farm.sh') }, '--browser-parity')
+      assert.equal(r.status, 1, r.stdout + r.stderr)
+      assert.match(
+        r.stdout,
+        /BROWSER_MISSING host=node-a reason=local-revision-unresolved rc=1 stderr=Error:_Cannot_find_module_.playwright-core\/package.json.$/m,
+      )
+      assert.match(r.stderr, /Cannot find module 'playwright-core\/package\.json'/)
+    })
+
+    test('remote PATH prefix matches pool-scheduler.mjs REMOTE_PATH_PREFIX', () => {
+      const text = readFileSync(SYNC_SH, 'utf8')
+      assert.ok(text.includes(`REMOTE_PATH_PREFIX='${REMOTE_PATH_PREFIX}'`))
+    })
   },
 )
+
+const BOOTSTRAP_SH = join(REPO_ROOT, 'scripts/dev-bootstrap.sh')
+
+/**
+ * A copy of dev-bootstrap.sh in a fake checkout with recording stub scripts, PATH = shim bin (npm, npx, docker,
+ * sandbox-dev as requested) + a tools dir holding only the coreutils/node the script needs (no host docker/npm leaks).
+ */
+function bootstrapFixture(t: TestContext, shims: readonly ('docker' | 'sandbox-dev')[]) {
+  const root = tempDir(t, 'kovo-dev-bootstrap-')
+  const [repo, bin, tools] = ['repo', 'bin', 'tools'].map(d => join(root, d)) as [
+    string,
+    string,
+    string,
+  ]
+  for (const d of [join(repo, 'scripts'), bin, tools]) mkdirSync(d, { recursive: true })
+  copyFileSync(BOOTSTRAP_SH, join(repo, 'scripts', 'dev-bootstrap.sh'))
+  writeFileSync(join(repo, 'package-lock.json'), '{"lockfileVersion":3}\n')
+  const log = join(root, 'calls.log')
+  const rec = `echo "$(basename "$0") $*" >> ${JSON.stringify(log)}`
+  writeFileSync(
+    join(repo, 'scripts', 'worker-source-hash.sh'),
+    `${rec}\n[ "$1" = --print-hash ] && echo ${'a'.repeat(40)}\nexit 0\n`,
+  )
+  const nodeStub = (name: string) =>
+    `process.getBuiltinModule('node:fs').appendFileSync(${JSON.stringify(log)}, ` +
+    `[${JSON.stringify(name)}, ...process.argv.slice(2)].join(' ') + '\\n')\n` +
+    `process.exitCode = Number(process.env.FAKE_${name.replace(/\W/g, '_').toUpperCase()}_RC ?? 0)\n`
+  writeFileSync(join(repo, 'scripts', 'preflight-node-capabilities.ts'), nodeStub('node-preflight'))
+  writeFileSync(join(repo, 'scripts', 'preflight-provider-canary.mjs'), nodeStub('provider'))
+  const shim = (name: string, body: string) =>
+    writeFileSync(join(bin, name), `#!/bin/sh\n${rec}\n${body}\n`, { mode: 0o755 })
+  shim('npm', 'exit 0')
+  shim('npx', 'exit 0')
+  if (shims.includes('sandbox-dev')) shim('sandbox-dev', 'exec "$@"')
+  if (shims.includes('docker'))
+    shim('docker', '[ "$1" = image ] && echo "${FAKE_IMAGE_HASH:-}"; exit 0')
+  for (const tool of [
+    'bash',
+    'cat',
+    'cut',
+    'dirname',
+    'basename',
+    'mkdir',
+    'sed',
+    'sha256sum',
+    'node',
+  ]) {
+    const which = spawnSync('bash', ['-c', `command -v ${tool}`], {
+      encoding: 'utf8',
+    }).stdout.trim()
+    assert.ok(which, `${tool} on PATH`)
+    symlinkSync(which, join(tools, tool))
+  }
+  const run = (env: Record<string, string>, ...args: string[]) => {
+    rmSync(log, { force: true })
+    const r = spawnSync(join(tools, 'bash'), [join(repo, 'scripts', 'dev-bootstrap.sh'), ...args], {
+      cwd: root,
+      env: { HOME: root, PATH: `${bin}:${tools}`, ...env },
+      encoding: 'utf8',
+      timeout: 20_000,
+    })
+    const calls = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []
+    return { ...r, lines: r.stdout.trim().split('\n'), calls }
+  }
+  return { repo, run }
+}
+
+describe('dev-bootstrap.sh', () => {
+  test('full run, then an idempotent re-run that skips fresh deps + worker image', t => {
+    const fx = bootstrapFixture(t, ['docker', 'sandbox-dev'])
+    const first = fx.run({})
+    assert.equal(first.status, 0, first.stdout + first.stderr)
+    assert.deepEqual(
+      first.lines.map(l => l.replace(/ sec=\d+$/, '')),
+      [
+        'dev-bootstrap: OK step=deps',
+        'dev-bootstrap: OK step=browser',
+        'dev-bootstrap: OK step=image',
+        'dev-bootstrap: OK step=node',
+        'dev-bootstrap: OK step=provider',
+        'dev-bootstrap: DONE ran=5 dry_run=0',
+      ],
+    )
+    assert.deepEqual(first.calls, [
+      'sandbox-dev npm ci --no-audit --no-fund',
+      'npm ci --no-audit --no-fund',
+      'npx --no-install playwright install chromium-headless-shell',
+      'worker-source-hash.sh --print-hash',
+      'docker image inspect -f {{ index .Config.Labels "kovo.worker.source_hash" }} kovo-worker:v4',
+      'worker-source-hash.sh --tag kovo-worker:v4',
+      'node-preflight',
+      'provider',
+    ])
+    const sha = spawnSync('sha256sum', [join(fx.repo, 'package-lock.json')], { encoding: 'utf8' })
+    const stamp = join(fx.repo, 'node_modules', '.kovo-pool-join-lock.sha256')
+    assert.equal(readFileSync(stamp, 'utf8'), `${sha.stdout.split(' ')[0]}\n`)
+
+    const again = fx.run({ FAKE_IMAGE_HASH: 'a'.repeat(40) })
+    assert.equal(again.status, 0, again.stdout + again.stderr)
+    assert.equal(again.lines[0], 'dev-bootstrap: SKIP step=deps reason=lockfile-stamp-fresh')
+    assert.equal(
+      again.lines[2],
+      `dev-bootstrap: SKIP step=image reason=source-hash-fresh image=kovo-worker:v4 hash=${'a'.repeat(12)}`,
+    )
+    assert.equal(again.lines.at(-1), 'dev-bootstrap: DONE ran=3 dry_run=0')
+    assert.ok(!again.calls.some(c => /npm ci|--tag/.test(c)))
+  })
+
+  test('a failing step stops the run with its exit code; later steps never run', t => {
+    const fx = bootstrapFixture(t, ['docker'])
+    const r = fx.run({ FAKE_NODE_PREFLIGHT_RC: '1' })
+    assert.equal(r.status, 1, r.stdout + r.stderr)
+    assert.equal(r.lines.at(-1), 'dev-bootstrap: FAILED step=node rc=1')
+    assert.ok(
+      r.calls.includes('npm ci --ignore-scripts --no-audit --no-fund'),
+      'no sandbox-dev -> scripts off',
+    )
+    assert.ok(!r.calls.some(c => c.startsWith('provider')))
+  })
+
+  test('Docker is required unless --no-docker; --no-docker skips the image and passes it to the node preflight', t => {
+    const fx = bootstrapFixture(t, [])
+    const missing = fx.run({})
+    assert.equal(missing.status, 1)
+    assert.match(
+      missing.lines.at(-1) ?? '',
+      /^dev-bootstrap: FAILED step=image reason=docker-missing /,
+    )
+    const r = fx.run({}, '--no-docker', '--no-provider-canary')
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.ok(r.lines.includes('dev-bootstrap: SKIP step=image reason=--no-docker'))
+    assert.ok(r.lines.includes('dev-bootstrap: SKIP step=provider reason=--no-provider-canary'))
+    assert.ok(r.calls.includes('node-preflight --no-docker'))
+  })
+
+  test('--dry-run plans every pending command and runs none; unknown flags exit 2', t => {
+    const fx = bootstrapFixture(t, ['docker'])
+    const r = fx.run({}, '--dry-run')
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.deepEqual(r.lines, [
+      'dev-bootstrap: PLAN step=deps cmd=npm ci --ignore-scripts --no-audit --no-fund',
+      'dev-bootstrap: PLAN step=browser cmd=npx --no-install playwright install chromium-headless-shell',
+      'dev-bootstrap: PLAN step=image cmd=bash scripts/worker-source-hash.sh --tag kovo-worker:v4',
+      'dev-bootstrap: PLAN step=node cmd=node scripts/preflight-node-capabilities.ts',
+      'dev-bootstrap: PLAN step=provider cmd=node scripts/preflight-provider-canary.mjs',
+      'dev-bootstrap: DONE ran=0 dry_run=1',
+    ])
+    assert.ok(!r.calls.some(c => /npm|npx|--tag|preflight|provider/.test(c)), r.calls.join('\n'))
+    assert.ok(!existsSync(join(fx.repo, 'node_modules')))
+    const bad = fx.run({}, '--bogus')
+    assert.equal(bad.status, 2)
+    assert.match(bad.stderr, /unknown argument: --bogus/)
+  })
+})

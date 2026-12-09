@@ -38,7 +38,12 @@ export const UPPER_BOUND_TIMEOUT_MS = 10 * 60_000
 export const DEATH_MAP_TIMEOUT_MS = 2 * 60_000
 export const GIT_TIMEOUT_MS = 30_000
 export const MAX_REASON_CHARS = 160
-export const DEFAULT_OUT = join(homedir(), '.config', 'kovo', 'shadow-sentinel-scorecard.json')
+/** Default scorecard path: `${KOVO_STATE_DIR:-~/.config/kovo}/shadow-sentinel-scorecard.json`. */
+const defaultOut = (env = process.env) =>
+  join(
+    env.KOVO_STATE_DIR?.trim() || join(homedir(), '.config', 'kovo'),
+    'shadow-sentinel-scorecard.json',
+  )
 
 const USAGE = `usage: node scripts/shadow-warm-farm-sentinel.mjs --farm-dir <dir> --repo <dir> [--runs-dir <dir>]
        [--out <json>] [--once | --watch --interval-sec 60] [--dry-run]`
@@ -77,7 +82,7 @@ export function parseCli(argv) {
     farmDir: resolve(expandHome(values['farm-dir'])),
     repo: resolve(expandHome(values.repo)),
     runsDir: values['runs-dir'] ? resolve(expandHome(values['runs-dir'])) : null,
-    out: resolve(expandHome(values.out ?? DEFAULT_OUT)),
+    out: resolve(expandHome(values.out ?? defaultOut())),
     mode: values.watch ? 'watch' : 'once',
     intervalSec,
     dryRun: values['dry-run'] === true,
