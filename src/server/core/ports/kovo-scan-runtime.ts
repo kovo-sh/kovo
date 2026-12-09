@@ -569,6 +569,8 @@ export interface ExperimentManifest {
   status?: ExperimentStatus
 }
 
+export { LlmBudgetExceededError } from './llm-errors.ts'
+
 /** HTTP status (or `0` for a transport failure) surfaced by the runtime LLM client (host-owned:
  * the priority pool fails over on it and engines classify a worker's upstream outage from it, never from messages). */
 export class LlmUpstreamHttpError extends Error {

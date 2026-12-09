@@ -1,0 +1,227 @@
+/**
+ * In-process execution seam (Council #42 W0-04): ONE engine cell's real `V9Option7ExecutionSeam`, composed through the
+ * SAME production spine `Execution` uses — never a second seam implementation:
+ *
+ *   declared personas + target -> `Store` project / persona vault / approved run (domain schemas, domain defaults)
+ *     -> `composeRun` (run graph: broker, `FindingSink` slot, breaker, wire vault) -> `openRunSession` (grant, custody)
+ *     -> `buildV9LiveSeam` (broker transport, kernel `verifyFinding`, fact log, durable transcript, browser / REPL ports)
+ *
+ * The one difference from a hosted run: persona privilege / tenant / role are the caller's DECLARED configuration. The
+ * session's handle-classified principals (`projectV9Principals`) are replaced by the declared ones before the seam is
+ * built, so the broker's principal tiers, the arm scope and the persona ledger never guess from a handle.
+ *
+ * `dispose()` drains the run session + graph scope (idempotent); every per-cell counter lives on the returned handle.
+ */
+import { randomUUID } from 'node:crypto'
+import { createPersona, newProject, newRun, runCommand } from '../../domain.ts'
+import { createProjectPersona } from '../boundary/custody/vault.ts'
+import { buildV9LiveSeam, type V9Option7ExecutionSeam } from '../engine/index.ts'
+import { splitV9PrincipalScope } from '../engine/live-bootstrap.ts'
+import type { GridPersonaPrincipal, GridPrincipal } from '../engine/proxy-grid.ts'
+import { openRunSession, type RunSession } from '../orchestration/run-session.ts'
+import { createLlmTurnSource } from '../orchestration/run-session-turn-sources.ts'
+import { privateModelProfiles } from '../runtime/llm/model-settings.ts'
+import type { Run, Store } from '../store.ts'
+import { composeRun, type RunComposeDeps } from './compose/compose-run.ts'
+
+/** One declared persona: credentials plus the operator-attested principal metadata (never inferred from `id`). */
+export interface InProcessPersonaConfig {
+  readonly id: string
+  readonly tenantId: string
+  readonly role: string
+  readonly privilegeTier: Exclude<GridPrincipal['privilegeTier'], 'anon'>
+  readonly multiTenant?: boolean
+  readonly authKind: 'bearer' | 'cookie' | 'header'
+  readonly headerName?: string
+  readonly secret: string
+}
+
+/** App-lifetime collaborators the caller composed (`AppRuntime.composeExecutionServices` in a hosted process). */
+export type InProcessServices = Pick<
+  RunComposeDeps,
+  'broker' | 'personaAuth' | 'canaryBroker' | 'browser' | 'backend'
+>
+
+export interface InProcessExecutionSeamOptions {
+  readonly storage: Store
+  readonly services: InProcessServices
+  /** Target origin (the run's ONE approved seed). */
+  readonly target: string
+  readonly environment: 'public' | 'local-lab'
+  /** Operator-approved capability tier of the run (`newRun.capabilityTier`). */
+  readonly capabilityTier: 0 | 1 | 2 | 3
+  readonly goal: string
+  readonly personas: readonly InProcessPersonaConfig[]
+  readonly budgetUsd: number
+  readonly maxDurationMs: number
+  readonly signal: AbortSignal
+}
+
+/** A declared principal as bound into the seam (secret-free). */
+export interface InProcessPrincipalSummary {
+  readonly id: string
+  readonly tenantId: string
+  readonly role: string
+  readonly privilegeTier: GridPrincipal['privilegeTier']
+  readonly multiTenant: boolean
+}
+
+export interface InProcessExecutionSeam {
+  readonly seam: V9Option7ExecutionSeam
+  readonly run: Run
+  readonly principals: readonly InProcessPrincipalSummary[]
+  /** Structured `seam.in_process.*` counters merged over the run graph's `SeamTrace` snapshot. */
+  counters(): Readonly<Record<string, number>>
+  dispose(): Promise<void>
+}
+
+/** Project + vault personas + an approved, scoped run, through the domain schemas (every default is the domain's). */
+function createApprovedRun(opts: InProcessExecutionSeamOptions): Run {
+  const { storage } = opts
+  const project = storage.createProject(
+    newProject.parse({
+      requestId: randomUUID(),
+      name: `in-process-cell-${randomUUID().slice(0, 8)}`,
+      seeds: [opts.target],
+      environment: opts.environment,
+    }),
+  )
+  const seeds = storage.project(project.id).seeds
+  const personaIds = opts.personas.map(
+    p =>
+      createProjectPersona(
+        storage,
+        createPersona.parse({
+          requestId: randomUUID(),
+          projectId: project.id,
+          handle: p.id,
+          roleLabel: p.role,
+          tenantRef: p.tenantId,
+          originAllowlist: seeds,
+          authKind: p.authKind,
+          ...(p.headerName ? { headerName: p.headerName } : {}),
+          secret: p.secret,
+        }),
+      ).id,
+  )
+  const created = storage.createRun(
+    newRun.parse({
+      requestId: randomUUID(),
+      projectId: project.id,
+      goal: opts.goal,
+      capabilityTier: opts.capabilityTier,
+      approvedPersonaIds: personaIds,
+      budgetUsd: opts.budgetUsd,
+    }),
+  )
+  const command = (input: Record<string, unknown>): void =>
+    void storage.command(runCommand.parse({ requestId: randomUUID(), runId: created.id, ...input }))
+  command({ action: 'discover', consent: true })
+  const assetIds = storage.run(created.id).candidates.map(c => c.id)
+  command({
+    action: 'scope',
+    expectedScopeRevision: 0,
+    assetIds,
+    consent: true,
+    approvedPersonaIds: personaIds,
+  })
+  return storage.run(created.id)
+}
+
+/** Declared principals + the live arm scope over them (the shared `splitV9PrincipalScope`, no handle classifier). */
+function declaredPrincipals(
+  personas: readonly InProcessPersonaConfig[],
+  origins: readonly string[],
+): Pick<RunSession, 'principals' | 'scopePolicy'> {
+  const auth: GridPersonaPrincipal[] = personas.map(p => ({
+    id: p.id,
+    tenantId: p.tenantId,
+    role: p.role,
+    privilegeTier: p.privilegeTier,
+    authState: 'active',
+    multiTenant: p.multiTenant ?? false,
+    originAllowlist: [...origins],
+  }))
+  const anon: GridPrincipal = {
+    id: 'anon',
+    tenantId: 'public',
+    role: 'unauthenticated',
+    privilegeTier: 'anon',
+    authState: 'active',
+    multiTenant: false,
+  }
+  const { allowedPrincipalIds, armOnlyPrincipalIds } = splitV9PrincipalScope(auth)
+  return {
+    principals: [anon, ...auth],
+    scopePolicy: {
+      allowedPrincipalIds,
+      ...(armOnlyPrincipalIds.length > 0 ? { armOnlyPrincipalIds } : {}),
+      policyName: 'v9-live-run-scope',
+      stage: 'option7',
+    },
+  }
+}
+
+/** Build one engine cell's real execution seam over a freshly approved in-process run. */
+export async function createInProcessExecutionSeam(
+  opts: InProcessExecutionSeamOptions,
+): Promise<InProcessExecutionSeam> {
+  const run = createApprovedRun(opts)
+  const counters = new Map<string, number>()
+  const bump = (name: string, by = 1): void =>
+    void counters.set(name, (counters.get(name) ?? 0) + by)
+  const { storage, services } = opts
+  const graph = composeRun(
+    {
+      storage,
+      ...services,
+      profiles: privateModelProfiles(storage),
+      signal: opts.signal,
+      maxDurationMs: opts.maxDurationMs,
+      permitted: (r, origin) =>
+        r.candidates.some(c => c.origin === origin && r.approved.includes(c.id)),
+    },
+    run,
+  )
+  const source = createLlmTurnSource()
+  let session: RunSession | null = null
+  try {
+    session = openRunSession(graph, source.prepare(graph, run), source)
+    const declared = declaredPrincipals(opts.personas, session.approvedOrigins)
+    session.personaLedger.registerPrincipals(declared.principals)
+    const bound = Object.create(session, {
+      principals: { value: declared.principals },
+      scopePolicy: { value: declared.scopePolicy },
+    }) as RunSession
+    const seam = buildV9LiveSeam(bound)
+    bump('seam.in_process.cells_bound')
+    bump('seam.in_process.declared_personas', opts.personas.length)
+    const principals = declared.principals.map(p => ({
+      id: p.id,
+      tenantId: p.tenantId,
+      role: p.role,
+      privilegeTier: p.privilegeTier,
+      multiTenant: p.multiTenant,
+    }))
+    const opened = session
+    let disposing: Promise<void> | null = null
+    return {
+      seam,
+      run: opened.run,
+      principals,
+      counters: () => ({ ...graph.trace.snapshot(), ...Object.fromEntries(counters) }),
+      dispose: () =>
+        (disposing ??= opened.dispose().then(report => {
+          bump('seam.in_process.scope_disposed', report.disposed)
+          if (report.errors.length > 0)
+            bump('seam.in_process.scope_dispose_errors', report.errors.length)
+        })),
+    }
+  } catch (err) {
+    // Fail closed: a cell that could not bind releases its run scope before the bind error propagates.
+    const report = await (session ? session.dispose() : graph.scope.drainAndDispose())
+    if (report.errors.length > 0)
+      throw new AggregateError([err, ...report.errors], 'cell bind failed')
+    throw err
+  }
+}
