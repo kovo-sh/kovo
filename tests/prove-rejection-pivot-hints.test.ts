@@ -79,6 +79,7 @@ describe('intra_tenant_rbac: probe_denied_by_target settles before any premise w
         },
         guardAnchors: { kind: 'unavailable', reason: 'test_no_source_repo' },
         scriptGuardAnchor: null,
+        kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
         onCounter: () => undefined,
       },
       exchanges,

@@ -19,6 +19,8 @@
  *                         port (`guardAnchors`: `--guard-anchor`, `kovo.bind({ guardAnchor })` or the auto-resolved
  *                         route guard), both judged inside the host round by the untouched kernel.
  *   - Rejected rounds  -> the run's lead tap (structured codes + host exchange ids only), never only a counter.
+ *   - KIS              -> every host RBAC kernel evaluation persists its Kernel-Input Snapshot (`liveKisSink`, the
+ *                         capsule `verify_finding` writes): the lead tap's `premise_gap` admission replays it.
  *   - Verdict events   -> every final `prove` / `runProofScript` verdict emits ONE `v9.option7.verify_result` event.
  *   - `kovo.ws`        -> the seam's brokered WebSocket transport (`seam.v9WebSocketTransport`); a seam without one
  *                         leaves `kovo.ws` failing closed (`coding_prove.ws.unavailable`).
@@ -58,6 +60,9 @@ import {
   type ProveEvidenceBinding,
 } from '../../verify/coding-prove/prove-host-ports.ts'
 import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-exchange-custody.ts'
+import type { ProveKernelSnapshotPort } from '../../verify/coding-prove/prove-host-core.ts'
+import { liveKernelKisTaps } from '../../verify/adjudicator/v11-claim-adjudicator.ts'
+import { liveKisSink } from '../../verify/replay/live-kis-sink.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
 import { ALL_VERIFY_FINDING_ORACLES } from '../tools/verify-finding.ts'
 import type { HostConfirmedProofReceipt } from './seam-host-receipt.ts'
@@ -113,6 +118,17 @@ function verifyFindingOracleOf(oracle: string): string {
 /** The `verify_finding` family of a rejected proof round (an explicit known mode wins over the route oracle). */
 function rejectionFamilyOf(r: CodingProveRejection): string {
   return r.mode && VERIFY_FINDING_ORACLES.has(r.mode) ? r.mode : verifyFindingOracleOf(r.oracle)
+}
+
+/**
+ * The run's KIS store as the prove host's kernel-snapshot tap: each host RBAC kernel evaluation persists the same
+ * secret-free capsule `verify_finding` writes (`liveKisSink`), so the lead tap's `premise_gap` admission replays it.
+ */
+function seamKernelSnapshotPort(st: SeamKernelState): ProveKernelSnapshotPort {
+  const personas = st.seam.swarmRuntime?.personas
+  if (!personas) return { kind: 'unavailable', reason: 'seam_personas_absent' }
+  const taps = liveKernelKisTaps(() => liveKisSink(st.seam.storage, st.runId), personas)
+  return { kind: 'bound', onRbacKernel: taps.onRbacKernel }
 }
 
 /** The confirming round (round 2, else round 1) of a 2-round proof receipt. */
@@ -228,6 +244,7 @@ export function createSeamKernelPort(
       ? { kind: 'bound', witnesses: filter => ledger.witnesses(filter) }
       : { kind: 'unavailable', reason: 'seam_live_role_denial_ledger_absent' },
     guardAnchors: camGuardAnchorPortOf(st.seam.v9RepoDir ?? null, c => st.bump(c)),
+    kernelSnapshots: seamKernelSnapshotPort(st),
     onCounter: (name, delta) => st.bump(name, delta),
     onRejected: r => tapRoundRejection(st, r),
     sendWebsocket: wsTransport

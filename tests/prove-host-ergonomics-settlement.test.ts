@@ -286,6 +286,7 @@ describe('RBAC: kovo.bind guard anchors and auto-resolved route guards', () => {
         ensureAnonControl: async () => undefined,
         guardAnchors,
         scriptGuardAnchor: over.scriptGuardAnchor ?? null,
+        kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
         onCounter: n => void counters.set(n, (counters.get(n) ?? 0) + 1),
       },
       exchanges(),

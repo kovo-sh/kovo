@@ -34,7 +34,11 @@ import {
   type LiveDynamicDenialWitness,
 } from '../inline/live-dynamic-role-premises.ts'
 import { toRbacExchange } from './prove-exchange-views.ts'
-import type { ProveGuardAnchorPort, ProveGuardAnchorVerdict } from './prove-host-core.ts'
+import type {
+  ProveGuardAnchorPort,
+  ProveGuardAnchorVerdict,
+  ProveKernelSnapshotPort,
+} from './prove-host-core.ts'
 import type { ProveRoleWitnessPort, ProveRoleWitnesses } from './prove-host-ports.ts'
 import { assertNever } from '../../run-status.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -62,6 +66,8 @@ export interface ProveRbacSettlementDeps {
   readonly guardAnchors: ProveGuardAnchorPort
   /** The round's `kovo.bind({ guardAnchor, guardScope })`, else null (`input.guardAnchor` is the CLI spelling). */
   readonly scriptGuardAnchor: ProofScriptGuardAnchor | null
+  /** KIS tap on the kernel evaluation (the lead tap's `premise_gap` admission replays a rejected round from it). */
+  readonly kernelSnapshots: ProveKernelSnapshotPort
   readonly onCounter: (name: string, delta?: number) => void
 }
 
@@ -454,6 +460,8 @@ export async function settleProveIntraTenantRbac(
     ...(readbackField ? { readbackField } : {}),
   }
   const verdict = deps.kernel.evaluateIntraTenantRbac(rbacInput)
+  if (deps.kernelSnapshots.kind === 'bound') deps.kernelSnapshots.onRbacKernel(rbacInput, verdict)
+  else deps.onCounter(`coding_prove.kis_unavailable.${deps.kernelSnapshots.reason}`)
   const resolvedPath = normalizePathTemplate(probe.path)
   if (!verdict.confirmed) {
     const code = machineCode('intra_tenant_rbac_rejected', verdict.rejectedBy)

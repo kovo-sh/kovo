@@ -228,6 +228,7 @@ async function settleIntraTenantRbac(
     ensureAnonControl: (probe: RecordedRoundExchange) => ensureAnonControl(core, state, probe),
     guardAnchors: core.guardAnchors,
     scriptGuardAnchor: state.bindings.guardAnchor ?? null,
+    kernelSnapshots: core.kernelSnapshots,
     onCounter: (name: string, delta?: number) => core.onCounter?.(name, delta),
   }
   const pathTemplate = inferPathTemplate(input, state.exchanges)

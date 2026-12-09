@@ -135,6 +135,7 @@ export async function retestProveScript(
     oobCustody: { kind: 'unavailable', reason: 'gate6_retest_no_oob_broker' },
     // A persisted artifact replays its recorded `rolePremise`; it never re-verifies a source guard anchor.
     guardAnchors: { kind: 'unavailable', reason: 'gate6_retest_replays_recorded_premise' },
+    kernelSnapshots: { kind: 'unavailable', reason: 'gate6_retest_no_kis_store' },
     // A Gate-6 retest replays brokered HTTP only: `kovo.browser` / `kovo.ws` fail closed with these reasons.
     browserPort: { kind: 'unavailable', reason: 'gate6_retest_no_rendered_browser' },
     sendWebsocket: { kind: 'unavailable', reason: 'gate6_retest_no_websocket_transport' },

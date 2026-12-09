@@ -438,6 +438,7 @@ describe('behavioral RBAC privilege order (no role-name cutoff)', () => {
         ensureAnonControl: async () => undefined,
         guardAnchors: { kind: 'unavailable', reason: 'test_no_source_repo' },
         scriptGuardAnchor: null,
+        kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
         onCounter: () => undefined,
       },
       [mk('x1', order[0], 1), mk('x2', order[1], 2, untagged ? undefined : 'probe')],

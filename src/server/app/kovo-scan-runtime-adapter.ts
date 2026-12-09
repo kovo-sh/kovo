@@ -546,6 +546,8 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     evidence: { kind: 'recorded', factLog, recordedIds },
     getRoleDenialWitnesses: { kind: 'bound', witnesses: filter => ledger.witnesses(filter) },
     guardAnchors: camGuardAnchorPortOf(opts.repoDir ?? null, c => bump(c)),
+    // The hosted runtime owns no run store: no Kernel-Input Snapshots (and no review-lead tap) to feed.
+    kernelSnapshots: { kind: 'unavailable', reason: 'hosted_runtime_no_kis_store' },
     kernel,
     ...(opts.proveRoundTimeoutMs !== undefined
       ? { defaultRoundTimeoutMs: opts.proveRoundTimeoutMs }
