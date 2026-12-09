@@ -14,21 +14,26 @@ import {
 } from './v4-tier-helpers.ts'
 
 test('Phase-0 keeps nested route templates out of outgoing HTTP requests', async t => {
+  // The only passive template source left after the JS-scraper purge is a standards wire link: a declared JSON
+  // document names `/api/me`, whose HAL `_links` reveal a nested template. It must never go out as a literal.
   const template = '/api/orgs/:orgId/projects/:projectId'
   const fixture = await startHttpFixture(t, (req, _body, res) => {
+    const json = (body: unknown) =>
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body))
     switch (req.url) {
       case '/':
         res
           .writeHead(200, { 'content-type': 'text/html' })
-          .end('<script src="/client.js"></script>')
+          .end('<link rel="manifest" href="/site.json">')
         break
-      case '/client.js':
-        res.writeHead(200, { 'content-type': 'application/javascript' }).end(`fetch('${template}')`)
+      case '/site.json':
+        json({ userinfo_endpoint: '/api/me', _links: { orgs: { href: '/api/orgs' } } })
+        break
+      case '/api/me':
+        json({ _links: { project: { href: template } } })
         break
       case '/api/orgs':
-        res
-          .writeHead(200, { 'content-type': 'application/json' })
-          .end('[{"id":1},{"id":2},{"id":3}]')
+        json([{ id: 1 }, { id: 2 }, { id: 3 }])
         break
       default:
         res.writeHead(404).end()
@@ -36,7 +41,7 @@ test('Phase-0 keeps nested route templates out of outgoing HTTP requests', async
   })
   const { storage } = makeStore(t, 'kovo-phase0-template-')
   const { runId, run } = await setupApprovedRun(storage, { seeds: [fixture.origin], tier: 2 })
-  const result = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+  await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
     runPhase0Recon({
       storage,
       runId,
@@ -49,24 +54,14 @@ test('Phase-0 keeps nested route templates out of outgoing HTTP requests', async
     }),
   )
 
-  assert.ok(fixture.requests.some(req => req.method === 'GET' && req.url === '/api/orgs'))
-  assert.ok(
-    storage
-      .listEndpoints(runId, { origin: fixture.origin, limit: 200 })
-      .some(endpoint => endpoint.method === 'GET' && endpoint.pathTemplate === template),
-  )
+  for (const path of ['/api/me', '/api/orgs'])
+    assert.ok(
+      fixture.requests.some(req => req.method === 'GET' && req.url === path),
+      `${path} was probed`,
+    )
   assert.deepEqual(
     fixture.requests.filter(req => req.url.split('?')[0]!.includes(':')),
     [],
-  )
-  assert.deepEqual(
-    result.truncations?.find(entry => entry.category === 'template_probe_ids'),
-    {
-      category: 'template_probe_ids',
-      cap: 2,
-      observed: 3,
-      dropped: 1,
-    },
   )
 })
 

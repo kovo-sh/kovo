@@ -203,9 +203,11 @@ describe('startup failures are surfaced, not erased', () => {
     const events = storage.eventsAfter(setup.runId, 0, 500)
     const failed = events.filter(ev => ev.kind === 'phase0.graph_extraction_failed')
     assert.equal(failed.length, 1, 'graph extraction failure must be reported as a structured event')
-    const detail = failed[0]!.detail as { reason?: string; regexFallback?: boolean }
+    const detail = failed[0]!.detail as { reason?: string; sdlOnly?: boolean; regexFallback?: boolean }
     assert.ok(typeof detail.reason === 'string' && detail.reason.length > 0)
-    assert.equal(detail.regexFallback, true)
+    // The regex route scanner fallback is deleted: a failed AST extraction degrades to GraphQL SDL routes only.
+    assert.equal(detail.sdlOnly, true)
+    assert.equal(detail.regexFallback, undefined)
     const slices = events.find(ev => ev.kind === 'phase0.code_slices')
     assert.ok(slices, 'code slice telemetry is still emitted')
     assert.equal((slices.detail as { graph_extraction_failed?: boolean }).graph_extraction_failed, true)

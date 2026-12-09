@@ -97,14 +97,14 @@ async function fixture(t: TestContext, handler: Parameters<typeof startHttpFixtu
       }
     }
 
-    return { surface, wire, expectOperation }
+    return { surface, wire, candidates, expectOperation }
   }
 
   return { ...server, runtime, project }
 }
 
 describe('Phase-0 app-shape golden harvest', { concurrency: true, timeout: 3_000 }, () => {
-  test('classic SSR discovers protected navigation and CSRF forms', async t => {
+  test('classic SSR keeps captured protected navigation and leaves HTML forms to the navigator', async t => {
     const asset = '/assets/account.css'
     const { origin, runtime, project, requests } = await fixture(t, (req, _body, res) => {
       if (req.url === '/') {
@@ -130,21 +130,22 @@ describe('Phase-0 app-shape golden harvest', { concurrency: true, timeout: 3_000
     })
 
     assert.equal((await runtime.broker.send('owner', { method: 'GET', url: origin })).status, 200)
-    for (const path of [asset, `${asset}?v=2`]) {
+    for (const path of ['/account/profile', asset, `${asset}?v=2`]) {
       assert.equal(
         (await runtime.broker.send('owner', { method: 'GET', url: `${origin}${path}` })).status,
         200,
       )
     }
-    const { wire, expectOperation } = await project([asset])
+    const { wire, candidates, expectOperation } = await project([asset])
     assert.ok(requests.some(req => req.url === '/' && req.headers.cookie === `session=${SESSION}`))
     assert.equal(wire.filter(row => row.pathTemplate === asset).length, 1)
     assert.ok(
       requests.every(req => req.url !== '/account/preferences'),
-      'the form was discovered passively',
+      'the form is never submitted by recon',
     )
-    expectOperation('GET /account/profile', 'rest', true)
-    expectOperation('POST /account/preferences', 'rest', true)
+    expectOperation('GET /account/profile', 'rest')
+    // No HTML scraping on the host: form actions are the LLM navigator's to find, not a passive frontier species.
+    assert.equal(candidates.has('POST /account/preferences'), false)
   })
 
   test('single-endpoint GraphQL retains two operation keys', async t => {
@@ -262,7 +263,7 @@ describe('Phase-0 app-shape golden harvest', { concurrency: true, timeout: 3_000
     const [, harvested] = await Promise.all([
       get(tarpit).then(response => assert.equal(response.status, 200)),
       tarpitStarted.promise.then(async () => {
-        const fetched = await Promise.all(['/', script, css, icon].map(get))
+        const fetched = await Promise.all(['/', script, css, icon, records].map(get))
         assert.ok(fetched.every(response => response.status === 200))
         return project([script, css, icon])
       }),
@@ -275,7 +276,7 @@ describe('Phase-0 app-shape golden harvest', { concurrency: true, timeout: 3_000
         `${asset} reached the filter input`,
       )
     }
-    expectOperation(`GET ${records}`, 'rest', true)
+    expectOperation(`GET ${records}`, 'rest')
     assert.equal((await get(records)).status, 200)
   })
 })
