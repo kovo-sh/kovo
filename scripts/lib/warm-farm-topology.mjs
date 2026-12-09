@@ -22,7 +22,8 @@ import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { DEFAULT_POOL, PoolConfigError, loadPoolConfig } from '../pool-scheduler.mjs'
+import { DEFAULT_POOL } from './pool-profiles.mjs'
+import { PoolConfigError, loadPoolConfig } from './pool-registry.mts'
 
 export const TOPOLOGY_SCHEMA = 'warm-farm-topology/v1'
 const NODE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/
@@ -51,7 +52,7 @@ const deepFreeze = obj => {
  * Fallback topology over the compute-pool registry (pool-scheduler `loadPoolConfig` shape): every non-local,
  * non-interactive node, in registry order. Apps pinned to a node absent from the pool stay unpinned.
  */
-export function fallbackTopology(poolNodes, where = 'warm-farm-topology fallback') {
+function fallbackTopology(poolNodes, where = 'warm-farm-topology fallback') {
   const headless = poolNodes.filter(n => !n.local && !n.interactive).map(n => n.name)
   return parseTopology(
     {

@@ -36,7 +36,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { loadPoolConfig } from '../pool-scheduler.mjs'
+import { loadPoolConfig } from './pool-registry.mts'
 
 export const WORKERS_SLICE = 'kovo-workers.slice'
 export const DEFAULT_WORKER_MEM_MAX = '12G'
@@ -85,7 +85,7 @@ function hermeticTest(env) {
 
 /**
  * Node role from `KOVO_POOL_NODE` (set on pool-placed jobs) looked up in the pool registry (default: the
- * live compute-pool registry, pool-scheduler `loadPoolConfig({ env })`, read only when `KOVO_POOL_NODE` is set,
+ * live compute-pool registry, pool-registry.mts `loadPoolConfig({ env })`, read only when `KOVO_POOL_NODE` is set,
  * so a node enrolled by scripts/pool-join.sh gets headless caps; a malformed registry throws PoolConfigError):
  * `interactive` (or `local` with `interactive` unset) -> 'local', else 'headless'. Unknown/unset -> 'local'.
  */
