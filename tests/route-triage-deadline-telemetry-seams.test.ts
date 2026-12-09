@@ -88,7 +88,7 @@ function seededBinding() {
     } as unknown as HostFactLog,
     bump: () => {},
   })
-  binding.seedFromProjection({ dir, routeIr: {}, sourceModules: null })
+  binding.seedFromProjection({ dir, routeIr: {}, sourceModules: null }, { templates: [] })
   // The deterministic floor already spent one rejected attempt on the authenticated family (structural demotion).
   const rejected = {
     confirmed: false,

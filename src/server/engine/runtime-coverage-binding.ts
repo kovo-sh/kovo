@@ -4,8 +4,9 @@
  *
  * Owns the run's `HostCoverageLedger` (which owns the single replay-proof `BlackBoxSaturationEstimator`) and its
  * `HostCompletionGate`, and feeds them passively from the host ports — no engine ceremony:
- *   - seeds   projected `route-ir.json` / `sink-hypotheses.json` / `source-modules.json` (white-box) after every
- *             `projectSurface`, or a prior `exportSnapshot()` for `--resume-run`;
+ *   - seeds   projected `route-ir.json` / `sink-hypotheses.json` / `source-modules.json` (white-box) and every
+ *             multiplexed (`#<protocol>:<opId>`) projected wire template after every `projectSurface`, or a prior
+ *             `exportSnapshot()` for `--resume-run`;
  *   - C39-E3  every broker hop and attached-page navigation is mined by `extractResponseDiscoveryEdges`;
  *   - C39-E4  every `kernel.prove` / proof-script verdict is classified (`classifyProveOutcome`) and settled on the
  *             exact attempt signature of its decisive host-recorded exchange;
@@ -16,6 +17,7 @@
 import { readFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import type { CoverageLedgerSnapshot, CoverageSummary } from '../core/coverage/coverage-summary.ts'
+import { impactTier, type CoverageSurface } from '../core/coverage/coverage-summary.ts'
 import {
   HostCompletionGate,
   HostCoverageLedger,
@@ -27,6 +29,7 @@ import {
   type SinkSurfaceSeed,
 } from '../core/coverage/host-coverage-ledger.ts'
 import type { FamilyRankSink } from '../core/coverage/llm-route-triage.ts'
+import { operationProtocolOpId, SAFE_METHODS } from '../core/coverage/obligation-priority.ts'
 import type { ProveOutcomeEvidence } from '../core/coverage/prove-outcome-classifier.ts'
 import type { SourceModuleRank } from '../core/coverage/source-map-frontier.ts'
 import type {
@@ -35,6 +38,7 @@ import type {
   ProofScriptOutcome,
   RuntimeCoveragePort,
   RuntimeSandboxPort,
+  RuntimeSurfaceSnapshot,
   RuntimeWireTemplate,
 } from '../core/ports/kovo-scan-runtime.ts'
 import { splitLeadOperationKey } from '../core/url/lead-operation-key.ts'
@@ -44,7 +48,11 @@ import {
   type ResponseExchange,
 } from '../discovery/blackbox/response-frontier-extractor.ts'
 import type { HostExchangeFact, HostFactLog } from '../host-fact-log.ts'
-import { withOperationSuffix } from '../protocol/operation-key.ts'
+import {
+  protocolOpIdOf,
+  splitOperationSuffix,
+  withOperationSuffix,
+} from '../protocol/operation-key.ts'
 import { resolveOracleRoute, tenancyRouteForMethod } from '../verify/coding-prove/index.ts'
 import { ANONYMOUS_PERSONA } from '../verify/coding-prove/persona-aliases.ts'
 
@@ -75,8 +83,14 @@ export interface RuntimeCoverageDeps {
 
 export interface RuntimeCoverageBinding {
   readonly port: HostedRuntimeCoveragePort
-  /** Seed the ledger from the projected `/surface/` static layers; returns the projection unchanged. */
-  seedFromProjection<R extends CoverageProjectionSeed>(result: R): R
+  /**
+   * Seed the ledger from the projected `/surface/` static layers plus the read-back snapshot's multiplexed wire
+   * templates (`null` = the projection is unreadable: fail closed); returns the projection unchanged.
+   */
+  seedFromProjection<R extends CoverageProjectionSeed>(
+    result: R,
+    snapshot: Pick<RuntimeSurfaceSnapshot, 'templates'> | null,
+  ): R
   /** C39-E3: mine one observed response for discovery edges. */
   observeExchange(exchange: ResponseExchange): void
   /** C39-E4: settle every `kernel.prove` verdict on its last (by fact-log seq) evidence exchange. */
@@ -173,6 +187,21 @@ const moduleSeed = (m: unknown): SourceModuleRank => ({
   walkTier: field(m, 'walkTier', isWalkTier, 'source-modules.json'),
 })
 
+/**
+ * Ledger path of a wire template: concrete ids collapse through the canonical normalizer and a canonical protocol opId
+ * attaches exactly as an attempt signature keys the live exchange (`withOperationSuffix`), so a prove settles on the
+ * seeded obligation; a non-canonical multiplexed opId (`#action:<export>`) is kept verbatim.
+ */
+export function ledgerTemplatePath(t: RuntimeWireTemplate): string {
+  const path = normalizeRouteTemplate(splitOperationSuffix(t.pathTemplate).path)
+  const opId = operationProtocolOpId(t.pathTemplate, t.opId)
+  if (!opId) return path
+  return protocolOpIdOf(opId) ? withOperationSuffix(path, opId) : `${path}#${opId}`
+}
+
+const ledgerOperation = (t: RuntimeWireTemplate): string =>
+  `${t.method.trim().toUpperCase()} ${ledgerTemplatePath(t)}`
+
 // ---- attempt signatures -----------------------------------------------------------------------------------------
 
 const headerValue = (headers: Readonly<Record<string, string>>, name: string): string =>
@@ -265,17 +294,21 @@ function shellReadPaths(command: string, cwd?: string): string[] {
  * The ledger's open frontier (`pending` + `blocked`) as one wire template per distinct operation, so engines rank and
  * project the full host-seeded surface (route IR, sink hypotheses, black-box response edges), not only the captured
  * wire. An operation-suffixed path (`#next-action:<id>`, `#action:<export>`, `#gql:…`) keeps its exact key as `opId`.
+ * Operations `wire` (the engine's vault / `/surface/` rows) already carries — compared in ledger-key form, so a
+ * concrete-id wire row covers its normalized ledger row — are not re-emitted as id-normalized duplicates.
  */
 export function coverageFrontierTemplates(
   coverage: Pick<RuntimeCoveragePort, 'frontier'> | undefined,
+  wire: readonly RuntimeWireTemplate[],
 ): RuntimeWireTemplate[] {
   if (coverage === undefined) return []
   const { pending, blocked } = coverage.frontier()
+  const wired = new Set(wire.map(ledgerOperation))
   const byOp = new Map<string, RuntimeWireTemplate>()
   for (const o of [...pending, ...blocked]) {
     const method = o.method.toUpperCase()
     const key = `${method} ${o.pathTemplate}`
-    if (byOp.has(key)) continue
+    if (byOp.has(key) || wired.has(ledgerOperation(o))) continue
     byOp.set(key, {
       method,
       pathTemplate: o.pathTemplate,
@@ -314,6 +347,51 @@ export function createRuntimeCoverageBinding(deps: RuntimeCoverageDeps): Runtime
     bump('coverage.prove_outcomes_classified')
     bump(`coverage.prove_outcome.${settled.outcome}`)
   }
+  /**
+   * One obligation per (multiplexed wire operation, structural oracle family, actor) through the ledger's idempotent
+   * `register`, tiered by the same `impactTier` facts as every other seed (no handler / guard chain is known).
+   */
+  const seedWireTemplates = (templates: readonly RuntimeWireTemplate[]): number => {
+    let seeded = 0
+    for (const t of templates) {
+      if (!operationProtocolOpId(t.pathTemplate, t.opId)) continue // REST rows: route IR / response edges
+      const pathTemplate = ledgerTemplatePath(t)
+      const method = t.method.trim().toUpperCase()
+      const surface: CoverageSurface = {
+        origin: deps.origin,
+        method,
+        pathTemplate,
+        paramOrBodyShapeHash: paramShapeHash([]),
+        handlerRef: null,
+        guarded: false,
+        callerControlledInput: false,
+      }
+      const stateChanging = !SAFE_METHODS.has(method)
+      for (const oracleFamily of ports.oracleFamiliesFor(surface)) {
+        for (const actor of ports.actors) {
+          const facts = {
+            stateChanging,
+            sinkBound: false,
+            guarded: false,
+            callerControlledInput: false,
+          }
+          ledger.register(
+            {
+              origin: deps.origin,
+              method,
+              pathTemplate,
+              actorRole: actor.role,
+              oracleFamily,
+              paramOrBodyShapeHash: surface.paramOrBodyShapeHash,
+            },
+            impactTier({ ...facts, actorAuthenticated: actor.authenticated }),
+          )
+        }
+      }
+      seeded += 1
+    }
+    return seeded
+  }
   const inspect = (path: string): void => {
     if (ledger.recordSourceInspection(path)) bump('coverage.source_modules_inspected')
   }
@@ -336,7 +414,7 @@ export function createRuntimeCoverageBinding(deps: RuntimeCoverageDeps): Runtime
 
   return {
     port,
-    seedFromProjection(result) {
+    seedFromProjection(result, snapshot) {
       if (result.routeIr !== null) {
         const routes = surfaceRows(result.dir, 'route-ir.json', 'records').map(routeSeed)
         bump('coverage.seeded.route_ir', ledger.seedRouteIr(deps.origin, routes))
@@ -347,6 +425,9 @@ export function createRuntimeCoverageBinding(deps: RuntimeCoverageDeps): Runtime
         const modules = surfaceRows(result.dir, 'source-modules.json', 'modules').map(moduleSeed)
         bump('coverage.seeded.source_modules', ledger.seedSourceModules(modules))
       }
+      if (snapshot === null)
+        throw new Error('coverage seed: projected /surface/ snapshot is unreadable')
+      bump('coverage.seeded.wire_templates', seedWireTemplates(snapshot.templates))
       return result
     },
     observeExchange(exchange) {

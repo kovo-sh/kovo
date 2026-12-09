@@ -134,7 +134,7 @@ function seededCoverage(
     factLog,
     bump: (name, delta = 1) => void (counters[name] = (counters[name] ?? 0) + delta),
   })
-  binding.seedFromProjection({ dir, routeIr: {}, sourceModules: null })
+  binding.seedFromProjection({ dir, routeIr: {}, sourceModules: null }, { templates: [] })
   binding.observeExchange({
     url: `${ORIGIN}${LIVE_PAGE}`,
     method: 'GET',
@@ -329,7 +329,7 @@ describe('surface frontier operation parity', () => {
       },
       coverage: binding.port,
     } as unknown as SeederRuntime & KovoScanRuntime
-    assert.ok(coverageFrontierTemplates(rt.coverage).some(t => t.opId === `POST ${actionPath}`))
+    assert.ok(coverageFrontierTemplates(rt.coverage, []).some(t => t.opId === `POST ${actionPath}`))
     const seeded = seedSurface(rt)
     const ops = seeded.packets.flatMap(p => p.ops)
     const action = ops.find(o => o.opId === `POST ${actionPath}`)

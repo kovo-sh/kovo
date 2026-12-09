@@ -375,7 +375,8 @@ function foldSurface(rt: SeederRuntime): {
   readonly staticAssets: number
 } {
   const folder = new OpFolder()
-  for (const t of rt.vault.listTemplates()) folder.add(t.method, t.pathTemplate, t.opId, ['vault'])
+  const vault = rt.vault.listTemplates()
+  for (const t of vault) folder.add(t.method, t.pathTemplate, t.opId, ['vault'])
   const snapshot = rt.surface.read()
   for (const t of snapshot?.templates ?? []) {
     folder.add(t.method, t.pathTemplate, t.opId, t.sources, t.personas2xx)
@@ -383,7 +384,10 @@ function foldSurface(rt: SeederRuntime): {
   for (const r of snapshot?.testRoutes ?? []) {
     folder.add(r.method, r.path, undefined, ['test_route'], r.live2xxPersonas)
   }
-  for (const t of coverageFrontierTemplates(rt.coverage)) {
+  for (const t of coverageFrontierTemplates(rt.coverage, [
+    ...vault,
+    ...(snapshot?.templates ?? []),
+  ])) {
     folder.add(t.method, t.pathTemplate, t.opId, ['coverage_frontier'])
   }
   let unmatchedDenials = 0

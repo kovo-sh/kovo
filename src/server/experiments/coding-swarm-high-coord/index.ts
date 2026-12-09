@@ -118,9 +118,11 @@ function surfaceTemplates(rt: HighCoordRuntime): ProjectedTemplate[] {
     const merged = [...new Set([...(prev?.personas2xx ?? []), ...personas2xx])]
     byOp.set(key, { ...(prev ?? t), personas2xx: merged })
   }
-  for (const t of rt.vault.listTemplates()) add(t, [])
-  for (const t of rt.surface.read()?.templates ?? []) add(t, t.personas2xx)
-  for (const t of coverageFrontierTemplates(rt.coverage)) add(t, [])
+  const vault = rt.vault.listTemplates()
+  const surface = rt.surface.read()?.templates ?? []
+  for (const t of vault) add(t, [])
+  for (const t of surface) add(t, t.personas2xx)
+  for (const t of coverageFrontierTemplates(rt.coverage, [...vault, ...surface])) add(t, [])
   return [...byOp.values()]
 }
 
