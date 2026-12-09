@@ -59,6 +59,7 @@ import {
   snapshotPreflightDataDir,
 } from './lib/recall-canary-collect.mjs'
 import { parseCellResultV1 } from './lib/harness-contracts.mts'
+import { canaryFairnessFromRace } from './lib/recall-canary-fairness.mts'
 import { ENGINE_ALIASES, resolveEngineAlias } from './lib/swarm-engine-aliases.ts'
 import { DEFAULT_REMOTE_REPO_DIR, remotePathExpr, shellQuote } from './pool-scheduler.mjs'
 
@@ -656,6 +657,7 @@ export async function runCanary(plan, deps = defaultCanaryDeps()) {
     failures: [],
     warnings: [],
     top_rejected_attempts: [],
+    fairness: null,
   }
   report.providerPreflight = null
   if (plan.cassetteFlag !== '--playback-cassettes') {
@@ -695,6 +697,7 @@ export async function runCanary(plan, deps = defaultCanaryDeps()) {
     })
     return report
   }
+  report.fairness = canaryFairnessFromRace(raceDoc)
   let telemetry = null
   try {
     telemetry = await deps.collect(plan)

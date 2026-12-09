@@ -579,6 +579,81 @@ describe('runCanary (injected steps)', () => {
       ['telemetry_unavailable'],
     )
   })
+
+  it('fairness: scorecard violations + codes propagate; raw redirect URLs never reach the report', async () => {
+    const redirect = 'http://127.0.0.1:9/setup?token=abc'
+    const liveness = { ok: false, code: '302', redirect, reason: 'redirect to setup' }
+    const violations = [
+      {
+        code: 'TARGET_LIVENESS_LOST',
+        engineId: 'eng-a',
+        target: 't',
+        host: 'h1',
+        detail: 'liveness 302',
+      },
+      {
+        code: 'TARGET_LIVENESS_LOST',
+        engineId: 'eng-a',
+        target: 't-clean',
+        host: 'h1',
+        detail: 'liveness 302',
+      },
+      {
+        code: 'TWIN_CELL_FAILED',
+        engineId: 'eng-a',
+        target: 't-clean',
+        host: 'h1',
+        detail: 'cell failed',
+      },
+    ]
+    const doc = {
+      verdict: 'INCONCLUSIVE',
+      reason: 'fairness violations: TARGET_LIVENESS_LOST, TWIN_CELL_FAILED',
+      violations,
+      records: race.records.map(r => ({ ...r, target: 't', host: 'h1', liveness })),
+    }
+    const r = await rc.runCanary(planFor(), deps({ readRace: () => doc }))
+    assert.equal(r.fairness.kind, 'scorecard')
+    assert.equal(r.fairness.verdict, 'INCONCLUSIVE')
+    assert.equal(r.fairness.reason, doc.reason)
+    assert.deepEqual(r.fairness.codes, ['TARGET_LIVENESS_LOST', 'TWIN_CELL_FAILED'])
+    assert.deepEqual(r.fairness.violations, violations)
+    assert.equal(r.fairness.cells.length, 2)
+    assert.deepEqual(r.fairness.cells[0], {
+      engineId: 'eng-a',
+      target: 't',
+      role: 'vuln',
+      host: 'h1',
+      failed: false,
+      infra: null,
+      liveness: { ok: false, code: '302', reason: 'redirect to setup', redirected: true },
+    })
+    assert.equal(JSON.stringify(r).includes(redirect), false)
+    assert.equal(JSON.stringify(r).includes('token=abc'), false)
+  })
+
+  it('fairness: a scorecard without violations[] is unavailable, never "no violations"', async () => {
+    const r = await rc.runCanary(planFor(), deps())
+    assert.deepEqual(r.fairness, {
+      kind: 'unavailable',
+      reason: 'race_scorecard_missing_violations',
+    })
+    const bad = { ...race, violations: [{ engineId: 'eng-a' }] }
+    const rb = await rc.runCanary(planFor(), deps({ readRace: () => bad }))
+    assert.deepEqual(rb.fairness, {
+      kind: 'unavailable',
+      reason: 'race_scorecard_missing_violations',
+    })
+  })
+
+  it('fairness: a red preflight leaves fairness null (no race, no scorecard)', async () => {
+    const r = await rc.runCanary(
+      planFor(),
+      deps({ preflight: async () => ({ code: 1, stdout: '' }) }),
+    )
+    assert.equal(r.failures[0].reason, 'preflight_failed')
+    assert.equal(r.fairness, null)
+  })
 })
 
 describe('CLI --dry-run', () => {
@@ -1044,7 +1119,9 @@ const records = at('--engines').split(',').flatMap(engineId => [
   { engineId, role: 'vuln', failed: false, result: { confirmedCount: 1, spendUsd: 0.02, kernel: { prove_calls: 1 } } },
   { engineId, role: 'twin', failed: false, result: { confirmedCount: 0, spendUsd: 0.01, kernel: { prove_calls: 1 } } },
 ])
-writeFileSync(at('--out'), JSON.stringify({ records }))
+const liveness = { ok: true, code: '302', redirect: 'http://127.0.0.1:1/login' }
+const cells = records.map(r => ({ ...r, liveness }))
+writeFileSync(at('--out'), JSON.stringify({ verdict: 'NO_WINNER', reason: 'stub', violations: [], records: cells }))
 `
 
 describe('recall-canary real process: --engine fast canary + target manifest header', () => {
@@ -1222,6 +1299,10 @@ describe('recall-canary real process: --engine fast canary + target manifest hea
     assert.deepEqual(report.failures, [])
     assert.equal(report.providerPreflight.verdict, 'PASS')
     assert.equal(report.targetManifest, null)
+    assert.equal(report.fairness.kind, 'scorecard')
+    assert.deepEqual(report.fairness.codes, [])
+    assert.equal(report.fairness.cells[0].liveness.redirected, true)
+    assert.equal(JSON.stringify(report).includes('127.0.0.1:1/login'), false)
   })
 
   it('a KOVO_FOUNDRY_DIR target manifest is printed as the header and embedded in canary.json', () => {
