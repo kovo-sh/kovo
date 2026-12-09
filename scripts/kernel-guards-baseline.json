@@ -6,7 +6,7 @@
     "maxFileBytes": 45056
   },
   "totals": {
-    "totalBytes": 2951880,
+    "totalBytes": 2952039,
     "overMaxFileBytes": 11,
     "over160CharLines": 473,
     "is2xxCopies": 0,
@@ -217,7 +217,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/kernel/oracles/conservation.ts": {
-      "bytes": 15806,
+      "bytes": 15965,
       "longLines": 0,
       "maxLineLength": 155,
       "is2xxCopies": 0,
