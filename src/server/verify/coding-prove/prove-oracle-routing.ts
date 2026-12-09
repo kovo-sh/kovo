@@ -114,19 +114,18 @@ const ORACLE_ROUTES: readonly ProveOracleRoute[] = Object.freeze([
     canonical: 'header_contract',
     settlement: 'header_contract',
     aliases: ['cors_credentialed_read', 'cors', 'open_redirect'],
-    defaultMode: 'cors_credentialed_read',
     readOnly: true,
     kernelVulnClass: 'open_redirect',
     note:
       "role:'variant' + role:'control' on one surface: CORS = credentialed read sending kovo.mint('corsCanaryOrigin') " +
-      'as Origin vs an anonymous control; open_redirect = 3xx to kovo.mint(\'redirectCanary\') vs a benign control.',
+      "as Origin vs an anonymous control; open_redirect = 3xx to kovo.mint('redirectCanary') vs a benign control.",
   },
   {
     canonical: 'missing_authentication',
     settlement: 'missing_authentication',
     aliases: [],
     readOnly: false,
-    kernelVulnClass: 'missing_authentication',
+    kernelVulnClass: 'auth_bypass',
     note:
       "CWE-306: an authenticated role:'control' 2xx and a credential-free anonymous role:'probe' 2xx on the same " +
       'mutating route minting a fresh id, plus an anonymous 401/403 on a sibling route in the same namespace.',
@@ -136,7 +135,7 @@ const ORACLE_ROUTES: readonly ProveOracleRoute[] = Object.freeze([
     settlement: 'signed_url_upload_policy',
     aliases: [],
     readOnly: false,
-    kernelVulnClass: 'signed_url_upload_policy',
+    kernelVulnClass: 'signed_url_mint',
     note:
       "The role:'probe' 2xx JSON mint of an upload URL; kovo.args.handler (source handler witness) and " +
       'kovo.args.mintedUrl name the white-box premise and the minted URL the kernel re-checks for size bounds.',

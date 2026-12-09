@@ -409,7 +409,8 @@ export function roundMintApi(
       return Object.freeze({ path: rec.path, dir: rec.dir, nonce: rec.nonce })
     }
     if (kind === 'fsSnapshot') return snapshotFsSentinel(state)
-    if (kind === 'corsCanaryOrigin' || kind === 'redirectCanary') return mintCanaryOrigin(state, kind)
+    if (kind === 'corsCanaryOrigin' || kind === 'redirectCanary')
+      return mintCanaryOrigin(state, kind)
     if (kind === 'oobCanary') {
       // A bound broker substitutes `oobCanary` to its real callback URL / inert token (see `OOB_MINT_USAGE`).
       const carrier = oobMintCarrierOf(mintOpts)
