@@ -188,6 +188,47 @@ describe('extractDeclaredRouteIR', () => {
     assert.equal(report.unresolvedEntrypoints, 0)
   })
 
+  it('mounts every pathTemplate under the declared servers[].url path / Swagger 2 basePath', () => {
+    const spec = (head: Record<string, unknown>, path: string): string =>
+      JSON.stringify({ ...head, paths: { [path]: { get: { responses: {} } } } })
+    const mem = extractDeclaredRouteIR({
+      source: {
+        kind: 'files',
+        files: new Map([
+          [
+            'oas3-relative.json',
+            spec({ openapi: '3.0.3', servers: [{ url: '/api/v1/' }] }, '/users/{id}'),
+          ],
+          [
+            'oas3-absolute.json',
+            spec({ openapi: '3.1.0', servers: [{ url: 'https://example.com/api/v2' }] }, '/orgs'),
+          ],
+          [
+            'oas3-root.json',
+            spec({ openapi: '3.0.0', servers: [{ url: 'https://example.com/' }] }, '/health'),
+          ],
+          [
+            'oas3-templated.json',
+            spec({ openapi: '3.0.0', servers: [{ url: '{scheme}://h/x' }] }, '/raw'),
+          ],
+          ['swagger2.json', spec({ swagger: '2.0', basePath: '/api' }, '/items/{itemId}')],
+        ]),
+      },
+      signal: null,
+    })
+    assert.deepEqual(mem.records.map(rec => `${rec.pathTemplate}@${rec.sourceFile}`).sort(), [
+      '/api/items/:itemId@swagger2.json',
+      '/api/v1/users/:id@oas3-relative.json',
+      '/api/v2/orgs@oas3-absolute.json',
+      '/health@oas3-root.json',
+      '/raw@oas3-templated.json',
+    ])
+    const users = mem.records.find(rec => rec.sourceFile === 'oas3-relative.json')
+    assert.equal(users?.opKey, 'http:GET /api/v1/users/:id')
+    assert.deepEqual(users?.paramSlots, [{ name: 'id', location: 'path' }])
+    assert.equal(users?.line, 1, 'line anchor still resolves the raw `paths` key')
+  })
+
   it('fails closed on an aborted run signal', () => {
     using r = repo({ 'openapi.json': OPENAPI_JSON })
     const ac = new AbortController()

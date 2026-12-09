@@ -20,33 +20,7 @@ import {
   type TolerantOpenApiOperation,
 } from './surface-catalog.ts'
 import { parseJsonOrYaml } from './surface-parsers.ts'
-
-/** Deployment path prefix every documented path is mounted under (empty when none). */
-function resolveOpenApiBasePrefix(doc: Record<string, unknown>, origin: string): string {
-  // OpenAPI `servers[].url` / Swagger 2 `basePath` may carry a deployment prefix.
-  let basePrefix = ''
-  if (Array.isArray(doc.servers) && doc.servers.length > 0) {
-    const first = doc.servers[0]
-    if (first && typeof first === 'object') {
-      const rawUrl = (first as Record<string, unknown>).url
-      if (typeof rawUrl === 'string' && !rawUrl.includes('{')) {
-        try {
-          const pathname = rawUrl.startsWith('/') ? rawUrl : new URL(rawUrl, origin).pathname
-          basePrefix = pathname === '/' ? '' : pathname.replace(/\/+$/, '')
-        } catch {
-          /* ignore malformed server url */
-        }
-      }
-    }
-  } else if (
-    typeof doc.basePath === 'string' &&
-    doc.basePath.startsWith('/') &&
-    doc.basePath !== '/'
-  ) {
-    basePrefix = doc.basePath.replace(/\/+$/, '')
-  }
-  return basePrefix
-}
+import { joinOpenApiBasePrefix, resolveOpenApiBasePrefix } from '../../graph/world-graph-openapi.ts'
 
 /** Document-level state and helpers shared by every operation of one parsed OpenAPI document. */
 interface OpenApiOperationContext {
@@ -376,10 +350,7 @@ export function parseOpenApiDoc(
   for (const [rawPath, rawPathItem] of Object.entries(pathsObj as Record<string, unknown>)) {
     const pathItem = resolveNode(rawPathItem)
     if (!pathItem || hasUnexpandedJsTemplateArtifact(rawPath)) continue
-    let leading = rawPath.startsWith('/') ? rawPath : `/${rawPath}`
-    if (basePrefix && leading !== basePrefix && !leading.startsWith(`${basePrefix}/`)) {
-      leading = `${basePrefix}${leading}`
-    }
+    const leading = joinOpenApiBasePrefix(basePrefix, rawPath)
     // Preserve OpenAPI {param} placeholders while still collapsing raw literal IDs if any appear
     const pathTemplate = leading.includes('{')
       ? leading.split('?')[0].replace(/\/{2,}/g, '/')

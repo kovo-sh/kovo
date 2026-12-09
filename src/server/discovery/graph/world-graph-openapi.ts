@@ -379,9 +379,38 @@ function parseSpecOperations(
   return ops
 }
 
+/** Resolution base for relative `servers[].url` values when no deployment origin is known (repo-declared specs). */
+const ORIGINLESS_SERVER_BASE = 'http://openapi.invalid/'
+
+const trimBasePrefix = (path: string): string => path.replace(/\/{2,}/g, '/').replace(/\/+$/, '')
+
+/**
+ * Deployment path prefix every documented path is mounted under (`''` when none): the path of the first OpenAPI 3
+ * `servers[].url` (relative or absolute), else the Swagger 2 `basePath`. Templated (`{var}`) or unparseable server
+ * URLs yield no prefix. `origin` is the document's deployment origin when known, `null` for repo-declared documents.
+ */
+export function resolveOpenApiBasePrefix(doc: Record<string, unknown>, origin: string | null): string {
+  if (Array.isArray(doc.servers) && doc.servers.length > 0) {
+    const rawUrl = asRecord(doc.servers[0])?.url
+    const base = origin !== null && URL.canParse(origin) ? origin : ORIGINLESS_SERVER_BASE
+    if (typeof rawUrl !== 'string' || rawUrl.includes('{') || !URL.canParse(rawUrl, base)) return ''
+    return trimBasePrefix(new URL(rawUrl, base).pathname)
+  }
+  return typeof doc.basePath === 'string' && doc.basePath.startsWith('/') ? trimBasePrefix(doc.basePath) : ''
+}
+
+/** Mount a declared `paths` key under `basePrefix` (single slash; keys already carrying the prefix are kept). */
+export function joinOpenApiBasePrefix(basePrefix: string, rawPath: string): string {
+  const leading = rawPath.startsWith('/') ? rawPath : `/${rawPath}`
+  if (!basePrefix || leading === basePrefix || leading.startsWith(`${basePrefix}/`)) return leading
+  return `${basePrefix}${leading}`
+}
+
 /** One operation a repo-declared OpenAPI / Swagger document declares (origin-free; raw `paths` key kept). */
 export interface DeclaredSpecDocumentOperation {
   readonly rawPath: string
+  /** `rawPath` mounted under the document's `servers[].url` path / `basePath` prefix (the deployed route path). */
+  readonly routePath: string
   readonly method: string
   /** Declared non-body parameters with their `in` location as written (`path` / `query` / `header` / `cookie`). */
   readonly params: readonly { readonly name: string; readonly location: string }[]
@@ -399,9 +428,11 @@ export function isOpenApiDocument(doc: unknown): doc is Record<string, unknown> 
 /** Declared operations of ONE parsed OpenAPI / Swagger document (same `$ref` / body-key primitives as the catalog). */
 export function declaredSpecDocumentOperations(root: Record<string, unknown>): DeclaredSpecDocumentOperation[] {
   const out: DeclaredSpecDocumentOperation[] = []
+  const basePrefix = resolveOpenApiBasePrefix(root, null)
   for (const [rawPath, rawItem] of Object.entries(asRecord(root.paths) ?? {})) {
     const pathItem = asRecord(rawItem)
     if (!rawPath.startsWith('/') || !pathItem) continue
+    const routePath = joinOpenApiBasePrefix(basePrefix, rawPath)
     for (const [rawMethod, rawOp] of Object.entries(pathItem)) {
       const method = rawMethod.toUpperCase()
       const op = asRecord(rawOp)
@@ -416,7 +447,7 @@ export function declaredSpecDocumentOperations(root: Record<string, unknown>): D
       }
       const security = op.security !== undefined ? op.security : root.security
       const securitySchemes = [...new Set((Array.isArray(security) ? security : []).flatMap(s => Object.keys(asRecord(s) ?? {})))]
-      out.push({ rawPath, method, params, bodyKeys: extractOperationBodyKeys(root, op), securitySchemes })
+      out.push({ rawPath, routePath, method, params, bodyKeys: extractOperationBodyKeys(root, op), securitySchemes })
     }
   }
   return out
