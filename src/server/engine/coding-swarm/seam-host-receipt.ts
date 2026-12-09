@@ -2,7 +2,8 @@
  * Direct `FindingSink` persistence of a `CodingProveHost` 2-round kernel confirmation (Bitter-Lesson Purge #3 Lens 02).
  * Any canonical prove route (`cross_tenant_read` ... `auth_state_machine`) persists under the class the confirming
  * round settled — the route's kernel vulnClass or a host-settled sub-class (`sqli_error`, `nosqli`, `cmdi`, ...) —
- * attributed verbatim. The prove host's untouched confirmation kernel already confirmed BOTH isolated rounds over
+ * attributed verbatim; an exact-id kernel class the host settles outside the route table (registered v8 family or
+ * terminal oracle spec) persists under its own id. The prove host's untouched confirmation kernel already confirmed BOTH isolated rounds over
  * host-recorded fact-log exchanges, so this projects that receipt onto the run's one persistence authority. It never
  * adjudicates and never mints a verdict: the kernel's own `confirmed` is relayed verbatim, and a receipt the kernel did
  * not confirm, naming no canonical route, citing no exchange, or citing ANY Round-1 / Round-2 exchange (or a decisive
@@ -18,11 +19,13 @@ import {
 } from '../../verify/confirmed-finding-copy.ts'
 import type { ConfirmedFindingRef, FindingSink } from '../../verify/finding-sink.ts'
 import { resolveOracleRoute } from '../../verify/coding-prove/index.ts'
+import { createProveHostKernel } from '../../verify/coding-prove/prove-host-ports.ts'
+import type { BoundKernel } from '../../kernel/index.ts'
 import { agentProofAttribution } from '../../verify/inline/exec-verify-finding-identity.ts'
 
 /** One host-confirmed prove receipt, as the seam kernel port hands it over (host facts only, no worker prose). */
 export interface HostConfirmedProofReceipt {
-  /** Canonical prove route (one of the routing table's canonical names; an alias or unknown name fails closed). */
+  /** Canonical prove route, or an exact-id kernel class outside the route table; an alias or unknown name fails closed. */
   readonly oracle: string
   /** The confirming round's settled class (route kernel vulnClass or sub-class): the persisted finding's class. */
   readonly vulnClass: string
@@ -47,7 +50,23 @@ export function bindHostReceiptPersistence(deps: {
   readonly factLog: HostFactLog
   readonly secrets: readonly NamedSecret[]
 }): PersistHostConfirmedReceipt {
-  return receipt => persistHostConfirmedReceipt(deps, receipt)
+  const kernel = createProveHostKernel()
+  return receipt => persistHostConfirmedReceipt({ ...deps, kernel }, receipt)
+}
+
+/**
+ * The receipt names an identity the prove host settles: a canonical route, or — outside the route table — an exact-id
+ * kernel class (registered v8 family or terminal oracle spec) persisted under itself. Aliases and unknown ids fail closed.
+ */
+function isHostSettledIdentity(kernel: BoundKernel, r: HostConfirmedProofReceipt): boolean {
+  const route = resolveOracleRoute(r.oracle)
+  if (route) return route.canonical === r.oracle
+  if (r.vulnClass !== r.oracle) return false
+  const oracles = kernel.terminalOracles
+  return (
+    oracles.listRegisteredV8Families().some(f => f === r.oracle) ||
+    oracles.resolveOracleSpec({ vulnClass: r.oracle }) !== null
+  )
 }
 
 function persistHostConfirmedReceipt(
@@ -55,10 +74,11 @@ function persistHostConfirmedReceipt(
     readonly sink: FindingSink
     readonly factLog: HostFactLog
     readonly secrets: readonly NamedSecret[]
+    readonly kernel: BoundKernel
   },
   r: HostConfirmedProofReceipt,
 ): ConfirmedFindingRef | null {
-  if (!r.confirmed || resolveOracleRoute(r.oracle)?.canonical !== r.oracle) return null
+  if (!r.confirmed || !isHostSettledIdentity(deps.kernel, r)) return null
   const secrets = [...deps.secrets]
   // Every cited Round-1 / Round-2 exchange must be host-recorded: a forged or dropped id is never silently skipped.
   const cited = [...new Set(r.exchangeIds)]
