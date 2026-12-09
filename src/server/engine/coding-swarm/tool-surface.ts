@@ -7,14 +7,14 @@
  *
  *   - `kovo-run` and `kovo-board` are ALWAYS served host-side (prove host / confirmation kernel / board), so every
  *     request crosses the host broker and every verdict is settled by `rt.kernel` — never self-asserted;
- *   - the retired `kovo-http` / `kovo-prove` builtins answer an `exit=127` tombstone naming their `kovo-run` form;
  *   - any other command goes to the worker's `shell` handler (workspace sandbox, else a read-only fallback).
  *
- * Every command is parsed once by `parseCodingSwarmCommand` (heredoc extraction; a piped / chained host builtin is
- * refused with exit 2). Malformed arguments are a structured tool error (exit 2: the call never ran), never a `{}`
- * fallback.
+ * `parseCodingSwarmCommand` extracts heredocs and validates any builtin pipe before dispatch. Malformed arguments
+ * result in a structured tool error (exit 2).
  */
 import type { Tool } from '@earendil-works/pi-ai'
+import { quotePosixShellArg } from '../../../shared/curl-parser.ts'
+import { MAX_SHELL_COMMAND_BYTES } from '../../core/budgets/run-safety-budgets-shell.ts'
 import type { RuntimeSandboxExecResult } from '../../core/ports/kovo-scan-runtime.ts'
 import type { SwarmLlmToolCall, SwarmLlmToolDef } from './worker-loop.ts'
 import { parseCodingSwarmCommand } from './builtin-command-parser.ts'
@@ -40,11 +40,15 @@ const BASH_TOOL: SwarmLlmToolDef = {
   function: {
     name: 'bash',
     description: [
-      'Run one command. Host builtins (always available; never pipe or chain them):',
+      'Run one command. Host builtins:',
       "  kovo-run <<'EOF' ... EOF   explore: run a kovo.* script once (never settles); output is tagged [r<N>]",
       `  kovo-run --prove ${renderKovoRunProveArgs()} [<<'EOF' script]`,
       '    (verdict: the script (or explore script r<N>) runs in two isolated rounds settled by the kernel)',
       '  kovo-board fact <text...> | kovo-board lead <targetArea> <text...>',
+      "Pipe successful builtin output to one stdin-only jq or rg filter in the workspace sandbox (for example `| rg '200'`).",
+      'Builtin chaining, redirection and shell substitution are refused.',
+      'Available container tools: rg, jq, python3, ast-grep (sg), opengrep, /opt/kovo-worker/analyzers/call-graph.ts. ' +
+        'curl and wget are absent in the --network none container. Use kovo-run for all live HTTP.',
       'Other commands run in the workspace sandbox when one is bound; otherwise only read-only',
       '`ls [dir]`, `cat <file>`, `sed -n "A,Bp" <file>` are available. Large outputs are spilled to a file;',
       'read the spill path with `sed -n`.',
@@ -113,34 +117,22 @@ async function dispatchBash(
   const parsed = parseCodingSwarmCommand(a.command, a.stdin)
   if (parsed.kind === 'error') return usageError(parsed.message)
   if (parsed.kind === 'builtin') {
-    return dispatchCodingSwarmBuiltin(parsed.builtin, [...parsed.argv], parsed.stdin, h)
+    const result = await dispatchCodingSwarmBuiltin(parsed.builtin, [...parsed.argv], parsed.stdin, h)
+    if (parsed.pipeTail === undefined || result.exitCode !== 0) return result
+    // The sandbox accepts a command string. Quote argv and transport the output literally, including NUL bytes.
+    const input = result.text.replace(/\\/g, '\\\\').replace(/\0/g, '\\0000')
+    const filter = parsed.pipeArgv.map(quotePosixShellArg).join(' ')
+    const command = `printf %b ${quotePosixShellArg(input)} | ${filter}`
+    if (Buffer.byteLength(command) > MAX_SHELL_COMMAND_BYTES) {
+      return { exitCode: 1, text: 'bash: builtin output exceeds the sandbox pipe limit' }
+    }
+    // The filter args contain no file operands. Only the command name is relevant to the host fallback.
+    return h.shell(command, [parsed.pipeArgv[0]], undefined)
   }
   const argv = splitCommandLine(a.command.trim())
   if (argv === null) return usageError('bash: unbalanced quotes')
   if (argv.length === 0) return usageError('bash: empty command')
   return h.shell(a.command, argv, a.stdin)
-}
-
-/** Retired builtin -> its `kovo-run` form (the `exit=127` tombstone names it). */
-const RETIRED_BUILTIN_REPLACEMENT: Readonly<Record<string, string>> = {
-  'kovo-http': "kovo-run <<'EOF' (explore script using kovo.get / kovo.http)",
-  'kovo-prove': `kovo-run --prove ${renderKovoRunProveArgs()} (or <<'EOF' proof script)`,
-}
-
-/**
- * Retired-command tombstone: a hallucinated retired builtin answers `exit=127` naming its `kovo-run` form. It is a
- * table lookup, never a live dispatch case, and the `bash` schema never documents it (`check-seam-reachability.ts`).
- */
-function retiredBuiltinTombstone(
-  head: string,
-  h: CodingSwarmToolHandlers,
-): CodingSwarmToolOutput | null {
-  if (!Object.hasOwn(RETIRED_BUILTIN_REPLACEMENT, head)) return null
-  h.counter('tool.retired_builtin')
-  return {
-    exitCode: 127,
-    text: `bash: ${head} was retired; use ${RETIRED_BUILTIN_REPLACEMENT[head]}`,
-  }
 }
 
 const isProveArgv = (argv: readonly string[]): boolean =>
@@ -153,8 +145,6 @@ function dispatchCodingSwarmBuiltin(
   stdin: string | undefined,
   h: CodingSwarmToolHandlers,
 ): Promise<CodingSwarmToolOutput> | CodingSwarmToolOutput {
-  const retired = retiredBuiltinTombstone(head, h)
-  if (retired !== null) return retired
   switch (head) {
     case 'kovo-run':
       h.counter(isProveArgv(argv) ? 'tool.kovo_run_prove' : 'tool.kovo_run')

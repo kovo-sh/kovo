@@ -1,14 +1,13 @@
 /**
- * Coding swarm `bash` command parser for host builtins (`kovo-run`, `kovo-board`, `kovo-http`, `kovo-prove`).
+ * Coding swarm `bash` command parser for host builtins (`kovo-run`, `kovo-board`).
  *
- * Host builtins are served host-side (broker / confirmation kernel / board), never by a real shell, so they cannot
- * take part in shell pipelines or command lists. This parser is pure and fail-closed:
+ * Host builtins are served host-side (broker / confirmation kernel / board). This parser is pure and fail-closed:
  *
  *   - Heredocs (`<<'EOF'`, `<<"EOF"`, `<<EOF`, `<<-EOF`) are extracted BEFORE argv splitting, so apostrophes and
  *     quotes inside a heredoc body (e.g. JS comments in a verification script) never surface as `unbalanced quotes`.
  *     The body is taken literally (no `$var` expansion: there is no shell on the host side).
- *   - A host builtin that is piped (`|`) or chained (`&&`, `||`, `;`, `&`, newline) with any other command is refused
- *     with `exit=2` and an actionable message: emit each command as its own `bash` call.
+ *   - A single `|` may send builtin output to a read-only sandbox filter. Chaining, redirections and shell
+ *     substitutions are refused with `exit=2`.
  *   - A heredoc together with a non-empty `stdin` argument is refused (`exit=2`): the script source is ambiguous.
  *
  * Non-builtin commands are classified `shell` and passed through untouched (the real shell parses them).
@@ -18,27 +17,32 @@
 export const CODING_SWARM_HOST_BUILTINS: ReadonlySet<string> = new Set([
   'kovo-run',
   'kovo-board',
-  'kovo-http',
-  'kovo-prove',
 ])
 
+type BuiltinPipe =
+  | { readonly pipeTail?: undefined }
+  | { readonly pipeTail: string; readonly pipeArgv: readonly [string, ...string[]] }
+
 export type ParsedCodingSwarmCommand =
-  | {
+  | ({
       readonly kind: 'builtin'
       readonly builtin: string
       /** Arguments after the builtin name (quote-removed). */
       readonly argv: readonly string[]
       /** Heredoc body when present, otherwise the `stdin` argument. */
       readonly stdin: string | undefined
-    }
+    } & BuiltinPipe)
   | { readonly kind: 'shell'; readonly command: string }
   | { readonly kind: 'error'; readonly exit: 2; readonly message: string }
 
-type Operator = '|' | '||' | '&&' | ';' | '&' | '\n'
+type Operator = '|' | '|&' | '||' | '&&' | ';' | '&' | '\n'
 
 interface Segment {
   words: string[]
   heredocs: string[]
+  start: number
+  end: number
+  unsafeSyntax: boolean
 }
 
 interface PendingHeredoc {
@@ -51,9 +55,8 @@ const usage = (message: string): ParsedCodingSwarmCommand => ({ kind: 'error', e
 
 const chainRefusal = (builtin: string): ParsedCodingSwarmCommand =>
   usage(
-    `bash: ${builtin} is a host builtin and cannot be piped (|) or chained (&&, ||, ;, &, newline) with other ` +
-      `commands. Emit each command as a separate bash call; pass a verification script to ${builtin} through a ` +
-      `heredoc (${builtin} ... <<'EOF') or the "stdin" argument.`,
+    `bash: ${builtin} is a host builtin and cannot be piped except to one stdin-only jq or rg filter. ` +
+      'Chaining, redirection and shell substitution are unsupported. Emit each command as a separate bash call.',
   )
 
 const isOpChar = (ch: string): boolean => ch === '|' || ch === '&' || ch === ';' || ch === '\n'
@@ -64,7 +67,10 @@ const isBlank = (ch: string): boolean => ch === ' ' || ch === '\t' || ch === '\r
  * segment. Returns an error result on unbalanced quotes, malformed heredoc operators, or unterminated heredocs.
  */
 function lex(command: string): { segments: Segment[]; operators: Operator[] } | { error: string } {
-  const segments: Segment[] = [{ words: [], heredocs: [] }]
+  const segment = (start: number): Segment => ({
+    words: [], heredocs: [], start, end: command.length, unsafeSyntax: false,
+  })
+  const segments = [segment(0)]
   const operators: Operator[] = []
   const pending: PendingHeredoc[] = []
   let cur = ''
@@ -76,10 +82,16 @@ function lex(command: string): { segments: Segment[]; operators: Operator[] } | 
     cur = ''
     has = false
   }
-  const pushOp = (op: Operator): void => {
+  const markUnsafe = (): void => {
+    // A redirection or substitution immediately after a builtin name still belongs to that invocation.
+    if (seg().words.length === 0 && CODING_SWARM_HOST_BUILTINS.has(cur)) flush()
+    seg().unsafeSyntax = true
+  }
+  const pushOp = (op: Operator, offset = i): void => {
     flush()
+    seg().end = offset
     operators.push(op)
-    segments.push({ words: [], heredocs: [] })
+    segments.push(segment(offset + op.length))
   }
   /** Read one shell word (quote-removed) starting at `i`; used for heredoc delimiters. */
   const readWord = (): string | null => {
@@ -105,12 +117,14 @@ function lex(command: string): { segments: Segment[]; operators: Operator[] } | 
     return got && w !== '' ? w : null
   }
   /** At a newline: consume the bodies of every heredoc opened on the line that just ended. */
-  const consumeBodies = (): string | undefined => {
+  const consumeBodies = (): { error: string } | { pipeFollows: boolean } => {
+    let pipeFollows = false
     while (pending.length) {
       const h = pending.shift()!
       const body: string[] = []
       let closed = false
       while (i < command.length) {
+        const lineStart = i
         const nl = command.indexOf('\n', i)
         const raw = nl < 0 ? command.slice(i) : command.slice(i, nl)
         i = nl < 0 ? command.length : nl + 1
@@ -119,12 +133,23 @@ function lex(command: string): { segments: Segment[]; operators: Operator[] } | 
           closed = true
           break
         }
+        // The builtin shorthand permits a pipe on the closing delimiter line as well as on the opening line.
+        if (
+          pending.length === 0 && h.segment === segments[0] &&
+          CODING_SWARM_HOST_BUILTINS.has(h.segment.words[0] ?? '') &&
+          line.startsWith(h.delimiter) && /^[ \t]*\|/.test(line.slice(h.delimiter.length))
+        ) {
+          i = lineStart + raw.length - line.length + h.delimiter.length
+          closed = true
+          pipeFollows = true
+          break
+        }
         body.push(line)
       }
-      if (!closed) return `bash: unterminated heredoc (missing closing ${h.delimiter} line)`
+      if (!closed) return { error: `bash: unterminated heredoc (missing closing ${h.delimiter} line)` }
       h.segment.heredocs.push(body.map(l => `${l}\n`).join(''))
     }
-    return undefined
+    return { pipeFollows }
   }
 
   while (i < command.length) {
@@ -133,6 +158,7 @@ function lex(command: string): { segments: Segment[]; operators: Operator[] } | 
       const end = ch === "'" ? command.indexOf("'", i + 1) : closingDoubleQuote(command, i + 1)
       if (end < 0) return { error: 'bash: unbalanced quotes' }
       const inner = command.slice(i + 1, end)
+      if (ch === '"' && /[`]|\$\(/.test(inner.replace(/\\[\s\S]/g, ''))) markUnsafe()
       cur += ch === "'" ? inner : inner.replace(/\\(["\\$`])/g, '$1')
       has = true
       i = end + 1
@@ -152,28 +178,31 @@ function lex(command: string): { segments: Segment[]; operators: Operator[] } | 
       if (delimiter === null)
         return { error: "bash: malformed heredoc operator (expected <<'EOF')" }
       pending.push({ delimiter, stripTabs, segment: seg() })
+    } else if (ch === '<' || ch === '>' || command.startsWith('&>', i)) {
+      markUnsafe()
+      const next = command[i + 1]
+      const width = next === '&' || (ch === '>' && next === '|') ? 2 : 1
+      cur += command.slice(i, i + width)
+      has = true
+      i += width
     } else if (ch === '\n') {
-      pushOp('\n')
+      flush()
+      const newline = i
       i += 1
-      const err = consumeBodies()
-      if (err) return { error: err }
+      const bodies = consumeBodies()
+      if ('error' in bodies) return bodies
+      if (!bodies.pipeFollows) pushOp('\n', newline)
     } else if (ch === '|') {
-      if (cur.endsWith('>')) {
-        cur += ch // `>|` clobber redirection
-        i += 1
-      } else if (command[i + 1] === '|') {
+      if (command[i + 1] === '|') {
         pushOp('||')
         i += 2
       } else {
-        pushOp('|')
-        i += command[i + 1] === '&' ? 2 : 1 // `|&`
+        const op = command[i + 1] === '&' ? '|&' : '|'
+        pushOp(op)
+        i += op.length
       }
     } else if (ch === '&') {
-      if (cur.endsWith('>') || cur.endsWith('<') || command[i + 1] === '>') {
-        cur += ch // `2>&1`, `<&0`, `&>file` redirections
-        has = true
-        i += 1
-      } else if (command[i + 1] === '&') {
+      if (command[i + 1] === '&') {
         pushOp('&&')
         i += 2
       } else {
@@ -187,6 +216,7 @@ function lex(command: string): { segments: Segment[]; operators: Operator[] } | 
       flush()
       i += 1
     } else {
+      if ('()`'.includes(ch) || ch === '\0' || command.startsWith('$(', i)) markUnsafe()
       cur += ch
       has = true
       i += 1
@@ -208,6 +238,38 @@ function lex(command: string): { segments: Segment[]; operators: Operator[] } | 
 }
 
 const isEmpty = (s: Segment): boolean => s.words.length === 0 && s.heredocs.length === 0
+
+/** These option forms take no operands and leave one filter or pattern reading stdin. */
+const PIPE_FILTER_OPTIONS = {
+  jq: {
+    short: /^-[aCceMjRrsS]+$/,
+    long: new Set([
+      '--ascii-output', '--compact-output', '--exit-status', '--join-output', '--monochrome-output',
+      '--raw-input', '--raw-output', '--slurp', '--sort-keys', '--stream', '--unbuffered',
+    ]),
+  },
+  rg: {
+    short: /^-[cFiNnPqSsvwxo]+$/,
+    long: new Set([
+      '--count', '--fixed-strings', '--ignore-case', '--invert-match', '--json', '--line-number',
+      '--only-matching', '--passthru', '--smart-case', '--word-regexp',
+    ]),
+  },
+} as const
+
+function readOnlyPipeArgv(words: readonly string[]): readonly [string, ...string[]] | undefined {
+  const [head, ...options] = words
+  if (head !== 'jq' && head !== 'rg') return undefined
+  const filter = options.pop()
+  const hasSeparator = options.at(-1) === '--'
+  if (hasSeparator) options.pop()
+  if (filter === undefined || filter.includes('\0') || (!hasSeparator && filter.startsWith('-'))) return undefined
+  const { short, long } = PIPE_FILTER_OPTIONS[head]
+  if (!options.every(option => short.test(option) || long.has(option))) return undefined
+  return head === 'rg'
+    ? [head, '--no-config', ...options, '--', filter]
+    : [head, ...options, '--', filter]
+}
 
 /** Index of the closing `"` (honouring backslash escapes), or -1. */
 function closingDoubleQuote(s: string, from: number): number {
@@ -241,8 +303,18 @@ export function parseCodingSwarmCommand(
   const { segments, operators } = lexed
   const builtin = builtinHeads(segments)
   if (builtin === undefined) return { kind: 'shell', command }
-  if (operators.length > 0) return chainRefusal(builtin)
   const only = segments[0]!
+  const tail = segments[1]
+  if (only.words[0] !== builtin || only.unsafeSyntax) return chainRefusal(builtin)
+  let pipe: BuiltinPipe = {}
+  if (tail !== undefined) {
+    if (operators.length !== 1 || operators[0] !== '|' || tail.unsafeSyntax || tail.heredocs.length > 0) {
+      return chainRefusal(builtin)
+    }
+    const pipeArgv = readOnlyPipeArgv(tail.words)
+    if (pipeArgv === undefined) return chainRefusal(builtin)
+    pipe = { pipeTail: trimmed.slice(tail.start, tail.end).trim(), pipeArgv }
+  }
   if (only.heredocs.length > 1) return usage(`bash: ${builtin} accepts at most one heredoc`)
   const heredoc = only.heredocs[0]
   const stdinArg = stdin === '' ? undefined : stdin
@@ -256,5 +328,6 @@ export function parseCodingSwarmCommand(
     builtin,
     argv: only.words.slice(1),
     stdin: heredoc ?? stdinArg,
+    ...pipe,
   }
 }
