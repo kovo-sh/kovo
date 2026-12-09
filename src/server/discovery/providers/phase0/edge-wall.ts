@@ -1,154 +1,69 @@
 /**
- * Edge-protection wall classification (Cloudflare Access, Vercel, AWS WAF, generic edge auth)
- * of an origin response, so walled origins are reported instead of crawled.
+ * Vendor-neutral origin liveness classification over the Phase-0 liveness samples (root + nonce calibration paths).
+ *
+ * No vendor headers, cookies, body markers or host names: an origin is a uniform edge wall only when every distinct
+ * sampled path answered with the identical status AND either the identical body digest (RFC 9110 access-denial
+ * status) or the identical foreign final origin. It is dead only when every sample failed at the transport or with an
+ * unregistered (>511) gateway status. Anything else is live. The downstream quarantine (`detectQuarantinedOrigins`) still releases the
+ * fact on any live non-401 response or an authenticated persona.
  */
-import type { BrokerExchangeResult } from '../../../boundary/transport/broker.ts'
-import { phase0Host } from './host.ts'
-import {
-  CF_ACCESS_BODY_RE,
-  CF_ACCESS_HOST_RE,
-  CF_ACCESS_PATH_RE,
-  VERCEL_WALL_BODY_RE,
-  VERCEL_WALL_LOCATION_RE,
-} from './origin-runtime.ts'
-import type { EdgeProtectionVendor } from './types.ts'
 
-/**
- * Pure fingerprint for uniform edge-protection authentication walls (Vercel Deployment Protection,
- * Cloudflare Access, Cloud IAP / edge auth proxies). Used by Phase 0 to quarantine edge-walled
- * origins once `>= 3` distinct initial paths return only edge-wall responses with 0 non-wall hits.
- */
-export function classifyEdgeProtectionWallResponse(
-  ex: Pick<
-    BrokerExchangeResult,
-    | 'status'
-    | 'respHeaders'
-    | 'body'
-    | 'mediaType'
-    | 'finalOrigin'
-    | 'finalPathAndQuery'
-    | 'redirectOrigins'
-    | 'redirectPaths'
-  >,
-): { vendor: EdgeProtectionVendor; reason: string; evidence: string[] } | null {
-  const { capAwsWafActionHeader, capCfRayHeader, capEdgeAuthHeader, capVercelIdHeader } =
-    phase0Host()
-  const headers: Record<string, string> = {}
-  for (const [k, v] of Object.entries(ex.respHeaders ?? {})) {
-    if (typeof v === 'string') headers[k.toLowerCase()] = v
-  }
-  const server = headers['server'] ?? ''
-  const location = headers['location'] ?? ''
-  const setCookie = headers['set-cookie'] ?? ''
-  const wwwAuth = headers['www-authenticate'] ?? ''
-  const bodyHead = (ex.body ?? '').slice(0, 4096)
-  const isRedirect =
-    ex.status === 301 ||
-    ex.status === 302 ||
-    ex.status === 303 ||
-    ex.status === 307 ||
-    ex.status === 308
-  const redirectOrigins = Array.isArray(ex.redirectOrigins) ? ex.redirectOrigins : []
-  const redirectPaths = Array.isArray(ex.redirectPaths) ? ex.redirectPaths : []
+/** One liveness sample: a broker response (wire facts only) or a transport failure (error class name only). */
+export type Phase0LivenessSample =
+  | {
+      readonly kind: 'response'
+      readonly path: string
+      readonly status: number
+      readonly finalOrigin: string
+      readonly bodySha256: string
+    }
+  | { readonly kind: 'transport_error'; readonly path: string; readonly errorName: string }
 
-  // 1. Cloudflare Access (403 CF Access wall or 3xx/followed redirect to *.cloudflareaccess.com or /cdn-cgi/access/login)
-  const hitCfAccessRedirect =
-    CF_ACCESS_HOST_RE.test(location) ||
-    CF_ACCESS_PATH_RE.test(location) ||
-    (ex.finalOrigin ? CF_ACCESS_HOST_RE.test(ex.finalOrigin) : false) ||
-    (ex.finalPathAndQuery ? CF_ACCESS_PATH_RE.test(ex.finalPathAndQuery) : false) ||
-    redirectOrigins.some(ro => CF_ACCESS_HOST_RE.test(ro)) ||
-    redirectPaths.some(rp => CF_ACCESS_HOST_RE.test(rp) || CF_ACCESS_PATH_RE.test(rp))
-  if (hitCfAccessRedirect) {
+export type Phase0OriginLiveness =
+  | { readonly kind: 'live' }
+  | { readonly kind: 'dead'; readonly reason: string }
+  | { readonly kind: 'edge_wall'; readonly reason: string; readonly status: number }
+
+/** Highest status code registered in the IANA HTTP status registry (RFC 9110 / RFC 6585). */
+const MAX_REGISTERED_HTTP_STATUS = 511
+
+/** RFC 9110 access-denial statuses (401 Unauthorized, 403 Forbidden, 407 Proxy Authentication Required). */
+const ACCESS_DENIAL_STATUSES: ReadonlySet<number> = new Set([401, 403, 407])
+
+function isUnregisteredGatewayStatus(status: number): boolean {
+  return status > MAX_REGISTERED_HTTP_STATUS && status < 600
+}
+
+/** True when the root alone already proves a live, unwalled origin (2xx served by the origin itself). */
+export function isSelfServedSuccess(origin: string, sample: Phase0LivenessSample): boolean {
+  return sample.kind === 'response' && sample.status >= 200 && sample.status < 300 && sample.finalOrigin === origin
+}
+
+/** Classify `origin` from `samples` taken on `samplePaths` DISTINCT paths; fewer samples never yield a fact. */
+export function classifyOriginLiveness(
+  origin: string,
+  samples: readonly Phase0LivenessSample[],
+  samplePaths: number,
+): Phase0OriginLiveness {
+  if (new Set(samples.map(s => s.path)).size < samplePaths) return { kind: 'live' }
+  const dead = samples.every(s => s.kind === 'transport_error' || isUnregisteredGatewayStatus(s.status))
+  if (dead) {
+    const last = samples[samples.length - 1]!
     return {
-      vendor: 'cloudflare_access',
-      reason: `cloudflare_access_redirect_http_${ex.status}`,
-      evidence: [
-        `status=${ex.status}`,
-        ...(location ? [`location=${location.slice(0, 120)}`] : []),
-        ...(ex.finalOrigin && CF_ACCESS_HOST_RE.test(ex.finalOrigin)
-          ? [`final_origin=${ex.finalOrigin}`]
-          : []),
-      ],
+      kind: 'dead',
+      reason: last.kind === 'transport_error' ? `transport_error:${last.errorName}` : `origin_down_http_${last.status}`,
     }
   }
-  if (
-    ex.status === 403 &&
-    (Boolean(headers['cf-ray']) || /cloudflare/i.test(server)) &&
-    CF_ACCESS_BODY_RE.test(bodyHead)
-  ) {
-    return {
-      vendor: 'cloudflare_access',
-      reason: 'cloudflare_access_403',
-      evidence: [
-        'status=403',
-        ...(headers['cf-ray'] ? [`cf-ray=${capCfRayHeader(headers['cf-ray'])}`] : []),
-        ...(server ? [`server=${server.slice(0, 48)}`] : []),
-      ],
-    }
+  const responses = samples.flatMap(s => (s.kind === 'response' ? [s] : []))
+  if (responses.length !== samples.length) return { kind: 'live' }
+  const first = responses[0]!
+  if (!responses.every(r => r.status === first.status)) return { kind: 'live' }
+  const foreignFinal = first.finalOrigin !== origin && responses.every(r => r.finalOrigin === first.finalOrigin)
+  if (foreignFinal) {
+    return { kind: 'edge_wall', reason: `edge_wall_foreign_final_origin_http_${first.status}`, status: first.status }
   }
-
-  // 2. Vercel Deployment Protection (401/403 with x-vercel-id / Vercel SSO cookie / auth wall HTML)
-  const hasVercelHeader =
-    Boolean(headers['x-vercel-id'] || headers['x-vercel-error'] || headers['x-vercel-mitigated']) ||
-    /vercel/i.test(server)
-  const hasVercelWallSignal =
-    /_vercel_sso_nonce/i.test(setCookie) ||
-    /vercel/i.test(wwwAuth) ||
-    VERCEL_WALL_LOCATION_RE.test(location) ||
-    VERCEL_WALL_BODY_RE.test(bodyHead)
-  if (
-    (ex.status === 401 || ex.status === 403) &&
-    (hasVercelWallSignal ||
-      (ex.status === 401 &&
-        hasVercelHeader &&
-        !/json/i.test(ex.mediaType ?? headers['content-type'] ?? '')))
-  ) {
-    return {
-      vendor: 'vercel_deployment_protection',
-      reason: `vercel_deployment_protection_${ex.status}`,
-      evidence: [
-        `status=${ex.status}`,
-        ...(headers['x-vercel-id']
-          ? [`x-vercel-id=${capVercelIdHeader(headers['x-vercel-id'])}`]
-          : []),
-        ...(/_vercel_sso_nonce/i.test(setCookie) ? ['cookie=_vercel_sso_nonce'] : []),
-        ...(VERCEL_WALL_BODY_RE.test(bodyHead) ? ['body=vercel_auth_wall'] : []),
-      ],
-    }
+  if (ACCESS_DENIAL_STATUSES.has(first.status) && responses.every(r => r.bodySha256 === first.bodySha256)) {
+    return { kind: 'edge_wall', reason: `edge_wall_identical_body_http_${first.status}`, status: first.status }
   }
-  if (isRedirect && hasVercelHeader && VERCEL_WALL_LOCATION_RE.test(location)) {
-    return {
-      vendor: 'vercel_deployment_protection',
-      reason: `vercel_sso_redirect_${ex.status}`,
-      evidence: [`status=${ex.status}`, `location=${location.slice(0, 120)}`],
-    }
-  }
-
-  // 3. Generic edge auth proxy walls (Google Cloud IAP / AWS WAF edge block)
-  if (
-    (ex.status === 401 || ex.status === 403) &&
-    (Boolean(headers['x-goog-iap-generated-response']) ||
-      Boolean(headers['x-amzn-waf-action']) ||
-      Boolean(headers['x-edge-auth']))
-  ) {
-    return {
-      vendor: 'edge_auth_wall',
-      reason: `edge_auth_wall_${ex.status}`,
-      evidence: [
-        `status=${ex.status}`,
-        ...(headers['x-goog-iap-generated-response']
-          ? ['header=x-goog-iap-generated-response']
-          : []),
-        ...(headers['x-amzn-waf-action']
-          ? [`x-amzn-waf-action=${capAwsWafActionHeader(headers['x-amzn-waf-action'])}`]
-          : []),
-        ...(headers['x-edge-auth']
-          ? [`x-edge-auth=${capEdgeAuthHeader(headers['x-edge-auth'])}`]
-          : []),
-      ],
-    }
-  }
-
-  return null
+  return { kind: 'live' }
 }

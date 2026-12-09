@@ -500,6 +500,7 @@ export const PATCH_RETEST_SLOT_WALK_BUDGETS = {
 } as const
 export { RSC_FLIGHT_PROJECTION_BUDGETS, WITNESS_REPLAY_RECOVERY_BUDGETS } from './core/budgets/run-safety-budgets-witness.ts'
 export { OOB_PERSONA_HINT_BUDGETS } from './core/budgets/run-safety-budgets-nonauthz.ts'
+export { PHASE0_ROOT_PROBE_BUDGETS } from './core/budgets/run-safety-budgets-transport.ts'
 export { FIELD_AUTHORITY_SCAN_BUDGETS, POLICY_ROLE_KEY_SCAN_BUDGETS } from './core/budgets/run-safety-budgets-policy-grammar.ts'
 /** C11 EntityFactory: proof-entity mints per run at the minimum run workload (scales with run workload, see below). */
 export const MAX_PROOF_MINTS_PER_RUN = 256
@@ -516,9 +517,8 @@ export const DISCOVERY_PARSE_CEILINGS = {
   /** Lines of one `const <builder> = <base>.use(...)` tRPC / safe-action builder definition (`policy_builder_definition`). */
   policyBuilderDefinitionLines: 64,
 } as const
-// C21 physical OOM ceilings: live Next action ids per origin, entrypoint->sink call levels (entry + 2 hops), reached
-// functions per entrypoint (bounds the per-entry AST walk), KV-cached briefing chars, declared OpenAPI operations.
-export const NEXT_ACTIONS_PER_ORIGIN_MAX = 2_000
+// C21 physical OOM ceilings: entrypoint->sink call levels (entry + 2 hops), reached functions per entrypoint (bounds
+// the per-entry AST walk), KV-cached briefing chars, declared OpenAPI operations.
 export const MAX_SINK_CALL_DEPTH = 5
 export const SINK_REACH_FANOUT_MAX = 128
 /** Template sink indexing bounds (reverse include walk, live-route projection, taint fixpoint; truncation reported). */

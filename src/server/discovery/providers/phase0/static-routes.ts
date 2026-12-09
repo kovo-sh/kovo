@@ -5,9 +5,9 @@
 import { existsSync, realpathSync } from 'node:fs'
 import { extname, relative, sep } from 'node:path'
 import type { StaticWorkspaceSnapshot } from '../../../static-workspace-snapshot.ts'
-import { phase0Host } from './host.ts'
+import { mintOperationKey } from '../../../protocol/operation-key.ts'
 import { readRepoRegularFile, walkRepoFiles } from './repo-files.ts'
-import { routeKey } from './route-ranking.ts'
+import { scoreEndpointRisk } from './surface-classifier.ts'
 import type { StaticExtractedRoute } from './types.ts'
 
 const SDL_EXTS: ReadonlySet<string> = new Set(['.graphql', '.gql'])
@@ -84,7 +84,6 @@ export function extractStaticSdlRoutes(
   reposDir: string,
   staticSnapshot?: StaticWorkspaceSnapshot,
 ): { routes: StaticExtractedRoute[]; frameworks: string[] } {
-  const { scoreEndpointRisk } = phase0Host()
   const sourceEntries = collectSdlSourceEntries(reposDir, staticSnapshot)
   if (!sourceEntries) return { routes: [], frameworks: [] }
   const routes: StaticExtractedRoute[] = []
@@ -109,7 +108,7 @@ export function extractStaticSdlRoutes(
         codeLocation,
         extraction: 'regex',
       }
-      const key = routeKey(route)
+      const key = mintOperationKey({ method: route.method, endpoint: route.pathTemplate })
       if (seen.has(key)) continue
       seen.add(key)
       routes.push(route)
