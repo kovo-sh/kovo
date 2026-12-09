@@ -133,6 +133,7 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   credential_victim_derived: true,
   credential_weak: true,
   cross_principal_handoff: true,
+  delete_probe_zero_affected: true,
   dev_only_or_unclassified: true,
   downgraded_role_still_entitled: true,
   duplicate_auth_param: true,

@@ -1,13 +1,14 @@
 /**
  * `oob-custody` oracle (pure, sync, fail-closed) for `ssrf` / `xxe` / `blind_oob`. Confirms only an HTTP(S)
  * collector callback carrying the probe token whose HMAC binding (run, exchange, origin) the kernel re-verifies
- * (and the collector attested), received in (probe sent, ended + grace], plus a silent inert-carrier control twin
+ * (and the collector attested), received in [probe sent, ended + grace], plus a silent inert-carrier control twin
  * (own signed token, same origin/method/route/slot) watched at least as long as the probe callback took.
  * DNS-only hits never confirm; a fetched inert control means a generic prefetcher. A callback alone only proves
  * the target fetched an external URL — exactly what a by-design "test webhook" does — so confirmation also needs a
  * boundary tier: Tier A (`response_secret_readback`, the probe response echoes the broker's per-token secret, a
- * full-read fetch) or Tier B (`internal_imds_boundary`, a host-attested `imds_hit` on the air-gapped internal IMDS
- * sentinel). Blind external-only custody fails closed as `oob_external_blind_webhook_only`.
+ * full-read fetch, or an async 2-step `afterRead` echo served before that readback closed) or Tier B
+ * (`internal_imds_boundary`, a host-attested `imds_hit` on the air-gapped internal IMDS sentinel). Blind
+ * external-only custody fails closed as `oob_external_blind_webhook_only`.
  */
 import { createHash } from 'node:crypto'
 import { verifySignedOobCustodyToken, type OobCustodyCode } from './flow-canary.ts'
@@ -65,6 +66,16 @@ export interface OobBoundaryEvidence {
   readonly probeResponseBody: string
   readonly controlRequestText: string
   readonly controlResponseBody: string
+  /** Tier A async 2-step: the probe's `afterRead` readback exchange(s), started at/after the probe was sent. */
+  readonly probeReadback?: OobProbeReadback | null
+}
+
+/** Host span (earliest start .. latest end) and planes of the probe's 2-step readback; body not in the probe plane. */
+export interface OobProbeReadback {
+  readonly startedAtMs: number
+  readonly endedAtMs: number
+  readonly requestText: string
+  readonly responseBody: string
 }
 
 export interface OobCustodyInput {
@@ -210,7 +221,8 @@ function hitStage(hit: OobCollectorHit, input: OobCustodyInput, windowEndMs: num
   if (sig !== 'ok') return 'oob_bad_signature'
   const issuedAt = tokenIssuedAtMs(hit.token)
   if (issuedAt === null || issuedAt > probe.startedAtMs) return 'oob_token_minted_after_send'
-  if (!(hit.receivedAtMs > probe.startedAtMs && hit.receivedAtMs <= windowEndMs)) return 'oob_out_of_window'
+  // 1ms host clock: a same-millisecond loopback callback lands exactly at `startedAtMs` (the token predates the send).
+  if (!(hit.receivedAtMs >= probe.startedAtMs && hit.receivedAtMs <= windowEndMs)) return 'oob_out_of_window'
   return 'confirmed'
 }
 
@@ -301,7 +313,8 @@ type TierResult = { readonly code: 'ok'; readonly tier: OobBoundaryTier } | { re
 
 const BOUNDARY_REASONS: Readonly<Record<BoundaryCode, string>> = Object.freeze({
   oob_external_blind_webhook_only: 'blind external callback only (by-design webhook shape); no secret readback or internal boundary hit',
-  oob_readback_unattested: 'responseSecret readback is not bound to a broker-attested readback_served receipt in the probe window',
+  oob_readback_unattested:
+    'responseSecret readback is not bound to a broker-attested readback_served receipt in the probe (or afterRead) window',
   oob_readback_echo_not_isolated: 'responseSecret appears in a request plane or in the inert control response (echo, not a fetch)',
   oob_imds_unattested: 'IMDS receipt is not a run-bound, broker-attested HTTP imds_hit in the probe window',
   oob_imds_control_overlap: 'an IMDS receipt falls inside the inert control watch, so it cannot be attributed to the probe',
@@ -318,7 +331,10 @@ function receiptOk(r: OobBoundaryReceipt | null | undefined, kind: string, input
   return typeof r.servedSecretSha256 === 'string' && SHA256_HEX_RE.test(r.servedSecretSha256)
 }
 
-/** Tier A: the probe response (only) echoes the broker secret whose digest the readback receipt attests. */
+/**
+ * Tier A: the broker secret whose digest the readback receipt attests is echoed by the probe response (fetch served
+ * while that exchange was in flight) or by its 2-step `afterRead` readback (served in [probe sent, readback ended]).
+ */
 function readbackTier(b: OobBoundaryEvidence, input: OobCustodyInput, ctrl: OobCarrierArm): TierResult | null {
   const rb = b.readback
   if (rb === null || rb === undefined) return null
@@ -327,14 +343,25 @@ function readbackTier(b: OobBoundaryEvidence, input: OobCustodyInput, ctrl: OobC
   if (typeof secret !== 'string' || !RESPONSE_SECRET_RE.test(secret) || !receiptOk(rb.receipt, 'readback_served', input, ctrl)) {
     return { code: 'oob_readback_unattested' }
   }
-  // The echo is in the probe's own response, so the fetch must land while that exchange was in flight.
+  const after = b.probeReadback ?? null
   const at = rb.receipt.receivedAtMs
-  if (rb.receipt.servedSecretSha256 !== sha256Hex(secret) || !(at > p.startedAtMs && at <= p.endedAtMs)) {
+  // Never past the probe callback window (served by the same fetch), however late the afterRead closed.
+  const endMs = Math.min(after ? Math.max(p.endedAtMs, after.endedAtMs) : p.endedAtMs, p.endedAtMs + (input.graceMs ?? FALLBACK_GRACE_MS))
+  if (rb.receipt.servedSecretSha256 !== sha256Hex(secret) || !(at >= p.startedAtMs && at <= endMs)) {
     return { code: 'oob_readback_unattested' }
   }
-  const planes = [b.probeRequestText, b.controlRequestText, b.controlResponseBody].map(x => x.toLowerCase())
-  if (planes.some(x => x.includes(secret))) return { code: 'oob_readback_echo_not_isolated' }
-  return b.probeResponseBody.toLowerCase().includes(secret) ? { code: 'ok', tier: 'response_secret_readback' } : null
+  const planes = [b.probeRequestText, b.controlRequestText, b.controlResponseBody, after?.requestText ?? '']
+  if (planes.some(x => x.toLowerCase().includes(secret))) return { code: 'oob_readback_echo_not_isolated' }
+  const echoes = (body: string): boolean => body.toLowerCase().includes(secret)
+  if (at <= p.endedAtMs && echoes(b.probeResponseBody)) return { code: 'ok', tier: 'response_secret_readback' }
+  return after && at <= after.endedAtMs && echoes(after.responseBody) ? { code: 'ok', tier: 'response_secret_readback' } : null
+}
+
+/** A present `probeReadback` is a well-formed span that opened at/after the probe was sent. */
+function probeReadbackOk(r: OobProbeReadback | null | undefined, probe: OobCarrierArm): boolean {
+  if (r === null || r === undefined) return true
+  if (typeof r !== 'object' || !okPlane(r.requestText) || !okPlane(r.responseBody)) return false
+  return okMs(r.startedAtMs) && okMs(r.endedAtMs) && r.startedAtMs >= probe.startedAtMs && r.endedAtMs >= r.startedAtMs
 }
 
 /** Tier B: all `imds_hit`s in the probe window (run-shared sentinel: stray hits void attribution), none in control. */
@@ -359,7 +386,7 @@ function boundaryTier(input: OobCustodyInput, ctrl: OobCarrierArm): TierResult {
   if (b === null || b === undefined) return blind
   if (typeof b !== 'object') return { code: 'oob_malformed_input' }
   const planes = [b.probeRequestText, b.probeResponseBody, b.controlRequestText, b.controlResponseBody]
-  if (!planes.every(okPlane)) return { code: 'oob_malformed_input' }
+  if (!planes.every(okPlane) || !probeReadbackOk(b.probeReadback, input.probe)) return { code: 'oob_malformed_input' }
   const a = readbackTier(b, input, ctrl)
   if (a?.code === 'ok') return a
   const i = imdsTier(b, input, ctrl)

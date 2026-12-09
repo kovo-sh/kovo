@@ -11,12 +11,15 @@
  */
 import { LLM_COUNTERS, LLM_FINISH_COUNTERS, type LlmFinishReason } from '../../core/ports/llm-telemetry.ts'
 import { registerRunDisposer } from '../../run-disposers.ts'
+import { RUN_WORKER_CONCURRENCY_HARD_CEILINGS } from '../../run-safety-budgets.ts'
 
 export const MAX_TRACKED_RUN_TELEMETRY = 512
 const MAX_RUN_ID_CHARS = 128
 const MAX_PROVIDER_KEY_CHARS = 96
 const MAX_PROVIDERS_PER_RUN_TELEMETRY = 64
 const OVERFLOW_TOOL_BUCKET = '__other__'
+/** Turns of workers past the per-run bucket ceiling fold here, so `workerBuckets` cardinality stays bounded. */
+const WORKER_TELEMETRY_OVERFLOW_BUCKET = '_overflow'
 const CONTROL_OR_SPACE_RE = /[\s\0-\x1f\x7f]+/g
 const CONTROL_CHAR_RE = /[\0-\x1f\x7f]+/g
 
@@ -174,6 +177,20 @@ interface TurnContextBucketAccumulator {
   maxElapsedMs: number
 }
 
+/** Per-worker prompt token / cache-reuse totals from `recordTurnContext` (turns that attested a `workerId`). */
+export interface WorkerTokenTelemetryStats {
+  turns: number
+  inputTokens: number
+  cachedInputTokens: number
+  cacheWriteInputTokens: number
+  outputTokens: number
+  reasoningTokens: number
+  /** `cachedInputTokens / inputTokens`, or `0` when the worker reported no prompt tokens. */
+  cacheHitRate: number
+}
+
+type WorkerTokenTelemetryAccumulator = Omit<WorkerTokenTelemetryStats, 'cacheHitRate'>
+
 export interface RunTokenTelemetrySummary {
   runId: string
   inputTokens: number
@@ -213,6 +230,11 @@ export interface RunTokenTelemetrySummary {
   providerBreakdown: Record<string, ProviderTelemetryBreakdownEntry>
   /** Per-turn prompt-size quartile latency / cache stats from `recordTurnContext`. */
   turnContext: TurnContextTelemetrySummary
+  /**
+   * Per-worker token & cache-hit buckets keyed by attested `workerId`, bounded by the registered
+   * `RUN_WORKER_CONCURRENCY_HARD_CEILINGS.maxWorkerConcurrency`; later workers fold into `_overflow`.
+   */
+  workerBuckets: Record<string, WorkerTokenTelemetryStats>
 }
 
 interface RunTokenTelemetryState {
@@ -241,6 +263,7 @@ interface RunTokenTelemetryState {
   providerBreakdown: Map<string, ProviderBreakdownAccumulator>
   turnBuckets: TurnContextBucketAccumulator[]
   maxTurnInputTokens: number
+  workerBuckets: Map<string, WorkerTokenTelemetryAccumulator>
 }
 
 const runTelemetryStore = new Map<string, RunTokenTelemetryState>()
@@ -311,6 +334,7 @@ function createEmptyState(): RunTokenTelemetryState {
     providerBreakdown: new Map(),
     turnBuckets: TURN_CONTEXT_BUCKETS.map(() => createEmptyTurnBucket()),
     maxTurnInputTokens: 0,
+    workerBuckets: new Map(),
   }
 }
 
@@ -483,7 +507,8 @@ export function recordProviderUsageTelemetry(input: ProviderUsageTelemetryInput)
 /**
  * Record one worker turn's prompt size, cache reuse, fold, and latency into its quartile bucket. Totals for tokens /
  * cost stay owned by `recordProviderUsageTelemetry` (no double counting); this only feeds `turnContext`.
- * `workerId` / `turn` / `profileId` are accepted for call-site symmetry but never stored (bounded memory).
+ * An attested `workerId` also feeds the bounded per-worker bucket (`workerBuckets`); `turn` / `profileId` are accepted
+ * for call-site symmetry but never stored (bounded memory).
  */
 export function recordTurnContext(input: TurnContextTelemetryInput): void {
   const runId = normalizeRunId(input.runId)
@@ -510,6 +535,44 @@ export function recordTurnContext(input: TurnContextTelemetryInput): void {
     bucket.maxElapsedMs = Math.max(bucket.maxElapsedMs, input.elapsedMs)
   }
   state.maxTurnInputTokens = Math.max(state.maxTurnInputTokens, inputTokens)
+  const worker = workerBucketFor(state, input.workerId)
+  if (worker) {
+    worker.turns += 1
+    worker.inputTokens += inputTokens
+    worker.cachedInputTokens += cached
+    worker.cacheWriteInputTokens += cacheWrite
+    worker.outputTokens += nonNegInt(input.outputTokens)
+    worker.reasoningTokens += nonNegInt(input.reasoningTokens)
+  }
+}
+
+/** The worker's bucket, or the shared overflow bucket once the run holds the registered worker ceiling. */
+function workerBucketFor(state: RunTokenTelemetryState, workerId: unknown): WorkerTokenTelemetryAccumulator | null {
+  if (typeof workerId !== 'string') return null
+  const key = workerId.replace(CONTROL_CHAR_RE, ' ').trim().slice(0, MAX_PROVIDER_KEY_CHARS)
+  if (!key) return null
+  const existing = state.workerBuckets.get(key)
+  if (existing) return existing
+  const atCeiling = state.workerBuckets.size >= RUN_WORKER_CONCURRENCY_HARD_CEILINGS.maxWorkerConcurrency
+  const bucketKey = atCeiling ? WORKER_TELEMETRY_OVERFLOW_BUCKET : key
+  const bucket = state.workerBuckets.get(bucketKey) ?? {
+    turns: 0,
+    inputTokens: 0,
+    cachedInputTokens: 0,
+    cacheWriteInputTokens: 0,
+    outputTokens: 0,
+    reasoningTokens: 0,
+  }
+  state.workerBuckets.set(bucketKey, bucket)
+  return bucket
+}
+
+function summarizeWorkerBuckets(state: RunTokenTelemetryState | undefined): Record<string, WorkerTokenTelemetryStats> {
+  const out: Record<string, WorkerTokenTelemetryStats> = {}
+  for (const [workerId, acc] of state?.workerBuckets ?? []) {
+    out[workerId] = { ...acc, cacheHitRate: acc.inputTokens > 0 ? acc.cachedInputTokens / acc.inputTokens : 0 }
+  }
+  return out
 }
 
 function summarizeTurnContext(state: RunTokenTelemetryState | undefined): TurnContextTelemetrySummary {
@@ -570,6 +633,7 @@ export function getRunTokenTelemetrySummary(runId: string): RunTokenTelemetrySum
       topToolResultDrivers: [],
       providerBreakdown: {},
       turnContext: summarizeTurnContext(undefined),
+      workerBuckets: {},
     }
   }
 
@@ -637,6 +701,7 @@ export function getRunTokenTelemetrySummary(runId: string): RunTokenTelemetrySum
     topToolResultDrivers,
     providerBreakdown,
     turnContext: summarizeTurnContext(state),
+    workerBuckets: summarizeWorkerBuckets(state),
   }
 }
 

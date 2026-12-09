@@ -53,6 +53,7 @@ Top-level room host ONLY (never loaded by workers). You plan, clarify, decompose
 - **Landing & cutover:** Trunk-First (`Landing: main` default, zero pipeline flags), thin `agents/c<N>-cutover` for final swap + legacy deletion + flip gate + arena fairness + 4-lens seam audit → [`rules/landing-and-cutover.md`](rules/landing-and-cutover.md)
 - **Read-only audit fan-out:** 8–16 parallel single-model lenses across the cluster → [`rules/audit-fanout.md`](rules/audit-fanout.md)
 - **Proactive reflexes:** auto-trigger autopsies, 2-strike diagnosis, pool checks, next-council, trajectory audit, and `run-babysitter.mjs` → [`rules/proactive-reflexes.md`](rules/proactive-reflexes.md)
+- **Compression & flush laws:** 4-rung `<20s/$0` compression ladder, whole-class 12–16 lens flush, `t=0` v1 + parallel council, dual-path challenge, stream-first cheap-tier off-`local` economics, early `<pino-room>` spin-offs → [`rules/compression-and-flush.md`](rules/compression-and-flush.md)
 - **Quiet turns & memory:** idle → `swarm_wait(since=<last_seq>)` only; speak only on change; `DECISION:`, recall before re-asking, `HANDOFF-READY` → [`rules/quiet-turns-and-memory.md`](rules/quiet-turns-and-memory.md)
 - **Pulse & autonomous lease:** ~30m `parallel-pulse.sh`, post-compaction backfill, never park idle on an active lease → [`rules/pulse-and-autonomous-lease.md`](rules/pulse-and-autonomous-lease.md)
 - **Plan tracking:** chat + `--dag` + `next-council-ledger.json` (no routine `plans.json` / `priorities.md` upkeep) → [`rules/plan-tracking.md`](rules/plan-tracking.md)

@@ -2,9 +2,10 @@
  * Prove-host minting (`layer: verify`): opaque `__KOVO_MINT_<hex>__` handles for canaries, arithmetic
  * challenges, boolean pairs / operands and OOB canaries, recorded on the round's mint ledger, plus the
  * sandbox `kovo.mint` entry point. Non-authz custody mints (planted out-of-root FS sentinels, attested sentinel
- * directory snapshots, CORS / redirect canary origins) live on a round-keyed ledger disposed at round close.
+ * directory snapshots, CORS / redirect canary origins, timing dose schedules) live on a round-keyed ledger disposed at
+ * round close.
  */
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto'
 import {
   mkdirSync,
   mkdtempSync,
@@ -76,11 +77,19 @@ export interface FsDirEntry {
   readonly name: string
   readonly contentSha256: string
 }
-/** Round-scoped non-authz custody mints (`fsSentinel` / `fsSnapshot` / `corsCanaryOrigin` / `redirectCanary`). */
+/** One `timingDose` mint: the dose-0 carrier handle and the host-chosen interleaved per-trial dose schedule. */
+export interface TimingDoseMintRecord {
+  readonly handle: string
+  /** Kernel delay mechanism (a `timing_dose` catalog dialect mode); fixes the dose literal format. */
+  readonly mechanism: string
+  readonly schedule: readonly number[]
+}
+/** Round-scoped non-authz custody mints (`fsSentinel` / `fsSnapshot` / canary origins / `timingDose`). */
 export interface NonAuthzMintLedger {
   readonly fsSentinels: FsSentinelRecord[]
   readonly corsCanaryOrigins: string[]
   readonly redirectCanaries: string[]
+  readonly timingDoses: TimingDoseMintRecord[]
 }
 /** One WeakMap slot per round: the ledger plus the planted sentinel trees its round-close cleanup removes. */
 const NONAUTHZ_SLOTS = new WeakMap<
@@ -91,6 +100,7 @@ const EMPTY_LEDGER: NonAuthzMintLedger = Object.freeze({
   fsSentinels: [],
   corsCanaryOrigins: [],
   redirectCanaries: [],
+  timingDoses: [],
 })
 
 /** The round's non-authz custody mints (empty when the round minted none). */
@@ -102,7 +112,7 @@ function nonAuthzSlotOf(state: RoundState): { ledger: NonAuthzMintLedger; roots:
   const held = NONAUTHZ_SLOTS.get(state)
   if (held) return held
   const slot = {
-    ledger: { fsSentinels: [], corsCanaryOrigins: [], redirectCanaries: [] },
+    ledger: { fsSentinels: [], corsCanaryOrigins: [], redirectCanaries: [], timingDoses: [] },
     roots: [] as string[],
   }
   NONAUTHZ_SLOTS.set(state, slot)
@@ -179,6 +189,90 @@ function mintCanaryOrigin(state: RoundState, kind: 'corsCanaryOrigin' | 'redirec
   const origin = `https://${label}-${randomBytes(8).toString('hex')}.invalid`
   ;(kind === 'corsCanaryOrigin' ? ledger.corsCanaryOrigins : ledger.redirectCanaries).push(origin)
   return origin
+}
+
+// kovo-cap: physical:TIMING_DOSE_LEVELS — kernel `timing_dose` floor: >= 3 distinct doses including zero.
+const TIMING_DOSE_LEVELS = 3
+// kovo-cap: physical:TIMING_DOSE_SAMPLES — kernel `timing_dose` floor: >= 6 interleaved samples per dose.
+const TIMING_DOSE_SAMPLES = 6
+// kovo-cap: physical:TIMING_DOSE_MAX_UNIT — kernel per-trial dose bound (30 s) over the top dose (2 x unit).
+const TIMING_DOSE_MAX_UNIT_SECONDS = 15
+const TIMING_DOSE_USAGE =
+  'const dose = kovo.mint("timingDose", { unitSeconds: 1 }) // mode = delay mechanism; send dose in ONE request'
+
+/** The dose literal a mechanism's delay argument takes (`WAITFOR DELAY 'hh:mm:ss.fff'`, else decimal seconds). */
+function timingDoseLiteral(mechanism: string, seconds: number): string {
+  if (mechanism !== 'mssql_waitfor_delay') return String(Number(seconds.toFixed(3)))
+  const ms = Math.round(seconds * 1000)
+  const pad = (n: number, w = 2) => String(n).padStart(w, '0')
+  const [h, m, sec] = [
+    Math.floor(ms / 3_600_000),
+    Math.floor(ms / 60_000) % 60,
+    Math.floor(ms / 1000) % 60,
+  ]
+  return `${pad(h)}:${pad(m)}:${pad(sec)}.${pad(ms % 1000, 3)}`
+}
+
+/**
+ * Randomized interleaved dose schedule: one independently shuffled block of the `0 / u / 2u` levels per sample, so no
+ * dose runs more than twice, each dose spans both halves, and (blocks never all equal) no send-position period exists.
+ */
+function interleavedDoseSchedule(unitSeconds: number): number[] {
+  const levels = Array.from({ length: TIMING_DOSE_LEVELS }, (_, i) => i * unitSeconds)
+  const shuffled = (): number[] => {
+    const out = [...levels]
+    for (let i = out.length - 1; i > 0; i -= 1) {
+      const j = randomInt(i + 1)
+      ;[out[i], out[j]] = [out[j]!, out[i]!]
+    }
+    return out
+  }
+  const blocks = Array.from({ length: TIMING_DOSE_SAMPLES }, shuffled)
+  if (blocks.every(b => b.join() === blocks[0]!.join())) blocks.at(-1)!.reverse()
+  return blocks.flat()
+}
+
+/** `kovo.mint('timingDose', { unitSeconds, mechanism? })`: a dose-0 carrier handle plus its host dose schedule. */
+function mintTimingDose(
+  core: ProveHostCore,
+  state: RoundState,
+  mintOpts: Record<string, unknown> | undefined,
+  inputMode: ProofScriptInput['mode'],
+): string {
+  const mechanism = typeof mintOpts?.mechanism === 'string' ? mintOpts.mechanism : inputMode
+  const known = core.catalog.dialects.filter(d => d.oracle === 'timing_dose').map(d => d.mode)
+  if (typeof mechanism !== 'string' || !known.includes(mechanism)) {
+    throw new ProveSandboxApiMisuseError(
+      `kovo.mint("timingDose"): mode (or opts.mechanism) must be one of [${known.join(', ')}]`,
+      TIMING_DOSE_USAGE,
+    )
+  }
+  const unit = mintOpts?.unitSeconds
+  if (typeof unit !== 'number' || !(unit > 0 && unit <= TIMING_DOSE_MAX_UNIT_SECONDS)) {
+    throw new ProveSandboxApiMisuseError(
+      `kovo.mint("timingDose"): opts.unitSeconds must be a number in (0, ${TIMING_DOSE_MAX_UNIT_SECONDS}]`,
+      TIMING_DOSE_USAGE,
+    )
+  }
+  const handle = mintTimingDoseHandle(state, mechanism, 0)
+  const schedule = interleavedDoseSchedule(unit)
+  nonAuthzSlotOf(state).ledger.timingDoses.push({ handle, mechanism, schedule })
+  return handle
+}
+
+/** A fresh opaque handle substituting to the `seconds` dose literal of `mechanism` (one per host-replayed trial). */
+export function mintTimingDoseHandle(
+  state: RoundState,
+  mechanism: string,
+  seconds: number,
+): string {
+  const handle = mintHandle()
+  state.mints.set(handle, {
+    handle,
+    kind: 'timingDose',
+    plaintext: timingDoseLiteral(mechanism, seconds),
+  })
+  return handle
 }
 
 function mintHandle(): string {
@@ -409,6 +503,7 @@ export function roundMintApi(
       return Object.freeze({ path: rec.path, dir: rec.dir, nonce: rec.nonce })
     }
     if (kind === 'fsSnapshot') return snapshotFsSentinel(state)
+    if (kind === 'timingDose') return mintTimingDose(core, state, mintOpts, inputMode)
     if (kind === 'corsCanaryOrigin' || kind === 'redirectCanary')
       return mintCanaryOrigin(state, kind)
     if (kind === 'oobCanary') {

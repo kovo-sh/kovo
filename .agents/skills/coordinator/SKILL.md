@@ -16,6 +16,7 @@ You are the **coordinator** — sole execution owner for `~/guardian` (and `foun
 
 > All shared host/protocol rules live in [`room-manager/SKILL.md`](../room-manager/SKILL.md) and [`room-manager/rules/`](../room-manager/rules/routing-ladder.md); CLI/bridge/recovery recipes live in [`room-manager/recipes.md`](../room-manager/recipes.md).
 > Max throughput: [`max-throughput/SKILL.md`](../max-throughput/SKILL.md) · Shift-left 05:00: [`shift-left-factory/SKILL.md`](../shift-left-factory/SKILL.md) · Hygiene 06:00: [`hygiene-and-retro/SKILL.md`](../hygiene-and-retro/SKILL.md) · Harness doctrine: [`harness-design/SKILL.md`](../harness-design/SKILL.md).
+> Compression & flush laws: [`compression-and-flush.md`](../room-manager/rules/compression-and-flush.md) (4-rung `<20s/$0` ladder, whole-class flush, `t=0` v1 + parallel council, dual-path challenge, stream-first off-`local` cheap-tier economics, early `<pino-room>` spin-offs).
 
 ## 1-Call Budget & Delegation Routing (enforced by `.claude/settings.json` `PreToolUse`)
 

@@ -45,6 +45,7 @@ Every heavy step is delegated, read-only by default, and **100% silent on green*
 - [**G — Warm-farm & cassettes:**](playbooks.md#playbook-g--warm-farm--0-cassette-freshness-daily) daily G1 farm healthy (1 retry/reset), G2 `kovo:local-dev` fresh vs `origin/main`, G3 `$0` cassette playback green (red → `merge/flakes`, never blindly re-record).
 - [**H — Meta-hygiene (`AGENTS.md`/`.agents/**`):**](playbooks.md#playbook-h--meta-hygiene-agentsmd--agents) nightly H1 (`AGENTS.md <= 22528 B`, warn `>= 21000 B`, `check-skill-read-limits.ts`) + H3 (`stale: 0`); weekly/red → H2 lenses + H4 `agents/meta-hygiene-<date>` authored ONLY by Gemini Neon ([`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)).
 - [**I — Single-read file diet:**](playbooks.md#playbook-i--idle-cluster-single-read-file-diet-scriptssingle-read-diet-gatemjs) `single-read-diet-gate.mjs --json`; silent on `YIELD`; `DISPATCH` → disjoint Opus splits under `800L / 46,080B` (kernel via `--kernel-review` or `Kernel-cosmetic:`).
+- **Compression Debt check (weekly retro):** audit violations of [`compression-and-flush.md`](../room-manager/rules/compression-and-flush.md) — `20m` SaaS debugging without a `<20s/$0` Rung 1–2 guard, already-green micro-apps re-run without `--frontier-only`, `>= 2` same-class P0/P1s patched 1-by-1 without a 12–16 lens flush, unchallenged dual-path bridges, micro-app/benchmark runs on `local`, or frontier/paid spend before cheap-tier confirmation — and fold structural fixes into the Monday retro card.
 
 ## Hard Invariants (always in force)
 

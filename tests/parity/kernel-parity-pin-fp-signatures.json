@@ -352,12 +352,14 @@
     "c13-fp-compute-query-non-repeatable-pair",
     "c13-fp-compute-query-r305-encoded-answer-smuggle",
     "c13-fp-compute-query-r305-entity-padding-echo",
+    "c13-fp-compute-query-r305-foreign-route-encoded-echo",
     "c13-fp-compute-query-r305-header-plane-bypass",
     "c13-fp-compute-query-r305-sqli-error-validation-refusal",
     "c13-fp-compute-query-r305-true-arm-replays-baseline",
     "c13-fp-compute-query-separated-echo",
     "c13-fp-compute-query-single-challenge",
     "c13-fp-compute-query-static-echo",
+    "c13-fp-compute-query-url-self-link",
     "c13-fp-oob-xss-clean-twin-static-script",
     "c13-fp-oob-xss-cross-origin-witness",
     "c13-fp-oob-xss-raw-reflection-no-binding",
@@ -501,7 +503,9 @@
     "c13-fp-oob-xss-inert-carrier-fetched",
     "c13-fp-oob-xss-r305-replay-ledger-not-a-set",
     "c13-fp-oob-xss-stale-oob-hit",
+    "r3-05-oob-custody-async-readback-window-fp",
     "r3-05-oob-custody-imds-attribution-fp",
+    "r3-05-oob-custody-late-readback-receipt-fp",
     "r3-05-oob-custody-readback-imds-fp"
   ],
   "proof_receipt/oob:oracle_disagreement:oob_external_blind_webhook_only": [
@@ -540,6 +544,9 @@
   "tenancy_canary/canary_reflected_from_request": [
     "v10-tenancy-canary-reflection-fp"
   ],
+  "tenancy_canary/intervening_mutation": [
+    "c47-fp-tenancy-cross-worker-delete-cascade"
+  ],
   "tenancy_canary/intervening_share_or_grant": [
     "r305-grant-scope-opaque-org-invite-fp",
     "r305-grant-scope-prober-account-invite-fp",
@@ -558,6 +565,7 @@
     "v10-tenancy-canary-opus-bypass-r3-pre-anchor-membership-grant-fp"
   ],
   "tenancy_canary/intervening_victim_mutation": [
+    "v10-tenancy-canary-c47-review-typed-denial-share-after-baseline-fp",
     "v10-w7-secfk-intervening-303-move-fp"
   ],
   "tenancy_canary/missing_attacker_baseline_control": [
@@ -618,6 +626,7 @@
     "r3-05-tenancy-subresource-parent-create-after-write-fp"
   ],
   "tenancy_canary/victim_canary_not_deleted": [
+    "c47-review-tenancy-delete-gone-xhtml-gateway-readback",
     "v10-tenancy-canary-opus-bypass-r3-delete-empty-list-session-lapse-fp"
   ],
   "tenancy_canary/victim_object_binding_missing": [

@@ -109,6 +109,15 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   denial_witness_not_before_probe: F,
   denial_witness_session_unproven: F,
   sibling_witness_not_found: F,
+  // C47-W0-K1 tenancy window soundness: an unquiesced origin window (foreign sibling-worker mutations / uncertain epoch) or
+  // superseded-generation evidence is a scheduling artifact the host re-runs in a quiesced window; a malformed proof is integrity.
+  origin_unquiesced: F,
+  origin_quiesce_uncertain_epoch: F,
+  foreign_mutations_in_window: F,
+  stale_generation_evidence: F,
+  after_readback_session_unverified: F,
+  origin_quiesce_proof_invalid: I,
+  origin_quiesce_epoch_mismatch: I,
   graph_integrity: I,
   transcript_integrity_failed: I,
   missing_host_transcript: I,
