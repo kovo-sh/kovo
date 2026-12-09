@@ -103,12 +103,16 @@ function indexOfRecorded(
 /** Unescaped segments of a JSON pointer (`/a/b~1c`) or dotted path (`a.b`) via the one `parseProveJsonPath` grammar. */
 function pathSegmentsOfPointer(raw: unknown, where: string, usage: string): string[] {
   if (typeof raw !== 'string') {
-    throw new ProveSandboxApiMisuseError(`${where}: expected a non-empty JSON pointer or dotted path`, usage)
+    throw new ProveSandboxApiMisuseError(
+      `${where}: expected a non-empty JSON pointer or dotted path`,
+      usage,
+    )
   }
   try {
     return [...parseProveJsonPath(raw)]
   } catch (err) {
-    if (err instanceof TypeError) throw new ProveSandboxApiMisuseError(`${where}: ${err.message} ("${raw}")`, usage)
+    if (err instanceof TypeError)
+      throw new ProveSandboxApiMisuseError(`${where}: ${err.message} ("${raw}")`, usage)
     throw err
   }
 }
