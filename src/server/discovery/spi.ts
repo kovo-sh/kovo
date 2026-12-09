@@ -11,7 +11,6 @@
  */
 import type { BrowserPort } from '../boundary/browser/port.ts'
 import type { SurfaceParamLocation } from '../probes/context.ts'
-import type { ProgramEdge, ProgramNode, ProgramRoute } from './graph/program-graph.ts'
 
 export type { BrowserPort }
 
@@ -84,14 +83,6 @@ export interface ApiSchemaRef {
   readonly version?: string
 }
 
-/** Additive program-graph contribution (e.g. routes recovered from a source map). */
-export interface ProgramGraphPatch {
-  readonly routes: readonly DeepReadonly<ProgramRoute>[]
-  readonly nodes: readonly DeepReadonly<ProgramNode>[]
-  readonly edges: readonly DeepReadonly<ProgramEdge>[]
-  readonly warnings: readonly string[]
-}
-
 /** Structured truncation telemetry whenever a provider hits a run-safety ceiling. */
 export interface Phase0TruncationRecord {
   readonly providerId: string
@@ -111,7 +102,6 @@ export interface SurfaceDelta {
   readonly schemas: readonly ApiSchemaRef[]
   /** Newly discovered in-scope origins (e.g. passive subdomain enumeration). */
   readonly origins: readonly string[]
-  readonly graphPatch: ProgramGraphPatch | null
   readonly truncations: readonly Phase0TruncationRecord[]
 }
 

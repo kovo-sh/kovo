@@ -1,11 +1,9 @@
 /**
- * White-box source jail + tool-result byte budgeting shared by the coding swarm's repo port and `code_graph`.
+ * White-box source jail for the coding swarm's repo port.
  *
  * - `loadJailedSourceLines` reads one `repoDir`-jailed UTF-8 source file: canonical `realpathSync(repoDir)`, rejects
  *   `..` traversal, absolute paths, control characters, symlinked path components, and secret-bearing files (the read
  *   target is minted by the shared `core/fs/scoped-path.ts` jail), with a 256 KB per-file cap and binary refusal.
- * - `resolveToolResultBytes` / `fitPagedToolResult` clamp a per-tool-result byte budget and hold back trailing page
- *   items (never a silent drop) so every held-back item stays reachable by paging.
  * - ZERO regex literals, ZERO dynamic `RegExp`, ZERO network calls, ZERO mutations.
  */
 import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
@@ -15,49 +13,6 @@ import { isSecretWorkspacePath } from '../static-workspace-snapshot.ts'
 import { isLikelyBinarySource as isLikelyBinary } from '../discovery/providers/phase0/untrusted-task-worker-entry.ts'
 
 const MAX_SOURCE_FILE_BYTES = 256 * 1024
-/**
- * Hard physical ceiling on one tool result's serialized bytes, equal to the durable transcript's per-string OOM guard
- * (`MAX_TRANSCRIPT_STRING_CHARS`) so a budgeted result is never re-mangled when the transcript persists it.
- */
-const TOOL_RESULT_HARD_CEILING_BYTES = 64_000
-/** Smallest honoured `toolResultBytes`: one result envelope plus a usable page always fits. */
-const TOOL_RESULT_FLOOR_BYTES = 1024
-
-/** Clamp a caller-supplied tool-result byte budget into `[1 KiB, 64,000]`; non-finite / non-positive -> `fallbackBytes`. */
-export function resolveToolResultBytes(raw: number | undefined, fallbackBytes: number): number {
-  const v = typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : fallbackBytes
-  return Math.max(TOOL_RESULT_FLOOR_BYTES, Math.min(TOOL_RESULT_HARD_CEILING_BYTES, v))
-}
-
-/** Structured byte-cap metadata: present only when trailing page items were held back (never a silent drop). */
-export interface ToolResultByteTruncation {
-  readonly truncated: true
-  readonly totalBytes: number
-  readonly shownBytes: number
-}
-
-const jsonBytes = (v: unknown): number => Buffer.byteLength(JSON.stringify(v), 'utf8')
-
-/**
- * Fit one paged tool result into `maxBytes`: trailing page items are held back (at least one item is kept) until
- * `build(shown, meta)` serializes within budget. `meta` is set exactly when items were held back, so the caller emits
- * `truncated / totalBytes / shownBytes` and advances its cursor by `shown.length` — held-back items stay reachable.
- */
-export function fitPagedToolResult<T, R>(
-  items: readonly T[], maxBytes: number, build: (shown: readonly T[], meta?: ToolResultByteTruncation) => R,
-): { readonly result: R; readonly shown: readonly T[] } {
-  const full = build(items)
-  const totalBytes = jsonBytes(full)
-  if (totalBytes <= maxBytes || items.length <= 1) return { result: full, shown: items }
-  // `shownBytes: totalBytes` is a same-or-wider placeholder, so the measured rebuild below never grows past budget.
-  const placeholder: ToolResultByteTruncation = { truncated: true, totalBytes, shownBytes: totalBytes }
-  let n = items.length - 1
-  while (n > 1 && jsonBytes(build(items.slice(0, n), placeholder)) > maxBytes) n -= 1
-  const shown = items.slice(0, n)
-  const shownBytes = jsonBytes(build(shown, placeholder))
-  return { result: build(shown, { truncated: true, totalBytes, shownBytes }), shown }
-}
-
 function hasControlChar(value: string): boolean {
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i)

@@ -1,5 +1,5 @@
-/** Hardened git process + metadata/symlink sanitization, clone args, history mining, API size preflight (split from `github-repo-sync.ts`). */
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
+/** Hardened git process + metadata/symlink sanitization, clone args, API size preflight (split from `github-repo-sync.ts`). */
+import { execFileSync, spawn } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
@@ -13,18 +13,15 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
-import { mineSecurityRelevantCommitDiffs } from '../discovery/graph/program-graph.ts'
-import { type NamedSecret, redact, redactExactValues } from '../redact.ts'
+import { type NamedSecret, redact } from '../redact.ts'
 import {
   DEFAULT_CLONE_DEPTH,
   type GitTreeBlobEntry,
-  type RepoCommitDiffMining,
   RepoDepthLimitExceededError,
   RepoDiskQuotaExceededError,
 } from './github-repo-sync-types.ts'
 
 export const defaultCloneTimeoutMs = 120_000
-export const defaultMaxCommitDiffs = 20
 
 export function buildHardenedGitCloneArgs(input: {
   repoUrl: string
@@ -479,162 +476,6 @@ export function stripStagingRepoSymlinks(stagingDir: string, warnings: string[])
     `Stripped ${escapingSymlinks.length} symlink(s) escaping checkout root: ${list}. ` +
       'These paths were deleted from the checkout and are not scanned; commit the target content in-repo if it should be analyzed.',
   )
-}
-
-/** Structured per-commit diff read degradation; surfaced as sync warnings by the clone pipeline. */
-export interface CommitDiffReadWarning {
-  kind: 'commit_diff_truncated' | 'commit_diff_failed'
-  commit: string
-  reason: string
-}
-
-export interface RepoCommitDiffReadResult extends RepoCommitDiffMining {
-  warnings: CommitDiffReadWarning[]
-}
-
-/**
- * Mine a bounded, credential-free git history for security-relevant commit diffs.
- * Pure server-side operation; never emits raw diffs or repository contents. Subjects and diff
- * text are redacted against `secrets` BEFORE mining so every returned snippet is redacted.
- */
-export function readRepoCommitDiffs(
-  repoDir: string,
-  options: {
-    maxCommits?: number
-    diffBase?: string
-    maxDiffBytes?: number
-    secrets?: readonly NamedSecret[]
-  } = {},
-): RepoCommitDiffReadResult {
-  const secrets = options.secrets ?? []
-  const warnings: CommitDiffReadWarning[] = []
-  const gitDir = join(repoDir, '.git')
-  if (!existsSync(gitDir))
-    return {
-      available: false,
-      reason: 'No .git directory in mounted repository.',
-      commitsScanned: 0,
-      commitDiffs: [],
-      warnings,
-    }
-  const maxCommits = Math.max(1, Math.min(options.maxCommits ?? defaultMaxCommitDiffs, 200))
-  const maxDiffBytes = Math.max(16_384, Math.min(options.maxDiffBytes ?? 262_144, 1024 * 1024))
-  const baseArgs = [
-    '-C',
-    repoDir,
-    '-c',
-    'safe.directory=*',
-    '-c',
-    'core.fsmonitor=false',
-    '-c',
-    'core.hooksPath=/dev/null',
-    '-c',
-    'core.symlinks=false',
-    '-c',
-    'protocol.file.allow=never',
-    '-c',
-    'protocol.ext.allow=never',
-  ]
-  try {
-    execFileSync('git', [...baseArgs, 'rev-parse', '--git-dir'], {
-      encoding: 'utf8',
-      timeout: 5_000,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    })
-  } catch {
-    return {
-      available: false,
-      reason: 'Invalid git repository.',
-      commitsScanned: 0,
-      commitDiffs: [],
-      warnings,
-    }
-  }
-  const safeBase =
-    options.diffBase && /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$/.test(options.diffBase)
-      ? options.diffBase
-      : undefined
-  const range = safeBase ? `${safeBase}..HEAD` : undefined
-  let logOut = ''
-  try {
-    const args = [
-      ...baseArgs,
-      'log',
-      '-n',
-      String(maxCommits),
-      '--no-merges',
-      '--pretty=format:===COMMIT===%H%x09%aI%x09%s',
-      '--name-only',
-    ]
-    if (range) args.push(range)
-    logOut = execFileSync('git', args, {
-      encoding: 'utf8',
-      timeout: 10_000,
-      maxBuffer: 2 * 1024 * 1024,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    })
-  } catch {
-    return {
-      available: false,
-      reason: 'git log failed.',
-      commitsScanned: 0,
-      commitDiffs: [],
-      warnings,
-    }
-  }
-  const commits: Array<{ sha: string; subject: string; committedAt?: string; diff: string }> = []
-  for (const block of logOut.split('===COMMIT===').slice(1)) {
-    const lines = block.trim().split('\n')
-    const [sha, committedAt, ...subjectParts] = (lines[0] ?? '').split('\t')
-    if (!sha) continue
-    commits.push({
-      sha,
-      subject: redact(subjectParts.join('\t'), secrets),
-      ...(committedAt ? { committedAt } : {}),
-      diff: '',
-    })
-  }
-  for (const commit of commits) {
-    const shown = spawnSync(
-      'git',
-      [...baseArgs, 'show', '--no-ext-diff', '--unified=3', '--no-color', '--format=', commit.sha],
-      {
-        encoding: 'utf8',
-        timeout: 8_000,
-        maxBuffer: maxDiffBytes + 1024,
-        stdio: ['ignore', 'pipe', 'ignore'],
-      },
-    )
-    const errCode = (shown.error as NodeJS.ErrnoException | undefined)?.code
-    if (errCode === 'ENOBUFS' || (shown.status === 0 && shown.stdout.length > maxDiffBytes)) {
-      // Oversized commit: keep the bounded prefix (redacted, split-secret tail dropped) instead of dropping it.
-      commit.diff = redactCappedText(
-        shown.stdout.slice(0, maxDiffBytes),
-        secrets,
-        true,
-        redactExactValues,
-      )
-      warnings.push({
-        kind: 'commit_diff_truncated',
-        commit: commit.sha,
-        reason: `diff exceeded ${maxDiffBytes} bytes; mined the truncated prefix`,
-      })
-    } else if (shown.error || shown.status !== 0) {
-      warnings.push({
-        kind: 'commit_diff_failed',
-        commit: commit.sha,
-        reason: errCode ?? (shown.signal ? `signal ${shown.signal}` : `exit ${shown.status}`),
-      })
-    } else {
-      commit.diff = redactExactValues(shown.stdout, secrets)
-    }
-  }
-  return {
-    available: true,
-    commitsScanned: commits.length,
-    commitDiffs: mineSecurityRelevantCommitDiffs(commits, { maxSignals: 100, maxLinesPerFile: 12 }),
-    warnings,
-  }
 }
 
 export async function checkGithubPreflightRepoSize(input: {

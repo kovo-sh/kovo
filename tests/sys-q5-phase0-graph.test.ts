@@ -1,178 +1,19 @@
 /**
  * Systemic Quality Move Q5 regression tests:
- * - Phase-0 multi-file compose/ingress discovery, spec scaling (no 6-spec drop), raised caps & truncation telemetry
+ * - Phase-0 declared spec scaling (no 6-spec drop), raised surface-engine caps & truncation telemetry
  * - Single-denial auth fallback (no global discoveryPersona wipe) & followed-redirect protectedPaths + param harvesting
- * - ProgramGraph shared-router multi-prefix expansion, unresolved mount warnings, explicit `unmapped` origins,
- *   and first-class cross-service (`client_call`) + async (`async_dispatch`) edge extraction
  *
  * Strictly synthetic fixtures (zero benchmark literals).
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import type { TestContext } from 'node:test'
 import { BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerExchangeResult, BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
-import {
-  extractRepoProgramGraph,
-  ingestDeclaredApiSurfaceAsync,
-  runPhase0Recon,
-} from '../src/server/discovery/providers/phase0-recon.ts'
-import {
-  extractProgramGraph,
-  mapServicesToOrigins,
-  resolveRouteSinkPaths,
-} from '../src/server/discovery/graph/program-graph.ts'
+import { ingestDeclaredApiSurfaceAsync, runPhase0Recon } from '../src/server/discovery/providers/phase0-recon.ts'
 import { maxParamCandidates, maxWorkerPaths, probeSurface } from '../src/server/surface-engine.ts'
 import { makeLabGrant, makeStore, setupApprovedRun, startHttpFixture, withEnv } from './v4-tier-helpers.ts'
 
-function writeTree(root: string, files: Record<string, string>): void {
-  for (const [rel, content] of Object.entries(files)) {
-    const full = join(root, rel)
-    mkdirSync(join(full, '..'), { recursive: true })
-    writeFileSync(full, content, 'utf8')
-  }
-}
-
-function makeTempDir(t: TestContext, prefix: string): string {
-  const dir = mkdtempSync(join(tmpdir(), prefix))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  return dir
-}
-
-describe('Q5.1: Multi-file compose/ingress, spec scaling, raised caps & truncation telemetry', () => {
-  test('parses ALL compose & ingress files with path-prefix retention and marks unmapped services unmapped (never origins[0])', async t => {
-    const reposDir = makeTempDir(t, 'kovo-q5-compose-')
-    writeTree(reposDir, {
-      'acme/mono/services/billing/Dockerfile': 'FROM node:24\nEXPOSE 4001\n',
-      'acme/mono/services/billing/docker-compose.yml': [
-        'services:',
-        '  billing:',
-        '    build: .',
-        '    ports:',
-        '      - "4001:4001"',
-        '    labels:',
-        '      - "traefik.http.routers.billing.rule=Host(`billing.shop.test`) && PathPrefix(`/billing`)"',
-      ].join('\n'),
-      'acme/mono/services/billing/routes.ts': [
-        'const app = express()',
-        "app.get('/invoices', listInvoices)",
-      ].join('\n'),
-      'acme/mono/services/portal/compose.prod.yml': [
-        'services:',
-        '  portal:',
-        '    build: .',
-        '    ports:',
-        '      - "4002:3000"',
-      ].join('\n'),
-      'acme/mono/services/portal/Dockerfile': 'FROM node:24\nEXPOSE 3000\n',
-      'acme/mono/services/portal/routes.ts': [
-        'const app = express()',
-        "app.get('/home', showHome)",
-      ].join('\n'),
-      'acme/mono/k8s/ingress-api.yaml': [
-        'apiVersion: networking.k8s.io/v1',
-        'kind: Ingress',
-        'spec:',
-        '  rules:',
-        '  - host: api.shop.test',
-        '    http:',
-        '      paths:',
-        '      - path: /api',
-        '        backend:',
-        '          service:',
-        '            name: catalog',
-      ].join('\n'),
-      'acme/mono/k8s/gateway-routes.yaml': [
-        'apiVersion: networking.k8s.io/v1',
-        'kind: Ingress',
-        'spec:',
-        '  rules:',
-        '  - host: portal.shop.test',
-        '    http:',
-        '      paths:',
-        '      - path: /portal',
-        '        backend:',
-        '          service:',
-        '            name: portal',
-      ].join('\n'),
-      'acme/mono/services/catalog/Dockerfile': 'FROM node:24\nEXPOSE 4003\n',
-      'acme/mono/services/catalog/routes.ts': [
-        'const app = express()',
-        "app.get('/items', listItems)",
-      ].join('\n'),
-      // Internal background worker exposing a port not in approved origins -> must stay `unmapped`
-      'acme/mono/services/worker/Dockerfile': 'FROM node:24\nEXPOSE 9090\n',
-      'acme/mono/services/worker/routes.ts': [
-        'const app = express()',
-        "app.post('/internal/tick', runTick)",
-      ].join('\n'),
-    })
-
-    const origins = ['https://billing.shop.test', 'https://api.shop.test', 'https://portal.shop.test']
-    const extracted = extractRepoProgramGraph({ reposDir, origins })
-    assert.ok(extracted)
-
-    const byPath = new Map(extracted.routes.map(r => [r.pathTemplate, r]))
-    assert.equal(byPath.get('/invoices')?.origin, 'https://billing.shop.test')
-    assert.equal(byPath.get('/invoices')?.originConfidence, 'exact')
-    assert.equal(extracted.routeOrigins['GET /invoices']?.pathPrefix, '/billing')
-
-    assert.equal(byPath.get('/items')?.origin, 'https://api.shop.test')
-    assert.equal(byPath.get('/items')?.originConfidence, 'path')
-    assert.equal(extracted.routeOrigins['GET /items']?.pathPrefix, '/api')
-
-    assert.equal(byPath.get('/home')?.origin, 'https://portal.shop.test')
-    assert.equal(byPath.get('/home')?.originConfidence, 'exact')
-    assert.equal(extracted.routeOrigins['GET /home']?.pathPrefix, '/portal')
-
-    // Internal worker must NOT be misattributed to origins[0] (`https://billing.shop.test`)
-    assert.equal(byPath.get('/internal/tick')?.origin, undefined)
-    assert.equal(byPath.get('/internal/tick')?.originConfidence, 'unmapped')
-
-    // Also verify Phase-0 Tier 0 does not pollute origins[0] with unmapped microservice routes
-    const { storage } = makeStore(t, 'kovo-q5-unmapped-')
-    const setup = await setupApprovedRun(storage, { seeds: origins })
-    const res = await runPhase0Recon({
-      storage,
-      runId: setup.runId,
-      scopeRevision: setup.run.scopeRevision,
-      tier: 0,
-      origins,
-      reposDir,
-      broker: new RequestBroker({ rejectUnauthorized: false }),
-      grant: makeLabGrant(origins[0]!, { tier: 0 }),
-      signal: AbortSignal.timeout(15_000),
-    })
-    assert.equal(res.repoStaticExtraction?.unmappedRoutes, 1)
-    const billingEndpoints = storage.listEndpoints(setup.runId, { origin: origins[0]!, limit: 200 })
-    assert.ok(billingEndpoints.some(e => e.pathTemplate === '/invoices'))
-    assert.ok(!billingEndpoints.some(e => e.pathTemplate === '/internal/tick'), 'unmapped service route must not be persisted under origins[0]')
-
-    // Verify mapServicesToOrigins directly with multiple composeFiles & ingressFiles
-    const directMappings = mapServicesToOrigins({
-      services: [
-        { name: 'svc-a', root: 'a' },
-        { name: 'svc-b', root: 'b' },
-        { name: 'svc-orphan', root: 'orphan' },
-      ],
-      origins: ['https://a.example.test', 'https://b.example.test'],
-      composeFiles: [
-        { path: 'a/docker-compose.yml', content: 'services:\n  svc-a:\n    ports:\n      - "443:8080"\n' },
-        { path: 'b/docker-compose.yml', content: 'services:\n  svc-b:\n    labels:\n      - "Host(`b.example.test`) && PathPrefix(`/v2`)"\n' },
-      ],
-      ingressFiles: [
-        { path: 'k8s/ing1.yaml', content: 'spec:\n  rules:\n  - host: a.example.test\n    http:\n      paths:\n      - path: /alpha\n        backend:\n          service:\n            name: svc-a\n' },
-      ],
-    })
-    assert.equal(directMappings.find(m => m.service === 'svc-a')?.pathPrefix, '/alpha')
-    assert.equal(directMappings.find(m => m.service === 'svc-b')?.pathPrefix, '/v2')
-    assert.equal(directMappings.find(m => m.service === 'svc-orphan')?.confidence, 'unmapped')
-    assert.equal(directMappings.find(m => m.service === 'svc-orphan')?.origin, undefined)
-  })
-
+describe('Q5.1: Spec scaling, raised caps & truncation telemetry', () => {
   test('ingests more than 6 declared OpenAPI specs (no hard 6-spec drop) and emits structured truncation telemetry', async t => {
     const { storage } = makeStore(t, 'kovo-q5-specs-')
     const origin = 'https://api.specs.test'
@@ -208,21 +49,6 @@ describe('Q5.1: Multi-file compose/ingress, spec scaling, raised caps & truncati
     assert.equal(summary.declaredOpsMatched, 10)
     const eps = storage.listEndpoints(setup.runId, { origin, limit: 100 })
     assert.ok(eps.some(e => e.pathTemplate === '/api/spec-10/items'), '10th OpenAPI spec must not be dropped')
-
-    // Repo graph file cap truncation telemetry
-    const reposDir = makeTempDir(t, 'kovo-q5-trunc-')
-    writeTree(reposDir, {
-      'acme/big/a.ts': "const app = express(); app.get('/a', hA)\n",
-      'acme/big/b.ts': "const app = express(); app.get('/b', hB)\n",
-      'acme/big/c.ts': "const app = express(); app.get('/c', hC)\n",
-      'acme/big/d.ts': "const app = express(); app.get('/d', hD)\n",
-    })
-    const capped = extractRepoProgramGraph({ reposDir, origins: [origin], maxFiles: 2 })
-    assert.ok(capped)
-    const fileTrunc = capped.truncations.find(tr => tr.category === 'repo_graph_files')
-    assert.ok(fileTrunc, 'expected structured truncation record when maxFiles cap is reached')
-    assert.equal(fileTrunc.cap, 2)
-    assert.ok(fileTrunc.observed >= 4 && fileTrunc.dropped >= 2)
 
     // Surface engine raised caps & truncation telemetry
     assert.ok(maxWorkerPaths >= 500)
@@ -359,111 +185,5 @@ describe('Q5.2: Single-denial auth fallback & followed-redirect protectedPaths +
     assert.ok(oauthParams.includes('redirect_uri'))
     assert.ok(oauthParams.includes('state'))
     assert.ok(oauthParams.includes('code'))
-  })
-})
-
-describe('Q5.3: ProgramGraph shared-router mounts, unresolved warnings & cross-service/async edges', () => {
-  test('expands shared sub-routers mounted at multiple prefixes, blocks cycles, and warns on unresolved mounts', () => {
-    const graph = extractProgramGraph({
-      files: [
-        {
-          path: 'src/shared.ts',
-          content: [
-            "import express from 'express'",
-            'export const sharedRouter = express.Router()',
-            'export function listItems(req: any, res: any) { return res.json([]) }',
-            "sharedRouter.get('/items', listItems)",
-          ].join('\n'),
-        },
-        {
-          path: 'src/app.ts',
-          content: [
-            "import express from 'express'",
-            "import { sharedRouter } from './shared'",
-            "import { missingRouter } from './missing'",
-            'const app = express()',
-            'const loopA = express.Router()',
-            'const loopB = express.Router()',
-            "app.use('/v1', requireAuth, sharedRouter)",
-            "app.use('/v2', requireAdmin, sharedRouter)",
-            "app.use('/missing', missingRouter)",
-            "app.use('/loop', loopA)",
-            "loopA.use('/b', loopB)",
-            "loopB.use('/a', loopA)",
-            "loopA.get('/ping', pingHandler)",
-          ].join('\n'),
-        },
-      ],
-    })
-
-    const v1 = graph.routes.find(r => r.path === '/v1/items')
-    const v2 = graph.routes.find(r => r.path === '/v2/items')
-    assert.ok(v1, 'expected /v1/items from first shared-router mount')
-    assert.ok(v2, 'expected /v2/items from second shared-router mount')
-    assert.ok(v1.guards.includes('requireAuth'))
-    assert.ok(!v1.guards.includes('requireAdmin'))
-    assert.ok(v2.guards.includes('requireAdmin'))
-    assert.ok(!v2.guards.includes('requireAuth'))
-    assert.ok(graph.warnings.some(w => /Unresolved router mount target.*missingRouter/i.test(w)))
-    assert.ok(graph.warnings.some(w => /cyclic router mount/i.test(w)))
-  })
-
-  test('extracts first-class client_call and async_dispatch edges and chains resolveRouteSinkPaths across services', () => {
-    const graph = extractProgramGraph({
-      files: [
-        {
-          path: 'services/gateway/routes.ts',
-          content: [
-            "import express from 'express'",
-            'const app = express()',
-            'export async function createOrder(req: any, res: any) {',
-            '  await fetch("http://billing:8080/internal/charge", { method: "POST", body: JSON.stringify(req.body) })',
-            '  await orderQueue.add("order.settled", { id: req.body.id })',
-            '  await ledgerClient.reconcileEntry(req.body.id)',
-            '  return res.json({ ok: true })',
-            '}',
-            "app.post('/api/orders', requireAuth, createOrder)",
-          ].join('\n'),
-        },
-        {
-          path: 'services/billing/routes.ts',
-          content: [
-            "import express from 'express'",
-            'const billingApp = express()',
-            'export async function chargeAccount(req: any, res: any) {',
-            '  const rows = await db.query("SELECT * FROM accounts WHERE id = " + req.body.id)',
-            '  return res.json(rows)',
-            '}',
-            "billingApp.post('/internal/charge', chargeAccount)",
-          ].join('\n'),
-        },
-        {
-          path: 'services/worker/consumer.ts',
-          content: [
-            'export function handleOrderSettled(job: any) {',
-            '  return execSync(job.cmd)',
-            '}',
-            'orderQueue.process("order.settled", handleOrderSettled)',
-          ].join('\n'),
-        },
-      ],
-    })
-
-    const httpClientEdge = graph.edges.find(e => e.kind === 'client_call' && e.protocol === 'http' && e.targetPath === '/internal/charge')
-    assert.ok(httpClientEdge, 'expected client_call edge to /internal/charge')
-    assert.equal(httpClientEdge.targetService, 'billing')
-
-    const rpcEdge = graph.edges.find(e => e.kind === 'client_call' && e.protocol === 'rpc' && e.targetService === 'ledger')
-    assert.ok(rpcEdge, 'expected RPC client_call edge for ledgerClient.reconcileEntry')
-
-    const asyncEdge = graph.edges.find(e => e.kind === 'async_dispatch' && e.protocol === 'queue' && e.channel === 'order.settled')
-    assert.ok(asyncEdge, 'expected async_dispatch edge for orderQueue.add("order.settled")')
-
-    // Cross-service & async sink paths must trace back to the upstream gateway route POST /api/orders
-    const sinkPaths = resolveRouteSinkPaths(graph)
-    const crossHttpSink = sinkPaths.find(p => p.route.path === '/api/orders' && p.sinkKind === 'db_query' && p.sinkFile === 'services/billing/routes.ts')
-    assert.ok(crossHttpSink, 'expected resolveRouteSinkPaths to trace POST /api/orders -> client_call -> billing db_query sink')
-    const crossAsyncSink = sinkPaths.find(p => p.route.path === '/api/orders' && p.sinkKind === 'command' && p.sinkFile === 'services/worker/consumer.ts')
-    assert.ok(crossAsyncSink, 'expected resolveRouteSinkPaths to trace POST /api/orders -> async_dispatch -> worker command sink')
   })
 })

@@ -653,18 +653,3 @@ export function isVacuousGuardLabel(label: string, vacuous: ReadonlySet<string> 
   const hits = ids.filter(id => vacuous.has(id))
   return hits.length > 0 && ids.every(id => vacuous.has(id) || !GUARD_NAME_RE.test(id))
 }
-
-/**
- * True when some identifier in a guard label resolves (via `index.verdicts`) to a `proven_enforced` body whose deny is about
- * `kind` (`admin`: role / privilege; `tenant`: tenant / ownership). Name matches never count: an unresolved, ambiguous, or
- * vacuous guard — or no index at all — is `unknown` and returns false (it must never suppress a lead).
- */
-export function guardLabelEnforces(label: string, index: GuardVerdictIndex | undefined, kind: 'admin' | 'tenant'): boolean {
-  const verdicts = index?.verdicts
-  if (!verdicts || verdicts.size === 0) return false
-  for (const m of label.matchAll(/[A-Za-z_$][\w$]*/g)) {
-    const ev = verdicts.get(m[0])
-    if (ev?.verdict === 'proven_enforced' && ev[kind]) return true
-  }
-  return false
-}

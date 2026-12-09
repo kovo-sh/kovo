@@ -1,15 +1,9 @@
 /**
  * `Execution` scheduling layer: dry-streak / reinvestigation guards, dispatch funnels, stranded
- * steps, code-to-runtime leads, OOB drain + final report, orphan reaping and worker dispatch.
+ * steps, OOB drain + final report, orphan reaping and worker dispatch.
  */
 import { ExecutionLanes } from './execution-lanes.ts'
-import {
-  assessmentAssignments,
-  type Assignment,
-  type ChainStep,
-  type Fact,
-  type Run,
-} from '../store.ts'
+import { assessmentAssignments, type Assignment, type Run } from '../store.ts'
 import {
   DISPATCH_FUNNEL_COUNT_KEYS,
   ReinvestigationGuard,
@@ -22,18 +16,7 @@ import {
   type DispatchFunnelCounts,
   type DispatchStopReason,
 } from './assignments/exec-dispatch.ts'
-import type {
-  CodeDataflowSlice,
-  CodeToRuntimeHypothesis,
-} from '../discovery/graph/program-graph.ts'
-import { normalizeEndpointTemplate } from '../core/dedup/dedupe.ts'
-import {
-  HOST_PLANNER_PRODUCER,
-  isTrustedHostControlFact,
-  recordVerificationOrRetestFailure,
-  rollbackRejectedWorkerSpawn,
-} from '../run-actor.ts'
-import { seedCodeToRuntimeLeads as seedGraphLeads } from '../graph-leads.ts'
+import { recordVerificationOrRetestFailure, rollbackRejectedWorkerSpawn } from '../run-actor.ts'
 import {
   drainPendingOob,
   scheduleFinalReport,
@@ -167,71 +150,6 @@ export abstract class ExecutionScheduling extends ExecutionLanes {
     } catch {
       /* best-effort */
     }
-  }
-
-  /**
-   * The stored white-box slice for an assignment's route, if any. Parent det_lead facts win; a
-   * fallback scan matches det_lead facts to routes the step explicitly names.
-   */
-  protected codeSliceForAssignment(
-    run: Pick<Run, 'id'>,
-    step: Pick<ChainStep, 'title' | 'hypothesis'>,
-    parentFacts: readonly Fact[],
-  ): CodeDataflowSlice | undefined {
-    const mentioned = new Set(
-      this.reconPlanner.stepMentionedRoutes(step).map(route => normalizeEndpointTemplate(route)),
-    )
-    const text = `${step.title} ${step.hypothesis}`
-    const candidates = [
-      ...parentFacts.filter(fact => isTrustedHostControlFact(fact, 'det_lead')),
-      ...this.reconPlanner
-        .pageAll((offset, limit) =>
-          this.storage.listFacts(run.id, { includeTainted: false, limit, offset }),
-        )
-        .filter(fact => isTrustedHostControlFact(fact, 'det_lead')),
-    ]
-    for (const fact of candidates) {
-      const data = fact.data as Record<string, unknown> | undefined
-      const slice = data?.codeSlice as CodeDataflowSlice | undefined
-      if (!slice || typeof slice !== 'object' || !Array.isArray(slice.hops)) continue
-      const endpoint = typeof data?.endpoint === 'string' ? data.endpoint : ''
-      const route = normalizeEndpointTemplate(endpoint || slice.route)
-      const matched = mentioned.size
-        ? mentioned.has(route)
-        : Boolean(endpoint && text.includes(endpoint))
-      if (!matched) continue
-      return slice
-    }
-    return undefined
-  }
-
-  protected seedCodeToRuntimeLeads(
-    run: Run,
-    assignment: Assignment,
-    hypotheses: readonly CodeToRuntimeHypothesis[],
-  ): number {
-    // M-47: Stamp explicit host planner provenance on seeded Program-Graph det_lead facts.
-    const hostLeadStore = {
-      addFact: (
-        r: Run,
-        a: Assignment,
-        input: { kind: 'note'; origin: string; summary: string; data: Record<string, unknown> },
-      ) =>
-        this.storage.addFact(r, a, {
-          ...input,
-          data: { ...input.data, producer: HOST_PLANNER_PRODUCER },
-        }),
-      event: (runId: string, kind: string, message: string, detail?: Record<string, unknown>) =>
-        this.storage.event(runId, kind, message, detail),
-    }
-    return seedGraphLeads(
-      hostLeadStore,
-      run,
-      assignment,
-      hypotheses,
-      this.programGraphLeadsSeeded,
-      [...this.approvedOriginsSet(run)].sort()[0] ?? '',
-    )
   }
 
   async drainPendingOob(

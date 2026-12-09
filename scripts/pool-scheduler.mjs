@@ -21,7 +21,8 @@
  *    memTotalKb memAvailKb hasClaude hasDocker [hasKvm heavy [diskKb containers rssKb [standing [psiCpu psiMem [hasCodex]]]]]`
  *    (`heavy` = a bare total from legacy probes, or the per-kind `total:counts:cores` breakdown).
  *  - capabilities (CAPS: claude, codex, docker, kvm): scripts/lib/pool-capabilities.mts; `codex` = the codex CLI resolves
- *    (mise wrapper / shim / PATH) where dispatch-codex would spawn it.
+ *    (mise wrapper / shim / PATH) where dispatch-codex would spawn it (advisory: kovo-dispatch pins every codex job to
+ *    the local machine, CODEX-LOCAL-ONLY, so remote kovo-worker-* nodes only take Claude jobs).
  *  - both: `diskAvailGb`, `activeContainers`, `containerRssGb`, `standingWarmContainers`, `activeEphemeralContainers`
  *    (scripts/lib/pool-disk-quota.mjs). A timeout or error marks the node `offline` and never throws.
  *

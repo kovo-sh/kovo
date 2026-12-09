@@ -16,7 +16,6 @@ import {
   isMultiTenantSaasOrigin,
   isSharedPaasOrigin,
 } from '../../discovery/surface/subdomain-discovery.ts'
-import type { Phase0GraphwireExtras } from '../frontier/probe-plan.ts'
 import type { Assignment, Run, Store } from '../../store.ts'
 import type { Active, CoordinatorTask, ExecReconPlannerHost } from './exec-recon-planner-state.ts'
 import { ExecReconPlannerQuarantine } from './exec-recon-planner-quarantine.ts'
@@ -224,18 +223,9 @@ export abstract class ExecReconPlannerPhase0 extends ExecReconPlannerQuarantine 
             }
             return savedId
           },
-        })) as Awaited<ReturnType<typeof runPhase0Recon>> &
-          Phase0GraphwireExtras & {
-            edgeProtectedOrigins?: DetectQuarantinedOriginsInput['edgeProtectedOrigins']
-          }
-        // v6 graphwire: the ranked plan bounds probe breadth without trimming the store, and
-        // AST code→runtime hypotheses become prioritized leads for the floor/agentic lane.
-        this.host.probePlans.record(this.storage, freshRun.id, reconResult.probePlan)
-        this.host.seedCodeToRuntimeLeads(
-          this.storage.run(freshRun.id),
-          claimed,
-          reconResult.codeToRuntimeHypotheses ?? [],
-        )
+        })) as Awaited<ReturnType<typeof runPhase0Recon>> & {
+          edgeProtectedOrigins?: DetectQuarantinedOriginsInput['edgeProtectedOrigins']
+        }
         this.refreshQuarantinedOriginsFromPhase0(this.storage.run(freshRun.id), {
           approvedOrigins,
           edgeProtectedOrigins: reconResult.edgeProtectedOrigins,

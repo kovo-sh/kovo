@@ -1,7 +1,6 @@
 /**
  * C15 split of `src/server/run-actor.ts` — stateless per-run helpers extracted from `execution.ts`:
- * host planner control-signal trust (`M-47`), Phase A floor wall-clock sizing, floor / assignment
- * telemetry, tenant + kill-switch helpers, worker spawn rollback, tracked-active checks, and the
+ * Phase A floor wall-clock sizing, floor / assignment telemetry, tenant + kill-switch helpers, worker spawn rollback, tracked-active checks, and the
  * Tier 3 approval fact / decided-by builders. `run-actor.ts` re-exports every symbol here unchanged.
  */
 import { eq } from 'drizzle-orm'
@@ -19,58 +18,12 @@ import {
   type AssignmentThroughputMetrics,
 } from './assignments/exec-dispatch.ts'
 import { findings } from '../storage/schema.ts'
-import type { Assignment, Fact, Run, Store } from '../store.ts'
+import type { Assignment, Run, Store } from '../store.ts'
 import type {
   AssignmentMetricsContext,
   FloorMetricsContext,
   TrackedActiveRunChecks,
 } from './run-actor-types.ts'
-
-export const HOST_PLANNER_PRODUCER = 'host_planner'
-export const HOST_FLOOR_PRODUCER = 'host_floor'
-export const WORKER_FACT_PRODUCER = 'worker'
-
-export const TRUSTED_DET_LEAD_SOURCES: ReadonlySet<string> = new Set([
-  HOST_PLANNER_PRODUCER,
-  HOST_FLOOR_PRODUCER,
-  'deterministic_engine',
-  'program_graph',
-])
-
-/**
- * Verify that a persisted fact carries trusted host provenance before the planner/scheduler
- * honors it as a host control signal (`det_lead` or `hop_checkpoint`).
- * Untrusted worker writes (`producer === 'worker'` or missing host provenance) are rejected.
- */
-export function isTrustedHostControlFact(
-  fact: Pick<Fact, 'data' | 'tainted'> | null | undefined,
-  controlKind: 'det_lead' | 'hop_checkpoint',
-): boolean {
-  if (!fact || fact.tainted || !fact.data || typeof fact.data !== 'object') return false
-  const data = fact.data as Record<string, unknown>
-  const producer = typeof data.producer === 'string' ? data.producer : ''
-  const source = typeof data.source === 'string' ? data.source : ''
-
-  if (
-    producer === WORKER_FACT_PRODUCER ||
-    source === WORKER_FACT_PRODUCER ||
-    data.untrusted === true
-  ) {
-    return false
-  }
-
-  if (controlKind === 'hop_checkpoint') {
-    if (data.subkind !== 'hop_checkpoint') return false
-    return producer === HOST_PLANNER_PRODUCER || source === HOST_PLANNER_PRODUCER
-  }
-
-  if (data.kind !== 'det_lead') return false
-  return (
-    producer === HOST_PLANNER_PRODUCER ||
-    producer === HOST_FLOOR_PRODUCER ||
-    TRUSTED_DET_LEAD_SOURCES.has(source)
-  )
-}
 
 // past the short-run threshold: share of extra wall clock (<= 210s cap)
 export const PHASE_A_FLOOR_MIN_WALL_CLOCK_MS = 15_000

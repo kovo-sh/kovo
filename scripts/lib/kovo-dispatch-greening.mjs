@@ -9,6 +9,7 @@
  */
 
 import { normalizeOpusFinding, p0Findings } from './kovo-dispatch-velocity.mjs'
+import { parseFailedPhases } from './merge-gate-phases.mts'
 
 // --- 1. lease glob algebra -------------------------------------------------------------------------
 
@@ -75,9 +76,6 @@ export function fileInLease(file, lease) {
 
 // --- 2. failure parsing ----------------------------------------------------------------------------
 
-const FAILED_PHASES_RE = /^worker-gate: FAILED_PHASES=(.*)$/gm
-const TAIL_HEAD_RE = /^-- (?:FAIL|ABORTED|KILLED) (.+) \(last \d+ log lines\)\s*$/
-const TAIL_LINE_RE = /^ {3}\| ?(.*)$/
 const PATH_RE =
   /(?<![\w./-])(?:src|scripts|tests|worker|packages|foundry|\.agents)\/[\w./-]*\w\.\w+/g
 const pathsIn = line => [...new Set(String(line).match(PATH_RE) ?? [])]
@@ -100,25 +98,14 @@ export const RATCHET_RULES = Object.freeze([
   ['oxfmt', true, /\boxfmt\b/i, null],
 ])
 
-/** worker-gate output -> `[{ label, tail, ratchet: name|null, pure }]` (the last FAILED_PHASES line wins). */
+/**
+ * worker-gate output -> `[{ label, status, tail, ratchet: name|null, pure }]`: the shared FAILED_PHASES
+ * parser (merge-gate-phases.mts; the last FAILED_PHASES line wins) + the ratchet rule each phase maps to.
+ */
 export function parseGateFailures(text) {
-  const last = [...String(text ?? '').matchAll(FAILED_PHASES_RE)].at(-1)
-  if (!last) return []
-  const tails = new Map()
-  let current = null
-  for (const line of String(text).split('\n')) {
-    const head = TAIL_HEAD_RE.exec(line)
-    const body = TAIL_LINE_RE.exec(line)
-    if (head) current = head[1].trim()
-    else if (current && body) tails.set(current, [...(tails.get(current) ?? []), body[1]])
-    else current = null
-  }
-  const labels = new Set(last[1].split(';').map(l => l.trim()))
-  labels.delete('')
-  return [...labels].map(label => {
-    const tail = tails.get(label) ?? []
-    const rule = RATCHET_RULES.find(r => r[2].test(r[4] ? tail.join('\n') : label))
-    return { label, tail, ratchet: rule?.[0] ?? null, pure: Boolean(rule?.[1]) }
+  return parseFailedPhases(text).map(phase => {
+    const rule = RATCHET_RULES.find(r => r[2].test(r[4] ? phase.tail.join('\n') : phase.label))
+    return { ...phase, ratchet: rule?.[0] ?? null, pure: Boolean(rule?.[1]) }
   })
 }
 

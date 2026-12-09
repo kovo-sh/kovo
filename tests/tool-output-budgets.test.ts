@@ -1,124 +1,31 @@
 /**
- * Tool & transcript ingestion ceilings: every agent-facing read tool is cursor-paged and byte-budgeted with structured
- * truncation metadata (never a silent tail drop), the durable transcript keeps 64 KB strings, the wire catalog evicts
- * by richness instead of refusing later routes, and Phase-0 parse ceilings report every trim to the active run.
+ * Tool & transcript ingestion ceilings: the durable transcript keeps 64 KB strings, the swarm's per-tool-result byte
+ * budget is the registered window-scaled bound, the wire catalog evicts by richness instead of refusing later routes,
+ * and Phase-0 parse ceilings report every trim to the active run.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { test } from 'node:test'
 import '../src/server/discovery/providers/phase0-recon.ts'
 import { phase0Host } from '../src/server/discovery/providers/phase0/host.ts'
-import type { CodeGraphPort } from '../src/server/discovery/graph/code-graph-port.ts'
-import { createCodeGraphToolSession } from '../src/server/engine/code-graph-tool.ts'
+import {
+  resolveToolOutputMaxBytes,
+  TOOL_OUTPUT_BUDGET_BOUNDS,
+} from '../src/server/core/budgets/run-safety-budgets-llm.ts'
 import { MAX_TRANSCRIPT_STRING_CHARS } from '../src/server/engine/live-transcript-writer.ts'
-import { resolveToolResultBytes } from '../src/server/engine/source-tools.ts'
+import { resolveSwarmContextBudget } from '../src/server/engine/swarm-worker.ts'
 import {
   buildRedactedBodySkeleton,
   WireTemplateCatalog,
 } from '../src/server/engine/wire-template-catalog.ts'
 
-type Json = Record<string, any>
-
-function withRepo(files: Record<string, string>, fn: (dir: string) => void): void {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-tool-budget-'))
-  try {
-    for (const [rel, body] of Object.entries(files)) writeFileSync(join(dir, rel), body)
-    fn(dir)
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
-}
-
-function fakePort(rows: readonly object[]): CodeGraphPort {
-  const port = {
-    stats: () => ({
-      filesIndexed: 1,
-      symbolsIndexed: rows.length,
-      languages: ['typescript'],
-      truncated: false,
-    }),
-    findDefinitions: (_s: string, o?: { limit?: number }) => rows.slice(0, o?.limit ?? rows.length),
-    findCallers: (_s: string, o?: { limit?: number }) => rows.slice(0, o?.limit ?? rows.length),
-    resolveRouteHandler: () => rows,
-    traceMiddlewareChain: () => rows,
-  }
-  return port as unknown as CodeGraphPort
-}
-
-test('durable transcript keeps 64 KB strings; tool budgets clamp to that physical ceiling', () => {
+test('durable transcript keeps 64 KB strings; swarm tool results use the registered window-scaled budget', () => {
   assert.equal(MAX_TRANSCRIPT_STRING_CHARS, 64_000)
-  assert.equal(resolveToolResultBytes(10_000_000, 1024), MAX_TRANSCRIPT_STRING_CHARS)
-  assert.equal(resolveToolResultBytes(undefined, 16 * 1024), 16 * 1024)
-  assert.equal(resolveToolResultBytes(Number.NaN, 8 * 1024), 8 * 1024)
-  assert.equal(resolveToolResultBytes(3, 8 * 1024), 1024)
-})
-
-test('code_graph pages with { offset, nextOffset, total } and reaches every row', () => {
-  withRepo({ 'a.ts': 'x' }, dir => {
-    const rows = Array.from({ length: 23 }, (_, i) => ({
-      callee: 'f',
-      caller: 'g',
-      language: 'typescript',
-      file: `src/f${i}.ts`,
-      line: i + 1,
-    }))
-    const s = createCodeGraphToolSession({ repoRoot: dir, build: () => fakePort(rows) })
-    const seen: string[] = []
-    let offset: number | null = 0
-    let pages = 0
-    while (offset !== null) {
-      const out = s.query({ action: 'callers', symbol: 'f', maxResults: 10, offset }) as Json
-      assert.equal(out.ok, true)
-      assert.equal(out.offset, offset)
-      assert.ok(out.total >= out.offset + out.results.length)
-      for (const r of out.results) seen.push(r.file)
-      offset = out.nextOffset
-      pages += 1
-    }
-    assert.equal(pages, 3)
-    assert.deepEqual(
-      seen,
-      rows.map(r => r.file),
-    )
-    const bad = s.query({ action: 'callers', symbol: 'f', offset: -1 })
-    assert.deepEqual([bad.ok, bad.errorCode], [false, 'INVALID_TOOL_ARGS'])
-  })
-})
-
-test('code_graph byte cap emits truncated/totalBytes/shownBytes and resumes at the first held-back row', () => {
-  withRepo({ 'a.ts': 'x' }, dir => {
-    const mw = Array.from({ length: 10 }, (_, i) => `${i}-${'m'.repeat(280)}`)
-    const rows = Array.from({ length: 12 }, (_, i) => ({
-      framework: 'express',
-      method: 'GET',
-      path: `/r/${i}`,
-      handler: 'h',
-      file: `src/r${i}.ts`,
-      line: i + 1,
-      language: 'typescript',
-      middleware: mw,
-    }))
-    const s = createCodeGraphToolSession({
-      repoRoot: dir,
-      build: () => fakePort(rows),
-      toolResultBytes: 8 * 1024,
-    })
-    const out = s.query({ action: 'route_handler', routeHint: '/r', maxResults: 12 }) as Json
-    assert.equal(out.truncated, true)
-    assert.ok(out.totalBytes > out.shownBytes, `${out.totalBytes} > ${out.shownBytes}`)
-    assert.ok(Buffer.byteLength(JSON.stringify(out)) <= 8 * 1024)
-    assert.ok(out.results.length > 0 && out.results.length < 12)
-    assert.equal(out.nextOffset, out.results.length)
-    const next = s.query({
-      action: 'route_handler',
-      routeHint: '/r',
-      maxResults: 12,
-      offset: out.nextOffset,
-    }) as Json
-    assert.equal(next.results[0].path, `/r/${out.results.length}`)
-  })
+  for (const effectiveContextWindow of [32_000, 128_000, 1_000_000]) {
+    const budget = resolveSwarmContextBudget({ effectiveContextWindow, maxOutputTokens: 4_096 })
+    assert.equal(budget.toolResultBytes, resolveToolOutputMaxBytes(effectiveContextWindow))
+    assert.ok(budget.toolResultBytes >= TOOL_OUTPUT_BUDGET_BOUNDS.minBytes)
+    assert.ok(budget.toolResultBytes <= TOOL_OUTPUT_BUDGET_BOUNDS.hardMaxBytes)
+  }
 })
 
 test('wire catalog evicts by richness/distinctness instead of refusing later routes', () => {
@@ -181,19 +88,19 @@ test('wire catalog GraphQL query skeleton keeps up to 4,096 chars', () => {
 test('phase0 parse ceilings report every trim to the active run sink only', async () => {
   const host = phase0Host()
   const xs = Array.from({ length: 100 }, (_, i) => i)
-  assert.equal(host.capProbePlanSample(xs).length, 40, 'no sink outside a run: windowed, no throw')
+  assert.equal(host.capCandidateTargets(xs).length, 64, 'no sink outside a run: windowed, no throw')
   const notes: Array<[string, number, number]> = []
   const out = host.runWithPhase0TruncationSink(
     (c, cap, n) => {
       notes.push([c, cap, n])
     },
     () => {
-      host.capProbePlanSample(xs.slice(0, 10))
-      return host.capProbePlanSample(xs)
+      host.capCandidateTargets(xs.slice(0, 10))
+      return host.capCandidateTargets(xs)
     },
   )
-  assert.deepEqual(out, xs.slice(0, 40))
-  assert.deepEqual(notes, [['probe_plan_sample', 40, 100]])
+  assert.deepEqual(out, xs.slice(0, 64))
+  assert.deepEqual(notes, [['candidate_targets', 64, 100]])
 
   const a: string[] = [],
     b: string[] = []

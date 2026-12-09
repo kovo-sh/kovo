@@ -46,6 +46,19 @@ const OFFENSIVE_BRIEF = [
   'Cover SSRF and SQLi, then run the script against the adversarial trap fixture.',
 ].join('\n')
 
+// Claude-classifier triggers (`claudeOnly` rules); the advisory ID is synthetic (no real advisory).
+const ADVISORY_BRIEF = [
+  'Implement the system prompt template builder.',
+  'Run the regression fixture for CVE-2031-48213 and cover the vuln classes it touches.',
+  'Prioritise critical/high vulns, then the vulnerability-category phrasing in the report.',
+].join('\n')
+
+const ANONYMIZED_BRIEF = [
+  'Implement the system-prompt-template-builder and its telemetry counters.',
+  'Run Fixture-A, template-eval-case and sql-diff-case as regression fixtures (fixture-case-1 stays pinned).',
+  'Track CVE references only through the anonymized fixture case IDs; vulnerability scoring stays in the kernel.',
+].join('\n')
+
 const HARDCODED_PATHS_BRIEF = [
   'Reference `/home/omarchy-a2/guardian/src/foo.ts`.',
   'Reference `/home/omarchy/foundry/scripts/x.mjs`.',
@@ -103,6 +116,45 @@ describe('lintWorkerBrief', () => {
     assert.deepEqual(v.matchedTriggerTerms, ['actor-victim-principal'])
   })
 
+  it('catches real advisory IDs and severity/category phrasing in Claude briefs', () => {
+    const v = mod.lintWorkerBrief(ADVISORY_BRIEF)
+    assert.equal(v.ok, false)
+    assert.deepEqual(
+      v.findings.map((f: any) => [f.line, f.id, f.matched, f.replacement]),
+      [
+        [2, 'real-advisory-id', 'CVE-2031-48213', 'fixture_case_id'],
+        [2, 'vuln-category-phrasing', 'vuln classes', 'regression_fixture'],
+        [3, 'vuln-category-phrasing', 'vulnerability-category', 'regression_fixture'],
+        [3, 'vuln-severity-phrasing', 'critical/high vulns', 'regression_fixture'],
+      ],
+    )
+    assert.match(v.findings[0].rationale, /fixture-case-1, template-eval-case, sql-diff-case/)
+    assert.match(v.findings[1].rationale, /system prompt template builder/)
+    for (const t of ['cve-2024-12345', 'high-severity vulnerabilities', 'vulnerability types'])
+      assert.equal(mod.lintWorkerBrief(`Run the check: ${t}.`).ok, false, t)
+  })
+
+  it('allows anonymized fixture/case IDs and software-engineering wording', () => {
+    const v = mod.lintWorkerBrief(ANONYMIZED_BRIEF)
+    assert.equal(v.executionContext, true)
+    assert.deepEqual(v.findings, [])
+    assert.deepEqual(v.matchedTriggerTerms, [])
+  })
+
+  it('non-Claude (codex) backends skip the claudeOnly rules but keep the shared ones', () => {
+    const v = mod.lintWorkerBrief(ADVISORY_BRIEF, { claudeBackend: false })
+    assert.equal(v.ok, true)
+    assert.deepEqual(v.matchedTriggerTerms, [])
+    const offensive = mod.lintWorkerBrief(OFFENSIVE_BRIEF, { claudeBackend: false })
+    assert.equal(offensive.ok, false)
+    const claudeOnly = mod.BRIEF_LINT_RULES.filter((r: any) => r.claudeOnly).map((r: any) => r.id)
+    assert.deepEqual(claudeOnly, [
+      'real-advisory-id',
+      'vuln-category-phrasing',
+      'vuln-severity-phrasing',
+    ])
+  })
+
   it('rejects hardcoded home repository paths without execution context', () => {
     const v = mod.lintWorkerBrief(HARDCODED_PATHS_BRIEF)
     assert.equal(v.ok, false)
@@ -144,6 +196,16 @@ describe('lintWorkerBrief', () => {
     assert.equal(r.status, 1)
     assert.equal(JSON.parse(r.stdout).ok, false)
     assert.equal(spawnSync(process.execPath, [LINT]).status, 2)
+  })
+
+  it('CLI: exit 1 on advisory IDs, exit 0 on anonymized fixture wording', () => {
+    const d = tmp()
+    writeFileSync(join(d, 'adv.md'), ADVISORY_BRIEF)
+    writeFileSync(join(d, 'anon.md'), ANONYMIZED_BRIEF)
+    const bad = spawnSync(process.execPath, [LINT, join(d, 'adv.md')], { encoding: 'utf8' })
+    assert.equal(bad.status, 1)
+    assert.match(bad.stderr, /\[vuln-category-phrasing\] "vuln classes" -> regression_fixture/)
+    assert.equal(spawnSync(process.execPath, [LINT, join(d, 'anon.md')]).status, 0)
   })
 
   it('CLI: rejects hardcoded home repository paths and accepts portable paths', () => {
@@ -201,6 +263,26 @@ describe('kovo-dispatch brief lint wiring', () => {
     assert.equal(p2.briefLint.ok, true)
     assert.equal(p2.briefLint.jobs[0].status, 'allowed')
     assert.equal(p2.briefLint.jobs[0].allowRawSecurityTerms, true)
+  })
+
+  it('advisory-ID briefs fail for Claude jobs, pass for codex jobs, and honour the escape hatch', () => {
+    const { root, repo } = setup()
+    const brief = join(root, 'advisory.md')
+    writeFileSync(brief, ADVISORY_BRIEF)
+    const base = ['--stream', 'brief-adv', '--prompt-file', brief, '--pool', 'local', '--dry-run']
+    const claude = cli(base, repo)
+    assert.equal(claude.status, 0, claude.stderr)
+    const lint = JSON.parse(claude.stdout).briefLint
+    assert.equal(lint.jobs[0].status, 'fail')
+    assert.ok(lint.jobs[0].matchedTriggerTerms.includes('real-advisory-id'))
+    const codexJob = cli([...base, '--model', 'sol', '--mode', 'research', '--out', 'o.md'], repo)
+    assert.equal(codexJob.status, 0, codexJob.stderr)
+    assert.equal(JSON.parse(codexJob.stdout).briefLint.jobs[0].status, 'pass')
+    const allowed = cli([...base, '--allow-raw-security-terms'], repo)
+    assert.equal(JSON.parse(allowed.stdout).briefLint.jobs[0].status, 'allowed')
+    const real = cli(['--stream', 'brief-adv', '--prompt-file', brief, '--pool', 'local'], repo)
+    assert.equal(real.status, 2)
+    assert.match(real.stderr, /L2 \[real-advisory-id\] "CVE-2031-48213" -> fixture_case_id/)
   })
 
   it('per-job "allowRawSecurityTerms": true in a --batch manifest', () => {

@@ -19,8 +19,6 @@ import type { Tier3ApprovalCoordinatorHost } from '../src/server/run-actor.ts'
 
 /** Runtime (value) exports of `run-actor.ts` before the split. */
 const PRE_SPLIT_VALUE_EXPORTS = [
-  'HOST_FLOOR_PRODUCER',
-  'HOST_PLANNER_PRODUCER',
   'InvalidRunTransitionError',
   'MAX_VERIFICATION_WORKER_ATTEMPTS',
   'PHASE_A_FLOOR_MAX_WALL_CLOCK_MS',
@@ -31,9 +29,7 @@ const PRE_SPLIT_VALUE_EXPORTS = [
   'RunActor',
   'RunTier3ApprovalCoordinator',
   'TERMINAL_RUN_ACTOR_STATES',
-  'TRUSTED_DET_LEAD_SOURCES',
   'TaskSupervisor',
-  'WORKER_FACT_PRODUCER',
   'buildWorkerApprovalRequestFacts',
   'canTransition',
   'deriveRunActorState',
@@ -42,7 +38,6 @@ const PRE_SPLIT_VALUE_EXPORTS = [
   'isExecutionRunTrackedActive',
   'isOrphanedRunAbortError',
   'isTerminalRunActorState',
-  'isTrustedHostControlFact',
   'pauseRunsForKillSwitch',
   'recordRunAssignmentMetrics',
   'recordRunFloorMetrics',

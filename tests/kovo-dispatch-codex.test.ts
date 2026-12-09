@@ -391,7 +391,7 @@ describe('runCodexWorker (fake codex binary)', () => {
 describe('CLI dry-runs', () => {
   const planOf = (stdout: string) => JSON.parse(stdout).jobs as Record<string, any>[]
 
-  it('kovo-dispatch --model sol / astra --mode research --dry-run: backend codex, exact model + tier, pool-placed', () => {
+  it('kovo-dispatch --model sol / astra --mode research --dry-run: backend codex, exact model + tier, pinned local', () => {
     const { repo, brief } = makeRepo()
     for (const [model, id, tier] of [
       ['sol', 'gpt-6.2-sol', 'ultrafast'],
@@ -416,16 +416,14 @@ describe('CLI dry-runs', () => {
       assert.ok(j.codexArgv.includes(`service_tier="${tier}"`))
       assert.equal(j.codexArgv[j.codexArgv.indexOf('-s') + 1], 'read-only')
       assert.equal(j.worker.sandbox, 'read-only')
-      assert.deepEqual(j.placement.candidates, ['local', 'remote'])
-      assert.equal(j.placement.pinnedLocal, null)
-      assert.equal(j.placement.requiredCap, 'codex')
-      assert.equal(j.runBatchJob.requiredCap, 'codex')
-      assert.equal(j.remote.relayResult, true)
+      assert.deepEqual(j.placement.candidates, ['local'])
+      assert.equal(j.placement.pinnedLocal, codex.CODEX_LOCAL_ONLY_REASON)
+      assert.equal(j.remote, null)
       assert.doesNotMatch(JSON.stringify(j.codexArgv), /MARKER-7c1/)
     }
   })
 
-  it('--dag mixes Claude and codex seats; serviceTier override; --pool remote places codex seats by capability', () => {
+  it('--dag mixes Claude and codex seats; serviceTier override; --pool remote keeps Opus remote, codex local', () => {
     const { root, repo } = makeRepo()
     const jobs = [
       { stream: 'c9-opus', promptFile: 'brief.md', mode: 'research', out: 'opus.md' },
@@ -466,13 +464,14 @@ describe('CLI dry-runs', () => {
     assert.deepEqual(
       planOf(remote.stdout).map(j => [
         j.stream,
+        j.placement.pool,
         j.placement.candidates,
-        j.runBatchJob.requiredCap ?? null,
+        j.runBatchJob.remoteBundle,
       ]),
       [
-        ['c9-opus', ['remote'], null],
-        ['c9-astra', ['remote'], 'codex'],
-        ['c9-s61', ['remote'], 'codex'],
+        ['c9-opus', 'remote', ['remote'], true],
+        ['c9-astra', 'local', ['local'], false],
+        ['c9-s61', 'local', ['local'], false],
       ],
     )
   })
@@ -547,7 +546,7 @@ describe('CLI dry-runs', () => {
 })
 
 /**
- * 5-tier routing ladder (.agents/skills/room-manager/dispatch-and-routing.md): real `node scripts/kovo-dispatch.mjs`
+ * 5-tier routing ladder (.agents/skills/room-manager/rules/routing-ladder.md): real `node scripts/kovo-dispatch.mjs`
  * processes (worker-exec + run-batch + wt-new.sh), a stub `codex` on PATH (pinned through KOVO_DISPATCH_CODEX_BIN
  * because a host mise wrapper outranks PATH) that logs `{ cwd, argv }` and edits its `-C` dir with `--yolo`.
  */
@@ -723,10 +722,37 @@ process.stdin.resume().on('end', () => {
     assert.equal(worker.code, 2)
     assert.match(worker.stderr, /R3-05/)
   })
+  it('f: --pool remote --model sol runs on the local machine end to end; the remote node is never contacted', () => {
+    const { root, repo, env, brief, calls } = ladderRepo()
+    const sshLog = join(root, 'ssh.log')
+    const ssh = join(root, 'ssh-shim')
+    writeFileSync(ssh, `#!/usr/bin/env bash\necho "$@" >>${JSON.stringify(sshLog)}\nexit 255\n`)
+    chmodSync(ssh, 0o755)
+    const remoteEnv = { ...env, KOVO_COMPUTE_POOL: 'local,kw-a', KOVO_SSH_BIN: ssh }
+    const out = join(root, 'f.md')
+    const args = [
+      '--stream',
+      'lad-f',
+      '--prompt-file',
+      brief,
+      '--model',
+      'sol',
+      '--mode',
+      'research',
+    ]
+    const r = cli(KOVO_DISPATCH, [...args, '--out', out, '--pool', 'remote'], repo, remoteEnv)
+    assert.equal(r.code, 0, `${r.stdout}\n${r.stderr}`)
+    assert.match(r.stderr, /CODEX_LOCAL_ONLY job=lad-f model=sol requested_pool=remote node=local/)
+    assert.match(r.stdout, /lad-f \| research \| sol \| local \| 0/)
+    assert.equal(calls().length, 1)
+    assert.equal(readFileSync(out, 'utf8').trim(), 'OK')
+    assert.equal(existsSync(sshLog), false, 'no ssh probe / remote-exec for a codex job')
+  })
 })
 
 // ---------------------------------------------------------------------------------------------
-// CODEX-REMOTE-POOL: codex jobs place on any pool node advertising the `codex` capability.
+// CODEX-LOCAL-ONLY: every codex job runs on the local machine (any --pool); the `codex` node capability
+// probe stays an advisory pool-scheduler signal (`pick --require-cap`, `status` CAPS).
 // ---------------------------------------------------------------------------------------------
 const POOL_SCHEDULER = join(REPO_ROOT, 'scripts', 'pool-scheduler.mjs')
 const POOL_JOIN = join(REPO_ROOT, 'scripts', 'pool-join.sh')
@@ -769,63 +795,80 @@ function poolLab(lines: Record<string, string>) {
   return { root, env }
 }
 
-describe('codex remote pool placement (CODEX-REMOTE-POOL)', () => {
+describe('codex local-only placement (CODEX-LOCAL-ONLY) + codex capability probe', () => {
   const planOf = (stdout: string) => JSON.parse(stdout).jobs as Record<string, any>[]
 
-  it('--dry-run --pool remote --model sol-fast|sol|sol-6 plans a remote bundle job that requires the codex cap', () => {
+  it('--dry-run --json places every codex alias strictly on local under --pool auto and --pool remote', () => {
     const { repo, brief } = makeRepo()
-    for (const [model, tier] of [
-      ['sol-fast', 'fast'],
-      ['sol', 'ultrafast'],
-      ['sol-6', 'fast'],
-    ]) {
-      const stream = `rp-${model}`
-      const r = cli(
-        KOVO_DISPATCH,
-        [
-          '--stream',
-          stream,
-          '--prompt-file',
-          brief,
-          '--model',
-          model,
-          '--pool',
-          'remote',
-          '--dry-run',
-        ],
-        repo,
-      )
-      assert.equal(r.code, 0, `${model}: ${r.stderr}`)
-      const [j] = planOf(r.stdout)
-      assert.equal(j.backend, 'codex')
-      assert.equal(j.serviceTier, tier)
-      assert.equal(j.worker.sandbox, 'yolo')
-      assert.ok(j.codexArgv.includes('--yolo'))
-      assert.deepEqual(j.placement.candidates, ['remote'])
-      assert.equal(j.placement.pinnedLocal, null)
-      assert.equal(j.placement.requiredCap, 'codex')
-      assert.equal(j.runBatchJob.requiredCap, 'codex')
-      assert.equal(j.runBatchJob.remoteBundle, true)
-      assert.equal(j.runBatchJob.remoteBranch, `agents/${stream}`)
-      assert.equal(j.remote.pullBack.refspec, `+HEAD:refs/heads/agents/${stream}`)
-      // The remote node re-enters worker-exec with the same codex alias (the bundle transport Opus jobs use).
-      assert.match(j.runBatchJob.cmd, new RegExp(`'--model' '${model}'`))
+    for (const pool of ['auto', 'remote']) {
+      for (const model of ['sol', 'sol-fast', 'sol-6', 'sol-61', 'astra']) {
+        const stream = `lp-${pool}-${model}`
+        const args = ['--stream', stream, '--prompt-file', brief, '--model', model]
+        const r = cli(KOVO_DISPATCH, [...args, '--pool', pool, '--dry-run', '--json'], repo)
+        assert.equal(r.code, 0, `${pool}/${model}: ${r.stderr}`)
+        const plan = JSON.parse(r.stdout)
+        assert.equal(plan.pool, pool, 'the requested pool is reported unchanged')
+        const [j] = plan.jobs
+        assert.equal(j.backend, 'codex')
+        assert.equal(j.placement.pool, 'local', `${pool}/${model}`)
+        assert.deepEqual(j.placement.candidates, ['local'])
+        assert.equal(j.placement.pinnedLocal, codex.CODEX_LOCAL_ONLY_REASON)
+        assert.equal(j.placement.requiredCap, undefined)
+        assert.equal(j.runBatchJob.remoteBundle, false)
+        assert.equal(j.runBatchJob.remoteBranch, undefined)
+        assert.equal(j.remote, null)
+        assert.equal(j.resume, null)
+        // The run-batch options of an all-codex plan never ask for a remote-only batch.
+        assert.equal(kd.buildRunBatchOptions(plan, {}).pool, pool === 'remote' ? 'local' : pool)
+      }
     }
   })
 
-  it('--mode ops stays pinned local and --mode review stays rejected for codex models', () => {
+  it('splitLocalOnlyPlan: a mixed --pool remote plan runs codex jobs as a sibling local batch', () => {
+    const job = (stream: string, backend?: string) => ({
+      stream,
+      ...(backend ? { backend } : {}),
+      placement: { pool: backend ? 'local' : 'remote' },
+      runBatchJob: { name: stream },
+    })
+    const mixed = { pool: 'remote', jobs: [job('o1'), job('c1', 'codex'), job('o2')] }
+    const [local, remote] = codex.splitLocalOnlyPlan(mixed)
+    assert.equal(local.pool, 'local')
+    assert.deepEqual(
+      local.jobs.map((j: any) => j.stream),
+      ['c1'],
+    )
+    assert.equal(remote.pool, 'remote')
+    assert.deepEqual(
+      remote.jobs.map((j: any) => j.stream),
+      ['o1', 'o2'],
+    )
+    assert.equal(
+      kd.buildRunBatchOptions(remote, {}).pool,
+      'remote',
+      'Opus jobs keep remote placement',
+    )
+    assert.equal(kd.buildRunBatchOptions(local, {}).pool, 'local')
+    for (const p of [
+      { ...mixed, pool: 'auto' },
+      { pool: 'remote', jobs: [job('o1')] },
+      { pool: 'remote', jobs: [job('c1', 'codex')] },
+    ])
+      assert.deepEqual(codex.splitLocalOnlyPlan(p), [p])
+  })
+
+  it('--mode ops stays local under --pool remote and --mode review stays rejected for codex models', () => {
     const { repo, brief } = makeRepo()
     const base = ['--stream', 'rp-ops', '--prompt-file', brief, '--model', 'sol-fast', '--dry-run']
-    const ops = cli(KOVO_DISPATCH, [...base, '--mode', 'ops', '--pool', 'remote'], repo)
-    assert.equal(ops.code, 2)
-    assert.match(ops.stderr, /--pool remote impossible/)
-    const auto = cli(KOVO_DISPATCH, [...base, '--mode', 'ops'], repo)
-    assert.equal(auto.code, 0, auto.stderr)
-    const [j] = planOf(auto.stdout)
-    assert.equal(j.worker.sandbox, 'yolo')
-    assert.ok(j.codexArgv.includes('--yolo'))
-    assert.deepEqual(j.placement.candidates, ['local'])
-    assert.equal(j.runBatchJob.requiredCap, undefined)
+    for (const pool of ['auto', 'remote']) {
+      const ops = cli(KOVO_DISPATCH, [...base, '--mode', 'ops', '--pool', pool], repo)
+      assert.equal(ops.code, 0, ops.stderr)
+      const [j] = planOf(ops.stdout)
+      assert.equal(j.worker.sandbox, 'yolo')
+      assert.ok(j.codexArgv.includes('--yolo'))
+      assert.deepEqual(j.placement.candidates, ['local'])
+      assert.equal(j.runBatchJob.requiredCap, undefined)
+    }
     const review = cli(KOVO_DISPATCH, [...base, '--mode', 'review', '--pool', 'remote'], repo)
     assert.equal(review.code, 2)
     assert.match(review.stderr, /R3-05/)

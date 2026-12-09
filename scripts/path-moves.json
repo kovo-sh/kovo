@@ -65,14 +65,6 @@
       "shimExpiresWave": "W4-D"
     },
     {
-      "from": "src/server/program-graph.ts",
-      "to": "src/server/discovery/graph/program-graph.ts",
-      "wave": "W1",
-      "shimExpiresWave": "W4-D",
-      "kind": "move",
-      "astFingerprint": "55d3a75c09bef4cd99943e0779e0932fe6ff70518cc9461ab2fb8967aff89738"
-    },
-    {
       "from": "src/server/world-graph.ts",
       "to": "src/server/discovery/graph/world-graph.ts",
       "wave": "W1",
@@ -387,14 +379,6 @@
       "shimExpiresWave": "W4-D",
       "kind": "move",
       "astFingerprint": "c9260d37590926aebd4a6dec2fdb5883bbc33d32350ed29051e748c38ff60208"
-    },
-    {
-      "from": "src/server/probe-plan.ts",
-      "to": "src/server/orchestration/frontier/probe-plan.ts",
-      "wave": "W3",
-      "shimExpiresWave": "W4-D",
-      "kind": "move",
-      "astFingerprint": "d12cd337166094eedd9b2bd5426f5d5952ff3780d36d155d27e49e37fa1ca104"
     },
     {
       "from": "src/server/exec-dispatch.ts",

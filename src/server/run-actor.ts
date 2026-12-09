@@ -85,10 +85,7 @@ export {
 } from './orchestration/run-actor-state.ts'
 export {
   buildWorkerApprovalRequestFacts,
-  HOST_FLOOR_PRODUCER,
-  HOST_PLANNER_PRODUCER,
   isExecutionRunTrackedActive,
-  isTrustedHostControlFact,
   pauseRunsForKillSwitch,
   PHASE_A_FLOOR_MAX_WALL_CLOCK_MS,
   PHASE_A_FLOOR_MIN_WALL_CLOCK_MS,
@@ -100,8 +97,6 @@ export {
   resolveRunTenantId,
   rollbackRejectedWorkerSpawn,
   trackDetLeadFactForRun,
-  TRUSTED_DET_LEAD_SOURCES,
-  WORKER_FACT_PRODUCER,
 } from './orchestration/run-actor-helpers.ts'
 
 const DEFAULT_HISTORY_LIMIT = 64

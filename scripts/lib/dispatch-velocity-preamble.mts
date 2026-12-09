@@ -3,9 +3,9 @@
  * (extracted from the dispatcher to keep it under its size ratchet). Pure given `readFile`/`exists`.
  *
  * The preamble carries ONE validation command (`WORKER_VALIDATION_STEPS`), ONE subagent
- * parallelism block, and the worker-facing Worker-Speed Rules (canonical owner:
- * `.agents/skills/room-manager/cadence-and-autonomy.md` `SPEED-RULES`). Rule 2 (merge-lock
- * scope) is orchestrator-only and deliberately omitted from the worker preamble.
+ * parallelism block, and the worker-facing Worker-Speed Rules (canonical owner: the "Worker sizing &
+ * speed rules" section of `.agents/skills/room-manager/rules/parallelism-and-merging.md`). Rule 2
+ * (merge-lock scope) is orchestrator-only and deliberately omitted from the worker preamble.
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -42,9 +42,9 @@ export interface HeadroomEntry {
 
 const defaultReadFile: ReadFile = p => readFileSync(p, 'utf8')
 
-/** Worker-Speed Rules 1, 3, 4 (mirrors cadence-and-autonomy.md `SPEED-RULES: a`; rule 2 is orchestrator-only). */
+/** Worker-Speed Rules 1, 3, 4 (mirrors room-manager/rules/parallelism-and-merging.md; rule 2 is orchestrator-only). */
 export const WORKER_SPEED_RULE_LINES: readonly string[] = Object.freeze([
-  '- Worker-speed rules (`SPEED-RULES: a`, room-manager/cadence-and-autonomy.md):',
+  '- Worker-speed rules (see "Worker sizing & speed rules" in .agents/skills/room-manager/rules/parallelism-and-merging.md):',
   '  1. One feature = one narrow worker: stay inside one subsystem and aim to finish in under ~8 minutes; never pack ' +
     'several independent features into one session — hand the rest back as follow-up streams.',
   '  3. New sibling module over monolith editing: to add behavior to a large file (> ~600 lines), put the new logic + ' +

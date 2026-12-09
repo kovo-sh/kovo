@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto'
 import { mergeTechTags, techTagsFromResponse } from '../../../../../templates/tech-tags.ts'
 import { normalizeRouteTemplate } from '../../../../core/url/route-template.ts'
-import { classifySurface } from '../../../../invariant-synthesizer.ts'
+import { classifySurface } from '../../../../invariant-runtime-parity.ts'
 import {
   classifyStructuralFieldEdgeKind,
   type ResponseSignalEdgeKind,

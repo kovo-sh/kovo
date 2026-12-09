@@ -1,5 +1,4 @@
 /** Public types, quota defaults and quota/busy error classes for GitHub repo sync (split from `github-repo-sync.ts`). */
-import type { CommitDiffSignal } from '../discovery/graph/program-graph.ts'
 
 export interface RepoDependency {
   ecosystem: string
@@ -37,11 +36,9 @@ export interface SyncedGithubRepo {
   localPath?: string
   commitSha?: string
   topLevelDirs?: string[]
-  /** Bounded git history retained for code-first regression mining. */
+  /** Bounded git history depth retained in the checkout (agents run `git log` / `git diff` directly). */
   gitHistory?: {
     depth: number
-    commitsScanned: number
-    commitDiffs: CommitDiffSignal[]
     metadataPreserved: boolean
   }
 }
@@ -58,10 +55,8 @@ export interface GithubSyncOptions {
   cloneTimeoutMs?: number
   /** Bounded clone history depth (default 1 for shallow clone). `.git` is preserved unless explicitly stripped. */
   historyDepth?: number
-  /** Mine security-relevant diffs, then remove `.git` from the mounted checkout. */
+  /** Remove `.git` from the mounted checkout after the sync walk. */
   stripGitMetadata?: boolean
-  /** Maximum commits inspected for diffs during sync (default 20). */
-  maxCommitDiffs?: number
   /** Maximum on-disk size in bytes allowed for a single cloned repository (default 256 MiB). */
   maxRepoDiskBytes?: number
   /** Maximum combined on-disk size in bytes allowed across all mounted repos for one project (default 1 GiB). */
@@ -88,13 +83,6 @@ export interface GithubSyncOptions {
   continueOnError?: boolean
   /** Optional callback invoked for each per-repo error when `continueOnError` is true. */
   onRepoError?: (repoFullName: string, error: Error) => void
-}
-
-export interface RepoCommitDiffMining {
-  available: boolean
-  reason?: string
-  commitsScanned: number
-  commitDiffs: CommitDiffSignal[]
 }
 
 export const DEFAULT_CLONE_DEPTH = 1

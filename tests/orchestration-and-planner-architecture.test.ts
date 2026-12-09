@@ -35,7 +35,6 @@ import {
   normalizeRootViolationEdgeKey,
 } from '../src/server/orchestration/frontier/frontier-port.ts'
 import type { FrontierRootEdgeClosureRecord } from '../src/server/orchestration/frontier/frontier-port.ts'
-import * as canonicalProbePlan from '../src/server/orchestration/frontier/probe-plan.ts'
 import * as canonicalPlanner from '../src/server/orchestration/planner/exec-recon-planner.ts'
 import type { StepProposal } from '../src/server/orchestration/spi.ts'
 import type { WorkerBackend, WorkerSession } from '../src/server/runtime/sandbox/worker-backend.ts'
@@ -102,7 +101,6 @@ describe('frontier port preview/commit and planner frontier', () => {
   const W3B_MOVES: ReadonlyArray<readonly [from: string, to: string]> = [
     ['src/server/exec-recon-planner.ts', 'src/server/orchestration/planner/exec-recon-planner.ts'],
     ['src/server/exec-board.ts', 'src/server/orchestration/frontier/exec-board.ts'],
-    ['src/server/probe-plan.ts', 'src/server/orchestration/frontier/probe-plan.ts'],
   ]
 
   function proposal(id: string, extra: Partial<StepProposal> = {}): StepProposal {
@@ -134,7 +132,7 @@ describe('frontier port preview/commit and planner frontier', () => {
       assert.equal(existsSync(join(REPO_ROOT, from)), false, `${from}: D3=A shim must be deleted after W4-D`)
       assert.equal(isPureReexportShim(join(REPO_ROOT, to)), false, `${to} must be the real module`)
     }
-    for (const canonical of [canonicalPlanner, canonicalBoard, canonicalProbePlan] as ReadonlyArray<Record<string, unknown>>) {
+    for (const canonical of [canonicalPlanner, canonicalBoard] as ReadonlyArray<Record<string, unknown>>) {
       assert.ok(Object.keys(canonical).length > 0)
     }
   })
@@ -394,7 +392,7 @@ describe('assignment budgets and frontier dispatch', () => {
     const laneView = store.mapView('agenticLaneJob')
     const stallTurnsView = store.mapView('providerStallTurns')
     const prePhaseView = store.prefixedMapView<boolean, 'prePhase0SeededSteps'>('prePhase0SeededSteps', ':')
-    const leadsSeededView = store.prefixedSetView('programGraphLeadsSeeded', '\0')
+    const circuitView = store.prefixedSetView('circuitNotified', ':')
 
     timersView.set('run-a', () => { timerACanceled = true })
     timersView.set('run-b', () => { timerBCanceled = true })
@@ -407,8 +405,8 @@ describe('assignment budgets and frontier dispatch', () => {
     stallTurnsView.set('run-b', 3)
     prePhaseView.set('run-a:1:1', true)
     prePhaseView.set('run-b:1:1', true)
-    leadsSeededView.add('run-a\0hyp-1')
-    leadsSeededView.add('run-b\0hyp-2')
+    circuitView.add('run-a:origin-1')
+    circuitView.add('run-b:origin-2')
     store.ensure('run-a').runLifecycleUnsub = () => { unsubACalled = true }
     store.ensure('run-a').stepIds = new Set(['step-a1'])
     store.ensure('run-a').detLeadConsumedIds = new Set(['fact-a1'])
@@ -435,11 +433,11 @@ describe('assignment budgets and frontier dispatch', () => {
     assert.equal(dirtyView.has('run-a'), false)
     assert.equal(stallTurnsView.get('run-a'), undefined)
     assert.equal(prePhaseView.has('run-a:1:1'), false)
-    assert.equal(leadsSeededView.has('run-a\0hyp-1'), false)
+    assert.equal(circuitView.has('run-a:origin-1'), false)
     assert.equal(dirtyView.has('run-b'), true)
     assert.equal(stallTurnsView.get('run-b'), 3)
     assert.equal(prePhaseView.get('run-b:1:1'), true)
-    assert.equal(leadsSeededView.has('run-b\0hyp-2'), true)
+    assert.equal(circuitView.has('run-b:origin-2'), true)
 
     // Live Execution.disposeRun single-call cleanup verification.
     const { storage } = makeStore(t, 'kovo-o3o5-dispose-')
