@@ -12,7 +12,6 @@ import {
 import type { MeasureDirectoryOptions, RepoDependency, SyncedRepoSpec } from './github-repo-sync-types.ts'
 import { measureDirectoryUsage } from './github-repo-sync-api.ts'
 import { bindGithubRepoSyncHostPort, type ClonedRepoSpecInput } from './github-repo-sync-host.ts'
-import { RepoWorkspaceManager } from './github-repo-sync-workspace.ts'
 
 export {
   DEFAULT_CLONE_DEPTH,
@@ -34,7 +33,6 @@ export type {
   ProjectMountedRepo,
   RepoCommitDiffMining,
   RepoDependency,
-  RepoWorkspaceManagerOptions,
   SyncedGithubRepo,
   SyncedRepoFile,
   SyncedRepoSpec,
@@ -61,7 +59,7 @@ export {
   unlinkProjectMountedRepoLocked,
 } from './github-repo-sync-api.ts'
 export { cloneGithubRepos } from './github-repo-sync-clone.ts'
-export { RepoWorkspaceManager, syncGithubRepos } from './github-repo-sync-workspace.ts'
+export { syncGithubRepos } from './github-repo-sync-workspace.ts'
 
 function isTestRuntime(): boolean {
   if (typeof process === 'undefined') return false
@@ -214,15 +212,6 @@ function buildClonedRepoSpecs(input: ClonedRepoSpecInput): SyncedRepoSpec[] {
   if (depSpec) specs.push(depSpec)
 
   return specs
-}
-
-let sharedRepoWorkspaceManager: RepoWorkspaceManager | null = null
-
-export function getSharedRepoWorkspaceManager(): RepoWorkspaceManager {
-  if (!sharedRepoWorkspaceManager) {
-    sharedRepoWorkspaceManager = new RepoWorkspaceManager()
-  }
-  return sharedRepoWorkspaceManager
 }
 
 bindGithubRepoSyncHostPort({

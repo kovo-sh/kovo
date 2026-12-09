@@ -71,7 +71,6 @@ import {
   LAB_LABELS,
   LAB_PROXY_IMAGE_ENV,
   parseAndSanitizeComposeYaml,
-  resolveLabContainerUser,
   resolveLabServiceContainerUser,
   resolveLabStackServices,
   resolveStartCommand,
@@ -953,10 +952,8 @@ describe('R2-C-1 compose image option injection hardening (formerly r2-ws1-compo
     }
   })
 
-  test('R2-C-1: resolveLabServiceContainerUser defaults to 65534:65534 and honors KOVO_LAB_USER / IAST mount needs', () => {
+  test('R2-C-1: resolveLabServiceContainerUser defaults to 65534:65534 and honors KOVO_LAB_USER', () => {
     assert.equal(resolveLabServiceContainerUser({}), DEFAULT_UNPRIVILEGED_LAB_USER)
-    assert.equal(resolveLabServiceContainerUser({}, { needsHostWritableMount: false }), DEFAULT_UNPRIVILEGED_LAB_USER)
-    assert.equal(resolveLabServiceContainerUser({}, { needsHostWritableMount: true }), resolveLabContainerUser({}))
     assert.equal(resolveLabServiceContainerUser({ KOVO_LAB_USER: '2001:2001' }), '2001:2001')
     assert.throws(() => resolveLabServiceContainerUser({ KOVO_LAB_USER: '0:0' }), /non-root|rejected/i)
     assert.throws(() => resolveLabServiceContainerUser({ KOVO_LAB_USER: '00:00' }), /non-root|rejected/i)

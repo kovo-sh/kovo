@@ -262,13 +262,3 @@ export interface PreCheckoutTreeSummary {
   blobs: GitTreeBlobEntry[]
   gitattributesBlobs: GitTreeBlobEntry[]
 }
-
-export interface RepoWorkspaceManagerOptions {
-  maxRepoDiskBytes?: number
-  maxProjectDiskBytes?: number
-  maxRepoFiles?: number
-  maxRepoDepth?: number
-  shallowDepth?: number
-  /** @deprecated No-op: worker containers mount immutable per-run snapshots, so active runs never block re-sync or unlink. */
-  activeRunChecker?: (projectId: string) => readonly string[] | Promise<readonly string[]>
-}

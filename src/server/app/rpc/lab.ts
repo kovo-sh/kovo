@@ -1,6 +1,5 @@
 /** RPC handlers for the per-run local LabRunner stack (`src/actions.ts` lab server functions). */
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { egressFetch, isLoopbackLiteral } from '../../boundary/egress/gateway.ts'
 import { assertLocalLabAllowed } from '../../lab-runner.ts'
 import type { LabFsSentinelMount } from '../../runtime/lab/lab-runner-types.ts'
@@ -62,9 +61,6 @@ async function startRunLab({ store, execution }: ActionContext, data: { runId: s
       storage: db,
       projectId: project.id,
       fsSentinelMount,
-      ...(project.labConfig.iastEnabled
-        ? { telemetryDir: join(db.directory, 'evidence', 'lab-telemetry') }
-        : {}),
       signal: AbortSignal.timeout(120_000),
     })
     return { target: serializeLabTarget(handle) }

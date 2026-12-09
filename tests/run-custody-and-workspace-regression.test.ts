@@ -46,11 +46,11 @@ import { buildWorldGraphSnapshot, serializeWorldGraph } from '../src/server/disc
 import { Execution } from '../src/server/execution.ts'
 import { sha256Prefix } from '../src/server/redact.ts'
 import {
+  cloneGithubRepos,
   isRepoOperationLocked,
   listMountedRepos,
   projectReposDir,
   RepoWorkspaceBusyError,
-  RepoWorkspaceManager,
   unlinkProjectMountedRepo,
   withRepoOperationLock,
 } from '../src/server/remediation/github-repo-sync.ts'
@@ -1183,10 +1183,9 @@ describe('immutable repo snapshots', () => {
       err => err instanceof RepoWorkspaceBusyError && err.code === 'REPO_SYNC_IN_PROGRESS',
     )
 
-    const mgr = new RepoWorkspaceManager({
-      activeRunChecker: () => [runningRun.id, pausedRun.id],
-    })
-    const queuedResync = mgr.syncRepos(work, project.id, ['acme/shop'], undefined, {
+    // The clone primitive queues behind the per-repo lock even while running + paused runs exist.
+    const queuedResync = cloneGithubRepos(['acme/shop'], reposRoot, undefined, {
+      dataDir: work,
       patPath,
       gitBaseUrl: `file://${originRoot}`,
       allowLocalFileProtocol: true,

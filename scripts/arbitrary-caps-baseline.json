@@ -155,7 +155,6 @@
     "src/server/invariant-synthesizer.ts": { "ARBITRARY-SLICE": 11, "COUNT-CAP-CONST": 5 },
     "src/server/lab-proxy.ts": { "ARBITRARY-SLICE": 3 },
     "src/server/lab-runner.ts": { "COUNT-CAP-CONST": 4 },
-    "src/server/lab-telemetry.ts": { "ARBITRARY-SLICE": 2, "COUNT-CAP-CONST": 2, "UNPAGED-STORE-READ": 1 },
     "src/server/nonce-ledger.ts": { "COUNT-CAP-CONST": 1 },
     "src/server/oracle-invariants.ts": { "ARBITRARY-SLICE": 22 },
     "src/server/orchestration/assignments/exec-dispatch.ts": { "ARBITRARY-SLICE": 1, "COUNT-CAP-CONST": 4, "UNPAGED-STORE-READ": 3 },

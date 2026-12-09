@@ -28,7 +28,6 @@
     "src/server/host-fact-log.ts": 21,
     "src/server/lab-proxy.ts": 4,
     "src/server/lab-runner.ts": 13,
-    "src/server/lab-telemetry.ts": 2,
     "src/server/nonce-ledger.ts": 1,
     "src/server/oracle-invariants.ts": 14,
     "src/server/own-org-terminal-guard.ts": 1,

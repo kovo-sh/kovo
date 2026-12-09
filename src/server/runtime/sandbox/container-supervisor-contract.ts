@@ -48,8 +48,6 @@ export interface LabRunRecord {
   proxyContainerName?: string
   volumes: string[]
   sanitizedRepoDir?: string
-  telemetryDir?: string
-  ownsTelemetryDir?: boolean
   proxyDir?: string
   startedAt: number
   updatedAt: number
@@ -91,7 +89,6 @@ export interface SupervisedTargetHandle {
     headerName?: string
     personaId?: string
   }>
-  telemetryDir?: string
   startedAt: number
   stop: () => Promise<void>
 }
@@ -107,7 +104,6 @@ export interface SupervisedTargetState {
   forwarder: TcpServer
   proxyContainerName: string
   proxyDir: string
-  ownsTelemetryDir: boolean
   storage?: LabContainerStore
 }
 

@@ -1,6 +1,6 @@
 /**
  * `LabRunner.startLabTarget` lifecycle invariants (hermetic, fake Docker):
- * - a throw during staging / telemetry / network setup removes every staged scratch dir and always
+ * - a throw during staging / network setup removes every staged scratch dir and always
  *   releases the per-run boot claim (`isBooting`), so recovery never treats the run as mid-boot forever;
  * - overlapping `startLabTarget(sameRunId)` calls are single-flight: the second is refused before it
  *   stages anything or touches Docker, so two stacks never boot for one run.
@@ -15,7 +15,7 @@ import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 function labScratchEntries(dir: string): string[] {
-  const prefixes = [LAB_PATHS.repoPrefix, LAB_PATHS.proxyPrefix, LAB_PATHS.telemetryPrefix]
+  const prefixes = [LAB_PATHS.repoPrefix, LAB_PATHS.proxyPrefix]
   return readdirSync(dir).filter(name => prefixes.some(prefix => name.startsWith(prefix)))
 }
 
@@ -41,43 +41,6 @@ const LAB_CONFIG = {
   internalPort: 8080,
   healthPath: '/health',
 }
-
-test('a staging-window throw cleans the staged repo and releases the boot claim', async t => {
-  const { workspace, scratch, repoDir, stateDir } = setup(t)
-  const calls: string[][] = []
-  const docker: DockerRunner = async args => {
-    calls.push(args)
-    return ''
-  }
-  const runner = new LabRunner({ docker, stateDir })
-  const notADir = join(workspace, 'telemetry-is-a-file')
-  writeFileSync(notADir, 'x')
-
-  await assert.rejects(
-    runner.startLabTarget({
-      runId: 'run-lifecycle-stage-throw',
-      environment: 'local-lab',
-      repoDir,
-      telemetryDir: notADir,
-      labConfig: { ...LAB_CONFIG, iastEnabled: true },
-    }),
-  )
-  assert.deepEqual(
-    labScratchEntries(scratch),
-    [],
-    'staged repo copy removed after telemetry provisioning throws',
-  )
-  assert.equal(
-    runner.supervisor.isBooting('run-lifecycle-stage-throw'),
-    false,
-    'boot claim released',
-  )
-  assert.equal(
-    calls.some(args => args[0] === 'run'),
-    false,
-    'no container launched',
-  )
-})
 
 test('a Docker network failure after staging cleans repo + proxy dirs and releases the boot claim', async t => {
   const { scratch, repoDir, stateDir } = setup(t)

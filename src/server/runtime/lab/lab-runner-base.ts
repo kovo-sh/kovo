@@ -192,7 +192,6 @@ export abstract class LabRunnerBase {
       service: state.primaryService,
       labConfig: state.labConfig,
       isPrimary: true,
-      telemetryDir: state.handle.telemetryDir,
       storage: state.storage,
       signal,
     })

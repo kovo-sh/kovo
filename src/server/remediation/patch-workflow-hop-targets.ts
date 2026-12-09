@@ -26,6 +26,7 @@ import {
   rebuildStoredReplayHeaders,
   replaceAllToken,
   tryParseJsonBody,
+  type InferredHopCapabilities,
 } from './patch-workflow-context.ts'
 import { errCodeOf, is2xx, isTransportOr5xx } from './patch-workflow-git.ts'
 import type { BrokerReplayRunnerState } from './patch-workflow-replay-state.ts'
@@ -117,7 +118,9 @@ export function buildFaithfulHopTargets(
           result: {
             outcome: 'inconclusive',
             errorCode: 'UNREBOUND_CRYPTO_EDGE',
-            reason: `Hop "${hop.hopId}" depends on derived_crypto_binding from "${edge.fromHopId}" whose source material rotated; cannot re-derive signature faithfully without custom runner.`,
+            reason:
+              `Hop "${hop.hopId}" depends on derived_crypto_binding from "${edge.fromHopId}" whose ` +
+              `source material rotated; cannot re-derive signature faithfully without custom runner.`,
           },
         }
       }
@@ -213,7 +216,9 @@ function buildFaithfulHopTarget(
     return {
       ok: false,
       errorCode: 'MISSING_REQUEST_BODY',
-      reason: `Cannot rebuild hop "${hop.hopId}"${origExId ? ` (${origExId})` : ''} faithfully: original request carried a body (content-type/content-length) not available in host factLog or replay overrides.`,
+      reason:
+        `Cannot rebuild hop "${hop.hopId}"${origExId ? ` (${origExId})` : ''} faithfully: original request ` +
+        `carried a body (content-type/content-length) not available in host factLog or replay overrides.`,
     }
   }
   const bodyUnsealed =
@@ -239,14 +244,18 @@ function buildFaithfulHopTarget(
     return {
       ok: false,
       errorCode: 'REDACTED_HEADER_UNAVAILABLE',
-      reason: `Cannot rebuild hop "${hop.hopId}" faithfully: redacted request header(s) (${[...plane.remainingRedacted].join(', ')}) unavailable in host factLog.`,
+      reason:
+        `Cannot rebuild hop "${hop.hopId}" faithfully: redacted request header(s) ` +
+        `(${[...plane.remainingRedacted].join(', ')}) unavailable in host factLog.`,
     }
   }
   if (hasVaultScrubbedToken(plane.pathAndQuery) || hasVaultScrubbedToken(plane.body)) {
     return {
       ok: false,
       errorCode: 'REDACTED_REQUEST_UNAVAILABLE',
-      reason: `Cannot rebuild hop "${hop.hopId}" faithfully: stored request URL or body contains redacted placeholders unavailable in host factLog.`,
+      reason:
+        `Cannot rebuild hop "${hop.hopId}" faithfully: stored request URL ` +
+        `or body contains redacted placeholders unavailable in host factLog.`,
     }
   }
 
@@ -296,7 +305,9 @@ function rebindIncomingValueEdges(
         return {
           ok: false,
           errorCode: 'UNREBOUND_DYNAMIC_TOKEN',
-          reason: `Cannot faithfully re-bind fresh value from "${edge.fromHopId}" into consumer hop "${hop.hopId}": original token was not located in consumer request plane.`,
+          reason:
+            `Cannot faithfully re-bind fresh value from "${edge.fromHopId}" into consumer ` +
+            `hop "${hop.hopId}": original token was not located in consumer request plane.`,
         }
       }
     } else if (
@@ -308,7 +319,9 @@ function rebindIncomingValueEdges(
       return {
         ok: false,
         errorCode: 'UNREBOUND_DYNAMIC_TOKEN',
-        reason: `Producer "${edge.fromHopId}" minted a fresh value whose original token is unavailable for substitution into consumer hop "${hop.hopId}"; failing closed.`,
+        reason:
+          `Producer "${edge.fromHopId}" minted a fresh value whose original token is ` +
+          `unavailable for substitution into consumer hop "${hop.hopId}"; failing closed.`,
       }
     } else if (binding.freshValue) {
       const carried =
@@ -429,7 +442,9 @@ export function injectFreshOobCanary(
       result: {
         outcome: 'inconclusive',
         errorCode: 'UNREPLAYABLE_OOB_HOP',
-        reason: `OOB hop "${hop.hopId}" original canaryToken could not be substituted into the replayed request; failing closed as inconclusive.`,
+        reason:
+          `OOB hop "${hop.hopId}" original canaryToken could not be ` +
+          `substituted into the replayed request; failing closed as inconclusive.`,
       },
     }
   }
@@ -561,7 +576,9 @@ async function replayHopTarget(
       errorCode: 'LOSSY_REPLAY_4XX',
       entries,
       replayedExchangeIds,
-      reason: `Hop "${hop.hopId}" returned HTTP ${res.status} when replayed without a host-sealed request body; failing closed as inconclusive.`,
+      reason:
+        `Hop "${hop.hopId}" returned HTTP ${res.status} when replayed ` +
+        `without a host-sealed request body; failing closed as inconclusive.`,
     }
   }
 
@@ -586,7 +603,7 @@ async function replayHopTarget(
   }
 
   const inspectJson = tryParseJsonBody(inspectBody)
-  const inferred =
+  const inferred: InferredHopCapabilities =
     target.arm === 'probe'
       ? inferEmittedCapabilitiesForHop(
           hop,
@@ -601,17 +618,18 @@ async function replayHopTarget(
           emitted: [],
           reboundByEdge: new Map<string, LiveReboundValue>(),
           observedDigests: [],
-          unresolvedFreshValueReason: null,
+          failClosed: null,
         }
-  if (inferred.unresolvedFreshValueReason) {
+  // Unrebindable producer value or clipped slot walk: the emitted set is unproven, never "not emitted" -> fixed.
+  if (inferred.failClosed) {
     entries.push(signedFailureEntry(scope, newExId, res, target, true))
     return {
       outcome: 'inconclusive',
       httpStatus: res.status,
-      errorCode: 'UNREBOUND_PRODUCER_VALUE',
+      errorCode: inferred.failClosed.errorCode,
       entries,
       replayedExchangeIds,
-      reason: inferred.unresolvedFreshValueReason,
+      reason: inferred.failClosed.reason,
     }
   }
   for (const [ek, rv] of inferred.reboundByEdge) {

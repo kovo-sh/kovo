@@ -3,13 +3,12 @@
  *
  * Consolidates the former v5 security-wave files: lab confinement (`safeResolveUnderRoot` and patch
  * application fail closed on dangling symlinks and never write through existing paths) and repository
- * ingestion (`--repo` copy and recon never follow symlinks, owner-only IAST telemetry, bounded log chunking).
+ * ingestion (`--repo` copy and recon never follow symlinks, non-root lab containers, bounded log chunking).
  * Each former file lives in its own `describe` block with its original cases and assertions unchanged.
  */
 
 import assert from 'node:assert/strict'
 import {
-  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -29,12 +28,7 @@ import { CLI_LOCAL_REPO_OWNER, mountLocalReposReadOnlyCopy } from '../scripts/cl
 import { extractStaticFrameworkRoutes, readRepoManifests } from '../src/server/discovery/providers/phase0-recon.ts'
 import {
   applyUnifiedDiffToDirectory,
-  assertIastTelemetryDirWritable,
-  buildIastTelemetryMountArgs,
   buildLabContainerRunArgs,
-  createPerRunIastTelemetryDir,
-  prepareIastTelemetryDir,
-  pruneLabTelemetryDirs,
   resolveLabContainerUser,
   safeResolveUnderRoot,
 } from '../src/server/lab-runner.ts'
@@ -53,8 +47,7 @@ describe('v5 security wave 2: lab confinement', () => {
    *
    * HIGH #2 residual — `safeResolveUnderRoot`/patch application must fail closed on dangling
    *   symlinks and must never write through an existing path.
-   * MEDIUM #7 — `KOVO_LAB_USER` must be parsed numerically, and IAST telemetry must be a unique,
-   *   owner-only, per-run mount that is read-only when telemetry is off and fails fast on uid mismatch.
+   * MEDIUM #7 — `KOVO_LAB_USER` must be parsed numerically.
    */
 
   const OUTSIDE_CANARY = 'OUTSIDE-LAB2-CANARY-4b71'
@@ -215,90 +208,15 @@ describe('v5 security wave 2: lab confinement', () => {
     assert.notEqual(fallback.split(':')[0], '0')
     assert.notEqual(fallback.split(':')[1], '0')
   })
-
-  // ============================================================================
-  // MEDIUM #7b — per-run, owner-only, read-only-when-off telemetry mount
-  // ============================================================================
-
-  test('two lab runs receive distinct 0700 telemetry dirs under the shared base', t => {
-    const base = join(makeTempDir(t, 'kovo-lab2-telemetry-'), 'evidence', 'lab-telemetry')
-
-    const first = createPerRunIastTelemetryDir(base, 'run-one')
-    const second = createPerRunIastTelemetryDir(base, 'run-two')
-
-    assert.notEqual(first, second, 'each run must get its own telemetry dir')
-    assert.equal(first.startsWith(base), true)
-    assert.equal(second.startsWith(base), true)
-    assert.equal(statSync(first).mode & 0o777, 0o700)
-    assert.equal(statSync(second).mode & 0o777, 0o700)
-    assert.equal(statSync(base).mode & 0o777, 0o700)
-    assert.deepEqual(readdirSync(base).sort(), [first, second].map(p => p.slice(base.length + 1)).sort())
-  })
-
-  test('IAST telemetry mount is read-only when telemetry is not enabled', () => {
-    const off = buildIastTelemetryMountArgs('/host/telemetry', false)
-    assert.deepEqual(off, ['--mount', 'type=bind,source=/host/telemetry,target=/var/run/kovo-iast,readonly'])
-
-    const on = buildIastTelemetryMountArgs('/host/telemetry', true)
-    assert.deepEqual(on, ['--mount', 'type=bind,source=/host/telemetry,target=/var/run/kovo-iast'])
-    assert.equal(on.some(a => a.endsWith(',readonly')), false)
-  })
-
-  test('telemetry dirs stay bounded: old per-run dirs are pruned', t => {
-    const base = join(makeTempDir(t, 'kovo-lab2-prune-'), 'lab-telemetry')
-    mkdirSync(base, { recursive: true, mode: 0o700 })
-
-    const created: string[] = []
-    for (let i = 0; i < 6; i += 1) {
-      const dir = join(base, `run-old-${i}`)
-      mkdirSync(dir, { mode: 0o700 })
-      writeFileSync(join(dir, 'trace.json'), '{}')
-      created.push(dir)
-    }
-
-    const removed = pruneLabTelemetryDirs(base, 2)
-    const remaining = readdirSync(base).sort()
-    assert.equal(remaining.length, 2)
-    assert.equal(removed.length, 4)
-    assert.ok(remaining.every(name => name.startsWith('run-')))
-  })
-
-  test('mismatched KOVO_LAB_USER fails fast instead of silently losing IAST data', t => {
-    const base = join(makeTempDir(t, 'kovo-lab2-mismatch-'), 'lab-telemetry')
-    const uid = typeof process.getuid === 'function' ? process.getuid() : undefined
-    if (uid === 0 || uid === undefined) {
-      // Root can chown the dir to any container user, so the mismatch case does not exist.
-      return
-    }
-    const gid = typeof process.getgid === 'function' ? process.getgid() : uid
-    const otherUser = `${uid + 1}:${gid}`
-
-    assert.throws(
-      () => createPerRunIastTelemetryDir(base, 'run-mismatch', otherUser),
-      (err: unknown) => {
-        assert.ok(err instanceof Error)
-        assert.match(err.message, /IAST telemetry dir/i)
-        assert.match(err.message, /KOVO_LAB_USER/)
-        return true
-      },
-    )
-
-    // The same check is exported for callers that prepare a dir themselves.
-    const dir = join(base, 'run-check')
-    mkdirSync(dir, { mode: 0o700 })
-    chmodSync(dir, 0o700)
-    assert.throws(() => assertIastTelemetryDirWritable(dir, otherUser), /KOVO_LAB_USER/)
-    assert.doesNotThrow(() => assertIastTelemetryDirWritable(dir, `${uid}:${gid}`))
-  })
 })
 
 // Consolidated from tests/v5-security-repo.test.ts.
-describe('v5 security: repository ingestion and telemetry', () => {
+describe('v5 security: repository ingestion and lab container user', () => {
   /**
    * v5 security sprint (HIGH #2, MEDIUM #9, MEDIUM #11) regression tests.
    *
    * HIGH #2  — `--repo` and the patch/recon pipelines must never copy or read through symlinks.
-   * MEDIUM #9 — IAST telemetry mounted into a lab container is owner-only and the container is non-root.
+   * MEDIUM #9 — lab containers run as a non-root user with no writable bind mounts.
    * MEDIUM #11 — worker stdout is bounded per line and in total, terminating on flood.
    */
 
@@ -477,18 +395,10 @@ describe('v5 security: repository ingestion and telemetry', () => {
   })
 
   // ============================================================================
-  // MEDIUM #9 — IAST telemetry dir perms + non-root container user
+  // MEDIUM #9 — non-root container user
   // ============================================================================
 
-  test('IAST telemetry dir is owner-only and lab containers run as a non-root user', t => {
-    const root = makeTempDir(t, 'kovo-iast-perms-')
-    const telemetryDir = join(root, 'telemetry')
-    prepareIastTelemetryDir(telemetryDir)
-
-    const mode = statSync(telemetryDir).mode & 0o777
-    assert.equal(mode & 0o077, 0, `telemetry dir must not be group/world accessible (mode ${mode.toString(8)})`)
-    assert.equal(mode & 0o777, 0o700)
-
+  test('lab containers run as a non-root user', () => {
     const user = resolveLabContainerUser()
     assert.match(user, /^\d+:\d+$/)
     assert.notEqual(user.split(':')[0], '0', 'lab container user must not be root')
@@ -504,11 +414,10 @@ describe('v5 security: repository ingestion and telemetry', () => {
       cmd: ['node', '/app/app.js'],
       internalPort: 8080,
       mountArgs: [
-        '--mount', `type=bind,source=${telemetryDir},target=/var/run/kovo-iast`,
         '--mount', 'type=bind,source=/repos/app,target=/app,readonly', '--workdir', '/app',
       ],
       env: {},
-      extraEnv: { KOVO_IAST_OUT_DIR: '/var/run/kovo-iast' },
+      extraEnv: {},
       memoryLimit: '512m',
       cpus: '1.0',
       pidsLimit: 128,
@@ -521,13 +430,10 @@ describe('v5 security: repository ingestion and telemetry', () => {
     assert.ok(runArgs.includes('--cap-drop'))
     assert.equal(runArgs[runArgs.indexOf('--cap-drop') + 1], 'ALL')
     assert.ok(runArgs.includes('--read-only'))
-    assert.ok(runArgs.some(a => a.includes('target=/var/run/kovo-iast')))
 
-    // The only writable bind mount is the 0700 telemetry dir; /app stays read-only.
+    // No writable bind mounts; /app stays read-only.
     const writableMounts = runArgs.filter(a => a.startsWith('type=bind,') && !a.endsWith('readonly'))
-    assert.equal(writableMounts.length, 1)
-    assert.match(writableMounts[0], /kovo-iast/)
-    assert.equal(mode & 0o002, 0, 'writable telemetry mount must not be world-writable')
+    assert.equal(writableMounts.length, 0)
   })
 
   // ============================================================================

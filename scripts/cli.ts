@@ -890,13 +890,11 @@ export async function runCli(argv: readonly string[]): Promise<0 | 1 | 2> {
     if (scanSentinel.refused) console.error(`[kovo] FS sentinel hand-off refused (${scanSentinel.refused}).`)
     let labHandle: Awaited<ReturnType<LabRunner['startLabTarget']>> | undefined
     if (shouldBootLab) {
-      const telemetryDir = opts.iast ? join(opts.outputDir, 'evidence', 'lab-telemetry') : undefined
       labHandle = await labRunner.startLabTarget({
         runId: labBootId,
         environment: 'local-lab',
         repoDir: opts.repos[0],
         storage,
-        telemetryDir,
         labConfig: {
           enabled: true,
           dockerComposeFile: opts.composeFile,

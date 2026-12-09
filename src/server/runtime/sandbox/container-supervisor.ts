@@ -103,8 +103,6 @@ export function readLabRunRecord(stateDir: string, runId: string): LabRunRecord 
         ? parsed.volumes.filter((name): name is string => typeof name === 'string').slice(0, 32)
         : [],
       ...(typeof parsed.sanitizedRepoDir === 'string' ? { sanitizedRepoDir: parsed.sanitizedRepoDir } : {}),
-      ...(typeof parsed.telemetryDir === 'string' ? { telemetryDir: parsed.telemetryDir } : {}),
-      ...(parsed.ownsTelemetryDir === true ? { ownsTelemetryDir: true } : {}),
       ...(typeof parsed.proxyDir === 'string' ? { proxyDir: parsed.proxyDir } : {}),
       startedAt: typeof parsed.startedAt === 'number' ? parsed.startedAt : Date.now(),
       updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
@@ -336,7 +334,6 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
     }
 
     if (safeRemoveLabTempDir(record?.sanitizedRepoDir, [LAB_PATHS.repoPrefix])) result.tempDirsRemoved += 1
-    if (record?.ownsTelemetryDir && safeRemoveLabTempDir(record.telemetryDir)) result.tempDirsRemoved += 1
     if (safeRemoveLabTempDir(record?.proxyDir, [LAB_PATHS.proxyPrefix])) result.tempDirsRemoved += 1
 
     removeLabRunRecord(this.stateDir, runId)

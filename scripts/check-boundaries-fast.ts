@@ -86,7 +86,6 @@ export const PER_FILE_MAX_NON_LITERAL_REGEXP: Readonly<Record<string, number>> =
   'src/server/broker.ts': 1,
   'src/server/composite-receipt.ts': 3,
   'src/server/deterministic-engine.ts': 2,
-  'src/server/lab-telemetry.ts': 1,
   'src/server/oracle-invariants.ts': 4,
   'src/server/patch-workflow.ts': 1,
   'src/server/phase0-recon.ts': 1,

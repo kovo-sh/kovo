@@ -68,9 +68,12 @@ function createBareOrigin(work: string, owner: string, repo: string): string {
 test('facade re-exports the moved clone and workspace stages by identity', () => {
   assert.strictEqual(facade.cloneGithubRepos, clone.cloneGithubRepos)
   assert.strictEqual(facade.syncGithubRepos, workspace.syncGithubRepos)
-  assert.strictEqual(facade.RepoWorkspaceManager, workspace.RepoWorkspaceManager)
-  assert.ok(facade.getSharedRepoWorkspaceManager() instanceof workspace.RepoWorkspaceManager)
-  assert.strictEqual(facade.getSharedRepoWorkspaceManager(), facade.getSharedRepoWorkspaceManager())
+  assert.equal(
+    'RepoWorkspaceManager' in facade,
+    false,
+    'unwired RepoWorkspaceManager stays deleted',
+  )
+  assert.equal('getSharedRepoWorkspaceManager' in facade, false)
 })
 
 test('loading the facade binds its repo-content policy into the host port', () => {

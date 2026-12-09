@@ -99,17 +99,11 @@ export function resolveLabContainerUser(env: NodeJS.ProcessEnv = process.env): s
  * Resolve the non-root user for untrusted lab service containers (compose / repo workloads).
  * Runs as the dedicated unprivileged `65534:65534` user (which owns no Kovo host files) by default;
  * falls back to `resolveLabContainerUser(env)` only when `KOVO_LAB_USER` is explicitly set by the
- * operator or when the container must write to a host-owned 0700 IAST telemetry mount.
+ * operator.
  */
-export function resolveLabServiceContainerUser(
-  env: NodeJS.ProcessEnv = process.env,
-  options: { needsHostWritableMount?: boolean } = {},
-): string {
+export function resolveLabServiceContainerUser(env: NodeJS.ProcessEnv = process.env): string {
   const override = env[LAB_CONTAINER_USER_ENV]?.trim()
   if (override && override.length > 0) {
-    return resolveLabContainerUser(env)
-  }
-  if (options.needsHostWritableMount) {
     return resolveLabContainerUser(env)
   }
   return DEFAULT_UNPRIVILEGED_LAB_USER
