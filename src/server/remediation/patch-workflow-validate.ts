@@ -11,8 +11,9 @@ import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { applyUnifiedDiffToDirectory } from '../lab-runner.ts'
 import type { WorkerBackend } from '../runtime/sandbox/worker-backend.ts'
+import { assertNever } from '../run-status.ts'
 import { parseUnifiedDiff } from '../unified-diff.ts'
-import { execInPatchedRepo, type RepoExecResult } from './repo-exec.ts'
+import { execInPatchedRepo, type RegistryPolicy, type RepoExecResult } from './repo-exec.ts'
 import { REPO_EXEC_PREINSTALLED_DEP_DIRS } from './repo-exec-policy.ts'
 import { isSensitiveRepoRelativePath } from '../safety-primitives.ts'
 import {
@@ -174,15 +175,35 @@ export function verifyStaticAstPostPatch(
   return { ok: issues.length === 0, issues }
 }
 
+/** Raw facts from the host-local syntax toolchains; `decidePatchSyntaxCheck` folds them into one verdict. */
+interface OfflineSyntaxTally {
+  ran: boolean
+  failed: boolean
+  unavailable: string[]
+  outputs: string[]
+}
+
+const OFFLINE_SYNTAX_COMMAND = 'offline syntax check (ts/node/py_compile) + static AST sanity'
+const boundSyntaxOutput = (lines: readonly string[]): string =>
+  lines.filter(Boolean).join('\n').slice(0, 2000)
+
 async function runLocalOfflineSyntaxCheck(
   workDir: string,
   jsLike: string[],
   pyLike: string[],
-): Promise<PatchSyntaxCheckResult> {
-  const outputs: string[] = []
-  let ran = false,
-    passed = true,
-    toolchainUnavailable = false
+): Promise<OfflineSyntaxTally> {
+  const tally: OfflineSyntaxTally = { ran: false, failed: false, unavailable: [], outputs: [] }
+  const fail = (rel: string, err: unknown) => {
+    tally.ran = true
+    tally.failed = true
+    tally.outputs.push(
+      `FAIL: ${rel}: ${((err as { stderr?: Buffer }).stderr?.toString('utf8') ?? String(err)).trim()}`,
+    )
+  }
+  const unavailable = (tool: string, rel: string) => {
+    tally.unavailable.push(`${tool} (${rel})`)
+    tally.outputs.push(`toolchain_unavailable: ${tool} (${rel})`)
+  }
   let tsMod = loadTypeScriptSync()
   if (jsLike.length > 0 && !tsMod) {
     try {
@@ -195,29 +216,22 @@ async function runLocalOfflineSyntaxCheck(
   for (const rel of jsLike) {
     const fullPath = join(workDir, rel)
     if (tsMod) {
-      ran = true
+      tally.ran = true
       const err = checkTsSyntaxSync(tsMod, rel, readFileSync(fullPath, 'utf8'))
-      if (!err) outputs.push(`OK: ts syntax check ${rel}`)
+      if (!err) tally.outputs.push(`OK: ts syntax check ${rel}`)
       else {
-        passed = false
-        outputs.push(`FAIL: ${rel}: ${err}`)
+        tally.failed = true
+        tally.outputs.push(`FAIL: ${rel}: ${err}`)
       }
     } else if (!/\.(?:[cm]?ts|tsx|jsx)$/i.test(rel)) {
-      ran = true
       try {
         execFileSync(process.execPath, ['--check', fullPath], { stdio: 'pipe', timeout: 10_000 })
-        outputs.push(`OK: node --check ${rel}`)
+        tally.ran = true
+        tally.outputs.push(`OK: node --check ${rel}`)
       } catch (err) {
-        passed = false
-        outputs.push(
-          `FAIL: ${rel}: ${((err as { stderr?: Buffer }).stderr?.toString('utf8') ?? String(err)).trim()}`,
-        )
+        fail(rel, err)
       }
-    } else {
-      toolchainUnavailable = true
-      passed = false
-      outputs.push(`toolchain_unavailable: typescript (${rel})`)
-    }
+    } else unavailable('typescript', rel)
   }
   for (const rel of pyLike) {
     try {
@@ -225,35 +239,76 @@ async function runLocalOfflineSyntaxCheck(
         stdio: 'pipe',
         timeout: 10_000,
       })
-      ran = true
-      outputs.push(`OK: py_compile ${rel}`)
+      tally.ran = true
+      tally.outputs.push(`OK: py_compile ${rel}`)
     } catch (err) {
-      if ((err as { code?: string })?.code === 'ENOENT') {
-        toolchainUnavailable = true
-        passed = false
-        outputs.push(`toolchain_unavailable: python3 (${rel})`)
-      } else {
-        ran = true
-        passed = false
-        outputs.push(
-          `FAIL: ${rel}: ${((err as { stderr?: Buffer }).stderr?.toString('utf8') ?? String(err)).trim()}`,
-        )
-      }
+      if ((err as { code?: string })?.code === 'ENOENT') unavailable('python3', rel)
+      else fail(rel, err)
     }
   }
+  return tally
+}
+
+/**
+ * Fold host syntax facts into the `PatchSyntaxCheckResult` verdict (fail closed): a definite syntax / static-AST failure
+ * beats a missing toolchain, and a missing toolchain (incl. compiled sources no passing repo build verified) is never
+ * reported as a pass.
+ */
+function decidePatchSyntaxCheck(
+  local: OfflineSyntaxTally,
+  staticAstIssues: readonly string[],
+  unverifiedCompiled: readonly string[],
+  repoExecPassed: boolean,
+): PatchSyntaxCheckResult {
+  if (staticAstIssues.length > 0 || local.failed) {
+    const output = boundSyntaxOutput([
+      ...local.outputs,
+      ...staticAstIssues.map(i => `FAIL: static AST: ${i}`),
+    ])
+    return { kind: 'failed', command: OFFLINE_SYNTAX_COMMAND, output }
+  }
+  const missing = [...unverifiedCompiled, ...local.unavailable]
+  if (missing.length > 0) {
+    const reason = `toolchain_unavailable: ${missing.join(', ')}${unverifiedCompiled.length > 0 ? ' (supply a repo build/test command)' : ''}`
+    return {
+      kind: 'toolchain_unavailable',
+      reason,
+      output: boundSyntaxOutput([reason, ...local.outputs]),
+    }
+  }
+  if (local.ran)
+    return {
+      kind: 'passed',
+      command: OFFLINE_SYNTAX_COMMAND,
+      output: boundSyntaxOutput(local.outputs),
+    }
   return {
-    ran,
-    command: ran ? 'offline syntax check (ts/node/py_compile) + static AST sanity' : undefined,
-    passed,
-    ...(toolchainUnavailable ? { toolchainUnavailable: true } : {}),
-    output: outputs.join('\n').slice(0, 2000) || undefined,
+    kind: 'passed',
+    command: repoExecPassed ? 'repo build/test command' : 'offline static AST sanity',
+    output: 'OK: static AST sanity check',
+  }
+}
+
+/** Gate-1 applicability error for a non-passing syntax verdict (`null` = syntax passed). */
+function syntaxCheckError(check: PatchSyntaxCheckResult): string | null {
+  switch (check.kind) {
+    case 'passed':
+      return null
+    case 'failed':
+      return `Offline syntax check failed: ${check.output}`
+    case 'toolchain_unavailable':
+      return `Syntax toolchain unavailable (refusing false-green pass): ${check.output ?? check.reason}`
+    case 'not_applicable':
+      return `Syntax check not applicable: ${check.reason}`
+    default:
+      return assertNever(check, 'Unhandled PatchSyntaxCheckResult kind')
   }
 }
 
 const failApplicability = (error: string, output?: string): PatchApplicabilityResult => ({
   applicable: false,
   filesModified: [],
-  syntaxCheck: { ran: false, passed: false, ...(output ? { output } : {}) },
+  syntaxCheck: { kind: 'not_applicable', reason: output ? `${error} (${output})` : error },
   hasSubstantiveDiffChange: false,
   citedFileModified: false,
   fixAppliedToCitedFile: false,
@@ -271,8 +326,8 @@ export async function verifyPatchApplicability(params: {
   backend?: WorkerBackend
   signal?: AbortSignal
   testCommand?: string
-  /** Per-project opt-out of `kovo.repoExec` Tier-2 public-registry installs (default ON). */
-  allowPublicRegistryDeps?: boolean
+  /** `kovo.repoExec` Tier-2 public-registry install policy (required; never defaulted). */
+  registryPolicy: RegistryPolicy
   onCounter?: (name: string) => void
 }): Promise<PatchApplicabilityResult> {
   const { repoRoot, repo, diff, fixBefore, fixAfter, codeLocations, backend, signal } = params
@@ -358,7 +413,7 @@ export async function verifyPatchApplicability(params: {
     const jsLike = survivingFiles.filter(f => /\.(?:[cm]?js|[cm]?ts|jsx|tsx)$/i.test(f))
     const pyLike = survivingFiles.filter(f => /\.py$/i.test(f))
     const compiledExternal = survivingFiles.filter(f => /\.(?:go|java|kt)$/i.test(f))
-    let syntaxCheck = await runLocalOfflineSyntaxCheck(workDir, jsLike, pyLike)
+    const localSyntax = await runLocalOfflineSyntaxCheck(workDir, jsLike, pyLike)
 
     // The repository's own toolchain (author `testCommand` via `kovo.repoExec`) is the authoritative compile/test check.
     const repoExec = params.testCommand
@@ -368,51 +423,25 @@ export async function verifyPatchApplicability(params: {
           command: params.testCommand,
           image: backend?.workerImage ?? '',
           cacheDir: join(tmpdir(), 'kovo-repo-exec-cache'),
-          ...(params.allowPublicRegistryDeps !== undefined
-            ? { allowPublicRegistryDeps: params.allowPublicRegistryDeps }
-            : {}),
+          registryPolicy: params.registryPolicy,
           ...(signal ? { signal } : {}),
           ...(params.onCounter ? { onCounter: params.onCounter } : {}),
         })
       : undefined
     // Compiled sources have no host-local parser: only a repo build/test run that passed verifies them (never green).
-    const unavailableTools =
-      repoExec?.status === 'passed' ? [] : compiledExternal.map(f => `${extname(f).slice(1)}:${f}`)
+    const repoExecPassed = repoExec?.status === 'passed'
+    const unverifiedCompiled = repoExecPassed
+      ? []
+      : compiledExternal.map(f => `${extname(f).slice(1)}:${f}`)
 
     const staticAst = verifyStaticAstPostPatch(workDir, survivingFiles)
-    if (!staticAst.ok) {
-      syntaxCheck = {
-        ...syntaxCheck,
-        ran: true,
-        passed: false,
-        output: [syntaxCheck.output ?? '', ...staticAst.issues.map(i => `FAIL: static AST: ${i}`)]
-          .filter(Boolean)
-          .join('\n')
-          .slice(0, 2000),
-      }
-    } else if (unavailableTools.length > 0) {
-      syntaxCheck = {
-        ...syntaxCheck,
-        ran: false,
-        passed: false,
-        toolchainUnavailable: true,
-        output: [
-          `toolchain_unavailable: ${unavailableTools.join(', ')} (supply a repo build/test command)`,
-          syntaxCheck.output ?? '',
-        ]
-          .filter(Boolean)
-          .join('\n')
-          .slice(0, 2000),
-      }
-    } else if (!syntaxCheck.ran) {
-      syntaxCheck = {
-        ...syntaxCheck,
-        ran: true,
-        command:
-          repoExec?.status === 'passed' ? 'repo build/test command' : 'offline static AST sanity',
-        output: 'OK: static AST sanity check',
-      }
-    }
+    const syntaxCheck = decidePatchSyntaxCheck(
+      localSyntax,
+      staticAst.issues,
+      unverifiedCompiled,
+      repoExecPassed,
+    )
+    const syntaxError = syntaxCheckError(syntaxCheck)
 
     return {
       applicable: true,
@@ -422,12 +451,8 @@ export async function verifyPatchApplicability(params: {
       citedFileModified,
       fixAppliedToCitedFile,
       ...(repoExec ? { repoExec } : {}),
-      ...(!syntaxCheck.passed
-        ? {
-            error: syntaxCheck.toolchainUnavailable
-              ? `Syntax toolchain unavailable (refusing false-green pass): ${syntaxCheck.output}`
-              : `Offline syntax check failed: ${syntaxCheck.output}`,
-          }
+      ...(syntaxError
+        ? { error: syntaxError }
         : repoExec?.status === 'failed'
           ? {
               error: `Repo tests failed on the patched copy (exit ${repoExec.exitCode ?? 'timeout'}).`,
@@ -450,7 +475,7 @@ export async function execOnPatchedRepoCopy(params: {
   diff: string
   command: string
   image: string
-  allowPublicRegistryDeps?: boolean
+  registryPolicy: RegistryPolicy
   signal?: AbortSignal
   onCounter?: (name: string) => void
 }): Promise<RepoExecResult> {
@@ -467,9 +492,7 @@ export async function execOnPatchedRepoCopy(params: {
       command: params.command,
       image: params.image,
       cacheDir: join(tmpdir(), 'kovo-repo-exec-cache'),
-      ...(params.allowPublicRegistryDeps !== undefined
-        ? { allowPublicRegistryDeps: params.allowPublicRegistryDeps }
-        : {}),
+      registryPolicy: params.registryPolicy,
       ...(params.signal ? { signal: params.signal } : {}),
       ...(params.onCounter ? { onCounter: params.onCounter } : {}),
     })

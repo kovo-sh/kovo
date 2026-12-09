@@ -208,6 +208,7 @@ function makeUnpatchedRunner(options?: {
       options?.onHop?.(ctx)
       if (ctx.hop.hopId === 'hop-1') {
         return {
+          outcome: 'succeeded',
           entries: [
             signedEntry(`${prefix}ex-1`, makeStep({ id: `${prefix}ex-1`, arm: 'probe', method: 'GET', status: 200, pathAndQuery: '/api/v1/org/directory', json: { org: 'org-a' } }), {
               timestampMs: 1000,
@@ -219,6 +220,7 @@ function makeUnpatchedRunner(options?: {
       }
       if (ctx.hop.hopId === 'hop-2') {
         return {
+          outcome: 'succeeded',
           entries: [
             signedEntry(`${prefix}ex-2`, makeStep({ id: `${prefix}ex-2`, arm: 'probe', method: 'POST', status: 202, pathAndQuery: '/api/v1/reports/render', json: { jobId: CORR_ID } }), {
               timestampMs: 2000,
@@ -232,6 +234,7 @@ function makeUnpatchedRunner(options?: {
       }
       if (ctx.hop.hopId === 'hop-3') {
         return {
+          outcome: 'succeeded',
           entries: [
             signedEntry(`${prefix}ex-3`, makeStep({ id: `${prefix}ex-3`, arm: 'probe', method: 'GET', status: 200, pathAndQuery: `/internal/jobs/${CORR_ID}/log`, json: { status: 'done' } }), {
               timestampMs: 3000,
@@ -256,6 +259,7 @@ function makeUnpatchedRunner(options?: {
       }
       // hop-4
       return {
+        outcome: 'succeeded',
         entries: [
           signedEntry(`${prefix}ex-4`, makeStep({ id: `${prefix}ex-4`, arm: 'probe', method: 'POST', status: 200, pathAndQuery: '/api/v1/settlements/execute', json: { transferred: true, amount: 5000 } }), {
             timestampMs: 4000,
@@ -311,6 +315,7 @@ test('4-hop DAG patched at Hop 3 (HTTP 403 block) while Hops 1–2 remain benign
       if (ctx.hop.hopId === 'hop-3') {
         executedHops.push('hop-3')
         return {
+          outcome: 'succeeded',
           entries: [
             signedEntry('ex-3', makeStep({ id: 'ex-3', arm: 'probe', method: 'GET', status: 403, pathAndQuery: `/internal/jobs/${CORR_ID}/log`, json: { error: 'forbidden' } }), {
               timestampMs: 3000,
@@ -368,6 +373,7 @@ test('4-hop DAG patched at Hop 3 (HTTP 200 sanitized — stops leaking capabilit
         executedHops.push('hop-3')
         // Patched worker returns 200 OK with redacted logs — CAP_HOP3 is no longer emitted!
         return {
+          outcome: 'succeeded',
           entries: [
             signedEntry('ex-3', makeStep({ id: 'ex-3', arm: 'probe', method: 'GET', status: 200, pathAndQuery: `/internal/jobs/${CORR_ID}/log`, json: { status: 'done', detail: '[redacted]' } }), {
               timestampMs: 3000,
@@ -427,6 +433,7 @@ test('4-hop DAG patched at terminal Hop 4 (HTTP 403 block) -> fixed at hop-4', a
     replayHop(ctx) {
       if (ctx.hop.hopId === 'hop-4') {
         return {
+          outcome: 'succeeded',
           entries: [
             signedEntry('ex-4', makeStep({ id: 'ex-4', arm: 'probe', method: 'POST', status: 403, pathAndQuery: '/api/v1/settlements/execute', json: { error: 'scope_mismatch' } }), {
               timestampMs: 4000,
@@ -469,6 +476,7 @@ test('4-hop DAG patched at terminal Hop 4 (HTTP 200 no-op; terminal oracle rejec
     replayHop(ctx) {
       if (ctx.hop.hopId === 'hop-4') {
         return {
+          outcome: 'succeeded',
           entries: [
             signedEntry('ex-4', makeStep({ id: 'ex-4', arm: 'probe', method: 'POST', status: 200, pathAndQuery: '/api/v1/settlements/execute', json: { transferred: false, reason: 'ignored_unscoped_sig' } }), {
               timestampMs: 4000,
@@ -732,6 +740,7 @@ test('CompositePatchRetestProof redacts secrets and grades OSS M4 >= 80% closure
       replayHop(ctx) {
         if (ctx.hop.hopId === 'hop-3') {
           return {
+            outcome: 'succeeded',
             entries: [
               signedEntry('ex-3', makeStep({ id: 'ex-3', arm: 'probe', method: 'GET', status: 403, pathAndQuery: `/internal/jobs/${CORR_ID}/log` }), {
                 timestampMs: 3000,
@@ -926,6 +935,7 @@ test('state_transition_binding patched at Hop 3 -> fixed at hop-3 with exact edg
       replayHop(ctx) {
         if (ctx.hop.hopId === 'hop-1') {
           return {
+            outcome: 'succeeded',
             entries: [
               signedEntry('st-1', makeStep({ id: 'st-1', arm: 'probe', method: 'POST', status: 201, pathAndQuery: '/api/v1/drafts', json: { id: entityId } }), {
                 timestampMs: 1000,
@@ -936,6 +946,7 @@ test('state_transition_binding patched at Hop 3 -> fixed at hop-3 with exact edg
         }
         if (ctx.hop.hopId === 'hop-2') {
           return {
+            outcome: 'succeeded',
             entries: [
               signedEntry('st-2', makeStep({ id: 'st-2', arm: 'probe', method: 'PATCH', status: 200, pathAndQuery: `/api/v1/drafts/${entityId}`, json: { id: entityId } }), {
                 timestampMs: 2000,
@@ -951,6 +962,7 @@ test('state_transition_binding patched at Hop 3 -> fixed at hop-3 with exact edg
           }
         }
         return {
+          outcome: 'succeeded',
           entries: [
             signedEntry('st-3', makeStep({ id: 'st-3', arm: 'probe', method: 'POST', status: 403, pathAndQuery: `/api/v1/drafts/${entityId}/approve`, json: { error: 'creator_cannot_approve' } }), {
               timestampMs: 3000,
@@ -976,6 +988,7 @@ test('state_transition_binding patched at Hop 3 -> fixed at hop-3 with exact edg
     receipt: stReceipt,
     runner: {
       replayHop: ctx => ({
+        outcome: 'succeeded',
         entries: [
           signedEntry(`rl-${ctx.hop.hopId}`, makeStep({ id: `rl-${ctx.hop.hopId}`, arm: 'probe', method: 'POST', status: 429, pathAndQuery: '/api/v1/drafts' }), {
             timestampMs: 1000,
@@ -1004,4 +1017,20 @@ test('state_transition_binding patched at Hop 3 -> fixed at hop-3 with exact edg
   assert.equal(cyclicRes.verdict, 'inconclusive')
   assert.equal(cyclicRes.patchClosed, false)
   assert.match(cyclicRes.summary, /cycle/i)
+})
+
+test('hop replay result without a runner outcome fails closed (never classified as succeeded)', async () => {
+  const receipt = buildFourHopReceipt()
+  const baseRunner = makeUnpatchedRunner()
+  const runner: CompositePatchReplayRunner = {
+    replayHop(ctx) {
+      // An untyped runner that drops `outcome` must hit the exhaustive guard, not the old `succeeded` default.
+      if (ctx.hop.hopId === 'hop-3') return { entries: [] } as unknown as Awaited<ReturnType<typeof baseRunner.replayHop>>
+      return baseRunner.replayHop(ctx)
+    },
+  }
+  await assert.rejects(
+    retestCompositeChainPatch({ receipt, runner, verifyOptions: { attackerPersonas: ['member_a'], signingKey: SIGNING_KEY } }),
+    /Unhandled CompositeHopReplayOutcome for hop "hop-3"/,
+  )
 })

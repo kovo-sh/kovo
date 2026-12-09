@@ -7,7 +7,7 @@
  *     (`node_modules`, `.venv`; any present deps dir when no lockfile selects a toolchain) → run under
  *     `--network none --cap-drop ALL`, non-root, bounded tmpfs, zero Kovo/target secrets. Installed-dependency trees are
  *     copied verbatim (`.bin/*` and pnpm symlinks intact) from `depsSourceDir`.
- *   - Tier 2 (default ON; per-project opt-out `allowPublicRegistryDeps: false`): Phase 1 installs deps from a staging
+ *   - Tier 2 (`registryPolicy: 'allow_public'`; `'offline_only'` skips it): Phase 1 installs deps from a staging
  *     dir holding ONLY the manifest + lockfile, `--network none` with a read-only Unix-socket mount to the host
  *     public-registry CONNECT allowlist proxy as the only exit, install scripts disabled, cached by lockfile hash
  *     → Phase 2 offline native rebuild (its own container; a failure is `dependency_rebuild_failed`, never a test
@@ -34,6 +34,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { REPO_EXEC_BUDGETS } from '../core/budgets/run-safety-budgets-repo-exec.ts'
 import { dockerEnv } from '../runtime/sandbox/worker-backend.ts'
+import { assertNever } from '../run-status.ts'
 import { copyRepoTreeWithoutSymlinks } from './patch-workflow-git.ts'
 import { startRegistryEgressProxy } from './repo-exec-egress-proxy.ts'
 import {
@@ -91,6 +92,12 @@ export interface RepoExecEgressSession {
 
 export type RepoExecEgress = () => Promise<RepoExecEgressSession>
 
+/**
+ * Tier-2 public-registry dependency install policy. Required at every hop so a dropped field can never silently
+ * re-enable public egress; the stored per-project opt-out is converted to it once at the run entry.
+ */
+export type RegistryPolicy = 'allow_public' | 'offline_only'
+
 export interface RepoExecOptions {
   /** Patched repository directory (host path). Never mutated; a COW scratch copy is executed instead. */
   repoDir: string
@@ -105,8 +112,8 @@ export interface RepoExecOptions {
   image: string
   /** Host dir holding lockfile-hash keyed Phase-1 dependency trees. */
   cacheDir: string
-  /** Per-project opt-out of Tier 2 (default ON: anything but `false` allows public-registry installs). */
-  allowPublicRegistryDeps?: boolean
+  /** Tier-2 public-registry install policy (`offline_only` → Tier 3 `public_registry_deps_opted_out`). */
+  registryPolicy: RegistryPolicy
   signal?: AbortSignal
   docker?: RepoExecDocker
   egress?: RepoExecEgress
@@ -325,8 +332,14 @@ export async function execInPatchedRepo(opts: RepoExecOptions): Promise<RepoExec
       return verdictOf('offline_preinstalled', await docker(args, signal))
     }
 
-    if (opts.allowPublicRegistryDeps === false)
-      return unavailable('none', 'public_registry_deps_opted_out')
+    switch (opts.registryPolicy) {
+      case 'offline_only':
+        return unavailable('none', 'public_registry_deps_opted_out')
+      case 'allow_public':
+        break
+      default:
+        return assertNever(opts.registryPolicy, 'Unhandled RegistryPolicy in kovo.repoExec')
+    }
     if (!toolchain) return unavailable('none', 'no_supported_lockfile')
 
     const staging = join(scratch, 'phase1')

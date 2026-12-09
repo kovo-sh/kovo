@@ -6,6 +6,7 @@
  * Gate 4 (caller compatibility) is NEVER decided here: only the Gate-6 lab trial's before/after benign baseline caller
  * replay settles it (`evaluateGate6BaselineDecision`). Until then it stays unverified (`needs_operator_step`).
  */
+import { assertNever } from '../run-status.ts'
 import { PATCH_GATE_NAMES, type PatchGateNumber } from './spi.ts'
 import type {
   CallerCompatibility,
@@ -14,6 +15,7 @@ import type {
   PatchGateEvaluation,
   PatchGateResult,
   PatchStatus,
+  PatchSyntaxCheckResult,
 } from './patch-workflow-types.ts'
 
 const gateRow = (
@@ -23,11 +25,38 @@ const gateRow = (
   extra: Pick<PatchGateResult, 'enforcingLocation'> = {},
 ): PatchGateResult => ({ gate, name: PATCH_GATE_NAMES[gate - 1]!, passed, detail, ...extra })
 
+/** Only an affirmative `passed` syntax verdict clears Gate 1; every other kind fails closed. */
+function syntaxCheckClearsGate1(check: PatchSyntaxCheckResult): boolean {
+  switch (check.kind) {
+    case 'passed':
+      return true
+    case 'failed':
+    case 'toolchain_unavailable':
+    case 'not_applicable':
+      return false
+    default:
+      return assertNever(check, 'Unhandled PatchSyntaxCheckResult kind in Gate 1')
+  }
+}
+
+/** Author-facing syntax verdict text for repair feedback (`null` when there is nothing to show). */
+function syntaxCheckFeedback(check: PatchSyntaxCheckResult): string | null {
+  switch (check.kind) {
+    case 'passed':
+      return check.output ?? null
+    case 'failed':
+      return check.output
+    case 'toolchain_unavailable':
+      return check.output ?? check.reason
+    case 'not_applicable':
+      return check.reason
+    default:
+      return assertNever(check, 'Unhandled PatchSyntaxCheckResult kind in repair feedback')
+  }
+}
+
 const isGate1Passing = (app: PatchApplicabilityResult): boolean =>
-  app.applicable &&
-  !app.syntaxCheck.toolchainUnavailable &&
-  (!app.syntaxCheck.ran || app.syntaxCheck.passed) &&
-  app.repoExec?.status !== 'failed'
+  app.applicable && syntaxCheckClearsGate1(app.syntaxCheck) && app.repoExec?.status !== 'failed'
 
 const GATE4_UNVERIFIED_DETAIL =
   'Unverified: caller compatibility is decided only by the Gate-6 before/after benign baseline caller replay; operator must confirm legitimate callers.'
@@ -40,7 +69,8 @@ function repairFeedback(
   const failing = gates.filter(g => g.gate !== 4 && g.gate !== 6 && g.gate !== 5 && !g.passed)
   if (failing.length === 0) return null
   const lines = failing.map(g => `Gate ${g.gate} (${g.name}) FAILED: ${g.detail}`)
-  if (app.syntaxCheck.output) lines.push(`Syntax/static check output:\n${app.syntaxCheck.output}`)
+  const syntaxText = syntaxCheckFeedback(app.syntaxCheck)
+  if (syntaxText) lines.push(`Syntax/static check (${app.syntaxCheck.kind}):\n${syntaxText}`)
   if (app.repoExec) {
     lines.push(
       `repoExec (${app.repoExec.tier}) ${app.repoExec.status}${app.repoExec.reason ? ` [${app.repoExec.reason}]` : ''} ` +
@@ -88,7 +118,7 @@ export function evaluatePatchStaticGates(author: PatchAuthorOutput): PatchStatic
       1,
       gate1,
       gate1
-        ? `Diff applied cleanly to ${app.filesModified.join(', ')}${app.syntaxCheck.ran ? ' and passed the offline syntax check' : ''}${repoTests ? ' and the repo test command' : ''}.`
+        ? `Diff applied cleanly to ${app.filesModified.join(', ')}${app.syntaxCheck.kind === 'passed' ? ` and passed the ${app.syntaxCheck.command}` : ''}${repoTests ? ' and the repo test command' : ''}.`
         : app.error || 'Patch failed applicability, syntax, or repo test check.',
     ),
     gateRow(

@@ -28,6 +28,7 @@ import {
   type buildCompositeDag,
 } from './patch-workflow-git.ts'
 import { UNBUILDABLE_TERMINAL_REASON_RE, remapOracleInputIds } from './patch-workflow-persist.ts'
+import { assertNever } from '../run-status.ts'
 import {
   patchWorkflowHost,
   type CompositeBrokeCausalEdge,
@@ -273,19 +274,29 @@ function classifyHopReplayOutcome(
   recErr: ReturnType<typeof inspectRecordsForError>,
 ): HopOutcomeClass {
   const { entries, oob, traces, polls } = rec
+  const claimed = rawResult.outcome
   let outcome: CompositeHopReplayOutcome = 'succeeded',
     reason = rawResult.reason,
     errorCode = rawResult.errorCode,
     blockedWith4xx = false
-  if (
-    rawResult.outcome === 'transport_error' ||
-    rawResult.outcome === 'auth_setup_failed' ||
-    rawResult.outcome === 'inconclusive'
-  ) {
-    outcome = rawResult.outcome
-    reason ??= `Hop "${hopId}" encountered ${outcome}.`
-    errorCode ??= outcome.toUpperCase()
-  } else if (rawResult.httpStatus !== undefined && isTransportOr5xx(rawResult.httpStatus)) {
+  switch (claimed) {
+    case 'transport_error':
+    case 'auth_setup_failed':
+    case 'inconclusive':
+      return {
+        outcome: claimed,
+        reason: reason ?? `Hop "${hopId}" encountered ${claimed}.`,
+        errorCode: errorCode ?? claimed.toUpperCase(),
+        blockedWith4xx,
+      }
+    case 'precondition_changed':
+    case 'blocked':
+    case 'succeeded':
+      break
+    default:
+      return assertNever(claimed, `Unhandled CompositeHopReplayOutcome for hop "${hopId}"`)
+  }
+  if (rawResult.httpStatus !== undefined && isTransportOr5xx(rawResult.httpStatus)) {
     outcome = 'transport_error'
     reason ??= `Hop "${hopId}" returned HTTP ${rawResult.httpStatus ?? 'error'}.`
     errorCode ??= rawResult.httpStatus ? `HTTP_${rawResult.httpStatus}` : 'TRANSPORT_ERROR'
@@ -296,7 +307,7 @@ function classifyHopReplayOutcome(
     outcome = 'transport_error'
     reason = recErr.reason
     errorCode = recErr.errorCode
-  } else if (rawResult.outcome === 'precondition_changed') {
+  } else if (claimed === 'precondition_changed') {
     outcome = 'precondition_changed'
     reason ??= `Target route or schema changed before/during hop "${hopId}".`
     errorCode ??= 'PRECONDITION_CHANGED'
@@ -318,7 +329,7 @@ function classifyHopReplayOutcome(
         oob.some(o => o.delivered) ||
         traces.some(t => (t.sinks?.length ?? 0) > 0 || (t.emittedCapabilities?.length ?? 0) > 0) ||
         polls.some(p => p.converged)
-      if (rawResult.outcome === 'blocked' || (probe4xx && !hasEffect)) {
+      if (claimed === 'blocked' || (probe4xx && !hasEffect)) {
         outcome = 'blocked'
         blockedWith4xx = probe4xx || isSecurity4xx(rawResult.httpStatus)
         const stList = probes

@@ -1013,6 +1013,7 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
     assert.equal(deriveGate6EnvelopeTrust({ envelopeTrust: 'untrusted', storage, runId: run.id }, finding), 'untrusted')
 
     const okRes = await generateAndReviewPatch({
+      registryPolicy: 'allow_public',
       runId: run.id,
       finding,
       repo: 'svc',
@@ -1043,6 +1044,7 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
 
     // 2) H-5: Untrusted envelopeTrust MUST cause Gate-6 to fail closed (withheld, never fixed).
     const untrustedRes = await generateAndReviewPatch({
+      registryPolicy: 'allow_public',
       runId: run.id,
       finding: makeFinding(origin, 'svc', 'src/invoices.ts', { replaySpecId: 'forged-unpersisted-id' }),
       repo: 'svc',
@@ -1091,6 +1093,7 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
       '',
     ].join('\n')
     const brokenRes = await verifyPatchApplicability({
+      registryPolicy: 'allow_public',
       repoRoot: repoDir,
       repo: 'app',
       diff: brokenTsDiff,
@@ -1100,8 +1103,8 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
       backend: stubBackend(),
     })
     assert.equal(brokenRes.applicable, true)
-    assert.equal(brokenRes.syntaxCheck.passed, false, 'broken TS without tsconfig must NEVER pass false-green')
-    assert.match(brokenRes.syntaxCheck.output ?? '', /syntax error/i)
+    assert.equal(brokenRes.syntaxCheck.kind, 'failed', 'broken TS without tsconfig must NEVER pass false-green')
+    assert.match(brokenRes.syntaxCheck.kind === 'failed' ? brokenRes.syntaxCheck.output : '', /syntax error/i)
 
     // No Go toolchain and no repo testCommand -> toolchainUnavailable, MUST NOT pass false-green!
     const validGoDiff = [
@@ -1118,6 +1121,7 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
     // The worker backend never runs a syntax script anymore: an exit-0 stub cannot turn an unverified compiled file green.
     let goBackendRuns = 0
     const goRes = await verifyPatchApplicability({
+      registryPolicy: 'allow_public',
       repoRoot: repoDir,
       repo: 'app',
       diff: validGoDiff,
@@ -1127,9 +1131,8 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
       backend: stubBackend(() => { goBackendRuns += 1 }),
     })
     assert.equal(goBackendRuns, 0, 'backend.run must never be used as a syntax oracle')
-    assert.equal(goRes.syntaxCheck.passed, false, 'missing go toolchain must NEVER report passed: true')
-    assert.equal(goRes.syntaxCheck.toolchainUnavailable, true)
-    assert.match(goRes.syntaxCheck.output ?? '', /toolchain_unavailable/i)
+    assert.equal(goRes.syntaxCheck.kind, 'toolchain_unavailable', 'missing go toolchain must NEVER report passed')
+    assert.match(goRes.syntaxCheck.kind === 'toolchain_unavailable' ? goRes.syntaxCheck.reason : '', /toolchain_unavailable/i)
 
     // Unbalanced Python delimiters caught directly by verifyStaticAstPostPatch.
     const pyWork = makeTempDir('py-ast', t)
@@ -1166,6 +1169,7 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
     let capturedAuthorPrompt = ''
     const loc = { repo: 'svc', file: 'src/big.ts', startLine: 973, endLine: 973, label: 'sensitiveBillingHandler' }
     const res = await generateAndReviewPatch({
+      registryPolicy: 'allow_public',
       runId: 'run-dedup',
       finding: makeFinding('http://127.0.0.1:4412', 'svc', 'src/big.ts', { codeLocations: [loc] }),
       repo: 'svc',
@@ -1255,6 +1259,7 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
     } as unknown as LabRunner
 
     const recovered = await generateAndReviewPatch({
+      registryPolicy: 'allow_public',
       runId: 'run-rb-recover',
       finding: makeFinding(origin, 'svc', 'src/handler.ts'),
       repo: 'svc',
@@ -1300,6 +1305,7 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
     } as unknown as LabRunner
 
     const desynced = await generateAndReviewPatch({
+      registryPolicy: 'allow_public',
       runId: 'run-rb-stuck',
       finding: makeFinding(origin, 'svc', 'src/handler.ts'),
       repo: 'svc',
@@ -1354,6 +1360,7 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
     // The patch author session never leaks .env contents into LLM prompts.
     let authorPrompt = ''
     await assert.rejects(() => createPatchAuthorSession({
+      registryPolicy: 'allow_public',
       runId: 'run-sens-author',
       finding: makeFinding('http://127.0.0.1:4414', 'svc', '.env', {
         codeLocations: [{ repo: 'svc', file: '.env', startLine: 1, endLine: 1 }],
@@ -1375,6 +1382,7 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
       JSON.stringify({ giveUp: 'stop after inspecting tool results' }),
     ]
     const toolSession = createPatchAuthorSession({
+      registryPolicy: 'allow_public',
       runId: 'run-sens-tools',
       finding: makeFinding('http://127.0.0.1:4414', 'svc', 'src/app.ts'),
       repo: 'svc',
@@ -1396,6 +1404,7 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
     // verifyPatchApplicability rejects diffs targeting sensitive repo paths.
     const envDiff = '--- a/.env\n+++ b/.env\n@@ -1,1 +1,1 @@\n-DB_PASS=TOP_SECRET_DATABASE_PASSWORD_XYZ\n+DB_PASS=patched\n'
     const sensApp = await verifyPatchApplicability({
+      registryPolicy: 'allow_public',
       repoRoot: repoDir,
       repo: 'svc',
       diff: envDiff,
