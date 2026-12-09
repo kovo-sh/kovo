@@ -507,6 +507,7 @@ function scanFlightBody(rawBody: string | null | undefined, requestOrigin?: stri
     if (text !== undefined) {
       dup = values.has(rowId) || dup
       values.set(rowId, text)
+      res.sawDataRow = true // `T` chunk: a string value row
     }
     if (!payload || text !== undefined) continue
 

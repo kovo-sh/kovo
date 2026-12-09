@@ -564,7 +564,7 @@ function parseSelSet(t: readonly GqlTok[], start: number, d: number): [GqlSelNod
   return j < t.length ? [nodes, j + 1] : null
 }
 function resolveTree(
-  nodes: readonly GqlSelNode[], frags: ReadonlyMap<string, { onType: string; nodes: readonly GqlSelNode[] }>,
+  nodes: readonly GqlSelNode[], frags: ReadonlyMap<string, { onType: string; dirs: readonly string[]; nodes: readonly GqlSelNode[] }>,
   seen: ReadonlySet<string>, d: number, b = { n: 0 },
 ): GqlSelNode[] | null {
   if (d > MAX_FRAG_DEPTH) return null
@@ -575,7 +575,7 @@ function resolveTree(
       const fn = n.f.slice(3), tgt = frags.get(fn); if (!tgt || seen.has(fn)) return null
       const ns = new Set(seen); ns.add(fn)
       const exp = resolveTree(tgt.nodes, frags, ns, d + 1, b); if (!exp) return null
-      for (const e of exp) out.push({ ...e, dirs: [`@on(${tgt.onType})`, ...n.dirs, ...e.dirs] })
+      for (const e of exp) out.push({ ...e, dirs: [`@on(${tgt.onType})`, ...tgt.dirs, ...n.dirs, ...e.dirs] })
     } else { const ch = resolveTree(n.ch, frags, seen, d + 1, b); if (!ch) return null; out.push({ ...n, ch }) }
   }
   return out
@@ -618,25 +618,28 @@ const sigTree = (ns: readonly GqlSelNode[]): string => ns.map(n =>
 /** Fail-closed token-level parse of top-level definitions; shorthand `{...}` is a `query`. */
 export function parseGraphqlDocument(query: string) {
   const { t, trunc } = lexGqlValue(query); if (trunc) return null
-  const frags = new Map<string, { onType: string; nodes: GqlSelNode[] }>()
-  const ops: Array<{ kind: GqlOpType; name?: string; varAt?: number; nodes: GqlSelNode[] }> = []
+  const frags = new Map<string, { onType: string; dirs: string[]; nodes: GqlSelNode[] }>()
+  const ops: Array<{ kind: GqlOpType; name?: string; varAt?: number; dirs: string[]; nodes: GqlSelNode[] }> = []
   let i = 0
   while (i < t.length) {
     const tk = t[i]!
-    if (isP(tk, '{')) { const s = parseSelSet(t, i, 0); if (!s) return null; ops.push({ kind: 'query', nodes: s[0] }); i = s[1]; continue }
+    if (isP(tk, '{')) {
+      const s = parseSelSet(t, i, 0); if (!s) return null; ops.push({ kind: 'query', dirs: [], nodes: s[0] }); i = s[1]; continue
+    }
     if (tk.k === 'n' && tk.v === 'fragment' && t[i + 1]?.k === 'n') {
       const fn = t[i + 1]!.v; i += 2
       if (!(t[i]?.k === 'n' && t[i]!.v === 'on' && t[i + 1]?.k === 'n')) return null
-      const onType = t[i + 1]!.v; i += 2
+      const onType = t[i + 1]!.v; const [dirs, nx] = readDirs(t, i + 2); i = nx
       if (!isP(t[i], '{')) return null
-      const s = parseSelSet(t, i, 0); if (!s) return null; frags.set(fn, { onType, nodes: s[0] }); i = s[1]; continue
+      const s = parseSelSet(t, i, 0); if (!s) return null; frags.set(fn, { onType, dirs, nodes: s[0] }); i = s[1]; continue
     }
     if (tk.k === 'n' && OP_KEYWORDS.has(tk.v)) {
       const kind = tk.v as GqlOpType; i += 1; const name = t[i]?.k === 'n' ? t[i++]!.v : undefined
       const varAt = isP(t[i], '(') ? i : undefined; if (varAt !== undefined) i = skipParens(t, i)
+      const [dirs, nx] = readDirs(t, i); i = nx
       if (!isP(t[i], '{')) return null
       const s = parseSelSet(t, i, 0); if (!s) return null
-      ops.push({ kind, ...(name ? { name } : {}), ...(varAt !== undefined ? { varAt } : {}), nodes: s[0] }); i = s[1]; continue
+      ops.push({ kind, ...(name ? { name } : {}), ...(varAt !== undefined ? { varAt } : {}), dirs, nodes: s[0] }); i = s[1]; continue
     }
     return null
   }
@@ -651,8 +654,13 @@ export function parseGraphqlOperationSelection(
   const { t, frags, ops } = doc
   const ch = opName ? ops.find(o => o.name === opName) : (ops.length === 1 ? ops[0] : undefined)
   if (!ch?.nodes.length) return null
-  const res = resolveTree(ch.nodes, frags, new Set(), 0); if (!res?.length) return null
+  // Operation directives ride every root node (signature + direct-`id` gate).
+  const tree = resolveTree(ch.nodes, frags, new Set(), 0); if (!tree?.length) return null
+  const res = ch.dirs.length ? tree.map(r => ({ ...r, dirs: [...ch.dirs, ...r.dirs] })) : tree
   const inlineArgs: Record<string, unknown> = {}
+  // R6-BYPASS-3: opaque definition directives may filter invisibly; the arg view fails closed.
+  const defDirs = ch.dirs.length > 0 || [...frags.values()].some(f => f.dirs.length > 0)
+  if (rawVars !== undefined && defDirs) return null
   if (rawVars !== undefined) {
     const eff = ch.varAt !== undefined ? parseOpVars(t, ch.varAt, rawVars) : {}
     if (!eff || !collectPathArgs(t, res, '', eff, inlineArgs)) return null
