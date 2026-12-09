@@ -4,7 +4,13 @@
  * Every name `listOracles()` advertises resolves here, so an engine can never be handed an oracle the
  * host then rejects as `oracle_not_routable`. Routing only picks WHICH untouched confirmation-kernel
  * settlement evaluates the evidence; it never confirms anything itself.
+ *
+ * `describeOracles()` is the ONE oracle manifest: each canonical route joined with the schema-validated
+ * `prove-dialects.data.json` dialects that settle through it. Every other name table here (canonical list,
+ * alias lookup) is derived from it, and a catalog dialect naming an unroutable oracle fails closed at load.
  */
+import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
+import { DEFAULT_PROVE_DIALECTS_CATALOG, type ProveDialectEntry } from './prove-dialects-catalog.ts'
 
 /** Host settlement a canonical oracle is evaluated by (all settle through the confirmation kernel). */
 type ProveSettlementKind =
@@ -87,19 +93,66 @@ const ORACLE_ROUTES: readonly ProveOracleRoute[] = Object.freeze([
   },
 ] satisfies readonly ProveOracleRoute[])
 
-const ROUTE_BY_NAME: ReadonlyMap<string, ProveOracleRoute> = new Map(
-  ORACLE_ROUTES.flatMap(r => [r.canonical, ...r.aliases].map(n => [n, r] as const)),
+/** One manifest row: a canonical route plus the catalog dialects (script modes / mint kinds) it settles. */
+export interface ProveOracleDescriptor extends ProveOracleRoute {
+  readonly dialects: readonly ProveDialectEntry[]
+}
+
+const normalizeOracleName = (name: string): string => name.trim().toLowerCase()
+
+const ORACLE_MANIFEST: readonly ProveOracleDescriptor[] = ORACLE_ROUTES.map(r => ({
+  ...r,
+  dialects: [],
+}))
+
+const ROUTE_BY_NAME: ReadonlyMap<string, ProveOracleDescriptor> = new Map(
+  ORACLE_MANIFEST.flatMap(r => [r.canonical, ...r.aliases].map(n => [n, r] as const)),
 )
+
+// Join the schema-validated dialect catalog onto its routes; a dialect naming an unroutable oracle fails closed.
+for (const d of DEFAULT_PROVE_DIALECTS_CATALOG.dialects) {
+  const route = ROUTE_BY_NAME.get(normalizeOracleName(d.oracle))
+  if (route === undefined) {
+    throw new TypeError(
+      `prove-oracle-routing: dialect "${d.id}" names unroutable oracle "${d.oracle}"`,
+    )
+  }
+  ;(route.dialects as ProveDialectEntry[]).push(d)
+}
+for (const r of ORACLE_MANIFEST) {
+  Object.freeze(r.dialects)
+  Object.freeze(r)
+}
+Object.freeze(ORACLE_MANIFEST)
+
+/** The single oracle manifest (routes joined with their catalog dialects), in routing-table order. */
+export function describeOracles(): readonly ProveOracleDescriptor[] {
+  return ORACLE_MANIFEST
+}
 
 /** Clean canonical routable oracle names, in table order. */
 export const CANONICAL_PROVE_ORACLES: readonly string[] = Object.freeze(
-  ORACLE_ROUTES.map(r => r.canonical),
+  describeOracles().map(r => r.canonical),
 )
 
 /** Resolve a canonical name or alias (case/whitespace-insensitive); `null` when not in the table. */
-export function resolveOracleRoute(name: unknown): ProveOracleRoute | null {
+export function resolveOracleRoute(name: unknown): ProveOracleDescriptor | null {
   if (typeof name !== 'string') return null
-  return ROUTE_BY_NAME.get(name.trim().toLowerCase()) ?? null
+  return ROUTE_BY_NAME.get(normalizeOracleName(name)) ?? null
+}
+
+function requireRoute(canonical: string): ProveOracleDescriptor {
+  const route = ROUTE_BY_NAME.get(canonical)
+  if (route === undefined)
+    throw new Error(`prove-oracle-routing: route ${canonical} missing from the manifest`)
+  return route
+}
+const TENANCY_READ_ROUTE = requireRoute('cross_tenant_read')
+const TENANCY_WRITE_ROUTE = requireRoute('cross_tenant_write')
+
+/** Object-level tenancy route a surface's method exercises: state-changing -> `cross_tenant_write`, else read. */
+export function tenancyRouteForMethod(method: unknown): ProveOracleDescriptor {
+  return isStateChangingMethod(method) ? TENANCY_WRITE_ROUTE : TENANCY_READ_ROUTE
 }
 
 /**
@@ -131,7 +184,7 @@ function editDistance(a: string, b: string): number {
 /** Closest canonical oracle to an unroutable name (by edit distance over canonical names and aliases). */
 function closestProveOracle(name: unknown): string {
   const needle = typeof name === 'string' ? name.trim().toLowerCase() : ''
-  let best = ORACLE_ROUTES[0]!
+  let best: ProveOracleRoute = ORACLE_ROUTES[0]!
   let bestScore = Number.POSITIVE_INFINITY
   for (const [alias, route] of ROUTE_BY_NAME) {
     const score = editDistance(needle, alias)

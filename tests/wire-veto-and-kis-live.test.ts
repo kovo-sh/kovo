@@ -90,7 +90,10 @@ test('KIS: liveKisSink needs a store with insertKernelInputSnapshot; persist fai
   assert.equal(liveKisSink(store, 'run_kis_other')!.attemptIndex, 0, 'counters are per run')
   a.onResult!({ saved: false, oracle: 'flow_canary', reason: 'persist_failed', errorName: 'Error' })
   a.onResult!({ saved: true, oracle: 'flow_canary', snapshotId: 's1' })
-  assert.deepEqual(events, [{ kind: 'v11.kis.persist_failed', detail: { oracle: 'flow_canary', reason: 'persist_failed', errorName: 'Error' } }])
+  assert.deepEqual(events, [
+    { kind: 'v11.kis.persist_failed', detail: { oracle: 'flow_canary', reason: 'persist_failed', errorName: 'Error' } },
+    { kind: 'v11.kis.telemetry_counter', detail: { counter: 'kis.generic_record.written' } },
+  ])
   const probe: RecordedRequestExchange = { exchangeId: 'p', origin: 'http://h', method: 'get', pathAndQuery: '/api/docs/doc_1?x=1', status: 200, timestampMs: 1 }
   assert.equal(liveClaimOpId({ oracle: 'flow_canary', canary: FRESH, seedExchangeId: 's', probeExchangeId: 'p', anonControlExchangeId: 'a' }, [probe])?.startsWith('GET /api/docs/'), true)
   assert.equal(liveClaimOpId({ oracle: 'intra_tenant_rbac', probeExchangeId: 'p' }, [probe]), null, 'RBAC keeps the kernel operationKey')
