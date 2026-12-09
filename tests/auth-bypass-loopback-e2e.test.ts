@@ -25,7 +25,7 @@ for (const [name, acceptsForwardedIdentity] of [
           JSON.stringify({ admin: true, records: [{ id: 'review-record', state: 'visible' }] }),
         )
       } else {
-        res.writeHead(307, { location: '/login' }).end()
+        res.writeHead(403).end()
       }
     })
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
