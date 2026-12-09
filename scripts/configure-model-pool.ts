@@ -8,6 +8,8 @@
  *   - Priority 300 (Primary): Morph Ultra DeepSeek V4.1 Flash (chat-completions, $0 marginal)
  *   - Priority 200 (Fallback 1): OpenCode Go DeepSeek V4.1 Flash (chat-completions, $0 marginal)
  * alongside the existing default OpenRouter profile (priority 100, Fallback 2) inside `$KOVO_DATA_DIR`.
+ * `--vercel` / `--vercel-key-file` additionally upserts two Vercel AI Gateway profiles at priority 50 (below every
+ * default tier, so only `--profile-filter` runs ever select them). Given alone, they touch no other profile.
  * Runs that use these tiers must register `scripts/lib/benchmark-provider-hooks.ts`.
  *
  * Security invariant: NEVER prints, logs, or interpolates any API key value.
@@ -25,15 +27,18 @@ import {
 import { Store } from '../src/server/store.ts'
 import type { PublicModelProfile } from '../src/domain.ts'
 
+export type PoolPresetKey = 'morph' | 'opencode' | 'vercel-muse-ember' | 'vercel-ergo'
+
 export interface PoolTierPreset {
-  readonly idKey: 'morph' | 'opencode'
-  readonly tier: 'Primary' | 'Fallback 1'
+  readonly idKey: PoolPresetKey
+  readonly tier: 'Primary' | 'Fallback 1' | 'Filter-only'
   readonly name: string
   readonly endpoint: string
   readonly model: string
   readonly protocol: 'chat-completions'
   readonly priority: number
-  readonly contextWindow: number
+  /** `null`: the provider schema's default window for the model id. */
+  readonly contextWindow: number | null
   readonly thinkingLevel: 'medium'
   readonly inputCostPerMtok: number
   readonly cachedInputCostPerMtok: number
@@ -72,6 +77,46 @@ export const POOL_TIER_PRESETS: readonly PoolTierPreset[] = [
   },
 ]
 
+export const VERCEL_AI_GATEWAY_ENDPOINT = 'https://ai-gateway.vercel.sh/v1'
+export const VERCEL_AI_GATEWAY_KEY_ENV = 'VERCEL_AI_GATEWAY_API_KEY'
+
+/** Vercel AI Gateway profiles at priority 50: below every default tier, reached only through `--profile-filter`. */
+export const VERCEL_GATEWAY_PRESETS: readonly PoolTierPreset[] = [
+  {
+    idKey: 'vercel-muse-ember',
+    tier: 'Filter-only',
+    name: 'Vercel AI Gateway Muse Ember 1.1',
+    endpoint: VERCEL_AI_GATEWAY_ENDPOINT,
+    model: 'meta/muse-ember-1.1',
+    protocol: 'chat-completions',
+    priority: 50,
+    contextWindow: null,
+    thinkingLevel: 'medium',
+    inputCostPerMtok: 0.07,
+    cachedInputCostPerMtok: 0.002,
+    outputCostPerMtok: 0.35,
+  },
+  {
+    idKey: 'vercel-ergo',
+    tier: 'Filter-only',
+    name: 'Vercel AI Gateway Ergo 1.0',
+    endpoint: VERCEL_AI_GATEWAY_ENDPOINT,
+    model: 'amazon/ergo-1.0',
+    protocol: 'chat-completions',
+    priority: 50,
+    contextWindow: null,
+    thinkingLevel: 'medium',
+    inputCostPerMtok: 1.0,
+    cachedInputCostPerMtok: 0.03,
+    outputCostPerMtok: 3.0,
+  },
+]
+
+/** Explicitly requested Vercel AI Gateway key: the env variable's value (read by the CLI) or an owner-only file. */
+export type VercelKeySource =
+  | { readonly kind: 'env'; readonly value: string }
+  | { readonly kind: 'file'; readonly path: string }
+
 export interface ConfigureModelPoolOptions {
   dataDir: string
   morphKeyFile?: string
@@ -79,14 +124,16 @@ export interface ConfigureModelPoolOptions {
   /** When true, require missing explicit key files to throw instead of skipping. */
   strictMorphKeyFile?: boolean
   strictOpencodeKeyFile?: boolean
+  /** Absent: the Vercel AI Gateway presets are skipped. A requested source must yield a valid key (fail fast). */
+  vercelKey?: VercelKeySource
   /** When true, run live `testProvider` connection check before saving (default false). */
   verifyConnection?: boolean
 }
 
 export interface ConfigureModelPoolResult {
   dataDir: string
-  upserted: Array<{ idKey: 'morph' | 'opencode'; id: string; name: string; priority: number; action: 'created' | 'updated' }>
-  skipped: Array<{ idKey: 'morph' | 'opencode'; name: string; reason: string }>
+  upserted: Array<{ idKey: PoolPresetKey; id: string; name: string; priority: number; action: 'created' | 'updated' }>
+  skipped: Array<{ idKey: PoolPresetKey; name: string; reason: string }>
   profiles: PublicModelProfile[]
 }
 
@@ -109,11 +156,29 @@ function readOwnerOnlyKeyFile(filePath: string, label: string): string {
   if ((st.mode & 0o077) !== 0) {
     throw new Error(`${label} key file must have owner-only permissions (mode 0600).`)
   }
-  const key = readFileSync(resolved, 'utf8').trim()
+  return validateApiKey(readFileSync(resolved, 'utf8').trim(), `${label} key file`)
+}
+
+function validateApiKey(key: string, source: string): string {
   if (key.length < 8 || !/^[\x21-\x7e]+$/.test(key)) {
-    throw new Error(`${label} key file does not contain a valid API key.`)
+    throw new Error(`${source} does not contain a valid API key.`)
   }
   return key
+}
+
+function resolveVercelKey(source: VercelKeySource): string {
+  switch (source.kind) {
+    case 'env':
+      return validateApiKey(source.value.trim(), VERCEL_AI_GATEWAY_KEY_ENV)
+    case 'file':
+      return readOwnerOnlyKeyFile(source.path, 'Vercel AI Gateway')
+    default:
+      return assertNeverKeySource(source)
+  }
+}
+
+function assertNeverKeySource(source: never): never {
+  throw new Error(`unknown Vercel key source: ${JSON.stringify(source)}`)
 }
 
 function findMatchingProfile(
@@ -127,6 +192,41 @@ function findMatchingProfile(
       (normalizeModelEndpoint(p.endpoint) === normalizedTarget &&
         p.model.trim().toLowerCase() === preset.model.toLowerCase()),
   )
+}
+
+async function upsertPreset(
+  storage: Store,
+  preset: PoolTierPreset,
+  key: string,
+  options: ConfigureModelPoolOptions,
+): Promise<ConfigureModelPoolResult['upserted'][number]> {
+  const existing = findMatchingProfile(listModelProfiles(storage), preset)
+  const saved = await saveModelProfile(
+    {
+      ...(existing ? { id: existing.id } : {}),
+      name: preset.name,
+      endpoint: preset.endpoint,
+      model: preset.model,
+      protocol: preset.protocol,
+      key,
+      priority: preset.priority,
+      enabled: true,
+      ...(preset.contextWindow === null ? {} : { contextWindow: preset.contextWindow }),
+      thinkingLevel: preset.thinkingLevel,
+      inputCostPerMtok: preset.inputCostPerMtok,
+      cachedInputCostPerMtok: preset.cachedInputCostPerMtok,
+      outputCostPerMtok: preset.outputCostPerMtok,
+    },
+    storage,
+    { skipConnectionCheck: !options.verifyConnection },
+  )
+  return {
+    idKey: preset.idKey,
+    id: saved.id,
+    name: preset.name,
+    priority: preset.priority,
+    action: existing ? 'updated' : 'created',
+  }
 }
 
 export async function configureModelPool(
@@ -173,33 +273,18 @@ export async function configureModelPool(
       }
 
       const key = readOwnerOnlyKeyFile(resolvedKeyPath, spec.label)
-      const existing = findMatchingProfile(listModelProfiles(storage), spec.preset)
-      const saved = await saveModelProfile(
-        {
-          ...(existing ? { id: existing.id } : {}),
-          name: spec.preset.name,
-          endpoint: spec.preset.endpoint,
-          model: spec.preset.model,
-          protocol: spec.preset.protocol,
-          key,
-          priority: spec.preset.priority,
-          enabled: true,
-          contextWindow: spec.preset.contextWindow,
-          thinkingLevel: spec.preset.thinkingLevel,
-          inputCostPerMtok: spec.preset.inputCostPerMtok,
-          cachedInputCostPerMtok: spec.preset.cachedInputCostPerMtok,
-          outputCostPerMtok: spec.preset.outputCostPerMtok,
-        },
-        storage,
-        { skipConnectionCheck: !options.verifyConnection },
-      )
-      upserted.push({
-        idKey: spec.preset.idKey,
-        id: saved.id,
-        name: spec.preset.name,
-        priority: spec.preset.priority,
-        action: existing ? 'updated' : 'created',
-      })
+      upserted.push(await upsertPreset(storage, spec.preset, key, options))
+    }
+
+    if (options.vercelKey === undefined) {
+      for (const preset of VERCEL_GATEWAY_PRESETS) {
+        skipped.push({ idKey: preset.idKey, name: preset.name, reason: 'not requested (--vercel / --vercel-key-file)' })
+      }
+    } else {
+      const vercelKey = resolveVercelKey(options.vercelKey)
+      for (const preset of VERCEL_GATEWAY_PRESETS) {
+        upserted.push(await upsertPreset(storage, preset, vercelKey, options))
+      }
     }
 
     const profiles = listModelProfiles(storage)
@@ -234,12 +319,28 @@ export function formatPoolSummaryTable(result: ConfigureModelPoolResult): string
   return lines.join('\n')
 }
 
+/** `--vercel` reads the key from the environment (never echoed); `--vercel-key-file` from an owner-only file. */
+function vercelKeySourceFromCli(envFlag: boolean | undefined, keyFile: string | undefined): VercelKeySource | undefined {
+  if (envFlag && keyFile !== undefined) {
+    throw new Error('--vercel and --vercel-key-file are mutually exclusive.')
+  }
+  if (keyFile !== undefined) return { kind: 'file', path: keyFile }
+  if (!envFlag) return undefined
+  const value = process.env[VERCEL_AI_GATEWAY_KEY_ENV] ?? ''
+  if (value.trim() === '') {
+    throw new Error(`--vercel requires ${VERCEL_AI_GATEWAY_KEY_ENV} to be set and non-empty.`)
+  }
+  return { kind: 'env', value }
+}
+
 async function main() {
   const { values } = parseArgs({
     options: {
       'data-dir': { type: 'string' },
       'morph-key-file': { type: 'string' },
       'opencode-key-file': { type: 'string' },
+      vercel: { type: 'boolean', default: false },
+      'vercel-key-file': { type: 'string' },
       verify: { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
     },
@@ -254,6 +355,9 @@ async function main() {
       '  --data-dir <path>          Kovo data directory (default: $KOVO_DATA_DIR or ~/guardian-data)',
       '  --morph-key-file <path>    Owner-only Morph Ultra key file (default: ~/.config/guardian-fixtures/morph.key)',
       '  --opencode-key-file <path> Owner-only OpenCode Go key file (default: ~/.config/guardian-fixtures/opencode-go.key)',
+      `  --vercel                   Upsert the Vercel AI Gateway profiles (priority 50), key from ${VERCEL_AI_GATEWAY_KEY_ENV}`,
+      '  --vercel-key-file <path>   Same, keyed by an owner-only key file instead of the environment',
+      '                             (either Vercel flag alone leaves the Morph / OpenCode profiles untouched)',
       '  --verify                   Run live connection test before saving each profile',
       '  -h, --help                 Show this help message',
     ].join('\n'))
@@ -261,13 +365,18 @@ async function main() {
   }
 
   const dataDir = values['data-dir'] ?? process.env.KOVO_DATA_DIR ?? join(homedir(), 'guardian-data')
-  const morphKeyFile = values['morph-key-file'] ?? join(homedir(), '.config', 'guardian-fixtures', 'morph.key')
-  const opencodeKeyFile = values['opencode-key-file'] ?? join(homedir(), '.config', 'guardian-fixtures', 'opencode-go.key')
+  const vercelKey = vercelKeySourceFromCli(values.vercel, values['vercel-key-file'])
+  // A Vercel flag alone is standalone: the default Morph / OpenCode key files are only read when explicitly passed.
+  const defaultTiers = vercelKey === undefined
+  const fixtureKey = (file: string) => (defaultTiers ? join(homedir(), '.config', 'guardian-fixtures', file) : undefined)
+  const morphKeyFile = values['morph-key-file'] ?? fixtureKey('morph.key')
+  const opencodeKeyFile = values['opencode-key-file'] ?? fixtureKey('opencode-go.key')
 
   const result = await configureModelPool({
     dataDir,
-    morphKeyFile,
-    opencodeKeyFile,
+    ...(morphKeyFile === undefined ? {} : { morphKeyFile }),
+    ...(opencodeKeyFile === undefined ? {} : { opencodeKeyFile }),
+    ...(vercelKey === undefined ? {} : { vercelKey }),
     strictMorphKeyFile: Boolean(values['morph-key-file']),
     strictOpencodeKeyFile: Boolean(values['opencode-key-file']),
     verifyConnection: Boolean(values.verify),
