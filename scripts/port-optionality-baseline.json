@@ -22,7 +22,6 @@
     "src/server/engine/coding-swarm/worker-loop.ts:MinimalSwarmRuntime.openWorkspace",
     "src/server/engine/coding-swarm/worker-loop.ts:MinimalSwarmRuntime.runId",
     "src/server/engine/index.ts:V9Option7ExecutionSeam.budgetUsd",
-    "src/server/engine/index.ts:V9Option7ExecutionSeam.closeRepoBash",
     "src/server/engine/index.ts:V9Option7ExecutionSeam.deadlineMs",
     "src/server/engine/index.ts:V9Option7ExecutionSeam.getMetrics",
     "src/server/engine/index.ts:V9Option7ExecutionSeam.onComplete",

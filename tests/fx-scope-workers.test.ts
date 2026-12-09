@@ -1,14 +1,12 @@
 /**
- * fx-1: `RunScope` LIFO teardown for browsers, `repo_bash` pools, and worker sessions + worker-side `ast-grep` / `sg`.
+ * fx-1: `RunScope` LIFO teardown for browsers and worker sessions + worker-side `ast-grep` / `sg`.
  *
  *  1. `ScopedBrowser[Symbol.asyncDispose]` delegates to `close()` exactly once (concurrent / repeated disposals share one
  *     promise) and tears down a launched (fake) Chromium in LIFO order with other run resources, even when the body throws.
- *  2. The `repo_bash` pool is `RunScope`-backed: `await using` / a parent scope closes every pooled session in LIFO order on
- *     error, an abort of the linked run signal disposes the pool, and close is idempotent across `close()` / dispose.
- *  3. `LinuxWorkerBackend` session handles implement `[Symbol.asyncDispose]` (idempotent `close()`), so `RunScope.use`
+ *  2. `LinuxWorkerBackend` session handles implement `[Symbol.asyncDispose]` (idempotent `close()`), so `RunScope.use`
  *     reaps the worker container (hermetic fake docker + spawner) when the scope body throws.
- *  4. `worker/bridge.ts` registers read-only `ast-grep` / `sg` just-bash commands confined to `/repos`, mirroring the host
- *     `repo_bash` allowlist and refusing rewrite / interactive flags, write subcommands, and out-of-repo paths.
+ *  3. `worker/bridge.ts` registers read-only `ast-grep` / `sg` just-bash commands confined to `/repos`, refusing
+ *     rewrite / interactive flags, write subcommands, and out-of-repo paths.
  */
 import assert from 'node:assert/strict'
 import { type ChildProcess } from 'node:child_process'
@@ -22,8 +20,7 @@ import { describe, it } from 'node:test'
 import { RunScope } from '../src/server/core/fx/index.ts'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import { LinuxWorkerBackend, type DockerRunner, type WorkerBackend, type WorkerResult, type WorkerSession } from '../src/server/runtime/sandbox/worker-backend.ts'
-import { createWorkerRepoBashHandle, repoBashReadOnlyViolation } from '../src/server/engine/repo-bash.ts'
+import { LinuxWorkerBackend, type DockerRunner, type WorkerSession } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { astGrepInvocationViolation, createAstGrepCommands, WORKER_AST_GREP_COMMANDS } from '../worker/bridge.ts'
 
 const REPO_ROOT = join(import.meta.dirname, '..')
@@ -74,79 +71,6 @@ describe('fx-1 ScopedBrowser asyncDispose', () => {
       assert.equal(scoped.getPoolStats().launches, 0)
     }
     assert.equal(closes, 1)
-  })
-})
-
-interface FakePoolState { opens: number; closeOrder: number[]; closesPerSession: Map<number, number> }
-
-function makeFakeRepoBashBackend(openDelayMs = 5) {
-  const state: FakePoolState = { opens: 0, closeOrder: [], closesPerSession: new Map() }
-  const backend = {
-    run: async () => { throw new Error('not used') },
-    verifyStaticAst: async () => { throw new Error('not used') },
-    openSession: async (): Promise<WorkerSession> => {
-      const id = ++state.opens
-      await new Promise(resolve => setTimeout(resolve, openDelayMs * id))
-      return {
-        exec: async (): Promise<WorkerResult> => {
-          await new Promise(resolve => setTimeout(resolve, 15))
-          return { exitCode: 0, stdout: `s${id}\n`, stderr: '', outputs: {} } as unknown as WorkerResult
-        },
-        close: async () => {
-          state.closesPerSession.set(id, (state.closesPerSession.get(id) ?? 0) + 1)
-          state.closeOrder.push(id)
-        },
-      } as unknown as WorkerSession
-    },
-  } as unknown as WorkerBackend
-  return { backend, state }
-}
-
-describe('fx-1 repo_bash RunScope-backed pool', () => {
-  it('`await using` closes every pooled session in LIFO order when the body throws (zero leaks)', async () => {
-    const { backend, state } = makeFakeRepoBashBackend()
-    await assert.rejects((async () => {
-      await using handle = createWorkerRepoBashHandle({ backend, reposDir: '/tmp/r', runId: 'run_fx_1', poolSize: 3 })
-      const results = await Promise.all([1, 2, 3].map(i => handle.exec({ command: `echo ${i}` })))
-      assert.ok(results.every(r => r.ok))
-      assert.equal(state.opens, 3, 'three concurrent calls fill the 3-slot pool')
-      throw new Error('auditor crashed')
-    })(), /auditor crashed/)
-    assert.deepEqual(state.closeOrder, [3, 2, 1], 'sessions are reaped LIFO')
-    assert.deepEqual([...state.closesPerSession.values()], [1, 1, 1], 'each session closes exactly once')
-  })
-
-  it('a parent RunScope adopts the pool, and close() / dispose / parent disposal share one teardown', async () => {
-    const { backend, state } = makeFakeRepoBashBackend()
-    const order: string[] = []
-    let handleRef: ReturnType<typeof createWorkerRepoBashHandle> | undefined
-    await assert.rejects(RunScope.run(async scope => {
-      scope.defer(() => { order.push('before-pool') })
-      const handle = createWorkerRepoBashHandle({ backend, reposDir: '/tmp/r', runId: 'run_fx_2', poolSize: 2, scope })
-      handleRef = handle
-      scope.defer(() => { order.push(`after-pool:${state.closeOrder.length}`) })
-      await Promise.all([handle.exec({ command: 'ls' }), handle.exec({ command: 'ls' })])
-      throw new Error('run aborted mid-audit')
-    }), /run aborted mid-audit/)
-    assert.deepEqual(order, ['after-pool:0', 'before-pool'], 'the pool tears down between its LIFO neighbours')
-    assert.deepEqual(state.closeOrder, [2, 1])
-    await handleRef!.close()
-    await handleRef![Symbol.asyncDispose]()
-    assert.equal(state.closeOrder.length, 2, 'later close() / dispose calls are no-ops')
-    assert.equal((await handleRef!.exec({ command: 'ls' })).error, 'aborted', 'a disposed parent scope reports aborted')
-  })
-
-  it('an abort of the linked run signal disposes the pool without an explicit close()', async () => {
-    const { backend, state } = makeFakeRepoBashBackend()
-    const run = new AbortController()
-    const handle = createWorkerRepoBashHandle({ backend, reposDir: '/tmp/r', runId: 'run_fx_3', poolSize: 2, signal: run.signal })
-    await Promise.all([handle.exec({ command: 'ls' }), handle.exec({ command: 'ls' })])
-    run.abort(new Error('run cancelled'))
-    await handle.close()
-    assert.deepEqual(state.closeOrder, [2, 1])
-    const late = await handle.exec({ command: 'ls' })
-    assert.equal(late.error, 'aborted')
-    assert.equal(state.opens, 2, 'an aborted pool never reopens a container')
   })
 })
 
@@ -209,11 +133,10 @@ describe('fx-1 worker session handles', () => {
 })
 
 describe('fx-1 worker ast-grep / sg read-only commands', () => {
-  it('refuses rewrite / interactive flags on both sides', () => {
+  it('refuses rewrite / interactive flags', () => {
     for (const flag of ['-U', '--update-all', '-i', '--interactive', '-r', '--rewrite', '--fix', '--rewrite=x']) {
       for (const name of WORKER_AST_GREP_COMMANDS) {
         assert.match(astGrepInvocationViolation(name, ['run', '-p', 'foo($A)', flag], '/repos/app') ?? '', /^readonly_violation/, `${name} ${flag} refused in worker`)
-        assert.match(repoBashReadOnlyViolation(`${name} run -p 'foo($A)' ${flag}`) ?? '', /^readonly_violation/, `${name} ${flag} refused on host`)
       }
     }
     assert.match(astGrepInvocationViolation('sg', ['-Ui', '-p', 'x'], '/repos') ?? '', /^readonly_violation: sg -U/, 'clustered short flags are refused')

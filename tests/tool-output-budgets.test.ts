@@ -13,7 +13,6 @@ import { phase0Host } from '../src/server/discovery/providers/phase0/host.ts'
 import type { CodeGraphPort } from '../src/server/discovery/graph/code-graph-port.ts'
 import { createCodeGraphToolSession } from '../src/server/engine/code-graph-tool.ts'
 import { MAX_TRANSCRIPT_STRING_CHARS } from '../src/server/engine/live-transcript-writer.ts'
-import { capRepoBashOutput } from '../src/server/engine/repo-bash.ts'
 import { resolveToolResultBytes } from '../src/server/engine/source-tools.ts'
 import {
   buildRedactedBodySkeleton,
@@ -120,15 +119,6 @@ test('code_graph byte cap emits truncated/totalBytes/shownBytes and resumes at t
     }) as Json
     assert.equal(next.results[0].path, `/r/${out.results.length}`)
   })
-})
-
-test('repo_bash output cap reports totalBytes/shownBytes at a caller budget', () => {
-  const capped = capRepoBashOutput('a'.repeat(5000), 'e'.repeat(100), 2048)
-  assert.equal(capped.truncated, true)
-  assert.deepEqual([capped.totalBytes, capped.shownBytes], [5100, 2048])
-  assert.ok(capped.stdout.endsWith('[output truncated at 2048 bytes]'))
-  const fits = capRepoBashOutput('ok', '', 2048)
-  assert.equal('totalBytes' in fits, false)
 })
 
 test('wire catalog evicts by richness/distinctness instead of refusing later routes', () => {

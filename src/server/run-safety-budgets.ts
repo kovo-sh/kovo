@@ -264,17 +264,6 @@ export const POLICY_MODEL_SCAN_ENV_KEYS = {
   maxGuardLevelLeads: 'KOVO_POLICY_MAX_GUARD_LEVEL_LEADS',
 } as const
 
-// ---- v10: Bounded `repo_bash` read-only worker session pool (shards no longer serialize on one session) ----
-
-export const REPO_BASH_POOL_DEFAULTS = { poolSize: 4 } as const
-export const REPO_BASH_POOL_HARD_CEILINGS = { poolSize: 8 } as const
-export const REPO_BASH_POOL_ENV_KEYS = { poolSize: 'KOVO_REPO_BASH_POOL_SIZE' } as const
-
-/** Concurrent read-only `repo_bash` worker sessions per run: explicit > `KOVO_REPO_BASH_POOL_SIZE` > 4, clamped to `[1, 8]`. */
-export function resolveRepoBashPoolSize(input: { readonly explicit?: number; readonly env?: Readonly<Record<string, string | undefined>> } = {}): number {
-  return resolveBoundedBudgetCap(input.explicit, REPO_BASH_POOL_ENV_KEYS.poolSize, REPO_BASH_POOL_DEFAULTS.poolSize, REPO_BASH_POOL_HARD_CEILINGS.poolSize, input.env ?? process.env)
-}
-
 // C19 W0: post-settlement review-lead escrow. `maxLeads = explicit > env > max(floor, workload * perWorkload)` clamped
 // to the hard ceiling; `maxObserved` bounds the rejected candidates held in memory before `flush`.
 export const REVIEW_LEAD_RUN_BUDGET_DEFAULTS = { maxLeads: 16, perWorkload: 2, maxObserved: 512 } as const

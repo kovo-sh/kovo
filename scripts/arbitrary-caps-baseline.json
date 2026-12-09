@@ -134,7 +134,6 @@
     "src/server/engine/next-action-hydrate.ts": { "WORDLIST-REGEX": 7 },
     "src/server/engine/persona-object-ledger.ts": { "COUNT-CAP-CONST": 5, "WORDLIST-REGEX": 5 },
     "src/server/engine/probing-helpers.ts": { "UNPAGED-STORE-READ": 1 },
-    "src/server/engine/repo-bash.ts": { "COUNT-CAP-CONST": 1 },
     "src/server/engine/run-provider-circuit.ts": { "COUNT-CAP-CONST": 1 },
     "src/server/engine/run-world-state.ts": { "UNPAGED-STORE-READ": 1 },
     "src/server/engine/script-proof-finding.ts": { "ARBITRARY-SLICE": 4 },

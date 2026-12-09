@@ -3,8 +3,8 @@
  *
  *  - The orchestration `RunScope` (`createRunScope`) is a keyed adapter over the native Effect-Lite
  *    `core/fx` `RunScope` (`AsyncDisposableStack`); `scope.native` joins the same LIFO stack.
- *  - Live per-run pools join the run's fx scope: `repo_bash` worker pools via `liveRunScope` and
- *    `ScopedBrowser` run contexts via `deferRunCleanup`, LIFO-disposed on completion, abort, or throw.
+ *  - Live per-run pools join the run's fx scope: `ScopedBrowser` run contexts via `deferRunCleanup`, LIFO-disposed
+ *    on completion, abort, or throw.
  *  - Broker admission returns a typed `Result<void, BrokerRejection>` (`evaluateRequestBudget`).
  */
 import assert from 'node:assert/strict'
@@ -17,31 +17,13 @@ import { evaluateRequestBudget, isErr, isOk, RunScope as NativeRunScope, unwrapO
 import { Execution } from '../src/server/execution.ts'
 import { createRunScope, RunTombstonedError } from '../src/server/orchestration/scope/run-scope.ts'
 import { deferRunCleanup, disposeRunScope, getOrCreateRunScope, liveRunScope } from '../src/server/run-disposers.ts'
-import { LinuxWorkerBackend, type WorkerBackend, type WorkerSession } from '../src/server/runtime/sandbox/worker-backend.ts'
+import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { Store } from '../src/server/store.ts'
-import { buildV9LiveRepoBashSeam } from '../src/server/engine/repo-bash.ts'
 import { setupApprovedRun, stopExecution } from './v4-tier-helpers.ts'
 
 let seq = 0
 const nextRunId = () => `fx4-run-${process.pid}-${++seq}`
 const tick = () => new Promise<void>(resolve => setImmediate(resolve))
-
-/** `LinuxWorkerBackend`-branded fake (passes `isRepoBashSupportedBackend`) whose sessions record lifecycle. */
-function fakeRepoBashBackend(order: string[]): WorkerBackend {
-  let n = 0
-  const backend = Object.create(LinuxWorkerBackend.prototype) as WorkerBackend
-  Object.assign(backend, {
-    openSession: async (): Promise<WorkerSession> => {
-      const id = ++n
-      order.push(`open:${id}`)
-      return {
-        exec: async () => ({ exitCode: 0, stdout: 'ok', stderr: '', outputs: {} }),
-        close: async () => { order.push(`repo_bash:close:${id}`) },
-      } as unknown as WorkerSession
-    },
-  })
-  return backend
-}
 
 // ---------------------------------------------------------------------------
 // Unified engine: orchestration RunScope over the native core/fx RunScope
@@ -131,63 +113,6 @@ test('late cleanup failures are reported, never thrown into the caller', async (
   await tick()
   assert.equal(reported.length, 1)
   assert.match(reported[0]!, /lifecycle\.settlement_failed:.*run_scope\.late_cleanup:late-boom.*late boom/)
-})
-
-// ---------------------------------------------------------------------------
-// Live repo_bash pool + ScopedBrowser release on the run's scope
-// ---------------------------------------------------------------------------
-
-function liveRunPools(runId: string, order: string[], signal?: AbortSignal) {
-  // Execution adopts the browser release at actor start (base of the stack) ...
-  deferRunCleanup(runId, 'scoped-browser:release', () => { order.push('browser:release') }, signal ? { parentSignal: signal } : {})
-  // ... and the v9 live seam adopts the repo_bash pool later (closer to the top).
-  const scope = liveRunScope(runId, signal)
-  assert.ok(scope)
-  const seam = buildV9LiveRepoBashSeam({
-    backend: fakeRepoBashBackend(order), repoDir: '/tmp/fx4-repos', runId, scope, env: {},
-  })
-  assert.ok(seam.repoBash && seam.closeRepoBash, 'repo_bash is built for a supported backend')
-  return { scope, seam }
-}
-
-test('run completion: repo_bash sessions close before the ScopedBrowser release (LIFO), each exactly once', async () => {
-  const runId = nextRunId()
-  const order: string[] = []
-  const { seam } = liveRunPools(runId, order)
-  assert.equal((await seam.repoBash!({ command: 'ls' })).ok, true)
-  const result = await disposeRunScope(runId)
-  assert.deepEqual(result.errors, [])
-  assert.deepEqual(order, ['open:1', 'repo_bash:close:1', 'browser:release'])
-  await seam.closeRepoBash!() // the seam owner's own close stays idempotent
-  assert.equal(order.filter(e => e.startsWith('repo_bash:close')).length, 1)
-})
-
-test('run abort: the linked run signal closes the repo_bash pool immediately; teardown still releases the browser', async () => {
-  const runId = nextRunId()
-  const order: string[] = []
-  const run = new AbortController()
-  const { scope, seam } = liveRunPools(runId, order, run.signal)
-  await seam.repoBash!({ command: 'ls' })
-  run.abort(new Error('operator cancel'))
-  assert.equal(scope.signal.aborted, true)
-  await tick()
-  assert.deepEqual(order, ['open:1', 'repo_bash:close:1'], 'abort closes worker sessions without waiting for teardown')
-  assert.equal((await seam.repoBash!({ command: 'ls' })).exitCode, 130)
-  await disposeRunScope(runId)
-  assert.deepEqual(order, ['open:1', 'repo_bash:close:1', 'browser:release'])
-})
-
-test('run throw: a failing cleanup is reported while the pool and browser still dispose', async () => {
-  const runId = nextRunId()
-  const order: string[] = []
-  const reported: string[] = []
-  const { scope, seam } = liveRunPools(runId, order)
-  await seam.repoBash!({ command: 'ls' })
-  scope.defer(() => { order.push('engine:boom'); throw new Error('engine crashed') })
-  const result = await disposeRunScope(runId, (_id, kind) => { reported.push(kind) })
-  assert.deepEqual(order, ['open:1', 'engine:boom', 'repo_bash:close:1', 'browser:release'])
-  assert.deepEqual(result.errors.map(e => e.error), ['engine crashed'])
-  assert.deepEqual(reported, ['lifecycle.settlement_failed'])
 })
 
 function makeStore(t: { after: (fn: () => void) => void }): Store {
