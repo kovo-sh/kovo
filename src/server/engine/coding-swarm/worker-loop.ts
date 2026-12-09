@@ -539,14 +539,17 @@ class MinimalCodingWorker {
       this.counter('tool.sandbox_exec')
       try {
         const r = await sandbox.execBash({ command, env: { KOVO_SCRATCH: this.scratch.shownRoot } })
+        this.progress?.noteExplore() // an executed command (source read / probe) counts toward [host progress]
         return { exitCode: r.exitCode, text: renderSandboxResult(r) }
       } catch (err) {
         return this.sandboxError(err)
       }
     }
     this.counter('tool.read_only')
+    const served = await this.scratch.readOnly(argv, rt.repo)
+    if (served !== null) this.progress?.noteExplore()
     return (
-      (await this.scratch.readOnly(argv, rt.repo)) ?? {
+      served ?? {
         exitCode: 127,
         text: `bash: '${argv[0]}' unavailable without a workspace sandbox (read-only: ls, cat, sed -n 'A,Bp')`,
       }
