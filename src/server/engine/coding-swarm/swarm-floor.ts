@@ -9,8 +9,9 @@
  *   confirmation kernel alone decides (fail-closed on clean twins: same-tenant authorized controls never promote).
  * - `renderNewestWithinBytes`: bounded renderer for run-scoped logs replayed into fresh session opening turns.
  * - `CODING_SWARM_PROOF_API_PREAMBLE` (`SCRIPT_API_CORE`): the ONE engine-neutral script API contract every swarm
- *   system prompt embeds (oracle lines, mint kinds and boolean styles derived from the host prove-dialect catalog,
- *   never a copied table); `codingSwarmProofApiPreamble` appends the `kovo-run` verdict-channel section.
+ *   system prompt embeds (oracle lines rendered from the host oracle manifest `describeOracles()`; mint kinds and
+ *   boolean styles from the host prove-dialect catalog; never a copied table); `codingSwarmProofApiPreamble`
+ *   appends the `kovo-run` verdict-channel section.
  * - `isSwarmNonAuthzOracle`: the single non-AuthZ tally classifier shared by every challenger's result totals.
  */
 import {
@@ -22,11 +23,14 @@ import { hasStaticAssetExtension } from '../../core/discovery/harvest-route-clas
 import type { KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
 import { personaAllowsOrigin } from '../broker-policy.ts'
 import { readBrokerRefusalCode, type SeamBrokerRefusalCode } from './broker-refusal.ts'
-import { DEFAULT_PROVE_DIALECTS_CATALOG } from '../../verify/coding-prove/index.ts'
 import {
   ALLOWED_BOOLEAN_STYLES,
   ALLOWED_MINT_KINDS,
 } from '../../verify/coding-prove/prove-dialects-catalog.ts'
+import {
+  describeOracles,
+  type ProveOracleDescriptor,
+} from '../../verify/coding-prove/prove-oracle-routing.ts'
 import {
   isNonAuthzOracle,
   NON_AUTHZ_ORACLE_FAMILY,
@@ -318,37 +322,26 @@ export function renderNewestWithinBytes(
 // Proof-script API contract (shared by every coding-swarm challenger)
 // ---------------------------------------------------------------------------------------------------------------
 
-/** Script-settled oracle -> its dialect modes / mint kinds / anon-control rule, folded from the host catalog. */
-interface ScriptOracleShape {
-  readonly modes: Set<string>
-  readonly mints: Set<string>
-  anonControl: boolean
+/**
+ * One menu line per canonical host route, rendered from the ONE oracle manifest (`describeOracles()`): the names the
+ * route accepts (aliases = sub-oracles for `protocol_state`), its catalog dialect modes (else its default mode), mint
+ * kinds, anonymous-control rule and the route's own choreography note. A route added to the table is advertised here
+ * with zero prompt edits; nothing outside the manifest is ever listed (it would answer `oracle_not_routable`).
+ */
+function scriptOracleLine(r: ProveOracleDescriptor): string {
+  const uniq = (xs: readonly string[]): string[] => [...new Set(xs)]
+  const modes = uniq([...r.dialects.map(d => d.mode), ...(r.defaultMode ? [r.defaultMode] : [])])
+  const mints = uniq(r.dialects.flatMap(d => d.mintKinds))
+  const shape = [
+    r.aliases.length > 0 ? `aka ${r.aliases.join('|')}` : '',
+    modes.length > 0 ? `mode ${modes.join('|')}` : '',
+    mints.length > 0 ? `mint ${mints.join('+')}` : '',
+    r.dialects.some(d => d.requiresAnonControl) ? 'anonymous control required' : '',
+  ].filter(Boolean)
+  return `  - ${r.canonical}${shape.length > 0 ? ` (${shape.join('; ')})` : ''}${r.note ? `: ${r.note}` : ''}`
 }
 
-function scriptOracleShapes(): ReadonlyMap<string, ScriptOracleShape> {
-  const out = new Map<string, ScriptOracleShape>()
-  for (const d of DEFAULT_PROVE_DIALECTS_CATALOG.dialects) {
-    const shape = out.get(d.oracle) ?? { modes: new Set(), mints: new Set(), anonControl: false }
-    shape.modes.add(d.mode)
-    for (const m of d.mintKinds) shape.mints.add(m)
-    shape.anonControl ||= d.requiresAnonControl
-    out.set(d.oracle, shape)
-  }
-  return out
-}
-
-const SCRIPT_ORACLE_SHAPES = scriptOracleShapes()
-
-function scriptOracleLine(oracle: string, shape: ScriptOracleShape): string {
-  const mints = shape.mints.size > 0 ? `; mint ${[...shape.mints].join('+')}` : ''
-  const anon = shape.anonControl ? '; anonymous control required' : ''
-  return `  - ${oracle} (mode ${[...shape.modes].join('|')}${mints}${anon})`
-}
-
-const SCRIPT_ORACLE_LINES = [...SCRIPT_ORACLE_SHAPES]
-  .sort(([a], [b]) => a.localeCompare(b))
-  .map(([o, s]) => scriptOracleLine(o, s))
-  .join('\n')
+const SCRIPT_ORACLE_LINES = describeOracles().map(scriptOracleLine).join('\n')
 
 /** Mint kinds whose return value is a structured record (shape documented below); every other kind is a handle. */
 const STRUCTURED_MINT_KINDS: ReadonlySet<string> = new Set(['mathChallenge', 'booleanPair'])

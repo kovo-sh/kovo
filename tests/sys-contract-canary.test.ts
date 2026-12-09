@@ -110,6 +110,8 @@ import { SECURITY_GUARD_ENTRY_REGISTRY } from '../scripts/check-security-optiona
 import { CODING_SWARM_TOOLS } from '../src/server/engine/coding-swarm/tool-surface.ts'
 import { COORDINATOR_SWARM_TOOLS } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import { CODING_SWARM_PROOF_API_PREAMBLE } from '../src/server/engine/coding-swarm/swarm-floor.ts'
+import { DEFAULT_PROVE_DIALECTS_CATALOG } from '../src/server/verify/coding-prove/prove-dialects-catalog.ts'
+import { CANONICAL_PROVE_ORACLES, describeOracles } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { nextHintFor } from '../src/server/verify/compiler/trace-to-kernel.ts'
 import { OPTION7_PI_TOOLS, option7ActiveTools } from '../src/server/engine/live-turn-driver.ts'
 import { armOnlyPrincipalIdsOf } from '../src/server/engine/prompt-views.ts'
@@ -132,6 +134,30 @@ import {
 import { checkArmIdentityParity, normalizeArmTarget } from '../src/server/verify/inline/verify-prove-handlers-shared.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+
+test('worker --prove oracle menu advertises every routable oracle, alias and catalog dialect (no prompt drift)', () => {
+  const menuStart = CODING_SWARM_PROOF_API_PREAMBLE.indexOf('Canonical proof-script oracles')
+  const menu = CODING_SWARM_PROOF_API_PREAMBLE.slice(menuStart, CODING_SWARM_PROOF_API_PREAMBLE.indexOf('Skeleton A'))
+  assert.ok(menuStart >= 0, 'menu header present')
+  const listed = new Set(
+    menu
+      .split('\n')
+      .filter(line => line.startsWith('  - '))
+      .map(line => line.slice(4).split(' ')[0]!)
+      .map(name => (name.endsWith(':') ? name.slice(0, -1) : name)),
+  )
+  for (const canonical of CANONICAL_PROVE_ORACLES) {
+    assert.ok(listed.has(canonical), `canonical oracle ${canonical} advertised`)
+  }
+  for (const route of describeOracles()) {
+    for (const alias of route.aliases) assert.ok(menu.includes(alias), `${route.canonical} alias ${alias} advertised`)
+  }
+  for (const d of DEFAULT_PROVE_DIALECTS_CATALOG.dialects) {
+    assert.ok(menu.includes(d.oracle), `dialect ${d.id} oracle ${d.oracle} advertised`)
+    assert.ok(menu.includes(d.mode), `dialect ${d.id} mode ${d.mode} advertised`)
+    for (const kind of d.mintKinds) assert.ok(menu.includes(kind), `dialect ${d.id} mint ${kind} advertised`)
+  }
+})
 
 test('zero-account prompt and recovery hints advertise the denied control versus identity variant route', () => {
   assert.ok(CODING_SWARM_PROOF_API_PREAMBLE.includes('Template - auth_bypass (mode client_supplied_identity)'))
