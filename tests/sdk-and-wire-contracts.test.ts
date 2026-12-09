@@ -49,8 +49,8 @@ describe('two-side confirmation playbook and v7-compat pruning', () => {
   test('Q36.3: residual v7-compat cleanup removes dead lane aliases from exec-dispatch', () => {
     assert.equal('deterministicLaneMaxWallClockMs' in execDispatch, false, 'dead alias deterministicLaneMaxWallClockMs must be removed')
     assert.equal('deterministicLaneWallClockShare' in execDispatch, false, 'dead alias deterministicLaneWallClockShare must be removed')
-    assert.equal(typeof execDispatch.deterministicFloorMaxWallClockMs, 'number')
-    assert.equal(typeof execDispatch.deterministicFloorWallClockShare, 'number')
+    assert.equal('deterministicFloorMaxWallClockMs' in execDispatch, false, 'unused floor wall-clock export removed')
+    assert.equal('deterministicFloorWallClockShare' in execDispatch, false, 'unused floor wall-clock share export removed')
   })
 })
 

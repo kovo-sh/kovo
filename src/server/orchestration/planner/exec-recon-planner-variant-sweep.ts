@@ -1,13 +1,5 @@
 import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import {
-  basename,
-  extname,
-  isAbsolute,
-  join,
-  relative,
-  resolve as resolvePath,
-  sep,
-} from 'node:path'
+import { basename, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path'
 import { isSensitiveRepoEntry, isSensitiveRepoRelativePath } from '../../safety-primitives.ts'
 
 /** Variant-sweep `/repos` file containment + sibling walker (split from `exec-recon-planner.ts`). */
@@ -86,22 +78,11 @@ export function resolveSafeVariantSweepFile(
   return { realPath: canonicalTarget, size: targetStat.size }
 }
 
-const VARIANT_SWEEP_SCAN_EXT = new Set([
-  '.ts',
-  '.tsx',
-  '.js',
-  '.jsx',
-  '.mjs',
-  '.cjs',
-  '.py',
-  '.go',
-  '.java',
-  '.rb',
-])
 const VARIANT_SWEEP_SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build'])
 
 /**
- * Deterministic variant-sweep sibling walker over mounted `/repos` (`H-39` sibling).
+ * Deterministic variant-sweep sibling walker over mounted `/repos` (`H-39` sibling); language-agnostic
+ * (no extension allowlist).
  * Enforces `isSensitiveRepoEntry` on every directory and file and `resolveSafeVariantSweepFile`
  * before reading so worker-excluded files (`.env.*.js`, `.ssh/*`, `.git/config`, keys) can never
  * be echoed into chain-step hypotheses.
@@ -189,7 +170,6 @@ export function collectVariantSweepSiblingHits(
           continue
         }
         if (isSensitiveRepoEntry(relEntryPosix, entry, false)) continue
-        if (!VARIANT_SWEEP_SCAN_EXT.has(extname(entry).toLowerCase())) continue
         const safeSibling = resolveSafeVariantSweepFile(
           canonicalRepoRoot,
           full,
@@ -204,6 +184,8 @@ export function collectVariantSweepSiblingHits(
         } catch {
           continue
         }
+        // Language-agnostic: every safe regular file is scanned; only binary payloads (NUL bytes) are skipped.
+        if (content.includes('\0')) continue
         const lines = content.split('\n')
         for (let i = 0; i < lines.length && siblingHits.length < maxHits; i += 1) {
           const line = lines[i]!

@@ -27,6 +27,14 @@ export class InvalidRunIdError extends Error {
   }
 }
 
+/** Typed run-teardown abort reason (context dispose, actor stop, parent abort); orphaned rejections match by class. */
+export class RunAbortError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'RunAbortError'
+  }
+}
+
 /**
  * Enforce the non-empty, non-`'default'` `runId` invariant across runtime, OOB, and DI boundaries.
  * Returns the trimmed `runId` or throws `InvalidRunIdError`.
@@ -170,7 +178,7 @@ export class RunContext {
     if (options.parentSignal) {
       const parent = options.parentSignal
       const onParentAbort = () => {
-        this.abort(parent.reason ?? new Error(`Parent signal aborted for run "${this.runId}".`))
+        this.abort(parent.reason ?? new RunAbortError(`Parent signal aborted for run "${this.runId}".`))
       }
       if (parent.aborted) {
         onParentAbort()
@@ -223,7 +231,7 @@ export class RunContext {
   /** Abort this run immediately with an optional reason. */
   abort(reason?: unknown): void {
     if (!this.abortController.signal.aborted) {
-      this.abortController.abort(reason ?? new Error(`Run "${this.runId}" aborted.`))
+      this.abortController.abort(reason ?? new RunAbortError(`Run "${this.runId}" aborted.`))
     }
   }
 
@@ -427,7 +435,7 @@ export class RunContext {
 
   private async performDrainAndDispose(timeoutMs: number): Promise<RunDrainReport> {
     const startedAt = Date.now()
-    const disposedError = new Error(`RunContext "${this.runId}" disposed.`)
+    const disposedError = new RunAbortError(`RunContext "${this.runId}" disposed.`)
     this.abort(disposedError)
 
     const pendingTasks = [...this.tasks.values()]

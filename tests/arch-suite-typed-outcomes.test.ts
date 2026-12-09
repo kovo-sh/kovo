@@ -12,10 +12,10 @@ import {
 import {
   classifyWorkerErrorToStepStatus,
   dispatchableReadySteps,
-  isTerminalChainStepStatus,
   permanentlyBlockedStepIds,
 } from '../src/server/orchestration/assignments/exec-dispatch.ts'
 import type { ExecReconPlanner } from '../src/server/orchestration/planner/exec-recon-planner.ts'
+import { isTerminalStepStatus } from '../src/step-status.ts'
 import { Execution } from '../src/server/execution.ts'
 import {
   chainStepRetryableStatuses,
@@ -113,7 +113,7 @@ describe('CQ-5 typed terminal outcomes and frontier dead-end suppression', () =>
         (chainStepTerminalStatuses as readonly string[]).includes(status),
         `missing terminal status ${status}`,
       )
-      assert.equal(isTerminalChainStepStatus(status), true, `${status} must be terminal`)
+      assert.equal(isTerminalStepStatus(status), true, `${status} must be terminal`)
     }
     assert.deepEqual([...chainStepRetryableStatuses].sort(), ['nudged_out', 'turn_capped'])
     assert.equal(

@@ -16,28 +16,21 @@ const FACADE_RUNTIME_EXPORTS = [
   'DEFAULT_FLOOR_REQUEST_BUDGET',
   'DISPATCH_FUNNEL_COUNT_KEYS',
   'FrontierWaveController',
-  'MAX_CODE_AUDIT_SIBLING_LEADS',
   'PROVIDER_STALL_TURN_MS',
   'REINVESTIGATION_CAP',
-  'RETRYABLE_CHAIN_STEP_STATUSES',
   'ReinvestigationGuard',
   'RunOrchestrationStateStore',
   'STRANDED_READY_STOP_REASONS',
-  'TERMINAL_CHAIN_STEP_STATUSES',
   'circuitBreakAction',
   'classifyWorkerErrorToStepStatus',
   'collectAllPages',
-  'compactText',
   'computeDynamicStepBudget',
   'confirmedCategoryFamily',
   'countConsecutiveDrySteps',
   'createRunOrchestrationState',
   'dedupePromotableCodeAuditFacts',
   'deferredCodeAuditSuspectPool',
-  'derivedResult',
   'detectQuarantinedOrigins',
-  'deterministicFloorMaxWallClockMs',
-  'deterministicFloorWallClockShare',
   'diminishingReturnsDryThreshold',
   'dispatchableReadySteps',
   'emptyDispatchFunnel',
@@ -48,7 +41,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'isLiveNon401HttpStatus',
   'isPromotableCodeAuditFact',
   'isStepOriginUnavailable',
-  'isTerminalChainStepStatus',
   'normalizeDispatchStopReason',
   'openChainHoldForRun',
   'parseEnvPhaseBConcurrencyOverride',
@@ -57,15 +49,17 @@ const FACADE_RUNTIME_EXPORTS = [
   'planDeferredCodeAuditSuspects',
   'reconcileUnavailableOriginSteps',
   'resolvePhaseRequestBudgets',
-  'secretGenerationFingerprint',
   'structuredCoverageKey',
-  'structuredCoverageRouteMethodKey',
   'summarizeTurnLatencies',
-  'templatesMentionedInText',
 ] as const
 
 /** Sub-module helpers the facade consumes internally but never re-exports. */
-const FACADE_PRIVATE_HELPERS = ['extractPrefixedRunId', 'makeBackedMap', 'makeBackedSet'] as const
+const FACADE_PRIVATE_HELPERS = [
+  'extractPrefixedRunId',
+  'makeBackedMap',
+  'makeBackedSet',
+  'templatesMentionedInText',
+] as const
 
 describe('exec-dispatch facade split', () => {
   test('facade runtime export surface is unchanged', () => {

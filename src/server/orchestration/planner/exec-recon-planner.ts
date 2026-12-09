@@ -5,7 +5,6 @@ import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
 import {
   collectAllPages,
   structuredCoverageKey,
-  templatesMentionedInText,
   type StructuredStepTarget,
 } from '../assignments/exec-dispatch.ts'
 import type { ResolvedModelProfile } from '../../runtime/llm/model-settings.ts'
@@ -150,7 +149,8 @@ export class ExecReconPlanner extends ExecReconPlannerPhase0 {
     const asset = this.approvedAsset(run, targetOrigin) ?? run.candidates.find(c => run.approved.includes(c.id))
     if (!asset) return
 
-    // Fast deterministic sibling pattern sweep over mounted /repos (matches static_ast_proof ruleOrPattern or primary call signature)
+    // Deterministic sibling sweep over mounted /repos: the static_ast_proof ruleOrPattern and the verbatim primary
+    // source line (language-agnostic; no call-shape extraction).
     const searchTokens: string[] = []
     if (findingRow.replaySpecId) {
       try {
@@ -171,8 +171,8 @@ export class ExecReconPlanner extends ExecReconPlannerPhase0 {
       try {
         const lines = readFileSync(safePrimary.realPath, 'utf8').split('\n')
         const lineText = lines[Math.max(0, primaryLoc.startLine - 1)] ?? ''
-        const callSig = /[A-Za-z_$][A-Za-z0-9_$]*\.[A-Za-z_$][A-Za-z0-9_$]*\s*\([^)]*\)/.exec(lineText)
-        if (callSig && !searchTokens.includes(callSig[0])) searchTokens.push(callSig[0])
+        const primaryLine = lineText.trim()
+        if (primaryLine && !searchTokens.includes(primaryLine)) searchTokens.push(primaryLine)
       } catch { /* ignore */ }
     }
 
@@ -183,7 +183,7 @@ export class ExecReconPlanner extends ExecReconPlannerPhase0 {
     const currentRun = this.storage.run(run.id)
     const existingSteps = this.storage.listChainSteps(currentRun.id, currentRun.goalRevision)
     const existingTitles = new Set(existingSteps.map(s => s.title.trim().toLowerCase()))
-    for (const hit of siblingHits.slice(0, 12)) {
+    for (const hit of siblingHits) {
       const title = `Variant sweep · ${hit.file}:${hit.line} (sibling of ${findingRow.finding.title.slice(0, 60)})`
       if (existingTitles.has(title.toLowerCase())) continue
       this.storage.addChainStep(currentRun, {
@@ -192,7 +192,7 @@ export class ExecReconPlanner extends ExecReconPlannerPhase0 {
         category: findingRow.finding.category ?? 'broken-access-control',
         priority: 92,
         targetAssetIds: [asset.id],
-        skills: ['source-first-audit', 'bola-idor-race', 'false-positive-elimination'],
+        skills: ['source-first-audit', 'false-positive-elimination'],
         sourceOrigins: [targetOrigin],
       })
       existingTitles.add(title.toLowerCase())
@@ -205,15 +205,11 @@ export class ExecReconPlanner extends ExecReconPlannerPhase0 {
     )
   }
 
-  /** Legacy helper retained for `execution.ts` compatibility; prefers structured step targets. */
+  /** Routes bound to the step via `registerStepTargets`; steps without structured targets name no routes (no prose parsing). */
   stepMentionedRoutes(step: Pick<ChainStep, 'title' | 'hypothesis'> & { id?: string }): string[] {
-    if (step.id) {
-      const structured = this.structuredStepTargets.get(step.id)
-      if (structured && structured.length > 0) {
-        return [...new Set(structured.map(t => normalizeConfirmedRouteTemplate(t.route)).filter(Boolean))]
-      }
-    }
-    return [...new Set(templatesMentionedInText(`${step.title} ${step.hypothesis}`).map(normalizeConfirmedRouteTemplate))]
+    const structured = step.id ? this.structuredStepTargets.get(step.id) : undefined
+    if (!structured) return []
+    return [...new Set(structured.map(t => normalizeConfirmedRouteTemplate(t.route)).filter(Boolean))]
   }
 
   pageAll<T>(fetchPage: (offset: number, limit: number) => readonly T[], pageSize = 500): T[] {

@@ -31,7 +31,7 @@ import { isTerminalStepStatus, type ChainStepTerminalStatus } from '../step-stat
 import { classifyWorkerErrorToStepStatus } from './orchestration/assignments/exec-dispatch.ts'
 import type { ExecActiveJob } from './orchestration/exec-exchange.ts'
 import type { NamedSecret } from './redact.ts'
-import { RunContext, type RunDrainReport, type RunResourceRegistration } from './run-context.ts'
+import { RunAbortError, RunContext, type RunDrainReport, type RunResourceRegistration } from './run-context.ts'
 import { createRunScope, RunScopeRegistry, type RunScope, type RunScopeOptions } from './orchestration/scope/run-scope.ts'
 import { createInitialRunState, type RunState } from './orchestration/state/types.ts'
 import { approvalRequests, findings } from './storage/schema.ts'
@@ -321,7 +321,7 @@ export class RunActor {
       }
     }
 
-    const abortError = new Error(`RunActor "${this.runId}" stopping (${reason}).`)
+    const abortError = new RunAbortError(`RunActor "${this.runId}" stopping (${reason}).`)
     this.supervisor.abortAll(abortError)
     this.context.abort(abortError)
 

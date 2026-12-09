@@ -8,7 +8,7 @@
  */
 import type { PhaseRequestBudgets } from './assignments/exec-dispatch.ts'
 import { KillSwitchTrippedError } from '../kill-switch.ts'
-import { RunContext } from '../run-context.ts'
+import { RunAbortError, RunContext } from '../run-context.ts'
 import { RunTombstonedError } from './scope/run-scope.ts'
 import { RunScope as NativeRunScope } from '../core/fx/run-scope.ts'
 import type { Run, Store } from '../store.ts'
@@ -249,27 +249,19 @@ export class TaskSupervisor {
 
 const REJECTION_GUARD_SYMBOL = Symbol.for('kovo.runActorRejectionGuard')
 
+/** Typed classification only: run-teardown error classes plus the platform `AbortError` name. */
 export function isOrphanedRunAbortError(reason: unknown): boolean {
-  if (reason instanceof KillSwitchTrippedError || reason instanceof RunTombstonedError) return true
-  if (reason && typeof reason === 'object') {
-    const name = (reason as { name?: unknown }).name
-    if (name === 'AbortError') return true
-    const message =
-      typeof (reason as { message?: unknown }).message === 'string'
-        ? (reason as { message: string }).message
-        : ''
-    if (
-      /\b(?:aborted|RunContext\b.*\bdisposed|RunActor\b.*\bstopping|execution stopped|assignment is no longer authorized)\b/i.test(
-        message,
-      )
-    ) {
-      return true
-    }
-  }
-  if (typeof reason === 'string' && /\b(?:aborted|execution stopped|run deleted)\b/i.test(reason)) {
+  if (
+    reason instanceof KillSwitchTrippedError ||
+    reason instanceof RunTombstonedError ||
+    reason instanceof RunAbortError
+  )
     return true
-  }
-  return false
+  return (
+    typeof reason === 'object' &&
+    reason !== null &&
+    (reason as { name?: unknown }).name === 'AbortError'
+  )
 }
 
 /**

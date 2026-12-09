@@ -1248,10 +1248,10 @@ describe('Tier-1 audit safety bounds', () => {
 
     const store = new Store(storeDir)
     try {
-      // Secret file outside repo containing a call signature that also exists in sibling.ts
+      // Secret file outside repo containing the same statement that also exists in sibling.ts
       const outsideSecret = join(outer, 'outside-secret.ts')
-      writeFileSync(outsideSecret, 'export const leaked = secretVault.readAll(token)\n')
-      writeFileSync(join(srcDir, 'sibling.ts'), 'export const s = secretVault.readAll(token)\n')
+      writeFileSync(outsideSecret, 'await secretVault.readAll(token)\n')
+      writeFileSync(join(srcDir, 'sibling.ts'), '  await secretVault.readAll(token)\n')
       symlinkSync(outsideSecret, join(srcDir, 'symlink-escape.ts'))
 
       const allowLabEnv = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
@@ -1352,8 +1352,8 @@ describe('Tier-1 audit safety bounds', () => {
         'symlink pointing outside repo root must never be read',
       )
 
-      // Case C: legitimate in-repo file DOES read call signature and finds in-repo sibling (while skipping symlink-escape.ts)
-      writeFileSync(join(srcDir, 'primary.ts'), 'export const p = secretVault.readAll(token)\n')
+      // Case C: legitimate in-repo file DOES read the primary statement and finds the in-repo sibling (skips symlink-escape.ts)
+      writeFileSync(join(srcDir, 'primary.ts'), 'await secretVault.readAll(token)\n')
       await planner.runPostConfirmationVariantSweep(
         run,
         {

@@ -122,17 +122,6 @@
     "src/server/oracle-invariants.ts::clearRegisteredCanaryMarkers",
     "src/server/oracle-invariants.ts::registerCanaryMarkers",
     "src/server/oracle-spec.ts::citedProofExchangeIds",
-    "src/server/orchestration/assignments/exec-dispatch.ts::MAX_CODE_AUDIT_SIBLING_LEADS",
-    "src/server/orchestration/assignments/exec-dispatch.ts::RETRYABLE_CHAIN_STEP_STATUSES",
-    "src/server/orchestration/assignments/exec-dispatch.ts::TERMINAL_CHAIN_STEP_STATUSES",
-    "src/server/orchestration/assignments/exec-dispatch.ts::compactText",
-    "src/server/orchestration/assignments/exec-dispatch.ts::derivedResult",
-    "src/server/orchestration/assignments/exec-dispatch.ts::deterministicFloorMaxWallClockMs",
-    "src/server/orchestration/assignments/exec-dispatch.ts::deterministicFloorWallClockShare",
-    "src/server/orchestration/assignments/exec-dispatch.ts::isTerminalChainStepStatus",
-    "src/server/orchestration/assignments/exec-dispatch.ts::secretGenerationFingerprint",
-    "src/server/orchestration/assignments/exec-dispatch.ts::structuredCoverageRouteMethodKey",
-    "src/server/orchestration/scope/active-clock.ts::getAssignmentClock",
     "src/server/probes/context.ts::injectUniversalParam",
     "src/server/probes/context.ts::surfaceParamLocations",
     "src/server/proof-receipt.ts::safeRegexTest",
@@ -523,24 +512,6 @@
       "owner": "purge-2-dead-v8-verify",
       "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
       "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/orchestration/assignments/exec-dispatch.ts::compactText",
-      "owner": "kill-v8-stage2",
-      "ticket": "KILL-V8-STAGE3-ORPHANED-V8-PRIMITIVES",
-      "expires": "2026-12-16"
-    },
-    {
-      "key": "src/server/orchestration/assignments/exec-dispatch.ts::derivedResult",
-      "owner": "test-tuneup-2-dead-tests",
-      "ticket": "TEST-TUNEUP-2-CAPTURE-MODEL-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/orchestration/assignments/exec-dispatch.ts::MAX_CODE_AUDIT_SIBLING_LEADS",
-      "owner": "kill-v8-stage2",
-      "ticket": "KILL-V8-STAGE3-ORPHANED-V8-PRIMITIVES",
-      "expires": "2026-12-16"
     },
     {
       "key": "src/server/proof-receipt.ts::safeRegexTest",
