@@ -9,8 +9,10 @@ import {
   assignStartingFocusFamilies,
   buildAdvisorySurfaceMap,
   buildMinimalSwarmSystemPrompt,
+  httpAreaOf,
   renderAdvisorySurfaceMap,
   selectBackstopUntouchedFamilies,
+  takeAreaFocusFamily,
 } from '../src/server/engine/coding-swarm/advisory-surface-map.ts'
 import { MinimalSwarmBoard } from '../src/server/engine/coding-swarm/board.ts'
 import {
@@ -340,5 +342,44 @@ describe('Advisory Surface Map', () => {
       else process.env.KOVO_WORKER_CONCURRENCY = saved
       cov.dispose()
     }
+  })
+})
+
+describe('HTTP area focus (seam R1: opId-aware area -> advisory focus)', () => {
+  it('a lone Server Action with a separate opId gets its own area and a focus the advisory map lists', () => {
+    const wireTemplates = [{ method: 'POST', pathTemplate: '/page', opId: 'next-action:00ab' }]
+    const area = httpAreaOf(wireTemplates[0]!)
+    assert.equal(area, 'http:/page#next-action', 'the action is not reduced to the bare page area')
+    const families = buildAdvisorySurfaceMap({ wireTemplates }).families
+    const queue = assignStartingFocusFamilies(families, families.length).filter(
+      (f): f is string => f !== null,
+    )
+    const focus = takeAreaFocusFamily(queue, area)
+    assert.equal(focus, '/page#next-action')
+    const map = buildAdvisorySurfaceMap({ wireTemplates, suggestedFocusFamily: focus! })
+    assert.equal(map.suggestedFocus?.family, '/page#next-action', 'focus resolves, never null')
+    assert.deepEqual(map.suggestedFocus?.opIds, ['next-action:00ab'])
+  })
+
+  it('an HTTP area focuses inside its own namespace; non-HTTP areas take the queue head', () => {
+    const wireTemplates = [
+      { method: 'GET', pathTemplate: '/page' },
+      { method: 'POST', pathTemplate: '/page', opId: 'next-action:00ab' },
+      { method: 'GET', pathTemplate: '/{tenant}/orders/{id}' },
+    ]
+    assert.deepEqual([...new Set(wireTemplates.map(httpAreaOf))].sort(), [
+      'http:/orders',
+      'http:/page',
+      'http:/page#next-action',
+    ])
+    const families = buildAdvisorySurfaceMap({ wireTemplates }).families
+    const queue = assignStartingFocusFamilies(families, families.length).filter(
+      (f): f is string => f !== null,
+    )
+    assert.equal(takeAreaFocusFamily(queue, 'http:/page'), '/page')
+    assert.equal(takeAreaFocusFamily(queue, 'http:/page#next-action'), '/page#next-action')
+    assert.equal(takeAreaFocusFamily(queue, 'http:/page'), undefined, 'namespace exhausted')
+    assert.equal(takeAreaFocusFamily(queue, 'repo:src'), '/orders')
+    assert.deepEqual(queue, [])
   })
 })

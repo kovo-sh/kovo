@@ -384,6 +384,10 @@ describe('codingSwarmMinimalEngine', () => {
     ]
     const vault = { listTemplates: () => templates, roleDenialCount: () => 0 }
     assert.deepEqual(await areasFor({ repo: null, vault }), ['http:/orders', 'http:/users'])
+    // A Server Action whose opId rides beside the page path leases its own opId-aware area.
+    const action = [{ method: 'POST', pathTemplate: '/page', opId: 'next-action:00ab' }]
+    const actionVault = { listTemplates: () => action, roleDenialCount: () => 0 }
+    assert.deepEqual(await areasFor({ repo: null, vault: actionVault }), ['http:/page#next-action'])
     assert.deepEqual(await areasFor({ repo: null }), [`origin:${TARGET}`])
   })
 
@@ -734,7 +738,7 @@ describe('codingSwarmMinimalEngine', () => {
       const firstAreas = new Map<string, string>()
       for (const c of llm.calls) if (!firstAreas.has(c.workerId)) firstAreas.set(c.workerId, c.area)
       const laneFamilies = [...firstAreas.values()].map(a =>
-        extractRouteFamily(/^obligation:[A-Z]+:(\S+)@/.exec(a)?.[1] ?? a),
+        extractRouteFamily(/^obligation:[A-Z]+:(\S+)@/.exec(a)?.[1] ?? a, undefined),
       )
       assert.equal(laneFamilies.length, 4)
       assert.equal(new Set(laneFamilies).size, 4, 'concurrent lanes never share a route family')
@@ -1037,7 +1041,7 @@ describe('runMinimalCodingWorker', () => {
     assert.ok(!bare.includes(CODING_SWARM_PROOF_API_PREAMBLE))
   })
 
-  it('answers retired kovo-http / kovo-prove with an exit=127 tombstone naming kovo-run', async () => {
+  it('routes retired commands through the ordinary shell handler', async () => {
     const llm = mockLlm(c =>
       c.idx === 0
         ? resp('legacy', [
@@ -1049,14 +1053,11 @@ describe('runMinimalCodingWorker', () => {
     const f = fakeRuntime(llm.port)
     await runMinimalCodingWorker(baseOpts(llm.port, f))
     const [http, prove] = firstTurnTools(llm.calls, 2)
-    assert.ok(http!.startsWith("exit=127\nbash: kovo-http was retired; use kovo-run <<'EOF'"), http)
-    assert.ok(
-      prove!.startsWith('exit=127\nbash: kovo-prove was retired; use kovo-run --prove'),
-      prove,
-    )
-    assert.equal(f.sends.length, 0, 'a tombstone never reaches the broker')
+    assert.match(http!, /^exit=127\nbash: 'kovo-http' unavailable without a workspace sandbox/)
+    assert.match(prove!, /^exit=127\nbash: 'kovo-prove' unavailable without a workspace sandbox/)
+    assert.equal(f.sends.length, 0)
     assert.equal(f.proves.length + f.proofScripts.length + f.exploreScripts.length, 0)
-    assert.equal(f.counters.get('coding_swarm_minimal.tool.retired_builtin'), 2)
+    assert.equal(f.counters.get('coding_swarm_minimal.tool.read_only'), 2)
   })
 
   it('explores via heredoc into the run ledger, renders an [r<N>] table, and proves --from r<N>', async () => {

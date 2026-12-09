@@ -44,10 +44,8 @@ import {
   toolErrorOutput,
   utf8Bytes,
 } from './coordinator-tools.ts'
-import {
-  CODING_SWARM_PROOF_API_PREAMBLE,
-  scriptOracleRedirect,
-} from '../../engine/coding-swarm/swarm-floor.ts'
+import { scriptOracleRedirect } from '../../engine/coding-swarm/swarm-floor.ts'
+import { highCoordScriptToolCall, highCoordWorkerSystemPrompt } from './worker-prompt.ts'
 import { toolCallTranscriptMetadata } from '../../engine/coding-swarm/transcript-tool-calls.ts'
 import {
   rejectionSignature,
@@ -325,20 +323,6 @@ export function workerTools(ctx: SwarmContext): RuntimeLlmToolDef[] {
   return tools
 }
 
-const WORKER_SYSTEM_PROMPT_BASE = [
-  'You are a bulk execution worker in a defensive QA contract-verification swarm for an authorized application.',
-  'Execute the LeadCoordinator brief: at most one HTTP request or command per step, then verify through the',
-  'host confirmation kernel (run_proof_script when available, else prove). The kernel alone settles verdicts.',
-  'If the kernel rejects the same way twice, or you cannot make progress, call escalate with what you observed.',
-].join('\n')
-/** Run-constant worker prompts (byte-stable per host capability: KV-cache prefix shared by every session). */
-const WORKER_SYSTEM_PROMPT_WITH_SCRIPTS = `${WORKER_SYSTEM_PROMPT_BASE}\n${CODING_SWARM_PROOF_API_PREAMBLE}`
-const workerSystemPrompt = (ctx: SwarmContext): string =>
-  ctx.rt.kernel.runProofScript ? WORKER_SYSTEM_PROMPT_WITH_SCRIPTS : WORKER_SYSTEM_PROMPT_BASE
-/** `run_proof_script` call form for one script-settled oracle (the prove redirect hint's tool syntax). */
-const scriptToolCall = (oracle: string): string =>
-  `run_proof_script({"oracle":"${oracle}","mode":"<mode>","script":"<verification script>"})`
-
 function parseToolArgs(call: RuntimeLlmToolCall): Record<string, unknown> | string {
   try {
     const v = JSON.parse(call.function.arguments) as unknown
@@ -492,7 +476,7 @@ async function dispatchTool(
       out.receiptId,
     )
     const redirect = ctx.rt.kernel.runProofScript
-      ? scriptOracleRedirect(out.oracle || oracle, out.reasonCode, scriptToolCall)
+      ? scriptOracleRedirect(out.oracle || oracle, out.reasonCode, highCoordScriptToolCall)
       : null
     if (redirect)
       ctx.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.prove.script_oracle_redirect`, 1)
@@ -617,7 +601,7 @@ export async function runWorkerSession(
   ctx.sessions += 1
   const sessionId = `high-coord-worker-${ctx.sessions}-${lead.id}-r${lead.revision}`
   const messages: RuntimeLlmMessage[] = [
-    { role: 'system', content: workerSystemPrompt(ctx) },
+    { role: 'system', content: highCoordWorkerSystemPrompt(ctx.rt) },
     { role: 'user', content: briefFor(ctx, lead) },
   ]
   const sessionRejections: RejectionRecord[] = []

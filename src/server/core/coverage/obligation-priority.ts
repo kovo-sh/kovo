@@ -107,10 +107,20 @@ export function detectOperationProtocol(pathTemplate: string, opId?: string): Op
   return 'rest'
 }
 
-/** `#<protocol>` marker for an operation multiplexed behind its URL by a protocol opId (`''` otherwise). */
-const multiplexMarker = (pathTemplate: string, opId?: string): string => {
+/** Protocols a minted family / namespace key may carry as its trailing `#<protocol>` marker. */
+const FAMILY_KEY_PROTOCOLS: ReadonlySet<string> = new Set(OP_ID_PROTOCOLS.values())
+
+/**
+ * `#<protocol>` marker for an operation multiplexed behind its URL by a protocol opId (`''` otherwise). An input
+ * that is already a minted family / namespace key (`/page#next-action`, `/graphql#graphql`) keeps its marker, so
+ * re-keying a family (focus families, board areas) is idempotent instead of collapsing it into the page family.
+ */
+const multiplexMarker = (pathTemplate: string, opId: string | undefined): string => {
   const p = suffixProtocolOf(operationProtocolOpId(pathTemplate, opId))
-  return p ? `#${p}` : ''
+  if (p) return `#${p}`
+  const hash = pathTemplate.lastIndexOf('#')
+  const keyMarker = hash === -1 ? '' : pathTemplate.slice(hash + 1)
+  return FAMILY_KEY_PROTOCOLS.has(keyMarker) ? `#${keyMarker}` : ''
 }
 
 /**
@@ -158,8 +168,11 @@ export function normalizeRouteShape(pathTemplate: string): string {
  * routes share one family (`/x/items` and `/x/items/[itemId]`) while nested sub-resources stay distinct. A
  * protocol-multiplexed operation (`#next-action:` / `#gql:` / `#trpc:` / `#jsonrpc:` opId) gets a `#<protocol>`
  * marker, so Server Actions / RPC ops form their own family instead of hiding inside the page's family.
+ * `opId` is deliberately required (`undefined` only when the operation's opId already rides in `pathTemplate` or the
+ * input is a family key): a multiplexed row (`{ pathTemplate: '/graphql', opId: 'gql:…' }`) keyed without its opId
+ * collapses into the transport family and misses its triage rank, so `tsc` flags every call site that drops it.
  */
-export function extractRouteFamily(pathTemplate: string, opId?: string): RouteFamilyKey {
+export function extractRouteFamily(pathTemplate: string, opId: string | undefined): RouteFamilyKey {
   const family = `/${segmentsOf(pathTemplate)
     .filter(s => !isObjectIdSegment(s))
     .join('/')}`
@@ -167,8 +180,8 @@ export function extractRouteFamily(pathTemplate: string, opId?: string): RouteFa
 }
 
 /** API namespace: first segment plus a following version segment (`/api/v1`, `/rest`, `/`), `#<protocol>`-marked. */
-export function extractApiNamespace(pathTemplate: string): string {
-  const marker = multiplexMarker(pathTemplate)
+export function extractApiNamespace(pathTemplate: string, opId: string | undefined): string {
+  const marker = multiplexMarker(pathTemplate, opId)
   const [first, second] = segmentsOf(pathTemplate)
   if (first === undefined || isObjectIdSegment(first)) return `/${marker}`
   return second !== undefined && VERSION_SEGMENT_RE.test(second)
@@ -188,7 +201,7 @@ export function computeObligationRiskScore(
 ): number {
   const parameterized = segmentsOf(o.pathTemplate).some(isObjectIdSegment)
   const mutating = !SAFE_METHODS.has(o.method.trim().toUpperCase())
-  const multiplexed = multiplexMarker(o.pathTemplate) !== ''
+  const multiplexed = multiplexMarker(o.pathTemplate, undefined) !== ''
   return Number(parameterized) + Number(mutating) + Number(multiplexed)
 }
 
@@ -237,8 +250,9 @@ class DiversityIndex {
     let s = this.shapes.get(memoKey)
     if (s === undefined) {
       s = {
-        family: extractRouteFamily(o.pathTemplate),
-        namespace: extractApiNamespace(o.pathTemplate),
+        // Ledger obligations carry their protocol opId inside `pathTemplate` (`METHOD /path#<opId>` identity).
+        family: extractRouteFamily(o.pathTemplate, undefined),
+        namespace: extractApiNamespace(o.pathTemplate, undefined),
         risk: computeObligationRiskScore(o),
       }
       this.shapes.set(memoKey, s)

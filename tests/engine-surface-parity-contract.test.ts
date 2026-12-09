@@ -21,8 +21,10 @@ import {
   detectOperationProtocol,
   extractRouteFamily,
   orderObligationsByDiversity,
+  wireTemplateIdentity,
   type FamilyPriorityRanks,
 } from '../src/server/core/coverage/obligation-priority.ts'
+import { buildAdvisorySurfaceMap } from '../src/server/engine/coding-swarm/advisory-surface-map.ts'
 import {
   applyLlmRouteTriage,
   buildCompactRouteCatalog,
@@ -66,6 +68,29 @@ const GQL_FAMILY = '/graphql#graphql'
 const RANKED_FAMILIES = [REST_FAMILY, ACTION_FAMILY, GQL_FAMILY]
 const TRIAGE_REPLY = JSON.stringify({ rankedFamilies: RANKED_FAMILIES })
 
+/**
+ * opId-only variant (vault / seed rows: `{ pathTemplate: '/graphql', opId: 'gql:...' }`): the multiplexed operations
+ * carry their protocol opId ONLY in `opId`, never as a `#<opId>` path suffix. The triage ranks the GraphQL family
+ * first, so an engine that keys a family without its opId (collapsing it into `/graphql` / the page family) misses
+ * the rank and leads with the REST row instead.
+ */
+const OPID_ONLY_TEMPLATES: readonly RuntimeWireTemplate[] = [
+  { method: 'GET', pathTemplate: STATIC_CHUNK },
+  { method: 'GET', pathTemplate: '/api/v1/items' },
+  { method: 'POST', pathTemplate: '/environments/env1/surveys', opId: ACTION_A },
+  { method: 'POST', pathTemplate: '/environments/env1/surveys', opId: ACTION_B },
+  { method: 'POST', pathTemplate: '/graphql', opId: 'gql:query:items' },
+]
+const OPID_ONLY_RANKED = [GQL_FAMILY, ACTION_FAMILY, REST_FAMILY]
+const OPID_ONLY_REPLY = JSON.stringify({ rankedFamilies: OPID_ONLY_RANKED })
+
+interface Fixture {
+  readonly templates: readonly RuntimeWireTemplate[]
+  readonly reply: string
+}
+const PATH_SUFFIX_FIXTURE: Fixture = { templates: TEMPLATES, reply: TRIAGE_REPLY }
+const OPID_ONLY_FIXTURE: Fixture = { templates: OPID_ONLY_TEMPLATES, reply: OPID_ONLY_REPLY }
+
 const familyOf = (t: { readonly pathTemplate: string; readonly opId?: string }): string =>
   extractRouteFamily(t.pathTemplate, t.opId)
 const protocolOpIds = (
@@ -80,23 +105,24 @@ const protocolOpIds = (
 // ---- engine drivers (each through its real ordering entry point) ---------------------------------------------
 
 /** `minimal`: shared catalog + `applyLlmRouteTriage` on a rank-accepting coverage port, then the shared ledger order. */
-async function minimalOrder(useRanks: boolean) {
-  const pending: CoverageObligation[] = TEMPLATES.filter(
-    t => !hasStaticAssetExtension(t.pathTemplate),
-  ).map((t, i) => ({
-    origin: 'http://app.test',
-    method: t.method,
-    pathTemplate: t.pathTemplate,
-    actorRole: 'member',
-    oracleFamily: 'tenancy',
-    paramOrBodyShapeHash: `h${i}`,
-    key: `${t.method} ${t.pathTemplate}`,
-    tier: 1,
-    outcome: 'open',
-    attempts: 0,
-    lastReasonCode: null,
-    receiptId: null,
-  }))
+async function minimalOrder(useRanks: boolean, fx: Fixture = PATH_SUFFIX_FIXTURE) {
+  const pending: CoverageObligation[] = fx.templates
+    .filter(t => !hasStaticAssetExtension(t.pathTemplate))
+    .map((t, i) => ({
+      origin: 'http://app.test',
+      method: t.method,
+      // The coverage ledger keys rows by wire identity (`METHOD path#<protocol opId>`).
+      pathTemplate: wireTemplateIdentity(t).slice(t.method.length + 1),
+      actorRole: 'member',
+      oracleFamily: 'tenancy',
+      paramOrBodyShapeHash: `h${i}`,
+      key: `${t.method} ${t.pathTemplate}`,
+      tier: 1,
+      outcome: 'open',
+      attempts: 0,
+      lastReasonCode: null,
+      receiptId: null,
+    }))
   let ranks: FamilyPriorityRanks = new Map()
   const counters: string[] = []
   // Rank-accepting coverage port (the hosted completion gate's `FamilyRankSink` + frontier shape).
@@ -107,7 +133,7 @@ async function minimalOrder(useRanks: boolean) {
   if (useRanks) {
     await applyLlmRouteTriage({
       coverage,
-      llm: { complete: async () => ({ text: TRIAGE_REPLY }) },
+      llm: { complete: async () => ({ text: fx.reply }) },
       counter: name => void counters.push(name),
     })
     assert.ok(
@@ -119,14 +145,14 @@ async function minimalOrder(useRanks: boolean) {
 }
 
 /** `high-coord`: `prioritizeSurface` over the raw host templates with the shared triage ranking. */
-async function highCoordOrder(useRanks: boolean) {
-  const ranks = useRanks ? (await minimalOrder(true)).ranks : new Map<string, number>()
-  return prioritizeSurface(TEMPLATES, ranks)
+async function highCoordOrder(useRanks: boolean, fx: Fixture = PATH_SUFFIX_FIXTURE) {
+  const ranks = useRanks ? (await minimalOrder(true, fx)).ranks : new Map<string, number>()
+  return prioritizeSurface(fx.templates, ranks)
 }
 
-function acceleratedRuntime(): SeederRuntime {
+function acceleratedRuntime(fx: Fixture): SeederRuntime {
   const runtime = {
-    vault: { listTemplates: () => TEMPLATES, roleDenialCount: () => 0 },
+    vault: { listTemplates: () => fx.templates, roleDenialCount: () => 0 },
     surface: { read: () => null },
     kernel: { listOracles: () => ['tenancy_canary', 'sqli_boolean'] },
     telemetry: { recordCounter: () => undefined, spendUsd: () => 0, elapsedSec: () => 0 },
@@ -137,12 +163,10 @@ function acceleratedRuntime(): SeederRuntime {
 }
 
 /** `accelerated`: `seedSurface` -> `triageSeededSurface` (shared 1-call triage) -> `stratifyOps` over every packet. */
-async function acceleratedOrder(useRanks: boolean) {
-  const rt = acceleratedRuntime()
+async function acceleratedOrder(useRanks: boolean, fx: Fixture = PATH_SUFFIX_FIXTURE) {
+  const rt = acceleratedRuntime(fx)
   const seeded = seedSurface(rt)
-  const triaged = useRanks
-    ? await triageSeededSurface(rt, async () => TRIAGE_REPLY, seeded)
-    : seeded
+  const triaged = useRanks ? await triageSeededSurface(rt, async () => fx.reply, seeded) : seeded
   const ops = triaged.packets.flatMap(p => p.ops)
   return { triaged, ops, ordered: stratifyOps(ops, new Set(), triaged.familyPriorityRanks) }
 }
@@ -234,6 +258,61 @@ describe('engine surface parity: one shared spine, identical surface decisions i
     assert.notEqual(familyOf((await minimalOrder(false)).ordered[0]!), REST_FAMILY)
     assert.notEqual(familyOf((await highCoordOrder(false))[0]!), REST_FAMILY)
     assert.notEqual(familyOf((await acceleratedOrder(false)).ordered[0]!), REST_FAMILY)
+  })
+})
+
+describe('engine surface parity: opId-only multiplexed rows keep their triage rank in every engine', () => {
+  const families = (xs: readonly { readonly pathTemplate: string; readonly opId?: string }[]) =>
+    [...new Set(xs.map(familyOf))].sort()
+
+  test('the fixture is opId-only: no multiplexed row carries a #<opId> path suffix', () => {
+    for (const t of OPID_ONLY_TEMPLATES)
+      assert.equal(t.pathTemplate.includes('#'), false, t.pathTemplate)
+    assert.equal(extractRouteFamily('/graphql', 'gql:query:items'), GQL_FAMILY)
+    assert.equal(extractRouteFamily('/environments/env1/surveys', ACTION_A), ACTION_FAMILY)
+  })
+
+  test('family keys re-key idempotently (focus families / board areas keep their #<protocol> marker)', () => {
+    for (const family of [REST_FAMILY, ACTION_FAMILY, GQL_FAMILY]) {
+      assert.equal(extractRouteFamily(family, undefined), family)
+    }
+  })
+
+  test('minimal, high-coord, and accelerated agree on familyOf and lead with the top-ranked RPC family', async () => {
+    const minimal = await minimalOrder(true, OPID_ONLY_FIXTURE)
+    const high = await highCoordOrder(true, OPID_ONLY_FIXTURE)
+    const accel = await acceleratedOrder(true, OPID_ONLY_FIXTURE)
+    assert.deepEqual([...minimal.ranks.keys()], OPID_ONLY_RANKED)
+    assert.deepEqual([...accel.triaged.familyPriorityRanks.keys()], OPID_ONLY_RANKED)
+    const expected = [...OPID_ONLY_RANKED].sort()
+    assert.deepEqual(families(minimal.ordered), expected)
+    assert.deepEqual(families(high), expected)
+    assert.deepEqual(families(accel.ops), expected)
+    const tops = [minimal.ordered[0]!, high[0]!, accel.ordered[0]!].map(familyOf)
+    assert.deepEqual(
+      tops,
+      [GQL_FAMILY, GQL_FAMILY, GQL_FAMILY],
+      'top-ranked family in every engine',
+    )
+  })
+
+  test('minimal advisory map ranks opId-only rows under their triage family and resolves RPC focus families', async () => {
+    const { ranks } = await minimalOrder(true, OPID_ONLY_FIXTURE)
+    const map = buildAdvisorySurfaceMap({
+      wireTemplates: OPID_ONLY_TEMPLATES,
+      familyPriorityRanks: ranks,
+      suggestedFocusFamily: ACTION_FAMILY,
+    })
+    assert.deepEqual(
+      map.families.map(f => [f.family, f.rank]),
+      [
+        [GQL_FAMILY, 0],
+        [ACTION_FAMILY, 1],
+        [REST_FAMILY, 2],
+      ],
+    )
+    assert.equal(map.suggestedFocus?.family, ACTION_FAMILY)
+    assert.deepEqual(map.suggestedFocus?.opIds, [ACTION_A, ACTION_B])
   })
 })
 

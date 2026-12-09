@@ -17,7 +17,6 @@ import {
 import {
   CODING_SWARM_BASH_PI_TOOL,
   CODING_SWARM_TOOLS,
-  dispatchCodingSwarmToolCall,
 } from '../src/server/engine/coding-swarm/tool-surface.ts'
 import { machineCode } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
 
@@ -130,24 +129,9 @@ describe('single-source KOVO_RUN_FLAG_SPEC', () => {
     assert.ok(bashDescription.includes('kovo-run --prove'))
   })
 
-  test('parse errors carry the generated usage; the retired kovo-prove tombstone names every flag', async () => {
+  test('parse errors carry the generated usage', () => {
     const err = parseKovoRunArgv(['--bogus', 'x'])
     assert.equal(typeof err, 'string')
     assert.ok((err as string).endsWith(renderKovoRunUsage()))
-    const out = await dispatchCodingSwarmToolCall(
-      {
-        id: 'c1',
-        type: 'function',
-        function: { name: 'bash', arguments: JSON.stringify({ command: 'kovo-prove x' }) },
-      },
-      {
-        kovoRun: async () => ({ text: '', exitCode: 0 }),
-        kovoBoard: () => ({ text: '', exitCode: 0 }),
-        shell: async () => ({ text: '', exitCode: 0 }),
-        counter: () => {},
-      },
-    )
-    assert.equal(out.exitCode, 127)
-    for (const f of flags) assert.ok(out.text.includes(`--${f}`), `tombstone misses --${f}`)
   })
 })
