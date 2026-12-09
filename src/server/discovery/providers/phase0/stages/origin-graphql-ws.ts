@@ -20,7 +20,7 @@ import type {
   GraphqlWsDialect,
   GraphqlWsSubscriptionPlan,
 } from '../../../../boundary/transport/ws-broker.ts'
-import type { GraphqlParsedSchema } from '../../../../probes/graphql.ts'
+import type { GraphqlParsedSchema } from '../../../surface/graphql-schema-parser.ts'
 import { PHASE0_GRAPHQL_WS_EVENT_BUDGETS } from '../../../../core/budgets/run-safety-budgets-transport.ts'
 import type { Phase0OriginCtx, Phase0RunCtx } from '../context.ts'
 

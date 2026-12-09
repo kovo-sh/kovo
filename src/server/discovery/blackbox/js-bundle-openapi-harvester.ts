@@ -18,7 +18,7 @@ import { join } from 'node:path'
 import { egressFetchStream } from '../../boundary/egress/gateway.ts'
 import { redact } from '../../core/redact/redact-heuristic.ts'
 import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
-import { parseGraphqlIntrospection } from '../../probes/graphql.ts'
+import { parseGraphqlIntrospection } from '../surface/graphql-schema-parser.ts'
 import {
   extractAssetReferences,
   harvestJsRouteTable,

@@ -31,7 +31,7 @@ import type {
   RequestBroker,
 } from '../src/server/boundary/transport/broker.ts'
 import { normalizeRouteTemplate } from '../src/server/core/url/route-template.ts'
-import { DETECTORS, planDetectorHypotheses } from '../src/server/discovery/detectors/index.ts'
+import { countDetectorHypotheses, DETECTORS } from '../src/server/discovery/detectors/index.ts'
 import type { ProgramGraph, ProgramRoute } from '../src/server/discovery/graph/program-graph.ts'
 import { createGraphView } from '../src/server/discovery/graph/view.ts'
 import { createDiscoveryEnv, DiscoveryArtifactParserUnavailableError } from '../src/server/discovery/providers/env.ts'
@@ -59,7 +59,7 @@ import * as labRunner from '../src/server/lab-runner.ts'
 import type { DockerRunner, LabContainerStore } from '../src/server/lab-runner.ts'
 import * as labTelemetry from '../src/server/lab-telemetry.ts'
 import type { DifferentialResult } from '../src/server/probes/context.ts'
-import { ownedProbeClasses } from '../src/server/probes/registry.ts'
+import { probeModuleFor, probeModules } from '../src/server/probes/registry.ts'
 import * as githubConnector from '../src/server/remediation/github-connector.ts'
 import * as githubRepoSync from '../src/server/remediation/github-repo-sync.ts'
 import type { Store } from '../src/server/store.ts'
@@ -574,11 +574,12 @@ describe('discovery engine providers and detectors', () => {
 
   test('DETECTORS has exactly one SPI-conformant detector per registry-owned probe class', () => {
     assert.ok(Object.isFrozen(DETECTORS))
-    assert.deepEqual(DETECTORS.map(d => d.probeClass), [...ownedProbeClasses()].sort())
+    assert.deepEqual(DETECTORS.map(d => d.probeClass), probeModules.flatMap(m => m.classes).sort())
     assert.equal(new Set(DETECTORS.map(d => d.id)).size, DETECTORS.length)
     for (const detector of DETECTORS) {
       assert.ok(detector.id.endsWith(`:${detector.probeClass}`), detector.id)
-      assert.ok(!detector.id.startsWith('unowned:'), detector.id)
+      const owner = probeModuleFor(detector.probeClass)
+      assert.equal(detector.id, `${owner?.family}:${detector.probeClass}`, 'detector family matches the registry owner')
       for (const fn of [detector.hypotheses, detector.plan, detector.triage]) assert.equal(typeof fn, 'function')
     }
   })
@@ -641,11 +642,11 @@ describe('discovery engine providers and detectors', () => {
     assert.equal(authz.triage(h, { hypothesisId: 'other', result: result('signal') }), null)
   })
 
-  test('planDetectorHypotheses bounds each detector and reports overflow', () => {
+  test('countDetectorHypotheses bounds each detector and reports overflow', () => {
     const view = createGraphView(fixtureGraph())
     const surface: SurfaceView = { ...fixtureSurface(), params: Array.from({ length: 5 }, (_, i) => param('GET', '/api/search', `q${i}`, 'query')) }
-    const plan = planDetectorHypotheses(view, surface, DETECTORS.filter(d => d.probeClass === 'sqli_boolean'), 2)
-    assert.equal(plan.hypotheses.length, 2)
+    const plan = countDetectorHypotheses(view, surface, DETECTORS.filter(d => d.probeClass === 'sqli_boolean'), 2)
+    assert.equal(plan.total, 2)
     assert.deepEqual(plan.byProbeClass, { sqli_boolean: 2 })
     assert.deepEqual(plan.truncations.map(t => [t.budget, t.limit, t.dropped]), [['maxHypothesesPerDetector', 2, 3]])
   })

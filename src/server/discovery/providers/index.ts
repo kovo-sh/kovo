@@ -18,7 +18,7 @@ import type { OperationLedgerRow } from '../../core/discovery/operation-ledger-t
 import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
 import type { Store } from '../../store.ts'
 import type { ProgramGraph } from '../graph/program-graph.ts'
-import { planDetectorHypotheses } from '../detectors/index.ts'
+import { countDetectorHypotheses } from '../detectors/index.ts'
 import type {
   ApiSchemaRef,
   DiscoveredParamCandidate,
@@ -186,7 +186,7 @@ export interface Phase0DiscoverySpiSummary {
   readonly truncations: readonly Phase0TruncationRecord[]
 }
 
-/** Phase-0 entry: build the run's `DiscoveryEnv`, run `DISCOVERY_PROVIDERS`, plan `DETECTORS`; returns the merged `delta` too. */
+/** Phase-0 entry: build the run's `DiscoveryEnv`, run `DISCOVERY_PROVIDERS`, count `DETECTORS` hypotheses; returns the merged `delta` too. */
 export async function runPhase0DiscoverySpi(input: Phase0DiscoverySpiInput): Promise<Phase0DiscoverySpiSummary & { readonly delta: SurfaceDelta }> {
   const origins = [...new Set(input.origins.map(canonicalHttpOrigin).filter((o): o is string => o !== null))]
   const env = createDiscoveryEnv({
@@ -210,12 +210,12 @@ export async function runPhase0DiscoverySpi(input: Phase0DiscoverySpiInput): Pro
   }
   const registered = [...DISCOVERY_PROVIDERS, ...codeRoutesProviders({ ...(input.repoRoot ? { root: input.repoRoot } : {}), ...(input.sourceFiles ? { files: input.sourceFiles } : {}) })]
   const { delta, ...providers } = await runDiscoveryProviders(target, env, registered)
-  const plan = planDetectorHypotheses(env.graph, delta)
+  const counts = countDetectorHypotheses(env.graph, delta)
   return {
     providers,
     surface: { endpoints: delta.endpoints.length, params: delta.params.length, schemas: delta.schemas.length, origins: delta.origins.length },
-    hypotheses: { total: plan.hypotheses.length, byProbeClass: { ...plan.byProbeClass } },
-    truncations: [...delta.truncations, ...plan.truncations],
+    hypotheses: { total: counts.total, byProbeClass: { ...counts.byProbeClass } },
+    truncations: [...delta.truncations, ...counts.truncations],
     delta,
   }
 }
