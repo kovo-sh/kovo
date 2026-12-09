@@ -73,7 +73,8 @@ describe('OperationKey / RouteFamilyKey / OperationProtocol', () => {
   test('detectOperationProtocol returns OperationProtocol (Server Action never misparsed as rest)', () => {
     const p: OperationProtocol = detectOperationProtocol('/page#next-action:abc123')
     assert.equal(p, 'next-action')
-    assert.equal(detectOperationProtocol('/graphql'), 'graphql')
+    assert.equal(detectOperationProtocol('/graphql', 'gql:query:items'), 'graphql')
+    assert.equal(detectOperationProtocol('/graphql'), 'rest')
     assert.equal(detectOperationProtocol('/api/items/[id]'), 'rest')
   })
 

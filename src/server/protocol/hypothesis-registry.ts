@@ -118,7 +118,6 @@ const EXPLICIT_TENANCY: ReadonlySet<string> = new Set([
   'tenancy_write',
   'tenancy_delete',
 ])
-const DELETE_OP_RE = /(?:^|[:.,|/_])(?:delete|remove|destroy|purge)(?=[A-Z_.]|$)/i
 
 /** Operation view a tenancy alias is refined against (same shape the protocol decoder consumes). */
 interface HypothesisOperationView {
@@ -158,9 +157,8 @@ function refineTenancy(key: string, op: HypothesisRefinement): ProveHypothesisCl
   }
   const decoded = decodeProtocolRequest({ method, path: op.path, ...extra })
   if (decoded.isReadOperation) return 'tenancy_read'
-  return method === 'DELETE' || (decoded.transport !== 'rest' && DELETE_OP_RE.test(decoded.opId))
-    ? 'tenancy_delete'
-    : 'tenancy_write'
+  // Delete mode only from HTTP DELETE semantics; an RPC op NAME never implies delete (state `tenancy_delete` explicitly).
+  return method === 'DELETE' ? 'tenancy_delete' : 'tenancy_write'
 }
 
 /**

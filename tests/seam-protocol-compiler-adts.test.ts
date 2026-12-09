@@ -136,3 +136,21 @@ test('family-only hypothesis refinement keeps a stated write / delete mode (neve
   const query = { ...mutation, body: '{"query":"query { doc(id: \\"d1\\") { id } }"}' }
   assert.equal(resolveHypothesisClass('cross_tenant_write', query)?.hypothesisClass, 'tenancy_read')
 })
+
+test('operation refinement takes delete mode from HTTP DELETE or an explicit class, never an RPC op name', () => {
+  const rpcDelete = {
+    method: 'POST',
+    path: '/graphql',
+    headers: JSON_CT,
+    body: '{"query":"mutation { deleteDoc(id: \\"d1\\") { id } }"}',
+  }
+  assert.equal(resolveHypothesisClass('bola', rpcDelete)?.hypothesisClass, 'tenancy_write')
+  const trpcRemove = { method: 'POST', path: '/api/trpc/doc.remove', headers: JSON_CT, body: '{}' }
+  assert.equal(resolveHypothesisClass('idor', trpcRemove)?.hypothesisClass, 'tenancy_write')
+  assert.equal(
+    resolveHypothesisClass('tenancy_delete', rpcDelete)?.hypothesisClass,
+    'tenancy_delete',
+  )
+  const httpDelete = { method: 'DELETE', path: '/api/docs/d1' }
+  assert.equal(resolveHypothesisClass('bola', httpDelete)?.hypothesisClass, 'tenancy_delete')
+})

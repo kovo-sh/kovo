@@ -172,8 +172,11 @@ describe('protocol identity in route families', () => {
       detectOperationProtocol('/graphql', 'POST /graphql#gql:mutation:update'),
       'graphql',
     )
-    assert.equal(detectOperationProtocol('/api/graphql'), 'graphql')
+    assert.equal(detectOperationProtocol('/api/graphql', 'gql:query:items'), 'graphql')
+    assert.equal(detectOperationProtocol('/api/trpc/items.list', 'trpc:items.list'), 'trpc')
+    // URL-addressed tRPC procedures decode via the canonical protocol decoder; a bare path word never implies a protocol.
     assert.equal(detectOperationProtocol('/api/trpc/items.list'), 'trpc')
+    assert.equal(detectOperationProtocol('/api/graphql'), 'rest')
     assert.equal(detectOperationProtocol('/rpc', 'jsonrpc:items.get'), 'jsonrpc')
     assert.equal(detectOperationProtocol(PAGE, `POST ${PAGE}`), 'rest')
     assert.equal(detectOperationProtocol('/settings#section'), 'rest')
