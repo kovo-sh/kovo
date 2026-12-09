@@ -94,11 +94,7 @@ export const COORDINATOR_SWARM_TOOLS: readonly Tool[] = [
   FINISH_SCAN_PI_TOOL,
 ]
 
-const COORDINATOR_TOOL_NAMES: ReadonlySet<string> = new Set(
-  COORDINATOR_SWARM_TOOLS.map(t => t.name),
-)
-
 /** True when a turn's requested tool surface includes any Coordinator tool (a Coordinator session). */
 export function requestsCoordinatorTools(toolNames: readonly string[]): boolean {
-  return toolNames.some(n => COORDINATOR_TOOL_NAMES.has(n))
+  return COORDINATOR_SWARM_TOOLS.some(t => toolNames.includes(t.name))
 }

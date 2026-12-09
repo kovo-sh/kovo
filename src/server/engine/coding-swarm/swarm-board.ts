@@ -15,6 +15,22 @@
  */
 import { SWARM_BOARD_ENTRY_TEXT_MAX_BYTES } from '../../core/budgets/run-safety-budgets-swarm.ts'
 
+/**
+ * Trim and bound one board text at the registered `SWARM_BOARD_ENTRY_TEXT_MAX_BYTES` ceiling (shared by every swarm
+ * board): a cut is reported to `onTruncated` with the omitted byte count and marked inline.
+ */
+export function boundBoardEntryText(
+  text: string,
+  onTruncated: (omittedBytes: number) => void,
+): string {
+  const buf = Buffer.from(text.trim(), 'utf8')
+  if (buf.byteLength <= SWARM_BOARD_ENTRY_TEXT_MAX_BYTES) return buf.toString('utf8')
+  const omitted = buf.byteLength - SWARM_BOARD_ENTRY_TEXT_MAX_BYTES
+  onTruncated(omitted)
+  const head = buf.subarray(0, SWARM_BOARD_ENTRY_TEXT_MAX_BYTES).toString('utf8')
+  return `${head}… [${omitted} bytes omitted at the board entry ceiling]`
+}
+
 export type SwarmBoardEvent =
   | {
       readonly seq: number
@@ -88,7 +104,7 @@ export class SwarmBoard {
   }
 
   postNote(workerId: string, text: string): SwarmBoardEvent {
-    const body = this.boundText(text)
+    const body = boundBoardEntryText(text, this.onTruncated)
     if (body.length === 0) throw new Error('SwarmBoard.postNote: text must be non-empty')
     return this.append({ kind: 'note', workerId, text: body })
   }
@@ -138,15 +154,6 @@ export class SwarmBoard {
     const event = Object.freeze({ ...input, seq: this.log.length + 1 }) as SwarmBoardEvent
     this.log.push(event)
     return event
-  }
-
-  private boundText(text: string): string {
-    const buf = Buffer.from(text.trim(), 'utf8')
-    if (buf.byteLength <= SWARM_BOARD_ENTRY_TEXT_MAX_BYTES) return buf.toString('utf8')
-    const omitted = buf.byteLength - SWARM_BOARD_ENTRY_TEXT_MAX_BYTES
-    this.onTruncated(omitted)
-    const head = buf.subarray(0, SWARM_BOARD_ENTRY_TEXT_MAX_BYTES).toString('utf8')
-    return `${head}… [${omitted} bytes omitted at the board entry ceiling]`
   }
 
   private assertLive(): void {
