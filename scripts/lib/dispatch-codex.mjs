@@ -16,10 +16,9 @@
  * which feeds the same `--out` / RESULT relay contract as Claude Code workers.
  *
  * `--mode review` is FORBIDDEN: R3-05 confirmation-kernel reviews stay pinned to a fresh Claude Opus session.
- * Placement: kovo-dispatch requires the `codex` node capability (scripts/lib/pool-capabilities.mts), so the pool
- * scheduler places codex jobs on any node (local or kovo-worker-N) whose probe finds the codex CLI; `--mode ops`
- * stays local. Implement jobs run in the local stream worktree or the shipped remote worktree, and the
- * host commits the worktree diff after a clean exit (remote: pulled back like Opus).
+ * Placement (CODEX-LOCAL-ONLY): every codex job is pinned to the local machine (`codexLocalPin`), even under
+ * `--pool auto|remote`; remote kovo-worker-N nodes only run Claude jobs. Implement jobs run in the local stream
+ * worktree, and the host commits the worktree diff after a clean exit.
  */
 
 import { spawn as nodeSpawn } from 'node:child_process'
@@ -31,12 +30,7 @@ import { createLogSink, resolveWorkerLogPath } from '../dispatch-worker.mjs'
 import { OPS_MODE, OPS_OPENCODE_DIRECTIVE } from './dispatch-ops-mode.mjs'
 import { ABORT_EXIT_CODE, defaultGit } from './kovo-dispatch-results.mjs'
 import { checkpointWorktree } from './kovo-dispatch-timeout-rescue.mjs'
-import {
-  CODEX_BIN_ENV,
-  CODEX_CAPABILITY,
-  CODEX_MISE_SHIM_REL,
-  CODEX_MISE_WRAPPER_REL,
-} from './pool-capabilities.mts'
+import { CODEX_BIN_ENV, CODEX_MISE_SHIM_REL, CODEX_MISE_WRAPPER_REL } from './pool-capabilities.mts'
 
 export const CODEX_BACKEND = 'codex'
 export const CODEX_PASSTHROUGH_TIER = 'priority'
@@ -279,9 +273,28 @@ export function parseCodexJsonlOutput(jsonlText) {
   return c.finish()
 }
 
-/** kovo-dispatch placement: the node capability a codex job requires (`codex`), null for Claude models. */
-export function codexRequiredCap(model) {
-  return isCodexModel(model) ? CODEX_CAPABILITY : null
+/** CODEX-LOCAL-ONLY: codex backends run on the local machine only, never on a remote kovo-worker-* node. */
+export const CODEX_LOCAL_ONLY_REASON =
+  'codex backends run on the local machine only (never remote pool nodes, even under --pool auto|remote)'
+
+/** kovo-dispatch placement: the local pin reason for a codex job (any --pool), null for Claude models. */
+export function codexLocalPin(model) {
+  return isCodexModel(model) ? CODEX_LOCAL_ONLY_REASON : null
+}
+
+/**
+ * run-batch applies ONE pool mode per batch, so a `--pool remote` kovo-dispatch plan mixing codex (local-only) and
+ * Claude jobs splits into a sibling `local` plan for the codex jobs; the Claude jobs keep their remote placement.
+ */
+export function splitLocalOnlyPlan(plan) {
+  const local = plan.jobs.filter(j => j.backend === CODEX_BACKEND)
+  if (plan.pool !== 'remote' || local.length === 0 || local.length === plan.jobs.length)
+    return [plan]
+  const rest = plan.jobs.filter(j => j.backend !== CODEX_BACKEND)
+  return [
+    { ...plan, pool: 'local', jobs: local },
+    { ...plan, jobs: rest },
+  ]
 }
 
 /** Extra kovo-dispatch job-plan fields (`--dry-run`) for a codex job; `{}` for Claude models. */
