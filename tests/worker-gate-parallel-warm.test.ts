@@ -58,7 +58,7 @@ case "$1" in
       if [[ "$check" == check-v8-contamination.ts ]]; then exit 7; else exit 9; fi
     fi
     ;;
-  scripts/check-*.ts) ;;
+  scripts/check-*.ts|scripts/check-agent-docs-author.mts) ;;
   *) exec "$GATE_TEST_NODE" "$@" ;;
 esac
 `,

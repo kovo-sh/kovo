@@ -65,6 +65,7 @@ describe('Gate fast lanes and seeded incremental tsc', () => {
   const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 
   const STATIC_CHECK_STUBS = [
+    'check-agent-docs-author.mts',
     'check-v8-contamination.ts',
     'check-fixture-contamination.ts',
     'check-direct-db-writes.ts',
@@ -109,7 +110,7 @@ describe('Gate fast lanes and seeded incremental tsc', () => {
    * Immutable fixture template, built ONCE per file and copied per test (each test still gets its
    * own private repo copy). The stub static/trailer check scripts live in a shared read-only dir and
    * are committed into the template as symlinks: `node` resolves the main module to that stable
-   * realpath. The realpath is a plain `.mjs` file, so the gate's `node scripts/check-*.ts`
+   * realpath. The realpath is a plain `.mjs` file, so the gate's TypeScript check
    * invocations (~300 per file) load it as plain ESM with no TypeScript type-strip startup cost.
    */
   interface GateRepoTemplate {
@@ -190,7 +191,7 @@ describe('Gate fast lanes and seeded incremental tsc', () => {
     // Same ESM `type: module` package scope as the mini repo; committed as symlinks (see above).
     writeFileSync(join(stubDir, 'package.json'), JSON.stringify({ private: true, type: 'module' }) + '\n')
     for (const name of STATIC_CHECK_STUBS) {
-      const stubTarget = join(stubDir, name.replace(/\.ts$/, '.mjs'))
+      const stubTarget = join(stubDir, name.replace(/\.m?ts$/, '.mjs'))
       writeFileSync(
         stubTarget,
         `import { appendFileSync } from 'node:fs'\n` +

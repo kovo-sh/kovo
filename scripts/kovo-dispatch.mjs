@@ -60,6 +60,8 @@ import { WORKER_STREAM_ENV } from './lib/worker-registry.mjs'
 import { labelArgv, labelEnvShellLines, labelLogFields, labelsFromEnv, normalizeLabels } from './lib/dispatch-title-why.mjs'
 import { unwrapManifest, waveTitleLogField, withoutLabelEnv } from './lib/dispatch-title-why.mjs'
 import { DEFAULT_AUTO_REPAIR, MAX_AUTO_REPAIR, parseDagManifest, repairMergeFailedRow, runDagDispatch } from './lib/kovo-dispatch-dag.mjs'
+import { assertAgentDocsDispatchLeases, checkAgentDocsDispatch } from './check-agent-docs-author.mts'
+import { leaseGlobsOverlap } from './lib/kovo-dispatch-greening.mjs'
 import { PREFLIGHT_REVIEW_USAGE, PREMERGE_FLAGS, premergeJobCtx, premergePlan } from './lib/kovo-dispatch-preflight-review.mjs'
 import { runPreMergeChain, validatePremergeOpts } from './lib/kovo-dispatch-preflight-review.mjs'
 import { kernelGuardJobCtx, runKernelGuardedPreMerge } from './lib/kovo-dispatch-kernel-guard.mjs'
@@ -378,6 +380,7 @@ export function parseDispatchArgs(argv, { readFile = (p) => readFileSync(p, 'utf
     opts.manifestFlag = manifestFlag
     opts.waveTitle ||= waveTitle
     opts.dag = parseDagManifest(list, { baseDir: dirname(path), normalizeJob, UsageError: KovoDispatchUsageError })
+    assertAgentDocsDispatchLeases(opts.dag, leaseGlobsOverlap, KovoDispatchUsageError)
     opts.jobs = opts.dag.filter((n) => n.job).map((n) => n.job)
   } else {
     if (!single.stream || !single.promptFile) throw new KovoDispatchUsageError('need --stream <name> --prompt-file <path>, or --batch / --dag')
@@ -1036,8 +1039,8 @@ export async function runJobDoneWithResume(argv, deps = {}) {
     }
     if (job?.resume) syncResumeWorktree(job.stream, job.resume, { git: deps.git, say: (l) => stderr.write(`${l}\n`) })
   }
-  // Every implement job: fail-fast kernel-manifest guard (KERNEL_MANIFEST_VIOLATION), then the pre-merge chain.
-  const runKernelReview = (job, gateDeps) => runKernelGuardedPreMerge(job, gateDeps, runPreMergeChain)
+  const runKernelReview = (job, gateDeps) =>
+    checkAgentDocsDispatch(job, gateDeps) ?? runKernelGuardedPreMerge(job, gateDeps, runPreMergeChain)
   return runJobDone(argv, { preGateOxfmt: preGateOxfmtWithScratch, runKernelReview, ...deps })
 }
 
@@ -1103,11 +1106,11 @@ async function executePlan(plan, opts, deps) {
       const hook = p.unplanned ? null : parseJobDoneResultV1(readOr(join(resultsDir, `${bj.name}.json`), '')).value
       let exit = p.unplanned ? 1 : hook ? hook.exit : resolveJobExit(bj.exit ?? 1, parseJobLog(readOr(bj.logPath, '')))
       let detail = p.unplanned ? 'unplanned-job' : (hook?.detail ?? null)
-      // BH7-07: a clean job whose job-done hook crashed (no result file) never merged / wrote --out: fail closed.
-      if (!hook && exit === 0 && (p.autoMerge || p.targetMerge || p.out || (plan.premerge && p.branch))) {
+      // A missing hook result means the post-job checks or --out could not be verified.
+      if (!hook && exit === 0 && (p.branch || p.out)) {
         exit = 1
         detail = 'job-done-hook-failed'
-        const what = p.autoMerge || p.targetMerge ? 'merge' : p.out ? '--out' : 'preflight review'
+        const what = p.autoMerge || p.targetMerge ? 'merge' : p.out ? '--out' : 'post-job checks'
         stderr.write(`[kovo-dispatch] JOB_DONE_HOOK_FAILED job=${bj.name} (no result; ${what} did not run)\n`)
       }
       const row = {

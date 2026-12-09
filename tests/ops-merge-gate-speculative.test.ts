@@ -33,6 +33,7 @@ const WORKER_GATE_SH = join(REPO_ROOT, 'scripts/worker-gate.sh')
 const MERGE_STREAM_SH = join(REPO_ROOT, 'scripts/merge-stream.sh')
 
 const GATE_CHECK_STUBS = [
+  'check-agent-docs-author.mts',
   'check-v8-contamination.ts',
   'check-fixture-contamination.ts',
   'check-direct-db-writes.ts',
