@@ -270,7 +270,8 @@ function collectWitnessCandidates(factLog: HostFactLog, termFact: HostExchangeFa
     seen.add(key); return true
   }
   const explicitReqs = (explicit ?? []).map(arm => requestFromArm(arm, 'privileged_control', true)).filter(accept) // dedupe explicit arms first
-  const facts = factLog.orderedExchanges().filter(f => f.exchangeId !== termFact.exchangeId && norm(f.origin) === originLc && decodeFact(f).isReadOperation)
+  const facts = factLog.orderedExchanges()
+    .filter(f => f.exchangeId !== termFact.exchangeId && norm(f.origin) === originLc && f.operation.isReadOperation)
   const factReqs = facts.map(f => requestFromFact(f, 'privileged_control', true, true)).filter(accept)
   return [...explicitReqs, ...orderByEntityFitness(factReqs, termFact.pathAndQuery, r => r.path)]
 }
@@ -604,7 +605,7 @@ export async function choreographMissingControls(input: ChoreographMissingContro
     const victim = findCrossTenantVictim(input.personas, probePersona, input.hostMintLedger, input.factLog, input.ownerExchangeId)
     if (!victim) return empty('no_cross_tenant_victim')
     const owner = input.ownerExchangeId ? input.factLog.getExchange(input.ownerExchangeId) : undefined
-    const rbReq = owner && decodeFact(owner).isReadOperation && (owner.status ?? 0) >= 200 && (owner.status ?? 0) < 300
+    const rbReq = owner && owner.operation.isReadOperation && (owner.status ?? 0) >= 200 && (owner.status ?? 0) < 300
       ? requestFromFact(owner, 'after_readback', true, true)
       : resolveMutationReadbackPlan(input.factLog, termFact, termDecoded, TENANT_CONTEXT_HEADERS)?.primary
     if (!rbReq) return empty('no_readback_operation')

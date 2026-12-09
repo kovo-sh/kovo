@@ -8,7 +8,6 @@
  * round without a recorded probe, or rounds whose probes decode to different operations, keep the template key.
  */
 import type { HostExchangeFact } from '../../host-fact-log.ts'
-import { decodeFact } from '../inline/choreograph-primitives.ts'
 import type { WitnessReplayRound, WitnessReplaySuccess } from './trace-witness-plan.ts'
 
 /** The round's recorded attacker probe fact, if the replayer recorded one. */
@@ -24,7 +23,7 @@ export function replayedProbeOperationKey(
   const keys = new Set<string>()
   for (const round of replay.rounds) {
     const probe = attackerProbeOf(round)
-    if (probe) keys.add(decodeFact(probe).operationKey)
+    if (probe) keys.add(probe.operation.operationKey)
   }
   return keys.size === 1 ? [...keys][0]! : replay.operationKey
 }

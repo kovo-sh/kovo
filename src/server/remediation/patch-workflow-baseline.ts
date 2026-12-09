@@ -7,8 +7,8 @@
 import type { Finding } from '../../domain.ts'
 import type { DeclarativeReplaySpec, ReplayStep } from '../../replay-spec.ts'
 import type { BrokerHttpRequest, Grant } from '../boundary/transport/broker.ts'
+import { isBodilessReadMethod } from '../core/http/method-semantics.ts'
 
-const SAFE_BASELINE_METHODS = new Set(['GET', 'HEAD'])
 const STRIPPED_BASELINE_HEADERS = new Set([
   'authorization',
   'proxy-authorization',
@@ -54,7 +54,7 @@ export function buildSafeBaselineCandidate(input: {
 }): BrokerHttpRequest | null {
   const origin = typeof input.origin === 'string' ? input.origin.trim() : ''
   const method = typeof input.method === 'string' ? input.method.trim().toUpperCase() : 'GET'
-  if (!origin || !SAFE_BASELINE_METHODS.has(method) || !isSafeBaselinePath(input.pathAndQuery))
+  if (!origin || !isBodilessReadMethod(method) || !isSafeBaselinePath(input.pathAndQuery))
     return null
   if (input.grant && !input.grant.canRead(origin)) return null
   const persona =

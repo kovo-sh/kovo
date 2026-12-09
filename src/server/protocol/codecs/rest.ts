@@ -11,12 +11,12 @@
 import { classifyNextActionResponse, decodeNextFlightPayload, hasMediaType, headerCI } from '../../core/http/next-flight.ts'
 import { isFlightMediaType, isHttpAuthDeniedStatus } from '../../core/http/next-flight.ts'
 import type { ArgSlot, CodecRequestMatch, CodecResponseDecode, ProtocolRequestView, ProtocolResponseView, SemanticOutcome } from '../operation-ir.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 
 const MAX_JSON_PARSE_CHARS = 262_144
 const MAX_ARG_SLOTS = 64
 const MAX_SUBSTANTIVE_DEPTH = 8
 const MAX_ERROR_JSON_DEPTH = 4
-const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS'])
 
 export const DENIAL_CODES: ReadonlySet<string> = new Set([
   'UNAUTHENTICATED', 'UNAUTHORIZED', 'UNAUTHORISED', 'FORBIDDEN', 'ACCESS_DENIED', 'PERMISSION_DENIED', 'NOT_AUTHORIZED',
@@ -357,7 +357,8 @@ export function decodeRestRequest(req: ProtocolRequestView): CodecRequestMatch {
     assignArgs(args, fields)
     argSlots.push(...slotsFromRecord(fields, 'body').map(s => (files.has(s.name) ? { ...s, valueType: 'file' } : s)))
   }
-  return { opId: `${req.method} ${req.pathTemplate}`, isReadOperation: READ_METHODS.has(req.method), args, argSlots: argSlots.slice(0, MAX_ARG_SLOTS) }
+  const isReadOperation = isReplaySafeReadMethod(req.method)
+  return { opId: `${req.method} ${req.pathTemplate}`, isReadOperation, args, argSlots: argSlots.slice(0, MAX_ARG_SLOTS) }
 }
 
 /** Any whole path segment (percent-decoded; `;matrix` params, `.php`-style extensions stripped; `_` read as `-`) is an auth page. */

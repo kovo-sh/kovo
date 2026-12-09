@@ -10,6 +10,7 @@
 import { compileSafeClaimRegex, MAX_CLAIM_REGEX_HAYSTACK, runUntrustedRegex } from './safe-regex.ts'
 import { isHttp2xx, isHttpAuthDenied } from './kernel/fact-graph/predicates.ts'
 import { isReadOnlyGraphqlPayload } from './protocol/graphql-document-ops.ts'
+import { isReplaySafeReadMethod } from './core/http/method-semantics.ts'
 import { foldStatus, outcomeIsDeniedOrNotFound, outcomeIsMalformedRefusal, outcomeIsOk, outcomeIsRefusalControl } from './kernel/support/typed-outcome.ts'
 import {
   DEFAULT_ORACLE_SPEC_REGISTRY,
@@ -560,14 +561,13 @@ export interface ImpactAssessment {
 }
 
 const MUTATING_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
-const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS'])
 
 export function isMutatingMethod(method: string | null | undefined): boolean {
   return MUTATING_METHODS.has((method ?? '').toUpperCase())
 }
 
 export function isReadMethod(method: string | null | undefined): boolean {
-  return READ_METHODS.has((method ?? '').toUpperCase())
+  return isReplaySafeReadMethod(method)
 }
 
 /**

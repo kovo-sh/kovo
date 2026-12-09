@@ -20,6 +20,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { DbContext } from '../db-context.ts'
 import { FRONTIER_ITEMS_TABLE, frontierItemsDdl } from '../schema.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 
 export type FrontierFeatureValue = string | number | boolean
 export interface FrontierItem<P = unknown> {
@@ -360,7 +361,6 @@ export class FrontierStore<P = unknown> implements FrontierBacking<P> {
 
 export type FrontierProtocol = 'rest' | 'graphql' | 'trpc' | 'next_action'
 export type FrontierEffectKind = 'read' | 'mutate' | 'unknown'
-const READ_VERBS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS'])
 const HTTP_VERBS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS', 'POST', 'PUT', 'PATCH', 'DELETE'])
 
 /** Wire protocol of an operation key (`trpc:` / `graphql:` / `next_action:` prefixes or multiplexed `#gql:` / `#next-action:` fragments). */
@@ -379,7 +379,7 @@ export function frontierEffectKind(operationKey: string, method?: string): Front
   const lower = k.toLowerCase()
   if (lower.startsWith('graphql:query.')) return 'read'
   if (lower.startsWith('graphql:mutation.')) return 'mutate'
-  if (READ_VERBS.has(verb)) return 'read'
+  if (isReplaySafeReadMethod(verb)) return 'read'
   return HTTP_VERBS.has(verb) ? 'mutate' : 'unknown'
 }
 

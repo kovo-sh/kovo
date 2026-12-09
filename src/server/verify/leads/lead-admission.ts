@@ -44,6 +44,7 @@ import {
   type HostRoleEffect,
 } from './premise-substitution.ts'
 import { classifyKernelRejectCode, isHardDropRejectClass } from './reject-lattice.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 
 export type LeadCandidate = RejectedVerifyCandidate<KernelInputSnapshotV1>
 export interface LeadAdmissionInput {
@@ -56,7 +57,6 @@ export interface LeadAdmissionInput {
 export const confirmedOperationKeyOf = (origin: string, operationKey: string): string =>
   `${origin}|${operationKey}`
 
-const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS'])
 const norm = (v: unknown): string => (typeof v === 'string' ? v.trim().toLowerCase() : '')
 const is2xx = (s: number): boolean => s >= 200 && s <= 299
 const rank = (role: string | null): number => intraTenantRoleRank(role)
@@ -127,7 +127,7 @@ function witnessP2(c: LeadCandidate, probe: LeadHostExchange): LeadWitness | nul
   const tenant = norm(probe.actorTenant),
     actorRank = rank(probe.actorRole),
     pSeq = probe.seq
-  if (!tenant || pSeq === null || READ_METHODS.has(probe.method.trim().toUpperCase())) return null
+  if (!tenant || pSeq === null || isReplaySafeReadMethod(probe.method)) return null
   const reads = c.exchanges.filter(
     e =>
       isLiveSuccess(e, 'readback') &&
@@ -217,11 +217,10 @@ function witnessedReadPremise(
   probe: LeadHostExchange,
   s: KernelInputSnapshotV1,
 ): IntraTenantRolePremise | null {
-  if (!READ_METHODS.has(probe.method.trim().toUpperCase())) return null
+  if (!isReplaySafeReadMethod(probe.method)) return null
   const snapProbe = s.facts.find(f => f.exchangeId === s.claims.probe)
   const operationKey = kernelOperationKey(s)
-  if (!snapProbe || !READ_METHODS.has(snapProbe.method.trim().toUpperCase()) || !operationKey)
-    return null
+  if (!snapProbe || !isReplaySafeReadMethod(snapProbe.method) || !operationKey) return null
   const actorRank = rank(probe.actorRole),
     tenant = norm(probe.actorTenant)
   const lowestAbove = (roles: readonly (string | null | undefined)[]): string | undefined =>
@@ -331,7 +330,7 @@ function siblingAnonGuard(c: LeadCandidate, probe: LeadHostExchange): LeadHostEx
       e.isAnonymous &&
       e.wireSent &&
       (e.status === 401 || e.status === 403) &&
-      READ_METHODS.has(e.method.trim().toUpperCase()) &&
+      isReplaySafeReadMethod(e.method) &&
       e.origin === probe.origin &&
       e.operationKey !== probe.operationKey &&
       family.has(opPath(e.operationKey)),
@@ -350,7 +349,7 @@ function admitUnauthenticated(c: LeadCandidate, probe: LeadHostExchange): LeadWi
   }
   const guard = siblingAnonGuard(c, probe)
   if (!guard) return 'unauth_sibling_guard_missing'
-  const isRead = READ_METHODS.has(probe.method.trim().toUpperCase())
+  const isRead = isReplaySafeReadMethod(probe.method)
   let backing: LeadHostExchange | undefined
   if (isRead) {
     const entity = c.custody?.entity

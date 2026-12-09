@@ -19,6 +19,7 @@
  *   - telemetry — counter map, spend meter (including LLM spend), elapsed seconds.
  * The host owns disposal: `dispose()` clears every per-run store.
  */
+import { isReplaySafeReadMethod } from '../core/http/method-semantics.ts'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { readdir, readFile, realpath } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -308,7 +309,6 @@ export interface HostedKovoScanRuntime extends KovoScanRuntime {
 }
 
 const TITLE_RE = /<title[^>]*>([^<]*)<\/title>/i
-const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 const REDIRECT_HOP_DEPTH = 5
@@ -1164,7 +1164,7 @@ function buildHopRequestHeaders(params: {
 }): Record<string, string> {
   const headers: Record<string, string> = { ...params.wireHeaders, ...params.customHeaders }
   if (params.cookie !== null && headers.cookie === undefined) headers.cookie = params.cookie
-  if (!READ_METHODS.has(params.method)) {
+  if (!isReplaySafeReadMethod(params.method)) {
     for (const [name, value] of params.csrfJar) headers[name] ??= value
     const hasCookieHeader =
       params.cookie !== null ||

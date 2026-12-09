@@ -21,6 +21,7 @@ import {
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 
 /**
  * Role-defining effect of the probed operation, from a structural host source. `effectKind` is passed through as-is:
@@ -38,7 +39,6 @@ export interface CounterfactualKernelResult {
 }
 
 const kernel = createKernel()
-const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS'])
 const norm = (v: unknown): string => (typeof v === 'string' ? v.trim().toLowerCase() : '')
 
 /** Probe operation key exactly as the kernel derives it (`buildOracleFactGraph`). */
@@ -54,7 +54,7 @@ export function bindHostRolePremise(
 ): KernelInputSnapshotV1 | null {
   const probe = s.claims.probe ? s.facts.find(f => f.exchangeId === s.claims.probe) : undefined
   if (kernelFamilyOf(s.oracle) !== 'access_control' || !probe) return null
-  if (READ_METHODS.has(probe.method.trim().toUpperCase())) return null
+  if (isReplaySafeReadMethod(probe.method)) return null
   const operationKey = kernelOperationKey(s),
     prior = s.policyPremise
   if (

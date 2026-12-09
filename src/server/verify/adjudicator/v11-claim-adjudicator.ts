@@ -338,7 +338,6 @@ const V11_VULN_CLASS: Readonly<Record<V11OracleClaim['oracle'], string>> = Objec
   flow_canary: 'cross_tenant_data_access',
 })
 
-const SAFE_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS'])
 /** Lexical share / grant / visibility mutation markers (host-flagged as an UNRESOLVED grant, so the kernel vetoes it). */
 const SHARE_PATH_RE = /(?:^|[/._-])(?:shar(?:e[sd]?|ing)|grants?|permissions?|visibility|invit\w*|collaborators?|members(?:hip)?|acls?|access)(?:[/._?-]|$)/i
 const SHARE_BODY_RE = /"(?:shar(?:e[sd]?|ed_?with)|grant(?:s|ees?)?|permissions?|collaborators?|invitees?|is_?public|public|visibility|acl)"\s*:/i
@@ -375,7 +374,7 @@ function toFlowFact(f: HostExchangeFact, personas: ReadonlyMap<string, ResolvedP
   const method = f.method.toUpperCase()
   const requestTarget = `${method} ${f.pathAndQuery}`
   const requestBytes = f.rawRequestBody ?? ''
-  const shareLike = !SAFE_METHODS.has(method) && (SHARE_PATH_RE.test(f.pathAndQuery) || SHARE_BODY_RE.test(requestBytes))
+  const shareLike = !f.operation.safeRead && (SHARE_PATH_RE.test(f.pathAndQuery) || SHARE_BODY_RE.test(requestBytes))
   return {
     exchangeId: f.exchangeId, seq: f.seq, principalId: anonymous ? 'anonymous' : f.actor!, isAnonymous: anonymous,
     tenantId: anonymous ? null : normTenant(hostTenantOf(f, personas)), status: f.status ?? 0, requestTarget,

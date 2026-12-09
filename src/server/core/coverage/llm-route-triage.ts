@@ -12,6 +12,7 @@
  * Fail-soft, never silent: a trivial catalog skips the call (`skippedReason`); a thrown / unparseable / empty reply
  * returns `ok: false` with a structured `fallbackReason` and an empty rank map (structural ordering stays in force).
  */
+import { isStateChangingMethod } from '../http/method-semantics.ts'
 import type { OpenFrontierSnapshot } from '../ports/kovo-scan-runtime.ts'
 import { hasStaticAssetExtension } from '../discovery/harvest-route-class.ts'
 import { canonicalRoute, erasedRoute } from '../url/route-shape.ts'
@@ -21,7 +22,6 @@ import {
   extractApiNamespace,
   extractRouteFamily,
   operationProtocolOpId,
-  SAFE_METHODS,
   type FamilyPriorityRanks,
   type OperationProtocol,
 } from './obligation-priority.ts'
@@ -189,7 +189,7 @@ Reply with strict JSON only: {"rankedFamilies": ["<family>", "..."]}`
 /** The user turn: one line per family (compact; every family included). */
 export function renderRouteCatalogPrompt(catalog: readonly RouteCatalogEntry[]): string {
   const lines = catalog.map(e => {
-    const mutating = e.methods.some(m => !SAFE_METHODS.has(m))
+    const mutating = e.methods.some(m => isStateChangingMethod(m))
     const files = e.sourceFiles?.length ? ` files=${e.sourceFiles.join(',')}` : ''
     const ops = e.operationIds ?? []
     const rpc =

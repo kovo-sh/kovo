@@ -29,6 +29,7 @@
  * attempt. Every non-terminal settle parks its exact key at the current epoch (an exact-signature witness), so an
  * already-attempted row is re-dispatched only after the ledger learns something new.
  */
+import { isStateChangingMethod } from '../http/method-semantics.ts'
 import type {
   CoverageObligationSignature,
   ObligationOutcome,
@@ -52,7 +53,6 @@ import {
   parseCoverageLedgerSnapshot,
   planConfirmedExpansion,
   routeKey,
-  SAFE_METHODS,
   sourceModulesGateCompletion,
   summarizeCoverage,
   surfaceKey,
@@ -291,7 +291,7 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     for (const oracleFamily of families) {
       for (const actor of this.ports.actors) {
         const tier = impactTier({
-          stateChanging: !SAFE_METHODS.has(surface.method),
+          stateChanging: isStateChangingMethod(surface.method),
           sinkBound,
           guarded: surface.guarded,
           callerControlledInput: surface.callerControlledInput,
@@ -461,7 +461,7 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     const surface = this.surfaces.get(surfaceKey({ ...sig, origin, method }))
     const actor = this.ports.actors.find(a => a.role === sig.actorRole)
     return impactTier({
-      stateChanging: !SAFE_METHODS.has(method),
+      stateChanging: isStateChangingMethod(method),
       sinkBound: false,
       guarded: surface?.guarded ?? this.isGuardedRoute(origin, method, sig.pathTemplate),
       // An attempt that exercised a shape the host never seeded is caller-controlled input by construction.

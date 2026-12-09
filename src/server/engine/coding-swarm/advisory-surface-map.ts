@@ -21,13 +21,13 @@
  * Target-agnostic (REST, GraphQL, RPC, Next-Action across any framework) and zero arbitrary numeric item caps:
  * inline rendering is bounded strictly by physical byte budgets (`resolveSwarmSessionBriefMaxBytes`).
  */
+import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { hasStaticAssetExtension } from '../../core/discovery/harvest-route-class.ts'
 import {
   byString,
   extractApiNamespace,
   extractRouteFamily,
   normalizeRouteShape,
-  SAFE_METHODS,
   type FamilyPriorityRanks,
 } from '../../core/coverage/obligation-priority.ts'
 import type {
@@ -282,7 +282,7 @@ export function buildAdvisorySurfaceMap(input: AdvisorySurfaceMapInput): Advisor
       opIds,
       actionNames: [...g.actionNames].sort(byString),
       parameterized: samplePaths.some(p => p.split('/').includes('{id}')),
-      mutating: methods.some(m => !SAFE_METHODS.has(m)),
+      mutating: methods.some(m => isStateChangingMethod(m)),
       openObligations: g.openObligations,
       attempts: g.attempts,
       touchedBy,

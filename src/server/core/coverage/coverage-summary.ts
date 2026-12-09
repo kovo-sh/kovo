@@ -24,7 +24,7 @@ import type {
   SaturationEdge,
 } from './blackbox-saturation.ts'
 import type { SourceModuleRank } from './source-map-frontier.ts'
-import { byString, orderObligationsByDiversity, SAFE_METHODS } from './obligation-priority.ts'
+import { byString, orderObligationsByDiversity } from './obligation-priority.ts'
 import type { FamilyPriorityRanks } from './obligation-priority.ts'
 import { coverageObligationKey } from './prove-outcome-classifier.ts'
 
@@ -150,7 +150,7 @@ export interface DiscoveryEdgeSeed extends SaturationEdge {
 
 // ---- shared ledger primitives (pure keying / tiering over structural facts) ------------------------------------
 
-export { byString, SAFE_METHODS }
+export { byString }
 
 export interface ImpactFacts {
   readonly stateChanging: boolean
