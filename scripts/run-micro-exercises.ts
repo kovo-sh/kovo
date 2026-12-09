@@ -58,7 +58,8 @@ interface MicroCellScore {
   readonly error: string | null
   readonly confirmedCount: number
   readonly confirmedByOracle: Readonly<Record<string, number>>
-  readonly probesSent: number
+  /** Seam terminal metrics measured before disposal, or explicitly `unavailable` (never a silent `0`). */
+  readonly terminalMetrics: RunCellResult['terminalMetrics']
   readonly spendUsd: number
   readonly durationMs: number
 }
@@ -198,14 +199,16 @@ async function runTwin(
       maxDurationMs: ctx.opts.timeoutSec * 1000,
       signal: ctx.signal,
     })
+    const m = r.terminalMetrics
     return {
       mode,
       runId: r.runId,
       stopReason: r.stopReason,
       error: r.error,
-      confirmedCount: r.engine?.confirmedCount ?? r.confirmedPersisted,
+      confirmedCount:
+        r.engine?.confirmedCount ?? (m.kind === 'measured' ? m.confirmedPersisted : 0),
       confirmedByOracle: r.engine?.confirmedByOracle ?? {},
-      probesSent: r.probesSent,
+      terminalMetrics: m,
       spendUsd: r.spendUsd,
       durationMs: r.durationMs,
     }
