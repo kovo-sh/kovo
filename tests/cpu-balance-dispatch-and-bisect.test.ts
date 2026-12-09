@@ -189,7 +189,7 @@ describe('repairMergeFailedRow: auto-repair placement', () => {
     merge: {
       exit: 1,
       line: 'merge-stream: FAIL oxfmt',
-      summary: 'check-oxfmt-changed: 1 file needs formatting',
+      summary: 'worker-gate: FAILED_PHASES=static: oxfmt changed-files format gate',
     },
   }
   async function poolFor(rebase: object, { env = {}, pool = 'auto' } = {}) {

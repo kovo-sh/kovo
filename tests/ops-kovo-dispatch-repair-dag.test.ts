@@ -219,7 +219,8 @@ describe('--auto-repair', () => {
     const c = results.classifyMergeFailure as Fn
     const cases: Array<[string, boolean, string]> = [
       [
-        '  | check-oxfmt-changed: 2 files need oxfmt\nmerge-stream: GATE_FAILED — gate exited 1',
+        '  FAIL src/a.ts: not oxfmt-canonical (new or already-clean file): npm run fmt:write\n' +
+          'merge-stream: GATE_FAILED — gate exited 1',
         true,
         'oxfmt',
       ],
@@ -242,6 +243,11 @@ describe('--auto-repair', () => {
       ],
       ['  | check-kernel-review: missing Reviewed-by trailer', false, 'kernel-review'],
       ['merge-stream: FAIL — something novel', false, 'unknown'],
+      [
+        'oxfmt-changed: 2 canonical + 1 legacy file(s): OK\nmerge-stream: FAIL — novel',
+        false,
+        'unknown',
+      ],
     ]
     for (const [text, repairable, reason] of cases)
       assert.deepEqual(c(text), { repairable, reason }, text)

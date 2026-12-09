@@ -839,6 +839,7 @@ describe('unconditional PRE_GATE_OXFMT (merge_bounce_rate: no not-format-only ba
       [{}, 'main'],
     ] as const) {
       const { wt, job } = fmtBranch()
+      if (want !== 'main') git(wt, 'branch', want, 'main') // the Markdown half diffs against it for real
       const seen: string[][] = []
       const r = res.runPreGateOxfmtAll(
         { ...job, ...extra },
