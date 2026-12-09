@@ -93,6 +93,9 @@ const FACADE_RUNTIME_EXPORTS = [
   'THROTTLED_HTTP_STATUSES',
   'TURN_ERROR_REASON_MAX_CHARS',
   'TOOL_ARGUMENTS_ERROR_MAX_CHARS',
+  // provider-stall deadline credit ceiling (live turn driver failover credit)
+  'MAX_PROVIDER_STALL_CREDIT_MS',
+  'resolveProviderStallCreditCeilingMs',
   'V9_GLOBAL_TURN_BUDGET_DEFAULTS',
   'V9_GLOBAL_TURN_BUDGET_HARD_CEILINGS',
   'VERIFY_PAYLOAD_MAX_LEAF_DEPTH',
