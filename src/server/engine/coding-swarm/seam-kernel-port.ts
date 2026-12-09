@@ -20,8 +20,9 @@
  *   - `kovo.ws`        -> the seam's brokered WebSocket transport (`seam.v9WebSocketTransport`); a seam without one
  *                         leaves `kovo.ws` failing closed (`coding_prove.ws.unavailable`).
  *   - Host receipts   -> a confirmed class no `verify_finding` oracle re-settles (terminal `file_boundary` /
- *                         `auth_state_machine`) persists its own 2-round kernel receipt directly through the run's
- *                         FindingSink (`swarmRuntime.persistHostConfirmedReceipt`); never a `*_needs_script` downgrade.
+ *                         `auth_state_machine`, host-routed v8 families) persists its own 2-round kernel receipt
+ *                         directly through the run's FindingSink (`swarmRuntime.persistHostConfirmedReceipt`); never a
+ *                         `*_needs_script` / `oracle_not_routable` downgrade.
  *   - Prove artifacts -> a host-confirmed script that the FindingSink persisted is stored as the finding's versioned
  *                         `PersistedProveArtifact` (no minted values) via `swarmRuntime.persistProveArtifact`.
  *   - `runExploreScript` -> one zero-custody `kovo.round === 0` round on the same prove host: it never settles and never
@@ -332,25 +333,37 @@ export function createSeamKernelPort(
   }
 
   /**
-   * Terminal script-only classes (`file_boundary`, `auth_state_machine`): the prove host kernel already confirmed both
-   * isolated rounds, so its receipt persists directly through the run's FindingSink. An unbound port or a receipt
-   * whose target is absent from the run fact log fails closed (downgrade), never a silent confirm.
+   * The persisted identity of a host-confirmed receipt: its route (canonical + kernel vulnClass), else — for an oracle
+   * the host itself settled outside the route table (a registered v8 family or a kernel single-hop vulnClass, both
+   * matched by exact id in `routesOracle`) — the oracle id, which IS the kernel class. `null` only when the host
+   * cannot route the oracle at all (fail closed: `oracle_not_routable`).
+   */
+  function hostReceiptIdentity(oracle: string): { oracle: string; vulnClass: string } | null {
+    const route = resolveOracleRoute(oracle)
+    if (route) return { oracle: route.canonical, vulnClass: route.kernelVulnClass }
+    return proveHost.routesOracle(oracle) ? { oracle, vulnClass: oracle } : null
+  }
+
+  /**
+   * Classes no `verify_finding` oracle re-settles (terminal `file_boundary` / `auth_state_machine`, registered v8
+   * families): the prove host kernel already confirmed both isolated rounds, so its receipt persists directly through
+   * the run's FindingSink. An unroutable oracle, an unbound port or a receipt whose target is absent from the run fact
+   * log fails closed (downgrade), never a silent confirm.
    */
   function persistHostReceipt(
     input: ProofScriptInput,
     outcome: ProofScriptOutcome,
     probeExchangeId: string | null,
   ): ProofScriptOutcome {
-    const route = resolveOracleRoute(input.oracle)
+    const identity = hostReceiptIdentity(input.oracle)
     const persist = st.seam.swarmRuntime?.persistHostConfirmedReceipt ?? null
-    if (!route || !persist) {
-      const code = route ? 'host_receipt_sink_unbound' : 'oracle_not_routable'
+    if (!identity || !persist) {
+      const code = identity ? 'host_receipt_sink_unbound' : 'oracle_not_routable'
       st.bump(`kernel.script_sink_rejected.${code}`)
       return sinkRejected(input, outcome, code, `No run FindingSink can persist ${input.oracle}.`)
     }
     const ref = persist({
-      oracle: route.canonical,
-      vulnClass: route.kernelVulnClass,
+      ...identity,
       confirmed: outcome.confirmed,
       reasonCode: outcome.reasonCode ?? 'kernel_confirmed',
       exchangeIds: allRoundExchangeIds(outcome),

@@ -17,7 +17,9 @@ import type {
   VerifyFindingArgs,
   VerifyFindingOutcome,
 } from '../src/server/engine/tools/verify-finding.ts'
-import { CodingProveHost } from '../src/server/verify/coding-prove/index.ts'
+import { VERIFY_FINDING_ORACLES } from '../src/server/engine/coding-swarm/prove-premise-gap.ts'
+import { CodingProveHost, resolveOracleRoute } from '../src/server/verify/coding-prove/index.ts'
+import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { createHostFactLog } from '../src/server/verify/compiler/trace-to-kernel.ts'
 import type { ConfirmedOutcome, FindingSink } from '../src/server/verify/finding-sink.ts'
 
@@ -199,6 +201,56 @@ test('fails closed when the receipt cites no fact-log exchange', async t => {
   assert.equal(out.confirmed, false)
   assert.equal(out.reasonCode, 'host_receipt_target_unrecorded')
   assert.equal(h.confirms.length, 0)
+})
+
+// BUG-HUNT #42: an advertised v8 family is host-routed (`routesOracle`) but absent from the route table and from
+// `verify_finding`; its 2-round kernel confirmation must persist under the family id, not downgrade.
+const V8_FAMILIES = createProveHostKernel().terminalOracles.listRegisteredV8Families()
+
+test('host-confirmed v8 family receipts persist through the FindingSink under the family id', async t => {
+  assert.ok(V8_FAMILIES.length > 0, 'the prove host kernel registers v8 families')
+  for (const family of V8_FAMILIES) {
+    assert.equal(resolveOracleRoute(family), null, `${family} is not in the route table`)
+    assert.equal(
+      VERIFY_FINDING_ORACLES.has(family),
+      false,
+      `${family} has no verify_finding oracle`,
+    )
+    const mock = t.mock.method(
+      CodingProveHost.prototype,
+      'runProofScriptDecisive',
+      async (): ReturnType<CodingProveHost['runProofScriptDecisive']> => ({
+        outcome: confirmed(family),
+        probeExchangeId: 'r2-probe',
+      }),
+    )
+    const h = harness()
+    const out = await h.kernel.runProofScript(proof(family))
+    mock.mock.restore()
+    assert.equal(out.confirmed, true, `${family}: ${out.reasonCode}`)
+    assert.equal(out.receiptId, 'finding-1')
+    assert.equal(h.verifyCalls.length, 0)
+    assert.equal(h.confirms.length, 1)
+    assert.equal(h.confirms[0]!.vulnClass, family)
+    assert.equal(h.confirms[0]!.receipt.verification.confirmed, true)
+    assert.deepEqual(h.artifacts, ['finding-1'])
+    assert.equal(h.counters.get('kernel.script_host_receipt_persisted'), 1)
+    assert.equal(h.counters.get('kernel.script_sink_rejected.oracle_not_routable'), undefined)
+  }
+})
+
+test('clean twin: an oracle the host cannot route fails closed with oracle_not_routable (0 FP)', async t => {
+  const unroutable = 'not_a_registered_oracle'
+  stubHost(t, confirmed(unroutable))
+  const h = harness()
+  const out = await h.kernel.runProofScript(proof(unroutable))
+  assert.equal(out.confirmed, false)
+  assert.equal(out.reasonCode, 'oracle_not_routable')
+  assert.equal(out.failedStage, 'finding_sink_settlement')
+  assert.equal(h.confirms.length, 0, 'an unroutable oracle never reaches the sink')
+  assert.equal(h.verifyCalls.length, 0)
+  assert.deepEqual(h.artifacts, [])
+  assert.equal(h.counters.get('kernel.script_sink_rejected.oracle_not_routable'), 1)
 })
 
 test('classes verify_finding knows still re-settle through verifyFinding (one authority)', async t => {
