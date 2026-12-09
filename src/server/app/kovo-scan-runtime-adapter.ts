@@ -109,6 +109,11 @@ import {
   releaseHostedSessionJars,
   withHostedContentType,
 } from './kovo-scan-runtime-wire-body.ts'
+import {
+  absorbPersonaSetCookies,
+  refuseCredentialedLogout,
+  type PersonaJarCustody,
+} from './kovo-scan-runtime-session-custody.ts'
 
 /** Response header carrying the host fact-log exchange id an engine passes back as `kernel.prove` evidence. */
 export const RUNTIME_EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
@@ -352,15 +357,6 @@ function incomingHeadersToRecord(
 
 function cookieHeader(jar: ReadonlyMap<string, string>): string | null {
   return jar.size === 0 ? null : [...jar].map(([k, v]) => `${k}=${v}`).join('; ')
-}
-
-function absorbSetCookiesFromLines(jar: Map<string, string>, lines: readonly string[]): void {
-  for (const line of lines) {
-    const pair = line.split(';', 1)[0] ?? ''
-    const eq = pair.indexOf('=')
-    const [name, value] = [pair.slice(0, eq).trim(), pair.slice(eq + 1).trim()]
-    if (eq > 0) void (value === '' ? jar.delete(name) : jar.set(name, value))
-  }
 }
 
 function inferPrivilege(persona: string, explicitRole?: string | null): RoleName | null {
@@ -1458,8 +1454,15 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     const tenant = inferTenant(persona, wire?.tenant)
     const actorPrivilege = inferPrivilege(persona, wire?.role)
     let currentCustomHeaders = withHostedContentType(req.headers, wireBody)
+    const credentialed = persona === ANONYMOUS_PERSONA ? null : persona
+    const jarCustody: PersonaJarCustody =
+      credentialed !== null && req.session === undefined
+        ? { kind: 'shared_persona', credentialCookies: new Set(Object.keys(wire?.cookies ?? {})) }
+        : { kind: 'unguarded' }
 
     for (let hop = 0; hop <= REDIRECT_HOP_DEPTH; hop += 1) {
+      // Initial URL and every followed redirect hop: a credentialed logout never reaches the wire.
+      refuseCredentialedLogout(credentialed, currentUrl, bump)
       const permit = breaker.tryAcquireWirePermit(currentUrl.origin)
       if (!permit.ok) {
         bump(`broker.${permit.reason}`)
@@ -1505,7 +1508,9 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
       const latencyTr = breaker.recordLatency(currentUrl.origin, Math.max(0, now() - startedAt))
       if (latencyTr.newlyQuarantined) bump('broker.origin_quarantined')
       if (res.truncated) bump('broker.response_truncated')
-      absorbSetCookiesFromLines(cookies, res.setCookies)
+      const jarOpts = { custody: jarCustody, status: res.status, nowMs: now() }
+      const refusedCookies = absorbPersonaSetCookies(cookies, res.setCookies, jarOpts)
+      if (refusedCookies > 0) bump('broker.persona_credential_cookie_write_refused', refusedCookies)
       for (const name of CSRF_HEADER_NAMES) {
         const v = res.respHeaders[name]
         if (v) csrfJar.set(name, v)

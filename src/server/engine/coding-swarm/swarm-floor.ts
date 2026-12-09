@@ -18,6 +18,7 @@ import {
   isWireTimeout,
   type OriginBudgetDenialReason,
 } from '../../boundary/transport/origin-budget-breaker.ts'
+import { isLogoutPath } from '../../boundary/transport/session-destructive-path.ts'
 import { hasStaticAssetExtension } from '../../core/discovery/harvest-route-class.ts'
 import type { KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
 import { personaAllowsOrigin } from '../broker-policy.ts'
@@ -205,8 +206,14 @@ export async function runSwarmDeterministicFloor(
     }
     const opId = `GET ${path}`
     const ok: { persona: string; authenticated: boolean; exchangeId: string }[] = []
+    // A credentialed logout / signout GET revokes the persona's live session for the rest of the run: never sent.
+    const sessionDestructive = isLogoutPath(path)
     for (const p of personas) {
       if (shouldStop()) break
+      if (sessionDestructive && p.authenticated) {
+        counter('session_destructive_skipped')
+        continue
+      }
       let res: Awaited<ReturnType<KovoScanRuntime['broker']['send']>>
       try {
         res = await rt.broker.send(p.id, { method: 'GET', url: new URL(path, target).href })
