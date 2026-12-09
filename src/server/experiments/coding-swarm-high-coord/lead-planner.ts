@@ -41,6 +41,7 @@ import {
 } from './coordinator-tools.ts'
 import type { HighCoordRepoPort } from './coordinator-tools.ts'
 import { buildSystemPrompt, PLAN_NUDGE_TURN, PLAN_RESUME_TURN, planAck } from './planner-prompts.ts'
+import { prioritizeSurface, tailPriorityOrder } from './surface-priority.ts'
 
 export type LeadStatus = 'open' | 'stuck' | 'confirmed' | 'abandoned'
 
@@ -383,7 +384,7 @@ export class LeadPlanner {
    * until an `emit_plan` adds no new lead. Resolves with the number of leads the whole pass posted.
    */
   decompose(templates: readonly RuntimeWireTemplate[]): Promise<number> {
-    this.templates = templates
+    this.templates = prioritizeSurface(templates)
     return this.planLoop('decomposition', async () => {
       this.messages.push({ role: 'user', content: this.openingTurn('decomposition') })
     })
@@ -598,7 +599,7 @@ export class LeadPlanner {
     const share = Math.floor(free / (phase === 'escalation' ? 2 : 3))
     const parts = [header]
     if (phase !== 'escalation') {
-      const lines = this.templates.map(t =>
+      const lines = tailPriorityOrder(this.templates).map(t =>
         JSON.stringify({ method: t.method, pathTemplate: t.pathTemplate, opId: t.opId }),
       )
       const body = boundedSection(
@@ -659,7 +660,7 @@ export class LeadPlanner {
     const overhead = titles.reduce((n, t) => n + utf8Bytes(t) + SECTION_OVERHEAD_BYTES, 0)
     const fixed = utf8Bytes(header) + utf8Bytes(instruction) + 1 + overhead
     const share = Math.floor(Math.max(0, Math.floor(this.briefMaxBytes / 2) - fixed) / 3)
-    const templates = uncovered.map(t =>
+    const templates = tailPriorityOrder(uncovered).map(t =>
       JSON.stringify({ method: t.method, pathTemplate: t.pathTemplate, opId: t.opId }),
     )
     const bounded = (counter: string, lines: string[], noun: string): string =>

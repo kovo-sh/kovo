@@ -43,6 +43,7 @@ import {
 import { callLlm, runEscalationSwarm, stopReason, syncTranscript } from './escalation-swarm.ts'
 import type { SwarmContext } from './escalation-swarm.ts'
 import { EscalationBoard, LeadPlanner } from './lead-planner.ts'
+import { prioritizeSurface } from './surface-priority.ts'
 import type { HighCoordRuntime } from './lead-planner.ts'
 
 const CODING_SWARM_HIGH_COORD_ID = 'coding-swarm-high-coord'
@@ -149,7 +150,13 @@ const openLeadCount = (board: EscalationBoard): number =>
  */
 async function dispatchWaves(ctx: SwarmContext, planner: LeadPlanner): Promise<EngineStopReason> {
   const { rt, board } = ctx
-  const pending = surfaceTemplates(rt)
+  // Static build assets dropped; API namespaces / resource families interleaved, high-signal tiers first.
+  const discovered = surfaceTemplates(rt)
+  const pending = prioritizeSurface(discovered)
+  rt.telemetry.recordCounter(
+    'coding_swarm_high_coord.static_assets_filtered',
+    discovered.length - pending.length,
+  )
   // Same registered resolver (and inputs) the worker pool sizes itself with: one wave fills every worker slot.
   const { concurrency } = resolveRunWorkerConcurrency({
     budgetUsd: ctx.budgetUsd,

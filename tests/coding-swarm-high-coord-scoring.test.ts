@@ -19,6 +19,10 @@ import {
   LeadPlanner,
 } from '../src/server/experiments/coding-swarm-high-coord/lead-planner.ts'
 import type { HighCoordRuntime } from '../src/server/experiments/coding-swarm-high-coord/lead-planner.ts'
+import {
+  FamilyAwareLeadQueue,
+  prioritizeSurface,
+} from '../src/server/experiments/coding-swarm-high-coord/surface-priority.ts'
 
 const TARGET = 'http://127.0.0.1:9/'
 const spillDirs: string[] = []
@@ -251,5 +255,132 @@ describe('coding-swarm-high-coord LeadPlanner.diagnose', () => {
       .find(c => c.error === 'tool_error')
     assert.equal(toolErr?.tool, 'refine_lead')
     assert.equal(h.counters['coding_swarm_high_coord.coordinator.tool_errors'], 1)
+  })
+})
+
+/** Multi-version API surface in crawl order: v1 first, then a large v2 + auth block and build chunks. */
+function multiVersionSurface(): { method: string; pathTemplate: string }[] {
+  const out: { method: string; pathTemplate: string }[] = []
+  for (const r of ['items', 'entries', 'action-classes']) {
+    out.push({ method: 'GET', pathTemplate: `/api/v1/management/${r}` })
+    out.push({ method: 'POST', pathTemplate: `/api/v1/management/${r}` })
+    out.push({ method: 'GET', pathTemplate: `/api/v1/management/${r}/[${r}Id]` })
+    out.push({ method: 'PUT', pathTemplate: `/api/v1/management/${r}/[${r}Id]` })
+    out.push({ method: 'DELETE', pathTemplate: `/api/v1/management/${r}/:id` })
+  }
+  const v2 = ['contacts', 'responses', 'webhooks', 'roles', 'teams', 'projects', 'members', 'tags']
+  for (const r of v2) {
+    out.push({ method: 'GET', pathTemplate: `/api/v2/management/${r}` })
+    out.push({ method: 'POST', pathTemplate: `/api/v2/management/${r}` })
+    out.push({ method: 'GET', pathTemplate: `/api/v2/management/${r}/{id}` })
+    out.push({ method: 'PUT', pathTemplate: `/api/v2/management/${r}/{id}` })
+    out.push({ method: 'DELETE', pathTemplate: `/api/v2/management/${r}/{id}` })
+  }
+  for (let i = 0; i < 10; i += 1) {
+    out.push({ method: 'GET', pathTemplate: `/api/auth/provider-${i}/callback` })
+    out.push({ method: 'POST', pathTemplate: `/api/auth/provider-${i}/signin` })
+  }
+  for (let i = 0; i < 20; i += 1) {
+    const ext = ['js', 'css', 'woff2', 'js'][i % 4]
+    const path = i % 2 ? `/_next/static/chunks/c${i}.${ext}` : `/static/media/m${i}.${ext}`
+    out.push({ method: 'GET', pathTemplate: path })
+  }
+  return out
+}
+
+const nsOf = (p: string): string =>
+  p.startsWith('/api/v1/') ? 'v1' : p.startsWith('/api/v2/') ? 'v2' : 'other'
+const familyOf = (p: string): string => p.split('/').slice(0, 5).join('/')
+const isBareRead = (t: { method: string; pathTemplate: string }): boolean =>
+  t.method === 'GET' && !/[[{:]/.test(t.pathTemplate)
+
+describe('coding-swarm-high-coord surface prioritization', () => {
+  it('drops static build assets and keeps API routes and server route files', () => {
+    const kept = prioritizeSurface([
+      { method: 'GET', pathTemplate: '/_next/static/chunks/app-1a2b.js' },
+      { method: 'GET', pathTemplate: '/_next/static/css/main.css' },
+      { method: 'GET', pathTemplate: '/_next/image?url=%2Flogo.png&w=64' },
+      { method: 'GET', pathTemplate: '/assets/fonts/inter.woff2' },
+      { method: 'GET', pathTemplate: '/static/js/bundle.mjs.map' },
+      { method: 'GET', pathTemplate: '/app/api/v1/items/[id]/route.ts' },
+      { method: 'GET', pathTemplate: '/api/v1/items/[id]' },
+      { method: 'GET', pathTemplate: '/api/v1/exports/report.js' },
+      { method: 'GET', pathTemplate: '/dashboard' },
+    ]).map(t => t.pathTemplate)
+    assert.deepEqual(
+      new Set(kept),
+      new Set([
+        '/app/api/v1/items/[id]/route.ts',
+        '/api/v1/items/[id]',
+        '/api/v1/exports/report.js',
+        '/dashboard',
+      ]),
+    )
+  })
+
+  it('interleaves v1 and v2 across families with object / mutating API routes first', () => {
+    const surface = multiVersionSurface()
+    assert.equal(surface.length, 95)
+    const ranked = prioritizeSurface(surface)
+    assert.equal(ranked.length, 75, 'only the 20 static chunks are dropped')
+    assert.ok(
+      ranked.every(
+        t => !t.pathTemplate.startsWith('/_next/') && !t.pathTemplate.startsWith('/static/'),
+      ),
+    )
+    // The first round-robin pass reaches every API namespace: v1 is never starved by the larger v2 / auth blocks.
+    const head = ranked.slice(0, 3).map(t => nsOf(t.pathTemplate))
+    assert.deepEqual(new Set(head), new Set(['v1', 'v2', 'other']))
+    // Consecutive picks inside one namespace rotate resource families.
+    const v1Head = ranked.filter(t => nsOf(t.pathTemplate) === 'v1').slice(0, 3)
+    assert.equal(new Set(v1Head.map(t => familyOf(t.pathTemplate))).size, 3)
+    const v2Head = ranked.filter(t => nsOf(t.pathTemplate) === 'v2').slice(0, 8)
+    assert.equal(new Set(v2Head.map(t => familyOf(t.pathTemplate))).size, 8)
+    // Every object-scoped / mutating API route precedes every bare collection read.
+    const firstBare = ranked.findIndex(isBareRead)
+    assert.ok(firstBare > 0)
+    assert.ok(ranked.slice(firstBare).every(isBareRead))
+  })
+
+  it('LeadPlanner decomposition digest keeps v1 and drops build chunks under truncation', async () => {
+    const h = harness(scriptedPort([]))
+    let opening = ''
+    const planner = new LeadPlanner(
+      h.ctx.rt,
+      h.board,
+      async messages => {
+        opening ||= messages.find(m => m.role === 'user')?.content ?? ''
+        return reply([tc('emit_plan', { leads: [] })])
+      },
+      [],
+      { contextWindow: 8_000, toolOutputMaxBytes: 64_000 },
+      async () => {},
+    )
+    await planner.decompose(multiVersionSurface())
+    const digest = opening.split('WIRE TEMPLATES:')[1]!.split('OPEN LEADS:')[0]!
+    assert.ok((h.counters['coding_swarm_high_coord.coordinator.omitted.templates'] ?? 0) > 0)
+    assert.ok(!digest.includes('_next') && !digest.includes('/static/'))
+    assert.ok(digest.includes('/api/v1/management/'), 'v1 survives the byte-bounded digest')
+    assert.ok(digest.includes('/api/v2/management/'))
+  })
+
+  it('worker claims prefer a resource family no active session is probing', async () => {
+    const h = harness(scriptedPort([]))
+    for (const p of ['/api/v2/a/{id}', '/api/v2/a', '/api/v2/a/{id}/x', '/api/v1/b/{id}']) h.lead(p)
+    const queue = new FamilyAwareLeadQueue(h.board)
+    const first = queue.claim()!
+    let release!: () => void
+    const running = queue.run(first, () => new Promise<void>(r => void (release = r)))
+    assert.equal(first.pathTemplate, '/api/v2/a/{id}')
+    assert.equal(queue.claim()?.pathTemplate, '/api/v1/b/{id}', 'idle family wins over host order')
+    assert.equal(
+      queue.claim()?.pathTemplate,
+      '/api/v2/a',
+      'falls back to host order when all are busy',
+    )
+    release()
+    await running
+    assert.equal(queue.claim()?.pathTemplate, '/api/v2/a/{id}/x')
+    assert.equal(queue.claim(), undefined)
   })
 })

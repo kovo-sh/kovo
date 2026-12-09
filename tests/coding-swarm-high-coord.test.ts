@@ -1030,10 +1030,11 @@ describe('coding-swarm-high-coord engine', () => {
     const res = await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5 })
     assert.ok(res.spendUsd < 5, 'stopped by the empty-plan streak, not the budget')
     assert.equal(stopReasonFromCounters(counters), 'planner_exhausted')
-    // Host-projected template leads (health, docs) run first; the planner's items lead lands in the replan pass.
+    // Host-projected template leads run first (object-scoped docs ahead of the bare health collection read, per
+    // `prioritizeSurface`); the planner's items lead lands in the replan pass.
     assert.deepEqual(workerOps(captured), [
-      'GET /api/health',
       'GET /api/docs/{id}',
+      'GET /api/health',
       'GET /api/items/{id}',
     ])
     assert.equal(counters['coding_swarm_high_coord.projected_leads'], 2)
@@ -1052,7 +1053,7 @@ describe('coding-swarm-high-coord engine', () => {
     assert.doesNotMatch(uncovered[0]!, /\/api\//, 'every template already had a (projected) lead')
     assert.match(
       uncovered[1]!,
-      /"lead":"lead-1","oracle":"bola","op":"GET \/api\/health".*"status":"abandoned"/,
+      /"lead":"lead-2","oracle":"bola","op":"GET \/api\/health".*"status":"abandoned"/,
     )
     for (let i = 1; i < coord.length; i += 1) {
       const prev = coord[i - 1]!.messages

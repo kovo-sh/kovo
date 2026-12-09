@@ -49,17 +49,17 @@ import {
   scriptOracleRedirect,
 } from '../../engine/coding-swarm/swarm-floor.ts'
 import { toolCallTranscriptMetadata } from '../../engine/coding-swarm/transcript-tool-calls.ts'
-import { rejectionSignature } from './lead-planner.ts'
-import type {
-  EscalationBoard,
-  EscalationPacket,
-  HighCoordRuntime,
-  LeadPlanner,
-  RejectionRecord,
-  VerificationLead,
+import {
+  rejectionSignature,
+  type EscalationBoard,
+  type EscalationPacket,
+  type HighCoordRuntime,
+  type LeadPlanner,
+  type RejectionRecord,
+  type VerificationLead,
 } from './lead-planner.ts'
-import { settle, validPersonaIds } from './worker-settle.ts'
-import type { Settlement, ToolEffect } from './worker-settle.ts'
+import { FamilyAwareLeadQueue } from './surface-priority.ts'
+import { settle, validPersonaIds, type Settlement, type ToolEffect } from './worker-settle.ts'
 
 /** Bounded overflow checkpoint notes of one lead (oldest dropped first; drops are counted and shown). */
 interface CheckpointNotes {
@@ -735,12 +735,12 @@ async function handleOutcome(
 }
 
 /**
- * Drain the open leads with the host-resolved worker concurrency; refined / checkpointed leads re-enter the queue.
- * An escalation never holds a worker slot: the serialized diagnosis settles in the background (counted in `active`,
- * first failure fails the run) while the worker claims the next queued lead.
+ * Drain open leads with the host-resolved worker concurrency (claims spread across resource families); refined /
+ * checkpointed leads re-enter the queue. An escalation never holds a worker slot: the serialized diagnosis settles
+ * in the background (counted in `active`, first failure fails the run) while the worker claims the next lead.
  */
 export async function runEscalationSwarm(ctx: SwarmContext): Promise<void> {
-  const queue = [...ctx.board.leads.values()].filter(l => l.status === 'open')
+  const queue = new FamilyAwareLeadQueue(ctx.board)
   const { concurrency } = resolveRunWorkerConcurrency({
     budgetUsd: ctx.budgetUsd,
     approvedHosts: ctx.rt.allowedOrigins?.length ?? 1,
@@ -773,7 +773,7 @@ export async function runEscalationSwarm(ctx: SwarmContext): Promise<void> {
   const worker = async (): Promise<void> => {
     for (;;) {
       if (failure || stopReason(ctx)) return
-      const lead = queue.shift()
+      const lead = queue.claim()
       if (!lead) {
         if (active === 0) return
         await new Promise<void>(resolve => waiters.push(resolve))
@@ -781,7 +781,7 @@ export async function runEscalationSwarm(ctx: SwarmContext): Promise<void> {
       }
       active += 1
       try {
-        const out = await runWorkerSession(ctx, lead, tools)
+        const out = await queue.run(lead, () => runWorkerSession(ctx, lead, tools))
         if (out.kind === 'stopped') return
         if (out.kind === 'escalate') settleInBackground(lead, out)
         else if (await handleOutcome(ctx, lead, out)) queue.push(lead)
