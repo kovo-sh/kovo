@@ -26,6 +26,7 @@
  */
 
 import { spawn as nodeSpawn, spawnSync as nodeSpawnSync } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { join } from 'node:path'
@@ -679,7 +680,7 @@ export async function waitRedMainThenRemerge(row, deps) {
 
 /**
  * `--dag` CLI body. Host callbacks: `planFor(opts)` -> dispatch plan at the CURRENT HEAD (so downstream
- * jobs start from the merged upstream), `executePlan(plan, opts)` -> `{ exitCode, rows }`, `poolOk()`.
+ * jobs start from the merged upstream), `executePlan(plan, opts, { signalTarget })` -> `{ exitCode, rows }`, `poolOk()`.
  * `onPlan(plan)` optionally reports the validated plan before dispatch.
  */
 export async function runDagDispatch(opts, host) {
@@ -702,11 +703,16 @@ export async function runDagDispatch(opts, host) {
   const { repoRoot } = plan
   const say = l => stderr.write(`${l}\n`)
   const abort = { aborted: false, children: new Set() }
+  // ONE SIGTERM/SIGINT pair on `signalTarget`; each concurrently running node's run-batch subscribes to this
+  // run-scoped fan-out instead of `process` (>= 10 parallel nodes used to trip MaxListenersExceededWarning).
+  const nodeSignals = new EventEmitter()
+  nodeSignals.setMaxListeners(Math.max(EventEmitter.defaultMaxListeners, opts.dag.length))
   const onSignal = sig => {
     if (abort.aborted) return
     abort.aborted = true
     say(`[kovo-dispatch] DAG_ABORT signal=${sig}; no new nodes start`)
     for (const c of abort.children) killCmdGroup(c, 'SIGTERM')
+    nodeSignals.emit(sig)
   }
   const onSigterm = () => onSignal('SIGTERM')
   const onSigint = () => onSignal('SIGINT')
@@ -731,7 +737,7 @@ export async function runDagDispatch(opts, host) {
     if (abort.aborted) return { exit: ABORT_EXIT_CODE, detail: 'aborted' }
     const nodeOpts = { ...opts, jobs: [node.job], autoMerge: node.autoMerge ?? opts.autoMerge }
     const plan = planFor(nodeOpts)
-    let { exitCode, rows } = await executePlan(plan, nodeOpts)
+    let { exitCode, rows } = await executePlan(plan, nodeOpts, { signalTarget: nodeSignals })
     if (rows[0]?.detail === BLOCKED_RED_MAIN && remerge) {
       const row = await waitRedMainThenRemerge(rows[0], redWait)
       rows = [row, ...rows.slice(1)]
@@ -750,6 +756,7 @@ export async function runDagDispatch(opts, host) {
   } finally {
     signalTarget.off?.('SIGTERM', onSigterm)
     signalTarget.off?.('SIGINT', onSigint)
+    nodeSignals.removeAllListeners()
   }
   const exits = [...results.values()].filter(r => r.exit !== null).map(r => r.exit)
   let exitCode = finalExitCode(exits)
