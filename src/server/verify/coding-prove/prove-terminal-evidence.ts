@@ -14,6 +14,12 @@
  * exchange that was not denied is simply not forwarded as a control, and the kernel re-checks every
  * binding against the fact log.
  */
+import {
+  isRejectReasonCode,
+  type KernelReasonToken,
+  type MachineReasonCode,
+  type RejectReasonCode,
+} from '../../core/ports/reject-reason-codes.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
 import type { BoundKernel } from '../../kernel/index.ts'
 import type { ImpactStep } from '../../oracle-invariants.ts'
@@ -35,7 +41,7 @@ export interface TerminalSettlementResult {
   readonly confirmed: boolean
   readonly pathTemplate?: string | undefined
   readonly failedStage?: string | undefined
-  readonly reasonCode: string
+  readonly reasonCode: MachineReasonCode
   readonly hint?: string | undefined
   readonly receipt?: Readonly<Record<string, unknown>> | undefined
 }
@@ -126,11 +132,20 @@ type TerminalOracleVerdict = ReturnType<BoundKernel['evaluateTerminalOracle']>
 export const MACHINE_CODE_SHAPE = /^[a-z0-9_.:-]+$/
 
 /**
- * The first candidate that is a machine-code-shaped string, else `fallback`. Prose explanations from upstream
- * verdicts never reach a code slot; callers keep them in `hint`.
+ * The first candidate that is a machine-code-shaped string, else the host-minted literal `fallback` (kept as its
+ * literal type, so a typed slot such as `TerminalSettlementResult.reasonCode` only admits a closed `RejectReasonCode`
+ * or a `${stage}_rejected` fallback). A closed code is typed as such; any other machine-shaped kernel token is
+ * forwarded verbatim as an opaque `KernelReasonToken` (wire strings are never rewritten). Prose explanations from
+ * upstream verdicts never reach a code slot; callers keep them in `hint`.
  */
-export function machineCode(fallback: string, ...candidates: readonly unknown[]): string {
-  for (const c of candidates) if (typeof c === 'string' && MACHINE_CODE_SHAPE.test(c)) return c
+export function machineCode<const F extends string>(
+  fallback: F,
+  ...candidates: readonly unknown[]
+): F | RejectReasonCode | KernelReasonToken {
+  for (const c of candidates) {
+    if (typeof c !== 'string' || !MACHINE_CODE_SHAPE.test(c)) continue
+    return isRejectReasonCode(c) ? c : (c as KernelReasonToken)
+  }
   return fallback
 }
 
@@ -184,7 +199,7 @@ function settled(
     c => c !== failedStage,
   )
   const reasonCode = machineCode(
-    `${failedStage}_rejected`,
+    `${failedStage}_rejected` as const,
     ...specific,
     res.reason,
     res.singleHop?.failureCode,

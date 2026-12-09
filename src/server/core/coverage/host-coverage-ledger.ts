@@ -74,7 +74,7 @@ import type {
 import { hasStaticAssetExtension } from '../discovery/harvest-route-class.ts'
 import { orderObligationsByDiversity, selectDiverseNextObligation } from './obligation-priority.ts'
 import type { FamilyPriorityRanks } from './obligation-priority.ts'
-import { classifyProveOutcome, coverageObligationKey } from './prove-outcome-classifier.ts'
+import { classifyProveSettlement, coverageObligationKey } from './prove-outcome-classifier.ts'
 import type { ProveOutcomeEvidence } from './prove-outcome-classifier.ts'
 import type { SourceModuleRank } from './source-map-frontier.ts'
 
@@ -436,7 +436,7 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
   }
 
   /**
-   * Classify a host prove verdict (`classifyProveOutcome`) and settle it on the attempt's exact signature, minting an
+   * Classify a host prove verdict (`classifyProveSettlement`) and settle it on the attempt's exact signature, minting an
    * `attempt` obligation when the worker exercised a signature nothing seeded. A worker-explored shape is not new
    * knowledge: minting it never advances the epoch (it is settled, hence parked, at once). `null` when unkeyable.
    */
@@ -451,13 +451,8 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     }
     if (!this.obligations.has(key))
       this.mint(signature, this.attemptTier(signature), 'attempt', null, null)
-    const outcome = classifyProveOutcome(evidence)
-    return this.settle(
-      key,
-      outcome,
-      evidence.reasonCode ?? evidence.failedStage ?? evidence.errorClass ?? null,
-      outcome === 'confirmed' ? (evidence.receiptId ?? null) : null,
-    )
+    const s = classifyProveSettlement(evidence)
+    return this.settle(key, s.outcome, s.reasonCode, s.receiptId)
   }
 
   private attemptTier(sig: CoverageObligationSignature): ObligationTier {

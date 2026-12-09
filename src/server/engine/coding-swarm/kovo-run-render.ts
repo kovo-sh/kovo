@@ -30,12 +30,44 @@ export interface KovoRunArgs {
   readonly hypothesis?: string
 }
 
-export const KOVO_RUN_USAGE =
-  "usage: kovo-run <<'EOF' (explore script) | kovo-run --prove <oracle> [--mode <mode>] [--from r<N>] " +
-  "[--op <opId>] [--path <targetPath>] [--hypothesis <text>] [<<'EOF' proof script]"
-
 const KOVO_RUN_FLAGS = ['prove', 'mode', 'from', 'op', 'path', 'hypothesis'] as const
 type KovoRunFlag = (typeof KOVO_RUN_FLAGS)[number]
+
+/**
+ * The ONE source of `kovo-run` flag documentation: every flag the parser accepts (`KOVO_RUN_FLAGS`) must have an entry
+ * (compile-time exhaustive), and every usage / schema / tombstone text is rendered from it. Every flag takes a value.
+ */
+export const KOVO_RUN_FLAG_SPEC: Readonly<Record<KovoRunFlag, { arg: string; help: string }>> = {
+  prove: { arg: '<oracle>', help: 'prove mode: settle the script with this oracle via the kernel' },
+  mode: { arg: '<mode>', help: 'oracle mode' },
+  from: { arg: 'r<N>', help: 'replay explore script r<N> as the proof script' },
+  op: { arg: '<opId>', help: 'operation id the proof targets' },
+  path: { arg: '<targetPath>', help: 'target path the proof targets' },
+  hypothesis: { arg: '<text>', help: 'claimed impact recorded with the verdict' },
+}
+
+/**
+ * What follows `kovo-run --prove` (`<oracle> [--mode <mode>] ...`), every optional flag included. Callers keep the
+ * literal `kovo-run --prove` text so `check-seam-reachability.ts` statically sees the documented verdict mode.
+ */
+export function renderKovoRunProveArgs(): string {
+  const optional = KOVO_RUN_FLAGS.filter(f => f !== 'prove').map(
+    f => `[--${f} ${KOVO_RUN_FLAG_SPEC[f].arg}]`,
+  )
+  return [KOVO_RUN_FLAG_SPEC.prove.arg, ...optional].join(' ')
+}
+
+/** Full `kovo-run` usage (synopsis + one help line per flag), generated from `KOVO_RUN_FLAG_SPEC`. */
+export function renderKovoRunUsage(): string {
+  return [
+    `usage: kovo-run <<'EOF' (explore script) | kovo-run --prove ${renderKovoRunProveArgs()} [<<'EOF' proof script]`,
+    ...KOVO_RUN_FLAGS.map(
+      f => `  --${f} ${KOVO_RUN_FLAG_SPEC[f].arg}: ${KOVO_RUN_FLAG_SPEC[f].help}`,
+    ),
+  ].join('\n')
+}
+
+const KOVO_RUN_USAGE = renderKovoRunUsage()
 const isKovoRunFlag = (name: string): name is KovoRunFlag =>
   (KOVO_RUN_FLAGS as readonly string[]).includes(name)
 
