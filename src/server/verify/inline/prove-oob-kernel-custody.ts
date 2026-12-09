@@ -14,6 +14,7 @@ import {
   assembleOobCustodyFromTrace,
   hostOobCollectorFromBroker,
   type HostOobBrokerView,
+  oobProbeReadbackOf,
   type OobReadbackBodies,
 } from '../compiler/oob-custody-trace-assembly.ts'
 import { dispatchNonAuthzCustody, type NonAuthzCustodyOutcome } from './non-authz-dispatch.ts'
@@ -352,10 +353,21 @@ export function oobReadbackBodiesOf(
   const controlReadbackBody = controlReadback
     ? (host.transcript.body(controlReadback.exchangeId) ?? controlReadback.body)
     : ''
+  // Host-timed span of the probe readback: the kernel widens Tier A to [probe sent, readback ended] only on it.
+  const probeReadbackFacts = probeReadback
+    ? HostFactLog.fromTranscriptStore(host.transcript, { runId: host.runId }).orderedExchanges([
+        probeReadback.exchangeId,
+      ])
+    : []
   return {
     probeReadbackBody,
     ...(probeReadbackBody || controlReadbackBody
-      ? { readbackBodies: { probeReadbackBody, controlReadbackBody } }
+      ? {
+          readbackBodies: {
+            probeReadback: oobProbeReadbackOf(probeReadbackFacts, probeReadbackBody),
+            controlReadbackBody,
+          },
+        }
       : {}),
   }
 }
