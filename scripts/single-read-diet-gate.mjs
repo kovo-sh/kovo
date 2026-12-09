@@ -9,7 +9,8 @@
  *   worker_registry_unreadable  registry exists but is not valid JSON (fail closed)
  *   active_p0_wave           a running non-diet, non-research worker in `${KOVO_STATE_DIR}/worker-registry.json`
  *   pool_status_unavailable  `pool-scheduler.mjs status --json` (or `--pool-json`) failed / unparseable
- *   claude_quota_guard       weekly Claude quota consumed >= 50% (usageQuota.weeklyPct is the REMAINING %)
+ *   claude_quota_guard       weekly Claude quota consumed >= 50% (usageQuota.weeklyPct is the REMAINING %);
+ *                            non-CLI `agy-usage-non-cli` readings never count (`claudeQuotaWeeklyUsedPct`)
  *   low_cluster_headroom     best online headless node (else best online node) effectiveFreeRatio < 40%
  *   lease_set_truncated      the shared lease scan truncated, so exclusion would be incomplete (fail closed)
  *
@@ -32,6 +33,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import ts from 'typescript'
 import { activeLeases } from './bug-hunt-gate.mjs'
+import { claudeQuotaWeeklyUsedPct } from './next-council-gate.mjs'
 import { readJson, reconcileRegistry } from './sync-priorities.mjs'
 
 /** Antigravity `read_file` single-read platform boundaries. */
@@ -101,12 +103,13 @@ export function readPoolStatus(poolJsonPath) {
   }
 }
 
-/** Claude weekly consumed % (100 - remaining) and best headless (else any online) node headroom. */
+/**
+ * Claude weekly consumed % and best headless (else any online) node headroom. Quota semantics are shared with
+ * `next-council-gate.mjs` (one classifier): `agy-usage-non-cli` snapshots, which `pool-scheduler.mjs` already
+ * classifies as tier `full`, never count toward `claude_quota_guard`.
+ */
 export function poolSignals(pool) {
-  const remaining = pool?.usageQuota?.weeklyPct
-  const weeklyConsumedPct = Number.isFinite(remaining)
-    ? Math.round((100 - remaining) * 100) / 100
-    : null
+  const weeklyConsumedPct = claudeQuotaWeeklyUsedPct(pool)
   const online = (Array.isArray(pool?.nodes) ? pool.nodes : []).filter(
     n => n?.online && Number.isFinite(n?.headroom?.effectiveFreeRatio),
   )

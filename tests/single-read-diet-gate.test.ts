@@ -95,13 +95,16 @@ function sandbox() {
       git(repo, 'commit', '-qam', `edit ${rel} ${i}`)
     }
   }
-  const pool = (o: { weeklyPct?: number | null; nodes?: unknown[] } = {}) => {
+  const pool = (
+    o: { weeklyPct?: number | null; nodes?: unknown[]; tier?: string; source?: string } = {},
+  ) => {
     const p = join(dir, `pool-${Math.random().toString(36).slice(2)}.json`)
     const nodes = o.nodes ?? [
       { name: 'local', online: true, interactive: true, headroom: { effectiveFreeRatio: 0.2 } },
       { name: 'w1', online: true, interactive: false, headroom: { effectiveFreeRatio: 0.9 } },
     ]
-    writeFileSync(p, JSON.stringify({ usageQuota: { weeklyPct: o.weeklyPct ?? null }, nodes }))
+    const usageQuota = { tier: o.tier, source: o.source, weeklyPct: o.weeklyPct ?? null }
+    writeFileSync(p, JSON.stringify({ usageQuota, nodes }))
     return p
   }
   return { dir, repo, state, pool }
@@ -174,6 +177,18 @@ describe('single-read-diet-gate YIELD conditions', () => {
     assert.equal(out.reason, 'claude_quota_guard')
     assert.equal(out.weeklyConsumedPct, 50)
     assert.equal(run(repo, state, pool({ weeklyPct: 51 })).action, 'DISPATCH')
+  })
+
+  it('never yields claude_quota_guard on non-CLI agy-usage readings; genuine CLI exhaustion still yields', () => {
+    const { repo, state, pool } = sandbox()
+    // pool-scheduler reports agy-usage snapshots as tier `full`: 9.36% remaining is NOT 90.64% consumed.
+    const agy = run(repo, state, pool({ weeklyPct: 9.36, tier: 'full', source: 'agy-usage-non-cli' }))
+    assert.equal(agy.action, 'DISPATCH')
+    assert.equal(agy.weeklyConsumedPct, null)
+    const cli = run(repo, state, pool({ weeklyPct: 9.36, tier: 'r305_only', source: 'file' }))
+    assert.equal(cli.action, 'YIELD')
+    assert.equal(cli.reason, 'claude_quota_guard')
+    assert.equal(cli.weeklyConsumedPct, 90.6)
   })
 
   it('yields on low headless headroom, ignoring a roomier interactive node', () => {

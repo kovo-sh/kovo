@@ -15,7 +15,7 @@
  *   worker_registry_unreadable  `${KOVO_STATE_DIR}/worker-registry.json` exists but is not JSON (fail closed)
  *   active_p0_wave              a running non-research worker in that registry
  *   pool_status_unavailable     `--pool-json` / live `pool-scheduler.mjs status --json` failed (fail closed)
- *   claude_quota_guard          weekly Claude quota consumed >= 60%
+ *   claude_quota_guard          weekly Claude quota consumed >= 60% (non-CLI `agy-usage-non-cli` readings never count)
  *   low_cluster_headroom        best online headless node effectiveFreeRatio < 25%
  * The threshold check runs before the cluster checks so an idle diff never pays the live pool probe.
  * `--no-pool-check` skips the registry + pool checks (hermetic tests / manual runs only).

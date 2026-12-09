@@ -75,15 +75,19 @@ function sandbox() {
     assert.equal(r.status, 0, r.stderr)
     return r.json
   }
-  const poolJson = (weeklyPct: number, ratios: Array<[boolean, number]>) => {
-    const p = join(dir, `pool-${weeklyPct}-${ratios.length}.json`)
+  const poolJson = (
+    weeklyPct: number,
+    ratios: Array<[boolean, number]>,
+    quota: { tier?: string; source?: string } = {},
+  ) => {
+    const p = join(dir, `pool-${weeklyPct}-${ratios.length}-${quota.source ?? 'none'}.json`)
     const nodes = ratios.map(([interactive, effectiveFreeRatio], i) => ({
       name: `node-${i}`,
       online: true,
       interactive,
       headroom: { effectiveFreeRatio },
     }))
-    writeFileSync(p, JSON.stringify({ usageQuota: { weeklyPct }, nodes }))
+    writeFileSync(p, JSON.stringify({ usageQuota: { ...quota, weeklyPct }, nodes }))
     return p
   }
   return { dir, repo, state, git, commit, ledger, redLock, run, gate, poolJson }
@@ -203,6 +207,25 @@ describe('shift-left diff gate (real process)', { concurrency: true }, () => {
     writeFileSync(registry, '{broken')
     assert.equal(s.gate('--pool-json', bad).reason, 'worker_registry_unreadable')
     assert.equal(s.gate('--no-pool-check').action, 'RUN_SWEEP')
+  })
+
+  it('ignores non-CLI agy-usage quota readings (tier full) but still yields on genuine CLI exhaustion', () => {
+    const s = sandbox()
+    s.commit({ 'src/a.ts': 3 })
+    // pool-scheduler classifies agy-usage snapshots as tier `full`: 9.36% remaining is NOT 90.64% consumed.
+    const agy = s.gate(
+      '--pool-json',
+      s.poolJson(9.36, [[false, 0.9]], { tier: 'full', source: 'agy-usage-non-cli' }),
+    )
+    assert.equal(agy.action, 'RUN_SWEEP')
+    assert.equal(agy.weeklyConsumedPct, null)
+    const cli = s.gate(
+      '--pool-json',
+      s.poolJson(9.36, [[false, 0.9]], { tier: 'r305_only', source: 'file' }),
+    )
+    assert.equal(cli.action, 'YIELD')
+    assert.equal(cli.reason, 'claude_quota_guard')
+    assert.equal(cli.weeklyConsumedPct, 90.6)
   })
 
   it('upserts findings by fingerprint with status history and surfaces them in the gate', () => {
