@@ -17,8 +17,6 @@ import type {
 import type { MultipartBodyPart } from './approval-judge.ts'
 import { MAX_KEYWORD_SCAN_CHARS } from './approval-judge-request-shape.ts'
 
-const JSONRPC_READ_METHOD_RE =
-  /^(?:[a-z][a-z0-9_-]*[./:])?(?:get|list|read|find|fetch|query|search|describe|inspect|show|view|check|ping|health|status|version|info|echo)(?:[A-Z_].*)?$/
 const JSONRPC_DESTRUCTIVE_METHOD_RE =
   /(?:^|[./:_-])(?:delete|destroy|drop|purge|wipe|truncate|remove|revoke|reset|exec|eval|shell|shutdown|kill|nuke)(?:$|[./:_-]|[A-Z])/i
 
@@ -37,7 +35,6 @@ export function inspectJsonRpcPayloadWith(
     methods: [],
     hasDestructiveMethod: false,
     hasMutationMethod: false,
-    allReadNamed: false,
   }
   const trimmed = (body ?? '').trim()
   if (!trimmed || (trimmed[0] !== '{' && trimmed[0] !== '[')) return empty
@@ -90,13 +87,10 @@ export function inspectJsonRpcPayloadWith(
     }
     const rpcMethod = rec.method.trim()
     methods.push(rpcMethod)
-    if (JSONRPC_DESTRUCTIVE_METHOD_RE.test(rpcMethod)) {
-      hasDestructiveMethod = true
-      hasMutationMethod = true
-    } else if (!JSONRPC_READ_METHOD_RE.test(rpcMethod)) {
-      // Fail-closed: unknown JSON-RPC methods are treated as mutating.
-      hasMutationMethod = true
-    }
+    // Fail-closed: a method name never proves a read, so every JSON-RPC call is a mutation;
+    // destructive verbs only escalate it further.
+    hasMutationMethod = true
+    if (JSONRPC_DESTRUCTIVE_METHOD_RE.test(rpcMethod)) hasDestructiveMethod = true
   }
 
   return {
@@ -105,7 +99,6 @@ export function inspectJsonRpcPayloadWith(
     methods,
     hasDestructiveMethod,
     hasMutationMethod,
-    allReadNamed: !malformed && methods.length > 0 && !hasMutationMethod && !hasDestructiveMethod,
   }
 }
 
@@ -259,9 +252,7 @@ export function classifyRequestMutationWith(
       ? 'jsonrpc_malformed'
       : jsonRpc.hasDestructiveMethod
         ? 'jsonrpc_destructive'
-        : jsonRpc.hasMutationMethod
-          ? 'jsonrpc_mutation'
-          : 'jsonrpc_read_method'
+        : 'jsonrpc_mutation'
     return {
       kind,
       ...overrideMeta,
