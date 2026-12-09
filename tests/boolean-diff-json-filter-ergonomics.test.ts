@@ -251,24 +251,20 @@ describe('deep JSON filter-array leaves', () => {
 
 describe('booleanStyle sink-kind / embedding alias coercion', () => {
   test('sink kinds and quoted embeddings coerce to a ladder preference, never a 4th style', () => {
-    const cases: Array<[string, string | null, string | null]> = [
-      ['where_literal', 'where_literal', null],
-      ['order_by', 'order_by', 'numeric'],
-      ['Order-By', 'order_by', 'numeric'],
-      ['case_when', 'case_when', 'numeric'],
-      ['jsonb_key_path', 'jsonb_key_path', 'single_quote'],
-      ['hql_boolean', 'hql_boolean', 'single_quote'],
-      ['json_array_element', null, 'single_quote'],
-      ['json string', null, 'single_quote'],
-      ['quoted', null, 'single_quote'],
+    const cases: Array<[string, string | null]> = [
+      ['where_literal', null],
+      ['order_by', 'numeric'],
+      ['Order-By', 'numeric'],
+      ['case_when', 'numeric'],
+      ['jsonb_key_path', 'single_quote'],
+      ['hql_boolean', 'single_quote'],
+      ['json_array_element', 'single_quote'],
+      ['json string', 'single_quote'],
+      ['quoted', 'single_quote'],
     ]
-    for (const [raw, sinkKind, ladderPreference] of cases) {
+    for (const [raw, ladderPreference] of cases) {
       const parsed = normalizeBooleanStyleArg(raw)
-      assert.deepEqual(
-        parsed,
-        { ok: true, style: null, sinkAlias: { sinkKind, ladderPreference } },
-        raw,
-      )
+      assert.deepEqual(parsed, { ok: true, style: null, ladderPreference }, raw)
     }
     assert.deepEqual(normalizeBooleanStyleArg('numeric'), { ok: true, style: 'numeric' })
     for (const raw of ['bogus', '__proto__', 'toString', 'json_key', 7]) {
@@ -280,6 +276,17 @@ describe('booleanStyle sink-kind / embedding alias coercion', () => {
 })
 
 describe('prove.differential over a depth-5 nested JSON filter array', () => {
+  test('rejects an explicit sqlContext before contacting the target', async () => {
+    const { out, requests } = await runDiff('clean_twin', {
+      sqlContext: 'retired',
+      control: { json: nestedFilter('control') },
+      variant: { json: nestedFilter('variant') },
+    })
+    assert.equal(out.rejectedBy, 'sql_context_unsupported')
+    assert.equal(out.confirmed, false)
+    assert.equal(requests, 0)
+  })
+
   test('TP: 1-template {{bool}} leaf + style alias resolves via the ladder and the kernel confirms', async () => {
     for (const booleanStyle of ['json_array_element', 'order_by', undefined]) {
       const { out, kernelConfirmed } = await runDiff('quoted_sink', {

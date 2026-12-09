@@ -253,6 +253,18 @@ export async function prepareBooleanPlan(
 ): Promise<
   { ok: true; plan: PreparedDifferentialPlan } | { ok: false; response: Record<string, unknown> }
 > {
+  if (Object.hasOwn(args, 'sqlContext')) {
+    return {
+      ok: false,
+      response: rejectDifferential(
+        host,
+        'boolean',
+        'sql_context_unsupported',
+        'supported_boolean_args',
+        'Remove sqlContext from the boolean differential arguments.',
+      ),
+    }
+  }
   const styleParse = normalizeBooleanStyleArg(args.booleanStyle ?? args.boolean_style)
   if (!styleParse.ok) {
     return {
@@ -269,10 +281,6 @@ export async function prepareBooleanPlan(
       ),
     }
   }
-  // A sink-kind / embedding alias (`order_by`, `json_string`, ...) becomes ladder context, never a 4th style.
-  const sinkAlias = styleParse.sinkAlias
-  const aliasContext =
-    sinkAlias?.sinkKind && typeof args.sqlContext !== 'string' ? sinkAlias.sinkKind : null
   const normalized = normalizeBooleanDiffArgs(host.defaultOrigin, args, session)
   if (!normalized.ok) {
     return {
@@ -294,13 +302,13 @@ export async function prepareBooleanPlan(
     if (explicitStyle === null) {
       return probeBooleanStyleLadder(
         host,
-        aliasContext ? { ...normalized.args, sqlContext: aliasContext } : normalized.args,
+        normalized.args,
         nonce,
         session,
         normalized.baseValue,
         rounds,
         nonAuthz,
-        normalized.preferredStyle ?? sinkAlias?.ladderPreference ?? null,
+        normalized.preferredStyle ?? styleParse.ladderPreference ?? null,
       )
     }
     const prep = prepareBooleanCandidate(
