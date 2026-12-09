@@ -72,7 +72,9 @@ const isBlank = (ch: string): boolean => ch === ' ' || ch === '\t' || ch === '\r
 function lex(
   command: string,
   builtins: ReadonlySet<string>,
-): { segments: Segment[]; operators: Operator[] } | { error: string } {
+):
+  | { segments: Segment[]; operators: Operator[]; bodySpans: Array<readonly [number, number]> }
+  | { error: string } {
   const segment = (start: number): Segment => ({
     words: [],
     heredocs: [],
@@ -83,6 +85,8 @@ function lex(
   const segments = [segment(0)]
   const operators: Operator[] = []
   const pending: PendingHeredoc[] = []
+  /** `[start, end)` offsets of every consumed heredoc body (through its closing delimiter line). */
+  const bodySpans: Array<readonly [number, number]> = []
   let cur = ''
   let has = false
   let i = 0
@@ -131,6 +135,7 @@ function lex(
     let pipeFollows = false
     while (pending.length) {
       const h = pending.shift()!
+      const bodyStart = i
       const body: string[] = []
       let closed = false
       while (i < command.length) {
@@ -161,6 +166,7 @@ function lex(
       if (!closed)
         return { error: `bash: unterminated heredoc (missing closing ${h.delimiter} line)` }
       h.segment.heredocs.push(body.map(l => `${l}\n`).join(''))
+      bodySpans.push([bodyStart, i])
     }
     return { pipeFollows }
   }
@@ -247,8 +253,28 @@ function lex(
     segments.pop()
     operators.pop()
   }
-  return { segments, operators }
+  return { segments, operators, bodySpans }
 }
+
+/**
+ * `command` with every heredoc body (through its closing delimiter line) removed, so an argv split of a shell command
+ * never reads quotes inside literal heredoc text (`python3 - <<'EOF'` with `# don't`) as `unbalanced quotes`. The
+ * command the shell executes is never rewritten; a command the lexer rejects is returned unchanged for the caller's
+ * own quote check to report.
+ */
+export function stripHeredocBodies(command: string): string {
+  const lexed = lex(command, NO_BUILTINS)
+  if ('error' in lexed || lexed.bodySpans.length === 0) return command
+  let out = ''
+  let from = 0
+  for (const [start, end] of lexed.bodySpans) {
+    out += command.slice(from, start)
+    from = end
+  }
+  return out + command.slice(from)
+}
+
+const NO_BUILTINS: ReadonlySet<string> = new Set()
 
 const isEmpty = (s: Segment): boolean => s.words.length === 0 && s.heredocs.length === 0
 
@@ -311,7 +337,7 @@ const TIMEOUT_FLAGS: ReadonlySet<string> = new Set([
   '-v',
   '--verbose',
 ])
-const TIMEOUT_OPERAND_FLAGS: ReadonlySet<string> = new Set(['-k', '-s'])
+const TIMEOUT_OPERAND_FLAGS: ReadonlySet<string> = new Set(['-k', '-s', '--kill-after', '--signal'])
 const TIMEOUT_INLINE_OPTION = /^(?:--kill-after=|--signal=|-k\S|-s\S)/
 const TIMEOUT_DURATION = /^\d+(?:\.\d+)?[smhd]?$/
 const ENV_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
@@ -330,7 +356,8 @@ function afterTimeoutPrefix(words: readonly string[]): readonly string[] | null 
 }
 
 /**
- * Peel shell wrapper prefixes (`timeout [-k D] [-s SIG] D`, `env [KEY=VAL ...]`, stacked in any order) off a command
+ * Peel shell wrapper prefixes (`timeout [-k D] [-s SIG] D`, `env [KEY=VAL ...]`, bare `KEY=VAL ...` assignments,
+ * stacked in any order) off a command
  * segment's words. A host builtin is served host-side under the host's own deadline and environment, so a wrapper
  * in front of it is inert there; without peeling, `timeout 120 kovo-run ...` reaches the sandbox shell (`exit=127`).
  * Words that are not a well-formed wrapper prefix are returned unchanged.
@@ -342,8 +369,8 @@ function unwrapCommandPrefix(words: readonly string[]): readonly string[] {
       const rest = afterTimeoutPrefix(cur)
       if (rest === null) return cur
       cur = rest
-    } else if (cur[0] === 'env') {
-      let i = 1
+    } else if (cur[0] === 'env' || ENV_ASSIGNMENT.test(cur[0] ?? '')) {
+      let i = cur[0] === 'env' ? 1 : 0
       while (i < cur.length && ENV_ASSIGNMENT.test(cur[i]!)) i += 1
       cur = cur.slice(i)
     } else {

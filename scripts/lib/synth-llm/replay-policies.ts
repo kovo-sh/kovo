@@ -36,7 +36,7 @@ export function scriptedPolicy(
 
 /** Strict-replay divergence counters: any non-zero value means playback did not follow the recording. */
 export interface ReplayDivergence {
-  /** Tool-bearing requests no unclaimed recorded entry matched (settled over the wire). */
+  /** Requests no unclaimed recorded entry matched: tool-bearing (settled) or tool-less (no `<key>#text` turn). */
   readonly unmatched: number
   /** Entries served for a different turn index than the one recorded. */
   readonly outOfOrder: number
@@ -56,8 +56,9 @@ export interface ReplayCassettePolicy extends SynthPolicy {
  * to the entry's asset key (`*`: any session) and turn index. A recorded asset key is ONE conversation: the first
  * session that claims it owns its entries, so concurrent workers sharing a segment (`v9:coding-swarm:w<n>`) never
  * interleave one recording. `<origin:k>` / `<exchange:last>` bind to `origins` and the exchanges observed in the
- * conversation. Tool-less requests are served the conversation's recorded `<key>#text` turn (or `{}` when none was
- * recorded). A recorded usage frame is served as the reply's wire usage, so playback exercises real cost accounting.
+ * conversation. Tool-less requests are served the conversation's recorded `<key>#text` turn (none recorded: a neutral
+ * `{}` reply counted as `unmatched`). A recorded usage frame is served as the reply's wire usage, so playback
+ * exercises real cost accounting.
  */
 export function replayCassettePolicy(
   filePath: string,
@@ -116,14 +117,17 @@ export function replayCassettePolicy(
           sessionKeyHasSegment(sessionKey, e.assetKey.slice(0, -CASSETTE_TEXT_KEY_SUFFIX.length)) &&
           ownedBy(e, sessionKey)
         const text = claim(sessionKey, turnIndex, isText)
-        return text
-          ? {
-              kind: 'text',
-              text: String(resolvePlaceholders(text.text, { origins, results: view.results })),
-              label: `replay:seq${text.seq}`,
-              ...usageOf(text),
-            }
-          : { kind: 'text', text: '{}', label: 'replay:no-tools' }
+        if (!text) {
+          // No recorded tool-less turn: playback diverged (the neutral `{}` keeps the wire well-formed).
+          unmatched += 1
+          return { kind: 'text', text: '{}', label: 'replay:unmatched-no-tools' }
+        }
+        return {
+          kind: 'text',
+          text: String(resolvePlaceholders(text.text, { origins, results: view.results })),
+          label: `replay:seq${text.seq}`,
+          ...usageOf(text),
+        }
       }
       const matchesKey = (e: CassetteTurnEntry): boolean =>
         e.callKind === 'turn' &&
@@ -142,7 +146,7 @@ export function replayCassettePolicy(
       droppedCalls += entry.toolCalls.length - offered.length
       const calls = offered.map(tc => ({
         name: tc.name,
-        arguments: (resolvePlaceholders(tc.arguments, scope) ?? {}) as JsonRecord,
+        arguments: resolvePlaceholders(tc.arguments, scope) as JsonRecord, // strict parse: always an object
       }))
       if (calls.length === 0) return settle(view, `replay:seq${entry.seq}`)
       return { kind: 'tool_calls', calls, label: `replay:seq${entry.seq}`, ...usageOf(entry) }

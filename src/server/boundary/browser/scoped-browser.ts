@@ -104,6 +104,59 @@ export const KOVO_EXECUTION_ATTESTATION_BINDING = '__kovoAttestExecution'
 
 const ATTESTATION_SINK_TAG_RE = /^[A-Za-z0-9_.:-]{1,64}$/
 
+/** `url()` of a Playwright frame / page handle, or `''` when the handle exposes none. */
+function handleUrl(handle: unknown): string {
+  if (typeof handle !== 'object' || handle === null || !('url' in handle)) return ''
+  if (typeof handle.url !== 'function') return ''
+  const raw: unknown = handle.url()
+  return typeof raw === 'string' ? raw : ''
+}
+
+/** A Playwright frame's `parentFrame()`, or `null` for a main frame / a handle without one. */
+function parentFrameOf(frame: unknown): unknown {
+  if (typeof frame !== 'object' || frame === null || !('parentFrame' in frame)) return null
+  if (typeof frame.parentFrame !== 'function') return null
+  const parent: unknown = frame.parentFrame()
+  return parent ?? null
+}
+
+/** C-8 binding-call frame origin: `unnamed` = the source names no frame URL at all (legacy unbound callers). */
+type BindingFrameOrigin =
+  | { readonly kind: 'origin'; readonly origin: string }
+  | { readonly kind: 'opaque' }
+  | { readonly kind: 'unnamed' }
+
+/**
+ * The http(s) origin a C-8 binding call executes in. An http(s) frame: its own origin. A `blob:` frame: the creator
+ * origin embedded in the blob URL (`blob:null/...` stays opaque). An `about:srcdoc` / `about:blank` frame inherits the
+ * nearest ancestor's origin (walking `parentFrame()`, then the page URL). A `data:` frame (or any other scheme) runs in
+ * an opaque origin by spec and derives none, so it can never attest the parent page's origin.
+ */
+function bindingFrameOrigin(source: PlaywrightBindingSource | undefined): BindingFrameOrigin {
+  let frame: unknown = source?.frame
+  let url = handleUrl(frame)
+  if (!url) return { kind: 'unnamed' }
+  const seen = new Set<unknown>()
+  for (;;) {
+    if (/^(?:https?|blob):/i.test(url)) {
+      let origin = 'null'
+      try {
+        origin = new URL(url).origin
+      } catch {
+        return { kind: 'opaque' }
+      }
+      return /^https?:\/\//.test(origin) ? { kind: 'origin', origin } : { kind: 'opaque' }
+    }
+    if (!/^about:/i.test(url)) return { kind: 'opaque' }
+    seen.add(frame)
+    const parent = parentFrameOf(frame)
+    const next = parent !== null && !seen.has(parent) ? parent : source?.page
+    if (next === undefined || next === null || seen.has(next)) return { kind: 'opaque' }
+    frame = next
+    url = handleUrl(next)
+  }
+}
+
 /** Mint a cryptographically random per-probe nonce on the host (never deterministic). */
 export function mintExecutionAttestationNonce(): string {
   return `kovo_att_${randomBytes(16).toString('hex')}`
@@ -151,20 +204,16 @@ export function createHostExecutionAttestor(options: {
       rejectedAttempts += 1
       return { attested: false }
     }
-    let observedOrigin: string | null = null
-    const rawFrameUrl = typeof source?.frame?.url === 'function' ? source.frame.url() : ''
-    if (rawFrameUrl && /^https?:\/\//i.test(rawFrameUrl)) {
-      try {
-        observedOrigin = new URL(rawFrameUrl).origin
-      } catch {
-        rejectedAttempts += 1
-        return { attested: false }
-      }
-      if (expectedOrigin && observedOrigin !== expectedOrigin) {
-        rejectedAttempts += 1
-        return { attested: false }
-      }
+    const frame = bindingFrameOrigin(source)
+    // A named frame with no derivable http(s) origin (opaque `data:` / `blob:null`) or a foreign one never attests.
+    if (
+      frame.kind === 'opaque' ||
+      (frame.kind === 'origin' && expectedOrigin !== null && frame.origin !== expectedOrigin)
+    ) {
+      rejectedAttempts += 1
+      return { attested: false }
     }
+    const observedOrigin = frame.kind === 'origin' ? frame.origin : null
     verified = true
     callbackCount += 1
     attestedAt ??= Date.now()

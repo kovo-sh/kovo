@@ -598,7 +598,12 @@ describe('SSRF Tier A & Tier B readback ergonomics through untouched oob_custody
       collector,
       runId,
       {
-        probeReadbackBody: JSON.stringify({ id: 'p1', data: { kovo_readback: secret } }),
+        probeReadback: {
+          startedAtMs: t0 + 2_300,
+          endedAtMs: t0 + 2_320,
+          requestText: 'GET /items/p1',
+          responseBody: JSON.stringify({ id: 'p1', data: { kovo_readback: secret } }),
+        },
         controlReadbackBody: JSON.stringify({ id: 'c1', data: { kovo_readback: secret } }),
       },
     )

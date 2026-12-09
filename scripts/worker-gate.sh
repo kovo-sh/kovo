@@ -162,6 +162,10 @@ static_checks_declare() {
   static_check "exhaustive union switch lint" node scripts/check-exhaustive.ts
   static_check "kernel purity ratchet (strict verdict-core)" node scripts/check-kernel-purity.ts --strict-verdict-core
   static_check "layer boundary DAG ratchet" node scripts/check-layer-boundaries.ts
+  # Compression & flush law (<0.5s, read-only): open-FN quirk ledgers only shrink vs base; :clean / fp- keys never park.
+  if [[ -f scripts/check-quirk-ratchet.ts ]]; then
+    static_check "monotone open-FN quirk ratchet" node scripts/check-quirk-ratchet.ts --base "${KOVO_GATE_BASE_REF-main}"
+  fi
   # EXPERIMENT-HARNESS-ARCH b (<1s, parser-only): src/server/experiments/** structural invariants only (manifest,
   # 1-way fence, no cross-experiment imports, no private kernel imports); count/ageDays/loc are informational.
   if [[ -f scripts/check-experiments.ts ]]; then

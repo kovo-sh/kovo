@@ -9,6 +9,7 @@
  */
 import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import ts from 'typescript'
 import type { RouteIRBudget, RouteIRSourceFile, RouteIRTruncation } from './types.ts'
 
 // kovo-cap: physical:ROUTE_IR_WALK_OOM_GUARD
@@ -188,6 +189,8 @@ export function isIgnored(scopes: readonly IgnoreScope[], rel: string, isDir: bo
   return ignored
 }
 
+const fsErrorCode = (error: unknown): string => (error as NodeJS.ErrnoException | null)?.code ?? 'unknown'
+
 class WalkBudget {
   readonly files: RouteIRSourceFile[] = []
   readonly configs: RouteIRSourceFile[] = []
@@ -195,6 +198,17 @@ class WalkBudget {
   totalBytes = 0
   readonly budget: RouteIRBudget
   constructor(budget: RouteIRBudget) { this.budget = budget }
+
+  /** Unreadable / malformed entries by cause (fs error code or `malformed_config`); bounded by distinct causes. */
+  readonly unreadable = new Map<string, number>()
+  noteUnreadable(cause: string): void { this.unreadable.set(cause, (this.unreadable.get(cause) ?? 0) + 1) }
+  /** Return an admitted file's bytes when its read fails after `admit()` charged them. */
+  refund(size: number): void { this.totalBytes -= size }
+  /** tsconfig/jsconfig (JSONC): a syntactically broken config is recorded and withheld, never fed to alias resolution. */
+  admitConfig(path: string, content: string): void {
+    if (ts.parseConfigFileTextToJson(path, content).error) this.noteUnreadable('malformed_config')
+    else this.configs.push({ path, content })
+  }
 
   /** Admit one eligible source file of `size` bytes; returns false (and counts the drop) when over budget. */
   admit(size: number): boolean {
@@ -208,7 +222,11 @@ class WalkBudget {
   truncations(): RouteIRTruncation[] {
     return (Object.keys(this.dropped) as Array<keyof WalkBudget['dropped']>)
       .filter(key => this.dropped[key] > 0)
-      .map(key => ({ budget: key, limit: this.budget[key], dropped: this.dropped[key] }))
+      .map((key): RouteIRTruncation => ({ budget: key, limit: this.budget[key], dropped: this.dropped[key] }))
+      // Unreadable entries are left out of the scanned file set: reported against `maxFiles` with a cause-coded reason.
+      .concat([...this.unreadable].map(([cause, dropped]) => (
+        { budget: 'maxFiles', limit: this.budget.maxFiles, dropped, reason: `unreadable:${cause}` }
+      )))
   }
 }
 
@@ -228,12 +246,14 @@ export function walkRouteIRFiles(
     if (signal?.aborted) throw signal.reason ?? new DOMException('route-ir walk aborted', 'AbortError')
     const abs = relDir ? join(root, relDir) : root
     let entries
-    try { entries = readdirSync(abs, { withFileTypes: true }) } catch { return }
+    try { entries = readdirSync(abs, { withFileTypes: true }) } catch (error) { acc.noteUnreadable(fsErrorCode(error)); return }
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
     let local = scopes
     const ignoreFile = entries.find(e => e.isFile() && e.name === '.gitignore')
     if (ignoreFile) {
-      try { local = [...scopes, { base: relDir, rules: parseGitignore(readFileSync(join(abs, '.gitignore'), 'utf8')) }] } catch { local = scopes }
+      try { local = [...scopes, { base: relDir, rules: parseGitignore(readFileSync(join(abs, '.gitignore'), 'utf8')) }] } catch (error) {
+        acc.noteUnreadable(fsErrorCode(error))
+      }
     }
     for (const entry of entries) {
       if (entry.isSymbolicLink()) continue
@@ -249,13 +269,17 @@ export function walkRouteIRFiles(
       const isConfig = CONFIG_NAMES.has(entry.name)
       if (!isConfig && !isRouteIRPath(rel, kind)) continue
       let size: number
-      try { size = statSync(join(abs, entry.name)).size } catch { continue }
+      try { size = statSync(join(abs, entry.name)).size } catch (error) { acc.noteUnreadable(fsErrorCode(error)); continue }
       if (isConfig) {
-        if (size <= budget.maxFileBytes) acc.configs.push({ path: rel, content: readFileSync(join(abs, entry.name), 'utf8') })
+        if (size > budget.maxFileBytes) { acc.dropped.maxFileBytes++; continue }
+        try { acc.admitConfig(rel, readFileSync(join(abs, entry.name), 'utf8')) } catch (error) { acc.noteUnreadable(fsErrorCode(error)) }
         continue
       }
       if (!acc.admit(size)) continue
-      try { acc.files.push({ path: rel, content: readFileSync(join(abs, entry.name), 'utf8') }) } catch { continue }
+      try { acc.files.push({ path: rel, content: readFileSync(join(abs, entry.name), 'utf8') }) } catch (error) {
+        acc.refund(size)
+        acc.noteUnreadable(fsErrorCode(error))
+      }
     }
   }
   visit('', 0, [])
@@ -275,7 +299,7 @@ export function selectRouteIRFiles(
   const acc = new WalkBudget(budget)
   for (const file of all) {
     const path = file.path.replace(/\\/g, '/').replace(/^\.\//, '')
-    if (CONFIG_NAMES.has(baseName(path))) { acc.configs.push({ path, content: file.content }); continue }
+    if (CONFIG_NAMES.has(baseName(path))) { acc.admitConfig(path, file.content); continue }
     if (!isRouteIRPath(path, kind)) continue
     if (path.split('/').length - 1 > budget.maxDepth) { acc.dropped.maxDepth++; continue }
     if (acc.admit(file.content.length)) acc.files.push({ path, content: file.content })

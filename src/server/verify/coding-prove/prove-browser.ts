@@ -2,9 +2,12 @@
  * `kovo.browser` sandbox bridge (`layer: verify`): rendered DOM / XHR inspection for proof and explore scripts over
  * the host's broker-proxied `ScopedBrowser` runtime port. Scripts name a persona HANDLE and an in-scope URL; this
  * module validates both fail-closed BEFORE any browser lease opens, never sees or returns credential material
- * (the port projection is header-free and secret-scrubbed), and returns a frozen, plain-data copy.
+ * (the port projection is header-free and secret-scrubbed), and returns a frozen, plain-data copy. C-8 attestation:
+ * a script that plants a payload BEFORE the visit mints its own `attestationNonce`, embeds
+ * `__kovoAttestExecution(nonce)` in that payload and passes the same nonce here; `c8Attested` is true only when the
+ * rendered page presented it through the host binding from the approved origin.
  *
- *   await kovo.browser.visit(persona, url, { attest?, timeoutMs? })
+ *   await kovo.browser.visit(persona, url, { attest?, attestationNonce?, timeoutMs? })
  *   await kovo.browser.session(persona, url, [step, ...])   // see SESSION_USAGE for the step kinds
  *
  * Every same-origin XHR/fetch the page issued is reported to `onCapturedExchange` (wire-catalog seeding) and counted
@@ -16,28 +19,34 @@
  * `browser.wiretap_ops_indexed`) and rides its exchange, so multiplexed RPC calls never collapse into `POST /page`.
  */
 import type {
-  KovoScanRuntime,
   RuntimeBrowserExchange,
   RuntimeBrowserScratch,
   RuntimeBrowserStep,
   RuntimeBrowserVisitResult,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { isCanonicalHttpOrigin } from '../../boundary/browser/port.ts'
+import {
+  MIN_CALLER_ATTESTATION_NONCE_CHARS,
+  type ScopedBrowserRuntime,
+} from '../../boundary/browser/scoped-browser-grant.ts'
+import { KOVO_EXECUTION_ATTESTATION_BINDING } from '../../boundary/browser/scoped-browser.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 
 const VISIT_USAGE =
-  'await kovo.browser.visit(persona, url, { attest?: boolean, timeoutMs?: number })'
+  'await kovo.browser.visit(persona, url, { attest?: boolean, attestationNonce?: string, timeoutMs?: number }) — ' +
+  `attestationNonce (>= ${MIN_CALLER_ATTESTATION_NONCE_CHARS} unpredictable chars, implies attest) is the value your ` +
+  `planted payload passes to ${KOVO_EXECUTION_ATTESTATION_BINDING}(nonce); c8Attested reports whether it executed`
 const SESSION_USAGE =
   "await kovo.browser.session(persona, url, [{ kind: 'fill' | 'selectOption', selector, value } | " +
   "{ kind: 'click', selector } | { kind: 'waitForSelector', selector, timeoutMs? } | " +
   "{ kind: 'waitForXhr', urlPattern?, timeoutMs? } | { kind: 'navigate', url } | { kind: 'domSnapshot' }])"
 
-export type ProveBrowserPort = Required<
-  Pick<KovoScanRuntime['browser'], 'visitPage' | 'runSession'>
->
+export type ProveBrowserPort = ScopedBrowserRuntime
 
 export interface ProveBrowserVisitOptions {
   readonly attest?: boolean
+  /** Script-minted C-8 nonce its planted payload presents to the host binding (implies `attest`). */
+  readonly attestationNonce?: string
   readonly timeoutMs?: number
 }
 
@@ -240,8 +249,20 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
       const t = opts?.timeoutMs
       if (t !== undefined && (typeof t !== 'number' || !(t > 0)))
         misuse('timeoutMs must be > 0', VISIT_USAGE)
+      const nonce: unknown = opts?.attestationNonce
+      if (
+        nonce !== undefined &&
+        (typeof nonce !== 'string' ||
+          nonce.trim() !== nonce ||
+          nonce.length < MIN_CALLER_ATTESTATION_NONCE_CHARS)
+      )
+        misuse(
+          `attestationNonce must be a string of >= ${MIN_CALLER_ATTESTATION_NONCE_CHARS} chars`,
+          VISIT_USAGE,
+        )
       const result = await browserPort.visitPage(target.persona, target.href, {
-        ...(opts?.attest === true ? { attest: true } : {}),
+        ...(opts?.attest === true || nonce !== undefined ? { attest: true } : {}),
+        ...(typeof nonce === 'string' ? { attestationNonce: nonce } : {}),
         ...(t !== undefined ? { timeoutMs: t } : {}),
         ...(signal ? { signal } : {}),
         ...(scratch ? { scratch } : {}),

@@ -57,6 +57,7 @@ interface LedgerLib {
   loadLedger: (path: string) => Ledger
   saveLedger: (path: string, ledger: Ledger) => void
   fingerprintOf: (f: Json, flag?: string) => string
+  detectClassFlushAlerts: (ledger: Ledger, opts: { nowMs: number }) => Json[]
 }
 interface BugHuntLib {
   computeDelta: (repo: string, baseSha: string) => Delta
@@ -232,9 +233,19 @@ async function evaluateGate(o: GateOpts): Promise<Json> {
   if (existsSync(o.redLockPath)) {
     // kovo-cap: render:lock-headline
     const why = readFileSync(o.redLockPath, 'utf8').split('\n')[0].trim().slice(0, 200) || null
-    return { action: 'YIELD', reason: 'main_red_lock', redLock: o.redLockPath, redLockReason: why }
+    // Red main yields before the ledger is read, so the class-flush scan is explicitly skipped.
+    const flush = { classFlushAlerts: [], classFlushAlertsSkipped: 'main_red_lock' }
+    return {
+      action: 'YIELD',
+      reason: 'main_red_lock',
+      redLock: o.redLockPath,
+      redLockReason: why,
+      ...flush,
+    }
   }
   const ledger = lib.loadLedger(o.ledgerPath)
+  // `$0` class-flush trigger: every verdict past the red-lock check carries the shared alerts.
+  const classFlushAlerts = lib.detectClassFlushAlerts(ledger, { nowMs: Date.now() })
   const headSha = (git(o.repo, ['rev-parse', 'HEAD']) ?? '').trim()
   const lastAuditedSha = ledger.lastAuditedSha
   const reachable = isReachable(o.repo, lastAuditedSha)
@@ -252,11 +263,11 @@ async function evaluateGate(o: GateOpts): Promise<Json> {
     reachable &&
     (delta.nonTestCommits ?? 0) < o.minCommits &&
     (delta.nonTestChangedLoc ?? 0) < o.minLoc
-  if (below) return { action: 'YIELD', reason: 'below_threshold', ...gateFacts }
+  if (below) return { action: 'YIELD', reason: 'below_threshold', ...gateFacts, classFlushAlerts }
   let signals: Json = {}
   if (o.poolCheck) {
     const { reason, ...rest } = await clusterYield(o.poolJson)
-    if (reason) return { action: 'YIELD', reason, ...gateFacts, ...rest }
+    if (reason) return { action: 'YIELD', reason, ...gateFacts, ...rest, classFlushAlerts }
     signals = rest
   }
   return {
@@ -266,6 +277,7 @@ async function evaluateGate(o: GateOpts): Promise<Json> {
     ...bugHunt.activeLeases(o.repo),
     recommendedLenses: SHIFT_LEFT_LENSES,
     ...bugHunt.fingerprintsByStatus(ledger),
+    classFlushAlerts,
     ledger: o.ledgerPath,
   }
 }

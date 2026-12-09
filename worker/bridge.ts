@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, readFile, rm, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, extname, join, posix as posixPath } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -439,6 +439,34 @@ function resolveVerifyRpcPath(override: string | undefined, envVal: string | und
   return override
 }
 
+const maxProofResultBytes = 1024 * 1024
+
+/**
+ * The script's proof document. A missing file stays `null` (the script never returned); an oversized, unreadable, or
+ * non-JSON file becomes a typed code-shaped rejection (`rejectedBy`) so the host never misblames it as `claims`.
+ */
+async function readProofResultFile(path: string): Promise<unknown> {
+  const reject = (code: 'proof_result_oversized' | 'proof_result_unreadable' | 'proof_result_unparseable', why: string) =>
+    ({ error: `${code}: ${why}`, rejectedBy: code, evidence: { missingEvidence: ['parseable_proof_result'] } })
+  let raw: string
+  try {
+    // Size is checked before the read so an oversized file is never buffered into worker memory.
+    const { size } = await stat(path)
+    if (size > maxProofResultBytes) {
+      return reject('proof_result_oversized', `proof result is ${size} bytes (limit ${maxProofResultBytes}).`)
+    }
+    raw = await readFile(path, 'utf8')
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    return code === 'ENOENT' ? null : reject('proof_result_unreadable', `proof result file read failed (${code ?? 'unknown'}).`)
+  }
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return reject('proof_result_unparseable', `proof result (${Buffer.byteLength(raw)} bytes) is not valid JSON.`)
+  }
+}
+
 export async function runVerifyScript(req: VerifyScriptRequest): Promise<VerifyScriptResult> {
   if (req.runtime !== 'ts') {
     throw new Error(`Unsupported verification runtime: ${String(req.runtime)}. kovo_verify supports TypeScript only (runtime='ts').`)
@@ -479,17 +507,10 @@ export async function runVerifyScript(req: VerifyScriptRequest): Promise<VerifyS
         KOVO_PROOF_RESULT_FILE: resultPath,
       },
     })
-    let result: unknown = null
-    try {
-      const raw = await readFile(resultPath, 'utf8')
-      if (Buffer.byteLength(raw) <= 1024 * 1024) result = JSON.parse(raw)
-    } catch {
-      result = null
-    }
     return {
       runtime: 'ts',
       exitCode: res.exitCode,
-      result,
+      result: await readProofResultFile(resultPath),
       stdout: secretMask(res.stdout).slice(0, maxOutputBytes),
       stderr: secretMask(res.stderr).slice(0, maxOutputBytes),
       durationMs: res.durationMs,

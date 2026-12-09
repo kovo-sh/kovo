@@ -24,6 +24,7 @@ import {
   assembleOobCustodyFromTrace,
   hostOobCollectorFromBroker,
   type HostOobBrokerView,
+  oobProbeReadbackOf,
   type OobReadbackBodies,
 } from './support/oob-custody-assembly.ts'
 import { dispatchNonAuthzCustody } from '../inline/non-authz-dispatch.ts'
@@ -39,7 +40,10 @@ import {
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 
 // kovo-cap: physical:PROVE_OOB_DRAIN_MS — wall-clock a settling OOB round waits for an async broker callback.
-export const PROVE_OOB_DRAIN_MS = 3_000
+// Mirrors the kernel `oob_custody` fallback grace (a callback up to 15s after the probe still confirms there), so the
+// host never drops a slow callback the kernel would accept; the drain returns as soon as every carried live token has
+// called back, so a fast target settles without waiting the window out.
+export const PROVE_OOB_DRAIN_MS = 15_000
 /** Broker poll interval while draining (the broker records callbacks in memory; polling is a local read). */
 const PROVE_OOB_POLL_INTERVAL_MS = 25
 /** Kernel `oob_custody` classes; a route mode outside this set is relayed to the kernel unchanged (it rejects). */
@@ -119,7 +123,7 @@ function observedCallbacks(
   )
 }
 
-/** Poll until any token has a confirming-protocol callback, the deadline passes, or `signal` aborts. */
+/** Poll until EVERY token has a confirming-protocol callback, the deadline passes, or `signal` aborts. */
 async function drainBrokerCallbacks(
   broker: HostOobBrokerView,
   runId: string,
@@ -128,7 +132,8 @@ async function drainBrokerCallbacks(
 ): Promise<readonly ProveOobCallback[]> {
   for (;;) {
     const seen = observedCallbacks(broker, runId, tokens)
-    if (seen.some(c => CONFIRMING_PROTOCOLS.has(c.protocol))) return seen
+    const called = new Set(seen.filter(c => CONFIRMING_PROTOCOLS.has(c.protocol)).map(c => c.token))
+    if (tokens.every(t => called.has(t))) return seen
     if (bound.signal.aborted || Date.now() >= bound.deadlineMs) return seen
     await new Promise<void>(resolve => {
       const t = setTimeout(done, PROVE_OOB_POLL_INTERVAL_MS)
@@ -244,20 +249,27 @@ function afterReadBodies(
 ): OobReadbackBodies {
   const readbacks = new Set(readbackRefs)
   const planes = facts.flatMap(requestPlanes)
-  const probe: string[] = []
-  const control: string[] = []
-  let arm: string[] | null = null
+  const probe: Readonly<HostExchangeFact>[] = []
+  const control: Readonly<HostExchangeFact>[] = []
+  let arm: Readonly<HostExchangeFact>[] | null = null
   for (const f of facts) {
     if (f.exchangeId === probeId) arm = probe
     else if (controlId !== undefined && f.exchangeId === controlId) arm = control
-    else if (arm && readbacks.has(f.exchangeId) && f.rawResponseBody)
-      arm.push(scrubRelayedHex(f.rawResponseBody, planes))
+    else if (arm && readbacks.has(f.exchangeId) && f.rawResponseBody) arm.push(f)
   }
+  const bodies = (fs: readonly Readonly<HostExchangeFact>[]): string =>
+    fs.map(f => scrubRelayedHex(f.rawResponseBody ?? '', planes)).join('\n')
   return {
-    probeReadbackBody: probe.length > 0 ? probe.join('\n') : null,
-    controlReadbackBody: control.length > 0 ? control.join('\n') : null,
+    probeReadback: oobProbeReadbackOf(probe, bodies(probe)),
+    controlReadbackBody: control.length > 0 ? bodies(control) : null,
   }
 }
+
+/** Live mints whose token rides a request plane of `fact` (lowercased, as `requestPlanes` lowercases). */
+const carriedMints = (
+  live: readonly ProveOobMint[],
+  fact: Readonly<HostExchangeFact>,
+): ProveOobMint[] => live.filter(m => requestPlanes(fact).some(v => v.includes(m.token)))
 
 /** Wait only within the already-running OOB drain window; the broker keeps recording inert-token callbacks. */
 async function waitWithinDrain(ms: number, signal: AbortSignal): Promise<void> {
@@ -316,14 +328,16 @@ export async function attestRoundOobCustody(args: {
     }
   }
   if (!factLog || live.length === 0) return NO_OOB_ATTESTATION
+  const facts = factLog.orderedExchanges(args.recordedRefs)
+  // Drain every live token the round actually sent (a minted-but-unsent token never calls back); none sent => all.
+  const sent = live.filter(m => facts.some(f => carriedMints([m], f).length > 0))
   const drainSignal = AbortSignal.timeout(PROVE_OOB_DRAIN_MS)
   const drainDeadlineMs = Date.now() + PROVE_OOB_DRAIN_MS
   const callbacks = await port.drainOobEvents(
-    live.map(m => m.token),
+    (sent.length > 0 ? sent : live).map(m => m.token),
     { deadlineMs: drainDeadlineMs, signal: drainSignal },
   )
   args.onCounter?.(`coding_prove.oob.drain_${callbacks.length > 0 ? 'hit' : 'silent'}`)
-  const facts = factLog.orderedExchanges(args.recordedRefs)
   const vulnClass = args.mode ?? OOB_CUSTODY_DEFAULT_CLASS
   const assemble = (readbackBodies?: OobReadbackBodies) => {
     const { request } = assembleOobCustodyFromTrace(
@@ -361,9 +375,10 @@ export async function attestRoundOobCustody(args: {
           .filter(h => CONFIRMING_PROTOCOLS.has(h.protocol) && h.receivedAtMs >= probe.startedAtMs)
           .map(h => h.receivedAtMs),
       )
-      if (Number.isFinite(hitAt)) {
-        const remainingMs = hitAt - probe.startedAtMs - (ctrl.observedUntilMs - ctrl.startedAtMs)
-        await waitWithinDrain(Math.min(remainingMs + 5, drainDeadlineMs - Date.now()), drainSignal)
+      const remainingMs = hitAt - probe.startedAtMs - (ctrl.observedUntilMs - ctrl.startedAtMs)
+      // Only wait when the control watch can still cover the callback latency before the drain deadline.
+      if (Number.isFinite(hitAt) && remainingMs + 5 <= drainDeadlineMs - Date.now()) {
+        await waitWithinDrain(remainingMs + 5, drainSignal)
         settled = settle()
       }
     }
@@ -401,16 +416,17 @@ export async function attestRoundOobCustody(args: {
   }
   const carrier = facts.find(f => f.exchangeId === verdict.witnessId)
   const sentAt = carrier ? factStartMs(carrier) : Number.NaN
-  const carried = carrier
-    ? live.filter(m =>
-        [
-          carrier.pathAndQuery,
-          ...Object.values(carrier.requestHeaders),
-          carrier.rawRequestBody ?? '',
-        ].some(v => v.toLowerCase().includes(m.token)),
-      )
-    : []
-  const hit = callbacks
+  const carried = carrier ? carriedMints(live, carrier) : []
+  // One fresh read (deadline already passed) of the kernel-selected carrier's tokens: the pre-settlement drain
+  // snapshot may predate its callback when the round minted several live canaries.
+  const carrierCallbacks =
+    carried.length > 0
+      ? await port.drainOobEvents(
+          carried.map(m => m.token),
+          { deadlineMs: 0, signal: drainSignal },
+        )
+      : []
+  const hit = carrierCallbacks
     .filter(c => CONFIRMING_PROTOCOLS.has(c.protocol) && carried.some(m => m.token === c.token))
     .filter(c => !Number.isFinite(sentAt) || c.receivedAtMs >= sentAt)
     .sort((a, b) => a.receivedAtMs - b.receivedAtMs)[0]

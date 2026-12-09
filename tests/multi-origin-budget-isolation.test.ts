@@ -102,13 +102,16 @@ describe('multi-origin pre-dial wire budget isolation', () => {
     runAllRunDisposers(runId)
   })
 
-  it('quarantines on a sustained latency EWMA and a fast completion resets the timeout streak', () => {
+  it('a sustained latency EWMA is slow telemetry (never a quarantine) and a fast completion resets the timeout streak', () => {
     let t = 0
     const breaker = new OriginBudgetBreaker({ tarpitThresholdMs: 1_000, tarpitConsecutiveTimeouts: 3, now: () => t })
     const slow = 'https://slow.lab', fast = 'https://fast.lab'
-    for (let i = 0; i < 2; i += 1) assert.equal(breaker.recordLatency(slow, 5_000).newlyQuarantined, false)
-    assert.equal(breaker.recordLatency(slow, 5_000).newlyQuarantined, true)
-    assert.deepEqual(breaker.tryAcquireWirePermit(slow), { ok: false, reason: 'origin_quarantined', firstDenial: false })
+    for (let i = 0; i < 5; i += 1) assert.equal(breaker.recordLatency(slow, 5_000).newlyQuarantined, false)
+    assert.equal(breaker.isQuarantined(slow), false, 'slow-but-completed dials are proof of life')
+    assert.equal(breaker.tryAcquireWirePermit(slow).ok, true)
+    const slowSnap = breaker.snapshot().find(row => row.origin === slow)
+    assert.equal(slowSnap?.slow, true)
+    assert.equal(slowSnap?.quarantined, false)
 
     breaker.recordTimeout(fast); breaker.recordTimeout(fast)
     t += 100

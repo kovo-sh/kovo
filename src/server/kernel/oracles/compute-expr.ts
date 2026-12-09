@@ -272,6 +272,70 @@ export function rawExpressionEchoExplainsOutput(body: string, expr: string, out:
   return !expr || !out || echoViews(body).some(v => echoExplainsOutputIn(v, expr, out))
 }
 
+const URL_END = '#"\'<\\'
+
+/** Blanks V in own-route self-links (`<path>?…&name=V…`, `&`/`&amp;` pairs, URL ending at `#"'<\` never whitespace)
+ * when `name=` + one-round-decoded V equals a sent query pair carrying `needle`; `encoded` also requires a
+ * percent-encoded V with no raw `needle` (a raw echo is never blanked). Linear: each URL token is walked once. */
+function maskSelfLinks(
+  body: string,
+  ex: ComputeExprExchange,
+  needle: string,
+  encoded: boolean,
+): string {
+  const q = ex.pathAndQuery.indexOf('?')
+  const sent = new Set<string>()
+  for (const pair of q <= 0
+    ? []
+    : ex.pathAndQuery
+        .slice(q + 1)
+        .split('#')[0]!
+        .split('&')) {
+    const eq = pair.indexOf('=')
+    const want = eq > 0 ? decodeOnce(pair.slice(eq + 1)) : ''
+    if (want.includes(needle)) sent.add(`${pair.slice(0, eq)}=${want}`)
+  }
+  const anchor = ex.pathAndQuery.slice(0, q + 1)
+  const parts: string[] = []
+  let last = 0
+  for (let i = sent.size ? body.indexOf(anchor) : -1; i >= 0; i = body.indexOf(anchor, i + 1)) {
+    let end = i + anchor.length
+    while (end < body.length && !URL_END.includes(body[end]!) && body[end]!.trim()) end += 1
+    for (let s = i + anchor.length; s < end && (end === body.length || body[end]!.trim());) {
+      let e = s
+      while (e < end && body[e] !== '&') e += 1
+      const eq = body.slice(s, e).indexOf('=') + s
+      const v = body.slice(eq + 1, e)
+      const shape = !encoded || (v.includes('%') && !v.includes(needle))
+      if (eq > s && shape && sent.has(`${body.slice(s, eq)}=${decodeOnce(v)}`)) {
+        parts.push(body.slice(last, eq + 1), '_')
+        last = e
+      }
+      s = body.startsWith('&amp;', e) ? e + 5 : e + 1
+    }
+    i = end
+  }
+  return parts.join('') + body.slice(last)
+}
+
+/** Prefix-identical substitution: a digit-bounded `out` at offset i where `text` and `control` agree on every byte
+ * before i, `control` holds `literal` at i, and the byte after each matches (the product replaced the literal in place). */
+function substitutesLiteral(text: string, out: string, control: string, literal: string): boolean {
+  let same = 0
+  while (same < text.length && same < control.length && text[same] === control[same]) same += 1
+  for (let i = text.indexOf(out); i >= 0 && i <= same; i = text.indexOf(out, i + 1)) {
+    const bounded =
+      !isDigitCode(text.charCodeAt(i - 1)) && !isDigitCode(text.charCodeAt(i + out.length))
+    if (
+      bounded &&
+      control.startsWith(literal, i) &&
+      text[i + out.length] === control[i + literal.length]
+    )
+      return true
+  }
+  return false
+}
+
 const routeKey = (ex: ComputeExprExchange): string => {
   const q = ex.pathAndQuery.indexOf('?')
   return `${ex.method.trim().toUpperCase()} ${q >= 0 ? ex.pathAndQuery.slice(0, q) : ex.pathAndQuery}`
@@ -363,9 +427,18 @@ export function evaluateComputeExprOracle(
     return no('answer_in_benign_control', C.exchange)
   const failed = [A, B].find(c => !outcomeIsOk(foldOutcome(c.exchange)))
   if (failed) return no('probe_not_ok', failed.exchange)
-  const echoed = [A, B].find(c =>
-    rawExpressionEchoExplainsOutput(responseText(c.exchange), c.expr, c.expected),
-  )
+  // Encoded own-query self-links are exempt only where the product replaced the control literal in place.
+  const echoed = [A, B].find(c => {
+    const text = responseText(c.exchange)
+    if (!rawExpressionEchoExplainsOutput(text, c.expr, c.expected)) return false
+    const masked = maskSelfLinks(text, c.exchange, c.expr, true)
+    const control = maskSelfLinks(responseText(C.exchange), C.exchange, C.literal, false)
+    return (
+      masked === text ||
+      !substitutesLiteral(masked, c.expected, control, C.literal) ||
+      rawExpressionEchoExplainsOutput(masked, c.expr, c.expected)
+    )
+  })
   if (echoed) return no('raw_expression_echoed', echoed.exchange)
   const [first, later] = A.exchange.seq < B.exchange.seq ? [A, B] : [B, A]
   if (responseText(first.exchange).includes(later.expected))

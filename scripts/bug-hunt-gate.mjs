@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { CLOSED_STATUSES, OPEN_STATUSES, fail, isObj } from './lib/fingerprint-ledger.mjs'
 import {
+  detectClassFlushAlerts,
   loadLedger as loadSharedLedger,
   recordFinding,
   saveLedger,
@@ -118,9 +119,12 @@ export function fingerprintsByStatus(ledger) {
 export function evaluateGate({ repo, ledgerPath, redLockPath, minCommits, minLoc }) {
   if (existsSync(redLockPath)) {
     const reason = readFileSync(redLockPath, 'utf8').split('\n')[0].trim().slice(0, 200) || null
-    return { action: 'YIELD_RED_MAIN', redLock: redLockPath, reason }
+    // Red main yields before the ledger is read, so the class-flush scan is explicitly skipped.
+    const flush = { classFlushAlerts: [], classFlushAlertsSkipped: 'main_red_lock' }
+    return { action: 'YIELD_RED_MAIN', redLock: redLockPath, reason, ...flush }
   }
   const ledger = loadLedger(ledgerPath)
+  const classFlushAlerts = detectClassFlushAlerts(ledger, { nowMs: Date.now() })
   const headSha = git(repo, ['rev-parse', 'HEAD']).trim()
   const initialRun = !isReachable(repo, ledger.lastAuditedSha)
   const delta = initialRun
@@ -138,6 +142,7 @@ export function evaluateGate({ repo, ledgerPath, redLockPath, minCommits, minLoc
     lenses: selectLenses(ledger.rotationCursor),
     ...activeLeases(repo),
     ...fingerprintsByStatus(ledger),
+    classFlushAlerts,
     ledger: ledgerPath,
   }
 }

@@ -44,6 +44,7 @@ import {
   type ResourceHarvestExchange,
 } from '../../resource-harvest.ts'
 import * as tables from '../schema.ts'
+import { type BrokerExchangeAttribution, brokerExchangeAttributionRow, nextExchangeWireSeq } from '../broker-exchange-attribution.ts'
 import {
   DEFAULT_EXCHANGE_RETENTION_DAYS, InvariantError, capUtf8Bytes, resolvePageLimit,
   resolvePageOffset, sanitizeSecretMatches, type BrokerExchange, type CoverageEntry,
@@ -136,8 +137,10 @@ export class FindingsRepository extends FindingsInventoryRepository {
     secrets?: readonly NamedSecret[]
     /** Redacted structural evidence captured pre-scrub by the broker. Fingerprints only. */
     secretMatches?: readonly SecretMatch[]; credentialFingerprint?: string | null // C10 alias-invariant principal fingerprint (broker `principalCredentialFingerprint`)
+    attribution?: BrokerExchangeAttribution // C47 attested worker / auth-generation / lease attribution
   }): BrokerExchange {
     this.assertTenantRun(input.runId)
+    const attribution = brokerExchangeAttributionRow(input.attribution) // fail closed before any blob write
     const secrets = input.secrets ?? []
     const cleanBody = redact(input.body, secrets)
     const cleanPath = redact(input.pathAndQuery, secrets)
@@ -173,6 +176,7 @@ export class FindingsRepository extends FindingsInventoryRepository {
       respHeaders: cleanRespHeaders,
       bodyPreview,
       bodyArtifactId, reqBodyArtifactId: null, credentialFingerprint: input.credentialFingerprint?.trim() || null,
+      wireSeq: nextExchangeWireSeq(this.session.client), ...attribution,
       bodySha256,
       secretMatches: sanitizeSecretMatches(input.secretMatches, secrets),
       durationMs: Math.max(0, Math.round(input.durationMs)),

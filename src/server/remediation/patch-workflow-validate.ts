@@ -386,9 +386,8 @@ export async function verifyPatchApplicability(params: {
       ...(syntaxError
         ? { error: syntaxError }
         : repoExec?.status === 'failed'
-          ? {
-              error: `Repo tests failed on the patched copy (exit ${repoExec.exitCode ?? 'timeout'}).`,
-            }
+          ? // `failed` always carries a real exit code: timeout/abort is `toolchain_unavailable` (no verdict on the patch).
+            { error: `Repo tests failed on the patched copy (exit ${repoExec.exitCode}).` }
           : {}),
     }
   } catch (err) {

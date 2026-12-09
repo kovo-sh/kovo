@@ -59,11 +59,11 @@ describe('micro-exercise registry', () => {
     assert.throws(() => selectExercises(['ex2', 'ex2']), /selected twice/)
   })
 
-  it('registers all 22 exercises (ex1..ex22) once each and the runner registry discovers exactly them', () => {
-    const keys = Array.from({ length: 22 }, (_, i) => `ex${i + 1}`)
+  it('registers all 25 exercises (ex1..ex25) once each and the runner registry discovers exactly them', () => {
+    const keys = Array.from({ length: 25 }, (_, i) => `ex${i + 1}`)
     assert.deepEqual(ALL_MICRO_EXERCISES.map(exerciseKey), keys)
-    assert.equal(new Set(ALL_MICRO_EXERCISES.map(e => e.id)).size, 22)
-    assert.equal(new Set(ALL_MICRO_EXERCISES.map(e => e.appName)).size, 22)
+    assert.equal(new Set(ALL_MICRO_EXERCISES.map(e => e.id)).size, 25)
+    assert.equal(new Set(ALL_MICRO_EXERCISES.map(e => e.appName)).size, 25)
     assert.deepEqual(
       EXERCISE_REGISTRY.map(e => e.id),
       ALL_MICRO_EXERCISES.map(e => e.id),

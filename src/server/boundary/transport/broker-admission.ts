@@ -16,10 +16,7 @@ import {
   TARGET_LOAD_POLICY_DEFAULTS,
   type TargetClass,
 } from '../../target-load-policy.ts'
-import {
-  isErrorInducingProbe,
-  resolveProbeInduced5xxThreshold,
-} from './breaker-status-exemptions.ts'
+import { isApplicationErrorStatus } from './breaker-status-exemptions.ts'
 import {
   type AdmissionDecision,
   type AdmissionRequest,
@@ -93,7 +90,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       routeTemplate?: RouteScope
       headers?: IncomingHttpHeaders
       configuredRps?: number
-      /** Present on active probe traffic; error-inducing classes are excluded from breaker trips. */
+      /** Present on active probe traffic (exchange telemetry); breaker exemptions are status-based, never class-based. */
       probeClass?: string | undefined
       runId?: string | null
       targetClass?: TargetClass
@@ -180,39 +177,12 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       return
     }
 
-    // Only plain 500/501 responses from error-inducing probes are treated as bounded target
-    // evidence — NEVER origin-down statuses (502–504, 520–526) or transport failures. Enforce a
-    // bounded per-window cap so sustained 500/501 storms still open the route breaker.
-    if (
-      statusClass === 'transient' &&
-      PROBE_INDUCED_EXEMPT_HTTP_STATUSES.has(status) &&
-      isErrorInducingProbe(meta?.probeClass)
-    ) {
-      const scope = meta?.routeTemplate ?? routeTemplateForPath('/')
-      const key = routeCircuitKey(origin, scope)
-      const existingRoute = this.routeCircuits.get(key)
-      const probeInducedThreshold = resolveProbeInduced5xxThreshold(threshold5xx)
+    // Plain 500/501 are application-level evidence (differential/error probing provokes them by design), never an
+    // availability signal: they are accounted, but never trip a route or origin breaker — so recording one can never
+    // throw `BrokerCircuitOpen` mid-capture and discard the response, nor block sibling clean/control arms. Only
+    // origin-down gateway/edge statuses (above), 429 storms, and transport failures trip protection.
+    if (isApplicationErrorStatus(status)) {
       state.probeInduced5xx.push(now)
-      if (existingRoute?.halfOpen || state.probeInduced5xx.length >= probeInducedThreshold) {
-        const route = existingRoute ?? {
-          failures: [],
-          cooldownMs: this.cooldownMs(1),
-          halfOpen: false,
-          consecutiveOpens: 0,
-        }
-        if (!existingRoute) this.routeCircuits.set(key, route)
-        const used = state.probeInduced5xx.length
-        this.openRouteCircuit(
-          origin,
-          scope,
-          route,
-          status,
-          audit,
-          { runId: meta?.runId ?? null, targetClass, storage: meta?.storage },
-          sec =>
-            `exceeded probe-induced 5xx budget (${used}/${probeInducedThreshold} within ${Math.round(windowMs / 1000)}s); cooling down ${sec}s (half-open).`,
-        )
-      }
       return
     }
 
