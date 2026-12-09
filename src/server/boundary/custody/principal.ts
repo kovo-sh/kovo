@@ -95,7 +95,9 @@ function hasTokenEntropy(rawValue: string, minLen = 8, minBits = 1.8): boolean {
   }
   return bits >= minBits
 }
-function resolvePrivilegeClass(handle: string, roleLabel: string, explicit?: PersonaPrivilege | null, tenantRef?: string | null): PersonaPrivilegeClassification {
+export function resolvePrivilegeClass(
+  handle: string, roleLabel: string, explicit?: PersonaPrivilege | null, tenantRef?: string | null,
+): PersonaPrivilegeClassification {
   const inferred = classifyPersonaPrivilege(handle, roleLabel, {
     ...(explicit !== undefined ? { privilege: explicit } : {}), ...(tenantRef !== undefined ? { tenantRef } : {}),
   }), mapped = explicit ? EXPLICIT_PRIVILEGE_RANK[explicit] : undefined

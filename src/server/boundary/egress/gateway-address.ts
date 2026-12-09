@@ -51,7 +51,7 @@ export function classifyDetailedAddress(address: string): DetailedAddressClass {
       return 'private'
     }
     if (range === 'unicast') {
-      // For IPv6, restrict `public` to global unicast `2000::/3` (matching broker.ts:isPublicAddress).
+      // For IPv6, restrict `public` to global unicast `2000::/3` (matching `EgressGateway.isPublicIpAddress`).
       if (ip.kind() === 'ipv4' || (ip.toByteArray()[0] ?? 0) >> 5 === 1) {
         return 'public'
       }

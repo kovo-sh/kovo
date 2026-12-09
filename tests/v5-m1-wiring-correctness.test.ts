@@ -23,7 +23,6 @@ import { declarativeReplaySpecSchema } from '../src/replay-spec.ts'
 import { routeStepToSpecialist } from '../src/server/runtime/agent/agent-session.ts'
 import {
   CanaryBroker,
-  resetSecondOrderSurfaceTracking,
   scanSecondOrderMarkers,
 } from '../src/server/boundary/transport/canary-broker.ts'
 import {
@@ -255,7 +254,6 @@ function countSecondOrderSurfaceFacts(storage: Store, runId: string, marker: str
 }
 
 test('M1.2: minted second-order canaries survive self-echo and keep tracking later surfaces', async (t) => {
-  resetSecondOrderSurfaceTracking()
   const storage = makeStore(t)
   const { runId, worker } = await seedRunWithWorker(storage)
   const broker = new CanaryBroker({ storage })

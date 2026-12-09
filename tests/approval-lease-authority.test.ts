@@ -435,6 +435,7 @@ test('R3-03 Step 3: buildWorkerApprovalRequestFacts aligns mutation classificati
     pathAndQuery: '/api/comments',
     personaHandle: 'alice',
     bodyPreview: '{"text":"benign"}',
+    mutationKind: 'http_mutation',
   })
   assert.equal(benignFacts.hostFloor, 'low')
   const normalizedEval = await evaluateTier3Approval({

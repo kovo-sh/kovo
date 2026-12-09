@@ -20,7 +20,7 @@ import {
   SEAL_FIELD_NOT_FOUND_ERROR,
   SEAL_REGEX_RETIRED_ERROR,
 } from '../src/server/boundary/custody/derived.ts'
-import { createEgressSanitizer, EgressSanitizer, redactSecrets, sanitizeHttpHeaders } from '../src/server/boundary/egress/sanitizer.ts'
+import { createEgressSanitizer, EgressSanitizer, redactSecrets } from '../src/server/boundary/egress/sanitizer.ts'
 import { personaSecrets, type ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { redactExactSecrets, sanitizeProviderValue } from '../src/server/runtime/llm/provider-stream.ts'
 import { type NamedSecret, redact, redactHeaders } from '../src/server/redact.ts'
@@ -558,7 +558,7 @@ describe('typed egress boundary, capability seal, and opaque handles', () => {
       'X-Visible': 'keep-me',
     }
     const h1Stripped = redactHeaders(sampleHeaders, secrets)
-    const egressStripped = sanitizeHttpHeaders(sampleHeaders, secrets)
+    const egressStripped = createEgressSanitizer({ secrets }).sanitizeHttpHeaders(sampleHeaders)
     assert.deepEqual(h1Stripped, egressStripped, 'HTTP/1 redactHeaders and EgressSanitizer.sanitizeHttpHeaders must agree identically')
     for (const k of ['Authorization', 'Cookie', 'Set-Cookie', 'X-Auth-Token', 'X-API-Key', 'Proxy-Authorization', 'X-CSRF-Token', 'X-Session-Token']) {
       assert.equal(egressStripped[k], '[redacted]', `${k} must be stripped to [redacted]`)
