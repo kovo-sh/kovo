@@ -77,7 +77,7 @@ import {
 } from './gen-kernel-manifest.ts'
 
 /**
- * @deprecated Historical R3-05 snapshot of the original 20-file kernel set, kept ONLY as a frozen
+ * @deprecated Historical R3-05 snapshot of the original kernel set (verify/floor since deleted), kept ONLY as a frozen
  * export for legacy assertions. It is NEVER consulted for membership: `scripts/kernel-manifest.json`
  * is the single fail-closed source (W0-B).
  */
@@ -88,8 +88,6 @@ export const FALLBACK_CONFIRMATION_KERNEL_FILES: readonly string[] = Object.free
   'src/server/composite-receipt.ts',
   'src/server/composite-terminal.ts',
   'src/server/verify/inline/exec-verify.ts',
-  'src/server/verify/floor/floor-recipe-engine.ts',
-  'src/server/verify/floor/floor-recipes.ts',
   'src/server/host-fact-log.ts',
   'src/server/oracle-invariants.ts',
   'src/server/proof-receipt.ts',

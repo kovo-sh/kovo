@@ -77,7 +77,7 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
    *     - passes when proper `Verdict-flip:` / `Kernel-change:` + `Reviewed-by:` trailers exist.
    *  2. `scripts/check-kernel-review.ts`:
    *     - passes cleanly on non-kernel diffs;
-   *     - loads `scripts/kernel-manifest.json` when present and falls back to the 20-file kernel set;
+   *     - loads `scripts/kernel-manifest.json` when present and falls back to the 18-file kernel set;
    *     - rejects kernel diffs missing `Reviewed-by:`, citing a placeholder / non-concrete
    *       reviewer model ID, or citing a missing / non-rejecting (TP) bypass corpus case;
    *     - passes when a concrete `Reviewed-by:` (same-family fresh session allowed, e.g.
@@ -298,8 +298,8 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
   // ============================================================================
 
   test('R3-05.3: check-kernel-review passes on non-kernel diffs, enforces concrete reviewer (same-family fresh session allowed) + rejecting FP bypass case, and honors Expedited-kernel-fix override', (t) => {
-    // Confirm 20-file canonical fallback list includes the R3-04 additions.
-    assert.equal(FALLBACK_CONFIRMATION_KERNEL_FILES.length, 20)
+    // Confirm 18-file canonical fallback list includes the R3-04 additions.
+    assert.equal(FALLBACK_CONFIRMATION_KERNEL_FILES.length, 18)
     assert.ok(FALLBACK_CONFIRMATION_KERNEL_FILES.includes('src/server/terminal-oracle-registry.ts'))
     assert.ok(FALLBACK_CONFIRMATION_KERNEL_FILES.includes('src/server/verify-prove-handlers.ts'))
     assert.ok(FALLBACK_CONFIRMATION_KERNEL_FILES.includes('src/server/composite-autodag.ts'))
@@ -1067,7 +1067,7 @@ describe('R3-10 function-growth, fix-provenance and AST-clone ratchets', () => {
   // ---------------------------------------------------------------------------
 
   test('R3-10 Step 2: check-fix-provenance enforces resolvable Fixes: on kernel & audit commits and supports kernel-manifest.json', t => {
-    assert.equal(FALLBACK_CONFIRMATION_KERNEL_FILES.length, 20)
+    assert.equal(FALLBACK_CONFIRMATION_KERNEL_FILES.length, 18)
 
     const repo = makeTempDir(t, 'kovo-r3-10-prov-')
     initTempGitRepo(repo)

@@ -4,7 +4,7 @@
  *
  * Inspects each commit in `--base <ref>..HEAD` (or `HEAD` when `--head` / default) and verifies
  * that every commit touching a confirmation-kernel file (loaded from `scripts/kernel-manifest.json`
- * when present, falling back to the canonical 20-file confirmation-kernel set) OR whose subject
+ * when present, falling back to the canonical 18-file confirmation-kernel set) OR whose subject
  * references an audit finding / roadmap ID (`R[1-4]-[CHML]-`, `R[2-3]-\d+`) carries at least one
  * `Fixes: <ID>` trailer whose `<ID>` resolves in `plans/*.md`.
  *
@@ -35,7 +35,7 @@ import {
   verifyCosmeticKernelDiff,
 } from './lib/kernel-cosmetic-ast.ts'
 
-/** Canonical 20-file confirmation-kernel fallback set used when `scripts/kernel-manifest.json` is absent. */
+/** Canonical 18-file confirmation-kernel fallback set used when `scripts/kernel-manifest.json` is absent. */
 export const FALLBACK_CONFIRMATION_KERNEL_FILES: readonly string[] = [
   'src/server/verify/script/agent-script-proof.ts',
   'src/server/causal-proof-compiler.ts',
@@ -43,8 +43,6 @@ export const FALLBACK_CONFIRMATION_KERNEL_FILES: readonly string[] = [
   'src/server/composite-receipt.ts',
   'src/server/composite-terminal.ts',
   'src/server/verify/inline/exec-verify.ts',
-  'src/server/verify/floor/floor-recipe-engine.ts',
-  'src/server/verify/floor/floor-recipes.ts',
   'src/server/host-fact-log.ts',
   'src/server/oracle-invariants.ts',
   'src/server/proof-receipt.ts',
@@ -131,7 +129,7 @@ function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-/** Load confirmation-kernel files from `scripts/kernel-manifest.json` if present, else 20-file fallback. */
+/** Load confirmation-kernel files from `scripts/kernel-manifest.json` if present, else 18-file fallback. */
 export function loadConfirmationKernelFiles(
   rootDir: string,
   manifestFile = DEFAULT_KERNEL_MANIFEST_FILE,

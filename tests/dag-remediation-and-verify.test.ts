@@ -65,11 +65,8 @@ describe('remediation/verify DAG inversion', () => {
     }
   })
 
-  test('exec-verify and floor-recipe-engine modules add no orchestration/worker edge', () => {
-    const files = [
-      ...siblings('src/server/verify/inline', 'exec-verify'),
-      ...siblings('src/server/verify/floor', 'floor-recipe-engine'),
-    ]
+  test('exec-verify modules add no orchestration/worker edge (verify/floor deleted)', () => {
+    const files = [...siblings('src/server/verify/inline', 'exec-verify')]
     for (const file of files) {
       const allowed = RESIDUAL_UPWARD_EDGES.get(file) ?? new Set<string>()
       const upward = crossLayerEdges(file).filter(
