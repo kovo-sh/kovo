@@ -10,6 +10,8 @@ import type { z } from 'zod'
 import { personaHandle, type Finding, type HttpMethod } from '../../../domain.ts'
 import { httpChainReplaySpecSchema } from '../../../replay-spec.ts'
 import type { HostCanaryMintRecord, IntraTenantRbacExchange, TenancyCanaryExchange } from '../../kernel/index.ts'
+import { isBenignFieldOnlyPatch } from '../../kernel/oracles/intra-tenant-rbac-helpers.ts'
+import { buildOracleFactGraph } from '../../kernel/oracles/tenancy-visibility.ts'
 import { calibratedConfirmedSeverity } from '../confirmed-finding-copy.ts'
 import { decodeProtocolRequest, decodeProtocolResponse, decodeRequestArgsMeta } from '../../protocol/operation-ir.ts'
 
@@ -18,17 +20,6 @@ const SELF_ID_WORD_RE = /^(?:uid|guid|cuid|ulid|nanoid)$/
 const BASELINE_ID_RE = /^[A-Za-z0-9_.:-]{8,128}$/
 const GENERIC_BASELINE_RE = /^(?:default|example|sample|public|shared|global|system|template|welcome|onboarding|demo|test|null|undefined|0+)$/i
 const PUBLIC_TENANTS: ReadonlySet<string> = new Set(['', 'anon', 'anonymous', 'public', 'unresolved', 'unknown', 'none', 'null'])
-const ROLE_RANK: Readonly<Record<string, number>> = Object.freeze({
-  guest: 0, readonly: 0, viewer: 0, member: 1, user: 1, editor: 2, manager: 2, billing: 2, admin: 3, owner: 4, superadmin: 5,
-})
-const FORBIDDEN_PATCH_KEY_RE =
-  /(?:role|perm|admin|owner|priv|scope|grant|acl|access|capab|rank|level|authority|staff|super|root|entitl|policy|member_?type|group)/i
-const PRIV_WORD_RE =
-  /(?:^|[^a-z])(?:admin|administrator|owner|super_?admin|org_?admin|root|sys_?admin|sysadmin|staff|operator|privileg\w*|role|perm\w*)(?:$|[^a-z])/i
-const SAFE_REQ_HDRS: ReadonlySet<string> = new Set((
-  'authorization cookie content-type content-length accept accept-encoding accept-language host ' +
-  'user-agent origin referer connection cache-control if-match if-none-match x-request-id x-csrf-token x-xsrf-token'
-).split(' '))
 
 export const norm = (s: string | null | undefined): string => (typeof s === 'string' ? s.trim().toLowerCase() : '')
 export const isNamedTenant = (t: string | null | undefined): t is string => {
@@ -381,34 +372,10 @@ export function findAttackerBaselineExchange(
   }
   return undefined
 }
-function decodePlainPatchBody(val: unknown): Record<string, unknown> | null {
-  let raw: unknown = val
-  if (typeof raw === 'string') {
-    const trimmed = raw.trim()
-    if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return null
-    try { raw = JSON.parse(trimmed) } catch { return null }
-  }
-  return raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : null
-}
-const isPrivText = (v: string): boolean => (ROLE_RANK[norm(v)] ?? -1) >= 3 || PRIV_WORD_RE.test(v)
-function hasForbiddenPatch(node: unknown, d = 0): boolean {
-  if (d > 8) return true
-  if (typeof node === 'string') return isPrivText(node)
-  if (!node || typeof node !== 'object') return false
-  if (Array.isArray(node)) return node.some(x => hasForbiddenPatch(x, d + 1))
-  return Object.entries(node as Record<string, unknown>).some(([k, v]) =>
-    FORBIDDEN_PATCH_KEY_RE.test(k) || PRIV_WORD_RE.test(k) || hasForbiddenPatch(v, d + 1))
-}
-/** True iff an exchange is a benign field-only `PATCH` carrying zero role/privilege keys or values. */
+/** True iff an exchange is a benign field-only `PATCH` — the kernel's own predicate on its oracle fact (no second copy). */
 export function isBenignFieldOnlyPatchExchange(ex: IntraTenantRbacExchange): boolean {
-  if (ex.method.toUpperCase() !== 'PATCH') return false
-  const body = decodePlainPatchBody(ex.requestBody)
-  if (!body || hasForbiddenPatch(body)) return false
-  const qPart = (ex.path.split('#')[0] ?? '').split('?')[1] ?? ''
-  const qp: Array<[string, string]> = [...Object.entries(ex.query ?? {}), ...(qPart ? [...new URLSearchParams(qPart)] : [])]
-  if (qp.some(([k, v]) => FORBIDDEN_PATCH_KEY_RE.test(k) || PRIV_WORD_RE.test(k) || isPrivText(v))) return false
-  return !Object.entries(ex.requestHeaders ?? {}).some(([k, v]) =>
-    !SAFE_REQ_HDRS.has(k.toLowerCase()) && (FORBIDDEN_PATCH_KEY_RE.test(k) || PRIV_WORD_RE.test(k) || isPrivText(v)))
+  const fact = ex.method.toUpperCase() === 'PATCH' ? buildOracleFactGraph([ex]).exchanges[0] : undefined
+  return fact !== undefined && isBenignFieldOnlyPatch(ex, fact)
 }
 const BAD_PCT_RE = /%(?![0-9a-fA-F]{2})/
 
