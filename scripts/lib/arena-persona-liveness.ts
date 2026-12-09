@@ -5,13 +5,17 @@
  * headers carry none), next to one anonymous GET of the same URL. The probe URL is `--auth-check-path` (an
  * authenticated "me"/session endpoint of the target) resolved against the cell origin, else the origin itself.
  *
- * Verdicts are structural (no path or body wordlists):
+ * Verdicts are structural (no path or body wordlists). With an explicit authenticated check path:
  *   - `dead / auth_status`        — the credentialed request answered 401 or 403;
  *   - `dead / anonymous_redirect` — it answered a 3xx whose resolved `Location` equals the anonymous request's
  *                                    (the credentials changed nothing: e.g. bounced to the sign-in page);
  *   - `alive`                     — any other answer that differs from the anonymous one (status or `Location`);
  *   - `unverified`                — the answer is identical to anonymous (a public URL) or a 5xx: logged only;
  *   - `unreachable`               — a transport error (target liveness is `runLivenessGuarded`'s verdict): logged.
+ * Without one the probe falls back to the bare origin, whose HTML root routinely redirects every browser caller to
+ * the sign-in page whatever API credential (`Authorization` / API-key header) rides along — so there only an
+ * explicit 401 is `dead / auth_status`; a 403 or an anonymous-identical 3xx is `unverified /
+ * liveness_probe_skipped_no_auth_path` (a non-fatal diagnostic, never a cell abort).
  * Any dead persona fails the cell fast (`stopReason: persona_auth_dead`, `cellFailed`) before any engine or LLM
  * call; with `--persona-refresh-hook` configured the hook runs once per cell (`KOVO_ARENA_DEAD_PERSONAS` = dead
  * handles), personas are reloaded, and the probe is repeated. Reports carry persona handles + HTTP status only.
@@ -51,9 +55,17 @@ type PersonaAuthVerdict =
       readonly kind: 'unverified'
       readonly persona: string
       readonly status: number
-      readonly reason: 'matches_anonymous' | 'server_error'
+      readonly reason: 'matches_anonymous' | 'server_error' | typeof NO_AUTH_PATH_DIAGNOSTIC
     }
   | { readonly kind: 'unreachable'; readonly persona: string; readonly error: string }
+
+/** Diagnostic of a bare-origin probe whose answer cannot attest a dead session (no explicit check path). */
+const NO_AUTH_PATH_DIAGNOSTIC = 'liveness_probe_skipped_no_auth_path'
+
+/** Where the probe went: an operator-declared authenticated check path, or the bare origin fallback. */
+type ProbeTarget =
+  | { readonly kind: 'auth_check_path'; readonly url: string }
+  | { readonly kind: 'origin_fallback'; readonly url: string }
 
 type DeadVerdict = Extract<PersonaAuthVerdict, { readonly kind: 'dead' }>
 
@@ -103,19 +115,23 @@ async function probe(url: string, headers: Record<string, string>): Promise<Prob
 /** Classify one credentialed answer against the anonymous answer to the same URL (see module doc). */
 function classifyPersonaAuth(
   persona: string,
+  target: ProbeTarget['kind'],
   authed: ProbeAnswer,
   anonymous: ProbeAnswer,
 ): PersonaAuthVerdict {
   if (authed.kind === 'transport_error')
     return { kind: 'unreachable', persona, error: authed.error }
   const { status } = authed
-  if (status === 401 || status === 403)
+  const declared = target === 'auth_check_path'
+  if (status === 401 || (declared && status === 403))
     return { kind: 'dead', persona, status, reason: 'auth_status' }
   if (status >= 500) return { kind: 'unverified', persona, status, reason: 'server_error' }
   const sameAsAnonymous =
     anonymous.kind === 'http' &&
     anonymous.status === status &&
     anonymous.location === authed.location
+  if (!declared && (status === 403 || (sameAsAnonymous && status >= 300 && status < 400)))
+    return { kind: 'unverified', persona, status, reason: NO_AUTH_PATH_DIAGNOSTIC }
   if (!sameAsAnonymous) return { kind: 'alive', persona, status }
   return status >= 300 && status < 400
     ? { kind: 'dead', persona, status, reason: 'anonymous_redirect' }
@@ -128,16 +144,19 @@ async function probePersonaAuthLiveness(o: {
   readonly checkPath: string | null
   readonly personas: Readonly<Record<string, RuntimePersonaWire>>
 }): Promise<readonly PersonaAuthVerdict[]> {
-  const url = o.checkPath === null ? o.baseUrl : new URL(o.checkPath, o.baseUrl).href
+  const target: ProbeTarget =
+    o.checkPath === null
+      ? { kind: 'origin_fallback', url: o.baseUrl }
+      : { kind: 'auth_check_path', url: new URL(o.checkPath, o.baseUrl).href }
   const credentialed = Object.entries(o.personas).filter(([, wire]) => isCredentialed(wire))
   if (credentialed.length === 0) return []
-  const anonymous = await probe(url, {})
+  const anonymous = await probe(target.url, {})
   const answers = await Promise.all(
     credentialed.map(
-      async ([id, wire]) => [id, await probe(url, brokerCredentialHeaders(wire))] as const,
+      async ([id, wire]) => [id, await probe(target.url, brokerCredentialHeaders(wire))] as const,
     ),
   )
-  return answers.map(([id, authed]) => classifyPersonaAuth(id, authed, anonymous))
+  return answers.map(([id, authed]) => classifyPersonaAuth(id, target.kind, authed, anonymous))
 }
 
 /** Secret-free log line of one verdict (persona handle, HTTP status, reason / transport error name). */
