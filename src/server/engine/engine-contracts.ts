@@ -52,6 +52,8 @@ export interface EngineHttpResponse {
   readonly exchangeId: string
   readonly headers?: Readonly<Record<string, string>>
   readonly bodyText?: string
+  /** True when the broker cut the body at its response-size cap (live broker transport). */
+  readonly bodyTruncated?: boolean
   readonly stateMutated?: boolean
   readonly crossTenantData?: boolean
   readonly durationMs?: number
