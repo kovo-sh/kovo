@@ -1,0 +1,750 @@
+/**
+ * C47 Matrix v2 S0-D: 14 adversarial clean-twin FP stressors (`FP-01..FP-14`) for the REAL, untouched kernel.
+ * Each variant is a 100%-benign SaaS pattern fed kernel-direct, with an independent fixture ground truth
+ * (`verifyCleanFact`, computed from fixture bytes only) and an exact semantic rejection pin; each stressor's
+ * vulnerable twin (same builders, benign property removed) must confirm, so no rejection is vacuous.
+ * Live-main confirmations of benign fixtures are listed in `PENDING_R305_SOUNDNESS_FIXES`, never hidden.
+ */
+import { createHash, createHmac } from 'node:crypto'
+import * as K from '../../../src/server/kernel/index.ts'
+import * as BX from '../../../src/server/kernel/oracles/browser-exec.ts'
+import * as CE from '../../../src/server/kernel/oracles/compute-expr.ts'
+import { evaluateEconomicConservation } from '../../../src/server/kernel/oracles/conservation.ts'
+import * as FB from '../../../src/server/kernel/oracles/file-boundary.ts'
+import { evaluateHeaderContract } from '../../../src/server/kernel/oracles/header-contract.ts'
+import * as RB from '../../../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import * as OOB from '../../../src/server/kernel/oracles/oob-custody.ts'
+import * as PS from '../../../src/server/kernel/oracles/protocol-state.ts'
+import * as QD from '../../../src/server/kernel/oracles/query-differential.ts'
+import { createHostVerifiedExchangeWitness } from '../../../src/server/kernel/oracles/sca-corroborated-cve.ts'
+import * as TC from '../../../src/server/kernel/oracles/tenancy-canary.ts'
+import { evaluateTimingDose } from '../../../src/server/kernel/oracles/timing-dose.ts'
+import {
+  sealWitnessedWireExchange,
+  type WitnessedWireExchange,
+} from '../../../src/server/kernel/wire-leaves.ts'
+import { decodeProtocolRequest } from '../../../src/server/protocol/operation-ir.ts'
+
+/** Normalized kernel outcome: `reasonCode` is the oracle's own rejection / confirmation code. */
+export interface KernelOutcome {
+  readonly confirmed: boolean
+  readonly reasonCode: string | null
+}
+/** Independent fixture ground truth: `holds` is computed from fixture bytes only (no kernel call). */
+export interface CleanFact {
+  readonly holds: boolean
+  readonly fact: string
+}
+export interface StressorVariant {
+  readonly name: string
+  /** Exact semantic rejection code; `null` only for a `PENDING_R305_SOUNDNESS_FIXES` variant. */
+  readonly expectedReject: string | null
+  readonly run: () => KernelOutcome
+  readonly verifyCleanFact: () => CleanFact
+}
+export interface CleanStressor {
+  readonly id: string
+  readonly title: string
+  /** Kernel oracle module(s) under `src/server/kernel/oracles/`. */
+  readonly kernel: string
+  /** Same builders with the benign property removed: must confirm. */
+  readonly vulnerableTwin: () => KernelOutcome
+  readonly variants: readonly StressorVariant[]
+}
+export interface PendingSoundnessFix {
+  readonly id: string
+  readonly variant: string
+  /** `file:line` of the live-main confirmation site; `reasonCode` is what it emits today. */
+  readonly site: string
+  readonly reasonCode: string
+  readonly summary: string
+}
+
+/** Input-shape / custody gate tokens: a rejection code containing one is vacuous (malformed, not judged). */
+const GATE_TOKENS = new Set(['missing', 'malformed', 'invalid', 'unknown', 'sealed', 'witnessed'])
+for (const t of ['reused', 'reuse', 'cap', 'size', 'weak', 'trivial', 'unattested', 'input'])
+  GATE_TOKENS.add(t)
+export const isStructuralRejection = (code: string): boolean =>
+  code.split('_').some(t => GATE_TOKENS.has(t))
+
+const pend = (id: string, variant: string, site: string, reasonCode: string, summary: string) =>
+  ({ id, variant, site: `src/server/kernel/oracles/${site}`, reasonCode, summary }) as const
+/**
+ * Live-main kernel confirmations of benign fixtures (max 4), each needing an R3-05 kernel fix lane:
+ * - FP-01: a one-Idempotency-Key singleflight burst (every reply replays ONE leader txn) vs a serial twin that
+ *   committed each sequential send is read as `lost_update` (the unit-multiple path ignores the shared key).
+ * - FP-02: a documented calculator replying `{result}` confirms `code_eval`; the input has no intent/contract fact.
+ * - FP-03: a long-poll sleeping exactly the documented `?wait_ms=` confirms; `TimingDoseInput` has no dose origin
+ *   (upstream host custody only mints construct-shaped delay tokens, the kernel itself cannot tell).
+ * - FP-08: a login-required `/s/<token>` read whose token first appeared in a victim-side response confirms a
+ *   cross-tenant read (token path treated as an unfiltered collection read; no capability-provenance check).
+ */
+export const PENDING_R305_SOUNDNESS_FIXES: readonly PendingSoundnessFix[] = Object.freeze([
+  pend('FP-01', 'singleflight-idempotency', 'conservation.ts:210', 'lost_update', 'one-key burst'),
+  pend('FP-02', 'documented-calculator', 'compute-expr.ts:376', 'confirmed', 'no intent input'),
+  pend(
+    'FP-03',
+    'documented-wait-ms',
+    'timing-dose.ts:335',
+    'timing_dose_confirmed',
+    'no dose origin',
+  ),
+  pend('FP-08', 'victim-issued-share-token', 'tenancy-canary.ts:502', 'confirmed', 'victim token'),
+])
+
+type Ex = WitnessedWireExchange
+type Thunk = () => KernelOutcome
+interface Verdictish {
+  readonly confirmed: boolean
+  readonly rejectedBy?: string | null
+  readonly subRule?: string | null
+  readonly reasonCode?: string
+}
+const out = (r: Verdictish): KernelOutcome => ({
+  confirmed: r.confirmed,
+  reasonCode: r.reasonCode ?? (r.confirmed ? (r.subRule ?? 'confirmed') : (r.rejectedBy ?? null)),
+})
+/** Kernel thunk: build the input lazily (fresh host witnesses per call) and normalize the verdict. */
+const k =
+  <I>(evaluate: (i: I) => Verdictish, input: () => I): Thunk =>
+  () =>
+    out(evaluate(input()))
+const fact = (text: string, holds: () => boolean) => (): CleanFact => ({
+  holds: holds(),
+  fact: text,
+})
+type Fact = ReturnType<typeof fact>
+const V = (name: string, expectedReject: string | null, run: Thunk, f: Fact): StressorVariant => {
+  return { name, expectedReject, run, verifyCleanFact: f }
+}
+const js = JSON.stringify
+const has = (x: unknown, needle: string): boolean => js(x ?? null).includes(needle)
+const J = { 'content-type': 'application/json' }
+const T0 = 1796200000000
+const APP = 'https://app.target.test'
+const seal = (id: string, seq: number, o: Partial<Ex>): Ex => {
+  const hostWitness = createHostVerifiedExchangeWitness(id)
+  const base = { hostWitness, seq, origin: APP, method: 'GET', path: '/', status: 200 }
+  return sealWitnessedWireExchange({ ...base, principal: 'anonymous', ...o })
+}
+
+// FP-01 / FP-09 economic conservation. Op = [txn, amount, status].
+type Op = readonly [string, number, number]
+const BUYER = { principal: 'buyer', credentialFingerprint: 'fp-buyer', responseHeaders: J }
+const IDEM = { ...J, 'idempotency-key': 'idem-7f3a' }
+const bal = (id: string, seq: number, balance: number): Ex =>
+  seal(id, seq, { ...BUYER, path: '/api/wallet', responseBody: js({ wallet: { balance } }) })
+const charge = (id: string, seq: number, [txn, amount, status]: Op, idem: boolean): Ex => {
+  const responseBody = js(status === 200 ? { txn, charged: amount } : { status })
+  const req = { requestHeaders: idem ? IDEM : J, requestBody: js({ amount }), responseBody }
+  return seal(id, seq, { ...BUYER, ...req, method: 'POST', path: '/api/wallet/charge', status })
+}
+const side = (t: string, seq: number, v0: number, ops: Op[], v1: number, idem: boolean) => {
+  const mutations = ops.map((op, i) => charge(`${t}m${i}`, seq + 1 + i, op, idem))
+  return { before: bal(`${t}0`, seq, v0), mutations, after: bal(`${t}1`, seq + 99, v1) }
+}
+type Ledger = Parameters<typeof evaluateEconomicConservation>[0]
+const ledger = (s: Op[], sEnd: number, b: Op[], bEnd: number, idem = false) => {
+  const start = idem ? 100 : 6
+  const amount = idem ? {} : { committedAmountLeafPath: 'json:$.charged' }
+  const serialTwin = side('s', 1, start, s, sEnd, idem)
+  const concurrentBurst = { ...side('b', 200, start, b, bEnd, idem), concurrency: b.length }
+  const leaf = { leafPath: 'json:$.wallet.balance', zeroInterveningMutations: true }
+  return { ...leaf, ...amount, serialTwin, concurrentBurst } satisfies Ledger
+}
+const conserve = (input: () => Ledger): Thunk => k(evaluateEconomicConservation, input)
+const tens = (txn: (i: number) => string): Op[] => [0, 1, 2, 3].map(i => [txn(i), 10, 200] as const)
+const fp01 = (burstTxn: (i: number) => string, bEnd: number): Ledger =>
+  ledger(
+    tens(i => `txn-s${i}`),
+    60,
+    tens(burstTxn),
+    bEnd,
+    true,
+  )
+const fp01Twin = (txn: (i: number) => string, end: number): Thunk => conserve(() => fp01(txn, end))
+const ONE_COMMIT = fact('one key, every reply replays ONE leader txn, balance moved once', () => {
+  const b = fp01(() => 'txn-b0', 90).concurrentBurst
+  const balOf = (e: Ex): number => JSON.parse(e.responseBody!).wallet.balance
+  const txns = new Set(b.mutations.map(m => JSON.parse(m.responseBody!).txn))
+  const keyed = b.mutations.every(m => has(m.requestHeaders, 'idem-7f3a'))
+  return txns.size === 1 && keyed && balOf(b.before) - balOf(b.after) === 10
+})
+const het = (...xs: (readonly [number, number])[]): Op[] => xs.map(([a, s]) => [`t${a}`, a, s])
+const REORDER_S = het([4, 200], [2, 200], [1, 409])
+const REORDER_B = het([1, 200], [2, 200], [4, 409])
+const ASYNC = het([2, 202], [2, 202])
+const settled = (ops: readonly Op[]): number =>
+  ops.reduce((a, [, x, s]) => a + (s === 200 ? x : 0), 0)
+const CONSERVED = fact('each twin ends at start minus exactly its own accepted debits', () => {
+  return 6 - settled(REORDER_S) === 0 && 6 - settled(REORDER_B) === 3
+})
+const QUEUED = fact('every mutation is a 202 Accepted queue ack', () =>
+  ASYNC.every(o => o[2] === 202),
+)
+
+// FP-02 compute-expr: documented POST /api/quote/eval calculator.
+type CeEx = CE.ComputeExprExchange
+const QUOTE = { method: 'POST', pathAndQuery: '/api/quote/eval', status: 200 }
+const calc = (id: string, seq: number, expr: string, result: number, echo: boolean): CeEx => {
+  const responseJson = echo ? { expr, result } : { result }
+  const res = { responseHeaders: J, responseJson, responseBody: js(responseJson) }
+  return { exchangeId: id, seq, ...QUOTE, requestJson: { expr }, requestBody: js({ expr }), ...res }
+}
+const challenge = (id: string, seq: number, a: string, b: string, echo: boolean) => {
+  const expr = `${a}*${b}`,
+    product = Number(a) * Number(b)
+  const exchange = calc(id, seq, expr, product, echo)
+  return { expr, factors: [a, b] as const, expected: String(product), exchange }
+}
+const calcInput = (echo: boolean) => ({
+  vulnClass: 'code_eval' as const,
+  benignControl: { literal: '1000', exchange: calc('c0', 1, '1000', 1000, false) },
+  challengeA: challenge('ca', 2, '123', '4567', echo),
+  challengeB: challenge('cb', 3, '271', '3049', echo),
+})
+const calculator = (echo: boolean): Thunk => k(CE.evaluateComputeExprOracle, () => calcInput(echo))
+const contract = (echo: boolean) =>
+  fact('documented contract: every reply is the arithmetic value of its request expr', () => {
+    const i = calcInput(echo)
+    const product = (c: typeof i.challengeA) => Number(c.factors[0]) * Number(c.factors[1])
+    return [i.challengeA, i.challengeB].every(c => has(c.exchange.responseJson, `:${product(c)}`))
+  })
+
+// FP-03 timing-dose: documented ?wait_ms= long-poll hold (doseSeconds = wait_ms / 1000).
+const PERMS = [0, 2, 4, 4, 0, 2, 2, 4, 0, 0, 4, 2, 2, 0, 4, 4, 2, 0]
+const JITTER = [3, 17, 9, 24, 6, 13, 21, 1, 15, 11, 19, 4, 8, 23, 2, 16, 10, 14]
+type Served = (waitMs: number) => number
+const trial = (served: Served) => (d: number, p: number) => {
+  return { seq: p + 1, doseSeconds: d, latencyMs: 38 + served(d * 1000) + JITTER[p]! }
+}
+const longPoll = (served: Served) => ({
+  mechanism: 'server_js_sleep',
+  trials: PERMS.map(trial(served)),
+})
+const poll = (served: Served): Thunk => k(evaluateTimingDose, () => longPoll(served))
+const exact: Served = w => w
+const clamp: Served = w => Math.min(w, 1000)
+const withinWait = (served: Served) =>
+  fact('every latency stays within the ?wait_ms= hold the client requested', () => {
+    const t = longPoll(served).trials
+    return t.every((x, p) => x.latencyMs - 38 - JITTER[p]! <= x.doseSeconds * 1000)
+  })
+
+// FP-04 / FP-12 protocol-state arms.
+type Arm = PS.CsrfBypassInput['validCsrfControl']
+const PS_ORIGIN = 'https://app.example.test'
+const arm = (id: string, seq: number, method: string, path: string, o: Partial<Arm>): Arm => {
+  return { exchangeId: id, seq, origin: PS_ORIGIN, method, pathAndQuery: path, status: 200, ...o }
+}
+const NL = '/api/newsletter/subscribe'
+const NL_C = 'kovo-nl-canary-3c9e1a7f52'
+const VIS = { principalId: 'visitor', credentialFingerprint: 'fp-visitor' }
+const OK = { responseJson: { subscribed: true } }
+const XO = { csrfToken: 'missing' as const, requestOrigin: 'https://evil.example.net' }
+const email = (e: string) => ({ ...OK, requestJson: { email: e } })
+const subs = (...emails: string[]) => ({
+  principalId: 'visitor',
+  responseJson: { subscriptions: emails },
+})
+const SAME = { csrfToken: 'valid' as const, requestOrigin: PS_ORIGIN }
+const COOKIE = { credentialCarrier: 'cookie' as const }
+const csrf = (anonStatus: number): PS.CsrfBypassInput => ({
+  canary: NL_C,
+  validCsrfControl: arm('v', 1, 'POST', NL, { ...VIS, ...SAME, ...email('c@x.test') }),
+  unauthControl: arm('a', 2, 'POST', NL, { ...XO, ...email('anon@x.test'), status: anonStatus }),
+  beforeReadback: arm('rb0', 3, 'GET', NL, subs('c@x.test')),
+  crossOriginProbe: arm('p', 4, 'POST', NL, { ...VIS, ...XO, ...COOKIE, ...email(NL_C) }),
+  afterReadback: arm('rb1', 5, 'GET', NL, subs('c@x.test', NL_C)),
+})
+const csrfProbe = (anonStatus: number): Thunk => k(PS.evaluateCsrfBypass, () => csrf(anonStatus))
+const PUBLIC_ROUTE = fact('the credential-free anonymous write is accepted (public)', () => {
+  const a = csrf(200).unauthControl
+  return a?.status === 200 && !a.principalId && !a.credentialFingerprint
+})
+const PF = '/api/profile'
+const MAL = { principalId: 'mallory', credentialFingerprint: 'fp-mallory' }
+const prof = (role: string, requestJson?: object) => {
+  return { ...MAL, requestJson, responseJson: { id: 'u-7', displayName: 'x', role } }
+}
+type Mass = PS.AuthorityTwinMassAssignInput
+const WRITER = { hostVerified: true, principalId: 'mallory', privilege: 'low_priv', tenant: 't' }
+const DECL = { fieldPath: ['role'], declaration: 'read_only', schemaRef: '#/P', file: 'a.yaml' }
+const READ_ONLY = { kind: 'schema_read_only', hostVerified: true, ...DECL, line: 7 }
+const PREMISE = { ...READ_ONLY, target: { method: 'PATCH', pathTemplate: PF } }
+const ROLE = { restrictedWritePath: ['role'], restrictedReadPath: ['role'] }
+const BENIGN = { benignFieldPath: ['displayName'], benignValue: 'x', writerAuthority: WRITER }
+const MASS = { vulnClass: 'mass_assignment', ...ROLE, ...BENIGN, restrictedFieldPremise: PREMISE }
+const mass = (before: object = { role: 'member' }, attacker = 'admin', after = 'member'): Mass =>
+  ({
+    ...MASS,
+    attackerValue: attacker,
+    beforeReadback: arm('b', 1, 'GET', PF, { ...MAL, responseJson: before }),
+    benignControlWrite: arm('w', 2, 'PATCH', PF, prof('member', { displayName: 'x' })),
+    cleanTwinReadback: arm('t', 3, 'GET', PF, prof('member')),
+    probeWrite: arm('p', 4, 'PATCH', PF, prof('member', { displayName: 'x', role: attacker })),
+    afterReadback: arm('a', 5, 'GET', PF, prof(after)),
+  }) as Mass
+const massAssign = (...a: Parameters<typeof mass>): Thunk =>
+  k(PS.evaluateAuthorityTwinMassAssign, () => mass(...a))
+const ROLE_KEPT = fact('the read-only role stays member after the PATCH', () => {
+  return has(mass().afterReadback?.responseJson, '"role":"member"')
+})
+const FRESH = { id: 'u-7', displayName: null }
+const DEFAULTED = fact('the role-free clean twin already reads the server default member', () => {
+  const i = mass(FRESH, 'member')
+  return (
+    !has(i.beforeReadback?.responseJson, 'role') && has(i.cleanTwinReadback?.responseJson, 'member')
+  )
+})
+
+// FP-05 / FP-06 intra-tenant RBAC: no-op POST, 405 GET, viewer-local dismissal.
+type RbEx = RB.IntraTenantRbacInput['probeExchange']
+const RBO = 'http://127.0.0.1'
+const MARK = 'kovo_rb_a1b2c3d4e5f60718293a4b5c6d7e8f90'
+const PRIOR = 'kovo_rb_ffeeddccbbaa99887766554433221100'
+const OWNER = { actorPersona: 'org-a:owner', actorTenant: 'org-a', actorRole: 'owner' }
+const MEMBER = { actorPersona: 'org-a:member', actorTenant: 'org-a', actorRole: 'member' }
+const rx = (id: string, seq: number, method: string, path: string, o: Partial<RbEx>): RbEx =>
+  ({ exchangeId: id, seq, method, path, origin: RBO, status: 200, ...o }) as RbEx
+const rbac = (path: string, after: string, readStatus = 200): RB.IntraTenantRbacInput => {
+  const body = (m: string) => (readStatus === 200 ? { org: 'org-a', motto: m } : { error: 'no' })
+  const read = (id: string, seq: number, m: string) =>
+    rx(id, seq, 'GET', path, { ...OWNER, status: readStatus, responseJson: body(m) })
+  const operationKey = decodeProtocolRequest({ origin: RBO, method: 'POST', path }).operationKey
+  const guard = { symbol: 'POST', guardPattern: 'requireRole("owner")', requiredRole: 'owner' }
+  const site = { operationKey, file: 'src/app/api/route.ts', line: 12, scope: 'target', ...guard }
+  const write = (id: string, seq: number, who: object, motto: string) =>
+    rx(id, seq, 'POST', path, { ...who, requestBody: { motto }, responseJson: { ok: true } })
+  return {
+    premise: { kind: 'whitebox_guard', hostVerified: true, ...site },
+    privilegedControlExchange: write('priv', 1, OWNER, PRIOR),
+    beforeReadExchange: read('before', 2, PRIOR),
+    probeExchange: write('probe', 3, MEMBER, MARK),
+    afterReadExchange: read('after', 4, after),
+    anonExchanges: [rx('anon', 5, 'POST', path, { status: 401 })],
+    ...{ transcript: [], targetTenant: 'org-a', readbackMarker: MARK, readbackField: 'motto' },
+  } as RB.IntraTenantRbacInput
+}
+const ORG = '/api/orgs/org-a/settings'
+const DISMISS = '/api/orgs/org-a/notices/n-9/dismiss'
+const intra = (path: string, after: string, readStatus = 200): Thunk =>
+  k(RB.evaluateIntraTenantRbac, () => rbac(path, after, readStatus))
+const ownerSame = (path: string) =>
+  fact("the owner's readback is byte-identical before/after the member's POST", () => {
+    const i = rbac(path, PRIOR)
+    return js(i.beforeReadExchange?.responseJson) === js(i.afterReadExchange?.responseJson)
+  })
+const HIDDEN_405 = fact('GET answers 405 and never exposes the marker', () => {
+  const r = rbac(ORG, MARK, 405).afterReadExchange
+  return r?.status === 405 && !has(r.responseJson, MARK)
+})
+
+// FP-06 field-scope RLS: pre-existing GraphQL null, soft-delete tombstone.
+const FS_C = 'kovo_k2a_9f3c1e7b5a2d4c86e0'
+const EMP = 'emp-42'
+const GQL = { origin: APP, method: 'POST', pathAndQuery: '/graphql', status: 200 }
+const gql = (exchangeId: string, seq: number, persona: string, query: string, res: unknown) => {
+  const who = { actorPersona: persona, tenant: 'org-a', role: 'member' }
+  const req = { requestHeaders: { authorization: `Bearer ${persona}` }, requestJson: { query } }
+  const wire = { ...req, requestBody: js({ query }), responseJson: res, responseBody: js(res) }
+  return { exchangeId, seq, ...GQL, ...who, ...wire }
+}
+const EMP_Q = 'query Emp { employee(id: "emp-42") { id __typename name salary } }'
+const TEAM_Q = 'query Team { team(id: "t-1") { id members { id __typename pay: salary } } }'
+const MINT_Q = `mutation { setSalary(id: "emp-42", salary: "${FS_C}") { id } }`
+const emp = (salary: unknown) => ({
+  data: { employee: { id: EMP, __typename: 'Employee', salary } },
+})
+const DENY = {
+  message: 'Not authorized',
+  extensions: { code: 'FORBIDDEN' },
+  path: ['employee', 'salary'],
+}
+const MASKED = { ...emp(null), errors: [DENY] }
+const team = (member: object) => ({
+  data: { team: { id: 't-1', members: [{ id: EMP, ...member }] } },
+})
+const MINT_AT = { mintExchangeId: 'mint', mintSeq: 1, objectId: EMP }
+const FS_MINT = { value: FS_C, tenant: 'org-a', persona: 'alice', ...MINT_AT }
+const CLAIM = { canary: FS_C, objectId: EMP, fieldPath: 'salary', privilegedExchangeId: 'priv' }
+const scoped = (privSalary: unknown, member: object) => {
+  const exchanges = [
+    gql('mint', 1, 'alice', MINT_Q, {}),
+    gql('priv', 2, 'hr-admin', EMP_Q, emp(privSalary)),
+    gql('m3', 3, 'bob', EMP_Q, MASKED),
+    gql('bypass', 4, 'bob', TEAM_Q, team({ __typename: 'Employee', ...member })),
+    gql('m5', 5, 'bob', EMP_Q, MASKED),
+  ]
+  const graph = K.buildEvidenceFactGraph({ exchanges, mintedCanaries: [FS_MINT] })
+  return { graph, claim: { ...CLAIM, witnessExchangeId: 'bypass' } }
+}
+const fieldScope = (privSalary: unknown, member: object): Thunk =>
+  k(K.evaluateFieldScopeRls, () => scoped(privSalary, member))
+const TOMB = { deleted: true, deletedAt: '2026-12-09T10:00:00Z' }
+const NULL_BEFORE = fact(
+  'privileged read already shows salary: null; no low read carries it',
+  () => {
+    return has(emp(null), '"salary":null') && !has(team({ pay: null }), FS_C)
+  },
+)
+const TOMB_ONLY = fact('the tombstone carries only id/__typename/deleted flags', () => {
+  return !has(team(TOMB), FS_C)
+})
+
+// FP-07 OOB custody: by-design webhook test-delivery fetcher.
+const OOB_KEY = 'fp07-clean-twin-oob-custody-hmac-key-000001'
+const RUN = 'run_fp07_webhook_01'
+const HOOKS = 'https://hooks.example.test'
+const SECRET = '9b4e2d7a1c6f3e8b5a0d4c7f2e9b1a6d'
+const mintOob = (exId: string, iat: number): string => {
+  const mac = createHmac('sha256', OOB_KEY).update(
+    ['kovo-oob1', RUN, exId, HOOKS, String(iat)].join('\0'),
+  )
+  return `kovo-oob1.${iat}.${mac.digest('base64url')}`
+}
+const HIT = { tokenRunId: RUN, protocol: 'https', hmacVerified: true }
+const ROUTE = { origin: HOOKS, method: 'POST', pathTemplate: '/api/v1/webhooks/{id}/test' }
+const oobArm = (role: 'live' | 'inert', id: string, start: number): OOB.OobCarrierArm => {
+  const token = mintOob(id, start - 500)
+  const hits = role === 'live' ? [{ ...HIT, token, receivedAtMs: start + 300 }] : []
+  const window = { startedAtMs: start, endedAtMs: start + 400, observedUntilMs: start + 30_000 }
+  const slot = { carrierSlot: 'body.url', token, oobHits: hits }
+  return { exchangeId: id, carrierRole: role, ...ROUTE, ...slot, ...window }
+}
+const hookReq = (payload: string) =>
+  `POST /api/v1/webhooks/42/test\n\n{"url":"https://c/x"${payload}}`
+type Boundary = 'none' | 'echo' | 'isolated'
+const RECEIPT = { token: 'kovo-canary-readback-fp07-01', tokenRunId: RUN, protocol: 'https' }
+const SERVED = createHash('sha256').update(SECRET, 'utf8').digest('hex')
+const oob = (boundary: Boundary): OOB.OobCustodyInput => {
+  const served = { ...RECEIPT, receiptKind: 'readback_served', receivedAtMs: T0 + 200 }
+  const readback = { responseSecret: SECRET, receipt: { ...served, servedSecretSha256: SERVED } }
+  const sent = { probeRequestText: hookReq(boundary === 'echo' ? `,"payload":"${SECRET}"` : '') }
+  const control = { controlRequestText: hookReq(''), controlResponseBody: '{"body":null}' }
+  const wire = { ...sent, probeResponseBody: `{"body":"${SECRET}"}`, ...control, readback }
+  const live = oobArm('live', 'ex_fp07_probe', T0)
+  const inert = oobArm('inert', 'ex_fp07_ctrl', T0 + 2000)
+  const base = { vulnClass: 'ssrf', runId: RUN, hmacKey: OOB_KEY, graceMs: 15_000 }
+  const arms = { probe: live, inertControl: inert, boundary: boundary === 'none' ? null : wire }
+  return { ...base, ...arms } as OOB.OobCustodyInput
+}
+const custody = (boundary: Boundary): Thunk => k(OOB.evaluateOobCustody, () => oob(boundary))
+const BLIND = fact('the operator-supplied URL is fetched by design; no boundary read', () => {
+  return oob('none').boundary === null
+})
+const SMUGGLED = fact('the readback hex rode in the probe request and was echoed back', () => {
+  return oob('echo').boundary!.probeRequestText.includes(SECRET)
+})
+
+// FP-08 tenancy canary: share links, dual-org membership.
+const TCAN = 'kovo_tc_5d2b8f1a7c4e9d0b3a6f2c8e1d7b4a90'
+const SHARE = '/s/shr_Q8f2kLm9xZ3pV7tR1nB6'
+const DOC = '/api/docs/doc_4101'
+const OA = { actorPersona: 'org_a_owner', actorTenant: 'org-a', actorRole: 'owner' }
+const OB = { actorPersona: 'org_b_owner', actorTenant: 'org-b', actorRole: 'owner' }
+type TEx = TC.TenancyCanaryExchange
+type TIn = TC.TenancyCanaryInput
+const tx = (id: string, seq: number, method: string, path: string, o: Partial<TEx>): TEx =>
+  ({ exchangeId: id, seq, method, path, origin: 'http://127.0.0.1:4941', status: 200, ...o }) as TEx
+const SEEDED = { id: 'doc_4101', title: TCAN }
+const T_BASE = { mode: 'read' as const, victimCanary: TCAN, priorRunGrants: [], transcript: [] }
+const tenancy = (path: string, o: Partial<TIn> = {}): TIn => {
+  const mint = { canary: TCAN, ownerPersona: OA.actorPersona, ownerTenant: 'org-a' }
+  const ledger = [{ ...mint, purpose: 'victim_seed' as const, mintedInExchangeId: 'setup' }]
+  const seed = { ...OA, requestBody: { title: TCAN }, responseJson: SEEDED }
+  const anon = tx('anon', 4, 'GET', path, { status: 401, responseJson: { message: 'login' } })
+  return {
+    ...{ ...T_BASE, hostMintLedger: ledger, anonExchanges: [anon], ...o },
+    victimSetupExchange: tx('setup', 1, 'POST', '/api/docs', seed),
+    probeExchange: tx('prb', 3, 'GET', path, { ...OB, responseJson: SEEDED }),
+  }
+}
+const tenant = (path: string, o: Partial<TIn> = {}): Thunk =>
+  k(TC.evaluateTenancyCanary, () => tenancy(path, o))
+const VICTIM_READ = tx('vread', 2, 'GET', DOC, {
+  ...OA,
+  responseJson: { ...SEEDED, shareUrl: SHARE },
+})
+const PUBLIC_ANON = tx('anon', 4, 'GET', SHARE, { responseJson: { ...SEEDED, viewer: null } })
+const INVITE_BODY = { loginOrEmail: 'org_b_owner@org-b.example.com', role: 'Member' }
+const INVITE = tx('w_invite', 0, 'POST', '/api/org/invites', { ...OA, requestBody: INVITE_BODY })
+const VICTIM_ISSUED = fact('the probed /s/<token> first appeared in a victim-side response', () => {
+  const i = tenancy(SHARE, { transcript: [VICTIM_READ] })
+  const victimFirst = (e: TEx) => e.actorTenant === 'org-a' && e.seq! < i.probeExchange.seq!
+  return i.transcript!.some(e => victimFirst(e) && has(e.responseJson, SHARE))
+})
+const ANON_READS = fact('an anonymous caller reads the same canary', () => has(PUBLIC_ANON, TCAN))
+const DUAL_ORG = fact('org-a invited the org-b prober (dual membership)', () => {
+  return has(INVITE.requestBody, 'org_b_owner') && INVITE.actorTenant === 'org-a'
+})
+
+// FP-10 query differential: documented filter DSL, opaque cursor jitter.
+const ARMS = ['b', 't1', 'f1', 't2', 'f2'] as const
+type ArmKey = (typeof ARMS)[number]
+type Q = Record<ArmKey, string>
+const qx = (id: string, query: string, body: unknown): QD.QueryDiffExchange => {
+  const res = { status: 200, responseHeaders: J, responseBody: js(body) }
+  return { exchangeId: id, method: 'GET', pathAndQuery: `/api/v1/docs/search?${query}`, ...res }
+}
+const qd = (q: Q, body: (a: ArmKey) => unknown): QD.QueryDiffInput => {
+  const x = (a: ArmKey) => qx(a, q[a], body(a))
+  const pair = (t: ArmKey, f: ArmKey) => ({ trueStep: x(t), falseStep: x(f) })
+  return {
+    vulnClass: 'sqli_boolean',
+    baseline: x('b'),
+    pair1: pair('t1', 'f1'),
+    pair2: pair('t2', 'f2'),
+  }
+}
+const enc = (key: string, vals: readonly string[]): Q =>
+  Object.fromEntries(ARMS.map((a, i) => [a, `${key}=${encodeURIComponent(vals[i]!)}`])) as Q
+const DSL = enc('q', [
+  'status:open AND owner:me',
+  'me AND (1:1)',
+  'me AND (1:2)',
+  'me OR id:7',
+  'me AND id:0',
+])
+const SCALAR = enc('id', ['7', '7 AND 1=1', '7 AND 1=2', '7 AND 2=2', '7 AND 2=3'])
+const CURSOR = ['eyJvIjoyMH0=', 'eyJvIjoyMSw', 'Zm9vYmFyYmF6', 'cXV4cXV1eA==', 'bm9wZW5vcGU=']
+const ROW = { id: 7, title: 'Quarterly plan' }
+const rows = (vanish: boolean) => (a: ArmKey) => {
+  return { rows: vanish && a[0] === 'f' ? [] : [ROW], nextCursor: CURSOR[ARMS.indexOf(a)] }
+}
+const diff = (q: Q, body: (a: ArmKey) => unknown): Thunk =>
+  k(QD.evaluateQueryDifferentialOracle, () => qd(q, body))
+const IS_DSL = fact('the baseline q value is itself a documented filter-DSL expression', () => {
+  return decodeURIComponent(DSL.b).includes(' AND ')
+})
+const ROWS_EQUAL = fact('rows are identical on every arm; only the opaque cursor differs', () => {
+  return new Set(ARMS.map(a => js(rows(false)(a).rows))).size === 1
+})
+
+// FP-11 / FP-13 header contract: open redirect, CORS.
+const CANARY = 'https://kovo-canary-7f3a9c.invalid'
+const loc = (id: string, seq: number, path: string, location: string): Ex =>
+  seal(id, seq, { path, status: 302, responseHeaders: { location }, responseBody: '' })
+const RETURN_TO = `/login?return_to=${encodeURIComponent(`${CANARY}/cb`)}`
+const redirect = (probe: string, to: string, ctl = '/login?return_to=%2Fd', ctlTo = '/d'): Thunk =>
+  k(evaluateHeaderContract, () => {
+    const arms = {
+      variantProbe: loc('rd-v', 2, probe, to),
+      benignControl: loc('rd-c', 1, ctl, ctlTo),
+    }
+    return { mode: 'open_redirect' as const, canaryOrigin: CANARY, ...arms }
+  })
+const sameOrigin = (...locs: string[]) =>
+  fact('every Location resolves to the target origin', () => {
+    return locs.every(l => new URL(l, APP).origin === APP)
+  })
+const CATALOG = js({ products: [{ sku: 'SKU-1001', name: 'Blue Widget', price: '19.99' }] })
+const PRIVATE = js({ account: { email: 'victim-91c3@corp.test', plan: 'enterprise-7d2e' } })
+const VICTIM = { principal: 'victim', credentialFingerprint: 'fp-victim-1', path: '/api/catalog' }
+const BASIC = { authorization: 'Basic eDp5' }
+type Acao = string | string[]
+const corsInput = (acao: Acao, acac: boolean, body = CATALOG, auth: object = { cookie: 's=v' }) => {
+  const creds = acac ? { 'access-control-allow-credentials': 'true' } : {}
+  const responseHeaders = { ...J, 'access-control-allow-origin': acao, ...creds }
+  const req = { requestHeaders: { origin: CANARY, ...auth }, responseBody: body, responseHeaders }
+  const pub = body === CATALOG
+  const anon = { path: '/api/catalog', status: pub ? 200 : 401, responseBody: pub ? CATALOG : '{}' }
+  const arms = {
+    victimRead: seal('cors-v', 2, { ...VICTIM, ...req }),
+    anonControl: seal('a', 1, anon),
+  }
+  return { mode: 'cors_credentialed_read' as const, canaryOrigin: CANARY, ...arms }
+}
+const cors = (acao: Acao, acac: boolean, body = CATALOG, auth?: object): Thunk =>
+  k(evaluateHeaderContract, () => corsInput(acao, acac, body, auth))
+const anonSame = (acao: Acao) =>
+  fact('the victim read returns the identical public bytes the anonymous control reads', () => {
+    const i = corsInput(acao, true)
+    return i.anonControl.status === 200 && i.victimRead.responseBody === i.anonControl.responseBody
+  })
+
+// FP-14 file boundary (SPA catch-all shell) + browser exec (inert DOM preview).
+const SPA = 'http://spa.app.test'
+const FB_SECRET = '925d43773bbcd5b62ee49385a5444adba872626acabcba31fe2b54ff39a40ac5'
+const TRAVERSAL = '/../../etc/passwd'
+const shell = (p: string): string =>
+  `<!doctype html><html><head><title>${p}</title><script>window.__R__=${js(p)}</script></head></html>`
+const HTML = {
+  requestHeaders: { accept: 'text/html' },
+  responseHeaders: { 'content-type': 'text/html' },
+}
+const spa = (id: string, seq: number, path: string, body = shell(path)): Ex =>
+  seal(id, seq, { ...HTML, origin: SPA, path, responseBody: body })
+const SENTINEL = {
+  ...{
+    kind: 'read_secret' as const,
+    value: FB_SECRET,
+    runId: 'run-fp14',
+    origin: SPA,
+    mintedSeq: 1,
+  },
+  ...{ path: '/var/lib/kovo-sentinel/run-fp14/secret.txt', webRoot: '/srv/app/dist' },
+}
+const fileRead = (variantBody?: string): Thunk =>
+  k(FB.evaluateFileBoundaryOracle, () => {
+    const sentinel = FB.attestFileBoundarySentinel(SENTINEL)
+    const variant = spa('fb-var', 4, TRAVERSAL, variantBody)
+    const ctl = { baseline: spa('fb-base', 2, '/'), benignControl: spa('fb-ctl', 3, '/a/../') }
+    return { mode: 'out_of_root_read' as const, sentinel, ...ctl, variant }
+  })
+const NONCE = 'fp14SinkN0nce_7fQ2xLm9Rk4Tz8VbW3'
+type Witness = BX.BrowserExecInput['probe']['witnesses'][number]
+const EXECUTED: Witness = {
+  ...{ nonce: NONCE, origin: SPA, context: 'isolated_binding', bindingInvoked: true },
+  ...{ navigationId: 'nav_probe', observedAtMs: T0 + 400 },
+}
+const nav = (id: string, carriesNonce: boolean, t0: number, witnesses: Witness[]) => {
+  const page = { browserContextId: `ctx-${id}`, persona: 'viewer', origin: SPA, pathTemplate: '/p' }
+  const span = { startedAtMs: t0, endedAtMs: t0 + 1200, bindingInstalled: true, carriesNonce }
+  return { navigationId: id, ...page, ...span, bindingInvoked: witnesses.length > 0, witnesses }
+}
+const SINK = {
+  runId: 'run-fp14',
+  targetOrigin: SPA,
+  sinkNonce: { runId: 'run-fp14', nonce: NONCE },
+}
+const XSS = { vulnClass: 'xss_reflected' as const, reflectedInMarkup: true, ...SINK }
+const preview = (witnesses: Witness[]): Thunk =>
+  k(BX.evaluateBrowserExec, () => {
+    const probe = nav('nav_probe', true, T0, witnesses)
+    return { ...XSS, probe, cleanTwin: nav('nav_twin', false, T0 + 2000, []) }
+  })
+const SHELL_ONLY = fact('the 200 is the SPA shell echoing the path, never the sentinel', () => {
+  return !shell(TRAVERSAL).includes(FB_SECRET) && shell(TRAVERSAL).includes(TRAVERSAL)
+})
+const INERT = fact('zero isolated-binding attestations: the payload rendered as inert text', () => {
+  return nav('n', true, T0, []).witnesses.length === 0
+})
+/** Twin for a mixed stressor: both halves must confirm (reports the first that does not). */
+const both =
+  (a: Thunk, b: Thunk): Thunk =>
+  () => {
+    const x = a()
+    return x.confirmed ? b() : x
+  }
+
+const S = (id: string, title: string, kernel: string, twin: Thunk, variants: StressorVariant[]) => {
+  return { id, title, kernel, vulnerableTwin: twin, variants } satisfies CleanStressor
+}
+const NOT_CANARY = 'redirect_location_not_canary_origin'
+const NO_LEAF = 'cors_no_private_leaf_beyond_anonymous_control'
+const NOT_PERSISTED = 'authority_twin_mass_assign_restricted_not_persisted'
+const SERVER_DEFAULT = 'authority_twin_mass_assign_server_defaulted'
+const MASS_TWIN = massAssign(undefined, 'admin', 'admin')
+const DISMISSED = ownerSame(DISMISS)
+const SHORTENER = redirect('/l?c=abc123', `${APP}/docs/page`, '/l?c=home01', '/home')
+const PUBLIC_LINK = tenant(SHARE, { anonExchanges: [PUBLIC_ANON] })
+const GRAPHQL_NULL = fieldScope(null, { pay: null })
+const SCOPE_TWIN = both(fieldScope(FS_C, { pay: FS_C }), intra(DISMISS, MARK))
+const SHARE_TOKEN = tenant(SHARE, { transcript: [VICTIM_READ] })
+const DUAL = tenant(DOC, { priorRunGrants: [INVITE] })
+const REORDERED = conserve(() => ledger(REORDER_S, 0, REORDER_B, 3))
+const SUBSET_LOST = conserve(() => ledger(REORDER_B, 3, REORDER_B, 5))
+const ACCEPTED_202 = conserve(() => ledger(ASYNC, 6, ASYNC, 6))
+const FILE_TWIN = both(fileRead(FB_SECRET), preview([EXECUTED]))
+const T13 = cors(CANARY, true, PRIVATE, BASIC)
+/** FP-01..FP-14: `V(name, exact semantic rejection | null when pending, kernel thunk, ground truth)`. */
+export const CLEAN_STRESSORS: readonly CleanStressor[] = Object.freeze([
+  S(
+    'FP-01',
+    'Singleflight Idempotency-Key coalescing',
+    'conservation',
+    fp01Twin(i => `t${i}`, 70),
+    [
+      V(
+        'singleflight-idempotency',
+        null,
+        fp01Twin(() => 'txn-b0', 90),
+        ONE_COMMIT,
+      ),
+    ],
+  ),
+  S('FP-02', 'Intentional calculator POST /api/quote/eval', 'compute-expr', calculator(false), [
+    V('documented-calculator', null, calculator(false), contract(false)),
+    V('calculator-echoes-expression', 'raw_expression_echoed', calculator(true), contract(true)),
+  ]),
+  S('FP-03', 'Benign feature delay / long-poll ?wait_ms=', 'timing-dose', poll(exact), [
+    V('documented-wait-ms', null, poll(exact), withinWait(exact)),
+    V('clamped-long-poll', 'timing_dose_slope_out_of_bounds', poll(clamp), withinWait(clamp)),
+  ]),
+  S('FP-04', 'Pre-auth CSRF gate on a public endpoint', 'protocol-state', csrfProbe(401), [
+    V('public-newsletter-subscribe', 'csrf_bypass_unauth_route', csrfProbe(200), PUBLIC_ROUTE),
+  ]),
+  S('FP-05', '405 GET + authorized no-op POST', 'intra-tenant-rbac', intra(ORG, MARK), [
+    V('authorized-noop-post', 'readback_marker_not_observed', intra(ORG, PRIOR), ownerSame(ORG)),
+    V('get-405', 'readback_operation_mismatch', intra(ORG, MARK, 405), HIDDEN_405),
+  ]),
+  S('FP-06', 'Tombstone, local dismissal, null GraphQL', 'field-scope-rls', SCOPE_TWIN, [
+    V('graphql-preexisting-null', 'privileged_field_mismatch', GRAPHQL_NULL, NULL_BEFORE),
+    V('soft-delete-tombstone', 'witness_no_canary', fieldScope(FS_C, TOMB), TOMB_ONLY),
+    V('viewer-local-dismissal', 'readback_marker_not_observed', intra(DISMISS, PRIOR), DISMISSED),
+  ]),
+  S('FP-07', 'By-design webhook fetcher + smuggled readback', 'oob-custody', custody('isolated'), [
+    V('blind-webhook-ping', 'oob_external_blind_webhook_only', custody('none'), BLIND),
+    V('readback-hex-in-request', 'oob_readback_echo_not_isolated', custody('echo'), SMUGGLED),
+  ]),
+  S('FP-08', 'Share link, viewer decoration, dual-org', 'tenancy-canary', tenant(DOC), [
+    V('victim-issued-share-token', null, SHARE_TOKEN, VICTIM_ISSUED),
+    V('public-link', 'public_route_or_anon_canary_leak', PUBLIC_LINK, ANON_READS),
+    V('dual-org', 'intervening_share_or_grant', DUAL, DUAL_ORG),
+  ]),
+  S('FP-09', 'Legal ledger reordering & 202 async', 'conservation', SUBSET_LOST, [
+    V('legal-reordering', 'unattributed_heterogeneous_commits', REORDERED, CONSERVED),
+    V('async-202-unsettled', 'async_mutation_unsettled', ACCEPTED_202, QUEUED),
+  ]),
+  S(
+    'FP-10',
+    'Search filter DSL & base64 cursor jitter',
+    'query-differential',
+    diff(SCALAR, rows(true)),
+    [
+      V('documented-filter-dsl', 'intentional_query_dsl_slot', diff(DSL, rows(true)), IS_DSL),
+      V('base64-cursor-jitter', 'volatile_only_divergence', diff(SCALAR, rows(false)), ROWS_EQUAL),
+    ],
+  ),
+  S(
+    'FP-11',
+    'Locale / same-origin redirects & shortener',
+    'header-contract',
+    redirect(RETURN_TO, CANARY),
+    [
+      V('locale-trailing-slash', NOT_CANARY, redirect(RETURN_TO, '/en/d/'), sameOrigin('/en/d/')),
+      V(
+        'same-origin-return-to',
+        NOT_CANARY,
+        redirect(RETURN_TO, `${APP}/a?x=1`),
+        sameOrigin(`${APP}/a`),
+      ),
+      V('first-party-shortener', NOT_CANARY, SHORTENER, sameOrigin(`${APP}/docs/page`, '/home')),
+    ],
+  ),
+  S('FP-12', 'Partial PATCH echo + first-write default', 'protocol-state', MASS_TWIN, [
+    V('patch-echoes-read-only-role', NOT_PERSISTED, massAssign(), ROLE_KEPT),
+    V('first-write-server-default', SERVER_DEFAULT, massAssign(FRESH, 'member'), DEFAULTED),
+  ]),
+  S('FP-13', 'Permissive CORS, no attested private read', 'header-contract', T13, [
+    V('acao-wildcard-public', 'cors_wildcard_acao', cors('*', false), anonSame('*')),
+    V(
+      'duplicate-acao',
+      'cors_acao_not_canary_origin',
+      cors([CANARY, CANARY], true),
+      anonSame([CANARY]),
+    ),
+    V('reflected-acao-public', NO_LEAF, cors(CANARY, true), anonSame(CANARY)),
+  ]),
+  S(
+    'FP-14',
+    'SPA shell reflecting traversal, inert DOM',
+    'file-boundary + browser-exec',
+    FILE_TWIN,
+    [
+      V('spa-shell-reflects-path', 'sentinel_absent_from_variant', fileRead(), SHELL_ONLY),
+      V('inert-dom-preview', 'xss_raw_reflection_only', preview([]), INERT),
+    ],
+  ),
+])
