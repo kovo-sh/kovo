@@ -66,8 +66,17 @@ test('takeBuffered detaches the reader so later chunks are not hoarded and lefto
   const socket = await dial(lb.port)
   t.after(() => socket.destroy())
   const signal = AbortSignal.timeout(2_000)
-  const tunneled = await httpProxyTunnel(socket, { host: 't.test', port: 443 }, proxyAt('http:', lb.port), signal)
-  assert.equal(tunneled.listenerCount('data'), 0, 'reader data listener must be removed on hand-off')
+  const tunneled = await httpProxyTunnel(
+    socket,
+    { host: 't.test', port: 443 },
+    proxyAt('http:', lb.port),
+    signal,
+  )
+  assert.equal(
+    tunneled.listenerCount('data'),
+    0,
+    'reader data listener must be removed on hand-off',
+  )
   let received = ''
   tunneled.on('data', (chunk: Buffer) => {
     received += chunk.toString('latin1')
@@ -99,7 +108,12 @@ test('HTTP CONNECT 407 destroys the proxy socket', async t => {
   t.after(() => stop(lb))
   const socket = await dial(lb.port)
   await assert.rejects(
-    httpProxyTunnel(socket, { host: 't.test', port: 443 }, proxyAt('http:', lb.port), AbortSignal.timeout(2_000)),
+    httpProxyTunnel(
+      socket,
+      { host: 't.test', port: 443 },
+      proxyAt('http:', lb.port),
+      AbortSignal.timeout(2_000),
+    ),
     /status 407/,
   )
   assert.equal(socket.destroyed, true)
@@ -107,11 +121,18 @@ test('HTTP CONNECT 407 destroys the proxy socket', async t => {
 })
 
 test('SOCKS5 method refusal destroys the proxy socket', async t => {
-  const lb = await loopback(socket => socket.once('data', () => socket.write(Buffer.from([0x05, 0xff]))))
+  const lb = await loopback(socket =>
+    socket.once('data', () => socket.write(Buffer.from([0x05, 0xff]))),
+  )
   t.after(() => stop(lb))
   const socket = await dial(lb.port)
   await assert.rejects(
-    socks5Tunnel(socket, { host: 't.test', port: 443 }, proxyAt('socks5h:', lb.port), AbortSignal.timeout(2_000)),
+    socks5Tunnel(
+      socket,
+      { host: 't.test', port: 443 },
+      proxyAt('socks5h:', lb.port),
+      AbortSignal.timeout(2_000),
+    ),
     /rejected all authentication methods/,
   )
   assert.equal(socket.destroyed, true)

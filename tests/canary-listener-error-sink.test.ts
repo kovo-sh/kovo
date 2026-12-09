@@ -9,7 +9,11 @@ import { test } from 'node:test'
 import '../src/server/storage/oob-relay.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 
-type ListenerHandles = { server?: EventEmitter; dnsSocket?: EventEmitter; dnsTcpServer?: EventEmitter }
+type ListenerHandles = {
+  server?: EventEmitter
+  dnsSocket?: EventEmitter
+  dnsTcpServer?: EventEmitter
+}
 
 test('post-listen errors on HTTP, DNS UDP and DNS TCP listeners are counted, not thrown', async t => {
   const broker = new CanaryBroker({ dnsDomain: 'sink.canary.test' })

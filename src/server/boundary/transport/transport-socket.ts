@@ -130,7 +130,10 @@ export function connectTcp(host: string, port: number, signal: AbortSignal): Pro
 }
 
 /** Run a proxy handshake on `socket`; on any failure (refusal, 407, abort) destroy it so no fd leaks. */
-export async function destroyOnHandshakeFailure<T>(socket: NetSocket, handshake: () => Promise<T>): Promise<T> {
+export async function destroyOnHandshakeFailure<T>(
+  socket: NetSocket,
+  handshake: () => Promise<T>,
+): Promise<T> {
   try {
     return await handshake()
   } catch (err) {
@@ -231,7 +234,9 @@ export function httpProxyTunnel(
   proxy: EgressProxy,
   signal: AbortSignal,
 ): Promise<NetSocket> {
-  return destroyOnHandshakeFailure(socket, () => httpConnectHandshake(socket, target, proxy, signal))
+  return destroyOnHandshakeFailure(socket, () =>
+    httpConnectHandshake(socket, target, proxy, signal),
+  )
 }
 
 async function httpConnectHandshake(

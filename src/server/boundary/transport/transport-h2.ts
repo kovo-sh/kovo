@@ -13,7 +13,11 @@ import type { Duplex } from 'node:stream'
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib'
 import { cloneNullProtoHeaders, isReservedProtoHeaderKey } from '../egress/gateway.ts'
 import { rawWirePathOf } from '../egress/gateway-http1.ts'
-import { canonicalizeUniqueHeaders, defaultUserAgent, fillHeaderProfileGaps } from './transport-config.ts'
+import {
+  canonicalizeUniqueHeaders,
+  defaultUserAgent,
+  fillHeaderProfileGaps,
+} from './transport-config.ts'
 import type { TransportConfig } from './transport-config.ts'
 
 // ---------------------------------------------------------------------------
