@@ -58,10 +58,7 @@ import {
   saveModelProfile,
 } from '../src/server/runtime/llm/model-settings.ts'
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
-import {
-  createProviderStreamTelemetry,
-  resolveProfileNoTokenWatchdogMs,
-} from '../src/server/runtime/llm/provider-stream.ts'
+import type { ProviderStreamTelemetry } from '../src/server/runtime/llm/provider-stream.ts'
 import { defaultExplicitProviderTimeouts, estimateCostUsd, providerPool } from '../src/server/runtime/llm/provider.ts'
 import type { UsageEvent } from '../src/server/runtime/llm/provider.ts'
 import { disposeRunTokenTelemetry, getRunTokenTelemetrySummary } from '../src/server/runtime/llm/token-telemetry.ts'
@@ -210,7 +207,11 @@ describe('R2-21 provider runtime policy and cost ledger', () => {
       )
       assert.equal(flashOff.timeoutTier, 'fast')
       assert.equal(flashOff.noTokenWatchdogMs, DEFAULT_NO_TOKEN_WATCHDOG_MS)
-      assert.equal(resolveProfileNoTokenWatchdogMs({ model: 'openai/o3-reasoner', thinkingLevel: 'off', roleAffinity: 'fast' }, {}), DEFAULT_NO_TOKEN_WATCHDOG_MS)
+      const o3Off = resolveProviderRuntimePolicy(
+        { model: 'openai/o3-reasoner', thinkingLevel: 'off', roleAffinity: 'fast' },
+        { env: {} },
+      )
+      assert.equal(o3Off.noTokenWatchdogMs, DEFAULT_NO_TOKEN_WATCHDOG_MS)
 
       // Explicit thinkingLevel=medium -> medium tier (45s) regardless of model name
       const med = resolveProviderRuntimePolicy(
@@ -330,24 +331,18 @@ describe('R2-21 provider runtime policy and cost ledger', () => {
       assert.equal(observedPolicies[1]!.pricing.outputCostPerMtok, 20.0)
     })
 
-    test('stream telemetry cleanly splits stallAborts from slowTurns without conflation', async () => {
-      const telemetry = createProviderStreamTelemetry(1_000)
-      assert.deepEqual(telemetry.snapshot(), { stallAborts: 0, slowTurns: 0 })
-
-      // Stall abort increments ONLY stallAborts
-      telemetry.recordStallAbort()
-      assert.deepEqual(telemetry.snapshot(), { stallAborts: 1, slowTurns: 0 })
-
-      // Fast completed turn increments neither
-      assert.equal(telemetry.recordCompletedTurn(400), false)
-      assert.deepEqual(telemetry.snapshot(), { stallAborts: 1, slowTurns: 0 })
-
-      // Slow completed turn increments ONLY slowTurns
-      assert.equal(telemetry.recordCompletedTurn(2_500), true)
-      assert.deepEqual(telemetry.snapshot(), { stallAborts: 1, slowTurns: 1 })
-
-      // Live providerPool first-event stall increments stallAborts (not slowTurns)
-      const liveTelemetry = createProviderStreamTelemetry(10)
+    test('providerPool first-event stall reports stallAborts (not slowTurns) to stream telemetry', async () => {
+      let stallAborts = 0
+      let slowTurns = 0
+      const liveTelemetry: ProviderStreamTelemetry = {
+        recordStallAbort() { stallAborts += 1 },
+        recordCompletedTurn(durationMs, slowTurnThresholdMs = 10) {
+          if (durationMs <= slowTurnThresholdMs) return false
+          slowTurns += 1
+          return true
+        },
+        snapshot: () => ({ stallAborts, slowTurns }),
+      }
       const profile = makeProfile()
       let stallErr: unknown
       try {

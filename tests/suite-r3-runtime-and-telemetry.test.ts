@@ -54,7 +54,7 @@ import {
   recordProfileSuccess,
   saveModelProfile,
 } from '../src/server/runtime/llm/model-settings.ts'
-import { classifyProviderFailure, evaluateRoleProviderCircuit } from '../src/server/runtime/llm/provider.ts'
+import { classifyProviderFailure } from '../src/server/runtime/llm/provider.ts'
 import {
   computeProviderRetryBackoffMs,
   noteLatestProviderFailureForProfile,
@@ -90,9 +90,8 @@ describe('typed failure codes and transport retry helpers', () => {
    * R3-14: Host decisions switch on typed codes stored where they are produced.
    *
    * Covers:
-   *   2. Persisted typed `failureKind` next to `lastError` in `model-settings.ts` and
-   *      typed-only `evaluateRoleProviderCircuit` in `provider.ts` — truncated/redacted
-   *      auth & quota outages still trip `provider_paused` with zero `model_failure` cascade.
+   *   2. Persisted typed `failureKind` next to `lastError` in `model-settings.ts` — truncated/redacted
+   *      auth & quota outages keep their typed kind even when `lastError` prose is unclassifiable.
    *   3. Fail-safe default in `agent-script-proof.ts` / `classifyAgentScriptOracleFailure` —
    *      unrecognized/unhealthy/empty-claim failures fail closed to inconclusive, NEVER `fixed`.
    *   4. Typed `OracleFailureCode` remediation predicates and real typed codes from `proof-receipt.ts`.
@@ -196,10 +195,10 @@ describe('typed failure codes and transport retry helpers', () => {
   }
 
   // ============================================================================
-  // 2. Persisted failureKind survives truncation/redaction & trips provider_paused
+  // 2. Persisted failureKind survives truncation/redaction
   // ============================================================================
 
-  test('R3-14.2: truncated & redacted auth/quota outage still trips provider_paused via persisted failureKind', async t => {
+  test('R3-14.2: truncated & redacted auth/quota outage keeps the persisted typed failureKind', async t => {
     const { storage } = makeStore(t, 'kovo-r314-circuit-')
 
     const saved = await saveModelProfile({
@@ -224,16 +223,10 @@ describe('typed failure codes and transport retry helpers', () => {
     assert.equal(loadedAuth[0]!.failureKind, 'auth', 'persisted failureKind must preserve auth across truncation/redaction')
     assert.equal(loadedAuth[0]!.failureHard, true)
 
-    const authCircuit = evaluateRoleProviderCircuit(loadedAuth)
-    assert.equal(authCircuit.hardOpen, true)
-    assert.equal(authCircuit.kind, 'auth')
-    assert.deepEqual(authCircuit.profileIds, [saved.id])
-
     // Success clears persisted failureKind.
     recordProfileSuccess(saved.id, storage)
     const afterRecovery = privateModelProfiles(storage)
     assert.equal(afterRecovery[0]!.failureKind, null)
-    assert.equal(evaluateRoleProviderCircuit(afterRecovery).hardOpen, false)
 
     // Typed handoff from providerPool with generic redacted prose still persists quota and pauses run.
     noteLatestProviderFailureForProfile(saved.id, { kind: 'quota', hard: true, status: 402, recordedAt: Date.now() })
@@ -242,9 +235,7 @@ describe('typed failure codes and transport retry helpers', () => {
     const loadedQuota = privateModelProfiles(storage)
     assert.equal(loadedQuota[0]!.failureKind, 'quota')
     assert.equal(classifyProviderFailure(loadedQuota[0]!.lastError ?? ''), null)
-    const quotaCircuit = evaluateRoleProviderCircuit(loadedQuota)
-    assert.equal(quotaCircuit.hardOpen, true)
-    assert.equal(quotaCircuit.kind, 'quota')
+    assert.equal(loadedQuota[0]!.failureHard, true)
   })
 
   // ============================================================================
@@ -724,7 +715,6 @@ describe('typed failure codes and transport retry helpers', () => {
   test('R3-14.6: AST guard bans prose regexes in decision modules, bans wallClockExhausted:false, and bans per-run retry maps', () => {
     // 1. Decision modules must have ZERO regex checks over reason / lastError / message / summary.
     const decisionTargets: Array<{ file: string; fnName?: string }> = [
-      { file: 'src/server/runtime/llm/provider.ts', fnName: 'evaluateRoleProviderCircuit' },
       { file: resolveCanonicalPath('src/server/agent-script-proof.ts', loadRepoMoveLedger(process.cwd())), fnName: 'runAgentScriptProof' },
       { file: resolveCanonicalPath('src/server/agent-script-proof.ts', loadRepoMoveLedger(process.cwd())), fnName: 'retestPersistedAgentScript' },
       { file: 'src/server/retry-governor.ts' },
@@ -739,23 +729,6 @@ describe('typed failure codes and transport retry helpers', () => {
       const hits = collectProseRegexCalls(scopeNode, sf)
       assert.deepEqual(hits, [], `unexpected prose-regex decision call in ${target.file}${target.fnName ? `::${target.fnName}` : ''}`)
     }
-
-    // 2. evaluateRoleProviderCircuit must NEVER call classifyProviderFailure or read profile.lastError.
-    const providerSf = parseAst('src/server/runtime/llm/provider.ts')
-    const circuitFn = findNamedFunctionNode(providerSf, 'evaluateRoleProviderCircuit')
-    assert.ok(circuitFn)
-    const forbiddenCircuitRefs: string[] = []
-    const visitCircuit = (node: ts.Node) => {
-      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'classifyProviderFailure') {
-        forbiddenCircuitRefs.push('classifyProviderFailure')
-      }
-      if (ts.isPropertyAccessExpression(node) && node.name.text === 'lastError') {
-        forbiddenCircuitRefs.push('lastError')
-      }
-      ts.forEachChild(node, visitCircuit)
-    }
-    visitCircuit(circuitFn)
-    assert.deepEqual(forbiddenCircuitRefs, [], 'evaluateRoleProviderCircuit must read persisted failureKind only')
 
     // 3. exec-worker-runner.ts must have ZERO hardcoded `wallClockExhausted: false` and ZERO local retry maps.
     const workerSf = parseAst(resolveCanonicalPath('src/server/exec-worker-runner.ts', loadRepoMoveLedger(process.cwd())))

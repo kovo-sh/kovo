@@ -5,7 +5,7 @@
  *   1.1 storage/session/csrfBind/authMutation/traceId/runId/assignmentId wiring in Execution
  *   1.2 second-order canary minting + multi-surface tracking + bounded callback capture
  *   1.3 dedupe extractors for all ReplaySpec kinds and `(method, primary param)` fingerprints
- *   1.4 weighted specialist routing (skill pre-injection retired with the unwired loader, Purge D1a)
+ *   1.4 retired: keyword specialist routing deleted (Purge #3 Lens 13); steps carry structured specialistProfile
  *   1.5 enriched InlineVerifyFeedback + bounded Phase-3 refinement eligibility
  *
  * No benchmark/app/route/param hardcoding: every fixture below is generic and synthetic.
@@ -20,7 +20,6 @@ import { randomUUID } from 'node:crypto'
 import { newProject } from '../src/domain.ts'
 import type { Finding } from '../src/domain.ts'
 import { declarativeReplaySpecSchema } from '../src/replay-spec.ts'
-import { routeStepToSpecialist } from '../src/server/runtime/agent/agent-session.ts'
 import {
   CanaryBroker,
   scanSecondOrderMarkers,
@@ -68,49 +67,6 @@ function baseReplayFields(origin: string) {
     assertionsJq: '{ controlPassed: true, confirmed: true, observed: "x", expected: "y" }',
   }
 }
-
-// ============================================================================
-// 1.4 Skill slugs, weighted routing & pre-injection
-// ============================================================================
-
-test('M1.4: weighted routing sends authorization-header JWT work to auth and SQLi-on-checkout to injection', () => {
-  assert.equal(
-    routeStepToSpecialist({ title: 'Test Authorization header JWT bypass', category: 'auth-identity' }),
-    'auth-session-oauth-specialist',
-  )
-  assert.equal(
-    routeStepToSpecialist({ title: 'SQLi on /checkout search', category: 'injection-input' }),
-    'injection-parser-specialist',
-  )
-  // Bare `header`/`checkout` must no longer hijack unrelated steps.
-  assert.equal(
-    routeStepToSpecialist({ title: 'Cross-tenant invoice IDOR', hypothesis: 'Read another tenant invoice via checkout history', category: 'broken-access-control' }),
-    'bola-bfla-specialist',
-  )
-  assert.equal(
-    routeStepToSpecialist({ title: 'Shared cache poisoning on the marketing page', hypothesis: 'X-Forwarded-Host reflected into cached HTML' }),
-    'protocol-cache-edge-specialist',
-  )
-  assert.equal(
-    routeStepToSpecialist({ title: 'Coupon double-spend race', hypothesis: 'TOCTOU on single-use voucher redemption' }),
-    'business-logic-race-specialist',
-  )
-  assert.equal(
-    routeStepToSpecialist({ title: 'GraphQL nested resolver BOLA', endpoint: '/graphql' }),
-    'graphql-api-specialist',
-  )
-})
-
-test('M1.4: an explicit planner specialistProfile always wins over keyword scoring', () => {
-  assert.equal(
-    routeStepToSpecialist({ title: 'SQLi on /checkout search', specialistProfile: 'client-browser-dom-specialist' }),
-    'client-browser-dom-specialist',
-  )
-  assert.equal(
-    routeStepToSpecialist({ title: 'anything', specialistProfile: 'not-a-real-profile' }),
-    'bola-bfla-specialist',
-  )
-})
 
 test('M1.3: the three previously-collapsing spec kinds extract their real target route', () => {
   const auth = declarativeReplaySpecSchema.parse({

@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { join, sep } from 'node:path'
+import { join, resolve, sep } from 'node:path'
 import { test } from 'node:test'
 import {
   LabRunner,
@@ -87,12 +87,29 @@ function subnetDocker(options: { overlapSubnets?: Set<string>; failWith?: string
 test('kovo scratch root is disk-backed under ~/.cache/kovo/tmp, owner-only, and hosts the lab state dir', t => {
   const fakeHome = mkdtempSync(join(tmpdir(), 'kovo-home-fixture-'))
   t.after(() => rmSync(fakeHome, { recursive: true, force: true }))
-  const dir = resolveKovoTmpDir(fakeHome)
-  assert.equal(dir, join(fakeHome, '.cache', 'kovo', 'tmp'))
+  const dir = resolveKovoTmpDir({ TMPDIR: '/tmp' }, fakeHome)
+  assert.equal(
+    dir,
+    join(fakeHome, '.cache', 'kovo', 'tmp'),
+    'TMPDIR never overrides the disk-backed default',
+  )
   assert.equal(statSync(dir).mode & 0o777, 0o700)
+  assert.equal(
+    resolveKovoTmpDir({ KOVO_TMPDIR: '   ' }, fakeHome),
+    dir,
+    'blank KOVO_TMPDIR falls back',
+  )
+
+  const custom = join(fakeHome, 'custom-scratch')
+  assert.equal(resolveKovoTmpDir({ KOVO_TMPDIR: `  ${custom}  ` }, fakeHome), custom)
+  assert.equal(statSync(custom).isDirectory(), true, 'KOVO_TMPDIR root is created on demand')
 
   const real = resolveKovoTmpDir()
-  assert.equal(real, join(homedir(), '.cache', 'kovo', 'tmp'))
+  const liveOverride = process.env.KOVO_TMPDIR?.trim()
+  assert.equal(
+    real,
+    liveOverride ? resolve(liveOverride) : join(homedir(), '.cache', 'kovo', 'tmp'),
+  )
   if (!isRamTmp(homedir()))
     assert.equal(isRamTmp(real), false, 'scratch root never lands on /tmp tmpfs')
   assert.equal(
@@ -140,6 +157,43 @@ test('sanitized repo staging is a faithful CoW copy that skips secrets, VCS dirs
   // CoW independence: writes to the staged copy never reach the source tree.
   writeFileSync(join(staged.dir, 'src', 'index.js'), 'module.exports = 2\n')
   assert.equal(readFileSync(join(src, 'src', 'index.js'), 'utf8'), 'module.exports = 1\n')
+})
+
+test('sanitized staging drops every canonical isSensitiveRepoPath entry at any depth and keeps the rest', t => {
+  const src = scratchFixture(t, 'kovo-stage-sensitive-')
+  const files: Record<string, boolean> = {
+    '.aws/config': false,
+    '.docker/config.json': false,
+    'deploy/.secrets/token': false,
+    'deploy/credentials/prod.txt': false,
+    'deploy/service-account.json': false,
+    'keys/id_ed25519.pub': false,
+    'keys/server.pem': false,
+    'nested/app/.env.local': false,
+    'nested/app/.npmrc': false,
+    'nested/app/.dockercfg': false,
+    'nested/app/secrets.toml': false,
+    'nested/app/secrets.env': false,
+    'nested/app/secrets.txt': false,
+    'nested/app/.env.example': true,
+    'nested/app/settings.json': true,
+    'src/key_utils.ts': true,
+  }
+  for (const rel of Object.keys(files)) {
+    mkdirSync(join(src, rel, '..'), { recursive: true })
+    writeFileSync(join(src, rel), 'fixture\n')
+  }
+  const staged = stageSanitizedRepo(src, 'kovo-lab-repo-')
+  t.after(() => rmSync(staged.dir, { recursive: true, force: true }))
+  for (const [rel, kept] of Object.entries(files)) {
+    assert.equal(existsSync(join(staged.dir, rel)), kept, `${rel} ${kept ? 'kept' : 'dropped'}`)
+  }
+  assert.equal(
+    existsSync(join(staged.dir, '.aws')),
+    false,
+    'credential-store directory never staged',
+  )
+  assert.equal((staged.detail as Record<string, number>).files, 3)
 })
 
 test('gate-6 work/backup trees keep non-secret repo content but still never stage symlinks', t => {

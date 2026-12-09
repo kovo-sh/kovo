@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { endpointSources, type Candidate } from '../../../domain.ts'
 import { isSensitiveRepoEntry, isSensitiveRepoRelativePath } from '../../safety-primitives.ts'; export { isSensitiveRepoEntry, isSensitiveRepoRelativePath }
-import { routeStepToSpecialist } from '../../runtime/agent/agent-session.ts'
 import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
 import {
   collectAllPages,
@@ -187,11 +186,6 @@ export class ExecReconPlanner extends ExecReconPlannerPhase0 {
     for (const hit of siblingHits.slice(0, 12)) {
       const title = `Variant sweep · ${hit.file}:${hit.line} (sibling of ${findingRow.finding.title.slice(0, 60)})`
       if (existingTitles.has(title.toLowerCase())) continue
-      const specialistProfile = routeStepToSpecialist({
-        title: `${title} ${findingRow.finding.title}`,
-        hypothesis: hit.preview,
-        category: findingRow.finding.category,
-      })
       this.storage.addChainStep(currentRun, {
         title,
         hypothesis: `Post-confirmation Variant Sweep matched sibling pattern of confirmed finding ${findingRow.id} (${findingRow.finding.title}) at ${hit.repo}/${hit.file}:${hit.line}: ${hit.preview}`,
@@ -200,7 +194,6 @@ export class ExecReconPlanner extends ExecReconPlannerPhase0 {
         targetAssetIds: [asset.id],
         skills: ['source-first-audit', 'bola-idor-race', 'false-positive-elimination'],
         sourceOrigins: [targetOrigin],
-        specialistProfile,
       })
       existingTitles.add(title.toLowerCase())
     }

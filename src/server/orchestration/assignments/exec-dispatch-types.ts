@@ -561,7 +561,8 @@ export interface NormalizedCodeAuditSuspect {
   hypothesisBody: string
   authCheck: string
   ownershipCheck: string
-  isCrown: boolean
+  /** Auditor-attested `recommendedTier` from the structured `code_audit_suspect` fact; tier 3 ranks first. */
+  recommendedTier: 1 | 2 | 3 | null
   missingAuthOrOwner: boolean
   host: string
 }

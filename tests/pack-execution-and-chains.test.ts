@@ -36,9 +36,9 @@ import {
   DEFAULT_NO_TOKEN_WATCHDOG_MS,
   MEDIUM_THINKING_NO_TOKEN_WATCHDOG_MS,
   REASONING_NO_TOKEN_WATCHDOG_MS,
-  resolveProfileNoTokenWatchdogMs,
-  sanitizeProviderStream,
-} from '../src/server/runtime/llm/provider-stream.ts'
+  resolveProviderRuntimePolicy,
+} from '../src/server/provider-runtime-policy.ts'
+import { sanitizeProviderStream } from '../src/server/runtime/llm/provider-stream.ts'
 import {
   defaultExplicitProviderTimeouts,
   defaultFirstEventTimeoutMs,
@@ -55,6 +55,11 @@ import {
 import type { Store } from '../src/server/store.ts'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 import { withEnv } from './helpers/with-env.ts'
+
+const noTokenWatchdogMs = (
+  profile: Parameters<typeof resolveProviderRuntimePolicy>[0],
+  env: NodeJS.ProcessEnv,
+): number => resolveProviderRuntimePolicy(profile, { env }).noTokenWatchdogMs
 
 describe('execution prep: live SSE activity and watchdog thresholds (formerly v7-exec-prep)', () => {
   /**
@@ -165,16 +170,31 @@ describe('execution prep: live SSE activity and watchdog thresholds (formerly v7
     }
   })
 
-  test('resolveProfileNoTokenWatchdogMs scales cleanly by profile thinking/model and respects env override', () => {
-    assert.equal(resolveProfileNoTokenWatchdogMs(undefined, {}), DEFAULT_NO_TOKEN_WATCHDOG_MS)
-    assert.equal(resolveProfileNoTokenWatchdogMs({ model: 'gpt-4o-mini', thinkingLevel: 'off', roleAffinity: 'fast' }, {}), DEFAULT_NO_TOKEN_WATCHDOG_MS)
-    assert.equal(resolveProfileNoTokenWatchdogMs({ model: 'gpt-4o-mini', thinkingLevel: 'medium', roleAffinity: 'tactical' }, {}), MEDIUM_THINKING_NO_TOKEN_WATCHDOG_MS)
-    assert.equal(resolveProfileNoTokenWatchdogMs({ model: 'gpt-4o-mini', thinkingLevel: 'high', roleAffinity: 'tactical' }, {}), REASONING_NO_TOKEN_WATCHDOG_MS)
-    assert.equal(resolveProfileNoTokenWatchdogMs({ model: 'deepseek/deepseek-v4.1-flash-1017', thinkingLevel: 'medium', roleAffinity: 'tactical' }, {}), MEDIUM_THINKING_NO_TOKEN_WATCHDOG_MS)
-    assert.equal(resolveProfileNoTokenWatchdogMs({ model: 'custom-model', thinkingLevel: 'low', roleAffinity: 'reasoning' }, {}), REASONING_NO_TOKEN_WATCHDOG_MS)
-    assert.equal(resolveProfileNoTokenWatchdogMs({ model: 'deepseek/deepseek-v4.1-flash-1017' }, { KOVO_PROVIDER_NO_TOKEN_MS: '90000' }), 90_000)
-    assert.equal(resolveProfileNoTokenWatchdogMs(undefined, { KOVO_PROVIDER_NO_TOKEN_MS: '1000' }), 5_000)
-    assert.equal(resolveProfileNoTokenWatchdogMs(undefined, { KOVO_PROVIDER_NO_TOKEN_MS: '999999' }), 180_000)
+  test('provider runtime policy no-token watchdog scales by profile thinking/model and respects env override', () => {
+    assert.equal(noTokenWatchdogMs(undefined, {}), DEFAULT_NO_TOKEN_WATCHDOG_MS)
+    assert.equal(
+      noTokenWatchdogMs({ model: 'gpt-4o-mini', thinkingLevel: 'off', roleAffinity: 'fast' }, {}),
+      DEFAULT_NO_TOKEN_WATCHDOG_MS,
+    )
+    assert.equal(
+      noTokenWatchdogMs({ model: 'gpt-4o-mini', thinkingLevel: 'medium', roleAffinity: 'tactical' }, {}),
+      MEDIUM_THINKING_NO_TOKEN_WATCHDOG_MS,
+    )
+    assert.equal(
+      noTokenWatchdogMs({ model: 'gpt-4o-mini', thinkingLevel: 'high', roleAffinity: 'tactical' }, {}),
+      REASONING_NO_TOKEN_WATCHDOG_MS,
+    )
+    assert.equal(
+      noTokenWatchdogMs({ model: 'deepseek/deepseek-v4.1-flash-1017', thinkingLevel: 'medium', roleAffinity: 'tactical' }, {}),
+      MEDIUM_THINKING_NO_TOKEN_WATCHDOG_MS,
+    )
+    assert.equal(
+      noTokenWatchdogMs({ model: 'custom-model', thinkingLevel: 'low', roleAffinity: 'reasoning' }, {}),
+      REASONING_NO_TOKEN_WATCHDOG_MS,
+    )
+    assert.equal(noTokenWatchdogMs({ model: 'deepseek/deepseek-v4.1-flash-1017' }, { KOVO_PROVIDER_NO_TOKEN_MS: '90000' }), 90_000)
+    assert.equal(noTokenWatchdogMs(undefined, { KOVO_PROVIDER_NO_TOKEN_MS: '1000' }), 5_000)
+    assert.equal(noTokenWatchdogMs(undefined, { KOVO_PROVIDER_NO_TOKEN_MS: '999999' }), 180_000)
   })
 })
 
@@ -250,13 +270,13 @@ describe('stall watchdog and warm-pool throughput (formerly v7-stall-warmpool)',
   // 1. Per-turn no-token watchdog
   // ============================================================================
 
-  test('no-token watchdog threshold resolves from the live provider-stream profile resolver', () => {
+  test('no-token watchdog threshold resolves from the provider runtime policy', () => {
     assert.equal(DEFAULT_NO_TOKEN_WATCHDOG_MS, 28_000, 'product default is inside the 25–30 s window')
-    assert.equal(resolveProfileNoTokenWatchdogMs(undefined, {}), 28_000)
-    assert.equal(resolveProfileNoTokenWatchdogMs(undefined, { KOVO_PROVIDER_NO_TOKEN_MS: '30000' }), 30_000)
-    assert.equal(resolveProfileNoTokenWatchdogMs(undefined, { KOVO_PROVIDER_NO_TOKEN_MS: '1' }), 5_000, 'lower bound')
-    assert.equal(resolveProfileNoTokenWatchdogMs({ thinkingLevel: 'medium' }, {}), MEDIUM_THINKING_NO_TOKEN_WATCHDOG_MS)
-    assert.equal(resolveProfileNoTokenWatchdogMs({ thinkingLevel: 'high' }, {}), REASONING_NO_TOKEN_WATCHDOG_MS)
+    assert.equal(noTokenWatchdogMs(undefined, {}), 28_000)
+    assert.equal(noTokenWatchdogMs(undefined, { KOVO_PROVIDER_NO_TOKEN_MS: '30000' }), 30_000)
+    assert.equal(noTokenWatchdogMs(undefined, { KOVO_PROVIDER_NO_TOKEN_MS: '1' }), 5_000, 'lower bound')
+    assert.equal(noTokenWatchdogMs({ thinkingLevel: 'medium' }, {}), MEDIUM_THINKING_NO_TOKEN_WATCHDOG_MS)
+    assert.equal(noTokenWatchdogMs({ thinkingLevel: 'high' }, {}), REASONING_NO_TOKEN_WATCHDOG_MS)
   })
 
   test('credential-generation fingerprint changes only on rotation', () => {

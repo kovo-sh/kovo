@@ -4,7 +4,7 @@
  * handed to the stream/pool modules through one frozen `ProviderCoreHost` (no back-imports).
  */
 import { setTimeout as delay } from 'node:timers/promises'
-import { isLocalModelEnvEnabled, type ProviderSettings } from '../../../domain.ts'
+import { isLocalModelEnvEnabled } from '../../../domain.ts'
 import { EgressDeniedError, EgressGateway } from '../../boundary/egress/gateway.ts'
 import { registerLlmJudgePort, type UsageCostSource } from '../../core/ports/llm-judge.ts'
 import { providerOptionsFor, resolveProviderRuntimePolicy } from '../../provider-runtime-policy.ts'
@@ -29,7 +29,6 @@ import {
 } from './provider-core-errors.ts'
 import {
   createTelemetryEmitter,
-  createTranscriptTokenEstimator,
   defaultMaxRequestBytes,
   defaultMaxTransportRetries,
   defaultTransportRetryBaseMs,
@@ -50,7 +49,6 @@ import {
 } from './provider-core-options.ts'
 import { providerPoolWithHost, testProviderWithHost } from './provider-core-pool.ts'
 import { providerWithHost } from './provider-core-stream.ts'
-import type { SseUsageSnapshot } from './provider-stream-usage.ts'
 import {
   SseUsageAccumulator,
   applySessionAffinityHeaders,
@@ -71,31 +69,19 @@ import type { ProviderUsageTelemetryOutcome } from './token-telemetry.ts'
 export type { SecretSource }
 export { orderProfiles, type PoolAffinityState } from './model-pool.ts'
 
-export type { ProviderFailureKind, UsageCallback, UsageCostSource, UsageEvent } from '../../core/ports/llm-judge.ts'
-export { SseToolCallArgTracker, TOOL_CALL_JSON_REPAIR_HINT, type ToolCallArgParseDiagnostic } from './provider-core-tool-args.ts'
+export type { ProviderFailureKind, UsageCallback, UsageEvent } from '../../core/ports/llm-judge.ts'
+export { SseToolCallArgTracker, TOOL_CALL_JSON_REPAIR_HINT } from './provider-core-tool-args.ts'
+export { BudgetExceededError, ProviderFailureError, QuotaExhaustedError, isQuotaBody } from './provider-core-errors.ts'
 export {
-  BudgetExceededError,
-  ProviderFailureError,
-  ProviderRequestMutationError,
-  QuotaExhaustedError,
-  isQuotaBody,
-  type ProviderFailureOptions,
-} from './provider-core-errors.ts'
-export {
-  createTranscriptTokenEstimator,
   defaultFirstEventTimeoutMs,
   defaultIdleTimeoutMs,
   defaultMaxCalls,
-  defaultMaxRequestBytes,
-  defaultMaxTransportRetries,
   defaultTotalTimeoutMs,
   defaultExplicitProviderTimeouts,
   estimateCostUsd,
-  maxRequestBytesCeiling,
   type CallRecorder,
   type ProviderCall,
   type ProviderConfig,
-  type ProviderFailureCallbackMeta,
   type ProviderOptions,
   type ProviderTestSeams,
   type ProviderTimeouts,
@@ -203,59 +189,6 @@ export function classifyProviderFailure(
     return failureFromKind('stream_drop', msg, ctx)
   }
   return null
-}
-
-/**
- * Evaluate whether every configured profile for a role is currently hard-open due to
- * `quota` (402) or `auth` (401/403) exhaustion. When true, the run-level circuit should
- * transition to `provider_paused` and stop dispatching new steps within one tick.
- */
-export function evaluateRoleProviderCircuit(
-  profiles: readonly ResolvedModelProfile[],
-  now = Date.now(),
-): {
-  hardOpen: boolean
-  kind?: 'quota' | 'auth'
-  profileIds: string[]
-  reason?: string
-} {
-  if (!profiles.length) return { hardOpen: false, profileIds: [] }
-  let sawQuota = false
-  let sawAuth = false
-  const profileIds: string[] = []
-  for (const profile of profiles) {
-    const isOpen = profile.healthState === 'open' && profile.cooldownUntil !== null && profile.cooldownUntil > now
-    if (!isOpen) return { hardOpen: false, profileIds: [] }
-    const failureKind = profile.failureKind
-    if (failureKind !== 'quota' && failureKind !== 'auth') {
-      return { hardOpen: false, profileIds: [] }
-    }
-    if (failureKind === 'quota') sawQuota = true
-    else sawAuth = true
-    profileIds.push(profile.id)
-  }
-  const kind: 'quota' | 'auth' = sawQuota ? 'quota' : 'auth'
-  return {
-    hardOpen: true,
-    kind,
-    profileIds,
-    reason: kind === 'quota'
-      ? `All ${profileIds.length} profile(s) for this role are hard-open due to quota exhaustion.`
-      : `All ${profileIds.length} profile(s) for this role are hard-open due to authentication failure.`,
-  }
-}
-
-export function extractUsageFromSse(
-  sseText: string,
-  protocol: ProviderSettings['protocol'] = 'responses',
-): SseUsageSnapshot {
-  const acc = new SseUsageAccumulator()
-  acc.feedSseText(sseText)
-  return acc.snapshot(protocol)
-}
-
-export function estimateTranscriptTokens(transcript: unknown): number {
-  return createTranscriptTokenEstimator().estimate(transcript)
 }
 
 function makeFetch(

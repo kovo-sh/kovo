@@ -3,7 +3,6 @@
  * re-exports every public name here): the frontier wave controller, the structured dispatch
  * funnel, dependency/origin blocking, multi-trial expansion, and the stop/breaker policies.
  */
-import type { HostTier } from '../../runtime/agent/agent-session.ts'
 import {
   CapabilityLedger,
   type NegativeEdge as LedgerNegativeEdge,
@@ -526,8 +525,6 @@ export interface RoundRobinDispatchOptions {
   leadCap?: number
   /** Lead assignments already in flight; subtracted from the cap. */
   activeLeadCount?: number
-  /** Host tiers used to order Tier-A/B routes ahead of low-value static hosts. */
-  hostTiers?: Record<string, HostTier>
   /**
    * Tier-A Program-Graph step ids. They are dispatched first and do not consume the generic
    * concurrent-lead cap, so every Tier-A slice reaches a slot in Round 1.

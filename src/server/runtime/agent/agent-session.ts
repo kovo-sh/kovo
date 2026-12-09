@@ -39,10 +39,8 @@ import type { AgentScenario } from "./agent-prompts.ts"
  */
 
 export {
-  classifyHostTier,
   coordinatorPrompt,
   detLeadsFromParentFacts,
-  routeStepToSpecialist,
   workerInput,
 } from "./agent-prompts.ts"
 export type {
@@ -50,7 +48,6 @@ export type {
   AlreadyConfirmedRef,
   CodeAuditSuspectData,
   DetLeadSummary,
-  HostTier,
   PersonaResourceQueueItem,
 } from "./agent-prompts.ts"
 

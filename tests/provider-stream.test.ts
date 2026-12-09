@@ -17,7 +17,6 @@ import {
 import {
   classifyProviderFailure,
   estimateCostUsd,
-  extractUsageFromSse,
   isQuotaBody,
   defaultExplicitProviderTimeouts,
   orderProfiles,
@@ -25,12 +24,19 @@ import {
 } from '../src/server/runtime/llm/provider.ts'
 import type { ProviderCall, UsageEvent } from '../src/server/runtime/llm/provider.ts'
 import {
+  SseUsageAccumulator,
   defaultStreamResponseLimit,
   sanitizeProviderStream,
 } from '../src/server/runtime/llm/provider-stream.ts'
 import type { NamedSecret } from '../src/server/redact.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
+
+function sseUsage(sseText: string, protocol: Parameters<SseUsageAccumulator['snapshot']>[0]) {
+  const acc = new SseUsageAccumulator()
+  acc.feedSseText(sseText)
+  return acc.snapshot(protocol)
+}
 
 const key = 'inert-provider-fixture-secret-z68'
 const left = key.slice(0, 16)
@@ -436,7 +442,7 @@ test('cached input token pricing and editing a profile without re-entering API k
       },
     },
   })}\n\n`
-  const rUsage = extractUsageFromSse(responsesSse, 'responses')
+  const rUsage = sseUsage(responsesSse, 'responses')
   assert.deepEqual(rUsage, { inputTokens: 1_000_000, cachedInputTokens: 800_000, outputTokens: 100_000 })
   const rCost = estimateCostUsd({
     endpoint: 'https://openrouter.ai/api/v1',
@@ -458,7 +464,7 @@ test('cached input token pricing and editing a profile without re-entering API k
     type: 'message_delta',
     usage: { output_tokens: 100_000 },
   })}\n\n`
-  const mUsage = extractUsageFromSse(messagesSse, 'messages')
+  const mUsage = sseUsage(messagesSse, 'messages')
   assert.deepEqual(mUsage, { inputTokens: 1_000_000, cachedInputTokens: 800_000, outputTokens: 100_000 })
 
   // 3. Editing an existing profile with blank key preserves the stored 0600 credential & skips redundant check

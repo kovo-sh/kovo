@@ -3,14 +3,8 @@
  * `sanitizeProviderValue`, `scrubOutboundProviderRequest`, `verifyInboundProviderFrameIntegrity`)
  * and re-exports the cohesive `provider-stream-*.ts` sub-modules with an unchanged public surface.
  */
-import type { ProviderSettings, RoleAffinity, ThinkingLevel } from '../../../domain.ts'
+import type { ProviderSettings } from '../../../domain.ts'
 import { redactSecrets } from '../../boundary/egress/sanitizer.ts'
-import {
-  DEFAULT_NO_TOKEN_WATCHDOG_MS,
-  MEDIUM_THINKING_NO_TOKEN_WATCHDOG_MS,
-  REASONING_NO_TOKEN_WATCHDOG_MS,
-  resolveProviderRuntimePolicy,
-} from '../../provider-runtime-policy.ts'
 import type { NamedSecret } from '../../redact.ts'
 import {
   CONTENT_BLOCK_TYPES,
@@ -32,14 +26,12 @@ import {
 import {
   createOutboundScrubHooks,
   fields,
-  isProviderRequestPayload,
   ownValue,
   patchRecord,
   redactProviderText,
   resolveSecretSource,
   scrubContentBlock,
   scrubContentBlocks,
-  scrubStringValuesOnly,
   scrubStructuredItem,
   type Fields,
   type Prepared,
@@ -49,38 +41,15 @@ import {
 export { verifyOutboundProviderRequestIntegrity } from './provider-stream-integrity.ts'
 export { redactExactSecrets, redactProviderText, resolveSecretSource } from './provider-stream-scrub.ts'
 export type { SecretSource } from './provider-stream-scrub.ts'
-export {
-  SseUsageAccumulator,
-  collectChatCompletionsDeltaChars,
-  extractChatCompletionsToolCallDeltas,
-} from './provider-stream-usage.ts'
-export type { ChatCompletionsToolCallDelta } from './provider-stream-usage.ts'
+export { SseUsageAccumulator, extractChatCompletionsToolCallDeltas } from './provider-stream-usage.ts'
 export {
   applySessionAffinityHeaders,
   consumeProfileCooldownHandoff,
   noteProfileCooldownHandoff,
 } from './provider-stream-session.ts'
-export type { ProfileCooldownHandoff } from './provider-stream-session.ts'
 
 export const defaultStreamResponseLimit = 16 * 1024 * 1024
-export const maxStreamResponseLimit = 32 * 1024 * 1024
-export {
-  DEFAULT_NO_TOKEN_WATCHDOG_MS,
-  MEDIUM_THINKING_NO_TOKEN_WATCHDOG_MS,
-  REASONING_NO_TOKEN_WATCHDOG_MS,
-}
-
-/**
- * Profile-aware no-token watchdog window backed by `resolveProviderRuntimePolicy` (R2-21).
- * Computed strictly from the profile's explicit fields (`thinkingLevel`, `roleAffinity`) with
- * zero model-name regexes. An explicit `KOVO_PROVIDER_NO_TOKEN_MS` override always wins (5–180 s).
- */
-export function resolveProfileNoTokenWatchdogMs(
-  profile?: { model?: string; thinkingLevel?: ThinkingLevel; roleAffinity?: RoleAffinity },
-  env: NodeJS.ProcessEnv = process.env,
-): number {
-  return resolveProviderRuntimePolicy(profile, { env }).noTokenWatchdogMs
-}
+const maxStreamResponseLimit = 32 * 1024 * 1024
 
 export interface ProviderStreamTelemetrySnapshot {
   /** Number of turns aborted due to provider stall (first-event, idle, or no-token watchdog). */
@@ -93,39 +62,6 @@ export interface ProviderStreamTelemetry {
   recordStallAbort(): void
   recordCompletedTurn(durationMs: number, slowTurnThresholdMs?: number): boolean
   snapshot(): ProviderStreamTelemetrySnapshot
-}
-
-/**
- * Splits `stallAborts` (hard timeout/stall cancellations) from `slowTurns` (completed turns that
- * exceeded `slowTurnThresholdMs`) so stream telemetry never conflates the two failure modes.
- */
-export function createProviderStreamTelemetry(
-  defaultSlowTurnThresholdMs = 20_000,
-): ProviderStreamTelemetry {
-  let stallAborts = 0
-  let slowTurns = 0
-  const fallbackThreshold = Number.isFinite(defaultSlowTurnThresholdMs) && defaultSlowTurnThresholdMs > 0
-    ? defaultSlowTurnThresholdMs
-    : 20_000
-
-  return {
-    recordStallAbort() {
-      stallAborts += 1
-    },
-    recordCompletedTurn(durationMs: number, slowTurnThresholdMs?: number): boolean {
-      const threshold = typeof slowTurnThresholdMs === 'number' && Number.isFinite(slowTurnThresholdMs) && slowTurnThresholdMs > 0
-        ? slowTurnThresholdMs
-        : fallbackThreshold
-      if (Number.isFinite(durationMs) && durationMs > threshold) {
-        slowTurns += 1
-        return true
-      }
-      return false
-    },
-    snapshot(): ProviderStreamTelemetrySnapshot {
-      return { stallAborts, slowTurns }
-    },
-  }
 }
 
 export interface StreamSanitizeOptions {
@@ -220,24 +156,6 @@ export function scrubOutboundProviderRequest(
   }
 
   return patchRecord(rec, patches)
-}
-
-/**
- * Copy-on-write exact-secret scrubber over structured JSON payloads (H-8 / H-25 / R3-H-10).
- * For outbound provider request payloads, scrubs ONLY content-bearing leaves and never mutates
- * keys or protocol metadata. For generic JSON values, scrubs string values only (never keys)
- * with null-prototype safety, returning the original object reference when unchanged.
- */
-export function scrubExactSecretsValue(
-  value: unknown,
-  key: string,
-  secrets: SecretSource = [],
-): unknown {
-  if (isProviderRequestPayload(value)) {
-    return scrubOutboundProviderRequest(value, key, secrets)
-  }
-  const resolved = resolveSecretSource(secrets)
-  return scrubStringValuesOnly(value, text => redactSecrets(text, resolved, { providerKey: key }))
 }
 
 /**

@@ -46,7 +46,6 @@ import {
 import {
   ProviderFailureError,
   TOOL_CALL_JSON_REPAIR_HINT,
-  extractUsageFromSse,
   orderProfiles,
   provider,
   defaultExplicitProviderTimeouts,
@@ -54,6 +53,7 @@ import {
   testProvider,
   type UsageEvent,
 } from '../src/server/runtime/llm/provider.ts'
+import { SseUsageAccumulator } from '../src/server/runtime/llm/provider-stream.ts'
 import {
   inspectMorphBurstCooldown,
   registerBenchmarkProviderHooks,
@@ -66,6 +66,12 @@ import {
   getRunTokenTelemetrySummary,
   recordProviderUsageTelemetry,
 } from '../src/server/runtime/llm/token-telemetry.ts'
+
+function sseUsage(sseText: string, protocol: Parameters<SseUsageAccumulator['snapshot']>[0]) {
+  const acc = new SseUsageAccumulator()
+  acc.feedSseText(sseText)
+  return acc.snapshot(protocol)
+}
 
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
 
@@ -150,7 +156,7 @@ function makeProfile(overrides: Partial<ResolvedModelProfile> = {}): ResolvedMod
 }
 
 describe('Track E1: chat-completions protocol & SSE parsing', () => {
-  test('extractUsageFromSse parses Chat Completions prompt_tokens, cached_tokens, and completion_tokens', () => {
+  test('SseUsageAccumulator parses Chat Completions prompt_tokens, cached_tokens, and completion_tokens', () => {
     const body = chatSse([
       {
         id: 'chatcmpl-1',
@@ -179,7 +185,7 @@ describe('Track E1: chat-completions protocol & SSE parsing', () => {
       },
     ])
 
-    const usage = extractUsageFromSse(body, 'chat-completions')
+    const usage = sseUsage(body, 'chat-completions')
     assert.deepEqual(usage, {
       inputTokens: 12_000,
       cachedInputTokens: 9_600,

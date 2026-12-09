@@ -1,13 +1,13 @@
 /**
  * Scenario prompts and instructions for the coordinator chat (`agentTurn`) plus the planning
- * helpers the live recon planner uses (host tiering, det-lead summaries, specialist routing,
- * multi-hop step signals, wall-clock settlement thresholds).
+ * helpers the live recon planner uses (det-lead summaries, multi-hop step signals, wall-clock
+ * settlement thresholds).
  *
  * The v5–v8 worker-loop prompts, KOVO_VERIFY_* tool guidance, settlement / early-exit directives
  * and worker tool schemas were deleted with the v5–v8 host worker loop (KILL-DEAD-ENGINE Tier A).
  */
-import { DEFAULT_PROVIDER, specialistProfiles } from "../../../domain.ts"
-import type { CapabilityTier, ResponseCheckId, RoleAffinity, SpecialistProfile, ThinkingLevel } from "../../../domain.ts"
+import { DEFAULT_PROVIDER } from "../../../domain.ts"
+import type { CapabilityTier, ResponseCheckId, RoleAffinity, ThinkingLevel } from "../../../domain.ts"
 import { boardGuardrailInstructions } from "../../board-tools.ts"
 import type { PublicObservation } from "../../boundary/transport/broker.ts"
 import { buildResponseEvidence } from "../../core/ports/runtime-execution-ports.ts"
@@ -42,31 +42,6 @@ export function wallClockSettlementMs(wallClockMs: number, isMultiHop = false): 
   return Math.max(1, Math.min(wall, Math.max(wall - STANDARD_WALL_CLOCK_SETTLEMENT_BUFFER_MS, Math.floor(wall * STANDARD_WALL_CLOCK_SETTLEMENT_SHARE))))
 }
 
-export type HostTier = 'crown_jewel' | 'standard' | 'low_value_static'
-
-const CROWN_JEWEL_TAG_SET = new Set([
-  'crown_jewel', 'auth', 'oauth', 'clerk', 'billing', 'stripe', 'webhook',
-  'api', 'graphql', 'trpc', 'llm-proxy', 'upload', 'storage', 'sandbox',
-  'staging-debug', 'admin',
-])
-const CROWN_JEWEL_HOST_RE = /(?:^|[.-])(auth|oauth|oidc|sso|login|clerk|account|accounts|academy|identity|billing|pay|stripe|checkout|webhook|hook|api|graphql|trpc|gateway|backend|engine|proxy|llm|ai|chat|agent|upload|storage|bucket|blob|media|file|sandpack|sandbox|bundler|preview|admin|portal|dash|dashboard|staging|stage|dev|debug|internal|app|cloud)(?:[.-]|$)/i
-const STATIC_HOST_RE = /(?:^|[.-])(blog|docs|doc|marketing|www|landing|static|status|brochure|about|help|support|changelog|pricing)(?:[.-]|$)/i
-
-export function classifyHostTier(origin: string, surfaceTags?: readonly string[]): HostTier {
-  const tags = (surfaceTags ?? []).map(t => t.toLowerCase())
-  if (tags.some(t => CROWN_JEWEL_TAG_SET.has(t))) return 'crown_jewel'
-  if (tags.includes('low_value_static')) return 'low_value_static'
-  let host = origin.toLowerCase()
-  try {
-    host = new URL(origin.includes('://') ? origin : `https://${origin}`).hostname.toLowerCase()
-  } catch {
-    // keep raw string fallback
-  }
-  if (CROWN_JEWEL_HOST_RE.test(host)) return 'crown_jewel'
-  if (tags.includes('static') || STATIC_HOST_RE.test(host)) return 'low_value_static'
-  return 'standard'
-}
-
 export interface CodeAuditSuspectData {
   subkind: 'code_audit_suspect'; repo: string; file: string; line: number; routeOrAction: string
   authCheck: string; ownershipCheck: string
@@ -76,167 +51,6 @@ export interface CodeAuditSuspectData {
 export interface PersonaResourceQueueItem {
   factId?: string; origin: string; ownerPersona: string; resourceId: string; endpoint: string
   method?: string; testAsPersonas?: readonly string[]; summary?: string
-}
-
-interface SpecialistIntentRule {
-  patterns: Array<{ re: RegExp; weight: number }>
-  categories?: Record<string, number>
-  sinks?: Record<string, number>
-  /** Skills unique to this profile (shared playbooks are excluded to avoid tie noise). */
-  anchors?: readonly string[]
-}
-
-/**
- * Deterministic weighted intent table. Weights are additive:
- * explicit category/sink > profile-unique skill anchor > keyword hits.
- * Bare `header`, `checkout`, and `refund` are intentionally NOT keywords: they previously hijacked
- * authz/injection steps into the cache/edge or business-logic specialists.
- */
-const SPECIALIST_INTENT_RULES: Record<SpecialistProfile, SpecialistIntentRule> = {
-  'graphql-api-specialist': {
-    patterns: [
-      { re: /\bgraphql\b|\bgql\b|nested resolver|\/graphql\b|graphql_var/i, weight: 16 },
-      { re: /\b(?:schema|introspection|alias batching|resolver)\b/i, weight: 3 },
-      { re: /\bmutation\b|\bfield\b/i, weight: 1 },
-    ],
-    categories: { 'api-rest-graphql': 9 },
-    anchors: ['api-rest-graphql'],
-  },
-  'protocol-cache-edge-specialist': {
-    patterns: [
-      { re: /\b(?:cache|poison|poisoning|deception|smuggl\w*|desync|x-forwarded-host|x-original-url|cdn)\b/i, weight: 5 },
-      { re: /\b(?:dns|takeover|dangling cname|tls|ssl|certificate|hsts)\b/i, weight: 4 },
-      { re: /\b(?:content-security-policy|csp|x-frame-options|strict-transport-security|access-control-allow|security header|header normalization)\b/i, weight: 4 },
-      { re: /\b(?:edge|protocol|http\/2|request smuggling)\b/i, weight: 2 },
-    ],
-    categories: { 'misconfig-exposure': 9, 'transport-crypto': 9 },
-    anchors: ['cache-smuggling-desync', 'cve-runtime-correlation'],
-  },
-  'business-logic-race-specialist': {
-    patterns: [
-      { re: /\b(?:race|toctou|double[- ]?spend|coupon|voucher|workflow|step[- ]?skip|state machine)\b/i, weight: 5 },
-      { re: /\b(?:invariant|idempotenc\w*|quantity|discount|balance|quota|credits?|subscription plan)\b/i, weight: 4 },
-      { re: /\bbusiness[- ]logic\b/i, weight: 5 },
-    ],
-    categories: { 'business-logic-race': 9, 'business-logic': 9 },
-    sinks: { server_action: 2 },
-    anchors: ['business-logic-workflows', 'mass-assignment-overposting'],
-  },
-  'client-browser-dom-specialist': {
-    patterns: [
-      { re: /\b(?:xss|dom|innerhtml|postmessage|dom clobbering|prototype pollution)\b/i, weight: 5 },
-      { re: /\b(?:websocket|cswsh|socket\.io)\b/i, weight: 5 },
-      { re: /\b(?:browser|client[- ]side|spa|localstorage|sessionstorage|document\.cookie)\b/i, weight: 3 },
-      { re: /\b(?:csrf|cors|clickjacking)\b/i, weight: 2 },
-    ],
-    categories: { 'cors-client-side': 9 },
-    sinks: { postmessage_iframe: 9 },
-    anchors: ['client-side-xss-postmessage', 'prototype-pollution-dom-server', 'cors-csrf-cross-origin', 'websocket-cswsh'],
-  },
-  'auth-session-oauth-specialist': {
-    patterns: [
-      { re: /\b(?:jwt|jws|jwk|jwks|alg(?:orithm)?[- ]?none|oauth|oidc|saml|pkce|bearer|id token|access token)\b/i, weight: 5 },
-      { re: /\b(?:auth(?:entication|orization)? bypass|authn|authz header|authorization header|session fixation|session hijack|mfa|login|password reset|refresh token)\b/i, weight: 4 },
-      { re: /\b(?:cookie|security header|token replay|token confusion)\b/i, weight: 2 },
-    ],
-    categories: { 'auth-identity': 9, 'auth-session': 9 },
-    sinks: { auth_config: 8 },
-    anchors: ['jwt-session-security', 'auth-oauth-oidc', 'clerk-auth0-oidc'],
-  },
-  'injection-parser-specialist': {
-    patterns: [
-      { re: /\b(?:sqli|sql injection|sql|nosqli|nosql injection)\b/i, weight: 5 },
-      { re: /\b(?:xxe|xml external entity|ssti|template injection|server-side template)\b/i, weight: 5 },
-      { re: /\b(?:rce|command injection|os command|deserializ\w*|ldap injection|xpath injection)\b/i, weight: 5 },
-      { re: /\b(?:path traversal|directory traversal|ssrf|upload|injection|parser differential|expression injection)\b/i, weight: 4 },
-      { re: /\b(?:orm|query builder|raw query)\b/i, weight: 2 },
-    ],
-    categories: { 'injection-input': 9, 'ssrf-redirects': 8, 'upload-storage': 8 },
-    sinks: { db_query: 8, outbound_fetch: 7, upload_storage: 7 },
-    anchors: ['sqli-boolean-differential', 'ssti-non-destructive', 'xxe-canary-proof', 'injection-benign-proof', 'path-traversal-canonicalization'],
-  },
-  'bola-bfla-specialist': {
-    patterns: [
-      { re: /\b(?:bola|bfla|idor|id or|broken object level|broken function level)\b/i, weight: 6 },
-      { re: /\b(?:cross[- ]tenant|tenant isolation|ownership check|privilege escalation|access[- ]control|permission|admin access)\b/i, weight: 5 },
-      { re: /\b(?:authorization|authz)\b/i, weight: 2 },
-    ],
-    categories: { 'broken-access-control': 9 },
-    sinks: { api_route: 2, server_action: 2 },
-    anchors: ['bola-idor-race'],
-  },
-}
-
-const SHARED_PLAYBOOK_SKILLS = new Set([
-  'false-positive-elimination',
-  'source-first-audit',
-  'oob-ssrf-browser-chain',
-  'cross-host-chaining',
-  'recon-modern-spa',
-])
-
-/**
- * Weighted intent router for chain steps. Explicit `specialistProfile` always wins; otherwise the
- * highest-scoring profile is chosen deterministically (ties resolved by the profile order below).
- */
-export function routeStepToSpecialist(input: {
-  title?: string
-  hypothesis?: string
-  category?: string
-  skills?: readonly string[]
-  endpoint?: string
-  sinkKind?: string
-  specialistProfile?: string | null
-}): SpecialistProfile {
-  const explicit = input.specialistProfile?.trim()
-  if (explicit && (specialistProfiles as readonly string[]).includes(explicit)) {
-    return explicit as SpecialistProfile
-  }
-
-  const primaryText = `${input.title ?? ''} ${input.hypothesis ?? ''} ${input.endpoint ?? ''}`
-  const skillsSet = new Set((input.skills ?? []).map(s => s.trim().toLowerCase()).filter(Boolean))
-  const cat = (input.category ?? '').trim().toLowerCase()
-  const sink = (input.sinkKind ?? '').trim().toLowerCase()
-
-  // A step that explicitly names a GraphQL surface belongs to the GraphQL specialist even when the
-  // planner's generic access-control category/skills would otherwise pull it to BOLA. Concrete
-  // injection sinks (e.g. SQLi through a graphql_var scalar) still route to the injection parser.
-  if (/\bgraphql\b|\bgql\b|\/graphql\b/i.test(primaryText)) {
-    const namesInjectionSink = /\b(?:sqli|sql injection|sql|ssti|template injection|xxe|command injection|rce|nosql|nosql injection|deserializ\w*|ldap injection)\b/i.test(primaryText)
-    if (!namesInjectionSink) return 'graphql-api-specialist'
-  }
-
-  const scores = new Map<SpecialistProfile, number>()
-  for (const profile of specialistProfiles) {
-    const rule = SPECIALIST_INTENT_RULES[profile]
-    let score = 0
-    const catWeight = rule.categories?.[cat]
-    if (catWeight) score += catWeight
-    const sinkWeight = rule.sinks?.[sink]
-    if (sinkWeight) score += sinkWeight
-    for (const anchor of rule.anchors ?? []) {
-      if (skillsSet.has(anchor) && !SHARED_PLAYBOOK_SKILLS.has(anchor)) score += 5
-    }
-    for (const { re, weight } of rule.patterns) {
-      if (re.test(primaryText)) score += weight
-    }
-    scores.set(profile, score)
-  }
-
-  let best: SpecialistProfile = 'bola-bfla-specialist'
-  let bestScore = 0
-  for (const profile of specialistProfiles) {
-    const score = scores.get(profile) ?? 0
-    if (score > bestScore) {
-      best = profile
-      bestScore = score
-    }
-  }
-  if (bestScore === 0) {
-    if (cat === 'misconfig-exposure' || cat === 'transport-crypto') return 'protocol-cache-edge-specialist'
-    return 'bola-bfla-specialist'
-  }
-  return best
 }
 
 export type AgentScenario =

@@ -7,7 +7,7 @@
  */
 import { createHash } from 'node:crypto'
 import { and, eq } from 'drizzle-orm'
-import { classifyHostTier, type CodeAuditSuspectData, type HostTier } from '../../runtime/agent/agent-session.ts'
+import type { CodeAuditSuspectData } from '../../runtime/agent/agent-session.ts'
 import { normalizeEndpointTemplate } from '../../core/dedup/index.ts'
 import { resolveTargetLoadPolicy } from '../../target-load-policy.ts'
 import { registerRunDisposer } from '../../run-disposers.ts'
@@ -505,7 +505,9 @@ export function isPromotableCodeAuditFact(fact: { kind: string; summary: string;
  * converted once a step cites it as its primary dependency (sibling-lead mentions do not count), so
  * overflow suspects stay queued until promoted. Empty once the hard chain-step ceiling is reached.
  */
-function planCodeAuditSuspectConversion(storage: Store, run: Run, suspects: readonly Fact[], hostTiers?: Record<string, HostTier>, options?: { sourceMounted?: boolean }): { planned: PlannedCodeAuditSuspect[]; normalized: NormalizedCodeAuditSuspect[]; totalSteps: number } {
+function planCodeAuditSuspectConversion(
+  storage: Store, run: Run, suspects: readonly Fact[], options?: { sourceMounted?: boolean },
+): { planned: PlannedCodeAuditSuspect[]; normalized: NormalizedCodeAuditSuspect[]; totalSteps: number } {
   if (options?.sourceMounted === false) return { planned: [], normalized: [], totalSteps: storage.listChainSteps(run.id, run.goalRevision).length }
   const approvedOrigins = new Set(run.candidates.filter(c => run.approved.includes(c.id)).map(c => c.origin))
   const existingSteps = storage.listChainSteps(run.id, run.goalRevision)
@@ -528,7 +530,9 @@ function planCodeAuditSuspectConversion(storage: Store, run: Run, suspects: read
       fact, asset, routeOrAction, endpointHint, fileLoc, hypothesisBody, authCheck, ownershipCheck,
       explicitSuspect: String(fact.kind) === 'code_audit_suspect' || data.subkind === 'code_audit_suspect',
       host: new URL(fact.origin).hostname,
-      isCrown: (hostTiers?.[fact.origin] ?? classifyHostTier(fact.origin)) === 'crown_jewel',
+      recommendedTier: data.recommendedTier === 1 || data.recommendedTier === 2 || data.recommendedTier === 3
+        ? data.recommendedTier
+        : null,
       missingAuthOrOwner: /missing|none|weak|bypass|absent|unverified|no |asymmetry|leak|expos|untrusted|forged|spoof/i.test(`${authCheck} ${ownershipCheck} ${fact.summary}`),
     })
   }
@@ -543,14 +547,16 @@ function planCodeAuditSuspectConversion(storage: Store, run: Run, suspects: read
     if (coveredFactIds.has(item.fact.id) || existingTitles.has(title.toLowerCase())) continue
     existingTitles.add(title.toLowerCase())
     const declaredHops = parseDeclaredChainHops(`${item.fact.summary} ${item.hypothesisBody}`).reduce((max, h) => Math.max(max, h.hop), 0)
-    planned.push({ item, title, priority: item.missingAuthOrOwner ? (item.isCrown ? 96 : 92) : (item.isCrown ? 90 : 85), declaredHops, index: recordOrder.get(item.fact.id) ?? 0 })
+    const topTier = item.recommendedTier === 3
+    const priority = item.missingAuthOrOwner ? (topTier ? 96 : 92) : (topTier ? 90 : 85)
+    planned.push({ item, title, priority, declaredHops, index: recordOrder.get(item.fact.id) ?? 0 })
   }
   return { planned: rankSuspectsByPriority(planned), normalized, totalSteps: existingSteps.length }
 }
 
 /** Ranked eligible audit suspects not yet converted into chain steps (the deferred suspect queue). */
-export function planDeferredCodeAuditSuspects(storage: Store, run: Run, suspects: readonly Fact[], hostTiers?: Record<string, HostTier>): Fact[] {
-  return planCodeAuditSuspectConversion(storage, run, suspects, hostTiers).planned.map(p => p.item.fact)
+export function planDeferredCodeAuditSuspects(storage: Store, run: Run, suspects: readonly Fact[]): Fact[] {
+  return planCodeAuditSuspectConversion(storage, run, suspects).planned.map(p => p.item.fact)
 }
 
 /** Durable deferred-suspect pool: every untainted open audit suspect plus carried Wave-1 overflow (white-box only). */
