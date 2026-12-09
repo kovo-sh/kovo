@@ -314,11 +314,16 @@ jobs:
       - run: npm run worker:install
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
+      - name: Compute worker source hash (kovo.worker.source_hash label, as worker:build stamps it)
+        id: worker-hash
+        run: echo "hash=$(bash scripts/worker-source-hash.sh --print-hash)" >> "$GITHUB_OUTPUT"
       - name: Build kovo-worker image (worker:build equivalent with Buildx GHA cache)
         uses: docker/build-push-action@v6
         with:
           context: ./worker
           file: ./worker/Dockerfile
+          build-args: |
+            KOVO_WORKER_SOURCE_HASH=${{ steps.worker-hash.outputs.hash }}
           platforms: linux/amd64
           push: false
           load: true
@@ -331,8 +336,8 @@ jobs:
           provenance: false
       - run: bash scripts/docker-smoke.sh
       - name: Docker boundary fidelity (<8s; real kovo-worker:v4 umask-0077 multi-UID planes, toolchain, abort reaping)
-        # Fail-closed: a missing daemon/image fails instead of skipping. Host Chromium is not installed in this job,
-        # so only the browser leg skips; the merge-stream.sh lane runs the same suite on Docker merge hosts.
+        # Fail-closed: a missing daemon or a missing/stale image (source_hash label != worker/ tree) fails instead of
+        # skipping; the host Chromium boot leg runs in the e2e-ui tier; merge-stream.sh runs this on Docker merge hosts.
         env:
           KOVO_REQUIRE_DOCKER_TESTS: '1'
         run: node --test tests/docker-boundary-fidelity.test.ts

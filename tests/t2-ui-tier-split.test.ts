@@ -45,6 +45,8 @@ const CHROMIUM_LAUNCH_RE = /\bchromium\.launch(?:PersistentContext)?\s*\(/
 const BACKEND_PLAYWRIGHT_ALLOWLIST: Readonly<Record<string, string>> = Object.freeze({
   'tests/r2-22-dedup-perms.test.ts':
     'static single-launcher guard + mocked dynamic loader specifiers; never launches a browser',
+  'tests/docker-boundary-fidelity.test.ts':
+    'static Playwright lockfile/Dockerfile pin parity only; the host Chromium boot leg lives in tests/ui/',
   'tests/r3-chromium-sandbox.test.ts':
     'launches playwright-core against a stub executablePath shell script to capture argv; no real Chromium',
 })

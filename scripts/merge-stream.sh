@@ -1168,8 +1168,8 @@ run_kernel_review() {
 # Docker boundary fidelity lane (<8s, $0 LLM): a merged diff touching the host <-> worker-container boundary runs
 # tests/docker-boundary-fidelity.test.ts from the merged tree against the real kovo-worker:v4 image (umask-0077
 # multi-UID /kovo-shared + /kovo-scratch, toolchain parity, abort orphan reaping, Chromium seccomp). Fail-closed
-# (KOVO_REQUIRE_DOCKER_TESTS=1) whenever this host has a Docker daemon + the image; a host without either only logs
-# a notice (the CI docker-smoke job runs the same suite fail-closed).
+# (KOVO_REQUIRE_DOCKER_TESTS=1) whenever this host has a Docker daemon + an image built from the merged worker/ tree;
+# a host without either (or with a stale image) only logs a notice (CI docker-smoke runs the suite fail-closed).
 DOCKER_FIDELITY_TEST="tests/docker-boundary-fidelity.test.ts"
 DOCKER_FIDELITY_IMAGE="kovo-worker:v4"
 DOCKER_FIDELITY_PATHS_RE='^(Dockerfile[^/]*|docker-compose[^/]*\.yml|worker/.+|src/server/runtime/.+|(.+/)?chromium-seccomp\.json'
@@ -1192,6 +1192,17 @@ run_docker_fidelity() {
     || ! docker image inspect "$DOCKER_FIDELITY_IMAGE" >/dev/null 2>&1; then
     echo "merge-stream: notice — boundary diff (${touched}) but no Docker daemon / ${DOCKER_FIDELITY_IMAGE}" \
       "on this host; docker boundary fidelity skipped" >&2
+    return 0
+  fi
+  # A stale image speaks an older worker wire envelope; its results attest nothing about the merged tree. Same
+  # identity as scripts/worker-source-hash.sh (git tree hash of worker/) vs the image's build-time label.
+  local want have
+  want="$(git -C "$dir" rev-parse --verify "${tip_sha}:worker" 2>/dev/null || true)"
+  have="$(docker image inspect -f '{{ index .Config.Labels "kovo.worker.source_hash" }}' "$DOCKER_FIDELITY_IMAGE" \
+    2>/dev/null || true)"
+  if [[ -z "$want" || "$have" != "$want" ]]; then
+    echo "merge-stream: notice — boundary diff (${touched}) but ${DOCKER_FIDELITY_IMAGE} is stale" \
+      "(source_hash ${have:-<none>} != merged worker/ ${want:-<none>}); docker boundary fidelity skipped" >&2
     return 0
   fi
   if [[ ! -f "${dir}/${DOCKER_FIDELITY_TEST}" ]]; then

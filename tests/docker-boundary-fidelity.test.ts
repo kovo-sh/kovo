@@ -7,13 +7,15 @@
  *   - host vs container spill-namespace collisions in `/kovo-scratch/outputs/` (`turn-<n>.txt` vs `call-<n>.txt`);
  *   - missing worker toolchain binaries (exit 127) and prompt/runtime drift on absent ones (`curl`, `wget`);
  *   - orphan worker containers after an aborted session;
- *   - Chromium seccomp profile drift and a host headless Chromium that cannot boot.
+ *   - Chromium seccomp profile drift (the host headless Chromium boot leg lives in the UI tier:
+ *     `tests/ui/host-chromium-loopback-boot.test.ts`).
  *
  * Every Docker check drives the production primitives (`LinuxWorkerBackend.openSession` with the real
  * `prepareStickyScratchDir` / `prepareRunSharedDir` mounts, `writeRepoTopologyDocs`, `openPageBundleArchive`,
  * `WorkerScratch` + `spillOversizedOutput`, the bridge's native `shell_exec`), multiplexed over ONE shared session
- * container. Docker checks skip only when `docker info` fails or the image is absent, and fail closed instead when
- * `KOVO_REQUIRE_DOCKER_TESTS=1` (CI docker-smoke job, merge-stream on a Docker host).
+ * container. Docker checks skip only when `docker info` fails or the image is absent or stale (its
+ * `kovo.worker.source_hash` label != `scripts/worker-source-hash.sh --print-hash`), and fail closed instead when
+ * `KOVO_REQUIRE_DOCKER_TESTS=1` (CI docker-smoke job, merge-stream on a Docker host with a fresh image).
  *
  * Defensive QA verification only: temp dirs, benign canary contents, loopback-only browser target.
  */
@@ -31,16 +33,10 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, before, describe, type TestContext, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import {
-  buildPlaywrightChromiumLaunchOptions,
-  launchPlaywrightChromium,
-} from '../src/server/boundary/browser/launch.ts'
 import {
   buildRepoTopologyDigest,
   writeRepoTopologyDocs,
@@ -66,6 +62,7 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const IMAGE = 'kovo-worker:v4'
 const WORKER_UID = '10001'
 const SUITE_BUDGET_MS = 10_000
+const SOURCE_HASH_LABEL_FORMAT = '{{ index .Config.Labels "kovo.worker.source_hash" }}'
 const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
 const suiteStart = Date.now()
 
@@ -78,8 +75,24 @@ function dockerUnavailableReason(): string | null {
   const info = docker(['info', '--format', '{{.ServerVersion}}'])
   if (info.error || info.status !== 0)
     return `docker info failed: ${(info.stderr || String(info.error)).trim()}`
-  const image = docker(['image', 'inspect', '--format', '{{.Id}}', IMAGE])
+  const image = docker(['image', 'inspect', '--format', SOURCE_HASH_LABEL_FORMAT, IMAGE])
   if (image.status !== 0) return `image ${IMAGE} absent (build it with: npm run worker:build)`
+  // A stale image speaks an older worker wire envelope (e.g. a shell_exec spill without `spillTruncated`), so its
+  // results attest nothing about this tree: same identity primitive as pool-join.sh / worker-source-hash.sh.
+  const want = spawnSync(
+    'bash',
+    [join(REPO_ROOT, 'scripts/worker-source-hash.sh'), '--print-hash'],
+    {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      timeout: 5_000,
+    },
+  )
+  if (want.status !== 0)
+    return `worker-source-hash.sh failed: ${(want.stderr || String(want.error)).trim()}`
+  const have = image.stdout.trim()
+  if (have !== want.stdout.trim())
+    return `image ${IMAGE} is stale (source_hash ${have || '<none>'} != worker/ ${want.stdout.trim()}; rebuild with: npm run worker:build)`
   return null
 }
 
@@ -387,33 +400,6 @@ describe(
   },
 )
 
-describe('docker boundary fidelity: host headless Chromium loopback boot', () => {
-  test('sandboxed headless Chromium loads a 127.0.0.1 page (< 3s) when the Playwright browser is installed', async t => {
-    const executable = (await import('playwright-core')).chromium.executablePath()
-    if (!existsSync(executable)) return t.skip(`Playwright chromium not installed at ${executable}`)
-    const server = createServer((_req, res) => {
-      res.writeHead(200, { 'content-type': 'text/html' })
-      res.end('<!doctype html><title>fidelity</title><p id="c">loopback-canary</p>')
-    })
-    await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
-    const started = Date.now()
-    type B = import('playwright-core').Browser
-    let browser: B | undefined
-    try {
-      browser = await launchPlaywrightChromium<B>(buildPlaywrightChromiumLaunchOptions({ env: {} }))
-      const page = await browser.newPage()
-      await page.goto(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`, {
-        timeout: 3_000,
-      })
-      assert.equal(await page.textContent('#c'), 'loopback-canary')
-      assert.ok(Date.now() - started < 3_000, `chromium boot + load took ${Date.now() - started}ms`)
-    } finally {
-      await browser?.close()
-      await new Promise(r => server.close(r))
-    }
-  })
-})
-
 describe('merge-stream.sh docker boundary lane (real script, PATH-shim docker, stub suite)', () => {
   const MERGE_STREAM_SH = join(REPO_ROOT, 'scripts/merge-stream.sh')
   const GIT_ENV: NodeJS.ProcessEnv = {
@@ -471,7 +457,13 @@ describe('merge-stream.sh docker boundary lane (real script, PATH-shim docker, s
       git('commit', '-q', '-am', `touch ${file}`)
     }
     git('checkout', '-q', 'main')
-    writeFileSync(join(bin, 'docker'), '#!/usr/bin/env bash\nexit "${FAKE_DOCKER_RC:-0}"\n')
+    // `image inspect -f <label>` prints FAKE_IMAGE_HASH (the image's kovo.worker.source_hash label).
+    writeFileSync(
+      join(bin, 'docker'),
+      '#!/usr/bin/env bash\n' +
+        '[[ "$1 $2 $3" == "image inspect -f" ]] && printf "%s\\n" "${FAKE_IMAGE_HASH:-}"\n' +
+        'exit "${FAKE_DOCKER_RC:-0}"\n',
+    )
     chmodSync(join(bin, 'docker'), 0o755)
     const stubLog = join(root, 'stub.log')
     const run = (refs: readonly string[], env: Record<string, string>) =>
@@ -510,21 +502,26 @@ describe('merge-stream.sh docker boundary lane (real script, PATH-shim docker, s
         },
       )
     const stubRuns = () => (existsSync(stubLog) ? readFileSync(stubLog, 'utf8') : '')
-    return { run, stubRuns }
+    // The merged tree's worker/ hash: an image labelled with it is fresh for the boundary branch.
+    const freshHash = git('rev-parse', 'feat/boundary:worker')
+    return { run, stubRuns, freshHash }
   }
 
   test('boundary diff on a Docker host runs the merged-tree suite fail-closed; a failing suite blocks the merge', t => {
     const s = setup(t)
-    const red = s.run(['feat/boundary'], { FIDELITY_STUB_RC: '1' })
+    const red = s.run(['feat/boundary'], { FIDELITY_STUB_RC: '1', FAKE_IMAGE_HASH: s.freshHash })
     assert.notEqual(red.status, 0, red.stdout + red.stderr)
     assert.match(red.stdout + red.stderr, /merge-stream: GATE_FAILED .*docker boundary fidelity/)
     assert.match(red.stderr, /== merge-stream: docker boundary fidelity \(worker\/Dockerfile\)/)
     assert.equal(s.stubRuns(), 'require=1\n')
-    const green = s.run(['feat/boundary'], { FIDELITY_STUB_RC: '0' })
+    const green = s.run(['feat/boundary'], { FIDELITY_STUB_RC: '0', FAKE_IMAGE_HASH: s.freshHash })
     assert.equal(green.status, 0, green.stdout + green.stderr)
     assert.match(green.stdout, /merge-stream: PASS_DRY_RUN/)
     assert.equal(s.stubRuns(), 'require=1\nrequire=1\n')
-    const train = s.run(['--train', 'feat/boundary'], { FIDELITY_STUB_RC: '1' })
+    const train = s.run(['--train', 'feat/boundary'], {
+      FIDELITY_STUB_RC: '1',
+      FAKE_IMAGE_HASH: s.freshHash,
+    })
     assert.notEqual(train.status, 0, train.stdout + train.stderr)
     assert.match(
       train.stderr,
@@ -532,7 +529,7 @@ describe('merge-stream.sh docker boundary lane (real script, PATH-shim docker, s
     )
   })
 
-  test('no Docker daemon on the merge host: notice only; a non-boundary diff never runs the suite', t => {
+  test('no Docker daemon / stale image on the merge host: notice only; a non-boundary diff never runs the suite', t => {
     const s = setup(t)
     const noDocker = s.run(['feat/boundary'], { FIDELITY_STUB_RC: '1', FAKE_DOCKER_RC: '1' })
     assert.equal(noDocker.status, 0, noDocker.stdout + noDocker.stderr)
@@ -540,7 +537,17 @@ describe('merge-stream.sh docker boundary lane (real script, PATH-shim docker, s
       noDocker.stderr,
       /notice — boundary diff \(worker\/Dockerfile\) but no Docker daemon/,
     )
-    const docs = s.run(['feat/docs'], { FIDELITY_STUB_RC: '1' })
+    // A stale image (built from an older worker/ tree) attests nothing about the merged tree: notice, never a bounce.
+    const stale = s.run(['feat/boundary'], {
+      FIDELITY_STUB_RC: '1',
+      FAKE_IMAGE_HASH: 'f'.repeat(40),
+    })
+    assert.equal(stale.status, 0, stale.stdout + stale.stderr)
+    assert.match(
+      stale.stderr,
+      /notice — boundary diff \(worker\/Dockerfile\) but kovo-worker:v4 is stale/,
+    )
+    const docs = s.run(['feat/docs'], { FIDELITY_STUB_RC: '1', FAKE_IMAGE_HASH: s.freshHash })
     assert.equal(docs.status, 0, docs.stdout + docs.stderr)
     assert.doesNotMatch(docs.stderr, /docker boundary fidelity/)
     assert.equal(s.stubRuns(), '', 'stub suite never ran')
