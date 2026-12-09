@@ -537,6 +537,8 @@
     "r305-review-run-wide-grant-proof-id-collision-fp",
     "r305-run-wide-sibling-invite-grant-fp",
     "r305-run-wide-sibling-invite-write-grant-fp",
+    "r305-tenancy-bare-access-grant-path-fp",
+    "r305-tenancy-bare-access-grant-value-fp",
     "v10-tenancy-canary-intervening-share-fp",
     "v10-tenancy-canary-opus-bypass-bh4-02-get-method-override-member-grant-fp",
     "v10-tenancy-canary-opus-bypass-r3-pre-anchor-membership-grant-fp"
