@@ -31,8 +31,8 @@ test('C1.1: agent-prompts.ts owns prompt builders and agent-session.ts does not 
   const promptsSource = readFileSync(join(REPO_ROOT, resolveCanonicalPath('src/server/agent-prompts.ts', loadRepoMoveLedger(REPO_ROOT))), 'utf8')
 
   for (const decl of [
-    'export function workerSessionInstructions(',
-    'export const scenarioInstructions:',
+    'export const coordinatorInstructions',
+    'export function coordinatorPrompt(',
   ]) {
     assert.ok(promptsSource.includes(decl), `agent-prompts.ts must own ${decl}`)
     assert.ok(!sessionSource.includes(decl), `agent-session.ts must not duplicate ${decl}`)
@@ -42,7 +42,6 @@ test('C1.1: agent-prompts.ts owns prompt builders and agent-session.ts does not 
 test('C1.2: agent-session.ts maintains strict re-export identity parity with agent-prompts.ts', () => {
   const sharedSymbols = [
     'coordinatorPrompt',
-    'workerInput',
   ] as const
 
   for (const name of sharedSymbols) {

@@ -24,7 +24,6 @@ import {
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import {
   defaultThinkingForRole,
-  roleAffinityForScenario,
 } from '../src/server/runtime/agent/agent-prompts.ts'
 import { agentTurn } from '../src/server/runtime/agent/agent-session.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
@@ -641,14 +640,7 @@ test('M1.2 roleAffinity tiered routing: priority vs role precedence, single-prof
   await s2.result()
   assert.equal(hitLog.at(-1)?.target, 'any', 'must failover from fast to any, never hitting reasoning')
 
-  // Verify scenario role & thinking defaults (reasoning -> high effort on Anthropic messages)
-  assert.equal(roleAffinityForScenario('code-auditor'), 'reasoning')
-  assert.equal(roleAffinityForScenario('cross-host-synthesizer'), 'reasoning')
-  assert.equal(roleAffinityForScenario('patch-author'), 'reasoning')
-  assert.equal(roleAffinityForScenario('patch-reviewer'), 'reasoning')
-  assert.equal(roleAffinityForScenario('worker-investigation'), 'tactical')
-  assert.equal(roleAffinityForScenario('chain-planner'), 'tactical')
-  assert.equal(roleAffinityForScenario('compactor'), 'fast')
+  // Verify role thinking defaults (reasoning -> high effort on Anthropic messages)
   assert.equal(defaultThinkingForRole('reasoning', 'medium'), 'high')
   assert.equal(defaultThinkingForRole('reasoning', 'off'), 'off')
   assert.equal(defaultThinkingForRole('tactical', 'medium'), 'medium')
@@ -660,7 +652,8 @@ test('M1.2 roleAffinity tiered routing: priority vs role precedence, single-prof
     sessionId: 'route-reason-test',
     requestId: randomUUID(),
     profiles: allProfiles,
-    scenario: 'code-auditor',
+    scenario: 'coordinator',
+    roleAffinity: 'reasoning',
     prompt: 'Analyze repo.',
     signal: AbortSignal.timeout(10_000),
     maxTurns: 1,
@@ -1433,7 +1426,7 @@ test('M1.8 Regression: openai-responses reasoningEffort wire forwarding & open-c
       sessionId: `resp-effort-${role}`,
       requestId: randomUUID(),
       profiles: [profile],
-      scenario: role === 'reasoning' ? 'code-auditor' : role === 'tactical' ? 'chain-planner' : 'compactor',
+      scenario: 'coordinator',
       roleAffinity: role,
       prompt: 'Check reasoning wire forwarding.',
       signal: AbortSignal.timeout(10_000),
@@ -1469,7 +1462,7 @@ test('M1.8 Regression: openai-responses reasoningEffort wire forwarding & open-c
     sessionId: 'resp-effort-off',
     requestId: randomUUID(),
     profiles: [offProfile],
-    scenario: 'code-auditor',
+    scenario: 'coordinator',
     roleAffinity: 'reasoning',
     prompt: 'Check off thinking.',
     signal: AbortSignal.timeout(10_000),
@@ -1533,7 +1526,7 @@ test('M1.8 Regression: openai-responses reasoningEffort wire forwarding & open-c
     sessionId: 'open-fallback-thinking',
     requestId: randomUUID(),
     profiles: [openFast, healthyReason],
-    scenario: 'compactor',
+    scenario: 'coordinator',
     roleAffinity: 'fast',
     prompt: 'Compact findings.',
     signal: AbortSignal.timeout(10_000),

@@ -234,9 +234,6 @@ export function buildSingleStreamImpl(
   const thinkingEnabled = activeThinking !== 'off'
   const model = buildProviderModel(settings, api, candidatePolicy)
   const connection = scenario === 'connection'
-  const chooseEvidenceTool = (transcript: { messages: { role: string }[] }) =>
-    (scenario === 'worker-analysis' || scenario === 'response-analysis') &&
-    transcript.messages.at(-1)?.role === 'user'
   const redactError = (text: string) => redactProviderText(text, settings.key, options.secrets)
   const effectiveTotalTimeoutMs = resolveProviderTimeouts(options.timeouts, candidatePolicy).totalMs
   const makeCallContext = (effectiveSessionId?: string, callerOnPayload?: unknown) => {
@@ -300,19 +297,13 @@ export function buildSingleStreamImpl(
           sOpts?.onPayload,
         )
         return wrapStreamWithToolCallIntegrity(
-          chooseEvidenceTool(transcript)
-            ? responses(
-                { ...(selected as Model<'openai-responses'>), reasoning: false },
-                transcript,
-                { ...sOpts, ...streamOpts, reasoningEffort: undefined, toolChoice: 'required' },
-              )
-            : simpleResponses(selected as Model<'openai-responses'>, transcript, {
-                ...sOpts,
-                ...streamOpts,
-                ...(effectiveThinking !== 'off'
-                  ? { reasoning: effectiveThinking }
-                  : { reasoning: undefined }),
-              }),
+          simpleResponses(selected as Model<'openai-responses'>, transcript, {
+            ...sOpts,
+            ...streamOpts,
+            ...(effectiveThinking !== 'off'
+              ? { reasoning: effectiveThinking }
+              : { reasoning: undefined }),
+          }),
           tracker,
           redactError,
         )
@@ -344,19 +335,13 @@ export function buildSingleStreamImpl(
           sOpts?.onPayload,
         )
         return wrapStreamWithToolCallIntegrity(
-          chooseEvidenceTool(transcript)
-            ? chatCompletions(
-                { ...(selected as Model<'openai-completions'>), reasoning: false },
-                transcript,
-                { ...sOpts, ...streamOpts, reasoningEffort: undefined, toolChoice: 'required' },
-              )
-            : simpleChatCompletions(selected as Model<'openai-completions'>, transcript, {
-                ...sOpts,
-                ...streamOpts,
-                ...(effectiveThinking !== 'off'
-                  ? { reasoning: effectiveThinking }
-                  : { reasoning: undefined }),
-              }),
+          simpleChatCompletions(selected as Model<'openai-completions'>, transcript, {
+            ...sOpts,
+            ...streamOpts,
+            ...(effectiveThinking !== 'off'
+              ? { reasoning: effectiveThinking }
+              : { reasoning: undefined }),
+          }),
           tracker,
           redactError,
         )
@@ -389,18 +374,11 @@ export function buildSingleStreamImpl(
           sOpts?.onPayload,
         )
         return wrapStreamWithToolCallIntegrity(
-          chooseEvidenceTool(transcript)
-            ? messages(selected as Model<'anthropic-messages'>, transcript, {
-                ...sOpts,
-                ...streamOpts,
-                thinkingEnabled: false,
-                toolChoice: { type: 'tool', name: 'derive_evidence' },
-              })
-            : simpleMessages(selected as Model<'anthropic-messages'>, transcript, {
-                ...sOpts,
-                ...streamOpts,
-                ...(activeThinking !== 'off' ? { reasoning: activeThinking } : {}),
-              }),
+          simpleMessages(selected as Model<'anthropic-messages'>, transcript, {
+            ...sOpts,
+            ...streamOpts,
+            ...(activeThinking !== 'off' ? { reasoning: activeThinking } : {}),
+          }),
           tracker,
           redactError,
         )
