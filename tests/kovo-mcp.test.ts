@@ -367,7 +367,7 @@ test('mcp: kovo_get_finding returns code locations, structured proof, redacted c
   assert.match(brief, /Composite chain \(2 hop\(s\)\)/)
   assert.match(brief, /## Reproduce \(secrets redacted\)\n[\s\S]*```bash\n# control ctl[^\n]*\ncurl -sS -i/)
   assert.match(brief, /- \[ \] Check invoice ownership against the session tenant\./)
-  assert.match(brief, /- \[ \] Enforce object- and function-level authorization/)
+  assert.doesNotMatch(brief, /Enforce object- and function-level authorization/, 'no canned per-category checklist')
   assert.match(brief, /## Verify the fix[\s\S]*kovo_verify_fix/)
   assert.match(brief, new RegExp(`"findingId":"f-bola","runId":"${RUN_ID}"`))
   assert.match(brief, /Authorization: \[redacted\]\)/, 'reason text has the bearer value redacted')
