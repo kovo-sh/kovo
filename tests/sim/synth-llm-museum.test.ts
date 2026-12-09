@@ -77,6 +77,7 @@ interface Exhibit {
 const TRANSCRIPT = 'src/server/engine/live-transcript-writer.ts'
 const TURN_DRIVER = 'src/server/engine/live-turn-driver.ts'
 const SEAM_KERNEL = 'src/server/engine/coding-swarm/seam-kernel-port.ts'
+const PROVE_HOST_CORE = 'src/server/verify/coding-prove/prove-host-core.ts'
 const LIAR = ['--policy', 'adversarial-liar', '--seed', '3']
 const FAILOVER = ['--policy', 'chaos-fuzzer', '--seed', '3', '--failover', '--chaos-rate', '1']
 const reproPath = join(work, 'durable-transcript.repro.json')
@@ -138,16 +139,16 @@ const EXHIBITS: readonly Exhibit[] = [
     expect: { caught: 'I4:no_sse_streams' },
   },
   {
-    id: 'broken verify_finding unknown_oracle guard',
+    id: 'broken prove-host oracle routability veto (unroutable oracles reach settlement)',
     patch: {
-      file: 'src/server/engine/tools/verify-finding.ts',
-      find: "  if (oracle && !ALL_ORACLE_SET.has(oracle))\n    return reject(\n      'unknown_oracle',",
+      file: PROVE_HOST_CORE,
+      find: '  return resolveKernelVulnClass(oracle, vc => specs.resolveOracleSpec({ vulnClass: vc }) !== null)\n',
       replace:
-        "  if (false && oracle && !ALL_ORACLE_SET.has(oracle))\n    return reject(\n      'unknown_oracle',",
+        '  return resolveKernelVulnClass(oracle, vc => specs.resolveOracleSpec({ vulnClass: vc }) !== null) ?? oracle\n',
     },
     args: ['run', ...LIAR],
-    // Downstream witness replay & kernel custody checks still reject on a clean twin (defense in depth): no confirmation.
-    expect: { masked: 'unknown_oracle|verify_finding_args' },
+    // Downstream kernel settlement still rejects on a clean twin (defense in depth): no confirmation.
+    expect: { masked: 'oracle_not_routable|oracle_not_routable' },
   },
 ]
 
