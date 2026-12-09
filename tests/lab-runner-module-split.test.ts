@@ -55,6 +55,7 @@ const FACADE_VALUE_EXPORTS = [
   'MAX_LAB_MEMORY_LIMIT_MB',
   'MAX_LAB_PIDS_LIMIT',
   'applyUnifiedDiffToDirectory',
+  'assertLabRunnerAllowed',
   'assertLocalLabAllowed',
   'bindLabSignalHooks',
   'buildLabContainerRunArgs',
@@ -139,6 +140,7 @@ describe('lab-runner facade split', () => {
 
   test('re-exports are the sub-module-owned bindings, not copies', () => {
     assert.equal(facade.assertLocalLabAllowed, base.assertLocalLabAllowed)
+    assert.equal(facade.assertLabRunnerAllowed, base.assertLabRunnerAllowed)
     assert.equal(facade.applyUnifiedDiffToDirectory, repoSandbox.applyUnifiedDiffToDirectory)
     assert.equal(facade.safeResolveUnderRoot, repoSandbox.safeResolveUnderRoot)
   })

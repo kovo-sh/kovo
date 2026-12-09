@@ -23,6 +23,7 @@ import { buildPlaywrightChromiumLaunchOptions } from '../browser/launch.ts'
 import {
   filterStorageStateForRefresh,
   isVerifyPathModifiedByRun,
+  livenessEvidenceOrigin,
   normalizeTargetOrigin,
 } from './browser-session-auth-origins.ts'
 import type {
@@ -240,7 +241,11 @@ export async function refreshBrowserSessionWith(
       isNavigationCurrent,
       signature: {
         ...calibrationForRequest(livenessCalibration, 'GET', verifyUrl),
-        requestOrigin: targetUrl.origin,
+        requestOrigin: livenessEvidenceOrigin(
+          targetUrl.origin,
+          landedUrl,
+          egressPolicy.personaOrigins,
+        ),
         loginUrl: options.loginUrl,
       },
     })

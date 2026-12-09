@@ -3,8 +3,9 @@
  *
  * The allowlist is read statically from `docker-compose.yml` (no Docker needed). The local lab needs
  * Docker API sections the README topology denies, so:
- *   1. `assertLocalLabAllowed` must fail fast with `LAB_REQUIRES_HOST_DOCKER` for the compose
- *      `DOCKER_HOST`, even with `KOVO_ALLOW_LOCAL_LAB=1`;
+ *   1. `assertLabRunnerAllowed` (container-launching lab paths) must fail fast with
+ *      `LAB_REQUIRES_HOST_DOCKER` for the compose `DOCKER_HOST`, even with `KOVO_ALLOW_LOCAL_LAB=1`,
+ *      while `assertLocalLabAllowed` (local-lab origin scans, no lab containers) stays allowed there;
  *   2. lab recovery must surface proxy HTTP 403 denials distinctly instead of reporting "0 removed".
  */
 import assert from 'node:assert/strict'
@@ -15,6 +16,7 @@ import { describe, test } from 'node:test'
 import { buildLabNetworkCreateArgs } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
 import {
   LabRequiresHostDockerError,
+  assertLabRunnerAllowed,
   assertLocalLabAllowed,
   dockerHostTargetsComposeProxy,
 } from '../src/server/runtime/lab/lab-runner-base.ts'
@@ -89,9 +91,16 @@ describe('docker-proxy verb allowlist vs local lab', () => {
   test('lab fails fast with LAB_REQUIRES_HOST_DOCKER on the compose DOCKER_HOST, even when opted in', () => {
     withEnv({ DOCKER_HOST: kovoEnv.DOCKER_HOST, KOVO_ALLOW_LOCAL_LAB: '1' }, () => {
       assert.throws(
-        () => assertLocalLabAllowed('local-lab'),
+        () => assertLabRunnerAllowed('local-lab'),
         (err: unknown) =>
           err instanceof LabRequiresHostDockerError && err.code === 'LAB_REQUIRES_HOST_DOCKER',
+      )
+    })
+    // Refused before the opt-in: the operator learns the topology is wrong, not just the missing flag.
+    withEnv({ DOCKER_HOST: kovoEnv.DOCKER_HOST, KOVO_ALLOW_LOCAL_LAB: undefined }, () => {
+      assert.throws(
+        () => assertLabRunnerAllowed('local-lab'),
+        (err: unknown) => err instanceof LabRequiresHostDockerError,
       )
     })
     // Host daemon endpoints stay allowed (socket, loopback TCP); non-lab projects keep their own error.
@@ -102,15 +111,27 @@ describe('docker-proxy verb allowlist vs local lab', () => {
       'tcp://docker-proxy.example:2375',
     ]) {
       withEnv({ DOCKER_HOST: host, KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
-        assert.doesNotThrow(() => assertLocalLabAllowed('local-lab')),
+        assert.doesNotThrow(() => assertLabRunnerAllowed('local-lab')),
       )
     }
     withEnv({ DOCKER_HOST: kovoEnv.DOCKER_HOST, KOVO_ALLOW_LOCAL_LAB: '1' }, () => {
-      assert.throws(
-        () => assertLocalLabAllowed('public'),
-        (err: unknown) => !(err instanceof LabRequiresHostDockerError),
-      )
+      for (const gate of [assertLabRunnerAllowed, assertLocalLabAllowed]) {
+        assert.throws(
+          () => gate('public'),
+          (err: unknown) => !(err instanceof LabRequiresHostDockerError),
+        )
+      }
     })
+  })
+
+  test('local-lab origin scans (no lab containers) stay allowed on the compose DOCKER_HOST', () => {
+    // `kovo scan --local-lab --origin ...` inside the compose kovo container never boots a lab stack.
+    withEnv({ DOCKER_HOST: kovoEnv.DOCKER_HOST, KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+      assert.doesNotThrow(() => assertLocalLabAllowed('local-lab')),
+    )
+    withEnv({ DOCKER_HOST: kovoEnv.DOCKER_HOST, KOVO_ALLOW_LOCAL_LAB: undefined }, () =>
+      assert.throws(() => assertLocalLabAllowed('local-lab'), /KOVO_ALLOW_LOCAL_LAB=1/),
+    )
   })
 
   test('recovery surfaces proxy 403 denials distinctly instead of "0 removed"', async t => {

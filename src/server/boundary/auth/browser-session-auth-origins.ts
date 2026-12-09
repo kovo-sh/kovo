@@ -150,6 +150,23 @@ export function wwwSiblingOrigin(rawOrigin: string): string | null {
 }
 
 /**
+ * Origin a followed refresh navigation's liveness evidence binds to: the landed document origin when it is
+ * the target's egress-approved `apex <-> www.` sibling (the one alias refresh auto-follows), else the target.
+ * Any other cross-origin landing (IdP, other allowlisted origins) stays bound to the target and inconclusive.
+ */
+export function livenessEvidenceOrigin(
+  targetOrigin: string,
+  landedUrl: string,
+  personaOrigins: ReadonlySet<string>,
+): string {
+  const landed = URL.canParse(landedUrl) ? normalizeScopeOrigin(new URL(landedUrl).origin) : null
+  const sibling = wwwSiblingOrigin(targetOrigin)
+  return landed && sibling && normalizeScopeOrigin(sibling) === landed && personaOrigins.has(landed)
+    ? landed
+    : targetOrigin
+}
+
+/**
  * Determine whether a cookie's `domain` applies to at least one origin in `allowedOrigins`.
  * Rejects public suffixes (e.g. `.com`, `.co.uk`, `.github.io`) so broad cookies can never match.
  */

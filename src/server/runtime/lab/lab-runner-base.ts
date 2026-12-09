@@ -56,19 +56,39 @@ export function dockerHostTargetsComposeProxy(dockerHost: string | null): boolea
   return host?.toLowerCase() === COMPOSE_DOCKER_PROXY_HOST
 }
 
-export function assertLocalLabAllowed(environment: string): void {
+function assertLocalLabEnvironment(environment: string): void {
   if (environment !== 'local-lab') {
     throw new Error(
       `Local-lab app runner is forbidden on "${environment}" projects. Requires project.environment === 'local-lab'.`,
     )
   }
-  // Checked before (and regardless of) the KOVO_ALLOW_LOCAL_LAB opt-in: the proxy cannot serve the lab.
-  const { dockerHost } = resolveSafetyConfig()
-  if (dockerHost && dockerHostTargetsComposeProxy(dockerHost))
-    throw new LabRequiresHostDockerError(dockerHost)
+}
+
+function assertLocalLabOptIn(): void {
   if (!isLocalLabAllowed()) {
     throw new Error('Local-lab app runner requires KOVO_ALLOW_LOCAL_LAB=1.')
   }
+}
+
+/**
+ * Local-lab opt-in for scanning operator-run loopback/private origins. Launches no lab containers, so
+ * it stays valid under the compose `docker-proxy` topology (`kovo scan --local-lab --origin ...`).
+ */
+export function assertLocalLabAllowed(environment: string): void {
+  assertLocalLabEnvironment(environment)
+  assertLocalLabOptIn()
+}
+
+/**
+ * Gate for paths that launch lab containers (networks, volumes, image builds). Refuses the compose
+ * `docker-proxy` before (and regardless of) the KOVO_ALLOW_LOCAL_LAB opt-in: the proxy cannot serve the lab.
+ */
+export function assertLabRunnerAllowed(environment: string): void {
+  assertLocalLabEnvironment(environment)
+  const { dockerHost } = resolveSafetyConfig()
+  if (dockerHost && dockerHostTargetsComposeProxy(dockerHost))
+    throw new LabRequiresHostDockerError(dockerHost)
+  assertLocalLabOptIn()
 }
 
 /** Shared LabRunner state, seeding, patch rebuild, and supervisor delegation; launch/start live in the facade. */

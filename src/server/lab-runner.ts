@@ -56,7 +56,7 @@ import {
 } from './lab-proxy.ts'
 import type { DockerRunner, LabConfig, LabServiceSpec, LabWritableOverlay } from './lab-proxy.ts'
 import { parseComposeInWorker } from './runtime/sandbox/untrusted-compute-pool.ts'
-import { LabRunnerBase, assertLocalLabAllowed } from './runtime/lab/lab-runner-base.ts'
+import { LabRunnerBase, assertLabRunnerAllowed, assertLocalLabAllowed } from './runtime/lab/lab-runner-base.ts'
 import { applyUnifiedDiffToDirectory, safeResolveUnderRoot, stageSanitizedRepo } from './runtime/lab/lab-runner-repo-sandbox.ts'
 import { createLabNetworkOnSubnetSlot } from './runtime/lab/lab-proxy-container-args.ts'
 import {
@@ -150,7 +150,7 @@ export type {
   LabWritableOverlayInput,
 } from './lab-proxy.ts'
 // Re-export the extracted lab-runner base, repo-sandbox, and type sub-modules (runtime/lab/lab-runner-*.ts).
-export { applyUnifiedDiffToDirectory, assertLocalLabAllowed, safeResolveUnderRoot }
+export { applyUnifiedDiffToDirectory, assertLabRunnerAllowed, assertLocalLabAllowed, safeResolveUnderRoot }
 export type {
   LabRunnerOptions,
   LabTargetHandle,
@@ -507,7 +507,7 @@ export class LabRunner extends LabRunnerBase {
   }
 
   async startLabTarget(params: StartLabTargetParams): Promise<LabTargetHandle> {
-    assertLocalLabAllowed(params.environment)
+    assertLabRunnerAllowed(params.environment)
     validateLabRunId(params.runId)
     params.signal?.throwIfAborted()
     if (params.runtimeInternalOnly === false) {
