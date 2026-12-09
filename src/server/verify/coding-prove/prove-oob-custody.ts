@@ -24,6 +24,7 @@ import {
   assembleOobCustodyFromTrace,
   hostOobCollectorFromBroker,
   type HostOobBrokerView,
+  oobProbeReadbackOf,
   type OobReadbackBodies,
 } from './support/oob-custody-assembly.ts'
 import { dispatchNonAuthzCustody } from '../inline/non-authz-dispatch.ts'
@@ -244,18 +245,19 @@ function afterReadBodies(
 ): OobReadbackBodies {
   const readbacks = new Set(readbackRefs)
   const planes = facts.flatMap(requestPlanes)
-  const probe: string[] = []
-  const control: string[] = []
-  let arm: string[] | null = null
+  const probe: Readonly<HostExchangeFact>[] = []
+  const control: Readonly<HostExchangeFact>[] = []
+  let arm: Readonly<HostExchangeFact>[] | null = null
   for (const f of facts) {
     if (f.exchangeId === probeId) arm = probe
     else if (controlId !== undefined && f.exchangeId === controlId) arm = control
-    else if (arm && readbacks.has(f.exchangeId) && f.rawResponseBody)
-      arm.push(scrubRelayedHex(f.rawResponseBody, planes))
+    else if (arm && readbacks.has(f.exchangeId) && f.rawResponseBody) arm.push(f)
   }
+  const bodies = (fs: readonly Readonly<HostExchangeFact>[]): string =>
+    fs.map(f => scrubRelayedHex(f.rawResponseBody ?? '', planes)).join('\n')
   return {
-    probeReadbackBody: probe.length > 0 ? probe.join('\n') : null,
-    controlReadbackBody: control.length > 0 ? control.join('\n') : null,
+    probeReadback: oobProbeReadbackOf(probe, bodies(probe)),
+    controlReadbackBody: control.length > 0 ? bodies(control) : null,
   }
 }
 
