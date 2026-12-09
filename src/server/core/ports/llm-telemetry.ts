@@ -25,7 +25,9 @@ export const LLM_COUNTERS = {
 } as const
 
 /** `llm.finish.<bucket>` counter key per finish bucket. */
-export const LLM_FINISH_COUNTERS: Readonly<Record<LlmFinishReason, `llm.finish.${LlmFinishReason}`>> = {
+export const LLM_FINISH_COUNTERS: Readonly<
+  Record<LlmFinishReason, `llm.finish.${LlmFinishReason}`>
+> = {
   stop: 'llm.finish.stop',
   tool_calls: 'llm.finish.tool_calls',
   length: 'llm.finish.length',

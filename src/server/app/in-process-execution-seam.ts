@@ -321,7 +321,8 @@ export async function createInProcessExecutionSeam(
         (disposing ??= Promise.resolve()
           .then(() => {
             // Prod provider signal counters (canonical `LLM_COUNTERS` keys), captured before disposal purges them.
-            for (const [key, n] of Object.entries(runTokenTelemetrySignalCounters(opened.run.id))) bump(key, n)
+            for (const [key, n] of Object.entries(runTokenTelemetrySignalCounters(opened.run.id)))
+              bump(key, n)
             return opened.dispose()
           })
           .then(report => {

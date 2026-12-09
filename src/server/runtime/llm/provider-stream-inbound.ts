@@ -430,7 +430,10 @@ export function prepareDeltas(
 }
 
 const nonEmptyString = (v: unknown): boolean => typeof v === 'string' && v.length > 0
-const RESPONSES_TERMINAL_EVENTS: ReadonlySet<string> = new Set(['response.completed', 'response.incomplete'])
+const RESPONSES_TERMINAL_EVENTS: ReadonlySet<string> = new Set([
+  'response.completed',
+  'response.incomplete',
+])
 
 /**
  * Per-attempt response-signal observer over parsed inbound frames (all three wire protocols). Refusal parts and a

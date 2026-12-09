@@ -168,7 +168,11 @@ function parseChatCompletionsBody(
   const explicitRefusal = typeof message.refusal === 'string' && message.refusal.trim() !== ''
   return {
     response,
-    signals: callSignals(response, chatCompletionsFinishReason(first.finish_reason), explicitRefusal),
+    signals: callSignals(
+      response,
+      chatCompletionsFinishReason(first.finish_reason),
+      explicitRefusal,
+    ),
   }
 }
 
