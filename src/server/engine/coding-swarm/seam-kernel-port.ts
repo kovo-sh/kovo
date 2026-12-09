@@ -47,6 +47,7 @@ import type {
   CodingProveHostOptions,
   CodingProveRejection,
 } from '../../verify/coding-prove/prove-host.ts'
+import { camGuardAnchorPortOf } from '../../discovery/audit/cam-guard-anchor-verifier.ts'
 import { buildPersistedProveArtifact } from '../../verify/coding-prove/prove-artifact.ts'
 import {
   bindRecordedEvidence,
@@ -196,6 +197,7 @@ export function createSeamKernelPort(
     kernel: createProveHostKernel(),
     endSession: NO_SESSION_JARS,
     ...(ledger ? { getRoleDenialWitnesses: filter => ledger.witnesses(filter) } : {}),
+    guardAnchors: camGuardAnchorPortOf(st.seam.v9RepoDir ?? null, c => st.bump(c)),
     onCounter: (name, delta) => st.bump(name, delta),
     onRejected,
     ...(wsTransport ? { sendWebsocket: wsTransport } : {}),

@@ -35,7 +35,12 @@ import { renderSwarmBoardEvent, type SwarmBoard } from './swarm-board.ts'
 import { buildWorkerSystemPrompt } from './swarm-prompt-doctrine.ts'
 import { renderNewestWithinBytes } from './swarm-floor.ts'
 import type { SwarmFloorLedger, SwarmFloorPersona } from './swarm-floor.ts'
-import { parseKovoRunArgv, renderExploreRun, renderProveRun } from './kovo-run-render.ts'
+import {
+  parseKovoRunArgv,
+  proveGuardAnchorOf,
+  renderExploreRun,
+  renderProveRun,
+} from './kovo-run-render.ts'
 import type { KovoRunArgs } from './kovo-run-render.ts'
 import { toolCallTranscriptMetadata } from './transcript-tool-calls.ts'
 import {
@@ -668,6 +673,11 @@ class MinimalCodingWorker {
     if (!rt.kernel.runProofScript) {
       return usageError('kovo-run --prove: script proofs are unavailable on this host')
     }
+    const anchored = proveGuardAnchorOf(args)
+    if (typeof anchored === 'string') {
+      this.counter('tool.invalid_args')
+      return usageError(anchored)
+    }
     this.progress?.noteProve(this.turns)
     this.activity.proveCalls += 1
     let outcome: ProofScriptOutcome
@@ -679,6 +689,7 @@ class MinimalCodingWorker {
         ...(args.op ? { opId: args.op } : {}),
         ...(args.path ? { targetPath: args.path } : {}),
         ...(args.mode ? { mode: args.mode } : {}),
+        ...anchored,
       })
     } catch (err) {
       this.counter('prove.error')

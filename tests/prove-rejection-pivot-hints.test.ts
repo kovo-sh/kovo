@@ -180,6 +180,7 @@ describe('intra_tenant_rbac: probe_denied_by_target settles before any premise w
         ensureAnonControl: async () => {
           calls.anon += 1
         },
+        guardAnchors: { kind: 'unavailable', reason: 'test_no_source_repo' },
       },
       exchanges,
       { oracle: 'intra_tenant_rbac', script: '' },

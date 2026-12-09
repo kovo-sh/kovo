@@ -70,6 +70,7 @@ import {
   type SwarmRpcBoardPort,
   type SwarmRpcServer,
 } from '../verify/coding-prove/index.ts'
+import { camGuardAnchorPortOf } from '../discovery/audit/cam-guard-anchor-verifier.ts'
 import { ANONYMOUS_PERSONA } from '../verify/coding-prove/persona-aliases.ts'
 import {
   bindBrokerOobCustody,
@@ -569,6 +570,7 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     personas: personaSummaries,
     evidence: { kind: 'recorded', factLog, recordedIds },
     getRoleDenialWitnesses: filter => ledger.witnesses(filter),
+    guardAnchors: camGuardAnchorPortOf(opts.repoDir ?? null, c => bump(c)),
     kernel,
     ...(opts.proveRoundTimeoutMs !== undefined
       ? { defaultRoundTimeoutMs: opts.proveRoundTimeoutMs }

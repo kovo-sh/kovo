@@ -113,6 +113,12 @@ export interface RuntimeSurfaceSnapshot {
 
 export type ProofScriptErrorClass = 'sandbox_timeout' | 'http_error' | 'script_error'
 
+/** `kovo-run --guard-anchor <relPath:line> [--guard-scope target|sibling]`: a source role guard the host AST-verifies. */
+export interface ProofScriptGuardAnchor {
+  readonly anchor: string
+  readonly scope: 'target' | 'sibling'
+}
+
 export interface ProofScriptInput {
   readonly oracle: string
   readonly script: string
@@ -122,6 +128,8 @@ export interface ProofScriptInput {
   readonly mode?: string
   /** Host-supplied role premise for `intra_tenant_rbac` (never forged by untrusted proof scripts). */
   readonly rolePremise?: Readonly<Record<string, unknown>> | null
+  /** `intra_tenant_rbac` source guard anchor; host-verified per round (never trusted as a premise as-is). */
+  readonly guardAnchor?: ProofScriptGuardAnchor
   /** Per-round wall-clock timeout in ms (defaults to >= 30_000 ms). */
   readonly timeoutMs?: number
   /** Optional read-only arguments injected into `kovo.args`. */
