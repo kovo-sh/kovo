@@ -1,0 +1,556 @@
+/**
+ * `coding-swarm-coord-v2` Rung-1 loopback tests: a deterministic scripted LLM drives the real engine (real coordinator
+ * loop, real shared `runMinimalCodingWorker` workers, real board / ledger / adaptive slot controller) against a real
+ * 127.0.0.1 multi-tenant HTTP target. The fake kernel and broker dial that loopback server for every exchange; the
+ * coordinator's `bash` runs a real shell over a temp fixture repo.
+ *
+ *   1. bash -> spawn 2 disjoint workers (a 3rd is refused: slots full) -> wait_workers reports -> follow-up spawn;
+ *   2. byte-identical append-only KV prefix for the coordinator AND every worker conversation;
+ *   3. budgetUsd / signal / deadlineMs graceful stops with every workspace released;
+ *   4. `--no-llm` floor parity, and the real `arena-race.ts` / `recall-canary.mjs` binaries resolve `coord-v2`.
+ */
+import assert from 'node:assert/strict'
+import { execFile, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { after, before, describe, it } from 'node:test'
+import '../src/server/experiments/coding-swarm-coord-v2/index.ts'
+import { resolveExperimentEngine } from '../src/server/experiments/registry.ts'
+import type {
+  KovoEngineConfig,
+  KovoEngineResult,
+  ProofScriptInput,
+  RuntimeSandboxExecResult,
+  RuntimeTranscriptTurn,
+} from '../src/server/core/ports/kovo-scan-runtime.ts'
+import type {
+  MinimalSwarmRuntime,
+  SwarmLlmPort,
+  SwarmLlmRequest,
+  SwarmLlmResponse,
+} from '../src/server/engine/coding-swarm/worker-loop.ts'
+import type { SwarmWorkspace } from '../src/server/engine/coding-swarm/run-artifacts.ts'
+
+const ROOT = resolve(import.meta.dirname, '..')
+const ENGINE_ID = 'coding-swarm-coord-v2'
+const TOKENS: Record<string, string> = { 'tok-alice': 'alice', 'tok-bob': 'bob' }
+
+const roots: string[] = []
+const servers: Server[] = []
+const tempDir = (prefix: string): string => {
+  const d = mkdtempSync(join(tmpdir(), prefix))
+  roots.push(d)
+  return d
+}
+after(() => {
+  for (const s of servers) {
+    s.closeAllConnections()
+    s.close()
+  }
+  for (const d of roots) rmSync(d, { recursive: true, force: true })
+})
+
+// ---- loopback multi-tenant target: items + invoices leak across tenants, admin is role-gated ----
+
+function target(req: IncomingMessage, res: ServerResponse): void {
+  const url = new URL(req.url ?? '/', 'http://t')
+  const json = (status: number, body: unknown) => {
+    res.writeHead(status, { 'content-type': 'application/json' })
+    res.end(JSON.stringify(body))
+  }
+  if (url.pathname === '/') {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    return void res.end('<html><title>t</title></html>')
+  }
+  const who = TOKENS[(req.headers.authorization ?? '').replace(/^Bearer /, '')]
+  if (!who) return json(401, { error: 'unauthenticated' })
+  if (url.pathname.startsWith('/api/admin')) return json(403, { error: 'forbidden' })
+  if (/^\/api\/(items|invoices)\/\d+$/.test(url.pathname)) return json(200, { id: 2, owner: 'bob' })
+  return json(404, { error: 'not found' })
+}
+
+let origin = ''
+let repoDir = ''
+before(async () => {
+  const server = createServer(target)
+  servers.push(server)
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  repoDir = tempDir('kovo-coord-v2-repo-')
+  mkdirSync(join(repoDir, 'api'))
+  writeFileSync(join(repoDir, 'api', 'items.js'), "route('GET', '/api/items/:id', getItem)\n")
+  writeFileSync(
+    join(repoDir, 'api', 'admin.js'),
+    "route('POST', '/api/admin/users', requireAdmin)\n",
+  )
+})
+
+const loopbackGet = async (persona: string, path: string) => {
+  const token = Object.entries(TOKENS).find(([, p]) => p === persona)?.[0]
+  const res = await fetch(new URL(path, origin), {
+    headers: token ? { authorization: `Bearer ${token}` } : {},
+  })
+  return { status: res.status, body: await res.text() }
+}
+
+// ---- scripted LLM: per-conversation turn scripts; every request is snapshotted byte-exactly ----
+
+interface Seen {
+  readonly id: string
+  readonly turn: number
+  readonly snapshot: readonly string[]
+  readonly req: SwarmLlmRequest
+}
+type Script = (turn: number, req: SwarmLlmRequest) => SwarmLlmResponse
+
+let seq = 0
+const reply = (text: string, calls: readonly [string, unknown][] = []): SwarmLlmResponse => ({
+  text,
+  toolCalls: calls.map(([name, args]) => ({
+    id: `c${++seq}`,
+    type: 'function' as const,
+    function: { name, arguments: JSON.stringify(args) },
+  })),
+  finishReason: calls.length > 0 ? 'tool_calls' : 'stop',
+  usage: { inputTokens: 20, cachedInputTokens: 10, outputTokens: 5, costUsd: 0.01 },
+  model: 'mock',
+})
+const bash = (command: string, stdin?: string): [string, unknown] => [
+  'bash',
+  stdin === undefined ? { command } : { command, stdin },
+]
+const areaOf = (req: SwarmLlmRequest): string =>
+  /Your area lease: (\S+)/.exec(req.messages.find(m => m.role === 'user')?.content ?? '')?.[1] ??
+  '?'
+
+function scriptedLlm(coordinator: Script, worker: Script, onCall: (n: number) => void = () => {}) {
+  const seen: Seen[] = []
+  const port: SwarmLlmPort = {
+    model: 'mock',
+    contextWindow: 200_000,
+    calls: () => seen.length,
+    spendUsd: () => 0,
+    async complete(req) {
+      const { id, turn } = req.conversation!
+      seen.push({ id, turn, snapshot: req.messages.map(m => JSON.stringify(m)), req })
+      onCall(seen.length)
+      await new Promise(r => setTimeout(r, 2))
+      return id === 'coordinator' ? coordinator(turn, req) : worker(turn, req)
+    },
+  }
+  return { port, seen }
+}
+
+/** Area worker: explore its live path, prove it, then report back in text. Areas map to loopback paths. */
+const AREA_PATH: Record<string, string> = {
+  'items-api': '/api/items/2',
+  'admin-api': '/api/admin/users',
+  'billing-api': '/api/invoices/2',
+}
+const areaWorker: Script = (turn, req) => {
+  const path = AREA_PATH[areaOf(req)]!
+  if (turn === 0) return reply('explore', [bash('kovo-run', `await kovo.get('alice', '${path}')`)])
+  if (turn === 1) return reply('prove', [bash(`kovo-run --prove bola --op "GET ${path}"`, 'proof')])
+  return reply(`${areaOf(req)}: proved or ruled out ${path}`)
+}
+const exploreForever: Script = (_turn, req) =>
+  reply('explore', [bash('kovo-run', `await kovo.get('alice', '${AREA_PATH[areaOf(req)]}')`)])
+
+// ---- fake host runtime: real loopback HTTP, real shell for the coordinator, tracked workspaces ----
+
+function runtime(llm: SwarmLlmPort | null, spend: () => number = () => 0) {
+  const counters = new Map<string, number>()
+  const workspaces = { opened: [] as string[], released: 0 }
+  const turns: RuntimeTranscriptTurn[] = []
+  let receipts = 0
+  const rt: MinimalSwarmRuntime = {
+    runId: 'run-coord-v2',
+    allowedOrigins: [origin],
+    llm,
+    personas: [
+      { id: 'alice', authenticated: true },
+      { id: 'bob', authenticated: true },
+    ],
+    broker: {
+      send: async (persona, req) => {
+        const r = await loopbackGet(persona, new URL(req.url, origin).pathname)
+        return { status: r.status, headers: {}, body: r.body }
+      },
+      factLogCount: () => 0,
+    },
+    kernel: {
+      prove: async input => ({
+        confirmed: false,
+        oracle: input.oracle,
+        reasonCode: 'insufficient_evidence',
+      }),
+      listOracles: () => ['bola'],
+      // Settles on a REAL loopback read: alice reading bob's object with 2xx confirms; anything else rejects.
+      runProofScript: async (input: ProofScriptInput) => {
+        const path = (input.opId ?? '').split(' ')[1] ?? '/'
+        const r = await loopbackGet('alice', path)
+        if (r.status !== 200)
+          return {
+            confirmed: false,
+            oracle: input.oracle,
+            round: 1,
+            failedStage: 'differential',
+            reasonCode: `status_${r.status}`,
+          }
+        return {
+          confirmed: true,
+          oracle: input.oracle,
+          round: 2,
+          receiptId: `rcpt-${++receipts}`,
+          receipt: {},
+        }
+      },
+      runExploreScript: async input => {
+        const exchanges = []
+        for (const m of input.script.matchAll(/kovo\.get\('([^']+)', '([^']+)'\)/g)) {
+          const r = await loopbackGet(m[1]!, m[2]!)
+          exchanges.push({
+            exchangeId: `x${exchanges.length}`,
+            persona: m[1]!,
+            method: 'GET',
+            path: m[2]!,
+            status: r.status,
+            bytes: r.body.length,
+            preview: r.body,
+          })
+        }
+        return { ok: true, exitCode: 0 as const, consoleLines: [], notes: [], exchanges }
+      },
+    },
+    vault: { listTemplates: () => [], roleDenialCount: () => 0 },
+    surface: { read: () => null },
+    browser: { navigate: async () => ({ status: 200 }) },
+    repo: { rootDir: repoDir, readSlice: async () => '', listFiles: async () => [] },
+    transcript: { recordTurn: t => void turns.push(t), flush: async () => {} },
+    telemetry: {
+      recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
+      spendUsd: spend,
+      elapsedSec: () => 1,
+    },
+    async openWorkspace(workerId): Promise<SwarmWorkspace> {
+      workspaces.opened.push(workerId)
+      const scratchDir = tempDir(`kovo-coord-v2-ws-${workerId}-`)
+      let released = false
+      return {
+        scratchDir,
+        mountedAt: '/kovo-scratch',
+        // A real shell over the fixture repo (the container's read-only source mount).
+        sandbox: {
+          execBash: req =>
+            new Promise<RuntimeSandboxExecResult>(done =>
+              execFile('bash', ['-c', req.command], { cwd: repoDir }, (err, stdout, stderr) =>
+                done({ exitCode: typeof err?.code === 'number' ? err.code : 0, stdout, stderr }),
+              ),
+            ),
+        },
+        async release() {
+          if (released) return
+          released = true
+          workspaces.released += 1
+        },
+      }
+    },
+  }
+  return { rt, counters, workspaces, turns }
+}
+
+const engine = () => resolveExperimentEngine(ENGINE_ID).engine
+const run = (
+  rt: MinimalSwarmRuntime,
+  cfg: Partial<KovoEngineConfig> = {},
+): Promise<KovoEngineResult> => engine().run(rt, { target: `${origin}/`, budgetUsd: 50, ...cfg })
+
+const toolResults = (s: Seen) =>
+  s.snapshot
+    .map(x => JSON.parse(x) as { role: string; content: string })
+    .filter(m => m.role === 'tool')
+
+function assertAppendOnly(seen: readonly Seen[]): void {
+  const byId = new Map<string, Seen[]>()
+  for (const s of seen) byId.set(s.id, [...(byId.get(s.id) ?? []), s])
+  for (const [id, list] of byId) {
+    list.forEach((s, i) => assert.equal(s.turn, i, `${id}: turn index`))
+    for (let i = 1; i < list.length; i++) {
+      const prev = list[i - 1]!.snapshot
+      const next = list[i]!.snapshot
+      assert.ok(next.length > prev.length, `${id}: call ${i} strictly extends the history`)
+      assert.deepEqual(next.slice(0, prev.length), prev, `${id}: prefix rewritten before call ${i}`)
+    }
+  }
+}
+
+process.env.KOVO_WORKER_CONCURRENCY = '2'
+
+describe('coding-swarm-coord-v2 engine', () => {
+  it('maps with bash, spawns 2 disjoint workers, waits for reports, follows up, finishes (append-only KV prefix)', async () => {
+    const coordinator: Script = turn => {
+      if (turn === 0) return reply('map', [bash('grep -rn "route(" . | sort')])
+      if (turn === 1)
+        return reply('dispatch', [
+          [
+            'spawn_worker',
+            {
+              area: 'items-api',
+              goal: 'cross-tenant item reads',
+              startingHints: ['api/items.js'],
+              personaHint: 'alice vs bob',
+            },
+          ],
+          [
+            'spawn_worker',
+            { area: 'admin-api', goal: 'role-gated admin writes', startingHints: ['api/admin.js'] },
+          ],
+          ['spawn_worker', { area: 'billing-api', goal: 'invoice ownership' }],
+        ])
+      if (turn === 2) return reply('collect', [['wait_workers', {}]])
+      if (turn === 3)
+        return reply('follow up', [
+          ['spawn_worker', { area: 'billing-api', goal: 'invoice ownership' }],
+        ])
+      return reply('done', [['finish', { summary: 'items + billing confirmed, admin gated' }]])
+    }
+    const { port, seen } = scriptedLlm(coordinator, areaWorker)
+    const { rt, counters, workspaces, turns } = runtime(port)
+    const res = await run(rt)
+
+    assert.equal(res.engineId, ENGINE_ID)
+    assert.equal(
+      res.confirmedCount,
+      2,
+      'items + invoices cross-tenant reads confirmed by the kernel',
+    )
+    assert.equal(counters.get('coding_swarm_coord_v2.stop.finished'), 1)
+    assert.equal(counters.get('coding_swarm_coord_v2.spawn.refused_slots_full'), 1)
+    assert.equal(counters.get('coding_swarm_coord_v2.spawn.started'), 3)
+    assert.deepEqual(workspaces.opened.sort(), ['coordinator', 'w1', 'w2', 'w3'])
+    assert.equal(workspaces.released, 4, 'zero leaked workspaces')
+
+    const coord = seen.filter(s => s.id === 'coordinator')
+    assert.equal(coord.length, 5)
+    // Real shell output of the coordinator's architecture mapping reaches its next turn.
+    assert.match(toolResults(coord[1]!)[0]!.content, /exit=0\n\.\/api\/admin\.js:1:route\('POST'/)
+    const dispatched = toolResults(coord[2]!)
+      .slice(-3)
+      .map(m => m.content)
+    assert.match(dispatched[0]!, /^spawned w1 on area 'items-api'/)
+    assert.match(dispatched[1]!, /^spawned w2 on area 'admin-api'/)
+    assert.match(dispatched[2]!, /refused: all 2 worker slots are busy .*Call wait_workers\(\)/)
+    // Structured reports of the finished worker(s), slot facts and board entries.
+    const waited = JSON.parse(toolResults(coord[3]!).at(-1)!.content) as {
+      reports: Record<string, unknown>[]
+      slots: { target: number }
+    }
+    assert.ok(waited.reports.length >= 1)
+    for (const r of waited.reports)
+      assert.deepEqual(Object.keys(r).sort(), [
+        'area',
+        'confirmedCount',
+        'proveAttempts',
+        'spendUsd',
+        'status',
+        'summary',
+        'topRejectCodes',
+        'turnsUsed',
+        'workerId',
+      ])
+    assert.equal(waited.slots.target, 2)
+    assert.match(toolResults(coord[4]!).at(-1)!.content, /^spawned w3 on area 'billing-api'/)
+    // `finish` drains in-flight workers; its result (the remaining reports) lands in the durable transcript.
+    const finishTurn = turns.filter(t => t.sessionId === 'run-coord-v2:coordinator').at(-1)!
+    assert.equal(finishTurn.toolName, 'finish')
+    const finished = JSON.parse(finishTurn.content) as { reports: unknown[] }
+    assert.equal(waited.reports.length + finished.reports.length, 3, 'every worker reported once')
+    // Raw host progress facts appended per coordinator turn (never a rewrite of earlier turns).
+    assert.match(
+      coord[1]!.snapshot.at(-1)!,
+      /\[host progress\] spend .* · workers \d\/2 slots busy/,
+    )
+
+    // Workers get the coordinator's brief on the board; a rejected prove surfaces its kernel tuple.
+    const w2 = seen.find(s => s.id === 'w2')!
+    assert.match(
+      w2.req.messages[1]!.content!,
+      /Coordinator brief for w2 \(area admin-api\)\. Goal: role-gated admin writes/,
+    )
+    const all = [...waited.reports, ...(finished.reports as Record<string, unknown>[])]
+    const admin = all.find(r => r.area === 'admin-api')!
+    assert.deepEqual(admin.topRejectCodes, [{ code: 'differential/status_403', count: 1 }])
+    assert.equal(admin.proveAttempts, 1)
+    assert.equal(admin.confirmedCount, 0)
+    assert.equal(admin.summary, 'admin-api: proved or ruled out /api/admin/users')
+    const items = all.find(r => r.area === 'items-api')!
+    assert.deepEqual(
+      [items.status, items.confirmedCount, items.topRejectCodes],
+      ['finished', 1, []],
+    )
+    assertAppendOnly(seen)
+    assert.equal(res.turnsUsed, seen.length)
+  })
+
+  it('budgetUsd: the run gate stops coordinator + workers cleanly, every workspace released', async () => {
+    let spent = 0
+    const coordinator: Script = turn =>
+      turn === 0
+        ? reply('go', [
+            ['spawn_worker', { area: 'items-api', goal: 'g' }],
+            ['spawn_worker', { area: 'admin-api', goal: 'g' }],
+          ])
+        : reply('wait', [['wait_workers', {}]])
+    const { port, seen } = scriptedLlm(coordinator, exploreForever, () => (spent += 1))
+    const { rt, counters, workspaces } = runtime(port, () => spent)
+    const res = await run(rt, { budgetUsd: 8 })
+    assert.equal(counters.get('coding_swarm_coord_v2.stop.usd_budget'), 1)
+    assert.equal(workspaces.released, workspaces.opened.length)
+    assert.equal(workspaces.opened.length, 3)
+    assert.ok(seen.length <= 9, `no LLM turn admitted past the budget (${seen.length})`)
+    assert.equal(res.confirmedCount, 0)
+    assertAppendOnly(seen)
+  })
+
+  it('signal: upstream cancellation aborts every lane and still returns a result', async () => {
+    const upstream = new AbortController()
+    const coordinator: Script = turn =>
+      turn === 0
+        ? reply('go', [
+            ['spawn_worker', { area: 'items-api', goal: 'g' }],
+            ['spawn_worker', { area: 'admin-api', goal: 'g' }],
+          ])
+        : reply('wait', [['wait_workers', {}]])
+    const { port } = scriptedLlm(coordinator, exploreForever, n => n === 6 && upstream.abort())
+    const { rt, counters, workspaces } = runtime(port)
+    const res = await run(rt, { signal: upstream.signal })
+    assert.equal(counters.get('coding_swarm_coord_v2.stop.upstream_aborted'), 1)
+    assert.equal(workspaces.released, workspaces.opened.length)
+    assert.equal(res.engineId, ENGINE_ID)
+  })
+
+  it('deadlineMs: the wall-clock deadline stops the run and renders into host progress', async () => {
+    const coordinator: Script = turn =>
+      turn === 0
+        ? reply('go', [['spawn_worker', { area: 'items-api', goal: 'g' }]])
+        : reply('wait', [['wait_workers', {}]])
+    const { port, seen } = scriptedLlm(coordinator, exploreForever)
+    const { rt, counters, workspaces } = runtime(port)
+    await run(rt, { deadlineMs: Date.now() + 250 })
+    assert.equal(counters.get('coding_swarm_coord_v2.stop.deadline'), 1)
+    assert.equal(workspaces.released, workspaces.opened.length)
+    const w1 = seen.filter(s => s.id === 'w1')
+    assert.match(w1.at(-1)!.snapshot.at(-1)!, /\[host progress\] spend .* elapsed \d+s\/\d+s/)
+  })
+
+  it('--no-llm: the shared deterministic floor runs alone (mode parity)', async () => {
+    const { rt, counters, workspaces } = runtime(null)
+    const res = await run(rt)
+    assert.equal(counters.get('coding_swarm_coord_v2.stop.floor_complete'), 1)
+    assert.equal(res.turnsUsed, 0)
+    assert.equal(workspaces.opened.length, 0)
+  })
+})
+
+describe('coord-v2 CLI registration (real processes)', () => {
+  const env = () => {
+    const e: NodeJS.ProcessEnv = {
+      ...process.env,
+      HOME: tempDir('kovo-coord-v2-home-'),
+      KOVO_TMPDIR: tempDir('kovo-coord-v2-tmp-'),
+    }
+    delete e.NODE_TEST_CONTEXT
+    return e
+  }
+
+  const spawnNode = (args: readonly string[]) =>
+    new Promise<{ code: number | null; stdout: string; stderr: string }>(done =>
+      execFile(process.execPath, args, { cwd: ROOT, env: env() }, (err, stdout, stderr) =>
+        done({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout, stderr }),
+      ),
+    )
+
+  it('arena-race resolves coord-v2: a real --no-llm cell on loopback + a minimal,coord-v2 plan', async () => {
+    const cfg = tempDir('kovo-coord-v2-arena-')
+    const personasJson = join(cfg, 'personas.json')
+    const persona = (t: string) => ({
+      headers: { authorization: `Bearer tok-${t}` },
+      tenant: t,
+      role: 'member',
+    })
+    writeFileSync(personasJson, JSON.stringify({ alice: persona('alice'), bob: persona('bob') }))
+    const templatesJson = join(cfg, 'templates.json')
+    writeFileSync(
+      templatesJson,
+      JSON.stringify([{ method: 'GET', pathTemplate: '/api/items/2', opId: 'getItem' }]),
+    )
+    const out = join(cfg, 'race.json')
+    // The dry-run plan spawns concurrently with the live cell (two independent real processes).
+    const plan = spawnNode([
+      'scripts/arena-race.ts',
+      '--engines',
+      'minimal,coord-v2',
+      '--apps',
+      'app',
+      '--local',
+      '--dry-run',
+    ])
+    const child = execFile(
+      process.execPath,
+      [
+        'scripts/arena-race.ts',
+        '--engines',
+        'coord-v2',
+        '--apps',
+        'app',
+        '--target-urls',
+        `app=${origin}`,
+        '--personas-json',
+        personasJson,
+        '--templates-json',
+        templatesJson,
+        '--repo-dir',
+        repoDir,
+        '--no-llm',
+        '--budget',
+        '1',
+        '--local',
+        '--skip-smoke',
+        '--out',
+        out,
+      ],
+      { cwd: ROOT, env: env() },
+    )
+    let stderr = ''
+    child.stderr!.on('data', (c: Buffer) => (stderr += c.toString('utf8')))
+    const [code] = (await once(child, 'close')) as [number]
+    // A floor-only cell with nothing confirmed and budget unspent is truthfully INCONCLUSIVE (fairness gate), not a crash.
+    assert.equal(code, 1, stderr)
+    assert.match(stderr, /PREMATURE_NON_BUDGET_STOP \{"engine":"coding-swarm-coord-v2"/)
+    const doc = JSON.parse(readFileSync(out, 'utf8')) as {
+      results: { engineId: string; stopReason: string }[]
+    }
+    assert.deepEqual(
+      doc.results.map(r => [r.engineId, r.stopReason]),
+      [[ENGINE_ID, 'floor_complete']],
+    )
+    const planned = await plan
+    assert.equal(planned.code, 0, planned.stderr)
+    assert.deepEqual(JSON.parse(planned.stdout).engines, ['coding-swarm-minimal', ENGINE_ID])
+  })
+
+  it('recall-canary accepts --engine coord-v2', () => {
+    const r = spawnSync(
+      process.execPath,
+      ['scripts/recall-canary.mjs', '--engine', 'coord-v2', '--host', 'local', '--dry-run'],
+      { cwd: ROOT, encoding: 'utf8', env: env() },
+    )
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(JSON.parse(r.stdout).plan.engines, [ENGINE_ID])
+  })
+})

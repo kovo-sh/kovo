@@ -433,8 +433,26 @@ describe('engine surface parity: experiment engines never duplicate shared class
     assert.deepEqual(findDuplicatedClassifiers('clean.ts', clean), [])
   })
 
-  test('both experiment engines are discovered', () => {
-    assert.deepEqual(ENGINE_DIRS.sort(), ['coding-swarm-accelerated', 'coding-swarm-high-coord'])
+  test('every experiment engine is discovered', () => {
+    assert.deepEqual(ENGINE_DIRS.sort(), [
+      'coding-swarm-accelerated',
+      'coding-swarm-coord-v2',
+      'coding-swarm-high-coord',
+    ])
+  })
+
+  // coord-v2 orders no host surface (its LLM coordinator chooses areas from source): it must import no host
+  // route-bucketing module at all, rather than the shared surface-ordering spine.
+  test('coding-swarm-coord-v2: imports no host route-bucketing / obligation-claim module', () => {
+    const bucketing = ['obligation-priority.ts', 'llm-route-triage.ts', 'host-coverage-ledger.ts']
+    for (const { file, text } of engineSources('coding-swarm-coord-v2')) {
+      const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
+      for (const stmt of sf.statements) {
+        if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue
+        const spec = stmt.moduleSpecifier.text
+        assert.ok(!bucketing.some(m => spec.endsWith(`/${m}`)), `${file} imports ${spec}`)
+      }
+    }
   })
 
   for (const dir of ENGINE_DIRS) {
@@ -447,6 +465,7 @@ describe('engine surface parity: experiment engines never duplicate shared class
       )
     })
 
+    if (dir === 'coding-swarm-coord-v2') continue
     test(`${dir}: imports the shared static-asset classifier and route-family identity`, () => {
       const imported = sharedImports(engineSources(dir))
       for (const name of ['hasStaticAssetExtension', 'extractRouteFamily']) {
