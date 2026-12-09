@@ -158,8 +158,12 @@ function readSessionTelemetry(file) {
     let unreadableRows = 0
     for (const row of db.prepare('SELECT record FROM entries').iterate()) {
       const record = typeof row.record === 'string' ? safeJsonParse(row.record, null) : null
-      if (!record || typeof record !== 'object' || Array.isArray(record) ||
-          ('model' in record && !Array.isArray(record.model))) {
+      if (
+        !record ||
+        typeof record !== 'object' ||
+        Array.isArray(record) ||
+        ('model' in record && !Array.isArray(record.model))
+      ) {
         unreadableRows += 1
         continue
       }
@@ -180,7 +184,14 @@ export function collectTranscriptTelemetry(transcriptsRoot, { engines, targets }
   const byCell = sessionFilesByCell(transcriptsRoot)
   const telemetry = {}
   for (const engine of engines) {
-    const t = { proveCalls: 0, exit127: 0, sessions: 0, unreadableSessions: 0, unreadableRows: 0, rejects: [] }
+    const t = {
+      proveCalls: 0,
+      exit127: 0,
+      sessions: 0,
+      unreadableSessions: 0,
+      unreadableRows: 0,
+      rejects: [],
+    }
     const tally = new Map()
     for (const target of targets)
       for (const file of byCell.get(cellDirName(engine, target)) ?? []) {

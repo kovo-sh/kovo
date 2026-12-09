@@ -12,11 +12,17 @@ test('findings repository counts best-effort writes dropped under a competing SQ
     runId,
     scopeRevision: 1,
     exchange: {
-      origin, method: 'POST', pathAndQuery: '/items', status: 201, mediaType: 'application/json',
-      body: JSON.stringify({ itemId: 'itm_6201' }), respHeaders: {},
+      origin,
+      method: 'POST',
+      pathAndQuery: '/items',
+      status: 201,
+      mediaType: 'application/json',
+      body: JSON.stringify({ itemId: 'itm_6201' }),
+      respHeaders: {},
     },
   }
-  const dropped = () => storage.findingsRepo.bestEffortWriteCounters()['storage.best_effort_dropped']
+  const dropped = () =>
+    storage.findingsRepo.bestEffortWriteCounters()['storage.best_effort_dropped']
   assert.equal(dropped(), 0)
 
   storage.client.exec('PRAGMA busy_timeout = 150')
