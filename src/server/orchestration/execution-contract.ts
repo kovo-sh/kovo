@@ -19,7 +19,6 @@ export abstract class ExecutionContract {
   abstract readonly labRunner: Execution['labRunner']
   protected abstract readonly active: Execution['active']
   abstract readonly runState: Execution['runState']
-  abstract readonly shadowRuns: Execution['shadowRuns']
   protected abstract readonly coordinator: Execution['coordinator']
   protected abstract readonly threatModeling: Execution['threatModeling']
   protected abstract readonly plannerTasks: Execution['plannerTasks']

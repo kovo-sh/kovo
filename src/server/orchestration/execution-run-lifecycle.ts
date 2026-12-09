@@ -105,7 +105,6 @@ export abstract class ExecutionRunLifecycle extends ExecutionContract {
     terminalState: TerminalRunActorState,
     reason: string,
   ): Promise<RunDrainReport | null> {
-    this.shadowRuns.terminate(runId, terminalState, reason)
     recordRunCompletedTelemetry(this.storage, runId)
     const p = this.disposeRun(runId, { terminalState, reason })
     this.trackMaintenance(p)

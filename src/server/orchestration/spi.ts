@@ -1,22 +1,16 @@
 /**
- * W3-A1 — Orchestration service-provider interfaces consumed by W3-B (frontier/planning) and
- * W3-C (assignment runners/ledger).
+ * W3-A1 — Orchestration service-provider interfaces consumed by W3-B (frontier/planning).
  *
  *  - `StepSource` proposes candidate steps from a read-only `PlannerView`.
  *  - `FrontierPort` previews proposals purely (dedupe, in-flight, closed root-violation edges, caps)
  *    and commits a preview optimistically against an expected frontier revision.
- *  - `AssignmentLedger` leases plans and settles outcomes; `AssignmentRunner` executes one leased
- *    assignment inside a `RunScope`.
  *
  * Primitive 2 (root-violation edge closure): proposals carry an optional `rootViolationKey`, and
  * `FrontierPort.closeRootViolationEdge` closes an edge once its primary finding is confirmed, so
  * later proposals on the same edge are rejected as `closed_root_edge` instead of re-investigated.
  */
-import type { RunScope } from './scope/run-scope.ts'
 import type {
   AssignmentKind,
-  AssignmentOutcome,
-  AssignmentPlan,
   BudgetSnapshot,
   FrontierSnapshot,
   RunPhaseId,
@@ -128,36 +122,4 @@ export interface FrontierPort {
   commit(preview: FrontierPreview, expectedRevision: number): FrontierCommitResult
   /** Primitive 2: close a root-violation edge once its primary finding is confirmed. */
   closeRootViolationEdge(edgeKey: string, primaryFindingId: string): void
-}
-
-// ============================================================================
-// Assignments
-// ============================================================================
-
-export interface Assignment<K extends AssignmentKind = AssignmentKind> {
-  readonly id: string
-  readonly runId: string
-  readonly kind: K
-  readonly plan: AssignmentPlan
-  readonly leaseId: string
-}
-
-export interface AssignmentRunner<K extends AssignmentKind = AssignmentKind> {
-  readonly kind: K
-  run(a: Assignment<K>, scope: RunScope): Promise<AssignmentOutcome<K>>
-}
-
-export interface Lease {
-  readonly leaseId: string
-  readonly assignmentId: string
-  readonly runId: string
-  readonly acquiredAt: number
-  readonly expiresAt?: number
-}
-
-export interface AssignmentLedger {
-  /** Lease a plan; `null` when the plan is already leased/settled or the run cannot accept work. */
-  lease(p: AssignmentPlan): Lease | null
-  settle(id: string, o: AssignmentOutcome): void
-  inFlight(runId: string): readonly string[]
 }
