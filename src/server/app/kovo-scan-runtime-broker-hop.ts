@@ -17,6 +17,7 @@ import type { ResponseExchange } from '../discovery/blackbox/response-frontier-e
 import type { HostFactLog } from '../host-fact-log.ts'
 import type { RoleName } from '../oracle-invariants.ts'
 import type { RuntimePersonaWire } from './kovo-scan-runtime-adapter.ts'
+import { hostedJarKey } from './kovo-scan-runtime-wire-body.ts'
 
 /** Response header carrying the host fact-log exchange id an engine passes back as `kernel.prove` evidence. */
 export const RUNTIME_EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
@@ -158,13 +159,48 @@ export function runtimeEgress(
   return { egressPolicy, usingDefaultEgress: injected === undefined, fetchImpl }
 }
 
-/** Lazily seed a persona cookie jar from its wire cookies (shared by HTTP hops and `kovo.ws` upgrades). */
-export function seedCookieJar(
-  jar: Map<string, string>,
-  wire: RuntimePersonaWire | undefined,
-): Map<string, string> {
-  if (jar.size === 0) Object.entries(wire?.cookies ?? {}).forEach(([k, v]) => jar.set(k, v))
+/** Run-owned hosted jars keyed by {@link hostedJarKey}: cookie name -> value and CSRF header name -> value. */
+export interface HostedJarStores {
+  readonly cookies: Map<string, Map<string, string>>
+  readonly csrf: Map<string, Map<string, string>>
+}
+
+/** One persona send's live jar pair (shared by HTTP hops, `kovo.ws` upgrades and the browser cookie mirror). */
+export interface HostedPersonaJars {
+  readonly cookies: Map<string, string>
+  readonly csrf: Map<string, string>
+}
+
+function storeJar(
+  store: Map<string, Map<string, string>>,
+  key: string,
+  seed: () => Map<string, string>,
+) {
+  let jar = store.get(key)
+  if (!jar) store.set(key, (jar = seed()))
   return jar
+}
+
+/**
+ * The persona's jar pair: its shared run jar (cookies lazily re-seeded from its wire cookies while empty), or — for a
+ * round `session` — a jar pair SNAPSHOTTED on first use from the persona's live shared run jars, so a `--prove` round
+ * starts from the session cookies / CSRF tokens the run is actually riding, not stale configured cookies + empty CSRF.
+ */
+export function hostedPersonaJars(
+  stores: HostedJarStores,
+  persona: string,
+  session: string | undefined,
+  wire: RuntimePersonaWire | undefined,
+): HostedPersonaJars {
+  const cookies = storeJar(stores.cookies, persona, () => new Map())
+  if (cookies.size === 0) Object.entries(wire?.cookies ?? {}).forEach(([k, v]) => cookies.set(k, v))
+  const csrf = storeJar(stores.csrf, persona, () => new Map())
+  if (session === undefined) return { cookies, csrf }
+  const key = hostedJarKey(persona, session)
+  return {
+    cookies: storeJar(stores.cookies, key, () => new Map(cookies)),
+    csrf: storeJar(stores.csrf, key, () => new Map(csrf)),
+  }
 }
 
 export function normalizeAllowedOrigins(

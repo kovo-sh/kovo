@@ -71,7 +71,6 @@ import {
   type ProveOobBroker,
 } from '../verify/coding-prove/prove-oob-custody.ts'
 import {
-  hostedJarKey,
   hostedWireBodyOf,
   releaseHostedSessionJars,
   withHostedContentType,
@@ -91,7 +90,7 @@ import {
   recordRuntimeHop,
   resolveRedirectHop,
   runtimeEgress,
-  seedCookieJar,
+  hostedPersonaJars,
 } from './kovo-scan-runtime-broker-hop.ts'
 import {
   buildPersonaSummaries,
@@ -353,14 +352,16 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
   const ledger = new LiveRoleDenialLedger({ count: c => bump(c) })
   const cookieJars = new Map<string, Map<string, string>>()
   const csrfJars = new Map<string, Map<string, string>>()
-  const jarFor = <V>(m: Map<string, Map<string, V>>, persona: string): Map<string, V> => {
-    let jar = m.get(persona)
-    if (!jar) m.set(persona, (jar = new Map()))
-    return jar
-  }
-  // A round `session` gets its own persona jar (seeded from the persona's wire cookies), released at round end.
+  // A round `session` gets its own persona jar pair (snapshot of the persona's live run jars), released at round end.
+  const personaJars = (persona: string, session?: string) =>
+    hostedPersonaJars(
+      { cookies: cookieJars, csrf: csrfJars },
+      persona,
+      session,
+      personasMap[persona],
+    )
   const personaCookies = (persona: string, session?: string): Map<string, string> =>
-    seedCookieJar(jarFor(cookieJars, hostedJarKey(persona, session)), personasMap[persona])
+    personaJars(persona, session).cookies
   let seq = 0
   let disposed = false
   const shell = createRuntimeSandboxBinding(
@@ -398,8 +399,7 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     const wireBody = hostedWireBodyOf(req)
     let currentBody = wireBody.wire
     const wire = personasMap[persona]
-    const cookies = personaCookies(persona, req.session)
-    const csrfJar = jarFor(csrfJars, hostedJarKey(persona, req.session))
+    const { cookies, csrf: csrfJar } = personaJars(persona, req.session)
     const tenant = inferTenant(persona, wire?.tenant)
     const actorPrivilege = inferPrivilege(persona, wire?.role)
     let currentCustomHeaders = withHostedContentType(req.headers, wireBody)
@@ -561,7 +561,10 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
       kind: 'bound',
       send: runtimeWebsocketSend(
         { allowedOriginSet, breaker, personasMap, bump, now },
-        persona => [personaCookies(persona), jarFor(csrfJars, persona)],
+        persona => {
+          const jars = personaJars(persona)
+          return [jars.cookies, jars.csrf]
+        },
         () => disposed,
       ),
     },
