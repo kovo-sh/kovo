@@ -15,8 +15,10 @@
  * `ScopedBrowser` is grant-bound by the shared `bindLiveSeamBrowser` (it backs both `rt.browser` and the prove host's
  * `kovo.browser`). `seam.browser_bound` / `seam.in_process.repo_*` report what was bound.
  *
- * A `local-lab` cell leases the canary broker's loopback OOB listener (started here when no caller has started it);
- * `dispose()` drains the run session + graph scope, removes the cell's repo mount and releases that listener lease
+ * A `local-lab` cell leases the canary broker's OOB listener (started here when no caller has started it, bound where
+ * `KOVO_CANARY_HOST` / `KOVO_CANARY_PORT` / `KOVO_CANARY_PUBLIC_URL` say, else strict loopback `127.0.0.1:0`).
+ * `dispose()` drains the run session + graph scope, releases the run's host-held state exactly as `Execution`'s
+ * `RunActor` does ({@link releaseRunHostState}), removes the cell's repo mount and releases that listener lease
  * (idempotent); every per-cell counter lives on the returned handle.
  */
 import { randomUUID } from 'node:crypto'
@@ -37,6 +39,10 @@ import { splitV9PrincipalScope } from '../engine/live-bootstrap.ts'
 import type { GridPersonaPrincipal, GridPrincipal } from '../engine/proxy-grid.ts'
 import { openRunSession, type RunSession } from '../orchestration/run-session.ts'
 import { createLlmTurnSource } from '../orchestration/run-session-turn-sources.ts'
+import { releaseScopedBrowserForRun } from '../orchestration/browser-lifecycle.ts'
+import { resetRunCustodyBudgets } from '../boundary/custody/derived.ts'
+import { disposePrincipalCustodyStore } from '../boundary/custody/principal.ts'
+import { disposeRunScope } from '../run-disposers.ts'
 import { projectReposDir } from '../remediation/github-connector.ts'
 import { privateModelProfiles, selectProfilePool } from '../runtime/llm/model-settings.ts'
 import { runTokenTelemetrySignalCounters } from '../runtime/llm/token-telemetry.ts'
@@ -381,7 +387,8 @@ async function leaseLocalLabCanaryListener(
       bump('seam.in_process.canary_listener_external')
       return async () => {}
     }
-    entry = { holders: 0, ready: broker.startListener({ host: '127.0.0.1', port: 0 }) }
+    // No host/port override: the broker binds `KOVO_CANARY_HOST`/`PORT` (+ `PUBLIC_URL`) when set, else 127.0.0.1:0.
+    entry = { holders: 0, ready: broker.startListener({}) }
     ownedCanaryListeners.set(broker, entry)
   }
   const held = entry
@@ -413,6 +420,47 @@ async function leaseLocalLabCanaryListener(
   }
 }
 
+/** Outcome of {@link releaseRunHostState}: steps that ran clean, and every step / run-scope disposer failure. */
+export interface RunHostStateRelease {
+  readonly released: number
+  readonly errors: readonly unknown[]
+}
+
+/**
+ * Release the run's host-held per-run state at cell end — the same set `Execution`'s `RunActor` disposes (ScopedBrowser
+ * contexts, broker jars + persona custody, derived custody budgets, the principal custody store, the OOB canary
+ * subscription, the sandbox warm pool and its `runsnap-*` staging) — then the run's native `RunScope` and its
+ * `registerRunDisposer` registry (the graph scope is only a child of it). Every step runs even when one fails; failures
+ * are returned, never swallowed.
+ */
+export async function releaseRunHostState(
+  storage: Pick<Store, 'directory'>,
+  services: InProcessServices,
+  runId: string,
+): Promise<RunHostStateRelease> {
+  const steps: readonly (() => unknown)[] = [
+    () => releaseScopedBrowserForRun(services.browser, runId),
+    () => services.broker.disposeRun(runId),
+    () => resetRunCustodyBudgets(runId),
+    () => disposePrincipalCustodyStore(runId, storage.directory),
+    () => services.canaryBroker.unsubscribeRun(runId),
+    () => services.backend?.evictRunWarmPool?.(runId),
+  ]
+  const errors: unknown[] = []
+  let released = 0
+  for (const step of steps) {
+    try {
+      await step()
+      released += 1
+    } catch (err) {
+      errors.push(err)
+    }
+  }
+  const scope = await disposeRunScope(runId)
+  for (const { name, error } of scope.errors) errors.push(new Error(`run scope ${name}: ${error}`))
+  return { released, errors }
+}
+
 /** Build one engine cell's real execution seam over a freshly approved in-process run. */
 export async function createInProcessExecutionSeam(
   opts: InProcessExecutionSeamOptions,
@@ -436,8 +484,14 @@ export async function createInProcessExecutionSeam(
   let releaseCanaryListener = async (): Promise<void> => {}
   const releaseCell = async (): Promise<void> => {
     unbindCustody()
-    removeRepoMount()
-    await releaseCanaryListener()
+    try {
+      const host = await releaseRunHostState(storage, services, run.id)
+      bump('seam.in_process.host_state_released', host.released)
+      if (host.errors.length > 0) bump('seam.in_process.host_state_errors', host.errors.length)
+    } finally {
+      removeRepoMount()
+      await releaseCanaryListener()
+    }
   }
   let graph: ReturnType<typeof composeRun>
   try {

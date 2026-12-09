@@ -28,6 +28,7 @@ import { closeOwnedScopedBrowser, releaseScopedBrowserForRun } from './browser-l
 import { resetRunCustodyBudgets } from '../boundary/custody/derived.ts'
 import { disposePrincipalCustodyStore } from '../boundary/custody/principal.ts'
 import { LinuxWorkerBackend } from '../runtime/sandbox/worker-backend.ts'
+import { isLocalLabAllowed } from '../core/config/index.ts'
 import type { LabTargetHandle } from '../lab-runner.ts'
 import type { Execution, ExecutionCheckpoint } from '../execution.ts'
 import { resolve } from 'node:path'
@@ -357,8 +358,17 @@ export abstract class ExecutionRunLifecycle extends ExecutionContract {
     return { ...deleted, drainReport }
   }
 
-  start() {
-    if (this.safetyTimer) return
+  /** The in-flight / settled `start()` (null when stopped): `start()` is idempotent and shares it. */
+  private startup: Promise<void> | null = null
+
+  /**
+   * Start the scheduler. Resolves once the OOB canary collector is bound: a `local-lab`-enabled process (operator
+   * opt-in) or an explicitly configured listener binds BEFORE the first wake, so no dispatched run ever mints an
+   * unreachable canary. The broker binds `KOVO_CANARY_HOST` / `KOVO_CANARY_PORT` / `KOVO_CANARY_PUBLIC_URL` when set,
+   * else strict loopback `127.0.0.1:0`. A local-lab bind failure rejects and never starts the scheduler (fail closed).
+   */
+  start(): Promise<void> {
+    if (this.startup) return this.startup
     this.stopped = false
     this.releaseRejectionGuard ??= installRunActorRejectionGuard()
     try {
@@ -366,11 +376,32 @@ export abstract class ExecutionRunLifecycle extends ExecutionContract {
     } catch {
       /* pragmas are best-effort */
     }
-    if (this.isCanaryListenerConfigured()) {
-      void this.canaryBroker
-        .startListener({ enableDns: this.isCanaryDnsConfigured() })
-        .catch(() => undefined)
+    const localLab = isLocalLabAllowed()
+    if (!localLab && !this.isCanaryListenerConfigured()) {
+      this.startScheduler()
+      this.startup = Promise.resolve()
+      return this.startup
     }
+    this.startup = this.canaryBroker
+      .startListener({ enableDns: this.isCanaryDnsConfigured() })
+      .then(
+        () => this.startScheduler(),
+        (err: unknown) => {
+          const reason = err instanceof Error ? err.message : String(err)
+          if (localLab)
+            throw new Error(`local-lab OOB canary listener failed to bind: ${reason}`, {
+              cause: err,
+            })
+          console.error(`[kovo] configured OOB canary listener failed to bind: ${reason}`)
+          this.startScheduler()
+        },
+      )
+    return this.startup
+  }
+
+  /** Wake subscription, safety / reclaim timers and the first wake (a stop that raced the bind starts nothing). */
+  private startScheduler(): void {
+    if (this.stopped || this.safetyTimer) return
     this.unsubWake = this.storage.onWake(() => this.scheduleWake())
     this.safetyTimer = setInterval(() => this.wake(), 2_000)
     this.safetyTimer.unref()
@@ -414,6 +445,7 @@ export abstract class ExecutionRunLifecycle extends ExecutionContract {
 
   private async performStop() {
     this.stopped = true
+    this.startup = null
     unregisterExecutionInstance(this.storage.directory, this)
     this.unregisterRuntimeDisposer?.()
     this.unregisterRuntimeDisposer = null
