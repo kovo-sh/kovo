@@ -381,6 +381,7 @@ describe('run scratch producer -> run-file viewer loopback', () => {
         factLogCount: () => 0,
       },
       kernel: {
+        runProofScript: async () => ({ confirmed: false }) as never,
         prove: async input => ({
           confirmed: false,
           oracle: input.oracle,

@@ -151,6 +151,7 @@ function swarmRuntime(llm: SwarmLlmPort) {
       factLogCount: () => sends,
     },
     kernel: {
+      runProofScript: async () => ({ confirmed: false }) as never,
       prove: async i => ({
         confirmed: false,
         oracle: i.oracle,

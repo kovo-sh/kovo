@@ -51,7 +51,7 @@ export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
     'Return reports of workers finished since your last check (waits for the next one when none has finished yet) ' +
     'plus new board events since your last cursor. Each report frees its slot for a follow-up worker. Returns at ' +
     'once with wokeOn slot_unlocked while more worker slots are free than your previous call reported. A physical ' +
-    'host heartbeat also returns live worker facts; waitSec or timeoutSec can request an earlier heartbeat.',
+    'host heartbeat also returns live worker facts; waitSec can request an earlier heartbeat.',
   parameters: {
     type: 'object',
     properties: {
@@ -59,7 +59,6 @@ export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
         type: 'number',
         description: 'Optional positive seconds until an earlier host heartbeat.',
       },
-      timeoutSec: { type: 'number', description: 'Alias for waitSec; use one or the other.' },
     },
     required: [],
     additionalProperties: false,
