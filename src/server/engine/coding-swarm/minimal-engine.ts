@@ -56,7 +56,10 @@ import {
   type SwarmCoveragePort,
 } from './coverage-yield.ts'
 import type { CoverageWorkItem } from '../../core/coverage/host-coverage-ledger.ts'
-import { extractRouteFamily } from '../../core/coverage/obligation-priority.ts'
+import {
+  extractRouteFamily,
+  type FamilyPriorityRanks,
+} from '../../core/coverage/obligation-priority.ts'
 import { applyLlmRouteTriage, describeRouteTriage } from '../../core/coverage/llm-route-triage.ts'
 import { createSwarmRunLedger, runMinimalCodingWorker } from './worker-loop.ts'
 import type {
@@ -300,11 +303,17 @@ async function runCodingSwarmMinimal(
       }
     }
 
+    /** LLM-ranked route families from the 1-call startup triage (advisory map + non-idle backstop). */
+    let familyPriorityRanks: FamilyPriorityRanks | undefined
+
     const runWorker = async (
       workerId: string,
       area: string,
-      assignment?: CoverageWorkItem,
-      release?: () => void,
+      opts: {
+        readonly assignment?: CoverageWorkItem
+        readonly suggestedFocusFamily?: string
+        readonly release?: () => void
+      } = {},
     ): Promise<void> => {
       active += 1
       try {
@@ -323,7 +332,11 @@ async function runCodingSwarmMinimal(
           contextWindow,
           toolOutputMaxBytes,
           ...(coverage !== null ? { coverage } : {}),
-          ...(assignment !== undefined ? { assignment } : {}),
+          ...(opts.assignment !== undefined ? { assignment: opts.assignment } : {}),
+          ...(familyPriorityRanks ? { familyPriorityRanks } : {}),
+          ...(opts.suggestedFocusFamily !== undefined
+            ? { suggestedFocusFamily: opts.suggestedFocusFamily }
+            : {}),
         })
         results.push(result)
         noteStop(workerId, result.stopReason)
@@ -340,7 +353,7 @@ async function runCodingSwarmMinimal(
         failures.push(err)
         stop('worker_failed')
       } finally {
-        release?.()
+        opts.release?.()
         active -= 1
         signalFinish()
       }
@@ -365,12 +378,17 @@ async function runCodingSwarmMinimal(
         return
       }
       counter(`coverage.claimed.${first.work.kind}`)
+      let suggestedFocusFamily: string | undefined
       if (first.work.kind === 'obligation') {
-        const family = extractRouteFamily(first.work.obligation.pathTemplate)
-        if (!laneFamilies.has(family)) counter('coverage.lane_route_families')
-        laneFamilies.add(family)
+        suggestedFocusFamily = extractRouteFamily(first.work.obligation.pathTemplate)
+        board.touchFamily(workerId, suggestedFocusFamily)
+        if (!laneFamilies.has(suggestedFocusFamily)) counter('coverage.lane_route_families')
+        laneFamilies.add(suggestedFocusFamily)
       }
-      await runWorker(workerId, coverageWorkLabel(first.work), first.work)
+      await runWorker(workerId, coverageWorkLabel(first.work), {
+        assignment: first.work,
+        ...(suggestedFocusFamily !== undefined ? { suggestedFocusFamily } : {}),
+      })
     }
 
     /** Structural areas (no seeded coverage): one area-leased worker per area; board leads enqueue new areas. */
@@ -404,7 +422,14 @@ async function runCodingSwarmMinimal(
           counter('lease.collision')
           continue
         }
-        await runWorker(workerId, area, undefined, () => board.releaseArea(workerId, area))
+        const suggestedFocusFamily = area.startsWith('http:/')
+          ? extractRouteFamily(area.slice('http:'.length))
+          : undefined
+        if (suggestedFocusFamily !== undefined) board.touchFamily(workerId, suggestedFocusFamily)
+        await runWorker(workerId, area, {
+          ...(suggestedFocusFamily !== undefined ? { suggestedFocusFamily } : {}),
+          release: () => board.releaseArea(workerId, area),
+        })
       }
     }
 
@@ -415,10 +440,14 @@ async function runCodingSwarmMinimal(
     }
     if (areas !== null) counter('areas.discovered', areas.length)
     if (areas === null && coverage !== null && withinBudget()) {
-      // One tool-less model call ranks the open route families BEFORE any lane claims (claim priority after anti-pileup).
+      // One tool-less model call ranks the open route families BEFORE any lane claims (advisory map + claim order).
       const triage = await applyLlmRouteTriage({ coverage, llm, counter })
-      if (triage !== null)
+      if (triage !== null) {
+        if (triage.ok && triage.familyPriorityRanks.size > 0) {
+          familyPriorityRanks = triage.familyPriorityRanks
+        }
         board.postFact(FLOOR_WORKER_ID, ROUTE_TRIAGE_AREA, describeRouteTriage(triage))
+      }
     }
     const lane = areas === null && coverage !== null ? () => coverageLane(coverage) : areaLane
     const lanes = await Promise.allSettled(Array.from({ length: concurrency }, () => lane()))

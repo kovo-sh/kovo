@@ -8,11 +8,26 @@
  * (`coverage_converged` / `blocked_fixed_point`). A continuation is one appended user turn, so the session's
  * `messages[0..k]` prefix stays byte-identical (provider KV-cache reuse).
  */
+import { resolveSwarmSessionBriefMaxBytes } from '../../core/budgets/run-safety-budgets-llm.ts'
 import type {
   CompletionDirective,
   CoverageWorkItem,
 } from '../../core/coverage/host-coverage-ledger.ts'
-import type { RuntimeCoveragePort } from '../../core/ports/kovo-scan-runtime.ts'
+import {
+  extractRouteFamily,
+  type FamilyPriorityRanks,
+} from '../../core/coverage/obligation-priority.ts'
+import type {
+  RuntimeCoveragePort,
+  RuntimeSurfaceTemplate,
+  RuntimeWireTemplate,
+} from '../../core/ports/kovo-scan-runtime.ts'
+import {
+  buildAdvisorySurfaceMap,
+  renderBackstopUntouchedSection,
+  selectBackstopUntouchedFamilies,
+} from './advisory-surface-map.ts'
+import type { MinimalSwarmBoard } from './board.ts'
 
 export type { CoverageWorkItem }
 
@@ -98,13 +113,19 @@ type CoverageContinuation =
 
 /**
  * A worker's text-only reply: without a host barrier the session ends (`finished`); with one, `rt.coverage` decides —
- * the next work item becomes ONE appended user turn, or the worker stops on the barrier's terminal reason.
+ * the next work item plus untouched high-ranked families from the Advisory Surface Map (non-idle backstop) become ONE
+ * appended user turn, or the worker stops on the barrier's terminal reason.
  */
 export async function yieldToCoverage(
   worker: {
     readonly coverage?: SwarmCoveragePort
     readonly workerId: string
     readonly signal: AbortSignal
+    readonly board?: MinimalSwarmBoard
+    readonly familyPriorityRanks?: FamilyPriorityRanks
+    readonly wireTemplates?: readonly RuntimeWireTemplate[]
+    readonly surfaceTemplates?: readonly RuntimeSurfaceTemplate[]
+    readonly contextWindow?: number
   },
   counter: Counter,
 ): Promise<CoverageContinuation> {
@@ -117,10 +138,39 @@ export async function yieldToCoverage(
   )
   if (next.kind === 'stop') return next
   const { work } = next
+  const basePrompt = renderCoverageWork(work)
+  const advisory = buildAdvisorySurfaceMap({
+    frontier: worker.coverage.frontier(),
+    ...(worker.wireTemplates ? { wireTemplates: worker.wireTemplates } : {}),
+    ...(worker.surfaceTemplates ? { surfaceTemplates: worker.surfaceTemplates } : {}),
+    ...(worker.familyPriorityRanks ? { familyPriorityRanks: worker.familyPriorityRanks } : {}),
+    ...(worker.board ? { board: worker.board } : {}),
+  })
+  const untouched = selectBackstopUntouchedFamilies(advisory)
+  let content = basePrompt
+  if (untouched.length > 0) {
+    const maxBytes =
+      worker.contextWindow !== undefined
+        ? Math.max(
+            0,
+            Math.floor(resolveSwarmSessionBriefMaxBytes(worker.contextWindow) * 0.5) -
+              Buffer.byteLength(basePrompt, 'utf8'),
+          )
+        : undefined
+    const steer = renderBackstopUntouchedSection(untouched, maxBytes)
+    if (steer.length > 0) {
+      content = `${basePrompt}\n\n${steer}`
+      counter('coverage.backstop_nudge')
+      counter('coverage.backstop_untouched_families', untouched.length)
+    }
+    worker.board?.touchFamily(worker.workerId, untouched[0]!.family)
+  } else if (work.kind === 'obligation') {
+    worker.board?.touchFamily(worker.workerId, extractRouteFamily(work.obligation.pathTemplate))
+  }
   return {
     kind: 'work',
     work,
-    content: renderCoverageWork(work),
+    content,
     metadata: { coverageWork: coverageWorkLabel(work) },
   }
 }
@@ -139,7 +189,7 @@ export function coverageWorkLabel(work: CoverageWorkItem): string {
   }
 }
 
-/** The work item as one user turn: the exact signature the host settles, never a free-form area guess. */
+/** Starting focus / coverage anchor as one user turn (hint & coverage tracker, not a single-endpoint cage). */
 export function renderCoverageWork(work: CoverageWorkItem): string {
   switch (work.kind) {
     case 'obligation': {
@@ -152,21 +202,21 @@ export function renderCoverageWork(work: CoverageWorkItem): string {
       return [
         `Coverage obligation (tier ${o.tier}, ${o.kind}): ${o.method} ${o.origin}${o.pathTemplate}`,
         `as persona '${o.actorRole}', oracle family '${o.oracleFamily}' (${history.join('; ')}).`,
-        'Settle it with kovo-run --prove (the host records the verdict on this exact signature),',
-        'then reply without a tool call.',
+        'Settle it with kovo-run --prove (the host records verdicts passively on exact signatures),',
+        'or explore related auth/tenancy middleware and sibling handlers freely — this is a starting focus, not a lock-in.',
       ].join('\n')
     }
     case 'source_module':
       return [
         `Coverage obligation (tier ${work.module.tier}): inspect source module ${work.module.rel}`,
-        "(read it with cat or sed -n 'A,Bp'; the host marks it inspected on read), then reply without a tool call.",
+        "(read it with cat or sed -n 'A,Bp'; the host marks it inspected on read) and trace any related auth/tenancy handlers across the repo.",
       ].join('\n')
     case 'discovery_frontier': {
       const s = work.saturation
       return [
         `Coverage obligation: black-box discovery is not saturated (${s.distinctSpecies} species,`,
         `${s.singletons} singletons over ${s.observations} observations). Explore reachable pages and endpoints`,
-        "with kovo-run <<'EOF' explore scripts, then reply without a tool call.",
+        "with kovo-run <<'EOF' explore scripts and verify any defects with kovo-run --prove.",
       ].join('\n')
     }
   }

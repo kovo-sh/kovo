@@ -29,7 +29,13 @@ import {
   resolveSwarmSessionBriefMaxBytes,
   SWARM_SESSION_BUDGET_BOUNDS,
 } from '../../core/budgets/run-safety-budgets-llm.ts'
-import { CODING_SWARM_PROOF_API_PREAMBLE, renderNewestWithinBytes } from './swarm-floor.ts'
+import type { FamilyPriorityRanks } from '../../core/coverage/obligation-priority.ts'
+import {
+  buildAdvisorySurfaceMap,
+  buildMinimalSwarmSystemPrompt,
+  renderAdvisorySurfaceMap,
+} from './advisory-surface-map.ts'
+import { renderNewestWithinBytes } from './swarm-floor.ts'
 import type { SwarmFloorLedger, SwarmFloorPersona } from './swarm-floor.ts'
 import { parseKovoRunArgv, renderExploreRun, renderProveRun } from './kovo-run-render.ts'
 import type { KovoRunArgs } from './kovo-run-render.ts'
@@ -153,6 +159,10 @@ export interface MinimalWorkerOptions {
   readonly coverage?: SwarmCoveragePort
   /** Coverage work item this worker was spawned on (rendered into its opening turn). */
   readonly assignment?: CoverageWorkItem
+  /** Optional LLM route-family triage ranks feeding the Advisory Surface Map and backstop. */
+  readonly familyPriorityRanks?: FamilyPriorityRanks
+  /** Optional distinct starting focus family assigned to this worker slot (hint, not a lock-in). */
+  readonly suggestedFocusFamily?: string
   readonly nowMs?: () => number
 }
 
@@ -181,37 +191,6 @@ type CheckpointBrief = {
   readonly header: string
   readonly reasoning: string
   readonly path: string
-}
-
-/** `id`, its unauthenticated mark, and the origins it is scoped to (the broker refuses it elsewhere). */
-function personaPromptLabel(p: SwarmPersonaSummary): string {
-  const scope = p.originAllowlist ? ` [origins: ${p.originAllowlist.join(' ') || 'none'}]` : ''
-  return `${p.id}${p.authenticated ? '' : ' (unauthenticated)'}${scope}`
-}
-
-/** Run-constant system prompt: byte-identical for every worker of a run so all workers share one cache prefix. */
-function minimalSwarmSystemPrompt(rt: MinimalSwarmRuntime, target: string): string {
-  const personas = rt.personas ?? []
-  const personaLine =
-    personas.length > 0 ? personas.map(personaPromptLabel).join(', ') : 'anonymous'
-  const oracles = rt.kernel.listOracles?.() ?? []
-  return [
-    'You are one worker in a concurrent defensive QA swarm verifying multi-tenant HTTP contracts of an authorized target.',
-    'You own one area lease; sibling workers own other areas and share a facts & leads board with you.',
-    `Target: ${target}`,
-    `In-scope origins: ${(rt.allowedOrigins ?? [new URL(target).origin]).join(', ')}`,
-    `Configured personas (never invent credentials): ${personaLine}`,
-    oracles.length > 0 ? `Confirmation-kernel oracles: ${oracles.join(', ')}` : '',
-    rt.repo ? 'A read-only source checkout is available.' : 'Black-box run: no source checkout.',
-    'Workflow: read code / explore the live target with kovo-run scripts (control vs. variant requests across',
-    'personas), post terse facts and cross-area leads with kovo-board, and submit every candidate to',
-    'kovo-run --prove. Only the kernel verdict counts; never claim a finding yourself. Reply without a tool call when',
-    'your area is exhausted.',
-    // The script API contract is static per host capability (KV-prefix stable).
-    rt.kernel.runProofScript ? CODING_SWARM_PROOF_API_PREAMBLE : '',
-  ]
-    .filter(Boolean)
-    .join('\n')
 }
 
 function errorStatus(err: unknown): number | undefined {
@@ -293,7 +272,7 @@ class MinimalCodingWorker {
     this.o = o
     this.outputsDir = join(o.scratchDir, 'outputs')
     this.scratchRoot = resolve(o.scratchDir)
-    this.systemPrompt = minimalSwarmSystemPrompt(o.rt, o.target)
+    this.systemPrompt = buildMinimalSwarmSystemPrompt(o.rt, o.target)
     this.now = o.nowMs ?? Date.now
     this.work = o.assignment
   }
@@ -361,8 +340,15 @@ class MinimalCodingWorker {
         },
       )
       if (res.toolCalls.length === 0) {
-        // Text-only reply: the host barrier (if bound) appends the next work item or settles the worker.
-        const next = await yieldToCoverage(this.o, this.toolHandlers.counter)
+        // Text-only reply: the host barrier (if bound) steers toward untouched families or settles the worker.
+        const next = await yieldToCoverage(
+          {
+            ...this.o,
+            wireTemplates: this.o.rt.vault.listTemplates(),
+            surfaceTemplates: this.o.rt.surface.read()?.templates ?? [],
+          },
+          this.toolHandlers.counter,
+        )
         if (next.kind === 'stop') {
           stopReason = next.reason
           break
@@ -421,21 +407,49 @@ class MinimalCodingWorker {
    * drop is counted and stays readable in a scratch file (`board.md` / `checkpoint.md`) via `sed -n`.
    */
   private async openingUser(cp?: CheckpointBrief): Promise<string> {
-    const { board, workerId, area, scratchDir } = this.o
+    const { board, workerId, area, scratchDir, rt, coverage } = this.o
     const snapshot = board.snapshotDelta(0)
     this.seenSeq = snapshot.seq
     const entries = (own: boolean) =>
       snapshot.entries.filter(e => (e.workerId === workerId) === own).map(renderBoardEntry)
     const work = this.work ? renderCoverageWork(this.work) : ''
     const head = [`Your area lease: ${area}`, `Worker id: ${workerId}`, work, cp?.header ?? '']
-    const tail = 'Investigate this area end to end, then reply without a tool call.'
-    const fixed = Buffer.byteLength([...head, tail].join('\n\n'), 'utf8') + 3 * 2
-    const spare = Math.max(0, resolveSwarmSessionBriefMaxBytes(this.o.contextWindow) - fixed)
+    const tail =
+      'Orient with the starting focus and Advisory Surface Map, inspect auth/tenancy logic and cross-file flows freely, post brief claims/discoveries with kovo-board, prove defects with kovo-run --prove, and reply without a tool call only when high-value leads are exhausted.'
+    const advisory = buildAdvisorySurfaceMap({
+      frontier: coverage?.frontier() ?? null,
+      wireTemplates: rt.vault.listTemplates(),
+      surfaceTemplates: rt.surface.read()?.templates ?? [],
+      ...(this.o.familyPriorityRanks ? { familyPriorityRanks: this.o.familyPriorityRanks } : {}),
+      board,
+      workerId,
+      ...(this.o.suggestedFocusFamily !== undefined
+        ? { suggestedFocusFamily: this.o.suggestedFocusFamily }
+        : {}),
+    })
+    const hasMap = advisory.families.length > 0
+    const fixed =
+      Buffer.byteLength([...head, tail].filter(Boolean).join('\n\n'), 'utf8') + (hasMap ? 4 : 3) * 2
+    let spare = Math.max(0, resolveSwarmSessionBriefMaxBytes(this.o.contextWindow) - fixed)
+    const parts: string[] = []
+    if (hasMap) {
+      const mapPath = join(scratchDir, 'surface-map.md')
+      const rendered = renderAdvisorySurfaceMap(advisory, {
+        maxBytes: Math.floor(spare * (cp ? 0.4 : 0.5)),
+        fullMapPath: mapPath,
+      })
+      if (rendered.omitted > 0) {
+        this.counter('brief.surface_map_omitted', rendered.omitted)
+        await writeFile(mapPath, rendered.fullText)
+      }
+      if (rendered.text.length > 0) {
+        parts.push(rendered.text)
+        spare = Math.max(0, spare - Buffer.byteLength(rendered.text, 'utf8') - 2)
+      }
+    }
     const boardPath = join(scratchDir, 'board.md')
     const title = `Board (seq 1..${snapshot.seq}, sibling entries):`
-    const parts = [
-      await this.brief(title, entries(false), spare * (cp ? 0.5 : 1), boardPath, 'board'),
-    ]
+    parts.push(await this.brief(title, entries(false), spare * (cp ? 0.5 : 1), boardPath, 'board'))
     if (cp) {
       parts.push(
         await this.brief('My board posts:', entries(true), spare / 4, cp.path, 'own_posts'),
@@ -633,6 +647,7 @@ class MinimalCodingWorker {
       }
       const where = url.origin === targetOrigin ? '' : url.origin
       ledger.ok2xxOps.add(`${ex.method.toUpperCase()} ${where}${url.pathname}`)
+      this.o.board.touchFamily(this.o.workerId, url.pathname)
     }
   }
 
@@ -660,6 +675,7 @@ class MinimalCodingWorker {
       return { exitCode: 1, text: `kovo-run --prove: kernel error: ${errorSummary(err)}` }
     }
     const target = args.op ?? outcome.pathTemplate ?? args.path
+    if (target) board.touchFamily(workerId, target)
     const r = renderProveRun(
       { oracle, ...(args.mode ? { mode: args.mode } : {}), ...(target ? { target } : {}) },
       outcome,
