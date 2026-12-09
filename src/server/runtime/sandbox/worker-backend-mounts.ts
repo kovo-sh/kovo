@@ -39,22 +39,21 @@ import {
   RUN_SCRATCH_DIRNAME,
   runScratchRootIn,
 } from '../../core/scratch/run-scratch-root.ts'
+import { MOUNTS, toMountArg, WORKER_UID } from './mount-manifest.ts'
 import {
   cleanupSessionSubdir,
   prepareSessionScratchDir,
-  resolveDoodMountArg,
   resolveDoodScratchConfig,
   resolveWorkerSharedGid,
 } from './worker-backend-docker.ts'
 import { resolveStageLimits } from './worker-backend-helpers.ts'
 import type { PreparedReposMount, StageReposLimits, WorkerHost } from './worker-backend-types.ts'
 
-const WORKER_UID = 10001
 const scratchMounted = channel('sandbox.dood_scratch_mounted')
 /** Container path of a worker's private read/write scratch (`KOVO_SCRATCH`). */
-export const WORKER_SCRATCH_MOUNT_TARGET = '/kovo-scratch'
+export const WORKER_SCRATCH_MOUNT_TARGET = MOUNTS.scratch.target
 /** Container path of the run-shared, host-written plane (`KOVO_SHARED`): wire index + archived page bundles. */
-export const WORKER_SHARED_MOUNT_TARGET = '/kovo-shared'
+export const WORKER_SHARED_MOUNT_TARGET = MOUNTS.shared.target
 /** Directory name of the run-shared plane under the run scratch root (sibling of every `ws-*`, never nested). */
 const RUN_SHARED_DIRNAME = 'shared'
 /** Directory of run-keyed scratch roots under `KOVO_CONTAINER_SCRATCH_DIR` in DooD (Compose) mode. */
@@ -300,16 +299,6 @@ function isWithinDir(parent: string, child: string): boolean {
   return !isAbsolute(path) && path !== '..' && !path.startsWith('../')
 }
 
-function privateMountArgs(
-  path: string,
-  target: string,
-  readonly: boolean,
-  env: NodeJS.ProcessEnv,
-): string[] {
-  // Long `--mount` syntax only: a missing bind source fails fast instead of Docker auto-creating a root-owned dir.
-  return ['--mount', resolveDoodMountArg(path, target, { readonly, env })]
-}
-
 export function resolveScratchMountArgs(
   options: WorkerScratchMountOptions | undefined,
   env: NodeJS.ProcessEnv,
@@ -328,14 +317,14 @@ export function resolveScratchMountArgs(
   const args = [
     ...(scratch
       ? [
-          ...privateMountArgs(scratch, WORKER_SCRATCH_MOUNT_TARGET, false, env),
+          ...toMountArg(MOUNTS.scratch, scratch, env),
           '--env',
           `KOVO_SCRATCH=${WORKER_SCRATCH_MOUNT_TARGET}`,
         ]
       : []),
     ...(shared
       ? [
-          ...privateMountArgs(shared, WORKER_SHARED_MOUNT_TARGET, true, env),
+          ...toMountArg(MOUNTS.shared, shared, env),
           '--env',
           `KOVO_SHARED=${WORKER_SHARED_MOUNT_TARGET}`,
         ]
@@ -429,9 +418,7 @@ export function resolveReposMountArgs(
   env: NodeJS.ProcessEnv,
 ): string[] {
   const resolved = resolveExistingReposDir(reposDir)
-  return resolved
-    ? ['--mount', resolveDoodMountArg(resolved, '/repos', { readonly: true, env })]
-    : []
+  return resolved ? toMountArg(MOUNTS.repos, resolved, env) : []
 }
 
 /**
@@ -442,8 +429,7 @@ export function resolveReposMountArgs(
  */
 export function resolveRpcMountArgs(resolved: string, env: NodeJS.ProcessEnv): string[] {
   return [
-    '--mount',
-    resolveDoodMountArg(resolved, VERIFY_RPC_CONTAINER_DIR, { readonly: true, env }),
+    ...toMountArg(MOUNTS.rpc, resolved, env),
     '--env',
     `${VERIFY_RPC_SOCKET_ENV}=${VERIFY_RPC_CONTAINER_DIR}/${VERIFY_RPC_SOCKET_NAME}`,
     '--env',

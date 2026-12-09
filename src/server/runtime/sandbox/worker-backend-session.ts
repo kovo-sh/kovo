@@ -9,8 +9,8 @@ import { ptcExecRequestSchema, ptcExecResultSchema, readPtcClientSource } from '
 import { readArchivedIpcRef, readMountedIpcRef } from './worker-ipc.ts'
 import { readVerifyContextRunId, type RunVerifyAttemptLease } from './run-container-pool.ts'
 import type { WorkerSession } from './worker-backend.ts'
+import { allocatePtcHostDir } from './mount-manifest.ts'
 import {
-  allocatePtcHostDir,
   allocateSessionIpcDir,
   disposePtcHostDir,
   formatWorkerFailure,

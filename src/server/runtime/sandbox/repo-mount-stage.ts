@@ -7,25 +7,33 @@
  *     link into the staged tree); escaping, dangling, and secret-targeting links are excluded;
  *   - files are copied from a descriptor opened `O_NOFOLLOW` and checked with `fstat` (`openRegularFile`), so a file
  *     swapped for a symlink or FIFO mid-walk is never followed or blocked on;
+ *   - modes are pinned with an explicit `chmod` (`stagedRepoModes`), so a `umask 077` host still yields a tree
+ *     container UID 10001 can read;
  *   - the registered repo-staging budgets (`resolveStageLimits`: bytes / files / inodes / depth) fail closed with
  *     `RepoStagingQuotaExceededError`, and a failed stage leaves no partial tree behind.
  * Emits `sandbox.repo_mount.staged` (counts only — never paths or content).
  */
 import { channel } from 'node:diagnostics_channel'
 import { closeSync, createReadStream, createWriteStream } from 'node:fs'
-import { lstat, mkdir, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { openRegularFile } from '../../core/fs/read-regular-file.ts'
 import { isSensitiveRepoPath } from '../../core/repo-sensitive-filter.ts'
+import { stagedRepoModes } from './mount-manifest.ts'
 import { RepoStagingQuotaExceededError, resolveStageLimits } from './worker-backend-helpers.ts'
 import type { StageReposLimits } from './worker-backend-types.ts'
 
 const repoMountStaged = channel('sandbox.repo_mount.staged')
 /** Dependency trees are noise, not secrets: never staged (the container stager and scanner skip them too). */
 const DEPENDENCY_DIR = 'node_modules'
-const STAGED_DIR_MODE = 0o755
-const STAGED_FILE_MODE = 0o644
+
+/** `mkdir` / `open` modes are masked by the host umask (`077` -> `0700` / `0600`): always pin them explicitly. */
+async function mkdirPinned(path: string): Promise<void> {
+  const { dir } = stagedRepoModes()
+  await mkdir(path, { mode: dir })
+  await chmod(path, dir)
+}
 
 export interface FilteredRepoMountStage {
   /** Real path of the staged tree, ready to bind-mount read-only at `/repos`. */
@@ -59,9 +67,10 @@ async function prepareDest(destDir: string): Promise<{ mountDir: string; created
     if ((await readdir(destDir)).length > 0) {
       throw new Error('Refusing to stage a repo mount into a non-empty directory.')
     }
+    await chmod(destDir, stagedRepoModes().dir)
     return { mountDir: await realpath(destDir), created: false }
   }
-  await mkdir(destDir, { mode: STAGED_DIR_MODE })
+  await mkdirPinned(destDir)
   return { mountDir: await realpath(destDir), created: true }
 }
 
@@ -75,6 +84,7 @@ export async function stageFilteredRepoMount(
     ...options,
     env: options.env ?? {},
   })
+  const fileMode = stagedRepoModes().file
   const root = await realpath(srcDir)
   if (!(await lstat(root)).isDirectory()) throw new Error('Repo mount source must be a directory.')
   const { mountDir, created } = await prepareDest(destDir)
@@ -147,14 +157,15 @@ export async function stageFilteredRepoMount(
     takeInode(rel)
     if (opened.size === 0) {
       closeSync(opened.fd)
-      await writeFile(dstChild, '', { flag: 'wx', mode: STAGED_FILE_MODE })
+      await writeFile(dstChild, '', { flag: 'wx', mode: fileMode })
     } else {
       // Copy exactly the fstat'd size from the opened descriptor: a file growing mid-copy cannot exceed the budget.
       await pipeline(
         createReadStream('', { fd: opened.fd, start: 0, end: opened.size - 1 }),
-        createWriteStream(dstChild, { flags: 'wx', mode: STAGED_FILE_MODE }),
+        createWriteStream(dstChild, { flags: 'wx', mode: fileMode }),
       )
     }
+    await chmod(dstChild, fileMode)
     counts.stagedFiles += 1
     counts.stagedBytes += (await lstat(dstChild)).size
   }
@@ -182,7 +193,7 @@ export async function stageFilteredRepoMount(
           throw new RepoStagingQuotaExceededError('depth', depth + 1, maxDepth, rel)
         }
         takeInode(rel)
-        await mkdir(dstChild, { mode: STAGED_DIR_MODE })
+        await mkdirPinned(dstChild)
         await stageDir(srcChild, rel, dstChild, depth + 1)
       } else if (st.isFile()) await stageFile(srcChild, rel, dstChild)
       else counts.excludedOther += 1

@@ -70,7 +70,6 @@ const PRE_SPLIT_VALUE_EXPORTS = [
   'offlineScriptResultSchema',
   'prepareReposMount',
   'prepareSessionScratchDir',
-  'prepareVerifySdkMount',
   'ptcExecRequestSchema',
   'ptcExecResultSchema',
   'readProcStartTicks',

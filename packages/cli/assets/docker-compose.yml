@@ -103,7 +103,8 @@ services:
       #   1. Comment out `KOVO_WORKER_SCRATCH_VOLUME` above and the `kovo_scratch:/scratch` volume below.
       #   2. Uncomment `KOVO_HOST_SCRATCH_DIR` below and set an ABSOLUTE host path in `.env`
       #      (e.g. `KOVO_HOST_SCRATCH_DIR=/tmp/kovo-scratch`).
-      #   3. Mount `${KOVO_HOST_SCRATCH_DIR}:/scratch` below.
+      #   3. Uncomment the long-syntax `/scratch` bind below (`create_host_path: false`: a missing host dir fails
+      #      the start instead of Docker creating a root-owned one the UID 10001 server cannot write).
       # KOVO_HOST_SCRATCH_DIR: ${KOVO_HOST_SCRATCH_DIR:-}
       # Optional Dual-Role Code Auditor host CLI bridge (default OFF; see the bridge volume below). Put the bearer
       # token `scripts/kovo-cli-bridge.mjs` wrote to its `--token-file` in `.env`; it is never shown in the UI or logs.
@@ -112,7 +113,11 @@ services:
       - kovo_data:/data
       - kovo_scratch:/scratch
       # Bind-mount alternative (see comment above):
-      # - ${KOVO_HOST_SCRATCH_DIR}:/scratch
+      # - type: bind
+      #   source: ${KOVO_HOST_SCRATCH_DIR}
+      #   target: /scratch
+      #   bind:
+      #     create_host_path: false
       # Optional host CLI bridge (Settings -> Code Auditor backend -> Local Host CLI Bridge). Start the bridge on
       # the host with `--socket /run/kovo-cli-bridge/bridge.sock` (mode 0600), uncomment this line and the
       # token above, then use bridge address `unix:///run/kovo-cli-bridge/bridge.sock`. The socket is owner-only,
