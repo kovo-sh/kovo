@@ -19,8 +19,8 @@
 import { lstatSync, unlinkSync } from 'node:fs'
 import { isAbsolute, relative, resolve } from 'node:path'
 import { mintScopedArtifactPath } from '../core/fs/scoped-path.ts'
-import { buildRunCompletenessReport, stageFault, unwrapStage, attempt } from '../core/result/stage-result.ts'
-import type { StageResult } from '../core/result/stage-result.ts'
+import { buildRunCompletenessReport, stageFault, toStageFailure, unwrapStage, attempt } from '../core/result/stage-result.ts'
+import type { StageFailureCode, StageResult } from '../core/result/stage-result.ts'
 import { isEligibleForArtifactTtlPurge } from '../run-status.ts'
 import { SqliteCanaryOutbox } from './repos/canary-outbox.ts'
 import { collectGcLivenessSnapshot } from './repos/evidence-pins.ts'
@@ -149,8 +149,23 @@ export interface StorageMaintenanceOptions {
   scratchDirs?: readonly string[]
   /** Injectable clock for deterministic testing. */
   now?: () => number
-  /** Optional structured error hook for background maintenance failures. */
-  onError?: (stage: string, error: unknown) => void
+  /**
+   * Extra structured error hook for background maintenance failures. Errors are ALWAYS counted into `health()` first;
+   * `AppRuntime` always wires a structured-warning sink so production failures are never silent.
+   */
+  onError?: (stage: string, error: unknown, health: StorageMaintenanceHealth) => void
+}
+
+/** Background-maintenance error accounting (WAL checkpoint, GC stages, whole-cycle throws). */
+export interface StorageMaintenanceHealth {
+  errorCount: number
+  lastMaintenanceError: {
+    stage: string
+    code: StageFailureCode
+    errorName: string
+    message: string
+    at: string
+  } | null
 }
 
 /**
@@ -186,7 +201,9 @@ export class StorageMaintenanceController {
   private readonly incrementalVacuumPages: number
   private readonly scratchDirs: readonly string[]
   private readonly nowFn: () => number
-  private readonly onError: ((stage: string, error: unknown) => void) | undefined
+  private readonly onError: StorageMaintenanceOptions['onError']
+  private errorCount = 0
+  private lastMaintenanceError: StorageMaintenanceHealth['lastMaintenanceError'] = null
 
   private walTimer: ReturnType<typeof setInterval> | null = null
   private maintenanceTimer: ReturnType<typeof setInterval> | null = null
@@ -218,7 +235,7 @@ export class StorageMaintenanceController {
         try {
           this.runCheckpoint({ allowTruncate: false })
         } catch (error) {
-          this.onError?.('wal_checkpoint', error)
+          this.recordError('wal_checkpoint', error)
         }
       }, this.walCheckpointIntervalMs)
       this.walTimer.unref()
@@ -229,7 +246,7 @@ export class StorageMaintenanceController {
         try {
           this.runMaintenanceCycle()
         } catch (error) {
-          this.onError?.('maintenance_cycle', error)
+          this.recordError('maintenance_cycle', error)
         }
       }, this.maintenanceIntervalMs)
       this.maintenanceTimer.unref()
@@ -255,6 +272,25 @@ export class StorageMaintenanceController {
 
   lastReport(): StorageMaintenanceReport | null {
     return this.latestReport
+  }
+
+  /** Background-maintenance error counter + last failure (bounded, never the raw error object). */
+  health(): StorageMaintenanceHealth {
+    return { errorCount: this.errorCount, lastMaintenanceError: this.lastMaintenanceError }
+  }
+
+  /** Count + classify a background failure BEFORE the hook so a throwing / absent hook can never silence it. */
+  private recordError(stage: string, error: unknown): void {
+    const failure = toStageFailure(stage, error)
+    this.errorCount += 1
+    this.lastMaintenanceError = {
+      stage,
+      code: failure.code,
+      errorName: failure.errorName,
+      message: failure.message,
+      at: new Date(this.nowFn()).toISOString(),
+    }
+    this.onError?.(stage, error, this.health())
   }
 
   /** Return a defensive copy of the resolved TTL policy, or `false` when automatic TTL pruning is disabled. */
@@ -427,7 +463,7 @@ export class StorageMaintenanceController {
       stages.push(result)
       if (result.status !== 'fault') return result.value
       errors.push(`${label}: ${result.failure.code}: ${result.failure.message}`)
-      this.onError?.(label, result.failure)
+      this.recordError(label, result.failure)
       return undefined
     }
 

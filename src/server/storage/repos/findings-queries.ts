@@ -8,7 +8,9 @@ import type { DatabaseSync } from 'node:sqlite'
 import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import type { EndpointSource } from '../../../domain.ts'
 import { normalizeEndpointTemplate } from '../../core/dedup/finding-fingerprint.ts'
+import { isSqliteBusyError, StageError } from '../../core/result/stage-result.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
+import { tableColumns } from './evidence-pins.ts'
 import * as tables from '../schema.ts'
 import {
   evidenceTitle,
@@ -103,9 +105,14 @@ function collectExchangeIdsFromJson(value: unknown, out: Set<string>, depth = 0)
   }
 }
 
+/**
+ * Fail-closed: corrupt citation JSON is a `corrupt_reference` fault, never "cites nothing" (which would let retention
+ * delete the cited evidence).
+ */
 function parseJsonAndCollectExchangeIds(
   raw: unknown,
   out: Set<string>,
+  source: string,
   topLevelArray = false,
 ): void {
   if (raw == null) return
@@ -116,7 +123,7 @@ function parseJsonAndCollectExchangeIds(
     try {
       parsed = JSON.parse(trimmed)
     } catch {
-      return
+      throw new StageError('corrupt_reference', `Corrupt exchange citation JSON in ${source}.`)
     }
   }
   if (topLevelArray && Array.isArray(parsed)) {
@@ -126,99 +133,57 @@ function parseJsonAndCollectExchangeIds(
   collectExchangeIdsFromJson(parsed, out)
 }
 
+/** Citation sources: optional tables/columns are detected via `PRAGMA table_info`; absent ones cite nothing. */
+const PROTECTED_EXCHANGE_SOURCES: ReadonlyArray<{
+  table: string
+  columns: ReadonlyArray<{ name: string; topLevelArray?: true; plainId?: true }>
+}> = [
+  { table: 'findings', columns: [{ name: 'finding' }] },
+  {
+    table: 'replay_specs',
+    columns: [{ name: 'spec' }, { name: 'proof_receipt' }, { name: 'last_verification_diff' }],
+  },
+  { table: 'retest_runs', columns: [{ name: 'exchange_ids', topLevelArray: true }] },
+  { table: 'facts', columns: [{ name: 'exchange_ids', topLevelArray: true }, { name: 'data' }] },
+  { table: 'second_order_canaries', columns: [{ name: 'surfaced_exchange_id', plainId: true }] },
+]
+
 /**
  * R3-H-16: Collect every broker exchange ID cited by persisted run artifacts (`findings`,
  * `replay_specs` / `proof_receipt` / `compositeReceipt`, `retest_runs`, `facts`, and surfaced
  * `second_order_canaries`) so retention pruning never destroys evidence referenced by findings,
  * receipts, retests, or facts.
+ *
+ * Fail-closed: a missing optional table/column (minimal or legacy schema) is the only "nothing cited" case. Any SQLite
+ * error or corrupt citation JSON throws a `StageError` (`sqlite_busy` / `corrupt_reference` / `exception`) so callers
+ * (`pruneExchangeRows`, artifact TTL) abort with zero deletions instead of pruning cited evidence.
  */
-export function listProtectedExchangeIdsForRun(
-  client: Pick<DatabaseSync, 'prepare'>,
-  runId: string,
-): Set<string> {
+export function listProtectedExchangeIdsForRun(client: DatabaseSync, runId: string): Set<string> {
   const protectedIds = new Set<string>()
-
-  // 1. Findings (confirmed, static_verified, or any finding row's JSON exchangeIds / nested evidence/receipt refs).
   try {
-    const findingRows = client
-      .prepare('SELECT finding FROM findings WHERE run_id = ?')
-      .all(runId) as Array<{ finding: string | null }>
-    for (const row of findingRows) {
-      parseJsonAndCollectExchangeIds(row.finding, protectedIds)
-    }
-  } catch {
-    // Table unavailable on minimal schema.
-  }
-
-  // 2. Replay specs (proof_receipt single-hop + compositeReceipt hops/edges/terminal/control exchanges, spec, diff).
-  try {
-    const specRows = client
-      .prepare(
-        'SELECT spec, proof_receipt, last_verification_diff FROM replay_specs WHERE run_id = ?',
-      )
-      .all(runId) as Array<{
-      spec: string | null
-      proof_receipt: string | null
-      last_verification_diff: string | null
-    }>
-    for (const row of specRows) {
-      parseJsonAndCollectExchangeIds(row.proof_receipt, protectedIds)
-      parseJsonAndCollectExchangeIds(row.spec, protectedIds)
-      parseJsonAndCollectExchangeIds(row.last_verification_diff, protectedIds)
-    }
-  } catch {
-    // Fallback for legacy schemas without proof_receipt / last_verification_diff columns.
-    try {
-      const specRows = client
-        .prepare('SELECT spec FROM replay_specs WHERE run_id = ?')
-        .all(runId) as Array<{ spec: string | null }>
-      for (const row of specRows) {
-        parseJsonAndCollectExchangeIds(row.spec, protectedIds)
+    for (const source of PROTECTED_EXCHANGE_SOURCES) {
+      const present = tableColumns(client, source.table)
+      const columns = source.columns.filter(col => present.has(col.name))
+      if (!present.has('run_id') || columns.length === 0) continue
+      const rows = client
+        .prepare(
+          `SELECT ${columns.map(col => col.name).join(', ')} FROM ${source.table} WHERE run_id = ?`,
+        )
+        .all(runId) as Array<Record<string, unknown>>
+      for (const row of rows) {
+        for (const col of columns) {
+          const where = `${source.table}.${col.name}`
+          if (col.plainId) addNonEmptyString(protectedIds, row[col.name])
+          else parseJsonAndCollectExchangeIds(row[col.name], protectedIds, where, col.topLevelArray)
+        }
       }
-    } catch {
-      // Table unavailable on minimal schema.
     }
+  } catch (err) {
+    if (err instanceof StageError) throw err
+    const code = isSqliteBusyError(err) ? 'sqlite_busy' : 'exception'
+    const name = err instanceof Error ? err.name : typeof err
+    throw new StageError(code, `Protected-exchange scan failed for run ${runId} (${name}).`)
   }
-
-  // 3. Retest runs (cited exchange_ids).
-  try {
-    const retestRows = client
-      .prepare('SELECT exchange_ids FROM retest_runs WHERE run_id = ?')
-      .all(runId) as Array<{ exchange_ids: string | null }>
-    for (const row of retestRows) {
-      parseJsonAndCollectExchangeIds(row.exchange_ids, protectedIds, true)
-    }
-  } catch {
-    // Table unavailable on minimal schema.
-  }
-
-  // 4. Facts (exchange_ids column + nested exchangeId/exchangeIds in fact data JSON).
-  try {
-    const factRows = client
-      .prepare('SELECT exchange_ids, data FROM facts WHERE run_id = ?')
-      .all(runId) as Array<{ exchange_ids: string | null; data: string | null }>
-    for (const row of factRows) {
-      parseJsonAndCollectExchangeIds(row.exchange_ids, protectedIds, true)
-      parseJsonAndCollectExchangeIds(row.data, protectedIds)
-    }
-  } catch {
-    // Table unavailable on minimal schema.
-  }
-
-  // 5. Surfaced second-order canaries citing a broker exchange.
-  try {
-    const canaryRows = client
-      .prepare(
-        'SELECT surfaced_exchange_id FROM second_order_canaries WHERE run_id = ? AND surfaced_exchange_id IS NOT NULL',
-      )
-      .all(runId) as Array<{ surfaced_exchange_id: string | null }>
-    for (const row of canaryRows) {
-      addNonEmptyString(protectedIds, row.surfaced_exchange_id)
-    }
-  } catch {
-    // Table unavailable on minimal schema.
-  }
-
   return protectedIds
 }
 
