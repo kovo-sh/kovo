@@ -41,7 +41,7 @@ const CI_OUTSIDE_REGISTRY: ReadonlyMap<string, string | null> = new Map([
 
 /** The gate's full-scope static registry, resolved with an explicit base exactly as CI does. */
 function gateRegistry() {
-  const env = { ...process.env, KOVO_GATE_BASE_REF: 'HEAD', KOVO_GATE_SLICED: '1' }
+  const env: NodeJS.ProcessEnv = { ...process.env, KOVO_GATE_BASE_REF: 'HEAD', KOVO_GATE_SLICED: '1' }
   delete env.KOVO_CONTRACT_BASE
   const tsv = execFileSync('bash', [join(REPO_ROOT, 'scripts/worker-gate.sh'), '--print-static-checks'], {
     cwd: REPO_ROOT,
