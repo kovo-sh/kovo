@@ -13,7 +13,13 @@ import type {
   BrokerWebsocketRequest,
   BrokerWebsocketResult,
 } from '../../boundary/transport/broker-ws.ts'
-import type { GraphqlWsConversationSummary } from '../../boundary/transport/ws-broker.ts'
+import {
+  graphqlWsAdmissionFrames,
+  graphqlWsSubprotocol,
+  type GraphqlWsConversationSummary,
+  type GraphqlWsDialect,
+  type GraphqlWsSubscriptionPlan,
+} from '../../boundary/transport/ws-broker.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 
 /** Brokered WebSocket port (`RequestBroker.probeWebsocket` bound to the run grant + signal). */
@@ -38,6 +44,11 @@ export interface CodingProveWsInput {
   readonly headers?: Readonly<Record<string, string>>
   /** Script-declared differential role label (`anon` / `control` / `probe`), recorded with the exchange. */
   readonly role?: string
+  /**
+   * Stop the GraphQL-over-WS subscription after its first delivered `next` (broker sends the client `complete`).
+   * Requires `protocol` = a GraphQL-over-WS subprotocol and one script-composed `subscribeMessage` frame.
+   */
+  readonly untilFirstNext?: boolean
   readonly timeoutMs?: number
 }
 
@@ -62,7 +73,7 @@ export class ProveWsRequestError extends Error {
 }
 
 const KOVO_WS_FIELDS =
-  'url, protocol?, headers?, initMessage?, subscribeMessage?, messages?: unknown[], role?, timeoutMs?'
+  'url, protocol?, headers?, initMessage?, subscribeMessage?, messages?: unknown[], role?, untilFirstNext?, timeoutMs?'
 export const KOVO_WS_USAGE = `kovo.ws(persona, url | { ${KOVO_WS_FIELDS} }) or kovo.ws({ persona?, ${KOVO_WS_FIELDS} })`
 
 function isPlainRecord(val: unknown): val is Record<string, unknown> {
@@ -79,6 +90,7 @@ const KOVO_WS_KEYS: ReadonlySet<string> = new Set([
   'messages',
   'headers',
   'role',
+  'untilFirstNext',
   'timeoutMs',
 ])
 
@@ -126,6 +138,9 @@ export function normalizeProveWsCall(...args: unknown[]): CodingProveWsInput {
     if (raw[key] !== undefined && typeof raw[key] !== 'string')
       throw wsMisuse(`"${key}" must be a string`)
   }
+  if (raw['untilFirstNext'] !== undefined && typeof raw['untilFirstNext'] !== 'boolean') {
+    throw wsMisuse('"untilFirstNext" must be a boolean')
+  }
   if (raw['messages'] !== undefined && !Array.isArray(raw['messages'])) {
     throw wsMisuse('"messages" must be an array of frames')
   }
@@ -144,6 +159,9 @@ export function normalizeProveWsCall(...args: unknown[]): CodingProveWsInput {
     ...str('role'),
     ...(raw['initMessage'] !== undefined ? { initMessage: raw['initMessage'] } : {}),
     ...(raw['subscribeMessage'] !== undefined ? { subscribeMessage: raw['subscribeMessage'] } : {}),
+    ...(typeof raw['untilFirstNext'] === 'boolean'
+      ? { untilFirstNext: raw['untilFirstNext'] }
+      : {}),
     ...(typeof raw['timeoutMs'] === 'number' ? { timeoutMs: raw['timeoutMs'] } : {}),
     ...(headers !== undefined ? { headers } : {}),
     ...(Array.isArray(raw['messages']) ? { messages: Object.freeze([...raw['messages']]) } : {}),
@@ -152,6 +170,75 @@ export function normalizeProveWsCall(...args: unknown[]): CodingProveWsInput {
 
 function frameText(value: unknown): string {
   return typeof value === 'string' ? value : JSON.stringify(value)
+}
+
+const GRAPHQL_WS_DIALECTS: readonly GraphqlWsDialect[] = [
+  'graphql-ws',
+  'subscriptions-transport-ws',
+]
+
+function wsInvalid(message: string): ProveWsRequestError {
+  return new ProveWsRequestError('invalid_request', `kovo.ws: ${message}`)
+}
+
+/**
+ * `untilFirstNext: true` -> the broker GraphQL-over-WS conversation (`graphqlSubscription`), which alone can stop
+ * after the first `next`. Nothing is guessed: the dialect is the one whose wire subprotocol equals the script's
+ * `protocol`, and the payload is lifted from the script's own subscribe frame, whose `type` must be the dialect's
+ * subscribe type. Script frames the conversation cannot carry (`initMessage`, `messages[]`) fail closed.
+ */
+function untilFirstNextPlanOf(
+  input: CodingProveWsInput,
+  resolve: (text: string) => string,
+): GraphqlWsSubscriptionPlan {
+  const protocol = typeof input.protocol === 'string' ? input.protocol.trim() : ''
+  const dialect = GRAPHQL_WS_DIALECTS.find(d => graphqlWsSubprotocol(d) === protocol)
+  if (dialect === undefined) {
+    const offered = GRAPHQL_WS_DIALECTS.map(graphqlWsSubprotocol).join(' | ')
+    throw wsInvalid(`untilFirstNext needs protocol = a GraphQL-over-WS subprotocol (${offered})`)
+  }
+  if (input.initMessage !== undefined || (input.messages?.length ?? 0) > 0) {
+    throw wsInvalid(
+      'untilFirstNext runs the broker conversation; initMessage / messages[] cannot ride it',
+    )
+  }
+  const sub = input.subscribeMessage
+  let frame: unknown = sub
+  if (typeof sub === 'string') {
+    try {
+      frame = JSON.parse(sub)
+    } catch {
+      frame = null
+    }
+  }
+  const payload = isPlainRecord(frame) ? frame['payload'] : undefined
+  if (!isPlainRecord(frame) || !isPlainRecord(payload) || typeof payload['query'] !== 'string') {
+    throw wsInvalid(
+      'untilFirstNext needs subscribeMessage = a subscribe frame { type, id, payload: { query } }',
+    )
+  }
+  const query = resolve(payload['query'])
+  const expected = JSON.parse(graphqlWsAdmissionFrames({ dialect, query })[1]!) as { type: string }
+  if (frame['type'] !== expected.type) {
+    throw wsInvalid(`subscribeMessage.type must be "${expected.type}" for subprotocol ${protocol}`)
+  }
+  const variables = payload['variables']
+  if (variables !== undefined && !isPlainRecord(variables)) {
+    throw wsInvalid('subscribeMessage.payload.variables must be a plain object')
+  }
+  const operationName = payload['operationName']
+  if (operationName !== undefined && typeof operationName !== 'string') {
+    throw wsInvalid('subscribeMessage.payload.operationName must be a string')
+  }
+  return {
+    dialect,
+    query,
+    ...(variables !== undefined
+      ? { variables: JSON.parse(resolve(JSON.stringify(variables))) as Record<string, unknown> }
+      : {}),
+    ...(operationName !== undefined ? { operationName } : {}),
+    untilFirstNext: true,
+  }
 }
 
 /** Caller upgrade headers with mint handles resolved; the broker still enforces its forbidden-caller-header policy. */
@@ -202,6 +289,9 @@ export function planProveWebsocket(
     input.timeoutMs > 0
       ? { timeoutMs: Math.floor(input.timeoutMs) }
       : {}),
+  }
+  if (input.untilFirstNext === true) {
+    return { ...base, graphqlSubscription: untilFirstNextPlanOf(input, resolve) }
   }
   const sendMessages = [input.initMessage, input.subscribeMessage, ...(input.messages ?? [])]
     .filter(m => m !== undefined)

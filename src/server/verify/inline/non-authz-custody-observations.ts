@@ -1,0 +1,201 @@
+/**
+ * Host observations the non-authz custody adapters (`non-authz-dispatch.ts`) forward into the untouched kernel:
+ *
+ *   serial_twin_race  per-twin fresh-state custody + numeric conserved-state readbacks read from HOST-recorded
+ *                     readback exchanges that strictly bracket their batch (never worker-supplied numbers);
+ *   browser_exec      `HostExecutionAttestor` snapshots (isolated `exposeBinding` sink) of the probe navigation and
+ *                     its clean twin, plus the host-minted per-run sink nonce.
+ *
+ * Nothing here decides a verdict: missing or malformed host evidence stays absent so the kernel rejects fail-closed.
+ */
+import type { BrowserExecutionAttestation } from '../../boundary/browser/scoped-browser-types.ts'
+import type {
+  BrowserExecInput,
+  BrowserNavigation,
+  BrowserWriteStep,
+} from '../../kernel/oracles/browser-exec.ts'
+import type { TranscriptStore } from '../../verify-claims.ts'
+import { parseJsonSafe } from './verify-prove-handlers-shared.ts'
+
+// ===== serial_twin_race: fresh-state custody + conserved-state readbacks =====
+
+/** One twin batch's host state custody: the fresh state instance it ran against and its bracketing readbacks. */
+export interface RaceTwinStateCustody {
+  /** Host-recorded identifier of the freshly reset state instance this batch ran against. */
+  readonly freshStateId: string
+  /** Host `GET` readback exchange recorded strictly before the batch (`beforeRead`). */
+  readonly beforeReadId: string
+  /** Host `GET` readback exchange recorded strictly after the batch (`afterRead`). */
+  readonly afterReadId: string
+}
+
+/**
+ * Race state custody. `shared_state`: the serial twin replayed against the state the burst already mutated (no
+ * reset), so both batches honestly carry ONE state id and no readbacks (kernel: `serial_not_fresh_state`).
+ * `fresh_twins`: each twin ran on its own fresh state; `statePath` locates the conserved number in each readback.
+ */
+export type RaceStateCustody =
+  | { readonly kind: 'shared_state' }
+  | {
+      readonly kind: 'fresh_twins'
+      readonly statePath: readonly string[]
+      readonly parallel: RaceTwinStateCustody
+      readonly serial: RaceTwinStateCustody
+    }
+
+/** Kernel `RaceBatch` state fields for one twin. */
+export interface RaceBatchState {
+  readonly freshStateId: string
+  readonly stateBefore: number | null
+  readonly stateAfter: number | null
+}
+
+function numberAtPath(json: unknown, path: readonly string[]): number | null {
+  let cur: unknown = json
+  for (const seg of path) {
+    if (typeof seg !== 'string') return null
+    if (Array.isArray(cur)) {
+      const i = Number(seg)
+      cur = /^\d+$/.test(seg) && Number.isSafeInteger(i) ? cur[i] : undefined
+    } else if (cur !== null && typeof cur === 'object' && Object.hasOwn(cur, seg)) {
+      cur = (cur as Record<string, unknown>)[seg]
+    } else return null
+  }
+  return typeof cur === 'number' && Number.isFinite(cur) ? cur : null
+}
+
+/**
+ * Numeric conserved state of one host readback, or `null` (fail closed) unless it is a recorded 2xx `GET` on the
+ * batch origin that lies strictly before (`before`) / after (`after`) every batch exchange in host seq order.
+ */
+function readbackValue(
+  transcript: TranscriptStore,
+  readId: string,
+  path: readonly string[],
+  side: 'before' | 'after',
+  batchIds: readonly string[],
+): number | null {
+  const rec = transcript.get(readId)
+  const batch = batchIds.map(id => transcript.get(id))
+  if (!rec?.request || !rec.response || batch.length === 0 || batchIds.includes(readId)) return null
+  if (rec.request.method.toUpperCase() !== 'GET') return null
+  if (rec.response.status < 200 || rec.response.status >= 300) return null
+  if (batch.some(b => b?.request?.origin !== rec.request?.origin)) return null
+  const seqs = batch.map(b => b?.seq ?? Number.NaN)
+  const bracketed = side === 'before' ? rec.seq < Math.min(...seqs) : rec.seq > Math.max(...seqs)
+  return bracketed ? numberAtPath(parseJsonSafe(transcript.body(readId)), path) : null
+}
+
+/** Kernel state fields of one twin batch from its host custody (`sharedStateId` for `shared_state`). */
+export function raceBatchStateOf(
+  transcript: TranscriptStore,
+  custody: RaceStateCustody,
+  side: 'parallel' | 'serial',
+  sharedStateId: string,
+  batchIds: readonly string[],
+): RaceBatchState {
+  if (custody.kind === 'shared_state') {
+    return { freshStateId: sharedStateId, stateBefore: null, stateAfter: null }
+  }
+  const twin = custody[side]
+  return {
+    freshStateId: twin.freshStateId,
+    stateBefore: readbackValue(
+      transcript,
+      twin.beforeReadId,
+      custody.statePath,
+      'before',
+      batchIds,
+    ),
+    stateAfter: readbackValue(transcript, twin.afterReadId, custody.statePath, 'after', batchIds),
+  }
+}
+
+// ===== browser_exec: isolated execution-attestor custody =====
+
+/** One host-driven navigation observed through a `HostExecutionAttestor` isolated sink binding. */
+export interface CustodyAttestedNavigation {
+  readonly navigationId: string
+  readonly browserContextId: string
+  readonly persona: string | null
+  readonly origin: string
+  readonly pathTemplate: string
+  readonly startedAtMs: number
+  readonly endedAtMs: number
+  /** `HostExecutionAttestor.attachToPage` resolved true before any page script ran. */
+  readonly bindingInstalled: boolean
+  /** Host-computed: the navigation request itself (URL incl. fragment, body, headers) carried the sink nonce. */
+  readonly carriesNonce: boolean
+  /** `HostExecutionAttestor.snapshot()` taken when the navigation settled. */
+  readonly attestation: BrowserExecutionAttestation
+}
+
+/** Host isolated-binding sink custody of one browser trace (probe + same-page clean twin). */
+export interface CustodyBrowserSinkCustody {
+  /** Run the host minted the sink nonce for. */
+  readonly runId: string
+  /** Host-minted per-run sink nonce (`HostExecutionAttestor.nonce` of the probe navigation). */
+  readonly sinkNonce: string
+  readonly probe: CustodyAttestedNavigation
+  /** Uninjected twin of the same page with the binding installed; `null` = never run (kernel rejects). */
+  readonly cleanTwin: CustodyAttestedNavigation | null
+  /** Planting write (stored XSS only); `null` = none recorded. */
+  readonly write: BrowserWriteStep | null
+  /** Informational: payload reflected in markup (never sufficient on its own). */
+  readonly reflectedInMarkup: boolean
+}
+
+/**
+ * Kernel navigation of an attested visit. Any binding call (verified or rejected) marks the binding invoked; only a
+ * host-verified callback (matching attestor nonce, attested frame origin + time) becomes an `isolated_binding`
+ * witness, carrying the attestor's own nonce so the kernel compares it against the minted sink nonce.
+ */
+function attestedNavigationOf(nav: CustodyAttestedNavigation): BrowserNavigation {
+  const a = nav.attestation
+  const witnessed =
+    a.verified && a.callbackCount > 0 && a.frameOrigin !== null && a.attestedAt !== null
+  return {
+    navigationId: nav.navigationId,
+    browserContextId: nav.browserContextId,
+    persona: nav.persona,
+    origin: nav.origin,
+    pathTemplate: nav.pathTemplate,
+    startedAtMs: nav.startedAtMs,
+    endedAtMs: nav.endedAtMs,
+    bindingInstalled: nav.bindingInstalled,
+    bindingInvoked: a.callbackCount + a.rejectedAttempts > 0,
+    carriesNonce: nav.carriesNonce,
+    witnesses: witnessed
+      ? [
+          {
+            nonce: a.nonce,
+            origin: a.frameOrigin ?? '',
+            context: 'isolated_binding',
+            bindingInvoked: true,
+            navigationId: nav.navigationId,
+            observedAtMs: a.attestedAt ?? Number.NaN,
+          },
+        ]
+      : [],
+  }
+}
+
+/** Kernel `browser_exec` input from host isolated-binding custody (run / origin binding is checked by the kernel). */
+export function attestedBrowserExecInput(args: {
+  readonly runId: string
+  readonly vulnClass: string
+  readonly targetOrigin: string
+  readonly custody: CustodyBrowserSinkCustody
+}): BrowserExecInput {
+  const c = args.custody
+  return {
+    vulnClass: args.vulnClass,
+    runId: args.runId,
+    targetOrigin: args.targetOrigin,
+    sinkNonce: { runId: c.runId, nonce: c.sinkNonce },
+    probe: attestedNavigationOf(c.probe),
+    cleanTwin: c.cleanTwin === null ? null : attestedNavigationOf(c.cleanTwin),
+    write: c.write,
+    reflectedInMarkup: c.reflectedInMarkup,
+  }
+}

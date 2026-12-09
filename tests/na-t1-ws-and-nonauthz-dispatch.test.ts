@@ -1,0 +1,383 @@
+/**
+ * Rung-1 (<5s, no network): host adapter wiring of `kovo.ws` `untilFirstNext` and three non-authz custody adapters.
+ *
+ *   1. `kovo.ws`: `untilFirstNext: true` reaches the broker plan (`graphqlSubscription.untilFirstNext`); a
+ *      non-boolean value or a non-GraphQL / mismatched conversation fails closed.
+ *   2. `serial_twin_race`: distinct fresh-state ids + host readbacks settle a genuine race; the clean twin
+ *      (`parallelDelta <= serialDelta`), a shared state, and unbracketed readbacks reject (0 FP).
+ *   3. `timing_dose`: the requested linear mechanism is forwarded (no hardcoded `mysql_sleep`); unregistered
+ *      or non-string mechanisms fail closed in the kernel.
+ *   4. `browser_exec`: host-minted sink nonce + attested binding + clean twin are forwarded; a missing twin or a
+ *      reflection-only probe rejects (0 FP).
+ */
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import type { BrowserExecutionAttestation } from '../src/server/boundary/browser/scoped-browser-types.ts'
+import {
+  normalizeProveWsCall,
+  planProveWebsocket,
+  ProveWsRequestError,
+} from '../src/server/verify/coding-prove/prove-ws-external.ts'
+import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
+import type {
+  CustodyAttestedNavigation,
+  CustodyBrowserSinkCustody,
+  RaceStateCustody,
+} from '../src/server/verify/inline/non-authz-custody-observations.ts'
+import {
+  browserExecCustodyRequest,
+  dispatchNonAuthzCustody,
+  serialTwinRaceCustodyRequest,
+  timingDoseCustodyRequest,
+} from '../src/server/verify/inline/non-authz-dispatch.ts'
+import { TranscriptStore } from '../src/server/verify-claims.ts'
+
+const ORIGIN = 'http://127.0.0.1:9'
+const RUN_ID = 'run-na-t1'
+
+describe('kovo.ws untilFirstNext', () => {
+  const scope = { targetOrigin: ORIGIN, allowedOrigins: new Set([ORIGIN]) }
+  const subscribe = (type: string) => ({
+    id: '7',
+    type,
+    payload: { query: 'subscription { feed }', variables: { room: 'H1' }, operationName: 'Feed' },
+  })
+
+  it('passes untilFirstNext to the broker GraphQL-over-WS plan', () => {
+    const call = normalizeProveWsCall('alice', {
+      url: '/graphql',
+      protocol: 'graphql-transport-ws',
+      subscribeMessage: subscribe('subscribe'),
+      untilFirstNext: true,
+    })
+    assert.equal(call.untilFirstNext, true)
+    const plan = planProveWebsocket(call, scope, t => t.replace('H1', 'room-9'))
+    assert.deepEqual(plan.graphqlSubscription, {
+      dialect: 'graphql-ws',
+      query: 'subscription { feed }',
+      variables: { room: 'room-9' },
+      operationName: 'Feed',
+      untilFirstNext: true,
+    })
+    assert.equal(plan.sendMessages, undefined)
+    // Legacy subprotocol `graphql-ws` = the subscriptions-transport-ws dialect (`start` frames).
+    const legacy = planProveWebsocket(
+      {
+        url: '/graphql',
+        protocol: 'graphql-ws',
+        subscribeMessage: JSON.stringify(subscribe('start')),
+        untilFirstNext: true,
+      },
+      scope,
+      t => t,
+    )
+    assert.equal(legacy.graphqlSubscription?.dialect, 'subscriptions-transport-ws')
+    assert.equal(legacy.graphqlSubscription?.untilFirstNext, true)
+  })
+
+  it('untilFirstNext: false keeps the raw script-composed frame path', () => {
+    const plan = planProveWebsocket(
+      {
+        url: '/ws',
+        protocol: 'graphql-transport-ws',
+        subscribeMessage: subscribe('subscribe'),
+        untilFirstNext: false,
+      },
+      scope,
+      t => t,
+    )
+    assert.equal(plan.graphqlSubscription, undefined)
+    assert.deepEqual(plan.sendMessages, [JSON.stringify(subscribe('subscribe'))])
+  })
+
+  it('rejects a non-boolean untilFirstNext and unplannable conversations (fail closed)', () => {
+    for (const bad of ['true', 1, null]) {
+      assert.throws(
+        () => normalizeProveWsCall({ url: '/ws', untilFirstNext: bad }),
+        (e: unknown) => e instanceof ProveSandboxApiMisuseError && /untilFirstNext/.test(e.message),
+      )
+    }
+    const invalid = (req: Parameters<typeof planProveWebsocket>[0]) =>
+      assert.throws(
+        () => planProveWebsocket(req, scope, t => t),
+        (e: unknown) => e instanceof ProveWsRequestError && e.code === 'invalid_request',
+      )
+    const base = { url: '/graphql', untilFirstNext: true } as const
+    invalid({ ...base, protocol: 'chat.v1', subscribeMessage: subscribe('subscribe') })
+    invalid({ ...base, protocol: 'graphql-transport-ws', subscribeMessage: subscribe('start') })
+    invalid({ ...base, protocol: 'graphql-transport-ws', subscribeMessage: { type: 'subscribe' } })
+    invalid({ ...base, protocol: 'graphql-transport-ws', subscribeMessage: 'not json' })
+    invalid({
+      ...base,
+      protocol: 'graphql-transport-ws',
+      subscribeMessage: subscribe('subscribe'),
+      initMessage: { type: 'connection_init', payload: { token: 'x' } },
+    })
+  })
+})
+
+describe('serial_twin_race custody adapter', () => {
+  type Arm = { exchangeId: string; status: number }
+  const record = (
+    t: TranscriptStore,
+    method: string,
+    path: string,
+    status: number,
+    body: unknown,
+    startedAt: number,
+    durationMs: number,
+  ): Arm => {
+    const text = JSON.stringify(body)
+    const rec = t.record({
+      op: 'http',
+      startedAt,
+      durationMs,
+      request: {
+        origin: ORIGIN,
+        method,
+        pathAndQuery: path,
+        headers: {},
+        bodyBytes: 0,
+        bodySha256: '0'.repeat(64),
+        personaHandle: 'alice',
+        nonce: 'n',
+      },
+      response: {
+        status,
+        headers: {},
+        bodyBytes: text.length,
+        bodySha256: '1'.repeat(64),
+        mediaType: 'application/json',
+      },
+      body: text,
+    })
+    return { exchangeId: rec.exchangeId, status }
+  }
+
+  /** Parallel burst of 3 (all accepted) then a serial twin of 3 (1 accepted, 2 semantic refusals). */
+  function scenario(parallelAfter: number) {
+    const t = new TranscriptStore(undefined, { runId: RUN_ID })
+    const read = (n: number, at: number) =>
+      record(t, 'GET', '/wallet', 200, { wallet: { balance: n } }, at, 5)
+    const pBefore = read(100, 900)
+    const burst = [0, 1, 2].map(i =>
+      record(t, 'POST', '/redeem', 200, { redeemed: true }, 1000 + i, 50),
+    )
+    const pAfter = read(parallelAfter, 1100)
+    const sBefore = read(100, 1900)
+    const serial = [0, 1, 2].map(i =>
+      record(
+        t,
+        'POST',
+        '/redeem',
+        i === 0 ? 200 : 409,
+        i === 0 ? { redeemed: true } : { used: true },
+        2000 + i * 20,
+        10,
+      ),
+    )
+    const sAfter = read(90, 2100)
+    const fresh: RaceStateCustody = {
+      kind: 'fresh_twins',
+      statePath: ['wallet', 'balance'],
+      parallel: {
+        freshStateId: 'state-a',
+        beforeReadId: pBefore.exchangeId,
+        afterReadId: pAfter.exchangeId,
+      },
+      serial: {
+        freshStateId: 'state-b',
+        beforeReadId: sBefore.exchangeId,
+        afterReadId: sAfter.exchangeId,
+      },
+    }
+    const run = (state: RaceStateCustody) => {
+      const req = serialTwinRaceCustodyRequest({
+        transcript: t,
+        batchId: 'b1',
+        burst,
+        serial,
+        state,
+      })
+      return { req, out: dispatchNonAuthzCustody(req) }
+    }
+    return { fresh, run, pBefore }
+  }
+
+  it('forwards distinct fresh-state ids + numeric readbacks and confirms a genuine race', () => {
+    const { fresh, run } = scenario(70)
+    const { req, out } = run(fresh)
+    assert.equal(req.family, 'protocol_state')
+    const input =
+      req.family === 'protocol_state' && req.input.oracle === 'serial_twin_race'
+        ? req.input.input
+        : null
+    assert.ok(input)
+    assert.deepEqual(
+      [
+        input.parallelBatch?.freshStateId,
+        input.parallelBatch?.stateBefore,
+        input.parallelBatch?.stateAfter,
+      ],
+      ['state-a', 100, 70],
+    )
+    assert.deepEqual(
+      [
+        input.serialControlTwin?.freshStateId,
+        input.serialControlTwin?.stateBefore,
+        input.serialControlTwin?.stateAfter,
+      ],
+      ['state-b', 100, 90],
+    )
+    assert.equal(out.confirmed, true, out.reason)
+    assert.equal(out.reasonCode, 'confirmed')
+  })
+
+  it('rejects the clean twin, a shared state and unbracketed readbacks (0 FP)', () => {
+    const clean = scenario(90)
+    const cleanOut = clean.run(clean.fresh).out
+    assert.equal(cleanOut.confirmed, false)
+    assert.equal(cleanOut.reasonCode, 'serial_twin_race_parallel_delta_not_exceeding')
+
+    const race = scenario(70)
+    assert.equal(
+      race.run({ kind: 'shared_state' }).out.reasonCode,
+      'serial_twin_race_serial_not_fresh_state',
+    )
+    if (race.fresh.kind !== 'fresh_twins') throw new Error('fixture')
+    const sameState = { ...race.fresh, serial: { ...race.fresh.serial, freshStateId: 'state-a' } }
+    assert.equal(race.run(sameState).out.reasonCode, 'serial_twin_race_serial_not_fresh_state')
+    // An "after" readback recorded before the burst never brackets it -> no numeric readback.
+    const unbracketed = {
+      ...race.fresh,
+      parallel: { ...race.fresh.parallel, afterReadId: race.pBefore.exchangeId },
+    }
+    assert.equal(race.run(unbracketed).out.reasonCode, 'serial_twin_race_missing_state_readback')
+    assert.equal(
+      race.run({ ...race.fresh, statePath: ['wallet', 'missing'] }).out.reasonCode,
+      'serial_twin_race_missing_state_readback',
+    )
+  })
+})
+
+describe('timing_dose custody adapter', () => {
+  // 6 samples per dose, interleaved; latency = 20ms + dose + small non-trending jitter.
+  const order = [0, 1, 2, 2, 0, 1, 1, 2, 0, 0, 2, 1, 2, 1, 0, 1, 0, 2]
+  const jitter = [3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8, 9, 7, 9, 3, 2, 3]
+  const t = new TranscriptStore(undefined, { runId: RUN_ID })
+  const arms = order.map((dose, i) => {
+    const rec = t.record({ op: 'http', startedAt: 1000 + i * 3000, durationMs: 0 })
+    return {
+      doseSeconds: dose,
+      exchangeId: rec.exchangeId,
+      durationMs: 20 + dose * 1000 + jitter[i]!,
+    }
+  })
+  const run = (family: string, requested?: unknown) => {
+    const req = timingDoseCustodyRequest(t, family, arms, requested)
+    const mechanism = req.family === 'timing_dose' ? req.input.mechanism : null
+    return { mechanism, out: dispatchNonAuthzCustody(req) }
+  }
+
+  it('honors the requested linear mechanism instead of hardcoding mysql_sleep', () => {
+    for (const [family, requested] of [
+      ['sqli', 'pg_sleep'],
+      ['sqli', 'mssql_waitfor_delay'],
+      ['sqli', 'oracle_dbms_sleep'],
+      ['cmdi', 'shell_sleep'],
+    ] as const) {
+      const { mechanism, out } = run(family, requested)
+      assert.equal(mechanism, requested)
+      assert.equal(out.confirmed, true, `${requested}: ${out.reasonCode}`)
+      assert.equal(out.reasonCode, 'timing_dose_confirmed')
+    }
+    // No request: the family's host-minted default delay token mechanism.
+    assert.equal(run('sqli').mechanism, 'mysql_sleep')
+    assert.equal(run('cmdi').mechanism, 'shell_sleep')
+  })
+
+  it('fails closed on unregistered, banned or non-string mechanisms', () => {
+    assert.equal(run('sqli', 'mssql_waitfor').out.reasonCode, 'timing_dose_mechanism_unknown')
+    assert.equal(run('sqli', 42).out.reasonCode, 'timing_dose_mechanism_unknown')
+    assert.equal(run('sqli', '').out.reasonCode, 'timing_dose_mechanism_unknown')
+    assert.equal(run('sqli', 'mysql_benchmark').out.reasonCode, 'timing_dose_mechanism_banned')
+    assert.equal(run('timing').out.confirmed, false)
+  })
+})
+
+describe('browser_exec custody adapter', () => {
+  const NONCE = 'Kx7_q2Lm9Pz-R4tW8vYb3Nc'
+  const attestation = (calls: number, rejected = 0): BrowserExecutionAttestation => ({
+    nonce: NONCE,
+    bindingName: '__kovoSink',
+    verified: calls > 0,
+    callbackCount: calls,
+    rejectedAttempts: rejected,
+    attestedSinks: calls > 0 ? ['eval'] : [],
+    frameOrigin: calls > 0 ? ORIGIN : null,
+    attestedAt: calls > 0 ? 5_050 : null,
+  })
+  const nav = (
+    id: string,
+    at: number,
+    a: BrowserExecutionAttestation,
+  ): CustodyAttestedNavigation => ({
+    navigationId: id,
+    browserContextId: `ctx-${id}`,
+    persona: 'alice',
+    origin: ORIGIN,
+    pathTemplate: '/search',
+    startedAtMs: at,
+    endedAtMs: at + 100,
+    bindingInstalled: true,
+    carriesNonce: false,
+    attestation: a,
+  })
+  const custody = (over: Partial<CustodyBrowserSinkCustody> = {}): CustodyBrowserSinkCustody => ({
+    runId: RUN_ID,
+    sinkNonce: NONCE,
+    probe: nav('nav-probe', 5_000, attestation(1)),
+    cleanTwin: nav('nav-twin', 6_000, attestation(0)),
+    write: null,
+    reflectedInMarkup: false,
+    ...over,
+  })
+  const run = (sinkCustody: CustodyBrowserSinkCustody | null) => {
+    const req = browserExecCustodyRequest({
+      runId: RUN_ID,
+      vulnClass: 'xss_dom',
+      targetOrigin: ORIGIN,
+      pathAndQuery: '/search?q=1',
+      trace: { id: 'trace-1', origin: ORIGIN, sinkCustody },
+    })
+    return { req, out: dispatchNonAuthzCustody(req) }
+  }
+
+  it('forwards the host-minted sink nonce, attested binding and clean twin and confirms', () => {
+    const { req, out } = run(custody())
+    assert.equal(req.family, 'browser_exec')
+    if (req.family !== 'browser_exec') return
+    assert.deepEqual(req.input.sinkNonce, { runId: RUN_ID, nonce: NONCE })
+    assert.equal(req.input.probe.bindingInstalled, true)
+    assert.equal(req.input.probe.witnesses[0]?.context, 'isolated_binding')
+    assert.equal(req.input.cleanTwin?.navigationId, 'nav-twin')
+    assert.equal(out.confirmed, true, out.reasonCode)
+    assert.equal(out.witnessId, 'nav-probe')
+  })
+
+  it('rejects a missing clean twin, reflection only, a firing twin and absent custody (0 FP)', () => {
+    assert.equal(run(custody({ cleanTwin: null })).out.reasonCode, 'xss_missing_clean_twin')
+    const reflectedOnly = custody({
+      probe: nav('nav-probe', 5_000, attestation(0)),
+      reflectedInMarkup: true,
+    })
+    assert.equal(run(reflectedOnly).out.reasonCode, 'xss_raw_reflection_only')
+    // A forged (rejected) binding call is never a witness.
+    const forged = custody({ probe: nav('nav-probe', 5_000, attestation(0, 2)) })
+    assert.equal(run(forged).out.confirmed, false)
+    const firing = custody({ cleanTwin: nav('nav-twin', 6_000, attestation(1)) })
+    assert.equal(run(firing).out.reasonCode, 'xss_clean_twin_fired')
+    assert.equal(run(custody({ runId: 'other-run' })).out.reasonCode, 'xss_nonce_run_mismatch')
+    assert.equal(run(null).out.confirmed, false)
+  })
+})
