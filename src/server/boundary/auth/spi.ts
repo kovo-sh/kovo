@@ -21,6 +21,18 @@ import type { BrowserSessionLoginConfig, ResolvedPersona } from '../custody/vaul
 import type { EgressBoundary } from '../egress/spi.ts'
 import type { AuthenticateResult } from './persona-auth.ts'
 
+/** Response evidence from the same protected route before expiry and without a session. */
+export interface AuthLivenessCalibration {
+  requestOrigin?: string | undefined
+  loginUrl?: string | null | undefined
+  expectedStatus?: number | undefined
+  anonymousStatus?: number | undefined
+  /** Fingerprints use the same normalization for both observations and the neutral catch-all. */
+  authenticatedBodyFp?: string | undefined
+  loginShellFp?: string | undefined
+  spaCatchallFp?: string | undefined
+}
+
 /** Email+password (or Clerk `__client` cookie) login request for a credential strategy. */
 export interface CredentialAuthRequest {
   readonly kind: 'credential'

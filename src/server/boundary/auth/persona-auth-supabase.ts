@@ -254,6 +254,27 @@ export async function inspectProviderTargetOrigin(
   }
 }
 
+function parseTokenResponse(text: string): Record<string, unknown> | null {
+  try {
+    const body: unknown = JSON.parse(text)
+    return body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null
+  } catch {
+    return null
+  }
+}
+
+function readTokenGrant(
+  body: Record<string, unknown> | null,
+  fallbackExpiresIn: number,
+  fallbackRefreshToken = '',
+) {
+  const accessToken = typeof body?.access_token === 'string' ? body.access_token : ''
+  const refreshToken = typeof body?.refresh_token === 'string' && body.refresh_token ? body.refresh_token : fallbackRefreshToken
+  const expiresInSec = typeof body?.expires_in === 'number' && body.expires_in > 0 ? body.expires_in : fallbackExpiresIn
+  const expiresAt = typeof body?.expires_at === 'number' ? body.expires_at * 1000 : Date.now() + expiresInSec * 1000
+  return { accessToken, refreshToken, expiresInSec, expiresAt }
+}
+
 export async function supabaseLoginStrategy(
   deps: PersonaAuthStrategyDeps,
   discovery: ProviderDiscoveryHost,
@@ -340,11 +361,6 @@ export async function supabaseLoginStrategy(
   }
 
   const supabaseAllowlist = supabaseAuthAllowlist(persona, config, loginUrl)
-  const loginTarget = await deps.assertCredentialTarget(
-    loginUrl,
-    supabaseAllowlist,
-    'Supabase login URL',
-  )
   const baseHeaders: Record<string, string> = {
     ...safeCustomHeaders,
     'Content-Type': 'application/json',
@@ -352,32 +368,27 @@ export async function supabaseLoginStrategy(
     ...(apiKey ? { apikey: apiKey } : {}),
   }
 
-  const res = await deps.credentialFetch(
-    loginUrl,
-    {
-      method: 'POST',
-      headers: baseHeaders,
-      body: JSON.stringify({ email, password }),
-    },
-    loginTarget,
-    signal,
-    deps.timeoutMs,
-    tenantId,
-  )
-
-  const rawText = await res.text()
-  rejectUnexpectedRedirect(res, 'Supabase login')
-  checkResponseForCaptchaOrMfa(rawText, loginUrl, email, deps.mfaAbortMessage)
-
-  let body: Record<string, unknown> = {}
-  try {
-    body = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {}
-  } catch {
-    // handled below
+  const postTokenGrant = async (
+    url: string,
+    label: string,
+    grant: Record<string, string>,
+    requestSignal?: AbortSignal,
+  ) => {
+    const target = await deps.assertCredentialTarget(url, supabaseAllowlist, `${label} URL`)
+    const res = await deps.credentialFetch(
+      url, { method: 'POST', headers: baseHeaders, body: JSON.stringify(grant) },
+      target, requestSignal, deps.timeoutMs, tenantId,
+    )
+    const text = await res.text()
+    rejectUnexpectedRedirect(res, label)
+    checkResponseForCaptchaOrMfa(text, url, email, deps.mfaAbortMessage)
+    return { res, text }
   }
 
+  const { res, text } = await postTokenGrant(loginUrl, 'Supabase login', { email, password }, signal)
+  const body = parseTokenResponse(text)
   if (!res.ok) {
-    const msg = String(body.error_description || body.msg || body.error || `HTTP ${res.status}`)
+    const msg = String(body?.error_description || body?.msg || body?.error || `HTTP ${res.status}`)
     const missingKeyHint =
       !apiKey && /api\s*key|apikey|no api key/i.test(msg)
         ? ' (configure loginConfig.apikey or ensure the Supabase public anon key is discoverable on the target origin)'
@@ -388,18 +399,14 @@ export async function supabaseLoginStrategy(
     )
   }
 
-  const accessToken = typeof body.access_token === 'string' ? body.access_token : ''
+  const { accessToken, refreshToken: initialRefreshToken, expiresAt, expiresInSec } = readTokenGrant(body, 3600)
   if (!accessToken) {
     throw new PersonaAuthError(
       'AUTH_FAILED',
       'Supabase login response did not include access_token.',
     )
   }
-  let refreshToken = typeof body.refresh_token === 'string' ? body.refresh_token : ''
-  const expiresInSec =
-    typeof body.expires_in === 'number' && body.expires_in > 0 ? body.expires_in : 3600
-  const expiresAt =
-    typeof body.expires_at === 'number' ? body.expires_at * 1000 : Date.now() + expiresInSec * 1000
+  let refreshToken = initialRefreshToken
 
   const session = deps.finishSession(
     persona.sessionPath,
@@ -435,51 +442,22 @@ export async function supabaseLoginStrategy(
       flightKey,
       async () => {
         refreshToken = latestPersonaRefreshToken(flightKey, refreshToken) ?? refreshToken
-        const refreshTarget = await deps.assertCredentialTarget(
-          refreshUrl,
-          supabaseAllowlist,
-          'Supabase refresh URL',
+        const { res, text } = await postTokenGrant(
+          refreshUrl, 'Supabase token refresh', { refresh_token: refreshToken }, refreshSignal,
         )
-        const rRes = await deps.credentialFetch(
-          refreshUrl,
-          {
-            method: 'POST',
-            headers: baseHeaders,
-            body: JSON.stringify({ refresh_token: refreshToken }),
-          },
-          refreshTarget,
-          refreshSignal,
-          deps.timeoutMs,
-          tenantId,
-        )
-        const rText = await rRes.text()
-        rejectUnexpectedRedirect(rRes, 'Supabase token refresh')
-        checkResponseForCaptchaOrMfa(rText, refreshUrl, email, deps.mfaAbortMessage)
-        if (!rRes.ok) {
+        if (!res.ok) {
           throw new PersonaAuthError(
             'AUTH_FAILED',
-            `Supabase token refresh failed (${rRes.status}): ${sanitizeErrorText(rText, [password, refreshToken])}`,
+            `Supabase token refresh failed (${res.status}): ${sanitizeErrorText(text, [password, refreshToken])}`,
           )
         }
-        const rBody = JSON.parse(rText) as Record<string, unknown>
-        const nextAccess = typeof rBody.access_token === 'string' ? rBody.access_token : ''
+        const { accessToken: nextAccess, refreshToken: nextRefresh, expiresAt: nextExpiresAt } =
+          readTokenGrant(parseTokenResponse(text), expiresInSec, refreshToken)
         if (!nextAccess)
           throw new PersonaAuthError(
             'AUTH_FAILED',
             'Supabase refresh response missing access_token.',
           )
-        const nextRefresh =
-          typeof rBody.refresh_token === 'string' && rBody.refresh_token
-            ? rBody.refresh_token
-            : refreshToken
-        const nextExpIn =
-          typeof rBody.expires_in === 'number' && rBody.expires_in > 0
-            ? rBody.expires_in
-            : expiresInSec
-        const nextExpiresAt =
-          typeof rBody.expires_at === 'number'
-            ? rBody.expires_at * 1000
-            : Date.now() + nextExpIn * 1000
         refreshToken = nextRefresh
         recordPersonaRefreshToken(flightKey, nextRefresh, runId)
         writePersonaSessionFile(persona.sessionPath!, {

@@ -16,8 +16,8 @@ import type { CustodyVault } from '../custody/spi.ts'
 import type { EgressBoundary } from '../egress/spi.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import type { PersonaLoginAdapter } from '../../../domain.ts'
-import { detectSoft200SessionExpiry, reauthSucceeded } from './session-expiry.ts'
-import type { SessionExpiryResponseInput, SessionExpirySignal } from './session-expiry.ts'
+import { classifyAuthState, reauthSucceeded } from './session-liveness.ts'
+import type { SessionExpiryResponseInput, SessionExpirySignal } from './session-liveness.ts'
 import type { ScopeEvaluator } from '../../core/scope/spi.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
@@ -363,86 +363,16 @@ export function extractSupabaseConfigFromText(
   return { supabaseOrigin, supabaseAnonKey }
 }
 
-export { fingerprintLoginShell } from './session-expiry.ts'
+export { fingerprintLoginShell } from './session-liveness.ts'
 export { reauthSucceeded }
-export type { ReauthOutcome, SessionExpiryReason, SessionExpiryResponseInput, SessionExpirySignal } from './session-expiry.ts'
+export type { ReauthOutcome, SessionExpiryReason, SessionExpiryResponseInput, SessionExpirySignal } from './session-liveness.ts'
 
-const LOGIN_REDIRECT_PATH_RE = /(?:^|\/)(?:sign[-_]?in|log[-_]?in|auth(?:enticate)?|session\/new|sso(?:\/|$)|oauth2?\/authorize|oidc\/auth|accounts\/login)(?:\/|$|\?)/i
-const LOGIN_REDIRECT_QUERY_RE = /[?&](?:session_expired|expired|reauth)=(?:1|true)\b/i
-const SESSION_EXPIRED_403_BODY_RE = /(?:(?:session|token|jwt|cookie|credential)s?\s+(?:has\s+)?(?:expired|invalid|revoked|missing|not\s+found)|(?:expired|invalid|revoked|missing)\s+(?:session|token|jwt|auth(?:entication)?|credential)|(?:token_expired|session_expired|invalid_token|jwt_expired|unauthenticated|not_authenticated|login_required|authentication_required|please\s+(?:log|sign)\s*in|must\s+be\s+(?:logged|signed)\s*in))/i
-const SESSION_EXPIRED_WWW_AUTH_RE = /(?:invalid_token|expired|token_expired|session_expired)/i
-
-function headerFirstValue(
-  headers: Record<string, string | string[] | undefined> | undefined,
-  nameLower: string,
-): string {
-  if (!headers) return ''
-  for (const [k, v] of Object.entries(headers)) {
-    if (k.toLowerCase() !== nameLower) continue
-    if (typeof v === 'string') return v
-    if (Array.isArray(v) && typeof v[0] === 'string') return v[0]
-  }
-  return ''
-}
-
-/**
- * Cleanly detect session expiry across HTTP 401, Clerk `signed-out` headers, 3xx login redirects,
- * 403 responses that explicitly indicate an expired/invalid session, GraphQL/tRPC `200` UNAUTHENTICATED
- * envelopes, and calibrated SPA soft-200 login shells (without false-triggering on normal RBAC 403 /
- * `FORBIDDEN` authorization denials).
- */
+/** Report actionable expiry from the same response classifier used during browser refresh. */
 export function detectSessionExpiry(input: SessionExpiryResponseInput): SessionExpirySignal {
-  const clerkStatus = headerFirstValue(input.headers, 'x-clerk-auth-status').trim().toLowerCase()
-  if (clerkStatus === 'signed-out') {
-    return { expired: true, reason: 'clerk_signed_out' }
-  }
-
-  if (input.status === 401) {
-    return { expired: true, reason: 'http_401' }
-  }
-
-  if (input.status === 301 || input.status === 302 || input.status === 303 || input.status === 307 || input.status === 308) {
-    const location = headerFirstValue(input.headers, 'location').trim()
-    if (location) {
-      let resolved: URL | null = null
-      try {
-        resolved = input.requestOrigin ? new URL(location, input.requestOrigin) : new URL(location)
-      } catch {
-        resolved = null
-      }
-      if (input.loginUrl && resolved) {
-        try {
-          const configured = new URL(input.loginUrl)
-          if (
-            resolved.origin === configured.origin &&
-            (resolved.pathname === configured.pathname || resolved.pathname.startsWith(configured.pathname.replace(/\/+$/, '') + '/'))
-          ) {
-            return { expired: true, reason: 'login_redirect', redirectTarget: location }
-          }
-        } catch {
-          // Ignore malformed loginUrl.
-        }
-      }
-      const pathAndQuery = resolved ? `${resolved.pathname}${resolved.search}` : location
-      if (LOGIN_REDIRECT_PATH_RE.test(pathAndQuery) || LOGIN_REDIRECT_QUERY_RE.test(pathAndQuery)) {
-        return { expired: true, reason: 'login_redirect', redirectTarget: location }
-      }
-    }
-  }
-
-  if (input.status === 403) {
-    const wwwAuth = headerFirstValue(input.headers, 'www-authenticate')
-    if (wwwAuth && SESSION_EXPIRED_WWW_AUTH_RE.test(wwwAuth)) {
-      return { expired: true, reason: 'http_403_session_expired' }
-    }
-    const sample = (input.body ?? '').slice(0, 4_096)
-    if (sample && SESSION_EXPIRED_403_BODY_RE.test(sample)) {
-      return { expired: true, reason: 'http_403_session_expired' }
-    }
-  }
-
-  // C8-S2: 2xx semantic branch — GraphQL/tRPC UNAUTHENTICATED envelopes and calibrated SPA soft-200 login shells.
-  return detectSoft200SessionExpiry(input, path => LOGIN_REDIRECT_PATH_RE.test(path)) ?? { expired: false, reason: null }
+  const verdict = classifyAuthState(input)
+  if (verdict.status !== 'dead') return { expired: false, reason: null }
+  const { reason, redirectTarget } = verdict
+  return { expired: true, reason, ...(redirectTarget !== undefined ? { redirectTarget } : {}) }
 }
 
 /** Arguments of an extracted login strategy after its injected `PersonaAuthStrategyDeps`. */
