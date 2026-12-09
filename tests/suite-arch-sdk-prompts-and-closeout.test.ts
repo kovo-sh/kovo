@@ -40,6 +40,11 @@ import {
 } from '../src/server/remediation/patch-workflow.ts'
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { Store } from '../src/server/store.ts'
+import {
+  buildPersistedProveArtifact,
+  proveArtifactStorageRow,
+} from '../src/server/verify/coding-prove/prove-artifact.ts'
+import { provePersonasOfGrant } from '../src/server/verify/replay/replay-prove-retest.ts'
 import { invertUnifiedDiff, parseUnifiedDiff } from '../src/server/unified-diff.ts'
 import { evaluateClaims } from '../src/server/verify-claims.ts'
 import {
@@ -783,6 +788,53 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
     }
   }
 
+  // Gate 6 retests a finding only through its persisted coding-prove artifact (`retestProveScript`); a recipe-only
+  // record is a pre-C42 record and fails closed. The proof script only routes host-minted boolean-pair handles.
+  const GATE6_PROOF_SCRIPT = `
+    const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
+    await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.base), role: 'baseline' });
+    await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.trueArm) });
+    await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.falseArm) });
+  `
+
+  function persistGate6ProveArtifact(storage: Store, runId: string, findingId: string, origin: string): void {
+    const artifact = buildPersistedProveArtifact({
+      proof: { oracle: 'query_differential', mode: 'sqli_boolean', script: GATE6_PROOF_SCRIPT, hypothesis: 'embedded equality' },
+      targetOrigin: origin,
+      personas: provePersonasOfGrant(makeGrant(origin)),
+      createdAt: Date.now(),
+    })
+    storage.findingsRepo.recordProveArtifact(runId, findingId, proveArtifactStorageRow(artifact))
+  }
+
+  /** True iff `diff` adds a line carrying `marker` (the candidate patch; never its inverse or an identity rebuild). */
+  const diffAddsLine = (diff: string, marker: string): boolean =>
+    diff.split('\n').some(l => l.startsWith('+') && !l.startsWith('+++') && l.includes(marker))
+
+  /**
+   * Lab transport: `/rows` evaluates an embedded equality until `isPatched()` (the proof reproduces on the unpatched
+   * control, is refuted on the patched lab); every other path is the owner-only invoice read (alice 200, others 403).
+   */
+  function gate6Broker(isPatched: () => boolean): RequestBroker {
+    return new RequestBroker({
+      rejectUnauthorized: false,
+      transport: async (url, _addr, _sig, options) => {
+        const u = new URL(url)
+        if (u.pathname === '/rows') {
+          const raw = u.searchParams.get('id') ?? ''
+          const eq = /(\d+)\s*=\s*(\d+)/.exec(raw)
+          const matches = isPatched() ? raw === '1' : !eq || Number(eq[1]) === Number(eq[2])
+          const body = JSON.stringify({ rows: matches ? [{ id: 1 }] : [] })
+          return { status: 200, headers: { 'content-type': 'application/json' }, body }
+        }
+        const auth = Object.entries(options?.headers ?? {}).find(([k]) => k.toLowerCase() === 'authorization')?.[1] ?? ''
+        return auth.includes('tok-alice')
+          ? { status: 200, headers: { 'content-type': 'application/json' }, body: '{"id":101,"owner":"alice"}' }
+          : { status: 403, headers: { 'content-type': 'application/json' }, body: '{"error":"forbidden"}' }
+      },
+    })
+  }
+
   // ============================================================================
   // 1. Gate-6 Unblock for kovo_verify (agentScript) & FloorRecipeEnvelope Findings
   // ============================================================================
@@ -982,21 +1034,14 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
     const findingId = `finding-${randomUUID().slice(0, 8)}`
     const persistedSpec = storage.createReplaySpec(run, worker, findingId, recipeSpec, [origin])
 
-    // Patched server: owner (alice) gets 200, foreign probe (bob) & denied (guest) get 403!
-    const broker = new RequestBroker({
-      rejectUnauthorized: false,
-      transport: async (_url, _addr, _sig, options) => {
-        const auth = Object.entries(options?.headers ?? {}).find(([k]) => k.toLowerCase() === 'authorization')?.[1] ?? ''
-        if (auth.includes('tok-alice')) {
-          return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: 101, owner: 'alice' }) }
-        }
-        return { status: 403, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: 'forbidden' }) }
-      },
-    })
+    // Owner (alice) reads 200, foreign probe (bob) & denied (guest) get 403; the proof follows the live source.
+    const lab = { patched: false }
+    const broker = gate6Broker(() => lab.patched)
 
     const mockLabRunner = {
       rebuildWithPatch: async (_runId: string, diff: string) => {
         applyUnifiedDiffToDirectory(liveDir, diff)
+        lab.patched = diffAddsLine(diff, 'forbidden')
         return {
           targetId: 't1', origin, containerName: 'c1', containerNames: ['c1'], containerIp: '127.0.0.1',
           internalPort: 4411, healthPath: '/health', networkName: 'net', imageName: 'img',
@@ -1007,15 +1052,18 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
 
     // 1) NO explicit baselineCaller, persisted replaySpecId in storage -> derives envelopeTrust: 'host_persisted'
     //    and synthesizes GET /api/invoices/101 as alice -> Gate 6 PASSES!
-    const finding = makeFinding(origin, 'svc', 'src/invoices.ts', { replaySpecId: persistedSpec.id })
+    const finding = makeFinding(origin, 'svc', 'src/invoices.ts', { id: findingId, replaySpecId: persistedSpec.id })
+    persistGate6ProveArtifact(storage, run.id, findingId, origin)
     assert.equal(deriveGate6EnvelopeTrust({ storage, runId: run.id }, finding), 'host_persisted')
     assert.equal(deriveGate6EnvelopeTrust({ storage, runId: run.id, replaySpecId: 'nonexistent-spec-id' }), 'untrusted')
     assert.equal(deriveGate6EnvelopeTrust({ envelopeTrust: 'untrusted', storage, runId: run.id }, finding), 'untrusted')
 
+    const counters: string[] = []
     const okRes = await generateAndReviewPatch({
       registryPolicy: 'allow_public',
       runId: run.id,
       finding,
+      onCounter: c => counters.push(c),
       repo: 'svc',
       reposDir,
       candidatePatch: {
@@ -1040,9 +1088,10 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
     assert.equal(okRes.dynamicRetestVerdict, 'fixed')
     assert.equal(okRes.gates.find(g => g.gate === 6)?.passed, true)
     assert.match(okRes.dynamicRetestSummary ?? '', /recipe_control/)
+    assert.ok(counters.includes('retest.prove_script.reproduced') && counters.includes('retest.prove_script.fixed'), 'prove-script retest')
     assert.equal(readFileSync(join(liveDir, 'src/invoices.ts'), 'utf8'), vulnCode, 'clean rollback verified')
 
-    // 2) H-5: Untrusted envelopeTrust MUST cause Gate-6 to fail closed (withheld, never fixed).
+    // 2) H-5: Untrusted envelopeTrust (and no persisted prove artifact) MUST cause Gate-6 to fail closed (withheld).
     const untrustedRes = await generateAndReviewPatch({
       registryPolicy: 'allow_public',
       runId: run.id,
@@ -1208,8 +1257,10 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
   // ============================================================================
 
   test('P2-3: Gate-6 recovers from reverse-diff rollback failure by restoring snapshot + rebuilding clean container, and never swallows permanent rollback failure', async (t) => {
-    enableLocalLabEnv(t)
     const origin = 'http://127.0.0.1:4413'
+    const { storage, run } = makeStoreWithRun(t, origin)
+    const findingId = `finding-${randomUUID().slice(0, 8)}`
+    persistGate6ProveArtifact(storage, run.id, findingId, origin)
     const reposDir = makeTempDir('rb-repos', t)
     const repoDir = join(reposDir, 'svc')
     const liveDir = makeTempDir('rb-live', t)
@@ -1220,20 +1271,14 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
     writeFileSync(join(liveDir, 'src/handler.ts'), cleanCode)
 
     const recipeSpec = makeAccessBoundaryRecipeSpec(origin)
-    const makeBroker = () => new RequestBroker({
-      rejectUnauthorized: false,
-      transport: async (_url, _addr, _sig, options) => {
-        const auth = Object.entries(options?.headers ?? {}).find(([k]) => k.toLowerCase() === 'authorization')?.[1] ?? ''
-        return auth.includes('tok-alice')
-          ? { status: 200, headers: { 'content-type': 'application/json' }, body: '{"id":101,"owner":"alice"}' }
-          : { status: 403, headers: { 'content-type': 'application/json' }, body: '{"error":"forbidden"}' }
-      },
-    })
 
     // Case A: First rollback (reverseDiff) fails because runtime dirtied liveDir; recovery restores
     // snapshot from backupDir and rebuilds live container with clean identity diff -> BOTH container & disk clean!
     let containerCode = cleanCode
     let rebuildCount = 0
+    // The live container (not the drifted disk) decides whether the lab serves the patched handler.
+    const lab = { patched: false }
+    const recoveringBroker = gate6Broker(() => lab.patched)
     const recoveringRunner = {
       rebuildWithPatch: async (_runId: string, diff: string) => {
         rebuildCount += 1
@@ -1250,6 +1295,7 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
           applyUnifiedDiffToDirectory(liveDir, diff)
           containerCode = readFileSync(join(liveDir, 'src/handler.ts'), 'utf8')
         }
+        lab.patched = diffAddsLine(diff, '403')
         return {
           targetId: 't1', origin, containerName: `c${rebuildCount}`, containerNames: [`c${rebuildCount}`],
           containerIp: '127.0.0.1', internalPort: 4413, healthPath: '/health', networkName: 'net', imageName: 'img',
@@ -1258,10 +1304,12 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
       },
     } as unknown as LabRunner
 
+    const counters: string[] = []
     const recovered = await generateAndReviewPatch({
       registryPolicy: 'allow_public',
-      runId: 'run-rb-recover',
-      finding: makeFinding(origin, 'svc', 'src/handler.ts'),
+      onCounter: c => counters.push(c),
+      runId: run.id,
+      finding: makeFinding(origin, 'svc', 'src/handler.ts', { id: findingId }),
       repo: 'svc',
       reposDir,
       candidatePatch: {
@@ -1272,18 +1320,20 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
       },
       labRetest: {
         labRunner: recoveringRunner,
-        runId: 'run-rb-recover',
+        runId: run.id,
         sanitizedRepoDir: liveDir,
         replaySpec: recipeSpec,
-        broker: makeBroker(),
+        broker: recoveringBroker,
         backend: stubBackend(),
         grant: makeGrant(origin),
+        storage,
       },
     })
     assert.equal(rebuildCount, 3, 'candidate rebuild + failed reverseDiff + snapshot-restored clean identity rebuild')
     assert.equal(readFileSync(join(liveDir, 'src/handler.ts'), 'utf8'), cleanCode, 'disk must be clean')
     assert.equal(containerCode, cleanCode, 'live container must match clean disk (no desync)')
     assert.equal(recovered.status, 'approved')
+    assert.ok(counters.includes('retest.prove_script.fixed'), 'recovered approval comes from the prove-script retest')
     assert.equal(recovered.gates.find(g => g.gate === 6)?.passed, true)
 
     // Case B: Permanent container rollback failure (both reverseDiff AND recovery rebuild throw) ->
@@ -1294,6 +1344,7 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
         failCall += 1
         if (failCall === 1) {
           applyUnifiedDiffToDirectory(liveDir, diff)
+          lab.patched = diffAddsLine(diff, '403')
           return {
             targetId: 't1', origin, containerName: 'c-patched', containerNames: ['c-patched'],
             containerIp: '127.0.0.1', internalPort: 4413, healthPath: '/health', networkName: 'net', imageName: 'img',
@@ -1306,8 +1357,8 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
 
     const desynced = await generateAndReviewPatch({
       registryPolicy: 'allow_public',
-      runId: 'run-rb-stuck',
-      finding: makeFinding(origin, 'svc', 'src/handler.ts'),
+      runId: run.id,
+      finding: makeFinding(origin, 'svc', 'src/handler.ts', { id: findingId }),
       repo: 'svc',
       reposDir,
       candidatePatch: {
@@ -1318,12 +1369,13 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
       },
       labRetest: {
         labRunner: stuckRunner,
-        runId: 'run-rb-stuck',
+        runId: run.id,
         sanitizedRepoDir: liveDir,
         replaySpec: recipeSpec,
-        broker: makeBroker(),
+        broker: gate6Broker(() => lab.patched),
         backend: stubBackend(),
         grant: makeGrant(origin),
+        storage,
       },
     })
     assert.equal(desynced.status, 'withheld', 'permanent rollback failure must never silently approve')
