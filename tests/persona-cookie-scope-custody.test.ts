@@ -10,12 +10,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
+import { readSetCookieRecords } from '../src/server/boundary/auth/persona-auth-cookies.ts'
+import type { PersonaCookieRecord } from '../src/server/boundary/custody/vault.ts'
 import {
-  extractSetCookies,
-  readSetCookieRecords,
-  setCookieValue,
-} from '../src/server/boundary/auth/persona-auth-cookies.ts'
-import { promoteFlatSessionBundle } from '../src/server/boundary/auth/persona-cookie-jar.ts'
+  mergeBundleCookies,
+  promoteFlatSessionBundle,
+} from '../src/server/boundary/auth/persona-cookie-jar.ts'
 import {
   createProjectPersona,
   frameForSessionOrigin,
@@ -26,13 +26,17 @@ import { Store } from '../src/server/store.ts'
 const APP = 'https://app.cookie-scope.example'
 const API = 'https://api.cookie-scope.example'
 
+/** Live (non-deleted) cookies a response at `url` sets: the jar codec's records merged into an empty jar. */
+const liveSetCookies = (headers: Headers, url: URL): PersonaCookieRecord[] =>
+  mergeBundleCookies(undefined, readSetCookieRecords(headers, url))?.cookies ?? []
+
 function setCookieHeaders(lines: readonly string[]): Headers {
   const headers = new Headers({ 'content-type': 'application/json' })
   for (const line of lines) headers.append('set-cookie', line)
   return headers
 }
 
-test('extractSetCookies keeps same-name cookies on distinct paths and applies deletions', () => {
+test('Set-Cookie jar keeps same-name cookies on distinct paths and applies deletions', () => {
   const url = new URL(`${APP}/login`)
   const headers = setCookieHeaders([
     'sid=root_value; Path=/; HttpOnly',
@@ -42,13 +46,19 @@ test('extractSetCookies keeps same-name cookies on distinct paths and applies de
     'past=bye; Expires=Thu, 01 Jan 1970 00:00:00 GMT',
     'foreign=x; Domain=other.example',
   ])
-  const live = extractSetCookies(headers, url)
+  const live = liveSetCookies(headers, url)
   assert.deepEqual(
     live.map(c => `${c.name}@${c.path}`).sort(),
     ['sid@/', 'sid@/api'],
     'same-name cookies on different paths stay distinct; deletions and foreign domains drop',
   )
-  assert.equal(setCookieValue(live, 'sid'), 'root_value', 'root-path cookie is the canonical value')
+  assert.deepEqual(
+    live
+      .filter(c => c.name === 'sid')
+      .map(c => `${c.path}=${c.value}`)
+      .sort(),
+    ['/=root_value', '/api=api_value'],
+  )
   const records = readSetCookieRecords(headers, url)
   assert.ok(
     records.some(c => c.name === 'neg' && c.value === ''),
@@ -74,7 +84,7 @@ test('combined Set-Cookie header fallback still parses through the jar codec', (
     get: (name: string) =>
       name === 'set-cookie' ? 'a=1; Expires=Wed, 09 Jun 2100 10:18:14 GMT, b=2; Path=/x' : null,
   } as unknown as Headers
-  const live = extractSetCookies(headers, new URL(`${APP}/`))
+  const live = liveSetCookies(headers, new URL(`${APP}/`))
   assert.deepEqual(
     live.map(c => `${c.name}=${c.value}@${c.path}`),
     ['a=1@/', 'b=2@/x'],

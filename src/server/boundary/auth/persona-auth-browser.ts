@@ -1,6 +1,6 @@
 /**
- * Persona-auth browser-driven strategies: the hardened form-login Chromium launch, SSRF-validated host
- * pinning and context egress guards, the generic form login, and universal `browser_session`
+ * Persona-auth browser-driven primitives: the hardened login Chromium launch, SSRF-validated host pinning and
+ * context egress guards (shared with `browserLoginStrategy`), and universal `browser_session`
  * (operator-recorded storageState) authentication with auto-refresh.
  */
 
@@ -12,62 +12,38 @@ import type {
   PersonaAuthStrategyDeps,
   PlaywrightFormBrowserLike,
   PlaywrightFormContext,
-  PlaywrightFormPage,
 } from './persona-auth-types.ts'
 import { BrowserRefreshAbortedError, isBrowserRefreshAbortedError } from './refresh-abort.ts'
 import {
-  extractScrubbableCookieMapNeedles,
   isPersonaRevoked,
   personaRevocationEpoch,
   readBrowserSessionCredentialFile,
   revokePersona,
 } from '../custody/vault.ts'
-import type {
-  BrowserSessionLoginConfig,
-  MintedPersonaSession,
-  ResolvedPersona,
-} from '../custody/vault.ts'
+import type { BrowserSessionLoginConfig, ResolvedPersona } from '../custody/vault.ts'
 import {
   BrowserSessionRefreshBlockedError,
   isVerifyPathModifiedByRun,
   refreshBrowserSession,
 } from './browser-session-auth.ts'
-import { CAPTCHA_PATTERN, captchaAbortMessage, decodeJwtPayload } from './persona-auth-tokens.ts'
+import { CAPTCHA_PATTERN } from './persona-auth-tokens.ts'
 import {
   buildChromiumLaunchArgs,
   buildPlaywrightChromiumLaunchOptions,
   installBrowserContextEgressGuards,
   launchPlaywrightChromium,
-  newHardenedBrowserContext,
 } from '../browser/launch.ts'
 import type {
   ChromiumPlaywrightLauncher,
   PlaywrightChromiumLaunchOptions,
 } from '../browser/launch.ts'
 import { classifyDetailedAddress, isLoopbackLiteral } from '../egress/gateway.ts'
-import type { EgressLoopbackProxy } from '../egress/gateway.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { isLocalLabEnvEnabled } from '../../../domain.ts'
-import type { PersonaLoginConfig } from '../../../domain.ts'
-import {
-  SessionLivenessError,
-  bindWireTruthBearers,
-  harvestStorageTokenCandidates,
-  observeWireBearer,
-  selectLoginWireTruthBearers,
-} from './session-liveness.ts'
-import {
-  allowedHostnames,
-  allowlistOrigins,
-  buildImportedBundle,
-  captureStorageSnapshot,
-  cookiesToHeader,
-  isOriginInScope,
-  personaCookieRecords,
-} from './persona-auth-cookies.ts'
+import { SessionLivenessError, observeWireBearer } from './session-liveness.ts'
+import { isOriginInScope } from './persona-auth-cookies.ts'
 import { normalizeHostname } from '../../public-suffix.ts'
 import { personaRefreshFlightKey, runPersonaRefreshFlight } from './persona-refresh-flight.ts'
-import { firstPresentLocator, LOGIN_AFFORDANCES } from './login-affordances.ts'
 
 export function formChromiumLaunchArgs(options: FormChromiumLaunchOptions = {}): string[] {
   return buildChromiumLaunchArgs({
@@ -270,266 +246,6 @@ export async function installFormLoginRouteGuard(
       return
     }
   })
-}
-
-export async function formLoginStrategy(
-  deps: PersonaAuthStrategyDeps,
-  persona: ResolvedPersona,
-  config: PersonaLoginConfig,
-  email: string,
-  password: string,
-  targetOrigin: string,
-  signal?: AbortSignal,
-  tenantId?: string | null,
-  persist = true,
-): Promise<AuthenticateResult> {
-  deps.killSwitch.assertAllowed(tenantId ?? null)
-  if (signal?.aborted) {
-    throw signal.reason instanceof Error
-      ? signal.reason
-      : new PersonaAuthError('AUTH_FAILED', 'Form login aborted.')
-  }
-  const loginUrl = config.loginUrl || `${targetOrigin}/login`
-  // Form login types the password into this page: validate it exactly like an API credential
-  // destination (allowlist + HTTPS, loopback only when explicitly allowlisted). Resolution is
-  // delegated to Chromium's pinned resolver rules + authenticated loopback proxy below.
-  const loginTarget = await deps.assertCredentialTarget(
-    loginUrl,
-    persona.originAllowlist,
-    'Form login URL',
-    { requireResolution: false },
-  )
-  const validatedLoginUrl = loginTarget.url.toString()
-  const loginOrigin = loginTarget.url.origin
-  const allowedOrigins = new Set<string>([
-    ...allowlistOrigins(persona.originAllowlist),
-    loginOrigin,
-  ])
-
-  // Resolve and SSRF-validate every host Chromium may contact, once, before launch.
-  const pinnedHosts = await resolveValidatedFormHosts(
-    deps,
-    [
-      normalizeHostname(loginTarget.url.hostname),
-      normalizeHostname(new URL(targetOrigin).hostname),
-      ...allowedHostnames(persona.originAllowlist),
-    ],
-    allowedOrigins,
-  )
-
-  let browser: PlaywrightFormBrowserLike | undefined
-  let context: PlaywrightFormContext | undefined
-  let page: PlaywrightFormPage | undefined
-  let loopbackProxy: EgressLoopbackProxy | undefined
-  let captchaRouteHit = false
-  const interceptedBearer = new Set<string>()
-  const wireBearers = new Map<string, Record<string, string>>()
-
-  const assertNoCaptchaInPage = async (p: PlaywrightFormPage) => {
-    if (captchaRouteHit) {
-      throw new PersonaAuthError('CAPTCHA_DETECTED', captchaAbortMessage(validatedLoginUrl))
-    }
-    const frameUrls = p.frames?.().map(f => f.url()) ?? []
-    if (frameUrls.some(u => CAPTCHA_PATTERN.test(u))) {
-      throw new PersonaAuthError('CAPTCHA_DETECTED', captchaAbortMessage(validatedLoginUrl))
-    }
-    const domCheck = await p.evaluate(() => {
-      const captchaSelectors = [
-        'iframe[src*="challenges.cloudflare.com"]',
-        'iframe[src*="turnstile"]',
-        'iframe[src*="recaptcha"]',
-        'iframe[src*="hcaptcha"]',
-        'iframe[src*="arkoselabs"]',
-        'input[name="cf-turnstile-response"]',
-        '.cf-turnstile',
-        '.g-recaptcha',
-        '#g-recaptcha',
-        '.h-captcha',
-        '[data-captcha-provider]',
-      ]
-      for (const sel of captchaSelectors) {
-        if (document.querySelector(sel)) return { captcha: true, mfa: false }
-      }
-      // A CAPTCHA *script tag* is not a challenge: many SPAs bundle reCAPTCHA/Turnstile
-      // loaders but never invoke them. Only a rendered widget/iframe or challenge text blocks.
-      const text = (document.body?.innerText || '').slice(0, 4000)
-      const captchaText =
-        /verify you are human|complete the captcha|cloudflare security check/i.test(text)
-      const mfaText =
-        /two-factor|2fa code|authenticator app|enter verification code|second factor/i.test(text)
-      return { captcha: captchaText, mfa: mfaText }
-    })
-    if (domCheck.captcha) {
-      throw new PersonaAuthError('CAPTCHA_DETECTED', captchaAbortMessage(validatedLoginUrl))
-    }
-    if (domCheck.mfa) {
-      throw new PersonaAuthError('MFA_REQUIRED', deps.mfaAbortMessage(email))
-    }
-  }
-
-  try {
-    const scopeForSubresources = [...persona.originAllowlist, loginOrigin]
-    loopbackProxy = await deps.createFormLoopbackProxy({
-      allowedOrigins,
-      scopeForSubresources,
-      pinnedHosts,
-    })
-    browser = await deps.launchBrowser(pinnedHosts)
-    context = await newHardenedBrowserContext(browser, {
-      ignoreHTTPSErrors: false,
-      javaScriptEnabled: true,
-      bypassCSP: false,
-      serviceWorkers: 'block',
-      proxy: loopbackProxy.proxyConfig,
-    })
-    // WebSocket upgrades are never brokered HTTP. Only exactly allowed origins that pass
-    // SSRF/host safety may open a socket; everything else is closed before Chromium connects.
-    await installFormContextEgressGuards(deps, context, allowedOrigins, scopeForSubresources)
-    await installFormLoginRouteGuard(deps, context, {
-      originAllowlist: persona.originAllowlist,
-      allowedOrigins,
-      scopeForSubresources,
-      pinnedHosts,
-      wireBearers,
-      interceptedBearer,
-      onCaptchaRoute: () => {
-        captchaRouteHit = true
-      },
-    })
-
-    page = await context.newPage()
-    await page.goto(validatedLoginUrl, { waitUntil: 'domcontentloaded', timeout: deps.timeoutMs })
-    await page.waitForTimeout(400)
-
-    // Strict Invariant #2: Check for CAPTCHA/Turnstile/MFA BEFORE interacting!
-    await assertNoCaptchaInPage(page)
-
-    const emailSelector = LOGIN_AFFORDANCES.identifier
-    const passwordSelector = LOGIN_AFFORDANCES.password
-
-    const emailInput = page.locator(emailSelector).first()
-    if ((await emailInput.count()) === 0) {
-      throw new PersonaAuthError(
-        'AUTH_FAILED',
-        `Could not locate an email/username input on ${validatedLoginUrl}.`,
-      )
-    }
-    await emailInput.fill(email, { timeout: 5_000 })
-
-    let passwordInput = page.locator(passwordSelector).first()
-    if ((await passwordInput.count()) === 0) {
-      // Two-step login form: submit identifier first, then check CAPTCHA again before entering password
-      const nextBtn = await firstPresentLocator(page, LOGIN_AFFORDANCES.submitControls)
-      if (nextBtn) {
-        await nextBtn.click({ timeout: 5_000 })
-      } else {
-        await emailInput.press?.('Enter', { timeout: 5_000 })
-      }
-      await page.waitForTimeout(800)
-      await assertNoCaptchaInPage(page)
-      passwordInput = page.locator(passwordSelector).first()
-      if ((await passwordInput.count()) === 0) {
-        throw new PersonaAuthError(
-          'AUTH_FAILED',
-          `Could not locate a password input after submitting email on ${validatedLoginUrl}.`,
-        )
-      }
-    }
-
-    await passwordInput.fill(password, { timeout: 5_000 })
-
-    const submitBtn = await firstPresentLocator(page, LOGIN_AFFORDANCES.submitControls)
-    if (submitBtn) {
-      await submitBtn.click({ timeout: 5_000 })
-    } else {
-      await passwordInput.press?.('Enter', { timeout: 5_000 })
-    }
-
-    await page.waitForLoadState?.('networkidle', { timeout: 5_000 }).catch(() => undefined)
-    await page.waitForTimeout(600)
-    await assertNoCaptchaInPage(page)
-
-    const cookieRecords = personaCookieRecords(await context.cookies([...persona.originAllowlist]))
-    const cookieMap = new Map<string, string>(cookieRecords.map(c => [c.name, c.value]))
-
-    // Wire-truth bearers (intercepted XHR Authorization, opaque or JWT) beat storage tokens (access > id_token).
-    const loginBearers = selectLoginWireTruthBearers(
-      targetOrigin,
-      wireBearers,
-      await harvestStorageTokenCandidates(page),
-    )
-    const harvested = [...loginBearers.storageTokens, ...interceptedBearer]
-    const bearerToken = loginBearers.primary
-
-    if (cookieMap.size === 0 && !bearerToken) {
-      throw new PersonaAuthError(
-        'INVALID_CREDENTIALS',
-        `Form login on ${validatedLoginUrl} produced no session cookies or Bearer JWT for allowlisted origins.`,
-      )
-    }
-
-    if (cookieMap.size === 0 && bearerToken) {
-      // SPA localStorage/sessionStorage auth: persist the harvested Bearer JWT.
-      const claims = decodeJwtPayload(bearerToken)
-      const session: MintedPersonaSession = {
-        headerType: 'bearer',
-        value: bearerToken,
-        adapterUsed: 'form',
-        ...(claims?.exp ? { expiresAt: claims.exp * 1000 } : {}),
-        scrubTokens: [bearerToken, ...harvested],
-      }
-      deps.finishSession(persona.sessionPath, session, persist)
-      return {
-        personaId: persona.id,
-        handle: persona.handle,
-        adapterUsed: 'form',
-        headerType: 'bearer',
-        ...(claims?.exp ? { expiresAt: claims.exp * 1000 } : {}),
-        session,
-      }
-    }
-
-    const cookieHeader = cookiesToHeader(cookieMap)
-    // Persist the composite bundle so HttpOnly cookies, storage, and per-origin rules survive
-    // the browser session (the legacy Cookie value is kept for single-header consumers).
-    const imported = buildImportedBundle({
-      cookies: cookieRecords,
-      headersByOrigin: bindWireTruthBearers(new Map(), loginBearers.byOrigin, origin =>
-        isOriginInScope(origin, persona.originAllowlist),
-      ),
-      storageByOrigin: await captureStorageSnapshot(page, persona.originAllowlist),
-      allowlist: persona.originAllowlist,
-      fallbackOrigin: (() => {
-        try {
-          const origin = new URL(page!.url()).origin
-          return isOriginInScope(origin, persona.originAllowlist) ? origin : loginOrigin
-        } catch {
-          return loginOrigin
-        }
-      })(),
-    })
-    const session: MintedPersonaSession = {
-      ...imported.session,
-      headerType: 'cookie',
-      value: cookieHeader,
-      adapterUsed: 'form',
-      scrubTokens: [...extractScrubbableCookieMapNeedles(cookieMap), ...harvested],
-    }
-    deps.finishSession(persona.sessionPath, session, persist)
-
-    return {
-      personaId: persona.id,
-      handle: persona.handle,
-      adapterUsed: 'form',
-      headerType: 'cookie',
-      session,
-    }
-  } finally {
-    await page?.close().catch(() => undefined)
-    await context?.close().catch(() => undefined)
-    await browser?.close().catch(() => undefined)
-    await loopbackProxy?.close().catch(() => undefined)
-  }
 }
 
 /**

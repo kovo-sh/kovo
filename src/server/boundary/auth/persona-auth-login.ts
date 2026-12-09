@@ -1,7 +1,9 @@
 /**
- * Persona-auth credential login strategies that talk to an identity provider: Clerk Frontend API
- * email+password sign-in (FAPI host derivation + allowlist) and interactive enterprise OIDC/OAuth2 SSO.
- * Strategies call back into `PersonaAuthManager` through `PersonaAuthStrategyDeps`.
+ * Persona-auth `browser_session` credential login: one universal headless-Chromium login for every app, whether
+ * the sign-in form is same-origin, identifier-first, or on an allowlisted cross-origin IdP, with optional TOTP.
+ * Inputs and submit controls are found by structural affordances (`login-affordances.data.json`), never by visible
+ * text, so a localized login page works exactly like an English one. The strategy calls back into
+ * `PersonaAuthManager` through `PersonaAuthStrategyDeps`.
  */
 
 import { PersonaAuthError } from './persona-auth-types.ts'
@@ -15,15 +17,10 @@ import type {
 import {
   CAPTCHA_PATTERN,
   captchaAbortMessage,
-  checkResponseForCaptchaOrMfa,
-  createClerkTokenMinter,
   decodeJwtPayload,
   generateTotp,
   normalizeTotpSeed,
-  rejectUnexpectedRedirect,
-  sanitizeErrorText,
 } from './persona-auth-tokens.ts'
-import { isLoopbackLiteral } from '../egress/gateway.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
 import type { MintedPersonaSession, ResolvedPersona } from '../custody/vault.ts'
 import type { PersonaLoginConfig } from '../../../domain.ts'
@@ -33,8 +30,6 @@ import {
   allowlistOrigins,
   buildImportedBundle,
   captureStorageSnapshot,
-  extractSetCookies,
-  setCookieValue,
   isOriginInScope,
   personaCookieRecords,
 } from './persona-auth-cookies.ts'
@@ -48,329 +43,11 @@ import {
   installFormLoginRouteGuard,
   resolveValidatedFormHosts,
 } from './persona-auth-browser.ts'
-import { isCredentialScopeHost, normalizeHostname, registrableDomain } from '../../public-suffix.ts'
+import { normalizeHostname } from '../../public-suffix.ts'
 import { newHardenedBrowserContext } from '../browser/launch.ts'
 
-/**
- * A Clerk/IdP credential host must be named exactly: an allowlisted host, a host explicitly
- * configured by the operator (`config.loginUrl`), or `clerk.<registrable>` derived from an
- * allowlisted host whose apex is a real registrable domain (never a shared tenant suffix).
- */
-export function isClerkCredentialHost(
-  originOrHost: string,
-  allowlist: readonly string[],
-  operatorNamed?: string,
-): boolean {
-  let host: string
-  try {
-    host = normalizeHostname(new URL(originOrHost).hostname)
-  } catch {
-    host = normalizeHostname(originOrHost)
-  }
-  if (!host) return false
-  const exact = allowedHostnames(allowlist)
-  if (exact.includes(host)) return true
-  if (operatorNamed) {
-    try {
-      if (normalizeHostname(new URL(operatorNamed).hostname) === host) return true
-    } catch {
-      // Ignore malformed operator input.
-    }
-  }
-  if (!host.startsWith('clerk.')) return false
-  const apex = host.slice('clerk.'.length)
-  if (!registrableDomain(apex)) return false
-  return exact.some(allowed => registrableDomain(allowed) === apex)
-}
-
-export async function resolveClerkFapiOrigin(
-  deps: PersonaAuthStrategyDeps,
-  persona: ResolvedPersona,
-  config: PersonaLoginConfig,
-  targetOrigin: string,
-  detectedFapiOrigin: string | null,
-  signal?: AbortSignal,
-  tenantId?: string | null,
-): Promise<string> {
-  const allowlist = persona.originAllowlist
-  let operatorOriginFallback: string | null = null
-  if (config.loginUrl) {
-    const parsed = new URL(config.loginUrl)
-    // If operator supplied a Clerk FAPI URL (e.g. https://clerk.dyad.sh), use its origin directly.
-    // If it matches targetOrigin with a page path, still inspect HTML first. Either way the host
-    // must be named explicitly (exact allowlist host, derived clerk.<apex>, or this operator URL).
-    if (!isClerkCredentialHost(parsed.origin, allowlist, config.loginUrl)) {
-      throw new PersonaAuthError(
-        'AUTH_FAILED',
-        `Clerk login URL host ${parsed.hostname} is outside the persona origin allowlist.`,
-      )
-    }
-    if (
-      parsed.origin !== targetOrigin ||
-      /^clerk\./i.test(parsed.hostname) ||
-      parsed.pathname.includes('/v1/client')
-    ) {
-      return parsed.origin
-    }
-    if (isLoopbackLiteral(parsed.hostname)) {
-      operatorOriginFallback = parsed.origin
-    }
-  }
-  if (detectedFapiOrigin && isClerkCredentialHost(detectedFapiOrigin, allowlist, config.loginUrl))
-    return detectedFapiOrigin
-  const inspected = await deps.inspectTargetOrigin(
-    targetOrigin,
-    allowlist,
-    signal,
-    config.loginUrl,
-    tenantId,
-  )
-  if (inspected.clerkFapiOrigin) return inspected.clerkFapiOrigin
-  if (operatorOriginFallback) return operatorOriginFallback
-  // Only the target origin's registrable domain may host its Clerk instance, and only when the
-  // apex is a real registrable domain — never a shared tenant suffix (github.io, vercel.app…)
-  // and never a bare last-two-label host (the old `co.uk` bug).
-  const targetHost = new URL(targetOrigin).hostname
-  if (!isCredentialScopeHost(targetHost)) {
-    throw new PersonaAuthError(
-      'AUTH_FAILED',
-      `Cannot derive a Clerk Frontend API host for ${targetOrigin}: the host is a shared public/private suffix. Configure an explicit Clerk login URL.`,
-    )
-  }
-  const registrable = registrableDomain(targetHost)
-  if (!registrable) {
-    throw new PersonaAuthError(
-      'AUTH_FAILED',
-      `Cannot derive a Clerk Frontend API host for ${targetOrigin}; configure an explicit Clerk login URL inside the persona allowlist.`,
-    )
-  }
-  const derived = `https://clerk.${registrable}`
-  if (!isClerkCredentialHost(derived, allowlist, config.loginUrl)) {
-    throw new PersonaAuthError(
-      'AUTH_FAILED',
-      `Derived Clerk host ${derived} is outside the persona origin allowlist.`,
-    )
-  }
-  return derived
-}
-
-export function clerkFapiAllowlist(
-  persona: ResolvedPersona,
-  config: PersonaLoginConfig,
-  fapiOrigin: string,
-): readonly string[] {
-  if (!config.loginUrl) return persona.originAllowlist
-  try {
-    const parsed = new URL(config.loginUrl)
-    if (
-      parsed.protocol === 'https:' &&
-      parsed.origin === fapiOrigin &&
-      /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.clerk\.accounts\.dev$/i.test(
-        normalizeHostname(parsed.hostname),
-      )
-    ) {
-      return [...persona.originAllowlist, fapiOrigin]
-    }
-  } catch {
-    // Ignore malformed loginUrl; assertCredentialTarget will reject it.
-  }
-  return persona.originAllowlist
-}
-
-export async function clerkLoginStrategy(
-  deps: PersonaAuthStrategyDeps,
-  persona: ResolvedPersona,
-  config: PersonaLoginConfig,
-  email: string,
-  password: string,
-  targetOrigin: string,
-  detectedClerkFapiOrigin: string | null,
-  signal?: AbortSignal,
-  tenantId?: string | null,
-  persist = true,
-): Promise<AuthenticateResult> {
-  const fapiOrigin = await resolveClerkFapiOrigin(
-    deps,
-    persona,
-    config,
-    targetOrigin,
-    detectedClerkFapiOrigin,
-    signal,
-    tenantId,
-  )
-  const clerkAllowlist = clerkFapiAllowlist(persona, config, fapiOrigin)
-  const signInUrl = `${fapiOrigin}/v1/client/sign_ins`
-  const signInTarget = await deps.assertCredentialTarget(
-    signInUrl,
-    clerkAllowlist,
-    'Clerk sign-in URL',
-  )
-  const form = new URLSearchParams({
-    identifier: email,
-    password,
-    strategy: 'password',
-  })
-
-  const res = await deps.credentialFetch(
-    signInUrl,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        Accept: 'application/json',
-        Origin: targetOrigin,
-      },
-      body: form.toString(),
-    },
-    signInTarget,
-    signal,
-    deps.timeoutMs,
-    tenantId,
-  )
-
-  const rawText = await res.text()
-  rejectUnexpectedRedirect(res, 'Clerk sign-in')
-  let body: Record<string, unknown> = {}
-  let parsedJson = false
-  try {
-    body = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {}
-    parsedJson = true
-  } catch {
-    // Non-JSON response checked below
-  }
-
-  // Strict CAPTCHA / Turnstile / MFA detection
-  if (!parsedJson) {
-    checkResponseForCaptchaOrMfa(rawText, fapiOrigin, email, deps.mfaAbortMessage)
-  }
-  const errors = Array.isArray(body.errors) ? (body.errors as Array<Record<string, unknown>>) : []
-  for (const errObj of errors) {
-    const joined = `${String(errObj.code ?? '')} ${String(errObj.message ?? '')} ${String(errObj.long_message ?? '')}`
-    checkResponseForCaptchaOrMfa(joined, fapiOrigin, email, deps.mfaAbortMessage)
-  }
-
-  const respObj =
-    body.response && typeof body.response === 'object'
-      ? (body.response as Record<string, unknown>)
-      : {}
-  const statusStr = typeof respObj.status === 'string' ? respObj.status : ''
-  if (statusStr === 'needs_second_factor') {
-    throw new PersonaAuthError('MFA_REQUIRED', deps.mfaAbortMessage(email))
-  }
-
-  if (!res.ok || errors.length > 0) {
-    const firstErr = errors[0]
-    const errMsg = String(
-      firstErr?.long_message || firstErr?.message || firstErr?.code || `HTTP ${res.status}`,
-    )
-    const isCred =
-      res.status === 401 ||
-      res.status === 422 ||
-      /password|identifier|credential|not_found/i.test(errMsg)
-    throw new PersonaAuthError(
-      isCred ? 'INVALID_CREDENTIALS' : 'AUTH_FAILED',
-      `Clerk sign-in failed (${res.status}): ${sanitizeErrorText(errMsg, [password])}`,
-    )
-  }
-
-  const cookies = extractSetCookies(res.headers, signInTarget.url)
-  const clientCookie = setCookieValue(cookies, '__client') ?? ''
-  const authHeaderToken = res.headers.get('authorization') ?? ''
-
-  const clientObj =
-    body.client && typeof body.client === 'object' ? (body.client as Record<string, unknown>) : {}
-  const sessions = Array.isArray(clientObj.sessions)
-    ? (clientObj.sessions as Array<Record<string, unknown>>)
-    : []
-
-  const sessionId =
-    (typeof respObj.created_session_id === 'string' && respObj.created_session_id) ||
-    (typeof clientObj.last_active_session_id === 'string' && clientObj.last_active_session_id) ||
-    (typeof sessions[0]?.id === 'string' ? (sessions[0].id as string) : '')
-
-  const matchingSession = sessions.find(s => s.id === sessionId) ?? sessions[0]
-  const lastActiveToken =
-    matchingSession?.last_active_token && typeof matchingSession.last_active_token === 'object'
-      ? (matchingSession.last_active_token as Record<string, unknown>)
-      : undefined
-  const createdToken =
-    respObj.created_session_token && typeof respObj.created_session_token === 'object'
-      ? (respObj.created_session_token as Record<string, unknown>)
-      : undefined
-
-  let jwt =
-    (typeof lastActiveToken?.jwt === 'string' && lastActiveToken.jwt) ||
-    (typeof createdToken?.jwt === 'string' && createdToken.jwt) ||
-    (typeof body.jwt === 'string' && body.jwt) ||
-    setCookieValue(cookies, '__session') ||
-    ''
-
-  const { mintFreshToken, getClientCookie } = createClerkTokenMinter(deps, {
-    persona,
-    fapiOrigin,
-    targetOrigin,
-    clerkAllowlist,
-    sessionId,
-    initialClientCookie: clientCookie,
-    authHeaderToken,
-    email,
-    extraSecrets: [password],
-    tenantId,
-    persist,
-  })
-
-  let expiresAt: number
-  let session: MintedPersonaSession
-  if (!jwt) {
-    if (!sessionId || (!clientCookie && !authHeaderToken)) {
-      throw new PersonaAuthError(
-        'AUTH_FAILED',
-        `Clerk sign-in succeeded (status=${statusStr || 'unknown'}) but returned no __session JWT or refreshable __client session.`,
-      )
-    }
-    const minted = await mintFreshToken(signal)
-    jwt = minted.jwt
-    expiresAt = minted.expiresAt
-    session = minted.session
-  } else {
-    const claims = decodeJwtPayload(jwt)
-    const iat = claims?.iat ?? Math.floor(Date.now() / 1000)
-    expiresAt = claims?.exp ? claims.exp * 1000 : Date.now() + 55_000
-    const cookieHeader = `__session=${jwt}; __client_uat=${iat}`
-    const scrubTokens = [jwt, clientCookie, authHeaderToken].filter(Boolean)
-    session = deps.finishSession(
-      persona.sessionPath,
-      {
-        headerType: 'cookie',
-        value: cookieHeader,
-        expiresAt,
-        adapterUsed: 'clerk',
-        scrubTokens,
-      },
-      persist,
-    )
-  }
-
-  const refreshIntervalSec = config.refreshIntervalSec ?? deps.clerkRefreshSec
-  const canRefresh = persist && Boolean(sessionId && (getClientCookie() || authHeaderToken))
-  return {
-    personaId: persona.id,
-    handle: persona.handle,
-    adapterUsed: 'clerk',
-    headerType: 'cookie',
-    expiresAt,
-    session,
-    refreshIntervalSec: canRefresh ? refreshIntervalSec : undefined,
-    refresh: canRefresh
-      ? async (refreshSignal?: AbortSignal) => {
-          await mintFreshToken(refreshSignal)
-        }
-      : undefined,
-  }
-}
-
-/** OIDC challenge probe: a blocked challenge route, a challenge frame, or a rendered widget / challenge copy. */
-async function oidcCaptchaVisible(
+/** Challenge probe: a blocked challenge route, a challenge frame, or a rendered widget / challenge copy. */
+async function captchaChallengeVisible(
   p: PlaywrightFormPage,
   captchaRouteHit: boolean,
 ): Promise<boolean> {
@@ -409,11 +86,11 @@ async function isRenderedInput(
 }
 
 /**
- * Interactive enterprise SSO login: Playwright-driven OIDC/OAuth2 through the persona's
- * existing origin allowlist (the `authOrigins` contract), with optional TOTP generation.
- * Every navigation/subresource is origin-guarded and DNS-pinned exactly like the form adapter.
+ * Universal browser credential login through the persona's existing origin allowlist (the `authOrigins`
+ * contract), with optional TOTP generation. Every navigation/subresource is origin-guarded and DNS-pinned.
+ * Without a configured `loginUrl` the login page is `<targetOrigin>/login` (the historical default).
  */
-export async function oidcLoginStrategy(
+export async function browserLoginStrategy(
   deps: PersonaAuthStrategyDeps,
   persona: ResolvedPersona,
   config: PersonaLoginConfig,
@@ -428,7 +105,7 @@ export async function oidcLoginStrategy(
   if (signal?.aborted) {
     throw signal.reason instanceof Error
       ? signal.reason
-      : new PersonaAuthError('AUTH_FAILED', 'OIDC login aborted.')
+      : new PersonaAuthError('AUTH_FAILED', 'Browser login aborted.')
   }
   const ext = config as PersonaLoginConfig & {
     authOrigins?: string[]
@@ -436,11 +113,11 @@ export async function oidcLoginStrategy(
     headers?: Record<string, string>
     postLoginUrl?: string
   }
-  const loginUrl = config.loginUrl || targetOrigin
+  const loginUrl = config.loginUrl || `${targetOrigin}/login`
   const loginTarget = await deps.assertCredentialTarget(
     loginUrl,
     persona.originAllowlist,
-    'OIDC login URL',
+    'Browser login URL',
     { requireResolution: false },
   )
   // `authOrigins` are the existing allowlisted origins (target + IdP); a runtime extra list is
@@ -488,7 +165,7 @@ export async function oidcLoginStrategy(
   const wireBearers = new Map<string, Record<string, string>>()
 
   const captchaVisible = (p: PlaywrightFormPage): Promise<boolean> =>
-    oidcCaptchaVisible(p, captchaRouteHit)
+    captchaChallengeVisible(p, captchaRouteHit)
   const otpVisible = async (p: PlaywrightFormPage): Promise<boolean> =>
     (await p
       .locator(
@@ -539,17 +216,32 @@ export async function oidcLoginStrategy(
       throw new PersonaAuthError('CAPTCHA_DETECTED', captchaAbortMessage(validatedLoginUrl))
     }
 
-    const ssoSelector =
-      '[data-kovo-sso], a[href*="authorize?client_id"], a[href*="/oauth2/"], a[href*="/oidc/"], button:has-text("Single sign-on"), button:has-text("SSO"), button:has-text("Sign in with"), button:has-text("Continue with")'
-    const ssoButton = page.locator(ssoSelector).first()
-    if ((await ssoButton.count()) > 0) {
-      await ssoButton.click({ timeout: 5_000 })
-      await page.waitForLoadState?.('domcontentloaded', { timeout: 5_000 }).catch(() => undefined)
-      await page.waitForTimeout(600)
-    }
-
     const emailSelector = LOGIN_AFFORDANCES.identifier
     const passwordSelector = LOGIN_AFFORDANCES.password
+    const hasCredentialInput = async (): Promise<boolean> =>
+      (await page!.locator(emailSelector).first().count()) > 0 ||
+      (await page!.locator(passwordSelector).first().count()) > 0
+    // A page with no credential inputs that links into an authorization endpoint is an SSO hand-off; a page
+    // that already renders a login form is never derailed into a side IdP link (e.g. a social sign-in button).
+    if (!(await hasCredentialInput())) {
+      const ssoLink = page
+        .locator(
+          '[data-kovo-sso], a[href*="authorize?client_id"], a[href*="/oauth2/"], a[href*="/oidc/"]',
+        )
+        .first()
+      if ((await ssoLink.count()) > 0) {
+        await ssoLink.click({ timeout: 5_000 })
+        await page.waitForLoadState?.('domcontentloaded', { timeout: 5_000 }).catch(() => undefined)
+        await page.waitForTimeout(600)
+      }
+    }
+    if (!(await hasCredentialInput())) {
+      throw new PersonaAuthError(
+        'AUTH_FAILED',
+        `Could not locate an email/username or password input on ${validatedLoginUrl}.`,
+      )
+    }
+
     const emailInput = page.locator(emailSelector).first()
     if ((await emailInput.count()) > 0) {
       await emailInput.fill(email, { timeout: 5_000 })
@@ -600,7 +292,7 @@ export async function oidcLoginStrategy(
     ) {
       throw new PersonaAuthError(
         'INVALID_CREDENTIALS',
-        `OIDC login on ${validatedLoginUrl} did not complete.`,
+        `Browser login on ${validatedLoginUrl} did not complete.`,
       )
     }
 
@@ -622,7 +314,7 @@ export async function oidcLoginStrategy(
     if (!cookieRecords.length && !bearerToken) {
       throw new PersonaAuthError(
         'INVALID_CREDENTIALS',
-        `OIDC login on ${validatedLoginUrl} produced no session cookies or Bearer JWT for allowlisted origins.`,
+        `Browser login on ${validatedLoginUrl} produced no session cookies or Bearer JWT for allowlisted origins.`,
       )
     }
 
@@ -632,7 +324,7 @@ export async function oidcLoginStrategy(
       session = {
         headerType: 'bearer',
         value: bearerToken,
-        adapterUsed: 'form',
+        adapterUsed: 'browser_session',
         ...(claims?.exp ? { expiresAt: claims.exp * 1000 } : {}),
         scrubTokens: [bearerToken, ...storageTokens, ...interceptedBearer],
       }
@@ -647,7 +339,7 @@ export async function oidcLoginStrategy(
         allowlist: persona.originAllowlist,
         fallbackOrigin: loginTarget.url.origin,
       })
-      session = { ...imported.session, adapterUsed: 'form' }
+      session = { ...imported.session, adapterUsed: 'browser_session' }
       if (bearerToken)
         session.scrubTokens = [
           ...new Set([
@@ -663,7 +355,7 @@ export async function oidcLoginStrategy(
     return {
       personaId: persona.id,
       handle: persona.handle,
-      adapterUsed: 'form',
+      adapterUsed: 'browser_session',
       headerType: session.headerType,
       ...(claims?.exp ? { expiresAt: claims.exp * 1000 } : {}),
       session,

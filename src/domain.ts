@@ -820,8 +820,37 @@ export const personaHandle = z.string().trim().regex(/^[a-z0-9][a-z0-9_-]{0,47}$
 export const personaAuthKinds = ['login', 'cookie', 'bearer', 'header'] as const
 export type PersonaAuthKind = typeof personaAuthKinds[number]
 
-export const personaLoginAdapters = ['auto', 'clerk', 'clerk_client', 'supabase', 'json', 'form'] as const
+/**
+ * The three universal persona login adapters: `browser_session` (headless-Chromium login, or a captured browser
+ * session), `json` (headless JSON API login), and `imported` (operator-imported cookie/token custody).
+ */
+export const personaLoginAdapters = ['browser_session', 'json', 'imported'] as const
 export type PersonaLoginAdapter = typeof personaLoginAdapters[number]
+
+/** Login session refresh cadence bounds (seconds): operator config and credential-derived (`exp`) cadences alike. */
+export const personaRefreshIntervalSec = Object.freeze({ min: 10, max: 3600 })
+
+/** Persisted pre-universal adapter ids and the universal adapter each one maps onto (read-time migration). */
+const legacyPersonaLoginAdapters: Readonly<Record<string, PersonaLoginAdapter>> = Object.freeze({
+  auto: 'browser_session',
+  form: 'browser_session',
+  oidc: 'browser_session',
+  clerk: 'browser_session',
+  supabase: 'browser_session',
+  clerk_client: 'imported',
+})
+
+/**
+ * Deterministic adapter migration: a universal id passes through, a persisted legacy id maps onto its universal
+ * adapter, an absent id is `browser_session`, and anything else is `null` (callers fail closed).
+ */
+export function canonicalPersonaLoginAdapter(raw: unknown): PersonaLoginAdapter | null {
+  if (raw === undefined || raw === null) return 'browser_session'
+  if (typeof raw !== 'string') return null
+  const universal = personaLoginAdapters.find(adapter => adapter === raw)
+  if (universal) return universal
+  return Object.hasOwn(legacyPersonaLoginAdapters, raw) ? legacyPersonaLoginAdapters[raw] ?? null : null
+}
 
 const personaLoginUrl = z.string().trim().max(500).transform((input, ctx) => {
   if (!input) return undefined
@@ -838,13 +867,13 @@ const personaLoginUrl = z.string().trim().max(500).transform((input, ctx) => {
 })
 
 export const personaLoginConfigSchema = z.object({
-  adapter: z.enum(personaLoginAdapters).default('auto'),
+  adapter: z.preprocess(raw => canonicalPersonaLoginAdapter(raw) ?? raw, z.enum(personaLoginAdapters)),
   email: z.string().trim().max(320).transform(v => v || undefined).optional(),
   loginUrl: personaLoginUrl.optional(),
   emailField: z.string().trim().min(1).max(64).optional(),
   passwordField: z.string().trim().min(1).max(64).optional(),
   tokenJsonPath: z.string().trim().min(1).max(160).optional(),
-  refreshIntervalSec: z.number().int().min(10).max(3600).optional(),
+  refreshIntervalSec: z.number().int().min(personaRefreshIntervalSec.min).max(personaRefreshIntervalSec.max).optional(),
   // Optional public client key (e.g. Supabase anon/publishable key) or custom auth headers.
   apikey: z.string().trim().min(1).max(2048).optional(),
   apiKey: z.string().trim().min(1).max(2048).optional(),
@@ -864,7 +893,7 @@ export const personaLoginConfigSchema = z.object({
   // the email/password fields always win and can never be overridden by these.
   extraBodyFields: z.record(z.string().trim().min(1).max(64), z.string().trim().max(512)).optional(),
 }).superRefine((val, ctx) => {
-  if (val.adapter !== 'clerk_client' && !val.email) {
+  if (val.adapter !== 'imported' && !val.email) {
     ctx.addIssue({
       code: 'custom',
       path: ['email'],
@@ -900,11 +929,11 @@ export const createPersona = z.object({
         path: ['loginConfig'],
         message: 'Email and login configuration are required for Email + Password personas.',
       })
-    } else if (val.loginConfig.adapter === 'clerk_client' && !val.secret.trim()) {
+    } else if (val.loginConfig.adapter === 'imported' && !val.secret.trim()) {
       ctx.addIssue({
         code: 'custom',
         path: ['secret'],
-        message: 'Clerk __client cookie value is required.',
+        message: 'Imported cookie or token value is required.',
       })
     }
   } else if (!val.secret.trim()) {

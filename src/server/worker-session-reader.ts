@@ -9,7 +9,7 @@ import { mountedRepoReaderPort } from './core/ports/storage-boundary-ports.ts'
 import { safeJsonParse } from './core/ports/store-primitives.ts'
 import { globalKillSwitch, KillSwitchTrippedError } from './kill-switch.ts'
 import type { GlobalKillSwitch } from './kill-switch.ts'
-import { detectSessionExpiry, PersonaAuthManager } from './boundary/auth/persona-auth.ts'
+import { describeLoginAdapter, detectSessionExpiry, PersonaAuthManager } from './boundary/auth/persona-auth.ts'
 import { calibrationForRequest, normalizeVerifyPath } from './boundary/auth/session-liveness.ts'
 import { personaSecrets, refreshPersonaSession, resolveRunPersonas } from './boundary/custody/vault.ts'
 import { loadKeyring, requireRedactionKeyring } from './core/result/stage-result.ts'
@@ -531,19 +531,10 @@ export async function testPersonaAuth(
       const authManager = personaAuth ?? new PersonaAuthManager({ killSwitch: ks })
       try {
         ks.assertAllowed(tenantId)
+        const custodyBefore = authManager.custodyTelemetry()
         const authRes = await authManager.authenticatePersona(storage, project.id, persona.id, ksBound.signal)
         refreshPersonaSession(persona)
-        if (authRes.adapterUsed === 'clerk') {
-          loginAdapterHint = `Clerk (auto-refresh ${authRes.refreshIntervalSec ?? 35}s)`
-        } else if (authRes.adapterUsed === 'supabase') {
-          loginAdapterHint = 'Supabase Auth'
-        } else if (authRes.adapterUsed === 'json') {
-          loginAdapterHint = 'JSON API'
-        } else if (authRes.adapterUsed === 'browser_session') {
-          loginAdapterHint = 'Browser Session'
-        } else {
-          loginAdapterHint = 'Browser Form'
-        }
+        loginAdapterHint = describeLoginAdapter(authRes.adapterUsed, custodyBefore, authManager.custodyTelemetry())
       } catch (err) {
         if (err instanceof KillSwitchTrippedError) throw err
         if (ks.isActive(tenantId)) ks.assertAllowed(tenantId)

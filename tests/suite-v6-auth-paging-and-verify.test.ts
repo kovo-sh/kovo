@@ -106,7 +106,7 @@ describe('v6-auth', () => {
   const bundleSession: MintedPersonaSession = {
     headerType: 'cookie',
     value: 'app_sid=app-cookie-value-1234567890',
-    adapterUsed: 'form',
+    adapterUsed: 'browser_session',
     bundle: {
       v: 2,
       cookies: [
@@ -161,7 +161,7 @@ describe('v6-auth', () => {
     overrides: {
       handle?: string
       origins?: string[]
-      adapter?: 'form' | 'auto'
+      adapter?: 'browser_session' | 'json'
       loginUrl?: string
       email?: string
       loginExtra?: Record<string, unknown>
@@ -182,7 +182,7 @@ describe('v6-auth', () => {
       originAllowlist: origins,
       authKind: 'login',
       loginConfig: {
-        adapter: overrides.adapter ?? 'form',
+        adapter: overrides.adapter ?? 'browser_session',
         email: overrides.email ?? 'bundle@example.com',
         ...(overrides.loginUrl ? { loginUrl: overrides.loginUrl } : {}),
         ...(overrides.loginExtra ?? {}),
@@ -211,7 +211,10 @@ describe('v6-auth', () => {
     otp?: boolean
     captchaWidget?: boolean
     captchaAfterSubmit?: boolean
+    /** SSO hand-off page: only an SSO link renders until it is clicked, then the IdP credential form appears. */
     ssoButton?: boolean
+    /** A page that renders neither a credential input nor an SSO link. */
+    noCredentialInputs?: boolean
   }
 
   function makeInteractiveBrowser(options: MockBrowserOptions): {
@@ -224,20 +227,25 @@ describe('v6-auth', () => {
       headers?: Record<string, string>
     }) => Promise<'aborted' | 'continued' | 'fulfilled'>
     gotoUrls: string[]
+    ssoClicked: () => boolean
   } {
     const filled: Array<{ selector: string; value: string }> = []
     const gotoUrls: string[] = []
     let routeHandler: ((route: any) => Promise<void> | void) | undefined
     let phase: 'initial' | 'submitted' = 'initial'
     let otpDone = false
+    let ssoClicked = false
+    // The credential form renders (after any SSO hand-off) until a submit navigates away from it.
+    const credentialFormRendered = () =>
+      !options.noCredentialInputs && (!options.ssoButton || ssoClicked) && phase === 'initial'
     let currentUrl = options.finalUrl
 
     const svgSelectors = (selector: string) => ({
       count: async () => {
         if (selector.includes('one-time-code')) return options.otp && phase === 'submitted' && !otpDone ? 1 : 0
-        if (selector.includes('password')) return 1
-        if (selector.includes('type="email"') || selector.includes('identifier')) return 1
-        if (selector.includes('data-kovo-sso')) return options.ssoButton ? 1 : 0
+        if (selector.includes('password')) return credentialFormRendered() ? 1 : 0
+        if (selector.includes('type="email"') || selector.includes('identifier')) return credentialFormRendered() ? 1 : 0
+        if (selector.includes('data-kovo-sso')) return options.ssoButton && !ssoClicked ? 1 : 0
         if (selector.includes('button[type="submit"]')) return 1
         return 0
       },
@@ -247,6 +255,7 @@ describe('v6-auth', () => {
         if (selector.includes('one-time-code')) otpDone = true
       },
       click: async () => {
+        if (selector.includes('data-kovo-sso')) ssoClicked = true
         if (selector.includes('type="submit"')) {
           phase = 'submitted'
           currentUrl = options.finalUrl
@@ -296,6 +305,7 @@ describe('v6-auth', () => {
       },
       filled,
       gotoUrls,
+      ssoClicked: () => ssoClicked,
       route: async request => {
         if (!routeHandler) return 'fulfilled'
         let decision: 'aborted' | 'continued' | 'fulfilled' = 'fulfilled'
@@ -368,7 +378,7 @@ describe('v6-auth', () => {
     legacyResolved.session = {
       headerType: 'cookie',
       value: 'legacy=abc1234567890',
-      adapterUsed: 'form',
+      adapterUsed: 'browser_session',
     }
     assert.deepEqual(buildPersonaHeader(legacyResolved, appOrigin), { Cookie: 'legacy=abc1234567890' })
   })
@@ -463,12 +473,12 @@ describe('v6-auth', () => {
     t.after(() => [a, b, c].forEach(clone => clone.dispose()))
   })
 
-  test('OIDC login traverses only allowlisted authOrigins, captures HttpOnly cookies + storage, and accepts TOTP', async t => {
+  test('browser SSO login traverses only allowlisted authOrigins, captures HttpOnly cookies + storage, and accepts TOTP', async t => {
     const storage = makeStorage(t)
     const { projectId, persona } = makeLoginPersona(storage, {
       origins: [appOrigin, idpOrigin],
       loginUrl: `${idpOrigin}/oauth2/authorize?client_id=kovo`,
-      adapter: 'auto',
+      adapter: 'browser_session',
       email: 'sso@example.com',
       loginExtra: { authOrigins: ['https://evil.example.net'], totpSeed: 'JBSWY3DPEHPK3PXP' },
     })
@@ -486,10 +496,8 @@ describe('v6-auth', () => {
     const manager = new PersonaAuthManager({
       launchBrowser: async () => mock.browser,
       resolveHost: async host => (host === 'evil.example.net' ? [] : ['93.184.216.34']),
-      // Hermetic: the auto-adapter's provider inspection must never dial a real public address.
-      // The canonical egress path stays in place; only the network dial is replaced by an immediate
-      // unreachable-target failure (the gateway has no connect-phase deadline, so a real dial to a
-      // blackholed address hangs past the test timeout).
+      // Hermetic: the browser login never needs a fetch-egress dial; should one happen it fails immediately
+      // instead of dialing a real public address (the gateway has no connect-phase deadline).
       egressBoundary: createEgressBoundary({
         fetch: async () => {
           throw new TypeError('fetch failed: target unreachable (hermetic test)')
@@ -503,7 +511,8 @@ describe('v6-auth', () => {
     // Runtime authOrigins outside the existing allowlist are ignored by the traversal guard.
     const result = await manager.authenticatePersona(storage, projectId, persona.id)
     assert.equal(result.headerType, 'cookie')
-    assert.equal(result.adapterUsed, 'form')
+    assert.equal(result.adapterUsed, 'browser_session')
+    assert.equal(mock.ssoClicked(), true, 'a page without credential inputs hands off through its SSO link')
 
     // TOTP was generated from the seed (allow adjacent windows for clock rollover).
     const otpFill = mock.filled.find(entry => entry.selector.includes('one-time-code'))
@@ -621,7 +630,8 @@ describe('v6-auth', () => {
     // 1. Script-tag-only page: login succeeds.
     {
       const storage = makeStorage(t)
-      const { projectId, persona } = makeLoginPersona(storage, { handle: 'bundle_user', origins: [appOrigin], loginUrl: `${appOrigin}/login`, adapter: 'form' })
+      const loginUrl = `${appOrigin}/login`
+      const { projectId, persona } = makeLoginPersona(storage, { handle: 'bundle_user', origins: [appOrigin], loginUrl })
       const mock = makeInteractiveBrowser({
         finalUrl: `${appOrigin}/dashboard`,
         cookies: [{ name: 'sid', value: 'script-only-cookie-value-123456', domain: 'app.example.com', path: '/' }],
@@ -635,7 +645,7 @@ describe('v6-auth', () => {
     // 2. Rendered challenge widget: aborts before any interaction.
     {
       const storage = makeStorage(t)
-      const { projectId, persona } = makeLoginPersona(storage, { origins: [appOrigin], loginUrl: `${appOrigin}/login`, adapter: 'form' })
+      const { projectId, persona } = makeLoginPersona(storage, { origins: [appOrigin], loginUrl: `${appOrigin}/login` })
       const mock = makeInteractiveBrowser({ finalUrl: `${appOrigin}/login`, captchaWidget: true })
       const manager = new PersonaAuthManager({ launchBrowser: async () => mock.browser })
       await assert.rejects(
@@ -645,13 +655,13 @@ describe('v6-auth', () => {
       assert.equal(mock.filled.length, 0, 'must never type credentials into a challenge page')
     }
 
-    // 3. Enterprise OIDC: credentials submitted, then the challenge blocks the session.
+    // 3. Cross-origin IdP login: credentials submitted, then the challenge blocks the session.
     {
       const storage = makeStorage(t)
       const { projectId, persona } = makeLoginPersona(storage, {
         origins: [appOrigin, idpOrigin],
         loginUrl: `${idpOrigin}/oauth2/authorize`,
-        adapter: 'auto',
+        adapter: 'browser_session',
       })
       const mock = makeInteractiveBrowser({
         finalUrl: `${appOrigin}/dashboard`,
@@ -664,6 +674,39 @@ describe('v6-auth', () => {
         (err: unknown) => err instanceof PersonaAuthError && err.code === 'CAPTCHA_DETECTED',
       )
       assert.ok(mock.filled.some(entry => entry.value === 'bundle@example.com'))
+    }
+  })
+
+  test('browser login defaults to <targetOrigin>/login, keeps a credential form over SSO, fails closed without inputs', async t => {
+    // 1. No loginUrl: the login page is <targetOrigin>/login; a rendered credential form wins over an SSO link.
+    {
+      const storage = makeStorage(t)
+      const { projectId, persona } = makeLoginPersona(storage, { origins: [appOrigin] })
+      const mock = makeInteractiveBrowser({
+        finalUrl: `${appOrigin}/dashboard`,
+        cookies: [{ name: 'sid', value: 'default-login-cookie-value-123456', domain: 'app.example.com', path: '/' }],
+      })
+      const manager = new PersonaAuthManager({ launchBrowser: async () => mock.browser, resolveHost: async () => ['93.184.216.34'] })
+      const result = await manager.authenticatePersona(storage, projectId, persona.id)
+      assert.equal(result.adapterUsed, 'browser_session')
+      assert.deepEqual(mock.gotoUrls, [`${appOrigin}/login`])
+      assert.equal(mock.ssoClicked(), false)
+      assert.ok(mock.filled.some(entry => entry.value === 'bundle@example.com'))
+      assert.ok(mock.filled.some(entry => entry.value === 'V6BundlePassword!42'))
+    }
+
+    // 2. Neither a credential input nor an SSO link: AUTH_FAILED before any credential is typed.
+    {
+      const storage = makeStorage(t)
+      const { projectId, persona } = makeLoginPersona(storage, { origins: [appOrigin], loginUrl: `${appOrigin}/signin` })
+      const mock = makeInteractiveBrowser({ finalUrl: `${appOrigin}/signin`, noCredentialInputs: true })
+      const manager = new PersonaAuthManager({ launchBrowser: async () => mock.browser, resolveHost: async () => ['93.184.216.34'] })
+      await assert.rejects(
+        manager.authenticatePersona(storage, projectId, persona.id),
+        (err: unknown) => err instanceof PersonaAuthError && err.code === 'AUTH_FAILED'
+          && /Could not locate an email\/username or password input/.test(err.message),
+      )
+      assert.equal(mock.filled.length, 0, 'no credential is typed into a page without credential inputs')
     }
   })
 

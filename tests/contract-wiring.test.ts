@@ -358,8 +358,8 @@ test('Contract 4: removed duplicative UI controls have not crept back into compo
 
 test('Contract 5: every personaLoginAdapters entry has a live dispatch branch in src/server/persona-auth.ts', () => {
   // W1-A: `persona-auth.ts` moved to `boundary/auth/` (D3=A shim at the flat path) and dispatches through the
-  // `AuthAdapterRegistry`. The contract is unchanged: every explicit adapter resolves to a live
-  // `PersonaAuthManager.authenticate*()` strategy method.
+  // `AuthAdapterRegistry`. The persisted adapter id is canonicalized (legacy ids map onto the three universal
+  // adapters) and every universal adapter resolves to a live `PersonaAuthManager.authenticate*()` strategy method.
   const personaAuthRel = resolveCanonicalPath('src/server/persona-auth.ts', loadRepoMoveLedger(repoRoot))
   const { source: personaAuthSrc, sf: personaAuthSf } = parseTs(personaAuthRel)
 
@@ -372,37 +372,48 @@ test('Contract 5: every personaLoginAdapters entry has a live dispatch branch in
   const authBody = authMethod.body.getText(personaAuthSf)
 
   assert.ok(
-    authBody.includes("config.adapter === 'auto'"),
-    "persona-auth.ts authenticatePersona() must handle 'auto' adapter resolution",
+    authBody.includes('canonicalPersonaLoginAdapter(config.adapter)'),
+    'persona-auth.ts authenticatePersona() must canonicalize the persisted adapter id (legacy ids included)',
   )
   assert.ok(
-    authBody.includes('this.authAdapters.get(adapter)'),
+    authBody.includes('this.authAdapters.get(adapterId)'),
     'authenticatePersona() must dispatch the resolved adapter through the AuthAdapterRegistry',
   )
 
-  const explicitAdapters = personaLoginAdapters.filter(a => a !== 'auto')
-  const missingCases = explicitAdapters.filter(a => defaultAuthAdapterRegistry.get(a)?.requestKind !== 'credential')
+  assert.deepEqual(
+    [...defaultAuthAdapterRegistry.ids()].sort(),
+    [...personaLoginAdapters].sort(),
+    'defaultAuthAdapterRegistry must register exactly the universal personaLoginAdapters',
+  )
+  const missingCases = personaLoginAdapters.filter(a => defaultAuthAdapterRegistry.get(a) === undefined)
   assert.deepEqual(
     missingCases,
     [],
-    `personaLoginAdapters missing a credential adapter in defaultAuthAdapterRegistry: ${missingCases.join(', ')}`,
+    `personaLoginAdapters missing an adapter in defaultAuthAdapterRegistry: ${missingCases.join(', ')}`,
   )
 
+  // Host strategy bindings shaped `authenticateX: r => this.authenticateX(` or `authenticateX: (r, …) => this.authenticateX(`.
+  const hostBindings = new Set(
+    [...personaAuthSrc.matchAll(/(authenticate\w+): \(?r\b[^=]*=>\s*this\.(authenticate\w+)\(/g)]
+      .filter(m => m[1] === m[2])
+      .map(m => m[1]!),
+  )
   const adaptersRel = posix.join(posix.dirname(personaAuthRel), 'adapters')
   const adapterSources = readdirSync(join(repoRoot, adaptersRel)).filter(f => f.endsWith('.ts')).map(f => readRepoFile(posix.join(adaptersRel, f)))
-  for (const adapter of explicitAdapters) {
+  for (const adapter of personaLoginAdapters) {
     const adapterSrc = adapterSources.find(src => src.includes(`id: '${adapter}',`))
     assert.ok(adapterSrc, `adapter '${adapter}' must live in its own src/server/boundary/auth/adapters/*.ts file`)
-    const match = /context\.host\.(authenticate\w+)\(/.exec(adapterSrc)
-    assert.ok(match, `adapter '${adapter}' must dispatch to a context.host.authenticate*() strategy`)
-    const methodName = match[1]
-    assert.ok(
-      personaAuthSrc.includes(`${methodName}: r => this.${methodName}(`),
-      `PersonaAuthManager must bind host strategy ${methodName}() to this.${methodName}()`,
-    )
-    assert.ok(
-      personaAuthSrc.includes(`async ${methodName}(`),
-      `Dispatched method ${methodName}() for adapter '${adapter}' must exist on PersonaAuthManager`,
-    )
+    const methodNames = [...adapterSrc.matchAll(/context\.host\.(authenticate\w+)\(/g)].map(m => m[1]!)
+    assert.ok(methodNames.length > 0, `adapter '${adapter}' must dispatch to a context.host.authenticate*() strategy`)
+    for (const methodName of methodNames) {
+      assert.ok(
+        hostBindings.has(methodName),
+        `PersonaAuthManager must bind host strategy ${methodName}() to this.${methodName}()`,
+      )
+      assert.ok(
+        personaAuthSrc.includes(`async ${methodName}(`),
+        `Dispatched method ${methodName}() for adapter '${adapter}' must exist on PersonaAuthManager`,
+      )
+    }
   }
 })
