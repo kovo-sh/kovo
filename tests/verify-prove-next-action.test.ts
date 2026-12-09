@@ -1,7 +1,7 @@
 /**
  * Next.js App Router Server Action verification seams (non-kernel): `prove.accessBoundary` / `prove.persistedMutation`
  * Flight request framing + Flight readback decoding (incl. non-empty -> empty deletion, 0 FP on an unchanged clean
- * twin), live Server Actions on the protocol surface, and on-demand role premises bound to
+ * twin), and on-demand role premises bound to
  * `POST <page>#next-action:<id>` through Phase-0 live Server Actions.
  */
 import { describe, it } from 'node:test'
@@ -9,8 +9,6 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { buildExploreProtocolSurface } from '../src/server/engine/app-knowledge-unit-dossier.ts'
-import type { GridRoute } from '../src/server/engine/proxy-grid.ts'
 import { autoResolvedRolePremises } from '../src/server/engine/tools/verify-finding-premises.ts'
 import {
   handleProveAccessBoundary,
@@ -235,35 +233,6 @@ describe('handleProvePersistedMutation decodes Flight readbacks', () => {
     )) as { delta: { collectionPath?: string }; missingEvidence: string[] }
     assert.equal(out.delta.collectionPath, undefined)
     assert.ok(!out.missingEvidence.includes('delete_readback'))
-  })
-})
-
-describe('protocol surface carries live Server Actions', () => {
-  const routes: GridRoute[] = [
-    {
-      routeKey: `GET ${ORIGIN}/`,
-      origin: ORIGIN,
-      method: 'GET',
-      pathTemplate: '/',
-      authSchemes: [],
-      isMutation: false,
-      isAuthInfra: false,
-      authoritative: true,
-    },
-  ]
-  const serverActions = [
-    { origin: ORIGIN, actionId: ACTION_ID, exportName: 'deleteSurveyAction', pageRoute: PAGE },
-  ]
-
-  it('buildExploreProtocolSurface lists the live action by id, export name, and page', () => {
-    const surface = buildExploreProtocolSurface({ routes, serverActions })
-    const action = surface.serverActions?.find(a => a.actionId === ACTION_ID)
-    assert.deepEqual(action, {
-      actionId: ACTION_ID,
-      origin: ORIGIN,
-      exportName: 'deleteSurveyAction',
-      page: PAGE,
-    })
   })
 })
 

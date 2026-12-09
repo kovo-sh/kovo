@@ -7,7 +7,7 @@
  *   - `email` — the 32-hex secret as the local part of a reserved `.invalid` (RFC 6761, never deliverable) domain;
  *   - `uuid`  — the secret laid out as an RFC 9562 v4 UUID (the version + variant nibbles fix 6 bits: 122 random).
  * Formatted mints are self-substituting (handle === plaintext) and carry no kernel seed prefix, so tenancy settlement
- * binds them only as host-observed object ids, never as `victim_seed` ledger entries.
+ * binds them only as explicit `victim_baseline_id` host mints (`formattedVictimBinding`), never as `victim_seed` entries.
  */
 import { kovoMintUsage, ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 

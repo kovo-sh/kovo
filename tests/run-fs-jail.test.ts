@@ -47,6 +47,7 @@ import type {
 import type { GcLivenessSnapshot } from '../src/server/storage/repos/evidence-pins.ts'
 import { sweepOrphansWithSnapshot } from '../src/server/storage/storage-maintenance-orphans.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 
 const RUN_A = 'run_alpha_0001'
 const RUN_B = 'run_bravo_0002'
@@ -375,20 +376,19 @@ describe('run scratch producer -> run-file viewer loopback', () => {
       runScratchDir: resolveRunScratchRoot(dataDir, RUN_C, {}),
       allowedOrigins: ['http://app.test'],
       llm,
-      personas: [{ id: 'alice', authenticated: true }],
+      personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
       broker: {
         send: async () => ({ status: 200, headers: {}, body: '{}' }),
         factLogCount: () => 0,
       },
-      kernel: {
-        runProofScript: async () => ({ confirmed: false }) as never,
+      kernel: testKernelPort({
         prove: async input => ({
           confirmed: false,
           oracle: input.oracle,
           reasonCode: 'insufficient_evidence',
         }),
         listOracles: () => ['bola'],
-      },
+      }),
       vault: { listTemplates: () => [], roleDenialCount: () => 0 },
       browser: { navigate: async () => ({ status: 200 }) },
       repo: {

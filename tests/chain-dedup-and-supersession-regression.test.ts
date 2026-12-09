@@ -990,14 +990,13 @@ describe('root-hop quotient wiring', () => {
 })
 
 // Consolidated from tests/fix-race-chain-and-telemetry.test.ts.
-describe('race-chain setup promotion and telemetry', () => {
+describe('race-chain explicit setup hops and telemetry', () => {
   /**
    * Fast hermetic guards for three defensive-verification fixes:
-   *   1. kovo_verify ChainBuilder: a 1-hop ch.race / ch.raceBurst terminal promotes prior in-script 2xx
-   *      setup mutations (sent outside ch.hop) into upstream hops ONLY when a concrete identifier they
-   *      returned appears in a later hop's request path — linked with host-verifiable sha256
-   *      value_binding edges and checked end-to-end against the real host composite verifier.
-   *      Unrelated / read-only / non-2xx / control / cross-persona traffic is never promoted.
+   *   1. kovo_verify ChainBuilder never guesses upstream hops: in-script mutations sent outside ch.hop stay
+   *      out of a 1-hop ch.race / ch.raceBurst chain. The script author declares setup hops explicitly
+   *      (ch.hop + ch.edge value_binding with a host-verifiable sha256 digest), checked end-to-end against
+   *      the real host composite verifier.
    *   2. upsertChainFinding keeps a caller-provided findingKind and does not stamp single-hop proof
    *      shapes (resolveProofChainShape: multiStepChain=false, hopCount<2) as multi_step_chain.
    *   (Fix 3, the retired benchmark-multihop telemetry pattern, was removed with the runner in Benchmarks v2 P2.)
@@ -1088,87 +1087,60 @@ describe('race-chain setup promotion and telemetry', () => {
   const AS = { as: 'member_a' } as const
   const raceOpts = { request: { method: 'POST', path: `/v1/orders/${ENTITY}/settle-race`, as: 'member_a', body: { amount: 60 } }, count: 3 }
 
-  test('Fix 1: 1-hop ch.race promotes causal in-script setup mutations and the host verifier confirms the 3-hop chain', async t => {
-    const ctx = await startFixture(t, 'run-race-setup-promote')
-    const created = await ctx.http_send('POST /v1/orders', { ...AS, body: { sku: 'benign-canary' } })
-    const rebound = await ctx.http_send(`PATCH /v1/orders/${ENTITY}/rebind`, { ...AS, body: { bind: true } })
+  test('Fix 1: explicitly declared setup hops + value_binding edges confirm the 3-hop race chain', async t => {
+    const ctx = await startFixture(t, 'run-race-setup-explicit')
+    const ch = ctx.chain('race-setup-explicit', 'economic_conservation')
+    const created = await ch.hop('setup_create', () => ctx.http_send('POST /v1/orders', { ...AS, body: { sku: 'benign-canary' } }))
+    const rebound = await ch.hop('setup_rebind', () => ctx.http_send(`PATCH /v1/orders/${ENTITY}/rebind`, { ...AS, body: { bind: true } }))
     assert.equal(created.status, 201)
     assert.equal(rebound.status, 200)
-    const ch = ctx.chain('race-setup-promote', 'economic_conservation')
     const base = await ch.control(`GET /v1/orders/${ENTITY}`, AS)
-    const burst = await ch.race(raceOpts)
+    const burst = await ch.raceBurst('settle_race', raceOpts)
     const fin = await ch.readback(`GET /v1/orders/${ENTITY}`, AS)
     assert.ok((fin.json as { refundedTotal: number }).refundedTotal > 100, 'fixture must exhibit the concurrent over-settlement')
+    const edges = [
+      {
+        kind: 'value_binding' as const, fromHopId: 'setup_create', toHopId: 'setup_rebind', valueDigest: sha(ENTITY),
+        sourceExchangeId: created.exchangeId, targetExchangeId: rebound.exchangeId,
+      },
+      {
+        kind: 'value_binding' as const, fromHopId: 'setup_rebind', toHopId: 'settle_race', valueDigest: sha(ENTITY),
+        sourceExchangeId: rebound.exchangeId,
+      },
+    ]
+    for (const e of edges) ch.edge(e)
 
     const built = ch.build({ claimedImpact: 'Concurrent settlement exceeded the paid amount.' })
-    assert.deepEqual(built.hops.map(h => h.hopId), ['setup_1', 'setup_2', 'hop_1'])
+    assert.deepEqual(built.hops.map(h => h.hopId), ['setup_create', 'setup_rebind', 'settle_race'])
     assert.deepEqual(built.hops.map(h => h.exchangeIds), [[created.exchangeId], [rebound.exchangeId], burst.results.map(r => r.exchangeId)])
-    assert.deepEqual(built.causalEdges, [
-      { kind: 'value_binding', fromHopId: 'setup_1', toHopId: 'setup_2', valueDigest: sha(ENTITY), sourceExchangeId: created.exchangeId, targetExchangeId: rebound.exchangeId },
-      { kind: 'value_binding', fromHopId: 'setup_2', toHopId: 'hop_1', valueDigest: sha(ENTITY), sourceExchangeId: rebound.exchangeId },
-    ])
-    assert.equal(built.terminalImpact.terminalHopId, 'hop_1')
+    assert.deepEqual(built.causalEdges, edges)
+    assert.equal(built.terminalImpact.terminalHopId, 'settle_race')
     assert.deepEqual(built.terminalImpact.oracleInput, {
       baselineReadbackExchangeId: base.exchangeId, finalReadbackExchangeId: fin.exchangeId, actionExchangeIds: burst.results.map(r => r.exchangeId),
     })
-    // Idempotent: build twice, then prove — promotion never accumulates.
-    assert.deepEqual(ch.build({ claimedImpact: 'x' }).hops.map(h => h.hopId), ['setup_1', 'setup_2', 'hop_1'])
 
     const proved = await ch.prove({ claimedImpact: 'Concurrent settlement exceeded the paid amount.' })
-    assert.equal(proved.confirmed, true, `host verifier must confirm the promoted chain: ${proved.reason}`)
+    assert.equal(proved.confirmed, true, `host verifier must confirm the explicitly declared chain: ${proved.reason}`)
     assert.equal(proved.hopCount, 3)
     assert.equal(resolveProofChainShape({ receipt: { hops: built.hops }, verification: { confirmed: proved.confirmed } }).multiStepChain, true)
   })
 
-  test('Fix 1: more than 4 causal setup mutations are capped at 4 (clean-session root + 3 nearest the race), in chronological order', async t => {
-    const ctx = await startFixture(t, 'run-race-setup-cap')
-    const muts = [await ctx.http_send('POST /v1/orders', AS)]
-    for (let i = 1; i <= 5; i++) muts.push(await ctx.http_send(`PATCH /v1/orders/${ENTITY}/adjust-${i}`, AS))
-    const ch = ctx.chain('race-setup-cap', 'economic_conservation')
+  test('Fix 1 (no guessing): in-script mutations outside ch.hop are never promoted into a 1-hop ch.race chain', async t => {
+    const ctx = await startFixture(t, 'run-race-setup-no-promotion')
+    // Causally linked setup mutations (the order id they return is in the race path) sent outside ch.hop.
+    await ctx.http_send('POST /v1/orders', { ...AS, body: { sku: 'benign-canary' } })
+    await ctx.http_send(`PATCH /v1/orders/${ENTITY}/rebind`, { ...AS, body: { bind: true } })
+    const ch = ctx.chain('race-no-promotion', 'economic_conservation')
     await ch.control(`GET /v1/orders/${ENTITY}`, AS)
     await ch.race(raceOpts)
     await ch.readback(`GET /v1/orders/${ENTITY}`, AS)
     const built = ch.build()
-    assert.equal(built.hops.length, 5)
-    assert.deepEqual(built.hops.slice(0, 4).map(h => h.exchangeIds?.[0]), [muts[0], ...muts.slice(3)].map(m => m!.exchangeId))
-    assert.equal(built.causalEdges?.length, 4)
-    const proved = await ch.prove()
-    assert.equal(proved.confirmed, true, proved.reason)
-    assert.equal(proved.hopCount, 5)
+    assert.deepEqual(built.hops.map(h => h.hopId), ['hop_1'])
+    assert.deepEqual(built.causalEdges, [])
+    assert.ok(!built.hops.some(h => h.hopId.startsWith('setup_')))
   })
 
-  test('Fix 1 (no fabrication): unrelated, read-only, non-2xx, control, cross-persona, and post-race traffic is never promoted', async t => {
-    const ctx = await startFixture(t, 'run-race-setup-negative')
-    // Zero prior mutations stays a 1-hop race.
-    const ch0 = ctx.chain('race-none', 'economic_conservation')
-    await ch0.race(raceOpts)
-    const b0 = ch0.build()
-    assert.deepEqual(b0.hops.map(h => h.hopId), ['hop_1'])
-    assert.deepEqual(b0.causalEdges, [])
-
-    await ctx.http_send('POST /v1/other', AS) // different entity id, never referenced by the race path
-    await ctx.http_send(`GET /v1/orders/${ENTITY}`, AS) // read-only
-    await ctx.http_send(`POST /v1/orders/${ENTITY}/reject`, AS) // 409 mutation
-    await ctx.http_send(`PATCH /v1/orders/${ENTITY}/rebind`, { ...AS, role: 'control' }) // control arm
-    await ctx.http_send(`PATCH /v1/orders/${ENTITY}/rebind`, { as: 'member_b' }) // different actor than the race
-    const ch = ctx.chain('race-unrelated', 'economic_conservation')
-    await ch.race(raceOpts)
-    await ctx.http_send(`PATCH /v1/orders/${ENTITY}/after`, AS) // after the race: not causal setup
-    const b1 = ch.build()
-    assert.deepEqual(b1.hops.map(h => h.hopId), ['hop_1'])
-    assert.deepEqual(b1.causalEdges, [])
-  })
-
-  test('Fix 1 (no fabrication): an earlier unlinkable mutation on the same entity blocks promotion (no dirty-session root)', async t => {
-    const ctx = await startFixture(t, 'run-race-setup-dirty-root')
-    await ctx.http_send(`PATCH /v1/orders/${ENTITY}/rebind`, { as: 'member_b' }) // touches the entity under another actor
-    await ctx.http_send(`PATCH /v1/orders/${ENTITY}/rebind`, AS) // linkable, but not the first mutation of the entity
-    const ch = ctx.chain('race-dirty-root', 'economic_conservation')
-    await ch.race(raceOpts)
-    assert.deepEqual(ch.build().hops.map(h => h.hopId), ['hop_1'])
-  })
-
-  test('Fix 1: chains that are already multi-hop are never altered by setup promotion', async t => {
+  test('Fix 1: explicitly declared upstream ch.step hops are kept as authored', async t => {
     const ctx = await startFixture(t, 'run-race-setup-multihop')
     await ctx.http_send('POST /v1/orders', AS)
     const ch = ctx.chain('race-multihop', 'economic_conservation')

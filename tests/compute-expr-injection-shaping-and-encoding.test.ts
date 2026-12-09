@@ -20,7 +20,7 @@ import type {
   WorkerSession,
   WorkerSessionOptions,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
-import { nonAuthzScriptUsageHint } from '../src/server/verify/compiler/non-authz-trace-verify.ts'
+import { nonAuthzFamilyScriptHint } from '../src/server/verify/compiler/non-authz-script-hints.ts'
 import { shapeInjectionArgs } from '../src/server/verify/inline/differential-arg-shaping.ts'
 import {
   canonicalizeExpressionPlaceholders,
@@ -278,7 +278,7 @@ async function runProof(twin: Twin, steps: ScriptStep) {
     const personas = personasFor(app.origin)
     const runId = `run-expr-shape-${twin}-${Math.random().toString(16).slice(2, 10)}`
     const results: RpcResult[] = []
-    const usageHint = nonAuthzScriptUsageHint('ssti')
+    const usageHint = nonAuthzFamilyScriptHint('compute_expr', 'ssti')
     const proof = await runAgentScriptProof({
       script: '// hermetic compute_expr shaping test',
       runtime: 'ts',
@@ -289,7 +289,7 @@ async function runProof(twin: Twin, steps: ScriptStep) {
       assignmentId: `asg-${runId}`,
       targetOrigins: [app.origin],
       signal: AbortSignal.timeout(20_000),
-      ...(usageHint ? { usageHint } : {}),
+      usageHint,
     })
     return { proof, results, seen: app.seen }
   } finally {

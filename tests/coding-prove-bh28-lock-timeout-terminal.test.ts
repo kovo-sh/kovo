@@ -309,7 +309,7 @@ describe('BH28 sandbox ergonomics', () => {
     const members = /script notes: members=([\w,]+)/.exec(out.hint ?? '')?.[1]?.split(',') ?? []
     assert.ok(members.indexOf('note') >= 0, `runtime members: ${members.join(',')}`)
     // Down-only: pre-existing members (774fccc9) not yet in the preamble. Shrink, never grow.
-    const knownUndocumented = new Set(['externalTraversal', 'ws'])
+    const knownUndocumented = new Set(['ws'])
     for (const m of members) {
       if (knownUndocumented.has(m)) continue
       assert.ok(

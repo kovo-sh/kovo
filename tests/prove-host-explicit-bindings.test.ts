@@ -202,7 +202,7 @@ describe('kovo.bind / kovo.adopt fail closed and drive the diagnostics', () => {
     assert.match(out.hint ?? '', /probe_already_denied: #2 \[probe\] HTTP 401/)
     assert.match(
       out.trace?.[0] ?? '',
-      /\[victimSetup\] POST \/api\/tasks -> 422 .*err:\{error="project_required"/,
+      /\[victimSetup\] POST \/api\/tasks -> 422 .*body:\{error="project_required"/,
     )
   })
 
@@ -337,14 +337,23 @@ describe('kovo.bind / kovo.adopt fail closed and drive the diagnostics', () => {
       actorPersona: 'org_b',
       actorTenant: 'tenant-b',
       credentialFingerprint: 'fp-b',
+      roleTag: 'probe',
     })
     const bound = adoptedVictimBinding(
       [created, reread, probe],
       [{ value: 'n-9f3c', exchangeId: 'create' }],
     )
     assert.equal(bound?.anchor.exchangeId, 'create')
-    assert.equal(bound?.probe.exchangeId, 'probe')
     assert.equal(bound?.ownerTenant, 'tenant-a')
+    const { roleTag: _untag, ...untagged } = probe
+    assert.equal(
+      adoptedVictimBinding(
+        [created, reread, untagged],
+        [{ value: 'n-9f3c', exchangeId: 'create' }],
+      ),
+      null,
+      'an untagged cross-tenant read never stands in for the probe',
+    )
     const sameTenant = adoptedVictimBinding(
       [created, { ...probe, actorTenant: 'tenant-a' }],
       [{ value: 'n-9f3c', exchangeId: 'create' }],
@@ -354,7 +363,13 @@ describe('kovo.bind / kovo.adopt fail closed and drive the diagnostics', () => {
 })
 
 describe('behavioral RBAC privilege order (no role-name cutoff)', () => {
-  const mk = (id: string, persona: string, seq: number): RecordedProveExchange => ({
+  const mk = (
+    id: string,
+    persona: string,
+    seq: number,
+    roleTag?: string,
+  ): RecordedProveExchange => ({
+    ...(roleTag ? { roleTag } : {}),
     exchangeId: id,
     seq,
     origin: 'http://o',
@@ -390,11 +405,15 @@ describe('behavioral RBAC privilege order (no role-name cutoff)', () => {
       memberAliveExchange: null,
     }) as unknown as LiveDynamicDenialWitness
 
-  /** Run settlement over `[first, second]` with a stub kernel; returns the selected probe / control ids. */
+  /**
+   * Run settlement over `[first, second]` (the second tagged `role: 'probe'` unless `untagged`) with a stub kernel;
+   * returns the selected probe / privileged-control ids.
+   */
   async function select(
     roles: Readonly<Record<string, string | null>>,
     order: readonly [string, string],
     witnesses: readonly LiveDynamicDenialWitness[] = [],
+    untagged = false,
   ) {
     const personas = Object.entries(roles).map(([id, role]) => ({ id, tenant: 'tenant-a', role }))
     let seen: IntraTenantRbacInput | null = null
@@ -415,11 +434,11 @@ describe('behavioral RBAC privilege order (no role-name cutoff)', () => {
         personas,
         personaInfoOf: p => personas.find(x => x.id === p) ?? { id: p, tenant: null, role: null },
         credentialFingerprintOf: p => `fp-${p}`,
-        getRoleDenialWitnesses: () => witnesses,
+        roleWitnesses: { kind: 'bound', witnesses: () => witnesses },
         ensureAnonControl: async () => undefined,
         guardAnchors: { kind: 'unavailable', reason: 'test_no_source_repo' },
       },
-      [mk('x1', order[0], 1), mk('x2', order[1], 2)],
+      [mk('x1', order[0], 1), mk('x2', order[1], 2, untagged ? undefined : 'probe')],
       { oracle: 'intra_tenant_rbac', script: '' },
       undefined,
       undefined,
@@ -440,9 +459,19 @@ describe('behavioral RBAC privilege order (no role-name cutoff)', () => {
   it('a same-tenant denial witness orders personas whose roles are not declared', async () => {
     const roles = { ops: 'operator', aud: 'auditor' }
     const none = await select(roles, ['ops', 'aud'])
-    assert.equal(none.reasonCode, 'missing_member_probe', 'no order => no probe guess')
+    assert.deepEqual(
+      [none.probe, none.control],
+      ['x2', null],
+      'no order => no privileged-control guess',
+    )
     const got = await select(roles, ['ops', 'aud'], [witness('ops', 'aud')])
     assert.deepEqual([got.probe, got.control], ['x2', 'x1'])
+  })
+
+  it('an untagged round never gets a host-picked probe, even when the role order is known', async () => {
+    const got = await select({ lead: 'editor', reader: 'viewer' }, ['lead', 'reader'], [], true)
+    assert.equal(got.reasonCode, 'missing_member_probe')
+    assert.equal(got.probe, null, 'the kernel is never called with a host-picked probe')
   })
 
   it('a witness contradicting the declared order never inverts it', async () => {

@@ -92,13 +92,3 @@ export function buildProveConsole(buffer: ProveConsoleBuffer): object {
       buffer.append(level, args)
   return Object.freeze({ log: at('log'), info: at('info'), warn: at('warn'), error: at('error') })
 }
-
-/** Append a round's console lines to a non-confirmed verdict hint (same channel as `kovo.note`). */
-export function withProveConsole(
-  hint: string | undefined,
-  label: string,
-  lines: readonly string[],
-): string | undefined {
-  if (lines.length === 0) return hint
-  return [hint, `console (${label}): ${lines.join(' ⏎ ')}`].filter(Boolean).join(' | ')
-}

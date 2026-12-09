@@ -1,14 +1,10 @@
 /**
  * Rejection fidelity for inline `query_differential` / `compute_expr` kernel custody (`ctx.prove.booleanDiff` /
- * `ctx.prove.injection`) and zero-exchange booleanDiff preflights.
+ * `ctx.prove.injection`).
  *
  * Failure class: a kernel custody rejection still emitted its claim, so the script settled as a generic
- * `oracle_failed` (`structural_diff` / `host_evaluated_expression`) and the kernel's exact reasonCode was erased; and
- * zero-exchange preflight rejections either leaked into later scripts (rejector missing from the drain set) or lost
- * their actionable hint behind `claims_missing` boilerplate.
- *   (a) a rejected custody verdict records no claim and Mode D settles with the EXACT kernel reasonCode + recovery hint;
- *   (b) every zero-exchange preflight rejector is drained once reported (zero stale-rejection leakage);
- *   (c) the drained preflight's actionable hint reaches the caller verbatim (never truncated).
+ * `oracle_failed` (`structural_diff` / `host_evaluated_expression`) and the kernel's exact reasonCode was erased.
+ * A rejected custody verdict records no claim and relays the EXACT kernel reasonCode as a code-shaped token.
  */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
@@ -25,28 +21,11 @@ import type {
   WorkerBackend,
   WorkerSession,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
-import { TranscriptStore } from '../src/server/verify-claims.ts'
-import {
-  adjudicateScriptProofTranscript,
-  scriptAdjudicationRejectCodes,
-  scriptPreflightReason,
-  type ScriptProofTranscriptView,
-} from '../src/server/verify/adjudicator/script-proof-adjudication.ts'
-import { nonAuthzScriptUsageHint } from '../src/server/verify/compiler/non-authz-trace-verify.ts'
-import type { BooleanDiffPreflightRejection } from '../src/server/verify/inline/boolean-diff-style-ladder.ts'
-import {
-  consumeBooleanDiffPreflightRejection,
-  rejectDifferential,
-} from '../src/server/verify/inline/boolean-diff-style-ladder.ts'
 import {
   dispatchNonAuthzCustody,
   type NonAuthzCustodyOutcome,
 } from '../src/server/verify/inline/non-authz-dispatch.ts'
-import type { ProveHandlerHost } from '../src/server/verify/inline/verify-prove-handlers-shared.ts'
-import {
-  kernelCustodyRejectionToken,
-  parseKernelCustodyRejectionToken,
-} from '../src/server/verify/inline/verify-prove-handlers-differential.ts'
+import { kernelCustodyRejectionToken } from '../src/server/verify/inline/verify-prove-handlers-differential.ts'
 import { runAgentScriptProof } from '../src/server/verify/script/agent-script-proof.ts'
 import {
   VERIFY_NONCE_HEADER,
@@ -122,27 +101,6 @@ const outcome = (family: NonAuthzCustodyOutcome['family'], reasonCode: string, c
     missingEvidence: [],
   }) as const
 
-const stubHost = (runId: string): ProveHandlerHost => ({
-  runId,
-  transcript: new TranscriptStore(undefined, { runId }),
-  defaultOrigin: ORIGIN,
-  canaryBroker: undefined,
-  runHttpExchange: async () => {
-    throw new Error('unused')
-  },
-  runOob: async () => ({}),
-  runRace: async () => ({}),
-  scrubRecord: v => v,
-})
-
-const view = (verdict: ScriptProofTranscriptView['verdict']): ScriptProofTranscriptView => ({
-  verdict,
-  receipt: null,
-  compositeReceipt: null,
-  hostTranscript: { entries: [] },
-  transcriptRecords: [],
-})
-
 describe('inline kernel custody token: exact reasonCode survives the SDK preflight relay', () => {
   test('every query_differential / compute_expr code round-trips within the relay token contract', () => {
     for (const [family, codes] of [
@@ -152,7 +110,7 @@ describe('inline kernel custody token: exact reasonCode survives the SDK preflig
       for (const code of codes) {
         const token = kernelCustodyRejectionToken(outcome(family, code))
         assert.ok(token && RELAY_TOKEN_RE.test(token), `${family}:${code} -> ${token}`)
-        assert.deepEqual(parseKernelCustodyRejectionToken(token), { family, reasonCode: code })
+        assert.ok(token.endsWith(`_kernel_${code}`), `${family}:${code} -> ${token}`)
       }
     }
     assert.equal(
@@ -161,7 +119,6 @@ describe('inline kernel custody token: exact reasonCode survives the SDK preflig
     )
     assert.equal(kernelCustodyRejectionToken(outcome('timing_dose', 'flat_dose')), null)
     assert.equal(kernelCustodyRejectionToken(null), null)
-    assert.equal(parseKernelCustodyRejectionToken('boolean_base_mismatch'), null)
   })
 
   test('a real query_differential kernel rejection keeps its exact code end to end', () => {
@@ -188,142 +145,9 @@ describe('inline kernel custody token: exact reasonCode survives the SDK preflig
       },
     })
     assert.equal(k.confirmed, false)
-    const token = kernelCustodyRejectionToken(k)!
-    const adj = adjudicateScriptProofTranscript({
-      proof: view({
-        confirmed: false,
-        reason: 'claims_missing',
-        rejectedBy: k.reasonCode,
-        missingEvidence: [token],
-      }),
-      runId: 'run-qd-fidelity-real-kernel',
-      vulnClassHint: 'sqli_boolean',
-    })
-    assert.equal(adj?.trigger, 'inline_kernel_custody')
-    assert.equal(adj?.confirmed, false)
-    assert.equal(adj?.rejectedBy, k.reasonCode)
-    assert.equal(adj?.oracleId, 'query_differential')
-    assert.equal(scriptAdjudicationRejectCodes(adj!).failedStage, k.reasonCode)
-  })
-
-  test('the adjudicated rejection carries the exact code, a code-specific hint and never confirms', () => {
-    for (const code of [
-      'true_not_baseline_equivalent',
-      'false_arm_error',
-      'volatile_only_divergence',
-    ] as const) {
-      const adj = adjudicateScriptProofTranscript({
-        proof: view({
-          confirmed: false,
-          reason: 'oracle_failed',
-          rejectedBy: 'structural_diff',
-          missingEvidence: ['stable_variant_delta', `qdiff_kernel_${code}`],
-        }),
-        runId: 'run-qd-fidelity-codes',
-        vulnClassHint: 'sqli_boolean',
-      })
-      assert.equal(adj?.rejectedBy, code)
-      assert.equal(adj?.confirmed, false)
-      assert.equal(adj?.receiptRow, undefined)
-      const classHint = nonAuthzScriptUsageHint('sqli_boolean')!
-      assert.ok(adj?.recoveryHint?.endsWith(classHint), code)
-      assert.ok((adj?.recoveryHint?.length ?? 0) > classHint.length, `${code}: code-specific hint`)
-    }
-    // A host receipt that already confirmed is never re-judged by a relayed token.
-    const confirmedProof = {
-      ...view({
-        confirmed: true,
-        reason: 'confirmed',
-        missingEvidence: ['qdiff_kernel_identical_true_false'],
-      }),
-      receipt: { verification: { confirmed: true } },
-    }
-    assert.equal(
-      adjudicateScriptProofTranscript({ proof: confirmedProof, runId: 'run-qd-fidelity-ok' }),
-      null,
-    )
-  })
-})
-
-describe('zero-exchange booleanDiff preflight: drained once, hint unclipped', () => {
-  const NEW_REJECTORS = [
-    'captured_slot_not_found',
-    'arm_server_error',
-    'arm_client_error',
-    'structural_diff',
-  ] as const
-
-  test('every zero-exchange preflight rejector drains with zero stale-rejection leakage', async () => {
-    for (const rb of NEW_REJECTORS) {
-      const runId = `run-qd-fidelity-drain-${rb}`
-      try {
-        rejectDifferential(stubHost(runId), 'boolean', rb, rb, `${rb} preflight`, null)
-        const out = adjudicateScriptProofTranscript({
-          proof: view({ confirmed: false, reason: 'claims_missing', rejectedBy: rb }),
-          runId,
-          vulnClassHint: 'sqli_boolean',
-        })
-        assert.equal(out, null, rb)
-        assert.equal(consumeBooleanDiffPreflightRejection(runId, []), null, `${rb}: no stale leak`)
-      } finally {
-        await disposeRunScope(runId)
-      }
-    }
-  })
-
-  test('the drained preflight hint is surfaced verbatim (no truncation)', async () => {
-    const runId = 'run-qd-fidelity-hint'
-    const hint =
-      `Fix: ${'pass an explicit booleanStyle matching the sink quoting context; '.repeat(8)}`.trim()
-    assert.ok(hint.length > 400)
-    try {
-      rejectDifferential(
-        stubHost(runId),
-        'boolean',
-        'arm_server_error',
-        'arm_server_error',
-        'all styles 5xx',
-        null,
-        undefined,
-        { hint },
-      )
-      const drained: BooleanDiffPreflightRejection[] = []
-      const out = adjudicateScriptProofTranscript({
-        proof: view({ confirmed: false, reason: 'claims_missing', rejectedBy: 'arm_server_error' }),
-        runId,
-        onPreflightDrained: r => drained.push(r),
-      })
-      assert.equal(out, null)
-      assert.equal(drained.length, 1)
-      assert.equal(drained[0]!.hint, hint)
-      assert.equal(drained[0]!.reason, 'all styles 5xx')
-      assert.equal(consumeBooleanDiffPreflightRejection(runId, []), null)
-    } finally {
-      await disposeRunScope(runId)
-    }
-  })
-
-  test('scriptPreflightReason returns the exact rejector line, never boilerplate', () => {
-    const stderrPreview =
-      'log line\nkovo_verify: preflight[arm_client_error]: every style 4xx. Fix: pass booleanBase\nmore'
-    assert.equal(
-      scriptPreflightReason({
-        confirmed: false,
-        reason: 'claims_missing',
-        rejectedBy: 'arm_client_error',
-        stderrPreview,
-      }),
-      'every style 4xx. Fix: pass booleanBase',
-    )
-    assert.equal(
-      scriptPreflightReason({
-        confirmed: false,
-        reason: 'claims_missing',
-        rejectedBy: 'structural_diff',
-        stderrPreview,
-      }),
-      null,
-    )
+    const token = kernelCustodyRejectionToken(k)
+    assert.equal(token, `qdiff_kernel_${k.reasonCode}`)
+    assert.ok(RELAY_TOKEN_RE.test(token!), token ?? '')
   })
 })
 
@@ -519,38 +343,35 @@ async function runInjection(twin: 'vulnerable' | 'literal' | 'echo') {
       targetOrigins: [app.origin],
       signal: AbortSignal.timeout(20_000),
     })
-    const adj = adjudicateScriptProofTranscript({ proof, runId, personas, vulnClassHint: 'ssti' })
-    return { proof, adj, inj: results[0]!.result! }
+    return { proof, inj: results[0]!.result! }
   } finally {
     await app.close()
     await disposeRunScope(runId)
   }
 }
 
-describe('ctx.prove.injection kernel rejection settles with the exact compute_expr reasonCode (TP + 0 FP)', () => {
-  test('literal / echo twins: no claim, exact kernel code + recovery hint instead of generic oracle_failed', async () => {
+describe('ctx.prove.injection kernel rejection keeps the exact compute_expr reasonCode (TP + 0 FP)', () => {
+  test('literal / echo twins: no claim, exact kernel code instead of generic oracle_failed', async () => {
     for (const twin of ['literal', 'echo'] as const) {
-      const { proof, adj, inj } = await runInjection(twin)
+      const { proof, inj } = await runInjection(twin)
       const code = (inj.kernelCustody as { reasonCode: string }).reasonCode
       assert.equal(inj.ok, false, twin)
       assert.deepEqual(inj.claims, [], `${twin}: a kernel-rejected differential records no claim`)
       assert.ok((inj.missingEvidence as string[]).includes(`cexpr_kernel_${code}`), twin)
       assert.equal(proof.verdict.confirmed, false, `${twin}: 0 FP`)
       assert.notEqual(proof.verdict.reason, 'oracle_failed', twin)
-      assert.equal(adj?.trigger, 'inline_kernel_custody', twin)
-      assert.equal(adj?.confirmed, false, twin)
-      assert.equal(adj?.rejectedBy, code, twin)
-      assert.equal(adj?.exchangeIds.length, 2, `${twin}: cites both host-stamped challenge probes`)
-      assert.equal(scriptAdjudicationRejectCodes(adj!).failedStage, code, twin)
-      assert.ok(adj?.reason.includes(`(kernel: ${code})`), `${twin}: ${adj?.reason}`)
-      assert.ok(adj?.recoveryHint?.includes(nonAuthzScriptUsageHint('ssti')!), twin)
     }
   })
 
-  test('vulnerable twin keeps its claim and is never routed to the rejection path', async () => {
-    const { adj, inj } = await runInjection('vulnerable')
+  test('vulnerable twin keeps its claim and relays no kernel rejection token', async () => {
+    const { inj } = await runInjection('vulnerable')
     assert.equal(inj.ok, true, JSON.stringify(inj.missingEvidence))
     assert.equal((inj.claims as unknown[]).length, 1)
-    assert.notEqual(adj?.trigger, 'inline_kernel_custody')
+    assert.equal(
+      ((inj.missingEvidence as string[] | undefined) ?? []).some(m =>
+        m.startsWith('cexpr_kernel_'),
+      ),
+      false,
+    )
   })
 })

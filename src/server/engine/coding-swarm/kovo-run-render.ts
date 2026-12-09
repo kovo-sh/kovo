@@ -6,7 +6,8 @@
  *     never settles. Rendered as a `[r<N>]` table of the host-recorded exchanges (persona, method, path, status,
  *     length, host-scrubbed preview, and — when the host archived it — the container path, content type, size and
  *     `bodyTruncated` flag of the full exact-scrubbed body under `/kovo-scratch/exchanges/`), an `ids:` line of host exchange ids by row (`#1=<exchangeId>`), buffered
- *     `console.*` lines, `kovo.note` labels, and the return value;
+ *     `console.*` lines, `kovo.note` labels, and the return value, plus at most one arithmetic `[diff]` footer
+ *     (`renderExploreDifferentialFacts`: status-class flips, `2xx` count / length deltas, single-persona `2xx` writes);
  *   - prove (`kovo-run --prove <oracle> [--mode m] [--from r<N>]`): two fresh isolated rounds settled ONLY by the host
  *     confirmation kernel (`rt.kernel.runProofScript`). A confirmation renders as a slim JSON verdict; a rejection as
  *     the structured diagnostics the host computed (trace, roundDiff, expectedRoles, literalIdLint, console,
@@ -16,11 +17,14 @@
  * registered IO budgets (`PROVE_SCRIPT_IO_BUDGETS`): this module only lays them out, it never re-clips.
  */
 import type {
+  ExploreScriptExchange,
   ExploreScriptOutcome,
   ProofScriptGuardAnchor,
   ProofScriptOutcome,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explore.ts'
+import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
+import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 
 /** Parsed `kovo-run` arguments. `prove` absent = explore mode (no other flag is accepted there). */
 export interface KovoRunArgs {
@@ -197,6 +201,71 @@ export function renderExploreRun(scriptId: string, out: ExploreScriptOutcome): s
   }
   lines.push(`prove it: kovo-run --prove <oracle> --mode <mode> --from ${scriptId}`)
   return lines.join('\n')
+}
+
+/** HTTP status class (`2xx`, `5xx`, ...): the arithmetic bucket of the diff footer and the probe-coverage plane. */
+export function statusBucketOf(status: number): string {
+  return `${Math.floor(status / 100)}xx`
+}
+
+/** Element count of a preview that is one complete top-level JSON array (a clipped / non-array preview has none). */
+function jsonArrayCount(preview: string): number | undefined {
+  const text = preview.trim()
+  if (!text.startsWith('[')) return undefined
+  try {
+    const value: unknown = JSON.parse(text)
+    return Array.isArray(value) ? value.length : undefined
+  } catch {
+    return undefined // clipped preview: body length stays the only arithmetic signal
+  }
+}
+
+/**
+ * One `[diff]` footer of pure arithmetic over one explore round's exchanges, grouped by `METHOD pathTemplate`: (a) a
+ * status-class flip, (b) differing `2xx` JSON array counts (else body lengths), and (c) a `2xx` state-changing op only
+ * one persona exercised while `personaCount >= 2` personas are configured. No fact = `undefined` (no line).
+ */
+export function renderExploreDifferentialFacts(
+  exchanges: readonly ExploreScriptExchange[],
+  personaCount: number,
+): string | undefined {
+  const groups = new Map<string, ExploreScriptExchange[]>()
+  for (const ex of exchanges) {
+    const op = `${canonicalMethod(ex.method)} ${normalizePathTemplate(ex.path)}`
+    const rows = groups.get(op)
+    if (rows) rows.push(ex)
+    else groups.set(op, [ex])
+  }
+  const facts: string[] = []
+  const singlePersonaWrites: string[] = []
+  for (const [op, rows] of groups) {
+    const parts: string[] = []
+    const byClass = new Map<string, ExploreScriptExchange>()
+    for (const r of rows)
+      if (!byClass.has(statusBucketOf(r.status))) byClass.set(statusBucketOf(r.status), r)
+    if (byClass.size > 1)
+      parts.push([...byClass.values()].map(r => `${r.status}(${r.bytes}B)`).join(' vs '))
+    const ok = rows.filter(r => statusBucketOf(r.status) === '2xx')
+    const counts = ok.map(r => jsonArrayCount(r.preview))
+    const metrics = counts.every(c => c !== undefined)
+      ? counts.map(c => `[${c}]`)
+      : ok.map(r => `${r.bytes}B`)
+    const distinct = [...new Set(metrics)]
+    if (distinct.length > 1) parts.push(`2xx ${distinct.join(' vs ')}`)
+    if (parts.length > 0) facts.push(`${op}: ${parts.join(', ')}`)
+    const personas = new Set(rows.map(r => r.persona))
+    if (
+      personaCount >= 2 &&
+      ok.length > 0 &&
+      personas.size === 1 &&
+      isStateChangingMethod(rows[0]!.method)
+    ) {
+      singlePersonaWrites.push(`${op} (${rows[0]!.persona} only)`)
+    }
+  }
+  if (singlePersonaWrites.length > 0)
+    facts.push(`single-persona 2xx write: ${singlePersonaWrites.join(', ')}`)
+  return facts.length > 0 ? `[diff] ${facts.join('; ')}` : undefined
 }
 
 export interface RenderedProveRun {

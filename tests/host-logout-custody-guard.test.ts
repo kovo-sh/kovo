@@ -103,8 +103,8 @@ describe('host logout custody guard', () => {
     const floor = await runSwarmDeterministicFloor({
       rt,
       personas: [
-        ...PERSONAS.map(id => ({ id, authenticated: true })),
-        { id: 'anonymous', authenticated: false },
+        ...PERSONAS.map(id => ({ id, authenticated: true, tenant: null, role: null })),
+        { id: 'anonymous', authenticated: false, tenant: null, role: null },
       ],
       target: `${app.origin}/`,
       ledger,

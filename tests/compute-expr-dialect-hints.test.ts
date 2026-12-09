@@ -1,6 +1,6 @@
 /**
  * Generic template syntax / dialect recovery hints for `compute_expr` (`ssti` / `cmdi` / `code_eval`):
- *   1. `nonAuthzScriptUsageHint` / `nonAuthzFamilyScriptHint` stay strictly <= 320 chars while steering
+ *   1. `nonAuthzFamilyScriptHint` stays strictly <= 320 chars while steering
  *      `probe_unhealthy` rejections toward file-header dialect alignment and alternate routes.
  *   2. Hermetic loopback vulnerable vs. clean-twin (0 FP) differential over the real verify RPC seam proves
  *      shell-escaped primary routes, wrong-dialect `probe_unhealthy` errors, and missing dispatch guards reject
@@ -25,12 +25,8 @@ import type {
   WorkerSession,
   WorkerSessionOptions,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
-import { adjudicateScriptProofTranscript } from '../src/server/verify/adjudicator/script-proof-adjudication.ts'
 import { nonAuthzFamilyScriptHint } from '../src/server/verify/compiler/non-authz-script-hints.ts'
-import {
-  nonAuthzScriptUsageHint,
-  verifyNonAuthzFinding,
-} from '../src/server/verify/compiler/non-authz-trace-verify.ts'
+import { verifyNonAuthzFinding } from '../src/server/verify/compiler/non-authz-trace-verify.ts'
 import { INJECTION_SCRIPT_EXAMPLE } from '../src/server/verify/inline/differential-arg-shaping.ts'
 import {
   VERIFY_NONCE_HEADER,
@@ -54,23 +50,11 @@ function assertNoRawTemplateDelimiters(text: string, label: string): void {
   assert.doesNotMatch(scrubbed, RAW_TEMPLATE_DELIMITER_RE, `${label}: zero raw template delimiters`)
 }
 
-describe('nonAuthzScriptUsageHint compute_expr recovery hint (<= 320 chars)', () => {
-  it('steers compute_expr oracles and aliases to align file header dialect and alt routes within 320 chars', () => {
-    const cases: ReadonlyArray<readonly [string, string]> = [
-      ['ssti', 'ssti'],
-      ['cmdi', 'cmdi'],
-      ['code_eval', 'code_eval'],
-      ['template_injection', 'ssti'],
-      ['template_expression', 'ssti'],
-      ['template_expression_eval', 'ssti'],
-      ['expression_eval', 'code_eval'],
-      ['command_injection', 'cmdi'],
-    ]
-    for (const [label, oracle] of cases) {
-      const hint = nonAuthzScriptUsageHint(label)
-      assert.ok(hint, `${label}: hint present`)
-      assert.ok(hint.length <= 320, `${label}: ${hint.length} chars <= 320`)
-      assert.equal(hint, nonAuthzFamilyScriptHint('compute_expr', oracle))
+describe('compute_expr family recovery hint (<= 320 chars)', () => {
+  it('steers compute_expr oracles to align file header dialect and alt routes within 320 chars', () => {
+    for (const oracle of ['ssti', 'cmdi', 'code_eval']) {
+      const hint = nonAuthzFamilyScriptHint('compute_expr', oracle)
+      assert.ok(hint.length <= 320, `${oracle}: ${hint.length} chars <= 320`)
       assert.ok(hint.includes(INJECTION_SCRIPT_EXAMPLE))
       assert.ok(hint.includes(`oracle: "${oracle}"`))
       assert.ok(hint.includes(`vulnClass: '${oracle}'`))
@@ -78,7 +62,7 @@ describe('nonAuthzScriptUsageHint compute_expr recovery hint (<= 320 chars)', ()
         hint.includes('benign literal ctrl; 2 a*b; align file header dialect & alt routes.'),
       )
       for (const authz of AUTHZ_HELPERS) assert.equal(hint.includes(authz), false)
-      assertNoRawTemplateDelimiters(hint, `nonAuthzScriptUsageHint(${label})`)
+      assertNoRawTemplateDelimiters(hint, `nonAuthzFamilyScriptHint(${oracle})`)
     }
   })
 
@@ -319,7 +303,7 @@ async function runInjection(twin: LoopbackTwin, args: Record<string, unknown>) {
     const personas = personasFor(app.origin)
     const runId = `run-dialect-${twin}-${Math.random().toString(16).slice(2, 10)}`
     const results: RpcResult[] = []
-    const usageHint = nonAuthzScriptUsageHint('ssti')!
+    const usageHint = nonAuthzFamilyScriptHint('compute_expr', 'ssti')
     const proof = await runAgentScriptProof({
       script: '// hermetic dialect proof',
       runtime: 'ts',
@@ -339,14 +323,7 @@ async function runInjection(twin: LoopbackTwin, args: Record<string, unknown>) {
       signal: AbortSignal.timeout(20_000),
       usageHint,
     })
-    const adj = adjudicateScriptProofTranscript({
-      proof,
-      runId,
-      personas,
-      vulnClassHint: 'ssti',
-      credentialProvenance: null,
-    })
-    return { proof, adj, results, seen: app.seen }
+    return { proof, results, seen: app.seen }
   } finally {
     await app.close()
   }
@@ -369,7 +346,6 @@ describe('hermetic loopback vulnerable vs. clean-twin dialect and alternate-rout
       probe: { fmt: 'feed', q: '[[{{expr}}]]' },
     })
     assert.equal(shell.proof.verdict.confirmed, false)
-    assert.equal(shell.adj?.confirmed ?? false, false)
     assertOperandFree(shell.proof.verdict.detail ?? '', shell.seen, 'shell detail')
 
     const wrongDialect = await runInjection('vulnerable', {
@@ -379,7 +355,6 @@ describe('hermetic loopback vulnerable vs. clean-twin dialect and alternate-rout
     })
     assert.equal(wrongDialect.proof.verdict.confirmed, false)
     assert.equal(wrongDialect.proof.verdict.reason, 'probe_unhealthy')
-    assert.equal(wrongDialect.adj?.confirmed ?? false, false)
     assertOperandFree(wrongDialect.proof.verdict.detail ?? '', wrongDialect.seen, 'wrong dialect')
 
     const bridged = await verifyNonAuthzFinding({
@@ -406,7 +381,6 @@ describe('hermetic loopback vulnerable vs. clean-twin dialect and alternate-rout
       probe: { q: '[[{{expr}}]]' },
     })
     assert.equal(missingGuard.proof.verdict.confirmed, false)
-    assert.equal(missingGuard.adj?.confirmed ?? false, false)
   })
 
   it('aligned dialect + dispatch guard parity on alternate route confirms vulnerable twin and rejects clean twin (0 FP)', async () => {
@@ -423,7 +397,6 @@ describe('hermetic loopback vulnerable vs. clean-twin dialect and alternate-rout
     const clean = await runInjection('clean', alignedArgs)
     assert.equal(clean.proof.verdict.confirmed, false, 'clean twin must never confirm (0 FP)')
     assert.notEqual(clean.proof.receipt?.verification.confirmed, true)
-    assert.equal(clean.adj?.confirmed ?? false, false)
     assertOperandFree(clean.proof.verdict.detail ?? '', clean.seen, 'clean twin detail')
   })
 })

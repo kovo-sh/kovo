@@ -31,6 +31,7 @@ import {
   type SwarmLlmResponse,
   type SwarmLlmToolCall,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -161,13 +162,12 @@ describe('codingSwarmCallScheduling', () => {
 function workerRuntime(delays: Readonly<Record<string, number>>): MinimalSwarmRuntime {
   return {
     allowedOrigins: [TARGET],
-    personas: [{ id: 'alice', authenticated: true }],
+    personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
-    kernel: {
-      runProofScript: async () => ({ confirmed: false }) as never,
+    kernel: testKernelPort({
       prove: async input => ({ confirmed: false, oracle: input.oracle, reasonCode: 'no_diff' }),
       listOracles: () => ['bola'],
-    },
+    }),
     vault: { listTemplates: () => [], roleDenialCount: () => 0 },
     browser: { navigate: async () => ({ status: 200 }) },
     surface: { read: () => null },

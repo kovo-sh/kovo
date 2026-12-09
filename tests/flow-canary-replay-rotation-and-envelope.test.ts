@@ -4,7 +4,6 @@
  *
  *   S2  every clean replay pass mints + proves its OWN fresh `kovo_tc_` canary on its OWN created object in its OWN fresh
  *       host fact log — a pass-1 anchor never auto-destroys pass 2, and pass 2 still rejects when the leak is gone.
- *       `verify_claim` shares the `run_experiment` host choreography seam (same broker sender, same env gate).
  *   S3  authenticated POST reads (GraphQL / tRPC / RSC) carry broker-injected Origin / Referer / Cookie / CSRF /
  *       Content-Length the anon control lacks; only that envelope is aligned (raw custody bytes stay authoritative), and
  *       every genuine target / body / semantic-header mismatch still rejects. RSC Flight NDJSON bodies parse cleanly.
@@ -12,12 +11,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import type { V9LiveMetrics } from '../src/server/engine/live-adapters.ts'
-import { createV9LiveOracleHandlers } from '../src/server/engine/oracle-tool-handlers.ts'
-import { createRecordingFindingSink } from './helpers/finding-sink-fake.ts'
 import { HostFactLog, type HostExchangeFactInput } from '../src/server/host-fact-log.ts'
 import type { HostCanaryMintRecord } from '../src/server/kernel/index.ts'
-import type { RecordedRequestExchange } from '../src/server/trace-proof-compiler.ts'
 import {
   createdObjectId, experimentActorFacts, planForReplayPass, rebindObjectId,
 } from '../src/server/verify/adjudicator/experiment-replay-pass.ts'
@@ -268,44 +263,4 @@ test('S3 parseJsonSafe: RSC Flight NDJSON decodes its first data row via the sha
   assert.equal(parseJsonSafe('hello world'), undefined)
   assert.equal(parseJsonSafe('{"broken":'), undefined)
   assert.deepEqual(parseJsonSafe(' {"a":1} '), { a: 1 })
-})
-
-const RBAC_PERSONAS = new Map<string, ResolvedPersona>([['org_a_owner', persona('org_a_owner', 'org-a', 'owner')], ['org_a_member', persona('org_a_member', 'org-a', 'member')]])
-test('S2 verify_claim routes through the shared host choreography seam: broker-dispatched controls only when the v11 gate is on', async () => {
-  const sends: string[] = []
-  let n = 0
-  const host = {
-    storage: { recordExchange: () => ({ id: `hx-${++n}` }), event: () => undefined },
-    broker: {
-      async executeHttp(req: { origin: string; method: string; pathAndQuery: string; persona?: string }) {
-        sends.push(`${req.persona ?? 'anon'} ${req.method} ${req.pathAndQuery}`)
-        return { origin: req.origin, finalOrigin: req.origin, redirectOrigins: [], method: req.method, pathAndQuery: req.pathAndQuery, personaHandle: req.persona ?? null, status: 401, mediaType: 'application/json', reqHeaders: {}, respHeaders: {}, body: '{"error":"unauthorized"}', durationMs: 1 }
-      },
-    },
-    signal: new AbortController().signal,
-  }
-  const metrics: V9LiveMetrics = { probesSent: 0, costUsd: 0, tokens: 0, confirmedPersisted: 0, startedAt: Date.now(), terminationReason: 'completed' }
-  const handlers = createV9LiveOracleHandlers({
-    host: host as never, run: { id: 'run_c', scopeRevision: 1 } as never, assignment: { id: 'as_c' } as never,
-    grant: { personas: RBAC_PERSONAS } as never, secrets: [], metrics, approvedOrigins: [ORIGIN], verifyBackend: null, hostMintLedger: [],
-    findingSink: createRecordingFindingSink({
-      storage: host.storage as never, run: { id: 'run_c', scopeRevision: 1 } as never, assignment: { id: 'as_c' } as never,
-      observers: { metrics },
-    }).sink,
-    hostRolePremises: [{
-      kind: 'whitebox_guard', hostVerified: true, operationKey: 'GET /api/trpc/organisation.member.invite.find',
-      file: 'server/org/find-invites.ts', line: 18, symbol: 'findInvites', guardPattern: 'requireRole("owner")', requiredRole: 'owner', scope: 'target',
-    }],
-  })
-  // K3 probe by a member with no privileged control cited: choreography may only ADD host controls, never confirm by itself.
-  const recorded = [
-    { exchangeId: 'ex_probe', origin: ORIGIN, method: 'GET', pathAndQuery: '/api/trpc/organisation.member.invite.find?input=%7B%22json%22%3A%7B%22orgId%22%3A%22org-a%22%7D%7D', persona: 'org_a_member', requestHeaders: { accept: 'application/json' }, status: 200, responseBody: JSON.stringify({ result: { data: { json: [{ id: 'inv_1', email: 'alice@org-a.test' }] } } }), timestampMs: 1 },
-  ] as unknown as RecordedRequestExchange[]
-  const claim = { oracle: 'intra_tenant_rbac', probeExchangeId: 'ex_probe', targetTenant: 'org-a' } as const
-  const on = await handlers.submitVerifyScript!.adjudicateClaim!(claim, recorded)
-  assert.equal(on.confirmed, false, on.reason)
-  assert.equal(on.rejectedBy, 'missing_privileged_control', 'a denied host privileged control can never confirm the claim')
-  assert.equal(sends.length, 1, 'verify_claim always choreographs the missing privileged control through the live broker')
-  assert.match(sends[0]!, /^org_a_owner GET \/api\/trpc\/organisation\.member\.invite\.find\?/)
-  assert.equal(metrics.probesSent, 1, 'choreographed sends are metered like run_experiment arms')
 })

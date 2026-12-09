@@ -30,8 +30,6 @@ import type { EngineHttpRequest } from '../src/server/engine/engine-contracts.ts
 import { HostTimeoutBreaker } from '../src/server/engine/host-timeout-breaker.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
-import type { VerifyFindingArgs } from '../src/server/engine/tools/verify-finding.ts'
-
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const PNG = Buffer.from([
@@ -217,20 +215,14 @@ function seamRuntime(): RuntimeUnderTest {
         ['victim', {}],
         ['peer', {}],
       ]),
-      // The FindingSink settlement of a confirmed 2-round receipt (the kernel verdict itself is the prove host's).
-      verifyFinding: async (args: VerifyFindingArgs) => ({
-        verified: true,
-        oracleId: args.oracle ?? 'tenancy_canary',
-        vulnClass: 'tenancy',
-        reason: 'kernel_confirmed',
-        roundsConfirmed: 2,
-        exchangeIds: args.exchangeIds ?? [],
-        findingId: 'finding-binary-session',
-        findingCreated: true,
-        mode: 'A',
-      }),
+      // The run FindingSink's direct host-receipt port (the 2-round kernel verdict itself is the prove host's).
+      persistHostConfirmedReceipt: () => ({ findingId: 'finding-binary-session', created: true }),
+      // Only the AuthZ premise-gap bridge re-checks through verifyFinding; a confirmed round never reaches it.
+      verifyFinding: async () => {
+        throw new Error('verifyFinding must not settle a host-confirmed proof script')
+      },
       hostBreaker: { check: () => ({ quarantined: false }) },
-      closeSandboxRepl: async () => {},
+      closeWorkerShellPool: async () => {},
     },
     transcript: { directory: dir, sessionId: 'session-binary' },
     getMetrics: () => ({ probesSent: n, costUsd: 0, tokens: 0, elapsedMs: 1 }),

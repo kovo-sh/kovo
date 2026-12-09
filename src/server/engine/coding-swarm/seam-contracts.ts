@@ -10,7 +10,7 @@
  *                         an explicit `--no-llm` deterministic floor);
  *   - `RunBrowserPort`  — the run's ONE `ScopedBrowser`, or the named reason none is bound;
  *   - `RunRepoPort`     — the run's repo mount (container `/repos`), or an explicit black-box absence;
- *   - `RunWorkspacePort` — the run's docker REPL pool backing per-worker workspaces, or the named reason none is bound.
+ *   - `RunWorkspacePort` — the run's docker worker shell pool backing per-worker workspaces, or the named reason none is bound.
  *
  * `resolveCodingSwarmSeamContract` projects the live `V9Option7ExecutionSeam` onto the bridge-level contract ONCE, so
  * the runtime bridge reads only these ADTs (never the seam's optional fields directly).
@@ -18,7 +18,7 @@
 import type { KovoEngineConfig } from '../../core/ports/kovo-scan-runtime.ts'
 import type { ScopedBrowserRuntime } from '../../boundary/browser/scoped-browser-grant.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
-import type { SandboxReplPool } from '../sandbox-repl.ts'
+import type { WorkerShellPool } from '../worker-shell-pool.ts'
 import type { SwarmLlmPort } from './worker-loop.ts'
 
 /** Exhaustiveness guard for a discriminated-union switch; reaching it at runtime is a contract violation. */
@@ -66,13 +66,13 @@ export type RunRepoPort =
   | { readonly kind: 'mounted'; readonly repoRoot: string; readonly containerPath: '/repos' }
   | { readonly kind: 'absent_blackbox' }
 
-export type RunWorkspaceUnavailableReason = 'no_sandbox_repl_pool'
+export type RunWorkspaceUnavailableReason = 'no_worker_shell_pool'
 
-/** The run's docker REPL pool (one dedicated workspace container per swarm worker), or why none is bound. */
+/** The run's docker worker shell pool (one dedicated workspace container per swarm worker), or why none is bound. */
 export type RunWorkspacePort =
   | {
       readonly kind: 'docker_pool'
-      readonly pool: SandboxReplPool
+      readonly pool: WorkerShellPool
       /** Persistent run scratch root the workspaces mount under (`null`: per-workspace ephemeral scratch). */
       readonly runScratchDir: string | null
     }
@@ -82,10 +82,10 @@ export type RunWorkspacePort =
 export function resolveRunWorkspacePort(
   swarmRuntime: V9Option7ExecutionSeam['swarmRuntime'],
 ): RunWorkspacePort {
-  const pool = swarmRuntime?.sandboxReplPool
+  const pool = swarmRuntime?.workerShellPool
   return pool
     ? { kind: 'docker_pool', pool, runScratchDir: swarmRuntime?.runScratchDir ?? null }
-    : { kind: 'unavailable', reason: 'no_sandbox_repl_pool' }
+    : { kind: 'unavailable', reason: 'no_worker_shell_pool' }
 }
 
 /** The workspace port's structured counter (`seam.workspace.docker_pool` / `seam.workspace.unavailable.<reason>`). */

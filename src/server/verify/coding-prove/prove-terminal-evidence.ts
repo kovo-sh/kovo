@@ -278,12 +278,13 @@ export function settleTerminalOracle(
       return assertNever(evidence, 'ProveEvidenceBinding')
   }
   const { factLog, recordedIds } = evidence
+  // No recorded round evidence (the oracle itself routed): the same honest code as unrecorded refs below.
   if (exchanges.length === 0) {
     return {
       confirmed: false,
       pathTemplate,
-      failedStage: 'oracle_not_routable',
-      reasonCode: 'oracle_not_routable',
+      failedStage: 'evidence_not_in_fact_log',
+      reasonCode: 'evidence_not_in_fact_log',
       hint: `Oracle "${input.oracle}" requires recorded fact-log evidence.`,
     }
   }

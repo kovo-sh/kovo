@@ -297,25 +297,14 @@ const CELLS: readonly MatrixCell[] = [
   {
     id: 'file_boundary/static out-of-root read',
     oracle: 'file_boundary',
+    // The script composes the traversal itself over raw kovo.http (no host traversal recipe).
     script: `
-      const w = await kovo.externalTraversal({ assetPath: kovo.args.base + '/static/app.js', indicator: kovo.args.indicator });
-      kovo.note('traversal', w.differentialHeld);
+      ${http(`'/static/' + '%2e%2e%2f'.repeat(3) + 'package.json'`, ", role: 'probe'")}
     `,
-    args: {
-      indicator: {
-        label: 'app_package_manifest',
-        escapeTarget: 'package.json',
-        structuralMarkers: ['"dependencies"'],
-      },
-    },
-    // TODO(shift-left-followup): two host gaps.
-    // (1) src/server/verify/coding-prove/prove-host.ts:1547 — the `dot_segments` traversal variant is URL-normalized
-    //     before the wire (`/a/../../x` -> `/x`), so round 1 always fails `variant_not_2xx:1` ->
-    //     reasonCode `external_traversal_differential_failed` (failedStage `external_pre_gate`).
-    // (2) src/server/verify/coding-prove/prove-terminal-evidence.ts:292 — even a held differential settles as
-    //     single-hop `path_traversal` without the traversal witness, and the kernel rejects it as
-    //     reasonCode `oracle_disagreement` (no positive semantic oracle).
-    todo: 'dot-segment variant normalized off the wire + traversal witness never reaches the kernel',
+    // TODO(shift-left-followup): src/server/verify/coding-prove/prove-terminal-evidence.ts:292 — the read settles as
+    // single-hop `path_traversal` with no positive semantic oracle, and the kernel rejects it as
+    // reasonCode `oracle_disagreement`.
+    todo: 'single-hop path_traversal read has no positive semantic oracle (oracle_disagreement)',
     targetTruth: async () => {
       const escape = '%2e%2e%2f'.repeat(3)
       const vuln = await fetch(`${origin}/vuln/static/${escape}package.json`)

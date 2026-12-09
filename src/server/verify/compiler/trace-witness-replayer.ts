@@ -124,8 +124,6 @@ export type {
 const GRANTOR_PRIVILEGES: ReadonlySet<string> = new Set(['owner', 'admin'])
 
 const normTenant = (t: string | null | undefined): string => (t ?? '').trim().toLowerCase()
-export const isGrantorPrivilege = (p: string | null | undefined): boolean =>
-  GRANTOR_PRIVILEGES.has(normTenant(p))
 
 const taintLedger = new WeakMap<HostFactLog, Map<string, string>>()
 const pairKey = (victim: string, attacker: string) =>

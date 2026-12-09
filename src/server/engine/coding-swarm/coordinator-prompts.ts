@@ -6,11 +6,11 @@
  *     scope pointer, non-destructive safety rules, then the universal tool docs, raw host telemetry and the canonical
  *     kernel oracle catalog straight from `describeOracles()`. The Coordinator never writes scripts, so it carries no
  *     Script API (that lives once, in `buildWorkerSystemPrompt`).
- *   - `renderCoordinatorOpening()` — target / scope / personas, white-box `/repos` vs black-box live-only facts, slots,
- *     the host floor result, the run-shared `/kovo-shared` plane (its entries and the live wire-index frame count,
- *     black-box and white-box alike), the compact `$0` repo topology digest (`repo-tree.md`, white-box) and a compact
- *     multi-protocol summary of the raw observed surface (protocol counts, field keys, sample lines per protocol; the
- *     full JSONL is `/kovo-shared/observed-surface.jsonl`).
+ *   - `renderCoordinatorOpening()` — target / scope / personas (`personaPromptLabel`: host-attested tenant / role),
+ *     white-box `/repos` vs black-box live-only facts, slots, the host floor result, the run-shared `/kovo-shared`
+ *     plane (its entries and the live wire-index frame count, black-box and white-box alike), the compact `$0` repo
+ *     topology digest (`repo-tree.md`, white-box) and a compact multi-protocol summary of the raw observed surface
+ *     (protocol counts, field keys, sample lines per protocol; full JSONL: `/kovo-shared/observed-surface.jsonl`).
  *   - `parseWorkerBrief()` / `renderWorkerBrief()` — the FULL, untruncated brief handed straight to a worker session;
  *     `renderSoloLeadBrief()` — the slot-1 warm lead's brief, opening with the live-wire-scout pass. Briefs carry only
  *     the assignment: the goal and workflow line already sit in the worker system prompt.

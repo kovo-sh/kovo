@@ -1,7 +1,7 @@
 /**
  * Unit & loopback vulnerable-vs-clean-twin (0 FP) suite for `boolean-diff-arm-normalizer.ts`,
- * fail-closed unstamped boolean confirmation guard, Mode D preflight preservation in
- * `script-nonauthz-custody.ts`, and Mode A `sqli_boolean` / `sqli_error` recovery hints.
+ * fail-closed unstamped boolean confirmation guard, Mode D `prove.differential` preflight rejection codes, and Mode A
+ * `sqli_boolean` / `sqli_error` recovery hints.
  */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
@@ -15,7 +15,6 @@ import { defaultHostMintedOracle } from '../src/server/proof-receipt.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { TranscriptStore } from '../src/server/verify-claims.ts'
 import { handleProveDifferential } from '../src/server/verify-prove-handlers.ts'
-import { adjudicateScriptNonAuthzCustody } from '../src/server/verify/adjudicator/script-nonauthz-custody.ts'
 import { verifyNonAuthzFinding } from '../src/server/verify/compiler/non-authz-trace-verify.ts'
 import {
   queryDifferentialCustodyFromFacts,
@@ -580,11 +579,11 @@ describe('fail-closed unstamped boolean confirmation guard', () => {
   })
 })
 
-describe('Mode D preflight preservation in script-nonauthz-custody.ts', () => {
-  test('preserves boolean_base_mismatch and privileged-persona preflight errors', async () => {
+describe('Mode D prove.differential preflight rejections', () => {
+  test('keep boolean_base_mismatch and privileged-persona preflight codes', async () => {
     const app = await startGenericTwin('vulnerable', 'item_77')
     const runIds: string[] = []
-    const runCase = async (tag: string, diffArgs?: Record<string, unknown>) => {
+    const runCase = async (tag: string, diffArgs: Record<string, unknown>) => {
       const runId = `run-preflight-${tag}-${Math.random().toString(16).slice(2, 8)}`
       runIds.push(runId)
       const rpc = makeRpc(app.origin, runId)
@@ -595,15 +594,7 @@ describe('Mode D preflight preservation in script-nonauthz-custody.ts', () => {
           path: `${QUERY_ROUTE}?ref=item_77`,
           persona: 'peer_member',
         })
-        const diff = diffArgs
-          ? await rpcCall(rpc, 'prove.differential', { mode: 'boolean', ...diffArgs })
-          : null
-        const hostTx = rpc.buildHostSignedTranscript()
-        const origins = new Map((hostTx.entries ?? []).map(e => [e.exchangeId, app.origin]))
-        return {
-          diff,
-          adj: adjudicateScriptNonAuthzCustody('sqli_boolean', hostTx, runId, origins),
-        }
+        return { diff: await rpcCall(rpc, 'prove.differential', { mode: 'boolean', ...diffArgs }) }
       } finally {
         await rpc.close()
       }
@@ -619,12 +610,7 @@ describe('Mode D preflight preservation in script-nonauthz-custody.ts', () => {
       })
       assert.equal(c1.diff?.result?.rejectedBy, 'boolean_base_mismatch')
       assert.equal(c1.diff?.result?.parityDefect, 'baseline_base_value_mismatch')
-      assert.equal(c1.adj.confirmed, false)
-      assert.equal(c1.adj.rejectedBy, 'boolean_base_mismatch')
-      assert.equal(c1.adj.evidence.booleanPairPreflightRejected, true)
-      assert.equal(c1.adj.evidence.parityDefect, 'baseline_base_value_mismatch')
-      assert.equal(c1.adj.evidence.missingEvidence, 'boolean_base_value_parity')
-      assert.ok((c1.adj.recoveryHint ?? '').includes('booleanBase'), c1.adj.recoveryHint ?? '')
+      assert.notEqual(c1.diff?.result?.confirmed, true)
 
       // (2) Exploratory ctx.http + boolean_privileged_persona_forbidden preserves persona error.
       const c2 = await runCase('priv', {
@@ -635,15 +621,7 @@ describe('Mode D preflight preservation in script-nonauthz-custody.ts', () => {
         variant: `${QUERY_ROUTE}?ref={{boolFalse}}`,
       })
       assert.equal(c2.diff?.result?.rejectedBy, 'boolean_privileged_persona_forbidden')
-      assert.equal(c2.adj.confirmed, false)
-      assert.equal(c2.adj.rejectedBy, 'boolean_privileged_persona_forbidden')
-      assert.equal(c2.adj.evidence.booleanPairPreflightRejected, true)
-      assert.ok((c2.adj.recoveryHint ?? '').includes('org_a_owner'), c2.adj.recoveryHint ?? '')
-
-      // (3) Raw ctx.http-only script (no booleanDiff call) still gets host_boolean_pair_custody_missing.
-      const c3 = await runCase('raw')
-      assert.equal(c3.adj.confirmed, false)
-      assert.equal(c3.adj.rejectedBy, 'host_boolean_pair_custody_missing')
+      assert.notEqual(c2.diff?.result?.confirmed, true)
     } finally {
       await app.close()
       await Promise.all(runIds.map(id => disposeRunScope(id)))

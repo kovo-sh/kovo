@@ -16,8 +16,8 @@
  *   - valid non-owner `persona: 'org_a_member'` and omitted / `anon` persona trigger callbacks and CONFIRM through
  *     `evaluateSingleHopReceipt` (`ok: true`, `hit: true`);
  *   - clean twins that never fetch the canary reject fail-closed (`0` FP);
- *   - end to end through the submitted-reproducer path (`withReproducerPrimitives` -> staged SDK -> `verifyScript` ->
- *     `classifyV9VerifyRejection`), a privileged-persona fail-fast keeps its structured `oob_privileged_persona_forbidden`
+ *   - end to end through the submitted-reproducer path (staged SDK -> `verifyScript` -> `runAgentScriptProof`), a
+ *     privileged-persona fail-fast keeps its structured `oob_privileged_persona_forbidden`
  *     rejector + missing evidence (never erased into opaque `claims_missing` / `kernel_claims`), a non-owner member
  *     confirms with `vulnClass: 'ssrf'` (never the generic `oob`), and the clean twin stays a `0` FP rejection.
  */
@@ -43,7 +43,6 @@ import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import '../src/server/storage/oob-relay.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { buildAgentScriptReceipt } from '../src/server/proof-receipt.ts'
-import { classifyV9VerifyRejection } from '../src/server/engine/verify-reject-telemetry.ts'
 import {
   readVerifySdkFiles,
   type VerifyScriptResult,
@@ -55,7 +54,6 @@ import {
   buildCompositeVerifyOptionsFromGrant,
   runAgentScriptProof,
 } from '../src/server/verify/script/agent-script-proof.ts'
-import { withReproducerPrimitives } from '../src/server/verify/script/plain-reproducer-shim.ts'
 import { prepareVerifyScript } from '../src/server/verify/script/verify-runner.ts'
 import { runVerifyScript } from '../worker/bridge.ts'
 import {
@@ -564,13 +562,13 @@ async function submitOobReproducer(fetches: boolean, persona: string) {
   const script = [
     'export default async function (ctx) {',
     `  await ctx.prove.oob(${JSON.stringify(input)})`,
-    "  return ctx.summary({ title: 'SSRF via project URL import', vulnClass: 'ssrf' })",
+    "  return { title: 'SSRF via project URL import', vulnClass: 'ssrf', claims: [] }",
     '}',
   ].join('\n')
   const runId = `run-oob-e2e-${randomUUID().slice(0, 8)}`
   try {
     const proof = await runAgentScriptProof({
-      script: withReproducerPrimitives(script),
+      script,
       runtime: 'ts',
       broker: new RequestBroker({ rejectUnauthorized: false }),
       grant,
@@ -590,7 +588,7 @@ async function submitOobReproducer(fetches: boolean, persona: string) {
   }
 }
 
-describe('prove.oob preflight diagnostics end to end (reproducer -> verifyScript -> reject telemetry)', () => {
+describe('prove.oob preflight diagnostics end to end (reproducer -> verifyScript)', () => {
   test(
     'privileged org_a_owner keeps oob_privileged_persona_forbidden (never claims_missing / kernel_claims)',
     { timeout: 30_000 },
@@ -601,17 +599,6 @@ describe('prove.oob preflight diagnostics end to end (reproducer -> verifyScript
       assert.equal(v.confirmed, false)
       assert.equal(v.rejectedBy, 'oob_privileged_persona_forbidden')
       assert.ok(v.missingEvidence.includes('non_privileged_persona'), v.missingEvidence.join(','))
-      assert.deepEqual(
-        classifyV9VerifyRejection({
-          gap: 'v9_kernel_rejected',
-          kernelReason: v.reason,
-          kernelRejectedBy: v.rejectedBy,
-        }),
-        {
-          failedStage: 'oob_privileged_persona_forbidden',
-          rejectedBy: 'oob_privileged_persona_forbidden',
-        },
-      )
     },
   )
 
