@@ -122,7 +122,6 @@ const PRE_SPLIT_VALUE_EXPORTS = [
   'RequestBroker',
   'collectExchangeSecretMatches',
   'isLoopbackOrigin',
-  'isPublicAddress',
   'resolveJarKey',
   'routeCircuitKey',
   'routeScopeForHop',

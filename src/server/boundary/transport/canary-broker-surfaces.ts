@@ -21,10 +21,8 @@ import type {
 const maxTrackedSecondOrderSurfaces = 5_000
 const maxSurfacesPerCanary = 20
 
-/** The surface index promotion runs through, plus the facade's eviction/diagnostic helpers. */
+/** The surface index promotion runs through, plus the facade's per-run eviction helper. */
 interface SecondOrderSurfaceIndex extends SecondOrderSurfaceTracker {
-  reset(): void
-  count(runId?: string): number
   evictRun(runId: string): number
   scan(input: ScanSecondOrderInput): SecondOrderCanaryRecord[]
 }
@@ -83,11 +81,6 @@ export function createSecondOrderSurfaceIndex(
     forget: (canaryId, input) => {
       surfaces.get(canaryId)?.delete(surfaceKey(input))
     },
-    reset: () => {
-      surfaces.clear()
-      byRun.clear()
-    },
-    count: runId => (runId !== undefined ? (byRun.get(runId)?.size ?? 0) : surfaces.size),
     evictRun: runId => {
       const ids = byRun.get(runId)
       if (!ids) return 0

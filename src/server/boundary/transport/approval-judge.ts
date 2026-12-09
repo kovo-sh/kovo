@@ -20,8 +20,9 @@ import type {
   Tier3ApprovalEvaluation,
 } from './approval-judge-types.ts'
 import { maxApprovalRiskLevel } from './approval-judge-types.ts'
+import { classifyRequestMutation } from './request-admission-mutation.ts'
+import type { RequestMutationKind } from './request-admission-types.ts'
 import {
-  classifyJsonRpcRiskForJudge,
   detectMultipartRequest,
   detectNonOverridableEscalationReason,
   detectRouteStructuralEscalationReason,
@@ -112,7 +113,7 @@ export interface Tier3ApprovalInput {
   hostFloor?: ApprovalRiskLevel
   /** Optional mutation-classification hints passed from RequestAdmissionEngine. */
   isStructuralMutation?: boolean
-  mutationKind?: string
+  mutationKind?: RequestMutationKind
   /** Pre-assembled canonical request facts shared across admission, broker, and Judge (`R3-03`). */
   facts?: ApprovalRequestFacts
   environment?: 'public' | 'local-lab'
@@ -164,7 +165,8 @@ export function buildApprovalRequestFacts(input: {
   hasMethodOverride?: boolean | undefined
   effectiveMethod?: string | undefined
   isStructuralMutation?: boolean | undefined
-  mutationKind?: string | undefined
+  /** Canonical `classifyRequestMutation` kind (`request-admission-mutation.ts`); the sole JSON-RPC/GraphQL risk source. */
+  mutationKind: RequestMutationKind
   hostFloor?: ApprovalRiskLevel | undefined
   environmentMode?: EnvironmentMode | null | undefined
   confirmedGraphqlEndpoints?: readonly string[] | undefined
@@ -219,7 +221,7 @@ export function buildApprovalRequestFacts(input: {
     hasCompressedBody,
     hasMethodOverride,
     ...(input.isStructuralMutation !== undefined ? { isStructuralMutation: input.isStructuralMutation } : {}),
-    ...(input.mutationKind !== undefined ? { mutationKind: input.mutationKind } : {}),
+    mutationKind: input.mutationKind,
     hostFloor,
     ...(input.environmentMode !== undefined ? { environmentMode: input.environmentMode } : {}),
     ...(input.confirmedGraphqlEndpoints !== undefined
@@ -289,7 +291,14 @@ export function authorizeStateChange(input: {
       hasMethodOverride: context.hasMethodOverride,
       effectiveMethod: context.effectiveMethod,
       isStructuralMutation: context.isStructuralMutation,
-      mutationKind: context.mutationKind,
+      mutationKind: context.mutationKind ?? classifyRequestMutation({
+        origin: input.origin,
+        method: input.method,
+        pathAndQuery: input.pathAndQuery,
+        body: context.body ?? null,
+        headers: context.headers,
+        confirmedGraphqlEndpoints: context.confirmedGraphqlEndpoints,
+      }).kind,
       hostFloor: context.hostFloor,
       environmentMode: context.environmentMode,
       confirmedGraphqlEndpoints: context.confirmedGraphqlEndpoints,
@@ -306,7 +315,7 @@ export function authorizeStateChange(input: {
       hasMethodOverride: facts.hasMethodOverride,
       effectiveMethod: facts.effectiveMethod,
       ...(facts.isStructuralMutation !== undefined ? { isStructuralMutation: facts.isStructuralMutation } : {}),
-      ...(facts.mutationKind !== undefined ? { mutationKind: facts.mutationKind } : {}),
+      mutationKind: facts.mutationKind,
       hostFloor: facts.hostFloor,
       ...(facts.environmentMode !== undefined ? { environmentMode: facts.environmentMode } : {}),
       ...(facts.confirmedGraphqlEndpoints !== undefined
@@ -455,7 +464,7 @@ export function computeHostApprovalRiskFloor(input: {
   hasCompressedBody?: boolean | undefined
   hasMethodOverride?: boolean | undefined
   isStructuralMutation?: boolean | undefined
-  mutationKind?: string | undefined
+  mutationKind: RequestMutationKind
 }): ApprovalRiskLevel {
   const method = (input.method || 'GET').toUpperCase()
   const pathAndQuery = input.pathAndQuery || '/'
@@ -494,15 +503,7 @@ export function computeHostApprovalRiskFloor(input: {
     return 'high'
   }
 
-  const jsonRpcRisk = classifyJsonRpcRiskForJudge(input.bodyPreview, input.headers)
-  if (jsonRpcRisk === 'destructive' || jsonRpcRisk === 'malformed') {
-    return 'high'
-  }
-  if (
-    input.mutationKind === 'jsonrpc_mutation' ||
-    input.mutationKind === 'graphql_mutation_or_unverified' ||
-    jsonRpcRisk === 'mutation'
-  ) {
+  if (input.mutationKind === 'jsonrpc_mutation' || input.mutationKind === 'graphql_mutation_or_unverified') {
     return 'medium'
   }
 
@@ -555,7 +556,14 @@ export async function evaluateTier3Approval(
     hasMethodOverride: override.hasOverride,
     effectiveMethod: override.effectiveMethod,
     isStructuralMutation: input.isStructuralMutation,
-    mutationKind: input.mutationKind,
+    mutationKind: input.mutationKind ?? classifyRequestMutation({
+      origin: input.origin,
+      method,
+      pathAndQuery,
+      body: input.bodyPreview ?? null,
+      headers: input.headers,
+      confirmedGraphqlEndpoints: input.confirmedGraphqlEndpoints,
+    }).kind,
     hostFloor: input.hostFloor,
     environmentMode: input.mode ?? null,
     ...(input.confirmedGraphqlEndpoints !== undefined

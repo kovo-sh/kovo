@@ -398,6 +398,7 @@ describe('R3-08 entry guard: approval-lease-authority', () => {
       personaHandle: 'alice',
       bodyPreview: '{"qty":1}',
       headers: { 'content-type': 'application/json' },
+      mutationKind: 'http_mutation',
     })
 
     let leaseSpyCalls = 0

@@ -13,6 +13,7 @@ import { bindRawWirePath, rawWirePathOf } from '../egress/gateway-http1.ts'
 import { type StateChangeApprovalContext } from './approval-judge.ts'
 import { type CanaryBroker, type SecondOrderStore } from './canary-broker.ts'
 import { personaSecrets, type ResolvedPersona } from '../custody/vault.ts'
+import { resolvePrivilegeClass } from '../custody/principal.ts'
 import {
   type IsolatedPersonaSession, type MintIsolatedSessionHandler, type MintIsolatedSessionInput,
 } from '../../broker-session-isolation.ts'
@@ -264,10 +265,6 @@ const danglingCnameProviders: Array<{ provider: string; cname: RegExp }> = [
   { provider: 'Webflow', cname: /\.webflow\.io\.?$|proxy-ssl\.webflow\.com\.?$/i },
 ]
 
-export function isPublicAddress({ address }: PublicAddress): boolean {
-  return EgressGateway.isPublicIpAddress(address)
-}
-
 function defaultTransport(
   url: URL,
   address: PublicAddress,
@@ -323,15 +320,8 @@ function setHeaderCaseInsensitive(headers: Record<string, string>, key: string, 
   headers[key] = value
 }
 
-const PRIVILEGED_PERSONA_RE =
-  /(?:^|[^a-z0-9])(?:admin|administrator|owner|root|superadmin|superuser|staff|operator|system|internal|service|moderator|privileged)(?:$|[^a-z0-9])/i
 const MAX_EPHEMERAL_RUNS = 64
 const MAX_EPHEMERAL_TOKENS_PER_RUN = 256
-function isPrivilegedPersona(handle: string | undefined, roleLabel: string | undefined): boolean {
-  if (handle && PRIVILEGED_PERSONA_RE.test(handle)) return true
-  if (roleLabel && PRIVILEGED_PERSONA_RE.test(roleLabel)) return true
-  return false
-}
 
 function collectSecrets(req: BrokerHttpRequest, grant: Grant): NamedSecret[] {
   const all: NamedSecret[] = []
@@ -566,8 +556,9 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
   }): void {
     if (input.status < 200 || input.status >= 400) return
     if (input.includePersona && input.personaHandle) {
+      // Typed persona config (`privilege`, `tenantRef`) is the sole privilege authority; never handle/label spelling.
       const persona = input.grant.personas?.get(input.personaHandle)
-      if (isPrivilegedPersona(input.personaHandle, persona?.roleLabel)) return
+      if (persona && resolvePrivilegeClass(persona.handle, persona.roleLabel, persona.privilege, persona.tenantRef).elevated) return
     }
     const candidates = extractCandidateEphemeralTokens(input.rawResponseHeaders, input.rawBody, input.mediaType)
     if (candidates.length === 0) return

@@ -21,9 +21,7 @@ import * as facade from '../src/server/boundary/transport/canary-broker.ts'
 import '../src/server/storage/oob-relay.ts'
 import {
   CanaryBroker,
-  resetSecondOrderSurfaceTracking,
   scanSecondOrderMarkers,
-  trackedSecondOrderSurfaceCount,
 } from '../src/server/boundary/transport/canary-broker.ts'
 import type {
   SecondOrderCanaryRecord,
@@ -84,9 +82,7 @@ test('facade runtime exports are unchanged', () => {
   assert.deepEqual(Object.keys(facade).sort(), [
     'CanaryBroker',
     'evictSecondOrderSurfacesForRun',
-    'resetSecondOrderSurfaceTracking',
     'scanSecondOrderMarkers',
-    'trackedSecondOrderSurfaceCount',
   ])
 })
 
@@ -160,7 +156,6 @@ test('a DNS query is answered by the codec and recorded as a hit', async t => {
 })
 
 test('a cross-persona second-order sighting is promoted once and evicted with its run', t => {
-  resetSecondOrderSurfaceTracking()
   const store = memorySecondOrderStore()
   const broker = new CanaryBroker({ storage: store })
   t.after(() => broker.closeOob())
@@ -186,7 +181,10 @@ test('a cross-persona second-order sighting is promoted once and evicted with it
     [[so.marker, 'surfaced', 'admin']],
   )
   assert.equal(scanSecondOrderMarkers(sighting).length, 0, 'an already-seen surface is deduped')
-  assert.equal(trackedSecondOrderSurfaceCount(runId), 1)
   assert.equal(broker.unsubscribeRun(runId).evictedCanaries, 1)
-  assert.equal(trackedSecondOrderSurfaceCount(runId), 0)
+  assert.equal(
+    scanSecondOrderMarkers(sighting).length,
+    1,
+    'run eviction drops the surface dedupe index',
+  )
 })

@@ -85,12 +85,8 @@ export type {
 /** Secondary runId -> canaryIds index so `unsubscribeRun(runId)` evicts observed surfaces cleanly. */
 const observedSecondOrderByRun = new Map<string, Set<string>>()
 const observedSurfaceTracker = createSecondOrderSurfaceIndex(observedSecondOrderByRun)
-/** Test/diagnostic helper: drop in-memory surface tracking. */
-export function resetSecondOrderSurfaceTracking(): void { observedSurfaceTracker.reset() }
 /** Evict all in-memory second-order surface entries owned by `runId`. */
 export function evictSecondOrderSurfacesForRun(runId: string): number { return observedSurfaceTracker.evictRun(runId) }
-/** Diagnostic count of tracked second-order canary surface sets (tests/telemetry). */
-export function trackedSecondOrderSurfaceCount(runId?: string): number { return observedSurfaceTracker.count(runId) }
 export function scanSecondOrderMarkers(input: ScanSecondOrderInput): SecondOrderCanaryRecord[] { return observedSurfaceTracker.scan(input) }
 
 /** Full storage facade: boundary slice plus the second-order canary ledger (`Store` satisfies both). */
