@@ -124,6 +124,9 @@ doc_hygiene_checks_declare() {
   if [[ -f scripts/check-skill-read-limits.ts && -d .agents/skills ]]; then
     static_check "skill docs read_file single-read limit (46,080 B / 800 lines)" node scripts/check-skill-read-limits.ts
   fi
+  if [[ -f scripts/check-agent-docs-tags.ts && -f AGENTS.md && -d .agents ]]; then
+    static_check "agent docs historical decision-tag ban" node scripts/check-agent-docs-tags.ts
+  fi
 }
 static_checks_declare() {
   static_check "Neon-only agent docs" node scripts/check-agent-docs-author.mts --base "${KOVO_GATE_BASE_REF-main}"

@@ -547,7 +547,7 @@ describe('CLI dry-runs', () => {
 })
 
 /**
- * 5-tier routing ladder (.agents/skills/room-manager/dispatch-and-routing.md): real `node scripts/kovo-dispatch.mjs`
+ * 5-tier routing ladder (.agents/skills/room-manager/rules/routing-ladder.md): real `node scripts/kovo-dispatch.mjs`
  * processes (worker-exec + run-batch + wt-new.sh), a stub `codex` on PATH (pinned through KOVO_DISPATCH_CODEX_BIN
  * because a host mise wrapper outranks PATH) that logs `{ cwd, argv }` and edits its `-C` dir with `--yolo`.
  */

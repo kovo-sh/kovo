@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 /**
- * `.agents/skills/**` single-read hard gate (<10ms, hermetic, read-only).
+ * `.agents/skills/**` + `.agents/rules/**` single-read hard gate (<10ms, hermetic, read-only).
  *
  * The `read_file` tool silently truncates any file over its platform single-read boundary (46,080 bytes OR
- * 800 lines), so an oversized skill loses its bottom sections for every agent that loads it — the same failure
- * class `scripts/check-agents-md-size.ts` guards for `AGENTS.md`. This check walks every `*.md` file under
- * `.agents/skills/` and fails closed when any one exceeds either boundary, or when the tree cannot be read.
+ * 800 lines), so an oversized skill or auto-injected rule loses its bottom sections for every agent that loads
+ * it — the same failure class `scripts/check-agents-md-size.ts` guards for `AGENTS.md`. This check walks every
+ * `*.md` file under `.agents/skills/` and `.agents/rules/` and fails closed when any one exceeds either boundary,
+ * or when a tree cannot be read. `.agents/skills/` is required; `.agents/rules/` is scanned whenever it exists.
  * Fix an over-limit skill by moving a topic into an on-demand reference doc beside its `SKILL.md`
- * (e.g. `.agents/skills/room-manager/dispatch-and-routing.md`) behind a one-line relative link.
+ * (e.g. `.agents/skills/room-manager/rules/routing-ladder.md`) behind a one-line relative link; fix an
+ * over-limit rule by splitting it into narrower single-topic rule files.
  *
  * Exit 0 when every file fits, 1 otherwise.
  *   node scripts/check-skill-read-limits.ts [--json] [--root <repo-dir>]
@@ -24,6 +26,21 @@ export const MAX_SKILL_READ_BYTES = 46_080 // kovo-cap: physical:READ_FILE_SINGL
 export const MAX_SKILL_READ_LINES = 800 // kovo-cap: physical:READ_FILE_SINGLE_READ_LINES
 
 export const SKILLS_DIR = join('.agents', 'skills')
+export const RULES_DIR = join('.agents', 'rules')
+
+/** Scanned doc trees: `required` trees fail closed when missing; every tree fails closed when unreadable. */
+const DOC_TREES: readonly { dir: string; required: boolean; fix: string }[] = [
+  {
+    dir: SKILLS_DIR,
+    required: true,
+    fix: 'Move a topic into an on-demand reference doc beside its SKILL.md behind a one-line relative link.',
+  },
+  {
+    dir: RULES_DIR,
+    required: false,
+    fix: 'Split the rule into narrower single-topic rule files under .agents/rules/.',
+  },
+]
 
 export interface SkillFileReport {
   file: string
@@ -49,6 +66,34 @@ export function countLines(text: string): number {
   return text.endsWith('\n') ? breaks : breaks + 1
 }
 
+function checkFile(
+  report: SkillReadLimitsReport,
+  absRoot: string,
+  path: string,
+  fix: string,
+): void {
+  const file = relative(absRoot, path)
+  let buf: Buffer
+  try {
+    buf = readFileSync(path)
+  } catch (err) {
+    report.errors.push(`cannot read ${file}: ${err instanceof Error ? err.message : String(err)}`)
+    return
+  }
+  const bytes = buf.length
+  const lines = countLines(buf.toString('utf8'))
+  const ok = bytes <= report.maxBytes && lines <= report.maxLines
+  report.files.push({ file, bytes, lines, ok })
+  if (ok) return
+  const over = [
+    bytes > report.maxBytes ? `${bytes} bytes > ${report.maxBytes}` : '',
+    lines > report.maxLines ? `${lines} lines > ${report.maxLines}` : '',
+  ].filter(Boolean)
+  report.errors.push(
+    `${file} is over the read_file single-read limit (${over.join(', ')}); read_file silently truncates it. ${fix}`,
+  )
+}
+
 function listMarkdown(dir: string): string[] {
   const out: string[] = []
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -59,7 +104,7 @@ function listMarkdown(dir: string): string[] {
   return out.sort()
 }
 
-/** Pure check over `<root>/.agents/skills/**\/*.md`. Never throws. */
+/** Pure check over `<root>/.agents/{skills,rules}/**\/*.md`. Never throws. */
 export function checkSkillReadLimits(
   root: string = REPO_ROOT,
   maxBytes: number = MAX_SKILL_READ_BYTES,
@@ -74,39 +119,20 @@ export function checkSkillReadLimits(
     files: [],
     errors: [],
   }
-  let paths: string[]
-  try {
-    paths = listMarkdown(join(absRoot, SKILLS_DIR))
-  } catch (err) {
-    report.errors.push(
-      `cannot read ${join(absRoot, SKILLS_DIR)}: ${err instanceof Error ? err.message : String(err)}`,
-    )
-    return report
-  }
-  if (paths.length === 0) report.errors.push(`no *.md files under ${join(absRoot, SKILLS_DIR)}`)
-  for (const path of paths) {
-    const file = relative(absRoot, path)
-    let buf: Buffer
+  for (const tree of DOC_TREES) {
+    const treeDir = join(absRoot, tree.dir)
+    let paths: string[]
     try {
-      buf = readFileSync(path)
+      paths = listMarkdown(treeDir)
     } catch (err) {
-      report.errors.push(`cannot read ${file}: ${err instanceof Error ? err.message : String(err)}`)
+      if (!tree.required && (err as NodeJS.ErrnoException).code === 'ENOENT') continue
+      report.errors.push(
+        `cannot read ${treeDir}: ${err instanceof Error ? err.message : String(err)}`,
+      )
       continue
     }
-    const bytes = buf.length
-    const lines = countLines(buf.toString('utf8'))
-    const ok = bytes <= maxBytes && lines <= maxLines
-    report.files.push({ file, bytes, lines, ok })
-    if (!ok) {
-      const over = [
-        bytes > maxBytes ? `${bytes} bytes > ${maxBytes}` : '',
-        lines > maxLines ? `${lines} lines > ${maxLines}` : '',
-      ].filter(Boolean)
-      report.errors.push(
-        `${file} is over the read_file single-read limit (${over.join(', ')}); read_file silently truncates it. ` +
-          'Move a topic into an on-demand reference doc beside its SKILL.md behind a one-line relative link.',
-      )
-    }
+    if (paths.length === 0) report.errors.push(`no *.md files under ${treeDir}`)
+    for (const path of paths) checkFile(report, absRoot, path, tree.fix)
   }
   report.ok = report.errors.length === 0
   return report

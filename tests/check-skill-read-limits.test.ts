@@ -1,12 +1,12 @@
 /**
- * `.agents/skills/**` single-read hard gate (`scripts/check-skill-read-limits.ts`): every real skill doc fits
- * the read_file platform boundary (<= 46,080 bytes AND <= 800 lines), synthetic files exactly at either
+ * `.agents/skills/**` + `.agents/rules/**` single-read hard gate (`scripts/check-skill-read-limits.ts`): every
+ * real skill and rule doc fits the read_file platform boundary (<= 46,080 bytes AND <= 800 lines), synthetic files exactly at either
  * boundary pass, one byte / one line over fails with an actionable message, an unreadable tree fails closed,
  * and worker-gate registers the check as an in-process static check.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -37,6 +37,15 @@ function tempRepo(
   return root
 }
 
+/** Writes `files` (paths relative to `.agents/rules/`) into an existing temp repo. */
+function writeRules(root: string, files: Record<string, string | Buffer>): void {
+  for (const [rel, body] of Object.entries(files)) {
+    const path = join(root, '.agents', 'rules', rel)
+    mkdirSync(join(path, '..'), { recursive: true })
+    writeFileSync(path, body)
+  }
+}
+
 const lines = (n: number): string => 'x\n'.repeat(n)
 
 test('boundaries are the read_file platform limits (46,080 bytes / 800 lines)', () => {
@@ -61,6 +70,70 @@ test('every real .agents/skills/**/*.md file fits in one read_file call', () => 
   assert.ok(report.files.some(f => f.file === join('.agents', 'skills', 'coordinator', 'SKILL.md')))
   for (const f of report.files)
     assert.ok(f.bytes <= 46080 && f.lines <= 800, `${f.file}: ${f.bytes} B / ${f.lines} L`)
+})
+
+test('every real .agents/rules/*.md file is scanned and fits in one read_file call', () => {
+  const report = checkSkillReadLimits()
+  assert.equal(report.ok, true, report.errors.join('\n'))
+  const ruleFiles = readdirSync(join(REPO_ROOT, '.agents', 'rules')).filter(n => n.endsWith('.md'))
+  assert.ok(ruleFiles.length > 0)
+  for (const name of ruleFiles)
+    assert.ok(
+      report.files.some(f => f.file === join('.agents', 'rules', name)),
+      `${name} must be scanned`,
+    )
+})
+
+test('an oversized .agents/rules doc fails closed with a rule-specific fix', t => {
+  const root = tempRepo(t, { 'a/SKILL.md': 'ok\n' })
+  writeRules(root, {
+    'ok.md': lines(800),
+    'big.md': Buffer.alloc(46081, 'r'),
+    'long.md': lines(801),
+  })
+  const report = checkSkillReadLimits(root)
+  assert.equal(report.ok, false)
+  assert.equal(report.errors.length, 2)
+  const text = report.errors.join('\n')
+  assert.match(text, /\.agents\/rules\/big\.md is over .*\(46081 bytes > 46080\)/)
+  assert.match(text, /\.agents\/rules\/long\.md is over .*\(801 lines > 800\)/)
+  assert.match(text, /narrower single-topic rule files/)
+  assert.doesNotMatch(text, /ok\.md/)
+})
+
+test('.agents/rules is optional when absent but fails closed when empty or unreadable', t => {
+  const absent = tempRepo(t, { 'a/SKILL.md': 'ok\n' })
+  assert.equal(checkSkillReadLimits(absent).ok, true)
+  const empty = tempRepo(t, { 'a/SKILL.md': 'ok\n' })
+  mkdirSync(join(empty, '.agents', 'rules'))
+  const emptyReport = checkSkillReadLimits(empty)
+  assert.equal(emptyReport.ok, false)
+  assert.match(emptyReport.errors.join('\n'), /no \*\.md files under .*rules/)
+  const notDir = tempRepo(t, { 'a/SKILL.md': 'ok\n' })
+  writeFileSync(join(notDir, '.agents', 'rules'), 'not a directory\n')
+  const notDirReport = checkSkillReadLimits(notDir)
+  assert.equal(notDirReport.ok, false)
+  assert.match(notDirReport.errors.join('\n'), /cannot read .*rules/)
+})
+
+test('real CLI process exits 1 on an oversized rule and 0 on a clean tree', t => {
+  const script = join(REPO_ROOT, 'scripts', 'check-skill-read-limits.ts')
+  const good = tempRepo(t, { 'a/SKILL.md': 'ok\n' })
+  writeRules(good, { 'r.md': 'ok\n' })
+  const pass = spawnSync(process.execPath, [script, '--root', good], {
+    encoding: 'utf8',
+    timeout: 5_000,
+  })
+  assert.equal(pass.status, 0, pass.stderr)
+  assert.match(pass.stdout, /skill-read-limits PASS 2 files/)
+  const bad = tempRepo(t, { 'a/SKILL.md': 'ok\n' })
+  writeRules(bad, { 'r.md': lines(801) })
+  const fail = spawnSync(process.execPath, [script, '--root', bad], {
+    encoding: 'utf8',
+    timeout: 5_000,
+  })
+  assert.equal(fail.status, 1)
+  assert.match(fail.stderr, /\.agents\/rules\/r\.md is over the read_file single-read limit/)
 })
 
 test('files exactly at both boundaries pass, including nested reference docs', t => {
