@@ -132,9 +132,12 @@ describe('sync-remote-main: pool discovery + CLI parsing', () => {
     assert.equal(sync.parseQuery('garbage'), null)
     assert.deepEqual(sync.parseQuery('REPO=missing\n'), { repo: 'missing' })
     const sha = 'a'.repeat(40)
-    assert.deepEqual(sync.parseQuery(`REPO=ok\nSHA=${sha}\nCHECKED_OUT=refs/heads/main\nGIT_DIR=/r/.git\nDEPS=x,none\n`), {
-      repo: 'ok', sha, checkedOut: 'refs/heads/main', gitDir: '/r/.git', deps: ['x', 'none'],
+    const okQuery = `REPO=ok\nSHA=${sha}\nCHECKED_OUT=refs/heads/main\nGIT_DIR=/r/.git\nHEAD=${sha}\nCLEAN=yes\nDEPS=x,none\n`
+    assert.deepEqual(sync.parseQuery(okQuery), {
+      repo: 'ok', sha, checkedOut: 'refs/heads/main', head: sha, clean: true, gitDir: '/r/.git', deps: ['x', 'none'],
     })
+    const unknown = sync.parseQuery('REPO=ok\nSHA=none\nHEAD=none\nCLEAN=unknown\n')
+    assert.deepEqual([unknown.head, unknown.clean, unknown.checkedOut], [null, false, 'detached'], 'unknown status is never clean')
     assert.equal(sync.parseQuery('REPO=ok\nSHA=none\nDEPS=\n').sha, null)
     assert.match(s, /echo "GIT_DIR=\$\(git rev-parse --absolute-git-dir\)"/)
     for (const bad of ['', 'rel/.git', '/r/../etc', '/r/a b/.git', "/r/'x"]) {
@@ -267,7 +270,9 @@ describe('sync-remote-main: end-to-end against a shimmed remote', () => {
     let r = (await sync.syncRemoteMain(fx.opts(), deps)).results[0]
     assert.equal(r.status, 'SYNCED', JSON.stringify(r))
     assert.equal(r.mode, 'full')
-    assert.equal(git(fx.remote, 'rev-parse', 'main'), c1, 'CAS update-ref on a non-checked-out branch')
+    assert.equal(git(fx.remote, 'rev-parse', 'main'), c1, 'CAS ref create on a missing branch')
+    assert.equal(git(fx.remote, 'rev-parse', 'HEAD'), c1, 'clean detached HEAD re-attached to the target')
+    assert.equal(git(fx.remote, 'symbolic-ref', 'HEAD'), 'refs/heads/main')
 
     r = (await sync.syncRemoteMain(fx.opts({ sha: fx.base }), deps)).results[0]
     assert.equal(r.status, 'REMOTE_AHEAD')
@@ -373,5 +378,98 @@ describe('sync-remote-main: end-to-end against a shimmed remote', () => {
     assert.equal(seen.opts?.detached, true)
     assert.equal(unrefd, true)
     assert.ok(existsSync(join(state, 'sync-remote.log')))
+  })
+})
+
+describe('sync-remote-main: detached / stale remote working tree (real CLI, fail closed)', () => {
+  type CliResult = { status: number | null; res: { ok: boolean; results: Array<Record<string, unknown>> } }
+  const cli = (fx: ReturnType<typeof fixture>, ...extra: string[]): CliResult => {
+    const argv = [SCRIPT, '--host', 'fakehost', '--remote-repo', fx.remote, '--json', ...extra]
+    const out = spawnSync(process.execPath, argv, { env: fx.env, encoding: 'utf8' })
+    return { status: out.status, res: JSON.parse(out.stdout) }
+  }
+  const head = (repo: string) => git(repo, 'rev-parse', 'HEAD')
+  const attached = (repo: string) => spawnSync('git', ['-C', repo, 'symbolic-ref', '-q', 'HEAD'], { encoding: 'utf8' }).stdout.trim()
+
+  it('detached HEAD behind main: bundle sync re-attaches and advances HEAD to the exact target sha', () => {
+    const fx = fixture()
+    git(fx.remote, 'checkout', '-q', '--detach')
+    const c1 = commit(fx.local, 'd1.txt', 'd1')
+    const { status, res } = cli(fx)
+    assert.equal(status, 0, JSON.stringify(res))
+    assert.equal(res.results[0].status, 'SYNCED')
+    assert.equal(head(fx.remote), c1)
+    assert.equal(attached(fx.remote), 'refs/heads/main')
+    assert.equal(readFileSync(join(fx.remote, 'd1.txt'), 'utf8'), 'd1', 'working tree moved, not just the ref')
+    assert.equal(cli(fx).res.results[0].status, 'UP_TO_DATE')
+  })
+
+  it('ref already at target but detached HEAD stale (old update-ref-only sync): never UP_TO_DATE, re-attached', () => {
+    const fx = fixture()
+    const c1 = commit(fx.local, 'd2.txt', 'd2')
+    git(fx.remote, 'checkout', '-q', '--detach')
+    git(fx.remote, 'fetch', '-q', fx.local, 'main')
+    git(fx.remote, 'update-ref', 'refs/heads/main', c1)
+    assert.equal(head(fx.remote), fx.base)
+    const dry = cli(fx, '--dry-run')
+    assert.equal(dry.res.results[0].status, 'PLANNED')
+    assert.equal(dry.res.results[0].mode, 'reattach')
+    assert.equal(head(fx.remote), fx.base, 'dry run never moves HEAD')
+    fx.resetCalls()
+    const { status, res } = cli(fx)
+    assert.equal(status, 0, JSON.stringify(res))
+    assert.deepEqual([res.results[0].status, res.results[0].mode, res.results[0].remoteHead], ['SYNCED', 'reattach', fx.base])
+    assert.equal(head(fx.remote), c1)
+    assert.equal(attached(fx.remote), 'refs/heads/main')
+    assert.deepEqual(fx.calls(), ['ssh fakehost', 'ssh fakehost'], 'no bundle shipped')
+  })
+
+  it('dirty detached HEAD fails closed (SYNC_DETACHED, exit 1) before shipping a bundle; nothing moves', () => {
+    const fx = fixture()
+    git(fx.remote, 'checkout', '-q', '--detach')
+    writeFileSync(join(fx.remote, 'package-lock.json'), '{"dirty":1}\n')
+    commit(fx.local, 'd3.txt', 'd3')
+    fx.resetCalls()
+    const { status, res } = cli(fx)
+    assert.equal(status, 1)
+    assert.deepEqual([res.ok, res.results[0].status, res.results[0].error], [false, 'ERROR', 'SYNC_DETACHED'])
+    assert.deepEqual(fx.calls(), ['ssh fakehost'])
+    assert.equal(head(fx.remote), fx.base)
+    assert.equal(git(fx.remote, 'rev-parse', 'main'), fx.base)
+    assert.equal(readFileSync(join(fx.remote, 'package-lock.json'), 'utf8'), '{"dirty":1}\n', 'edits preserved')
+  })
+
+  it('HEAD on another named branch fails closed (SYNC_WORKTREE_STALE) even when the ref is current', () => {
+    const fx = fixture()
+    git(fx.remote, 'checkout', '-q', '-b', 'agents/wip')
+    const c1 = commit(fx.local, 'd4.txt', 'd4')
+    let { status, res } = cli(fx)
+    assert.equal(status, 1)
+    assert.deepEqual([res.results[0].error, res.results[0].checkedOut], ['SYNC_WORKTREE_STALE', 'refs/heads/agents/wip'])
+    git(fx.remote, 'fetch', '-q', fx.local, 'main')
+    git(fx.remote, 'update-ref', 'refs/heads/main', c1)
+    ;({ status, res } = cli(fx))
+    assert.equal(status, 1, 'current ref under a stale branch checkout is not UP_TO_DATE')
+    assert.equal(res.results[0].error, 'SYNC_WORKTREE_STALE')
+    assert.equal(attached(fx.remote), 'refs/heads/agents/wip')
+    assert.equal(head(fx.remote), fx.base)
+  })
+
+  it('in-script guards: a tree dirtied or a detached commit made after the query fails closed, never SYNCED', async () => {
+    for (const mutate of ['dirty', 'commit'] as const) {
+      const fx = fixture()
+      git(fx.remote, 'checkout', '-q', '--detach')
+      commit(fx.local, `r-${mutate}.txt`, mutate)
+      const run = async (cmd: string, args: string[], o?: object) => {
+        if (cmd.endsWith('scp') && mutate === 'dirty') writeFileSync(join(fx.remote, 'package-lock.json'), 'x\n')
+        if (cmd.endsWith('scp') && mutate === 'commit') commit(fx.remote, 'local-only.txt', 'mine')
+        return sync.defaultRun(cmd, args, { env: fx.env, ...o })
+      }
+      const deps = { env: fx.env, repoRoot: fx.local, run, tmpRoot: fx.dir, lockDir: fx.state }
+      const r = (await sync.syncRemoteMain(fx.opts(), deps)).results[0]
+      assert.deepEqual([r.status, r.error], ['ERROR', 'SYNC_DETACHED'], mutate)
+      assert.equal(attached(fx.remote), '', `${mutate}: HEAD left detached`)
+      assert.equal(git(fx.remote, 'rev-parse', 'main'), fx.base, `${mutate}: CAS never reached`)
+    }
   })
 })
