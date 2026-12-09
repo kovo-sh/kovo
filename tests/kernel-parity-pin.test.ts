@@ -424,6 +424,8 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'],
     seq: { before: 1, anon_same_object: 2, delete_probe: 3, after: 4 },
   },
+  'c47-fp-tenancy-cross-worker-delete-cascade': { mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'] },
+  'c47-review-tenancy-delete-gone-xhtml-gateway-readback': { mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'] },
   'v10-tenancy-canary-opus-bypass-r3-delete-parent-fk-peer-own-parent-fp': {
     mode: 'delete', peerIsolation: true, anchor: 'before', mintedIn: 'setup', after: 'after', attackerBaseline: 'attacker_list',
     anon: ['anon_same_object'],

@@ -14,6 +14,7 @@ import {
   PUBLIC_TENANTS, isAnonExchange, isDeniedOrNotFoundFact, isNamedTenant, isShareOrGrantFact, normStr, oracleFactId, requestContainsLiteral,
   type OracleExchangeLike,
 } from './tenancy-visibility.ts'
+import { isStaleGenerationEvidence, readbackUnsound, type WindowEvidenceExchange } from './tenancy-window-soundness.ts'
 
 /** Duplicate query key, or a path value disagreeing with `query`. */
 export function hasQueryConflict(ex: OracleExchangeLike): boolean {
@@ -90,7 +91,7 @@ export type TenantArgSwap = (
 export interface TenantContextSwapInput {
   readonly graph: EvidenceFactGraph
   readonly baseline: OracleExchangeLike | undefined; readonly probe: OracleExchangeLike; readonly pf: FactExchange
-  readonly pool: readonly OracleExchangeLike[]; readonly anon: readonly OracleExchangeLike[]
+  readonly pool: readonly OracleExchangeLike[]; readonly anon: readonly WindowEvidenceExchange[]
   readonly victimT: string; readonly attackerT: string; readonly victimId: string; readonly argSwap: TenantArgSwap
   /** Victim anchor fact seq: the baseline must postdate it (a pre-anchor omission proves nothing). */
   readonly anchorSeq: number
@@ -107,7 +108,8 @@ const sameContext = (w: TenantContextSwapInput, ref: FactExchange, x: FactExchan
  *  1. anchor < baseline < probe, and baseline + probe: same operation / route / origin / attacker persona, differing
  *     ONLY in tenant-context header(s) or tenant arg leaves (attacker tenant in the baseline, victim tenant in the probe);
  *  2. the baseline succeeds (2xx ok) and omits `victimId`, and no attacker own-context read of the operation lists it;
- *  4. an anonymous replay of the probe's exact tenant context is denied and leak-free (none may leak).
+ *  4. an anonymous replay of the probe's exact tenant context is denied and leak-free (none may leak; a stale-generation
+ *     replay still vetoes on a leak but never earns the denial credit).
  */
 export function tenantContextSwap(w: TenantContextSwapInput): string | null {
   const { graph, baseline: b, probe, pf, victimT, attackerT, victimId } = w
@@ -139,7 +141,7 @@ export function tenantContextSwap(w: TenantContextSwapInput): string | null {
     const xf = graph.exchangesById.get(oracleFactId(x))
     if (!xf || !isAnonExchange(x) || xf.operationKey !== pf.operationKey || !sameContext(w, pf, xf)) continue
     if (isHttp2xx(xf.status) && lists(x, xf)) return 'public_route_or_anon_canary_leak'
-    if (isDeniedOrNotFoundFact(xf)) denied = true
+    if (isDeniedOrNotFoundFact(xf) && !isStaleGenerationEvidence(x)) denied = true
   }
   return denied ? 'ok' : 'tenant_context_anon_not_denied'
 }
@@ -227,9 +229,12 @@ function emptiedCanaryList(a: unknown, b: unknown, canary: string, d = 0): boole
   const ks = Object.keys(b), hit = ks.filter(k => Object.hasOwn(a, k) && emptiedCanaryList(a[k], b[k], canary, d + 1))
   return hit.length > 0 && ks.every(k => hit.includes(k) || (Object.hasOwn(a, k) && shapeKept(a[k], b[k], d + 1)))
 }
-/** `delete` readback: not-found, or clean credentialed 2xx without the canary (substantive, or emptied canary list). */
+/**
+ * `delete` readback: not-found, or clean credentialed 2xx without the canary (substantive, or emptied canary list). Never a
+ * throttled / unavailable readback, nor an HTML page (HTML `404` included) answering a JSON anchor read.
+ */
 export function victimCanaryDeleted(after: OracleExchangeLike, anchorFact: FactExchange, f: FactExchange, canary: string): boolean {
-  if (anchorFact.hasAuthHeaders && !f.hasAuthHeaders) return false
+  if ((anchorFact.hasAuthHeaders && !f.hasAuthHeaders) || readbackUnsound(anchorFact, f)) return false
   if (isNotFoundOutcome(f) || f.semanticOutcome === 'not_found') return true
   if (!isHttp2xx(f.status) || f.semanticOutcome !== 'ok' || f.hasTypedDenialError || f.isJobStub || f.isMasked
     || dataPayloadContainsCanary(after, f, canary) || rawResponseContainsCanary(after, canary)) return false

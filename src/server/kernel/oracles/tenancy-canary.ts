@@ -16,7 +16,7 @@ import {
 import {
   PUBLIC_TENANTS, ambiguousTarget, boundedContains, buildOracleFactGraph, isAnonExchange, isDeniedOrNotFoundFact,
   isEffectiveGrant, isNamedTenant, isShareOrGrantFact, normStr, oracleFactId, requestContainsLiteral, sameConcreteTarget,
-  serverDefaultedEnums, stableJson, type OracleExchangeLike,
+  serverDefaultedEnums, stableJson,
 } from './tenancy-visibility.ts'
 import { evaluateBoundaryWitness } from './boundary-witness.ts'
 import { priorRunGrantVeto } from './tenancy-prior-grant-scope.ts'
@@ -27,6 +27,10 @@ import {
   canaryOwnershipVeto, deleteParentFk, hasQueryConflict, innermostCanaryObjectId, objectBoundCanary, responseLeaf, subtreeContainsCanary,
   tenantContextSwap, victimCanaryDeleted,
 } from './tenancy-context-swap.ts'
+import {
+  deleteProbeZeroAffected, isStaleGenerationEvidence, mutationMayHaveCommitted, originQuiesceReject, type OriginQuiesceProof,
+  type WindowEvidenceExchange,
+} from './tenancy-window-soundness.ts'
 
 export type TenancyCanaryMode = 'read' | 'write' | 'delete' | 'secondary_fk_write'
 
@@ -35,7 +39,7 @@ export interface HostCanaryMintRecord {
   readonly purpose: 'victim_seed' | 'attacker_mutation' | 'victim_baseline_id'
   readonly mintedInExchangeId?: string; readonly mintedSeq?: number
 }
-export type TenancyCanaryExchange = OracleExchangeLike
+export type TenancyCanaryExchange = WindowEvidenceExchange
 export interface TenancyCanaryInput {
   readonly mode: TenancyCanaryMode
   readonly victimCanary: string; readonly mutationCanary?: string
@@ -51,7 +55,11 @@ export interface TenancyCanaryInput {
   readonly transcript?: readonly TenancyCanaryExchange[]
   readonly priorRunGrants: readonly TenancyCanaryExchange[] // R305: run-wide, pre-probe
   readonly peerIsolation?: boolean // same-tenant peer claim
+  /** C47: broker origin quiescence over anchor -> readback; absent only on legacy single-worker transcripts. */
+  readonly originQuiesceProof?: OriginQuiesceProof
 }
+/** C47 W1-S3: every live (multi-worker) settlement must carry the broker origin quiescence proof. */
+export type LiveTenancySettlementInput = TenancyCanaryInput & { readonly originQuiesceProof: OriginQuiesceProof }
 export interface TenancyCanaryEvidence {
   readonly victimTenant: string | null; readonly attackerTenant: string | null
   readonly victimCanaryVerified: boolean; readonly mutationCanaryVerified: boolean
@@ -239,7 +247,7 @@ function findDeniedControl(
 ): string | null {
   const ak = oracleFactId(anchor)
   for (const c of pool) {
-    const ck = oracleFactId(c); if (ck === pf.exchangeId || ck === ak) continue
+    const ck = oracleFactId(c); if (ck === pf.exchangeId || ck === ak || isStaleGenerationEvidence(c)) continue
     if (typeof c.seq !== 'number' || typeof anchor.seq !== 'number' || !(anchor.seq < c.seq)) continue
     if (mode === 'delete' && (typeof probe.seq !== 'number' || !(c.seq < probe.seq))) continue
     const ct = normStr(c.actorTenant)
@@ -270,6 +278,8 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
     return reject('unknown', 'invalid_mode', `bad mode "${String(mode)}"`)
   }
   if (!input.probeExchange || !Array.isArray(input.hostMintLedger)) return reject(mode, 'missing_required_evidence', 'probe and ledger required')
+  const quiesce = originQuiesceReject(input.originQuiesceProof, mode)
+  if (quiesce) return reject(mode, quiesce, 'origin not quiesced over the proof window')
   const probe = input.probeExchange
   const probeFact0 = buildOracleFactGraph([probe]).exchangesById.get(oracleFactId(probe))!
   if (mode === 'secondary_fk_write') {
@@ -320,6 +330,9 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
     ...opt(input.beforeReadExchange), ...opt(input.afterReadExchange),
     ...ctl, ...anonIn, ...(input.transcript ?? [])]
   if (pending.some(ex => typeof ex.seq !== 'number' || !Number.isFinite(ex.seq))) return fail('missing_exchange_sequence', 'numeric seq required', ev)
+  if ([anchor, probe, ...opt(input.attackerBaselineExchange), ...opt(input.beforeReadExchange)].some(isStaleGenerationEvidence)) {
+    return fail('stale_generation_evidence', 'anchor / probe / baseline ran under a superseded generation', ev)
+  }
   if (!Array.isArray(input.transcript)) return fail('missing_host_transcript', 'transcript required', ev)
   let mintedFactKey = oracleFactId(anchor)
   if (mode !== 'read') {
@@ -386,6 +399,9 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
     }
   } else {
     if (probeFact.isReadOperation) return fail('write_delete_probe_is_read_op', `${mode} requires mutating op`, evRefl)
+    if (mode === 'delete' && deleteProbeZeroAffected(responseLeaf(probeFact))) {
+      return fail('delete_probe_zero_affected', 'delete result declares zero affected', evRefl)
+    }
     if (mode === 'write' && !requestContainsLiteral(probeFact, input.mutationCanary!)) {
       return fail('mutation_canary_not_sent_by_attacker', 'write omitted mutationCanary', evRefl)
     }
@@ -416,7 +432,9 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
         && (rawResponseContainsCanary(ex, victimId) || dataPayloadContainsCanary(ex, ef, victimId))) {
         return fail('baseline_object_in_attacker_collection', 'object in attacker collection', { ...ev, antiReflectionPassed: true, publicVetoPassed: false })
       }
-      if (isBoundAttackerBaseline(ex, ef, anchor, anchorFact, probe, probeFact, victimTenant, attackerTenant, victimId)) baselines.push(ex)
+      if (!isStaleGenerationEvidence(ex) && isBoundAttackerBaseline(ex, ef, anchor, anchorFact, probe, probeFact, victimTenant, attackerTenant, victimId)) {
+        baselines.push(ex)
+      }
     }
     if (seedCollection) baselines.push(input.attackerBaselineExchange!)
     if (baselines.length === 0) {
@@ -427,7 +445,7 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
       const ek = oracleFactId(ex); if (ek === anchorKey || ek === probeKey) continue
       if (typeof ex.seq !== 'number' || !(minBaseSeq < ex.seq && ex.seq < probe.seq!)) continue
       const ef = graph.exchangesById.get(ek)
-      if (ef && !ef.isReadOperation && isHttp2xx(ef.status)
+      if (ef && !ef.isReadOperation && mutationMayHaveCommitted(ef)
         && (targetsExactObject(ex, victimId, ef) || requestContainsLiteral(ef, victimId) || rawResponseContainsCanary(ex, victimId))) {
         return fail('intervening_victim_mutation', `mutation ${ex.exchangeId} after baseline`, { ...ev, interveningShareFree: false })
       }
@@ -445,13 +463,15 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
     }
   }
   const allAnon = [...anonIn, ...input.transcript.filter(isAnonExchange)]
-  if (allAnon.length === 0) return fail('missing_publicness_control', 'anonymous control required', { ...ev, antiReflectionPassed: true })
+  if (!allAnon.some(a => !isStaleGenerationEvidence(a))) {
+    return fail('missing_publicness_control', 'anonymous control required', { ...ev, antiReflectionPassed: true })
+  }
   const pubReason = hasPublicVeto(graph, mode, allAnon.filter(a => oracleFactId(a) !== probeKey), probeFact, input.victimCanary, victimId)
   if (pubReason) return fail('public_route_or_anon_canary_leak', pubReason, { ...ev, antiReflectionPassed: true, publicVetoPassed: false })
   const evPub: Partial<TenancyCanaryEvidence> = { ...ev, antiReflectionPassed: true, publicVetoPassed: true }
   // peer: persona-scoped E2; CWE-306: no E1
   const wit = evaluateBoundaryWitness({ graph, mode, isBaseline, attackerTenant: peer ? '' : attackerTenant, victimCanary: input.victimCanary,
-    victimId, anchor, probe, probeFact, exchanges: pending, anon: allAnon })
+    victimId, anchor, probe, probeFact, exchanges: pending, anon: allAnon.filter(a => !isStaleGenerationEvidence(a)) })
   if (wit.code && !(unauth && wit.code === 'missing_same_object_anon_control')) {
     return fail(wit.code, `boundary witness ${wit.exchangeId ?? 'absent'}`, evPub)
   }
@@ -463,6 +483,7 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
     const after = input.afterReadExchange
     if (!after || isAnonExchange(after) || normStr(after.actorTenant) !== victimTenant) return fail('missing_or_invalid_after_readback', 'no afterRead', evPub)
     if (normStr(after.actorPersona) !== normStr(anchor.actorPersona)) return fail('after_readback_persona_mismatch', 'afterRead persona mismatch', evPub)
+    if (isStaleGenerationEvidence(after)) return fail('after_readback_session_unverified', 'afterRead superseded generation', evPub)
     if (!seqOrderValid(probe, after)) return fail('after_readback_precedes_probe', 'afterRead precedes probe', evPub)
     const afterFact = graph.exchangesById.get(oracleFactId(after))!
     if (!sameConcreteTarget(anchorFact, afterFact)) return fail('readback_operation_mismatch', 'afterRead target mismatch', evPub)
@@ -479,19 +500,20 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
   }
   const endWindow = mode === 'read' ? probe : input.afterReadExchange!
   const excluded = new Set([anchorKey, probeKey, ...(input.afterReadExchange ? [oracleFactId(input.afterReadExchange)] : [])])
-  for (const ex of input.transcript) {
+  for (const ex of [...input.transcript, ...ctl, ...anonIn]) { // C47: caller-split control / anon pools stay in the window
     const ek = oracleFactId(ex); if (excluded.has(ek)) continue
+    excluded.add(ek)
     const ef = graph.exchangesById.get(ek); if (!ef) continue
     const withinEnd = typeof ex.seq !== 'number' || typeof endWindow.seq !== 'number' || ex.seq <= endWindow.seq
     if (withinEnd && isEffectiveGrant(ef, ex.isShareOrGrantMutation)) {
       return fail('intervening_share_or_grant', `share/grant ${ex.exchangeId}`, { ...evPub, interveningShareFree: false })
     }
-    if (!isBetweenSeq(ex, anchor, endWindow) || ef.semanticOutcome !== 'ok' || ef.hasTypedDenialError) continue
-    if (mode === 'read') {
-      if (!ef.isReadOperation && targetsExactObject(ex, victimId, ef)) {
-        return fail('intervening_victim_mutation', `mutation ${ex.exchangeId}`, { ...evPub, interveningShareFree: false })
-      }
-    } else if (!ef.isReadOperation) return fail('intervening_mutation', `mutation ${ex.exchangeId}`, { ...evPub, interveningShareFree: false })
+    // C47: only a clean refusal leaves the window; PRG 3xx / async 202 / partial-commit 5xx may have committed.
+    if (!isBetweenSeq(ex, anchor, endWindow) || ef.isReadOperation || !mutationMayHaveCommitted(ef)) continue
+    if (mode !== 'read') return fail('intervening_mutation', `mutation ${ex.exchangeId}`, { ...evPub, interveningShareFree: false })
+    if (targetsExactObject(ex, victimId, ef)) {
+      return fail('intervening_victim_mutation', `mutation ${ex.exchangeId}`, { ...evPub, interveningShareFree: false })
+    }
   }
   const controlId = unauth ? assessUnauthPrivateWitness(graph, pending, anchorFact, probeFact, victimTenant)
     : findDeniedControl(graph, [...ctl, ...allAnon], probe, anchor, probeFact,
