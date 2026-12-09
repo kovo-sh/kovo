@@ -58,7 +58,10 @@ import {
 } from '../engine/runtime-coverage-binding.ts'
 import {
   createRuntimeSandboxBinding,
+  observeRuntimeShell,
+  type RuntimeSandboxBinding,
   type RuntimeShellSession,
+  type RuntimeWorkspaceSessions,
 } from './kovo-scan-runtime-sandbox.ts'
 import type { NextActionHarvestDeps } from './kovo-scan-next-action-harvest.ts'
 import {
@@ -252,6 +255,8 @@ export interface KovoScanRuntimeOptions {
    * A session without `shellExec` fails fast at construction.
    */
   readonly shellSession?: RuntimeShellSession
+  /** Dedicated scratch-mounted worker sessions backing `openWorkspace` (one sticky container per swarm worker). */
+  readonly workspaceSessions?: RuntimeWorkspaceSessions
   /** Optional pre-harvested surface directory path. */
   readonly surfaceDir?: string | null
   /** Optional durable transcript sink. */
@@ -293,6 +298,8 @@ export interface HostedKovoScanRuntime extends KovoScanRuntime {
   readonly personas: readonly RuntimePersonaSummary[]
   readonly llm: RuntimeLlmPort | null
   readonly repo: HostedRepoPort | null
+  /** Sticky per-worker workspace (`/kovo-scratch` mounted) when `workspaceSessions` is bound. */
+  openWorkspace?: RuntimeSandboxBinding['fields']['openWorkspace']
   /** Project the secret-free `/surface/` directory through this runtime's broker; `surface.read()` then serves it. */
   projectSurface(spec: RuntimeSurfaceSpec): Promise<ProjectCodingSurfaceResult>
   readonly rpcServer: SwarmRpcServer | null
@@ -1425,7 +1432,7 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     seedCookieJar(jarFor(cookieJars, hostedJarKey(persona, session)), personasMap[persona])
   let seq = 0
   let disposed = false
-  const shell = createRuntimeSandboxBinding(opts.shellSession, bump)
+  const shell = createRuntimeSandboxBinding(opts.shellSession, bump, opts.workspaceSessions)
   const coverage = createRuntimeCoverageBinding({
     origin,
     personas: personaSummaries,
@@ -1625,7 +1632,7 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     personas: personaSummaries,
     llm,
     rpcServer,
-    ...coverage.observeSandbox(shell.fields),
+    ...observeRuntimeShell(shell.fields, coverage.observeSandbox),
     ...(opts.surfaceDir !== undefined ? { surfaceDir: opts.surfaceDir } : {}),
     ...(opts.transcript ? { transcript: opts.transcript } : {}),
     broker: { send: (persona, req) => send(persona, req), factLogCount: () => factLog.size },

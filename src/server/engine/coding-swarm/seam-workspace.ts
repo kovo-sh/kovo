@@ -25,7 +25,6 @@ import {
 import type {
   SandboxReplLease,
   SandboxReplMounts,
-  SandboxReplPool,
   SandboxReplSessionPort,
 } from '../sandbox-repl.ts'
 import type { SwarmWorkspace } from './run-artifacts.ts'
@@ -36,8 +35,19 @@ function hasShellExec(session: SandboxReplSessionPort): session is ShellCapableS
   return typeof (session as { shellExec?: unknown }).shellExec === 'function'
 }
 
+/** The lease surface the sticky workspace uses: a shell-capable session plus its release. */
+export type SeamSandboxLease = Pick<SandboxReplLease, 'session' | 'release'>
+
+/**
+ * Structural session source: the run's `SandboxReplPool`, or a hosted runner's dedicated worker sessions. With `mounts`
+ * it MUST open a dedicated container (sticky workspace) that `release()` disposes.
+ */
+export interface SeamSandboxPool {
+  acquire(signal: AbortSignal, mounts?: SandboxReplMounts): Promise<SeamSandboxLease>
+}
+
 export interface SeamSandboxDeps {
-  readonly pool: SandboxReplPool
+  readonly pool: SeamSandboxPool
   /** The run's abort signal: aborting it closes every port below. */
   readonly runSignal?: AbortSignal
   readonly bump: (name: string, delta?: number) => void
@@ -53,7 +63,7 @@ export interface SeamSandbox {
 
 /** One `shell_exec` on a leased session; a session that threw is reported broken so the pool never reuses it. */
 async function execOnLease(
-  lease: SandboxReplLease,
+  lease: SeamSandboxLease,
   req: RuntimeSandboxExecRequest,
   signal: AbortSignal,
   bump: SeamSandboxDeps['bump'],
@@ -117,7 +127,7 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
       ...(surfaceDir ? { surfaceDir } : {}),
     }
     const laneSignal = AbortSignal.any([signal, controller.signal])
-    let lease: Promise<SandboxReplLease> | null = null
+    let lease: Promise<SeamSandboxLease> | null = null
     let released: Promise<void> | null = null
     const dropLease = async (broken: boolean): Promise<void> => {
       const held = lease
@@ -138,7 +148,7 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
             bump('workspace.container_opened')
             lease = pool.acquire(laneSignal, mounts)
           }
-          let held: SandboxReplLease
+          let held: SeamSandboxLease
           try {
             held = await lease
           } catch (err) {

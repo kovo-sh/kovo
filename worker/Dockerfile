@@ -159,7 +159,10 @@ RUN chmod 0755 /opt/kovo-worker/bin \
   && chmod 0755 /opt/kovo-examples \
   && chmod 0444 /opt/kovo-examples/*.json \
   && test "$(KOVO_EXAMPLES=/opt/kovo-examples kovo-prove --list | wc -l)" -eq 2 \
-  && rg --version >/dev/null && jq --version >/dev/null
+  && rg --version >/dev/null && jq --version >/dev/null && python3 --version >/dev/null \
+  && sg --version >/dev/null && opengrep --version >/dev/null \
+  && test "$(printf '{"a":1}' | jq -r .a)" = 1 \
+  && test "$(printf 'x\n' | rg --no-config -F -- x)" = x
 
 ARG KOVO_WORKER_SOURCE_HASH=unknown
 ARG KOVO_WORKER_SDK_VERSION=kovo_verify/v8

@@ -413,6 +413,7 @@ class MinimalCodingWorker {
       if (rendered.omitted > 0) {
         this.counter('brief.surface_map_omitted', rendered.omitted)
         await writeFile(mapPath, rendered.fullText)
+        this.scratch.shareWithWorker(mapPath)
       }
       if (rendered.text.length > 0) {
         parts.push(rendered.text)
@@ -443,7 +444,10 @@ class MinimalCodingWorker {
     const r = renderNewestWithinBytes(lines, Math.max(0, Math.floor(share) - reserve), hint)
     if (r.omitted > 0) {
       this.counter(`brief.${key}_omitted`, r.omitted)
-      if (key === 'board') await writeFile(path, lines.join('\n'))
+      if (key === 'board') {
+        await writeFile(path, lines.join('\n'))
+        this.scratch.shareWithWorker(path)
+      }
     }
     return `${t}\n${r.text}`
   }
@@ -486,6 +490,7 @@ class MinimalCodingWorker {
     if (buf.byteLength <= inlineMax) return `${header}\n${out.text}`
     const path = join(this.outputsDir, `turn-${this.outputSeq}.txt`)
     await writeFile(path, buf)
+    this.scratch.shareWithWorker(this.outputsDir, path)
     this.spills += 1
     this.counter('spill')
     // Head + tail preview together stay within the registered in-context bound.
@@ -596,7 +601,14 @@ class MinimalCodingWorker {
       return { exitCode: 1, text: `kovo-run: host error: ${errorSummary(err)}` }
     }
     this.recordRunExchanges(out.exchanges)
-    return { exitCode: out.exitCode, text: renderExploreRun(id, out) }
+    const text = renderExploreRun(id, out)
+    try {
+      this.scratch.shareExploreArchive(out.exchanges)
+    } catch (err) {
+      this.counter('kovo_run.archive_share_error')
+      return { exitCode: 1, text: `${text}\nkovo-run: host error: ${errorSummary(err)}` }
+    }
+    return { exitCode: out.exitCode, text }
   }
 
   /**
@@ -725,6 +737,7 @@ class MinimalCodingWorker {
       path,
       [header, posts, `Last reasoning:\n${this.lastAssistantText || '(none)'}`].join('\n\n'),
     )
+    this.scratch.shareWithWorker(path)
     await this.startSession({ header, reasoning: this.lastAssistantText, path })
   }
 }

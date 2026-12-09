@@ -507,6 +507,7 @@ export async function runExperimentStep(
         target: url,
         repoDir: opts.repoDir,
         ...(repoShell.shellSession ? { shellSession: repoShell.shellSession } : {}),
+        ...(repoShell.workspaceSessions ? { workspaceSessions: repoShell.workspaceSessions } : {}),
         personas,
         seedTemplates,
         budgetUsd: step.budgetUsd,

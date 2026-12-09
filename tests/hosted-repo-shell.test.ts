@@ -14,9 +14,11 @@ describe('hosted repo shell (single worker shell_exec path)', () => {
   it('black-box cells bind no shell session and the runtime exposes no sandbox', async () => {
     const shell = createHostedRepoShell({ repoDir: null, runId: 'cell-bb' })
     assert.equal(shell.shellSession, undefined)
+    assert.equal(shell.workspaceSessions, undefined)
     const rt = createKovoScanRuntime({ target: 'http://127.0.0.1:9' })
     try {
       assert.equal(rt.sandbox, undefined)
+      assert.equal(rt.openWorkspace, undefined)
     } finally {
       rt.dispose()
       await shell.close()
@@ -30,16 +32,22 @@ describe('hosted repo shell (single worker shell_exec path)', () => {
       target: 'http://127.0.0.1:9',
       repoDir: repo,
       ...(shell.shellSession ? { shellSession: shell.shellSession } : {}),
+      ...(shell.workspaceSessions ? { workspaceSessions: shell.workspaceSessions } : {}),
     })
     try {
       assert.ok(
         rt.sandbox,
         'white-box hosted runtime exposes sandbox.execBash via the worker shell',
       )
+      assert.equal(typeof rt.openWorkspace, 'function', 'white-box cells bind sticky workspaces')
       await shell.close()
       await shell.close() // idempotent
       await assert.rejects(
         shell.shellSession!.shellExec!({ command: 'ls' }, new AbortController().signal),
+        /closed/,
+      )
+      await assert.rejects(
+        shell.workspaceSessions!.open({ scratchDir: repo }, new AbortController().signal),
         /closed/,
       )
     } finally {

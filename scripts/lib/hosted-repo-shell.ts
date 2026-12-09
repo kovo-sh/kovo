@@ -4,8 +4,14 @@
  * `--repo-dir` binds a lazy worker shell: the first `shellExec` opens ONE Docker worker session (`--network none
  * --read-only`, the staged `/repos` snapshot) and every later call reuses it. Building it is free (cells that never
  * shell out start no container); a missing Docker worker image fails that call loudly (no source-blind fallback).
+ * `workspaceSessions` opens one DEDICATED worker session per swarm workspace with its private scratch mounted at
+ * `/kovo-scratch` (`createKovoScanRuntime({ workspaceSessions })` -> `rt.openWorkspace`); `close()` closes them all.
  */
-import type { RuntimeShellSession } from '../../src/server/app/kovo-scan-runtime-sandbox.ts'
+import type {
+  RuntimeShellSession,
+  RuntimeWorkspaceSession,
+  RuntimeWorkspaceSessions,
+} from '../../src/server/app/kovo-scan-runtime-sandbox.ts'
 import type {
   WorkerBackend,
   WorkerSession,
@@ -17,6 +23,8 @@ export const HOSTED_REPO_SHELL_ASSIGNMENT_ID = 'hosted-repo-shell'
 export interface HostedRepoShell {
   /** Passed to `createKovoScanRuntime({ shellSession })`; `undefined` for black-box cells (no sandbox port). */
   readonly shellSession: RuntimeShellSession | undefined
+  /** Passed to `createKovoScanRuntime({ workspaceSessions })`; `undefined` for black-box cells. */
+  readonly workspaceSessions: RuntimeWorkspaceSessions | undefined
   /** Idempotent, never throws: aborts the session signal and closes the worker container (if one was opened). */
   close(): Promise<void>
 }
@@ -30,17 +38,25 @@ export function createHostedRepoShell(input: {
   readonly signal?: AbortSignal
 }): HostedRepoShell {
   const { repoDir } = input
-  if (repoDir === null) return { shellSession: undefined, close: async () => undefined }
+  if (repoDir === null) {
+    return { shellSession: undefined, workspaceSessions: undefined, close: async () => undefined }
+  }
   const controller = new AbortController()
   const onAbort = (): void => controller.abort(input.signal?.reason)
   if (input.signal?.aborted) onAbort()
   else input.signal?.addEventListener('abort', onAbort, { once: true })
   let opening: Promise<Opened> | null = null
   let closing: Promise<void> | null = null
+  let backendOnce: Promise<WorkerBackend> | null = null
+  const backend = (): Promise<WorkerBackend> =>
+    (backendOnce ??= selectVerifierBackend('docker').then(selected => selected.backend))
+  /** `close` of every still-open workspace session (idempotent wrappers). */
+  const workspaces = new Set<() => Promise<void>>()
+  let workspaceSeq = 0
 
   const open = async (): Promise<Opened> => {
-    const { backend } = await selectVerifierBackend('docker')
-    const session = await backend.openSession(HOSTED_REPO_SHELL_ASSIGNMENT_ID, controller.signal, {
+    const selected = await backend()
+    const session = await selected.openSession(HOSTED_REPO_SHELL_ASSIGNMENT_ID, controller.signal, {
       reposDir: repoDir,
       runId: input.runId,
     })
@@ -50,7 +66,34 @@ export function createHostedRepoShell(input: {
         'hosted repo shell: worker session lacks shell_exec (rebuild the worker image).',
       )
     }
-    return { backend, session }
+    return { backend: selected, session }
+  }
+
+  const workspaceSessions: RuntimeWorkspaceSessions = {
+    async open(mounts, signal): Promise<RuntimeWorkspaceSession> {
+      if (closing !== null || controller.signal.aborted)
+        throw new Error('hosted repo shell is closed.')
+      const assignmentId = `${HOSTED_REPO_SHELL_ASSIGNMENT_ID}-ws-${workspaceSeq++}`
+      const session = await (
+        await backend()
+      ).openSession(assignmentId, AbortSignal.any([signal, controller.signal]), {
+        reposDir: repoDir,
+        runId: input.runId,
+        ...mounts,
+      })
+      let closed: Promise<void> | null = null
+      const closeSession = (): Promise<void> =>
+        (closed ??= session.close().finally(() => workspaces.delete(closeSession)))
+      if (closing !== null) {
+        await closeSession()
+        throw new Error('hosted repo shell is closed.')
+      }
+      workspaces.add(closeSession)
+      return {
+        ...(session.shellExec ? { shellExec: session.shellExec.bind(session) } : {}),
+        close: closeSession,
+      }
+    },
   }
 
   const shellSession: RuntimeShellSession = {
@@ -68,7 +111,20 @@ export function createHostedRepoShell(input: {
       input.signal?.removeEventListener('abort', onAbort)
       controller.abort(new Error('hosted repo shell closed'))
       const opened = await opening?.catch(() => null)
-      if (!opened) return
+      const openWorkspaces = [...workspaces]
+      for (const r of await Promise.allSettled(
+        openWorkspaces.map(closeWorkspace => closeWorkspace()),
+      )) {
+        if (r.status === 'rejected') {
+          const msg = r.reason instanceof Error ? r.reason.message : String(r.reason)
+          console.error(`hosted repo workspace close failed: ${msg}`)
+        }
+      }
+      if (!opened) {
+        if (openWorkspaces.length > 0)
+          await (await backendOnce?.catch(() => null))?.closeWarmPool?.()
+        return
+      }
       try {
         await opened.session.close()
         await opened.backend.closeWarmPool?.()
@@ -80,5 +136,5 @@ export function createHostedRepoShell(input: {
       }
     })())
 
-  return { shellSession, close }
+  return { shellSession, workspaceSessions, close }
 }

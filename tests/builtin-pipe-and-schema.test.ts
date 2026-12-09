@@ -33,6 +33,24 @@ test('accepts a single rg filter and preserves the builtin arguments', () => {
   assert.equal(parsed.pipeTail, 'rg foo')
 })
 
+const pipeArgvOf = (tail: string) => {
+  const parsed = parseCodingSwarmCommand(`kovo-board list | ${tail}`, undefined)
+  return parsed.kind === 'builtin' && 'pipeArgv' in parsed ? parsed.pipeArgv : parsed.kind
+}
+
+test('jq argv carries no `--` separator (Debian jq 1.6 rejects it) while rg keeps one', () => {
+  assert.deepEqual(pipeArgvOf('jq -r .status'), ['jq', '-r', '.status'])
+  assert.deepEqual(pipeArgvOf("jq -r -- '.status'"), ['jq', '-r', '.status'])
+  assert.deepEqual(pipeArgvOf('rg -i foo'), ['rg', '--no-config', '-i', '--', 'foo'])
+  assert.deepEqual(pipeArgvOf('rg -F -- -dash'), ['rg', '--no-config', '-F', '--', '-dash'])
+})
+
+test('a dash-leading jq filter is refused with or without a model-supplied `--`', () => {
+  for (const tail of ['jq -r -x', 'jq -- -x', 'jq -r -- --arg'])
+    assert.equal(pipeArgvOf(tail), 'error')
+  assert.equal(pipeArgvOf('rg -dash'), 'error')
+})
+
 for (const command of [
   'kovo-run ...; rm -rf /',
   'kovo-run ... && id',
@@ -141,16 +159,38 @@ test('the bash schema advertises the container analysis tools and live HTTP rout
     .split('\n')
     .find(line => line.startsWith('Available container tools'))
   assert.ok(toolsLine)
-  for (const tool of [
-    'rg',
-    'jq',
-    'python3',
-    'ast-grep (sg)',
-    'opengrep',
-    '/opt/kovo-worker/analyzers/call-graph.ts',
-  ]) {
+  for (const tool of ['rg', 'jq', 'python3', 'ast-grep (sg)', 'opengrep']) {
     assert.ok(toolsLine.includes(tool), `missing ${tool}`)
   }
+  assert.doesNotMatch(bash.function.description, /\/opt\/kovo-worker\/analyzers\/\S*\.ts/)
   assert.match(toolsLine, /curl and wget are absent in the --network none container/)
   assert.match(toolsLine, /Use kovo-run for all live HTTP/)
+})
+
+test('every advertised container tool is executed by the worker image final-stage smoke check', () => {
+  const dockerfile = readFileSync(new URL('../worker/Dockerfile', import.meta.url), 'utf8')
+  const finalStage = dockerfile.slice(dockerfile.lastIndexOf('\nFROM '))
+  const smoke = finalStage.split(/\n(?=RUN )/).find(run => run.includes('kovo-prove --list'))
+  assert.ok(smoke, 'final-stage smoke RUN not found')
+  const bash = CODING_SWARM_TOOLS.find(t => t.function.name === 'bash')!.function.description
+  const listed = /Available container tools: ([^.]+)\./.exec(bash)?.[1]
+  assert.ok(listed, 'advertised container tool list not found')
+  // `ast-grep (sg)` advertises the `sg` executable; every entry must be a bare executable name.
+  const advertised = listed.split(', ').map(t => /\((\w+)\)$/.exec(t)?.[1] ?? t)
+  assert.ok(
+    advertised.every(t => /^[\w-]+$/.test(t)),
+    advertised.join(','),
+  )
+  assert.ok(advertised.length >= 5, advertised.join(','))
+  for (const tool of advertised)
+    assert.match(
+      smoke,
+      new RegExp(`(^|[\\s&])${tool} --version >/dev/null`),
+      `${tool} is not version-checked`,
+    )
+  // The exact argv shapes readOnlyPipeArgv emits must run against the image's jq and rg.
+  assert.deepEqual(pipeArgvOf('jq -r .a'), ['jq', '-r', '.a'])
+  assert.ok(smoke.includes('| jq -r .a)'), 'jq pipe argv shape not exercised')
+  assert.deepEqual(pipeArgvOf('rg -F x'), ['rg', '--no-config', '-F', '--', 'x'])
+  assert.ok(smoke.includes('| rg --no-config -F -- x)'), 'rg pipe argv shape not exercised')
 })

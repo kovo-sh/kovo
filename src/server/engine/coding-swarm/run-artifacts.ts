@@ -16,6 +16,8 @@ import { isAbsolute, join, relative, resolve } from 'node:path'
 import { quotePosixShellArg } from '../../../shared/curl-parser.ts'
 import { MAX_SHELL_COMMAND_BYTES } from '../../core/budgets/run-safety-budgets-shell.ts'
 import type { KovoScanRuntime, RuntimeSandboxPort } from '../../core/ports/kovo-scan-runtime.ts'
+import { ensureWorkerReadablePath } from '../../runtime/sandbox/worker-backend-mounts.ts'
+import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explore.ts'
 import { renderSandboxResult, usageError, type CodingSwarmToolOutput } from './tool-surface.ts'
 
 /** A worker's dedicated sandbox with its private scratch mounted (`rt.openWorkspace`). */
@@ -66,10 +68,36 @@ export class WorkerScratch {
   readonly root: string
   /** `/kovo-scratch` inside a workspace, else the host root. */
   readonly shownRoot: string
+  private readonly mounted: boolean
 
   constructor(hostDir: string, workspace: SwarmWorkspace | undefined) {
     this.root = resolve(hostDir)
     this.shownRoot = workspace?.mountedAt ?? this.root
+    this.mounted = workspace !== undefined
+  }
+
+  /** Make host-written scratch files / dirs readable by the workspace container's UID 10001 (no-op unmounted). */
+  shareWithWorker(...hostPaths: readonly string[]): void {
+    if (!this.mounted) return
+    for (const p of hostPaths) ensureWorkerReadablePath(p, this.root)
+  }
+
+  /** Share one explore round's archived exchange files (each `archive.artifact` / `.meta` container path). */
+  shareExploreArchive(exchanges: readonly ProveExploreExchange[]): void {
+    if (!this.mounted) return
+    const archiveDir = join(this.root, 'exchanges')
+    const containerDir = this.shown(archiveDir)
+    const files: string[] = []
+    for (const ex of exchanges) {
+      for (const p of ex.archive ? [ex.archive.artifact, ex.archive.meta] : []) {
+        const rel = relative(containerDir, p)
+        if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) {
+          throw new Error('explore archive path outside the worker exchanges dir')
+        }
+        files.push(join(archiveDir, rel))
+      }
+    }
+    if (files.length > 0) this.shareWithWorker(archiveDir, ...files)
   }
 
   /** Host path -> the path commands see. */
@@ -165,6 +193,7 @@ export class WorkerScratch {
     if (!sandbox) return null
     const file = join(this.root, LAST_RUN_FILE)
     await writeFile(file, output)
+    this.shareWithWorker(file)
     const filter = filterArgv.map(quotePosixShellArg).join(' ')
     let source = `cat ${quotePosixShellArg(this.shown(file))}`
     if (!mounted) {
@@ -176,7 +205,11 @@ export class WorkerScratch {
     if (Buffer.byteLength(command) > MAX_SHELL_COMMAND_BYTES) {
       return { exitCode: 1, text: 'bash: builtin output exceeds the sandbox pipe limit' }
     }
-    const r = await sandbox.execBash({ command, env: { KOVO_SCRATCH: this.shownRoot } })
-    return { exitCode: r.exitCode, text: renderSandboxResult(r) }
+    try {
+      const r = await sandbox.execBash({ command, env: { KOVO_SCRATCH: this.shownRoot } })
+      return { exitCode: r.exitCode, text: renderSandboxResult(r) }
+    } catch (err) {
+      return { exitCode: 1, text: `bash: sandbox error: ${errorSummary(err)}` }
+    }
   }
 }

@@ -293,13 +293,15 @@ function readOnlyPipeArgv(words: readonly string[]): readonly [string, ...string
   const filter = options.pop()
   const hasSeparator = options.at(-1) === '--'
   if (hasSeparator) options.pop()
-  if (filter === undefined || filter.includes('\0') || (!hasSeparator && filter.startsWith('-')))
+  // Debian's jq 1.6 rejects `--`, so its filter is emitted without a separator and may never lead with a dash.
+  const dashSafe = head === 'rg' && hasSeparator
+  if (filter === undefined || filter.includes('\0') || (!dashSafe && filter.startsWith('-')))
     return undefined
   const { short, long } = PIPE_FILTER_OPTIONS[head]
   if (!options.every(option => short.test(option) || long.has(option))) return undefined
   return head === 'rg'
     ? [head, '--no-config', ...options, '--', filter]
-    : [head, ...options, '--', filter]
+    : [head, ...options, filter]
 }
 
 /** Index of the closing `"` (honouring backslash escapes), or -1. */

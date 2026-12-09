@@ -632,6 +632,7 @@ async function microRun(
     dataDir: opts.dataDir,
     repoDir: opts.repoDir,
     ...(repoShell.shellSession ? { shellSession: repoShell.shellSession } : {}),
+    ...(repoShell.workspaceSessions ? { workspaceSessions: repoShell.workspaceSessions } : {}),
     ...(opts.profileFilter !== null ? { profileFilter: opts.profileFilter } : {}),
     transcript,
     ...(coverageFile !== null && existsSync(coverageFile)
