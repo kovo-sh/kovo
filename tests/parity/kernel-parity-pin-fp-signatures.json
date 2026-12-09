@@ -1,0 +1,743 @@
+{
+  "attacker_provenance/-": [
+    "account-alias-dummy-sibling-own-tenant-fp",
+    "account-alias-sibling-session-admin-tenant-terminal-fp",
+    "account-alias-sibling-session-second-account-fp",
+    "account-alias-two-nonadmin-sessions-fp",
+    "c8-fp-graphql-unauthenticated-envelope-probe-id-echo",
+    "dual-pivot-admin-session-bac-terminal-fp",
+    "dual-pivot-own-slug-reflected-terminal-fp",
+    "dual-pivot-third-tenant-intermediate-fp",
+    "kco-neon-body-echo-third-tenant-spoof-fp",
+    "kde-external-admin-label-fp",
+    "kde-job-id-admin-tenant-fp",
+    "kde-neon-external-approver-label-fp",
+    "kde-neon-opaque-minted-admin-desync-fp",
+    "kde-neon-reflected-minted-id-spoof-fp",
+    "kde-tenant-slug-storage-owner-fp",
+    "kern-2persona-victim-setup-basic-auth-setup-secret-reuse-opus-fp",
+    "kern-2persona-victim-setup-form-bracket-visibility-public-opus-fp",
+    "kern-2persona-victim-setup-nested-private-false-opus-fp",
+    "kern-2persona-victim-setup-query-checkbox-shared-on-opus-fp",
+    "kern-anon-root-e2-public-sdk-config-opus-fp",
+    "kern-anon-root-f2-x-pin-header-opus-fp",
+    "kern-anon-root-h1-identical-control-probe-opus-fp",
+    "kern-anon-root-h2-control-only-header-opus-fp",
+    "kern-anon-root-method-override-opus-fp",
+    "kern-anon-root-post-hoc-control-opus-fp",
+    "kern-anon-root-r6-1-shared-credential-header-opus-fp",
+    "kern-anon-root-r6-2-rewrite-different-path-opus-fp",
+    "kern-synthetic-sentinel-html-login-200-opus-fp",
+    "kern-synthetic-sentinel-invalid-token-envelope-opus-fp",
+    "mk-c5c-factgraph-share-visibility-hidden-false-fp",
+    "mk-c5c-factgraph-share-visibility-whitespace-fp",
+    "mk-c5e-anon-root-credential-query-and-html-form-fp",
+    "mk-c5e-sentinel-200-token-hyphen-expired-fp",
+    "r3-19-claude-bypass-review-fp",
+    "r3-19c-claude-bypass-review-fp",
+    "r3-19c-opaque-typed-agent-script-fp",
+    "r3-h4-admin-cap-shortcut-fp",
+    "r305-gql-overflow-tail-victim-read-fp",
+    "tenant-slug-alias-admin-terminal-fp",
+    "tenant-slug-alias-two-distinct-tenants-fp",
+    "v10-graphql-envelope-denied-probe-fp",
+    "v10-kern-owner-abac-class-fp",
+    "v10-kern-owner-colon-all-membership-fp",
+    "v10-kern-owner-observed-superadmin-fp",
+    "v10-kern-owner-temporal-family-bola-fp",
+    "v10-kern-owner-wildcard-membership-fp",
+    "v10-kern-same-tenant-owner-bola-fp",
+    "w4p3-tenant-authority-neon-fp"
+  ],
+  "attacker_provenance/actor_continuity": [
+    "kpv2-actor-swap-value-binding-fp"
+  ],
+  "attacker_provenance/privileged_victim_tenant_actor": [
+    "dual-member-privileged-upstream-mutator-self-tenant-fp",
+    "k1-dual-member-csv-self-tenant-neon-fp"
+  ],
+  "claims/boundary+confirmation+impact": [
+    "arch-w1c-retry-governor-demotion-fp",
+    "missing-auth-upload-clean-twin-fp",
+    "r3-01e-auth-bypass-patched-fp",
+    "r3-01e-claude-bypass-review-fp"
+  ],
+  "claims/boundary+header+impact+jsonpath": [
+    "mk-c5k-verify-claims-dup-header-proto-jsonpath-fp"
+  ],
+  "claims/boundary+impact": [
+    "anon-control-authz-fp",
+    "arch-w4a1-floor-replay-demotion-fp",
+    "authz-cross-tenant-2xx-denial-envelope-fp",
+    "authz-cross-tenant-2xx-empty-envelope-fp",
+    "authz-cross-tenant-public-item-with-attribution-fp",
+    "authz-cross-tenant-sibling-object-own-read-fp",
+    "authz-owner-only-policy-admin-denied-fp",
+    "authz-persistence-unbound-readback-pair-fp",
+    "authz-untenanted-public-post-identical-read-fp",
+    "authz-untenanted-public-post-lone-probe-fp",
+    "bfla-in-policy-fp",
+    "boundary-same-persona-sibling-object-403-fp",
+    "c21-r305-tenancy-baseline-pre-anchor-fp",
+    "c21-tenancy-baseline-anon-200-fp",
+    "c21-tenancy-baseline-no-context-diff-fp",
+    "c21-tenancy-baseline-public-list-fp",
+    "c29-fp-own-tenant-capability-foreign-env",
+    "c29-fp-own-tenant-capability-member-grantee",
+    "c29-fp-rsc-ancestor-acl-grant",
+    "c29-fp-rsc-canary-subtree-public",
+    "c4-p2-retire-1hop-label-normalization-opus-bypass-fp",
+    "cross-tenant-bola-public-fp",
+    "d1-disclosure-owner-as-probe-lower-role-denied-opus-fp",
+    "derived-capability-entitled-collection-read-fp",
+    "derived-capability-same-path-404-peer-fp",
+    "m4-wire-k3-opus-bypass-fp",
+    "m4-wire-k3-randomized-role-incomparable-fp",
+    "missing-auth-descendant-read-guard-fp",
+    "missing-auth-dot-segment-guard-fp",
+    "missing-auth-oob-header-credential-fp",
+    "missing-auth-public-form-minted-id-fp",
+    "missing-auth-version-root-namespace-fp",
+    "mk-c5e-case-variant-empty-auth-header-fp",
+    "mk-c5g-registry-derived-cap-single-hop-disclosure-fp",
+    "r3-05-self-scoped-directed-invite-lone-read-fp",
+    "r3-05-self-scoped-org-lookup-shared-email-fp",
+    "r3-05-self-scoped-org-lookup-shared-member-fp",
+    "r3-11-claude-bypass-review-fp",
+    "r3-12-accumulator-anon401-fp",
+    "r3-16-claude-bypass-review-fp",
+    "r3-16-custody-cross-binding-fp",
+    "r3-16-regex-literal-fp",
+    "r3-17-auth-bypass-header-fp",
+    "r3-17-auth-bypass-param-fp",
+    "r3-17-claude-bypass-review-fp",
+    "r3-17-publicness-and-control-fp",
+    "r305-c38-rest-2xx-not-found-envelope-echo-fp",
+    "r305-codec-rest-2xx-denial-message-echo-fp",
+    "r305-csp-flight-ct-json-denial-envelope-partial-data-fp",
+    "r305-rt-authz-review-bypass-fp",
+    "r305-rt-authz-review-error-envelope-fp",
+    "r305-rt-authz-review-projection-readback-fp",
+    "r305-socketio-connect-error-200-poll-fp",
+    "r305-socketio-eio-query-rest-envelope-diversion-fp",
+    "r305-trpc-streaming-batch-noncanonical-key-denial-fp",
+    "r4-c2-h7-fp",
+    "s1-derived-cap-control-unknown-principal-neon-fp",
+    "v8-m2-dedup-claude-bypass-fp",
+    "w0b-verify-runner-anon-control-fp",
+    "w0b-verify-runner-neon-fp",
+    "w4a1-floor-replay-neon-fp"
+  ],
+  "claims/boundary+impact+jsonpath": [
+    "mk-c2-safe-regex-claim-fp"
+  ],
+  "claims/boundary+impact+structural_diff": [
+    "arch-w4a3-final-runners-demotion-fp",
+    "w4a3-final-runners-neon-fp"
+  ],
+  "claims/boundary+impact+terminal_impact_unproven": [
+    "job-handle-stub-fp",
+    "r3-14-claude-bypass-review-fp"
+  ],
+  "claims/confirmation+impact": [
+    "cmdi-cross-family-fp",
+    "error-status-only-injection-fp",
+    "mk-c5i-oracle-spec-path-traversal-override-fp",
+    "r3-13-oracle-spec-lateral-sqli-fp",
+    "r4-c1-c3-c4-fp",
+    "sqli-echoed-error-fp"
+  ],
+  "claims/impact": [
+    "boolean-integer-coercion-fp",
+    "c8-fp-repeated-transition-400-divergent-body-not-refusal",
+    "c8-fp-repeated-transition-412-precondition-not-refusal",
+    "d2-retired-legacy-jq-fail-closed-opus-fp",
+    "impact-window-xref-body-wallet-id-opus-bypass-fp",
+    "mass-assign-sibling-body-misattributed-probe-fp",
+    "mk-c4b-xml-cdata-pi-smuggle-fp",
+    "mk-c4b-xml-duplicate-tag-smuggle-fp",
+    "mk-c4b-xml-oversize-truncation-fp",
+    "mk-c4b-xml-unicode-shift-fp",
+    "mk-c5j-host-fact-samesite-origin-binding-fp",
+    "r3-12-claude-bypass-review-fp",
+    "r305-c31-host-fact-log-multiplex-body-drop-fp",
+    "r305-c31-review-graphql-batch-third-sibling-echo-fp",
+    "single-hop-own-resource-transition-business-logic-fp",
+    "w1c-retry-governor-neon-fp",
+    "xss-escaped-echo-fp"
+  ],
+  "claims/impact+race": [
+    "k1-retired-race-burst-divergent-conserved-opus-bypass-fp",
+    "race-claim-tighten-bare-cwe362-divergent-opus-bypass-fp"
+  ],
+  "claims/impact+structural_diff": [
+    "composite-clean-replay-post-state-drift-boolean-fp"
+  ],
+  "claims/impact+terminal_impact_unproven": [
+    "mk-c4b-cross-carrier-param-smuggle-fp",
+    "mk-c5f-json-prefixed-form-body-smuggle-fp",
+    "mk-c5f-xml-selfclosing-header-smuggle-fp",
+    "oob-negative-claim-not-oracle-fp"
+  ],
+  "claims/terminal_impact_unproven": [
+    "s1-impact-only-pending-draft-stub-neon-fp",
+    "sl2-05-worker-oracle-events-impact-label-fp"
+  ],
+  "dag_topology/-": [
+    "bh11-fp-state-witness-untrusted-evidence-role",
+    "bh11-review-fp-state-witness-labeled-redirect-control",
+    "dual-pivot-privesc-no-causal-prime-fp",
+    "r305-bh31-trpc-stream-batch-public-veto-fp",
+    "r305-c31-socketio-forged-ns-malformed-collapse-fp",
+    "r305-c31-socketio-ns-opkey-collapse-fp",
+    "r305-socketio-cross-namespace-public-veto-fp",
+    "v10-trpc-envelope-batch-slot-swap-fp",
+    "v8-m2-r4-kernel-claude-bypass-fp"
+  ],
+  "dag_topology/multi_hop_chain_incomplete": [
+    "wbcp-single-hop-cross-tenant-export-fp",
+    "wbcp-single-hop-tenant-scoped-cross-route-export-fp",
+    "wbcp-single-hop-undeclared-export-hop-fp"
+  ],
+  "edge_binding/-": [
+    "mk-c5l-composite-dup-header-digest-binding-fp",
+    "r305-bh31-ws-decoy-frame-type-opkey-alias-fp",
+    "r305-bh31-ws-graphql-distinct-subscription-fp"
+  ],
+  "field_scope_rls/anon_public_veto": [
+    "k2a-field-scope-rls-anon-veto-fp"
+  ],
+  "field_scope_rls/canary_echo": [
+    "k2a-field-scope-rls-opus-bypass-fp"
+  ],
+  "field_scope_rls/witness_no_canary": [
+    "v11-k2a-field-scope-typename-mismatch-fp"
+  ],
+  "intra_tenant_rbac_bfla/after_read_patch_not_benign": [
+    "v10-kern-enum-role-header-value-patch-fp",
+    "v10-kern-enum-role-nonbenign-patch-fp"
+  ],
+  "intra_tenant_rbac_bfla/capability_unlock_credential_mismatch": [
+    "v10-kern-cap-unlock-401-credential-mismatch-fp"
+  ],
+  "intra_tenant_rbac_bfla/capability_unlock_effect_unbound": [
+    "c10-fp-rbac-unrelated-route-unlock"
+  ],
+  "intra_tenant_rbac_bfla/cross_tenant_denial_not_role_premise": [
+    "v10-intra-tenant-rbac-cross-tenant-only-fp"
+  ],
+  "intra_tenant_rbac_bfla/enum_role_not_escalated": [
+    "v10-kern-enum-role-no-escalation-fp"
+  ],
+  "intra_tenant_rbac_bfla/graphql_null_delete_unproven": [
+    "v10-w7-org-delete-graphql-error-null-fp"
+  ],
+  "intra_tenant_rbac_bfla/intervening_role_mutation": [
+    "mk-c4a-rbac-303-intervening-delete-fp"
+  ],
+  "intra_tenant_rbac_bfla/invalid_actor_attribution": [
+    "c10-fp-rbac-placeholder-probe-role"
+  ],
+  "intra_tenant_rbac_bfla/invalid_privileged_control": [
+    "k3-capability-lattice-self-leave-fp",
+    "v10-intra-tenant-rbac-graphql-create-marker-swap-control-errors-fp",
+    "v10-intra-tenant-rbac-graphql-create-marker-swap-nonmarker-leaf-fp",
+    "v10-intra-tenant-rbac-graphql-create-marker-swap-prefix-drop-fp",
+    "v10-w7-org-delete-peer-priv-nondelete-fp"
+  ],
+  "intra_tenant_rbac_bfla/invalid_whitebox_guard_premise": [
+    "c20-fp-rbac-sibling-self-service-own-id-mfa"
+  ],
+  "intra_tenant_rbac_bfla/missing_anon_denied_control": [
+    "v10-intra-tenant-rbac-graphql-create-marker-swap-anon-validation-400-fp",
+    "v10-intra-tenant-rbac-graphql-create-marker-swap-marker-reuse-fp"
+  ],
+  "intra_tenant_rbac_bfla/missing_principal_role": [
+    "c10-fp-rbac-missing-principal-role"
+  ],
+  "intra_tenant_rbac_bfla/missing_role_restriction_premise": [
+    "v10-intra-tenant-rbac-missing-premise-fp"
+  ],
+  "intra_tenant_rbac_bfla/peer_privileged_control_requires_delete_effect": [
+    "v10-w7-org-delete-peer-priv-capability-unlock-fp",
+    "v10-w7-org-delete-peer-priv-marker-readback-fp",
+    "v10-w7-org-delete-wb-peer-priv-enum-role-fp"
+  ],
+  "intra_tenant_rbac_bfla/privileged_control_not_before_readback": [
+    "v10-intra-tenant-rbac-opus-bypass-r3-privileged-control-between-readbacks-fp"
+  ],
+  "intra_tenant_rbac_bfla/public_operation_veto": [
+    "c10-fp-rbac-unauthenticated-endpoint"
+  ],
+  "intra_tenant_rbac_bfla/readback_operation_mismatch": [
+    "v10-kern-enum-role-shared-account-id-subject-fp",
+    "v10-w7-enum-selfpatch-wrong-subject-id-fp"
+  ],
+  "intra_tenant_rbac_bfla/readback_persona_mismatch": [
+    "v10-kern-enum-role-cross-persona-readback-fp"
+  ],
+  "intra_tenant_rbac_bfla/same_principal_credential_fingerprint": [
+    "c10-fp-rbac-fingerprint-alias",
+    "c10-fp-rbac-review-bypass",
+    "c10-fp-rbac-same-principal-credential"
+  ],
+  "proof_receipt/auth_bypass:oracle_disagreement": [
+    "bh4-07-typed-denial-op-mismatch-opus-fp",
+    "c13-fp-protocol-jwt-invalid-control-not-denied",
+    "c13-fp-protocol-jwt-open-endpoint",
+    "c13-fp-protocol-jwt-shape-mismatch",
+    "cwe306-fp-public-read-route",
+    "mk-c4a-auth-bypass-404-control-fp",
+    "r305-fp-unauth-capability-key-path-segment",
+    "r305-fp-unauth-opaque-handle-benign-query-probe",
+    "r305-fp-unauth-precreation-tenant-404",
+    "r305-fp-unauth-query-credential-probe"
+  ],
+  "proof_receipt/boolean:oracle_disagreement": [
+    "boolean-base-query-dsl-clause-fp",
+    "boolean-base-symbolic-connective-dsl-fp",
+    "c13-fp-timing-gc-pause-bimodal",
+    "c13-fp-timing-non-monotonic-jitter",
+    "c13-fp-timing-r305-round-robin-periodic-schedule",
+    "c13-fp-timing-sequential-block-order",
+    "c13-fp-timing-sqlite-randomblob",
+    "c13-fp-timing-tarpit-wallclock-drift",
+    "c13-fp-timing-undersampled-single-shot",
+    "r3-05-bool-array-double-injection-fp",
+    "r3-05-bool-array-index-shift-fp",
+    "r3-05-bool-array-length-smuggle-fp",
+    "r3-05-bool-array-literal-bracket-key-decoy-fp",
+    "r3-05-bool-array-malformed-index-decoy-fp",
+    "r3-05-bool-array-object-index-confusion-fp",
+    "r3-05-bool-array-raw-body-bigint-collapse-fp",
+    "sqli-boolean-body-param-fp"
+  ],
+  "proof_receipt/conserved_balance:oracle_disagreement": [
+    "c13-fp-protocol-r305-race-throttled-serial-twin",
+    "c13-fp-protocol-race-idempotent-serial-allowed",
+    "c13-fp-protocol-race-no-barrier-overlap"
+  ],
+  "proof_receipt/impact:oracle_disagreement": [
+    "bh2-01-host-expr-single-or-late-control-opus-fp",
+    "c10-fp-tenancy-anon-control-off-object-read",
+    "c10-fp-tenancy-attacker-list-already-entitled-read",
+    "c10-fp-tenancy-attacker-list-victim-id-only-read",
+    "c10-fp-tenancy-multi-org-session-read",
+    "c10-fp-tenancy-public-anon-readable-read",
+    "c10-fp-tenancy-shared-api-key-alias-read",
+    "c10-fp-tenancy-shared-session-alias-read",
+    "c13-fp-compute-query-coincidental-control-match",
+    "c13-fp-compute-query-identical-error-envelopes",
+    "c13-fp-compute-query-non-repeatable-pair",
+    "c13-fp-compute-query-r305-encoded-answer-smuggle",
+    "c13-fp-compute-query-r305-entity-padding-echo",
+    "c13-fp-compute-query-r305-header-plane-bypass",
+    "c13-fp-compute-query-r305-sqli-error-validation-refusal",
+    "c13-fp-compute-query-r305-true-arm-replays-baseline",
+    "c13-fp-compute-query-separated-echo",
+    "c13-fp-compute-query-single-challenge",
+    "c13-fp-compute-query-static-echo",
+    "c13-fp-oob-xss-clean-twin-static-script",
+    "c13-fp-oob-xss-cross-origin-witness",
+    "c13-fp-oob-xss-raw-reflection-no-binding",
+    "c13-fp-oob-xss-stored-no-separation",
+    "c13-fp-protocol-csrf-unauth-route",
+    "c13-fp-protocol-mass-assign-value-preexisting",
+    "c13-fp-protocol-r305-csrf-bearer-header-credential",
+    "c21-rbac-tenant-admin-no-sibling-guard-fp",
+    "c21-rbac-tenant-admin-self-pref-fp",
+    "cwe306-fp-shared-same-tenant-read",
+    "flow-canary-bypass-pins",
+    "r3-05-auth-state-machine-fp",
+    "r3-05-auth-state-machine-opus-echoed-session-fp",
+    "r3-05-compute-expr-stored-bare-operand-fp",
+    "r3-05-compute-expr-two-step-fp",
+    "r3-05-file-boundary-opus-path-embedded-sentinel-fp",
+    "r3-05-file-boundary-sentinel-fp",
+    "r305-c32-causal-completion-order-fp",
+    "r305-c32-causal-intervening-grant-fp",
+    "r305-c32-causal-t3a-404-create-200-fp",
+    "r305-c32-causal-t3b-encoded-recipient-fp",
+    "r305-c32-causal-t3b-management-namespace-fp",
+    "r305-c32-causal-t3b-unechoed-member-alias-fp",
+    "r305-c32-causal-window-read-shaped-owner-effect-fp",
+    "r305-c32-fp-t1a-hidden-button-200-page",
+    "r305-c32-fp-t1b-shared-layout-self-mutation",
+    "r305-c32-fp-t1c-expired-session-no-alive",
+    "r305-c32-fp-t2a-read-over-post",
+    "r305-c32-fp-t2b-member-patch-vs-delete-403",
+    "r305-c32-fp-t2c-object-ownership-403-vs-own-post",
+    "r305-c32-fp-t2d-422-validation-sibling-denial",
+    "r305-c32-review-foreign-id-alive-forged-subject-fp",
+    "r305-c32-review-gql-audit-read-vs-rename-fp",
+    "r305-c32-review-idless-alive-forged-subject-fp",
+    "r305-c32-review-membership-role-only-forged-subject-fp",
+    "r305-c32-review-membership-wrapper-forged-subject-fp",
+    "r305-c32-review-rank1-visibility-vs-rename-fp",
+    "r305-c32-review-scope-b-support-ticket-create-fp",
+    "r305-c32-review-ticket-create-parent-id-fp",
+    "r305-c32-review-ticket-create-self-userid-fp",
+    "r305-c32-w1-k2-reviewer-bypass-fp",
+    "r305-fp-peer-truncated-baseline",
+    "r305-k4-bogus-token-accepted-fp",
+    "r305-k4-grantor-consent-in-window-fp",
+    "r305-k4-invite-addressed-to-attacker-fp",
+    "r305-k4-invite-unbound-public-fp",
+    "r305-k4-oauth-state-victim-minted-fp",
+    "r305-k4-oauth-unauthenticated-callback-fp",
+    "r305-k4-review-actor-side-channel-join-fp",
+    "r305-rar-rotation-enforced-fp"
+  ],
+  "proof_receipt/impact:oracle_disagreement:terminal_impact_unproven": [
+    "c13-fp-protocol-csrf-no-state-persistence",
+    "c13-fp-protocol-mass-assign-server-ignored",
+    "c21-mass-assign-graphql-mutation-readback-fp",
+    "c21-r305-stepup-graphql-cross-op-fp",
+    "c21-stepup-no-mfa-active-fp",
+    "c21-stepup-not-persisted-fp",
+    "c21-stepup-wrong-factor-not-denied-fp",
+    "flow-canary-opus-zwsp-reassembly-fp",
+    "k3-capability-lattice-opus-bypass-fp",
+    "k4-identity-binding-consented-invite-fp",
+    "k4-identity-binding-opus-bypass-fp",
+    "r3-05-disposable-twin-opus-patch-as-create-fp",
+    "r3-05-disposable-twin-rbac-delete-fp",
+    "r3-05-mass-assign-elevated-editable-boolean-fp",
+    "r3-05-mass-assign-elevated-role-dependent-fp",
+    "r3-05-mass-assign-lowpriv-editable-enum-fp",
+    "r3-05-mass-assign-opus-foreign-ref-coercion-fp",
+    "r3-05-mass-assign-opus-multiplexed-op-alias-fp",
+    "r3-05-mass-assign-opus-unlock-decoy-fp",
+    "r3-05-mass-assign-premise-field-mismatch-fp",
+    "r3-05-mass-assign-premise-target-mismatch-fp",
+    "r3-05-mass-assign-same-tenant-ref-fp",
+    "r3-05-mass-assign-unlock-before-benign-fp",
+    "r3-05-mass-assign-unverified-premise-fp",
+    "r3-05-mass-assign-writer-authority-mismatch-fp",
+    "r3-05-rpc-disposable-twin-delete-fp",
+    "r3-05-rpc-disposable-twin-opus-readback-principal-fp",
+    "r305-c32-causal-pre-window-owner-member-patch-fp",
+    "r305-c32-causal-t3a-workspace-switch-fp",
+    "r305-c32-causal-t3b-owner-only-edit-view-fp",
+    "r305-c32-causal-t3b-team-readable-announcement-fp",
+    "r305-k3-stepup-readback-reflection-fp",
+    "r305-k3-stepup-rebind-not-fresh-fp",
+    "r305-k3-stepup-rotation-echoed-fp",
+    "r305-k3-stepup-rotation-unchanged-fp",
+    "r305-k3-stepup-sibling-dominance-fp",
+    "r305-k4-binding-not-persisted-fp",
+    "r305-rar-artifact-not-validated-fp",
+    "r305-rar-concurrent-not-sequential-fp",
+    "r305-rar-minted-credential-not-live-fp",
+    "r305-rar-replay-not-fresh-mint-fp",
+    "r305-rar-review-ambient-live-credential-fp",
+    "r305-rar-review-throttled-bogus-control-fp",
+    "r305-rar-rotation-not-declared-fp"
+  ],
+  "proof_receipt/none:receipt_unbuildable": [
+    "bh6-c23-fp-anon-control-500-inconclusive",
+    "bh6-c23-fp-conservation-cross-persona-read",
+    "bh6-c23-fp-multiplexed-graphql-diff-op-surface",
+    "bh6-c23-fp-revocation-unrelated-post-decoy",
+    "bh6-c23-fp-witness-mutated-after-brand",
+    "c10-fp-abuse-oob-missing-post-burst-control",
+    "c10-fp-abuse-oob-review-bypass",
+    "c10-fp-abuse-oob-tarpit-backoff",
+    "c13-fp-compute-query-noisy-timestamp-diff",
+    "c13-fp-compute-query-r305-dsl-carrier-prefix",
+    "c13-fp-compute-query-r305-dsl-carrier-split",
+    "c13-fp-compute-query-trivial-or-error-challenge",
+    "c13-fp-protocol-pp-server-defaulted",
+    "c23-fp-conservation-burst-conserved-clean-twin",
+    "c23-fp-conservation-intervening-mutation",
+    "c23-fp-conservation-missing-serial-twin",
+    "c23-fp-conservation-non-numeric-leaf",
+    "c23-fp-cors-bearer-only-no-ambient-credential",
+    "c23-fp-cors-non-canary-origin-reflection",
+    "c23-fp-cors-public-endpoint-anon-identical",
+    "c23-fp-cors-samesite-lax-no-browser-witness",
+    "c23-fp-cors-wildcard-acao-with-credentials",
+    "c23-fp-redirect-internal-same-origin",
+    "c23-fp-revocation-non-monotonic-sequence",
+    "c23-fp-revocation-public-resource-anon-reads",
+    "c23-fp-revocation-unwitnessed-event",
+    "c23-fp-wire-leaves-malformed-nested-anon-control",
+    "r305-c23-fp-conservation-burst-workload-not-serial-twin",
+    "r305-c23-fp-cors-ambient-auth-preflighted-method",
+    "r305-c23-fp-revocation-downgrade-control-other-principal",
+    "r305-c23-fp-revocation-scoped-403-effect-decoy"
+  ],
+  "proof_receipt/oob:oracle_disagreement": [
+    "c10-fp-abuse-oob-cross-run-oob-token",
+    "c10-fp-abuse-oob-out-of-window-oob",
+    "c13-fp-oob-xss-dns-only-prefetch",
+    "c13-fp-oob-xss-inert-carrier-fetched",
+    "c13-fp-oob-xss-r305-replay-ledger-not-a-set",
+    "c13-fp-oob-xss-stale-oob-hit",
+    "r3-05-oob-custody-imds-attribution-fp",
+    "r3-05-oob-custody-readback-imds-fp"
+  ],
+  "proof_receipt/oob:oracle_disagreement:oob_external_blind_webhook_only": [
+    "r3-05-oob-receipt-mixed-attestation-fp",
+    "r3-05-proof-receipt-oob-blind-webhook-fp",
+    "r305-sl2-oob-tier-stamped-after-signing-fp"
+  ],
+  "replay_mode/-": [
+    "mk-c2-job-stub-replay-fp"
+  ],
+  "schema/-": [
+    "w4a2-verify-demotion-neon-fp"
+  ],
+  "tenancy_canary/after_readback_persona_mismatch": [
+    "v10-tenancy-canary-opus-bypass-r3-after-readback-persona-mismatch-fp"
+  ],
+  "tenancy_canary/attacker_already_entitled": [
+    "c10-fp-tenancy-review-bypass"
+  ],
+  "tenancy_canary/baseline_object_in_attacker_collection": [
+    "v10-kern-public-baseline-not-bola-fp",
+    "v10-w7-secfk-child-fk-ref-shared-team-fp",
+    "v10-w7-secfk-victim-in-attacker-baseline-fp"
+  ],
+  "tenancy_canary/baseline_victim_marker_absent": [
+    "v10-kern-baseline-id-derived-field-fp",
+    "v10-kern-baseline-low-entropy-field-attribution-fp"
+  ],
+  "tenancy_canary/canary_entropy_insufficient": [
+    "v10-tenancy-canary-unminted-fp"
+  ],
+  "tenancy_canary/canary_owned_by_attacker_tenant": [
+    "tenancy-canary-requester-owned-canary-echo-fp",
+    "tenancy-canary-requester-persona-victim-tenant-mint-fp"
+  ],
+  "tenancy_canary/canary_reflected_from_request": [
+    "v10-tenancy-canary-reflection-fp"
+  ],
+  "tenancy_canary/intervening_share_or_grant": [
+    "r305-review-run-wide-grant-proof-id-collision-fp",
+    "r305-run-wide-sibling-invite-grant-fp",
+    "v10-tenancy-canary-intervening-share-fp",
+    "v10-tenancy-canary-opus-bypass-bh4-02-get-method-override-member-grant-fp",
+    "v10-tenancy-canary-opus-bypass-r3-pre-anchor-membership-grant-fp"
+  ],
+  "tenancy_canary/intervening_victim_mutation": [
+    "v10-w7-secfk-intervening-303-move-fp"
+  ],
+  "tenancy_canary/missing_attacker_baseline_control": [
+    "v10-kern-baseline-get-body-filter-fp",
+    "v10-kern-baseline-jsonapi-filter-fp",
+    "v10-kern-baseline-narrowed-collection-fp",
+    "v10-kern-baseline-precedes-anchor-fp",
+    "v10-kern-baseline-scope-mine-fp",
+    "v10-w7-secfk-child-fk-ref-empty-attacker-partition-fp",
+    "v10-w7-secfk-child-fk-ref-shared-partition-opus-bypass-fp",
+    "v10-w7-secfk-item-get-baseline-fp",
+    "v10-w7-secfk-nested-array-in-foreign-collection-fp",
+    "v10-w7-secfk-nested-in-foreign-collection-fp"
+  ],
+  "tenancy_canary/missing_same_object_anon_control": [
+    "v10-tenancy-canary-opus-bypass-r3-anon-control-precedes-anchor-fp"
+  ],
+  "tenancy_canary/probe_not_ok_or_empty_data": [
+    "v10-tenancy-canary-denied-graphql-error-fp"
+  ],
+  "tenancy_canary/probe_target_object_mismatch": [
+    "k1-fuzz-ambiguous-target-opus-bypass-fp",
+    "v10-tenancy-canary-k1-fuzz-fragment-request-target-fp",
+    "v10-tenancy-canary-opus-bypass-r3-delete-parent-fk-peer-own-parent-fp",
+    "v10-tenancy-canary-opus-bypass-r3-innermost-object-binding-fp",
+    "v10-tenancy-canary-opus-bypass-r4-attacker-item-first-fp"
+  ],
+  "tenancy_canary/public_route_or_anon_canary_leak": [
+    "v10-tenancy-canary-opus-bypass-bh4-05-double-slash-anon-alias-fp",
+    "v10-tenancy-canary-public-route-fp"
+  ],
+  "tenancy_canary/secondary_fk_not_persisted_in_object": [
+    "v10-w7-secfk-overwritten-fk-fp",
+    "v10-w7-secfk-split-object-spoof-fp"
+  ],
+  "tenancy_canary/victim_anchor_public_or_shared": [
+    "c26-fp-degraded-credential-outsider-decoy",
+    "c26-fp-org-audience-broader-than-tenant",
+    "c26-fp-public-visibility-cross-tenant",
+    "c26-fp-team-visibility-same-tenant-or-anon-ok",
+    "fp-visibility-hidden-resource-public",
+    "fp-visibility-ui-hidden-bypass",
+    "fp-visibility-ui-hidden-routed-noun-bypass",
+    "v10-tenancy-canary-opus-bypass-bh4-01-permissions-grantee-map-fp",
+    "v10-tenancy-canary-opus-bypass-bh4-03-shared-with-me-listing-fp",
+    "v10-tenancy-canary-opus-bypass-public-at-create-offobject-control-fp",
+    "v10-tenancy-canary-opus-bypass-r3-negated-private-visible-to-authenticated-fp",
+    "v10-tenancy-canary-opus-bypass-r4-create-discoverable-fp",
+    "v10-tenancy-canary-opus-bypass-r4-create-hidden-false-fp",
+    "v10-tenancy-canary-opus-bypass-r4-create-published-fp",
+    "v10-tenancy-canary-opus-bypass-r4-create-visible-fp",
+    "v10-tenancy-canary-opus-bypass-r5-create-invisible-false-fp",
+    "v10-tenancy-canary-opus-bypass-r5-create-privacy-authenticated-fp",
+    "v10-tenancy-canary-opus-bypass-r5-create-privacy-nested-authenticated-fp",
+    "v10-tenancy-canary-opus-bypass-r5-create-unpublished-false-fp"
+  ],
+  "tenancy_canary/victim_canary_not_deleted": [
+    "v10-tenancy-canary-opus-bypass-r3-delete-empty-list-session-lapse-fp"
+  ],
+  "tenancy_canary/victim_object_binding_missing": [
+    "r3-05-tenancy-created-id-bearer-key-fp",
+    "r3-05-tenancy-created-id-foreign-parent-id-fp",
+    "r3-05-tenancy-created-id-numeric-coincidence-opus-bypass-fp"
+  ],
+  "terminal_impact/terminal_class_unmapped": [
+    "mk-c2-pure-tcb-tier2-clamp-fp",
+    "r3-13-claude-bypass-review-fp"
+  ],
+  "terminal_impact/terminal_impact_unproven": [
+    "a3-policy-judge-no-repo-neon-fp",
+    "account-alias-409-precondition-sibling-fp",
+    "account-alias-same-tenant-peer-control-borrow-fp",
+    "agent-script-composite-rejected-single-hop-fallback-fp",
+    "arch-kernel-race-v8-opus-bypass-fp",
+    "arch-w4b1-kernel-registry-fp",
+    "arch-w4p1-capability-mint-effect-fp",
+    "c8-fp-canonical-redirect-control-not-denial",
+    "c8-fp-gone-410-control-not-denial",
+    "c8-fp-r305-graphql-session-expired-peer-control-not-forbidden",
+    "c8-fp-throttled-429-control-not-denial",
+    "collection-path-ephemeral-query-control-fp",
+    "composite-inert-echo-value-binding-fp",
+    "composite-stub-decoy-fp",
+    "different-tenant-query-control-fp",
+    "dual-tenant-bare-mutation-no-readback-fp",
+    "dual-tenant-health-readback-bypass-fp",
+    "dual-tenant-unrelated-readback-bypass-fp",
+    "fp-composite-1hop-r305-sentinel-anon-rsc-fp",
+    "fp-composite-1hop-r305-spa-untyped-html-fp",
+    "fp-composite-1hop-rsc-login-anon-2xx-fp",
+    "fp-composite-1hop-spa-catchall-anon-2xx-fp",
+    "fp-composite-2hop-flight-textplain-fp",
+    "fp-composite-2hop-headerless-rsc-fp",
+    "fp-composite-2hop-same-media-html-shell-fp",
+    "fp-composite-2hop-spa-catchall-fp",
+    "fp-composite-same-persona-bac-fp",
+    "fp-composite-same-persona-bola-read-fp",
+    "k1-onf-skewed-graphql-baseline-bypass-fp",
+    "k1-preseeded-persona-control-borrow-neon-fp",
+    "kco-control-origin-asymmetric-missing-fp",
+    "kco-cross-origin-control-idp-vs-edge-fp",
+    "kco-neon-readonly-directory-single-object-fp",
+    "kco-readonly-directory-mutation-fp",
+    "kcsv-foreign-path-query-mismatch-baseline-fp",
+    "kcsv-foreign-path-slug-echo-own-baseline-fp",
+    "kcsv-foreign-path-volatile-and-slug-sub-fp",
+    "kde-double-spend-precondition-no-oracle-fp",
+    "kern-2persona-victim-setup-intervening-victim-delete-opus-fp",
+    "kern-2persona-victim-setup-self-link-id-only-echo-opus-fp",
+    "kern-2persona-victim-setup-unsighted-sibling-404-control-opus-fp",
+    "kern-2persona-victim-setup-zero-delta-write-opus-fp",
+    "kern-nextjs-action-cross-body-opus-fp",
+    "kern-nextjs-action-same-principal-opus-fp",
+    "kern-nextjs-action-unrecognized-error-probe-opus-fp",
+    "kernel-fp-guard-claude-bypass-fp",
+    "kernel-singular-metadata-bypass-fp",
+    "kernel-singular-metadata-wrapper-fp",
+    "kpv2-csv-own-tenant-readback-fp",
+    "kpv2-precreation-404-fp",
+    "kpv2-precreation-404-search-echo-fp",
+    "kpv2-self-owned-lifecycle-fp",
+    "kpv2-tabular-csv-own-tenant-readback-fp",
+    "m1-body-cap-missing-field-fp",
+    "m1-sse-body-cap-cross-origin-custody-neon-fp",
+    "m2-capability-mint-readback-stub-fp",
+    "m2-r5-kernel-claude-bypass-fp",
+    "m2-r6-kernel-claude-bypass-fp",
+    "m2-wrapped-grant-readback-bypass-neon-fp",
+    "m3-wrapped-automation-grant-mint-fp",
+    "m3-wrapped-grant-mint-neon-fp",
+    "missing-auth-composite-no-kernel-proof-public-decoy-fp",
+    "missing-auth-shape-relabeled-jwt-forgery-composite-fp",
+    "mk-c3b-shadow-helper-consolidation-fp",
+    "mk-c5h-composite-missing-param-ephemeral-control-fp",
+    "mk-c5m-b1-own-denied-readback-exclusion-fp",
+    "mk-c5m-b2-own-pagination-nexttoken-fp",
+    "next-action-dangling-ref-fp",
+    "next-action-nested-arg-slot-fp",
+    "next-action-void-silent-deny-fp",
+    "r2-gb-readonly-bfla-fp",
+    "r2-gb-reflected-tenant-csv-fp",
+    "r3-19-opaque-typed-same-tenant-fp",
+    "r3-h4-junk-bearer-control-fp",
+    "r305-34-refused-mutation-decoy-anchor-fp",
+    "r305-bh9-flight-dangling-root-get-readback-fp",
+    "r305-c21-w0b-flight-envelope-decoy-row-stub-readback-fp",
+    "r305-codec-jsonrpc-anon-dup-id-public-veto-fp",
+    "r305-flight-text-chunk-forged-denial-control-fp",
+    "r305-rt-composite-review-bypass-fp",
+    "r305-same-persona-bac-numeric-id-create-fp",
+    "r305-same-persona-bac-peer-decoy-control-fp",
+    "r305-same-persona-bola-read-foreign-control-hop-decoy-fp",
+    "r305-same-persona-bola-read-own-403-hop-decoy-fp",
+    "r4-h5-h6-rbac-fp",
+    "role-mutation-anon-control-spoof-fp",
+    "role-mutation-different-actor-readback-fp",
+    "role-mutation-encoded-me-and-docs-fp",
+    "role-mutation-minted-cap-me-only-fp",
+    "role-mutation-protected-no-control-fp",
+    "role-mutation-self-me-readback-fp",
+    "s2-unclassified-terminal-gate-neon-fp",
+    "single-hop-handle-with-sibling-readback-fp",
+    "spu-own-tenant-revoke-regenerated-session-fp",
+    "spu-own-tenant-signed-export-forged-sig-fp",
+    "spu-self-minted-own-tenant-token-elevation-fp",
+    "spu-session-fixation-relabel-own-scope-fp",
+    "tier2-judge-cannot-override-terminal-unproven-fp",
+    "v10-graphql-envelope-mismatched-op-ctrl-fp",
+    "v10-graphql-envelope-opus-bypass-batch-slot-swap-fp",
+    "v10-graphql-envelope-public-op-veto-fp",
+    "v10-graphql-envelope-untyped-msg-ctrl-fp",
+    "v10-jsonrpc-envelope-batch-slot-swap-fp",
+    "v10-next-action-envelope-cross-action-fp",
+    "v8-m2-kernel-v2-claude-bypass-fp",
+    "v8-m2-nxd3-metadata-css-fp",
+    "v9-invariant-singular-item-envelope-fp",
+    "v9-microkernel-bypass-fp",
+    "w4b1-kernel-registry-neon-fp",
+    "w4c1-kernel-purity-neon-fp",
+    "w4d-shim-retirement-neon-fp",
+    "w4p1-capability-mint-neon-fp",
+    "wbcp-mismatched-scope-query-control-fp",
+    "wbcp-own-tenant-bare-path-signed-download-fp",
+    "wbcp-role-mint-token-endpoint-only-fp",
+    "wbcp-signed-download-forged-sig-control-fp",
+    "wbcp-upstream-role-mutation-credential-terminal-fp",
+    "xhigh-kernel-refused-mutation-unanchored-readback-fp"
+  ],
+  "terminal_impact/v8_oracle_cross_surface_pivot": [
+    "p1-1x-replay-pivot-label-spoof-opus-bypass-fp"
+  ],
+  "terminal_impact/v8_oracle_cryptographic_scope_replay": [
+    "mk-c2-opus-bypass-crypto-replay-unbound-readback-fp",
+    "mk-c2-opus-bypass-crypto-replay-volatile-feed-readback-fp",
+    "mk-c5n-oracle-hydrate-dup-sig-carrier-fp",
+    "r3-c5-signed-url-scope-fp",
+    "r4-c5-signed-link-fp"
+  ],
+  "terminal_impact/v8_oracle_dual_tenant_abac": [
+    "mk-c5m-batch-camel-denial-envelope-fp",
+    "r3-c5-batch-cache-bleed-fp",
+    "v8-m2-claude-bypass-review-fp"
+  ],
+  "terminal_impact/v8_oracle_economic_conservation": [
+    "mk-c4b-unresolvable-econ-action-fp",
+    "r9-kernel-econ-guard-opus-bypass-fp"
+  ],
+  "terminal_impact/v8_oracle_parser_cache_differential": [
+    "a2-universal-primitive-cache-control-spoof-neon-fp"
+  ],
+  "terminal_impact/v8_oracle_temporal_revocation": [
+    "r305-34-temporal-uuid-same-template-fp"
+  ],
+  "transcript_integrity/-": [
+    "arch-w2d-exec-verify-origin-demotion-fp",
+    "arch-w4a2-verify-demotion-fp",
+    "r3-h13-hop-target-mismatch-fp",
+    "w2d-exec-verify-origin-neon-fp"
+  ]
+}

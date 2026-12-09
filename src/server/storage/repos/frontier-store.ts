@@ -18,6 +18,7 @@
  * `1 + 0.2 * log2(1 + guardFanIn)`.
  */
 import { DatabaseSync } from 'node:sqlite'
+import { DbContext } from '../db-context.ts'
 import { FRONTIER_ITEMS_TABLE, frontierItemsDdl } from '../schema.ts'
 
 export type FrontierFeatureValue = string | number | boolean
@@ -142,6 +143,7 @@ export interface FrontierStoreOptions {
 export class FrontierStore<P = unknown> implements FrontierBacking<P> {
   readonly runId: string
   private readonly db: DatabaseSync
+  private readonly dbContext: DbContext
   private readonly ownsDb: boolean
   private readonly pullLane: string
   private readonly pullStatus: string
@@ -152,13 +154,13 @@ export class FrontierStore<P = unknown> implements FrontierBacking<P> {
   private hotBytes = 0
   private spilled = 0
   private refills = 0
-  private txDepth = 0
   private readonly stmts: ReturnType<FrontierStore['prepare']>
 
   constructor(opts: FrontierStoreOptions) {
     this.runId = opts.runId
     this.ownsDb = typeof opts.db === 'string'
     this.db = typeof opts.db === 'string' ? new DatabaseSync(opts.db) : opts.db
+    this.dbContext = new DbContext(this.db)
     if (this.ownsDb) this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;')
     this.pullLane = opts.pullLane ?? 'lead'
     this.pullStatus = opts.pullStatus ?? 'queued'
@@ -260,19 +262,17 @@ export class FrontierStore<P = unknown> implements FrontierBacking<P> {
     return out
   }
 
+  /**
+   * Atomic write through the shared `DbContext`: outermost call = `BEGIN IMMEDIATE` with the bounded busy budget,
+   * nested calls = savepoints. Any failure (at any depth) drops the in-heap windows so they re-derive from SQLite.
+   */
   transaction<T>(fn: () => T): T {
-    if (this.txDepth > 0) return fn()
-    this.db.exec('BEGIN IMMEDIATE')
-    this.txDepth += 1
     try {
-      const out = fn()
-      this.db.exec('COMMIT')
-      return out
+      return this.dbContext.write(() => fn())
     } catch (err) {
-      this.db.exec('ROLLBACK')
       this.invalidateHot()
       throw err
-    } finally { this.txDepth -= 1 }
+    }
   }
 
   /** Drop every in-heap window (rows stay in SQLite) and re-derive the pull class set; pulls refill by keyset. */

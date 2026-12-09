@@ -29,6 +29,7 @@ import {
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { eq } from 'drizzle-orm'
+import ts from 'typescript'
 import { resyncProjectRepoInStore, unlinkProjectRepoInStore } from '../src/server/app/rpc/sources.ts'
 import { type Finding, type InlineVerifyFeedback, newProject, newRun } from '../src/domain.ts'
 import * as tables from '../src/server/storage/schema.ts'
@@ -1296,6 +1297,35 @@ describe('S1+S2 store database contracts', () => {
     assert.equal(relay.status().rejected, MAX_STORED_OOB_REJECTIONS)
     const latestDefault = relay.rejections(5)
     assert.equal(latestDefault[0]?.callbackId, `cb-flood-${MAX_STORED_OOB_REJECTIONS + 149}`)
+  })
+
+  test('SL-TX-05: storage repos and the kill switch open transactions only through DbContext (no raw BEGIN/COMMIT/ROLLBACK)', () => {
+    const repoRoot = resolve(import.meta.dirname, '..')
+    const reposDir = join(repoRoot, 'src/server/storage/repos')
+    const files = [
+      ...readdirSync(reposDir).filter(name => name.endsWith('.ts')).map(name => join(reposDir, name)),
+      join(repoRoot, 'src/server/kill-switch.ts'),
+    ]
+    // A literal whose first SQL statement is a transaction-control verb (savepoint-scoped `ROLLBACK TO` is not).
+    const rawBegin = /^\s*BEGIN(?:\s+(?:DEFERRED|IMMEDIATE|EXCLUSIVE))?(?:\s+TRANSACTION)?\s*(?:;|$)/i
+    const rawEnd = /^\s*(?:COMMIT|END|ROLLBACK)(?:\s+TRANSACTION)?\s*(?:;|$)/i
+    const offenders: string[] = []
+    for (const file of files) {
+      const sf = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
+      const visit = (node: ts.Node): void => {
+        const literalText = ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)
+          ? node.text
+          : ts.isTemplateExpression(node) ? node.head.text : null
+        if (literalText !== null && (rawBegin.test(literalText) || rawEnd.test(literalText))) {
+          const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+          offenders.push(`${file.slice(repoRoot.length + 1)}:${line}`)
+        }
+        ts.forEachChild(node, visit)
+      }
+      visit(sf)
+    }
+    assert.ok(files.length > 1)
+    assert.deepEqual(offenders, [], 'route transactions through DbContext.write (db-context.ts owns BEGIN/COMMIT/ROLLBACK)')
   })
 })
 

@@ -470,6 +470,7 @@ export function createV9LiveOracleHandlers(deps: V9LiveOracleHandlerDeps): Optio
           capabilityVault: custody.vault, ...(deps.hostMintLedger ? { hostMintLedger: deps.hostMintLedger } : {}), // script tenancy mints must reach the adjudicator's ledger
           ...(compositeOpts ? { compositeVerifyOptions: compositeOpts } : {}),
           findingSink: universal.sink, // universal ctx.prove.* verdicts persist exactly once, from the script's VerifyRpcServer
+          oobCustodySink: host.oobCustodySink, // SL2-01: K4 boundaries reach the run's late-OOB promotion drain
           ...(deps.capturedWireStore ? { capturedWireStore: deps.capturedWireStore } : {}),
           ...(args.vulnClass ? { defaultVulnClass: args.vulnClass } : {}),
         })

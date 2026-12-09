@@ -16,6 +16,16 @@ const POSITIVE_INT_RE = /^\d+$/
  */
 export const DEFAULT_MAX_TUNNEL_LIFETIME_MS = 10 * 60_000
 
+/**
+ * SL-SQL-02: overall wall-clock busy budget (ms) for ONE storage `withBusyRetry` call (`storage/db-context.ts`). Each
+ * attempt already blocks inside SQLite's own `busy_timeout` (`SQLITE_DEFAULT_BUSY_TIMEOUT_MS` = 5000 on Store
+ * connections), so retries must not stack on top of it: a retry is only started when the monotonic elapsed time
+ * plus the backoff sleep plus the previous attempt's duration still fits inside this deadline. A default connection
+ * therefore waits ~one `busy_timeout` (not 6x), while BUSY results SQLite returns without invoking the busy handler
+ * (WAL snapshot conflicts, `busy_timeout = 0`) still get fast bounded retries until the deadline.
+ */
+export const SQLITE_BUSY_RETRY_DEADLINE_MS = 5_000
+
 export function clampBoundedInt(value: number, hardMax: number): number {
   const safeMax = Math.max(1, Math.floor(hardMax))
   return Math.max(1, Math.min(safeMax, Math.floor(value)))

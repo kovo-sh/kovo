@@ -90,8 +90,29 @@ export function isStageFailure(value: unknown): value is StageFailure {
     && typeof rec.transient === 'boolean' && typeof rec.errorName === 'string'
 }
 
+/** SQLite primary result code `SQLITE_BUSY`; extended codes (`BUSY_RECOVERY` 261, `BUSY_SNAPSHOT` 517, ...) keep it in the low byte. */
+const SQLITE_BUSY_PRIMARY_CODE = 5
+
+/**
+ * SL-SQL-02: true when `error` (or any error in its `cause` chain, e.g. a drizzle query wrapper) carries the numeric
+ * node:sqlite `errcode` whose primary result code is `SQLITE_BUSY`. Numeric only (no message text, not `SQLITE_LOCKED`):
+ * the storage busy-retry budget and per-item flush fallback key on this.
+ */
+export function isSqliteBusyResultCode(error: unknown): boolean {
+  const seen = new Set<unknown>()
+  let current: unknown = error
+  while (current && typeof current === 'object' && !seen.has(current)) {
+    seen.add(current)
+    const { errcode, cause } = current as { errcode?: unknown; cause?: unknown }
+    if (typeof errcode === 'number' && (errcode & 0xff) === SQLITE_BUSY_PRIMARY_CODE) return true
+    current = cause
+  }
+  return false
+}
+
 /** True when `error` is a transient SQLite lock (`SQLITE_BUSY` / `SQLITE_LOCKED` / "database is locked"). */
 export function isSqliteBusyError(error: unknown): boolean {
+  if (isSqliteBusyResultCode(error)) return true
   if (!error || typeof error !== 'object') return typeof error === 'string' && /SQLITE_BUSY|SQLITE_LOCKED|database is locked|database table is locked/i.test(error)
   const rec = error as { code?: unknown; errcode?: unknown; errstr?: unknown; message?: unknown }
   if (rec.code === 'SQLITE_BUSY' || rec.code === 'SQLITE_LOCKED') return true

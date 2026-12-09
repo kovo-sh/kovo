@@ -5,6 +5,10 @@
  */
 import { eq } from 'drizzle-orm'
 import type { CanaryBroker } from '../../boundary/transport/canary-broker.ts'
+import {
+  oobReceiptBoundaryCode,
+  type OobReceiptCustodyBoundary,
+} from '../../kernel/oracles/oob-custody.ts'
 import { buildOobReceipt, verifyReceipt, type ReceiptOobEvent } from '../../proof-receipt.ts'
 import { canaries } from '../../storage/schema.ts'
 import type { Run, Store } from '../../store.ts'
@@ -26,12 +30,63 @@ export interface OobCarrierRecord {
   responseBody: string
 }
 
+/**
+ * SL2-01: typed `oob.receipt_rejected` `rejectedBy` codes — why a durable OOB promotion did not become a finding.
+ * The boundary code is the kernel's own (`oobReceiptBoundaryCode`): a blind callback without a K4 boundary tier
+ * bound to the unique carrier exchange is a by-design webhook shape and never promotes.
+ */
+export type OobPromotionRejectCode =
+  | Exclude<ReturnType<typeof oobReceiptBoundaryCode>, 'ok'>
+  | 'oob_promotion_canary_unresolved'
+  | 'oob_promotion_origin_unapproved'
+  | 'oob_promotion_carrier_missing'
+  | 'oob_promotion_receipt_unverified'
+
+/**
+ * SL2-01: a K4-confirmed OOB custody boundary forwarded by a verify-RPC session (`oobCustodySink`), carrying the exact
+ * request-side exchange the kernel witnessed so `carrier.exchangeId === boundary.probeExchangeId` by construction.
+ */
+export interface OobCustodyAttestation {
+  readonly token: string
+  readonly boundary: OobReceiptCustodyBoundary
+  readonly carrier: OobCarrierRecord
+}
+
 /** Host seams `convertOobPromotionsToFindings` needs from the owning `ExecVerifier`. */
 export interface OobPromotionDeps {
   storage: Store
   approvedOriginsSet: (run: Run) => Set<string>
   getOobCarrier: (runId: string, token: string) => OobCarrierRecord | undefined
+  /** SL2-01: K4 boundary tier attested for `token` from a confirmed `evaluateOobCustody` verdict (host memory only). */
+  getOobCustodyBoundary: (runId: string, token: string) => OobReceiptCustodyBoundary | undefined
   persistReceiptFinding: (run: Run, input: OobReceiptFindingInput) => boolean
+}
+
+function emitOobPromotionRejected(
+  storage: Store,
+  runId: string,
+  subscription: { readonly id: string; readonly canaryId: string },
+  rejectedBy: OobPromotionRejectCode,
+  reason: string,
+): void {
+  try {
+    storage.event(
+      runId,
+      'oob.receipt_rejected',
+      `OOB promotion for canary ${subscription.canaryId} rejected (${rejectedBy}): ${reason}`,
+      {
+        canaryId: subscription.canaryId,
+        subscriptionId: subscription.id,
+        rejectedBy,
+        reason,
+      },
+    )
+  } catch (error) {
+    // Store closed mid-drain: the rejection is already terminal for this claim-once promotion; surface on stderr.
+    console.warn(
+      `[oob] rejection event for ${subscription.id} not recorded: ${error instanceof Error ? error.message : 'unknown'}`,
+    )
+  }
 }
 
 export function convertOobPromotionsToFindings(
@@ -51,6 +106,8 @@ export function convertOobPromotionsToFindings(
   let converted = 0
   for (const promotion of promotions) {
     const subscription = promotion.subscription
+    const rejectPromotion = (code: OobPromotionRejectCode, reason: string): void =>
+      emitOobPromotionRejected(deps.storage, runId, subscription, code, reason)
     let canary: typeof canaries.$inferSelect | undefined
     try {
       canary = deps.storage.db
@@ -61,10 +118,21 @@ export function convertOobPromotionsToFindings(
     } catch {
       canary = undefined
     }
-    if (!canary) continue
-    const classified = probeCanaryClass(canary.purpose)
-    if (!classified) continue
-    if (!approved.has(classified.origin)) continue
+    const classified = canary ? probeCanaryClass(canary.purpose) : null
+    if (!classified) {
+      rejectPromotion(
+        'oob_promotion_canary_unresolved',
+        'canary row missing or purpose carries no probe class/origin',
+      )
+      continue
+    }
+    if (!approved.has(classified.origin)) {
+      rejectPromotion(
+        'oob_promotion_origin_unapproved',
+        'canary origin is not an approved run origin',
+      )
+      continue
+    }
     // H-20: The exact request that carried the canary is the causal binding; consult the
     // run-scoped request-side carrier map first (captures `prove.oob` / `kovo_verify` injections
     // that bypass `broker_exchanges`), then fall back to stored exchanges using request-side
@@ -129,7 +197,13 @@ export function convertOobPromotionsToFindings(
         carrier = undefined
       }
     }
-    if (!carrier) continue
+    if (!carrier) {
+      rejectPromotion(
+        'oob_promotion_carrier_missing',
+        'no request-side exchange carried the canary token',
+      )
+      continue
+    }
     const receipt = buildOobReceipt({
       vulnClass: classified.vulnClass,
       origin: classified.origin,
@@ -150,6 +224,24 @@ export function convertOobPromotionsToFindings(
       stage: promotion.stage,
       receivedAtMs: promotion.callback.receivedAt,
       latencyMs: promotion.latencyMs,
+    }
+    // SL2-01: stamp the host-attested K4 boundary (confirmed `evaluateOobCustody` only); a blind-only callback, or a
+    // boundary witnessed on a different exchange than this carrier, fails closed with the kernel's typed code.
+    const custodyBoundary = deps.getOobCustodyBoundary(runId, subscription.token)
+    if (custodyBoundary)
+      oobEvent.custodyBoundary = {
+        tier: custodyBoundary.tier,
+        probeExchangeId: custodyBoundary.probeExchangeId,
+      }
+    const boundaryCode = oobReceiptBoundaryCode([oobEvent], carrier.id)
+    if (boundaryCode !== 'ok') {
+      rejectPromotion(
+        boundaryCode,
+        custodyBoundary
+          ? 'K4 boundary tier is bound to a different exchange than the carrier'
+          : 'no K4 boundary tier attested',
+      )
+      continue
     }
     let body = carrier.bodyPreview
     if (carrier.requestBody === undefined) {
@@ -194,20 +286,7 @@ export function convertOobPromotionsToFindings(
       oobEvents: [oobEvent],
     })
     if (!verification.confirmed) {
-      try {
-        deps.storage.event(
-          runId,
-          'oob.receipt_rejected',
-          `OOB promotion for canary ${subscription.canaryId} did not verify: ${verification.reason}`,
-          {
-            canaryId: subscription.canaryId,
-            subscriptionId: subscription.id,
-            reason: verification.reason,
-          },
-        )
-      } catch {
-        /* store closed */
-      }
+      rejectPromotion('oob_promotion_receipt_unverified', verification.reason)
       continue
     }
     try {

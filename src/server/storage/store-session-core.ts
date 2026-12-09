@@ -8,6 +8,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { and, eq } from 'drizzle-orm'
 import type { PublicPersona } from '../../domain.ts'
 import type { RunEventDto } from '../../shared/run-events.ts'
+import { isSqliteBusyResultCode } from '../core/result/stage-result.ts'
 import { DbContext } from './db-context.ts'
 import { RunEventSink } from './run-events.ts'
 import * as tables from './schema.ts'
@@ -286,23 +287,32 @@ export abstract class StoreSessionCore {
         }
         // M-16 & M1: isolate per item on BOTH dead-run FK errors and non-FK poison rows so one
         // bad row never head-of-line blocks healthy sibling writes or wedges unrelated readers.
+        // SL-SQL-02: the first BUSY item stops the loop (one busy_timeout wait, no in-call retries) and
+        // requeues itself plus every unprocessed item in order; BUSY never counts as a poison attempt.
         const requeuedItems: PendingExchangeWrite[] = []
         let firstError: unknown = null
-        for (const item of batch) {
+        for (let index = 0; index < batch.length; index += 1) {
+          const item = batch[index]!
           try {
-            this.dbContext.write(() => {
-              this.applyExchangeBatch([item])
-            })
+            this.dbContext.write(
+              () => {
+                this.applyExchangeBatch([item])
+              },
+              { busyDeadlineMs: 0 },
+            )
           } catch (itemError) {
             if (isDeadRunFkError(itemError)) {
               // Dead run / deleted assignment: drop this stale write cleanly.
               continue
             }
-            const msg = itemError instanceof Error ? itemError.message : String(itemError)
-            const isTransientLock = /SQLITE_BUSY|database is locked/i.test(msg)
+            if (isSqliteBusyResultCode(itemError)) {
+              requeuedItems.push(...batch.slice(index))
+              firstError ??= itemError
+              break
+            }
             const attempts = (this.exchangeAttempts.get(item) ?? 0) + 1
             this.exchangeAttempts.set(item, attempts)
-            if (isTransientLock || attempts < StoreSessionCore.maxPoisonItemAttempts) {
+            if (attempts < StoreSessionCore.maxPoisonItemAttempts) {
               requeuedItems.push(item)
               firstError ??= itemError
             } else {

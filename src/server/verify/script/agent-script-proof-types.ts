@@ -57,6 +57,8 @@ export interface AgentScriptProofParams {
   findingSink?: VerifyRpcSessionOptions['findingSink']
   /** Run exchange recorder: exchanges cited by a sink-persisted universal `ctx.prove.*` receipt persist through it. */
   exchangeRecorder?: VerifyRpcSessionOptions['exchangeRecorder']
+  /** SL2-01: run OOB custody sink — K4-confirmed `ctx.prove.oob` boundaries reach the late-promotion drain through it. */
+  oobCustodySink?: VerifyRpcSessionOptions['oobCustodySink']
   /** Run Plane-1 captured wire templates: `ctx.prove.*({ captureId })` request specs seed from them. */
   capturedWireStore?: VerifyRpcSessionOptions['capturedWireStore']
   /** The run's out-of-root FS sentinel view (default: the shared LabRunner's launch profile for this run). */

@@ -83,7 +83,8 @@ import {
 import {
   type SyncVerifyArtifactsResult,
 } from './exec-verify-ledger-support.ts'
-import { convertOobPromotionsToFindings, type OobCarrierRecord } from './exec-verify-oob.ts'
+import { convertOobPromotionsToFindings, type OobCarrierRecord, type OobCustodyAttestation } from './exec-verify-oob.ts'
+import type { OobReceiptCustodyBoundary } from '../../kernel/oracles/oob-custody.ts'
 import {
   addReplayReceiptArtifact,
   persistOobReceiptFinding,
@@ -105,7 +106,7 @@ export type { SyncVerifyArtifactsResult } from './exec-verify-ledger-support.ts'
 import { syncVerifyArtifactsToLedger } from './exec-verify-ledger-sync.ts'
 import { ExecVerifierReplay } from './exec-verify-replay.ts'
 export { syncVerifyArtifactsToLedger }
-export type { OobCarrierRecord } from './exec-verify-oob.ts'
+export type { OobCarrierRecord, OobCustodyAttestation, OobPromotionRejectCode } from './exec-verify-oob.ts'
 export { findOobMatchingReplaySpec } from './exec-verify-finding-store.ts'
 
 type Active = ExecActiveJob
@@ -381,6 +382,8 @@ export function serializeCompositeProofReceiptRow(
 export class ExecVerifier extends ExecVerifierReplay {
   private readonly fallbackVaults = new Map<string, DerivedCapabilityVault>()
   private readonly oobCarriersByRun = new Map<string, Map<string, OobCarrierRecord>>()
+  /** SL2-01: K4 boundary tiers keyed by run then lower-cased OOB token (host memory only; never worker-writable). */
+  private readonly oobCustodyBoundariesByRun = new Map<string, Map<string, OobReceiptCustodyBoundary>>()
 
   /** H-20: Record a host-observed request-side carrier for a canary token so late OOB callbacks promote reliably. */
   recordOobCarrier(runId: string, token: string, carrier: OobCarrierRecord): void {
@@ -402,6 +405,32 @@ export class ExecVerifier extends ExecVerifierReplay {
 
   clearOobCarriers(runId: string): void {
     this.oobCarriersByRun.delete(runId)
+    this.oobCustodyBoundariesByRun.delete(runId)
+  }
+
+  /**
+   * SL2-01: the run's `oobCustodySink` (bound by `composeRun`): record the K4 boundary tier a CONFIRMED
+   * `evaluateOobCustody` verdict proved for a canary token together with the request-side carrier it was witnessed on,
+   * so the durable late promotion of that canary stamps `custodyBoundary` bound to the same exchange id.
+   */
+  attestOobCustody(runId: string, attestation: OobCustodyAttestation): void {
+    const { token, boundary, carrier } = attestation
+    if (carrier.exchangeId !== boundary.probeExchangeId) return
+    this.recordOobCarrier(runId, token, carrier)
+    // A carrier that does not hold the token request-side is refused by `recordOobCarrier`; never bind a boundary to it.
+    if (this.getOobCarrier(runId, token)?.exchangeId !== boundary.probeExchangeId) return
+    const key = token.trim().toLowerCase()
+    if (!runId || !key || !boundary.probeExchangeId) return
+    let byToken = this.oobCustodyBoundariesByRun.get(runId)
+    if (!byToken) {
+      byToken = new Map<string, OobReceiptCustodyBoundary>()
+      this.oobCustodyBoundariesByRun.set(runId, byToken)
+    }
+    byToken.set(key, Object.freeze({ tier: boundary.tier, probeExchangeId: boundary.probeExchangeId }))
+  }
+
+  getOobCustodyBoundary(runId: string, token: string): OobReceiptCustodyBoundary | undefined {
+    return this.oobCustodyBoundariesByRun.get(runId)?.get(token.trim().toLowerCase())
   }
 
   /** Return the shared run-scoped Layer-1 DerivedCapabilityVault across worker sessions. */
@@ -459,6 +488,7 @@ export class ExecVerifier extends ExecVerifierReplay {
       storage: this.storage,
       approvedOriginsSet: run => this.host.approvedOriginsSet(run),
       getOobCarrier: (oobRunId, token) => this.getOobCarrier(oobRunId, token),
+      getOobCustodyBoundary: (oobRunId, token) => this.getOobCustodyBoundary(oobRunId, token),
       persistReceiptFinding: (run, input) => this.persistReceiptFinding(run, input),
     }, runId, promotions)
   }

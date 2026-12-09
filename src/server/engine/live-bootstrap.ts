@@ -26,6 +26,7 @@ import type { Assignment, Run, Store } from '../store.ts'
 import type { RecordedRequestExchange } from '../trace-proof-compiler.ts'
 import type { recordWireExchange } from '../verify/exchange-recorder.ts'
 import type { createFindingSink, FindingSink } from '../verify/finding-sink.ts'
+import type { OobCustodyAttestation } from '../verify/inline/exec-verify-oob.ts'
 import type { IntraTenantRolePremise } from '../verify/inline/live-tenancy-verifier.ts'
 import type { TenantCustodyLease } from '../verify/inline/tenant-custody-lease.ts'
 import type { ReviewLeadEscrow } from '../verify/leads/lead-escrow.ts'
@@ -71,6 +72,8 @@ export interface RunFindingSinkSlot {
 export interface RunExchangeRecorder {
   record(input: Omit<Parameters<typeof recordWireExchange>[1], 'run'>): { readonly id: string }
 }
+/** SL2-01: run-bound `ExecVerifier.attestOobCustody` (verify-RPC `oobCustodySink`). */
+export type RunOobCustodySink = (attestation: OobCustodyAttestation) => void
 export type LiveRunGraph = RunGraph<{
   readonly config: LiveRunConfig
   readonly storage: Store
@@ -92,6 +95,7 @@ export type LiveRunGraph = RunGraph<{
   readonly findingSink: RunFindingSinkSlot
   readonly exchangeRecorder: RunExchangeRecorder
   readonly tenantCustodyLease: TenantCustodyLease
+  readonly oobCustodySink: RunOobCustodySink
 }>
 export interface LiveRunSessionClose {
   readonly workerStatus: 'complete' | 'failed'

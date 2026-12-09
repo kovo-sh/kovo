@@ -54,6 +54,50 @@ export abstract class VerifyRpcTranscriptBase extends VerifyRpcCryptoBase {
   /** R3-05: K4-confirmed boundary tiers keyed by broker OOB token (host memory only; never worker-writable). */
   private readonly oobCustodyBoundaries = new Map<string, OobReceiptCustodyBoundary>()
 
+  /**
+   * SL2-01: forward a K4-confirmed boundary to the run's `oobCustodySink` with the host-witnessed carrier exchange
+   * (kernel-plane scrubbed). With a run exchange recorder the carrier is persisted and BOTH the carrier id and
+   * `boundary.probeExchangeId` are remapped to the `broker_exchanges` id, so the late promotion's binding check holds.
+   */
+  private forwardOobCustodyAttestation(token: string, boundary: OobReceiptCustodyBoundary): void {
+    const sink = this.options.oobCustodySink
+    const wire = this.hostWireRecords.get(boundary.probeExchangeId)
+    if (!sink || !wire) return
+    const reqHeaders = this.scrubKernelHeaderMap({ ...wire.requestHeaders })
+    const respHeaders = { ...(this.rawResponseHeaders.get(boundary.probeExchangeId) ?? {}) }
+    const responseBody = this.rawBodies.get(boundary.probeExchangeId) ?? ''
+    const personaHandle =
+      this.transcript.get(boundary.probeExchangeId)?.request?.personaHandle ?? null
+    const exchangeId =
+      this.options.exchangeRecorder?.record({
+        origin: wire.origin,
+        method: wire.method,
+        pathAndQuery: wire.pathAndQuery,
+        status: wire.status,
+        body: responseBody,
+        reqHeaders,
+        respHeaders,
+        ...(personaHandle ? { personaHandle } : {}),
+      }).id ?? boundary.probeExchangeId
+    sink({
+      token,
+      boundary: { tier: boundary.tier, probeExchangeId: exchangeId },
+      carrier: {
+        exchangeId,
+        origin: wire.origin,
+        method: wire.method,
+        pathAndQuery: this.scrubKernel(wire.pathAndQuery),
+        status: wire.status,
+        personaHandle,
+        assignmentId: this.options.assignmentId,
+        reqHeaders,
+        respHeaders: this.scrubKernelHeaderMap(respHeaders),
+        requestBody: this.scrubKernel(wire.requestBody ?? ''),
+        responseBody: this.scrubKernel(responseBody),
+      },
+    })
+  }
+
   /** Construct a host-signed HostSignedTranscript over all recorded exchanges, OOB events, browser traces, and async polls. */
   buildHostSignedTranscript(): HostSignedTranscript {
     const entries: HostTranscriptEntry[] = []
@@ -444,8 +488,9 @@ export abstract class VerifyRpcTranscriptBase extends VerifyRpcCryptoBase {
       exchangeCleanSession: id => this.exchangeProvenance.get(id)?.cleanSession,
       runOob: args => this.handleOob(args),
       attestOobCustodyBoundary: (token, boundary) => {
-        if (token.trim())
-          this.oobCustodyBoundaries.set(token.trim().toLowerCase(), Object.freeze({ ...boundary }))
+        if (!token.trim()) return
+        this.oobCustodyBoundaries.set(token.trim().toLowerCase(), Object.freeze({ ...boundary }))
+        this.forwardOobCustodyAttestation(token.trim(), boundary)
       },
       oobEligiblePersonas: () => eligibleOobPersonaHandles(this.options.grant?.personas),
       runRace: (args, nonce) => this.handleRace(args, nonce),

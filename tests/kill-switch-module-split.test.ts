@@ -9,6 +9,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { DbContext } from '../src/server/storage/db-context.ts'
 import { describe, test } from 'node:test'
 import * as snapshot from '../src/server/core/kill-switch/kill-switch-snapshot.ts'
 import * as state from '../src/server/core/kill-switch/kill-switch-state.ts'
@@ -88,7 +89,7 @@ describe('kill-switch state + snapshot sub-modules', () => {
     const db = new DatabaseSync(':memory:')
     try {
       assert.equal(snapshot.readDbSnapshot(db), null)
-      const ks = new facade.GlobalKillSwitch({ db })
+      const ks = new facade.GlobalKillSwitch({ db: new DbContext(db) })
       ks.trip({ reason: 'tenant drill', tenantId: 'acme', now: 1 })
       const snap = snapshot.readDbSnapshot(db)
       assert.equal(snap?.global.active, false)

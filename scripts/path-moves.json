@@ -488,7 +488,7 @@
       "wave": "W4",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "8e28077558c74e4d5699e2f9df62ffba7a987220e955c31a843a70d959a6407c"
+      "astFingerprint": "425e706e4c5d0d30ae5b078d131ae926cecda4485353f4c740f427b9bf49ca70"
     },
     {
       "from": "src/server/verify-rpc.ts",

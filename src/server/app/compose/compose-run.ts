@@ -24,6 +24,7 @@ import {
   effectiveV9DurationMs,
   type LiveRunGraph,
   type RunFindingSinkSlot,
+  type RunOobCustodySink,
   type V9CoverageRecorder,
   type V9PriorQuarantine,
 } from '../../engine/live-graph-types.ts'
@@ -55,6 +56,8 @@ export interface RunComposeDeps {
   readonly claimLiveAssignment?: (assignment: Assignment) => (() => void) | null
   readonly priorQuarantine?: (run: Run) => readonly V9PriorQuarantine[]
   readonly recordCoverage?: V9CoverageRecorder
+  /** SL2-01: run-bound `ExecVerifier.attestOobCustody`; unbound (harness graphs) only counts `seam.oob_custody.unbound`. */
+  readonly oobCustodySink?: RunOobCustodySink
 }
 
 /** Host coverage sink: taxonomy category -> OWASP cell, scope-gated, written through the authoritative `upsertCoverageEntry`. */
@@ -152,6 +155,7 @@ export function composeRun(deps: RunComposeDeps, run: Run): LiveRunGraph {
     findingSink: createFindingSinkSlot(storage, run, trace),
     exchangeRecorder: { record: input => recordWireExchange(storage, { run, ...input }) },
     tenantCustodyLease: createTenantCustodyLease(),
+    oobCustodySink: deps.oobCustodySink ?? (() => trace.count('seam.oob_custody.unbound')),
     capturedWireVault,
     scope: createRunScopePort(native.child(), trace),
     trace,

@@ -17,6 +17,7 @@ import type { VerifyTranscriptRequest, VerifyCanaryBroker } from '../../verify-c
 import type { mintTenancyCanaryIntoLedger } from '../inline/live-tenancy-verifier.ts'
 import type { FindingSink } from '../finding-sink.ts'
 import type { WireExchange } from '../exchange-recorder.ts'
+import type { OobCustodyAttestation } from '../inline/exec-verify-oob.ts'
 import type { ExploreCapturedWireStore } from './explore-rpc-captured.ts'
 import type { LabFsSentinelHostView } from '../../runtime/lab/lab-runner-types.ts'
 
@@ -151,6 +152,11 @@ export interface VerifyRpcSessionOptions {
    * cites real `broker_exchanges` ids instead of ephemeral transcript ids.
    */
   exchangeRecorder?: { record(exchange: WireExchange): { readonly id: string } }
+  /**
+   * SL2-01: run-scoped sink (`RunGraph.oobCustodySink` -> `ExecVerifier.attestOobCustody`) receiving every K4-confirmed
+   * OOB boundary with its request-side carrier, so the durable late promotion of that canary is not a blind callback.
+   */
+  oobCustodySink?: (attestation: OobCustodyAttestation) => void
   /**
    * Captured working wire templates (live: the run's Plane-1 `capturedWireVault`): `ctx.prove.*({ captureId })` request
    * specs seed from them, and the explore server's `ctx.captured()` / `ctx.replay()` list and re-send them.
