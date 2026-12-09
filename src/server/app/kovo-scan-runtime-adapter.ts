@@ -118,7 +118,7 @@ import {
 import { resolveRuntimeLlm } from './kovo-scan-runtime-openrouter.ts'
 import {
   OriginQuiesceBarrierRegistry,
-  OriginQuiesceError,
+  releaseHopLease,
   type OriginQuiesceBarrier,
 } from '../boundary/transport/origin-quiesce-barrier.ts'
 
@@ -326,15 +326,6 @@ export interface HostedKovoScanRuntime extends KovoScanRuntime {
 type HostedHopLane = 'hosted:broker' | 'hosted:browser' | 'hosted:prove'
 
 const PASSIVE_HOP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
-
-/** Release a hop lease; a lease outliving `dispose()` (run torn down mid-hop) was already dropped with its barrier. */
-function releaseHopLease(barrier: OriginQuiesceBarrier, leaseToken: string): void {
-  try {
-    barrier.releaseLease(leaseToken)
-  } catch (err) {
-    if (!(err instanceof OriginQuiesceError && err.code === 'barrier_disposed')) throw err
-  }
-}
 
 /**
  * C47-MWPI W1-S2b: admit one hosted wire hop at the run's shared origin quiesce barrier under an explicit lease token

@@ -424,6 +424,18 @@ class OriginQuiesceBarrier {
   }
 }
 
+/**
+ * Release a per-hop lease the caller opened; a run teardown that already disposed the barrier (run torn down mid-hop)
+ * dropped the lease with it, so `barrier_disposed` is the only refusal tolerated — every other error propagates.
+ */
+export function releaseHopLease(barrier: OriginQuiesceBarrier, leaseToken: string): void {
+  try {
+    barrier.releaseLease(leaseToken)
+  } catch (err) {
+    if (!(err instanceof OriginQuiesceError && err.code === 'barrier_disposed')) throw err
+  }
+}
+
 /** Run-level registry: every transport seam of one run shares ONE barrier (and so one FIFO lane per origin). */
 export class OriginQuiesceBarrierRegistry {
   readonly #options: OriginQuiesceBarrierOptions

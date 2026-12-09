@@ -26,6 +26,16 @@ export interface CachedIsolatedSession {
   mintedAt: number
 }
 
+/** One isolated-session lookup: `fresh` = this call minted it (a new login that may evict the shared session). */
+export type IsolatedSessionLookup = CachedIsolatedSession & { readonly fresh: boolean }
+
+/** A login this resolution minted for an isolated session: drives the one-GET `SessionConcurrencyMode` probe. */
+export interface IsolatedFreshMint {
+  readonly origin: string
+  readonly startedAt: number
+  readonly headers: Record<string, string>
+}
+
 export interface IsolatedPersonaTarget {
   storage: Store
   projectId: string
@@ -288,24 +298,25 @@ export class IsolatedSessionCache {
     return `${sessionKey}\0${personaHandle}\0${origin}`
   }
 
+  /** Cached / joined / freshly minted isolated session; `fresh` only for the caller whose call ran the mint. */
   async getOrMint(
     input: { runId: string; sessionKey: string; personaHandle: string; origin: string },
     mint: MintIsolatedSessionHandler,
-  ): Promise<CachedIsolatedSession | null> {
+  ): Promise<IsolatedSessionLookup | null> {
     const key = this.cacheKey(input.sessionKey, input.personaHandle, input.origin)
     const runMap = this.entriesByRun.get(input.runId)
     const hit = runMap?.get(key)
     if (hit) {
       runMap!.delete(key)
       runMap!.set(key, hit)
-      return { headers: { ...hit.headers }, mintedAt: hit.mintedAt }
+      return { headers: { ...hit.headers }, mintedAt: hit.mintedAt, fresh: false }
     }
 
     let runInFlight = this.inFlightByRun.get(input.runId)
     const pending = runInFlight?.get(key)
     if (pending) {
       const awaited = await pending
-      return awaited ? { headers: { ...awaited.headers }, mintedAt: awaited.mintedAt } : null
+      return awaited ? { headers: { ...awaited.headers }, mintedAt: awaited.mintedAt, fresh: false } : null
     }
     if (!runInFlight) {
       runInFlight = new Map()
@@ -349,7 +360,7 @@ export class IsolatedSessionCache {
 
     runInFlight.set(key, task)
     const minted = await task
-    return minted ? { headers: { ...minted.headers }, mintedAt: minted.mintedAt } : null
+    return minted ? { headers: { ...minted.headers }, mintedAt: minted.mintedAt, fresh: true } : null
   }
 
   private storeEntry(runId: string, key: string, entry: CachedIsolatedSession): void {
@@ -424,7 +435,12 @@ export async function resolveEffectiveBrokerPersonaHeaders(params: {
   isolatedSessions: IsolatedSessionCache
   mintIsolatedSession?: MintIsolatedSessionHandler
   raceBurst?: boolean
-}): Promise<{ personaHeaders: Record<string, string> | undefined; isolatedKey: string | null; isolatedMintedAt: number }> {
+}): Promise<{
+  personaHeaders: Record<string, string> | undefined
+  isolatedKey: string | null
+  isolatedMintedAt: number
+  isolatedFreshMint: IsolatedFreshMint | null
+}> {
   const { req, runId, initialOrigin, personaHandle, fallbackHeaders, refreshedHeaders, extraSecrets, isolatedSessions, mintIsolatedSession, raceBurst } = params
   const isolatedKey = resolveIsolatedSessionKey(req, { raceBurst, personaHandle })
   if (refreshedHeaders) {
@@ -439,16 +455,18 @@ export async function resolveEffectiveBrokerPersonaHeaders(params: {
         mintedAt,
       })
     }
-    return { personaHeaders: refreshedHeaders, isolatedKey, isolatedMintedAt: mintedAt }
+    return { personaHeaders: refreshedHeaders, isolatedKey, isolatedMintedAt: mintedAt, isolatedFreshMint: null }
   }
   if (isolatedKey && personaHandle && mintIsolatedSession) {
+    const startedAt = Date.now()
     const cached = await isolatedSessions.getOrMint({ runId, sessionKey: isolatedKey, personaHandle, origin: initialOrigin }, mintIsolatedSession)
     if (cached) {
       extraSecrets.push(...extractIsolatedSessionSecrets(personaHandle, cached.headers))
-      return { personaHeaders: cached.headers, isolatedKey, isolatedMintedAt: cached.mintedAt }
+      const isolatedFreshMint = cached.fresh ? { origin: initialOrigin, startedAt, headers: cached.headers } : null
+      return { personaHeaders: cached.headers, isolatedKey, isolatedMintedAt: cached.mintedAt, isolatedFreshMint }
     }
   }
-  return { personaHeaders: fallbackHeaders, isolatedKey: null, isolatedMintedAt: 0 }
+  return { personaHeaders: fallbackHeaders, isolatedKey: null, isolatedMintedAt: 0, isolatedFreshMint: null }
 }
 
 export async function refreshBrokerPersonaHeadersForRetry(params: {
@@ -463,13 +481,11 @@ export async function refreshBrokerPersonaHeadersForRetry(params: {
   reauthHandler?: BrokerReauthHandler
   /** Caller-bound exchange signal: the re-auth settles `{ ok: false }` once it (or the re-auth deadline) aborts. */
   callerSignal?: AbortSignal | undefined
-  /** Pool credential generation the caller's persona headers were served under (single-flight generation dedup). */
-  observedGeneration?: number | undefined
   rebuildSharedHeaders: () => Record<string, string> | null
   clearJarCookies: (rebuilt: Record<string, string> | null) => void
 }): Promise<{ ok: boolean; rebuilt?: Record<string, string> }> {
   const { runId, reauthRunId, initialOrigin, urlOrigin, personaHandle, isolatedKey, isolatedSessions, mintIsolatedSession } = params
-  const { reauthHandler, callerSignal, observedGeneration, rebuildSharedHeaders, clearJarCookies } = params
+  const { reauthHandler, callerSignal, rebuildSharedHeaders, clearJarCookies } = params
   if (isolatedKey && mintIsolatedSession) {
     isolatedSessions.evictEntry(runId, isolatedKey, personaHandle, initialOrigin)
     const reminted = await isolatedSessions.getOrMint({ runId, sessionKey: isolatedKey, personaHandle, origin: initialOrigin }, mintIsolatedSession)
@@ -479,7 +495,7 @@ export async function refreshBrokerPersonaHeadersForRetry(params: {
   }
   if (!reauthHandler || callerSignal?.aborted) return { ok: false }
   const signal = brokerReauthSignal(callerSignal)
-  const options: BrokerReauthOptions = { signal, ...(observedGeneration !== undefined ? { observedGeneration } : {}) }
+  const options: BrokerReauthOptions = { signal }
   const pending = reauthHandler(personaHandle, reauthRunId, urlOrigin, options).catch(() => false)
   if ((await settleBeforeAbort(pending, signal)) === false || signal.aborted) return { ok: false }
   const rebuilt = rebuildSharedHeaders()

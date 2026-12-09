@@ -314,11 +314,11 @@ test('SessionConcurrencyMode: one GET after a sibling mint detects single-sessio
     key: `${RUN}\0m\0isolated\0s`,
   })
   set(1_200)
-  await custody.probeSessionConcurrency(isolated, 1_200, host)
+  await custody.probeSessionConcurrency(isolated, 1_200, host, null)
   assert.equal(probes.length, 1, 'exactly one liveness GET')
   const classified = events.find(e => e.kind === 'broker.persona_session_concurrency_classified')
   assert.equal(classified?.detail.mode, 'single_session')
-  await custody.probeSessionConcurrency(isolated, 1_250, host)
+  await custody.probeSessionConcurrency(isolated, 1_250, host, null)
   assert.equal(probes.length, 1, 'classified once per persona')
   // The shared session's confirmed death is the sibling mint's eviction, not a self-brick of POST /api/note.
   set(1_300)

@@ -136,7 +136,7 @@ test(
   },
 )
 
-test('observed pool generation and a live bounded signal are forwarded into the re-auth handler', async t => {
+test('a live bounded signal (and no generation baseline) is forwarded into the re-auth handler', async t => {
   const calls: Array<{ runId: string | undefined; options: BrokerReauthOptions | undefined }> = []
   const { broker } = makeBroker(async (_handle, runId, _origin, options) => {
     calls.push({ runId, options })
@@ -151,20 +151,9 @@ test('observed pool generation and a live bounded signal are forwarded into the 
   assert.equal(res.status, 401)
   assert.equal(calls.length, 1)
   assert.equal(calls[0]!.runId, 'run-gen')
-  assert.equal(calls[0]!.options?.observedGeneration, 7)
+  // Stale-generation dedup is the broker's persona custody generation, never a pool-generation baseline.
+  assert.deepEqual(Object.keys(calls[0]!.options ?? {}), ['signal'])
   assert.equal(calls[0]!.options?.signal?.aborted, false)
-})
-
-test('a persona without a served generation forwards no observedGeneration', async t => {
-  const calls: Array<BrokerReauthOptions | undefined> = []
-  const { broker } = makeBroker(async (_handle, _runId, _origin, options) => {
-    calls.push(options)
-    return false
-  })
-  t.after(() => broker.closeTransport())
-  await broker.executeHttp(restRequest, makeGrant(makePersona()), AbortSignal.timeout(5_000))
-  assert.equal(calls.length, 1)
-  assert.equal(Object.hasOwn(calls[0] ?? {}, 'observedGeneration'), false)
 })
 
 test('disableAutoReauth makes zero re-auth calls on 401 and 200 GraphQL UNAUTHENTICATED (control: one each)', async t => {
@@ -195,7 +184,7 @@ test('disableAutoReauth makes zero re-auth calls on 401 and 200 GraphQL UNAUTHEN
   }
 })
 
-test('composed broker threads the caller signal and observed generation into PersonaAuthManager.requestReauth', async () => {
+test('composed broker threads the caller signal into PersonaAuthManager.requestReauth', async () => {
   const requested: unknown[][] = []
   const personaAuth = {
     sessions: { has: () => true },
@@ -226,9 +215,6 @@ test('composed broker threads the caller signal and observed generation into Per
   )
   assert.ok(captured, 'owned broker is wired to persona re-auth')
   const signal = new AbortController().signal
-  assert.equal(
-    await captured('member_a', 'run-1', APP_ORIGIN, { signal, observedGeneration: 4 }),
-    true,
-  )
-  assert.deepEqual(requested, [['member_a', 4, 'run-1', signal]])
+  assert.equal(await captured('member_a', 'run-1', APP_ORIGIN, { signal }), true)
+  assert.deepEqual(requested, [['member_a', undefined, 'run-1', signal]])
 })
