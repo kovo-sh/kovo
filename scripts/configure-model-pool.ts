@@ -37,8 +37,12 @@ export interface PoolTierPreset {
   readonly model: string
   readonly protocol: 'chat-completions'
   readonly priority: number
-  /** `null`: the provider schema's default window for the model id. */
-  readonly contextWindow: number | null
+  /**
+   * Required, provider-attested window (tokens). Never omitted: an absent window falls back to the 32K
+   * unknown-model floor, which checkpoint-resets a 1M-context model every few turns. Always written on re-provision,
+   * so stale rows are upgraded in place.
+   */
+  readonly contextWindow: number
   readonly thinkingLevel: 'medium'
   readonly inputCostPerMtok: number
   readonly cachedInputCostPerMtok: number
@@ -90,7 +94,8 @@ export const VERCEL_GATEWAY_PRESETS: readonly PoolTierPreset[] = [
     model: 'meta/muse-ember-1.1',
     protocol: 'chat-completions',
     priority: 50,
-    contextWindow: null,
+    // Vercel AI Gateway `/v1/models`: context_window 1048576.
+    contextWindow: 1_048_576,
     thinkingLevel: 'medium',
     inputCostPerMtok: 0.07,
     cachedInputCostPerMtok: 0.002,
@@ -104,8 +109,10 @@ export const VERCEL_GATEWAY_PRESETS: readonly PoolTierPreset[] = [
     model: 'amazon/ergo-1.0',
     protocol: 'chat-completions',
     priority: 50,
-    contextWindow: null,
+    // Vercel AI Gateway `/v1/models`: context_window 1048576.
+    contextWindow: 1_048_576,
     thinkingLevel: 'medium',
+    // cache_write $1.25/M equals the policy's derived 1.25x input rate, so no explicit cache-write field is stored.
     inputCostPerMtok: 1.0,
     cachedInputCostPerMtok: 0.03,
     outputCostPerMtok: 3.0,
@@ -211,7 +218,7 @@ async function upsertPreset(
       key,
       priority: preset.priority,
       enabled: true,
-      ...(preset.contextWindow === null ? {} : { contextWindow: preset.contextWindow }),
+      contextWindow: preset.contextWindow,
       thinkingLevel: preset.thinkingLevel,
       inputCostPerMtok: preset.inputCostPerMtok,
       cachedInputCostPerMtok: preset.cachedInputCostPerMtok,
