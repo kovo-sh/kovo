@@ -1,6 +1,6 @@
 /**
- * Merge-gate pool placement for scripts/merge-batch.mjs (scripts/merge-stream.sh mirrors the same
- * semantics in bash so its pinned `pick --lease-pid "$$"` call stays in the shell):
+ * Merge-gate pool placement for merge-batch.mjs and merge-stream.sh. The shell keeps its pinned
+ * `pick --lease-pid "$$"` call and reads the parsed decision through `pick-fields`:
  *
  *   - Bounded placement wait: a transient capacity wait from `pool-scheduler.mjs pick --job merge-gate`
  *     (`pool_saturated`, `insufficient_cores`, `insufficient_ram`) re-polls every
@@ -15,6 +15,9 @@
  *
  * These are tunables, not pipeline feature flags. Zero dependencies beyond ./pool-leases.mjs.
  */
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { renewPlacementLease } from './pool-leases.mjs'
 
 export const TRANSIENT_WAIT_REASONS = Object.freeze([
@@ -23,8 +26,11 @@ export const TRANSIENT_WAIT_REASONS = Object.freeze([
   'insufficient_ram',
 ])
 const LEASE_ID_RE = /^[\w.-]{1,80}$/
+const HOST_RE = /^[^\s\x1f]{1,255}$/
+const REASON_RE = /^[\w.:-]{1,64}$/
+const NODE_RE = /^[\w.-]{1,64}$/
 
-const str = v => (typeof v === 'string' ? v : '')
+const field = (value, pattern) => (typeof value === 'string' && pattern.test(value) ? value : '')
 
 /**
  * Pure: parse `pool-scheduler.mjs pick --json` stdout (last line) into
@@ -47,11 +53,11 @@ export function parsePickDecision(stdout) {
   const placed = d.action === 'place'
   return {
     action: placed ? 'place' : 'wait',
-    host: placed && d.local === false ? str(d.host) : '',
-    leaseId: LEASE_ID_RE.test(str(d.leaseId)) ? d.leaseId : '',
-    node: str(d.node),
-    reason: str(d.reason),
-    bestNode: str(d.bestNode),
+    host: placed && d.local === false ? field(d.host, HOST_RE) : '',
+    leaseId: field(d.leaseId, LEASE_ID_RE),
+    node: field(d.node, NODE_RE),
+    reason: field(d.reason, REASON_RE),
+    bestNode: field(d.bestNode, NODE_RE),
     bestHeadroom: Number.isFinite(d.bestHeadroom) ? d.bestHeadroom : null,
   }
 }
@@ -74,10 +80,13 @@ export function placementTunables(env = process.env) {
 }
 
 /** Pure: `<tag>: gate placement wait reason=<r> best=<node>:<pct> (<elapsed>s/<max>s)`. */
-export function formatPlacementWait(tag, d, elapsedSec, maxSec) {
+function bestPlacement(d) {
   const pct = d.bestHeadroom == null ? '-' : `${Math.round(d.bestHeadroom * 100)}%`
-  const best = `${d.bestNode || '-'}:${pct}`
-  return `${tag}: gate placement wait reason=${d.reason || 'unknown'} best=${best} (${elapsedSec}s/${maxSec}s)`
+  return `${d.bestNode || '-'}:${pct}`
+}
+
+export function formatPlacementWait(tag, d, elapsedSec, maxSec) {
+  return `${tag}: gate placement wait reason=${d.reason || 'unknown'} best=${bestPlacement(d)} (${elapsedSec}s/${maxSec}s)`
 }
 
 /**
@@ -139,4 +148,14 @@ export function startLeaseHeartbeat(leaseId, opts = {}) {
   }, intervalMs)
   timer.unref?.()
   return () => clearInterval(timer)
+}
+
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  if (process.argv[2] !== 'pick-fields') {
+    process.stderr.write('usage: node scripts/lib/merge-gate-placement.mjs pick-fields < pick-output\n')
+    process.exitCode = 2
+  } else {
+    const d = parsePickDecision(readFileSync(0, 'utf8'))
+    process.stdout.write([d.action, d.leaseId, d.host, d.reason || 'unknown', bestPlacement(d)].join('\x1f'))
+  }
 }

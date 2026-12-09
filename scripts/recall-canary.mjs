@@ -58,6 +58,7 @@ import {
   parsePreflightReport,
   snapshotPreflightDataDir,
 } from './lib/recall-canary-collect.mjs'
+import { parseCellResultV1 } from './lib/harness-contracts.mts'
 import { DEFAULT_REMOTE_REPO_DIR, remotePathExpr, shellQuote } from './pool-scheduler.mjs'
 
 export {
@@ -426,21 +427,21 @@ export function engineRowsFromRace(raceDoc, plan) {
       cellsWithProveCalls: 0,
     }
     for (const r of mine) {
-      const twin = r.role === 'twin'
-      const res = r.result
-      if (r.failed || !res) {
+      const cell = parseCellResultV1(r.role === 'vuln' ? { ...r, role: 'app' } : r)
+      if (!cell.ok) {
         row.cellErrors += 1
         continue
       }
-      if (twin) {
+      const { role, confirmedCount, cleanTwinFp, spendUsd } = cell.value
+      if (role === 'twin') {
         row.twinRan = true
-        row.twinFp += Number(res.confirmedCount) || 0
+        row.twinFp += cleanTwinFp
       } else {
         row.vulnRan = true
-        row.confirmed += Number(res.confirmedCount) || 0
+        row.confirmed += confirmedCount
       }
-      row.spendUsd += Number(res.spendUsd) || 0
-      const prove = cellProveCalls(res)
+      row.spendUsd += spendUsd
+      const prove = cellProveCalls(r.result)
       if (prove !== null) {
         row.cellProveCalls += prove
         row.cellsWithProveCalls += 1
@@ -499,6 +500,8 @@ export function evaluateCanaryGate(rows, { engines, includeCleanTwin = true } = 
     if (r.twinFp !== 0) fail(engine, 'twin_fp', `twinFp=${r.twinFp}`)
     if (includeCleanTwin && r.twinRan !== true)
       fail(engine, 'twin_cell_failed', 'clean-twin cell did not produce a result')
+    else if (r.cellErrors > 0)
+      fail(engine, 'cell_result_invalid', `failed or malformed cells=${r.cellErrors}`)
     if (r.telemetry !== true) {
       fail(engine, 'telemetry_unavailable', 'transcript counts unavailable')
       continue

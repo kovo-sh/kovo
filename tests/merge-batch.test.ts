@@ -9,10 +9,15 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { parseMergeBatchResultV1 } from '../scripts/lib/harness-contracts.mts'
+import {
+  BATCH_STATUSES, BOUNCE_STATUSES, isMergeStatus, LANDED_STATUSES, MERGE_STATUS, NEUTRAL_STATUSES, RETRY_STATUSES,
+} from '../scripts/lib/merge-status.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPT = join(REPO_ROOT, 'scripts', 'merge-batch.mjs')
 const mb = await import(pathToFileURL(SCRIPT).href)
+const scriptModule = (path: string) => import(pathToFileURL(join(REPO_ROOT, 'scripts', path)).href)
 
 const GIT_ENV = {
   ...process.env,
@@ -167,6 +172,58 @@ describe('merge-batch speculative train', () => {
     assert.equal(env.git('rev-parse', 'main'), before)
   })
 
+  test('real batch summaries reach the dispatcher adapter, recall sweeper, and rolling train', async t => {
+    const env = setup(t, { b1: { 'b1.txt': '1' }, b2: { 'b2.txt': '2' } })
+    env.commit({ 'scripts/kernel-manifest.json': readFileSync(join(REPO_ROOT, 'scripts/kernel-manifest.json'), 'utf8') },
+      'install trusted kernel manifest')
+    const baseSha = env.git('rev-parse', 'main')
+    const runCli = (script: string, args: string[]) => {
+      const result = spawnSync(process.execPath, [join(REPO_ROOT, 'scripts', script), ...args], {
+        cwd: env.repo, encoding: 'utf8', timeout: 5000,
+        env: { ...GIT_ENV, KOVO_TMPDIR: env.stateDir, KOVO_GATE_STATE_DIR: env.stateDir, KOVO_STATE_DIR: env.stateDir,
+          KOVO_GATE_CACHE_BYPASS: '1', KOVO_MERGE_BATCH_GATE_CMD: 'test -f b1.txt', KOVO_NO_OPUS_REVIEW: '1',
+          KOVO_MERGE_AUTO_PUSH: '0', KOVO_MERGE_AUTO_SYNC_FARM: '0' },
+      })
+      assert.equal(result.status, 0, result.stderr)
+      return result
+    }
+    const r = runCli('merge-batch.mjs', ['b1', '--remote-gate', 'off', '--dry-run', '--json'])
+    const result = parseMergeBatchResultV1(r.stdout)
+    assert.ok(result.ok, result.ok ? '' : result.reason)
+    const s = result.value
+    assert.deepEqual([s.base, s.baseSha, s.dryRun, s.gateCalls, s.landings], ['main', baseSha, true, 1, 0])
+    assert.deepEqual([s.merged, s.failed], [['b1'], []])
+    assert.deepEqual(s.results.map(row => [row.branch, row.status]), [['b1', MERGE_STATUS.WOULD_MERGE]])
+    assert.equal(env.git('rev-parse', 'main'), baseSha)
+
+    const { parseMergeBatchResult } = await scriptModule('lib/kovo-dispatch-results.mjs')
+    const dispatcher = parseMergeBatchResult(r, ['b1'])
+    assert.equal(dispatcher.b1.status, MERGE_STATUS.WOULD_MERGE)
+    assert.equal(dispatcher.b1.exit, 0)
+    for (const [summary, reason] of [
+      [{ ...s, results: [{ ...s.results[0], status: 'RENAMED' }] }, 'results[0].status'],
+      [{ ...s, results: [{ ...s.results[0], status: MERGE_STATUS.PASS }] }, 'results[0].status'],
+      [{ ...s, results: [...s.results, ...s.results] }, 'results[1].branch'],
+      [{ ...s, merged: [] }, 'merged'],
+    ] as const) {
+      assert.deepEqual(parseMergeBatchResultV1(summary), { ok: false, value: null, reason })
+    }
+
+    const queue = join(env.stateDir, 'recall-queue.json')
+    writeFileSync(queue, JSON.stringify([{ branch: 'b1', status: 'ready_to_merge' }]))
+    const sweep = runCli('recall-merge-sweeper.mjs', ['once', '--queue', queue, '--repo', env.repo, '--json'])
+    assert.equal(JSON.parse(sweep.stdout).action, 'SWEPT')
+    assert.equal(JSON.parse(readFileSync(queue, 'utf8'))[0].status, 'merged')
+    assert.ok(env.hasFile(env.git('rev-parse', 'main'), 'b1.txt'))
+
+    runCli('lib/merge-train-queue.mjs', ['enqueue', '--branch', 'b2', '--preflight-verified'])
+    const train = runCli('merge-queue-daemon.mjs', ['--drain', '--branches', 'b2', '--json'])
+    const summary = JSON.parse(train.stdout)
+    assert.equal(summary.status, 'DRAINED')
+    assert.deepEqual(summary.cycles.map((cycle: { merged: string[] }) => cycle.merged), [['b2']])
+    assert.ok(env.hasFile(env.git('rev-parse', 'main'), 'b2.txt'))
+  })
+
   test('CLI: --help, usage errors, and arg parsing', () => {
     const help = spawnSync(process.execPath, [SCRIPT, '--help'], { encoding: 'utf8' })
     assert.equal(help.status, 0)
@@ -176,6 +233,71 @@ describe('merge-batch speculative train', () => {
     const o = mb.parseArgs(['b1', 'b2', '--base=dev', '--remote-gate', 'force', '--clear-red-lock', '--push', '--dry-run', '--json'])
     assert.deepEqual(o, { branches: ['b1', 'b2'], base: 'dev', remoteGate: 'force', clearRedLock: true, push: true, dryRun: true, json: true, help: false })
   })
+})
+
+test('consumer classifications and producer wire statuses belong to the frozen merge enum', async () => {
+  const { BLOCK_REASONS } = await scriptModule('recall-merge-sweeper.mjs')
+  assert.ok(Object.isFrozen(MERGE_STATUS))
+  const shell = readFileSync(join(REPO_ROOT, 'scripts/merge-stream.sh'), 'utf8')
+  const shellLiterals = [...shell.matchAll(/\b(?:emit_result\s+|FF_STATUS=|TRAIN_ABORT_STATUS=|train_status=)"([A-Z_]+)"/g)]
+    .map(match => match[1])
+  const trainLiterals = [...shell.matchAll(/\becho (TRAIN_PASS(?:_DRY_RUN)?)\b/g)].map(match => match[1])
+  const batch = readFileSync(SCRIPT, 'utf8')
+  const batchLiterals = [...batch.matchAll(/(?:\bstatus: |(?<![\w.])set\([\w.]+, )'([A-Z_]+)'/g)].map(match => match[1])
+  assert.ok(shellLiterals.includes('LOCK_TIMEOUT') && batchLiterals.includes('UNRESOLVED'))
+  for (const status of [...Object.keys(BLOCK_REASONS), ...LANDED_STATUSES, ...RETRY_STATUSES, ...NEUTRAL_STATUSES,
+    ...BOUNCE_STATUSES, ...BATCH_STATUSES, ...shellLiterals, ...trainLiterals]) {
+    assert.ok(isMergeStatus(status), `unknown merge status ${status}`)
+  }
+  for (const status of batchLiterals)
+    assert.ok(isMergeStatus(status) && BATCH_STATUSES.includes(status), `unknown batch status ${status}`)
+})
+
+test('velocity-gate counts review and lock-timeout bounces and skips the red-lock action', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-mb-velocity-'))
+  t.after(() => rmSync(dir, { force: true, recursive: true }))
+  for (const [status, seconds] of [[MERGE_STATUS.PASS, 10], [MERGE_STATUS.KERNEL_REVIEW_FAILED, 20],
+    [MERGE_STATUS.LOCK_TIMEOUT, 30], [MERGE_STATUS.LOCKED_RED, 900]]) {
+    writeFileSync(join(dir, `${status}.log`), `merge-stream: ${status} (elapsed=${seconds}s)\n`)
+  }
+  const r = spawnSync(process.execPath, [join(REPO_ROOT, 'scripts/velocity-gate.mjs'), '--json', '--skip-gh',
+    '--merge-logs-dir', dir, '--worker-logs-dir', join(dir, 'workers'), '--red-lock', join(dir, 'red.lock')], {
+    encoding: 'utf8', timeout: 5000,
+  })
+  assert.equal(r.status, 0, r.stderr)
+  const { metrics } = JSON.parse(r.stdout)
+  assert.deepEqual(metrics.merge_median_sec, { value: 20, sampleCount: 3 })
+  assert.deepEqual(metrics.merge_bounce_rate, { value: 0.667, sampleCount: 3, bounces: 2 })
+})
+
+test('merge-stream places its remote gate when the scheduler prints a warning before JSON', t => {
+  const env = setup(t, { b1: { 'b1.txt': '1' } })
+  const scheduler = join(env.stateDir, 'pool-scheduler.mts')
+  const calls = join(env.stateDir, 'pool-calls')
+  writeFileSync(scheduler, `import { appendFileSync } from 'node:fs'
+const [cmd, ...args] = process.argv.slice(2)
+appendFileSync(${JSON.stringify(calls)}, JSON.stringify([cmd, ...args]) + '\\n')
+if (cmd === 'pick') {
+  console.log('scheduler warning')
+  console.log(JSON.stringify({ action: 'place', local: false, host: 'test-worker', leaseId: 'L-warning' }))
+} else if (cmd !== 'remote-gate' && cmd !== 'release') process.exitCode = 2
+`)
+  const r = spawnSync('bash', [join(REPO_ROOT, 'scripts/merge-stream.sh'), 'b1', '--json', '--remote-gate', 'auto',
+    '--skip-ci-check', '--skip-kernel-review', '--no-warm-slot', '--gate-cmd', 'false'], {
+    cwd: env.repo, encoding: 'utf8', timeout: 5000,
+    env: { ...GIT_ENV, CI: '0', GITHUB_ACTIONS: 'false', KOVO_POOL_OFF: '0', KOVO_MERGE_LOCK_HELD: '0',
+      KOVO_MERGE_AUTO_PUSH: '0', KOVO_MERGE_AUTO_SYNC_FARM: '0', KOVO_GATE_STATE_DIR: env.stateDir,
+      KOVO_POOL_SCHEDULER_BIN: scheduler, TMPDIR: env.stateDir },
+  })
+  assert.equal(r.status, 0, r.stderr)
+  const result = JSON.parse(r.stdout)
+  assert.equal(result.status, MERGE_STATUS.PASS)
+  assert.equal(env.git('rev-parse', 'main'), result.newSha)
+  const [pick, gate, release] = readFileSync(calls, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+  assert.equal(pick[0], 'pick')
+  assert.match(pick[pick.indexOf('--lease-pid') + 1], /^\d+$/)
+  assert.deepEqual(gate.slice(0, 3), ['remote-gate', '--host', 'test-worker'])
+  assert.deepEqual(release, ['release', '--lease-id', 'L-warning'])
 })
 
 describe('merge-batch landing guards (red main, build reuse, pool leases)', () => {

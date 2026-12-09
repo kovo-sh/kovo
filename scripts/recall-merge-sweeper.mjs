@@ -18,23 +18,25 @@ import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs as parseCli } from 'node:util'
+import { parseMergeBatchResultV1 } from './lib/harness-contracts.mts'
+import { isMergeStatus, LANDED_STATUSES, MERGE_STATUS } from './lib/merge-status.mts'
 import { withQueueLock } from './recall-feeder.mjs'
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 const KOVO_DIR = join(homedir(), '.config', 'kovo')
 export const READY = 'ready_to_merge'
 export const MAX_BATCH_CEILING = 8
-const MERGED_STATUSES = new Set(['MERGED', 'NOOP'])
 /** merge-batch status -> blockReason. Statuses absent here (BLOCKED_RED_MAIN, GATE_UNAVAILABLE,
  *  BASE_MOVED, FF_FAILED, ...) leave the item `ready_to_merge` for a later sweep. */
-export const BLOCK_REASONS = {
-  BLOCKED_OPUS_REVIEW: 'opus_review',
-  BLOCKED_KERNEL_REVIEW: 'kernel_review',
-  GATE_FAILED: 'gate_or_conflict',
-  CONFLICT: 'gate_or_conflict',
-  CONFLICT_DEFERRED: 'gate_or_conflict',
-  MISSING: 'missing_branch',
-}
+export const BLOCK_REASONS = Object.freeze({
+  [MERGE_STATUS.BLOCKED_OPUS_REVIEW]: 'opus_review',
+  [MERGE_STATUS.BLOCKED_KERNEL_REVIEW]: 'kernel_review',
+  [MERGE_STATUS.KERNEL_REVIEW_FAILED]: 'kernel_review',
+  [MERGE_STATUS.GATE_FAILED]: 'gate_or_conflict',
+  [MERGE_STATUS.CONFLICT]: 'gate_or_conflict',
+  [MERGE_STATUS.CONFLICT_DEFERRED]: 'gate_or_conflict',
+  [MERGE_STATUS.MISSING]: 'missing_branch',
+})
 
 export const resolveQueuePath = (opts = {}, env = process.env) =>
   resolve(opts.queue || env.KOVO_RECALL_QUEUE_PATH || join(KOVO_DIR, 'recall-queue.json'))
@@ -125,24 +127,19 @@ export function defaultExecMergeBatch({ repo, branches, base, spawnFn = spawn })
     child.stderr.on('data', d => (err = (err + d).slice(-4000)))
     child.on('error', e => done({ error: `spawn failed: ${e.message}` }))
     child.on('close', code => {
-      const lines = Buffer.concat(out).toString('utf8').trim().split('\n')
-      try {
-        const parsed = JSON.parse(lines.reverse().find(l => l.startsWith('{')) || '')
-        if (Array.isArray(parsed?.results)) return done(parsed)
-      } catch {
-        /* fall through to the structured error below */
-      }
+      const parsed = parseMergeBatchResultV1(Buffer.concat(out).toString('utf8'))
+      if (parsed.ok) return done(parsed.value)
       const tail = err.trim().split('\n').slice(-2).join(' | ').slice(0, 240)
-      done({ error: `merge-batch exited ${code} without a JSON summary${tail ? `: ${tail}` : ''}` })
+      done({ error: `merge-batch exited ${code} without a valid summary (${parsed.reason})${tail ? `: ${tail}` : ''}` })
     })
   })
 }
 
 /** Queue patch for one merge-batch result row. */
 export function patchFor(r, at, fallbackSha = '') {
-  const status = r?.status || 'UNRESOLVED'
+  const status = isMergeStatus(r?.status) ? r.status : MERGE_STATUS.UNRESOLVED
   const note = String(r?.note || '').slice(0, 500)
-  if (MERGED_STATUSES.has(status))
+  if (LANDED_STATUSES.includes(status))
     return { status: 'merged', mergedAt: at, mergedSha: r?.sha || fallbackSha, note }
   const blockReason = BLOCK_REASONS[status]
   if (blockReason)
@@ -214,9 +211,9 @@ export async function sweepOnce(opts = {}) {
     if (batch.some(b => b.branch === branch) || rows.some(r => r.branch === branch)) continue
     const sha = gitOps.resolve(repo, branch)
     const fast = !sha
-      ? { status: 'MISSING', note: `${branch} does not resolve in git` }
+      ? { status: MERGE_STATUS.MISSING, note: `${branch} does not resolve in git` }
       : gitOps.aheadCount(repo, base, branch) === 0
-        ? { status: 'NOOP', sha, note: `already in ${base}` }
+        ? { status: MERGE_STATUS.NOOP, sha, note: `already in ${base}` }
         : null
     if (!fast) {
       batch.push({ key: keyOf(it), branch })
@@ -235,7 +232,7 @@ export async function sweepOnce(opts = {}) {
   }
   const byBranch = new Map(mb.results.map(r => [r.branch, r]))
   for (const b of batch) {
-    const r = byBranch.get(b.branch) || { status: 'UNRESOLVED' }
+    const r = byBranch.get(b.branch) || { status: MERGE_STATUS.UNRESOLVED }
     updates.set(b.key, patchFor(r, now(), mb.baseSha))
     const blockReason = BLOCK_REASONS[r.status]
     rows.push({ branch: b.branch, status: r.status, ...(blockReason ? { blockReason } : {}) })
