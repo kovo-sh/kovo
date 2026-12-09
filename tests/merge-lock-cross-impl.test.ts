@@ -130,16 +130,23 @@ test('JS waits on a live Bash lock and acquires it after release', { timeout: 50
   assert.equal(existsSync(path), false)
 })
 
-test('Bash release preserves an owner with the same PID and a different nonce', { timeout: 4000 }, async t => {
-  const path = lockPath(t)
-  const holder = await startHolder(
-    t, 'bash', ['-c', lockScript, 'bash-holder', path, 'hold', join(root, 'scripts')], 'owned',
-  )
-  const ownerFile = join(path, 'owner.json')
-  const owner = JSON.parse(readFileSync(ownerFile, 'utf8'))
-  assert.ok(owner.nonce)
-  const replacement = { ...owner, nonce: 'replacement-nonce' }
-  writeFileSync(ownerFile, JSON.stringify(replacement))
-  await holder.release()
-  assert.deepEqual(JSON.parse(readFileSync(ownerFile, 'utf8')), replacement)
-})
+test(
+  'Bash release preserves an owner with the same PID and a different nonce',
+  { timeout: 4000 },
+  async t => {
+    const path = lockPath(t)
+    const holder = await startHolder(
+      t,
+      'bash',
+      ['-c', lockScript, 'bash-holder', path, 'hold', join(root, 'scripts')],
+      'owned',
+    )
+    const ownerFile = join(path, 'owner.json')
+    const owner = JSON.parse(readFileSync(ownerFile, 'utf8'))
+    assert.ok(owner.nonce)
+    const replacement = { ...owner, nonce: 'replacement-nonce' }
+    writeFileSync(ownerFile, JSON.stringify(replacement))
+    await holder.release()
+    assert.deepEqual(JSON.parse(readFileSync(ownerFile, 'utf8')), replacement)
+  },
+)

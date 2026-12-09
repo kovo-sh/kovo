@@ -52,7 +52,10 @@ function setup(t: TestContext) {
   })
   writeFileSync(join(scratch, 'loadavg'), '2.00 2.00 2.00 1/1 1\n')
   writeFileSync(join(scratch, 'meminfo'), 'MemTotal: 67108864 kB\nMemAvailable: 50331648 kB\n')
-  writeFileSync(join(scratch, 'stat'), Array.from({ length: 32 }, (_, i) => `cpu${i} 1 0 0 1\n`).join(''))
+  writeFileSync(
+    join(scratch, 'stat'),
+    Array.from({ length: 32 }, (_, i) => `cpu${i} 1 0 0 1\n`).join(''),
+  )
   writeFileSync(
     join(shims, 'ssh'),
     '#!/bin/sh\nprintf "unexpected SSH\\n" >> "$POOL_TRACE"\nexit 1\n',
@@ -145,7 +148,11 @@ test(
   { timeout: 4500 },
   async t => {
     const { base, git, run, gateTrace, poolTrace, leaseTrace, ledger, scheduler } = setup(t)
-    const localGate = run('first', 'auto', `${traceGate}; cat "$KOVO_POOL_LEASES_PATH" > "$LEASE_TRACE"`)
+    const localGate = run(
+      'first',
+      'auto',
+      `${traceGate}; cat "$KOVO_POOL_LEASES_PATH" > "$LEASE_TRACE"`,
+    )
     const local = await localGate.done
     assert.ifError(local.error)
     assert.equal(

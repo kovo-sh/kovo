@@ -15,7 +15,15 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { closeSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  closeSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { hostname } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -45,7 +53,8 @@ function readOwner(ownerFile) {
     const owner = JSON.parse(readFileSync(ownerFile, 'utf8'))
     if (Number.isSafeInteger(owner?.pid) && owner.pid > 0) return owner
   } catch (err) {
-    if (!(err instanceof SyntaxError) && !['ENOENT', 'ENOTDIR', 'EACCES'].includes(err?.code)) throw err
+    if (!(err instanceof SyntaxError) && !['ENOENT', 'ENOTDIR', 'EACCES'].includes(err?.code))
+      throw err
   }
   return null
 }
@@ -57,7 +66,8 @@ function withReapLock(lockDir, fn) {
   try {
     const result = spawnSync('flock', ['-x', '3'], { stdio: ['ignore', 'ignore', 'inherit', fd] })
     if (result.error) throw result.error
-    if (result.status !== 0) throw new Error(`could not flock ${lockDir}.reap (${result.signal ?? result.status})`)
+    if (result.status !== 0)
+      throw new Error(`could not flock ${lockDir}.reap (${result.signal ?? result.status})`)
     return fn()
   } finally {
     closeSync(fd)
@@ -76,8 +86,9 @@ function tryAcquire(lockDir, pid, { isAlive = pidAlive, now = Date.now } = {}) {
       const owner = readOwner(ownerFile)
       const sameHost = owner?.host === host
       const lock = statSync(lockDir, { throwIfNoEntry: false })
-      const stale = lock?.isDirectory()
-        && (owner ? sameHost && !isAlive(owner.pid) : now() - lock.mtimeMs > MERGE_LOCK_ORPHAN_MS)
+      const stale =
+        lock?.isDirectory() &&
+        (owner ? sameHost && !isAlive(owner.pid) : now() - lock.mtimeMs > MERGE_LOCK_ORPHAN_MS)
       if (!stale) return { state: sameHost ? 'local' : 'busy', pid: owner?.pid }
       reapedPid = owner?.pid ?? 'unknown'
       rmSync(lockDir, { recursive: true })
@@ -85,7 +96,10 @@ function tryAcquire(lockDir, pid, { isAlive = pidAlive, now = Date.now } = {}) {
     }
     const nonce = randomUUID()
     try {
-      writeFileSync(ownerFile, JSON.stringify({ pid, host, at: new Date(now()).toISOString(), nonce }))
+      writeFileSync(
+        ownerFile,
+        JSON.stringify({ pid, host, at: new Date(now()).toISOString(), nonce }),
+      )
     } catch (err) {
       rmSync(lockDir, { recursive: true, force: true })
       throw err
@@ -164,7 +178,8 @@ export async function withMergeLockReleased(lockDir, fn, deps = {}) {
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   const [command, lockDir, ownerPid, nonce] = process.argv.slice(2)
   const pid = Number(ownerPid)
-  if (!lockDir || !Number.isSafeInteger(pid) || pid <= 0) throw new Error('expected a lock path and owner PID')
+  if (!lockDir || !Number.isSafeInteger(pid) || pid <= 0)
+    throw new Error('expected a lock path and owner PID')
   if (command === 'acquire') {
     const result = tryAcquire(lockDir, pid)
     console.log([result.state, result.nonce ?? result.pid, result.reapedPid].join(' '))

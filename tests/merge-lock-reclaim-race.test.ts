@@ -47,13 +47,25 @@ test('six processes serialize when reclaiming the same dead owner', { timeout: 4
   const deadPid = 2147483647
   assert.throws(() => process.kill(deadPid, 0), { code: 'ESRCH' })
   mkdirSync(lock)
-  writeFileSync(join(lock, 'owner.json'), JSON.stringify({ pid: deadPid, host: hostname(), at: new Date(0) }))
+  writeFileSync(
+    join(lock, 'owner.json'),
+    JSON.stringify({ pid: deadPid, host: hostname(), at: new Date(0) }),
+  )
 
   const processes = Array.from({ length: 6 }, () => {
-    const child = spawn(process.execPath, ['--input-type=module', '-e', contender, lock, join(dir, 'active'), String(deadPid)])
+    const child = spawn(process.execPath, [
+      '--input-type=module',
+      '-e',
+      contender,
+      lock,
+      join(dir, 'active'),
+      String(deadPid),
+    ])
     let stderr = ''
     const lines: string[] = []
-    child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk })
+    child.stderr.setEncoding('utf8').on('data', chunk => {
+      stderr += chunk
+    })
     const output = createInterface({ input: child.stdout })
     const ready = once(output, 'line', { signal: AbortSignal.timeout(2000) })
     output.on('line', line => lines.push(line))
@@ -73,7 +85,8 @@ test('six processes serialize when reclaiming the same dead owner', { timeout: 4
       },
     }
   })
-  for (const line of await Promise.all(processes.map(p => p.ready))) assert.deepEqual(line, ['ready'])
+  for (const line of await Promise.all(processes.map(p => p.ready)))
+    assert.deepEqual(line, ['ready'])
   processes.forEach(p => p.start())
   assert.equal(new Set(await Promise.all(processes.map(p => p.nonce()))).size, 6)
   assert.equal(existsSync(lock), false)

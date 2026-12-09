@@ -20,10 +20,19 @@ function gateFixture(t: TestContext) {
   mkdirSync(scratch, { recursive: true })
   const repo = mkdtempSync(join(scratch, 'gate-test-'))
   t.after(() => rmSync(repo, { recursive: true, force: true }))
-  const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim()
+  const git = (...args: string[]) =>
+    execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim()
   git('init', '-q', '-b', 'fixture')
-  const head = git('-c', 'user.name=Gate fixture', '-c', 'user.email=gate@example.com',
-    'commit-tree', git('write-tree'), '-m', 'fixture')
+  const head = git(
+    '-c',
+    'user.name=Gate fixture',
+    '-c',
+    'user.email=gate@example.com',
+    'commit-tree',
+    git('write-tree'),
+    '-m',
+    'fixture',
+  )
   git('update-ref', 'HEAD', head)
   mkdirSync(join(repo, 'scripts'))
   mkdirSync(join(repo, 'bin'))

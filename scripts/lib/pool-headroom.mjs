@@ -369,7 +369,8 @@ export function selectNodeForProfile(
 // The local-first gate uses the scheduler's normal admission and lease transaction
 // with a local-only probe, so the fast path never waits for SSH.
 async function pickLocalGate(args) {
-  const { loadPoolConfig, parseCliArgs, pickWithLeases, probePool } = await import('../pool-scheduler.mjs')
+  const { loadPoolConfig, parseCliArgs, pickWithLeases, probePool } =
+    await import('../pool-scheduler.mjs')
   const opts = parseCliArgs(args)
   const nodes = loadPoolConfig().filter(node => node.local)
   const procRoot = process.env.KOVO_PROC_ROOT
