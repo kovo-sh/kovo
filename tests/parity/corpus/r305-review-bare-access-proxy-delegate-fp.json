@@ -1,7 +1,7 @@
 {
   "id": "r305-review-bare-access-proxy-delegate-fp",
   "side": "fp",
-  "archetype": "r305-tenancy-bare-access-key-polysemy",
+  "archetype": "v10-tenancy-canary-r305-bare-access-key-polysemy",
   "description": "R3-05 review of R305-GRANT-04: owner-a proxy-access delegation (access=proxy + delegateEmail) must veto.",
   "covers": {
     "files": [

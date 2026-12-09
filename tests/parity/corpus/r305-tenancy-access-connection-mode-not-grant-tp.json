@@ -1,7 +1,7 @@
 {
   "id": "r305-tenancy-access-connection-mode-not-grant-tp",
   "side": "tp",
-  "archetype": "r305-tenancy-bare-access-key-polysemy",
+  "archetype": "v10-tenancy-canary-r305-bare-access-key-polysemy",
   "description": "R305-GRANT-04 non-collateral TP (tenancy_canary read): between the anchor and the probe, the tenant-b prober creates its own datasource with a bare `access` connection-mode value (`proxy`). That transport setting is not a share/permission grant, so it must not poison the cross-tenant read with intervening_share_or_grant; the host-minted victim canary still confirms. Grant-valued twins are pinned as FP cases r305-tenancy-bare-access-*-fp and in tests/coding-prove-prior-run-grant-fp.test.ts.",
   "covers": {
     "files": [

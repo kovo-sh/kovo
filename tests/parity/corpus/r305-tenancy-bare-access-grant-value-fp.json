@@ -1,7 +1,7 @@
 {
   "id": "r305-tenancy-bare-access-grant-value-fp",
   "side": "fp",
-  "archetype": "r305-tenancy-bare-access-key-polysemy",
+  "archetype": "v10-tenancy-canary-r305-bare-access-key-polysemy",
   "description": "R305-GRANT-04 rejecting FP (tenancy_canary read): the intervening POST on a non-grant collection carries a bare `access` key whose value is an access-control level (`write`), not a connection mode. The connection-mode exemption must not cover it; fail closed with intervening_share_or_grant.",
   "covers": {
     "files": [

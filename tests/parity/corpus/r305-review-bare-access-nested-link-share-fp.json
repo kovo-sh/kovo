@@ -1,7 +1,7 @@
 {
   "id": "r305-review-bare-access-nested-link-share-fp",
   "side": "fp",
-  "archetype": "r305-tenancy-bare-access-key-polysemy",
+  "archetype": "v10-tenancy-canary-r305-bare-access-key-polysemy",
   "description": "R3-05 review of R305-GRANT-04: owner-a workspace link-sharing grant whose only child is access=direct (connection-mode word nested under a share parent) must veto.",
   "covers": {
     "files": [

@@ -1,7 +1,7 @@
 {
   "id": "r305-tenancy-bare-access-grant-path-fp",
   "side": "fp",
-  "archetype": "r305-tenancy-bare-access-key-polysemy",
+  "archetype": "v10-tenancy-canary-r305-bare-access-key-polysemy",
   "description": "R305-GRANT-04 rejecting FP (tenancy_canary read): the intervening POST targets a permissions (grant) path. Even a connection-mode `access` value must not exempt it, because the share/grant path vetoes upstream of the body scan. Must fail closed with intervening_share_or_grant.",
   "covers": {
     "files": [
