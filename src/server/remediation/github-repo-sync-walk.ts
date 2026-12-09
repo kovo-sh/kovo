@@ -9,6 +9,7 @@ import type { RepoDependency, SyncedRepoFile } from './github-repo-sync-types.ts
 import {
   chmodTreeReadable,
   isSymlinkEscapingRoot,
+  redactThenTruncate,
   sanitizeGitMetadata,
 } from './github-repo-sync-git.ts'
 import { githubRepoSyncHost } from './github-repo-sync-host.ts'
@@ -97,13 +98,13 @@ export function walkClonedRepo(
           try {
             const raw = readFileSync(fullPath, 'utf8')
             allDependencies.push(...parseDependenciesFromFile(relPath, raw))
-            const truncated = raw.length > maxFileBytes
+            const { content, truncated } = redactThenTruncate(raw, secrets, maxFileBytes)
             files.push({
               path: relPath,
               category: isManifest ? 'manifest' : 'lockfile',
               size: lstat.size,
               truncated,
-              content: redact(truncated ? raw.slice(0, maxFileBytes) : raw, secrets),
+              content,
             })
           } catch (err) {
             warnings.push(
@@ -120,13 +121,13 @@ export function walkClonedRepo(
       ) {
         try {
           const raw = readFileSync(fullPath, 'utf8')
-          const truncated = raw.length > maxFileBytes
+          const { content, truncated } = redactThenTruncate(raw, secrets, maxFileBytes)
           const item: SyncedRepoFile = {
             path: relPath,
             category: isOpenApi ? 'openapi' : 'graphql',
             size: lstat.size,
             truncated,
-            content: redact(truncated ? raw.slice(0, maxFileBytes) : raw, secrets),
+            content,
           }
           schemaFiles.push(item)
           files.push(item)

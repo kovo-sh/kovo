@@ -1,5 +1,5 @@
 /** Hardened git process + metadata/symlink sanitization, clone args, history mining, API size preflight (split from `github-repo-sync.ts`). */
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
@@ -14,7 +14,7 @@ import {
 } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { mineSecurityRelevantCommitDiffs } from '../discovery/graph/program-graph.ts'
-import { type NamedSecret, redact } from '../redact.ts'
+import { type NamedSecret, redact, redactExactValues } from '../redact.ts'
 import {
   DEFAULT_CLONE_DEPTH,
   type GitTreeBlobEntry,
@@ -87,16 +87,12 @@ export function runGit(
     let errLen = 0
     const cap = 256 * 1024
     child.stdout.on('data', (chunk: Buffer) => {
-      if (outLen < cap) {
-        outChunks.push(chunk.subarray(0, cap - outLen))
-        outLen += chunk.length
-      }
+      if (outLen < cap) outChunks.push(chunk.subarray(0, cap - outLen))
+      outLen += chunk.length
     })
     child.stderr.on('data', (chunk: Buffer) => {
-      if (errLen < cap) {
-        errChunks.push(chunk.subarray(0, cap - errLen))
-        errLen += chunk.length
-      }
+      if (errLen < cap) errChunks.push(chunk.subarray(0, cap - errLen))
+      errLen += chunk.length
     })
     child.once('error', err => {
       if (deadline.aborted) {
@@ -106,8 +102,17 @@ export function runGit(
       }
     })
     child.once('close', code => {
-      const stdout = redact(Buffer.concat(outChunks).toString('utf8'), secrets)
-      const stderr = redact(Buffer.concat(errChunks).toString('utf8'), secrets)
+      // Chunks are byte-capped for memory before redaction; drop any secret prefix the cap split off.
+      const stdout = redactCappedText(
+        Buffer.concat(outChunks).toString('utf8'),
+        secrets,
+        outLen > cap,
+      )
+      const stderr = redactCappedText(
+        Buffer.concat(errChunks).toString('utf8'),
+        secrets,
+        errLen > cap,
+      )
       if (code === 0) {
         resolvePromise({ stdout, stderr })
       } else {
@@ -116,6 +121,53 @@ export function runGit(
       }
     })
   })
+}
+
+type RedactFn = (text: string, secrets: readonly NamedSecret[]) => string
+
+/**
+ * Redact the FULL text, then cap it. Slicing first can split a secret so exact-value matching
+ * no longer recognizes the partial and it leaks.
+ */
+export function redactThenTruncate(
+  text: string,
+  secrets: readonly NamedSecret[],
+  maxChars: number,
+  redactFn: RedactFn = redact,
+): { content: string; truncated: boolean } {
+  const safe = redactFn(text, secrets)
+  const truncated = safe.length > maxChars
+  return { content: truncated ? safe.slice(0, maxChars) : safe, truncated }
+}
+
+/**
+ * Redact text that was already capped for memory before redaction. When `capped`, the cap may
+ * have split a secret, so a trailing proper prefix of any secret value is dropped after redaction.
+ */
+export function redactCappedText(
+  text: string,
+  secrets: readonly NamedSecret[],
+  capped: boolean,
+  redactFn: RedactFn = redact,
+): string {
+  const safe = redactFn(text, secrets)
+  return capped ? stripTrailingSecretPrefix(safe, secrets) : safe
+}
+
+function stripTrailingSecretPrefix(text: string, secrets: readonly NamedSecret[]): string {
+  // A byte cap can also split a multi-byte char into U+FFFD after a partial secret.
+  const body = text.replace(/\uFFFD+$/, '')
+  let cut = 0
+  for (const { value } of secrets) {
+    if (!value) continue
+    for (let i = Math.max(0, body.length - value.length + 1); i < body.length - cut; i += 1) {
+      if (body.charCodeAt(i) === value.charCodeAt(0) && value.startsWith(body.slice(i))) {
+        cut = body.length - i
+        break
+      }
+    }
+  }
+  return body.slice(0, body.length - cut)
 }
 
 export function chmodTreeReadable(dirPath: string): void {
@@ -429,14 +481,33 @@ export function stripStagingRepoSymlinks(stagingDir: string, warnings: string[])
   )
 }
 
+/** Structured per-commit diff read degradation; surfaced as sync warnings by the clone pipeline. */
+export interface CommitDiffReadWarning {
+  kind: 'commit_diff_truncated' | 'commit_diff_failed'
+  commit: string
+  reason: string
+}
+
+export interface RepoCommitDiffReadResult extends RepoCommitDiffMining {
+  warnings: CommitDiffReadWarning[]
+}
+
 /**
  * Mine a bounded, credential-free git history for security-relevant commit diffs.
- * Pure server-side operation; never emits raw diffs or repository contents.
+ * Pure server-side operation; never emits raw diffs or repository contents. Subjects and diff
+ * text are redacted against `secrets` BEFORE mining so every returned snippet is redacted.
  */
 export function readRepoCommitDiffs(
   repoDir: string,
-  options: { maxCommits?: number; diffBase?: string; maxDiffBytes?: number } = {},
-): RepoCommitDiffMining {
+  options: {
+    maxCommits?: number
+    diffBase?: string
+    maxDiffBytes?: number
+    secrets?: readonly NamedSecret[]
+  } = {},
+): RepoCommitDiffReadResult {
+  const secrets = options.secrets ?? []
+  const warnings: CommitDiffReadWarning[] = []
   const gitDir = join(repoDir, '.git')
   if (!existsSync(gitDir))
     return {
@@ -444,6 +515,7 @@ export function readRepoCommitDiffs(
       reason: 'No .git directory in mounted repository.',
       commitsScanned: 0,
       commitDiffs: [],
+      warnings,
     }
   const maxCommits = Math.max(1, Math.min(options.maxCommits ?? defaultMaxCommitDiffs, 200))
   const maxDiffBytes = Math.max(16_384, Math.min(options.maxDiffBytes ?? 262_144, 1024 * 1024))
@@ -475,6 +547,7 @@ export function readRepoCommitDiffs(
       reason: 'Invalid git repository.',
       commitsScanned: 0,
       commitDiffs: [],
+      warnings,
     }
   }
   const safeBase =
@@ -501,7 +574,13 @@ export function readRepoCommitDiffs(
       stdio: ['ignore', 'pipe', 'ignore'],
     })
   } catch {
-    return { available: false, reason: 'git log failed.', commitsScanned: 0, commitDiffs: [] }
+    return {
+      available: false,
+      reason: 'git log failed.',
+      commitsScanned: 0,
+      commitDiffs: [],
+      warnings,
+    }
   }
   const commits: Array<{ sha: string; subject: string; committedAt?: string; diff: string }> = []
   for (const block of logOut.split('===COMMIT===').slice(1)) {
@@ -510,39 +589,51 @@ export function readRepoCommitDiffs(
     if (!sha) continue
     commits.push({
       sha,
-      subject: subjectParts.join('\t'),
+      subject: redact(subjectParts.join('\t'), secrets),
       ...(committedAt ? { committedAt } : {}),
       diff: '',
     })
   }
   for (const commit of commits) {
-    try {
-      commit.diff = execFileSync(
-        'git',
-        [
-          ...baseArgs,
-          'show',
-          '--no-ext-diff',
-          '--unified=3',
-          '--no-color',
-          '--format=',
-          commit.sha,
-        ],
-        {
-          encoding: 'utf8',
-          timeout: 8_000,
-          maxBuffer: maxDiffBytes + 1024,
-          stdio: ['ignore', 'pipe', 'ignore'],
-        },
-      ).slice(0, maxDiffBytes)
-    } catch {
-      commit.diff = ''
+    const shown = spawnSync(
+      'git',
+      [...baseArgs, 'show', '--no-ext-diff', '--unified=3', '--no-color', '--format=', commit.sha],
+      {
+        encoding: 'utf8',
+        timeout: 8_000,
+        maxBuffer: maxDiffBytes + 1024,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      },
+    )
+    const errCode = (shown.error as NodeJS.ErrnoException | undefined)?.code
+    if (errCode === 'ENOBUFS' || (shown.status === 0 && shown.stdout.length > maxDiffBytes)) {
+      // Oversized commit: keep the bounded prefix (redacted, split-secret tail dropped) instead of dropping it.
+      commit.diff = redactCappedText(
+        shown.stdout.slice(0, maxDiffBytes),
+        secrets,
+        true,
+        redactExactValues,
+      )
+      warnings.push({
+        kind: 'commit_diff_truncated',
+        commit: commit.sha,
+        reason: `diff exceeded ${maxDiffBytes} bytes; mined the truncated prefix`,
+      })
+    } else if (shown.error || shown.status !== 0) {
+      warnings.push({
+        kind: 'commit_diff_failed',
+        commit: commit.sha,
+        reason: errCode ?? (shown.signal ? `signal ${shown.signal}` : `exit ${shown.status}`),
+      })
+    } else {
+      commit.diff = redactExactValues(shown.stdout, secrets)
     }
   }
   return {
     available: true,
     commitsScanned: commits.length,
     commitDiffs: mineSecurityRelevantCommitDiffs(commits, { maxSignals: 100, maxLinesPerFile: 12 }),
+    warnings,
   }
 }
 

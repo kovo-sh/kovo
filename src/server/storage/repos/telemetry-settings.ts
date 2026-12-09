@@ -7,6 +7,15 @@
  */
 import type { DatabaseSync } from 'node:sqlite'
 
+import { LEGACY_TERMINAL_RUN_STATUS_ALIASES, TERMINAL_RUN_STATUSES } from '../../../shared/run-status.ts'
+
+/** Every status `isTerminalRunStatus()` accepts, as SQL `IN (...)` literals (static constants, never user input). */
+const TERMINAL_STATUS_SQL_LIST = [...TERMINAL_RUN_STATUSES, ...LEGACY_TERMINAL_RUN_STATUS_ALIASES]
+  .map(status => `'${status}'`).join(', ')
+
+/** Shared confirmed-finding filter: operator-triaged false positives and superseded duplicates never count. */
+const COUNTED_FINDING_FILTER = "superseded_by_finding_id IS NULL AND triage_status != 'false_positive'"
+
 export interface StoreSettingsClient {
   readonly client: DatabaseSync
 }
@@ -27,7 +36,7 @@ export function deleteStoreSetting({ client }: StoreSettingsClient, key: string)
 
 export function countTerminalRuns({ client }: StoreSettingsClient): number {
   const row = client.prepare(
-    "SELECT count(*) AS c FROM runs WHERE status IN ('complete', 'failed', 'stopped') OR phase = 'complete'",
+    `SELECT count(*) AS c FROM runs WHERE status IN (${TERMINAL_STATUS_SQL_LIST})`,
   ).get() as { c?: number } | undefined
   return Number(row?.c ?? 0)
 }
@@ -54,10 +63,10 @@ export function readRunTelemetrySnapshot({ client }: StoreSettingsClient, runId:
   const total = client.prepare('SELECT count(*) AS c FROM runs').get() as { c?: number } | undefined
   const severities = client.prepare(
     `SELECT severity, count(*) AS c FROM findings WHERE run_id = ? AND status IN ('confirmed', 'static_verified')
-      AND superseded_by_finding_id IS NULL AND triage_status != 'false_positive' GROUP BY severity`,
+      AND ${COUNTED_FINDING_FILTER} GROUP BY severity`,
   ).all(runId) as Array<{ severity: string; c: number }>
   const confirmed = client.prepare(
-    "SELECT count(*) AS c FROM findings WHERE run_id = ? AND status = 'confirmed' AND superseded_by_finding_id IS NULL",
+    `SELECT count(*) AS c FROM findings WHERE run_id = ? AND status = 'confirmed' AND ${COUNTED_FINDING_FILTER}`,
   ).get(runId) as { c?: number } | undefined
   return {
     status: run.status,

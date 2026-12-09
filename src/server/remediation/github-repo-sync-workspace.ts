@@ -31,6 +31,7 @@ import {
   unlinkProjectMountedRepoUnlocked,
 } from './github-repo-sync-api.ts'
 import { cloneGithubRepos, defaultMaxFileBytes } from './github-repo-sync-clone.ts'
+import { redactThenTruncate } from './github-repo-sync-git.ts'
 import { githubRepoSyncHost } from './github-repo-sync-host.ts'
 
 const defaultMaxFilesPerRepo = 40
@@ -276,8 +277,7 @@ export async function syncGithubRepos(
 
         const remaining = Math.max(0, maxRepoBytes - repoBytes)
         const limit = Math.min(maxFileBytes, remaining)
-        const truncated = decoded.length > limit
-        const safeContent = redact(truncated ? decoded.slice(0, limit) : decoded, secrets)
+        const { content: safeContent, truncated } = redactThenTruncate(decoded, secrets, limit)
         repoBytes += Buffer.byteLength(safeContent)
         files.push({
           path: candidate.path,

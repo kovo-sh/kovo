@@ -4,6 +4,7 @@
  * reads only aggregate columns (status / phase / timestamps / severity counts), and never throws.
  * No titles, CWEs, endpoints, origins, repo names, or model endpoints are read into an event.
  */
+import { deriveRunActivity, isTerminalRunStatus } from '../../../shared/run-status.ts'
 import { listProjectMountedRepos } from '../../remediation/github-repo-sync.ts'
 import { readRunTelemetrySnapshot, readStoreSetting, writeStoreSetting } from '../../storage/repos/telemetry-settings.ts'
 import {
@@ -39,9 +40,12 @@ export function recordRunCompletedTelemetry(store: TelemetryHookStore, runId: st
   try {
     if (!isTelemetryActive(store, opts)) return
     const run = readRunTelemetrySnapshot(store, runId)
-    if (!run || !(['complete', 'failed', 'stopped'].includes(run.status) || run.phase === 'complete')) return
+    // Status is the single terminal authority: a `phase = 'complete'` run that is still paused/running is not done.
+    if (!run || !isTerminalRunStatus(run.status)) return
     if (!claimRunReport(store, runId)) return
-    const outcome = run.status === 'failed' ? 'failed' : run.status === 'stopped' ? 'cancelled' : run.budgetStopped ? 'budget_stopped' : 'completed'
+    // Canonicalize legacy terminal aliases (`cancelled`/`canceled` -> `stopped`) through the shared lifecycle authority.
+    const lifecycle = deriveRunActivity({ status: run.status }).lifecycle
+    const outcome = lifecycle === 'failed' ? 'failed' : lifecycle === 'stopped' ? 'cancelled' : run.budgetStopped ? 'budget_stopped' : 'completed'
     let mounted = 0
     try { mounted = listProjectMountedRepos(store.directory, run.projectId).length } catch { mounted = 0 }
     trackTelemetryEvent(store, 'kovo_run_completed', {

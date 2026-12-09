@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { PatchProposalSummary, ReportBody } from '../../../domain.ts'
 import {
   callerCompatibilityLabels,
@@ -14,7 +14,7 @@ import {
 } from '../../../report-summary.ts'
 import { formatCoverageGapMarkdown } from '../../discovery/audit/coverage-gaps.ts'
 import type { CoverageGapReport } from '../../discovery/audit/coverage-gaps.ts'
-import { redact } from '../../redact.ts'
+import { exportablePatchDiff, zdrAltersPatchCode } from '../../remediation/patch-code-redaction.ts'
 import type { ReportExportContext, ReportFindingsView } from './report-export-context.ts'
 import type { ReportEvidenceRegistry } from './report-export-evidence.ts'
 import { evidenceLabels, inline, linkTo } from './report-export-markdown.ts'
@@ -26,13 +26,43 @@ export interface ReportTailInputs {
   readonly operationalGaps: CoverageGapReport
 }
 
-/** Remediation plan, verified patch diffs, open proof gaps, and the OWASP coverage matrix. */
+const PATCH_EXPORT_BLOCKED_LINE =
+  '_Patch diff export blocked: the verified diff contains credential material, so a redacted copy would not be the verified patch._'
+
+/**
+ * Verified diffs are emitted as opaque tokens so the whole-document prose redaction pass never rewrites code;
+ * `restoreVerifiedPatchDiffs` swaps them back after that pass. In ZDR mode a diff the ZDR scrub would alter is
+ * blocked (never shipped altered); otherwise the diff already passed exact-value-only redaction byte-identically.
+ */
+export function restoreVerifiedPatchDiffs(
+  redactedContent: string,
+  verifiedDiffs: ReadonlyMap<string, string>,
+  secrets: ReportExportContext['secrets'],
+  zdr: boolean,
+): string {
+  let content = redactedContent
+  for (const [token, diff] of verifiedDiffs) {
+    const shipped =
+      zdr && zdrAltersPatchCode(diff, secrets)
+        ? PATCH_EXPORT_BLOCKED_LINE
+        : ['~~~diff', diff, '~~~'].join('\n')
+    content = content.split(token).join(shipped)
+  }
+  return content
+}
+
+/**
+ * Remediation plan, verified patch diffs, open proof gaps, and the OWASP coverage matrix.
+ * Returns the verified-diff token map the caller must pass to `restoreVerifiedPatchDiffs` after redaction.
+ */
 export function appendRemediationSections(
   lines: string[],
   ctx: ReportExportContext,
   view: ReportFindingsView,
   inputs: ReportTailInputs,
-) {
+): ReadonlyMap<string, string> {
+  const verifiedDiffs = new Map<string, string>()
+  const tokenNonce = randomUUID().slice(0, 8)
   const { secrets, body, approved } = ctx
   const {
     findings,
@@ -75,8 +105,14 @@ export function appendRemediationSections(
         ...(patch.reviewNotes ? [`- **Review notes** ${inline(patch.reviewNotes, secrets)}`] : []),
         '',
       )
-      if (patch.status === 'approved' && patch.diff.trim()) {
-        lines.push('~~~diff', redact(patch.diff, secrets), '~~~', '')
+      // Diffs are code: never shipped altered (patch-code-redaction.ts); a blocked diff is replaced by a note.
+      const exportDiff = exportablePatchDiff(patch, secrets)
+      if (exportDiff === null) {
+        lines.push(PATCH_EXPORT_BLOCKED_LINE, '')
+      } else if (patch.status === 'approved' && patch.diff.trim()) {
+        const token = `[[kovo-verified-diff ${tokenNonce} ${verifiedDiffs.size}]]`
+        verifiedDiffs.set(token, exportDiff)
+        lines.push(token, '')
       } else if (patch.status === 'withheld') {
         lines.push(
           '_Patch diff withheld automatically by independent Patch Reviewer because it may break legitimate callers or failed a verification gate._',
@@ -122,6 +158,7 @@ export function appendRemediationSections(
     }
     lines.push('')
   }
+  return verifiedDiffs
 }
 
 /** Baseline host coverage, retests, coverage gaps, methodology, and the numbered evidence appendices. */

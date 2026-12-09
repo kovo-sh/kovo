@@ -80,6 +80,7 @@ export const patchStatusLabels: Record<PatchProposalStatus, string> = {
   approved: 'Approved',
   rejected: 'Rejected',
   withheld: 'Withheld',
+  export_blocked: 'Export blocked',
 }
 
 export const callerCompatibilityLabels: Record<CallerCompatibility, string> = {

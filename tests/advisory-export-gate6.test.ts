@@ -253,7 +253,12 @@ test('Gate-6 auto-certification wiring: High finding patched + bundled, Medium n
   const ghsa = JSON.parse(files['ghsa-advisory.json']!)
   assert.equal(ghsa.cvss_vector_string, 'CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N')
   assert.deepEqual(ghsa.cwe_ids, ['CWE-639'])
-  assert.ok(files['remediation.patch']!.includes('+assertOwner(req)'))
+  // The fixture diff carries the exact persona credential: shipping it redacted would not be the verified patch.
+  assert.equal(
+    files['remediation.patch'],
+    '',
+    'a diff holding exact credential material is export-blocked',
+  )
   for (const [name, body] of Object.entries(files)) {
     assert.ok(!body.includes(PERSONA_SECRET), `${name} leaks the persona secret`)
     assert.ok(!body.includes(TOKEN_SHAPED), `${name} leaks a token-shaped credential`)

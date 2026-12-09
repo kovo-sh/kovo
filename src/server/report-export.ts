@@ -21,7 +21,11 @@ import type { NamedSecret } from './redact.ts'
 import { reports } from './storage/schema.ts'
 import { updateReportBody } from './storage/store-reports.ts'
 import type { Store } from './store.ts'
-import { appendCoverageAndEvidenceSections, appendRemediationSections } from './app/export/report-export-appendix.ts'
+import {
+  appendCoverageAndEvidenceSections,
+  appendRemediationSections,
+  restoreVerifiedPatchDiffs,
+} from './app/export/report-export-appendix.ts'
 import { renderCompositeChainMarkdown } from './app/export/report-export-composite.ts'
 import { loadReportExportContext, projectReportFindingsView } from './app/export/report-export-context.ts'
 import { createReportEvidenceRegistry } from './app/export/report-export-evidence.ts'
@@ -206,10 +210,11 @@ export function exportReportMarkdown(
   }
 
   const tailInputs = { patchProposals, openProofGaps, operationalGaps }
-  appendRemediationSections(lines, ctx, view, tailInputs)
+  const verifiedDiffs = appendRemediationSections(lines, ctx, view, tailInputs)
   appendCoverageAndEvidenceSections(lines, ctx, view, evidence, tailInputs)
 
   const rawContent = lines.join('\n')
-  const content = options.zdr ? redactZdr(rawContent, secrets) : redact(rawContent, secrets)
+  const proseRedacted = options.zdr ? redactZdr(rawContent, secrets) : redact(rawContent, secrets)
+  const content = restoreVerifiedPatchDiffs(proseRedacted, verifiedDiffs, secrets, options.zdr === true)
   return { filename: `kovo-report-${run.id.slice(0, 8)}-v${report.version}.md`, content }
 }

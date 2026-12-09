@@ -47,7 +47,8 @@ import type { WorkerBackend } from '../runtime/sandbox/worker-backend.ts'
 import type { Store } from '../store.ts'
 import { PATCH_GATE_NAMES, REVIEWER_GATE_NAMES } from './spi.ts'
 
-export type PatchStatus = 'draft' | 'approved' | 'rejected' | 'withheld'
+/** `export_blocked`: the verified diff carries exact credential material, so it can never ship byte-identical. */
+export type PatchStatus = 'draft' | 'approved' | 'rejected' | 'withheld' | 'export_blocked'
 export type CallerCompatibility = 'attacker_only' | 'needs_operator_step' | 'breaks_callers'
 export type DynamicRetestVerdict = 'fixed' | 'reproduced' | 'skipped'
 
