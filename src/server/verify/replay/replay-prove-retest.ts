@@ -9,11 +9,20 @@ import { createHash } from 'node:crypto'
 import { httpMethods, type HttpMethod } from '../../../domain.ts'
 import { replayAssertionOutcomeSchema } from '../../../replay-spec.ts'
 import type { BrokerExchangeResult, Grant } from '../../boundary/transport/broker.ts'
+import type { BrokerHttpRequest } from '../../boundary/transport/broker-types.ts'
 import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
+import type { HostFactLog } from '../../host-fact-log.ts'
 import { classifyPersonaMetadata } from '../../persona-privilege.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../coding-prove/persona-aliases.ts'
 import type { PersistedProveArtifact } from '../coding-prove/prove-artifact.ts'
 import type { CodingProvePersonaInfo } from '../coding-prove/prove-host.ts'
+import {
+  bindRecordedEvidence,
+  createProveHostFactLog,
+  createProveHostKernel,
+  NO_ROLE_DENIAL_WITNESSES,
+  NO_SESSION_JARS,
+} from '../coding-prove/prove-host-ports.ts'
 import {
   retestProveScript,
   type RetestProveScriptDeps,
@@ -65,12 +74,18 @@ function wireMethod(raw: string): HttpMethod {
 const brokerSessionHandle = (session: string): string =>
   createHash('shake256', { outputLength: 16 }).update(session).digest('hex')
 
-/** Single-hop brokered send under the retest grant; every exchange is recorded through `params.onExchange`. */
+/**
+ * Single-hop brokered send under the retest grant: every exchange is recorded through `params.onExchange` AND into the
+ * retest's own `factLog` (under the recorded id, else a retest-unique one) stamped on `x-kovo-exchange-id`.
+ */
 function brokerProveSend(
   params: VerifyReplaySpecParams,
+  factLog: HostFactLog,
+  tenantOf: (persona: string) => string | null,
   exchanges: BrokerExchangeResult[],
   exchangeIds: string[],
 ): RetestProveScriptDeps['send'] {
+  let seq = 0
   return Object.assign(
     async (
       persona: string,
@@ -88,32 +103,33 @@ function brokerProveSend(
       // The round's timeout AND the retest job's own cancellation both abort the in-flight send.
       const both = AbortSignal.any([signal, params.signal])
       both.throwIfAborted()
-      const res = await params.broker.executeHttp(
-        {
-          origin: url.origin,
-          method: wireMethod(req.method),
-          pathAndQuery: `${url.pathname}${url.search}`,
-          headers: { ...(req.headers ?? {}) },
-          ...(req.body !== undefined ? { body: req.body } : {}),
-          ...(req.bodyBase64 !== undefined ? { bodyBase64: req.bodyBase64 } : {}),
-          ...(req.session !== undefined ? { session: brokerSessionHandle(req.session) } : {}),
-          ...(credentialed ? { persona } : {}),
-          followRedirects: false,
-          ...(params.runId ? { runId: params.runId } : {}),
-          ...(params.assignmentId ? { assignmentId: params.assignmentId } : {}),
-        },
-        params.grant,
-        both,
-      )
+      const brokerReq: BrokerHttpRequest = {
+        origin: url.origin,
+        method: wireMethod(req.method),
+        pathAndQuery: `${url.pathname}${url.search}`,
+        headers: { ...(req.headers ?? {}) },
+        ...(req.body !== undefined ? { body: req.body } : {}),
+        ...(req.bodyBase64 !== undefined ? { bodyBase64: req.bodyBase64 } : {}),
+        ...(req.session !== undefined ? { session: brokerSessionHandle(req.session) } : {}),
+        ...(credentialed ? { persona } : {}),
+        followRedirects: false,
+        ...(params.runId ? { runId: params.runId } : {}),
+        ...(params.assignmentId ? { assignmentId: params.assignmentId } : {}),
+      }
+      const startedAt = Date.now()
+      const res = await params.broker.executeHttp(brokerReq, params.grant, both)
       exchanges.push(res)
       const recordedId = params.onExchange?.(res)
       if (typeof recordedId === 'string') exchangeIds.push(recordedId)
+      const exchangeId =
+        typeof recordedId === 'string' ? recordedId : `${params.runId ?? 'retest'}:rt:x${++seq}`
+      factLog.recordBrokerExchange(exchangeId, brokerReq, res, {
+        actorTenant: credentialed ? tenantOf(persona) : null,
+        startedAt,
+      })
       return {
         status: res.status,
-        headers: {
-          ...res.respHeaders,
-          ...(typeof recordedId === 'string' ? { [EXCHANGE_ID_HEADER]: recordedId } : {}),
-        },
+        headers: { ...res.respHeaders, [EXCHANGE_ID_HEADER]: exchangeId },
         body: res.body,
       }
     },
@@ -196,10 +212,22 @@ export async function retestPersistedProveArtifact(
   }
   const exchanges: BrokerExchangeResult[] = []
   const exchangeIds: string[] = []
+  const personas = provePersonasOfGrant(params.grant)
+  const tenants = new Map(personas.map(p => [p.id, p.tenant]))
+  const factLog = createProveHostFactLog()
+  const recording = bindRecordedEvidence(
+    factLog,
+    brokerProveSend(params, factLog, p => tenants.get(p) ?? null, exchanges, exchangeIds),
+  )
+  // The retest owns a fresh fact log + kernel; RBAC settles on the persisted role premise; the broker owns session jars.
   const settled = await retestProveScript(raw, {
     runId: loaded.runId,
-    send: brokerProveSend(params, exchanges, exchangeIds),
-    personas: provePersonasOfGrant(params.grant),
+    send: recording.send,
+    personas,
+    evidence: recording.evidence,
+    getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
+    kernel: createProveHostKernel(),
+    endSession: NO_SESSION_JARS,
   })
   const verdict = REPLAY_VERDICT[settled.verdict]
   const observed = `prove_script ${settled.verdict}: ${settled.reasonCode}`
