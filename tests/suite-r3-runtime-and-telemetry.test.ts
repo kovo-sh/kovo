@@ -2,7 +2,7 @@
 /**
  * Typed retry governance and derived run-activity runtime suite.
  *
- * Consolidates former per-ticket r3 files (typed failure codes with a single RetryGovernor, and the single
+ * Consolidates former per-ticket r3 files (typed failure codes with transport retry helpers, and the single
  * derived RunActivity with STEP_STATUS-driven report metrics, triage-aware confirmed parity, and the
  * exhaustiveness lint). Each former file lives in its own `describe` block with its original cases and
  * assertions unchanged.
@@ -42,7 +42,6 @@ import {
   isTypedOracleRemediationCode,
 } from '../src/server/retry-governor.ts'
 import type { OracleFailureCode } from '../src/server/retry-governor.ts'
-import { runAllRunDisposers } from '../src/server/run-disposers.ts'
 import {
   deriveRunActivity,
   isRunDeleteBlocked,
@@ -58,10 +57,7 @@ import {
 import { classifyProviderFailure, evaluateRoleProviderCircuit } from '../src/server/runtime/llm/provider.ts'
 import {
   computeProviderRetryBackoffMs,
-  defaultRetryGovernor,
-  isRunWallClockExhausted,
   noteLatestProviderFailureForProfile,
-  RetryGovernor,
   shouldRetryProviderTransport,
 } from '../src/server/runtime/llm/retry-backoff.ts'
 import type {
@@ -90,10 +86,9 @@ process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
 
 // Consolidated from tests/r3-14-typed-retry.test.ts.
-describe('typed failure codes and single RetryGovernor', () => {
+describe('typed failure codes and transport retry helpers', () => {
   /**
-   * R3-14: Host decisions switch on typed codes stored where they are produced,
-   * and one RetryGovernor honours the run's budgets.
+   * R3-14: Host decisions switch on typed codes stored where they are produced.
    *
    * Covers:
    *   2. Persisted typed `failureKind` next to `lastError` in `model-settings.ts` and
@@ -103,8 +98,8 @@ describe('typed failure codes and single RetryGovernor', () => {
    *      unrecognized/unhealthy/empty-claim failures fail closed to inconclusive, NEVER `fixed`.
    *   4. Typed `OracleFailureCode` switching in `retest-health.ts` — wording changes in
    *      `verification.reason` preserve verdicts; unknown/missing codes fail closed.
-   *   5. Single disposer-registered `RetryGovernor` sharing per-run caps across all three retry
-   *      paths (`provider_transient`, `provider_stall`, `step_requeue`) and transport backoff.
+   *   5. Zero `RetryGovernor` symbols in `retry-backoff.ts` (the unused governor was deleted) and
+   *      transport retry eligibility/backoff.
    *   6. TypeScript AST decision-module prose-regex guard (zero regexes over `reason`,
    *      `lastError`, `message`, or `summary` in decision modules; zero `wallClockExhausted: false`;
    *      zero duplicate per-run retry maps in worker/planner).
@@ -704,62 +699,19 @@ describe('typed failure codes and single RetryGovernor', () => {
   })
 
   // ============================================================================
-  // 5. Single RetryGovernor cross-path cap, disposer eviction & transport helpers
+  // 5. Retired RetryGovernor (AST guard) & transport helpers
   // ============================================================================
 
-  test('R3-14.5: single RetryGovernor enforces unified per-key cap across all paths, honours budgets, and drains via runAllRunDisposers', () => {
-    const gov = new RetryGovernor()
-    const now = 1_700_000_000_000
-    const baseInput = {
-      runId: 'run-gov-1',
-      retryKey: 'GET /api/items::bola',
-      retryable: true,
-      stepSkills: [] as string[],
-      runStatus: 'running',
-      runPhase: 'investigation',
-      budgetExhausted: false,
-      requestBudgetExhausted: false,
-      runCreatedAt: now - 5_000,
-      maxDurationMs: 60_000,
-      nowMs: now,
-      existingStepCount: 2,
-      effectiveStepCap: 10,
+  test('R3-14.5: retry-backoff.ts declares zero RetryGovernor symbols and keeps the transport retry helpers', () => {
+    // The unused per-run RetryGovernor was deleted: no class, no instance, no reference may come back in retry-backoff.ts.
+    const backoffSf = parseAst('src/server/runtime/llm/retry-backoff.ts')
+    const governorSymbols: string[] = []
+    const visitBackoff = (node: ts.Node) => {
+      if (ts.isIdentifier(node) && /RetryGovernor/.test(node.text)) governorSymbols.push(node.text)
+      ts.forEachChild(node, visitBackoff)
     }
-
-    assert.equal(isRunWallClockExhausted(now - 61_000, 60_000, now), true)
-    assert.equal(isRunWallClockExhausted(now - 5_000, 60_000, now), false)
-
-    // First transient retry allowed and recorded
-    const d1 = gov.evaluate({ ...baseInput, path: 'provider_transient', failureCode: 'rate_limited', emitted: false, toolCallsExecutedInTurn: 0 })
-    assert.equal(d1.allowed, true)
-    gov.recordRetry(baseInput.runId, baseInput.retryKey, 'provider_transient')
-
-    // Same key is now capped across BOTH provider_stall AND step_requeue!
-    const dStall = gov.evaluate({ ...baseInput, path: 'provider_stall', failureCode: 'stall', emitted: true, toolCallsExecutedInTurn: 0 })
-    assert.equal(dStall.allowed, false)
-    assert.equal(dStall.reason, 'retry_cap_reached')
-
-    const dRequeue = gov.evaluate({ ...baseInput, path: 'step_requeue', stepStatus: 'turn_capped' })
-    assert.equal(dRequeue.allowed, false)
-    assert.equal(dRequeue.reason, 'retry_cap_reached')
-
-    // Mid-stream tool execution blocks retry on a fresh key
-    const dMid = gov.evaluate({ ...baseInput, retryKey: 'POST /api/transfer::race', path: 'provider_transient', failureCode: 'stream_drop', emitted: true, toolCallsExecutedInTurn: 2 })
-    assert.equal(dMid.allowed, false)
-    assert.equal(dMid.reason, 'midstream_tool_call_executed')
-
-    // Exhausted wall clock blocks retry on a fresh key
-    const dWall = gov.evaluate({ ...baseInput, retryKey: 'GET /api/fresh::sqli', path: 'provider_transient', failureCode: 'server', runCreatedAt: now - 70_000 })
-    assert.equal(dWall.allowed, false)
-    assert.equal(dWall.reason, 'wall_clock_exhausted')
-    assert.equal(dWall.wallClockExhausted, true)
-
-    // Default governor drains cleanly through process-wide runAllRunDisposers
-    const dispRunId = 'run-r314-disposer-check'
-    defaultRetryGovernor.recordRetry(dispRunId, 'GET /x::bola', 'step_requeue')
-    assert.equal(defaultRetryGovernor.getRunStats(dispRunId)?.totalRetries, 1)
-    runAllRunDisposers(dispRunId)
-    assert.equal(defaultRetryGovernor.getRunStats(dispRunId), null, 'runAllRunDisposers must evict RetryGovernor per-run state')
+    visitBackoff(backoffSf)
+    assert.deepEqual(governorSymbols, [], 'retry-backoff.ts must declare zero RetryGovernor symbols')
 
     // Transport retry helpers
     assert.equal(shouldRetryProviderTransport({ retryable: true, hard: false, isLastCandidate: true, transientAttempts: 0, maxTransportRetries: 2 }), true)
@@ -840,7 +792,7 @@ describe('typed failure codes and single RetryGovernor', () => {
     return hits
   }
 
-  test('R3-14.6: AST guard bans prose regexes in decision modules, bans wallClockExhausted:false, and enforces single RetryGovernor', () => {
+  test('R3-14.6: AST guard bans prose regexes in decision modules, bans wallClockExhausted:false, and bans per-run retry maps', () => {
     // 1. Decision modules must have ZERO regex checks over reason / lastError / message / summary.
     const decisionTargets: Array<{ file: string; fnName?: string }> = [
       { file: 'src/server/retest-health.ts', fnName: 'classifyRetestHealth' },
@@ -901,7 +853,7 @@ describe('typed failure codes and single RetryGovernor', () => {
     }
     visitWorker(workerSf)
     assert.deepEqual(hardcodedWallFalse, [], 'exec-worker-runner.ts must never hardcode wallClockExhausted: false')
-    assert.deepEqual(duplicateWorkerMaps, [], 'exec-worker-runner.ts must delegate retry state to RetryGovernor')
+    assert.deepEqual(duplicateWorkerMaps, [], 'exec-worker-runner.ts must not keep local per-run retry maps')
 
     // 4. exec-recon-planner.ts must have ZERO local retryCountsByRun map.
     // W3-B move (scripts/path-moves.json): legacy `src/server/exec-recon-planner.ts` is a pure shim.
@@ -914,7 +866,7 @@ describe('typed failure codes and single RetryGovernor', () => {
       ts.forEachChild(node, visitPlanner)
     }
     visitPlanner(plannerSf)
-    assert.deepEqual(duplicatePlannerMaps, [], 'exec-recon-planner.ts must delegate retry state to RetryGovernor')
+    assert.deepEqual(duplicatePlannerMaps, [], 'exec-recon-planner.ts must not keep local per-run retry maps')
   })
 })
 

@@ -11,7 +11,9 @@
  *     assistant prose + reasoning (durable transcript only) and the provider-reported usage of the served request;
  *   - a request without a worker conversation (one-shot callers) is served on an auto-minted ephemeral branch;
  *   - an unserved turn (the driver refused it: budget, deadline, abort) -> `SwarmTurnRefusedError`, so the worker
- *     stops with `budget` instead of reading an empty turn as "area exhausted".
+ *     stops with `budget` instead of reading an empty turn as "area exhausted";
+ *   - an upstream provider failure every pool profile hit -> the driver's typed `ProviderFailureError` (HTTP status +
+ *     kind of the last attempt), propagated verbatim so the engine isolates the worker structurally (never prose).
  */
 import type { ContextMessage } from '../context-fork.ts'
 import type { Option7SurfaceTurnRequest } from '../live-turn-driver.ts'

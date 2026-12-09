@@ -158,7 +158,10 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
  * Anthropic envelope discriminator, so it carries no classification signal.
  */
 function structuredErrorTokens(body: string): string[] {
-  const parsed = asRecord(parseJsonBody(body))
+  return structuredRecordTokens(asRecord(parseJsonBody(body)))
+}
+
+function structuredRecordTokens(parsed: Record<string, unknown> | undefined): string[] {
   if (!parsed) return []
   const nested = asRecord(parsed.error)
   const candidates = [
@@ -186,6 +189,53 @@ export function isQuotaResponseBody(body: string): boolean {
   if (tokens.includes('402')) return true
   const named = tokens.filter(token => !/^\d+$/.test(token))
   return named.length > 0 && isQuotaBody(named.join(' '))
+}
+
+/**
+ * Provider wire error codes (OpenAI-compatible `error.code` / `error.type`, Anthropic `error.type`) -> the HTTP status
+ * they stand for, so a streamed error frame (no HTTP status of its own) classifies through the same status rules.
+ */
+const WIRE_ERROR_CODE_STATUS: ReadonlyMap<string, number> = new Map([
+  ['rate_limit_exceeded', 429],
+  ['rate_limit_error', 429],
+  ['insufficient_quota', 402],
+  ['billing_error', 402],
+  ['invalid_api_key', 401],
+  ['authentication_error', 401],
+  ['permission_error', 403],
+  ['not_found_error', 404],
+  ['model_not_found', 404],
+  ['context_length_exceeded', 400],
+  ['server_error', 500],
+  ['api_error', 500],
+  ['overloaded_error', 529],
+])
+
+/** HTTP status a set of structured error tokens denotes: a numeric 4xx/5xx code wins, then the wire-code table. */
+function wireStatusOf(tokens: readonly string[]): number | undefined {
+  for (const token of tokens) {
+    const numeric = /^\d+$/.test(token) ? Number(token) : NaN
+    if (numeric >= 400 && numeric <= 599) return numeric
+  }
+  for (const token of tokens) {
+    const status = WIRE_ERROR_CODE_STATUS.get(token)
+    if (status !== undefined) return status
+  }
+  return undefined
+}
+
+/**
+ * Status + structured body of a streamed provider error frame (`error` / `response.failed`), read from its
+ * machine-readable `code` / `type` fields only (never `message` prose); `{}` when the frame carries none.
+ */
+export function structuredFrameFailure(frame: Record<string, unknown>): {
+  status?: number
+  body?: string
+} {
+  const response = asRecord(frame.response)
+  const holder = response && asRecord(response.error) ? response : frame
+  const status = wireStatusOf(structuredRecordTokens(holder))
+  return status === undefined ? {} : { status, body: JSON.stringify(holder) }
 }
 
 /** Delivers one usage record; an observer throw is reported (error name only) and never breaks the stream. */

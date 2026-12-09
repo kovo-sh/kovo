@@ -1,4 +1,3 @@
-import { defaultRetryGovernor } from '../../runtime/llm/retry-backoff.ts'
 import type { Candidate, CheckCoverage, Finding } from '../../../domain.ts'
 import type { Grant } from '../../boundary/transport/broker.ts'
 import type { EvidenceReview } from '../../evidence-checks.ts'
@@ -207,7 +206,6 @@ export abstract class ExecReconPlannerState extends ExecServiceModule<ExecReconP
     if (state?.stepIds) {
       for (const stepId of state.stepIds) this.structuredStepTargets.delete(stepId)
     }
-    defaultRetryGovernor.clearRun(runId)
     this.emittedPreconditionUnmetByRun.delete(runId)
     if (this.ownRunState) {
       this.ownRunState.disposeRun(runId)

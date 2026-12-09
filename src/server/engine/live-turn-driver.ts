@@ -297,6 +297,8 @@ interface CandidateAttemptOutcome {
   readonly hard?: boolean
   readonly profileFailureRecorded?: boolean
   readonly preempted?: boolean
+  /** The attempt's typed provider failure (status/kind), carried into the pool-exhausted throw. */
+  readonly providerFailure?: ProviderFailureError | null
   readonly elapsedMs: number
 }
 
@@ -382,7 +384,7 @@ async function runCandidateAttempt(
         ok: false, terminated: false, failureKind: toCircuitFailureKind(typed), failureMessage: rawMsg,
         retryable: typed ? (typed.retryable || typed.kind === 'stall' || typed.kind === 'stream_drop') : true,
         status: typed?.status ?? null, retryAfterMs: typed?.retryAfterMs ?? null, hard: typed?.hard ?? false,
-        profileFailureRecorded, elapsedMs,
+        profileFailureRecorded, providerFailure: typed, elapsedMs,
       }
     }
     const actions = extractActionsFromContent(result.content as ReadonlyArray<AssistantContentPart>, (field, droppedChars) => {
@@ -401,7 +403,7 @@ async function runCandidateAttempt(
       ok: false, terminated: false, failureKind: toCircuitFailureKind(typed), failureMessage: rawMsg,
       retryable: typed ? (typed.retryable || typed.kind === 'stall' || typed.kind === 'stream_drop') : true,
       status: typed?.status ?? null, retryAfterMs: typed?.retryAfterMs ?? null, hard: typed?.hard ?? false,
-      profileFailureRecorded, elapsedMs,
+      profileFailureRecorded, providerFailure: typed, elapsedMs,
     }
   } finally {
     clearTimeout(hardTimer)
@@ -553,6 +555,7 @@ export function createV9TurnDriver(deps: V9TurnDriverDeps): Option7TurnDriver {
     const plan = single ? [ordered[0]!, ordered[0]!] : [...ordered]
     const failureSummaries: string[] = []
     const overflowWindows: number[] = []
+    let lastFailure: CandidateAttemptOutcome | null = null
 
     for (let i = 0; i < plan.length; i += 1) {
       if (deps.checkRunLimit() !== null || req.signal?.aborted) return terminated()
@@ -605,6 +608,7 @@ export function createV9TurnDriver(deps: V9TurnDriverDeps): Option7TurnDriver {
         }
         return outcome.actions
       }
+      lastFailure = outcome
       const kind = outcome.failureKind ?? 'other'
       const cleanMsg = redact(outcome.failureMessage ?? 'v9 provider turn failed', deps.secrets).slice(0, 180)
       // Only a prompt-size failure (`context_overflow`) on a large one-shot planner turn is isolated from the shared
@@ -654,6 +658,16 @@ export function createV9TurnDriver(deps: V9TurnDriverDeps): Option7TurnDriver {
         })
       } catch { /* telemetry is additive */ }
       throw new ProviderFailureError(failure, { kind: 'context_overflow', emitted: false, retryable: false, hard: false })
+    }
+    // Every profile failed: the last attempt's typed provider failure (status/kind) types the throw, so callers isolate
+    // structurally; a stall carries kind `stall`; any other (non-provider) failure stays an untyped, fail-closed Error.
+    const stalled = lastFailure?.failureKind === 'stall_timeout'
+    const last = lastFailure?.providerFailure
+      ?? (stalled ? new ProviderFailureError(lastFailure?.failureMessage ?? failure, { kind: 'stall' }) : null)
+    if (last) {
+      throw new ProviderFailureError(failure, {
+        kind: last.kind, status: last.status, retryAfterMs: last.retryAfterMs, retryable: last.retryable, hard: last.hard, cause: last,
+      })
     }
     throw new Error(failure)
   }

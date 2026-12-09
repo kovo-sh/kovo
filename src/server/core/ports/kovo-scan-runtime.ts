@@ -515,6 +515,8 @@ export interface KovoEngineConfig {
   readonly maxTurns?: number
   /** Absolute run deadline (epoch ms) the host enforces; engines render it into worker progress status. */
   readonly deadlineMs?: number
+  /** Upstream run cancellation (the seam's run signal): aborting it stops every engine lane immediately. */
+  readonly signal?: AbortSignal
 }
 
 export interface KovoEngineResult {
