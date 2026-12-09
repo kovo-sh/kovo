@@ -32,6 +32,7 @@ import {
 } from '../inline/live-tenancy-baseline-helpers.ts'
 import { toAuthenticatedPersona } from './persona-aliases.ts'
 import { jsonRootKeys } from './prove-explicit-bindings.ts'
+import { ambiguousProbeTagOf, type AmbiguousProbeTag } from './prove-probe-tag.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { findHandleSpans, tryParseJson } from './prove-sandbox-api.ts'
 import { retagRecordedExchange } from './prove-wire-body.ts'
@@ -226,9 +227,29 @@ const isHostSlot = (ex: RecordedProveExchange): boolean =>
  * unauthenticated exchange is demoted when an authenticated, tenant-attributed exchange satisfying `eligible` (never a
  * host slot tag) was recorded — the `observed` probe first, then same method and path template: the demoted exchange
  * is retagged `unauth_control` and the pick `probe` in place (both exchanges stay verbatim in the transcript).
- * Without such an exchange the tagged one stays the probe and the kernel judges it.
+ * Without such an exchange the tagged one stays the probe and the kernel judges it. Two or more `probe` tags reject
+ * with `ambiguous_probe_tag` naming the conflicting steps.
  */
 export function selectSettlementProbe<E extends RecordedProveExchange>(
+  exchanges: E[],
+  fallback: (ex: E) => boolean,
+  eligible: (ex: E) => boolean,
+  observed?: E,
+): SettlementProbeSelection<E> {
+  // Several `probe` tags fail fast (never a silent first pick): the worker re-tags exactly one decisive step.
+  const ambiguous = ambiguousProbeTagOf(exchanges)
+  if (ambiguous) return ambiguous
+  const probe = pickSettlementProbe(exchanges, fallback, eligible, observed)
+  return probe ? { kind: 'probe', probe } : { kind: 'none' }
+}
+
+/** Settlement probe selection: the one probe, none, or a fail-fast {@link AmbiguousProbeTag}. */
+export type SettlementProbeSelection<E> =
+  | { readonly kind: 'probe'; readonly probe: E }
+  | { readonly kind: 'none' }
+  | AmbiguousProbeTag
+
+function pickSettlementProbe<E extends RecordedProveExchange>(
   exchanges: E[],
   fallback: (ex: E) => boolean,
   eligible: (ex: E) => boolean,

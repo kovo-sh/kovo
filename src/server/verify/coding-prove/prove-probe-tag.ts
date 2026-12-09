@@ -1,0 +1,44 @@
+/**
+ * Fail-fast `ambiguous_probe_tag`: a proof round's settlement probe is the ONE exchange tagged `role: 'probe'`. When a
+ * script tags several, settlement never silently picks the first; it rejects with a structured code naming the
+ * conflicting steps (1-based, numbered like the rejection `trace`), so the worker re-tags exactly one decisive step.
+ */
+
+export const AMBIGUOUS_PROBE_TAG_CODE = 'ambiguous_probe_tag'
+
+/** Two or more exchanges of one round carry `role: 'probe'` (1-based step indices). */
+export interface AmbiguousProbeTag {
+  readonly kind: typeof AMBIGUOUS_PROBE_TAG_CODE
+  readonly steps: readonly number[]
+}
+
+/** The conflicting `probe`-tagged steps, or `null` when at most one exchange carries the tag. */
+export function ambiguousProbeTagOf(
+  exchanges: readonly { readonly roleTag?: string | undefined }[],
+): AmbiguousProbeTag | null {
+  const steps = exchanges.flatMap((e, i) => (e.roleTag === 'probe' ? [i + 1] : []))
+  return steps.length > 1 ? { kind: AMBIGUOUS_PROBE_TAG_CODE, steps } : null
+}
+
+/** Structured settlement rejection for an {@link AmbiguousProbeTag}. */
+export function ambiguousProbeTagRejection(
+  ambiguous: AmbiguousProbeTag,
+  pathTemplate: string | undefined,
+): {
+  readonly confirmed: false
+  readonly pathTemplate: string | undefined
+  readonly failedStage: string
+  readonly reasonCode: string
+  readonly hint: string
+} {
+  const steps = ambiguous.steps.map(n => `#${n}`).join(', ')
+  return {
+    confirmed: false,
+    pathTemplate,
+    failedStage: AMBIGUOUS_PROBE_TAG_CODE,
+    reasonCode: AMBIGUOUS_PROBE_TAG_CODE,
+    hint:
+      `${AMBIGUOUS_PROBE_TAG_CODE}: steps ${steps} all carry role: 'probe'. Tag exactly ONE decisive exchange ` +
+      "role: 'probe'; leave setup / session-liveness steps untagged (or use their slot tag).",
+  }
+}

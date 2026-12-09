@@ -28,6 +28,7 @@ import {
 import { toRbacExchange } from './prove-exchange-views.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { tryParseJson } from './prove-sandbox-api.ts'
+import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
 import { selectSettlementProbe } from './prove-tenant-choreography.ts'
 import { machineCode } from './prove-terminal-evidence.ts'
 
@@ -97,22 +98,40 @@ export interface ProveRbacSettlementResult {
 
 const MISSING_ROLE_PREMISE_CODE = 'missing_role_restriction_premise'
 
+/** Target statuses that mean the probe itself was refused: access control is enforced on it. */
+const PROBE_DENIED_STATUSES: ReadonlySet<number> = new Set([401, 403, 404])
+
+/** The settled probe as the missing-premise hint reports it (method, path template, recorded status). */
+export interface PremiseHintProbe {
+  readonly method: string
+  readonly template: string
+  readonly status: number
+}
+
 /**
- * `missing_role_restriction_premise` diagnostic: the host-recorded denial witness count for the probe's origin +
- * tenant, the first structural check the live premise resolver failed (`unresolved=`), and the witness shape the host
- * derives a premise from. `kovo-run --prove` takes no script-declared premise, so the shape is the only route.
+ * `missing_role_restriction_premise` diagnostic: the settled probe (`probe=<METHOD> <template> status=<n>`, plus
+ * `probe_denied_by_target` when the target answered 401 / 403 / 404), the host-recorded denial witness count for the
+ * probe's origin + tenant, the first structural check the live premise resolver failed (`unresolved=`), and the
+ * witness shape the host derives a premise from. `kovo-run --prove` takes no script-declared premise, so the shape is
+ * the only route.
  */
-function missingPremiseHint(
+export function missingPremiseHint(
   reason: string,
+  probe: PremiseHintProbe,
   denialWitnessCount: number,
   unresolved: DynamicPremiseUnresolvedReason | null,
 ): string {
-  const facts = `denialWitnessCount=${denialWitnessCount}${unresolved ? ` unresolved=${unresolved}` : ''}`
+  const facts =
+    `probe=${probe.method.toUpperCase()} ${probe.template} status=${probe.status} ` +
+    `denialWitnessCount=${denialWitnessCount}${unresolved ? ` unresolved=${unresolved}` : ''}`
+  const denied = PROBE_DENIED_STATUSES.has(probe.status)
+    ? ` probe_denied_by_target — access control enforced, stop retrying (the target answered ${probe.status}).`
+    : ''
   const shape =
     ' A live role premise is host-derived, never script-declared: record (1) an outranking same-tenant persona GET ' +
     'of a sibling resource under the probe path prefix returning 2xx, (2) the probe persona on that same sibling GET ' +
-    "returning 403, and (3) a later probe-persona 2xx GET naming its own user id (the member's active session), then " +
-    'run the mutating probe.'
+    "returning 403, and (3) a later UNTAGGED probe-persona 2xx GET naming its own user id (the member's active " +
+    'session liveness check: never role: "probe"), then run the mutating probe as the ONE role: "probe" step.'
   const readProbe =
     unresolved === 'probe_is_read_operation'
       ? ' The probe is a read: live witnesses never license a read probe; that needs a white-box guard premise ' +
@@ -123,7 +142,7 @@ function missingPremiseHint(
       ? ''
       : ' No host-recorded same-tenant denial witness exists (no persona was ever denied where another succeeded), ' +
         'so retrying the same probe cannot confirm.'
-  return `${reason} ${facts}.${readProbe || shape}${noWitness}`
+  return `${reason} ${facts}.${denied}${readProbe || shape}${noWitness}`
 }
 
 export async function settleProveIntraTenantRbac(
@@ -142,7 +161,10 @@ export async function settleProveIntraTenantRbac(
     deps.personas.some(
       p => p.tenant === e.actorTenant && order.outranks(p.id, e.actorPersona, e.actorTenant),
     )
-  const probe = selectSettlementProbe(exchanges, outranked, outranked)
+  const selected = selectSettlementProbe(exchanges, outranked, outranked)
+  if (selected.kind === 'ambiguous_probe_tag')
+    return ambiguousProbeTagRejection(selected, pathTemplate)
+  const probe = selected.kind === 'probe' ? selected.probe : undefined
   if (!probe) {
     return {
       confirmed: false,
@@ -263,7 +285,12 @@ export async function settleProveIntraTenantRbac(
       reasonCode: code,
       hint:
         code === MISSING_ROLE_PREMISE_CODE
-          ? missingPremiseHint(verdict.reason, denialWitnessCount, unresolved)
+          ? missingPremiseHint(
+              verdict.reason,
+              { method: probe.method, template: resolvedPath, status: probe.status },
+              denialWitnessCount,
+              unresolved,
+            )
           : verdict.reason,
     }
   }

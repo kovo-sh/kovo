@@ -11,8 +11,9 @@
  *                         shared with `prove`), so the run's verify ledger records `unknown_oracle`; never upgraded.
  *   - RBAC premises    -> the run's live role-denial ledger (`getRoleDenialWitnesses`), as the hosted adapter does.
  *   - Rejected rounds  -> the run's lead tap (structured codes + host exchange ids only), never only a counter.
- *   - Premise gaps     -> an AuthZ witness round the host rejected ONLY for a missing role premise (`premise_gap`
- *                         class: the host sees just the live denial ledger) re-settles through `verifyFinding` (Mode A,
+ *   - Premise gaps     -> the shared `prove-premise-gap.ts` bridge (hosted runtime parity): an AuthZ witness round the
+ *                         host rejected ONLY for a missing role premise (`premise_gap` class: the host sees just the
+ *                         live denial ledger) re-settles through `verifyFinding` (Mode A,
  *                         the round's host exchanges, probe terminal): the run's host role premises (white-box guards)
  *                         adjudicate it and its Kernel-Input Snapshot is persisted for the lead tap. A substantive
  *                         host rejection stays final and never reaches `verifyFinding` (clean twin: 0 FP).
@@ -38,7 +39,6 @@ import type {
   RuntimeProveResult,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import {
-  CANONICAL_PROVE_ORACLES,
   createCodingProveHost,
   resolveOracleRoute,
   type CodingProvePersonaInfo,
@@ -55,14 +55,15 @@ import {
   type ProveEvidenceBinding,
 } from '../../verify/coding-prove/prove-host-ports.ts'
 import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-exchange-custody.ts'
-import { classifyKernelRejectCode } from '../../verify/leads/reject-lattice.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
+import type { VerifyFindingArgs, VerifyFindingOutcome } from '../tools/verify-finding.ts'
 import {
-  ALL_VERIFY_FINDING_ORACLES,
-  isAuthzVerifyFindingOracle,
-  type VerifyFindingArgs,
-  type VerifyFindingOutcome,
-} from '../tools/verify-finding.ts'
+  canonicalReceiptId,
+  createPremiseGapBridge,
+  rejectionFamilyOf,
+  VERIFY_FINDING_ORACLES,
+  verifyFindingOracleOf,
+} from './prove-premise-gap.ts'
 
 /** Prove-host send: single-hop + the round's abort signal + the exchange's host custody stamper. */
 export type SeamProveSend = (
@@ -86,38 +87,6 @@ export interface SeamKernelState {
 }
 
 type SeamVerifyFinding = (args: VerifyFindingArgs) => Promise<VerifyFindingOutcome>
-
-/** Canonical receipt id: reordered evidence for the same verdict maps to ONE id (hosted-adapter parity). */
-export function canonicalReceiptId(runId: string, refs: readonly string[]): string {
-  return `${runId}:${[...refs].sort().join('+')}`
-}
-
-const VERIFY_FINDING_ORACLES: ReadonlySet<string> = new Set(ALL_VERIFY_FINDING_ORACLES)
-
-/**
- * The `verify_finding` oracle id for an engine-facing prove oracle name. `listOracles()` advertises the prove-route
- * canonicals (`cross_tenant_read`, ...), which `verify_finding` does not know: resolve through the shared route table
- * (the route's own names first, then a sibling route with the same settlement + kernel vulnClass). An unroutable name
- * passes through unchanged so `verify_finding` fails it closed (`unknown_oracle`).
- */
-function verifyFindingOracleOf(oracle: string): string {
-  const given = oracle.trim()
-  if (VERIFY_FINDING_ORACLES.has(given)) return given
-  const route = resolveOracleRoute(given)
-  if (!route) return given
-  const siblings = CANONICAL_PROVE_ORACLES.map(resolveOracleRoute).filter(
-    r =>
-      r !== null &&
-      r !== route &&
-      r.settlement === route.settlement &&
-      r.kernelVulnClass === route.kernelVulnClass,
-  )
-  for (const r of [route, ...siblings]) {
-    const hit = [r!.canonical, ...r!.aliases].find(n => VERIFY_FINDING_ORACLES.has(n))
-    if (hit) return hit
-  }
-  return given
-}
 
 function settleProveResult(
   runId: string,
@@ -168,19 +137,6 @@ function settlementOracleOf(input: ProofScriptInput, outcome: ProofScriptOutcome
   return verifyFindingOracleOf(input.oracle)
 }
 
-/** The `verify_finding` family of a rejected proof round (an explicit known mode wins over the route oracle). */
-function rejectionFamilyOf(r: CodingProveRejection): string {
-  return r.mode && VERIFY_FINDING_ORACLES.has(r.mode) ? r.mode : verifyFindingOracleOf(r.oracle)
-}
-
-/** An AuthZ witness round the kernel rejected only for a missing / unverifiable role premise (`premise_gap` class). */
-function isPremiseGap(r: CodingProveRejection): boolean {
-  return (
-    isAuthzVerifyFindingOracle(rejectionFamilyOf(r)) &&
-    classifyKernelRejectCode(r.reasonCode) === 'premise_gap'
-  )
-}
-
 /** A rejected proof round -> the run's lead tap (codes + host exchange ids; the tap never alters the verdict). */
 function tapRoundRejection(st: SeamKernelState, r: CodingProveRejection): void {
   const tap = st.seam.swarmRuntime?.leadTap
@@ -213,12 +169,15 @@ export function createSeamKernelPort(
   const verifyFinding: SeamVerifyFinding = st.seam.swarmRuntime!.verifyFinding!
   const ledger = st.seam.swarmRuntime?.liveRoleDenialLedger ?? null
   const wsTransport = st.seam.v9WebSocketTransport ?? null
-  // Probe-targeted AuthZ premise-gap rejections awaiting `verifyFinding` re-settlement, keyed by probe exchange id. Each
-  // entry is consumed by the `runProofScript` call whose round produced it (same decisive probe): nothing outlives it.
-  const pendingPremiseGaps = new Map<string, CodingProveRejection>()
+  // The shared white-box premise-gap bridge (hosted runtime parity): AuthZ premise gaps re-settle via `verifyFinding`.
+  const premiseGaps = createPremiseGapBridge({
+    runId: st.runId,
+    recheck: verifyFinding,
+    bump: (n, d) => st.bump(n, d),
+  })
   const onRejected = (r: CodingProveRejection): void => {
     tapRoundRejection(st, r)
-    if (r.probe && isPremiseGap(r)) pendingPremiseGaps.set(r.probe.exchangeId, r)
+    premiseGaps.observe(r)
   }
   // The run fact log the broker transport records every prove hop into; only ids it holds become terminal evidence.
   const factLog = st.seam.swarmRuntime?.factLog ?? null
@@ -266,13 +225,11 @@ export function createSeamKernelPort(
     async runProofScript(input: ProofScriptInput): Promise<ProofScriptOutcome> {
       st.bump('kernel.prove_calls')
       const { outcome, probeExchangeId } = await proveHost.runProofScriptDecisive(input)
-      const premiseGap = probeExchangeId ? pendingPremiseGaps.get(probeExchangeId) : undefined
-      if (probeExchangeId) pendingPremiseGaps.delete(probeExchangeId)
-      const settled = premiseGap
-        ? await settlePremiseGap(input, outcome, premiseGap)
-        : outcome.reasonCode === 'oracle_not_routable' && !proveHost.routesOracle(input.oracle)
+      const settled =
+        (await premiseGaps.settle(input, outcome, probeExchangeId ?? null)) ??
+        (outcome.reasonCode === 'oracle_not_routable' && !proveHost.routesOracle(input.oracle)
           ? await settleUnroutableOracle(input, outcome)
-          : await settleProofScriptOutcome(input, outcome, probeExchangeId ?? null)
+          : await settleProofScriptOutcome(input, outcome, probeExchangeId ?? null))
       // These settlement paths call verifyFinding directly, so only the final script verdict is counted here.
       st.bump(
         settled.confirmed
@@ -304,40 +261,6 @@ export function createSeamKernelPort(
         : `kernel.script_unroutable.${gate.failureCode}`,
     )
     return outcome
-  }
-
-  /**
-   * The prove host rejected an AuthZ witness round only for a role premise it could not see (it holds just the live
-   * role-denial ledger). The run's authoritative premise settlement is `verifyFinding` (Mode A, probe terminal): it
-   * adds the run's host role premises, persists the attempt's Kernel-Input Snapshot (which the lead tap binds), and
-   * records the verify ledger. Its verdict is projected unchanged; a rejection keeps the host's structured diagnostics.
-   */
-  async function settlePremiseGap(
-    input: ProofScriptInput,
-    outcome: ProofScriptOutcome,
-    r: CodingProveRejection,
-  ): Promise<ProofScriptOutcome> {
-    const settled = await verifyFinding({
-      exchangeIds: [...r.exchangeIds],
-      terminalExchangeId: r.probe!.exchangeId,
-      oracle: rejectionFamilyOf(r),
-      title: input.hypothesis ?? `Verified ${input.oracle}`,
-    })
-    if (!settled.verified) {
-      st.bump(`kernel.script_premise_gap_rejected.${settled.failureCode}`)
-      // Verdict + reasonCode stay the host's; the white-box re-check's own failure is appended as a factual hint.
-      const note = `whitebox_premise:${settled.failureCode} ${settled.nextHint}`
-      return { ...outcome, hint: outcome.hint ? `${outcome.hint}\n${note}` : note }
-    }
-    st.bump('kernel.script_premise_gap_confirmed')
-    return {
-      confirmed: settled.verified,
-      oracle: settled.oracleId || input.oracle,
-      round: outcome.round,
-      ...(outcome.pathTemplate !== undefined ? { pathTemplate: outcome.pathTemplate } : {}),
-      reasonCode: settled.reason,
-      receiptId: settled.findingId ?? canonicalReceiptId(st.runId, settled.exchangeIds),
-    }
   }
 
   /**
