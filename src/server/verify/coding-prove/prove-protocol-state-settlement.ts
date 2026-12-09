@@ -64,6 +64,44 @@ const ARM_HINTS: Readonly<Record<SubOracle, string>> = {
     "role:'beforeRead' < role:'probe' (factor omitted) < role:'afterRead'; kovo.args.{effect, statePath}.",
 }
 
+/** Role tags each sub-oracle's shaper reads its kernel arms from (an absent tag = an absent arm). */
+const REQUIRED_ROLES: Readonly<Record<SubOracle, readonly string[]>> = {
+  jwt_oauth_bypass: ['baseline', 'control', 'probe'],
+  csrf_bypass: ['control', 'unauthControl', 'beforeRead', 'probe', 'afterRead'],
+  serial_twin_race: ['freshState', 'beforeRead', 'parallel', 'serial', 'afterRead'],
+  authority_twin_mass_assign: ['beforeRead', 'benignControl', 'twinRead', 'probe', 'afterRead'],
+  step_up_bypass: ['wrongFactor', 'unauthControl', 'beforeRead', 'probe', 'afterRead'],
+}
+
+/** Arm whose request must carry a host-minted `mutationCanary` handle (the kernel reads the canary from it). */
+const CANARY_CARRIER_ROLE: Readonly<Partial<Record<SubOracle, string>>> = {
+  csrf_bypass: 'probe',
+  serial_twin_race: 'freshState',
+}
+
+/**
+ * The round's concrete choreography gap, rendered FIRST in the rejection hint: absent role tags, and (for a
+ * canary-carrying sub-oracle) a carrier arm whose recorded request used no host-minted `mutationCanary` handle.
+ * Host facts only (role tags + substituted handles); empty when the arms are all present.
+ */
+function armGapHint(oracle: SubOracle, state: RoundState): string {
+  const tagged = new Set(state.exchanges.map(e => e.roleTag))
+  const missing = REQUIRED_ROLES[oracle].filter(r => !tagged.has(r))
+  const gaps = missing.length > 0 ? [`missing ${missing.map(r => `role:'${r}'`).join(', ')}`] : []
+  const carrier = CANARY_CARRIER_ROLE[oracle]
+  const canaries = new Set(
+    state.canaries.filter(c => c.kind === 'mutationCanary').map(c => c.handle),
+  )
+  const carriers = state.exchanges.filter(e => e.roleTag === carrier)
+  if (carrier && carriers.some(e => !e.usedHandles.some(h => canaries.has(h)))) {
+    gaps.push(
+      `each role:'${carrier}' request body must carry its own kovo.mint('mutationCanary') handle ` +
+        "(const c = kovo.mint('mutationCanary'); json: { FIELD: c })",
+    )
+  }
+  return gaps.length > 0 ? `Fix first (${oracle}): ${gaps.join('; ')}. ` : ''
+}
+
 const SUB_ORACLES: ReadonlySet<string> = new Set(
   resolveOracleRoute('protocol_state')?.aliases ?? [],
 )
@@ -430,8 +468,7 @@ function shapeStepUp(
     return { ...fact, actor: authed ? ex.actorPersona : null }
   }
   const first = (role: string) => state.exchanges.find(e => e.roleTag === role)
-  const roles = ['wrongFactor', 'unauthControl', 'beforeRead', 'probe', 'afterRead'] as const
-  const arms = roles.map(first)
+  const arms = REQUIRED_ROLES.step_up_bypass.map(first)
   const facts = arms.map(ex => (ex ? factOf(ex) : null))
   const [wrong, unauth, before, probe, after] = facts
   if (!wrong || !unauth || !before || !probe || !after) return null
@@ -473,7 +510,7 @@ export function settleProtocolState(
       pathTemplate,
       failedStage: 'protocol_state',
       reasonCode: 'missing_protocol_state_custody',
-      hint: ARM_HINTS[oracle],
+      hint: `${armGapHint(oracle, state)}${ARM_HINTS[oracle]}`,
     }
   }
   const out = dispatchNonAuthzCustody(shaped.request)
@@ -487,7 +524,7 @@ export function settleProtocolState(
       pathTemplate: resolvedPath,
       failedStage: reasonCode,
       reasonCode,
-      hint: `${out.reason} ${ARM_HINTS[oracle]}`,
+      hint: `${armGapHint(oracle, state)}${out.reason} ${ARM_HINTS[oracle]}`,
     }
   }
   return {
