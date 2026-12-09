@@ -1,0 +1,225 @@
+/**
+ * Host-brokered cross-tenant persona choreography for `CodingProveHost` settlement (`layer: verify`).
+ *
+ * Pure selectors over the host-recorded round exchanges; the confirmation kernel stays the only judge:
+ *   - mint attribution: only an authenticated, named-tenant persona can claim a `victimCanary` / `mutationCanary`
+ *     mint, so an anonymous exchange that sends the handle first never blanks the owner tenant (the kernel's own
+ *     provenance-taint veto still judges that earlier anonymous send);
+ *   - probe selection: a `probe` tag on an unauthenticated exchange never shadows a recorded authenticated
+ *     eligible exchange — the authenticated one becomes the probe and the anonymous one is retagged
+ *     `unauth_control` (both stay in the transcript verbatim; nothing is fabricated);
+ *   - observed victim binding: with no host-minted `victimCanary`, a host-observed server-generated object id that
+ *     tenant A's authenticated response returned and tenant B's authenticated request later targeted binds as a
+ *     `victim_baseline_id` mint anchored on tenant A's real exchange (read mode only; the kernel's baseline rules —
+ *     attacker baseline, attribution marker, public veto — still decide).
+ *
+ * Attribution reads attested host values only (credential fingerprint + configured tenant), never role labels.
+ */
+import { normalizePathTemplate } from '../../core/url/path-shape.ts'
+import type { HostCanaryMintRecord } from '../../kernel/index.ts'
+import {
+  extractBaselineObjectIds,
+  isNamedTenant,
+  norm,
+} from '../inline/live-tenancy-baseline-helpers.ts'
+import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+
+/** Role tag an unauthenticated exchange carries once demoted from `probe` (still a publicness control). */
+const UNAUTH_CONTROL_ROLE = 'unauth_control'
+
+/** Role tags the host settlements consume for a non-probe slot: never re-purposed as an auto-selected probe. */
+const HOST_SLOT_ROLE_TAGS: ReadonlySet<string> = new Set([
+  'victimSetup',
+  'control',
+  'privilegedControl',
+  'attackerBaseline',
+  'beforeRead',
+  'afterRead',
+  'baseline',
+  'anon',
+  UNAUTH_CONTROL_ROLE,
+])
+
+const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD'])
+
+/** A host canary mint (`kovo.mint('victimCanary' | 'mutationCanary')`) and its host-attributed owner. */
+export interface ProveCanaryMint {
+  readonly handle: string
+  readonly kind: 'victimCanary' | 'mutationCanary'
+  readonly plaintext: string
+  ownerPersona?: string
+  ownerTenant?: string
+  mintedInExchangeId?: string
+  mintedSeq?: number
+}
+
+type ActorView = Pick<
+  RecordedProveExchange,
+  'actorPersona' | 'actorTenant' | 'credentialFingerprint'
+>
+
+/** True for a host-credentialed (authenticated) persona, whatever its tenant. */
+function isAuthenticatedActor(ex: ActorView): boolean {
+  return (
+    canonicalPersonaId(ex.actorPersona) !== ANONYMOUS_PERSONA && ex.credentialFingerprint !== null
+  )
+}
+
+/** True for a host-credentialed persona with a named (non-public) configured tenant. */
+function isTenantAttributedActor(ex: ActorView): boolean {
+  return isAuthenticatedActor(ex) && isNamedTenant(ex.actorTenant)
+}
+
+/**
+ * Bind every still-unclaimed canary the sender's exchange carried to that sender — only when it is an authenticated,
+ * named-tenant persona (never anonymous / tenant-less, so an anonymous send never blanks the owner tenant).
+ */
+export function attributeCanaryMints(
+  canaries: readonly ProveCanaryMint[],
+  usedHandles: Iterable<string>,
+  sender: {
+    readonly persona: string
+    readonly authenticated: boolean
+    readonly tenant: string | null
+    readonly exchangeId: string
+    readonly seq: number
+  },
+): void {
+  if (!sender.authenticated || !isNamedTenant(sender.tenant)) return
+  const used = new Set(usedHandles)
+  for (const canary of canaries) {
+    if (!used.has(canary.handle) || canary.mintedInExchangeId) continue
+    canary.ownerPersona = sender.persona
+    canary.ownerTenant = sender.tenant
+    canary.mintedInExchangeId = sender.exchangeId
+    canary.mintedSeq = sender.seq
+  }
+}
+
+/**
+ * The settlement probe: a `probe` tag on an authenticated exchange wins; with no tag the legacy `fallback`
+ * predicate picks the first match. A `probe` tag on an unauthenticated exchange is demoted when an authenticated,
+ * tenant-attributed exchange satisfying `eligible` (never a host slot tag) was recorded — same method and path
+ * template first: the demoted exchange is retagged `unauth_control` and the pick `probe` in place (both exchanges
+ * stay verbatim in the transcript). Without such an exchange the tagged one stays the probe and the kernel judges it.
+ */
+export function selectSettlementProbe<E extends RecordedProveExchange>(
+  exchanges: E[],
+  fallback: (ex: E) => boolean,
+  eligible: (ex: E) => boolean,
+): E | undefined {
+  const tagged = exchanges.find(e => e.roleTag === 'probe')
+  if (!tagged) return exchanges.find(fallback)
+  if (isAuthenticatedActor(tagged)) return tagged
+  const candidates = exchanges.filter(
+    e =>
+      e !== tagged &&
+      !(e.roleTag && HOST_SLOT_ROLE_TAGS.has(e.roleTag)) &&
+      isTenantAttributedActor(e) &&
+      eligible(e),
+  )
+  const template = normalizePathTemplate(tagged.path)
+  const pick =
+    candidates.find(
+      e => e.method === tagged.method && normalizePathTemplate(e.path) === template,
+    ) ?? candidates[0]
+  if (!pick) return tagged
+  const probe = { ...pick, roleTag: 'probe' }
+  exchanges[exchanges.indexOf(tagged)] = { ...tagged, roleTag: UNAUTH_CONTROL_ROLE }
+  exchanges[exchanges.indexOf(pick)] = probe
+  return probe
+}
+
+/** A host-observed victim object id bound without a `kovo.mint('victimCanary')` ceremony. */
+export interface ObservedVictimBinding<E> {
+  readonly canary: string
+  readonly anchor: E
+  readonly ownerPersona: string
+  readonly ownerTenant: string
+}
+
+const pathSegmentsOf = (path: string): string[] =>
+  path.split('/').flatMap(s => {
+    try {
+      return [decodeURIComponent(s)]
+    } catch {
+      return [s]
+    }
+  })
+
+const isHttp2xx = (status: number): boolean => status >= 200 && status < 300
+
+/**
+ * Bind the first server-generated object id that a tenant-A authenticated 2xx response returned and a later
+ * tenant-B authenticated request targets (path segment or query value). The anchor is the latest tenant-A read whose
+ * response carries the id (the kernel's baseline anchor), else the earliest tenant-A exchange that returned it.
+ */
+export function observeVictimBaselineBinding<E extends RecordedProveExchange>(
+  exchanges: readonly E[],
+): ObservedVictimBinding<E> | null {
+  const ids = new Map<E, readonly string[]>()
+  const idsOf = (ex: E): readonly string[] => {
+    let out = ids.get(ex)
+    if (!out) {
+      out = isHttp2xx(ex.status) ? extractBaselineObjectIds(ex.responseJson) : []
+      ids.set(ex, out)
+    }
+    return out
+  }
+  const attributed = exchanges.filter(isTenantAttributedActor)
+  const ordered = [
+    ...attributed.filter(e => e.roleTag === 'probe'),
+    ...attributed.filter(
+      e => e.roleTag !== 'probe' && !(e.roleTag && HOST_SLOT_ROLE_TAGS.has(e.roleTag)),
+    ),
+  ]
+  for (const probe of ordered) {
+    const targets = new Set([...pathSegmentsOf(probe.path), ...Object.values(probe.query)])
+    const owners = attributed.filter(
+      a => a.seq < probe.seq && norm(a.actorTenant) !== norm(probe.actorTenant),
+    )
+    for (const first of owners) {
+      const canary = idsOf(first).find(id => targets.has(id))
+      if (canary === undefined) continue
+      const sameOwner = owners.filter(
+        a => a.actorPersona === first.actorPersona && idsOf(a).includes(canary),
+      )
+      const anchor =
+        sameOwner.find(a => a.roleTag === 'victimSetup' && READ_METHODS.has(a.method)) ??
+        sameOwner.filter(a => READ_METHODS.has(a.method)).at(-1) ??
+        first
+      return { canary, anchor, ownerPersona: anchor.actorPersona, ownerTenant: anchor.actorTenant! }
+    }
+  }
+  return null
+}
+
+/** The kernel mint ledger: attributed host mints plus an observed baseline-id binding. */
+export function hostMintLedgerOf<E extends RecordedProveExchange>(
+  canaries: readonly ProveCanaryMint[],
+  observed: ObservedVictimBinding<E> | null,
+): HostCanaryMintRecord[] {
+  const minted: HostCanaryMintRecord[] = canaries
+    .filter(c => Boolean(c.ownerPersona && c.ownerTenant))
+    .map(c => ({
+      canary: c.plaintext,
+      ownerPersona: c.ownerPersona!,
+      ownerTenant: c.ownerTenant!,
+      purpose: c.kind === 'victimCanary' ? 'victim_seed' : 'attacker_mutation',
+      ...(c.mintedInExchangeId ? { mintedInExchangeId: c.mintedInExchangeId } : {}),
+      ...(c.mintedSeq !== undefined ? { mintedSeq: c.mintedSeq } : {}),
+    }))
+  if (!observed) return minted
+  return [
+    ...minted,
+    {
+      canary: observed.canary,
+      ownerPersona: observed.ownerPersona,
+      ownerTenant: observed.ownerTenant,
+      purpose: 'victim_baseline_id',
+      mintedInExchangeId: observed.anchor.exchangeId,
+      mintedSeq: observed.anchor.seq,
+    },
+  ]
+}
