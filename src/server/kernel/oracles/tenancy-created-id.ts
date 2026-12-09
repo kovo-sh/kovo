@@ -75,6 +75,8 @@ export function createdParentSubresourceId(graph: EvidenceFactGraph, mintKey: st
   if ((w.mode !== 'write' && w.mode !== 'delete') || !b || !a) return null
   const [mf, bf, pf, af] = [mintKey, ...[b, p, a].map(oracleFactId)].map(k => graph.exchangesById.get(k))
   if (!mf || !bf || !pf || !af || normStr(mf.actorPersona) !== normStr(bf.actorPersona) || normStr(mf.tenant) !== normStr(bf.tenant)) return null
+  // R3-05 review: the parent create must precede the before-read, and both readbacks must be reads.
+  if (!(mf.seq < bf.seq) || !bf.isReadOperation || !af.isReadOperation) return null
   if ([b, a].some(x => x.path !== p.path) || /[?#]/.test(p.path) || [b, p, a].some(x => Object.keys(x.query ?? {}).length > 0)) return null
   if ([bf, af].some(f => [w.victimCanary, w.mutationCanary].some(c => c && requestContainsLiteral(f, c)))) return null
   const id = createdObjectIdForProbe(mf, p, pf, w.victimCanary)

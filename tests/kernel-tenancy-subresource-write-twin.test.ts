@@ -202,3 +202,20 @@ test('subresource delete: a readback lacking the victim canary stays unverified'
   assert.equal(v.confirmed, false)
   assert.equal(v.rejectedBy, 'victim_anchor_unverified')
 })
+
+test('subresource write (R3-05 review): a parent create after the write window or mutating readbacks never bind', () => {
+  const base = input()
+  const late: TenancyCanaryInput = {
+    ...base,
+    transcript: [{ ...base.transcript![0]!, seq: 9 }, ...base.transcript!.slice(1)],
+  }
+  assert.equal(bound(late), null)
+  assert.equal(evaluateTenancyCanary(late).rejectedBy, 'victim_anchor_unverified')
+  const mutating: TenancyCanaryInput = {
+    ...base,
+    beforeReadExchange: { ...base.beforeReadExchange!, method: 'PUT' },
+    afterReadExchange: { ...base.afterReadExchange!, method: 'PUT' },
+  }
+  assert.equal(bound(mutating), null)
+  assert.equal(evaluateTenancyCanary(mutating).confirmed, false)
+})
