@@ -197,9 +197,11 @@ describe('discovery/broker seam wiring', () => {
     assert.deepEqual({ repo: ginUser.codeLocation?.repo, file: ginUser.codeLocation?.file }, { repo: MOUNT, file: 'openapi.yaml' })
     assert.ok(storage.listEndpointParams(setup.runId).some(p => p.endpointId === ginUser.id && p.name === 'id' && p.location === 'path'))
 
-    // (2) Every recorded codeLocation is repo-relative (AST + regex + code-routes), never `local/<hash>/...`.
+    // (2) Every recorded codeLocation is repo-relative (declared spec via code-routes), never `local/<hash>/...`;
+    // framework source files are never crawled for routes (agents read source with rg / ast-grep instead).
     const located = endpoints.filter(ep => ep.codeLocation)
-    assert.ok(located.some(ep => ep.pathTemplate === '/api/orders/:orderId'), 'AST route persisted')
+    assert.ok(located.length > 0, 'repo-located routes persisted')
+    assert.ok(!endpoints.some(ep => ep.pathTemplate === '/api/orders/:orderId'), 'no framework-crawled source route')
     for (const ep of located) {
       assert.equal(ep.codeLocation!.repo, MOUNT, `${ep.method} ${ep.pathTemplate}`)
       assert.ok(!ep.codeLocation!.file.startsWith('local/'), `${ep.method} ${ep.pathTemplate}: ${ep.codeLocation!.file}`)

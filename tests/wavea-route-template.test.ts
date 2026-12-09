@@ -43,7 +43,7 @@ describe('Wave A #4: canonical normalizeRouteTemplate', () => {
     assert.equal(normalizeRouteTemplate('/api/users/<int:user_id>'), '/api/users/:id')
     assert.equal(normalizeRouteTemplate('/api/users/<id>/'), '/api/users/:id')
 
-    // Preserves named params when requested (ProgramGraph / discovery)
+    // Preserves named params when requested (discovery)
     assert.equal(
       normalizeRouteTemplate('/api/orgs/{orgId}/users/<int:user_id>', {
         preserveParamNames: true,
@@ -72,21 +72,17 @@ describe('Wave A #4: canonical normalizeRouteTemplate', () => {
     )
   })
 
-  test('phase0-recon, program-graph, and exec-recon-planner import canonical normalizeRouteTemplate without duplicates', () => {
+  test('phase0-recon and exec-recon-planner import canonical normalizeRouteTemplate without duplicates', () => {
     // W2-B move (scripts/path-moves.json): phase0-recon.ts -> discovery/providers/ (legacy path is a pure shim). The facade
     // re-exports normalizeDiscoveryTemplate from its extracted js-harvest module, which owns the canonical import.
     const phase0 = readFileSync(resolve(REPO_ROOT, 'src/server/discovery/providers/phase0/js-harvest.ts'), 'utf8')
-    // W1-D moves (scripts/path-moves.json): program-graph.ts -> discovery/graph/, route-template.ts -> core/url/ (legacy paths are pure shims).
-    const graph = readFileSync(resolve(REPO_ROOT, 'src/server/discovery/graph/program-graph.ts'), 'utf8')
     // W3-B move (scripts/path-moves.json): exec-recon-planner.ts -> orchestration/planner/ (legacy path is a pure shim).
     const planner = readFileSync(resolve(REPO_ROOT, resolveCanonicalPath('src/server/exec-recon-planner.ts', loadRepoMoveLedger(REPO_ROOT))), 'utf8')
 
     assert.match(phase0, /from '\.\.\/\.\.\/\.\.\/core\/url\/route-template\.ts'/)
-    assert.match(graph, /from '\.\.\/\.\.\/core\/url\/route-template\.ts'/)
     assert.match(planner, /from '\.\.\/\.\.\/core\/url\/route-template\.ts'/)
 
     assert.equal(/function normalizeRouteTemplate\(/.test(phase0), false)
-    assert.equal(/function normalizePathTemplate\(/.test(graph), false)
     assert.equal(/SHORT_PREFIXED_DIGIT_ID_RE/.test(planner), false)
   })
 })

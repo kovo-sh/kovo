@@ -1,7 +1,7 @@
 /**
  * Framework route discovery: dynamic App Router `[param]` page materialization, full Next.js chunk-map harvest,
  * canonical operation route identity (GraphQL / metadata plane / Next-Action),
- * NestJS GraphQL mount resolution, and structural (target-noun-free) policy guard grammar.
+ * and structural (target-noun-free) policy guard grammar.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -9,14 +9,12 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { extractPolicyModel } from '../src/server/discovery/audit/policy-model-extractor.ts'
-import { extractNestGraphqlResolvers } from '../src/server/discovery/graph/nest-graphql-resolvers.ts'
 import {
   discoverAppRouterPageSeeds,
   extractNextChunkMapUrls,
   materializeAppRouterRoute,
   NextServerActionLedger,
 } from '../src/server/discovery/nextjs-server-actions.ts'
-import { rankAndClusterAstRoutes } from '../src/server/discovery/providers/phase0-recon.ts'
 import {
   API_PLANE_PATH_RE,
   STANDARD_GRAPHQL_MOUNTS,
@@ -25,6 +23,7 @@ import {
   noteDeclaredGraphqlMount,
 } from '../src/server/discovery/providers/phase0/json-harvest.ts'
 import { routeKey } from '../src/server/discovery/providers/phase0/route-ranking.ts'
+import { dedupeStaticRoutes } from '../src/server/discovery/providers/phase0/static-route-merge.ts'
 import { sdlRootOperationTemplates } from '../src/server/discovery/providers/phase0/static-routes.ts'
 import type { StaticExtractedRoute } from '../src/server/discovery/providers/phase0/types.ts'
 import type { PersonaObjectEntry } from '../src/server/engine/persona-object-ledger.ts'
@@ -211,11 +210,16 @@ test('canonical operation identity: distinct GraphQL ops (incl. metadata plane) 
     'GET /rest/items/:id',
     'REST keys stay byte-identical',
   )
-  const plan = rankAndClusterAstRoutes({ routes, maxRepresentativesPerCluster: 1 })
+  const deduped = dedupeStaticRoutes(routes)
+  assert.equal(deduped.duplicates, 0)
   assert.deepEqual(
-    plan.probeSubset.map(routeKey).sort(),
-    [...keys].sort(),
-    'every multiplexed operation is probed',
+    deduped.routes.map(routeKey),
+    keys,
+    'every multiplexed operation survives static route dedupe',
+  )
+  assert.equal(
+    dedupeStaticRoutes([...routes, route('POST', '/api/graphql#gql:mutation:opC')]).duplicates,
+    1,
   )
 
   // Non-standard GraphQL mounts are derived per origin from declared operation routes, never hardcoded.
@@ -263,89 +267,6 @@ test('canonical operation identity: distinct GraphQL ops (incl. metadata plane) 
     ),
     ['/graphql#gql:query:me', '/graphql#gql:query:items', '/graphql#gql:mutation:rotateKey'],
   )
-})
-
-function nestCtx(content: string) {
-  const routes: Array<{ path: string; guards: string[] }> = []
-  const warnings: string[] = []
-  const braceOpens: number[] = []
-  for (let i = 0; i < content.length; i += 1) if (content[i] === '{') braceOpens.push(i)
-  const ctx = {
-    delimiters: { braceOpens },
-    lineAt: (index: number) => content.slice(0, index).split('\n').length,
-    findBraceClose: (open: number) => {
-      let depth = 0
-      for (let i = open; i < content.length; i += 1) {
-        if (content[i] === '{') depth += 1
-        else if (content[i] === '}' && --depth === 0) return i
-      }
-      return -1
-    },
-    routesRemaining: () => true,
-    consumeMatchAttempt: () => true,
-    addRoute: (r: { path: string; guards: string[] }) => {
-      routes.push(r)
-      return true
-    },
-    addWarning: (msg: string) => {
-      warnings.push(msg)
-    },
-  }
-  return { ctx, routes, warnings }
-}
-
-test('NestJS GraphQL: GraphQLModule.forRoot({ path }) mount replaces the hardcoded /graphql endpoint', () => {
-  const resolver = [
-    `import { Mutation, Query, Resolver } from '@nestjs/graphql'`,
-    `@Resolver()`,
-    `export class ScopeResolver {`,
-    `  @Query(() => Boolean)`,
-    `  async scopeInfo() { return true }`,
-    `  @Mutation(() => Boolean)`,
-    `  async rotateScopeKey() { return true }`,
-    `}`,
-  ].join('\n')
-  const module = [
-    `@Module({ imports: [GraphQLModule.forRoot<ApolloDriverConfig>({`,
-    `  driver: ApolloDriver,`,
-    `  path: '/gql-meta/',`,
-    `})] })`,
-    `export class MetaModule {}`,
-  ].join('\n')
-  const sameFile = `${module}\n${resolver}`
-  const a = nestCtx(sameFile)
-  assert.ok(extractNestGraphqlResolvers('meta.ts', sameFile, a.ctx))
-  assert.deepEqual(
-    a.routes.map(r => r.path),
-    ['/gql-meta#gql:query:scopeInfo', '/gql-meta#gql:mutation:rotateScopeKey'],
-  )
-
-  const c = nestCtx(resolver)
-  extractNestGraphqlResolvers('scope.resolver.ts', resolver, c.ctx)
-  assert.equal(
-    c.routes[0]!.path,
-    '/graphql#gql:query:scopeInfo',
-    'default mount without a declaration',
-  )
-
-  // Ambiguous multi-mount files never guess one declared mount; they fall back to the default endpoint.
-  const dual = `GraphQLModule.forRootAsync({ useFactory: () => ({ path: '/gql-a' }) })\nGraphQLModule.forRoot({ path: "/gql-b" })`
-  const d = nestCtx(`${dual}\n${resolver}`)
-  extractNestGraphqlResolvers('dual.ts', `${dual}\n${resolver}`, d.ctx)
-  assert.equal(d.routes[0]!.path, '/graphql#gql:query:scopeInfo')
-  assert.deepEqual(a.warnings, [])
-
-  // An unclosed forRoot window past the registered scan ceiling is reported, never clipped silently.
-  const { nestGraphqlMountScanChars } = DISCOVERY_PARSE_CEILINGS
-  const unclosed = `GraphQLModule.forRoot({ driver: ApolloDriver, ${' '.repeat(nestGraphqlMountScanChars)}`
-  const w = nestCtx(`${unclosed}\n${resolver}`)
-  extractNestGraphqlResolvers('wide.ts', `${unclosed}\n${resolver}`, w.ctx)
-  assert.equal(w.warnings.length, 1)
-  assert.match(
-    w.warnings[0]!,
-    new RegExp(`nest_graphql_mount_scan \\(${nestGraphqlMountScanChars} chars`),
-  )
-  assert.equal(w.routes[0]!.path, '/graphql#gql:query:scopeInfo')
 })
 
 test('structural policy guards (role comparison / reversed comparison / role-list membership) are recognized structurally', () => {

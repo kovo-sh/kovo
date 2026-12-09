@@ -4,7 +4,7 @@
  * The heuristic composite planner, grey-box dataflow synthesizer, capability-consumer frontier and
  * runtime invariant parity adapter were retired in Track B Cut 2 (World Graph + single-turn planner
  * is the one authoritative planner path). Remaining verification:
- *  4. Shared `invariant-runtime-parity.ts` entity normalization keeps `facets` as an entity noun.
+ *  4. (Retired with the white-box invariant synthesizer, BL-R4: `inferEntityName` facets-noun check.)
  *  5. (Retired with the unwired `skills.ts` loader, Purge D1a: multihop-chains.md trim check via loadSkill.)
  *  6. `scripts/check-v8-contamination.ts` blocks structural lab-artifact regressions across
  *     `src/server/**` and `src/skills/**` (the real-repo clean pass lives in tests/v8-contamination.test.ts).
@@ -20,16 +20,10 @@ import { fileURLToPath } from 'node:url'
 import {
   scanSourceTreeForContamination,
 } from '../scripts/check-v8-contamination.ts'
-import { inferEntityName } from '../src/server/invariant-runtime-parity.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 
 describe('Phase 0 planner, frontier, dataflow, skills & contamination cleanup', () => {
-  test('4. invariant-runtime-parity keeps facets as entity noun', () => {
-    assert.equal(inferEntityName('/api/v1/facets'), 'facet', 'facets must no longer be stripped by WRAPPER_SEG_RE')
-    assert.equal(inferEntityName('/api/v1/things/:id'), 'thing')
-  })
-
   test('6. check-v8-contamination.ts blocks structural lab-artifact regressions', () => {
     // The real-repo clean pass is asserted once in tests/v8-contamination.test.ts and by
     // scripts/check-v8-contamination.ts (worker-gate + CI); this test covers the synthetic regressions.

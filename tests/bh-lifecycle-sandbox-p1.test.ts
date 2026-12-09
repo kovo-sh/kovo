@@ -66,7 +66,6 @@ function abortedPhase0Ctx(stamps: number[]): Phase0RunCtx {
     endpointsDiscovered: 0,
     paramsDiscovered: 0,
     stoppedReason: 'aborted',
-    codeSlices: [],
     methodHints: [],
   }
   return ctx as unknown as Phase0RunCtx

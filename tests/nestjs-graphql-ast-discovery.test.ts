@@ -1,13 +1,11 @@
 /**
  * NestJS + `@nestjs/graphql` monorepo white-box discovery.
  *
- * Live failure class: a large NestJS + GraphQL TypeScript monorepo reported `astRoutes: 0` and
- * `code_slices_attached: 0` in Phase 0 because
- *   (1) the workspace walk visited files lexicographically under a global file cap, so a big
- *       `packages/<web-client>` tree exhausted the budget before `packages/<server>` was listed, and
- *   (2) the Program Graph had no code-first GraphQL resolver extraction (and resolvers are commonly
- *       declared through workspace-defined wrapper class decorators, not a bare `@Resolver()`).
- * These tests pin the generic fix on a realistic multi-package fixture.
+ * Live failure class: a large NestJS + GraphQL TypeScript monorepo reported no static GraphQL operations in
+ * Phase 0 because the workspace walk visited files lexicographically under a global file cap, so a big
+ * `packages/<web-client>` tree exhausted the budget before `packages/<server>` was listed. Static routes now come
+ * only from GraphQL SDL documents (e.g. the code-first `autoSchemaFile` output); source navigation is the agent's
+ * job. These tests pin the prioritized walk and the SDL-only Phase-0 persistence on a realistic multi-package fixture.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -17,12 +15,7 @@ import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import { extractProgramGraph } from '../src/server/discovery/graph/program-graph.ts'
-import {
-  attachCodeSlicesToPhase0Hypotheses,
-  extractRepoProgramGraph,
-  runPhase0Recon,
-} from '../src/server/discovery/providers/phase0-recon.ts'
+import { extractStaticSdlRoutes, runPhase0Recon } from '../src/server/discovery/providers/phase0-recon.ts'
 import { selectWorkspaceFiles, workspaceFileTier, type WorkspaceFileEntry } from '../src/server/discovery/workspace-file-budget.ts'
 import { buildStaticWorkspaceSnapshot } from '../src/server/static-workspace-snapshot.ts'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
@@ -33,8 +26,15 @@ const FIELD_RESOLVER = `${SERVER}/metadata-modules/field-metadata/field-metadata
 const SCOPED_DECORATOR = `${SERVER}/api/graphql/decorators/scoped-resolver.decorator.ts`
 const HEALTH_CONTROLLER = `${SERVER}/core-modules/health/health.controller.ts`
 const FILE_CONTROLLER = `${SERVER}/core-modules/file/file.controller.ts`
+const SCHEMA_SDL = 'packages/server/schema.gql'
 const FRONT_FILES = 150
 const SMALL_BUDGET = 60
+const SDL_OPERATIONS = [
+  '/graphql#gql:mutation:createOneField',
+  '/graphql#gql:mutation:impersonateUser',
+  '/graphql#gql:query:fields',
+  '/graphql#gql:query:getSystemHealthStatus',
+]
 
 const ADMIN_RESOLVER_SRC = [
   "import { UseGuards } from '@nestjs/common';",
@@ -153,6 +153,28 @@ const FILE_CONTROLLER_SRC = [
   '',
 ].join('\n')
 
+// Code-first `autoSchemaFile` output for the resolvers above (descriptions, comments and multi-line args included).
+const SCHEMA_SDL_SRC = [
+  '# ------------------------------------------------------',
+  '# THIS FILE WAS AUTOMATICALLY GENERATED (DO NOT MODIFY)',
+  '# ------------------------------------------------------',
+  '',
+  'type Query {',
+  '  """Admin-only health snapshot"""',
+  '  getSystemHealthStatus: SystemHealth!',
+  '  fields(filter: FieldFilter, paging: CursorPaging = {first: 10}): [FieldMetadataDTO!]!',
+  '}',
+  '',
+  'type Mutation {',
+  '  impersonateUser(',
+  '    userId: String!',
+  '    workspaceId: String!',
+  '  ): Boolean!',
+  '  createOneField(input: CreateOneFieldMetadataInput!): FieldMetadataDTO!',
+  '}',
+  '',
+].join('\n')
+
 function serverFiles(): Record<string, string> {
   return {
     [ADMIN_RESOLVER]: ADMIN_RESOLVER_SRC,
@@ -160,6 +182,7 @@ function serverFiles(): Record<string, string> {
     [SCOPED_DECORATOR]: SCOPED_DECORATOR_SRC,
     [HEALTH_CONTROLLER]: HEALTH_CONTROLLER_SRC,
     [FILE_CONTROLLER]: FILE_CONTROLLER_SRC,
+    [SCHEMA_SDL]: SCHEMA_SDL_SRC,
     [`${SERVER}/core-modules/admin-panel/admin-panel.service.ts`]: [
       'export class AdminPanelService {',
       '  async impersonate(userId: string, workspaceId: string) {',
@@ -203,17 +226,6 @@ function writeTree(root: string, files: Record<string, string>): void {
   }
 }
 
-/** 1-based line of the first fixture line containing `needle`. */
-function lineOf(source: string, needle: string): number {
-  const idx = source.split('\n').findIndex(line => line.includes(needle))
-  assert.ok(idx >= 0, `fixture is missing ${needle}`)
-  return idx + 1
-}
-
-function graphOf(files: Record<string, string>) {
-  return extractProgramGraph({ files: Object.entries(files).map(([path, content]) => ({ path, content })), repo: 'acme-monorepo' })
-}
-
 function makeGrant(origins: readonly string[]): Grant {
   const allowed = new Set(origins.map(o => new URL(o).origin))
   return {
@@ -230,7 +242,7 @@ function makeGrant(origins: readonly string[]): Grant {
   } as unknown as Grant
 }
 
-describe('NestJS + GraphQL monorepo AST discovery', () => {
+describe('NestJS + GraphQL monorepo static discovery', () => {
   test('prioritized workspace snapshot reaches packages/server even when a larger sibling sorts first', t => {
     const reposDir = makeTempDir(t, 'kovo-nest-gql-snap-')
     writeTree(reposDir, monorepoFixture())
@@ -239,93 +251,18 @@ describe('NestJS + GraphQL monorepo AST discovery', () => {
     assert.equal(snap.walkStats.filesScanned, SMALL_BUDGET)
     assert.ok((snap.walkStats.filesObserved ?? 0) > SMALL_BUDGET, 'the fixture must actually exceed the file budget')
     assert.equal(snap.walkStats.maxFiles, SMALL_BUDGET)
-    for (const rel of [ADMIN_RESOLVER, FIELD_RESOLVER, HEALTH_CONTROLLER, FILE_CONTROLLER, 'packages/server/package.json']) {
+    for (const rel of [ADMIN_RESOLVER, FIELD_RESOLVER, HEALTH_CONTROLLER, FILE_CONTROLLER, SCHEMA_SDL, 'packages/server/package.json']) {
       assert.ok(snap.sourceByPath.has(rel), `${rel} must survive the file budget`)
     }
     // Fair share, not a server-only allowlist: the web client still gets part of the budget.
     assert.ok([...snap.sourceByPath.keys()].some(rel => rel.startsWith('packages/front/src/')))
-    const gqlRoutes = snap.programGraph.routes.filter(route => route.path.includes('#gql:'))
-    assert.ok(gqlRoutes.length >= 4, `expected GraphQL operations in the snapshot graph, got ${gqlRoutes.length}`)
+    const sdl = extractStaticSdlRoutes(reposDir, snap)
+    const gqlRoutes = sdl.routes.filter(route => route.pathTemplate.includes('#gql:'))
+    assert.deepEqual(gqlRoutes.map(route => route.pathTemplate).sort(), SDL_OPERATIONS)
+    assert.ok(gqlRoutes.every(route => route.codeLocation.file === SCHEMA_SDL))
   })
 
-  test('@Resolver and wrapper-decorated resolvers emit canonical operation routes with exact file, line, handler, guards and args', () => {
-    const graph = graphOf(serverFiles())
-    const route = (path: string) => graph.routes.find(r => r.method === 'POST' && r.path === path)
-
-    const health = route('/graphql#gql:query:getSystemHealthStatus')
-    assert.ok(health, `missing getSystemHealthStatus in ${graph.routes.map(r => r.path).join(', ')}`)
-    assert.equal(health.framework, 'nestjs')
-    assert.equal(health.extraction, 'ast')
-    assert.equal(health.file, ADMIN_RESOLVER)
-    assert.equal(health.line, lineOf(ADMIN_RESOLVER_SRC, '@Query(() => SystemHealth)'))
-    assert.equal(health.handler, 'getSystemHealthStatus')
-    assert.deepEqual(health.guards, ['UseGuards(UserAuthGuard)', 'UseGuards(AdminPanelGuard)'])
-    assert.deepEqual(health.input.params, [], 'the `#gql:query:` suffix must never be parsed as `:query` path params')
-
-    const impersonate = route('/graphql#gql:mutation:impersonateUser')
-    assert.ok(impersonate, 'explicit `name:` option names the root field')
-    assert.equal(impersonate.handler, 'impersonate')
-    assert.equal(impersonate.line, lineOf(ADMIN_RESOLVER_SRC, "{ name: 'impersonateUser' }"))
-    assert.deepEqual(impersonate.input.body, ['userId', 'workspaceId'])
-    assert.ok(impersonate.guards.includes('UseGuards(AdminPanelGuard)'))
-
-    const create = route('/graphql#gql:mutation:createOneField')
-    assert.ok(create, 'workspace wrapper class decorators (not a bare @Resolver) must still be discovered')
-    assert.equal(create.file, FIELD_RESOLVER)
-    assert.equal(create.line, lineOf(FIELD_RESOLVER_SRC, '@Mutation(() => FieldMetadataDTO)'))
-    assert.deepEqual(create.guards, ['UseGuards(WorkspaceAuthGuard)', 'UseGuards(SettingsPermissionGuard(PermissionFlagType.DATA_MODEL))'])
-    assert.deepEqual(create.input.body, ['input'])
-    assert.ok(create.input.schemas.includes('CreateOneFieldMetadataInput'))
-
-    const fields = route('/graphql#gql:query:fields')
-    assert.ok(fields, 'aliased `Query as GqlQuery` import is a root query decorator')
-    assert.deepEqual(fields.guards, ['UseGuards(WorkspaceAuthGuard)'])
-    assert.ok(fields.input.schemas.includes('FindManyFieldsArgs'))
-
-    assert.ok(!graph.routes.some(r => r.handler === 'label'), '@ResolveField members are not root operations')
-    assert.ok(!graph.routes.some(r => r.file === FILE_CONTROLLER && r.path.includes('#gql:')), '@nestjs/common @Query param decorators are not GraphQL operations')
-    assert.ok(!graph.routes.some(r => r.file === SCOPED_DECORATOR), 'the wrapper decorator definition itself declares no operation')
-  })
-
-  test('NestJS @Controller routes keep working inside nested monorepo packages', () => {
-    const graph = graphOf(serverFiles())
-    const rest = (method: string, path: string) => graph.routes.find(r => r.method === method && r.path === path)
-    const check = rest('GET', '/healthz')
-    assert.ok(check)
-    assert.equal(check.file, HEALTH_CONTROLLER)
-    assert.equal(check.line, lineOf(HEALTH_CONTROLLER_SRC, '@Get()'))
-    const indicator = rest('GET', '/healthz/:indicatorId')
-    assert.ok(indicator)
-    assert.ok(indicator.input.params.includes('indicatorId'))
-    const upload = rest('POST', '/files/upload')
-    assert.ok(upload)
-    assert.equal(upload.line, lineOf(FILE_CONTROLLER_SRC, "@Post('upload')"))
-    assert.ok(upload.guards.some(g => g.includes('FilePathGuard')))
-    assert.ok(rest('GET', '/files/:folder/:filename'))
-  })
-
-  test('mounted-repo fallback walk (no snapshot) is prioritized too and attaches code slices', t => {
-    const reposDir = makeTempDir(t, 'kovo-nest-gql-walk-')
-    writeTree(reposDir, monorepoFixture())
-    const extraction = extractRepoProgramGraph({ reposDir, origins: ['http://127.0.0.1:3000'], maxFiles: SMALL_BUDGET })
-    assert.ok(extraction)
-    const truncation = extraction.truncations.find(tr => tr.category === 'repo_graph_files')
-    assert.ok(truncation, 'the file budget truncation stays observable')
-    assert.equal(truncation.cap, SMALL_BUDGET)
-    const gql = extraction.routes.filter(route => route.pathTemplate.startsWith('/graphql#gql:'))
-    assert.ok(gql.length >= 4, `expected operation-keyed static routes, got ${extraction.routes.map(r => r.pathTemplate).join(', ')}`)
-    const admin = gql.find(route => route.pathTemplate === '/graphql#gql:query:getSystemHealthStatus')
-    assert.ok(admin)
-    assert.equal(admin.authClass, 'admin')
-    assert.equal(`${admin.codeLocation.repo}/${admin.codeLocation.file}`, ADMIN_RESOLVER, 'repo-relative file: `${repo}/${file}` never doubles the mount prefix')
-    assert.equal(admin.codeLocation.startLine, lineOf(ADMIN_RESOLVER_SRC, '@Query(() => SystemHealth)'))
-    assert.ok(extraction.routes.length >= 4)
-
-    const sliced = attachCodeSlicesToPhase0Hypotheses({ graph: extraction.graph, hypotheses: extraction.hypotheses })
-    assert.ok(sliced.summary.attached > 0, `expected code slices, got ${JSON.stringify(sliced.summary)}`)
-  })
-
-  test('Phase 0 reports astRoutes >= 4 and code_slices_attached > 0, one shared /graphql transport row plus one canonical row per operation', async t => {
+  test('Phase 0 persists one shared /graphql transport row plus one canonical row per SDL operation', async t => {
     const reposDir = makeTempDir(t, 'kovo-nest-gql-phase0-')
     writeTree(reposDir, monorepoFixture())
     const staticSnapshot = buildStaticWorkspaceSnapshot(reposDir, { maxFiles: SMALL_BUDGET })
@@ -344,58 +281,37 @@ describe('NestJS + GraphQL monorepo AST discovery', () => {
       grant: makeGrant(origins),
       signal: AbortSignal.timeout(20_000),
     })
-
-    const events = storage.eventsAfter(setup.runId, 0, 5000)
-    const graphEvent = events.find(e => e.kind === 'phase0.program_graph')
-    assert.ok(graphEvent, 'phase0.program_graph must be emitted')
-    const graphDetail = graphEvent.detail as Record<string, unknown>
-    assert.ok(Number(graphDetail.astRoutes) >= 4, `astRoutes=${String(graphDetail.astRoutes)}`)
-    assert.ok(Number(graphDetail.mergedRoutes) >= 4)
-
-    const sliceEvent = events.find(e => e.kind === 'phase0.code_slices')
-    assert.ok(sliceEvent)
-    const sliceDetail = sliceEvent.detail as Record<string, unknown>
-    assert.ok(Number(sliceDetail.code_slices_attached) > 0, `code_slices_attached=${String(sliceDetail.code_slices_attached)}`)
-    assert.equal(sliceDetail.codeSlice, 'attached')
-    assert.ok((res.codeSlices?.attached ?? 0) > 0)
-    assert.ok(
-      (res.codeToRuntimeHypotheses ?? []).some(h => Boolean(h.codeSlice) && (h.file === ADMIN_RESOLVER || h.file === FIELD_RESOLVER)),
-      'a GraphQL resolver operation carries a bounded code slice',
-    )
+    assert.deepEqual(res.repoStaticExtraction?.frameworks, ['graphql'])
+    assert.equal(res.repoStaticExtraction?.mergedRoutes, SDL_OPERATIONS.length + 1)
 
     const endpoints = storage.listEndpoints(setup.runId, { limit: 500 })
-    // C5-P1: each resolver operation keeps its own canonical operation row (never crushed into the transport row) and
+    // C5-P1: each SDL operation keeps its own canonical operation row (never crushed into the transport row) and
     // never gains top-level params; the shared transport row below stays the wire target for black-box probes.
     const opRows = endpoints.filter(ep => ep.pathTemplate.includes('#'))
-    assert.ok(opRows.length >= 2 && opRows.every(ep => /^\/graphql#gql:(?:query|mutation):\w+$/.test(ep.pathTemplate)), 'one canonical row per operation')
+    assert.deepEqual(opRows.map(ep => ep.pathTemplate).sort(), SDL_OPERATIONS, 'one canonical row per operation')
     const paramEndpointIds = new Set(storage.listEndpointParams(setup.runId).map(p => p.endpointId))
     assert.ok(opRows.every(ep => !paramEndpointIds.has(ep.id)), 'operation args never become top-level endpoint params')
     const transport = endpoints.filter(ep => ep.method === 'POST' && ep.pathTemplate === '/graphql')
-    assert.equal(transport.length, 1, 'all resolver operations share one /graphql transport row')
-    assert.equal(transport[0]!.authRequirement ?? null, null, 'one admin-guarded operation never relabels the shared endpoint')
-    assert.ok(endpoints.some(ep => ep.method === 'GET' && ep.pathTemplate === '/healthz'))
+    assert.equal(transport.length, 1, 'all SDL operations share one /graphql transport row')
+    assert.equal(transport[0]!.authRequirement ?? null, null)
+    // Framework source (NestJS controllers / code-first resolvers) is never crawled into static routes.
+    assert.ok(!endpoints.some(ep => ep.pathTemplate.startsWith('/healthz') || ep.pathTemplate.startsWith('/files')))
   })
 
-  test('non-resolver files and hostile input never fabricate GraphQL operations', () => {
-    const unclosed = [
-      "import { Query } from '@nestjs/graphql';",
-      'export class Broken {',
-      `  @Query(() => String, { name: '${'x'.repeat(5000)}'`,
-      '  async never() { return 1 }',
-      '}',
-    ].join('\n')
-    const commented = [
-      "import { Query } from '@nestjs/graphql';",
-      'export class Notes {',
-      '  // @Query(() => String)',
-      '  /* @Query(() => String) */',
-      "  doc = `@Query(() => String) ${'$'}{x}`",
-      '}',
-    ].join('\n')
+  test('code-first resolvers without an SDL document and hostile SDL never fabricate GraphQL operations', t => {
+    const reposDir = makeTempDir(t, 'kovo-nest-gql-nosdl-')
+    writeTree(reposDir, Object.fromEntries(Object.entries(serverFiles()).filter(([rel]) => rel !== SCHEMA_SDL)))
+    assert.deepEqual(extractStaticSdlRoutes(reposDir), { routes: [], frameworks: [] })
+
+    const hostileDir = makeTempDir(t, 'kovo-nest-gql-hostile-')
+    writeTree(hostileDir, {
+      'packages/server/unclosed.graphql': `type Query {\n  ${'x'.repeat(5000)}`,
+      'packages/server/commented.graphql': ['type Query {', '  # ghost: String', '  """ghostDoc: String"""', '}'].join('\n'),
+    })
     const started = Date.now()
-    const graph = graphOf({ 'packages/server/src/broken.resolver.ts': unclosed, 'packages/server/src/notes.resolver.ts': commented })
+    const hostile = extractStaticSdlRoutes(hostileDir)
     assert.ok(Date.now() - started < 2000)
-    assert.ok(!graph.routes.some(r => r.path.includes('#gql:')), JSON.stringify(graph.routes.map(r => r.path)))
+    assert.ok(!hostile.routes.some(r => r.pathTemplate.includes('#gql:')), JSON.stringify(hostile.routes.map(r => r.pathTemplate)))
   })
 })
 

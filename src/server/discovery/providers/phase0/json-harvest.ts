@@ -2,8 +2,11 @@
  * Structural harvesting of JSON/XHR responses: link targets, field names, record ids, `Allow` methods, and
  * validation-error field hints.
  */
+import {
+  graphqlOperationSuffixOf,
+  graphqlTransportPathOf,
+} from '../../../core/url/operation-suffix.ts'
 import { DISCOVERY_PARSE_CEILINGS } from '../../../run-safety-budgets.ts'
-import { operationSuffixOf, transportPathOf } from '../../graph/nest-graphql-resolvers.ts'
 import { phase0Host } from './host.ts'
 import { hasPrototypePollutionSegment, isSafeParamName } from './js-harvest.ts'
 import { HTTP_METHOD_SET } from './param-provenance.ts'
@@ -21,8 +24,8 @@ export function noteDeclaredGraphqlMount(
   origin: string,
   pathTemplate: string,
 ): void {
-  if (!operationSuffixOf(pathTemplate)) return
-  const mount = transportPathOf(pathTemplate).replace(/\/+$/, '')
+  if (!graphqlOperationSuffixOf(pathTemplate)) return
+  const mount = graphqlTransportPathOf(pathTemplate).replace(/\/+$/, '')
   if (!mount.startsWith('/') || mount.startsWith('//')) return
   const set = mounts.get(origin) ?? new Set<string>()
   set.add(mount)

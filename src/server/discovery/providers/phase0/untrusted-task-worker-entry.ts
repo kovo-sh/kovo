@@ -9,9 +9,6 @@
 import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { relative, sep } from 'node:path'
 import { serveComputeWorkerTasks } from '../../../core/ports/runtime-discovery.ts'
-import type { SynthesizeInvariantsInput } from '../../../invariant-synthesizer.ts'
-import type { StaticWorkspaceSnapshot } from '../../../static-workspace-snapshot.ts'
-import type { MonorepoOriginInput } from '../../graph/program-graph.ts'
 import {
   enumerateWorkspaceFiles,
   selectWorkspaceFiles,
@@ -21,7 +18,6 @@ import { extractHtmlLinksAndScripts, parseJsonOrYaml } from './surface-parsers.t
 
 const MAX_DOCUMENT_BYTES = 2 * 1024 * 1024
 const MAX_HTML_BYTES = 2 * 1024 * 1024
-const MAX_PROGRAM_GRAPH_BYTES = 24 * 1024 * 1024
 
 interface ParseDocumentPayload {
   text: string
@@ -32,13 +28,6 @@ interface ExtractHtmlPayload {
   html: string
   origin: string
   maxBytes?: number
-}
-
-interface ExtractProgramGraphPayload {
-  files?: ReadonlyArray<{ path: string; content: string }>
-  repo?: string
-  maxFileBytes?: number
-  staticSnapshot?: StaticWorkspaceSnapshot
 }
 
 /** Caller-requested byte ceiling, clamped to the task's hard ceiling. */
@@ -54,25 +43,6 @@ function admitTextBytes(
       : ceiling
   if (Buffer.byteLength(text, 'utf8') > maxBytes) {
     throw new Error(`${label} exceeds maximum size of ${maxBytes} bytes`)
-  }
-}
-
-function admitProgramGraphPayload(req: ExtractProgramGraphPayload): void {
-  if (!req || (!Array.isArray(req.files) && !req.staticSnapshot)) {
-    throw new Error('extract_program_graph requires files or staticSnapshot')
-  }
-  if (!Array.isArray(req.files)) return
-  let totalBytes = 0
-  for (const file of req.files) {
-    if (!file || typeof file.path !== 'string' || typeof file.content !== 'string') {
-      throw new Error('extract_program_graph files entries must have string path and content')
-    }
-    totalBytes += Buffer.byteLength(file.content, 'utf8')
-    if (totalBytes > MAX_PROGRAM_GRAPH_BYTES) {
-      throw new Error(
-        `extract_program_graph input exceeds maximum size of ${MAX_PROGRAM_GRAPH_BYTES} bytes`,
-      )
-    }
   }
 }
 
@@ -253,39 +223,6 @@ async function executeDiscoveryTask(kind: string, payload: unknown): Promise<unk
       }
       admitTextBytes(req.html, req.maxBytes, MAX_HTML_BYTES, 'HTML input')
       return extractHtmlLinksAndScripts(req.html, req.origin)
-    }
-    case 'extract_program_graph':
-    case 'build_program_graph': {
-      const req = (payload ?? {}) as ExtractProgramGraphPayload
-      admitProgramGraphPayload(req)
-      const { extractProgramGraph } = await import('../../graph/program-graph.ts')
-      return extractProgramGraph(req)
-    }
-    case 'synthesize_invariants': {
-      const req = (payload ?? {}) as SynthesizeInvariantsInput
-      if (!req || typeof req.mode !== 'string') {
-        throw new Error(
-          'synthesize_invariants worker task requires a valid SynthesizeInvariantsInput',
-        )
-      }
-      const { synthesizeInvariants } = await import('../../../invariant-synthesizer.ts')
-      return synthesizeInvariants(req)
-    }
-    case 'map_services_to_origins': {
-      const req = (payload ?? {}) as MonorepoOriginInput
-      if (!req || !Array.isArray(req.services) || !Array.isArray(req.origins)) {
-        throw new Error('map_services_to_origins worker task requires services and origins arrays')
-      }
-      const { mapServicesToOrigins } = await import('../../graph/program-graph.ts')
-      return mapServicesToOrigins(req)
-    }
-    case 'extract_static_framework_routes': {
-      const req = (payload ?? {}) as { reposDir?: string; staticSnapshot?: StaticWorkspaceSnapshot }
-      const { extractStaticSdlRoutes } = await import('../phase0-recon.ts')
-      return extractStaticSdlRoutes(
-        typeof req?.reposDir === 'string' ? req.reposDir : '',
-        req?.staticSnapshot,
-      )
     }
     case 'grep_source':
       return scanGrepSourceTree(admitGrepSourceRequest(payload))

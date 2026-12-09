@@ -77,15 +77,8 @@ describe('remediation leaf import boundaries', () => {
     assert.ok(replay.includes(`${SERVER_ROOT}/verify/replay/composite-grant-helpers.ts`))
   })
 
-  // Commit-diff mining is also consumed inside discovery (`program-graph-analysis.ts`, `phase0/repo-graph.ts`), so it
-  // cannot move up into `remediation/` without inverting layers; it needs a discovery-layer home outside `graph/`.
-  test(
-    'remediation/** imports nothing from legacy discovery/graph',
-    {
-      todo: 'commit-diff mining needs a discovery-layer home outside discovery/graph (follow-up lease)',
-    },
-    () => {
-      assert.deepEqual(offenders(['discovery/graph']), [])
-    },
-  )
+  // Commit-diff mining (the last remediation -> discovery/graph edge) was deleted with the Program-Graph crawlers.
+  test('remediation/** imports nothing from legacy discovery/graph', () => {
+    assert.deepEqual(offenders(['discovery/graph']), [])
+  })
 })

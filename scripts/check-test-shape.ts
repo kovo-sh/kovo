@@ -225,7 +225,6 @@ export const BASELINE_SOURCE_TEXT_PROBES: Readonly<Record<string, number>> = Obj
   'tests/path-parity.test.ts': 1,
   'tests/r2-22-dedup-perms.test.ts': 7,
   'tests/r3-browser-session.test.ts': 2,
-  'tests/r3-graph-host.test.ts': 2,
   'tests/r3-oracle-invariants.test.ts': 2,
   'tests/r3-scope-ranking.test.ts': 2,
   'tests/r3-ui-curl.test.ts': 5,

@@ -71,7 +71,7 @@ function routeIRDelta(target: DiscoveryTarget, result: RouteIRResult): SurfaceDe
       params.push(...projected.params)
     }
   }
-  return { providerId: CODE_ROUTES_PROVIDER_ID, endpoints, params, schemas: [], origins: [], graphPatch: null, truncations }
+  return { providerId: CODE_ROUTES_PROVIDER_ID, endpoints, params, schemas: [], origins: [], truncations }
 }
 
 /** Extract the declared-spec route IR over the whole repository source (every workspace unit stays in scope). */

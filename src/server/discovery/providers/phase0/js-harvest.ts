@@ -30,20 +30,6 @@ export function normalizeDiscoveryTemplate(rawPath: string): string {
   return normalizeRouteTemplate(rawPath, { preserveColonParams: true, collapseConcreteIds: false })
 }
 
-export function extractDynamicPathParams(
-  pathTemplate: string,
-): Array<{ name: string; location: ParamLocation; isObjectId: boolean }> {
-  const out: Array<{ name: string; location: ParamLocation; isObjectId: boolean }> = []
-  const seen = new Set<string>()
-  for (const m of pathTemplate.matchAll(/(?::|\{)([a-zA-Z_][a-zA-Z0-9_-]{0,63})\}?/g)) {
-    const name = m[1]
-    if (!name || seen.has(name)) continue
-    seen.add(name)
-    out.push({ name, location: 'path', isObjectId: OBJECT_ID_PARAM_RE.test(name) })
-  }
-  return out
-}
-
 /** Byte window scanned by the bundle module-import / asset-reference URL extractors. */
 export const MAX_PHASE0_JS_SCAN_BYTES = 512 * 1024
 

@@ -17,7 +17,6 @@
     "src/server/core/ports/llm-judge.ts:LlmJudgeStreamOptions.runId",
     "src/server/core/ports/llm-judge.ts:LlmJudgeStreamOptions.signal",
     "src/server/core/ports/runtime-discovery.ts:UntrustedTaskOptions.signal",
-    "src/server/discovery/graph/code-graph-port.ts:CodeGraphPort.membersOf",
     "src/server/engine/coding-swarm/seam-runtime-bridge.ts:SeamCodingSwarmRuntime.openWorkspace",
     "src/server/engine/coding-swarm/worker-loop.ts:MinimalSwarmRuntime.openWorkspace",
     "src/server/engine/coding-swarm/worker-loop.ts:MinimalSwarmRuntime.runId",

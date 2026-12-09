@@ -26,7 +26,6 @@ import type {
   DiscoveryTarget,
   EndpointObservation,
   Phase0TruncationRecord,
-  ProgramGraphPatch,
   SurfaceDelta,
 } from '../spi.ts'
 import { codeRoutesProviders, repoRelativeCodeLocation } from './code-routes.ts'
@@ -38,26 +37,11 @@ function cmp(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0
 }
 
-function mergeGraphPatches(patches: readonly ProgramGraphPatch[]): ProgramGraphPatch | null {
-  if (patches.length === 0) return null
-  const union = <T>(lists: ReadonlyArray<readonly T[]>, keyOf: (item: T) => string): T[] => {
-    const out = new Map<string, T>()
-    for (const list of lists) for (const item of list) if (!out.has(keyOf(item))) out.set(keyOf(item), item)
-    return [...out.values()]
-  }
-  return {
-    routes: union(patches.map(p => p.routes), r => r.id),
-    nodes: union(patches.map(p => p.nodes), n => n.id),
-    edges: union(patches.map(p => p.edges), e => `${e.fromId}>${e.toId}@${e.file}:${e.line}:${e.kind ?? ''}`),
-    warnings: [...new Set(patches.flatMap(p => p.warnings))],
-  }
-}
-
 /**
  * Merge provider deltas deterministically: endpoints dedupe on `(origin, METHOD, routeTemplate)`
  * (first observation wins, later ones only fill missing optional fields), params dedupe on
  * `(origin, METHOD, routeTemplate, location, name)` keeping the highest confidence, schemas and
- * origins are unioned, graph patches merge by node/route id (edges by endpoints + location), and truncation telemetry is concatenated.
+ * origins are unioned, and truncation telemetry is concatenated.
  */
 export function mergeSurfaceDeltas(deltas: readonly SurfaceDelta[]): SurfaceDelta {
   const endpoints = new Map<string, EndpointObservation>()
@@ -101,7 +85,6 @@ export function mergeSurfaceDeltas(deltas: readonly SurfaceDelta[]): SurfaceDelt
     params: sortedValues(params),
     schemas: sortedValues(schemas),
     origins: [...origins].sort(cmp),
-    graphPatch: mergeGraphPatches(deltas.map(d => d.graphPatch).filter((p): p is ProgramGraphPatch => p !== null)),
     truncations,
   }
 }

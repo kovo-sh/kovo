@@ -61,13 +61,11 @@ export {
   listMountedRepos,
   parseDependenciesFromFile,
   projectReposDir,
-  readRepoCommitDiffs,
   syncGithubRepos,
 } from './github-repo-sync.ts'
 
 export type {
   GithubSyncOptions,
-  RepoCommitDiffMining,
   RepoDependency,
   SyncedGithubRepo,
   SyncedRepoFile,

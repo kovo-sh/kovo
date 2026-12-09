@@ -3,8 +3,7 @@
  *
  * Performs ONE bounded, permission-safe, symlink-safe filesystem walk of `reposDir`,
  * excluding dependency/build directories, binary files, and secret/credential files,
- * then builds `ProgramGraph` once and exposes an immutable snapshot shared across
- * `phase0-recon`, `program-graph`, and `invariant-synthesizer`.
+ * and exposes an immutable snapshot shared across Phase 0 and the white-box audit scanners.
  */
 import {
   closeSync,
@@ -18,11 +17,9 @@ import {
   realpathSync,
 } from 'node:fs'
 import { basename, extname, join, resolve } from 'node:path'
-import { extractProgramGraph, type ProgramGraph } from './discovery/graph/program-graph.ts'
 import { enumerateWorkspaceFiles, selectWorkspaceFiles, workspaceEnumerationCeiling } from './discovery/workspace-file-budget.ts'
 import { UntrustedComputeAbortedError } from './core/ports/runtime-discovery.ts'
 import { isSecretWorkspaceDirSegment, isSecretWorkspacePath } from './core/fs/secret-workspace-path.ts'
-import { extractProgramGraphInWorker } from './discovery/providers/phase0/untrusted-tasks.ts'
 
 /** Secret-path classifier lives in `core/fs` so lower layers (`verify`) share the one definition. */
 export { isSecretWorkspacePath }
@@ -135,8 +132,6 @@ export interface StaticWorkspaceSnapshot {
   readonly files: readonly string[]
   /** Immutable, size-bounded UTF-8 source cache keyed by POSIX relative path (never includes secrets/binaries). */
   readonly sourceByPath: ReadonlyMap<string, string>
-  /** Pre-computed cross-framework ProgramGraph built once from snapshot source files. */
-  readonly programGraph: ProgramGraph
   /** Mounted repo roots (`owner/repo`) inferred during the single walk without extra `readdir` calls. */
   readonly mountedRepos: readonly string[]
   /** Dependency manifests collected during the single walk. */
@@ -158,13 +153,9 @@ export interface BuildStaticWorkspaceSnapshotOptions {
   maxFileBytes?: number
   /** Max cumulative bytes stored in `sourceByPath` (default 24 MiB). */
   maxTotalBytes?: number
-  /** Optional explicit repo identifier label forwarded to `extractProgramGraph`. */
-  repo?: string
   /** Optional explicit mounted repo list (skips inferring from walk depth). */
   mountedRepos?: readonly string[]
-  /** Optional timeout for worker-isolated ProgramGraph extraction. */
-  workerTimeoutMs?: number
-  /** Optional cancellation signal for worker-isolated ProgramGraph extraction. */
+  /** Optional cancellation signal checked during the bounded walk. */
   signal?: AbortSignal
 }
 
@@ -283,7 +274,6 @@ interface CollectedSnapshotInputs {
   rootReal?: string
   files?: readonly string[]
   sourceByPath?: ReadonlyMap<string, string>
-  graphSourceFiles?: Array<{ path: string; content: string }>
   mountedRepos?: readonly string[]
   manifests?: readonly StaticWorkspaceManifest[]
   dockerfiles?: readonly StaticWorkspaceFileContent[]
@@ -291,7 +281,6 @@ interface CollectedSnapshotInputs {
   ingress?: string
   createdAtMs?: number
   walkStats?: StaticWorkspaceWalkStats
-  repoLabel?: string
 }
 
 function collectWorkspaceSnapshotInputs(
@@ -304,13 +293,11 @@ function collectWorkspaceSnapshotInputs(
   const maxTotalBytes = Math.max(maxFileBytes, Math.min(options.maxTotalBytes ?? DEFAULT_SNAPSHOT_MAX_TOTAL_BYTES, 128 * 1024 * 1024))
 
   const emptySnapshot = (rootReal: string): StaticWorkspaceSnapshot => {
-    const emptyGraph = extractProgramGraph({ files: [], repo: options.repo })
     return Object.freeze({
       reposDir,
       rootReal,
       files: Object.freeze([]),
       sourceByPath: createImmutableMap<string, string>([]),
-      programGraph: emptyGraph,
       mountedRepos: Object.freeze(options.mountedRepos ? [...options.mountedRepos] : []),
       manifests: Object.freeze([]),
       dockerfiles: Object.freeze([]),
@@ -334,7 +321,6 @@ function collectWorkspaceSnapshotInputs(
 
   const files: string[] = []
   const sourceEntries: Array<[string, string]> = []
-  const graphSourceFiles: Array<{ path: string; content: string }> = []
   const manifests: StaticWorkspaceManifest[] = []
   const dockerfiles: StaticWorkspaceFileContent[] = []
   const inferredMountedRepos = new Set<string>()
@@ -391,9 +377,6 @@ function collectWorkspaceSnapshotInputs(
     bytesRead += read.bytes
     sourceEntries.push([rel, read.content])
 
-    if (SNAPSHOT_GRAPH_SOURCE_EXTS.has(ext)) {
-      graphSourceFiles.push({ path: rel, content: read.content })
-    }
     if (isManifestWorkspaceFilename(name) && manifests.length < 120) {
       manifests.push(Object.freeze({ name: rel, content: read.content }))
     }
@@ -413,19 +396,15 @@ function collectWorkspaceSnapshotInputs(
 
   files.sort()
   sourceEntries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-  graphSourceFiles.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
 
   const mountedRepos = options.mountedRepos
     ? [...options.mountedRepos].sort()
     : [...inferredMountedRepos].sort()
 
-  const repoLabel = options.repo ?? (mountedRepos.join(',') || undefined)
-
   return {
     rootReal,
     files: Object.freeze(files),
     sourceByPath: createImmutableMap(sourceEntries),
-    graphSourceFiles,
     mountedRepos: Object.freeze(mountedRepos),
     manifests: Object.freeze(manifests),
     dockerfiles: Object.freeze(dockerfiles),
@@ -440,17 +419,15 @@ function collectWorkspaceSnapshotInputs(
       maxFiles,
       ...(enumerated.enumerationCapped ? { enumerationCapped: true } : {}),
     }),
-    repoLabel,
   }
 }
 
-function freezeSnapshot(reposDir: string, collected: CollectedSnapshotInputs, programGraph: ProgramGraph): StaticWorkspaceSnapshot {
+function freezeSnapshot(reposDir: string, collected: CollectedSnapshotInputs): StaticWorkspaceSnapshot {
   return Object.freeze({
     reposDir,
     rootReal: collected.rootReal!,
     files: collected.files!,
     sourceByPath: collected.sourceByPath!,
-    programGraph,
     mountedRepos: collected.mountedRepos!,
     manifests: collected.manifests!,
     dockerfiles: collected.dockerfiles!,
@@ -478,8 +455,8 @@ function matchesExistingSnapshot(reposDir: string, existing?: StaticWorkspaceSna
 }
 
 /**
- * Perform ONE bounded, permission-safe walk of `reposDir`, cache bounded UTF-8 text
- * sources (excluding secrets & binaries), and build `ProgramGraph` once.
+ * Perform ONE bounded, permission-safe walk of `reposDir` and cache bounded UTF-8 text
+ * sources (excluding secrets & binaries).
  */
 export function buildStaticWorkspaceSnapshot(
   reposDir: string,
@@ -487,34 +464,7 @@ export function buildStaticWorkspaceSnapshot(
 ): StaticWorkspaceSnapshot {
   const collected = collectWorkspaceSnapshotInputs(reposDir, options)
   if (collected.empty) return collected.empty
-  const programGraph = extractProgramGraph({ files: collected.graphSourceFiles, repo: collected.repoLabel })
-  return freezeSnapshot(reposDir, collected, programGraph)
-}
-
-/**
- * Async variant of `buildStaticWorkspaceSnapshot` that offloads `extractProgramGraph`
- * onto `UntrustedComputePool` so untrusted source parsing never stalls the main event loop.
- */
-export async function buildStaticWorkspaceSnapshotInWorker(
-  reposDir: string,
-  options: BuildStaticWorkspaceSnapshotOptions = {},
-): Promise<StaticWorkspaceSnapshot> {
-  if (options.signal?.aborted) {
-    throw new UntrustedComputeAbortedError()
-  }
-  const collected = collectWorkspaceSnapshotInputs(reposDir, options)
-  if (options.signal?.aborted) {
-    throw new UntrustedComputeAbortedError()
-  }
-  if (collected.empty) return collected.empty
-  const files = collected.graphSourceFiles ?? []
-  const programGraph = files.length === 0
-    ? extractProgramGraph({ files: [], repo: collected.repoLabel })
-    : await extractProgramGraphInWorker(
-        { files, repo: collected.repoLabel },
-        { timeoutMs: options.workerTimeoutMs, signal: options.signal },
-      )
-  return freezeSnapshot(reposDir, collected, programGraph)
+  return freezeSnapshot(reposDir, collected)
 }
 
 /**
@@ -528,57 +478,4 @@ export function getOrBuildStaticWorkspaceSnapshot(
 ): StaticWorkspaceSnapshot {
   if (matchesExistingSnapshot(reposDir, existing)) return existing
   return buildStaticWorkspaceSnapshot(reposDir, options)
-}
-
-/**
- * Async variant of `getOrBuildStaticWorkspaceSnapshot` offloading `ProgramGraph` extraction
- * onto `UntrustedComputePool`.
- */
-export async function getOrBuildStaticWorkspaceSnapshotInWorker(
-  reposDir: string,
-  existing?: StaticWorkspaceSnapshot | null,
-  options?: BuildStaticWorkspaceSnapshotOptions,
-): Promise<StaticWorkspaceSnapshot> {
-  if (matchesExistingSnapshot(reposDir, existing)) return existing
-  return buildStaticWorkspaceSnapshotInWorker(reposDir, options)
-}
-
-/**
- * Extract cached `{ path, content }` source file records from a `StaticWorkspaceSnapshot`
- * without touching disk. Defaults to ProgramGraph source extensions.
- */
-export function snapshotSourceFiles(
-  snapshot: StaticWorkspaceSnapshot,
-  options: {
-    extensions?: ReadonlySet<string>
-    repoPrefix?: string
-  } = {},
-): Array<{ path: string; content: string }> {
-  const exts = options.extensions ?? SNAPSHOT_GRAPH_SOURCE_EXTS
-  const prefix = options.repoPrefix?.replace(/^\/+|\/+$/g, '')
-  const matched: Array<{ path: string; content: string }> = []
-  const fallbackAll: Array<{ path: string; content: string }> = []
-
-  for (const [relPath, content] of snapshot.sourceByPath.entries()) {
-    const ext = extname(relPath).toLowerCase()
-    if (!exts.has(ext)) continue
-    if (prefix) {
-      if (relPath === prefix || relPath.startsWith(`${prefix}/`)) {
-        matched.push({ path: relPath.slice(prefix.length + 1) || relPath, content })
-      } else {
-        fallbackAll.push({ path: relPath, content })
-      }
-    } else {
-      matched.push({ path: relPath, content })
-    }
-  }
-
-  if (!prefix || matched.length > 0) return matched
-
-  // Single-repo root layout (reposDir itself is the repo directory, e.g. `/tmp/my-app/src/...`).
-  const rootBase = snapshot.rootReal ? basename(snapshot.rootReal) : ''
-  const isDirectRoot =
-    (rootBase && (prefix === rootBase || prefix.endsWith(`/${rootBase}`)))
-    || (!prefix.includes('/') && snapshot.mountedRepos.length === 0)
-  return isDirectRoot ? fallbackAll : []
 }

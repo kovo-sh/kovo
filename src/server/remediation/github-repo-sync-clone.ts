@@ -7,7 +7,6 @@ import { randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, realpathSync, renameSync, rmSync } from 'node:fs'
 import { join, resolve, sep } from 'node:path'
 import { DEFAULT_GITHUB_API_BASE_URL, resolveFreshGithubCredential } from '../github-auth.ts'
-import type { CommitDiffSignal } from '../discovery/graph/program-graph.ts'
 import type { NamedSecret } from '../redact.ts'
 import { runKeyedExclusive } from '../run-safety-budgets.ts'
 import {
@@ -26,9 +25,7 @@ import {
   buildHardenedGitCloneArgs,
   checkGithubPreflightRepoSize,
   defaultCloneTimeoutMs,
-  defaultMaxCommitDiffs,
   inspectGitAttributesBeforeCheckout,
-  readRepoCommitDiffs,
   runGit,
   sanitizeGitMetadata,
   stripStagingRepoSymlinks,
@@ -63,7 +60,6 @@ interface CloneRunLimits {
   cloneTimeoutMs: number
   historyDepth: number
   stripGitMetadata: boolean
-  maxCommitDiffs: number
   maxRepoDiskBytes: number
   maxProjectDiskBytes: number
   maxRepoFiles: number
@@ -132,10 +128,6 @@ function resolveCloneRunLimits(options: GithubSyncOptions): CloneRunLimits {
     Math.min(Math.floor(options.historyDepth ?? defaultHistoryDepth), 100),
   )
   const stripGitMetadata = options.stripGitMetadata === true
-  const maxCommitDiffs = Math.max(
-    0,
-    Math.min(Math.floor(options.maxCommitDiffs ?? defaultMaxCommitDiffs), 200),
-  )
   const maxRepoDiskBytes = Math.max(
     1024,
     Math.floor(
@@ -177,7 +169,6 @@ function resolveCloneRunLimits(options: GithubSyncOptions): CloneRunLimits {
     cloneTimeoutMs,
     historyDepth,
     stripGitMetadata,
-    maxCommitDiffs,
     maxRepoDiskBytes,
     maxProjectDiskBytes,
     maxRepoFiles,
@@ -559,13 +550,6 @@ async function finalizeStagedRepo(
   // Walk full tree: enforce permissions for uid 10001:10001 and extract dependencies/schemas.
   const walked = walkClonedRepo(stagingDir, auth.secrets, ctx.maxFileBytes, warnings)
 
-  // Mine security-relevant diffs from the bounded history before any optional cleanup.
-  const mined =
-    ctx.maxCommitDiffs > 0
-      ? readRepoCommitDiffs(stagingDir, { maxCommits: ctx.maxCommitDiffs, secrets: auth.secrets })
-      : { available: false, commitsScanned: 0, commitDiffs: [] as CommitDiffSignal[], warnings: [] }
-  for (const w of mined.warnings)
-    warnings.push(`History ${w.kind} for commit ${w.commit}: ${w.reason}`)
   if (stripGitMetadata) {
     rmSync(gitDirPath, { recursive: true, force: true })
   }
@@ -653,8 +637,6 @@ async function finalizeStagedRepo(
     topLevelDirs: walked.topLevelDirs,
     gitHistory: {
       depth: ctx.historyDepth,
-      commitsScanned: mined.commitsScanned,
-      commitDiffs: mined.commitDiffs,
       metadataPreserved: !stripGitMetadata,
     },
   }

@@ -1,11 +1,5 @@
 import type { Phase0Host } from '../phase0-recon.ts'
 import type { NextServerActionLedger } from '../../nextjs-server-actions.ts'
-import type {
-  RuntimeGraphqlCatalog,
-  RuntimeGraphqlField,
-  RuntimeOpenApiOperation,
-  RuntimeSpaRoute,
-} from '../../../invariant-synthesizer.ts'
 import type { StaticWorkspaceSnapshot } from '../../../static-workspace-snapshot.ts'
 import type {
   EdgeProtectedOriginRecord,
@@ -14,9 +8,12 @@ import type {
   Phase0ReconResult,
   Phase0TruncationRecord,
   RepoStaticExtractionSummary,
+  RuntimeGraphqlCatalog,
+  RuntimeGraphqlField,
+  RuntimeOpenApiOperation,
+  RuntimeSpaRoute,
 } from './types.ts'
 import type { PagedReadMetric } from './surface-catalog.ts'
-import type { CodeSliceHypothesis, Phase0CodeSliceSummary } from './route-ranking.ts'
 import type { ParamDiscoverySummary, SoftNotFoundCalibration } from './param-provenance.ts'
 import type { EndpointRow, Store } from '../../../store.ts'
 import type { EndpointSource, ParamLocation } from '../../../../domain.ts'
@@ -111,9 +108,6 @@ export interface Phase0RunCtx {
     },
   ) => void
   repoStaticExtraction: RepoStaticExtractionSummary | undefined
-  codeToRuntimeHypotheses: CodeSliceHypothesis[] | undefined
-  codeSlices: Phase0CodeSliceSummary
-  probePlan: Phase0ReconResult['probePlan']
   declaredSurface: Phase0ReconResult['declaredSurface']
   methodHints: number
   hostsTotal: number

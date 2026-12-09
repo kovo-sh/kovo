@@ -31,7 +31,6 @@ export type {
   MeasureDirectoryOptions,
   OrphanCleanupResult,
   ProjectMountedRepo,
-  RepoCommitDiffMining,
   RepoDependency,
   SyncedGithubRepo,
   SyncedRepoFile,
@@ -41,7 +40,6 @@ export type {
 } from './github-repo-sync-types.ts'
 export {
   buildHardenedGitCloneArgs,
-  readRepoCommitDiffs,
   verifyAndStripRepoSymlinks,
 } from './github-repo-sync-git.ts'
 export {

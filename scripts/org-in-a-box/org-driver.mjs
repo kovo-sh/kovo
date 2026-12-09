@@ -189,10 +189,6 @@ async function inspect() {
     const byKind = k => events.filter(e => e.kind === k)
     const allText = e => `${e.message} ${JSON.stringify(e.detail)}`
 
-    // Phase-0 + code slices (bundled parser-worker regression class).
-    const slices = byKind('phase0.code_slices')[0]
-    const codeSlices = Number(slices?.detail?.code_slices_attached ?? 0)
-
     // Workers + durable transcripts on disk.
     const workers = db.prepare('SELECT id, title, status, session_id AS sid, turns_used AS turns FROM assignments WHERE run_id = ?').all(runId)
     let durableTurns = 0, transcriptsMissing = 0, turnsUsed = 0
@@ -241,7 +237,8 @@ async function inspect() {
 
     out({
       runId, status: run.status, phase: run.phase, rpcStatus: rpcRun.status, rpcFindings: Array.isArray(projection.findings) ? projection.findings.length : null,
-      phase0Completed: run.p0 != null, codeSlices, turnsUsed: Math.max(turnsUsed, Number(run.turns ?? 0)), durableTranscriptTurns: durableTurns, transcriptsMissing,
+      phase0Completed: run.p0 != null, turnsUsed: Math.max(turnsUsed, Number(run.turns ?? 0)),
+      durableTranscriptTurns: durableTurns, transcriptsMissing,
       workers: workers.map(w => ({ id: w.id, title: w.title, status: w.status, turns: Number(w.turns ?? 0) })),
       findingsTotal: findings.length, confirmedTotal: confirmed.length, seededConfirmed, falsePositives,
       verifyCalls: verify.length, verifyConfirmed: verify.filter(e => e.detail.verified === true).length,

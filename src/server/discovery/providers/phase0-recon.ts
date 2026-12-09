@@ -17,12 +17,7 @@ import {
   compareDiscoveredParams, paramProvenanceOfSource, paramSourceSensitivityPassed, type DiscoveredParamCandidate,
   type ParamDiscoveryEndpointMetric, type ParamDiscoverySummary,
 } from './phase0/param-provenance.ts'
-import { mergeStaticRouteExtractions, type RepoProgramGraphExtraction } from './phase0/program-graph-merge.ts'
 import { readRepoManifests } from './phase0/repo-files.ts'
-import { buildRepoProgramGraphExtraction } from './phase0/repo-graph.ts'
-import {
-  attachCodeSlicesToPhase0Hypotheses, emptyCodeSliceSummary, type AstRouteCluster, type RankedAstProbePlan,
-} from './phase0/route-ranking.ts'
 import {
   ENDPOINT_PAGE_SIZE, listEndpointsPaged, type PagedReadMetric, type ParsedOpenApiOperation,
   type TolerantOpenApiOperation,
@@ -32,7 +27,7 @@ import {
 } from './phase0/surface-parsers.ts'
 import type {
   DeclaredSurfaceSummary, EdgeProtectedOriginRecord, EdgeProtectionVendor, Phase0ReconParams, Phase0ReconResult,
-  Phase0TruncationRecord, StaticExtractedRoute,
+  Phase0TruncationRecord,
 } from './phase0/types.ts'
 import { phase0OriginQueues, phase0OriginSafeGet, phase0OriginSeedRoot } from './phase0/stages/origin-fetch.ts'
 import { phase0OriginJsChunks, phase0OriginJsonDocsAndTemplates } from './phase0/stages/origin-js.ts'
@@ -76,14 +71,7 @@ export {
   paramSourceSensitivityPassed, type DiscoveredParamCandidate, type ParamDiscoveryEndpointMetric,
   type ParamDiscoverySummary, type ParamProvenance, type SoftNotFoundCalibration,
 } from './phase0/param-provenance.ts'
-export { mergeStaticRouteExtractions, type RepoProgramGraphExtraction } from './phase0/program-graph-merge.ts'
 export { readRepoManifests } from './phase0/repo-files.ts'
-export { extractRepoProgramGraphInWorker } from './phase0/repo-graph.ts'
-export { rankAndClusterAstRoutes } from './phase0/route-clusters.ts'
-export {
-  attachCodeSlicesToPhase0Hypotheses, emptyCodeSliceSummary, sliceRouteOnDemand, type AstRouteCluster,
-  type CodeSliceHypothesis, type Phase0CodeSliceSummary, type RankedAstProbePlan,
-} from './phase0/route-ranking.ts'
 export { buildRuntimeGraphqlCatalogFromSchema } from './phase0/runtime-catalogs.ts'
 export { extractStaticSdlRoutes } from './phase0/static-routes.ts'
 export {
@@ -105,7 +93,6 @@ export type {
  */
 // kovo-cap: physical:PHASE0_DISCOVERY_PARSE_CEILING
 const PHASE0_DISCOVERY_PARSE_CEILINGS = Object.freeze({
-  ranked_repo_routes: 24,
   json_link_walk_items: 80,
   allow_methods: 6,
   validation_walk_items: 12,
@@ -120,8 +107,6 @@ const PHASE0_DISCOVERY_PARSE_CEILINGS = Object.freeze({
   merged_spa_actions: 12,
   merged_spa_roles: 8,
   merged_graphql_args: 16,
-  probe_plan_sample: 40,
-  static_extraction_warnings: 8,
   recorded_params: 64,
   root_html_links: 160,
   next_server_actions: 10,
@@ -154,12 +139,6 @@ const PHASE0_DISCOVERY_PARSE_CEILINGS = Object.freeze({
   static_dynamic_paths: 500,
   static_dynamic_params: 250,
   stage_event_frameworks: 12,
-  repo_graph_files: 10_000,
-  repo_dockerfiles: 128,
-  repo_manifests: 256,
-  repo_compose_files: 64,
-  repo_ingress_files: 64,
-  repo_graph_services: 128,
   param_discovery_active_probes: 6,
   tolerant_openapi_operations: 300,
   declared_specs_per_origin: 128,
@@ -196,7 +175,6 @@ function phase0ParseCeiling(id: Phase0ParseCeilingId): <T>(xs: readonly T[]) => 
  * `semantic-regex-ratchet.json`) applied by the extracted `phase0/*` modules. They are declared
  * here so the per-file ledgers keep counting every site; the modules reach them via `PHASE0_HOST`.
  */
-const capRankedRepoRoutes = phase0ParseCeiling('ranked_repo_routes')
 const capJsonLinkWalkItems = phase0ParseCeiling('json_link_walk_items')
 const capAllowMethods = phase0ParseCeiling('allow_methods')
 const capValidationWalkItems = phase0ParseCeiling('validation_walk_items')
@@ -215,8 +193,6 @@ const capEdgeAuthHeader = (s: string): string => s.slice(0, 48)
 const capMergedSpaActions = phase0ParseCeiling('merged_spa_actions')
 const capMergedSpaRoles = phase0ParseCeiling('merged_spa_roles')
 const capMergedGraphqlArgs = phase0ParseCeiling('merged_graphql_args')
-const capProbePlanSample = phase0ParseCeiling('probe_plan_sample')
-const capStaticExtractionWarnings = phase0ParseCeiling('static_extraction_warnings')
 const capRecordedParams = phase0ParseCeiling('recorded_params')
 const capRootHtmlLinks = phase0ParseCeiling('root_html_links')
 const capNextServerActions = phase0ParseCeiling('next_server_actions')
@@ -250,7 +226,6 @@ const capResultDynamicParams = phase0ParseCeiling('result_dynamic_params')
 const capStaticDynamicPaths = phase0ParseCeiling('static_dynamic_paths')
 const capStaticDynamicParams = phase0ParseCeiling('static_dynamic_params')
 const capStageEventFrameworks = phase0ParseCeiling('stage_event_frameworks')
-const GLOBAL_AUTH_GUARD_RE = /\b(?:auth|session|jwt|guard|login|authorize)/i
 const RESPONSE_ONLY_FIELD_RE = /^(?:html|output|error|errors|message|messages|ok|success|detail|error_description|authenticated)$/i
 const tolerantOpenApiParamRe = (): RegExp => /"name"\s*:\s*"([A-Za-z0-9_.\-\[\]]{1,64})"[\s\S]{0,240}?"in"\s*:\s*"(query|path|header|formData|form|body|cookie)"/g
 const NON_TEXT_INPUT_TYPE_RE = /^(?:hidden|submit|button|reset|checkbox|radio|file|image)$/i
@@ -293,65 +268,6 @@ export function scoreEndpointRisk(method: string, pathTemplate: string, sinkKind
   if (sinkKinds.length > 0) score += Math.min(20, sinkKinds.length * 7)
   if (authReq === 'none') score += 5
   return Math.max(10, Math.min(100, score))
-}
-
-function detectSinksAndGuards(code: string): {
-  authRequirement: string | null
-  ownershipGuard: string | null
-  sinkKinds: string[]
-} {
-  const authMatch = /\b(requireAuth|authMiddleware|authMw|isAuthenticated|verifyJwt|authenticate|getServerSession|currentUser|@login_required|@PreAuthorize|Depends\([^)]*auth)\b/i.exec(code)
-  const ownerMatch = /\b(orgId|tenantId|ownerId|userId\s*===|checkOwnership|authorizeResource|canAccess)\b/.exec(code)
-  const sinks: string[] = []
-  if (/\b(?:query|execute|rawQuery|\$queryRaw|SELECT\s+.+\s+FROM)\b/i.test(code)) sinks.push('db_query')
-  if (/\b(?:fetch|axios|http\.get|requests\.get|urllib|RestTemplate)\b/.test(code)) sinks.push('outbound_fetch')
-  if (/\b(?:exec|execSync|spawn|system|popen|subprocess)\b/.test(code)) sinks.push('command_exec')
-  if (/\b(?:readFile|writeFile|createReadStream|open\(|send_file|os\.Open)\b/.test(code)) sinks.push('file_io')
-  if (/\b(?:redirect|sendRedirect|RedirectResponse)\b/.test(code)) sinks.push('redirect')
-  return {
-    authRequirement: authMatch ? authMatch[1] : null,
-    ownershipGuard: ownerMatch ? ownerMatch[1] : null,
-    sinkKinds: [...new Set(sinks)],
-  }
-}
-
-
-/** Guard-chain classifiers mirroring the Program Graph's middleware taxonomy. */
-const ADMIN_CHAIN_RE = /\b(?:admin\w*|isAdmin|requireAdmin\w*|superuser\w*|staff\w*|role\w*|rbac|permission\w*|privilege\w*|policy\w*|hasRole|hasAuthority)/i
-const TENANT_CHAIN_RE = /(?:tenant|organization|organisation|orgId|org_id|account|workspace|membership|ownership|ownerId|owner_id|scopeCheck|belongsTo)/i
-
-const MAX_REPO_GRAPH_FILES = PHASE0_DISCOVERY_PARSE_CEILINGS.repo_graph_files
-const MAX_REPO_DOCKERFILES = PHASE0_DISCOVERY_PARSE_CEILINGS.repo_dockerfiles
-const MAX_REPO_MANIFESTS = PHASE0_DISCOVERY_PARSE_CEILINGS.repo_manifests
-const MAX_REPO_COMPOSE_FILES = PHASE0_DISCOVERY_PARSE_CEILINGS.repo_compose_files
-const MAX_REPO_INGRESS_FILES = PHASE0_DISCOVERY_PARSE_CEILINGS.repo_ingress_files
-const MAX_REPO_GRAPH_SERVICES = PHASE0_DISCOVERY_PARSE_CEILINGS.repo_graph_services
-
-/**
- * Structural clustering signature. The first path segment (API root) is preserved; deeper
- * literal segments collapse to `{lit}` and parameters to `:p`, so CRUD boilerplate across
- * resources (`/rest/projects/:id`, `/rest/billing-docs/:docId`) shares one cluster. Guard
- * chains are part of the signature: an unguarded sibling must never be sampled away by a
- * guarded representative.
- */
-export function astRouteClusterSignature(route: StaticExtractedRoute): string {
-  const segments = route.pathTemplate.split('?')[0]!.split('/').filter(Boolean)
-  const shape = segments.map((segment, index) => {
-    if (/^[:{<]/.test(segment) || segment.startsWith('[')) return ':p'
-    return index === 0 ? segment.toLowerCase() : '{lit}'
-  }).join('/')
-  const guards = [...(route.guards ?? [])].sort().join('>')
-  return `${route.framework}|${route.method.toUpperCase()}|/${shape}|${guards}`
-}
-
-/**
- * AST-primary route extraction for a mounted/synced repo. Returns `null` when no repository
- * source is present so callers fall back to the regex scanner unchanged.
- */
-export function extractRepoProgramGraph(
-  input: Parameters<typeof buildRepoProgramGraphExtraction>[0],
-): RepoProgramGraphExtraction | null {
-  return buildRepoProgramGraphExtraction(input)
 }
 
 const JSON_LINK_KEYS = /^(?:href|url|uri|link|links|self|next|prev|first|last|path|endpoint|action|resource|target|location|canonical|_links|@id)$/i
@@ -464,24 +380,23 @@ function phase0OriginDiscoveryCaps(_run: Phase0RunCtx, oc: Phase0OriginCtx): voi
  * keeps the stage modules free of a runtime import cycle back to the facade.
  */
 const PHASE0_HOST = Object.freeze({
-  astRouteClusterSignature, deleteDeadInferredParam, runWithPhase0TruncationSink, ADMIN_CHAIN_RE, ASYNC_JOB_PATH_RE,
+  deleteDeadInferredParam, runWithPhase0TruncationSink, ASYNC_JOB_PATH_RE,
   capAllowMethods, capAsyncConsumers, capAttachedFieldNames, capAwsWafActionHeader, capCandidateFormInputs,
   capCandidateJsonLinks, capCandidateTargets, capCfRayHeader, capEdgeAuthHeader, capFieldAttachTargets,
   capGraphqlRootArgs, capGraphqlSchemaFieldArgs, capGraphqlSchemaFields, capJsonDocListItems, capJsonLinkWalkItems,
   capLifecycleSubs, capMergedGraphqlArgs, capMergedSpaActions, capMergedSpaRoles, capNavCollectionIds, capNavQueue,
   capNavSeedPaths, capNextActionId, capNextServerActions, capOpenApiDeclaredParams, capOpenApiRoles,
-  capOpenApiScopes, capOpenApiTags, capParamProbeNames, capPrivilegedSurfaceEvent, capProbePlanSample,
-  capQueryParamNames, capRankedRepoRoutes, capRecordedParams, capResultDynamicParams, capResultDynamicPaths,
+  capOpenApiScopes, capOpenApiTags, capParamProbeNames, capPrivilegedSurfaceEvent,
+  capQueryParamNames, capRecordedParams, capResultDynamicParams, capResultDynamicPaths,
   capRootHtmlLinks, capRuntimeGraphqlFields, capRuntimeOpenApiOps, capRuntimeSpaRoutes, capStatefulHtmlLinks,
-  capStaticDynamicParams, capStaticDynamicPaths, capStaticExtractionWarnings, capStorageConsumers,
+  capStaticDynamicParams, capStaticDynamicPaths, capStorageConsumers,
   capTemplateApiPaths, capTemplateProbeIds, capTemplateProtectedPaths, capUniqueJsonDocs, capValidationFieldHints,
   capValidationWalkItems, capVercelIdHeader, capWebhookConsumers, classifyEdgeProtectionWallResponse,
-  createPhase0StageEmitter, DEFAULT_TOLERANT_OP_CAP, detectSinksAndGuards, emitStaticPhase0DiscoveryCounts,
-  extractJsonFieldNames, GLOBAL_AUTH_GUARD_RE, INTERESTING_FIELD_NAME_RE, isPrivilegedPathTemplate,
-  JSON_COLLECTION_BODY_RE, JSON_LINK_KEYS, listParamSummaryEndpoints, MAX_DECLARED_SPECS, MAX_REPO_COMPOSE_FILES,
-  MAX_REPO_DOCKERFILES, MAX_REPO_GRAPH_FILES, MAX_REPO_GRAPH_SERVICES, MAX_REPO_INGRESS_FILES, MAX_REPO_MANIFESTS,
+  createPhase0StageEmitter, DEFAULT_TOLERANT_OP_CAP, emitStaticPhase0DiscoveryCounts,
+  extractJsonFieldNames, INTERESTING_FIELD_NAME_RE, isPrivilegedPathTemplate,
+  JSON_COLLECTION_BODY_RE, JSON_LINK_KEYS, listParamSummaryEndpoints, MAX_DECLARED_SPECS,
   NON_TEXT_INPUT_TYPE_RE, PARAM_DISCOVERY_ACTIVE_CAP, PARAM_NOISE_RE, PHASE0_SURFACE_CLASSIFIER,
-  RESPONSE_ONLY_FIELD_RE, sanitizePathCandidate, scoreEndpointRisk, STATIC_ASSET_RE, TENANT_CHAIN_RE,
+  RESPONSE_ONLY_FIELD_RE, sanitizePathCandidate, scoreEndpointRisk, STATIC_ASSET_RE,
   tolerantOpenApiParamRe,
 })
 bindPhase0Host(PHASE0_HOST)
@@ -515,7 +430,7 @@ async function runPhase0OriginStages(run: Phase0RunCtx, origin: string, originIn
 /**
  * Zero-LLM Phase-0 deterministic surface mapper (SPEC-v4 §4.3A).
  * Enforces adaptive per-origin request budget (`computeAdaptivePhase0PerOriginCap`),
- * skips live HTTP at Tier 0, runs AST Program Graph + GraphQL SDL route extraction, harvests JS/OpenAPI/GraphQL,
+ * skips live HTTP at Tier 0, runs GraphQL SDL route extraction, harvests JS/OpenAPI/GraphQL,
  * synthesizes deduplicated dynamic wordlists, and populates SQLite `endpoints` + `endpoint_params`.
  */
 export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0ReconResult> {

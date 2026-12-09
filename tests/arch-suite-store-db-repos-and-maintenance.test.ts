@@ -51,7 +51,6 @@ import {
   isRepoOperationLocked,
   listMountedRepos,
   projectReposDir,
-  readRepoCommitDiffs,
   RepoDiskQuotaExceededError,
   RepoWorkspaceBusyError,
   unlinkProjectMountedRepo,
@@ -464,10 +463,6 @@ describe('P4 repository manager and source sync', () => {
     assert.equal(shallowRepos[0]!.gitHistory?.depth, 1)
     const commitCount = Number(runGitSync(shallowRepos[0]!.localPath!, ['rev-list', '--count', 'HEAD']))
     assert.equal(commitCount, 1, 'Default clone must be shallow (--depth 1)')
-    // Verify readRepoCommitDiffs works cleanly with hardened --no-ext-diff args
-    const diffRes = readRepoCommitDiffs(shallowRepos[0]!.localPath!, { maxCommits: 5 })
-    assert.equal(diffRes.available, true)
-    assert.equal(diffRes.commitsScanned, 1)
     // 4. Committed escaping symlinks (git mode 120000 -> absolute path / parent-relative dir, like dyad's `.claude`)
     //    are stripped (placeholder files deleted) and surfaced as a warning; repo onboarding still succeeds.
     const evilRepo = createBareOriginRepo(work, 'acme', 'evil-symlink', [

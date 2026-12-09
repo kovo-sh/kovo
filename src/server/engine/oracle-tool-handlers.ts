@@ -7,7 +7,6 @@
  *   - `browser_verify`: host `resolveScopedBrowserDriverForVerify` -> DOM execution (XSS/CSRF) & redirect oracles
  *   - `submit_verify_script`: plain 5-primitive reproducers (`ctx.http`/`browser`/`canary`/`race`/`oast`) run through
  *     `runAgentScriptProof`; claim-less transcripts are adjudicated by `adjudicateScriptProofTranscript` (never `claims_missing`)
- *   - `code_graph`: run-scoped, zero-shell `CodeGraphPort` queries over the jailed repo root (`code-graph-tool.ts`)
  */
 import { createHash } from 'node:crypto'
 import type { Grant } from '../boundary/transport/broker.ts'
@@ -31,7 +30,6 @@ import { buildCompositeVerifyOptionsFromGrant, runAgentScriptProof, type AgentSc
 import type { BooleanDiffPreflightRejection } from '../verify/inline/boolean-diff-style-ladder.ts'
 import { resolveScopedBrowserDriverForVerify } from '../verify/script/verify-support.ts'
 import { liveKisSink, liveTelemetryCounterSink } from '../verify/replay/live-kis-sink.ts'
-import { createCodeGraphToolSession, type CodeGraphToolSession } from './code-graph-tool.ts'
 import type { ReplayTranscriptExchange } from './finding-narrative.ts'
 import { createUniversalProveSinkTap, persistConfirmedScriptProofFinding, settleUniversalWithScriptReceipt } from './script-proof-finding.ts'
 import type { V9LiveMetrics, LiveRunGraph } from './live-adapters.ts'
@@ -196,8 +194,6 @@ export interface Option7OracleHandlers {
   readonly browserVerify?: (args: BrowserVerifyArgs) => Promise<BrowserVerifyOutcome>
   readonly submitVerifyScript?: SubmitVerifyScriptHandler
   readonly getVerifyScriptBudget?: () => VerifyScriptSubmissionBudget
-  /** Run-scoped `code_graph` session (bound to the run's repo root; `dispose()` releases its cached index). */
-  readonly codeGraph?: CodeGraphToolSession
 }
 
 function normalizeTargetUrl(
@@ -239,8 +235,6 @@ interface V9LiveOracleHandlerDeps {
   readonly metrics: V9LiveMetrics
   readonly approvedOrigins: readonly string[]
   readonly verifyBackend: WorkerBackend | null
-  /** Jailed white-box repo root for `code_graph`; absent/null makes `code_graph` fail closed with `REPO_ROOT_UNAVAILABLE`. */
-  readonly repoRoot?: string | null
   /** Optional SHARED run host-minted canary ledger (bound in place by `bindHostMintsFromRecordedExchanges`) + role premises + derived credential provenance for transcript adjudication. */
   readonly hostMintLedger?: HostCanaryMintRecord[]
   readonly hostRolePremises?: readonly IntraTenantRolePremise[]
@@ -253,8 +247,6 @@ interface V9LiveOracleHandlerDeps {
   readonly findingSink: FindingSink
   /** C19 W1 silent kernel-rejection tap into the run's review-lead escrow (never changes a tool response). */
   readonly leadTap?: LeadRejectionTap
-  /** C22 `SwarmContextBudget.toolResultBytes`: the `code_graph` result byte budget. */
-  readonly toolResultBytes?: number
   /** Run Plane-1 captured wire templates (`RunGraph.capturedWireVault`): script `ctx.prove.*({ captureId })` seeds. */
   readonly capturedWireStore?: ExploreCapturedWireStore
 }
@@ -457,7 +449,6 @@ export function createV9LiveOracleHandlers(deps: V9LiveOracleHandlerDeps): Optio
   }
 
   return {
-    codeGraph: createCodeGraphToolSession({ repoRoot: deps.repoRoot ?? null, toolResultBytes: deps.toolResultBytes }),
     getVerifyScriptBudget: getScriptBudget,
     submitVerifyScript: Object.assign(submitVerifyScript, { adjudicateClaim }),
     async mintCanary(args) {

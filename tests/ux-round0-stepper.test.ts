@@ -191,8 +191,6 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
       'phase0.completed',
       'phase0.read_paged',
       'phase0.privileged_surface',
-      'phase0.code_slices',
-      'phase0.program_graph',
       'phase0.param_discovery',
       'phase0.runtime_catalog',
     ]
