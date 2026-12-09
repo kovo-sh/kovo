@@ -25,14 +25,12 @@ const FACADE_VALUE_EXPORTS = [
   'PersonaAuthManager',
   'PersonaSessionCloneImpl',
   'PersonaSessionPool',
-  'buildFormChromiumLaunchOptions',
   'classifyAddress',
   'cookieRecordsFromHeader',
   'createPinnedLookup',
   'describeLoginAdapter',
   'detectSessionExpiry',
   'fingerprintLoginShell',
-  'formChromiumLaunchArgs',
   'formatChromiumSandboxError',
   'generateTotp',
   'importHar',
@@ -64,8 +62,6 @@ test('every moved facade export is the sub-module binding itself (re-export, nev
     ['PersonaSessionPool', pool],
     ['PersonaSessionCloneImpl', pool],
     ['personaPoolKey', pool],
-    ['formChromiumLaunchArgs', browser],
-    ['buildFormChromiumLaunchOptions', browser],
     ['launchDefaultChromium', browser],
   ]
   const facadeExports = facade as unknown as Record<string, unknown>

@@ -69,10 +69,8 @@ import {
   privateModelProfiles,
   saveModelProfile,
 } from '../src/server/runtime/llm/model-settings.ts'
-import {
-  PersonaAuthManager,
-  formChromiumLaunchArgs,
-} from '../src/server/boundary/auth/persona-auth.ts'
+import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
+import { buildChromiumLaunchArgs } from '../src/server/boundary/browser/launch.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { defaultExplicitProviderTimeouts, provider, testProvider } from '../src/server/runtime/llm/provider.ts'
 import { buildSecretEncodingVariants } from '../src/server/redact.ts'
@@ -81,7 +79,7 @@ import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 import {
   ScopedBrowser,
   filterCookiesForOrigin,
-  installWebSocketGuard,
+  installScopedBrowserEgressGuards,
 } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scoped-browser.ts'
 import { Store } from '../src/server/store.ts'
@@ -802,9 +800,11 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
     assert.ok(abortedUrls.includes('POST https://auth.example/api/probe'), 'ScopePolicy must block active POST on auth origin in runBrowserSession')
   })
 
-  test('H9: installWebSocketGuard enforces allowConnectPort, allowedPorts, and ScopePolicy', async () => {
+  test('H9: installScopedBrowserEgressGuards enforces connect ports, allowedPorts, and ScopePolicy', async () => {
     let wsHandler: ((ws: { url(): string; close(o?: { code?: number; reason?: string }): Promise<void>; connectToServer(): Promise<void> }) => Promise<void>) | null = null
-    const ctx: Parameters<typeof installWebSocketGuard>[0] = {
+    const initScripts: string[] = []
+    const ctx: Parameters<typeof installScopedBrowserEgressGuards>[0] = {
+      addInitScript: async script => { initScripts.push(String(script)) },
       routeWebSocket: async (_pat, handler) => { wsHandler = handler as unknown as typeof wsHandler },
     }
     const scopePolicy: ScopePolicy = {
@@ -813,13 +813,15 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
       assetOrigins: ['https://cdn.example'],
       routeDenylist: ['/admin'],
     }
-    await installWebSocketGuard(ctx, {
-      canRead: o => o === 'https://app.example' || o === 'https://app.example:8443' || o === 'https://cdn.example',
-      allowLocalLab: false,
+    const denied: string[] = []
+    const grant = {
+      canRead: (o: string) => o === 'https://app.example' || o === 'https://app.example:8443' || o === 'https://cdn.example',
       scopePolicy,
       allowedPorts: [443],
-      allowConnectPort: port => port === 443,
-    })
+      audit: (_decision: unknown, origin: string) => { denied.push(origin) },
+    }
+    await installScopedBrowserEgressGuards(ctx, () => ({ grant, allowLocalLab: false, assetScope: undefined }))
+    assert.ok(initScripts.some(script => script.includes('RTCPeerConnection')), 'canonical WebRTC guard is installed')
 
     const runWs = async (url: string) => {
       let connected = false
@@ -836,6 +838,7 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
     assert.deepEqual(await runWs('wss://app.example:8443/ws'), { connected: false, closedCode: 1008 })
     assert.deepEqual(await runWs('wss://app.example/admin/ws'), { connected: false, closedCode: 1008 })
     assert.deepEqual(await runWs('wss://cdn.example/ws'), { connected: false, closedCode: 1008 })
+    assert.deepEqual(denied, ['https://app.example:8443', 'https://app.example', 'https://cdn.example'])
   })
 
   test('C5: browser login routes Chromium via authenticated loopback proxy, strips unsafe pinned IPs, checks WS host safety', async t => {
@@ -863,7 +866,7 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
       loginConfig: { adapter: 'browser_session', email: 'u@app.example.com', loginUrl: `${targetOrigin}/login` },
     })
 
-    const args = formChromiumLaunchArgs({ pinnedHosts: new Map([['app.example.com', ['93.184.216.34']]]) })
+    const args = buildChromiumLaunchArgs({ pinnedHosts: new Map([['app.example.com', ['93.184.216.34']]]) })
     assert.ok(args.includes('--proxy-bypass-list=<-loopback>'))
     assert.ok(args.some(a => a.includes('MAP * ~NOTFOUND, EXCLUDE 127.0.0.1')))
 

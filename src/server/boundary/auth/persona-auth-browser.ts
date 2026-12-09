@@ -7,7 +7,6 @@
 import { PersonaAuthError } from './persona-auth-types.ts'
 import type {
   AuthenticateResult,
-  FormChromiumLaunchOptions,
   PersonaAuthStore,
   PersonaAuthStrategyDeps,
   PlaywrightFormBrowserLike,
@@ -28,15 +27,11 @@ import {
 } from './browser-session-auth.ts'
 import { CAPTCHA_PATTERN } from './persona-auth-tokens.ts'
 import {
-  buildChromiumLaunchArgs,
   buildPlaywrightChromiumLaunchOptions,
   installBrowserContextEgressGuards,
   launchPlaywrightChromium,
 } from '../browser/launch.ts'
-import type {
-  ChromiumPlaywrightLauncher,
-  PlaywrightChromiumLaunchOptions,
-} from '../browser/launch.ts'
+import type { ChromiumPlaywrightLauncher } from '../browser/launch.ts'
 import { classifyDetailedAddress, isLoopbackLiteral } from '../egress/gateway.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { isLocalLabEnvEnabled } from '../../../domain.ts'
@@ -45,34 +40,6 @@ import { isOriginInScope } from './persona-auth-cookies.ts'
 import { normalizeHostname } from '../../public-suffix.ts'
 import { personaRefreshFlightKey, runPersonaRefreshFlight } from './persona-refresh-flight.ts'
 
-export function formChromiumLaunchArgs(options: FormChromiumLaunchOptions = {}): string[] {
-  return buildChromiumLaunchArgs({
-    insecureNoSandbox: options.insecureNoSandbox,
-    pinnedHosts: options.pinnedHosts,
-  })
-}
-
-/**
- * Build the authoritative Playwright `chromium.launch(...)` options for form/SSO persona logins.
- * Explicitly sets `chromiumSandbox: true` by default so Playwright never silently appends `--no-sandbox`.
- */
-export function buildFormChromiumLaunchOptions(
-  options: FormChromiumLaunchOptions & { env?: NodeJS.ProcessEnv | undefined } = {},
-): PlaywrightChromiumLaunchOptions {
-  const base = buildPlaywrightChromiumLaunchOptions({
-    insecureNoSandbox: options.insecureNoSandbox,
-    env: options.env,
-    pinnedHosts: options.pinnedHosts,
-  })
-  return {
-    ...base,
-    args: formChromiumLaunchArgs({
-      insecureNoSandbox: !base.chromiumSandbox,
-      pinnedHosts: options.pinnedHosts,
-    }),
-  }
-}
-
 export async function launchDefaultChromium(
   pinnedHosts?: ReadonlyMap<string, readonly string[]>,
   deps?: {
@@ -80,7 +47,7 @@ export async function launchDefaultChromium(
     env?: NodeJS.ProcessEnv
   },
 ): Promise<PlaywrightFormBrowserLike> {
-  const launchOptions = buildFormChromiumLaunchOptions({ pinnedHosts, env: deps?.env })
+  const launchOptions = buildPlaywrightChromiumLaunchOptions({ pinnedHosts, env: deps?.env })
   return await launchPlaywrightChromium(launchOptions, deps?.launch)
 }
 

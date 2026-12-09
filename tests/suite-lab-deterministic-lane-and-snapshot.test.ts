@@ -33,10 +33,8 @@ import {
 import type { CachedPersonaSessionHandle, ReconCacheFile, ReconCacheKeyInputs } from '../scripts/benchmark-realistic.ts'
 import type { Candidate } from '../src/domain.ts'
 import {
-  buildFormChromiumLaunchOptions,
   classifyAddress,
   createPinnedLookup,
-  formChromiumLaunchArgs,
   isHostInScope,
   launchDefaultChromium,
   PersonaAuthError,
@@ -47,6 +45,7 @@ import type {
   PlaywrightChromiumLaunchOptions,
   PlaywrightFormBrowserLike,
 } from '../src/server/boundary/auth/persona-auth.ts'
+import { buildChromiumLaunchArgs, buildPlaywrightChromiumLaunchOptions } from '../src/server/boundary/browser/launch.ts'
 import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
 import {
   countConsecutiveDrySteps,
@@ -1673,8 +1672,8 @@ describe('credential scope and form-login guards', () => {
     assert.ok(launchOptions, 'Expected launchDefaultChromium to pass options to Playwright')
     assert.equal(launchOptions.headless, true)
     assert.equal(launchOptions.chromiumSandbox, true, 'Playwright chromiumSandbox must be explicitly true by default')
-    assert.deepEqual(launchOptions, buildFormChromiumLaunchOptions({ pinnedHosts: pinned, env: {} }))
-    assert.deepEqual(launchOptions.args, formChromiumLaunchArgs({ pinnedHosts: pinned }))
+    assert.deepEqual(launchOptions, buildPlaywrightChromiumLaunchOptions({ pinnedHosts: pinned, env: {} }))
+    assert.deepEqual(launchOptions.args, buildChromiumLaunchArgs({ pinnedHosts: pinned }))
     assert.ok(launchOptions.args.some(arg => arg.includes('MAP app.example.com 93.184.216.34')))
     assert.ok(launchOptions.args.some(arg => arg.includes('MAP * ~NOTFOUND')))
     assert.equal(launchOptions.args.includes('--no-sandbox'), false, 'Sandbox must stay enabled by default')

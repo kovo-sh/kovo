@@ -1,5 +1,5 @@
 /**
- * Browser-session host/origin admission, Chromium launch options, and refresh-time storage
+ * Browser-session host/origin admission and refresh-time storage
  * scoping (split from `browser-session-auth.ts`).
  */
 import { canonicalPathAndQuery, normalizeScopeOrigin } from '../../core/scope/policy.ts'
@@ -10,22 +10,12 @@ import {
   normalizeHostname,
   registrableDomain,
 } from '../../public-suffix.ts'
-import {
-  buildChromiumLaunchArgs,
-  buildPlaywrightChromiumLaunchOptions,
-  isInsecureNoSandboxEnabled,
-  launchPlaywrightChromium,
-} from '../browser/launch.ts'
 import type { PlaywrightStorageState } from '../custody/vault.ts'
 import { classifyDetailedAddress, isLoopbackLiteral } from '../egress/gateway.ts'
-import type {
-  BrowserSessionChromiumLaunchOptions,
-  PlaywrightBrowserLike,
-} from './browser-session-auth-types.ts'
 import { BrowserSessionRefreshBlockedError } from './browser-session-auth-types.ts'
 
 // ---------------------------------------------------------------------------
-// Helpers: Validation, Proxy Setup & Chromium Launch
+// Helpers: Validation & Proxy Setup
 // ---------------------------------------------------------------------------
 
 export function assertAllowedBrowserHost(
@@ -82,28 +72,6 @@ export function normalizeTargetOrigin(raw: string, allowLocalLab: boolean): URL 
   }
   assertAllowedBrowserHost(parsed.hostname, allowLocalLab, 'targetOrigin')
   return parsed
-}
-
-export function browserSessionChromiumArgs(
-  options: { insecureNoSandbox?: boolean; env?: NodeJS.ProcessEnv } = {},
-): string[] {
-  return buildChromiumLaunchArgs({
-    insecureNoSandbox: options.insecureNoSandbox ?? isInsecureNoSandboxEnabled(options.env),
-  })
-}
-
-/**
- * Build Playwright `chromium.launch(...)` options for browser-session capture and refresh.
- * Delegates to the single authoritative Chromium launch builder in `src/server/chromium-launch.ts`.
- */
-export function buildBrowserSessionChromiumLaunchOptions(
-  options: { insecureNoSandbox?: boolean; env?: NodeJS.ProcessEnv } = {},
-): BrowserSessionChromiumLaunchOptions {
-  const base = buildPlaywrightChromiumLaunchOptions(options)
-  return {
-    ...base,
-    args: browserSessionChromiumArgs({ insecureNoSandbox: !base.chromiumSandbox }),
-  }
 }
 
 export function validateAndNormalizeOriginEntry(

@@ -26,6 +26,8 @@ import type { NamedSecret } from '../../redact.ts'
 import { decodeOperationIntent, operationLedgerForRun } from '../ledger/operation-ledger.ts'
 import { BrokerCircuitOpen, BrokerDenied } from '../transport/broker.ts'
 import type { BrokerExchangeResult, Grant, RequestBroker } from '../transport/broker.ts'
+import type { AdmissionBudgetReasonCode } from '../transport/request-admission.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import type {
   AssetOriginScope, BrowserSeedCookie, classifyBrowserHttpRequest, resolvePersonaForBrowserRequest,
 } from './scoped-browser.ts'
@@ -436,14 +438,32 @@ async function serveCachedStaticChunk(
   return true
 }
 
-function failureDisposition(err: unknown): { disposition: OperationDisposition; reason: string } {
-  if (err instanceof BrokerCircuitOpen) return { disposition: 'quarantined', reason: 'circuit_open' }
-  if (err instanceof BrokerDenied) {
-    return /budget|rate.?limit|quota/i.test(err.message)
-      ? { disposition: 'budget_exhausted', reason: 'broker_budget' }
-      : { disposition: 'denied_policy', reason: 'broker_denied' }
+type FailureDisposition = { disposition: OperationDisposition; reason: string }
+
+/** The denial's closed-enum budget/throttle admission code, or `null` when it is a policy refusal (or uncoded). */
+function admissionBudgetCode(reasonCode: string | undefined): AdmissionBudgetReasonCode | null {
+  switch (reasonCode) {
+    case 'budget_exhausted':
+    case 'rate_limited':
+      return reasonCode
+    default:
+      return null
   }
-  return { disposition: 'failed_network', reason: 'network_error' }
+}
+
+/** Classified by the denial's structured `reasonCode` only — never by its (human-facing) message text. */
+function failureDisposition(err: unknown): FailureDisposition {
+  if (err instanceof BrokerCircuitOpen) return { disposition: 'quarantined', reason: 'circuit_open' }
+  if (!(err instanceof BrokerDenied)) return { disposition: 'failed_network', reason: 'network_error' }
+  const budget = admissionBudgetCode(err.reasonCode)
+  if (budget === null) return { disposition: 'denied_policy', reason: 'broker_denied' }
+  switch (budget) {
+    case 'budget_exhausted':
+    case 'rate_limited':
+      return { disposition: 'budget_exhausted', reason: 'broker_budget' }
+    default:
+      return assertNever(budget, 'wire-tap broker budget denial code')
+  }
 }
 
 interface TappedRequest {

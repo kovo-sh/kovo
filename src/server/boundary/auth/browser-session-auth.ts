@@ -60,11 +60,7 @@ import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import { defaultScopeEvaluator as scopeEvaluator } from '../../core/scope/spi.ts'
 import { runInteractiveLoginCapture } from './browser-session-auth-capture.ts'
-import {
-  BrowserCaptureManager,
-  bindCaptureEscrowHost,
-  getCaptureEscrowStore,
-} from './browser-session-auth-escrow.ts'
+import { bindCaptureEscrowHost } from './browser-session-auth-escrow.ts'
 import { bindBrowserSessionPersonaHost } from './browser-session-auth-persona.ts'
 import { refreshBrowserSessionWith } from './browser-session-auth-refresh.ts'
 import type { BrowserSessionRefreshHost } from './browser-session-auth-refresh.ts'
@@ -107,8 +103,6 @@ export {
   summarizeBrowserStorageBundle,
 } from './browser-session-auth-interactive.ts'
 export {
-  browserSessionChromiumArgs,
-  buildBrowserSessionChromiumLaunchOptions,
   cookieMatchesAllowedOrigins,
   filterStorageStateForRefresh,
   isVerifyPathModifiedByRun,
@@ -298,19 +292,12 @@ export function resolveBrowserSessionEgressPolicy(params: {
 }
 
 /**
- * Narrow first-party token/session refresh path matcher (R4-H-3).
- * Unattended browser session refresh blocks non-GET/HEAD mutations to target origins unless
- * targeting an approved IdP origin or an explicit first-party token-refresh endpoint via POST.
- */
-const FIRST_PARTY_TOKEN_REFRESH_PATH_RE =
-  /(?:^|\/)(?:(?:oauth2?|oidc|auth|session|jwt|sso|clerk|supabase)\/(?:v\d+\/)?(?:token|refresh|session)|(?:api\/)?(?:v\d+\/)?(?:auth\/)?(?:refresh|token)(?:-?refresh)?)\/?$/i
-
-/**
  * R3-H-3 / R4-H-3: Fail-closed origin and method predicate for the browser-session loopback proxy
  * and browser routes.
  * Permits ONLY origins in `policy.allowedOrigins` (persona allowlist + explicit approved IdP origins),
  * enforcing scheme, `allowLocalLab`, `ScopePolicy` (`routeDenylist`), and blocking non-GET/HEAD
- * mutations to target origins unless targeting an approved IdP/token-refresh endpoint.
+ * mutations unless they POST to an operator-approved IdP origin or match an exact custody-manifest
+ * `(origin, method, path)` minter tuple (no manifest admits no first-party mutation).
  */
 export function evaluateBrowserSessionProxyOrigin(
   policy: BrowserSessionEgressPolicy,
@@ -351,8 +338,8 @@ export function evaluateBrowserSessionProxyOrigin(
       }
     }
   }
-  // R4-H-3: Block non-GET/HEAD requests to target origins inside the unattended refresher
-  // unless targeting an approved IdP token endpoint (or narrow first-party token refresh POST).
+  // R4-H-3: Block non-GET/HEAD requests inside the unattended refresher unless they POST to an
+  // operator-approved IdP origin or replay an exact custody-manifest minter tuple.
   if (
     upperMethod !== 'GET' &&
     upperMethod !== 'HEAD' &&
@@ -360,8 +347,7 @@ export function evaluateBrowserSessionProxyOrigin(
     upperMethod !== 'CONNECT'
   ) {
     const allowedTokenPost =
-      (upperMethod === 'POST' &&
-        (isApprovedIdpOrigin || FIRST_PARTY_TOKEN_REFRESH_PATH_RE.test(url.pathname))) ||
+      (upperMethod === 'POST' && isApprovedIdpOrigin) ||
       isRefreshRequestAllowed(policy.custodyManifest, { method: upperMethod, url })
     if (!allowedTokenPost) {
       return {
@@ -588,20 +574,6 @@ export async function startInteractiveLoginCapture(
   const ttlMs = Math.max(1_000, Math.min(MAX_CAPTURE_TTL_MS, Math.floor(options.ttlMs ?? DEFAULT_CAPTURE_TTL_MS)))
   const geometry = { allowLocalLab, targetUrl, viewport, jpegQuality, ttlMs }
   return await runInteractiveLoginCapture(INTERACTIVE_CAPTURE_HOST, options, geometry)
-}
-
-export function redeemCapturedBrowserSession(
-  captureToken: string,
-  projectId: string,
-): BrowserStorageBundle {
-  return getCaptureEscrowStore().redeem(captureToken, projectId)
-}
-
-let defaultCaptureManager: BrowserCaptureManager | undefined
-
-export function getBrowserCaptureManager(): BrowserCaptureManager {
-  defaultCaptureManager ??= new BrowserCaptureManager()
-  return defaultCaptureManager
 }
 
 // ---------------------------------------------------------------------------

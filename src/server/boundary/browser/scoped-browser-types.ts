@@ -393,12 +393,6 @@ export interface ScopedBrowserOptions {
   proxyResolveHost?: (hostname: string) => Promise<string[]>
 }
 
-/** Chromium launch hardening shared by every ScopedBrowser context. */
-export interface ChromiumLaunchOptions {
-  /** Explicit insecure opt-in (KOVO_INSECURE_NO_SANDBOX=1). */
-  insecureNoSandbox?: boolean
-}
-
 export interface PlaywrightWebSocketRoute {
   url(): string
   close(options?: { code?: number; reason?: string }): Promise<void> | void

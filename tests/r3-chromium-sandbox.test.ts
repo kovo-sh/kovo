@@ -7,18 +7,14 @@ import { fileURLToPath } from 'node:url'
 import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
 import { describe, test } from 'node:test'
 import {
-  buildFormChromiumLaunchOptions,
   isChromiumSandboxFailure,
   launchDefaultChromium,
   launchPlaywrightChromium,
   type PlaywrightChromiumLaunchOptions,
   type PlaywrightFormBrowserLike,
 } from '../src/server/boundary/auth/persona-auth.ts'
-import {
-  buildChromiumLaunchOptions,
-  launchChromium,
-  type PlaywrightBrowserLike,
-} from '../src/server/boundary/browser/scoped-browser.ts'
+import { launchChromium, type PlaywrightBrowserLike } from '../src/server/boundary/browser/scoped-browser.ts'
+import { buildPlaywrightChromiumLaunchOptions } from '../src/server/boundary/browser/launch.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 describe('R3-H-6 Chromium sandbox enforcement', () => {
@@ -26,12 +22,12 @@ describe('R3-H-6 Chromium sandbox enforcement', () => {
     const pinnedHosts = new Map<string, readonly string[]>([['app.example.com', ['93.184.216.34']]])
 
     for (const env of [{}, { KOVO_INSECURE_NO_SANDBOX: '' }, { KOVO_INSECURE_NO_SANDBOX: '0' }, { KOVO_INSECURE_NO_SANDBOX: 'true' }]) {
-      const scoped = buildChromiumLaunchOptions({ env })
+      const scoped = buildPlaywrightChromiumLaunchOptions({ env })
       assert.equal(scoped.headless, true)
       assert.equal(scoped.chromiumSandbox, true)
       assert.equal(scoped.args.some(a => a === '--no-sandbox' || a.startsWith('--no-sandbox=')), false)
 
-      const form = buildFormChromiumLaunchOptions({ pinnedHosts, env })
+      const form = buildPlaywrightChromiumLaunchOptions({ pinnedHosts, env })
       assert.equal(form.headless, true)
       assert.equal(form.chromiumSandbox, true)
       assert.equal(form.args.some(a => a === '--no-sandbox' || a.startsWith('--no-sandbox=')), false)
@@ -42,18 +38,18 @@ describe('R3-H-6 Chromium sandbox enforcement', () => {
   test('KOVO_INSECURE_NO_SANDBOX=1 explicitly opts into chromiumSandbox: false', () => {
     {
       using _env = withEnv({ KOVO_INSECURE_NO_SANDBOX: '1' })
-      const scoped = buildChromiumLaunchOptions()
+      const scoped = buildPlaywrightChromiumLaunchOptions()
       assert.equal(scoped.chromiumSandbox, false)
       assert.equal(scoped.args.includes('--no-sandbox'), true)
 
-      const form = buildFormChromiumLaunchOptions()
+      const form = buildPlaywrightChromiumLaunchOptions()
       assert.equal(form.chromiumSandbox, false)
       assert.equal(form.args.includes('--no-sandbox'), true)
     }
 
     using _unset = withEnv({ KOVO_INSECURE_NO_SANDBOX: undefined })
-    assert.equal(buildChromiumLaunchOptions().chromiumSandbox, true)
-    assert.equal(buildFormChromiumLaunchOptions().chromiumSandbox, true)
+    assert.equal(buildPlaywrightChromiumLaunchOptions().chromiumSandbox, true)
+    assert.equal(buildPlaywrightChromiumLaunchOptions().chromiumSandbox, true)
   })
 
   test('launchChromium and launchDefaultChromium pass chromiumSandbox: true to Playwright by default and false only on opt-in', async () => {
@@ -138,7 +134,9 @@ describe('R3-H-6 Chromium sandbox enforcement', () => {
     )
 
     // ScopedBrowser default launch options must NOT have --no-sandbox in final Chromium argv.
-    const scopedDefaultArgv = await captureFinalArgv(buildChromiumLaunchOptions({ env: {} }) as unknown as Record<string, unknown>)
+    const scopedDefaultArgv = await captureFinalArgv(
+      buildPlaywrightChromiumLaunchOptions({ env: {} }) as unknown as Record<string, unknown>,
+    )
     assert.ok(scopedDefaultArgv.length > 0, 'Expected Playwright to invoke the Chromium binary with resolved args')
     assert.equal(
       scopedDefaultArgv.includes('--no-sandbox'),
@@ -150,7 +148,7 @@ describe('R3-H-6 Chromium sandbox enforcement', () => {
     // PersonaAuth default launch options must NOT have --no-sandbox in final Chromium argv.
     const pinnedHosts = new Map<string, readonly string[]>([['auth.example.com', ['93.184.216.34']]])
     const formDefaultArgv = await captureFinalArgv(
-      buildFormChromiumLaunchOptions({ pinnedHosts, env: {} }) as unknown as Record<string, unknown>,
+      buildPlaywrightChromiumLaunchOptions({ pinnedHosts, env: {} }) as unknown as Record<string, unknown>,
     )
     assert.equal(
       formDefaultArgv.includes('--no-sandbox'),
@@ -161,7 +159,7 @@ describe('R3-H-6 Chromium sandbox enforcement', () => {
 
     // Explicit opt-in KOVO_INSECURE_NO_SANDBOX=1 adds --no-sandbox.
     const insecureArgv = await captureFinalArgv(
-      buildChromiumLaunchOptions({ env: { KOVO_INSECURE_NO_SANDBOX: '1' } }) as unknown as Record<string, unknown>,
+      buildPlaywrightChromiumLaunchOptions({ env: { KOVO_INSECURE_NO_SANDBOX: '1' } }) as unknown as Record<string, unknown>,
     )
     assert.equal(insecureArgv.includes('--no-sandbox'), true)
   })

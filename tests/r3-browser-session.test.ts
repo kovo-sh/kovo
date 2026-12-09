@@ -8,9 +8,7 @@ import { resolve } from 'node:path'
 import { test } from 'node:test'
 import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
 import {
-  browserSessionChromiumArgs,
   BrowserSessionRefreshBlockedError,
-  buildBrowserSessionChromiumLaunchOptions,
   cookieMatchesAllowedOrigins,
   createBrowserSessionProxy,
   evaluateBrowserSessionProxyOrigin,
@@ -20,6 +18,7 @@ import {
   resolveBrowserSessionEgressPolicy,
   startInteractiveLoginCapture,
 } from '../src/server/boundary/auth/browser-session-auth.ts'
+import { buildChromiumLaunchArgs, buildPlaywrightChromiumLaunchOptions } from '../src/server/boundary/browser/launch.ts'
 import { refreshBrowserSessionForTest } from './helpers/browser-session-test-factory.ts'
 import type {
   BrowserSessionChromiumLaunchOptions,
@@ -105,9 +104,45 @@ test('R3-H-3: browser-session proxy policy denies arbitrary public HTTPS origins
     evaluateBrowserSessionProxyOrigin(policy, 'https://app.northstar.example', 'GET', new URL('https://app.northstar.example/dashboard')).allowed,
     true,
   )
+  // First-party mutation admission is the custody manifest alone (no token-path regex): a POST to a
+  // refresh-looking path is blocked until the operator's login capture proved that exact tuple minted a credential.
+  const refreshUrl = new URL('https://api.northstar.example/v1/refresh')
   assert.equal(
-    evaluateBrowserSessionProxyOrigin(policy, 'https://api.northstar.example', 'POST', new URL('https://api.northstar.example/v1/refresh')).allowed,
+    evaluateBrowserSessionProxyOrigin(policy, 'https://api.northstar.example', 'POST', refreshUrl).allowed,
+    false,
+    'no custody manifest: a first-party refresh-looking POST stays blocked',
+  )
+  const manifestPolicy = resolveBrowserSessionEgressPolicy({
+    targetUrl: new URL('https://app.northstar.example'),
+    allowLocalLab: false,
+    allowedOrigins: ['https://app.northstar.example', 'https://api.northstar.example'],
+    idpOrigins: ['https://auth.idp.example'],
+    custodyManifest: {
+      v: 1,
+      capturedAt: 1_000,
+      refreshTuples: [{ origin: 'https://api.northstar.example', method: 'POST', path: '/v1/refresh' }],
+      truncated: false,
+    },
+  })
+  assert.equal(
+    evaluateBrowserSessionProxyOrigin(manifestPolicy, 'https://api.northstar.example', 'POST', refreshUrl).allowed,
     true,
+    'custody-manifest tuple admits the exact observed minter',
+  )
+  assert.equal(
+    evaluateBrowserSessionProxyOrigin(
+      manifestPolicy,
+      'https://api.northstar.example',
+      'POST',
+      new URL('https://api.northstar.example/v1/token'),
+    ).allowed,
+    false,
+    'custody manifest admits only exact tuples, not sibling token paths',
+  )
+  assert.equal(
+    evaluateBrowserSessionProxyOrigin(policy, 'https://auth.idp.example', 'POST', new URL('https://auth.idp.example/oauth/token')).allowed,
+    true,
+    'operator-approved IdP origin may accept token POSTs',
   )
   assert.equal(
     evaluateBrowserSessionProxyOrigin(policy, 'https://auth.idp.example', 'CONNECT', new URL('https://auth.idp.example')).allowed,
@@ -519,22 +554,22 @@ test('R3-H-3: refreshBrowserSession refuses automated refresh on run-modified pa
 
 test('R3-H-6: Chromium launch options explicitly set chromiumSandbox: true by default and false ONLY when KOVO_INSECURE_NO_SANDBOX=1', async () => {
   // Pure helper assertions across env permutations
-  const defaultOpts = buildBrowserSessionChromiumLaunchOptions({ env: {} })
+  const defaultOpts = buildPlaywrightChromiumLaunchOptions({ env: {} })
   assert.equal(defaultOpts.headless, true)
   assert.equal(defaultOpts.chromiumSandbox, true, 'chromiumSandbox MUST be explicitly true by default')
   assert.equal(defaultOpts.args.includes('--no-sandbox'), false)
 
-  const nonOneEnvOpts = buildBrowserSessionChromiumLaunchOptions({ env: { KOVO_INSECURE_NO_SANDBOX: 'true' } })
+  const nonOneEnvOpts = buildPlaywrightChromiumLaunchOptions({ env: { KOVO_INSECURE_NO_SANDBOX: 'true' } })
   assert.equal(nonOneEnvOpts.chromiumSandbox, true, 'Only exact "1" may disable Chromium sandbox')
   assert.equal(nonOneEnvOpts.args.includes('--no-sandbox'), false)
 
-  const optOutOpts = buildBrowserSessionChromiumLaunchOptions({ env: { KOVO_INSECURE_NO_SANDBOX: '1' } })
+  const optOutOpts = buildPlaywrightChromiumLaunchOptions({ env: { KOVO_INSECURE_NO_SANDBOX: '1' } })
   assert.equal(optOutOpts.headless, true)
   assert.equal(optOutOpts.chromiumSandbox, false)
   assert.equal(optOutOpts.args.includes('--no-sandbox'), true)
 
-  assert.equal(browserSessionChromiumArgs({ env: {} }).includes('--no-sandbox'), false)
-  assert.equal(browserSessionChromiumArgs({ env: { KOVO_INSECURE_NO_SANDBOX: '1' } }).includes('--no-sandbox'), true)
+  assert.equal(buildChromiumLaunchArgs({ env: {} }).includes('--no-sandbox'), false)
+  assert.equal(buildChromiumLaunchArgs({ env: { KOVO_INSECURE_NO_SANDBOX: '1' } }).includes('--no-sandbox'), true)
 
   // Actionable fail-closed error message when sandboxed Chromium cannot launch
   const sandboxErr = formatChromiumSandboxLaunchError(new Error('No usable sandbox!'))

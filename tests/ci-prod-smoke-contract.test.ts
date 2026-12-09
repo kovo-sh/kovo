@@ -445,7 +445,8 @@ test('docker-prod-smoke.sh boots with the compose hardening and runs the chromiu
   for (const needle of [
     'docker run -d --name "$LOGIN_FIXTURE" --label "$LABEL"', '--network "$NETWORK" --network-alias "$LOGIN_ALIAS"',
     'env -u KOVO_INSECURE_NO_SANDBOX', 'import("/app/src/server/boundary/auth/browser-session-auth.ts")',
-    'auth.buildBrowserSessionChromiumLaunchOptions()', 'launchOpts.chromiumSandbox !== true',
+    'const { buildPlaywrightChromiumLaunchOptions } = await import("/app/src/server/boundary/browser/launch.ts")',
+    'const launchOpts = buildPlaywrightChromiumLaunchOptions()', 'launchOpts.chromiumSandbox !== true',
     'auth.startInteractiveLoginCapture({ projectId: "kovo-prod-smoke", targetOrigin: origin, allowLocalLab: true, ttlMs: 120_000 })',
     'a === "--no-sandbox"', 'nspidDepth(p) >= 2', 'session.dispatchMouse(', 'session.dispatchKey({ type: "insertText"',
     '"/dashboard"', 'session.completeCapture()', 'c.name === "kovo_smoke_session"', 'cookie.httpOnly !== true',

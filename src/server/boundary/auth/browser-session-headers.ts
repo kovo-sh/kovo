@@ -7,10 +7,8 @@
  * still written for backward compatibility with single-map bundles.
  */
 import { normalizeHostname } from '../../public-suffix.ts'
-import type { PlaywrightStorageState } from '../custody/vault.ts'
 
 export const OBSERVABLE_AUTH_HEADER_RE = /^(?:authorization|x-api-key|x-auth-token|x-access-token|x-csrf-token|x-xsrf-token)$/i
-const JWT_SHAPE_RE = /^[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*$/
 
 type HeaderMap = Record<string, string>
 type HeadersByOrigin = Record<string, HeaderMap>
@@ -132,47 +130,4 @@ export function createTargetRequestObserver(
   }
 
   return { observedHeaders, observedHeadersByOrigin, onRequest }
-}
-
-/** First JWT-shaped localStorage value on an allowed origin (SPA bearer fallback). */
-export function findJwtInStorage(storageState: PlaywrightStorageState, allowedOrigins: ReadonlySet<string>): string | null {
-  const looksJwt = (v: string) => v.length > 40 && v.length < 8192 && v.startsWith('eyJ') && JWT_SHAPE_RE.test(v)
-  const keyHint = /(?:token|jwt|auth|access|id_token|session)/i
-  const visit = (val: unknown, depth: number): string | null => {
-    if (depth > 3 || val === null || val === undefined) return null
-    if (typeof val === 'string') {
-      const t = val.trim()
-      if (looksJwt(t)) return t
-      if ((t.startsWith('{') || t.startsWith('"')) && t.length < 8192) {
-        try { return visit(JSON.parse(t), depth + 1) } catch { return null }
-      }
-      return null
-    }
-    if (Array.isArray(val)) {
-      for (const item of val.slice(0, 32)) {
-        const hit = visit(item, depth + 1)
-        if (hit) return hit
-      }
-      return null
-    }
-    if (typeof val === 'object') {
-      for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
-        if (typeof v === 'string' && looksJwt(v) && (keyHint.test(k) || v.startsWith('eyJ'))) return v
-        if (typeof v === 'object') {
-          const hit = visit(v, depth + 1)
-          if (hit) return hit
-        }
-      }
-    }
-    return null
-  }
-
-  for (const originEntry of storageState.origins) {
-    if (!allowedOrigins.has(originEntry.origin)) continue
-    for (const item of originEntry.localStorage) {
-      const hit = visit(item.value, 0)
-      if (hit) return hit
-    }
-  }
-  return null
 }
