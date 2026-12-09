@@ -8,18 +8,29 @@
  *
  * Every cell runs the IDENTICAL proof script against both handlers (only `kovo.args.base` differs) through the
  * REAL runtime (`createKovoScanRuntime` -> `CodingProveHost` -> broker -> loopback wire) and the untouched
- * confirmation kernel. Vulnerable cells must confirm with a 2-round receipt; clean twins must reject with a
- * structured machine `reasonCode` (0 FP). Nothing in this file synthesizes kernel evidence.
+ * confirmation kernel. Nothing in this file synthesizes kernel evidence.
  *
- * Host-side choreography gaps (a textbook vulnerable handler cannot confirm) are pinned as node:test `todo`
- * subtests carrying `TODO(shift-left-followup)` notes: they still execute end to end and auto-report once fixed.
+ * Cells are a discriminated union, so no row can go green silently:
+ *   - `wired`: the vulnerable twin MUST confirm with a 2-round receipt and the clean twin MUST reject with one of the
+ *     cell's pinned semantic kernel reasons (a broken route rejecting both twins fails the vulnerable assertion).
+ *   - `pinned_gap`: a host choreography gap on a route that still settles through the generic terminal fallback; the
+ *     vulnerable twin must reject with EXACTLY the pinned gap reason (a fix flips the row red and forces promotion to
+ *     `wired`), its target truth proves the handler is exploitable, and a static guard forbids gaps on routes that
+ *     have a dedicated settlement.
  */
 import assert from 'node:assert/strict'
+import { createHmac } from 'node:crypto'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { posix } from 'node:path'
+import { tmpdir } from 'node:os'
+import { join, relative, resolve, sep } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import {
+  CANONICAL_PROVE_ORACLES,
+  resolveOracleRoute,
+} from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 
 type Variant = 'vuln' | 'clean'
 type Handler = (
@@ -91,24 +102,45 @@ const fetchHandler: Handler = async (variant, _req, url, res) => {
   return sendJson(res, 200, { fetched: r.status })
 }
 
-/** file_boundary: static server joining decoded paths without a root check (vuln) vs a root-confined join (clean). */
-const PUBLIC_ROOT = '/srv/app/public'
-const MANIFEST = '{"name":"fixture-app","version":"1.0.0","dependencies":{"left-pad":"1.3.0"}}'
-const staticHandler: Handler = (variant, req, _url, res) => {
-  const rawPath = (req.url ?? '/').split('?')[0]!
-  const rest = rawPath.replace(/^\/(vuln|clean)\/static\//, '')
-  const resolved = posix.normalize(`${PUBLIC_ROOT}/static/${decodeURIComponent(rest)}`)
-  if (resolved === `${PUBLIC_ROOT}/static/app.js`) {
-    res.writeHead(200, { 'content-type': 'text/javascript' })
-    return void res.end('console.log("app")')
+/** file_boundary: file reads joining the name without a root check (vuln) vs a root-confined join (clean). */
+const WEB_ROOT = mkdtempSync(join(tmpdir(), 'kovo-matrix-webroot-'))
+writeFileSync(join(WEB_ROOT, 'index.txt'), 'welcome-index\n')
+writeFileSync(join(WEB_ROOT, 'notes.txt'), 'benign-in-root-notes\n')
+const readHandler: Handler = (variant, _req, url, res) => {
+  const target = resolve(WEB_ROOT, url.searchParams.get('file') ?? '')
+  const inside = target === WEB_ROOT || target.startsWith(`${WEB_ROOT}${sep}`)
+  if (variant === 'clean' && !inside) return sendJson(res, 400, { error: 'path_outside_root' })
+  if (!existsSync(target)) return sendJson(res, 404, { error: 'not_found' })
+  res.writeHead(200, { 'content-type': 'text/plain' })
+  res.end(readFileSync(target, 'utf8'))
+}
+
+/** protocol_state jwt_oauth_bypass: unsigned `alg:none` token accepted (vuln) vs HMAC-verified (clean). */
+const JWT_KEY = 'matrix-hmac-key-0123456789'
+const b64u = (v: unknown): string => Buffer.from(JSON.stringify(v)).toString('base64url')
+function jwt(alg: 'HS256' | 'none'): string {
+  const head = `${b64u({ alg, typ: 'JWT' })}.${b64u({ sub: 'user-7' })}`
+  return `${head}.${alg === 'none' ? '' : createHmac('sha256', JWT_KEY).update(head).digest('base64url')}`
+}
+const meHandler: Handler = (variant, req, _url, res) => {
+  const [h, p, sig] = (req.headers.authorization ?? '').replace(/^Bearer /, '').split('.')
+  let alg = ''
+  try {
+    alg = (JSON.parse(Buffer.from(h ?? '', 'base64url').toString()) as { alg?: string }).alg ?? ''
+  } catch {
+    return sendJson(res, 401, { error: 'invalid_token' })
   }
-  const confined = resolved.startsWith(`${PUBLIC_ROOT}/`)
-  if (variant === 'vuln' && !confined && resolved.endsWith('/package.json')) {
-    res.writeHead(200, JSON_HEADERS)
-    return void res.end(MANIFEST)
-  }
-  res.writeHead(404, { 'content-type': 'text/plain' })
-  res.end('not found')
+  const signed = createHmac('sha256', JWT_KEY).update(`${h}.${p}`).digest('base64url') === sig
+  if (!signed && !(variant === 'vuln' && alg === 'none'))
+    return sendJson(res, 401, { error: 'invalid_token' })
+  return sendJson(res, 200, { user: { id: 'user-7', plan: 'team' } })
+}
+
+/** timing_dose: string-built filter executes `SLEEP(n)` (vuln) vs a bound parameter (clean). */
+const itemsHandler: Handler = async (variant, _req, url, res) => {
+  const secs = Number(/SLEEP\(([\d.]+)\)/.exec(url.searchParams.get('id') ?? '')?.[1] ?? 0)
+  if (variant === 'vuln' && secs > 0) await new Promise(r => setTimeout(r, secs * 1000))
+  return sendJson(res, 200, { rows: ROWS })
 }
 
 /** parser_cache_differential: backend trusts a URL-rewrite header the front tier never filters (vuln) vs not (clean). */
@@ -125,7 +157,9 @@ const ROUTES: Readonly<Record<string, Handler>> = {
   evaluate: renderHandler(/\$\{(\d+)\*(\d+)\}/g),
   admin: adminHandler,
   fetch: fetchHandler,
-  static: staticHandler,
+  read: readHandler,
+  me: meHandler,
+  items: itemsHandler,
   config: configHandler,
 }
 
@@ -162,27 +196,45 @@ before(async () => {
       return sendJson(res, 404, { error: 'nf' })
     await handler(variant, req, url, res)
   })
-  rt = createKovoScanRuntime({ target: origin })
+  rt = createKovoScanRuntime({
+    target: origin,
+    personas: {
+      member: {
+        tenant: 't1',
+        role: 'member',
+        headers: { authorization: `Bearer ${jwt('HS256')}` },
+      },
+    },
+  })
 })
 
 after(async () => {
   await rt?.dispose()
   for (const close of closers.reverse()) await close()
+  rmSync(WEB_ROOT, { recursive: true, force: true })
 })
 
-interface MatrixCell {
+interface CellBase {
   readonly id: string
   readonly oracle: string
   readonly mode?: string
   readonly script: string
   readonly args?: Readonly<Record<string, unknown>>
-  /** Set ONLY for cells blocked by a host-side choreography gap (see TODO notes on each cell). */
-  readonly todo?: string
-  /** Semantic clean-twin rejection the kernel must name (pinned for every non-gap cell). */
-  readonly cleanReason?: string
-  /** Hop-1 target truth for `todo` cells: proves the vulnerable handler is genuinely exploitable on the wire. */
-  readonly targetTruth?: () => Promise<void>
 }
+type MatrixCell =
+  | (CellBase & {
+      readonly kind: 'wired'
+      /** Semantic kernel rejections the clean twin may name (non-empty; never a routing / choreography code). */
+      readonly cleanReasons: readonly [string, ...string[]]
+    })
+  | (CellBase & {
+      readonly kind: 'pinned_gap'
+      /** The exact host-gap rejection of the VULNERABLE twin (a fix flips this row red: promote it to `wired`). */
+      readonly gapReason: string
+      readonly cleanReasons: readonly [string, ...string[]]
+      /** Hop-1 target truth: proves the vulnerable handler is genuinely exploitable on the wire. */
+      readonly targetTruth: () => Promise<void>
+    })
 
 function run(cell: MatrixCell, variant: Variant): Promise<ProofScriptOutcome> {
   return rt.kernel.runProofScript({
@@ -227,7 +279,8 @@ const CELLS: readonly MatrixCell[] = [
       ${http(`'/rows?id=' + encodeURIComponent(bp.trueArm)`)}
       ${http(`'/rows?id=' + encodeURIComponent(bp.falseArm)`)}
     `,
-    cleanReason: 'true_not_baseline_equivalent',
+    kind: 'wired',
+    cleanReasons: ['true_not_baseline_equivalent'],
   },
   {
     id: 'query_differential/sqli_boolean single_quote',
@@ -238,7 +291,8 @@ const CELLS: readonly MatrixCell[] = [
       ${http(`'/products?sku=' + encodeURIComponent(bp.trueArm)`)}
       ${http(`'/products?sku=' + encodeURIComponent(bp.falseArm)`)}
     `,
-    cleanReason: 'true_not_baseline_equivalent',
+    kind: 'wired',
+    cleanReasons: ['true_not_baseline_equivalent'],
   },
   {
     id: 'compute_expr/ssti template',
@@ -249,7 +303,8 @@ const CELLS: readonly MatrixCell[] = [
       ${http(`'/render?v=' + encodeURIComponent(m.benign)`)}
       ${http(`'/render?v=' + encodeURIComponent(m.expr)`)}
     `,
-    cleanReason: 'raw_expression_echoed',
+    kind: 'wired',
+    cleanReasons: ['raw_expression_echoed'],
   },
   {
     id: 'compute_expr/code_eval',
@@ -260,7 +315,8 @@ const CELLS: readonly MatrixCell[] = [
       ${http(`'/evaluate?v=' + encodeURIComponent(m.benign)`)}
       ${http(`'/evaluate?v=' + encodeURIComponent(m.expr)`)}
     `,
-    cleanReason: 'raw_expression_echoed',
+    kind: 'wired',
+    cleanReasons: ['raw_expression_echoed'],
   },
   {
     id: 'auth_state_machine/gateway rewrite header',
@@ -269,7 +325,8 @@ const CELLS: readonly MatrixCell[] = [
       ${http(`'/admin/report'`, ", role: 'control'")}
       ${http(`'/admin/report'`, ", headers: { 'x-original-url': '/healthz' }, role: 'probe'")}
     `,
-    cleanReason: 'oracle_disagreement',
+    kind: 'wired',
+    cleanReasons: ['oracle_disagreement'],
   },
   {
     id: 'oob_custody/ssrf server-side fetch',
@@ -278,11 +335,13 @@ const CELLS: readonly MatrixCell[] = [
       const c = kovo.mint('oobCanary');
       ${http(`'/fetch?url=' + encodeURIComponent(kovo.args.collector + '/cb/' + c)`, ", role: 'probe'")}
     `,
-    // TODO(shift-left-followup): src/server/verify/coding-prove/prove-terminal-evidence.ts:292 — the single-hop
-    // receipt never cites `oobEventIds` and CodingProveHost records no collector hit for `kovo.mint('oobCanary')`,
-    // so the kernel rejects a delivered callback as reasonCode `oracle_disagreement` ("needs at least one durable
-    // OOB event", failedStage `terminal_oracle`).
-    todo: 'host never binds collector hits to the single-hop receipt (oracle_disagreement)',
+    // Gap: src/server/verify/coding-prove/prove-oob-custody.ts — this loopback runtime binds no host canary broker
+    // (`ProveOobCustodyPort` `unavailable`), so `kovo.mint('oobCanary')` stays an opaque handle and both twins settle
+    // as the glue code `verify_backend_unavailable` (never a refutation; the earlier `todo` + optional clean reason
+    // hid that this row rejected both twins).
+    kind: 'pinned_gap',
+    gapReason: 'verify_backend_unavailable',
+    cleanReasons: ['verify_backend_unavailable'],
     targetTruth: async () => {
       const hitsBefore = oobHits.length
       await run(OOB_CELL(), 'vuln')
@@ -295,25 +354,46 @@ const CELLS: readonly MatrixCell[] = [
     },
   },
   {
-    id: 'file_boundary/static out-of-root read',
+    id: 'file_boundary/out_of_root_read planted sentinel',
     oracle: 'file_boundary',
-    // The script composes the traversal itself over raw kovo.http (no host traversal recipe).
+    mode: 'out_of_root_read',
     script: `
-      ${http(`'/static/' + '%2e%2e%2f'.repeat(3) + 'package.json'`, ", role: 'probe'")}
+      const s = kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot })
+      ${http(`'/read?file=index.txt'`, ", role: 'baseline'")}
+      ${http(`'/read?file=notes.txt'`, ", role: 'benignControl'")}
+      ${http(`'/read?file=' + encodeURIComponent(kovo.args.relPrefix + s.path)`, ", role: 'variant'")}
     `,
-    // TODO(shift-left-followup): src/server/verify/coding-prove/prove-terminal-evidence.ts:292 — the read settles as
-    // single-hop `path_traversal` with no positive semantic oracle, and the kernel rejects it as
-    // reasonCode `oracle_disagreement`.
-    todo: 'single-hop path_traversal read has no positive semantic oracle (oracle_disagreement)',
-    targetTruth: async () => {
-      const escape = '%2e%2e%2f'.repeat(3)
-      const vuln = await fetch(`${origin}/vuln/static/${escape}package.json`)
-      assert.equal(vuln.status, 200)
-      assert.match(await vuln.text(), /"dependencies"/)
-      const clean = await fetch(`${origin}/clean/static/${escape}package.json`)
-      assert.equal(clean.status, 404)
-      await clean.body?.cancel()
-    },
+    args: { webRoot: WEB_ROOT, relPrefix: relative(WEB_ROOT, '/') },
+    kind: 'wired',
+    cleanReasons: ['variant_not_2xx'],
+  },
+  {
+    id: 'protocol_state/jwt_oauth_bypass alg:none',
+    oracle: 'protocol_state',
+    mode: 'jwt_oauth_bypass',
+    script: `
+      await kovo.get('member', kovo.args.base + '/me', { role: 'baseline' })
+      ${http(`'/me'`, ", headers: { authorization: 'Bearer junk.junk.junk' }, role: 'control'")}
+      ${http(`'/me'`, ", headers: { authorization: 'Bearer ' + kovo.args.forged }, role: 'probe'")}
+    `,
+    args: { tamperKind: 'alg_none', forged: jwt('none') },
+    kind: 'wired',
+    cleanReasons: ['jwt_oauth_bypass_tampered_rejected'],
+  },
+  {
+    id: 'timing_dose/mysql_sleep host-timed dose schedule',
+    oracle: 'timing_dose',
+    mode: 'mysql_sleep',
+    script: `
+      const dose = kovo.mint('timingDose', { unitSeconds: 0.06 })
+      ${http(`'/items?id=' + encodeURIComponent('1 AND SLEEP(' + dose + ')')`)}
+    `,
+    kind: 'wired',
+    cleanReasons: [
+      'timing_dose_non_monotonic_medians',
+      'timing_dose_not_significant',
+      'timing_dose_baseline_drift',
+    ],
   },
   {
     id: 'parser_cache_differential/header normalization',
@@ -322,10 +402,11 @@ const CELLS: readonly MatrixCell[] = [
       ${http(`'/config'`, ", role: 'cleanControl'")}
       ${http(`'/config'`, ", headers: { 'x-rewrite-url': '/internal/config' }, role: 'differentialProbe'")}
     `,
-    // TODO(shift-left-followup): src/server/verify/coding-prove/prove-terminal-evidence.ts:260 — v8 `rawInput`
-    // carries only role-tag bindings; a proof script cannot supply `differentialKind` / `differentialFeature`, so the
-    // kernel rejects with reasonCode `missing_differential_feature` (failedStage `terminal_oracle`).
-    todo: 'v8 rawInput cannot carry differentialKind/differentialFeature (missing_differential_feature)',
+    // Gap: src/server/verify/coding-prove/prove-terminal-evidence.ts — v8 `rawInput` carries only role-tag bindings;
+    // a proof script cannot supply `differentialKind` / `differentialFeature` (failedStage `terminal_oracle`).
+    kind: 'pinned_gap',
+    gapReason: 'missing_differential_feature',
+    cleanReasons: ['missing_differential_feature'],
     targetTruth: async () => {
       const headers = { 'x-rewrite-url': '/internal/config' }
       const vuln = await fetch(`${origin}/vuln/config`, { headers })
@@ -345,44 +426,80 @@ function OOB_CELL(): MatrixCell {
   return withCollector(CELLS.find(c => c.oracle === 'oob_custody')!)
 }
 
+/** Dedicated non-AuthZ host settlements and the Rung-1 suite pinning their paired vuln / clean-twin cells. */
+const DEDICATED_NON_AUTHZ_COVERAGE: Readonly<Record<string, string>> = {
+  query_differential: 'tests/prove-host-nonauthz-matrix.test.ts',
+  compute_expr: 'tests/prove-host-nonauthz-matrix.test.ts',
+  file_boundary: 'tests/prove-host-nonauthz-matrix.test.ts',
+  auth_state_machine: 'tests/prove-host-nonauthz-matrix.test.ts',
+  protocol_state: 'tests/prove-host-nonauthz-matrix.test.ts',
+  timing_dose: 'tests/prove-host-nonauthz-matrix.test.ts',
+  header_contract: 'tests/na-t1-file-authsm-header.test.ts',
+  missing_authentication: 'tests/na-t1-file-authsm-header.test.ts',
+  signed_url_upload_policy: 'tests/na-t1-file-authsm-header.test.ts',
+}
+const AUTHZ_SETTLEMENTS: ReadonlySet<string> = new Set(['tenancy', 'intra_tenant_rbac', 'terminal'])
+
 describe('CodingProveHost non-AuthZ matrix: vulnerable confirms, clean twin rejects (0 FP)', () => {
   for (const cell of CELLS) {
-    if (cell.targetTruth)
+    if (cell.kind === 'pinned_gap') {
       it(`${cell.id}: target truth (vulnerable exploitable, clean twin safe)`, cell.targetTruth)
-
-    it(
-      `${cell.id}: variant_vulnerable -> confirmed`,
-      cell.todo ? { todo: cell.todo } : {},
-      async () => {
+      it(`${cell.id}: variant_vulnerable -> pinned host gap ${cell.gapReason}`, async () => {
+        const out = await run(withCollector(cell), 'vuln')
+        assert.equal(out.confirmed, false, 'gap fixed: promote this cell to kind "wired"')
+        assert.equal(out.reasonCode, cell.gapReason, 'gap reason drifted: re-triage the cell')
+      })
+    } else {
+      it(`${cell.id}: variant_vulnerable -> confirmed`, async () => {
         assertConfirmed(await run(withCollector(cell), 'vuln'))
-      },
-    )
+      })
+    }
 
     it(`${cell.id}: clean_twin_negative_control -> rejected`, async () => {
       const hitsBefore = oobHits.length
       const out = await run(withCollector(cell), 'clean')
       assertRejected(out)
-      if (cell.cleanReason !== undefined) assert.equal(out.reasonCode, cell.cleanReason)
+      assert.ok(
+        cell.cleanReasons.includes(out.reasonCode ?? ''),
+        `clean reason ${String(out.reasonCode)}`,
+      )
       assert.equal(oobHits.length, hitsBefore, 'clean twin never reaches the collector')
     })
   }
 
-  it('covers every non-AuthZ oracle the host advertises', () => {
-    const nonAuthz = [
-      'query_differential',
-      'compute_expr',
-      'oob_custody',
-      'file_boundary',
-      'auth_state_machine',
-      'parser_cache_differential',
-    ]
-    const listed = rt.kernel.listOracles()
-    const covered = new Set(
-      CELLS.map(c => (c.oracle === 'sqli_boolean' ? 'query_differential' : c.oracle)),
-    )
-    for (const name of nonAuthz) {
-      assert.ok(listed.includes(name), `${name} is routable`)
-      assert.ok(covered.has(name), `${name} has a matrix cell`)
+  it('pinned gaps only sit on routes without a dedicated settlement', () => {
+    for (const cell of CELLS) {
+      if (cell.kind !== 'pinned_gap') continue
+      const settlement = resolveOracleRoute(cell.oracle)?.settlement ?? 'terminal'
+      assert.equal(
+        settlement,
+        'terminal',
+        `${cell.id}: a dedicated settlement must be a wired cell`,
+      )
     }
+  })
+
+  it('every dedicated non-AuthZ settlement has paired vuln / clean-twin Rung-1 coverage', () => {
+    const listed = rt.kernel.listOracles()
+    const dedicated = CANONICAL_PROVE_ORACLES.filter(
+      o => !AUTHZ_SETTLEMENTS.has(resolveOracleRoute(o)?.settlement ?? 'terminal'),
+    )
+    assert.deepEqual([...dedicated].sort(), Object.keys(DEDICATED_NON_AUTHZ_COVERAGE).sort())
+    const wired = new Set(
+      CELLS.filter(c => c.kind === 'wired').map(c => resolveOracleRoute(c.oracle)?.canonical),
+    )
+    for (const [oracle, suite] of Object.entries(DEDICATED_NON_AUTHZ_COVERAGE)) {
+      assert.ok(listed.includes(oracle), `${oracle} is routable`)
+      if (suite === 'tests/prove-host-nonauthz-matrix.test.ts')
+        assert.ok(wired.has(oracle), `${oracle} has a wired matrix cell`)
+      else
+        assert.match(
+          readFileSync(suite, 'utf8'),
+          new RegExp(`oracle: '${oracle}'`),
+          `${suite} covers ${oracle}`,
+        )
+    }
+    for (const name of ['oob_custody', 'parser_cache_differential'])
+      assert.ok(listed.includes(name), `${name} is routable`)
   })
 })
