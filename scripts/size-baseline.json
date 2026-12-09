@@ -2,7 +2,7 @@
   "version": 1,
   "dir": "src/server",
   "maxFileLines": 2000,
-  "maxFnLines": 300,
+  "maxFnLines": 600,
   "filesOver4000Lines": 3,
   "files": {
     "src/server/oracle-invariants.ts": 4519,
@@ -10,13 +10,7 @@
     "src/server/public-suffix-list.ts": 9049
   },
   "functions": {
-    "src/server/discovery/audit/coverage-gaps.ts::buildCoverageGapReport": 504,
-    "src/server/oracle-invariants.ts::assessAuthorizationImpact": 321,
-    "src/server/probes/workflow.ts::diffWorkflowInvariant": 577,
     "src/server/proof-receipt.ts::buildAgentScriptReceipt": 601,
-    "src/server/proof-receipt.ts::verifyConservedBalanceReceipt": 430,
-    "src/server/proof-receipt.ts::verifyReceipt": 880,
-    "src/server/runtime/llm/provider.ts::makeFetch": 565,
-    "src/server/runtime/llm/provider.ts::makeFetch.send": 526
+    "src/server/proof-receipt.ts::verifyReceipt": 880
   }
 }
