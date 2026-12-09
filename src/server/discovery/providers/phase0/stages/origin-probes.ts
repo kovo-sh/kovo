@@ -3,7 +3,7 @@
  */
 import { runBoundedPool } from '../../phase0-concurrency.ts'
 import type { Phase0OriginCtx, Phase0RunCtx } from '../context.ts'
-import { safeExtractHtmlInWorker } from '../declared-surface.ts'
+import { inspectHtmlInWorker, noteIncompleteInspection } from '../declared-surface.ts'
 import { CSRF_PARAM_RE, OBJECT_ID_PARAM_RE, normalizeDiscoveryTemplate } from '../js-harvest.ts'
 import {
   API_PLANE_PATH_RE,
@@ -112,8 +112,19 @@ export async function phase0OriginCandidateProbes(
       }
     }
     if (/<html\b|<input\b|<form\b/i.test(ex.body)) {
-      const parsed = await safeExtractHtmlInWorker(ex.body, origin, signal)
-      for (const inp of capCandidateFormInputs(parsed.inputs)) {
+      const inspection = await inspectHtmlInWorker(ex.body, origin, signal)
+      if (inspection.kind === 'incomplete') {
+        const reason = inspection.reason
+        noteIncompleteInspection(storage, runId, {
+          origin,
+          stage: 'candidate_html',
+          path: candidate,
+          reason,
+        })
+      }
+      const surface =
+        inspection.kind === 'inspected' ? inspection.value : { inputs: [], scripts: [] }
+      for (const inp of capCandidateFormInputs(surface.inputs)) {
         if (inp.type && NON_TEXT_INPUT_TYPE_RE.test(inp.type)) continue
         if (!isUsefulParamName(inp.name)) continue
         storage.upsertEndpointParam({
@@ -128,7 +139,7 @@ export async function phase0OriginCandidateProbes(
         dynamicParams.add(inp.name)
         run.paramsDiscovered += 1
       }
-      queuePageAssets(parsed.scripts, ex.body, candidate)
+      queuePageAssets(surface.scripts, ex.body, candidate)
     }
   }
   oc.probeDiscovered = probeDiscovered
@@ -300,13 +311,19 @@ export async function phase0OriginNavigation(
       runId,
       dynamicParams,
     })
-    // Link-only HTML pages load their own page chunks (App Router Server Actions); queue them for the deferred drain.
-    if (!isJson && ex.status < 400 && /html/i.test(ex.mediaType))
+    // Link-only HTML pages load their own scripts; queue them for the deferred drain.
+    if (!isJson && ex.status < 400 && /html/i.test(ex.mediaType)) {
+      const inspection = await inspectHtmlInWorker(ex.body, origin, signal)
+      if (inspection.kind === 'incomplete') {
+        const reason = inspection.reason
+        noteIncompleteInspection(storage, runId, { origin, stage: 'nav_html', path: bare, reason })
+      }
       queuePageAssets(
-        (await safeExtractHtmlInWorker(ex.body, origin, signal)).scripts,
+        inspection.kind === 'inspected' ? inspection.value.scripts : [],
         ex.body,
         bare,
       )
+    }
     if (!isJson || ex.status >= 400) continue
     const template = normalizeDiscoveryTemplate(bare)
     const baseTemplate = template.replace(/\/:[A-Za-z_][A-Za-z0-9_-]*$/, '')

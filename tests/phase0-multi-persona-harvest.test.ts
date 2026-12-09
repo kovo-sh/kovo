@@ -1,5 +1,6 @@
 /**
- * Phase-0 stratified multi-persona browser crawl, reserved browser harvest slice, and in-stream Next.js chunk pairing.
+ * Phase-0 stratified multi-persona browser crawl, reserved browser harvest slice, and wire-observed Next.js Server
+ * Action recording.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -10,6 +11,7 @@ import type {
   RequestBroker,
 } from '../src/server/boundary/transport/broker.ts'
 import type {
+  BrowserVisitRequest,
   BrowserVisitResult,
   ScopedBrowser,
 } from '../src/server/boundary/browser/scoped-browser.ts'
@@ -17,13 +19,11 @@ import {
   runAutorizeHarvest,
   type AutorizeHarvestPorts,
 } from '../src/server/discovery/explorer/autorize-harvester.ts'
-import { NextServerActionLedger } from '../src/server/discovery/nextjs-server-actions.ts'
 import { runPhase0Recon } from '../src/server/discovery/providers/phase0-recon.ts'
 import type {
   Phase0OriginCtx,
   Phase0RunCtx,
 } from '../src/server/discovery/providers/phase0/context.ts'
-import { fetchPageSeedAsPrimaryOwner } from '../src/server/discovery/providers/phase0/stages/origin-seed.ts'
 import { selectStratifiedCrawlPersonas } from '../src/server/persona-privilege.ts'
 import {
   browserHarvestSlice,
@@ -58,9 +58,6 @@ function rank(personas: readonly PersonaMeta[]) {
     },
   )
 }
-
-const chunkBody = (exportName: string): string =>
-  `let r=(0,a.createServerReference)("${ACTION_ID}",a.callServer,void 0,a.findSourceMapURL,"${exportName}");`
 
 describe('selectStratifiedCrawlPersonas', () => {
   test('keeps the primary owner, a same-tenant member, and a peer-tenant owner when a member exists', () => {
@@ -158,67 +155,6 @@ describe('reserved browser harvest slice', () => {
   })
 })
 
-describe('NextServerActionLedger.ingestChunkBody', () => {
-  test('pairs a dynamically loaded chunk action with the live authenticated page route', () => {
-    const ledger = new NextServerActionLedger()
-    const hints = ledger.ingestChunkBody(
-      `${ORIGIN}/_next/static/chunks/8812-0f3a.js`,
-      chunkBody('rotateApiKeyAction'),
-      '/settings/keys?tab=active',
-    )
-    assert.equal(hints.length, 1)
-    assert.equal(hints[0]!.actionId, ACTION_ID)
-    assert.equal(hints[0]!.exportName, 'rotateApiKeyAction')
-    assert.equal(hints[0]!.pageRoute, '/settings/keys')
-    assert.equal(hints[0]!.origin, ORIGIN)
-    assert.deepEqual(ledger.harvestCounts(), { 'autorize.harvest.next_actions_paired': 1 })
-    // Repeat (chunk, page) pairs and non-client-chunk URLs are ignored.
-    assert.equal(
-      ledger.ingestChunkBody(
-        `${ORIGIN}/_next/static/chunks/8812-0f3a.js`,
-        chunkBody('x'),
-        '/settings/keys',
-      ).length,
-      0,
-    )
-    assert.equal(
-      ledger.ingestChunkBody(
-        `${ORIGIN}/assets/app.js`,
-        chunkBody('rotateApiKeyAction'),
-        '/settings',
-      ).length,
-      0,
-    )
-    assert.equal(
-      ledger.ingestChunkBody('not a url', chunkBody('rotateApiKeyAction'), '/settings').length,
-      0,
-    )
-  })
-})
-
-describe('authenticated page-seed fetch', () => {
-  test('uses the primary owner persona first and falls back to the discovery persona when refused', async () => {
-    const calls: Array<string | undefined> = []
-    const status = new Map<string | undefined, number>([
-      ['org_a_owner', 403],
-      [undefined, 200],
-    ])
-    const oc = {
-      discoveryPersona: 'org_a_member',
-      safeGet: async (_path: string, opts?: { persona?: string }) => {
-        calls.push(opts?.persona)
-        return { status: status.get(opts?.persona) ?? 200 } as BrokerExchangeResult
-      },
-    } as unknown as Phase0OriginCtx
-    const ex = await fetchPageSeedAsPrimaryOwner(oc, 'org_a_owner', '/settings')
-    assert.deepEqual(calls, ['org_a_owner', undefined])
-    assert.equal(ex?.status, 200)
-    calls.length = 0
-    await fetchPageSeedAsPrimaryOwner(oc, undefined, '/settings')
-    assert.deepEqual(calls, [undefined])
-  })
-})
-
 function makeGrant(): Grant {
   const personas = new Map(
     PERSONAS.map(p => [
@@ -275,51 +211,65 @@ function exchange(
 }
 
 describe('Phase-0 multi-persona browser harvest end to end', () => {
-  test('heavy chunk origins still crawl owner, member and peer owner, seed page routes, and pair chunks in-stream', async t => {
+  test('heavy chunk origins still crawl owner, member and peer owner and record only wire-observed Next-Action ids', async t => {
     const chunkScripts = Array.from(
       { length: 160 },
       (_, i) => `<script src="/_next/static/chunks/c${i}-aa.js"></script>`,
     )
     const links = Array.from({ length: 40 }, (_, i) => `<a href="/section-${i}">s</a>`)
     const rootHtml = `<html><head>${chunkScripts.join('')}</head><body>${links.join('')}<a href="/settings">settings</a></body></html>`
-    const pageSeedPersonas: Array<string | undefined> = []
+    // An id that only appears inside a client chunk body: never on the wire, so it must never be recorded.
+    const CHUNK_ONLY_ID = 'cd'.repeat(20)
+    const chunkOnlyBody = `let r=(0,a.createServerReference)("${CHUNK_ONLY_ID}",a.callServer,void 0,a.findSourceMapURL,"chunkOnlyAction");`
     const broker = {
       async executeHttp(req: BrokerHttpRequest) {
         if (req.pathAndQuery === '/') return exchange(req, 200, 'text/html', rootHtml)
-        if (req.pathAndQuery === '/settings') {
-          pageSeedPersonas.push(req.persona)
-          return exchange(req, 200, 'text/html', '<html><body>settings</body></html>')
-        }
         if (req.pathAndQuery.includes('/_next/static/chunks/'))
-          return exchange(req, 200, 'application/javascript', 'self.x=1;')
+          return exchange(req, 200, 'application/javascript', chunkOnlyBody)
         return exchange(req, 404, 'text/plain', 'not found')
       },
     } as unknown as RequestBroker
 
     const visits: Array<{ path: string; persona: string | undefined }> = []
     const browser = {
-      async visitPage(req: {
-        origin: string
-        pathAndQuery: string
-        persona?: string
-      }): Promise<BrowserVisitResult> {
+      async visitPage(req: BrowserVisitRequest): Promise<BrowserVisitResult> {
         visits.push({ path: req.pathAndQuery, persona: req.persona })
-        const exchanges =
-          req.pathAndQuery === '/settings' && req.persona === 'org_a_owner'
-            ? [
-                exchange(
-                  {
-                    origin: ORIGIN,
-                    method: 'GET',
-                    pathAndQuery: '/_next/static/chunks/owner-billing-1f.js',
-                    persona: req.persona,
-                  },
-                  200,
-                  'application/javascript',
-                  chunkBody('updateBillingOwnerAction'),
-                ),
-              ]
-            : []
+        const ownerRoot = req.pathAndQuery === '/' && req.persona === 'org_a_owner'
+        if (ownerRoot) {
+          // The owner's page invokes a Server Action: `POST /settings` + `Next-Action: <id>` on the wire.
+          req.onCapturedFrame?.({
+            method: 'POST',
+            url: `${ORIGIN}/settings?tab=billing`,
+            origin: ORIGIN,
+            resourceType: 'fetch',
+            persona: req.persona ?? null,
+            requestHeaders: { 'next-action': ACTION_ID.toUpperCase() },
+            requestBody: '[]',
+            requestBodyTruncated: false,
+            status: 200,
+            mediaType: 'text/x-component',
+            responseHeaders: {},
+            responseBody: null,
+            responseBodyTruncated: false,
+            frameworkRpc: true,
+            capturedAt: new Date(0).toISOString(),
+          })
+        }
+        const exchanges = ownerRoot
+          ? [
+              exchange(
+                {
+                  origin: ORIGIN,
+                  method: 'GET',
+                  pathAndQuery: '/_next/static/chunks/owner-billing-1f.js',
+                  persona: req.persona,
+                },
+                200,
+                'application/javascript',
+                chunkOnlyBody,
+              ),
+            ]
+          : []
         return {
           origin: req.origin,
           pathAndQuery: req.pathAndQuery,
@@ -359,28 +309,22 @@ describe('Phase-0 multi-persona browser harvest end to end', () => {
     for (const handle of ['org_a_owner', 'org_a_member', 'org_b_owner']) {
       assert.ok(crawled.has(handle), `${handle} must be crawled`)
     }
-    assert.equal(
-      pageSeedPersonas[0],
-      'org_a_owner',
-      'App Router page seeds are fetched as the primary owner',
+    const actions = result.runtimeServerActions ?? []
+    assert.deepEqual(
+      actions.map(a => ({ actionId: a.actionId, pageRoute: a.pageRoute })),
+      [{ actionId: ACTION_ID, pageRoute: '/settings' }],
+      'only the wire-observed id is recorded, bound to the page route it was POSTed to',
     )
+    const endpoints = storage.listEndpoints(setup.runId)
     assert.ok(
-      visits.some(v => v.path === '/settings' && v.persona === 'org_a_owner'),
-      'visited App Router page seeds join the authenticated browser frontier',
+      endpoints.some(ep => ep.method === 'POST' && ep.pathTemplate === '/settings'),
+      'the observed invocation records POST <pageRoute>',
     )
-    const actions =
-      (
-        result as {
-          runtimeServerActions?: Array<{
-            actionId: string
-            pageRoute?: string
-            exportName?: string
-          }>
-        }
-      ).runtimeServerActions ?? []
-    const paired = actions.find(a => a.actionId === ACTION_ID)
-    assert.equal(paired?.pageRoute, '/settings')
-    assert.equal(paired?.exportName, 'updateBillingOwnerAction')
+    assert.equal(
+      endpoints.some(ep => ep.pathTemplate.startsWith('/_next/action/')),
+      false,
+      'no synthetic action endpoints',
+    )
   })
 })
 

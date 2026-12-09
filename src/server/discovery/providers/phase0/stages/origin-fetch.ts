@@ -11,7 +11,6 @@ import {
   isHtmlLikeResponse,
 } from '../origin-runtime.ts'
 import type { Phase0OriginCtx, Phase0RequestLane, Phase0RunCtx } from '../context.ts'
-import { enqueuePrioritizedJsChunk } from '../../../nextjs-server-actions.ts'
 import { extractAssetReferences, normalizeDiscoveryTemplate } from '../js-harvest.ts'
 import {
   bodyStructuralSignature,
@@ -218,9 +217,7 @@ export function phase0OriginQueues(run: Phase0RunCtx, oc: Phase0OriginCtx): void
     discoveredCandidatePaths,
     MAX_CANDIDATE_PATHS,
     jsQueue,
-    jsCursor,
     MAX_JS_QUEUE,
-    jsPageByScript,
     queueJsonDoc,
   } = oc
   // Queue a read-only route harvested from a route map, OpenAPI document, JS bundle or navigation
@@ -261,15 +258,12 @@ export function phase0OriginQueues(run: Phase0RunCtx, oc: Phase0OriginCtx): void
     if (!/\.(?:m?js|jsx|ts|tsx)(?:\?|$)/i.test(clean)) return
     if (jsQueue.includes(clean)) return
     oc.jsQueueObserved += 1
-    enqueuePrioritizedJsChunk(jsQueue, clean, jsCursor.i, MAX_JS_QUEUE)
+    if (jsQueue.length < MAX_JS_QUEUE) jsQueue.push(clean)
   }
   oc.queueJsChunk = queueJsChunk
-  /** Queue a page's scripts + JS assets attributed to `page` (first page wins for shared chunks). */
+  /** Queue a page's scripts + JS assets, resolved relative to `page`. */
   const queuePageAssets = (scripts: readonly string[], body: string, page: string) => {
-    for (const sc of scripts) {
-      queueJsChunk(sc, page)
-      if (!jsPageByScript.has(sc)) jsPageByScript.set(sc, page)
-    }
+    for (const sc of scripts) queueJsChunk(sc, page)
     for (const asset of extractAssetReferences(body))
       if (/\.json(?:$|[?#])/i.test(asset)) queueJsonDoc(asset)
       else queueJsChunk(asset, page)

@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto'
 import type { BrowserVisitResult } from '../../../../boundary/browser/scoped-browser-types.ts'
-import type { BrokerExchangeResult } from '../../../../boundary/transport/broker.ts'
 import { bodyStructuralSignature } from '../param-provenance.ts'
 import type { Phase0OriginCtx, Phase0RunCtx } from '../context.ts'
 import { resolveSpaCrawlMaxPages } from '../origin-runtime.ts'
@@ -11,11 +10,7 @@ import {
   type AutorizeHarvestPorts,
 } from '../../../explorer/autorize-harvester.ts'
 import type { EndpointRow } from '../../../../store.ts'
-import {
-  extractNextChunkMapUrls,
-  isNextClientChunkPath,
-  type NextServerActionHint,
-} from '../../../nextjs-server-actions.ts'
+import type { NextServerActionHint } from '../../../nextjs-server-actions.ts'
 import { classifyPersonaPrivilege } from '../../../../persona-privilege.ts'
 import { noteBrowserNextActionFrame } from './origin-browser-next-signals.ts'
 import { stratifiedCrawlPersonasFor, stratifiedPrimaryOwnerFor } from './origin-setup.ts'
@@ -65,7 +60,7 @@ export function releaseBrowserSlice(oc: Phase0OriginCtx): number {
   return slice
 }
 
-/** Concrete crawl frontier seeds: ledger-visited App Router pages, then this origin's JS router-table routes. */
+/** Concrete crawl frontier seeds: this origin's JS router-table routes. */
 export function phase0CrawlSeedPaths(
   run: Phase0RunCtx,
   oc: Phase0OriginCtx,
@@ -85,68 +80,19 @@ export function phase0CrawlSeedPaths(
       return
     out.add(path)
   }
-  for (const route of run.nextActionLedger.crawlSeedRoutes(oc.origin)) add(route)
   for (const route of run.runtimeSpaMap.values()) {
     if (!route.serviceOrigin || route.serviceOrigin === oc.origin) add(route.path)
   }
   return [...out]
 }
 
-/**
- * In-stream Next.js pairing for one browser exchange: a client chunk body binds its actions to the live page; an HTML
- * document queues its chunk URLs bound to that page for the post-crawl late JS drain.
- */
-export function phase0IngestCrawlExchange(
-  run: Phase0RunCtx,
-  oc: Phase0OriginCtx,
-  ex: BrokerExchangeResult,
-  pageRoute: string,
-): NextServerActionHint[] {
-  if (!ex.body || ex.status >= 400) return []
-  const page = pageRoute.split(/[?#]/, 1)[0] || '/'
-  if (isNextClientChunkPath(ex.pathAndQuery)) {
-    const hints = run.nextActionLedger.ingestChunkBody(
-      `${ex.origin}${ex.pathAndQuery}`,
-      ex.body,
-      page,
-    )
-    recordNextActionHints(run, oc, hints)
-    return hints
-  }
-  if (!/html/i.test(ex.mediaType)) return []
-  const noteCap = (category: string, cap: number, observed: number): void =>
-    run.noteTruncation(category, cap, observed, oc.origin)
-  for (const chunk of extractNextChunkMapUrls(ex.body, noteCap)) {
-    const clean = run.host.sanitizePathCandidate(chunk, `${oc.origin}${page}`)
-    oc.queueJsChunk(chunk, page)
-    for (const key of [chunk, clean])
-      if (key && !oc.jsPageByScript.has(key)) oc.jsPageByScript.set(key, page)
-  }
-  return []
-}
-
-/** Same-origin page route (`pathname`) of the document that loaded a JS chunk; `/` when unknown or cross-origin. */
-function chunkPageRoute(pageUrl: string, origin: string): string {
-  try {
-    const page = new URL(pageUrl, origin)
-    return page.origin === origin ? page.pathname || '/' : '/'
-  } catch {
-    return '/'
-  }
-}
-
-/** Synthetic action endpoint + `POST <pageRoute>` carrying the `Next-Action` header param (mirrors the JS pass). */
+/** Live `POST <pageRoute>` carrying the observed `Next-Action` header param (wire-observed only, never synthetic). */
 function recordNextActionHints(
   run: Phase0RunCtx,
   oc: Phase0OriginCtx,
   hints: readonly NextServerActionHint[],
 ): void {
-  const { capNextServerActions, capNextActionId } = run.host
-  for (const act of capNextServerActions(hints)) {
-    oc.recordEndpoint('POST', `/_next/action/${capNextActionId(act.actionId)}`, 'spa_crawl', {
-      framework: 'nextjs',
-      riskScore: 85,
-    })
+  for (const act of run.host.capNextServerActions(hints)) {
     if (!act.pageRoute) continue
     const ep = oc.recordEndpoint('POST', act.pageRoute, 'spa_crawl', {
       framework: 'nextjs',
@@ -245,7 +191,7 @@ export async function phase0OriginCrawl(run: Phase0RunCtx, oc: Phase0OriginCtx):
     phase0Visibility,
   } = oc
   // 2d-quater. Deferred JS drain: scripts queued after 2b (nav crawl / persona shells) are fetched now, bounded by the
-  // remaining chunk budget + nav overflow lane, so their Server Action ids are extracted instead of silently unfetched.
+  // remaining chunk budget + nav overflow lane, so their module / asset references are followed instead of silently unfetched.
   // The reserved browser harvest slice stays debited through this drain and is credited back only for the crawl.
   const lateDrain = async (lane: 'deferred' | 'post_crawl'): Promise<void> => {
     if (jsCursor.i >= jsQueue.length || maxJsChunks <= 0 || oc.originHalted || signal.aborted)
@@ -349,7 +295,6 @@ export async function phase0OriginCrawl(run: Phase0RunCtx, oc: Phase0OriginCtx):
               const reqPath = requests[i]?.pathAndQuery || '/'
               const pagePath = reqPath.split(/[?#]/, 1)[0] || '/'
               for (const ex of visit.exchanges ?? []) {
-                phase0IngestCrawlExchange(run, oc, ex, reqPath)
                 browserExchanges += 1
                 oc.originUsed += 1
                 run.requestsUsed += 1
@@ -404,7 +349,7 @@ export async function phase0OriginCrawl(run: Phase0RunCtx, oc: Phase0OriginCtx):
             {
               visitPages,
               onCapturedFrame: (frame, ctx) => {
-                // A live `Next-Action` invocation names the action id even when no chunk carried it.
+                // A live `Next-Action` invocation names the action id and the page route it was POSTed to.
                 const observed = noteBrowserNextActionFrame(run, oc, frame)
                 if (observed) recordNextActionHints(run, oc, [observed])
                 if (!params.capturedWireVault) return
@@ -426,14 +371,6 @@ export async function phase0OriginCrawl(run: Phase0RunCtx, oc: Phase0OriginCtx):
                   ...(frame.responseBody ? { responseBody: frame.responseBody } : {}),
                   personaLabel: frame.persona ?? ctx.persona ?? 'anon',
                 })
-              },
-              onJsChunk: chunk => {
-                const hints = run.nextActionLedger.ingestChunkBody(
-                  chunk.url,
-                  chunk.body,
-                  chunkPageRoute(chunk.pageUrl, origin),
-                )
-                recordNextActionHints(run, oc, hints)
               },
             },
           )

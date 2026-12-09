@@ -196,7 +196,6 @@ const capMergedGraphqlArgs = phase0ParseCeiling('merged_graphql_args')
 const capRecordedParams = phase0ParseCeiling('recorded_params')
 const capRootHtmlLinks = phase0ParseCeiling('root_html_links')
 const capNextServerActions = phase0ParseCeiling('next_server_actions')
-const capNextActionId = (s: string): string => s.slice(0, 40)
 const capUniqueJsonDocs = phase0ParseCeiling('unique_json_docs')
 const capJsonDocListItems = phase0ParseCeiling('json_doc_list_items')
 const capTemplateProtectedPaths = phase0ParseCeiling('template_protected_paths')
@@ -385,7 +384,7 @@ const PHASE0_HOST = Object.freeze({
   capCandidateJsonLinks, capCandidateTargets, capCfRayHeader, capEdgeAuthHeader, capFieldAttachTargets,
   capGraphqlRootArgs, capGraphqlSchemaFieldArgs, capGraphqlSchemaFields, capJsonDocListItems, capJsonLinkWalkItems,
   capLifecycleSubs, capMergedGraphqlArgs, capMergedSpaActions, capMergedSpaRoles, capNavCollectionIds, capNavQueue,
-  capNavSeedPaths, capNextActionId, capNextServerActions, capOpenApiDeclaredParams, capOpenApiRoles,
+  capNavSeedPaths, capNextServerActions, capOpenApiDeclaredParams, capOpenApiRoles,
   capOpenApiScopes, capOpenApiTags, capParamProbeNames, capPrivilegedSurfaceEvent,
   capQueryParamNames, capRecordedParams, capResultDynamicParams, capResultDynamicPaths,
   capRootHtmlLinks, capRuntimeGraphqlFields, capRuntimeOpenApiOps, capRuntimeSpaRoutes, capStatefulHtmlLinks,

@@ -96,9 +96,7 @@ export function phase0OriginOpen(run: Phase0RunCtx, oc: Phase0OriginCtx): boolea
   const jsQueue: string[] = []
   oc.jsQueue = jsQueue
   const jsCursor = { i: 0 }
-  oc.jsCursor = jsCursor // C9-A: declared before queueJsChunk so App Router page chunks can be inserted ahead of unprocessed vendor chunks
-  const jsPageByScript = new Map<string, string>()
-  oc.jsPageByScript = jsPageByScript
+  oc.jsCursor = jsCursor
   const discoveredCandidatePaths: string[] = []
   oc.discoveredCandidatePaths = discoveredCandidatePaths
   const discoveredTemplates: string[] = []
