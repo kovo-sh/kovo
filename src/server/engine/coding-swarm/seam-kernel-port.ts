@@ -47,10 +47,10 @@ import type {
 import { buildPersistedProveArtifact } from '../../verify/coding-prove/prove-artifact.ts'
 import {
   bindRecordedEvidence,
+  createProveHostKernel,
   NO_SESSION_JARS,
   type ProveEvidenceBinding,
 } from '../../verify/coding-prove/prove-host-ports.ts'
-import { createKernel } from '../../kernel/index.ts'
 import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-exchange-custody.ts'
 import { classifyKernelRejectCode } from '../../verify/leads/reject-lattice.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
@@ -221,7 +221,7 @@ export function createSeamKernelPort(
     personas,
     evidence: recording.evidence,
     // The port's one bound confirmation kernel; round session jars live in (and are released by) the run broker.
-    kernel: createKernel(),
+    kernel: createProveHostKernel(),
     endSession: NO_SESSION_JARS,
     ...(ledger ? { getRoleDenialWitnesses: filter => ledger.witnesses(filter) } : {}),
     onCounter: (name, delta) => st.bump(name, delta),

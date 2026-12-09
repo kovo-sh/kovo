@@ -6,6 +6,7 @@
  */
 import { assertNever } from '../../run-status.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
+import { createKernel, type BoundKernel } from '../../kernel/index.ts'
 import type { LiveDynamicDenialWitness } from '../inline/live-dynamic-role-premises.ts'
 import type { CodingProveHostOptions } from './prove-host.ts'
 
@@ -35,6 +36,12 @@ export function evidenceFactLog(evidence: ProveEvidenceBinding): HostFactLog | u
       return assertNever(evidence, 'ProveEvidenceBinding')
   }
 }
+
+/**
+ * The ONE confirmation kernel a composition root binds into its prove host. Engine / remediation roots may not
+ * value-import `kernel/**`, so they mint it here (verify layer) once per host and pass it explicitly.
+ */
+export const createProveHostKernel = (): BoundKernel => createKernel()
 
 /** Round-end disposal of a round-isolated `session` jar key (`explore:<n>`, `r1:<n>`, `r2:<n>`). */
 export type ProveSessionEnd = (session: string) => void

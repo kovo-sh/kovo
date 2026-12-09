@@ -11,12 +11,12 @@
  * own confirmation kernel, no live role-denial ledger (RBAC settles on the persisted role premise), and leaves session
  * jars to the broker's per-run state.
  */
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import type { HttpMethod } from '../../domain.ts'
 import type { Grant, RequestBroker } from '../boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../boundary/transport/broker-types.ts'
-import { HostFactLog } from '../host-fact-log.ts'
-import { createKernel } from '../kernel/index.ts'
+import type { HostFactLog } from '../host-fact-log.ts'
+import { createHostFactLog } from '../verify/compiler/trace-to-kernel.ts'
 import { classifyPersonaMetadata } from '../persona-privilege.ts'
 import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../core/ports/kovo-scan-runtime.ts'
 import type { Store } from '../store.ts'
@@ -28,6 +28,7 @@ import {
 import type { CodingProvePersonaInfo } from '../verify/coding-prove/prove-host.ts'
 import {
   bindRecordedEvidence,
+  createProveHostKernel,
   NO_ROLE_DENIAL_WITNESSES,
   NO_SESSION_JARS,
 } from '../verify/coding-prove/prove-host-ports.ts'
@@ -130,10 +131,7 @@ export function gate6ProveRetestDeps(input: {
 }): RetestProveScriptDeps {
   const personas = grantProvePersonas(input.grant)
   const tenants = new Map(personas.map(p => [p.id, p.tenant]))
-  const factLog = new HostFactLog({
-    signingKey: randomBytes(32).toString('hex'),
-    runId: input.runId,
-  })
+  const factLog = createHostFactLog()
   const scope = {
     runId: input.runId,
     ...(input.assignmentId ? { assignmentId: input.assignmentId } : {}),
@@ -149,7 +147,7 @@ export function gate6ProveRetestDeps(input: {
     allowedOrigins: [input.artifact.targetOrigin],
     evidence: recording.evidence,
     getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
-    kernel: createKernel(),
+    kernel: createProveHostKernel(),
     endSession: NO_SESSION_JARS,
     ...(input.onCounter ? { onCounter: input.onCounter } : {}),
   }
