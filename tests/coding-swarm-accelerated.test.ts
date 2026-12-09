@@ -1415,3 +1415,27 @@ test('engine: one tool-less triage call precedes every area worker; its ranking 
     undefined,
   )
 })
+
+test('triage: a full `METHOD /page#next-action:<id>` opId seeds as next_action and takes its model family rank', async () => {
+  const opId = 'POST /environments/env1/surveys#next-action:abc123'
+  const pathTemplate = '/environments/env1/surveys'
+  const f = fixture({
+    vault: [
+      { method: 'POST', pathTemplate, opId },
+      { method: 'GET', pathTemplate: '/api/v1/users/:id' },
+      { method: 'DELETE', pathTemplate: '/api/v1/users/:id' },
+    ],
+  })
+  const seeded = seedSurface(f.rt)
+  const action = seeded.packets.flatMap(p => p.ops).find(o => o.opId === opId)
+  assert.equal(action?.protocol, 'next_action', 'Server Action, not a REST page POST')
+  // The catalog family (`buildCompactRouteCatalog`) and the stratifier lookup share one key.
+  const family = extractRouteFamily(pathTemplate, opId)
+  assert.ok(family.endsWith('#next-action'), family)
+  const { call, prompts } = rankingCaller([family])
+  const ranked = await triageSeededSurface(f.rt, call, seeded)
+  assert.ok(prompts[0]!.includes(family), 'next-action family offered to the model')
+  assert.equal(ranked.familyPriorityRanks.get(family), 0)
+  const packet = ranked.packets.find(p => p.ops.some(o => o.opId === opId))!
+  assert.equal(packet.ops[0]!.opId, opId, 'model-ranked Server Action family heads its packet')
+})
