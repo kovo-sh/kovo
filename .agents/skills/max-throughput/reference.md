@@ -7,18 +7,20 @@ velocity primitives, and the 4-Track Cluster Saturation details.
 ## 1. Multi-Node Compute Pool Topology & Workload Routing
 
 Registry: `KOVO_COMPUTE_POOL` (JSON/comma list) → `~/.config/kovo/compute-pool.json` → 4-node default (`local` +
-`kovo-worker-1..3`, `scripts/lib/pool-profiles.mjs`). Remote nodes use Tailscale SSH with `BatchMode=yes`.
+`kovo-worker-1..3`, `scripts/lib/pool-profiles.mjs`). See [`pool-onboarding/SKILL.md`](../pool-onboarding/SKILL.md)
+for onboarding new nodes and credential custody. Remote nodes use Tailscale SSH with `BatchMode=yes`.
 `local` is the interactive desktop; `kovo-worker-1..2` are 96-core `/dev/kvm`/Docker nodes hosting 4+4 warm-farm
 targets (`~/.config/kovo/warm-farm-topology.json`: `appToNode`, `maxStandingContainers`); `kovo-worker-3` hosts
 warm-farm apps only when mapped. A node advertises `docker` only when `docker` is on PATH and its socket is writable.
 
-| Profile                                           | Runs on                                                   | Examples                                                                                                                                                                                      |
-| :------------------------------------------------ | :-------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Heavy containers / VMs / browsers                 | Remote pool                                               | `foundry/scripts/oss-dogfood-vm.sh --local-images --parallel-vms`, Docker BuildKit builds, Layer 2 smoke, `release-smoke-vm.sh`, Playwright UI E2E, `kovo-bench`, warm OSS + clean-twin farms |
-| Heavy test / fuzz / mutation compute              | Remote pool                                               | `scripts/worker-gate.sh` during bursts, 100k-case kernel property fuzzing, ablation sweeps                                                                                                    |
-| Overflow coding / Red-Blue / bug-hunt fleet       | Highest-headroom node (`coding-worker` requires `claude`) | git-bundle sync + `run-batch.mjs` on remote; branches pull back as bundles and merge locally via `merge-queue-daemon.mjs` / `merge-stream.sh`                                                 |
-| Continuous Shadow-CI Sentinel **(planned)**       | One remote node, always on                                | Post-push slow checks (Layer 1+2, `$0` cassettes, held-out suites); silent on green, alert on regressions                                                                                     |
-| Coordinator reasoning, merges, `main` ref updates | Local only                                                | `refs/notes/merge-gate` and main-ref guard live strictly on the operator host                                                                                                                 |
+| Profile                                               | Runs on                                                                | Examples                                                                                                                                                                                      |
+| :---------------------------------------------------- | :--------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Heavy containers / VMs / browsers                     | Remote pool                                                            | `foundry/scripts/oss-dogfood-vm.sh --local-images --parallel-vms`, Docker BuildKit builds, Layer 2 smoke, `release-smoke-vm.sh`, Playwright UI E2E, `kovo-bench`, warm OSS + clean-twin farms |
+| Heavy test / fuzz / mutation compute                  | Remote pool                                                            | `scripts/worker-gate.sh` during bursts, 100k-case kernel property fuzzing, ablation sweeps                                                                                                    |
+| Overflow coding / Red-Blue / bug-hunt fleet           | Highest-headroom node (Claude only; `coding-worker` requires `claude`) | git-bundle sync + `run-batch.mjs` on remote; branches pull back as bundles and merge locally via `merge-queue-daemon.mjs` / `merge-stream.sh`                                                 |
+| Codex (`sol`, `sol-fast`, `sol-6`, `sol-61`, `astra`) | Local only (auto-pinned even under `--pool auto\|remote`)              | Daybreak Blue hardware-key attestation requires local auth; `~/.codex/auth.json` is never placed on remote workers (mixed `--dag --pool remote` splits Codex into a sibling local plan)       |
+| Continuous Shadow-CI Sentinel **(planned)**           | One remote node, always on                                             | Post-push slow checks (Layer 1+2, `$0` cassettes, held-out suites); silent on green, alert on regressions                                                                                     |
+| Coordinator reasoning, merges, `main` ref updates     | Local only                                                             | `refs/notes/merge-gate` and main-ref guard live strictly on the operator host                                                                                                                 |
 
 Transport wrapper: `foundry/scripts/remote-lab-exec.sh --host <alias>` (`--check`, `--sync-repo`, `--run-oss`,
 `--run-bench`, `--dry-run`). Extend it rather than writing parallel SSH paths.
@@ -34,8 +36,8 @@ Transport wrapper: `foundry/scripts/remote-lab-exec.sh --host <alias>` (`--check
 
 ### Transport & Security Invariant (non-negotiable)
 
-- **Code in:** committed `HEAD` only via `git bundle` streamed over SSH stdin (no remote git credentials; untracked/ignored/secret files never leave host).
-- **Credentials in:** ephemeral over SSH stdin into remote `0600` file in `0700` `mktemp` dir, wiped by `trap … EXIT` (never in argv, env, logs, repos, or local shell vars; print profile names only).
+- **Code in:** committed `HEAD` only via `git bundle` streamed over SSH stdin (no remote git credentials; untracked/ignored/secret files never leave host). GitHub auth stays strictly local (`gh auth login` keyring helper `'!gh auth git-credential'`; legacy `~/.config/guardian-git/github.pat`, app vault `$KOVO_DATA_DIR/credentials/github.pat`, opt-in `~/.config/kovo-fixtures/github.pat`, and coordinator source keys in `~/.config/guardian-fixtures/` are never pushed — `scripts/kovo-pool-sync.mjs` structurally refuses `*.pat`, `github*`, and `~/.config/guardian-git`).
+- **Credentials in:** derived runtime provider keys (`$KOVO_DATA_DIR/credentials/<profile-id>`) sync via `scripts/kovo-pool-sync.mjs --with-creds` (base64 over SSH stdin into `0600` files) or ephemeral `0600` files in `0700` `mktemp` dirs wiped by `trap … EXIT` (never in argv, env, logs, repos, or local shell vars; print profile names only). `~/.codex/auth.json` never leaves `local`.
 - **Results out:** commits (as bundles) + secret-free JSON/SQLite (`scorecard.json`, `report.json`, `findings.json`, `kovo.sqlite`) into a `0700` dir outside git working trees. Strict host-alias validation (`ssh … -- <host>`).
 
 ## 2. The 5 Standing Velocity Primitives (Continuous AIMD Feeder)

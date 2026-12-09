@@ -39,7 +39,7 @@ node scripts/kovo-dispatch.mjs --stream "$SLUG" --prompt-file "$BRIEF" --mode re
 ```
 
 - **Activity-panel labels:** ALWAYS pass `--title "<= 8 plain words" --why "<= 15-word purpose"` (or per-job `"title"`/`"why"` in `--dag`).
-- **Codex CLI backend (`scripts/lib/dispatch-codex.mjs`):** `--model sol` (`sol-62`) = `gpt-6.2-sol` `ultrafast`; `sol-fast` = `gpt-6.2-sol` `fast`; `sol-6` = `gpt-6-sol` `fast` + `-c daybreak=true`; `sol-61` = `gpt-6.1-sol` `priority`; `astra` = `gpt-6.2-astra` `priority`; any `gpt-6.<n>-*` passes through on `priority`. Modes: `research` (`read-only`), `ops` (`workspace-write` + network), `implement` (`workspace-write` on `agents/<stream>`, host commits clean diff), **`review` rejected** (R3-05 Opus pin). Always runs **local** (`--pool remote` rejects codex); skips Claude quota gate; non-zero exit → next ladder tier. `--dry-run` prints `backend: "codex"`, `expectedModel`, `serviceTier`, `reasoningEffort`, `daybreak`, `codexArgv`.
+- **Codex CLI backend (`scripts/lib/dispatch-codex.mjs`):** `--model sol` (`sol-62`) = `gpt-6.2-sol` `ultrafast`; `sol-fast` = `gpt-6.2-sol` `fast`; `sol-6` = `gpt-6-sol` `fast` + `-c daybreak=true`; `sol-61` = `gpt-6.1-sol` `priority`; `astra` = `gpt-6.2-astra` `priority`; any `gpt-6.<n>-*` passes through on `priority`. Modes: `research` (`read-only`), `ops` (`workspace-write` + network), `implement` (`workspace-write` on `agents/<stream>`, host commits clean diff), **`review` rejected** (R3-05 Opus pin). Always pinned **local** (never remote pool nodes, even under `--pool auto|remote` — mixed `--dag --pool remote` splits Codex jobs into a sibling local plan because Daybreak Blue hardware-key attestation requires local auth and `~/.codex/auth.json` is never placed on workers); skips Claude quota gate; non-zero exit → next ladder tier (keep hardware-key / auth failures distinct from safety stops). `--dry-run` prints `backend: "codex"`, `expectedModel`, `serviceTier`, `reasoningEffort`, `daybreak`, `codexArgv`.
 - **Pool & flags:** `--dag` is canonical (`--batch` deprecated alias). `--pool auto` (default; `local` under CI / `KOVO_POOL_OFF=1`) | `local` | `remote`. Existing local `agents/<stream>` pins to `local` (resume in place). `--auto-merge` runs serialized `bash scripts/merge-stream.sh agents/<stream> --remote-gate auto` on exit `0` (kernel branches still stop at R3-05). `--dry-run` prints the full JSON plan without spawning.
 
 ## 2. Bridge Internals & Per-Worker Memory Caps (`scripts/dispatch-worker.mjs`)
@@ -79,7 +79,9 @@ Runs `opencode run -m opencode-go/deepseek-v4.1-flash --auto --archived` on the 
 ## 4. Cadence, Merge Train, Greening, Babysitter & Lease Recipes
 
 ```bash
-# Push main via keyring credential helper (never print/store tokens)
+# Push main via local keyring credential helper (never print/store tokens; legacy ~/.config/guardian-git/github.pat,
+# app vault $KOVO_DATA_DIR/credentials/github.pat, opt-in ~/.config/kovo-fixtures/github.pat, and
+# ~/.config/guardian-fixtures/*.key all stay local-only — see .agents/skills/pool-onboarding/SKILL.md)
 git -c credential.helper='!gh auth git-credential' push origin main
 
 # Batch merge train (multi-branch wave)
