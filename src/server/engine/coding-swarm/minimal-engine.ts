@@ -11,7 +11,10 @@
  * registered workload-scaled `resolveRunWorkerConcurrency`) spawns workers on host-claimed work items (Tier 0 -> 1 -> 2
  * obligations, gating source modules, the unsaturated discovery frontier); a worker's text-only reply yields to the
  * barrier, which appends its next item, parks it at `$0`, or settles the run (`host.stop.coverage_converged` /
- * `host.stop.blocked_fixed_point`). Without seeded coverage, areas come straight from the repo directory structure
+ * `host.stop.blocked_fixed_point`). Before any lane claims, one tool-less model call (`applyLlmRouteTriage`, shared with
+ * every swarm engine) ranks the open route families; the host gate then serves ranked families first, still behind its
+ * anti-pileup lease / attempt tallies (fail-soft: a failed triage keeps structural ordering). Without seeded coverage,
+ * areas come straight from the repo directory structure
  * (white-box), the broker-observed wire templates, or the in-scope seed origins, one area-leased worker per area, and
  * cross-area board leads enqueue new areas. Spend and wall-clock are bounded only by the operator budget
  * (`cfg.budgetUsd` vs `telemetry.spendUsd()`, optional `cfg.maxTurns`) through one shared turn gate + `AbortSignal`.
@@ -54,6 +57,7 @@ import {
 } from './coverage-yield.ts'
 import type { CoverageWorkItem } from '../../core/coverage/host-coverage-ledger.ts'
 import { extractRouteFamily } from '../../core/coverage/obligation-priority.ts'
+import { applyLlmRouteTriage, describeRouteTriage } from '../../core/coverage/llm-route-triage.ts'
 import { createSwarmRunLedger, runMinimalCodingWorker } from './worker-loop.ts'
 import type {
   MinimalSwarmRuntime,
@@ -67,6 +71,8 @@ const CODING_SWARM_MINIMAL_ID = 'coding-swarm-minimal'
 /** Board identity of the deterministic floor's kernel confirmations. */
 const FLOOR_WORKER_ID = 'floor'
 const FLOOR_AREA = 'deterministic-floor'
+/** Board identity of the host's 1-call model route-family triage diagnostic. */
+const ROUTE_TRIAGE_AREA = 'route-triage'
 
 /** Upstream status of an LLM provider outage the priority pool could not route around, else `null` (fatal). */
 function upstreamOutageStatus(error: unknown): number | null {
@@ -408,6 +414,12 @@ async function runCodingSwarmMinimal(
       if (areas !== null) counter('coverage.unseeded_area_fallback')
     }
     if (areas !== null) counter('areas.discovered', areas.length)
+    if (areas === null && coverage !== null && withinBudget()) {
+      // One tool-less model call ranks the open route families BEFORE any lane claims (claim priority after anti-pileup).
+      const triage = await applyLlmRouteTriage({ coverage, llm, counter })
+      if (triage !== null)
+        board.postFact(FLOOR_WORKER_ID, ROUTE_TRIAGE_AREA, describeRouteTriage(triage))
+    }
     const lane = areas === null && coverage !== null ? () => coverageLane(coverage) : areaLane
     const lanes = await Promise.allSettled(Array.from({ length: concurrency }, () => lane()))
     for (const l of lanes) if (l.status === 'rejected') failures.push(l.reason)

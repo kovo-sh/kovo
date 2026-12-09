@@ -555,3 +555,26 @@ describe('--resume-run snapshot falsifier', () => {
     assert.throws(() => HostCoverageLedger.hydrateFromSnapshot(badSat, p), /saturation/)
   })
 })
+
+describe('model route-family ranks are run-scoped ledger state', () => {
+  test('ranks are copied on install, order the frontier, stay out of snapshots, and clear on dispose', () => {
+    const ledger = newLedger([MEMBER])
+    ledger.seedRouteIr(ORIGIN, [route('POST', '/a'), route('POST', '/b'), route('POST', '/c')])
+    const families = () => ledger.frontier().pending.map(o => o.pathTemplate)
+    assert.deepEqual(families(), ['/a', '/b', '/c'])
+    const ranks = new Map([
+      ['/c', 0],
+      ['/b', 1],
+    ])
+    new HostCompletionGate(ledger).setFamilyPriorityRanks(ranks)
+    ranks.set('/a', -1) // the caller's map is not aliased
+    assert.deepEqual(families(), ['/c', '/b', '/a'])
+    const snap = JSON.stringify(ledger.exportSnapshot())
+    assert.ok(
+      !snap.includes('familyRanks'),
+      'the model ranking is never persisted into --resume-run',
+    )
+    ledger.dispose()
+    assert.equal(ledger.familyPriorityRanks.size, 0)
+  })
+})
