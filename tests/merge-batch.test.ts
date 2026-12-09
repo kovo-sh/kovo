@@ -461,7 +461,9 @@ describe('merge-batch landing guards (red main, build reuse, pool leases)', () =
       { action: 'wait', reason: 'no_eligible_node' },
     )
     const rcs = [mb.REMOTE_UNREACHABLE, 0]
-    const g2 = mb.makeDefaultGate(opts, { spawnSync: fb.spawnSync, runLogged: async () => rcs.shift() })
+    // Hermetic: stub the headless rescue so a live pool node on the gate host never steals the local fallback.
+    const noRescue = async () => ({ action: 'wait', reason: 'no_eligible_node', host: '', leaseId: '' })
+    const g2 = mb.makeDefaultGate(opts, { spawnSync: fb.spawnSync, runLogged: async () => rcs.shift(), headlessRescue: noRescue })
     const r2 = await g2({ baseSha, tipSha, label: 'lbl', hint: 'any' })
     assert.deepEqual([r2.ok, r2.host], [true, 'local'])
     assert.deepEqual(fb.released, ['L2'])

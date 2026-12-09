@@ -66,8 +66,12 @@ before(async () => {
         const url = String((JSON.parse(raw || '{}') as { url?: unknown }).url ?? '')
         imported = ''
         // Blocked twin never fetches; the others fetch any absolute URL server-side and keep the body for later.
-        if (mode !== 'blocked' && /^https?:\/\//.test(url))
+        if (mode !== 'blocked' && /^https?:\/\//.test(url)) {
+          // The kernel window is strictly after the probe send (ms clock); a loopback hop can land in the same ms.
+          const arrivedAt = Date.now()
+          while (Date.now() <= arrivedAt) await new Promise(resolve => setTimeout(resolve, 1))
           imported = await (await fetch(url, { signal: AbortSignal.timeout(2_000) })).text()
+        }
         res.writeHead(202)
         res.end()
       })()
