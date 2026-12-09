@@ -463,8 +463,10 @@
     "c23-fp-revocation-public-resource-anon-reads",
     "c23-fp-revocation-unwitnessed-event",
     "c23-fp-wire-leaves-malformed-nested-anon-control",
+    "c23-wire-envelope-multipart-smuggling-fp",
     "r305-c23-fp-conservation-burst-workload-not-serial-twin",
     "r305-c23-fp-cors-ambient-auth-preflighted-method",
+    "r305-c23-fp-multipart-disposition-param-smuggling",
     "r305-c23-fp-revocation-downgrade-control-other-principal",
     "r305-c23-fp-revocation-scoped-403-effect-decoy"
   ],

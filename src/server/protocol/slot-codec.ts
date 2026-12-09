@@ -27,12 +27,13 @@ import {
 } from './slot-codec-graphql.ts'
 import {
   buildHeaderSlots, buildJsonRpcBody, buildJsonSubtree, buildMultipartBody, buildTrpcPayloadNode, cloneJsonTree,
-  decodeComponentSafe, decodeMultipartFraming, decodeTrpcFraming, detectJsonRpcFormat, detectTrpcFormat, extractMultipartBoundary,
+  decodeComponentSafe, decodeMultipartFraming, decodeTrpcFraming, detectJsonRpcFormat, detectTrpcFormat,
   getJsonAtPath, isImmutableProtocolControlSlot, isMutableHeaderSlot, isPlainObj, MAX_SLOT_BODY_BYTES,
   normalizeHeaderNameSet, normalizeSlotPath, occurrenceSlotPath, parseJsonSafe, patchMultipartFraming, patchQueryEntry,
   projectBatchToEnvelopeInput, registerGroup, registerLeaf, resolveSlotPath, serializeMultipartEnvelope, writeJsonSlot,
   type JsonSlotWriteMode,
 } from './slot-codec-framings.ts'
+import { multipartBoundaryOf } from './codecs/rest.ts'
 
 export type WireEnvelopeFormat =
   | 'json'
@@ -242,7 +243,8 @@ function splitLastSegment(slotPath: string): { parent: string; key: string } | n
 function detectFormat(input: WireEnvelopeInput, pathOnly: string, queryEntries: readonly RawKeyValueEntry[]): WireEnvelopeFormat {
   const ct = (headerCI(input.headers, 'content-type') ?? '').toLowerCase()
   const hasNextAction = Boolean(headerCI(input.headers, 'next-action')?.trim()) || input.transport === 'next-action'
-  const isMultipart = ct.includes('multipart/form-data') || (!ct && Boolean(input.body?.trimStart().startsWith('--')) && extractMultipartBoundary(ct, input.body) !== null)
+  const isMultipart = ct.includes('multipart/form-data')
+    || (!ct && Boolean(input.body?.trimStart().startsWith('--')) && multipartBoundaryOf(ct, input.body) !== null)
 
   if (hasNextAction) {
     return isMultipart ? 'next-flight-multipart' : 'next-flight-array'
