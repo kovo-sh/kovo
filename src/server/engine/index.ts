@@ -11,6 +11,7 @@ import type { MissingRoleGuardLead } from '../discovery/audit/policy-model-extra
 import { attestSiblingRolePremise } from '../discovery/audit/sibling-role-attestation.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
 import type { PersistedProveArtifact } from '../verify/coding-prove/prove-artifact.ts'
+import type { ProveOobCustodyPort } from '../verify/coding-prove/prove-host-ports.ts'
 import type { LeadRejectionTap } from '../verify/leads/rejection-tap.ts'
 import type { LiveRoleDenialLedger } from './live-role-denial-ledger.ts'
 import type { NamedSecret } from '../redact.ts'
@@ -285,6 +286,8 @@ export interface V9Option7ExecutionSeam {
     readonly leadTap?: LeadRejectionTap | null
     /** Store a host-confirmed proof script as its finding's Gate-6 retest artifact (`finding_prove_artifacts`). */
     readonly persistProveArtifact?: ((findingId: string, artifact: PersistedProveArtifact) => void) | null
+    /** The run's canary broker as the coding prove host's OOB custody (`bindBrokerOobCustody`). */
+    readonly oobCustody?: ProveOobCustodyPort | null
   }
   readonly deadlineMs?: number
   readonly maxDurationMs?: number

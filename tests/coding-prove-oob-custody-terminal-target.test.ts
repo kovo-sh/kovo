@@ -1,0 +1,344 @@
+/**
+ * Rung-1 loopback (< 5s): `coding-prove` host OOB custody, single-hop receipt target selection, builtin wrapper-prefix
+ * interception and the RBAC missing-premise witness-count diagnostic.
+ *
+ *   (a) `kovo.mint('oobCanary')` substitutes to a REAL loopback broker callback URL; a vulnerable 127.0.0.1 target that
+ *       fetches it (and echoes the per-token readback secret) confirms `oob_custody` with the host-recorded OOB event
+ *       cited on the receipt, while a clean twin that never fetches and a blind fetcher both reject (0 FP).
+ *   (b) a `single_hop` round with `setup` + `probe` + trailing `control` targets the probe exchange, and auxiliary tags
+ *       never ride the transcript's default `probe` arm.
+ *   (c) `timeout 120 kovo-run --help` (and stacked `env` / `timeout -k`) parses as the host builtin.
+ *   (d) `missing_role_restriction_premise` surfaces `denialWitnessCount=0`.
+ */
+import assert from 'node:assert/strict'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { after, before, describe, it } from 'node:test'
+import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
+import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/builtin-command-parser.ts'
+import type { HostFactLog } from '../src/server/host-fact-log.ts'
+import { createKernel } from '../src/server/kernel/index.ts'
+import '../src/server/storage/oob-relay.ts'
+import type { TerminalOraclePointerRef } from '../src/server/terminal-oracle-registry.ts'
+import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
+import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'
+import {
+  bindRecordedEvidence,
+  createProveHostFactLog,
+  createProveHostKernel,
+  NO_SESSION_JARS,
+} from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { bindBrokerOobCustody } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+import {
+  settleTerminalOracle,
+  type TerminalEvidenceExchange,
+} from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
+import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+
+type TargetMode = 'vulnerable' | 'clean' | 'blind'
+
+const PERSONAS = [{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true }] as const
+
+const OOB_SCRIPT = `
+  const live = kovo.mint('oobCanary')
+  const inert = kovo.mint('oobCanary', { carrier: 'inert' })
+  await kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: inert }, role: 'control' })
+  await kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: live }, role: 'probe' })
+`
+
+let broker: CanaryBroker
+let target: Server
+let targetOrigin = ''
+let mode: TargetMode = 'vulnerable'
+
+before(async () => {
+  broker = new CanaryBroker()
+  await broker.startListener({ host: '127.0.0.1', port: 0 })
+  target = createServer((req, res) => {
+    let raw = ''
+    req.on('data', c => (raw += c))
+    req.on('end', () => {
+      void (async () => {
+        const url = String((JSON.parse(raw || '{}') as { url?: unknown }).url ?? '')
+        let fetched = ''
+        // The vulnerable / blind targets fetch any absolute URL server-side; the clean twin never does.
+        if (mode !== 'clean' && /^https?:\/\//.test(url)) {
+          fetched = await (await fetch(url, { signal: AbortSignal.timeout(2_000) })).text()
+        }
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ ok: true, ...(mode === 'vulnerable' ? { preview: fetched } : {}) }))
+      })()
+    })
+  })
+  await new Promise<void>(resolve => target.listen(0, '127.0.0.1', resolve))
+  targetOrigin = `http://127.0.0.1:${(target.address() as AddressInfo).port}`
+})
+
+after(async () => {
+  await new Promise<void>(resolve => target.close(() => resolve()))
+  await broker.stopListener()
+  broker.closeOob()
+})
+
+/** Single-hop loopback send recording every hop into `factLog` (seam transport parity). */
+function loopbackSend(factLog: HostFactLog, runId: string): CodingProveHostOptions['send'] {
+  let seq = 0
+  return async (persona: string, req: RuntimeHttpRequest, signal: AbortSignal) => {
+    const url = new URL(req.url)
+    const startedAt = Date.now()
+    const res = await fetch(url, {
+      method: req.method,
+      ...(req.headers ? { headers: { ...req.headers } } : {}),
+      ...(req.body !== undefined ? { body: req.body } : {}),
+      redirect: 'manual',
+      signal,
+    })
+    const body = await res.text()
+    const respHeaders = Object.fromEntries(res.headers.entries())
+    const exchangeId = `${runId}:x${++seq}`
+    const brokerReq = {
+      origin: url.origin,
+      method: req.method.toUpperCase(),
+      pathAndQuery: `${url.pathname}${url.search}`,
+      headers: { ...(req.headers ?? {}) },
+      ...(req.body !== undefined ? { body: req.body } : {}),
+    }
+    factLog.recordBrokerExchange(
+      exchangeId,
+      brokerReq as never,
+      {
+        ...brokerReq,
+        status: res.status,
+        reqHeaders: brokerReq.headers,
+        respHeaders,
+        body,
+        bodyPreview: body,
+        durationMs: Date.now() - startedAt,
+      } as never,
+      { actorTenant: persona === 'anonymous' ? null : 't-a', startedAt },
+    )
+    return { status: res.status, headers: { ...respHeaders, 'x-kovo-exchange-id': exchangeId }, body }
+  }
+}
+
+/** The real broker port; `drainMs` narrows the host drain window (a silent target otherwise waits it out in full). */
+function brokerPort(runId: string, drainMs?: number): CodingProveHostOptions['oobCustody'] {
+  const port = bindBrokerOobCustody(broker, runId, targetOrigin)
+  if (port.kind !== 'bound' || drainMs === undefined) return port
+  return {
+    ...port,
+    drainOobEvents: (tokens, bound) =>
+      port.drainOobEvents(tokens, { ...bound, deadlineMs: Math.min(bound.deadlineMs, Date.now() + drainMs) }),
+  }
+}
+
+async function proveOob(runId: string, targetMode: TargetMode, drainMs?: number) {
+  mode = targetMode
+  const factLog = createProveHostFactLog()
+  const recording = bindRecordedEvidence(factLog, loopbackSend(factLog, runId))
+  const host = createCodingProveHost({
+    runId,
+    targetOrigin,
+    personas: [...PERSONAS],
+    send: recording.send,
+    evidence: recording.evidence,
+    kernel: createProveHostKernel(),
+    endSession: NO_SESSION_JARS,
+    oobCustody: brokerPort(runId, drainMs),
+  })
+  const outcome = await host.runProofScript({ oracle: 'oob_custody', script: OOB_SCRIPT })
+  return { outcome, factLog }
+}
+
+describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
+  it('mints a routable loopback broker callback URL (and a bare inert token)', async () => {
+    const port = bindBrokerOobCustody(broker, 'oob-mint-shape', targetOrigin)
+    assert.equal(port.kind, 'bound')
+    const live = port.mintOobCallback('live')
+    const inert = port.mintOobCallback('inert')
+    assert.match(live.value, /^http:\/\/127\.0\.0\.1:\d+\/r\/kovo-canary-[0-9a-f]{24}$/)
+    assert.ok(live.value.endsWith(live.token))
+    assert.equal(inert.value, inert.token)
+    assert.equal((await fetch(live.value)).status, 200, 'the minted URL is a live broker route')
+  })
+
+  it('a vulnerable fetcher confirms oob_custody with host-recorded oobEventIds on the receipt', async () => {
+    const { outcome, factLog } = await proveOob('oob-vuln', 'vulnerable')
+    assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
+    const round = (outcome.receipt?.['round2'] ?? outcome.receipt?.['round1']) as Record<string, unknown>
+    const ids = round['oobEventIds'] as string[]
+    assert.equal(ids.length, 1)
+    const event = factLog.listOobEvents().find(e => e.id === ids[0])
+    assert.ok(event?.delivered, 'the cited OOB event is the host-recorded broker callback')
+  })
+
+  it('a clean twin that never fetches rejects (0 FP) and records no OOB event', async () => {
+    const { outcome, factLog } = await proveOob('oob-clean', 'clean', 150)
+    assert.equal(outcome.confirmed, false)
+    assert.equal(outcome.reasonCode, 'oob_no_hit')
+    assert.equal(factLog.listOobEvents().length, 0)
+  })
+
+  it('a blind fetcher (callback, no readback echo) rejects as a by-design webhook shape', async () => {
+    const { outcome, factLog } = await proveOob('oob-blind', 'blind')
+    assert.equal(outcome.confirmed, false)
+    assert.equal(outcome.reasonCode, 'oob_external_blind_webhook_only')
+    assert.equal(factLog.listOobEvents().length, 0)
+  })
+
+  it('an unavailable broker settles glue verify_backend_unavailable, never a refutation', async () => {
+    const host = createCodingProveHost({
+      ...proveHostTestPorts(),
+      runId: 'oob-unbound',
+      targetOrigin,
+      personas: [...PERSONAS],
+      send: async () => ({ status: 200, headers: {}, body: '{}' }),
+    })
+    const outcome = await host.runProofScript({ oracle: 'oob_custody', script: OOB_SCRIPT })
+    assert.equal(outcome.confirmed, false)
+    assert.equal(outcome.reasonCode, 'verify_backend_unavailable')
+  })
+})
+
+const ORIGIN = 'http://127.0.0.1:9'
+const ex = (
+  exchangeId: string,
+  method: string,
+  pathAndQuery: string,
+  status: number,
+  roleTag?: string,
+): TerminalEvidenceExchange => ({
+  exchangeId,
+  origin: ORIGIN,
+  method,
+  pathAndQuery,
+  status,
+  actorPersona: 'alice',
+  actorRole: 'member',
+  roleTag,
+})
+
+function spyKernel() {
+  const calls: TerminalOraclePointerRef[] = []
+  const real = createKernel()
+  const kernel = {
+    ...real,
+    evaluateTerminalOracle: (_fl: HostFactLog, ref: TerminalOraclePointerRef) => {
+      calls.push(ref)
+      return { confirmed: false, kind: ref.kind, familyOrRule: 'spy', reason: 'spy_rejected' }
+    },
+  } as typeof real
+  return { kernel, calls }
+}
+
+describe('(b) single-hop receipt target + auxiliary tag arms', () => {
+  const settle = (exchanges: readonly TerminalEvidenceExchange[]) => {
+    const { kernel, calls } = spyKernel()
+    const ids = new Set(exchanges.map(e => e.exchangeId))
+    const factLog = { getExchange: (id: string) => (ids.has(id) ? { exchangeId: id } : undefined) }
+    const res = settleTerminalOracle(
+      {
+        kernel,
+        evidence: { kind: 'recorded', factLog: factLog as never, recordedIds: ids },
+        runId: 'r',
+        kernelVulnClassOf: () => 'path_traversal',
+      },
+      { oracle: 'file_boundary' },
+      exchanges,
+      undefined,
+    )
+    const ref = calls[0]
+    return { res, ref: ref?.kind === 'single_hop' ? ref : undefined }
+  }
+
+  it('setup + probe + trailing control targets the probe; setup / control never ride the probe arm', () => {
+    const { ref } = settle([
+      ex('s1', 'POST', '/api/files', 201, 'setup'),
+      ex('p1', 'GET', '/api/files/download?name=..%2f..%2fsentinel', 200, 'probe'),
+      ex('c1', 'GET', '/api/files/download?name=..%2f..%2fsentinel', 403, 'control'),
+    ])
+    assert.ok(ref)
+    const receipt = ref.receipt as { target: { method: string; pathAndQuery: string } }
+    assert.deepEqual(receipt.target.method, 'GET')
+    assert.equal(receipt.target.pathAndQuery, '/api/files/download?name=..%2f..%2fsentinel')
+    assert.equal(ref.armOverrides?.get('s1'), 'setup')
+    assert.equal(ref.armOverrides?.get('p1'), 'probe')
+    assert.equal(ref.armOverrides?.get('c1'), 'control')
+  })
+
+  it('without a probe tag the last non-control, non-auxiliary exchange is the target', () => {
+    const { ref } = settle([
+      ex('v1', 'POST', '/api/docs', 201, 'victimSetup'),
+      ex('x1', 'GET', '/api/docs/1/raw', 200),
+      ex('a1', 'GET', '/api/docs', 200, 'afterRead'),
+      ex('k1', 'DELETE', '/api/docs/1', 204, 'cleanup'),
+      ex('c1', 'GET', '/api/docs/1/raw', 401, 'control'),
+    ])
+    assert.ok(ref)
+    assert.equal((ref.receipt as { target: { pathAndQuery: string } }).target.pathAndQuery, '/api/docs/1/raw')
+    assert.equal(ref.armOverrides?.get('v1'), 'setup')
+    assert.equal(ref.armOverrides?.get('a1'), 'setup')
+    assert.equal(ref.armOverrides?.get('k1'), 'cleanup')
+  })
+
+  it('an all-control round never targets a control exchange (no kernel call)', () => {
+    const { res, ref } = settle([ex('c1', 'GET', '/api/me', 403, 'control')])
+    assert.equal(ref, undefined)
+    assert.equal(res.confirmed, false)
+    assert.equal(res.failedStage, 'missing_probe_exchange')
+  })
+})
+
+describe('(c) shell wrapper prefixes before a host builtin', () => {
+  for (const command of [
+    'timeout 120 kovo-run --help',
+    'timeout -k 5 120s kovo-run --help',
+    'timeout --signal=KILL 2m env FOO=1 BAR=2 kovo-run --help',
+    'env FOO=1 timeout 120 kovo-run --help',
+  ]) {
+    it(`"${command}" is intercepted as the kovo-run host builtin`, () => {
+      const parsed = parseCodingSwarmCommand(command, undefined, 'execute')
+      assert.equal(parsed.kind, 'builtin')
+      assert.ok(parsed.kind === 'builtin')
+      assert.equal(parsed.builtin, 'kovo-run')
+      assert.deepEqual(parsed.argv, ['--help'])
+    })
+  }
+
+  it('a wrapped non-builtin stays a shell command; a malformed timeout prefix is not peeled', () => {
+    assert.equal(parseCodingSwarmCommand('timeout 120 ls -la', undefined, 'execute').kind, 'shell')
+    assert.equal(parseCodingSwarmCommand('timeout kovo-run --help', undefined, 'execute').kind, 'shell')
+  })
+
+  it('a wrapped builtin keeps the chaining refusal', () => {
+    const parsed = parseCodingSwarmCommand('timeout 120 kovo-run --help && ls', undefined, 'execute')
+    assert.equal(parsed.kind, 'error')
+  })
+})
+
+describe('(d) RBAC missing-premise diagnostic', () => {
+  it('missing_role_restriction_premise surfaces denialWitnessCount=0', async () => {
+    const host = createCodingProveHost({
+      ...proveHostTestPorts(),
+      runId: 'rbac-flat',
+      targetOrigin: ORIGIN,
+      personas: [
+        { id: 'owner1', tenant: 't-a', role: 'owner', authenticated: true },
+        { id: 'member1', tenant: 't-a', role: 'member', authenticated: true },
+      ],
+      getRoleDenialWitnesses: () => [],
+      send: async () => ({ status: 200, headers: {}, body: '{"ok":true}' }),
+    })
+    const outcome = await host.runProofScript({
+      oracle: 'intra_tenant_rbac',
+      script: `
+        await kovo.http('owner1', { method: 'POST', url: '/api/settings', json: { a: 1 }, role: 'privilegedControl' })
+        await kovo.http('member1', { method: 'POST', url: '/api/settings', json: { a: 1 }, role: 'probe' })
+      `,
+    })
+    assert.equal(outcome.confirmed, false)
+    assert.equal(outcome.reasonCode, 'missing_role_restriction_premise')
+    assert.match(outcome.hint ?? '', /denialWitnessCount=0\b/)
+  })
+})

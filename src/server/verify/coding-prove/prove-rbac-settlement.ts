@@ -94,6 +94,23 @@ export interface ProveRbacSettlementResult {
   readonly receipt?: Readonly<Record<string, unknown>> | undefined
 }
 
+const MISSING_ROLE_PREMISE_CODE = 'missing_role_restriction_premise'
+
+/**
+ * `missing_role_restriction_premise` diagnostic with the host-recorded denial witness count for the probe's origin +
+ * tenant. `denialWitnessCount=0` means no persona pair was ever seen split (one 2xx, one denied) on this tenant's
+ * endpoints, e.g. personas holding equal privilege: no role premise can be derived from live traffic, so retrying the
+ * same probe cannot confirm.
+ */
+function missingPremiseHint(reason: string, denialWitnessCount: number): string {
+  const head = `${reason} denialWitnessCount=${denialWitnessCount}.`
+  return denialWitnessCount > 0
+    ? head
+    : `${head} No host-recorded same-tenant denial witness exists (no persona was ever denied where another ` +
+        'succeeded), so the personas show no live privilege split; pass a declared rolePremise or pursue a ' +
+        'different oracle instead of retrying this probe.'
+}
+
 export async function settleProveIntraTenantRbac(
   deps: ProveRbacSettlementDeps,
   exchanges: RecordedProveExchange[],
@@ -145,8 +162,12 @@ export async function settleProveIntraTenantRbac(
   let premise: IntraTenantRolePremise | null =
     (input.rolePremise as IntraTenantRolePremise | null | undefined) ?? null
   const extraTranscript: IntraTenantRbacExchange[] = []
+  // Host-recorded same-tenant denial witnesses consulted for the premise (surfaced on a missing-premise rejection).
+  let denialWitnessCount = 0
 
   if (!premise && deps.getRoleDenialWitnesses && tenant) {
+    const witnesses = deps.getRoleDenialWitnesses({ origin: probe.origin, tenant })
+    denialWitnessCount = witnesses.length
     const resolved = resolveLiveDynamicRolePremise({
       probe: toRbacExchange(probe),
       probeReq: decodeProtocolRequest({
@@ -158,7 +179,7 @@ export async function settleProveIntraTenantRbac(
         body: probe.requestJson ?? probe.requestBody,
       }),
       allExchanges: exchanges.map(ex => toRbacExchange(ex)),
-      witnesses: deps.getRoleDenialWitnesses({ origin: probe.origin, tenant }),
+      witnesses,
       // Relative rank against the probe persona: 1 iff the privilege order says this persona outranks it.
       roleOf: p => {
         if (!p) return undefined
@@ -223,7 +244,10 @@ export async function settleProveIntraTenantRbac(
       pathTemplate: resolvedPath,
       failedStage: code,
       reasonCode: code,
-      hint: verdict.reason,
+      hint:
+        code === MISSING_ROLE_PREMISE_CODE
+          ? missingPremiseHint(verdict.reason, denialWitnessCount)
+          : verdict.reason,
     }
   }
   return {

@@ -304,6 +304,49 @@ function readOnlyPipeArgv(words: readonly string[]): readonly [string, ...string
     : [head, ...options, filter]
 }
 
+/** `timeout` options that take no operand / one operand (GNU coreutils grammar). */
+const TIMEOUT_FLAGS: ReadonlySet<string> = new Set(['--preserve-status', '--foreground', '-v', '--verbose'])
+const TIMEOUT_OPERAND_FLAGS: ReadonlySet<string> = new Set(['-k', '-s'])
+const TIMEOUT_INLINE_OPTION = /^(?:--kill-after=|--signal=|-k\S|-s\S)/
+const TIMEOUT_DURATION = /^\d+(?:\.\d+)?[smhd]?$/
+const ENV_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
+
+/** Words after one `timeout [opts] DURATION` prefix, or `null` when `words` does not start with a well-formed one. */
+function afterTimeoutPrefix(words: readonly string[]): readonly string[] | null {
+  let i = 1
+  while (i < words.length) {
+    const w = words[i]!
+    if (TIMEOUT_FLAGS.has(w) || TIMEOUT_INLINE_OPTION.test(w)) i += 1
+    else if (TIMEOUT_OPERAND_FLAGS.has(w)) i += 2
+    else break
+  }
+  const duration = words[i]
+  return duration !== undefined && TIMEOUT_DURATION.test(duration) ? words.slice(i + 1) : null
+}
+
+/**
+ * Peel shell wrapper prefixes (`timeout [-k D] [-s SIG] D`, `env [KEY=VAL ...]`, stacked in any order) off a command
+ * segment's words. A host builtin is served host-side under the host's own deadline and environment, so a wrapper
+ * in front of it is inert there; without peeling, `timeout 120 kovo-run ...` reaches the sandbox shell (`exit=127`).
+ * Words that are not a well-formed wrapper prefix are returned unchanged.
+ */
+function unwrapCommandPrefix(words: readonly string[]): readonly string[] {
+  let cur = words
+  for (;;) {
+    if (cur[0] === 'timeout') {
+      const rest = afterTimeoutPrefix(cur)
+      if (rest === null) return cur
+      cur = rest
+    } else if (cur[0] === 'env') {
+      let i = 1
+      while (i < cur.length && ENV_ASSIGNMENT.test(cur[i]!)) i += 1
+      cur = cur.slice(i)
+    } else {
+      return cur
+    }
+  }
+}
+
 /** Index of the closing `"` (honouring backslash escapes), or -1. */
 function closingDoubleQuote(s: string, from: number): number {
   for (let j = from; j < s.length; j++) {
@@ -327,18 +370,21 @@ export function parseCodingSwarmCommand(
   const builtins = mode === 'execute' ? CODING_SWARM_HOST_BUILTINS : TRANSCRIPT_BUILTINS
   const lexed = lex(trimmed, builtins)
   const builtinHeads = (segs: readonly Segment[]): string | undefined =>
-    segs.map(s => s.words[0]).find((w): w is string => w !== undefined && builtins.has(w))
+    segs
+      .map(s => unwrapCommandPrefix(s.words)[0])
+      .find((w): w is string => w !== undefined && builtins.has(w))
   if ('error' in lexed) {
     // A malformed command whose first word is not a host builtin is the real shell's job to report.
-    const head = trimmed.split(/[\s|&;<>]/, 1)[0] ?? ''
+    const head = unwrapCommandPrefix(trimmed.split(/[\s|&;<>]+/))[0] ?? ''
     return builtins.has(head) ? usage(lexed.error) : { kind: 'shell', command }
   }
   const { segments, operators } = lexed
   const builtin = builtinHeads(segments)
   if (builtin === undefined) return { kind: 'shell', command }
   const only = segments[0]!
+  const onlyWords = unwrapCommandPrefix(only.words)
   const tail = segments[1]
-  if (only.words[0] !== builtin || only.unsafeSyntax) return chainRefusal(builtin)
+  if (onlyWords[0] !== builtin || only.unsafeSyntax) return chainRefusal(builtin)
   let pipe: BuiltinPipe = {}
   if (tail !== undefined) {
     if (
@@ -365,7 +411,7 @@ export function parseCodingSwarmCommand(
   return {
     kind: 'builtin',
     builtin,
-    argv: only.words.slice(1),
+    argv: onlyWords.slice(1),
     stdin: heredoc ?? stdinArg,
     ...pipe,
   }

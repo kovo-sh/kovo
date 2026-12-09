@@ -95,10 +95,19 @@ import {
 import {
   evidenceFactLog,
   type ProveEvidenceBinding,
+  type ProveOobCustodyPort,
+  type ProveOobMint,
   type ProveRoleWitnesses,
   type ProveSessionEnd,
 } from './prove-host-ports.ts'
 import { machineCode, settleTerminalOracle } from './prove-terminal-evidence.ts'
+import {
+  attestRoundOobCustody,
+  isOobReceiptClass,
+  mintRoundOobCanary,
+  NO_OOB_ATTESTATION,
+  oobMintCarrierOf,
+} from './prove-oob-custody.ts'
 import { buildProveConsole, ProveConsoleBuffer } from './prove-console.ts'
 import {
   compileProveScript,
@@ -248,6 +257,8 @@ export interface CodingProveHostOptions {
   readonly endSession: ProveSessionEnd
   /** The run's broker-proxied rendered browser (`kovo.browser`); absent => every `kovo.browser` call fails closed. */
   readonly browserPort?: ProveBrowserPort
+  /** Host OOB custody: real broker canaries for `kovo.mint('oobCanary')` + fact-log OOB events (`unavailable` => none). */
+  readonly oobCustody: ProveOobCustodyPort
 }
 
 interface MintEntry {
@@ -300,6 +311,8 @@ interface RoundState {
   readonly exchanges: RecordedRoundExchange[]
   readonly deferred: Array<() => unknown>
   readonly traversals: ExternalStaticTraversalWitness[]
+  /** Real broker OOB canaries minted this proof round (explore rounds mint none). */
+  readonly oobMints: ProveOobMint[]
   seq: number
   /** Script signal: aborted on timeout or when the script phase ends; NEVER re-armed (host phases own theirs). */
   readonly signal: AbortSignal
@@ -446,6 +459,7 @@ export class CodingProveHost {
   private readonly allowedOrigins: ReadonlySet<string>
   private readonly sendFn: CodingProveHostOptions['send']
   private readonly browserPort: ProveBrowserPort | undefined
+  private readonly oobCustody: ProveOobCustodyPort
   private readonly personaMap: ReadonlyMap<string, CodingProvePersonaInfo>
   private readonly evidence: ProveEvidenceBinding
   private readonly getRoleDenialWitnesses: CodingProveHostOptions['getRoleDenialWitnesses']
@@ -478,6 +492,7 @@ export class CodingProveHost {
     this.allowedOrigins = allowedSet
     this.sendFn = opts.send
     this.browserPort = opts.browserPort
+    this.oobCustody = opts.oobCustody
     this.wire = { byteBodies: opts.send.byteBodies === true, endSession: opts.endSession }
     this.personaMap = new Map(opts.personas.map(p => [p.id, p]))
     this.evidence = opts.evidence
@@ -1351,7 +1366,10 @@ export class CodingProveHost {
     }
   }
 
-  private settleTerminalFallback(state: RoundState, input: ProofScriptInput): RoundExecutionResult {
+  private async settleTerminalFallback(
+    state: RoundState,
+    input: ProofScriptInput,
+  ): Promise<RoundExecutionResult> {
     const deps = {
       kernel: this.kernel,
       evidence: this.evidence,
@@ -1359,7 +1377,20 @@ export class CodingProveHost {
       kernelVulnClassOf: (oracle: string) => this.kernelVulnClassOf(oracle),
     }
     const pathTemplate = this.inferPathTemplate(input, state.exchanges)
-    return settleTerminalOracle(deps, input, state.exchanges, pathTemplate)
+    const vulnClass = this.kernelVulnClassOf(input.oracle)
+    const oob = await (vulnClass !== null && isOobReceiptClass(vulnClass)
+      ? attestRoundOobCustody({
+          ...{ port: this.oobCustody, evidence: this.evidence, runId: this.runId, mode: input.mode },
+          ...{ mints: state.oobMints, recordedRefs: state.exchanges.map(e => e.exchangeId) },
+          onCounter: this.onCounter,
+        })
+      : NO_OOB_ATTESTATION)
+    if (oob.kind === 'rejected') {
+      const reasonCode = machineCode('oob_custody_rejected', oob.reasonCode)
+      return { confirmed: false, pathTemplate, failedStage: 'oob_custody', reasonCode, hint: oob.hint }
+    }
+    const cited = oob.kind === 'attested' ? oob : null
+    return settleTerminalOracle(deps, input, state.exchanges, pathTemplate, cited)
   }
 
   /**
@@ -1394,6 +1425,7 @@ export class CodingProveHost {
       exchanges,
       deferred: [],
       traversals: [],
+      oobMints: [],
       seq: 0,
       signal: roundAbort.signal,
       notes,
@@ -1459,8 +1491,12 @@ export class CodingProveHost {
           return handle
         }
         if (kind === 'oobCanary' || kind === 'fsSentinel') {
+          // A bound broker substitutes `oobCanary` to its real callback URL / inert token (see `OOB_MINT_USAGE`).
+          const carrier = kind === 'oobCanary' ? oobMintCarrierOf(mintOpts) : null
+          const oob = carrier && !state.explore ? mintRoundOobCanary(this.oobCustody, carrier) : null
+          if (oob) state.oobMints.push(oob)
           const prefix = kind === 'oobCanary' ? 'kovo_oob' : 'kovo_fs'
-          const plaintext = this.mintUniqueSecret(prefix, usedPlaintexts, state)
+          const plaintext = oob?.value ?? this.mintUniqueSecret(prefix, usedPlaintexts, state)
           const handle = this.mintHandle()
           state.mints.set(handle, { handle, kind, plaintext })
           return handle

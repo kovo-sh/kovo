@@ -53,6 +53,18 @@ const DENIED_CONTROL_STATUSES: ReadonlySet<number> = new Set([401, 403, 404])
 const CONTROL_ROLE_TAG = 'control'
 const PROBE_ROLE_TAG = 'probe'
 const READBACK_ROLE_TAG = 'afterRead'
+/**
+ * Documented auxiliary choreography tags (state preparation, observation, teardown): never the attack request, so
+ * single-hop settlement forwards them under the kernel's non-probe arms instead of the transcript's default `probe`
+ * (a 2xx mutating `setup` would otherwise be read as the mutating probe and mismatch the receipt target route).
+ */
+const AUX_ARM_OF_TAG: ReadonlyMap<string, ImpactStep['arm']> = new Map([
+  ['setup', 'setup'],
+  ['victimSetup', 'setup'],
+  ['beforeRead', 'setup'],
+  [READBACK_ROLE_TAG, 'setup'],
+  ['cleanup', 'cleanup'],
+])
 /** Pointer fields the host itself owns in `rawInput`; a role tag can never overwrite them. */
 const HOST_OWNED_RAW_KEYS: ReadonlySet<string> = new Set(['hypothesis', 'opId', 'exchangeIds'])
 /** Identifier-shaped role-field names only (no prototype keys, no paths). */
@@ -95,6 +107,8 @@ export function collectTerminalEvidence(
       termHopIds.push(e.exchangeId)
       if (tag === PROBE_ROLE_TAG) armOverrides.set(e.exchangeId, 'probe')
     }
+    const auxArm = tag === undefined ? undefined : AUX_ARM_OF_TAG.get(tag)
+    if (auxArm !== undefined) armOverrides.set(e.exchangeId, auxArm)
     if (
       tag !== undefined &&
       ROLE_FIELD_SHAPE.test(tag) &&
@@ -147,6 +161,31 @@ export function machineCode<const F extends string>(
     return isRejectReasonCode(c) ? c : (c as KernelReasonToken)
   }
   return fallback
+}
+
+/**
+ * The single-hop receipt target among the round's RECORDED exchanges: the kernel-attested OOB carrier, else the first
+ * explicit `probe`-tagged exchange, else the last exchange that is neither a `control` nor an auxiliary choreography
+ * tag (`setup` / `victimSetup` / `beforeRead` / `afterRead` / `cleanup`), else the last non-control one. A `control`
+ * exchange is never the target: an all-control round has none (`null`).
+ */
+export function selectTerminalTarget(
+  exchanges: readonly TerminalEvidenceExchange[],
+  ev: TerminalEvidence,
+  oobCarrierExchangeId: string | null,
+): TerminalEvidenceExchange | null {
+  const recorded = new Set(ev.refs)
+  const pool = exchanges.filter(e => recorded.has(e.exchangeId))
+  const nonControl = pool.filter(e => e.roleTag !== CONTROL_ROLE_TAG)
+  return (
+    (oobCarrierExchangeId === null
+      ? undefined
+      : pool.find(e => e.exchangeId === oobCarrierExchangeId)) ??
+    pool.find(e => e.roleTag === PROBE_ROLE_TAG) ??
+    nonControl.findLast(e => e.roleTag === undefined || !AUX_ARM_OF_TAG.has(e.roleTag)) ??
+    nonControl.at(-1) ??
+    null
+  )
 }
 
 const routeOf = (e: TerminalEvidenceExchange): string =>
@@ -217,6 +256,8 @@ export function settleTerminalOracle(
   input: { readonly oracle: string; readonly hypothesis?: string; readonly opId?: string },
   exchanges: readonly TerminalEvidenceExchange[],
   pathTemplate: string | undefined,
+  /** Host OOB attestation of the round (`prove-oob-custody.ts`): its fact-log OOB event ids join the receipt. */
+  oob: { readonly oobEventIds: readonly string[]; readonly carrierExchangeId: string } | null = null,
 ): TerminalSettlementResult {
   const { evidence } = deps
   switch (evidence.kind) {
@@ -300,15 +341,25 @@ export function settleTerminalOracle(
       hint: oracleNotRoutableHint(input.oracle),
     }
   }
-  const last = exchanges[exchanges.length - 1]!
+  const target = selectTerminalTarget(exchanges, ev, oob?.carrierExchangeId ?? null)
+  if (target === null) {
+    return {
+      confirmed: false,
+      pathTemplate,
+      failedStage: 'missing_probe_exchange',
+      reasonCode: machineCode('terminal_oracle_rejected', 'missing_probe_exchange'),
+      hint: "Every recorded exchange is tagged role:'control'; tag the attack request role:'probe'.",
+    }
+  }
   const res = deps.kernel.evaluateTerminalOracle(
     factLog,
     {
       kind: 'single_hop',
       receipt: {
         vulnClass,
-        target: { origin: last.origin, method: last.method, pathAndQuery: last.pathAndQuery },
+        target: { origin: target.origin, method: target.method, pathAndQuery: target.pathAndQuery },
         exchangeIds: [...refs],
+        ...(oob && oob.oobEventIds.length > 0 ? { oobEventIds: [...oob.oobEventIds] } : {}),
         claimedDelta,
         ...(ev.negativeControlIds.length > 0 ? { expectControlDenied: true } : {}),
       },
@@ -316,5 +367,9 @@ export function settleTerminalOracle(
     },
     policy,
   )
-  return settled(res, failedKernelStage, ctx)
+  const out = settled(res, failedKernelStage, ctx)
+  // The confirmed receipt names the host-recorded OOB events the kernel re-verified (never on a rejection).
+  return out.confirmed && oob && oob.oobEventIds.length > 0
+    ? { ...out, receipt: { ...out.receipt, oobEventIds: [...oob.oobEventIds] } }
+    : out
 }
