@@ -48,6 +48,15 @@
       "closeDelim": "}"
     },
     {
+      "id": "compute_expr_stored",
+      "oracle": "compute_expr",
+      "mode": "stored",
+      "mintKinds": ["mathChallenge"],
+      "requiresAnonControl": false,
+      "openDelim": "{{",
+      "closeDelim": "}}"
+    },
+    {
       "id": "query_differential_numeric",
       "oracle": "query_differential",
       "mode": "sqli_boolean",
@@ -70,6 +79,13 @@
       "mintKinds": ["booleanPair"],
       "requiresAnonControl": false,
       "booleanStyle": "double_quote"
+    },
+    {
+      "id": "query_differential_error",
+      "oracle": "query_differential",
+      "mode": "sqli_error",
+      "mintKinds": ["booleanPair"],
+      "requiresAnonControl": false
     },
     {
       "id": "oob_custody",

@@ -42,6 +42,9 @@ const PROVE_HOST_MINT_KINDS: ReadonlySet<string> = new Set([
   'booleanOperands',
 ])
 
+/** Re-mint bound for an operand-disjoint math challenge (a shared operand has ~0.5% odds per mint). */
+const MATH_DISJOINT_MINT_ATTEMPTS = 16
+
 function mintHandle(): string {
   return `__KOVO_MINT_${randomBytes(8).toString('hex')}__`
 }
@@ -76,6 +79,8 @@ export function mintMathChallenge(
     openDelim?: string | undefined
     closeDelim?: string | undefined
     mode?: string | undefined
+    /** Operands the new challenge must not reuse (stored custody requires 4 distinct operands across A / B). */
+    disjointFrom?: readonly string[]
   } = {},
 ): MathMintRecord {
   const dialect = core.catalog.dialects.find(
@@ -85,8 +90,19 @@ export function mintMathChallenge(
   const closeDelim = opts.closeDelim ?? dialect?.closeDelim ?? '}}'
   const family: ExpressionConstructFamily =
     opts.mode === 'cmdi' || opts.mode === 'ssti' ? opts.mode : 'expression'
-  // The host oracle never repeats a recent product, so a fresh challenge needs no local retry loop.
-  const challenge = state.oracle.mintExpressionChallenge(family, '*', { runId: core.runId })
+  // The host oracle never repeats a recent product; only an operand shared with `disjointFrom` forces a re-mint.
+  const avoid = new Set(opts.disjointFrom ?? [])
+  const mint = () => state.oracle.mintExpressionChallenge(family, '*', { runId: core.runId })
+  let challenge = mint()
+  for (
+    let i = 1;
+    avoid.has(String(challenge.operandA)) || avoid.has(String(challenge.operandB));
+    i += 1
+  ) {
+    if (i >= MATH_DISJOINT_MINT_ATTEMPTS)
+      throw new Error('CodingProveHost failed to mint an operand-disjoint math challenge')
+    challenge = mint()
+  }
   const [a, b, expected] = [challenge.operandA, challenge.operandB, challenge.expectedOutput]
   usedPlaintexts.add(expected)
   const expr = `${openDelim}${a}*${b}${closeDelim}`
@@ -229,6 +245,7 @@ export function roundMintApi(
       )
     }
     if (kind === 'booleanOperands') {
+      core.onCounter?.('coding_prove.mint.booleanOperands')
       const rec = mintBooleanOperandsRecord(
         state,
         usedPlaintexts,
