@@ -20,7 +20,6 @@ import type { HostFactLog } from '../../host-fact-log.ts'
 import {
   createKernel,
   type BoundKernel,
-  type HostCanaryMintRecord,
   type IntraTenantRbacExchange,
   type IntraTenantRbacInput,
   type IntraTenantRolePremise,
@@ -72,6 +71,13 @@ import {
 import { RouteFamilyRwLock, routeFamilyKeyOf } from './route-family-lock.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import {
+  attributeCanaryMints,
+  hostMintLedgerOf,
+  observeVictimBaselineBinding,
+  type ProveCanaryMint,
+  selectSettlementProbe,
+} from './prove-tenant-choreography.ts'
+import {
   closeAndDrainScope,
   createRoundCallGate,
   effectiveRoundSignal,
@@ -83,6 +89,7 @@ import {
 import {
   probeExchangeOf as probeExchange,
   rejectedProofOutcome,
+  withTenantPersonaHint,
   roundRejection,
   type CodingProveRejection,
   type RecordedProveExchange as RecordedRoundExchange,
@@ -218,16 +225,6 @@ interface MintEntry {
   readonly plaintext: string
 }
 
-interface CanaryMintRecord {
-  readonly handle: string
-  readonly kind: 'victimCanary' | 'mutationCanary'
-  readonly plaintext: string
-  ownerPersona?: string
-  ownerTenant?: string
-  mintedInExchangeId?: string
-  mintedSeq?: number
-}
-
 interface MathMintRecord {
   readonly id: string
   readonly exprHandle: string
@@ -257,7 +254,7 @@ interface RoundState {
   /** Proof rounds: the process host oracle `verifyFinding` checks; explore: a private, unverifiable instance. */
   readonly oracle: HostMintedOracle
   readonly mints: Map<string, MintEntry>
-  readonly canaries: CanaryMintRecord[]
+  readonly canaries: ProveCanaryMint[]
   readonly mathChallenges: MathMintRecord[]
   readonly booleanPairs: BooleanMintRecord[]
   readonly exchanges: RecordedRoundExchange[]
@@ -797,15 +794,7 @@ export class CodingProveHost {
     const pInfo = this.personaInfoOf(persona)
     const credFp = this.credentialFingerprintOf(persona)
 
-    for (const handle of usedHandles) {
-      const canary = state.canaries.find(c => c.handle === handle)
-      if (canary && !canary.mintedInExchangeId) {
-        canary.ownerPersona = persona
-        canary.ownerTenant = pInfo.tenant ?? ''
-        canary.mintedInExchangeId = exchangeId
-        canary.mintedSeq = seq
-      }
-    }
+    attributeCanaryMints(state.canaries, usedHandles, { ...pInfo, persona, exchangeId, seq })
 
     const recorded: RecordedRoundExchange = {
       exchangeId,
@@ -852,11 +841,14 @@ export class CodingProveHost {
     state: RoundState,
     probe: RecordedRoundExchange,
     methodOverride?: string,
+    afterProbe = false,
   ): Promise<void> {
     const targetMethod = (methodOverride ?? probe.method).toUpperCase()
+    // Read-mode tenancy judges only a post-probe same-object anon replay: a script's earlier anon call never counts.
     const hasSameOpAnon = state.exchanges.some(
       e =>
         e.actorPersona === 'anonymous' &&
+        (!afterProbe || e.seq > probe.seq) &&
         e.method === targetMethod &&
         e.pathAndQuery === probe.pathAndQuery,
     )
@@ -891,7 +883,10 @@ export class CodingProveHost {
     const pathTemplate = this.inferPathTemplate(input, state.exchanges)
     const mode = (input.mode ?? 'read') as TenancyCanaryMode
     const victimMint = state.canaries.find(c => c.kind === 'victimCanary')
-    if (!victimMint) {
+    // No mint ceremony: bind a host-observed tenant-A object id tenant B later targeted (read-mode baseline id).
+    const observed =
+      victimMint || mode !== 'read' ? null : observeVictimBaselineBinding(state.exchanges)
+    if (!victimMint && !observed) {
       return {
         confirmed: false,
         pathTemplate,
@@ -902,19 +897,18 @@ export class CodingProveHost {
     }
     const mutationMint = state.canaries.find(c => c.kind === 'mutationCanary')
 
-    const victimTenant = victimMint.ownerTenant ?? null
+    const victimTenant = (victimMint ? victimMint.ownerTenant : observed?.ownerTenant) ?? null
     const victimSetup =
       state.exchanges.find(e => e.roleTag === 'victimSetup') ??
-      state.exchanges.find(e => e.exchangeId === victimMint.mintedInExchangeId)
-    const probe =
-      state.exchanges.find(e => e.roleTag === 'probe') ??
-      state.exchanges.find(
-        e =>
-          e.actorPersona !== 'anonymous' &&
-          victimTenant !== null &&
-          e.actorTenant !== null &&
-          e.actorTenant !== victimTenant,
-      )
+      (observed?.anchor ||
+        state.exchanges.find(e => e.exchangeId === victimMint?.mintedInExchangeId))
+    const crossTenant = (e: RecordedRoundExchange) =>
+      victimTenant !== null && e.actorTenant !== null && e.actorTenant !== victimTenant
+    const probe = selectSettlementProbe(
+      state.exchanges,
+      e => e.actorPersona !== 'anonymous' && crossTenant(e),
+      crossTenant,
+    )
     if (!probe) {
       return {
         confirmed: false,
@@ -925,7 +919,7 @@ export class CodingProveHost {
       }
     }
 
-    await this.ensureAnonControl(state, probe)
+    await this.ensureAnonControl(state, probe, undefined, mode === 'read')
 
     const beforeRead =
       state.exchanges.find(e => e.roleTag === 'beforeRead') ??
@@ -957,20 +951,11 @@ export class CodingProveHost {
           e.exchangeId !== victimSetup?.exchangeId),
     )
 
-    const hostMintLedger: HostCanaryMintRecord[] = state.canaries
-      .filter(c => Boolean(c.ownerPersona && c.ownerTenant))
-      .map(c => ({
-        canary: c.plaintext,
-        ownerPersona: c.ownerPersona!,
-        ownerTenant: c.ownerTenant!,
-        purpose: c.kind === 'victimCanary' ? 'victim_seed' : 'attacker_mutation',
-        ...(c.mintedInExchangeId ? { mintedInExchangeId: c.mintedInExchangeId } : {}),
-        ...(c.mintedSeq !== undefined ? { mintedSeq: c.mintedSeq } : {}),
-      }))
+    const hostMintLedger = hostMintLedgerOf(state.canaries, observed)
 
     const verdict = this.kernel.evaluateTenancyCanary({
       mode,
-      victimCanary: victimMint.plaintext,
+      victimCanary: victimMint ? victimMint.plaintext : observed!.canary,
       ...(mutationMint ? { mutationCanary: mutationMint.plaintext } : {}),
       hostMintLedger,
       ...(victimSetup ? { victimSetupExchange: toTenancyExchange(victimSetup) } : {}),
@@ -1015,13 +1000,13 @@ export class CodingProveHost {
   ): Promise<RoundExecutionResult> {
     const pathTemplate = this.inferPathTemplate(input, state.exchanges)
     const highRank = roleRank('admin') ?? 2
-    const probe =
-      state.exchanges.find(e => e.roleTag === 'probe') ??
-      state.exchanges.find(
-        e =>
-          e.actorPersona !== 'anonymous' &&
-          (roleRank(normalizeRole(e.actorRole ?? '')) ?? 0) < highRank,
-      )
+    const lowerRank = (e: RecordedRoundExchange) =>
+      (roleRank(normalizeRole(e.actorRole ?? '')) ?? 0) < highRank
+    const probe = selectSettlementProbe(
+      state.exchanges,
+      e => e.actorPersona !== 'anonymous' && lowerRank(e),
+      lowerRank,
+    )
     if (!probe) {
       return {
         confirmed: false,
@@ -1732,7 +1717,11 @@ export class CodingProveHost {
     // Settle strictly through the untouched confirmation kernel (script return value is ignored).
     switch (resolveOracleRoute(input.oracle)?.settlement) {
       case 'tenancy':
-        return this.settleTenancy(state, input)
+        return withTenantPersonaHint(
+          await this.settleTenancy(state, input),
+          state.exchanges,
+          this.personaMap.values(),
+        )
       case 'intra_tenant_rbac':
         return this.settleIntraTenantRbac(state, input)
       case 'compute_expr':
