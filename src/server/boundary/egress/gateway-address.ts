@@ -392,10 +392,14 @@ export async function resolveAndValidateHost(
   }
 
   const loopbackHost = isLoopbackLiteral(hostname)
+  // Exact-origin loopback grant (scheme + host + port): only for a loopback LITERAL host, so a DNS name that
+  // resolves to loopback never qualifies and a sibling loopback port stays refused.
+  const loopbackOriginGranted = loopbackHost && policy.allowLoopbackOrigin?.(url.origin) === true
   const httpPermitted =
     policy.allowHttp === true ||
     (policy.allowHttp !== false &&
       (allowLocalLab ||
+        loopbackOriginGranted ||
         (loopbackHost && (privateHostAllowed || loopbackOnlyHostAllowed || exactOriginAllowed))))
   if (url.protocol === 'http:' && !httpPermitted) {
     denyWithAudit(
@@ -438,7 +442,8 @@ export async function resolveAndValidateHost(
     }
     if (kind === 'public') continue
     if (kind === 'loopback') {
-      if (allowLocalLab || privateHostAllowed || loopbackOnlyHostAllowed) continue
+      if (allowLocalLab || privateHostAllowed || loopbackOnlyHostAllowed || loopbackOriginGranted)
+        continue
       denyWithAudit(
         policy,
         url.href,
