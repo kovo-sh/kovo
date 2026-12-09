@@ -20,8 +20,8 @@
 #   --dry-run      print the ordered step plan + the generated pool entry; no SSH, no local writes.
 #
 # Steps (each re-runnable; a converged node is a no-op):
-#   1. preflight  ONE BatchMode SSH probe: CPUs, RAM, `docker info`, node (>= package.json engines), git, and the
-#                 filesystem type + reflink CoW support of the remote $HOME (CoW is advisory: WARN, not fatal).
+#   1. preflight  ONE BatchMode SSH probe: CPUs, RAM, `docker info`, node (>= package.json engines), git, codex, and the
+#                 filesystem type + reflink CoW support of the remote $HOME (CoW + codex are advisory: WARN, not fatal).
 #   2. bootstrap  mkdir + chmod 700 ~/guardian-lab/{repo,foundry} and ~/guardian-data/credentials (left empty: no
 #                 credential is ever copied), `git init` where absent, then a secret-free git-bundle sync of the
 #                 guardian and foundry refs through scripts/sync-warm-farm.sh (committed history only,
@@ -204,7 +204,7 @@ WARM_STEP="skipped (no --targets)"
 
 print_plan() {
   emit "PLAN node=${NAME} host=${TARGET} pool-config=${POOL_CONFIG}"
-  emit "  1. preflight  ssh -o BatchMode=yes ${TARGET}: cpus, ram, docker info, node>=${NODE_MIN}, git, btrfs/reflink CoW (advisory)"
+  emit "  1. preflight  ssh -o BatchMode=yes ${TARGET}: cpus, ram, docker info, node>=${NODE_MIN}, git, btrfs/reflink CoW + codex (advisory)"
   emit "  2. bootstrap  mkdir+chmod 700 ~/guardian-lab/{repo,foundry} ~/guardian-data/credentials; git init where absent;" \
     "git-bundle sync guardian ${REF}@${GUARDIAN_SHA:0:12} -> ${REMOTE_REPO}, foundry ${FOUNDRY_REF}@${FOUNDRY_SHA:0:12} -> ${REMOTE_FOUNDRY}" \
     "(scripts/sync-warm-farm.sh, committed history only)"
@@ -262,10 +262,13 @@ printf "git=%s\n" "$(git --version 2>/dev/null | awk "{print \$3}")"
 printf "fstype=%s\n" "$(stat -f -c %T "$HOME" 2>/dev/null || echo unknown)"
 d="$HOME/.cache/kovo/tmp"; mkdir -p "$d"; f="$(mktemp "$d/pool-join-cow.XXXXXX")"; printf x >"$f"
 if cp --reflink=always "$f" "$f.cow" 2>/dev/null; then echo cow=reflink; else echo cow=none; fi
-rm -f "$f" "$f.cow"'
+rm -f "$f" "$f.cow"
+m="$HOME/.local/share/mise"
+if (PATH="$HOME/.local/bin:$m/shims:$PATH"; command -v codex || [ -x "$m/command-wrappers/bin/codex" ]) >/dev/null 2>&1
+then echo codex=ok; else echo codex=missing; fi'
 remote_step preflight "$PREFLIGHT_SH"
 CPUS="$(kv cpus)" RAM_KB="$(kv ram_kb)" DOCKER="$(kv docker)" NODE_V="$(kv node)" GIT_V="$(kv git)"
-FSTYPE="$(kv fstype)" COW="$(kv cow)"
+FSTYPE="$(kv fstype)" COW="$(kv cow)" CODEX="$(kv codex)"
 [[ "$CPUS" =~ ^[0-9]+$ ]] || CPUS=0
 [[ "$RAM_KB" =~ ^[0-9]+$ ]] || RAM_KB=0
 problems=()
@@ -278,7 +281,8 @@ else
   problems+=("node-missing")
 fi
 emit "PREFLIGHT node=${NAME} cpus=${CPUS} ram_gb=$((RAM_KB / 1048576)) docker=${DOCKER:-unknown} node=${NODE_V:-none}" \
-  "git=${GIT_V:-none} fstype=${FSTYPE:-unknown} cow=${COW:-none}"
+  "git=${GIT_V:-none} fstype=${FSTYPE:-unknown} cow=${COW:-none} codex=${CODEX:-missing}"
+[[ "$CODEX" == "ok" ]] || emit "WARN node=${NAME} codex CLI not found (PATH, mise shims/wrapper); codex jobs never place here"
 [[ "$COW" == "reflink" ]] || emit "WARN node=${NAME} no reflink CoW on remote \$HOME (fstype=${FSTYPE:-unknown}); warm-farm clones fall back to full copies"
 ((${#problems[@]} == 0)) || fail "node=${NAME} step=preflight reason=$(IFS=,; echo "${problems[*]}")"
 

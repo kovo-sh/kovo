@@ -88,7 +88,8 @@ import { JOB_PROFILES, PoolConfigError, REMOTE_PATH_PREFIX, WAIT_EXIT_CODE, load
 import { QUOTA_LANES, defaultQuotaLane, quotaAdmission, readUsageQuota } from './lib/pool-disk-quota.mjs'
 import { MirrorSpecError, resolveTargetMirror } from './lib/oss-mirror-cache.mjs'
 import { OPS_LOCAL_PIN_REASON, OPS_MODE, OPS_TOOLS, OUT_OF_REPO_HANDOFF_MODES, opsFlagConflict, opsJobPlanFields } from './lib/dispatch-ops-mode.mjs'
-import { CODEX_BACKEND, CODEX_MODEL_ALIASES, codexJobPlanFields, codexLocalPinReason, isCodexModel } from './lib/dispatch-codex.mjs'
+import { CODEX_BACKEND, CODEX_MODEL_ALIASES, codexJobPlanFields, codexRequiredCap, isCodexModel } from './lib/dispatch-codex.mjs'
+import { WORKTREE_CHECKPOINT_EXCLUDES } from './lib/dispatch-codex.mjs'
 import { codexModeError, formatCodexDone, resolveCodexModel, runCodexWorker } from './lib/dispatch-codex.mjs'
 import { MAX_JOB_TIMEOUT_SEC, TIMEOUT_EXIT_CODE, createInflightLedger, poolOffByEnv, runBatch } from './run-batch.mjs'
 import { POOL_UNAVAILABLE_EXIT_CODE } from './run-batch.mjs'
@@ -145,7 +146,7 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
   --stream <name>        Stream name ([A-Za-z0-9._-], max 64). implement writes branch agents/<name>.
   --prompt-file <path>   UTF-8 brief (max ${MAX_PROMPT_BYTES} bytes).
   --model opus|fable     opus -> claude-opus-5-5 (default); fable -> claude-fable-5-2.
-  --model sol|sol-fast|sol-6|sol-61|astra  Codex backend (scripts/lib/dispatch-codex.mjs; local, stdin prompt, effort high):
+  --model sol|sol-fast|sol-6|sol-61|astra  Codex backend (scripts/lib/dispatch-codex.mjs; any node with the codex cap, stdin, effort high):
                          sol -> gpt-6.2-sol ultrafast (rush Tier 1); sol-fast -> gpt-6.2-sol fast (Tier 2); sol-6 -> gpt-6-sol
                          fast + daybreak (Tier 3); sol-61 -> gpt-6.1-sol; astra -> gpt-6.2-astra; never --mode review (R3-05 Opus).
   --service-tier <t>     Codex only: override the default tier (fast|ultrafast|priority; always passed as -c service_tier).
@@ -558,7 +559,6 @@ export function localPinReason(job, ctx, { pool } = {}) {
   if (!ctx.selfInHead) return `${SELF_REL} is not committed in HEAD (remote worktrees would lack it)`
   if (job.targetMirror) return `target mirror ${job.targetMirror} is a local read-only directory`
   if (job.mode === OPS_MODE) return OPS_LOCAL_PIN_REASON
-  if (isCodexModel(job.model)) return codexLocalPinReason(job)
   if (job.mode !== 'implement') return null
   const branch = `${BRANCH_PREFIX}${job.stream}`
   const wt = ctx.worktreeByBranch.get(branch)
@@ -596,6 +596,7 @@ export function buildJobPlan(job, ctx, opts = {}) {
   const localWorktree = implement ? ctx.worktreeByBranch.get(branch) ?? join(ctx.worktreesDir, job.stream) : readOnlyDir
   const kind = job.jobKind ?? (job.targetMirror ? 'code-audit' : JOB_KIND)
   const remoteEligible = pool !== 'local' && !pin
+  const requiredCap = remoteEligible ? codexRequiredCap(job.model) : null // codex: only nodes whose probe finds the CLI
   const resume = resumeFor(branch, ctx, remoteEligible)
   const remoteBaseRef = resume?.branchTipSha ?? ctx.headSha
   const promptB64 = Buffer.from(prompt, 'utf8').toString('base64')
@@ -626,6 +627,7 @@ export function buildJobPlan(job, ctx, opts = {}) {
       pool,
       candidates: pool === 'remote' ? ['remote'] : remoteEligible ? ['local', 'remote'] : ['local'],
       pinnedLocal: pin,
+      ...(requiredCap ? { requiredCap } : {}),
       ...(resume ? { remoteEligible: true, branchTipSha: resume.branchTipSha } : {}),
     },
     resume,
@@ -674,6 +676,7 @@ export function buildJobPlan(job, ctx, opts = {}) {
       remoteBaseRef,
       remoteBundle: remoteEligible,
       ...(implement && remoteEligible ? { remoteBranch: branch } : {}), ...(job.mode === OPS_MODE ? { lightweight: true } : {}),
+      ...(requiredCap ? { requiredCap } : {}),
     },
   }
 }
@@ -822,7 +825,7 @@ function resolveResumeTip(o, env) {
   return v
 }
 
-const CHECKPOINT_EXCLUDES = Object.freeze([HANDOFF_FILENAME, 'node_modules', 'worker/node_modules'])
+const CHECKPOINT_EXCLUDES = WORKTREE_CHECKPOINT_EXCLUDES
 
 /** Commit whatever a failed / timed-out implement worker left (never the handoff file / module symlinks). */
 function rescueRemoteWorktree(wt, { stream, exitCode, git = defaultGit }) {

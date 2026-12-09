@@ -16,8 +16,10 @@
  * which feeds the same `--out` / RESULT relay contract as Claude Code workers.
  *
  * `--mode review` is FORBIDDEN: R3-05 confirmation-kernel reviews stay pinned to a fresh Claude Opus session.
- * Codex jobs always run on the local node (the codex binary + `~/.codex` auth are local); implement jobs run in
- * the stream worktree under `workspace-write` and the host commits the worktree diff after a clean exit.
+ * Placement: kovo-dispatch requires the `codex` node capability (scripts/lib/pool-capabilities.mts), so the pool
+ * scheduler places codex jobs on any node (local or kovo-worker-N) whose probe finds the codex CLI; `--mode ops`
+ * stays local. Implement jobs run in the stream worktree (local) or the shipped remote worktree under
+ * `workspace-write`, and the host commits the worktree diff after a clean exit (remote: pulled back like Opus).
  */
 
 import { spawn as nodeSpawn } from 'node:child_process'
@@ -25,14 +27,18 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { withDefensiveQaBanner } from '../check-worker-brief.mjs'
-import { createLogSink, HANDOFF_FILENAME, resolveWorkerLogPath } from '../dispatch-worker.mjs'
+import { createLogSink, resolveWorkerLogPath } from '../dispatch-worker.mjs'
 import { OPS_MODE, OPS_OPENCODE_DIRECTIVE } from './dispatch-ops-mode.mjs'
 import { ABORT_EXIT_CODE, defaultGit } from './kovo-dispatch-results.mjs'
 import { checkpointWorktree } from './kovo-dispatch-timeout-rescue.mjs'
+import {
+  CODEX_BIN_ENV,
+  CODEX_CAPABILITY,
+  CODEX_MISE_SHIM_REL,
+  CODEX_MISE_WRAPPER_REL,
+} from './pool-capabilities.mts'
 
 export const CODEX_BACKEND = 'codex'
-export const CODEX_BIN_ENV = 'KOVO_DISPATCH_CODEX_BIN'
-export const CODEX_MISE_WRAPPER_REL = '.local/share/mise/command-wrappers/bin/codex'
 export const CODEX_PASSTHROUGH_TIER = 'priority'
 export const CODEX_DONE_PREFIX = '[dispatch-codex] DONE'
 
@@ -40,16 +46,13 @@ export const CODEX_REASONING_EFFORT = 'high'
 const entry = (model, serviceTier, extra = {}) =>
   Object.freeze({ model, serviceTier, reasoningEffort: CODEX_REASONING_EFFORT, ...extra })
 const NO_ULTRAFAST = Object.freeze(['ultrafast'])
-const SOL_62 = entry('gpt-6.2-sol', 'ultrafast', { latencySensitive: true })
-const SOL_62_FAST = entry('gpt-6.2-sol', 'fast', { latencySensitive: true })
+const SOL_62 = entry('gpt-6.2-sol', 'ultrafast')
+const SOL_62_FAST = entry('gpt-6.2-sol', 'fast')
 const SOL_6 = entry('gpt-6-sol', 'fast', { daybreak: true, rejectsTiers: NO_ULTRAFAST })
-const SOL_61 = entry('gpt-6.1-sol', 'priority', {
-  latencySensitive: true,
-  rejectsTiers: NO_ULTRAFAST,
-})
+const SOL_61 = entry('gpt-6.1-sol', 'priority', { rejectsTiers: NO_ULTRAFAST })
 const ASTRA = entry('gpt-6.2-astra', 'priority')
 
-/** Alias / exact id -> { model, default serviceTier, reasoningEffort, latencySensitive?, daybreak?, rejectsTiers? }. */
+/** Alias / exact id -> { model, default serviceTier, reasoningEffort, daybreak?, rejectsTiers? }. */
 export const CODEX_MODELS = Object.freeze({
   sol: SOL_62,
   'sol-62': SOL_62,
@@ -98,7 +101,18 @@ const MODE_DIRECTIVES = Object.freeze({
   [OPS_MODE]: OPS_OPENCODE_DIRECTIVE,
   implement: IMPLEMENT_DIRECTIVE,
 })
-const CHECKPOINT_EXCLUDES = Object.freeze([HANDOFF_FILENAME, 'node_modules', 'worker/node_modules'])
+/**
+ * Worktree checkpoint excludes (`git add -A -- . :(exclude)<p>`). Every pattern STARTS with a wildcard: an exclude
+ * whose literal prefix names a gitignored path (the `node_modules` symlinks, `/.kovo/`) makes `git add` exit 1 even
+ * though it staged everything else. Covers node_modules at any depth plus every `.kovo*` run-state path (handoff
+ * file, tsc buildinfo, scratch) at the repo root and in any subdirectory.
+ */
+export const WORKTREE_CHECKPOINT_EXCLUDES = Object.freeze([
+  '*node_modules',
+  '*node_modules/*',
+  '[.]kovo*',
+  '*/.kovo*',
+])
 
 export function isCodexModel(model) {
   return (
@@ -133,7 +147,6 @@ export function resolveCodexModel(model, serviceTier, { UsageError = Error } = {
     serviceTier: tier,
     reasoningEffort: known?.reasoningEffort ?? CODEX_REASONING_EFFORT,
     daybreak: Boolean(known?.daybreak),
-    latencySensitive: Boolean(known?.latencySensitive),
   }
 }
 
@@ -184,12 +197,17 @@ export function codexPrompt(mode, prompt) {
   return withDefensiveQaBanner(`${MODE_DIRECTIVES[mode] ?? ''}${prompt}`, { mode }).prompt
 }
 
-/** codex binary: `$KOVO_DISPATCH_CODEX_BIN`, else the mise command wrapper when present, else `codex` on PATH. */
+/**
+ * codex binary: `$KOVO_DISPATCH_CODEX_BIN`, else the mise command wrapper, else the mise shim, else `codex` on PATH
+ * (the same candidates pool-capabilities `localCodexAvailable` probes for the node's `codex` capability).
+ */
 export function resolveCodexBin(env = process.env, { exists = existsSync, home = homedir() } = {}) {
   const fromEnv = env[CODEX_BIN_ENV]?.trim()
   if (fromEnv) return fromEnv
-  const wrapper = join(home, CODEX_MISE_WRAPPER_REL)
-  return exists(wrapper) ? wrapper : 'codex'
+  const found = [CODEX_MISE_WRAPPER_REL, CODEX_MISE_SHIM_REL]
+    .map(rel => join(home, rel))
+    .find(p => exists(p))
+  return found ?? 'codex'
 }
 
 const firstLine = v => String(v ?? '').split('\n')[0]
@@ -263,13 +281,9 @@ export function parseCodexJsonlOutput(jsonlText) {
   return c.finish()
 }
 
-/** kovo-dispatch placement: codex jobs never leave the local node (binary + auth are local-only). */
-export function codexLocalPinReason(job) {
-  const c = resolveCodexModel(job.model, job.serviceTier)
-  if (!c) return null
-  return c.latencySensitive
-    ? `codex ${c.model} (${c.serviceTier}) is latency-sensitive: runs on the local node, no git bundle`
-    : `codex ${c.model} runs on the local node (codex CLI + ~/.codex auth are local)`
+/** kovo-dispatch placement: the node capability a codex job requires (`codex`), null for Claude models. */
+export function codexRequiredCap(model) {
+  return isCodexModel(model) ? CODEX_CAPABILITY : null
 }
 
 /** Extra kovo-dispatch job-plan fields (`--dry-run`) for a codex job; `{}` for Claude models. */
@@ -338,6 +352,29 @@ function spawnCodex({ bin, argv, cwd, env, input, signal, spawnImpl, sink }) {
   })
 }
 
+const noGc = git => (cwd, args) => git(cwd, ['-c', 'gc.auto=0', ...args])
+const headOf = (wt, git) => {
+  const r = git(wt, ['rev-parse', '--verify', '--quiet', 'HEAD'])
+  return r.code === 0 ? r.stdout.trim() : null
+}
+
+/**
+ * Host commit of a clean codex implement run (`gc.auto=0`, WORKTREE_CHECKPOINT_EXCLUDES). A failed `git add` is not
+ * a failure when nothing outside the excludes is left uncommitted (the agent already committed / staged cleanly).
+ * `committed` is true when this commit landed OR HEAD already moved past `startHead`.
+ */
+export function commitCodexWorktree(wt, { subject, git = defaultGit, startHead = null }) {
+  const g = noGc(git)
+  const ck = checkpointWorktree(wt, { subject, git: g, excludes: WORKTREE_CHECKPOINT_EXCLUDES })
+  const moved = () => startHead !== null && headOf(wt, g) !== startHead
+  if (ck.error !== 'git-add-failed')
+    return { ...ck, committed: ck.committed || (!ck.error && moved()) }
+  const pathspec = ['--', '.', ...WORKTREE_CHECKPOINT_EXCLUDES.map(p => `:(exclude)${p}`)]
+  const st = g(wt, ['status', '--porcelain', '--untracked-files=all', ...pathspec])
+  if (st.code !== 0 || st.stdout.trim() !== '') return ck
+  return { committed: moved(), error: null }
+}
+
 function codexExit(r) {
   if (r.aborted) return { exitCode: ABORT_EXIT_CODE, reason: 'aborted' }
   if (r.spawnError) return { exitCode: 1, reason: `codex-spawn-error:${r.spawnError}` }
@@ -366,6 +403,7 @@ export async function runCodexWorker(o) {
   const argv = codexArgvFor(mode, c, worktree)
   const bin = resolveCodexBin(env)
   const logPath = o.logPath ?? resolveWorkerLogPath({ worktree, branch: o.stream ?? null, env })
+  const startHead = mode === 'implement' ? headOf(worktree, git) : null
   const sink = createLogSink(logPath)
   let r
   try {
@@ -386,7 +424,7 @@ export async function runCodexWorker(o) {
   let committed = false
   if (exitCode === 0 && mode === 'implement') {
     const subject = `chore(${o.stream ?? basename(worktree)}): codex ${c.model} implement`
-    const ck = checkpointWorktree(worktree, { subject, git, excludes: CHECKPOINT_EXCLUDES })
+    const ck = commitCodexWorktree(worktree, { subject, git, startHead })
     if (ck.error) return { ...result(), exitCode: 1, reason: `codex-commit:${ck.error}` }
     committed = ck.committed
   }
