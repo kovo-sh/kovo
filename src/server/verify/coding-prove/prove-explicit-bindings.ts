@@ -161,32 +161,25 @@ function indexOfRecorded(
   )
 }
 
-/** `pathSegmentsOfPointer`, also accepting a non-empty segment array (`['a', 'b']`) — every JSON path binding. */
+/**
+ * Unescaped segments of a JSON pointer (`/a/b~1c`), dotted path (`a.b`) or non-empty segment array (`['a', 'b']`)
+ * via the one `parseProveJsonPath` grammar — every JSON path binding; empty / whitespace segments fail closed.
+ */
 function pathSegmentsOf(raw: unknown, where: string, usage: string): string[] {
-  if (!Array.isArray(raw)) return pathSegmentsOfPointer(raw, where, usage)
-  if (raw.length === 0 || raw.some(s => typeof s !== 'string' || s.length === 0 || /\s/.test(s))) {
-    throw new ProveSandboxApiMisuseError(
-      `${where}: a path array needs >= 1 non-empty, whitespace-free string segment`,
-      usage,
-    )
-  }
-  return [...(raw as string[])]
-}
-
-/** Unescaped segments of a JSON pointer (`/a/b~1c`) or dotted path (`a.b`) via the one `parseProveJsonPath` grammar. */
-function pathSegmentsOfPointer(raw: unknown, where: string, usage: string): string[] {
-  if (typeof raw !== 'string') {
+  if (typeof raw !== 'string' && !Array.isArray(raw)) {
     throw new ProveSandboxApiMisuseError(
       `${where}: expected a non-empty JSON pointer, dotted path or segment array`,
       usage,
     )
   }
   try {
-    return [...parseProveJsonPath(raw)]
+    return [...parseProveJsonPath(raw as string | readonly string[])]
   } catch (err) {
-    if (err instanceof TypeError)
-      throw new ProveSandboxApiMisuseError(`${where}: ${err.message} ("${raw}")`, usage)
-    throw err
+    if (!(err instanceof TypeError)) throw err
+    throw new ProveSandboxApiMisuseError(
+      `${where}: expected a non-empty JSON pointer, dotted path or segment array — ${err.message} (${JSON.stringify(raw)})`,
+      usage,
+    )
   }
 }
 
@@ -493,8 +486,7 @@ export function adoptRecordedValue(
       KOVO_ADOPT_USAGE,
     )
   }
-  const segs =
-    rawPointer === '' ? [] : pathSegmentsOfPointer(rawPointer, 'kovo.adopt', KOVO_ADOPT_USAGE)
+  const segs = rawPointer === '' ? [] : pathSegmentsOf(rawPointer, 'kovo.adopt', KOVO_ADOPT_USAGE)
   const v = valueAtPointer(ex.responseJson, segs)
   const value =
     typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : null
