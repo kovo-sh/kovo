@@ -31,7 +31,12 @@ import { createLogSink, resolveWorkerLogPath } from '../dispatch-worker.mjs'
 import { OPS_MODE, OPS_OPENCODE_DIRECTIVE } from './dispatch-ops-mode.mjs'
 import { ABORT_EXIT_CODE, defaultGit } from './kovo-dispatch-results.mjs'
 import { checkpointWorktree } from './kovo-dispatch-timeout-rescue.mjs'
-import { CODEX_BIN_ENV, CODEX_CAPABILITY, CODEX_MISE_SHIM_REL, CODEX_MISE_WRAPPER_REL } from './pool-capabilities.mts'
+import {
+  CODEX_BIN_ENV,
+  CODEX_CAPABILITY,
+  CODEX_MISE_SHIM_REL,
+  CODEX_MISE_WRAPPER_REL,
+} from './pool-capabilities.mts'
 
 export const CODEX_BACKEND = 'codex'
 export const CODEX_PASSTHROUGH_TIER = 'priority'
@@ -199,7 +204,9 @@ export function codexPrompt(mode, prompt) {
 export function resolveCodexBin(env = process.env, { exists = existsSync, home = homedir() } = {}) {
   const fromEnv = env[CODEX_BIN_ENV]?.trim()
   if (fromEnv) return fromEnv
-  const found = [CODEX_MISE_WRAPPER_REL, CODEX_MISE_SHIM_REL].map(rel => join(home, rel)).find(p => exists(p))
+  const found = [CODEX_MISE_WRAPPER_REL, CODEX_MISE_SHIM_REL]
+    .map(rel => join(home, rel))
+    .find(p => exists(p))
   return found ?? 'codex'
 }
 
@@ -360,7 +367,8 @@ export function commitCodexWorktree(wt, { subject, git = defaultGit, startHead =
   const g = noGc(git)
   const ck = checkpointWorktree(wt, { subject, git: g, excludes: WORKTREE_CHECKPOINT_EXCLUDES })
   const moved = () => startHead !== null && headOf(wt, g) !== startHead
-  if (ck.error !== 'git-add-failed') return { ...ck, committed: ck.committed || (!ck.error && moved()) }
+  if (ck.error !== 'git-add-failed')
+    return { ...ck, committed: ck.committed || (!ck.error && moved()) }
   const pathspec = ['--', '.', ...WORKTREE_CHECKPOINT_EXCLUDES.map(p => `:(exclude)${p}`)]
   const st = g(wt, ['status', '--porcelain', '--untracked-files=all', ...pathspec])
   if (st.code !== 0 || st.stdout.trim() !== '') return ck

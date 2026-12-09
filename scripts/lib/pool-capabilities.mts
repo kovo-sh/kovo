@@ -30,7 +30,9 @@ const NODE_CAPABILITY_FLAGS = Object.freeze({
 } as const)
 export type NodeCapability = keyof typeof NODE_CAPABILITY_FLAGS
 
-type NodeState = { name: string } & Partial<Record<(typeof NODE_CAPABILITY_FLAGS)[NodeCapability], boolean>>
+type NodeState = { name: string } & Partial<
+  Record<(typeof NODE_CAPABILITY_FLAGS)[NodeCapability], boolean>
+>
 
 /** Remote probe fragment (POSIX sh): `x=1` when the codex CLI resolves on the node. Field: REMOTE_CODEX_PROBE_FIELD. */
 export const REMOTE_CODEX_PROBE_SH =
@@ -39,24 +41,36 @@ export const REMOTE_CODEX_PROBE_SH =
 export const REMOTE_CODEX_PROBE_FIELD = '$x'
 
 /** Throws `ErrorClass` unless `cap` is a known node capability. */
-export function assertNodeCapability(cap: string, ErrorClass: new (m: string) => Error = Error): NodeCapability {
+export function assertNodeCapability(
+  cap: string,
+  ErrorClass: new (m: string) => Error = Error,
+): NodeCapability {
   if (!Object.hasOwn(NODE_CAPABILITY_FLAGS, cap)) {
-    throw new ErrorClass(`unknown node capability "${cap}" (known: ${Object.keys(NODE_CAPABILITY_FLAGS).join(', ')})`)
+    throw new ErrorClass(
+      `unknown node capability "${cap}" (known: ${Object.keys(NODE_CAPABILITY_FLAGS).join(', ')})`,
+    )
   }
   return cap as NodeCapability
 }
 
 /** Capabilities a probed node advertises, in NODE_CAPABILITY_FLAGS order. */
 export function nodeCapabilities(node: NodeState): NodeCapability[] {
-  return (Object.keys(NODE_CAPABILITY_FLAGS) as NodeCapability[]).filter((c) => node[NODE_CAPABILITY_FLAGS[c]] === true)
+  return (Object.keys(NODE_CAPABILITY_FLAGS) as NodeCapability[]).filter(
+    c => node[NODE_CAPABILITY_FLAGS[c]] === true,
+  )
 }
 
 /** Split `nodes` into those advertising `requiredCap` and `{ node, reason: requires_<cap> }` refusals. */
-export function partitionByCapability<T extends NodeState>(nodes: T[], requiredCap?: string | null) {
+export function partitionByCapability<T extends NodeState>(
+  nodes: T[],
+  requiredCap?: string | null,
+) {
   if (!requiredCap) return { capable: nodes, rejected: [] as { node: string; reason: string }[] }
   const flag = NODE_CAPABILITY_FLAGS[assertNodeCapability(requiredCap)]
-  const capable = nodes.filter((n) => n[flag] === true)
-  const rejected = nodes.filter((n) => n[flag] !== true).map((n) => ({ node: n.name, reason: `requires_${requiredCap}` }))
+  const capable = nodes.filter(n => n[flag] === true)
+  const rejected = nodes
+    .filter(n => n[flag] !== true)
+    .map(n => ({ node: n.name, reason: `requires_${requiredCap}` }))
   return { capable, rejected }
 }
 
@@ -74,8 +88,15 @@ export function localCodexAvailable(
   env: NodeJS.ProcessEnv = process.env,
   { home = homedir(), exec = canExec }: { home?: string; exec?: (path: string) => boolean } = {},
 ): boolean {
-  const onPath = (bin: string) => String(env.PATH ?? '').split(delimiter).some((d) => d && exec(join(d, bin)))
+  const onPath = (bin: string) =>
+    String(env.PATH ?? '')
+      .split(delimiter)
+      .some(d => d && exec(join(d, bin)))
   const fromEnv = env[CODEX_BIN_ENV]?.trim()
   if (fromEnv) return fromEnv.includes('/') ? exec(fromEnv) : onPath(fromEnv)
-  return exec(join(home, CODEX_MISE_WRAPPER_REL)) || exec(join(home, CODEX_MISE_SHIM_REL)) || onPath('codex')
+  return (
+    exec(join(home, CODEX_MISE_WRAPPER_REL)) ||
+    exec(join(home, CODEX_MISE_SHIM_REL)) ||
+    onPath('codex')
+  )
 }

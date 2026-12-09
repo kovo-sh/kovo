@@ -465,7 +465,11 @@ describe('CLI dry-runs', () => {
     )
     assert.equal(remote.code, 0, remote.stderr)
     assert.deepEqual(
-      planOf(remote.stdout).map(j => [j.stream, j.placement.candidates, j.runBatchJob.requiredCap ?? null]),
+      planOf(remote.stdout).map(j => [
+        j.stream,
+        j.placement.candidates,
+        j.runBatchJob.requiredCap ?? null,
+      ]),
       [
         ['c9-opus', ['remote'], null],
         ['c9-astra', ['remote'], 'codex'],
@@ -723,7 +727,9 @@ process.stdin.resume().on('end', () => {
 const POOL_SCHEDULER = join(REPO_ROOT, 'scripts', 'pool-scheduler.mjs')
 const POOL_JOIN = join(REPO_ROOT, 'scripts', 'pool-join.sh')
 const ps = (await import(pathToFileURL(POOL_SCHEDULER).href)) as Record<string, any>
-const rb = (await import(pathToFileURL(join(REPO_ROOT, 'scripts', 'run-batch.mjs')).href)) as Record<string, any>
+const rb = (await import(
+  pathToFileURL(join(REPO_ROOT, 'scripts', 'run-batch.mjs')).href
+)) as Record<string, any>
 const leases = (await import(
   pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'pool-leases.mjs')).href
 )) as Record<string, any>
@@ -772,7 +778,17 @@ describe('codex remote pool placement (CODEX-REMOTE-POOL)', () => {
       const stream = `rp-${model}`
       const r = cli(
         KOVO_DISPATCH,
-        ['--stream', stream, '--prompt-file', brief, '--model', model, '--pool', 'remote', '--dry-run'],
+        [
+          '--stream',
+          stream,
+          '--prompt-file',
+          brief,
+          '--model',
+          model,
+          '--pool',
+          'remote',
+          '--dry-run',
+        ],
         repo,
       )
       assert.equal(r.code, 0, `${model}: ${r.stderr}`)
@@ -816,15 +832,26 @@ describe('codex remote pool placement (CODEX-REMOTE-POOL)', () => {
       nodes.map(n => n.hasCodex),
       [false, true],
     )
-    assert.notEqual(ps.parseRemoteProbe(probeLine(0, 1).replace(/ 1$/, '')).hasCodex, true, 'legacy probe')
-    assert.equal(ps.selectNode(nodes, 'coding-worker').node, 'kw-a', 'idler node wins without a cap')
+    assert.notEqual(
+      ps.parseRemoteProbe(probeLine(0, 1).replace(/ 1$/, '')).hasCodex,
+      true,
+      'legacy probe',
+    )
+    assert.equal(
+      ps.selectNode(nodes, 'coding-worker').node,
+      'kw-a',
+      'idler node wins without a cap',
+    )
     const d = ps.selectNode(nodes, 'coding-worker', {}, { requiredCap: 'codex' })
     assert.equal(d.node, 'kw-b')
     assert.deepEqual(d.rejected, [{ node: 'kw-a', reason: 'requires_codex' }])
     const none = ps.selectNode([nodes[0]], 'coding-worker', {}, { requiredCap: 'codex' })
     assert.equal(none.action, 'wait')
     assert.equal(none.reason, 'no_eligible_node')
-    assert.throws(() => ps.selectNode(nodes, 'coding-worker', {}, { requiredCap: 'gpu' }), /unknown node capability/)
+    assert.throws(
+      () => ps.selectNode(nodes, 'coding-worker', {}, { requiredCap: 'gpu' }),
+      /unknown node capability/,
+    )
     // run-batch's lease transaction forwards the job's requiredCap (kovo-dispatch runBatchJob field).
     const ledger = rb.createInflightLedger({ store: leases.createMemoryLeaseStore() })
     const job = { name: 'rp-x', kind: 'coding-worker', requiredCap: 'codex' }
@@ -838,7 +865,12 @@ describe('codex remote pool placement (CODEX-REMOTE-POOL)', () => {
   it('pool-scheduler pick --require-cap codex / status CAPS over a real ssh probe (shim)', () => {
     const lab = poolLab({ 'kw-a': probeLine(0, 0), 'kw-b': probeLine(4, 1) })
     const pick = (...extra: string[]) => {
-      const r = cli(POOL_SCHEDULER, ['pick', '--job', 'coding-worker', '--dry-run', '--json', ...extra], lab.root, lab.env)
+      const r = cli(
+        POOL_SCHEDULER,
+        ['pick', '--job', 'coding-worker', '--dry-run', '--json', ...extra],
+        lab.root,
+        lab.env,
+      )
       return { ...r, d: r.stdout.trim() ? JSON.parse(r.stdout) : null }
     }
     const plain = pick()
@@ -856,7 +888,13 @@ describe('codex remote pool placement (CODEX-REMOTE-POOL)', () => {
     assert.equal(bad.code, 2)
     const status = cli(POOL_SCHEDULER, ['status'], lab.root, lab.env)
     assert.equal(status.code, 0, status.stderr)
-    const caps = (node: string) => status.stdout.split('\n').find(l => l.startsWith(node))?.trim().split(/\s+/).at(-1)
+    const caps = (node: string) =>
+      status.stdout
+        .split('\n')
+        .find(l => l.startsWith(node))
+        ?.trim()
+        .split(/\s+/)
+        .at(-1)
     assert.equal(caps('kw-a'), 'claude,docker')
     assert.equal(caps('kw-b'), 'claude,codex,docker')
   })
@@ -890,9 +928,20 @@ describe('codex remote pool placement (CODEX-REMOTE-POOL)', () => {
     mkdirSync(join(repo, '.kovo'))
     writeFileSync(join(repo, '.kovo', 'tsc.tsbuildinfo'), '{}')
     writeFileSync(join(repo, '.kovo-handoff.json'), '{}')
-    const env = { ...process.env, KOVO_DISPATCH_CODEX_BIN: fakeCodex(root), KOVO_DISPATCH_LOG_DIR: join(root, 'logs') }
+    const env = {
+      ...process.env,
+      KOVO_DISPATCH_CODEX_BIN: fakeCodex(root),
+      KOVO_DISPATCH_LOG_DIR: join(root, 'logs'),
+    }
     const head = git(repo, 'rev-parse', 'HEAD')
-    const res = await codex.runCodexWorker({ mode: 'implement', model: 'sol-fast', worktree: repo, prompt: 'x', env, stream: 'hc1' })
+    const res = await codex.runCodexWorker({
+      mode: 'implement',
+      model: 'sol-fast',
+      worktree: repo,
+      prompt: 'x',
+      env,
+      stream: 'hc1',
+    })
     assert.equal(res.reason, null)
     assert.equal(res.exitCode, 0)
     assert.equal(res.committed, true)
@@ -908,7 +957,14 @@ describe('codex remote pool placement (CODEX-REMOTE-POOL)', () => {
       KOVO_DISPATCH_LOG_DIR: join(root, 'logs'),
     }
     const head = git(repo, 'rev-parse', 'HEAD')
-    const res = await codex.runCodexWorker({ mode: 'implement', model: 'sol-6', worktree: repo, prompt: 'x', env, stream: 'hc2' })
+    const res = await codex.runCodexWorker({
+      mode: 'implement',
+      model: 'sol-6',
+      worktree: repo,
+      prompt: 'x',
+      env,
+      stream: 'hc2',
+    })
     assert.equal(res.exitCode, 0, res.reason)
     assert.equal(res.committed, true)
     assert.equal(git(repo, 'rev-parse', 'HEAD~1'), head)
@@ -933,12 +989,27 @@ describe('codex remote pool placement (CODEX-REMOTE-POOL)', () => {
     const run = (home: string) =>
       spawnSync(
         'bash',
-        [POOL_JOIN, 'kw-c', '--repo-dir', repo, '--foundry-dir', repo, '--pool-config', join(root, 'pool.json')],
+        [
+          POOL_JOIN,
+          'kw-c',
+          '--repo-dir',
+          repo,
+          '--foundry-dir',
+          repo,
+          '--pool-config',
+          join(root, 'pool.json'),
+        ],
         {
           cwd: REPO_ROOT,
           encoding: 'utf8',
           timeout: 15_000,
-          env: { ...process.env, KOVO_SSH_BIN: join(bin, 'ssh'), FAKE_HOME: home, FAKE_BIN: bin, KOVO_TMPDIR: join(root, 'scratch') },
+          env: {
+            ...process.env,
+            KOVO_SSH_BIN: join(bin, 'ssh'),
+            FAKE_HOME: home,
+            FAKE_BIN: bin,
+            KOVO_TMPDIR: join(root, 'scratch'),
+          },
         },
       )
     const bare = tmp()
