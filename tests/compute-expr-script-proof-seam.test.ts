@@ -4,11 +4,9 @@
  *
  * Live failure class (XWiki template-rendering endpoint, DeepSeek V4.1 Flash, `verify_finding` with `oracle: "ssti"`):
  *   1. Rejections taught the AuthZ helpers or an opaque "Adjust the ssti script reproducer" sentence instead of the
- *      exact `ctx.prove.injection` call; free-form labels (`template_injection`, `expression_eval`) got no class hint.
+ *      exact `ctx.prove.injection` call.
  *   2. `ctx.prove.injection` dropped shared top-level route/method/persona fields, object `query` arms, and bare-object
  *      arms, and a probe without `{{expr}}` silently fell through to the generic impact check ("No failing probe arm").
- *   3. Claim-less `ssti` transcripts were judged by the generic single-hop receipt path instead of the host-stamped
- *      `compute_expr` custody kernel.
  * The vulnerable twin must confirm; literal-rendering, raw-echo, empty-control, missing-placeholder, unstamped and
  * HTTP-500 cases must reject (0 FP). The probe is a bounded host-minted `a*b` arithmetic canary inside the twin's own
  * toy `[[ ]]` delimiters; no response or reason may carry a host-minted product or operand.
@@ -29,13 +27,8 @@ import type {
   WorkerSessionOptions,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { scriptNonAuthzCustodyOracleFor } from '../src/server/verify/adjudicator/script-nonauthz-custody.ts'
-import { adjudicateScriptProofTranscript } from '../src/server/verify/adjudicator/script-proof-adjudication.ts'
 import { bugClassFromVulnClassHint } from '../src/server/verify/adjudicator/transcript-adjudicator.ts'
-import {
-  nonAuthzFamilyScriptHint,
-  normalizeComputeExprAlias,
-} from '../src/server/verify/compiler/non-authz-script-hints.ts'
+import { nonAuthzFamilyScriptHint } from '../src/server/verify/compiler/non-authz-script-hints.ts'
 import {
   INJECTION_EXAMPLE_ARGS,
   INJECTION_SCRIPT_EXAMPLE,
@@ -54,10 +47,7 @@ import {
   VERIFY_RPC_SOCKET_NAME,
   VERIFY_RPC_TOKEN_NAME,
 } from '../src/server/verify/rpc/verify-rpc.ts'
-import {
-  nonAuthzScriptUsageHint,
-  verifyNonAuthzFinding,
-} from '../src/server/verify/compiler/non-authz-trace-verify.ts'
+import { verifyNonAuthzFinding } from '../src/server/verify/compiler/non-authz-trace-verify.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -232,12 +222,7 @@ function sdkClaims(results: readonly RpcResult[]): unknown[] {
   return ok.length > 0 ? ok : failed
 }
 
-function scriptBackend(
-  origin: string,
-  steps: ScriptStep,
-  results: RpcResult[],
-  dropClaims: boolean,
-): WorkerBackend {
+function scriptBackend(origin: string, steps: ScriptStep, results: RpcResult[]): WorkerBackend {
   const unused = async (): Promise<never> => {
     throw new Error('unused')
   }
@@ -271,7 +256,7 @@ function scriptBackend(
             result: {
               title: 'render endpoint evaluated-expression differential',
               nonce,
-              claims: dropClaims ? [] : sdkClaims(results),
+              claims: sdkClaims(results),
             },
             stdout: '',
             stderr: '',
@@ -288,38 +273,26 @@ function scriptBackend(
   }
 }
 
-async function runScript(
-  twin: Twin,
-  steps: ScriptStep,
-  opts: { vulnClass?: string; dropClaims?: boolean } = {},
-) {
-  const vulnClass = opts.vulnClass ?? 'ssti'
+async function runScript(twin: Twin, steps: ScriptStep) {
   const app = await startRenderApp(twin)
   try {
     const personas = personasFor(app.origin)
     const runId = `run-cx-seam-${twin}-${Math.random().toString(16).slice(2, 10)}`
     const results: RpcResult[] = []
-    const classHint = nonAuthzScriptUsageHint(vulnClass)
+    const classHint = nonAuthzFamilyScriptHint('compute_expr', 'ssti')
     const proof = await runAgentScriptProof({
       script: '// reproducer executed by the fake backend',
       runtime: 'ts',
       broker: new RequestBroker({ transportConfig: { http2: false } }),
       grant: grantFor(app.origin, personas),
-      backend: scriptBackend(app.origin, steps, results, opts.dropClaims === true),
+      backend: scriptBackend(app.origin, steps, results),
       runId,
       assignmentId: `asg-${runId}`,
       targetOrigins: [app.origin],
       signal: AbortSignal.timeout(20_000),
-      ...(classHint ? { usageHint: classHint } : {}),
+      usageHint: classHint,
     })
-    const adj = adjudicateScriptProofTranscript({
-      proof,
-      runId,
-      personas,
-      vulnClassHint: vulnClass,
-      credentialProvenance: null,
-    })
-    return { proof, adj, results, seen: app.seen }
+    return { proof, results, seen: app.seen }
   } finally {
     await app.close()
   }
@@ -365,54 +338,24 @@ function assertOperandFree(
     assert.equal(text.includes(n), false, `${label}: never leaks a host-minted number`)
 }
 
-describe('compute_expr hints and class aliases never teach an AuthZ helper', () => {
-  test('ssti / cmdi / code_eval and free-form aliases render the exact ctx.prove.injection example (<= 320 chars)', () => {
-    const expected: Record<string, string> = {
-      ssti: 'ssti',
-      cmdi: 'cmdi',
-      code_eval: 'code_eval',
-      template_injection: 'ssti',
-      template_expression: 'ssti',
-      'Template-Expression-Eval': 'ssti',
-      expression_eval: 'code_eval',
-      command_injection: 'cmdi',
-    }
-    for (const [cls, oracle] of Object.entries(expected)) {
-      const hint = nonAuthzScriptUsageHint(cls)
-      assert.ok(hint, cls)
+describe('compute_expr hints never teach an AuthZ helper', () => {
+  test('ssti / cmdi / code_eval render the exact ctx.prove.injection example (<= 320 chars)', () => {
+    for (const cls of ['ssti', 'cmdi', 'code_eval']) {
+      const hint = nonAuthzFamilyScriptHint('compute_expr', cls)
       assert.ok(
         hint.includes(INJECTION_SCRIPT_EXAMPLE),
         `${cls}: renders the exact injection example`,
       )
-      assert.ok(
-        hint.includes(`oracle: "${oracle}"`) && hint.includes(`vulnClass: '${oracle}'`),
-        `${cls} -> ${oracle}`,
-      )
+      assert.ok(hint.includes(`oracle: "${cls}"`) && hint.includes(`vulnClass: '${cls}'`), cls)
       for (const h of ['{{expr}}', 'benign literal', 'a*b'])
         assert.ok(hint.includes(h), `${cls}: names ${h}`)
       for (const authz of AUTHZ_HELPERS)
         assert.equal(hint.includes(authz), false, `${cls}: never ${authz}`)
       assert.ok(hint.length <= 320, `${cls}: ${hint.length} chars`)
     }
-    assert.equal(normalizeComputeExprAlias('template_injection'), 'ssti')
-    assert.equal(normalizeComputeExprAlias('expression-eval'), 'code_eval')
-    assert.equal(normalizeComputeExprAlias('command injection'), 'cmdi')
-    assert.equal(normalizeComputeExprAlias('sqli_boolean'), null)
   })
 
-  test('compute_expr classes and aliases take the host-stamped custody route; other classes keep their paths', () => {
-    for (const [cls, oracle] of [
-      ['ssti', 'ssti'],
-      ['cmdi', 'cmdi'],
-      ['code_eval', 'code_eval'],
-      ['template_injection', 'ssti'],
-      ['Expression-Eval', 'code_eval'],
-    ] as const)
-      assert.equal(scriptNonAuthzCustodyOracleFor(cls), oracle, cls)
-    for (const cls of ['sqli_boolean', 'sqli_error', 'nosqli'] as const)
-      assert.equal(scriptNonAuthzCustodyOracleFor(cls), cls)
-    for (const cls of ['tenancy_canary', 'xss_reflected', '', null])
-      assert.equal(scriptNonAuthzCustodyOracleFor(cls), null, String(cls))
+  test('compute_expr classes and aliases map to the injection bug class', () => {
     for (const cls of [
       'code_eval',
       'template_expression',
@@ -602,24 +545,9 @@ describe('compute_expr script proofs over the real verify RPC seam', () => {
     assert.equal(clean.ok, false, 'literal twin: 0 FP')
   })
 
-  test('claim-less transcript of a stamped differential is judged by the compute_expr custody kernel (TP + 0 FP)', async () => {
-    const vuln = await runScript('vulnerable', sharedGetArms, { dropClaims: true })
-    assert.equal(vuln.proof.verdict.reason, 'claims_missing')
-    assert.equal(vuln.adj?.trigger, 'non_authz_custody_class')
-    assert.equal(vuln.adj?.confirmed, true, vuln.adj?.reason)
-    assert.equal(vuln.adj?.receiptRow?.receipt.vulnClass, 'ssti')
-    for (const twin of ['literal', 'echo'] as const) {
-      const clean = await runScript(twin, sharedGetArms, { dropClaims: true })
-      assert.equal(clean.adj?.trigger, 'non_authz_custody_class', twin)
-      assert.equal(clean.adj?.confirmed, false, `${twin}: 0 FP`)
-      assert.equal(clean.adj?.receiptRow, undefined)
-      assert.ok((clean.adj?.recoveryHint ?? '').includes(INJECTION_SCRIPT_EXAMPLE), twin)
-    }
-  })
-
   test('literal-rendering and raw-echo twins reject with an operand-free reason (0 FP)', async () => {
     for (const twin of ['literal', 'echo'] as const) {
-      const { proof, adj, results, seen } = await runScript(twin, sharedGetArms)
+      const { proof, results, seen } = await runScript(twin, sharedGetArms)
       const inj = injectionOf(results)
       assert.equal(inj.ok, false, twin)
       assert.equal(inj.rejectedBy, 'injection_differential')
@@ -631,7 +559,6 @@ describe('compute_expr script proofs over the real verify RPC seam', () => {
       assertOperandFree(String(inj.reason), seen, twin)
       assert.equal(proof.verdict.confirmed, false, `${twin}: 0 FP`)
       assert.notEqual(proof.receipt?.verification.confirmed, true)
-      assert.equal(adj?.confirmed ?? false, false)
     }
   })
 
@@ -655,7 +582,7 @@ describe('compute_expr script proofs over the real verify RPC seam', () => {
     assert.equal(proof.verdict.reason, 'claims_missing')
     assert.equal(
       proof.verdict.usageHint,
-      nonAuthzScriptUsageHint('ssti'),
+      nonAuthzFamilyScriptHint('compute_expr', 'ssti'),
       'runner relays the class hint',
     )
   })
@@ -685,25 +612,6 @@ describe('compute_expr script proofs over the real verify RPC seam', () => {
       assert.equal(seen.requests, 0, 'no request reaches the target')
       assert.equal(proof.verdict.confirmed, false)
     }
-  })
-
-  test('unstamped ctx.http transcript fails closed with the compute_expr custody gap, never "No confirmation rule"', async () => {
-    const { proof, adj } = await runScript('vulnerable', async (rpc, origin) => {
-      for (const text of ['kovo', '[[211*307]]', '[[401*503]]'])
-        await rpc('http', {
-          origin,
-          method: 'GET',
-          path: `${RENDER}?text=${encodeURIComponent(text)}`,
-          persona: PERSONA,
-        })
-    })
-    assert.equal(proof.verdict.reason, 'claims_missing')
-    assert.ok(adj)
-    assert.equal(adj.trigger, 'non_authz_custody_class')
-    assert.equal(adj.confirmed, false, 'worker-chosen arithmetic never confirms (0 FP)')
-    assert.equal(adj.rejectedBy, 'compute_expr_host_custody_missing')
-    assert.equal(adj.reason.includes('No confirmation rule'), false, adj.reason)
-    assert.ok((adj.recoveryHint ?? '').includes(INJECTION_SCRIPT_EXAMPLE), adj.recoveryHint ?? '')
   })
 
   test('HTTP-500 probes classify as probe_unhealthy with the redacted first-attempt failure surfaced (0 FP)', async () => {

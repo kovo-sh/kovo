@@ -17,7 +17,6 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
-import { adjudicateScriptNonAuthzCustody } from '../src/server/verify/adjudicator/script-nonauthz-custody.ts'
 import { queryDifferentialCustodyFromFacts } from '../src/server/verify/compiler/query-differential-host-custody.ts'
 import {
   booleanParityDefectHint,
@@ -285,10 +284,7 @@ async function runFilterLoopback(mode: TwinMode, args: Record<string, unknown>) 
     } catch (err) {
       custody = { confirmed: false, reason: err instanceof Error ? err.message : String(err) }
     }
-    const hostTx = rpc.buildHostSignedTranscript()
-    const origins = new Map((hostTx.entries ?? []).map(e => [e.exchangeId, app.origin]))
-    const adjudication = adjudicateScriptNonAuthzCustody('sqli_boolean', hostTx, runId, origins)
-    return { resp, out: resp.result ?? {}, custody, adjudication }
+    return { resp, out: resp.result ?? {}, custody }
   } finally {
     await rpc.close()
     await app.close()
@@ -730,11 +726,6 @@ describe('loopback nested-JSON filter vulnerable vs clean twins (0 FP)', () => {
         `${label}: kernelCustody must confirm`,
       )
       assert.equal(vuln.custody.confirmed, true, `${label} custody: ${vuln.custody.reason}`)
-      assert.equal(
-        vuln.adjudication.confirmed,
-        true,
-        `${label} adjudication: ${vuln.adjudication.reason ?? ''}`,
-      )
 
       for (const [twinLabel, mode] of [
         ['clean twin A (allowlist)', 'clean_allowlist'],
@@ -749,11 +740,6 @@ describe('loopback nested-JSON filter vulnerable vs clean twins (0 FP)', () => {
           `${label}: ${twinLabel} kernelCustody (0 FP)`,
         )
         assert.equal(clean.custody.confirmed, false, `${label}: ${twinLabel} custody (0 FP)`)
-        assert.equal(
-          clean.adjudication.confirmed,
-          false,
-          `${label}: ${twinLabel} adjudication (0 FP)`,
-        )
       }
     }
   })
