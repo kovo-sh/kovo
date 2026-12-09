@@ -5,7 +5,7 @@
  *   node scripts/recall-canary.mjs [--target formbricks] [--host kovo-worker-1]
  *     [--engine minimal | --engines coding-swarm-minimal,coding-swarm-high-coord,coding-swarm-accelerated]
  *     [--timeout-sec 180] [--budget-usd 0.35] [--include-clean-twin | --no-clean-twin]
- *     [--record-cassettes [<dir>] | --no-record-cassettes] [--foundry-dir <dir>]
+ *     [--record-cassettes [<dir>] | --no-record-cassettes | --playback-cassettes <dir>] [--foundry-dir <dir>]
  *     [--target-labels <labels.json>] [--remote-repo <dir>] [--remote-foundry-dir <dir>] [--out <canary.json>] [--dry-run]
  *   node scripts/recall-canary.mjs collect --transcripts <dir> --engines <csv> --targets <csv>   (worker side)
  *
@@ -19,7 +19,7 @@
  * Absent => null (ad-hoc targets); malformed => fail fast. Only this operator script reads it.
  *
  * Flow (every artifact lives under `~/.cache/kovo/canaries/<run-id>/`, never `/tmp`):
- *   1. `node scripts/preflight-provider-canary.mjs --json --data-dir <snapshot>`: a red primary provider pool (or any
+ *   1. Live races run `node scripts/preflight-provider-canary.mjs --json --data-dir <snapshot>`. A red provider pool (or any
  *      output without a typed `kovo.preflight-canary/v1` PASS report) stops the canary before any cell burns budget (`preflight_failed`). The data dir is an ephemeral owner-only
  *      snapshot under `~/.cache/kovo/tmp/` (`kovo.sqlite` via a read-only `VACUUM INTO` + `credentials/` files at
  *      mode 600, never `process-lock*`), removed afterwards, so a live local scan holding the data dir's process
@@ -39,11 +39,9 @@
  *      `exit127 === 0`, `proveCalls >= 1` (and, with a twin, a twin cell that actually ran); else exit 1 with
  *      structured `failures[]` + `cassetteDir` in `--out`. Missing telemetry fails closed (`telemetry_unavailable`).
  *
- * Cassettes: `cassetteDir` is always created and reported. In-process arena experiment cells do not record LLM
- * cassettes today, so a requested recording that produced no `*.jsonl` file is surfaced as the
- * `cassettes_not_recorded` warning (never a silent claim that one exists). An explicit `--record-cassettes <dir>`
- * is forwarded verbatim to `arena-cluster-race.mjs` (and becomes `cassetteDir`). There is no playback lane here:
- * in-process cassette playback is retired; `$0`-LLM replay is `scripts/warm-farm-cassette-replay.mjs replay`.
+ * Cassettes: recording defaults to `<runDir>/cassettes`. When supported, the foundry cluster runner forwards the
+ * mode and directory to its `arena-race.ts` cells. The report counts `.json` and `.jsonl` files in nested directories.
+ * Playback uses an existing cassette directory and skips the live provider preflight.
  * Exit: 0 PASS, 1 FAIL, 2 usage.
  */
 import { spawn } from 'node:child_process'
@@ -100,7 +98,7 @@ export const USAGE_EXIT_CODE = 2
 export const USAGE = `Usage: node scripts/recall-canary.mjs [--target <app>] [--host <ssh-host|local>]
     [--engine <minimal|high-coord|accelerated> | --engines <csv>]
     [--timeout-sec <s>] [--budget-usd <usd>] [--include-clean-twin|--no-clean-twin]
-    [--record-cassettes [<dir>]|--no-record-cassettes] [--foundry-dir <dir>]
+    [--record-cassettes [<dir>]|--no-record-cassettes|--playback-cassettes <dir>] [--foundry-dir <dir>]
     [--target-labels <labels.json>] [--remote-repo <dir>] [--remote-foundry-dir <dir>] [--out <canary.json>] [--dry-run]
   node scripts/recall-canary.mjs collect --transcripts <dir> --engines <csv> --targets <csv>`
 
@@ -188,6 +186,7 @@ export function parseCanaryArgs(argv) {
         '--budget-usd': 'budgetUsd',
         '--foundry-dir': 'foundryDir',
         '--target-labels': 'targetLabels',
+        '--playback-cassettes': 'playbackCassettesDir',
         '--remote-repo': 'remoteRepo',
         '--remote-foundry-dir': 'remoteFoundry',
         '--out': 'out',
@@ -209,6 +208,7 @@ export function parseCanaryArgs(argv) {
       includeCleanTwin: true,
       recordCassettes: true,
       recordCassettesDir: null,
+      playbackCassettesDir: null,
       targetLabels: null,
       dryRun: false,
       out: null,
@@ -228,6 +228,10 @@ export function parseCanaryArgs(argv) {
         ? [...CANARY_DEFAULTS.engines]
         : csv(opts.engines)
   opts.timeoutSec ??= opts.engine !== null ? FAST_CANARY_TIMEOUT_SEC : CANARY_DEFAULTS.timeoutSec
+  if (opts.playbackCassettesDir !== null) {
+    opts.playbackCassettesDir = resolve(opts.playbackCassettesDir)
+    opts.recordCassettes = false
+  }
   opts.recordCassettesDir =
     opts.recordCassettes && opts.recordCassettesDir !== null
       ? resolve(opts.recordCassettesDir)
@@ -268,17 +272,23 @@ export function buildCanaryPlan(opts, env = process.env) {
   const targets = [opts.target, ...(twin ? [twin] : [])]
   const local = LOCAL_HOSTS.has(opts.host)
   const foundryDir = resolveFoundryDir(opts.foundryDir, env)
-  const recordDir = opts.recordCassettesDir ?? null
+  const playbackDir = opts.playbackCassettesDir ?? null
+  const cassetteFlag = playbackDir
+    ? '--playback-cassettes'
+    : opts.recordCassettes
+      ? '--record-cassettes'
+      : null
+  const raceScript = join(foundryDir, 'scripts', 'arena-cluster-race.mjs')
   const paths = {
     runDir,
     outPath: opts.out ? resolve(opts.out) : join(runDir, 'canary.json'),
     racePath: join(runDir, 'race.json'),
     babysitPath: join(runDir, 'babysit.json'),
-    cassetteDir: recordDir ?? join(runDir, 'cassettes'),
+    cassetteDir: playbackDir ?? opts.recordCassettesDir ?? join(runDir, 'cassettes'),
   }
   const raceArgv = [
     process.execPath,
-    join(foundryDir, 'scripts', 'arena-cluster-race.mjs'),
+    raceScript,
     '--engines',
     opts.engines.join(','),
     '--targets',
@@ -300,7 +310,7 @@ export function buildCanaryPlan(opts, env = process.env) {
     runId,
     '--out',
     paths.racePath,
-    ...(recordDir ? ['--record-cassettes', recordDir] : []),
+    ...(cassetteFlag ? [cassetteFlag, paths.cassetteDir] : []),
   ]
   // Exit 1 with a written scorecard = scored without a WINNER: not an anomaly for the babysitter.
   const normalize =
@@ -318,10 +328,12 @@ export function buildCanaryPlan(opts, env = process.env) {
     budgetUsd: opts.budgetUsd,
     timeoutSec: opts.timeoutSec,
     recordCassettes: opts.recordCassettes,
+    cassetteFlag,
     foundryDir,
     targetLabels: opts.targetLabels ?? null,
     ...paths,
     steps: {
+      raceHelp: cassetteFlag ? [process.execPath, raceScript, '--help'] : null,
       // `--data-dir <snapshot>` is appended at run time (see snapshotPreflightDataDir).
       preflight: {
         sourceDataDir: preflightSourceDataDir(env),
@@ -533,11 +545,11 @@ export function formatCanaryTable(rows, failures = []) {
 // ---------------------------------------------------------------------------------------------------------------
 
 /** Spawn argv; stdout captured (or inherited to stderr when `stream`), stderr inherited. 127 on spawn error. */
-export function runArgv(argv, { env = process.env, stream = false } = {}) {
+export function runArgv(argv, { cwd = REPO_ROOT, env = process.env, stream = false } = {}) {
   return new Promise(res => {
     let stdout = ''
     const child = spawn(argv[0], argv.slice(1), {
-      cwd: REPO_ROOT,
+      cwd,
       env,
       stdio: ['ignore', stream ? process.stderr : 'pipe', 'inherit'],
     })
@@ -576,11 +588,33 @@ export async function runPreflightOnSnapshot(step, run = runArgv) {
 
 export const defaultCanaryDeps = () => ({
   preflight: plan => runPreflightOnSnapshot(plan.steps.preflight),
-  race: plan =>
-    runArgv(plan.steps.race, {
+  race: async plan => {
+    let argv = plan.steps.race
+    let cassetteWarning
+    if (plan.steps.raceHelp) {
+      const help = await runArgv(plan.steps.raceHelp, { cwd: plan.runDir })
+      // A legacy foundry usage page advertises the race options but omits the cassette flags.
+      const flags = help.stdout.match(/--[\w-]+/g) ?? []
+      if (
+        plan.cassetteFlag === '--playback-cassettes' &&
+        (help.code !== 0 || !flags.includes(plan.cassetteFlag))
+      )
+        return { code: 2, playbackUnsupported: true }
+      if (
+        help.code === 0 &&
+        flags.includes('--cell-timeout-sec') &&
+        !flags.includes(plan.cassetteFlag)
+      ) {
+        cassetteWarning = 'cassette_recording_unsupported'
+        argv = argv.slice(0, -2)
+      }
+    }
+    const race = await runArgv(argv, {
       stream: true,
       env: { ...process.env, KOVO_CANARY_RACE_JSON: plan.racePath },
-    }),
+    })
+    return { ...race, cassetteWarning }
+  },
   readRace: plan => readJsonOrNull(plan.racePath),
   collect: async plan => {
     const c = plan.steps.collect
@@ -596,14 +630,18 @@ export const defaultCanaryDeps = () => ({
   },
   listCassettes: plan =>
     existsSync(plan.cassetteDir)
-      ? readdirSync(plan.cassetteDir).filter(f => f.endsWith('.jsonl'))
+      ? readdirSync(plan.cassetteDir, { recursive: true, withFileTypes: true }).filter(
+          entry => entry.isFile() && /\.jsonl?$/.test(entry.name),
+        )
       : [],
 })
 
 /** Run preflight -> race -> collect -> gate; always returns (and writes) the structured canary report. */
 export async function runCanary(plan, deps = defaultCanaryDeps()) {
   // runDir holds race.json / babysit.json even when an explicit cassette dir lives elsewhere.
-  for (const d of [plan.runDir, plan.cassetteDir]) mkdirSync(d, { recursive: true, mode: 0o700 })
+  mkdirSync(plan.runDir, { recursive: true, mode: 0o700 })
+  if (plan.cassetteFlag !== '--playback-cassettes')
+    mkdirSync(plan.cassetteDir, { recursive: true, mode: 0o700 })
   const report = {
     schema: CANARY_SCHEMA,
     runId: plan.runId,
@@ -623,18 +661,35 @@ export async function runCanary(plan, deps = defaultCanaryDeps()) {
     warnings: [],
     top_rejected_attempts: [],
   }
-  const pre = await deps.preflight(plan)
-  const preflight = parsePreflightReport(pre)
-  report.providerPreflight = preflight
-  // Fail closed: a zero exit without a typed PASS report (unparseable / FAIL) never reaches the race.
-  if (pre.code !== 0 || preflight.verdict !== 'PASS') {
-    const why = [pre.error, preflight.parseError && `parse=${preflight.parseError}`].filter(Boolean)
-    const detail = [`exit=${pre.code}`, ...why].join(' ')
-    report.failures.push({ engine: null, reason: 'preflight_failed', detail })
-    return report
+  report.providerPreflight = null
+  if (plan.cassetteFlag !== '--playback-cassettes') {
+    const pre = await deps.preflight(plan)
+    const preflight = parsePreflightReport(pre)
+    report.providerPreflight = preflight
+    // Fail closed: a zero exit without a typed PASS report never reaches a live race.
+    if (pre.code !== 0 || preflight.verdict !== 'PASS') {
+      const why = [pre.error, preflight.parseError && `parse=${preflight.parseError}`].filter(
+        Boolean,
+      )
+      const detail = [`exit=${pre.code}`, ...why].join(' ')
+      report.failures.push({ engine: null, reason: 'preflight_failed', detail })
+      return report
+    }
   }
   const race = await deps.race(plan)
   report.race = { code: race.code }
+  if (race.cassetteWarning) report.warnings.push(race.cassetteWarning)
+  if (race.playbackUnsupported) {
+    report.failures.push({
+      engine: null,
+      reason: 'cassette_playback_unsupported',
+      detail: 'the foundry arena-cluster-race runner lacks --playback-cassettes',
+    })
+    return report
+  }
+  const cassettes = deps.listCassettes(plan)
+  report.cassetteFiles = cassettes.length
+  if (plan.recordCassettes && cassettes.length === 0) report.warnings.push('cassettes_not_recorded')
   const raceDoc = deps.readRace(plan)
   if (!raceDoc) {
     report.failures.push({
@@ -667,9 +722,6 @@ export async function runCanary(plan, deps = defaultCanaryDeps()) {
     r.topRejects.map(x => ({ engine: r.engine, ...x })),
   )
   if (plan.twin === null) report.warnings.push('clean_twin_skipped')
-  const cassettes = deps.listCassettes(plan)
-  report.cassetteFiles = cassettes.length
-  if (plan.recordCassettes && cassettes.length === 0) report.warnings.push('cassettes_not_recorded')
   return report
 }
 
