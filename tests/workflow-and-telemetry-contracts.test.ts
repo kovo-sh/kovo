@@ -38,6 +38,8 @@ import {
   summarizeRequestBudgets,
 } from '../scripts/benchmark-realistic.ts'
 import type { Finding, ReportBody } from '../src/domain.ts'
+import { countTerminalRuns, readRunTelemetrySnapshot } from '../src/server/storage/repos/telemetry-settings.ts'
+import { isTerminalRunStatus, LEGACY_TERMINAL_RUN_STATUS_ALIASES, RUN_STATUSES } from '../src/shared/run-status.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import {
   Execution,
@@ -1001,5 +1003,27 @@ describe('provenance and advisory report contract', () => {
       ),
       /confirmed findings require verification_class='runtime_confirmed'/,
     )
+  })
+})
+
+describe('run-completed telemetry counts share the run-status and triage authorities', () => {
+  test('terminal detection follows isTerminalRunStatus and confirmed totals drop operator false positives', () => {
+    const client = new DatabaseSync(':memory:')
+    client.exec(`CREATE TABLE runs (id TEXT PRIMARY KEY, project_id TEXT, status TEXT, phase TEXT, created_at INTEGER);
+      CREATE TABLE events (run_id TEXT, kind TEXT);
+      CREATE TABLE findings (id TEXT, run_id TEXT, status TEXT, severity TEXT, superseded_by_finding_id TEXT, triage_status TEXT);`)
+    const insertRun = client.prepare('INSERT INTO runs VALUES (?, ?, ?, ?, ?)')
+    const statuses = [...RUN_STATUSES, ...LEGACY_TERMINAL_RUN_STATUS_ALIASES]
+    // Every run reached phase `complete`, so only status can decide whether it is terminal.
+    statuses.forEach((status, i) => insertRun.run(`run-${i}`, 'p', status, 'complete', 0))
+    assert.equal(countTerminalRuns({ client }), statuses.filter(isTerminalRunStatus).length)
+    const insertFinding = client.prepare('INSERT INTO findings VALUES (?, ?, ?, ?, ?, ?)')
+    insertFinding.run('f1', 'run-0', 'confirmed', 'high', null, 'open')
+    insertFinding.run('f2', 'run-0', 'confirmed', 'high', null, 'false_positive')
+    insertFinding.run('f3', 'run-0', 'confirmed', 'high', 'f1', 'open')
+    const snapshot = readRunTelemetrySnapshot({ client }, 'run-0')
+    assert.equal(snapshot?.confirmedTotal, 1, 'false positives and superseded duplicates are not confirmed')
+    assert.equal(snapshot?.severityCounts.high, snapshot?.confirmedTotal, 'severity breakdown and total agree')
+    client.close()
   })
 })

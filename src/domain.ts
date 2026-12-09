@@ -500,7 +500,7 @@ export type FindingStatus = typeof findingStatuses[number]
 export const coverageClosureStatuses = ['reported', 'no_issue_found', 'ruled_out', 'not_applicable', 'needs_follow_up'] as const
 export type CoverageClosureStatus = typeof coverageClosureStatuses[number]
 
-export const patchProposalStatuses = ['draft', 'approved', 'rejected', 'withheld'] as const
+export const patchProposalStatuses = ['draft', 'approved', 'rejected', 'withheld', 'export_blocked'] as const
 export type PatchProposalStatus = typeof patchProposalStatuses[number]
 
 export const callerCompatibilities = ['attacker_only', 'needs_operator_step', 'breaks_callers'] as const

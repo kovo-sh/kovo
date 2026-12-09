@@ -23,7 +23,7 @@ import {
 } from '../../core/dedup/finding-codec.ts'
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import { normalizeFindingSeverityOverride } from '../../../findings-view.ts'
-import { redact, type NamedSecret } from '../../redact.ts'
+import { redact, redactExactValues, type NamedSecret } from '../../redact.ts'
 import * as tables from '../schema.ts'
 import type { PatchProposal, RetestRun, Run, SastRun, SurfaceProbe } from '../store-session.ts'
 import { FindingsUpsertRepository } from './findings-upsert.ts'
@@ -207,11 +207,12 @@ export abstract class FindingsRemediationRepository extends FindingsUpsertReposi
   }): PatchProposal {
     this.assertTenantRun(input.runId)
     const secrets = input.secrets ?? []
-    const cleanDiff = redact(input.diff, secrets)
+    // Code (diff, snippets) gets exact-value redaction only, so the stored diff stays the verified diff byte-for-byte.
+    const cleanDiff = redactExactValues(input.diff, secrets)
     const cleanNotes = redact(input.reviewNotes, secrets)
     const cleanLocations = input.codeLocations.map(loc => ({
       ...loc,
-      ...(loc.snippet ? { snippet: redact(loc.snippet, secrets) } : {}),
+      ...(loc.snippet ? { snippet: redactExactValues(loc.snippet, secrets) } : {}),
       ...(loc.label ? { label: redact(loc.label, secrets) } : {}),
     }))
 
@@ -342,12 +343,18 @@ export abstract class FindingsRemediationRepository extends FindingsUpsertReposi
         if (!existing) throw new Error('Patch proposal not found.')
         this.session.requireRun(existing.runId)
 
+        // An export-blocked diff holds credential placeholders, not the verified bytes: it can never be approved.
+        if (existing.status === 'export_blocked' && input.status === 'approved') {
+          throw new Error(
+            'Patch proposal is export-blocked: its verified diff contains credential material.',
+          )
+        }
         // BH1-11: a notes-only save (`pending`) never promotes a Gate-6 `withheld` patch to `draft`.
         const nextStatus: PatchProposalStatus =
           input.status !== 'pending'
             ? input.status
-            : existing.status === 'withheld'
-              ? 'withheld'
+            : existing.status === 'withheld' || existing.status === 'export_blocked'
+              ? existing.status
               : 'draft'
         const nextNotes =
           input.reviewNotes !== undefined

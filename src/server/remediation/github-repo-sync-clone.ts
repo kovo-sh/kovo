@@ -557,8 +557,10 @@ async function finalizeStagedRepo(
   // Mine security-relevant diffs from the bounded history before any optional cleanup.
   const mined =
     ctx.maxCommitDiffs > 0
-      ? readRepoCommitDiffs(stagingDir, { maxCommits: ctx.maxCommitDiffs })
-      : { available: false, commitsScanned: 0, commitDiffs: [] as CommitDiffSignal[] }
+      ? readRepoCommitDiffs(stagingDir, { maxCommits: ctx.maxCommitDiffs, secrets: auth.secrets })
+      : { available: false, commitsScanned: 0, commitDiffs: [] as CommitDiffSignal[], warnings: [] }
+  for (const w of mined.warnings)
+    warnings.push(`History ${w.kind} for commit ${w.commit}: ${w.reason}`)
   if (stripGitMetadata) {
     rmSync(gitDirPath, { recursive: true, force: true })
   }

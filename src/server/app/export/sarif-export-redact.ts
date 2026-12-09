@@ -2,15 +2,28 @@
  * SARIF export redaction: deep scrub of every string in a SARIF fragment (ZDR-aware), plus
  * approved patch diffs -> SARIF `fixes[].artifactChanges`.
  */
-import { redact, redactForExport, redactPii, redactSignedUrlQueryParams } from '../../redact.ts'
+import { redactForExport, redactPii, redactSignedUrlQueryParams } from '../../redact.ts'
+import {
+  exactRedactPatchCode,
+  exportablePatchDiff,
+} from '../../remediation/patch-code-redaction.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { parseUnifiedDiff } from '../../unified-diff.ts'
-import type { SarifArtifactChange, SarifPatchInput } from './sarif-export-types.ts'
+import type { SarifArtifactChange, SarifFix, SarifPatchInput } from './sarif-export-types.ts'
 
+/**
+ * Patch code is exact-value redacted ONLY (pattern redaction rewrites ordinary code). A patch whose code that would
+ * alter is not the verified patch, so it yields no `artifactChanges` at all rather than a corrupted fix.
+ */
 export function parseArtifactChangesFromPatch(
   patch: SarifPatchInput,
   secrets: readonly NamedSecret[],
 ): SarifArtifactChange[] {
+  if (
+    exportablePatchDiff(patch, secrets) === null ||
+    exactRedactPatchCode(patch.fixAfter ?? '', secrets).altered
+  )
+    return []
   const changes: SarifArtifactChange[] = []
 
   // M-24: Parse unified diff hunks strictly by declared line counts via shared parser,
@@ -37,7 +50,7 @@ export function parseArtifactChangesFromPatch(
         replacements.push({
           deletedRegion,
           insertedContent: {
-            text: redact(inserted.join('\n') + (inserted.length ? '\n' : ''), secrets),
+            text: inserted.join('\n') + (inserted.length ? '\n' : ''),
           },
         })
       }
@@ -63,7 +76,7 @@ export function parseArtifactChangesFromPatch(
             startLine: Math.max(1, loc.startLine),
             endLine: Math.max(loc.startLine, loc.endLine ?? loc.startLine),
           },
-          insertedContent: { text: redact(patch.fixAfter, secrets) },
+          insertedContent: { text: patch.fixAfter },
         },
       ],
     })
@@ -78,6 +91,35 @@ function scrubSarifText(value: string, secrets: readonly NamedSecret[], zdr: boo
     : redactForExport(value, secrets)
 }
 
+/**
+ * `fixes[]` carry verified patch code: prose (`description`) is scrubbed, but `insertedContent.text` is kept
+ * byte-identical (already exact-value clean). Under ZDR a fix whose code the scrub would alter is dropped whole.
+ */
+function scrubSarifFixes(
+  fixes: readonly SarifFix[],
+  secrets: readonly NamedSecret[],
+  zdr: boolean,
+): SarifFix[] {
+  const kept: SarifFix[] = []
+  for (const fix of fixes) {
+    const code = fix.artifactChanges.flatMap(change =>
+      change.replacements.map(r => r.insertedContent.text),
+    )
+    if (zdr && code.some(text => scrubSarifText(text, secrets, zdr) !== text)) continue
+    kept.push({
+      description: { text: scrubSarifText(fix.description.text, secrets, zdr) },
+      artifactChanges: fix.artifactChanges.map(change => ({
+        artifactLocation: redactDeep(change.artifactLocation, secrets, zdr),
+        replacements: change.replacements.map(r => ({
+          deletedRegion: r.deletedRegion,
+          insertedContent: r.insertedContent,
+        })),
+      })),
+    })
+  }
+  return kept
+}
+
 export function redactDeep<T>(value: T, secrets: readonly NamedSecret[], zdr = false): T {
   if (typeof value === 'string') {
     return scrubSarifText(value, secrets, zdr) as unknown as T
@@ -88,7 +130,11 @@ export function redactDeep<T>(value: T, secrets: readonly NamedSecret[], zdr = f
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {}
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      if (v !== undefined) out[k] = redactDeep(v, secrets, zdr)
+      if (v === undefined) continue
+      out[k] =
+        k === 'fixes' && Array.isArray(v)
+          ? scrubSarifFixes(v as SarifFix[], secrets, zdr)
+          : redactDeep(v, secrets, zdr)
     }
     return out as T
   }

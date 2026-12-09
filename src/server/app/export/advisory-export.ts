@@ -31,6 +31,7 @@ import {
   type Gate6AdvisoryExportResult,
 } from '../../execution.ts'
 import { redactForExport, type NamedSecret } from '../../redact.ts'
+import { exportablePatchDiff } from '../../remediation/patch-code-redaction.ts'
 import type { PatchProposal, Store } from '../../store.ts'
 
 export const ADVISORY_BUNDLE_EXPORTED_EVENT = 'advisory.bundle.exported'
@@ -400,7 +401,8 @@ export function exportAdvisoryBundle(input: ExportAdvisoryBundleInput): Advisory
   const contents: Record<(typeof ADVISORY_BUNDLE_FILES)[number], string> = {
     'ghsa-advisory.json': JSON.stringify(ghsa, null, 2) + '\n',
     'advisory.md': ghsa.description,
-    'remediation.patch': patch?.diff ?? '',
+    // Code is never prose-redacted; an export-blocked diff ships as an empty patch (same as no proposal).
+    'remediation.patch': (patch && exportablePatchDiff(patch, secrets)) ?? '',
     'reproducer.mjs': buildReproducerScript(
       bundleId,
       reproducerPlan(storage, runId, finding.replaySpecId),
@@ -409,7 +411,9 @@ export function exportAdvisoryBundle(input: ExportAdvisoryBundleInput): Advisory
   }
   mkdirSync(bundleDir, { recursive: true, mode: 0o700 })
   for (const name of ADVISORY_BUNDLE_FILES) {
-    writeFileSync(join(bundleDir, name), redactForExport(contents[name], secrets), {
+    const body =
+      name === 'remediation.patch' ? contents[name] : redactForExport(contents[name], secrets)
+    writeFileSync(join(bundleDir, name), body, {
       mode: name === 'reproducer.mjs' ? 0o700 : 0o600,
     })
   }

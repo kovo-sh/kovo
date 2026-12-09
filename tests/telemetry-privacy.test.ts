@@ -368,7 +368,7 @@ test('kovo_run_completed carries only outcome/mode/duration bucket and aggregate
   assert.equal(calls[1]!.json.event, 'kovo_run_completed')
   assert.deepEqual(calls[1]!.json.properties, {
     outcome: 'completed', run_mode: 'blackbox', duration_sec_bucket: '5-15m', total_runs_count: '2-5',
-    findings_critical: 1, findings_high: 1, findings_medium: 1, findings_low: 0, findings_confirmed_total: 3,
+    findings_critical: 1, findings_high: 1, findings_medium: 1, findings_low: 0, findings_confirmed_total: 2,
     kovo_version: 'dev', $ip: null, $geoip_disable: true, $process_person_profile: false,
   })
   assert.ok(!calls[1]!.body.includes('acme') && !calls[1]!.body.includes('CWE') && !calls[1]!.body.includes('run-1'))
@@ -379,6 +379,20 @@ test('kovo_run_completed carries only outcome/mode/duration bucket and aggregate
   recordRunCompletedTelemetry(store, 'run-3', { env: ENV, fetchImpl })
   await settle()
   assert.equal(calls[2]!.json.properties.outcome, 'budget_stopped')
+  // A run whose phase reached `complete` but whose status is still non-terminal is never reported or counted.
+  store.client.prepare('INSERT INTO runs (id, project_id, status, phase, created_at) VALUES (?, ?, ?, ?, ?)')
+    .run('run-4', 'proj-acme', 'paused', 'complete', now)
+  recordRunCompletedTelemetry(store, 'run-4', { env: ENV, fetchImpl })
+  await settle()
+  assert.equal(calls.length, 3, 'phase=complete with a non-terminal status is not a completed run')
+  assert.equal(getTelemetryState(store, { env: ENV }).completedRunsCount, 2, 'only status-terminal runs are counted')
+  // Legacy terminal aliases accepted by isTerminalRunStatus() report as cancelled.
+  store.client.prepare('INSERT INTO runs (id, project_id, status, phase, created_at) VALUES (?, ?, ?, ?, ?)')
+    .run('run-5', 'proj-acme', 'cancelled', 'investigation', now)
+  recordRunCompletedTelemetry(store, 'run-5', { env: ENV, fetchImpl })
+  await settle()
+  assert.equal(calls[3]!.json.properties.outcome, 'cancelled')
+  assert.equal(getTelemetryState(store, { env: ENV }).completedRunsCount, 3)
   assert.equal(bucketDurationSec(30), '<1m')
   assert.equal(bucketDurationSec(3600), '30m+')
   assert.equal(bucketRepoCount(0), '0')

@@ -17,6 +17,7 @@ import {
 import { redact } from '../redact.ts'
 import { invertUnifiedDiff, parseUnifiedDiff } from '../unified-diff.ts'
 import { retestReplaySpec } from '../verify/replay/replay-verifier.ts'
+import { exactRedactPatchCode } from './patch-code-redaction.ts'
 import { retestCompositeChainPatch } from './patch-workflow-composite.ts'
 import {
   buildIdentityDiffForDir,
@@ -144,21 +145,27 @@ export async function generateAndReviewPatch(
     labRevision,
     gates,
   } = st
+  // Code fields: exact-value redaction only (patch-code-redaction.ts); altered bytes => export_blocked, never shipped.
+  const diff = exactRedactPatchCode(authorOutput.diff, params.secrets)
+  const fixBefore = exactRedactPatchCode(authorOutput.fixBefore, params.secrets)
+  const fixAfter = exactRedactPatchCode(authorOutput.fixAfter, params.secrets)
+  const exportBlocked = diff.altered || fixBefore.altered || fixAfter.altered
   return {
     id: proposalId,
     runId: params.runId,
     findingId: params.finding.id,
     repo: params.repo,
-    status: finalStatus,
+    status: exportBlocked ? 'export_blocked' : finalStatus,
     callerCompatibility: review.callerCompatibility,
-    fixBefore: redact(authorOutput.fixBefore, params.secrets),
-    fixAfter: redact(authorOutput.fixAfter, params.secrets),
-    diff: redact(authorOutput.diff, params.secrets),
+    fixBefore: fixBefore.code,
+    fixAfter: fixAfter.code,
+    diff: diff.code,
     codeLocations: authorOutput.codeLocations,
     coverageInventory: authorOutput.coverageInventory,
     gates,
     reviewNotes: redact(
       [
+        ...(exportBlocked ? [PATCH_EXPORT_BLOCKED_NOTE] : []),
         review.reviewNotes,
         ...(dynamicRetestSummary
           ? [`Dynamic retest (${dynamicRetestVerdict}): ${dynamicRetestSummary}`]
@@ -178,6 +185,9 @@ export async function generateAndReviewPatch(
     updatedAt: Date.now(),
   }
 }
+
+const PATCH_EXPORT_BLOCKED_NOTE =
+  'Export blocked: the verified diff contains exact credential material; a redacted copy would no longer be the verified patch.'
 
 /** Record the Gate-6 summary and its `dynamic_retest` gate row. */
 function recordGate6(st: Gate6State, passed: boolean, summary: string): void {
