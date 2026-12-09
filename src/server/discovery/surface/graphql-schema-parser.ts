@@ -72,7 +72,15 @@ export function parseGraphqlSdl(sdl: string): GraphqlParsedSchema {
         isList: parsedRet.isList,
       })
     }
-    if (fields.length > 0) types[typeName] = fields
+    // `type X {}` + `extend type X {}` (modular SDL) contribute to one type: merge, first declaration of a field wins.
+    const merged = types[typeName] ?? []
+    const seen = new Set(merged.map(f => f.name))
+    for (const f of fields) {
+      if (seen.has(f.name)) continue
+      seen.add(f.name)
+      merged.push(f)
+    }
+    if (merged.length > 0) types[typeName] = merged
   }
 
   return {
