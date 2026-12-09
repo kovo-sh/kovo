@@ -13,9 +13,14 @@
  */
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { privateModelProfiles, type ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
+import {
+  privateModelProfiles,
+  selectProfilePool,
+  type ResolvedModelProfile,
+} from '../runtime/llm/model-settings.ts'
 import { Store } from '../store.ts'
 import { isProfileFailoverStatus, LlmUpstreamHttpError } from '../core/ports/kovo-scan-runtime.ts'
+import { LLM_COUNTERS } from '../core/ports/llm-telemetry.ts'
 import type {
   RuntimeLlmPort,
   RuntimeLlmProfileConfig,
@@ -47,28 +52,6 @@ function toRuntimeProfileConfig(p: ResolvedModelProfile): RuntimeLlmProfileConfi
   }
 }
 
-/**
- * Order + narrow already-loaded profiles: enabled and not breaker-`open`, highest priority first, and (when
- * `profileFilter` is non-empty) only profiles whose name, model, or endpoint contains it. An explicit filter
- * that matches nothing yields `[]` (fail closed) rather than silently binding an unrequested provider.
- */
-export function selectProfilePool(
-  profiles: readonly ResolvedModelProfile[],
-  profileFilter?: string | null,
-): ResolvedModelProfile[] {
-  const needle = (profileFilter ?? '').trim().toLowerCase()
-  return profiles
-    .filter(p => p.enabled && p.healthState !== 'open')
-    .filter(
-      p =>
-        !needle ||
-        p.name.toLowerCase().includes(needle) ||
-        p.model.toLowerCase().includes(needle) ||
-        p.endpoint.toLowerCase().includes(needle),
-    )
-    .sort((a, b) => b.priority - a.priority)
-}
-
 /** Ordered enabled, healthy, credentialed profile pool from `dataDir` (empty when none / no `kovo.sqlite`). */
 export function resolveEnabledProfilesFromDataDir(
   dataDir: string,
@@ -93,12 +76,12 @@ export interface FailoverLlmPortOptions {
   readonly nowMs?: () => number
 }
 
-/** Runtime counter names for provider back-pressure (raw host facts read by arena cell telemetry). */
+/** Runtime counter names for provider back-pressure (canonical `LLM_COUNTERS`, read by arena cell telemetry). */
 export const RUNTIME_LLM_RETRY_COUNTERS = {
-  retries: 'llm.retries',
-  failovers: 'llm.profile_failovers',
-  http429: 'llm.http_429',
-  retryWaitMs: 'llm.retry_wait_ms',
+  retries: LLM_COUNTERS.retries,
+  failovers: LLM_COUNTERS.profileFailovers,
+  http429: LLM_COUNTERS.http429,
+  retryWaitMs: LLM_COUNTERS.retryWaitMs,
 } as const
 
 /**

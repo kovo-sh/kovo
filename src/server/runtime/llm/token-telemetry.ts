@@ -9,6 +9,7 @@
  *
  * Never stores raw prompts, payloads, headers, tool arguments, tool bodies, or secrets.
  */
+import { LLM_COUNTERS, LLM_FINISH_COUNTERS, type LlmFinishReason } from '../../core/ports/llm-telemetry.ts'
 import { registerRunDisposer } from '../../run-disposers.ts'
 
 export const MAX_TRACKED_RUN_TELEMETRY = 512
@@ -59,6 +60,16 @@ export interface ProviderUsageTelemetryInput {
   countCall?: boolean
   /** Optional wall-clock duration of the attempt (ms); feeds per-turn latency buckets. */
   elapsedMs?: number
+  /** Normalized terminal finish bucket of a completed response (absent when no terminal frame arrived). */
+  finish?: LlmFinishReason
+  /** The response was an explicit refusal or a `content_filter` finish. */
+  refused?: boolean
+  /** The completed response carried neither text nor tool calls, and no refusal. */
+  empty?: boolean
+  /** HTTP 429 responses observed on this attempt (`boolean` or count). */
+  http429?: number | boolean
+  /** Backoff (`Retry-After` / exponential) ms slept before the retry this attempt triggered. */
+  retryWaitMs?: number
 }
 
 export interface ProviderTelemetryBreakdownEntry {
@@ -182,6 +193,17 @@ export interface RunTokenTelemetrySummary {
   providerStalls: number
   truncatedToolCalls: number
   wallClockRotations: number
+  /** HTTP 429 responses observed across every provider attempt. */
+  http429: number
+  /** Total retry backoff ms slept on provider back-pressure. */
+  retryWaitMs: number
+  /** Responses that were explicit refusals or `content_filter` finishes. */
+  refusals: number
+  contentFilterFinishes: number
+  /** Completed responses with neither text nor tool calls (and no refusal). */
+  emptyResponses: number
+  /** Responses cut off by the output-token limit. */
+  lengthFinishes: number
   totalToolResultBytes: number
   toolResultSpills: number
   toolResultBytesByTool: Record<string, ToolResultBytesStats>
@@ -207,6 +229,12 @@ interface RunTokenTelemetryState {
   providerStalls: number
   truncatedToolCalls: number
   wallClockRotations: number
+  http429: number
+  retryWaitMs: number
+  refusals: number
+  contentFilterFinishes: number
+  emptyResponses: number
+  lengthFinishes: number
   totalToolResultBytes: number
   toolResultSpills: number
   toolResultBytesByTool: Map<string, ToolResultBytesStats>
@@ -242,6 +270,25 @@ function sanitizeProviderKey(input: Pick<ProviderUsageTelemetryInput, 'providerN
   return cleaned || null
 }
 
+type RunSignalCounts = Pick<
+  RunTokenTelemetrySummary,
+  'http429' | 'retryWaitMs' | 'refusals' | 'contentFilterFinishes' | 'emptyResponses' | 'lengthFinishes'
+>
+
+function emptySignalCounts(): RunSignalCounts {
+  return { http429: 0, retryWaitMs: 0, refusals: 0, contentFilterFinishes: 0, emptyResponses: 0, lengthFinishes: 0 }
+}
+
+/** Fold one attempt's back-pressure + finish / refusal / empty-response signals into the run counters. */
+function recordSignalCounts(state: RunSignalCounts, input: ProviderUsageTelemetryInput): void {
+  state.http429 += typeof input.http429 === 'number' ? nonNegInt(input.http429) : input.http429 ? 1 : 0
+  state.retryWaitMs += nonNegInt(input.retryWaitMs)
+  if (input.refused) state.refusals += 1
+  if (input.empty) state.emptyResponses += 1
+  if (input.finish === 'content_filter') state.contentFilterFinishes += 1
+  if (input.finish === 'length') state.lengthFinishes += 1
+}
+
 function createEmptyState(): RunTokenTelemetryState {
   return {
     inputTokens: 0,
@@ -257,6 +304,7 @@ function createEmptyState(): RunTokenTelemetryState {
     providerStalls: 0,
     truncatedToolCalls: 0,
     wallClockRotations: 0,
+    ...emptySignalCounts(),
     totalToolResultBytes: 0,
     toolResultSpills: 0,
     toolResultBytesByTool: new Map(),
@@ -400,6 +448,7 @@ export function recordProviderUsageTelemetry(input: ProviderUsageTelemetryInput)
   if (input.wallClockRotation) {
     state.wallClockRotations += 1
   }
+  recordSignalCounts(state, input)
 
   const rawProviderKey = sanitizeProviderKey(input)
   if (rawProviderKey) {
@@ -514,6 +563,7 @@ export function getRunTokenTelemetrySummary(runId: string): RunTokenTelemetrySum
       providerStalls: 0,
       truncatedToolCalls: 0,
       wallClockRotations: 0,
+      ...emptySignalCounts(),
       totalToolResultBytes: 0,
       toolResultSpills: 0,
       toolResultBytesByTool: {},
@@ -575,6 +625,12 @@ export function getRunTokenTelemetrySummary(runId: string): RunTokenTelemetrySum
     providerStalls: state.providerStalls,
     truncatedToolCalls: state.truncatedToolCalls,
     wallClockRotations: state.wallClockRotations,
+    http429: state.http429,
+    retryWaitMs: state.retryWaitMs,
+    refusals: state.refusals,
+    contentFilterFinishes: state.contentFilterFinishes,
+    emptyResponses: state.emptyResponses,
+    lengthFinishes: state.lengthFinishes,
     totalToolResultBytes: state.totalToolResultBytes,
     toolResultSpills: state.toolResultSpills,
     toolResultBytesByTool,
@@ -582,6 +638,24 @@ export function getRunTokenTelemetrySummary(runId: string): RunTokenTelemetrySum
     providerBreakdown,
     turnContext: summarizeTurnContext(state),
   }
+}
+
+/**
+ * The run's provider back-pressure and response-signal counters under the canonical `LLM_COUNTERS` keys (the same
+ * keys the arena scan runtime bumps), non-zero entries only. Read before the run disposes its telemetry.
+ */
+export function runTokenTelemetrySignalCounters(runId: string): Record<string, number> {
+  const s = getRunTokenTelemetrySummary(runId)
+  const entries: [string, number][] = [
+    [LLM_COUNTERS.http429, s.http429],
+    [LLM_COUNTERS.retryWaitMs, s.retryWaitMs],
+    [LLM_COUNTERS.retries, s.providerRetries],
+    [LLM_COUNTERS.refusals, s.refusals],
+    [LLM_COUNTERS.emptyResponses, s.emptyResponses],
+    [LLM_FINISH_COUNTERS.content_filter, s.contentFilterFinishes],
+    [LLM_FINISH_COUNTERS.length, s.lengthFinishes],
+  ]
+  return Object.fromEntries(entries.filter(([, n]) => n > 0))
 }
 
 export function hasRunTokenTelemetry(runId: string): boolean {

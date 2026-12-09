@@ -24,7 +24,6 @@ import {
 import {
   createFailoverLlmPort,
   LlmProfileHttpError,
-  selectProfilePool,
 } from '../src/server/app/kovo-scan-runtime-llm-pool.ts'
 import {
   buildResponsesInput,
@@ -40,6 +39,7 @@ import { LlmUpstreamHttpError } from '../src/server/core/ports/kovo-scan-runtime
 import {
   privateModelProfiles,
   saveModelProfile,
+  selectProfilePool,
   setModelProfileEnabled,
 } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
