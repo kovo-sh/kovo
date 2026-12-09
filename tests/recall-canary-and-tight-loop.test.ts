@@ -563,3 +563,321 @@ describe('runTightLoop (injected step runner)', () => {
     assert.equal(tl.parseDiagnosis('no json here'), null)
   })
 })
+
+// ---------------------------------------------------------------------------------------------------------------
+// recall-canary-collect: every engine's real tool-result wire format + the real preflight producer output
+// ---------------------------------------------------------------------------------------------------------------
+
+const collect = (await import(
+  pathToFileURL(join(REPO_ROOT, 'scripts/lib/recall-canary-collect.mjs')).href
+)) as Rec
+
+const ENGINE_IDS = ['coding-swarm-minimal', 'coding-swarm-high-coord', 'coding-swarm-accelerated']
+const verdictJson = (oracle: string, reasonCode: string, extra: Rec = {}) =>
+  JSON.stringify({ confirmed: false, oracle, reasonCode, receiptId: null, ...extra })
+
+/** One durable-transcript turn as live-transcript-writer persists it: assistant toolCalls + linked toolResults. */
+const turn = (calls: Array<{ id: string; name: string; args: Rec; result: string }>) => [
+  {
+    role: 'assistant',
+    content: calls.map(c => ({ type: 'toolCall', id: c.id, name: c.name, arguments: c.args })),
+  },
+  ...calls.map(c => ({
+    role: 'toolResult',
+    toolCallId: c.id,
+    toolName: c.name,
+    isError: false,
+    content: [{ type: 'text', text: c.result }],
+  })),
+]
+
+/** Per-engine turns in the exact wire each engine produces (bash exit= vs bare kernel JSON). */
+const ENGINE_TURNS: Record<string, Rec[][]> = {
+  // minimal: bash `kovo-run --prove` -> `exit=<n>\n<verdict JSON>` (one with a log line before the JSON).
+  'coding-swarm-minimal': [
+    turn([
+      {
+        id: 'm1',
+        name: 'bash',
+        args: { command: 'kovo-run --prove --oracle authz_diff' },
+        result: `exit=1\n${verdictJson('authz_diff', 'no_diff', { failedStage: 'round2' })}`,
+      },
+      {
+        id: 'm2',
+        name: 'bash',
+        args: { command: '  kovo-run --prove --oracle authz_diff' },
+        result: `exit=1\nkovo-run: proving\n${verdictJson('authz_diff', 'no_diff', { failedStage: 'round2' })}`,
+      },
+      { id: 'm3', name: 'bash', args: { command: 'kovo-run --op list' }, result: 'exit=0\n[]' },
+    ]),
+    turn([{ id: 'm4', name: 'bash', args: { command: 'kovo-x' }, result: 'exit=127\nnot found' }]),
+  ],
+  // high-coord: direct run_proof_script + prove -> bare settled-outcome JSON (prove has no failedStage).
+  'coding-swarm-high-coord': [
+    turn([
+      {
+        id: 'h1',
+        name: 'run_proof_script',
+        args: { oracle: 'tenant_read', mode: 'm' },
+        result: verdictJson('tenant_read', 'control_matched', { failedStage: 'control' }),
+      },
+      {
+        id: 'h2',
+        name: 'prove',
+        args: { oracle: 'tenant_read', hypothesis: 'h', evidenceRefs: [] },
+        result: verdictJson('tenant_read', 'script_oracle', { hint: 'use run_proof_script' }),
+      },
+      {
+        id: 'h3',
+        name: 'http_send',
+        args: { method: 'GET' },
+        result: JSON.stringify({ ok: false, error: 'http_error' }),
+      },
+    ]),
+  ],
+  // accelerated: direct run_proof_script -> bare outcome JSON + scoring fields; one fenced, one ok:false only.
+  'coding-swarm-accelerated': [
+    turn([
+      {
+        id: 'a1',
+        name: 'run_proof_script',
+        args: { oracle: 'idor_read' },
+        result: verdictJson('idor_read', 'no_victim_canary', {
+          errorClass: 'readback',
+          scored: false,
+        }),
+      },
+      {
+        id: 'a2',
+        name: 'run_proof_script',
+        args: { oracle: 'idor_read' },
+        result: `result:\n\`\`\`json\n${verdictJson('idor_read', 'no_victim_canary', { errorClass: 'readback' })}\n\`\`\``,
+      },
+      {
+        id: 'a3',
+        name: 'run_proof_script',
+        args: { oracle: 'idor_read' },
+        result: JSON.stringify({
+          ok: false,
+          oracle: 'idor_read',
+          stage: 'script',
+          error: 'timeout',
+        }),
+      },
+    ]),
+  ],
+}
+
+function buildEngineTranscripts(root: string, target: string) {
+  for (const engine of ENGINE_IDS) {
+    const sessions = join(root, 'slot-0', `${engine}_${target}`, 'agent-sessions')
+    mkdirSync(sessions, { recursive: true })
+    const db = new DatabaseSync(join(sessions, `${engine}.sqlite`))
+    db.exec('CREATE TABLE entries (id TEXT, record TEXT)')
+    const ins = db.prepare('INSERT INTO entries VALUES (?, ?)')
+    ENGINE_TURNS[engine]!.forEach((model, i) => ins.run(`e${i}`, JSON.stringify({ model })))
+    db.close()
+  }
+}
+
+const EXPECTED: Record<string, Rec> = {
+  'coding-swarm-minimal': {
+    proveCalls: 2,
+    exit127: 1,
+    rejects: [{ oracle: 'authz_diff', failedStage: 'round2', reasonCode: 'no_diff', count: 2 }],
+  },
+  'coding-swarm-high-coord': {
+    proveCalls: 2,
+    exit127: 0,
+    rejects: [
+      { oracle: 'tenant_read', failedStage: 'control', reasonCode: 'control_matched', count: 1 },
+      { oracle: 'tenant_read', failedStage: 'prove', reasonCode: 'script_oracle', count: 1 },
+    ],
+  },
+  'coding-swarm-accelerated': {
+    proveCalls: 3,
+    exit127: 0,
+    rejects: [
+      { oracle: 'idor_read', failedStage: 'readback', reasonCode: 'no_victim_canary', count: 2 },
+      { oracle: 'idor_read', failedStage: 'script', reasonCode: 'timeout', count: 1 },
+    ],
+  },
+}
+
+describe('recall-canary-collect: all three engine wire formats', () => {
+  it('PROVE_TOOL_NAMES covers direct prove alongside run_proof_script', () => {
+    for (const n of ['run_proof_script', 'prove'])
+      assert.ok(collect.PROVE_TOOL_NAMES.includes(n), n)
+    assert.equal(rc.PROVE_TOOL_NAMES, collect.PROVE_TOOL_NAMES)
+  })
+
+  it('counts prove calls and rejection tuples for minimal, high-coord and accelerated', () => {
+    const root = tmp()
+    buildEngineTranscripts(root, 'formbricks')
+    const t = collect.collectTranscriptTelemetry(root, {
+      engines: ENGINE_IDS,
+      targets: ['formbricks'],
+    })
+    for (const engine of ENGINE_IDS) {
+      const { proveCalls, exit127, rejects, sessions, unreadableSessions } = t[engine]
+      assert.deepEqual({ proveCalls, exit127, rejects }, EXPECTED[engine], `${engine} telemetry`)
+      assert.deepEqual([sessions, unreadableSessions], [1, 0], engine)
+    }
+  })
+
+  it('spawned `recall-canary.mjs collect` -> runCanary rows carry proveCalls + topRejects per engine', async () => {
+    const root = tmp()
+    buildEngineTranscripts(root, 'formbricks')
+    const child = spawnSync(
+      process.execPath,
+      [
+        CANARY,
+        'collect',
+        '--transcripts',
+        root,
+        '--engines',
+        ENGINE_IDS.join(','),
+        '--targets',
+        'formbricks',
+      ],
+      { encoding: 'utf8', timeout: 5000 },
+    )
+    assert.equal(child.status, 0, child.stderr)
+    const { telemetry } = collect.lastJsonLine(child.stdout)
+    const plan = rc.buildCanaryPlan(
+      rc.parseCanaryArgs(['--no-clean-twin', '--run-id', 'c-e2e', '--foundry-dir', '/f']),
+      { HOME: tmp() },
+    )
+    const race = {
+      records: ENGINE_IDS.map(engineId => ({
+        engineId,
+        role: 'vuln',
+        failed: false,
+        result: { confirmedCount: 1, spendUsd: 0.01 },
+      })),
+    }
+    const report = await rc.runCanary(plan, {
+      preflight: async () => ({
+        code: 0,
+        stdout: '{"schema":"kovo.preflight-provider-canary/v1","pass":true}',
+      }),
+      race: async () => ({ code: 0 }),
+      readRace: () => race,
+      collect: async () => telemetry,
+      listCassettes: () => [],
+    })
+    for (const engine of ENGINE_IDS) {
+      const row = report.rows.find((r: Rec) => r.engine === engine)
+      assert.equal(row.proveCalls, EXPECTED[engine].proveCalls, engine)
+      assert.deepEqual(row.topRejects, EXPECTED[engine].rejects, engine)
+      assert.ok(row.topRejects.length > 0, `${engine} topRejects populated`)
+    }
+    // minimal's exit=127 fails its row closed; the other two engines are green.
+    assert.deepEqual(
+      report.failures.map((f: Rec) => [f.engine, f.reason]),
+      [['coding-swarm-minimal', 'exit_127']],
+    )
+    assert.equal(report.providerPreflight.verdict, 'PASS')
+  })
+
+  it('results of non-prove calls never become kernel rejects', () => {
+    const t = collect.telemetryFromModels([
+      turn([
+        {
+          id: 'x',
+          name: 'http_send',
+          args: {},
+          result: JSON.stringify({ confirmed: false, reasonCode: 'r' }),
+        },
+      ]),
+    ])
+    assert.deepEqual([t.proveCalls, t.rejects], [0, []])
+  })
+})
+
+const pf = (await import(
+  pathToFileURL(join(REPO_ROOT, 'scripts/preflight-provider-canary.mjs')).href
+)) as Rec
+
+describe('recall-canary-collect: real preflight-provider-canary --json output', () => {
+  const profile = (name: string) => ({
+    name,
+    endpoint: `https://${name}.example.test/api/v1`,
+    model: `vendor/${name}-model`,
+    protocol: 'responses',
+    apiKey: 'test-key',
+    inputCostPerMtok: 0,
+    cachedInputCostPerMtok: 0,
+    outputCostPerMtok: 0,
+  })
+  const OK = { output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }] }
+  /** Run the real producer `main --json` and capture exactly what it prints (plus log noise around it). */
+  const produce = async (answers: Record<string, number>) => {
+    const fetchImpl = async (url: string | URL) => {
+      const status = answers[new URL(String(url)).hostname.split('.')[0]!]!
+      return new Response(
+        JSON.stringify(status === 200 ? OK : { error: { code: 'insufficient_credits' } }),
+        {
+          status,
+          headers: { 'content-type': 'application/json' },
+        },
+      )
+    }
+    const out: string[] = []
+    const [log, err] = [console.log, console.error]
+    console.log = (...a: unknown[]) => out.push(a.join(' '))
+    console.error = () => {}
+    try {
+      const code = await pf.main(['--json', '--data-dir', tmp()], {
+        resolveProfiles: () => Object.keys(answers).map(profile),
+        invoke: pf.productionInvoke({ fetchImpl, sleepMs: async () => {} }),
+      })
+      return { code, stdout: `[preflight] starting\n${out.join('\n')}\n[preflight] done\n` }
+    } finally {
+      console.log = log
+      console.error = err
+    }
+  }
+
+  it('schema constant matches the producer', () => {
+    assert.equal(collect.PREFLIGHT_REPORT_SCHEMA, pf.REPORT_SCHEMA)
+  })
+
+  it('exit 0: verdict PASS with per-provider status (pretty-printed JSON inside log lines)', async () => {
+    const run = await produce({ alpha: 200, beta: 402 })
+    assert.equal(run.code, 0)
+    const p = collect.parsePreflightReport(run)
+    assert.equal(p.verdict, 'PASS')
+    assert.equal(p.reason, null)
+    assert.deepEqual(
+      p.providers.map((r: Rec) => [r.model, r.rank, r.ok, r.status, r.multiToolOk]),
+      [
+        ['vendor/alpha-model', 1, true, 200, true],
+        ['vendor/beta-model', 2, false, 402, false],
+      ],
+    )
+    assert.equal(p.providers[1].errorCode, 'insufficient_credits')
+  })
+
+  it('non-zero exit: verdict FAIL + reason, and runCanary stops before the race', async () => {
+    const run = await produce({ alpha: 401 })
+    assert.equal(run.code, 1)
+    let raced = false
+    const plan = rc.buildCanaryPlan(
+      rc.parseCanaryArgs(['--engines', 'eng-a', '--run-id', 'c-pf', '--foundry-dir', '/f']),
+      { HOME: tmp() },
+    )
+    const report = await rc.runCanary(plan, {
+      preflight: async () => run,
+      race: async () => ((raced = true), { code: 0 }),
+    })
+    assert.equal(raced, false)
+    assert.equal(report.providerPreflight.verdict, 'FAIL')
+    assert.equal(report.providerPreflight.reason, 'required_profile_failed')
+    assert.equal(report.providerPreflight.providers[0].status, 401)
+  })
+
+  it('unparseable output leaves verdict null (never a guessed PASS)', () => {
+    assert.equal(collect.parsePreflightReport({ code: 0, stdout: 'no json {here' }).verdict, null)
+  })
+})
