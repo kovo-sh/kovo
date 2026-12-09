@@ -515,7 +515,8 @@ export function rejectedProofOutcome(ctx: RejectedProofRunContext): ProofScriptO
     },
     clip,
   )
-  const hint = withProveNotes(r.hint ? `${r.hint}\n${diagnostic}` : diagnostic, ctx.notes)
+  const withDiagnostic = r.hint ? `${r.hint}\n${diagnostic}` : diagnostic
+  const hint = withProveNotes(withDiagnostic, ctx.notes) ?? withDiagnostic
   const source = r.errorLine !== undefined ? input.script.split('\n')[r.errorLine - 1] : undefined
   return {
     confirmed: false,
