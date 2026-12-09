@@ -12,7 +12,8 @@
  *     disposed binding refuses new turns (fail closed).
  *   - `openWorkspace`: with a `workspaceSessions` source, each swarm worker gets the SAME sticky workspace the live
  *     seam uses (`createSeamSandbox`: private scratch DooD-mounted read/write at `/kovo-scratch`, one dedicated
- *     container per worker, released in `finally`); every workspace still open is released on `dispose()`.
+ *     container per worker, released in `finally`); every workspace still open is released on `dispose()`. The
+ *     run-shared `/kovo-shared` plane is seeded by the caller's required seeder (white-box: repo topology docs).
  */
 import type {
   RuntimeSandboxExecRequest,
@@ -60,19 +61,19 @@ function workspacePool(sessions: RuntimeWorkspaceSessions): SeamSandboxPool {
   }
 }
 
+/** Host-side seeding of the run-shared plane (`createRuntimeSharedPlaneSeeder`); a throw fails the workspace open. */
+export type RuntimeSharedPlaneSeeder = (sharedDir: string) => void
+
 /** Bind `openWorkspace` over the shared sticky-workspace primitive; absent `sessions` => no workspace (host scratch). */
 function createRuntimeWorkspaceBinding(
   sessions: RuntimeWorkspaceSessions | undefined,
   bump: (name: string, delta?: number) => void,
+  seedSharedPlane: RuntimeSharedPlaneSeeder,
 ): RuntimeSandboxBinding {
   if (sessions === undefined) return { fields: {}, dispose: () => undefined }
-  // Same spine as production: every workspace mounts the run-shared `/kovo-shared` plane (ephemeral here: no run root).
-  // Nothing is seeded into it: the hosted runtime serves the `/surface/` projection through `rt.surface`.
-  const seam = createSeamSandbox({
-    pool: workspacePool(sessions),
-    bump,
-    seedSharedPlane: () => undefined,
-  })
+  // Same spine as production: every workspace mounts the run-shared `/kovo-shared` plane (ephemeral here: no run root),
+  // seeded once with the `$0` repo topology docs exactly as the live seam seeds it (`seam-surface.ts`).
+  const seam = createSeamSandbox({ pool: workspacePool(sessions), bump, seedSharedPlane })
   return {
     fields: { openWorkspace: (workerId, signal) => seam.openWorkspace(workerId, signal) },
     dispose: () =>
@@ -89,16 +90,17 @@ function createRuntimeWorkspaceBinding(
 export function createRuntimeSandboxBinding(
   session: RuntimeShellSession | undefined,
   bump: (name: string, delta?: number) => void,
+  seedSharedPlane: RuntimeSharedPlaneSeeder,
   workspaceSessions?: RuntimeWorkspaceSessions,
 ): RuntimeSandboxBinding {
-  if (session === undefined) return createRuntimeWorkspaceBinding(workspaceSessions, bump)
+  if (session === undefined) return createRuntimeWorkspaceBinding(workspaceSessions, bump, seedSharedPlane)
   const shellExec = session.shellExec?.bind(session)
   if (!shellExec) {
     throw new Error(
       'createKovoScanRuntime: shellSession does not expose shellExec (worker session `shell_exec` op required).',
     )
   }
-  const workspaces = createRuntimeWorkspaceBinding(workspaceSessions, bump)
+  const workspaces = createRuntimeWorkspaceBinding(workspaceSessions, bump, seedSharedPlane)
   const controller = new AbortController()
   const sandbox: RuntimeSandboxPort = {
     async execBash(req: RuntimeSandboxExecRequest): Promise<RuntimeSandboxExecResult> {

@@ -9,14 +9,27 @@
  *     imports the deleted advisory-surface-map / legacy board / surface-jsonl writer;
  *   - the ONE `SwarmBoard` owns area leases (a spawn on the warm lead's held area is refused in the live run);
  *   - Law 1: every conversation (Coordinator + each worker) is append-only — each request's messages extend the
- *     previous request's messages byte-for-byte.
+ *     previous request's messages byte-for-byte;
+ *   - prod/arena parity: `wait_for_workers` forwards `waitSec` / `timeoutSec` to `pool.wait`; arena workspaces mount a
+ *     `/kovo-shared` plane seeded with the repo topology docs; the arena prove host binds `kovo.browser` to the real
+ *     `ScopedBrowser`; the production provider transport sends `parallel_tool_calls: true` on tool-bearing requests.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, describe, it } from 'node:test'
 
+import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import type {
   KovoEngineConfig,
   ProofScriptInput,
@@ -30,6 +43,8 @@ import type {
   SwarmLlmRequest,
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
+import { providerPool } from '../src/server/runtime/llm/provider.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const ORIGIN = 'http://127.0.0.1:9'
@@ -73,6 +88,8 @@ function scriptedLlm() {
   const coordinatorTurns = [
     reply('', [['spawn_worker', { area: 'whole-target', goal: 'duplicate the warm lead' }]]),
     reply('', [['spawn_worker', { area: 'api items', goal: 'verify item reads across tenants' }]]),
+    // Both heartbeat arguments reach `pool.wait` (its own range refusal comes back as the tool result).
+    reply('', [['wait_for_workers', { waitSec: 1, timeoutSec: 1 }]]),
     reply('', [['finish_scan', { summary: 'done' }]]),
     reply('', [['finish_scan', { summary: 'done' }]]),
   ]
@@ -259,6 +276,15 @@ describe('coding-swarm cutover seam contract (live coordinator run)', () => {
     assert.match(firstTool, /spawn_worker refused: area 'whole-target' is already held/)
     assert.equal(counters.get('coding_swarm.spawn.refused_area_busy'), 1)
 
+    // `waitSec` / `timeoutSec` are forwarded to `pool.wait` (not dropped by the Coordinator dispatch).
+    const waitOut = seen
+      .filter(s => isCoordinator(s.id))
+      .flatMap(s => s.req.messages.filter(m => m.role === 'tool').map(m => m.content ?? ''))
+    assert.ok(
+      waitOut.some(c => c.startsWith('wait_for_workers: supply waitSec or timeoutSec, not both')),
+      'wait_for_workers heartbeat arguments reach pool.wait',
+    )
+
     assertAppendOnly(seen)
   })
 
@@ -270,6 +296,132 @@ describe('coding-swarm cutover seam contract (live coordinator run)', () => {
     assert.equal(counters.get('coding_swarm.opening.repo_topology_bytes'), undefined)
     assert.ok((counters.get('coding_swarm.live_wire_scout.started') ?? 0) > 0)
     assertAppendOnly(seen)
+  })
+})
+
+/** One hosted (arena) runtime over fake dedicated workspace sessions: no Docker, no network, no LLM. */
+async function arenaWorkspacePlane(repoDir: string | null) {
+  const counters = new Map<string, number>()
+  const rt = createKovoScanRuntime({
+    target: TARGET,
+    repoDir,
+    llm: null,
+    workspaceSessions: {
+      open: async () => ({
+        shellExec: async () => assert.fail('no shell in this contract'),
+        close: async () => {},
+      }),
+    },
+  })
+  try {
+    const ws = await rt.openWorkspace!('w1', new AbortController().signal)
+    assert.equal(ws.shared.mountedAt, '/kovo-shared')
+    const docs = readdirSync(ws.shared.hostDir)
+      .filter(f => f.startsWith('repo-'))
+      .sort()
+    const tree = docs.includes('repo-tree.md')
+      ? readFileSync(join(ws.shared.hostDir, 'repo-tree.md'), 'utf8')
+      : ''
+    for (const [k, v] of Object.entries(rt.counters())) counters.set(k, v)
+    await ws.release()
+    return { docs, tree, counters }
+  } finally {
+    rt.dispose()
+  }
+}
+
+/** One production provider-transport request (chat-completions), returning the egressed JSON body. */
+async function productionOutboundBody(withTools: boolean): Promise<Record<string, unknown>> {
+  const bodies: Record<string, unknown>[] = []
+  const chunk = (delta: object, finish: string | null) =>
+    `data: ${JSON.stringify({ id: 'c1', object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`
+  const fetchImpl = (async (_u: string | URL | Request, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>)
+    const sse =
+      chunk({ role: 'assistant', content: 'ok' }, null) + chunk({}, 'stop') + 'data: [DONE]\n\n'
+    return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+  }) as typeof fetch
+  const profile: ResolvedModelProfile = {
+    ...{
+      id: 'prof-cutover-ptc',
+      name: 'Cutover PTC Fixture',
+      model: 'ptc-fixture',
+      key: 'fixture-key-cutover',
+    },
+    ...{
+      endpoint: 'http://127.0.0.1:18799/v1',
+      protocol: 'chat-completions',
+      enabled: true,
+      priority: 100,
+    },
+    ...{ contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'medium', roleAffinity: 'any' },
+    ...{ inputCostPerMtok: 0.1, cachedInputCostPerMtok: 0.01, outputCostPerMtok: 0.2 },
+    ...{ healthState: 'closed', cooldownUntil: null, lastError: null },
+  }
+  const timeouts = { kind: 'explicit', firstEventMs: 2_000, idleMs: 2_000, totalMs: 5_000 } as const
+  const { models, model } = providerPool(
+    [profile],
+    'worker-investigation',
+    { maxTransportRetries: 0, transportRetryBaseMs: 0, timeouts },
+    { fetch: fetchImpl },
+  )
+  const tool = { name: 'bash', description: 'Run', parameters: { type: 'object', properties: {} } }
+  const stream = models.stream(model, {
+    systemPrompt: 'cutover parity probe',
+    messages: [{ role: 'user', content: 'ping', timestamp: 0 }],
+    tools: withTools ? [tool as never] : [],
+  })
+  for await (const _ev of stream) void _ev
+  assert.equal((await stream.result()).stopReason, 'stop')
+  assert.equal(bodies.length, 1)
+  return bodies[0]!
+}
+
+describe('coding-swarm cutover prod/arena seam parity', () => {
+  it('arena white-box workspaces mount a /kovo-shared plane seeded with repo-tree.md + repo-files.txt', async () => {
+    const repoDir = mkdtempSync(join(tmpdir(), 'kovo-cutover-arena-repo-'))
+    roots.push(repoDir)
+    mkdirSync(join(repoDir, 'src'))
+    writeFileSync(join(repoDir, 'src', 'app.ts'), 'export const x = 1\n')
+    const wb = await arenaWorkspacePlane(repoDir)
+    assert.deepEqual(wb.docs, ['repo-files.txt', 'repo-tree.md'])
+    assert.match(wb.tree, /src\//)
+    assert.equal(wb.counters.get('surface.mounted'), 1)
+    // Black-box: no repo, nothing seeded (production parity: `seam-surface.ts` writes nothing either).
+    const bb = await arenaWorkspacePlane(null)
+    assert.deepEqual(bb.docs, [])
+    assert.equal(bb.counters.get('surface.mounted'), undefined)
+  })
+
+  it('arena prove host binds kovo.browser to the real ScopedBrowser (no browser_unavailable)', async () => {
+    const rt = createKovoScanRuntime({
+      target: TARGET,
+      llm: null,
+      personas: { alice: { headers: { authorization: 'Bearer cutover-fixture' } } },
+    })
+    try {
+      assert.deepEqual(rt.browserBinding, { kind: 'bound' })
+      assert.equal(typeof rt.browser.visitPage, 'function', 'rt.browser shares the bound browser')
+      // Off-scope never launches Chromium: the bound port's scope gate refuses before any lease opens.
+      const script = "return await kovo.browser.visit('alice', 'https://off-scope.invalid/x')"
+      const out = await rt.kernel.runExploreScript({ script })
+      assert.equal(out.error?.reasonCode, 'browser_origin_denied')
+      assert.equal(rt.counters()['coding_prove.browser.unavailable'], undefined)
+    } finally {
+      rt.dispose()
+    }
+  })
+
+  it('production provider transport sends parallel_tool_calls: true on tool-bearing requests only', async () => {
+    const prev = process.env.KOVO_ALLOW_LOCAL_MODEL
+    process.env.KOVO_ALLOW_LOCAL_MODEL = '1' // the loopback model fixture endpoint
+    try {
+      assert.equal((await productionOutboundBody(true)).parallel_tool_calls, true)
+      assert.equal(Object.hasOwn(await productionOutboundBody(false), 'parallel_tool_calls'), false)
+    } finally {
+      if (prev === undefined) delete process.env.KOVO_ALLOW_LOCAL_MODEL
+      else process.env.KOVO_ALLOW_LOCAL_MODEL = prev
+    }
   })
 })
 

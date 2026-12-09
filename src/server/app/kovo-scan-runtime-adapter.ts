@@ -8,7 +8,8 @@
  *                 single-hop and v8 oracle families; the adapter never mints `confirmed: true` itself and only
  *                 forwards evidence refs recorded by this runtime's own fact log;
  *   - vault     — live vault templates (plus optional `--templates-json` seeds) + live role-denial pair count;
- *   - browser   — an injected Playwright-style page when attached, else an HTTP GET through the broker;
+ *   - browser   — `navigate`: an injected Playwright-style page when attached, else an HTTP GET through the broker;
+ *                 `visitPage` / `runSession` + the prove host's `kovo.browser`: ONE `ScopedBrowser` riding `send`;
  *   - repo      — read-only, realpath-jailed slice reader + file lister (`null` in black-box runs);
  *   - llm       — real OpenRouter / OpenAI-compatible client (`responses` & `chat-completions`) backed by
  *                 `$KOVO_DATA_DIR` credentials, tracking exact `spendUsd`, enforcing `budgetUsd`, defaulting
@@ -55,6 +56,7 @@ import {
 } from './kovo-scan-runtime-sandbox.ts'
 import { createRuntimePremiseGapBridge } from './kovo-scan-runtime-premise-gap.ts'
 import {
+  createRuntimeSharedPlaneSeeder,
   createRuntimeSurfaceBinding,
   type RuntimeSurfaceDeps,
   type RuntimeSurfaceSpec,
@@ -112,6 +114,12 @@ import {
   createRuntimeVaultPort,
 } from './kovo-scan-runtime-ports.ts'
 import { createRuntimeKernelPort } from './kovo-scan-runtime-kernel-port.ts'
+import {
+  createRuntimeBrowserBinding,
+  runtimeBrowserBindingState,
+  type RuntimeBrowserBindingState,
+  type RuntimeBrowserMode,
+} from './kovo-scan-runtime-browser.ts'
 import { resolveRuntimeLlm } from './kovo-scan-runtime-openrouter.ts'
 
 export {
@@ -246,6 +254,8 @@ export interface KovoScanRuntimeOptions {
   readonly fetchImpl?: typeof fetch
   /** Per-persona headless page; personas without one fall back to an HTTP GET through the broker. */
   readonly browserPages?: Readonly<Record<string, RuntimeBrowserPage>>
+  /** Rendered browser (default `scoped_browser`); `unavailable` only on hermetic hosts without Chromium. */
+  readonly browserMode?: RuntimeBrowserMode
   /** Repository root for white-box runs; `null` / absent => black-box (`repo: null`). */
   readonly repoDir?: string | null
   /**
@@ -304,6 +314,8 @@ export interface HostedKovoScanRuntime extends KovoScanRuntime {
   /** Project the secret-free `/surface/` directory through this runtime's broker; `surface.read()` then serves it. */
   projectSurface(spec: RuntimeSurfaceSpec): Promise<ProjectCodingSurfaceResult>
   readonly rpcServer: SwarmRpcServer | null
+  /** Whether `rt.browser.visitPage` / `runSession` and the prove host's `kovo.browser` are bound. */
+  readonly browserBinding: RuntimeBrowserBindingState
   readonly kernel: KovoScanRuntime['kernel'] & {
     listOracles(): readonly string[]
     runProofScript(input: ProofScriptInput): Promise<ProofScriptOutcome>
@@ -364,7 +376,12 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     seedCookieJar(jarFor(cookieJars, hostedJarKey(persona, session)), personasMap[persona])
   let seq = 0
   let disposed = false
-  const shell = createRuntimeSandboxBinding(opts.shellSession, bump, opts.workspaceSessions)
+  const shell = createRuntimeSandboxBinding(
+    opts.shellSession,
+    bump,
+    createRuntimeSharedPlaneSeeder(opts.repoDir ?? null, bump), // `/kovo-shared` topology docs (production parity)
+    opts.workspaceSessions,
+  )
   const coverage = createRuntimeCoverageBinding({
     origin,
     personas: personaSummaries,
@@ -512,6 +529,15 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     throw new Error(`broker exceeded redirect hop depth (${REDIRECT_HOP_DEPTH})`)
   }
 
+  // ONE grant-bound `ScopedBrowser` riding `send`: backs `rt.browser` visit/session and the prove host's `kovo.browser`.
+  const browser = createRuntimeBrowserBinding(opts.browserMode ?? { kind: 'scoped_browser' }, {
+    allowedOrigins,
+    personas: personasMap,
+    send: (persona, req, followRedirects, signal) => send(persona, req, followRedirects, signal),
+    personaJar: personaCookies,
+    bump,
+    now,
+  })
   const kernel = createKernel()
   const premiseGaps = createRuntimePremiseGapBridge({
     runId,
@@ -549,6 +575,7 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
       : {}),
     onCounter: bump,
     onRejected: r => premiseGaps.observe(r),
+    ...(browser.kind === 'bound' ? { browserPort: browser.port } : {}),
     sendWebsocket: runtimeWebsocketSend(
       { allowedOriginSet, breaker, personasMap, bump, now },
       persona => [personaCookies(persona), jarFor(csrfJars, persona)],
@@ -602,6 +629,7 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     personas: personaSummaries,
     llm,
     rpcServer,
+    browserBinding: runtimeBrowserBindingState(browser),
     ...observeRuntimeShell(shell.fields, coverage.observeSandbox),
     ...(opts.surfaceDir !== undefined ? { surfaceDir: opts.surfaceDir } : {}),
     ...(opts.transcript ? { transcript: opts.transcript } : {}),
@@ -620,6 +648,7 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
       ...(opts.browserPages ? { browserPages: opts.browserPages } : {}),
       send: (persona, req) => send(persona, req),
       bump,
+      scoped: browser,
     }),
     repo: createRuntimeRepoPort(opts.repoDir ?? null, bump, coverage.observeSourceRead),
     telemetry: {
@@ -638,6 +667,7 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
       if (ownsBreaker) breaker.dispose()
       vault.dispose()
       premiseGaps.dispose()
+      void browser.dispose().catch(() => bump('browser.dispose_failed'))
       ledger.dispose()
       opts.oobBroker?.unsubscribeRun(runId)
       recordedIds.clear()

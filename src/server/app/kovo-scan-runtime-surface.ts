@@ -20,7 +20,7 @@ import {
   type SurfaceMode,
   type SurfacePersonaInput,
 } from './coding-surface-projector.ts'
-import { bumpRepoTopology } from '../discovery/repo-topology.ts'
+import { bumpRepoTopology, writeRepoTopologyDigest } from '../discovery/repo-topology.ts'
 
 export interface RuntimeSurfaceSpec {
   readonly outDir: string
@@ -117,4 +117,21 @@ function bumpDiscoveryLayers(
     bump('surface.source_modules.oversize_skipped', mods.oversizeSkipped)
   }
   if (result.repoTopology) bumpRepoTopology(bump, result.repoTopology)
+}
+
+/**
+ * The run-shared `/kovo-shared` plane seeder (parity with the live seam's `seam-surface.ts` `seedSharedPlane`): a
+ * white-box run writes the `$0` repo topology docs (`repo-files.txt` + `repo-tree.md`) through the ONE topology
+ * writer; black-box runs have no repo, so nothing is written. Write failures throw (the workspace open fails closed).
+ * Digest telemetry (`surface.repo_topology.*`) stays with the `/surface/` projection, so nothing double-counts.
+ */
+export function createRuntimeSharedPlaneSeeder(
+  repoDir: string | null,
+  bump: RuntimeSurfaceDeps['bump'],
+): (sharedDir: string) => void {
+  return sharedDir => {
+    if (repoDir === null) return
+    writeRepoTopologyDigest(repoDir, sharedDir)
+    bump('surface.mounted')
+  }
 }

@@ -39,7 +39,10 @@ export function acceptsParallelToolCallsField(protocol: ProviderProtocol): boole
  * non-empty `tools` array, and no explicit value is present; otherwise return the SAME object (identity
  * signals "unchanged" so callers can skip re-serialization).
  */
-export function withParallelToolCalls<T extends Record<string, unknown>>(protocol: ProviderProtocol, payload: T): T {
+export function withParallelToolCalls<T extends Record<string, unknown>>(
+  protocol: ProviderProtocol,
+  payload: T,
+): T {
   if (!acceptsParallelToolCallsField(protocol)) return payload
   if (!Array.isArray(payload.tools) || payload.tools.length === 0) return payload
   if (Object.hasOwn(payload, PARALLEL_TOOL_CALLS_FIELD)) return payload

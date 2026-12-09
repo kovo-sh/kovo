@@ -94,7 +94,9 @@ export function buildChatCompletionsPayload(
     ...(req.maxOutputTokens !== undefined ? { max_tokens: req.maxOutputTokens } : {}),
     reasoning: { effort },
     ...(req.temperature !== undefined ? { temperature: req.temperature } : {}),
-    ...(req.tools && req.tools.length > 0 ? { tools: req.tools, tool_choice: req.toolChoice ?? 'auto' } : {}),
+    ...(req.tools && req.tools.length > 0
+      ? { tools: req.tools, tool_choice: req.toolChoice ?? 'auto' }
+      : {}),
   })
 }
 
