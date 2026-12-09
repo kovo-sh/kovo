@@ -50,7 +50,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 
-import { workerSessionInstructions } from '../src/server/runtime/agent/agent-prompts.ts'
+import { coordinatorInstructions } from '../src/server/runtime/agent/agent-prompts.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   RECORD_COVERAGE_CONTRACT,
@@ -217,8 +217,7 @@ test('Check 1: Prompt & skill fenced snippets obey SDK contract, strict TS types
   }
 
   const promptSurfaces: Array<{ source: string; text: string }> = [
-    { source: 'src/server/agent-prompts.ts#workerSessionInstructions(investigation)', text: workerSessionInstructions('worker-investigation') },
-    { source: 'src/server/agent-prompts.ts#workerSessionInstructions(code-auditor)', text: workerSessionInstructions('code-auditor') },
+    { source: 'src/server/agent-prompts.ts#coordinatorInstructions', text: coordinatorInstructions },
   ]
 
   // Also inspect raw agent-prompts.ts for any template-literal fenced blocks not yet rendered above.

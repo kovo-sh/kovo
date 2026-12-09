@@ -120,9 +120,7 @@ const FACADE_RUNTIME_EXPORTS = [
   'resolveLlmTurnTimeoutBudgets',
   'resolveMatrixSweepConfirmReserveMs',
   // C21 sink-compiler / knowledge physical ceilings
-  'NEXT_ACTIONS_PER_CHUNK_MAX',
   'NEXT_ACTIONS_PER_ORIGIN_MAX',
-  'NEXT_SERVER_REFERENCE_MANIFEST_CEILINGS',
   'MAX_SINK_CALL_DEPTH',
   'SINK_REACH_FANOUT_MAX',
   'TEMPLATE_SINK_SCAN_BUDGETS',

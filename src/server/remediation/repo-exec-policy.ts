@@ -3,6 +3,8 @@
  * public-registry egress allowlist, the lockfile-only Phase-1 staging set, and lockfile-hash cache keying.
  *
  * Pure host primitives: no Docker or network I/O happens here (see `repo-exec.ts` / `repo-exec-egress-proxy.ts`).
+ * Every mount goes through `resolveDoodMountArg`, so a DooD (Compose) server emits volume-subpath / host-translated
+ * sources instead of container-local paths the sibling daemon cannot bind (`exit 125`).
  * App source and secrets never reach Phase 1: staging copies ONLY the selected toolchain's manifest + lockfile
  * through the no-follow, H-39-filtered reader shared with the patch workflow.
  */
@@ -11,6 +13,7 @@ import { existsSync, lstatSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { isSensitiveRepoRelativePath } from '../safety-primitives.ts'
 import { REPO_EXEC_BUDGETS } from '../core/budgets/run-safety-budgets-repo-exec.ts'
+import { resolveDoodMountArg } from '../runtime/sandbox/worker-backend.ts'
 import { readRegularFileNoFollow } from './patch-workflow-git.ts'
 
 /** Non-root uid:gid every repo-exec container runs as. */
@@ -227,12 +230,13 @@ export function buildOfflineRunArgs(input: {
   scratchDir: string
   command: string
   name: string
+  env: NodeJS.ProcessEnv
 }): string[] {
   assertMountSource(input.scratchDir)
   return [
     ...hardenedRunPrefix(input.image, 'none', input.name),
     '--mount',
-    `type=bind,source=${input.scratchDir},target=${CONTAINER_WORKDIR}`,
+    resolveDoodMountArg(input.scratchDir, CONTAINER_WORKDIR, { env: input.env }),
     '--workdir',
     CONTAINER_WORKDIR,
     '--entrypoint',
@@ -275,6 +279,7 @@ export function buildDepInstallRunArgs(input: {
   egressSocketDir: string
   toolchain: RepoExecToolchain
   name: string
+  env: NodeJS.ProcessEnv
 }): string[] {
   assertMountSource(input.stagingDir)
   assertMountSource(input.egressSocketDir)
@@ -297,9 +302,12 @@ export function buildDepInstallRunArgs(input: {
     '--env',
     'UV_CACHE_DIR=/tmp/.uv',
     '--mount',
-    `type=bind,source=${input.stagingDir},target=${CONTAINER_WORKDIR}`,
+    resolveDoodMountArg(input.stagingDir, CONTAINER_WORKDIR, { env: input.env }),
     '--mount',
-    `type=bind,source=${input.egressSocketDir},target=${CONTAINER_EGRESS_DIR},readonly`,
+    resolveDoodMountArg(input.egressSocketDir, CONTAINER_EGRESS_DIR, {
+      readonly: true,
+      env: input.env,
+    }),
     '--workdir',
     CONTAINER_WORKDIR,
     '--entrypoint',

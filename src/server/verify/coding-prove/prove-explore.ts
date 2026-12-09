@@ -53,10 +53,10 @@ import {
 } from './prove-page-bundles.ts'
 import {
   mkdirShared,
-  openPageBundleArchive,
   SHARED_FILE_MODE,
   writeFileAtomic,
-} from './prove-shared-plane.ts'
+} from '../../core/scratch/shared-plane-files.ts'
+import { openPageBundleArchive } from './prove-shared-plane.ts'
 import { isCanonicalHttpOrigin } from '../../boundary/browser/port.ts'
 import {
   browserScratchTargetOf,

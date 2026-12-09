@@ -17,6 +17,7 @@ import {
   cleanupSessionSubdir,
   disposePtcHostDir,
 } from './worker-backend-docker.ts'
+import { removeContainerConfirmed } from './worker-backend-portability.ts'
 import type { WarmWorkerPoolCore } from './worker-backend-helpers.ts'
 import {
   astVerifyRequestSchema,
@@ -606,11 +607,8 @@ export abstract class WorkerBackendCore {
     }
     const existing = this.removals.get(name)
     if (existing) return existing
-    const removal = this.docker(['container', 'rm', '--force', name], AbortSignal.timeout(5_000))
-      .then(
-        () => undefined,
-        () => undefined,
-      )
+    // A failed/aborted create may still materialize daemon-side: the confirmed removal retries once after a delay.
+    const removal = removeContainerConfirmed(this.docker, name)
       .then(() => {
         this.pooled.delete(name)
       })

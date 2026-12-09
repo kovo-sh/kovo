@@ -152,7 +152,6 @@ export interface Phase0OriginCtx {
   probedPaths: Set<string>
   jsQueue: string[]
   jsCursor: { i: number }
-  jsPageByScript: Map<string, string>
   discoveredCandidatePaths: string[]
   discoveredTemplates: string[]
   idsByCollection: Map<string, string[]>

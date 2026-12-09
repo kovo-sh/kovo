@@ -6,6 +6,7 @@ import { providerSettings } from '../../../domain.ts'
 import type { ProviderSettings, PublicModelProfile, RoleAffinity } from '../../../domain.ts'
 import { preserveExistingContextWindow, resolveProfilePricing } from '../../provider-runtime-policy.ts'
 import { classifyProviderFailure, testProvider } from './provider.ts'
+import { discoverContextWindow } from './discover-context-window.ts'
 import { decideProfileCooldown } from './failure-policy.ts'
 import { consumeProfileCooldownHandoff } from './provider-stream.ts'
 import { redact } from '../../redact.ts'
@@ -575,6 +576,24 @@ export async function saveModelProfile(
 
   if (!options.skipConnectionCheck && !connectionUnchanged && (!lastTest || lastTest.expires < Date.now() || lastTest.digest !== hash(effective))) {
     await checkModelConnection(effective, storage)
+  }
+  if (typeof normalizedInput.contextWindow !== 'number') {
+    // Unset window (and no same-model stored window): persist the real one. The live `/models` probe runs only when
+    // the caller allows network egress (`skipConnectionCheck` callers get the offline catalog + default tiers).
+    const discovered = await discoverContextWindow({
+      endpoint: settings.endpoint,
+      model: settings.model,
+      protocol: settings.protocol,
+      key: resolvedKey,
+      allowNetwork: !options.skipConnectionCheck,
+    })
+    if (discovered.liveProbeError !== null) {
+      console.warn(
+        `[model-settings] /models context-window probe for "${settings.model}" failed (${discovered.liveProbeError}); ` +
+          `using ${discovered.source} window ${discovered.contextWindow}`,
+      )
+    }
+    settings.contextWindow = discovered.contextWindow
   }
 
   const directory = ensureCredentialsDir(storage.directory)

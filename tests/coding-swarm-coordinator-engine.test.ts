@@ -40,7 +40,6 @@ import {
 } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import {
   COORDINATOR_WORKFLOW_LINE,
-  KOVO_ADOPT_RULE,
   OBSERVED_SURFACE_SEED_NOTE,
   SWARM_IMPACT_GOAL,
   WORKER_WORKFLOW_LINE,
@@ -685,10 +684,6 @@ describe('BITTER-LESSON-PROMPTS: a — 4-part Coordinator + worker prompt contra
       ])
         assert.ok(prompt.includes(tool), `${name}: ${tool}`)
       assert.ok(prompt.includes('SwarmBoard'))
-      assert.ok(
-        prompt.includes(KOVO_ADOPT_RULE),
-        'kovo.adopt: JSON-only + omit with a minted handle',
-      )
       assert.ok(prompt.includes(COORDINATOR_WORKFLOW_LINE))
       assert.match(prompt, /idle_slots/)
       assert.match(prompt, /zero_worker_elapsed/)
@@ -727,11 +722,13 @@ describe('BITTER-LESSON-PROMPTS: a — 4-part Coordinator + worker prompt contra
       'goal → scope → safety → tools + oracles',
     )
     assert.match(prompt, /observed-surface digest/)
-    assert.match(
+    assert.match(prompt, /workers do all live work; idle slots are unused capacity/)
+    assert.match(prompt, /Monitor idle_slot_seconds and each worker's readsSinceLiveProbe/)
+    assert.doesNotMatch(
       prompt,
-      /orient in 2-4 quick turns, then spawn initial workers immediately to fill idle slots/,
+      /2-4 quick turns|25\+ solo bash calls/,
+      'no numeric turn/call coaching',
     )
-    assert.match(prompt, /rather than running 25\+ solo bash calls while slots sit idle/)
     assert.match(
       prompt,
       /Workers probe live via kovo-run and escalate to kovo-run --prove as soon as they spot/,
@@ -743,7 +740,7 @@ describe('BITTER-LESSON-PROMPTS: a — 4-part Coordinator + worker prompt contra
       assert.ok(prompt.includes(`- ${o.canonical}: settlement=${o.settlement}`), o.canonical)
   })
 
-  it('openings carry the observed-surface seed sentence; worker briefs carry the goal + workflow line', () => {
+  it('openings carry the observed-surface seed sentence; briefs never repeat the system-prompt goal/workflow', () => {
     const opening = renderCoordinatorOpening({
       target: ORIGIN,
       origins: [ORIGIN],
@@ -768,8 +765,8 @@ describe('BITTER-LESSON-PROMPTS: a — 4-part Coordinator + worker prompt contra
     assert.doesNotMatch(opening, /Repository topology/, 'black-box: no repo topology section')
     const briefs = [renderWorkerBrief('w1', brief), renderSoloLeadBrief(ORIGIN)]
     for (const text of briefs) {
-      assert.ok(text.includes(SWARM_IMPACT_GOAL))
-      assert.ok(text.includes(WORKER_WORKFLOW_LINE))
+      assert.equal(text.includes(SWARM_IMPACT_GOAL), false)
+      assert.equal(text.includes(WORKER_WORKFLOW_LINE), false)
     }
   })
 })

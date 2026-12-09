@@ -61,6 +61,7 @@
     "src/server/core/dedup/origin-policy.ts::originPolicyFromVerifyTranscript",
     "src/server/core/dedup/origin-policy.ts::originsEquivalentForAgentProofDedupe",
     "src/server/core/dedup/root-violation-edge.ts::withCallerDenials",
+    "src/server/core/ports/runtime-execution-ports.ts::buildResponseEvidence",
     "src/server/core/redact/redact-heuristic.ts::redactJsonValueForExport",
     "src/server/core/scope/policy.ts::isBenignInfrastructureOrigin",
     "src/server/core/scope/policy.ts::resolveEffectiveHttpMethod",
@@ -71,7 +72,6 @@
     "src/server/discovery/providers/phase0-recon.ts::paramDiscoveryConfidence",
     "src/server/discovery/surface/subdomain-discovery.ts::extractCtCandidates",
     "src/server/discovery/surface/subdomain-discovery.ts::rankDiscoveredAssets",
-    "src/server/engine/coding-swarm/swarm-floor.ts::scriptOracleRedirect",
     "src/server/engine/live-bootstrap.ts::computeV9MaxTurnsPerBranch",
     "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
     "src/server/frontier-scheduler.ts::MAX_DEAD_END_WASTE_RATE",
@@ -125,7 +125,6 @@
     "src/server/run-safety-budgets.ts::resolveBranchMaxTurns",
     "src/server/run-snapshot.ts::readSnapshotDatabase",
     "src/server/run-snapshot.ts::snapshotFileModes",
-    "src/server/runtime/agent/agent-prompts.ts::workerInput",
     "src/server/runtime/llm/model-settings.ts::privateModelSettings",
     "src/server/runtime/llm/model-settings.ts::saveModelSettings",
     "src/server/runtime/llm/token-telemetry.ts::getTrackedRunTelemetryCount",
@@ -160,6 +159,12 @@
     "src/server/verify/script/verify-support.ts::structuralSimilarity"
   ],
   "ticketedAdditions": [
+    {
+      "key": "src/server/core/ports/runtime-execution-ports.ts::buildResponseEvidence",
+      "owner": "bl-r5-stream-4",
+      "ticket": "BL-R5-DELETE-RESPONSE-EVIDENCE-PORT",
+      "expires": "2026-12-23"
+    },
     {
       "key": "src/server/boundary/external/external-canary-broker.ts::correlateExternalCanaryReceipts",
       "owner": "p2-external-http",
@@ -497,12 +502,6 @@
       "expires": "2026-12-19"
     },
     {
-      "key": "src/server/runtime/agent/agent-prompts.ts::workerInput",
-      "owner": "test-tuneup-2-dead-tests",
-      "ticket": "TEST-TUNEUP-2-CAPTURE-MODEL-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
       "key": "src/server/runtime/sandbox/worker-backend.ts::buildWarmPoolPolicy",
       "owner": "kill-v8-stage2",
       "ticket": "KILL-V8-STAGE3-ORPHANED-V8-PRIMITIVES",
@@ -543,12 +542,6 @@
       "owner": "c42-w1-06-replay-floor-purge",
       "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
       "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/engine/coding-swarm/swarm-floor.ts::scriptOracleRedirect",
-      "owner": "coding-swarm",
-      "ticket": "C43-W0-03-ORPHANED-BY-ENGINE-DELETION",
-      "expires": "2027-01-15"
     },
     {
       "key": "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",

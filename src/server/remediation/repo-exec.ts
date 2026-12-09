@@ -31,9 +31,14 @@ import {
   rmSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { REPO_EXEC_BUDGETS } from '../core/budgets/run-safety-budgets-repo-exec.ts'
-import { dockerEnv } from '../runtime/sandbox/worker-backend.ts'
+import { runtimeConfigEnv } from '../core/config/index.ts'
+import {
+  dockerEnv,
+  prepareSessionScratchDir,
+  resolveDoodScratchConfig,
+} from '../runtime/sandbox/worker-backend.ts'
 import { assertNever } from '../run-status.ts'
 import { copyRepoTreeWithoutSymlinks } from './patch-workflow-git.ts'
 import { startRegistryEgressProxy } from './repo-exec-egress-proxy.ts'
@@ -92,7 +97,8 @@ export interface RepoExecEgressSession {
   close(): Promise<void>
 }
 
-export type RepoExecEgress = () => Promise<RepoExecEgressSession>
+/** Opens the allowlist proxy in `socketDir`: a run-owned, DooD-mountable dir that `execInPatchedRepo` removes. */
+export type RepoExecEgress = (socketDir: string) => Promise<RepoExecEgressSession>
 
 /**
  * Tier-2 public-registry dependency install policy. Required at every hop so a dropped field can never silently
@@ -119,6 +125,8 @@ export interface RepoExecOptions {
   signal?: AbortSignal
   docker?: RepoExecDocker
   egress?: RepoExecEgress
+  /** Host env resolving DooD scratch translation (defaults to the live runtime env). */
+  env?: NodeJS.ProcessEnv
   onCounter?: (name: string) => void
 }
 
@@ -220,26 +228,43 @@ export const defaultRepoExecDocker: RepoExecDocker = (args, signal) =>
   })
 
 /** Host CONNECT allowlist proxy on a fresh Unix socket: the `--network none` Phase-1 container's only way out. */
-export const defaultRepoExecEgress: RepoExecEgress = async () => {
-  const socketDir = mkdtempSync(join(tmpdir(), 'kre-'))
-  try {
-    chmodSync(socketDir, 0o755)
-    const proxy = await startRegistryEgressProxy({
-      socketPath: join(socketDir, REPO_EXEC_EGRESS_SOCKET_NAME),
-      allowedHosts: REPO_EXEC_REGISTRY_HOSTS,
-    })
-    return {
-      socketDir,
-      denials: proxy.denials,
-      close: async () => {
-        await proxy.close()
-        rmSync(socketDir, { recursive: true, force: true })
-      },
+export const defaultRepoExecEgress: RepoExecEgress = async socketDir => {
+  chmodSync(socketDir, 0o755)
+  const proxy = await startRegistryEgressProxy({
+    socketPath: join(socketDir, REPO_EXEC_EGRESS_SOCKET_NAME),
+    allowedHosts: REPO_EXEC_REGISTRY_HOSTS,
+  })
+  return { socketDir, denials: proxy.denials, close: () => proxy.close() }
+}
+
+/**
+ * The per-call throwaway scratch: `work` (COW repo copy) + `egress` (proxy socket) + `phase1` all live under ONE root.
+ * With DooD scratch translation it is a `repo-exec-<uuid>` session dir inside `KOVO_CONTAINER_SCRATCH_DIR`, so every
+ * mount resolves to a volume-subpath / host path the sibling daemon can bind (a raw `/tmp` source exits 125).
+ */
+function allocateRepoExecScratch(env: NodeJS.ProcessEnv): {
+  root: string
+  workDir: string
+  egressDir: string
+} {
+  if (resolveDoodScratchConfig(env)) {
+    const sessionId = `repo-exec-${randomUUID()}`
+    const workDir = prepareSessionScratchDir(sessionId, 'work', env)
+    try {
+      return {
+        root: dirname(workDir),
+        workDir,
+        egressDir: prepareSessionScratchDir(sessionId, 'egress', env),
+      }
+    } catch (err) {
+      rmSync(dirname(workDir), { recursive: true, force: true })
+      throw err
     }
-  } catch (err) {
-    rmSync(socketDir, { recursive: true, force: true })
-    throw err
   }
+  const root = mkdtempSync(join(tmpdir(), 'kovo-repo-exec-'))
+  const egressDir = join(root, 'egress')
+  mkdirSync(egressDir, { mode: 0o700 })
+  return { root, workDir: join(root, 'work'), egressDir }
 }
 
 /** Make a throwaway scratch tree writable by the (different-uid) container user; symlinks are never followed. */
@@ -324,10 +349,10 @@ export async function execInPatchedRepo(opts: RepoExecOptions): Promise<RepoExec
   if (!opts.command.trim()) return unavailable('none', 'empty_command')
   if (!opts.image) return unavailable('none', 'no_toolchain_image')
   const repoDir = resolve(opts.repoDir)
-  const scratch = mkdtempSync(join(tmpdir(), 'kovo-repo-exec-'))
+  const env = opts.env ?? runtimeConfigEnv()
+  const { root: scratch, workDir, egressDir } = allocateRepoExecScratch(env)
   const name = (phase: string) => `kovo-repo-exec-${phase}-${randomUUID()}`
   try {
-    const workDir = join(scratch, 'work')
     copyRepoTreeWithoutSymlinks(repoDir, workDir, {
       excludeSensitive: true,
       skipRootDirs: REPO_EXEC_PREINSTALLED_DEP_DIRS,
@@ -347,6 +372,7 @@ export async function execInPatchedRepo(opts: RepoExecOptions): Promise<RepoExec
         scratchDir: workDir,
         command: opts.command,
         name: name('t1'),
+        env,
       })
       return verdictOf('offline_preinstalled', await docker(args, signal))
     }
@@ -372,7 +398,7 @@ export async function execInPatchedRepo(opts: RepoExecOptions): Promise<RepoExec
       openScratchPermissions(staging)
       let session: RepoExecEgressSession
       try {
-        session = await egress()
+        session = await egress(egressDir)
       } catch (err) {
         return unavailable(
           'registry_deps',
@@ -387,6 +413,7 @@ export async function execInPatchedRepo(opts: RepoExecOptions): Promise<RepoExec
           egressSocketDir: session.socketDir,
           toolchain,
           name: name('p1'),
+          env,
         })
         installed = await docker(args, signal)
       } finally {
@@ -426,6 +453,7 @@ export async function execInPatchedRepo(opts: RepoExecOptions): Promise<RepoExec
           scratchDir: workDir,
           command: rebuild,
           name: name('p2-rebuild'),
+          env,
         }),
         signal,
       )
@@ -447,6 +475,7 @@ export async function execInPatchedRepo(opts: RepoExecOptions): Promise<RepoExec
       scratchDir: workDir,
       command: opts.command,
       name: name('p2'),
+      env,
     })
     return verdictOf('registry_deps', await docker(args, signal), cacheHit)
   } finally {

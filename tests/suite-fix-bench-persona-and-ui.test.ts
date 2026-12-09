@@ -44,7 +44,6 @@ import type { BrokerAuthMutation } from '../src/server/boundary/transport/reques
 import { classifyPersonaMetadata, classifyPersonaPrivilege } from '../src/server/persona-privilege.ts'
 import { buildProofReceipt, verifyReceipt } from '../src/server/proof-receipt.ts'
 import type { ImpactStep } from '../src/server/proof-receipt.ts'
-import { scenarioInstructions } from '../src/server/runtime/agent/agent-prompts.ts'
 import {
   CREDENTIALS_DIR_ENV,
   inspectModelProfileLoad,
@@ -975,13 +974,6 @@ describe('host-minted synthetic invalid auth probes without a persona', () => {
           AbortSignal.timeout(5_000),
         ),
       err => err instanceof BrokerDenied && /cannot be set directly/i.test(err.message),
-    )
-  })
-
-  test('agent-prompts exposes synthetic invalid auth probe unauthenticated prompt guidance', () => {
-    assert.match(
-      scenarioInstructions['worker-investigation'],
-      /synthetic_invalid_bearer.*synthetic_invalid_api_key/,
     )
   })
 })

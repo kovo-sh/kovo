@@ -13,11 +13,8 @@ import ts from 'typescript'
 import { runExhaustiveCheck } from '../scripts/check-exhaustive.ts'
 
 const REPO_ROOT = join(import.meta.dirname, '..')
-const GUARD_SCRIPTS = [
-  'scripts/check-kernel-review.ts',
-  'scripts/check-fix-provenance.ts',
-  'scripts/check-exhaustive.ts',
-]
+// check-fix-provenance.ts carries no hardcoded kernel list: it reads the manifest via loadKernelManifestStrict.
+const GUARD_SCRIPTS = ['scripts/check-kernel-review.ts', 'scripts/check-exhaustive.ts']
 const REPO_FILE_LITERAL_RE =
   /^(?:src|scripts|tests|worker|plans)\/[\w.@/-]+\.(?:ts|tsx|mjs|cjs|js|json|md|sh)$/
 const CANONICAL_REPLAY_VERIFIER = 'src/server/verify/replay/replay-verifier.ts'
@@ -72,7 +69,7 @@ function tempRepo(t: { after: (fn: () => void) => void }): string {
   return repo
 }
 
-test('every static repo file path literal in the kernel-review, fix-provenance and exhaustive guards exists', () => {
+test('every static repo file path literal in the kernel-review and exhaustive guards exists', () => {
   for (const script of GUARD_SCRIPTS) {
     const literals = repoPathLiterals(script)
     assert.ok(literals.length > 0, `${script}: expected static repo path literals`)
@@ -129,13 +126,19 @@ test('check-exhaustive guards every default union from an existing canonical sou
   }
 })
 
-test('check-fix-provenance fallback kernel set covers the canonical replay verifier path', t => {
+test('check-fix-provenance fixture repos inherit the authoritative kernel manifest (no hardcoded fallback set)', t => {
   const repo = tempRepo(t)
   commitFile(repo, 'src/server/helper.ts', 'export const n = 1\n', 'chore: tidy helper')
   const clean = runScript('scripts/check-fix-provenance.ts', ['--root', repo, '--base', 'HEAD~1'])
   assert.equal(clean.status, 0, `${clean.stdout}\n${clean.stderr}`)
 
-  commitFile(repo, CANONICAL_REPLAY_VERIFIER, 'export const v = 1\n', 'fix: tweak replay verdict')
+  const manifest = JSON.parse(
+    readFileSync(join(REPO_ROOT, 'scripts/kernel-manifest.json'), 'utf8'),
+  ) as {
+    files: string[]
+  }
+  const kernelFile = manifest.files[0]!
+  commitFile(repo, kernelFile, 'export const v = 1\n', 'fix: tweak kernel verdict')
   const kernel = runScript('scripts/check-fix-provenance.ts', [
     '--root',
     repo,
@@ -146,10 +149,12 @@ test('check-fix-provenance fallback kernel set covers the canonical replay verif
   assert.equal(kernel.status, 1, kernel.stdout)
   const report = JSON.parse(kernel.stdout) as {
     kernelSource: string
+    kernelFileCount: number
     commits: { kernelFilesTouched: string[] }[]
   }
-  assert.equal(report.kernelSource, 'fallback')
-  assert.deepEqual(report.commits[0]?.kernelFilesTouched, [CANONICAL_REPLAY_VERIFIER])
+  assert.equal(report.kernelSource, 'tooling')
+  assert.equal(report.kernelFileCount, manifest.files.length)
+  assert.deepEqual(report.commits[0]?.kernelFilesTouched, [kernelFile])
 })
 
 test('check-kernel-review runs cleanly on a non-kernel diff against a canonical-path manifest', t => {

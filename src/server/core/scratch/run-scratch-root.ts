@@ -1,5 +1,7 @@
 /**
- * The ONE run-keyed `/kovo-scratch` custody root: `<dataDir>/scratch/<runId>`.
+ * The ONE run-keyed `/kovo-scratch` custody root: `<parent>/<runId>`, where the parent is resolved DooD-aware by
+ * `runtime/sandbox/worker-backend-mounts.ts` (`resolveRunScratchRoot`): `<dataDir>/scratch`, or
+ * `<KOVO_CONTAINER_SCRATCH_DIR>/runs` when sibling-container scratch translation is configured (Compose).
  *
  * Producers (the coding swarm's sticky workspaces and host-only worker scratch) write under it; the operator run-file
  * viewer (`app/rpc/run-fs-jail.ts`) reads it; the orphan sweep (`storage-maintenance-orphans.ts`) retains it for as
@@ -15,10 +17,10 @@ export const RUN_SCRATCH_DIRNAME = 'scratch'
 /** Traversable by the worker UID / shared group; per-worker subdirs keep their own private modes. */
 const RUN_SCRATCH_ROOT_MODE = 0o755
 
-/** `<dataDir>/scratch/<runId>`, or `null` when `runId` is not a custody token (never a path fragment). */
-export function resolveRunScratchRoot(dataDir: string, runId: string): string | null {
+/** `<parentDir>/<runId>`, or `null` when `runId` is not a custody token (never a path fragment). */
+export function runScratchRootIn(parentDir: string, runId: string): string | null {
   const parsed = parseRunId(runId)
-  return parsed === null ? null : join(dataDir, RUN_SCRATCH_DIRNAME, parsed)
+  return parsed === null ? null : join(parentDir, parsed)
 }
 
 /** Create (or reuse) the run scratch root as a plain `0o755` directory; a symlinked / non-dir root fails closed. */

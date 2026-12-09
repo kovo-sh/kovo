@@ -25,7 +25,8 @@
 #                                        # KOVO_PREFLIGHT_SKIP_TESTS=1 opts out); NO vite build. Never
 #                                        # authoritative: merge-stream.sh always runs the full gate.
 #   KOVO_GATE_FULL=1 scripts/worker-gate.sh  # forces full fast gate (disables narrow scoping)
-#   KOVO_GATE_TSC_CACHE=<file>   # shared incremental typecheck cache (default: $HOME/.cache/kovo/gate-tsc.tsbuildinfo)
+#   KOVO_GATE_TSC_CACHE=<file>   # shared incremental typecheck cache
+#                                # (default: ${KOVO_TSC_CACHE_DIR:-$HOME/.cache/kovo}/gate-tsc.tsbuildinfo)
 #   scripts/worker-gate.sh --shard <k>/<n>   # gate shard: fast-test shard k/n (static/tsc/unwired only on k=1)
 #   scripts/worker-gate.sh --sharded-nodes   # 2-node sharded gate (KOVO_GATE_SHARD_NODES=2, remote-sharded-gate.mjs)
 #
@@ -805,7 +806,7 @@ fi
 #    resolved scope plan (stays <60s; never runs Playwright/Docker/dogfood).
 TSC_CACHE_DIR="${KOVO_TSC_CACHE_DIR:-${HOME}/.cache/kovo}"
 TSC_CACHE_FILE="${KOVO_TSC_CACHE_FILE:-${TSC_CACHE_DIR}/main.tsbuildinfo}"
-TSC_GATE_CACHE_FILE="${KOVO_GATE_TSC_CACHE:-$HOME/.cache/kovo/gate-tsc.tsbuildinfo}"
+TSC_GATE_CACHE_FILE="${KOVO_GATE_TSC_CACHE:-${TSC_CACHE_DIR}/gate-tsc.tsbuildinfo}"
 TSC_LOCAL_BUILDINFO="${ROOT}/.kovo/tsc.tsbuildinfo"
 TSC_INCREMENTAL="${KOVO_TSC_INCREMENTAL:-1}"
 TSC_SEEDED=0
@@ -881,21 +882,32 @@ tsc_clear_buildinfo() {
 }
 
 # Read shared seeds before launching fast suites, some of which spawn gates of their own.
+# Seed chain: the gate cache (every green gate on this host), else the main seed (merge-stream.sh /
+# merge-batch.mjs promote the landed tip's buildinfo). A stale/corrupt seed falls through to the next one;
+# with none usable, a rejected gate cache runs cold and an invalid local buildinfo is cleared.
 tsc_prepare_buildinfo() {
   mkdir -p .kovo || return
   if tsc_local_warm; then return 0; fi
+  local gate_rejected=0
   if [[ -f "$TSC_GATE_CACHE_FILE" ]]; then
-    if ! tsc_seed_buildinfo "$TSC_GATE_CACHE_FILE"; then
-      echo "typecheck: gate cache rejected; running cold" >&2
-      tsc_clear_buildinfo
-      return
+    if tsc_seed_buildinfo "$TSC_GATE_CACHE_FILE"; then
+      TSC_SEEDED=1
+      rm -f -- "${TSC_LOCAL_BUILDINFO}.sha"
+      return 0
     fi
-  elif ! tsc_should_seed || ! tsc_seed_buildinfo "$TSC_CACHE_FILE"; then
-    [[ ! -e "$TSC_LOCAL_BUILDINFO" ]] || tsc_buildinfo_valid "$TSC_LOCAL_BUILDINFO" || tsc_clear_buildinfo
-    return
+    gate_rejected=1
+    echo "typecheck: gate cache rejected (stale/corrupt); trying the main seed" >&2
+    tsc_clear_buildinfo
   fi
-  TSC_SEEDED=1
-  rm -f -- "${TSC_LOCAL_BUILDINFO}.sha"
+  if (( gate_rejected == 1 )) && [[ -f "$TSC_CACHE_FILE" ]] || tsc_should_seed; then
+    if tsc_seed_buildinfo "$TSC_CACHE_FILE"; then
+      TSC_SEEDED=1
+      rm -f -- "${TSC_LOCAL_BUILDINFO}.sha"
+      return 0
+    fi
+  fi
+  (( gate_rejected == 0 )) || echo "typecheck: no usable tsc seed; running cold" >&2
+  [[ ! -e "$TSC_LOCAL_BUILDINFO" ]] || tsc_buildinfo_valid "$TSC_LOCAL_BUILDINFO" || tsc_clear_buildinfo
 }
 
 run_typecheck_incremental() {

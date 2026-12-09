@@ -217,6 +217,76 @@ function dockerFailure(what, res) {
   return new CliError(`${what} failed (exit ${res.code})${detail ? `: ${detail}` : ''}.`, { hint: 'Run `kovo doctor` to diagnose Docker.' })
 }
 
+// Worker scratch mounts use `volume-subpath` (Docker Engine 26.0 / API 1.45). Older engines reject the
+// mount option at worker create time or silently ignore the subpath.
+export const MIN_DOCKER_API_VERSION = '1.45'
+export const APPARMOR_USERNS_SYSCTL = '/proc/sys/kernel/apparmor_restrict_unprivileged_userns'
+// Scoped AppArmor profile documented in docs/DOCKER.md (fix 1): restriction stays on, Chromium gets `userns`.
+export const APPARMOR_USERNS_PROFILE = '/etc/apparmor.d/kovo-chromium-userns'
+const DOCKER_API_HINT = `Upgrade to Docker Engine 26.0+ (API ${MIN_DOCKER_API_VERSION}+, https://docs.docker.com/engine/install/): `
+  + 'Kovo worker scratch mounts use volume-subpath, which older engines (e.g. Debian 12 docker.io 20.10) reject or ignore.'
+const APPARMOR_USERNS_HINT = 'Run `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` and persist it with '
+  + "`echo 'kernel.apparmor_restrict_unprivileged_userns=0' | sudo tee /etc/sysctl.d/60-kovo-chromium-userns.conf`, "
+  + `or install the scoped ${APPARMOR_USERNS_PROFILE} AppArmor profile (docs/DOCKER.md).`
+
+/** Classify `docker version --format json` output against the Engine 26+ (API >= 1.45) requirement. */
+export function evaluateDockerApiVersion(res) {
+  let server
+  try {
+    server = JSON.parse(String(res.stdout ?? '')).Server
+  } catch {
+    server = undefined
+  }
+  const apiVersion = server?.ApiVersion
+  if (typeof apiVersion !== 'string' || !/^\d+\.\d+$/.test(apiVersion)) {
+    const why = String(res.stderr ?? '').trim().split('\n').at(-1) || `docker version exited ${res.code} without Server.ApiVersion`
+    return { ok: false, detail: why.slice(0, 200), hint: 'Start the Docker daemon and make sure `docker version` reports a server.' }
+  }
+  const ok = compareVersions(apiVersion, MIN_DOCKER_API_VERSION) >= 0
+  const detail = `Engine ${server.Version ?? 'unknown'} (API ${apiVersion}, need >= ${MIN_DOCKER_API_VERSION})`
+  return { ok, detail, hint: DOCKER_API_HINT }
+}
+
+export async function checkDockerApiVersion(ctx) {
+  return evaluateDockerApiVersion(await ctx.runner('docker', ['version', '--format', 'json'], {}))
+}
+
+/**
+ * Ubuntu 23.10+/24.04 AppArmor userns gate: denies Chromium's sandbox userns even with the bundled seccomp
+ * profile, so browser persona sign-in later fails with "No usable sandbox!". `ctx.readTextFile` is injectable.
+ */
+export function checkAppArmorUserns(ctx) {
+  if (ctx.platform !== 'linux') return { ok: true, detail: `not applicable on ${ctx.platform}`, hint: APPARMOR_USERNS_HINT }
+  let raw
+  try {
+    raw = ctx.readTextFile(APPARMOR_USERNS_SYSCTL)
+  } catch (error) {
+    if (error?.code === 'ENOENT') return { ok: true, detail: 'kernel has no AppArmor userns restriction', hint: APPARMOR_USERNS_HINT }
+    return { ok: false, detail: `cannot read ${APPARMOR_USERNS_SYSCTL}: ${error?.message ?? error}`, hint: APPARMOR_USERNS_HINT }
+  }
+  const value = String(raw).trim()
+  const detail = `kernel.apparmor_restrict_unprivileged_userns=${value}`
+  if (value === '0') return { ok: true, detail, hint: APPARMOR_USERNS_HINT }
+  if (value === '1') {
+    try {
+      ctx.readTextFile(APPARMOR_USERNS_PROFILE)
+      return { ok: true, detail: `${detail} with scoped ${APPARMOR_USERNS_PROFILE} profile`, hint: APPARMOR_USERNS_HINT }
+    } catch (error) {
+      if (error?.code !== 'ENOENT') {
+        return { ok: false, detail: `cannot read ${APPARMOR_USERNS_PROFILE}: ${error?.message ?? error}`, hint: APPARMOR_USERNS_HINT }
+      }
+    }
+  }
+  return { ok: false, detail: `${detail} blocks the Chromium sandbox (browser persona sign-in fails)`, hint: APPARMOR_USERNS_HINT }
+}
+
+/** Fail-closed `kovo up` / `kovo upgrade` preflight shared with `kovo doctor`'s rows. */
+async function assertDockerPreflights(ctx) {
+  for (const result of [await checkDockerApiVersion(ctx), checkAppArmorUserns(ctx)]) {
+    if (!result.ok) throw new CliError(`Docker preflight failed: ${result.detail}.`, { hint: result.hint })
+  }
+}
+
 async function imagePresent(ctx, image) {
   const res = await ctx.runner('docker', ['image', 'inspect', '--format', '{{.Id}}', image], {})
   return res.code === 0
@@ -276,6 +346,7 @@ export async function cmdUp(ctx, flags) {
 
   const version = await ctx.runner('docker', ['compose', 'version', '--short'], {})
   if (version.code !== 0) throw dockerFailure('`docker compose version`', version)
+  await assertDockerPreflights(ctx)
 
   const files = materializeStack(home, { now: ctx.now })
   for (const backup of files.backups) log(`[kovo] Backed up your edited stack file to ${backup}`)
@@ -580,6 +651,7 @@ export async function cmdUpgrade(ctx, flags) {
 
   const version = await ctx.runner('docker', ['compose', 'version', '--short'], {})
   if (version.code !== 0) throw dockerFailure('`docker compose version`', version)
+  await assertDockerPreflights(ctx)
 
   const scans = await detectActiveScans(ctx, config, flags)
   if (scans.active.length) {

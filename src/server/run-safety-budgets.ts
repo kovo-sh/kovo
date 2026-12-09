@@ -485,31 +485,19 @@ export const MAX_PROOF_MINTS_PER_RUN = 256
 
 /**
  * C20 Phase-0 discovery parse ceilings: physical OOM/CPU bounds on one fetched body. A clipped harvest is reported
- * through Phase-0 `noteTruncation` (`next_chunk_map_urls` / `next_chunk_template_window` / `next_chunk_map_literal_entries`)
- * or the static parser's structured warning / `truncated` flag, never silently dropped.
+ * through Phase-0 `noteTruncation` or the static parser's structured warning / `truncated` flag, never silently dropped.
  */
 export const DISCOVERY_PARSE_CEILINGS = {
-  /** Chunk URLs harvested from one Next.js runtime / build-manifest body (the JS BFS queue applies its own budget). */
-  nextChunkMapUrlsPerBody: 4_000,
-  /** Chars between a webpack `"static/chunks/"` URL-template marker and its `".js"` close parsed for id maps. */
-  nextChunkTemplateWindowChars: 262_144,
   /** Leading body chars sniffed for a GraphQL error/data envelope on a transport probe (detection window only). */
   graphqlEnvelopeSniffChars: 4_096,
-  /** Entries parsed from one webpack chunk id->hash/name object literal (`next_chunk_map_literal_entries` truncation). */
-  nextChunkMapLiteralEntries: 4_000,
-  /** Chars before a chunk-map literal searched for its `"."`/`"-"` filename separator (template grammar window). */
-  nextChunkTemplateSepLookbehindChars: 24,
   /** Chars of one `GraphQLModule.forRoot[Async]({ ... })` argument window scanned for `path` (`nest_graphql_mount_scan`). */
   nestGraphqlMountScanChars: 16_384,
   /** Lines of one `const <builder> = <base>.use(...)` tRPC / safe-action builder definition (`policy_builder_definition`). */
   policyBuilderDefinitionLines: 64,
 } as const
-// C21 physical OOM ceilings: Next action refs per chunk / origin, entrypoint->sink call levels (entry + 2 hops), reached
+// C21 physical OOM ceilings: live Next action ids per origin, entrypoint->sink call levels (entry + 2 hops), reached
 // functions per entrypoint (bounds the per-entry AST walk), KV-cached briefing chars, declared OpenAPI operations.
-export const NEXT_ACTIONS_PER_CHUNK_MAX = 500
 export const NEXT_ACTIONS_PER_ORIGIN_MAX = 2_000
-/** Mounted-build `server-reference-manifest.json` read: byte cap, app-root walk depth, walk entries examined (truncation reported). */
-export const NEXT_SERVER_REFERENCE_MANIFEST_CEILINGS = { manifestBytes: 8_000_000, appRootDepth: 4, walkEntries: 4_000 } as const
 export const MAX_SINK_CALL_DEPTH = 5
 export const SINK_REACH_FANOUT_MAX = 128
 /** Template sink indexing bounds (reverse include walk, live-route projection, taint fixpoint; truncation reported). */
@@ -661,12 +649,15 @@ export function resolveDataAccessObligationScanBudgets(input: DataAccessObligati
 }
 
 /**
- * Code Auditor `$0` sink-index walk: the DAO walk with `maxFiles` at its hard ceiling (Twenty's ~23k source files hit the
- * 20k default). `maxTotalBytes` stays the OOM bound; the index reports which ceiling truncated it.
+ * Code Auditor `$0` sink-index walk: the DAO walk whose `maxFiles` FALLBACK is the hard ceiling (Twenty's ~23k source
+ * files hit the 20k default). Precedence is the shared one: explicit > `KOVO_DAO_MAX_FILES` > fallback, clamped to the
+ * hard ceiling. `maxTotalBytes` stays the OOM bound; the index reports which ceiling truncated it.
  */
 export function resolveCodeAuditorSinkScanBudgets(input: DataAccessObligationScanInput = {}): DataAccessObligationScanBudgets {
   const hard = DATA_ACCESS_OBLIGATION_SCAN_HARD_CEILINGS.maxFiles
-  return { ...resolveDataAccessObligationScanBudgets(input), maxFiles: Math.min(input.overrides?.maxFiles ?? hard, hard) }
+  const envKey = DATA_ACCESS_OBLIGATION_SCAN_ENV_KEYS.maxFiles
+  const maxFiles = resolveBoundedBudgetCap(input.overrides?.maxFiles, envKey, hard, hard, input.env)
+  return { ...resolveDataAccessObligationScanBudgets(input), maxFiles }
 }
 
 /** Policy-model extractor ceilings (`resolvePolicyModelScanBudgetWith`). */

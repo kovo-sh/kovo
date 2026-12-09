@@ -51,6 +51,7 @@ async function cli(argv: string[], overrides: Record<string, unknown> = {}) {
   const code = await runCli(argv, {
     env: {},
     homedir: join(tmpdir(), 'kovo-cli-test-nonexistent-home'),
+    readTextFile: (path: string) => { throw Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' }) },
     sleep: async () => {},
     pollMs: 1,
     ...overrides,
@@ -72,6 +73,7 @@ function mockDocker(handler: (sub: string[], call: RunnerCall) => RunnerResult |
       const i = args.lastIndexOf('-f')
       sub = args.slice(i + 2)
     }
+    if (sub[0] === 'version') return { code: 0, stdout: JSON.stringify({ Server: { Version: '27.3.1', ApiVersion: '1.47' } }), stderr: '' }
     return { stdout: '', stderr: '', ...(handler(sub, call) ?? { code: 0 }) }
   }
   return { runner, calls }
@@ -468,7 +470,9 @@ test('kovo doctor: all checks PASS on the bundled topology (table + --json)', as
   assert.equal(json.code, 0, json.stdout)
   const report = JSON.parse(json.stdout)
   assert.equal(report.ok, true)
-  assert.deepEqual(report.checks.map((c: { id: string }) => c.id), ['node', 'docker', 'compose', 'stack-files', 'health', 'isolation', 'worker-image'])
+  assert.deepEqual(report.checks.map((c: { id: string }) => c.id), [
+    'node', 'docker', 'docker-api', 'apparmor-userns', 'compose', 'stack-files', 'health', 'isolation', 'worker-image',
+  ])
   assert.ok(report.checks.every((c: { status: string }) => c.status === 'PASS'), JSON.stringify(report.checks))
   const text = await cli(['doctor', '--dir', home], { runner, request: healthy, nodeVersion: '24.1.0' })
   assert.equal(text.code, 0)

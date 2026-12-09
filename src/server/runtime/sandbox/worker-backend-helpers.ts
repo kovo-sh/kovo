@@ -26,6 +26,7 @@ import {
   disposePtcHostDir,
   isContainerUid10001,
 } from './worker-backend-docker.ts'
+import { removeContainerConfirmed } from './worker-backend-portability.ts'
 import {
   DEFAULT_FOREIGN_OWNER_TTL_MS,
   WORKER_POOL_INSTANCE_LABEL,
@@ -494,6 +495,8 @@ export class WarmWorkerPoolCore {
     const name = 'kovo-' + randomUUID()
     const ptcHostDir = allocatePtcHostDir(this.host, `warm-ptc-${randomUUID()}`)
     this.ptcHostDirs.set(name, ptcHostDir)
+    // Tracked before `create`: a timed-out create the daemon still completes is reaped (exit hook / catch below).
+    this.host.trackLiveContainer(name)
     try {
       const ipcDir = allocateSessionIpcDir(this.host, 'warm-ipc')
       this.ipcHostDirs.set(name, ipcDir)
@@ -521,9 +524,8 @@ export class WarmWorkerPoolCore {
         AbortSignal.timeout(15_000),
       )
       if (this.closed) {
-        await this.docker(['container', 'rm', '--force', name], AbortSignal.timeout(5_000)).catch(
-          () => undefined,
-        )
+        await removeContainerConfirmed(this.docker, name)
+        this.host.liveContainers.delete(name)
         this.cleanupPtcDir(name)
         this.removed += 1
         return
@@ -538,6 +540,8 @@ export class WarmWorkerPoolCore {
       this.createdAtByName.set(name, Date.now())
       this.host.trackLiveContainer(name)
     } catch (error) {
+      await removeContainerConfirmed(this.docker, name)
+      this.host.liveContainers.delete(name)
       this.cleanupPtcDir(name)
       this.failures += 1
       this.disabled = true
@@ -606,10 +610,10 @@ export class WarmWorkerPoolCore {
     signal.throwIfAborted()
     while (this.idle.length > 0) {
       const name = this.idle.shift()!
-      this.host.liveContainers.delete(name)
+      // Stays in `liveContainers` through the inspect so the own-session stale sweep never reaps it mid-take.
       const healthy = await this.inspectIdleContainer(name)
       if (signal.aborted) {
-        // The container already left `idle`/`liveContainers`: park or remove it before throwing.
+        // The container already left `idle`: park or remove it before throwing.
         await this.parkOrRemoveAfterAbort(name, healthy)
         signal.throwIfAborted()
       }

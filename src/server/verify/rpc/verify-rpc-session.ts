@@ -3,20 +3,17 @@
  * framing, worker-facing scrubbing, and the transcript read op.
  */
 import { randomBytes, timingSafeEqual } from 'node:crypto'
-import {
-  chmodSync,
-  chownSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { chownSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { redact } from '../../redact.ts'
+import { runtimeConfigEnv } from '../../core/config/index.ts'
+import {
+  applyWorkerGroupMode,
+  resolveWorkerSharedGid,
+} from '../../runtime/sandbox/worker-backend-docker.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { EgressSanitizer } from '../../boundary/egress/sanitizer.ts'
 import { defaultRequestAdmissionEngine } from '../../boundary/transport/request-admission.ts'
@@ -203,6 +200,8 @@ export abstract class VerifyRpcSessionBase {
     const dirMode = ownerOnly ? 0o700 : 0o750
     const fileMode = ownerOnly ? 0o600 : 0o640
     const sockMode = ownerOnly ? 0o600 : 0o660
+    // Same supplementary GID the worker container receives via `--group-add` (incl. a KOVO_WORKER_SHARED_GID override).
+    const sharedGid = resolveWorkerSharedGid(runtimeConfigEnv())
     const configured = this.options.hostDir
     if (configured) {
       mkdirSync(configured, { recursive: true, mode: dirMode })
@@ -225,7 +224,7 @@ export abstract class VerifyRpcSessionBase {
     }
     // Group-scoped (0750/0640/0660 paired with container --group-add <hostGid>) or owner-only
     // (0700/0600 when UID 10001/0): eliminates world-readable/writable modes while bypassing umask 0077.
-    chmodSync(this.hostDirValue, dirMode)
+    applyWorkerGroupMode(this.hostDirValue, dirMode, sharedGid)
     if (hostUid === 0) {
       try {
         chownSync(this.hostDirValue, 10001, 10001)
@@ -237,7 +236,7 @@ export abstract class VerifyRpcSessionBase {
     this.tokenValue = randomBytes(24).toString('hex')
     const tokenPath = join(this.hostDirValue, VERIFY_RPC_TOKEN_NAME)
     writeFileSync(tokenPath, this.tokenValue + '\n', { mode: fileMode })
-    chmodSync(tokenPath, fileMode)
+    applyWorkerGroupMode(tokenPath, fileMode, sharedGid)
     if (hostUid === 0) {
       try {
         chownSync(tokenPath, 10001, 10001)
@@ -254,7 +253,7 @@ export abstract class VerifyRpcSessionBase {
     }
     const contextPath = join(this.hostDirValue, VERIFY_RPC_CONTEXT_NAME)
     writeFileSync(contextPath, JSON.stringify(context, null, 2), { mode: fileMode })
-    chmodSync(contextPath, fileMode)
+    applyWorkerGroupMode(contextPath, fileMode, sharedGid)
     if (hostUid === 0) {
       try {
         chownSync(contextPath, 10001, 10001)
@@ -290,7 +289,7 @@ export abstract class VerifyRpcSessionBase {
       server.listen(this.socketPathValue)
     })
     try {
-      chmodSync(this.socketPathValue, sockMode)
+      applyWorkerGroupMode(this.socketPathValue, sockMode, sharedGid)
     } catch (error) {
       // REPL-1: never leave a listening socket or the token/context hostDir behind on a post-listen failure.
       server.closeAllConnections?.()

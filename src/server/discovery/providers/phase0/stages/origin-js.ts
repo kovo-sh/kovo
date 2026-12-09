@@ -3,10 +3,9 @@
  */
 import { BrokerCircuitOpen } from '../../../../boundary/transport/broker.ts'
 import { runSafeTemplates, surfaceProbeTimeoutMs } from '../../../../surface-engine.ts'
-import { extractNextChunkMapUrls, isNextClientChunkPath } from '../../../nextjs-server-actions.ts'
 import { runBoundedPool } from '../../phase0-concurrency.ts'
 import type { Phase0OriginCtx, Phase0RunCtx } from '../context.ts'
-import { safeParseJsonOrYamlInWorker } from '../declared-surface.ts'
+import { inspectJsonOrYamlInWorker, noteIncompleteInspection } from '../declared-surface.ts'
 import {
   extractAssetReferences,
   extractJsModuleImports,
@@ -20,25 +19,8 @@ import {
   originOrRaw,
 } from '../origin-runtime.ts'
 
-/** Request budget of the tech-matched safe-template stage (2c); reserved behind the Next.js action-chunk lane. */
+/** Request budget of the tech-matched safe-template stage (2c). */
 const SAFE_TEMPLATE_STAGE_REQUESTS = 20
-
-/**
- * C21 Unlock-1 JS fetch ceilings. Generic chunks keep the registered `js_chunks_fetch` ceiling. On an origin whose queue
- * holds Next.js build client chunks (`isNextClientChunkPath`), those chunks may also use the remaining per-origin
- * request budget (the physical guard) minus the safe-template stage's reserve, because split chunks for authenticated
- * App Router pages carry most `createServerReference` action ids. Non-Next origins are unchanged.
- */
-export function resolveJsChunkFetchCeilings(input: {
-  readonly genericCeiling: number
-  readonly remainingRequests: number
-  readonly nextClientChunksQueued: boolean
-}): { readonly total: number; readonly generic: number } {
-  const remaining = Math.max(0, input.remainingRequests)
-  const generic = Math.min(input.genericCeiling, remaining)
-  if (!input.nextClientChunksQueued) return { total: generic, generic }
-  return { total: Math.max(generic, remaining - SAFE_TEMPLATE_STAGE_REQUESTS), generic }
-}
 
 export async function phase0OriginJsChunks(
   run: Phase0RunCtx,
@@ -49,14 +31,9 @@ export async function phase0OriginJsChunks(
   if (shortCircuitIfDeadHost()) return true
 
   // 2b. Fetch same-origin JS chunks in a bounded concurrent BFS pool. The queue is drained
-  // breadth-first (imports, manifests, webpack/Vite chunk maps) within a scaled 96-bundle budget;
-  // seed probes reserved jsReserve.
-  const ceilings = resolveJsChunkFetchCeilings({
-    genericCeiling: MAX_JS_CHUNKS_FETCH,
-    remainingRequests: perOriginCap - oc.originUsed,
-    nextClientChunksQueued: jsQueue.some(isNextClientChunkPath),
-  })
-  const maxJsChunks = ceilings.total
+  // breadth-first (imports, manifests, webpack/Vite chunk maps) within the registered `js_chunks_fetch`
+  // ceiling and the remaining per-origin request budget; seed probes reserved jsReserve.
+  const maxJsChunks = Math.min(MAX_JS_CHUNKS_FETCH, Math.max(0, perOriginCap - oc.originUsed))
   oc.maxJsChunks = maxJsChunks
   if (!oc.originHalted && !signal.aborted && jsQueue.length > 0 && maxJsChunks > 0) {
     emitPhase0Stage(
@@ -66,31 +43,14 @@ export async function phase0OriginJsChunks(
     )
   }
   oc.jsFetched = 0
-  oc.jsLateLane = false // late lane: page chunks found after 2b may use the nav overflow lane
+  oc.jsLateLane = false // late lane: chunks found after 2b may use the nav overflow lane
   const jsStop = () =>
     oc.originHalted ||
     oc.originUsed >= perOriginCap + (oc.jsLateLane ? navOverflow : 0) ||
     signal.aborted ||
     oc.jsFetched >= maxJsChunks
-  // Generic (non-Next client) chunks stay within the generic ceiling; budget-skipped ones are reported, never silent.
-  let genericFetched = 0,
-    genericSkipped = 0
   const processJsChunk = async (jsPath: string): Promise<void> => {
-    if (isNextClientChunkPath(jsPath)) {
-      await harvestOriginJsChunk(run, oc, jsStop, jsPath)
-      return
-    }
-    if (genericFetched >= ceilings.generic) {
-      genericSkipped += 1
-      run.noteTruncation(
-        'js_generic_chunk_fetches',
-        ceilings.generic,
-        genericFetched + genericSkipped,
-        origin,
-      )
-      return
-    }
-    if (await harvestOriginJsChunk(run, oc, jsStop, jsPath)) genericFetched += 1
+    await harvestOriginJsChunk(oc, jsStop, jsPath)
   }
   const drainJs = () =>
     drainJsChunkQueue(
@@ -104,60 +64,23 @@ export async function phase0OriginJsChunks(
   if (!oc.originHalted && !signal.aborted && jsQueue.length > 0 && maxJsChunks > 0) await drainJs()
 }
 
-/** Fetches one same-origin JS chunk and harvests its Next Server Actions and follow-up chunks (true = fetched). */
+/** Fetches one same-origin JS chunk and queues its module imports and asset references (true = fetched). */
 async function harvestOriginJsChunk(
-  run: Phase0RunCtx,
   oc: Phase0OriginCtx,
   jsStop: () => boolean,
   jsPath: string,
 ): Promise<boolean> {
-  const { capNextActionId, capNextServerActions } = run.host
-  const { nextActionLedger } = run
-  const {
-    origin,
-    safeGet,
-    recordEndpoint,
-    queueJsonDoc,
-    jsPageByScript,
-    recordParams,
-    queueJsChunk,
-  } = oc
+  const { safeGet, queueJsonDoc, queueJsChunk } = oc
   if (jsStop()) return false
   const ex = await safeGet(jsPath, { exceedCap: oc.jsLateLane })
   if (!ex || ex.status >= 400 || !ex.body) return false
   oc.jsFetched += 1
-
   // Module imports + build-asset references (manifest/chunk maps) extend the BFS queue.
   for (const specifier of extractJsModuleImports(ex.body)) queueJsChunk(specifier, jsPath)
-  // Next.js runtime / build-manifest chunk maps: every lazily loaded route chunk (Server Action references).
-  const noteChunkMapCap = (category: string, cap: number, observed: number): void =>
-    run.noteTruncation(category, cap, observed, origin)
-  for (const chunk of extractNextChunkMapUrls(ex.body, noteChunkMapCap)) queueJsChunk(chunk, jsPath)
   for (const asset of extractAssetReferences(ex.body)) {
     if (/\.json(?:$|[?#])/i.test(asset)) queueJsonDoc(asset)
     else queueJsChunk(asset, jsPath)
   }
-  // Next Server Actions: synthetic action endpoint + `POST <page>` with Next-Action metadata; the ledger pairs live ids with export names.
-  for (const act of capNextServerActions(
-    nextActionLedger.add({
-      origin,
-      pageRoute: jsPageByScript.get(jsPath),
-      chunkPath: jsPath,
-      code: ex.body,
-    }),
-  )) {
-    recordEndpoint('POST', `/_next/action/${capNextActionId(act.actionId)}`, 'js_ast', {
-      framework: 'nextjs',
-      riskScore: 85,
-    })
-    if (act.pageRoute)
-      recordParams(
-        recordEndpoint('POST', act.pageRoute, 'js_ast', { framework: 'nextjs', riskScore: 88 }).id,
-        [{ name: 'Next-Action', location: 'header' }],
-        'inferred_bundle',
-      )
-  }
-
   return true
 }
 
@@ -200,7 +123,15 @@ export async function phase0OriginJsonDocsAndTemplates(
         for (const asset of extractAssetReferences(ex.body)) queueJsChunk(asset, docPath)
         return
       }
-      const doc = await safeParseJsonOrYamlInWorker(ex.body, signal)
+      const inspection = await inspectJsonOrYamlInWorker(ex.body, signal)
+      if (inspection.kind === 'incomplete')
+        noteIncompleteInspection(run.storage, run.runId, {
+          origin,
+          stage: 'json_doc',
+          path: docPath,
+          reason: inspection.reason,
+        })
+      const doc = inspection.kind === 'inspected' ? inspection.value : null
       if (doc && typeof doc === 'object') {
         // Declared-surface hydration: an OIDC discovery document and a CDN asset manifest both
         // name routes the origin actually serves. Absolute discovery URLs are accepted only when

@@ -22,16 +22,25 @@
 #      `git reset --hard <sha>` (bare repos: `git update-ref HEAD <new> <old>`). Unrelated/diverged
 #      remote history fails closed with NON_FAST_FORWARD (no reset) unless --force is passed.
 #
+# Post-sync node checks (opt-in; never on --dry-run), run after the node reports SYNCED / ALREADY_SYNCED:
+#   --browser-parity  the node must hold the Playwright `chromium_headless_shell-<rev>` this checkout pins (resolved
+#                     locally via `scripts/preflight-node-capabilities.ts --print-headless-shell-dir`) under
+#                     `~/.cache/ms-playwright/`; when absent and the local ~/.cache/ms-playwright has it, that revision
+#                     dir is rsync'ed over (same ssh transport), then re-checked. Still absent -> BROWSER_MISSING (exit 1).
+#   --preflight       implies --browser-parity, then runs `node scripts/preflight-node-capabilities.ts --json` inside
+#                     the remote checkout; any failed check -> PREFLIGHT_FAILED codes=... (exit 1).
+#
 # Bundles carry committed history only: no untracked files, no working-tree state, no secrets. Local
 # scratch lives under ${KOVO_TMPDIR:-~/.cache/kovo/tmp} (never /tmp) and is removed on exit.
 #
 # Usage: bash scripts/sync-warm-farm.sh [--all-pool | --host <node>] [--remote-repo ~/guardian-lab/repo]
-#                                       [--ref main] [--dry-run] [--force]
+#                                       [--ref main] [--dry-run] [--force] [--browser-parity] [--preflight]
 # Env:   KOVO_WARM_FARM_HOST (single-host mode), KOVO_REMOTE_REPO_DIR (default remote repo),
 #        KOVO_WARM_FARM_TOPOLOGY (topology file), KOVO_SSH_BIN (ssh binary; tests inject a local shim),
-#        KOVO_SSH_CONNECT_TIMEOUT (default 5)
+#        KOVO_SSH_CONNECT_TIMEOUT (default 5), KOVO_RSYNC_BIN (rsync binary for --browser-parity)
 # Output: one `sync-warm-farm: <STATUS> key=value...` line per node on stdout (+ the POOL line in --all-pool).
 #         STATUS = ALREADY_SYNCED | SYNCED | PLAN | REMOTE_AHEAD | NON_FAST_FORWARD | UNREACHABLE | FAILED
+#                  (+ BROWSER_OK | BROWSER_SYNCED | BROWSER_MISSING | PREFLIGHT_OK | PREFLIGHT_FAILED with the opt-in checks)
 # Exit:  0 synced / already synced / dry-run plan, 1 sync failure / REMOTE_AHEAD / NON_FAST_FORWARD, 2 usage,
 #        75 host unreachable (ssh exit 255; callers treat it as a non-fatal warning).
 set -euo pipefail
@@ -47,6 +56,9 @@ FORCE=0  # --force: allow overwriting unrelated/diverged remote history (never R
 SSH_BIN="${KOVO_SSH_BIN:-ssh}"
 CONNECT_TIMEOUT="${KOVO_SSH_CONNECT_TIMEOUT:-5}"
 UNREACHABLE_EXIT=75
+BROWSER_PARITY=0  # --browser-parity (or --preflight): Playwright headless-shell parity on each synced node
+PREFLIGHT=0       # --preflight: run scripts/preflight-node-capabilities.ts --json on each synced node
+RSYNC_BIN="${KOVO_RSYNC_BIN:-rsync}"
 
 usage() { sed -n '2,/^set -euo pipefail/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
 die_usage() { printf 'sync-warm-farm: %s\n' "$1" >&2; exit 2; }
@@ -63,6 +75,8 @@ while [[ $# -gt 0 ]]; do
     --ref=*) REF="${1#--ref=}"; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     --force) FORCE=1; shift ;;
+    --browser-parity) BROWSER_PARITY=1; shift ;;
+    --preflight) PREFLIGHT=1; BROWSER_PARITY=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die_usage "unknown argument: $1" ;;
   esac
@@ -95,6 +109,8 @@ if (( ALL_POOL == 1 )); then
   pass=(--remote-repo "$REMOTE_REPO" --ref "$REF")
   (( DRY_RUN == 1 )) && pass+=(--dry-run)
   (( FORCE == 1 )) && pass+=(--force)
+  (( BROWSER_PARITY == 1 )) && pass+=(--browser-parity)
+  (( PREFLIGHT == 1 )) && pass+=(--preflight)
   ok=0 unreachable=0 failed=0 hosts=""
   while IFS= read -r node; do
     [[ -n "$node" ]] || continue
@@ -122,6 +138,58 @@ fi
 
 remote() { "$SSH_BIN" -o BatchMode=yes -o ConnectTimeout="$CONNECT_TIMEOUT" -- "$HOST" "$1"; }
 
+# Post-sync node checks (--browser-parity / --preflight); exits non-zero on the first failing check.
+browser_parity() {
+  local hs_dir local_dir rc=0 found probe_cmd
+  hs_dir="$(node "${SCRIPT_DIR}/preflight-node-capabilities.ts" --print-headless-shell-dir 2>/dev/null)" || rc=$?
+  if (( rc != 0 )) || [[ ! "$hs_dir" =~ ^chromium_headless_shell-[A-Za-z0-9._-]+$ ]]; then
+    emit "BROWSER_MISSING host=${HOST} reason=local-revision-unresolved rc=${rc}"
+    exit 1
+  fi
+  # shellcheck disable=SC2016 # $HOME / $f expand on the REMOTE host
+  probe_cmd='mkdir -p "$HOME/.cache/ms-playwright" && for f in "$HOME/.cache/ms-playwright/'"${hs_dir}"'"/*/chrome-headless-shell; '\
+'do [ -x "$f" ] && { echo "$f"; exit 0; }; done; exit 4'
+  rc=0; found="$(remote "$probe_cmd" </dev/null 2>/dev/null)" || rc=$?
+  if (( rc == 255 )); then
+    emit "UNREACHABLE host=${HOST} reason=ssh-exit-255-during-browser-parity"
+    exit "$UNREACHABLE_EXIT"
+  fi
+  if (( rc == 0 )); then emit "BROWSER_OK host=${HOST} dir=${hs_dir}"; return 0; fi
+  local_dir="${HOME}/.cache/ms-playwright/${hs_dir}"
+  if [[ ! -d "$local_dir" ]]; then
+    emit "BROWSER_MISSING host=${HOST} dir=${hs_dir} reason=absent-on-node-and-locally"
+    exit 1
+  fi
+  rc=0
+  "$RSYNC_BIN" -a --delete -e "$SSH_BIN -o BatchMode=yes -o ConnectTimeout=$CONNECT_TIMEOUT" \
+    "$local_dir" "${HOST}:.cache/ms-playwright/" </dev/null >/dev/null 2>&1 || rc=$?
+  if (( rc != 0 )); then emit "BROWSER_MISSING host=${HOST} dir=${hs_dir} reason=rsync-failed rc=${rc}"; exit 1; fi
+  rc=0; found="$(remote "$probe_cmd" </dev/null 2>/dev/null)" || rc=$?
+  if (( rc != 0 )); then emit "BROWSER_MISSING host=${HOST} dir=${hs_dir} reason=absent-after-rsync rc=${rc}"; exit 1; fi
+  emit "BROWSER_SYNCED host=${HOST} dir=${hs_dir} source=local-ms-playwright"
+}
+
+node_preflight() {
+  local out rc=0 codes
+  out="$(remote "cd ${REMOTE_CD} && node scripts/preflight-node-capabilities.ts --json" </dev/null 2>/dev/null)" || rc=$?
+  if (( rc == 255 )); then
+    emit "UNREACHABLE host=${HOST} reason=ssh-exit-255-during-preflight"
+    exit "$UNREACHABLE_EXIT"
+  fi
+  if (( rc == 0 )) && [[ "$out" == *'"ok":true'* ]]; then emit "PREFLIGHT_OK host=${HOST}"; return 0; fi
+  # The report's `codes` array (failed check codes); exit status alone is authoritative for pass/fail.
+  codes="$(printf '%s' "$out" | grep -o '"codes":\[[^]]*\]' | tail -n1 | sed 's/^"codes"://' | tr -d '"[]' || true)"
+  codes="$(printf '%s' "${codes:-no-report}" | tr -c 'A-Za-z0-9_,-' '_' | cut -c1-160)"
+  emit "PREFLIGHT_FAILED host=${HOST} rc=${rc} codes=${codes}"
+  exit 1
+}
+
+post_sync_checks() {
+  (( BROWSER_PARITY == 1 )) && browser_parity
+  (( PREFLIGHT == 1 )) && node_preflight
+  return 0
+}
+
 # 1. Remote state: "<head-sha|-> <bare:true|false>".
 probe_rc=0
 probe="$(remote "cd ${REMOTE_CD} && printf '%s %s\n' \"\$(git rev-parse --verify --quiet 'HEAD^{commit}' || echo -)\" \"\$(git rev-parse --is-bare-repository)\"" </dev/null 2>/dev/null)" || probe_rc=$?
@@ -137,6 +205,7 @@ fi
 
 if [[ "$REMOTE_SHA" == "$LOCAL_SHA" ]]; then
   emit "ALREADY_SYNCED host=${HOST} ref=${REF} sha=${LOCAL_SHA:0:12} bytes=0"
+  post_sync_checks
   exit 0
 fi
 
@@ -219,3 +288,4 @@ if (( apply_rc != 0 )); then
   exit 1
 fi
 emit "SYNCED host=${HOST} ref=${REF} mode=${MODE} ${REMOTE_SHORT}..${LOCAL_SHA:0:12} bytes=${BYTES}"
+post_sync_checks

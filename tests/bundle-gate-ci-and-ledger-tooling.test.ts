@@ -608,7 +608,9 @@ describe('gated benchmark matrix credential resolution', () => {
           requestId: randomUUID(),
           settings: resolved[0]!,
           profiles: resolved,
-          scenario: 'worker-investigation',
+          scenario: 'coordinator',
+          roleAffinity: 'fast',
+          thinkingLevel: 'off',
           prompt: 'ping',
           signal: AbortSignal.timeout(10_000),
         })

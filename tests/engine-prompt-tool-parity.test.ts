@@ -30,18 +30,15 @@ const SHELL_COMMANDS = ['kovo-run', 'kovo-board'] as const
 const ORACLES = ['bola', 'tenancy_canary', 'query_differential']
 
 interface Capabilities {
-  readonly scripts: boolean
   readonly repo: boolean
   readonly sandbox: boolean
 }
 const CAPABILITY_MATRIX: readonly Capabilities[] = [
-  { scripts: true, repo: true, sandbox: true },
-  { scripts: true, repo: false, sandbox: false },
-  { scripts: false, repo: true, sandbox: true },
-  { scripts: false, repo: false, sandbox: false },
+  { repo: true, sandbox: true },
+  { repo: false, sandbox: false },
 ]
 const label = (c: Capabilities): string =>
-  `scripts=${c.scripts} repo=${c.repo} sandbox=${c.sandbox}`
+  `repo=${c.repo} sandbox=${c.sandbox}`
 
 const names = (tools: readonly { readonly function: { readonly name: string } }[]): string[] =>
   tools.map(t => t.function.name)
@@ -89,7 +86,7 @@ function fakeRuntime(c: Capabilities) {
     kernel: {
       listOracles: () => ORACLES,
       prove: async () => ({ confirmed: false, oracle: 'bola', reasonCode: 'x' }),
-      ...(c.scripts ? { runProofScript: async () => ({ confirmed: false }) } : {}),
+      runProofScript: async () => ({ confirmed: false }),
     },
   }
 }

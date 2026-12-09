@@ -3,8 +3,8 @@
  *
  * The engine-neutral Script API core (`CODING_SWARM_PROOF_API_PREAMBLE`) must never drift from the host sandbox:
  * every skeleton block compiles through the real sandbox compiler (`compileProveScript`), the advertised mint kinds
- * and boolean styles equal the host catalog sets, the core names no engine-specific verdict tool, and it carries the
- * no-module-syntax, no-curl, and source-to-live discovery guidance. Hermetic, `$0`, well under 5s.
+ * and boolean styles equal the host catalog sets, the core names no verdict tool, and it carries the no-module-syntax
+ * and source-to-live discovery guidance. Hermetic, `$0`, well under 5s.
  */
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -12,20 +12,12 @@ import assert from 'node:assert/strict'
 import {
   CODING_SWARM_PROOF_API_PREAMBLE as CORE,
   codingSwarmProofApiPreamble,
-  type ProofVerdictChannel,
 } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import { compileProveScript } from '../src/server/verify/coding-prove/prove-explore.ts'
 import {
   ALLOWED_BOOLEAN_STYLES,
   ALLOWED_MINT_KINDS,
 } from '../src/server/verify/coding-prove/prove-dialects-catalog.ts'
-
-const CHANNELS: readonly ProofVerdictChannel[] = [
-  'bash',
-  'run_proof_script+prove',
-  'run_proof_script+prove_kernel',
-  'brief',
-]
 
 /** Skeleton code blocks: the 2-space-indented code lines under each `Skeleton <X> - ...:` header. */
 function skeletonBlocks(text: string): Map<string, string> {
@@ -99,39 +91,26 @@ describe('proof API preamble contract: Script API core matches the host sandbox'
     assert.deepEqual(new Set(kinds), new Set(ALLOWED_MINT_KINDS))
   })
 
-  test('core carries the no-import/require, no-curl, and source-to-live discovery guidance', () => {
+  test('core carries the no-import/require and source-to-live discovery guidance (no Next.js nouns)', () => {
     assert.match(CORE, /BODY of an async function with kovo as a global/)
     assert.match(CORE, /NEVER write\s+top-level import \/ export statements or require\(\)/)
-    assert.match(CORE, /Never shell out to curl or wget/)
+    assert.match(CORE, /every live HTTP request goes through kovo\.http \/ kovo\.get/)
     assert.match(CORE, /Source-to-live discovery/)
-    assert.match(CORE, /advisory starting point, NOT complete/)
+    assert.match(CORE, /advisory surface index/)
     assert.match(CORE, /read a live API collection as a\s+credentialed persona/)
     assert.match(CORE, /<script src> bundles/)
+    assert.doesNotMatch(CORE, /Server Action|lazy chunks/)
+    // The no-curl rule lives once, in the bash tool schema (tool-surface.ts), never repeated in the Script API.
+    assert.doesNotMatch(CORE, /curl|wget/)
   })
 
-  test('live-read discovery is channel-owned: the core never routes exploration through a script', () => {
-    // P0 (seam R1): tool engines' run_proof_script needs an oracle and discards the return value, so the core must
-    // not tell every engine to resolve ids "in a script"; each channel names its own live-read path.
+  test('live-read discovery: the core points at explore rounds, the bash channel at kovo.get explore reads', () => {
     assert.equal(/resolve them yourself in a script/.test(CORE), false)
-    assert.match(CORE, /the channel section below names how live reads are made/)
+    assert.match(CORE, /resolve them with live reads in an explore round/)
     assert.match(
       codingSwarmProofApiPreamble('bash'),
       /Resolve missing live ids with kovo\.get reads in an explore/,
     )
-    for (const channel of ['run_proof_script+prove', 'run_proof_script+prove_kernel'] as const) {
-      const full = codingSwarmProofApiPreamble(channel)
-      assert.match(full, /Live reads and exploration: http_request/, channel)
-      assert.match(full, /ignores the script return value: never use it to explore/, channel)
-    }
-  })
-
-  test('the planner brief channel names no request, script, or verdict tool', () => {
-    const brief = codingSwarmProofApiPreamble('brief')
-    for (const name of ['kovo-run', 'run_proof_script', 'prove_kernel', 'http_request', 'bash']) {
-      assert.equal(brief.includes(name), false, name)
-    }
-    assert.equal(/(?<![\w-])prove(?![\w-])/.test(brief), false, 'bare prove tool name')
-    assert.match(brief, /execution workers make the live reads/)
   })
 
   test('core is engine-neutral: it names no verdict tool or shell command', () => {
@@ -147,14 +126,10 @@ describe('proof API preamble contract: Script API core matches the host sandbox'
     assert.equal(/(?<![\w-])prove(?![\w-])/.test(CORE), false, 'bare prove tool name')
   })
 
-  test('every engine preamble is the core plus its own verdict channel', () => {
-    for (const channel of CHANNELS) {
-      const full = codingSwarmProofApiPreamble(channel)
-      assert.ok(full.startsWith(`${CORE}\n`), channel)
-      assert.equal(full.includes('kovo-run'), channel === 'bash', channel)
-    }
-    assert.match(codingSwarmProofApiPreamble('bash'), /Never call curl or wget in bash/)
-    assert.match(codingSwarmProofApiPreamble('run_proof_script+prove'), /- prove\(\{/)
-    assert.match(codingSwarmProofApiPreamble('run_proof_script+prove_kernel'), /- prove_kernel\(\{/)
+  test('the one preamble is the core plus the kovo-run verdict channel', () => {
+    const full = codingSwarmProofApiPreamble('bash')
+    assert.ok(full.startsWith(`${CORE}\n`))
+    assert.match(full, /kovo-run --prove <oracle> --mode <mode>/)
+    assert.doesNotMatch(full, /run_proof_script|prove_kernel|http_request|Briefing channel/)
   })
 })

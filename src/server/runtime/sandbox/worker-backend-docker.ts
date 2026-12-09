@@ -190,8 +190,12 @@ function isAllowedDockerTcpHost(host: string, env: NodeJS.ProcessEnv): boolean {
   return false
 }
 
-export function dockerHost(env: NodeJS.ProcessEnv): string {
-  const host = env.DOCKER_HOST?.trim() || 'unix:///var/run/docker.sock'
+/**
+ * Validated Docker endpoint: explicit `DOCKER_HOST`, else the active CLI context endpoint (`contextHost`), else the
+ * default socket. Either source must be a local Unix socket or an allow-listed TCP host (untrusted TCP throws).
+ */
+export function dockerHost(env: NodeJS.ProcessEnv, contextHost: string | null): string {
+  const host = env.DOCKER_HOST?.trim() || contextHost || 'unix:///var/run/docker.sock'
   if (/^unix:\/\/\/[^/?#\r\n][^?#\r\n]*$/.test(host)) {
     return host
   }
@@ -523,7 +527,7 @@ export function allocateVerifyRootDir(host: WorkerHost): string {
         }
       })()
   const dir = realpathSync(raw)
-  chmodSync(dir, dirMode)
+  applyWorkerGroupMode(dir, dirMode, resolveWorkerSharedGid(env))
   if (hostUid === 0) {
     try {
       chownSync(dir, 10001, 10001)
@@ -663,4 +667,15 @@ export function readVerifySdkFiles(dir: string): Array<{ name: string; content: 
   }
   if (files.length === 0) throw new Error('kovo_verify SDK files are unavailable on this host.')
   return files
+}
+
+/**
+ * Apply a group-scoped mode to a host dir/file the worker container reaches via `--group-add`: when a non-root
+ * shared GID is configured (including a `KOVO_WORKER_SHARED_GID` override that differs from the process GID),
+ * re-group the path to it first so the container's supplementary group actually matches. Fails closed (throws)
+ * when the host cannot re-group the path, instead of handing the worker an unreadable mount.
+ */
+export function applyWorkerGroupMode(path: string, mode: number, sharedGid: number | null): void {
+  if (sharedGid !== null && statSync(path).gid !== sharedGid) chownSync(path, -1, sharedGid)
+  chmodSync(path, mode)
 }

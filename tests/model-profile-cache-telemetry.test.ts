@@ -51,7 +51,7 @@ describe('model profile context windows', () => {
     }
   })
 
-  test('unknown models without a window get the conservative 32K floor; only the Flash family inherits 1M', () => {
+  test('unknown models without a window get the 200K default; only the Flash family inherits 1M', () => {
     assert.equal(
       resolveProfileContextWindow({ model: 'brand-new/model-x' }),
       CONSERVATIVE_UNKNOWN_CONTEXT_WINDOW,

@@ -33,8 +33,10 @@ import {
   RunFsError,
 } from '../src/server/app/rpc/run-fs-jail.ts'
 import { runsRpc } from '../src/server/app/rpc/runs.ts'
-import { resolveRunScratchRoot } from '../src/server/core/scratch/run-scratch-root.ts'
-import { prepareStickyScratchDir } from '../src/server/runtime/sandbox/worker-backend-mounts.ts'
+import {
+  prepareStickyScratchDir,
+  resolveRunScratchRoot,
+} from '../src/server/runtime/sandbox/worker-backend-mounts.ts'
 import { createSeamSandbox } from '../src/server/engine/coding-swarm/seam-workspace.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import type {
@@ -288,7 +290,7 @@ describe('run scratch producer -> run-file viewer loopback', () => {
     runsRpc.readRunFileSlice(ctx, { projectId: 'p1', runId: RUN_C, root: 'scratch', path })
 
   test('a released sticky workspace leaves its spill under <dataDir>/scratch/<runId>', async () => {
-    const runRoot = resolveRunScratchRoot(dataDir, RUN_C)!
+    const runRoot = resolveRunScratchRoot(dataDir, RUN_C, {})!
     assert.equal(list('').rootExists, false)
     const counters: string[] = []
     const sandbox = createSeamSandbox({
@@ -330,7 +332,7 @@ describe('run scratch producer -> run-file viewer loopback', () => {
       KOVO_HOST_SCRATCH_DIR: '/srv/kovo-scratch',
       KOVO_CONTAINER_SCRATCH_DIR: containerScratch,
     }
-    const outside = prepareStickyScratchDir(env, resolveRunScratchRoot(dataDir, RUN_C)!)
+    const outside = prepareStickyScratchDir(env, resolveRunScratchRoot(dataDir, RUN_C, {})!)
     assert.equal(outside.persistent, false)
     assert.ok(outside.scratchDir.startsWith(containerScratch))
     outside.cleanup()
@@ -371,7 +373,7 @@ describe('run scratch producer -> run-file viewer loopback', () => {
     }
     const rt: MinimalSwarmRuntime = {
       runId: RUN_C,
-      runScratchDir: resolveRunScratchRoot(dataDir, RUN_C),
+      runScratchDir: resolveRunScratchRoot(dataDir, RUN_C, {}),
       allowedOrigins: ['http://app.test'],
       llm,
       personas: [{ id: 'alice', authenticated: true }],

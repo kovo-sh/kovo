@@ -92,7 +92,6 @@
     "src/server/core/dedup/root-violation-edge.ts": { "COUNT-CAP-CONST": 1 },
     "src/server/core/http/next-flight.ts": { "COUNT-CAP-CONST": 3 },
     "src/server/core/result/stage-result.ts": { "COUNT-CAP-CONST": 2 },
-    "src/server/core/url/app-origin-match.ts": { "ARBITRARY-SLICE": 1 },
     "src/server/core/url/static-route-literal.ts": { "COUNT-CAP-CONST": 3 },
     "src/server/coverage-category.ts": { "ARBITRARY-SLICE": 2 },
     "src/server/discovery/audit/coverage-gaps.ts": { "ARBITRARY-SLICE": 13, "WORDLIST-REGEX": 1 },

@@ -41,6 +41,7 @@ async function cli(argv: string[], overrides: Record<string, unknown> = {}) {
   const code = await runCli(argv, {
     env: {},
     homedir: join(tmpdir(), 'kovo-upgrade-test-nonexistent-home'),
+    readTextFile: (path: string) => { throw Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' }) },
     sleep: async () => {},
     pollMs: 1,
     ...overrides,
@@ -60,6 +61,7 @@ function mockDocker(handler: (sub: string[], call: RunnerCall) => RunnerResult |
     if (args[0] === 'compose' && args[1] === '--project-name') sub = args.slice(args.lastIndexOf('-f') + 2)
     if (sub[0] === 'compose' && sub[1] === 'version') return { code: 0, stdout: 'v2.29.1\n', stderr: '' }
     if (sub[0] === 'exec') return { code: 0, stdout: `${TOKEN}\n`, stderr: '' }
+    if (sub[0] === 'version') return { code: 0, stdout: JSON.stringify({ Server: { Version: '27.3.1', ApiVersion: '1.47' } }), stderr: '' }
     return { stdout: '', stderr: '', ...(handler(sub, call) ?? { code: 0 }) }
   }
   return { runner, calls }

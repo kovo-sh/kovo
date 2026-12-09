@@ -101,7 +101,9 @@ import {
 import { labelLogFields, normalizeLabels, resolveLabels } from './lib/dispatch-title-why.mjs'
 import { appendSafetyStopLedger, buildSafetyStopEntry, withDefensiveQaBanner } from './check-worker-brief.mjs'
 import { createSubagentInvocationCounter } from './lib/dispatch-subagent-velocity.mts'
-import { buildVelocityPreamble, isKovoWorktree, TIGHT_HEADROOM_LINES, WORKER_FAST_TEST_JOBS } from './lib/dispatch-velocity-preamble.mts'
+import {
+  buildVelocityPreamble, CLAUDE_EFFORT_LEVELS, effortChoiceError, isKovoWorktree, TIGHT_HEADROOM_LINES, WORKER_FAST_TEST_JOBS,
+} from './lib/dispatch-velocity-preamble.mts'
 import { createOpencodeResultCollector } from './lib/opencode-json-events.mts'
 import { OPS_MODE, OPS_OPENCODE_DIRECTIVE, OPS_TOOLS, OUT_OF_REPO_HANDOFF_MODES, opsClaudeModeArgs } from './lib/dispatch-ops-mode.mjs'
 import {
@@ -180,6 +182,7 @@ watchdog and a ${NEXT_TIER} / OpenCode escalation ladder on a preserved worktree
 
 Options:
   --no-preamble                        Do not prepend the Worker Velocity & Headroom preamble.
+  --effort <${CLAUDE_EFFORT_LEVELS.join('|')}>       Claude reasoning effort (default: per-mode, see CLAUDE_EFFORT_BY_MODE).
   --tier <standard|security-adjacent>  Risk tier (default: standard). security-adjacent
                                        never spawns claude (pre-routed handoff).
   --worktree <dir>                     Worker git worktree (default: cwd). research / ops mode: any repo
@@ -261,6 +264,7 @@ export const DEFAULT_OPTIONS = Object.freeze({
   dryRun: false,
   help: false,
   preamble: true,
+  effort: undefined,
   stream: false,
   log: undefined,
   memMax: undefined,
@@ -283,6 +287,7 @@ const VALUE_FLAGS = new Map([
   ['--mem-tier', 'memTier'],
   ['--title', 'title'],
   ['--why', 'why'],
+  ['--effort', 'effort'],
 ])
 
 function assertChoice(flag, value, choices) {
@@ -392,6 +397,8 @@ export function validateOptions(input) {
     throw new DispatchUsageError('--log must be a non-empty path')
   }
   if (opts.memTier !== undefined) assertChoice('--mem-tier', opts.memTier, MEM_TIERS)
+  const effortError = opts.effort === undefined ? null : effortChoiceError('--effort', opts.effort)
+  if (effortError) throw new DispatchUsageError(effortError)
   try {
     resolveMemCapConfig({ memMax: opts.memMax, memTier: opts.memTier }, {}) // flag syntax only; env sizes are checked at dispatch
   } catch (err) {
@@ -434,7 +441,7 @@ export function resolveGateBaseEnv(worktree, git = gitOut) {
   return sha && /^[0-9a-f]{40,64}$/.test(sha) ? { KOVO_GATE_BASE_REF: sha, KOVO_CONTRACT_BASE: sha } : {}
 }
 
-/** Explicit Claude reasoning effort per mode (`--effort`); never inherit a host default. */
+/** Explicit Claude reasoning effort per mode (`--effort` overrides); never inherit a host default. */
 export const CLAUDE_EFFORT_BY_MODE = Object.freeze({ implement: 'high', review: 'high', research: 'high', [OPS_MODE]: 'high' })
 
 /**
@@ -443,8 +450,10 @@ export const CLAUDE_EFFORT_BY_MODE = Object.freeze({ implement: 'high', review: 
  */
 export function buildClaudeInvocation({
   mode = 'implement', worktree, prompt, baseEnv = process.env, claudeBin = 'claude', gateEnv = resolveGateBaseEnv(worktree),
+  effort = CLAUDE_EFFORT_BY_MODE[mode],
 }) {
   assertChoice('--mode', mode, MODES)
+  assertChoice('--effort', effort, CLAUDE_EFFORT_LEVELS)
   const modeArgs =
     mode === OPS_MODE
       ? opsClaudeModeArgs()
@@ -453,7 +462,6 @@ export function buildClaudeInvocation({
         : READ_ONLY_MODES.includes(mode)
           ? ['--safe-mode', '--tools', REVIEW_TOOLS]
           : ['--permission-mode', 'bypassPermissions']
-  const effort = CLAUDE_EFFORT_BY_MODE[mode]
   const args = ['-p', ...modeArgs, '--strict-mcp-config', '--no-session-persistence', '--model', 'opus', '--effort', effort]
   args.push('--output-format', 'stream-json', '--verbose')
   const envOverrides = { ...CLAUDE_KILL_SWITCH_ENV }
@@ -623,6 +631,7 @@ export function buildPlan(opts, { worktree, prompt, workerPrompt = prompt, veloc
         : {}),
     },
     workerEnv: resolveWorkerEnv(baseEnv),
+    effort: opts.effort ?? CLAUDE_EFFORT_BY_MODE[opts.mode],
     gateEnv: resolveGateBaseEnv(worktree),
     velocity: velocity
       ? { preambleChars: velocity.preamble ? velocity.preamble.length : 0, headroom: velocity.headroom }
@@ -630,7 +639,7 @@ export function buildPlan(opts, { worktree, prompt, workerPrompt = prompt, veloc
   }
   const { gateEnv } = common
   const opencode = buildOpencodeInvocation({ worktree, prompt: workerPrompt, mode: opts.mode, baseEnv, opencodeBin, gateEnv })
-  const claudeArgs = { mode: opts.mode, worktree, prompt: workerPrompt, baseEnv, claudeBin, gateEnv }
+  const claudeArgs = { mode: opts.mode, worktree, prompt: workerPrompt, baseEnv, claudeBin, gateEnv, effort: common.effort }
   const claudeInv = opts.tier === 'security-adjacent' ? null : buildClaudeInvocation(claudeArgs)
   common.memCap = buildMemCapPlan(memCap, claudeInv ?? opencode, claudeInv ? null : 'opencode')
   const handoffBase = {
@@ -997,7 +1006,7 @@ function sleepUnlessAborted(ms, signal) {
 }
 
 function runClaude({ worktree, prompt, opts, env, claudeBin, spawnImpl, stderr, rawOut, rawErr, killGraceMs, signal, memCap, role }) {
-  const base = buildClaudeInvocation({ mode: opts.mode, worktree, prompt, baseEnv: env, claudeBin })
+  const base = buildClaudeInvocation({ mode: opts.mode, worktree, prompt, baseEnv: env, claudeBin, effort: opts.effort })
   const { inv, scope } = memCap?.wrap(base, role) ?? { inv: base, scope: null }
   const parser = createStreamParser(opts.expectedModel)
   return new Promise((resolvePromise) => {

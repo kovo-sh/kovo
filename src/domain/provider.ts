@@ -22,8 +22,11 @@ export const DEFAULT_PROVIDER = {
   outputCostPerMtok: 0.6,
 }
 
-/** Conservative context window for unknown / custom / local models that omit an explicit `contextWindow`. */
-export const CONSERVATIVE_UNKNOWN_CONTEXT_WINDOW = 32_768
+/**
+ * Last-resort context window for a profile whose real window was not discovered (`discoverContextWindow` live
+ * `/models` probe + pi-ai catalog). Never a 32K micro-window: under-sizing forces continuous full-context compaction.
+ */
+export const CONSERVATIVE_UNKNOWN_CONTEXT_WINDOW = 200_000
 /** Smallest explicit profile context window accepted (small local models). */
 export const MIN_EXPLICIT_CONTEXT_WINDOW = 8_192
 
@@ -44,7 +47,7 @@ export function isFlashFamilyModelId(model: string | undefined | null): boolean 
 
 /**
  * Default context window when a profile omits `contextWindow`: only the known 1M Flash family inherits
- * `DEFAULT_PROVIDER.contextWindow`; every other model gets the conservative 32K floor (never a silent 1M).
+ * `DEFAULT_PROVIDER.contextWindow`; every other model gets the 200K unknown-model default (never a silent 1M).
  */
 export function defaultContextWindowForModel(model: string | undefined | null): number {
   return isFlashFamilyModelId(model)

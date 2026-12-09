@@ -5,18 +5,12 @@
  *   1. every GraphQL op/mount, bound role premise, Server Action, and observed tenant header the deterministic floor
  *      (matrix sweep) consumes is visible on the shared `buildProtocolSurface` (agentic dominates or equals `--no-llm`);
  *   2. static `trpc:` / `#trpc:` route forms project onto the observed live tRPC mount;
- *   3. the authenticated Next.js Server Action harvest follows the landing redirect + chunk map and persists every action.
+ *   3. the live (wire-observed) Next.js Server Action ledger persists every observed action in its fact.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { after, describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 import type { GraphqlSdlOperation } from '../src/server/discovery/audit/data-access-obligations.ts'
-import {
-  extractNextChunkMapUrls,
-  NextServerActionLedger,
-} from '../src/server/discovery/nextjs-server-actions.ts'
+import { NextServerActionLedger } from '../src/server/discovery/nextjs-server-actions.ts'
 import {
   bindServerActionsToPolicyLeads,
   type MissingRoleGuardLead,
@@ -199,114 +193,32 @@ describe('protocol-surface tRPC procedures (every discovery route form)', () => 
   })
 })
 
-describe('authenticated Next.js Server Action harvest', () => {
-  const nextRepo = mkdtempSync(join(tmpdir(), 'kovo-next-static-'))
-  const files: Record<string, string> = {
-    'app/(app)/scopes/[scopeId]/settings/actions.ts': [
-      "'use server'",
-      'export async function renameScopeAction(input: { scopeId: string; name: string }) {',
-      '  return input',
-      '}',
-      'export const revokeScopeKeyAction = async (input: { keyId: string }) => input',
-      '',
-    ].join('\n'),
-    'app/(app)/scopes/[scopeId]/settings/page.tsx': [
-      "import { renameScopeAction, revokeScopeKeyAction } from './actions'",
-      'export default function Page() {',
-      '  return <form action={renameScopeAction}><button formAction={revokeScopeKeyAction} /></form>',
-      '}',
-      '',
-    ].join('\n'),
-    'app/api/v1/items/route.ts':
-      'export async function GET() { return Response.json([]) }\nexport async function POST() { return Response.json({}) }\n',
-    'app/api/v1/hooks/[hookId]/route.ts':
-      'export async function DELETE() { return new Response(null) }\n',
-  }
-  for (const [rel, body] of Object.entries(files)) {
-    mkdirSync(join(nextRepo, rel, '..'), { recursive: true })
-    writeFileSync(join(nextRepo, rel), body)
-  }
-  after(() => rmSync(nextRepo, { recursive: true, force: true }))
-
+describe('live Next.js Server Action ledger fact', () => {
   const hex = (n: number) => n.toString(16).padStart(40, '0')
-  const ref = (id: string, name: string) =>
-    `(0,n.createServerReference)("${id}",n.callServer,void 0,n.findSourceMapURL,"${name}")`
-  const PUBLIC_ID = hex(1)
-  const RENAME_ID = hex(2)
-  const LAZY_ID = hex(3)
 
-  it('follows the authenticated landing redirect + webpack chunk map to actions absent from the public page', async () => {
-    // Anonymous landing page: one public action. Authenticated pages and their lazily loaded chunks hold the rest.
-    const chunks: Record<string, string> = {
-      '/_next/static/chunks/app/page-pub.js': ref(PUBLIC_ID, 'subscribeNewsletterAction'),
-      '/_next/static/chunks/app/(app)/scopes/[scopeId]/settings/page-s1.js': ref(
-        RENAME_ID,
-        'renameScopeAction',
-      ),
-      '/_next/static/chunks/812.ab12cd34.js': ref(LAZY_ID, 'revokeScopeKeyAction'),
-    }
-    const runtime = 'r.u=e=>"static/chunks/"+({}[e]||e)+"."+{812:"ab12cd34"}[e]+".js"'
-    const pages: Record<string, { redirect?: string; scripts: string[]; body: string }> = {
-      '/': { redirect: '/scopes/sc-7/overview', scripts: [], body: '' },
-      '/scopes/sc-7/settings': {
-        scripts: ['/_next/static/chunks/app/(app)/scopes/[scopeId]/settings/page-s1.js'],
-        body: `<script>${runtime}</script>`,
-      },
-    }
+  it('persists every observed ledger action in the fact (no 40-action slice) so the coordinator sees the full set', () => {
     const ledger = new NextServerActionLedger()
-    const O2 = 'http://next.local'
-    const publicChunk = '/_next/static/chunks/app/page-pub.js'
-    ledger.add({ origin: O2, pageRoute: '/', chunkPath: publicChunk, code: chunks[publicChunk]! })
-    const visited: string[] = []
-    const n = await ledger.visitPageSeeds({
-      origin: O2,
-      origins: [O2],
-      reposDir: nextRepo,
-      scripts: ['/_next/static/chunks/main-app.js'],
-      links: [],
-      shouldStop: () => false,
-      visit: async route => {
-        visited.push(route)
-        const page = pages[route]
-        if (!page) return []
-        const queued = [...page.scripts, ...extractNextChunkMapUrls(page.body)]
-        for (const chunkPath of queued) {
-          const code = chunks[chunkPath]
-          if (code) ledger.add({ origin: O2, pageRoute: route, chunkPath, code })
-        }
-        return page.redirect ? [page.redirect] : [route]
-      },
-    })
-    // `:scopeId` stayed unbound until the authenticated landing redirect supplied it; then the settings page was visited.
-    assert.deepEqual(visited, ['/', '/scopes/sc-7/settings'])
-    assert.equal(n, 2)
-    const byName = new Map(ledger.hints().map(h => [h.exportName, h]))
-    assert.equal(byName.get('renameScopeAction')?.actionId, RENAME_ID)
-    assert.equal(byName.get('renameScopeAction')?.pageRoute, '/scopes/sc-7/settings')
-    assert.equal(
-      byName.get('revokeScopeKeyAction')?.actionId,
-      LAZY_ID,
-      'webpack chunk-map chunk harvested',
-    )
-    assert.equal(byName.get('revokeScopeKeyAction')?.pageRoute, '/scopes/sc-7/settings')
-    assert.equal(ledger.hints().length, 3)
-  })
-
-  it('persists every ledger action in the fact (no 40-action slice) so the coordinator sees the full harvest', () => {
-    const ledger = new NextServerActionLedger()
-    const code = Array.from({ length: 30 }, (_, i) => ref(hex(100 + i), `act${i}Action`)).join(';')
-    for (let c = 0; c < 2; c += 1) {
-      ledger.add({ origin: O, code: code.replaceAll('"00000000', `"${c}0000000`) })
+    for (let i = 0; i < 60; i += 1) {
+      const hint = ledger.addObserved({
+        origin: O,
+        actionId: hex(100 + i),
+        pageRoute: `/projects/p-${i % 3}?tab=1`,
+      })
+      assert.ok(hint, `action ${i} recorded`)
     }
-    const facts: Array<{ data: { actions: unknown[] } }> = []
+    const facts: Array<{ data: { actions: Array<{ actionId: string; pageRoute?: string }> } }> = []
     const storage = {
       run: () => ({ id: 'run_1' }),
       worker: () => ({ id: 'w_1' }),
-      addFact: (_r: unknown, _w: unknown, fact: { data: { actions: unknown[] } }) =>
-        facts.push(fact),
+      addFact: (
+        _r: unknown,
+        _w: unknown,
+        fact: { data: { actions: Array<{ actionId: string; pageRoute?: string }> } },
+      ) => facts.push(fact),
       event: () => undefined,
     }
     assert.equal(ledger.flush(storage as never, 'run_1', 'w_1'), 1)
     assert.equal(facts[0]!.data.actions.length, 60)
+    assert.equal(facts[0]!.data.actions[0]!.pageRoute, '/projects/p-0')
   })
 })

@@ -126,11 +126,18 @@ function isProtectedByActiveRunName(name: string, activeRunIds: ReadonlySet<RunI
   return false
 }
 
+/** A permission refusal (e.g. a non-root host facing a worker-owned `0o700` tree): counted, never silently skipped. */
+function isPermissionError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code
+  return code === 'EACCES' || code === 'EPERM'
+}
+
 /**
  * Recursively sweep stale regular files (`mtimeMs <= cutoffMs`) and empty subdirectories inside
- * `root`, never following symlinks and skipping entries matching protected names.
+ * `root`, never following symlinks and skipping entries matching protected names. Every entry the host is
+ * refused access to (EACCES / EPERM) is surfaced in `scratchEacces` instead of silently surviving the sweep.
  */
-function sweepStaleTree(
+export function sweepStaleTree(
   root: string,
   cutoffMs: number,
   options: {
@@ -145,7 +152,12 @@ function sweepStaleTree(
   bytesFreed: number
   symlinksSkipped: number
   skippedActive: number
+  scratchEacces: number
 } {
+  let scratchEacces = 0
+  const noteError = (error: unknown): void => {
+    if (isPermissionError(error)) scratchEacces += 1
+  }
   let filesDeleted = 0
   let dirsRemoved = 0
   let bytesFreed = 0
@@ -165,7 +177,8 @@ function sweepStaleTree(
       if (!stat.isDirectory()) return false
       initialDirMtimeMs = stat.mtimeMs
       entries = readdirSync(dir, { withFileTypes: true })
-    } catch {
+    } catch (error) {
+      noteError(error)
       return false
     }
 
@@ -190,7 +203,8 @@ function sweepStaleTree(
       let info
       try {
         info = lstatSync(full)
-      } catch {
+      } catch (error) {
+        noteError(error)
         continue
       }
       if (info.isSymbolicLink()) {
@@ -214,7 +228,8 @@ function sweepStaleTree(
             filesDeleted += 1
             bytesFreed += info.size
             removedAnyChild = true
-          } catch {
+          } catch (error) {
+            noteError(error)
             remaining += 1
           }
         } else {
@@ -236,7 +251,8 @@ function sweepStaleTree(
           dirsRemoved += 1
           return true
         }
-      } catch {
+      } catch (error) {
+        noteError(error)
         return false
       }
     }
@@ -244,7 +260,7 @@ function sweepStaleTree(
   }
 
   walk(root, true)
-  return { filesDeleted, dirsRemoved, bytesFreed, symlinksSkipped, skippedActive }
+  return { filesDeleted, dirsRemoved, bytesFreed, symlinksSkipped, skippedActive, scratchEacces }
 }
 
 function parseSessionIdFromFileName(name: string): SessionId | null {
@@ -287,7 +303,7 @@ export function sweepOrphansWithSnapshot(
     referencedBlobs,
   } = custodyLiveness(snapshot)
 
-  // 1. Sweep stale orphaned files & dirs under <dataDir>/scratch (and any extra scratchDirs).
+  // 1. Sweep stale orphaned files & dirs under <dataDir>/scratch (and extra scratchDirs, e.g. the DooD run parent).
   const scratchRoots = new Set<string>([
     join(host.dataDir, 'scratch'),
     ...host.scratchDirs.map(dir => resolve(dir)),
@@ -313,6 +329,7 @@ export function sweepOrphansWithSnapshot(
     report.scratchBytesFreed += swept.bytesFreed
     report.symlinksSkipped += swept.symlinksSkipped
     report.skippedActiveRuns += swept.skippedActive
+    report.scratchEacces += swept.scratchEacces
   }
 
   // 2. Sweep stale unreferenced artifacts under <dataDir>/artifacts/.
@@ -441,6 +458,7 @@ function sweepArtifactsDir(
     report.artifactBytesFreed += swept.bytesFreed
     report.symlinksSkipped += swept.symlinksSkipped
     report.skippedActiveRuns += swept.skippedActive
+    report.scratchEacces += swept.scratchEacces
   }
 }
 
@@ -582,6 +600,7 @@ function sweepAgentSessionsDir(
       report.sessionBytesFreed += swept.bytesFreed
       report.symlinksSkipped += swept.symlinksSkipped
       report.skippedActiveRuns += swept.skippedActive
+      report.scratchEacces += swept.scratchEacces
       continue
     }
     if (!info.isFile()) continue

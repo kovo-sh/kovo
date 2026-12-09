@@ -1,5 +1,6 @@
 // Shared helpers: structured CLI errors, injectable process I/O, and the default command runner.
 import { spawn } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 
 /** An expected, user-facing failure with an explicit exit code and an optional 1-line fix hint. */
@@ -71,6 +72,7 @@ export function createContext(overrides = {}) {
     pollMs: overrides.pollMs,
     nodeVersion: overrides.nodeVersion ?? process.versions.node,
     platform: overrides.platform ?? process.platform,
+    readTextFile: overrides.readTextFile ?? (path => readFileSync(path, 'utf8')),
     out: line => out(`${line}\n`),
     err: line => err(`${line}\n`),
     write: s => out(s),

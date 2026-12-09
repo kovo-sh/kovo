@@ -20,36 +20,98 @@ import type { DeclaredSurfaceSummary } from './types.ts'
 import { extractHtmlLinksAndScriptsInWorker, parseJsonOrYamlInWorker } from './untrusted-tasks.ts'
 
 /**
- * Offline ingestion of the grey-box API reference (OpenAPI/Swagger) that the harness imported for
- * this project. Every declared operation is kept with its declared method — including DELETE,
- * PATCH and body-only POST routes — without requiring an id segment or a known body field.
- * Deduped by (origin, METHOD, pathTemplate). No network request is made here.
+ * Outcome of one untrusted-worker inspection. A worker failure is `incomplete` with its reason: callers record it
+ * (see {@link noteIncompleteInspection}) and never mistake it for an inspected document with no links / operations.
+ * Aborts still throw so the caller's abort-propagation path stops the stage.
  */
-export async function safeParseJsonOrYamlInWorker(
-  rawBody: string,
+export type WorkerInspection<T> =
+  | { readonly kind: 'inspected'; readonly value: T }
+  | { readonly kind: 'incomplete'; readonly reason: string }
+
+async function inspectInWorker<T>(
+  task: () => Promise<T>,
   signal?: AbortSignal,
-): Promise<unknown> {
+): Promise<WorkerInspection<T>> {
   try {
-    return await parseJsonOrYamlInWorker(rawBody, { signal })
+    return { kind: 'inspected', value: await task() }
   } catch (err) {
     if (signal?.aborted || err instanceof UntrustedComputeAbortedError) throw err
-    return null
+    return { kind: 'incomplete', reason: err instanceof Error ? err.message : String(err) }
   }
 }
 
-export async function safeExtractHtmlInWorker(
+/** Parse an untrusted JSON / YAML body in the worker pool; a worker failure is a typed `incomplete` result. */
+export function inspectJsonOrYamlInWorker(
+  rawBody: string,
+  signal?: AbortSignal,
+): Promise<WorkerInspection<unknown>> {
+  return inspectInWorker(() => parseJsonOrYamlInWorker(rawBody, { signal }), signal)
+}
+
+/** Extract links / scripts / forms from untrusted HTML in the worker pool; a worker failure is typed `incomplete`. */
+export function inspectHtmlInWorker(
   html: string,
   origin: string,
   signal?: AbortSignal,
-): Promise<ExtractedHtmlSurface> {
-  try {
-    return await extractHtmlLinksAndScriptsInWorker(html, origin, { signal })
-  } catch (err) {
-    if (signal?.aborted || err instanceof UntrustedComputeAbortedError) throw err
-    return { links: [], scripts: [], forms: [], inputs: [] }
-  }
+): Promise<WorkerInspection<ExtractedHtmlSurface>> {
+  return inspectInWorker(() => extractHtmlLinksAndScriptsInWorker(html, origin, { signal }), signal)
 }
 
+/** Surface one incomplete worker inspection as a typed `phase0.inspection_incomplete` event (never a silent skip). */
+export function noteIncompleteInspection(
+  storage: Pick<Store, 'event'>,
+  runId: string,
+  input: {
+    readonly origin: string
+    readonly stage: string
+    readonly path: string
+    readonly reason: string
+  },
+): void {
+  storage.event(
+    runId,
+    'phase0.inspection_incomplete',
+    `Untrusted ${input.stage} inspection of ${input.path} on ${input.origin} did not complete.`,
+    { ...input },
+  )
+}
+
+type DeclaredSpec = { readonly kind: string; readonly content: string }
+
+/** One declared spec read for an origin plus its worker pre-parse (absent = parse on the host thread). */
+export interface DeclaredSpecDoc {
+  readonly spec: DeclaredSpec
+  readonly parsed?: WorkerInspection<unknown>
+}
+
+/**
+ * The project's declared references for `origin` (one read). A reference can describe several origins (SPA shell,
+ * API, IdP, CDN); only documents declared for this origin (or for no origin) are returned.
+ */
+function readDeclaredSpecs(storage: Store, runId: string, origin: string): DeclaredSpec[] {
+  const wanted = originOrRaw(origin)
+  return storage.listProjectSpecsFull(storage.run(runId).projectId).filter(spec => {
+    if (!spec.origin) return true
+    return URL.canParse(spec.origin) && new URL(spec.origin).origin === wanted
+  })
+}
+
+const looksOpenApiSpec = (spec: DeclaredSpec): boolean => {
+  const head = spec.content.slice(0, 400)
+  return (
+    /openapi|swagger/i.test(spec.kind) ||
+    /"(?:openapi|swagger)"\s*:/.test(head) ||
+    /^\s*openapi\s*:/m.test(head)
+  )
+}
+
+/**
+ * Offline ingestion of the grey-box API reference (OpenAPI/Swagger) that the harness imported for
+ * this project. Every declared operation is kept with its declared method — including DELETE,
+ * PATCH and body-only POST routes — without requiring an id segment or a known body field.
+ * Deduped by (origin, METHOD, pathTemplate). No network request is made here. `declared` carries the
+ * async path's single spec read + worker pre-parses; without it the specs are read and parsed here.
+ */
 export function ingestDeclaredApiSurfaceWithDocs(
   input: {
     storage: Store
@@ -59,7 +121,7 @@ export function ingestDeclaredApiSurfaceWithDocs(
     dynamicPaths?: Set<string>
     dynamicParams?: Set<string>
   },
-  preParsedDocs?: ReadonlyMap<number, unknown>,
+  declared?: readonly DeclaredSpecDoc[],
 ): DeclaredSurfaceSummary {
   const { MAX_DECLARED_SPECS, scoreEndpointRisk } = phase0Host()
   const result: DeclaredSurfaceSummary = {
@@ -72,23 +134,9 @@ export function ingestDeclaredApiSurfaceWithDocs(
     declaredTolerantCapped: 0,
   }
   const { storage, runId, scopeRevision, origin } = input
-  let specs: Array<{ kind: string; content: string }> = []
-  try {
-    const run = storage.run(runId)
-    const wanted = originOrRaw(origin)
-    // A project reference can describe several origins (SPA shell, API, IdP, CDN). Parse only the
-    // documents declared for this origin; otherwise every origin would claim every route.
-    specs = storage.listProjectSpecsFull(run.projectId).filter(spec => {
-      if (!spec.origin) return true
-      try {
-        return new URL(spec.origin).origin === wanted
-      } catch {
-        return false
-      }
-    })
-  } catch {
-    return result
-  }
+  const docs: readonly DeclaredSpecDoc[] =
+    declared ?? readDeclaredSpecs(storage, runId, origin).map(spec => ({ spec }))
+  const specs = docs.map(d => d.spec)
   // Full paged view: the dedupe baseline must include every stored row, not just the first page.
   const known = new Set<string>()
   try {
@@ -132,8 +180,9 @@ export function ingestDeclaredApiSurfaceWithDocs(
   }
   let sdlParseErrors = 0
   let sdlWithoutRootFields = 0
-  for (const [specIndex, spec] of specs.slice(0, MAX_DECLARED_SPECS).entries()) {
-    const head = spec.content.slice(0, 400)
+  for (const [specIndex, { spec, parsed: preParsed }] of docs
+    .slice(0, MAX_DECLARED_SPECS)
+    .entries()) {
     if (
       spec.kind === 'graphql' ||
       /\btype\s+(?:Query|Mutation|Subscription)\s*\{/.test(spec.content)
@@ -145,44 +194,20 @@ export function ingestDeclaredApiSurfaceWithDocs(
       } catch {
         sdlParseErrors += 1
       }
+      // Advisory catalog only: the transport mount is confirmed live (seed pool), never written as a synthetic endpoint.
       if (catalog?.fields.length) {
         result.graphqlCatalogs = [...(result.graphqlCatalogs ?? []), catalog]
-        storage.upsertEndpoint({
-          runId,
-          scopeRevision,
-          origin,
-          method: 'POST',
-          pathTemplate: '/graphql',
-          source: 'graphql',
-          framework: 'graphql',
-          riskScore: 85,
-        })
-        noteDeclared('POST', '/graphql')
       } else if (catalog) {
         sdlWithoutRootFields += 1
       }
       if (spec.kind === 'graphql') continue
     }
-    const looksOpenApi =
-      /openapi|swagger/i.test(spec.kind) ||
-      /"(?:openapi|swagger)"\s*:/.test(head) ||
-      /^\s*openapi\s*:/m.test(head)
-    if (!looksOpenApi) continue
+    if (!looksOpenApiSpec(spec)) continue
     result.specs += 1
+    // An incomplete worker pre-parse goes straight to the tolerant textual scan below (recorded by the async path).
     const parsed =
-      preParsedDocs && preParsedDocs.has(specIndex)
-        ? parseOpenApiDoc(
-            spec.content,
-            origin,
-            storage,
-            runId,
-            scopeRevision,
-            dynamicPaths,
-            dynamicParams,
-            {
-              parsedDoc: preParsedDocs.get(specIndex),
-            },
-          )
+      preParsed?.kind === 'incomplete'
+        ? { endpoints: 0, params: 0, operations: [] }
         : parseOpenApiDoc(
             spec.content,
             origin,
@@ -191,6 +216,7 @@ export function ingestDeclaredApiSurfaceWithDocs(
             scopeRevision,
             dynamicPaths,
             dynamicParams,
+            preParsed ? { parsedDoc: preParsed.value } : undefined,
           )
     result.params += parsed.params
     if (parsed.endpoints > 0) {
@@ -294,7 +320,7 @@ export function ingestDeclaredApiSurfaceWithDocs(
   return result
 }
 
-/** Worker-isolated async variant of `ingestDeclaredApiSurface` parsing OpenAPI docs inside `UntrustedComputePool`. */
+/** Worker-isolated async variant: one spec read, OpenAPI docs pre-parsed inside `UntrustedComputePool`. */
 export async function ingestDeclaredApiSurfaceAsync(input: {
   storage: Store
   runId: string
@@ -305,36 +331,22 @@ export async function ingestDeclaredApiSurfaceAsync(input: {
   signal?: AbortSignal
 }): Promise<DeclaredSurfaceSummary> {
   const { MAX_DECLARED_SPECS } = phase0Host()
-  const preParsedDocs = new Map<number, unknown>()
-  try {
-    const run = input.storage.run(input.runId)
-    const wanted = (() => {
-      try {
-        return new URL(input.origin).origin
-      } catch {
-        return input.origin
-      }
-    })()
-    const specs = input.storage.listProjectSpecsFull(run.projectId).filter(spec => {
-      if (!spec.origin) return true
-      try {
-        return new URL(spec.origin).origin === wanted
-      } catch {
-        return false
-      }
-    })
-    for (const [specIndex, spec] of specs.slice(0, MAX_DECLARED_SPECS).entries()) {
-      if (spec.kind === 'graphql') continue
-      const head = spec.content.slice(0, 400)
-      const looksOpenApi =
-        /openapi|swagger/i.test(spec.kind) ||
-        /"(?:openapi|swagger)"\s*:/.test(head) ||
-        /^\s*openapi\s*:/m.test(head)
-      if (!looksOpenApi) continue
-      preParsedDocs.set(specIndex, await safeParseJsonOrYamlInWorker(spec.content, input.signal))
+  const specs = readDeclaredSpecs(input.storage, input.runId, input.origin)
+  const docs: DeclaredSpecDoc[] = []
+  for (const [specIndex, spec] of specs.entries()) {
+    if (specIndex >= MAX_DECLARED_SPECS || spec.kind === 'graphql' || !looksOpenApiSpec(spec)) {
+      docs.push({ spec })
+      continue
     }
-  } catch (err) {
-    if (input.signal?.aborted || err instanceof UntrustedComputeAbortedError) throw err
+    const parsed = await inspectJsonOrYamlInWorker(spec.content, input.signal)
+    if (parsed.kind === 'incomplete')
+      noteIncompleteInspection(input.storage, input.runId, {
+        origin: input.origin,
+        stage: 'declared_spec',
+        path: `spec[${specIndex}]`,
+        reason: parsed.reason,
+      })
+    docs.push({ spec, parsed })
   }
-  return ingestDeclaredApiSurfaceWithDocs(input, preParsedDocs)
+  return ingestDeclaredApiSurfaceWithDocs(input, docs)
 }

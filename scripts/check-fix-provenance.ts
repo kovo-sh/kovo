@@ -3,8 +3,8 @@
  * Fix Provenance Guard (`R3-10`, Step 2).
  *
  * Inspects each commit in `--base <ref>..HEAD` (or `HEAD` when `--head` / default) and verifies
- * that every commit touching a confirmation-kernel file (loaded from `scripts/kernel-manifest.json`
- * when present, falling back to the canonical 18-file confirmation-kernel set) OR whose subject
+ * that every commit touching a confirmation-kernel file (the authoritative `scripts/kernel-manifest.json`
+ * via `loadKernelManifestStrict`; a missing / unreadable / malformed / empty manifest FAILS CLOSED) OR whose subject
  * references an audit finding / roadmap ID (`R[1-4]-[CHML]-`, `R[2-3]-\d+`) carries at least one
  * `Fixes: <ID>` trailer whose `<ID>` resolves in `plans/*.md`.
  *
@@ -30,34 +30,12 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { KernelManifestError, loadKernelManifestStrict, type LoadedKernelManifest } from './gen-kernel-manifest.ts'
 import {
   parseKernelCosmeticTrailer,
   verifyCosmeticKernelDiff,
 } from './lib/kernel-cosmetic-ast.ts'
 
-/** Canonical 18-file confirmation-kernel fallback set used when `scripts/kernel-manifest.json` is absent. */
-export const FALLBACK_CONFIRMATION_KERNEL_FILES: readonly string[] = [
-  'src/server/verify/script/agent-script-proof.ts',
-  'src/server/causal-proof-compiler.ts',
-  'src/server/composite-autodag.ts',
-  'src/server/composite-receipt.ts',
-  'src/server/composite-terminal.ts',
-  'src/server/verify/inline/exec-verify.ts',
-  'src/server/host-fact-log.ts',
-  'src/server/oracle-invariants.ts',
-  'src/server/proof-receipt.ts',
-  'src/server/verify/replay/replay-verifier.ts',
-  'src/server/retest-health.ts',
-  'src/server/terminal-oracle-registry.ts',
-  'src/server/v8-oracle-families.ts',
-  'src/server/v8-oracle-hydrate.ts',
-  'src/server/verify-claims.ts',
-  'src/server/verify-prove-handlers.ts',
-  'src/server/verify/rpc/verify-rpc.ts',
-  'src/server/verify/script/verify-support.ts',
-]
-
-export const DEFAULT_KERNEL_MANIFEST_FILE = 'scripts/kernel-manifest.json'
 export const DEFAULT_PLANS_DIR = 'plans'
 
 /** Matches commit subjects referencing round 1-4 audit finding IDs or round 2-3 quality IDs. */
@@ -101,7 +79,8 @@ export interface FixProvenanceReport {
   ok: boolean
   rootDir: string
   baseRef: string | null
-  kernelSource: 'manifest' | 'fallback'
+  /** Manifest origin (`root` / `explicit` / `tooling`); `null` when the manifest failed closed (`error` set). */
+  kernelSource: LoadedKernelManifest['origin'] | null
   kernelFileCount: number
   planFilesScanned: number
   commitsChecked: number
@@ -115,6 +94,7 @@ export interface FixProvenanceOptions {
   rootDir?: string
   baseRef?: string | null
   headOnly?: boolean
+  /** Explicit manifest path (`--manifest`); absent => `loadKernelManifestStrict` resolution. */
   manifestFile?: string
   plansDir?: string
   /** Optional programmatic commit list (bypasses git subprocess in unit tests). */
@@ -129,54 +109,12 @@ function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-/** Load confirmation-kernel files from `scripts/kernel-manifest.json` if present, else 18-file fallback. */
-export function loadConfirmationKernelFiles(
-  rootDir: string,
-  manifestFile = DEFAULT_KERNEL_MANIFEST_FILE,
-): { source: 'manifest' | 'fallback'; files: Set<string> } {
-  const abs = resolve(rootDir, manifestFile)
-  if (existsSync(abs)) {
-    try {
-      const raw = JSON.parse(readFileSync(abs, 'utf8')) as unknown
-      const collected = new Set<string>()
-      const addPath = (val: unknown) => {
-        if (typeof val === 'string' && val.trim().endsWith('.ts')) {
-          collected.add(normalizeRepoPath(val))
-        }
-      }
-      if (Array.isArray(raw)) {
-        for (const item of raw) {
-          if (typeof item === 'string') addPath(item)
-          else if (item && typeof item === 'object' && 'file' in item) addPath((item as { file?: unknown }).file)
-        }
-      } else if (raw && typeof raw === 'object') {
-        const obj = raw as Record<string, unknown>
-        for (const key of ['files', 'kernelFiles', 'modules']) {
-          const arr = obj[key]
-          if (Array.isArray(arr)) {
-            for (const item of arr) {
-              if (typeof item === 'string') addPath(item)
-              else if (item && typeof item === 'object' && 'file' in item) addPath((item as { file?: unknown }).file)
-            }
-          }
-        }
-        for (const key of ['entries', 'functions', 'symbols']) {
-          const arr = obj[key]
-          if (Array.isArray(arr)) {
-            for (const item of arr) {
-              if (item && typeof item === 'object' && 'file' in item) addPath((item as { file?: unknown }).file)
-            }
-          }
-        }
-      }
-      if (collected.size > 0) {
-        return { source: 'manifest', files: collected }
-      }
-    } catch {
-      // Fall through to canonical fallback if manifest is unreadable/malformed.
-    }
-  }
-  return { source: 'fallback', files: new Set(FALLBACK_CONFIRMATION_KERNEL_FILES) }
+/**
+ * Load the confirmation-kernel files from the authoritative manifest (`loadKernelManifestStrict`). Throws
+ * `KernelManifestError` when it is missing, unreadable, malformed, or empty — there is no hardcoded fallback list.
+ */
+export function loadConfirmationKernelFiles(rootDir: string, manifestFile?: string): LoadedKernelManifest {
+  return loadKernelManifestStrict(rootDir, { manifestPath: manifestFile ?? null })
 }
 
 /** Load all `plans/*.md` markdown documents for ID resolution. */
@@ -500,8 +438,27 @@ export function runFixProvenanceCheck(options: FixProvenanceOptions = {}): FixPr
   const rootDir = resolve(options.rootDir ?? join(fileURLToPath(import.meta.url), '../..'))
   const baseRef = options.baseRef ?? null
   const headOnly = Boolean(options.headOnly)
-  const kernel = loadConfirmationKernelFiles(rootDir, options.manifestFile ?? DEFAULT_KERNEL_MANIFEST_FILE)
   const plans = loadPlanDocuments(rootDir, options.plansDir ?? DEFAULT_PLANS_DIR)
+  const failed = (kernel: LoadedKernelManifest | null, error: string): FixProvenanceReport => ({
+    ok: false,
+    rootDir,
+    baseRef,
+    kernelSource: kernel?.origin ?? null,
+    kernelFileCount: kernel?.files.size ?? 0,
+    planFilesScanned: plans.length,
+    commitsChecked: 0,
+    failedCommits: 0,
+    commits: [],
+    error,
+    durationMs: Date.now() - t0,
+  })
+  let kernel: LoadedKernelManifest
+  try {
+    kernel = loadConfirmationKernelFiles(rootDir, options.manifestFile)
+  } catch (err) {
+    if (err instanceof KernelManifestError) return failed(null, err.message)
+    throw err
+  }
 
   let commits: CommitProvenanceInput[]
   if (options.commits) {
@@ -511,19 +468,7 @@ export function runFixProvenanceCheck(options: FixProvenanceOptions = {}): FixPr
       commits = readGitCommits(rootDir, baseRef, headOnly)
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      return {
-        ok: false,
-        rootDir,
-        baseRef,
-        kernelSource: kernel.source,
-        kernelFileCount: kernel.files.size,
-        planFilesScanned: plans.length,
-        commitsChecked: 0,
-        failedCommits: 0,
-        commits: [],
-        error: `Failed to read git commits (${baseRef ? `${baseRef}..HEAD` : 'HEAD'}): ${msg}`,
-        durationMs: Date.now() - t0,
-      }
+      return failed(kernel, `Failed to read git commits (${baseRef ? `${baseRef}..HEAD` : 'HEAD'}): ${msg}`)
     }
   }
 
@@ -534,7 +479,7 @@ export function runFixProvenanceCheck(options: FixProvenanceOptions = {}): FixPr
     ok: failedCommits === 0,
     rootDir,
     baseRef,
-    kernelSource: kernel.source,
+    kernelSource: kernel.origin,
     kernelFileCount: kernel.files.size,
     planFilesScanned: plans.length,
     commitsChecked: results.length,

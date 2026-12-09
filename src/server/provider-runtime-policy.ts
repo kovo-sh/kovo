@@ -273,7 +273,7 @@ function clampExplicitContextWindow(value: number): number {
 /**
  * Context window for a profile: an explicit `contextWindow` is honored (clamped to `[8_192, 2_000_000]`); when omitted,
  * only the known 1M Flash family inherits `DEFAULT_PROVIDER.contextWindow` and every other (unknown / custom / local)
- * model gets the conservative `32_768` floor instead of silently assuming 1M tokens.
+ * model gets the `200_000` unknown-model default instead of silently assuming 1M tokens.
  */
 export function resolveProfileContextWindow(profile?: { model?: string; contextWindow?: number | null }): number {
   if (isPositiveFinite(profile?.contextWindow)) return clampExplicitContextWindow(profile.contextWindow)
@@ -283,7 +283,7 @@ export function resolveProfileContextWindow(profile?: { model?: string; contextW
 /**
  * Context-window counterpart of `normalizeModelProfilePricingInput`: an omitted `contextWindow` on a same-model update
  * keeps the stored window; otherwise the schema applies `defaultContextWindowForModel` (1M only for the known Flash
- * family, a conservative 32K for unknown / custom / local models).
+ * family, the 200K unknown-model default for unknown / custom / local models).
  */
 export function preserveExistingContextWindow<T extends { model?: unknown; contextWindow?: number | null }>(
   input: T,

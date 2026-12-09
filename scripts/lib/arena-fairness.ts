@@ -13,24 +13,26 @@
  *     an early stop at all: any non-budget/clock stop with budget unspent is premature, confirmations or not (an
  *     absent summary is never a fairness escape hatch). Unattested stops (`unreported`, the seam's
  *     `unknown_termination`) are non-budget stops: a missing termination reason never reads as `completed`.
+ *     The host's typed `RunCellStopReason` is classified by an exhaustive switch (`runCellStopFairnessClass`):
+ *     `timed_out` (deadline) is a clock stop and `aborted` a host signal, so neither ever scores premature.
  *   - `TARGET_LIVENESS_LOST` — the target answered the pre-cell probe but not the post-cell probe, or the cell's
  *     transport saw `ECONNREFUSED` (errno code on the error / cause chain).
  *   - `PERSONA_AUTH_DEAD` — a credentialed persona's broker-framed credentials were refused by the live target before
  *     the cell started (`lib/arena-persona-liveness.ts`); the cell fails fast instead of burning budget on 401s.
  */
 import { spawnSync } from 'node:child_process'
+import type { RunCellStopReason } from '../../src/server/app/run-cell.ts'
 import type { KovoScanRuntime } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 
 /** Stop reason recorded when an engine finishes without emitting any `*.stop.<reason>` counter. */
 export const UNREPORTED_STOP_REASON = 'unreported'
 
-/** Closed set of engine stop reasons that mean "budget or wall-clock exhausted" (the only fair early exits). */
-const BUDGET_OR_CLOCK_STOP_REASONS: ReadonlySet<string> = new Set([
+/** Closed set of engine-counter stop reasons (`*.stop.<reason>`) that mean "budget or wall-clock exhausted". */
+const BUDGET_OR_CLOCK_COUNTER_STOP_REASONS: ReadonlySet<string> = new Set([
   'budget',
   'usd_budget',
   'turn_budget',
   'max_turns',
-  'budget_exhausted',
   'wall_clock',
   'deadline',
 ])
@@ -38,12 +40,56 @@ const BUDGET_OR_CLOCK_STOP_REASONS: ReadonlySet<string> = new Set([
 /** Runtime counter the LLM port bumps when the USD meter refuses a call (a budget stop even without an engine stop). */
 const LLM_BUDGET_EXHAUSTED_COUNTER = 'llm.budget_exhausted'
 
+/** Fairness class of a stop: budget/clock exhausted, host signal/abort, or a non-budget stop (premature if early). */
+export type StopFairnessClass = 'budget_or_clock' | 'signal' | 'non_budget'
+
+/**
+ * Fairness class of the host's typed `runCell` stop (`RunCellStopReason`), exhaustively: a new stop reason fails
+ * the typecheck here instead of silently scoring as non-budget. `timed_out` is the run's deadline (a clock stop) and
+ * `aborted` is the host signal, so post-deadline / signalled cells never score `PREMATURE_NON_BUDGET_STOP`.
+ */
+export function runCellStopFairnessClass(reason: RunCellStopReason): StopFairnessClass {
+  switch (reason) {
+    case 'budget_exhausted':
+    case 'timed_out':
+      return 'budget_or_clock'
+    case 'aborted':
+      return 'signal'
+    case 'completed':
+    case 'engine_error':
+      return 'non_budget'
+    default: {
+      const unhandled: never = reason
+      throw new Error(`unhandled RunCellStopReason: ${String(unhandled)}`)
+    }
+  }
+}
+
+/** Every `RunCellStopReason` (the `Record` key set is compile-time exhaustive), for narrowing recorded strings. */
+const RUN_CELL_STOP_REASONS: Readonly<Record<RunCellStopReason, true>> = {
+  completed: true,
+  budget_exhausted: true,
+  timed_out: true,
+  aborted: true,
+  engine_error: true,
+}
+
+const isRunCellStopReason = (stopReason: string): stopReason is RunCellStopReason =>
+  Object.hasOwn(RUN_CELL_STOP_REASONS, stopReason)
+
+/** Fairness class of any recorded stop: typed `runCell` reasons exhaustively, then engine-counter / host reasons. */
+function stopFairnessClass(stopReason: string): StopFairnessClass {
+  if (isRunCellStopReason(stopReason)) return runCellStopFairnessClass(stopReason)
+  if (stopReason === 'signal') return 'signal'
+  return BUDGET_OR_CLOCK_COUNTER_STOP_REASONS.has(stopReason) ? 'budget_or_clock' : 'non_budget'
+}
+
 export function isBudgetOrClockStop(stopReason: string): boolean {
-  return BUDGET_OR_CLOCK_STOP_REASONS.has(stopReason)
+  return stopFairnessClass(stopReason) === 'budget_or_clock'
 }
 
 const isExpectedStop = (stopReason: string): boolean =>
-  stopReason === 'signal' || isBudgetOrClockStop(stopReason)
+  stopFairnessClass(stopReason) !== 'non_budget'
 
 /**
  * Engine-level stop reason from runtime counters: `<prefix>.stop.<reason>` (worker-level `*.worker.stop.*` counters

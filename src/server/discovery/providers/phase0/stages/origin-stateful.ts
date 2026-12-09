@@ -11,7 +11,7 @@ import {
 } from '../../../../resource-harvest.ts'
 import { parseGraphqlIntrospection } from '../../../../surface-engine.ts'
 import type { Phase0OriginCtx, Phase0RunCtx } from '../context.ts'
-import { safeExtractHtmlInWorker } from '../declared-surface.ts'
+import { inspectHtmlInWorker, noteIncompleteInspection } from '../declared-surface.ts'
 import {
   CSRF_PARAM_RE,
   OBJECT_ID_PARAM_RE,
@@ -166,7 +166,19 @@ export async function phase0OriginStatefulProbes(
       if (ex.status >= 400) continue
       for (const t of mergeTechTags(techTagsFromResponse(ex.respHeaders, ex.body)))
         techFingerprint.add(t)
-      const html = await safeExtractHtmlInWorker(ex.body, origin, signal)
+      const inspection = await inspectHtmlInWorker(ex.body, origin, signal)
+      if (inspection.kind === 'incomplete') {
+        const reason = inspection.reason
+        noteIncompleteInspection(run.storage, run.runId, {
+          origin,
+          stage: 'persona_html',
+          path: '/',
+          reason,
+        })
+        queuePageAssets([], ex.body, '/')
+        continue
+      }
+      const html = inspection.value
       queuePageAssets(html.scripts, ex.body, '/')
       // Role-gated links are queued (soft-404 calibrated) rather than trusted blindly.
       for (const link of capStatefulHtmlLinks(html.links)) {

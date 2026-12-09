@@ -7,8 +7,8 @@
  *      to keep this suite fast), the modern-SaaS kernel oracle ids, and every registered oracle label
  *      resolves via `resolveVulnTaxonomy` AND `agentProofAttribution` to a concrete CWE, a real OWASP cell, a non-empty
  *      label, and a SARIF rule.
- *   2. All 11 OWASP cells are populated and every display table (report, run state, run meta, UI, CLI) derives from or
- *      agrees with `OWASP_CATEGORY_META`.
+ *   2. All 11 OWASP cells are populated and every display table (report, run state, run meta, UI) derives from or
+ *      agrees with `OWASP_CATEGORY_META`; the CLI keeps no duplicate class -> OWASP table.
  *   3. Zero alias collisions.
  *   4. Disambiguation invariants (anonymous proof != BOLA, cross-tenant != unclassified, upload / rate-limit / SCA cells).
  */
@@ -37,11 +37,8 @@ import {
 } from '../src/vuln-taxonomy.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-// The published CLI is untyped `.mjs` (it cannot import `src/`); load its taxonomy mirror with an explicit shape.
-const { CLASS_CATEGORY_TO_OWASP, categoryChecklist } = await import(pathToFileURL(join(REPO_ROOT, 'packages/cli/src/fix-prompt.mjs')).href) as {
-  CLASS_CATEGORY_TO_OWASP: Readonly<Record<string, string>>
-  categoryChecklist: (category: string) => readonly string[]
-}
+// The published CLI is untyped `.mjs` (it cannot import `src/`); it must keep no private taxonomy mirror.
+const cliFixPrompt = await import(pathToFileURL(join(REPO_ROOT, 'packages/cli/src/fix-prompt.mjs')).href) as Record<string, unknown>
 const src = (rel: string) => readFileSync(join(REPO_ROOT, rel), 'utf8')
 const CWE_RE = /^CWE-\d+$/
 const OWASP: ReadonlySet<string> = new Set(owaspCategories)
@@ -127,10 +124,9 @@ describe('taxonomy exhaustiveness: zero unclassified fallbacks', () => {
     assert.doesNotMatch(src('src/server/engine/finding-narrative.ts'), /UNCLASSIFIED_AUTHZ_LABELS/)
   })
 
-  it('CLI grader-key categories project onto the taxonomy OWASP cell', () => {
-    for (const [key, cell] of Object.entries(CLASS_CATEGORY_TO_OWASP)) {
-      assert.equal(categoryToOwaspCoverageCategory(key), cell, `CLI CLASS_CATEGORY_TO_OWASP.${key} drifted from the taxonomy`)
-      assert.ok(categoryChecklist(key).length > 0, `CLI checklist empty for ${key}`)
+  it('CLI fix-prompt keeps no duplicate class -> OWASP table or canned category checklist', () => {
+    for (const name of ['CLASS_CATEGORY_TO_OWASP', 'CATEGORY_CHECKLIST', 'categoryChecklist']) {
+      assert.equal(cliFixPrompt[name], undefined, `packages/cli/src/fix-prompt.mjs re-exports ${name}`)
     }
   })
 })
@@ -143,7 +139,6 @@ describe('taxonomy exhaustiveness: OWASP cells and display tables', () => {
     for (const cell of owaspCategories) {
       assert.ok(VULN_TAXONOMY.some(e => e.owaspCategory === cell), `OWASP cell ${cell} has no taxonomy entry`)
       assert.ok(OWASP_CATEGORY_LABELS[cell].trim(), `OWASP cell ${cell} has no label`)
-      assert.ok(categoryChecklist(cell).length > 0, `CLI checklist missing OWASP cell ${cell}`)
     }
   })
 
