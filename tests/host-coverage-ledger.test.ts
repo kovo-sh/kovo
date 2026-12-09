@@ -342,7 +342,8 @@ describe('two-phase quiescence barrier', () => {
     assert.deepEqual(
       spawned
         .filter(o => o.kind === 'impact_escalation')
-        .map(o => `${o.pathTemplate} ${o.actorRole} ${o.oracleFamily}`),
+        .map(o => `${o.pathTemplate} ${o.actorRole} ${o.oracleFamily}`)
+        .sort(), // the frontier is route-family interleaved, not alphabetical
       [
         '/admin/settings member privilege_escalation',
         '/tokens member privilege_escalation',

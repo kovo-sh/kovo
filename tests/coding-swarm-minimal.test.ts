@@ -4,6 +4,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import {
+  HostCompletionGate,
+  HostCoverageLedger,
+} from '../src/server/core/coverage/host-coverage-ledger.ts'
+import { extractRouteFamily } from '../src/server/core/coverage/obligation-priority.ts'
 import type {
   ExploreScriptInput,
   ProofScriptInput,
@@ -677,6 +682,69 @@ describe('codingSwarmMinimalEngine', () => {
       assert.equal(f.counters.get('coding_swarm_minimal.lease.collision'), undefined)
       assert.equal(f.counters.get('coding_swarm_minimal.worker.failed'), undefined)
       assertAppendOnly(llm.calls)
+    }
+  })
+
+  it('coverage lanes start on distinct route families; the floor never probes static build assets', async () => {
+    const ledger = new HostCoverageLedger({
+      actors: [
+        { role: 'alice', authenticated: true },
+        { role: 'anonymous', authenticated: false },
+      ],
+      oracleFamiliesFor: () => ['bola'],
+      whiteBox: true,
+      dynamicDiscovery: false,
+    })
+    const families = ['alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot']
+    ledger.seedRouteIr(
+      TARGET,
+      families.flatMap(f =>
+        ['POST', 'DELETE'].map(method => ({
+          method,
+          pathTemplate: `/api/v1/${f}${method === 'DELETE' ? '/[id]' : ''}`,
+          sourceFile: `svc/api/${f}.ts`,
+          guardChain: ['session'],
+          paramSlots: method === 'DELETE' ? [{ name: 'id', location: 'path' }] : [],
+        })),
+      ),
+    )
+    const gate = new HostCompletionGate(ledger)
+    const coverage = {
+      register: ledger.register.bind(ledger),
+      settle: ledger.settle.bind(ledger),
+      frontier: () => ledger.frontier(),
+      yieldDecision: () => ledger.yieldDecision(),
+      requestYieldOrComplete: (id: string) => gate.requestYieldOrComplete(id),
+      claimNextObligation: (id: string) => gate.claim(id),
+    }
+    const llm = mockLlm(() => resp('done'))
+    const vault = {
+      listTemplates: () => [
+        { method: 'GET', pathTemplate: '/_next/static/chunks/main-abc.js' },
+        { method: 'GET', pathTemplate: '/static/css/app.css?v=1' },
+        { method: 'GET', pathTemplate: '/api/v1/alpha' },
+      ],
+      roleDenialCount: () => 0,
+    }
+    const f = fakeRuntime(llm.port, { coverage, vault })
+    try {
+      await withWorkerConcurrency(4, () =>
+        codingSwarmMinimalEngine.run(f.rt, { target: TARGET, budgetUsd: 1, maxTurns: 200 }),
+      )
+      const firstAreas = new Map<string, string>()
+      for (const c of llm.calls) if (!firstAreas.has(c.workerId)) firstAreas.set(c.workerId, c.area)
+      const laneFamilies = [...firstAreas.values()].map(a =>
+        extractRouteFamily(/^obligation:[A-Z]+:(\S+)@/.exec(a)?.[1] ?? a),
+      )
+      assert.equal(laneFamilies.length, 4)
+      assert.equal(new Set(laneFamilies).size, 4, 'concurrent lanes never share a route family')
+      assert.equal(f.counters.get('coding_swarm_minimal.coverage.lane_route_families'), 4)
+      const floorPaths = f.sends.map(s => new URL(s.url).pathname)
+      assert.ok(floorPaths.includes('/api/v1/alpha'), 'the real API route is still probed')
+      assert.ok(!floorPaths.some(p => p.startsWith('/_next/') || p.endsWith('.css')))
+    } finally {
+      gate.dispose()
+      ledger.dispose()
     }
   })
 

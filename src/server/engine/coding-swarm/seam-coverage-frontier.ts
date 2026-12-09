@@ -20,6 +20,7 @@ import type {
   RuntimeCoveragePort,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { isTerminalOutcome } from '../../core/coverage/coverage-summary.ts'
+import { hasStaticAssetExtension } from '../../core/discovery/harvest-route-class.ts'
 import { coverageObligationKey } from '../../core/coverage/prove-outcome-classifier.ts'
 import {
   FrontierStore,
@@ -108,7 +109,10 @@ export function mirrorCoverageToFrontier(
 
 export interface CoverageResumeResult {
   readonly resumed: number
-  /** Mirrored open rows whose payload failed validation or whose signature the ledger refused. */
+  /**
+   * Mirrored open rows whose payload failed validation, whose signature the ledger refused, or that name a static
+   * build asset (never an obligation surface; a pre-filter run may have mirrored one).
+   */
   readonly rejected: number
 }
 
@@ -127,7 +131,11 @@ export function resumeCoverageFromFrontier(
     for (const row of frontier.scan({ lane: OBLIGATION_LANE })) {
       if (!row.itemKey.startsWith(ITEM_KEY_PREFIX) || !isResumableStatus(row.status)) continue
       const parsed = parsePayload(row.payload)
-      if (parsed === null || !isAttemptCount(row.attempts)) {
+      if (
+        parsed === null ||
+        !isAttemptCount(row.attempts) ||
+        hasStaticAssetExtension(parsed.pathTemplate)
+      ) {
         rejected += 1
         continue
       }
