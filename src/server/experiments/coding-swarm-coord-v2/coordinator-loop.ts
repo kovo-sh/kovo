@@ -31,10 +31,7 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import type { AdaptiveWorkerConcurrency } from '../../run-safety-budgets.ts'
 import { renderBoardEntry } from '../../engine/coding-swarm/board.ts'
-import {
-  coordinatorWindowSec,
-  renderNarrationOnlyNotice,
-} from '../coding-swarm-coordinator/coordinator-host-notice.ts'
+import { coordinatorWindowSec, renderNarrationOnlyNotice } from '../coordinator-host-notice.ts'
 import type { MinimalSwarmBoard } from '../../engine/coding-swarm/board.ts'
 import { renderSandboxResult } from '../../engine/coding-swarm/tool-surface.ts'
 import { errorSummary, WorkerScratch } from '../../engine/coding-swarm/run-artifacts.ts'

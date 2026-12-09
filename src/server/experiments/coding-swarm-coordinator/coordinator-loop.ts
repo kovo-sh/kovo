@@ -34,7 +34,7 @@ import {
   type CoordinatorHandoffCause,
 } from './coordinator-prompts.ts'
 import { COORDINATOR_SWARM_TOOLS } from '../../engine/coding-swarm/coordinator-tool-surface.ts'
-import { coordinatorWindowSec, renderNarrationOnlyNotice } from './coordinator-host-notice.ts'
+import { coordinatorWindowSec, renderNarrationOnlyNotice } from '../coordinator-host-notice.ts'
 import { errorSummary, type WorkerScratch } from '../../engine/coding-swarm/run-artifacts.ts'
 import { assertNever } from '../../engine/coding-swarm/seam-contracts.ts'
 import type { SwarmBoard, SwarmBoardEvent } from '../../engine/coding-swarm/swarm-board.ts'
