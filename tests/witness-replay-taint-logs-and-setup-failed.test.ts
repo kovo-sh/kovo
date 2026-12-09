@@ -1,8 +1,8 @@
 /**
  * Witness-replay guards (hermetic loopback app):
- * 1. Mode D taint logs — a script witness fallback replays from a FRESH transcript log, so a prior 2xx cross-tenant
- *    invite recorded only in the session's `deps.factLog` must still fail `tenant_isolation_poisoned_by_prior_invite`
- *    (0 FP); with no invite in either log a genuine cross-tenant leak still confirms.
+ * 1. Prior-invite poisoning — a prior 2xx cross-tenant invite recorded (uncited) in the session's `deps.factLog`, or
+ *    only in a replayer `taintLogs` entry, must fail `tenant_isolation_poisoned_by_prior_invite` (0 FP); with no
+ *    invite in any log a genuine cross-tenant leak still confirms.
  * 2. Replayed `victim_setup` fail-fast — a recorded 201 create that the replay round sees refused (403 / 400) fails
  *    `victim_setup_failed` (HTTP status + operationKey) instead of probing a nonexistent entity.
  */
@@ -197,44 +197,27 @@ const WRITE: Step = {
 }
 const VICTIM_READ: Step = { persona: 'org_b_owner', method: 'GET', path: '/api/leaky/tasks/{id}' }
 
-/** Mode D: the script transcript (fresh log) holds create + leak; the session log optionally holds the prior invite. */
-async function runModeD(origin: string, priorInvite: boolean) {
+/** Mode A: the session log holds create + leak (cited) and optionally a prior, uncited cross-tenant invite. */
+async function runModeA(origin: string, priorInvite: boolean) {
   const transport = transportFor()
   const personas = personasFor(origin)
   const sessionLog = new HostFactLog()
   if (priorInvite) await record(sessionLog, transport, origin, [INVITE], 'sess')
-  const scriptLog = new HostFactLog()
-  const ids = await record(scriptLog, transport, origin, [CREATE, READ], 'sx')
-  return executeVerifyFinding(
-    {
-      script: 'export default async (ctx) => { await ctx.http({ method: "GET", path: "/api/x" }) }',
-    },
-    {
-      factLog: sessionLog,
-      personas,
-      transport,
-      allowedOrigins: [origin],
-      runScriptProof: async () => ({
-        confirmed: false,
-        reason: 'claims_missing',
-        failedStage: 'missing_victim_seed',
-        witnessFallback: { factLog: scriptLog, exchangeIds: ids },
-      }),
-    },
-  )
+  const ids = await record(sessionLog, transport, origin, [CREATE, READ], 'sx')
+  return executeVerifyFinding({ exchangeIds: ids }, { factLog: sessionLog, personas, transport })
 }
 
-test('Mode D fallback scans the session log — a prior 2xx invite poisons the fresh transcript (0 FP)', async t => {
+test('Mode A scans the whole session log — a prior uncited 2xx invite poisons the cited trace (0 FP)', async t => {
   const app = await startApp(t)
-  const poisoned = await runModeD(app.origin, true)
-  assert.equal(poisoned.mode, 'D')
+  const poisoned = await runModeA(app.origin, true)
+  assert.equal(poisoned.mode, 'A')
   assert.ok(
     !poisoned.verified && poisoned.failureCode === 'tenant_isolation_poisoned_by_prior_invite',
     JSON.stringify(poisoned),
   )
-  const genuine = await runModeD(app.origin, false)
+  const genuine = await runModeA(app.origin, false)
   assert.equal(genuine.verified, true, JSON.stringify(genuine))
-  assert.equal(genuine.mode, 'D')
+  assert.equal(genuine.mode, 'A')
 })
 
 test('replayer taintLogs — invite only in a taint log rejects; sourceLog alone stays scoped', async t => {

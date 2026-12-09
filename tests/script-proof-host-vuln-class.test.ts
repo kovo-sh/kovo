@@ -2,15 +2,14 @@
  * Label integrity for confirmed script proofs: the reported `vulnClass` comes from the HOST receipt /
  * persisted finding, never from the worker-chosen oracle id or vulnClass hint.
  *
- * Shared primitive: `hostScriptProofVulnClass` (non-authz-trace-verify.ts), used by both the non-AuthZ
- * script seam (`verifyNonAuthzFinding`) and the Mode-D AuthZ script seam (`executeVerifyFinding`).
+ * Shared primitive: `hostScriptProofVulnClass` (non-authz-trace-verify.ts), used by the non-AuthZ
+ * script seam (`verifyNonAuthzFinding`).
  * A generic host receipt class (e.g. an out-of-band callback receipt) stays generic under a specific
  * oracle, and a confirmed proof that carries no host class settles fail-closed instead of being relabelled.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import { executeVerifyFinding } from '../src/server/engine/tools/verify-finding.ts'
 import {
   hostScriptProofVulnClass,
   verifyNonAuthzFinding,
@@ -31,20 +30,6 @@ function nonAuthz(oracle: NonAuthzOracleId, res: NonAuthzScriptProofResult) {
     script: SCRIPT,
     runScriptProof: async () => res,
   })
-}
-
-function modeD(oracle: string, res: NonAuthzScriptProofResult) {
-  return executeVerifyFinding(
-    { script: SCRIPT, title: 'label integrity', oracle },
-    {
-      factLog: createHostFactLog(),
-      personas: new Map(),
-      transport: async () => {
-        throw new Error('Mode D never uses the choreography transport')
-      },
-      runScriptProof: async () => res,
-    },
-  )
 }
 
 describe('script proof label integrity: vulnClass comes from the host receipt', () => {
@@ -105,27 +90,6 @@ describe('script proof label integrity: vulnClass comes from the host receipt', 
     assert.equal(out.verified, false)
     assert.equal(!out.verified && out.failureCode, 'receipt_vuln_class_missing')
     assert.equal(!out.verified && out.rejectedBy, 'kernel:sqli_boolean')
-  })
-
-  test('Mode-D AuthZ script: host class reported verbatim; missing class fails closed', async () => {
-    const labelled = await modeD('intra_tenant_rbac_bfla', {
-      confirmed: true,
-      reason: 'host settled',
-      vulnClass: 'tenancy_canary',
-    })
-    assert.equal(labelled.verified, true)
-    assert.equal(
-      labelled.verified && labelled.vulnClass,
-      'tenancy_canary',
-      'the worker oracle hint never relabels',
-    )
-    const unlabelled = await modeD('intra_tenant_rbac_bfla', {
-      confirmed: true,
-      reason: 'host settled',
-    })
-    assert.equal(unlabelled.verified, false)
-    assert.equal(!unlabelled.verified && unlabelled.failureCode, 'receipt_vuln_class_missing')
-    assert.equal(unlabelled.mode, 'D')
   })
 
   test('rejections are unchanged: an unconfirmed proof never reports a class', async () => {

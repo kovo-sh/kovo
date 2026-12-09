@@ -1,11 +1,9 @@
 /**
  * File-boundary replay + admission diagnostics guards (hermetic, no sockets):
- * 1. Raw-wire (`prove.fileBoundary`) exchanges never reach ordinary witness replay: a Mode D fileBoundary script, a
- *    file-boundary alias oracle, a non-AuthZ family, or a fallback transcript holding a raw-wire request-target keeps
- *    the ORIGINAL script rejection (zero transport calls); Modes A-C citing a raw-wire exchange fail closed with
- *    `raw_wire_replay_unsupported`.
+ * 1. Raw-wire (`prove.fileBoundary`) exchanges never reach ordinary witness replay: Mode A citing a raw-wire exchange
+ *    fails closed with `raw_wire_replay_unsupported` (zero transport calls).
  * 2. A broker admission denial thrown by the transport surfaces as `admission_denied` (+ its closed-enum reason code)
- *    in reproducer steps and witness-replay rounds; genuine socket failures stay `transport_error`.
+ *    in witness-replay rounds; genuine socket failures stay `transport_error`.
  * 3. Raw wire paths outside Node's `!-ÿ` request-target range fail closed at admission (`malformed_path`,
  *    never a silently normalized path) and at the gateway binder (never `ERR_UNESCAPED_CHARACTERS` on write).
  */
@@ -20,11 +18,7 @@ import {
   toBrokerDenied,
 } from '../src/server/boundary/transport/broker-types.ts'
 import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
-import {
-  executeVerifyFinding,
-  type VerifyFindingDeps,
-} from '../src/server/engine/tools/verify-finding.ts'
-import { scriptCallsFileBoundary } from '../src/server/engine/tools/verify-finding-replay-guards.ts'
+import { executeVerifyFinding } from '../src/server/engine/tools/verify-finding.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { CompileVariantResult } from '../src/server/protocol/request-compiler.ts'
 import { transmit, type RoundCtx } from '../src/server/verify/compiler/trace-witness-round-io.ts'
@@ -32,10 +26,6 @@ import type { LiveChoreographTransport } from '../src/server/verify/inline/verif
 
 const ORIGIN = 'http://127.0.0.1:41873'
 const RAW_PATH = '/static/../../var/secret'
-const FB_SCRIPT =
-  'export default async (ctx) => { await ctx.prove.fileBoundary({ mode: "out_of_root_read", path: "/static/x" }) }'
-const PLAIN_SCRIPT =
-  'export default async (ctx) => { await ctx.http({ method: "GET", path: "/api/x" }) }'
 
 function countingTransport(): { transport: LiveChoreographTransport; calls: () => number } {
   let n = 0
@@ -69,92 +59,32 @@ function logWith(paths: readonly string[]): { log: HostFactLog; ids: string[] } 
   return { log, ids }
 }
 
-function modeDDeps(
-  transport: LiveChoreographTransport,
-  fallbackPaths: readonly string[],
-  vulnClass?: string,
-): VerifyFindingDeps {
-  const fb = logWith(fallbackPaths)
-  return {
-    factLog: new HostFactLog(),
-    personas: new Map(),
-    transport,
-    allowedOrigins: [ORIGIN],
-    runScriptProof: async () => ({
-      confirmed: false,
-      reason: 'file boundary sentinel not observed',
-      failedStage: 'sentinel_not_observed',
-      rejectedBy: 'kernel:file_boundary',
-      ...(vulnClass ? { vulnClass } : {}),
-      witnessFallback: { factLog: fb.log, exchangeIds: fb.ids },
-    }),
-  }
-}
-
-test('scriptCallsFileBoundary detects ctx.prove.fileBoundary calls by AST only', () => {
-  assert.equal(scriptCallsFileBoundary(FB_SCRIPT), true)
-  assert.equal(scriptCallsFileBoundary(PLAIN_SCRIPT), false)
-  assert.equal(scriptCallsFileBoundary('// ctx.prove.fileBoundary(...) in a comment'), false)
-})
-
-test('Mode D never replays fileBoundary / alias / non-AuthZ / raw-wire transcripts: the original rejection stands', async () => {
-  const cases: {
-    label: string
-    args: { script: string; oracle?: string }
-    paths: string[]
-    vc?: string
-  }[] = [
-    { label: 'fileBoundary script', args: { script: FB_SCRIPT }, paths: ['/api/tasks/1'] },
-    {
-      label: 'file-boundary alias oracle',
-      args: { script: PLAIN_SCRIPT, oracle: 'path_traversal' },
-      paths: ['/api/tasks/1'],
-    },
-    {
-      label: 'non-AuthZ family',
-      args: { script: PLAIN_SCRIPT },
-      paths: ['/api/tasks/1'],
-      vc: 'ssti',
-    },
-    {
-      label: 'raw-wire fallback exchange',
-      args: { script: PLAIN_SCRIPT },
-      paths: ['/api/tasks/1', RAW_PATH],
-    },
-  ]
-  for (const c of cases) {
+test('Mode A citing a raw-wire exchange fails closed with raw_wire_replay_unsupported (zero dials)', async () => {
+  for (const raw of [RAW_PATH, '/static/..%2f..%2fvar/secret']) {
+    const { log, ids } = logWith(['/api/tasks/1', raw])
     const { transport, calls } = countingTransport()
-    const out = await executeVerifyFinding(c.args, modeDDeps(transport, c.paths, c.vc))
-    assert.equal(out.verified, false, c.label)
-    assert.equal(calls(), 0, `${c.label}: witness replay must not dial`)
-    assert.equal(out.mode, 'D', c.label)
-    if (!out.verified) {
-      assert.notEqual(out.failureCode, 'transport_error', c.label)
-      assert.equal(out.failureCode, 'sentinel_not_observed', `${c.label}: ${JSON.stringify(out)}`)
-    }
+    const out = await executeVerifyFinding(
+      { exchangeIds: ids },
+      { factLog: log, personas: new Map(), transport },
+    )
+    assert.equal(calls(), 0, raw)
+    assert.ok(
+      !out.verified && out.failureCode === 'raw_wire_replay_unsupported',
+      JSON.stringify(out),
+    )
+    assert.equal(out.mode, 'A')
+    assert.match(out.verified ? '' : (out.nextHint ?? ''), /fileBoundary/)
   }
-  // Control: an ordinary AuthZ transcript still reaches the witness replay (which settles its own verdict).
-  const control = await executeVerifyFinding(
-    { script: PLAIN_SCRIPT },
-    modeDDeps(countingTransport().transport, ['/api/tasks/1']),
+  // Clean twin: an ordinary canonical path is never misclassified as raw wire.
+  const { log, ids } = logWith(['/api/tasks/1'])
+  const clean = await executeVerifyFinding(
+    { exchangeIds: ids },
+    { factLog: log, personas: new Map(), transport: countingTransport().transport },
   )
   assert.ok(
-    !control.verified && control.failureCode !== 'sentinel_not_observed',
-    JSON.stringify(control),
+    clean.verified || clean.failureCode !== 'raw_wire_replay_unsupported',
+    JSON.stringify(clean),
   )
-})
-
-test('Modes A-C citing a raw-wire exchange fail closed with raw_wire_replay_unsupported (zero dials)', async () => {
-  const { log, ids } = logWith(['/api/tasks/1', RAW_PATH])
-  const { transport, calls } = countingTransport()
-  const out = await executeVerifyFinding(
-    { exchangeIds: ids },
-    { factLog: log, personas: new Map(), transport },
-  )
-  assert.equal(calls(), 0)
-  assert.ok(!out.verified && out.failureCode === 'raw_wire_replay_unsupported', JSON.stringify(out))
-  assert.equal(out.mode, 'A')
-  assert.match(out.verified ? '' : (out.nextHint ?? ''), /fileBoundary/)
 })
 
 test('admissionDenialCode separates admission/policy denials from network failures', () => {
@@ -178,26 +108,6 @@ test('admissionDenialCode separates admission/policy denials from network failur
   const rejection = { kind: 'denied' as const, message: 'm', meta: { reasonCode: 'out_of_scope' } }
   assert.equal(toBrokerDenied(rejection).reasonCode, 'out_of_scope')
   assert.equal(toBrokerDenied({ kind: 'denied', message: 'm' }).reasonCode, undefined)
-})
-
-test('reproducer steps report admission_denied vs transport_error by thrown error class', async () => {
-  const run = (err: Error) =>
-    executeVerifyFinding(
-      { reproducer: [{ origin: ORIGIN, method: 'GET', path: '/api/a', principalId: 'anonymous' }] },
-      {
-        factLog: new HostFactLog(),
-        personas: new Map(),
-        transport: async () => {
-          throw err
-        },
-      },
-    )
-  const denied = await run(new BrokerDenied('Request path is invalid.', 'malformed_path'))
-  assert.ok(!denied.verified && denied.failureCode === 'admission_denied', JSON.stringify(denied))
-  assert.match(denied.verified ? '' : (denied.reason ?? ''), /malformed_path/)
-  assert.equal(denied.mode, 'C')
-  const net = await run(Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }))
-  assert.ok(!net.verified && net.failureCode === 'transport_error', JSON.stringify(net))
 })
 
 test('witness round transmit keeps admission denials distinct from transport_error', async () => {

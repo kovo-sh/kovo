@@ -1,31 +1,16 @@
 /**
- * SSRF / outbound-fetch and file-boundary / path-traversal Mode D routing (hermetic, <5s, no network):
- *   (a) the file-boundary recipe teaches `ctx.prove.fileBoundary` with the lab FS sentinel;
+ * SSRF / outbound-fetch Mode D routing (hermetic, <5s, no network):
  *   (b) an `oob_external_blind_webhook_only` rejection keeps that exact `failedStage` (never `receipt_unbuildable` /
  *       `baseline_unhealthy`) and carries the Mode D `ctx.prove.oob` pivot hint;
  *   (c) unrelated rejections keep their existing routing (0 FP).
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { fileBoundaryProveRecipe } from '../src/server/engine/swarm-unit-planning.ts'
 import {
   OOB_BLIND_WEBHOOK_PIVOT_HINT,
   oobBoundaryStageOf,
   withOobBoundaryPivot,
 } from '../src/server/engine/verify-reject-telemetry.ts'
-
-describe('file-boundary Mode D recipe', () => {
-  it('the file-boundary recipe is ctx.prove.fileBoundary with the lab FS sentinel', () => {
-    const r = fileBoundaryProveRecipe()
-    for (const token of [
-      'ctx.prove.fileBoundary',
-      '{{sentinelPath}}',
-      'out_of_root_read',
-      'archive_slip',
-    ])
-      assert.ok(r.includes(token), token)
-  })
-})
 
 describe('oob_external_blind_webhook_only stage preservation', () => {
   const receiptReason =

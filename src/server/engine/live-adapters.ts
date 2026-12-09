@@ -131,6 +131,7 @@ import {
 } from '../verify/inline/tenant-custody-lease.ts'
 import type { PolicyOperationIndex } from '../verify/inline/role-premise-coverage.ts'
 import { proveArtifactStorageRow } from '../verify/coding-prove/prove-artifact.ts'
+import { bindHostReceiptPersistence } from './coding-swarm/seam-host-receipt.ts'
 
 export {
   bootstrapV9Routes,
@@ -311,7 +312,6 @@ export function buildV9LiveSeam(session: LiveSeamSession, handoff: LiveSeamHando
   const nonProbeArms = new Map<string, NonProbeArm>()
   const hostMintLedger = seedHostMintLedgerFromGrant(grant.personas)
   const factLog = createHostFactLog()
-  const scriptRunExchanges = new Map<string, readonly string[]>()
   const credentialProvenance = host.credentialProvenance
   const breaker = host.originBudgetBreaker
   const principalTiers = new Map<string, GridPrincipal['privilegeTier']>(principals.map(p => [p.id.trim().toLowerCase(), p.privilegeTier]))
@@ -442,10 +442,9 @@ export function buildV9LiveSeam(session: LiveSeamSession, handoff: LiveSeamHando
     resolveVerifyCustodyLeaseKeys({
       oracleClass: verifyCustodyOracleClass(args.oracle),
       terminal: verifyFindingCustodyTerminal(args, cited, id => factLog.getExchange(id)),
-      tenantKeys: participatingTenantCustodyKeys([
-        ...(args.reproducer ?? []).map(step => ({ origin: step.origin, principalId: step.principalId })),
-        ...factLog.orderedExchanges(cited).map(ex => ({ origin: ex.origin, principalId: ex.actor })),
-      ], grant.personas ?? new Map(), args.script?.trim() ? [...approvedOrigins] : []),
+      tenantKeys: participatingTenantCustodyKeys(
+        factLog.orderedExchanges(cited).map(ex => ({ origin: ex.origin, principalId: ex.actor })),
+        grant.personas ?? new Map()),
     }))
   const reportGovernor = createLlmGovernorRunReporter(onEvent)
   const verifyFindingTransport = createVerifyFindingTransport(v9Transport)
@@ -453,38 +452,14 @@ export function buildV9LiveSeam(session: LiveSeamSession, handoff: LiveSeamHando
   // C32-E5: the session route-guard IR (the CAM guard contracts' source) as host-verifiable guard anchors, projected once.
   const camGuardAnchors = projectCamGuardAnchors(session.staticSurface?.routeIr ?? [])
   const verifyFinding = async (args: VerifyFindingArgs): Promise<VerifyFindingOutcome> => {
-    const citedIds = args.exchangeIds ?? (args.scriptRunId ? scriptRunExchanges.get(args.scriptRunId.trim()) : undefined) ?? []
+    const citedIds = args.exchangeIds ?? []
     const out = await custodyGate(args, citedIds, () => executeVerifyFinding(args, {
       factLog, personas: grant.personas ?? new Map(), runId: run.id, repoRoot: v9RepoDir,
       entityFactory: entityFactory.port, personaLedger, observedTenantHeaders: observedTenantHeaders(),
-      allowedOrigins: [...approvedOrigins],
       // Plane-1 Phase-0 / pre-swarm working reads: witness readback templates when the session log offers none.
       // Next-Action frames stay in: the witness admits read-shaped Flight actions (codec marks every action a mutation).
       capturedReadTemplates: () => host.capturedWireVault.listReplayable()
         .filter(f => (!f.isMutation || f.transport === 'next-action') && f.status >= 200 && f.status < 300),
-      resolveScriptRun: id => scriptRunExchanges.get(id),
-      ...(v9OracleHandlers.submitVerifyScript
-        ? {
-            runScriptProof: async req => {
-              const res = await v9OracleHandlers.submitVerifyScript!({
-                script: req.script, vulnClass: req.vulnClass,
-                ...(req.title ? { title: req.title } : {}),
-                ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
-              })
-              return {
-                confirmed: res.confirmed, reason: res.reason,
-                ...(res.vulnClass ? { vulnClass: res.vulnClass } : {}),
-                ...(res.findingId ? { findingId: res.findingId } : {}),
-                ...(res.failedStage ? { failedStage: res.failedStage } : {}),
-                ...(res.rejectedBy ? { rejectedBy: res.rejectedBy } : {}),
-                ...(res.stderrPreview ? { stderrPreview: res.stderrPreview } : {}),
-                ...(res.usageHint ? { usageHint: res.usageHint } : {}),
-                ...(res.witnessFallback ? { witnessFallback: res.witnessFallback } : {}),
-                ...(res.adjudicatorPath ? { adjudicatorPath: res.adjudicatorPath } : {}),
-              }
-            },
-          }
-        : {}),
       transport: verifyFindingTransport, // never follows redirects: a 307 -> login IS the anon control's denial
       sink: findingSink, secrets, hostRolePremises: [...hostRolePremises],
       restrictedFieldPremises: session.staticSurface?.restrictedFieldPremises ?? [], // mass_assignment premise gate
@@ -557,7 +532,6 @@ export function buildV9LiveSeam(session: LiveSeamSession, handoff: LiveSeamHando
       runScratchDir: resolveRunScratchRoot(host.storage.directory, run.id), // worker scratch for the run-file viewer
       ...(sandboxReplPool ? { closeSandboxRepl: () => sandboxReplPool.close() } : {}),
       verifyFinding,
-      scriptRunExchanges,
       hostBreaker: breaker,
       personas: grant.personas ?? new Map(),
       liveRoleDenialLedger: session.liveRoleDenialLedger, // RBAC premise witnesses for the coding prove host
@@ -565,6 +539,8 @@ export function buildV9LiveSeam(session: LiveSeamSession, handoff: LiveSeamHando
       oobCustody: bindBrokerOobCustody(host.canaryBroker, run.id, [...approvedOrigins][0]), // real kovo.mint('oobCanary')
       persistProveArtifact: (findingId, artifact) => // confirmed proof scripts -> Gate-6 retest artifacts
         host.storage.findingsRepo.recordProveArtifact(run.id, findingId, proveArtifactStorageRow(artifact)),
+      // Terminal file-boundary / account-takeover prove receipts persist directly (no verify_finding oracle re-settles them).
+      persistHostConfirmedReceipt: bindHostReceiptPersistence({ sink: findingSink, factLog, secrets }),
     },
     ...(session.obligations.length > 0 ? { dataAccessObligations: session.obligations } : {}),
     ...(policyLeads.length > 0 ? { policyLeads } : {}),
@@ -589,7 +565,6 @@ export function buildV9LiveSeam(session: LiveSeamSession, handoff: LiveSeamHando
 /**
  * Sorted, de-duplicated `(origin, tenant)` custody keys for one witness verdict: the cited actors plus every other
  * approved persona admitted on a participating origin (a back-resolved or factory-minted victim may act as any of them).
- * `extraOrigins` adds origins with no cited actor (Mode D scripts).
  */
 export function participatingTenantCustodyKeys(
   actors: readonly TenantCustodyActor[],
@@ -601,11 +576,10 @@ export function participatingTenantCustodyKeys(
       readonly originAllowlist?: readonly string[]
     }
   >,
-  extraOrigins: readonly string[] = [],
 ): string[] {
   const lower = (o: string): string => o.trim().toLowerCase()
   const origins = new Set(
-    [...actors.map(a => lower(a.origin)), ...extraOrigins.map(lower)].filter(Boolean),
+    actors.map(a => lower(a.origin)).filter(Boolean),
   )
   const victims = [...personas.entries()].flatMap(([handle, p]) => {
     const allow = (p.originAllowlist ?? []).map(lower)
@@ -675,28 +649,20 @@ export function verifyCustodyOracleClass(oracle: string | undefined): VerifyCust
   return id === 'flow_canary' ? 'tenant_window' : 'entity_scoped'
 }
 
-/** The verify's terminal attacker request: `attackerSteps` tail > `terminalExchangeId` > last cited fact > last reproducer step. */
+/** The verify's terminal attacker request: `attackerSteps` tail > `terminalExchangeId` > last cited fact. */
 export function verifyFindingCustodyTerminal(
-  args: Pick<VerifyFindingArgs, 'attackerSteps' | 'terminalExchangeId' | 'reproducer'>,
+  args: Pick<VerifyFindingArgs, 'attackerSteps' | 'terminalExchangeId'>,
   cited: readonly string[],
   getExchange: (id: string) => Readonly<HostExchangeFact> | undefined,
 ): VerifyCustodyTerminal | null {
-  if (cited.length > 0) {
-    const pick = (args.attackerSteps?.at(-1) ?? args.terminalExchangeId)?.trim()
-    const fact = (pick && cited.includes(pick) ? getExchange(pick) : undefined) ?? getExchange(cited.at(-1)!)
-    if (!fact) return null
-    return verifyCustodyTerminalOf({
-      origin: fact.origin, method: fact.method, path: fact.pathAndQuery, headers: fact.requestHeaders,
-      ...(fact.rawRequestBody !== null ? { body: fact.rawRequestBody } : {}),
-    })
-  }
-  const step = args.reproducer?.at(-1)
-  return step
-    ? verifyCustodyTerminalOf({
-        origin: step.origin, method: step.method, path: step.path,
-        ...(step.headers ? { headers: step.headers } : {}), ...(step.body !== undefined ? { body: step.body } : {}),
-      })
-    : null
+  if (cited.length === 0) return null
+  const pick = (args.attackerSteps?.at(-1) ?? args.terminalExchangeId)?.trim()
+  const fact = (pick && cited.includes(pick) ? getExchange(pick) : undefined) ?? getExchange(cited.at(-1)!)
+  if (!fact) return null
+  return verifyCustodyTerminalOf({
+    origin: fact.origin, method: fact.method, path: fact.pathAndQuery, headers: fact.requestHeaders,
+    ...(fact.rawRequestBody !== null ? { body: fact.rawRequestBody } : {}),
+  })
 }
 
 /**

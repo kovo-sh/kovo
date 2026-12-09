@@ -3,8 +3,8 @@
  *
  * `ExploreRpcServer` / sandbox-REPL sends land only in the host fact log, never in the seam's `recordedExchanges`; the
  * witness replay's kernel-judged probe (`out.probeExchangeId`) does. Settlement must resolve the terminal kernel-first
- * (`out.probeExchangeId`), then fall back to the cited id via `recordedExchanges` and the fact-log resolver, so Modes
- * A/B/C always classify `op_guarded | op_unguarded | op_unbound`, while preflight failures never compute coverage.
+ * (`out.probeExchangeId`), then fall back to the cited id via `recordedExchanges` and the fact-log resolver, so Mode A
+ * cites always classify `op_guarded | op_unguarded | op_unbound`, while preflight failures never compute coverage.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -145,7 +145,7 @@ test('Mode A REPL-cited ids with no replayed probe: the fact-log fallback classi
   assert.equal(blind.cells.length, 0)
 })
 
-test('misordered Mode A / Mode B / Mode C: the kernel-judged probe wins over the last cited id and the reproducer', () => {
+test('misordered Mode A cites: the kernel-judged probe wins over the last cited id', () => {
   const recorded = [
     replayed('hx_probe', 'DELETE', '/api/projects/4021'),
     replayed('hx_readback', 'GET', '/api/projects/4021/report'),
@@ -160,22 +160,14 @@ test('misordered Mode A / Mode B / Mode C: the kernel-judged probe wins over the
     [misordered.settled?.premiseCoverage, misordered.settled?.operationKey],
     ['op_guarded', 'DELETE /api/projects/:id'],
   )
-  // Mode B (`scriptRunId`): cited ids end on a readback recorded by the seam; the probe still wins.
-  const modeB = settle({
-    out: { mode: 'B', probeExchangeId: 'hx_probe' },
+  // Cited ids end on a readback recorded by the seam: the kernel-judged probe still wins.
+  const readbackLast = settle({
+    out: { probeExchangeId: 'hx_probe' },
     cited: ['hx_readback'],
     recorded,
   })
-  assert.equal(modeB.settled?.premiseCoverage, 'op_guarded')
-  // Mode C (`reproducer`, no cited ids): the replayed probe resolves instead of the reproducer's last step.
-  const modeC = settle({
-    args: { reproducer: [{ origin: ORIGIN, method: 'GET', path: '/api/projects/4021/report' }] },
-    out: { mode: 'C', probeExchangeId: 'hx_probe' },
-    cited: [],
-    recorded,
-  })
   assert.deepEqual(
-    [modeC.settled?.premiseCoverage, modeC.cells[0]?.route],
+    [readbackLast.settled?.premiseCoverage, readbackLast.cells[0]?.route],
     ['op_guarded', 'DELETE /api/projects/4021'],
   )
 })

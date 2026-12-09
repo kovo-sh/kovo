@@ -23,14 +23,6 @@ export interface SwarmModuleSignal {
   readonly staticOp?: boolean
 }
 
-/** Mode D path-traversal / archive-slip proof recipe: only `ctx.prove.fileBoundary` stamps the lab FS sentinel. */
-export const fileBoundaryProveRecipe = (): string =>
-  'Mode D recipe (file_boundary / path_traversal): verify_finding({ script }) ONLY - omit scriptRunId and exchangeIds. ' +
-  "await ctx.prove.fileBoundary({ mode: 'out_of_root_read', persona: '<non-owner>', baseline, control, variant: " +
-  "{ path } }) with enough '../' segments before {{sentinelPath}} (or the absolute {{sentinelPath}}); writes / archive " +
-  "extraction use mode 'out_of_root_write' | 'archive_slip' with {{sentinelDir}}/{{fileNonce}}. Never settle it " +
-  'with a run_sandbox_script scriptRunId.'
-
 /** Run-unique claim key of one origin/module work unit (re-exported by `swarm-blackboard.ts`). */
 export const swarmClaimKey = (origin: string, module: string): string => `${origin}::${module}`
 

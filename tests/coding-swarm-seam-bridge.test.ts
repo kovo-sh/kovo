@@ -98,7 +98,7 @@ const confirmedVerdict = (args: VerifyFindingArgs): VerifyFindingOutcome => ({
   exchangeIds: args.exchangeIds ?? [],
   findingId: 'finding-1',
   findingCreated: true,
-  mode: 'B',
+  mode: 'A',
 })
 
 const rejectedVerdict = (): VerifyFindingOutcome => ({
@@ -109,7 +109,7 @@ const rejectedVerdict = (): VerifyFindingOutcome => ({
   responsePreview: '',
   nextHint: 'boundary held',
   round: 1,
-  mode: 'B',
+  mode: 'A',
 })
 
 /** Two-tenant record store: any persona can read any record (the cross-tenant read the canary oracle must catch). */

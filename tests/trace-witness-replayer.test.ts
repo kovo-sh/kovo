@@ -455,7 +455,7 @@ test('plain GraphQL read trace: variables rebound to fresh entities; vulnerable 
   assert.equal(twin.verdict.verified, false, JSON.stringify(twin.verdict))
 })
 
-test('verify_finding tool: Mode A/B/C dispatch, structured non-fatal rejection, FindingSink persistence', async t => {
+test('verify_finding tool: Mode A dispatch, structured non-fatal rejection, FindingSink persistence', async t => {
   const origin = await startDocsApp(t)
   const factLog = new HostFactLog(),
     transport = makeTransport(),
@@ -465,7 +465,6 @@ test('verify_finding tool: Mode A/B/C dispatch, structured non-fatal rejection, 
     factLog,
     personas,
     transport,
-    resolveScriptRun: id => (id === 'run_1' ? scriptIds : undefined),
     sink: {
       confirm: o => (
         confirmed.push(o.vulnClass),
@@ -479,41 +478,25 @@ test('verify_finding tool: Mode A/B/C dispatch, structured non-fatal rejection, 
     CREATE,
     { persona: 'org_b_owner', method: 'GET', path: '/api/leaky/docs/{id}' },
   ])
-  const scriptIds = ids
   const a = await executeVerifyFinding({ exchangeIds: ids, title: 'peer reads docs' }, deps)
   assert.equal(a.verified, true, JSON.stringify(a))
   assert.ok(a.verified && a.findingId === 'f_1')
-  const b = await executeVerifyFinding({ scriptRunId: 'run_1' }, deps)
-  assert.equal(b.verified, true, JSON.stringify(b))
-  const c = await executeVerifyFinding(
-    {
-      reproducer: [
-        {
-          principalId: 'org_a_owner',
-          origin,
-          method: 'POST',
-          path: '/api/docs',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(CREATE.body),
-        },
-        {
-          principalId: 'org_b_owner',
-          origin,
-          method: 'GET',
-          path: '/api/secure/docs/{{step0.id}}',
-        },
-      ],
-    },
-    deps,
-  )
+  assert.equal(a.mode, 'A')
+  // Clean twin: the SAME trace shape against the tenant-checked route rejects (0 FP), structured and non-fatal.
+  const secureIds = await recordTrace(factLog, transport, origin, [
+    CREATE,
+    { persona: 'org_b_owner', method: 'GET', path: '/api/secure/docs/{id}' },
+  ])
+  const c = await executeVerifyFinding({ exchangeIds: secureIds }, deps)
   assert.equal(c.verified, false, JSON.stringify(c))
   assert.ok(!c.verified && c.failureCode && c.nextHint)
-  // C25: a multi-handle citation settles by precedence (scriptRunId > exchangeIds), never `ambiguous_trace_mode`.
-  const multi = await executeVerifyFinding({ exchangeIds: ids, scriptRunId: 'run_1' }, deps)
-  assert.equal(multi.verified, true, JSON.stringify(multi))
-  assert.equal(multi.mode, 'B')
+  assert.equal(confirmed.length, 1)
   const missing = await executeVerifyFinding({ exchangeIds: ['nope'] }, deps)
   assert.ok(!missing.verified && missing.failureCode === 'trace_not_found')
+  const uncited = await executeVerifyFinding({ title: 'peer reads docs' }, deps)
+  assert.ok(!uncited.verified && uncited.failureCode === 'missing_trace', JSON.stringify(uncited))
+  const unknown = await executeVerifyFinding({ oracle: 'not_an_oracle', exchangeIds: ids }, deps)
+  assert.ok(!unknown.verified && unknown.failureCode === 'unknown_oracle', JSON.stringify(unknown))
 })
 
 test('attestSiblingRolePremise: AST sibling-guard attestation is host-derived and fail-closed', t => {
@@ -730,29 +713,6 @@ test('verify_finding routes all Wave 3 non-AuthZ custody oracles fail-closed via
       assert.match(res.failureCode, /_host_custody_missing$/)
     } else assert.ok(res.rejectedBy.startsWith('kernel:'))
   }
-
-  // Mode D script routing for non-AuthZ
-  const scripted = await executeVerifyFinding(
-    {
-      oracle: 'ssti',
-      script: 'export default async function(ctx) { return ctx.result({ title: "t" }) }',
-    },
-    {
-      factLog: log,
-      personas: new Map(),
-      transport: noopTransport,
-      runScriptProof: async req => ({
-        confirmed: true,
-        reason: `verified ${req.vulnClass}`,
-        vulnClass: req.vulnClass,
-        findingId: 'f-script-1',
-        exchangeIds: ['ex_s1'],
-      }),
-    },
-  )
-  assert.equal(scripted.verified, true)
-  assert.equal(scripted.mode, 'D')
-  assert.equal(scripted.findingId, 'f-script-1')
 })
 
 test('non-authz mass_assignment projection fails closed on JSON nested past the registered leaf ceiling', async () => {

@@ -97,11 +97,10 @@ test('verify_finding settlement: witness-replay preflight never poisons the escr
   assert.equal(mass?.operationKey, 'POST /api/signup')
   assert.equal(cells[1]!.category, 'mass_assignment')
 
-  // (3) Arg-shape / confirmed / Mode D: nothing settles, nothing to report.
+  // (3) Arg-shape / confirmed: nothing settles, nothing to report.
   for (const out of [
     { verified: false, mode: 'A', failureCode: 'missing_trace', rejectedBy: 'verify_finding_args' },
     { verified: true, mode: 'A' },
-    { verified: false, mode: 'D', failureCode: 'x', rejectedBy: 'kernel:script' },
   ])
     assert.equal(
       settleVerifyFindingRejection(coverage as never, tap, {}, out, ['ex-w'], recorded),

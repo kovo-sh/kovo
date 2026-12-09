@@ -1,8 +1,8 @@
 /**
  * Sandbox SDK exposure of the universal host-settled proofs: `ctx.prove.{headerContract,revocation,conservation}` and
- * `ctx.promoteCapability` driven by a REAL Mode-D `verify_finding({ script })` through the live chain
- * `executeVerifyFinding` -> `submitVerifyScript` (oracle-tool-handlers) -> `runAgentScriptProof` -> worker bridge running
- * the staged `kovo_verify.ts` SDK -> `VerifyRpcServer` -> universal impact kernel -> run `FindingSink` -> `Store`.
+ * `ctx.promoteCapability` driven by a REAL script proof through the live chain `submitVerifyScript`
+ * (oracle-tool-handlers) -> `runAgentScriptProof` -> worker bridge running the staged `kovo_verify.ts` SDK ->
+ * `VerifyRpcServer` -> universal impact kernel -> run `FindingSink` -> `Store`.
  *
  * Every vulnerable loopback route has a clean twin that must stay unconfirmed and persist nothing (0 FP). A host
  * confirmation persists exactly once (no re-adjudication double count), and a script that throws after a confirmed
@@ -19,13 +19,11 @@ import { after, before, test } from 'node:test'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import type { LiveRunGraph, V9LiveMetrics } from '../src/server/engine/live-adapters.ts'
-import { createV9LiveOracleHandlers } from '../src/server/engine/oracle-tool-handlers.ts'
-import { createRecordingFindingSink } from './helpers/finding-sink-fake.ts'
 import {
-  executeVerifyFinding,
-  type VerifyFindingOutcome,
-} from '../src/server/engine/tools/verify-finding.ts'
-import { scriptProveVulnClass } from '../src/server/engine/tools/verify-finding-script-hint.ts'
+  createV9LiveOracleHandlers,
+  type SubmitVerifyScriptOutcome,
+} from '../src/server/engine/oracle-tool-handlers.ts'
+import { createRecordingFindingSink } from './helpers/finding-sink-fake.ts'
 import {
   readVerifySdkFiles,
   type VerifyScriptResult,
@@ -192,7 +190,7 @@ let dir = ''
 let storage: Store
 let runId = ''
 let confirmCalls = 0
-let verifyFinding: (script: string, oracle?: string) => Promise<VerifyFindingOutcome>
+let submitScript: (script: string, vulnClass?: string) => Promise<SubmitVerifyScriptOutcome>
 
 function persona(
   handle: string,
@@ -270,7 +268,7 @@ before(async () => {
     'investigation',
     run.candidates[0]!,
     'universal prove',
-    'Mode D',
+    'script proof',
   )
   const personas = new Map([
     ['alice', persona('alice', 'header', ALICE_BASIC, 'Authorization')],
@@ -334,35 +332,7 @@ before(async () => {
     hostMintLedger: [],
   })
   const submit = handlers.submitVerifyScript!
-  verifyFinding = (script, oracle) =>
-    executeVerifyFinding(
-      { script, ...(oracle ? { oracle } : {}) },
-      {
-        factLog: createHostFactLog(),
-        personas,
-        runId,
-        transport: async () => {
-          throw new Error('Mode D never uses the choreography transport')
-        },
-        runScriptProof: async req => {
-          const res = await submit({
-            script: req.script,
-            vulnClass: req.vulnClass,
-            ...(req.title ? { title: req.title } : {}),
-          })
-          return {
-            confirmed: res.confirmed,
-            reason: res.reason,
-            ...(res.vulnClass ? { vulnClass: res.vulnClass } : {}),
-            ...(res.findingId ? { findingId: res.findingId } : {}),
-            ...(res.failedStage ? { failedStage: res.failedStage } : {}),
-            ...(res.rejectedBy ? { rejectedBy: res.rejectedBy } : {}),
-            ...(res.usageHint ? { usageHint: res.usageHint } : {}),
-          }
-        },
-        sink: countingSink,
-      },
-    )
+  submitScript = (script, vulnClass) => submit({ script, ...(vulnClass ? { vulnClass } : {}) })
 })
 
 after(async () => {
@@ -372,7 +342,7 @@ after(async () => {
 })
 
 const findingCount = (): number => storage.queryFindings(runId, {}).length
-const modeD = (body: string): string =>
+const proofScript = (body: string): string =>
   [
     'export default async function (ctx) {',
     body,
@@ -380,21 +350,20 @@ const modeD = (body: string): string =>
     '}',
   ].join('\n')
 
-/** Run a Mode-D script; assert the confirm/persist delta (exactly one finding per confirmation, none per clean twin). */
-async function expectModeD(
+/** Submit a script proof; assert the confirm/persist delta (exactly one finding per confirmation, none per clean twin). */
+async function expectProof(
   body: string,
   confirmed: boolean,
-  oracle?: string,
+  vulnClass?: string,
   sinkCalls = confirmed ? 1 : 0,
-): Promise<VerifyFindingOutcome> {
+): Promise<SubmitVerifyScriptOutcome> {
   const findingsBefore = findingCount()
   const callsBefore = confirmCalls
-  const out = await verifyFinding(modeD(body), oracle)
-  assert.equal(out.mode, 'D')
+  const out = await submitScript(proofScript(body), vulnClass)
   assert.equal(
-    out.verified,
+    out.confirmed,
     confirmed,
-    out.verified ? out.reason : `${out.failureCode}: ${out.reason}`,
+    out.confirmed ? out.reason : `${out.failedStage ?? out.errorCode}: ${out.reason}`,
   )
   assert.equal(
     confirmCalls - callsBefore,
@@ -402,7 +371,7 @@ async function expectModeD(
     'host confirmation reaches the FindingSink exactly once',
   )
   assert.equal(findingCount() - findingsBefore, confirmed ? 1 : 0)
-  if (out.verified) {
+  if (out.confirmed) {
     assert.ok(out.findingId)
     const row = storage.queryFindings(runId, {}).find(f => f.id === out.findingId)
     assert.equal(row?.status, 'confirmed')
@@ -411,15 +380,15 @@ async function expectModeD(
 }
 
 test(
-  'Mode D ctx.prove.headerContract: credentialed CORS read confirms; a non-reflecting clean twin is 0 FP',
+  'submit_verify_script ctx.prove.headerContract: credentialed CORS read confirms; a non-reflecting clean twin is 0 FP',
   { timeout: 90_000 },
   async () => {
-    const vuln = await expectModeD(
+    const vuln = await expectProof(
       "  await ctx.prove.headerContract({ mode: 'cors_credentialed_read', path: '/api/cors/me', persona: 'alice' })",
       true,
     )
-    assert.equal(vuln.verified && vuln.vulnClass, 'cors_misconfiguration')
-    await expectModeD(
+    assert.equal(vuln.confirmed && vuln.vulnClass, 'cors_misconfiguration')
+    await expectProof(
       "  await ctx.prove.headerContract({ mode: 'cors_credentialed_read', path: '/api/cors-strict/me', persona: 'alice' })",
       false,
     )
@@ -427,14 +396,14 @@ test(
 )
 
 test(
-  'Mode D ctx.prove.headerContract open_redirect: a script that throws after confirming keeps its finding; safe twin is 0 FP',
+  'submit_verify_script ctx.prove.headerContract open_redirect: a script that throws after confirming keeps its finding; safe twin is 0 FP',
   { timeout: 90_000 },
   async () => {
-    await expectModeD(
+    await expectProof(
       "  await ctx.prove.headerContract({ mode: 'open_redirect', path: '/go', param: 'next' })\n  throw new Error('script crashed after the host verdict')",
       true,
     )
-    await expectModeD(
+    await expectProof(
       "  await ctx.prove.headerContract({ mode: 'open_redirect', path: '/go-safe', param: 'next' })",
       false,
     )
@@ -442,14 +411,14 @@ test(
 )
 
 test(
-  'Mode D ctx.prove.revocation: post-logout reuse confirms; an enforced revocation is 0 FP',
+  'submit_verify_script ctx.prove.revocation: post-logout reuse confirms; an enforced revocation is 0 FP',
   { timeout: 90_000 },
   async () => {
-    await expectModeD(
+    await expectProof(
       "  await ctx.prove.revocation({ persona: 'dave', readRoute: '/api/v2/me', revocation: { method: 'POST', path: '/api/v2/logout' } })",
       false,
     )
-    await expectModeD(
+    await expectProof(
       "  await ctx.prove.revocation({ persona: 'bob', readRoute: '/api/v1/me', revocation: { method: 'POST', path: '/api/v1/logout' }, revocationKind: 'logout', effectRoute: '/api/v2/me' })",
       true,
     )
@@ -457,29 +426,29 @@ test(
 )
 
 test(
-  'Mode D ctx.prove.conservation: concurrent over-admission confirms; the atomic clean twin is 0 FP',
+  'submit_verify_script ctx.prove.conservation: concurrent over-admission confirms; the atomic clean twin is 0 FP',
   { timeout: 120_000 },
   async () => {
-    await expectModeD(
+    await expectProof(
       [
         "  const r = await ctx.prove.conservation({ persona: 'carol', readRoute: '/api/clean/coupon', leafPath: 'json:$.coupon.redemptions',",
         "    mutation: { method: 'POST', path: '/api/clean/coupon/redeem' }, reset: { method: 'POST', path: '/api/clean/coupon/reset' }, count: 3 })",
       ].join('\n'),
       false,
     )
-    const vuln = await expectModeD(
+    const vuln = await expectProof(
       [
         "  const r = await ctx.prove.conservation({ persona: 'carol', readRoute: '/api/vuln/coupon', leafPath: 'json:$.coupon.redemptions',",
         "    mutation: { method: 'POST', path: '/api/vuln/coupon/redeem' }, reset: { method: 'POST', path: '/api/vuln/coupon/reset' }, count: 3 })",
       ].join('\n'),
       true,
     )
-    assert.equal(vuln.verified && vuln.vulnClass, 'race_condition')
+    assert.equal(vuln.confirmed && vuln.vulnClass, 'race_condition')
   },
 )
 
 test(
-  'Mode D ctx.promoteCapability: leaked token -> promoted arm -> revocation impact confirms; the promoted arm on an enforcing twin is 0 FP',
+  'submit_verify_script ctx.promoteCapability: leaked token -> promoted arm -> revocation impact confirms; enforcing twin is 0 FP',
   { timeout: 120_000 },
   async () => {
     const promote = [
@@ -487,21 +456,21 @@ test(
       "  const arm = await ctx.promoteCapability({ exchange: leak, leafPath: 'json:$.session.token', target: 'bearer' })",
       "  if (!String(arm.arm).startsWith('cap:') || JSON.stringify(arm).includes('leak-')) throw new Error('promoted arm must stay in host custody')",
     ].join('\n')
-    await expectModeD(
+    await expectProof(
       `${promote}\n  await ctx.prove.revocation({ arm, readRoute: '/api/v2/me', revocation: { method: 'POST', path: '/api/v2/logout' } })`,
       false,
     )
-    await expectModeD(
+    await expectProof(
       `${promote}\n  await ctx.prove.revocation({ arm, readRoute: '/api/v3/service/me', revocation: { method: 'POST', path: '/api/v3/service/logout' }, effectRoute: '/api/v2/me' })`,
       true,
     )
-    const raw = await verifyFinding(
-      modeD(
+    const raw = await submitScript(
+      proofScript(
         `  await ctx.promoteCapability({ value: '${'x'.repeat(16)}', leafPath: 'json:$.t', target: 'bearer' })`,
       ),
     )
     assert.equal(
-      raw.verified,
+      raw.confirmed,
       false,
       'a raw caller-supplied credential is refused before any proof',
     )
@@ -584,7 +553,7 @@ test('reproducer ctx.prove.isolation / mutation share the staged SDK proof-call 
 })
 
 test(
-  'Mode D identity_binding: callable ctx.canary seeds the victim and the transcript reaches the K4 identity_binding kernel (0 FP twin)',
+  'submit_verify_script identity_binding: callable ctx.canary seeds the victim; transcript reaches the K4 kernel (0 FP twin)',
   {
     timeout: 120_000,
   },
@@ -603,16 +572,16 @@ test(
       ['dave', '/api/id-safe/oauth/connect'],
       ['bob', '/api/id/oauth/connect'],
     ] as const) {
-      const out = await expectModeD(flow(attacker, connect), false, 'identity_binding')
-      if (out.verified) throw new Error('identity_binding Mode D must stay unconfirmed here')
+      const out = await expectProof(flow(attacker, connect), false, 'identity_binding')
+      if (out.confirmed) throw new Error('identity_binding script proof must stay unconfirmed here')
       assert.doesNotMatch(
         out.reason ?? '',
         /No confirmation rule/,
         'routed to the identity_binding kernel, never a missing rule',
       )
-      assert.notEqual(out.failureCode, 'receipt_unbuildable')
+      assert.notEqual(out.failedStage, 'receipt_unbuildable')
       // Signed script transcripts carry no raw vault credentials: the kernel fails closed and the hint names the replay path.
-      assert.match(out.nextHint, /"oracle":"identity_binding","exchangeIds"/)
+      assert.match(out.usageHint ?? '', /"oracle":"identity_binding","exchangeIds"/)
     }
   },
 )
@@ -951,64 +920,4 @@ test('callable ctx.canary / ctx.oast: staged SDK fallback, host-bridge wrapping 
     ],
   )
   assert.deepEqual(collectOutput().oobTokens, ['rt-1', 'rt-2', 'rt-3'])
-})
-
-test('Mode-D oracle hint: explicit oracle maps faithfully; an omitted oracle follows the script ctx.prove.*({ vulnClass })', async () => {
-  const seen: Array<string | undefined> = []
-  const run = (script: string, oracle?: string, confirmed = true) =>
-    executeVerifyFinding(
-      { script, title: 'routing', ...(oracle ? { oracle } : {}) },
-      {
-        factLog: createHostFactLog(),
-        personas: new Map(),
-        transport: async () => {
-          throw new Error('Mode D never uses the choreography transport')
-        },
-        runScriptProof: async req => {
-          seen.push(req.vulnClass)
-          return {
-            confirmed,
-            reason: confirmed ? 'host_settled' : 'missing_role_restriction_premise',
-            ...(confirmed ? { vulnClass: req.vulnClass ?? 'missing_authentication' } : {}),
-          }
-        },
-      },
-    )
-  const prove = (method: string, vulnClass?: string) =>
-    modeD(
-      `  await ctx.prove.${method}({ route: '/r', ${vulnClass ? `vulnClass: '${vulnClass}'` : ''} })`,
-    )
-  const bfla = await run(prove('isolation', 'bfla'))
-  assert.ok(
-    bfla.verified && bfla.oracleId === 'bfla',
-    'same-tenant bfla never lands on tenancy_canary',
-  )
-  await run(prove('isolation', 'bfla'), 'intra_tenant_rbac_bfla')
-  await run(prove('isolation', 'csrf'))
-  await run(prove('isolation', 'csrf'), 'csrf')
-  await run(prove('isolation', 'bfla'), 'tenancy_canary')
-  await run(prove('isolation'))
-  await run(modeD("  const vulnClass = 'bfla'\n  await ctx.http.send({ vulnClass: 'csrf' })"))
-  assert.deepEqual(seen, [
-    'bfla',
-    'intra_tenant_rbac_bfla',
-    'csrf',
-    'csrf',
-    'tenancy_canary',
-    // Unlabelled scripts reach the host hint-less (transcript inference picks the class), never a fabricated tenancy.
-    undefined,
-    undefined,
-  ])
-  const clean = await run(prove('isolation', 'bfla'), undefined, false)
-  assert.equal(
-    clean.verified,
-    false,
-    'routing never confirms: the host proof still fails closed on a clean twin',
-  )
-  assert.equal(scriptProveVulnClass(prove('headerContract', ' xss_stored ')), 'xss_stored')
-  assert.equal(
-    scriptProveVulnClass('export default async function ( {'),
-    undefined,
-    'unparseable -> no hint',
-  )
 })

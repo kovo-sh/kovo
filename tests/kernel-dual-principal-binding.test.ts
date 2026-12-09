@@ -24,11 +24,8 @@ import {
   type MintedCanaryInput,
   type RawFactExchangeInput,
 } from '../src/server/kernel/index.ts'
-import { scriptOnlyOracleRoute } from '../src/server/engine/tools/verify-finding-script-only.ts'
-import {
-  DUAL_BINDING_PROVE_RECIPE,
-  isDualBindingClass,
-} from '../src/server/verify/compiler/dual-binding-hints.ts'
+import { executeVerifyFinding } from '../src/server/engine/tools/verify-finding.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   VERIFY_NONCE_HEADER,
   VERIFY_RPC_HEADER,
@@ -594,31 +591,24 @@ test('existing K4 consented-invite & tenancy pre-anchor membership-grant corpus 
   assert.equal(tcRes.rejectedBy, 'intervening_share_or_grant')
 })
 
-test('dual-binding-hints: exact alias resolver and Mode D recipe contract', () => {
-  assert.ok(DUAL_BINDING_PROVE_RECIPE.startsWith('dual_principal_binding '))
-  for (const k of [
-    'dual_principal_binding',
-    'binding-hijack',
-    'invite_hijack',
-    'oauth_state_swap',
-  ]) {
-    assert.equal(isDualBindingClass(k), true)
-  }
-  assert.equal(isDualBindingClass('bola'), false)
-  assert.equal(isDualBindingClass(null), false)
-  assert.ok(DUAL_BINDING_PROVE_RECIPE.includes('ctx.prove.bindingHijack'))
-})
-
-test('dual-binding-hints: verify_finding routes dual-binding aliases script-only with the Mode D recipe', () => {
+test('dual-binding aliases are not verify_finding oracles: cited exchanges reject unknown_oracle', async () => {
   for (const oracle of ['dual_principal_binding', 'invite-hijack', 'oauth_state_swap']) {
-    const route = scriptOnlyOracleRoute(oracle, new Set())
-    assert.equal(route?.failureCode, 'dual_binding_needs_script')
-    assert.equal(route?.recipe, DUAL_BINDING_PROVE_RECIPE)
-    assert.equal(route?.scriptOracle, undefined)
+    let dials = 0
+    const out = await executeVerifyFinding(
+      { oracle, exchangeIds: ['ex-1'] },
+      {
+        factLog: new HostFactLog({ runId: 'run-dual-binding-alias' }),
+        personas: new Map(),
+        transport: async () => {
+          dials += 1
+          throw new Error('unknown oracles never dial')
+        },
+      },
+    )
+    assert.equal(dials, 0, oracle)
+    assert.equal(out.verified, false, oracle)
+    if (!out.verified) assert.equal(out.failureCode, 'unknown_oracle', oracle)
   }
-  // A registered verify_finding oracle is never re-routed.
-  assert.equal(scriptOnlyOracleRoute('invite_hijack', new Set(['invite_hijack'])), null)
-  assert.equal(scriptOnlyOracleRoute('bola', new Set()), null)
 })
 
 function rpcCall(

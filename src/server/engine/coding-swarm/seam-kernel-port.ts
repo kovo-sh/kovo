@@ -18,6 +18,9 @@
  *                         host rejection stays final and never reaches `verifyFinding` (clean twin: 0 FP).
  *   - `kovo.ws`        -> the seam's brokered WebSocket transport (`seam.v9WebSocketTransport`); a seam without one
  *                         leaves `kovo.ws` failing closed (`coding_prove.ws.unavailable`).
+ *   - Host receipts   -> a confirmed class no `verify_finding` oracle re-settles (terminal `file_boundary` /
+ *                         `auth_state_machine`) persists its own 2-round kernel receipt directly through the run's
+ *                         FindingSink (`swarmRuntime.persistHostConfirmedReceipt`); never a `*_needs_script` downgrade.
  *   - Prove artifacts -> a host-confirmed script that the FindingSink persisted is stored as the finding's versioned
  *                         `PersistedProveArtifact` (no minted values) via `swarmRuntime.persistProveArtifact`.
  *   - `runExploreScript` -> one zero-custody `kovo.round === 0` round on the same prove host: it never settles and never
@@ -137,6 +140,16 @@ function confirmingRound(outcome: ProofScriptOutcome): Record<string, unknown> |
     if (round && typeof round === 'object') return round as Record<string, unknown>
   }
   return null
+}
+
+/** Exchange ids both confirming rounds cited (round 1 first, de-duplicated). */
+function allRoundExchangeIds(outcome: ProofScriptOutcome): string[] {
+  const ids = [outcome.receipt?.['round1'], outcome.receipt?.['round2']].flatMap(round => {
+    const cited =
+      round && typeof round === 'object' ? (round as Record<string, unknown>)['exchangeIds'] : null
+    return Array.isArray(cited) ? cited.filter((x): x is string => typeof x === 'string') : []
+  })
+  return [...new Set(ids)]
 }
 
 /** Exchange ids the confirming round cited. */
@@ -259,7 +272,7 @@ export function createSeamKernelPort(
         ? await settlePremiseGap(input, outcome, premiseGap)
         : outcome.reasonCode === 'oracle_not_routable' && !proveHost.routesOracle(input.oracle)
           ? await settleUnroutableOracle(input, outcome)
-          : await settleProofScriptOutcome(input, outcome)
+          : await settleProofScriptOutcome(input, outcome, probeExchangeId ?? null)
       // These settlement paths call verifyFinding directly, so only the final script verdict is counted here.
       st.bump(
         settled.confirmed
@@ -364,14 +377,19 @@ export function createSeamKernelPort(
   async function settleProofScriptOutcome(
     input: ProofScriptInput,
     outcome: ProofScriptOutcome,
+    probeExchangeId: string | null,
   ): Promise<ProofScriptOutcome> {
     if (!outcome.confirmed) return outcome
+    const oracle = settlementOracleOf(input, outcome)
+    // No `verify_finding` oracle re-settles this class from exchanges: persist the host's own 2-round receipt.
+    if (!VERIFY_FINDING_ORACLES.has(oracle))
+      return persistHostReceipt(input, outcome, probeExchangeId)
     // The prove host settled two rounds; the run's FindingSink is the one persistence authority, so the receipt's
     // exchanges are re-settled through the live `verifyFinding` path. A sink rejection downgrades the outcome.
     const ids = receiptExchangeIds(outcome)
     const settled = await verifyFinding({
       exchangeIds: ids,
-      oracle: settlementOracleOf(input, outcome),
+      oracle,
       title: input.hypothesis ?? `Verified ${input.oracle}`,
     })
     if (settled.verified) {
@@ -383,14 +401,63 @@ export function createSeamKernelPort(
       }
     }
     st.bump(`kernel.script_sink_rejected.${settled.failureCode}`)
+    return sinkRejected(input, outcome, settled.failureCode, settled.nextHint)
+  }
+
+  /**
+   * Terminal script-only classes (`file_boundary`, `auth_state_machine`): the prove host kernel already confirmed both
+   * isolated rounds, so its receipt persists directly through the run's FindingSink. An unbound port or a receipt
+   * whose target is absent from the run fact log fails closed (downgrade), never a silent confirm.
+   */
+  function persistHostReceipt(
+    input: ProofScriptInput,
+    outcome: ProofScriptOutcome,
+    probeExchangeId: string | null,
+  ): ProofScriptOutcome {
+    const route = resolveOracleRoute(input.oracle)
+    const persist = st.seam.swarmRuntime?.persistHostConfirmedReceipt ?? null
+    if (!route || !persist) {
+      const code = route ? 'host_receipt_sink_unbound' : 'oracle_not_routable'
+      st.bump(`kernel.script_sink_rejected.${code}`)
+      return sinkRejected(input, outcome, code, `No run FindingSink can persist ${input.oracle}.`)
+    }
+    const ref = persist({
+      oracle: route.canonical,
+      vulnClass: route.kernelVulnClass,
+      confirmed: outcome.confirmed,
+      reasonCode: outcome.reasonCode ?? 'kernel_confirmed',
+      exchangeIds: allRoundExchangeIds(outcome),
+      probeExchangeId,
+      ...(input.hypothesis ? { hypothesis: input.hypothesis } : {}),
+    })
+    if (!ref) {
+      st.bump('kernel.script_sink_rejected.host_receipt_target_unrecorded')
+      return sinkRejected(
+        input,
+        outcome,
+        'host_receipt_target_unrecorded',
+        'The confirming round cited no exchange recorded in the run fact log.',
+      )
+    }
+    st.bump('kernel.script_host_receipt_persisted')
+    persistProveArtifact(input, ref.findingId)
+    return { ...outcome, receiptId: ref.findingId }
+  }
+
+  function sinkRejected(
+    input: ProofScriptInput,
+    outcome: ProofScriptOutcome,
+    reasonCode: string,
+    hint: string,
+  ): ProofScriptOutcome {
     return {
       confirmed: false,
       oracle: input.oracle,
       round: outcome.round,
       ...(outcome.pathTemplate !== undefined ? { pathTemplate: outcome.pathTemplate } : {}),
       failedStage: 'finding_sink_settlement',
-      reasonCode: settled.failureCode,
-      hint: settled.nextHint,
+      reasonCode,
+      hint,
     }
   }
 }

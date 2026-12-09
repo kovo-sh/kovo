@@ -1,5 +1,5 @@
 /**
- * `oob_custody` Mode A (`exchangeIds`) / Mode B (`scriptRunId`) over the live host OOB collector: the run's canary
+ * `oob_custody` Mode A (`exchangeIds`) over the live host OOB collector: the run's canary
  * broker (`hostOobCollectorFromBroker`) supplies run-bound carriers + callback receipts, the host binds each cited
  * carrier exchange to a kernel-format token, and the untouched kernel settles every case. Positive: a fetched live
  * carrier with a silent inert twin. Fail-closed: no callback, DNS-only, unminted / foreign-run carrier, fetched

@@ -226,7 +226,7 @@ function seamRuntime(): RuntimeUnderTest {
         exchangeIds: args.exchangeIds ?? [],
         findingId: 'finding-binary-session',
         findingCreated: true,
-        mode: 'B',
+        mode: 'A',
       }),
       hostBreaker: { check: () => ({ quarantined: false }) },
       closeSandboxRepl: async () => {},
