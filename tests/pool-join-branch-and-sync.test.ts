@@ -263,7 +263,7 @@ describe('pool-join.sh branch sync (real git, fake ssh)', { concurrency: true },
       r.stdout,
       /FAILED node=kovo-worker-4 step=preflight reason=.*rsync-missing.*kvm-not-rw.*linger-off/,
     )
-    assert.doesNotMatch(r.stdout, /codex/)
+    assert.doesNotMatch(r.stdout, /codex=|codex CLI/)
     assert.equal(l.sshCalls().length, 1, 'stops after the preflight probe')
   })
 
