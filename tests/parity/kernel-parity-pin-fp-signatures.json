@@ -358,6 +358,7 @@
     "c13-fp-compute-query-separated-echo",
     "c13-fp-compute-query-single-challenge",
     "c13-fp-compute-query-static-echo",
+    "c13-fp-compute-query-url-self-link",
     "c13-fp-oob-xss-clean-twin-static-script",
     "c13-fp-oob-xss-cross-origin-witness",
     "c13-fp-oob-xss-raw-reflection-no-binding",
