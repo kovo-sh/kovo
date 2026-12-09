@@ -32,10 +32,8 @@ import type {
 import { SWARM_SESSION_BUDGET_BOUNDS } from '../../core/budgets/run-safety-budgets-llm.ts'
 import { isRunRefusal, releaseTurn, reserveTurn } from '../../core/budgets/turn-gate.ts'
 import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
-import {
-  OPTION7_BRANCH_STALL_TURNS,
-  resolveRunWorkerConcurrency,
-} from '../../run-safety-budgets.ts'
+import { createAdaptiveLaneSet, OPTION7_BRANCH_STALL_TURNS } from '../../run-safety-budgets.ts'
+import type { AdaptiveWorkerConcurrency } from '../../run-safety-budgets.ts'
 import {
   boundedSection,
   headWithinBytes,
@@ -718,18 +716,16 @@ async function handleOutcome(
 }
 
 /**
- * Drain open leads with the host-resolved worker concurrency (claims spread across resource families); refined /
- * checkpointed leads re-enter the queue. An escalation never holds a worker slot: the serialized diagnosis settles
- * in the background (counted in `active`, first failure fails the run) while the worker claims the next lead.
+ * Drain open leads with `pool.target` lanes of the shared adaptive controller (claims spread across resource
+ * families); every settled lead is a live burn-rate ramp check. Refined / checkpointed leads re-enter the queue. An
+ * escalation never holds a worker slot: the serialized diagnosis settles in the background (counted in `active`,
+ * first failure fails the run) while the worker claims the next lead.
  */
-export async function runEscalationSwarm(ctx: SwarmContext): Promise<void> {
+export async function runEscalationSwarm(
+  ctx: SwarmContext,
+  pool: AdaptiveWorkerConcurrency,
+): Promise<void> {
   const queue = new FamilyAwareLeadQueue(ctx.board)
-  const { concurrency } = resolveRunWorkerConcurrency({
-    budgetUsd: ctx.budgetUsd,
-    approvedHosts: ctx.rt.allowedOrigins?.length ?? 1,
-    mountedRepos: ctx.rt.repo ? 1 : 0,
-  })
-  ctx.rt.telemetry.recordCounter(`${HIGH_COORD_COUNTER}.worker_concurrency`, concurrency)
   const tools = workerTools(ctx)
   let active = 0
   let failure: { readonly err: unknown } | null = null
@@ -771,10 +767,13 @@ export async function runEscalationSwarm(ctx: SwarmContext): Promise<void> {
       } finally {
         active -= 1
         wakeAll()
+        lanes.ramp()
       }
     }
   }
-  const settled = await Promise.allSettled(Array.from({ length: concurrency }, () => worker()))
+  const lanes = createAdaptiveLaneSet(pool, worker)
+  lanes.start(pool.target)
+  const settled = await lanes.drain()
   // A stopped pool still waits for in-flight diagnoses so no coordinator turn outlives the run's board.
   while (inFlight.size > 0) await Promise.allSettled([...inFlight])
   const failed = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected')

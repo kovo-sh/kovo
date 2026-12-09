@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import test from 'node:test'
+import test, { mock } from 'node:test'
 import ts from 'typescript'
 import type {
   KovoEngineResult,
@@ -1109,9 +1109,51 @@ test('shardAreaPackets: disjoint shards whose union is each packet, most-loaded 
   assert.equal(five.filter(s => s.packet.area === heaviest.area).length, 2)
 })
 
+test('adaptive lanes: cheap live burn ramps a frontier lane beside the seeded shards, then drains clean', async () => {
+  mock.timers.enable({ apis: ['Date'], now: 1_000_000 })
+  const saved = process.env[WORKERS_ENV]
+  delete process.env[WORKERS_ENV]
+  try {
+    const before = scratchDirs()
+    const llm = scriptedLlm({})
+    const f = fixture({})
+    f.rt.llm = {
+      model: MODEL,
+      complete: async req => {
+        mock.timers.tick(6_000)
+        f.spend.usd += 0.001
+        return llm.port.complete(req)
+      },
+    }
+    // $2 / 250s (one 6s triage call precedes the lanes): the window sizes 3 initial lanes (the 4 seeded packets
+    // still each get one); max is 6.
+    await engine().run(f.rt, { target: TARGET, budgetUsd: 2, deadlineMs: Date.now() + 250_000 })
+    const c = (name: string) => f.counters.get(`coding_swarm_accelerated.${name}`)
+    assert.equal(c('concurrency.initial'), 3)
+    assert.equal(c('concurrency.max'), 6)
+    const ramped = c('concurrency.ramped') ?? 0
+    assert.ok(ramped >= 1, 'spare runway ramped at least one frontier lane')
+    assert.equal(c('worker.spawned'), PER_PACKET + ramped)
+    const openings = llm.requests.map(r => r.messages.find(m => m.role === 'user')?.content ?? '')
+    assert.ok(
+      openings.some(o => o.startsWith('Continuation for area')),
+      'a ramped lane opens on the frontier continuation',
+    )
+    assert.equal(c('worker.failed'), undefined)
+    assert.equal(scratchDirs(), before, 'run-scoped scratch removed after every lane drained')
+  } finally {
+    if (saved === undefined) delete process.env[WORKERS_ENV]
+    else process.env[WORKERS_ENV] = saved
+    mock.timers.reset()
+  }
+})
+
 test('default pool runs >= 6 concurrent disjoint shard workers; env override scales it; receipts dedupe run-wide', async () => {
   const scaled = resolveRunWorkerConcurrency({ budgetUsd: 2, approvedHosts: 1, mountedRepos: 0 })
-  assert.ok(scaled.concurrency >= 6, 'a $2 cell defaults to at least 6 concurrent workers')
+  assert.ok(
+    scaled.initialConcurrency >= 6,
+    'an unbounded-window $2 cell launches at least 6 workers',
+  )
   const seeded = seedSurface(fixture({}).rt)
   const items = seeded.packets.reduce((n, p) => n + p.ops.length + p.priority.length, 0)
   for (const workers of [undefined, 8]) {
@@ -1134,8 +1176,9 @@ test('default pool runs >= 6 concurrent disjoint shard workers; env override sca
     }
     const res = await run(f, 2, workers)
     const c = (name: string) => f.counters.get(`coding_swarm_accelerated.${name}`)
-    const expected = Math.min(workers ?? scaled.concurrency, items)
-    assert.equal(c('worker_concurrency'), workers ?? scaled.concurrency)
+    const expected = Math.min(workers ?? scaled.initialConcurrency, items)
+    assert.equal(c('concurrency.initial'), workers ?? scaled.initialConcurrency)
+    assert.equal(c('concurrency.ramped'), undefined, 'no spend signal => no ramp')
     assert.equal(c('worker.spawned'), expected)
     assert.equal(c('worker.failed'), undefined)
     assert.equal(maxInflight, expected, 'every worker is in flight at once')
