@@ -1,5 +1,5 @@
 /**
- * Captured working wire templates for `ExploreRpcServer` (`ctx.captured(filter?)` / `ctx.replay(captureId, opts?)`).
+ * Captured working wire templates (`ctx.captured(filter?)` / `ctx.replay(captureId, opts?)`).
  *
  * - `ExploreCapturedWireStore`: structural port (a run-scoped captured-wire vault satisfies it) listing concrete
  *   captured request frames. Without one, `capturedStoreFromExchanges` derives frames from the host-recorded exchange

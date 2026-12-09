@@ -126,7 +126,7 @@ type VerifyRejectExchange = Pick<
   'exchangeId' | 'origin' | 'method' | 'pathAndQuery' | 'requestHeaders' | 'requestBody'
 >
 
-/** REPL-cited (`ExploreRpcServer`) exchanges land only in the host fact log, never in the seam's `recordedExchanges`. */
+/** Prove-host / explore-cited exchanges land only in the host fact log, never in the seam's `recordedExchanges`. */
 export function factLogExchangeResolver(
   factLog: Pick<HostFactLog, 'getExchange'>,
 ): (id: string) => VerifyRejectExchange | undefined {
@@ -170,7 +170,7 @@ export function settleVerifyFindingRejection(
   exchangeIds: readonly string[],
   recordedExchanges: readonly RecordedRequestExchange[],
   policyIndex?: PolicyOperationIndex | null,
-  /** Host fact-log fallback for cited ids that never entered `recordedExchanges` (REPL / `ExploreRpcServer` sends). */
+  /** Host fact-log fallback for cited ids that never entered `recordedExchanges` (prove-host / explore sends). */
   resolveExchange?: (id: string) => VerifyRejectExchange | undefined,
 ): VerifyFindingRejectSettlement | null {
   if (out.verified || out.rejectedBy === 'verify_finding_args') return null
