@@ -7,14 +7,12 @@
  * unchanged and binds the stages' `PatchWorkflowHostPort` below. Confirmation-kernel primitives arrive through
  * the verify layer (`verify/replay/patch-retest-kernel.ts`): remediation only type-imports the kernel.
  */
-import type { BrokerHttpRequest, Grant } from '../boundary/transport/broker.ts'
+import type { Grant } from '../boundary/transport/broker.ts'
 import type { HostTranscriptEntry } from '../composite-receipt.ts'
 import type { ImpactStep } from '../proof-receipt.ts'
-import type { BrokerExchange } from '../storage/store-session.ts'
 import { patchRetestKernel } from '../verify/replay/patch-retest-kernel.ts'
 import {
-  baselineIdentityRoles, buildSafeBaselineCandidate, inferSpecRouteHint, routePathOnly, synthesizeFromDeclarativeSpec,
-  synthesizeFromRecipe, type BaselineIdentityRoles,
+  buildSafeBaselineCandidate, synthesizeFromDeclarativeSpec, synthesizeFromRecipe,
 } from './patch-workflow-baseline.ts'
 import {
   collectHdrTokens, collectLeafTokens, hasValidCompositeProofDigest, is2xx, safeReadRepoFile,
@@ -43,12 +41,15 @@ export { deriveGate6EnvelopeTrust } from './patch-workflow-gate6.ts'
 export { generateAndReviewPatch } from './patch-workflow-repair-loop.ts'
 
 const MAX_FULL_FILE_CONTEXT_CHARS = 48_000
-const CONTEXT_HEADER_LINES = 40
+/** Lines of surrounding context returned on each side of a requested range. */
 const CONTEXT_WINDOW_PAD = 120
 
-const FUNC_DECL_RE = /^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\b|class\b|def\b|func\b|fn\b|public\b|private\b|protected\b|(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=\s*(?:async\s*)?\(|(?:app|router|server|fastify)\.(?:get|post|put|patch|delete|use|all)\s*\(|@[A-Za-z_])/
-
-/** Extract full-file or function-centered line-windowed context (never byte-0 truncated blind). Enforces H-39. */
+/**
+ * Bounded line-range reader: the whole file when it fits `maxChars`, otherwise the requested ranges (each padded by
+ * `CONTEXT_WINDOW_PAD` lines, overlaps unioned) rendered as numbered lines until the char budget is spent. Output is cut
+ * only at line boundaries, so `includedRanges` lists exactly the lines returned; the author reads further ranges with
+ * its `read` tool. Enforces H-39 (never byte-0 truncated blind).
+ */
 export function extractFocusedFileContext(
   repoRoot: string,
   relFile: string,
@@ -60,115 +61,75 @@ export function extractFocusedFileContext(
   const lines = text.replace(/\r\n/g, '\n').split('\n')
   const totalLines = lines.length
   const first = targetRanges[0]
+  const focus = first ? { startLine: first.startLine, endLine: first.endLine ?? first.startLine } : {}
   if (text.length <= maxChars) {
     return {
-      file: relFile, ...(first ? { startLine: first.startLine, endLine: first.endLine ?? first.startLine } : {}),
-      totalLines, truncated: false, includedRanges: totalLines > 0 ? [[1, totalLines]] : [], content: text,
+      file: relFile, ...focus, totalLines, truncated: false,
+      includedRanges: totalLines > 0 ? [[1, totalLines]] : [], content: text,
     }
   }
 
-  const rawWindows: Array<[number, number]> = totalLines > 0 ? [[1, Math.min(totalLines, CONTEXT_HEADER_LINES)]] : []
-  const targets = targetRanges.length > 0 ? targetRanges : [{ startLine: 1, endLine: Math.min(totalLines, CONTEXT_WINDOW_PAD) }]
-  for (const r of targets) {
-    const s = Math.max(1, Math.min(totalLines, r.startLine))
-    const e = Math.max(s, Math.min(totalLines, r.endLine ?? r.startLine))
-    let winStart = Math.max(1, s - CONTEXT_WINDOW_PAD)
-    for (let ln = s; ln >= winStart; ln -= 1) {
-      if (FUNC_DECL_RE.test(lines[ln - 1] ?? '')) { winStart = Math.max(1, ln - 5); break }
-    }
-    rawWindows.push([winStart, Math.min(totalLines, e + CONTEXT_WINDOW_PAD)])
-  }
-
-  rawWindows.sort((a, b) => a[0] - b[0] || a[1] - b[1])
+  const windows = (targetRanges.length > 0 ? targetRanges : [{ startLine: 1, endLine: totalLines }])
+    .map((r): [number, number] => {
+      const s = Math.max(1, Math.min(totalLines, r.startLine))
+      const e = Math.max(s, Math.min(totalLines, r.endLine ?? r.startLine))
+      return [Math.max(1, s - CONTEXT_WINDOW_PAD), Math.min(totalLines, e + CONTEXT_WINDOW_PAD)]
+    })
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1])
   const merged: Array<[number, number]> = []
-  for (const w of rawWindows) {
+  for (const [s, e] of windows) {
     const prev = merged[merged.length - 1]
-    if (prev && w[0] <= prev[1] + 8) prev[1] = Math.max(prev[1], w[1])
-    else merged.push([w[0], w[1]])
+    if (prev && s <= prev[1] + 1) prev[1] = Math.max(prev[1], e)
+    else merged.push([s, e])
   }
 
-  const chunks: string[] = [], included: Array<[number, number]> = []
+  const out: string[] = [], included: Array<[number, number]> = []
   let usedChars = 0
   for (const [start, end] of merged) {
-    const block = `--- lines ${start}-${end} of ${totalLines} ---\n`
-      + lines.slice(start - 1, end).map((line, idx) => `${start + idx}: ${line}`).join('\n') + '\n'
-    if (usedChars + block.length <= maxChars || included.length === 0) {
-      chunks.push(block.slice(0, Math.max(256, maxChars - usedChars)))
-      included.push([start, end])
-      usedChars += block.length
+    // The header is costed at its widest (`start-end`); the emitted `start-last` is never longer.
+    let cost = `--- lines ${start}-${end} of ${totalLines} ---`.length + 1
+    const rows: string[] = []
+    for (let ln = start; ln <= end; ln += 1) {
+      const row = `${ln}: ${lines[ln - 1] ?? ''}`
+      if (usedChars + cost + row.length + 1 > maxChars) break
+      rows.push(row)
+      cost += row.length + 1
     }
+    if (rows.length === 0) break
+    const last = start + rows.length - 1
+    out.push(`--- lines ${start}-${last} of ${totalLines} ---`, ...rows)
+    usedChars += cost
+    included.push([start, last])
+    if (last < end) break
   }
-  return {
-    file: relFile, ...(first ? { startLine: first.startLine, endLine: first.endLine ?? first.startLine } : {}),
-    totalLines, truncated: true, includedRanges: included, content: chunks.join('\n'),
-  }
+  return { file: relFile, ...focus, totalLines, truncated: true, includedRanges: included, content: out.join('\n') }
 }
 
 // ============================================================================
 // Gate-6 Baseline Caller Selection & Per-Run Trial Lock
 // ============================================================================
 
-
-function pickBestExchangeBaseline(
-  exchanges: readonly BrokerExchange[], specOrigin: string, routeHint: string | null, roles: BaselineIdentityRoles, grant?: Grant,
-): BrokerHttpRequest | null {
-  let best: { req: BrokerHttpRequest; score: number } | null = null
-  for (const ex of exchanges) {
-    if (ex.status < 200 || ex.status >= 300) continue
-    // The probe principal is the caller a correct fix denies: never its own benign baseline (spec-attested roles).
-    const who = ex.personaHandle || null
-    if (roles.probeOnly.has(who)) continue
-    const req = buildSafeBaselineCandidate({ origin: ex.origin, method: ex.method, pathAndQuery: ex.pathAndQuery, persona: ex.personaHandle ?? undefined, grant })
-    if (!req) continue
-    const exPath = routePathOnly(ex.pathAndQuery)
-    const hintBase = routeHint ? routeHint.split('/').slice(0, 3).join('/') : ''
-    const score = (ex.origin === specOrigin ? 20 : 0) + (ex.personaHandle ? 30 : 0) + (ex.method.toUpperCase() === 'GET' ? 5 : 0)
-      + (roles.benign.has(who) ? 40 : 0)
-      + (routeHint && exPath ? (exPath === routeHint ? 50 : hintBase.length > 1 && exPath.startsWith(hintBase) ? 25 : 0) : 0)
-    if (!best || score > best.score) best = { req, score }
-  }
-  return best?.req ?? null
-}
-
-
-/** Synthesize a safe read-only/idempotent (`GET`/`HEAD`) baseline caller for Gate 6 across all proof kinds. */
+/**
+ * Gate-6 benign baseline caller: the explicit caller authored with the finding (the replay spec's control request),
+ * else the spec's recipe / declarative control step. Every candidate passes the same `buildSafeBaselineCandidate`
+ * envelope (GET/HEAD only, grant read scope, CRLF / credential-header strip); no candidate ⇒ `null` (fail closed).
+ */
 export function synthesizeGate6BaselineCaller(params: Gate6BaselineCallerParams): SynthesizedBaselineCaller | null {
   const defaultStatuses = params.explicitExpectStatus ?? [200, 201, 202, 204]
-  if (params.explicitBaselineCaller) return { caller: params.explicitBaselineCaller, expectStatus: defaultStatuses, source: 'explicit' }
-  const specOrigin = params.replaySpec.origin || params.finding?.origin || ''
-  const routeHint = inferSpecRouteHint(params.replaySpec, params.finding)
-  const roles = baselineIdentityRoles(params.replaySpec)
-
-  if (params.storage && params.runId) {
-    const citedIds = new Set<string>([...(params.replaySpec.agentScript?.exchangeIds ?? []), ...(params.finding?.exchangeIds ?? [])])
-    if (params.finding?.id) {
-      try {
-        const agentProof = params.storage.agentProofForFinding(params.runId, params.finding.id)
-        for (const id of agentProof?.receipt?.receipt?.exchangeIds ?? []) citedIds.add(id)
-      } catch { /* optional */ }
-    }
-    const citedExchanges: BrokerExchange[] = []
-    for (const id of citedIds) {
-      try { citedExchanges.push(params.storage.getExchange(params.runId, id)) } catch { /* pruned */ }
-    }
-    const picked = pickBestExchangeBaseline(citedExchanges, specOrigin, routeHint, roles, params.grant)
-    if (picked) return { caller: picked, expectStatus: defaultStatuses, source: 'receipt_exchange' }
-  }
+  const explicit = params.explicitBaselineCaller
+  const fromExplicit = explicit
+    ? buildSafeBaselineCandidate({
+      origin: explicit.origin, method: explicit.method, pathAndQuery: explicit.pathAndQuery,
+      persona: explicit.persona, headers: explicit.headers, grant: params.grant,
+    })
+    : null
+  if (fromExplicit) return { caller: fromExplicit, expectStatus: defaultStatuses, source: 'explicit' }
 
   const fromRecipe = synthesizeFromRecipe(params.replaySpec, params.grant)
   if (fromRecipe) return { caller: fromRecipe.caller, expectStatus: params.explicitExpectStatus ?? fromRecipe.expectStatus, source: 'recipe_control' }
 
   const fromSpec = synthesizeFromDeclarativeSpec(params.replaySpec, params.grant)
-  if (fromSpec) return { caller: fromSpec, expectStatus: defaultStatuses, source: 'spec_control' }
-
-  if (params.storage && params.runId && specOrigin) {
-    try {
-      const picked = pickBestExchangeBaseline(
-        params.storage.searchExchanges(params.runId, '', { origin: specOrigin, limit: 100 }), specOrigin, routeHint, roles, params.grant)
-      if (picked) return { caller: picked, expectStatus: defaultStatuses, source: 'phase0_exchange' }
-    } catch { /* fail closed */ }
-  }
-  return null
+  return fromSpec ? { caller: fromSpec, expectStatus: defaultStatuses, source: 'spec_control' } : null
 }
 
 const gate6RunLocks = new Map<string, Promise<void>>()

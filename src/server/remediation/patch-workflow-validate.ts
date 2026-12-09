@@ -65,77 +65,17 @@ function checkTsSyntaxSync(
     : null
 }
 
-function checkBalancedDelimiters(content: string, isPython: boolean): string | null {
-  const stack: string[] = []
-  const pairs: Record<string, string> = { '(': ')', '[': ']', '{': '}' }
-  let mode: '' | "'" | '"' | '`' | "'''" | '"""' | 'line' | 'block' = ''
-  for (let i = 0; i < content.length; i += 1) {
-    const ch = content[i]!,
-      next = content[i + 1] ?? '',
-      tri = content.slice(i, i + 3)
-    if (mode === 'line') {
-      if (ch === '\n') mode = ''
-      continue
-    }
-    if (mode === 'block') {
-      if (ch === '*' && next === '/') {
-        mode = ''
-        i += 1
-      }
-      continue
-    }
-    if (mode === "'''" || mode === '"""') {
-      if (ch === '\\') {
-        i += 1
-        continue
-      }
-      if (tri === mode) {
-        mode = ''
-        i += 2
-      }
-      continue
-    }
-    if (mode === "'" || mode === '"' || mode === '`') {
-      if (ch === '\\') {
-        i += 1
-        continue
-      }
-      if (ch === mode || (mode !== '`' && ch === '\n')) mode = ''
-      continue
-    }
-    if (isPython && ch === '#') {
-      mode = 'line'
-      continue
-    }
-    if (!isPython && ch === '/' && next === '/') {
-      mode = 'line'
-      i += 1
-      continue
-    }
-    if (!isPython && ch === '/' && next === '*') {
-      mode = 'block'
-      i += 1
-      continue
-    }
-    if (isPython && (tri === "'''" || tri === '"""')) {
-      mode = tri
-      i += 2
-      continue
-    }
-    if (ch === "'" || ch === '"' || (!isPython && ch === '`')) {
-      mode = ch
-      continue
-    }
-    if (pairs[ch]) stack.push(pairs[ch]!)
-    else if (ch === ')' || ch === ']' || ch === '}') {
-      const exp = stack.pop()
-      if (exp !== ch) return `unbalanced delimiter "${ch}"${exp ? ` (expected "${exp}")` : ''}`
-    }
-  }
-  return stack.length > 0 ? `unclosed delimiter(s): expected ${stack.reverse().join('')}` : null
-}
+/**
+ * A full git conflict hunk (`<<<<<<<` opener, `=======` separator, `>>>>>>>` closer, in order). Structural, so a lone
+ * markdown/reST `=======` underline never trips it.
+ */
+const CONFLICT_HUNK_RE = /^<{7}(?:[ \t][^\n]*)?\r?\n[\s\S]*?^={7}\r?\n[\s\S]*?^>{7}(?:[ \t]|\r?$)/m
 
-/** Deterministic post-patch static AST sanity check (TS/JS parse, JSON parse, conflict markers, balanced delimiters). */
+/**
+ * Deterministic post-patch static sanity check with native parsers only: TS/JS parse (TypeScript compiler), JSON parse,
+ * and unresolved git conflict hunks in any modified file. Languages without a host-local parser are verified by the
+ * authoritative repo build/test run (`execInPatchedRepo`) and `py_compile`, never by a hand-written lexer.
+ */
 export function verifyStaticAstPostPatch(
   workDir: string,
   filesModified: readonly string[],
@@ -143,34 +83,26 @@ export function verifyStaticAstPostPatch(
   const issues: string[] = []
   const tsMod = loadTypeScriptSync()
   for (const rel of filesModified) {
-    const isJsTs = /\.(?:[cm]?[jt]sx?)$/i.test(rel),
-      isJson = /\.json$/i.test(rel)
-    const isOtherCode = /\.(?:py|go|java|kt|rb|php|rs|cs|c|cc|cpp|h|hpp)$/i.test(rel)
-    if (!isJsTs && !isJson && !isOtherCode) continue
     let content = ''
     try {
       content = readFileSync(join(workDir, rel), 'utf8')
-    } catch {
-      issues.push(`${rel}: unreadable after patch`)
+    } catch (err) {
+      issues.push(
+        `${rel}: unreadable after patch (${err instanceof Error ? err.message : String(err)})`,
+      )
       continue
     }
-    if (/^(?:<{7}|={7}|>{7})/m.test(content))
-      issues.push(`${rel}: unresolved merge-conflict marker`)
-    if (isJson) {
+    if (CONFLICT_HUNK_RE.test(content)) issues.push(`${rel}: unresolved merge-conflict marker`)
+    if (/\.json$/i.test(rel)) {
       try {
         JSON.parse(content)
       } catch (err) {
         issues.push(`${rel}: invalid JSON (${err instanceof Error ? err.message : String(err)})`)
       }
-      continue
-    }
-    if (isJsTs && tsMod) {
+    } else if (tsMod && /\.(?:[cm]?[jt]sx?)$/i.test(rel)) {
       const err = checkTsSyntaxSync(tsMod, rel, content)
       if (err) issues.push(`${rel}: syntax error (${err})`)
-      continue
     }
-    const delimErr = checkBalancedDelimiters(content, /\.py$/i.test(rel))
-    if (delimErr) issues.push(`${rel}: ${delimErr}`)
   }
   return { ok: issues.length === 0, issues }
 }
