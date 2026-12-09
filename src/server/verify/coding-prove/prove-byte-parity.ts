@@ -21,6 +21,10 @@ import {
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
 export interface ByteParityRequest {
+  /** Attested sender persona: every arm of one differential MUST share it (`arm_actor_mismatch`). */
+  readonly actorPersona: string
+  /** Host credential fingerprint the arm was sent with (`null` = unauthenticated); must match across arms. */
+  readonly credentialFingerprint: string | null
   readonly method: string
   readonly url: string
   readonly headers?: Readonly<Record<string, string>> | undefined
@@ -42,7 +46,10 @@ export interface VerifyByteEnvelopeArmParityInput {
   readonly onCounter?: ((name: string, delta?: number) => void) | undefined
 }
 
-export type ByteEnvelopeParityReasonCode = 'arm_envelope_mismatch' | 'missing_minted_operand_handle'
+export type ByteEnvelopeParityReasonCode =
+  | 'arm_envelope_mismatch'
+  | 'missing_minted_operand_handle'
+  | 'arm_actor_mismatch'
 
 export type ByteEnvelopeParityResult =
   | { readonly ok: true }
@@ -91,7 +98,7 @@ const ALNUM_BODY = 'abcdefghijklmnopqrstuvwxyz0123456789'
 const fail = (
   reasonCode: ByteEnvelopeParityReasonCode,
   detail: string,
-): ByteEnvelopeParityResult => ({ ok: false, reasonCode, detail })
+): Extract<ByteEnvelopeParityResult, { ok: false }> => ({ ok: false, reasonCode, detail })
 
 const utf8Equal = (a: string, b: string): boolean =>
   Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8')) === 0
@@ -354,6 +361,29 @@ function compareLiteralBaseline(
 }
 
 /**
+ * Same-actor invariant of one differential: every arm (baseline, true, false, and any replayed second pair) was sent
+ * by the identical attested persona AND credential fingerprint. A persona switch between arms would turn an
+ * authorization difference into a fake boolean differential, so it fails closed before any kernel dispatch.
+ */
+export function armActorParityFailure(
+  arms: readonly Pick<ByteParityRequest, 'actorPersona' | 'credentialFingerprint'>[],
+): Extract<ByteEnvelopeParityResult, { ok: false }> | null {
+  const [head, ...rest] = arms
+  if (!head) return null
+  const off = rest.some(
+    a =>
+      a.actorPersona !== head.actorPersona ||
+      a.credentialFingerprint !== head.credentialFingerprint,
+  )
+  return off
+    ? fail(
+        'arm_actor_mismatch',
+        'Baseline, true and false arms must be sent by the same persona with the same credential.',
+      )
+    : null
+}
+
+/**
  * Verify strict byte-envelope parity across `(baselineReq, trueReq, falseReq)`.
  * Emits `coding_prove.byte_envelope_parity_checked` on every call.
  */
@@ -362,6 +392,8 @@ export function verifyByteEnvelopeArmParity(
 ): ByteEnvelopeParityResult {
   input.onCounter?.('coding_prove.byte_envelope_parity_checked')
   const { baselineReq, trueReq, falseReq, handleSpans } = input
+  const actorMismatch = armActorParityFailure([baselineReq, trueReq, falseReq])
+  if (actorMismatch) return actorMismatch
   const { trueHandles, falseHandles, baselineHandles } = handleSpans
   if (
     trueHandles.length === 0 ||
@@ -425,9 +457,11 @@ export function verifyByteEnvelopeArmParity(
   return compareLiteralBaseline(baselineReq, baseUrl, trueArm, trueHandles) ?? { ok: true }
 }
 
-/** Project one recorded round exchange to its raw pre-substitution parity view. */
-function byteParityRequestOf(ex: RecordedProveExchange): ByteParityRequest {
+/** Project one recorded round exchange to its raw pre-substitution parity view (with its attested actor). */
+export function byteParityRequestOf(ex: RecordedProveExchange): ByteParityRequest {
   return {
+    actorPersona: ex.actorPersona,
+    credentialFingerprint: ex.credentialFingerprint,
     method: ex.method,
     url: ex.rawRequestUrl,
     headers: ex.rawRequestHeaders,
@@ -487,156 +521,14 @@ export function mintBooleanOperands(
   }
 }
 
-interface MatchedBooleanOperandsRow {
-  readonly rec: BooleanOperandsMintRecord
-  readonly baselineEx: RecordedProveExchange
-  readonly trueEx: RecordedProveExchange
-  readonly falseEx: RecordedProveExchange
-}
-
-type ResolveBooleanOperandsResult =
-  | {
-      readonly ok: true
-      readonly first: MatchedBooleanOperandsRow
-      readonly second?: MatchedBooleanOperandsRow | undefined
-      readonly inUrlOrBody: boolean
-    }
-  | {
-      readonly ok: false
-      readonly failedStage: string
-      readonly reasonCode: string
-      readonly hint: string
-      readonly path?: string | undefined
-    }
-
-/** Match minted `booleanOperands` records to round exchanges and enforce `verifyByteEnvelopeArmParity`. */
-function resolveBooleanOperandArms(
-  records: readonly BooleanOperandsMintRecord[],
-  exchanges: readonly RecordedProveExchange[],
-  targetOrigin: string,
-  onCounter?: (name: string, delta?: number) => void,
-): ResolveBooleanOperandsResult {
-  const rows = records.map(rec => {
-    const trueEx =
-      exchanges.find(
-        e =>
-          e.usedHandles.includes(rec.bEqualHandle) && !e.usedHandles.includes(rec.bUnequalHandle),
-      ) ?? exchanges.find(e => e.roleTag === 'trueArm' || e.roleTag === 'true')
-    const falseEx =
-      exchanges.find(
-        e =>
-          e.usedHandles.includes(rec.bUnequalHandle) && !e.usedHandles.includes(rec.bEqualHandle),
-      ) ?? exchanges.find(e => e.roleTag === 'falseArm' || e.roleTag === 'false')
-    const baselineEx =
-      exchanges.find(e => e.roleTag === 'baseline' && (!trueEx || e.path === trueEx.path)) ??
-      exchanges.find(
-        e =>
-          e !== trueEx &&
-          e !== falseEx &&
-          (!trueEx || e.path === trueEx.path) &&
-          !e.usedHandles.includes(rec.bEqualHandle) &&
-          !e.usedHandles.includes(rec.bUnequalHandle),
-      )
-    return { rec, baselineEx, trueEx, falseEx }
-  })
-
-  const first = rows.find(r => r.trueEx && r.falseEx) ?? rows[0]!
-  if (!first.trueEx || !first.falseEx) {
-    onCounter?.('coding_prove.byte_envelope_parity_checked')
-    return {
-      ok: false,
-      failedStage: 'missing_minted_operand_handle',
-      reasonCode: 'missing_minted_operand_handle',
-      hint: 'Send trueArm carrying ops.a and ops.bEqual, and falseArm carrying ops.a and ops.bUnequal.',
-    }
-  }
-  if (!first.baselineEx) {
-    return {
-      ok: false,
-      path: first.trueEx.path,
-      failedStage: 'missing_baseline_exchange',
-      reasonCode: 'missing_baseline_exchange',
-      hint: 'Send the clean baseline request (role: "baseline") before sending trueArm and falseArm.',
-    }
-  }
-
-  const checkRow = (
-    base: RecordedProveExchange,
-    tEx: RecordedProveExchange,
-    fEx: RecordedProveExchange,
-    rec: BooleanOperandsMintRecord,
-  ) =>
-    verifyByteEnvelopeArmParity({
-      baselineReq: byteParityRequestOf(base),
-      trueReq: byteParityRequestOf(tEx),
-      falseReq: byteParityRequestOf(fEx),
-      handleSpans: {
-        trueHandles: [rec.aHandle, rec.bEqualHandle],
-        falseHandles: [rec.aHandle, rec.bUnequalHandle],
-      },
-      targetOrigin,
-      onCounter,
-    })
-
-  const p1 = checkRow(first.baselineEx, first.trueEx, first.falseEx, first.rec)
-  if (!p1.ok) {
-    return {
-      ok: false,
-      path: first.trueEx.path,
-      failedStage: p1.reasonCode,
-      reasonCode: p1.reasonCode,
-      hint: p1.detail,
-    }
-  }
-
-  const second = rows.find(r => r !== first && r.trueEx && r.falseEx)
-  let matchedSecond: MatchedBooleanOperandsRow | undefined
-  if (second?.trueEx && second.falseEx) {
-    const base2 = second.baselineEx ?? first.baselineEx
-    const p2 = checkRow(base2, second.trueEx, second.falseEx, second.rec)
-    if (!p2.ok) {
-      return {
-        ok: false,
-        path: second.trueEx.path,
-        failedStage: p2.reasonCode,
-        reasonCode: p2.reasonCode,
-        hint: p2.detail,
-      }
-    }
-    matchedSecond = {
-      rec: second.rec,
-      baselineEx: base2,
-      trueEx: second.trueEx,
-      falseEx: second.falseEx,
-    }
-  }
-
-  const inUrlOrBody = [first.rec.aHandle, first.rec.bEqualHandle].some(
-    h =>
-      first.trueEx!.rawRequestUrl.includes(h) ||
-      (first.trueEx!.rawRequestBody?.includes(h) ?? false),
-  )
-  return {
-    ok: true,
-    first: {
-      rec: first.rec,
-      baselineEx: first.baselineEx,
-      trueEx: first.trueEx,
-      falseEx: first.falseEx,
-    },
-    ...(matchedSecond ? { second: matchedSecond } : {}),
-    inUrlOrBody,
-  }
-}
-
-interface BooleanPairRecordView {
+export interface BooleanPairRecordView {
   readonly baseHandle: string
   readonly trueHandle: string
   readonly falseHandle: string
   readonly pair: HostMintedBooleanPair
 }
 
-type ResolveBooleanPairResult =
+export type ResolveBooleanPairResult =
   | {
       readonly ok: true
       readonly baselineEx: RecordedProveExchange
@@ -652,7 +544,7 @@ type ResolveBooleanPairResult =
     }
 
 /** Validate minted `booleanPair` arms (DSL-slot guard, base parity, and byte-envelope parity). */
-function resolveBooleanPairArms(
+export function resolveBooleanPairArms(
   records: readonly BooleanPairRecordView[],
   exchanges: readonly RecordedProveExchange[],
   targetOrigin: string,
@@ -751,53 +643,4 @@ function resolveBooleanPairArms(
     }
   }
   return { ok: true, baselineEx, trueEx: first.trueEx, falseEx: first.falseEx }
-}
-
-export type ResolveQueryDiffArmsResult =
-  | {
-      readonly ok: true
-      readonly baselineEx: RecordedProveExchange
-      readonly trueEx: RecordedProveExchange
-      readonly falseEx: RecordedProveExchange
-      readonly pair2TrueEx?: RecordedProveExchange | undefined
-      readonly pair2FalseEx?: RecordedProveExchange | undefined
-      readonly freshOperandReplay?: BooleanOperandsMintRecord | undefined
-    }
-  | {
-      readonly ok: false
-      readonly failedStage: string
-      readonly reasonCode: string
-      readonly hint: string
-      readonly path?: string | undefined
-    }
-
-/** Single entry for `CodingProveHost.settleQueryDifferential`: routes `booleanPair` or `booleanOperands` through byte parity. */
-export function resolveQueryDifferentialArms(
-  booleanPairs: readonly BooleanPairRecordView[],
-  booleanOperands: readonly BooleanOperandsMintRecord[],
-  exchanges: readonly RecordedProveExchange[],
-  targetOrigin: string,
-  onCounter?: (name: string, delta?: number) => void,
-): ResolveQueryDiffArmsResult {
-  const hasUsedPair = booleanPairs.some(
-    bp =>
-      exchanges.some(e => e.usedHandles.includes(bp.trueHandle)) &&
-      exchanges.some(e => e.usedHandles.includes(bp.falseHandle)),
-  )
-  if (!hasUsedPair && booleanOperands.length > 0) {
-    const resolved = resolveBooleanOperandArms(booleanOperands, exchanges, targetOrigin, onCounter)
-    if (!resolved.ok) return resolved
-    return {
-      ok: true,
-      baselineEx: resolved.first.baselineEx,
-      trueEx: resolved.first.trueEx,
-      falseEx: resolved.first.falseEx,
-      ...(resolved.second
-        ? { pair2TrueEx: resolved.second.trueEx, pair2FalseEx: resolved.second.falseEx }
-        : resolved.inUrlOrBody
-          ? { freshOperandReplay: resolved.first.rec }
-          : {}),
-    }
-  }
-  return resolveBooleanPairArms(booleanPairs, exchanges, targetOrigin, onCounter)
 }

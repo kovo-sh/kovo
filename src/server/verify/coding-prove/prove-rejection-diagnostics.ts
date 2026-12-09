@@ -250,6 +250,8 @@ const PERSONA_CHOREOGRAPHY_CODES: ReadonlySet<string> = new Set([
   'unminted_or_untrusted_canary',
   'missing_cross_tenant_probe',
   'missing_host_victim_canary',
+  'victim_canary_not_owner_sent',
+  'victim_owner_not_tenant_attributed',
   'unminted_mutation_canary',
 ])
 

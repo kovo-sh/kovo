@@ -21,6 +21,7 @@ import type {
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { RuntimeBrowserExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
+import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 
 const SESSION_CANARY = `sess_${randomBytes(12).toString('hex')}`
@@ -287,5 +288,49 @@ describe('kovo.browser bridge over the ScopedBrowser grant binder', () => {
     assert.ok(results.every(r => r.title === 'Dashboard'))
     assert.equal(stats.maxInFlight, 1)
     assert.equal(stats.closes, 4)
+  })
+
+  test('kovo.browser is wired onto the real CodingProveHost sandbox (explore + --prove), fail-closed without a port', async () => {
+    const counters = new Map<string, number>()
+    const { runtime } = harness()
+    const host = (browserPort?: typeof runtime) =>
+      createCodingProveHost({
+        runId: 'sl2-browser-wiring',
+        targetOrigin: origin,
+        personas: [{ id: 'alice', tenant: 't-a', role: 'admin', authenticated: true }],
+        send: async () => ({ status: 200, headers: {}, body: '{}' }),
+        onCounter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
+        ...(browserPort ? { browserPort } : {}),
+      })
+    const wired = host(runtime)
+    const explore = await wired.runExploreScript({
+      script: `const r = await kovo.browser.visit('alice', '/app')
+        return { title: r.title, xhr: r.exchanges.length, realm: r instanceof Object }`,
+    })
+    assert.equal(explore.ok, true, JSON.stringify(explore.error))
+    assert.deepEqual(explore.returnValue, { title: 'Dashboard', xhr: 1, realm: true })
+    assert.equal(counters.get('coding_prove.browser.visits'), 1)
+    assert.ok(!JSON.stringify(explore).includes(SESSION_CANARY))
+
+    const denied = await wired.runExploreScript({
+      script: "await kovo.browser.visit('mallory', '/app')",
+    })
+    assert.equal(denied.error?.reasonCode, 'browser_persona_denied')
+
+    const unbound = host()
+    const off = await unbound.runExploreScript({
+      script: "await kovo.browser.visit('alice', '/app')",
+    })
+    assert.equal(off.ok, false)
+    assert.equal(off.error?.reasonCode, 'browser_unavailable')
+    assert.equal(counters.get('coding_prove.browser.unavailable'), 1)
+
+    const prove = await unbound.runProofScript({
+      oracle: 'tenancy_canary',
+      script: "await kovo.browser.session('alice', '/app', [{ kind: 'click', selector: '#go' }])",
+    })
+    assert.equal(prove.confirmed, false)
+    assert.equal(prove.reasonCode, 'sandbox_api_misuse')
+    assert.match(prove.hint ?? '', /^browser_unavailable:/)
   })
 })

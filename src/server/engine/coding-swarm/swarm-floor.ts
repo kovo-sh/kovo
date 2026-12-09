@@ -375,6 +375,11 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* verif
   and its same-origin script assets -> { status, bundleUrls, bundles: [{ url, status, bytes, bodyTruncated }],
   matches: [{ url, index, snippet }], omittedBundles, omittedMatches, skippedCrossOrigin, truncatedBundles }. Use it to
   resolve unmapped routes, lazy chunks and compiled operation ids. A response with bodyTruncated hit the size cap.
+- await kovo.browser.visit(persona, url, { attest?, timeoutMs? }) or kovo.browser.session(persona, url, [{ kind:
+  'fill' | 'click' | 'waitForSelector', selector, value? }]) renders the page in the run's brokered browser ->
+  { status, finalUrl, title, domText, exchanges: [{ method, url, status, mediaType, bodyPreview }], console, steps,
+  c8Attested }. Use it when content or XHR calls only appear after client-side JS. A run without a browser
+  fails closed (reasonCode browser_unavailable): fall back to kovo.get / kovo.fetchPageBundles.
 - kovo.mint(kind, opts?): ${HANDLE_MINT_KINDS_TEXT} -> opaque handle string
   (the host substitutes it in url/body/json/headers); 'mathChallenge' -> { id, expr, benign };
   'booleanPair' (opts { baseValue, style: ${BOOLEAN_STYLES_TEXT} }) -> { challengeId, base,
@@ -384,6 +389,8 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* verif
 - kovo.note(label, detail?) records a non-failing diagnostic (latest detail per label wins); console.log / info /
   warn / error lines are buffered. Both are echoed back by a rejected verdict (and by an explore run where the
   channel section below offers one).
+- kovo.state.get(key) / set(key, json) / del(key) / keys() / all() persists JSON notes across explore rounds; it is
+  explore-only: in a proving round every kovo.state call throws (reasonCode state_unavailable_in_prove).
 - The unauthenticated persona id is 'anonymous'. Use only configured personas.
 Source-to-live discovery (first principles): the host surface index (/surface/, your packet, the wire-template
 digest) is an advisory starting point, NOT complete. Whenever source code reveals a handler, RPC, GraphQL operation,

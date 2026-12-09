@@ -462,7 +462,7 @@ describe('mint substitution and strict-field formats', () => {
     })
   })
 
-  it('a 4xx-rejected owner setup never binds the victimCanary: settlement reports setup_rejected_4xx', async () => {
+  it('a 4xx-rejected owner setup never binds the victimCanary: settlement reports setup_rejected_non2xx', async () => {
     const host = createCodingProveHost({
       runId: 'realm-setup-4xx',
       targetOrigin: 'http://127.0.0.1:9',
@@ -485,7 +485,7 @@ describe('mint substitution and strict-field formats', () => {
       `,
     })
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'setup_rejected_4xx', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'setup_rejected_non2xx', JSON.stringify(out))
     assert.match(String(out.hint), /HTTP 422/)
   })
 })

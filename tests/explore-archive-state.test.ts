@@ -12,7 +12,7 @@
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -30,6 +30,7 @@ import {
   type ProveExploreExchange,
   runExploreRound,
 } from '../src/server/verify/coding-prove/prove-explore.ts'
+import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { openVmRejectionScope } from '../src/server/verify/coding-prove/vm-rejection-scope.ts'
 
 const AUTH_SENTINEL = 'tok-sentinel-auth-5f0c9a7e31d4'
@@ -154,7 +155,10 @@ describe('explore exchange archive', () => {
     assert.equal(a.bodyDigest, digest)
     const at = bodyBuf.indexOf(MARKER)
     assert.ok(at > 100_000, `marker at ${at}`)
-    assert.equal(statSync(join(exDir, 'r1-e1.body')).mode & 0o777, 0o640)
+    // The sandboxed worker (a different uid) reads the archive back: world-readable file, traversable dirs.
+    assert.equal(statSync(join(exDir, 'r1-e1.body')).mode & 0o777, 0o644)
+    assert.equal(statSync(join(exDir, 'r1-e1.meta.json')).mode & 0o777, 0o644)
+    assert.equal(statSync(exDir).mode & 0o777, 0o755)
 
     const metaText = readFileSync(join(exDir, 'r1-e1.meta.json'), 'utf8')
     const meta = JSON.parse(metaText) as Record<string, unknown>
@@ -247,16 +251,106 @@ describe('explore-only kovo.state', () => {
     assert.deepEqual(s.get('k'), { v: 'id=kovo_exp_h1' })
   })
 
-  test('prove rounds fail closed on any access (state_unavailable_in_prove)', () => {
+  test('prove rounds fail closed on every operation (state_unavailable_in_prove)', () => {
     for (const round of [1, 2] as const) {
       const s = createProveDisabledState(round)
       const refused = (e: unknown) =>
         e instanceof ExploreStateError && e.reasonCode === 'state_unavailable_in_prove'
       assert.throws(() => s.get('k'), refused)
       assert.throws(() => s.set('k', 1), refused)
+      assert.throws(() => s.del('k'), refused)
       assert.throws(() => s.keys(), refused)
-      assert.throws(() => 'get' in s, refused)
-      assert.throws(() => Object.keys(s), refused)
+      assert.throws(() => s.all(), refused)
+      assert.ok(Object.isFrozen(s))
     }
+  })
+
+  test('values read back are built inside the VM realm, never with the host Object.prototype', async () => {
+    const dir = scratch()
+    const counters = new Map<string, number>()
+    await runExploreRound(
+      { script: "kovo.state.set('k', { a: [1] }); 1" },
+      openRound(),
+      deps(counters, { scratchDir: dir, runTag: 'v1' }),
+    )
+    const out = await runExploreRound(
+      {
+        script: `const v = kovo.state.get('k'); const ks = kovo.state.keys();
+          return ({ obj: v instanceof Object, arr: v.a instanceof Array, keys: ks instanceof Array,
+             all: kovo.state.all() instanceof Object })`,
+      },
+      openRound(),
+      deps(counters, { scratchDir: dir, runTag: 'v2' }),
+    )
+    assert.equal(out.ok, true, JSON.stringify(out.error))
+    assert.deepEqual(out.returnValue, { obj: true, arr: true, keys: true, all: true })
+  })
+})
+
+describe('kovo.state through the real CodingProveHost', () => {
+  const host = () =>
+    createCodingProveHost({
+      runId: 'sl2-explore-state',
+      targetOrigin: 'http://127.0.0.1:9',
+      personas: [{ id: 'alice', tenant: 't-a', role: 'admin', authenticated: true }],
+      send: async () => ({
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      }),
+    })
+
+  test('explore rounds persist kovo.state; --prove rounds refuse it with a typed reason', async () => {
+    const dir = scratch()
+    const h = host()
+    const first = await h.runExploreScript({
+      script: "kovo.state.set('cursor', { page: 3 }); return kovo.round",
+      archive: { scratchDir: dir },
+    })
+    assert.equal(first.ok, true, JSON.stringify(first.error))
+    assert.equal(first.returnValue, 0)
+    const second = await h.runExploreScript({
+      script:
+        "const c = kovo.state.get('cursor')\nreturn { c, realm: c instanceof Object, keys: kovo.state.keys() }",
+      archive: { scratchDir: dir },
+    })
+    assert.equal(second.ok, true, JSON.stringify(second.error))
+    assert.deepEqual(second.returnValue, { c: { page: 3 }, realm: true, keys: ['cursor'] })
+
+    // Without a host-bound scratch dir there is no state to bind.
+    const none = await h.runExploreScript({ script: 'typeof kovo.state' })
+    assert.equal(none.returnValue, 'undefined')
+
+    const corrupt = scratch()
+    writeFileSync(join(corrupt, 'state.json'), 'not json')
+    const bad = await h.runExploreScript({
+      script: "kovo.state.get('k')",
+      archive: { scratchDir: corrupt },
+    })
+    assert.equal(bad.ok, false)
+    assert.equal(bad.error?.reasonCode, 'state_corrupt')
+
+    const prove = await h.runProofScript({
+      oracle: 'tenancy_canary',
+      script: "kovo.state.get('cursor')",
+    })
+    assert.equal(prove.confirmed, false)
+    assert.equal(prove.reasonCode, 'state_unavailable_in_prove', JSON.stringify(prove))
+  })
+
+  test('explore exchanges archive under the host scratch dir with worker-readable modes', async () => {
+    const dir = scratch()
+    const out = await host().runExploreScript({
+      script: "(await kovo.get('alice', '/api/health')).status",
+      archive: { scratchDir: dir },
+    })
+    assert.equal(out.ok, true, JSON.stringify(out.error))
+    const ref = (out.exchanges[0] as ProveExploreExchange).archive
+    assert.ok(ref, 'archived')
+    const exDir = join(dir, 'exchanges')
+    const [body] = readdirSync(exDir).filter(f => f.endsWith('.body'))
+    assert.ok(body)
+    assert.equal(statSync(join(exDir, body)).mode & 0o777, 0o644)
+    assert.equal(statSync(exDir).mode & 0o777, 0o755)
   })
 })

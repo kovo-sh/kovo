@@ -209,6 +209,8 @@ export function createSeamKernelPort(
     onCounter: (name, delta) => st.bump(name, delta),
     onRejected,
     ...(wsTransport ? { sendWebsocket: wsTransport } : {}),
+    // `kovo.browser`: the run's ONE broker-proxied `ScopedBrowser` (absent => every call fails closed).
+    ...(st.seam.browser ? { browserPort: st.seam.browser } : {}),
     // No host-side `onOutcome`: the coverage tap fires on the FINAL verdict, after `FindingSink` re-settlement.
   })
   return {

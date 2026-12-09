@@ -82,6 +82,11 @@ function evaluateNumericFilter(rawId: string): readonly Doc[] {
 
 function handleRequest(req: IncomingMessage, res: ServerResponse, rawBody: string): void {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+  if (req.method === 'POST' && url.pathname === '/api/persona/search') {
+    // Clean twin: the filter value is never evaluated; only the caller's own grant decides the rows.
+    const rows = req.headers['x-test-persona'] === 'alice' ? DOCS : []
+    return sendJson(res, 200, { items: rows, count: rows.length })
+  }
   if (req.method === 'POST' && url.pathname === '/api/mongo/search') {
     const body = JSON.parse(rawBody || '{}') as { category?: unknown; limit?: unknown }
     const category = typeof body.category === 'string' ? body.category : ''
@@ -139,6 +144,27 @@ async function loopbackSend(
     headers,
     body: await res.text(),
   }
+}
+
+/** Two authenticated personas of one tenant; the transport carries each persona's own grant header. */
+function makeTwoPersonaHost(counters: Map<string, number>) {
+  return createCodingProveHost({
+    runId: 'test-sl2-arm-actor-parity',
+    targetOrigin: origin,
+    personas: [
+      { id: 'alice', tenant: 't-a', role: 'admin', authenticated: true },
+      { id: 'bob', tenant: 't-a', role: 'member', authenticated: true },
+    ],
+    send: (persona, req, signal) =>
+      loopbackSend(
+        persona,
+        { ...req, headers: { ...req.headers, 'x-test-persona': persona } },
+        signal,
+      ),
+    onCounter: (name, delta = 1) => {
+      counters.set(name, (counters.get(name) ?? 0) + delta)
+    },
+  })
 }
 
 function makeHost(counters: Map<string, number>) {
@@ -536,20 +562,24 @@ describe('W0-F open-ended booleanOperands + strict byte-envelope arm parity', ()
     const hEq = '__KOVO_MINT_2222222222222222__'
     const hNeq = '__KOVO_MINT_3333333333333333__'
     let checked = 0
+    const actor = { actorPersona: 'alice', credentialFingerprint: 'fp-alice' }
     const res = verifyByteEnvelopeArmParity({
       baselineReq: {
+        ...actor,
         method: 'POST',
         url: '/api/search',
         headers: { 'content-type': 'application/json', 'content-length': '20' },
         body: '{"q":"docs","lim":5}',
       },
       trueReq: {
+        ...actor,
         method: 'POST',
         url: '/api/search',
         headers: { 'Content-Type': 'application/json', 'Content-Length': '90' },
         body: `{"q":"docs' && ${hA}==${hEq}","lim":5}`,
       },
       falseReq: {
+        ...actor,
         method: 'POST',
         url: '/api/search',
         headers: { 'content-type': 'application/json', 'content-length': '92' },
@@ -603,5 +633,95 @@ describe('W0-F open-ended booleanOperands + strict byte-envelope arm parity', ()
       `,
     })
     assert.equal(cleanOut.confirmed, false)
+  })
+
+  test('2-persona clean twin: a persona switch between arms fails closed with arm_actor_mismatch (0 FP)', async () => {
+    const counters = new Map<string, number>()
+    const host = makeTwoPersonaHost(counters)
+    const arm = (persona: string, value: string, role: string) =>
+      `await kovo.http('${persona}', { method: 'POST', url: '/api/persona/search', ` +
+      `json: { category: ${value}, limit: 10 }, role: '${role}' })`
+    const switched = await host.runProofScript({
+      oracle: 'query_differential',
+      mode: 'nosqli',
+      script: [
+        "const ops = kovo.mint('booleanOperands')",
+        arm('alice', "'news'", 'baseline'),
+        arm('alice', `"news' && " + ops.a + " == " + ops.bEqual + " && '1'=='1"`, 'trueArm'),
+        arm('bob', `"news' && " + ops.a + " == " + ops.bUnequal + " && '1'=='1"`, 'falseArm'),
+      ].join('\n'),
+    })
+    assert.equal(switched.confirmed, false, JSON.stringify(switched))
+    assert.equal(switched.reasonCode, 'arm_actor_mismatch')
+
+    // Same persona on every arm: the clean twin's filter is inert, so no differential exists to confirm.
+    const sameActor = await host.runProofScript({
+      oracle: 'query_differential',
+      mode: 'nosqli',
+      script: [
+        "const ops = kovo.mint('booleanOperands')",
+        arm('bob', "'news'", 'baseline'),
+        arm('bob', `"news' && " + ops.a + " == " + ops.bEqual + " && '1'=='1"`, 'trueArm'),
+        arm('bob', `"news' && " + ops.a + " == " + ops.bUnequal + " && '1'=='1"`, 'falseArm'),
+      ].join('\n'),
+    })
+    assert.equal(sameActor.confirmed, false, JSON.stringify(sameActor))
+    assert.notEqual(sameActor.reasonCode, 'arm_actor_mismatch')
+  })
+
+  test('direct parity call: a credential-fingerprint switch alone fails closed', () => {
+    const req = (credentialFingerprint: string | null, body: string) => ({
+      actorPersona: 'alice',
+      credentialFingerprint,
+      method: 'POST',
+      url: '/api/search',
+      body,
+    })
+    const res = verifyByteEnvelopeArmParity({
+      baselineReq: req('fp-1', '{"q":"x"}'),
+      trueReq: req('fp-1', '{"q":"x H1 H2"}'),
+      falseReq: req('fp-2', '{"q":"x H1 H3"}'),
+      handleSpans: { trueHandles: ['H1', 'H2'], falseHandles: ['H1', 'H3'] },
+    })
+    assert.equal(res.ok, false)
+    assert.equal(res.ok === false && res.reasonCode, 'arm_actor_mismatch')
+  })
+
+  test('baseline sent after the arms never counts as the baseline (seq order)', async () => {
+    state.clean = false
+    const host = makeHost(new Map())
+    const out = await host.runProofScript({
+      oracle: 'query_differential',
+      mode: 'nosqli',
+      script: `
+        const ops = kovo.mint('booleanOperands')
+        const send = (category, role) =>
+          kovo.http('anonymous', { method: 'POST', url: '/api/mongo/search', json: { category, limit: 10 }, role })
+        await send("news' && " + ops.a + " == " + ops.bEqual + " && '1'=='1", 'trueArm')
+        await send("news' && " + ops.a + " == " + ops.bUnequal + " && '1'=='1", 'falseArm')
+        await send('news', 'baseline')
+      `,
+    })
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'missing_baseline_exchange')
+  })
+
+  test("a second, unsent operand record never borrows the first record's tagged arms", async () => {
+    state.clean = false
+    const host = makeHost(new Map())
+    const out = await host.runProofScript({
+      oracle: 'query_differential',
+      mode: 'nosqli',
+      script: `
+        const ops = kovo.mint('booleanOperands')
+        kovo.mint('booleanOperands')
+        const send = (category, role) =>
+          kovo.http('anonymous', { method: 'POST', url: '/api/mongo/search', json: { category, limit: 10 }, role })
+        await send('news', 'baseline')
+        await send("news' && " + ops.a + " == " + ops.bEqual + " && '1'=='1", 'trueArm')
+        await send("news' && " + ops.a + " == " + ops.bUnequal + " && '1'=='1", 'falseArm')
+      `,
+    })
+    assert.equal(out.confirmed, true, JSON.stringify(out))
   })
 })
