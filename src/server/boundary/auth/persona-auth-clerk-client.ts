@@ -11,7 +11,7 @@ import {
   rejectUnexpectedRedirect,
   sanitizeErrorText,
 } from './persona-auth-tokens.ts'
-import { extractSetCookies } from './persona-auth-cookies.ts'
+import { extractSetCookies, setCookieValue } from './persona-auth-cookies.ts'
 import {
   clerkFapiAllowlist,
   isClerkCredentialHost,
@@ -153,8 +153,8 @@ export async function clerkClientCookieLoginStrategy(
     )
   }
 
-  const rotatedCookies = extractSetCookies(res.headers)
-  const effectiveClientCookie = rotatedCookies.get('__client') || initialClientCookie
+  const rotatedClient = setCookieValue(extractSetCookies(res.headers, clientTarget.url), '__client')
+  const effectiveClientCookie = rotatedClient || initialClientCookie
   const { mintFreshToken } = createClerkTokenMinter(deps, {
     persona,
     fapiOrigin,

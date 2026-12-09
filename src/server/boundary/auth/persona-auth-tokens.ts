@@ -8,7 +8,7 @@ import type { MintedPersonaSession, ResolvedPersona } from '../custody/vault.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import type { PersonaAuthStrategyDeps } from './persona-auth-types.ts'
 import { createHmac } from 'node:crypto'
-import { extractSetCookies } from './persona-auth-cookies.ts'
+import { extractSetCookies, setCookieValue } from './persona-auth-cookies.ts'
 import { redact } from '../../redact.ts'
 
 export const CAPTCHA_PATTERN =
@@ -304,8 +304,10 @@ export function createClerkTokenMinter(
             'Clerk token refresh returned non-JSON response.',
           )
         }
-        const rotatedCookies = extractSetCookies(tokRes.headers)
-        const rotatedClient = rotatedCookies.get('__client')
+        const rotatedClient = setCookieValue(
+          extractSetCookies(tokRes.headers, tokenTarget.url),
+          '__client',
+        )
         const previousClientCookie = clientCookie
         if (rotatedClient) clientCookie = rotatedClient
 

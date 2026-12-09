@@ -1,29 +1,20 @@
-import { isPublicSuffixHost } from '../../public-suffix.ts'
 import { extractScrubbableCookieMapNeedles } from '../custody/vault.ts'
 import type {
   MintedPersonaSession,
   PersonaCookieRecord,
   PersonaCredentialBundle,
 } from '../custody/vault.ts'
-import { cookiesToHeader } from './persona-auth-cookies.ts'
+import { cookiesToHeader, readSetCookieRecords } from './persona-auth-cookies.ts'
 import { decodeJwtPayload, extractBearerToken, getJsonPath } from './persona-auth-tokens.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
-import { mergeBundleCookies, parseSetCookieLine } from './persona-cookie-jar.ts'
+import { mergeBundleCookies } from './persona-cookie-jar.ts'
+import { selectLoginToken, discoverLoginTokenCandidates } from './persona-token-discovery.ts'
 
-export function readJsonLoginCookies(headers: Headers, url: URL): PersonaCookieRecord[] {
-  const cookies: PersonaCookieRecord[] = []
-  for (const line of headers.getSetCookie()) {
-    const cookie = parseSetCookieLine(line, url)
-    if (!cookie || (cookie.secure && url.protocol !== 'https:')) continue
-    if (
-      cookie.domain !== url.hostname &&
-      (!url.hostname.endsWith(`.${cookie.domain}`) || isPublicSuffixHost(cookie.domain))
-    )
-      continue
-    cookies.push(cookie)
-  }
-  return cookies
-}
+/** Allowlist-bound replay of a GET on the probe target; `cookies` (when set) is scoped to that target by the caller. */
+export type JsonLoginReplayProbe = (
+  bearer: string | null,
+  cookies: PersonaCredentialBundle | undefined,
+) => Promise<{ status: number; body: string } | null>
 
 export function buildJsonBearerSession(
   token: string,
@@ -44,25 +35,32 @@ export function buildJsonBearerSession(
   }
 }
 
-const STANDARD_TOKEN_PATHS = [
-  'access_token',
-  'token',
-  'accessToken',
-  'session.token',
-  'session.access_token',
-  'session.accessToken',
-  'data.token',
-  'data.access_token',
-  'data.accessToken',
-]
+export interface JsonLoginSessionInputs {
+  readonly loginUrl: URL
+  readonly csrfCookies: readonly PersonaCookieRecord[]
+  readonly tokenJsonPath: string | undefined
+  readonly refreshToken: string | null
+  /** Submitted secrets that must never be mistaken for a minted credential. */
+  readonly submittedSecrets: readonly string[]
+  /** Allowlist-bound replay probe deciding between ambiguous token candidates. */
+  readonly probe: JsonLoginReplayProbe | null
+}
 
-function readLoginToken(
+/** Minted JSON-login session plus the body path its bearer came from (drives refresh-response parsing). */
+export interface JsonLoginSessionResult {
+  readonly session: MintedPersonaSession
+  readonly tokenPath: string | null
+}
+
+async function readLoginToken(
   res: Response,
   body: unknown,
-  tokenJsonPath: string | undefined,
-): string | null {
+  inputs: JsonLoginSessionInputs,
+  bundle: PersonaCredentialBundle | undefined,
+): Promise<{ token: string; path: string | null } | null> {
   const headerToken = extractBearerToken(res.headers.get('authorization'))
-  if (headerToken) return headerToken
+  if (headerToken) return { token: headerToken, path: null }
+  const { tokenJsonPath } = inputs
   if (tokenJsonPath && body) {
     const token = getJsonPath(body, tokenJsonPath)
     if (!token) {
@@ -71,39 +69,59 @@ function readLoginToken(
         `JSON login succeeded (${res.status}) but tokenJsonPath "${tokenJsonPath}" was not found in response.`,
       )
     }
-    return token
+    return { token, path: tokenJsonPath }
   }
-  for (const path of STANDARD_TOKEN_PATHS) {
-    const token = getJsonPath(body, path)
-    if (token) return token
+  const exclude = [
+    ...inputs.submittedSecrets,
+    ...(inputs.refreshToken ? [inputs.refreshToken] : []),
+  ]
+  const discovery = discoverLoginTokenCandidates(body, exclude)
+  const hasCookieSession = Boolean(bundle?.cookies?.length)
+  const { probe } = inputs
+  const replay =
+    probe &&
+    ((bearer: string | null, withSession: boolean) =>
+      probe(bearer, withSession ? bundle : undefined))
+  const selection = await selectLoginToken(discovery, { hasCookieSession, probe: replay })
+  if (selection.token) return { token: selection.token.value, path: selection.token.path }
+  if (selection.verdict !== 'none' && !hasCookieSession) {
+    throw new PersonaAuthError(
+      'AUTH_FAILED',
+      `JSON login returned HTTP ${res.status} with ${discovery.candidates.length} credential-shaped fields ` +
+        `but none could be confirmed (${selection.reason}). Specify tokenJsonPath or verifyPath.`,
+    )
   }
   return null
 }
 
-export function assembleJsonLoginSession(
+export async function assembleJsonLoginSession(
   res: Response,
   body: unknown,
-  loginUrl: URL,
-  csrfCookies: readonly PersonaCookieRecord[],
-  tokenJsonPath: string | undefined,
-  refreshToken: string | null,
-): MintedPersonaSession {
-  const token = readLoginToken(res, body, tokenJsonPath)
-  const loginCookies = readJsonLoginCookies(res.headers, loginUrl)
+  inputs: JsonLoginSessionInputs,
+): Promise<JsonLoginSessionResult> {
+  const loginCookies = readSetCookieRecords(res.headers, inputs.loginUrl)
   // Prefetch cookies accompany a session cookie minted by login. They cannot establish a session on their own.
   const bundle = mergeBundleCookies(undefined, loginCookies)?.cookies?.length
-    ? mergeBundleCookies(undefined, [...csrfCookies, ...loginCookies])
+    ? mergeBundleCookies(undefined, [...inputs.csrfCookies, ...loginCookies])
     : undefined
   const cookies = new Map((bundle?.cookies ?? []).map(({ name, value }) => [name, value]))
   const scrubTokens = extractScrubbableCookieMapNeedles(cookies)
-  if (token) return buildJsonBearerSession(token, refreshToken, scrubTokens, bundle)
-  if (cookies.size) {
-    return {
+  const found = await readLoginToken(res, body, inputs, bundle)
+  if (found) {
+    const session = buildJsonBearerSession(found.token, inputs.refreshToken, scrubTokens, bundle)
+    return { session, tokenPath: found.path }
+  }
+  if (bundle && cookies.size) {
+    // Keep the scoped jar (domain/path/Secure/expiry) so `frameForSessionOrigin` never widens a
+    // login-host cookie to every allowlisted origin; `value` stays as the flat legacy view.
+    const session: MintedPersonaSession = {
       headerType: 'cookie',
       value: cookiesToHeader(cookies),
       adapterUsed: 'json',
       scrubTokens,
+      bundle,
     }
+    return { session, tokenPath: null }
   }
   throw new PersonaAuthError(
     'AUTH_FAILED',

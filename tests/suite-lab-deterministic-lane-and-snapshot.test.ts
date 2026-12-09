@@ -1314,7 +1314,7 @@ describe('credential scope and form-login guards', () => {
       req.on('end', () => {
         requests.push({ url: req.url, host: req.headers.host, body })
         res.writeHead(200, { 'content-type': 'application/json' })
-        res.end(JSON.stringify({ access_token: 'opaque-session-token-value', expires_in: 3600 }))
+        res.end(JSON.stringify({ access_token: 'opaque4Hs8Vd2Qy6Jm9Tc3Rb7', expires_in: 3600 }))
       })
     })
     server.listen(0, '127.0.0.1')
@@ -1487,7 +1487,7 @@ describe('credential scope and form-login guards', () => {
       loginUrl: `${targetOrigin}/api/login`,
     })
     const manager = new PersonaAuthManager({
-      fetchImpl: async () => new Response(JSON.stringify({ access_token: 'opaque-normal-token' }), {
+      fetchImpl: async () => new Response(JSON.stringify({ access_token: 'opaque5Np3Wk8Gx2Lf6Zr9Ds4' }), {
         status: 200,
         headers: { 'content-type': 'application/json' },
       }),

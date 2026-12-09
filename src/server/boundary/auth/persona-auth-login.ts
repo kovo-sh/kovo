@@ -33,6 +33,7 @@ import {
   buildImportedBundle,
   captureStorageSnapshot,
   extractSetCookies,
+  setCookieValue,
   isOriginInScope,
   personaCookieRecords,
 } from './persona-auth-cookies.ts'
@@ -271,8 +272,8 @@ export async function clerkLoginStrategy(
     )
   }
 
-  const cookies = extractSetCookies(res.headers)
-  const clientCookie = cookies.get('__client') ?? ''
+  const cookies = extractSetCookies(res.headers, signInTarget.url)
+  const clientCookie = setCookieValue(cookies, '__client') ?? ''
   const authHeaderToken = res.headers.get('authorization') ?? ''
 
   const clientObj =
@@ -300,7 +301,7 @@ export async function clerkLoginStrategy(
     (typeof lastActiveToken?.jwt === 'string' && lastActiveToken.jwt) ||
     (typeof createdToken?.jwt === 'string' && createdToken.jwt) ||
     (typeof body.jwt === 'string' && body.jwt) ||
-    cookies.get('__session') ||
+    setCookieValue(cookies, '__session') ||
     ''
 
   const { mintFreshToken, getClientCookie } = createClerkTokenMinter(deps, {

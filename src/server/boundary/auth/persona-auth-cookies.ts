@@ -13,7 +13,8 @@ import type {
 } from '../custody/vault.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import type { PlaywrightFormCookie, PlaywrightFormPage } from './persona-auth-types.ts'
-import { normalizeHostname, registrableDomain } from '../../public-suffix.ts'
+import { isPublicSuffixHost, normalizeHostname, registrableDomain } from '../../public-suffix.ts'
+import { mergeBundleCookies, parseSetCookieLine } from './persona-cookie-jar.ts'
 
 /**
  * Registrable-domain scoping is backed by the vendored Public Suffix List
@@ -101,32 +102,47 @@ export function isExactAllowlistedOrigin(origin: string, allowlist: readonly str
   })
 }
 
-export function extractSetCookies(headers: Headers): Map<string, string> {
-  const map = new Map<string, string>()
-  const anyHeaders = headers as Headers & { getSetCookie?: () => string[] }
-  let lines: string[] = []
-  if (typeof anyHeaders.getSetCookie === 'function') {
-    lines = anyHeaders.getSetCookie()
+function setCookieLines(headers: Headers): string[] {
+  const lines = typeof headers.getSetCookie === 'function' ? headers.getSetCookie() : []
+  if (lines.length) return lines
+  // Split a combined Set-Cookie header while preserving `Expires=Day, DD Mon YYYY` commas.
+  return headers.get('set-cookie')?.split(/,(?=\s*[^;=,\s]+=)/g) ?? []
+}
+
+/**
+ * Every `Set-Cookie` record a response at `url` may legitimately set, parsed by the shared
+ * `parseSetCookieLine` jar codec: deletions (`name=`, `Max-Age<=0`, past `Expires`) stay tombstones so
+ * `mergeBundleCookies` removes the jarred match, same-name cookies on distinct paths stay distinct, and
+ * `Secure` cookies over plain HTTP or foreign/public-suffix `Domain=` attributes are rejected (RFC 6265 §5.3).
+ */
+export function readSetCookieRecords(headers: Headers, url: URL): PersonaCookieRecord[] {
+  const host = url.hostname.toLowerCase()
+  const records: PersonaCookieRecord[] = []
+  for (const line of setCookieLines(headers)) {
+    const cookie = parseSetCookieLine(line, url)
+    if (!cookie || (cookie.secure && url.protocol !== 'https:')) continue
+    if (
+      cookie.domain !== host &&
+      (!host.endsWith(`.${cookie.domain}`) || isPublicSuffixHost(cookie.domain))
+    )
+      continue
+    records.push(cookie)
   }
-  if (!lines.length) {
-    const combined = headers.get('set-cookie')
-    if (combined) {
-      // Split Set-Cookie headers while preserving Expires=Day, DD Mon YYYY commas
-      lines = combined.split(/,(?=\s*[^;=,\s]+=)/g)
-    }
-  }
-  for (const line of lines) {
-    const first = line.split(';')[0]?.trim()
-    if (!first) continue
-    const eq = first.indexOf('=')
-    if (eq <= 0) continue
-    const name = first.slice(0, eq).trim()
-    const value = first.slice(eq + 1).trim()
-    // Skip deleted/cleared cookies
-    if (!value || /;\s*max-age\s*=\s*0\b/i.test(line)) continue
-    map.set(name, value)
-  }
-  return map
+  return records
+}
+
+/** Live (non-deleted) cookies a response at `url` sets, keyed by name/domain/path rather than collapsed by name. */
+export function extractSetCookies(headers: Headers, url: URL): PersonaCookieRecord[] {
+  return mergeBundleCookies(undefined, readSetCookieRecords(headers, url))?.cookies ?? []
+}
+
+/** Value of the live `name` cookie scoped closest to the root path (`/` beats `/api`). */
+export function setCookieValue(
+  cookies: readonly PersonaCookieRecord[],
+  name: string,
+): string | undefined {
+  const matches = cookies.filter(cookie => cookie.name === name)
+  return matches.sort((a, b) => a.path.length - b.path.length)[0]?.value
 }
 
 export function cookiesToHeader(cookies: ReadonlyMap<string, string>): string {

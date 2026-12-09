@@ -10,3 +10,14 @@ export const PERSONA_SESSION_KEEPER_LIMITS = Object.freeze({
   minSoftRefreshIntervalMs: 5_000,
   consecutiveFailureThreshold: 3,
 })
+
+/**
+ * Generic login-response credential discovery. The JSON walk and replay ladder are bounded so a hostile
+ * login body cannot amplify into unbounded traversal or credential-bearing probes; exceeding either bound
+ * reports `truncated` and fails closed unless a replay already confirmed a candidate.
+ */
+export const PERSONA_TOKEN_DISCOVERY_BUDGET = Object.freeze({
+  maxDepth: 12,
+  maxNodes: 4_096,
+  maxReplayCandidates: 8,
+})
