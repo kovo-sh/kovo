@@ -17,7 +17,32 @@
  * `node -e`) are opaque, and the census is deduplicated by process group.
  */
 
-import { NEAR_TIE_RATIO, computeHeadroom, selectNodeForProfile } from './pool-headroom.mjs'
+/** Probed node state (pool-scheduler probeLocal / probeRemote); only the fields read here are typed. */
+export type PoolNode = { name: string; benchmarkProcs?: number | null; [field: string]: unknown }
+/** In-flight fold of one node (pool-headroom leaseInflight). */
+export type Inflight = { cores: number; ramGb: number; jobs: number }
+type Headroom = { usableCores: number; usableRamGb: number; effectiveFreeRatio: number }
+type Decision = {
+  action: 'place' | 'wait'
+  node?: string
+  rejected?: unknown[]
+  [field: string]: unknown
+}
+type HeadroomLib = {
+  NEAR_TIE_RATIO: number
+  computeHeadroom: (node: PoolNode, inflight?: Inflight) => Headroom
+  selectNodeForProfile: (
+    nodes: PoolNode[],
+    prof: object,
+    inflightByNode: Record<string, Inflight>,
+    opts: Record<string, unknown>,
+  ) => Decision
+}
+// pool-headroom.mjs ships no typings (tsconfig has no allowJs): load it through a typed dynamic import.
+const HEADROOM_LIB = new URL('./pool-headroom.mjs', import.meta.url).href
+const { NEAR_TIE_RATIO, computeHeadroom, selectNodeForProfile } = (await import(
+  HEADROOM_LIB
+)) as HeadroomLib
 
 /** Benchmark harness programs (script basename, suffix stripped) that saturate a node for their whole run. */
 export const BENCHMARK_PROGRAMS = Object.freeze(['arena-race', 'experiment-smoke'])
@@ -33,13 +58,13 @@ const INLINE_FLAG_RE = /^(?:-[A-Za-z]*c[A-Za-z]*|-e|-p|--eval|--print)$/
 const VALUE_FLAG_RE = /^(?:-r|--require|--import|--loader|--experimental-loader)$/
 const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/
 const STRUCTURED_LINE_RE = /^(\d+)\s+([A-Za-z<+]+)\s+(?:(\d+)\s+)?(\S.*)$/
-const programName = tok =>
+const programName = (tok: string) =>
   String(tok)
     .replace(/.*\//, '')
     .replace(/\.(?:sh|mjs|cjs|js|ts)$/, '')
 
 /** True when one whitespace-split `ps` args vector runs a BENCHMARK_PROGRAMS script (possibly via launchers). */
-export function isBenchmarkArgs(tokens) {
+export function isBenchmarkArgs(tokens: string[]): boolean {
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i]
     if (t.startsWith('-')) {
@@ -56,8 +81,8 @@ export function isBenchmarkArgs(tokens) {
 }
 
 /** Benchmark process groups in `ps -eo pgid=,stat=,etimes=,args=` output (zombie/stopped and probe lines skipped). */
-export function countBenchmarkProcesses(psText) {
-  const groups = new Set()
+export function countBenchmarkProcesses(psText: string): number {
+  const groups = new Set<string>()
   String(psText)
     .split('\n')
     .forEach((raw, idx) => {
@@ -71,7 +96,7 @@ export function countBenchmarkProcesses(psText) {
   return groups.size
 }
 
-const awkStr = v => `"${v}"`
+const awkStr = (v: string) => `"${v}"`
 /** POSIX awk port of countBenchmarkProcesses (prints the group count). Exported for hermetic parity tests. */
 export const REMOTE_BENCH_PROC_AWK = [
   `BEGIN{${BENCHMARK_PROGRAMS.map(p => `B[${awkStr(p)}]=1`).join(';')}}`,
@@ -90,19 +115,29 @@ export const REMOTE_BENCH_PROC_AWK = [
 ].join('\n')
 
 /** Parse the remote benchmark-count field: a non-negative integer, else null (unknown: never penalized). */
-export function parseBenchmarkField(value) {
+export function parseBenchmarkField(value: number): number | null {
   return Number.isInteger(value) && value >= 0 ? value : null
 }
 
 /** Rank penalty (headroom ratio) of `node` for `jobKind` given its live in-flight fold `{ jobs }`. */
-export function placementRankPenalty(node, jobKind, inflight) {
+export function placementRankPenalty(
+  node: PoolNode,
+  jobKind: unknown,
+  inflight: Inflight | undefined,
+): number {
   const leases = Number(inflight?.jobs) || 0
-  const bench = BENCHMARK_AVERSE_KINDS.includes(jobKind) ? Number(node?.benchmarkProcs) || 0 : 0
+  const bench = BENCHMARK_AVERSE_KINDS.some(k => k === jobKind)
+    ? Number(node?.benchmarkProcs) || 0
+    : 0
   return leases * LEASE_SPREAD_PENALTY + bench * BENCHMARK_HEADROOM_PENALTY
 }
 
 /** In-flight fold that lowers both CPU and RAM headroom ratios of `node` by `ratio` (rank pass only). */
-function penalizedInflight(node, inflight, ratio) {
+function penalizedInflight(
+  node: PoolNode,
+  inflight: Inflight | undefined,
+  ratio: number,
+): Inflight {
   const h = computeHeadroom(node, inflight)
   return {
     cores: (inflight?.cores ?? 0) + ratio * Math.max(0, h.usableCores),
@@ -115,7 +150,13 @@ function penalizedInflight(node, inflight, ratio) {
  * selectNodeForProfile plus the rank-only spread: admission (place vs wait, eligibility) is the unpenalized decision;
  * among the nodes that fit unpenalized, the one with the best penalized headroom wins.
  */
-export function selectWithPlacementSpread(nodes, prof, jobKind, inflightByNode = {}, opts = {}) {
+export function selectWithPlacementSpread(
+  nodes: PoolNode[],
+  prof: object,
+  jobKind: unknown,
+  inflightByNode: Record<string, Inflight> = {},
+  opts: Record<string, unknown> = {},
+): Decision {
   const base = selectNodeForProfile(nodes, prof, inflightByNode, opts)
   if (base.action !== 'place') return base
   const penalty = new Map(
@@ -126,11 +167,15 @@ export function selectWithPlacementSpread(nodes, prof, jobKind, inflightByNode =
     n => selectNodeForProfile([n], prof, inflightByNode, opts).action === 'place',
   )
   const ranked = Object.fromEntries(
-    fit.map(n => [n.name, penalizedInflight(n, inflightByNode?.[n.name], penalty.get(n.name))]),
+    fit.map(n => [
+      n.name,
+      penalizedInflight(n, inflightByNode?.[n.name], penalty.get(n.name) ?? 0),
+    ]),
   )
   const spread = selectNodeForProfile(fit, prof, ranked, { ...opts, minHeadroom: 0 })
   if (spread.action !== 'place' || spread.node === base.node) return base
   const chosen = fit.find(n => n.name === spread.node)
+  if (!chosen) return base
   const headroom = computeHeadroom(chosen, inflightByNode?.[chosen.name])
   return {
     ...spread,

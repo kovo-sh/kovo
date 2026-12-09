@@ -31,7 +31,7 @@
  * near-tie breaking. `opts.requiredCap` (a job's backend capability, e.g. `codex`) refuses nodes without it
  * (`requires_<cap>`) first. Wait reasons: `no_eligible_node`, `pool_saturated` (admission backpressure), and
  * `insufficient_cores` / `insufficient_ram` (a healthy node exists but the job does not fit it right now).
- * Rank-only spread (scripts/lib/pool-placement-spread.mjs): among nodes that fit, each live lease costs one near-tie
+ * Rank-only spread (scripts/lib/pool-placement-spread.mts): among nodes that fit, each live lease costs one near-tie
  * band and each active arena-race / experiment-smoke process costs 20% (coding-worker / merge-gate / code-audit).
  *
  * Cross-process leases (`scripts/lib/pool-leases.mjs`): `pick` folds every live lease into the
@@ -75,7 +75,7 @@ import { probeLocalContainerActivity, probeLocalDiskAndContainers, readUsageQuot
 import { MIN_HEADROOM, REMOTE_PSI_PROBE_FIELDS, REMOTE_PSI_PROBE_SH, computeHeadroom } from './lib/pool-headroom.mjs'
 import { parseRemotePsiFields, probeLocalPsi, inflightWeight } from './lib/pool-headroom.mjs'
 import { billedProfile, leaseInflight } from './lib/pool-headroom.mjs'
-import { REMOTE_BENCH_PROC_AWK, countBenchmarkProcesses, parseBenchmarkField, selectWithPlacementSpread } from './lib/pool-placement-spread.mjs'
+import { REMOTE_BENCH_PROC_AWK, countBenchmarkProcesses, parseBenchmarkField, selectWithPlacementSpread } from './lib/pool-placement-spread.mts'
 import { gcPool } from './lib/docker-node-gc.mjs'
 import { REMOTE_CODEX_PROBE_FIELD, REMOTE_CODEX_PROBE_SH, assertNodeCapability, localCodexAvailable } from './lib/pool-capabilities.mts'
 import { nodeCapabilities, partitionByCapability } from './lib/pool-capabilities.mts'

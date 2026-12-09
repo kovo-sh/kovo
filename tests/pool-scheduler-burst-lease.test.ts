@@ -23,16 +23,13 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
+import {
+  REMOTE_BENCH_PROC_AWK,
+  countBenchmarkProcesses,
+} from '../scripts/lib/pool-placement-spread.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const SPREAD_LIB = pathToFileURL(
-  join(REPO_ROOT, 'scripts', 'lib', 'pool-placement-spread.mjs'),
-).href
-const { REMOTE_BENCH_PROC_AWK, countBenchmarkProcesses } = (await import(SPREAD_LIB)) as {
-  REMOTE_BENCH_PROC_AWK: string
-  countBenchmarkProcesses: (psText: string) => number
-}
 const SCHEDULER = join(REPO_ROOT, 'scripts', 'pool-scheduler.mjs')
 const GB_KB = 1024 * 1024
 const NODES = ['box-a', 'box-b', 'box-c']
