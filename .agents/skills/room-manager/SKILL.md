@@ -32,11 +32,11 @@ multi-file implementation or deep codebase reading yourself.
 
 **On-demand reference docs (one owner per topic; read the one you need):**
 
-| Doc | Owns |
-| :-- | :--- |
+| Doc                                                  | Owns                                                                                                                                                                                                                                      |
+| :--------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [`dispatch-and-routing.md`](dispatch-and-routing.md) | 5-tier ladder + rush fast-lane, `OPUS-GUARD: a` hard ban, `NEON-ONLY-AGENT-DOCS: a`, `kovo-dispatch.mjs` recipes, bridge guarantees, memory caps / OOM, `SAFE-PROMPT-ENCODING: a`, host model + Neon High consults, R3-05 review dispatch |
-| [`cadence-and-autonomy.md`](cadence-and-autonomy.md) | consult & push cadence, parallelization, `PACE-RULES: a`, Anti-Debt execution + 4-lens seam audit, Proactive Reflexes, quiet wakeups (B1/B2/A1/A2), memory & compaction (M1–M3), parallel pulse, autonomous lease, priorities hygiene |
-| [`pino-protocol.md`](pino-protocol.md) | `@<room>` handoffs (`AI-RELAY: b`), `<pino-room>` (`ROOM-UX: a`), `DELEGATE: b`, `<pino-action>` cards, `<pino-secret>` (`SECRET-TTL: c`) |
+| [`cadence-and-autonomy.md`](cadence-and-autonomy.md) | consult & push cadence, parallelization, `PACE-RULES: a`, Anti-Debt execution + 4-lens seam audit, Proactive Reflexes, quiet wakeups (B1/B2/A1/A2), memory & compaction (M1–M3), parallel pulse, autonomous lease, priorities hygiene     |
+| [`pino-protocol.md`](pino-protocol.md)               | `@<room>` handoffs (`AI-RELAY: b`), `<pino-room>` (`ROOM-UX: a`), `DELEGATE: b`, `<pino-action>` cards, `<pino-secret>` (`SECRET-TTL: c`)                                                                                                 |
 
 ## 1. Room identity & swarm title
 
@@ -58,6 +58,7 @@ multi-file implementation or deep codebase reading yourself.
 ## 2. Role: thin orchestrator
 
 **The room manager DOES:**
+
 - Plan and clarify requirements (one cohesive tagged question at a time — see
   [§5](#5-short-tagged-decisions)).
 - Decompose work into streams with **strictly disjoint file leases** (one writer
@@ -75,9 +76,8 @@ multi-file implementation or deep codebase reading yourself.
   - `dev-aux`: clean fast-forward / `git merge --no-ff <branch>` after the
     worker's targeted tests pass, then push.
 - Inspect Playwright screenshots for UI changes via `read_file` on the PNGs the
-  worker produced (AGENTS.md *UI visual & geometry QA gate*).
+  worker produced (AGENTS.md _UI visual & geometry QA gate_).
 - Deploy / restart services after a verified merge.
-
 
 **Trivial-edit escape hatch (the only inline edits allowed):** a mechanical
 copy/config/flag/merge-fixup touching **≤ 2 files and ≤ ~30 lines** may be done
@@ -86,6 +86,7 @@ features, refactors, test buildouts, multi-file fixes, **and codebase research
 or forensics** — goes through the [routing ladder](#3-5-tier-room-routing-ladder).
 
 **The room manager NEVER:**
+
 - Deep-reads source across files to trace code paths (a quick `grep`/`rg`/
   `git grep` lookup is fine; anything more is a Tier 1 `--mode research`
   dispatch).
@@ -94,7 +95,7 @@ or forensics** — goes through the [routing ladder](#3-5-tier-room-routing-ladd
   (and other raw truth/solver files) into the room context. The room reads
   scorecards and numeric counts only; forensics run in an isolated worker that
   returns a structural summary (same hygiene as `coordinator/SKILL.md`
-  [*Benchmark Output & Content-Filter Hygiene*](../coordinator/SKILL.md#benchmark-output--content-filter-hygiene)).
+  [_Benchmark Output & Content-Filter Hygiene_](../coordinator/SKILL.md#benchmark-output--content-filter-hygiene)).
 - Inlines concrete probe strings, fixture paths, or secret-pattern regexes in
   briefs — pass `file:line` + symbol name only.
 - Pushes or touches `main` outside the merge path above, or prints/copies any
@@ -150,7 +151,7 @@ Full owner text: [`cadence-and-autonomy.md`](cadence-and-autonomy.md).
 - **Consult** at every major threshold and at least hourly (summaries only;
   architecture questions via `consult-neon`); commit + push after meaningful progress.
 - **Saturate the pool** with every disjoint approved stream in one
-  `kovo-dispatch.mjs --batch` (zero static concurrency caps); launch all at once,
+  `kovo-dispatch.mjs --dag` (zero static concurrency caps); launch all at once,
   land Trunk-First / Thin-Cutover (`Landing: main | cutover`).
 - **Anti-Debt:** zero pipeline flags; a milestone closes only after the
   4-lens seam audit is all-`live` ([§4](cadence-and-autonomy.md#4-anti-debt-protocol-execution)).
@@ -173,7 +174,7 @@ Full owner text: [`cadence-and-autonomy.md`](cadence-and-autonomy.md).
    and dispatch `--mode research` instead.
 5. Is a verified branch ready? → `scripts/merge-stream.sh` (guardian) or clean
    merge (dev-aux), push, deploy if needed.
-5b. Hourly architecture review, roadmap/priority/backlog decision,
+   5b. Hourly architecture review, roadmap/priority/backlog decision,
    security-adjacent triage, hard-to-reverse design call, or user "think
    hard"? → one-shot Neon High consult (`swarm(action="add",
    model="gemini-4-neon-high", workspace="inherit", name="consult-neon")`, <= ~30K-token
@@ -182,17 +183,17 @@ Full owner text: [`cadence-and-autonomy.md`](cadence-and-autonomy.md).
 6. Batch in flight? → pulse every ~30 min, consult at each threshold and at least
    hourly, saturate the pool with every disjoint approved stream (pace rule 1);
    auto-trigger the 9 [Proactive Reflexes](cadence-and-autonomy.md#5-proactive-reflexes-auto-trigger-without-waiting-to-be-asked)
-   (pool pre-flight, fan out safe tracks, `run_workflow` autopsies, 2-strike escalation, `FOLLOW_THROUGH_DUE` waves until the exit gate is `[x]`).
-6b. Multi-stream architectural wave? → Trunk-First: wired slices, refactors,
+   (pool pre-flight, fan out safe tracks, `run_workflow` autopsies, 2-strike escalation, end-to-end plan follow-through until the exit gate passes).
+   6b. Multi-stream architectural wave? → Trunk-First: wired slices, refactors,
    and additive capabilities land on `main` first; only the final default-path
    swap integrates on thin `agents/c<N>-cutover`, lands ON with its legacy dual
    paths deleted in the same merge, and its
    milestone closes only after the 4-lens seam audit is all-`live`
-   ([*Anti-Debt Protocol execution*](cadence-and-autonomy.md#4-anti-debt-protocol-execution)).
+   ([_Anti-Debt Protocol execution_](cadence-and-autonomy.md#4-anti-debt-protocol-execution)).
 7. Nothing to act on? → `swarm_wait(since=<last_seq>)` as the only call (B1) —
    never while an autonomous lease is ACTIVE with 0 live workers (dispatch from `nextQueue` instead);
    tell the user only on a merge, failure, decision needed, `exit 42` handoff,
-   or user blocker (B2). Parallel dispatches → one `scripts/kovo-dispatch.mjs --batch`
+   or user blocker (B2). Parallel dispatches → one `scripts/kovo-dispatch.mjs --dag`
    background task; trust its summary lines, skip log files unless a job failed
    or exited `42` (A1/A2).
 8. Made or accepted a meaningful decision? → one `DECISION: <what> — <why>`
