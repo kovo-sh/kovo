@@ -4,10 +4,11 @@
  * whole run.
  *
  * Everything here is structural over the obligation signature (path segment shapes, HTTP method safety, attempt and
- * lease counts) — never target names, semantic words, or numeric caps. Tier semantics are always preserved: diversity
- * only reorders rows inside one impact tier. An optional model-ranked family order (`FamilyPriorityRanks`, produced
- * once per run by `llm-route-triage.ts`) becomes the primary within-tier key right after the anti-pileup lease /
- * attempt tallies; the structural risk score is then only the `--no-llm` / unranked tie-breaker. Static build-asset
+ * lease counts) — never target names, semantic words, or numeric caps. Without a model ranking, tier semantics are
+ * preserved: diversity only reorders rows inside one impact tier. An optional model-ranked family order
+ * (`FamilyPriorityRanks`, produced once per run by `llm-route-triage.ts`) becomes the primary key right after the
+ * anti-pileup family lease tally, ahead of the keyword tier and attempt tallies; the structural order is then only the
+ * unranked tie-breaker (and the whole `--no-llm` order). Static build-asset
  * exclusion is not decided here: every coverage caller
  * routes through the shared structural classifier (`core/discovery/harvest-route-class.ts`).
  *
@@ -264,11 +265,16 @@ class DiversityIndex {
   compare(a: PrioritizedObligation, b: PrioritizedObligation): number {
     const sa = this.shape(a)
     const sb = this.shape(b)
+    const leases = tally(this.familyLeases, sa.family) - tally(this.familyLeases, sb.family)
+    // Model triage ranked: anti-pileup, then the LLM rank, ahead of keyword tier and round-robin attempt tallies.
+    if (this.ranks.size > 0) {
+      const ranked = leases || this.rank(sa.family) - this.rank(sb.family)
+      if (ranked !== 0) return ranked
+    }
     return (
       a.tier - b.tier ||
-      tally(this.familyLeases, sa.family) - tally(this.familyLeases, sb.family) ||
+      leases ||
       tally(this.familyAttempts, sa.family) - tally(this.familyAttempts, sb.family) ||
-      this.rank(sa.family) - this.rank(sb.family) ||
       tally(this.namespaceLeases, sa.namespace) - tally(this.namespaceLeases, sb.namespace) ||
       tally(this.namespaceAttempts, sa.namespace) - tally(this.namespaceAttempts, sb.namespace) ||
       a.attempts - b.attempts ||
@@ -278,7 +284,7 @@ class DiversityIndex {
   }
 
   /** Model rank of a family; an unranked family sorts after every ranked one (all-equal when no ranks are set). */
-  private rank(family: string): number {
+  rank(family: string): number {
     return this.ranks.size === 0 ? 0 : (this.ranks.get(family) ?? Number.MAX_SAFE_INTEGER)
   }
 }
@@ -290,9 +296,11 @@ const bump = (m: Map<string, number>, k: string, by: number): void => {
 
 /**
  * The next obligation to hand a worker from `candidates` (claimable rows), given every ledger obligation (attempt
- * history) and the obligations other workers currently hold (`activeLeases`). Order: tier; fewest active leases on
- * the route family (never pile two workers on one family while an unleased family exists); fewest attempts across
- * the family; model family rank (when `familyPriorityRanks` is non-empty); fewest leases / attempts across the API
+ * history) and the obligations other workers currently hold (`activeLeases`). With a non-empty `familyPriorityRanks`
+ * (LLM route triage) the order starts with fewest active leases on the route family (never pile two workers on one
+ * family while an unleased family exists) then model family rank, so neither the keyword tier nor round-robin attempt
+ * tallies demote the model's top family after one exploratory attempt. The rest (and the whole `--no-llm` order) is
+ * structural: tier; fewest family leases; fewest attempts across the family; fewest leases / attempts across the API
  * namespace; fewest attempts on the row; highest structural risk; obligation key (final stable tie-break only).
  */
 export function selectDiverseNextObligation<O extends PrioritizedObligation>(
@@ -308,10 +316,39 @@ export function selectDiverseNextObligation<O extends PrioritizedObligation>(
 }
 
 /**
- * Tier-preserving, route-family-interleaved order for frontier rendering and work listing: inside each tier, round
- * `r` lists the `r`-th best row of every family, families ordered by attempt history and alternated across API
- * namespaces, so the head of the list spans every resource family rather than one family's rows. With non-empty
- * `familyPriorityRanks` the families keep model-rank order (no namespace alternation overriding the ranking).
+ * Whether serving `chosen` put the model's ranking ahead of round-robin: `chosen`'s family is LLM-ranked and some
+ * other `owed` row sits in an unranked or lower-ranked family with fewer family attempts (which the structural
+ * order would have served first). Family attempt tallies come from `chosen` plus `owed` (the open frontier).
+ * Always `false` without ranks (`--no-llm`). Feeds the `coverage.llm_rank_served_first` counter.
+ */
+export function llmRankServedFirst(
+  chosen: PrioritizedObligation,
+  owed: Iterable<PrioritizedObligation>,
+  familyPriorityRanks: FamilyPriorityRanks,
+): boolean {
+  if (familyPriorityRanks.size === 0) return false
+  const rows = [...owed]
+  const index = new DiversityIndex(
+    rows.some(o => o.key === chosen.key) ? rows : [chosen, ...rows],
+    [],
+    familyPriorityRanks,
+  )
+  const family = index.shape(chosen).family
+  if (!familyPriorityRanks.has(family)) return false
+  const rank = index.rank(family)
+  const attempts = tally(index.familyAttempts, family)
+  return rows.some(o => {
+    const other = index.shape(o).family
+    return index.rank(other) > rank && tally(index.familyAttempts, other) < attempts
+  })
+}
+
+/**
+ * Route-family-interleaved order for frontier rendering and work listing: inside each tier, round `r` lists the
+ * `r`-th best row of every family, families ordered by attempt history and alternated across API namespaces, so the
+ * head of the list spans every resource family rather than one family's rows. With non-empty `familyPriorityRanks`
+ * the list mirrors the claim order: one bucket in model-rank family order (the LLM rank outranks the keyword tier,
+ * no namespace alternation overriding the ranking).
  */
 export function orderObligationsByDiversity<O extends PrioritizedObligation>(
   obligations: readonly O[],
@@ -319,10 +356,12 @@ export function orderObligationsByDiversity<O extends PrioritizedObligation>(
   familyPriorityRanks: FamilyPriorityRanks = NO_RANKS,
 ): O[] {
   const index = new DiversityIndex(allObligations, [], familyPriorityRanks)
-  const byTier = new Map<ObligationTier, Map<string, O[]>>()
+  const byTier = new Map<ObligationTier, Map<string, O[]>>() // one bucket (`0`) when ranked
+  const ranked = index.ranks.size > 0
   for (const o of [...obligations].sort((a, b) => index.compare(a, b))) {
-    const families = byTier.get(o.tier) ?? new Map<string, O[]>()
-    byTier.set(o.tier, families)
+    const bucket = ranked ? 0 : o.tier
+    const families = byTier.get(bucket) ?? new Map<string, O[]>()
+    byTier.set(bucket, families)
     const family = index.shape(o).family
     const rows = families.get(family)
     if (rows) rows.push(o)
@@ -330,8 +369,8 @@ export function orderObligationsByDiversity<O extends PrioritizedObligation>(
   }
   const out: O[] = []
   for (const tier of [...byTier.keys()].sort((a, b) => a - b)) {
-    const ranked = [...byTier.get(tier)!.values()]
-    const families = index.ranks.size > 0 ? ranked : interleaveByNamespace(ranked, index)
+    const rows = [...byTier.get(tier)!.values()]
+    const families = ranked ? rows : interleaveByNamespace(rows, index)
     for (let round = 0, emitted = true; emitted; round++) {
       emitted = false
       for (const rows of families) {

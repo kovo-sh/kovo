@@ -16,6 +16,7 @@ import type {
 import {
   extractRouteFamily,
   type FamilyPriorityRanks,
+  llmRankServedFirst,
 } from '../../core/coverage/obligation-priority.ts'
 import type {
   RuntimeCoveragePort,
@@ -139,8 +140,20 @@ export async function yieldToCoverage(
   if (next.kind === 'stop') return next
   const { work } = next
   const basePrompt = renderCoverageWork(work)
+  const frontier = worker.coverage.frontier()
+  if (
+    work.kind === 'obligation' &&
+    worker.familyPriorityRanks !== undefined &&
+    llmRankServedFirst(
+      work.obligation,
+      [...frontier.pending, ...frontier.blocked],
+      worker.familyPriorityRanks,
+    )
+  ) {
+    counter('coverage.llm_rank_served_first')
+  }
   const advisory = buildAdvisorySurfaceMap({
-    frontier: worker.coverage.frontier(),
+    frontier,
     ...(worker.wireTemplates ? { wireTemplates: worker.wireTemplates } : {}),
     ...(worker.surfaceTemplates ? { surfaceTemplates: worker.surfaceTemplates } : {}),
     ...(worker.familyPriorityRanks ? { familyPriorityRanks: worker.familyPriorityRanks } : {}),
@@ -163,8 +176,10 @@ export async function yieldToCoverage(
       counter('coverage.backstop_nudge')
       counter('coverage.backstop_untouched_families', untouched.length)
     }
-    worker.board?.touchFamily(worker.workerId, untouched[0]!.family)
-  } else if (work.kind === 'obligation') {
+  }
+  // Only the claimed obligation marks a family touched; a suggested-but-unprobed backstop family stays untouched for
+  // sibling workers (the board records it once this worker actually probes it).
+  if (work.kind === 'obligation') {
     worker.board?.touchFamily(
       worker.workerId,
       extractRouteFamily(work.obligation.pathTemplate, undefined),

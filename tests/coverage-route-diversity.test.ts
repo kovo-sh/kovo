@@ -351,7 +351,7 @@ describe('model route-family ranks (llm-route-triage) drive within-tier claim or
     }
   })
 
-  test('without ranks the structural order is unchanged; tier always outranks the model rank', () => {
+  test('without ranks the structural order is unchanged; the model rank outranks the keyword tier', () => {
     const rows: PrioritizedObligation[] = [
       { key: 'a', method: 'GET', pathTemplate: '/api/v1/a', tier: 0, attempts: 0 },
       { key: 'b', method: 'GET', pathTemplate: '/api/v1/b', tier: 1, attempts: 0 },
@@ -361,13 +361,18 @@ describe('model route-family ranks (llm-route-triage) drive within-tier claim or
     const ranks = ranksOf(['/api/v1/b', '/api/v1/c'])
     assert.equal(
       selectDiverseNextObligation(rows, rows, [], ranks)?.key,
+      'b',
+      'rank-0 b beats tier-0 c and unranked a',
+    )
+    assert.equal(
+      selectDiverseNextObligation([rows[0]!, rows[2]!], rows, [], ranks)?.key,
       'c',
       'ranked c beats unranked a',
     )
     assert.deepEqual(
       orderObligationsByDiversity(rows, rows, ranks).map(o => o.key),
-      ['c', 'a', 'b'],
-      'tier 0 first (ranked before unranked), then tier 1',
+      ['b', 'c', 'a'],
+      'model rank order (ranked before unranked), keyword tier only breaks unranked ties',
     )
   })
 })

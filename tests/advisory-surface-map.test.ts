@@ -255,7 +255,8 @@ describe('Advisory Surface Map', () => {
       assert.ok(!backstopSection.includes('/api/v1/charlie'), 'already-confirmed family skipped')
       assert.equal(counters.get('coverage.backstop_nudge'), 1)
 
-      // A second early stop by w2 now sees /api/v1/bravo marked touched by w1 and steers to /api/v1/alpha.
+      // w1 was only SUGGESTED /api/v1/bravo (it claimed /api/v1/charlie): a suggestion never marks a family touched,
+      // so w2's early stop still sees /api/v1/bravo (now its own claim) and /api/v1/alpha as untouched.
       const nextW2 = await yieldToCoverage(
         {
           coverage: cov.port,
@@ -271,7 +272,11 @@ describe('Advisory Surface Map', () => {
         nextW2.content.indexOf('untouched high-priority families remaining'),
       )
       assert.ok(w2Section.includes('/api/v1/alpha'))
-      assert.ok(!w2Section.includes('/api/v1/bravo'))
+      assert.ok(
+        w2Section.includes('/api/v1/bravo'),
+        'suggested-but-unprobed family stays untouched',
+      )
+      assert.equal(nextW2.metadata.coverageWork, 'obligation:POST:/api/v1/bravo@alice')
     } finally {
       board.dispose()
       cov.dispose()
