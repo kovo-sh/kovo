@@ -247,7 +247,10 @@ describe('live seam surface binding', () => {
     await bridge.runtime.openWorkspace!('w1', new AbortController().signal).then(
       ws => ws.sandbox.execBash({ command: 'true' }).catch(() => undefined), // fake session: no shell
     )
-    assert.ok(mounts.every(m => !m.listed), JSON.stringify(mounts))
+    assert.ok(
+      mounts.every(m => !m.listed),
+      JSON.stringify(mounts),
+    )
     await bridge.close()
   })
 })
