@@ -8,9 +8,9 @@
  *
  * A `<synthetic>` gateway placeholder frame (root or subagent) is DEFERRED, never an immediate kill: it is
  * counted in `state.syntheticFrames` and the root result frame / close handler classifies the session
- * (`is_error` or no result -> the in-worker transient retry; a clean result -> clean). A root synthetic frame
- * that is never followed by a real assistant frame or a result surfaces at `end()` as the typed
- * `model_mismatch:assistant:<synthetic>` signal (`transient_synthetic`).
+ * (`is_error` or no result -> the in-worker transient retry; a real assistant frame then a clean result ->
+ * clean). A root synthetic frame never followed by a real assistant frame (a bare result, or end of stream)
+ * surfaces as the typed `model_mismatch:assistant:<synthetic>` signal (`transient_synthetic`).
  *
  * The typed violation builders come from `scripts/lib/dispatch-outcome.mjs` via `FrameInspectorDeps`
  * (dispatch-worker binds them), so this module stays dependency-free TypeScript.
@@ -159,6 +159,9 @@ export function createFrameInspector(deps: FrameInspectorDeps): FrameInspector {
   }
   const inspectResult = (frame: Frame, reasons: ViolationSignal[]) => {
     state.sawResult = true
+    // A root `<synthetic>` frame never followed by a real assistant frame is unrecovered even when
+    // the result frame itself looks clean: the session never got a real model turn.
+    const unrecoveredSynthetic = pendingSynthetic
     pendingSynthetic = false
     if (typeof frame.result === 'string') state.resultText = frame.result
     const subtype = typeof frame.subtype === 'string' ? frame.subtype : ''
@@ -174,6 +177,9 @@ export function createFrameInspector(deps: FrameInspectorDeps): FrameInspector {
         checkUsageModel(entry?.canonicalModel, 'modelUsage.canonicalModel', reasons)
       }
     }
+    // A real stop/error on the result frame classifies alone; otherwise the bare synthetic is unrecovered.
+    if (reasons.length === 0 && unrecoveredSynthetic)
+      reasons.push(violationSignal('model_mismatch', { where: 'assistant', model: syntheticModel }))
     if (reasons.length === 0) state.sawCleanResult = true
   }
 

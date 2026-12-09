@@ -474,7 +474,11 @@ describe('file-size headroom preflight (>= 720 lines)', () => {
 })
 
 describe('end-to-end (local pool, fake claude)', () => {
-  /** Fake claude: commits feature-<worktree>.txt; FAKE_MODE synthetic-once | safety-stop shapes the first run. */
+  /**
+   * Fake claude: commits feature-<worktree>.txt. FAKE_MODE synthetic-twice emits a bare (unrecovered)
+   * <synthetic> session on the first two runs (exhausting dispatch-worker's single in-worker retry so the
+   * dispatcher-level retry is what lands it); safety-stop stops every run.
+   */
   function fakeEnv(root: string, extra: Record<string, string> = {}) {
     const bin = join(root, 'bin')
     mkdirSync(bin, { recursive: true })
@@ -490,13 +494,13 @@ const calls = process.env.FAKE_CALLS
 if (calls) fs.appendFileSync(calls, 'x\\n')
 const mode = process.env.FAKE_MODE || ''
 const marker = process.env.FAKE_MARKER
-const first = marker && !fs.existsSync(marker)
-if (first) fs.writeFileSync(marker, '1')
+const runNo = marker && fs.existsSync(marker) ? Number(fs.readFileSync(marker, 'utf8')) + 1 : 1
+if (marker) fs.writeFileSync(marker, String(runNo))
 process.stdin.on('data', () => {})
 process.stdin.on('end', () => {
   const out = (f) => process.stdout.write(JSON.stringify(f) + '\\n')
   out({ type: 'system', subtype: 'init', model, session_id: 's' })
-  if (mode === 'synthetic-once' && first) {
+  if (mode === 'synthetic-twice' && runNo <= 2) {
     out({ type: 'assistant', message: { model: '<synthetic>', content: [] } })
     out({ type: 'result', subtype: 'success', is_error: false, result: 'gateway', modelUsage: {} })
     return
@@ -665,7 +669,7 @@ process.stdin.on('end', () => {
     const { root, repo, brief } = makeRepo({ linkScripts: true })
     const calls = join(root, 'calls.log')
     const env = fakeEnv(root, {
-      FAKE_MODE: 'synthetic-once',
+      FAKE_MODE: 'synthetic-twice',
       FAKE_MARKER: join(root, 'synthetic.marker'),
       FAKE_CALLS: calls,
     })
@@ -679,7 +683,11 @@ process.stdin.on('end', () => {
     assert.match(r.stderr, /SYNTHETIC_CHECK job=syn-a verdict=transient-synthetic safety_stops=0/)
     assert.match(r.stderr, /SYNTHETIC_RETRY job=syn-a from_node=local pool=local \(1\/1\)/)
     assert.match(r.stderr, /SYNTHETIC_RETRY_DONE job=syn-a exit=0/)
-    assert.equal(readFileSync(calls, 'utf8').trim().split('\n').length, 2, 'exactly one retry')
+    assert.equal(
+      readFileSync(calls, 'utf8').trim().split('\n').length,
+      3,
+      'one in-worker retry, then exactly one dispatcher retry',
+    )
     assert.equal(git(repo, 'log', '-1', '--format=%s', 'agents/syn-a'), 'feat: feature-syn-a.txt')
     assert.ok(
       !existsSync(join(root, 'worktrees', 'syn-a', '.kovo-handoff.json')),

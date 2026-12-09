@@ -165,6 +165,17 @@ describe('dispatch-worker: <synthetic> frames are deferred, real stops still fai
     assert.equal(r.handoff, null)
   })
 
+  test('<synthetic> then a bare clean-looking result (no real turn) is unrecovered: retried, never exit 0', t => {
+    const bare = { frames: [init, synthetic, result()] }
+    const once = dispatch(t, [bare, { frames: [init, assistant, result()] }])
+    assert.equal(once.status, 0, once.stderr)
+    assert.equal(once.attempts, 2, 'the bare synthetic session took the in-worker retry')
+    const twice = dispatch(t, [bare])
+    assert.equal(twice.status, 42, twice.stderr)
+    assert.equal(twice.attempts, 2)
+    assert.equal(twice.handoff?.stopKind, 'transient_synthetic')
+  })
+
   test('two unrecovered <synthetic> blips: one retry, then exit 42 transient_synthetic (not model_downgrade)', t => {
     const r = dispatch(t, [{ frames: [init, synthetic], exit: 1 }])
     assert.equal(r.status, 42, r.stderr)
