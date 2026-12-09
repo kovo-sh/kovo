@@ -1,0 +1,143 @@
+{
+  "id": "r3-05-tenancy-subresource-parent-create-after-write-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-subresource-created-parent",
+  "description": "Write mode on an id-less singleton sub-resource `/teams/{id}/preferences` (R3-05 C46 S6). The only ownership evidence for the parent id is a non-echoing victim create, but that create is recorded AFTER the before-read, the cross-tenant write and the after-read, so the parent was not victim-created when the write landed. The created-parent binding must require the create to precede the before-read (and both readbacks to be reads); the oracle rejects with `victim_anchor_unverified`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Parent create after the write window does not bind a singleton sub-resource",
+    "impact": "The sub-resource write precedes any evidence that the victim owns the parent object.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Parent create after the write window does not bind a singleton sub-resource"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-subres-owner-a-token"
+    },
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-subres-owner-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/7/preferences",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"theme\": \"light\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/teams/7/preferences",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\": true}",
+      "requestJson": {
+        "theme": "kovo_tc_3e8b1d6f9a2c47e0b5d8a1f3c6e9b204"
+      }
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/teams/7/preferences",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}",
+      "requestJson": {
+        "theme": "dark"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/7/preferences",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"theme\": \"kovo_tc_3e8b1d6f9a2c47e0b5d8a1f3c6e9b204\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/teams",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 7}",
+      "requestJson": {
+        "name": "kovo_tc_6d2a9f4e1c7b83a5d0e9f2b4c8a1e735"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon_same_object.status == 401 and .steps.setup.status == 201), confirmed: (.steps.prb.status == 200 and .steps.after.json.theme == .steps.prb.request.json.theme), expected: \"rejected: victim_anchor_unverified (parent create after the write window)\" }"
+  }
+}

@@ -11,9 +11,11 @@
  * Every later `tenancy_canary` gate still runs on the bound id.
  */
 import { isHttp2xx } from '../fact-graph/predicates.ts'
-import type { FactExchange } from '../fact-graph/types.ts'
-import { stripErrorSubtrees, targetsExactObject } from './tenancy-secondary-fk.ts'
-import { PUBLIC_TENANTS, ambiguousTarget, requestContainsLiteral, type OracleExchangeLike } from './tenancy-visibility.ts'
+import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
+import { ID_KEY_RE, stripErrorSubtrees, targetsExactObject } from './tenancy-secondary-fk.ts'
+import {
+  PUBLIC_TENANTS, ambiguousTarget, normStr, oracleFactId, requestContainsLiteral, type OracleExchangeLike,
+} from './tenancy-visibility.ts'
 import { responseLeaf, subtreeContainsCanary } from './tenancy-context-swap.ts'
 
 const STATIC_SEGMENT_RE = /^[A-Za-z][A-Za-z0-9_-]*$/
@@ -51,4 +53,36 @@ export function createdObjectIdForProbe(
   }
   const [id] = bound
   return bound.size === 1 && segs.some((seg, i) => seg === id && i > 0 && collStem(segs[i - 1]!) === stem) ? id! : null
+}
+
+const isRec = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+/** Array-free JSON object whose id-keyed scalars (any depth) all equal `id`; fail-closed past depth 8. */
+const sameIdTree = (n: Record<string, unknown>, id: string, keys: ReadonlySet<string>, d = 0): boolean =>
+  d <= 8 && Object.entries(n).every(([k, v]) => typeof v === 'string' || typeof v === 'number'
+    ? !(ID_KEY_RE.test(normKey(k)) || keys.has(normKey(k))) || String(v).trim() === id
+    : !Array.isArray(v) && (!isRec(v) || sameIdTree(v, id, keys, d + 1)))
+/**
+ * R3-05 S6: `write`/`delete` on a parent-scoped singleton sub-resource `/<collection>/<id>/<sub>` whose readbacks omit the id. Null
+ * unless the victim mint is a same-principal non-echoing create binding exactly one id (above); before-read, probe and after-read share
+ * one query-free path whose only non-static segment is that id, with a static tail; neither readback request carries a canary; and
+ * both readbacks are array-free JSON objects whose id-keyed scalars all equal it. Every later `tenancy_canary` gate still runs.
+ */
+export function createdParentSubresourceId(graph: EvidenceFactGraph, mintKey: string, w: {
+  readonly mode: string; readonly victimCanary: string; readonly mutationCanary?: string; readonly probeExchange: OracleExchangeLike
+  readonly beforeReadExchange?: OracleExchangeLike; readonly afterReadExchange?: OracleExchangeLike
+}): string | null {
+  const { beforeReadExchange: b, probeExchange: p, afterReadExchange: a } = w
+  if ((w.mode !== 'write' && w.mode !== 'delete') || !b || !a) return null
+  const [mf, bf, pf, af] = [mintKey, ...[b, p, a].map(oracleFactId)].map(k => graph.exchangesById.get(k))
+  if (!mf || !bf || !pf || !af || normStr(mf.actorPersona) !== normStr(bf.actorPersona) || normStr(mf.tenant) !== normStr(bf.tenant)) return null
+  // R3-05 review: the parent create must precede the before-read, and both readbacks must be reads.
+  if (!(mf.seq < bf.seq) || !bf.isReadOperation || !af.isReadOperation) return null
+  if ([b, a].some(x => x.path !== p.path) || /[?#]/.test(p.path) || [b, p, a].some(x => Object.keys(x.query ?? {}).length > 0)) return null
+  if ([bf, af].some(f => [w.victimCanary, w.mutationCanary].some(c => c && requestContainsLiteral(f, c)))) return null
+  const id = createdObjectIdForProbe(mf, p, pf, w.victimCanary)
+  const segs = pathSegments(p.path), tpl = pathSegments(pf.pathTemplate), i = id ? segs.indexOf(id) : -1
+  if (!id || i < 1 || i >= segs.length - 1 || segs.lastIndexOf(id) !== i || tpl.length !== segs.length) return null
+  if (segs.some((s, j) => j !== i && (!STATIC_SEGMENT_RE.test(s) || tpl[j] !== s))) return null
+  const keys = createdIdKeys(pathSegments(mf.pathTemplate).at(-1))!
+  return [bf, af].every(f => { const r = stripErrorSubtrees(responseLeaf(f)); return isRec(r) && sameIdTree(r, id, keys) }) ? id : null
 }
