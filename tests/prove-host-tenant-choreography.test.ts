@@ -424,13 +424,13 @@ describe('prove-tenant-choreography selectors', () => {
       roleTag: 'attackerBaseline',
     })
     const exchanges = [anon, baseline]
-    assert.equal(
+    assert.deepEqual(
       selectSettlementProbe(
         exchanges,
         () => true,
         () => true,
       ),
-      anon,
+      { kind: 'probe', probe: anon },
     )
     assert.deepEqual(
       exchanges,
@@ -475,16 +475,20 @@ describe('prove-tenant-choreography selectors', () => {
       e.actorTenant !== null && e.actorTenant !== 'tenant-a'
     const slotted = peer('s', 2, 'attackerBaseline')
     const [p1, p2] = [peer('p1', 3), peer('p2', 4)]
-    assert.equal(selectSettlementProbe([owner, slotted, p1, p2], crossTenant, crossTenant), p1)
-    assert.equal(selectSettlementProbe([owner, slotted], crossTenant, crossTenant), undefined)
-    assert.equal(selectSettlementProbe([owner, slotted, p1, p2], crossTenant, crossTenant, p2), p2)
+    const pick = (xs: RecordedProveExchange[], observed?: RecordedProveExchange) => {
+      const s = selectSettlementProbe(xs, crossTenant, crossTenant, observed)
+      return s.kind === 'probe' ? s.probe : s.kind
+    }
+    assert.equal(pick([owner, slotted, p1, p2]), p1)
+    assert.equal(pick([owner, slotted]), 'none')
+    assert.equal(pick([owner, slotted, p1, p2], p2), p2)
     // A host-slot observed exchange is never promoted to the probe.
-    assert.equal(selectSettlementProbe([owner, slotted, p1], crossTenant, crossTenant, slotted), p1)
+    assert.equal(pick([owner, slotted, p1], slotted), p1)
     // An unauthenticated `probe` tag yields to the observed probe before any template match.
     const anon = ex({ exchangeId: 'a', seq: 5, roleTag: 'probe' })
     const exchanges = [owner, p1, p2, anon]
-    const picked = selectSettlementProbe(exchanges, crossTenant, crossTenant, p2)
-    assert.equal(picked?.exchangeId, 'p2')
+    assert.equal(pick(exchanges, p2), exchanges[2])
+    assert.equal(exchanges[2]?.exchangeId, 'p2')
     assert.equal(exchanges[3]?.roleTag, 'unauth_control')
   })
 

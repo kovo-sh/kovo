@@ -77,6 +77,7 @@ import {
   taintedCanaryReuseNote,
   victimObjectBindingNote,
 } from './prove-tenant-choreography.ts'
+import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
 import {
   closeAndDrainScope,
   createRoundCallGate,
@@ -1045,12 +1046,15 @@ export class CodingProveHost {
       observed?.anchor ?? state.exchanges.find(e => e.exchangeId === victimMint?.mintedInExchangeId)
     const crossTenant = (e: RecordedRoundExchange) =>
       victimTenant !== null && e.actorTenant !== null && e.actorTenant !== victimTenant
-    const probe = selectSettlementProbe(
+    const selected = selectSettlementProbe(
       state.exchanges,
       e => e.actorPersona !== 'anonymous' && crossTenant(e),
       crossTenant,
       observed?.probe,
     )
+    if (selected.kind === 'ambiguous_probe_tag')
+      return ambiguousProbeTagRejection(selected, pathTemplate)
+    const probe = selected.kind === 'probe' ? selected.probe : undefined
     if (!probe) {
       return {
         confirmed: false,
