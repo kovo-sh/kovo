@@ -1,8 +1,5 @@
 /**
  * Live host binding of the `KovoScanRuntime` port (EXPERIMENT-HARNESS-ARCH b, closes Opus pre-merge review R1).
- *
- * Binds the host capability ports so `scripts/arena-race.ts` can drive
- * `KovoEngine.run(KovoScanRuntime, KovoEngineConfig)` end to end:
  *   - broker    — in-scope HTTP sender with a per-persona header / cookie / CSRF jar, bounded same-origin
  *                 redirect following (`redirect: 'manual'` per hop), and safe `> 2 MiB` truncation instead of
  *                 crashing on `EgressDeniedError('response_too_large')`; every exchange is recorded into a
@@ -63,6 +60,7 @@ import {
   createRuntimeSandboxBinding,
   type RuntimeShellSession,
 } from './kovo-scan-runtime-sandbox.ts'
+import type { NextActionHarvestDeps } from './kovo-scan-next-action-harvest.ts'
 import {
   createRuntimeSurfaceBinding,
   type RuntimeSurfaceSpec,
@@ -1607,7 +1605,7 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
         })
       : null
   const vaultPort = createRuntimeVaultPort(vault, seedTemplates, ledger)
-  const surface = createRuntimeSurfaceBinding({
+  const surfaceDeps: NextActionHarvestDeps = {
     origin,
     targetUrl: targetUrl.href,
     repoDir: opts.repoDir ?? null,
@@ -1615,8 +1613,10 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     sendNoRedirect: (persona, req) => send(persona, req, false),
     listTemplates: () => vaultPort.listTemplates(),
     rolePairs: () => ledger.pairs(),
+    nextActionDiscovery: { vault, seedTemplates },
     bump,
-  })
+  }
+  const surface = createRuntimeSurfaceBinding(surfaceDeps)
 
   return {
     runId,

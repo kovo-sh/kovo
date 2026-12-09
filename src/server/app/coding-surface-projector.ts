@@ -19,8 +19,6 @@
  *   openapi.json / graphql-schema.json / js-routes.json / js-bundles/ (always, white-box AND black-box) Layer 3: the
  *                       live black-box harvest of the target's own published artifacts (`runBlackboxSurfaceHarvest`).
  *
- * `target.json` carries the manifest counts of both priority projections (`priorityHints`).
- *
  * The projector owns no transport and no role classifier: the safe replay runs through host-built, persona-bound
  * discovery clients, and role-denial pairs come from the host ledger. Projection is advisory (never a verdict); any
  * I/O failure throws. Every path string is query-stripped and redacted against persona secret values.
@@ -107,10 +105,10 @@ export interface ProjectCodingSurfaceInput {
   readonly variantLeadsPath?: string
   /** Layer 3 harvest dialer (the runtime broker); omitted => the harvester's scope-pinned EgressGateway dialer. */
   readonly harvestFetch?: HarvestFetch
-  /** Persona-bound App Router page/chunk harvest through the hosted broker. */
-  readonly harvestNextActions?: () => Promise<
-    readonly (RuntimeWireTemplate & { readonly exportName?: string })[]
-  >
+  /** Persona-bound App Router harvest, with same-origin GET paths discovered during projection. */
+  readonly harvestNextActions?: (
+    getPaths: readonly string[],
+  ) => Promise<readonly (RuntimeWireTemplate & { readonly exportName?: string })[]>
   /** Layer 3 harvest telemetry (`blackbox.harvest.*`: probes, fetch failures, body / bundle-fanout truncation). */
   readonly onHarvestCounter?: (name: SurfaceHarvestCounter, delta: number) => void
 }
@@ -345,7 +343,6 @@ export async function projectCodingSurface(
     schema: SURFACE_SCHEMA,
     pairs: denials.map(d => ({ ...d, path: clean(d.path) })),
   })
-  // Layer 3 runs after the role-denial read so its anonymous harvest exchanges never feed this projection's pairs.
   const harvest = await runBlackboxSurfaceHarvest({
     surfaceDir: input.outDir,
     origin: target.origin,
@@ -353,8 +350,11 @@ export async function projectCodingSurface(
     ...(input.harvestFetch ? { fetchImpl: input.harvestFetch } : {}),
     ...(input.onHarvestCounter ? { onCounter: input.onHarvestCounter } : {}),
   })
-  // The authenticated App Router lane is gated on Layer 3's anonymous Next.js wire signal, so it runs after it.
-  for (const t of (await input.harvestNextActions?.()) ?? []) {
+  const declaredGetPaths = [...harvest.surface.openapiOperations, ...(mining?.templates ?? [])]
+    .filter(route => route.method.toUpperCase() === 'GET')
+    .map(route => route.path)
+  const getPaths = [...declaredGetPaths, ...(staticLayers?.getPaths ?? [])]
+  for (const t of (await input.harvestNextActions?.(getPaths)) ?? []) {
     projected.push({
       method: t.method.toUpperCase(),
       pathTemplate: t.pathTemplate,
@@ -400,6 +400,7 @@ interface StaticLayers {
   readonly routeIr: RouteIrProjection
   readonly sourceModules: SourceModulesProjection
   readonly routeFiles: ReadonlySet<string>
+  readonly getPaths: readonly string[]
 }
 
 /**
@@ -456,6 +457,9 @@ function projectStaticLayers(
   write('source-modules.json', { schema: SURFACE_SCHEMA, advisory: true, ...index })
   return {
     routeFiles,
+    getPaths: ir.records
+      .filter(r => r.protocol === 'http' && r.method === 'GET')
+      .map(r => r.pathTemplate),
     routeIr: {
       records: ir.records.length,
       filesScanned: ir.filesScanned,
