@@ -23,8 +23,8 @@ multi-file implementation or deep codebase reading yourself.
 > **Scope:** this skill is for the room host only. It is repo-tracked but never
 > loaded by workers — `AGENTS.md` (which every worker loads) intentionally holds
 > only universal repo invariants and no room-host delegation rules. Coordinator-only
-> mechanics (1-call budget, `PreToolUse` hook, benchmark hygiene, OpenCode
-> worktree recipe) live in [`coordinator/SKILL.md`](../coordinator/SKILL.md). Both
+> mechanics (1-call budget, tracked `.claude/settings.json` `PreToolUse` hooks,
+> benchmark hygiene, OpenCode worktree recipe) live in [`coordinator/SKILL.md`](../coordinator/SKILL.md). Both
 > skills link to the same three single-owner reference docs below and must never
 > contradict each other.
 
@@ -105,18 +105,11 @@ or forensics** — goes through the [routing ladder](#3-5-tier-room-routing-ladd
 Full owner text (tiers, rush fast-lane, Codex CLI recipes): [`dispatch-and-routing.md` §1](dispatch-and-routing.md#1-5-tier-routing-ladder--rush-fast-lane-codex-5tier-ladder-v2-a).
 <a id="safe-prompt-encoding-safe-prompt-encoding-a"></a>
 
-1. **Default ladder:** Tier 1 **Claude Opus for EVERYTHING** (implementation, tests, docs,
-   research, kernel / security-adjacent included; no pre-routing):
-   `node scripts/kovo-dispatch.mjs --stream <s> --prompt-file <brief>`
-   (`--mode research|review --out <path>`, `--batch jobs.json`, `--auto-merge`).
-   Never `claude -p` directly, never `--fallback-model`, never `--auto-fallback opencode`.
-   On Opus `exit 42` / quota / capacity → Tier 2 Codex `--model sol-fast` → Tier 3
-   Codex `--model sol-6` (same `--stream`, same preserved worktree) → Tier 4 **Gemini
-   Neon** with that Opus run's `exit=42` `log=` + `.kovo-handoff.json` paths in the brief
-   (`OPUS-GUARD: a` — no proof, no Gemini spawn; counted as `unjustified_gemini_spawns`)
-   → Tier 5 **OpenCode** only when Neon hits a content-safety block.
-2. **Rush fast-lane** (operator pushing for speed): Codex `--model sol` → `--model sol-6`
-   → Claude Opus → Gemini Neon → OpenCode.
+1. **Default:** Tier 1 **Claude Opus for EVERYTHING** (kernel / security-adjacent included; no
+   pre-routing) via `node scripts/kovo-dispatch.mjs --stream <s> --prompt-file <brief>`; never
+   `claude -p`, `--fallback-model`, or `--auto-fallback opencode`.
+2. **Escalation** (`exit 42` / quota / capacity: Codex `sol-fast` → `sol-6` → Gemini Neon with
+   `exit=42` proof per `OPUS-GUARD: a` → OpenCode) and the **rush fast-lane** order: owner doc §1 (linked above).
 3. **R3-05 reviews stay on fresh Claude Opus** in every lane; codex + `--mode review`
    fails fast.
 4. Tiers are **never sticky** (the next task resets to Tier 1); `status=oom exit=137` is a
@@ -168,9 +161,8 @@ Full owner text: [`cadence-and-autonomy.md`](cadence-and-autonomy.md).
    Opus dispatch (`--mode implement` or `--mode research`) — kernel and
    security-adjacent work included; no pre-routing. Other-repo work →
    `@coordinator` brief (`DELEGATE: b`).
-3. Did any dispatch exit `42`? → escalate that stream only (brief cites the
-   `exit=42` `log=` + `.kovo-handoff.json` paths) to Gemini Neon on the
-   preserved worktree; a Neon content-safety block → OpenCode.
+3. Did any dispatch exit `42` / hit quota / capacity? → escalate that stream only, per
+   [`dispatch-and-routing.md` §1](dispatch-and-routing.md#1-5-tier-routing-ladder--rush-fast-lane-codex-5tier-ladder-v2-a).
 4. Am I about to read raw logs/dumps/truth files or trace code inline? → stop
    and dispatch `--mode research` instead.
 5. Is a verified branch ready? → `scripts/merge-stream.sh` (guardian) or clean

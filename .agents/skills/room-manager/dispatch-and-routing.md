@@ -5,8 +5,6 @@ On-demand reference for [`room-manager/SKILL.md`](SKILL.md) and
 the `OPUS-GUARD: a` hard ban, `SAFE-PROMPT-ENCODING: a`, the host model, R3-05 kernel review dispatch, and
 per-worker memory caps. Every other skill links here and never restates these rules.
 
-<a id="1-3-tier-triage-ladder"></a>
-
 ## 1. 5-Tier routing ladder + rush fast-lane (`CODEX-5TIER-LADDER-V2: a`)
 
 Every room and the coordinator route every non-trivial task through this ladder. Every new task starts at its
@@ -168,13 +166,13 @@ The per-node engine under every Tier 1 job is a hard no-`opus-4-8`-fallback brid
 - **Fallback kill-switches always injected** into the `claude` child env: `CLAUDE_CODE_NO_MODEL_FALLBACK=1`,
   `CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1`, `CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK=1`; `--fallback-model` is
   never passed; `cwd` is the worker worktree; the prompt goes on stdin.
-- **Mode flags:** `implement` -> `--permission-mode bypassPermissions`; `review` and `research` -> `--safe-mode
-  --tools "Read,Grep,Glob"` (read-only, no Worker Velocity preamble, skips the ~26k hook/CLAUDE.md cache
-  overhead); `ops` -> `--permission-mode bypassPermissions --tools "Bash,Read,Grep,Glob"` (no Edit/Write); all add `--no-session-persistence --model opus --output-format stream-json --verbose`.
+- **Mode flags:** `implement` -> `--permission-mode bypassPermissions`; `review` -> `--safe-mode --tools
+  "Read,Grep,Glob"`; `research` -> `--safe-mode --tools "Read,Grep,Glob,Agent"` + a read-only `explorer` agent
+  (both read-only, no Worker Velocity preamble, skip the ~26k hook/CLAUDE.md cache overhead); `ops` -> `--permission-mode bypassPermissions --tools "Bash,Read,Grep,Glob"` (no Edit/Write); all add `--no-session-persistence --model opus --output-format stream-json --verbose`.
 - **`--mode research`** targets any repo directory (typically the main checkout; no scratch worktree) and never
   writes into it: its handoff record goes to `$KOVO_DISPATCH_RESEARCH_HANDOFF_DIR` (default
   `$TMPDIR/kovo-research-handoffs/<repo>-<ts>-<pid>.kovo-handoff.json`), its OpenCode fallback prompt is
-  prefixed with a read-only directive, and its worker-registry entry is keyed `research:<repo>:<pid>`.
+  prefixed with a read-only directive, and its worker-registry entry is keyed `research:<stream>:<pid>` (`$KOVO_WORKER_STREAM`, else the dir).
 - **Live `stream-json` watchdog** (also accepts a single `json` result) rejects: any silent downgrade
   (`claude-opus-4-8`, any `sonnet`, any `haiku`, or any other id that is not `claude-opus-5-5` / a dated or
   `[variant]` suffix of it) on `init`/`assistant` frames, `modelUsage` keys, or `canonicalModel`;
@@ -187,7 +185,7 @@ The per-node engine under every Tier 1 job is a hard no-`opus-4-8`-fallback brid
   coordination state — never commit it.
 - **Per-worker memory cap:** every worker child (`claude`, and the OpenCode fallback) runs in its own
   `systemd-run --user --scope` unit (`kovo-worker-<branch>-<ts>-<pid>`) under `kovo-workers.slice` with
-  `MemoryMax=12G` (`--mem-max <size>` / `KOVO_WORKER_MEM_MAX`; `--mem-tier heavy` = 32G for benchmark / VM /
+  `MemoryMax` = 18G on >= 64 GiB hosts, else 12G (`--mem-max <size>` / `KOVO_WORKER_MEM_MAX`; `--mem-tier heavy` = 32G for benchmark / VM /
   dogfood jobs) and `MemorySwapMax=0`; the slice caps all workers at 64G (`KOVO_WORKERS_MEM_MAX`). A runaway
   kills only its own scope, never this room's pane scope. `[dispatch-worker] DONE status=oom exit=137 …` = cap
   kill, not a model failure: **no** handoff/escalation (never escalate it to Gemini Neon), worktree intact —
@@ -295,6 +293,9 @@ not author the diff — same-family review is allowed (Opus may review Opus):
 - The reviewer authors the rejecting `"side": "fp"` bypass corpus case, and the merge range carries a concrete
   `Reviewed-by: claude-opus-5-5 <bypass-case-id>` trailer; placeholders (`self`, `tbd`, bare `opus`) fail the gate
   closed. `scripts/merge-stream.sh` enforces it.
+- **Read-only handoff:** `--mode review` cannot write, so the dispatcher puts the raw diff path + oracle spec in
+  the review brief, and the reviewer returns the bypass case JSON + `Reviewed-by:` line in its `--out` text; the
+  author stream (or a tiny follow-up commit) lands the `tests/parity/corpus/*.json` pin and the trailer.
 - **Optimistic post-merge review:** under pace rule 2 ([`cadence-and-autonomy.md` §3](cadence-and-autonomy.md#3-standing-pace-rules-pace-rules-a))
   the review may instead run **post-merge**: the kernel PR merges on `Post-review: pending <review-id>` and the
   Red-Blue loop later lands `Closes-post-review: <review-id>` + `Reviewed-by:` + the FP pin;
@@ -319,7 +320,7 @@ Prevents false-positive cyber-safety stops (`exit=42` / `<synthetic>`) on author
   downgrades a whole engineering module.
 - **Signature-in-brief:** when a stream only *calls* an existing kernel/oracle helper, paste its compact
   (~5-line) exported TypeScript signature into the brief so workers never bulk-read oracle files for arg types.
-- **Tier-2 handoff guardrail:** every `exit=42` Tier-2 Gemini Neon brief tells the worker NOT to bulk-read
+- **Escalation handoff guardrail:** every `exit=42` escalation brief (Codex / Gemini Neon / OpenCode tiers) tells the worker NOT to bulk-read
   syntax/dialect-table files (`*.data.json`, `compute-expr.ts`, `oob-custody.ts`, `boolean-diff-style-ladder.ts`)
   unless they sit inside its file lease (export signatures only otherwise).
 - **Neutral banner:** `scripts/dispatch-worker.mjs` prefixes `--mode implement|research` prompts in Kovo

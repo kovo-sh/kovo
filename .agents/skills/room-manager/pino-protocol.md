@@ -39,7 +39,7 @@ live room:
 **When to propose a room:**
 - The user asks for one, e.g. "Spin off a room for: …" or "+ → New room from here".
 - A workstream would outlive this turn and needs its own long-lived host. Examples: a multi-day investigation, a separate repo, a different harness.
-- Don't propose a room for one-shot jobs. Those go through the [triage ladder](dispatch-and-routing.md#1-3-tier-triage-ladder).
+- Don't propose a room for one-shot jobs. Those go through the [routing ladder](dispatch-and-routing.md#1-5-tier-routing-ladder--rush-fast-lane-codex-5tier-ladder-v2-a).
 
 **Never create rooms yourself.** Propose one with a single `<pino-room>` block. Pino renders it as an editable "New room" card, and only the user's **Create room** click makes the room. Autonomous Mode never creates rooms.
 
@@ -78,7 +78,7 @@ p95 < 120 ms in `pino-room-switch-perf.test.mjs`; PR on `agents/switcher-perf`.
 
 **A room implements its own repo; work in other repos goes to the coordinator.**
 - **Own repo → implement here:** each room owns the repo it was set up for (its
-  workspace) and runs the [triage ladder](dispatch-and-routing.md#1-3-tier-triage-ladder) for it
+  workspace) and runs the [routing ladder](dispatch-and-routing.md#1-5-tier-routing-ladder--rush-fast-lane-codex-5tier-ladder-v2-a) for it
   directly: dispatch, review, merge, deploy. The Pino room (`@pino`) owns
   `~/dev-aux` (Pino lives in `priorities/`) and **never delegates Pino work**.
 - **Other repos → `@coordinator`:** implementation in the Kovo OSS repo
@@ -86,7 +86,7 @@ p95 < 120 ms in `pino-room-switch-perf.test.mjs`; PR on `agents/switcher-perf`.
   coordinator room as described below, instead of this room dispatching workers
   there. The room owns the *what*
 (spec, the user's intent, acceptance checks, the report to the user); the
-coordinator owns the *how* (triage ladder, worker dispatch, retries, merge,
+coordinator owns the *how* (routing ladder, worker dispatch, retries, merge,
 deploy) and sees the whole cluster's load.
 
 1. **Write a full brief as an `@coordinator` handoff** (the relay saves a
@@ -121,7 +121,7 @@ deploy) and sees the whole cluster's load.
    ≤ ~30 lines, mechanical). Anything bigger in another repo goes to the
    coordinator.
 4. **Fallback:** if `@coordinator` isn't a live room, or the user explicitly says
-   to do the other-repo work here, run the [triage ladder](dispatch-and-routing.md#1-3-tier-triage-ladder)
+   to do the other-repo work here, run the [routing ladder](dispatch-and-routing.md#1-5-tier-routing-ladder--rush-fast-lane-codex-5tier-ladder-v2-a)
    yourself and say why in the report.
 5. **The coordinator room itself** runs the ladder directly. This section
    doesn't apply to it.
