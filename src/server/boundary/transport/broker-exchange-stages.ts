@@ -16,8 +16,7 @@ import {
 import { type NamedSecret, redact, redactHeaders } from '../../redact.ts'
 import { classifyTargetClass, type TargetClass } from '../../target-load-policy.ts'
 import { isServerActionApplicationError, isServerActionPost } from './breaker-status-exemptions.ts'
-import { detectSessionExpiry } from '../auth/persona-auth.ts'
-import { calibrationForRequest } from '../auth/session-liveness.ts'
+import { classifyBrokerSession } from './broker-session-liveness.ts'
 import { isLogoutPath } from './session-destructive-path.ts'
 import { PersonaSessionKeeper } from '../auth/session-expiry.ts'
 import { type GlobalKillSwitch, KillSwitchTrippedError } from '../../kill-switch.ts'
@@ -572,27 +571,12 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
     const personaKey = `${runKey}\0${personaHandle}`
     const template = routeCircuitKey(s.url.origin, s.hopRouteTemplate)
     const persona = grant.personas?.get(personaHandle)
-    const { status, headers, body } = s.response
     const wire = ctx.hop.wire
     if (!wire || wire.protocol === 'ws') return null
-    const method = ctx.hop.method ?? req.method
-    const signal = detectSessionExpiry({
-      ...calibrationForRequest(persona?.livenessCalibration, method, s.url),
-      status,
-      headers,
-      body,
-      requestOrigin: s.url.origin,
-      loginUrl: persona?.loginConfig?.loginUrl,
-      request: {
-        method,
-        pathAndQuery: `${s.url.pathname}${s.url.search}`,
-        ...(wire.options.headers ? { headers: wire.options.headers } : {}),
-        ...(typeof wire.options.body === 'string' ? { body: wire.options.body } : {}),
-      },
-    })
-    if (signal.blocked) return null
+    const signal = classifyBrokerSession(wire, s.response, ctx.hop.method ?? req.method, persona)
+    if (signal.blocked || signal.inconclusive) return null
     if (!signal.expired) {
-      if (status >= 200 && status < 300 && !keeper.noteSuccess(personaKey, template)) {
+      if (!keeper.noteSuccess(personaKey, template)) {
         const storage = this.options.storage ?? grant.storage
         storage?.event?.(
           runKey === 'default' ? null : runKey,

@@ -34,6 +34,8 @@ export interface PlaywrightStorageState {
 /** Paired GET observations from the same captured verification URL. */
 export interface BrowserLivenessCalibration {
   url: string
+  /** Missing on older fingerprints produced from the rendered DOM. */
+  bodySource?: 'response' | undefined
   expectedStatus: number
   anonymousStatus: number
   authenticatedBodyFp: string

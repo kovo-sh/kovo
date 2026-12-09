@@ -54,6 +54,7 @@ function makeMockBrowser(capture: {
           async goto(url: string) {
             currentUrl = url
             capture.onGoto?.(url, req => requestListener?.(req))
+            return { url: () => url, status: () => 200, text: async () => '' }
           },
           async waitForLoadState() {},
           async waitForTimeout() {},

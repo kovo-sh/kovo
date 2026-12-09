@@ -39,6 +39,7 @@ const MAX_STORAGE_STATE_ITEMS_PER_ORIGIN = 256
 const BODY_FP = z.string().regex(/^[0-9a-f]{32}$/)
 const LIVENESS_CALIBRATION = z.object({
   url: z.url(),
+  bodySource: z.literal('response').optional(),
   expectedStatus: z.number().int().min(200).max(299),
   anonymousStatus: z.number().int().min(200).max(499),
   authenticatedBodyFp: BODY_FP,

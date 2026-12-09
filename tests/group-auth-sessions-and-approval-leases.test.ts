@@ -1418,7 +1418,7 @@ describe('WS-9 persona auth sessions, kill switch, and single-flight refresh (fo
         headers: { Location: '/dashboard' },
         requestOrigin: APP_ORIGIN,
       }),
-      { expired: false, reason: null },
+      { expired: false, reason: null, inconclusive: 'unexpected_status' },
     )
     assert.deepEqual(
       detectSessionExpiry({
@@ -1440,7 +1440,7 @@ describe('WS-9 persona auth sessions, kill switch, and single-flight refresh (fo
         status: 403,
         body: JSON.stringify({ error: 'Forbidden: admin role required' }),
       }),
-      { expired: false, reason: null },
+      { expired: false, reason: null, inconclusive: 'unexpected_status' },
     )
 
     // isSessionExpired helper
@@ -1451,6 +1451,7 @@ describe('WS-9 persona auth sessions, kill switch, and single-flight refresh (fo
     // testPersonaAuth refuses to follow a same-origin 302 -> /login into a false-green 200 login page!
     const labEnv = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
     t.after(() => labEnv[Symbol.dispose]())
+    const verifyPath = `/protected?view=${'x'.repeat(300)}`
 
     const server = createServer((req, res) => {
       if (req.method === 'POST' && req.url === '/login') {
@@ -1458,7 +1459,7 @@ describe('WS-9 persona auth sessions, kill switch, and single-flight refresh (fo
         res.end('{}')
         return
       }
-      if (req.url === '/protected') {
+      if (req.url === verifyPath) {
         res.writeHead(302, { location: '/login?next=/protected' })
         res.end()
         return
@@ -1499,7 +1500,7 @@ describe('WS-9 persona auth sessions, kill switch, and single-flight refresh (fo
       resolve: async () => [{ address: '127.0.0.1', family: 4 }],
     })
 
-    const redirRes = await testPersonaAuth(storage, broker, { projectId: project.id, personaId: persona.id, origin, path: '/protected' })
+    const redirRes = await testPersonaAuth(storage, broker, { projectId: project.id, personaId: persona.id, origin, path: verifyPath })
     assert.equal(redirRes.ok, false)
     assert.equal(redirRes.status, 302)
     assert.match(redirRes.authHint, /Session expired \(redirected to login\)/)

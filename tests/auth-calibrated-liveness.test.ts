@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { assertBrowserSessionLive } from '../src/server/boundary/auth/browser-session-auth-document.ts'
 import { detectSessionExpiry } from '../src/server/boundary/auth/persona-auth.ts'
-import { PERSONA_SESSION_KEEPER_LIMITS } from '../src/server/core/budgets/run-safety-budgets-auth.ts'
+import { PERSONA_SESSION_KEEPER_LIMITS, SESSION_LIVENESS_BUDGET } from '../src/server/core/budgets/run-safety-budgets-auth.ts'
 import {
-  assertBrowserSessionLive,
   classifyLivenessProbe,
   fingerprintLoginShell,
   PersonaSessionKeeper,
@@ -47,6 +47,7 @@ function checkParity(
   assert.equal(expiry.reason, expected)
   assert.equal(expiry.expired, expected !== null)
   assert.equal(liveness.status === 'dead', expiry.expired)
+  assert.equal(liveness.status === 'inconclusive', expiry.inconclusive !== undefined)
 }
 
 test('login redirects require the configured origin, exact path and configured query values', () => {
@@ -58,7 +59,7 @@ test('login redirects require the configured origin, exact path and configured q
   checkParity({ status: 302, location: `${IDP}/resume/extra?flow=login` }, null, { loginUrl })
   checkParity({ status: 302, location: `${IDP}/resume?flow=other` }, null, { loginUrl })
   checkParity({ status: 200, finalUrl: loginUrl }, 'login_redirect', { loginUrl })
-  checkParity({ status: 200, finalUrl: `${CDN}${VERIFY_PATH}`, renderedBody: ANONYMOUS }, null, {
+  checkParity({ status: 200, finalUrl: `${CDN}${VERIFY_PATH}`, body: ANONYMOUS }, null, {
     loginUrl,
   })
 
@@ -81,7 +82,7 @@ test('browser navigation does not attribute a cross-origin HTTP status to the ve
     await assert.rejects(
       assertBrowserSessionLive({
         page: { url: () => cdnUrl },
-        navResponse: { status: () => status },
+        navResponse: { url: () => cdnUrl, status: () => status },
         verifyPath: VERIFY_PATH,
         signature: { requestOrigin: APP },
       }),
@@ -92,7 +93,7 @@ test('browser navigation does not attribute a cross-origin HTTP status to the ve
   }
 })
 
-test('browser and broker preserve the resolved RPC login redirect', async () => {
+test('broker preserves the RPC login target and browser reports a typed refusal', async () => {
   const headers = { 'x-action-redirect': '../resume;push' }
   const path = '/account/dashboard'
   const loginUrl = `${APP}/resume`
@@ -112,15 +113,14 @@ test('browser and broker preserve the resolved RPC login redirect', async () => 
   await assert.rejects(
     assertBrowserSessionLive({
       page: { url: () => `${APP}${path}` },
-      navResponse: { status: () => 200, headers: () => headers },
+      navResponse: { url: () => `${APP}${path}`, status: () => 200, headers: () => headers },
       verifyPath: path,
       signature: { requestOrigin: APP, loginUrl },
     }),
     (error: unknown) =>
       error instanceof SessionLivenessError &&
       error.verdict.status === 'dead' &&
-      error.verdict.reason === 'redirect_login' &&
-      error.verdict.redirectTarget === loginUrl,
+      error.verdict.reason === 'redirect_login',
   )
 })
 
@@ -170,7 +170,7 @@ test('route words and uncalibrated password forms provide no auth verdict', () =
     verifyPath: '/v2/settings',
     loginShellFp: undefined,
   })
-  checkParity({ status: 200, renderedBody: settings }, null, { loginShellFp: undefined })
+  checkParity({ status: 200, body: settings }, null, { loginShellFp: undefined })
 })
 
 test('anonymous shells must differ from authenticated and catch-all responses', () => {
@@ -182,6 +182,31 @@ test('anonymous shells must differ from authenticated and catch-all responses', 
     verifyPath: '/resume',
     loginUrl: `${APP}/resume`,
   })
+})
+
+test('successful application payloads do not supply typed auth denials', () => {
+  for (const body of [
+    JSON.stringify({ code: 'mfa_required' }),
+    JSON.stringify({ ok: false, code: 'captcha_required', data: { count: 1 } }),
+    JSON.stringify({ error: { code: 'UNAUTHORIZED' } }),
+    JSON.stringify({ errors: [{ message: 'Missing session', extensions: { code: 'UNAUTHENTICATED' } }] }),
+  ]) {
+    const request = { method: 'GET', pathAndQuery: VERIFY_PATH }
+    const probe = { status: 200, body, request }
+    assert.deepEqual(classifyLivenessProbe(probe, SIGNATURE), { status: 'alive' })
+    assert.deepEqual(detectSessionExpiry({ ...probe, ...SIGNATURE }), { expired: false, reason: null })
+  }
+})
+
+test('browser and broker reject incomplete evidence and a changed calibrated status', () => {
+  for (const [observation, reason] of [
+    [{ status: 204 }, 'unexpected_status'],
+    [{ status: 200, body: ANONYMOUS, bodyIncomplete: true }, 'incomplete_evidence'],
+    [{ status: 200, body: ANONYMOUS.padEnd(SESSION_LIVENESS_BUDGET.maxBodyChars + 1) }, 'incomplete_evidence'],
+  ] as const) {
+    assert.deepEqual(classifyLivenessProbe(observation, SIGNATURE), { status: 'inconclusive', reason })
+    assert.equal(detectSessionExpiry({ ...observation, ...SIGNATURE }).inconclusive, reason)
+  }
 })
 
 test('template budget pressure keeps previously admitted refresh evidence', () => {

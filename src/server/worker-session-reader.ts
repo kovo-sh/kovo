@@ -10,7 +10,7 @@ import { safeJsonParse } from './core/ports/store-primitives.ts'
 import { globalKillSwitch, KillSwitchTrippedError } from './kill-switch.ts'
 import type { GlobalKillSwitch } from './kill-switch.ts'
 import { detectSessionExpiry, PersonaAuthManager } from './boundary/auth/persona-auth.ts'
-import { calibrationForRequest } from './boundary/auth/session-liveness.ts'
+import { calibrationForRequest, normalizeVerifyPath } from './boundary/auth/session-liveness.ts'
 import { personaSecrets, refreshPersonaSession, resolveRunPersonas } from './boundary/custody/vault.ts'
 import { loadKeyring, requireRedactionKeyring } from './core/result/stage-result.ts'
 import { redact } from './redact.ts'
@@ -518,9 +518,7 @@ export async function testPersonaAuth(
     : persona.originAllowlist[0]
   if (!origin) throw new Error('Persona has no allowlisted origin configured.')
 
-  const initialPath = input.path && input.path.startsWith('/') && !input.path.startsWith('//')
-    ? input.path.slice(0, 256)
-    : '/'
+  const initialPath = normalizeVerifyPath(input.path)
 
   // Playwright / browser-form logins need more than 20 s for launch, hydration, and redirect.
   const timeoutMs = persona.authKind === 'login' ? 60_000 : 20_000
@@ -592,6 +590,7 @@ export async function testPersonaAuth(
       request: { method: 'GET', pathAndQuery: initialPath },
       headers: firstAuthRes.respHeaders,
       body: firstAuthRes.body,
+      bodyIncomplete: firstAuthRes.bodyTruncated,
       requestOrigin: origin,
       loginUrl: persona.loginConfig?.loginUrl,
     })
@@ -626,6 +625,7 @@ export async function testPersonaAuth(
       request: { method: 'GET', pathAndQuery: effectivePath },
       headers: res.respHeaders,
       body: res.body,
+      bodyIncomplete: res.bodyTruncated,
       requestOrigin: origin,
       loginUrl: persona.loginConfig?.loginUrl,
     })
@@ -656,8 +656,10 @@ export async function testPersonaAuth(
 
     const explicitClerkSignedIn = headersLower['x-clerk-auth-status'] === 'signed-in'
     const explicitClerkSignedOut = headersLower['x-clerk-auth-status'] === 'signed-out'
-    let ok = res.status >= 200 && res.status < 300 && !explicitClerkSignedOut && !finalExpiry.expired && !finalExpiry.blocked
-    let inconclusive = false
+    const successfulStatus = res.status >= 200 && res.status < 300
+    let inconclusive = successfulStatus && Boolean(finalExpiry.inconclusive)
+    let ok = successfulStatus && !explicitClerkSignedOut && !finalExpiry.expired && !finalExpiry.blocked && !inconclusive
+    if (inconclusive) hints.push(`Session verification inconclusive (${finalExpiry.inconclusive})`)
 
     // Diff authenticated vs anonymous GET so identical public 200 SPA shells are flagged
     // inconclusive instead of returning a false-green sign-in verification.
@@ -705,7 +707,11 @@ export async function testPersonaAuth(
           (res.bodySha256 === anonRes.bodySha256 ||
             normalizeBodyForAuthDiff(res.body) === normalizeBodyForAuthDiff(anonRes.body))
 
-        if (bodyIdentical) {
+        if (!redirectDiverged && !statusDiverged && anonRes.bodyTruncated) {
+          ok = false
+          inconclusive = true
+          hints.push('Inconclusive: the anonymous response body was truncated')
+        } else if (bodyIdentical) {
           ok = false
           inconclusive = true
           hints.push(

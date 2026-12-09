@@ -44,11 +44,16 @@ import {
   throwIfRefreshAborted,
 } from './refresh-abort.ts'
 import {
-  assertBrowserSessionLive,
   calibrationForRequest,
   normalizeVerifyPath,
+  SessionLivenessError,
   wireTruthStorageBearer,
 } from './session-liveness.ts'
+import {
+  assertBrowserSessionLive,
+  mainFrameNavigationResponse,
+  type BrowserDocumentResponse,
+} from './browser-session-auth-document.ts'
 
 /** Facade-owned strict egress/scope guards and tunables the unattended refresher routes through. */
 export interface BrowserSessionRefreshHost {
@@ -192,11 +197,27 @@ export async function refreshBrowserSessionWith(
     page = await context.newPage()
     throwIfRefreshAborted(signal, 'during page setup')
     page.on?.('request', onRequest)
+    const verifyPage = page
+    const tracksDocuments = Boolean(verifyPage.on && verifyPage.mainFrame)
+    let latestDocument: BrowserDocumentResponse | undefined
+    verifyPage.on?.('response', value => {
+      const document = mainFrameNavigationResponse(verifyPage, value)
+      if (document) latestDocument = document
+    })
+    let navigationEpoch = 0
+    verifyPage.on?.('framenavigated', frame => {
+      if (frame === verifyPage.mainFrame?.()) navigationEpoch += 1
+    })
 
     const navResponse = await page.goto(verifyUrl.href, {
       waitUntil: 'domcontentloaded',
       timeout: timeoutMs,
     })
+    const verifyEpoch = navigationEpoch
+    const landedUrl = page.url()
+    const isNavigationCurrent = () =>
+      navigationEpoch === verifyEpoch && verifyPage.url() === landedUrl &&
+      (!tracksDocuments || latestDocument === navResponse)
     throwIfRefreshAborted(signal, 'during navigation')
 
     // Wait briefly for networkidle + client-side JS SDK background token refresh (e.g. Clerk/Auth0/Supabase/NextAuth).
@@ -213,6 +234,7 @@ export async function refreshBrowserSessionWith(
       navResponse,
       verifyPath,
       isRevoked: options.isRevoked,
+      isNavigationCurrent,
       signature: {
         ...calibrationForRequest(livenessCalibration, 'GET', verifyUrl),
         requestOrigin: targetUrl.origin,
@@ -222,6 +244,9 @@ export async function refreshBrowserSessionWith(
 
     const rawFreshState = await context.storageState()
     throwIfRefreshAborted(signal, 'while reading storage state')
+    if (!isNavigationCurrent()) {
+      throw new SessionLivenessError({ status: 'inconclusive', reason: 'unexpected_status' })
+    }
     const normalizedFreshState = normalizePlaywrightStorageState(rawFreshState)
     const { storageState: freshStorageState } = filterStorageStateForRefresh(normalizedFreshState, {
       allowedOrigins: egressPolicy.allowedOrigins,

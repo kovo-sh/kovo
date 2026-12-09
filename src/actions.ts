@@ -25,6 +25,7 @@ import {
   updatePersona as updatePersonaSchema,
 } from './domain.ts'
 import { actionContext } from './server/app/action-context.ts'
+import { SESSION_LIVENESS_BUDGET } from './server/core/budgets/run-safety-budgets-auth.ts'
 import { githubRpc } from './server/app/rpc/github.ts'
 import { labRpc } from './server/app/rpc/lab.ts'
 import { modelsRpc } from './server/app/rpc/models.ts'
@@ -237,7 +238,8 @@ export const testPersonaAuthAction = createServerFn({ method: 'POST' })
     projectId: id,
     personaId: id,
     origin: z.string().trim().min(1).max(253).optional(),
-    path: z.string().trim().startsWith('/').max(256).optional(),
+    path: z.string().trim().startsWith('/').max(SESSION_LIVENESS_BUDGET.maxVerifyPathChars)
+      .refine(value => !value.startsWith('//') && !/[\t\r\n\\]/.test(value)).optional(),
   }))
   .handler(({ data }) => personasRpc.checkPersonaAuth(actionContext(), data))
 

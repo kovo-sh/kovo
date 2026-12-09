@@ -21,7 +21,8 @@ export type AccessClass = 'authorized' | 'login_shell' | 'soft404' | 'forbidden'
 
 /** The broker exchange fields classification reads (redirect truth + response). */
 export type AccessExchange = Pick<BrokerExchangeResult,
-  'origin' | 'method' | 'pathAndQuery' | 'status' | 'mediaType' | 'body' | 'respHeaders' | 'reqHeaders' | 'finalPathAndQuery' | 'redirectPaths'>
+  'origin' | 'method' | 'pathAndQuery' | 'status' | 'mediaType' | 'body' | 'bodyTruncated' |
+  'respHeaders' | 'reqHeaders' | 'finalOrigin' | 'finalPathAndQuery' | 'redirectOrigins' | 'redirectPaths'>
 
 export interface AccessCalibration extends AuthLivenessCalibration {
   /** Calibrated `fingerprintLoginShell` of the target's unauthenticated login document. */
@@ -57,21 +58,27 @@ export function classifyAccess(obs: AccessObservation, calibration: AccessCalibr
   const ex = obs.exchange ?? null
   const status = ex?.status ?? obs.status ?? 0
   if (status <= 0 || status >= 500) return 'error'
+  const finalUrl = ex
+    ? `${ex.finalOrigin}${ex.finalPathAndQuery ?? (ex.finalOrigin === obs.origin ? obs.requestedPathAndQuery : '/')}`
+    : obs.finalUrl ?? undefined
+  const crossOriginChain = ex?.redirectOrigins.some(origin => origin !== obs.origin)
   const signal = detectSessionExpiry({
     ...calibration,
     status,
     headers: ex?.respHeaders,
     body: ex?.body,
+    bodyIncomplete: ex?.bodyTruncated,
     requestOrigin: obs.origin,
     request: {
       method: ex?.method ?? 'GET',
       pathAndQuery: obs.requestedPathAndQuery,
       ...(ex?.reqHeaders ? { headers: ex.reqHeaders } : {}),
     },
-    ...(obs.finalUrl ? { finalUrl: obs.finalUrl } : {}),
+    finalUrl,
   })
   if (signal.blocked) return 'blocked'
-  const hops = [...(ex?.redirectPaths ?? []), ex?.finalPathAndQuery, obs.finalUrl]
+  // Path-only history attests an origin only when every followed hop stayed on that origin.
+  const hops = [...(crossOriginChain ? [] : ex?.redirectPaths ?? []), obs.finalUrl]
   if (!isLoginTarget(obs.origin, obs.requestedPathAndQuery, calibration.loginUrl) &&
       hops.some(hop => hop && hop !== obs.requestedPathAndQuery && isLoginTarget(obs.origin, hop, calibration.loginUrl))) {
     return 'login_shell'
@@ -79,9 +86,10 @@ export function classifyAccess(obs: AccessObservation, calibration: AccessCalibr
   if (signal.reason === 'spa_login_shell' || signal.reason === 'rpc_login_redirect' || signal.reason === 'login_redirect') {
     return 'login_shell'
   }
+  if (crossOriginChain || (ex && ex.finalOrigin !== obs.origin)) return 'error'
   if (signal.expired || DENIED_STATUSES.has(status)) return 'forbidden'
   if (NOT_FOUND_STATUSES.has(status)) return 'soft404'
-  if (status >= 300) return 'error'
+  if (signal.inconclusive || status >= 300) return 'error'
   if (obs.finalUrl && (!URL.canParse(obs.finalUrl, obs.origin) || new URL(obs.finalUrl, obs.origin).origin !== obs.origin)) {
     return 'error'
   }

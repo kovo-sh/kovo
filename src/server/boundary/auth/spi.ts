@@ -23,9 +23,11 @@ import type { EgressBoundary } from '../egress/spi.ts'
 import type { AuthenticateResult } from './persona-auth.ts'
 
 /** Response evidence from the same protected route before expiry and without a session. */
-export interface AuthLivenessCalibration extends Partial<Omit<BrowserLivenessCalibration, 'url'>> {
+export interface AuthLivenessCalibration extends Partial<Omit<BrowserLivenessCalibration, 'url' | 'bodySource'>> {
   requestOrigin?: string | undefined
   loginUrl?: string | null | undefined
+  /** A saved DOM fingerprint needs recapture before it can establish liveness on this route. */
+  requiresWireCalibration?: true
 }
 
 /** Email+password (or Clerk `__client` cookie) login request for a credential strategy. */

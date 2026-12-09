@@ -4,11 +4,13 @@
  * login strategy with its single-flight refresh-token loop. The facade owns the inline config extractor and its
  * scan bound and hands them in through `ProviderDiscoveryHost`.
  */
+import { z } from 'zod'
+import { SESSION_LIVENESS_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import type { AuthenticateResult, PersonaAuthStrategyDeps } from './persona-auth-types.ts'
 import type * as PersonaAuthFacade from './persona-auth.ts'
 import {
-  checkResponseForCaptchaOrMfa,
+  captchaAbortMessage,
   decodeClerkPublishableKey,
   rejectUnexpectedRedirect,
   sanitizeErrorText,
@@ -270,6 +272,21 @@ function parseSuccessfulGrant(text: string, operation: 'login' | 'refresh') {
   }
 }
 
+const TOKEN_GRANT_CHALLENGE = z.enum(['captcha_failed', 'insufficient_aal'])
+const TOKEN_GRANT_ERROR = z.object({ error_code: TOKEN_GRANT_CHALLENGE })
+
+function tokenGrantChallenge(res: Response, text: string) {
+  if (res.status < 400 || res.status >= 500) return undefined
+  const header = res.headers.get('x-sb-error-code')
+  if (header !== null) return TOKEN_GRANT_CHALLENGE.safeParse(header).data
+  if (text.length > SESSION_LIVENESS_BUDGET.maxBodyChars) return undefined
+  try {
+    return TOKEN_GRANT_ERROR.safeParse(parseTokenResponse(text)).data?.error_code
+  } catch {
+    return undefined // A non-JSON error goes through the normal failed-grant path.
+  }
+}
+
 function tokenErrorMessage(text: string, status: number): string {
   try {
     const body = parseTokenResponse(text)
@@ -408,7 +425,9 @@ export async function supabaseLoginStrategy(
     )
     const text = await res.text()
     rejectUnexpectedRedirect(res, label)
-    checkResponseForCaptchaOrMfa(text, url, email, deps.mfaAbortMessage)
+    const challenge = tokenGrantChallenge(res, text)
+    if (challenge === 'captcha_failed') throw new PersonaAuthError('CAPTCHA_DETECTED', captchaAbortMessage(url))
+    if (challenge === 'insufficient_aal') throw new PersonaAuthError('MFA_REQUIRED', deps.mfaAbortMessage(email))
     return { res, text }
   }
 
@@ -420,13 +439,9 @@ export async function supabaseLoginStrategy(
   )
   if (!res.ok) {
     const msg = tokenErrorMessage(text, res.status)
-    const missingKeyHint =
-      !apiKey && /api\s*key|apikey|no api key/i.test(msg)
-        ? ' (configure loginConfig.apikey or ensure the Supabase public anon key is discoverable on the target origin)'
-        : ''
     throw new PersonaAuthError(
       res.status === 400 || res.status === 401 ? 'INVALID_CREDENTIALS' : 'AUTH_FAILED',
-      `Supabase login failed (${res.status}): ${sanitizeErrorText(msg, [password])}${missingKeyHint}`,
+      `Supabase login failed (${res.status}): ${sanitizeErrorText(msg, [password])}`,
     )
   }
 

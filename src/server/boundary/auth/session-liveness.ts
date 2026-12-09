@@ -31,10 +31,9 @@ export type SessionLivenessState =
       status: 'dead'
       reason: 'redirect_login' | 'login_shell' | 'unauthorized_status'
         | 'graphql_unauthenticated' | 'protocol_unauthenticated' | 'revoked'
-      redirectTarget?: string
     }
   | { status: 'blocked'; reason: 'mfa' | 'captcha' | 'lockout' }
-  | { status: 'inconclusive'; reason: 'server_error' | 'unexpected_status' }
+  | { status: 'inconclusive'; reason: 'server_error' | 'unexpected_status' | 'incomplete_evidence' }
 type FailedLiveness = Exclude<SessionLivenessState, { status: 'alive' }>
 
 export interface LivenessProbeResult {
@@ -45,9 +44,9 @@ export interface LivenessProbeResult {
   finalUrl?: string | undefined
   location?: string | undefined
   headers?: Readonly<Record<string, string | string[] | undefined>> | undefined
-  /** Raw response body (JSON / GraphQL envelopes) and rendered DOM (SPA shells render client-side). */
+  /** Wire response body. A prefix or failed read cannot establish liveness. */
   body?: string | undefined
-  renderedBody?: string | undefined
+  bodyIncomplete?: boolean | undefined
 }
 
 export type LivenessProbeFn = (method: string, path: string) => Promise<LivenessProbeResult>
@@ -57,6 +56,14 @@ const WIRE_AUTH_ERROR = z.enum([
   'needs_second_factor', 'mfa_required', 'totp_required', 'captcha_required', 'account_locked',
 ])
 type WireAuthError = z.infer<typeof WIRE_AUTH_ERROR>
+const WIRE_AUTH_ERROR_ENVELOPE = z.strictObject({
+  ok: z.literal(false).optional(),
+  error: WIRE_AUTH_ERROR.optional(),
+  code: WIRE_AUTH_ERROR.optional(),
+  error_code: WIRE_AUTH_ERROR.optional(),
+  message: z.string().optional(),
+  error_description: z.string().optional(),
+})
 const BLOCKED_AUTH_CODES = {
   needs_second_factor: 'mfa', mfa_required: 'mfa', totp_required: 'mfa',
   captcha_required: 'captcha', account_locked: 'lockout',
@@ -97,10 +104,12 @@ export interface SessionExpirySignal {
   reason: SessionExpiryReason | null
   redirectTarget?: string
   blocked?: Extract<SessionLivenessState, { status: 'blocked' }>['reason']
+  inconclusive?: Extract<SessionLivenessState, { status: 'inconclusive' }>['reason']
 }
 
 type AuthStateObservation = LivenessProbeResult & AuthLivenessCalibration & {
   loginShellFingerprint?: string | null
+  verificationPath?: string
 }
 
 type AuthState = Exclude<SessionLivenessState, { status: 'dead' }> | {
@@ -162,9 +171,14 @@ export function calibrationForRequest(
   calibration: BrowserLivenessCalibration | undefined,
   method: string,
   url: URL,
+  rawTarget = `${url.pathname}${url.search}`,
 ): AuthLivenessCalibration {
-  if (method.toUpperCase() !== 'GET' || calibration?.url !== url.href) return {}
+  if (method.toUpperCase() !== 'GET' || calibration?.url !== url.href ||
+      rawTarget !== `${url.pathname}${url.search}`) return {}
   const { expectedStatus, anonymousStatus, authenticatedBodyFp, loginShellFp, spaCatchallFp } = calibration
+  if (calibration.bodySource !== 'response') {
+    return { expectedStatus, anonymousStatus, ...(loginShellFp ? { requiresWireCalibration: true } : {}) }
+  }
   return { expectedStatus, anonymousStatus, authenticatedBodyFp, loginShellFp, spaCatchallFp }
 }
 
@@ -197,21 +211,20 @@ function decodeAuthEnvelope(
 ): DecodedResponse | null {
   if (request) {
     const { pathAndQuery, ...context } = request
-    const decoded = decodeProtocolResponse({ ...context, origin, path: pathAndQuery }, response)
-    if (decoded.transport !== 'rest') return decoded
+    return decodeProtocolResponse({ ...context, origin, path: pathAndQuery }, response)
   }
   const envelope = envelopeRequest(response.json)
   return envelope ? decodeProtocolResponse(envelope, response) : null
 }
 
-function readWireAuthError(json: unknown): WireAuthError | undefined {
-  const record = asRecord(json)
-  if (!record) return undefined
-  for (const value of [record.error_code, record.code, record.error]) {
-    const result = WIRE_AUTH_ERROR.safeParse(value)
-    if (result.success) return result.data
-  }
-  return undefined
+function readWireAuthError(json: unknown, status: number | undefined): WireAuthError | undefined {
+  if (status === undefined || status < 200 || (status >= 300 && status < 400) || status >= 500) return undefined
+  const envelope = WIRE_AUTH_ERROR_ENVELOPE.safeParse(json)
+  if (!envelope.success) return undefined
+  const { ok, error_code, code, error } = envelope.data
+  if (status < 300 && ok !== false) return undefined
+  const codes = new Set([error_code, code, error].filter(value => value !== undefined))
+  return codes.size === 1 ? codes.values().next().value : undefined
 }
 
 function matchesAnonymousShell(input: AuthStateObservation, body: string | undefined): boolean {
@@ -225,7 +238,7 @@ export function classifyAuthState(input: AuthStateObservation): AuthState {
   const { status } = input
   const headers = flatHeaders(input.headers)
   const requestOrigin = httpUrl(input.requestOrigin)?.origin
-  const requested = httpUrl(input.request?.pathAndQuery, requestOrigin)
+  const requested = httpUrl(input.verificationPath ?? input.request?.pathAndQuery, requestOrigin)
   const base = requestOrigin ?? requested?.origin ?? PROBE_BASE
   const final = httpUrl(input.finalUrl, base)
   const login = httpUrl(input.loginUrl, base)
@@ -241,10 +254,9 @@ export function classifyAuthState(input: AuthStateObservation): AuthState {
       : { status: 'inconclusive', reason: 'unexpected_status' }
   }
 
-  const body = evidenceBody(input.body)
-  const rendered = evidenceBody(input.renderedBody)
+  const body = input.bodyIncomplete ? undefined : evidenceBody(input.body)
   const json = body && /^[[{]/.test(body.trimStart()) ? parseBody(body) : undefined
-  const code = readWireAuthError(json)
+  const code = readWireAuthError(json, status)
   const onRequestedRoute = !final || !requested ||
     (final.pathname === requested.pathname && final.search === requested.search && final.hash === requested.hash)
   const blocked = code && Object.hasOwn(BLOCKED_AUTH_CODES, code)
@@ -276,10 +288,10 @@ export function classifyAuthState(input: AuthStateObservation): AuthState {
 
   if (status === undefined || (status >= 200 && status < 300)) {
     if (!requested || !matchesLoginUrl(requested, login)) {
-      if (onRequestedRoute && matchesAnonymousShell(input, rendered ?? body)) {
+      if (onRequestedRoute && matchesAnonymousShell(input, body)) {
         return { status: 'dead', reason: 'spa_login_shell' }
       }
-      if (input.request) {
+      if (requested) {
         for (const name of RPC_REDIRECT_HEADERS) {
           const header = headers[name]
           const raw = name === 'x-action-redirect' ? header?.replace(/;(?:push|replace)$/, '') : header
@@ -291,7 +303,7 @@ export function classifyAuthState(input: AuthStateObservation): AuthState {
       }
     }
 
-    // The envelope fallback covers callers without a captured operation, including browser navigations.
+    // Infer a protocol from the envelope only when there is no captured request.
     const response = { status: status ?? 200, headers, ...(body !== undefined ? { body } : {}), json }
     const decoded = json ? decodeAuthEnvelope(response, input.request, base) : null
     if (decoded?.denialReason !== 'auth_redirect' && decoded?.transport !== 'rest' &&
@@ -301,9 +313,14 @@ export function classifyAuthState(input: AuthStateObservation): AuthState {
   }
 
   if (status !== undefined && status >= 500) return { status: 'inconclusive', reason: 'server_error' }
-  if (status !== undefined && (status < 200 || status >= 300)) return { status: 'inconclusive', reason: 'unexpected_status' }
-  if (input.expectedStatus !== undefined && (status !== input.expectedStatus || !onRequestedRoute)) {
+  if (status === undefined || status < 200 || status >= 300) return { status: 'inconclusive', reason: 'unexpected_status' }
+  if ((input.verificationPath !== undefined && !onRequestedRoute) ||
+      (input.expectedStatus !== undefined && (status !== input.expectedStatus || !onRequestedRoute))) {
     return { status: 'inconclusive', reason: 'unexpected_status' }
+  }
+  if (input.bodyIncomplete || (input.body !== undefined && body === undefined) || input.requiresWireCalibration ||
+      (body === undefined && onRequestedRoute && (input.loginShellFp || input.loginShellFingerprint))) {
+    return { status: 'inconclusive', reason: 'incomplete_evidence' }
   }
   return { status: 'alive' }
 }
@@ -313,14 +330,14 @@ export function classifyLivenessProbe(probe: LivenessProbeResult, signature: Aut
   const verdict = classifyAuthState({
     ...probe,
     ...signature,
-    request: probe.request ?? { method: signature.verifyMethod, pathAndQuery: signature.verifyPath },
+    verificationPath: signature.verifyPath,
   })
   if (verdict.status !== 'dead') return verdict
   if (verdict.revoked) return { status: 'dead', reason: 'revoked' }
   switch (verdict.reason) {
     case 'login_redirect':
     case 'rpc_login_redirect':
-      return { status: 'dead', reason: 'redirect_login', ...(verdict.redirectTarget ? { redirectTarget: verdict.redirectTarget } : {}) }
+      return { status: 'dead', reason: 'redirect_login' }
     case 'spa_login_shell': return { status: 'dead', reason: 'login_shell' }
     case 'protocol_unauthenticated':
       return { status: 'dead', reason: verdict.graphql ? 'graphql_unauthenticated' : 'protocol_unauthenticated' }
@@ -368,75 +385,6 @@ export function normalizeVerifyPath(raw?: string): string {
     throw new Error('verifyPath exceeds the verification path budget.')
   }
   return trimmed
-}
-
-interface NavigationRequest {
-  url?(): string
-  method?(): string
-  headers?(): Record<string, string>
-  redirectedFrom?(): NavigationRequest | null
-}
-
-function initialNavigationRequest(request: NavigationRequest | undefined): NavigationRequest | undefined {
-  const visited = new Set<NavigationRequest>()
-  for (let hop = request; hop && !visited.has(hop); ) {
-    visited.add(hop)
-    const previous = hop.redirectedFrom?.()
-    if (!previous) return hop
-    hop = previous
-  }
-  return undefined
-}
-
-/**
- * Classify an already-settled refresh navigation (no second request) and throw `SessionLivenessError`
- * unless the session is provably alive. Unreadable bodies (redirect hops, detached frames) carry no
- * evidence; URL + status still apply.
- */
-export async function assertBrowserSessionLive(params: {
-  page: { url(): string; content?(): Promise<string> }
-  navResponse: unknown
-  verifyPath: string
-  isRevoked?: (() => boolean) | undefined
-  signature?: Partial<AuthLivenessSignature>
-}): Promise<void> {
-  const { page } = params
-  const response = (params.navResponse && typeof params.navResponse === 'object' ? params.navResponse : {}) as {
-    status?(): number
-    headers?(): Record<string, string>
-    text?(): Promise<string>
-    request?(): NavigationRequest
-  }
-  const initial = initialNavigationRequest(response.request?.())
-  const signature: AuthLivenessSignature = {
-    verifyMethod: initial?.method?.() ?? 'GET',
-    requestOrigin: httpUrl(initial?.url?.())?.origin,
-    ...params.signature,
-    verifyPath: params.verifyPath,
-  }
-  let navigationStable = true
-  const probeFn: LivenessProbeFn = async () => {
-    const startingUrl = page.url()
-    const body = await response.text?.().catch(() => undefined)
-    const renderedBody = await page.content?.().catch(() => undefined)
-    const finalUrl = page.url()
-    navigationStable = finalUrl === startingUrl
-    return {
-      request: {
-        method: signature.verifyMethod,
-        pathAndQuery: signature.verifyPath,
-        ...(initial?.headers ? { headers: initial.headers() } : {}),
-      },
-      status: response.status?.(),
-      finalUrl,
-      headers: response.headers?.(),
-      body,
-      renderedBody: navigationStable ? renderedBody : undefined,
-    }
-  }
-  const verdict = await verifySessionLiveness(probeFn, signature, params.isRevoked)
-  if (verdict.status !== 'alive') throw new SessionLivenessError(verdict)
-  if (!navigationStable) throw new SessionLivenessError({ status: 'inconclusive', reason: 'unexpected_status' })
 }
 
 export type StorageTokenKind = 'access' | 'unknown' | 'id'

@@ -46,6 +46,7 @@ import type {
 } from './browser-session-auth-types.ts'
 import { buildObservedHeaderMaps, findJwtInStorage } from './browser-session-headers.ts'
 import { fingerprintLoginShell } from './session-liveness.ts'
+import { mainFrameNavigationResponse, type BrowserDocumentResponse } from './browser-session-auth-document.ts'
 
 /** Normalized capture geometry/TTL resolved by `startInteractiveLoginCapture` from its options + defaults. */
 export interface InteractiveCaptureGeometry {
@@ -243,37 +244,33 @@ function buildCapturedBrowserBundle(
 
 const CAPTURE_NAVIGATION_OPTIONS = { waitUntil: 'domcontentloaded', timeout: 15_000 } as const
 
-interface CaptureResponse {
-  url(): string
-  status(): number
-  request(): { isNavigationRequest(): boolean; frame(): unknown; method(): string }
-}
-
 async function pairedCaptureCalibration(
   page: PlaywrightPageLike,
   verifyUrl: string,
   anonymous: { status: number; fingerprint: string | null } | undefined,
-  latestDocument: CaptureResponse | undefined,
+  latestDocument: BrowserDocumentResponse | undefined,
 ): Promise<BrowserLivenessCalibration | undefined> {
   if (
     !anonymous ||
     !latestDocument ||
+    latestDocument.request().method() !== 'GET' ||
     latestDocument.url() !== verifyUrl ||
     page.url() !== verifyUrl
   )
     return undefined
   const expectedStatus = latestDocument.status()
   if (expectedStatus < 200 || expectedStatus >= 300) return undefined
-  // If DOM observation is unavailable, retain only the captured credentials.
-  const authenticatedBodyFp = fingerprintLoginShell(await page.content?.().catch(() => undefined))
+  const authenticatedBodyFp = fingerprintLoginShell(await latestDocument.text?.().catch(() => undefined))
   if (
     !authenticatedBodyFp ||
     page.url() !== verifyUrl ||
+    (anonymous.status < 300 && !anonymous.fingerprint) ||
     anonymous.fingerprint === authenticatedBodyFp
   )
     return undefined
   return {
     url: verifyUrl,
+    bodySource: 'response',
     expectedStatus,
     anonymousStatus: anonymous.status,
     authenticatedBodyFp,
@@ -382,7 +379,7 @@ export async function runInteractiveLoginCapture(
   let lastTitle = ''
   let lastNavigationError: string | null = null
   let completedMeta: InteractiveCaptureMetadata | null = null
-  let latestDocument: CaptureResponse | undefined
+  let latestDocument: BrowserDocumentResponse | undefined
   let anonymous: { status: number; fingerprint: string | null } | undefined
   const { listeners, emit } = createCaptureEmitter()
   let disposing: Promise<void> | null = null
@@ -405,14 +402,8 @@ export async function runInteractiveLoginCapture(
   ttlTimer.unref?.()
 
   page.on?.('response', (value: unknown) => {
-    const response = value as CaptureResponse
-    const request = response.request()
-    if (!request.isNavigationRequest() || request.method() !== 'GET') return
-    try {
-      if (request.frame() === page.mainFrame?.()) latestDocument = response
-    } catch {
-      // Early navigation requests can lack a Playwright frame and cannot attest the document.
-    }
+    const response = mainFrameNavigationResponse(page, value)
+    if (response) latestDocument = response
   })
 
   page.on?.('framenavigated', (frame?: unknown) => {
@@ -466,7 +457,7 @@ export async function runInteractiveLoginCapture(
       initialRes,
       targetUrl.toString(),
     )
-    const response = initialRes as CaptureResponse | null
+    const response = initialRes as BrowserDocumentResponse | null
     const status = response?.status?.()
     // Only the initial navigation of the empty context can attest an anonymous observation.
     if (
@@ -477,7 +468,7 @@ export async function runInteractiveLoginCapture(
       status >= 200 &&
       status < 500
     ) {
-      const fingerprint = fingerprintLoginShell(await page.content?.().catch(() => undefined))
+      const fingerprint = fingerprintLoginShell(await response.text?.().catch(() => undefined))
       if (page.url() === targetUrl.href) anonymous = { status, fingerprint }
     }
   } catch (err) {
@@ -608,12 +599,15 @@ export async function runInteractiveLoginCapture(
         const storageState = normalizePlaywrightStorageState(rawState)
         const meta = computeMetadata(storageState)
         completedMeta = meta
+        const capturedDocument = latestDocument
         const calibration =
           `${meta.verifyOrigin}${meta.verifyPath}` === targetUrl.href &&
           meta.verifyPath.length <= SESSION_LIVENESS_BUDGET.maxVerifyPathChars
-            ? await pairedCaptureCalibration(page, targetUrl.href, anonymous, latestDocument)
+            ? await pairedCaptureCalibration(page, targetUrl.href, anonymous, capturedDocument)
             : undefined
-        return buildCapturedBrowserBundle(storageState, meta, headersByOrigin, calibration)
+        return buildCapturedBrowserBundle(
+          storageState, meta, headersByOrigin, capturedDocument === latestDocument ? calibration : undefined,
+        )
       } finally {
         await cleanupResources('completed')
       }

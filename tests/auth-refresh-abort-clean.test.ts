@@ -106,15 +106,19 @@ function createFakeChromium(opts: { gotoMode: () => GotoMode; contextGate?: Prom
 
   const makePage = (): PlaywrightPageLike => {
     let closed = false
+    let currentUrl = `${APP_ORIGIN}/`
     let rejectInFlight: ((err: Error) => void) | null = null
     const doClose = closeStep('page')
     return {
-      async goto() {
+      async goto(url) {
         gotoCalls += 1
         notifyGoto?.()
         const mode = opts.gotoMode()
         if (mode === 'timeout') throw new Error('page.goto: Timeout 20000ms exceeded.')
-        if (mode === 'ok') return null
+        if (mode === 'ok') {
+          currentUrl = url
+          return { url: () => url, status: () => 200, text: async () => '' }
+        }
         return await new Promise<unknown>((_resolve, reject) => {
           if (closed) return reject(new Error(CLOSED_TARGET_MESSAGE))
           rejectInFlight = reject
@@ -122,7 +126,7 @@ function createFakeChromium(opts: { gotoMode: () => GotoMode; contextGate?: Prom
       },
       async waitForLoadState() {},
       async waitForTimeout() {},
-      url: () => `${APP_ORIGIN}/`,
+      url: () => currentUrl,
       on() {},
       async close() {
         closed = true
