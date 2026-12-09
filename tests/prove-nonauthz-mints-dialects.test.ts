@@ -144,7 +144,7 @@ describe('booleanOperands mint counter', () => {
     const counters: string[] = []
     const host = createCodingProveHost({
       ...proveHostTestPorts(),
-      runId: 'c46-bool-operands-counter',
+      runId: 'prove-bool-operands-counter',
       targetOrigin: 'http://127.0.0.1:9',
       personas: [{ id: 'alice', tenant: 't1', role: 'member', authenticated: true }],
       send: async () => ({ status: 200, headers: {}, body: '{}' }),
