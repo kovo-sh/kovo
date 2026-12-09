@@ -29,7 +29,6 @@ import { RETIRED_LEGACY_SPEC_REASON, verifyReplaySpec, verifyReplaySpecInline } 
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { assignments as assignmentsTable } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
-import { probeDifferential } from '../src/server/surface-engine.ts'
 import {
   HostMintedOracle,
   verifyReceipt,
@@ -657,10 +656,6 @@ test('M2.5 ?_gcb= enforcement and cache_differential (#13) confirms cached poiso
     await assert.rejects(broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/home', probeClass: 'cache_poison_deception' }, grant, sig), BrokerDenied)
     await assert.rejects(broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/home?_gcb=short', probeClass: 'cache_poison_deception' }, grant, sig), BrokerDenied)
 
-    // ProbeDifferential auto-appends unique ?_gcb= and detects poisoning
-    const diff = await probeDifferential({ probeClass: 'cache_poison_deception', origin: fx.origin, pathAndQuery: '/home?v=1' }, broker, grant, undefined, sig)
-    assert.equal(diff.verdict, 'signal')
-
     // cache_differential schema rejects duplicate literal _gcb
     const dupGcb = '0123456789abcdef0123456789abcdef'
     assert.equal(declarativeReplaySpecSchema.safeParse({
@@ -1167,21 +1162,6 @@ test('M2.9 & M2.10 new probe classes and auth_protocol_proof OOB jku_x5u_canary'
     })
     const personas = resolveRunPersonas(tmp.storage, projectId, [pid])
     const grant = makeLabGrant(fx.origin, { personas })
-    const xss = await probeDifferential({ probeClass: 'xss_context', origin: fx.origin, pathAndQuery: '/xss?q=1', param: 'q' }, broker, grant, canary, sig)
-    assert.equal(xss.verdict, 'signal')
-    assert.equal(xss.details.context, 'html_attr')
-    assert.equal(xss.details.suggestedReplayKind, 'browser_chain')
-
-    await assert.rejects(
-      probeDifferential({ probeClass: 'xxe_canary', origin: fx.origin, pathAndQuery: '/xxe', method: 'POST', customPayload: '<!DOCTYPE x [<!ENTITY f SYSTEM "file:///etc/passwd">]><r>&f;</r>' }, broker, grant, canary, sig),
-      BrokerDenied,
-    )
-    const xxe = await probeDifferential({ probeClass: 'xxe_canary', origin: fx.origin, pathAndQuery: '/xxe', method: 'POST', runId }, broker, grant, canary, sig)
-    assert.equal(xxe.verdict, 'signal')
-
-    const ma = await probeDifferential({ probeClass: 'mass_assignment', origin: fx.origin, pathAndQuery: '/profile', method: 'POST', candidateFields: ['role'] }, broker, grant, canary, sig)
-    assert.equal(ma.verdict, 'signal')
-
     const authProof = await verifyReplaySpec({
       spec: {
         version: 1, kind: 'auth_protocol_proof', origin: fx.origin, protocol: 'jwt',

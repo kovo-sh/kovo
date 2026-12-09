@@ -725,13 +725,6 @@ export const VERDICT_TRIPWIRE_ALLOWLIST: readonly VerdictTripwireAllowEntry[] = 
     justification: 'Scheduler re-investigation cap bookkeeping (`ReinvestigationVerdict` = allowed/capped counter); decides whether to queue work, never whether a finding is confirmed.',
   },
   {
-    file: 'src/server/probes/injection.ts',
-    rule: 'kernel-export-name',
-    context: 'assessTimingDifferential',
-    maxHits: 1,
-    justification: 'Probe-side timing differential scoring that only emits a `signal` candidate; confirmation happens in the kernel replay verifier (`sql_time_diff`). `src/server/probes/**` is excluded from the manifest by design.',
-  },
-  {
     file: 'src/server/verify/script/verify-runner.ts',
     rule: 'verdict-return-type',
     context: 'verifyScript',

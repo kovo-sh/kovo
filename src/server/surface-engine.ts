@@ -4,76 +4,24 @@ import type { CanaryBroker } from './boundary/transport/canary-broker.ts'
 import { loadSafeTemplates, selectSafeTemplates, selectTemplateIdsForCves } from '../templates/loader.ts'
 import type { SafeTemplate, TemplateMatcher } from '../templates/loader.ts'
 import type { Store } from './store.ts'
-// Probe families live in ./probes and are dispatched through the static registry.
-import { assertSafeParamName, clampMaxRequests, isPrivateOrLoopbackHost, randToken } from './probes/context.ts'
-import type { DiffContext, DiffOutcome, DifferentialResult, InjectedRequest, ProbeDifferentialRequest, StopReason } from './probes/context.ts'
-import { probeModuleFor } from './probes/registry.ts'
-import { xmlCanaryPayloadViolation } from './core/xml/xml-input-validate.ts'
-import { resolveGraphqlArgQuery } from './probes/graphql.ts'
+import { clampMaxRequests, isPrivateOrLoopbackHost, randToken } from './probes/context.ts'
+import type { StopReason } from './probes/context.ts'
 import { calibrateOrigin, matchesBaseline } from './discovery/surface/surface-engine-calibration.ts'
 import { probeSurfaceMethods, probeSurfacePaths } from './discovery/surface/surface-engine-modes.ts'
 import { probeSurfaceParams } from './discovery/surface/surface-engine-params.ts'
-import { clampProbeTimeoutMs, preflight, ProbeRunner, safeProbePath, StopProbe, surfaceProbeTimeoutMs } from './discovery/surface/surface-engine-runner.ts'
+import { clampProbeTimeoutMs, preflight, ProbeRunner, safeProbePath, StopProbe } from './discovery/surface/surface-engine-runner.ts'
 import { matcherPartText, pathResolves, snippetAround, substitute, templateNeedsDiscoveredPath } from './discovery/surface/surface-engine-template-match.ts'
-import type { ProbeSurfaceRequest, ProbeSurfaceResult, SurfaceAnomaly, SurfaceCalibration, SurfaceModeTally, SurfaceTruncationRecord, SurfaceWordlistName } from './discovery/surface/surface-engine-types.ts'
+import type { ProbeSurfaceRequest, ProbeSurfaceResult, SurfaceAnomaly, SurfaceCalibration, SurfaceModeTally, SurfaceTruncationRecord } from './discovery/surface/surface-engine-types.ts'
 
-export { FORBIDDEN_PROTO_KEYS, appendCacheBuster, assertSafeParamName, clampMaxRequests, dbErrorDialect, defaultSurfaceMaxRequests, escapeXmlAttr, escapeXmlText, hasForbiddenProtoSegment, injectUniversalParam, isForbiddenProtoSegment, normalizeEphemeralNoise, responseSimilarity, setJsonPath, surfaceMaxRequestsCeiling, surfaceParamLocations, toSafeJsonContainer } from './probes/context.ts'
+export { FORBIDDEN_PROTO_KEYS, assertSafeParamName, clampMaxRequests, defaultSurfaceMaxRequests, escapeXmlAttr, escapeXmlText, hasForbiddenProtoSegment, injectUniversalParam, isForbiddenProtoSegment, normalizeEphemeralNoise, responseSimilarity, setJsonPath, surfaceMaxRequestsCeiling, surfaceParamLocations, toSafeJsonContainer } from './probes/context.ts'
 export type { DifferentialProbeClass, DifferentialResult, ProbeDifferentialRequest, StopReason, SurfaceParamLocation, UniversalInjectInput } from './probes/context.ts'
-export { analyzeXssReflection } from './probes/xss.ts'
-export type { ReflectionAnalysis, ReflectionContext } from './probes/xss.ts'
 export { parseGraphqlIntrospection, parseGraphqlSdl } from './discovery/surface/graphql-schema-parser.ts'
 export type { GraphqlFieldArg, GraphqlFieldDef, GraphqlParsedSchema } from './discovery/surface/graphql-schema-parser.ts'
-export { redirectHostOf, redirectTargetOf } from './probes/open-redirect.ts'
 // probe_surface / run_safe_templates building blocks live in ./discovery/surface/surface-engine-*.ts.
 export { maxWorkerPaths } from './discovery/surface/surface-engine-modes.ts'
 export { maxParamCandidates } from './discovery/surface/surface-engine-params.ts'
 export { surfaceMaxConcurrency, surfaceProbeTimeoutMs } from './discovery/surface/surface-engine-runner.ts'
-export type { ProbeSurfaceRequest, ProbeSurfaceResult, SurfaceAnomaly, SurfaceCalibration, SurfaceTruncationRecord, SurfaceWordlistName } from './discovery/surface/surface-engine-types.ts'
-
-export const surfaceWordlists: Record<SurfaceWordlistName, readonly string[]> = {
-  'api-routes': [
-    '/api', '/api/v1', '/api/v2', '/api/users', '/api/user', '/api/me', '/api/profile', '/api/account',
-    '/api/accounts', '/api/admin', '/api/config', '/api/settings', '/api/health', '/api/status', '/api/version',
-    '/api/projects', '/api/orgs', '/api/organizations', '/api/teams', '/api/invoices', '/api/orders',
-    '/api/files', '/api/upload', '/api/search', '/api/export', '/api/webhooks', '/api/keys', '/api/tokens',
-    '/api/auth/session', '/api/auth/me', '/v1', '/v2', '/rest', '/trpc', '/internal', '/admin',
-  ],
-  'nextjs-routes': [
-    '/_next/data', '/_next/image', '/_next/static/chunks/main.js.map', '/_next/static/chunks/pages/_app.js',
-    '/api/auth/providers', '/api/auth/csrf', '/api/auth/session', '/api/trpc', '/_next/webpack-hmr',
-    '/__nextjs_original-stack-frame', '/api/revalidate', '/api/preview', '/api/draft', '/api/og',
-    '/sitemap.xml', '/robots.txt', '/manifest.json', '/_vercel/insights/script.js',
-  ],
-  'graphql-endpoints': [
-    '/graphql', '/api/graphql', '/graphql/v1', '/v1/graphql', '/query', '/gql', '/graphiql', '/playground',
-    '/altair', '/graphql/console', '/api/gql', '/subscriptions',
-  ],
-  'swagger-openapi': [
-    '/swagger.json', '/swagger.yaml', '/swagger-ui.html', '/swagger-ui/index.html', '/swagger/index.html',
-    '/openapi.json', '/openapi.yaml', '/openapi', '/v2/api-docs', '/v3/api-docs', '/api-docs', '/api/docs',
-    '/api/swagger.json', '/docs', '/redoc', '/api-json', '/api/openapi.json', '/documentation/json',
-    '/.well-known/openapi',
-  ],
-  'well-known': [
-    '/.well-known/security.txt', '/.well-known/openid-configuration', '/.well-known/oauth-authorization-server',
-    '/.well-known/jwks.json', '/.well-known/assetlinks.json', '/.well-known/apple-app-site-association',
-    '/.well-known/change-password', '/.well-known/host-meta', '/.well-known/webfinger', '/.well-known/mta-sts.txt',
-    '/robots.txt', '/sitemap.xml', '/humans.txt', '/crossdomain.xml', '/clientaccesspolicy.xml',
-  ],
-  'debug-actuator': [
-    '/actuator', '/actuator/health', '/actuator/env', '/actuator/mappings', '/actuator/beans', '/actuator/metrics',
-    '/actuator/loggers', '/actuator/configprops', '/actuator/info', '/metrics', '/health', '/healthz', '/status',
-    '/debug', '/debug/vars', '/debug/pprof/', '/server-status', '/server-info', '/nginx_status', '/_debug',
-    '/__debug__/', '/console', '/phpinfo.php', '/info', '/trace', '/elmah.axd', '/telescope', '/horizon',
-    '/_profiler', '/admin/health',
-  ],
-  'backup-config': [
-    '/.env', '/.env.local', '/.env.production', '/.git/config', '/.git/HEAD', '/.gitignore', '/.svn/entries',
-    '/.DS_Store', '/config.json', '/config.js', '/config.yml', '/config.yaml', '/appsettings.json', '/web.config',
-    '/wp-config.php.bak', '/backup.zip', '/backup.sql', '/db.sql', '/dump.sql', '/database.sqlite',
-    '/docker-compose.yml', '/Dockerfile', '/package.json', '/composer.json', '/.npmrc', '/.htaccess',
-  ],
-}
+export type { ProbeSurfaceRequest, ProbeSurfaceResult, SurfaceAnomaly, SurfaceCalibration, SurfaceTruncationRecord } from './discovery/surface/surface-engine-types.ts'
 
 const commonParamWordlist: readonly string[] = [
   'id', 'user', 'user_id', 'uid', 'account', 'org', 'org_id', 'tenant', 'debug', 'test', 'admin', 'role', 'token',
@@ -122,7 +70,7 @@ export async function probeSurface(
   const ctx = { req, origin, max, runner, anomalies, notes, recordTruncation, tally }
   try {
     if (req.mode === 'paths') {
-      await probeSurfacePaths(ctx, surfaceWordlists)
+      await probeSurfacePaths(ctx)
     } else if (req.mode === 'params') {
       await probeSurfaceParams(ctx, commonParamWordlist)
     } else {
@@ -158,136 +106,6 @@ export async function probeSurface(
     exchangeIds: runner.exchangeIds,
     notes,
     ...(truncations.length > 0 ? { truncations } : {}),
-    durationMs: Date.now() - started,
-  }
-}
-
-export async function probeDifferential(
-  req: ProbeDifferentialRequest,
-  broker: RequestBroker,
-  grant: Grant,
-  canaryBroker: CanaryBroker | undefined,
-  signal: AbortSignal,
-): Promise<DifferentialResult> {
-  const started = Date.now()
-  const origin = preflight(req.origin, grant)
-  const probePathname = req.pathAndQuery.split('?')[0] || '/'
-  // The site root is the approved baseline page, not a differential probe target. Re-probing it
-  // duplicates the baseline request (and, after crash recovery, violates the no-duplicate invariant).
-  if (probePathname === '/') {
-    return {
-      probeClass: req.probeClass,
-      origin,
-      pathAndQuery: req.pathAndQuery,
-      verdict: 'inconclusive',
-      summary: 'Baseline route is not differential-probed.',
-      anomalies: [],
-      details: { skipped: 'baseline_root' },
-      requestsSent: 0,
-      exchangeIds: [],
-      stoppedReason: null,
-      notes: ['Skipped differential probing of the baseline site root.'],
-      durationMs: Date.now() - started,
-    }
-  }
-  const max = clampMaxRequests(req.maxRequests ?? 60)
-  const runner = new ProbeRunner(broker, grant, signal, max, req.persona, req.onExchange, surfaceProbeTimeoutMs)
-  const notes: string[] = []
-  const anomalies: Array<Record<string, unknown>> = []
-  let outcome: DiffOutcome = { verdict: 'inconclusive', summary: 'Probe did not run.', details: {} }
-
-  if (!safeProbePath(req.pathAndQuery.split('?')[0].replace(/\{\{[a-zA-Z0-9_]+\}\}/g, 'x'))) {
-    throw new BrokerDenied('pathAndQuery is invalid or blocked by the destructive-payload denylist.')
-  }
-  // R2-C-2 ingress guard: reject prototype accessor segments on all parameter/field names before
-  // building any request object or dispatching to probe modules.
-  if (req.param !== undefined) assertSafeParamName(req.param, 'param')
-  if (req.bodyField !== undefined) assertSafeParamName(req.bodyField, 'bodyField')
-  if (req.stateField !== undefined) assertSafeParamName(req.stateField, 'stateField')
-  if (req.quantityField !== undefined) assertSafeParamName(req.quantityField, 'quantityField')
-  if (req.readStateField !== undefined) assertSafeParamName(req.readStateField, 'readStateField')
-  if (req.candidateFields !== undefined) {
-    for (const field of req.candidateFields) assertSafeParamName(field, 'candidateFields entry')
-  }
-  if (req.ssrfParams !== undefined) {
-    for (const p of req.ssrfParams) assertSafeParamName(p, 'ssrfParams entry')
-  }
-  if (req.tokenFields !== undefined) {
-    for (const f of req.tokenFields) assertSafeParamName(f, 'tokenFields entry')
-  }
-  if (req.probeClass === 'xxe_canary' && req.customPayload !== undefined) {
-    const xxeViolation = xmlCanaryPayloadViolation(req.customPayload)
-    if (xxeViolation) throw new BrokerDenied(xxeViolation)
-  }
-
-  const send = async (r: InjectedRequest & { persona?: string }): Promise<BrokerExchangeResult | null> => {
-    const res = await runner.send({
-      origin,
-      ...(req.session ? { session: req.session } : {}),
-      ...(req.csrfBind !== undefined ? { csrfBind: req.csrfBind } : {}),
-      ...(req.runId ? { runId: req.runId } : {}),
-      ...(req.assignmentId ? { assignmentId: req.assignmentId } : {}),
-      ...r,
-      // Carry the differential class into the brokered request. A 5xx provoked by an
-      // injection/parser payload is target evidence, so the broker must count it separately from
-      // real target unavailability (it exempts that class from the availability circuit). The
-      // class used to be dropped here, so a single payload-induced 5xx storm could open the origin
-      // circuit and pause a healthy run.
-      probeClass: r.probeClass ?? req.probeClass,
-    })
-    if (!res.ok) {
-      // kovo-cap: render:probe-note-excerpt
-      notes.push(`${r.method} ${r.pathAndQuery.slice(0, 80)} -> ${res.kind}: ${res.message.slice(0, 120)}`)
-      if (res.kind === 'approval') runner.stop('approval_required')
-      return null
-    }
-    runner.stage(res.ex)
-    return res.ex
-  }
-  const ctx: DiffContext = { req, origin, runner, notes, anomalies, send }
-
-  // GraphQL variable probes need a real operation that binds the argument under test.
-  if (req.paramLocation === 'graphql_var' && !req.graphqlQuery) {
-    try {
-      await resolveGraphqlArgQuery(req, send)
-    } catch (err) {
-      if (err instanceof StopProbe) throw err
-      // kovo-cap: render:probe-note-excerpt
-      notes.push(`graphql operation resolution failed: ${err instanceof Error ? err.message.slice(0, 120) : String(err)}`)
-    }
-  }
-
-  try {
-    // One module per vulnerability family; the registry owns exclusive class dispatch.
-    const mod = probeModuleFor(req.probeClass)
-    if (!mod) {
-      outcome = { verdict: 'inconclusive', summary: `No probe module owns ${req.probeClass}.`, details: {} }
-    } else {
-      outcome = await mod.run(ctx, { grant, canaryBroker, signal })
-    }
-  } catch (err) {
-    if (err instanceof StopProbe) {
-      outcome = { verdict: anomalies.length > 0 ? 'signal' : 'inconclusive', summary: `Probe stopped early (${err.reason}).`, details: outcome.details }
-    } else if (err instanceof BrokerDenied) {
-      runner.stopReason ??= 'denied'
-      outcome = { verdict: 'inconclusive', summary: err.message, details: {} }
-    } else {
-      throw err
-    }
-  }
-
-  return {
-    probeClass: req.probeClass,
-    origin,
-    pathAndQuery: req.pathAndQuery,
-    verdict: outcome.verdict,
-    summary: outcome.summary,
-    anomalies,
-    details: outcome.details,
-    requestsSent: runner.sent,
-    exchangeIds: runner.exchangeIds,
-    stoppedReason: runner.stopReason,
-    notes,
     durationMs: Date.now() - started,
   }
 }

@@ -1,5 +1,5 @@
-// Shared differential-probe primitives: types, budgets, benign helpers.
-// Extracted from surface-engine.ts without semantic changes so probe families can share them.
+// Shared surface/differential request primitives: types, budgets, benign param-injection helpers.
+// Consumed by the discovery surface engine, the discovery SPI, and the floor candidate planner.
 
 import { createHash, randomBytes } from 'node:crypto'
 import { BrokerDenied } from '../boundary/transport/broker.ts'
@@ -9,25 +9,15 @@ import type { CsrfBind, UniversalParamLocation } from '../../replay-spec.ts'
 import type { DifferentialProbeClass } from '../core/ports/floor-and-load.ts'
 import type { Store } from '../store.ts'
 
-/** Structural view of the probe runner used by family modules (ProbeRunner implements it). */
-export interface ProbeRuntime {
-  stopReason: StopReason | null
-  send(req: BrokerHttpRequest): Promise<SendResult>
-  stage(ex: BrokerExchangeResult): string | undefined
-  stop(reason: StopReason): never
-}
-
 export type SendResult =
   | { ok: true; ex: BrokerExchangeResult }
   | { ok: false; kind: 'denied' | 'approval' | 'error'; message: string }
-
 
 
 export const surfaceParamLocations = universalParamLocations
 
 
 export type SurfaceParamLocation = UniversalParamLocation
-
 
 
 // Shared limits & helpers
@@ -38,13 +28,10 @@ export const defaultSurfaceMaxRequests = 150
 export const surfaceMaxRequestsCeiling = 300
 
 
-
 export type StopReason = 'circuit_open' | 'aborted' | 'budget' | 'approval_required' | 'denied'
 
 
-
 export { normalizeEphemeralNoise, responseSimilarity } from '../core/text/response-similarity.ts'
-
 
 
 export function clampMaxRequests(requested?: number): number {
@@ -53,17 +40,14 @@ export function clampMaxRequests(requested?: number): number {
 }
 
 
-
 export function sha8(s: string): string {
   return createHash('sha256').update(s).digest('hex').slice(0, 8)
 }
 
 
-
 export function randToken(len = 8): string {
   return randomBytes(len).toString('hex').slice(0, len)
 }
-
 
 
 export function isPrivateOrLoopbackHost(host: string): boolean {
@@ -78,28 +62,11 @@ export function isPrivateOrLoopbackHost(host: string): boolean {
 }
 
 
-
-/** Reduce a redirect Location to a scheme+host+path base (drops per-request code/state parameters). */
-export function redirectBaseFromLocation(location: string): string | null {
-  if (!location || /[\r\n\0]/.test(location)) return null
-  try {
-    const u = new URL(location, 'http://kovo.invalid')
-    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null
-    if (!u.hostname) return null
-    return `${u.protocol}//${u.host}${u.pathname || '/'}`
-  } catch {
-    return null
-  }
-}
-
-
-
 export function setQueryParam(pathAndQuery: string, name: string, value: string): string {
   const url = new URL(pathAndQuery, 'http://kovo.invalid')
   url.searchParams.set(name, value)
   return url.pathname + url.search
 }
-
 
 
 export const FORBIDDEN_PROTO_KEYS = new Set<string>(['__proto__', 'constructor', 'prototype'])
@@ -211,9 +178,7 @@ export function setJsonPath(target: Record<string, unknown>, dotPath: string, va
 }
 
 
-
 export const forbiddenParamHeaders = /^(?:authorization|proxy-authorization|cookie|host|content-length|transfer-encoding|x-kovo-trace-id)$/i
-
 
 
 export function escapeXmlText(value: string): string {
@@ -222,19 +187,9 @@ export function escapeXmlText(value: string): string {
 }
 
 
-
 export function escapeXmlAttr(value: string): string {
   return escapeXmlText(value).replace(/"/g, '&quot;').replace(/'/g, '&apos;')
 }
-
-
-
-export function appendCacheBuster(pathAndQuery: string, gcb: string): string {
-  const url = new URL(pathAndQuery, 'http://kovo.invalid')
-  url.searchParams.set('_gcb', gcb)
-  return url.pathname + url.search
-}
-
 
 
 export interface UniversalInjectInput {
@@ -253,7 +208,6 @@ export interface UniversalInjectInput {
   runId?: string
   assignmentId?: string
 }
-
 
 
 export function injectUniversalParam(input: UniversalInjectInput): InjectedRequest {
@@ -439,11 +393,9 @@ export function injectUniversalParam(input: UniversalInjectInput): InjectedReque
 }
 
 
-
 // probe_differential: benign, non-destructive control-vs-probe matrices
 
 export type { DifferentialProbeClass }
-
 
 
 export interface ProbeDifferentialRequest {
@@ -571,7 +523,6 @@ export interface ProbeDifferentialRequest {
 }
 
 
-
 export interface DifferentialResult {
   probeClass: DifferentialProbeClass
   origin: string
@@ -588,181 +539,7 @@ export interface DifferentialResult {
 }
 
 
-
 export type InjectedRequest = Pick<
   BrokerHttpRequest,
   'pathAndQuery' | 'body' | 'headers' | 'method' | 'persona' | 'session' | 'csrfBind' | 'authMutation' | 'probeClass' | 'cacheVerify' | 'runId' | 'assignmentId'
 >
-
-
-
-export function injectParam(req: ProbeDifferentialRequest, value: string | Record<string, unknown>): InjectedRequest {
-  const param = req.param ?? 'q'
-  const location: SurfaceParamLocation = req.paramLocation ?? (req.method && req.method !== 'GET' ? 'json' : 'query')
-  return injectUniversalParam({
-    pathAndQuery: req.pathAndQuery,
-    param,
-    paramLocation: location,
-    value,
-    method: req.method === 'DELETE' ? 'POST' : req.method,
-    headers: req.headers,
-    jsonBody: req.jsonBody,
-    formBody: req.formBody,
-    xmlTemplate: req.xmlTemplate,
-    graphqlQuery: req.graphqlQuery,
-    session: req.session,
-    csrfBind: req.csrfBind,
-    runId: req.runId,
-    assignmentId: req.assignmentId,
-  })
-}
-
-
-
-export interface DiffContext {
-  req: ProbeDifferentialRequest
-  origin: string
-  runner: ProbeRuntime
-  notes: string[]
-  anomalies: Array<Record<string, unknown>>
-  send: (r: InjectedRequest) => Promise<BrokerExchangeResult | null>
-}
-
-
-
-export interface DiffOutcome {
-  verdict: DifferentialResult['verdict']
-  summary: string
-  details: Record<string, unknown>
-}
-
-
-
-export const dbErrorFingerprints: Array<{ dialect: string; pattern: RegExp }> = [
-  { dialect: 'postgresql', pattern: /PostgreSQL.*ERROR|unterminated quoted string at or near|syntax error at or near|PSQLException|org\.postgresql|pg_query\(/i },
-  { dialect: 'mysql', pattern: /You have an error in your SQL syntax|MySQLSyntaxErrorException|check the manual that corresponds to your (?:MySQL|MariaDB)|SQLSTATE\[42000\]/i },
-  { dialect: 'sqlite', pattern: /SQLITE_ERROR|sqlite3\.OperationalError|SQLite\/JDBCDriver|unrecognized token: |near ".{0,40}": syntax error/i },
-  { dialect: 'mssql', pattern: /Unclosed quotation mark after the character string|Microsoft OLE DB Provider for SQL Server|System\.Data\.SqlClient\.SqlException|\[SQL Server\]/i },
-  { dialect: 'oracle', pattern: /ORA-\d{5}|Oracle error/i },
-]
-
-
-
-export function dbErrorDialect(body: string): string | null {
-  return dbErrorFingerprints.find(f => f.pattern.test(body))?.dialect ?? null
-}
-
-
-
-export function extractCreatedIdFromJson(body: string): string | null {
-  try {
-    const parsed = JSON.parse(body) as unknown
-    const scan = (node: unknown, depth: number): string | null => {
-      if (depth > 4 || !node || typeof node !== 'object') return null
-      if (Array.isArray(node)) {
-        for (const item of node.slice(0, 3)) {
-          const hit = scan(item, depth + 1)
-          if (hit) return hit
-        }
-        return null
-      }
-      for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
-        if (/^(?:id|uuid|[a-z0-9_]*_?id)$/i.test(k) && (typeof v === 'string' || typeof v === 'number')) {
-          const s = String(v).trim()
-          if (s.length >= 1 && s.length <= 128) return s
-        }
-      }
-      for (const v of Object.values(node as Record<string, unknown>)) {
-        if (v && typeof v === 'object') {
-          const hit = scan(v, depth + 1)
-          if (hit) return hit
-        }
-      }
-      return null
-    }
-    return scan(parsed, 0)
-  } catch {
-    return null
-  }
-}
-
-
-
-export function jsonRecord(body: string): Record<string, unknown> | null {
-  try {
-    const parsed = JSON.parse(body) as unknown
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null
-  } catch { return null }
-}
-
-
-
-export function scalarMatches(actual: unknown, expected: unknown): boolean {
-  if (actual === undefined || actual === null) return false
-  if (typeof actual === 'object') return false
-  return String(actual) === String(expected)
-}
-
-
-
-export const csrfStateFields = [
-  'name', 'status', 'state', 'title', 'label', 'displayName', 'display_name', 'description',
-  'note', 'notes', 'tier', 'plan', 'enabled', 'active', 'value',
-]
-
-
-/** Fields safe to mutate for a write-path authorization proof (lifecycle state is excluded). */
-export const bolaWriteFields = [
-  'name', 'title', 'label', 'note', 'notes', 'description', 'return_url', 'returnUrl', 'returnTo',
-  'amount', 'amountCents', 'amount_cents', 'total', 'tier', 'plan', 'enabled', 'active', 'value',
-  'status', 'state',
-]
-
-
-
-export function firstStateField(record: Record<string, unknown> | null, preferred?: string): string | null {
-  if (!record) return null
-  if (preferred && !hasForbiddenProtoSegment(preferred) && Object.hasOwn(record, preferred) && typeof record[preferred] !== 'object') {
-    return preferred
-  }
-  return csrfStateFields.find(f => Object.hasOwn(record, f) && typeof record[f] !== 'object') ?? null
-}
-
-
-
-/**
- * Locate the mutated scalar on a read response: a top-level field, or the matching record inside a
- * collection (`items`, `jobs`, …) when only list routes are exposed.
- */
-export function stateViewOf(
-  record: Record<string, unknown> | null,
-  preferred?: string,
-  recordId?: string,
-): { field: string; value: unknown } | null {
-  if (!record) return null
-  const direct = firstStateField(record, preferred)
-  if (direct) return { field: direct, value: record[direct] }
-  for (const value of Object.values(record)) {
-    if (!Array.isArray(value)) continue
-    const rows = value.filter((r): r is Record<string, unknown> => Boolean(r) && typeof r === 'object' && !Array.isArray(r))
-    const match = recordId
-      ? rows.find(r => Object.values(r).some(v => (typeof v === 'string' || typeof v === 'number') && String(v) === recordId))
-      : rows[0]
-    if (!match) continue
-    const field = preferred && !hasForbiddenProtoSegment(preferred) && Object.hasOwn(match, preferred) && typeof match[preferred] !== 'object'
-      ? preferred
-      : csrfStateFields.find(f => Object.hasOwn(match, f) && typeof match[f] !== 'object')
-    if (field) return { field, value: match[field] }
-  }
-  return null
-}
-
-
-
-export function stateValueCandidate(current: unknown, field: string): string | number | boolean {
-  if (typeof current === 'number' && Number.isFinite(current)) return Math.round(current) + 73_337
-  if (typeof current === 'boolean') return !current
-  if (/url|uri|link|callback|redirect|return/i.test(field)) return `https://kovo-state-${randToken(8)}.invalid/cb`
-  if (/status|state/i.test(field)) return `kovo_state_${randToken(6)}`
-  return `kovo_state_${randToken(10)}`
-}

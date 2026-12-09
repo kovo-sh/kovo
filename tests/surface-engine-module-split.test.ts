@@ -23,11 +23,8 @@ import * as facade from '../src/server/surface-engine.ts'
 
 const FACADE_RUNTIME_EXPORTS = [
   'FORBIDDEN_PROTO_KEYS',
-  'analyzeXssReflection',
-  'appendCacheBuster',
   'assertSafeParamName',
   'clampMaxRequests',
-  'dbErrorDialect',
   'defaultSurfaceMaxRequests',
   'defaultTemplateLimit',
   'escapeXmlAttr',
@@ -40,10 +37,7 @@ const FACADE_RUNTIME_EXPORTS = [
   'normalizeEphemeralNoise',
   'parseGraphqlIntrospection',
   'parseGraphqlSdl',
-  'probeDifferential',
   'probeSurface',
-  'redirectHostOf',
-  'redirectTargetOf',
   'responseSimilarity',
   'runSafeTemplates',
   'setJsonPath',
@@ -51,7 +45,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'surfaceMaxRequestsCeiling',
   'surfaceParamLocations',
   'surfaceProbeTimeoutMs',
-  'surfaceWordlists',
   'templateLimitCeiling',
   'toSafeJsonContainer',
 ]
@@ -116,7 +109,7 @@ describe('surface-engine module split', () => {
         : { status: 404, body: 'not here' },
     )
     const res = await facade.probeSurface(
-      { origin: ORIGIN, mode: 'paths', paths: ['/hidden-console'], wordlists: ['well-known'] },
+      { origin: ORIGIN, mode: 'paths', paths: ['/hidden-console', '/missing-page'] },
       broker,
       grant,
       signal,
