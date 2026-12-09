@@ -6,6 +6,8 @@
  * through `recordWireExchange`, so the row always carries the same normalized fields: requested-persona fallback,
  * the C10 alias-invariant `credentialFingerprint` (broker `principalCredentialFingerprint`), copied headers,
  * finite status / latency, pre-scrub `secretMatches`, and write-time body + header redaction (`Store.recordExchange`).
+ * Storage stamps every row with the store-global monotonic `wireSeq`; hops that attest C47 multi-worker attribution
+ * (`workerId`, `authGeneration`, `leaseMode`, `lockWaitMs`, `originMutationEpoch`) pass it through `attribution`.
  */
 import type { BrokerExchangeResult } from '../boundary/transport/broker-types.ts'
 import type { NamedSecret } from '../redact.ts'
@@ -38,6 +40,8 @@ interface RecordWireExchangeInput {
   readonly secrets: readonly NamedSecret[]
   /** Principal the caller asked the broker to act as; attributed only when the broker reported no persona. */
   readonly requestedPersona?: string | null
+  /** C47 attested worker / auth-generation / probe-lease attribution of the hop (persisted beside the run `wireSeq`). */
+  readonly attribution?: Parameters<Store['recordExchange']>[0]['attribution']
 }
 
 /** Persist one wire exchange under the canonical row shape and return its host exchange id. */
@@ -69,6 +73,7 @@ export function recordWireExchange(
     // C10 principal-disjointness: alias-invariant (the persona-salted `credentialFingerprint` stays on custody meta).
     credentialFingerprint: ex.principalCredentialFingerprint ?? null,
     ...(ex.secretMatches ? { secretMatches: ex.secretMatches } : {}),
+    ...(input.attribution ? { attribution: input.attribution } : {}),
     secrets: input.secrets,
   })
   return { id: saved.id }
