@@ -29,7 +29,7 @@ import {
   buildChatCompletionsPayload,
   buildResponsesPayload,
 } from '../src/server/app/kovo-scan-runtime-llm-wire.ts'
-import { formatPreflightResult, PREFLIGHT_SCHEMA } from './lib/script-schemas.mjs'
+import { formatPreflightResult, PREFLIGHT_SCHEMA } from './lib/script-schemas.mts'
 
 /** `--json` emits the typed envelope (`formatPreflightResult`), parsed only by `parsePreflightResult`. */
 export const REPORT_SCHEMA = PREFLIGHT_SCHEMA

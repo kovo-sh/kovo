@@ -22,17 +22,15 @@ import { dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript'
+import { formatPreflightResult } from '../scripts/lib/script-schemas.mts'
 
 type Rec = Record<string, any>
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CANARY = join(REPO_ROOT, 'scripts/recall-canary.mjs')
 const LOOP = join(REPO_ROOT, 'scripts/tight-loop.mjs')
 const rc = (await import(pathToFileURL(CANARY).href)) as Rec
-const schemas = (await import(
-  pathToFileURL(join(REPO_ROOT, 'scripts/lib/script-schemas.mjs')).href
-)) as Rec
 /** A green provider preflight as the real producer formats it (`kovo.preflight-canary/v1`). */
-const GREEN_PREFLIGHT_STDOUT: string = schemas.formatPreflightResult({
+const GREEN_PREFLIGHT_STDOUT: string = formatPreflightResult({
   pass: true,
   reason: null,
   failing: [],

@@ -22,7 +22,6 @@
     "scripts/lib/coverage-overfit-guard.mjs": { "COUNT-CAP-CONST": 1 },
     "scripts/lib/dispatch-preflight.mjs": { "COUNT-CAP-CONST": 1 },
     "scripts/lib/fast-test-batches.mjs": { "COUNT-CAP-CONST": 3 },
-    "scripts/lib/gate-tree-cache.mjs": { "COUNT-CAP-CONST": 1 },
     "scripts/lib/kovo-dispatch-dag-lease.mjs": { "COUNT-CAP-CONST": 1 },
     "scripts/lib/kovo-dispatch-dag.mjs": { "COUNT-CAP-CONST": 4 },
     "scripts/lib/kovo-dispatch-greening.mjs": { "COUNT-CAP-CONST": 2 },

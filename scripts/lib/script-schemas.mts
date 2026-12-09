@@ -13,19 +13,46 @@
 
 export const PREFLIGHT_SCHEMA = 'kovo.preflight-canary/v1'
 
-const PREFLIGHT_VERDICTS = Object.freeze(['PASS', 'FAIL'])
+/** A parsed JSON object (string-keyed, values untrusted). */
+type JsonObject = Record<string, unknown>
 
-const isPlainObject = v => v !== null && typeof v === 'object' && !Array.isArray(v)
-const fail = error => ({ ok: false, error })
+/** Canary verdict carried by a `kovo.preflight-canary/v1` report. */
+type PreflightVerdict = 'PASS' | 'FAIL'
+
+/** Stable, fail-closed parse error codes of `parsePreflightResult`. */
+type PreflightParseError =
+  | 'no_json_object'
+  | 'schema_mismatch'
+  | 'invalid_verdict'
+  | 'ok_verdict_mismatch'
+  | 'invalid_providers'
+
+/** Validated `kovo.preflight-canary/v1` report; every other producer field is preserved untyped. */
+interface PreflightReport extends JsonObject {
+  schema: typeof PREFLIGHT_SCHEMA
+  verdict: PreflightVerdict
+  ok: boolean
+  providers: JsonObject[]
+}
+
+type PreflightParseResult =
+  | { ok: true; value: PreflightReport }
+  | { ok: false; error: PreflightParseError }
+
+const PREFLIGHT_VERDICTS: readonly unknown[] = Object.freeze(['PASS', 'FAIL'])
+
+const isPlainObject = (v: unknown): v is JsonObject =>
+  v !== null && typeof v === 'object' && !Array.isArray(v)
+const fail = (error: PreflightParseError): PreflightParseResult => ({ ok: false, error })
 
 /**
  * Every balanced top-level `{...}` span in `text` that parses as a JSON object, in order. String-aware, so braces
  * inside JSON strings never unbalance the scan; tolerates log prefixes/suffixes, fences, and pretty-printing. The
  * single scanner shared by the preflight parser and `recall-canary-collect.mjs` prove-result telemetry.
  */
-export function jsonObjectsIn(text) {
+export function jsonObjectsIn(text: unknown): JsonObject[] {
   const s = String(text ?? '')
-  const out = []
+  const out: JsonObject[] = []
   let depth = 0
   let start = -1
   let inStr = false
@@ -46,7 +73,7 @@ export function jsonObjectsIn(text) {
       depth -= 1
       if (depth === 0) {
         try {
-          const v = JSON.parse(s.slice(start, i + 1))
+          const v: unknown = JSON.parse(s.slice(start, i + 1))
           if (isPlainObject(v)) out.push(v)
         } catch {
           // Not JSON (e.g. a brace in prose): rescan from the character after this span's opening brace.
@@ -63,10 +90,10 @@ export function jsonObjectsIn(text) {
  * verdict + rows); every input field is preserved and the typed envelope adds `schema`, `verdict`, `ok`, and
  * `providers` (the rows). Throws on a malformed record — the producer fails closed instead of emitting a bad report.
  */
-export function formatPreflightResult(record) {
+export function formatPreflightResult(record: unknown): string {
   if (!isPlainObject(record) || typeof record.pass !== 'boolean')
     throw new TypeError('formatPreflightResult: record.pass must be a boolean')
-  const rows = record.rows ?? []
+  const rows: unknown = record.rows ?? []
   if (!Array.isArray(rows) || !rows.every(isPlainObject))
     throw new TypeError('formatPreflightResult: rows must be an array of objects')
   const verdict = record.pass ? 'PASS' : 'FAIL'
@@ -75,13 +102,13 @@ export function formatPreflightResult(record) {
 }
 
 /** Validate one candidate preflight object; `{ ok: true, value }` or a stable error code. */
-function validatePreflight(obj) {
+function validatePreflight(obj: JsonObject): PreflightParseResult {
   if (!PREFLIGHT_VERDICTS.includes(obj.verdict)) return fail('invalid_verdict')
   if (typeof obj.ok !== 'boolean' || obj.ok !== (obj.verdict === 'PASS'))
     return fail('ok_verdict_mismatch')
   if (!Array.isArray(obj.providers) || !obj.providers.every(isPlainObject))
     return fail('invalid_providers')
-  return { ok: true, value: obj }
+  return { ok: true, value: obj as PreflightReport }
 }
 
 /**
@@ -90,7 +117,7 @@ function validatePreflight(obj) {
  * `{ ok: false, error }` with `error` ∈ `no_json_object | schema_mismatch | invalid_verdict | ok_verdict_mismatch |
  * invalid_providers` — never a silent `verdict: null`.
  */
-export function parsePreflightResult(rawText) {
+export function parsePreflightResult(rawText: unknown): PreflightParseResult {
   const objs = jsonObjectsIn(rawText)
   if (objs.length === 0) return fail('no_json_object')
   const report = objs.findLast(o => o.schema === PREFLIGHT_SCHEMA)

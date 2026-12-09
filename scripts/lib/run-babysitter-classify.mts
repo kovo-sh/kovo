@@ -11,33 +11,60 @@ export const STRUCTURAL_CODES = Object.freeze([
   'PREMATURE_NON_BUDGET_STOP',
   'TARGET_LIVENESS_LOST',
   'TWIN_CELL_FAILED',
-])
+] as const)
 /** Cell completion marker: `[cell-done]` (arena-race) or bare `cell-done` (`[arena-cluster] cell-done ...`). */
 const CELL_DONE_RE = /(?:\[cell-done\]|\bcell-done\b)/
 /** Live `[cell-tick]` heartbeat marker (`scripts/lib/arena-cell-tick.ts` `formatCellTick`). */
 const CELL_TICK_RE = /^\s*\[cell-tick\]\s+(\S+)\s/
+
+/** Live stall-detection thresholds (see `CELL_TICK_THRESHOLDS`). */
+interface CellTickThresholds {
+  readonly maxExit127: number
+  readonly stallSec: number
+  readonly stallTurns: number
+  readonly rejectCliff: number
+}
+
 /**
  * Live stall-detection thresholds (each overridable by its CLI flag): sandbox exit-127 count, the zero-prove stall
  * window (elapsed seconds AND LLM turns with no prove call), and the rejection count with zero confirmations.
  */
-export const CELL_TICK_THRESHOLDS = Object.freeze({
+export const CELL_TICK_THRESHOLDS: CellTickThresholds = Object.freeze({
   maxExit127: 3,
   stallSec: 180,
   stallTurns: 20,
   rejectCliff: 15,
 })
 
+/** One classified babysitter event; live ticks also carry the `cell` id. */
+type BabysitterEvent =
+  | { kind: 'twin_fp' | 'cell_stall'; code: string; line: string; cell: string }
+  | { kind: 'twin_fp' | 'cell_failed' | 'structural_code'; code: string; line: string }
+
 /** `key=value` tokens of a progress line. */
-function parseKv(line) {
-  const kv = {}
-  for (const m of line.matchAll(/(?:^|\s)([A-Za-z][\w.-]*)=(\S+)/g)) kv[m[1]] = m[2]
+function parseKv(line: string): Record<string, string> {
+  const kv: Record<string, string> = {}
+  for (const m of line.matchAll(/(?:^|\s)([A-Za-z][\w.-]*)=(\S+)/g)) kv[m[1]!] = m[2]!
   return kv
 }
 
 /** Non-negative integer from a tick token (`200s`, `12`), else NaN (a malformed tick never trips a rule). */
-const tickInt = v => (typeof v === 'string' && /^\d+s?$/.test(v) ? Number.parseInt(v, 10) : NaN)
+const tickInt = (v: string | undefined): number =>
+  typeof v === 'string' && /^\d+s?$/.test(v) ? Number.parseInt(v, 10) : NaN
+
+/** Numeric counters of one `[cell-tick]` heartbeat (NaN when the token is absent or malformed). */
+interface TickCounters {
+  elapsedSec: number
+  turns: number
+  proveCalls: number
+  confirmed: number
+  fp: number
+  rejected: number
+  exit127: number
+}
+
 /** `[cell-tick]` token -> counter name used by the live-tick rules. */
-const TICK_TOKENS = Object.freeze({
+const TICK_TOKENS: Readonly<Record<string, keyof TickCounters>> = Object.freeze({
   t: 'elapsedSec',
   turns: 'turns',
   prove: 'proveCalls',
@@ -48,8 +75,18 @@ const TICK_TOKENS = Object.freeze({
 })
 
 /** Live-tick rules over the numeric counters of one `[cell-tick]` heartbeat. */
-function classifyTickCounters(c, line, cell, thresholds) {
-  const hit = (kind, code) => ({ kind, code, line, cell })
+function classifyTickCounters(
+  c: TickCounters,
+  line: string,
+  cell: string,
+  thresholds: CellTickThresholds,
+): BabysitterEvent | null {
+  const hit = (kind: 'twin_fp' | 'cell_stall', code: string): BabysitterEvent => ({
+    kind,
+    code,
+    line,
+    cell,
+  })
   if (c.fp >= 1) return hit('twin_fp', `tick_fp=${c.fp}`)
   if (c.exit127 >= thresholds.maxExit127) return hit('cell_stall', 'sandbox_exit127')
   if (c.elapsedSec >= thresholds.stallSec && c.turns >= thresholds.stallTurns && c.proveCalls === 0)
@@ -63,29 +100,46 @@ function classifyTickCounters(c, line, cell, thresholds) {
  * Classify one live `[cell-tick]` heartbeat. Returns null for a healthy tick, else
  * `{ kind: 'twin_fp' | 'cell_stall', code, line, cell }`.
  */
-export function classifyCellTick(line, thresholds = CELL_TICK_THRESHOLDS) {
+export function classifyCellTick(
+  line: string,
+  thresholds: CellTickThresholds = CELL_TICK_THRESHOLDS,
+): BabysitterEvent | null {
   const m = CELL_TICK_RE.exec(line)
   if (!m) return null
   const kv = parseKv(line)
-  const c = Object.fromEntries(Object.entries(TICK_TOKENS).map(([t, k]) => [k, tickInt(kv[t])]))
-  return classifyTickCounters(c, line, m[1], thresholds)
+  const c: TickCounters = {
+    elapsedSec: NaN,
+    turns: NaN,
+    proveCalls: NaN,
+    confirmed: NaN,
+    fp: NaN,
+    rejected: NaN,
+    exit127: NaN,
+  }
+  for (const [token, counter] of Object.entries(TICK_TOKENS)) c[counter] = tickInt(kv[token])
+  return classifyTickCounters(c, line, m[1]!, thresholds)
 }
 
 /** Done rules for a `cell-done` progress line. */
-function classifyDone(fp, status, line) {
-  const hit = (kind, code) => ({ kind, code, line })
-  if (Number.isInteger(fp) && fp >= 1) return hit('twin_fp', `fp=${fp}`)
-  if (status === 'fail' || status === 'premature') return hit('cell_failed', `status=${status}`)
+function classifyDone(
+  fp: number,
+  status: string | undefined,
+  line: string,
+): BabysitterEvent | null {
+  if (Number.isInteger(fp) && fp >= 1) return { kind: 'twin_fp', code: `fp=${fp}`, line }
+  if (status === 'fail' || status === 'premature')
+    return { kind: 'cell_failed', code: `status=${status}`, line }
   return null
 }
 
 /**
  * Classify one output line. Returns null for ordinary output, else `{ kind, code, line }` with kind `twin_fp` |
  * `cell_failed` | `structural_code` | `cell_stall` (live ticks also carry `cell`).
- * @param {string} line
- * @param {typeof CELL_TICK_THRESHOLDS} [thresholds]
  */
-export function classifyLine(line, thresholds = CELL_TICK_THRESHOLDS) {
+export function classifyLine(
+  line: string,
+  thresholds: CellTickThresholds = CELL_TICK_THRESHOLDS,
+): BabysitterEvent | null {
   if (CELL_TICK_RE.test(line)) return classifyCellTick(line, thresholds)
   if (CELL_DONE_RE.test(line)) {
     const kv = parseKv(line)

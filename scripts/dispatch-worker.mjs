@@ -100,9 +100,9 @@ import {
 } from './lib/worker-registry.mjs'
 import { labelLogFields, normalizeLabels, resolveLabels } from './lib/dispatch-title-why.mjs'
 import { appendSafetyStopLedger, buildSafetyStopEntry, withDefensiveQaBanner } from './check-worker-brief.mjs'
-import { createSubagentInvocationCounter } from './lib/dispatch-subagent-velocity.mjs'
+import { createSubagentInvocationCounter } from './lib/dispatch-subagent-velocity.mts'
 import { buildVelocityPreamble, isKovoWorktree, TIGHT_HEADROOM_LINES, WORKER_FAST_TEST_JOBS } from './lib/dispatch-velocity-preamble.mts'
-import { createOpencodeResultCollector } from './lib/opencode-json-events.mjs'
+import { createOpencodeResultCollector } from './lib/opencode-json-events.mts'
 import { OPS_MODE, OPS_OPENCODE_DIRECTIVE, OPS_TOOLS, OUT_OF_REPO_HANDOFF_MODES, opsClaudeModeArgs } from './lib/dispatch-ops-mode.mjs'
 import {
   HANDOFF_POSTCOMMIT_STATUS,

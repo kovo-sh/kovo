@@ -53,7 +53,7 @@ import { BUILD_SHA_STAMP, UI_BUILD_INPUT_RE_SRC } from './sync-remote-main.mjs'
 import { loadPoolConfig, probePool, selectNode } from './pool-scheduler.mjs'
 import { applyBatchResults, dequeueReadyBatch, describeRedLock, releaseClaims, verifyPremergeReview } from './lib/merge-train-queue.mjs'
 import { attributeFindings, planOpusEjection } from './lib/merge-batch-blame.mjs'
-import { gateCacheKey, lookupGateCache, recordGatePass } from './lib/gate-tree-cache.mjs'
+import { gateCacheKey, lookupGateCache, recordGatePass } from './lib/gate-tree-cache.mts'
 import { parsePickDecision, pickWithBoundedWait, startLeaseHeartbeat } from './lib/merge-gate-placement.mjs'
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
@@ -234,7 +234,7 @@ export async function defaultBisectHosts() {
  * Default gate: remote via pool-scheduler remote-gate (exit 75 => unreachable: one sibling headless node via
  * `pick --exclude-node`, then the local worktree gate), else local worktree gate.
  * A PASS already recorded in refs/notes/gate-cache for the identical tip tree + base tree + gate fingerprint
- * skips the run (scripts/lib/gate-tree-cache.mjs); every fresh PASS is recorded there (never on --dry-run).
+ * skips the run (scripts/lib/gate-tree-cache.mts); every fresh PASS is recorded there (never on --dry-run).
  * Every placement is a leased pool-scheduler pick (bounded re-pick on transient capacity waits): bisect pins and
  * `local` halves pick on their pinned node (`--node-name`; an unplaceable remote pin re-picks unpinned); leases
  * are renewed every 60s while a remote gate runs and always released (scripts/lib/merge-gate-placement.mjs).

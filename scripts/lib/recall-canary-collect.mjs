@@ -23,7 +23,7 @@ import {
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { safeJsonParse } from '../../src/server/core/ports/store-primitives.ts'
-import { jsonObjectsIn, parsePreflightResult } from './script-schemas.mjs'
+import { jsonObjectsIn, parsePreflightResult } from './script-schemas.mts'
 
 export { jsonObjectsIn }
 
