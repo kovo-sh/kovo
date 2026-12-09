@@ -203,9 +203,6 @@ export function polyglotScopeFamily(
   })
 }
 
-/** Guard labels that grant access to anyone (DRF `AllowAny`): no identity evidence. */
-export const isOpenGuard = (label: string): boolean => /\bAllowAny\b/.test(label)
-
 /**
  * A DRF view / function view that explicitly opts out of authentication (`permission_classes = []`, `AllowAny`,
  * `authentication_classes = []`, or the decorator forms): its whole guard chain is visible, so a mutating endpoint

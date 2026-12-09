@@ -106,13 +106,13 @@ export function authFamily<E extends AuthEntry>(
         !ps.optsOutOfAuth(e.rec, g.files)
       )
         continue
-      open.set(e, e.rec.guardChain.every(ps.isOpenGuard))
-      continue
     }
+    // One identity verdict for every language: non-identity plumbing stripped, tier re-derived; an explicit opt-out
+    // visible in the handler source is open whatever labels the chain carries.
     const plumbing = nonIdentityGuardLabels(g, e.rec)
     const labels = e.rec.guardChain.filter(l => !plumbing.has(l))
     const tier = labels.length === e.rec.guardChain.length ? e.tier : tierOf(e, labels)
-    open.set(e, tier === 'public')
+    open.set(e, tier === 'public' || ps.optsOutOfAuth(e.rec, g.files))
   }
   for (const [e, isOpen] of open) {
     if (!isOpen || !e.mutation) continue

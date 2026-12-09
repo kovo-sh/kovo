@@ -138,7 +138,7 @@ export interface Phase0ReconResult {
   runtimeOpenApiOperations?: RuntimeOpenApiOperation[]
   /** Structured truncation telemetry whenever a finite Phase-0 discovery cap was reached. */
   truncations?: Phase0TruncationRecord[]
-  /** Discovery SPI pass (`DISCOVERY_PROVIDERS` + `DETECTORS` over the run's `DiscoveryEnv`): counts only. */
+  /** Discovery SPI pass (`code-routes` providers over the run's `DiscoveryEnv`): counts only. */
   discoverySpi?: Phase0DiscoverySpiSummary & { persisted: Phase0SurfacePersisted }
 }
 

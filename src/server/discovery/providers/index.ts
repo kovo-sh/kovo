@@ -1,10 +1,9 @@
 /**
- * `DISCOVERY_PROVIDERS` registry + `SurfaceDelta` merge + the Phase-0 SPI pass (W2-B).
+ * `SurfaceDelta` merge + the Phase-0 SPI pass (W2-B).
  *
  * Phase-0 (`phase0-recon.ts`) builds one `DiscoveryEnv` per run through `createDiscoveryEnv`
- * (broker-backed `ScopedHttpClient`, leased run browser, `GraphView` over the extracted program
- * graph), runs every registered provider whose requirements are met in stage order, merges their
- * deltas, and plans detector hypotheses over the merged surface. The registered providers issue no
+ * (broker-backed `ScopedHttpClient`, leased run browser), runs every `code-routes` provider whose
+ * requirements are met in stage order, and merges their deltas. The providers issue no
  * network traffic. `finalizePhase0DiscoverySurface` is the Phase-0 tail that runs BEFORE
  * `updateRunPhase0Completed`: it folds the run's `OperationLedger` (WireTap-observed / policy-denied
  * operations, keyed by true origin) and the merged SPI delta (`code-routes` RouteGuardIR records) into
@@ -17,8 +16,6 @@ import type { BrowserHandle } from '../../boundary/browser/port.ts'
 import type { OperationLedgerRow } from '../../core/discovery/operation-ledger-types.ts'
 import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
 import type { Store } from '../../store.ts'
-import type { ProgramGraph } from '../graph/program-graph.ts'
-import { countDetectorHypotheses } from '../detectors/index.ts'
 import type {
   ApiSchemaRef,
   DiscoveredParamCandidate,
@@ -34,12 +31,6 @@ import type {
 } from '../spi.ts'
 import { codeRoutesProviders, repoRelativeCodeLocation } from './code-routes.ts'
 import { canonicalHttpOrigin, createDiscoveryEnv } from './env.ts'
-import { programGraphProvider } from './program-graph.ts'
-
-/** Registered discovery providers (extension seam: add a `providers/*.ts` module + one line here). */
-export const DISCOVERY_PROVIDERS: readonly DiscoveryProvider[] = Object.freeze([
-  programGraphProvider,
-])
 
 const STAGE_ORDER: Readonly<Record<DiscoveryStage, number>> = { static: 0, passive: 1, active: 2, crawl: 3 }
 
@@ -117,7 +108,7 @@ export function mergeSurfaceDeltas(deltas: readonly SurfaceDelta[]): SurfaceDelt
 
 function missingRequirements(provider: DiscoveryProvider, target: DiscoveryTarget, env: DiscoveryEnv): DiscoveryRequirement[] {
   return provider.requires.filter(req => {
-    if (req === 'repo') return target.repoSnapshotId === undefined && env.graph.graph.filesScanned === 0 && env.graph.graph.routes.length === 0
+    if (req === 'repo') return target.repoSnapshotId === undefined
     if (req === 'browser') return env.browser === undefined
     return (target.personaIds?.length ?? 0) === 0
   })
@@ -135,7 +126,7 @@ export interface DiscoveryProviderRun {
 export async function runDiscoveryProviders(
   target: DiscoveryTarget,
   env: DiscoveryEnv,
-  providers: readonly DiscoveryProvider[] = DISCOVERY_PROVIDERS,
+  providers: readonly DiscoveryProvider[],
 ): Promise<DiscoveryProviderRun> {
   const ordered = [...providers].sort((a, b) => STAGE_ORDER[a.stage] - STAGE_ORDER[b.stage] || cmp(a.id, b.id))
   const deltas: SurfaceDelta[] = []
@@ -168,7 +159,6 @@ export interface Phase0DiscoverySpiInput {
   readonly signal: AbortSignal
   /** Remaining Phase-0 request budget handed to provider HTTP (finite, >= 0). */
   readonly maxRequests: number
-  readonly graph?: ProgramGraph | null
   readonly browser?: BrowserHandle | null
   readonly personas?: readonly string[]
   readonly assignmentId?: string
@@ -182,11 +172,10 @@ export interface Phase0DiscoverySpiInput {
 export interface Phase0DiscoverySpiSummary {
   readonly providers: Omit<DiscoveryProviderRun, 'delta'>
   readonly surface: { readonly endpoints: number; readonly params: number; readonly schemas: number; readonly origins: number }
-  readonly hypotheses: { readonly total: number; readonly byProbeClass: Readonly<Record<string, number>> }
   readonly truncations: readonly Phase0TruncationRecord[]
 }
 
-/** Phase-0 entry: build the run's `DiscoveryEnv`, run `DISCOVERY_PROVIDERS`, count `DETECTORS` hypotheses; returns the merged `delta` too. */
+/** Phase-0 entry: build the run's `DiscoveryEnv`, run the `code-routes` providers; returns the merged `delta` too. */
 export async function runPhase0DiscoverySpi(input: Phase0DiscoverySpiInput): Promise<Phase0DiscoverySpiSummary & { readonly delta: SurfaceDelta }> {
   const origins = [...new Set(input.origins.map(canonicalHttpOrigin).filter((o): o is string => o !== null))]
   const env = createDiscoveryEnv({
@@ -196,7 +185,6 @@ export async function runPhase0DiscoverySpi(input: Phase0DiscoverySpiInput): Pro
     maxRequests: Math.max(0, Math.floor(input.maxRequests)),
     signal: input.signal,
     runId: input.runId,
-    ...(input.graph ? { graph: input.graph } : {}),
     ...(input.browser ? { browser: input.browser } : {}),
     ...(input.assignmentId ? { assignmentId: input.assignmentId } : {}),
     ...(input.requestTimeoutMs !== undefined ? { requestTimeoutMs: input.requestTimeoutMs } : {}),
@@ -204,18 +192,19 @@ export async function runPhase0DiscoverySpi(input: Phase0DiscoverySpiInput): Pro
   const target: DiscoveryTarget = {
     runId: input.runId,
     origins,
-    // An attached repository source (in-memory snapshot or repo root) satisfies `repo` even when the program graph is empty.
+    // An attached repository source (in-memory snapshot or repo root) satisfies `repo`.
     ...((input.sourceFiles?.size ?? 0) > 0 || input.repoRoot ? { repoSnapshotId: `${input.runId}:static-workspace` } : {}),
     ...(input.personas?.length ? { personaIds: input.personas } : {}),
   }
-  const registered = [...DISCOVERY_PROVIDERS, ...codeRoutesProviders({ ...(input.repoRoot ? { root: input.repoRoot } : {}), ...(input.sourceFiles ? { files: input.sourceFiles } : {}) })]
+  const registered = codeRoutesProviders({
+    ...(input.repoRoot ? { root: input.repoRoot } : {}),
+    ...(input.sourceFiles ? { files: input.sourceFiles } : {}),
+  })
   const { delta, ...providers } = await runDiscoveryProviders(target, env, registered)
-  const counts = countDetectorHypotheses(env.graph, delta)
   return {
     providers,
     surface: { endpoints: delta.endpoints.length, params: delta.params.length, schemas: delta.schemas.length, origins: delta.origins.length },
-    hypotheses: { total: counts.total, byProbeClass: { ...counts.byProbeClass } },
-    truncations: [...delta.truncations, ...counts.truncations],
+    truncations: delta.truncations,
     delta,
   }
 }
@@ -244,8 +233,6 @@ export interface Phase0SurfacePersisted {
   readonly spi: { readonly endpoints: number; readonly params: number }
 }
 
-/** Providers whose surface Phase-0 already persists losslessly elsewhere (`program-graph` == the `repo_ast` route path). */
-const SPI_PERSISTED_ELSEWHERE: ReadonlySet<string> = new Set(['program-graph'])
 const LEDGER_FOLD_DISPOSITIONS: ReadonlySet<OperationLedgerRow['disposition']> = new Set(['sent', 'denied_policy'])
 
 function ledgerParamLocation(row: OperationLedgerRow, slot: OperationLedgerRow['bodyShape'][number]): ParamLocation | null {
@@ -296,17 +283,16 @@ export function foldOperationLedgerIntoSurface(input: Phase0SurfaceFinalizeInput
   return { rows: snapshot.rows.length, endpoints, params, truncated: snapshot.truncation !== null }
 }
 
-/** Upsert the merged SPI delta (minus providers already persisted elsewhere) into `endpoints` / `endpoint_params`. */
+/** Upsert the merged SPI delta into `endpoints` / `endpoint_params`. */
 function persistSurfaceDelta(input: Phase0SurfaceFinalizeInput, delta: SurfaceDelta): Phase0SurfacePersisted['spi'] {
   const endpointIds = new Map<string, string>()
   for (const ep of delta.endpoints) {
-    if (SPI_PERSISTED_ELSEWHERE.has(ep.source)) continue
     const id = upsertSurfaceEndpoint(input, ep.origin, ep.method, ep.routeTemplate, ep.code ? 'repo_ast' : 'surface_probe', ep.code)
     if (id) endpointIds.set(`${ep.origin} ${ep.method.toUpperCase()} ${normalizeRouteTemplate(ep.routeTemplate)}`, id)
   }
   let params = 0
   for (const p of delta.params) {
-    const endpointId = SPI_PERSISTED_ELSEWHERE.has(p.source) ? undefined : endpointIds.get(`${p.origin} ${p.method.toUpperCase()} ${normalizeRouteTemplate(p.routeTemplate)}`)
+    const endpointId = endpointIds.get(`${p.origin} ${p.method.toUpperCase()} ${normalizeRouteTemplate(p.routeTemplate)}`)
     if (endpointId && upsertSurfaceParam(input, endpointId, p.name, p.location, p.source)) params += 1
   }
   return { endpoints: endpointIds.size, params }
@@ -314,7 +300,7 @@ function persistSurfaceDelta(input: Phase0SurfaceFinalizeInput, delta: SurfaceDe
 
 /** Value-free `phase0.surface_fold` truncation telemetry: one row per (provider, budget, reason), so the row count is bounded by the registered providers' budgets (never an ad-hoc cap). */
 export interface Phase0SurfaceTruncationSummary {
-  /** Raw truncation records (RouteGuardIR origin-attribution drops, extraction ceilings, detector budgets). */
+  /** Raw truncation records (RouteGuardIR origin-attribution drops, extraction ceilings). */
   readonly truncationCount: number
   readonly truncations: ReadonlyArray<Phase0TruncationRecord & { readonly records: number }>
 }

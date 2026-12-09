@@ -2,13 +2,11 @@
  * `createDiscoveryEnv` — builds the `DiscoveryEnv` handed to every `DiscoveryProvider` (W2-B).
  *
  * The env is assembled from host-known run state only (approved origins, broker, grant, the
- * run-owned `ScopedBrowser`, the static program graph), so providers never wire transport, scope,
- * or graph access themselves:
+ * run-owned `ScopedBrowser`), so providers never wire transport or scope themselves:
  *   - `http`    -> `createScopedHttpClient` over one broker-backed send port (scope = approved
  *                  origins AND `grant.canRead`; dedupe + finite request budget before any byte leaves);
  *   - `browser` -> `createBrowserPort` leasing the run-owned `ScopedBrowser` (a lease close never
  *                  closes the shared browser: its lifecycle stays with the Phase-0 caller);
- *   - `graph`   -> `createGraphView` over the extracted program graph (empty graph when no repo);
  *   - `artifacts` -> injected parser, else a fail-fast parser that rejects with a typed error.
  */
 import { httpMethods } from '../../../domain.ts'
@@ -16,8 +14,6 @@ import type { HttpMethod } from '../../../domain.ts'
 import type { BrokerExchangeResult, Grant, RequestBroker } from '../../boundary/transport/broker.ts'
 import { createBrowserPort } from '../../boundary/browser/port.ts'
 import type { BrowserHandle } from '../../boundary/browser/port.ts'
-import { createGraphView } from '../graph/view.ts'
-import type { ProgramGraph } from '../graph/program-graph.ts'
 import { createScopedHttpClient } from '../surface/http.ts'
 import type { ArtifactKind, ArtifactParser, DiscoveryEnv, DiscoveryExchange, DiscoveryRequest, ParsedArtifact } from '../spi.ts'
 
@@ -29,8 +25,6 @@ export interface DiscoveryEnvInput {
   /** Hard ceiling on provider-issued discovery requests (finite, >= 0). */
   readonly maxRequests: number
   readonly signal: AbortSignal
-  /** Static program graph; an empty graph is used when no repository is attached. */
-  readonly graph?: ProgramGraph | null
   /** Run-owned browser; omitted when the run has no browser capability. */
   readonly browser?: BrowserHandle | null
   readonly artifacts?: ArtifactParser
@@ -60,11 +54,6 @@ const UNAVAILABLE_ARTIFACT_PARSER: ArtifactParser = Object.freeze({
     return Promise.reject(new DiscoveryArtifactParserUnavailableError(kind))
   },
 })
-
-/** Empty program graph used when no repository is attached (keeps `env.graph` total). */
-export function emptyProgramGraph(): ProgramGraph {
-  return { filesScanned: 0, frameworks: [], routes: [], nodes: [], edges: [], globalMiddleware: [], warnings: [] }
-}
 
 const HTTP_METHODS: ReadonlySet<string> = new Set(httpMethods)
 
@@ -136,7 +125,6 @@ export function createDiscoveryEnv(input: DiscoveryEnvInput): DiscoveryEnv {
     http,
     ...(browser ? { browser } : {}),
     artifacts: input.artifacts ?? UNAVAILABLE_ARTIFACT_PARSER,
-    graph: createGraphView(input.graph ?? emptyProgramGraph()),
     signal: input.signal,
   })
 }
