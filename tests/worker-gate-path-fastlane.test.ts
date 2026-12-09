@@ -42,6 +42,7 @@ function fixture(t: TestContext) {
   mkdirSync(join(repo, 'node_modules/.bin'), { recursive: true })
   symlinkSync(join(root, 'node_modules/.bin/oxfmt'), join(repo, 'node_modules/.bin/oxfmt'))
   for (const name of [
+    'check-agent-docs-author.mts',
     'gen-kernel-manifest.ts',
     'test-tiers.ts',
     'check-kernel-review.ts',
@@ -53,10 +54,10 @@ function fixture(t: TestContext) {
     copyFileSync(join(root, 'scripts', name), join(repo, 'scripts', name))
   }
 
-  function snapshot(ref: string, parent?: string) {
+  function snapshot(ref: string, parent?: string, message = ref) {
     git('add', '-A')
     const parents = parent ? ['-p', parent] : []
-    const sha = git('commit-tree', git('write-tree'), ...parents, '-m', ref)
+    const sha = git('commit-tree', git('write-tree'), ...parents, '-m', message)
     git('update-ref', 'refs/heads/' + ref, sha)
     return sha
   }
@@ -90,13 +91,20 @@ function fixture(t: TestContext) {
     return JSON.parse(run(['--print-plan', ...args], overrides))
   }
 
-  return { repo, write, git, commit: () => snapshot('feature', base), plan, run }
+  return {
+    repo,
+    write,
+    git,
+    commit: (message?: string) => snapshot('feature', base, message),
+    plan,
+    run,
+  }
 }
 
 test('committed skill-only diffs run the docs gate and honor the full override', t => {
   const { write, commit, plan, run } = fixture(t)
   write(skill, '# Skill\n')
-  commit()
+  commit('Update skill docs\n\nAgent-docs-author: gemini-4-neon')
   const docs = plan()
   assert.equal(docs.mode, 'docs-only')
   assert.deepEqual(docs.changedFiles, [skill])

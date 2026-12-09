@@ -137,9 +137,12 @@ export function checkAgentDocsDispatch(
   return { ok: false, detail: `AGENT_DOCS_NEON_ONLY ${detail}` }
 }
 
-function main(): void {
+export function main(argv: string[] = process.argv.slice(2)): number {
   try {
-    const { values } = parseArgs({ options: { base: { type: 'string', default: 'main' } } })
+    const { values } = parseArgs({
+      args: argv,
+      options: { base: { type: 'string', default: 'main' } },
+    })
     const git = gitReader(process.cwd())
     const base = git('rev-parse', '--verify', '--end-of-options', `${values.base}^{commit}`).trim()
     const branch = git('rev-parse', '--abbrev-ref', 'HEAD').trim()
@@ -183,18 +186,18 @@ function main(): void {
       ),
     ]
     const violations = checkAgentDocsCommitRange({ branch, commits, workingFiles })
-    if (violations.length === 0) return
+    if (violations.length === 0) return 0
     console.error(AGENT_DOCS_NEON_ONLY)
     for (const { sha, files } of violations)
       console.error(`  ${sha}: ${files.map(file => JSON.stringify(file)).join(', ')}`)
-    process.exitCode = 1
+    return 1
   } catch (err) {
     console.error(AGENT_DOCS_NEON_ONLY)
     console.error(
       `  Could not verify agent-doc changes: ${err instanceof Error ? err.message.trim() : String(err)}`,
     )
-    process.exitCode = 1
+    return 1
   }
 }
 
-if (import.meta.main) main()
+if (import.meta.main) process.exitCode = main()

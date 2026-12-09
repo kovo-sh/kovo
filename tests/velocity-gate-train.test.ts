@@ -45,6 +45,7 @@ const MAIN_GUARD_HOOK = join(REPO_ROOT, '.githooks/reference-transaction')
 
 // Every script worker-gate.sh invokes as a static/unwired check (stubbed in the mini repo).
 const GATE_CHECK_STUBS = [
+  'check-agent-docs-author.mts',
   'check-v8-contamination.ts',
   'check-fixture-contamination.ts',
   'check-direct-db-writes.ts',
