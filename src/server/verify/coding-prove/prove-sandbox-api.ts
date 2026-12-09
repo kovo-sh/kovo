@@ -417,13 +417,12 @@ export function substituteUrlHandles(
 ): string {
   const parsed = new URL(rawUrl, targetOrigin)
   parsed.pathname = replaceHandlesRaw(parsed.pathname, mints)
-  if (parsed.search.length > 0) {
-    const nextParams = new URLSearchParams()
-    for (const [k, v] of parsed.searchParams.entries()) {
-      nextParams.append(replaceHandlesRaw(k, mints), replaceHandlesRaw(v, mints))
-    }
-    const qs = nextParams.toString()
-    parsed.search = qs.length > 0 ? `?${qs}` : ''
+  // Raw swap of URL-safe handles only: `?flag`, `+`, `%2e`, key order stay byte-exact (no URLSearchParams re-serialize).
+  if (parsed.search.search(MINT_HANDLE_RE) !== -1) {
+    parsed.search = parsed.search.replace(MINT_HANDLE_RE, token => {
+      const plaintext = mints.get(token)?.plaintext
+      return plaintext === undefined ? token : encodeURIComponent(plaintext)
+    })
   }
   return parsed.href
 }
