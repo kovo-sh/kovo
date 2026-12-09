@@ -7,9 +7,9 @@
   },
   "totals": {
     "manifestFiles": 104,
-    "totalBytes": 2898970,
+    "totalBytes": 2900817,
     "over35KB": 11,
-    "over160CharLines": 476,
+    "over160CharLines": 475,
     "is2xxCopies": 0,
     "deniedStatusCopies": 0
   },
@@ -29,7 +29,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/core/http/next-flight.ts": {
-      "bytes": 32584,
+      "bytes": 33109,
       "longLines": 6,
       "maxLineLength": 724,
       "is2xxCopies": 0,
@@ -288,7 +288,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/kernel/oracles/intra-tenant-rbac.ts": {
-      "bytes": 35188,
+      "bytes": 35283,
       "longLines": 0,
       "maxLineLength": 159,
       "is2xxCopies": 0,
@@ -358,14 +358,14 @@
       "deniedStatusCopies": 0
     },
     "src/server/kernel/oracles/tenancy-canary.ts": {
-      "bytes": 35740,
+      "bytes": 35634,
       "longLines": 0,
       "maxLineLength": 159,
       "is2xxCopies": 0,
       "deniedStatusCopies": 0
     },
     "src/server/kernel/oracles/tenancy-context-swap.ts": {
-      "bytes": 18153,
+      "bytes": 18445,
       "longLines": 0,
       "maxLineLength": 160,
       "is2xxCopies": 0,
@@ -393,9 +393,9 @@
       "deniedStatusCopies": 0
     },
     "src/server/kernel/oracles/tenancy-visibility.ts": {
-      "bytes": 35004,
+      "bytes": 35822,
       "longLines": 0,
-      "maxLineLength": 148,
+      "maxLineLength": 152,
       "is2xxCopies": 0,
       "deniedStatusCopies": 0
     },
@@ -575,7 +575,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/oracle-invariants.ts": {
-      "bytes": 230424,
+      "bytes": 230421,
       "longLines": 103,
       "maxLineLength": 888,
       "is2xxCopies": 0,
@@ -638,15 +638,15 @@
       "deniedStatusCopies": 0
     },
     "src/server/proof-receipt.ts": {
-      "bytes": 229395,
+      "bytes": 229391,
       "longLines": 91,
       "maxLineLength": 630,
       "is2xxCopies": 0,
       "deniedStatusCopies": 0
     },
     "src/server/protocol/codecs/graphql.ts": {
-      "bytes": 35680,
-      "longLines": 8,
+      "bytes": 35816,
+      "longLines": 7,
       "maxLineLength": 189,
       "is2xxCopies": 0,
       "deniedStatusCopies": 0
@@ -666,7 +666,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/protocol/codecs/rest.ts": {
-      "bytes": 17465,
+      "bytes": 18658,
       "longLines": 4,
       "maxLineLength": 312,
       "is2xxCopies": 0,
@@ -687,9 +687,9 @@
       "deniedStatusCopies": 0
     },
     "src/server/protocol/operation-ir.ts": {
-      "bytes": 29631,
-      "longLines": 5,
-      "maxLineLength": 244,
+      "bytes": 28527,
+      "longLines": 4,
+      "maxLineLength": 173,
       "is2xxCopies": 0,
       "deniedStatusCopies": 0
     },

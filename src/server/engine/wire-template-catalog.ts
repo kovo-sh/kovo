@@ -29,7 +29,11 @@ import {
   type RuntimeEnv,
 } from '../core/fx/index.ts'
 import { normalizeRouteTemplate } from '../core/url/route-template.ts'
-import { decodeProtocolRequest } from '../protocol/operation-ir.ts'
+import {
+  decodeProtocolRequest,
+  type GraphqlSlotInfo,
+  inspectGraphqlRequestSlots,
+} from '../protocol/operation-ir.ts'
 import {
   redact,
   redactJsonValue,
@@ -270,23 +274,6 @@ function tryParseJson(raw: string): unknown {
   return unwrapOr(parseWireJson(raw), undefined)
 }
 
-function isTrpcShape(path: string, headers: WireProtocolHeaders, parsed: unknown): boolean {
-  if (headers.xTrpcSource) return true
-  if (path.toLowerCase().includes('/trpc/')) return true
-  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-    const rec = parsed as Record<string, unknown>
-    if ('json' in rec && (Object.keys(rec).length <= 2 || 'meta' in rec)) return true
-    if (
-      '0' in rec &&
-      rec['0'] &&
-      typeof rec['0'] === 'object' &&
-      'json' in (rec['0'] as Record<string, unknown>)
-    )
-      return true
-  }
-  return false
-}
-
 function parseFormFields(body: string, contentType: string): string[] {
   const fields = new Set<string>()
   if (contentType.includes('application/x-www-form-urlencoded')) {
@@ -302,7 +289,7 @@ function parseFormFields(body: string, contentType: string): string[] {
     return [...fields]
   }
   if (contentType.includes('multipart/form-data')) {
-    const nameRe = /name="([^"]{1,64})"/g
+    const nameRe = /\bname="([^"]{1,64})"/g // `\b`: never the `filename="..."` value
     for (const m of body.slice(0, MAX_PARSE_BYTES).matchAll(nameRe)) {
       if (fields.size >= 32) break
       if (m[1]) fields.add(m[1])
@@ -312,85 +299,88 @@ function parseFormFields(body: string, contentType: string): string[] {
   return []
 }
 
-/** Build a secret-redacted request body skeleton preserving protocol structure (GraphQL / tRPC / Next-Action / REST / form). */
+/** Request facts the Operation IR needs to pick the transport (raw headers keep the multipart boundary). */
+export interface SkeletonWireContext {
+  readonly method?: string
+  readonly requestHeaders?: Readonly<Record<string, string>>
+}
+
+function graphqlSkeleton(
+  slot: GraphqlSlotInfo,
+  envelope: unknown,
+  args: Readonly<Record<string, unknown>>,
+  isBatch: boolean,
+  secrets: readonly NamedSecret[],
+): RedactedBodySkeleton {
+  const env: Record<string, unknown> =
+    envelope && typeof envelope === 'object' && !Array.isArray(envelope) ? { ...envelope } : {}
+  const redactedQuery = redact(String(env.query ?? slot.normalizedQuery ?? ''), secrets)
+    .trim()
+    .slice(0, MAX_QUERY_CHARS)
+  const named = typeof env.operationName === 'string' ? env.operationName.trim() : ''
+  // The IR-selected (executed) operation wins over the envelope / first-operation guess.
+  const op = slot.operationName ?? (named || GRAPHQL_OP_RE.exec(redactedQuery)?.[1])
+  // IR args are the first slot's variables (`0.`-prefixed in a batch).
+  const vars = Object.entries(args).flatMap(([k, v]) =>
+    !isBatch ? [[k, v] as const] : k.startsWith('0.') ? [[k.slice(2), v] as const] : [],
+  )
+  const variablesShape =
+    vars.length > 0
+      ? (redactWireJson(Object.fromEntries(vars), secrets) as Record<string, unknown>)
+      : undefined
+  return {
+    kind: 'graphql',
+    ...(op ? { graphqlOperationName: op } : {}),
+    graphqlQuery: redactedQuery,
+    ...(variablesShape ? { variablesShape } : {}),
+  }
+}
+
+/**
+ * Build a secret-redacted request body skeleton preserving protocol structure. `kind` is THE Operation IR transport
+ * (`decodeProtocolRequest`): GraphQL / tRPC / Next-Action keep their shape, every other transport is JSON / form / text.
+ */
 export function buildRedactedBodySkeleton(
   rawBody: string | undefined,
   path: string,
   protocolHeaders: WireProtocolHeaders,
   secrets: readonly NamedSecret[] = [],
+  wire: SkeletonWireContext = {},
 ): RedactedBodySkeleton | null {
   const body = (rawBody ?? '').slice(0, MAX_PARSE_BYTES)
   const contentType = (protocolHeaders.contentType ?? '').toLowerCase()
-
-  // GET GraphQL `?query=...` support.
-  if (!body.trim() && path.includes('query=')) {
-    try {
-      const u = new URL(path, 'http://kovo.local')
-      const q = u.searchParams.get('query')
-      if (q && q.trim()) {
-        const redactedQuery = redact(q.trim(), secrets).slice(0, MAX_QUERY_CHARS)
-        const op = u.searchParams.get('operationName') || GRAPHQL_OP_RE.exec(redactedQuery)?.[1]
-        return {
-          kind: 'graphql',
-          ...(op ? { graphqlOperationName: op } : {}),
-          graphqlQuery: redactedQuery,
-        }
-      }
-    } catch {
-      /* ignore */
+  const headers = wire.requestHeaders ?? {
+    ...(protocolHeaders.contentType ? { 'content-type': protocolHeaders.contentType } : {}),
+    ...(protocolHeaders.nextAction ? { 'next-action': protocolHeaders.nextAction } : {}),
+  }
+  const req = { method: wire.method ?? (body.trim() ? 'POST' : 'GET'), path, headers, body }
+  const decoded = decodeProtocolRequest(req)
+  const parsed = body.trim() ? tryParseJson(body) : undefined
+  if (decoded.transport === 'graphql') {
+    const slot = inspectGraphqlRequestSlots(req)?.[0]
+    if (slot) {
+      // JSON envelope (first batch slot) or GET `?query=`; multipart / raw-document bodies use the IR-normalized query.
+      const query = new URLSearchParams((path.split('#')[0] ?? '').split('?')[1] ?? '')
+      const envelope = body.trim()
+        ? Array.isArray(parsed)
+          ? parsed[0]
+          : parsed
+        : Object.fromEntries(query)
+      return graphqlSkeleton(slot, envelope, decoded.args, decoded.isBatch === true, secrets)
     }
-    return null
   }
   if (!body.trim()) return null
-
-  const parsed = tryParseJson(body)
-
-  // 1) Next.js Server Action (React Flight positional array).
-  if (protocolHeaders.nextAction) {
-    if (parsed !== undefined) {
-      const redactedParsed = redactWireJson(parsed, secrets)
-      return { kind: 'next_action', jsonShape: redactedParsed }
-    }
+  if (decoded.transport === 'next-action') {
+    if (parsed !== undefined)
+      return { kind: 'next_action', jsonShape: redactWireJson(parsed, secrets) }
     return { kind: 'next_action', preview: redact(body.trim(), secrets).slice(0, 240) }
   }
-
-  // 2) GraphQL JSON body (single object or batched array).
   if (parsed !== undefined) {
-    const candidate = Array.isArray(parsed) ? parsed[0] : parsed
-    if (
-      candidate &&
-      typeof candidate === 'object' &&
-      !Array.isArray(candidate) &&
-      typeof (candidate as Record<string, unknown>).query === 'string'
-    ) {
-      const rec = candidate as Record<string, unknown>
-      const redactedQuery = redact(String(rec.query).trim(), secrets).slice(0, MAX_QUERY_CHARS)
-      const op =
-        typeof rec.operationName === 'string' && rec.operationName.trim()
-          ? rec.operationName.trim()
-          : GRAPHQL_OP_RE.exec(redactedQuery)?.[1]
-      const rawVars =
-        rec.variables && typeof rec.variables === 'object' && !Array.isArray(rec.variables)
-          ? (redactWireJson(rec.variables, secrets) as Record<string, unknown>)
-          : undefined
-      return {
-        kind: 'graphql',
-        ...(op ? { graphqlOperationName: op } : {}),
-        graphqlQuery: redactedQuery,
-        ...(rawVars ? { variablesShape: rawVars } : {}),
-      }
-    }
-
-    // 3) tRPC / SuperJSON body.
-    if (isTrpcShape(path, protocolHeaders, parsed)) {
-      return { kind: 'trpc', jsonShape: redactWireJson(parsed, secrets) }
-    }
-
-    // 4) REST JSON body.
-    return { kind: 'json', jsonShape: redactWireJson(parsed, secrets) }
+    const kind = decoded.transport === 'trpc' ? 'trpc' : 'json'
+    return { kind, jsonShape: redactWireJson(parsed, secrets) }
   }
 
-  // 5) Form URL-encoded / multipart body (field names only, never raw secret values).
+  // Form URL-encoded / multipart body (field names only, never raw secret values).
   if (
     contentType.includes('application/x-www-form-urlencoded') ||
     contentType.includes('multipart/form-data')
@@ -439,6 +429,7 @@ export function projectWireExemplar(
     path,
     protocolHeaders,
     secrets,
+    { method: frame.method, requestHeaders: frame.requestHeaders },
   )
   const extractedEntityIds = unwrapOr(
     mapResult(decodeExemplarResponse(frame), payload =>

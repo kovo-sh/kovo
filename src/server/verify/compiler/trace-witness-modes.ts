@@ -3,7 +3,11 @@
  * Mode 2 `victim_baseline_read`, Mode 3 `secondary_fk_write`, and Mode 4 same-round `cap:hop_k`.
  */
 import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
-import { extractNextActionFlightData } from '../../core/http/next-flight.ts'
+import {
+  extractNextActionFlightData,
+  isFlightMediaType,
+  readFlightRows,
+} from '../../core/http/next-flight.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import { decodeProtocolResponse } from '../../protocol/operation-ir.ts'
 import type { CompiledRequestTemplate, VariantBinding } from '../../protocol/request-compiler.ts'
@@ -105,7 +109,6 @@ export interface TenantEntityRef {
   readonly tenant: string
 }
 
-const FLIGHT_ROW_RE = /^[0-9a-f]{1,8}:/i
 const FLIGHT_MEDIA = Object.freeze({ 'content-type': 'text/x-component' })
 export const CREDENTIAL_HEADERS: ReadonlySet<string> = new Set(
   'authorization proxy-authorization cookie x-api-key x-auth-token'.split(' '),
@@ -134,12 +137,11 @@ const alnum = (s: string) => norm(s).replace(/[^a-z0-9]/g, '')
 const pathSegsOf = (f: Readonly<HostExchangeFact>) =>
   (f.pathAndQuery.split(/[?#]/)[0] ?? '').split('/').filter(Boolean)
 
+/** Flight media type, else an untyped body the shared framer reads whole (no cut chunk, no unframed line). */
 function isFlight(raw: string, hdrs?: Readonly<Record<string, string>> | null): boolean {
-  for (const [k, v] of Object.entries(hdrs ?? {})) {
-    if (norm(k) === 'content-type' && v.toLowerCase().startsWith('text/x-component')) return true
-  }
-  const rows = raw.split(/\r?\n/).filter(Boolean)
-  return rows.length > 0 && rows.every(l => FLIGHT_ROW_RE.test(l))
+  if (isFlightMediaType(hdrs)) return true
+  const read = readFlightRows(raw)
+  return read.rows.length > 0 && !read.truncated && read.unframed === 0
 }
 
 export function parseJsonOrFlight(
@@ -170,13 +172,13 @@ export function extractFlightAwareJsonLeaves(
   if (primary === undefined) return walker.result()
   walker.walk(primary, '', 0, true)
   if (flight) {
-    for (const line of raw!.split(/\r?\n/)) {
-      const m = FLIGHT_ROW_RE.exec(line)
-      const body = m ? line.slice(m[0].length).trim() : ''
+    // Same framer + body ceiling as the classifier: `T` text rows (embedded newlines included) are never JSON rows.
+    for (const row of readFlightRows(raw!.trim()).rows) {
+      const body = row.text === undefined ? row.payload.trim() : ''
       if (body[0] !== '{' && body[0] !== '[') continue
       try {
         const v = JSON.parse(body) as Record<string, unknown>
-        if (m![0] !== '0:' || Array.isArray(v) || !String(v?.a ?? '').startsWith('$@'))
+        if (row.id !== '0' || Array.isArray(v) || !String(v?.a ?? '').startsWith('$@'))
           walker.walk(v, '', 0, false)
       } catch {
         continue

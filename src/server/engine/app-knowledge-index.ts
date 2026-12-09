@@ -26,13 +26,13 @@ import {
 } from '../discovery/audit/policy-model-extractor.ts'
 import type { CompiledSinkHypothesis } from '../discovery/audit/sink-hypothesis-compiler.ts'
 import type { RouteGuardIRRecord } from '../discovery/route-ir/index.ts'
+import { decodeProtocolRequest } from '../protocol/operation-ir.ts'
 import { type TurnOneBriefingStats } from './app-knowledge-briefing.ts'
 import { type SourceOnlyActionDraft } from './app-knowledge-static-ops.ts'
 import type { CamAdvisoryLead } from './code-auditor-missions.ts'
 import { rankGraphqlOperations, type RankedGraphqlOperation } from './graphql-op-priority.ts'
 import { resolveGraphqlSurface } from './matrix-sweep-graphql-ops.ts'
 import { enrichMatrixSweepRoutes } from './static-obligation-sweep.ts'
-import { isTrpcPath } from './matrix-sweep-protocol-slots.ts'
 import {
   resolveStaticTenantHeaderSurface,
   type StaticTenantHeaderHint,
@@ -177,7 +177,6 @@ export interface ProtocolSurfaceInput {
   readonly sinkHypotheses?: readonly CompiledSinkHypothesis[]
 }
 
-const TRPC_PROCEDURE_RE = /\/trpc\/([^?#]+)/
 const TRPC_SCHEME = 'trpc:'
 const TRPC_SUFFIX = '#trpc:'
 const TRPC_MOUNT_PARAM_START = new Set(['{', '[', ':', '$', '*'])
@@ -193,7 +192,10 @@ function trpcProceduresOfRoute(pathTemplate: string): string | undefined {
   if (t.startsWith(TRPC_SCHEME)) return t.slice(TRPC_SCHEME.length).split(/[?#]/)[0]
   const suffix = t.indexOf(TRPC_SUFFIX)
   if (suffix >= 0) return t.slice(suffix + TRPC_SUFFIX.length).split(/[?#]/)[0]
-  return isTrpcPath(t) ? TRPC_PROCEDURE_RE.exec(t)?.[1] : undefined
+  // Live / enriched mounts: THE Operation IR transport rule (`decodeProtocolRequest`), never a private path regex.
+  const decoded = decodeProtocolRequest({ path: t })
+  if (decoded.transport !== 'trpc') return undefined
+  return (decoded.subOperations ?? [decoded.opId]).map(op => op.slice(TRPC_SCHEME.length)).join(',')
 }
 
 function surfaceTrpcProcedures(routes: readonly GridRoute[]): BriefingTrpcProcedure[] {

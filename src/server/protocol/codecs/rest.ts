@@ -8,15 +8,14 @@
  * (or `invalid` / `not_found` / `error`), never `ok`. Pure, synchronous, zero I/O, zero dependencies,
  * static regex literals only (WS-20).
  */
+import { classifyNextActionResponse, decodeNextFlightPayload, hasMediaType, headerCI } from '../../core/http/next-flight.ts'
+import { isFlightMediaType, isHttpAuthDeniedStatus } from '../../core/http/next-flight.ts'
 import type { ArgSlot, CodecRequestMatch, CodecResponseDecode, ProtocolRequestView, ProtocolResponseView, SemanticOutcome } from '../operation-ir.ts'
 
 const MAX_JSON_PARSE_CHARS = 262_144
 const MAX_ARG_SLOTS = 64
 const MAX_SUBSTANTIVE_DEPTH = 8
 const MAX_ERROR_JSON_DEPTH = 4
-const HTTP_UNAUTHORIZED = 401
-const HTTP_FORBIDDEN = 403
-const isAuthDeniedStatus = (status: number): boolean => status === HTTP_UNAUTHORIZED || status === HTTP_FORBIDDEN
 const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS'])
 
 export const DENIAL_CODES: ReadonlySet<string> = new Set([
@@ -40,14 +39,9 @@ const ENVELOPE_KEYS: ReadonlySet<string> = new Set([
 const FALSY_ERROR_VALUES: readonly unknown[] = [undefined, null, false, '', 0, '0', 'false']
 const MULTIPART_BOUNDARY_RE = /;\s*boundary\s*=\s*(?:"([^"]{1,200})"|([^\s;]{1,200}))/i
 const MULTIPART_NAME_RE = /\bname\s*=\s*"([^"]{0,256})"/i
+const MULTIPART_FILENAME_RE = /;\s*filename\*?=/i
 
-/** Case-insensitive header read over a lowercased or raw header bag (`''` when absent). */
-export function headerCI(headers: Readonly<Record<string, string>> | undefined, name: string): string {
-  if (!headers) return ''
-  const want = name.toLowerCase()
-  for (const [k, v] of Object.entries(headers)) if (k.trim().toLowerCase() === want && typeof v === 'string') return v.trim()
-  return ''
-}
+export { hasMediaType, headerCI }
 
 /** Bounded JSON parse (scalars too): `undefined` for blank, oversized, or malformed text (never throws). */
 export function parseJsonLoose(text: string | undefined): unknown {
@@ -94,7 +88,7 @@ export function isSubstantive(value: unknown): boolean {
 
 /** Map an HTTP status alone onto a semantic outcome (2xx/3xx -> `ok`). */
 export function outcomeFromHttpStatus(status: number): SemanticOutcome {
-  if (isAuthDeniedStatus(status)) return 'denied'
+  if (isHttpAuthDeniedStatus(status)) return 'denied'
   if (status === 404 || status === 410) return 'not_found'
   if (status === 400 || status === 422) return 'invalid'
   if (status >= 400 || status < 100) return 'error'
@@ -104,7 +98,7 @@ export function outcomeFromHttpStatus(status: number): SemanticOutcome {
 /** Map a structured error code (string like `FORBIDDEN`, or numeric 401/403/404/400/422) onto an outcome; `null` if unknown. */
 export function classifyErrorCode(code: unknown): SemanticOutcome | null {
   if (typeof code === 'number' && Number.isFinite(code)) {
-    if (isAuthDeniedStatus(code)) return 'denied'
+    if (isHttpAuthDeniedStatus(code)) return 'denied'
     if (code === 404 || code === 410) return 'not_found'
     if (code === 400 || code === 422) return 'invalid'
     return null
@@ -172,13 +166,11 @@ export function classifyErrorObject(input: unknown): { outcome: SemanticOutcome;
   return textOutcome ? { outcome: textOutcome, reason: 'message' } : null
 }
 
-/** True when a request's media type is exactly `type` (parameters and case ignored). */
-export function hasMediaType(headers: Readonly<Record<string, string>>, type: string): boolean {
-  return (headerCI(headers, 'content-type').split(';')[0] ?? '').trim().toLowerCase() === type
-}
-
-/** Bounded `multipart/form-data` text fields (`null` when the body is not multipart or has no boundary). */
-export function parseMultipartFields(req: Pick<ProtocolRequestView, 'headers' | 'bodyText'>): Array<[string, string]> | null {
+/** Bounded `multipart/form-data` fields (`null` when not multipart or no boundary); `files` collects `filename=` part names. */
+export function parseMultipartFields(
+  req: Pick<ProtocolRequestView, 'headers' | 'bodyText'>,
+  files?: Set<string>,
+): Array<[string, string]> | null {
   const boundary = MULTIPART_BOUNDARY_RE.exec(headerCI(req.headers, 'content-type'))
   const body = req.bodyText
   if (!hasMediaType(req.headers, 'multipart/form-data') || !boundary || typeof body !== 'string' || body.length > MAX_JSON_PARSE_CHARS) return null
@@ -189,12 +181,22 @@ export function parseMultipartFields(req: Pick<ProtocolRequestView, 'headers' | 
     const at = part.indexOf(sep)
     const name = at >= 0 ? MULTIPART_NAME_RE.exec(part.slice(0, at)) : null
     if (name) out.push([name[1]!, part.slice(at + sep.length).replace(/\r?\n$/, '')])
+    if (name && MULTIPART_FILENAME_RE.test(part.slice(0, at))) files?.add(name[1]!)
   }
   return out
 }
 
+/** The sole multipart field `name` parsed as JSON (`undefined` when absent, repeated, or malformed). */
+export function multipartJsonField(req: Pick<ProtocolRequestView, 'headers' | 'bodyText'>, name: string): unknown {
+  const hits = parseMultipartFields(req)?.filter(([k]) => k === name)
+  return hits?.length === 1 ? parseJsonLoose(hits[0]![1]) : undefined
+}
+
 /** URL-encoded form fields; a key repeated in the form (or shadowing a query arg) is kept as a value list, never overwritten. */
-export function decodeFormFields(text: string, query: Readonly<Record<string, string>> = {}): { fields: Record<string, unknown>; dup: boolean } {
+export function decodeFormFields(
+  text: string | string[][],
+  query: Readonly<Record<string, string>>,
+): { fields: Record<string, unknown>; dup: boolean } {
   const fields: Record<string, unknown> = {}
   let dup = false
   for (const [k, v] of new URLSearchParams(text)) {
@@ -221,6 +223,12 @@ export function decodeRestRequest(req: ProtocolRequestView): CodecRequestMatch {
     const { fields } = decodeFormFields(req.bodyText, req.query)
     assignArgs(args, fields)
     argSlots.push(...slotsFromRecord(fields, 'body'))
+  } else {
+    // Multipart parts are body leaves (as form fields); `filename=` parts are typed `file`.
+    const files = new Set<string>(), parts = parseMultipartFields(req, files)
+    const { fields } = decodeFormFields(parts ?? [], req.query)
+    assignArgs(args, fields)
+    argSlots.push(...slotsFromRecord(fields, 'body').map(s => (files.has(s.name) ? { ...s, valueType: 'file' } : s)))
   }
   return { opId: `${req.method} ${req.pathTemplate}`, isReadOperation: READ_METHODS.has(req.method), args, argSlots: argSlots.slice(0, MAX_ARG_SLOTS) }
 }
@@ -273,6 +281,15 @@ export function classifyErrorEnvelope(json: unknown): { outcome: SemanticOutcome
   return isRecord(json) && isErrorEnvelope(json) ? worstErrorHit([json, json.error, ...(Array.isArray(json.errors) ? json.errors : [])]) : null
 }
 
+/** 2xx RSC Flight body via the Flight classifier: auth digests / login redirects deny, error rows never `ok`. */
+function decodeFlightOverRest(res: ProtocolResponseView): CodecResponseDecode {
+  const cls = classifyNextActionResponse({ status: res.status, headers: res.headers, body: res.bodyText ?? null })
+  if (cls === 'auth_redirect' || cls === 'rsc_auth_denial') return { outcome: 'denied', denialReason: cls, hasSubstantiveData: false }
+  if (cls !== 'success') return { outcome: 'error', hasSubstantiveData: false }
+  const data = decodeNextFlightPayload(res.bodyText ?? '') // non-strict: page `$L` client-module refs stay raw
+  return { outcome: 'ok', hasSubstantiveData: isSubstantive(data), ...(data !== undefined ? { dataPayload: data } : {}) }
+}
+
 /** REST response: status mapping, auth-redirect 3xx -> `denied`, and fail-closed 2xx denial-shaped envelopes. */
 export function decodeRestResponse(res: ProtocolResponseView): CodecResponseDecode {
   const status = res.status
@@ -285,6 +302,7 @@ export function decodeRestResponse(res: ProtocolResponseView): CodecResponseDeco
     const base = outcomeFromHttpStatus(status)
     return { outcome: base, ...(base === 'denied' ? { denialReason: `http_${status}` } : {}), hasSubstantiveData: false }
   }
+  if (isFlightMediaType(res.headers)) return decodeFlightOverRest(res)
   if (json === undefined && isOversizedJsonText(res.bodyText)) return { outcome: 'error', hasSubstantiveData: false }
   const env = classifyErrorEnvelope(json)
   if (env) return { outcome: env.outcome, ...(env.outcome === 'denied' ? { denialReason: env.reason ?? 'envelope' } : {}), hasSubstantiveData: false }
