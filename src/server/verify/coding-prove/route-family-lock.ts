@@ -85,7 +85,9 @@ export function routeFamilyKeyOf(origin: string, target: string): string {
   const originKey = origin.toLowerCase()
 
   if (opId && opId !== OVERSIZED_OP_ID) {
-    const canonicalOpId = opId.startsWith('next-action:') ? opId.toLowerCase() : opId.replace(/^trpc:batch:/, 'trpc:')
+    const canonicalOpId = opId.startsWith('next-action:')
+      ? opId.toLowerCase()
+      : opId.replace(/^trpc:batch:/, 'trpc:')
     return `${originKey}|${canonicalOpId}`
   }
 
