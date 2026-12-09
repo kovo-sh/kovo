@@ -52,7 +52,7 @@ export function openRoundSandbox(
   usedPlaintexts: Set<string>,
   notes: Map<string, ProveScriptNote>,
   exchanges: RecordedRoundExchange[],
-  io: ExploreRoundIo = {},
+  io: ExploreRoundIo,
 ): {
   readonly state: RoundState
   readonly roundAbort: AbortController
@@ -104,7 +104,7 @@ export function openRoundSandbox(
     args: Object.freeze({ ...(input.args ?? {}) }),
     ...sandboxScopeMetadataOf(core.targetOrigin, core.allowedOrigins, core.personaMap.values()),
     http,
-    ...kovoHttpVerbs(http),
+    ...kovoHttpVerbs(http, io.bundleArchive ?? null),
     mint: roundMintApi(core, state, usedPlaintexts, input.mode),
     ws: (...args: unknown[]) => callGate(() => runProveWebsocket(core, args, state)),
     externalTraversal: (req: CodingProveTraversalInput) =>

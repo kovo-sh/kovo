@@ -105,7 +105,8 @@ function targetModeLine(mode: TargetMode): string {
     case 'blackbox':
       return (
         `Target mode: blackbox (no source; workers resolve the live surface of ${mode.liveBaseUrl} with ` +
-        'kovo.get / kovo.fetchPageBundles / kovo.browser; browser frames land in /kovo-scratch/shared/wire-index.jsonl).'
+        'kovo.get / kovo.fetchPageBundles / kovo.browser; browser frames land in /kovo-shared/wire-index.jsonl and ' +
+        'fetched page bundles in /kovo-shared/bundles/).'
       )
     default:
       return assertNever(mode, 'TargetMode')

@@ -551,7 +551,6 @@
   "tests/worker-backend-split.test.ts": 300,
   "tests/worker-zero-exec-dood.test.ts": 1600,
   "tests/workflow-and-telemetry-contracts.test.ts": 1000,
-  "tests/world-graph-planner.test.ts": 200,
   "tests/worldstate-personas-wiring.test.ts": 700
  }
 }

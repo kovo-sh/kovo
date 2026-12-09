@@ -23,7 +23,6 @@ import {
 } from '../src/server/discovery/audit/policy-model-extractor.ts'
 import { buildProtocolSurface } from '../src/server/engine/app-knowledge-index.ts'
 import { withSuffixGraphqlOperations } from '../src/server/engine/matrix-sweep-graphql-ops.ts'
-import { mergeServerActions } from '../src/server/engine/next-action-hydrate.ts'
 import { PersonaObjectLedger } from '../src/server/engine/persona-object-ledger.ts'
 import type { RuntimeServerAction } from '../src/server/engine/probing-helpers.ts'
 import type { GridRoute } from '../src/server/engine/proxy-grid.ts'
@@ -98,21 +97,12 @@ const LEADS: MissingRoleGuardLead[] = [
   lead({ id: 'lead-action', confidence: 'medium', reason: 'role_defining_mutation' }),
 ]
 
-const repoDir = mkdtempSync(join(tmpdir(), 'kovo-briefing-'))
-mkdirSync(join(repoDir, 'server'), { recursive: true })
-writeFileSync(
-  join(repoDir, 'server', 'team-context.ts'),
-  "export const teamOf = (req: any) => req.headers['x-team-id'] ?? fetchTeam('/api/projects')\n",
-)
-after(() => rmSync(repoDir, { recursive: true, force: true }))
-
 describe('agentic vs --no-llm protocol-surface seam parity', () => {
   const surface = buildProtocolSurface({
     routes: ROUTES,
     policyLeads: LEADS,
     sdlOperations: SDL,
     serverActions: ACTIONS,
-    repoDir,
   })
 
   it('every GraphQL op and mount the floor sweeps (SDL + suffix + policy-lead + runtime /metadata) is visible', () => {
@@ -133,8 +123,7 @@ describe('agentic vs --no-llm protocol-surface seam parity', () => {
   })
 
   it('every bound role premise and Server Action the floor consumes is visible to the agentic swarm', () => {
-    const merged = mergeServerActions(ACTIONS)
-    const bound = bindServerActionsToPolicyLeads(LEADS, merged)
+    const bound = bindServerActionsToPolicyLeads(LEADS, ACTIONS)
     const byLead = new Map(surface.rolePremises.map(p => [p.leadId, p] as const))
     for (const l of bound) {
       const p = byLead.get(l.id)
@@ -147,11 +136,11 @@ describe('agentic vs --no-llm protocol-surface seam parity', () => {
     for (const hp of buildHostRolePremisesFromPolicy(bound.map(l => l.rolePremise)))
       assert.ok(hostKeys.has(hp.operationKey), `host premise ${hp.operationKey}`)
     const ids = new Set(surface.serverActions.map(a => a.actionId))
-    for (const a of merged) assert.ok(ids.has(a.actionId))
+    for (const a of ACTIONS) assert.ok(ids.has(a.actionId))
   })
 
   it('tenant headers are only the ones personas sent (never a static source scan)', () => {
-    // The repo source reads `x-team-id`, but no persona has sent it: the surface lists nothing.
+    // No persona has sent a tenant header yet: the surface lists nothing.
     assert.deepEqual(surface.tenantHeaders, [])
     const principals = [
       {
@@ -177,7 +166,6 @@ describe('agentic vs --no-llm protocol-surface seam parity', () => {
     const observed = buildProtocolSurface({
       routes: ROUTES,
       observedTenantHeaders: ledger.listTenantHeaders().map(h => h.headerName),
-      repoDir,
     })
     assert.deepEqual(observed.tenantHeaders, ['x-team-id'])
   })
@@ -211,7 +199,7 @@ describe('protocol-surface tRPC procedures (every discovery route form)', () => 
   })
 })
 
-describe('authenticated Next.js Server Action harvest + static route/action knowledge index', () => {
+describe('authenticated Next.js Server Action harvest', () => {
   const nextRepo = mkdtempSync(join(tmpdir(), 'kovo-next-static-'))
   const files: Record<string, string> = {
     'app/(app)/scopes/[scopeId]/settings/actions.ts': [

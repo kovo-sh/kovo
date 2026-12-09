@@ -10,7 +10,10 @@
  *      (bootstrap / streamed-payload chunks, JSON-escaped quotes included);
  *   3. GET each same-origin asset (bounded, every omission counted in the result) as the same persona;
  *   4. optionally search the page body (inline scripts included) and every fetched asset for `opts.match`,
- *      returning compact `{ url, index, snippet, bodyTruncated }` snippets, never whole bundles.
+ *      returning compact `{ url, index, snippet, bodyTruncated }` snippets, never whole bundles;
+ *   5. with a bound run-shared archive (explore rounds), persist the exact-scrubbed page HTML and every fetched asset
+ *      body to `/kovo-shared/bundles/<sha12>.{html,js}` and return them as `bundleFiles`, so any worker can `rg`
+ *      every live client bundle the run fetched in the container.
  *
  * Same-origin is strict: an asset resolves against the page URL and is fetched only when its origin equals the
  * page's. A relative `pagePath` (the target origin) therefore only follows relative / root-relative references;
@@ -73,6 +76,24 @@ interface KovoFetchPageBundlesResult {
   readonly omittedMatches: number
   /** Fetched assets whose body hit the broker's response-size cap (a match past the cap cannot be seen). */
   readonly truncatedBundles: readonly string[]
+  /** Page HTML + asset bodies archived in the run-shared plane (`[]` when no archive is bound, e.g. `--prove`). */
+  readonly bundleFiles: readonly KovoPageBundleFile[]
+}
+
+/** One archived body: its container-visible path, on-disk bytes, and whether it is clipped (transport or archive). */
+interface KovoPageBundleFile {
+  readonly url: string
+  readonly path: string
+  readonly bytes: number
+  readonly bodyTruncated: boolean
+}
+
+/** Run-shared bundle archive (`openPageBundleArchive`): persists one exact-scrubbed body, content-addressed. */
+export interface PageBundleArchive {
+  save(
+    kind: 'html' | 'js',
+    body: string,
+  ): { readonly path: string; readonly bytes: number; readonly clipped: boolean }
 }
 
 export type KovoFetchPageBundles = (
@@ -233,8 +254,14 @@ function viewOf(res: unknown): PageResponseView {
   }
 }
 
-/** Build `kovo.fetchPageBundles` over the round's brokered `kovo.get` (the only wire path it ever uses). */
-export function kovoFetchPageBundles(get: GetVerb): KovoFetchPageBundles {
+/**
+ * Build `kovo.fetchPageBundles` over the round's brokered `kovo.get` (the only wire path it ever uses); `archive` is
+ * the round's run-shared bundle archive (`null` in proof rounds: nothing persisted).
+ */
+export function kovoFetchPageBundles(
+  get: GetVerb,
+  archive: PageBundleArchive | null,
+): KovoFetchPageBundles {
   return async (persona, pagePath, opts) => {
     if (typeof pagePath !== 'string' || pagePath.trim().length === 0) {
       throw new ProveSandboxApiMisuseError(
@@ -290,6 +317,16 @@ export function kovoFetchPageBundles(get: GetVerb): KovoFetchPageBundles {
     scan(pagePath, page)
     for (const f of fetched) scan(f.url, f.view)
 
+    const bundleFiles: KovoPageBundleFile[] = []
+    const persist = (url: string, kind: 'html' | 'js', view: PageResponseView) => {
+      if (!archive || view.body.length === 0) return
+      const saved = archive.save(kind, view.body)
+      const bodyTruncated = saved.clipped || view.bodyTruncated === true
+      bundleFiles.push({ url, path: saved.path, bytes: saved.bytes, bodyTruncated })
+    }
+    persist(pagePath, 'html', page)
+    for (const f of fetched) persist(f.url, 'js', f.view)
+
     return {
       status: page.status,
       pagePath,
@@ -308,6 +345,7 @@ export function kovoFetchPageBundles(get: GetVerb): KovoFetchPageBundles {
       matches,
       omittedMatches,
       truncatedBundles: fetched.filter(f => f.view.bodyTruncated).map(f => f.url),
+      bundleFiles,
     }
   }
 }

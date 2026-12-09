@@ -380,14 +380,18 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* verif
   data }], closeCode, error, graphqlWs }. Unknown keys fail closed; role tags the exchange exactly like kovo.http.
 - await kovo.fetchPageBundles(persona, pagePath, { match?: string | RegExp, maxBundles?, contextChars? }) GETs a page
   and its same-origin script assets -> { status, bundleUrls, bundles: [{ url, status, bytes, bodyTruncated }],
-  matches: [{ url, index, snippet }], omittedBundles, omittedMatches, skippedCrossOrigin, truncatedBundles }. Use it to
-  resolve unmapped routes, lazy chunks and compiled operation ids. A response with bodyTruncated hit the size cap.
+  matches: [{ url, index, snippet }], omittedBundles, omittedMatches, skippedCrossOrigin, truncatedBundles,
+  bundleFiles: [{ url, path, bytes, bodyTruncated }] }. Use it to resolve unmapped routes, lazy chunks and compiled
+  operation ids. A response with bodyTruncated hit the size cap. In explore rounds every fetched page / bundle body is
+  archived scrubbed under /kovo-shared/bundles/ (run-shared, read-only): rg -n '<needle>' /kovo-shared/bundles.
 - await kovo.browser.visit(persona, url, { attest?, timeoutMs? }) or kovo.browser.session(persona, url, steps) renders
   the page in the run's brokered browser; steps: { kind: 'fill' | 'selectOption', selector, value } | { kind: 'click',
   selector } | { kind: 'waitForSelector', selector, timeoutMs? } | { kind: 'waitForXhr', urlPattern?, timeoutMs? } |
   { kind: 'navigate', url } | { kind: 'domSnapshot' } -> { status, finalUrl, title, domText, exchanges: [{ method,
   url, status, mediaType, bodyPreview }], console, steps: [{ kind, ok, detail?, path? }], c8Attested, har?: { path,
-  frames } }. In explore rounds har.path is a JSONL file (one redacted wire frame per line: method, url, request
+  frames, wireIndex } }. har.wireIndex is the run-shared /kovo-shared/wire-index.jsonl every worker's browser frames
+  append to (operationKey, request headers with credentials redacted, body template). In explore rounds har.path is a
+  JSONL file (one redacted wire frame per line: method, url, request
   headers/body, status, response headers/body incl. 4xx/5xx, ts) under /kovo-scratch/browser/ — read it with jq/rg;
   a domSnapshot step's path holds the full rendered DOM. Use it when content or XHR calls only appear after
   client-side JS. A run without a browser fails closed (reasonCode browser_unavailable): fall back to kovo.get /

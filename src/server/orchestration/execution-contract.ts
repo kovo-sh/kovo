@@ -33,8 +33,6 @@ export abstract class ExecutionContract {
   protected abstract readonly runAuthInFlight: Execution['runAuthInFlight']
   protected abstract readonly startedLabRuns: Execution['startedLabRuns']
   protected abstract readonly startedLabHandles: Execution['startedLabHandles']
-  protected abstract readonly variantSweptFindings: Execution['variantSweptFindings']
-  protected abstract readonly variantSweepInFlight: Execution['variantSweepInFlight']
   protected abstract readonly stateChangeApprovals: Execution['stateChangeApprovals']
   protected abstract readonly burstApprovalInstances: Execution['burstApprovalInstances']
   protected abstract readonly deterministicOnly: Execution['deterministicOnly']

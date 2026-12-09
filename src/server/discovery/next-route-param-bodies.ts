@@ -217,39 +217,3 @@ export function bindRouteParamCandidates(
   }
   return out
 }
-
-/** Resolve page-template prefixes to find the next missing ID and carry known parent bindings over to API paths. */
-export function routeParamCollectionNeeds(
-  templates: readonly string[],
-  sources: {
-    readonly concreteUrls: readonly string[]
-    readonly ids: readonly RouteParamIdSource[]
-  },
-): { readonly resources: ReadonlySet<string>; readonly ids: readonly RouteParamIdSource[] } {
-  const resources = new Set<string>()
-  const ids = new Map<string, RouteParamIdSource>()
-  for (const template of templates) {
-    const segments = templateSegs(template)
-    for (const [index, segment] of segments.entries()) {
-      if (!isParamSeg(segment)) continue
-      const param = paramName(segment)
-      const stem = routeParamStem(param)
-      const prefix = `/${segments.slice(0, index + 1).join('/')}`
-      const resolved = materializeAppRouterRoute(prefix, sources)
-      if (!resolved) {
-        const parent = segments[index - 1]
-        if (ID_SUFFIX_RE.test(param) && stem)
-          for (const name of resourceNames(
-            stem,
-            parent && !isParamSeg(parent) ? parent : undefined,
-          )) {
-            if (name) resources.add(name)
-          }
-        break
-      }
-      const resourceId = resolved.split('/').at(-1)!
-      ids.set(`${normKey(param)}|${resourceId}`, { fieldName: param, entityKind: stem, resourceId })
-    }
-  }
-  return { resources, ids: [...ids.values(), ...sources.ids] }
-}

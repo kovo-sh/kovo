@@ -27,37 +27,6 @@ export const TEMPLATE_SLICE_HEADER_BUDGETS = {
 } as const
 
 /**
- * Fair hunter-slot scheduling between streamed `bp/*` blueprints and compiled Tier-0 `hyp/*` units
- * (`swarm-unit-admission.ts` `admitNextSwarmWorker`). Never silent: every slot handed to a `hyp/*` unit ahead of a
- * queued blueprint emits `swarm.scheduler.fair_hyp_interleaved` (reason, unit tier, queued blueprints, best rank).
- *   - `maxConsecutiveBlueprintPreempts`: consecutive `bp/*` launches allowed while a live-bound `hyp/*` unit waits.
- *   - `highPriorityHypMinSpt`: `structuralPriorityTier` floor of crawled-space concrete `k=v` guarded `hyp/*` units
- *     (`same_space` 14..15, `exact` 16..17), which outrank repeat-class / repeat-endpoint blueprints (rank >= 1).
- *   - `liveBoundHypMinSpt`: `structuralPriorityTier` floor of crawled-space `hyp/*` units (8..17); speculative
- *     cross-space projections (4..7) and offline unrouted leads (0..3) never throttle blueprints.
- */
-export const SWARM_FAIR_SCHEDULING_BUDGETS = Object.freeze({
-  maxConsecutiveBlueprintPreempts: 1,
-  highPriorityHypMinSpt: 14,
-  liveBoundHypMinSpt: 8,
-})
-
-export interface SwarmCrudUnitTurnCapInput {
-  /** The swarm's shared global turn budget (`maxTotalTurns`). */
-  readonly runMaxTurns?: number
-  /** Discovered operations on the app knowledge index. */
-  readonly discoveredOps?: number
-}
-
-export interface SwarmCrudUnitTurnCap {
-  readonly cap: number
-  /** Unclamped surface-scaled turns. */
-  readonly scaled: number
-  /** Which ceiling bound the cap (`null` when the scaled value fit). */
-  readonly clampedBy: 'run_fraction' | 'max' | null
-}
-
-/**
  * C26 W0: surface-density-scaled swarm worker slots. `base + floor(effectiveOps / opsPerSlot)` where
  * `effectiveOps = endpoints + sdlOperations + serverActions`, capped at `singleOriginMax` for single-origin loopback /
  * local-lab runs and `multiOriginMax` for multi-origin or explicitly overridden runs. `hardMax` is the absolute pool
@@ -144,24 +113,21 @@ export function resolvePreSwarmWallclockCeiling(windowMs: number): PreSwarmWallc
 /**
  * C32 W1: hard Plane-1 pre-swarm deadlines, enforced by a real child `AbortSignal` (never only a polled slot stop), so
  * a tarpit / slow origin can never hold the concurrent stage (sweep, replay AND kernel confirmation) past
- * `stageMaxMs`; the coverage-gap seed sweep gets its own shorter child signal. On a trip the stage reports
- * `PRE_SWARM_STAGE_DEADLINE_STOP_REASON`; a clean settle emits `pre_swarm.stage_settled_within_ceiling`.
+ * `stageMaxMs`. On a trip the stage reports `PRE_SWARM_STAGE_DEADLINE_STOP_REASON`; a clean settle emits
+ * `pre_swarm.stage_settled_within_ceiling`.
  */
 export const PRE_SWARM_STAGE_DEADLINES = Object.freeze({
   stageMaxMs: 120_000, // kovo-cap: physical:PRE_SWARM_STAGE_HARD_DEADLINE (stopReason pre_swarm_stage_deadline)
-  seedSweepMaxMs: 45_000, // kovo-cap: physical:PRE_SWARM_SEED_SWEEP_DEADLINE (stopReason pre_swarm_stage_deadline)
 } as const)
 export const PRE_SWARM_STAGE_DEADLINE_STOP_REASON = 'pre_swarm_stage_deadline'
 
 export interface PreSwarmStageDeadlines {
   /** Hard stage deadline (ms from stage start; `Infinity` = only the run signal bounds it). */
   readonly stageMs: number
-  /** Seed-sweep child deadline (ms from stage start, never above `stageMs`). */
-  readonly seedSweepMs: number
 }
 
 /**
- * Stage + seed-sweep deadlines from the stage's wall-clock ceiling: the concurrent (agentic) stage is clamped to
+ * Stage deadline from the stage's wall-clock ceiling: the concurrent (agentic) stage is clamped to
  * `stageMaxMs`; the `--no-llm` sole-driver stage keeps its run window (`ceilingMs` = ms to the run deadline). Pure.
  */
 export function resolvePreSwarmStageDeadlines(
@@ -172,38 +138,5 @@ export function resolvePreSwarmStageDeadlines(
     ? Math.max(0, Math.floor(ceilingMs))
     : Number.POSITIVE_INFINITY
   const stageMs = concurrent ? Math.min(base, PRE_SWARM_STAGE_DEADLINES.stageMaxMs) : base
-  return { stageMs, seedSweepMs: Math.min(stageMs, PRE_SWARM_STAGE_DEADLINES.seedSweepMaxMs) }
+  return { stageMs }
 }
-
-/**
- * C29 W0A finite work-class turn leases (`engine/swarm-turn-leases.ts`, replacing the CRUD-only unit turn cap and the
- * open-ended hunter lease). Every unit gets its work class's base lease plus at most ONE `progressRenewalTurns` renewal
- * (on the first kernel confirmation); `maxConsecutiveNonConfirmingVerify` non-confirming
- * `verify_finding` verdicts in a row trip the unit-wide circuit breaker. C30 tightens the `hyp` / `scout` leases so one
- * speculative unit cannot hold a hunter slot for long. Never silent: every yield is counted on
- * `swarm.worker.lease_yielded`.
- */
-export const SWARM_WORK_CLASS_LEASES = Object.freeze({
-  hypHighSpt: 22,
-  hyp: 16,
-  bp: 20,
-  scout: 16,
-  autorize: 16,
-  proto: 18,
-  rest: 14,
-  siblingSweep: 12,
-  progressRenewalTurns: 10,
-  maxConsecutiveNonConfirmingVerify: 5,
-} as const)
-
-/**
- * C29 W0A resource-grouped Autorize unit coalescing (`planAutorizeWorkUnits`): single-op Tier-0 dossiers group by
- * `(origin, transport, resourcePrefix)` (the first `resourcePrefixDepth` static path segments) into units of
- * `[minOpsPerUnit, maxOpsPerUnit]` operations; sparse resource groups of one origin x transport pool together. Never
- * lossy: every operation keeps its full dossier block in exactly one unit brief.
- */
-export const SWARM_AUTORIZE_COALESCE = Object.freeze({
-  minOpsPerUnit: 4,
-  maxOpsPerUnit: 8,
-  resourcePrefixDepth: 2,
-} as const) // kovo-cap: physical:TURN0_RECIPE_TIMEOUT

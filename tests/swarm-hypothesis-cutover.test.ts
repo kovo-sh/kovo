@@ -7,7 +7,6 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import type { CompiledSinkHypothesis } from '../src/server/discovery/audit/sink-hypothesis-compiler.ts'
 import type { RouteGuardIRRecord } from '../src/server/discovery/route-ir/types.ts'
 import type { AppKnowledgeStaticSurface } from '../src/server/engine/app-knowledge-index.ts'
 import { buildExploreProtocolSurface } from '../src/server/engine/app-knowledge-unit-dossier.ts'
@@ -40,71 +39,6 @@ const LIVE_ACTION = {
   pageRoute: '/orders',
 }
 
-const hypothesis = (over: Partial<CompiledSinkHypothesis>): CompiledSinkHypothesis => ({
-  id: 'sink_x',
-  family: 'orm_tenant_scope',
-  kind: 'unscoped_orm_access',
-  file: 'src/orders.ts',
-  line: 12,
-  entrypointFile: 'src/orders.ts',
-  entrypointLine: 4,
-  entrypointKind: 'http',
-  operationKey: 'http:POST /api/orders',
-  hops: 0,
-  unboundParams: ['orderId'],
-  codeSlice: 'return db.order.update({ where: { id: orderId }, data })',
-  suggestedOracle: 'tenancy_canary',
-  summary: 'ORM write keyed by a caller-controlled id without a tenant predicate',
-  ...over,
-})
-
-const SINKS: readonly CompiledSinkHypothesis[] = [
-  hypothesis({ id: 'sink_orm' }),
-  hypothesis({
-    id: 'sink_role',
-    family: 'role_guard_tier',
-    kind: 'weak_or_missing_role_guard',
-    entrypointKind: 'server_action',
-    operationKey: 'POST /orders#next-action:abc123',
-    unboundParams: [],
-    hops: 1,
-  }),
-  hypothesis({
-    id: 'sink_ssrf',
-    family: 'outbound_ssrf',
-    kind: 'outbound_ssrf_sink',
-    file: 'src/settings/actions.ts',
-    line: 30,
-    entrypointFile: 'src/settings/actions.ts',
-    entrypointLine: 8,
-    entrypointKind: 'server_action',
-    operationKey: 'server_action:POST /settings#action:updateWebhook',
-    unboundParams: ['url'],
-    suggestedOracle: 'ssrf',
-  }),
-]
-
-const SOURCE_ONLY = [
-  {
-    id: 'action-src:src/settings/actions.ts:8:updateWebhook',
-    pathTemplate: '/settings',
-    file: 'src/settings/actions.ts',
-    line: 8,
-    symbol: 'updateWebhook',
-    summary:
-      'server action updateWebhook on /settings (source only; live Next-Action id not harvested)',
-  },
-  {
-    id: 'action-src:src/settings/actions.ts:20:deleteWorkspace',
-    pathTemplate: '/settings',
-    file: 'src/settings/actions.ts',
-    line: 20,
-    symbol: 'deleteWorkspace',
-    summary:
-      'server action deleteWorkspace on /settings (source only; live Next-Action id not harvested)',
-  },
-]
-
 const IR: readonly RouteGuardIRRecord[] = [
   {
     opKey: 'trpc:MUTATION #trpc:project.archive',
@@ -119,8 +53,6 @@ const IR: readonly RouteGuardIRRecord[] = [
 /** The session surface the index consumes: `SessionStaticSurface` must stay structurally assignable to it. */
 const STATIC_SURFACE: AppKnowledgeStaticSurface = {
   routeIr: IR,
-  sinkHypotheses: SINKS,
-  serverActions: { sourceOnly: SOURCE_ONLY },
 }
 const sessionSurfaceCompat = (s: SessionStaticSurface): AppKnowledgeStaticSurface => s
 

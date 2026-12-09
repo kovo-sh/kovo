@@ -2,9 +2,8 @@
  * Gate-6 safe baseline-caller candidates (split from `patch-workflow.ts`): read-only / idempotent
  * (`GET` / `HEAD`) request synthesis from verification recipes and declarative replay-spec control steps,
  * with credential-header stripping, suspicious-path rejection, and grant read-scope enforcement. The
- * facade ranks stored exchanges and owns the final fallback order.
+ * facade routes the explicit caller through the same envelope and owns the final fallback order.
  */
-import type { Finding } from '../../domain.ts'
 import type { DeclarativeReplaySpec, ReplayStep } from '../../replay-spec.ts'
 import type { BrokerHttpRequest, Grant } from '../boundary/transport/broker.ts'
 import { isBodilessReadMethod } from '../core/http/method-semantics.ts'
@@ -67,67 +66,6 @@ export function buildSafeBaselineCandidate(input: {
     ...(persona ? { persona } : {}),
     ...(headers ? { headers } : {}),
   }
-}
-
-export const routePathOnly = (pq: string | undefined): string | null => {
-  if (!pq) return null
-  const base = (pq.includes('?') ? pq.slice(0, pq.indexOf('?')) : pq).trim()
-  return base.startsWith('/') ? base : null
-}
-
-export function inferSpecRouteHint(spec: DeclarativeReplaySpec, finding?: Finding): string | null {
-  if (typeof spec.recipe?.args?.pathAndQuery === 'string')
-    return routePathOnly(spec.recipe.args.pathAndQuery)
-  if ('pathAndQuery' in spec && typeof spec.pathAndQuery === 'string')
-    return routePathOnly(spec.pathAndQuery)
-  if ('controlPath' in spec && typeof spec.controlPath === 'string')
-    return routePathOnly(spec.controlPath)
-  if ('steps' in spec && Array.isArray(spec.steps)) {
-    const st = spec.steps.find(s =>
-      'request' in s ? Boolean(s.request?.pathAndQuery) : Boolean(s.pathAndQuery),
-    )
-    if (st) return routePathOnly('request' in st ? st.request.pathAndQuery : st.pathAndQuery)
-  }
-  return routePathOnly((finding as { endpoint?: string } | undefined)?.endpoint)
-}
-
-/** A baseline caller identity: the persona handle, or `null` for an anonymous caller. */
-export type BaselineIdentity = string | null
-
-/**
- * Gate-4 caller roles attested by the spec itself (never by persona names): identities on `control` steps (or the
- * recipe `owner`) are the benign callers; an identity that only ever acts as the probe (`probe` steps, or the recipe
- * `probe` / `actor` beside a distinct `owner`) is the principal a correct fix now denies, so it must never be replayed
- * as the benign baseline (its post-fix 403 would read as `baseline_regressed`).
- */
-export interface BaselineIdentityRoles {
-  readonly probeOnly: ReadonlySet<BaselineIdentity>
-  readonly benign: ReadonlySet<BaselineIdentity>
-}
-
-const identityOf = (persona: unknown): BaselineIdentity =>
-  typeof persona === 'string' && persona.trim() ? persona.trim() : null
-const recipeActorIdentity = (actor: unknown): BaselineIdentity =>
-  actor && typeof actor === 'object' ? identityOf((actor as { handle?: unknown }).handle) : null
-
-export function baselineIdentityRoles(spec: DeclarativeReplaySpec): BaselineIdentityRoles {
-  const probe = new Set<BaselineIdentity>()
-  const benign = new Set<BaselineIdentity>()
-  type RoleStep = { role?: unknown; persona?: unknown; request?: { persona?: unknown } }
-  const steps: readonly RoleStep[] =
-    'steps' in spec && Array.isArray(spec.steps) ? (spec.steps as readonly RoleStep[]) : []
-  for (const step of steps) {
-    const who = identityOf(step.request ? step.request.persona : step.persona)
-    if (step.role === 'probe') probe.add(who)
-    else if (step.role === 'control') benign.add(who)
-  }
-  const args = spec.recipe?.args as Record<string, unknown> | undefined
-  if (args?.owner && typeof args.owner === 'object') {
-    benign.add(recipeActorIdentity(args.owner))
-    const prober = args.probe ?? args.actor
-    if (prober && typeof prober === 'object') probe.add(recipeActorIdentity(prober))
-  }
-  return { probeOnly: new Set([...probe].filter(who => !benign.has(who))), benign }
 }
 
 export function synthesizeFromRecipe(

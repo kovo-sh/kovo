@@ -25,7 +25,6 @@ import {
 } from '../src/server/discovery/providers/phase0-recon.ts'
 import { detLeadEvidenceFactFields } from '../src/server/graph-leads.ts'
 import { cloneGithubRepos, readRepoCommitDiffs } from '../src/server/remediation/github-connector.ts'
-import { detLeadsFromParentFacts } from '../src/server/runtime/agent/agent-session.ts'
 import { makeLabGrant, makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -916,7 +915,7 @@ describe('program graph -> Phase-0 discovery wiring (formerly v6-graphwire)', ()
 
 describe('det-lane lead promotion (formerly v6-detlane-leads)', () => {
 
-  test('fact payload carries the evidence fields and the dispatcher reads them', () => {
+  test('fact payload carries the evidence fields', () => {
     const fields = detLeadEvidenceFactFields({
       kind: 'near_miss',
       verifyFailureReason: 'Authorization claim rests on a different-body observation without identifier binding.',
@@ -932,18 +931,5 @@ describe('det-lane lead promotion (formerly v6-detlane-leads)', () => {
     assert.equal(fields.candidateProbeClass, 'authz_matrix')
     assert.deepEqual(fields.evidenceExchangeIds, ['ex-1', 'ex-2'])
     assert.equal(fields.leadEvidenceKind, 'near_miss')
-
-    const leads = detLeadsFromParentFacts([{
-      data: {
-        kind: 'det_lead',
-        probeClass: 'authz_matrix',
-        endpoint: '/api/people/:personId',
-        method: 'DELETE',
-        reason: 'unproven signal',
-        ...fields,
-      },
-    }])
-    assert.equal(leads.length, 1)
-    assert.equal(leads[0]!.verifyFailureReason, fields.verifyFailureReason)
   })
 })

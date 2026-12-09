@@ -7,6 +7,10 @@
  *     runs there and every path the model sees is the container path.
  *   - Without a workspace the scratch stays host-only: paths are host paths, and the read-only fallback
  *     (`ls`, `cat`, `sed -n 'A,Bp'`) serves scratch + repo reads when no sandbox can see them.
+ *   - Run-shared plane: ONE host-written directory per run (`/kovo-shared` in every workspace, read-only) holding the
+ *     browser wire index (`wire-index.jsonl`, appended by every worker's WireTap) and archived page bundles
+ *     (`bundles/<sha12>.{js,html}`, written by `kovo.fetchPageBundles`), so any worker can `rg` every live client
+ *     bundle the run fetched. Without a workspace it is host-only `<scratch>/shared` (host paths, like all scratch).
  *   - Builtin pipes (`kovo-run ... | jq ...`): the builtin output lands in `last-run.out` and the filter reads it in the
  *     sandbox (`cat /kovo-scratch/last-run.out | <filter>`); without a mount it travels inline, bounded by the
  *     registered `MAX_SHELL_COMMAND_BYTES`.
@@ -14,11 +18,24 @@
 import { readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { quotePosixShellArg } from '../../../shared/curl-parser.ts'
+import { WIRE_INDEX_FILE } from '../../boundary/browser/har-scratch-sink.ts'
 import { MAX_SHELL_COMMAND_BYTES } from '../../core/budgets/run-safety-budgets-shell.ts'
-import type { KovoScanRuntime, RuntimeSandboxPort } from '../../core/ports/kovo-scan-runtime.ts'
+import type {
+  ExploreScriptInput,
+  KovoScanRuntime,
+  RuntimeSandboxPort,
+} from '../../core/ports/kovo-scan-runtime.ts'
 import { ensureWorkerReadablePath } from '../../runtime/sandbox/worker-backend-mounts.ts'
 import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explore.ts'
 import { renderSandboxResult, usageError, type CodingSwarmToolOutput } from './tool-surface.ts'
+
+/** The run-shared, host-written plane (read-only in every workspace): wire index + archived page bundles. */
+export interface RunSharedPlane {
+  /** Host directory the host appends / archives into. */
+  readonly hostDir: string
+  /** Path commands see it at (`/kovo-shared` when mounted, else the host dir). */
+  readonly mountedAt: string
+}
 
 /** A worker's dedicated sandbox with its private scratch mounted (`rt.openWorkspace`). */
 export interface SwarmWorkspace {
@@ -26,10 +43,27 @@ export interface SwarmWorkspace {
   readonly scratchDir: string
   /** Container path the scratch dir is mounted at (`/kovo-scratch`). */
   readonly mountedAt: string
+  /** The run's shared plane, mounted read-only at `/kovo-shared` (same directory for every workspace of the run). */
+  readonly shared: RunSharedPlane
   /** Shell on the worker's own container (scratch mounted read/write). */
   readonly sandbox: RuntimeSandboxPort
   /** Dispose the container and remove the scratch dir (idempotent). */
   release(): Promise<void>
+}
+
+/** The run-shared plane a worker scratch writes into: the workspace's mounted plane, else host-only `<scratch>/shared`. */
+export function sharedPlaneOf(
+  hostDir: string,
+  workspace: SwarmWorkspace | undefined,
+): RunSharedPlane {
+  if (workspace) return workspace.shared
+  const dir = join(resolve(hostDir), 'shared')
+  return { hostDir: dir, mountedAt: dir }
+}
+
+/** Host path of the plane's append-only browser wire index (`<shared>/wire-index.jsonl`). */
+export function sharedWireIndexFile(plane: RunSharedPlane): string {
+  return join(plane.hostDir, WIRE_INDEX_FILE)
 }
 
 /** The builtin-pipe handoff file (overwritten per pipe). */
@@ -68,11 +102,14 @@ export class WorkerScratch {
   readonly root: string
   /** `/kovo-scratch` inside a workspace, else the host root. */
   readonly shownRoot: string
+  /** The run-shared plane this scratch's explore rounds append the wire index / archive bundles into. */
+  readonly shared: RunSharedPlane
   private readonly mounted: boolean
 
   constructor(hostDir: string, workspace: SwarmWorkspace | undefined) {
     this.root = resolve(hostDir)
     this.shownRoot = workspace?.mountedAt ?? this.root
+    this.shared = sharedPlaneOf(this.root, workspace)
     this.mounted = workspace !== undefined
   }
 
@@ -106,9 +143,16 @@ export class WorkerScratch {
     return rel === '' ? this.shownRoot : join(this.shownRoot, rel)
   }
 
-  /** Explore exchange archive binding for `kernel.runExploreScript` (host write dir + rendered container dir). */
-  exploreArchive(): { readonly scratchDir: string; readonly containerDir: string } {
-    return { scratchDir: this.root, containerDir: this.shown(join(this.root, 'exchanges')) }
+  /**
+   * Explore archive binding for `kernel.runExploreScript`: host write dir + rendered container dir, plus the run-shared
+   * plane (wire index + `bundles/`) the round's browser frames and fetched page bundles land in.
+   */
+  exploreArchive(): NonNullable<ExploreScriptInput['archive']> {
+    return {
+      scratchDir: this.root,
+      containerDir: this.shown(join(this.root, 'exchanges')),
+      shared: { dir: this.shared.hostDir, containerDir: this.shared.mountedAt },
+    }
   }
 
   isHostPath(p: string): boolean {

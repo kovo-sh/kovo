@@ -29,9 +29,14 @@ export const DEFAULT_ROUTE_IR_BUDGET: RouteIRBudget = Object.freeze({
 
 const SOURCE_EXTS: readonly string[] = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.py', '.go', '.java', '.rb', '.php', '.rs']
 const CONFIG_NAMES: ReadonlySet<string> = new Set(['tsconfig.json', 'jsconfig.json'])
-const PRUNED_DIRS: ReadonlySet<string> = new Set(['node_modules', '.git', '.next', '.turbo', '.nuxt', '.svelte-kit', '.vercel', 'dist', 'build', 'out', 'coverage', '.cache', 'vendor', '__pycache__', '.venv', 'venv', 'site-packages'])
+export const PRUNED_DIRS: ReadonlySet<string> = new Set([
+  'node_modules', '.git', '.next', '.turbo', '.nuxt', '.svelte-kit', '.vercel', 'dist', 'build', 'out', 'coverage',
+  '.cache', 'vendor', '__pycache__', '.venv', 'venv', 'site-packages',
+])
 /** Doc-site build output / fixture / mock trees: pruned on the disk walk before they can consume the file budget. */
-const NOISE_DIRS: ReadonlySet<string> = new Set(['__fixtures__', '__mocks__', '__snapshots__', '.docusaurus', 'storybook-static', '.storybook'])
+export const NOISE_DIRS: ReadonlySet<string> = new Set([
+  '__fixtures__', '__mocks__', '__snapshots__', '.docusaurus', 'storybook-static', '.storybook',
+])
 
 /**
  * Workspace-scope predicate: with `roots === null` every path is in scope. Otherwise a path is in scope when it lies
@@ -87,8 +92,8 @@ type GlobToken =
   | { readonly t: 'lit'; readonly c: string }
   | { readonly t: 'any' | 'star' | 'globstar' | 'globstarDir' }
   | { readonly t: 'class'; readonly chars: string; readonly negated: boolean }
-interface IgnoreRule { readonly tokens: readonly GlobToken[]; readonly negate: boolean; readonly dirOnly: boolean }
-interface IgnoreScope { readonly base: string; readonly rules: readonly IgnoreRule[] }
+export interface IgnoreRule { readonly tokens: readonly GlobToken[]; readonly negate: boolean; readonly dirOnly: boolean }
+export interface IgnoreScope { readonly base: string; readonly rules: readonly IgnoreRule[] }
 
 /** Gitignore lines / paths longer than this never match (bounds the matcher's memo table). */
 const MAX_GLOB_PATTERN_BYTES = 512
@@ -154,7 +159,7 @@ function globMatch(tokens: readonly GlobToken[], path: string): boolean {
 }
 
 /** Parse one `.gitignore` body into ordered rules (last match wins, as in git). */
-function parseGitignore(text: string): IgnoreRule[] {
+export function parseGitignore(text: string): IgnoreRule[] {
   const rules: IgnoreRule[] = []
   for (const raw of text.split('\n')) {
     let line = raw.trimEnd()
@@ -171,7 +176,7 @@ function parseGitignore(text: string): IgnoreRule[] {
   return rules
 }
 
-function isIgnored(scopes: readonly IgnoreScope[], rel: string, isDir: boolean): boolean {
+export function isIgnored(scopes: readonly IgnoreScope[], rel: string, isDir: boolean): boolean {
   let ignored = false
   for (const scope of scopes) {
     const sub = scope.base ? rel.slice(scope.base.length + 1) : rel

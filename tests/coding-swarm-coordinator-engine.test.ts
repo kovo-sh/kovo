@@ -207,6 +207,7 @@ function runtime(llm: SwarmLlmPort | null, runScratchDir: string | null = null) 
             preview: '{}',
           },
         ],
+        browserExchanges: 0,
       }),
     },
     vault: {
@@ -647,9 +648,9 @@ describe('coding-swarm-coordinator: empty-response glitch + raw activity facts',
     hold.resolve()
     await p.drain()
     assert.deepEqual(
-      p.workerScratchDirs().map(d => d.split('/').at(-1)),
-      ['w1', 'w2'],
-      'every started worker scratch dir (its shared/wire-index.jsonl feeds the F3 surface fallback)',
+      p.workerWireIndexFiles().map(f => f.split('/').slice(-3).join('/')),
+      ['w1/shared/wire-index.jsonl', 'w2/shared/wire-index.jsonl'],
+      'one host-only <scratch>/shared wire index per unmounted worker (feeds the F3 surface fallback)',
     )
     assert.equal(pool(port, slots(1, 1)).pool.rampFact, 'at_max')
   })

@@ -17,7 +17,6 @@ import {
   TemplateValidationError,
 } from '../src/templates/loader.ts'
 import { MiniYamlError, parseMiniYaml } from '../src/templates/yaml.ts'
-import { transpileNucleiDirectory, transpileNucleiTemplate } from '../scripts/transpile-nuclei-templates.ts'
 import { buildCallGraphFromFiles } from '../worker/analyzers.ts'
 
 const execFile = promisify(execFileCb)
@@ -62,7 +61,6 @@ test('M3-T1: worker/Dockerfile & worker-backend.ts enforce kovo-worker:v4, TRIVY
   assert.ok(workerPkg.dependencies['@swc/core'], 'worker/package.json must include @swc/core')
   assert.ok(workerPkg.dependencies.acorn, 'worker/package.json must include acorn')
   assert.ok(rootPkg.scripts['worker:build']?.includes('kovo-worker:v4'))
-  assert.ok(rootPkg.scripts['templates:transpile']?.includes('transpile-nuclei-templates.ts'))
 })
 
 test('M3-T2: worker/rules/opengrep contains >= 1,500 deduplicated rules across >= 50 YAML files and executes offline with 0 errors', async (t) => {
@@ -220,7 +218,7 @@ test('M3-T8: buildCallGraphFromFiles & live session.callGraph trace multi-file r
 })
 
 // ============================================================================
-// Suite 4: MiniYaml, loader.ts & Safe Nuclei Transpiler (Feature #21)
+// Suite 4: MiniYaml & loader.ts (Feature #21)
 // ============================================================================
 
 test('M3-T12: MiniYaml strictness BVA accepts valid escapes/maps and rejects dangerous YAML constructs', () => {
@@ -281,49 +279,6 @@ test('M3-T13: loader.ts safety gate blocks destructive, webshell, private IP, OA
   for (const bad of unsafeCases) {
     assert.throws(() => parseSafeTemplateYaml(bad), TemplateValidationError)
   }
-})
-
-test('M3-T14: transpileNucleiTemplate & transpileNucleiDirectory enforce safety filters and rewrite interactsh placeholders', async (t) => {
-  const inDir = makeTempDir(t, 'kovo-m3-nuc-in-')
-  const outDir = makeTempDir(t, 'kovo-m3-nuc-out-')
-
-  writeFileSync(join(inDir, 'dns-bad.yaml'), 'id: bad-dns\ninfo:\n  name: DNS\n  severity: high\ndns:\n  - name: "{{FQDN}}"\n')
-  writeFileSync(join(inDir, 'dsl-bad.yaml'), 'id: bad-dsl\ninfo:\n  name: DSL Only\n  severity: medium\nhttp:\n  - method: GET\n    path: ["{{BaseURL}}/a"]\n    matchers:\n      - type: dsl\n        dsl: ["status_code == 200"]\n')
-  writeFileSync(join(inDir, 'unknown-ph.yaml'), 'id: bad-ph\ninfo:\n  name: Unknown Placeholder\n  severity: medium\nhttp:\n  - method: GET\n    path: ["{{BaseURL}}/a?x={{custom_var}}"]\n    matchers:\n      - type: word\n        words: [ok]\n')
-  writeFileSync(join(inDir, 'raw-good.yaml'), [
-    'id: cve-2025-12345-raw',
-    'info:',
-    '  name: Raw HTTP SSRF Canary Check',
-    '  severity: high',
-    '  tags: nextjs,ssrf,cve',
-    'http:',
-    '  - raw:',
-    '      - |',
-    '        GET /api/proxy?u=https://{{interactsh-url}}/cb HTTP/1.1',
-    '        Host: {{Hostname}}',
-    '        X-Probe: {{randstr}}',
-    '    matchers:',
-    '      - type: word',
-    '        part: interactsh_protocol',
-    '        words:',
-    '          - http',
-  ].join('\n'))
-
-  const report = await transpileNucleiDirectory(inDir, outDir)
-  assert.equal(report.scanned, 4)
-  assert.equal(report.transpiled, 1)
-  assert.equal(report.rejected.length, 3)
-
-  const emitted = readFileSync(join(outDir, 'cve-2025-12345-raw.yaml'), 'utf8')
-  assert.ok(emitted.includes('{{kovo_canary_http}}'))
-  assert.ok(emitted.includes('{{rand}}'))
-  assert.ok(!emitted.includes('interactsh'))
-  const parsed = parseSafeTemplateYaml(emitted)
-  assert.equal(parsed.request.headers['X-Probe'], '{{rand}}')
-  assert.ok(parsed.control?.path?.includes('kovo-none-{{rand}}'))
-
-  // Direct transpileNucleiTemplate check
-  assert.equal(transpileNucleiTemplate('id: x\ninfo:\n  name: Bad\n  severity: high\nhttp:\n  - method: POST\n    path: ["/a"]\n    matchers:\n      - type: word\n        words: [ok]\n').ok, false)
 })
 
 test('M3-T15: 100% of src/templates/compiled/ passes Zod validation (>= 1,000) and selectTemplatesForTech ranks stack tags ahead of generic', () => {

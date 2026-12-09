@@ -732,7 +732,7 @@ describe('coding swarm seam bridge: runCodingSwarmOnSeam lifecycle', () => {
       return outcome
     },
     subscribeConfirmed: () => () => undefined,
-    settle: async () => ({ handoff: null, unadmittedUnits: 0 }),
+    settle: async () => ({ handoff: null }),
   })
 
   it('awaits preSwarm.settled, closes resources, then emits v9.option7.completed and seam.onComplete', async () => {

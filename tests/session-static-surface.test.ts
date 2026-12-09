@@ -1,7 +1,6 @@
 /**
- * Run-session static surface: ONE static white-box pass per run (deployed workspace scope -> scoped declared-spec route
- * IR -> sink hypotheses), structured counts-only telemetry, and the held repo static projection (Server Action shapes)
- * every consumer reads instead of re-walking the workspace.
+ * Run-session static surface: ONE static white-box pass per run over every mounted workspace unit (declared-spec route
+ * IR -> sink hypotheses), structured counts-only telemetry, and empty surfaces for black-box / aborted runs.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -9,11 +8,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test, { after, describe } from 'node:test'
 import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
-import { staticRouteProjectionFor } from '../src/server/engine/static-route-projection.ts'
 import { buildSessionStaticSurface } from '../src/server/orchestration/session-static-surface.ts'
 import type { Run } from '../src/server/store.ts'
 
-const ORIGIN = 'https://app.example.test'
 const roots: string[] = []
 after(() => {
   for (const r of roots) rmSync(r, { recursive: true, force: true })
@@ -32,7 +29,7 @@ function fixture(files: Record<string, string>): string {
 const pkg = (name: string, dependencies: Record<string, string> = {}): string =>
   JSON.stringify({ name, dependencies })
 
-/** Deployed Next.js app (Server Actions + an Express API) beside an undeployed Next.js docs app; each declares OpenAPI. */
+/** Next.js web app (Server Actions + an Express API) beside a sibling Next.js docs app; each declares OpenAPI. */
 const MONOREPO: Record<string, string> = {
   'package.json': JSON.stringify({ name: 'fx', private: true, workspaces: ['apps/*'] }),
   Dockerfile: 'FROM node:22\nCOPY apps/web ./apps/web\nCMD ["node","apps/web/server.js"]\n',
@@ -78,7 +75,7 @@ function fakeGraph(signal = new AbortController().signal): {
 const RUN = { id: 'run_session_surface' } as Run
 
 describe('session static surface', () => {
-  test('one scoped pass: route IR stays inside the deployed app; counts-only telemetry', () => {
+  test('one pass over every workspace unit: route IR spans sibling apps; counts-only telemetry', () => {
     const root = fixture(MONOREPO)
     const { graph, events } = fakeGraph()
     const surface = buildSessionStaticSurface({
@@ -86,63 +83,26 @@ describe('session static surface', () => {
       run: RUN,
       assignmentId: 'asg_1',
       repoDir: root,
-      approvedOrigins: [ORIGIN],
       livePaths: ['/api/projects/7'],
       runtimeServerActions: [],
     })
     try {
-      assert.deepEqual(surface.workspaceScope?.allowedRelRoots, ['apps/web'])
-      assert.ok(surface.routeIr.length > 0, 'route IR extracted')
-      assert.ok(
-        surface.routeIr.every(r => !r.sourceFile.startsWith('apps/docs/')),
-        'zero route IR records from the undeployed sibling app',
+      assert.deepEqual(
+        surface.routeIr.map(r => r.sourceFile.split('/')[1]).sort(),
+        ['docs', 'web'],
+        'the host never guesses a deployed sub-app: both sibling apps contribute route IR',
       )
       const kinds = events.map(e => e.kind)
-      for (const kind of [
-        'phase0.workspace_scope.resolved',
-        'session.sink_compiler.hypotheses_bound',
-        'session.static_surface.built',
-      ])
+      for (const kind of ['session.sink_compiler.hypotheses_bound', 'session.static_surface.built'])
         assert.equal(kinds.filter(k => k === kind).length, 1, `${kind} emitted exactly once`)
-      const scope = events.find(e => e.kind === 'phase0.workspace_scope.resolved')!.detail
-      assert.equal(scope.scoped, true)
-      assert.equal(scope.source, 'run_session')
-      assert.equal(scope.quarantinedApps, 1)
       const built = events.find(e => e.kind === 'session.static_surface.built')!.detail
-      assert.equal(built.routeIrRecords, 1)
+      assert.equal(built.routeIrRecords, 2)
       // Secret-free, counts-only telemetry: no repo paths or source text in any event detail.
       assert.ok(!JSON.stringify(events).includes('apps/'), 'no repo paths in telemetry')
       assert.equal(kinds.includes('session.advisory_stage.degraded'), false)
     } finally {
       surface.release()
     }
-  })
-
-  test('consumers read the session-held projection (no re-walk) until the session releases it', () => {
-    const root = fixture(MONOREPO)
-    const { graph } = fakeGraph()
-    const surface = buildSessionStaticSurface({
-      graph,
-      run: RUN,
-      assignmentId: 'asg_2',
-      repoDir: root,
-      approvedOrigins: [ORIGIN],
-      livePaths: [],
-      runtimeServerActions: [],
-    })
-    const held = staticRouteProjectionFor(root)
-    assert.equal(staticRouteProjectionFor(root), held, 'one projection per held repo')
-    assert.ok(
-      held.serverActionShapes.some(s => s.actionName === 'archiveProject'),
-      'held projection carries the repo Server Action shapes',
-    )
-    surface.release()
-    surface.release()
-    assert.notEqual(
-      staticRouteProjectionFor(root),
-      held,
-      'released: an unheld repo is built on demand',
-    )
   })
 
   test('black-box and aborted runs produce an empty surface with zero events', () => {
@@ -152,11 +112,9 @@ describe('session static surface', () => {
       run: RUN,
       assignmentId: 'asg_3',
       repoDir: null,
-      approvedOrigins: [ORIGIN],
       livePaths: [],
       runtimeServerActions: [],
     })
-    assert.equal(empty.workspaceScope, null)
     assert.equal(empty.routeIr.length + empty.sinkHypotheses.length + empty.obligations.length, 0)
     assert.equal(blackBox.events.length, 0)
     const controller = new AbortController()
@@ -167,7 +125,6 @@ describe('session static surface', () => {
       run: RUN,
       assignmentId: 'asg_4',
       repoDir: fixture(MONOREPO),
-      approvedOrigins: [ORIGIN],
       livePaths: [],
       runtimeServerActions: [],
     })

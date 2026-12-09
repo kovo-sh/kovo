@@ -3,10 +3,12 @@
  *
  * An observing decorator times every settled `complete()` call the engine makes (success or failure, including the
  * runtime's own retry ladder), and folds those wall-clock samples with the runtime's back-pressure counters
- * (`llm.http_429`, `llm.retry_wait_ms`) into one pure-numeric summary per cell. No prompt, body, header, or model
- * output is ever retained: the meter keeps only per-call durations, dropped with the cell.
+ * (`llm.http_429`, `llm.retry_wait_ms`) and finish / refusal / empty-response counters into one pure-numeric summary
+ * per cell. No prompt, body, header, or model output is ever retained: the meter keeps only per-call durations,
+ * dropped with the cell.
  */
 import { RUNTIME_LLM_RETRY_COUNTERS } from '../../src/server/app/kovo-scan-runtime-llm-pool.ts'
+import { RUNTIME_LLM_SIGNAL_COUNTERS } from '../../src/server/app/kovo-scan-runtime-openrouter.ts'
 
 /** A call at or above this wall-clock duration counts as a provider stall. */
 export const ARENA_LLM_STALL_MS = 10_000
@@ -23,6 +25,14 @@ export interface ArenaLlmLatency {
   readonly rateLimit429Count: number
   /** Total ms the runtime's retry governor held calls in `Retry-After` / exponential backoff. */
   readonly governorWaitMs: number
+  /** Calls the model refused (explicit refusal field/part, or a `content_filter` finish). */
+  readonly refusalCount: number
+  /** Calls that finished with `content_filter`. */
+  readonly contentFilterCount: number
+  /** Calls with neither text nor tool calls and no refusal. */
+  readonly emptyResponseCount: number
+  /** Calls truncated at the output-token limit (`length` / `max_output_tokens`). */
+  readonly finishLengthCount: number
 }
 
 /** Nearest-rank percentile of ascending `sorted` samples (`0` when empty). */
@@ -50,6 +60,10 @@ export function summarizeArenaLlmLatency(
     stallsOver10s: sorted.filter(ms => ms >= ARENA_LLM_STALL_MS).length,
     rateLimit429Count: counter(RUNTIME_LLM_RETRY_COUNTERS.http429),
     governorWaitMs: counter(RUNTIME_LLM_RETRY_COUNTERS.retryWaitMs),
+    refusalCount: counter(RUNTIME_LLM_SIGNAL_COUNTERS.refusals),
+    contentFilterCount: counter(RUNTIME_LLM_SIGNAL_COUNTERS.finishContentFilter),
+    emptyResponseCount: counter(RUNTIME_LLM_SIGNAL_COUNTERS.emptyResponses),
+    finishLengthCount: counter(RUNTIME_LLM_SIGNAL_COUNTERS.finishLength),
   }
 }
 

@@ -2,8 +2,7 @@
  * Grey-box planner, World Graph, and persona-selection regression suite.
  *
  * Consolidates the former per-fix grey-box files (bearer guidance, dynamic step budgets
- * and BOLA filtering, multi-hop chain hypotheses, per-origin quota fairness, World Graph planner
- * serialization and replanning) and the
+ * and BOLA filtering, multi-hop chain hypotheses, endpoint risk scoring, capability dedup) and the
  * persona privilege ladder spine. Each former file lives in its own `describe` block with its original
  * cases and assertions unchanged.
  */
@@ -16,24 +15,7 @@ import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary
 import { validateCallerHeaders } from '../src/server/boundary/transport/request-admission.ts'
 import { CapabilityLedger } from '../src/server/capability-ledger.ts'
 import type { AddCapabilityInput } from '../src/server/capability-ledger.ts'
-import {
-  declaredOperationResourcePrefix,
-  selectBalancedDeclaredOperations,
-} from '../src/server/discovery/graph/world-graph-openapi.ts'
-import {
-  buildWorldGraphSnapshot,
-  collectOpenChainHypotheses,
-  GREY_BOX_WORLD_GRAPH_BYTE_BUDGET,
-  groupPrefix,
-  rankCapabilitiesForPlanner,
-  serializeWorldGraph,
-} from '../src/server/discovery/graph/world-graph.ts'
-import type {
-  WorldGraphCapability,
-  WorldGraphDeclaredOperation,
-  WorldGraphExchangeInput,
-  WorldGraphSnapshot,
-} from '../src/server/discovery/graph/world-graph.ts'
+import { collectOpenChainHypotheses } from '../src/server/discovery/graph/world-graph.ts'
 import { scoreEndpointRisk } from '../src/server/discovery/providers/phase0-recon.ts'
 import { computeDynamicStepBudget } from '../src/server/orchestration/assignments/exec-dispatch.ts'
 import { classifyPersonaMetadata, isDefaultLowPrivPersona, rankPersonasLowestPrivFirst } from '../src/server/persona-privilege.ts'
@@ -132,31 +114,7 @@ describe('grey-box multi-hop chain hypotheses', () => {
   const ORIGIN_API = 'https://api.example.invalid'
   const ORIGIN_SVC = 'https://worker.example.invalid'
 
-  const SAMPLE_OPENAPI = JSON.stringify({
-    openapi: '3.0.3',
-    security: [{ bearerAuth: [] }],
-    components: {
-      schemas: {
-        JobCreate: { type: 'object', properties: { targetOrg: { type: 'string' }, exportFormat: { type: 'string' } } },
-      },
-    },
-    paths: {
-      '/v1/jobs': {
-        post: {
-          parameters: [{ name: 'tenantId', in: 'query' }],
-          requestBody: { content: { 'application/json': { schema: { $ref: '#/components/schemas/JobCreate' } } } },
-        },
-      },
-      '/v1/jobs/{jobId}/ticket': {
-        get: {
-          security: [],
-          parameters: [{ name: 'jobId', in: 'path' }],
-        },
-      },
-    },
-  })
-
-  test('Pillar 1: chain_hypothesis facts surface as open chains; white-box World Graph omits declaredOperations', async t => {
+  test('Pillar 1: chain_hypothesis facts surface as open chains', async t => {
     const { storage } = makeStore(t, 'kovo-gb-mh-p1-')
     const { run } = await setupApprovedRun(storage, { seeds: [ORIGIN_API, ORIGIN_SVC], tier: 2 })
     const asset = run.candidates.find(c => c.origin === ORIGIN_API)!
@@ -175,155 +133,14 @@ describe('grey-box multi-hop chain hypotheses', () => {
 
     const openForHold = collectOpenChainHypotheses(storage, run)
     assert.ok(openForHold.some(c => c.id === chainFact.id && c.declaredHops === 3), 'collectOpenChainHypotheses includes chain_hypothesis')
-
-    // White-box mode (programGraph provided) omits grey-box declaredOperations
-    const wb = buildWorldGraphSnapshot({
-      runId: run.id,
-      approvedOrigins: [ORIGIN_API],
-      endpoints: [{ origin: ORIGIN_API, method: 'POST', pathTemplate: '/v1/jobs' }],
-      exchanges: [],
-      specs: [{ name: 'api', kind: 'openapi', origin: ORIGIN_API, content: SAMPLE_OPENAPI }],
-      programGraph: { routes: [], nodes: [], edges: [] },
-    })
-    assert.equal(wb.declaredOperations, undefined)
-  })
-})
-
-// Consolidated from tests/fix-gb-quota-and-persona.test.ts.
-describe('grey-box per-origin quota and persona selection', () => {
-  /**
-   * Fast hermetic unit tests for the universal grey-box planning fixes:
-   *   Fix 1: OpenAPI operation-name preservation & balanced declared-operation quota (per-origin + >=40% read/discovery + prefix spread)
-   *
-   * Every fix is verified for zero app/route hardcoding and strictly 0% effect under `--no-llm` / `capabilityTier === 0`.
-   */
-
-  const ORIGIN_A = 'https://app.example.invalid'
-  const ORIGIN_B = 'https://worker.example.invalid'
-  const ORIGIN_C = 'https://billing.example.invalid'
-
-  test('Fix 1b: selectBalancedDeclaredOperations enforces per-origin fairness, >=40% read/discovery quota, and distinct resource prefix spread', () => {
-    const ops: WorldGraphDeclaredOperation[] = []
-    // Origin A: 70 mutating POST/PATCH routes + 25 parameterless GET discovery routes across distinct prefixes
-    for (let i = 0; i < 70; i += 1) {
-      ops.push({
-        origin: ORIGIN_A,
-        method: i % 2 === 0 ? 'POST' : 'PATCH',
-        pathTemplate: `/v1/mutations/action_${i}`,
-        authRequirement: 'bearer',
-        bodyKeys: ['target', 'value'],
-      })
-    }
-    const readPrefixes = [
-      '/v1/search/projects',
-      '/v1/runners/shared/events',
-      '/user/variables',
-      '/api/events/stream',
-      '/v1/directory/members',
-      '/v1/audit/entries',
-      '/v1/tokens/metadata',
-      '/v1/webhooks/deliveries',
-    ]
-    for (let i = 0; i < readPrefixes.length; i += 1) {
-      ops.push({ origin: ORIGIN_A, method: 'GET', pathTemplate: readPrefixes[i]! })
-      ops.push({ origin: ORIGIN_A, method: 'GET', pathTemplate: `${readPrefixes[i]!}/extra` })
-    }
-    // Origin B: 18 ops (10 POST, 8 GET), Origin C: 6 ops (all GET)
-    for (let i = 0; i < 10; i += 1) ops.push({ origin: ORIGIN_B, method: 'POST', pathTemplate: `/v1/jobs/run_${i}`, bodyKeys: ['spec'] })
-    for (let i = 0; i < 8; i += 1) ops.push({ origin: ORIGIN_B, method: 'GET', pathTemplate: `/v1/stream_${i}/status` })
-    for (let i = 0; i < 6; i += 1) ops.push({ origin: ORIGIN_C, method: 'GET', pathTemplate: `/v1/billing_${i}/summary` })
-
-    const selected = selectBalancedDeclaredOperations(ops, 48)
-    assert.equal(selected.length, 48)
-    const countA = selected.filter(o => o.origin === ORIGIN_A).length
-    const countB = selected.filter(o => o.origin === ORIGIN_B).length
-    const countC = selected.filter(o => o.origin === ORIGIN_C).length
-    assert.equal(countC, 6, 'smallest origin C gets all 6 ops')
-    assert.equal(countB, 18, 'origin B gets full fair share of 18 ops without starvation by origin A')
-    assert.equal(countA, 24, 'origin A gets remaining 24 ops')
-
-    const readsA = selected.filter(o => o.origin === ORIGIN_A && o.method === 'GET')
-    assert.ok(readsA.length >= Math.ceil(countA * 0.4), `origin A read/discovery quota >=40% (${readsA.length}/${countA})`)
-    const distinctReadPrefixesA = new Set(readsA.map(o => declaredOperationResourcePrefix(o.pathTemplate)))
-    assert.equal(distinctReadPrefixesA.size, readPrefixes.length, 'all 8 distinct parameterless GET prefixes represented via round-robin')
-
-    const readsB = selected.filter(o => o.origin === ORIGIN_B && o.method === 'GET')
-    assert.ok(readsB.length >= Math.ceil(countB * 0.4), `origin B read/discovery quota >=40% (${readsB.length}/${countB})`)
   })
 })
 
 // Consolidated from tests/fix-gb-worldgraph-planner.test.ts.
-describe('World Graph planner grouping and risk scoring', () => {
+describe('World Graph planner risk scoring', () => {
   /**
-   * Class-level fast guard: grey-box World Graph visibility & coverage starvation.
-   *
-   *  1. `groupPrefix` groups top-level versioned (`/v<N>/<res>`), `/api[/v<N>]/<res>` and
-   *     `/rest[/v<N>]/<res>` APIs per resource (no single `/v1` mega-group).
-   *  2. `serializeWorldGraph` keeps distinct groups + multiple unprobed samples at the grey-box budget
-   *     and still fits tight budgets.
-   *  3. `scoreEndpointRisk` orders routes structurally (method, path params, sinks), never by path words.
+   * Class-level fast guard: `scoreEndpointRisk` orders routes structurally (method, path params, sinks), never by path words.
    */
-
-  const ORIGIN = 'https://gb-worldgraph.example.invalid'
-
-  test('groupPrefix groups versioned / namespaced REST APIs per resource', () => {
-    assert.equal(groupPrefix('/v1/runners/shared/events'), '/v1/runners')
-    assert.equal(groupPrefix('/v1/search/projects'), '/v1/search')
-    assert.equal(groupPrefix('/v1/automations'), '/v1/automations')
-    assert.equal(groupPrefix('/v2/deployments/:id/promote'), '/v2/deployments')
-    assert.equal(groupPrefix('/api/v1/projects/:id'), '/api/v1/projects')
-    assert.equal(groupPrefix('/rest/v2/orders/:id'), '/rest/v2/orders')
-    assert.equal(groupPrefix('/api/users/:id'), '/api/users')
-    assert.equal(groupPrefix('/rest/items'), '/rest/items')
-    assert.equal(groupPrefix('/:id'), '/')
-    assert.equal(groupPrefix('/v1/:id'), '/v1', 'a version segment followed by a param stays a single version group')
-    assert.equal(groupPrefix('/health'), '/health')
-  })
-
-  const RESOURCES = [
-    'runners', 'search', 'automations', 'deployments', 'projects', 'repos', 'pipelines', 'builds', 'previews',
-    'invites', 'tokens', 'exports', 'webhooks', 'orders', 'disputes', 'members', 'audit',
-  ]
-
-  function greyBoxSnapshot(): WorldGraphSnapshot {
-    const endpoints: Array<{ origin: string; method: string; pathTemplate: string }> = []
-    for (const res of RESOURCES) {
-      for (const [method, suffix] of [['GET', ''], ['POST', ''], ['GET', '/:id'], ['PATCH', '/:id/settings']] as const) {
-        endpoints.push({ origin: ORIGIN, method, pathTemplate: `/v1/${res}${suffix}` })
-      }
-    }
-    // Only the collection route of each resource has been probed at runtime.
-    const exchanges: WorldGraphExchangeInput[] = RESOURCES.flatMap(res => [
-      { origin: ORIGIN, method: 'GET', pathAndQuery: `/v1/${res}`, personaHandle: 'alice', status: 200 },
-      { origin: ORIGIN, method: 'GET', pathAndQuery: `/v1/${res}`, personaHandle: null, status: 401 },
-    ])
-    return buildWorldGraphSnapshot({ runId: 'run-gb', approvedOrigins: [ORIGIN], endpoints, exchanges, byteBudget: GREY_BOX_WORLD_GRAPH_BYTE_BUDGET })
-  }
-
-  test('serializeWorldGraph preserves distinct /v1 groups + multiple unprobed samples at the grey-box budget', () => {
-    const snapshot = greyBoxSnapshot()
-    assert.ok(snapshot.stats.endpoints >= 35)
-    assert.equal(snapshot.groups.length, RESOURCES.length, 'one group per /v1 resource, never a single /v1 group')
-
-    const json = serializeWorldGraph(snapshot, GREY_BOX_WORLD_GRAPH_BYTE_BUDGET)
-    assert.ok(Buffer.byteLength(json, 'utf8') <= GREY_BOX_WORLD_GRAPH_BYTE_BUDGET)
-    const parsed = JSON.parse(json) as WorldGraphSnapshot
-    assert.ok(parsed.groups.length >= 15, `kept ${parsed.groups.length} groups`)
-    assert.equal(parsed.truncation.omittedGroups, 0)
-    const multi = parsed.groups.filter(g => g.sampleTemplates.length >= 2)
-    assert.ok(multi.length >= 15, `groups with >= 2 samples: ${multi.length}`)
-    for (const group of parsed.groups) {
-      assert.ok(group.sampleTemplates.length <= 3)
-      assert.notEqual(group.sampleTemplates[0], group.prefix, 'unprobed templates lead the sample list over the probed collection route')
-    }
-
-    for (const budget of [4096, 2048]) {
-      const tight = serializeWorldGraph(snapshot, budget)
-      assert.ok(Buffer.byteLength(tight, 'utf8') <= budget, `fits ${budget}B`)
-      const tp = JSON.parse(tight) as WorldGraphSnapshot
-      assert.equal(tp.groups.length + tp.truncation.omittedGroups, RESOURCES.length, 'omitted group count stays exact')
-    }
-  })
 
   test('scoreEndpointRisk orders structurally: mutating methods, then path params, sinks and anonymous access', () => {
     const plainRead = scoreEndpointRisk('GET', '/v1/widgets')
@@ -341,8 +158,7 @@ describe('World Graph replan and early exit', () => {
    * Stream A — grey-box world-graph crowding. Hermetic: in-memory/temp
    * SQLite, synthetic fixtures with no app/route/tenant literals from any benchmark.
    *
-   *  1. CapabilityLedger collapses re-sealed `opaque_object_ref` rows onto one canonical node, and the
-   *     planner capability ranking keeps every non-opaque capability strictly ahead of opaque refs.
+   *  1. CapabilityLedger collapses re-sealed `opaque_object_ref` rows onto one canonical node.
    */
 
   const ORIGIN_A = 'https://api.service.example.invalid'
@@ -358,7 +174,7 @@ describe('World Graph replan and early exit', () => {
   }
 
   // ---------------------------------------------------------------------------
-  // Fix 1 — capability_nodes dedup + non-opaque-first world-graph ranking
+  // Fix 1 — capability_nodes dedup
   // ---------------------------------------------------------------------------
 
   test('Fix 1: re-sealed opaque_object_ref collapses onto one canonical node; distinct tuples and non-opaque lineage rows are kept', () => {
@@ -389,23 +205,6 @@ describe('World Graph replan and early exit', () => {
     } finally {
       ledger.close()
     }
-  })
-
-  test('Fix 1: rankCapabilitiesForPlanner keeps signing_material / identity_session / scoped_token ahead of heavy opaque volume', () => {
-    const opaque: WorldGraphCapability[] = Array.from({ length: 3177 }, (_, i) => ({
-      capId: `cap:hop_o${i}:ref`, kind: 'opaque_object_ref', surface: 'http', serviceOrigin: ORIGIN_A, tenantScope: 'tenant_one',
-    }))
-    const highValue: WorldGraphCapability[] = [
-      { capId: 'cap:hop_k:key', kind: 'signing_material', surface: 'http', serviceOrigin: ORIGIN_B, tenantScope: 'tenant_one' },
-      { capId: 'cap:hop_s:session', kind: 'identity_session', surface: 'idp', serviceOrigin: ORIGIN_A, tenantScope: 'tenant_one' },
-      { capId: 'cap:hop_t:tok', kind: 'scoped_token', surface: 'http', serviceOrigin: ORIGIN_B, tenantScope: 'tenant_one' },
-      { capId: 'cap:hop_h:state', kind: 'state_handle', surface: 'async_job', serviceOrigin: ORIGIN_A, tenantScope: 'tenant_one' },
-    ]
-    const ranked = rankCapabilitiesForPlanner([...opaque.slice(0, 1500), ...highValue, ...opaque.slice(1500)], { limit: 16 })
-    assert.deepEqual(ranked.slice(0, 4).map(c => c.kind), ['signing_material', 'identity_session', 'scoped_token', 'state_handle'])
-    assert.ok(ranked.filter(c => c.kind === 'opaque_object_ref').length <= 4, 'opaque refs are capped')
-    assert.ok(ranked.length <= 16)
-    assert.deepEqual(rankCapabilitiesForPlanner(opaque, { opaqueCap: 0 }), [], 'opaqueCap=0 drops all opaque refs')
   })
 })
 

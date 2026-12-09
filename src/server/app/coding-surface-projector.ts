@@ -4,9 +4,12 @@
  *
  *   target.json         target origin / path (query dropped), allowed origins, mode, black-box flag;
  *   personas.json       persona name / tenant / role / authenticated flag — NEVER headers, cookies, or tokens;
- *   wire-templates.json `METHOD /path` templates (host-captured, Next.js page actions);
+ *   wire-templates.json `METHOD /path` templates (host-captured);
  *   role-denials.json   live role-denial pairs from the host's authoritative ledger;
  *   ghsa-variant-leads.json (leads file configured) validated, secret-free copy of pre-computed advisory variant leads;
+ *   repo-files.txt /    (any mode + repo) `$0` universal repo topology digest (`discovery/repo-topology.ts`): every
+ *   repo-tree.md        non-binary text file (code + executable templates / schemas / specs) and a byte-budgeted
+ *                       directory x extension histogram; the SAME writer the live execution seam mounts;
  *   route-ir.json       (accelerated + repo) Layer 1: declared-spec (OpenAPI) route IR;
  *   sink-hypotheses.json (accelerated + repo) Layer 1: route-bound sink hypotheses over that IR (locations only, never
  *                       code slices);
@@ -39,6 +42,11 @@ import {
   repoWalkPriority,
 } from '../discovery/audit/data-access-obligations.ts'
 import { compileSinkHypotheses } from '../discovery/audit/sink-hypothesis-compiler.ts'
+import {
+  REPO_TOPOLOGY_DOCS,
+  writeRepoTopologyDigest,
+  type RepoTopologyTelemetry,
+} from '../discovery/repo-topology.ts'
 import { extractDeclaredRouteIR } from '../discovery/route-ir/declared-spec-routes.ts'
 import { redact, redactJsonValue, type NamedSecret } from '../redact.ts'
 import { resolveDataAccessObligationScanBudgets } from '../run-safety-budgets.ts'
@@ -70,10 +78,6 @@ export interface ProjectCodingSurfaceInput {
   readonly readRoleDenials: () => readonly RuntimeSurfaceRoleDenial[]
   /** Pre-computed `ghsa-variant-leads.json`; omitted => `KOVO_VARIANT_LEADS_PATH`; neither => not projected. */
   readonly variantLeadsPath?: string
-  /** Persona-bound App Router harvest, with same-origin GET paths discovered during projection. */
-  readonly harvestNextActions?: (
-    getPaths: readonly string[],
-  ) => Promise<readonly (RuntimeWireTemplate & { readonly exportName?: string })[]>
 }
 
 /** Layer 1 projection outcome: route-guard IR + route-bound sink hypotheses (`null` unless accelerated + repo). */
@@ -112,6 +116,8 @@ export interface ProjectCodingSurfaceResult {
   readonly variantLeads: VariantLeadsProjection | null
   readonly routeIr: RouteIrProjection | null
   readonly sourceModules: SourceModulesProjection | null
+  /** `$0` repo topology digest telemetry (`null` for black-box scans). */
+  readonly repoTopology: RepoTopologyTelemetry | null
 }
 
 interface ProjectedTemplate {
@@ -119,8 +125,6 @@ interface ProjectedTemplate {
   readonly pathTemplate: string
   /** Operation identity (`METHOD /path#<opId>`): keeps multiplexed Server Action / RPC ops apart on one URL. */
   readonly opId?: string
-  readonly protocol?: 'next-action'
-  readonly exportName?: string
   readonly sources: RuntimeSurfaceTemplateSource[]
 }
 
@@ -160,10 +164,6 @@ function mergeTemplates(all: readonly ProjectedTemplate[]): ProjectedTemplate[] 
     byKey.set(key, {
       ...prev,
       ...(prev.opId === undefined && t.opId !== undefined ? { opId: t.opId } : {}),
-      ...(prev.protocol === undefined && t.protocol !== undefined ? { protocol: t.protocol } : {}),
-      ...(prev.exportName === undefined && t.exportName !== undefined
-        ? { exportName: t.exportName }
-        : {}),
       sources: [...new Set([...prev.sources, ...t.sources])],
     })
   }
@@ -193,6 +193,9 @@ export async function projectCodingSurface(
     input.mode === 'accelerated' && input.repoDir !== null
       ? projectStaticLayers(input.repoDir, writeRedacted)
       : null
+  const repoTopology =
+    input.repoDir === null ? null : writeRepoTopologyDigest(input.repoDir, input.outDir)
+  if (repoTopology) filesWritten.push(...REPO_TOPOLOGY_DOCS)
   const variantLeads = projectVariantLeads(
     input.variantLeadsPath ?? defaultRuntimeEnv().env.KOVO_VARIANT_LEADS_PATH ?? '',
     writeRedacted,
@@ -229,16 +232,6 @@ export async function projectCodingSurface(
     schema: SURFACE_SCHEMA,
     pairs: denials.map(d => ({ ...d, path: clean(d.path) })),
   })
-  for (const t of (await input.harvestNextActions?.(staticLayers?.getPaths ?? [])) ?? []) {
-    projected.push({
-      method: t.method.toUpperCase(),
-      pathTemplate: t.pathTemplate,
-      ...projectedOpId(t, secrets),
-      protocol: 'next-action',
-      ...(t.exportName !== undefined ? { exportName: redact(t.exportName, secrets) } : {}),
-      sources: ['captured'],
-    })
-  }
   const templates = mergeTemplates(
     projected
       .map(t => ({ ...t, pathTemplate: clean(t.pathTemplate) }))
@@ -256,6 +249,7 @@ export async function projectCodingSurface(
     variantLeads,
     routeIr: staticLayers?.routeIr ?? null,
     sourceModules: staticLayers?.sourceModules ?? null,
+    repoTopology,
   }
 }
 
@@ -264,7 +258,6 @@ export async function projectCodingSurface(
 interface StaticLayers {
   readonly routeIr: RouteIrProjection
   readonly sourceModules: SourceModulesProjection
-  readonly getPaths: readonly string[]
 }
 
 /**
@@ -330,9 +323,6 @@ function projectStaticLayers(
   const index = indexSourceModules(repoDir, buildRepoSourceIndex, repoWalkPriority)
   write('source-modules.json', { schema: SURFACE_SCHEMA, advisory: true, ...index })
   return {
-    getPaths: ir.records
-      .filter(r => r.protocol === 'http' && r.method === 'GET')
-      .map(r => r.pathTemplate),
     routeIr: {
       records: ir.records.length,
       filesScanned: ir.filesScanned,
@@ -456,16 +446,6 @@ function optStr(row: Record<string, unknown>, key: string, name: string): Record
   return row[key] === undefined ? {} : { [key]: str(row, key, name) }
 }
 
-function actionMeta(row: Record<string, unknown>, name: string) {
-  const protocol = row.protocol
-  if (protocol !== undefined && protocol !== 'next-action')
-    throw new Error(`coding surface: ${name} row 'protocol' must be next-action`)
-  return {
-    ...(protocol === 'next-action' ? { protocol } : {}),
-    ...optStr(row, 'exportName', name),
-  }
-}
-
 function int(row: Record<string, unknown>, key: string, name: string): number {
   const v = row[key]
   if (typeof v !== 'number' || !Number.isInteger(v)) {
@@ -500,7 +480,6 @@ export function readCodingSurface(dir: string): RuntimeSurfaceSnapshot {
       method: str(r, 'method', W),
       pathTemplate: str(r, 'pathTemplate', W),
       ...optStr(r, 'opId', W),
-      ...actionMeta(r, W),
       sources: sourceList(r, W),
     }),
   )

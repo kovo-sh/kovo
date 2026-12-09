@@ -49,11 +49,11 @@ import {
 } from './entity-factory-polyglot.ts'
 import {
   escPtr, ID_PLACEHOLDER, jsonLeaves, kindOf, lower, ok2xx, PARAM_SEG_RE, pathOnly, pathSegs, RecipeBook, recipeFromExemplar,
-  recipeFromFrame, recipeFromMintSpec, recipeFromObservedCreate, recipeFromStatic, REDIRECT_STATUSES,
-  type FlashMintSpec, type JsonLeaf, type ObservedCreate, type ObservedFactExchange, type StaticCreateRecipe, type WireRecipe,
+  recipeFromFrame, recipeFromMintSpec, recipeFromObservedCreate, REDIRECT_STATUSES,
+  type FlashMintSpec, type JsonLeaf, type ObservedCreate, type ObservedFactExchange, type WireRecipe,
 } from './entity-factory-recipes.ts'
 
-export type { FlashMintSpec, ObservedCreate, ObservedFactExchange, StaticCreateRecipe } from './entity-factory-recipes.ts'
+export type { FlashMintSpec, ObservedCreate, ObservedFactExchange } from './entity-factory-recipes.ts'
 
 // kovo-cap: physical:ECHO_REFLECTION_REQUESTS — bounds create sends spent discovering one recipe's canary slot and
 // readback sends spent attesting candidate entity ids per mint (setup-traffic request budget, never a frontier draw).
@@ -187,14 +187,14 @@ export class RunEntityFactory {
   }
 
   /**
-   * Learn create recipes from the run's lossless Plane-1 vault and host-derived static create specs. The view lists
+   * Learn create recipes from the run's lossless Plane-1 vault. The view lists
    * BOTH reads and writes: writes (REST POST / GraphQL mutation / tRPC mutation / Next.js Server Action) become recipes,
    * reads feed by-id / collection readback learning. A vault frame replaces a lower-ranked recipe of the same operation;
    * kinds with an attested recipe keep it. `opts.readback` (a newly captured READ frame) re-learns only the creates of
    * that read's entity kind, so read traffic never rescans every incomplete create.
    */
   learnFromVault(
-    vault: Pick<CapturedWireVaultPort, 'listTemplates'> | null | undefined, staticCreateRecipes: readonly StaticCreateRecipe[] = [],
+    vault: Pick<CapturedWireVaultPort, 'listTemplates'> | null | undefined,
     opts: { readonly readback?: CapturedWireFrame } = {},
   ): number {
     let added = 0
@@ -202,7 +202,6 @@ export class RunEntityFactory {
       if (!recipe || !this.allowed.has(recipe.origin) || this.attested.has(recipe.entityKind)) return
       if (this.learned.put(recipe, { replace: true })) added += 1
     }
-    for (const spec of staticCreateRecipes) put(recipeFromStatic(spec))
     const frames = vault?.listTemplates() ?? []
     const readKind = opts.readback ? frameEntityKind(opts.readback, this.deps.actionExports) : null
     for (const f of frames) {
@@ -442,7 +441,7 @@ export class RunEntityFactory {
   }
 
   /**
-   * Template path params of a static parameterized create (`POST /projects/{projectId}/tasks`): each is bound to an entity
+   * Template path params of a parameterized create (`POST /projects/{projectId}/tasks`): each is bound to an entity
    * of the param's kind (`{projectId}` -> project; bare `:id` -> the preceding collection segment's kind).
    */
   private async bindPathParams(

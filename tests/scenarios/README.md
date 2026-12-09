@@ -7,7 +7,7 @@ v9's 693 green tests. Every row drives the **real** live primitives end to end o
 | Scenario | Escaped class | Live primitive exercised | Fixture |
 | --- | --- | --- | --- |
 | `graphql-multiplexed` | GraphQL `200 + errors[]` multiplexed IDOR / typed denial | loopback wire → Operation IR (`decodeProtocolRequest` / `decodeProtocolResponse`, `OperationKey` isolation) | loopback GraphQL app (vulnerable / clean) |
-| `monorepo-closure` | `packages/*` cross-package audit closure | `detectWorkspaceApps` + `workspaceDependencyClosure` → `readJailedSourceWindow` repo-root jail | temp workspace repo plus a file outside the repo root |
+| `monorepo-closure` | `packages/*` cross-package source reads | `readJailedSourceWindow` repo-root jail | temp workspace repo plus a file outside the repo root |
 | `orm-obligations` | Unguarded ORM PK lookup (`findUnique`, Django `.get(pk=)`, Rails `find`, secondary-FK `connect`, `z.looseObject`) | `collectDataAccessObligations` (all production adapters + sibling scoping diff) | TS / Python / Ruby temp repos (vulnerable / clean) |
 | `trpc-next-action` | tRPC / Next-Action multiplexed operation isolation | loopback wire → Operation IR (distinct procedure / action `OperationKey`s and tRPC routes) | loopback tRPC + Server Action app (vulnerable / clean) |
 

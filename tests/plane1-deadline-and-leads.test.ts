@@ -1,11 +1,13 @@
 /**
  * C32 W1 Plane-1 pre-swarm class guards (hermetic fake broker, < 3s):
- *   - a tarpit origin answering every seed probe with a slow HTTP-200 GraphQL auth-error envelope can never hold the
- *     concurrent stage past its hard child-signal deadline (`ceilingMs ~ 400ms` settles in `<= 700ms`), seed probes
- *     never auto-re-authenticate (`disableAutoReauth`), and the stage leaks no timers;
+ *   - a tarpit origin answering every replay / confirmation arm with a slow HTTP-200 GraphQL auth-error envelope can
+ *     never hold the concurrent stage past its hard child-signal deadline (`ceilingMs ~ 400ms` settles in `<= 700ms`),
+ *     and the stage leaks no timers;
  *   - every unconfirmed differential anomaly becomes a dossier + `leadsProduced` entry
  *     (`anomalies_found > 0 => leads_produced > 0`, `pre_swarm.differential_leads_emitted`), including anomalies a
  *     deadline-cut confirmation never reached.
+ * The host never pre-synthesizes seed traffic: each case captures its owner-persona frames into the run's Plane-1
+ * `CapturedWireVault` (through the session's brokered egress, as Phase 0 / the swarm would) before the stage starts.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -29,8 +31,13 @@ import {
   unreachedAnomalyDossiers,
 } from '../src/server/engine/autorize-handoff.ts'
 import type { AutorizeAnomaly } from '../src/server/engine/autorize-diff.ts'
-import { openRunSession, runRunSession } from '../src/server/orchestration/run-session.ts'
+import {
+  openRunSession,
+  runRunSession,
+  type RunSession,
+} from '../src/server/orchestration/run-session.ts'
 import { startAsyncPreSwarmStream } from '../src/server/orchestration/run-session-pre-swarm.ts'
+import { autorizeSessionTransport } from '../src/server/orchestration/run-session-stage-transport.ts'
 import {
   createLlmTurnSource,
   createNullTurnSource,
@@ -123,19 +130,55 @@ const eventsOf = (storage: Store, runId: string, kind: string) =>
     .filter(e => e.kind === kind)
     .map(e => e.detail as Record<string, unknown>)
 
+/** Capture owner-persona 2xx GET frames through the session's brokered egress into the run's Plane-1 vault. */
+async function captureOwnerFrames(session: RunSession, persona: string, paths: readonly string[]) {
+  const send = autorizeSessionTransport(session, [], { signal: new AbortController().signal })
+  const requestHeaders = { accept: 'application/json' }
+  for (const path of paths) {
+    const res = await send({
+      origin: ORIGIN,
+      method: 'GET',
+      pathAndQuery: path,
+      headers: requestHeaders,
+      persona,
+    })
+    assert.ok(res && res.status === 200, `owner capture of ${path} answered 2xx`)
+    const frame = session.graph.capturedWireVault.record({
+      origin: ORIGIN,
+      method: 'GET',
+      path,
+      requestHeaders,
+      responseStatus: res.status,
+      responseHeaders: res.responseHeaders,
+      responseBody: res.responseBody,
+      personaLabel: persona,
+      hostExchangeId: res.hostExchangeId,
+      secrets: session.secrets,
+    })
+    assert.ok(frame, `owner frame ${path} captured into the vault`)
+  }
+}
+
 const activeTimers = (): number =>
   process.getActiveResourcesInfo().filter(r => r === 'Timeout').length
 
 describe('Plane-1 hard stage deadline (tarpit + auth-error envelope)', () => {
-  it('settles a ~400ms-ceiling stage in <= 700ms with zero re-auth-eligible seed probes and no leaked timers', async t => {
+  it('settles a ~400ms-ceiling stage in <= 700ms over a tarpit replay lane with no leaked timers', async t => {
     const routes: [string, string][] = Array.from({ length: 40 }, (_, i) => ['GET', `/api/r${i}`])
     const { storage, runId } = await approvedRun(t, routes)
-    let seedProbes = 0
-    let reauthEligible = 0
-    // Every probe hangs (until the caller's signal aborts it), then answers 200 + a GraphQL auth-error envelope.
-    const tarpit: Responder = (req, signal) => {
-      seedProbes += 1
-      if (req.persona && req.disableAutoReauth !== true) reauthEligible += 1
+    let armed = false
+    let tarpitProbes = 0
+    // Owner captures answer at once; once armed, every stage probe hangs (until the caller's signal aborts it), then
+    // answers 200 + a GraphQL auth-error envelope.
+    const tarpit: Responder = async (req, signal) => {
+      if (!armed) {
+        const id = req.pathAndQuery.split('/').pop() ?? ''
+        return {
+          status: 200,
+          body: JSON.stringify({ id: `${id}-6f1c2d3e`, orgId: 'org-a', title: `t-${id}` }),
+        }
+      }
+      tarpitProbes += 1
       return new Promise((resolve, reject) => {
         const timer = setTimeout(
           () =>
@@ -158,14 +201,19 @@ describe('Plane-1 hard stage deadline (tarpit + auth-error envelope)', () => {
       storage.run(runId),
       createLlmTurnSource(),
     )
+    await captureOwnerFrames(
+      session,
+      'owner-a',
+      routes.map(([, path]) => path),
+    )
+    armed = true
     const timersBefore = activeTimers()
     const startedAt = Date.now()
     const outcome = await startAsyncPreSwarmStream(session, []).settled()
     const elapsedMs = Date.now() - startedAt
     assert.ok(outcome.ok, 'the deadline-cut stage still settles ok')
     assert.ok(elapsedMs <= 700, `stage settled in ${elapsedMs}ms (ceiling ~400ms)`)
-    assert.ok(seedProbes > 0, 'the tarpit really received seed probes')
-    assert.equal(reauthEligible, 0, 'every persona seed probe carries disableAutoReauth')
+    assert.ok(tarpitProbes > 0, 'the tarpit really received replay arms')
     const stop = outcome.handoff.matrixSweep?.stop
     assert.equal(stop?.kind, 'aborted', 'the deadline-cut sweep settles as an aborted stop')
     assert.ok(
@@ -179,21 +227,15 @@ describe('Plane-1 hard stage deadline (tarpit + auth-error envelope)', () => {
     await new Promise(resolve => setImmediate(resolve))
     assert.ok(
       activeTimers() <= timersBefore,
-      'stage + seed deadline timers and tarpit timers are released',
+      'stage deadline timers and tarpit timers are released',
     )
     await session.dispose()
   })
 
-  it('clamps only the concurrent stage to the hard ceiling; the seed sweep is always bounded', () => {
-    assert.deepEqual(resolvePreSwarmStageDeadlines(900_000, true), {
-      stageMs: 120_000,
-      seedSweepMs: 45_000,
-    })
-    assert.deepEqual(resolvePreSwarmStageDeadlines(400, true), { stageMs: 400, seedSweepMs: 400 })
-    assert.deepEqual(resolvePreSwarmStageDeadlines(900_000, false), {
-      stageMs: 900_000,
-      seedSweepMs: 45_000,
-    })
+  it('clamps only the concurrent stage to the hard ceiling', () => {
+    assert.deepEqual(resolvePreSwarmStageDeadlines(900_000, true), { stageMs: 120_000 })
+    assert.deepEqual(resolvePreSwarmStageDeadlines(400, true), { stageMs: 400 })
+    assert.deepEqual(resolvePreSwarmStageDeadlines(900_000, false), { stageMs: 900_000 })
     assert.equal(
       resolvePreSwarmStageDeadlines(Number.POSITIVE_INFINITY, false).stageMs,
       Number.POSITIVE_INFINITY,
@@ -287,6 +329,7 @@ describe('Plane-1 differential leads', () => {
       storage.run(runId),
       createLlmTurnSource(),
     )
+    await captureOwnerFrames(session, 'owner-a', ['/api/notes', `/api/notes/${noteA}`])
     const outcome = await startAsyncPreSwarmStream(session, []).settled()
     assert.ok(outcome.ok)
     const sweep = outcome.handoff.matrixSweep

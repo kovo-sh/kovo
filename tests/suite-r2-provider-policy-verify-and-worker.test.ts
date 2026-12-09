@@ -806,7 +806,6 @@ describe('R2-WS15 verify UX and script integrity', () => {
       waitForTier3Approval: async () => ({ approved: true }),
       postVerificationVerdict: () => null,
       cancelSiblingTrialsOnConfirmation: () => undefined,
-      scheduleVariantSweepForFinding: () => undefined,
       completeWorker: () => undefined,
       recordSpecVerification: () => undefined,
       resolveInlineVerdictRow: (_runId, row) => row,

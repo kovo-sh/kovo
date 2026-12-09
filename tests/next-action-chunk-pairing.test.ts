@@ -482,7 +482,6 @@ describe('loopback App Router fixture: landing redirect + chunk-map harvesting p
       run: { id: setup.runId } as Run,
       assignmentId: worker.id,
       repoDir,
-      approvedOrigins: [fx.origin],
       livePaths: [],
       runtimeServerActions: actions,
     })

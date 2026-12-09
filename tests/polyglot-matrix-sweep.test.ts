@@ -1,4 +1,4 @@
-// Code-first GraphQL suffix parsing (`#gql:<kind>:<fields>` / bare `#<opName>`) and the matrix-sweep
+// Code-first GraphQL suffix parsing (typed `#gql:<kind>:<fields>` only; bare `#<opName>` is not lifted) and the matrix-sweep
 // `withSuffixGraphqlOperations` dependency wrapper (SDL dedup, transport-row collapse, lead hints, bounds).
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -21,7 +21,7 @@ const route = (origin: string, method: string, pathTemplate: string): GridRoute 
   authoritative: true,
 })
 
-test('code-first GraphQL suffix parsing: `#gql:<kind>:<fields>` + bare `#<opName>` on GraphQL transports only', () => {
+test('code-first GraphQL suffix parsing: only typed `#gql:<kind>:<fields>` suffixes lift; bare `#<opName>` declares no kind', () => {
   assert.deepEqual(parseGraphqlOperationSuffix('/graphql#gql:query:company,companies'), {
     transportPath: '/graphql',
     ops: [
@@ -29,19 +29,9 @@ test('code-first GraphQL suffix parsing: `#gql:<kind>:<fields>` + bare `#<opName
       { type: 'Query', field: 'companies' },
     ],
   })
-  assert.deepEqual(parseGraphqlOperationSuffix('/metadata#deleteTwoFactorAuthenticationMethod'), {
-    transportPath: '/metadata',
-    ops: [{ type: 'Mutation', field: 'deleteTwoFactorAuthenticationMethod' }],
-  })
-  assert.deepEqual(parseGraphqlOperationSuffix('/api/graphql#currentWorkspace')?.ops, [
-    { type: 'Query', field: 'currentWorkspace' },
-  ])
-  assert.deepEqual(
-    parseGraphqlOperationSuffix('/graphql#settings')?.ops,
-    [{ type: 'Query', field: 'settings' }],
-    'a verb prefix must end at a word boundary',
-  )
   for (const raw of [
+    '/metadata#deleteTwoFactorAuthenticationMethod',
+    '/api/graphql#currentWorkspace',
     '/settings#next-action:abc',
     '/api/items#anchor',
     '/graphql#gql:subscription:onX',
@@ -59,7 +49,7 @@ test('withSuffixGraphqlOperations: SDL wins dedup, routes collapse to one transp
   const routes = [
     route(o, 'POST', '/graphql#gql:query:company'),
     route(o, 'POST', '/graphql#gql:mutation:createCompany'),
-    route(o, 'POST', '/metadata#deleteFoo'),
+    route(o, 'POST', '/metadata#gql:mutation:deleteFoo'),
     route(o, 'GET', '/api/items'),
   ]
   const leads = [

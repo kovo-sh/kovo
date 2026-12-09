@@ -36,7 +36,12 @@ import type { AdaptiveWorkerConcurrency } from '../../run-safety-budgets.ts'
 import { failureKindPolicy } from '../../runtime/llm/failure-policy.ts'
 import { ProviderFailureError } from '../../runtime/llm/provider-core-errors.ts'
 import { MinimalSwarmBoard, type MinimalBoardEntry, type MinimalConfirmation } from './board.ts'
-import { errorSummary, type SwarmWorkspace } from './run-artifacts.ts'
+import {
+  errorSummary,
+  sharedPlaneOf,
+  sharedWireIndexFile,
+  type SwarmWorkspace,
+} from './run-artifacts.ts'
 import type { SwarmBoard } from './swarm-board.ts'
 import { WorkerActivity } from './worker-activity.ts'
 import { runMinimalCodingWorker } from './worker-loop.ts'
@@ -224,8 +229,8 @@ export class SwarmWorkerPool {
   private idleMarkMs: number
   /** The controller declined the last ramp check while every slot was busy. */
   private rampDeclined = false
-  /** Host scratch dir of every started worker (its `shared/wire-index.jsonl` holds its browser frames). */
-  private readonly scratchDirs: string[] = []
+  /** Host run-shared wire index of every started worker (one file when workspaces mount `/kovo-shared`). */
+  private readonly wireIndexFiles = new Set<string>()
 
   constructor(o: SwarmWorkerPoolOptions) {
     this.o = o
@@ -276,9 +281,9 @@ export class SwarmWorkerPool {
     return this.rampDeclined ? 'declined' : 'ready'
   }
 
-  /** Host scratch dirs of every worker started so far (run-scoped; cleared by `dispose()`). */
-  workerScratchDirs(): readonly string[] {
-    return this.scratchDirs
+  /** Distinct host wire-index files every worker started so far appends to (run-scoped; cleared by `dispose()`). */
+  workerWireIndexFiles(): readonly string[] {
+    return [...this.wireIndexFiles]
   }
 
   /** Raw free slots: adaptive target minus running and queued workers. */
@@ -412,7 +417,7 @@ export class SwarmWorkerPool {
     this.queue.length = 0
     this.unreported = []
     this.proveCallsByOracle.clear()
-    this.scratchDirs.length = 0
+    this.wireIndexFiles.clear()
     this.wakeReasons.clear()
     for (const release of [...this.waiters]) release()
   }
@@ -493,7 +498,7 @@ export class SwarmWorkerPool {
     try {
       workspace = o.rt.openWorkspace ? await o.rt.openWorkspace(w.workerId, o.signal) : undefined
       const scratchDir = workspace?.scratchDir ?? join(o.scratchRoot, w.workerId)
-      this.scratchDirs.push(scratchDir)
+      this.wireIndexFiles.add(sharedWireIndexFile(sharedPlaneOf(scratchDir, workspace)))
       const result = await runMinimalCodingWorker({
         rt: this.observedRuntime(),
         llm: this.meteredLlm(w),

@@ -1,7 +1,9 @@
 /**
  * Protocol-Agnostic `EntitySlot` Resolver & Envelope Entity-ID Extractor (`layer: core`, non-kernel).
- * Pure, synchronous, zero I/O, static regexes. Priority: explicit -> ledger -> template -> attested -> key.
+ * Pure, synchronous, zero I/O, static regexes. Priority: explicit -> ledger -> template -> attested -> object-id value
+ * shape (a field NAME never makes a slot an entity slot).
  */
+import { normalizeRouteTemplate } from '../core/url/route-template.ts'
 import { decodeProtocolRequest } from './operation-ir.ts'
 import { isRfcImmutableHeader, normalizeHeaderNameSet } from './slot-codec-framings.ts'
 import {
@@ -17,7 +19,7 @@ export type EntitySlotResolutionSource =
   | 'ledger_value_match'
   | 'template_param'
   | 'attested_reflection'
-  | 'protocol_id_key'
+  | 'object_id_value'
 
 export interface EntitySlot {
   readonly slotPath: string
@@ -29,7 +31,7 @@ export interface EntitySlot {
   readonly pathSegmentIndex?: number
   readonly batchIndex?: number
   readonly superjson?: boolean
-  /** Caller-declared tenant-selector key: ranked below entity IDs, never swept by `patchAllMatches`. */
+  /** Caller-declared tenant-selector key: never swept by `patchAllMatches` unless its `fieldName` is requested. */
   readonly tenantSelector?: boolean
 }
 
@@ -45,7 +47,7 @@ export interface ResolveEntitySlotsContext {
   readonly credentialHeaders?: ReadonlySet<string>
   /**
    * Caller-declared tenant-selector field names (from the program / schema model, never a hardcoded vocabulary):
-   * matching ID keys rank below entity IDs and are flagged `tenantSelector`.
+   * matching slots rank below entity IDs within the value-shape tier and are flagged `tenantSelector`.
    */
   readonly tenantSelectorKeys?: Iterable<string>
 }
@@ -54,17 +56,9 @@ export interface EnvelopeEntityIdInput extends WireEnvelopeInput {
   readonly explicitEntityId?: string
 }
 
-const ID_KEY_RE = /^(?:id|_id|uuid|guid|uid|cuid|ulid|[a-z][a-z0-9]*(?:Id|_id|Uuid|_uuid))$/
 const TEMPLATE_TOKEN_RE = /^(?:\{id\}|\{\{id\}\}|\{\{fk\}\}|:[A-Za-z_][A-Za-z0-9_]*)$/
 const DYNAMIC_PARAM_RE = /^:[A-Za-z_][A-Za-z0-9_]*$/
-const VERSION_SEG_RE = /^(?:v\d+|2fa|oauth2)$/i
-// Linear-time entity segment shapes (no nested quantifiers); callers bound the input to 256 chars first.
-const ENTITY_SEG_SHAPE_RE = /^\d+$|(?:^|[-_.])\d|^[0-9a-f]{8,}$|^[a-z]{2,10}_[A-Za-z0-9_-]{4,}$/i
-const ID_CHARSET_RE = /^[A-Za-z0-9_-]+$/
-const DIGIT_RE = /\d/
-// ID keys need a word boundary before `id`: `userId` / `user_id` / `USER_ID` / `entityid`, never `paid` / `android` / `grid`.
-const BODY_ID_KEY_RE =
-  /^(?:id|ID|Id|_id|uuid|UUID|guid|GUID|uid|UID|cuid|ulid|entity_?id|[A-Za-z][A-Za-z0-9_]*(?:_id|_ID|-id|[a-z0-9]Id|[a-z0-9]ID|_uuid|Uuid|UUID))$/
+const ID_CHARSET_RE = /^[A-Za-z0-9_.~-]+$/
 const FORM_BODY_RE = /^[A-Za-z0-9_%.+-]+=[^&]*(?:&[A-Za-z0-9_%.+-]+=[^&]*)*$/
 const GQL_RAW_PREFIX_RE = /^(?:#[^\n]*\n|\s)*(?:query|mutation|subscription|\{)/i
 
@@ -83,9 +77,12 @@ const leafName = (l: SlotNode): string =>
   l.name
 const scalarText = (v: SlotNode['value']): string | null =>
   typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : null
-const isEntitySeg = (val: string): boolean =>
-  val.length <= 256 &&
-  (ENTITY_SEG_SHAPE_RE.test(val) || (ID_CHARSET_RE.test(val) && DIGIT_RE.test(val)))
+/**
+ * Concrete object id by VALUE shape alone: the canonical route normalizer folds it to `:id` (UUID / ULID / CUID /
+ * numeric / hex / prefixed opaque tokens). Field names never decide. Bounded to one 256-char segment first.
+ */
+const isObjectIdValue = (val: string): boolean =>
+  val.length <= 256 && ID_CHARSET_RE.test(val) && normalizeRouteTemplate(`/${val}`) === '/:id'
 const isTenantSelector = (l: SlotNode, keys: ReadonlySet<string>): boolean =>
   keys.size > 0 && (keys.has(normKey(l.name)) || keys.has(normKey(leafName(l))))
 const isRpcFmt = (fmt: SlotTree['format']): boolean =>
@@ -164,8 +161,9 @@ function dynamicPathIndices(tree: SlotTree): Set<number> {
 
 /**
  * Resolve entity-carrying `EntitySlot`s from `tree` in strict deterministic priority:
- * `explicit_slot_path` -> `ledger_value_match` -> `template_param` -> `attested_reflection` ->
- * `protocol_id_key`. Immutable protocol-control nodes are never emitted.
+ * `explicit_slot_path` -> `ledger_value_match` -> `template_param` -> `attested_reflection` -> `object_id_value` (a
+ * scalar whose VALUE is a concrete object id per the canonical route normalizer). Field names never decide; immutable
+ * protocol-control nodes are never emitted, and an envelope with no such slot resolves to `[]` (callers fail closed).
  */
 export function resolveEntitySlots(tree: SlotTree, ctx?: ResolveEntitySlotsContext): EntitySlot[] {
   const out: EntitySlot[] = []
@@ -239,31 +237,16 @@ export function resolveEntitySlots(tree: SlotTree, ctx?: ResolveEntitySlotsConte
 
   pushExact(toValueSet(ctx?.attestedValues), 'attested_reflection', 4)
 
-  const keyPool = isRpcFmt(tree.format)
-    ? ordered.filter(l => l.location !== 'path' && l.location !== 'header')
-    : ordered.filter(l => l.location !== 'header')
-  for (const l of keyPool) {
+  // Value shape (priority 5): RPC paths are transport endpoints, headers are never entity carriers. Entity ids first,
+  // then caller-declared tenant selectors: a tenant key is never the default target.
+  const shapeLeaves = ordered.filter(l => {
     const s = scalarText(l.value)
-    const matched = wantNorm && (normKey(l.name) === wantNorm || normKey(leafName(l)) === wantNorm)
-    if (matched && ((s !== null && s.trim().length > 0) || l.value === null))
-      push(l, 'protocol_id_key', 5)
-  }
-  // Entity IDs first, then caller-declared tenant selectors: a tenant key is never the default target.
-  const idKeyLeaves = keyPool.filter(l => {
-    const s = scalarText(l.value)
-    return (
-      (ID_KEY_RE.test(l.name) || ID_KEY_RE.test(leafName(l))) && s !== null && s.trim().length > 0
-    )
+    if (l.location === 'header' || (l.location === 'path' && isRpcFmt(tree.format))) return false
+    return s !== null && isObjectIdValue(s.trim())
   })
-  for (const l of idKeyLeaves) if (!isTenantSelector(l, tenantKeys)) push(l, 'protocol_id_key', 5)
-  for (const l of idKeyLeaves) push(l, 'protocol_id_key', 5)
-  if (tree.format.startsWith('trpc-') || tree.format === 'jsonrpc') {
-    for (const l of keyPool) {
-      const s = scalarText(l.value)
-      const prim = (l.meta?.trpc && l.name === 'input') || (l.meta?.jsonrpc && /^\d+$/.test(l.name))
-      if (prim && s !== null && s.trim().length > 0) push(l, 'protocol_id_key', 5)
-    }
-  }
+  for (const l of shapeLeaves) if (!isTenantSelector(l, tenantKeys)) push(l, 'object_id_value', 5)
+  for (const l of shapeLeaves) push(l, 'object_id_value', 5)
+
   // Stable: push order within a priority is preserved; output is always sorted by priority.
   return out.sort((a, b) => a.priority - b.priority)
 }
@@ -284,7 +267,8 @@ function decodeForExtraction(req: WireEnvelopeInput): SlotTree {
 
 /**
  * Extract entity IDs carried across path, query-JSON, GraphQL vars/inline args/raw, tRPC
- * SuperJSON/batch, JSON-RPC `params.*`, form-urlencoded, multipart, Next-Flight, and headers.
+ * SuperJSON/batch, JSON-RPC `params.*`, form-urlencoded, multipart, and Next-Flight: the explicit entity id, every
+ * scalar whose VALUE is a concrete object id per the canonical route normalizer, and the tRPC scalar `input`.
  */
 export function extractEnvelopeEntityIds(req: EnvelopeEntityIdInput): string[] {
   const ids = new Set<string>()
@@ -299,18 +283,12 @@ export function extractEnvelopeEntityIds(req: EnvelopeEntityIdInput): string[] {
     const val = scalarText(l.value)
     if (val === null || !val.trim()) continue
     if (l.location === 'path') {
-      const okSeg = /^\d+$/.test(val) || val.length >= 4 || /^[a-z]\d{1,3}$/i.test(val)
-      if (!isTrpc && !VERSION_SEG_RE.test(val) && isEntitySeg(val) && okSeg) addId(val)
+      if (!isTrpc && isObjectIdValue(val)) addId(val)
       continue
     }
     if (l.location === 'header') continue
-    const logical = leafName(l)
-    const isId =
-      BODY_ID_KEY_RE.test(l.name) ||
-      BODY_ID_KEY_RE.test(logical) ||
-      (l.meta?.trpc === true && l.name === 'input') ||
-      (l.meta?.jsonrpc === true && /^\d+$/.test(l.name) && isEntitySeg(val))
-    if (isId) addId(val)
+    // Protocol-structural primaries (tRPC scalar `input`) or a concrete object-id value; key names never decide.
+    if ((l.meta?.trpc === true && l.name === 'input') || isObjectIdValue(val)) addId(val)
   }
   return [...ids]
 }

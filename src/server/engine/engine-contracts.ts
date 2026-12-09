@@ -153,7 +153,6 @@ export interface MatrixSweepResult {
   }[]
   readonly confirmedCount?: number
   readonly seededObjectsCount?: number
-  readonly enrichedRoutesCount?: number
   readonly elapsedMs: number
   readonly stop: MatrixSweepStop
 }
@@ -220,16 +219,14 @@ export type PreSwarmOutcome =
 
 export interface PreSwarmSettlement {
   readonly handoff: Option7PreSwarmHandoff | null
-  /** Streamed units the drained swarm could no longer admit (published after it went idle). */
-  readonly unadmittedUnits: number
 }
 
 /**
  * C32 W1: the typed live handle of the agentic pre-swarm stage that streams CONCURRENTLY with the T=0 swarm
  * (`startAsyncPreSwarmStream`), handed to the engine as the seam's `preSwarm` (no side channel). Unconfirmed
- * dossiers ride the run's swarm unit stream; kernel-confirmed outcomes reach the engine live through
+ * dossiers ride the settled handoff; kernel-confirmed outcomes reach the engine live through
  * `subscribeConfirmed` (buffered until it subscribes); `settle` holds the drained run open until the stage settles,
- * counts late units, emits `swarm.pre_swarm_async_settled` and rethrows a crashed stage. `settled` never rejects.
+ * emits `swarm.pre_swarm_async_settled` and rethrows a crashed stage. `settled` never rejects.
  */
 export interface PreSwarmHandle {
   readonly kind: 'stream'

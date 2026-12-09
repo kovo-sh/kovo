@@ -159,7 +159,14 @@ function fakeRuntime(llm: SwarmLlmPort | null, over: Partial<MinimalSwarmRuntime
             preview: body,
           })
         }
-        return { ok: true, exitCode: 0 as const, consoleLines: [], notes: [], exchanges }
+        return {
+          ok: true,
+          exitCode: 0 as const,
+          consoleLines: [],
+          notes: [],
+          exchanges,
+          browserExchanges: 0,
+        }
       },
     },
     vault: { listTemplates: () => [], roleDenialCount: () => 0 },

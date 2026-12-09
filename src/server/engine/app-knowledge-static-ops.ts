@@ -1,6 +1,24 @@
+import { sep } from 'node:path'
 import type { RepoServerActionDeclaration } from '../discovery/server-action-declarations.ts'
-import { inferPageFromRelFile, type ServerActionParamShape } from './next-action-hydrate.ts'
 import type { RuntimeServerAction } from './probing-helpers.ts'
+
+/** App Router page of a colocated `"use server"` file: a static path, or a `:param` template under `[param]` segments. */
+function inferPageFromRelFile(relFile: string): { path?: string; template?: string } {
+  const norm = relFile.split(sep).join('/')
+  const idx = norm.search(/(?:^|\/)app\//)
+  if (idx < 0) return {}
+  const segs = norm
+    .slice(idx)
+    .replace(/^\/?app\//, '')
+    .split('/')
+    .slice(0, -1)
+    .filter(s => s && !s.startsWith('(') && !s.startsWith('@') && !s.startsWith('_'))
+  if (segs.length === 0) return {}
+  if (!segs.some(s => s.startsWith('['))) return { path: `/${segs.join('/')}` }
+  if (segs.some(s => s.startsWith('[['))) return {}
+  const param = (s: string): string => `:${s.replace(/^\[(?:\.\.\.)?/, '').replace(/\]$/, '')}`
+  return { template: `/${segs.map(s => (s.startsWith('[') ? param(s) : s)).join('/')}` }
+}
 
 /** One static `'use server'` export (`file:line`) and the App Router page its colocated file serves (if any). */
 interface StaticActionSource {
@@ -9,31 +27,18 @@ interface StaticActionSource {
   readonly line: number
   /** Page template (`/:id/settings`) or static path of the colocated `app/` file; absent for shared action modules. */
   readonly page: string | undefined
-  /** Object-parameter field names of the declared action (`ServerActionParamShape`); `[]` when not object-shaped. */
-  readonly bodyParams: readonly string[]
 }
 
-/** Group `'use server'` declarations by export name (one source per `file:line`, colocated page + body shape attached). */
+/** Group `'use server'` declarations by export name (one source per `file:line`, colocated page attached). */
 function staticActionSources(
   declarations: readonly RepoServerActionDeclaration[],
-  shapes: readonly ServerActionParamShape[],
 ): Map<string, StaticActionSource[]> {
   const byName = new Map<string, StaticActionSource[]>()
   for (const d of declarations) {
     const list = byName.get(d.name) ?? []
     if (list.some(s => s.file === d.file && s.line === d.line)) continue
     const page = inferPageFromRelFile(d.file)
-    const shape = shapes.find(
-      sh => sh.actionName === d.name && sh.file === d.file && sh.paramKind === 'object',
-    )
-    const bodyParams = shape?.paramNames ?? []
-    list.push({
-      name: d.name,
-      file: d.file,
-      line: d.line,
-      page: page.template ?? page.path,
-      bodyParams,
-    })
+    list.push({ name: d.name, file: d.file, line: d.line, page: page.template ?? page.path })
     byName.set(d.name, list)
   }
   return byName
@@ -114,7 +119,6 @@ export interface SourceOnlyActionDraft {
 export function pairStaticServerActions(
   actions: readonly RuntimeServerAction[],
   declarations: readonly RepoServerActionDeclaration[],
-  shapes: readonly ServerActionParamShape[],
 ): {
   readonly live: ReadonlyArray<{
     readonly action: RuntimeServerAction
@@ -122,7 +126,7 @@ export function pairStaticServerActions(
   }>
   readonly sourceOnly: readonly SourceOnlyActionDraft[]
 } {
-  const sources = staticActionSources(declarations, shapes)
+  const sources = staticActionSources(declarations)
   const paired = new Set<StaticActionSource>()
   const bySource = actions.map(action => {
     const source = pickStaticActionSource(

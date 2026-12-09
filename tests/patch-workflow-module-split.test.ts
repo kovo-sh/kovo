@@ -1,7 +1,7 @@
 /**
  * Author / static-gate / repair-loop / Gate-6 / baseline stage split of `patch-workflow.ts`: the facade
  * re-exports the moved stages by identity and binds its ratchet-pinned helpers (focused context, baseline
- * caller ranking, per-run trial lock) into the host port; the moved Gate-6 orchestration still serializes
+ * caller envelope, per-run trial lock) into the host port; the moved Gate-6 orchestration still serializes
  * per run, fails closed, and restores the lab workspace.
  */
 import assert from 'node:assert/strict'
@@ -306,46 +306,4 @@ test('moved Gate-6 orchestration fails closed on a lab rebuild error and restore
     await patchWorkflowHost().withGate6RunLock(lr.runId, async () => 'released'),
     'released',
   )
-})
-
-test('baseline ranking never replays the spec-attested probe persona as the benign caller', () => {
-  const exchange = (id: string, personaHandle: string | null) => ({
-    id,
-    origin: ORIGIN,
-    method: 'GET',
-    pathAndQuery: '/api/v1/exports/9',
-    status: 200,
-    personaHandle,
-  })
-  // Probe exchange cited first: before the fix it out-ranked (tied, first wins) the owner's own read.
-  const exchanges = new Map([
-    ['ex-probe', exchange('ex-probe', 'bob')],
-    ['ex-owner', exchange('ex-owner', 'alice')],
-    ['ex-anon', exchange('ex-anon', null)],
-  ])
-  const storage = {
-    agentProofForFinding: () => null,
-    getExchange: (_runId: string, id: string) => exchanges.get(id),
-    searchExchanges: () => [],
-  }
-  const pick = (ids: string[]) =>
-    facade.synthesizeGate6BaselineCaller({
-      replaySpec: httpChainSpec('relative/path'),
-      finding: {
-        ...finding,
-        endpoint: '/api/v1/exports/9',
-        exchangeIds: ids,
-      } as unknown as Finding,
-      storage: storage as unknown as NonNullable<
-        Parameters<typeof facade.synthesizeGate6BaselineCaller>[0]['storage']
-      >,
-      runId: 'run-baseline-roles',
-      grant: makeGrant(),
-    })
-  const owner = pick(['ex-probe', 'ex-owner', 'ex-anon'])
-  assert.equal(owner?.source, 'receipt_exchange')
-  assert.equal(owner?.caller.persona, 'alice')
-  // Only the probe persona's exchange was cited: it is excluded, never chosen as the baseline.
-  assert.equal(pick(['ex-probe']), null)
-  assert.equal(pick(['ex-probe', 'ex-anon'])?.caller.persona, undefined)
 })

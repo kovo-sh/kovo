@@ -48,7 +48,6 @@ import { runSafeTemplates } from '../src/server/surface-engine.ts'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import {
   loadSafeTemplates,
-  parseSafeTemplateYaml,
   selectSafeTemplates,
 } from '../src/templates/loader.ts'
 import { parseCliArgs } from '../scripts/cli.ts'
@@ -1665,111 +1664,6 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
       BrokerDenied,
     )
     assert.equal(v4.listSecondOrderCanaries(runId, 'surfaced').length, 0)
-  })
-
-  // --- Feature 21: Build-Time Safe Nuclei Template Transpiler ---
-
-  test('T1-21a: Nuclei transpiler rejects non-HTTP protocols (network, code, headless, javascript)', async (t) => {
-    const mod = await loadV4Module('scripts/transpile-nuclei-templates.ts')
-    const transpileDir = requireExport<(inDir: string, outDir: string) => Promise<{ transpiled: number; rejected: Array<{ file: string; reason: string }> }>>(
-      mod, 'transpileNucleiDirectory', 'scripts/transpile-nuclei-templates.ts',
-    )
-    const inDir = makeTempDir(t, 'kovo-v4-nuc-1a-in-')
-    const outDir = makeTempDir(t, 'kovo-v4-nuc-1a-out-')
-    for (const proto of ['network', 'code', 'headless', 'javascript']) {
-      writeFileSync(join(inDir, `bad-${proto}.yaml`), `id: bad-${proto}\ninfo:\n  name: Bad ${proto}\n  severity: high\n${proto}:\n  - input: test\n`)
-    }
-    const res = await transpileDir(inDir, outDir)
-    assert.equal(res.transpiled, 0)
-    assert.equal(res.rejected.length, 4)
-    assert.equal(readdirSync(outDir).filter(f => /\.ya?ml$/i.test(f)).length, 0)
-  })
-
-  test('T1-21b: Nuclei transpiler rejects third-party OAST domains (oastify, interact.sh, webhook.site)', async (t) => {
-    const mod = await loadV4Module('scripts/transpile-nuclei-templates.ts')
-    const transpileDir = requireExport<(inDir: string, outDir: string) => Promise<{ transpiled: number; rejected: Array<{ file: string; reason: string }> }>>(
-      mod, 'transpileNucleiDirectory', 'scripts/transpile-nuclei-templates.ts',
-    )
-    const inDir = makeTempDir(t, 'kovo-v4-nuc-1b-in-')
-    const outDir = makeTempDir(t, 'kovo-v4-nuc-1b-out-')
-    for (const [i, domain] of ['abc.oastify.com', 'xyz.interact.sh', 'webhook.site/123'].entries()) {
-      writeFileSync(
-        join(inDir, `bad-oast-${i}.yaml`),
-        `id: bad-oast-${i}\ninfo:\n  name: Bad OAST\n  severity: high\nhttp:\n  - method: GET\n    path:\n      - "{{BaseURL}}/ping?url=https://${domain}"\n    matchers:\n      - type: word\n        words:\n          - "ok"\n`,
-      )
-    }
-    const res = await transpileDir(inDir, outDir)
-    assert.equal(res.transpiled, 0)
-    assert.equal(res.rejected.length, 3)
-  })
-
-  test('T1-21c: Nuclei transpiler rejects metadata IPs (169.254.169.254) and private/loopback addresses', async (t) => {
-    const mod = await loadV4Module('scripts/transpile-nuclei-templates.ts')
-    const transpileDir = requireExport<(inDir: string, outDir: string) => Promise<{ transpiled: number; rejected: Array<{ file: string; reason: string }> }>>(
-      mod, 'transpileNucleiDirectory', 'scripts/transpile-nuclei-templates.ts',
-    )
-    const inDir = makeTempDir(t, 'kovo-v4-nuc-1c-in-')
-    const outDir = makeTempDir(t, 'kovo-v4-nuc-1c-out-')
-    for (const [i, host] of ['169.254.169.254', '127.0.0.1', '10.0.0.5'].entries()) {
-      writeFileSync(
-        join(inDir, `bad-ip-${i}.yaml`),
-        `id: bad-ssrf-${i}\ninfo:\n  name: Bad SSRF\n  severity: high\nhttp:\n  - method: GET\n    path:\n      - "{{BaseURL}}/fetch?u=http://${host}/latest"\n    matchers:\n      - type: word\n        words:\n          - "ami"\n`,
-      )
-    }
-    const res = await transpileDir(inDir, outDir)
-    assert.equal(res.transpiled, 0)
-    assert.equal(res.rejected.length, 3)
-  })
-
-  test('T1-21d: Nuclei transpiler rejects destructive payloads and unreviewed mutating methods', async (t) => {
-    const mod = await loadV4Module('scripts/transpile-nuclei-templates.ts')
-    const transpileDir = requireExport<(inDir: string, outDir: string) => Promise<{ transpiled: number; rejected: Array<{ file: string; reason: string }> }>>(
-      mod, 'transpileNucleiDirectory', 'scripts/transpile-nuclei-templates.ts',
-    )
-    const inDir = makeTempDir(t, 'kovo-v4-nuc-1d-in-')
-    const outDir = makeTempDir(t, 'kovo-v4-nuc-1d-out-')
-    writeFileSync(join(inDir, 'destructive.yaml'), `id: bad-rm\ninfo:\n  name: Bad RM\n  severity: critical\nhttp:\n  - method: GET\n    path:\n      - "{{BaseURL}}/run?cmd=rm%20-rf%20/"\n    matchers:\n      - type: word\n        words:\n          - "done"\n`)
-    writeFileSync(join(inDir, 'mutating.yaml'), `id: bad-del\ninfo:\n  name: Bad DELETE\n  severity: high\nhttp:\n  - method: DELETE\n    path:\n      - "{{BaseURL}}/api/users/1"\n    matchers:\n      - type: word\n        words:\n          - "deleted"\n`)
-    const res = await transpileDir(inDir, outDir)
-    assert.equal(res.transpiled, 0)
-    assert.equal(res.rejected.length, 2)
-  })
-
-  test('T1-21e: Nuclei transpiler rewrites {{interactsh-url}} -> {{kovo_canary_http}} and passes parseSafeTemplateYaml', async (t) => {
-    const mod = await loadV4Module('scripts/transpile-nuclei-templates.ts')
-    const transpileDir = requireExport<(inDir: string, outDir: string) => Promise<{ transpiled: number; rejected: Array<{ file: string; reason: string }> }>>(
-      mod, 'transpileNucleiDirectory', 'scripts/transpile-nuclei-templates.ts',
-    )
-    const inDir = makeTempDir(t, 'kovo-v4-nuc-1e-in-')
-    const outDir = makeTempDir(t, 'kovo-v4-nuc-1e-out-')
-    writeFileSync(
-      join(inDir, 'good.yaml'),
-      [
-        'id: cve-2024-99999-canary-ssrf',
-        'info:',
-        '  name: Safe Canary SSRF Check',
-        '  severity: high',
-        '  tags: nextjs,ssrf,cve',
-        'http:',
-        '  - method: GET',
-        '    path:',
-        '      - "{{BaseURL}}/api/preview?url=http://{{interactsh-url}}/probe"',
-        '    matchers:',
-        '      - type: word',
-        '        part: interactsh_protocol',
-        '        words:',
-        '          - "http"',
-      ].join('\n'),
-    )
-    const res = await transpileDir(inDir, outDir)
-    assert.equal(res.transpiled, 1)
-    assert.equal(res.rejected.length, 0)
-    const files = readdirSync(outDir).filter(f => /\.ya?ml$/i.test(f))
-    assert.equal(files.length, 1)
-    const yaml = readFileSync(join(outDir, files[0]), 'utf8')
-    assert.ok(yaml.includes('{{kovo_canary_http}}'))
-    const parsed = parseSafeTemplateYaml(yaml)
-    assert.equal(parsed.id, 'cve-2024-99999-canary-ssrf')
   })
 
   // --- Feature 22: Budget- & Coverage-Driven Dynamic Queueing ---
@@ -4048,24 +3942,7 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     assert.ok(facts.some(f => String(f.kind).includes('second_order') && /second.order|gn2o_99887766/i.test(f.summary)))
   })
 
-  // --- Feature 21: Build-Time Safe Nuclei Template Transpiler ---
-
-  test('T2-21a: transpiler CLI/function writes vetted YAML files into output directory', async (t) => {
-    const mod = await loadV4Module('scripts/transpile-nuclei-templates.ts')
-    const transpileDir = requireExport<(inDir: string, outDir: string) => Promise<{ transpiled: number; rejected: Array<{ file: string; reason: string }> }>>(
-      mod, 'transpileNucleiDirectory', 'scripts/transpile-nuclei-templates.ts',
-    )
-    const inDir = makeTempDir(t, 'kovo-v4-nuc-in-')
-    const outDir = makeTempDir(t, 'kovo-v4-nuc-out-')
-    writeFileSync(join(inDir, 'good.yaml'), `id: cve-2024-11111\ninfo:\n  name: Sample Exposure\n  severity: medium\n  tags: nextjs,exposure\nhttp:\n  - method: GET\n    path:\n      - "{{BaseURL}}/.next/trace"\n    matchers:\n      - type: word\n        words:\n          - "webpack"\n`)
-    writeFileSync(join(inDir, 'bad.yaml'), `id: bad-net\ninfo:\n  name: Bad Network\n  severity: high\nnetwork:\n  - inputs: [{ data: "hi" }]\n`)
-    const res = await transpileDir(inDir, outDir)
-    assert.equal(res.transpiled, 1)
-    assert.equal(res.rejected.length, 1)
-    const loaded = loadSafeTemplates({ dir: outDir, refresh: true })
-    assert.equal(loaded.errors.length, 0)
-    assert.equal(loaded.templates.length, 1)
-  })
+  // --- Feature 21: Compiled Safe Nuclei Template Pack ---
 
   test('T2-21b: 100% of src/templates/compiled/ passes loadSafeTemplates Zod TemplateValidationError gate (>= 1000)', () => {
     const compiledDir = resolve(repoRoot, 'src/templates/compiled')

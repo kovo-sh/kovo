@@ -3,7 +3,7 @@
  * `vault` port, and the `browser` port (attached page, else an HTTP GET through the broker).
  * Extracted from `kovo-scan-runtime-adapter.ts`.
  */
-import { readdir, readFile, realpath } from 'node:fs/promises'
+import { open, readdir, readFile, realpath } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type {
   KovoScanRuntime,
@@ -15,6 +15,8 @@ import type { CapturedWireVault } from '../engine/captured-wire-vault.ts'
 import type { LiveRoleDenialLedger } from '../engine/live-role-denial-ledger.ts'
 import { wireTemplateIdentity } from '../core/coverage/obligation-priority.ts'
 import type { HostedRepoPort, RuntimeBrowserPage } from './kovo-scan-runtime-adapter.ts'
+import { isSensitiveRepoEntry, isSensitiveRepoRelativePath } from '../safety-primitives.ts'
+import { isSensitiveRepoPath } from '../core/repo-sensitive-filter.ts'
 
 const TITLE_RE = /<title[^>]*>([^<]*)<\/title>/i
 const REPO_SKIP_DIRS = new Set([
@@ -28,8 +30,25 @@ const REPO_SKIP_DIRS = new Set([
   'tmp',
   'vendor',
 ])
-const REPO_TEXT_EXT_RE =
-  /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|rb|py|go|java|kt|php|rs|cs|erb|ejs|hbs|njk|twig|jinja2?|html|sql|graphql|gql|yaml|yml|json)$/i
+// kovo-cap: physical:REPO_BINARY_SNIFF_WINDOW — leading bytes read per file for the language-agnostic NUL-byte sniff.
+const REPO_BINARY_SNIFF_BYTES = 8_000
+
+/** Secret exclusion: union of the `H-39` entry filter and the canonical repo sensitive-path filter (fail closed). */
+function isSensitiveRepoFile(relPosixPath: string, name: string): boolean {
+  return isSensitiveRepoEntry(relPosixPath, name, false) || isSensitiveRepoPath(relPosixPath)
+}
+
+/** Language-agnostic text sniff: a file is binary when its leading window holds a NUL byte. */
+async function hasNulByte(absPath: string): Promise<boolean> {
+  const fh = await open(absPath, 'r')
+  try {
+    const buf = Buffer.alloc(REPO_BINARY_SNIFF_BYTES)
+    const { bytesRead } = await fh.read(buf, 0, REPO_BINARY_SNIFF_BYTES, 0)
+    return buf.subarray(0, bytesRead).includes(0)
+  } finally {
+    await fh.close()
+  }
+}
 
 /** Read lines `start..end` (1-based, inclusive) of a file inside `rootDir`; `null` when it resolves outside. */
 async function readJailedSlice(rootDir: string, relPath: string, start: number, end: number) {
@@ -40,13 +59,22 @@ async function readJailedSlice(rootDir: string, relPath: string, start: number, 
   const abs = await realpath(resolve(root, relPath))
   const rel = relative(root, abs)
   if (rel.startsWith('..') || isAbsolute(rel)) return null
+  if (isSensitiveRepoRelativePath(rel.split(sep).join('/')) || isSensitiveRepoPath(rel)) {
+    throw Object.assign(new Error(`repo.readSlice refused a secret-bearing path: ${relPath}`), {
+      code: 'SENSITIVE_PATH',
+    })
+  }
   return (await readFile(abs, 'utf8'))
     .split('\n')
     .slice(start - 1, end)
     .join('\n')
 }
 
-async function listJailedFiles(rootDir: string, prefix?: string): Promise<string[]> {
+async function listJailedFiles(
+  rootDir: string,
+  bump: (name: string, delta?: number) => void,
+  prefix?: string,
+): Promise<string[]> {
   const root = await realpath(resolve(rootDir))
   const startAbs = prefix ? resolve(root, prefix) : root
   const resolvedStart = await realpath(startAbs).catch(() => null)
@@ -59,11 +87,22 @@ async function listJailedFiles(rootDir: string, prefix?: string): Promise<string
     for (const ent of entries) {
       if (REPO_SKIP_DIRS.has(ent.name)) continue
       const full = join(dir, ent.name)
+      const rel = relative(root, full).split(sep).join('/')
+      if (rel.startsWith('..') || isAbsolute(rel)) continue
       if (ent.isDirectory()) {
+        if (isSensitiveRepoEntry(rel, ent.name, true) || isSensitiveRepoPath(rel)) {
+          bump('repo.list_sensitive_skipped')
+          continue
+        }
         await walk(full)
-      } else if (ent.isFile() && REPO_TEXT_EXT_RE.test(ent.name)) {
-        const rel = relative(root, full).split(sep).join('/')
-        if (!rel.startsWith('..') && !isAbsolute(rel)) out.push(rel)
+      } else if (ent.isFile()) {
+        if (isSensitiveRepoFile(rel, ent.name)) {
+          bump('repo.list_sensitive_skipped')
+        } else if (await hasNulByte(full)) {
+          bump('repo.list_binary_skipped')
+        } else {
+          out.push(rel)
+        }
       }
     }
   }
@@ -81,7 +120,9 @@ export function createRuntimeRepoPort(
     rootDir: resolve(repoDir),
     readSlice: async (relPath, startLine, endLine) => {
       const slice = await readJailedSlice(repoDir, relPath, startLine, endLine).catch(err => {
-        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+        const code = (err as NodeJS.ErrnoException).code
+        if (code === 'SENSITIVE_PATH') bump('repo.sensitive_refused')
+        if (code !== 'ENOENT') throw err
         bump('repo.not_found')
         // Stable `code` + repo-relative message: never leak the host's absolute repo path to engines.
         throw Object.assign(new Error(`repo.readSlice: no such file: ${relPath}`), {
@@ -96,7 +137,7 @@ export function createRuntimeRepoPort(
     },
     listFiles: async (prefix?: string) => {
       bump('repo.list_files')
-      return listJailedFiles(repoDir, prefix)
+      return listJailedFiles(repoDir, bump, prefix)
     },
   }
 }

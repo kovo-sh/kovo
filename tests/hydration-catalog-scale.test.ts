@@ -1,33 +1,17 @@
-// Class-level guard (run-scale): pre-swarm hydration + WorldState sizing scale with the discovered surface instead of
-// fixed micro-caps. The static-obligation sweep hydrates far more than the old 48-request ceiling over bounded lanes
-// (6 local / 2 external) with input-ordered vault commits and a structured truncation event; the wire catalog keeps one
-// exemplar per (persona, op) for 500+-op monorepos (0 evictions) up to a 2,048 ceiling; the stored-exchange backfill
-// fans out past the store's page clamp.
+// Class-level guard (run-scale): WorldState sizing scales with the discovered surface instead of fixed micro-caps.
+// The wire catalog keeps one exemplar per (persona, op) for 500+-op monorepos (0 evictions) up to a 2,048 ceiling;
+// the stored-exchange backfill fans out past the store's page clamp.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  resolveStaticObligationFallbackBudget,
   resolveWireCatalogExemplarBudget,
-  STATIC_OBLIGATION_FALLBACK_BUDGET,
   STORED_EXCHANGE_BACKFILL_BUDGET,
   WIRE_CATALOG_EXEMPLAR_BUDGET,
 } from '../src/server/core/budgets/run-safety-budgets-workload.ts'
-import { CapturedWireVault } from '../src/server/engine/captured-wire-vault.ts'
-import type { GridPrincipal, GridRoute } from '../src/server/engine/proxy-grid.ts'
 import { hydrateWireCatalogFromStoredExchanges } from '../src/server/engine/run-world-state.ts'
-import { runStaticObligationSweep } from '../src/server/engine/static-obligation-sweep.ts'
 import { WireTemplateCatalog } from '../src/server/engine/wire-template-catalog.ts'
 
 const LOCAL = 'http://127.0.0.1:4791'
-const EXTERNAL = 'https://app.example.com'
-const PRINCIPALS: GridPrincipal[] = ['org-a', 'org-b'].map(tenantId => ({
-  id: `${tenantId}:owner`,
-  tenantId,
-  role: 'owner',
-  privilegeTier: 'high',
-  authState: 'active',
-  multiTenant: false,
-}))
 
 /** Digit-free distinct path segment (digits would template to `:id` and collapse ops). */
 const tag = (n: number): string => {
@@ -39,117 +23,6 @@ const tag = (n: number): string => {
   } while (v > 0)
   return `op${s}`
 }
-
-const routes = (origin: string, count: number): GridRoute[] =>
-  Array.from({ length: count }, (_, i) => ({
-    routeKey: `${origin} GET /api/${tag(i)}`,
-    origin,
-    method: 'GET',
-    pathTemplate: `/api/${tag(i)}`,
-    authSchemes: ['cookie'],
-    isMutation: false,
-    isAuthInfra: false,
-    authoritative: true,
-  }))
-
-async function sweep(origin: string, routeCount: number) {
-  const vault = new CapturedWireVault()
-  const sent: string[] = []
-  const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
-  let inFlight = 0
-  let maxInFlight = 0
-  const res = await runStaticObligationSweep({
-    vault,
-    principals: PRINCIPALS,
-    routes: routes(origin, routeCount),
-    allowedOrigins: [origin],
-    onEvent: (kind, _message, detail) => events.push({ kind, detail }),
-    transport: async req => {
-      sent.push(req.pathAndQuery)
-      const n = sent.length
-      inFlight += 1
-      maxInFlight = Math.max(maxInFlight, inFlight)
-      // Scrambled completion order: later requests often finish first.
-      await new Promise(r => setTimeout(r, (n * 7) % 4))
-      inFlight -= 1
-      return {
-        status: 200,
-        responseHeaders: { 'content-type': 'application/json' },
-        responseBody: '{"items":[]}',
-        hostExchangeId: `ex_scale_${n}`,
-      }
-    },
-  })
-  return { res, vault, sent, events, maxInFlight }
-}
-
-test('fallback budget is workload-scaled: clamp(round(ops * 0.6), 96, 360), 6 lanes local / 2 external', () => {
-  const b = STATIC_OBLIGATION_FALLBACK_BUDGET
-  assert.equal(
-    resolveStaticObligationFallbackBudget({ discoveredOps: 10, anyExternalOrigin: false })
-      .maxRequests,
-    b.minRequests,
-  )
-  assert.equal(
-    resolveStaticObligationFallbackBudget({ discoveredOps: 400, anyExternalOrigin: false })
-      .maxRequests,
-    240,
-  )
-  const big = resolveStaticObligationFallbackBudget({
-    discoveredOps: 5000,
-    anyExternalOrigin: true,
-  })
-  assert.deepEqual(
-    [big.maxRequests, big.scaled, big.concurrency, big.targetClass],
-    [b.maxRequests, 3000, 2, 'external'],
-  )
-  assert.equal(
-    resolveStaticObligationFallbackBudget({ discoveredOps: Number.NaN, anyExternalOrigin: false })
-      .concurrency,
-    6,
-  )
-})
-
-test('static-obligation sweep hydrates >48 frames over 6 concurrent lanes, commits in input order, reports truncation', async () => {
-  const { res, vault, sent, events, maxInFlight } = await sweep(LOCAL, 200)
-  const ceiling = resolveStaticObligationFallbackBudget({
-    discoveredOps: 200,
-    anyExternalOrigin: false,
-  }).maxRequests
-  assert.equal(ceiling, 120)
-  assert.equal(res.requestsSent, ceiling, 'workload-scaled ceiling, not the old 48')
-  assert.equal(res.framesCaptured, ceiling)
-  assert.equal(maxInFlight, STATIC_OBLIGATION_FALLBACK_BUDGET.localConcurrency)
-  const expected = routes(LOCAL, 200)
-    .map(r => r.pathTemplate)
-    .sort((a, b) => a.localeCompare(b))
-    .slice(0, ceiling)
-  assert.deepEqual(sent, expected, 'lanes claim targets in input order')
-  const recorded = vault.listTemplates().map(f => f.pathAndQuery)
-  assert.deepEqual(
-    recorded,
-    expected,
-    'vault commit order is input order despite scrambled completions',
-  )
-  assert.equal(events.length, 1)
-  assert.equal(events[0]!.kind, 'autorize.static_sweep.budget_truncated')
-  assert.deepEqual(events[0]!.detail, {
-    maxRequests: ceiling,
-    requestsSent: ceiling,
-    unsentTargets: 80,
-    discoveredOps: 200,
-    scaled: 120,
-    concurrency: 6,
-    targetClass: 'local',
-  })
-})
-
-test('static-obligation sweep stays at 2 lanes on external origins and is silent under its ceiling', async () => {
-  const { res, events, maxInFlight } = await sweep(EXTERNAL, 30)
-  assert.equal(res.requestsSent, 30)
-  assert.equal(maxInFlight, STATIC_OBLIGATION_FALLBACK_BUDGET.externalConcurrency)
-  assert.deepEqual(events, [])
-})
 
 const recordOps = (
   catalog: WireTemplateCatalog,

@@ -259,7 +259,6 @@ export interface JsonRpcInspection {
   methods: string[]
   hasDestructiveMethod: boolean
   hasMutationMethod: boolean
-  allReadNamed: boolean
 }
 
 /** Facade-pinned strict JSON validator + JSON-RPC inspector injected into the mutation classifier (see `request-admission.ts`). */

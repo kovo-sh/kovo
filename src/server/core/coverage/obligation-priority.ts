@@ -19,6 +19,7 @@ import {
   operationProtocolOpId,
   wireTemplateIdentity,
 } from '../../protocol/operation-key.ts'
+import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import type { ObligationTier } from '../ports/kovo-scan-runtime.ts'
 import type { OperationProtocol, RouteFamilyKey } from '../ports/surface-types.ts'
 import { normalizeRouteTemplate } from '../url/route-template.ts'
@@ -55,28 +56,20 @@ export type { OperationProtocol }
 /** Wire-template identity + protocol opId parsing live in the framework-agnostic `protocol/operation-key.ts`. */
 export { operationProtocolOpId, wireTemplateIdentity }
 
-/** Transport endpoint segment (`/graphql`, `/api/trpc/<proc>`, `/jsonrpc`) -> protocol. */
-const SEGMENT_PROTOCOLS: ReadonlyMap<string, OperationProtocol> = new Map([
-  ['graphql', 'graphql'],
-  ['trpc', 'trpc'],
-  ['jsonrpc', 'jsonrpc'],
-])
-
 const suffixProtocolOf = (protocolOpId: string): OperationProtocol | undefined =>
   MULTIPLEXED_OP_ID_PROTOCOLS.get(protocolOpId.slice(0, protocolOpId.indexOf(':')))
 
 /**
- * Protocol of an operation: its protocol opId (explicit `opId` or `#<opId>` template suffix) wins, so
- * `POST /page#next-action:<id>` is always `next-action`, never a page POST; else a transport endpoint segment.
+ * Protocol of an operation from its protocol opId: the explicit `opId` / `#<opId>` template suffix wins (so
+ * `POST /page#next-action:<id>` is always `next-action`, never a page POST), else the canonical protocol decoder's opId
+ * for a URL-addressed operation (`/api/trpc/<proc>` -> `trpc:<proc>`); anything else is `rest`. Path segment words
+ * never imply a protocol.
  */
 export function detectOperationProtocol(pathTemplate: string, opId?: string): OperationProtocol {
-  const fromOpId = suffixProtocolOf(operationProtocolOpId(pathTemplate, opId))
-  if (fromOpId) return fromOpId
-  for (const seg of segmentsOf(pathTemplate)) {
-    const p = SEGMENT_PROTOCOLS.get(seg.toLowerCase())
-    if (p) return p
-  }
-  return 'rest'
+  const stated = suffixProtocolOf(operationProtocolOpId(pathTemplate, opId))
+  if (stated) return stated
+  const decoded = decodeProtocolRequest({ method: 'GET', path: pathOnly(pathTemplate) || '/' })
+  return suffixProtocolOf(decoded.opId) ?? 'rest'
 }
 
 /** Protocols a minted family / namespace key may carry as its trailing `#<protocol>` marker. */

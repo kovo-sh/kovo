@@ -832,7 +832,6 @@ describe('root-hop quotient wiring', () => {
       waitForTier3Approval: async () => ({ approved: true }),
       postVerificationVerdict: (run, opts) => { verdicts.push(opts); return board.postVerificationVerdict(run, opts) },
       cancelSiblingTrialsOnConfirmation: () => undefined,
-      scheduleVariantSweepForFinding: () => undefined,
       completeWorker: () => undefined,
       recordSpecVerification: () => undefined,
       resolveInlineVerdictRow: (_runId, row) => row,

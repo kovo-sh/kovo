@@ -30,7 +30,6 @@ import {
 import type { CodeDataflowSlice, CodeToRuntimeHypothesis } from '../src/server/discovery/graph/program-graph.ts'
 import { evaluateDispatchStop, Execution, REINVESTIGATION_CAP, ReinvestigationGuard } from '../src/server/execution.ts'
 import { codeToRuntimeLead, DET_LEAD_CODE_SLICE_MAX_BYTES, seedCodeToRuntimeLeads } from '../src/server/graph-leads.ts'
-import { detLeadsFromParentFacts } from '../src/server/runtime/agent/agent-session.ts'
 import type { Store } from '../src/server/store.ts'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -138,55 +137,6 @@ describe('board guardrails and warm-specialist lifecycle', () => {
 })
 
 // Consolidated from tests/v5-agentic-prompts.test.ts.
-describe('agentic evidence brief, det_lead derivation, and step budgets', () => {
-  /**
-   * v5.1 agentic-prompts stream (live subset): assignment evidence brief, det_lead derivation,
-   * and single-step turn/wall budgets.
-   *
-   * All fixtures are generic/synthetic: no benchmark/app/route/seed literals.
-   */
-
-  const origin = 'https://app.example.invalid'
-
-  // ============================================================================
-  // 2. det_lead derivation
-  // ============================================================================
-
-  const detLeadFacts = [
-    {
-      id: 'fact-low', kind: 'note', origin, summary: 'low signal',
-      data: {
-        kind: 'det_lead', probeClass: 'xss_context', endpoint: '/api/low', method: 'GET',
-        exchangeId: 'ex-low', reason: 'single anomaly', anomalies: [{ type: 'reflection' }],
-      },
-    },
-    {
-      id: 'fact-high', kind: 'note', origin, summary: 'high signal',
-      data: {
-        kind: 'det_lead', probeClass: 'authz_matrix', endpoint: '/api/high', method: 'GET', param: 'id',
-        exchangeId: 'ex-high', reason: 'two anomalies plus canary', canaryId: 'canary-1',
-        anomalies: [{ type: 'unauthorized_access' }, { type: 'canary_triggered' }],
-      },
-    },
-  ]
-
-  test('det_lead derivation ranks anomaly/canary signal and caps the summary', () => {
-    const leads = detLeadsFromParentFacts(detLeadFacts)
-    assert.equal(leads.length, 2)
-    assert.equal(leads[0]?.probeClass, 'authz_matrix')
-    assert.equal(leads[0]?.verifyFailureReason, undefined)
-
-    const many = Array.from({ length: 20 }, (_, i) => ({
-      id: `f-${i}`, kind: 'note', origin, summary: 'lead',
-      data: {
-        kind: 'det_lead', probeClass: 'authz_matrix', endpoint: `/api/${i}`, method: 'GET',
-        reason: `lead ${i}`, anomalies: Array.from({ length: i % 4 }, () => ({ type: 'a' })),
-      },
-    }))
-    assert.ok(detLeadsFromParentFacts(many).length <= 10)
-  })
-})
-
 // Consolidated from tests/v7-brief-slice.test.ts.
 describe('white-box brief slice and diminishing-returns precision guard', () => {
   /**

@@ -53,7 +53,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'HARD_MAX_VAULT_ENTRIES',
   'MATRIX_SWEEP_CONFIRM_GRACE_DEFAULTS',
   'MATRIX_SWEEP_CONFIRM_RESERVE_STOP_REASON',
-  'MATRIX_SWEEP_UNBOUND_FALLBACK_DEFAULTS',
   'LLM_TURN_TIMEOUT_BOUNDS',
   'MAX_ECHO_LEAVES',
   'MAX_FK_DEPTH',
@@ -87,7 +86,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'STARTUP_CONCURRENCY_DEFAULTS',
   'STARTUP_CONCURRENCY_ENV_KEYS',
   'STARTUP_CONCURRENCY_HARD_CEILINGS',
-  'SWARM_FAIR_SCHEDULING_BUDGETS',
   'TARGET_LOAD_POLICY_DEFAULTS',
   'TARGET_LOAD_POLICY_ENV_KEYS',
   'TARGET_LOAD_POLICY_HARD_CEILINGS',
@@ -125,7 +123,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'resolveExternalIpRpsCap',
   'resolveLlmTurnTimeoutBudgets',
   'resolveMatrixSweepConfirmReserveMs',
-  'resolveMatrixSweepUnboundFallbackCap',
   // C21 sink-compiler / knowledge physical ceilings
   'NEXT_ACTIONS_PER_CHUNK_MAX',
   'NEXT_ACTIONS_PER_ORIGIN_MAX',
@@ -136,7 +133,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'TEMPLATE_SINK_SCAN_BUDGETS',
   'TEMPLATE_SLICE_HEADER_BUDGETS',
   'APP_KNOWLEDGE_BRIEFING_MAX_CHARS',
-  'OPENAPI_DECLARED_OPERATIONS_MAX',
   // C24 Autorize: Plane-1 vault & harvest navigation ceilings
   'CAPTURED_WIRE_VAULT_MAX_BYTES',
   'AUTORIZE_HARVEST_NAV_BUDGET',
@@ -339,18 +335,6 @@ test('captured-readback ceilings ride the facade unchanged', () => {
     opener: 1,
     entry: 3,
   })
-})
-
-test('swarm fair blueprint/hypothesis scheduling thresholds live in the swarm budgets module and ride the facade', () => {
-  assert.equal(budgets.SWARM_FAIR_SCHEDULING_BUDGETS, swarmBudgets.SWARM_FAIR_SCHEDULING_BUDGETS)
-  assert.ok(Object.isFrozen(budgets.SWARM_FAIR_SCHEDULING_BUDGETS))
-  assert.deepEqual(budgets.SWARM_FAIR_SCHEDULING_BUDGETS, {
-    maxConsecutiveBlueprintPreempts: 1,
-    highPriorityHypMinSpt: 14,
-    liveBoundHypMinSpt: 8,
-  })
-  for (const v of Object.values(budgets.SWARM_FAIR_SCHEDULING_BUDGETS))
-    assert.ok(Number.isSafeInteger(v) && v > 0)
 })
 
 test('witness replay recovery + RSC Flight projection ceilings live in the witness budgets module and ride the facade', () => {

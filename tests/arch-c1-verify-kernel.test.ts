@@ -24,16 +24,9 @@ import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-al
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
-function loc(relPath: string): number {
-  return readFileSync(join(REPO_ROOT, relPath), 'utf8').split('\n').length
-}
-
 // LOC ceilings for agent-session.ts are owned by the size ratchet (scripts/size-baseline.json,
 // enforced at merge); this suite only pins the structural prompt-builder ownership split.
 test('C1.1: agent-prompts.ts owns prompt builders and agent-session.ts does not duplicate them', () => {
-  const promptsLoc = loc(resolveCanonicalPath('src/server/agent-prompts.ts', loadRepoMoveLedger(REPO_ROOT)))
-  assert.ok(promptsLoc > 300, `agent-prompts.ts should own the extracted prompt/guidance builders (got ${promptsLoc} LOC)`)
-
   const sessionSource = readFileSync(join(REPO_ROOT, resolveCanonicalPath('src/server/agent-session.ts', loadRepoMoveLedger(REPO_ROOT))), 'utf8')
   const promptsSource = readFileSync(join(REPO_ROOT, resolveCanonicalPath('src/server/agent-prompts.ts', loadRepoMoveLedger(REPO_ROOT))), 'utf8')
 
