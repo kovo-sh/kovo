@@ -6,7 +6,8 @@
  * module is re-exported here unchanged.
  */
 
-import type { AuthAdapterContext, AuthAdapterRegistry, AuthStrategyHost, CredentialAuthRequest } from './spi.ts'
+import type { AuthAdapterContext, AuthAdapterRegistry, AuthStrategyHost, CredentialAuthRequest, ImportedAuthRequest } from './spi.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import type { AuthenticateResult, PersonaAuthStrategyDeps, PersonaSessionPoolOptions, PlaywrightFormBrowserLike } from './persona-auth-types.ts'
 import type { BrowserSessionChromiumLaunchOptions, PlaywrightBrowserLike } from './browser-session-auth.ts'
@@ -15,7 +16,7 @@ import type { BrowserSessionLoginConfig, MintedPersonaSession, PersonaCookieReco
 import type { CustodyVault } from '../custody/spi.ts'
 import type { EgressBoundary } from '../egress/spi.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
-import type { PersonaLoginAdapter } from '../../../domain.ts'
+import { canonicalPersonaLoginAdapter } from '../../../domain.ts'
 import { classifyAuthState, reauthSucceeded } from './session-liveness.ts'
 import type { SessionExpiryResponseInput, SessionExpirySignal } from './session-liveness.ts'
 import type { ScopeEvaluator } from '../../core/scope/spi.ts'
@@ -23,15 +24,15 @@ import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
 import { buildImportedBundle, isOriginInScope, storageStateCookieToRecord } from './persona-auth-cookies.ts'
-import { decodeJwtPayloadObject, isJwtTokenCharCode } from './persona-auth-tokens.ts'
-import { clerkLoginStrategy, oidcLoginStrategy } from './persona-auth-login.ts'
+import { isJwtTokenCharCode } from './persona-auth-tokens.ts'
+import { browserLoginStrategy } from './persona-auth-login.ts'
 import { collectRunModifiedPaths } from './run-modified-paths.ts'
-import { browserSessionLoginStrategy, formLoginStrategy } from './persona-auth-browser.ts'
+import { browserSessionLoginStrategy } from './persona-auth-browser.ts'
 import { PersonaAuthManagerBase } from './persona-auth-manager-base.ts'
 import { jsonLoginStrategy } from './persona-auth-json.ts'
-import { clerkClientCookieLoginStrategy } from './persona-auth-clerk-client.ts'
-import { inspectProviderTargetOrigin, isHostedSupabaseHost, isSupabaseCredentialHost, supabaseLoginStrategy } from './persona-auth-supabase.ts'
-import type { ProviderDiscoveryHost } from './persona-auth-supabase.ts'
+import { importedLoginStrategy } from './persona-auth-imported.ts'
+import { custodyTelemetrySnapshot } from './observed-custody-manifest.ts'
+import type { CustodyTelemetryCounts } from './observed-custody-manifest.ts'
 
 export {
   PersonaAuthError,
@@ -47,12 +48,10 @@ export {
   type PersonaSessionRegistration,
   type PlaywrightFormBrowserLike,
 } from './persona-auth-types.ts'
-export { decodeClerkPublishableKey, generateTotp, normalizeTotpSeed } from './persona-auth-tokens.ts'
+export { generateTotp, normalizeTotpSeed } from './persona-auth-tokens.ts'
 export { isHostInScope, isOriginInScope } from './persona-auth-cookies.ts'
 export { PersonaSessionCloneImpl, PersonaSessionPool, personaPoolKey } from './persona-auth-pool.ts'
-export { isClerkCredentialHost } from './persona-auth-login.ts'
 export { buildFormChromiumLaunchOptions, formChromiumLaunchArgs, launchDefaultChromium } from './persona-auth-browser.ts'
-export { isHostedSupabaseHost, isSupabaseCredentialHost }
 export { cookieRecordsFromHeader } from './persona-cookie-jar.ts'
 export {
   formatChromiumSandboxError,
@@ -94,10 +93,8 @@ export interface PersonaAuthManagerOptions {
   scopeEvaluator?: ScopeEvaluator
 }
 
-const DEFAULT_CLERK_REFRESH_SEC = 35
-
 function mfaAbortMessage(email: string): string {
-  return `Authentication aborted: Multi-factor authentication (MFA / second factor) is required for ${email}. Kovo cannot bypass MFA — use a Clerk __client cookie (auto-refresh), a Session Cookie / Bearer persona, or a test account without MFA.`
+  return `Authentication aborted: Multi-factor authentication (MFA / second factor) is required for ${email}. Kovo cannot bypass MFA — capture a browser session, import a cookie/token (imported adapter), or use a test account without MFA.`
 }
 
 /** Import a Playwright `storageState` object (passkey / hardware-MFA apps). */
@@ -187,7 +184,7 @@ export function importHar(input: unknown, allowlist: readonly string[]): { sessi
   return buildImportedBundle({ cookies, headersByOrigin, storageByOrigin: new Map(), allowlist })
 }
 
-const MAX_SUPABASE_SCAN_CHARS = 256 * 1024
+const MAX_JWT_SCAN_CHARS = 256 * 1024
 const MAX_LINEAR_JWT_LENGTH = 4_096
 
 /**
@@ -199,7 +196,7 @@ export function scanJwtCandidatesLinear(
   text: string,
   options: { maxInputChars?: number; maxTokenChars?: number; maxCandidates?: number } = {},
 ): string[] {
-  const limit = Math.min(text.length, Math.max(0, options.maxInputChars ?? MAX_SUPABASE_SCAN_CHARS))
+  const limit = Math.min(text.length, Math.max(0, options.maxInputChars ?? MAX_JWT_SCAN_CHARS))
   const maxTokenChars = Math.max(64, options.maxTokenChars ?? MAX_LINEAR_JWT_LENGTH)
   const maxCandidates = Math.max(1, options.maxCandidates ?? 24)
   const out: string[] = []
@@ -235,134 +232,6 @@ export function scanJwtCandidatesLinear(
   return out
 }
 
-export function extractSupabaseConfigFromText(
-  text: string,
-  allowlist: readonly string[],
-  operatorLoginUrl?: string,
-): { supabaseOrigin: string | null; supabaseAnonKey: string | null } {
-  const boundedText = text.length > MAX_SUPABASE_SCAN_CHARS ? text.slice(0, MAX_SUPABASE_SCAN_CHARS) : text
-  let supabaseOrigin: string | null = null
-  let supabaseAnonKey: string | null = null
-
-  const acceptOrigin = (candidate: string): string | null => {
-    try {
-      const parsed = new URL(candidate.trim())
-      if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.username || parsed.password) return null
-      if (isSupabaseCredentialHost(parsed.origin, allowlist, operatorLoginUrl)) return parsed.origin
-      return null
-    } catch {
-      return null
-    }
-  }
-
-  // 1. Hosted Supabase URLs embedded in HTML/JS — ONLY accepted when explicitly allowlisted
-  //    or matching the operator-configured `loginUrl` origin (R2-H-3).
-  let hostedChecked = 0
-  for (const hostedMatch of boundedText.matchAll(/https:\/\/([a-z0-9][a-z0-9-]{1,62}\.supabase\.(?:co|in|net))\b/gi)) {
-    if (++hostedChecked > 24) break
-    if (hostedMatch[1]) {
-      const accepted = acceptOrigin(`https://${hostedMatch[1].toLowerCase()}`)
-      if (accepted) {
-        supabaseOrigin = accepted
-        break
-      }
-    }
-  }
-
-  // 2. Named Supabase URL config keys or data attributes (supports self-hosted / allowlisted origins too)
-  if (!supabaseOrigin) {
-    const namedUrlPatterns = [
-      /(?:NEXT_PUBLIC_SUPABASE_URL|VITE_SUPABASE_URL|PUBLIC_SUPABASE_URL|REACT_APP_SUPABASE_URL|NUXT_PUBLIC_SUPABASE_URL|SUPABASE_URL|supabaseUrl|supabase_url)\s*[:=]\s*["'`](https?:\/\/[^"'`\s]{1,1024})["'`]/gi,
-      /data-supabase-url=["'](https?:\/\/[^"'\s]{1,1024})["']/gi,
-      /["'`](https?:\/\/[^"'`\s]{1,1024}?)\/auth\/v1\b/gi,
-    ]
-    for (const pattern of namedUrlPatterns) {
-      let checked = 0
-      for (const match of boundedText.matchAll(pattern)) {
-        if (++checked > 16) break
-        if (match[1]) {
-          const accepted = acceptOrigin(match[1])
-          if (accepted) {
-            supabaseOrigin = accepted
-            break
-          }
-        }
-      }
-      if (supabaseOrigin) break
-    }
-  }
-
-  // 3. Modern Supabase publishable key (`sb_publishable_...`)
-  const publishableMatch = /\b(sb_publishable_[A-Za-z0-9_-]{16,512})\b/.exec(boundedText)
-  if (publishableMatch?.[1]) {
-    supabaseAnonKey = publishableMatch[1]
-  }
-
-  const isAuthorizedAnonJwt = (candidate: string): { ok: boolean; refOrigin: string | null } => {
-    const payload = decodeJwtPayloadObject(candidate)
-    if (!payload) return { ok: false, refOrigin: null }
-    if (payload.role === 'service_role') return { ok: false, refOrigin: null }
-    const ref = typeof payload.ref === 'string' ? payload.ref.trim().toLowerCase() : ''
-    const refOrigin = /^[a-z0-9][a-z0-9-]{3,62}$/.test(ref) ? acceptOrigin(`https://${ref}.supabase.co`) : null
-    if (ref && !refOrigin) {
-      // Do not adopt an anon JWT bound to a hosted Supabase project outside allowlist / operator loginUrl
-      // unless we already resolved an authorized self-hosted Supabase origin.
-      const hasSelfHostedOrigin = supabaseOrigin !== null && !isHostedSupabaseHost(supabaseOrigin)
-      if (!hasSelfHostedOrigin) return { ok: false, refOrigin: null }
-    }
-    return { ok: true, refOrigin }
-  }
-
-  // 4. Named Supabase anon/publishable key config entries or data attributes
-  if (!supabaseAnonKey) {
-    const namedKeyPatterns = [
-      /(?:NEXT_PUBLIC_SUPABASE_ANON_KEY|NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY|VITE_SUPABASE_ANON_KEY|VITE_SUPABASE_PUBLISHABLE_KEY|PUBLIC_SUPABASE_ANON_KEY|REACT_APP_SUPABASE_ANON_KEY|NUXT_PUBLIC_SUPABASE_ANON_KEY|SUPABASE_ANON_KEY|SUPABASE_PUBLISHABLE_KEY|supabaseAnonKey|supabaseKey|supabase_anon_key|anonKey)\s*[:=]\s*["'`]([A-Za-z0-9._-]{16,2048})["'`]/gi,
-      /data-supabase-(?:anon-key|publishable-key|key)=["']([A-Za-z0-9._-]{16,2048})["']/gi,
-    ]
-    for (const pattern of namedKeyPatterns) {
-      let checked = 0
-      for (const match of boundedText.matchAll(pattern)) {
-        if (++checked > 16) break
-        if (match[1]) {
-          const candidate = match[1].trim()
-          // Never accidentally adopt a service_role JWT or an unauthorized foreign project's JWT.
-          if (candidate.startsWith('eyJ')) {
-            const verdict = isAuthorizedAnonJwt(candidate)
-            if (!verdict.ok) continue
-            if (!supabaseOrigin && verdict.refOrigin) supabaseOrigin = verdict.refOrigin
-          }
-          supabaseAnonKey = candidate
-          break
-        }
-      }
-      if (supabaseAnonKey) break
-    }
-  }
-
-  // 5. Classic Supabase anon JWTs (`role === 'anon'`), scanned strictly in O(N) linear time (R2-H-23).
-  if (!supabaseAnonKey || !supabaseOrigin) {
-    const candidates = scanJwtCandidatesLinear(boundedText, { maxInputChars: MAX_SUPABASE_SCAN_CHARS, maxCandidates: 24 })
-    for (const token of candidates) {
-      const payload = decodeJwtPayloadObject(token)
-      if (!payload) continue
-      if (payload.role !== 'anon') continue
-      const iss = typeof payload.iss === 'string' ? payload.iss.toLowerCase() : ''
-      const ref = typeof payload.ref === 'string' ? payload.ref.trim().toLowerCase() : ''
-      if (iss === 'supabase' || iss.includes('supabase') || /^[a-z0-9-]{8,63}$/.test(ref)) {
-        const verdict = isAuthorizedAnonJwt(token)
-        if (!verdict.ok) continue
-        if (!supabaseAnonKey) supabaseAnonKey = token
-        if (!supabaseOrigin && verdict.refOrigin) {
-          supabaseOrigin = verdict.refOrigin
-        }
-        break
-      }
-    }
-  }
-
-  return { supabaseOrigin, supabaseAnonKey }
-}
-
 export { fingerprintLoginShell } from './session-liveness.ts'
 export { reauthSucceeded }
 export type { ReauthOutcome, SessionExpiryReason, SessionExpiryResponseInput, SessionExpirySignal } from './session-liveness.ts'
@@ -377,22 +246,43 @@ export function detectSessionExpiry(input: SessionExpiryResponseInput): SessionE
   return { expired: true, reason, ...(redirectTarget !== undefined ? { redirectTarget } : {}) }
 }
 
+const LOGIN_ADAPTER_LABELS: Readonly<Record<AuthenticateResult['adapterUsed'], string>> = Object.freeze({
+  browser_session: 'Browser Session',
+  json: 'JSON API',
+  imported: 'Imported Cookie/Token',
+  import: 'Imported Session State',
+})
+
+/** Operator-facing adapter label plus the custody telemetry this authentication produced (counter deltas). */
+export function describeLoginAdapter(
+  adapterUsed: AuthenticateResult['adapterUsed'],
+  before: CustodyTelemetryCounts,
+  after: CustodyTelemetryCounts,
+): string {
+  const enforced = after.custodyManifestEnforced - before.custodyManifestEnforced
+  const denied = after.custodyManifestDenied - before.custodyManifestDenied
+  const scheduled = after.expRefreshScheduled - before.expRefreshScheduled
+  const custody = [
+    ...(enforced > 0 ? [`custody manifest enforced ${enforced}× (${denied} denied)`] : []),
+    ...(scheduled > 0 ? ['JWT exp refresh scheduled'] : []),
+  ]
+  return custody.length ? `${LOGIN_ADAPTER_LABELS[adapterUsed]} · ${custody.join(', ')}` : LOGIN_ADAPTER_LABELS[adapterUsed]
+}
+
 /** Arguments of an extracted login strategy after its injected `PersonaAuthStrategyDeps`. */
 type StrategyArgs<F> = F extends (deps: PersonaAuthStrategyDeps, ...args: infer A) => unknown ? A : never
-/** Arguments of an extracted strategy after its deps and a facade-owned host input. */
-type HostedStrategyArgs<F> = F extends (deps: PersonaAuthStrategyDeps, host: never, ...args: infer A) => unknown ? A : never
-
-/** Clerk `__client` lookup failure text that marks the captured cookie itself as invalid. */
-const CLERK_CLIENT_REJECTION_RE = /client|session|cookie|unauthorized|expired/i
-const PROVIDER_DISCOVERY: ProviderDiscoveryHost = Object.freeze({ extractSupabaseConfigFromText, maxScanChars: MAX_SUPABASE_SCAN_CHARS })
 
 export class PersonaAuthManager extends PersonaAuthManagerBase {
   constructor(options: PersonaAuthManagerOptions = {}) {
-    super(options, DEFAULT_CLERK_REFRESH_SEC, mfaAbortMessage)
+    super(options, mfaAbortMessage)
   }
 
-  protected async inspectTargetOrigin(...args: HostedStrategyArgs<typeof inspectProviderTargetOrigin>) {
-    return await inspectProviderTargetOrigin(this.strategyDeps, PROVIDER_DISCOVERY, ...args)
+  /**
+   * SE-42-08 live custody telemetry: `auth.custody_manifest.enforced` (unattended-refresh minter decisions) and
+   * `auth.exp_refresh.scheduled` (JWT `exp` refresh points) counted by the default custody event sink.
+   */
+  custodyTelemetry(): CustodyTelemetryCounts {
+    return custodyTelemetrySnapshot()
   }
 
   /** Import operator-captured session state (Playwright storageState or HAR) for MFA-hardened apps. */
@@ -461,71 +351,42 @@ export class PersonaAuthManager extends PersonaAuthManagerBase {
       throw new PersonaAuthError('AUTH_FAILED', `Persona "${persona.handle}" has no allowlisted origin configured.`)
     }
 
+    const adapterId = canonicalPersonaLoginAdapter(config.adapter)
+    const adapter = adapterId ? this.authAdapters.get(adapterId) : undefined
+    if (!adapterId || !adapter) {
+      throw new PersonaAuthError('UNSUPPORTED_ADAPTER', `No auth adapter is registered for "${String(config.adapter)}".`)
+    }
     const adapterContext = this.authAdapterContext(storage, projectId, runId)
-    if (isBrowserSessionConfig(config as { adapter?: string })) {
-      const browserAdapter = this.authAdapters.get('browser_session')
-      if (browserAdapter?.requestKind !== 'browser_session') throw new PersonaAuthError('UNSUPPORTED_ADAPTER', 'No browser_session auth adapter is registered.')
-      const browserCfg = config as unknown as BrowserSessionLoginConfig
-      return await browserAdapter.authenticate({ kind: 'browser_session', persona, config: browserCfg, defaultTargetOrigin, signal, tenantId, runId, persist }, adapterContext)
-    }
-
     const targetOrigin = defaultTargetOrigin
-    const { email, password } = this.custody.readLoginCredentials(persona.secretPath, { allowEmptyEmail: config.adapter === 'clerk_client' })
-
-    let adapter: Exclude<PersonaLoginAdapter, 'auto'> | 'oidc'
-    let detectedClerkFapiOrigin: string | null = null
-    let detectedSupabase: { origin: string | null; apiKey: string | null } | undefined
-    const crossOriginAuthUrl = (() => {
-      if (!config.loginUrl) return false
-      try {
-        const loginOrigin = new URL(config.loginUrl).origin
-        return loginOrigin !== targetOrigin && isOriginInScope(loginOrigin, persona.originAllowlist)
-      } catch { return false }
-    })()
-
-    if ((config.adapter as string) === 'oidc') {
-      adapter = 'oidc'
-    } else if (config.adapter === 'auto') {
-      const inspected = await this.inspectTargetOrigin(targetOrigin, persona.originAllowlist, signal, config.loginUrl, tenantId)
-      if (config.loginUrl && (/\/auth\/v1\/token\b/i.test(config.loginUrl) || isHostedSupabaseHost(config.loginUrl))) {
-        adapter = 'supabase'
-        detectedSupabase = { origin: inspected.supabaseOrigin, apiKey: inspected.supabaseAnonKey }
-      } else if (crossOriginAuthUrl) {
-        adapter = 'oidc'
-      } else if (inspected.hasClerk) {
-        adapter = 'clerk'
-        detectedClerkFapiOrigin = inspected.clerkFapiOrigin
-      } else if (inspected.hasSupabase) {
-        adapter = 'supabase'
-        detectedSupabase = { origin: inspected.supabaseOrigin, apiKey: inspected.supabaseAnonKey }
-      } else if (config.loginUrl && /\/api\//i.test(config.loginUrl)) {
-        adapter = 'json'
-      } else if (/data-kovo-sso|authorize\?client_id|\/oauth2\/|\/oidc\/|single sign-on/i.test(inspected.html)) {
-        adapter = 'oidc'
-      } else {
-        adapter = 'form'
-      }
-    } else {
-      adapter = config.adapter
+    const secretPath = persona.secretPath
+    const credentialRequest = (): CredentialAuthRequest => {
+      const { email, password } = this.custody.readLoginCredentials(secretPath)
+      return { kind: 'credential', persona, config, email, password, targetOrigin, signal, tenantId, persist }
     }
-
-    const credentialAdapter = this.authAdapters.get(adapter)
-    if (credentialAdapter?.requestKind !== 'credential') {
-      throw new PersonaAuthError('UNSUPPORTED_ADAPTER', `No credential auth adapter is registered for "${adapter}".`)
+    switch (adapter.requestKind) {
+      case 'browser_session':
+        return isBrowserSessionConfig(config)
+          ? await adapter.authenticate(
+            { kind: 'browser_session', persona, config, defaultTargetOrigin, signal, tenantId, runId, persist },
+            adapterContext,
+          )
+          : await adapter.authenticate(credentialRequest(), adapterContext)
+      case 'credential':
+        return await adapter.authenticate(credentialRequest(), adapterContext)
+      case 'imported':
+        return await adapter.authenticate({ kind: 'imported', persona, config, targetOrigin, signal, tenantId, persist }, adapterContext)
+      default:
+        return assertNever(adapter, 'Unhandled auth adapter request kind')
     }
-    const request: CredentialAuthRequest = { kind: 'credential', persona, config, email, password, targetOrigin, signal, tenantId, persist, detectedClerkFapiOrigin, detectedSupabase }
-    return await credentialAdapter.authenticate(request, adapterContext)
   }
 
   /** Per-call adapter context: built-in strategy primitives bound to this manager + boundary SPIs. */
   private authAdapterContext(storage: Store, projectId: string, runId?: string): AuthAdapterContext {
     const host: AuthStrategyHost = {
-      authenticateForm: r => this.authenticateForm(r.persona, r.config, r.email, r.password, r.targetOrigin, r.signal, r.tenantId, r.persist),
+      authenticateBrowserLogin: r =>
+        this.authenticateBrowserLogin(r.persona, r.config, r.email, r.password, r.targetOrigin, r.signal, r.tenantId, r.persist),
       authenticateJson: r => this.authenticateJson(r.persona, r.config, r.email, r.password, r.targetOrigin, r.signal, r.tenantId, r.persist, runId),
-      authenticateOidc: r => this.authenticateOidc(r.persona, r.config, r.email, r.password, r.targetOrigin, r.signal, r.tenantId, r.persist),
-      authenticateClerk: r => this.authenticateClerk(r.persona, r.config, r.email, r.password, r.targetOrigin, r.detectedClerkFapiOrigin, r.signal, r.tenantId, r.persist),
-      authenticateClerkClientCookie: r => this.authenticateClerkClientCookie(r.persona, r.config, r.password, r.targetOrigin, r.signal, r.tenantId, r.persist),
-      authenticateSupabase: r => this.authenticateSupabase(r.persona, r.config, r.email, r.password, r.targetOrigin, r.detectedSupabase, r.signal, r.tenantId, r.persist, runId),
+      authenticateImported: r => this.authenticateImported(storage, projectId, r),
       authenticateBrowserSession: (r, targetOrigin) => this.authenticateBrowserSession(storage, projectId, r.persona, r.config, targetOrigin, r.signal, r.tenantId, r.runId, r.persist),
     }
     return Object.freeze({ host: Object.freeze(host), egress: this.egress, custody: this.custody, scope: this.scope })
@@ -593,29 +454,29 @@ export class PersonaAuthManager extends PersonaAuthManagerBase {
     return await browserSessionLoginStrategy(this.strategyDeps, ...args)
   }
 
-  private async authenticateClerkClientCookie(
-    ...args: HostedStrategyArgs<typeof clerkClientCookieLoginStrategy>
-  ): Promise<AuthenticateResult> {
-    return await clerkClientCookieLoginStrategy(this.strategyDeps, CLERK_CLIENT_REJECTION_RE, ...args)
-  }
-
-  private async authenticateClerk(...args: StrategyArgs<typeof clerkLoginStrategy>): Promise<AuthenticateResult> {
-    return await clerkLoginStrategy(this.strategyDeps, ...args)
-  }
-
-  private async authenticateSupabase(...args: HostedStrategyArgs<typeof supabaseLoginStrategy>): Promise<AuthenticateResult> {
-    return await supabaseLoginStrategy(this.strategyDeps, PROVIDER_DISCOVERY, ...args)
-  }
-
   private async authenticateJson(...args: StrategyArgs<typeof jsonLoginStrategy>): Promise<AuthenticateResult> {
     return await jsonLoginStrategy(this.strategyDeps, ...args)
   }
 
-  private async authenticateOidc(...args: StrategyArgs<typeof oidcLoginStrategy>): Promise<AuthenticateResult> {
-    return await oidcLoginStrategy(this.strategyDeps, ...args)
+  private async authenticateBrowserLogin(...args: StrategyArgs<typeof browserLoginStrategy>): Promise<AuthenticateResult> {
+    return await browserLoginStrategy(this.strategyDeps, ...args)
   }
 
-  private async authenticateForm(...args: StrategyArgs<typeof formLoginStrategy>): Promise<AuthenticateResult> {
-    return await formLoginStrategy(this.strategyDeps, ...args)
+  /** `imported` custody: each (re)mint re-reads the persona credential file, so an operator re-import is picked up. */
+  /**
+   * `imported` custody: each (re)mint re-resolves the persona, so an operator re-import (which writes a new
+   * credential file and deletes the old one) is picked up by the very next refresh.
+   */
+  private async authenticateImported(storage: Store, projectId: string, request: ImportedAuthRequest): Promise<AuthenticateResult> {
+    const { persona, config, targetOrigin, signal, tenantId, persist } = request
+    const readCustody = () => {
+      const current = [...this.custody.resolvePersonas(storage, projectId, [persona.id]).values()][0]
+      if (!current?.secretPath) {
+        throw new PersonaAuthError('AUTH_FAILED', `Persona "${persona.handle}" has no imported credential file.`)
+      }
+      const secret = this.custody.readLoginCredentials(current.secretPath, { allowEmptyEmail: true }).password
+      return { secret, sessionPath: current.sessionPath }
+    }
+    return await importedLoginStrategy(this.strategyDeps, persona, config, readCustody, targetOrigin, signal, tenantId, persist)
   }
 }

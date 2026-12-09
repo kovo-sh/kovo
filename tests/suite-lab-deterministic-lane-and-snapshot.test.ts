@@ -37,7 +37,6 @@ import {
   classifyAddress,
   createPinnedLookup,
   formChromiumLaunchArgs,
-  isClerkCredentialHost,
   isHostInScope,
   launchDefaultChromium,
   PersonaAuthError,
@@ -1272,7 +1271,7 @@ describe('credential scope and form-login guards', () => {
     overrides: {
       handle: string
       originAllowlist: string[]
-      adapter: 'json' | 'form' | 'clerk'
+      adapter: 'json' | 'browser_session'
       loginUrl?: string
       email?: string
       environment?: 'public' | 'local-lab'
@@ -1328,6 +1327,26 @@ describe('credential scope and form-login guards', () => {
     }
   }
 
+  // Single-page login form: credential inputs + submit render until the submit click; there is no OTP step.
+  function singlePageLoginLocator(): (selector: string) => {
+    count(): Promise<number>
+    first(): unknown
+    fill(): Promise<void>
+    click(): Promise<void>
+  } {
+    let submitted = false
+    return selector => {
+      const present = () => !/one-time-code/.test(selector) && !(submitted && /type="password"/.test(selector))
+      const loc = {
+        count: async () => (present() ? 1 : 0),
+        first: () => loc,
+        fill: async () => undefined,
+        click: async () => { submitted = true },
+      }
+      return loc
+    }
+  }
+
   function makeFormBrowser(options: {
     requestUrl?: string
     resourceType?: string
@@ -1372,12 +1391,7 @@ describe('credential scope and form-login guards', () => {
       url: () => `${targetOrigin}/login`,
       frames: () => [{ url: () => `${targetOrigin}/login` }],
       evaluate: async () => ({ captcha: false, mfa: false }),
-      locator: () => ({
-        count: async () => 1,
-        first() { return this },
-        fill: async () => undefined,
-        click: async () => undefined,
-      }),
+      locator: singlePageLoginLocator(),
       close: async () => undefined,
     }
 
@@ -1441,13 +1455,6 @@ describe('credential scope and form-login guards', () => {
     assert.equal(registrableDomain('www.ck'), 'www.ck', '!www.ck is an exception rule')
     assert.equal(registrableDomain('city.kawasaki.jp'), 'city.kawasaki.jp', '!city.kawasaki.jp is an exception rule')
 
-    // Clerk/IdP credential hosts must be named exactly (or be the derived clerk.<apex>).
-    assert.equal(isClerkCredentialHost('https://clerk.example.com', ['https://app.example.com']), true)
-    assert.equal(isClerkCredentialHost('https://login.example.com', ['https://app.example.com']), false)
-    assert.equal(isClerkCredentialHost('https://auth.example.com', ['https://app.example.com']), false)
-    // An operator-named URL authorizes exactly that host, not an arbitrary sibling.
-    assert.equal(isClerkCredentialHost('https://auth.other.example', ['https://app.example.com'], 'https://login.example.com'), false)
-    assert.equal(isClerkCredentialHost('https://login.example.com', ['https://app.example.com'], 'https://login.example.com'), true)
   })
 
   test('credential targets on shared suffixes are refused before any request', async t => {
@@ -1498,7 +1505,7 @@ describe('credential scope and form-login guards', () => {
     assert.equal(result.headerType, 'bearer')
   })
 
-  test('form loginUrl outside the allowlist or on plain HTTP is refused before launch', async t => {
+  test('browser loginUrl outside the allowlist or on plain HTTP is refused before launch', async t => {
     const storage = makeStorage(t)
     let launches = 0
     const manager = new PersonaAuthManager({
@@ -1509,7 +1516,7 @@ describe('credential scope and form-login guards', () => {
     const outOfScope = createPersona(storage, {
       handle: 'form_out_of_scope',
       originAllowlist: [targetOrigin],
-      adapter: 'form',
+      adapter: 'browser_session',
       loginUrl: 'https://login.attacker.example/login',
     })
     await assert.rejects(
@@ -1520,7 +1527,7 @@ describe('credential scope and form-login guards', () => {
     const plaintext = createPersona(storage, {
       handle: 'form_plaintext',
       originAllowlist: [targetOrigin],
-      adapter: 'form',
+      adapter: 'browser_session',
       loginUrl: `http://${new URL(targetOrigin).hostname}/login`,
     })
     await assert.rejects(
@@ -1531,7 +1538,7 @@ describe('credential scope and form-login guards', () => {
     assert.equal(launches, 0, 'No browser may start for a refused login URL')
   })
 
-  test('form login on an explicitly allowlisted loopback origin still works', async t => {
+  test('browser login on an explicitly allowlisted loopback origin still works', async t => {
     const storage = makeStorage(t)
     const loopbackOrigin = 'http://127.0.0.1:43871'
     const fake = makeFormBrowser({ requestUrl: `${loopbackOrigin}/login` })
@@ -1539,12 +1546,12 @@ describe('credential scope and form-login guards', () => {
     const { projectId, persona } = createPersona(storage, {
       handle: 'form_loopback',
       originAllowlist: [loopbackOrigin],
-      adapter: 'form',
+      adapter: 'browser_session',
       loginUrl: `${loopbackOrigin}/login`,
       environment: 'local-lab',
     })
     const result = await manager.authenticatePersona(storage, projectId, persona.id)
-    assert.equal(result.adapterUsed, 'form')
+    assert.equal(result.adapterUsed, 'browser_session')
     assert.equal(result.headerType, 'cookie')
     assert.deepEqual(fake.routeDecisions, ['continued'])
     assert.equal(classifyAddress('localhost'), 'loopback')
@@ -1631,7 +1638,7 @@ describe('credential scope and form-login guards', () => {
     assert.equal(classifyAddress('localhost'), 'loopback')
   })
 
-  test('form browser is sandboxed, blocks service workers, and pins resolved hosts', async t => {
+  test('login browser is sandboxed, blocks service workers, and pins resolved hosts', async t => {
     const storage = makeStorage(t)
     let contextOptions: Record<string, unknown> = {}
     let launchOptions: PlaywrightChromiumLaunchOptions | undefined
@@ -1655,7 +1662,7 @@ describe('credential scope and form-login guards', () => {
     const { projectId, persona } = createPersona(storage, {
       handle: 'form_pinned',
       originAllowlist: [targetOrigin],
-      adapter: 'form',
+      adapter: 'browser_session',
       loginUrl: `${targetOrigin}/login`,
     })
     await manager.authenticatePersona(storage, projectId, persona.id)
@@ -1673,7 +1680,7 @@ describe('credential scope and form-login guards', () => {
     assert.equal(launchOptions.args.includes('--no-sandbox'), false, 'Sandbox must stay enabled by default')
   })
 
-  test('form browser blocks service workers, unknown DNS, rebound pins, and non-http schemes', async t => {
+  test('login browser blocks service workers, unknown DNS, rebound pins, and non-http schemes', async t => {
     const storage = makeStorage(t)
     const runRoute = async (
       requestUrl: string,
@@ -1685,7 +1692,7 @@ describe('credential scope and form-login guards', () => {
       const { projectId, persona } = createPersona(storage, {
         handle: `form_route_${randomUUID().slice(0, 8)}`,
         originAllowlist: [targetOrigin],
-        adapter: 'form',
+        adapter: 'browser_session',
         loginUrl: `${targetOrigin}/login`,
       })
       await manager.authenticatePersona(storage, projectId, persona.id)
@@ -1722,7 +1729,7 @@ describe('credential scope and form-login guards', () => {
     assert.deepEqual(rebound, ['aborted'], 'A host that rebinds after launch must be refused')
   })
 
-  test('form browser WebSocket guard closes off-scope sockets and fails closed without routeWebSocket', async t => {
+  test('login browser WebSocket guard closes off-scope sockets and fails closed without routeWebSocket', async t => {
     const storage = makeStorage(t)
     let wsHandler: ((ws: {
       url(): string
@@ -1742,7 +1749,7 @@ describe('credential scope and form-login guards', () => {
         url: () => `${targetOrigin}/login`,
         frames: () => [{ url: () => `${targetOrigin}/login` }],
         evaluate: async () => ({ captcha: false, mfa: false }),
-        locator: () => ({ count: async () => 1, first() { return this }, fill: async () => undefined, click: async () => undefined }),
+        locator: singlePageLoginLocator(),
         close: async () => undefined,
       }),
       cookies: async () => [{ name: 'sid', value: 'sec2_ws_cookie_1234567890', domain: 'app.example.com' }],
@@ -1755,7 +1762,7 @@ describe('credential scope and form-login guards', () => {
     const { projectId, persona } = createPersona(storage, {
       handle: 'form_ws',
       originAllowlist: [targetOrigin],
-      adapter: 'form',
+      adapter: 'browser_session',
       loginUrl: `${targetOrigin}/login`,
     })
     await manager.authenticatePersona(storage, projectId, persona.id)
@@ -1777,7 +1784,7 @@ describe('credential scope and form-login guards', () => {
     const second = createPersona(storage, {
       handle: 'form_ws_fallback',
       originAllowlist: [targetOrigin],
-      adapter: 'form',
+      adapter: 'browser_session',
       loginUrl: `${targetOrigin}/login`,
     })
     await fallbackManager.authenticatePersona(storage, second.projectId, second.persona.id)

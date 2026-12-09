@@ -1,4 +1,4 @@
-// @fixes R2-09, R2-H-3, R2-H-23, H-2, H-23
+// @fixes R2-09, R2-H-23, H-2, H-23
 /**
  * Group suite: bounded scoped approval leases and persona auth session hardening.
  *
@@ -31,8 +31,6 @@ import {
 } from '../src/domain.ts'
 import {
   detectSessionExpiry,
-  extractSupabaseConfigFromText,
-  isSupabaseCredentialHost,
   PersonaAuthError,
   PersonaAuthManager,
   PersonaSessionPool,
@@ -822,141 +820,10 @@ describe('WS-9 persona auth sessions, kill switch, and single-flight refresh (fo
   }
 
   // ---------------------------------------------------------------------------
-  // 1. R2-H-3: Supabase auto-discovery never trusts HTML/JS-injected origins
-  // ---------------------------------------------------------------------------
-
-  test('R2-H-3: Supabase credential routing refuses attacker HTML/JS origins and only trusts loginUrl or originAllowlist', async t => {
-    const attackerOrigin = 'https://attackerproj99.supabase.co'
-    const allowedOrigin = 'https://legitproj1234.supabase.co'
-    const operatorOrigin = 'https://operatorproj55.supabase.co'
-
-    // Deprecated 4th argument is ignored: discovered origins are NEVER self-authorizing.
-    assert.equal(isSupabaseCredentialHost(attackerOrigin, [APP_ORIGIN], undefined, attackerOrigin), false)
-    assert.equal(isSupabaseCredentialHost(attackerOrigin, [APP_ORIGIN]), false)
-    assert.equal(isSupabaseCredentialHost('https://evil.example', [APP_ORIGIN], 'https://evil.example'), false)
-
-    // Explicitly allowlisted or operator-configured hosted Supabase origin IS accepted.
-    assert.equal(isSupabaseCredentialHost(allowedOrigin, [APP_ORIGIN, allowedOrigin]), true)
-    assert.equal(isSupabaseCredentialHost(operatorOrigin, [APP_ORIGIN], `${operatorOrigin}/auth/v1/token`), true)
-
-    // Attacker-injected storage URL + anon JWT in target HTML must NOT produce supabaseOrigin or supabaseAnonKey.
-    const attackerJwt = makeFakeJwt({ iss: 'supabase', ref: 'attackerproj99', role: 'anon' }, 'att_sig_123456')
-    const legitJwt = makeFakeJwt({ iss: 'supabase', ref: 'legitproj1234', role: 'anon' }, 'legit_sig_123456')
-    const poisonedHtml = `
-    <img src="${attackerOrigin}/storage/v1/object/public/ugc/avatar.png" />
-    <script>window.__UGC={NEXT_PUBLIC_SUPABASE_URL:"${attackerOrigin}",NEXT_PUBLIC_SUPABASE_ANON_KEY:"${attackerJwt}"};</script>
-  `
-    const extractedPoisoned = extractSupabaseConfigFromText(poisonedHtml, [APP_ORIGIN])
-    assert.equal(extractedPoisoned.supabaseOrigin, null)
-    assert.equal(extractedPoisoned.supabaseAnonKey, null)
-
-    // When an allowlisted Supabase origin also appears AFTER an attacker URL, the allowlisted one wins cleanly.
-    const mixedHtml = `${poisonedHtml}\n<script>window.__APP={NEXT_PUBLIC_SUPABASE_URL:"${allowedOrigin}",NEXT_PUBLIC_SUPABASE_ANON_KEY:"${legitJwt}"};</script>`
-    const extractedMixed = extractSupabaseConfigFromText(mixedHtml, [APP_ORIGIN, allowedOrigin])
-    assert.equal(extractedMixed.supabaseOrigin, allowedOrigin)
-    assert.equal(extractedMixed.supabaseAnonKey, legitJwt)
-
-    // End-to-end: auto adapter MUST NEVER POST credentials to attacker-injected Supabase origin.
-    const storage = makeTempStore(t, 'kovo-r2-h3-')
-    const { id: projectId } = storage.createProject({
-      requestId: randomUUID(),
-      name: 'R2-H-3 Supabase Guard',
-      seeds: [APP_ORIGIN],
-      environment: 'public',
-    })
-
-    const autoPersona = createProjectPersona(storage, {
-      requestId: randomUUID(),
-      projectId,
-      handle: 'ugc_victim',
-      roleLabel: 'Member',
-      originAllowlist: [APP_ORIGIN],
-      authKind: 'login',
-      loginConfig: { adapter: 'auto', email: 'victim@northstar.example' },
-      secret: 'VictimSuperSecret!1',
-      canaryMarkers: [],
-    })
-
-    const postedUrls: string[] = []
-    const ks = new GlobalKillSwitch()
-    const mgr = new PersonaAuthManager({
-      killSwitch: ks,
-      resolveHost: async () => ['93.184.216.34'],
-      fetchImpl: async (input, init) => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-        if ((init?.method ?? 'GET').toUpperCase() === 'POST') postedUrls.push(url)
-        if (url === APP_ORIGIN) {
-          return new Response(poisonedHtml, { status: 200, headers: { 'content-type': 'text/html' } })
-        }
-        return new Response('not found', { status: 404 })
-      },
-      launchBrowser: async () => {
-        throw new Error('form_fallback_reached')
-      },
-    })
-    t.after(() => mgr.stopAll())
-
-    // Because poisoned HTML has no authorized Supabase origin, auto adapter does NOT switch to Supabase
-    // and NEVER sends a POST to attackerproj99.supabase.co.
-    await assert.rejects(mgr.authenticatePersona(storage, projectId, autoPersona.id), /form_fallback_reached/)
-    assert.deepEqual(postedUrls, [], 'Credentials must NEVER be POSTed to attacker-injected Supabase origin')
-
-    // Operator-configured loginUrl for hosted Supabase works end-to-end and picks up matching anon key.
-    const opJwt = makeFakeJwt({ iss: 'supabase', ref: 'operatorproj55', role: 'anon' }, 'op_anon_sig_1234')
-    const access1 = makeFakeJwt({ sub: 'op_user', exp: Math.floor(Date.now() / 1000) + 600 }, 'op_acc_sig_1234')
-    const opPersona = createProjectPersona(storage, {
-      requestId: randomUUID(),
-      projectId,
-      handle: 'supa_operator',
-      roleLabel: 'Operator Configured',
-      originAllowlist: [APP_ORIGIN],
-      authKind: 'login',
-      loginConfig: {
-        adapter: 'auto',
-        email: 'op@northstar.example',
-        loginUrl: operatorOrigin,
-      },
-      secret: 'OperatorSecret!2',
-      canaryMarkers: [],
-    })
-
-    const opPosts: Array<{ url: string; apikey: string | null }> = []
-    const opMgr = new PersonaAuthManager({
-      killSwitch: ks,
-      resolveHost: async () => ['93.184.216.34'],
-      fetchImpl: async (input, init) => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-        const h = new Headers(init?.headers)
-        if (url === APP_ORIGIN) {
-          return new Response(
-            `<html><script>window.__ENV={SUPABASE_URL:"${operatorOrigin}",SUPABASE_ANON_KEY:"${opJwt}"}</script></html>`,
-            { status: 200, headers: { 'content-type': 'text/html' } },
-          )
-        }
-        if (url === `${operatorOrigin}/auth/v1/token?grant_type=password`) {
-          opPosts.push({ url, apikey: h.get('apikey') })
-          return new Response(JSON.stringify({ access_token: access1, expires_in: 600 }), {
-            status: 200,
-            headers: { 'content-type': 'application/json' },
-          })
-        }
-        return new Response('unexpected', { status: 404 })
-      },
-    })
-    t.after(() => opMgr.stopAll())
-
-    const opRes = await opMgr.authenticatePersona(storage, projectId, opPersona.id)
-    assert.equal(opRes.adapterUsed, 'supabase')
-    assert.equal(opPosts.length, 1)
-    assert.equal(opPosts[0]!.url, `${operatorOrigin}/auth/v1/token?grant_type=password`)
-    assert.equal(opPosts[0]!.apikey, opJwt)
-  })
-
-  // ---------------------------------------------------------------------------
   // 2. R2-H-23: Linear JWT scanner defeats quadratic ReDoS on 250KB+ inputs
   // ---------------------------------------------------------------------------
 
-  test('R2-H-23: linear JWT scanner and Supabase extractor stay sub-second on 250KB+ adversarial payloads', () => {
+  test('R2-H-23: linear JWT scanner stays sub-second on 250KB+ adversarial payloads and honors its scan cap', () => {
     const hyphenEyjPayload = '-eyJ'.repeat(70_000) // 280 KB: previously caused ~40s quadratic backtracking
     const dottedPayload = 'eyJaaaaaaaaaa.eyJbbbbbbbbbb.'.repeat(10_000) // 280 KB dotted repeats
     const longRunPayload = 'eyJ' + 'a'.repeat(300_000) + '.eyJ' + 'b'.repeat(300_000)
@@ -965,25 +832,17 @@ describe('WS-9 persona auth sessions, kill switch, and single-flight refresh (fo
     assert.deepEqual(scanJwtCandidatesLinear(hyphenEyjPayload), [])
     assert.deepEqual(scanJwtCandidatesLinear(dottedPayload), [])
     assert.deepEqual(scanJwtCandidatesLinear(longRunPayload), [])
-    const r1 = extractSupabaseConfigFromText(hyphenEyjPayload, [APP_ORIGIN])
-    const r2 = extractSupabaseConfigFromText(dottedPayload, [APP_ORIGIN])
     const elapsedMs = performance.now() - t0
 
-    assert.equal(r1.supabaseAnonKey, null)
-    assert.equal(r2.supabaseAnonKey, null)
     assert.ok(elapsedMs < 500, `Expected linear scan < 500ms on adversarial 280KB inputs, took ${elapsedMs.toFixed(1)}ms`)
 
-    // Legitimate anon JWT within cap IS found; JWT placed beyond the 256 KiB scan cap is skipped cleanly.
-    const allowSupa = 'https://linearref99.supabase.co'
-    const validJwt = makeFakeJwt({ iss: 'supabase', ref: 'linearref99', role: 'anon' }, 'linear_sig_123456')
+    // Legitimate JWT within cap IS found; JWT placed beyond the 256 KiB scan cap is skipped cleanly.
+    const validJwt = makeFakeJwt({ iss: 'issuer', sub: 'linear_user', role: 'anon' }, 'linear_sig_123456')
     const withinCap = `const prefix = "${'x'.repeat(20_000)}"; const tok = "${validJwt}";`
-    const found = extractSupabaseConfigFromText(withinCap, [APP_ORIGIN, allowSupa])
-    assert.equal(found.supabaseAnonKey, validJwt)
-    assert.equal(found.supabaseOrigin, allowSupa)
+    assert.deepEqual(scanJwtCandidatesLinear(withinCap), [validJwt])
 
     const beyondCap = `${'x'.repeat(300_000)} "${validJwt}"`
-    const skipped = extractSupabaseConfigFromText(beyondCap, [APP_ORIGIN, allowSupa])
-    assert.equal(skipped.supabaseAnonKey, null)
+    assert.deepEqual(scanJwtCandidatesLinear(beyondCap), [])
   })
 
   // ---------------------------------------------------------------------------
@@ -1094,9 +953,11 @@ describe('WS-9 persona auth sessions, kill switch, and single-flight refresh (fo
       originAllowlist: [APP_ORIGIN],
       authKind: 'login',
       loginConfig: {
-        adapter: 'supabase',
+        adapter: 'json',
         email: 'refresh@northstar.example',
-        loginUrl: `${APP_ORIGIN}/auth/v1/token`,
+        loginUrl: `${APP_ORIGIN}/api/login`,
+        refreshUrl: `${APP_ORIGIN}/api/refresh`,
+        tokenJsonPath: 'access_token',
         refreshIntervalSec: 0.05 as unknown as number, // 50ms tick for fast deterministic verification
       },
       secret: 'RefreshPass!9',
@@ -1130,14 +991,14 @@ describe('WS-9 persona auth sessions, kill switch, and single-flight refresh (fo
       resolveHost: async () => ['93.184.216.34'],
       fetchImpl: async (input, init) => {
         const url = typeof input === 'string' ? input : input.toString()
-        if (url.includes('grant_type=password')) {
+        if (url === `${APP_ORIGIN}/api/login`) {
           return new Response(JSON.stringify({
             access_token: makeFakeJwt({ sub: 'u1', exp: Math.floor(Date.now() / 1000) + 60 }, 'init_sig_1111'),
             refresh_token: 'rot_refresh_1',
             expires_in: 60,
           }), { status: 200, headers: { 'content-type': 'application/json' } })
         }
-        if (url.includes('grant_type=refresh_token')) {
+        if (url === `${APP_ORIGIN}/api/refresh`) {
           refreshFetchCalls += 1
           if (blockNextRefresh) {
             await new Promise<void>((resolve, reject) => {
@@ -1268,9 +1129,11 @@ describe('WS-9 persona auth sessions, kill switch, and single-flight refresh (fo
       originAllowlist: [APP_ORIGIN],
       authKind: 'login',
       loginConfig: {
-        adapter: 'supabase',
+        adapter: 'json',
         email: 'rot@northstar.example',
-        loginUrl: `${APP_ORIGIN}/auth/v1/token`,
+        loginUrl: `${APP_ORIGIN}/api/login`,
+        refreshUrl: `${APP_ORIGIN}/api/refresh`,
+        tokenJsonPath: 'access_token',
         refreshIntervalSec: 0.06 as unknown as number, // 60ms tick
       },
       secret: 'RotSecret!7',
@@ -1304,14 +1167,14 @@ describe('WS-9 persona auth sessions, kill switch, and single-flight refresh (fo
       resolveHost: async () => ['93.184.216.34'],
       fetchImpl: async (input, init) => {
         const url = typeof input === 'string' ? input : input.toString()
-        if (url.includes('grant_type=password')) {
+        if (url === `${APP_ORIGIN}/api/login`) {
           return new Response(JSON.stringify({
             access_token: makeFakeJwt({ sub: 'rot', exp: Math.floor(Date.now() / 1000) + 120 }, 'acc_v1'),
             refresh_token: 'rt_1',
             expires_in: 120,
           }), { status: 200, headers: { 'content-type': 'application/json' } })
         }
-        if (url.includes('grant_type=refresh_token')) {
+        if (url === `${APP_ORIGIN}/api/refresh`) {
           activeRefreshPosts += 1
           maxConcurrentRefreshPosts = Math.max(maxConcurrentRefreshPosts, activeRefreshPosts)
           const parsed = JSON.parse(String(init?.body ?? '{}')) as { refresh_token?: string }

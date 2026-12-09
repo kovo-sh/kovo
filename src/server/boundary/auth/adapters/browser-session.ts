@@ -1,7 +1,8 @@
 /**
- * Built-in `browser_session` auth adapter (W1-A): refreshes a captured browser session in a hardened
- * Chromium context. Prefers the configured `verifyOrigin` only when it is exactly one of the
- * persona's allowlisted origins; otherwise falls back to the default target origin.
+ * Built-in `browser_session` auth adapter: every browser-driven persona. A captured storageState is refreshed in a
+ * hardened, scope-guarded Chromium context (preferring the configured `verifyOrigin` only when it is exactly one of
+ * the persona's allowlisted origins); an email+password persona logs in through the universal headless-Chromium
+ * login (structural, locale-agnostic affordances; same-origin or allowlisted cross-origin IdP).
  */
 import type { BrowserSessionAuthAdapter, BrowserSessionAuthRequest } from '../spi.ts'
 
@@ -19,8 +20,10 @@ function preferredVerifyOrigin(request: BrowserSessionAuthRequest): string | nul
 
 export const browserSessionAuthAdapter: BrowserSessionAuthAdapter = Object.freeze({
   id: 'browser_session',
-  description: 'Captured browser-session refresh in a hardened, scope-guarded Chromium context',
+  description: 'Browser login or captured browser-session refresh in a hardened, scope-guarded Chromium context',
   requestKind: 'browser_session',
   authenticate: (request, context) =>
-    context.host.authenticateBrowserSession(request, preferredVerifyOrigin(request) ?? request.defaultTargetOrigin),
+    request.kind === 'credential'
+      ? context.host.authenticateBrowserLogin(request)
+      : context.host.authenticateBrowserSession(request, preferredVerifyOrigin(request) ?? request.defaultTargetOrigin),
 } satisfies BrowserSessionAuthAdapter)

@@ -332,7 +332,7 @@ test('Prop 1: per-run latestScopeRevision isolation — revokeScope(runA, 3) den
 // Property 2: Live worker session rotation & sibling logout isolation
 // ---------------------------------------------------------------------------
 
-test('Prop 2: sessionPool.rotate() propagates Clerk/Bearer/Cookie tokens immediately to already-cloned workers while sibling logout() stays isolated', async t => {
+test('Prop 2: sessionPool.rotate() reaches already-cloned workers immediately; sibling logout() stays isolated', async t => {
   enableLocalLab(t)
   const { store } = makeTempStore(t)
 
@@ -360,16 +360,16 @@ test('Prop 2: sessionPool.rotate() propagates Clerk/Bearer/Cookie tokens immedia
     environment: 'local-lab',
   })
 
-  // Create three distinct login personas: Clerk cookie, Bearer token, and standard session cookie
-  const clerkPersona = createProjectPersona(store, createPersona.parse({
+  // Create three distinct login personas: imported cookie, Bearer token, and browser-login session cookie
+  const importedPersona = createProjectPersona(store, createPersona.parse({
     requestId: randomUUID(),
     projectId: project.id,
-    handle: 'clerk_member',
-    roleLabel: 'Clerk Member',
+    handle: 'imported_member',
+    roleLabel: 'Imported Member',
     originAllowlist: [origin],
     authKind: 'login',
-    secret: 'unused',
-    loginConfig: { adapter: 'clerk_client', clientCookie: '__client=prop2_clerk_client_seed_1111' },
+    secret: '__session=prop2_imported_seed_1111',
+    loginConfig: { adapter: 'imported' },
   }))
   const bearerPersona = createProjectPersona(store, createPersona.parse({
     requestId: randomUUID(),
@@ -389,18 +389,18 @@ test('Prop 2: sessionPool.rotate() propagates Clerk/Bearer/Cookie tokens immedia
     originAllowlist: [origin],
     authKind: 'login',
     secret: 'unused',
-    loginConfig: { adapter: 'form', loginUrl: `${origin}/login`, email: 'cookie@example.test' },
+    loginConfig: { adapter: 'browser_session', loginUrl: `${origin}/login`, email: 'cookie@example.test' },
   }))
 
-  const allPersonaIds = [clerkPersona.id, bearerPersona.id, cookiePersona.id]
+  const allPersonaIds = [importedPersona.id, bearerPersona.id, cookiePersona.id]
   const runA = createLocalLabRun(store, project.id, { maxRpsPerOrigin: 80, approvedPersonaIds: allPersonaIds })
   const runB = createLocalLabRun(store, project.id, { maxRpsPerOrigin: 80, approvedPersonaIds: [cookiePersona.id] })
 
   const resolvedMap = resolveRunPersonas(store, project.id, allPersonaIds)
-  const clerkV1: MintedPersonaSession = {
+  const importedV1: MintedPersonaSession = {
     headerType: 'cookie',
-    value: '__session=clerk_jwt_v1_alpha11111111; __client_uat=1700000100',
-    adapterUsed: 'clerk_client',
+    value: '__session=imported_jwt_v1_alpha11111111; session_issued_at=1700000100',
+    adapterUsed: 'imported',
   }
   const bearerV1: MintedPersonaSession = {
     headerType: 'bearer',
@@ -410,16 +410,16 @@ test('Prop 2: sessionPool.rotate() propagates Clerk/Bearer/Cookie tokens immedia
   const cookieV1: MintedPersonaSession = {
     headerType: 'cookie',
     value: 'app_sid=cookie_v1_alpha33333333',
-    adapterUsed: 'form',
+    adapterUsed: 'browser_session',
   }
-  writePersonaSessionFile(resolvedMap.get('clerk_member')!.sessionPath!, clerkV1)
+  writePersonaSessionFile(resolvedMap.get('imported_member')!.sessionPath!, importedV1)
   writePersonaSessionFile(resolvedMap.get('bearer_member')!.sessionPath!, bearerV1)
   writePersonaSessionFile(resolvedMap.get('cookie_member')!.sessionPath!, cookieV1)
 
   const execution = new Execution(store)
   t.after(() => execution.stop())
 
-  execution.personaAuth.registerSession('clerk_member', { session: clerkV1, allowlist: [origin] })
+  execution.personaAuth.registerSession('imported_member', { session: importedV1, allowlist: [origin] })
   execution.personaAuth.registerSession('bearer_member', { session: bearerV1, allowlist: [origin] })
   execution.personaAuth.registerSession('cookie_member', { session: cookieV1, allowlist: [origin] })
 
@@ -428,25 +428,28 @@ test('Prop 2: sessionPool.rotate() propagates Clerk/Bearer/Cookie tokens immedia
   const worker2 = buildWorkerGrant(execution, store, runA.id, origin, 'runA-w2')
   const workerB = buildWorkerGrant(execution, store, runB.id, origin, 'runB-w1')
 
+  const hit = (worker: { grant: Grant }, runId: string, persona: string, pathAndQuery: string) =>
+    execution.broker.executeHttp({ origin, method: 'GET', pathAndQuery, runId, persona }, worker.grant, AbortSignal.timeout(5_000))
+
   // Initial baseline requests verify v1 tokens on the wire
   await Promise.all([
-    execution.broker.executeHttp({ origin, method: 'GET', pathAndQuery: '/w1/clerk-v1', runId: runA.id, persona: 'clerk_member' }, worker1.grant, AbortSignal.timeout(5_000)),
-    execution.broker.executeHttp({ origin, method: 'GET', pathAndQuery: '/w1/bearer-v1', runId: runA.id, persona: 'bearer_member' }, worker1.grant, AbortSignal.timeout(5_000)),
-    execution.broker.executeHttp({ origin, method: 'GET', pathAndQuery: '/w1/cookie-v1', runId: runA.id, persona: 'cookie_member' }, worker1.grant, AbortSignal.timeout(5_000)),
-    execution.broker.executeHttp({ origin, method: 'GET', pathAndQuery: '/w2/clerk-v1', runId: runA.id, persona: 'clerk_member' }, worker2.grant, AbortSignal.timeout(5_000)),
-    execution.broker.executeHttp({ origin, method: 'GET', pathAndQuery: '/wB/cookie-v1', runId: runB.id, persona: 'cookie_member' }, workerB.grant, AbortSignal.timeout(5_000)),
+    hit(worker1, runA.id, 'imported_member', '/w1/imported-v1'),
+    hit(worker1, runA.id, 'bearer_member', '/w1/bearer-v1'),
+    hit(worker1, runA.id, 'cookie_member', '/w1/cookie-v1'),
+    hit(worker2, runA.id, 'imported_member', '/w2/imported-v1'),
+    hit(workerB, runB.id, 'cookie_member', '/wB/cookie-v1'),
   ])
-  assert.equal(seenRequests.find(r => r.path === '/w1/clerk-v1')?.cookie, clerkV1.value)
+  assert.equal(seenRequests.find(r => r.path === '/w1/imported-v1')?.cookie, importedV1.value)
   assert.equal(seenRequests.find(r => r.path === '/w1/bearer-v1')?.authorization, `Bearer ${bearerV1.value}`)
   assert.equal(seenRequests.find(r => r.path === '/w1/cookie-v1')?.cookie, cookieV1.value)
-  assert.equal(seenRequests.find(r => r.path === '/w2/clerk-v1')?.cookie, clerkV1.value)
+  assert.equal(seenRequests.find(r => r.path === '/w2/imported-v1')?.cookie, importedV1.value)
   assert.equal(seenRequests.find(r => r.path === '/wB/cookie-v1')?.cookie, cookieV1.value)
 
   // Rotate all 3 token types mid-run via sessionPool.rotate() WITHOUT rebuilding any Grant
-  const clerkV2: MintedPersonaSession = {
+  const importedV2: MintedPersonaSession = {
     headerType: 'cookie',
-    value: '__session=clerk_jwt_v2_bravo44444444; __client_uat=1700000200',
-    adapterUsed: 'clerk_client',
+    value: '__session=imported_jwt_v2_bravo44444444; session_issued_at=1700000200',
+    adapterUsed: 'imported',
   }
   const bearerV2: MintedPersonaSession = {
     headerType: 'bearer',
@@ -456,20 +459,20 @@ test('Prop 2: sessionPool.rotate() propagates Clerk/Bearer/Cookie tokens immedia
   const cookieV2: MintedPersonaSession = {
     headerType: 'cookie',
     value: 'app_sid=cookie_v2_bravo66666666',
-    adapterUsed: 'form',
+    adapterUsed: 'browser_session',
   }
-  assert.equal(execution.personaAuth.sessions.rotate('clerk_member', clerkV2), 2)
+  assert.equal(execution.personaAuth.sessions.rotate('imported_member', importedV2), 2)
   assert.equal(execution.personaAuth.sessions.rotate('bearer_member', bearerV2), 2)
   assert.equal(execution.personaAuth.sessions.rotate('cookie_member', cookieV2), 2)
 
   // Already-cloned worker1 and runB workerB immediately send fresh v2 tokens on their very next request
   await Promise.all([
-    execution.broker.executeHttp({ origin, method: 'GET', pathAndQuery: '/w1/clerk-v2', runId: runA.id, persona: 'clerk_member' }, worker1.grant, AbortSignal.timeout(5_000)),
-    execution.broker.executeHttp({ origin, method: 'GET', pathAndQuery: '/w1/bearer-v2', runId: runA.id, persona: 'bearer_member' }, worker1.grant, AbortSignal.timeout(5_000)),
-    execution.broker.executeHttp({ origin, method: 'GET', pathAndQuery: '/w1/cookie-v2', runId: runA.id, persona: 'cookie_member' }, worker1.grant, AbortSignal.timeout(5_000)),
-    execution.broker.executeHttp({ origin, method: 'GET', pathAndQuery: '/wB/cookie-v2', runId: runB.id, persona: 'cookie_member' }, workerB.grant, AbortSignal.timeout(5_000)),
+    hit(worker1, runA.id, 'imported_member', '/w1/imported-v2'),
+    hit(worker1, runA.id, 'bearer_member', '/w1/bearer-v2'),
+    hit(worker1, runA.id, 'cookie_member', '/w1/cookie-v2'),
+    hit(workerB, runB.id, 'cookie_member', '/wB/cookie-v2'),
   ])
-  assert.equal(seenRequests.find(r => r.path === '/w1/clerk-v2')?.cookie, clerkV2.value)
+  assert.equal(seenRequests.find(r => r.path === '/w1/imported-v2')?.cookie, importedV2.value)
   assert.equal(seenRequests.find(r => r.path === '/w1/bearer-v2')?.authorization, `Bearer ${bearerV2.value}`)
   assert.equal(seenRequests.find(r => r.path === '/w1/cookie-v2')?.cookie, cookieV2.value)
   assert.equal(seenRequests.find(r => r.path === '/wB/cookie-v2')?.cookie, cookieV2.value)
@@ -477,35 +480,35 @@ test('Prop 2: sessionPool.rotate() propagates Clerk/Bearer/Cookie tokens immedia
   // Now worker2 logs out: it MUST stay isolated without breaking worker1 or runB's workerB!
   const loggedOutCount = execution.logoutWorkerSession(worker2.assignmentId)
   assert.equal(loggedOutCount, 3, 'logoutWorkerSession must log out all 3 persona clones belonging to worker2')
-  assert.equal(buildPersonaHeader(worker2.grant.personas!.get('clerk_member')!, origin), null)
+  assert.equal(buildPersonaHeader(worker2.grant.personas!.get('imported_member')!, origin), null)
   assert.equal(buildPersonaHeader(worker2.grant.personas!.get('bearer_member')!, origin), null)
   assert.equal(buildPersonaHeader(worker2.grant.personas!.get('cookie_member')!, origin), null)
 
   // Rotate a third time (v3): worker1 & workerB pick up v3; logged-out worker2 remains logged out!
-  const clerkV3: MintedPersonaSession = {
+  const importedV3: MintedPersonaSession = {
     headerType: 'cookie',
-    value: '__session=clerk_jwt_v3_charlie777777; __client_uat=1700000300',
-    adapterUsed: 'clerk_client',
+    value: '__session=imported_jwt_v3_charlie777777; session_issued_at=1700000300',
+    adapterUsed: 'imported',
   }
   const bearerV3: MintedPersonaSession = {
     headerType: 'bearer',
     value: 'bearer_jwt_v3_charlie888888',
     adapterUsed: 'json_login',
   }
-  assert.equal(execution.personaAuth.sessions.rotate('clerk_member', clerkV3), 3)
+  assert.equal(execution.personaAuth.sessions.rotate('imported_member', importedV3), 3)
   assert.equal(execution.personaAuth.sessions.rotate('bearer_member', bearerV3), 3)
 
   await Promise.all([
-    execution.broker.executeHttp({ origin, method: 'GET', pathAndQuery: '/w1/clerk-v3', runId: runA.id, persona: 'clerk_member' }, worker1.grant, AbortSignal.timeout(5_000)),
-    execution.broker.executeHttp({ origin, method: 'GET', pathAndQuery: '/w1/bearer-v3', runId: runA.id, persona: 'bearer_member' }, worker1.grant, AbortSignal.timeout(5_000)),
-    execution.broker.executeHttp({ origin, method: 'GET', pathAndQuery: '/wB/cookie-after-w2-logout', runId: runB.id, persona: 'cookie_member' }, workerB.grant, AbortSignal.timeout(5_000)),
+    hit(worker1, runA.id, 'imported_member', '/w1/imported-v3'),
+    hit(worker1, runA.id, 'bearer_member', '/w1/bearer-v3'),
+    hit(workerB, runB.id, 'cookie_member', '/wB/cookie-after-w2-logout'),
   ])
-  assert.equal(seenRequests.find(r => r.path === '/w1/clerk-v3')?.cookie, clerkV3.value)
+  assert.equal(seenRequests.find(r => r.path === '/w1/imported-v3')?.cookie, importedV3.value)
   assert.equal(seenRequests.find(r => r.path === '/w1/bearer-v3')?.authorization, `Bearer ${bearerV3.value}`)
   assert.equal(seenRequests.find(r => r.path === '/wB/cookie-after-w2-logout')?.cookie, cookieV2.value)
 
   // Logged-out worker2 still exposes no credentials even after v3 rotation
-  assert.equal(buildPersonaHeader(worker2.grant.personas!.get('clerk_member')!, origin), null)
+  assert.equal(buildPersonaHeader(worker2.grant.personas!.get('imported_member')!, origin), null)
   assert.equal(buildPersonaHeader(worker2.grant.personas!.get('bearer_member')!, origin), null)
 
   // Also verify direct standalone PersonaSessionPool + clone.logout() isolation (zero Execution wrapper)

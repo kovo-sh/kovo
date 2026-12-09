@@ -6,11 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import {
-  decodeClerkPublishableKey,
-  PersonaAuthError,
-  PersonaAuthManager,
-} from '../src/server/boundary/auth/persona-auth.ts'
+import { PersonaAuthError, PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import type { PlaywrightFormBrowserLike } from '../src/server/boundary/auth/persona-auth.ts'
 import {
   buildPersonaHeader,
@@ -44,32 +40,26 @@ function makeGrant(overrides: Partial<Grant> = {}): Grant {
   }
 }
 
-test('Clerk FAPI login, automatic token refresh rotation, header injection, zero secret leakage, and clean deletion', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-persona-clerk-'))
+test('JSON login, automatic bearer refresh rotation, header injection, zero secret leakage, and clean deletion', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-persona-json-life-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const storage = new Store(dir)
   t.after(() => storage.close())
 
   const { id: projectId } = storage.createProject({
     requestId: randomUUID(),
-    name: 'Clerk Login Project',
+    name: 'JSON Login Project',
     seeds: [targetOrigin, secondaryOrigin],
     environment: 'public',
   })
 
-  const rawPassword = 'UltraSecretClerkPassword!42'
+  const rawPassword = 'UltraSecretJsonPassword!42'
   const email = 'kovo-a@northstar.example'
-  const clientCookie = 'clerk_client_cookie_super_secret_token_9876543210'
-  const iat1 = 1_760_000_100
-  const exp1 = iat1 + 60
-  const jwt1 = makeFakeJwt({ sub: 'user_clerk_1', sid: 'sess_clerk_99', iat: iat1, exp: exp1 }, 'initial_jwt_v1')
-  const iat2 = 1_760_000_140
-  const exp2 = iat2 + 60
-  const jwt2 = makeFakeJwt({ sub: 'user_clerk_1', sid: 'sess_clerk_99', iat: iat2, exp: exp2 }, 'rotated_jwt_v2')
-
-  const pkHost = Buffer.from('clerk.northstar.example$').toString('base64')
-  const publishableKey = `pk_live_${pkHost}`
-  assert.equal(decodeClerkPublishableKey(publishableKey), 'https://clerk.northstar.example')
+  const refresh1 = 'json_refresh_token_super_secret_9876543210'
+  const refresh2 = 'json_refresh_token_rotated_secret_0123456789'
+  const nowSec = Math.floor(Date.now() / 1000)
+  const jwt1 = makeFakeJwt({ sub: 'user_json_1', iat: nowSec, exp: nowSec + 600 }, 'initial_jwt_v1')
+  const jwt2 = makeFakeJwt({ sub: 'user_json_1', iat: nowSec + 1, exp: nowSec + 1_200 }, 'rotated_jwt_v2')
 
   const created = createProjectPersona(storage, {
     requestId: randomUUID(),
@@ -79,8 +69,10 @@ test('Clerk FAPI login, automatic token refresh rotation, header injection, zero
     originAllowlist: [targetOrigin],
     authKind: 'login',
     loginConfig: {
-      adapter: 'auto',
+      adapter: 'json',
       email,
+      loginUrl: `${targetOrigin}/api/auth/login`,
+      refreshUrl: `${targetOrigin}/api/auth/refresh`,
       refreshIntervalSec: 35,
     },
     secret: rawPassword,
@@ -113,67 +105,31 @@ test('Clerk FAPI login, automatic token refresh rotation, header injection, zero
   const personaBefore = resolvedBefore.get('user_a')!
   assert.equal(buildPersonaHeader(personaBefore, targetOrigin), null)
 
-  // Mock Clerk HTML discovery + FAPI sign_ins + /sessions/<id>/tokens refresh
-  let tokenMintCount = 0
-  const seenFapiCalls: Array<{ url: string; method: string; cookie?: string | null }> = []
+  // Mock JSON login + refresh_token rotation
+  let refreshCount = 0
   const mockFetch: typeof fetch = async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
     const method = (init?.method ?? 'GET').toUpperCase()
-    const hdrs = new Headers(init?.headers)
-    seenFapiCalls.push({ url, method, cookie: hdrs.get('cookie') })
-
-    if (url === targetOrigin && method === 'GET') {
-      return new Response(`<html><script data-clerk-publishable-key="${publishableKey}"></script></html>`, {
-        status: 200,
-        headers: { 'content-type': 'text/html', 'x-clerk-auth-status': 'signed-out' },
-      })
+    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, string>
+    if (url === `${targetOrigin}/api/auth/login` && method === 'POST') {
+      assert.equal(body.email, email)
+      assert.equal(body.password, rawPassword)
+      return Response.json({ access_token: jwt1, refresh_token: refresh1 })
     }
-
-    if (url === 'https://clerk.northstar.example/v1/client/sign_ins' && method === 'POST') {
-      const formParams = new URLSearchParams(String(init?.body ?? ''))
-      assert.equal(formParams.get('identifier'), email)
-      assert.equal(formParams.get('password'), rawPassword)
-      assert.equal(formParams.get('strategy'), 'password')
-      const resHeaders = new Headers({
-        'content-type': 'application/json',
-        'set-cookie': `__client=${clientCookie}; Path=/; HttpOnly; Secure`,
-      })
-      return new Response(JSON.stringify({
-        response: {
-          status: 'complete',
-          created_session_id: 'sess_clerk_99',
-          user_data: { id: 'user_clerk_1' },
-        },
-        client: {
-          last_active_session_id: 'sess_clerk_99',
-          sessions: [{
-            id: 'sess_clerk_99',
-            user: { id: 'user_clerk_1' },
-            last_active_token: { jwt: jwt1 },
-          }],
-        },
-      }), { status: 200, headers: resHeaders })
+    if (url === `${targetOrigin}/api/auth/refresh` && method === 'POST') {
+      assert.equal(body.refresh_token, refresh1)
+      refreshCount += 1
+      return Response.json({ access_token: jwt2, refresh_token: refresh2 })
     }
-
-    if (url === 'https://clerk.northstar.example/v1/client/sessions/sess_clerk_99/tokens' && method === 'POST') {
-      assert.equal(hdrs.get('cookie'), `__client=${clientCookie}`)
-      tokenMintCount += 1
-      return new Response(JSON.stringify({ jwt: jwt2 }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      })
-    }
-
     return new Response('not found', { status: 404 })
   }
 
-  const authManager = new PersonaAuthManager({ fetchImpl: mockFetch })
+  const authManager = new PersonaAuthManager({ fetchImpl: mockFetch, resolveHost: async () => [publicAddr.address] })
   t.after(() => authManager.stopAll())
 
-  // Authenticate via auto-detected Clerk adapter
   const authRes = await authManager.authenticatePersona(storage, projectId, created.id)
-  assert.equal(authRes.adapterUsed, 'clerk')
-  assert.equal(authRes.headerType, 'cookie')
+  assert.equal(authRes.adapterUsed, 'json')
+  assert.equal(authRes.headerType, 'bearer')
   assert.equal(authRes.refreshIntervalSec, 35)
   assert.ok(typeof authRes.refresh === 'function')
 
@@ -182,28 +138,28 @@ test('Clerk FAPI login, automatic token refresh rotation, header injection, zero
   assert.ok(existsSync(sessionPath))
   assert.equal(statSync(sessionPath).mode & 0o777, 0o600)
 
-  // Live refresh on existing ResolvedPersona picks up minted __session & __client_uat
-  const header1 = buildPersonaHeader(personaBefore, targetOrigin)
-  assert.deepEqual(header1, { Cookie: `__session=${jwt1}; __client_uat=${iat1}` })
+  // Live refresh on existing ResolvedPersona picks up the minted bearer, never on a non-allowlisted origin
+  assert.deepEqual(buildPersonaHeader(personaBefore, targetOrigin), { Authorization: `Bearer ${jwt1}` })
   assert.equal(buildPersonaHeader(personaBefore, secondaryOrigin), null)
 
-  // RequestBroker injects minted Cookie on allowlisted origin, strips on cross-origin redirect, and scrubs all echoed secrets
-  const sentCookies: Array<{ origin: string; cookie?: string }> = []
+  // RequestBroker injects the minted bearer on the allowlisted origin, strips it on cross-origin redirect, and scrubs echoes
+  const sentAuth: Array<{ origin: string; authorization?: string }> = []
   const broker = new RequestBroker({
     resolve: async () => [publicAddr],
     transport: async (url, _addr, _sig, opts) => {
-      sentCookies.push({ origin: url.origin, cookie: opts?.headers?.Cookie })
+      const authorization = opts?.headers?.Authorization
+      sentAuth.push({ origin: url.origin, authorization })
       if (url.pathname === '/cross') {
         return { status: 302, headers: { location: secondaryOrigin + '/dest' } }
       }
+      if (!authorization) return { status: 401, headers: { 'content-type': 'application/json' }, body: '{"error":"anon"}' }
       return {
         status: 200,
         headers: {
           'content-type': 'application/json',
-          'x-clerk-auth-status': 'signed-in',
-          'x-echo': `${rawPassword} ${clientCookie} ${jwt1} ${jwt2}`,
+          'x-echo': `${rawPassword} ${refresh1} ${jwt1} ${jwt2}`,
         },
-        body: JSON.stringify({ pw: rawPassword, client: clientCookie, j1: jwt1, j2: jwt2 }),
+        body: JSON.stringify({ pw: rawPassword, refresh: refresh1, j1: jwt1, j2: jwt2 }),
       }
     },
   })
@@ -214,46 +170,41 @@ test('Clerk FAPI login, automatic token refresh rotation, header injection, zero
     grant,
     AbortSignal.timeout(5_000),
   )
-  assert.deepEqual(sentCookies, [
-    { origin: targetOrigin, cookie: `__session=${jwt1}; __client_uat=${iat1}` },
-    { origin: secondaryOrigin, cookie: undefined },
+  assert.deepEqual(sentAuth, [
+    { origin: targetOrigin, authorization: `Bearer ${jwt1}` },
+    { origin: secondaryOrigin, authorization: undefined },
   ])
   const serialized1 = JSON.stringify(ex1)
   assert.ok(!serialized1.includes(rawPassword), 'Raw password leaked!')
-  assert.ok(!serialized1.includes(clientCookie), '__client cookie leaked!')
   assert.ok(!serialized1.includes(jwt1), 'Initial JWT leaked!')
 
-  // Trigger Clerk token refresh rotation -> jwt2
+  // Trigger refresh_token rotation -> jwt2
   await authRes.refresh!()
-  assert.equal(tokenMintCount, 1)
+  assert.equal(refreshCount, 1)
+  assert.deepEqual(buildPersonaHeader(personaBefore, targetOrigin), { Authorization: `Bearer ${jwt2}` })
 
-  const header2 = buildPersonaHeader(personaBefore, targetOrigin)
-  assert.deepEqual(header2, { Cookie: `__session=${jwt2}; __client_uat=${iat2}` })
-
-  // Even on a brand-new resolveRunPersonas(), personaSecrets() scrubs password, __client, jwt1, AND jwt2!
+  // Even on a brand-new resolveRunPersonas(), personaSecrets() scrubs password, both refresh tokens, and both JWTs
   const freshResolved = resolveRunPersonas(storage, projectId, [created.id])
   const freshSecrets = personaSecrets(freshResolved)
-  const probeText = `pw=${rawPassword} client=${clientCookie} old=${jwt1} new=${jwt2}`
+  const probeText = `pw=${rawPassword} r1=${refresh1} r2=${refresh2} old=${jwt1} new=${jwt2}`
   const scrubbed = redact(probeText, freshSecrets)
   assert.ok(!scrubbed.includes(rawPassword), 'Password not scrubbed!')
-  assert.ok(!scrubbed.includes(clientCookie), '__client not scrubbed!')
+  assert.ok(!scrubbed.includes(refresh1), 'Initial refresh token not scrubbed!')
+  assert.ok(!scrubbed.includes(refresh2), 'Rotated refresh token not scrubbed!')
   assert.ok(!scrubbed.includes(jwt1), 'Initial JWT not scrubbed!')
   assert.ok(!scrubbed.includes(jwt2), 'Rotated JWT not scrubbed!')
 
-  // Verify SQLite STILL has zero password, __client, or JWTs
+  // Verify SQLite STILL has zero password, refresh tokens, or JWTs
   const sqliteAfter = readFileSync(join(dir, 'kovo.sqlite'))
-  assert.ok(!sqliteAfter.includes(rawPassword))
-  assert.ok(!sqliteAfter.includes(clientCookie))
-  assert.ok(!sqliteAfter.includes(jwt1))
-  assert.ok(!sqliteAfter.includes(jwt2))
+  for (const secret of [rawPassword, refresh1, refresh2, jwt1, jwt2]) assert.ok(!sqliteAfter.includes(secret))
 
-  // End-to-end testPersonaAuth reports signed-in + Clerk auto-refresh hint
+  // End-to-end testPersonaAuth reports a signed-in diff vs anonymous + the JSON API adapter label
   const testResult = await testPersonaAuth(storage, broker, { projectId, personaId: created.id }, authManager)
   assert.equal(testResult.ok, true)
   assert.equal(testResult.status, 200)
-  assert.match(testResult.authHint, /signed-in.*Clerk \(auto-refresh 35s\)/)
+  assert.match(testResult.authHint, /diff vs anonymous \(HTTP 401\).*JSON API/)
 
-  // Verify startRunRefreshers emits clean persona.authenticated event with ZERO secrets and stopRunRefreshers cleans up
+  // startRunRefreshers emits a clean persona.authenticated event with ZERO secrets and stopRunRefreshers cleans up
   const { id: runId } = storage.createRun({
     requestId: randomUUID(),
     projectId,
@@ -269,14 +220,11 @@ test('Clerk FAPI login, automatic token refresh rotation, header injection, zero
   })
   const started = await authManager.startRunRefreshers(storage, runId, projectId, [created.id])
   assert.equal(started.length, 1)
-  assert.equal(started[0].adapterUsed, 'clerk')
+  assert.equal(started[0].adapterUsed, 'json')
   const runEvents = storage.eventsAfter(runId, 0)
   const authEvt = runEvents.find(e => e.kind === 'persona.authenticated')
   assert.ok(authEvt, 'Expected persona.authenticated run event')
-  assert.ok(!JSON.stringify(authEvt).includes(rawPassword))
-  assert.ok(!JSON.stringify(authEvt).includes(clientCookie))
-  assert.ok(!JSON.stringify(authEvt).includes(jwt1))
-  assert.ok(!JSON.stringify(authEvt).includes(jwt2))
+  for (const secret of [rawPassword, refresh1, refresh2, jwt1, jwt2]) assert.ok(!JSON.stringify(authEvt).includes(secret))
   authManager.stopRunRefreshers(runId)
 
   // Clean deletion removes BOTH credential file AND .session companion file
@@ -285,7 +233,7 @@ test('Clerk FAPI login, automatic token refresh rotation, header injection, zero
   assert.equal(existsSync(sessionPath), false)
 })
 
-test('Clerk adapter immediately refuses CAPTCHA / Cloudflare Turnstile and MFA without writing session', async t => {
+test('JSON adapter immediately refuses CAPTCHA / Cloudflare Turnstile and MFA without writing session', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-persona-captcha-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const storage = new Store(dir)
@@ -306,9 +254,9 @@ test('Clerk adapter immediately refuses CAPTCHA / Cloudflare Turnstile and MFA w
     originAllowlist: [targetOrigin],
     authKind: 'login',
     loginConfig: {
-      adapter: 'clerk',
+      adapter: 'json',
       email: 'captcha@northstar.example',
-      loginUrl: 'https://clerk.northstar.example',
+      loginUrl: `${targetOrigin}/api/auth/login`,
     },
     secret: 'Password123!',
     canaryMarkers: [],
@@ -316,6 +264,7 @@ test('Clerk adapter immediately refuses CAPTCHA / Cloudflare Turnstile and MFA w
 
   // 1. CAPTCHA / Turnstile rejection
   const captchaManager = new PersonaAuthManager({
+    resolveHost: async () => [publicAddr.address],
     fetchImpl: async () => new Response(JSON.stringify({
       errors: [{
         code: 'captcha_invalid',
@@ -330,6 +279,7 @@ test('Clerk adapter immediately refuses CAPTCHA / Cloudflare Turnstile and MFA w
 
   // 2. MFA / needs_second_factor rejection
   const mfaManager = new PersonaAuthManager({
+    resolveHost: async () => [publicAddr.address],
     fetchImpl: async () => new Response(JSON.stringify({
       response: { status: 'needs_second_factor' },
     }), { status: 200, headers: { 'content-type': 'application/json' } }),
@@ -344,15 +294,15 @@ test('Clerk adapter immediately refuses CAPTCHA / Cloudflare Turnstile and MFA w
   assert.equal(files.filter(f => f.endsWith('.session')).length, 0)
 })
 
-test('JSON API (Set-Cookie & Bearer) and Supabase login + refresh rotation with zero secret leaks', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-persona-json-supa-'))
+test('JSON API (Set-Cookie & Bearer) login with zero secret leaks', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-persona-json-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const storage = new Store(dir)
   t.after(() => storage.close())
 
   const { id: projectId } = storage.createProject({
     requestId: randomUUID(),
-    name: 'JSON and Supabase Project',
+    name: 'JSON Login Project',
     seeds: [targetOrigin],
     environment: 'public',
   })
@@ -441,104 +391,27 @@ test('JSON API (Set-Cookie & Bearer) and Supabase login + refresh rotation with 
     buildPersonaHeader(resolvedBearer.get('json_bearer')!, targetOrigin),
     { Authorization: `Bearer ${bearerTok}` },
   )
-
-  // --- 3. Supabase password login + refresh_token rotation ---
-  const supaAccess1 = makeFakeJwt({ sub: 'supa_1', exp: Math.floor(Date.now() / 1000) + 300 }, 'supa_v1')
-  const supaAccess2 = makeFakeJwt({ sub: 'supa_1', exp: Math.floor(Date.now() / 1000) + 600 }, 'supa_v2')
-  const supaRefresh1 = 'supabase_refresh_tok_1_secret_aaa'
-  const supaRefresh2 = 'supabase_refresh_tok_2_secret_bbb'
-
-  const pSupa = createProjectPersona(storage, {
-    requestId: randomUUID(),
-    projectId,
-    handle: 'supa_user',
-    roleLabel: 'Supabase User',
-    originAllowlist: [targetOrigin],
-    authKind: 'login',
-    loginConfig: {
-      adapter: 'supabase',
-      email: 'supa@northstar.example',
-    },
-    secret: 'SupaPass!3',
-    canaryMarkers: [],
-  })
-
-  let invalidRefresh: string | undefined
-  let refreshStatus = 200
-  const supaManager = new PersonaAuthManager({
-    fetchImpl: async (input, init) => {
-      const url = typeof input === 'string' ? input : input.toString()
-      const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<string, string>
-      if (url.includes('grant_type=password')) {
-        assert.equal(parsed.email, 'supa@northstar.example')
-        assert.equal(parsed.password, 'SupaPass!3')
-        return new Response(JSON.stringify({
-          access_token: supaAccess1,
-          refresh_token: supaRefresh1,
-          expires_in: 300,
-          user: { user_metadata: { help: 'Enable multi-factor authentication and hcaptcha.' } },
-        }), { status: 200, headers: { 'content-type': 'application/json' } })
-      }
-      if (url.includes('grant_type=refresh_token')) {
-        assert.equal(parsed.refresh_token, supaRefresh1)
-        if (invalidRefresh !== undefined) return new Response(invalidRefresh, { status: refreshStatus })
-        return new Response(JSON.stringify({
-          access_token: supaAccess2,
-          refresh_token: supaRefresh2,
-          expires_in: 300,
-          user: { user_metadata: { help: 'Enable multi-factor authentication and hcaptcha.' } },
-        }), { status: 200, headers: { 'content-type': 'application/json' } })
-      }
-      return new Response('unexpected', { status: 404 })
-    },
-  })
-
-  const resSupa = await supaManager.authenticatePersona(storage, projectId, pSupa.id)
-  assert.equal(resSupa.adapterUsed, 'supabase')
-  assert.equal(resSupa.headerType, 'bearer')
-  assert.ok(resSupa.refresh)
-
-  const resolvedSupa = resolveRunPersonas(storage, projectId, [pSupa.id])
-  assert.deepEqual(
-    buildPersonaHeader(resolvedSupa.get('supa_user')!, targetOrigin),
-    { Authorization: `Bearer ${supaAccess1}` },
-  )
-
-  invalidRefresh = 'malformed-json-fixture'
-  await assert.rejects(resSupa.refresh!(), { message: 'Supabase refresh response was not valid JSON.' })
-  invalidRefresh = '{}'
-  await assert.rejects(resSupa.refresh!(), { message: 'Supabase refresh response missing access_token.' })
-  for (const [error_code, code] of [['captcha_failed', 'CAPTCHA_DETECTED'], ['insufficient_aal', 'MFA_REQUIRED']]) {
-    invalidRefresh = JSON.stringify({ error_code })
-    refreshStatus = 403
-    await assert.rejects(resSupa.refresh!(), { code })
-  }
-  invalidRefresh = undefined
-  await resSupa.refresh!()
-  assert.deepEqual(
-    buildPersonaHeader(resolvedSupa.get('supa_user')!, targetOrigin),
-    { Authorization: `Bearer ${supaAccess2}` },
-  )
-
-  // Verify ALL Supabase secrets (password, access1, access2, refresh1, refresh2) are scrubbed
-  const freshSupaSecrets = personaSecrets(resolveRunPersonas(storage, projectId, [pSupa.id]))
-  const scrubbedSupa = redact(`SupaPass!3 ${supaAccess1} ${supaAccess2} ${supaRefresh1} ${supaRefresh2}`, freshSupaSecrets)
-  assert.ok(!scrubbedSupa.includes('SupaPass!3'))
-  assert.ok(!scrubbedSupa.includes(supaAccess1))
-  assert.ok(!scrubbedSupa.includes(supaAccess2))
-  assert.ok(!scrubbedSupa.includes(supaRefresh1))
-  assert.ok(!scrubbedSupa.includes(supaRefresh2))
 })
 
-test('Form adapter aborts immediately BEFORE interacting when CAPTCHA/Turnstile is present, and succeeds on clean login forms', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-persona-form-'))
+/** Structural selector kinds the universal browser login probes (mirrors `login-affordances.data.json`). */
+function selectorKind(selector: string): 'identifier' | 'password' | 'otp' | 'submit' | 'sso' | 'other' {
+  if (selector.includes('one-time-code')) return 'otp'
+  if (selector.includes('data-kovo-sso')) return 'sso'
+  if (selector.includes('autocomplete~="username"')) return 'identifier'
+  if (selector === 'input[type="password"]') return 'password'
+  if (selector === 'button[type="submit"]') return 'submit'
+  return 'other'
+}
+
+test('browser_session login aborts BEFORE interacting when CAPTCHA/Turnstile is present, and succeeds on clean login forms', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-persona-browser-login-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const storage = new Store(dir)
   t.after(() => storage.close())
 
   const { id: projectId } = storage.createProject({
     requestId: randomUUID(),
-    name: 'Form Adapter Project',
+    name: 'Browser Login Project',
     seeds: [targetOrigin],
     environment: 'public',
   })
@@ -551,7 +424,7 @@ test('Form adapter aborts immediately BEFORE interacting when CAPTCHA/Turnstile 
     originAllowlist: [targetOrigin],
     authKind: 'login',
     loginConfig: {
-      adapter: 'form',
+      adapter: 'browser_session',
       email: 'form@northstar.example',
       loginUrl: `${targetOrigin}/login`,
     },
@@ -584,15 +457,17 @@ test('Form adapter aborts immediately BEFORE interacting when CAPTCHA/Turnstile 
     close: async () => undefined,
   }
 
-  const blockedManager = new PersonaAuthManager({ launchBrowser: async () => captchaBrowser })
+  const resolveHost = async () => [publicAddr.address]
+  const blockedManager = new PersonaAuthManager({ launchBrowser: async () => captchaBrowser, resolveHost })
   await assert.rejects(
     blockedManager.authenticatePersona(storage, projectId, pForm.id),
     err => err instanceof PersonaAuthError && err.code === 'CAPTCHA_DETECTED',
   )
   assert.equal(interacted, false, 'Must NEVER fill or click inputs when CAPTCHA/Turnstile is detected!')
 
-  // 2. Clean login form succeeds & captures allowlisted origin cookies
+  // 2. Clean single-page login form (identifier + password rendered together) succeeds & captures allowlisted cookies
   const filledValues: string[] = []
+  let submitted = false
   const cleanBrowser: PlaywrightFormBrowserLike = {
     newContext: async () => ({
       route: async () => undefined,
@@ -600,15 +475,19 @@ test('Form adapter aborts immediately BEFORE interacting when CAPTCHA/Turnstile 
         goto: async () => undefined,
         waitForTimeout: async () => undefined,
         waitForLoadState: async () => undefined,
-        url: () => `${targetOrigin}/dashboard`,
+        url: () => (submitted ? `${targetOrigin}/dashboard` : `${targetOrigin}/login`),
         frames: () => [{ url: () => `${targetOrigin}/login` }],
         evaluate: async () => ({ captcha: false, mfa: false }) as never,
-        locator: () => ({
-          count: async () => 1,
-          first() { return this },
-          fill: async v => { filledValues.push(v) },
-          click: async () => undefined,
-        }),
+        locator: (selector: string) => {
+          const kind = selectorKind(selector)
+          const present = !submitted && (kind === 'identifier' || kind === 'password' || kind === 'submit')
+          return {
+            count: async () => (present ? 1 : 0),
+            first() { return this },
+            fill: async (v: string) => { filledValues.push(`${kind}:${v}`) },
+            click: async () => { if (kind === 'submit') submitted = true },
+          }
+        },
         close: async () => undefined,
       }),
       cookies: async () => [{ name: 'sid', value: 'form_session_cookie_1234567890abcdef', domain: 'app.northstar.example' }],
@@ -617,14 +496,79 @@ test('Form adapter aborts immediately BEFORE interacting when CAPTCHA/Turnstile 
     close: async () => undefined,
   }
 
-  const cleanManager = new PersonaAuthManager({ launchBrowser: async () => cleanBrowser })
+  const cleanManager = new PersonaAuthManager({ launchBrowser: async () => cleanBrowser, resolveHost })
   const res = await cleanManager.authenticatePersona(storage, projectId, pForm.id)
-  assert.equal(res.adapterUsed, 'form')
+  assert.equal(res.adapterUsed, 'browser_session')
   assert.equal(res.headerType, 'cookie')
-  assert.deepEqual(filledValues, ['form@northstar.example', 'FormPassword!9'])
+  assert.deepEqual(filledValues, ['identifier:form@northstar.example', 'password:FormPassword!9'])
+  assert.equal(submitted, true)
   const resolved = resolveRunPersonas(storage, projectId, [pForm.id])
   assert.deepEqual(
     buildPersonaHeader(resolved.get('form_user')!, targetOrigin),
     { Cookie: 'sid=form_session_cookie_1234567890abcdef' },
   )
+})
+
+test('browser_session login fails closed when the login page renders no credential inputs', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-persona-browser-noinput-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const storage = new Store(dir)
+  t.after(() => storage.close())
+
+  const { id: projectId } = storage.createProject({
+    requestId: randomUUID(),
+    name: 'Browser Login No Inputs',
+    seeds: [targetOrigin],
+    environment: 'public',
+  })
+  const persona = createProjectPersona(storage, {
+    requestId: randomUUID(),
+    projectId,
+    handle: 'no_inputs',
+    roleLabel: 'No Inputs',
+    originAllowlist: [targetOrigin],
+    authKind: 'login',
+    // No loginUrl: the universal browser login defaults to <targetOrigin>/login.
+    loginConfig: { adapter: 'browser_session', email: 'none@northstar.example' },
+    secret: 'NoInputsPassword!1',
+    canaryMarkers: [],
+  })
+
+  const visited: string[] = []
+  const clicked: string[] = []
+  const emptyBrowser: PlaywrightFormBrowserLike = {
+    newContext: async () => ({
+      route: async () => undefined,
+      newPage: async () => ({
+        goto: async (url: string) => { visited.push(url) },
+        waitForTimeout: async () => undefined,
+        waitForLoadState: async () => undefined,
+        url: () => `${targetOrigin}/login`,
+        frames: () => [],
+        evaluate: async () => ({ captcha: false }) as never,
+        locator: (selector: string) => ({
+          count: async () => 0,
+          first() { return this },
+          fill: async () => { throw new Error('nothing to fill') },
+          click: async () => { clicked.push(selectorKind(selector)) },
+        }),
+        close: async () => undefined,
+      }),
+      cookies: async () => [],
+      close: async () => undefined,
+    }),
+    close: async () => undefined,
+  }
+
+  const manager = new PersonaAuthManager({ launchBrowser: async () => emptyBrowser, resolveHost: async () => [publicAddr.address] })
+  await assert.rejects(
+    manager.authenticatePersona(storage, projectId, persona.id),
+    err =>
+      err instanceof PersonaAuthError &&
+      err.code === 'AUTH_FAILED' &&
+      /Could not locate an email\/username or password input/.test(err.message),
+  )
+  assert.deepEqual(visited, [`${targetOrigin}/login`])
+  assert.deepEqual(clicked, [])
+  assert.equal(readdirSync(join(dir, 'credentials')).filter(f => f.endsWith('.session')).length, 0)
 })

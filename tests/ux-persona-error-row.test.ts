@@ -7,7 +7,6 @@ import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-al
 import test from 'node:test'
 import ts from 'typescript'
 import type { PersonaTestState } from '../src/components/project/types.ts'
-import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import {
   createProjectPersona,
   listProjectPersonas,
@@ -75,8 +74,8 @@ test('classifyPersonaTestError & formatPersonaTestStatusLabel produce crisp 2-wo
     'Invalid login',
   )
   assert.equal(
-    formatPersonaTestStatusLabel({ status: 'ok', message: 'HTTP 200 (88ms) · Clerk (auto-refresh 35s)' }),
-    'HTTP 200 (88ms) · Clerk (auto-refresh 35s)',
+    formatPersonaTestStatusLabel({ status: 'ok', message: 'HTTP 200 (88ms) · imported (auto-refresh 35s)' }),
+    'HTTP 200 (88ms) · imported (auto-refresh 35s)',
   )
 })
 
@@ -121,7 +120,7 @@ test('updateProjectPersona updates in-place, preserves secret when omitted, and 
       roleLabel: 'User A',
       originAllowlist: ['https://app.persona-edit.example'],
       authKind: 'login',
-      loginConfig: { adapter: 'auto', email: 'a@persona-edit.example' },
+      loginConfig: { adapter: 'browser_session', email: 'a@persona-edit.example' },
       secret: 'initial-password-123',
       canaryMarkers: [],
     })
@@ -140,14 +139,14 @@ test('updateProjectPersona updates in-place, preserves secret when omitted, and 
       roleLabel: 'Member A',
       originAllowlist: ['https://app.persona-edit.example', 'https://api.persona-edit.example'],
       authKind: 'login',
-      loginConfig: { adapter: 'clerk', email: 'a-new@persona-edit.example' },
+      loginConfig: { adapter: 'json', email: 'a-new@persona-edit.example' },
     })
     assert.deepEqual(updated1, { id: created.id, handle: 'user-a' })
 
     const after1 = listProjectPersonas(store, project.id).find(p => p.id === created.id)!
     assert.equal(after1.roleLabel, 'Member A')
     assert.equal(after1.handle, 'user-a')
-    assert.equal(after1.loginConfig?.adapter, 'clerk')
+    assert.equal(after1.loginConfig?.adapter, 'json')
     assert.equal(after1.loginConfig?.email, 'a-new@persona-edit.example')
     assert.deepEqual(after1.originAllowlist, ['https://app.persona-edit.example', 'https://api.persona-edit.example'])
 
@@ -195,7 +194,7 @@ test('updateProjectPersona updates in-place, preserves secret when omitted, and 
   }
 })
 
-test('persona-auth MFA error message includes Clerk __client cookie (auto-refresh) remediation guidance', () => {
+test('persona-auth MFA error message includes browser-session capture and imported cookie/token remediation guidance', () => {
   const authSrc = readSrc(resolveCanonicalPath('src/server/persona-auth.ts', loadRepoMoveLedger(REPO_ROOT)))
   const match = authSrc.match(/function mfaAbortMessage[\s\S]*?return `([^`]+)`/)
   assert.ok(match, 'Expected mfaAbortMessage in src/server/persona-auth.ts')
@@ -204,91 +203,9 @@ test('persona-auth MFA error message includes Clerk __client cookie (auto-refres
     template.includes('Multi-factor authentication (MFA / second factor) is required'),
     'MFA message must preserve core MFA explanation',
   )
+  assert.ok(template.includes('capture a browser session'), 'MFA message must point at browser-session capture')
   assert.ok(
-    template.includes('Clerk __client cookie (auto-refresh)'),
-    'MFA message must mention Clerk __client cookie (auto-refresh)',
+    template.includes('import a cookie/token (imported adapter)'),
+    'MFA message must point at the imported cookie/token adapter',
   )
-  assert.ok(
-    template.includes('Session Cookie / Bearer'),
-    'MFA message must still mention Session Cookie / Bearer',
-  )
-})
-
-test('clerk_client succeeds on real-world Clerk /v1/client JSON containing two_factor_enabled:false and second_factor_verification:null', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-clerk-mfa-schema-'))
-  const store = new Store(dir, { ftsMode: 'preview' })
-  const headerB64 = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url')
-  const nowSec = Math.floor(Date.now() / 1000)
-  const payloadB64 = Buffer.from(JSON.stringify({ sub: 'user_123', sid: 'sess_abc', iat: nowSec, exp: nowSec + 60 })).toString('base64url')
-  const mockJwt = `${headerB64}.${payloadB64}.sig`
-
-  const manager = new PersonaAuthManager({
-    resolveHost: async () => ['93.184.216.34'],
-    fetchImpl: (async (input: string | URL | Request) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-      if (url.endsWith('/v1/client')) {
-        return new Response(JSON.stringify({
-          response: {
-            id: 'client_123',
-            last_active_session_id: 'sess_abc',
-            sessions: [{
-              id: 'sess_abc',
-              status: 'active',
-              user: {
-                id: 'user_123',
-                two_factor_enabled: false,
-                second_factor_verification: null,
-                supported_second_factors: [],
-                primary_email_address: { email_address: 'real@dyad.example' },
-              },
-            }],
-          },
-          errors: [],
-        }), { status: 200, headers: { 'content-type': 'application/json' } })
-      }
-      if (url.includes('/v1/client/sessions/sess_abc/tokens')) {
-        return new Response(JSON.stringify({ jwt: mockJwt }), {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-        })
-      }
-      return new Response('not found', { status: 404 })
-    }) as typeof fetch,
-  })
-
-  try {
-    const project = store.createProject({
-      requestId: randomUUID(),
-      name: 'Clerk Schema App',
-      seeds: ['https://app.dyad.example'],
-      environment: 'public',
-      includeSubdomains: false,
-    })
-
-    const created = createProjectPersona(store, {
-      requestId: randomUUID(),
-      projectId: project.id,
-      handle: 'dyad-user',
-      roleLabel: 'Dyad User',
-      originAllowlist: ['https://app.dyad.example'],
-      authKind: 'login',
-      loginConfig: {
-        adapter: 'clerk_client',
-        loginUrl: 'https://clerk.dyad.example',
-      },
-      secret: '__client=mock_client_cookie_value_12345',
-      canaryMarkers: [],
-    })
-
-    const result = await manager.authenticatePersona(store, project.id, created.id)
-    assert.equal(result.adapterUsed, 'clerk')
-    assert.equal(result.headerType, 'cookie')
-    const resolved = resolveRunPersonas(store, project.id, [created.id]).get(created.handle)!
-    assert.ok(resolved.sessionPath && existsSync(resolved.sessionPath))
-    assert.ok(readFileSync(resolved.sessionPath, 'utf8').includes(`__session=${mockJwt}`))
-  } finally {
-    manager.stopAll()
-    store.close()
-    rmSync(dir, { recursive: true, force: true })
-  }
 })

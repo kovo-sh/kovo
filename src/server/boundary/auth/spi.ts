@@ -1,10 +1,10 @@
 /**
  * `AuthAdapter` SPI (Wave 1 W1-A, `boundary/auth`, seam `auth` in `scripts/layer-map.json`).
  *
- * `PersonaAuthManager.authenticatePersona` resolves a strategy id (explicit `loginConfig.adapter`,
- * `auto` detection, or `browser_session`) and dispatches through an `AuthAdapterRegistry`
- * (`./registry.ts`). Each adapter lives in `./adapters/<id>.ts`; adding one is an adapter file + a
- * test + <= 2 registry lines.
+ * `PersonaAuthManager.authenticatePersona` resolves the persisted `loginConfig.adapter` (legacy names map
+ * deterministically through `canonicalPersonaLoginAdapter`) to one of the three universal strategies —
+ * `browser_session`, `json`, `imported` — and dispatches through an `AuthAdapterRegistry` (`./registry.ts`).
+ * Each adapter lives in `./adapters/<id>.ts`; adding one is an adapter file + a test + <= 2 registry lines.
  *
  * Adapters receive a per-call `AuthAdapterContext`:
  *   - `host`    — the manager's built-in strategy primitives (kill-switch gated, DNS-pinned,
@@ -30,7 +30,7 @@ export interface AuthLivenessCalibration extends Partial<Omit<BrowserLivenessCal
   requiresWireCalibration?: true
 }
 
-/** Email+password (or Clerk `__client` cookie) login request for a credential strategy. */
+/** Email+password login request (`browser_session` browser login or headless `json`). */
 export interface CredentialAuthRequest {
   readonly kind: 'credential'
   readonly persona: ResolvedPersona
@@ -41,13 +41,20 @@ export interface CredentialAuthRequest {
   readonly signal?: AbortSignal | undefined
   readonly tenantId: string | null
   readonly persist: boolean
-  /** Clerk Frontend API origin discovered by `auto` detection (`null` when not detected). */
-  readonly detectedClerkFapiOrigin: string | null
-  /** Supabase origin/anon key discovered by `auto` detection. */
-  readonly detectedSupabase?: { origin: string | null; apiKey: string | null } | undefined
 }
 
-/** Captured browser-session refresh request (`loginConfig.adapter === 'browser_session'`). */
+/** Operator-imported cookie/token custody request (`loginConfig.adapter === 'imported'`). */
+export interface ImportedAuthRequest {
+  readonly kind: 'imported'
+  readonly persona: ResolvedPersona
+  readonly config: PersonaLoginConfig
+  readonly targetOrigin: string
+  readonly signal?: AbortSignal | undefined
+  readonly tenantId: string | null
+  readonly persist: boolean
+}
+
+/** Captured browser-session refresh request (a `browser_session` persona holding a captured storageState). */
 export interface BrowserSessionAuthRequest {
   readonly kind: 'browser_session'
   readonly persona: ResolvedPersona
@@ -62,12 +69,9 @@ export interface BrowserSessionAuthRequest {
 
 /** Built-in strategy primitives implemented by `PersonaAuthManager` (bound per call). */
 export interface AuthStrategyHost {
-  authenticateForm(request: CredentialAuthRequest): Promise<AuthenticateResult>
+  authenticateBrowserLogin(request: CredentialAuthRequest): Promise<AuthenticateResult>
   authenticateJson(request: CredentialAuthRequest): Promise<AuthenticateResult>
-  authenticateOidc(request: CredentialAuthRequest): Promise<AuthenticateResult>
-  authenticateClerk(request: CredentialAuthRequest): Promise<AuthenticateResult>
-  authenticateClerkClientCookie(request: CredentialAuthRequest): Promise<AuthenticateResult>
-  authenticateSupabase(request: CredentialAuthRequest): Promise<AuthenticateResult>
+  authenticateImported(request: ImportedAuthRequest): Promise<AuthenticateResult>
   authenticateBrowserSession(request: BrowserSessionAuthRequest, targetOrigin: string): Promise<AuthenticateResult>
 }
 
@@ -90,12 +94,24 @@ export interface CredentialAuthAdapter extends AuthAdapterBase {
   authenticate(request: CredentialAuthRequest, context: AuthAdapterContext): Promise<AuthenticateResult>
 }
 
+/**
+ * The `browser_session` strategy owns both browser forms of a persona: replaying a captured storageState
+ * (`BrowserSessionAuthRequest`) and driving a credential login in headless Chromium (`CredentialAuthRequest`).
+ */
 export interface BrowserSessionAuthAdapter extends AuthAdapterBase {
   readonly requestKind: 'browser_session'
-  authenticate(request: BrowserSessionAuthRequest, context: AuthAdapterContext): Promise<AuthenticateResult>
+  authenticate(
+    request: BrowserSessionAuthRequest | CredentialAuthRequest,
+    context: AuthAdapterContext,
+  ): Promise<AuthenticateResult>
 }
 
-export type AuthAdapter = CredentialAuthAdapter | BrowserSessionAuthAdapter
+export interface ImportedAuthAdapter extends AuthAdapterBase {
+  readonly requestKind: 'imported'
+  authenticate(request: ImportedAuthRequest, context: AuthAdapterContext): Promise<AuthenticateResult>
+}
+
+export type AuthAdapter = CredentialAuthAdapter | BrowserSessionAuthAdapter | ImportedAuthAdapter
 
 /** Immutable strategy-id -> adapter registry. */
 export interface AuthAdapterRegistry {
