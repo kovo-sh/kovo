@@ -1,23 +1,13 @@
 /**
- * C17 read-only App Knowledge Index (Move 4, seam C17-E9).
+ * C17 read-only host protocol surface (Move 4, seam C17-E9).
  *
- * Aggregates the host-known static + Phase-0 picture of the target (live routes, AuthXRay routes and guard
- * asymmetries, ORM data-access obligations, policy role premises, GraphQL SDL operations, Next.js Server
- * Actions, CodeGraph route-handler bindings) and the run session's ONE `SessionStaticSurface` (route IR,
- * route-bound sink hypotheses, every static `'use server'` export incl. source-only ones) into:
+ * `buildProtocolSurface` resolves the host-known protocol picture of the target from the run session's inputs (live
+ * routes, policy role-guard leads, GraphQL SDL operations, runtime Server Actions, observed tenant headers, host role
+ * premises, route-bound sink hypotheses) into ONE frozen, byte-stable `ProtocolSurface`. Both turn sources record it
+ * (`session.protocol_surface` telemetry) and the REPL exploration catalog (`buildExploreProtocolSurface`) reads it.
  *
- *   - a risk-ranked **T=0 Architecture Map** every swarm worker sees in its stable prefix (sink hypotheses first);
- *   - per-unit sink dossiers (`buildUnitSinkDossier`) injected into each hunter's kickoff;
- *   - a structured `queryAppKnowledgeIndex(index, query)` lookup that backs the worker `repo_search` tool.
- *
- * Rendering is bounded only by the physical context-window ceiling `APP_KNOWLEDGE_BRIEFING_MAX_CHARS`
- * (`run-safety-budgets.ts`), allocated across map lanes by `allocatePromptBudget`; every row it drops is counted
- * and stays reachable via `repo_search`.
- *
- * The index is strictly read-only and frozen: it exposes NO work queue and never enqueues leads. Static
- * entries are reference material a worker may consult; they are never auto-promoted into swarm work, so
- * unverified static leads cannot flood Flash's queue. Ranking is purely structural (path / symbol token
- * overlap and field filters) — no vocabulary lists or semantic regexes.
+ * Strictly read-only: it never enqueues work and never pre-harvests the repo. Ranking is purely structural (guard
+ * evidence, sink counts, stable ordering) — no vocabulary lists or semantic regexes.
  */
 import type { GraphqlSdlOperation } from '../discovery/audit/data-access-obligations.ts'
 import {
@@ -27,13 +17,8 @@ import {
 import type { CompiledSinkHypothesis } from '../discovery/audit/sink-hypothesis-compiler.ts'
 import type { RouteGuardIRRecord } from '../discovery/route-ir/types.ts'
 import { decodeProtocolRequest } from '../protocol/operation-ir.ts'
-import { type TurnOneBriefingStats } from './app-knowledge-briefing.ts'
-import { type SourceOnlyActionDraft } from './app-knowledge-static-ops.ts'
-import type { CamAdvisoryLead } from './code-auditor-missions.ts'
 import { rankGraphqlOperations, type RankedGraphqlOperation } from './graphql-op-priority.ts'
 import { resolveGraphqlSurface } from './matrix-sweep-graphql-ops.ts'
-import { enrichMatrixSweepRoutes } from './static-obligation-sweep.ts'
-import { mergeServerActions } from './next-action-hydrate.ts'
 import type { RuntimeServerAction } from './probing-helpers.ts'
 import type { GridRoute } from './proxy-grid.ts'
 import { sinkHypothesisRisk } from './swarm-blackboard.ts'
@@ -44,71 +29,13 @@ import {
   type IntraTenantRolePremise,
 } from '../verify/inline/live-tenancy-verifier.ts'
 
-export type AppKnowledgeKind =
-  | 'live_route'
-  | 'static_route'
-  | 'guard_asymmetry'
-  | 'orm_obligation'
-  | 'role_premise'
-  | 'sdl_operation'
-  | 'server_action'
-  | 'route_handler'
-  | 'tenant_header'
-  | 'sink_hypothesis'
-
 /**
- * Structural subset of the run session's `SessionStaticSurface` (`orchestration/session-static-surface.ts`) the index
- * consumes: the scoped route IR, route-bound sink hypotheses, and the static Server Action pairing (live + source-only).
+ * Structural subset of the run session's `SessionStaticSurface` (`orchestration/session-static-surface.ts`) the live
+ * seam consumes: the scoped declared-spec route IR.
  */
 export interface AppKnowledgeStaticSurface {
   readonly routeIr: readonly RouteGuardIRRecord[]
-  readonly sinkHypotheses: readonly CompiledSinkHypothesis[]
-  readonly serverActions: { readonly sourceOnly: readonly SourceOnlyActionDraft[] }
-  /** Advisory guard-level / cohort policy leads (Code Auditor missions only; never `hostRolePremises`). */
-  readonly advisoryPolicyLeads?: readonly CamAdvisoryLead[]
 }
-
-export interface AppKnowledgeEntry {
-  readonly id: string
-  readonly kind: AppKnowledgeKind
-  readonly origin?: string
-  readonly method?: string
-  readonly pathTemplate?: string
-  readonly module?: string
-  readonly file?: string
-  readonly line?: number
-  readonly symbol?: string
-  readonly summary: string
-  readonly tokens: readonly string[]
-  /** `static_route`: the source declares no route / mount guard at all (empty guard chain). */
-  readonly unguarded?: boolean
-}
-
-export interface AppKnowledgeIndexStats {
-  readonly byKind: Readonly<Partial<Record<AppKnowledgeKind, number>>>
-  readonly origins: readonly string[]
-  /** Static `'use server'` exports indexed (paired with a live Next-Action id + source-only). */
-  readonly staticActionsCount: number
-}
-
-export interface AppKnowledgeIndex {
-  readonly entries: readonly AppKnowledgeEntry[]
-  readonly stats: AppKnowledgeIndexStats
-  readonly architectureMap: string
-  /** Host-known protocol surfaces, resolved by the SAME primitives the `--no-llm` matrix sweep consumes. */
-  readonly surface: ProtocolSurface
-  /** Real transport mount per GraphQL op (`mutation:<field>` -> `/metadata`); briefings render ops on it. */
-  readonly graphqlMountByOp: ReadonlyMap<string, string>
-  /** Deterministic, run-wide byte-stable Turn-1 briefing (worker kickoff head; KV-prefix shared by every worker). */
-  readonly turnOneBriefing: string
-  readonly briefingStats: TurnOneBriefingStats
-  /** Scoped declared-spec route IR the index was built over (Code Auditor mission planning; empty without a repo). */
-  readonly routeIr?: readonly RouteGuardIRRecord[]
-  /** Advisory policy leads for Code Auditor missions, kept apart from the kernel's host role premises. */
-  readonly advisoryPolicyLeads?: readonly CamAdvisoryLead[]
-}
-
-// ---- Shared protocol surface + Turn-1 Action/World Briefing ----------------------------------------------------------
 
 export interface BriefingServerAction {
   readonly actionId: string
@@ -117,10 +44,6 @@ export interface BriefingServerAction {
   readonly page?: string
   /** A white-box role-guard lead binds to this action (`bindServerActionsToPolicyLeads`). */
   readonly policyBound: boolean
-  /** Static `'use server'` export no harvested live Next-Action id paired with (`actionId` is empty). */
-  readonly sourceOnly?: true
-  readonly file?: string
-  readonly line?: number
   /** Route-bound sink hypotheses whose entrypoint is this action (absent when none). */
   readonly sinkHypotheses?: number
 }
@@ -166,11 +89,6 @@ export interface ProtocolSurfaceInput {
   readonly serverActions?: readonly RuntimeServerAction[]
   readonly observedTenantHeaders?: readonly string[]
   readonly hostRolePremises?: readonly IntraTenantRolePremise[]
-  readonly repoDir?: string | null
-  /** Static `'use server'` exports no live id paired with (`SessionStaticSurface.serverActions.sourceOnly`). */
-  readonly staticServerActions?: readonly SourceOnlyActionDraft[]
-  /** Live action id (lower-cased) -> paired static export `file:line` (`pairStaticServerActions(...).live`). */
-  readonly pairedLiveSources?: ReadonlyMap<string, { readonly file: string; readonly line: number }>
   readonly sinkHypotheses?: readonly CompiledSinkHypothesis[]
 }
 
@@ -301,68 +219,56 @@ export function orderSinkHypothesesByFamilyDiversity<
   return orderHypothesisUnitsByFamilyDiversity(groups).map(g => g.h)
 }
 
+/** Runtime Server Actions deduplicated by normalized `actionId` (first wins; later rows fill missing export/page). */
+function dedupeServerActions(list: readonly RuntimeServerAction[]): RuntimeServerAction[] {
+  const byId = new Map<string, RuntimeServerAction>()
+  for (const a of list) {
+    const id = a.actionId.trim().toLowerCase()
+    if (!id) continue
+    const ex = byId.get(id)
+    byId.set(id, ex ? { ...a, ...ex, exportName: ex.exportName || a.exportName } : a)
+  }
+  return [...byId.values()]
+}
+
 /**
- * Resolve the host-known protocol surfaces through the SAME primitives the `--no-llm` matrix sweep uses
- * (`mergeServerActions` + `bindServerActionsToPolicyLeads`, `withSuffixGraphqlOperations` via `resolveGraphqlSurface`,
- * observed ledger tenant headers, `buildHostRolePremisesFromPolicy`), so the agentic briefing can never silently
- * drop a capability the deterministic floor sees. Output order is stable (no input-order or locale dependence).
+ * Resolve the host-known protocol surfaces (`bindServerActionsToPolicyLeads`, `withSuffixGraphqlOperations` via
+ * `resolveGraphqlSurface`, observed ledger tenant headers, `buildHostRolePremisesFromPolicy`) over the session inputs
+ * both turn sources share. Output order is stable (no input-order or locale dependence).
  */
 export function buildProtocolSurface(input: ProtocolSurfaceInput): ProtocolSurface {
-  const actions = mergeServerActions(input.serverActions)
+  const actions = dedupeServerActions(input.serverActions ?? [])
   const leads = input.policyLeads ? bindServerActionsToPolicyLeads(input.policyLeads, actions) : []
   const boundIds = new Set(
     leads.map(l => l.nextActionId?.trim().toLowerCase()).filter((id): id is string => !!id),
   )
   const sinkHypotheses = orderSinkHypothesesByFamilyDiversity(input.sinkHypotheses ?? [])
-  // Sink hypotheses per action entrypoint: live ids via `#next-action:<id>`, static exports via `file:line`.
+  // Sink hypotheses per live action entrypoint (`#next-action:<id>`).
   const sinksAt = new Map<string, number>()
-  const bump = (key: string): void => void sinksAt.set(key, (sinksAt.get(key) ?? 0) + 1)
   for (const h of sinkHypotheses) {
-    if (h.entrypointKind !== 'server_action') continue
     const mark = h.operationKey.indexOf('#next-action:')
-    if (mark >= 0) bump(`id:${h.operationKey.slice(mark + '#next-action:'.length).toLowerCase()}`)
-    else bump(`at:${h.entrypointFile}:${h.entrypointLine}`)
+    if (h.entrypointKind !== 'server_action' || mark < 0) continue
+    const key = `id:${h.operationKey.slice(mark + '#next-action:'.length).toLowerCase()}`
+    sinksAt.set(key, (sinksAt.get(key) ?? 0) + 1)
   }
   const sinkCount = (n: number | undefined) => (n ? { sinkHypotheses: n } : {})
   const live: BriefingServerAction[] = actions.map(a => {
     const page = a.pageRoute ?? a.pagePath
     const id = a.actionId.trim().toLowerCase()
-    const src = input.pairedLiveSources?.get(id)
     return {
       actionId: a.actionId,
       origin: a.origin,
       ...(a.exportName ? { exportName: a.exportName } : {}),
       ...(page ? { page } : {}),
       policyBound: boundIds.has(id),
-      ...(src ? { file: src.file, line: src.line } : {}),
-      ...sinkCount(
-        sinksAt.get(`id:${id}`) ?? (src ? sinksAt.get(`at:${src.file}:${src.line}`) : undefined),
-      ),
+      ...sinkCount(sinksAt.get(`id:${id}`)),
     }
   })
-  // Every static `'use server'` export is part of the surface, even when no live Next-Action id was harvested.
-  const primaryOrigin =
-    input.routes.find(r => !r.isAuthInfra)?.origin ?? input.routes[0]?.origin ?? ''
-  const sourceOnly: BriefingServerAction[] = (input.staticServerActions ?? []).map(d => ({
-    actionId: '',
-    origin: primaryOrigin,
-    exportName: d.symbol,
-    ...(d.pathTemplate ? { page: d.pathTemplate } : {}),
-    policyBound: false,
-    sourceOnly: true,
-    file: d.file,
-    line: d.line,
-    ...sinkCount(sinksAt.get(`at:${d.file}:${d.line}`)),
-  }))
-  // Risk-ranked: role-guard-bound, then sink-bound (more hypotheses first), then live before source-only.
+  // Risk-ranked: role-guard-bound, then sink-bound (more hypotheses first).
   const risk = (a: BriefingServerAction): number =>
-    (a.policyBound ? 1_000 : 0) + (a.sinkHypotheses ?? 0) * 10 + (a.sourceOnly ? 0 : 1)
-  const serverActions = [...live, ...sourceOnly].sort(
-    (a, b) =>
-      risk(b) - risk(a) ||
-      cmp(a.page ?? '', b.page ?? '') ||
-      cmp(a.actionId || (a.exportName ?? ''), b.actionId || (b.exportName ?? '')) ||
-      cmp(a.file ?? '', b.file ?? ''),
+    (a.policyBound ? 1_000 : 0) + (a.sinkHypotheses ?? 0) * 10
+  const serverActions = live.sort(
+    (a, b) => risk(b) - risk(a) || cmp(a.page ?? '', b.page ?? '') || cmp(a.actionId, b.actionId),
   )
   const graphql = resolveGraphqlSurface({
     routes: input.routes,
@@ -384,25 +290,11 @@ export function buildProtocolSurface(input: ProtocolSurfaceInput): ProtocolSurfa
   )
   return Object.freeze({
     serverActions: Object.freeze(serverActions),
-    trpcProcedures: Object.freeze(surfaceTrpcProcedures(trpcSurfaceRoutes(input))),
+    trpcProcedures: Object.freeze(surfaceTrpcProcedures(input.routes)),
     graphqlMounts: Object.freeze([...graphql.mounts]),
     graphqlOperations: Object.freeze(graphqlOperations),
     tenantHeaders: Object.freeze(tenantHeaders),
     rolePremises: Object.freeze(rolePremises),
     sinkHypotheses: Object.freeze(sinkHypotheses),
-  })
-}
-
-/**
- * Routes the tRPC surface reads: with a repo, the SAME `enrichMatrixSweepRoutes` primitive the `--no-llm` sweep runs
- * (static `trpc:<proc>` procedures projected onto the app's live `/api/trpc` or `/trpc` mount), so the agentic
- * briefing never lists `0` procedures for a tRPC app whose procedures only the static extractor sees.
- */
-function trpcSurfaceRoutes(input: ProtocolSurfaceInput): readonly GridRoute[] {
-  if (!input.repoDir) return input.routes
-  return enrichMatrixSweepRoutes({
-    baseRoutes: input.routes,
-    primaryOrigin: input.routes.find(r => !r.isAuthInfra)?.origin ?? input.routes[0]?.origin,
-    repoDir: input.repoDir,
   })
 }

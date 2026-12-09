@@ -8,15 +8,11 @@ import type { CapturedWireFrame } from '../core/ports/run-graph.ts'
 import { compileVariant, decodeTemplate } from '../protocol/request-compiler.ts'
 import type { AutorizeTenantHeaderSwap } from './autorize-diff.ts'
 import { captureRequestHeaders } from './captured-wire-vault.ts'
+import { rankCanaryLeaves } from './entity-factory-polyglot.ts'
 import { TENANT_CONTEXT_HEADER_RE, type PersonaObjectLedger } from './persona-object-ledger.ts'
 
 const HOP_BY_HOP_HEADERS: ReadonlySet<string> = new Set(
   'host content-length connection transfer-encoding keep-alive te upgrade accept-encoding'.split(
-    ' ',
-  ),
-)
-const NON_PATCHABLE_LEAVES: ReadonlySet<string> = new Set(
-  'id _id uuid guid slug token csrf xsrf password secret email url href role status type kind action method'.split(
     ' ',
   ),
 )
@@ -25,13 +21,6 @@ export const normReplayTenant = (v: string | null | undefined): string =>
   (v ?? '').trim().toLowerCase().replace(/_/g, '-')
 export const normReplayPersona = (v: string | null | undefined): string =>
   (v ?? '').trim().toLowerCase()
-
-function isStructuralLeafName(name: string): boolean {
-  const lc = name.trim().toLowerCase()
-  return (
-    NON_PATCHABLE_LEAVES.has(lc) || lc.endsWith('_id') || (name.endsWith('Id') && name.length > 2)
-  )
-}
 
 export function stripHopByHopAndCreds(
   headers: Readonly<Record<string, string>>,
@@ -57,7 +46,10 @@ export function withReplayHeaderOverride(
   return out
 }
 
-/** Patch ONE mutable non-structural string leaf via `RequestCompiler`, keeping protocol framing intact. */
+/**
+ * Patch ONE free-text body leaf via `RequestCompiler`, keeping protocol framing intact. Candidates are the value-shape
+ * ranked canary leaves (`rankCanaryLeaves`: no id refs / URLs / emails / enums / frame entity ids), never key names.
+ */
 export function patchMutationReplayLeaf(
   frame: CapturedWireFrame,
   headers: Readonly<Record<string, string>>,
@@ -78,19 +70,15 @@ export function patchMutationReplayLeaf(
     body: frame.rawRequestBody,
     transport: frame.transport,
   })
-  const candidate = tpl.tree.leaves.find(
+  const candidate = rankCanaryLeaves(tpl.tree, new Set(frame.entityIds)).find(
     leaf =>
-      leaf.mutable &&
       leaf.kind === 'scalar' &&
       leaf.location === 'body' &&
       typeof leaf.value === 'string' &&
       leaf.value.trim().length > 0 &&
       !leaf.meta?.protocolControl &&
       !leaf.meta?.flightControlPart &&
-      !leaf.meta?.flightSentinel &&
-      !leaf.meta?.isTemplateParam &&
-      !isStructuralLeafName(leaf.name) &&
-      !frame.entityIds.includes(leaf.value.trim()),
+      !leaf.meta?.isTemplateParam,
   )
   if (!candidate) return { pathAndQuery: frame.pathAndQuery, body: frame.rawRequestBody }
   const compiled = compileVariant(tpl, { slotPath: candidate.path, value: marker })

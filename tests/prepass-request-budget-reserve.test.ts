@@ -1,13 +1,10 @@
-// Class-level guard: deterministic pre-investigator stages (Phase-0 + the $0-LLM matrix sweep) can never exhaust a run's
-// `budgetRequests` before the agentic investigator takes a turn, and speculative (no ledger entity match) `/:id`
-// fallback bindings across a large static surface are ranked last and capped instead of probed blindly.
-// Regression shape: org-in-a-box Layer 2 (250 un-deployed monolith `/api/mono/moduleNNN/:id` routes, budget 800).
+// Class-level guard: deterministic pre-investigator stages (Phase-0 + the $0-LLM pre-swarm Autorize replay over the
+// CapturedWireVault) can never exhaust a run's `budgetRequests` before the agentic investigator takes a turn.
+// Regression shape: org-in-a-box Layer 2 (250 un-deployed monolith `/api/mono/moduleNNN/:id` frames, budget 800).
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  MATRIX_SWEEP_UNBOUND_FALLBACK_DEFAULTS,
   PREPASS_REQUEST_CEILING_STOP_REASON,
-  resolveMatrixSweepUnboundFallbackCap,
   resolvePrepassRequestCeiling,
   withPrepassRequestCeiling,
 } from '../src/server/run-safety-budgets.ts'
@@ -19,8 +16,7 @@ import {
 import { CapturedWireVault } from '../src/server/engine/captured-wire-vault.ts'
 import { resolveMatrixSweepSlotStop } from '../src/server/orchestration/run-session-pre-swarm.ts'
 import { PersonaObjectLedger } from '../src/server/engine/persona-object-ledger.ts'
-import type { GridPrincipal, GridRoute } from '../src/server/engine/proxy-grid.ts'
-import { runStaticObligationSweep } from '../src/server/engine/static-obligation-sweep.ts'
+import type { GridPrincipal } from '../src/server/engine/proxy-grid.ts'
 
 const ORIGIN = 'http://127.0.0.1:4777'
 const RUN_BUDGET = 800
@@ -43,21 +39,32 @@ const PRINCIPALS: GridPrincipal[] = [
     multiTenant: false,
   },
 ]
-const route = (method: string, pathTemplate: string): GridRoute => ({
-  routeKey: `${ORIGIN} ${method} ${pathTemplate}`,
-  origin: ORIGIN,
-  method,
-  pathTemplate,
-  authSchemes: ['cookie'],
-  isMutation: false,
-  isAuthInfra: false,
-  authoritative: true,
-})
-const monoRoutes = (): GridRoute[] =>
-  Array.from({ length: STATIC_ROUTES }, (_, i) =>
-    route('GET', `/api/mono/module${String(i).padStart(3, '0')}/:id`),
-  )
-const ROUTES: GridRoute[] = [route('GET', '/api/projects/:id'), ...monoRoutes()]
+/** Phase-0 captures: one entity-bound detail frame plus the 250-module monolith surface, recorded straight into the vault. */
+function seededVault(): CapturedWireVault {
+  const vault = new CapturedWireVault()
+  const paths = [
+    '/api/projects/1001',
+    ...Array.from(
+      { length: STATIC_ROUTES },
+      (_, i) => `/api/mono/module${String(i).padStart(3, '0')}/1001`,
+    ),
+  ]
+  for (const [i, path] of paths.entries()) {
+    const frame = vault.record({
+      origin: ORIGIN,
+      method: 'GET',
+      path,
+      requestHeaders: { accept: 'application/json' },
+      responseStatus: 200,
+      responseHeaders: { 'content-type': 'application/json' },
+      responseBody: '{"id":"1001","ok":true}',
+      personaLabel: 'org-a:owner',
+      hostExchangeId: `ex_phase0_${i}`,
+    })
+    assert.ok(frame, `vault records ${path}`)
+  }
+  return vault
+}
 
 function seededLedger(): PersonaObjectLedger {
   const ledger = new PersonaObjectLedger({ principals: PRINCIPALS })
@@ -100,14 +107,6 @@ test('prepass ceiling: half of budgetRequests, the rest always reserved; unlimit
   assert.equal(resolvePrepassRequestCeiling({ runBudgetRequests: 0 }), null)
   assert.equal(resolvePrepassRequestCeiling({ runBudgetRequests: undefined }), null)
   assert.equal(resolvePrepassRequestCeiling({ runBudgetRequests: Number.NaN }), null)
-  assert.equal(
-    resolveMatrixSweepUnboundFallbackCap(0),
-    MATRIX_SWEEP_UNBOUND_FALLBACK_DEFAULTS.floor,
-  )
-  assert.equal(
-    resolveMatrixSweepUnboundFallbackCap(10_000),
-    MATRIX_SWEEP_UNBOUND_FALLBACK_DEFAULTS.ceiling,
-  )
 })
 
 test('withPrepassRequestCeiling: host stop wins, trips once at the ceiling with ONE structured event, spreadable when inert', () => {
@@ -143,47 +142,13 @@ test('withPrepassRequestCeiling: host stop wins, trips once at the ceiling with 
   assert.equal(withPrepassRequestCeiling({ stage: 'x', shouldStop: upstream }).shouldStop, upstream)
 })
 
-test('static-obligation-sweep: speculative /:id fallbacks over a 250-route static surface are capped and ranked after bound routes', async () => {
-  const sent: string[] = []
-  const vault = new CapturedWireVault()
-  const ledger = seededLedger()
-  const res = await runStaticObligationSweep({
-    vault,
-    personaLedger: ledger,
-    principals: PRINCIPALS,
-    routes: ROUTES,
-    allowedOrigins: [ORIGIN],
-    transport: async req => {
-      sent.push(req.pathAndQuery)
-      return {
-        status: req.pathAndQuery.startsWith('/api/projects/') ? 200 : 404,
-        responseHeaders: { 'content-type': 'application/json' },
-        responseBody: '{"ok":true}',
-        hostExchangeId: `ex_cap_${sent.length}`,
-      }
-    },
-  })
-  assert.equal(res.activated, true)
-  const boundIdx = sent.findIndex(p => p.startsWith('/api/projects/'))
-  const monoProbes = sent.filter(p => p.startsWith('/api/mono/'))
-  assert.ok(boundIdx >= 0, 'entity-bound route is probed first')
-  assert.ok(monoProbes.length >= 1, 'speculative fallback is capped, not deleted')
-  assert.ok(
-    monoProbes.length <= MATRIX_SWEEP_UNBOUND_FALLBACK_DEFAULTS.ceiling,
-    `monoProbes=${monoProbes.length} must stay <= ceiling ${MATRIX_SWEEP_UNBOUND_FALLBACK_DEFAULTS.ceiling}`,
-  )
-  const firstMonoIdx = sent.findIndex(p => p.startsWith('/api/mono/'))
-  assert.ok(boundIdx < firstMonoIdx, 'evidence-bound route runs before any speculative fallback')
-})
-
 /**
- * The agentic RunSession pre-investigator order: the shared pre-swarm Plane-1 Autorize stage sweeps under the
- * pre-investigator slot stop (as `runSessionPreSwarmStage` wires it); whatever it leaves is the agent's reserve.
+ * The agentic RunSession pre-investigator order: the shared pre-swarm Plane-1 Autorize stage replays the vault under
+ * the pre-investigator slot stop (as `runSessionPreSwarmStage` wires it); whatever it leaves is the agent's reserve.
  */
 async function runPrepass(phase0Spent: number) {
   let spent = phase0Spent,
-    monoSends = 0,
-    blindIdProbes = 0
+    monoSends = 0
   const events: string[] = []
   const runStop = () => (spent >= RUN_BUDGET ? ('timed_out' as const) : null)
   const onEvent = (kind: string) => {
@@ -196,7 +161,6 @@ async function runPrepass(phase0Spent: number) {
     let body = '{"ok":true}'
     if (path.startsWith('/api/mono/')) {
       monoSends += 1
-      if (/\/module\d+\/[^/]+$/.test(path)) blindIdProbes += 1
       status = 404
       body = '{}'
     }
@@ -208,7 +172,7 @@ async function runPrepass(phase0Spent: number) {
     }
   }
   const personaLedger = seededLedger(),
-    vault = new CapturedWireVault()
+    vault = seededVault()
   const personas = new Map<string, ResolvedPersona>(
     PRINCIPALS.map(p => [
       p.id,
@@ -228,15 +192,6 @@ async function runPrepass(phase0Spent: number) {
     spentRequests: () => spent,
     onEvent,
   })
-  await runStaticObligationSweep({
-    vault,
-    personaLedger,
-    principals: PRINCIPALS,
-    routes: ROUTES,
-    allowedOrigins: [ORIGIN],
-    transport: replayTransport,
-    shouldStop: slot.shouldStop,
-  })
   await executeAutorizeReplay({
     vault,
     personaLedger,
@@ -246,32 +201,33 @@ async function runPrepass(phase0Spent: number) {
     transport: replayTransport,
     shouldStop: slot.shouldStop,
   })
-  return { spent, monoSends, blindIdProbes, sweepEndSpent: spent, events }
+  return { spent, monoSends, replayEndSpent: spent, events }
 }
 
-test('prepass: 250 static /:id routes + budgetRequests 800 never exhaust the run before the investigator', async () => {
+test('prepass: 250 captured /:id frames + budgetRequests 800 never exhaust the run before the investigator', async () => {
   const out = await runPrepass(238) // the org-in-a-box Phase-0 spend
   const { ceiling, reservedForAgent } = resolvePrepassRequestCeiling({
     runBudgetRequests: RUN_BUDGET,
   })!
   assert.ok(out.spent < RUN_BUDGET, `spent=${out.spent}`)
   // a slot may finish its in-flight variant/anon/victim arms after the ceiling trips
-  assert.ok(out.sweepEndSpent <= ceiling + 4, `pre-investigator spend=${out.sweepEndSpent}`)
+  assert.ok(out.replayEndSpent <= ceiling + 4, `pre-investigator spend=${out.replayEndSpent}`)
   assert.ok(
-    RUN_BUDGET - out.sweepEndSpent >= reservedForAgent - 4,
+    RUN_BUDGET - out.replayEndSpent >= reservedForAgent - 4,
     'agentic reserve intact when the investigator starts',
   )
+  assert.ok(out.monoSends > 0, 'the replay runs until the ceiling, not zero')
   assert.ok(
-    out.blindIdProbes <= 2 * MATRIX_SWEEP_UNBOUND_FALLBACK_DEFAULTS.ceiling,
-    `blind /:id probes=${out.blindIdProbes}`,
+    out.events.includes('run.prepass_request_ceiling'),
+    'the ceiling, not the vault size, stops the replay',
   )
 })
 
-test('prepass: a Phase-0 that already used the pre-investigator share leaves the sweep 0 requests', async () => {
+test('prepass: a Phase-0 that already used the pre-investigator share leaves the replay 0 requests', async () => {
   const ceiling = resolvePrepassRequestCeiling({ runBudgetRequests: RUN_BUDGET })!.ceiling
   const out = await runPrepass(ceiling)
   assert.ok(out.events.includes('run.prepass_request_ceiling'), 'structured ceiling event emitted')
   assert.equal(out.monoSends, 0)
-  assert.ok(out.sweepEndSpent <= ceiling + 4, `pre-investigator spend=${out.sweepEndSpent}`)
+  assert.ok(out.replayEndSpent <= ceiling + 4, `pre-investigator spend=${out.replayEndSpent}`)
   assert.ok(out.spent < RUN_BUDGET, `spent=${out.spent}`)
 })

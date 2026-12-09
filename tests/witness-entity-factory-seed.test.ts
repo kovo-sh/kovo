@@ -1,5 +1,5 @@
 /**
- * C25 W0-C — `RunEntityFactory` Plane-1 vault / static-recipe ingestion feeding witness victim auto-seeding.
+ * C25 W0-C — `RunEntityFactory` Plane-1 vault ingestion feeding witness victim auto-seeding.
  *
  * An attacker-only trace (no victim write cited or in the session log) used to fail closed with `no_victim_setup`. With
  * the run entity factory wired in, each isolated round mints a fresh benign victim entity from a learned create recipe
@@ -498,19 +498,11 @@ test('GraphQL variables id: vault-learned createDoc mutation seeds the victim; g
   assert.equal(secure.verdict.verified, false, JSON.stringify(secure.verdict))
 })
 
-test('Next.js Server Action [{ surveyId }] write: static create recipe seeds the victim; tenant-checked action rejects', async t => {
+test('Next.js Server Action [{ surveyId }] write: vault-learned create recipe seeds the victim; tenant-checked action rejects', async t => {
   const origin = await startApp(t)
   const h = harness(origin)
-  const learned = h.factory.learnFromVault(null, [
-    {
-      origin,
-      method: 'POST',
-      path: '/api/surveys',
-      body: JSON.stringify({ title: 'Customer pulse survey' }),
-      contentType: 'application/json',
-    },
-  ])
-  assert.equal(learned, 1)
+  await h.capture({ ...restCreate('Customer pulse survey'), path: '/api/surveys' })
+  assert.equal(h.factory.learnFromVault(h.vault), 1)
   const run = async (actionId: string) => {
     const victimId = await h.victimEntity({
       ...restCreate('Retention survey'),

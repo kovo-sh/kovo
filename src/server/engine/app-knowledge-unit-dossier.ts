@@ -15,9 +15,7 @@ import {
   type ExploreProtocolFrame,
   type ExploreProtocolSurface,
 } from '../verify/rpc/explore-rpc-protocol.ts'
-import { wireExemplarProtocolFrames } from './app-knowledge-briefing.ts'
 import { buildProtocolSurface, type AppKnowledgeStaticSurface } from './app-knowledge-index.ts'
-import { getServerActionShapes, type ServerActionParamShape } from './next-action-hydrate.ts'
 import type { RuntimeServerAction } from './probing-helpers.ts'
 import type { GridRoute } from './proxy-grid.ts'
 import { resolveTrpcMountPrefix } from './trpc-mount-prefix.ts'
@@ -27,18 +25,24 @@ import type { WireExemplar } from './wire-template-catalog.ts'
 
 const TRPC_IR_MARK = '#trpc:'
 
-/** Secret-free `ctx.actions()` param shape (names only; no file paths, no values): `[{ surveyId }]` -> object fields. */
-function exploreParamShape(shape: ServerActionParamShape): Record<string, unknown> {
-  const positional = (shape.positionalParams ?? []).map(p => ({
-    name: p.name,
-    ...(p.isObject ? { objectFields: [...(p.objectFields ?? [])] } : {}),
-  }))
-  return {
-    paramKind: shape.paramKind,
-    paramNames: [...shape.paramNames],
-    ...(positional.length > 0 ? { positionalParams: positional } : {}),
-    isMutating: shape.isMutating,
-  }
+const isTrpcExemplar = (ex: WireExemplar): boolean =>
+  ex.redactedBodySkeleton?.kind === 'trpc' ||
+  Boolean(ex.protocolHeaders.xTrpcSource) ||
+  (ex.operationKey ?? '').includes('#trpc:')
+
+/** Redacted wire exemplars as protocol-detection frames (body skeletons keep the envelope keys). */
+function wireExemplarProtocolFrames(exemplars: readonly WireExemplar[]): ExploreProtocolFrame[] {
+  return exemplars.map(ex => {
+    const shape = ex.redactedBodySkeleton?.jsonShape
+    const ct = ex.protocolHeaders.contentType
+    return {
+      method: ex.method,
+      pathAndQuery: ex.path,
+      ...(ct ? { headers: { 'content-type': ct } } : {}),
+      body: shape === undefined ? null : JSON.stringify(shape),
+      ...(isTrpcExemplar(ex) ? { transport: 'trpc' } : {}),
+    }
+  })
 }
 
 /**
@@ -59,7 +63,6 @@ export function buildExploreProtocolSurface(input: {
 }): ExploreProtocolSurface {
   const surface = buildProtocolSurface({
     routes: input.routes,
-    repoDir: null,
     ...(input.serverActions ? { serverActions: input.serverActions } : {}),
     ...(input.sdlOperations ? { sdlOperations: input.sdlOperations } : {}),
     ...(input.policyLeads ? { policyLeads: input.policyLeads } : {}),
@@ -81,24 +84,13 @@ export function buildExploreProtocolSurface(input: {
     ...wireExemplarProtocolFrames(input.wireTemplates ?? []),
     ...(input.capturedFrames ?? []),
   ])
-  const shapeByName = new Map<string, ServerActionParamShape>()
-  for (const sh of getServerActionShapes(input.routes)) {
-    const key = sh.actionName.toLowerCase()
-    if (!shapeByName.has(key)) shapeByName.set(key, sh)
-  }
   return {
-    serverActions: surface.serverActions
-      .filter(a => !a.sourceOnly)
-      .map(a => {
-        const shape = a.exportName ? shapeByName.get(a.exportName.toLowerCase()) : undefined
-        return {
-          actionId: a.actionId,
-          origin: a.origin,
-          ...(a.exportName ? { exportName: a.exportName } : {}),
-          ...(a.page ? { page: a.page } : {}),
-          ...(shape ? { paramShape: exploreParamShape(shape) } : {}),
-        }
-      }),
+    serverActions: surface.serverActions.map(a => ({
+      actionId: a.actionId,
+      origin: a.origin,
+      ...(a.exportName ? { exportName: a.exportName } : {}),
+      ...(a.page ? { page: a.page } : {}),
+    })),
     trpcProcedures: [...trpc.values()],
     graphqlOperations: surface.graphqlOperations.map(op => ({
       type: op.type,

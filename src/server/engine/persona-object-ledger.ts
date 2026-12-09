@@ -62,7 +62,6 @@ export interface DeepExtractedEntityId {
   readonly fieldName: string
   readonly entityKind: string
   readonly jsonPath: string
-  readonly isSecondaryFk: boolean
 }
 
 export interface PersonaObjectQuery {
@@ -71,7 +70,6 @@ export interface PersonaObjectQuery {
   readonly entityKind?: string
   readonly fieldName?: string
   readonly sameTenantDifferentRole?: string | { readonly persona?: string; readonly tenant?: string; readonly role?: string }
-  readonly secondaryFkOnly?: boolean
   readonly excludeAnon?: boolean
   readonly limit?: number
 }
@@ -110,23 +108,14 @@ const MUTATING_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH', '
 
 const PRIMARY_ID_KEYS: ReadonlySet<string> = new Set(['id', '_id', 'uuid', 'guid', 'uid', 'cuid', 'ulid'])
 
-/** High-value multi-tenant & hierarchical foreign-key slot names (normalized lowercase without separators). */
-export const SECONDARY_FK_SLOTS: ReadonlySet<string> = new Set([
-  'environmentid', 'segmentid', 'surveyid', 'organizationid', 'orgid', 'teamid', 'workspaceid',
-  'projectid', 'documentid', 'accountid', 'tenantid', 'folderid', 'companyid', 'userid', 'memberid',
-  'channelid', 'boardid', 'collectionid', 'spaceid', 'siteid', 'appid', 'formid', 'templateid',
-  'webhookid', 'integrationid', 'datasetid', 'fileid', 'invoiceid', 'orderid', 'customerid',
-  'subscriptionid', 'ticketid', 'issueid', 'repoid', 'repositoryid', 'pipelineid', 'deploymentid',
-  'clusterid', 'vaultid', 'bucketid', 'recordid', 'entityid', 'parentid', 'ownerid', 'groupid',
-])
-
 const EXCLUDED_NON_ENTITY_ID_KEYS: ReadonlySet<string> = new Set([
   'requestid', 'traceid', 'correlationid', 'spanid', 'sessionid', 'tokenid', 'nonceid',
   'csrfid', 'xsrfid', 'clientsecret', 'webhooksecret', 'signingsecret',
 ])
 
 const SECRET_KEY_FRAGMENT_RE = /(?:password|passwd|secret|token|apikey|api_key|cookie|authorization|bearer|jwt|private_key|signing_key|hmac|salt|csrf|xsrf|credential|signature)/i
-const SECONDARY_FK_KEY_RE = /^(?:[a-z][a-zA-Z0-9]{1,36}Id|[a-z][a-z0-9_]{1,36}_id)$/
+/** Structural foreign-key key shape (`<stem>Id` / `<stem>_id`); no domain vocabulary. */
+const FK_KEY_SHAPE_RE = /^(?:[a-z][a-zA-Z0-9]{1,36}Id|[a-z][a-z0-9_]{1,36}_id)$/
 const SAFE_PATH_IDENT_RE = /^[A-Za-z0-9_-]{1,64}$/
 const MUTATION_VERB_PREFIX_RE = /^(?:create|new|add|insert|update|edit|patch|upsert|get|fetch|find|load|read|list|delete|remove|archive|restore)([A-Z][A-Za-z0-9]*)$/
 
@@ -214,17 +203,14 @@ function isSafeNonSecretEntityId(raw: unknown, keyed: boolean, secrets: readonly
   return val
 }
 
-function classifyIdField(key: string): { isPrimary: boolean; isSecondaryFk: boolean } | null {
+/** `primary` (`id`, `_id`, `uuid`, ...) or `fk` (structural `<stem>Id` / `<stem>_id` shape); anything else names no id. */
+function classifyIdField(key: string): 'primary' | 'fk' | null {
   if (!key || isSecretKey(key)) return null
-  const norm = normalizeKey(key)
-  if (PRIMARY_ID_KEYS.has(key.toLowerCase()) || PRIMARY_ID_KEYS.has(norm)) {
-    return { isPrimary: true, isSecondaryFk: false }
-  }
-  if (SECONDARY_FK_SLOTS.has(norm) || SECONDARY_FK_KEY_RE.test(key)) {
-    return { isPrimary: false, isSecondaryFk: true }
-  }
-  return null
+  if (PRIMARY_ID_KEYS.has(key.toLowerCase()) || PRIMARY_ID_KEYS.has(normalizeKey(key))) return 'primary'
+  return FK_KEY_SHAPE_RE.test(key) ? 'fk' : null
 }
+
+const isFkShapedKey = (key: string): boolean => classifyIdField(key) === 'fk'
 
 /**
  * Extract non-secret entity IDs & secondary-FK slots across arbitrary GraphQL / batched tRPC SuperJSON / REST
@@ -264,7 +250,7 @@ export function extractDeepEntityIds(
         const clean = isSafeNonSecretEntityId(val, true, secrets)
         if (clean) {
           let entityKind: string | null = null
-          if (kindMeta.isSecondaryFk) {
+          if (kindMeta === 'fk') {
             entityKind = entityKindFromKey(key)
           } else {
             for (let i = ancestors.length - 1; i >= 0 && !entityKind; i -= 1) {
@@ -280,7 +266,6 @@ export function extractDeepEntityIds(
               fieldName: key,
               entityKind,
               jsonPath: childPath,
-              isSecondaryFk: kindMeta.isSecondaryFk,
             })
           }
         }
@@ -598,7 +583,7 @@ export class PersonaObjectLedger {
 
   /**
    * Query ledger entries for cross-org (`excludePersona`) AND intra-tenant (`sameTenantDifferentRole`)
-   * authorization probes plus secondary-FK swaps.
+   * authorization probes; FK-shaped (`<stem>Id` / `<stem>_id`) fields rank ahead of primary ids within a role rank.
    */
   query(filter: PersonaObjectQuery = {}): PersonaObjectEntry[] {
     const excludeLower = filter.excludePersona?.trim().toLowerCase()
@@ -636,7 +621,6 @@ export class PersonaObjectLedger {
         if (entry.entityKind !== wantedKind && fieldStem !== wantedKind) continue
       }
       if (wantedField && normalizeKey(entry.fieldName) !== wantedField) continue
-      if (filter.secondaryFkOnly && !SECONDARY_FK_SLOTS.has(normalizeKey(entry.fieldName)) && !SECONDARY_FK_KEY_RE.test(entry.fieldName)) continue
       if (intraSpec) {
         if (!intraSpec.tenant || intraSpec.tenant === 'public' || intraSpec.tenant === 'unresolved') continue
         if (entry.tenant !== intraSpec.tenant) continue
@@ -648,7 +632,7 @@ export class PersonaObjectLedger {
 
     out.sort((a, b) =>
       roleRank(b.role) - roleRank(a.role)
-      || Number(SECONDARY_FK_SLOTS.has(normalizeKey(b.fieldName))) - Number(SECONDARY_FK_SLOTS.has(normalizeKey(a.fieldName)))
+      || Number(isFkShapedKey(b.fieldName)) - Number(isFkShapedKey(a.fieldName))
       || a.ownerPersona.localeCompare(b.ownerPersona)
       || a.entityKind.localeCompare(b.entityKind)
       || a.resourceId.localeCompare(b.resourceId),

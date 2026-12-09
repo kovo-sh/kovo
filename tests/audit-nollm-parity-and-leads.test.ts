@@ -20,6 +20,7 @@ import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { V9_SWEEP_COVERAGE_CATEGORY } from '../src/server/engine/live-seam-helpers.ts'
+import { resolveRunCapturedWireVault } from '../src/server/engine/run-world-state.ts'
 import { projectReposDir } from '../src/server/remediation/github-connector.ts'
 import { Store } from '../src/server/store.ts'
 import { openLeadCount, projectRunLeads } from '../src/report-summary.ts'
@@ -175,6 +176,21 @@ async function runNoLlm(t: After, mode: Mode) {
       status: 200,
     })
   }
+  // Phase-0 harvest stand-in: the owner's privileged read lands on the run's Plane-1 vault BEFORE composeRun (the
+  // pre-swarm stage replays only captured frames; the host never crawls the repo for seed traffic).
+  const ownerRead = await fetch(`${origin}${PROCEDURE_PATH}`, {
+    headers: { accept: 'application/json', authorization: `Bearer ${TOKENS.org_a_owner}` },
+  })
+  resolveRunCapturedWireVault(run.id).record({
+    origin,
+    method: 'GET',
+    path: PROCEDURE_PATH,
+    requestHeaders: { accept: 'application/json' },
+    responseStatus: ownerRead.status,
+    responseHeaders: { 'content-type': 'application/json' },
+    responseBody: await ownerRead.text(),
+    personaLabel: 'org_a_owner',
+  })
   const repoMount = join(projectReposDir(dir, run.projectId), 'mono')
   for (const [rel, text] of Object.entries(OWNER_GUARDED_TRPC_REPO)) {
     mkdirSync(dirname(join(repoMount, rel)), { recursive: true })

@@ -6,8 +6,7 @@
  *     `createServerReference` call, through same-module wrapper chains and aliased reference factories, with
  *     module-boundary and mangled-key rejection;
  *   - redirect-URL query ids and live collection ids materializing parameterized App Router page seeds;
- *   - the route-module closure fallback pairing a nameless live action to its page's sole static export (1:1 only);
- *   - Server Action param shapes restricted to the AST Server Action declarations (no second repo walk).
+ *   - the route-module closure fallback pairing a nameless live action to its page's sole static export (1:1 only).
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -22,7 +21,6 @@ import {
 } from '../src/server/discovery/nextjs-server-actions.ts'
 import type { RepoServerActionDeclaration } from '../src/server/discovery/server-action-declarations.ts'
 import { pairStaticServerActions } from '../src/server/engine/app-knowledge-static-ops.ts'
-import { extractServerActionParamShapesFromRepo } from '../src/server/engine/next-action-hydrate.ts'
 
 const hex40 = (n: number): string => n.toString(16).padStart(40, '0')
 const ref = (n: number): string =>
@@ -219,7 +217,6 @@ describe('route-module closure fallback pairing', () => {
     const { live, sourceOnly } = pairStaticServerActions(
       [{ origin, actionId: hex40(20), pageRoute: '/environments/env-1/surveys' }],
       records,
-      [],
     )
     assert.equal(live[0]!.source?.name, 'updateSurveyAction')
     assert.deepEqual(sourceOnly.map(s => s.symbol).sort(), ['createTagAction', 'deleteTagAction'])
@@ -229,7 +226,6 @@ describe('route-module closure fallback pairing', () => {
     const twoStatic = pairStaticServerActions(
       [{ origin, actionId: hex40(21), pageRoute: '/environments/env-1/tags' }],
       records,
-      [],
     )
     assert.equal(twoStatic.live[0]!.source, undefined)
     const twoLive = pairStaticServerActions(
@@ -238,7 +234,6 @@ describe('route-module closure fallback pairing', () => {
         { origin, actionId: hex40(23), pageRoute: '/environments/env-1/surveys' },
       ],
       records,
-      [],
     )
     assert.deepEqual(
       twoLive.live.map(l => l.source),
@@ -256,32 +251,10 @@ describe('route-module closure fallback pairing', () => {
         { origin, actionId: hex40(25), pageRoute: '/environments/env-1/tags' },
       ],
       records,
-      [],
     )
     assert.deepEqual(
       named.live.map(l => l.source?.name),
       ['createTagAction', 'deleteTagAction'],
-    )
-  })
-})
-
-describe('server action param shapes come from the AST server action declarations', () => {
-  it('describes declared exports only (a commented-out export is not an action)', async () => {
-    await withRepo(
-      {
-        'app/environments/[environmentId]/surveys/actions.ts': [
-          `'use server'`,
-          `// export async function ghostAction(input: { environmentId: string }) {}`,
-          `export async function updateSurveyAction(input: { environmentId: string; name: string }) { return input }`,
-        ].join('\n'),
-      },
-      root => {
-        const shapes = extractServerActionParamShapesFromRepo(root)
-        assert.deepEqual(
-          shapes.map(s => [s.actionName, s.inferredPageTemplate, s.fkFields]),
-          [['updateSurveyAction', '/environments/:environmentId/surveys', ['environmentId']]],
-        )
-      },
     )
   })
 })

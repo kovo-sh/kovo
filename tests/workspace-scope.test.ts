@@ -1,8 +1,7 @@
 /**
- * Deployed-app workspace scope: a single live origin receives only the deployed monorepo app + its workspace deps,
- * never the routes of undeployed sibling apps; single-app repos and non-discriminated monorepos fail open with full
- * route parity (routes come from each app's declared OpenAPI document); the route-IR walker prunes out-of-scope app
- * trees before they consume the `maxFiles` budget.
+ * Workspace scope: the host never guesses which monorepo app a live origin deploys, so single-app repos, monorepos and
+ * repos-dir layouts all fail open with full route parity (routes come from each app's declared OpenAPI document); the
+ * route-IR walker still prunes explicit `allowedRelRoots` before out-of-scope trees consume the `maxFiles` budget.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -17,10 +16,6 @@ import {
   walkRouteIRFiles,
 } from '../src/server/discovery/route-ir/walker.ts'
 import type { DiscoveryEnv, SurfaceDelta } from '../src/server/discovery/spi.ts'
-import {
-  resolveDeployedWorkspaceScope,
-  resolveWorkspaceRootScope,
-} from '../src/server/discovery/workspace-scope.ts'
 
 const ORIGIN = 'https://app.example.test'
 const roots: string[] = []
@@ -53,10 +48,7 @@ const oas = (paths: Record<string, readonly string[]>): string =>
     ),
   })
 
-/**
- * Deployed Remix + tRPC + Express app, undeployed Hono aux app, undeployed Next docs app, shared `packages/lib`; each app
- * declares its HTTP routes in an `openapi.json`.
- */
+/** Three workspace apps + a shared `packages/lib`; each app declares its HTTP routes in an `openapi.json`. */
 const MONOREPO: Record<string, string> = {
   'package.json': JSON.stringify({
     name: 'fx',
@@ -102,73 +94,23 @@ async function codeRoutes(root: string, origins: readonly string[]): Promise<Sur
   } as DiscoveryEnv)
 }
 
-describe('resolveDeployedWorkspaceScope', () => {
-  test('single-origin monorepo keeps the deployed app + workspace dep closure and quarantines sibling apps', () => {
-    const root = fixture(MONOREPO)
-    const scope = resolveDeployedWorkspaceScope({
-      repoDir: root,
-      allowedOrigins: [ORIGIN],
-      liveRoutes: ['/projects/7'],
-    })
-    assert.equal(scope.reason, 'scoped')
-    assert.deepEqual(scope.allowedRelRoots, ['apps/web', 'packages/lib'])
-    assert.deepEqual(scope.counts, { deployedApps: 1, quarantinedApps: 2, allowedRelRoots: 2 })
-    assert.ok(scope.deployed[0]!.signals.some(s => s.startsWith('root-deploy-ref:')))
-  })
-
-  test('multi-origin targets, single-app repos and non-discriminated monorepos fail open', () => {
-    const root = fixture(MONOREPO)
-    assert.equal(
-      resolveDeployedWorkspaceScope({
-        repoDir: root,
-        allowedOrigins: [ORIGIN, 'https://docs.example.test'],
-      }).allowedRelRoots,
-      null,
-    )
-    const twin = fixture({ ...MONOREPO, Dockerfile: 'FROM node:22\nCMD ["node","server.js"]\n' })
-    const open = resolveDeployedWorkspaceScope({ repoDir: twin, allowedOrigins: [ORIGIN] })
-    assert.equal(open.allowedRelRoots, null)
-    assert.equal(open.reason, 'no_discriminating_signal')
-  })
-})
-
 describe('code-routes provider workspace scope', () => {
-  test('zero routes from undeployed sibling apps are stamped onto the single origin', async () => {
+  test('single-origin monorepo fails open: every workspace app keeps its declared routes', async () => {
     const root = fixture(MONOREPO)
     const delta = await codeRoutes(root, [ORIGIN])
-    const files = delta.endpoints.map(e => e.code?.file ?? '')
-    assert.ok(files.length > 0 && files.every(f => f.startsWith('apps/web/')), files.join(','))
-    assert.ok(delta.endpoints.every(e => e.origin === ORIGIN))
-    assert.ok(!delta.endpoints.some(e => e.path.startsWith('/aux') || e.path === '/api/search'))
-    const scopeTrunc = delta.truncations.find(t => t.budget === 'workspaceScope')
-    assert.equal(scopeTrunc?.dropped, 2)
-  })
-
-  test('repos-dir layout re-roots the scope under each <owner>/<repo> mount', () => {
-    const reposDir = mkdtempSync(join(tmpdir(), 'kovo-ws-repos-'))
-    roots.push(reposDir)
-    fixture(
-      Object.fromEntries(Object.entries(MONOREPO).map(([k, v]) => [`acme/mono/${k}`, v])),
-      reposDir,
+    const files = new Set(
+      delta.endpoints.map(e => (e.code?.file ?? '').split('/').slice(0, 2).join('/')),
     )
-    const scope = resolveWorkspaceRootScope({ root: reposDir, allowedOrigins: [ORIGIN] })
-    assert.deepEqual(scope.allowedRelRoots, ['acme/mono/apps/web', 'acme/mono/packages/lib'])
-    assert.equal(scope.counts.quarantinedApps, 2)
+    assert.deepEqual([...files].sort(), ['apps/aux', 'apps/docs', 'apps/web'])
+    assert.ok(delta.endpoints.every(e => e.origin === ORIGIN))
+    assert.ok(!delta.truncations.some(t => t.budget === 'workspaceScope'))
   })
 
-  test('single-app repo keeps 100% route parity (allowedRelRoots === null)', async () => {
+  test('single-app repo keeps 100% route parity with the unscoped walk', async () => {
     const root = fixture({
       'package.json': pkg('solo', { express: '4' }),
       'openapi.json': oas({ '/a': ['get'], '/b/{id}': ['put'], '/c/{id}': ['delete'] }),
     })
-    assert.equal(
-      resolveDeployedWorkspaceScope({ repoDir: root, allowedOrigins: [ORIGIN] }).allowedRelRoots,
-      null,
-    )
-    assert.equal(
-      resolveWorkspaceRootScope({ root, allowedOrigins: [ORIGIN] }).allowedRelRoots,
-      null,
-    )
     const unscoped = extractDeclaredRouteIR({
       source: { kind: 'root', root, allowedRelRoots: null },
       signal: null,

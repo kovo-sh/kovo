@@ -1,4 +1,3 @@
-import type { SwarmWorkUnit } from './swarm-blackboard.ts'
 import { type ImpactTrack } from './swarm-impact-rank.ts'
 
 /**
@@ -23,12 +22,6 @@ export interface SwarmModuleSignal {
   readonly staticOp?: boolean
 }
 
-/** Run-unique claim key of one origin/module work unit (re-exported by `swarm-blackboard.ts`). */
-export const swarmClaimKey = (origin: string, module: string): string => `${origin}::${module}`
-
-/** Prefix of the Tier-1 protocol cluster units (one per origin x transport). */
-export const SWARM_PROTOCOL_UNIT_PREFIX = 'proto/'
-
 /**
  * Weighted fair-share scheduling track of a planned unit. High-impact: `high_impact_sink` (crawled-space live-bound
  * white-box `hyp/*` sink hypotheses) and `blueprint` (other `hyp/*` sink hypotheses). CRUD sweeps: `autorize` (pre-swarm
@@ -36,43 +29,3 @@ export const SWARM_PROTOCOL_UNIT_PREFIX = 'proto/'
  * and `rest` (plain REST / read surface).
  */
 export type SwarmUnitTrack = ImpactTrack
-
-export const withTrack = (
-  units: readonly SwarmWorkUnit[],
-  track: SwarmUnitTrack,
-): SwarmWorkUnit[] => units.map(u => ({ ...u, track }))
-
-/**
- * Pre-swarm -> swarm unit stream, keyed by a run-shared host object (the run's host breaker): the pre-swarm Autorize
- * stage publishes unconfirmed Tier-0 units as they settle; the run's `SwarmCoordinator` subscribes (buffered units flush
- * on subscribe). Absent subscriber = clean fallback: units buffer and the frozen dossier handoff plans them as before.
- */
-type PreSwarmUnitSink = (units: readonly SwarmWorkUnit[]) => void
-const preSwarmUnitStreams = new WeakMap<
-  object,
-  { readonly buffered: SwarmWorkUnit[]; sink: PreSwarmUnitSink | null }
->()
-
-export function publishPreSwarmUnits(
-  runKey: object,
-  units: readonly SwarmWorkUnit[],
-): 'streamed' | 'buffered' {
-  const stream = preSwarmUnitStreams.get(runKey) ?? { buffered: [], sink: null }
-  preSwarmUnitStreams.set(runKey, stream)
-  if (stream.sink) {
-    stream.sink(units)
-    return 'streamed'
-  }
-  stream.buffered.push(...units)
-  return 'buffered'
-}
-
-export function subscribePreSwarmUnits(runKey: object, sink: PreSwarmUnitSink): () => void {
-  const stream = preSwarmUnitStreams.get(runKey) ?? { buffered: [], sink: null }
-  preSwarmUnitStreams.set(runKey, stream)
-  stream.sink = sink
-  if (stream.buffered.length > 0) sink(stream.buffered.splice(0))
-  return () => {
-    if (stream.sink === sink) stream.sink = null
-  }
-}

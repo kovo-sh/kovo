@@ -58,7 +58,6 @@ test('session.static_surface.built indexes >= 3 seeded org repos and clears the 
     run: { id: 'run_org_surface' } as Run,
     assignmentId: 'asg_org',
     repoDir: root,
-    approvedOrigins: HOSTS.map(h => `http://${h}.acme.test:8080`),
     livePaths: [],
     runtimeServerActions: [],
   })
@@ -110,7 +109,6 @@ test('a single (non-org) repo mount reports one detected repo', () => {
     run: { id: 'run_single' } as Run,
     assignmentId: 'asg_single',
     repoDir: root,
-    approvedOrigins: [],
     livePaths: [],
     runtimeServerActions: [],
   })
