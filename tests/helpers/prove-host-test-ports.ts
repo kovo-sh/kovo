@@ -19,6 +19,7 @@ export function proveHostTestPorts(
   | 'endSession'
   | 'oobCustody'
   | 'guardAnchors'
+  | 'kernelSnapshots'
   | 'getRoleDenialWitnesses'
   | 'browserPort'
   | 'sendWebsocket'
@@ -29,6 +30,7 @@ export function proveHostTestPorts(
     endSession: NO_SESSION_JARS,
     oobCustody: { kind: 'unavailable', reason: 'test_no_oob_broker' },
     guardAnchors: { kind: 'unavailable', reason: 'test_no_source_repo' },
+    kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
     getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
     browserPort: { kind: 'unavailable', reason: 'test_no_rendered_browser' },
     sendWebsocket: { kind: 'unavailable', reason: 'test_no_websocket_transport' },

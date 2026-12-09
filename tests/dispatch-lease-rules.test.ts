@@ -190,6 +190,13 @@ const { readFileSync, writeFileSync } = require('node:fs')
 const name = basename(process.argv[1])
 const event = value => console.log(JSON.stringify(value))
 writeFileSync(process.env.PROMPT_CAPTURE_DIR + '/' + name, readFileSync(0, 'utf8'))
+// implement jobs must land >= 1 commit ahead of base or job-done fails closed (no-commits)
+const { mkdirSync } = require('node:fs')
+const { execFileSync } = require('node:child_process')
+mkdirSync('src/components', { recursive: true })
+writeFileSync('src/components/' + (name === 'claude' ? 'foo.tsx' : 'bar.tsx'), 'export {}\\n')
+execFileSync('git', ['add', '-A', 'src/components'])
+execFileSync('git', ['-c', 'user.name=w', '-c', 'user.email=w@w', 'commit', '-q', '-m', 'feat: worker commit'])
 if (name === 'claude') {
   const model = 'claude-opus-5-5'
   event({ type: 'system', subtype: 'init', model, session_id: 'fixture' })

@@ -117,6 +117,8 @@ export function mintLabFsSentinel(input: {
   const hostDir = mkdtempSync(join(input.baseDir, 'kovo-lab-sentinel-'))
   chmodSync(hostDir, 0o700)
   writeFileSync(join(hostDir, 'read'), `${readSecret}\n`, { mode: 0o444 })
+  // `mode` above is masked by the process umask (077 under root -> 0400): pin 0444 so any container uid can read it.
+  chmodSync(join(hostDir, 'read'), 0o444)
   mkdirSync(join(hostDir, 'write'))
   chmodSync(join(hostDir, 'write'), 0o777)
   return {

@@ -15,16 +15,13 @@
  *                         the route table persists under its own id. A sink refusal downgrades the outcome. An oracle
  *                         the host cannot route stays the host's rejection (`kernel.script_unroutable` event, never
  *                         upgraded).
- *   - RBAC premises    -> the run's live role-denial ledger (`getRoleDenialWitnesses`), as the hosted adapter does.
+ *   - RBAC premises    -> the run's live role-denial ledger (`getRoleDenialWitnesses`) and the white-box guard-anchor
+ *                         port (`guardAnchors`: `--guard-anchor`, `kovo.bind({ guardAnchor })` or the auto-resolved
+ *                         route guard), both judged inside the host round by the untouched kernel.
  *   - Rejected rounds  -> the run's lead tap (structured codes + host exchange ids only), never only a counter.
- *   - Verdict events   -> every final `prove` / `runProofScript` verdict emits ONE `v9.option7.verify_result` event
- *                         (a premise-gap re-settlement reports through `verifyFinding` instead).
- *   - Premise gaps     -> the shared `prove-premise-gap.ts` bridge (hosted runtime parity): an AuthZ witness round the
- *                         host rejected ONLY for a missing role premise (`premise_gap` class: the host sees just the
- *                         live denial ledger) re-settles through `verifyFinding` (Mode A,
- *                         the round's host exchanges, probe terminal): the run's host role premises (white-box guards)
- *                         adjudicate it and its Kernel-Input Snapshot is persisted for the lead tap. A substantive
- *                         host rejection stays final and never reaches `verifyFinding` (clean twin: 0 FP).
+ *   - KIS              -> every host RBAC kernel evaluation persists its Kernel-Input Snapshot (`liveKisSink`, the
+ *                         capsule `verify_finding` writes): the lead tap's `premise_gap` admission replays it.
+ *   - Verdict events   -> every final `prove` / `runProofScript` verdict emits ONE `v9.option7.verify_result` event.
  *   - `kovo.ws`        -> the seam's brokered WebSocket transport (`seam.v9WebSocketTransport`); a seam without one
  *                         leaves `kovo.ws` failing closed (`coding_prove.ws.unavailable`).
  *   - Prove artifacts -> a host-confirmed script that the FindingSink persisted is stored as the finding's versioned
@@ -44,6 +41,7 @@ import type {
   RuntimeProveResult,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import {
+  CANONICAL_PROVE_ORACLES,
   createCodingProveHost,
   resolveOracleRoute,
   type CodingProvePersonaInfo,
@@ -62,9 +60,11 @@ import {
   type ProveEvidenceBinding,
 } from '../../verify/coding-prove/prove-host-ports.ts'
 import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-exchange-custody.ts'
+import type { ProveKernelSnapshotPort } from '../../verify/coding-prove/prove-host-core.ts'
+import { liveKernelKisTaps } from '../../verify/adjudicator/v11-claim-adjudicator.ts'
+import { liveKisSink } from '../../verify/replay/live-kis-sink.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
-import type { VerifyFindingArgs, VerifyFindingOutcome } from '../tools/verify-finding.ts'
-import { createPremiseGapBridge, rejectionFamilyOf } from './prove-premise-gap.ts'
+import { ALL_VERIFY_FINDING_ORACLES } from '../tools/verify-finding.ts'
 import type { HostConfirmedProofReceipt } from './seam-host-receipt.ts'
 
 /** Prove-host send: single-hop + the round's abort signal + the exchange's host custody stamper. */
@@ -88,7 +88,48 @@ export interface SeamKernelState {
   bump(name: string, delta?: number): void
 }
 
-type SeamVerifyFinding = (args: VerifyFindingArgs) => Promise<VerifyFindingOutcome>
+const VERIFY_FINDING_ORACLES: ReadonlySet<string> = new Set(ALL_VERIFY_FINDING_ORACLES)
+
+/**
+ * The `verify_finding` family id for an engine-facing prove oracle name (the lead tap keys on it). `listOracles()`
+ * advertises the prove-route canonicals (`cross_tenant_read`, ...), which `verify_finding` does not know: resolve
+ * through the shared route table (the route's own names first, then a sibling route with the same settlement + kernel
+ * vulnClass). An unroutable name passes through unchanged.
+ */
+function verifyFindingOracleOf(oracle: string): string {
+  const given = oracle.trim()
+  if (VERIFY_FINDING_ORACLES.has(given)) return given
+  const route = resolveOracleRoute(given)
+  if (!route) return given
+  const siblings = CANONICAL_PROVE_ORACLES.map(resolveOracleRoute).filter(
+    r =>
+      r !== null &&
+      r !== route &&
+      r.settlement === route.settlement &&
+      r.kernelVulnClass === route.kernelVulnClass,
+  )
+  for (const r of [route, ...siblings]) {
+    const hit = [r!.canonical, ...r!.aliases].find(n => VERIFY_FINDING_ORACLES.has(n))
+    if (hit) return hit
+  }
+  return given
+}
+
+/** The `verify_finding` family of a rejected proof round (an explicit known mode wins over the route oracle). */
+function rejectionFamilyOf(r: CodingProveRejection): string {
+  return r.mode && VERIFY_FINDING_ORACLES.has(r.mode) ? r.mode : verifyFindingOracleOf(r.oracle)
+}
+
+/**
+ * The run's KIS store as the prove host's kernel-snapshot tap: each host RBAC kernel evaluation persists the same
+ * secret-free capsule `verify_finding` writes (`liveKisSink`), so the lead tap's `premise_gap` admission replays it.
+ */
+function seamKernelSnapshotPort(st: SeamKernelState): ProveKernelSnapshotPort {
+  const personas = st.seam.swarmRuntime?.personas
+  if (!personas) return { kind: 'unavailable', reason: 'seam_personas_absent' }
+  const taps = liveKernelKisTaps(() => liveKisSink(st.seam.storage, st.runId), personas)
+  return { kind: 'bound', onRbacKernel: taps.onRbacKernel }
+}
 
 /** The confirming round (round 2, else round 1) of a 2-round proof receipt. */
 function confirmingRound(outcome: ProofScriptOutcome): Record<string, unknown> | null {
@@ -179,20 +220,8 @@ export function createSeamKernelPort(
   /** C39-E4: each proof-script verdict + its decisive probe exchange (the run's coverage ledger settles on it). */
   onOutcome?: CodingProveHostOptions['onOutcome'],
 ): SeamKernelPort {
-  // Only the white-box premise-gap bridge re-checks through `verifyFinding`; every confirmation persists directly.
-  const verifyFinding: SeamVerifyFinding = st.seam.swarmRuntime!.verifyFinding!
   const ledger = st.seam.swarmRuntime?.liveRoleDenialLedger ?? null
   const wsTransport = st.seam.v9WebSocketTransport ?? null
-  // The shared white-box premise-gap bridge (hosted runtime parity): AuthZ premise gaps re-settle via `verifyFinding`.
-  const premiseGaps = createPremiseGapBridge({
-    runId: st.runId,
-    recheck: verifyFinding,
-    bump: (n, d) => st.bump(n, d),
-  })
-  const onRejected = (r: CodingProveRejection): void => {
-    tapRoundRejection(st, r)
-    premiseGaps.observe(r)
-  }
   // The run fact log the broker transport records every prove hop into; only ids it holds become terminal evidence.
   const factLog = st.seam.swarmRuntime?.factLog ?? null
   const recording: { send: CodingProveHostOptions['send']; evidence: ProveEvidenceBinding } =
@@ -215,8 +244,9 @@ export function createSeamKernelPort(
       ? { kind: 'bound', witnesses: filter => ledger.witnesses(filter) }
       : { kind: 'unavailable', reason: 'seam_live_role_denial_ledger_absent' },
     guardAnchors: camGuardAnchorPortOf(st.seam.v9RepoDir ?? null, c => st.bump(c)),
+    kernelSnapshots: seamKernelSnapshotPort(st),
     onCounter: (name, delta) => st.bump(name, delta),
-    onRejected,
+    onRejected: r => tapRoundRejection(st, r),
     sendWebsocket: wsTransport
       ? { kind: 'bound', send: wsTransport }
       : { kind: 'unavailable', reason: 'seam_websocket_transport_absent' },
@@ -251,22 +281,17 @@ export function createSeamKernelPort(
     async runProofScript(input: ProofScriptInput): Promise<ProofScriptOutcome> {
       st.bump('kernel.prove_calls')
       const { outcome, probeExchangeId } = await proveHost.runProofScriptDecisive(input)
-      // A premise-gap re-settlement reports its own verdict through `verifyFinding`; every other verdict reports here.
-      const gap = premiseGaps.settle(input, outcome, probeExchangeId ?? null)
-      const settled = gap
-        ? await gap
-        : outcome.reasonCode === 'oracle_not_routable' && !proveHost.routesOracle(input.oracle)
+      const settled =
+        outcome.reasonCode === 'oracle_not_routable' && !proveHost.routesOracle(input.oracle)
           ? settleUnroutableOracle(input, outcome)
           : settleProofScriptOutcome(input, outcome, probeExchangeId ?? null)
-      if (!gap) {
-        reportSeamVerdict(st, 'two_round', {
-          confirmed: settled.confirmed,
-          oracle: input.oracle,
-          reasonCode: settled.reasonCode ?? null,
-          failedStage: settled.failedStage ?? 'kernel_prove',
-          findingId: settled.receiptId ?? null,
-        })
-      }
+      reportSeamVerdict(st, 'two_round', {
+        confirmed: settled.confirmed,
+        oracle: input.oracle,
+        reasonCode: settled.reasonCode ?? null,
+        failedStage: settled.failedStage ?? 'kernel_prove',
+        findingId: settled.receiptId ?? null,
+      })
       // The host settles directly (bypassing `prove`), so only the final script verdict is counted here.
       st.bump(
         settled.confirmed

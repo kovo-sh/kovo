@@ -234,25 +234,28 @@ const NEXT_HINTS: Readonly<Record<string, string>> = Object.freeze({
 })
 const DEFAULT_HINT =
   'Inspect the rejecting round: the attacker response must expose victim-only state that the denied control does not.'
-
 /** Never-empty rejection detail: the structured code always prefixes whatever detail the producer gave. */
 export const rejectionReason = (code: string, detail: string | null | undefined): string => {
   const d = (detail ?? '').trim()
   return d.length === 0 ? code : d.startsWith(code) ? d : `${code}: ${d}`
 }
-export const nextHintFor = (code: string): string => NEXT_HINTS[code] ?? DEFAULT_HINT
-
-const rejectFromReplay = (r: WitnessReplayFailure): KernelVerdictRejected => ({
+export const nextHintFor = (code: string, configuredAccounts = 1): string =>
+  configuredAccounts === 0
+    ? 'No configured accounts: compare denied anonymous control_arm with header/cookie variant_arm via kovo-run --prove auth_bypass.'
+    : (NEXT_HINTS[code] ?? DEFAULT_HINT)
+const rejectFromReplay = (
+  r: WitnessReplayFailure,
+  configuredAccounts: number,
+): KernelVerdictRejected => ({
   verified: false,
   failureCode: r.failureCode,
   rejectedBy: 'witness_replay',
   offendingKey: r.offendingKey,
   reason: rejectionReason(r.failureCode, r.detail),
   responsePreview: '',
-  nextHint: nextHintFor(r.failureCode),
+  nextHint: nextHintFor(r.failureCode, configuredAccounts),
   round: null,
 })
-
 function defaultOracle(
   replay: WitnessReplaySuccess,
   personas: ReadonlyMap<string, ResolvedPersona>,
@@ -508,14 +511,17 @@ function persistConfirmed(
  */
 export function settleKernelVerdict(input: SettleKernelVerdictInput): KernelVerdictSettlement {
   const replay = input.replay
-  if (!replay.ok) return rejectFromReplay(replay)
+  if (!replay.ok) return rejectFromReplay(replay, input.personas.size)
   if (replay.rounds.length === 0)
-    return rejectFromReplay({
-      ok: false,
-      failureCode: 'trace_not_found',
-      detail: 'no replay rounds',
-      offendingKey: null,
-    })
+    return rejectFromReplay(
+      {
+        ok: false,
+        failureCode: 'trace_not_found',
+        detail: 'no replay rounds',
+        offendingKey: null,
+      },
+      input.personas.size,
+    )
   const oracle = witnessOracle(replay, input.personas, input.oracle)
   const counter = (name: string): void =>
     input.emit?.({
@@ -543,7 +549,7 @@ export function settleKernelVerdict(input: SettleKernelVerdictInput): KernelVerd
         offendingKey: outcome.operationKey ?? replay.operationKey,
         reason: redact(rejectionReason(failureCode, outcome.reason), [...(input.secrets ?? [])]),
         responsePreview: responsePreviewOf(round, input.secrets ?? []),
-        nextHint: nextHintFor(failureCode),
+        nextHint: nextHintFor(failureCode, input.personas.size),
         round: round.round,
         ...(round.arms.attacker_probe ? { probeExchangeId: round.arms.attacker_probe } : {}),
       }
@@ -734,7 +740,7 @@ export function settleHostClaimVerdict(input: SettleHostClaimInput): KernelVerdi
             secrets,
           )
         : '',
-      nextHint: nextHintFor(failureCode),
+      nextHint: nextHintFor(failureCode, input.personas.size),
       round: null,
     }
   }
@@ -750,7 +756,6 @@ export function settleHostClaimVerdict(input: SettleHostClaimInput): KernelVerdi
     findingCreated: persisted.created,
   }
 }
-
 const PROTO_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype'])
 const PRIMARY_ID_KEYS: ReadonlySet<string> = new Set(['id', 'uuid', 'uid', 'objectid', 'nodeid'])
 const isPlainObj = (v: unknown): v is Record<string, unknown> =>

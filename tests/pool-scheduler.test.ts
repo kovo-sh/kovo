@@ -232,7 +232,7 @@ describe('pool-scheduler: probes and config', () => {
       loadavg: () => [3.5, 2.5, 1],
       cpuCount: 16,
       readFile: () => 'MemTotal:       33554432 kB\nMemFree: 1 kB\nMemAvailable:   16777216 kB\n',
-      exists: () => true,
+      kvmAvailable: () => true,
       ps: async () => [
         'node /x/typescript/bin/tsc --noEmit',
         'node --test tests/a.test.ts',

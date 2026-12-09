@@ -62,6 +62,7 @@ const FACADE_RUNTIME_EXPORTS = [
   'RESPONSE_DIFF_MAX_TOKENS',
   'ORIGIN_DOWN_HTTP_STATUSES',
   'PATCH_RETEST_SLOT_WALK_BUDGETS',
+  'PHASE0_ROOT_PROBE_BUDGETS',
   'POLICY_MODEL_SCAN_DEFAULTS',
   'POLICY_MODEL_SCAN_ENV_KEYS',
   'POLICY_MODEL_SCAN_HARD_CEILINGS',
@@ -121,7 +122,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'resolveLlmTurnTimeoutBudgets',
   'resolveMatrixSweepConfirmReserveMs',
   // C21 sink-compiler / knowledge physical ceilings
-  'NEXT_ACTIONS_PER_ORIGIN_MAX',
   'MAX_SINK_CALL_DEPTH',
   'SINK_REACH_FANOUT_MAX',
   'TEMPLATE_SINK_SCAN_BUDGETS',
@@ -129,7 +129,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'APP_KNOWLEDGE_BRIEFING_MAX_CHARS',
   // C24 Autorize: Plane-1 vault & harvest navigation ceilings
   'CAPTURED_WIRE_VAULT_MAX_BYTES',
-  'AUTORIZE_HARVEST_NAV_BUDGET',
   'createAdaptiveWorkerConcurrency',
   'resolvePolicyModelScanBudget',
   'resolvePrepassRequestCeiling',

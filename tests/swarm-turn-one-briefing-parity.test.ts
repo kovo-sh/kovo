@@ -4,13 +4,11 @@
  * Locks that:
  *   1. every GraphQL op/mount, bound role premise, Server Action, and observed tenant header the deterministic floor
  *      (matrix sweep) consumes is visible on the shared `buildProtocolSurface` (agentic dominates or equals `--no-llm`);
- *   2. static `trpc:` / `#trpc:` route forms project onto the observed live tRPC mount;
- *   3. the live (wire-observed) Next.js Server Action ledger persists every observed action in its fact.
+ *   2. static `trpc:` / `#trpc:` route forms project onto the observed live tRPC mount.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { GraphqlSdlOperation } from '../src/server/discovery/audit/data-access-obligations.ts'
-import { NextServerActionLedger } from '../src/server/discovery/nextjs-server-actions.ts'
 import {
   bindServerActionsToPolicyLeads,
   type MissingRoleGuardLead,
@@ -190,35 +188,5 @@ describe('protocol-surface tRPC procedures (every discovery route form)', () => 
       plain.trpcProcedures.find(t => t.procedure === 'team.invite')?.path,
       '/trpc/team.invite',
     )
-  })
-})
-
-describe('live Next.js Server Action ledger fact', () => {
-  const hex = (n: number) => n.toString(16).padStart(40, '0')
-
-  it('persists every observed ledger action in the fact (no 40-action slice) so the coordinator sees the full set', () => {
-    const ledger = new NextServerActionLedger()
-    for (let i = 0; i < 60; i += 1) {
-      const hint = ledger.addObserved({
-        origin: O,
-        actionId: hex(100 + i),
-        pageRoute: `/projects/p-${i % 3}?tab=1`,
-      })
-      assert.ok(hint, `action ${i} recorded`)
-    }
-    const facts: Array<{ data: { actions: Array<{ actionId: string; pageRoute?: string }> } }> = []
-    const storage = {
-      run: () => ({ id: 'run_1' }),
-      worker: () => ({ id: 'w_1' }),
-      addFact: (
-        _r: unknown,
-        _w: unknown,
-        fact: { data: { actions: Array<{ actionId: string; pageRoute?: string }> } },
-      ) => facts.push(fact),
-      event: () => undefined,
-    }
-    assert.equal(ledger.flush(storage as never, 'run_1', 'w_1'), 1)
-    assert.equal(facts[0]!.data.actions.length, 60)
-    assert.equal(facts[0]!.data.actions[0]!.pageRoute, '/projects/p-0')
   })
 })

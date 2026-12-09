@@ -8,6 +8,9 @@
  *  - A node running an arena-race benchmark ranks below an idle sibling for coding-worker, but not for `tsc`.
  *  - Expired and dead-PID leases are pruned by the pick transaction and never count as in-flight load.
  *  - The benchmark census awk (remote probe) matches the local JS census.
+ *  - Remote capability policy: a remote node never advertises `codex` (CODEX-LOCAL-ONLY) and `kvm` needs /dev/kvm R/W +
+ *    qemu-system-x86_64 (the shipped sh fragment and the local JS probe agree).
+ * KOVO_STATE_DIR is a temp dir for the whole file, so nothing here can write ~/.config/kovo/pool-events.jsonl.
  */
 import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
@@ -28,6 +31,7 @@ import {
   REMOTE_BENCH_PROC_AWK,
   countBenchmarkProcesses,
 } from '../scripts/lib/pool-placement-spread.mts'
+import { REMOTE_KVM_PROBE_SH, localKvmAvailable } from '../scripts/lib/pool-capabilities.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCHEDULER = join(REPO_ROOT, 'scripts', 'pool-scheduler.mjs')
@@ -38,22 +42,30 @@ const roots: string[] = []
 after(() => {
   for (const d of roots) rmSync(d, { recursive: true, force: true })
 })
+const STATE_ROOT = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-pool-burst-state-')))
+roots.push(STATE_ROOT)
+process.env.KOVO_STATE_DIR = STATE_ROOT
 
+type NodeSpec = { load: number; bench?: number; kvm?: 0 | 1; codex?: 0 | 1 }
 /** Probe line `l1 l5 nproc memTotal memAvail claude docker kvm heavy dk dc dr ds pc pm codex bench` (32-core headless). */
-const probeLine = (load: number, bench: number) =>
-  `${load} ${load} 32 ${64 * GB_KB} ${60 * GB_KB} 1 1 0 0 ${500 * GB_KB} 0 0 0 -1 -1 0 ${bench}`
+const probeLine = ({ load, bench = 0, kvm = 0, codex = 0 }: NodeSpec) =>
+  `${load} ${load} 32 ${64 * GB_KB} ${60 * GB_KB} 1 1 ${kvm} 0 ${500 * GB_KB} 0 0 0 -1 -1 ${codex} ${bench}`
 
-function fixture(nodes: Record<string, { load: number; bench?: number }>, leases: unknown[] = []) {
+function fixture(nodes: Record<string, NodeSpec>, leases: unknown[] = []) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-pool-burst-')))
   roots.push(dir)
   const bin = join(dir, 'bin')
   mkdirSync(bin)
   const cases = Object.entries(nodes)
-    .map(([name, n]) => `  ${name}) echo "${probeLine(n.load, n.bench ?? 0)}" ;;`)
+    .map(([name, n]) => `  ${name}) echo "${probeLine(n)}" ;;`)
     .join('\n')
   const ssh = join(bin, 'ssh')
-  // argv: -o ConnectTimeout=N -o BatchMode=yes -- <host> <script>
-  writeFileSync(ssh, `#!/bin/sh\ncase "$6" in\n${cases}\n  *) exit 255 ;;\nesac\n`)
+  const probeLog = join(dir, 'probe.sh')
+  // argv: -o ConnectTimeout=N -o BatchMode=yes -- <host> <script>; the shipped probe script lands in probe.sh.
+  writeFileSync(
+    ssh,
+    `#!/bin/sh\nprintf %s "$7" >${probeLog}\ncase "$6" in\n${cases}\n  *) exit 255 ;;\nesac\n`,
+  )
   chmodSync(ssh, 0o755)
   const ledger = join(dir, 'pool-leases.json')
   writeFileSync(ledger, JSON.stringify({ version: 2, leases, lastPlacedAt: {} }))
@@ -68,7 +80,7 @@ function fixture(nodes: Record<string, { load: number; bench?: number }>, leases
     KOVO_COMPUTE_POOL: JSON.stringify(Object.keys(nodes).map(name => ({ name, host: name }))),
     KOVO_POOL_LEASES_OFF: '',
   })
-  return { env, ledger }
+  return { env, ledger, probeLog }
 }
 
 function runScheduler(
@@ -209,5 +221,73 @@ describe('benchmark process census', () => {
     const awk = spawnSync('awk', [REMOTE_BENCH_PROC_AWK], { input: PS, encoding: 'utf8' })
     assert.equal(awk.status, 0, awk.stderr)
     assert.equal(awk.stdout.trim(), '3')
+  })
+})
+
+describe('remote capability policy (real process): codex local-only, kvm = /dev/kvm R/W + qemu', () => {
+  it('a remote node never advertises codex; kvm follows the probe field; the shipped probe checks R/W + qemu', async () => {
+    const { env, probeLog } = fixture({
+      'box-a': { load: 2, kvm: 1, codex: 1 },
+      'box-b': { load: 2, kvm: 0, codex: 0 },
+    })
+    const status = await runScheduler(['status', '--json'], env)
+    assert.equal(status.code, 0, status.stderr)
+    const nodes = JSON.parse(status.stdout).nodes as { hasKvm: boolean; hasCodex?: boolean }[]
+    assert.deepEqual(
+      nodes.map(n => [n.hasKvm, n.hasCodex === true]),
+      [
+        [true, false],
+        [false, false],
+      ],
+    )
+    const script = readFileSync(probeLog, 'utf8')
+    assert.ok(
+      script.includes(REMOTE_KVM_PROBE_SH),
+      'the remote probe ships the kvm R/W + qemu fragment',
+    )
+    assert.doesNotMatch(script, /command -v codex/, 'no remote codex probe (CODEX-LOCAL-ONLY)')
+    const codex = await runScheduler(
+      ['pick', '--job', 'coding-worker', '--json', '--dry-run', '--require-cap', 'codex'],
+      env,
+    )
+    assert.equal(codex.code, 3, codex.stderr)
+    const d = JSON.parse(codex.stdout)
+    assert.equal(d.reason, 'no_eligible_node')
+    assert.deepEqual(
+      d.rejected.map((r: { reason: string }) => r.reason),
+      ['requires_codex', 'requires_codex'],
+    )
+    const kvm = await runScheduler(['pick', '--job', 'kvm-cert', '--json', '--dry-run'], env)
+    assert.equal(kvm.code, 0, kvm.stderr)
+    assert.equal(JSON.parse(kvm.stdout).node, 'box-a')
+  })
+
+  it('kvm needs BOTH /dev/kvm R/W and qemu-system-x86_64 on PATH; the sh fragment matches the JS probe', () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-kvm-probe-')))
+    roots.push(dir)
+    const withQemu = join(dir, 'qemu-bin')
+    const empty = join(dir, 'empty-bin')
+    mkdirSync(withQemu)
+    mkdirSync(empty)
+    writeFileSync(join(withQemu, 'qemu-system-x86_64'), '#!/bin/sh\n')
+    chmodSync(join(withQemu, 'qemu-system-x86_64'), 0o755)
+    const yes = () => true
+    const no = () => false
+    assert.equal(localKvmAvailable({ PATH: withQemu }, { rw: yes }), true)
+    assert.equal(localKvmAvailable({ PATH: withQemu }, { rw: no }), false, 'root-only /dev/kvm')
+    assert.equal(localKvmAvailable({ PATH: empty }, { rw: yes }), false, 'no qemu')
+    for (const PATH of [withQemu, empty]) {
+      const sh = spawnSync('/bin/sh', ['-c', `${REMOTE_KVM_PROBE_SH}; echo $k`], {
+        env: { PATH },
+        encoding: 'utf8',
+      })
+      assert.equal(sh.status, 0, sh.stderr)
+      assert.equal(sh.stdout.trim(), localKvmAvailable({ PATH }) ? '1' : '0', `parity on ${PATH}`)
+    }
+  })
+
+  it('the file-level KOVO_STATE_DIR keeps pool events out of ~/.config/kovo', () => {
+    assert.equal(process.env.KOVO_STATE_DIR, STATE_ROOT)
+    assert.ok(STATE_ROOT.startsWith(realpathSync(tmpdir())))
   })
 })

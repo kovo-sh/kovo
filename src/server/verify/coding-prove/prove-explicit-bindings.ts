@@ -3,18 +3,21 @@
  *
  *   - `kovo.bind({ probe, victimSetup, beforeRead, afterRead, attackerBaseline, privilegedControl, controls, fkLeafPath })`
  *     names WHICH recorded exchange of the round fills each kernel slot (an `exchangeId` string or the `kovo.http`
- *     response itself). `role:` tags on `kovo.http` are the send-time spelling of the same slots: binding rewrites the
+ *     response itself); `control: res` is the one-exchange spelling of `controls: [res]`. `role:` tags on `kovo.http` are the send-time spelling of the same slots: binding rewrites the
  *     round's slot tags, so tenancy, RBAC and secondary-FK settlement (and every rejection diagnostic) read ONE
  *     authoritative slot assignment. An id that is not a recorded exchange of the round, or an exchange already
  *     holding a different slot, fails closed at bind time (`ProveSandboxApiMisuseError`).
  *   - `fkLeafPath` (JSON pointer `/a/b` or dotted `a.b`) names the probe body leaf carrying the other tenant's
  *     foreign key; it becomes the kernel's `secondaryFkField` verbatim (no host name canonicalization).
- *   - `kovo.adopt(exchange, jsonPointer)` returns a target-generated scalar from a recorded authenticated, tenant-attributed
+ *   - `kovo.bind({ guardAnchor: 'relPath:line', guardScope?: 'target' | 'sibling' })` is the in-script spelling of
+ *     `--guard-anchor` / `--guard-scope`: the RBAC settlement host-verifies it per round exactly like the flag.
+ *   - `kovo.adopt(exchange, pointer)` (RFC 6901 `/a/0/b` or dotted `a.0.b`, both root-relative) returns a target-generated scalar from a recorded authenticated, tenant-attributed
  *     2xx response and records its provenance, so settlement binds it as a `victim_baseline_id` anchored on that
  *     exact exchange instead of guessing which response produced it.
  *
  * The untouched confirmation kernel still judges every binding (tenancy, ordering, publicness, readbacks).
  */
+import type { ProofScriptGuardAnchor } from '../../core/ports/kovo-scan-runtime.ts'
 import { isNamedTenant } from '../inline/live-tenancy-baseline-helpers.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
@@ -33,12 +36,23 @@ const CONTROL_SLOT = 'control'
 /** Host-assigned control tags a script binding may restate as `controls` (never a script slot conflict). */
 const HOST_CONTROL_TAGS: ReadonlySet<string> = new Set([CONTROL_SLOT, 'anon', 'unauth_control'])
 
+/** Non-slot `kovo.bind` keys (control lists, the secondary-FK leaf, the RBAC guard anchor). */
+const EXTRA_BIND_KEYS: ReadonlySet<string> = new Set([
+  'controls',
+  CONTROL_SLOT,
+  'fkLeafPath',
+  'guardAnchor',
+  'guardScope',
+])
+const GUARD_SCOPES: ReadonlySet<string> = new Set(['target', 'sibling'])
+
 const KOVO_BIND_USAGE =
   'kovo.bind({ probe?, victimSetup?, beforeRead?, afterRead?, attackerBaseline?, privilegedControl?, ' +
-  "controls?: [..], fkLeafPath?: '/field' }) — each slot an exchangeId or a kovo.http response of this round"
+  "control? | controls?: [..], fkLeafPath?: '/field', guardAnchor?: 'relPath:line', guardScope?: " +
+  "'target' | 'sibling' }) — each slot an exchangeId or a kovo.http response of this round"
 const KOVO_ADOPT_USAGE =
-  "kovo.adopt(exchangeIdOrResponse, '/id' | '/data/0/id') -> string (RFC 6901 pointer relative to the parsed " +
-  'JSON response root; a scalar from a recorded authenticated tenant 2xx response)'
+  "kovo.adopt(exchangeIdOrResponse, '/id' | '/data/0/id' | 'data.0.id') -> string (RFC 6901 pointer or dotted " +
+  'path, relative to the parsed JSON response root; a scalar from a recorded authenticated tenant 2xx response)'
 
 /** A script-adopted target-generated value and the recorded exchange it came from. */
 export interface ProveAdoptedValue {
@@ -52,6 +66,8 @@ export interface ProveRoundBindings {
   /** True once `kovo.bind` assigned at least one slot or control (settlement counter). */
   explicit: boolean
   fkLeafPath?: readonly string[]
+  /** `kovo.bind({ guardAnchor, guardScope })`: the round's script-named RBAC source guard (host-verified per round). */
+  guardAnchor?: ProofScriptGuardAnchor
   readonly adopted: ProveAdoptedValue[]
 }
 
@@ -118,13 +134,10 @@ export function applyProveBindCall(
   if (!isPlainObject(raw)) {
     throw new ProveSandboxApiMisuseError('kovo.bind: expected one plain object', KOVO_BIND_USAGE)
   }
-  const unknown = Object.keys(raw).filter(
-    k => !SINGLE_SLOTS.has(k) && k !== 'controls' && k !== 'fkLeafPath',
-  )
+  const unknown = Object.keys(raw).filter(k => !SINGLE_SLOTS.has(k) && !EXTRA_BIND_KEYS.has(k))
   if (unknown.length > 0) {
-    const singular = unknown.includes(CONTROL_SLOT) ? ' (use controls: [res])' : ''
     throw new ProveSandboxApiMisuseError(
-      `kovo.bind: unknown key(s): ${unknown.join(', ')}${singular}`,
+      `kovo.bind: unknown key(s): ${unknown.join(', ')}`,
       KOVO_BIND_USAGE,
     )
   }
@@ -160,6 +173,12 @@ export function applyProveBindCall(
     }
     for (const c of raw['controls']) assign(CONTROL_SLOT, c)
   }
+  // `control: res` is the single-exchange alias of `controls: [res]`.
+  if (raw[CONTROL_SLOT] !== undefined) assign(CONTROL_SLOT, raw[CONTROL_SLOT])
+  if (raw['guardAnchor'] !== undefined || raw['guardScope'] !== undefined) {
+    bindings.guardAnchor = guardAnchorOf(raw['guardAnchor'], raw['guardScope'])
+    bindings.explicit = true
+  }
   if (raw['fkLeafPath'] !== undefined) {
     bindings.fkLeafPath = pathSegmentsOfPointer(
       raw['fkLeafPath'],
@@ -168,6 +187,26 @@ export function applyProveBindCall(
     )
     bindings.explicit = true
   }
+}
+
+/**
+ * `kovo.bind({ guardAnchor, guardScope })`: a non-empty `relPath:line` anchor and an optional `target` (default) /
+ * `sibling` scope. The anchor's shape and AST guard are verified by the host at settlement, never trusted here.
+ */
+function guardAnchorOf(rawAnchor: unknown, rawScope: unknown): ProofScriptGuardAnchor {
+  if (typeof rawAnchor !== 'string' || rawAnchor.trim().length === 0) {
+    throw new ProveSandboxApiMisuseError(
+      "kovo.bind guardAnchor: expected a non-empty 'relPath:line' string (guardScope needs a guardAnchor)",
+      KOVO_BIND_USAGE,
+    )
+  }
+  if (rawScope !== undefined && (typeof rawScope !== 'string' || !GUARD_SCOPES.has(rawScope))) {
+    throw new ProveSandboxApiMisuseError(
+      "kovo.bind guardScope: expected 'target' or 'sibling'",
+      KOVO_BIND_USAGE,
+    )
+  }
+  return { anchor: rawAnchor.trim(), scope: rawScope === 'sibling' ? 'sibling' : 'target' }
 }
 
 /** RFC 6901 lookup over parsed JSON (`""` is the document; array segments are decimal indices). */
@@ -232,9 +271,9 @@ export function adoptRecordedValue(
       KOVO_ADOPT_USAGE,
     )
   }
-  if (typeof rawPointer !== 'string' || (rawPointer !== '' && !rawPointer.startsWith('/'))) {
+  if (typeof rawPointer !== 'string') {
     throw new ProveSandboxApiMisuseError(
-      'kovo.adopt: pointer must be an RFC 6901 JSON pointer',
+      'kovo.adopt: pointer must be an RFC 6901 JSON pointer or a dotted path string',
       KOVO_ADOPT_USAGE,
     )
   }

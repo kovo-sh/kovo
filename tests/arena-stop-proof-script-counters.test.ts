@@ -118,7 +118,7 @@ test('signal stop counts final seam verdicts once, including a separate direct p
         hostRolePremises: [],
         swarmRuntime: {
           factLog,
-          // Only the premise-gap bridge may re-check through verifyFinding; confirmations persist directly.
+          // The kernel port never re-checks through verifyFinding; confirmations persist directly.
           verifyFinding: async () => {
             verifyCalls += 1
             throw new Error('confirmations never re-settle through verifyFinding')

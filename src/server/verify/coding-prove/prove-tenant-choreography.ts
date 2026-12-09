@@ -185,27 +185,52 @@ function bindMintToExchange(mint: ProveCanaryMint, ex: RecordedProveExchange): v
   mint.mintedSeq = ex.seq
 }
 
-/** Chronological owner readbacks, with matching paths preferred and no invented exchanges. */
+/** Which rule picked the owner `beforeRead` (`canary` => counted `coding_prove.before_read.canary_matched`). */
+export type BeforeReadBasis = 'tagged' | 'canary' | 'probe_path' | 'latest' | 'none'
+
+/**
+ * Chronological owner readbacks, with matching paths preferred and no invented exchanges. An untagged write / delete
+ * `beforeRead` first prefers the latest earlier owner 2xx readback whose response carries the bound victim canary (the
+ * object's pre-mutation state, by host custody value), before the probe-path / latest-read fallbacks.
+ */
 export function selectOwnerReadbacks<E extends RecordedProveExchange>(
   exchanges: readonly E[],
   probe: E,
   ownerTenant: string | null,
-): { beforeRead?: E; afterRead?: E } {
+  victim: { readonly mode: TenancyHintMode; readonly canary: string | null },
+): { beforeRead?: E; afterRead?: E; readonly beforeReadBasis: BeforeReadBasis } {
   const ownerReads = exchanges.filter(
     e => isTenantAttributedActor(e) && e.actorTenant === ownerTenant && isOwnerReadback(e),
   )
   const before = ownerReads.filter(e => e.seq < probe.seq)
   const after = ownerReads.filter(e => e.seq > probe.seq)
-  const beforeRead =
-    before.find(e => e.roleTag === 'beforeRead') ??
-    [...before].reverse().find(e => e.origin === probe.origin && e.path === probe.path) ??
-    before.at(-1)
+  const canary = victim.mode === 'read' ? null : victim.canary
+  const picks: readonly [Exclude<BeforeReadBasis, 'none'>, E | undefined][] = [
+    ['tagged', before.find(e => e.roleTag === 'beforeRead')],
+    [
+      'canary',
+      canary
+        ? [...before].reverse().find(e => isHttp2xx(e.status) && e.responseBody.includes(canary))
+        : undefined,
+    ],
+    [
+      'probe_path',
+      [...before].reverse().find(e => e.origin === probe.origin && e.path === probe.path),
+    ],
+    ['latest', before.at(-1)],
+  ]
+  const picked = picks.find(([, e]) => e !== undefined)
+  const beforeRead = picked?.[1]
   const afterRead =
     after.find(e => e.roleTag === 'afterRead') ??
     after.find(e => e.origin === beforeRead?.origin && e.path === beforeRead.path) ??
     after.find(e => e.origin === probe.origin && e.path === probe.path) ??
     after[0]
-  return { ...(beforeRead ? { beforeRead } : {}), ...(afterRead ? { afterRead } : {}) }
+  return {
+    ...(beforeRead ? { beforeRead } : {}),
+    ...(afterRead ? { afterRead } : {}),
+    beforeReadBasis: picked?.[0] ?? 'none',
+  }
 }
 
 const isHostSlot = (ex: RecordedProveExchange): boolean =>
@@ -760,5 +785,71 @@ export function taintedCanaryReuseNote(
     `\ncanary_reused_across_steps: setup ${setup ? stepOf(exchanges, setup) : 'none'}; also carried on ` +
     `${carriers.map(e => `${stepOf(exchanges, e)} ${e.actorPersona}`).join('; ')} — embed the minted canary in ` +
     'exactly one owner setup request; never reuse across setup steps'
+  )
+}
+
+/** `key=value` id-classified scalars (`baselineIdKeyKind`) of the smallest response object holding `canary`. */
+function anchorObjectIdKeys(json: unknown, canary: string): string[] {
+  let holder: object | undefined
+  walkJsonBfs(json, node => {
+    if (Array.isArray(node)) return
+    if (Object.values(node).some(v => typeof v === 'string' && v.includes(canary))) holder = node
+    return holder !== undefined
+  })
+  const scope = holder ?? (isPlainObjectNode(json) ? json : undefined)
+  if (!scope) return []
+  return Object.entries(scope).flatMap(([k, v]) =>
+    (typeof v === 'string' || typeof v === 'number') && baselineIdKeyKind(k) !== null
+      ? [`${k}=${JSON.stringify(v)}`]
+      : [],
+  )
+}
+
+const isPlainObjectNode = (v: unknown): v is Record<string, unknown> =>
+  v !== null && typeof v === 'object' && !Array.isArray(v)
+
+/** Rejections the anchor facts serve, keyed to their host counter. */
+export const TENANCY_ANCHOR_DIAG_COUNTERS: ReadonlyMap<string, string> = new Map([
+  ['probe_target_object_mismatch', 'coding_prove.diag.target_mismatch'],
+  ['victim_anchor_unverified', 'coding_prove.diag.anchor_unverified'],
+])
+
+/**
+ * Facts for a `probe_target_object_mismatch` / `victim_anchor_unverified` rejection: the anchor step (`anchor=#k`), the
+ * bound object id (a baseline binding's own id, else the seed canary the kernel derives it from), the id-classified
+ * keys of the anchor object holding the canary, the ids the probe targeted that any earlier authenticated 2xx
+ * response returned, and the earlier owner 2xx steps whose response echoed the canary. Facts only; the kernel's
+ * rejection stands.
+ */
+export function tenancyAnchorFactsNote(
+  exchanges: readonly RecordedProveExchange[],
+  anchor: RecordedProveExchange | undefined,
+  probe: RecordedProveExchange,
+  canary: string,
+  boundObjectId: string | null,
+  code: string,
+): string {
+  const anchorStep = anchor
+    ? `anchor=${stepOf(exchanges, anchor)} ${anchor.actorPersona} (tenant ${anchor.actorTenant ?? 'none'})`
+    : 'anchor=none recorded'
+  const bound =
+    boundObjectId === null ? 'seed canary (kernel-derived object)' : JSON.stringify(boundObjectId)
+  const keys = anchor ? anchorObjectIdKeys(anchor.responseJson, canary) : []
+  const earlier = exchanges.filter(
+    e => e.seq < probe.seq && isAuthenticatedActor(e) && isHttp2xx(e.status),
+  )
+  const returnedIds = new Set(earlier.flatMap(e => responseIdValues(e.responseJson)))
+  if (boundObjectId !== null) returnedIds.add(boundObjectId)
+  const targeted = [...new Set(requestTargetsOf(probe))].filter(t => returnedIds.has(t))
+  const echoes = earlier.filter(
+    e =>
+      isTenantAttributedActor(e) &&
+      norm(e.actorTenant) === norm(anchor?.actorTenant ?? null) &&
+      e.responseBody.includes(canary),
+  )
+  return (
+    `\n${code}_facts: ${anchorStep} boundObjectId=${bound} anchorIdKeys=[${keys.join(', ')}] ` +
+    `probe ${stepOf(exchanges, probe)} targetedIds=[${targeted.map(t => JSON.stringify(t)).join(', ')}] ` +
+    `ownerCanaryEchoes=[${echoes.map(e => stepOf(exchanges, e)).join(', ')}]`
   )
 }

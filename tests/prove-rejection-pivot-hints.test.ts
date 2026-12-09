@@ -1,12 +1,11 @@
 /**
  * Rung-1 (<5s, `$0`) pins for a universal prove-host rejection diagnostic: an `intra_tenant_rbac` probe the target
  * itself denied (HTTP 401 / 403 or a typed structured denial) settles as `probe_not_ok` +
- * `failedStage: probe_denied_by_target` BEFORE the anonymous-control replay, the live premise resolution, and the
- * premise-gap re-check; a 2xx unguarded probe still reaches the kernel and never confirms.
+ * `failedStage: probe_denied_by_target` BEFORE the anonymous-control replay and the live / white-box premise
+ * resolution; a 2xx unguarded probe still reaches the kernel and never confirms.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { createPremiseGapBridge } from '../src/server/engine/coding-swarm/prove-premise-gap.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import { settleProveIntraTenantRbac } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -79,6 +78,9 @@ describe('intra_tenant_rbac: probe_denied_by_target settles before any premise w
           calls.anon += 1
         },
         guardAnchors: { kind: 'unavailable', reason: 'test_no_source_repo' },
+        scriptGuardAnchor: null,
+        kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
+        onCounter: () => undefined,
       },
       exchanges,
       { oracle: 'intra_tenant_rbac', script: '' },
@@ -142,39 +144,5 @@ describe('intra_tenant_rbac: probe_denied_by_target settles before any premise w
     ])
     assert.notEqual(out.failedStage, 'probe_denied_by_target')
     assert.equal(calls.kernel, 1)
-  })
-
-  test('the premise-gap bridge never re-checks a probe_denied_by_target rejection', async () => {
-    let rechecks = 0
-    const bridge = createPremiseGapBridge({
-      runId: 'r',
-      recheck: async () => {
-        rechecks += 1
-        throw new Error('premise-gap re-check must not run for a denied probe')
-      },
-      bump: () => undefined,
-    })
-    const probe = { exchangeId: 'x2', origin: 'http://o', method: 'POST', path: '/api/settings/7' }
-    bridge.observe({
-      oracle: 'intra_tenant_rbac_bfla',
-      mode: null,
-      round: 1,
-      reasonCode: 'probe_not_ok',
-      failedStage: 'probe_denied_by_target',
-      probe,
-      exchangeIds: ['x1', 'x2'],
-    })
-    const outcome = {
-      confirmed: false,
-      oracle: 'intra_tenant_rbac_bfla',
-      round: 1 as const,
-      reasonCode: 'probe_not_ok',
-    }
-    assert.equal(
-      bridge.settle({ oracle: 'intra_tenant_rbac_bfla', script: '' }, outcome, 'x2'),
-      null,
-    )
-    assert.equal(rechecks, 0)
-    bridge.dispose()
   })
 })

@@ -1,14 +1,20 @@
 /**
- * Phase-0 GraphQL-over-WS transport event ceilings (`discovery/providers/phase0/stages/origin-graphql-ws.ts`).
+ * Phase-0 origin liveness probe (`discovery/providers/phase0/root-probe.ts`): one raw `GET /` per origin plus
+ * calibration GETs on fresh nonce paths when the root does not answer 2xx on its own origin.
  *
- * `maxSampleFrames`: redacted received frames previewed in one `phase0.graphql_ws_transport` event;
- * `maxSampleFrameChars`: chars kept per previewed frame. Never silent: received frames past the sample are counted
- * in the event's `redactedFrameSampleOmitted`, and every previewed frame carries its own `clippedChars`.
+ * `maxBodyBytes`: response bytes the broker retains per probe (the broker's `bodySha256` digests exactly this window;
+ * a clipped body is reported as a `phase0.truncation` record, never silently). `defaultTimeoutMs` / `minTimeoutMs` /
+ * `maxTimeoutMs` clamp the per-request wire deadline (`KOVO_PHASE0_REQUEST_TIMEOUT_MS`). `samplePaths` is the number of
+ * distinct paths (root + nonce calibration paths) whose responses must agree before the dead-host or neutral edge-wall
+ * fact is emitted.
  */
-// kovo-cap: physical:PHASE0_GRAPHQL_WS_EVENT_BUDGETS (event preview size; omitted frames + clipped chars counted)
-export const PHASE0_GRAPHQL_WS_EVENT_BUDGETS = Object.freeze({
-  maxSampleFrames: 4,
-  maxSampleFrameChars: 512,
+// kovo-cap: physical:PHASE0_ROOT_PROBE_BUDGETS (per-probe body window + wire deadline; clipped bodies reported)
+export const PHASE0_ROOT_PROBE_BUDGETS = Object.freeze({
+  maxBodyBytes: 256 * 1024,
+  defaultTimeoutMs: 8_000,
+  minTimeoutMs: 250,
+  maxTimeoutMs: 30_000,
+  samplePaths: 3,
 } as const)
 
 /**
@@ -28,4 +34,14 @@ export const RUNTIME_PROVE_WS_BUDGETS = Object.freeze({
   defaultTimeoutMs: 10_000,
   maxTimeoutMs: 20_000,
   admissionGraceMs: 2_000,
+} as const)
+
+/**
+ * Scoped-browser `message` listener capture (`boundary/browser/scoped-browser-launch-guards.ts`): chars of raw handler
+ * source kept per listener preview. Never silent: a clipped preview sets `previewTruncated` and keeps the full
+ * `sourceChars`, so the advisory evidence always reports that it was cut.
+ */
+// kovo-cap: physical:BROWSER_MESSAGE_HANDLER_PREVIEW_BUDGETS (per-listener preview; clip flagged + full length kept)
+export const BROWSER_MESSAGE_HANDLER_PREVIEW_BUDGETS = Object.freeze({
+  maxSourceChars: 512,
 } as const)

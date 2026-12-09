@@ -1,6 +1,7 @@
 /**
  * Universal prove ergonomics + diagnostics (no verdict change): `kovo.<verb>` fails fast on a dropped 4th argument,
- * a premise-gap white-box re-check rejection surfaces its own failure code + next hint, and the Coordinator doctrine
+ * a host RBAC premise rejection is the final verdict (C46 single settlement: no `verifyFinding` re-check), and the
+ * Coordinator doctrine
  * names `message_worker` for source-only workers.
  */
 import assert from 'node:assert/strict'
@@ -41,7 +42,7 @@ test('kovo.<verb> with a 4th argument fails fast naming the 3-arg signature (nev
 
 const origin = 'http://127.0.0.1:1'
 
-function premiseGapHarness(t: TestContext, verify: VerifyFindingOutcome) {
+function premiseGapHarness(t: TestContext) {
   const rejection: CodingProveRejection = {
     oracle: 'intra_tenant_rbac_bfla',
     mode: null,
@@ -80,7 +81,10 @@ function premiseGapHarness(t: TestContext, verify: VerifyFindingOutcome) {
         hostRolePremises: [],
         swarmRuntime: {
           factLog: createHostFactLog(),
-          verifyFinding: async args => (verifyCalls.push(args), verify),
+          verifyFinding: async (args): Promise<VerifyFindingOutcome> => {
+            verifyCalls.push(args)
+            throw new Error('a host-settled proof round is never re-checked through verifyFinding')
+          },
         },
       },
       bump: () => {},
@@ -95,25 +99,13 @@ function premiseGapHarness(t: TestContext, verify: VerifyFindingOutcome) {
   return { run: () => kernel.runProofScript(input), verifyCalls }
 }
 
-test('premise-gap white-box rejection appends whitebox_premise:<failureCode> + nextHint; verdict unchanged', async t => {
-  const h = premiseGapHarness(t, {
-    verified: false,
-    mode: 'A',
-    failureCode: 'unverified_role_restriction_premise',
-    rejectedBy: 'kernel:intra_tenant_rbac_bfla',
-    offendingKey: null,
-    responsePreview: '',
-    nextHint: 'Cite a privileged-persona control exchange.',
-    round: 1,
-  })
+test('C46 single settlement: a host premise rejection is final (no verifyFinding re-check, hint verbatim)', async t => {
+  const h = premiseGapHarness(t)
   const out = await h.run()
-  assert.equal(h.verifyCalls.length, 1, 'the premise gap re-settles through verifyFinding')
+  assert.equal(h.verifyCalls.length, 0)
   assert.equal(out.confirmed, false)
   assert.equal(out.reasonCode, 'missing_role_restriction_premise')
-  assert.equal(
-    out.hint,
-    'host hint\nwhitebox_premise:unverified_role_restriction_premise Cite a privileged-persona control exchange.',
-  )
+  assert.equal(out.hint, 'host hint')
 })
 
 test('Coordinator workflow doctrine steers source-only workers via message_worker (telemetry facts, no cap)', () => {

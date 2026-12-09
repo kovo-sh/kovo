@@ -109,6 +109,8 @@ import {
 import { SECURITY_GUARD_ENTRY_REGISTRY } from '../scripts/check-security-optional.ts'
 import { CODING_SWARM_TOOLS } from '../src/server/engine/coding-swarm/tool-surface.ts'
 import { COORDINATOR_SWARM_TOOLS } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
+import { CODING_SWARM_PROOF_API_PREAMBLE } from '../src/server/engine/coding-swarm/swarm-floor.ts'
+import { nextHintFor } from '../src/server/verify/compiler/trace-to-kernel.ts'
 import { OPTION7_PI_TOOLS, option7ActiveTools } from '../src/server/engine/live-turn-driver.ts'
 import { armOnlyPrincipalIdsOf } from '../src/server/engine/prompt-views.ts'
 import {
@@ -130,6 +132,22 @@ import {
 import { checkArmIdentityParity, normalizeArmTarget } from '../src/server/verify/inline/verify-prove-handlers-shared.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+
+test('zero-account prompt and recovery hints advertise the denied control versus identity variant route', () => {
+  assert.ok(CODING_SWARM_PROOF_API_PREAMBLE.includes('Template - auth_bypass (mode client_supplied_identity)'))
+  assert.ok(CODING_SWARM_PROOF_API_PREAMBLE.includes("const control_arm = await kovo.http('anonymous'"))
+  assert.ok(CODING_SWARM_PROOF_API_PREAMBLE.includes('401/403 or 3xx leaving PATH'))
+  assert.ok(CODING_SWARM_PROOF_API_PREAMBLE.includes('const variant_arm = await kovo.http'))
+  assert.ok(CODING_SWARM_PROOF_API_PREAMBLE.includes('[IDENTITY_HEADER]: VALUE'))
+  const spawn = COORDINATOR_SWARM_TOOLS.find(tool => tool.name === 'spawn_worker')
+  const personaDescription = JSON.stringify(spawn?.parameters)
+  assert.ok(personaDescription.includes('zero accounts'))
+  assert.ok(personaDescription.includes('control_arm'))
+  assert.ok(personaDescription.includes('variant_arm'))
+  assert.ok(nextHintFor('terminal_actor_unapproved', 0).includes('--prove auth_bypass'))
+  assert.ok(nextHintFor('no_victim_setup', 0).includes('--prove auth_bypass'))
+  assert.ok(!nextHintFor('no_victim_setup', 1).includes('--prove auth_bypass'))
+})
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 

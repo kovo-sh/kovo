@@ -401,6 +401,9 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* verif
 - Batch independent live reads in ONE explore script: const [a, b, c] = await Promise.all([kovo.get(P, PATH_A),
   kovo.get(P, PATH_B), kovo.get(Q, PATH_A)]) sends them concurrently in that one round. Await sequentially when a
   request needs an earlier response (a created id, a cookie) and for every ordered proof step of the skeletons below.
+- await kovo.matrix(personas, values, async (p, v) => ...) runs fn for every persona x value combination at once
+  (persona-major order) and resolves to [{ persona, value, ok, result | error }]; one failing cell never rejects
+  the sweep. Use it to sweep K branch / operator / persona combinations in ONE explore turn.
 - kovo.mint(kind, opts?): ${HANDLE_MINT_KINDS_TEXT} -> opaque handle string
   (the host substitutes it in url/body/json/headers); 'mathChallenge' -> { id, expr, benign };
   'booleanPair' (opts { baseValue, style: ${BOOLEAN_STYLES_TEXT} }) -> { challengeId, base,
@@ -412,11 +415,14 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* verif
   slot (pair.base for baseline, ops.a with ops.bEqual/ops.bUnequal for operand arms) and keep all
   surrounding envelope bytes unchanged. Never invent canary or challenge values: only host-minted
   handles count.
-- kovo.bind({ probe?, victimSetup?, beforeRead?, afterRead?, attackerBaseline?, privilegedControl?, controls?: [..],
-  fkLeafPath? }) binds kernel slots explicitly to recorded exchanges of the round (a response or its exchangeId; it
-  overrides role tags). fkLeafPath ('/field' JSON pointer or 'a.b') names the probe body leaf carrying the other
-  tenant's id for mode 'secondary_fk_write'. kovo.adopt(res, '/id' | '/data/0/id') (RFC 6901 pointer relative to
-  the JSON response root, no '/json' prefix) returns an id from a recorded authenticated tenant 2xx response and
+- kovo.bind({ probe?, victimSetup?, beforeRead?, afterRead?, attackerBaseline?, privilegedControl?, control? |
+  controls?: [..], fkLeafPath?, guardAnchor?, guardScope? }) binds kernel slots explicitly to recorded exchanges of
+  the round (a response or its exchangeId; it overrides role tags; control: res = controls: [res]). fkLeafPath
+  ('/field' JSON pointer or 'a.b') names the probe body leaf carrying the other tenant's id for mode
+  'secondary_fk_write'. guardAnchor ('relPath:line') + guardScope ('target' | 'sibling') name an intra_tenant_rbac
+  source role guard the host AST-verifies (same as --guard-anchor); with none, a mounted repo's verified route guard
+  of the probe operation is resolved automatically. kovo.adopt(res, '/id' | '/data/0/id' | 'data.0.id') (RFC 6901
+  pointer or dotted path relative to the JSON response root, no '/json' prefix) returns an id from a recorded authenticated tenant 2xx response and
   binds it as that tenant's object (no host guessing). It parses JSON responses only (for an XML / text response
   send Accept: application/json or omit kovo.adopt); it binds a baseline-id read only without
   kovo.mint('victimCanary') (a minted seed shadows it) or with --mode secondary_fk_write, and is omitted when a
@@ -425,8 +431,8 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* verif
   kovo.personas, kovo.origin, kovo.origins = read-only scope metadata.
 - kovo.note(label, detail?) records a non-failing diagnostic (latest detail per label wins); console.log / info /
   warn / error lines are buffered. Both are echoed back by a rejected verdict and by every explore round.
-- kovo.state.get(key) / set(key, json) / del(key) / keys() / all() persists JSON notes across explore rounds; it is
-  explore-only: in a proving round every kovo.state call throws (reasonCode state_unavailable_in_prove).
+- kovo.state.get(key) / set(key, json) / del(key) / keys() / all() persists JSON notes across explore rounds; a
+  proving round reads a frozen snapshot of it, and its set / del there are round-local (discarded after the round).
 - The unauthenticated persona id is 'anonymous'. Use only configured personas.
 Source-to-live discovery: whenever source code reveals a handler or RPC operation whose live wire id or nested
 path parameters are missing from the advisory surface index, resolve them with live reads in an explore round
@@ -441,6 +447,10 @@ Skeleton A - tenancy_canary (mode read): owner seeds, other-tenant principal rea
   await kovo.http(OTHER_TENANT, { url: ITEM_PATH, role: 'probe' })
   await kovo.http('anonymous', { url: ITEM_PATH, role: 'control' })
   (intra_tenant_rbac: same shape with a lower-role same-tenant 'probe' and an admin 'privilegedControl'.)
+Template - auth_bypass (mode client_supplied_identity), when no accounts are configured:
+  const control_arm = await kovo.http('anonymous', { url: PATH, role: 'control' }) // 401/403 or 3xx leaving PATH
+  const variant_arm = await kovo.http('anonymous', { url: PATH, headers: { [IDENTITY_HEADER]: VALUE }, role: 'probe' })
+  Keep method and path identical; the variant carries an explicit client-supplied identity header or cookie.
 Skeleton B - query_differential: baseline first, then both host-minted arms in the same slot:
   const pair = kovo.mint('booleanPair', { baseValue: BASE, style: 'numeric' })
   await kovo.http(P, { url: PATH + '?' + PARAM + '=' + pair.base, role: 'baseline' })

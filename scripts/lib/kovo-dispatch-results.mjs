@@ -537,6 +537,17 @@ export function runPreGateOxfmtAll(job, deps = {}) {
   return done(true, null)
 }
 
+/** True when `job.branch` is absent, or resolves with exactly zero commits past `job.baseSha`. An unresolvable
+ * base (rev-list error) cannot prove emptiness, so the branch proceeds to the normal pre-merge gates. */
+function isEmptyImplementBranch(job, ctx, deps) {
+  const git = deps.git ?? defaultGit
+  const ref = `refs/heads/${job.branch}`
+  if (git(ctx.repoRoot, ['show-ref', '--verify', '--quiet', ref]).code !== 0) return true
+  if (!job.baseSha) return false
+  const ahead = git(ctx.repoRoot, ['rev-list', '--count', `${job.baseSha}..${ref}`])
+  return ahead.code === 0 && ahead.stdout.trim() === '0'
+}
+
 export async function runJobDone(argv, deps = {}) {
   const env = deps.env ?? process.env
   const stderr = deps.stderr ?? process.stderr
@@ -637,18 +648,14 @@ export async function runJobDone(argv, deps = {}) {
     }
   }
 
-  // Remote implement with zero new commits pulls nothing back: report it instead of merging a missing branch.
+  // An exit-0 implement job with no branch (remote pulled nothing back) or zero commits ahead of its base is a
+  // silent no-op: fail closed (BH43) so the merge is never skipped as "clean" and DAG dependents never unlock.
   const branchMissing =
     job.mode === 'implement' &&
     result.exit === 0 &&
     job.branch &&
-    (deps.git ?? defaultGit)(ctx.repoRoot, [
-      'show-ref',
-      '--verify',
-      '--quiet',
-      `refs/heads/${job.branch}`,
-    ]).code !== 0
-  if (branchMissing) result.detail = 'no-commits'
+    isEmptyImplementBranch(job, ctx, deps)
+  if (branchMissing) Object.assign(result, { exit: 1, detail: 'no-commits' })
 
   // Pre-merge gates on a clean exit-0 implement branch: R3-05 kernel review (fail closed), then oxfmt.
   if (result.exit === 0 && job.mode === 'implement' && job.branch && !branchMissing) {

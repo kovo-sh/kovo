@@ -24,6 +24,9 @@
  *    are retried ONCE after a 5s backoff before escalating; safety stops / refusals never retry.
  *    A `<synthetic>` gateway frame never kills the child (scripts/lib/dispatch-frame-inspector.mts): the result
  *    frame / close handler classifies the session, and an unrecovered one takes the same single transient retry.
+ *    AUTH_MISSING (scripts/lib/dispatch-claude-auth.mts) is typed FIRST: an unauthenticated claude (`is_error`
+ *    result `Not logged in` / `Please run /login`, safety_stops = 0) exits 77 `status=auth-missing` — never a retry, exit-42 handoff,
+ *    or safety-stop ledger row. A missing credential is warned about before claude spawns.
  *  - Auto-fallback (`--auto-fallback opencode` / `KOVO_DISPATCH_AUTO_FALLBACK=opencode`, default none):
  *    on a GENUINE exit-42 stop of the standard tier (safety_stops / refusal / downgrade / fallback
  *    credit — never a persistent transient error) the handoff is written as usual, then opencode
@@ -60,8 +63,7 @@
  *  - Memory caps (scripts/lib/worker-memcap.mjs): every worker child (claude + the opencode fallback)
  *    runs in its own transient `systemd-run --user --scope` unit (`kovo-worker-<slug>-<ts>-<pid>`)
  *    under `kovo-workers.slice` with MemoryMax (default 18G on >= 64 GiB hosts, else 12G; `--mem-tier heavy`
- *    32G; slice total 64G)
- *    and MemorySwapMax=0, so one runaway kills only its own scope — never the room pane's scope.
+ *    32G; slice total 48G local / 56G headless, worker-memcap SLICE_CAPS) and MemorySwapMax=0, so one runaway kills only its own scope — never the room pane's scope.
  *    A cap kill reports `status=oom exit=137` (no handoff/escalation; worktree preserved); every
  *    DONE line carries `mem_peak=<bytes|-> mem_cap=<size|off>`. No user bus -> warn once, run uncapped.
  *
@@ -73,7 +75,7 @@
  * for hermetic tests; the CLI only runs when executed directly.
  *
  * Exit codes: 0 clean (or dry-run/help), 2 usage error, 42 handoff to the
- * sol-fast tier, otherwise the propagated OpenCode exit code.
+ * sol-fast tier, 77 claude not logged in, otherwise the propagated OpenCode exit code.
  */
 
 import { spawn as nodeSpawn, spawnSync } from 'node:child_process'
@@ -116,6 +118,7 @@ import {
 import {
   classifyDispatchOutcome, exitCodeForOutcome, handoffOutcomeFields, isTransientViolation, makeViolation, SYNTHETIC_MODEL, violationSignal,
 } from './lib/dispatch-outcome.mts'
+import { AUTH_MISSING, AUTH_MISSING_EXIT_CODE, claudeAuthWarning, isClaudeAuthMissing } from './lib/dispatch-claude-auth.mts'
 import { createFrameInspector as inspectorFor, createStreamParser as parserFor, isExpectedModel, SUBAGENT_MODEL_RE } from './lib/dispatch-frame-inspector.mts'
 export { isExpectedModel, SUBAGENT_MODEL_RE }
 export { createSubagentInvocationCounter }
@@ -215,7 +218,7 @@ Options:
   --stream, --verbose                  Pass the raw claude stream-json / opencode output through to
                                        stdout/stderr (pre-quiet behavior). Default: quiet — raw stream
                                        goes to the log; stdout gets a <= ${SUMMARY_MAX_LINES}-line summary whose first line is
-                                       [dispatch-worker] DONE status=<clean|handoff[-postcommit]|opencode|oom|error> ...
+                                       [dispatch-worker] DONE status=<clean|handoff[-postcommit]|opencode|oom|auth-missing|error> ...
                                        mem_peak=<bytes|-> mem_cap=<size|off> log=<path>
   --mem-max <size>                     Per-worker memory cap (systemd MemoryMax, e.g. 12G, 4096M; swap off).
                                        Default \$KOVO_WORKER_MEM_MAX, else 18G on hosts with >= 64 GiB RAM
@@ -238,11 +241,11 @@ KOVO_STATE_DIR (worker-registry.json + priorities.md dir, default ~/.config/kovo
 KOVO_WORKER_REGISTRY=0 (skip the worker registry + priorities.md auto-sync),
 KOVO_DISPATCH_TRANSIENT_RETRY_MS (backoff before the ONE retry of a transient claude failure —
 is_error / no result frame / spawn error / non-zero exit with safety_stops=0 — default ${TRANSIENT_RETRY_DELAY_MS}),
-KOVO_WORKER_MEM_MAX (per-worker cap, default 18G on >= 64 GiB hosts, else 12G), KOVO_WORKERS_MEM_MAX (${WORKERS_SLICE} total, default 64G),
+KOVO_WORKER_MEM_MAX (per-worker cap, default 18G on >= 64 GiB hosts, else 12G), KOVO_WORKERS_MEM_MAX (${WORKERS_SLICE} total, default 48G local / 56G headless),
 KOVO_WORKER_MEM_CAP=0 (run uncapped; capping also falls back to uncapped, with one warning, when
 systemd-run --user is unavailable: no user bus, CI, macOS).
 Exit codes: 0 clean (incl. status=${CLEAN_FALLBACK_STATUS}), ${USAGE_EXIT_CODE} usage error, ${HANDOFF_EXIT_CODE} handoff to ${NEXT_TIER}, ${OOM_EXIT_CODE} worker
-killed by its memory cap (status=oom), else OpenCode's exit code.
+killed by its memory cap (status=oom), ${AUTH_MISSING_EXIT_CODE} claude not logged in (status=${AUTH_MISSING}), else OpenCode's exit code.
 `
 
 export class DispatchUsageError extends Error {
@@ -802,6 +805,7 @@ export function truncateResultText(text, { maxChars = SUMMARY_RESULT_MAX_CHARS, 
 export function summaryStatus(res) {
   if (res.oom) return 'oom'
   if (res.action === 'claude' && res.exitCode === 0) return 'clean'
+  if (res.action === AUTH_MISSING) return AUTH_MISSING
   if (res.action === 'auto-fallback' && res.exitCode === 0) return CLEAN_FALLBACK_STATUS
   const handoff = res.postCommit ? HANDOFF_POSTCOMMIT_STATUS : 'handoff' // exit-42 stop after a commit on a clean tree
   if (res.action === 'handoff') return handoff
@@ -1266,6 +1270,14 @@ export async function runDispatch(options, deps = {}) {
       return escalate(buildHandoffRecord({ ...handoffBase, reason: SECURITY_ADJACENT_REASON, outcome }), outcome)
     }
 
+    const authWarning = claudeAuthWarning(env)
+    if (authWarning) writeLine(stderr, authWarning)
+    // AUTH_MISSING is typed before the transient retry and the `<synthetic>` -> exit-42 outcome fold.
+    const authMissing = (r) => !r.mem.oom && isClaudeAuthMissing(r)
+    const authMissingResult = () => {
+      writeLine(stderr, `[dispatch-worker] ${AUTH_MISSING}: claude is not logged in on this node (run \`claude /login\`); no retry, no handoff`)
+      return { exitCode: AUTH_MISSING_EXIT_CODE, action: AUTH_MISSING, reason: AUTH_MISSING, memPeak }
+    }
     const attempt = async (role) => {
       const r = await runClaude({
         memCap, worktree, prompt: workerPrompt, opts, env, claudeBin, spawnImpl, stderr, rawOut, rawErr, killGraceMs, signal: deps.signal, role,
@@ -1276,6 +1288,7 @@ export async function runDispatch(options, deps = {}) {
       return { ...r, mem: m }
     }
     let run = await attempt(undefined)
+    if (authMissing(run)) return authMissingResult()
     let retriedReason = null
     // Transient CLI/network failures (never safety stops / refusals) get ONE retry after a backoff
     // before escalating, so an API blip does not burn a fallback-tier handoff.
@@ -1288,6 +1301,7 @@ export async function runDispatch(options, deps = {}) {
         return { exitCode: 130, action: 'aborted', reason: 'dispatcher-aborted', memPeak }
       }
       run = await attempt('retry')
+      if (authMissing(run)) return authMissingResult()
     }
     const { violation, exitCode, state, mem } = run
     if (mem.oom) return { action: 'oom', reason: `oom-kill:${mem.unit}`, ...oomResult(mem) }

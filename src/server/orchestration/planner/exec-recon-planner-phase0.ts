@@ -1,13 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { classifyPersonaPrivilege } from '../../persona-privilege.ts'
 import type { BrokerExchangeResult } from '../../boundary/transport/broker.ts'
-import {
-  computeDynamicStepBudget,
-  type DetectQuarantinedOriginsInput,
-} from '../assignments/exec-dispatch.ts'
+import { computeDynamicStepBudget } from '../assignments/exec-dispatch.ts'
 import { recordBrokerExchange } from '../exec-exchange.ts'
 import { runPhase0Recon } from '../../discovery/providers/phase0-recon.ts'
-import { resolveRunCapturedWireVault } from '../../engine/run-world-state.ts'
 import { getRunWireCatalog } from '../../engine/wire-template-catalog.ts'
 import {
   applyDiscoveredSubdomainsToRun,
@@ -170,7 +166,7 @@ export abstract class ExecReconPlannerPhase0 extends ExecReconPlannerQuarantine 
             source: 'planner.phase0_browser_crawl',
           })
         }
-        const reconResult = (await runPhase0Recon({
+        const reconResult = await runPhase0Recon({
           storage: this.storage,
           runId: freshRun.id,
           scopeRevision: freshRun.scopeRevision,
@@ -186,9 +182,7 @@ export abstract class ExecReconPlannerPhase0 extends ExecReconPlannerQuarantine 
             p => p.handle,
           ),
           broker: this.broker,
-          browser: phase0Browser,
-          canaryBroker: this.canaryBroker,
-          capturedWireVault: resolveRunCapturedWireVault(freshRun.id),
+          browser: phase0Browser ?? null,
           grant,
           signal: task.controller.signal,
           assignmentId: claimed.id,
@@ -223,9 +217,7 @@ export abstract class ExecReconPlannerPhase0 extends ExecReconPlannerQuarantine 
             }
             return savedId
           },
-        })) as Awaited<ReturnType<typeof runPhase0Recon>> & {
-          edgeProtectedOrigins?: DetectQuarantinedOriginsInput['edgeProtectedOrigins']
-        }
+        })
         this.refreshQuarantinedOriginsFromPhase0(this.storage.run(freshRun.id), {
           approvedOrigins,
           edgeProtectedOrigins: reconResult.edgeProtectedOrigins,

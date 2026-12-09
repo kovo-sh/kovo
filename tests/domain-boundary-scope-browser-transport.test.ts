@@ -10,7 +10,7 @@
 import assert from 'node:assert/strict'
 import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer, type ServerResponse } from 'node:http'
+import { createServer } from 'node:http'
 import http2 from 'node:http2'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -59,12 +59,9 @@ import {
   type ScopePolicy,
   tenantTagForRun,
 } from '../src/server/core/scope/policy.ts'
-import {
-  runPhase0Recon,
-} from '../src/server/discovery/providers/phase0-recon.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
-import { makeLabGrant, makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
+import { makeLabGrant, setupApprovedRun } from './v4-tier-helpers.ts'
 
 describe('scope policy and admission (formerly v6-scope)', () => {
   // ============================================================================
@@ -1122,69 +1119,6 @@ describe('scoped SPA browser runtime (formerly v6-browser)', () => {
       assert.ok(visit.allRequests?.some(rec => rec.resourceType === 'websocket' && rec.origin === appOrigin),
         'socket is merged into discovery request records')
       assert.ok(fake.runtime.cdp!.sent.includes('Network.enable'), 'CDP Network domain enabled')
-    })
-  })
-
-  // ---------------------------------------------------------------------------------------------
-  // 5. Per-origin soft-404 calibration
-  // ---------------------------------------------------------------------------------------------
-
-  describe('v6 browser: per-origin soft-404 calibration', () => {
-    test('calibrates with several unmatched nested paths and still records real JSON surface', async (t: TestContext) => {
-      const { storage } = makeStore(t, 'kovo-v6-soft404-')
-      const origin = appOrigin
-      const setup = await setupApprovedRun(storage, {
-        seeds: [origin],
-        budgetRequests: 900,
-        personas: [{ handle: 'admin', roleLabel: 'Admin', authKind: 'bearer', secret: 'fixture-admin-token' }],
-      })
-      const shell = '<html><body><div id="app">Loading…</div><script src="/app.js"></script></body></html>'
-      const requested: string[] = []
-      const { broker } = makeFakeBroker(req => {
-        requested.push(req.pathAndQuery)
-        if (req.pathAndQuery === '/') {
-          return fakeExchange(req, {
-            body: shell.replace('</body>', '<a href="/admin/audit">Audit</a></body>'),
-          })
-        }
-        if (req.pathAndQuery.startsWith('/admin/audit')) {
-          return fakeExchange(req, {
-            mediaType: 'application/json',
-            body: JSON.stringify({ items: [], meta: { total: 0 } }),
-          })
-        }
-        return fakeExchange(req, { body: shell })
-      })
-      const grant = makeLabGrant(origin, {
-        tier: 2,
-        personas: setup.personaMap,
-        canRead: (o: string) => o === origin,
-      })
-
-      const result = await runPhase0Recon({
-        storage,
-        runId: setup.runId,
-        scopeRevision: setup.run.scopeRevision,
-        tier: 2,
-        origins: [origin],
-        budgetRequests: 900,
-        personas: ['admin'],
-        broker,
-        grant,
-        signal: AbortSignal.timeout(20_000),
-      })
-
-      const calibrationProbes = requested.filter(path => path.includes('.kovo-cal-'))
-      assert.ok(calibrationProbes.length >= 3, `expected several unmatched calibration paths, saw ${calibrationProbes.join(',')}`)
-      assert.ok(new Set(calibrationProbes.map(path => path.split('?')[0])).size >= 3, 'calibration probes use distinct nested paths')
-      assert.ok((result.soft404Rejected ?? 0) >= 1, 'SPA catch-all responses are rejected')
-      const endpoints = storage.listEndpoints(setup.runId, { origin })
-      assert.ok(endpoints.some(ep => ep.pathTemplate === '/admin/audit' && ep.method === 'GET'),
-        'real JSON admin route survives calibration')
-      assert.ok(!endpoints.some(ep => ep.pathTemplate === '/ghost-page'), 'no catch-all route leaks in')
-      assert.ok(result.visibleToPersonas?.['GET /']?.includes('admin'), 'root visibility includes the authenticated persona')
-      assert.ok(result.privilegedEndpoints?.some(entry => entry.pathTemplate === '/admin/audit'),
-        'admin route surfaced as privileged from the persona union')
     })
   })
 

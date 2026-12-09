@@ -7,7 +7,9 @@
  *      missing -> full bundle; remote ahead -> REMOTE_AHEAD (never rewinds); diverged -> DIVERGED (--force).
  *   3. scp bundle, `git fetch --force <bundle> ...:refs/remotes/local-sync/<branch>`, then `reset --hard`
  *      (checked out) or CAS `update-ref`; a concurrent remote move fails closed (remote_moved).
- *   4. Detached, non-fatal `npm ci --no-audit --no-fund` ONLY when a lockfile hash drifted.
+ *   4. Detached, non-fatal `sandbox-dev npm ci` (else `npm ci --ignore-scripts`) ONLY when a lockfile hash drifted;
+ *      success re-records `<git-dir>/kovo-sync-deps` and pool-join's `node_modules/.kovo-pool-join-lock.sha256`.
+ * Scratch: the local bundle under resolveKovoTmpDir() (never /tmp); the remote copy inside the remote `$GIT_DIR`.
  * A per-host lockfile coalesces back-to-back merges (busy -> COALESCED + pending request, re-synced by the
  * holder). `--async` re-spawns detached (-> sync-remote.log). Exit: 0 ok/skip, 1 host error, 2 usage.
  * Low priority: the heavy git work (local `git bundle create` via `lowPriorityArgv`; remote `git fetch`,
@@ -17,7 +19,7 @@
 import { spawn } from 'node:child_process'
 import { accessSync, constants as fsConstants } from 'node:fs'
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { homedir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
@@ -31,6 +33,7 @@ import {
   validateRemoteRepoDir,
   validateSha,
 } from './pool-scheduler.mjs'
+import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 
 export const USAGE_EXIT_CODE = 2
 export const DEFAULT_CONNECT_TIMEOUT_SEC = 4
@@ -43,6 +46,15 @@ export const BUILD_SHA_STAMP = 'build/.kovo-build-sha'
 export const UI_BUILD_INPUT_RE_SRC =
   '^src/(components|routes|styles|root\\.tsx|app\\.css|entry\\.|findings-view)|^(vite|react-router|tsconfig)\\.config|^package\\.json'
 const HOST_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/
+/** Remote `$GIT_DIR` from the query: absolute, shell/scp-safe charset (it names the remote bundle path). */
+const REMOTE_GIT_DIR_RE = /^\/[A-Za-z0-9._/+-]+$/
+/** Same installer as pool-join.sh: sandbox-dev when present, else lifecycle scripts disabled. */
+const REMOTE_NPM_CI_SH =
+  'if command -v sandbox-dev >/dev/null 2>&1; then sandbox-dev npm ci --no-audit --no-fund; ' +
+  'else npm ci --ignore-scripts --no-audit --no-fund; fi'
+/** pool-join.sh's root-lockfile stamp (sha256 of package-lock.json), refreshed after a root install. */
+const POOL_JOIN_NPM_STAMP_SH =
+  'mkdir -p node_modules && sha256sum package-lock.json | cut -d" " -f1 > node_modules/.kovo-pool-join-lock.sha256'
 const SCRIPT_PATH = fileURLToPath(import.meta.url)
 const USAGE = `usage: node scripts/sync-remote-main.mjs [--sha <sha>] [--branch main] [--host <host>] [--remote-repo <path>] [--async] [--dry-run] [--force] [--json]\n`
 
@@ -133,6 +145,7 @@ export function buildQueryScript({ repoDir, branch }) {
     'echo REPO=ok',
     `echo "SHA=$(git rev-parse -q --verify ${shellQuote(`refs/heads/${branch}^{commit}`)} || echo none)"`,
     'echo "CHECKED_OUT=$(git symbolic-ref -q HEAD || echo detached)"',
+    'echo "GIT_DIR=$(git rev-parse --absolute-git-dir)"',
     'S="$(git rev-parse --git-dir)/kovo-sync-deps"',
     // Recorded hashes = stamp from the last successful npm ci, else the installed tree's lockfiles.
     `if [ -s "$S" ]; then echo "DEPS=$(cat "$S")"; else echo "DEPS=${LOCK_FILES.map((f) => `$(git hash-object ${shellQuote(f)} 2>/dev/null || echo none)`).join(',')}"; fi`,
@@ -145,7 +158,8 @@ export function parseQuery(stdout) {
   if (kv.REPO === 'missing') return { repo: 'missing' }
   const sha = /^[0-9a-f]{40}$/.test(kv.SHA ?? '') ? kv.SHA : null
   const deps = (kv.DEPS ?? '').split(',')
-  return { repo: 'ok', sha, checkedOut: kv.CHECKED_OUT ?? 'detached', deps: LOCK_FILES.map((_, i) => deps[i] || 'none') }
+  const gitDir = REMOTE_GIT_DIR_RE.test(kv.GIT_DIR ?? '') && !kv.GIT_DIR.split('/').includes('..') ? kv.GIT_DIR : null
+  return { repo: 'ok', sha, checkedOut: kv.CHECKED_OUT ?? 'detached', gitDir, deps: LOCK_FILES.map((_, i) => deps[i] || 'none') }
 }
 
 /** Decide UP_TO_DATE / incremental / full / skip from remote + local ancestry. */
@@ -206,7 +220,11 @@ export function buildApplyScript({ repoDir, branch, remoteBundle, bundleRef, old
   }
   const stampCmd = `printf '%s\\n' ${shellQuote(stamp.join(','))} > "$G/kovo-sync-deps"`
   if (!drift.some(Boolean)) return [...lines, stampCmd, 'echo NPM=skipped'].join('\n')
-  const ci = LOCK_FILES.map((f, i) => (drift[i] ? `(cd ${shellQuote(f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : '.')} && npm ci --no-audit --no-fund)` : null)).filter(Boolean)
+  const ci = LOCK_FILES.map((f, i) => {
+    if (!drift[i]) return null
+    const dir = f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : '.'
+    return `(cd ${shellQuote(dir)} && ${REMOTE_NPM_CI_SH}${dir === '.' ? ` && ${POOL_JOIN_NPM_STAMP_SH}` : ''})`
+  }).filter(Boolean)
   // Remote mkdir-lock: overlapping syncs never run two `npm ci` in one tree (stale after 30 min).
   const L = '"$G/kovo-sync-npm.lock"'
   const bg = `find ${L} -maxdepth 0 -mmin +30 -exec rmdir {} + 2>/dev/null; mkdir ${L} 2>/dev/null || exit 0; trap 'rmdir ${L}' EXIT; ${ci.join(' && ')} && ${stampCmd}`
@@ -282,6 +300,7 @@ export async function syncHost(target, { branch, targetSha, repoRoot, dryRun, fo
   const remote = q.code === 0 ? parseQuery(q.stdout) : null
   if (!remote) return done({ status: 'ERROR', error: q.code === 0 ? 'unparseable_query' : 'ssh_unreachable' })
   if (remote.repo === 'missing') return done({ status: 'ERROR', error: 'remote_repo_missing' })
+  if (!remote.gitDir) return done({ status: 'ERROR', error: 'unsafe_remote_git_dir' })
   const plan = await planSync({ remote, targetSha, repoRoot, run, force })
   const local = await localLockHashes({ repoRoot, targetSha, run })
   const drift = depsDrift(local, remote.deps)
@@ -291,7 +310,7 @@ export async function syncHost(target, { branch, targetSha, repoRoot, dryRun, fo
   if (dryRun) return done({ status: 'PLANNED', mode: plan.mode, prereq: plan.prereq, bundleRange: `${plan.prereq ? `^${plan.prereq} ` : ''}${targetSha}`, npmCi: drift.some(Boolean) ? 'would_trigger' : 'skipped', ...info })
   const dir = mkdtempSync(join(tmpRoot, 'kovo-sync-'))
   const bundle = join(dir, 'main.bundle')
-  const remoteBundle = `/tmp/kovo-sync-${target.host}-${process.pid}-${Date.now()}.bundle`
+  const remoteBundle = `${remote.gitDir}/kovo-sync-${target.host}-${process.pid}-${Date.now()}.bundle`
   try {
     const git = (...a) => run('git', ['-C', repoRoot, ...a])
     if ((await git('update-ref', bundleRef, targetSha)).code !== 0) return done({ status: 'ERROR', error: 'bundle_failed', ...info })
@@ -344,7 +363,8 @@ export async function syncRemoteMain(opts, deps = {}) {
   const targets = resolveTargets(opts, { env, loadPool: deps.loadPool })
   const { branch, sha, dryRun, force } = opts
   const ctx = { branch, sha, dryRun, force, repoRoot, run, connectSec: DEFAULT_CONNECT_TIMEOUT_SEC, sshBin: env.KOVO_SSH_BIN || 'ssh' }
-  Object.assign(ctx, { scpBin: env.KOVO_SCP_BIN || 'scp', tmpRoot: deps.tmpRoot ?? tmpdir(), lockDir: deps.lockDir ?? stateDir(env) })
+  const tmpRoot = deps.tmpRoot ?? resolveKovoTmpDir(env)
+  Object.assign(ctx, { scpBin: env.KOVO_SCP_BIN || 'scp', tmpRoot, lockDir: deps.lockDir ?? stateDir(env) })
   const results = await Promise.all(
     targets.map((t) =>
       syncHostCoalesced(t, ctx).catch((err) => ({ host: t.host, repoDir: t.repoDir, status: 'ERROR', error: String(err?.message ?? err).slice(0, 200) })),
