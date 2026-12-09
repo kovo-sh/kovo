@@ -114,6 +114,11 @@ import {
 } from './prove-oob-custody.ts'
 import { buildProveConsole, ProveConsoleBuffer } from './prove-console.ts'
 import {
+  ProveHttpTransportError,
+  settlementTransportRejection,
+  transportReasonCodeOf,
+} from './prove-transport-error.ts'
+import {
   compileProveScript,
   ExploreStateError,
   sandboxScopeMetadataOf,
@@ -328,25 +333,6 @@ interface RoundState {
   readonly session: string
   /** `kovo.bind` / `kovo.adopt` explicit settlement bindings (round-scoped). */
   readonly bindings: ProveRoundBindings
-}
-
-/**
- * A brokered-send refusal or failure, thrown INTO the script as a catchable error. `reasonCode` is structural:
- * host-detected refusals name themselves; a transport-raised error contributes its own string `code` when it has one.
- */
-class ProveHttpTransportError extends Error {
-  readonly reasonCode: string
-  constructor(message: string, reasonCode: string) {
-    super(message)
-    this.name = 'ProveHttpTransportError'
-    this.reasonCode = reasonCode
-  }
-}
-
-function transportReasonCodeOf(err: unknown): string {
-  const code =
-    err !== null && typeof err === 'object' ? (err as { code?: unknown }).code : undefined
-  return typeof code === 'string' && code.length > 0 ? code : 'transport_error'
 }
 
 /** Structured reason of a typed host error raised inside a round (`undefined` for plain script errors). */
@@ -1668,7 +1654,16 @@ export class CodingProveHost {
       roundAbort.abort(new Error('verification script phase ended'))
       if (scriptFailure) return scriptFailure
       // Settle BEFORE `kovo.defer` cleanups so a deferred DELETE cannot launder publicness into a 404.
-      return await runHostSettlementPhase(() => this.settleRound(state, input, usedPlaintexts))
+      // A settlement send's transport failure rejects the round (fail closed) instead of crashing the prove call.
+      return await runHostSettlementPhase(() =>
+        this.settleRound(state, input, usedPlaintexts),
+      ).catch((err: unknown) =>
+        settlementTransportRejection(
+          err,
+          this.inferPathTemplate(input, state.exchanges),
+          this.onCounter,
+        ),
+      )
     } finally {
       // Cleanups ALWAYS run (script error, timeout, settlement throw) under their own async-context signal.
       await runDeferredCleanups(state.deferred, timeoutMs, this.onCounter)
