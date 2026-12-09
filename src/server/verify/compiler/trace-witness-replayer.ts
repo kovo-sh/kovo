@@ -11,7 +11,9 @@ import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
 import { HostFactLog, type HostExchangeFact } from '../../host-fact-log.ts'
 import type { HostCanaryMintRecord } from '../../kernel/index.ts'
 import {
+  ANON_CONTROL_PLACEHOLDER,
   compileControlEnvelope,
+  compileIdentityEnvelope,
   compileReadbackEnvelope,
   compileVariant,
   decodeTemplate,
@@ -329,7 +331,12 @@ function anonControl(probe: CompileVariantResult, canary: string | null): Compil
   )
   return compileControlEnvelope(
     decodeTemplate({ origin, method, path, headers, ...(body !== undefined ? { body } : {}) }),
-    { stripCanaries: canary ? [canary] : [] },
+    {
+      stripCanaries: canary ? [canary] : [],
+      canaryPlaceholder: ANON_CONTROL_PLACEHOLDER,
+      tenantRewrite: null,
+      overrides: [],
+    },
   )
 }
 
@@ -341,7 +348,9 @@ function readbackFrame(plan: TracePlan, ctx: RoundCtx): CompileVariantResult | n
   if (plan.mode === 'read') return target
   if (plan.terminal.tpl.decoded.transport !== 'rest') return null
   return target.ok
-    ? compileReadbackEnvelope({ ...plan.terminal.tpl, tree: target.tree }, undefined, '')
+    ? compileReadbackEnvelope({ ...plan.terminal.tpl, tree: target.tree }, undefined, {
+        kind: 'none',
+      })
     : target
 }
 
@@ -394,7 +403,7 @@ async function runBaselinePrelude(
   const vTpl = base.victimBaseline.tpl
   const vFact = await send(
     ctx,
-    canonicalBaseline(compileControlEnvelope(vTpl), vTpl),
+    canonicalBaseline(compileIdentityEnvelope(vTpl), vTpl),
     plan.victimPersona,
     undefined,
     stepCreds(plan, base.victimBaseline, plan.victimPersona),
@@ -448,7 +457,7 @@ async function runBaselinePrelude(
   arms.victim_baseline_read = arms.victim_setup = vFact.exchangeId
   const attFrame = base.attackerBaseline
     ? canonicalBaseline(
-        compileControlEnvelope(base.attackerBaseline.tpl),
+        compileIdentityEnvelope(base.attackerBaseline.tpl),
         base.attackerBaseline.tpl,
       )
     : canonicalBaseline(
@@ -596,7 +605,7 @@ async function runRound(
   const vTpl = plan.secondaryFk?.victimBaseline.tpl
   const victimRb =
     vTpl && rbPersona !== plan.victimPersona && plan.mode === 'write'
-      ? canonicalBaseline(compileControlEnvelope(vTpl), vTpl)
+      ? canonicalBaseline(compileIdentityEnvelope(vTpl), vTpl)
       : null
   // Delete mode: the kernel binds only a denied control sent BEFORE the probe, and a tenancy privileged DELETE would
   // destroy the victim object first (the RBAC kernel still requires its same-path privileged control).

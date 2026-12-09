@@ -15,6 +15,7 @@ import { decodeTrpcResponse, trpcProceduresOf } from '../src/server/protocol/cod
 import { extractEnvelopeEntityIds, resolveEntitySlots } from '../src/server/protocol/entity-slot.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import {
+  ANON_CONTROL_PLACEHOLDER,
   compileControlEnvelope,
   compileReadbackEnvelope,
   compileVariant,
@@ -31,6 +32,12 @@ import {
 } from '../src/server/protocol/slot-codec.ts'
 
 const JSON_CT = { 'content-type': 'application/json' }
+const CONTROL_OPTS = {
+  stripCanaries: [],
+  canaryPlaceholder: ANON_CONTROL_PLACEHOLDER,
+  tenantRewrite: null,
+  overrides: [],
+} as const
 
 function patchJsonBody(
   req: WireEnvelopeInput,
@@ -406,6 +413,7 @@ test('CC-05 / WD-12: numeric leaves are rewritten / stripped; surviving canaries
     body: '{"orgId":42,"ref":"x-canary-77","n":990077}',
   })
   const r = compileControlEnvelope(tpl, {
+    ...CONTROL_OPTS,
     tenantRewrite: { from: '42', to: '77' },
     stripCanaries: ['0077'],
   })
@@ -420,7 +428,7 @@ test('CC-05 / WD-12: numeric leaves are rewritten / stripped; surviving canaries
     headers: { ...JSON_CT, cookie: 'sid=canary-zz' },
     body: '{"a":"canary-zz"}',
   })
-  const c = compileControlEnvelope(cookie, { stripCanaries: ['canary-zz'] })
+  const c = compileControlEnvelope(cookie, { ...CONTROL_OPTS, stripCanaries: ['canary-zz'] })
   assert.equal(c.ok, false)
   assert.equal(!c.ok && c.reasonCode, 'immutable_control_slot')
 })
@@ -458,7 +466,7 @@ test('CC-08: over-deep subtrees are immutable `truncated` markers and compilatio
     false,
   )
   const tpl = decodeTemplate({ method: 'POST', path: '/api/x', headers: JSON_CT, body })
-  const ctl = compileControlEnvelope(tpl, { stripCanaries: ['canary-deep'] })
+  const ctl = compileControlEnvelope(tpl, { ...CONTROL_OPTS, stripCanaries: ['canary-deep'] })
   assert.equal(!ctl.ok && ctl.reasonCode, 'immutable_control_slot')
   const below = compileVariant(tpl, { slotPath: `${truncated[0]!.path}.n`, value: 'x' })
   assert.equal(!below.ok && below.reasonCode, 'immutable_control_slot')
@@ -550,7 +558,7 @@ test('CC-12: bodiless readbacks drop body framing headers; JSON normalization re
       'x-trace': 't',
     },
   })
-  const rb = compileReadbackEnvelope(target, undefined, '')
+  const rb = compileReadbackEnvelope(target, undefined, { kind: 'none' })
   assert.ok(rb.ok)
   const names = Object.keys(rb.ok ? rb.request.headers : {}).map(k => k.toLowerCase())
   assert.deepEqual(names, ['x-trace'])
@@ -594,7 +602,7 @@ test('CC-14: batch bindings apply in one pass; leaf and byte budgets are finite'
     body: JSON.stringify(rows),
   })
   const t0 = performance.now()
-  const r = compileControlEnvelope(tpl, { stripCanaries: ['canary-qq'] })
+  const r = compileControlEnvelope(tpl, { ...CONTROL_OPTS, stripCanaries: ['canary-qq'] })
   assert.ok(performance.now() - t0 < 1500)
   assert.ok(r.ok)
   assert.equal((r.ok && r.request.body?.includes('canary-qq')) ?? true, false)

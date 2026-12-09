@@ -14,7 +14,7 @@ import { BROKER_OWNED_HEADERS } from '../../core/http/credential-headers.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import { decodeProtocolResponse } from '../../protocol/operation-ir.ts'
 import {
-  compileControlEnvelope,
+  compileIdentityEnvelope,
   decodeTemplate,
   type CompiledRequestTemplate,
   type VariantBinding,
@@ -563,7 +563,7 @@ export async function cleanupAttackerCreatedRecords(
             delTpl.step.tpl,
             rebindSingleId(delTpl.step.tpl, delTpl.recordedEntityId, createdId),
           )
-        : compileControlEnvelope(
+        : compileIdentityEnvelope(
             decodeTemplate({
               origin: delTpl.origin,
               method: 'DELETE',
