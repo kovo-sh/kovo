@@ -9,12 +9,14 @@
  *      `probe_denied` (the clean twin), never as a dead verifier;
  *   2. control = an authenticated 2xx actor, probe = a truly credential-free exchange (`isCredentiallessEntry`), on the
  *      same origin, same exact route and the same mutating method (POST/PUT/PATCH/DELETE; never a public GET);
- *   3. no credential-lifecycle shape: no credential-issuance route segments, no credential-bearing probe body, and no
- *      session/token minted to the anonymous caller (login / signup / token grant are anonymous by design);
+ *   3. no credential-lifecycle shape: no credential-issuance or account enrollment / sign-in / health route segment,
+ *      no credential-bearing probe body, and no session/token minted to the anonymous caller (login / signup / token
+ *      grant are anonymous by design);
  *   4. persisted mutation evidence: the anonymous 2xx response carries a freshly minted resource identifier that is
  *      distinct from the control's id under the same key, absent from the probe request, and absent from every
  *      exchange recorded before the probe (a static `{ok:true}` or an echoed id is not persistence);
- *   5. non-public premise: a host-recorded credential-free 401/403 on another plain (no dot segment / escape) route
+ *   5. non-public premise: a host-recorded credential-free 401/403 (or a 302/303/307/308 login/SSO bounce that an
+ *      authenticated caller is not bounced by on that same route) on another plain (no dot segment / escape) route
  *      inside the probe's parent namespace (at least two non-version segments), never a sub-route of the probed route
  *      itself: a same-verb direct sibling, or (only when no probed route segment names a public intake surface) an
  *      any-verb sub-route nested deeper than the probed route, which proves that
@@ -32,6 +34,7 @@ import type { ReceiptTranscriptEntry, ReceiptVerification } from '../../proof-re
 import { isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
 import { isCredentiallessEntry } from '../invariants/credential-provenance.ts'
 import { isCredentialIssuanceSegments } from './conversion-guards.ts'
+import { foldTranscriptEntryOutcome } from './typed-outcome.ts'
 
 /** Exact taxonomy label (`finding-narrative.ts` `UNAUTHENTICATED_PROOF_VULN_CLASS`); no CWE-token sniffing. */
 const MISSING_AUTHENTICATION_LABEL = 'missing_authentication'
@@ -62,7 +65,30 @@ const PUBLIC_INTAKE_SEGMENTS: ReadonlySet<string> = new Set(
     'invite invitations sign signing'
   ).split(' '),
 )
-/** RFC 9110 / Fetch transport headers and host-set trace headers that never carry a principal (exact names). */
+/** W3C Trace Context value grammar: a transport header only while its value is a well-formed trace context. */
+const TRACE_CONTEXT_VALUE_RE: ReadonlyMap<string, RegExp> = new Map([
+  ['traceparent', /^[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$/],
+  [
+    'tracestate',
+    /^(?:[a-z0-9][a-z0-9_*/@-]{0,255}=[\x21-\x2b\x2d-\x3c\x3e-\x7e]{1,256}(?:\s*,\s*(?=.)|$)){1,32}$/,
+  ],
+])
+/**
+ * Account enrollment / sign-in (token prefix) and health (exact) route segments: anonymous writes there are the
+ * endpoint's purpose (an email-only signup mints a fresh user id), so they never prove missing authentication.
+ */
+const ACCOUNT_ENTRY_TOKEN_RE =
+  /^(?:sign[-_]?(?:up|in|on)|log[-_]?(?:in|on)|regist|enrol|join|forgot|activat)/
+const HEALTH_SEG_RE = /^(?:health(?:z|check)?|heartbeat|livez|readyz|ping)$/
+/** Raw segment (extension stripped), whole or split on `-_.` and camelCase (`user-signup`, `registerUser`). */
+const isAnonymousByDesignSegment = (raw: string): boolean => {
+  const seg = raw.replace(/\.[A-Za-z0-9]+$/, '')
+  const tokens = [seg, ...seg.split(/[-_.]|(?<=[a-z0-9])(?=[A-Z])/)].map(t => t.toLowerCase())
+  return tokens.some(t => ACCOUNT_ENTRY_TOKEN_RE.test(t) || HEALTH_SEG_RE.test(t))
+}
+/** Credential-free redirects that may bounce an anonymous caller to a login sink (RFC 9110 302/303/307/308). */
+const AUTH_BOUNCE_STATUSES: ReadonlySet<number> = new Set([302, 303, 307, 308])
+/** RFC 9110 / Fetch transport headers, W3C Trace Context and host-set trace headers that never carry a principal (exact names). */
 const TRANSPORT_HEADERS: ReadonlySet<string> = new Set([
   'accept',
   'accept-encoding',
@@ -80,6 +106,8 @@ const TRANSPORT_HEADERS: ReadonlySet<string> = new Set([
   'sec-fetch-dest',
   'sec-fetch-mode',
   'sec-fetch-site',
+  'traceparent',
+  'tracestate',
   'x-kovo-trace-id',
   'x-kovo-verify-nonce',
   'x-kovo-sdk-version',
@@ -257,6 +285,10 @@ const credentialParts = (v: string): string[] =>
     .map(p => p.trim())
     .filter(p => p.length >= 8)
 
+/** A trace-context header whose value breaks the W3C grammar is not transport (it may carry a credential). */
+const malformedTrace = ([k, v]: [string, string]): boolean =>
+  TRACE_CONTEXT_VALUE_RE.get(k.trim().toLowerCase())?.test(String(v).trim()) === false
+
 /** Out-of-band credential carrier on the anonymous probe (see the module header), or null. */
 function outOfBandCredential(
   probe: ReceiptTranscriptEntry,
@@ -267,7 +299,7 @@ function outOfBandCredential(
   if (raw.includes('?') || (probe.origin ?? step.origin ?? '').includes('@'))
     return 'a query string or URL userinfo'
   const headers = Object.entries(step.requestHeaders ?? {})
-  if (headers.some(([k]) => !TRANSPORT_HEADERS.has(k.trim().toLowerCase())))
+  if (headers.some(h => !TRANSPORT_HEADERS.has(h[0].trim().toLowerCase()) || malformedTrace(h)))
     return 'a non-transport request header'
   const sent = [
     raw,
@@ -279,7 +311,11 @@ function outOfBandCredential(
     .filter(e => e !== probe)
     .flatMap(e => [
       ...(isCredentialFree(e) ? [] : Object.entries(e.step.requestHeaders ?? {}))
-        .filter(([k]) => !TRANSPORT_HEADERS.has(k.trim().toLowerCase()))
+        .filter(
+          ([k]) =>
+            !TRANSPORT_HEADERS.has(k.trim().toLowerCase()) ||
+            k.trim().toLowerCase() === 'tracestate',
+        )
         .flatMap(([, v]) => credentialParts(String(v))),
       ...jsonLeaves(parsedJson(e.step)).flatMap(([, k, v]) =>
         MINTED_CREDENTIAL_KEY_RE.test(k) ? [v] : [],
@@ -297,6 +333,13 @@ function credentialLifecycleReason(probe: ImpactStep): string | null {
     return 'the probed route issues or lists credentials/sessions'
   }
   if (PUBLIC_ROUTE_RE.test(routeOf(probe))) return 'the probed route is a public/share-link surface'
+  if (
+    segmentsOf((probe.pathAndQuery ?? probe.route ?? '').split(/[?#]/, 1)[0]!).some(
+      isAnonymousByDesignSegment,
+    )
+  ) {
+    return 'the probed route is an account enrollment / sign-in / health surface'
+  }
   if (
     requestBodyKeys(probe).some(
       key => CREDENTIAL_BODY_KEY_RE.test(key) || TOKEN_BODY_KEY_RE.test(key),
@@ -336,10 +379,102 @@ const isPublicIntakeRoute = (route: string): boolean =>
 const isPlainPath = (p: string): boolean =>
   !p.includes('%') && !p.includes('\\') && !segmentsOf(p).some(s => s === '.' || s === '..')
 
+/** Credential-free 302/303/307/308 whose `Location` the shared protocol codec folds to a login/SSO sink. */
+const isAuthSinkBounce = (e: ReceiptTranscriptEntry): boolean => {
+  if (!AUTH_BOUNCE_STATUSES.has(e.step.status ?? 0)) return false
+  const o = foldTranscriptEntryOutcome(e)
+  return o.kind === 'redirect' && o.redirect === 'auth_sink'
+}
+
+/** Rotating transport headers that never select a handler (trace ids, nonces, body length). */
+const VOLATILE_HEADERS: ReadonlySet<string> = new Set([
+  'content-length',
+  'traceparent',
+  'tracestate',
+  'x-kovo-trace-id',
+  'x-kovo-verify-nonce',
+])
+const headerMap = (s: ImpactStep): Map<string, string> =>
+  new Map(
+    Object.entries(s.requestHeaders ?? {}).map(([k, v]) => [
+      k.trim().toLowerCase(),
+      String(v).trim(),
+    ]),
+  )
+
 /**
- * Host-recorded credential-free 401/403 on another plain route strictly inside the probe's parent namespace (never the
- * probed route itself nor its descendants: public write + private read is a by-design shape): a same-verb direct
- * sibling, or an any-verb sub-route nested deeper than the probed route unless the probed route is a public intake.
+ * `a` (authenticated witness) is the bounced request `e` apart from host-attested credentials: both origins and raw
+ * `pathAndQuery` recorded and equal (case kept, trailing slash only), same method, identical recorded request JSON AND
+ * raw body, the bounce carries only well-formed transport headers, every non-volatile transport header is identical,
+ * and the witness is wire-authenticated (host provenance, unmutated) with every other header a host-attested carrier:
+ * a persona-vault header, a non-caller-supplied wire auth header, or a cookie whose pair names are all vault/jar names.
+ */
+function sameRequestModuloCredentials(
+  a: ReceiptTranscriptEntry,
+  e: ReceiptTranscriptEntry,
+): boolean {
+  const target = (x: ImpactStep): string => (x.pathAndQuery ?? '').replace(/\/+(?=$|[?#])/, '')
+  const ao = originKey(a.origin ?? a.step.origin)
+  if (!ao || ao !== originKey(e.origin ?? e.step.origin) || !target(a.step)) return false
+  if (
+    target(a.step) !== target(e.step) ||
+    a.step.method.toUpperCase() !== e.step.method.toUpperCase()
+  )
+    return false
+  if (JSON.stringify(a.step.requestJson ?? null) !== JSON.stringify(e.step.requestJson ?? null))
+    return false
+  if ((a.step.requestBody ?? '') !== (e.step.requestBody ?? '')) return false
+  const eh = headerMap(e.step),
+    ah = headerMap(a.step)
+  if ([...eh].some(h => !TRANSPORT_HEADERS.has(h[0]) || malformedTrace(h))) return false
+  const comparable = (m: Map<string, string>): string =>
+    JSON.stringify(
+      [...m].filter(([k]) => TRANSPORT_HEADERS.has(k) && !VOLATILE_HEADERS.has(k)).sort(),
+    )
+  if (comparable(ah) !== comparable(eh)) return false
+  const wire = a.wireCredentialProvenance
+  if (!wire?.authenticated || wire.authMutated) return false
+  const caller = new Set(wire.callerAuthHeaderNames ?? [])
+  const attested = new Set([
+    ...(wire.vaultHeaderNames ?? []),
+    ...(wire.headerNames ?? []).filter(h => !caller.has(h)),
+  ])
+  const jar = new Set([...(wire.vaultCookieNames ?? []), ...(wire.jarCookieNames ?? [])])
+  return [...ah]
+    .filter(([k]) => !TRANSPORT_HEADERS.has(k))
+    .every(([k, v]) =>
+      k === 'cookie'
+        ? v.split(';').every(pair => jar.has(pair.split('=', 1)[0]!.trim()))
+        : attested.has(k) && !malformedTrace([k, v]),
+    )
+}
+
+/**
+ * Guard denial of `e`: a 401/403, or an auth-sink bounce that is auth-dependent: a wire-authenticated caller was
+ * served a non-soft-denied 2xx on the same request apart from host-attested credentials (a logout-style request
+ * bouncing everyone, or a query / body / header / route spelling dispatched to another handler, proves nothing).
+ */
+function isGuardDenial(
+  e: ReceiptTranscriptEntry,
+  entries: readonly ReceiptTranscriptEntry[],
+): boolean {
+  if (isHttpAuthDenied(e.step.status)) return true
+  if (!isAuthSinkBounce(e)) return false
+  return entries.some(
+    a =>
+      a !== e &&
+      sameRequestModuloCredentials(a, e) &&
+      isAuthenticated(a) &&
+      isHttp2xx(a.step.status) &&
+      !isSoftDenied(a.step),
+  )
+}
+
+/**
+ * Host-recorded credential-free 401/403 (or auth-dependent login bounce) on another plain route strictly inside the
+ * probe's parent namespace (never the probed route itself nor its descendants: public write + private read is a
+ * by-design shape): a same-verb direct sibling, or an any-verb sub-route nested deeper than the probed route unless
+ * the probed route is a public intake.
  */
 function findSiblingAuthGuard(
   entries: readonly ReceiptTranscriptEntry[],
@@ -357,8 +492,7 @@ function findSiblingAuthGuard(
       if (e.exchangeId === probe.exchangeId || r === route || !r.startsWith(`${parent}/`))
         return false
       if (r.startsWith(`${route}/`) || !isPlainPath(r)) return false
-      if (!isHttpAuthDenied(e.step.status) || !sameOrigin(e, probe) || !isCredentialFree(e))
-        return false
+      if (!sameOrigin(e, probe) || !isCredentialFree(e) || !isGuardDenial(e, entries)) return false
       if (e.step.method.toUpperCase() === method && parentOf(r) === parent) return true
       return !intake && segmentsOf(r).length > segmentsOf(route).length
     }) ?? null
@@ -478,7 +612,8 @@ export function assessMissingAuthenticationDifferential(
   if (!guard) {
     return reject(
       'missing_non_public_premise',
-      `no host-recorded credential-free 401/403 on another route under ${parentOf(route)} (a namespace of at least ` +
+      'no host-recorded credential-free 401/403 or auth-dependent login redirect on another route under ' +
+        `${parentOf(route)} (a namespace of at least ` +
         'two non-version segments; a same-verb sibling, or a deeper any-verb sub-route of a non-intake route) proves it is guarded.',
       { ...base, mintedIdKey: minted[0] },
     )

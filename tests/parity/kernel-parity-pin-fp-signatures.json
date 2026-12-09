@@ -141,7 +141,16 @@
   ],
   "claims/boundary+impact+terminal_impact_unproven": [
     "c42-w1-09-r305-trace-echo-victim-id-fp",
+    "c47-fp-missing-auth-public-signup",
     "job-handle-stub-fp",
+    "missing-auth-accept-negotiated-login-bounce-fp",
+    "missing-auth-body-dispatch-logout-bounce-fp",
+    "missing-auth-header-dispatch-logout-bounce-fp",
+    "missing-auth-query-dispatch-logout-bounce-fp",
+    "missing-auth-shared-dispatch-header-witness-bounce-fp",
+    "missing-auth-soft-denied-witness-login-bounce-fp",
+    "missing-auth-tracestate-minted-session-carrier-fp",
+    "missing-auth-unconditional-login-bounce-guard-fp",
     "r3-14-claude-bypass-review-fp"
   ],
   "claims/confirmation+impact": [
