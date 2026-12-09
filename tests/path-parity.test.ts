@@ -224,6 +224,8 @@ interface ParityCase {
       injectedAtOffsetMs?: number
       /** R3-05 K4: host-memory boundary attestation (never part of the signed callback record). */
       custodyBoundary?: ReceiptOobEvent['custodyBoundary']
+      /** R3-05 SL2-02 review: fields stamped onto the event AFTER host signing (must fail signature verification). */
+      tamperAfterSigning?: Pick<ReceiptOobEvent, 'stage' | 'latencyMs' | 'custodyBoundary'>
     }>
     browserTraces?: Array<{
       id: string
@@ -1833,7 +1835,7 @@ test('path parity [verifyReceipt]: verifies all manifest receipt classes offline
         // SL2-02: the K4 boundary tier is HMAC-covered, so it must be present before signing.
         ...(evt.custodyBoundary ? { custodyBoundary: evt.custodyBoundary } : {}),
       }
-      return { ...baseEvt, callbackSignature: signOobCallback(baseEvt, SIGNING_KEY) }
+      return { ...baseEvt, callbackSignature: signOobCallback(baseEvt, SIGNING_KEY), ...evt.tamperAfterSigning }
     })
 
     const browserTraces: ReceiptBrowserTrace[] = (pr.browserTraces ?? []).map(tr => ({

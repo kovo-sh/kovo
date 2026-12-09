@@ -18,9 +18,11 @@ import { after, before, describe, test } from 'node:test'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { signHostRecord } from '../src/server/kernel/invariants/crypto-forgery.ts'
 import { oobReceiptBoundaryCode } from '../src/server/kernel/oracles/oob-custody.ts'
 import {
   buildAgentScriptReceipt,
+  signOobCallback,
   verifyReceipt,
   type ProofReceipt,
   type ReceiptOobEvent,
@@ -451,4 +453,98 @@ describe('prove.oob forwards the K4 tier to the single-hop oob receipt (live Ver
     assert.equal(verdict?.confirmed, false)
     assert.match(verdict?.reason ?? '', /oob_external_blind_webhook_only/)
   })
+})
+
+test('R3-05 SL2-02 review pins: a K4 tier stamped after host signing or a bogus hostSignature never confirms', () => {
+  const doc = JSON.parse(
+    readFileSync(
+      new URL('./parity/corpus/r305-sl2-oob-tier-stamped-after-signing-fp.json', import.meta.url),
+      'utf8',
+    ),
+  ) as {
+    side: string
+    expected: { confirmed: boolean }
+    exchanges: {
+      id: string
+      method: string
+      pathAndQuery: string
+      status: number
+      body: string
+      requestJson: unknown
+    }[]
+    r305OobSignaturePins: {
+      id: string
+      side: string
+      signWith: 'callback' | 'host' | 'bogus_host'
+      signedBoundary: ReceiptOobEvent['custodyBoundary'] | null
+      postSignBoundary: ReceiptOobEvent['custodyBoundary'] | null
+      expected: { confirmed: boolean }
+    }[]
+  }
+  assert.equal(doc.side, 'fp')
+  assert.equal(doc.expected.confirmed, false)
+  const key = 'r305-sl2-review-signing-key'
+  const ex = doc.exchanges[0]!
+  const token = /kovo-canary-[0-9a-f]+/.exec(JSON.stringify(ex.requestJson))![0]
+  const pr: ProofReceipt = {
+    vulnClass: 'ssrf',
+    target: { origin: ORIGIN, method: ex.method, pathAndQuery: ex.pathAndQuery },
+    exchangeIds: [ex.id],
+    oobEventIds: ['evt'],
+    browserTraceIds: [],
+    claimedDelta: 'callback delivered',
+  }
+  const sides = new Set<string>()
+  for (const pin of doc.r305OobSignaturePins) {
+    sides.add(pin.side)
+    const base: ReceiptOobEvent = {
+      id: 'evt',
+      token,
+      targetOrigin: ORIGIN,
+      delivered: true,
+      stage: 'immediate',
+      receivedAtMs: 1_050,
+      injectedAtMs: 1_000,
+      latencyMs: 50,
+      ...(pin.signedBoundary ? { custodyBoundary: pin.signedBoundary } : {}),
+    }
+    const sig =
+      pin.signWith === 'callback'
+        ? { callbackSignature: signOobCallback(base, key) }
+        : { hostSignature: pin.signWith === 'host' ? signHostRecord(base as never, key) : 'x' }
+    const event: ReceiptOobEvent = {
+      ...base,
+      ...sig,
+      ...(pin.postSignBoundary ? { custodyBoundary: pin.postSignBoundary } : {}),
+    }
+    const t: ReceiptTranscript = {
+      entries: [
+        {
+          exchangeId: ex.id,
+          op: 'http',
+          seq: 1,
+          startedAt: 1_000,
+          endedAt: 1_100,
+          origin: ORIGIN,
+          step: {
+            id: ex.id,
+            arm: 'probe',
+            method: ex.method,
+            route: ex.pathAndQuery,
+            pathAndQuery: ex.pathAndQuery,
+            status: ex.status,
+            actor: { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null },
+            requestJson: ex.requestJson as never,
+            body: ex.body,
+          },
+        },
+      ],
+      oobEvents: [event],
+      oobSigningKey: key,
+    }
+    const v = verifyReceipt(pr, t)
+    assert.equal(v.confirmed, pin.expected.confirmed, `${pin.id}: ${v.reason}`)
+    if (!pin.expected.confirmed) assert.match(v.reason, /signature/, `${pin.id}: ${v.reason}`)
+  }
+  assert.deepEqual([...sides].sort(), ['fp', 'tp'])
 })
