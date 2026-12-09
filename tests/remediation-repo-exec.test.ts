@@ -22,6 +22,7 @@ import { afterEach, test } from 'node:test'
 import {
   defaultRepoExecDocker,
   execInPatchedRepo,
+  REPO_EXEC_ABORTED_REASON,
   REPO_EXEC_RUNS_COUNTER,
   type DockerExecResult,
   type RepoExecDocker,
@@ -422,4 +423,59 @@ test('default Docker runner spawns the real CLI (PATH shim), keeps the output ta
   } finally {
     process.env.PATH = previous
   }
+})
+
+test('cancellation: a pre-aborted signal never spawns the Docker CLI (PATH shim) nor opens egress', async () => {
+  const shimDir = tempDir('repo-exec-abort-shim-')
+  const marker = join(shimDir, 'spawned')
+  writeFileSync(join(shimDir, 'docker'), `#!/bin/sh\ntouch "${marker}"\nexit 0\n`)
+  chmodSync(join(shimDir, 'docker'), 0o755)
+  const previous = process.env.PATH
+  process.env.PATH = `${shimDir}:${previous ?? ''}`
+  try {
+    const aborted = AbortSignal.abort()
+    const direct = await defaultRepoExecDocker(['run', '--name', 'kovo-x', 'img'], aborted)
+    assert.equal(direct.exitCode, null)
+    assert.equal(direct.stderr, REPO_EXEC_ABORTED_REASON)
+    const res = await execInPatchedRepo({
+      registryPolicy: 'allow_public',
+      repoDir: makeRepo(NPM_REPO),
+      command: 'npm test',
+      image: 'kovo-worker:test',
+      cacheDir: tempDir('repo-exec-cache-'),
+      signal: aborted,
+      egress: () => assert.fail('an aborted run must not open egress'),
+    })
+    assert.equal(res.status, 'toolchain_unavailable')
+    assert.equal(res.reason, REPO_EXEC_ABORTED_REASON)
+    assert.equal(existsSync(marker), false, 'docker was never spawned')
+  } finally {
+    process.env.PATH = previous
+  }
+})
+
+test('cancellation between phases: no Phase-2 container after an abort, scratch dir removed', async () => {
+  const controller = new AbortController()
+  const mounts: string[] = []
+  const docker: RepoExecDocker = async args => {
+    const src = mountSource(args)
+    mounts.push(src)
+    mkdirSync(join(src, 'node_modules', 'left'), { recursive: true })
+    controller.abort()
+    return ok()
+  }
+  const res = await execInPatchedRepo({
+    registryPolicy: 'allow_public',
+    repoDir: makeRepo(NPM_REPO),
+    command: 'npm test',
+    image: 'kovo-worker:test',
+    cacheDir: tempDir('repo-exec-cache-'),
+    signal: controller.signal,
+    docker,
+    egress: fakeEgress({ opened: 0, closed: 0 }),
+  })
+  assert.equal(mounts.length, 1, 'only the Phase-1 install ran')
+  assert.equal(res.status, 'toolchain_unavailable')
+  assert.equal(res.reason, REPO_EXEC_ABORTED_REASON)
+  assert.equal(existsSync(mounts[0]!), false, 'scratch tree is removed on cancellation')
 })

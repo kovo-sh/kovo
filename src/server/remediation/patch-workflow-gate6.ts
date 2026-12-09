@@ -53,12 +53,18 @@ import {
   type SynthesizedBaselineCaller,
 } from './patch-workflow-types.ts'
 
+/**
+ * A Gate-6 trial's settled reason: the pure baseline decision, or `rollback_desync` when the lab / workspace could not be
+ * restored afterwards (an environment outcome no re-authored patch can repair; it overrides the decision).
+ */
+export type Gate6TrialReasonCode = Gate6BaselineReasonCode | 'rollback_desync'
+
 /** Mutable Gate-4/6 verdict state shared by the trial stages; folded into the proposal at the end. */
 export interface Gate6State {
   finalStatus: PatchStatus
   callerCompatibility: CallerCompatibility
   /** The settled decision's reason (absent when the trial errored or never decided). */
-  reasonCode?: Gate6BaselineReasonCode
+  reasonCode?: Gate6TrialReasonCode
   dynamicRetestVerdict: DynamicRetestVerdict
   dynamicRetestSummary?: string
   patchBrokeHopId?: string | null
@@ -660,6 +666,7 @@ async function rollbackGate6Trial(trial: Gate6Trial): Promise<void> {
   if (rollbackError) {
     st.dynamicRetestVerdict = 'skipped'
     st.finalStatus = 'withheld'
+    st.reasonCode = 'rollback_desync'
     recordGate6(
       st,
       false,

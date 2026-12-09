@@ -12,8 +12,11 @@ import { randomUUID } from 'node:crypto'
 import { redact } from '../redact.ts'
 import { exactRedactPatchCode } from './patch-code-redaction.ts'
 import { createPatchAuthorSession } from './patch-workflow-author.ts'
-import type { Gate6BaselineReasonCode } from './patch-workflow-gate6-baseline.ts'
-import { runGate6LabTrial, type Gate6State } from './patch-workflow-gate6.ts'
+import {
+  runGate6LabTrial,
+  type Gate6State,
+  type Gate6TrialReasonCode,
+} from './patch-workflow-gate6.ts'
 import { evaluatePatchStaticGates } from './patch-workflow-static-gates.ts'
 import {
   patchWorkflowHost,
@@ -24,7 +27,7 @@ import {
 
 const PATCH_REPAIR_ROUNDS_COUNTER = 'remediation.patch_author.repair_rounds'
 
-const REPAIRABLE_GATE6: ReadonlySet<Gate6BaselineReasonCode> = new Set([
+const REPAIRABLE_GATE6: ReadonlySet<Gate6TrialReasonCode> = new Set([
   'still_reproduced',
   'baseline_regressed',
 ])
