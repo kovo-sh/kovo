@@ -30,12 +30,10 @@ import type { LabRunner } from '../src/server/lab-runner.ts'
 import {
   buildUnifiedDiffFromSnippet,
   copyRepoTreeWithoutSymlinks,
+  createPatchAuthorSession,
   deriveGate6EnvelopeTrust,
-  detectUnconditionalCallerBreak,
   extractFocusedFileContext,
   generateAndReviewPatch,
-  runPatchAuthor,
-  runPatchReviewer,
   synthesizeGate6BaselineCaller,
   verifyPatchApplicability,
   verifyStaticAstPostPatch,
@@ -738,22 +736,6 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
     }
   }
 
-  function makeApproveReviewer(enforcingLocation: string) {
-    return async () => JSON.stringify({
-      approved: true,
-      callerCompatibility: 'attacker_only',
-      enforcingLocation,
-      gates: {
-        applicability: { passed: true, detail: 'Applies cleanly.' },
-        security_closure: { passed: true, detail: 'Enforces tenant ownership.', enforcingLocation },
-        sibling_coverage: { passed: true, detail: 'All siblings covered.' },
-        caller_compatibility: { passed: true, detail: 'Authorized callers preserved.' },
-        repo_conventions: { passed: true, detail: 'Idiomatic.' },
-      },
-      reviewNotes: 'Statically approved.',
-    })
-  }
-
   function stubBackend(onRun?: () => void): WorkerBackend {
     return {
       async run() {
@@ -1041,7 +1023,6 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
         codeLocations: [{ repo: 'svc', file: 'src/invoices.ts', startLine: 2, endLine: 2 }],
         rationale: 'Enforce owner check.',
       },
-      reviewerLlmCall: makeApproveReviewer('src/invoices.ts:2'),
       labRetest: {
         labRunner: mockLabRunner,
         runId: run.id,
@@ -1072,7 +1053,6 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
         codeLocations: [{ repo: 'svc', file: 'src/invoices.ts', startLine: 2, endLine: 2 }],
         rationale: 'Enforce owner check.',
       },
-      reviewerLlmCall: makeApproveReviewer('src/invoices.ts:2'),
       labRetest: {
         labRunner: mockLabRunner,
         runId: run.id,
@@ -1113,7 +1093,6 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
     const brokenRes = await verifyPatchApplicability({
       repoRoot: repoDir,
       repo: 'app',
-      reposDir,
       diff: brokenTsDiff,
       fixBefore: '  return a + 1',
       fixAfter: '  if (!a { return (((',
@@ -1124,7 +1103,7 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
     assert.equal(brokenRes.syntaxCheck.passed, false, 'broken TS without tsconfig must NEVER pass false-green')
     assert.match(brokenRes.syntaxCheck.output ?? '', /syntax error/i)
 
-    // Missing external Go toolchain (`KOVO_SYNTAX_UNAVAILABLE:go:src/main.go`) with exitCode 0 -> MUST NOT pass false-green!
+    // No Go toolchain and no repo testCommand -> toolchainUnavailable, MUST NOT pass false-green!
     const validGoDiff = [
       '--- a/src/main.go',
       '+++ b/src/main.go',
@@ -1136,23 +1115,18 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
       ' }',
       '',
     ].join('\n')
-    const missingGoBackend: WorkerBackend = {
-      async run() {
-        return { exitCode: 0, stdout: 'KOVO_SYNTAX_UNAVAILABLE:go:src/main.go\n', stderr: '', outputs: {}, durationMs: 1, timedOut: false }
-      },
-      async openSession() { throw new Error('unused') },
-      async verifyStaticAst() { throw new Error('unused') },
-    }
+    // The worker backend never runs a syntax script anymore: an exit-0 stub cannot turn an unverified compiled file green.
+    let goBackendRuns = 0
     const goRes = await verifyPatchApplicability({
       repoRoot: repoDir,
       repo: 'app',
-      reposDir,
       diff: validGoDiff,
       fixBefore: '\tprintln("hi")',
       fixAfter: '\tprintln("secured")',
       codeLocations: [{ repo: 'app', file: 'src/main.go', startLine: 3, endLine: 3 }],
-      backend: missingGoBackend,
+      backend: stubBackend(() => { goBackendRuns += 1 }),
     })
+    assert.equal(goBackendRuns, 0, 'backend.run must never be used as a syntax oracle')
     assert.equal(goRes.syntaxCheck.passed, false, 'missing go toolchain must NEVER report passed: true')
     assert.equal(goRes.syntaxCheck.toolchainUnavailable, true)
     assert.match(goRes.syntaxCheck.output ?? '', /toolchain_unavailable/i)
@@ -1165,7 +1139,7 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
     assert.match(pyAst.issues[0] ?? '', /unclosed delimiter/i)
   })
 
-  test('P2-2b: extractFocusedFileContext preserves deep function context beyond 16KB, deduplicates Stage 1->2 applicability, and handles hintStartLine/mid-line diffs', async (t) => {
+  test('P2-2b: extractFocusedFileContext keeps deep 16KB+ context for the author prompt; snippet diffs', async (t) => {
     const reposDir = makeTempDir('ctx-repos', t)
     const repoDir = join(reposDir, 'svc')
     mkdirSync(join(repoDir, 'src'), { recursive: true })
@@ -1187,32 +1161,33 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
     assert.ok(excerpt.content?.includes('import { auth }'), 'header imports preserved')
     assert.ok(excerpt.content?.includes('sensitiveBillingHandler'), 'deep target function preserved instead of byte-0 truncation')
 
-    // Verify Stage 1 -> Stage 2 deduplication (backend.run called ONCE, not twice) AND reviewer receives deep context + siblingHints.
+    // The author prompt carries the deep target function; the host checks applicability without a backend syntax run.
     let backendCalls = 0
-    let capturedReviewerPrompt = ''
+    let capturedAuthorPrompt = ''
+    const loc = { repo: 'svc', file: 'src/big.ts', startLine: 973, endLine: 973, label: 'sensitiveBillingHandler' }
     const res = await generateAndReviewPatch({
       runId: 'run-dedup',
-      finding: makeFinding('http://127.0.0.1:4412', 'svc', 'src/big.ts', {
-        codeLocations: [{ repo: 'svc', file: 'src/big.ts', startLine: 973, endLine: 973, label: 'sensitiveBillingHandler' }],
-      }),
+      finding: makeFinding('http://127.0.0.1:4412', 'svc', 'src/big.ts', { codeLocations: [loc] }),
       repo: 'svc',
       reposDir,
       backend: stubBackend(() => { backendCalls += 1 }),
-      candidatePatch: {
-        fixBefore: '  return record',
-        fixAfter: '  if (record.ownerId !== req.userId) return null\n  return record',
-        codeLocations: [{ repo: 'svc', file: 'src/big.ts', startLine: 973, endLine: 973, label: 'sensitiveBillingHandler' }],
-        rationale: 'Check ownerId.',
-      },
-      reviewerLlmCall: async ({ userPrompt }) => {
-        capturedReviewerPrompt = userPrompt
-        return makeApproveReviewer('src/big.ts:973')()
+      authorLlmCall: async ({ userPrompt }) => {
+        capturedAuthorPrompt = userPrompt
+        return JSON.stringify({
+          coverageInventory: [
+            { file: 'src/big.ts', line: 973, symbol: 'sensitiveBillingHandler', role: 'primary_sink', coveredByPatch: true, notes: 'sink' },
+          ],
+          fixBefore: '  return record',
+          fixAfter: '  if (record.ownerId !== req.userId) return null\n  return record',
+          codeLocations: [loc],
+          rationale: 'Check ownerId.',
+        })
       },
     })
     assert.equal(res.status, 'approved', res.reviewNotes)
-    assert.equal(backendCalls, 1, 'Stage 2 must reuse Stage 1 applicability instead of re-running backend syntax check')
-    assert.ok(capturedReviewerPrompt.includes('sensitiveBillingHandler'), 'reviewer prompt must include deep target function')
-    assert.ok(capturedReviewerPrompt.includes('src/sibling.ts'), 'reviewer prompt must include siblingHints')
+    assert.equal(res.callerCompatibility, 'needs_operator_step', 'no lab baseline replay -> caller compatibility unverified')
+    assert.equal(backendCalls, 0, 'backend.run is never a syntax oracle (host-local checks only)')
+    assert.ok(capturedAuthorPrompt.includes('sensitiveBillingHandler'), 'author prompt must include deep target function')
 
     // buildUnifiedDiffFromSnippet: hintStartLine disambiguates repeated snippet + mid-line replacement parses cleanly!
     const repeated = 'const a = getVal()\nconst b = 1\nconst c = getVal()\n'
@@ -1222,100 +1197,6 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
     assert.equal(parsed.length, 1)
     assert.match(built.diff, /^-const c = getVal\(\)$/m)
     assert.match(built.diff, /^\+const c = getSafeVal\(\)$/m)
-  })
-
-  test('P2-2c: detectUnconditionalCallerBreak avoids braceless/Python FPs while still catching unconditional blocks', () => {
-    // Python indented guard -> NOT a caller break!
-    const pyGuard = [
-      '--- a/app/views.py',
-      '+++ b/app/views.py',
-      '@@ -1,3 +1,5 @@',
-      ' def get_invoice(req, inv):',
-      '+    if inv.owner_id != req.user.id:',
-      '+        return Response("forbidden", status=403)',
-      '     return inv.to_dict()',
-      '',
-    ].join('\n')
-    assert.equal(detectUnconditionalCallerBreak(pyGuard), false, 'Python indented if guard must not FP')
-
-    const pyRaiseGuard = [
-      '--- a/app/views.py',
-      '+++ b/app/views.py',
-      '@@ -1,3 +1,5 @@',
-      ' def get_invoice(req, inv):',
-      '+    if not req.user.is_admin:',
-      '+        raise HTTPException(status_code=403)',
-      '     return inv.to_dict()',
-      '',
-    ].join('\n')
-    assert.equal(detectUnconditionalCallerBreak(pyRaiseGuard), false, 'Python indented raise HTTPException guard must not FP')
-
-    // Braceless 2-line JS/TS if guard -> NOT a caller break!
-    const bracelessJs = [
-      '--- a/src/routes.ts',
-      '+++ b/src/routes.ts',
-      '@@ -1,3 +1,5 @@',
-      ' app.get("/orders", (req, res) => {',
-      '+  if (!req.user)',
-      '+    return res.status(403).end()',
-      '   return res.json(orders)',
-      ' })',
-      '',
-    ].join('\n')
-    assert.equal(detectUnconditionalCallerBreak(bracelessJs), false, 'braceless 2-line if guard must not FP')
-
-    // Multiline parenthesized braceless if guard -> NOT a caller break!
-    const multilineBraceless = [
-      '--- a/src/routes.ts',
-      '+++ b/src/routes.ts',
-      '@@ -1,3 +1,7 @@',
-      ' app.get("/orders", (req, res) => {',
-      '+  if (',
-      '+    !req.user ||',
-      '+    req.user.tenant !== order.tenant',
-      '+  )',
-      '+    return res.status(403).end()',
-      '   return res.json(orders)',
-      ' })',
-      '',
-    ].join('\n')
-    assert.equal(detectUnconditionalCallerBreak(multilineBraceless), false, 'multiline braceless if guard must not FP')
-
-    // True unconditional blocks MUST still be flagged!
-    const pyUncond = [
-      '--- a/app/views.py',
-      '+++ b/app/views.py',
-      '@@ -1,2 +1,3 @@',
-      ' def get_invoice(req, inv):',
-      '+    raise HTTPException(status_code=403)',
-      '     return inv.to_dict()',
-      '',
-    ].join('\n')
-    assert.equal(detectUnconditionalCallerBreak(pyUncond), true, 'Python top-level unconditional raise must be flagged')
-
-    const alwaysTrueJs = [
-      '--- a/src/routes.ts',
-      '+++ b/src/routes.ts',
-      '@@ -1,2 +1,3 @@',
-      ' app.get("/orders", (req, res) => {',
-      '+  if (true) return res.status(403).end()',
-      '   return res.json(orders)',
-      ' })',
-      '',
-    ].join('\n')
-    assert.equal(detectUnconditionalCallerBreak(alwaysTrueJs), true, 'if (true) must be flagged')
-
-    const alwaysTruePy = [
-      '--- a/app/views.py',
-      '+++ b/app/views.py',
-      '@@ -1,2 +1,4 @@',
-      ' def get_invoice(req, inv):',
-      '+    if True:',
-      '+        return Response("forbidden", status=403)',
-      '     return inv.to_dict()',
-      '',
-    ].join('\n')
-    assert.equal(detectUnconditionalCallerBreak(alwaysTruePy), true, 'Python if True: must be flagged')
   })
 
   // ============================================================================
@@ -1384,7 +1265,6 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
         codeLocations: [{ repo: 'svc', file: 'src/handler.ts', startLine: 2, endLine: 2 }],
         rationale: 'Enforce guard.',
       },
-      reviewerLlmCall: makeApproveReviewer('src/handler.ts:2'),
       labRetest: {
         labRunner: recoveringRunner,
         runId: 'run-rb-recover',
@@ -1430,7 +1310,6 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
         codeLocations: [{ repo: 'svc', file: 'src/handler.ts', startLine: 2, endLine: 2 }],
         rationale: 'Enforce guard.',
       },
-      reviewerLlmCall: makeApproveReviewer('src/handler.ts:2'),
       labRetest: {
         labRunner: stuckRunner,
         runId: 'run-rb-stuck',
@@ -1448,10 +1327,10 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
   })
 
   // ============================================================================
-  // 4. H-39 Sibling: isSensitiveRepoEntry Enforcement on Author/Reviewer/Applicability
+  // 4. H-39 Sibling: isSensitiveRepoEntry Enforcement on Author/Applicability
   // ============================================================================
 
-  test('P2-4: isSensitiveRepoEntry blocks sensitive repo files from Author/Reviewer prompts, applicability diffs, and air-gapped copies', async (t) => {
+  test('P2-4: isSensitiveRepoEntry blocks sensitive files from author prompts/tools, applicability, and air-gapped copies', async (t) => {
     const reposDir = makeTempDir('sens-repos', t)
     const repoDir = join(reposDir, 'svc')
     mkdirSync(join(repoDir, 'src'), { recursive: true })
@@ -1472,9 +1351,9 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
     assert.equal(extractFocusedFileContext(repoDir, 'credentials/api.json', [{ startLine: 1 }]).content, null)
     assert.ok(extractFocusedFileContext(repoDir, '.env.example', [{ startLine: 1 }]).content?.includes('changeme'))
 
-    // runPatchAuthor & runPatchReviewer never leak .env contents into LLM prompts.
+    // The patch author session never leaks .env contents into LLM prompts.
     let authorPrompt = ''
-    await assert.rejects(() => runPatchAuthor({
+    await assert.rejects(() => createPatchAuthorSession({
       runId: 'run-sens-author',
       finding: makeFinding('http://127.0.0.1:4414', 'svc', '.env', {
         codeLocations: [{ repo: 'svc', file: '.env', startLine: 1, endLine: 1 }],
@@ -1485,38 +1364,40 @@ describe('P2 patch gate-6 unblock and rollback consistency', () => {
         authorPrompt = userPrompt
         throw new Error('stop after inspecting prompt')
       },
-    }))
+    }).propose())
     assert.equal(authorPrompt.includes(SECRET_ENV), false, 'patch author prompt must never receive .env contents')
 
-    let reviewerPrompt = ''
-    await runPatchReviewer({
+    // A tool-equipped author asking to `read` .env / .ssh is refused; no later author prompt carries their contents.
+    const authorPrompts: string[] = []
+    const replies = [
+      JSON.stringify({ tool: 'read', file: '.env' }),
+      JSON.stringify({ tool: 'read', file: '.ssh/id_rsa' }),
+      JSON.stringify({ giveUp: 'stop after inspecting tool results' }),
+    ]
+    const toolSession = createPatchAuthorSession({
+      runId: 'run-sens-tools',
       finding: makeFinding('http://127.0.0.1:4414', 'svc', 'src/app.ts'),
       repo: 'svc',
       reposDir,
-      authorOutput: {
-        repo: 'svc',
-        coverageInventory: [{ file: '.env', line: 1, symbol: 'DB_PASS', role: 'helper', coveredByPatch: true, notes: 'env' }],
-        fixBefore: 'export const x = 1',
-        fixAfter: 'export const x = 2',
-        diff: '--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1,1 +1,1 @@\n-export const x = 1\n+export const x = 2\n',
-        codeLocations: [{ repo: 'svc', file: 'src/app.ts', startLine: 1, endLine: 1 }],
-        rationale: 'Update constant.',
-        syntaxCheck: { ran: true, passed: true },
-      },
-      reviewerLlmCall: async ({ userPrompt }) => {
-        reviewerPrompt = userPrompt
-        return makeApproveReviewer('src/app.ts:1')()
+      authorLlmCall: async ({ userPrompt }) => {
+        authorPrompts.push(userPrompt)
+        return replies[authorPrompts.length - 1] ?? replies[replies.length - 1]!
       },
     })
-    assert.equal(reviewerPrompt.includes(SECRET_ENV), false, 'patch reviewer prompt must never leak .env contents')
-    assert.equal(reviewerPrompt.includes(SECRET_SSH), false, 'patch reviewer prompt must never leak .ssh contents')
+    assert.equal(await toolSession.propose(), null, 'author gave up: no patch')
+    assert.ok((toolSession.endReason ?? '').startsWith('author gave up'), toolSession.endReason ?? 'no endReason')
+    assert.equal(authorPrompts.length, 3)
+    assert.ok(authorPrompts[2]!.includes('path refused'), 'sensitive read refused to the author')
+    for (const prompt of authorPrompts) {
+      assert.equal(prompt.includes(SECRET_ENV), false, 'patch author tool results must never leak .env contents')
+      assert.equal(prompt.includes(SECRET_SSH), false, 'patch author tool results must never leak .ssh contents')
+    }
 
     // verifyPatchApplicability rejects diffs targeting sensitive repo paths.
     const envDiff = '--- a/.env\n+++ b/.env\n@@ -1,1 +1,1 @@\n-DB_PASS=TOP_SECRET_DATABASE_PASSWORD_XYZ\n+DB_PASS=patched\n'
     const sensApp = await verifyPatchApplicability({
       repoRoot: repoDir,
       repo: 'svc',
-      reposDir,
       diff: envDiff,
       fixBefore: '',
       codeLocations: [],

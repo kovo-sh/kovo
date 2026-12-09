@@ -2,7 +2,7 @@
 /**
  * R4 WS-12 Class-Level Guards — Gate-6 Composite Retest Truthfulness (R4-H-9),
  * Proposal-Scoped Gate-6 Isolation & Newest-by-createdAt Export (R4-H-10),
- * and Explicit runId Threading in patch-workflow Syntax Checks (R4-H-8).
+ * and No Run-less Repo-mounting backend.run Syntax Checks in patch-workflow (R4-H-8).
  */
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
@@ -23,8 +23,7 @@ import type { LabRunner } from '../src/server/lab-runner.ts'
 import {
   generateAndReviewPatch,
   retestCompositeChainPatch,
-  runPatchAuthor,
-  runPatchReviewer,
+  createPatchAuthorSession,
   verifyCompositePatchRetestProofIntegrity,
 } from '../src/server/remediation/patch-workflow.ts'
 import {
@@ -99,22 +98,6 @@ function makeStoreWithRun(t: { after: (fn: () => void) => void }, origin: string
   const hydratedRun = storage.run(run.id)
   const worker = storage.makeWorker(hydratedRun, 'investigation', asset, 'Probe', 'R4 Gate6 worker')
   return { storage, project, run: hydratedRun, asset, worker }
-}
-
-function makeApproveReviewer(enforcingLocation: string) {
-  return async () => JSON.stringify({
-    approved: true,
-    callerCompatibility: 'attacker_only',
-    enforcingLocation,
-    gates: {
-      applicability: { passed: true, detail: 'Applies cleanly.' },
-      security_closure: { passed: true, detail: 'Enforces tenant authorization.', enforcingLocation },
-      sibling_coverage: { passed: true, detail: 'All sibling handlers covered.' },
-      caller_compatibility: { passed: true, detail: 'Authorized callers preserved.' },
-      repo_conventions: { passed: true, detail: 'Idiomatic.' },
-    },
-    reviewNotes: 'Statically approved.',
-  })
 }
 
 function makeStubBackend(onRun?: (options?: WorkerSessionOptions) => void): WorkerBackend {
@@ -496,7 +479,6 @@ test('R4-H-9 Guard 1: Body-validating unpatched target with no-op patch NEVER yi
       codeLocations: [{ repo: 'svc', file: 'src/export.ts', startLine: 2, endLine: 2 }],
       rationale: 'No-op patch.',
     },
-    reviewerLlmCall: makeApproveReviewer('src/export.ts:2'),
     labRetest: {
       labRunner,
       runId: run.id,
@@ -531,7 +513,6 @@ test('R4-H-9 Guard 1: Body-validating unpatched target with no-op patch NEVER yi
       codeLocations: [{ repo: 'svc', file: 'src/export.ts', startLine: 2, endLine: 2 }],
       rationale: 'No-op patch.',
     },
-    reviewerLlmCall: makeApproveReviewer('src/export.ts:2'),
     labRetest: {
       labRunner,
       runId: run.id,
@@ -630,7 +611,6 @@ test('R4-H-9 Guard 2: Nonce-rotating target faithfully re-binds fresh tokens (re
       codeLocations: [{ repo: 'svc', file: 'src/export.ts', startLine: 2, endLine: 2 }],
       rationale: 'Ineffective patch.',
     },
-    reviewerLlmCall: makeApproveReviewer('src/export.ts:2'),
     labRetest: {
       labRunner,
       runId: run.id,
@@ -664,7 +644,6 @@ test('R4-H-9 Guard 2: Nonce-rotating target faithfully re-binds fresh tokens (re
       codeLocations: [{ repo: 'svc', file: 'src/export.ts', startLine: 2, endLine: 2 }],
       rationale: 'Enforce tenant isolation.',
     },
-    reviewerLlmCall: makeApproveReviewer('src/export.ts:2'),
     labRetest: {
       labRunner,
       runId: run.id,
@@ -819,7 +798,6 @@ test('R4-H-10 Guard 3: Rejected/unmerged Gate-6 candidate patch never writes ret
       codeLocations: [{ repo: 'svc', file: 'src/export.ts', startLine: 2, endLine: 2 }],
       rationale: 'Breaks baseline caller.',
     },
-    reviewerLlmCall: makeApproveReviewer('src/export.ts:2'),
     labRetest: {
       labRunner,
       runId: run.id,
@@ -838,6 +816,7 @@ test('R4-H-10 Guard 3: Rejected/unmerged Gate-6 candidate patch never writes ret
   })
 
   assert.equal(rejectedPatch.status, 'rejected')
+  assert.equal(rejectedPatch.callerCompatibility, 'breaks_callers')
   assert.equal(rejectedPatch.compositeVerdict, 'fixed')
   assert.equal(rejectedPatch.patchBrokeHopId, null)
   assert.ok(rejectedPatch.labRevision, 'proposal must carry labRevision')
@@ -954,10 +933,11 @@ test('R4-H-10 Guard 3: Rejected/unmerged Gate-6 candidate patch never writes ret
 })
 
 // ============================================================================
-// Guard 4 (R4-H-8): patch-workflow.ts passes explicit runId to repo-mounting syntax-check backend.run
+// Guard 4 (R4-H-8): patch-workflow never mounts the repo via a run-less backend.run syntax check
+// (syntax / static AST is host-local; the repo's own toolchain runs only through kovo.repoExec)
 // ============================================================================
 
-test('R4-H-8 Guard 4: patch-workflow passes explicit runId to backend.run syntax checks across author, reviewer, and full workflow', async (t) => {
+test('R4-H-8 Guard 4: author and full workflow decide Gate 1 host-locally and never call backend.run', async (t) => {
   const origin = 'http://127.0.0.1:4494'
   const { reposDir } = makeRepoAndLab(t, origin)
   const observedRunIds: Array<string | undefined> = []
@@ -984,39 +964,31 @@ test('R4-H-8 Guard 4: patch-workflow passes explicit runId to backend.run syntax
     rationale: 'Add tenant check.',
   }
 
-  // 1) Direct runPatchAuthor
-  const authorOut = await runPatchAuthor({
+  // 1) Direct author session: host applicability + offline syntax check, no worker job.
+  const authorOut = await createPatchAuthorSession({
     runId: 'run-r4-h8-author',
     finding,
     repo: 'svc',
     reposDir,
     backend,
     candidatePatch,
-  })
-  assert.equal(observedRunIds.at(-1), 'run-r4-h8-author')
+  }).propose()
+  assert.ok(authorOut)
+  assert.equal(authorOut.applicability?.applicable, true)
+  assert.equal(authorOut.syntaxCheck.ran, true)
+  assert.equal(authorOut.syntaxCheck.passed, true)
 
-  // 2) Direct runPatchReviewer without precomputed applicability (triggers verifyPatchApplicability directly)
-  await runPatchReviewer({
-    runId: 'run-r4-h8-reviewer',
-    finding,
-    repo: 'svc',
-    reposDir,
-    authorOutput: { ...authorOut, applicability: undefined },
-    backend,
-    reviewerLlmCall: makeApproveReviewer('src/export.ts:2'),
-  })
-  assert.equal(observedRunIds.at(-1), 'run-r4-h8-reviewer')
-
-  // 3) Full generateAndReviewPatch
-  await generateAndReviewPatch({
+  // 2) Full generateAndReviewPatch: host static gates 1-3 approve; Gate 4 stays unverified without a lab baseline.
+  const full = await generateAndReviewPatch({
     runId: 'run-r4-h8-full',
     finding,
     repo: 'svc',
     reposDir,
     backend,
     candidatePatch,
-    reviewerLlmCall: makeApproveReviewer('src/export.ts:2'),
   })
-  assert.equal(observedRunIds.at(-1), 'run-r4-h8-full')
-  assert.deepEqual(observedRunIds, ['run-r4-h8-author', 'run-r4-h8-reviewer', 'run-r4-h8-full'])
+  assert.equal(full.status, 'approved', full.reviewNotes)
+  assert.equal(full.gates.find(g => g.gate === 1)?.passed, true)
+  assert.equal(full.callerCompatibility, 'needs_operator_step')
+  assert.deepEqual(observedRunIds, [], 'no repo-mounting backend.run (with or without runId) may be issued for syntax checks')
 })

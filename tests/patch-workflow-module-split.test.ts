@@ -1,8 +1,8 @@
 /**
- * Review / Gate-6 / baseline stage split of `patch-workflow.ts`: the facade re-exports the moved stages
- * by identity and binds its ratchet-pinned helpers (focused context, sibling hints, caller-break
- * detector, baseline caller ranking, per-run trial lock) into the host port; the moved Gate-6
- * orchestration still serializes per run, fails closed, and restores the lab workspace.
+ * Author / static-gate / repair-loop / Gate-6 / baseline stage split of `patch-workflow.ts`: the facade
+ * re-exports the moved stages by identity and binds its ratchet-pinned helpers (focused context, baseline
+ * caller ranking, per-run trial lock) into the host port; the moved Gate-6 orchestration still serializes
+ * per run, fails closed, and restores the lab workspace.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -16,8 +16,10 @@ import type { LabRunner } from '../src/server/lab-runner.ts'
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import * as facade from '../src/server/remediation/patch-workflow.ts'
 import type { PatchLabRetestContext } from '../src/server/remediation/patch-workflow.ts'
+import * as author from '../src/server/remediation/patch-workflow-author.ts'
 import * as gate6 from '../src/server/remediation/patch-workflow-gate6.ts'
-import * as review from '../src/server/remediation/patch-workflow-review.ts'
+import * as repairLoop from '../src/server/remediation/patch-workflow-repair-loop.ts'
+import * as staticGates from '../src/server/remediation/patch-workflow-static-gates.ts'
 import { patchWorkflowHost } from '../src/server/remediation/patch-workflow-types.ts'
 
 const ORIGIN = 'http://127.0.0.1:4555'
@@ -81,24 +83,6 @@ const candidatePatch = {
   rationale: 'Add tenant check.',
 }
 
-function reviewerReturning(approved: boolean) {
-  const enforcingLocation = 'src/export.ts:2'
-  return async () =>
-    JSON.stringify({
-      approved,
-      callerCompatibility: 'attacker_only',
-      enforcingLocation,
-      gates: {
-        applicability: { passed: true, detail: 'Applies cleanly.' },
-        security_closure: { passed: approved, detail: 'Enforces tenant check.', enforcingLocation },
-        sibling_coverage: { passed: true, detail: 'Covered.' },
-        caller_compatibility: { passed: true, detail: 'Preserved.' },
-        repo_conventions: { passed: true, detail: 'Idiomatic.' },
-      },
-      reviewNotes: approved ? 'Approved.' : 'Rejected.',
-    })
-}
-
 function makeRepos(t: { after: (fn: () => void) => void }) {
   const reposDir = makeTempDir(t, 'repos')
   const liveDir = makeTempDir(t, 'live')
@@ -135,19 +119,17 @@ function httpChainSpec(controlPath: string): DeclarativeReplaySpec {
   } as unknown as DeclarativeReplaySpec
 }
 
-test('facade re-exports the moved review and Gate-6 stages by identity', () => {
-  assert.strictEqual(facade.runPatchAuthor, review.runPatchAuthor)
-  assert.strictEqual(facade.runPatchReviewer, review.runPatchReviewer)
-  assert.strictEqual(facade.generateAndReviewPatch, gate6.generateAndReviewPatch)
+test('facade re-exports the moved author, static-gate, repair-loop and Gate-6 stages by identity', () => {
+  assert.strictEqual(facade.createPatchAuthorSession, author.createPatchAuthorSession)
+  assert.strictEqual(facade.evaluatePatchStaticGates, staticGates.evaluatePatchStaticGates)
+  assert.strictEqual(facade.generateAndReviewPatch, repairLoop.generateAndReviewPatch)
   assert.strictEqual(facade.deriveGate6EnvelopeTrust, gate6.deriveGate6EnvelopeTrust)
 })
 
 test('loading the facade binds its pinned helpers into the host port', () => {
   const port = patchWorkflowHost()
   assert.strictEqual(port.extractFocusedFileContext, facade.extractFocusedFileContext)
-  assert.strictEqual(port.detectUnconditionalCallerBreak, facade.detectUnconditionalCallerBreak)
   assert.strictEqual(port.synthesizeGate6BaselineCaller, facade.synthesizeGate6BaselineCaller)
-  assert.equal(typeof port.collectSiblingHints, 'function')
   assert.equal(typeof port.withGate6RunLock, 'function')
 })
 
@@ -233,7 +215,7 @@ test('baseline synthesis composes recipe and spec control candidates from the sp
   )
 })
 
-test('moved Gate-6 orchestration skips the lab when static review is not approved', async t => {
+test('moved Gate-6 orchestration skips the lab when the host static gates reject', async t => {
   const { reposDir } = makeRepos(t)
   let rebuilds = 0
   const res = await facade.generateAndReviewPatch({
@@ -242,8 +224,28 @@ test('moved Gate-6 orchestration skips the lab when static review is not approve
     repo: 'svc',
     reposDir,
     backend: stubBackend,
-    candidatePatch,
-    reviewerLlmCall: reviewerReturning(false),
+    // Gate 3 fails on host facts: an inventoried sibling route the diff does not cover.
+    candidatePatch: {
+      ...candidatePatch,
+      coverageInventory: [
+        {
+          file: 'src/export.ts',
+          line: 2,
+          symbol: 'downloadExport',
+          role: 'primary_sink',
+          coveredByPatch: true,
+          notes: '',
+        },
+        {
+          file: 'src/bulk.ts',
+          line: 4,
+          symbol: 'bulkExport',
+          role: 'sibling_route',
+          coveredByPatch: false,
+          notes: '',
+        },
+      ],
+    },
     labRetest: {
       runId: 'run-split-rejected',
       labRunner: { rebuildWithPatch: async () => void (rebuilds += 1) } as unknown as LabRunner,
@@ -255,8 +257,9 @@ test('moved Gate-6 orchestration skips the lab when static review is not approve
   assert.equal(rebuilds, 0)
   assert.equal(
     res.gates[5]?.detail,
-    'Dynamic retest skipped because static review status was "rejected".',
+    'Dynamic retest skipped because static gate status was "rejected".',
   )
+  assert.equal(res.gates[2]?.passed, false)
   assert.equal(res.dynamicRetestVerdict, 'skipped')
 })
 
@@ -280,7 +283,6 @@ test('moved Gate-6 orchestration fails closed on a lab rebuild error and restore
     reposDir,
     backend: stubBackend,
     candidatePatch,
-    reviewerLlmCall: reviewerReturning(true),
     labRetest: lr,
   })
   assert.equal(res.status, 'withheld')
@@ -294,7 +296,7 @@ test('moved Gate-6 orchestration fails closed on a lab rebuild error and restore
   })
   assert.ok(
     res.reviewNotes.endsWith(
-      '\nDynamic retest (skipped): Dynamic fix retest failed: lab rebuild unavailable',
+      '\nGate 6 (dynamic_retest): FAIL — Dynamic fix retest failed: lab rebuild unavailable',
     ),
   )
   assert.equal(readFileSync(join(liveDir, 'src/export.ts'), 'utf8'), VULN_CODE)

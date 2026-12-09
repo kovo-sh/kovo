@@ -1,26 +1,22 @@
 /**
- * Remediation patch workflow facade: author -> reviewer -> Gate-6 dynamic retest orchestration, plus the
- * multi-hop CompositeProofReceipt DAG patch-retest public surface. The stages live in sibling modules
- * (`patch-workflow-*.ts`: types, git, persist, context, replay-state, generate, review, gate6, hop-targets,
- * validate, composite, composite-hops); this module re-exports their public API
+ * Remediation patch workflow facade: tool-equipped author repair loop -> host static gates -> Gate-6 dynamic retest
+ * (before/after benign baseline replay) orchestration, plus the multi-hop CompositeProofReceipt DAG patch-retest public
+ * surface. The stages live in sibling modules (`patch-workflow-*.ts`: types, git, persist, context, replay-state,
+ * generate, author, author-tools, static-gates, repair-loop, gate6, gate6-prove, hop-targets, validate, composite,
+ * composite-hops); this module re-exports their public API
  * unchanged and binds the stages' `PatchWorkflowHostPort` below. Confirmation-kernel primitives arrive through
  * the verify layer (`verify/replay/patch-retest-kernel.ts`): remediation only type-imports the kernel.
  */
-import { readdirSync } from 'node:fs'
-import { join } from 'node:path'
 import type { BrokerHttpRequest, Grant } from '../boundary/transport/broker.ts'
 import type { HostTranscriptEntry } from '../composite-receipt.ts'
 import type { ImpactStep } from '../proof-receipt.ts'
 import type { BrokerExchange } from '../storage/store-session.ts'
-import { parseUnifiedDiff } from '../unified-diff.ts'
-import { isSensitiveRepoEntry } from '../safety-primitives.ts'
 import { patchRetestKernel } from '../verify/replay/patch-retest-kernel.ts'
 import {
   buildSafeBaselineCandidate, inferSpecRouteHint, routePathOnly, synthesizeFromDeclarativeSpec, synthesizeFromRecipe,
 } from './patch-workflow-baseline.ts'
 import {
-  SKIP_SCAN_DIRS, collectHdrTokens, collectLeafTokens, hasValidCompositeProofDigest, is2xx, isSymlink,
-  readRegularFileNoFollow, safeReadRepoFile,
+  collectHdrTokens, collectLeafTokens, hasValidCompositeProofDigest, is2xx, safeReadRepoFile,
 } from './patch-workflow-git.ts'
 import {
   bindPatchWorkflowHostPort, type CompositePatchClosureSummary, type CompositePatchRetestProof, type FocusedFileContext,
@@ -29,7 +25,7 @@ import {
 
 export type {
   PatchStatus, CallerCompatibility, DynamicRetestVerdict, PatchCodeLocation, CoverageInventoryEntry, PatchSyntaxCheckResult,
-  PatchApplicabilityResult, PatchAuthorOutput, PatchGateResult, PatchReviewOutput, PatchProposalResult, PatchLlmCall,
+  PatchApplicabilityResult, PatchAuthorOutput, PatchGateResult, PatchGateEvaluation, PatchProposalResult, PatchLlmCall,
   PatchLabRetestContext, PatchWorkflowParams, FocusedFileContext, SynthesizedBaselineCaller, CompositePatchRetestVerdict,
   CompositeHopReplayOutcome, CompositeBrokeCausalEdge, CompositeHopReplaySummary, CompositeHopReplayContext,
   CompositeHopReplayResult, CompositePreconditionSetupResult, CompositePatchReplayRunner, BrokerCompositeReplayContext,
@@ -40,14 +36,14 @@ export {
 } from './patch-workflow-git.ts'
 export { verifyStaticAstPostPatch, verifyPatchApplicability } from './patch-workflow-validate.ts'
 export { retestCompositeChainPatch } from './patch-workflow-composite.ts'
-export { runPatchAuthor, runPatchReviewer } from './patch-workflow-review.ts'
-export { deriveGate6EnvelopeTrust, generateAndReviewPatch } from './patch-workflow-gate6.ts'
+export { createPatchAuthorSession } from './patch-workflow-author.ts'
+export { evaluatePatchStaticGates } from './patch-workflow-static-gates.ts'
+export { deriveGate6EnvelopeTrust } from './patch-workflow-gate6.ts'
+export { generateAndReviewPatch } from './patch-workflow-repair-loop.ts'
 
 const MAX_FULL_FILE_CONTEXT_CHARS = 48_000
 const CONTEXT_HEADER_LINES = 40
 const CONTEXT_WINDOW_PAD = 120
-const MAX_SIBLING_SCAN_FILES = 150
-const MAX_SIBLING_HINTS = 10
 
 const FUNC_DECL_RE = /^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\b|class\b|def\b|func\b|fn\b|public\b|private\b|protected\b|(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=\s*(?:async\s*)?\(|(?:app|router|server|fastify)\.(?:get|post|put|patch|delete|use|all)\s*\(|@[A-Za-z_])/
 
@@ -105,154 +101,6 @@ export function extractFocusedFileContext(
     file: relFile, ...(first ? { startLine: first.startLine, endLine: first.endLine ?? first.startLine } : {}),
     totalLines, truncated: true, includedRanges: included, content: chunks.join('\n'),
   }
-}
-
-function collectSiblingHints(
-  repoRoot: string,
-  excludedFiles: ReadonlySet<string>,
-  searchTerms: readonly string[],
-): Array<{ file: string; line: number; excerpt: string }> {
-  const cleanTerms = [...new Set(searchTerms.map(t => t.trim()).filter(t => t.length >= 4 && t.length <= 80))].slice(0, 6)
-  if (!cleanTerms.length) return []
-  const hits: Array<{ file: string; line: number; excerpt: string }> = []
-  const stack: string[] = ['']
-  let scanned = 0
-  while (stack.length > 0 && scanned < MAX_SIBLING_SCAN_FILES && hits.length < MAX_SIBLING_HINTS) {
-    const relDir = stack.pop()!
-    const absDir = relDir ? join(repoRoot, relDir) : repoRoot
-    let entries
-    try { entries = readdirSync(absDir, { withFileTypes: true }) } catch { continue }
-    for (const entry of entries) {
-      if (scanned >= MAX_SIBLING_SCAN_FILES || hits.length >= MAX_SIBLING_HINTS) break
-      const relPosix = relDir ? `${relDir}/${entry.name}` : entry.name
-      const full = join(absDir, entry.name)
-      if (isSymlink(full)) continue
-      if (entry.isDirectory()) {
-        if (!SKIP_SCAN_DIRS.has(entry.name) && !isSensitiveRepoEntry(relPosix, entry.name, true)) stack.push(relPosix)
-        continue
-      }
-      if (!entry.isFile() || excludedFiles.has(relPosix) || isSensitiveRepoEntry(relPosix, entry.name, false)) continue
-      if (!/\.(?:[cm]?[jt]sx?|py|go|java|kt|rb|php|rs|cs)$/i.test(entry.name)) continue
-      scanned += 1
-      const content = readRegularFileNoFollow(full)
-      if (!content || content.length > 256_000) continue
-      const lines = content.split('\n')
-      for (let i = 0; i < lines.length && hits.length < MAX_SIBLING_HINTS; i += 1) {
-        if (cleanTerms.some(term => lines[i]!.includes(term))) {
-          hits.push({ file: relPosix, line: i + 1, excerpt: lines[i]!.trim().slice(0, 180) })
-          break
-        }
-      }
-    }
-  }
-  return hits
-}
-
-const BLOCKING_STATEMENT_RE = /^(?:return\s+.*\b(?:status\s*\(\s*(?:401|403|404|500)|new\s+Response\s*\([^)]*(?:401|403)|(?:abort|Response|JSONResponse|HttpResponseForbidden)\s*\([^)]*(?:401|403))|res(?:ponse)?\.status\s*\(\s*(?:401|403)\s*\)\s*\.|throw\s+new\s+Error\s*\(\s*['"](?:disabled|forbidden|unauthorized)['"]|raise\s+(?:HTTPException|PermissionDenied|Forbidden)\b|abort\s*\(\s*(?:401|403)\s*\))/i
-
-function measureIndent(text: string): number {
-  let count = 0
-  for (const ch of text) { if (ch === ' ') count += 1; else if (ch === '\t') count += 4; else break }
-  return count
-}
-
-function stripLeadingConditionalHeader(trimmed: string): { isCond: boolean; alwaysTrue: boolean; rest: string } {
-  const atParen = /^if\s*\(\s*(?:true|1)\s*\)\s*(.*)$/i.exec(trimmed)
-  if (atParen) return { isCond: true, alwaysTrue: true, rest: atParen[1] ?? '' }
-  const atColon = /^if\s+(?:True|1)\s*:\s*(.*)$/.exec(trimmed)
-  if (atColon) return { isCond: true, alwaysTrue: true, rest: atColon[1] ?? '' }
-  const kwMatch = /^(?:else\s+if|if|elif|unless|while|for|switch|catch|except|when|case|else)\b/.exec(trimmed)
-  if (!kwMatch) return { isCond: false, alwaysTrue: false, rest: trimmed }
-  const kw = kwMatch[0]!
-  let after = trimmed.slice(kw.length).trimStart()
-  if (/^(?:else\s+if|if|unless|while|for|switch|catch|when)$/.test(kw) && after.startsWith('(')) {
-    let depth = 0, idx = 0
-    for (; idx < after.length; idx += 1) {
-      if (after[idx] === '(') depth += 1
-      else if (after[idx] === ')' && --depth === 0) { idx += 1; break }
-    }
-    return { isCond: true, alwaysTrue: false, rest: depth === 0 ? after.slice(idx).trimStart() : '' }
-  }
-  const colonIdx = /^(?:if|elif|unless|while|for|except|else|case)$/.test(kw) ? after.indexOf(':') : -1
-  return { isCond: true, alwaysTrue: false, rest: colonIdx >= 0 ? after.slice(colonIdx + 1).trimStart() : after }
-}
-
-/** Detect unconditional caller-breaking blocks while respecting braces, braceless single/multiline `if`, and Python indentation. */
-export function detectUnconditionalCallerBreak(diff: string): boolean {
-  const hunkGroups: Array<Array<{ added: boolean; text: string }>> = []
-  try {
-    for (const fp of parseUnifiedDiff(diff, { allowEmpty: true })) {
-      for (const h of fp.hunks) {
-        const g = h.entries.filter(e => e.kind !== 'remove').map(e => ({ added: e.kind === 'add', text: e.text }))
-        if (g.length) hunkGroups.push(g)
-      }
-    }
-  } catch {
-    const g: Array<{ added: boolean; text: string }> = []
-    for (const raw of diff.replace(/\r\n/g, '\n').split('\n')) {
-      if (raw.startsWith('+++ ') || raw.startsWith('--- ') || raw.startsWith('@@ ')) continue
-      if (raw.startsWith('+')) g.push({ added: true, text: raw.slice(1) })
-      else if (raw.startsWith(' ')) g.push({ added: false, text: raw.slice(1) })
-    }
-    if (g.length) hunkGroups.push(g)
-  }
-
-  for (const lines of hunkGroups) {
-    if (!lines.some(l => l.added)) continue
-    const braceFrames: Array<{ conditional: boolean }> = []
-    const indentFrames: Array<{ indent: number; conditional: boolean }> = []
-    let pendingBraceless = false, multiDepth = 0, multiAlwaysTrue = false
-
-    for (const entry of lines) {
-      const trimmed = entry.text.trim()
-      if (!trimmed || /^(?:\/\/|#|\/\*|\*)/.test(trimmed)) continue
-      const indent = measureIndent(entry.text)
-      const leadingCloses = (trimmed.match(/^\}+/) ?? [''])[0].length
-      for (let i = 0; i < leadingCloses; i += 1) braceFrames.pop()
-      while (indentFrames.length > 0 && indent <= indentFrames[indentFrames.length - 1]!.indent) indentFrames.pop()
-
-      if (multiDepth > 0) {
-        for (const ch of trimmed) { if (ch === '(') multiDepth += 1; else if (ch === ')') multiDepth = Math.max(0, multiDepth - 1) }
-        if (multiDepth === 0) {
-          const opens = (trimmed.match(/\{/g) ?? []).length, closes = (trimmed.match(/\}/g) ?? []).length - leadingCloses
-          if (opens > 0) { for (let i = 0; i < opens; i += 1) braceFrames.push({ conditional: !multiAlwaysTrue }); for (let i = 0; i < Math.max(0, closes); i += 1) braceFrames.pop(); pendingBraceless = false }
-          else if (trimmed.endsWith(':')) { indentFrames.push({ indent, conditional: !multiAlwaysTrue }); pendingBraceless = false }
-          else pendingBraceless = !multiAlwaysTrue
-          multiAlwaysTrue = false
-        }
-        continue
-      }
-
-      const cond = stripLeadingConditionalHeader(trimmed)
-      const inCond = braceFrames.some(f => f.conditional) || indentFrames.some(f => f.conditional) || pendingBraceless
-      if (entry.added && !inCond && (
-        (cond.isCond && cond.alwaysTrue && cond.rest && BLOCKING_STATEMENT_RE.test(cond.rest))
-        || (!cond.isCond && BLOCKING_STATEMENT_RE.test(trimmed))
-      )) return true
-
-      const opens = (trimmed.match(/\{/g) ?? []).length, closes = (trimmed.match(/\}/g) ?? []).length - leadingCloses
-      if (cond.isCond) {
-        const pOpens = (trimmed.match(/\(/g) ?? []).length, pCloses = (trimmed.match(/\)/g) ?? []).length
-        if (pOpens > pCloses && !trimmed.includes('{') && !trimmed.endsWith(':')) {
-          multiDepth = pOpens - pCloses; multiAlwaysTrue = cond.alwaysTrue; pendingBraceless = false
-        } else if (opens > 0) {
-          for (let i = 0; i < opens; i += 1) braceFrames.push({ conditional: !cond.alwaysTrue })
-          for (let i = 0; i < Math.max(0, closes); i += 1) braceFrames.pop()
-          pendingBraceless = false
-        } else if (trimmed.endsWith(':')) {
-          indentFrames.push({ indent, conditional: !cond.alwaysTrue }); pendingBraceless = false
-        } else {
-          pendingBraceless = !cond.rest && !cond.alwaysTrue
-        }
-      } else {
-        for (let i = 0; i < opens; i += 1) braceFrames.push({ conditional: false })
-        for (let i = 0; i < Math.max(0, closes); i += 1) braceFrames.pop()
-        if (trimmed.endsWith(':') && /^(?:def|async\s+def|class|try|finally|with)\b/.test(trimmed)) indentFrames.push({ indent, conditional: false })
-        pendingBraceless = false
-      }
-    }
-  }
-  return false
 }
 
 // ============================================================================
@@ -353,18 +201,6 @@ function entryHasToken(e: HostTranscriptEntry, tok: string, withHdrs: boolean): 
   return withHdrs ? [...leaves].some(l => l === tok || l.includes(tok)) : leaves.has(tok)
 }
 
-const ROUTE_DRIFT_MARKERS = [
-  'cannot get ', 'cannot post ', 'cannot put ', 'cannot patch ', 'cannot delete ',
-  'route_not_found', 'endpoint_moved', 'schema_changed', 'fixture_missing',
-  'unknown_route', 'no route matched', 'not_implemented', 'api_version_unsupported', 'deprecated_endpoint',
-] as const
-const SCHEMA_DRIFT_400_MARKERS = [
-  'schema_changed', 'api_version_unsupported', 'deprecated_endpoint', 'unknown_field', 'missing_required_field',
-] as const
-const AUTH_DENIAL_MARKERS = [
-  'forbidden', 'unauthorized', 'access denied', 'permission', 'not allowed', 'auth_required', 'invalid_token',
-] as const
-
 function buildActorDescriptor(grant: Grant, personaHandle: string | null): ImpactStep['actor'] {
   if (personaHandle) {
     const persona = grant.personas?.get(personaHandle)
@@ -389,27 +225,22 @@ function buildActorDescriptor(grant: Grant, personaHandle: string | null): Impac
   return { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null }
 }
 
+/**
+ * Structural precondition drift on a replayed hop: decided by status codes and the hop's own before/after statuses
+ * only (never response-body wordlists). A removed method/endpoint, or a benign upstream setup hop that succeeded at
+ * confirmation and is now missing, means the environment drifted (`precondition_changed`), not that a patch closed it.
+ */
 function detectHttpPreconditionDrift(params: HttpPreconditionDriftInput): string | null {
-  const { status, body, isTerminalHop, hopIndex, originalStatus } = params
-  const lower = body.toLowerCase()
+  const { status, isTerminalHop, hopIndex, originalStatus } = params
   if (status === 405) return 'HTTP 405 Method Not Allowed (target route/method drifted)'
   if (status === 410) return 'HTTP 410 Gone (target endpoint/resource removed)'
-  if (status === 404) {
-    const routeMarker = ROUTE_DRIFT_MARKERS.find(m => lower.includes(m))
-    if (routeMarker) return `HTTP 404 route/schema drift (${routeMarker.trim()})`
-    const hasAuthDenial = AUTH_DENIAL_MARKERS.some(m => lower.includes(m))
-    if (!isTerminalHop && !hasAuthDenial && (hopIndex === 0 || (originalStatus != null && is2xx(originalStatus)))) {
-      return 'HTTP 404 on upstream benign setup hop (fixture or route missing; environment drifted)'
-    }
-  }
-  if ((status === 400 || status === 422) && !isTerminalHop) {
-    const schemaMarker = SCHEMA_DRIFT_400_MARKERS.find(m => lower.includes(m))
-    if (schemaMarker) return `HTTP ${status} schema drift on upstream hop (${schemaMarker})`
+  if (status === 404 && !isTerminalHop && (hopIndex === 0 || (originalStatus != null && is2xx(originalStatus)))) {
+    return 'HTTP 404 on upstream benign setup hop (fixture or route missing; environment drifted)'
   }
   return null
 }
 
 bindPatchWorkflowHostPort({
   ...patchRetestKernel, detectHttpPreconditionDrift, buildActorDescriptor, entryHasToken,
-  extractFocusedFileContext, collectSiblingHints, detectUnconditionalCallerBreak, synthesizeGate6BaselineCaller, withGate6RunLock,
+  extractFocusedFileContext, synthesizeGate6BaselineCaller, withGate6RunLock,
 })
