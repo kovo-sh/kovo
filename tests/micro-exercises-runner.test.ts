@@ -3,7 +3,9 @@
  * cap, vuln-only early stop on the first host-kernel confirmation (the clean twin always runs to completion), the
  * per-exercise `[MICRO_DONE]` + JSONL stream flushed in completion order, the headless shard plan (never `local`),
  * the default capability tier 3 + profile-filter forwarding, and real-process runs of the script: a streamed
- * `--no-llm` local sweep (its cell runs persisted at tier 3) and a fail-closed unreachable remote shard.
+ * `--no-llm` local sweep (its cell runs persisted at tier 3) and a fail-closed unreachable remote shard; plus the
+ * dynamic registry (every exported exercise array, `ex<N>` aliases) and the graduate-on-green ledger
+ * (`--frontier-only` / `--all` / `--reset-graduation`).
  */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -23,9 +25,10 @@ import {
   type MicroTwinResult,
   type MicroTwinRunner,
 } from '../scripts/run-micro-exercises.ts'
+import * as grad from '../scripts/lib/micro-exercise-graduation.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
-import { MICRO_EXERCISES } from './fixtures/micro-exercises/index.ts'
+import { CATEGORY_EXERCISES, MICRO_EXERCISES } from './fixtures/micro-exercises/index.ts'
 import type { ExerciseMode, MicroExercise } from './fixtures/micro-exercises/types.ts'
 
 const dirs: string[] = []
@@ -169,7 +172,12 @@ describe('streamed per-exercise results', () => {
     const dir = tempDir('micro-runner-stream-')
     const path = join(dir, 'nested', 'results.jsonl')
     const lines: string[] = []
-    const sink = createDoneSink(path, l => void lines.push(l))
+    const graduated: string[] = []
+    const sink = createDoneSink(
+      path,
+      l => void lines.push(l),
+      r => void graduated.push(r.exercise),
+    )
     const [slow, fast] = [MICRO_EXERCISES[0]!, MICRO_EXERCISES[1]!]
     let slowSettled = false
     let fileAtFastDone = ''
@@ -191,6 +199,11 @@ describe('streamed per-exercise results', () => {
     )
     await run
     assert.deepEqual(done, [fast.id, slow.id], 'completion order, not input order')
+    assert.deepEqual(
+      graduated,
+      [fast.id, slow.id],
+      'every settled record reaches the graduation hook',
+    )
     const first = fileAtFastDone.trim().split('\n')
     assert.equal(first.length, 1, 'the fast record was on disk while the slow exercise still ran')
     const rec = JSON.parse(first[0]!) as Record<string, unknown>
@@ -218,8 +231,14 @@ interface ScriptRun {
   err: string
 }
 
+/** Every spawn gets its own `KOVO_STATE_DIR`, so the operator's real graduation ledger is never touched. */
 function runScript(args: readonly string[], env: NodeJS.ProcessEnv = {}): Promise<ScriptRun> {
-  const full: NodeJS.ProcessEnv = { ...process.env, KOVO_SCA_TRIVY: 'off', ...env }
+  const full: NodeJS.ProcessEnv = {
+    ...process.env,
+    KOVO_SCA_TRIVY: 'off',
+    KOVO_STATE_DIR: tempDir('micro-runner-state-'),
+    ...env,
+  }
   delete full.NODE_TEST_CONTEXT
   const child = spawn(process.execPath, ['scripts/run-micro-exercises.ts', ...args], {
     env: full,
@@ -250,11 +269,13 @@ describe('remote shard plan (real process, --dry-run, zero SSH)', { concurrency:
     )
     assert.deepEqual(
       plan.shards.flatMap(s => s.exercises).sort(),
-      MICRO_EXERCISES.map(e => e.id).sort(),
+      grad.EXERCISE_REGISTRY.map(e => e.id).sort(),
+      'the default selection is the whole discovered registry',
     )
+    const per = Math.ceil(grad.EXERCISE_REGISTRY.length / nodes.length)
     for (const s of plan.shards) {
-      assert.ok(s.exercises.length >= 1 && s.exercises.length <= 2)
-      assert.match(s.cmd, /run-micro-exercises\.ts --local --only \S+ .*--stream-jsonl - /)
+      assert.ok(s.exercises.length >= per - 1 && s.exercises.length <= per)
+      assert.match(s.cmd, /run-micro-exercises\.ts --local --only \S+ --all .*--stream-jsonl - /)
     }
   })
 
@@ -353,10 +374,12 @@ describe('scripts/run-micro-exercises.ts (real process)', { concurrency: true },
     const dataDir = await inertDataDir()
     const cells = tempDir('micro-runner-cells-')
     const jsonl = join(dataDir, 'stream.jsonl')
+    const ledger = join(dataDir, 'state', 'graduation.json')
     const r = await runScript(
       [
         ...['--local', '--only', 'ex5', '--no-llm', '--timeout-sec', '2', '--concurrency', '2'],
         ...['--stream-jsonl', jsonl, '--cells-dir', cells, '--data-dir', dataDir],
+        ...['--graduation-ledger', ledger],
       ],
       { KOVO_DATA_DIR: dataDir },
     )
@@ -372,11 +395,21 @@ describe('scripts/run-micro-exercises.ts (real process)', { concurrency: true },
       cleanVerdict: string
       vulnDbPath: string
       cleanDbPath: string
+      vulnVerdict: string
       engineErrors: string[]
     }
     assert.equal(record.exercise, 'ex5-unauth-upload-and-rbac-twin')
     assert.equal(record.cleanVerdict, 'TN')
     assert.deepEqual(record.engineErrors, [])
+    const entries = grad.readLedger(ledger).entries
+    if (record.vulnVerdict === 'TP') {
+      assert.equal(
+        entries[record.exercise]?.graduatedSha,
+        grad.headSha(),
+        'green run graduated at HEAD',
+      )
+      assert.match(r.err, /ex5-unauth-upload-and-rbac-twin graduated/)
+    } else assert.deepEqual(entries, {}, 'an FN never graduates')
     assert.notEqual(record.vulnDbPath, record.cleanDbPath, 'each twin owns its own sqlite DB')
     for (const db of [record.vulnDbPath, record.cleanDbPath]) {
       assert.ok(db.startsWith(cells), db)
@@ -411,3 +444,210 @@ describe('scripts/run-micro-exercises.ts (real process)', { concurrency: true },
     assert.match(r.out, /missing 1/)
   })
 })
+
+describe('dynamic exercise registry', () => {
+  it('discovers every exported exercise array (ex6..ex11 included) with ex<N> aliases', () => {
+    const ids = grad.EXERCISE_REGISTRY.map(e => e.id)
+    for (const ex of [...MICRO_EXERCISES, ...CATEGORY_EXERCISES])
+      assert.ok(ids.includes(ex.id), ex.id)
+    assert.equal(new Set(ids).size, ids.length, 'deduped by id')
+    const n = (id: string): number => Number(id.split('-')[0]!.slice(2))
+    assert.deepEqual(
+      ids.map(n),
+      [...ids.map(n)].sort((a, b) => a - b),
+      'ordered by ex<N> ordinal',
+    )
+    const short = ['ex6', 'ex7', 'ex8', 'ex9', 'ex10', 'ex11']
+    const picked = parseArgs(['--dry-run', '--only', short.join(',')]).exercises
+    assert.deepEqual(
+      picked.map(e => e.id),
+      CATEGORY_EXERCISES.map(e => e.id),
+    )
+    assert.deepEqual(picked.map(grad.exerciseLabel), short)
+    const full = parseArgs(['--dry-run', '--only', CATEGORY_EXERCISES[4]!.id]).exercises
+    assert.deepEqual(
+      full.map(e => e.id),
+      [CATEGORY_EXERCISES[4]!.id],
+    )
+    assert.equal(
+      parseArgs(['--dry-run', '--filter', 'serial-twin']).exercises[0]!.id,
+      CATEGORY_EXERCISES[4]!.id,
+    )
+    assert.throws(() => parseArgs(['--dry-run', '--only', 'ex99']), /unknown exercise 'ex99'/)
+    assert.throws(() => parseArgs(['--dry-run', '--only', 'ex1,ex1']), /selected twice/)
+  })
+
+  it('fails closed on two different exercises sharing an id', () => {
+    const [a] = MICRO_EXERCISES
+    assert.equal(grad.discoverExercises({ X: [a], Y: [a], n: 3, s: 'x' }).length, 1)
+    assert.throws(() => grad.discoverExercises({ X: [a], Y: [{ ...a! }] }), /registered twice/)
+  })
+})
+
+describe('graduate-on-green ledger', () => {
+  const outcome = (over: Partial<grad.GraduationOutcome>): grad.GraduationOutcome => ({
+    exercise: 'ex1-two-step-oob-json',
+    vulnVerdict: 'TP',
+    cleanVerdict: 'TN',
+    engineErrors: [],
+    elapsedSec: 3.5,
+    timeToConfirmSec: 1.25,
+    spendUsd: 0.02,
+    ...over,
+  })
+
+  it('graduates only TP + TN with 0 engine errors; FN / FP demote; an engine error alone changes nothing', () => {
+    const path = join(tempDir('micro-grad-'), 'nested', 'ledger.json')
+    assert.deepEqual(grad.readLedger(path).entries, {}, 'a missing ledger is empty')
+    for (const bad of [
+      { vulnVerdict: 'FN' as const },
+      { cleanVerdict: 'FP' as const },
+      { engineErrors: ['vuln: boom'] },
+    ])
+      assert.notEqual(grad.applyOutcome(path, outcome(bad), 'sha0', 'now'), 'graduated')
+    assert.deepEqual(grad.readLedger(path).entries, {})
+    assert.equal(
+      grad.applyOutcome(path, outcome({}), 'sha1', '2026-12-09T00:00:00.000Z'),
+      'graduated',
+    )
+    assert.deepEqual(grad.readLedger(path).entries['ex1-two-step-oob-json'], {
+      id: 'ex1-two-step-oob-json',
+      graduatedAtIso: '2026-12-09T00:00:00.000Z',
+      graduatedSha: 'sha1',
+      elapsedSec: 3.5,
+      timeToConfirmSec: 1.25,
+      spendUsd: 0.02,
+    })
+    assert.equal(
+      grad.applyOutcome(path, outcome({ engineErrors: ['x'] }), 'sha2', 'now'),
+      'unchanged',
+    )
+    assert.equal(grad.applyOutcome(path, outcome({ cleanVerdict: 'FP' }), 'sha2', 'now'), 'demoted')
+    assert.deepEqual(grad.readLedger(path).entries, {})
+    writeFileSync(path, '{"entries":[]}')
+    assert.throws(() => grad.readLedger(path), /malformed/, 'a malformed ledger fails closed')
+  })
+
+  it('the sweep + done sink graduate exactly the green exercises', async () => {
+    const path = join(tempDir('micro-grad-sweep-'), 'ledger.json')
+    const [green, fn, fp, errored] = grad.EXERCISE_REGISTRY
+    const sink = createDoneSink(
+      null,
+      () => {},
+      grad.graduationRecorder(path, () => 'cafe'),
+    )
+    await sweep(
+      [green!, fn!, fp!, errored!],
+      async (ex, mode) => {
+        const confirms = (ex === fn ? 0 : 1) * (mode === 'vuln' || ex === fp ? 1 : 0)
+        const r = stubResult(mode, confirms, 1)
+        return ex === errored && mode === 'clean'
+          ? { ...r, stopReason: 'engine_error', error: 'x' }
+          : r
+      },
+      { onDone: s => sink(microDoneRecord(s)) },
+    ).run
+    const entries = grad.readLedger(path).entries
+    assert.deepEqual(Object.keys(entries), [green!.id])
+    assert.equal(entries[green!.id]!.graduatedSha, 'cafe')
+  })
+})
+
+describe(
+  '--frontier-only / --all / --reset-graduation (real process)',
+  { concurrency: true },
+  () => {
+    const seeded = (): string => {
+      const path = join(tempDir('micro-grad-cli-'), 'ledger.json')
+      for (const ex of grad.EXERCISE_REGISTRY.slice(0, 2))
+        grad.applyOutcome(
+          path,
+          {
+            exercise: ex.id,
+            vulnVerdict: 'TP',
+            cleanVerdict: 'TN',
+            engineErrors: [],
+            elapsedSec: 1,
+            timeToConfirmSec: 0.5,
+            spendUsd: 0,
+          },
+          'deadbeef',
+          'now',
+        )
+      return path
+    }
+    const planIds = (r: ScriptRun): string[] =>
+      (JSON.parse(r.out) as { exercises: string[] }).exercises
+    const [g1, g2, ...rest] = grad.EXERCISE_REGISTRY
+
+    it('--frontier-only skips graduated exercises (one line with their SHAs); --all runs them', async () => {
+      const ledger = seeded()
+      const [frontier, all, both] = await Promise.all([
+        runScript(['--frontier-only', '--dry-run', '--graduation-ledger', ledger]),
+        runScript(['--all', '--dry-run', '--graduation-ledger', ledger]),
+        runScript(['--frontier-only', '--all', '--dry-run']),
+      ])
+      assert.equal(frontier.code, 0, frontier.err)
+      assert.deepEqual(
+        planIds(frontier),
+        rest.map(e => e.id),
+      )
+      assert.match(
+        frontier.err,
+        new RegExp(`skipping 2 graduated: ${g1!.id}@deadbeef,${g2!.id}@deadbeef\\n`),
+      )
+      assert.equal(all.code, 0, all.err)
+      assert.deepEqual(
+        planIds(all),
+        grad.EXERCISE_REGISTRY.map(e => e.id),
+      )
+      assert.equal(both.code, 2)
+      assert.match(both.err, /--frontier-only and --all conflict/)
+    })
+
+    it('KOVO_STATE_DIR hosts the default ledger; shards get the frontier as --only <ids> --all', async () => {
+      const state = tempDir('micro-grad-state-')
+      const ledger = grad.defaultLedgerPath({ KOVO_STATE_DIR: state })
+      assert.equal(ledger, join(state, 'micro-exercises-graduation.json'))
+      grad.applyOutcome(
+        ledger,
+        {
+          exercise: g1!.id,
+          vulnVerdict: 'TP',
+          cleanVerdict: 'TN',
+          engineErrors: [],
+          elapsedSec: 1,
+          timeToConfirmSec: null,
+          spendUsd: 0,
+        },
+        'f00d',
+        'now',
+      )
+      const r = await runScript(
+        ['--shard-nodes', 'kovo-worker-1', '--only', 'ex1,ex2,ex7', '--frontier-only', '--dry-run'],
+        { KOVO_STATE_DIR: state },
+      )
+      assert.equal(r.code, 0, r.err)
+      const [shard] = (JSON.parse(r.out) as DryPlan).shards
+      assert.match(shard!.cmd, / --local --only ex2,ex7 --all /)
+      assert.match(r.err, new RegExp(`skipping 1 graduated: ${g1!.id}@f00d`))
+    })
+
+    it('--reset-graduation clears the listed ids, then everything (no --data-dir needed)', async () => {
+      const ledger = seeded()
+      const one = await runScript(['--reset-graduation', 'ex1', '--graduation-ledger', ledger], {
+        KOVO_DATA_DIR: '',
+      })
+      assert.equal(one.code, 0, one.err)
+      assert.match(one.out, new RegExp(`cleared 1 graduated: ${g1!.id}`))
+      assert.deepEqual(Object.keys(grad.readLedger(ledger).entries), [g2!.id])
+      const all = await runScript(['--graduation-ledger', ledger, '--reset-graduation'], {
+        KOVO_DATA_DIR: '',
+      })
+      assert.equal(all.code, 0, all.err)
+      assert.deepEqual(grad.readLedger(ledger).entries, {})
+      const bad = await runScript(['--reset-graduation', 'ex99', '--graduation-ledger', ledger])
+      assert.equal(bad.code, 2)
+    })
+  },
+)

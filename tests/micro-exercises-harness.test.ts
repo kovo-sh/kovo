@@ -99,7 +99,12 @@ function runScript(
   args: readonly string[],
   dataDir: string,
 ): Promise<{ code: number | null; out: string; err: string }> {
-  const env: NodeJS.ProcessEnv = { ...process.env, KOVO_DATA_DIR: dataDir, KOVO_SCA_TRIVY: 'off' }
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    KOVO_DATA_DIR: dataDir,
+    KOVO_STATE_DIR: dataDir, // graduation ledger stays inside the temp dir
+    KOVO_SCA_TRIVY: 'off',
+  }
   delete env.NODE_TEST_CONTEXT
   const child = spawn(process.execPath, ['scripts/run-micro-exercises.ts', ...args], {
     env,
@@ -178,8 +183,8 @@ describe('scripts/run-micro-exercises.ts (real process)', () => {
   it('exits 2 on an unknown exercise selector before launching anything', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'micro-exercises-data-'))
     dirs.push(dataDir)
-    const r = await runScript(['--exercises', 'ex9', '--no-llm'], dataDir)
+    const r = await runScript(['--exercises', 'ex99', '--no-llm'], dataDir)
     assert.equal(r.code, 2)
-    assert.match(r.err, /unknown exercise 'ex9'/)
+    assert.match(r.err, /unknown exercise 'ex99'/)
   })
 })
