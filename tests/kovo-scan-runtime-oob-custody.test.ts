@@ -8,11 +8,12 @@
  *       reason, never `verify_backend_unavailable` (0 FP);
  *   (c) without `oobBroker` the round fails closed with `verify_backend_unavailable`;
  *   (d) `rt.dispose()` unsubscribes the runtime's run id from the shared broker (evicting its minted canaries).
- * Plus the arena listener resolver: `--local` binds loopback; warm-farm picks a container-reachable IPv4 or fails closed.
+ * Plus the arena listener resolver: `--local` binds loopback; warm-farm picks a container-reachable IPv4 or fails closed;
+ * `KOVO_CANARY_PUBLIC_URL` (incl. a `{port}` relay template) wins over `--local`; `KOVO_CANARY_HOST`/`_PORT` pin the bind.
  */
 import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { createServer as createTcpServer, type AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
 import { containerReachableIpv4, createArenaOobBroker } from '../scripts/lib/arena-oob-broker.ts'
 import {
@@ -111,6 +112,11 @@ describe('hosted runtime OOB custody through a real CanaryBroker', () => {
     const clean = await proveOob('rt-oob-clean', 'clean')
     assert.equal(clean.confirmed, false)
     assert.equal(clean.reasonCode, 'oob_no_hit')
+    assert.match(
+      clean.hint ?? '',
+      /already returns a complete live http:\/\/\.\.\. callback URL: pass it verbatim/,
+    )
+    assert.match(clean.hint ?? '', /never prepend http:\/\/oob\.test\//)
     const blind = await proveOob('rt-oob-blind', 'blind')
     assert.equal(blind.confirmed, false)
     assert.equal(blind.reasonCode, 'oob_external_blind_webhook_only')
@@ -173,6 +179,55 @@ describe('arena OOB listener resolution', () => {
         interfaces: { lo: [iface('127.0.0.1', true)] },
       }),
       /no container-reachable host IPv4/,
+    )
+  })
+
+  it('KOVO_CANARY_PUBLIC_URL {port} template wins over --local: binds loopback, advertises the relay URL', async () => {
+    const arena = await createArenaOobBroker({
+      local: true,
+      env: { KOVO_CANARY_PUBLIC_URL: 'http://198.18.0.10:8080/c/{port}' },
+    })
+    try {
+      const info = (arena.runtimeOptions.oobBroker as CanaryBroker).listenerInfo()
+      assert.equal(info.host, '127.0.0.1')
+      const port = info.port
+      assert.ok(typeof port === 'number' && port > 0, `bound an ephemeral port (got ${port})`)
+      assert.equal(info.effectiveBaseUrl, `http://198.18.0.10:8080/c/${port}`)
+      const minted = arena.runtimeOptions.oobBroker.issueReadbackToken('arena-oob-relay', 'probe')
+      assert.ok(
+        minted.httpUrl.startsWith(`http://198.18.0.10:8080/c/${port}/r/kovo-canary-`),
+        minted.httpUrl,
+      )
+      // The relay forwards the request path verbatim to the loopback bind; the token still resolves under the prefix.
+      const relayed = new URL(minted.httpUrl)
+      const res = await fetch(`http://127.0.0.1:${port}${relayed.pathname}`)
+      assert.equal(res.status, 200)
+    } finally {
+      await arena.close()
+    }
+  })
+
+  it('KOVO_CANARY_HOST / KOVO_CANARY_PORT pin the bind; a malformed port fails fast', async () => {
+    const probe = createTcpServer()
+    await new Promise<void>(resolve => probe.listen(0, '127.0.0.1', resolve))
+    const free = (probe.address() as AddressInfo).port
+    await new Promise<void>(resolve => probe.close(() => resolve()))
+    const arena = await createArenaOobBroker({
+      local: false,
+      env: { KOVO_CANARY_HOST: '127.0.0.1', KOVO_CANARY_PORT: String(free) },
+      interfaces: { lo: [iface('127.0.0.1', true)] },
+    })
+    try {
+      const info = (arena.runtimeOptions.oobBroker as CanaryBroker).listenerInfo()
+      assert.equal(info.host, '127.0.0.1')
+      assert.equal(info.port, free)
+      assert.equal(info.effectiveBaseUrl, `http://127.0.0.1:${free}`)
+    } finally {
+      await arena.close()
+    }
+    await assert.rejects(
+      createArenaOobBroker({ local: true, env: { KOVO_CANARY_PORT: 'eighty' } }),
+      /KOVO_CANARY_PORT must be an integer TCP port/,
     )
   })
 })

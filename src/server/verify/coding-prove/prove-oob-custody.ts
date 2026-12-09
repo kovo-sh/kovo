@@ -42,10 +42,16 @@ const OOB_CUSTODY_DEFAULT_CLASS = 'ssrf'
 /** Callback protocols the kernel can confirm on (DNS-only never confirms). */
 const CONFIRMING_PROTOCOLS: ReadonlySet<string> = new Set(['http', 'https'])
 
+/** The live handle is already the whole URL; agents that prefix a made-up host send the canary nowhere. */
+const OOB_VERBATIM_URL_HINT =
+  'kovo.mint("oobCanary") already returns a complete live http://... callback URL: pass it verbatim as the whole ' +
+  'URL value (never prepend http://oob.test/ or any other scheme / hostname / path).'
+
 export const OOB_MINT_USAGE =
   "kovo.mint('oobCanary', { carrier?: 'live' | 'inert' }) -> handle string. live (default) substitutes to the run's " +
   'broker callback URL (<broker>/r/<token>; a full-read fetch returns a per-token secret); inert substitutes to a ' +
-  "second bare broker token: send it in the SAME slot / route as the probe, tagged role:'control'."
+  "second bare broker token: send it in the SAME slot / route as the probe, tagged role:'control'. " +
+  OOB_VERBATIM_URL_HINT
 
 /** The run's canary broker surface the bound port needs (`CanaryBroker` satisfies it structurally). */
 export interface ProveOobBroker extends HostOobBrokerView {
@@ -236,7 +242,9 @@ export async function attestRoundOobCustody(args: {
     return {
       kind: 'rejected',
       reasonCode: 'oob_no_hit',
-      hint: 'The confirming broker callback is no longer observable on the kernel-selected carrier exchange.',
+      hint:
+        'The confirming broker callback is no longer observable on the kernel-selected carrier exchange. ' +
+        OOB_VERBATIM_URL_HINT,
     }
   }
   const event = factLog.recordOobEvent({
