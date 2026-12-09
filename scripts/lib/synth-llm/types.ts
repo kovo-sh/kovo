@@ -71,6 +71,8 @@ export interface SynthRequestView {
   readonly isPing: boolean
   readonly tools: readonly AdvertisedToolSchema[]
   readonly toolNames: readonly string[]
+  /** The tool names actually advertised on the wire (differs from `toolNames` only on a virtualized shell surface). */
+  readonly wireToolNames: readonly string[]
   readonly priorCalls: readonly ObservedToolCall[]
   readonly results: readonly ObservedToolResult[]
   readonly exchangeIds: readonly string[]

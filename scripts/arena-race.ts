@@ -37,8 +37,8 @@
  * (`--health-path`, 2xx/3xx = alive) and a target that dies is `target_died` (retried once after `--restart-hook`
  * when configured, never scored as 0). `PREMATURE_NON_BUDGET_STOP`, `TARGET_LIVENESS_LOST`, `COHORT_ASYMMETRY`, or
  * `TWIN_CELL_FAILED` turn the `WINNER:` line into `INCONCLUSIVE (FAIRNESS_VIOLATION: ...)`.
- * LLM cassettes (`lib/arena-cassette.mjs`, also `KOVO_LLM_CASSETTE_RECORD|PLAYBACK=<dir>`): every cell records to /
- * replays `$0` from `<dir>/<engine>__<target>.jsonl`; cells carry `cassetteMode` + `cassettePath`.
+ * LLM cassettes (`lib/arena-cassette.mjs`): every cell records to / replays `$0` (Synth-LLM SSE replay lane) from
+ * `<dir>/<engine>__<target>.jsonl`; cells carry `cassetteMode` + `cassettePath`.
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -498,7 +498,7 @@ export async function runExperimentStep(
   const cellId = `${step.engineId}@${step.target}`
   const secrets = personaSecrets(personas)
   // Opened before any binding: a missing playback cassette / record cell without a live profile fails fast.
-  const cassette = openArenaCellCassette({
+  const cassette = await openArenaCellCassette({
     ...opts.cassette,
     ...step,
     dataDir,
@@ -506,28 +506,42 @@ export async function runExperimentStep(
     origins: [url],
     secrets,
   })
-  const tick = createArenaCellTick(step) // live `[cell-tick]` heartbeat; env validated before any binding
-  const transcriptRoot = cellTranscriptDir(opts, cellId)
-  // White-box cells: `sandbox.execBash` runs only in a Docker worker session over the staged repo.
-  const repoShell = createHostedRepoShell({ repoDir: opts.repoDir, runId: cellId })
-  const transcript = createArenaTranscriptSink({ directory: transcriptRoot.dir, cellId, secrets })
-  const rt = createKovoScanRuntime({
-    target: url,
-    repoDir: opts.repoDir,
-    ...(repoShell.shellSession ? { shellSession: repoShell.shellSession } : {}),
-    personas,
-    seedTemplates,
-    budgetUsd: step.budgetUsd,
-    dataDir,
-    profileFilter: opts.profileFilter,
-    transcript,
-    ...cassette.runtimeOptions,
-  })
-  // Scored cells read the same `/surface/` projection the smoke gate projects (`rt.surface` feeds engine seeding).
-  // The projection lives in a per-cell temp dir (never inside `--repo-dir`) removed once the runtime is disposed.
-  const surfaceDir = mkdtempSync(join(tmpdir(), 'kovo-arena-surface-'))
-  const refused = countConnRefused(rt.broker)
-  const cellRt = tick.start({ ...rt, broker: refused.broker, llm: cassette.wrap(rt.llm) })
+  // Any binding failure before the cell's teardown list owns it still stops the cassette's replay listener.
+  const bound = await (async () => {
+    try {
+      const tick = createArenaCellTick(step) // live `[cell-tick]` heartbeat; env validated before any binding
+      const transcriptRoot = cellTranscriptDir(opts, cellId)
+      // White-box cells: `sandbox.execBash` runs only in a Docker worker session over the staged repo.
+      const repoShell = createHostedRepoShell({ repoDir: opts.repoDir, runId: cellId })
+      const transcript = createArenaTranscriptSink({
+        directory: transcriptRoot.dir,
+        cellId,
+        secrets,
+      })
+      const rt = createKovoScanRuntime({
+        target: url,
+        repoDir: opts.repoDir,
+        ...(repoShell.shellSession ? { shellSession: repoShell.shellSession } : {}),
+        personas,
+        seedTemplates,
+        budgetUsd: step.budgetUsd,
+        dataDir,
+        profileFilter: opts.profileFilter,
+        transcript,
+        ...cassette.runtimeOptions,
+      })
+      // Scored cells read the same `/surface/` projection the smoke gate projects (`rt.surface` feeds engine seeding).
+      // The projection lives in a per-cell temp dir (never inside `--repo-dir`) removed once the runtime is disposed.
+      const surfaceDir = mkdtempSync(join(tmpdir(), 'kovo-arena-surface-'))
+      const refused = countConnRefused(rt.broker)
+      const cellRt = tick.start({ ...rt, broker: refused.broker, llm: cassette.wrap(rt.llm) })
+      return { tick, transcriptRoot, repoShell, transcript, rt, surfaceDir, refused, cellRt }
+    } catch (err) {
+      await cassette.close()
+      throw err
+    }
+  })()
+  const { tick, transcriptRoot, repoShell, transcript, rt, surfaceDir, refused, cellRt } = bound
   const cellStop = raceStop.cell(rt, step) // `--timeout-sec` / SIGTERM: host-attested partial result
   type CellRun = { result: KovoEngineResult; counters: Record<string, number>; stop: CellHostStop }
   type CellOutcome = Readonly<CellRun> | { readonly error: unknown }
@@ -568,6 +582,7 @@ export async function runExperimentStep(
     ['repo shell close', () => repoShell.close()],
     ['transcript close', () => transcript.close()],
     ['surface removal', () => removeSurfaceDir(surfaceDir)],
+    ['cassette close', () => cassette.close()],
   ])
   if ('error' in outcome) {
     if (outcome.error instanceof ArenaUsageError) throw outcome.error

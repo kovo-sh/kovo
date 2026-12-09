@@ -15,17 +15,15 @@ export interface ArenaCellCassetteSummary {
   readonly cassettePath: string | null
 }
 export interface ArenaCellCassette {
-  readonly runtimeOptions: Partial<Pick<KovoScanRuntimeOptions, 'llm' | 'dataDir' | 'llmFetchImpl'>>
+  readonly runtimeOptions: Partial<Pick<KovoScanRuntimeOptions, 'dataDir' | 'profileFilter'>>
   wrap(llm: RuntimeLlmPort | null): RuntimeLlmPort | null
+  close(): Promise<void>
   readonly summary: ArenaCellCassetteSummary
 }
-export declare const CASSETTE_FORMAT: 'kovo-v9-cassette-v1'
-export declare const PLAYBACK_MODEL: string
 export declare class ArenaCassetteError extends Error {}
 export declare function resolveArenaCassetteMode(input?: {
   readonly recordDir?: string | null
   readonly playbackDir?: string | null
-  readonly env?: Record<string, string | undefined>
 }): ArenaCassetteSelection
 export declare function cellCassettePath(dir: string, engineId: string, target: string): string
 export declare function openArenaCellCassette(input: {
@@ -37,4 +35,5 @@ export declare function openArenaCellCassette(input: {
   readonly profileFilter?: string
   readonly origins: readonly string[]
   readonly secrets?: readonly NamedSecret[]
-}): ArenaCellCassette
+  readonly env?: Record<string, string | undefined>
+}): Promise<ArenaCellCassette>

@@ -124,7 +124,12 @@ export async function startReplayLlm(input: StartReplayLlmInput): Promise<Replay
   }
   try {
     // The profile key is registered as a secret: it must never surface in a request body on the wire.
-    synth.registerSession(REPLAY_SESSION, { policy, seed: 1, secrets: [key] })
+    synth.registerSession(REPLAY_SESSION, {
+      policy,
+      seed: 1,
+      secrets: [key],
+      keyOrigins: input.origins,
+    })
     const endpoint = synth.baseUrlFor(REPLAY_SESSION)
     await seedReplayDataDir(input.dataDir, endpoint, key)
     return {

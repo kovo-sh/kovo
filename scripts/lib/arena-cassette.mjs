@@ -1,40 +1,34 @@
 /**
  * Per-cell LLM cassette record / `$0` playback for `scripts/arena-race.ts` in-process cells (AGENTS.md #6).
  *
- * One cassette per cell: `<dir>/<engine>__<target>.jsonl`, in Kovo's own `kovo-v9-cassette-v1` JSONL format
- * (`src/server/engine/cassette.ts`: optional manifest line + `{ seq, callKind, assetKey, turnIndex, text, toolCalls,
- * stopReason }` turn lines). Nothing here invents a second format or matcher:
- *   - the conversation key / turn index of every call come from Synth-LLM's own `/v1/responses` request view
- *     (`buildResponsesPayload` -> `parseResponsesRequest`), computed over the loopback-origin-normalized body, so a
- *     recording replays across target ports;
- *   - recorded strings pass `redact()` + `normalizeLoopbackOrigins()` and the fail-closed `hasSecretLeak()` scan (the
- *     API key / auth headers are never part of a recorded line);
- *   - playback serves turns through Synth-LLM's `replayCassettePolicy` (asset-key ownership, `<origin:k>` /
- *     `<exchange:last>` placeholder binding). The playback port is injected as the cell runtime's LLM port, so no
- *     model profile is resolved and zero outbound LLM HTTP requests are made; a missing or exhausted cassette fails
- *     fast (`ArenaCassetteError`) instead of ever falling back to a live paid endpoint.
- * Flush safety: the file is truncated at cell start and every turn is one synchronous `appendFileSync` line, so a
- * wall-clock stop or SIGTERM between turns always leaves a parseable cassette.
+ * One cassette per cell: `<dir>/<engine>__<target>.jsonl`, in Kovo's own `kovo-v9-cassette-v1` JSONL format. This
+ * module is thin glue over the two authoritative primitives; it owns no recorder, player, or matcher of its own:
+ *   - record: the cell's live provider port is wrapped so every served turn goes through `createCassetteRecorder`
+ *     (`src/server/engine/cassette.ts` `recordWireTurn`: `redact()` + `<origin:k>` + `<exchange:last|k>` + fail-closed
+ *     secret gate). Each turn is keyed by Synth-LLM's own `/v1/responses` request view (`buildResponsesPayload` ->
+ *     `parseResponsesRequest`, origin-normalized prefix key), exactly what the replay listener computes on the wire;
+ *   - playback: the `$0` SSE replay lane (`warm-farm-llm-replay.ts` `startReplayLlm`): a Synth-LLM listener serves the
+ *     cassette through `replayCassettePolicy` and the cell runtime resolves ONE seeded `$0` loopback profile, so
+ *     playback exercises the full provider wire path (egress, SSE parsing, cost accounting). A missing cassette fails
+ *     fast (`ArenaCassetteError`); an exhausted one settles over the wire. No paid endpoint is ever resolved.
+ * Flush safety: the recorder truncates the file to its manifest at cell start and appends one synchronous line per
+ * turn, so a wall-clock stop or SIGTERM between turns always leaves a parseable cassette.
  */
-import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { CASSETTE_PLAYBACK_ENV, CASSETTE_RECORD_ENV } from '../../src/server/core/config/schema.ts'
 import {
-  hasSecretLeak,
-  loadCassetteFile,
-  normalizeLoopbackOrigins,
+  CASSETTE_TEXT_KEY_SUFFIX,
+  createCassetteRecorder,
 } from '../../src/server/engine/cassette.ts'
 import { buildResponsesPayload } from '../../src/server/app/kovo-scan-runtime-llm-wire.ts'
 import { resolveEnabledProfilesFromDataDir } from '../../src/server/app/kovo-scan-runtime-llm-pool.ts'
-import { redact } from '../../src/server/redact.ts'
-import { replayCassettePolicy } from './synth-llm/replay-policies.ts'
 import { parseResponsesRequest } from './synth-llm/world-tracker.ts'
+import { REPLAY_PROFILE_NAME, startReplayLlm } from './warm-farm-llm-replay.ts'
 
-export const CASSETTE_FORMAT = 'kovo-v9-cassette-v1'
-export const PLAYBACK_MODEL = 'kovo-arena-cassette-playback'
-/** Asset-key suffix of tool-less (plain text) calls: never claimable by the tool-call replay policy. */
-const TEXT_KEY_SUFFIX = '#text'
 const KEY_MODEL = 'kovo-arena-cassette-key'
+/** The operator loopback-model opt-in the `$0` replay profile needs (same switch as `warm-farm-llm-replay.ts`). */
+const LOCAL_MODEL_ENV = 'KOVO_ALLOW_LOCAL_MODEL'
 
 export class ArenaCassetteError extends Error {
   constructor(message) {
@@ -44,29 +38,16 @@ export class ArenaCassetteError extends Error {
 }
 
 /**
- * Cassette mode for the race: CLI flags win over `KOVO_LLM_CASSETTE_RECORD` / `KOVO_LLM_CASSETTE_PLAYBACK` (both
- * name a cassette DIRECTORY here). Record + playback together is a usage error. The env vars are consumed (removed
- * from `env`) so no in-process server path also reads them as single-file cassette paths.
+ * Cassette mode for the race from `--record-cassettes <dir>` / `--playback-cassettes <dir>` (mutually exclusive).
  * @returns {{ mode: 'record' | 'playback' | 'none', dir: string | null }}
  */
-export function resolveArenaCassetteMode({
-  recordDir = null,
-  playbackDir = null,
-  env = process.env,
-} = {}) {
-  const fromEnv = name => {
-    const v = env[name]?.trim() || null
-    delete env[name]
-    return v
-  }
-  const record = recordDir ?? fromEnv(CASSETTE_RECORD_ENV)
-  const playback = playbackDir ?? fromEnv(CASSETTE_PLAYBACK_ENV)
-  if (record && playback)
+export function resolveArenaCassetteMode({ recordDir = null, playbackDir = null } = {}) {
+  if (recordDir && playbackDir)
     throw new ArenaCassetteError(
       '--record-cassettes and --playback-cassettes are mutually exclusive',
     )
-  if (record) return { mode: 'record', dir: resolve(record) }
-  if (playback) return { mode: 'playback', dir: resolve(playback) }
+  if (recordDir) return { mode: 'record', dir: resolve(recordDir) }
+  if (playbackDir) return { mode: 'playback', dir: resolve(playbackDir) }
   return { mode: 'none', dir: null }
 }
 
@@ -77,16 +58,15 @@ export function cellCassettePath(dir, engineId, target) {
   return join(dir, `${safeSegment(engineId)}__${safeSegment(target)}.jsonl`)
 }
 
-/** Synth-LLM view key of one runtime request: `{ assetKey, turnIndex, hasTools }` over the origin-normalized body. */
-function cassetteKey(req, origins) {
-  const payload = buildResponsesPayload({ model: KEY_MODEL }, req)
-  const body = JSON.parse(normalizeLoopbackOrigins(JSON.stringify(payload), origins))
-  const view = parseResponsesRequest({ body })
+/** Replay-listener view key of one runtime request (`parseResponsesRequest` over the wire payload). */
+function wireTurnKey(req, origins) {
+  const view = parseResponsesRequest({
+    body: buildResponsesPayload({ model: KEY_MODEL }, req),
+    keyOrigins: origins,
+  })
   const hash = view.sessionKey.split(':').at(-1) ?? view.sessionKey
-  const hasTools = view.toolNames.length > 0
   return {
-    view,
-    assetKey: hasTools ? hash : `${hash}${TEXT_KEY_SUFFIX}`,
+    assetKey: view.toolNames.length > 0 ? hash : `${hash}${CASSETTE_TEXT_KEY_SUFFIX}`,
     turnIndex: view.conversationTurn + 1,
   }
 }
@@ -101,115 +81,42 @@ function parseArgs(raw) {
   return { malformedArguments: raw }
 }
 
-function mapStrings(value, fn) {
-  if (typeof value === 'string') return fn(value)
-  if (Array.isArray(value)) return value.map(v => mapStrings(v, fn))
-  if (value && typeof value === 'object')
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, mapStrings(v, fn)]))
-  return value
-}
-
-/** Wrap the cell's live LLM port: every served turn is appended (scrubbed, fail-closed) to `path`. */
-function recordingPort(port, { path, origins, secrets, manifest }) {
-  mkdirSync(join(path, '..'), { recursive: true })
-  writeFileSync(path, `${JSON.stringify({ format: CASSETTE_FORMAT, ...manifest })}\n`, {
-    mode: 0o600,
-  })
-  const scrub = s => normalizeLoopbackOrigins(redact(s, secrets), origins)
-  let seq = 0
+/** Live port whose every served turn is recorded by the shared `createCassetteRecorder`. */
+function recordingPort(port, recorder, origins) {
   return {
     model: port.model,
     calls: () => port.calls(),
     spendUsd: () => port.spendUsd(),
     async complete(req) {
       const res = await port.complete(req)
-      const { assetKey, turnIndex } = cassetteKey(req, origins)
-      seq += 1
-      const entry = {
-        seq,
-        callKind: 'turn',
-        assetKey,
-        turnIndex,
-        text: scrub(res.text ?? ''),
+      recorder.recordWireTurn(req, {
+        ...wireTurnKey(req, origins),
+        text: res.text ?? '',
         toolCalls: res.toolCalls.map(tc => ({
           name: tc.function.name,
-          arguments: mapStrings(parseArgs(tc.function.arguments), scrub),
+          arguments: parseArgs(tc.function.arguments),
           callId: tc.id,
         })),
         stopReason: res.finishReason ?? 'stop',
-      }
-      const line = JSON.stringify(entry)
-      if (hasSecretLeak(line))
-        throw new ArenaCassetteError(
-          `cassette recorder refused to persist secret material (${path} seq ${seq})`,
-        )
-      appendFileSync(path, `${line}\n`, { encoding: 'utf8', mode: 0o600 })
+      })
       return res
     },
   }
 }
 
-const ZERO_USAGE = Object.freeze({
-  inputTokens: 0,
-  cachedInputTokens: 0,
-  outputTokens: 0,
-  costUsd: 0,
+const NO_CASSETTE = Object.freeze({
+  runtimeOptions: {},
+  wrap: llm => llm,
+  close: async () => {},
+  summary: { cassetteMode: 'none', cassettePath: null },
 })
 
-/** `$0` LLM port serving `path` through Synth-LLM's `replayCassettePolicy`; never dials a model endpoint. */
-function playbackPort({ path, origins }) {
-  if (!existsSync(path)) throw new ArenaCassetteError(`cassette not found for playback: ${path}`)
-  const policy = replayCassettePolicy(path, origins)
-  const textTurns = loadCassetteFile(path).entries.filter(e => e.assetKey.endsWith(TEXT_KEY_SUFFIX))
-  const textUsed = new Set()
-  let calls = 0
-  const exhausted = (key, why) =>
-    new ArenaCassetteError(
-      `cassette exhausted (${why}) at turn ${key.turnIndex} of ${key.assetKey} after ${calls} served calls: ${path}`,
-    )
-  return {
-    model: PLAYBACK_MODEL,
-    calls: () => calls,
-    spendUsd: () => 0,
-    async complete(req) {
-      const key = cassetteKey(req, origins)
-      if (!key.assetKey.endsWith(TEXT_KEY_SUFFIX)) {
-        const reply = policy.plan(key.view, undefined, undefined)
-        if (reply.label === 'replay:unmatched') throw exhausted(key, 'no recorded tool turn')
-        calls += 1
-        const toolCalls = (reply.kind === 'tool_calls' ? reply.calls : []).map((c, i) => ({
-          id: `call_cassette_${calls}_${i}`,
-          type: 'function',
-          function: { name: c.name, arguments: JSON.stringify(c.arguments ?? {}) },
-        }))
-        const finishReason = toolCalls.length > 0 ? 'tool_calls' : 'stop'
-        const text = reply.text ?? ''
-        return { text, toolCalls, finishReason, usage: ZERO_USAGE, model: PLAYBACK_MODEL }
-      }
-      const idx = textTurns.findIndex(
-        (e, i) => !textUsed.has(i) && e.assetKey === key.assetKey && e.turnIndex === key.turnIndex,
-      )
-      if (idx < 0) throw exhausted(key, 'no recorded text turn')
-      textUsed.add(idx)
-      calls += 1
-      const e = textTurns[idx]
-      return {
-        text: e.text,
-        toolCalls: [],
-        finishReason: e.stopReason,
-        usage: ZERO_USAGE,
-        model: PLAYBACK_MODEL,
-      }
-    },
-  }
-}
-
 /**
- * Open one cell's cassette. `runtimeOptions` is spread into `createKovoScanRuntime` (playback injects the `$0` port
- * and disables data-dir profile resolution); `wrap(rt.llm)` is the LLM port handed to the engine; `summary` is the
- * secret-free `{ cassetteMode, cassettePath }` recorded on the cell.
+ * Open one cell's cassette. `runtimeOptions` is spread into `createKovoScanRuntime` (playback points profile
+ * resolution at the replay lane's seeded `$0` data dir); `wrap(rt.llm)` is the LLM port handed to the engine;
+ * `close()` stops the replay listener (idempotent); `summary` is the secret-free `{ cassetteMode, cassettePath }`.
  */
-export function openArenaCellCassette({
+export async function openArenaCellCassette({
   mode,
   dir,
   engineId,
@@ -218,34 +125,47 @@ export function openArenaCellCassette({
   profileFilter = '',
   origins,
   secrets = [],
+  env = process.env,
 }) {
-  if (mode === 'none' || !dir)
-    return {
-      runtimeOptions: {},
-      wrap: llm => llm,
-      summary: { cassetteMode: 'none', cassettePath: null },
-    }
+  if (mode === 'none' || !dir) return NO_CASSETTE
   const path = cellCassettePath(dir, engineId, target)
   const summary = { cassetteMode: mode, cassettePath: path }
   if (mode === 'playback') {
-    const llm = playbackPort({ path, origins })
-    return { runtimeOptions: { llm, dataDir: null }, wrap: () => llm, summary }
+    if (!existsSync(path)) throw new ArenaCassetteError(`cassette not found for playback: ${path}`)
+    // `--playback-cassettes` is the explicit operator opt-in for the loopback replay endpoint.
+    env[LOCAL_MODEL_ENV] = '1'
+    const replay = await startReplayLlm({
+      cassette: path,
+      origins,
+      dataDir: mkdtempSync(join(tmpdir(), 'kovo-arena-replay-')), // removed by `close()`
+    })
+    return {
+      runtimeOptions: { dataDir: replay.dataDir, profileFilter: REPLAY_PROFILE_NAME },
+      wrap: llm => {
+        if (!llm)
+          throw new ArenaCassetteError(`replay profile did not bind for ${engineId}@${target}`)
+        return llm
+      },
+      close: () => replay.close(),
+      summary,
+    }
   }
   if (!dataDir || resolveEnabledProfilesFromDataDir(dataDir, profileFilter).length === 0)
     throw new ArenaCassetteError(
       `--record-cassettes needs an enabled LLM profile for ${engineId}@${target} (pass --data-dir with one)`,
     )
+  const recorder = createCassetteRecorder(path, {
+    knownOrigins: origins,
+    secrets,
+    manifest: { app: target, mode: engineId },
+  })
   return {
     runtimeOptions: {},
     wrap: llm => {
       if (!llm) throw new ArenaCassetteError(`no live LLM port bound for ${engineId}@${target}`)
-      return recordingPort(llm, {
-        path,
-        origins,
-        secrets,
-        manifest: { app: target, mode: engineId },
-      })
+      return recordingPort(llm, recorder, origins)
     },
+    close: async () => {},
     summary,
   }
 }

@@ -5,8 +5,10 @@
  *   a) `--record-cassettes <dir>` with a `$0` model profile pointed at a real Synth-LLM loopback listener
  *      (`KOVO_ALLOW_LOCAL_MODEL=1`) -> `<dir>/<engine>__<target>.jsonl` is a non-empty `kovo-v9-cassette-v1` file with
  *      zero secrets / auth headers, and the cell records `cassetteMode: 'record'`;
- *   b) the model listener is closed, then `--playback-cassettes <dir>` replays the cell at `$0`: zero live LLM HTTP
- *      calls (`llm.calls = 0`, the listener saw no new request), same engine turn count, `cassetteMode: 'playback'`;
+ *   b) the recording model listener is closed, then `--playback-cassettes <dir>` replays the cell at `$0` over the
+ *      Synth-LLM SSE replay lane (`startReplayLlm`): the recording listener sees no new request, the cell's provider
+ *      port serves every recorded turn over the wire at `spendUsd = 0`, same engine turn / tool-call counts,
+ *      `cassetteMode: 'playback'`;
  *   c) playback with a missing cassette fails the cell fast with a clear error (never a live endpoint).
  */
 import assert from 'node:assert/strict'
@@ -167,6 +169,7 @@ function runtimeCounters(stderr: string): Record<string, number> {
 describe('arena-race LLM cassette record -> $0 playback (real process)', () => {
   let recordedTurns = 0
   let recordedToolCalls = 0
+  let recordedCalls = 0
   const TOOL_CALLS = 'coding_swarm_minimal.worker.tool_calls'
   const cassette = (): string => join(fx.cassetteDir, `${ENGINE}__${APP}.jsonl`)
 
@@ -195,11 +198,12 @@ describe('arena-race LLM cassette record -> $0 playback (real process)', () => {
       assert.ok(!raw.includes(secret), 'no key, persona token, or raw loopback origin is recorded')
     assert.doesNotMatch(raw, /authorization|bearer/i)
     recordedTurns = cell.turnsUsed
+    recordedCalls = liveCalls
     recordedToolCalls = counters[TOOL_CALLS] ?? 0
     assert.ok(recordedToolCalls >= 2, 'the worker executed the scripted tool calls')
   })
 
-  it('replays the cell at $0 with the model listener shut down (zero live LLM calls)', async () => {
+  it('replays the cell at $0 over the SSE replay lane with the recording listener shut down', async () => {
     assert.ok(existsSync(cassette()), 'the record pass wrote the cassette')
     const servedBefore = synth!.getTelemetry(SESSION).requests
     await synth!.close()
@@ -212,7 +216,12 @@ describe('arena-race LLM cassette record -> $0 playback (real process)', () => {
     assert.equal(cell.cassettePath, cassette())
     assert.equal(cell.turnsUsed, recordedTurns, 'playback reproduces the recorded turn count')
     const counters = runtimeCounters(run.stderr)
-    assert.equal(counters['llm.calls'] ?? 0, 0, 'zero live LLM HTTP calls')
+    assert.equal(
+      counters['llm.calls'] ?? 0,
+      recordedCalls,
+      'every recorded turn is served over the replay wire',
+    )
+    assert.match(run.stderr, new RegExp(`${CELL_ID}: llm=kovo-warm-farm-cassette-replay `))
     assert.equal(
       counters[TOOL_CALLS] ?? 0,
       recordedToolCalls,

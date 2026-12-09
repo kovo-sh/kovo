@@ -2,7 +2,11 @@
  * Scripted and cassette-replay Synth-LLM policies: serve pre-recorded turns over the real `/v1/responses` SSE wire
  * (instead of the in-process cassette player short-circuit), so replay exercises Kovo's full provider path.
  */
-import { loadCassetteFile, type CassetteTurnEntry } from '../../../src/server/engine/cassette.ts'
+import {
+  CASSETTE_TEXT_KEY_SUFFIX,
+  loadCassetteFile,
+  type CassetteTurnEntry,
+} from '../../../src/server/engine/cassette.ts'
 import { resolvePlaceholders } from './placeholders.ts'
 import { settle, type SynthPolicy } from './policies.ts'
 import type { JsonRecord, PlannedSynthReply, SynthRequestView } from './types.ts'
@@ -40,6 +44,7 @@ export interface ReplayCassettePolicy extends SynthPolicy {
  * entry's asset key (`*`: any session) and turn index. A recorded asset key is ONE conversation: the first session
  * that claims it owns its entries, so concurrent workers sharing a segment (`v9:coding-swarm:w<n>`) never interleave
  * one recording. `<origin:k>` / `<exchange:last>` bind to `origins` and the exchanges observed in the conversation.
+ * Tool-less requests are served the conversation's recorded `<key>#text` turn (or `{}` when none was recorded).
  */
 export function replayCassettePolicy(
   filePath: string,
@@ -66,9 +71,25 @@ export function replayCassettePolicy(
     remaining: () => consumed.filter(c => !c).length,
     served: () => consumed.filter(Boolean).length,
     plan(view) {
-      if (view.toolNames.length === 0) return { kind: 'text', text: '{}', label: 'replay:no-tools' }
       const segments = view.sessionKey.split(':')
       const turnIndex = view.conversationTurn + 1
+      if (view.toolNames.length === 0) {
+        // A recorded tool-less turn (`<key>#text`) of this conversation; otherwise the neutral `{}` reply.
+        const isText = (e: CassetteTurnEntry): boolean =>
+          e.callKind === 'turn' &&
+          e.toolCalls.length === 0 &&
+          segments.some(seg => e.assetKey === `${seg}${CASSETTE_TEXT_KEY_SUFFIX}`)
+        const text =
+          claim(view.sessionKey, e => isText(e) && e.turnIndex === turnIndex) ??
+          claim(view.sessionKey, isText)
+        return text
+          ? {
+              kind: 'text',
+              text: String(resolvePlaceholders(text.text, { origins, results: view.results })),
+              label: `replay:seq${text.seq}`,
+            }
+          : { kind: 'text', text: '{}', label: 'replay:no-tools' }
+      }
       const matchesKey = (e: CassetteTurnEntry): boolean =>
         e.callKind === 'turn' &&
         (e.assetKey === '*' || segments.includes(e.assetKey)) &&
@@ -79,7 +100,8 @@ export function replayCassettePolicy(
       if (!entry) return settle(view, 'replay:unmatched')
       const scope = { origins, results: view.results }
       const calls = entry.toolCalls
-        .filter(tc => view.toolNames.includes(tc.name))
+        // Recorded wire calls (e.g. the raw `bash` tool of a virtualized shell surface) pass through unchanged.
+        .filter(tc => view.toolNames.includes(tc.name) || view.wireToolNames.includes(tc.name))
         .map(tc => ({
           name: tc.name,
           arguments: (resolvePlaceholders(tc.arguments, scope) ?? {}) as JsonRecord,
