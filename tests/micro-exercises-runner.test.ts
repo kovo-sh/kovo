@@ -2,7 +2,8 @@
  * Rung-1 (<5s) contract of the concurrent micro-exercise runner (`scripts/run-micro-exercises.ts`): the `--concurrency`
  * cap, vuln-only early stop on the first host-kernel confirmation (the clean twin always runs to completion), the
  * per-exercise `[MICRO_DONE]` + JSONL stream flushed in completion order, the headless shard plan (never `local`),
- * and real-process runs of the script: a streamed `--no-llm` local sweep and a fail-closed unreachable remote shard.
+ * the default capability tier 3 + profile-filter forwarding, and real-process runs of the script: a streamed
+ * `--no-llm` local sweep (its cell runs persisted at tier 3) and a fail-closed unreachable remote shard.
  */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -10,10 +11,12 @@ import { randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it } from 'node:test'
 import {
   createDoneSink,
   microDoneRecord,
+  parseArgs,
   runMicroSweep,
   type MicroExerciseScore,
   type MicroTwinControl,
@@ -270,6 +273,27 @@ describe('remote shard plan (real process, --dry-run, zero SSH)', { concurrency:
     )
   })
 
+  it('forwards --capability-tier (default 3) and --profile-filter into every shard command', async () => {
+    const [byDefault, pinned] = await Promise.all([
+      runScript(['--shard-nodes', 'kovo-worker-1,kovo-worker-2', '--only', 'ex3,ex5', '--dry-run']),
+      runScript([
+        ...['--shard-nodes', 'kovo-worker-1', '--only', 'ex3', '--dry-run'],
+        ...['--capability-tier', '2', '--profile-filter', 'openrouter deepseek'],
+      ]),
+    ])
+    assert.equal(byDefault.code, 0, byDefault.err)
+    assert.equal(pinned.code, 0, pinned.err)
+    const cmds = (r: ScriptRun): string[] => (JSON.parse(r.out) as DryPlan).shards.map(s => s.cmd)
+    assert.equal(cmds(byDefault).length, 2)
+    for (const cmd of cmds(byDefault)) {
+      assert.match(cmd, / --capability-tier 3 /)
+      assert.match(cmd, / --profile-filter '?deepseek-v4\.1-flash'?( |$)/)
+    }
+    const [cmd] = cmds(pinned)
+    assert.match(cmd!, / --capability-tier 2 /)
+    assert.match(cmd!, / --profile-filter 'openrouter deepseek'( |$)/)
+  })
+
   it('rejects local as a shard node and --local mixed with remote placement (exit 2)', async () => {
     const [asShard, mixed] = await Promise.all([
       runScript(['--shard-nodes', 'local,kovo-worker-1', '--dry-run']),
@@ -278,6 +302,18 @@ describe('remote shard plan (real process, --dry-run, zero SSH)', { concurrency:
     assert.equal(asShard.code, 2)
     assert.match(asShard.err, /never a remote shard/)
     assert.equal(mixed.code, 2)
+  })
+})
+
+describe('micro cell capability tier', () => {
+  it('defaults to tier 3 (local-lab PUT / DELETE write probes) and honours --capability-tier', () => {
+    assert.equal(parseArgs(['--dry-run']).capabilityTier, 3)
+    assert.equal(parseArgs(['--dry-run', '--capability-tier', '2']).capabilityTier, 2)
+    for (const bad of ['4', '-1', '2.5', 'max'])
+      assert.throws(
+        () => parseArgs(['--dry-run', '--capability-tier', bad]),
+        /--capability-tier must be 0\|1\|2\|3/,
+      )
   })
 })
 
@@ -345,6 +381,17 @@ describe('scripts/run-micro-exercises.ts (real process)', { concurrency: true },
     for (const db of [record.vulnDbPath, record.cleanDbPath]) {
       assert.ok(db.startsWith(cells), db)
       assert.ok(existsSync(db), `${db} retained for forensics`)
+      const sqlite = new DatabaseSync(db, { readOnly: true })
+      try {
+        const tiers = sqlite.prepare('SELECT capability_tier AS tier FROM runs').all()
+        assert.deepEqual(
+          tiers.map(t => t.tier),
+          [3],
+          'each cell run is admitted at the default capability tier 3',
+        )
+      } finally {
+        sqlite.close()
+      }
     }
   })
 
