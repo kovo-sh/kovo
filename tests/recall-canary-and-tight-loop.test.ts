@@ -684,7 +684,10 @@ describe('CLI --dry-run', () => {
     const { plan } = JSON.parse(r.stdout)
     assert.equal(plan.noRepo, true)
     assert.ok(plan.steps.race.includes('--no-repo'))
-    assert.equal(JSON.parse(run(CANARY, ['--dry-run', '--host', 'local']).stdout).plan.noRepo, false)
+    assert.equal(
+      JSON.parse(run(CANARY, ['--dry-run', '--host', 'local']).stdout).plan.noRepo,
+      false,
+    )
   })
 
   it('tight-loop prints the plan; usage errors exit 2', () => {
