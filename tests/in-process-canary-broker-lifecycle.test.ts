@@ -1,0 +1,198 @@
+/**
+ * `createInProcessExecutionSeam` canary listener lifecycle (Rung-1 loopback): a `local-lab` cell mints reachable
+ * `http://127.0.0.1:<port>/c/...` OOB callbacks through the seam's own `oobCustody` (never the synthetic `https://`
+ * fallback), the listener it started is stopped at dispose with no leaked server handle, a caller-started listener
+ * is left running, concurrent cells share one refcounted listener, and a `public` cell starts nothing.
+ */
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, before, describe, it } from 'node:test'
+import { getAppRuntime } from '../src/server/app-runtime.ts'
+import {
+  createInProcessExecutionSeam,
+  type InProcessExecutionSeam,
+  type InProcessExecutionSeamOptions,
+} from '../src/server/app/in-process-execution-seam.ts'
+import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
+import { Store } from '../src/server/store.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
+process.env.KOVO_SCA_TRIVY = 'off'
+for (const key of [
+  'KOVO_CANARY_PUBLIC_URL',
+  'KOVO_CANARY_BASE_URL',
+  'KOVO_CANARY_PORT',
+  'KOVO_CANARY_DNS_HOST',
+  'KOVO_CANARY_DNS_PORT',
+])
+  delete process.env[key]
+
+const INERT_PROFILE = {
+  name: 'Canary-Lifecycle-Inert',
+  endpoint: 'http://127.0.0.1:9/v1',
+  model: 'kovo-canary-lifecycle-inert',
+  protocol: 'responses' as const,
+  key: `sk-cell-${randomUUID().replace(/-/g, '')}`,
+  priority: 100,
+  enabled: true,
+  contextWindow: 128_000,
+  maxTokens: 4096,
+  thinkingLevel: 'medium' as const,
+  roleAffinity: 'tactical' as const,
+  inputCostPerMtok: 0,
+  cachedInputCostPerMtok: 0,
+  outputCostPerMtok: 0,
+}
+
+let target: Server
+let origin = ''
+const dirs: string[] = []
+
+before(async () => {
+  target = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end('{}')
+  })
+  await new Promise<void>(r => target.listen(0, '127.0.0.1', r))
+  origin = `http://127.0.0.1:${(target.address() as AddressInfo).port}`
+})
+
+after(async () => {
+  await new Promise<void>(r => target.close(() => r()))
+  for (const d of dirs) rmSync(d, { recursive: true, force: true })
+})
+
+type Harness = {
+  readonly cell: (environment?: InProcessExecutionSeamOptions['environment']) => Promise<InProcessExecutionSeam>
+  readonly canary: ReturnType<typeof getAppRuntime>['canaryBroker']
+}
+
+async function withHarness(fn: (h: Harness) => Promise<void>): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), 'in-process-canary-'))
+  dirs.push(dir)
+  const storage = new Store(dir)
+  await saveModelProfile(INERT_PROFILE, storage, { skipConnectionCheck: true })
+  const runtime = getAppRuntime({ dataDir: dir, store: storage })
+  const canary = runtime.canaryBroker
+  const broker = new RequestBroker({
+    storage,
+    canaryBroker: canary,
+    resolve: async () => [{ address: '127.0.0.1', family: 4 }],
+  })
+  const services = { broker, personaAuth: new PersonaAuthManager(), canaryBroker: canary }
+  const cell = (environment: InProcessExecutionSeamOptions['environment'] = 'local-lab') =>
+    createInProcessExecutionSeam({
+      storage,
+      repo: { kind: 'blackbox' },
+      services,
+      // A public project seeds an HTTPS origin; the cell sends nothing, only the listener lifecycle is observed.
+      target: environment === 'public' ? 'https://public-cell.example' : origin,
+      environment,
+      capabilityTier: 2,
+      goal: 'canary listener lifecycle cell',
+      personas: [
+        {
+          id: 'lifecycle_persona',
+          tenantId: 'tenant-one',
+          role: 'viewer',
+          privilegeTier: 'low',
+          authKind: 'bearer',
+          secret: `tok-${randomUUID()}`,
+        },
+      ],
+      budgetUsd: 1,
+      maxDurationMs: 10_000,
+      signal: new AbortController().signal,
+    })
+  try {
+    await fn({ cell, canary })
+  } finally {
+    await canary.stopListener()
+    await runtime.dispose()
+    storage.close()
+  }
+}
+
+const serverHandles = (): number =>
+  process.getActiveResourcesInfo().filter(r => r === 'TCPServerWrap').length
+
+function mintLive(cell: InProcessExecutionSeam): { token: string; value: string } {
+  const custody = cell.seam.swarmRuntime?.oobCustody
+  assert.ok(custody, 'seam exposes OOB custody')
+  assert.equal(custody.kind, 'bound')
+  return custody.mintOobCallback('live')
+}
+
+describe('createInProcessExecutionSeam canary listener lifecycle', () => {
+  it('local-lab: starts a loopback listener, records hits, and stops it at dispose without leaks', async () => {
+    await withHarness(async ({ cell, canary }) => {
+      assert.equal(canary.listenerInfo().running, false, 'no caller started the listener')
+      const handlesBefore = serverHandles()
+      const c = await cell()
+      const info = canary.listenerInfo()
+      assert.equal(info.running, true)
+      assert.equal(info.host, '127.0.0.1')
+      assert.equal(c.counters()['seam.in_process.canary_listener_owned'], 1)
+      const minted = mintLive(c)
+      assert.match(minted.value, /^http:\/\/127\.0\.0\.1:\d+\//, 'live loopback URL, not synthetic https')
+      assert.ok(minted.value.startsWith(`http://127.0.0.1:${info.port}/`))
+      const res = await fetch(minted.value)
+      const body = await res.text()
+      assert.equal(res.status, 200)
+      assert.equal(res.headers.get('content-length'), String(Buffer.byteLength(body)))
+      const check = canary.checkCanary(minted.token, { runId: c.run.id })
+      assert.ok(check.hits.length >= 1, 'callback hit recorded')
+      await c.dispose()
+      await c.dispose() // idempotent
+      assert.equal(canary.listenerInfo().running, false, 'seam-started listener stopped')
+      assert.equal(serverHandles(), handlesBefore, 'no leaked listener socket')
+      await assert.rejects(fetch(minted.value), 'closed listener refuses connections')
+    })
+  })
+
+  it('caller-started listener is reused and left running at dispose', async () => {
+    await withHarness(async ({ cell, canary }) => {
+      const started = await canary.startListener({ host: '127.0.0.1', port: 0 })
+      const c = await cell()
+      assert.equal(c.counters()['seam.in_process.canary_listener_external'], 1)
+      assert.equal(c.counters()['seam.in_process.canary_listener_owned'], undefined)
+      assert.ok(mintLive(c).value.startsWith(`http://127.0.0.1:${started.port}/`))
+      await c.dispose()
+      assert.equal(canary.listenerInfo().running, true, 'caller-owned listener untouched')
+      assert.equal(canary.listenerInfo().port, started.port)
+    })
+  })
+
+  it('concurrent local-lab cells share one listener until the last cell disposes', async () => {
+    await withHarness(async ({ cell, canary }) => {
+      const [a, b] = await Promise.all([cell(), cell()])
+      const port = canary.listenerInfo().port
+      assert.ok(mintLive(a).value.startsWith(`http://127.0.0.1:${port}/`))
+      assert.ok(mintLive(b).value.startsWith(`http://127.0.0.1:${port}/`))
+      await a.dispose()
+      assert.equal(canary.listenerInfo().running, true, 'still held by the second cell')
+      await b.dispose()
+      assert.equal(canary.listenerInfo().running, false)
+    })
+  })
+
+  it('public cell never starts the listener', async () => {
+    await withHarness(async ({ cell, canary }) => {
+      const c = await cell('public')
+      try {
+        assert.equal(canary.listenerInfo().running, false)
+        assert.equal(c.counters()['seam.in_process.canary_listener_owned'], undefined)
+      } finally {
+        await c.dispose()
+      }
+    })
+  })
+})
