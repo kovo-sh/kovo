@@ -3,7 +3,7 @@
  *  - R2-H-1: Method-override effective verb detection, structural classification, derived staging tag isolation.
  *  - H-3: Confirmed GraphQL endpoints, override denial, strict Content-Type, strict JSON reuse in judge.
  *  - H-4: Canonical headers digest in fingerprints/grouping, batch target-list hash binding, per-target audit trails.
- *  - R2-H-19: Truncated compressed HTTP/1.1 settlement + slot release, withAbort transport bound, batchLock owner TTL.
+ *  - R2-H-19: Truncated compressed HTTP/1.1 settlement + slot release, withAbort transport bound, exclusive burst quiesce.
  *  - C-1: RequestBroker.executeHttp2Exchange slot/circuit/audit/UA/proxy controls & hop-by-hop stripping in egressHttp2.
  *  - H-14: Broker wireCredentialProvenance (names & sources only, zero secret leakage).
  *  - H-2: EgressGateway global & per-tenant GlobalKillSwitch enforcement.
@@ -542,7 +542,7 @@ test('H-4: headers digest & multipartKind bind fingerprints/groups, and batch bi
 })
 
 // ============================================================================
-// 4. R2-H-19: Truncated gzip HTTP/1.1 settles & releases slot; batchLock TTL
+// 4. R2-H-19: Truncated gzip HTTP/1.1 settles & releases slot; exclusive burst quiesce
 // ============================================================================
 
 test('R2-H-19: truncated gzip HTTP/1.1 response settles cleanly and releases per-origin slot', async t => {
@@ -612,8 +612,8 @@ test('R2-H-19: truncated gzip HTTP/1.1 response settles cleanly and releases per
   })
 })
 
-test('R2-H-19: hung transport respects withAbort(deadline) and batchLock owner TTL prevents permanent cross-run wedge', async t => {
-  let fakeNow = 10_000
+test('R2-H-19: hung transport respects withAbort(deadline) and an overlapping batch queues behind the exclusive quiesce hold', async t => {
+  const fakeNow = 10_000
   // Every stalled-batch transport call parks its resolver here so the unblock step releases ALL of them
   // (keeping only the last one left the other call waiting out its 5s AbortSignal.timeout).
   const stalledResolvers: Array<() => void> = []
@@ -624,7 +624,6 @@ test('R2-H-19: hung transport respects withAbort(deadline) and batchLock owner T
 
   const broker = new RequestBroker({
     now: () => fakeNow,
-    batchLockTtlMs: 500,
     resolve: async () => [PUBLIC_ADDR],
     transport: async (_url, _addr, signal) => {
       callIndex += 1
@@ -657,8 +656,8 @@ test('R2-H-19: hung transport respects withAbort(deadline) and batchLock owner T
   )
   assert.equal(broker.getOriginInFlight(APP_ORIGIN), 0)
 
-  // 2. Batch lock held by stalled owner rejects overlap while active, expires after TTL,
-  //    and late release from stalled owner never clears a newer owner's lock.
+  // 2. A stalled batch holds the origin exclusively at the quiesce barrier: an overlapping batch waits FIFO
+  //    (never denied) and runs once the stalled owner releases; the hold never outlives its burst.
   const stalledPromise = broker.executeBatch(
     [
       { origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/b1' },
@@ -667,41 +666,28 @@ test('R2-H-19: hung transport respects withAbort(deadline) and batchLock owner T
     grant,
     AbortSignal.timeout(5_000),
   )
-  // The stalled owner holds the lock once its first request is parked inside the transport.
+  // The stalled owner holds the origin once its first request is parked inside the transport.
   // (Racing the batch itself: a batch that settles without ever stalling fails the assertion, never hangs.)
   await Promise.race([firstBatchCallStalled.promise, stalledPromise.then(() => {}, () => {})])
-  assert.equal(broker.isOriginBatchLocked(APP_ORIGIN), true)
+  assert.equal(broker.isOriginExclusivelyHeld(APP_ORIGIN), true)
 
-  await assert.rejects(
-    broker.executeBatch(
-      [
-        { origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/b3' },
-        { origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/b4' },
-      ],
-      grant,
-      AbortSignal.timeout(5_000),
-    ),
-    BrokerDenied,
-  )
-
-  // Advance clock past TTL -> lock expires automatically; new batch succeeds!
-  fakeNow += 600
-  assert.equal(broker.isOriginBatchLocked(APP_ORIGIN), false)
-  const freshRes = await broker.executeBatch(
+  const queued = broker.executeBatch(
     [
-      { origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/b5' },
-      { origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/b6' },
+      { origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/b3' },
+      { origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/b4' },
     ],
     grant,
     AbortSignal.timeout(5_000),
   )
+  await new Promise(resolve => setTimeout(resolve, 50))
+  assert.equal(callIndex, 3, 'the overlapping batch sends no byte while the stalled burst holds the origin')
+
+  releaseFirstBatch()
+  await stalledPromise
+  const freshRes = await queued
   assert.equal(freshRes.length, 2)
   assert.equal(freshRes[0]!.body, 'fast')
-
-  // Unblock stalled batch so it finishes cleanly
-  releaseFirstBatch()
-  await stalledPromise.catch(() => {})
-  assert.equal(broker.isOriginBatchLocked(APP_ORIGIN), false)
+  assert.equal(broker.isOriginExclusivelyHeld(APP_ORIGIN), false)
 })
 
 // ============================================================================

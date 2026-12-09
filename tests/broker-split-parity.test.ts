@@ -152,7 +152,7 @@ const PRE_SPLIT_PUBLIC_METHODS = [
   'inspectTls',
   'invalidateAndRemintPersonaSession',
   'isCircuitOpen',
-  'isOriginBatchLocked',
+  'isOriginExclusivelyHeld',
   'isRouteCircuitOpen',
   'probeWebsocket',
   'purgeRunState',

@@ -121,6 +121,17 @@ export interface BrokerHttpRequest {
   timeoutMs?: number
   /** Host-only in-process hook delivering pre-redaction response body & headers strictly for host capability sealing. Never exposed on BrokerExchangeResult. */
   onRawResponse?: (raw: { body: string; headers: Record<string, string> }) => void
+  /**
+   * C47-MWPI: caller-held origin quiesce lease (`origin-quiesce-barrier.ts`) the hop re-enters instead of opening its
+   * own, so a probe holding an `EXCLUSIVE_PROVE` window never self-deadlocks on its own hops. Absent = broker-owned lease.
+   */
+  quiesceLease?: BrokerQuiesceLease
+}
+
+/** Explicit (never `AsyncLocalStorage`) origin quiesce lease handle threaded through every hop of one probe. */
+export interface BrokerQuiesceLease {
+  readonly leaseToken: string
+  readonly workerId: string
 }
 
 /** Caller bounds for one persona re-auth (stale-generation dedup is the persona auth custody's generation check). */
@@ -393,6 +404,8 @@ export type BrokerLoadEventKind =
   | 'broker.origin_breaker_open'
   | 'broker.route_breaker_open'
   | 'broker.aggregate_cap_wait'
+  | 'broker.quiesce.race_exclusive_grants'
+  | 'broker.quiesce.ws_gated'
   | OriginBudgetEventKind
 
 export interface BrokerLoadEvent {
@@ -747,8 +760,6 @@ export type OriginHealth = {
   tokens: number
   lastRefill: number
   inFlight: number
-  /** R2-H-19: Owner-scoped batch/race lock with TTL so a stalled burst can never leak permanently. */
-  batchLock?: { owner: string; expiresAt: number } | undefined
   /** Adaptive rate cap after 429 pressure; recovers toward the configured cap on healthy responses. */
   adaptiveRps?: number | undefined
   retryAfterUntil?: number | undefined
