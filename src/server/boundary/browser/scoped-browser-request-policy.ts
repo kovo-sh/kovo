@@ -348,6 +348,12 @@ export function effectiveHarvestMode(
 /**
  * Single decision point for every intercepted browser request. Read-only GraphQL/RPC POSTs are
  * classified below Tier 3 (the broker remains the authoritative boundary for the wire request).
+ *
+ * Plaintext `http:` is admitted under the local-lab opt-in, or for an exact in-scope (`canRead`) origin on a
+ * loopback host: loopback bytes never leave the machine, so the plaintext-transport gate has nothing to protect,
+ * while origin scope (scheme + host + port) stays with `canRead` and the broker. Without this, a grant that
+ * explicitly approves `http://127.0.0.1:<port>` (hosted arena runtime, no process env opt-in) aborted its own
+ * document navigation with `ERR_BLOCKED_BY_CLIENT` (`invalid_protocol`).
  */
 export function classifyBrowserHttpRequest(input: {
   method: string
@@ -399,9 +405,11 @@ export function classifyBrowserHttpRequest(input: {
       reason: decision.allowed ? null : decision.code,
     }
   }
-  const protocolOk =
-    parsed.protocol === 'https:' || (input.allowLocalLab && parsed.protocol === 'http:')
   const inScope = input.canRead(parsed.origin)
+  const protocolOk =
+    parsed.protocol === 'https:' ||
+    (parsed.protocol === 'http:' &&
+      (input.allowLocalLab || (inScope && isLoopbackHost(parsed.hostname))))
   const readOnlyGraphql =
     method === 'POST' &&
     isReadOnlyProtocolPost({ url: parsed, headers: input.headers, body: input.body ?? null })
