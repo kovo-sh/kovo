@@ -75,6 +75,7 @@ import {
   type ProveCanaryMint,
   selectOwnerReadbacks,
   selectSettlementProbe,
+  strayMutationCanaryNote,
 } from './prove-tenant-choreography.ts'
 import {
   closeAndDrainScope,
@@ -1020,7 +1021,7 @@ export class CodingProveHost {
         : (adoptedVictimBinding(state.exchanges, state.bindings.adopted) ??
           observeVictimBaselineBinding(state.exchanges))
     if (!victimMint && !observed) {
-      const missing = missingVictimCanaryDiagnostic(state.canaries, state.exchanges)
+      const missing = missingVictimCanaryDiagnostic(state.canaries, state.exchanges, mode)
       return { confirmed: false, pathTemplate, failedStage: missing.reasonCode, ...missing }
     }
     const victimTenant = (victimMint ? victimMint.ownerTenant : observed?.ownerTenant) ?? null
@@ -1078,7 +1079,12 @@ export class CodingProveHost {
       transcript: state.exchanges.map(toTenancyExchange),
     })
 
-    return tenancyVerdictResult(verdict, probe.path, state.exchanges)
+    const result = tenancyVerdictResult(verdict, probe.path, state.exchanges)
+    const stray =
+      result.confirmed || mode === 'read' || mutationMint
+        ? ''
+        : strayMutationCanaryNote(state.canaries, state.exchanges, probe, victimTenant)
+    return stray ? { ...result, hint: `${result.hint ?? ''}${stray}` } : result
   }
 
   private async settleIntraTenantRbac(

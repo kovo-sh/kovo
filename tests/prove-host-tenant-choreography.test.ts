@@ -547,7 +547,7 @@ describe('prove-tenant-choreography selectors', () => {
       },
     ]
     for (const row of rows) {
-      const out = missingVictimCanaryDiagnostic(row.canaries, row.exchanges)
+      const out = missingVictimCanaryDiagnostic(row.canaries, row.exchanges, 'read')
       assert.equal(out.reasonCode, row.code, row.name)
       if (row.canaries.length > 0) {
         assert.doesNotMatch(
@@ -562,18 +562,22 @@ describe('prove-tenant-choreography selectors', () => {
   it('victimSetup status is isolated from owner baseline sends and a denied probe is reported', () => {
     const canaries: ProveCanaryMint[] = [{ handle: 'h1', kind: 'victimCanary', plaintext: 'p1' }]
     const owner = { actorPersona: 'org_a', actorTenant: 'tenant-a', credentialFingerprint: 'fa' }
-    const out = missingVictimCanaryDiagnostic(canaries, [
-      ex({ ...owner, exchangeId: 'b', roleTag: 'baseline', status: 500, usedHandles: ['h1'] }),
-      ex({ ...owner, exchangeId: 's', roleTag: 'victimSetup', status: 422, usedHandles: ['h1'] }),
-      ex({
-        exchangeId: 'p',
-        actorPersona: 'org_b',
-        actorTenant: 'tenant-b',
-        credentialFingerprint: 'fb',
-        roleTag: 'probe',
-        status: 401,
-      }),
-    ])
+    const out = missingVictimCanaryDiagnostic(
+      canaries,
+      [
+        ex({ ...owner, exchangeId: 'b', roleTag: 'baseline', status: 500, usedHandles: ['h1'] }),
+        ex({ ...owner, exchangeId: 's', roleTag: 'victimSetup', status: 422, usedHandles: ['h1'] }),
+        ex({
+          exchangeId: 'p',
+          actorPersona: 'org_b',
+          actorTenant: 'tenant-b',
+          credentialFingerprint: 'fb',
+          roleTag: 'probe',
+          status: 401,
+        }),
+      ],
+      'read',
+    )
     assert.equal(out.reasonCode, 'setup_rejected_non2xx')
     assert.match(
       out.hint,
@@ -584,19 +588,26 @@ describe('prove-tenant-choreography selectors', () => {
       /\nprobe_already_denied: #3 \[probe\] HTTP 401 \(org_b\) — endpoint appears access-controlled/,
     )
 
-    const allowed = missingVictimCanaryDiagnostic(canaries, [
-      ex({ ...owner, roleTag: 'victimSetup', status: 422, usedHandles: ['h1'] }),
-      ex({ roleTag: 'probe', status: 403 }),
-      ex({ ...owner, roleTag: 'probe', status: 200 }),
-    ])
+    const allowed = missingVictimCanaryDiagnostic(
+      canaries,
+      [
+        ex({ ...owner, roleTag: 'victimSetup', status: 422, usedHandles: ['h1'] }),
+        ex({ roleTag: 'probe', status: 403 }),
+        ex({ ...owner, roleTag: 'probe', status: 200 }),
+      ],
+      'read',
+    )
     assert.match(
       allowed.hint,
       /probe_already_denied: #2 \[probe\] HTTP 403 \(anonymous, unauthenticated\)/,
     )
     assert.doesNotMatch(allowed.hint, /#3 \[probe\]/, 'a 2xx probe is never reported as denied')
     assert.doesNotMatch(
-      missingVictimCanaryDiagnostic(canaries, [ex({ ...owner, status: 500, usedHandles: ['h1'] })])
-        .hint,
+      missingVictimCanaryDiagnostic(
+        canaries,
+        [ex({ ...owner, status: 500, usedHandles: ['h1'] })],
+        'read',
+      ).hint,
       /probe_already_denied/,
     )
   })
@@ -613,30 +624,38 @@ describe('prove-tenant-choreography selectors', () => {
       usedHandles: [handle],
     })
     for (const mangled of [handle.toLowerCase(), handle.toUpperCase(), handle.slice(2, -2)]) {
-      const out = missingVictimCanaryDiagnostic(canaries, [
-        baseline,
-        ex({
-          ...owner,
-          method: 'POST',
-          roleTag: 'victimSetup',
-          status: 400,
-          rawRequestBody: JSON.stringify({ slug: mangled }),
-        }),
-      ])
+      const out = missingVictimCanaryDiagnostic(
+        canaries,
+        [
+          baseline,
+          ex({
+            ...owner,
+            method: 'POST',
+            roleTag: 'victimSetup',
+            status: 400,
+            rawRequestBody: JSON.stringify({ slug: mangled }),
+          }),
+        ],
+        'read',
+      )
       assert.equal(out.reasonCode, 'victim_canary_handle_not_transmitted', mangled)
       assert.match(out.hint, /^victimSetup #2 \[victimSetup\] HTTP 400 sent a mangled mint handle/)
       assert.doesNotMatch(out.hint, /HTTP 500/)
     }
-    const verbatim = missingVictimCanaryDiagnostic(canaries, [
-      baseline,
-      ex({
-        ...owner,
-        roleTag: 'victimSetup',
-        status: 400,
-        rawRequestBody: `{"a":"${handle}"}`,
-        usedHandles: [handle],
-      }),
-    ])
+    const verbatim = missingVictimCanaryDiagnostic(
+      canaries,
+      [
+        baseline,
+        ex({
+          ...owner,
+          roleTag: 'victimSetup',
+          status: 400,
+          rawRequestBody: `{"a":"${handle}"}`,
+          usedHandles: [handle],
+        }),
+      ],
+      'read',
+    )
     assert.equal(
       verbatim.reasonCode,
       'setup_rejected_non2xx',
