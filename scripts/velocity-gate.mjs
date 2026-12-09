@@ -171,7 +171,9 @@ export function computeVelocity(opts = {}) {
 
   const merges = mergeSamples(mergeDir, since)
   const elapsed = merges.map(s => s.elapsedSec)
-  const decided = merges.filter(s => s.status === MERGE_STATUS.PASS || BOUNCE_STATUSES.includes(s.status))
+  const decided = merges.filter(
+    s => s.status === MERGE_STATUS.PASS || BOUNCE_STATUSES.includes(s.status),
+  )
   const bounces = decided.filter(s => BOUNCE_STATUSES.includes(s.status)).length
 
   let lockMin = 0

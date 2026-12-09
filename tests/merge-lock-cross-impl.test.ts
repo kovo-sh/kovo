@@ -44,7 +44,10 @@ function lockPath(t: TestContext): string {
 async function startHolder(t: TestContext, command: string, args: string[], ready: string) {
   const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'] })
   const closed = once(child, 'close')
-  t.after(async () => { child.kill(); await closed })
+  t.after(async () => {
+    child.kill()
+    await closed
+  })
   const lines = createInterface({ input: child.stdout })
   const [line] = await once(lines, 'line', { signal: AbortSignal.timeout(3000) })
   assert.equal(line, ready)
@@ -57,49 +60,72 @@ async function startHolder(t: TestContext, command: string, args: string[], read
   }
 }
 
-test('Bash waits on a live JS lock, including aged pretty-printed owner JSON', { timeout: 5000 }, async t => {
-  const path = lockPath(t)
-  const nodeHolder = `
+test(
+  'Bash waits on a live JS lock, including aged pretty-printed owner JSON',
+  { timeout: 5000 },
+  async t => {
+    const path = lockPath(t)
+    const nodeHolder = `
     import { withMergeLock } from ${JSON.stringify(lockModule)}
     await withMergeLock(process.argv[1], async () => {
       console.log('owned')
       for await (const chunk of process.stdin) { /* wait for EOF */ }
     })
   `
-  const holder = await startHolder(t, process.execPath, ['--input-type=module', '-e', nodeHolder, path], 'owned')
-  const ownerFile = join(path, 'owner.json')
-  const owner = JSON.parse(readFileSync(ownerFile, 'utf8'))
-  assert.equal(owner.pid, holder.pid)
-  const pretty = JSON.stringify(owner, null, 2)
-  writeFileSync(ownerFile, pretty)
-  const old = new Date(0)
-  utimesSync(path, old, old)
-  const contend = () => spawnSync('bash', ['-c', lockScript, 'bash-contender', path, 'once'], {
-    encoding: 'utf8', timeout: 3000,
-  })
-  const blocked = contend()
-  assert.equal(blocked.status, 1, blocked.stderr)
-  assert.equal(blocked.stdout, '')
-  assert.match(blocked.stderr, new RegExp(`waiting for merge lock.*held by pid ${owner.pid}`))
-  assert.equal(readFileSync(ownerFile, 'utf8'), pretty)
-  await holder.release()
-  const acquired = contend()
-  assert.equal(acquired.status, 0, acquired.stderr)
-  assert.equal(acquired.stdout.trim(), 'owned')
-  assert.equal(existsSync(path), false)
-})
+    const holder = await startHolder(
+      t,
+      process.execPath,
+      ['--input-type=module', '-e', nodeHolder, path],
+      'owned',
+    )
+    const ownerFile = join(path, 'owner.json')
+    const owner = JSON.parse(readFileSync(ownerFile, 'utf8'))
+    assert.equal(owner.pid, holder.pid)
+    const pretty = JSON.stringify(owner, null, 2)
+    writeFileSync(ownerFile, pretty)
+    const old = new Date(0)
+    utimesSync(path, old, old)
+    const contend = () =>
+      spawnSync('bash', ['-c', lockScript, 'bash-contender', path, 'once'], {
+        encoding: 'utf8',
+        timeout: 3000,
+      })
+    const blocked = contend()
+    assert.equal(blocked.status, 1, blocked.stderr)
+    assert.equal(blocked.stdout, '')
+    assert.match(blocked.stderr, new RegExp(`waiting for merge lock.*held by pid ${owner.pid}`))
+    assert.equal(readFileSync(ownerFile, 'utf8'), pretty)
+    await holder.release()
+    const acquired = contend()
+    assert.equal(acquired.status, 0, acquired.stderr)
+    assert.equal(acquired.stdout.trim(), 'owned')
+    assert.equal(existsSync(path), false)
+  },
+)
 
 test('JS waits on a live Bash lock and acquires it after release', { timeout: 5000 }, async t => {
   const path = lockPath(t)
-  const holder = await startHolder(t, 'bash', ['-c', lockScript, 'bash-holder', path, 'hold'], 'owned')
+  const holder = await startHolder(
+    t,
+    'bash',
+    ['-c', lockScript, 'bash-holder', path, 'hold'],
+    'owned',
+  )
   const ownerFile = join(path, 'owner.json')
   const owner = readFileSync(ownerFile, 'utf8')
   assert.equal(JSON.parse(owner).pid, holder.pid)
-  await assert.rejects(withMergeLock(path, () => assert.fail('entered while Bash held the lock'), {
-    timeoutMs: 1000, pollMs: 20,
-  }), /still held after 1s/)
+  await assert.rejects(
+    withMergeLock(path, () => assert.fail('entered while Bash held the lock'), {
+      timeoutMs: 1000,
+      pollMs: 20,
+    }),
+    /still held after 1s/,
+  )
   assert.equal(readFileSync(ownerFile, 'utf8'), owner)
   await holder.release()
-  assert.equal(await withMergeLock(path, () => JSON.parse(readFileSync(ownerFile, 'utf8')).pid), process.pid)
+  assert.equal(
+    await withMergeLock(path, () => JSON.parse(readFileSync(ownerFile, 'utf8')).pid),
+    process.pid,
+  )
   assert.equal(existsSync(path), false)
 })

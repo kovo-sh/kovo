@@ -130,7 +130,9 @@ export function defaultExecMergeBatch({ repo, branches, base, spawnFn = spawn })
       const parsed = parseMergeBatchResultV1(Buffer.concat(out).toString('utf8'))
       if (parsed.ok) return done(parsed.value)
       const tail = err.trim().split('\n').slice(-2).join(' | ').slice(0, 240)
-      done({ error: `merge-batch exited ${code} without a valid summary (${parsed.reason})${tail ? `: ${tail}` : ''}` })
+      done({
+        error: `merge-batch exited ${code} without a valid summary (${parsed.reason})${tail ? `: ${tail}` : ''}`,
+      })
     })
   })
 }

@@ -187,33 +187,57 @@ export function parseMergeBatchResultV1(raw: unknown): ContractResult<MergeBatch
   }
   if (!Array.isArray(r.results)) return reject('results')
   if ('opusFindings' in r && !Array.isArray(r.opusFindings)) return reject('opusFindings')
-  if (typeof r.baseSha !== 'string' && !(r.baseSha === undefined && isRecord(r.queue) && r.queue.dequeued === 0))
+  if (
+    typeof r.baseSha !== 'string' &&
+    !(r.baseSha === undefined && isRecord(r.queue) && r.queue.dequeued === 0)
+  )
     return reject('baseSha')
   const seen = new Set<string>()
   const results: MergeBatchRowV1[] = []
   for (const [index, row] of r.results.entries()) {
-    if (!isRecord(row) || typeof row.branch !== 'string' || row.branch === '' || seen.has(row.branch))
+    if (
+      !isRecord(row) ||
+      typeof row.branch !== 'string' ||
+      row.branch === '' ||
+      seen.has(row.branch)
+    )
       return reject(`results[${index}].branch`)
-    if (!isMergeStatus(row.status) || !BATCH_STATUSES.includes(row.status)) return reject(`results[${index}].status`)
-    if (typeof row.sha !== 'string' || ('elapsedMs' in row && !isCount(row.elapsedMs)) ||
-        ('note' in row && typeof row.note !== 'string') || ('logPath' in row && typeof row.logPath !== 'string'))
+    if (!isMergeStatus(row.status) || !BATCH_STATUSES.includes(row.status))
+      return reject(`results[${index}].status`)
+    if (
+      typeof row.sha !== 'string' ||
+      ('elapsedMs' in row && !isCount(row.elapsedMs)) ||
+      ('note' in row && typeof row.note !== 'string') ||
+      ('logPath' in row && typeof row.logPath !== 'string')
+    )
       return reject(`results[${index}].fields`)
     seen.add(row.branch)
     results.push({ ...row, branch: row.branch, status: row.status, sha: row.sha })
   }
-  const merged = results.filter(row => row.status === MERGE_STATUS.MERGED || row.status === MERGE_STATUS.WOULD_MERGE)
+  const merged = results.filter(
+    row => row.status === MERGE_STATUS.MERGED || row.status === MERGE_STATUS.WOULD_MERGE,
+  )
   const failed = results.filter(row => row.status === MERGE_STATUS.GATE_FAILED)
   const { merged: mergedBranches, failed: failedBranches } = r
-  if ('merged' in r && (!isStringArray(mergedBranches) || mergedBranches.length !== merged.length ||
-      merged.some((row, i) => row.branch !== mergedBranches[i])))
+  if (
+    'merged' in r &&
+    (!isStringArray(mergedBranches) ||
+      mergedBranches.length !== merged.length ||
+      merged.some((row, i) => row.branch !== mergedBranches[i]))
+  )
     return reject('merged')
-  if ('failed' in r && (!isStringArray(failedBranches) || failedBranches.length !== failed.length ||
-      failed.some((row, i) => row.branch !== failedBranches[i])))
+  if (
+    'failed' in r &&
+    (!isStringArray(failedBranches) ||
+      failedBranches.length !== failed.length ||
+      failed.some((row, i) => row.branch !== failedBranches[i]))
+  )
     return reject('failed')
   const value: MergeBatchResultV1 = { ...r, results, base: r.base }
   if ('queue' in r) {
     const queue = r.queue
-    if (!isRecord(queue) || queue.dequeued !== results.length || !isCount(queue.dequeued)) return reject('queue.dequeued')
+    if (!isRecord(queue) || queue.dequeued !== results.length || !isCount(queue.dequeued))
+      return reject('queue.dequeued')
     const settled = queue.settled
     if (queue.dequeued === 0) {
       if (settled !== null) return reject('queue.settled')

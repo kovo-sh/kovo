@@ -43,7 +43,13 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseMergeBatchResultV1 } from './harness-contracts.mts'
-import { isMergeStatus, LANDED_STATUSES, MERGE_STATUS, NEUTRAL_STATUSES, RETRY_STATUSES } from './merge-status.mts'
+import {
+  isMergeStatus,
+  LANDED_STATUSES,
+  MERGE_STATUS,
+  NEUTRAL_STATUSES,
+  RETRY_STATUSES,
+} from './merge-status.mts'
 
 const SCRIPT_DIR = dirname(dirname(fileURLToPath(import.meta.url)))
 export const QUEUE_SCHEMA = 'kovo.merge-train-queue/v1'
@@ -290,7 +296,9 @@ export function applyBatchResults(claimed, results, { file = queuePath() } = {})
     const out = { landed: [], requeued: [], failed: [], stale: [] }
     for (const c of claimed) {
       const row = byBranch.get(c.branch)
-      const r = isMergeStatus(row?.status) ? row : { status: MERGE_STATUS.UNRESOLVED, note: 'no valid merge-batch verdict' }
+      const r = isMergeStatus(row?.status)
+        ? row
+        : { status: MERGE_STATUS.UNRESOLVED, note: 'no valid merge-batch verdict' }
       const cur = q.entries.find(x => x.branch === c.branch)
       const attempts = cur ? cur.attempts || 0 : 0
       const [patch, bucket] = verdictPatch(r, attempts)

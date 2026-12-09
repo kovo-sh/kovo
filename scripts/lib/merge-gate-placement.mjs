@@ -152,10 +152,14 @@ export function startLeaseHeartbeat(leaseId, opts = {}) {
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   if (process.argv[2] !== 'pick-fields') {
-    process.stderr.write('usage: node scripts/lib/merge-gate-placement.mjs pick-fields < pick-output\n')
+    process.stderr.write(
+      'usage: node scripts/lib/merge-gate-placement.mjs pick-fields < pick-output\n',
+    )
     process.exitCode = 2
   } else {
     const d = parsePickDecision(readFileSync(0, 'utf8'))
-    process.stdout.write([d.action, d.leaseId, d.host, d.reason || 'unknown', bestPlacement(d)].join('\x1f'))
+    process.stdout.write(
+      [d.action, d.leaseId, d.host, d.reason || 'unknown', bestPlacement(d)].join('\x1f'),
+    )
   }
 }
