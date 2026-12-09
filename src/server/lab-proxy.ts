@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseComposeDocument } from './compose-parse.ts'
+import { dockerEnv as workerDockerEnv } from './runtime/sandbox/worker-backend.ts'
 import { MAX_SERVICE_COUNT } from './core/compose/compose-parse-limits.ts'
 import type { ComposeHealthcheckSpec, ParsedComposeDocument } from './compose-parse.ts'
 import { choosePrimaryService, validateComposeServiceSource } from './runtime/lab/lab-proxy-compose.ts'
@@ -498,20 +499,13 @@ export function resolveLabStackServices(params: {
   return { services, primaryService, sidecarServices }
 }
 
-function dockerHost(): string {
-  const host = process.env.DOCKER_HOST || 'unix:///var/run/docker.sock'
-  if (!/^unix:\/\/\/[^/?#\r\n][^?#\r\n]*$/.test(host)) {
+/** Shared worker Docker env (`DOCKER_HOST`, else the active CLI context; HOME/DOCKER_CONFIG kept), Unix socket only. */
+function dockerEnv(): NodeJS.ProcessEnv {
+  const env = workerDockerEnv()
+  if (!/^unix:\/\/\/[^/?#\r\n][^?#\r\n]*$/.test(env.DOCKER_HOST ?? '')) {
     throw new Error('Kovo LabRunner requires a local Docker Unix socket.')
   }
-  return host
-}
-
-function dockerEnv() {
-  return {
-    PATH: process.env.PATH,
-    DOCKER_HOST: dockerHost(),
-    XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
-  }
+  return env
 }
 
 export function runDocker(args: string[], signal?: AbortSignal): Promise<string> {

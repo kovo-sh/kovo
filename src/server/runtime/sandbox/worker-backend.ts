@@ -5,7 +5,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { chmodSync, chownSync, existsSync, lstatSync, mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs'
+import { chownSync, existsSync, lstatSync, mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
@@ -17,7 +17,8 @@ import { VERIFY_ROOT_CONTAINER_DIR } from './run-container-pool.ts'
 import { VERIFY_RPC_CONTEXT_NAME, VERIFY_RPC_SOCKET_NAME, VERIFY_RPC_TOKEN_NAME } from '../../core/ports/runtime-and-boundary.ts'
 import { prepareVerifyScript } from '../../core/ports/runtime-execution-ports.ts'
 import * as sandboxDocker from './worker-backend-docker.ts'
-import { clamp, formatWorkerFailure, isContainerUid10001 } from './worker-backend-docker.ts'
+import { applyWorkerGroupMode, clamp, formatWorkerFailure, isContainerUid10001 } from './worker-backend-docker.ts'
+import { cachedDaemonCpuCount, capWorkerCpus, resolveWorkerDockerHost, workerDockerCliEnv } from './worker-backend-portability.ts'
 import {
   hasWorkerScratchMount, prepareReposMount as stageReposMount, resolveReposMountArgs,
   resolveRpcMountArgs, resolveScratchMountArgs, type WorkerScratchMountOptions,
@@ -235,10 +236,9 @@ export function computeDockerVerifyHardwareCap(input: {
 } = {}): number {
   return sandboxDocker.computeDockerVerifyHardwareCap({ ...input, env: input.env ?? process.env })
 }
-export function dockerHost(env: NodeJS.ProcessEnv = process.env): string { return sandboxDocker.dockerHost(env) }
-export function dockerEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  return { PATH: env.PATH, DOCKER_HOST: dockerHost(env), XDG_RUNTIME_DIR: env.XDG_RUNTIME_DIR }
-}
+/** Validated endpoint: `DOCKER_HOST`, else the active Docker CLI context (Desktop/Colima/rootless), else the default socket. */
+export function dockerHost(env: NodeJS.ProcessEnv = process.env): string { return resolveWorkerDockerHost(env) }
+export function dockerEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv { return workerDockerCliEnv(env, dockerHost(env)) }
 export function resolveDoodScratchConfig(env: NodeJS.ProcessEnv = process.env): DoodScratchConfig | null {
   return sandboxDocker.resolveDoodScratchConfig(env)
 }
@@ -281,17 +281,18 @@ function makeOneShotIpcDir(sessionId?: string, env: NodeJS.ProcessEnv = process.
   const hostUid = typeof process.getuid === 'function' ? process.getuid() : -1
   const ownerOnly = isContainerUid10001() || hostUid === 0
   const ipcMode = ownerOnly ? 0o700 : 0o770
+  const sharedGid = resolveWorkerSharedGid(env)
   const dood = resolveDoodScratchConfig(env)
   if (dood) {
     const sid = sessionId ?? `ipc-${randomUUID()}`
     const ipcDir = prepareSessionScratchDir(sid, 'ipc', env)
-    chmodSync(ipcDir, ipcMode)
+    applyWorkerGroupMode(ipcDir, ipcMode, sharedGid)
     if (hostUid === 0) { try { chownSync(ipcDir, 10001, 10001) } catch { /* non-fatal */ } }
     return { ipcDir, cleanupDir: ipcDir }
   }
   const base = existsSync('/dev/shm') ? '/dev/shm' : tmpdir()
   const dir = mkdtempSync(join(base, 'kovo-ipc-'))
-  chmodSync(dir, ipcMode)
+  applyWorkerGroupMode(dir, ipcMode, sharedGid)
   if (hostUid === 0) { try { chownSync(dir, 10001, 10001) } catch { /* non-fatal */ } }
   return { ipcDir: dir, cleanupDir: dir }
 }
@@ -392,7 +393,7 @@ export function prepareReposMount(
  * `context.json`, `verify.sock`) are traversable/accessible by non-root container UID `10001`
  * even when created under a restrictive host `umask 0077`.
  */
-export function ensureRpcMountReadable(rpcDir: string): string {
+export function ensureRpcMountReadable(rpcDir: string, sharedGid: number | null = resolveWorkerSharedGid()): string {
   if (/[\0,\r\n]/.test(rpcDir)) throw new Error('Invalid verification RPC mount path.')
   if (!existsSync(rpcDir)) throw new Error('Verification RPC mount path does not exist.')
   const st = statSync(rpcDir)
@@ -405,14 +406,14 @@ export function ensureRpcMountReadable(rpcDir: string): string {
   const dirMode = ownerOnly ? 0o700 : 0o750
   const fileMode = ownerOnly ? 0o600 : 0o640
   const sockMode = ownerOnly ? 0o600 : 0o660
-  chmodSync(resolved, dirMode)
+  applyWorkerGroupMode(resolved, dirMode, sharedGid)
   if (hostUid === 0) { try { chownSync(resolved, 10001, 10001) } catch { /* non-fatal */ } }
   for (const name of [VERIFY_RPC_TOKEN_NAME, VERIFY_RPC_CONTEXT_NAME]) {
     const filePath = join(resolved, name)
     if (!existsSync(filePath)) continue
     const fileStat = lstatSync(filePath)
     if (fileStat.isFile()) {
-      chmodSync(filePath, fileMode)
+      applyWorkerGroupMode(filePath, fileMode, sharedGid)
       if (hostUid === 0) { try { chownSync(filePath, 10001, 10001) } catch { /* non-fatal */ } }
     }
   }
@@ -420,7 +421,7 @@ export function ensureRpcMountReadable(rpcDir: string): string {
   if (existsSync(socketPath)) {
     const sockStat = lstatSync(socketPath)
     if (sockStat.isSocket() || sockStat.isFile()) {
-      chmodSync(socketPath, sockMode)
+      applyWorkerGroupMode(socketPath, sockMode, sharedGid)
       if (hostUid === 0) { try { chownSync(socketPath, 10001, 10001) } catch { /* non-fatal */ } }
     }
   }
@@ -435,7 +436,7 @@ export function workerContainerCreateArgs(input: ContainerArgsInput & { options?
   // Default 1536m RAM, 2.0 CPU, 256 PIDs (ceiling: 4096m / 4.0 / 384)
   const options = input.options
   const memoryMb = Math.round(clamp(options?.memoryMb, 1536, 512, 4096))
-  const cpus = Number(clamp(options?.cpus, 2.0, 0.5, 4.0).toFixed(2))
+  const cpus = capWorkerCpus(clamp(options?.cpus, 2.0, 0.5, 4.0), cachedDaemonCpuCount(workerHost.env))
   const pidsLimit = Math.round(clamp(options?.pidsLimit, 256, 64, 384))
   const tmpfsMb = Math.round(clamp(options?.tmpfsMb, 128, 64, 512))
   const ownerPidNs = input.ownerPidNs !== undefined ? input.ownerPidNs : currentPidNamespace()
@@ -456,7 +457,7 @@ export function workerContainerCreateArgs(input: ContainerArgsInput & { options?
     '--memory', `${memoryMb}m`, '--memory-swap', `${memoryMb}m`,
     '--tmpfs', `/tmp:rw,nosuid,nodev,noexec,size=${tmpfsMb}m,mode=1777`,
     ...resolveReposMountArgs(options?.reposDir, input.env ?? process.env),
-    ...(options?.rpcMountDir ? resolveRpcMountArgs(ensureRpcMountReadable(options.rpcMountDir), input.env ?? process.env) : []),
+    ...(options?.rpcMountDir ? resolveRpcMountArgs(ensureRpcMountReadable(options.rpcMountDir, sharedGid), input.env ?? process.env) : []),
     ...(input.verifyRootHostDir ? ['--mount', resolveDoodMountArg(realpathSync(input.verifyRootHostDir), `${VERIFY_ROOT_CONTAINER_DIR}/rpc`, { readonly: true, env: input.env })] : []),
     ...(input.ptcHostDir && !options?.rpcMountDir && !input.verifyRootHostDir ? ['--mount', resolveDoodMountArg(realpathSync(input.ptcHostDir), PTC_CONTAINER_DIR, { readonly: true, env: input.env })] : []),
     ...(input.ipcDir
@@ -640,7 +641,11 @@ export class LinuxWorkerBackend extends WorkerSessionBackend implements WorkerBa
         'container', 'ls', '--all', '--no-trunc',
         '--filter', 'status=created', '--filter', 'status=exited', '--filter', 'status=dead',
         '--format',
-        `{{.ID}}\t{{.Names}}\t{{.Label "${createdAtNamespace}"}}\t{{.CreatedAt}}\t{{.Label "${WORKER_OWNER_PID_LABEL}"}}\t{{.Label "${WORKER_POOL_INSTANCE_LABEL}"}}\t{{.Label "${WORKER_OWNER_PID_NS_LABEL}"}}\t{{.Label "${WORKER_OWNER_START_TIME_LABEL}"}}\t{{.Label "${sessionNamespace}"}}`,
+        [
+          '{{.ID}}', '{{.Names}}', `{{.Label "${createdAtNamespace}"}}`, '{{.CreatedAt}}', `{{.Label "${WORKER_OWNER_PID_LABEL}"}}`,
+          `{{.Label "${WORKER_POOL_INSTANCE_LABEL}"}}`, `{{.Label "${WORKER_OWNER_PID_NS_LABEL}"}}`,
+          `{{.Label "${WORKER_OWNER_START_TIME_LABEL}"}}`, `{{.Label "${sessionNamespace}"}}`, '{{.State}}',
+        ].join('\t'),
       ], signal)
     } catch {
       return
@@ -649,13 +654,19 @@ export class LinuxWorkerBackend extends WorkerSessionBackend implements WorkerBa
     const stale: string[] = []
     for (const row of rows.trim().split('\n')) {
       if (!row) continue
-      const [id, name, createdLabel, createdAt, ownerPidLabel, _poolInst, ownerPidNs, ownerStartTime, session] = row.split('\t')
-      if (!/^[a-f0-9]{64}$/.test(id) || !workerName.test(name)) continue
-      // Never reap a container this process created: pool-parked idle containers sit in `created`
+      const [id, name, createdLabel, createdAt, ownerPidLabel, _poolInst, ownerPidNs, ownerStartTime, session, state] = row.split('\t')
+      if (!id || !name || !/^[a-f0-9]{64}$/.test(id) || !workerName.test(name)) continue
+      // Never reap a container this process still tracks: pool-parked idle containers sit in `created`
       // or `exited` state between assignments and are removed by the pool, not by the stale sweep.
-      if (this.activeContainers.has(name) || liveContainers.has(name) || session === processSessionId) continue
+      if (this.activeContainers.has(name) || liveContainers.has(name)) continue
       const stamped = Number(createdLabel)
       const age = Number.isFinite(stamped) && stamped > 0 ? now - stamped : now - Date.parse(createdAt)
+      if (session === processSessionId) {
+        // Own-session orphan: an aborted/timed-out `create` the daemon completed after the name left both
+        // ledgers. Only never-started (`created`) containers past the grace threshold qualify.
+        if (state === 'created' && Number.isFinite(age) && age >= this.staleCreatedMs) stale.push(id)
+        continue
+      }
       const ownerPid = parseOwnerPid(ownerPidLabel)
       if (ownerPid !== null) {
         const liveness = classifyOwnerLiveness(
