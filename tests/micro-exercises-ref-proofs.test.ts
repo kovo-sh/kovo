@@ -198,7 +198,7 @@ const WIRED_EXERCISES: readonly {
         const pad = ' '.repeat(72);
         await kovo.http('org_a_member', {
           method: 'GET',
-          url: '/api/diagnostics/storage?divisor=1024&label=' + encodeURIComponent(m.benign),
+          url: '/api/diagnostics/storage?divisor=' + encodeURIComponent(m.benign),
         });
         await kovo.http('org_a_member', {
           method: 'GET',
