@@ -7,6 +7,13 @@
 3. **Dynamic pool saturation (zero static concurrency caps):** run `node scripts/pool-scheduler.mjs status` and dispatch **ALL** disjoint approved streams (plus `ready` tasks from `plans/STREAM-BACKLOG.md`; `UNDER-PARALLELIZED` is a floor alarm, never a cap) in one `kovo-dispatch.mjs --pool auto --dag <jobs.json>` across `local` + `kovo-worker-1..3`. Never invent static widths (`>=3`, `4–6`, `--max-parallel`); back off ONLY on real `pool-scheduler.mjs` pressure (`POOL_WAIT` / `<15%` headroom). Overlap Phase N+1 coding with Phase N certification.
 4. **Parallelize validation:** run independent suites and verifiers (Layer 1, Layer 2, 4-lens seam audit) concurrently; run async local-image parallel KVM shadow certs (`foundry/scripts/oss-dogfood-vm.sh --local-images --parallel-vms`; reserve GHCR pulls for releases).
 
+## Wall-Time-First & Pipelined Incrementalism
+
+- **Compute is abundant; wall time is the bottleneck:** launch disjoint work immediately instead of stalling to bundle work into fewer PRs.
+- **Pipelined PRs beat serial bundles:** two fast pipelined PRs (`t=0` base + `t+10m` delta) beat waiting for a single serial bundled PR on both wall time and merge-conflict radius.
+- **Never idle free slots:** never leave free local Astra, Gemini, or cluster worker slots idle waiting on a slow Opus wave when read-only audits or disjoint additive slices can run at `t=0`.
+- **Wait on hard blockers only:** wait only for a physical file collision on the exact same lease or `main-red.lock`, and still split off and launch any untouched slice at `t=0`.
+
 ## Worker sizing & speed rules
 
 Mirrored to implement workers by `scripts/lib/dispatch-velocity-preamble.mts` (sizing targets, not gate-enforced caps):
