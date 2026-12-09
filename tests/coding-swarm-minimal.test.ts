@@ -1037,7 +1037,7 @@ describe('runMinimalCodingWorker', () => {
     assert.ok(!bare.includes(CODING_SWARM_PROOF_API_PREAMBLE))
   })
 
-  it('answers retired kovo-http / kovo-prove with an exit=127 tombstone naming kovo-run', async () => {
+  it('routes retired commands through the ordinary shell handler', async () => {
     const llm = mockLlm(c =>
       c.idx === 0
         ? resp('legacy', [
@@ -1049,14 +1049,11 @@ describe('runMinimalCodingWorker', () => {
     const f = fakeRuntime(llm.port)
     await runMinimalCodingWorker(baseOpts(llm.port, f))
     const [http, prove] = firstTurnTools(llm.calls, 2)
-    assert.ok(http!.startsWith("exit=127\nbash: kovo-http was retired; use kovo-run <<'EOF'"), http)
-    assert.ok(
-      prove!.startsWith('exit=127\nbash: kovo-prove was retired; use kovo-run --prove'),
-      prove,
-    )
-    assert.equal(f.sends.length, 0, 'a tombstone never reaches the broker')
+    assert.match(http!, /^exit=127\nbash: 'kovo-http' unavailable without a workspace sandbox/)
+    assert.match(prove!, /^exit=127\nbash: 'kovo-prove' unavailable without a workspace sandbox/)
+    assert.equal(f.sends.length, 0)
     assert.equal(f.proves.length + f.proofScripts.length + f.exploreScripts.length, 0)
-    assert.equal(f.counters.get('coding_swarm_minimal.tool.retired_builtin'), 2)
+    assert.equal(f.counters.get('coding_swarm_minimal.tool.read_only'), 2)
   })
 
   it('explores via heredoc into the run ledger, renders an [r<N>] table, and proves --from r<N>', async () => {

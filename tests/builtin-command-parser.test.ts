@@ -1,6 +1,6 @@
 /**
  * C40-W0-D: coding swarm `bash` host-builtin parser — heredoc extraction before argv splitting, fail-closed refusal of
- * piped / chained host builtins, and conflicting heredoc + `stdin`.
+ * unsafe pipes and chained host builtins, and conflicting heredoc + `stdin`.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -68,9 +68,9 @@ describe('heredoc extraction', () => {
   })
 })
 
-describe('piped / chained host builtins are refused (exit 2)', () => {
+describe('unsafe builtin pipes and chaining are refused (exit 2)', () => {
   const cases = [
-    'kovo-run --prove tenancy | jq .',
+    'kovo-run --prove tenancy | jq . | rg foo',
     'cd /repos && kovo-run',
     'kovo-run || true',
     'kovo-board fact x; ls',
@@ -78,7 +78,7 @@ describe('piped / chained host builtins are refused (exit 2)', () => {
     'kovo-run --prove x\nkovo-run --prove y',
     "kovo-run <<'EOF' | tee out.txt\nconsole.log(1)\nEOF",
     "kovo-run <<'EOF'\nconsole.log(1)\nEOF\nkovo-board fact done",
-    'echo hi | kovo-http GET /api',
+    'echo hi | kovo-run',
   ]
   for (const cmd of cases) {
     it(JSON.stringify(cmd), () => {
@@ -92,10 +92,10 @@ describe('piped / chained host builtins are refused (exit 2)', () => {
     })
   }
 
-  it('operators inside quotes and redirections like 2>&1 are not chaining', () => {
-    const p = parseCodingSwarmCommand('kovo-run --hypothesis "a | b && c; d" 2>&1', undefined)
+  it('operators inside quotes are treated as literal arguments', () => {
+    const p = parseCodingSwarmCommand('kovo-run --hypothesis "a | b && c; d"', undefined)
     assert.equal(p.kind, 'builtin')
-    if (p.kind === 'builtin') assert.deepEqual(p.argv, ['--hypothesis', 'a | b && c; d', '2>&1'])
+    if (p.kind === 'builtin') assert.deepEqual(p.argv, ['--hypothesis', 'a | b && c; d'])
   })
 
   it('operators inside a heredoc body are not chaining', () => {
@@ -159,9 +159,20 @@ describe('plain parsing', () => {
     })
   })
 
-  it('historical kovo-prove still parses as a builtin', () => {
-    const p = parseCodingSwarmCommand('kovo-prove tenancy_canary --ref ex_1', undefined)
-    assert.equal(p.kind === 'builtin' && p.builtin, 'kovo-prove')
+  it('recognizes retired commands in transcripts and routes them to the shell during execution', () => {
+    for (const command of ['kovo-http', 'kovo-prove']) {
+      assert.deepEqual(parseCodingSwarmCommand(command, undefined), {
+        kind: 'builtin',
+        builtin: command,
+        argv: [],
+        stdin: undefined,
+      })
+      assert.equal(parseCodingSwarmCommand(`${command} | rg foo`, undefined).kind, 'error')
+      assert.deepEqual(parseCodingSwarmCommand(command, undefined, 'execute'), {
+        kind: 'shell',
+        command,
+      })
+    }
   })
 
   it('non-builtin commands (including pipelines and heredocs) pass through to the shell untouched', () => {
