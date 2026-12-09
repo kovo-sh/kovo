@@ -4,7 +4,9 @@
  * Pure formatters over the host-recorded round exchanges of a rejected `--prove` run, so the author can fix the
  * script in one turn instead of re-running blind:
  *   - `trace`: one compact line per exchange (`#1 persona [role] METHOD path -> status type | sent:[keys] seen:[keys]`)
- *     carrying JSON / query KEYS and statuses only, never request or response values;
+ *     carrying JSON / query KEYS and statuses; a 4xx / 5xx line appends the structural error (`err:{path=value, …}`
+ *     scalar leaves of a JSON body, else the collapsed text) with every host-substituted mint plaintext swapped back
+ *     to its handle and credential shapes redacted (`err:withheld` when a substitution cannot be recovered);
  *   - `roundDiff`: Round 1 settled but Round 2 diverged -> the first step whose status changed (`201 -> 409`);
  *   - `expectedRoles`: the role tags the oracle's host settlement looks for vs the tags the round carried;
  *   - `literalIdLint`: id-like path segments hard-coded in the script text that no earlier response of the same
@@ -21,10 +23,12 @@ import type {
   ProofScriptOutcome,
   ProofScriptRoundDiff,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import { redact, type NamedSecret } from '../../redact.ts'
+import { walkJsonBfs } from '../inline/live-tenancy-baseline-helpers.ts'
 import { withProveConsole } from './prove-console.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
-import { withProveNotes, type ProveScriptNote } from './prove-sandbox-api.ts'
+import { findHandleSpans, withProveNotes, type ProveScriptNote } from './prove-sandbox-api.ts'
 
 /** One host-recorded round exchange (raw script-authored request + resolved wire request + response). */
 export interface RecordedProveExchange {
@@ -152,13 +156,142 @@ function requestKeysOf(value: unknown): string[] {
     : []
 }
 
+/**
+ * Recover each opaque mint handle's host-substituted plaintext in `resolved` by aligning it against the
+ * script-authored `raw` text (literal runs between handles must match verbatim). False when the texts do not align
+ * or one handle resolves to two plaintexts: the caller then fails closed.
+ */
+function alignSubstitutions(
+  raw: string | undefined,
+  resolved: string | undefined,
+  out: Map<string, string>,
+): boolean {
+  const spans = findHandleSpans(raw)
+  if (spans.length === 0) return true
+  if (raw === undefined || resolved === undefined) return false
+  let [pos, rawPos] = [0, 0]
+  for (const [i, span] of spans.entries()) {
+    const lead = raw.slice(rawPos, span.start)
+    if (!resolved.startsWith(lead, pos)) return false
+    pos += lead.length
+    const next = spans[i + 1]
+    const tail = raw.slice(span.end, next ? next.start : raw.length)
+    // Adjacent handles have no literal between them to anchor the split.
+    if (next && tail === '') return false
+    const end = next ? resolved.indexOf(tail, pos + 1) : resolved.length - tail.length
+    if (end <= pos || (!next && !resolved.endsWith(tail))) return false
+    const plaintext = resolved.slice(pos, end)
+    const prior = out.get(span.handle)
+    if (prior !== undefined && prior !== plaintext) return false
+    if (plaintext !== span.handle) out.set(span.handle, plaintext)
+    ;[pos, rawPos] = [end, span.end]
+  }
+  return true
+}
+
+/** The script-authored path + query exactly as the host re-serializes it before substituting handles. */
+function rawPathAndQueryOf(ex: RecordedProveExchange): string | undefined {
+  try {
+    const url = new URL(ex.rawRequestUrl, ex.origin)
+    const qs = url.search.length > 0 ? url.searchParams.toString() : ''
+    return `${url.pathname}${qs ? `?${qs}` : ''}`
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The round's scrub for target-returned error text: every host-substituted mint plaintext (recovered from the raw vs
+ * resolved request of every exchange) back to its handle, plus credential-shape redaction. Null (fail closed) when a
+ * handle-bearing request does not align, or a `kovo.ws` exchange sent frames (they are recorded resolved-only).
+ */
+function roundErrorScrubOf(
+  exchanges: readonly RecordedProveExchange[],
+): ((text: string) => string) | null {
+  const subs = new Map<string, string>()
+  for (const ex of exchanges) {
+    if (ex.method === 'WS' && ex.requestBody) return null
+    const aligned =
+      alignSubstitutions(rawPathAndQueryOf(ex) ?? ex.rawRequestUrl, ex.pathAndQuery, subs) &&
+      alignSubstitutions(ex.rawRequestBody, ex.requestBody, subs) &&
+      Object.entries(ex.rawRequestHeaders).every(([k, v]) =>
+        alignSubstitutions(v, ex.requestHeaders[k], subs),
+      )
+    if (!aligned) return null
+  }
+  const secrets: NamedSecret[] = [...subs].map(([handle, value]) => ({
+    value,
+    placeholder: handle,
+  }))
+  return text => redact(text, secrets)
+}
+
+const isJsonScalar = (v: unknown): boolean =>
+  v === null || typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean'
+
+const formatScalar = (v: unknown): string => (typeof v === 'string' ? JSON.stringify(v) : String(v))
+
+/**
+ * Scalar leaves of a JSON error body as `path=value` in breadth-first order (top-level code / message first, nested
+ * validation paths after), stopping once the console line budget is filled (the trace line clip then counts it).
+ */
+function jsonErrorLeavesOf(root: object): string {
+  const budget = PROVE_SCRIPT_IO_BUDGETS.consoleLineBytes
+  const paths = new WeakMap<object, string>([[root, '']])
+  const leaves: string[] = []
+  let bytes = 0
+  const walk = walkJsonBfs(root, node => {
+    const base = paths.get(node) ?? ''
+    for (const [key, value] of Object.entries(node)) {
+      const path = base ? `${base}.${key}` : key
+      if (value !== null && typeof value === 'object') {
+        if (!paths.has(value)) paths.set(value, path)
+        continue
+      }
+      if (!isJsonScalar(value)) continue
+      const leaf = `${path}=${formatScalar(value)}`
+      leaves.push(leaf)
+      bytes += leaf.length + 2
+      if (bytes >= budget) return true
+    }
+    return false
+  })
+  return `{${leaves.join(', ')}${walk.exhausted ? ', …walk_exhausted' : ''}}`
+}
+
+/** Collapsed response text; markup media drops tags first (`[^<>]` keeps the target-controlled scan linear). */
+function plainErrorTextOf(ex: RecordedProveExchange): string {
+  const media = mediaTypeOf(ex.responseHeaders)
+  const text =
+    media === 'html' || media === 'xml'
+      ? ex.responseBody.replace(/<[^<>]*>/g, ' ')
+      : ex.responseBody
+  const collapsed = text.replace(/\s+/g, ' ').trim()
+  return collapsed ? JSON.stringify(collapsed) : ''
+}
+
+/** ` err:…` structural error tag of a 4xx / 5xx exchange (empty for other statuses or an empty body). */
+function errorTagOf(ex: RecordedProveExchange, scrub: ((text: string) => string) | null): string {
+  if (ex.status < 400) return ''
+  if (scrub === null) return ' err:withheld'
+  const json = ex.responseJson
+  const text =
+    json !== null && typeof json === 'object'
+      ? jsonErrorLeavesOf(json)
+      : isJsonScalar(json)
+        ? formatScalar(json)
+        : plainErrorTextOf(ex)
+  return text && text !== '{}' ? ` err:${scrub(text)}` : ''
+}
+
 export function traceOf(exchanges: readonly RecordedProveExchange[], clip: Clip): string[] {
+  const scrub = exchanges.some(e => e.status >= 400) ? roundErrorScrubOf(exchanges) : null
   return exchanges.map((ex, i) => {
     const sentKeys = [...Object.keys(ex.query), ...requestKeysOf(ex.requestJson)]
     const line =
       `#${i + 1} ${ex.actorPersona} [${ex.roleTag ?? '-'}] ${ex.method} ${scriptPathOf(ex)} -> ` +
       `${ex.status} ${mediaTypeOf(ex.responseHeaders)} | sent:[${sentKeys.join(',')}] ` +
-      `seen:${keyShapeOf(ex.responseJson)}`
+      `seen:${keyShapeOf(ex.responseJson)}${errorTagOf(ex, scrub)}`
     return clip(line)
   })
 }

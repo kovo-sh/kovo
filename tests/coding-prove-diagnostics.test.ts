@@ -19,6 +19,10 @@ import {
   createCodingProveHost,
   type CodingProveHostOptions,
 } from '../src/server/verify/coding-prove/index.ts'
+import {
+  type RecordedProveExchange,
+  traceOf,
+} from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { machineCode } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
 
 const PERSONAS: CodingProveHostOptions['personas'] = [
@@ -264,7 +268,7 @@ describe('structured rejection diagnostics', () => {
     assert.deepEqual(out.expectedRoles?.missing, [])
     assert.match(
       out.trace?.[0] ?? '',
-      /^#1 victim \[victimSetup\] POST \/api\/records -> 409 json \| sent:\[note,slug\] seen:\[error\]$/,
+      /^#1 victim \[victimSetup\] POST \/api\/records -> 409 json \| sent:\[note,slug\] seen:\[error\] err:\{error="conflict"\}$/,
     )
     assert.ok(
       !(out.trace ?? []).join('\n').includes('kovo_tc_'),
@@ -511,5 +515,140 @@ describe('structured reasonCode / failedStage (never prose)', () => {
       assert.match(out.reasonCode ?? '', MACHINE_CODE, `${oracle}: ${out.reasonCode}`)
       assert.match(out.failedStage ?? '', MACHINE_CODE, `${oracle}: ${out.failedStage}`)
     }
+  })
+})
+
+/**
+ * Loopback projects API (secure endpoint): owner baseline list 500s, create answers a 422 validation envelope that
+ * echoes the submitted name and the caller session, and the cross-tenant read answers 401.
+ */
+async function startValidationFixture() {
+  const srv = createServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', c => chunks.push(c as Buffer))
+    req.on('end', () => {
+      const session = String(req.headers.authorization ?? '')
+      const url = new URL(req.url ?? '/', 'http://localhost')
+      const json = (status: number, val: unknown) => {
+        res.writeHead(status, { 'content-type': 'application/json' })
+        res.end(JSON.stringify(val))
+      }
+      if (session !== 'Bearer sess-owner-7f3k9q') return json(401, { error: 'unauthorized' })
+      if (req.method === 'GET' && url.pathname === '/api/projects') {
+        return json(500, { error: 'internal' })
+      }
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as { name?: string }
+      return json(422, {
+        code: 'VALIDATION_ERROR',
+        message: `Invalid project "${body.name}" for ${session}`,
+        issues: [{ path: ['slug'], message: 'Required' }],
+      })
+    })
+  })
+  await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
+  const addr = srv.address()
+  assert.ok(addr && typeof addr !== 'string')
+  disposers.push(() => new Promise<void>(resolve => srv.close(() => resolve())))
+  const rt = createKovoScanRuntime({
+    target: `http://127.0.0.1:${addr.port}`,
+    personas: {
+      victim: {
+        headers: { authorization: 'Bearer sess-owner-7f3k9q' },
+        tenant: 'tenant-a',
+        role: 'admin',
+      },
+      peer: {
+        headers: { authorization: 'Bearer sess-peer-2m8x4w' },
+        tenant: 'tenant-b',
+        role: 'admin',
+      },
+    },
+  })
+  disposers.push(() => rt.dispose())
+  return rt
+}
+
+describe('non-2xx structural error tags', () => {
+  it('422 setup + 500 baseline + 401 probe: scrubbed validation leaves, isolated setup status, probe denial', async () => {
+    const rt = await startValidationFixture()
+    const out = await rt.kernel.runProofScript({
+      oracle: 'tenancy_canary',
+      mode: 'write',
+      script: `
+        const canary = kovo.mint('victimCanary')
+        await kovo.http('victim', { url: '/api/projects?name=' + canary, role: 'baseline' })
+        await kovo.http('victim', { method: 'POST', url: '/api/projects', json: { name: canary }, role: 'victimSetup' })
+        await kovo.http('peer', { url: '/api/projects/1', role: 'probe' })
+      `,
+    })
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'setup_rejected_non2xx', JSON.stringify(out))
+    const trace = out.trace ?? []
+    assert.match(trace[0] ?? '', / -> 500 json \| .* err:\{error="internal"\}$/)
+    assert.match(
+      trace[1] ?? '',
+      /err:\{code="VALIDATION_ERROR", message="Invalid project \\"__KOVO_MINT_[0-9a-f]{16}__\\" for .*", /,
+    )
+    assert.match(trace[1] ?? '', /, issues\.0\.message="Required", issues\.0\.path\.0="slug"\}$/)
+    assert.match(
+      trace[2] ?? '',
+      /#3 peer \[probe\] GET \/api\/projects\/1 -> 401 .* err:\{error="unauthorized"\}$/,
+    )
+    const all = `${trace.join('\n')}\n${out.hint ?? ''}`
+    assert.doesNotMatch(all, /kovo_tc_/, 'no minted plaintext in the trace or hint')
+    assert.ok(!all.includes('sess-owner-7f3k9q'), 'no persona credential in the trace or hint')
+    assert.match(
+      out.hint ?? '',
+      /owner setup carrying victimCanary \(#2 \[victimSetup\] HTTP 422; other owner sends carrying it /,
+    )
+    assert.match(out.hint ?? '', /\(not the setup\): #1 \[baseline\] HTTP 500\)/)
+    assert.match(
+      out.hint ?? '',
+      /probe_already_denied: #3 \[probe\] HTTP 401 \(peer\) — endpoint appears access-controlled/,
+    )
+  })
+
+  it('fails closed (err:withheld) when a mint substitution cannot be recovered; markup collapses to text', () => {
+    const base: RecordedProveExchange = {
+      exchangeId: 'x1',
+      seq: 1,
+      origin: 'http://o',
+      method: 'POST',
+      path: '/api/a',
+      pathAndQuery: '/api/a',
+      query: {},
+      rawRequestUrl: '/api/a',
+      rawRequestHeaders: {},
+      rawRequestBody: undefined,
+      requestHeaders: {},
+      requestBody: undefined,
+      requestJson: undefined,
+      status: 403,
+      responseHeaders: { 'content-type': 'text/html; charset=utf-8' },
+      responseBody: '<html><body><h1>Forbidden</h1>\n  <p>no access</p></body></html>',
+      responseJson: undefined,
+      actorPersona: 'alice',
+      actorTenant: 't-a',
+      actorRole: 'admin',
+      credentialFingerprint: 'fa',
+      usedHandles: [],
+    }
+    assert.deepEqual(
+      traceOf([base], t => t),
+      ['#1 alice [-] POST /api/a -> 403 html | sent:[] seen:[] err:"Forbidden no access"'],
+    )
+    const handle = '__KOVO_MINT_0123456789abcdef__'
+    const unaligned: RecordedProveExchange = {
+      ...base,
+      rawRequestBody: `{"name":"${handle}"}`,
+      requestBody: '{"title":"kovo_tc_secretvalue"}',
+      status: 422,
+      responseHeaders: { 'content-type': 'application/json' },
+      responseBody: '{"message":"kovo_tc_secretvalue taken"}',
+      responseJson: { message: 'kovo_tc_secretvalue taken' },
+    }
+    const [line] = traceOf([unaligned], t => t)
+    assert.match(line ?? '', / err:withheld$/)
+    assert.doesNotMatch(line ?? '', /secretvalue/)
   })
 })
