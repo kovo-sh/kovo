@@ -1905,7 +1905,7 @@ export function causalFingerprints(
           (Array.isArray(obs?.persisted) ? obs.persisted.length > 0 : changedFields.length > 0)
         const hasProtectedDelta = obsBool(obs, 'hasProtectedDelta') ??
           (Array.isArray(obs?.protectedFields) ? obs.protectedFields.length > 0 : false)
-        return buildFp(c.kind, probe, { impactClass: c.impactClass, oracleEvents: [...(c.oracleEvents ?? [])].sort() }, {
+        return buildFp(c.kind, probe, { impactClass: c.impactClass }, {
           passed: Boolean(check.passed), impactClass: c.impactClass, changedFields,
           deltaKind: impactDeltaKind(obs, hasPersistedDelta, hasProtectedDelta),
           hasPersistedDelta, hasProtectedDelta, statusCode,
