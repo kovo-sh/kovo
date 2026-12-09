@@ -18,7 +18,8 @@ import ts from 'typescript'
 import { isPrivilegedRole, rankRole } from '../../core/auth/persona-rank.ts'
 import { resolvePolicyModelScanBudget } from '../../run-safety-budgets.ts'
 import { extractPolicyModel, type PolicyModel } from './policy-model-extractor.ts'
-import { resolveVerifiedRolePremise } from './sibling-role-attestation.ts'
+import { canonicalRoleOperationKey } from './policy-schema-premises.ts'
+import { resolveVerifiedRolePremise, type VerifiedRolePremise } from './sibling-role-attestation.ts'
 
 export const CAM_GUARD_ANCHOR_HOST_VERIFIED = 'rbac.cam_guard_anchor.host_verified'
 
@@ -317,12 +318,13 @@ function findHandlerAt(sf: ts.SourceFile, targetLine: number): Handler | null {
             ...(ts.canHaveDecorators(m) ? (ts.getDecorators(m) ?? []) : []),
           ])
     } else if (ts.isExpressionStatement(st) && ts.isCallExpression(st.expression)) {
-      // Router registration: `router.post('/path', ...middleware, handler)` (the handler is the last function arg).
+      // Router registration: `router.post('/path', ...middleware, handler)` (the handler is the last arg: an inline
+      // function or a named handler; a named handler's own body is not scanned here, only the middleware gates).
       const call = st.expression,
         args = call.arguments,
         last = args[args.length - 1]
       if (!ts.isPropertyAccessExpression(call.expression) || args.length < 2) continue
-      if (!last || !ts.isFunctionLike(last)) continue
+      if (!last || !(ts.isFunctionLike(last) || ts.isIdentifier(last))) continue
       const routeArg = args[0]
       const route = routeArg && ts.isStringLiteralLike(routeArg) ? ` ${routeArg.text}` : ''
       add(`${call.expression.getText(sf)}${route}`, call, [], args.slice(route ? 1 : 0, -1))
@@ -638,7 +640,11 @@ export function verifyCamGuardAnchor(
     hits.find(h => h.roles.includes(requiredRole)) ??
     hits[0]!
   const scope = input.scope ?? 'target'
-  const guardPattern = best.pattern.toLowerCase().includes(requiredRole)
+  // The kernel binds a role only as a bounded identifier token (`requireAdmin` never names `admin`).
+  const guardPattern = best.pattern
+    .toLowerCase()
+    .split(/[^a-z0-9_-]+/)
+    .includes(requiredRole)
     ? best.pattern
     : `${best.pattern} (${requiredRole})`
   opts.count?.(CAM_GUARD_ANCHOR_HOST_VERIFIED)
@@ -685,8 +691,11 @@ function resolveCamGuardAnchor(
   operationKey: string,
   count: (counter: typeof CAM_GUARD_ANCHOR_HOST_VERIFIED) => void,
 ): CamGuardAnchorResolution {
-  const hit = resolveVerifiedRolePremise(model(), operationKey)
+  const m = model()
+  const hit = resolveVerifiedRolePremise(m, operationKey)
   if (!hit) return { kind: 'unresolved', reason: 'no_verified_route_guard' }
+  if (hit.kind === 'sibling_handler_premise')
+    return resolveAttestedSiblingGuard(root, m, hit, operationKey, count)
   if (hit.kind !== 'whitebox_guard_premise')
     return { kind: 'unresolved', reason: `premise_kind_${hit.kind}` }
   const anchor = `${hit.file}:${hit.line}`
@@ -694,6 +703,35 @@ function resolveCamGuardAnchor(
   return verdict.verified
     ? { kind: 'resolved', anchor, verdict }
     : { kind: 'unresolved', reason: verdict.reason }
+}
+
+/**
+ * The probed handler enforces no role guard but the policy model attests it against verified guarded siblings
+ * (`sibling_handler_premise`): the resource group's guard is its policy, so the target binds the SAME-FILE sibling
+ * guard of the same resource that passes the full AST verification (resolved deny-exit body requiring the attested
+ * role) as a `target` guard, the binding the policy projection gives an attested sibling group. A sibling in another
+ * file, of another resource, or whose guard fails verification never binds (`sibling_guard_unverified`).
+ */
+function resolveAttestedSiblingGuard(
+  root: string,
+  model: PolicyModel,
+  hit: VerifiedRolePremise,
+  operationKey: string,
+  count: (counter: typeof CAM_GUARD_ANCHOR_HOST_VERIFIED) => void,
+): CamGuardAnchorResolution {
+  for (const g of model.rolePremises) {
+    if (g.kind !== 'whitebox_guard_premise' || g.resource !== hit.resource || g.file !== hit.file)
+      continue
+    if (canonicalRoleOperationKey(g.operationHint) === hit.operationKey) continue
+    const anchor = `${g.file}:${g.line}`
+    const verdict = verifyCamGuardAnchor(
+      root,
+      { anchor, operationKey, scope: 'target', requiredRole: hit.requiredRole },
+      { count },
+    )
+    if (verdict.verified) return { kind: 'resolved', anchor, verdict }
+  }
+  return { kind: 'unresolved', reason: 'sibling_guard_unverified' }
 }
 
 /**
