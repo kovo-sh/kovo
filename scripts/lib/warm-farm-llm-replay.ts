@@ -40,6 +40,10 @@ export interface ReplayLlmTelemetry {
   readonly remaining: number
   readonly sseStreamsCompleted: number
   readonly secretLeaksDetected: number
+  /** Strict-replay divergence (`replayCassettePolicy().divergence()`): any non-zero count fails playback closed. */
+  readonly unmatched: number
+  readonly outOfOrder: number
+  readonly droppedCalls: number
 }
 
 export interface ReplayLlm {
@@ -142,6 +146,7 @@ export async function startReplayLlm(input: StartReplayLlmInput): Promise<Replay
           remaining: policy.remaining(),
           sseStreamsCompleted: wire.sseStreamsCompleted,
           secretLeaksDetected: wire.secretLeaksDetected,
+          ...policy.divergence(),
         }
       },
       close,

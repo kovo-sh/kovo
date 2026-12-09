@@ -124,6 +124,13 @@ export interface FaultPlan {
   readonly arg?: ArgFaultKind
 }
 
+/** A planned reply's wire usage (e.g. a cassette's recorded usage frame); overrides the session's stub usage. */
+export interface PlannedSynthUsage {
+  readonly input: number
+  readonly output: number
+  readonly cached: number
+}
+
 export type PlannedSynthReply =
   | {
       readonly kind: 'tool_calls'
@@ -131,12 +138,14 @@ export type PlannedSynthReply =
       readonly text?: string
       readonly label: string
       readonly faults?: FaultPlan
+      readonly usage?: PlannedSynthUsage
     }
   | {
       readonly kind: 'text'
       readonly text: string
       readonly label: string
       readonly faults?: FaultPlan
+      readonly usage?: PlannedSynthUsage
     }
 
 /** One recorded tape decision; `choice === 0` is always the canonical minimal / no-fault option. */

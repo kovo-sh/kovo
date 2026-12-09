@@ -253,7 +253,15 @@ describe('arena-race LLM cassette record -> $0 playback (real process)', () => {
     const dir = tempDir('kovo-arena-leak-')
     writeFileSync(join(dir, `${ENGINE}__${APP}.jsonl`), '')
     let closed = 0
-    const telemetry = { served: 2, remaining: 0, sseStreamsCompleted: 2, secretLeaksDetected: 1 }
+    const telemetry = {
+      served: 2,
+      remaining: 0,
+      sseStreamsCompleted: 2,
+      secretLeaksDetected: 1,
+      unmatched: 0,
+      outOfOrder: 0,
+      droppedCalls: 0,
+    }
     const cell = await openArenaCellCassette({
       mode: 'playback',
       dir,

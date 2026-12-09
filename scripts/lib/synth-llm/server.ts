@@ -452,7 +452,7 @@ export async function createSynthLlmServer(
       model,
       text: reply.kind === 'text' ? reply.text : (reply.text ?? ''),
       calls: prepareCalls(shellTool ? encodeShellCalls(shellTool, calls) : calls, n),
-      usage: kvUsage ? { ...usage, ...kvUsage } : usage,
+      usage: { ...usage, ...(kvUsage ?? {}), ...(reply.usage ?? {}) },
     }
     if (!view.stream) return sendJson(res, 200, responsesJson(wire))
     if (faults?.sse) countFault(st, `sse:${faults.sse.kind}`)

@@ -24,12 +24,14 @@ import { BudgetExceededError, classifyProviderFailure, ProviderFailureError, pro
 import type { Run, Store } from '../store.ts'
 import { createKvPrefixGuard, decodeAssistantTurn, type KvPrefixTelemetry } from './branch-compaction.ts'
 import { createCassetteRecorder } from './cassette.ts'
+import { computeProviderRetryBackoffMs } from '../runtime/llm/retry-backoff.ts'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { v9SessionKey } from './v9-session-key.ts'
 import type { ContextMessage } from './context-fork.ts'
 import type { ContextTurnUsage } from './swarm-worker.ts'
 import { attachAssistantOutput, markTextOnlySettle } from './live-transcript-writer.ts'
 import { estimatePromptTokens } from './prompt-budget.ts'
 import { attachTurnUsage } from './swarm-worker.ts'
-import { createHash } from 'node:crypto'
 import { resolveSwarmGlobalTurnCeiling } from './coding-swarm/turn-ceiling.ts'
 import { CODING_SWARM_BASH_PI_TOOL } from './coding-swarm/tool-surface.ts'
 import type { Option7TurnDriver, Option7TurnRequest } from './engine-contracts.ts'
@@ -56,6 +58,8 @@ export interface V9TurnDriverMetrics {
 
 /** C17-E2 live-trace counter key. */
 export const ASSISTANT_TEXT_PRESERVED_COUNTER = 'swarm.turn.assistant_text_preserved'
+/** Live-trace counter: a served turn the cassette recorder refused (write failure / unredactable secret). */
+export const CASSETTE_RECORD_DROPPED_COUNTER = 'cassette.record_dropped'
 /** Live-trace counter: assistant prose / thinking / argumentsError fields clipped at their run-safety ceiling. */
 export const ASSISTANT_OUTPUT_TRUNCATED_COUNTER = 'swarm.turn.assistant_output_truncated'
 
@@ -147,27 +151,7 @@ export function resolveV9TurnTimeouts(
   return { firstEventTimeoutMs, idleTimeoutMs, totalTimeoutMs }
 }
 
-/** Provider prompt-cache / affinity keys stay <= this many chars (OpenAI clamps `prompt_cache_key` at 64). */
-const V9_SESSION_KEY_MAX_CHARS = 48 // kovo-cap: physical:PROMPT_CACHE_KEY_CHARS (OpenAI clamps at 64)
-const sessionDigest = (value: string, chars: number): string => createHash('sha256').update(value).digest('hex').slice(0, chars)
-
-/**
- * Per-conversation session key `kovo:<run>:v9:<asset>:<branch>` bounded to 48 chars so `prompt_cache_key` routing is
- * never truncated (truncation would merge `hunter-1` with `hunter-1x` and miss the cache): short keys pass verbatim
- * (sim servers parse them); otherwise the run id becomes a 12-hex digest, then an over-long branch keeps a readable
- * prefix plus an 8-hex digest of its RAW value, and finally the asset collapses to a digest. Deterministic per input.
- */
-export function v9SessionKey(runId: string, assetId: string, branchId: string): string {
-  const raw = `kovo:${runId}:v9:${assetId}:${branchId}`
-  if (raw.length <= V9_SESSION_KEY_MAX_CHARS) return raw
-  const head = `kovo:${sessionDigest(runId, 12)}:v9:`
-  const fit = (asset: string): string | undefined => {
-    const room = V9_SESSION_KEY_MAX_CHARS - head.length - asset.length - 1
-    if (branchId.length <= room) return `${head}${asset}:${branchId}`
-    return room >= 12 ? `${head}${asset}:${branchId.slice(0, room - 9)}~${sessionDigest(branchId, 8)}` : undefined
-  }
-  return fit(assetId) ?? fit(sessionDigest(assetId, 8))!
-}
+export { v9SessionKey } from './v9-session-key.ts'
 
 /** Prompt-token estimate of one request (BPE prior); feeds the prefill-aware first-event window. */
 const estimateRequestTokens = (messages: readonly ContextMessage[]): number =>
@@ -424,6 +408,30 @@ async function runCandidateAttempt(
   }
 }
 
+/**
+ * Single-profile retry: honor the provider's `Retry-After` (clamped by `computeProviderRetryBackoffMs` and the run
+ * deadline) before re-sending to the same profile. Aborts end the wait early; the loop head re-checks run limits.
+ */
+async function waitRetryAfter(
+  deps: V9TurnDriverDeps, req: Option7TurnRequest, profileId: string, kind: ProviderCircuitFailureKind, retryAfterMs: number,
+): Promise<void> {
+  const clampedMs = computeProviderRetryBackoffMs({ retryAfterMs, attempt: 1, baseMs: 0 })
+  const waitMs = Math.max(0, Math.min(clampedMs, deps.deadlineMs - Date.now()))
+  try {
+    const message = `Option 7 v9 honoring Retry-After ${waitMs}ms on ${req.asset.assetId} turn ${req.turn}.`
+    deps.storage.event(deps.run.id, 'v9.option7.provider_retry_after', message, {
+      assetId: req.asset.assetId, turn: req.turn, profileId, failureKind: kind, retryAfterMs, waitMs,
+    })
+  } catch { /* telemetry is additive */ }
+  if (waitMs <= 0) return
+  const signal = AbortSignal.any(req.signal ? [deps.signal, req.signal] : [deps.signal])
+  try {
+    await sleep(waitMs, undefined, { signal })
+  } catch (err) {
+    if (!(err instanceof Error && err.name === 'AbortError')) throw err
+  }
+}
+
 function resolveCassetteOrigins(deps: V9TurnDriverDeps): string[] {
   const out: string[] = []
   const add = (raw: string): void => {
@@ -444,7 +452,12 @@ export function createV9TurnDriver(deps: V9TurnDriverDeps): Option7TurnDriver {
   const { llmCassettePlaybackPath: playbackPath, llmCassetteRecordPath: recordPath } = readEngineRunConfig()
   if (playbackPath) throw new Error('KOVO_LLM_CASSETTE_PLAYBACK in-process playback is retired: replay cassettes over the real /v1/responses SSE wire with Synth-LLM replayCassettePolicy.')
   const cassetteOrigins = recordPath ? resolveCassetteOrigins(deps) : []
-  const recorder = recordPath ? createCassetteRecorder(recordPath, { knownOrigins: cassetteOrigins, secrets: deps.secrets }) : null
+  // A manifest truncates the file: every run records one fresh cassette keyed exactly like the wire session key.
+  const recorder = recordPath
+    ? createCassetteRecorder(recordPath, {
+        knownOrigins: cassetteOrigins, secrets: deps.secrets, runId: deps.run.id, manifest: { mode: 'v9-option7' },
+      })
+    : null
   const circuitRouter = runProviderCircuit(deps.run.id)
   const kvPrefix = createKvPrefixGuard()
   /** Estimated prompt tokens of each conversation's last served request (bounded by the run's conversations). */
@@ -581,7 +594,15 @@ export function createV9TurnDriver(deps: V9TurnDriverDeps): Option7TurnDriver {
       if (outcome.ok && outcome.actions) {
         circuitRouter.recordSuccess(candidate.id, oneShotPlanner ? undefined : sessionKey, { startedAtMs: attempt.startedAtMs })
         if (!oneShotPlanner) servedPromptTokens.set(sessionKey, promptTokens)
-        if (recorder) { try { recorder.recordTurn(req, outcome.actions, 'stop') } catch { /* never disrupt live turns */ } }
+        if (recorder) {
+          // A write / redaction refusal never disrupts the live turn, but is counted (never silently erased).
+          const toolLess = option7ActiveTools(sendReq.toolNames).length === 0
+          try { recorder.recordTurn(req, outcome.actions, 'stop', { toolLess }) } catch (err) {
+            bumpTraceCounter(deps, CASSETTE_RECORD_DROPPED_COUNTER, {
+              assetId: req.asset.assetId, turn: req.turn, reason: err instanceof Error ? err.name : 'unknown',
+            })
+          }
+        }
         return outcome.actions
       }
       const kind = outcome.failureKind ?? 'other'
@@ -607,6 +628,7 @@ export function createV9TurnDriver(deps: V9TurnDriverDeps): Option7TurnDriver {
       if (kind === 'context_overflow') overflowWindows.push(resolveProviderRuntimePolicy(candidate).contextWindow)
       const nextCandidate = plan[i + 1]
       if (ordered.length === 1 && !outcome.retryable) break
+      if (single && nextCandidate && outcome.retryAfterMs != null) await waitRetryAfter(deps, req, candidate.id, kind, outcome.retryAfterMs)
       if (nextCandidate) {
         try {
           deps.storage.event(deps.run.id, 'v9.option7.provider_failover', `Option 7 v9 failover on ${req.asset.assetId} turn ${req.turn}: ${candidate.name} (${kind}) -> ${nextCandidate.name}.`, {

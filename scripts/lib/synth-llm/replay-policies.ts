@@ -5,11 +5,12 @@
 import {
   CASSETTE_TEXT_KEY_SUFFIX,
   loadCassetteFile,
+  sessionKeyHasSegment,
   type CassetteTurnEntry,
 } from '../../../src/server/engine/cassette.ts'
 import { resolvePlaceholders } from './placeholders.ts'
 import { settle, type SynthPolicy } from './policies.ts'
-import type { JsonRecord, PlannedSynthReply, SynthRequestView } from './types.ts'
+import type { JsonRecord, PlannedSynthReply, PlannedSynthUsage, SynthRequestView } from './types.ts'
 
 export type ScriptedTurn = PlannedSynthReply | ((view: SynthRequestView) => PlannedSynthReply)
 
@@ -33,18 +34,30 @@ export function scriptedPolicy(
   }
 }
 
+/** Strict-replay divergence counters: any non-zero value means playback did not follow the recording. */
+export interface ReplayDivergence {
+  /** Tool-bearing requests no unclaimed recorded entry matched (settled over the wire). */
+  readonly unmatched: number
+  /** Entries served for a different turn index than the one recorded. */
+  readonly outOfOrder: number
+  /** Recorded tool calls dropped because the request no longer offered that tool. */
+  readonly droppedCalls: number
+}
+
 export interface ReplayCassettePolicy extends SynthPolicy {
   /** Cassette entries not yet served. */
   remaining(): number
   served(): number
+  divergence(): ReplayDivergence
 }
 
 /**
- * Replay a committed `kovo-v9-cassette-v1` file over SSE. Entries are claimed by a session-key segment equal to the
- * entry's asset key (`*`: any session) and turn index. A recorded asset key is ONE conversation: the first session
- * that claims it owns its entries, so concurrent workers sharing a segment (`v9:coding-swarm:w<n>`) never interleave
- * one recording. `<origin:k>` / `<exchange:last>` bind to `origins` and the exchanges observed in the conversation.
- * Tool-less requests are served the conversation's recorded `<key>#text` turn (or `{}` when none was recorded).
+ * Replay a committed `kovo-v9-cassette-v1` file over SSE. Entries are claimed by a `:`-delimited session-key run equal
+ * to the entry's asset key (`*`: any session) and turn index. A recorded asset key is ONE conversation: the first
+ * session that claims it owns its entries, so concurrent workers sharing a segment (`v9:coding-swarm:w<n>`) never
+ * interleave one recording. `<origin:k>` / `<exchange:last>` bind to `origins` and the exchanges observed in the
+ * conversation. Tool-less requests are served the conversation's recorded `<key>#text` turn (or `{}` when none was
+ * recorded). A recorded usage frame is served as the reply's wire usage, so playback exercises real cost accounting.
  */
 export function replayCassettePolicy(
   filePath: string,
@@ -54,60 +67,85 @@ export function replayCassettePolicy(
   const consumed = new Array<boolean>(entries.length).fill(false)
   /** Recorded asset key -> the session key replaying it (bounded by the file's distinct asset keys). */
   const owners = new Map<string, string>()
+  let unmatched = 0
+  let outOfOrder = 0
+  let droppedCalls = 0
+  const ownedBy = (e: CassetteTurnEntry, sessionKey: string): boolean =>
+    (owners.get(e.assetKey) ?? sessionKey) === sessionKey
   const claim = (
     sessionKey: string,
+    turnIndex: number,
     pred: (e: CassetteTurnEntry) => boolean,
   ): CassetteTurnEntry | null => {
-    for (let i = 0; i < entries.length; i += 1) {
-      if (!consumed[i] && pred(entries[i]!)) {
+    for (const exact of [true, false]) {
+      for (let i = 0; i < entries.length; i += 1) {
+        const e = entries[i]!
+        if (consumed[i] || (exact && e.turnIndex !== turnIndex) || !pred(e)) continue
         consumed[i] = true
-        return entries[i]!
+        if (e.assetKey !== '*' && !owners.has(e.assetKey)) owners.set(e.assetKey, sessionKey)
+        if (!exact) outOfOrder += 1
+        return e
       }
     }
     return null
   }
+  const usageOf = (e: CassetteTurnEntry): { readonly usage?: PlannedSynthUsage } =>
+    e.usage
+      ? {
+          usage: {
+            input: e.usage.inputTokens,
+            output: e.usage.outputTokens,
+            cached: e.usage.cachedInputTokens,
+          },
+        }
+      : {}
   return {
     id: 'replay',
     remaining: () => consumed.filter(c => !c).length,
     served: () => consumed.filter(Boolean).length,
+    divergence: () => ({ unmatched, outOfOrder, droppedCalls }),
     plan(view) {
-      const segments = view.sessionKey.split(':')
+      const { sessionKey } = view
       const turnIndex = view.conversationTurn + 1
       if (view.toolNames.length === 0) {
         // A recorded tool-less turn (`<key>#text`) of this conversation; otherwise the neutral `{}` reply.
         const isText = (e: CassetteTurnEntry): boolean =>
           e.callKind === 'turn' &&
           e.toolCalls.length === 0 &&
-          segments.some(seg => e.assetKey === `${seg}${CASSETTE_TEXT_KEY_SUFFIX}`)
-        const text =
-          claim(view.sessionKey, e => isText(e) && e.turnIndex === turnIndex) ??
-          claim(view.sessionKey, isText)
+          e.assetKey.endsWith(CASSETTE_TEXT_KEY_SUFFIX) &&
+          sessionKeyHasSegment(sessionKey, e.assetKey.slice(0, -CASSETTE_TEXT_KEY_SUFFIX.length)) &&
+          ownedBy(e, sessionKey)
+        const text = claim(sessionKey, turnIndex, isText)
         return text
           ? {
               kind: 'text',
               text: String(resolvePlaceholders(text.text, { origins, results: view.results })),
               label: `replay:seq${text.seq}`,
+              ...usageOf(text),
             }
           : { kind: 'text', text: '{}', label: 'replay:no-tools' }
       }
       const matchesKey = (e: CassetteTurnEntry): boolean =>
         e.callKind === 'turn' &&
-        (e.assetKey === '*' || segments.includes(e.assetKey)) &&
-        (owners.get(e.assetKey) ?? view.sessionKey) === view.sessionKey
-      const entry =
-        claim(view.sessionKey, e => matchesKey(e) && e.turnIndex === turnIndex) ??
-        claim(view.sessionKey, matchesKey)
-      if (!entry) return settle(view, 'replay:unmatched')
+        (e.assetKey === '*' || sessionKeyHasSegment(sessionKey, e.assetKey)) &&
+        ownedBy(e, sessionKey)
+      const entry = claim(sessionKey, turnIndex, matchesKey)
+      if (!entry) {
+        unmatched += 1
+        return settle(view, 'replay:unmatched')
+      }
       const scope = { origins, results: view.results }
-      const calls = entry.toolCalls
+      const offered = entry.toolCalls.filter(
         // Recorded wire calls (e.g. the raw `bash` tool of a virtualized shell surface) pass through unchanged.
-        .filter(tc => view.toolNames.includes(tc.name) || view.wireToolNames.includes(tc.name))
-        .map(tc => ({
-          name: tc.name,
-          arguments: (resolvePlaceholders(tc.arguments, scope) ?? {}) as JsonRecord,
-        }))
+        tc => view.toolNames.includes(tc.name) || view.wireToolNames.includes(tc.name),
+      )
+      droppedCalls += entry.toolCalls.length - offered.length
+      const calls = offered.map(tc => ({
+        name: tc.name,
+        arguments: (resolvePlaceholders(tc.arguments, scope) ?? {}) as JsonRecord,
+      }))
       if (calls.length === 0) return settle(view, `replay:seq${entry.seq}`)
-      return { kind: 'tool_calls', calls, label: `replay:seq${entry.seq}` }
+      return { kind: 'tool_calls', calls, label: `replay:seq${entry.seq}`, ...usageOf(entry) }
     },
   }
 }

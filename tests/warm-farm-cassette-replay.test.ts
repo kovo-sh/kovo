@@ -394,6 +394,9 @@ describe('warm-farm cassette replay', () => {
         remaining: 0,
         sseStreamsCompleted: 2,
         secretLeaksDetected: 0,
+        unmatched: 0,
+        outOfOrder: 0,
+        droppedCalls: 0,
       })
       return {
         endpoint: 'http://127.0.0.1:9/s/x/v1',
@@ -756,6 +759,9 @@ describe('warm-farm cassette replay over the Synth-LLM /v1/responses SSE wire', 
         remaining: 0,
         sseStreamsCompleted: 1,
         secretLeaksDetected: 0,
+        unmatched: 0,
+        outOfOrder: 0,
+        droppedCalls: 0,
       })
     } finally {
       await llm.close()
@@ -830,6 +836,9 @@ describe('warm-farm cassette replay over the Synth-LLM /v1/responses SSE wire', 
       remaining: 0,
       sseStreamsCompleted: 1,
       secretLeaksDetected: 0,
+      unmatched: 0,
+      outOfOrder: 0,
+      droppedCalls: 0,
     })
     assert.equal(endpoints.length, 2)
     assert.notEqual(endpoints[0], endpoints[1], 'one ephemeral listener per target')

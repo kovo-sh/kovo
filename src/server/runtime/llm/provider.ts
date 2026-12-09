@@ -20,6 +20,8 @@ import {
   failureFromKind,
   failureFromStatusRule,
   isQuotaBody,
+  isQuotaResponseBody,
+  notifyUsageObserver,
   parseRetryAfterMs,
   withProviderFailureContext,
   type FailureContext,
@@ -156,7 +158,7 @@ export function classifyProviderFailure(
   const ctx: FailureContext = { emitted, profileId, cause, retryAfterMs }
 
   if (status !== undefined) {
-    const effectiveStatus = status === 429 && opts.body && isQuotaBody(opts.body) ? 402 : status
+    const effectiveStatus = status === 429 && opts.body && isQuotaResponseBody(opts.body) ? 402 : status
     const rule = resolveStatusFailureRule(effectiveStatus)
     if (rule) return failureFromStatusRule(rule, effectiveStatus, msg, ctx)
     if (effectiveStatus === 400 && (CONTEXT_OVERFLOW_RE.test(opts.body ?? '') || CONTEXT_OVERFLOW_RE.test(msg))) {
@@ -329,6 +331,11 @@ function makeFetch(
     let outboundRaw = withReasoningCapability(settings, locallyMutated ? JSON.stringify(scrubbedPayload) : raw)
     if (outboundRaw !== raw && Buffer.byteLength(outboundRaw) > maxRequestBytes) throw new Error('The model request exceeded Kovo’s size limit.')
     const estimatedRequestInputTokens = Math.max(1, Math.ceil(Buffer.byteLength(outboundRaw, 'utf8') / 4))
+    const emitPreStreamAbortUsage = () => { // prompt spend of an attempt stalled/aborted before any response
+      const usage = { inputTokens: estimatedRequestInputTokens, cachedInputTokens: 0, outputTokens: 0 }
+      const costUsd = estimateUsageCostUsd(settings, usage)
+      notifyUsageObserver(options.onUsage, { ...usage, costUsd, costEstimated: true, costSource: 'abort_delta_estimate', profileId })
+    }
     const targetUrl = beta ? endpoint + '?beta=true' : endpoint
     const allowLocalModel = isLocalModelEnvEnabled()
 
@@ -376,6 +383,7 @@ function makeFetch(
       // clearFirstEventTimer), so healthy multi-chunk streams are never aborted mid-body.
       const fetchSignal = AbortSignal.any([totalSignal, firstEventController.signal, streamAbortController.signal])
       let handoffToStream = false
+      let awaitingResponse = true
 
       try {
         const response = options.fetch
@@ -403,6 +411,7 @@ function makeFetch(
                 ...(options.resolveHost ? { resolveHost: options.resolveHost } : {}),
               },
             )
+        awaitingResponse = false
 
         const contentType = response.headers.get('content-type') ?? 'application/json'
         const recordResponse = options.record && ((body: string) => {
@@ -424,7 +433,7 @@ function makeFetch(
           if (reasoninglessRaw !== null) { outboundRaw = reasoninglessRaw; continue }
           const hookCooldown429 = response.status === 429 ? runProviderResponseCooldownHooks({ endpoint: settings.endpoint, status: response.status, headers: response.headers }) : null
           const retryAfterMs = parseRetryAfterMs(response.headers.get('retry-after')) ?? hookCooldown429?.cooldownMs
-          const effectiveStatus = response.status === 429 && isQuotaBody(errText) ? 402 : response.status
+          const effectiveStatus = response.status === 429 && isQuotaResponseBody(errText) ? 402 : response.status
           const localMutationDiagnostic = effectiveStatus === 400 ? diagnoseLocalMutation400(errText, locallyMutated, settings.key, currentSecrets) : null
           const detail400 = effectiveStatus === 400 && !localMutationDiagnostic ? extractConciseProviderErrorDetail(errText, settings.key, currentSecrets) : ''
           const message = resolveStatusFailureRule(effectiveStatus)?.message ?? localMutationDiagnostic ?? (detail400 ? `The model provider returned HTTP 400: ${detail400}` : `The model provider returned HTTP ${effectiveStatus}.`)
@@ -548,9 +557,9 @@ function makeFetch(
               costUsd = estimateUsageCostUsd(settings, usage)
               costEstimated = false
               costSource = 'token_rates'
-            } else if (deltaChars > 0 || (isAbortOrErrorPath && emittedAnyChunk)) {
-              // Mid-stream abort/stall/drop before terminal usage frame: estimate output tokens
-              // from streamed deltas + outbound request input tokens and label as an estimate.
+            } else if (deltaChars > 0 || (isAbortOrErrorPath && emittedAnyChunk) || stalled || streamAborted) {
+              // Mid-stream abort/stall/drop (or a stall/abort before any chunk) without a terminal usage frame:
+              // estimate output tokens from streamed deltas + outbound request input tokens, labeled as an estimate.
               effectiveInputTokens = usage.inputTokens > 0 ? usage.inputTokens : estimatedRequestInputTokens
               effectiveOutputTokens = deltaChars > 0 ? Math.max(1, Math.ceil(deltaChars / 4)) : 0
               costUsd = estimateUsageCostUsd(settings, { ...usage, inputTokens: effectiveInputTokens, outputTokens: effectiveOutputTokens })
@@ -559,19 +568,17 @@ function makeFetch(
             }
 
             const shouldEmitUsage = hasReportedUsage || reportedCostUsd !== undefined || costEstimated
-            if (options.onUsage && shouldEmitUsage) {
-              try {
-                options.onUsage({
-                  inputTokens: effectiveInputTokens,
-                  cachedInputTokens: usage.cachedInputTokens,
-                  outputTokens: effectiveOutputTokens,
-                  ...(reasoningTokens > 0 ? { reasoningTokens } : {}),
-                  costUsd,
-                  ...(costEstimated ? { costEstimated: true } : {}),
-                  costSource,
-                  profileId,
-                })
-              } catch { /* usage observer must never throw */ }
+            if (shouldEmitUsage) {
+              notifyUsageObserver(options.onUsage, {
+                inputTokens: effectiveInputTokens,
+                cachedInputTokens: usage.cachedInputTokens,
+                outputTokens: effectiveOutputTokens,
+                ...(reasoningTokens > 0 ? { reasoningTokens } : {}),
+                costUsd,
+                ...(costEstimated ? { costEstimated: true } : {}),
+                costSource,
+                profileId,
+              })
             }
             if (emitTelemetry) {
               const truncatedToolCalls = internal.argTracker ? internal.argTracker.allDiagnostics().length : 0
@@ -769,6 +776,8 @@ function makeFetch(
           headers: { 'content-type': 'text/event-stream' },
         })
       } catch (error) {
+        // Fetch stalled/aborted before any response: no stream finalize will run, so record the prompt spend once here.
+        if (awaitingResponse && (firstEventController.signal.aborted || totalSignal.aborted)) emitPreStreamAbortUsage()
         if (firstEventController.signal.aborted && !totalSignal.aborted) {
           const stallErr = firstEventController.signal.reason instanceof ProviderFailureError
             ? firstEventController.signal.reason

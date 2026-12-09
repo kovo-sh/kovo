@@ -9,12 +9,19 @@ import { dirname } from 'node:path'
 import { redact, type NamedSecret } from '../redact.ts'
 import type { Option7TurnRequest } from './engine-contracts.ts'
 import type { InvestigatorAction } from './tools/index.ts'
+import { sessionKeyHasSegment, v9SessionKeyParts } from './v9-session-key.ts'
+
+/** The one wire-key matcher replay uses: a recorded asset key is one `:`-delimited run of the wire session key. */
+export { sessionKeyHasSegment }
 
 export type CassetteCallKind = 'turn' | 'wb_plan'
 export interface CassetteToolCall { readonly name: string; readonly arguments: Record<string, unknown>; readonly callId?: string }
+/** Recorded provider usage frame of one turn; replay serves it on the SSE `response.completed` usage. */
+export interface CassetteUsage { readonly inputTokens: number; readonly outputTokens: number; readonly cachedInputTokens: number }
 export interface CassetteTurnEntry {
   readonly seq: number; readonly callKind: CassetteCallKind; readonly assetKey: string
   readonly turnIndex: number; readonly text: string; readonly toolCalls: readonly CassetteToolCall[]; readonly stopReason: string
+  readonly usage?: CassetteUsage
 }
 export interface CassetteManifest {
   readonly format: 'kovo-v9-cassette-v1'; readonly app?: string; readonly mode?: string; readonly seed?: number
@@ -119,6 +126,15 @@ function actionsToCassetteParts(
   return { text, toolCalls }
 }
 
+const tokenCount = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : null)
+
+function parseUsage(raw: unknown): CassetteUsage | null {
+  if (!isPlainRecord(raw)) return null
+  const inputTokens = tokenCount(raw.inputTokens), outputTokens = tokenCount(raw.outputTokens)
+  if (inputTokens === null || outputTokens === null) return null
+  return { inputTokens, outputTokens, cachedInputTokens: Math.min(inputTokens, tokenCount(raw.cachedInputTokens) ?? 0) }
+}
+
 function parseEntryObject(obj: unknown, fallbackSeq: number): CassetteTurnEntry | null {
   if (!isPlainRecord(obj)) return null
   const callKind = obj.callKind === 'wb_plan' ? 'wb_plan' : obj.callKind === 'turn' ? 'turn' : null
@@ -126,12 +142,14 @@ function parseEntryObject(obj: unknown, fallbackSeq: number): CassetteTurnEntry 
   const toolCalls: CassetteToolCall[] = (Array.isArray(obj.toolCalls) ? obj.toolCalls : [])
     .filter((tc): tc is Record<string, unknown> => isPlainRecord(tc) && typeof tc.name === 'string')
     .map(tc => ({ name: tc.name as string, arguments: isPlainRecord(tc.arguments) ? tc.arguments : {}, ...(typeof tc.callId === 'string' ? { callId: tc.callId } : {}) }))
+  const usage = parseUsage(obj.usage)
   return {
     seq: typeof obj.seq === 'number' && Number.isFinite(obj.seq) ? obj.seq : fallbackSeq, callKind,
     assetKey: typeof obj.assetKey === 'string' && obj.assetKey.trim() ? obj.assetKey.trim() : '*',
     turnIndex: typeof obj.turnIndex === 'number' && Number.isFinite(obj.turnIndex) ? Math.floor(obj.turnIndex) : 1,
     text: typeof obj.text === 'string' ? obj.text : '', toolCalls,
     stopReason: typeof obj.stopReason === 'string' ? obj.stopReason : 'stop',
+    ...(usage ? { usage } : {}),
   }
 }
 
@@ -167,43 +185,48 @@ export const loadCassetteFile = (filePath: string): ParsedCassette => parseCasse
 export interface CassetteWireTurn {
   readonly assetKey: string; readonly turnIndex: number; readonly text: string
   readonly toolCalls: readonly CassetteToolCall[]; readonly stopReason: string
+  readonly usage?: CassetteUsage
 }
 export interface CassetteRecorderOptions {
   readonly knownOrigins?: readonly string[]; readonly secrets?: readonly NamedSecret[]
-  /** When set, the file is truncated to this manifest line at creation (one cassette per recording). */
-  readonly manifest?: Omit<CassetteManifest, 'format'>
+  /** The file is always truncated to this manifest line at creation: one fresh cassette per recording, never appended. */
+  readonly manifest: Omit<CassetteManifest, 'format'>
+  /** Run id of Option 7 turns: `recordTurn` keys each turn by its wire session-key asset segment (`v9SessionKeyParts`). */
+  readonly runId?: string
 }
 
-export function createCassetteRecorder(filePath: string, options: CassetteRecorderOptions = {}) {
+export function createCassetteRecorder(filePath: string, options: CassetteRecorderOptions) {
   const knownOrigins = [...(options.knownOrigins ?? [])], secrets = options.secrets ?? []
-  let seq = 0, dirReady = false
-  const ensureDir = (): void => { if (!dirReady) { mkdirSync(dirname(filePath), { recursive: true }); dirReady = true } }
-  if (options.manifest) {
-    ensureDir()
-    const manifestLine = `${JSON.stringify({ format: 'kovo-v9-cassette-v1', ...options.manifest })}\n`
-    writeFileSync(filePath, manifestLine, { encoding: 'utf8', mode: 0o600 })
-  }
+  let seq = 0
+  mkdirSync(dirname(filePath), { recursive: true })
+  writeFileSync(filePath, `${JSON.stringify({ format: 'kovo-v9-cassette-v1', ...options.manifest })}\n`, { encoding: 'utf8', mode: 0o600 })
+  const assetKeyOf = (req: Option7TurnRequest): string =>
+    options.runId === undefined ? req.asset.assetId : v9SessionKeyParts(options.runId, req.asset.assetId, req.branchId).assetSegment
   const append = (entry: CassetteTurnEntry): CassetteTurnEntry => {
     const rawLine = JSON.stringify(entry), safeLine = hasSecretLeak(rawLine) ? redact(rawLine, secrets) : rawLine
     if (hasSecretLeak(safeLine)) throw new Error('Cassette recorder refused to persist unredacted secret material.')
-    ensureDir()
     appendFileSync(filePath, `${safeLine}\n`, { encoding: 'utf8', mode: 0o600 })
     return entry
   }
   return {
-    recordTurn(req: Option7TurnRequest, actions: readonly InvestigatorAction[], stopReason = 'stop'): CassetteTurnEntry {
+    /** `wire.toolLess`: the request offered no provider tools, so replay serves it as the `<key>#text` turn. */
+    recordTurn(
+      req: Option7TurnRequest, actions: readonly InvestigatorAction[], stopReason = 'stop', wire: { readonly toolLess?: boolean } = {},
+    ): CassetteTurnEntry {
       seq += 1
       const callKind = classifyCassetteCallKind(req)
       const { text, toolCalls } = actionsToCassetteParts(actions, cassetteScrub(knownOrigins, secrets, extractToolExchangeIds(req)))
-      return append({ seq, callKind, assetKey: req.asset.assetId, turnIndex: req.turn, text, toolCalls, stopReason })
+      const assetKey = `${assetKeyOf(req)}${wire.toolLess ? CASSETTE_TEXT_KEY_SUFFIX : ''}`
+      return append({ seq, callKind, assetKey, turnIndex: req.turn, text, toolCalls: wire.toolLess ? [] : toolCalls, stopReason })
     },
     /** Record one provider-wire turn (`messages` carry the tool results whose exchange IDs become placeholders). */
     recordWireTurn(req: CassetteWireRequest, turn: CassetteWireTurn): CassetteTurnEntry {
       seq += 1
       const scrub = cassetteScrub(knownOrigins, secrets, extractToolExchangeIds(req))
       const toolCalls = turn.toolCalls.map(tc => ({ ...tc, arguments: mapStrings(tc.arguments, scrub) as Record<string, unknown> }))
-      const { assetKey, turnIndex, stopReason } = turn
-      return append({ seq, callKind: 'turn', assetKey, turnIndex, text: scrub(turn.text), toolCalls, stopReason })
+      const { assetKey, turnIndex, stopReason, usage } = turn
+      const text = scrub(turn.text)
+      return append({ seq, callKind: 'turn', assetKey, turnIndex, text, toolCalls, stopReason, ...(usage ? { usage } : {}) })
     },
   }
 }
