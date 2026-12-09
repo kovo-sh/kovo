@@ -29,15 +29,10 @@ import {
   buildChatCompletionsPayload,
   buildResponsesPayload,
 } from '../src/server/app/kovo-scan-runtime-llm-wire.ts'
-import { egressFetch } from '../src/server/boundary/egress/gateway.ts'
-import { isLocalModelEnvEnabled } from '../src/domain.ts'
-import { formatPreflightResult, LEGACY_PREFLIGHT_SCHEMA } from './lib/script-schemas.mjs'
+import { formatPreflightResult, PREFLIGHT_SCHEMA } from './lib/script-schemas.mjs'
 
-/**
- * `--json` now emits the typed `kovo.preflight-canary/v1` envelope (`formatPreflightResult`); this legacy id is
- * still recognized by `parsePreflightResult` and `recall-canary-collect.mjs`.
- */
-export const REPORT_SCHEMA = LEGACY_PREFLIGHT_SCHEMA
+/** `--json` emits the typed envelope (`formatPreflightResult`), parsed only by `parsePreflightResult`. */
+export const REPORT_SCHEMA = PREFLIGHT_SCHEMA
 /** Wall-clock deadline per profile call (the canary as a whole must answer in under a minute). */
 export const CANARY_DEADLINE_MS = 55_000
 export const USAGE = `Usage: node scripts/preflight-provider-canary.mjs [--data-dir <dir>] [--json] [--require-all]`
@@ -172,44 +167,13 @@ function withDeadline(promise, deadlineMs) {
   return Promise.race([promise, deadline]).finally(() => clearTimeout(timer))
 }
 
-const LOOPBACK_HOSTS = Object.freeze(['127.0.0.1', 'localhost'])
-
-/**
- * `KOVO_ALLOW_LOCAL_MODEL=1` / `KOVO_OFFLINE=1` parity with `runtime/llm/provider.ts`: a profile whose endpoint is
- * literally loopback is dialed through the same egress gateway pinned to its origin plus loopback-only hosts
- * (RFC1918 / metadata stay blocked). Without the opt-in, or for any non-loopback endpoint, returns undefined so the
- * port keeps its default origin-pinned egress.
- */
-function localModelFetch(profile, localModelAllowed = isLocalModelEnvEnabled()) {
-  let url
-  try {
-    url = new URL(profile.endpoint)
-  } catch {
-    return undefined
-  }
-  if (!localModelAllowed || !LOOPBACK_HOSTS.includes(url.hostname)) return undefined
-  return (input, init) =>
-    egressFetch(input instanceof Request ? input.url : input, init, {
-      allowedOrigins: [url.origin],
-      allowedLoopbackOnlyHosts: [...LOOPBACK_HOSTS],
-      followRedirects: false,
-      timeoutMs: CANARY_DEADLINE_MS,
-    })
-}
-
 /**
  * Production invoke: one call through `createOpenRouterLlmPort` (the scan runtime's port). `portOpts` forwards
- * `fetchImpl` / `sleepMs` for hermetic tests; the live CLI passes none (egress-allowlisted fetch, real retry ladder,
- * loopback endpoints only under the `KOVO_ALLOW_LOCAL_MODEL=1` opt-in via `localModelFetch`).
+ * `fetchImpl` / `sleepMs` for hermetic tests; the live CLI passes none (egress-allowlisted fetch, real retry ladder), so the
+ * canary dials exactly what real scan cells (`createKovoScanRuntime` -> `createOpenRouterLlmPort`) would dial.
  */
 export function productionInvoke(portOpts = {}) {
-  return (profile, request) => {
-    const fetchImpl = portOpts.fetchImpl ?? localModelFetch(profile)
-    return createOpenRouterLlmPort(
-      profile,
-      fetchImpl ? { ...portOpts, fetchImpl } : portOpts,
-    ).complete(request)
-  }
+  return (profile, request) => createOpenRouterLlmPort(profile, portOpts).complete(request)
 }
 
 /**

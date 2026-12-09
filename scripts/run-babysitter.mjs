@@ -11,7 +11,6 @@
  * Layer 1 ($0 LLM): spawns <command> in its OWN process group (`detached: true`, so `-pid` is exactly the wrapped
  * tree) with a unique `KOVO_RUN_TAG`, tees stdout/stderr to the console and a log under the kovo scratch dir
  * (`$KOVO_TMPDIR`, default `~/.cache/kovo/tmp`, never `/tmp`) and classifies every line as it streams:
- *   typed `kovo.arena-event/v1` NDJSON events (`scripts/lib/script-schemas.mjs`, checked first; same rules) and
  *   cell-done lines (`[cell-done] ...` or `arena-cluster-race.mjs`'s `[arena-cluster] cell-done ...`) with
  *   `status=fail|premature` or `fp=<n>=1+`, `SMOKE_PREFLIGHT_FAIL`, `FAIRNESS_VIOLATION`,
  *   `PREMATURE_NON_BUDGET_STOP`, `TARGET_LIVENESS_LOST`, `TWIN_CELL_FAILED`, and a non-zero child exit.
@@ -65,7 +64,7 @@ import { sshExec } from './pool-scheduler.mjs'
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 export const REPORT_SCHEMA = 'kovo.run-babysitter/v1'
-/** Layer-1 line classifier (typed `kovo.arena-event/v1` NDJSON first, then legacy text lines). */
+/** Layer-1 line classifier (`scripts/lib/run-babysitter-classify.mjs`). */
 export {
   CELL_TICK_THRESHOLDS,
   classifyCellTick,
