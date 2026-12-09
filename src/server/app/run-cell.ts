@@ -12,7 +12,11 @@
  * the engine that same port through the cassette's record / replay observer (playback cells open their Store on the
  * replay lane's seeded `$0` data dir, so the port IS the replay).
  */
-import type { KovoEngine, KovoEngineResult } from '../core/ports/kovo-scan-runtime.ts'
+import type {
+  KovoEngine,
+  KovoEngineResult,
+  RuntimeCoverageSummary,
+} from '../core/ports/kovo-scan-runtime.ts'
 import { LlmBudgetExceededError } from '../core/ports/llm-errors.ts'
 import { runCodingSwarmOnSeam } from '../engine/coding-swarm/index.ts'
 import type { SwarmLlmPort } from '../engine/coding-swarm/worker-loop.ts'
@@ -75,6 +79,11 @@ export interface RunCellResult {
   readonly engineCounters: Readonly<Record<string, number>>
   /** The run's provider token / cache / back-pressure / response-signal summary, read before the cell disposed it. */
   readonly tokenTelemetry: RunTokenTelemetrySummary
+  /**
+   * The host earned-completion ledger's summary, read the moment the engine settled (before the bridge disposes the
+   * ledger); `null` when the engine never ran or the bound runtime carries no coverage ledger.
+   */
+  readonly coverageSummary: RuntimeCoverageSummary | null
 }
 
 const TERMINAL_EVENTS: ReadonlySet<string> = new Set(['v9.option7.completed', 'v9.option7.failed'])
@@ -125,6 +134,7 @@ export async function runCell(opts: RunCellOptions): Promise<RunCellResult> {
   let engineResult: KovoEngineResult | null = null
   let failure: { err: unknown } | null = null
   let engineCounters: Record<string, number> = {}
+  let coverageSummary: RuntimeCoverageSummary | null = null
   const { engine } = opts
   // The engine's own result, observed without changing what `runCodingSwarmOnSeam` drives.
   const observed: KovoEngine = {
@@ -132,7 +142,12 @@ export async function runCell(opts: RunCellOptions): Promise<RunCellResult> {
     ...(engine.experimental !== undefined ? { experimental: engine.experimental } : {}),
     run: async (rt, cfg) => {
       const bound = bindCellLlm(rt, opts.llm)
-      return (engineResult = await engine.run(opts.observe ? opts.observe(bound) : bound, cfg))
+      try {
+        return (engineResult = await engine.run(opts.observe ? opts.observe(bound) : bound, cfg))
+      } finally {
+        // `runCodingSwarmOnSeam` closes the bridge (disposing the ledger) right after this returns: read it now.
+        coverageSummary = rt.getCoverageSummary?.() ?? null
+      }
     },
   }
   const base = cell.seam
@@ -179,5 +194,6 @@ export async function runCell(opts: RunCellOptions): Promise<RunCellResult> {
     },
     engineCounters,
     tokenTelemetry,
+    coverageSummary: coverageSummary as RuntimeCoverageSummary | null,
   }
 }
