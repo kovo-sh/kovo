@@ -1,5 +1,5 @@
 /**
- * Reverse-import-graph test selector (`scripts/lib/test-impact.ts`) + opt-in `worker-gate.sh --scope=graph`.
+ * Reverse-import-graph test selector (`scripts/lib/test-impact.ts`) and worker-gate compatibility.
  *
  *  1. Closure: transitive static imports, dynamic `import()`, barrel `export * from`, template-import
  *     directory prefixes, repo path literals (spawned files + their imports) select the right suites;
@@ -10,8 +10,7 @@
  *  4. Real repo: the graph builds with zero resolution errors, the regex scanner is a superset of the
  *     TypeScript-parser value edges for src/**, the reviewed dynamic-import table is fresh, and the
  *     selector stays within its CPU budget (best-of-3 thread CPU time, robust to gate CPU contention).
- *  5. worker-gate.sh: default plan unchanged (src diff → full); `--scope=graph` / KOVO_GATE_GRAPH_SCOPE=1
- *     plans mode=graph with the selected suites; KOVO_GATE_FULL=1 still wins.
+ *  5. worker-gate.sh: code diffs use the full gate even with legacy graph options.
  */
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -278,8 +277,8 @@ describe('real repository', () => {
   })
 })
 
-describe('worker-gate.sh --scope=graph wiring', () => {
-  function gateRepo(t: { after: (fn: () => void) => void }): { repo: string; base: string } {
+describe('worker-gate.sh legacy graph options', () => {
+  function gateRepo(t: { after: (fn: () => void) => void }, changedPath: string): { repo: string; base: string } {
     const repo = makeFixture(t)
     mkdirSync(join(repo, 'scripts/lib'), { recursive: true })
     copyFileSync(join(REPO_ROOT, 'scripts/worker-gate.sh'), join(repo, 'scripts/worker-gate.sh'))
@@ -292,8 +291,8 @@ describe('worker-gate.sh --scope=graph wiring', () => {
     git('add', '-A')
     git('commit', '-q', '-m', 'base')
     const base = git('rev-parse', 'HEAD')
-    git('checkout', '-q', '-b', 'feat/src-leaf')
-    write(repo, 'src/c.ts', 'export const c = 2\n')
+    git('checkout', '-q', '-b', 'feat/change')
+    write(repo, changedPath, 'export const changed = 2\n')
     git('commit', '-q', '-am', 'edit leaf')
     return { repo, base }
   }
@@ -308,21 +307,14 @@ describe('worker-gate.sh --scope=graph wiring', () => {
     return JSON.parse(res.stdout) as Record<string, unknown>
   }
 
-  test('default stays FULL; --scope=graph and KOVO_GATE_GRAPH_SCOPE=1 plan graph-scoped suites; KOVO_GATE_FULL wins', (t) => {
-    const { repo, base } = gateRepo(t)
+  test('code diffs select the same full plan with or without legacy graph options', (t) => {
+    const { repo, base } = gateRepo(t, 'src/c.ts')
     const def = plan(repo, base, [])
     assert.equal(def.mode, 'full')
     assert.equal(def.reason, 'touches code/config path: src/c.ts')
 
     for (const [args, env] of [[['--scope=graph'], {}], [['--scope', 'graph'], {}], [[], { KOVO_GATE_GRAPH_SCOPE: '1' }]] as const) {
-      const g = plan(repo, base, [...args], { ...env })
-      assert.equal(g.mode, 'graph', JSON.stringify(g))
-      assert.equal(g.fastTestMode, 'scoped')
-      assert.equal(g.runTsc, true)
-      assert.equal(g.runUnwired, true)
-      const files = g.scopedTestFiles as string[]
-      for (const f of ['tests/transitive.test.ts', 'tests/via-helper.test.ts', ...ALWAYS_ON]) assert.ok(files.includes(f), `${f} not in ${files}`)
-      assert.equal(files.includes('tests/filler-00.test.ts'), false)
+      assert.deepEqual(plan(repo, base, [...args], { ...env }), def)
     }
 
     const forced = plan(repo, base, ['--scope=graph'], { KOVO_GATE_FULL: '1' })
@@ -330,12 +322,11 @@ describe('worker-gate.sh --scope=graph wiring', () => {
     assert.match(String(forced.reason), /forced full gate/)
   })
 
-  test('graph selector FULL verdicts keep the FULL plan with the selector reason appended', (t) => {
-    const { repo, base } = gateRepo(t)
-    write(repo, 'src/server/storage/repo.ts', 'export const s = 2\n')
+  test('a storage diff uses the full gate with the legacy graph option', (t) => {
+    const { repo, base } = gateRepo(t, 'src/server/storage/repo.ts')
     const p = plan(repo, base, ['--scope=graph'])
     assert.equal(p.mode, 'full')
     assert.equal(p.fastTestMode, 'full')
-    assert.match(String(p.reason), /\[graph scope: full — touches storage layer/)
+    assert.equal(p.reason, 'touches code/config path: src/server/storage/repo.ts')
   })
 })

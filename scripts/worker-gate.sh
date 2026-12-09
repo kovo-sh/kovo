@@ -6,33 +6,16 @@
 # contract-change trailer lint + wiring invariants + quarantine/orphan check +
 # all non-quarantined fast unit suites in parallel + optional targeted slice.
 #
-# Narrow-diff scoping (fail-closed):
-#   - Only activates when `KOVO_GATE_FULL != 1`, `--full` was NOT passed, a valid
-#     non-empty changed-file list is resolved against base (`KOVO_GATE_BASE_REF` /
-#     `KOVO_CONTRACT_BASE` / merge-base against `main`), and ZERO files touch
-#     `src/`, `scripts/`, `worker/`, `benchmarks/`, `public/`, `tsconfig*.json`,
-#     `package*.json`, `tests/parity/`, `.githooks/`, confirmation-kernel files,
-#     or non-`*.test.ts` helpers/fixtures under `tests/`.
-#   - Pure non-code diffs (e.g. `.github/**`, `docs/**`, `plans/**`, `.agents/**`,
-#     `.opencode/**`, and `**/*.md` outside the denied roots above — so `src/skills/*.md`
-#     prompt skills always gate FULL) skip `tsc`, `vite build`, and the fast-suite corpus
-#     while still enforcing all fast static & trailer guards (`check-unwired.ts` still runs
-#     whenever `ARCHITECTURE.md` changed). Only "doc-pinned" suites — top-level
-#     `tests/*.test.ts` that read a touched doc by path — run, scoped and without `tsc`.
-#   - Test-only diffs (top-level `tests/*.test.ts` + optional non-code files) run
-#     seeded incremental `tsc` and ONLY the touched `tests/*.test.ts` file(s).
-#   - Any code/config/helper change or undetermined/empty diff fails closed to FULL.
-#   - Opt-in graph scoping (`--scope=graph` / `KOVO_GATE_GRAPH_SCOPE=1`; default OFF until the nightly
-#     escape audit proves zero missed failures): a diff that would fail closed to FULL only because of
-#     the changed PATHS (e.g. a non-kernel `src/**` edit) is re-planned by `scripts/lib/test-impact.ts`
-#     (mode=graph): tsc + check-unwired + the T1 kernel spine + cassette replay + every fast suite in the
-#     transitive reverse-import closure of the change. It still fails closed to FULL for kernel/storage/
-#     boundary/execution.ts/scripts/config/QUARANTINE/.github paths, graph errors, or a >40% closure.
+# Path-scoped fast lanes (fail-closed):
+#   docs-only: documentation and skill paths run hygiene, format, and review checks.
+#   scripts-only: script and test paths run static checks, incremental tsc, and selected suites.
+#   full: all other diffs, unknown or empty diffs, explicit full requests, and gate shards.
+#   The diff includes committed, staged, unstaged, and non-ignored untracked paths.
 #
 # Usage:
 #   scripts/worker-gate.sh [--app <app> --class <class> [--seed N] [--split dev|heldout]]
 #   scripts/worker-gate.sh --full        # forces full gate + additionally runs reverify-v5.sh --full
-#   scripts/worker-gate.sh --print-plan  # print resolved narrow/full scope plan JSON and exit 0
+#   scripts/worker-gate.sh --print-plan  # print resolved fast-lane plan JSON and exit 0
 #   scripts/worker-gate.sh --print-static-checks  # print the static-check spec TSV and exit 0
 #   scripts/worker-gate.sh --print-parallelism    # print the resolved CPU/RAM/job/heap plan JSON and exit 0
 #   scripts/worker-gate.sh --preflight   # worker pre-handoff mode (<=15s): every static/AST/size/
@@ -43,7 +26,6 @@
 #   KOVO_GATE_TSC_CACHE=<file>   # shared incremental typecheck cache (default: $HOME/.cache/kovo/gate-tsc.tsbuildinfo)
 #   scripts/worker-gate.sh --shard <k>/<n>   # gate shard: fast-test shard k/n (static/tsc/unwired only on k=1)
 #   scripts/worker-gate.sh --sharded-nodes   # 2-node sharded gate (KOVO_GATE_SHARD_NODES=2, remote-sharded-gate.mjs)
-#   scripts/worker-gate.sh --scope=graph     # opt-in reverse-import-graph scoping (KOVO_GATE_GRAPH_SCOPE=1)
 #
 # Fail-fast (full mode): static checks, tsc, and check-unwired run concurrently with the fast
 # suites, each in its own process group. The instant any of them fails, the fast-suite process
@@ -84,7 +66,6 @@ PRINT_PLAN=0
 PRINT_STATIC_CHECKS=0
 PRINT_PARALLELISM=0
 PREFLIGHT=0
-GRAPH_SCOPE="${KOVO_GATE_GRAPH_SCOPE:-0}"
 SLICE_ARGS=()
 GATE_SHARD=""
 SHARD_NODES="${KOVO_GATE_SHARD_NODES:-0}"
@@ -95,8 +76,8 @@ while [[ $# -gt 0 ]]; do
     --full) FULL=1; FORCE_FULL_SCOPE=1; shift;;
     --preflight) PREFLIGHT=1; shift;;
     --print-plan) PRINT_PLAN=1; shift;;
-    --scope=graph) GRAPH_SCOPE=1; shift;;
-    --scope) [[ "${2:-}" == "graph" ]] || { echo "worker-gate: --scope only supports 'graph'" >&2; exit 2; }; GRAPH_SCOPE=1; shift 2;;
+    --scope=graph) shift;; # Legacy option. A protected path always selects the full lane.
+    --scope) [[ "${2:-}" == "graph" ]] || { echo "worker-gate: --scope only supports 'graph'" >&2; exit 2; }; shift 2;;
     --app|--class|--seed|--split) SLICE_ARGS+=("$1" "${2:?}"); shift 2;;
     --print-static-checks) PRINT_STATIC_CHECKS=1; shift;;
     --print-parallelism) PRINT_PARALLELISM=1; shift;;
@@ -134,7 +115,29 @@ static_check() {
   STATIC_LABELS+=("$label")
   STATIC_SPECS+=("${label}"$'\t'"$*")
 }
+doc_hygiene_checks_declare() {
+  if [[ -f scripts/check-agents-md-size.ts && -f AGENTS.md ]]; then
+    static_check "AGENTS.md 22 KB size cap" node scripts/check-agents-md-size.ts
+  fi
+  if [[ -f scripts/check-skill-read-limits.ts && -d .agents/skills ]]; then
+    static_check "skill docs read_file single-read limit (46,080 B / 800 lines)" node scripts/check-skill-read-limits.ts
+  fi
+}
 static_checks_declare() {
+  if [[ "${SCOPE_MODE:-full}" != "full" ]]; then
+    static_check "confirmation-kernel review" node scripts/check-kernel-review.ts --root . --base "$SCOPE_BASE"
+  fi
+  if [[ "${SCOPE_MODE:-full}" == "docs-only" ]]; then
+    doc_hygiene_checks_declare
+    if (( ${#MARKDOWN_FILES[@]} > 0 )); then
+      static_check "Markdown formatting" node_modules/.bin/oxfmt --check -- "${MARKDOWN_FILES[@]}"
+    fi
+    local brief
+    for brief in "${BRIEF_FILES[@]}"; do
+      static_check "worker brief hygiene ($brief)" node scripts/check-worker-brief.mjs "$brief"
+    done
+    return
+  fi
   static_check "v8 anti-contamination lint" node scripts/check-v8-contamination.ts
   static_check "fixture-contamination ratchet lint" node scripts/check-fixture-contamination.ts
   static_check "direct DB writes ratchet" node scripts/check-direct-db-writes.ts
@@ -206,15 +209,7 @@ static_checks_declare() {
   if [[ -f scripts/check-status-literals.ts && -f scripts/kernel-manifest.json ]]; then
     static_check "kernel raw HTTP status-literal scan (TypedOutcome migration)" node scripts/check-status-literals.ts
   fi
-  # AGENTS.md hard 22 KB cap (<1ms): agy truncates AGENTS.md near ~24 KB, silently dropping its bottom
-  # sections. Exports main() (in-process runner). Registered only when the tree ships AGENTS.md.
-  if [[ -f scripts/check-agents-md-size.ts && -f AGENTS.md ]]; then
-    static_check "AGENTS.md 22 KB size cap" node scripts/check-agents-md-size.ts
-  fi
-  # .agents/skills/**/*.md read_file single-read hard gate (<=46,080 B AND <=800 lines; <10ms). Exports main().
-  if [[ -f scripts/check-skill-read-limits.ts && -d .agents/skills ]]; then
-    static_check "skill docs read_file single-read limit (46,080 B / 800 lines)" node scripts/check-skill-read-limits.ts
-  fi
+  doc_hygiene_checks_declare
   # C8-S6 (<100ms): matrix-sweep actors resolve only through the N-tenant x M-role PrincipalTopologyGraph — no
   # tenant-label literals/preferences, no role-literal actor picks, no local victim resolvers. Exports main().
   # Registered only when the tree ships the topology module (synthetic fixture mini-repos copy worker-gate.sh
@@ -245,10 +240,23 @@ static_checks_declare() {
   # copy worker-gate.sh without them). No explicit base -> the script's main/origin/main/HEAD~1 fallback.
   if [[ -f scripts/check-oxfmt-changed.mjs && -f .oxfmtrc.json && -x node_modules/.bin/oxfmt ]]; then
     local fmt_base="${KOVO_GATE_BASE_REF:-${KOVO_CONTRACT_BASE:-}}"
-    if [[ -n "$fmt_base" ]]; then
+    if [[ "${SCOPE_MODE:-full}" == "scripts-only" ]]; then
+      static_check "oxfmt changed-files format gate" node scripts/check-oxfmt-changed.mjs --base "$SCOPE_BASE" --working
+    elif [[ -n "$fmt_base" ]]; then
       static_check "oxfmt changed-files format gate" node scripts/check-oxfmt-changed.mjs --base "$fmt_base"
     else
       static_check "oxfmt changed-files format gate" node scripts/check-oxfmt-changed.mjs
+    fi
+  fi
+  if [[ "${SCOPE_MODE:-full}" == "scripts-only" && ${#SCRIPT_LINT_FILES[@]} -gt 0 ]]; then
+    local oxlint_bin
+    if [[ -x node_modules/.bin/oxlint ]]; then
+      oxlint_bin=node_modules/.bin/oxlint
+    else
+      oxlint_bin="$(type -P oxlint)"
+    fi
+    if [[ -n "$oxlint_bin" ]]; then
+      static_check "oxlint changed scripts and tests" "$oxlint_bin" -- "${SCRIPT_LINT_FILES[@]}"
     fi
   fi
   # Every static bare-package import reachable at runtime (scripts/serve.ts closure + src/server/**, plus
@@ -365,334 +373,186 @@ if [[ "$PRINT_PLAN" -eq 0 && -d "$ROOT/.git" && "$(git rev-parse --abbrev-ref HE
   fi
 fi
 
-# Classify the diff (fail-closed) to decide full vs narrow scoping.
-SCOPE_PLAN_JSON="$(
-  ROOT_DIR="$ROOT" \
-  FORCE_FULL_SCOPE="$FORCE_FULL_SCOPE" \
-  SLICE_COUNT="${#SLICE_ARGS[@]}" \
-  GRAPH_SCOPE="$GRAPH_SCOPE" \
-  KOVO_GATE_BASE_REF="${KOVO_GATE_BASE_REF:-}" \
-  KOVO_CONTRACT_BASE="${KOVO_CONTRACT_BASE:-}" \
-  node - <<'EOF'
-const { execFileSync, spawnSync } = require('node:child_process');
-const { existsSync, lstatSync, readFileSync, readdirSync } = require('node:fs');
-const { join } = require('node:path');
-const root = process.env.ROOT_DIR || process.cwd();
-const forceFull = process.env.FORCE_FULL_SCOPE === '1';
-const sliceCount = Number(process.env.SLICE_COUNT || '0');
-const explicitBase = (process.env.KOVO_GATE_BASE_REF || process.env.KOVO_CONTRACT_BASE || '').trim();
-function git(...args) {
-  return execFileSync('git', ['-c', 'core.quotepath=false', ...args], {
-    cwd: root,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'ignore'],
-  }).trim();
+# Compute one plan for both execution and the merge/shard pre-build callers.
+SCOPE_MODE=full
+SCOPE_REASON="could not resolve gate scope"
+RUN_TSC=1
+RUN_UNWIRED=1
+FAST_TEST_MODE=full
+CHANGED_FILE_COUNT=0
+SCOPED_TEST_FILES=()
+MARKDOWN_FILES=()
+BRIEF_FILES=()
+SCRIPT_LINT_FILES=()
+SCOPE_BASE=""
+
+if SCOPE_PLAN="$(FORCE_FULL_SCOPE="$FORCE_FULL_SCOPE" PRINT_PLAN="$PRINT_PLAN" \
+  SHARD="$GATE_SHARD" SLICE_COUNT="${#SLICE_ARGS[@]}" node - <<'EOF'
+const { execFileSync } = require('node:child_process');
+const { lstatSync, readFileSync } = require('node:fs');
+const { basename, extname, join } = require('node:path');
+const { pathToFileURL } = require('node:url');
+const root = process.cwd();
+const git = (...args) => execFileSync('git', ['--literal-pathspecs', ...args], {
+  stdio: ['ignore', 'pipe', 'ignore'],
+});
+const decode = (raw) => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(raw);
+const gitText = (...args) => decode(git(...args)).trim();
+const full = (reason, baseRef = null, changedFiles = []) => ({
+  mode: 'full', reason, baseRef, changedFiles, runTsc: true, runUnwired: true,
+  fastTestMode: 'full', scopedTestFiles: [],
+});
+
+function paths(raw) {
+  if (raw.length === 0) return [];
+  const names = decode(raw).split('\0');
+  if (names.pop() !== '' || names.some((name) =>
+    /[\\\x00-\x1f\x7f]/.test(name) || name.trim() !== name ||
+    name.split('/').some((part) => !part || part === '.' || part === '..')
+  )) throw new Error('ambiguous Git path list');
+  return names;
 }
-function gitOk(...args) {
+
+async function classify() {
+  if (process.env.FORCE_FULL_SCOPE === '1') return full('forced full gate (KOVO_GATE_FULL=1 or --full)');
+  if (process.env.SHARD || process.env.SLICE_COUNT !== '0') return full('gate shard or targeted slice requested');
+  let baseRef = null;
+  let changedFiles = [];
   try {
-    return git(...args);
-  } catch {
-    return null;
-  }
-}
-function fullPlan(reason, extra = {}) {
-  return {
-    mode: 'full',
-    reason,
-    baseRef: extra.baseRef ?? null,
-    changedFiles: extra.changedFiles ?? [],
-    runTsc: true,
-    runUnwired: true,
-    fastTestMode: 'full',
-    scopedTestFiles: [],
-    ...(extra.graphEligible ? { graphEligible: true } : {}),
-  };
-}
-// A FULL verdict caused only by the changed PATHS (not forced/slice/git/base failures) may be
-// re-planned by the opt-in reverse-import graph (`scripts/lib/test-impact.ts` re-applies every
-// fail-closed rule itself). Any selector failure keeps the FULL plan.
-function applyGraphScope(plan) {
-  if (process.env.GRAPH_SCOPE !== '1' || plan.mode !== 'full' || !plan.graphEligible) return plan;
-  const selector = join(root, 'scripts', 'lib', 'test-impact.ts');
-  const keepFull = (why) => ({ ...plan, reason: `${plan.reason} [graph scope: ${why}]` });
-  if (!existsSync(selector)) return keepFull('scripts/lib/test-impact.ts missing');
-  const res = spawnSync(process.execPath, [selector, '--root', root, '--changed-stdin'], {
-    cwd: root,
-    input: plan.changedFiles.join('\n'),
-    encoding: 'utf8',
-    env: { ...process.env, KOVO_GATE_FULL: '0' },
-    timeout: 30000,
-  });
-  let impact;
-  try {
-    impact = JSON.parse(res.stdout);
-  } catch {
-    return keepFull(`selector failed (exit ${res.status ?? res.signal})`);
-  }
-  if (res.status !== 0 || !impact || impact.mode !== 'scoped' || !Array.isArray(impact.selectedTests)
-      || impact.selectedTests.length === 0) {
-    return keepFull(`full — ${impact?.reason ?? 'no result'}`);
-  }
-  return {
-    mode: 'graph',
-    reason: impact.reason,
-    baseRef: plan.baseRef,
-    changedFiles: plan.changedFiles,
-    runTsc: true,
-    runUnwired: true,
-    fastTestMode: 'scoped',
-    scopedTestFiles: impact.selectedTests,
-    graph: {
-      alwaysOn: impact.alwaysOnTests.length,
-      closure: impact.closureTests.length,
-      opaque: impact.opaqueTests.length,
-      fastTestCount: impact.fastTestCount,
-      elapsedMs: impact.elapsedMs,
-    },
-  };
-}
-function classify() {
-  if (forceFull) {
-    return fullPlan('forced full gate (KOVO_GATE_FULL=1 or --full)');
-  }
-  if (sliceCount > 0) {
-    return fullPlan('targeted slice requested');
-  }
-  let baseSha = null;
-  if (explicitBase) {
-    baseSha = gitOk('rev-parse', '--verify', `${explicitBase}^{commit}`);
-    if (!baseSha) {
-      return fullPlan(`base ref '${explicitBase}' could not be resolved`);
-    }
-  } else {
-    const branch = gitOk('rev-parse', '--abbrev-ref', 'HEAD');
-    if (!branch) {
-      return fullPlan('not inside a git repository');
-    }
-    if (branch !== 'main' && gitOk('rev-parse', '--verify', 'main^{commit}')) {
-      baseSha = gitOk('merge-base', 'main', 'HEAD');
-    } else if (branch !== 'main' && gitOk('rev-parse', '--verify', 'origin/main^{commit}')) {
-      baseSha = gitOk('merge-base', 'origin/main', 'HEAD');
-    } else if (branch === 'main') {
-      baseSha = gitOk('rev-parse', '--verify', 'HEAD^{commit}');
-    }
-    if (!baseSha) {
-      return fullPlan('base commit could not be determined');
-    }
-  }
-  const changedSet = new Set();
-  const addLines = (raw) => {
-    if (!raw) return;
-    for (const line of raw.split(/\r?\n/)) {
-      const f = line.trim().replace(/\\/g, '/').replace(/^\.\//, '');
-      if (f) changedSet.add(f);
-    }
-  };
-  // Committed diff against base (two-dot when baseSha is ancestor of HEAD, else merge-base diff).
-  let committedDiff = null;
-  if (gitOk('merge-base', '--is-ancestor', baseSha, 'HEAD') !== null) {
-    committedDiff = gitOk('diff', '--name-only', baseSha, 'HEAD');
-  } else {
-    committedDiff = gitOk('diff', '--name-only', `${baseSha}...HEAD`);
-  }
-  if (committedDiff === null) {
-    return fullPlan('failed to compute git diff against base', { baseRef: baseSha });
-  }
-  addLines(committedDiff);
-  // Staged, unstaged, and untracked non-ignored working-tree changes.
-  // Ignore ephemeral directory symlinks (`node_modules`, `worker/node_modules`, `build`)
-  // created by `merge-stream.sh`/worktree setups (git's trailing-slash `.gitignore` rules
-  // like `/build/` do not match symlinks).
-  const EPHEMERAL_WORKTREE_SYMLINKS = new Set(['node_modules', 'worker/node_modules', 'build']);
-  const staged = gitOk('diff', '--cached', '--name-only');
-  const unstaged = gitOk('diff', '--name-only');
-  const untracked = gitOk('ls-files', '--others', '--exclude-standard');
-  if (staged === null || unstaged === null || untracked === null) {
-    return fullPlan('failed to inspect working tree status', { baseRef: baseSha });
-  }
-  addLines(staged);
-  addLines(unstaged);
-  if (untracked) {
-    for (const line of untracked.split(/\r?\n/)) {
-      const f = line.trim().replace(/\\/g, '/').replace(/^\.\//, '');
-      if (!f) continue;
-      if (EPHEMERAL_WORKTREE_SYMLINKS.has(f)) {
-        try {
-          if (lstatSync(join(root, f)).isSymbolicLink()) continue;
-        } catch {}
-      }
-      changedSet.add(f);
-    }
-  }
-  const changedFiles = [...changedSet].sort();
-  if (changedFiles.length === 0) {
-    return fullPlan('empty changed-file list', { baseRef: baseSha, changedFiles });
-  }
-  // Load confirmation-kernel manifest if present (fail-closed guard).
-  const kernelFiles = new Set();
-  const manifestPath = join(root, 'scripts', 'kernel-manifest.json');
-  if (existsSync(manifestPath)) {
-    try {
-      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-      if (Array.isArray(manifest?.files)) {
-        for (const f of manifest.files) {
-          if (typeof f === 'string' && f.trim()) kernelFiles.add(f.trim());
-        }
-      }
-    } catch {
-      return fullPlan('failed to parse scripts/kernel-manifest.json', { baseRef: baseSha, changedFiles });
-    }
-  }
-  const DENIED_PREFIXES = [
-    'src/',
-    'scripts/',
-    'worker/',
-    'benchmarks/',
-    'public/',
-    'tests/parity/',
-    '.githooks/',
-    'drizzle/',
-    'local-lab/',
-    'dist/',
-  ];
-  const DENIED_EXACT_OR_RE = [
-    /^tsconfig[^/]*\.json$/i,
-    /^package[^/]*\.json$/i,
-  ];
-  const TOP_LEVEL_TEST_RE = /^tests\/[^/]+\.test\.ts$/;
-  const CODE_EXT_RE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|sh|bash|zsh|sql|py|rb|go|rs|c|cc|cpp|h|hpp)$/i;
-  const ALLOWED_NON_CODE_ROOT_RE = /^(?:[^/]+\.md|LICENSE(?:\.[^/]+)?|\.gitignore|\.dockerignore|\.env\.example|\.editorconfig|\.gitattributes|\.nvmrc|\.node-version|CODEOWNERS|CITATION\.cff)$/i;
-  const NON_CODE_DIR_PREFIXES = ['.github/', 'docs/', 'plans/', '.agents/', '.opencode/'];
-  const NON_CODE_MARKDOWN_RE = /\.md$/i;
-  const touchedTests = [];
-  const nonCodeFiles = [];
-  let hasTsFiles = false;
-  let touchesArchitectureDoc = false;
-  for (const f of changedFiles) {
-    if (kernelFiles.has(f)) {
-      return fullPlan(`touches confirmation-kernel file: ${f}`, { baseRef: baseSha, changedFiles });
-    }
-    if (DENIED_PREFIXES.some((p) => f.startsWith(p))) {
-      return fullPlan(`touches code/config path: ${f}`, { baseRef: baseSha, changedFiles, graphEligible: true });
-    }
-    if (DENIED_EXACT_OR_RE.some((re) => re.test(f))) {
-      return fullPlan(`touches project config file: ${f}`, { baseRef: baseSha, changedFiles });
-    }
-    if (f.startsWith('tests/')) {
-      if (!TOP_LEVEL_TEST_RE.test(f)) {
-        return fullPlan(`touches non-test or nested path under tests/: ${f}`, { baseRef: baseSha, changedFiles, graphEligible: true });
-      }
-      if (!existsSync(join(root, f))) {
-        return fullPlan(`deleted/missing test file requires full inventory check: ${f}`, { baseRef: baseSha, changedFiles });
-      }
-      touchedTests.push(f);
-      hasTsFiles = true;
-      continue;
-    }
-    // Strict allowlist for non-code paths. Agent skill/hook docs (`.agents/**`, `.opencode/**`)
-    // and Markdown anywhere else are non-code; Markdown under a DENIED_PREFIXES root (notably the
-    // runtime prompt skills `src/skills/*.md`, and benchmark/local-lab specs read by harnesses)
-    // already failed closed to FULL above. Code-extension files (e.g. `.opencode/**/*.sh`) never
-    // qualify.
-    const inAllowedNonCodeDir = NON_CODE_DIR_PREFIXES.some((p) => f.startsWith(p));
-    const isAllowedNonCode =
-      (inAllowedNonCodeDir && !CODE_EXT_RE.test(f)) ||
-      ALLOWED_NON_CODE_ROOT_RE.test(f) ||
-      NON_CODE_MARKDOWN_RE.test(f);
-    if (!isAllowedNonCode) {
-      return fullPlan(`path outside narrow allowlist: ${f}`, { baseRef: baseSha, changedFiles });
-    }
-    if (f === 'ARCHITECTURE.md') {
-      touchesArchitectureDoc = true;
-    }
-    nonCodeFiles.push(f);
-  }
-  // Doc-pinned suites: a narrow non-code diff still runs (scoped, no tsc) every top-level
-  // tests/*.test.ts that reads a touched non-code file by literal path (`'.agents/skills/x/SKILL.md'`)
-  // or by path segments (`join(ROOT, '.agents', 'skills', 'x', 'SKILL.md')`), so a doc/skill edit can
-  // never silently break a suite that pins that doc's contract. Unreadable test dir => fail closed.
-  const docPinnedTests = [];
-  if (nonCodeFiles.length > 0) {
-    let testNames;
-    try {
-      testNames = readdirSync(join(root, 'tests')).filter((n) => n.endsWith('.test.ts')).sort();
-    } catch {
-      return fullPlan('failed to scan tests/ for doc-pinned suites', { baseRef: baseSha, changedFiles });
-    }
-    const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const matchers = nonCodeFiles.map((f) => {
-      const segs = f.split('/').map(escapeRe);
-      return { literal: f, segments: segs.length > 1 ? new RegExp(segs.join(`['"\`]\\s*,\\s*['"\`]`)) : null };
+    const ref = process.env.KOVO_GATE_BASE_REF ?? 'main';
+    if (!ref.trim()) return full('empty base ref');
+    const base = gitText('rev-parse', '--verify', '--end-of-options', ref + '^{commit}');
+    baseRef = gitText('merge-base', '--all', base, 'HEAD');
+    if (!/^[0-9a-f]+$/.test(baseRef) || git('ls-files', '-z', '--unmerged').length) return full('ambiguous Git diff');
+    const diff = (...args) => paths(git('diff', '--name-only', '-z', '--no-renames',
+      '--no-ext-diff', '--ignore-submodules=none', ...args, '--'));
+    const worktreeLinks = new Set(['node_modules', 'worker/node_modules', 'build']);
+    const stat = (file) => lstatSync(join(root, file), { throwIfNoEntry: false });
+    const untracked = paths(git('ls-files', '-z', '--others', '--exclude-standard')).filter(
+      (file) => !(worktreeLinks.has(file) && stat(file)?.isSymbolicLink()),
+    );
+    changedFiles = [...new Set([
+      ...diff(baseRef + '...HEAD'), ...diff('--cached'), ...diff(), ...untracked,
+    ])].sort();
+    if (!changedFiles.length) return full('empty changed-file list', baseRef);
+
+    const testsOrScripts = (f) => /^(?:scripts|tests)\//.test(f);
+    const codePath = /^(?:src|worker|packages|\.github|\.githooks|benchmarks|public|drizzle|local-lab|dist|build|node_modules)\//;
+    const config = /(?:^\.|^Dockerfile|^docker-compose|^tsconfig.*\.json$|\.config\.|\.(?:json[5c]?|ya?ml|toml|ini|cfg|conf)$)/i;
+    const classifierFiles = new Set([
+      'scripts/worker-gate.sh', 'scripts/gen-kernel-manifest.ts', 'scripts/lib/path-aliases.ts', 'scripts/test-tiers.ts',
+    ]);
+    const protectedPath = changedFiles.find((file) => {
+      const entry = stat(file);
+      return codePath.test(file) || config.test(basename(file)) || classifierFiles.has(file) ||
+        /^tests\/(?:parity|kernel-prop)\//.test(file) || (entry && !entry.isFile());
     });
-    for (const name of testNames) {
-      const rel = `tests/${name}`;
-      if (touchedTests.includes(rel)) continue;
-      let src;
-      try {
-        src = readFileSync(join(root, rel), 'utf8');
-      } catch {
+    if (protectedPath) return full('touches code/config path: ' + protectedPath, baseRef, changedFiles);
+
+    const markdown = (file) => /\.md$/i.test(file);
+    const docs = changedFiles.every((file) => /^(?:\.agents|docs)\//.test(file) ||
+      (!testsOrScripts(file) && markdown(file)));
+    if (!docs && !changedFiles.every(testsOrScripts)) {
+      return full('path outside fast-lane allowlists', baseRef, changedFiles);
+    }
+
+    const { loadKernelManifestStrict } = await import(pathToFileURL(join(root, 'scripts/gen-kernel-manifest.ts')));
+    const { files: kernel } = loadKernelManifestStrict(root, { manifestPath: 'scripts/kernel-manifest.json' });
+    const kernelFile = changedFiles.find((file) => kernel.has(file));
+    if (kernelFile) return full('touches confirmation-kernel file: ' + kernelFile, baseRef, changedFiles);
+
+    if (docs) {
+      const markdownFiles = changedFiles.filter((file) => markdown(file) && stat(file));
+      const briefFiles = markdownFiles.filter((file) =>
+        /(?:^|\/)worker-briefs\//.test(file) || /^worker-brief(?:[-.].+)?\.md$/i.test(basename(file)),
+      );
+      return {
+        ...full('documentation and skill paths', baseRef, changedFiles),
+        mode: 'docs-only', runTsc: false, runUnwired: changedFiles.includes('ARCHITECTURE.md'),
+        fastTestMode: 'skip', markdownFiles, briefFiles,
+      };
+    }
+
+    const { isKernelOrCriticalTestFile, parseTestFileTags } =
+      await import(pathToFileURL(join(root, 'scripts/test-tiers.ts')));
+    const selected = new Set();
+    for (const file of changedFiles) {
+      if (file.startsWith('scripts/')) {
+        const test = 'tests/' + basename(file, extname(file)) + '.test.ts';
+        if (stat(test)?.isFile()) selected.add(test);
         continue;
       }
-      if (matchers.some((m) => src.includes(m.literal) || (m.segments && m.segments.test(src)))) {
-        docPinnedTests.push(rel);
+      if (!file.endsWith('.test.ts')) continue;
+      if (!stat(file) || isKernelOrCriticalTestFile(file) || /(?:^|[/-])kernel(?:[./-]|$)/.test(file)) {
+        return full('touches protected or deleted test: ' + file, baseRef, changedFiles);
       }
+      // A staged or previous version can still carry a kernel tag removed in the working tree.
+      const sources = [readFileSync(join(root, file), 'utf8')];
+      for (const tree of [baseRef, 'HEAD']) {
+        if (git('ls-tree', '-z', tree, '--', file).length) sources.push(decode(git('show', tree + ':' + file)));
+      }
+      if (git('ls-files', '-z', '--stage', '--', file).length) sources.push(decode(git('show', ':' + file)));
+      if (sources.some((source) => parseTestFileTags(source).kernel)) {
+        return full('touches kernel-tagged test: ' + file, baseRef, changedFiles);
+      }
+      selected.add(file);
     }
+    return {
+      ...full('script and test paths', baseRef, changedFiles), mode: 'scripts-only',
+      fastTestMode: selected.size ? 'scoped' : 'full', scopedTestFiles: [...selected].sort(),
+      scriptLintFiles: changedFiles.filter((file) => /\.(?:[mc]?[jt]s|[jt]sx)$/.test(file) && stat(file)),
+    };
+  } catch {
+    return full('could not classify Git diff or verify kernel membership', baseRef, changedFiles);
   }
-  const scopedTestFiles = [...touchedTests, ...docPinnedTests];
-  // Note on check-unwired.ts: it scans `src/`, `scripts/`, `worker/`, `tests/`, `scripts/unwired-baseline.json`,
-  // and `ARCHITECTURE.md`; its pass/fail verdict only depends on `src/`, `scripts/`, `worker/`,
-  // `scripts/unwired-baseline.json`, and `ARCHITECTURE.md` (tests/** never change cycles, unwired exports, or
-  // ARCHITECTURE.md citations). Therefore narrow diffs only need check-unwired.ts when ARCHITECTURE.md changed.
-  return {
-    mode: 'narrow',
-    reason: touchedTests.length > 0
-      ? `narrow test-only diff (${touchedTests.length} test file(s), ${changedFiles.length} total file(s))`
-      : `narrow non-TS diff (${changedFiles.length} file(s))`,
-    baseRef: baseSha,
-    changedFiles,
-    runTsc: hasTsFiles,
-    runUnwired: touchesArchitectureDoc,
-    fastTestMode: scopedTestFiles.length > 0 ? 'scoped' : 'skip',
-    scopedTestFiles,
-    docPinnedTestFiles: docPinnedTests,
-  };
 }
-process.stdout.write(JSON.stringify(applyGraphScope(classify())));
-EOF
-)"
 
-if (( PRINT_PLAN == 1 )); then
-  printf '%s\n' "$SCOPE_PLAN_JSON"
+function render(plan) {
+  if (process.env.PRINT_PLAN === '1') return JSON.stringify(plan);
+  const sh = (value) => "'" + String(value).replace(/'/g, "'\\''") + "'";
+  const array = (files = []) => '(' + files.map(sh).join(' ') + ')';
+  return [
+    'SCOPE_MODE=' + sh(plan.mode), 'SCOPE_REASON=' + sh(plan.reason), 'SCOPE_BASE=' + sh(plan.baseRef ?? ''),
+    'RUN_TSC=' + Number(plan.runTsc), 'RUN_UNWIRED=' + Number(plan.runUnwired),
+    'FAST_TEST_MODE=' + sh(plan.fastTestMode), 'CHANGED_FILE_COUNT=' + plan.changedFiles.length,
+    'SCOPED_TEST_FILES=' + array(plan.scopedTestFiles), 'MARKDOWN_FILES=' + array(plan.markdownFiles),
+    'BRIEF_FILES=' + array(plan.briefFiles), 'SCRIPT_LINT_FILES=' + array(plan.scriptLintFiles),
+  ].join('\n');
+}
+classify().then((plan) => process.stdout.write(render(plan)));
+EOF
+)"; then
+  if (( PRINT_PLAN == 1 )); then
+    printf '%s\n' "$SCOPE_PLAN"
+    exit 0
+  fi
+  eval "$SCOPE_PLAN"
+elif (( PRINT_PLAN == 1 )); then
+  printf '%s\n' '{"mode":"full","runTsc":true,"runUnwired":true,"fastTestMode":"full","scopedTestFiles":[]}'
   exit 0
 fi
 
-SCOPE_MODE="full"
-SCOPE_REASON="default full gate"
-RUN_TSC=1
-RUN_UNWIRED=1
-FAST_TEST_MODE="full"
-CHANGED_FILE_COUNT=0
-SCOPED_TEST_FILES=()
-
-eval "$(
-  SCOPE_PLAN_JSON="$SCOPE_PLAN_JSON" node - <<'EOF'
-const plan = JSON.parse(process.env.SCOPE_PLAN_JSON || '{}');
-const sh = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
-console.log(`SCOPE_MODE=${sh(plan.mode || 'full')}`);
-console.log(`SCOPE_REASON=${sh(plan.reason || 'default full gate')}`);
-console.log(`RUN_TSC=${plan.runTsc === false ? 0 : 1}`);
-console.log(`RUN_UNWIRED=${plan.runUnwired === false ? 0 : 1}`);
-console.log(`FAST_TEST_MODE=${sh(plan.fastTestMode || 'full')}`);
-console.log(`CHANGED_FILE_COUNT=${Array.isArray(plan.changedFiles) ? plan.changedFiles.length : 0}`);
-const files = Array.isArray(plan.scopedTestFiles) ? plan.scopedTestFiles : [];
-console.log(`SCOPED_TEST_FILES=(${files.map(sh).join(' ')})`);
-EOF
-)"
-
+FAST_CMD=(bash scripts/run-fast-tests.sh --suites-only --quarantine tests/QUARANTINE.json)
+FAST_SEL_ARGS=()
+if [[ "$FAST_TEST_MODE" == "scoped" ]]; then
+  for tf in "${SCOPED_TEST_FILES[@]}"; do FAST_SEL_ARGS+=(--file "$tf"); done
+elif [[ -n "$GATE_SHARD" ]]; then
+  FAST_SEL_ARGS=(--shard "$GATE_SHARD")
+fi
 if (( PREFLIGHT == 1 )); then
   # Preflight never runs behavioral suites (and therefore never needs the vite prebuild);
   # check-prod-deps still runs and scans build/server/** only when it already exists.
   FAST_TEST_MODE="skip"
+elif [[ "$SCOPE_MODE" == "scripts-only" && "$FAST_TEST_MODE" == "scoped" ]]; then
+  # The runner can exclude explicit --file selections. A scoped run must never pass with zero suites.
+  if ! "${FAST_CMD[@]}" --check-only --json "${FAST_SEL_ARGS[@]}" | node -e '
+    const inventory = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    process.exit(inventory.ok && inventory.selectedFiles?.length > 0 ? 0 : 1);
+  ' 2>/dev/null; then
+    echo "worker-gate: no runnable scoped suites or invalid inventory; running the complete fast test suite"
+    FAST_TEST_MODE=full
+    FAST_SEL_ARGS=()
+  fi
 fi
 # Secondary gate shard: only its fast-test shard; shard 1 owns static/trailer/tsc/unwired/prod-deps (+ any scoped set).
 SKIP_WHY=""; (( SHARD_K == 1 )) || { RUN_TSC=0; RUN_UNWIRED=0; SKIP_WHY="owned by gate shard 1"; }
@@ -744,6 +604,11 @@ phase_summary() {
 
 step "gate scope"
 echo "mode=${SCOPE_MODE} (${SCOPE_REASON})"
+case "$SCOPE_MODE" in
+  docs-only) echo "worker-gate: FAST_LANE=docs-only (files=$CHANGED_FILE_COUNT)";;
+  scripts-only) echo "worker-gate: FAST_LANE=scripts-only (files=$CHANGED_FILE_COUNT, tests=${#SCOPED_TEST_FILES[@]})";;
+  full) echo "worker-gate: FAST_LANE=full";;
+esac
 echo "parallelism: cpus=${GATE_CPUS} mem=${GATE_MEM_MB}MB ci=${GATE_CI} low_cpu=${GATE_LOW_CPU} fast_jobs=${GATE_FAST_JOBS:-auto} (${GATE_FAST_JOBS_SOURCE}) tsc_heap=${GATE_TSC_HEAP_MB:-inherit}MB (${GATE_TSC_HEAP_SOURCE})"
 [[ -z "$GATE_SHARD" ]] || echo "worker-gate shard: ${GATE_SHARD} (static/tsc/unwired run only on shard 1)"
 (( PREFLIGHT == 1 )) && echo "preflight=1 (static + trailer + tsc + unwired only; fast suites and vite build skipped; NOT a merge gate)"
@@ -1043,17 +908,8 @@ fi
 # Fast-suite plan: one run launched now (`fast`), plus — only while a background prebuild is in
 # flight — a second run of the build-consumer suites launched the moment the build finishes
 # (`fast-late`, see `prebuild_harvest`). Without a background prebuild everything runs in `fast`.
-FAST_CMD=(bash scripts/run-fast-tests.sh --suites-only --quarantine tests/QUARANTINE.json)
-FAST_SEL_ARGS=()
 FAST_LATE_ARGS=()
 fast_late_pid=""
-if [[ "$FAST_TEST_MODE" == "scoped" ]]; then
-  for tf in "${SCOPED_TEST_FILES[@]}"; do
-    FAST_SEL_ARGS+=(--file "$tf")
-  done
-elif [[ -n "$GATE_SHARD" ]]; then
-  FAST_SEL_ARGS=(--shard "$GATE_SHARD")
-fi
 FAST_NOW_ARGS=("${FAST_SEL_ARGS[@]}")
 FAST_RUN_NOW=0
 FAST_RUN_LATE=0
@@ -1140,7 +996,9 @@ prebuild_harvest() {
 # Static checks start after the fast suites so the longest (LPT-first) suites claim CPUs at t=0.
 (( SHARD_K > 1 )) || static_checks_launch
 # C31 W2 scoped strict typecheck: own background job beside tsc (scripts/lib/gate-strict-scope.sh).
-(( SHARD_K > 1 )) || [[ ! -f scripts/lib/gate-strict-scope.sh ]] || strict_scope_launch "$tsc_pid"
+if (( SHARD_K == 1 )) && [[ "$SCOPE_MODE" != "docs-only" && -f scripts/lib/gate-strict-scope.sh ]]; then
+  strict_scope_launch "$tsc_pid"
+fi
 
 # Fail-fast supervisor: poll rc files; on the first static/tsc/unwired failure kill the fast-suite
 # process group at once, give sibling checks FAILFAST_GRACE_S to report, then abort stragglers.

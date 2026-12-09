@@ -287,7 +287,7 @@ if (cmd === 'pick') {
     cwd: env.repo, encoding: 'utf8', timeout: 5000,
     env: { ...GIT_ENV, CI: '0', GITHUB_ACTIONS: 'false', KOVO_POOL_OFF: '0', KOVO_MERGE_LOCK_HELD: '0',
       KOVO_MERGE_AUTO_PUSH: '0', KOVO_MERGE_AUTO_SYNC_FARM: '0', KOVO_GATE_STATE_DIR: env.stateDir,
-      KOVO_POOL_SCHEDULER_BIN: scheduler, TMPDIR: env.stateDir },
+      KOVO_GATE_LOCAL_FIRST: '0', KOVO_POOL_SCHEDULER_BIN: scheduler, TMPDIR: env.stateDir },
   })
   assert.equal(r.status, 0, r.stderr)
   const result = JSON.parse(r.stdout)

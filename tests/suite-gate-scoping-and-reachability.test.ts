@@ -5,10 +5,10 @@
  * Gate scoping & reachability suite.
  *
  * Consolidates the former per-ticket gate-infrastructure suites: the `worker-gate.sh` /
- * `merge-stream.sh` / `run-fast-tests.sh` narrow-diff scoping and seeded incremental `tsc` speedups,
+ * `merge-stream.sh` / `run-fast-tests.sh` path-scoped fast lanes and seeded incremental `tsc` speedups,
  * and the run-scoped state / direct DB write / production-entrypoint reachability ratchets
  * (`check-run-scoped-state.ts`, `check-direct-db-writes.ts`, `check-unwired.ts`).
- * Each former file lives in its own `describe` block with its original cases and assertions unchanged.
+ * Each former file lives in its own `describe` block.
  */
 
 import assert from 'node:assert/strict'
@@ -42,21 +42,19 @@ import { defaultRetryGovernor } from '../src/server/runtime/llm/retry-backoff.ts
 import { runExportInWorker } from './helpers/run-export-in-worker.ts'
 
 // Consolidated from tests/r3-gate-speedups.test.ts.
-describe('R3 gate speedups (narrow-diff scoping, seeded incremental tsc)', () => {
+describe('Gate fast lanes and seeded incremental tsc', () => {
   /**
    * Behavioral regression tests for `scripts/worker-gate.sh`, `scripts/merge-stream.sh`,
    * and `scripts/run-fast-tests.sh` speedups:
    *
-   *  1. Narrow non-code diff (`.github/workflows/release.yml`, `docs/foo.md`):
-   *     skips `tsc`, `check-unwired.ts`, and fast test suites while still running all fast
-   *     static & trailer guards and exiting PASS cleanly. Touching `ARCHITECTURE.md` still
+   *  1. Docs-only diff: skips `tsc`, `check-unwired.ts`, and fast test suites while still
+   *     running kernel review. Touching `ARCHITECTURE.md` still
    *     runs `check-unwired.ts` while skipping `tsc` and fast tests.
-   *  2. Narrow test-only diff (`tests/some-fast.test.ts` only):
+   *  2. Test-only diff (`tests/some-fast.test.ts` only):
    *     runs seeded incremental `tsc` and ONLY that touched test file (skipping unrelated suites).
-   *  3. Code/config/helper/kernel/empty/invalid-base diffs:
-   *     fail closed to FULL gate (`tsc` + `check-unwired.ts` + all fast suites), never scoping down.
+   *  3. Protected paths, empty diffs, and invalid bases select the full gate.
    *  4. `KOVO_GATE_FULL=1` and `--full` (`worker-gate.sh` & `merge-stream.sh`):
-   *     override narrow scoping and force full gate.
+   *     override fast-lane scoping and force the full gate.
    *  5. Seeded `tsc --incremental` caching:
    *     produces `.kovo/tsc.tsbuildinfo` invisible to `git status --porcelain`, atomically updates
    *     `KOVO_TSC_CACHE_FILE` on clean `main` PASS and on `merge-stream.sh` fast-forward PASS
@@ -91,7 +89,7 @@ describe('R3 gate speedups (narrow-diff scoping, seeded incremental tsc)', () =>
   ] as const
 
   interface ScopePlan {
-    mode: 'full' | 'narrow'
+    mode: 'full' | 'docs-only' | 'scripts-only'
     reason: string
     baseRef: string | null
     changedFiles: string[]
@@ -186,6 +184,7 @@ describe('R3 gate speedups (narrow-diff scoping, seeded incremental tsc)', () =>
     ]) {
       copyFileSync(join(REPO_ROOT, rel), join(repo, rel))
     }
+    symlinkSync(join(REPO_ROOT, 'scripts/gen-kernel-manifest.ts'), join(repo, 'scripts/gen-kernel-manifest.ts'))
 
     // Lightweight stub static/trailer scripts that record every invocation to GATE_CHECK_LOG.
     // Same ESM `type: module` package scope as the mini repo; committed as symlinks (see above).
@@ -375,7 +374,7 @@ describe('R3 gate speedups (narrow-diff scoping, seeded incremental tsc)', () =>
     return spawnAsync('bash', ['scripts/worker-gate.sh', ...extraArgs], { cwd, env })
   }
 
-  describe('R3 gate speedups: narrow-diff scoping and seeded incremental tsc', { concurrency: true }, () => {
+  describe('Worker gate scoping and typecheck cache', { concurrency: true }, () => {
   let templateRoot = ''
   before(() => {
     templateRoot = mkdtempSync(join(tmpdir(), 'kovo-gate-spd-tpl-'))
@@ -386,42 +385,37 @@ describe('R3 gate speedups (narrow-diff scoping, seeded incremental tsc)', () =>
     if (templateRoot) rmSync(templateRoot, { recursive: true, force: true })
   })
 
-  test('1. Narrow non-code diff (.github/workflows/release.yml + docs/foo.md) skips tsc, check-unwired, and fast suites while running static/trailer guards', async (t) => {
+  test('Docs-only diffs run kernel review and skip tsc and fast suites', async (t) => {
     const { repo, git, baseSha } = createMiniGateRepo(t)
     const logDir = makeTempDir(t, 'kovo-checklog-')
     const checkLog = join(logDir, 'checks.log')
     const cacheFile = join(logDir, 'main.tsbuildinfo')
 
-    // Arm sentinel: if full fast-test corpus runs, it will FAIL!
-    git('checkout', '-b', 'feat/ci-docs-only')
-    writeFileSync(join(repo, '.github/workflows/release.yml'), 'name: Release\n# tweaked\n')
+    git('checkout', '-b', 'feat/docs-only')
+    writeFileSync(join(repo, 'docs/guide.md'), '# Updated Guide\n')
     writeFileSync(join(repo, 'docs/foo.md'), '# New Doc\n')
-    git('add', '.github/workflows/release.yml', 'docs/foo.md')
-    git('commit', '-m', 'docs(ci): tweak release workflow and add docs/foo.md')
+    git('add', 'docs/guide.md', 'docs/foo.md')
+    git('commit', '-m', 'docs: update guide and add docs/foo.md')
 
-    // Verify sentinel does not break narrow non-code diff (even if build/ is a symlink like in merge-stream).
     const res = await runWorkerGate(repo, [], {
       KOVO_GATE_BASE_REF: baseSha,
       GATE_CHECK_LOG: checkLog,
       KOVO_TSC_CACHE_FILE: cacheFile,
     })
-    assert.equal(res.status, 0, `narrow non-code worker-gate failed:\n${res.stdout}\n${res.stderr}`)
-    assert.ok(res.stdout.includes('mode=narrow'), `expected narrow mode in stdout:\n${res.stdout}`)
-    assert.ok(res.stdout.includes('typecheck: SKIPPED (narrow non-TS diff: 2 files)'), `expected tsc SKIPPED:\n${res.stdout}`)
+    assert.equal(res.status, 0, `docs-only worker-gate failed:\n${res.stdout}\n${res.stderr}`)
+    assert.ok(res.stdout.includes('FAST_LANE=docs-only (files=2)'), `expected docs-only mode:\n${res.stdout}`)
+    assert.ok(res.stdout.includes('typecheck: SKIPPED'), `expected tsc SKIPPED:\n${res.stdout}`)
     assert.ok(res.stdout.includes('unwired-export ratchet: SKIPPED'), `expected check-unwired SKIPPED:\n${res.stdout}`)
-    assert.ok(res.stdout.includes('fast-tests: SKIPPED (narrow non-code diff)'), `expected fast-tests SKIPPED:\n${res.stdout}`)
+    assert.ok(res.stdout.includes('fast-tests: SKIPPED'), `expected fast-tests SKIPPED:\n${res.stdout}`)
     assert.equal(existsSync(join(repo, '.kovo/tsc.tsbuildinfo')), false, 'tsc must not have run on non-TS diff')
 
     const ranChecks = readFileSync(checkLog, 'utf8').trim().split('\n')
-    assert.ok(ranChecks.includes('check-contract-change.ts'), 'contract-change guard must still run')
-    assert.ok(ranChecks.includes('check-verdict-flip.ts'), 'verdict-flip guard must still run')
-    assert.ok(ranChecks.includes('check-fix-provenance.ts'), 'fix-provenance guard must still run')
-    assert.ok(ranChecks.includes('check-v8-contamination.ts'), 'v8-contamination guard must still run')
+    assert.ok(ranChecks.includes('check-kernel-review.ts'), 'kernel review must still run')
     assert.equal(ranChecks.includes('check-unwired.ts'), false, 'check-unwired must be skipped when ARCHITECTURE.md untouched')
 
     // Touching ARCHITECTURE.md MUST still run check-unwired.ts (since it checks ARCHITECTURE.md citations) while skipping tsc + fast-tests.
     writeFileSync(checkLog, '')
-    writeFileSync(join(repo, 'ARCHITECTURE.md'), '# Architecture\nUpdated section.\n')
+    writeFileSync(join(repo, 'ARCHITECTURE.md'), '# Architecture\n\nUpdated section.\n')
     const archRes = await runWorkerGate(repo, [], {
       KOVO_GATE_BASE_REF: baseSha,
       GATE_CHECK_LOG: checkLog,
@@ -434,7 +428,7 @@ describe('R3 gate speedups (narrow-diff scoping, seeded incremental tsc)', () =>
     assert.ok(archChecks.includes('check-unwired.ts'), 'ARCHITECTURE.md change MUST run check-unwired.ts')
   })
 
-  test('2. Narrow test-only diff (tests/some-fast.test.ts) runs incremental tsc + ONLY the touched test file', async (t) => {
+  test('Test-only diffs run incremental tsc and the touched test suite', async (t) => {
     const { repo, git, baseSha } = createMiniGateRepo(t)
     const logDir = makeTempDir(t, 'kovo-testonly-')
     const cacheFile = join(logDir, 'main.tsbuildinfo')
@@ -471,8 +465,8 @@ describe('R3 gate speedups (narrow-diff scoping, seeded incremental tsc)', () =>
       KOVO_GATE_BASE_REF: armedBase,
       KOVO_TSC_CACHE_FILE: cacheFile,
     })
-    assert.equal(res.status, 0, `narrow test-only gate should pass without running unrelated sentinel:\n${res.stdout}\n${res.stderr}`)
-    assert.ok(res.stdout.includes('mode=narrow'), `expected narrow mode:\n${res.stdout}`)
+    assert.equal(res.status, 0, `test-only gate should pass without running unrelated sentinel:\n${res.stdout}\n${res.stderr}`)
+    assert.ok(res.stdout.includes('mode=scripts-only'), `expected scripts-only mode:\n${res.stdout}`)
     assert.ok(res.stdout.includes('PASS: typecheck (incremental'), `expected tsc to run on test-only diff:\n${res.stdout}`)
     assert.ok(res.stdout.includes('Scoped fast-test run: 1/1 file(s) selected'), `expected scoped 1/1 fast-test run:\n${res.stdout}`)
     assert.ok(res.stdout.includes('1/1 files passed, 0 failed'), `expected exactly 1 test file executed:\n${res.stdout}`)
@@ -496,7 +490,7 @@ describe('R3 gate speedups (narrow-diff scoping, seeded incremental tsc)', () =>
     assert.ok(badRes.stdout.includes('TS2345'), `expected TS2345 diagnostic:\n${badRes.stdout}`)
   })
 
-  test('3. Code, config, test-helper, kernel, and empty/invalid-base diffs fail closed to FULL gate', async (t) => {
+  test('Protected paths, empty diffs, and invalid bases fail closed to the full gate', async (t) => {
     const { repo, git } = createMiniGateRepo(t)
     const logDir = makeTempDir(t, 'kovo-full-')
     const cacheFile = join(logDir, 'main.tsbuildinfo')
@@ -526,17 +520,15 @@ describe('R3 gate speedups (narrow-diff scoping, seeded incremental tsc)', () =>
     assert.equal(badBasePlan.runTsc, true)
     assert.equal(badBasePlan.fastTestMode, 'full')
 
-    // 3c. Verify EVERY code/config/helper/kernel category classifies as FULL.
+    // 3c. Protected paths classify as full.
     const fullTriggerFiles: Array<{ rel: string; content: string }> = [
       { rel: 'src/mod.ts', content: 'export function addNumbers(a: number, b: number): number { return a + b + 0 }\n' },
-      { rel: 'scripts/extra-helper.ts', content: 'export const x = 1\n' },
       { rel: 'worker/tool.ts', content: 'export const w = 1\n' },
       { rel: 'benchmarks/bench.ts', content: 'export const b = 1\n' },
       { rel: 'public/asset.txt', content: 'hi\n' },
       { rel: 'tsconfig.json', content: readFileSync(join(repo, 'tsconfig.json'), 'utf8') + '\n' },
       { rel: 'package.json', content: readFileSync(join(repo, 'package.json'), 'utf8') + '\n' },
-      { rel: 'tests/helpers/foo.ts', content: 'export const helper = 1\n' },
-      { rel: 'tests/nested/orphan.test.ts', content: 'export const orphan = 1\n' },
+      { rel: '.github/workflows/release.yml', content: 'name: Release\n# tweaked\n' },
       { rel: 'tests/parity/case.json', content: '{}\n' },
       { rel: 'tests/QUARANTINE.json', content: '{\n  "version": 2,\n  "maxQuarantinedCases": 0,\n  "entries": []\n}\n' },
       { rel: '.githooks/reference-transaction', content: '#!/usr/bin/env bash\n' },
@@ -574,7 +566,7 @@ describe('R3 gate speedups (narrow-diff scoping, seeded incremental tsc)', () =>
     assert.ok(srcRes.stdout.includes('FULL_CORPUS_RAN_SENTINEL'), `expected unrelated sentinel to execute:\n${srcRes.stdout}`)
   })
 
-  test('4. KOVO_GATE_FULL=1 and --full override narrow scoping in worker-gate.sh and merge-stream.sh', async (t) => {
+  test('KOVO_GATE_FULL=1 and --full override path scoping in worker-gate.sh and merge-stream.sh', async (t) => {
     const { repo, git } = createMiniGateRepo(t)
     const logDir = makeTempDir(t, 'kovo-override-')
     const stateDir = join(logDir, 'state')
@@ -638,7 +630,7 @@ describe('R3 gate speedups (narrow-diff scoping, seeded incremental tsc)', () =>
       },
     )
     assert.equal(msNarrow.status, 0, `merge-stream narrow dry-run should pass:\n${msNarrow.stdout}\n${msNarrow.stderr}`)
-    assert.ok(msNarrow.stderr.includes('mode=narrow'), `expected narrow mode inside merge-stream:\n${msNarrow.stderr}`)
+    assert.ok(msNarrow.stderr.includes('mode=docs-only'), `expected docs-only mode inside merge-stream:\n${msNarrow.stderr}`)
 
     // `merge-stream.sh --full` on the SAME pure docs branch -> forces KOVO_GATE_FULL=1 -> hits sentinel -> FAILS!
     const msFull = await spawnAsync(
