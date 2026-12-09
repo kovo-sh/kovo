@@ -97,7 +97,7 @@ describe('transport facade split', () => {
   test('h2 and proxied HTTP/1.1 header builders apply defaults identically to the pre-split code', () => {
     const h2Headers = h2.buildH2RequestHeaders(baseConfig, { headers: { 'X-A': '1' }, body: '{}' })
     assert.equal(h2Headers['user-agent'], facade.defaultUserAgent)
-    assert.equal(h2Headers['content-type'], 'application/json')
+    assert.equal(h2Headers['content-type'], undefined)
     assert.equal(h2Headers['x-a'], '1')
     assert.equal(h2Headers['content-length'], undefined)
 

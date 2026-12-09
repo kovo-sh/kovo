@@ -163,7 +163,7 @@ export type BaselineOwnScopeOf = (persona: string | null | undefined) => Readonl
 /**
  * Clean unscoped collection read the verifier harvests `victim_baseline_id` anchors from (and the witness planner's
  * baseline pool admits, in parity): a REST GET with no query / body, or a tRPC / GraphQL / RPC read whose decoded
- * arguments are empty, tenant-scope refs, non-identifier structural scalars (numbers / booleans), or values equal to an
+ * arguments are empty, non-identifier structural scalars (numbers / booleans), or values equal to an
  * attested caller-own tenant / actor scope value (`ownScope`: the caller persona's attested tenant ref / tenant headers /
  * ledger-owned containers). Unattested string arguments (`{ filter: { status: 'open' } }`, foreign ids) never qualify.
  */
@@ -189,7 +189,6 @@ export function isCleanEmptyQueryGet(ex: {
   }
   return Object.entries(args).every(([k, v]) => v === null || v === undefined
     || (typeof v === 'object' && !Array.isArray(v) && Object.keys(v as Record<string, unknown>).length === 0)
-    || /^(?:org|org_?id|organization|organization_?id|tenant|tenant_?id|workspace|workspace_?id|account_?id)$/i.test(k)
     || isStructuralScalarArg(k, v) || isAttestedOwnScopeArg(v, ownScope))
 }
 
