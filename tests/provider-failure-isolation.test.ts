@@ -139,8 +139,8 @@ function swarmRuntime(llm: SwarmLlmPort) {
     allowedOrigins: [TARGET],
     llm,
     personas: [
-      { id: 'alice', authenticated: true },
-      { id: 'anonymous', authenticated: false },
+      { id: 'alice', authenticated: true, tenant: null, role: null },
+      { id: 'anonymous', authenticated: false, tenant: null, role: null },
     ],
     broker: {
       send: async () => ({

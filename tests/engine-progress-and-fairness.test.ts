@@ -146,7 +146,7 @@ function workerRuntime(llm: SwarmLlmPort) {
   const rt: MinimalSwarmRuntime = {
     allowedOrigins: [TARGET],
     llm,
-    personas: [{ id: 'alice', authenticated: true }],
+    personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
     kernel: {
       prove: async input => ({ confirmed: false, oracle: input.oracle, reasonCode: 'no_diff' }),

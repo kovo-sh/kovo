@@ -76,6 +76,7 @@ export interface WorkerPromptRuntime {
   readonly personas?: readonly SwarmFloorPersona[]
   readonly repo: KovoScanRuntime['repo']
   readonly kernel: Pick<KovoScanRuntime['kernel'], 'listOracles' | 'runProofScript'>
+  readonly telemetry: Pick<KovoScanRuntime['telemetry'], 'recordCounter'>
 }
 
 /** Thrown when a worker prompt runtime lacks a fact the worker prompt needs (fail closed, never a fallback). */
@@ -90,10 +91,27 @@ class WorkerPromptRuntimeError extends Error {
   }
 }
 
-/** `id`, its unauthenticated mark, and the origins it is scoped to (the broker refuses it elsewhere). */
+/**
+ * `id (tenant=T, role=R) [origins: ...]`: the persona's host-attested (tenant, role) topology (null parts omitted, an
+ * unauthenticated mark instead for the anonymous persona) and the origins it is scoped to (the broker refuses it
+ * elsewhere).
+ */
 export function personaPromptLabel(p: SwarmFloorPersona): string {
+  const attrs = [
+    p.authenticated ? '' : 'unauthenticated',
+    p.tenant !== null ? `tenant=${p.tenant}` : '',
+    p.role !== null ? `role=${p.role}` : '',
+  ].filter(Boolean)
   const scope = p.originAllowlist ? ` [origins: ${p.originAllowlist.join(' ') || 'none'}]` : ''
-  return `${p.id}${p.authenticated ? '' : ' (unauthenticated)'}${scope}`
+  return `${p.id}${attrs.length > 0 ? ` (${attrs.join(', ')})` : ''}${scope}`
+}
+
+/** Live-trace counter: configured personas a prompt render attributed a tenant and / or role to. */
+export const PERSONAS_ATTRIBUTED_COUNTER = 'coding_swarm.prompt.personas_attributed'
+
+/** Personas whose label carries a host-attested tenant or role. */
+function attributedPersonaCount(personas: readonly SwarmFloorPersona[]): number {
+  return personas.filter(p => p.tenant !== null || p.role !== null).length
 }
 
 /** Run-invariant worker head: byte-identical across every worker, run and target (one cross-run KV prefix). */
@@ -129,6 +147,8 @@ export function buildWorkerSystemPrompt(rt: WorkerPromptRuntime, target: string)
     )
   }
   const oracles = kernel.listOracles()
+  const attributed = attributedPersonaCount(personas)
+  if (attributed > 0) rt.telemetry.recordCounter(PERSONAS_ATTRIBUTED_COUNTER, attributed)
   return [
     WORKER_STATIC_HEAD,
     'Run facts:',

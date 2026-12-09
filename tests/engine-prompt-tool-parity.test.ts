@@ -82,7 +82,8 @@ function fakeRuntime(c: Capabilities) {
   return {
     repo,
     allowedOrigins: [TARGET],
-    personas: [{ id: 'owner', authenticated: true }],
+    personas: [{ id: 'owner', authenticated: true, tenant: null, role: null }],
+    telemetry: { recordCounter: () => {} },
     ...(c.sandbox
       ? { sandbox: { exec: async () => ({ exitCode: 0, stdout: '', stderr: '' }) } }
       : {}),

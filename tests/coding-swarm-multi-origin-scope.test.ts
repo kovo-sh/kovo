@@ -202,9 +202,9 @@ describe('coding swarm multi-origin persona scope', () => {
       },
     } as unknown as KovoScanRuntime
     const personas: SwarmFloorPersona[] = [
-      { id: 'carol', authenticated: true },
-      { id: 'dave', authenticated: true },
-      { id: 'anonymous', authenticated: false },
+      { id: 'carol', authenticated: true, tenant: null, role: null },
+      { id: 'dave', authenticated: true, tenant: null, role: null },
+      { id: 'anonymous', authenticated: false, tenant: null, role: null },
     ]
     const l = ledger()
     const r = await runSwarmDeterministicFloor({

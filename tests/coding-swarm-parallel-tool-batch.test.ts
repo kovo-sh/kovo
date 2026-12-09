@@ -161,7 +161,7 @@ describe('codingSwarmCallScheduling', () => {
 function workerRuntime(delays: Readonly<Record<string, number>>): MinimalSwarmRuntime {
   return {
     allowedOrigins: [TARGET],
-    personas: [{ id: 'alice', authenticated: true }],
+    personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
     kernel: {
       runProofScript: async () => ({ confirmed: false }) as never,

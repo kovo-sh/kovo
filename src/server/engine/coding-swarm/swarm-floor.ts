@@ -40,6 +40,10 @@ export const FLOOR_DIFFERENTIAL_ORACLE = 'bola'
 export interface SwarmFloorPersona {
   readonly id: string
   readonly authenticated: boolean
+  /** Host-attested tenant of the persona's principal; `null` = anonymous or unresolved (never guessed). */
+  readonly tenant: string | null
+  /** Host-attested role of the persona's principal; `null` = anonymous or unrecorded (never guessed). */
+  readonly role: string | null
   /**
    * Origins the broker injects this persona's credentials on (the grant's `originAllowlist`, the list the broker
    * enforces); absent = unscoped. A send outside it is refused pre-broker (`origin_not_in_persona_allowlist`).
@@ -174,7 +178,7 @@ export async function runSwarmDeterministicFloor(
   const configured: readonly SwarmFloorPersona[] =
     input.personas && input.personas.length > 0
       ? input.personas
-      : [{ id: 'anonymous', authenticated: false }]
+      : [{ id: 'anonymous', authenticated: false, tenant: null, role: null }]
   // Multi-origin runs: a persona scoped to other origins is never sent at this target (the broker would refuse it).
   const personas = configured.filter(p => personaAdmitsUrl(p, target))
   if (personas.length < configured.length)

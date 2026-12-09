@@ -27,8 +27,17 @@ function runtime(origin: string, persona: string, oracles: readonly string[], re
   return {
     repo: repo ? { root: '/repo', readFile: async () => '' } : null,
     allowedOrigins: [origin],
-    personas: [{ id: persona, authenticated: true, originAllowlist: [origin] }],
+    personas: [
+      {
+        id: persona,
+        authenticated: true,
+        tenant: `${persona}-tenant`,
+        role: `${persona}-role`,
+        originAllowlist: [origin],
+      },
+    ],
     kernel: { listOracles: () => oracles, runProofScript: async () => ({ confirmed: false }) },
+    telemetry: { recordCounter: () => {} },
   } as unknown as WorkerPromptRuntime
 }
 
@@ -69,7 +78,15 @@ describe('worker system prompt: run-invariant static head first, per-run facts l
       shared.includes(CODING_SWARM_PROOF_API_PREAMBLE),
       'Script API sits in the static head',
     )
-    for (const fact of ['owner-a', 'member-b', 'run_a_only_oracle', 'run_b_only_oracle'])
+    assert.ok(a.indexOf('owner-a (tenant=owner-a-tenant, role=owner-a-role)') > shared.length)
+    for (const fact of [
+      'owner-a',
+      'member-b',
+      'run_a_only_oracle',
+      'run_b_only_oracle',
+      'tenant=',
+      'role=',
+    ])
       assert.equal(shared.includes(fact), false, fact)
   })
 

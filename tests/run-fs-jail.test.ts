@@ -375,7 +375,7 @@ describe('run scratch producer -> run-file viewer loopback', () => {
       runScratchDir: resolveRunScratchRoot(dataDir, RUN_C, {}),
       allowedOrigins: ['http://app.test'],
       llm,
-      personas: [{ id: 'alice', authenticated: true }],
+      personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
       broker: {
         send: async () => ({ status: 200, headers: {}, body: '{}' }),
         factLogCount: () => 0,

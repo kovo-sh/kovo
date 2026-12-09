@@ -194,7 +194,7 @@ describe('non-prove shell turns advance explores_since_prove', () => {
     const rt: MinimalSwarmRuntime = {
       allowedOrigins: [ORIGIN],
       llm,
-      personas: [{ id: 'alice', authenticated: true }],
+      personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
       broker: {
         send: async () => ({ status: 200, headers: {}, body: '{}' }),
         factLogCount: () => 0,
