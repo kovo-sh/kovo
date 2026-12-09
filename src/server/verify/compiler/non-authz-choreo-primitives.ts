@@ -13,9 +13,14 @@ import { ANTI_FORGERY_BODY_KEYS } from '../inline/choreograph-primitives.ts'
 import type { LiveChoreographTransport } from '../inline/verify-auto-choreograph.ts'
 import { parseJsonSafe } from '../inline/verify-prove-handlers-shared.ts'
 import { isDecodedRead, protocolRequestOf } from './non-authz-decoded-op.ts'
+import {
+  NonAuthzLeafDepthExceededError,
+  scalarLeaves,
+  type JsonScalar,
+  type ScalarLeaf,
+} from '../coding-prove/support/json-leaves.ts'
 
-export type JsonScalar = string | number | boolean
-export type ScalarLeaf = readonly [readonly string[], JsonScalar]
+export { NonAuthzLeafDepthExceededError, scalarLeaves, type JsonScalar, type ScalarLeaf }
 
 export { CREDENTIAL_HEADERS }
 
@@ -27,34 +32,6 @@ export const ANTI_FORGERY_HEADERS: ReadonlySet<string> = new Set(
 )
 export const EMAIL_SHAPE_RE = /^([^\s@+]+)(?:\+[^\s@]+)?@([^\s@]+\.[^\s@]+)$/
 const FORM_CONTENT_TYPE = 'application/x-www-form-urlencoded'
-
-/** A JSON body nested past `VERIFY_PAYLOAD_MAX_LEAF_DEPTH`: projection fails closed instead of dropping fields. */
-export class NonAuthzLeafDepthExceededError extends Error {
-  readonly failureCode = 'payload_leaf_depth_exceeded'
-  readonly maxDepth: number
-  constructor(maxDepth: number) {
-    super(`JSON body nests deeper than the ${maxDepth}-level verify leaf ceiling`)
-    this.name = 'NonAuthzLeafDepthExceededError'
-    this.maxDepth = maxDepth
-  }
-}
-
-/** Own-property scalar leaves of a JSON value (arrays indexed); throws past the registered depth ceiling. */
-export function scalarLeaves(
-  node: unknown,
-  path: readonly string[] = [],
-  out: ScalarLeaf[] = [],
-): ScalarLeaf[] {
-  if (typeof node === 'string' || typeof node === 'number' || typeof node === 'boolean')
-    out.push([path, node])
-  else if (node !== null && typeof node === 'object') {
-    const entries = Object.entries(node as Record<string, unknown>)
-    if (entries.length > 0 && path.length >= VERIFY_PAYLOAD_MAX_LEAF_DEPTH)
-      throw new NonAuthzLeafDepthExceededError(VERIFY_PAYLOAD_MAX_LEAF_DEPTH)
-    for (const [k, v] of entries) scalarLeaves(v, [...path, k], out)
-  }
-  return out
-}
 
 export const samePath = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((seg, i) => seg === b[i])

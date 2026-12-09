@@ -11,7 +11,7 @@
  */
 import type { TenancyCanaryExchange } from '../../kernel/index.ts'
 import { buildRecordedExchangesFromFactLog } from '../adjudicator/transcript-adjudicator.ts'
-import type { RecordedRequestExchange } from '../compiler/trace-proof-compiler-types.ts'
+import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import { priorRunGrantCandidates } from '../inline/live-tenancy-prior-grants.ts'
 import { queryRecordOf } from './prove-exchange-views.ts'
 import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'

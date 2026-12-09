@@ -20,7 +20,7 @@ import {
   assembleOobCustodyFromTrace,
   hostOobCollectorFromBroker,
   type HostOobBrokerView,
-} from '../compiler/oob-custody-trace-assembly.ts'
+} from './support/oob-custody-assembly.ts'
 import { dispatchNonAuthzCustody } from '../inline/non-authz-dispatch.ts'
 import { assertNever } from '../../run-status.ts'
 import {

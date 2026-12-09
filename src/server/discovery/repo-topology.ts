@@ -21,7 +21,6 @@ import {
   REPO_TOPOLOGY_TEXT_SNIFF_BYTES,
   REPO_TOPOLOGY_TREE_MAX_BYTES,
 } from '../core/budgets/run-safety-budgets-repo-topology.ts'
-import { SERVER_TEMPLATE_SOURCE_EXTS } from '../core/coverage/source-map-frontier.ts'
 import { isSensitiveRepoPath } from '../core/repo-sensitive-filter.ts'
 import type { RouteIRBudget } from './route-ir/types.ts'
 import {
@@ -37,6 +36,29 @@ const REPO_FILES_DOC = 'repo-files.txt'
 /** The byte-budgeted topology digest doc (`/kovo-shared/repo-tree.md` on the run-shared plane). */
 export const REPO_TREE_DOC = 'repo-tree.md'
 export const REPO_TOPOLOGY_DOCS: readonly string[] = [REPO_FILES_DOC, REPO_TREE_DOC]
+
+/**
+ * Server-side executable template / XML / query / schema extensions: request handling lives in these files as much as
+ * in code (view templates bound to controllers, XML handler/route/config descriptors, SQL and GraphQL / protobuf
+ * operation schemas), so the repo topology digest counts them as non-code (never as inert data).
+ */
+const SERVER_TEMPLATE_SOURCE_EXTS: ReadonlySet<string> = new Set([
+  '.xml',
+  '.vm',
+  '.ftl',
+  '.erb',
+  '.ejs',
+  '.hbs',
+  '.jinja',
+  '.j2',
+  '.twig',
+  '.jsp',
+  '.gsp',
+  '.liquid',
+  '.graphql',
+  '.proto',
+  '.sql',
+])
 
 /** Declarative spec documents counted as non-code alongside the executable template / schema extensions. */
 const SPEC_DOCUMENT_EXTS: ReadonlySet<string> = new Set(['.yaml', '.yml'])

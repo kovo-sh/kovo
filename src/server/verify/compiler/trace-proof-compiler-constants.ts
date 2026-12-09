@@ -145,16 +145,7 @@ export const slugifyChainId = (title: string): string => {
     .slice(0, 42)
   return s ? `trace_${s}` : 'trace_chain'
 }
-export function tryParseJson(raw?: string): unknown {
-  if (typeof raw !== 'string') return undefined
-  const t = raw.replace(/^\uFEFF/, '').trim()
-  if (!t || (t[0] !== '{' && t[0] !== '[')) return undefined
-  try {
-    return JSON.parse(t)
-  } catch {
-    return undefined
-  }
-}
+export { tryParseJson } from '../coding-prove/support/json-leaves.ts'
 export const getHeaderCI = (
   headers: Record<string, string> | undefined,
   name: string,

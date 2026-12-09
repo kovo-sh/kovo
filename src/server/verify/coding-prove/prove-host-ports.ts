@@ -5,12 +5,11 @@
  * glue code `fact_log_unbound` (never `refuted`, so a Gate-6 retest can never report a false `fixed`).
  */
 import { assertNever } from '../../run-status.ts'
-import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
+import { HostFactLog, type HostExchangeFact } from '../../host-fact-log.ts'
 import { createKernel, type BoundKernel } from '../../kernel/index.ts'
-import type { HostOobCollectorCustody } from '../compiler/oob-custody-trace-assembly.ts'
-import { createHostFactLog } from '../compiler/trace-to-kernel.ts'
 import type { LiveDynamicDenialWitness } from '../inline/live-dynamic-role-premises.ts'
 import type { CodingProveHostOptions } from './prove-host.ts'
+import type { HostOobCollectorCustody } from './support/oob-custody-assembly.ts'
 
 /** Host machine code for a terminal round settled without a bound fact log (host wiring defect, glue class). */
 export const FACT_LOG_UNBOUND = 'fact_log_unbound'
@@ -49,7 +48,7 @@ export const createProveHostKernel = (): BoundKernel => createKernel()
  * A fresh recording fact log for a prove host whose root owns no run fact log (Gate-6 retest trial). Remediation roots
  * may not import `verify/compiler`, so they mint it here alongside the kernel.
  */
-export const createProveHostFactLog = (): HostFactLog => createHostFactLog()
+export const createProveHostFactLog = (): HostFactLog => new HostFactLog()
 
 /** Round-end disposal of a round-isolated `session` jar key (`explore:<n>`, `r1:<n>`, `r2:<n>`). */
 export type ProveSessionEnd = (session: string) => void

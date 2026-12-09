@@ -3,26 +3,10 @@
  * internal binding-plan records shared across the compiler sub-modules.
  * Split verbatim out of `src/server/trace-proof-compiler.ts` (the public facade).
  */
+import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import type { UniqueFreshRegistry } from '../script/trace-proof-unique-fresh.ts'
 
-export interface RecordedRequestExchange {
-  exchangeId: string
-  origin: string
-  method: string
-  pathAndQuery: string
-  persona?: string
-  requestHeaders?: Record<string, string>
-  requestBody?: string
-  requestJson?: unknown
-  followRedirects?: boolean
-  status: number
-  mediaType?: string
-  responseHeaders?: Record<string, string>
-  setCookies?: string[]
-  responseBody?: string
-  responseJson?: unknown
-  timestampMs: number
-}
+export type { RecordedRequestExchange }
 export interface ExploitTraceSubmission {
   title: string
   vulnClass: string
