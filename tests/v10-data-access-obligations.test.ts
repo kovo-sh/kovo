@@ -13,8 +13,6 @@ import { collectDataAccessObligations, type DataAccessObligation, type OrmObliga
 import { goGormAdapter, javaJpaAdapter, POLYGLOT_ORM_ADAPTERS, rubyActiveRecordAdapter } from '../src/server/discovery/audit/orm-adapters/polyglot-ruby-go-java.ts'
 import { pythonDjangoSqlaAdapter } from '../src/server/discovery/audit/orm-adapters/python-django-sqla.ts'
 import { tsPrismaTypeormAdapter } from '../src/server/discovery/audit/orm-adapters/ts-prisma-typeorm.ts'
-import { resolveRepoBashPoolSize } from '../src/server/run-safety-budgets.ts'
-import { repoBashReadOnlyViolation } from '../src/server/engine/repo-bash.ts'
 import { diffOrmQueryScoping, type OrmAccessSite } from '../src/server/engine/sibling-guard-diff.ts'
 import { buildStaticRouteMatrix } from '../src/server/engine/static-route-matrix.ts'
 import { isValidatorCall } from '../src/server/engine/static-route-vocab.ts'
@@ -295,16 +293,4 @@ test('static route matrix emits tRPC procedures and NestJS GraphQL resolver oper
     const guarded = api.routes.find(r => r.path === 'graphql:Mutation.renameSurvey')!
     assert.ok(guarded.guards.some(g => g.name.includes('GqlAuthGuard')))
   })
-})
-
-// ---- repo_bash ----------------------------------------------------------------------------------------------
-
-test('repo_bash: ast-grep / sg read-only invocations pass; rewrite / interactive flags are refused; pool is bounded', () => {
-  assert.equal(repoBashReadOnlyViolation("ast-grep run --pattern 'findUnique($A)' --lang ts packages"), undefined)
-  assert.equal(repoBashReadOnlyViolation("rg -i sg packages | head -5"), undefined, 'sg as an rg argument is not a command')
-  for (const cmd of ["sg run -p 'a' -r 'b' src", "ast-grep scan --update-all", "rg x src | sg -i", "ls; ast-grep run -p 'x' --rewrite 'y'"]) {
-    assert.match(repoBashReadOnlyViolation(cmd) ?? '', /^readonly_violation:/, cmd.split(' ')[0])
-  }
-  assert.equal(resolveRepoBashPoolSize({ env: {} }), 4)
-  assert.equal(resolveRepoBashPoolSize({ env: { KOVO_REPO_BASH_POOL_SIZE: '64' } }), 8)
 })

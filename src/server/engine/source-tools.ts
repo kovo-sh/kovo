@@ -1,20 +1,11 @@
 /**
- * V9-B3 White-Box Jailed Source Tools — read-only, strictly `repoDir`-jailed `read_source`
- * and `grep_source` tools exposed ONLY when `repoDir` is configured (white-box mode).
+ * White-box source jail + tool-result byte budgeting shared by the coding swarm's repo port and `code_graph`.
  *
- * Security invariants:
- * - Resolves canonical `realpathSync(repoDir)` and rejects any `..` traversal, absolute path, control character,
- *   symlinked path component, or secret-bearing file (read targets are minted by the shared `core/fs/scoped-path.ts` jail).
- * - Enforces a strict 256KB per-file cap and a whole-file read window (C17: 800 lines / 48 KB per call, cursor-paged
- *   beyond via `nextStartLine`; a `startLine`-only read auto-extends to the end of the enclosing brace block). grep_source and directory listings are cursor-paged
- *   (`{ offset?, pageSize? }` -> `{ matches, nextCursor, hasMore, totalMatches }`): the page size only bounds one tool
- *   result (context guard), never the reachable result set — every hit stays reachable by paging. grep_source scans files in
- *   prioritized order (route / resolver / guard surfaces first, fair-shared across monorepo packages) so a large frontend
- *   package can never starve the backend (`discovery/workspace-file-budget.ts`); symlinks are never followed by the walk.
- * - App-unit awareness: a directory `path` returns a bounded sibling-file listing, and every file
- *   read reports its nearest App Unit root (closest ancestor carrying a package/repo marker).
- * - grep_source is a literal substring search by default; opt-in `regex: true` runs a bounded Pike-VM (Thompson NFA,
- *   linear time in line length x program size, step-budgeted) — never the backtracking `RegExp` engine.
+ * - `loadJailedSourceLines` reads one `repoDir`-jailed UTF-8 source file: canonical `realpathSync(repoDir)`, rejects
+ *   `..` traversal, absolute paths, control characters, symlinked path components, and secret-bearing files (the read
+ *   target is minted by the shared `core/fs/scoped-path.ts` jail), with a 256 KB per-file cap and binary refusal.
+ * - `resolveToolResultBytes` / `fitPagedToolResult` clamp a per-tool-result byte budget and hold back trailing page
+ *   items (never a silent drop) so every held-back item stays reachable by paging.
  * - ZERO regex literals, ZERO dynamic `RegExp`, ZERO network calls, ZERO mutations.
  */
 import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
@@ -22,32 +13,6 @@ import { join, resolve } from 'node:path'
 import { mintScopedRepoPath } from '../core/fs/scoped-path.ts'
 import { isSecretWorkspacePath } from '../static-workspace-snapshot.ts'
 import { isLikelyBinarySource as isLikelyBinary } from '../discovery/providers/phase0/untrusted-task-worker-entry.ts'
-
-export interface ReadSourceArgs {
-  readonly path?: unknown
-  readonly startLine?: unknown
-  readonly endLine?: unknown
-  /** Opt-in read window (1..800 lines); defaults to 800 (whole file). Content is always capped at 48 KB. */
-  readonly maxLines?: unknown
-  /** Directory listings only: cursor page (`offset` / `cursor` from a previous `nextCursor`, `pageSize`). */
-  readonly offset?: unknown
-  readonly cursor?: unknown
-  readonly pageSize?: unknown
-}
-
-export interface GrepSourceArgs {
-  readonly query?: unknown
-  /** Opt-in linear-time regex mode (case-insensitive Pike VM; no backreferences / lookaround). */
-  readonly regex?: unknown
-  readonly pathPrefix?: unknown
-  /** Legacy alias of `pageSize`. */
-  readonly maxMatches?: unknown
-  /** 0-based index of the first match to return (or pass the previous result's `nextCursor` as `cursor`). */
-  readonly offset?: unknown
-  readonly cursor?: unknown
-  /** Matches per page (default 25, max 60); paging reaches every match. */
-  readonly pageSize?: unknown
-}
 
 const MAX_SOURCE_FILE_BYTES = 256 * 1024
 /**

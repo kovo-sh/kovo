@@ -15,7 +15,7 @@
  *
  * fx-4: there is ONE teardown engine. The orchestration `RunScope` (`orchestration/scope/run-scope.ts`)
  * is a keyed adapter over the same native `core/fx` scope, and live per-run pools (the run's
- * `ScopedBrowser` contexts, `repo_bash` worker sessions) join this run's scope through
+ * `ScopedBrowser` contexts) join this run's scope through
  * `liveRunScope` / `deferRunCleanup`, so they are LIFO-disposed when the run completes, aborts, or throws.
  */
 import { RunScope } from './core/fx/run-scope.ts'

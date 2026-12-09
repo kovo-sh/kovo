@@ -47,7 +47,6 @@ import type { Option7OracleHandlers } from './oracle-tool-handlers.ts'
 import { PersonaObjectLedger } from './persona-object-ledger.ts'
 import type { RuntimeServerAction } from './probing-helpers.ts'
 import type { GridPrincipal, GridRoute, PrincipalScopePolicy } from './proxy-grid.ts'
-import type { RepoBashExecutor } from './repo-bash.ts'
 import {
   createLocalLoopbackReplBackend,
   createSandboxReplPool,
@@ -123,7 +122,6 @@ export type {
   V9WebSocketRequest,
   V9WebSocketTransport,
 } from './live-adapters.ts'
-export type { GrepSourceArgs, ReadSourceArgs } from './source-tools.ts'
 export {
   armedRunSeedSurface,
   armRunSeedSurface,
@@ -269,8 +267,6 @@ export interface V9Option7ExecutionSeam {
   readonly principals?: readonly GridPrincipal[]
   readonly principalScopePolicy?: PrincipalScopePolicy | readonly string[]
   readonly edgeProtectedOrigins?: readonly string[]
-  readonly repoBash?: RepoBashExecutor
-  readonly closeRepoBash?: () => Promise<void>
   readonly swarmRuntime?: {
     readonly factLog?: HostFactLog | null
     readonly sandboxReplPool?: SandboxReplPool | null

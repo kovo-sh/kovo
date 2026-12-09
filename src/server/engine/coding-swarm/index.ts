@@ -62,11 +62,10 @@ async function settlePreSwarm(seam: V9Option7ExecutionSeam, runId: string): Prom
     : new Error(seamFailureMessage(outcome.error))
 }
 
-/** Close the seam-owned resources (REPL pool, repo bash); a close failure is reported, never swallowed. */
+/** Close the seam-owned resources (REPL pool); a close failure is reported, never swallowed. */
 async function closeSeamResources(seam: V9Option7ExecutionSeam, runId: string): Promise<void> {
   const closers: [string, (() => Promise<void>) | undefined][] = [
     ['v9.sandbox_repl.error', seam.swarmRuntime?.closeSandboxRepl],
-    ['v9.repo_bash.error', seam.closeRepoBash],
   ]
   for (const [kind, close] of closers) {
     if (!close) continue

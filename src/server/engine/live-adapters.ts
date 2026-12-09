@@ -103,7 +103,7 @@ import type {
 } from './engine-contracts.ts'
 import { createV9LiveOracleHandlers } from './oracle-tool-handlers.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
-import { buildV9LiveRepoBashSeam, resolveV9RepoDir } from './repo-bash.ts'
+import { resolveV9RepoDir } from './multirepo-layout.ts'
 import {
   createLocalLoopbackReplBackend,
   createSandboxReplPool,
@@ -548,10 +548,6 @@ export function buildV9LiveSeam(session: LiveSeamSession, handoff: LiveSeamHando
     ...(sdlOperations.length > 0 ? { sdlOperations } : {}),
     ...(runtimeServerActions.length > 0 ? { runtimeServerActions } : {}),
     principals, principalScopePolicy: scopePolicy, signal: host.signal,
-    ...buildV9LiveRepoBashSeam({
-      backend: host.backend ?? undefined, repoDir: v9RepoDir, runId: run.id, signal: host.signal, scope: host.scope.native,
-      onError: message => onEvent('v9.repo_bash.error', message, {}), toolResultBytes: contextBudget.toolResultBytes,
-    }),
     deadlineMs, ...(session.edgeProtectedOrigins.length > 0 ? { edgeProtectedOrigins: [...session.edgeProtectedOrigins] } : {}),
     shouldStop: () => checkRunLimit(host, run.id, metrics, deadlineMs), onFact, onEvent,
     getMetrics: () => ({ ...metrics, elapsedMs: Date.now() - metrics.startedAt }),

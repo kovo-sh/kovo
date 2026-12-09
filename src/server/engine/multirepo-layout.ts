@@ -16,6 +16,8 @@ import {
 import { buildStaticRouteMatrix, type StaticRouteEntry, type StaticRouteMatrix } from './static-route-matrix.ts'
 import type { SiblingGuardAnomaly } from './sibling-guard-diff.ts'
 import { detectWorkspaceApps, type WorkspaceAppUnit } from './workspace-apps.ts'
+import { listMountedRepos, projectReposDir } from '../remediation/github-connector.ts'
+import type { Store } from '../store.ts'
 
 export type { StaticRouteEntry, StaticRouteMatrix, StaticRouteKind, StaticSinkTag, StaticGuardRef, StaticAuthCall, StaticSinkHit, StaticConfigSignal } from './static-route-matrix.ts'
 export type { SiblingGuardAnomaly, SiblingGuardAnomalyType, SuggestedAuthState } from './sibling-guard-diff.ts'
@@ -185,4 +187,18 @@ export function buildWorkspaceAuditMatrix(rootDir: string, opts: WorkspaceAuditO
   return {
     apps, matrices, routes: matrices.flatMap(m => m.routes), anomalies: matrices.flatMap(m => m.anomalies), truncatedApps, workspaceTruncated,
   }
+}
+
+/** Resolve the run's white-box repo root: the single mounted repo directly, else the multi-repo `<owner>/<repo>` parent. */
+export function resolveV9RepoDir(storage: Store, projectId: string): string | null {
+  try {
+    const dir = projectReposDir(storage.directory, projectId)
+    const mounted = listMountedRepos(dir)
+    if (mounted.length === 0) return null
+    if (mounted.length === 1) {
+      const rel = mounted[0]!.startsWith('/repos/') ? mounted[0]!.slice('/repos/'.length) : mounted[0]!
+      return join(dir, rel)
+    }
+    return dir
+  } catch { return null }
 }

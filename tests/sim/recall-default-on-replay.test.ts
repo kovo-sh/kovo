@@ -8,7 +8,6 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildV9LiveRepoBashSeam } from '../../src/server/engine/repo-bash.ts'
 import {
   applyEnv,
   DEFAULT_ON_RECALL_PROFILE,
@@ -29,12 +28,11 @@ test('default profile: zero Recall env flags remain, and the retired opt-outs ar
       {},
       'the default profile pins no Recall env flag',
     )
-    for (const optOut of ['0', 'false', 'off', 'no']) {
-      const env = Object.fromEntries(RETIRED_RECALL_FLAGS.map(f => [f, optOut]))
-      // Retired flags are inert: the live seam extras depend only on the repo + backend, never on a Recall env flag.
-      assert.deepEqual(
-        buildV9LiveRepoBashSeam({ repoDir: null, runId: 'run_sim_retired_opt_out', env }),
-        {},
+    for (const flag of RETIRED_RECALL_FLAGS) {
+      assert.equal(
+        flag in RECALL_PROFILE_ENV[DEFAULT_ON_RECALL_PROFILE],
+        false,
+        `${flag} stays retired`,
       )
     }
   }))
