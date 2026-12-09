@@ -4,10 +4,11 @@ description: >-
   Use when running the daily 05:00 local diff-gated shift-left sweep over `main`
   (`scripts/shift-left-gate.mts --json`) or an on-demand Round-N convergence sweep.
   A `$0` diff-gate yields silently when nothing meaningful changed or `main` is red,
-  or launches a 12–16 lens read-only Opus fan-out (`AUDIT-FANOUT: a`) hunting shift-left
-  debt across every subsystem; confirmed P0/P1 findings are deduplicated in a persistent
-  ledger and auto-fixed with `<5s` Rung-1 loopback guards while enforcing active file
-  leases, R3-05 `--kernel-review`, `HARNESS-DESIGN-LAW-SIGN-OFF`, and `NEON-ONLY-AGENT-DOCS: a`.
+  or launches a 12–16 lens read-only Opus fan-out hunting shift-left debt across
+  every subsystem; confirmed P0/P1 findings are deduplicated in a persistent ledger
+  and auto-fixed with `<5s` Rung-1 loopback guards while enforcing active file
+  leases, R3-05 `--kernel-review`, human-only harness sign-off, and Neon-only
+  agent-doc authorship.
 ---
 
 # Shift-Left Factory Skill
@@ -29,11 +30,9 @@ node scripts/shift-left-gate.mts --json
 | `YIELD`     | `main-red.lock` exists, P0/release wave busy, or non-test delta is below threshold  | Stop **100% silent**. Zero LLM calls, no ledger write, no chat message.                                            |
 | `RUN_SWEEP` | initial run, unreachable `lastAuditedSha`, delta met, or on-demand Round-N override | Run Steps 2–4 using `headSha`, `range`, `activeLeaseFiles`, `knownOpenFingerprints`, and `knownFixedFingerprints`. |
 
-## Step 2 — 12–16 lens Opus fan-out (`AUDIT-FANOUT: a`)
+## Step 2 — 12–16 lens Opus fan-out
 
-Per `AUDIT-FANOUT: a` ([`cadence-and-autonomy.md`](../room-manager/cadence-and-autonomy.md)), launch **12–16 disjoint
-read-only Opus lenses** (`--mode research`) in ONE cluster batch across `local` + `kovo-worker-1..3` (never cap to
-3–4 lenses; never mix models across sharded subsystems; cover all 12 core surfaces in [`reference.md` §1](reference.md#1-the-12-core-failure-surfaces-expand-to-16-on-wide--round-n-sweeps)):
+Per [`audit-fanout.md`](../room-manager/rules/audit-fanout.md), launch **12–16 disjoint read-only Opus lenses** (`--mode research`) in ONE cluster batch across `local` + `kovo-worker-1..3` (never cap to 3–4 lenses; never mix models across sharded subsystems; cover all 12 core surfaces in [`reference.md` §1](reference.md#1-the-12-core-failure-surfaces-expand-to-16-on-wide--round-n-sweeps)):
 
 ```bash
 node scripts/kovo-dispatch.mjs --dag "$SCRATCH/shift-left-lenses.json" --pool auto
@@ -51,17 +50,10 @@ node scripts/kovo-dispatch.mjs --dag "$SCRATCH/shift-left-lenses.json" --pool au
 3. **Hard governance & routing boundaries:**
    - **Standard non-kernel, non-harness, non-agent-doc fixes:**
      `node scripts/kovo-dispatch.mjs --stream sl-fix-<slug> --prompt-file <brief> --model opus --auto-merge --auto-repair 2`
-   - **Confirmation kernel (`scripts/kernel-manifest.json` / `src/server/kernel/**`):** NEVER blind `--auto-merge`.
-     Route strictly through R3-05 `--kernel-review` (fresh `claude-opus-5-5` review + rejecting FP bypass corpus pin +
-     `node scripts/check-kernel-review.ts --fail-on-pending` clean before `scripts/merge-stream.sh`; `.agents/rules/r3-05-kernel-review.md`).
-   - **`HARNESS-DESIGN-LAW-SIGN-OFF` & `NO-AUTONOMOUS-COMPACTION`** (Harness Design Laws, compaction, KV-prefix
-     mutating middleware, concurrency architecture, turn/phase gating; [`harness-design/SKILL.md`](../harness-design/SKILL.md)):
-     **NEVER auto-edit or auto-dispatch.** Record `open` and emit ONE human-only `<pino-action>` card with **NO `recommended` option**.
-   - **Agent docs (`AGENTS.md`, `CLAUDE.md`, `.agents/**`, `NEON-ONLY-AGENT-DOCS: a`):** NEVER let Opus or Codex edit
-     agent docs (`scripts/check-agent-docs-author.mts`). Split doc/skill fixes to a dedicated Gemini Neon worker
-     (`swarm(action="add")`, `workspace="share"`, commit trailer `Agent-docs-author: gemini-4-neon`).
-   - **Telemetry privacy boundary (`.agents/rules/telemetry-privacy.md`):** report-only unless routed to telemetry owner
-     with `tests/telemetry-privacy.test.ts` green.
+   - **Confirmation kernel (`scripts/kernel-manifest.json` / `src/server/kernel/**`):** NEVER blind `--auto-merge`; route strictly through R3-05 `--kernel-review` ([`.agents/rules/r3-05-kernel-review.md`](../../rules/r3-05-kernel-review.md)).
+   - **Human-only governance ([`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md)):** NEVER auto-edit or auto-dispatch changes to Harness Design Laws, compaction, KV-prefix middleware, concurrency architecture, turn/phase gating, or proposed non-budget caps; record `open` and emit ONE human-only `<pino-action>` card with no `recommended` option.
+   - **Agent docs (`AGENTS.md`, `CLAUDE.md`, `.agents/**`):** route ONLY to a dedicated Gemini Neon worker ([`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)).
+   - **Telemetry privacy boundary ([`.agents/rules/telemetry-privacy.md`](../../rules/telemetry-privacy.md)):** report-only unless routed to the telemetry owner with `tests/telemetry-privacy.test.ts` green.
 
 ## Step 4 — Close, quiet-on-green & Round-N convergence
 
@@ -69,9 +61,6 @@ Close via `shift-left-gate.mts --mark-audited <headSha> --summary …` using Ste
 succeeds ([`reference.md` §3](reference.md#3-ledger-recording--sweep-closing-commands)).
 
 - **Quiet-on-green:** `0` new confirmed P0/P1 → **100% silent**.
-- **Non-zero findings:** post ONE concise update (folding `HARNESS-DESIGN-LAW-SIGN-OFF` items into one human-only
-  `<pino-action>` card with no `recommended` option) listing fingerprint, severity, summary, Rung-1 guard, and status
-  (`dispatched`, `landed <sha>`, `awaiting R3-05 --kernel-review`, `routed -> Neon agent-docs`, `needs human sign-off`,
-  or `deferred: overlaps activeLeaseFiles`); zero raw diffs/probes/transcripts.
+- **Non-zero findings:** post ONE concise update (folding human-only harness/cap items into one `<pino-action>` card with no `recommended` option) listing fingerprint, severity, summary, Rung-1 guard, and status (`dispatched`, `landed <sha>`, `awaiting R3-05 --kernel-review`, `routed -> Neon agent-docs`, `needs human sign-off`, or `deferred: overlaps activeLeaseFiles`); zero raw diffs/probes/transcripts.
 - **On-demand Round-N convergence:** after Round-N fixes merge, re-run Steps 1–4 as Round `N+1` until a full 12–16 lens
   pass reports `0` new confirmed P0/P1.

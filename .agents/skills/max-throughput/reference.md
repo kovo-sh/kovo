@@ -44,7 +44,7 @@ Transport wrapper: `foundry/scripts/remote-lab-exec.sh --host <alias>` (`--check
 2. **`$0` 5-second auto-forensics after every live probe:** `scripts/wave-forensics-summary.mjs` **(planned)** over persisted `kovo.sqlite` (`top_rejected_attempts` tuples; until landed, structured `node -e` queries — never raw logs).
 3. **Rolling per-app verification on merge:** replay app's `$0` 3s cassette → 5-min single-app live micro-probe right after merge; save full multi-app waves for milestone certs.
 4. **Rolling `merge-batch.mjs` sweeps:** batch 3–5 non-kernel branches into one ~60s gate (`node scripts/merge-batch.mjs <b1> … <b5> --remote-gate auto`, `O(log N)` bisect on FAIL).
-5. **R3-05 #7 optimistic post-merge kernel review:** merge micro-scoped kernel PR (`<= 250–300` LOC pure core) on `Post-review: pending <review-id>` once `worker-gate` + `0` parity regressions + `tests/kernel-adversarial-fuzz.test.ts` pass; immediately background `scripts/kernel-redblue-loop.mjs` to close within 24h (`check-kernel-review.ts --fail-on-pending` blocks flips & releases until closed).
+5. **R3-05 optimistic post-merge kernel review:** merge micro-scoped kernel PR (`<= 250–300` LOC pure core) on `Post-review: pending <review-id>` and immediately background `scripts/kernel-redblue-loop.mjs` to close within 24h ([`.agents/rules/r3-05-kernel-review.md`](../../rules/r3-05-kernel-review.md)).
 
 ## 3. Autonomous Opus Bug-Hunt & Forensics Factory
 
@@ -59,7 +59,7 @@ Transport wrapper: `foundry/scripts/remote-lab-exec.sh --host <alias>` (`--check
 3. **Certify & audit in parallel:** once int tree is green, launch live-trace loopback + `verify-flip-gates.sh` Layer 1/2 on `kovo-worker-1` **simultaneously** with the ~3m 4-lens seam-audit batch (2 `opus` + 2 `fable`, `--mode research`).
 4. **Land and delete in one merge:** merge int branch ON to `main` via `merge-batch.mjs` with all legacy paths deleted.
 
-## 5. 4-Track Cluster Saturation (`LOCK-SATURATION-PRACTICE-2: a`)
+## 5. 4-Track Cluster Saturation
 
 | Lane                               | Runs                                                            | Gate (all `$0`)                                                                                                     |
 | :--------------------------------- | :-------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------ |

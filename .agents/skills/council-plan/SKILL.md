@@ -35,38 +35,23 @@ Use when a problem needs **four independent, read-only architectural proposals**
 
 ## Hard Invariants (always inline in brief & blueprint)
 
-<a id="anti-debt-protocol-canonical-planning-spec"></a>
-<a id="3-dual-register-framing-by-model-family-operator-directive"></a>
-<a id="4-zero-bounce-execution-dag-rule-anti-r1-hollow-seam-guard"></a>
-
-- **Dual-register framing (`reference.md`):** shared data/anchors/invariants/6-section contract stay 100% byte-identical; Gemini seats get security-researcher framing, Claude/Astra seats get neutral systems-engineering/QA framing passing `scripts/check-worker-brief.mjs` (`SAFE-PROMPT-ENCODING: a`). Zero raw probe strings, secrets, or debug dumps.
-- **Anti-Debt (`ANTI-DEBT-PROTOCOL: a`, `ZERO-FEATURE-FLAGS`):** every seat proposal AND blueprint MUST include a **Seam-Edge Table** (1 named owning stream per edge, real production entrypoint, live-trace counter `> 0`) AND **Legacy Dual Paths Deleted in Same Cutover** (zero default-OFF pipeline flags; [`reference.md`](reference.md#anti-debt-protocol-canonical-planning-spec)).
-- **Trunk-First, Thin-Cutover (`TRUNK-FIRST-POLICY: a`):** launch ALL disjoint `<= 4–5` file / `<= 12m` leased streams simultaneously in Wave 0 (never conservative calendar phases), and declare `Landing: main | cutover` on every stream:
-  - `Landing: main` (default, ~80–90%): prep/refactors and wired vertical slices (producer + real caller on `main`) auto-merge straight to `main` (`pipelineFlags == []`, zero unwired files).
-  - `Landing: cutover` (thin `agents/c<N>-cutover` ONLY): final default-path swap + legacy deletion + Layer 1/2 `verify-flip-gates.sh` + live warm-farm `0.0%` clean-twin FP + mandatory ~2.5m read-only 4-lens seam audit ([`cadence-and-autonomy.md` §4](../room-manager/cadence-and-autonomy.md#4-anti-debt-protocol-execution)).
+- **Dual-register framing ([`reference.md` §3](reference.md#3-dual-register-framing-by-model-family)):** shared data/anchors/invariants/6-section contract stay 100% byte-identical; Gemini seats get security-researcher framing, Claude/Astra seats get neutral systems-engineering/QA framing passing `scripts/check-worker-brief.mjs` ([`writing-worker-briefs.md`](../room-manager/rules/writing-worker-briefs.md)). Zero raw probe strings, secrets, or debug dumps.
+- **Anti-Debt & zero pipeline flags ([`reference.md`](reference.md#anti-debt-protocol-canonical-planning-spec)):** every seat proposal AND blueprint MUST include a **Seam-Edge Table** (1 named owning stream per edge, real production entrypoint, live-trace counter `> 0`) AND **Legacy Dual Paths Deleted in Same Cutover** (zero default-OFF pipeline flags; [`.agents/rules/default-on-flip-gate.md`](../../rules/default-on-flip-gate.md)).
+- **Trunk-First, Thin-Cutover ([`landing-and-cutover.md`](../room-manager/rules/landing-and-cutover.md)):** launch ALL disjoint `<= 4–5` file / `<= 12m` leased streams simultaneously in Wave 0 (never conservative calendar phases), declaring `Landing: main` (default ~80–90%, wired vertical slices) or `Landing: cutover` (thin `agents/c<N>-cutover` ONLY for final swap + legacy deletion + flip gate + warm-farm `0.0%` FP + 4-lens seam audit).
 - **Governance & safety locks:**
-  - **`HARNESS-DESIGN-LAW-SIGN-OFF` & `NO-AUTONOMOUS-COMPACTION`:** any council touching `src/server/engine/**`, `src/server/runtime/**`, or `src/server/verify/coding-prove/**` enforces [`harness-design/SKILL.md`](../harness-design/SKILL.md) — law, compaction, KV-prefix, concurrency, or turn/phase-gating changes require a human-only `<pino-action>` card with **NO `recommended` option**.
-  - **`NO-ARBITRARY-CAPS-PROPOSALS`:** never propose arbitrary count/TTL/LOC/time caps; use structural invariants + telemetry (any unavoidable cap needs its own non-`recommended` card).
-  - **R3-05 kernel councils:** include the 6-row Adversarial Clean-Twin Counterexample Checklist (`0.0%` clean-twin FP), declare `"allowKernel": true` / `"kernelReview": true`, and pre-include kernel reject/manifest files in the lease ([`reference.md`](reference.md#5-kernel-councils-adversarial-clean-twin-counterexample-checklist)).
-- **Recall councils (`COUNCIL-CADENCE: a`):** auto-triggered by `FUNNEL_CLIFF`, `LOW_CONVERSION`, repeat-patch tripwire, or recall `< 50%`. Mandatory 60s `$0` pre-council `node scripts/recall-death-map.mjs --runs-dir … --ub-json … --markdown` pasted verbatim into Brief Section 1 targeting `RANKED_BOTTLENECK` ([`reference.md`](reference.md#recall-council-loop-council-cadence-a)).
+  - **Harness & caps sign-off:** any council touching `src/server/engine/**`, `src/server/runtime/**`, or `src/server/verify/coding-prove/**` follows [`harness-design/SKILL.md`](../harness-design/SKILL.md) and [`.agents/rules/runtime-caps.md`](../../rules/runtime-caps.md); human-only decisions never carry `recommended` ([`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md)).
+  - **R3-05 kernel councils:** include the 6-row Adversarial Clean-Twin Counterexample Checklist (`0.0%` clean-twin FP), declare `"allowKernel": true` / `"kernelReview": true`, and pre-include kernel reject/manifest files in the lease ([`reference.md` §5](reference.md#5-kernel-councils-adversarial-clean-twin-counterexample-checklist)).
+- **Recall councils ([`reference.md`](reference.md#recall-council-loop)):** auto-triggered by `FUNNEL_CLIFF`, `LOW_CONVERSION`, repeat-patch tripwire, or recall `< 50%`. Mandatory 60s `$0` pre-council `node scripts/recall-death-map.mjs --runs-dir … --ub-json … --markdown` pasted verbatim into Brief Section 1 targeting `RANKED_BOTTLENECK`.
 
 ## Execution Steps (details & templates in [`reference.md`](reference.md#step-15-execution-templates))
 
-1. **Step 1 — Brief + 4 Prompt Files:** write `scratch/council-brief-<slug>.md` (<= 120 lines) + 4 seat prompt files `scratch/council-<slug>-<seat>.prompt.md` (<= 48 KB each, 2–3 line lens header + identical 6-section contract; Claude seats print to stdout, never `Write`).
-
-<a id="step-2a--dispatch-the-2-claude-seats-opus--fable-as-one-read-only-batch"></a>
-
+1. **Step 1 — Brief + 4 Prompt Files:** write `scratch/council-brief-<slug>.md` (`<= 120` lines) + 4 seat prompt files `scratch/council-<slug>-<seat>.prompt.md` (`<= 48 KB` each, 2–3 line lens header + identical 6-section contract; Claude seats print to stdout, never `Write`).
 2. **Step 2a — Dispatch Claude Seats (1 background `--dag`):**
    ```bash
    node scripts/kovo-dispatch.mjs --dag "<artifactDir>/scratch/council-<slug>.jobs.json" --pool remote --timeout-sec 3600
    ```
    (`--pool remote` default; optional `c<N>-astra` runs local via parallel single-job call or `--pool auto`; never `--fallback-model` or `--auto-merge`.)
-
-<a id="step-2b--always-spawn-the-2-gemini-seats-in-parallel"></a>
-
-3. **Step 2b — Spawn Gemini Seats in Parallel (same turn, unconditional):**
-   Two read-only spawns (`workspace="inherit"`, zero repo edits; `OPUS-GUARD: a` exempt):
-   `swarm(action="add", workspace="inherit", name="c<N>-carbon", model="gemini-4-carbon-high", …)` and `name="c<N>-neon", model="gemini-4-neon-xhigh"` (fallback `gemini-4-neon-high`), writing ONLY `scratch/council-<slug>-carbon.md` / `-neon.md`.
+3. **Step 2b — Spawn Gemini Seats in Parallel (same turn, unconditional):** two read-only spawns (`workspace="inherit"`, zero repo edits; exempt per [`gemini-workers.md`](../room-manager/rules/gemini-workers.md)): `swarm(action="add", workspace="inherit", name="c<N>-carbon", model="gemini-4-carbon-high", …)` and `name="c<N>-neon", model="gemini-4-neon-xhigh"` (fallback `gemini-4-neon-high`), writing ONLY `scratch/council-<slug>-carbon.md` / `-neon.md`.
 4. **Step 3 — Collect & Clean Up:** wait reactively (`swarm_wait` + batch wakeup, never poll), `swarm(action="kill", ...)` each Gemini seat as soon as its file lands (never kill `monitor`), read all 4 proposals in parallel.
 5. **Step 4 — Triangulate Blueprint:** write `<artifactDir>/<slug>-architecture.md` (Provenance, Executive Diagnosis, Triangulation Matrix, Empirical Ground-Truth Cross-Check, Mermaid diagram, Top 5–6 moves + deletions, Anti-Overfitting check, All-At-Once DAG with `Landing:`, merged Seam-Edge Table).
-6. **Step 5 — Deliver Concisely:** one message per topic; first-line TL;DR; fixed sections `Verdict` · `Findings` · `Plan` · `Decision`; plain-text numbers; link artifact + `scratch/` proposals; one cohesive `<pino-action>` card where Option `a` (`recommended`) = execute entire blueprint all at once (unless `HARNESS-DESIGN-LAW-SIGN-OFF` / `NO-ARBITRARY-CAPS-PROPOSALS` requires human-only with no `recommended`).
+6. **Step 5 — Deliver Concisely:** one message per topic; first-line TL;DR; fixed sections `Verdict` · `Findings` · `Plan` · `Decision`; plain-text numbers; link artifact + `scratch/` proposals; one cohesive `<pino-action>` card where Option `a` (`recommended`) = execute entire blueprint all at once (omitting `recommended` whenever [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md) applies).

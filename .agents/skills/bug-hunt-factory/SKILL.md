@@ -65,13 +65,9 @@ read-only Gemini seats (`gemini-4-carbon-high` + `gemini-4-neon-xhigh`) + 100-se
    `activeLeaseFiles`; one branch per fix, disjoint lease, `<5s` class regression guard, `0.0%` clean-twin FP:
    - **Non-kernel / non-harness / non-agent-doc:**
      `node scripts/kovo-dispatch.mjs --stream bh-fix-<slug> --prompt-file <brief> --model opus --auto-merge --auto-repair 2`
-   - **Confirmation kernel (`src/server/kernel/**` / `scripts/kernel-manifest.json`):** **NEVER `--auto-merge`.**
-     Dispatch without it, then require R3-05 fresh Opus review (`Reviewed-by: claude-opus-5-5 <bypass-case-id>` + rejecting
-     FP bypass pin) and `node scripts/check-kernel-review.ts --fail-on-pending` clean before `scripts/merge-stream.sh`.
-   - **Harness law/compaction/KV-prefix/concurrency/turn-phase gating (`HARNESS-DESIGN-LAW-SIGN-OFF`):** NEVER auto-dispatch;
-     record `open` and emit a human-only `<pino-action>` card with **NO `recommended` option**.
-   - **Agent docs (`AGENTS.md`, `CLAUDE.md`, `.agents/**`, `NEON-ONLY-AGENT-DOCS: a`):** route ONLY to Gemini Neon
-     (`workspace="share"`, trailer `Agent-docs-author: gemini-4-neon`).
+   - **Confirmation kernel (`src/server/kernel/**` / `scripts/kernel-manifest.json`):** **NEVER `--auto-merge`.** Dispatch without it and follow [`.agents/rules/r3-05-kernel-review.md`](../../rules/r3-05-kernel-review.md) (`Reviewed-by: claude-opus-5-5 <bypass-case-id>`, rejecting FP bypass pin, `node scripts/check-kernel-review.ts --fail-on-pending` clean before `scripts/merge-stream.sh`).
+   - **Human-only governance ([`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md)):** NEVER auto-dispatch changes to Harness Design Laws, compaction, KV-prefix middleware, concurrency architecture, turn/phase gating, or proposed non-budget caps; record `open` and emit a human-only `<pino-action>` card with no `recommended` option.
+   - **Agent docs (`AGENTS.md`, `CLAUDE.md`, `.agents/**`):** route ONLY to Gemini Neon ([`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)).
    - Overlapping lease, ambiguous, or design-level → keep `open` and report in Step 5.
 3. **Close:** run `bug-hunt-gate.mjs --mark-audited <headSha> --advance-rotation 2 --summary …` using Step 1's `headSha`
    only after every lens succeeds.

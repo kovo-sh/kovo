@@ -19,7 +19,7 @@ Run daily at **06:00 local** (`0 6 * * *`) or on demand ("run hygiene retro", "v
 Every heavy step is delegated, read-only by default, and **100% silent on green**.
 
 > Loaded alongside [`coordinator/SKILL.md`](../coordinator/SKILL.md) and [`room-manager/SKILL.md`](../room-manager/SKILL.md).
-> Never overrides the [5-tier routing ladder](../room-manager/dispatch-and-routing.md#1-5-tier-routing-ladder--rush-fast-lane-codex-5tier-ladder-v2-a).
+> Never overrides the [5-tier routing ladder](../room-manager/rules/routing-ladder.md).
 > Full commands, scripts, lens schemas, and exit checklist: **[`playbooks.md`](playbooks.md)**.
 
 ## Decision Flow (every 06:00 or on-demand run)
@@ -32,7 +32,7 @@ Every heavy step is delegated, read-only by default, and **100% silent on green*
    Every check prints structured JSON classified `green` or `red` (drift = red).
    - **ALL of A–H green → silent.** Append the 6-line retro log to `~/.config/kovo/priorities.md` ([A3](playbooks.md#a3-green-night-all-of-ah-green-silent)) and post nothing to chat.
    - **Any red → ONE morning card + fixes:** fold every red playbook into one `<pino-action>` card (A4 step 3) and dispatch its playbook fix path (or mark `queued behind P0` when busy); red playbooks join one 06:00 deep fan-out batch.
-3. **Playbook I (`single-read-diet-gate.mjs --json`, `BG-FILE-DIET: b`):** also runs on `30 */2 * * *` idle-cluster cron; silent on `YIELD`, dispatches disjoint Opus modularization splits on `DISPATCH`.
+3. **Playbook I (`single-read-diet-gate.mjs --json`):** also runs on `30 */2 * * *` idle-cluster cron; silent on `YIELD`, dispatches disjoint Opus modularization splits on `DISPATCH`.
 
 ## Playbook Index (full scripts & lens contracts in [`playbooks.md`](playbooks.md))
 
@@ -43,14 +43,14 @@ Every heavy step is delegated, read-only by default, and **100% silent on green*
 - [**E — Prompt/runtime/skill drift:**](playbooks.md#playbook-e--prompt--runtime--skill-drift-audit) nightly E0 `node --test tests/sys-contract-canary.test.ts`; weekly/red/post-schema-merge → 3–4 Opus lenses (`tool-schemas`, `prompts`, `skills`, `foundry`); card Option 7 drift.
 - [**F — Pool GC:**](playbooks.md#playbook-f--every-pool-node-worktree--docker--log-gc-daily) daily dry-run + safe GC across `local` + remote pool nodes (`pool-scheduler.mjs status --json`), `>= 15%` disk free, all nodes `online`.
 - [**G — Warm-farm & cassettes:**](playbooks.md#playbook-g--warm-farm--0-cassette-freshness-daily) daily G1 farm healthy (1 retry/reset), G2 `kovo:local-dev` fresh vs `origin/main`, G3 `$0` cassette playback green (red → `merge/flakes`, never blindly re-record).
-- [**H — Meta-hygiene (`AGENTS.md`/skills):**](playbooks.md#playbook-h--meta-hygiene-agentsmd--agentsskills) nightly H1 (`AGENTS.md <= 22528 B`, warn `>= 21000 B`, `check-skill-read-limits.ts`) + H3 (`stale: 0`); weekly/red → H2 lenses + H4 `agents/meta-hygiene-<date>` authored ONLY by Gemini Neon (`NEON-ONLY-AGENT-DOCS: a`).
-- [**I — Single-read file diet:**](playbooks.md#playbook-i--idle-cluster-single-read-file-diet-scriptssingle-read-diet-gatemjs-bg-file-diet-b) `single-read-diet-gate.mjs --json`; silent on `YIELD`; `DISPATCH` → disjoint Opus splits under `800L / 46,080B` (kernel via `--kernel-review` or `Kernel-cosmetic:`).
+- [**H — Meta-hygiene (`AGENTS.md`/`.agents/**`):**](playbooks.md#playbook-h--meta-hygiene-agentsmd--agents) nightly H1 (`AGENTS.md <= 22528 B`, warn `>= 21000 B`, `check-skill-read-limits.ts`) + H3 (`stale: 0`); weekly/red → H2 lenses + H4 `agents/meta-hygiene-<date>` authored ONLY by Gemini Neon ([`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)).
+- [**I — Single-read file diet:**](playbooks.md#playbook-i--idle-cluster-single-read-file-diet-scriptssingle-read-diet-gatemjs) `single-read-diet-gate.mjs --json`; silent on `YIELD`; `DISPATCH` → disjoint Opus splits under `800L / 46,080B` (kernel via `--kernel-review` or `Kernel-cosmetic:`).
 
 ## Hard Invariants (always in force)
 
 - **Broad off-peak fan-out:** deep sweeps launch **6–12 parallel read-only Claude Opus lenses** in one `node scripts/kovo-dispatch.mjs --pool auto --dag lenses.json` across `guardian`, `foundry` (`"targetMirror"`), and test/CI; ≤30-line structured tables only (zero raw logs, bodies, probe strings, or secrets).
-- **`OPUS-GUARD: a` & `NEON-ONLY-AGENT-DOCS: a`:** A1 enforces `unjustified_gemini_spawns == 0`. `AGENTS.md`, `CLAUDE.md`, and `.agents/**` edits go **ONLY** to Gemini Neon (`gemini-4-neon-high`, `workspace="share"`, trailer `Agent-docs-author: gemini-4-neon`; exempt from `OPUS-GUARD`).
-- **R3-05 kernel & telemetry boundaries:** **Never touch** confirmation-kernel files (`scripts/kernel-manifest.json` / `src/server/kernel/*`) or telemetry privacy surfaces (`src/server/orchestration/telemetry/*`, `tests/telemetry-privacy.test.ts`) except Playbook I kernel splits routed strictly through `--kernel-review` (fresh Opus review + `check-kernel-review.ts --fail-on-pending`, 0 open post-reviews) or AST-verified `Kernel-cosmetic:`.
+- **Gemini worker ban & Neon-only agent docs:** A1 enforces `unjustified_gemini_spawns == 0` ([`gemini-workers.md`](../room-manager/rules/gemini-workers.md)); `AGENTS.md`, `CLAUDE.md`, and `.agents/**` edits go ONLY to Gemini Neon ([`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)).
+- **R3-05 kernel & telemetry boundaries:** **Never touch** confirmation-kernel files ([`.agents/rules/r3-05-kernel-review.md`](../../rules/r3-05-kernel-review.md)) or telemetry privacy surfaces ([`.agents/rules/telemetry-privacy.md`](../../rules/telemetry-privacy.md)) except Playbook I kernel splits routed strictly through `--kernel-review` (`check-kernel-review.ts --fail-on-pending`, 0 open post-reviews) or AST-verified `Kernel-cosmetic:`.
 - **Zero weakened assertions & no direct `main` edits:** never weaken `0.0%` clean-twin FP, kernel, or verdict assertions; never push or edit `main` directly (`scripts/merge-stream.sh` only when P0 queue is empty).
-- **`HARNESS-DESIGN-LAW-SIGN-OFF` & `NO-ARBITRARY-CAPS-PROPOSALS`:** any change to Harness Design Laws, compaction (`NO-AUTONOMOUS-COMPACTION`), KV-prefix middleware, concurrency architecture, turn/phase gating, or invented hard numeric caps requires a human-only `<pino-action>` card with **NO `recommended` option**.
+- **Human-only decisions:** any change to Harness Design Laws, compaction, KV-prefix middleware, concurrency architecture, turn/phase gating, or proposed non-budget caps requires a human-only `<pino-action>` card with no `recommended` option ([`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md)).
 - **Exit checklist:** verify all 10 items in [`playbooks.md` §Exit checklist](playbooks.md#exit-checklist) before closing a run.

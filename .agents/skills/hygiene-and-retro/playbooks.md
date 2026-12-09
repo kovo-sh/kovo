@@ -47,7 +47,7 @@ runs.forEach((r,i)=>{const n=runs.slice(i+1).find(x=>x.b===r.b);if(r.test&&!r.st
 const tx={},TP=process.env.KOVO_ROOM_TRANSCRIPT,hasTx=!!(TP&&fs.existsSync(TP)),ugW=[],ugSeen=new Set();
 const adds=(v,o=[])=>{if(typeof v==='string'&&/^\s*\{/.test(v)){try{v=JSON.parse(v)}catch{return o}}
   if(v&&typeof v==='object'){if(v.action==='add'&&/^gemini-/i.test(String(v.model||'')))o.push(v);else for(const c of Object.values(v))adds(c,o)}return o};
-const proven=a=>{const b=JSON.stringify(a);return(/NEON-ONLY-AGENT-DOCS|Agent-docs-author:\s*gemini-4-neon/i.test(b))||(/\bexit=42\b/.test(b)&&/worker-logs\/[^\s"'`]+\.log\b/.test(b)&&/[^\s"'`]+\.kovo-handoff\.json\b/.test(b))};
+const proven=a=>{const b=JSON.stringify(a);return(/Agent-docs-author:\s*gemini-4-neon/i.test(b))||(/\bexit=42\b/.test(b)&&/worker-logs\/[^\s"'`]+\.log\b/.test(b)&&/[^\s"'`]+\.kovo-handoff\.json\b/.test(b))};
 if(hasTx)for(const l of fs.readFileSync(TP,'utf8').split('\n')){try{const e=JSON.parse(l);
   if(Date.parse(e.timestamp||e.ts||0)>=T0){const k=e.type||e.kind||'?';tx[k]=(tx[k]||0)+1;
     for(const a of adds(e)){const n=String(a.name||'?'),id=JSON.stringify(a);if(ugSeen.has(id))continue;ugSeen.add(id);
@@ -77,9 +77,9 @@ JS
 - `p90p50` (worker wall-clock p90 / p50): **green** `< 2.5x`; lens: `workers/stragglers` + `coordinator/kovo-worker-1`.
 - `postReviewPending` (`check-kernel-review.ts --list-pending`): **green** `0` (`-1` = check failed → anomaly); report only (R3-05 lane owns it).
 - `unwiredBaselineDelta` (`scripts/unwired-baseline.json` entries vs `main` `RETRO_HOURS` ago): **green** `<= 0`; lens: Playbook B (`scripts/skills` + owning slice).
-- `unjustified_gemini_spawns` (room-transcript `swarm` `add` with `model` `gemini-*` excluding read-only `c*-carbon`/`c*-neon` seats, `NEON-ONLY-AGENT-DOCS: a` agent-docs workers, and briefs citing `exit=42` + `worker-logs/…log` + `.kovo-handoff.json`; `null` = no transcript): **green** `0` (`> 0` trips the morning anomaly card); lens: `coordinator/kovo-worker-1` + card lists `unjustifiedGeminiWorkers`.
+- `unjustified_gemini_spawns` (room-transcript `swarm` `add` with `model` `gemini-*` excluding read-only `c*-carbon`/`c*-neon` seats, agent-docs workers carrying `Agent-docs-author: gemini-4-neon`, and briefs citing `exit=42` + `worker-logs/…log` + `.kovo-handoff.json`; `null` = no transcript): **green** `0` (`> 0` trips the morning anomaly card); lens: `coordinator/kovo-worker-1` + card lists `unjustifiedGeminiWorkers`.
 
-Static `FAIL-FAST` guards are deterministic worker errors, not flakes: count them in `staticFails`; recurring guards go to `coordinator/kovo-worker-1`. `unjustified_gemini_spawns` enforces `OPUS-GUARD: a` ([`dispatch-and-routing.md` §2](../room-manager/dispatch-and-routing.md#2-hard-ban--no-gemini-implementation-spawn-without-exit42-proof-opus-guard-a)): agent-docs-only Gemini Neon spawns (`NEON-ONLY-AGENT-DOCS: a`) and read-only `consult-neon` stay uncounted. Always set `KOVO_ROOM_TRANSCRIPT` on nightly runs.
+Static `FAIL-FAST` guards are deterministic worker errors, not flakes: count them in `staticFails`; recurring guards go to `coordinator/kovo-worker-1`. `unjustified_gemini_spawns` enforces [`gemini-workers.md`](../room-manager/rules/gemini-workers.md): agent-docs-only Gemini Neon spawns ([`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)) and read-only `consult-neon` stay uncounted. Always set `KOVO_ROOM_TRANSCRIPT` on nightly runs.
 
 ### A2b. `$0` 5-tripwire velocity gate (daily 06:00 retro + 6h Velocity Kaizen cron)
 
@@ -96,7 +96,7 @@ Run `node scripts/velocity-gate.mjs --json` (default `--window-hours 6`; `--wind
 
 ### A3. Green night (ALL of A–H green): silent
 
-Append exactly **6 lines** to `~/.config/kovo/priorities.md` under `## Hygiene retro log` **below** `<!-- AUTO:LIVE-END -->` (create heading if missing; never write inside AUTO:LIVE markers; keep only the latest 7 entries = 42 lines). **Post nothing to chat** (B2).
+Append exactly **6 lines** to `~/.config/kovo/priorities.md` under `## Hygiene retro log` **below** `<!-- AUTO:LIVE-END -->` (create heading if missing; never write inside AUTO:LIVE markers; keep only the latest 7 entries = 42 lines). **Post nothing to chat** ([`quiet-turns-and-memory.md`](../room-manager/rules/quiet-turns-and-memory.md)).
 
 ```text
 - 2026-12-04 06:00 retro GREEN (24h): workers=<n> exit42=<x>% p50/p90=<a>/<b>m (<r>x)
@@ -141,7 +141,7 @@ Run only when Step 0 is not busy and `main` is green (`main-red.lock` clear, las
    - **Tier C — dead flags / docs** → always-on/off flags, unread defaults, retired doc/prompt descriptions.
      Return `{tier, symbol, file:line, proof, est LOC}` with no code bodies.
 3. **Update `~/.config/kovo/vestigial-ledger.md`** (deduped rows: `id · tier · file:line · proof cmd · first-seen · status (open | batched | deleted | rejected: <why>)`). Re-verify every `open` row each sweep and close stale rows.
-4. **Propose bounded Tier-A deletion batches** (green `main` only): one `<pino-action>` card offering ≤3 batches, disjoint leases, ≤~1.5k deleted LOC, one `agents/vestigial-<slice>-<n>` branch each. After approval, workers delete, prune `scripts/unwired-baseline.json` / fixtures, validate (`targeted tests`, `npx tsc --noEmit --incremental`, `bash scripts/worker-gate.sh --preflight`, `bash scripts/sim-gate.sh`), and merge via `scripts/merge-stream.sh`. Tier B → refactor ticket + reviewer sign-off; Tier C → rides in slice batch only for pure doc/flag removals with guard (agent docs via Neon per `NEON-ONLY-AGENT-DOCS: a`). Kernel/telemetry stays report-only.
+4. **Propose bounded Tier-A deletion batches** (green `main` only): one `<pino-action>` card offering ≤3 batches, disjoint leases, ≤~1.5k deleted LOC, one `agents/vestigial-<slice>-<n>` branch each. After approval, workers delete, prune `scripts/unwired-baseline.json` / fixtures, validate (`targeted tests`, `npx tsc --noEmit --incremental`, `bash scripts/worker-gate.sh --preflight`, `bash scripts/sim-gate.sh`), and merge via `scripts/merge-stream.sh`. Tier B → refactor ticket + reviewer sign-off; Tier C → rides in slice batch only for pure doc/flag removals with guard (agent docs via Neon per [`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)). Kernel/telemetry stays report-only.
 
 ## Playbook C — Test suite health
 
@@ -191,7 +191,7 @@ Run **3–4 parallel read-only Opus lenses**:
 - `skills`: same runtime surfaces vs `.agents/skills/**/*.md` (cited script paths/flags are Playbook H3's job).
 - `foundry` (optional): `~/foundry/scripts/*.sh` usage blocks vs flags cited in guardian skills and `AGENTS.md`.
 
-Return `{surface, file:line, drift class (stale tool name | removed param | dead cap | wrong cap value | wrong description | missing tool), runtime proof file:line}` (no prompt bodies). Fix prompts/skills to match runtime (keeping `tests/sys-contract-canary.test.ts` green; add a canary for new drift classes; `.agents/**` edits go to Gemini Neon per `NEON-ONLY-AGENT-DOCS: a`). Option 7 system prompts stay byte-stable — propose drift there on the morning card, never auto-fix.
+Return `{surface, file:line, drift class (stale tool name | removed param | dead cap | wrong cap value | wrong description | missing tool), runtime proof file:line}` (no prompt bodies). Fix prompts/skills to match runtime (keeping `tests/sys-contract-canary.test.ts` green; add a canary for new drift classes; `.agents/**` edits go to Gemini Neon per [`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)). Option 7 system prompts stay byte-stable — propose drift there on the morning card, never auto-fix.
 
 ## Playbook F — Every pool node: worktree / Docker / log GC (daily)
 
@@ -212,7 +212,7 @@ Dry-run first, print counts only, then delete (never touch live work):
 3. **Committed cassettes green in `$0` playback:** `node --test tests/sim/v9-cassette-replay.test.ts tests/sim/recall-default-on-replay.test.ts` (~3s) or `bash scripts/sim-gate.sh`. Red replay → `merge/flakes` lens as a deterministic regression; never re-record until root cause is known. Keep `<= 8` cassettes / `<= 100 KB` caps.
 4. Log `{farm: up/total, imageFresh, cassettes: pass/total}`. Silent when all three green.
 
-## Playbook H — Meta-hygiene: `AGENTS.md` & `.agents/skills/**`
+## Playbook H — Meta-hygiene: `AGENTS.md` & `.agents/**`
 
 E owns prompt ↔ runtime drift; H owns doc ↔ doc duplication and stale repo citations. H1 + H3 run inline (`$0`, ~1s); H2 runs **2–3 read-only Opus lenses** (`h-dedup-agents-vs-coord-room`, `h-dedup-agents-vs-other-skills`, `h-conflicts`).
 
@@ -220,28 +220,29 @@ E owns prompt ↔ runtime drift; H owns doc ↔ doc duplication and stale repo c
 
    ```bash
    node -e 'const fs=require("fs"),b=fs.statSync("AGENTS.md").size;
-   console.log(JSON.stringify({agentsMd:b,cap:22528,headroom:22528-b,warn:b>=21000,over:b>22528,skills:Object.fromEntries(fs.globSync(".agents/skills/**/*.md").map(f=>[f.slice(15),fs.statSync(f).size]))}))'
+   console.log(JSON.stringify({agentsMd:b,cap:22528,headroom:22528-b,warn:b>=21000,over:b>22528,
+     rules:Object.fromEntries(fs.globSync(".agents/rules/*.md").map(f=>[f.slice(14),fs.statSync(f).size])),
+     skills:Object.fromEntries(fs.globSync(".agents/skills/**/*.md").map(f=>[f.slice(15),fs.statSync(f).size]))}))'
    ```
 
    `over` = Step 0 busy, diet branch first; `warn` = next H run proposes net-negative `AGENTS.md` diet; >15% week-over-week skill growth without a new playbook/stage → H2 lens pass.
 
 2. **H2 — Single source of truth:**
-   - `AGENTS.md`: universal worker invariants only.
-   - `room-manager/SKILL.md`: room identity, thin-orchestrator role, trivial-edit escape hatch.
-   - `room-manager/dispatch-and-routing.md`: 5-tier ladder, `OPUS-GUARD: a`, `NEON-ONLY-AGENT-DOCS: a`, bridge, memory caps, `SAFE-PROMPT-ENCODING: a`, host model, R3-05 dispatch.
-   - `room-manager/cadence-and-autonomy.md`: cadence, parallelization, `PACE-RULES: a`, `VELOCITY: a`, `SPEED-RULES: a`, Anti-Debt, reflexes, pulse, autonomous lease, `CHAT-ONLY: a`.
-   - `room-manager/pino-protocol.md`: `@<room>` handoffs, `<pino-room>`, `DELEGATE: b`, `<pino-action>`, `<pino-secret>`.
-   - `room-manager/recipes.md`: CLI/worktree/JSON operational recipes.
-   - `coordinator/SKILL.md`: 1-call budget, `DELEGATE: b` intake, benchmark hygiene, `ARENA-FAIRNESS-GATE: a`.
-   - Other skills: own workflow only; cite owners and never restate invariants.
+   - `AGENTS.md`: universal worker one-liners + links (plus test-pinned R3-05 summary).
+   - `.agents/rules/*.md` (flat, globbed): auto-injected domain worker rules (`telemetry-privacy`, `ui-visual-qa`, `r3-05-kernel-review`, `context-and-slice-hygiene`, `test-ladder`, `default-on-flip-gate`, `script-tests-real-process`, `harness-design-laws`, `runtime-caps`, `seam-port-adts`).
+   - `room-manager/SKILL.md`: room identity, thin-orchestrator role, trivial-edit escape hatch, and concise links to `room-manager/rules/*.md`.
+   - `room-manager/rules/*.md`: single-topic canonical host/coordinator rule docs (routing ladder, Gemini worker ban, Neon-only agent-docs authorship, review models, host model & consults, brief writing, `<pino-action>` cards, human-only decisions, neutral questions, cross-room handoffs, room spin-offs, cross-repo delegation, room secrets, parallelism & merging, trunk-first landing & cutover, audit fan-out, proactive reflexes, quiet turns & memory, pulse & autonomous lease, plan tracking).
+   - `room-manager/recipes.md`: CLI, bridge/OOM, OpenCode recovery, and operational recipes.
+   - `coordinator/SKILL.md`: 1-call budget, cross-room intake pointer, benchmark hygiene, SLA watchdog.
+   - Other skills: own workflow procedure only; link to canonical rule docs and never restate invariants.
      Lenses return `{class (duplicate | conflict | orphan-pointer), rule, locations file:line, owner, action}`. Duplicates collapse to owner; conflicts match runtime/gate script or go on card (stricter reading wins on safety/telemetry/kernel/`0`-FP until human decides).
 
-3. **H3 — Stale citations:** find missing backticked paths and unknown `--flags`:
+3. **H3 — Stale citations:** find missing backticked paths and unknown `--flags` across `AGENTS.md`, `.agents/rules/*.md`, and `.agents/skills/**/*.md`:
 
    ```bash
    node -e '
    const fs=require("fs"),os=require("os"),p=require("path"),{execFileSync:x}=require("child_process");
-   const F=["AGENTS.md",...fs.globSync(".agents/skills/**/*.md")];
+   const F=["AGENTS.md",...fs.globSync(".agents/rules/*.md"),...fs.globSync(".agents/skills/**/*.md")];
    const abs=r=>r.startsWith("foundry/")?p.join(process.env.FOUNDRY_DIR||p.join(os.homedir(),"foundry"),r.slice(8)):r;
    const ok=r=>{const a=abs(r);return a.includes("*")?fs.globSync(a).length>0:fs.existsSync(a)};
    const gone=r=>r.startsWith("foundry/")?"":x("git",["log","-1","--diff-filter=DR","--format=%h","--","*"+r.replace(/\*.*$/,"").replace(/^.*\//,"/")+"*"],{encoding:"utf8"}).trim();
@@ -255,7 +256,7 @@ E owns prompt ↔ runtime drift; H owns doc ↔ doc duplication and stale repo c
 
    Verify flagged `--flag` with `--help` first. Point at successor or delete retired lines.
 
-4. **H4 — Tighten only, diff-verified (`NEON-ONLY-AGENT-DOCS: a`):** propose **one** `agents/meta-hygiene-<date>` branch authored ONLY by Gemini Neon (`gemini-4-neon-high`, `workspace="share"`, commit trailer `Agent-docs-author: gemini-4-neon`; NOT counted as `unjustified_gemini_spawns`), never auto-merged:
+4. **H4 — Tighten only, diff-verified (Neon-only per [`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)):** propose **one** `agents/meta-hygiene-<date>` branch authored ONLY by Gemini Neon (`gemini-4-neon-high`, `workspace="share"`, commit trailer `Agent-docs-author: gemini-4-neon`; NOT counted as `unjustified_gemini_spawns`), never auto-merged:
    - never weaken safety, telemetry, kernel, or `0`-FP invariants (telemetry/kernel sections stay report-only);
    - keep `AGENTS.md` bytes net-negative or equal;
    - `grep -rln '<phrase>' tests scripts` before removing phrases (preserve `check-agents-md-size`, `release-kovo-skill`, `telemetry-privacy`, `r3-kernel-cosmetic-gate`, `suite-governance-ratchets`);
@@ -264,7 +265,7 @@ E owns prompt ↔ runtime drift; H owns doc ↔ doc duplication and stale repo c
      ```bash
      BASE=main node -e '
      const fs=require("fs"),{execFileSync:x}=require("child_process"),B=process.env.BASE||"main";
-     const F=[...new Set(["AGENTS.md",...fs.globSync(".agents/skills/**/*.md"),...x("git",["ls-tree","-r","--name-only",B,".agents/skills"],{encoding:"utf8"}).split("\n").filter(f=>f.endsWith(".md"))])];
+     const F=[...new Set(["AGENTS.md",...fs.globSync(".agents/rules/*.md"),...fs.globSync(".agents/skills/**/*.md"),...x("git",["ls-tree","-r","--name-only",B,".agents/rules",".agents/skills"],{encoding:"utf8"}).split("\n").filter(f=>f.endsWith(".md"))])];
      const RX=/\b(never|must|only|fail[- ]closed|kill-switch|opt-in|default[- ]off|0`? (?:TP\/)?FP|Reviewed-by|Verdict-flip|Kernel-|Expedited-|Post-review|NEVER)\b/i;
      const sents=t=>t.replace(/^[ \t]*>[ \t]?/gm,"").replace(/\s+/g," ").split(/(?<=[.;:!?])\s+(?=[A-Z`*(\[\d])|\s(?=\d+\. |- |#+ )/).map(s=>s.replace(/^[-*>#\d. ]+/,"").trim()).filter(s=>s.length>24&&RX.test(s));
      const all=get=>new Set(F.flatMap(f=>sents(get(f))));
@@ -277,7 +278,7 @@ E owns prompt ↔ runtime drift; H owns doc ↔ doc duplication and stale repo c
    - validate with `node scripts/check-agents-md-size.ts`, `node scripts/check-skill-read-limits.ts`, `node scripts/check-agent-docs-author.mts`, `node --test tests/check-agents-md-size.test.ts tests/check-skill-read-limits.test.ts tests/release-kovo-skill.test.ts tests/sys-contract-canary.test.ts`, and `bash scripts/worker-gate.sh --preflight`; merge via `scripts/merge-stream.sh` when P0 queue is empty.
 5. Log `{agentsMdBytes, headroom, dupes, conflicts, stale, dropped}` in the retro log line. Card only on `over`, unresolved conflict, or proposed diet branch.
 
-## Playbook I — Idle-Cluster Single-Read File Diet (`scripts/single-read-diet-gate.mjs`, `BG-FILE-DIET: b`)
+## Playbook I — Idle-Cluster Single-Read File Diet (`scripts/single-read-diet-gate.mjs`)
 
 Triggered on the daily 06:00 run AND the recurring idle-cluster daemon (`30 */2 * * *`):
 `node scripts/single-read-diet-gate.mjs --json`.
@@ -289,7 +290,7 @@ Triggered on the daily 06:00 run AND the recurring idle-cluster daemon (`30 */2 
 ## Exit checklist
 
 - [ ] Step 0 ran first; heavy work deferred if P0 or release was busy.
-- [ ] Nightly `$0` checks ran for ALL of A–H, busy or not: silent only when all eight green, else one card + Opus fix workers (H doc fixes → Gemini Neon per `NEON-ONLY-AGENT-DOCS: a`). Metrics from A1 only — no raw logs.
+- [ ] Nightly `$0` checks ran for ALL of A–H, busy or not: silent only when all eight green, else one card + Opus fix workers (H doc fixes → Gemini Neon per [`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)). Metrics from A1 only — no raw logs.
 - [ ] Sweep (if due): 6–12 slices with grep proof, ledger updated, Tier-A batches bounded & proposed (not auto-merged); deep sweeps fanned out via `kovo-dispatch.mjs --dag` across guardian, foundry, and test/CI.
 - [ ] C3 new-flake check ran; weekly C1/C2/C4; zero kernel or `0`-FP assertions weakened.
 - [ ] D: baselines only moved down. E (if due): drift rows carry runtime proof; `sys-contract-canary` green.

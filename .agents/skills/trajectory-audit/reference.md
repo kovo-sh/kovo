@@ -63,5 +63,5 @@ node scripts/next-council-gate.mjs --record-proposal \
 
 **On answer:**
 
-- **a / b:** dispatch experiment stream(s) per `room-manager` cadence, hold `NEXT-COUNCIL-*` cards until `arena-race` lands (`ARENA-FAIRNESS-GATE: a`), then mark `--record-proposal '{"id":"TA<N>","topic":"trajectory-audit","status":"completed"}'`.
+- **a / b:** dispatch experiment stream(s) per `room-manager` cadence, hold `NEXT-COUNCIL-*` cards until `arena-race` lands with a clean arena fairness gate ([`landing-and-cutover.md`](../room-manager/rules/landing-and-cutover.md)), then mark `--record-proposal '{"id":"TA<N>","topic":"trajectory-audit","status":"completed"}'`.
 - **c:** `node scripts/next-council-gate.mjs --snooze trajectory-audit --hours 24`, mark `completed` (resets plateau window), and resume [`next-council/SKILL.md`](../next-council/SKILL.md).

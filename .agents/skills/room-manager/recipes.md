@@ -1,8 +1,7 @@
 # Room Manager & Coordinator — CLI & Operational Recipes
 
 On-demand CLI, bridge, recovery, and JSON recipes for [`room-manager/SKILL.md`](SKILL.md),
-[`dispatch-and-routing.md`](dispatch-and-routing.md), [`cadence-and-autonomy.md`](cadence-and-autonomy.md),
-and [`coordinator/SKILL.md`](../coordinator/SKILL.md).
+[`room-manager/rules/`](rules/routing-ladder.md), and [`coordinator/SKILL.md`](../coordinator/SKILL.md).
 
 ## 1. `scripts/kovo-dispatch.mjs` Recipes (Claude Opus + Codex Tiers)
 
@@ -39,7 +38,7 @@ node scripts/kovo-dispatch.mjs --stream "$SLUG" --prompt-file "$BRIEF" --mode re
 #   --service-tier fast|ultrafast|priority overrides the alias default (gpt-6-sol / gpt-6.1-sol reject ultrafast).
 ```
 
-- **Activity-panel labels (`ACT-TITLES`):** ALWAYS pass `--title "<= 8 plain words" --why "<= 15-word purpose"` (or per-job `"title"`/`"why"` in `--dag`).
+- **Activity-panel labels:** ALWAYS pass `--title "<= 8 plain words" --why "<= 15-word purpose"` (or per-job `"title"`/`"why"` in `--dag`).
 - **Codex CLI backend (`scripts/lib/dispatch-codex.mjs`):** `--model sol` (`sol-62`) = `gpt-6.2-sol` `ultrafast`; `sol-fast` = `gpt-6.2-sol` `fast`; `sol-6` = `gpt-6-sol` `fast` + `-c daybreak=true`; `sol-61` = `gpt-6.1-sol` `priority`; `astra` = `gpt-6.2-astra` `priority`; any `gpt-6.<n>-*` passes through on `priority`. Modes: `research` (`read-only`), `ops` (`workspace-write` + network), `implement` (`workspace-write` on `agents/<stream>`, host commits clean diff), **`review` rejected** (R3-05 Opus pin). Always runs **local** (`--pool remote` rejects codex); skips Claude quota gate; non-zero exit → next ladder tier. `--dry-run` prints `backend: "codex"`, `expectedModel`, `serviceTier`, `reasoningEffort`, `daybreak`, `codexArgv`.
 - **Pool & flags:** `--dag` is canonical (`--batch` deprecated alias). `--pool auto` (default; `local` under CI / `KOVO_POOL_OFF=1`) | `local` | `remote`. Existing local `agents/<stream>` pins to `local` (resume in place). `--auto-merge` runs serialized `bash scripts/merge-stream.sh agents/<stream> --remote-gate auto` on exit `0` (kernel branches still stop at R3-05). `--dry-run` prints the full JSON plan without spawning.
 

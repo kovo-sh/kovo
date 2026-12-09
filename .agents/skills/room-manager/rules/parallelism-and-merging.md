@@ -1,0 +1,23 @@
+# Parallelism, Worker Sizing & Fast Merging
+
+## Parallelization & pool saturation
+
+1. **Critical-path focus:** never burn review or merge bandwidth on non-blocking refactors while the P0 product conversion loop is blocked.
+2. **Split before starting:** carve strictly disjoint file leases (`agents/<stream>`, one writer per file) and launch `>= 2` agents in separate worktrees immediately; declare `"lease": [...]` in `--dag` (`DAG_LEASE_VIOLATION` fails out-of-lease commits) and state parallel streams, leases, merge order, and any serialization reason up front.
+3. **Dynamic pool saturation (zero static concurrency caps):** run `node scripts/pool-scheduler.mjs status` and dispatch **ALL** disjoint approved streams (plus `ready` tasks from `plans/STREAM-BACKLOG.md`; `UNDER-PARALLELIZED` is a floor alarm, never a cap) in one `kovo-dispatch.mjs --pool auto --dag <jobs.json>` across `local` + `kovo-worker-1..3`. Never invent static widths (`>=3`, `4–6`, `--max-parallel`); back off ONLY on real `pool-scheduler.mjs` pressure (`POOL_WAIT` / `<15%` headroom). Overlap Phase N+1 coding with Phase N certification.
+4. **Parallelize validation:** run independent suites and verifiers (Layer 1, Layer 2, 4-lens seam audit) concurrently; run async local-image parallel KVM shadow certs (`foundry/scripts/oss-dogfood-vm.sh --local-images --parallel-vms`; reserve GHCR pulls for releases).
+
+## Worker sizing & speed rules
+
+Mirrored to implement workers by `scripts/lib/dispatch-velocity-preamble.mts` (sizing targets, not gate-enforced caps):
+
+- **Size to one seam (`<= 4–5` files / `<= 12m`):** one disjoint lease, one verifiable milestone — split before launch and let `--dag` parallelize. Commit WIP + incremental `tsc` roughly every 15m (`>30m` dirty without a commit = `ACTION CHECKPOINT/SPLIT`). On timeout (`exit 124`) or `exit 42` without a commit, split into `<= 12m` slices (never re-run whole with a longer timeout).
+- **New sibling module over monolith editing:** for files `>~600` lines, place new logic and tests in fresh sibling files with a ~15-line wiring call in the monolith.
+- **Targeted verification inside workers:** run only 1–2 touched test files + incremental `tsc` + `bash scripts/worker-gate.sh --preflight` + `bash scripts/sim-gate.sh`; never run full-repo `npm test` sweeps inside workers.
+- **Never hold a global lock across an LLM call:** `<git-common-dir>/kovo-dispatch-merge.lock` covers mechanical merge gates only (`withMergeLockReleased` in `scripts/lib/kovo-dispatch-merge-lock.mjs` releases it before `--auto-repair` spawns).
+
+## Merging, greening & wall-time velocity
+
+- **Merge clean branches within one pulse (<60s merged-tree gate):** any `clean + ahead` non-kernel branch `>15m` = `ACTION MERGE NOW` via `scripts/merge-stream.sh <branch>` (checks `verify.yml`, sets `main-red.lock` on failure, gates merged tree with `worker-gate.sh`, stamps `refs/notes/merge-gate`, fast-forwards `main` guarded by `.githooks/reference-transaction` from `scripts/install-main-guard.sh`), or batch ready branches via `merge-queue-daemon.mjs --once --push --cleanup-worktrees` / `merge-batch.mjs --remote-gate auto` ([`../recipes.md` §4](../recipes.md#4-cadence-merge-train-greening-babysitter--lease-recipes)).
+- **Parallel greening & autonomous inner loops:** cluster red gates or Opus P0s via `scripts/kovo-dispatch-greening.mjs` + `--dag`; push mechanical loops into autonomous Claude workers (`--auto-repair`, `--kernel-review`, `--preflight-review`, background `scripts/kernel-redblue-loop.mjs`, active `run-babysitter.mjs`).
+- **Wall-time discipline:** run `<60s` `node scripts/preflight-provider-canary.mjs` + a micro-cell before wide matrices; surface exact provider/HTTP errors on first failure; contract-test automation against real producer output; eliminate stragglers with equal-width shards; shift adversarial audits left.

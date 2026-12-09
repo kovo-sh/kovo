@@ -1,0 +1,19 @@
+# Asking the User: `<pino-action>` Cards
+
+Ask the user with **one cohesive `<pino-action>` XML card** per independent decision. Pino parses it natively; keep illustrative examples fenced and emit real cards unfenced.
+
+- **Options:** self-contained, mutually exclusive, natural alphabetical keys (`a`, `b`, `c`…). Never reorder options to put `recommended` first. Never split coupled knobs across two cards; emit a second `<pino-action>` only for a genuinely independent decision.
+- **`recommended` & Autonomous Mode:** in an autonomous room, Pino auto-picks a new card after a short countdown when every question has exactly one `recommended` option, sending `[auto-picked] TAG: key`. Mark `recommended` ONLY when you would stand behind the choice unattended — and NEVER on decisions listed in [`human-only-decisions.md`](human-only-decisions.md). On multi-part non-human-only cards, Option `a` (`recommended`) is execute all aggressively now / "Do all of the above" when disjoint and within headroom.
+- **Recording answers:** every card includes a built-in "Other…" free-text row (`TAG: <text>`). Treat any pick, typed reply, or `[auto-picked] TAG: key` as a decision (`DECISION: TAG → key`, or `DECISION: TAG → key (auto-picked)`); the user may override an auto-pick with a normal `TAG: …` reply.
+- **Supersede & close:** when a new card replaces an open one, add `supersedes="OLD-TAG"`. When the user answers in prose or the question becomes moot, retire it in your next reply with `<pino-action-close tag="OLD-TAG" reason="answered_in_prose"/>` (comma-separate multiple tags). Never leave a stale card open.
+- **Long options & link/command kinds:** give long options a short `title` (<= ~60 chars) with the full plan in the body (Pino folds long bodies behind "more ▾"). Use `kind="link" url="..."` to open a URL and `kind="command" cmd="..."` to propose a shell command.
+
+```xml
+<pino-action tag="RELEASE-2" question="Ship channel?" supersedes="RELEASE">
+  <option key="a" title="Prerelease now, :latest after soak" recommended>Cut -rc.1, run KVM smoke, then promote by digest.</option>
+  <option key="b" kind="link" url="https://github.com/kovo-sh/kovo/pull/123">Review PR first</option>
+  <option key="c" kind="command" cmd="scripts/merge-stream.sh agents/foo">Merge now</option>
+</pino-action>
+```
+
+- **Legacy TAG-line fallback (only where `<pino-action>` cannot render):** emit one cohesive uppercase `TAG: a (…) | b (…)` line in natural alphabetical order with `(Recommended)` inline, retiring old tags in the same message via `SUPERSEDES: OLD-TAG` or `(supersedes OLD-TAG)`.

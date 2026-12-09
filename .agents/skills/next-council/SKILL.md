@@ -22,7 +22,7 @@ All state lives outside the repo:
 | --- | --- |
 | `~/.config/kovo/next-council-ledger.json` (`KOVO_STATE_DIR`, `--ledger`) | pitched / launched / completed councils, `snoozedTopics`, last warm-farm sweep stamp |
 | `~/.config/kovo/main-red.lock` (`KOVO_GATE_STATE_DIR`, `--red-lock`) | set by `scripts/merge-stream.sh` while `main` is red |
-| `~/.config/kovo/priorities.md` (`KOVO_STATE_DIR`, `--priorities`) | `## Plan C<N>:` council sections (room-manager Proactive Reflex #7 format) |
+| `~/.config/kovo/priorities.md` (`KOVO_STATE_DIR`, `--priorities`) | optional `## Plan C<N>:` council sections ([`plan-tracking.md`](../room-manager/rules/plan-tracking.md)) |
 
 The ledger is written atomically (temp file + rename). A corrupt ledger exits `2` and is never
 overwritten: fix or delete it by hand.
@@ -86,8 +86,7 @@ A snoozed topic is excluded from the slate (and cannot fire its trigger alone) u
 
 ## Step 4 — Cadence
 
-1. **Event hooks (primary):** room-manager §6 runs Step 1 whenever an active council crosses
-   `>= 70%` of Wave 0 and whenever an `Exit Gate` / 8-app warm-farm certification finishes.
+1. **Event hooks (primary):** [`proactive-reflexes.md`](../room-manager/rules/proactive-reflexes.md) (Reflex #8) runs Step 1 whenever an active council crosses `>= 70%` of Wave 0 and whenever an `Exit Gate` / 8-app warm-farm certification finishes.
 2. **Daemon safety net:** cron `0 */4 * * *` with `IsDaemon: true` — 100% silent on `YIELD`.
 3. **On demand:** "run next-council".
 

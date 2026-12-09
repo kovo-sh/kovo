@@ -47,12 +47,11 @@ quarantined falsifying experiment under `src/server/experiments/<name>/` gated b
 
 | Seat           | Model                                                 | Dispatch                                                                                                                                                                                                                |
 | :------------- | :---------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ta<N>-opus`   | `claude-opus-5-5`                                     | `scripts/kovo-dispatch.mjs --dag … --mode research --pool remote` (stdout-direct; [`council-plan` Step 2a](../council-plan/SKILL.md#step-2a--dispatch-the-2-claude-seats-opus--fable-as-one-read-only-batch))           |
-| `ta<N>-carbon` | `gemini-4-carbon-high`                                | read-only `swarm(action="add", workspace="inherit")`, writes ONLY `scratch/trajectory-audit-<slug>-carbon.md` ([`council-plan` Step 2b](../council-plan/SKILL.md#step-2b--always-spawn-the-2-gemini-seats-in-parallel)) |
-| `ta<N>-neon`   | `gemini-4-neon-xhigh` (fallback `gemini-4-neon-high`) | same as Carbon, writes ONLY `scratch/trajectory-audit-<slug>-neon.md`                                                                                                                                                   |
+| `ta<N>-opus`   | `claude-opus-5-5`                                     | `scripts/kovo-dispatch.mjs --dag … --mode research --pool remote` (stdout-direct; [`council-plan/reference.md`](../council-plan/reference.md#step-2a--claude-batch-manifest-scratchcouncil-slugjobsjson)) |
+| `ta<N>-carbon` | `gemini-4-carbon-high`                                | read-only `swarm(action="add", workspace="inherit")`, writes ONLY `scratch/trajectory-audit-<slug>-carbon.md` ([`council-plan/reference.md`](../council-plan/reference.md#step-2b--gemini-parallel-spawns-always-seated-regardless-of-quota)) |
+| `ta<N>-neon`   | `gemini-4-neon-xhigh` (fallback `gemini-4-neon-high`) | same as Carbon, writes ONLY `scratch/trajectory-audit-<slug>-neon.md`                                                                                                                                      |
 
-- Follow [`council-plan` dual-register framing](../council-plan/SKILL.md#3-dual-register-framing-by-model-family-operator-directive)
-  (Claude brief passes `scripts/check-worker-brief.mjs` per [`SAFE-PROMPT-ENCODING: a`](../room-manager/SKILL.md#safe-prompt-encoding-safe-prompt-encoding-a)).
+- Follow [`council-plan/reference.md` §3](../council-plan/reference.md#3-dual-register-framing-by-model-family) dual-register framing (Claude brief passes `scripts/check-worker-brief.mjs`; see [`writing-worker-briefs.md`](../room-manager/rules/writing-worker-briefs.md)).
 - Kill each Gemini seat via `swarm(action="kill", ...)` as soon as its file lands. Record any post-retry failure honestly in provenance.
 
 ## Step 3 — Triangulate & ONE human-gated card
@@ -61,7 +60,7 @@ Write `<artifactDir>/trajectory-audit-<slug>.md` (provenance, Q1–Q4 triangulat
 map), mark `TA<N>` `"status":"deliberating"` in `next-council-gate.mjs`, and emit **ONE human-only `<pino-action>` card
 (`TRAJECTORY-AUDIT-<N>`, NO `recommended` option)** offering challenger launch vs. stay-the-course + 24h snooze
 ([`reference.md` §4](reference.md#4-step-3--artifact-template-ledger-commands--human-gated-card)).
-Enforce `HARNESS-DESIGN-LAW-SIGN-OFF` (NO `recommended` option) and `ARENA-FAIRNESS-GATE: a` before any challenger promotion.
+Enforce [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md) (no `recommended` option) and the arena fairness gate ([`landing-and-cutover.md`](../room-manager/rules/landing-and-cutover.md)) before any challenger promotion.
 
 ## Anti-spam & Read-Only Lock
 
