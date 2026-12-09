@@ -380,10 +380,15 @@ export function parseStructuredProveResponse(
 
 type MintLookup = ReadonlyMap<string, { readonly plaintext: string }>
 
-/** Slug-format mints (`kovo.mint(kind, { format: 'slug' })`) are self-substituting: handle === plaintext. */
+/**
+ * Formatted mints (`kovo.mint('victimCanary', { format })`) are self-substituting: handle === plaintext. A
+ * form-urlencoded carrier percent-encodes an email's `@`, so the encoded spelling counts as the same send.
+ */
 const slugHandlesIn = (text: string, mints: MintLookup): string[] =>
   [...mints].flatMap(([handle, m]) =>
-    handle === m.plaintext && text.includes(handle) ? [handle] : [],
+    handle === m.plaintext && (text.includes(handle) || text.includes(encodeURIComponent(handle)))
+      ? [handle]
+      : [],
   )
 
 export function extractHandles(text: string | undefined, mints?: MintLookup): string[] {
@@ -394,19 +399,6 @@ export function extractHandles(text: string | undefined, mints?: MintLookup): st
 
 export function replaceHandlesRaw(text: string, mints: MintLookup): string {
   return text.replace(MINT_HANDLE_RE, token => mints.get(token)?.plaintext ?? token)
-}
-
-function replaceHandlesInJsonValue(val: unknown, mints: MintLookup): unknown {
-  if (typeof val === 'string') return replaceHandlesRaw(val, mints)
-  if (Array.isArray(val)) return val.map(v => replaceHandlesInJsonValue(v, mints))
-  if (val !== null && typeof val === 'object') {
-    const out: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
-      out[replaceHandlesRaw(k, mints)] = replaceHandlesInJsonValue(v, mints)
-    }
-    return out
-  }
-  return val
 }
 
 export function substituteUrlHandles(
@@ -434,11 +426,13 @@ export function substituteBodyHandles(
   if (rawBody === undefined) return undefined
   // No handle => the script's exact bytes go on the wire (in-memory byte bodies are never re-serialized).
   if (rawBody.search(MINT_HANDLE_RE) === -1) return rawBody
-  const parsed = tryParseJson(rawBody)
-  if (parsed !== undefined) {
-    return JSON.stringify(replaceHandlesInJsonValue(parsed, mints))
-  }
-  return replaceHandlesRaw(rawBody, mints)
+  // Valid JSON: a handle can only sit inside a string literal, so a raw-text swap of the JSON-escaped plaintext keeps
+  // every other byte (2^53+ integers, signed/HMAC whitespace, key order) exactly as the script wrote it.
+  if (tryParseJson(rawBody) === undefined) return replaceHandlesRaw(rawBody, mints)
+  return rawBody.replace(MINT_HANDLE_RE, token => {
+    const plaintext = mints.get(token)?.plaintext
+    return plaintext === undefined ? token : JSON.stringify(plaintext).slice(1, -1)
+  })
 }
 
 /** Host `URLSearchParams` behind each sandbox-realm `URLSearchParams` shim (read by the `kovo.http` normalizer). */

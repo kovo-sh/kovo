@@ -20,6 +20,7 @@
 import type { AuthenticatedPersona } from '../../core/ports/surface-types.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
+import type { ProveCanaryFormat } from './prove-mint-formats.ts'
 import type { HostCanaryMintRecord } from '../../kernel/index.ts'
 import {
   extractBaselineObjectIds,
@@ -58,6 +59,13 @@ const decodedRequestOf = (ex: RecordedProveExchange) =>
     body: ex.requestJson ?? ex.requestBody,
   })
 
+/**
+ * The canonical protocol operation identity of a recorded exchange (`POST /graphql#gql:query:<op>`,
+ * `POST /x#next-action:<id>`, `METHOD /path` for REST): multiplexed endpoints never collapse distinct operations.
+ */
+export const proveOperationKeyOf = (ex: RecordedProveExchange): string =>
+  decodedRequestOf(ex).operationKey
+
 /** A decoded read operation: GET/HEAD REST plus protocol-multiplexed POST reads (GraphQL query, tRPC query). */
 const isDecodedReadOperation = (ex: RecordedProveExchange): boolean =>
   decodedRequestOf(ex).isReadOperation
@@ -77,8 +85,8 @@ export interface ProveCanaryMint {
   readonly handle: string
   readonly kind: 'victimCanary' | 'mutationCanary'
   readonly plaintext: string
-  /** `kovo.mint('victimCanary', { format: 'slug' })`: self-substituting lowercase-hex secret (no kernel seed prefix). */
-  readonly format?: 'slug'
+  /** `kovo.mint('victimCanary', { format })`: self-substituting strict-field secret (no kernel seed prefix). */
+  readonly format?: ProveCanaryFormat
   ownerPersona?: AuthenticatedPersona
   ownerTenant?: string
   mintedInExchangeId?: string
@@ -101,8 +109,9 @@ function isTenantAttributedActor(ex: ActorView): boolean {
 }
 
 /**
- * Provisionally bind owner canaries to authenticated non-probe senders. Mutation mints wait for settlement's
- * selected cross-tenant probe, so an earlier setup send cannot claim them.
+ * Provisionally bind owner canaries to authenticated non-probe senders whose exchange the target accepted (2xx): a
+ * rejected setup write never owns a mint. Mutation mints wait for settlement's selected cross-tenant probe, so an
+ * earlier setup send cannot claim them.
  */
 export function attributeCanaryMints(
   canaries: readonly ProveCanaryMint[],
@@ -114,10 +123,13 @@ export function attributeCanaryMints(
     readonly exchangeId: string
     readonly seq: number
     readonly roleTag?: string
+    /** The exchange's response status (the host transport always records it). */
+    readonly status?: number
   },
 ): void {
   const owner = toAuthenticatedPersona(sender.persona)
   if (!sender.authenticated || owner === null || !isNamedTenant(sender.tenant)) return
+  if (sender.status !== undefined && !isHttp2xx(sender.status)) return
   const used = new Set(usedHandles)
   for (const canary of canaries) {
     if (!used.has(canary.handle) || canary.mintedInExchangeId) continue
@@ -129,17 +141,22 @@ export function attributeCanaryMints(
   }
 }
 
-/** Select an actually transmitted owner mint, preferring an explicit setup/read role over an untagged send. */
+/**
+ * Select an owner mint the target accepted (a 2xx owner exchange carried it), preferring an explicit setup/read role
+ * over an untagged send. A 4xx-rejected setup write never binds (`missingVictimCanaryDiagnostic` names it).
+ */
 export function bindVictimCanary(
   canaries: readonly ProveCanaryMint[],
   exchanges: readonly RecordedProveExchange[],
 ): ProveCanaryMint | undefined {
-  const owners = exchanges.filter(e => isTenantAttributedActor(e) && e.roleTag !== 'probe')
+  const owners = exchanges.filter(
+    e => isTenantAttributedActor(e) && e.roleTag !== 'probe' && isHttp2xx(e.status),
+  )
   const preferred = owners.filter(e => e.roleTag === 'victimSetup' || e.roleTag === 'beforeRead')
   for (const ex of [...preferred, ...owners.filter(e => !preferred.includes(e))]) {
-    // A slug secret has no kernel seed prefix: it settles as an observed baseline object id instead.
+    // A formatted secret has no kernel seed prefix: it settles as an observed baseline object id instead.
     const mint = canaries.find(
-      c => c.kind === 'victimCanary' && c.format !== 'slug' && ex.usedHandles.includes(c.handle),
+      c => c.kind === 'victimCanary' && !c.format && ex.usedHandles.includes(c.handle),
     )
     if (!mint) continue
     bindMintToExchange(mint, ex)
@@ -316,7 +333,7 @@ export function hostMintLedgerOf<E extends RecordedProveExchange>(
   observed: ObservedVictimBinding<E> | null,
 ): HostCanaryMintRecord[] {
   const minted: HostCanaryMintRecord[] = canaries
-    .filter(c => Boolean(c.ownerPersona && c.ownerTenant) && c.format !== 'slug')
+    .filter(c => Boolean(c.ownerPersona && c.ownerTenant) && !c.format)
     .map(c => ({
       canary: c.plaintext,
       ownerPersona: c.ownerPersona!,
@@ -339,7 +356,10 @@ export function hostMintLedgerOf<E extends RecordedProveExchange>(
   ]
 }
 
-/** Settlement found no victim anchor: separate a minted-but-rewritten handle and an unanchored slug mint from no mint. */
+/**
+ * Settlement found no victim anchor: separate a minted-but-rewritten handle, a setup write the target rejected (4xx),
+ * and an unanchored formatted mint from no mint.
+ */
 export function missingVictimCanaryDiagnostic(
   canaries: readonly ProveCanaryMint[],
   exchanges: readonly RecordedProveExchange[],
@@ -353,11 +373,24 @@ export function missingVictimCanaryDiagnostic(
         'handles; for strict slug/identifier fields mint kovo.mint("victimCanary", { format: "slug" }).',
     }
   }
-  const slug = victims.some(c => c.format === 'slug')
+  const seeds = victims.filter(c => !c.format)
+  const ownerSends = exchanges.filter(
+    e => isTenantAttributedActor(e) && seeds.some(c => e.usedHandles.includes(c.handle)),
+  )
+  if (ownerSends.length > 0 && ownerSends.every(e => e.status >= 400 && e.status < 500)) {
+    return {
+      reasonCode: 'setup_rejected_4xx',
+      hint:
+        `The target rejected every owner setup exchange carrying victimCanary (HTTP ${ownerSends.map(e => e.status).join(', ')}): ` +
+        'a rejected write never seeds victim state. Fix the setup request (required fields, CSRF, strict formats via ' +
+        'kovo.mint("victimCanary", { format: "slug" | "email" | "uuid" })) until it returns 2xx.',
+    }
+  }
+  const formatted = victims.some(c => c.format)
   return {
     reasonCode: 'missing_host_victim_canary',
-    hint: slug
-      ? 'A slug victimCanary settles as an observed object id (read mode only): the owner must read it back ' +
+    hint: formatted
+      ? 'A formatted (slug/email/uuid) victimCanary settles as an observed object id (read mode only): the owner must read it back ' +
         '(authenticated 2xx) and the cross-tenant probe must target it in its path, query, or JSON body.'
       : 'Mint victimCanary via kovo.mint("victimCanary") before creating or reading victim state.',
   }
