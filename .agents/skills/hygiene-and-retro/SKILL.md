@@ -10,7 +10,7 @@ description: >-
   E prompt/runtime/skill drift, F pool GC, G warm-farm / cassette freshness,
   H AGENTS.md + skill meta-hygiene, I idle-cluster single-read file diet.
   Deep sweeps fan out 6–12 read-only Opus lenses in one
-  `kovo-dispatch.mjs --batch`; heavy work yields to an active P0 wave.
+  `kovo-dispatch.mjs --dag`; heavy work yields to an active P0 wave.
 ---
 
 # Hygiene, Vestigial Code Sweep & Productivity Retro
@@ -81,7 +81,7 @@ launches **6–12 parallel read-only Claude Opus lenses** in one background batc
 predicted headroom (`scripts/pool-scheduler.mjs`), not a static cap:
 
 ```bash
-node scripts/kovo-dispatch.mjs --pool auto --batch lenses.json   # 6–12 jobs total, e.g.
+node scripts/kovo-dispatch.mjs --pool auto --dag lenses.json   # 6–12 jobs total, e.g.
 # [{"stream":"b-engine","promptFile":"<brief>","mode":"research","out":"<out>"},
 #  {"stream":"e-drift-foundry","promptFile":"<brief>","mode":"research","targetMirror":"/abs/foundry","out":"<out>"}]
 ```
@@ -261,7 +261,7 @@ same step-3 card.
    brief. Do not paste logs into the brief.
 
    ```bash
-   node scripts/kovo-dispatch.mjs --pool auto --batch retro-lenses.json
+   node scripts/kovo-dispatch.mjs --pool auto --dag retro-lenses.json
    # 3 "mode": "research" jobs: retro-stragglers, retro-flakes, retro-coord
    ```
 
@@ -303,7 +303,7 @@ Run Playbook B only when Step 0 reports not busy and `main` is green
 (`main-red.lock` clear, last merge-gate PASS).
 
 1. **Dispatch 6–12 parallel read-only Opus slices** (`--mode research`, one
-   `kovo-dispatch.mjs --batch`). Each slice reads only its scope.
+   `kovo-dispatch.mjs --dag`). Each slice reads only its scope.
    Split a large slice (for example `engine` or `tests`) into two narrower
    lenses, and add a `foundry` slice (`"targetMirror"` = absolute `~/foundry` path) for `~/foundry/scripts/`:
 
@@ -621,7 +621,7 @@ Triggered on the daily 06:00 run AND the recurring idle-cluster daemon (`30 */2 
 - [ ] Nightly `$0` checks ran for ALL of A–H, busy or not: silent only when all eight were green, else one card +
       Opus fix workers (A lenses if A red). Metrics came only from the A1 structured check — no raw logs.
 - [ ] Sweep (if due): 6–12 slices with grep proof, ledger updated, Tier-A batches bounded and proposed (not
-      auto-merged); deep sweeps fanned out via `kovo-dispatch.mjs --batch` across guardian, foundry, and test/CI.
+      auto-merged); deep sweeps fanned out via `kovo-dispatch.mjs --dag` across guardian, foundry, and test/CI.
 - [ ] C3 new-flake check ran; weekly C1/C2/C4; zero kernel or `0`-FP assertions weakened.
 - [ ] D: baselines only moved down. E (if due): drift rows carry runtime proof; `sys-contract-canary` green.
 - [ ] F: GC dry-run counted first; nothing live, unmerged, dirty, or merge-slot touched, locally or on `kovo-worker-1`.

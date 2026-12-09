@@ -21,8 +21,8 @@ description: >-
 # Max-Throughput Skill — Compute Pool, Fast Inner Loop, Continuous AIMD Feeder
 
 Load this skill (alongside [`coordinator`](../coordinator/SKILL.md) /
-[`room-manager`](../room-manager/SKILL.md)) whenever the operator says *go
-faster*, *parallelize*, *use the lab box*, *offload compute*, or a batch is
+[`room-manager`](../room-manager/SKILL.md)) whenever the operator says _go
+faster_, _parallelize_, _use the lab box_, _offload compute_, or a batch is
 bottlenecked on local CPU, wall-clock certification, or serialized review.
 It never overrides `AGENTS.md`, the R3-05 kernel lane, the Live Public + UI
 Dogfood Gate, or the Opus-first 3-tier ladder — it tells you **where** work
@@ -51,13 +51,13 @@ anything heavy that is not the coordinator's own reasoning is a candidate.
 
 **Workload routing by profile:**
 
-| Profile | Runs on | Examples |
-| --- | --- | --- |
-| Heavy containers / VMs / browsers | Remote pool | `foundry/scripts/oss-dogfood-vm.sh --local-images --parallel-vms`, Docker BuildKit image builds, Layer 2 `docker-compose` + `docker-proxy` smoke, `scripts/release-smoke-vm.sh`, Playwright UI E2E, `kovo-bench` runs, persistent warm OSS + clean-twin target farms |
-| Heavy test / fuzz / mutation compute | Remote pool | `scripts/worker-gate.sh` during 6-wide coding bursts, 100k-case kernel property fuzzing, ablation sweeps |
-| Overflow coding / Red-Blue / bug-hunt fleet | Wherever the pool scheduler finds headroom; `coding-worker` requires `claude` on the node, so it stays local until a remote node has it | git-bundle sync + `node scripts/run-batch.mjs` on the remote node; branches come back as bundles and still merge only via `merge-queue-daemon.mjs` / `merge-stream.sh` locally |
-| Continuous Shadow-CI Sentinel **(planned)** | One remote node, always on | On every push to `main`: the slow checks the 45s fast gate omits (Layer 1 + Layer 2, `$0` cassette playback, held-out suites); **alert only on regressions**, stay silent when green |
-| Coordinator reasoning, merges, `main` ref updates | Local only | Never remote — `refs/notes/merge-gate` and the main-ref guard live on the operator host |
+| Profile                                           | Runs on                                                                                                                                 | Examples                                                                                                                                                                                                                                                             |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Heavy containers / VMs / browsers                 | Remote pool                                                                                                                             | `foundry/scripts/oss-dogfood-vm.sh --local-images --parallel-vms`, Docker BuildKit image builds, Layer 2 `docker-compose` + `docker-proxy` smoke, `scripts/release-smoke-vm.sh`, Playwright UI E2E, `kovo-bench` runs, persistent warm OSS + clean-twin target farms |
+| Heavy test / fuzz / mutation compute              | Remote pool                                                                                                                             | `scripts/worker-gate.sh` during 6-wide coding bursts, 100k-case kernel property fuzzing, ablation sweeps                                                                                                                                                             |
+| Overflow coding / Red-Blue / bug-hunt fleet       | Wherever the pool scheduler finds headroom; `coding-worker` requires `claude` on the node, so it stays local until a remote node has it | git-bundle sync + `node scripts/run-batch.mjs` on the remote node; branches come back as bundles and still merge only via `merge-queue-daemon.mjs` / `merge-stream.sh` locally                                                                                       |
+| Continuous Shadow-CI Sentinel **(planned)**       | One remote node, always on                                                                                                              | On every push to `main`: the slow checks the 45s fast gate omits (Layer 1 + Layer 2, `$0` cassette playback, held-out suites); **alert only on regressions**, stay silent when green                                                                                 |
+| Coordinator reasoning, merges, `main` ref updates | Local only                                                                                                                              | Never remote — `refs/notes/merge-gate` and the main-ref guard live on the operator host                                                                                                                                                                              |
 
 Transport today: `foundry/scripts/remote-lab-exec.sh --host <alias>`
 (`--check`, `--sync-repo`, `--run-oss`, `--run-bench`; add `--dry-run` to see
@@ -132,7 +132,7 @@ hosts by hand, and do not set a static `--max-parallel N` to guess capacity.
 ## 2. 20× faster inner loop (zero blind VM debugging)
 
 Climb this ladder; never jump to a higher rung to test a fix a lower rung can
-prove (AGENTS.md *Fast inner loop* + *Record & replay*):
+prove (AGENTS.md _Fast inner loop_ + _Record & replay_):
 
 1. **Persistent warm target farm** — `foundry/scripts/warm-oss-farm.sh`
    **(planned)**: always-on Docker OSS targets + clean twins on the pool's NVMe,
@@ -182,6 +182,7 @@ carry a `remoteCmd` so the scheduler can spill them to the pool.
    `--auto-merge` gates.
 5. **R3-05 #7 optimistic post-merge review for kernel recall fixes**, as
    described below. It still hard-blocks every flip and release while pending.
+
 - **Architectural multi-stream waves** follow the Anti-Debt pattern (§6):
   seam owners in the manifest, `agents/<wave>-int` batch merges, seam audit
   overlapped with certification.
@@ -241,15 +242,15 @@ carry a `remoteCmd` so the scheduler can spill them to the pool.
 ## 6. Anti-Debt waves at full speed
 
 `ANTI-DEBT-PROTOCOL: a` runs inside the continuous feeder cadence (§3) and adds no
-serial step. The spec lives elsewhere: the Seam-Edge Table and the *Legacy
-Dual Paths Deleted* list are in
+serial step. The spec lives elsewhere: the Seam-Edge Table and the _Legacy
+Dual Paths Deleted_ list are in
 [`council-plan`](../council-plan/SKILL.md#anti-debt-protocol-canonical-planning-spec),
 and the zero-flag lifecycle and 4-lens exit gate are in
 [`room-manager` §6](../room-manager/SKILL.md#anti-debt-protocol-execution).
 This section covers only how to run them fast.
 
-1. **Owners in the first manifest.** Every Seam-Edge row's *Owning Stream* is a
-   `stream` in the wave's single `kovo-dispatch.mjs --batch` manifest. That
+1. **Owners in the first manifest.** Every Seam-Edge row's _Owning Stream_ is a
+   `stream` in the wave's single `kovo-dispatch.mjs --dag` manifest. That
    stream's `promptFile` lists its owned Edge IDs, the live-trace counter it
    must assert `> 0`, and the legacy paths it deletes. Manifest keys stay
    `stream` / `promptFile` / `model` / `mode` / `out`. If an edge has no
@@ -267,6 +268,7 @@ This section covers only how to run them fast.
 
    The ~3m audit finishes inside the certification wall-clock, so it costs
    `0` extra time. Next-wave coding still overlaps both (§3).
+
 4. **Land and delete in one merge.** Merge the int branch onto `main` with
    `merge-batch.mjs`, ON, with the legacy paths deleted. Then tick the plan's
    Exit Gate in `priorities.md`.
@@ -276,12 +278,12 @@ This section covers only how to run them fast.
 Keep all four lanes full whenever headroom allows; every lane is gated by `$0`
 tooling, never by guesswork.
 
-| Lane | Runs | Gate (all `$0`) |
-| --- | --- | --- |
-| 1. Orthogonal coding | up to **3** disjoint coding councils (strict file leases) | `next-council-gate.mjs`: `codingCouncils < 3` |
-| 2. Always-warm deliberation | up to **2** read-only councils (`--pool remote`, stdout-direct) | `deliberatingCouncils < 2`, headless headroom `>= 50%`, weekly Claude quota `< 60%` consumed (`claude_quota_guard`) |
-| 3. Idle-Docker shadow verification | `$0` `--no-llm` + 6 clean-twin shadow sweep | `0` active ephemeral containers on the node and `> 10` non-test commits since the last sweep stamp |
-| 4. Continuous QA | merge gates, kernel post-review, bug-hunt (§3–§4) | existing feeder / pulse rules |
+| Lane                               | Runs                                                            | Gate (all `$0`)                                                                                                     |
+| ---------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| 1. Orthogonal coding               | up to **3** disjoint coding councils (strict file leases)       | `next-council-gate.mjs`: `codingCouncils < 3`                                                                       |
+| 2. Always-warm deliberation        | up to **2** read-only councils (`--pool remote`, stdout-direct) | `deliberatingCouncils < 2`, headless headroom `>= 50%`, weekly Claude quota `< 60%` consumed (`claude_quota_guard`) |
+| 3. Idle-Docker shadow verification | `$0` `--no-llm` + 6 clean-twin shadow sweep                     | `0` active ephemeral containers on the node and `> 10` non-test commits since the last sweep stamp                  |
+| 4. Continuous QA                   | merge gates, kernel post-review, bug-hunt (§3–§4)               | existing feeder / pulse rules                                                                                       |
 
 - **Approval boundary.** Auto-run `$0` / read-only work silently (Lane 2
   deliberation, Lane 3 shadow sweeps, gate re-runs). Keep the 1-tap

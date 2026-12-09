@@ -106,7 +106,7 @@ stream (bypass-corpus authoring and gate repairs included) unless one of:
 
 **Zero exceptions** for "quick", "tiny", "trivial", "user-doc", "copy", "test-only", or "non-kernel" tasks (or "Opus
 is slow/busy", quota, convenience): all of them go through `node scripts/kovo-dispatch.mjs` (single job or
-`--batch`; Claude Opus via `scripts/dispatch-worker.mjs --tier standard --fallback handoff`). **No quick Gemini
+`--dag`; Claude Opus via `scripts/dispatch-worker.mjs --tier standard --fallback handoff`). **No quick Gemini
 workers:** `gemini-4-hydrogen-*` (or any other `gemini-*`) native workers are **never** spawned for UI polish,
 layout/copy fixes, mechanical refactors, unit-test/user-doc cleanups, or "trivial 1-file" edits, and a native `self`
 subagent is never used for a standard coding task. One-shot Neon High consults ([§6](#6-host-model-neon-medium-default-one-shot-neon-high-consults))
@@ -120,7 +120,7 @@ under the reserved seat names, and never let them edit files. Violations are cou
 Implementation, tests, refactors, user docs (`README.md`, `docs/**`; never agent docs — see [§2(c)](#2-hard-ban--no-gemini-implementation-spawn-without-exit42-proof-opus-guard-a)), kernel / verifier / security-adjacent work, **and** codebase research /
 forensics / architecture lookups / code review all start here (`--tier standard`, the default): Claude Code
 pinned to `claude-opus-5-5`, dispatched only through **`scripts/kovo-dispatch.mjs`** — the one declarative
-cluster dispatcher for single jobs AND batches. It places EVERY job (a single job too) through
+cluster dispatcher for single jobs AND multi-job DAGs. It places EVERY job (a single job too) through
 `scripts/pool-scheduler.mjs` on the node with the most headroom (`local`, `kovo-worker-1..3`; never piling onto
 `local` by default) and runs `scripts/dispatch-worker.mjs` there (hard no-silent-fallback watchdog, [§4](#4-bridge-guarantees-scriptsdispatch-workermjs)).
 Callers pass pure data only — **never hand-write SSH / scp / git-bundle / worktree commands** for a dispatch.
@@ -143,19 +143,20 @@ node scripts/kovo-dispatch.mjs --stream "$SLUG" --prompt-file "$BRIEF" --mode op
 # branch's worktree so HEAD is the reviewed tree)
 node scripts/kovo-dispatch.mjs --stream "review-$STREAM" --prompt-file "$BRIEF" --mode review --out "$OUT"
 
-# Parallel wave: ONE background task, ONE summary table
-node scripts/kovo-dispatch.mjs --batch jobs.json [--auto-merge] [--timeout-sec 5400]
+# Parallel wave / DAG: ONE background task, ONE summary table (immediate per-branch merge / coalescing merge train)
+node scripts/kovo-dispatch.mjs --dag jobs.json [--auto-merge] [--timeout-sec 5400]
 #   jobs.json = [{"stream","promptFile","model"?: "opus"|"fable"|"sol"|"sol-fast"|"sol-6"|"sol-61"|"astra","serviceTier"?,
-#                 "mode"?: "implement"|"research"|"review"|"ops","out"?,"title"?,"why"?}]
+#                 "mode"?: "implement"|"research"|"review"|"ops","out"?,"lease"?,"dependsOn"?,"title"?,"why"?}]
 #   or {"title": "<wave title>", "jobs": [...]} (or --wave-title "<str>")
 
 # Readable Activity-panel labels (ACT-TITLES): ALWAYS pass --title "<= 8 plain words" --why "<= 15-word purpose"
-# (single job) or per-job "title"/"why" (batch/DAG); echoed on start lines + stored in worker-registry.json.
+# (single job) or per-job "title"/"why" (DAG); echoed on start lines + stored in worker-registry.json.
 
 # Codex tiers ([§1](#1-5-tier-routing-ladder--rush-fast-lane-codex-5tier-ladder-v2-a)): also quick research / time-sensitive debugging
 node scripts/kovo-dispatch.mjs --stream "$SLUG" --prompt-file "$BRIEF" --mode research --model sol --out "$OUT"
 ```
 
+- `--dag <manifest.json>` is the canonical multi-job manifest flag (accepts both `{"title"?, "jobs": [...]}` and plain `[...]` arrays, with immediate per-branch merge / coalescing merge train); `--batch` remains only as a deprecated alias to `--dag`.
 - `--model opus` (default) pins `claude-opus-5-5`; `--model fable` pins `claude-fable-5-2` (`claude -p --model
   fable`, same watchdog). `fable` is for read-only council / research seats.
 - **Codex CLI backend** (`scripts/lib/dispatch-codex.mjs`, `codex exec --ephemeral --json`, prompt on stdin) for
@@ -343,7 +344,7 @@ not author the diff — same-family review is allowed (Opus may review Opus):
 Prevents false-positive cyber-safety stops (`exit=42` / `<synthetic>`) on authorized defensive-QA dispatches:
 
 - **Pre-dispatch brief lint (`scripts/check-worker-brief.mjs`):** enforced automatically by
-  `scripts/kovo-dispatch.mjs` for `--stream` / `--batch` / `--dag` before any Opus/Fable worker spawns. Offensive
+  `scripts/kovo-dispatch.mjs` for `--stream` / `--dag` before any Opus/Fable worker spawns. Offensive
   actor/target nouns, raw vuln-class abbreviations, inline template directives, or "adversarial trap" wording
   paired with HTTP/shell/script execution fail with `BRIEF_LINT_FAIL` (exit `2`, exact line numbers +
   replacements; `--dry-run` only reports `briefLint`). Write briefs with neutral defensive-QA nouns:

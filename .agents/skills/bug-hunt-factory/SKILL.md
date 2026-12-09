@@ -17,10 +17,10 @@ It never spends LLM budget when nothing meaningful changed, and never pings the 
 
 All state lives outside the repo:
 
-| File | Purpose |
-| --- | --- |
+| File                                                                 | Purpose                                                                             |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
 | `~/.config/kovo/bug-hunt-ledger.json` (`KOVO_STATE_DIR`, `--ledger`) | `lastAuditedSha`, `rotationCursor`, last 50 `runs`, `findings` keyed by fingerprint |
-| `~/.config/kovo/main-red.lock` (`KOVO_GATE_STATE_DIR`, `--red-lock`) | set by `scripts/merge-stream.sh` when `main` is red |
+| `~/.config/kovo/main-red.lock` (`KOVO_GATE_STATE_DIR`, `--red-lock`) | set by `scripts/merge-stream.sh` when `main` is red                                 |
 
 The ledger is written atomically (temp file + rename). A corrupt ledger fails the gate with exit
 `2` and is never overwritten: fix or delete it by hand.
@@ -33,11 +33,11 @@ node scripts/bug-hunt-gate.mjs --json
 
 Branch strictly on `action`:
 
-| `action` | Meaning | Do |
-| --- | --- | --- |
-| `YIELD_RED_MAIN` | `main-red.lock` exists | Stop **silently**. Red-main repair owns the tree; no audit, no soak, no ledger write. |
-| `SOAK_ONLY` | `< 3` non-test commits **and** `< 250` non-test changed LOC since `lastAuditedSha` | Run Lens D only (Step 2). Green -> stay silent and do NOT `--mark-audited` (the small delta accumulates into the next full run). Red -> treat each soak violation as a candidate finding (Step 4). |
-| `RUN_FULL` | initial run, unreachable `lastAuditedSha`, `>= 3` non-test commits, or `>= 250` non-test LOC | Run Steps 2, 4, 5. |
+| `action`         | Meaning                                                                                      | Do                                                                                                                                                                                                 |
+| ---------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `YIELD_RED_MAIN` | `main-red.lock` exists                                                                       | Stop **silently**. Red-main repair owns the tree; no audit, no soak, no ledger write.                                                                                                              |
+| `SOAK_ONLY`      | `< 3` non-test commits **and** `< 250` non-test changed LOC since `lastAuditedSha`           | Run Lens D only (Step 2). Green -> stay silent and do NOT `--mark-audited` (the small delta accumulates into the next full run). Red -> treat each soak violation as a candidate finding (Step 4). |
+| `RUN_FULL`       | initial run, unreachable `lastAuditedSha`, `>= 3` non-test commits, or `>= 250` non-test LOC | Run Steps 2, 4, 5.                                                                                                                                                                                 |
 
 "Non-test" means paths under `src/`, `scripts/`, `packages/`, `worker/`, excluding any `tests/`
 directory and every `*.test.*` file. Merge commits are not counted; docs never count.
@@ -63,25 +63,43 @@ every three full runs:
 `storage-ui-mcp` -> `kernel-replay-narrative` -> `c16-protocol-floor` -> `real-cve-circularity` ->
 `lifecycle-concurrency` -> `accel-vel-infra` -> (wrap)
 
-| Lens | Seat | Scope |
-| --- | --- | --- |
-| A | `opus`, `--mode research` | Exact delta audit of `range` (`git diff <range> -- src scripts packages worker`) |
-| B | `opus`, `--mode research` | `lenses[0].lens` split-brain lens over the whole subsystem, delta-weighted |
-| C | `fable`, `--mode research` | `lenses[1].lens` split-brain lens over the whole subsystem, delta-weighted |
-| D | `$0` CLI | 50-seed Synth-LLM soak |
+| Lens | Seat                       | Scope                                                                            |
+| ---- | -------------------------- | -------------------------------------------------------------------------------- |
+| A    | `opus`, `--mode research`  | Exact delta audit of `range` (`git diff <range> -- src scripts packages worker`) |
+| B    | `opus`, `--mode research`  | `lenses[0].lens` split-brain lens over the whole subsystem, delta-weighted       |
+| C    | `fable`, `--mode research` | `lenses[1].lens` split-brain lens over the whole subsystem, delta-weighted       |
+| D    | `$0` CLI                   | 50-seed Synth-LLM soak                                                           |
 
 Dispatch A, B, and C together in ONE batch on the shared pool (Claude seats only; zero Gemini
 quota burn on the recurring cadence):
 
 ```bash
-node scripts/kovo-dispatch.mjs --batch "$SCRATCH/bug-hunt-batch.json" --pool auto
+node scripts/kovo-dispatch.mjs --dag "$SCRATCH/bug-hunt-batch.json" --pool auto
 ```
 
 ```json
 [
-  { "stream": "bh-delta-<short-sha>", "promptFile": "lens-a.md", "model": "opus", "mode": "research", "out": "lens-a.out.md" },
-  { "stream": "bh-<lens0>-<short-sha>", "promptFile": "lens-b.md", "model": "opus", "mode": "research", "out": "lens-b.out.md" },
-  { "stream": "bh-<lens1>-<short-sha>", "promptFile": "lens-c.md", "model": "fable", "mode": "research", "out": "lens-c.out.md" }
+  {
+    "stream": "bh-delta-<short-sha>",
+    "promptFile": "lens-a.md",
+    "model": "opus",
+    "mode": "research",
+    "out": "lens-a.out.md"
+  },
+  {
+    "stream": "bh-<lens0>-<short-sha>",
+    "promptFile": "lens-b.md",
+    "model": "opus",
+    "mode": "research",
+    "out": "lens-b.out.md"
+  },
+  {
+    "stream": "bh-<lens1>-<short-sha>",
+    "promptFile": "lens-c.md",
+    "model": "fable",
+    "mode": "research",
+    "out": "lens-c.out.md"
+  }
 ]
 ```
 
@@ -135,6 +153,7 @@ recurring rotation simply continues where it was.
 
    Upserts keep prior fields; update `status` (`open` -> `in_flight` -> `fixed` | `wont_fix`) and
    `fixBranch` as the fix moves.
+
 4. **Auto-dispatch fixes** only for indisputable P0/P1 bugs whose files do NOT intersect
    `activeLeaseFiles` (re-run the gate right before dispatch if the audit took long). One branch
    per fix, disjoint file leases, `--record-finding` with `"status":"in_flight","fixBranch":...`.

@@ -6,7 +6,7 @@ that binds the room host / coordinator running a multi-stream batch: consult & p
 standing pace rules, the Anti-Debt execution lifecycle, Proactive Reflexes, quiet wakeups, memory & compaction,
 the parallel pulse, the autonomous lease, and priorities hygiene. These rules moved out of `AGENTS.md` (which
 `agy` truncates near ~24 KB; `scripts/check-agents-md-size.ts` caps it at 22 KB); workers only see the short
-*Room orchestration & multi-stream rules* pointer in `AGENTS.md`.
+_Room orchestration & multi-stream rules_ pointer in `AGENTS.md`.
 
 **Max throughput:** when the operator asks to go faster, parallelize, or offload compute, load [`max-throughput/SKILL.md`](../max-throughput/SKILL.md) (remote compute pool, 20× inner loop, Continuous AIMD Feeder).
 
@@ -36,8 +36,8 @@ the parallel pulse, the autonomous lease, and priorities hygiene. These rules mo
 8. **Merge clean branches within one pulse via the merged-tree fast gate (<60s).** Any `clean + ahead` branch older than ~15 minutes is an **ACTION MERGE NOW**, not a later batch. Every branch — including docs/tests/bench-only branches — merges through `scripts/merge-stream.sh <branch>`, which checks latest `verify.yml` CI status on `main` (auto-setting `${KOVO_GATE_STATE_DIR:-$HOME/.config/kovo}/main-red.lock` if CI concluded `failure`), merges onto a temporary worktree, runs the fast `<60s` `scripts/worker-gate.sh` on the merged tree (typecheck + `check-v8-contamination.ts` + `check-contract-change.ts` + `check-unwired.ts` + hermetic fast suites; never slow Playwright/Docker/dogfood suites), stamps `refs/notes/merge-gate` (`merge-gate: PASS <digest> <tree-sha>`) onto `MERGED_SHA`, fast-forwards `main` only on PASS, and refuses merges while `main-red.lock` exists (clear via `--clear-red-lock` only after verifying green). Install the local main-ref guard via `scripts/install-main-guard.sh` (`.githooks/reference-transaction` refuses direct `refs/heads/main` updates without a valid `refs/notes/merge-gate` note; emergency `KOVO_MAIN_GUARD_OVERRIDE=1` appends an audit entry to `main-guard-overrides.log`).
 9. **Interrupt dirty streams at 30 minutes.** A dirty tree with no commit for 30 minutes is an **ACTION CHECKPOINT/SPLIT**; park or split it rather than waiting.
 10. **Ambitious Read-Only Audit Fan-Out (`AUDIT-FANOUT: a`).** For a codebase-wide audit, shift-left discovery sweep, or broad QA review, decompose by **real subsystem / failure-surface boundaries** — never default to an arbitrary small number like 3 or 4 lenses.
-    - Fan out **8–16 parallel read-only lenses** (`--mode research`) in ONE `kovo-dispatch.mjs --batch --pool auto` across all cluster nodes (`local` + `kovo-worker-1..3`); `pool-scheduler.mjs` paces admission (zero artificial low lens caps).
-    - Use **one consistent model** across sharded subsystem lenses (all Claude `opus` for deepest trace precision, or all Rush `sol` for ~60s speed); never mix models across *different* subsystems where no cross-model triangulation happens. Reserve multi-model mixing strictly for full-problem `council-plan` seats reading the exact same brief.
+    - Fan out **8–16 parallel read-only lenses** (`--mode research`) in ONE `kovo-dispatch.mjs --dag --pool auto` across all cluster nodes (`local` + `kovo-worker-1..3`); `pool-scheduler.mjs` paces admission (zero artificial low lens caps).
+    - Use **one consistent model** across sharded subsystem lenses (all Claude `opus` for deepest trace precision, or all Rush `sol` for ~60s speed); never mix models across _different_ subsystems where no cross-model triangulation happens. Reserve multi-model mixing strictly for full-problem `council-plan` seats reading the exact same brief.
 
 Read-only audits, compatibility analysis, docs, and verifier-only changes are usually parallelizable even when the main engine is busy — use them.
 
@@ -68,7 +68,7 @@ Operator-approved and permanent; they override any slower default above.
 1. **Dynamic Pool Saturation (zero static concurrency caps) & phase overlap.** Auto-saturate without
    waiting for `/max-throughput`: whenever a batch finishes or a plan is approved, run
    `node scripts/pool-scheduler.mjs status` and dispatch **ALL** disjoint approved streams from the roadmap
-   in **one** `node scripts/kovo-dispatch.mjs --pool auto --batch <jobs.json>` call across the 4-node
+   in **one** `node scripts/kovo-dispatch.mjs --pool auto --dag <jobs.json>` call across the 4-node
    cluster (`local` + headless `kovo-worker-1..3`). Never invent a width (`>=3`, `4–6`, `6–10`, a guessed `--max-parallel`); back off
    ONLY when `pool-scheduler.mjs` reports real constraint (`POOL_WAIT` / `<15%` headroom — its admission
    backpressure queues the excess for you) or zero disjoint approved streams remain (see
@@ -96,7 +96,7 @@ Operator-approved and permanent; they override any slower default above.
 6. **Aggressive All-At-Once Execution — Zero Conservative Phasing (Operator Directive).**
    Never split an approved or proposed architecture into slow sequential "Phase 1 → wait → Phase 2 → wait → Phase 3"
    gates out of caution. Partition work strictly by **hard dependency DAG** (file-lease conflicts, module imports, or
-   atomic zero-flag cutover), launch **ALL** disjoint streams across the entire plan simultaneously in one `--batch`
+   atomic zero-flag cutover), launch **ALL** disjoint streams across the entire plan simultaneously in one `--dag`
    (building new modules in parallel for atomic cutover), and **auto-chain** hard-dependent streams in the same
    background pipeline the instant their blocker lands. "All at once" governs **launch**, never **landing**: landing
    follows **Trunk-First, Thin-Cutover** (`TRUNK-FIRST-POLICY: a`, canonical in
@@ -141,32 +141,33 @@ Operator-approved and permanent; they override any slower default above.
    parallel small Opus micro-fixers (`--dag`), never serial 20m retries on one worker. Size slices from the
    failure clusters; never invent numeric caps (`NO-ARBITRARY-CAPS-PROPOSALS`).
 10. **Kernel-manifest guard (fail-fast).** `kovo-dispatch` fails any `implement` job whose own commits touch
-   a `scripts/kernel-manifest.json` / `src/server/kernel/**` file with `KERNEL_MANIFEST_VIOLATION <files>`
-   before any merge (branch kept). Declare kernel work up front: `"allowKernel": true` (`--allow-kernel`) or
-   `"kernelReview": true` (`--kernel-review`, the R3-05 lane); otherwise re-lease the stream off the kernel.
+    a `scripts/kernel-manifest.json` / `src/server/kernel/**` file with `KERNEL_MANIFEST_VIOLATION <files>`
+    before any merge (branch kept). Declare kernel work up front: `"allowKernel": true` (`--allow-kernel`) or
+    `"kernelReview": true` (`--kernel-review`, the R3-05 lane); otherwise re-lease the stream off the kernel.
 11. **Shift-left vertical ladder (`SHIFT-LEFT-VERTICAL-LADDER: a`; AGENTS.md meta-process 4–6).** Live remote runs
-   are never the first integration test. Before dispatching any live-run fix or bake-off, the coordinator:
-   - **Prints the 5-hop funnel check** in the dispatch note / `DECISION:` line, one verdict per hop in order —
-     `1 target truth` (air-gapped foundry target manifest lists the expected finding) → `2 surface/protocol capture`
-     (the op is in the run's surface with the right protocol: REST / GraphQL / tRPC / `next-action`, static assets
-     dropped) → `3 route/exploration selection` (triage/frontier ranked and leased it) → `4 prove choreography`
-     (`prove-host` ran the controls) → `5 kernel verdict` — each backed by a structured `top_rejected_attempts`
-     tuple (`{ tool, oracle, method, pathTemplate, opId, failedStage, reasonCode, count }`) from the kept
-     `kovo.sqlite`, never raw bodies/logs. The brief targets the EARLIEST broken hop only; later hops wait.
-   - **Never jumps to Rung 4.** A fix brief must name its Rung 1 guard (`<10s` real-process loopback in
-     `worker-gate`) and Rung 2 cassette replay; a multi-engine / multi-app bake-off (or KVM cert, item 4) is queued
-     only after Rung 3 shows `>= 1` finding at `0` FP / `0` twin FP on one target with `--engine minimal`. A rung
-     that has no harness yet is the next stream, not a reason to skip it.
-   - **Keeps the shared spine shared.** Surface discovery, static-asset filtering, protocol classification, LLM
-     route triage, and `prove-host` choreography fixes are leased to the spine (`src/server/core/coverage/`,
-     `src/server/verify/coding-prove/`, `src/server/engine/coding-swarm/seam-runtime-bridge.ts`), never to an engine
-     wrapper; an engine-local copy is an Opus R5 P0 (`SHARED_SPINE_RULE_TEXT`) and fails
-     `tests/engine-surface-parity-contract.test.ts`. Engine briefs change coordination topology only.
+    are never the first integration test. Before dispatching any live-run fix or bake-off, the coordinator:
+
+- **Prints the 5-hop funnel check** in the dispatch note / `DECISION:` line, one verdict per hop in order —
+  `1 target truth` (air-gapped foundry target manifest lists the expected finding) → `2 surface/protocol capture`
+  (the op is in the run's surface with the right protocol: REST / GraphQL / tRPC / `next-action`, static assets
+  dropped) → `3 route/exploration selection` (triage/frontier ranked and leased it) → `4 prove choreography`
+  (`prove-host` ran the controls) → `5 kernel verdict` — each backed by a structured `top_rejected_attempts`
+  tuple (`{ tool, oracle, method, pathTemplate, opId, failedStage, reasonCode, count }`) from the kept
+  `kovo.sqlite`, never raw bodies/logs. The brief targets the EARLIEST broken hop only; later hops wait.
+- **Never jumps to Rung 4.** A fix brief must name its Rung 1 guard (`<10s` real-process loopback in
+  `worker-gate`) and Rung 2 cassette replay; a multi-engine / multi-app bake-off (or KVM cert, item 4) is queued
+  only after Rung 3 shows `>= 1` finding at `0` FP / `0` twin FP on one target with `--engine minimal`. A rung
+  that has no harness yet is the next stream, not a reason to skip it.
+- **Keeps the shared spine shared.** Surface discovery, static-asset filtering, protocol classification, LLM
+  route triage, and `prove-host` choreography fixes are leased to the spine (`src/server/core/coverage/`,
+  `src/server/verify/coding-prove/`, `src/server/engine/coding-swarm/seam-runtime-bridge.ts`), never to an engine
+  wrapper; an engine-local copy is an Opus R5 P0 (`SHARED_SPINE_RULE_TEXT`) and fails
+  `tests/engine-surface-parity-contract.test.ts`. Engine briefs change coordination topology only.
 
 ## 4. Anti-Debt Protocol execution
 
 Operator-approved and permanent (`ANTI-DEBT-PROTOCOL: a`). The planning half
-(the Seam-Edge Table and the *Legacy Dual Paths Deleted in Same Cutover* list)
+(the Seam-Edge Table and the _Legacy Dual Paths Deleted in Same Cutover_ list)
 is canonical in [`council-plan`](../council-plan/SKILL.md#anti-debt-protocol-canonical-planning-spec).
 This section is the execution lifecycle. The zero-slowdown dispatch pattern is
 in [`max-throughput` §6](../max-throughput/SKILL.md#6-anti-debt-waves-at-full-speed).
@@ -200,15 +201,15 @@ and pace rule 6 above). Every DAG stream declares `Landing: main | cutover`.
    - a real end-to-end loopback trace that asserts every Seam-Edge row's live
      counter is `> 0` from its real entrypoint (mocks don't count);
    - Layer 1 + Layer 2 via `scripts/verify-flip-gates.sh` whenever the wave
-     touches an engine, planner, or pipeline stage (AGENTS.md *Live Public + UI
-     Dogfood Gate*);
+     touches an engine, planner, or pipeline stage (AGENTS.md _Live Public + UI
+     Dogfood Gate_);
    - a live warm-farm `0` FP run;
    - **Arena fairness gate (`ARENA-FAIRNESS-GATE: a`).** Before promoting a Wave 2 challenger to Wave 3 cutover, an
      autonomous coordinator MUST read the `fairness:` block of `scripts/arena-race.ts` / `scripts/experiment-smoke.ts`.
      Any `PREMATURE_NON_BUDGET_STOP` or `TARGET_LIVENESS_LOST` is fixed and the race re-run first. An `INCONCLUSIVE
      (FAIRNESS_VIOLATION: ...)` banner is never a win, and a non-empty `codes` list is never read as one.
 3. **Merge ON unconditionally, legacy deleted in the same merge.** The int
-   branch lands on `main` with every *Legacy Dual Paths Deleted* row removed in
+   branch lands on `main` with every _Legacy Dual Paths Deleted_ row removed in
    the same merge. No default-OFF pipeline flag is left behind. A wave that
    cannot pass item 2 stays on its int branch and gets fixed there. That is the
    zero-flag equivalent of AGENTS.md's "stays default-OFF". It never lands
@@ -223,16 +224,16 @@ and pace rule 6 above). Every DAG stream declares `Landing: main | cutover`.
 **B. Post-Wave 4-Lens Seam Audit Exit Gate.** A multi-stream milestone is not
 complete, and its `Exit Gate` in `priorities.md` is not ticked, until a
 read-only ~3-minute audit of the merged tree passes. Run it as ONE
-`node scripts/kovo-dispatch.mjs --batch <seam-audit.jobs.json>` call with four
+`node scripts/kovo-dispatch.mjs --dag <seam-audit.jobs.json>` call with four
 `"mode": "research"` jobs. Each prompt carries the merged SHA plus the
 blueprint's Seam-Edge Table and deletion list.
 
-| Lens | Model | Checks |
-| :--- | :--- | :--- |
-| 1. Tool / Schema / Prompt parity | `opus` | runtime ↔ JSON schema ↔ prompt/skill drift; `tests/sys-contract-canary.test.ts` covers every new selector/tool |
-| 2. Coordinator / State / Frontier wiring | `fable` | new state reaches the coordinator and frontier; no orphaned producers or consumers |
-| 3. Discovery / Broker / Ledger wiring | `opus` | discovery output reaches the broker and ledger; no `{}` or silent-`catch` erasure at seams |
-| 4. Persistence / Parity / Dead-Paths | `fable` | persisted to `kovo.sqlite`; agentic ⊇ `--no-llm` seam parity; unreachable primitives, surviving legacy paths, leftover pipeline flags |
+| Lens                                     | Model   | Checks                                                                                                                                |
+| :--------------------------------------- | :------ | :------------------------------------------------------------------------------------------------------------------------------------ |
+| 1. Tool / Schema / Prompt parity         | `opus`  | runtime ↔ JSON schema ↔ prompt/skill drift; `tests/sys-contract-canary.test.ts` covers every new selector/tool                        |
+| 2. Coordinator / State / Frontier wiring | `fable` | new state reaches the coordinator and frontier; no orphaned producers or consumers                                                    |
+| 3. Discovery / Broker / Ledger wiring    | `opus`  | discovery output reaches the broker and ledger; no `{}` or silent-`catch` erasure at seams                                            |
+| 4. Persistence / Parity / Dead-Paths     | `fable` | persisted to `kovo.sqlite`; agentic ⊇ `--no-llm` seam parity; unreachable primitives, surviving legacy paths, leftover pipeline flags |
 
 Each lens returns a `live | hollow | broken` verdict per Edge ID with
 `file:line` evidence. Any non-`live` edge or surviving legacy path is
@@ -257,19 +258,19 @@ Operator-approved defaults; trigger automatically without pausing for permission
 8. **Next-Council Runway (`$0` gate, silent on `YIELD`):** Run `node scripts/next-council-gate.mjs --json` and follow [`next-council/SKILL.md`](../next-council/SKILL.md) on two events:
    - **Wave-0 hook:** when you tick an active council to `>= 70%` of its Wave 0 in `priorities.md`.
    - **Exit-Gate hook:** when any `Exit Gate` or 8-app warm-farm certification finishes.
-   `YIELD` → zero user output; `REFRESH_DATA_FIRST` → quiet re-sweep on idle headless nodes; `PROPOSE_NEXT_COUNCIL` → one `NEXT-COUNCIL-<N>` card. A `0 */4 * * *` daemon cron is the safety net.
+     `YIELD` → zero user output; `REFRESH_DATA_FIRST` → quiet re-sweep on idle headless nodes; `PROPOSE_NEXT_COUNCIL` → one `NEXT-COUNCIL-<N>` card. A `0 */4 * * *` daemon cron is the safety net.
 9. **Trajectory Audit (break local optima):** When `next-council-gate.mjs` returns `RECOMMEND_TRAJECTORY_AUDIT` (completed councils plateau on `recallPct`, or LOC rises while recall stays flat / non-AuthZ classes stay at `0`), or the operator says `"run trajectory-audit"`, load [`trajectory-audit/SKILL.md`](../trajectory-audit/SKILL.md) instead of queueing another incremental seam council.
    It runs a `$0` outside-view snapshot, a 3-family clean-slate consult (Opus + Carbon + Neon, read-only), and ends in ONE human-gated `TRAJECTORY-AUDIT-<N>` card.
    Snooze with `--snooze trajectory-audit --hours 24`; `YIELD` guards (`main_red_lock`, full pipeline, quota) always win.
 10. **Babysit Every Long Run (never fire-and-forget):** Every multi-cell benchmark, warm-farm race (`arena-cluster-race.mjs`), or KVM VM run (`oss-dogfood-vm.sh`, `kovo-bench`) MUST launch under `node scripts/run-babysitter.mjs [--nodes <w1,w2>] [--out <incident.json>] -- <command>`.
-   Layer 1 streams the run at `$0` (green = zero LLM calls); on the FIRST `[cell-done] status=fail|premature`, twin `fp>=1`, `SMOKE_PREFLIGHT_FAIL` / `FAIRNESS_VIOLATION` / `PREMATURE_NON_BUDGET_STOP` / `TARGET_LIVENESS_LOST`, or non-zero exit it wakes a pinned Opus babysitter while later cells still run.
-   `ABORT_SYSTEMIC` / `ABORT_TWIN_FP` surgically stop only that `KOVO_RUN_TAG` (never `kovo-dispatch` / `dispatch-worker` / `claude` workers) and keep `kovo.sqlite`, reports, and cassettes. `--auto-fix` (opt-in) dispatches one non-kernel fix + one verification relaunch; kernel leases fail closed to `requires_r305_review`. Read only the <=8-line summary and the `--out` verdict.
+    Layer 1 streams the run at `$0` (green = zero LLM calls); on the FIRST `[cell-done] status=fail|premature`, twin `fp>=1`, `SMOKE_PREFLIGHT_FAIL` / `FAIRNESS_VIOLATION` / `PREMATURE_NON_BUDGET_STOP` / `TARGET_LIVENESS_LOST`, or non-zero exit it wakes a pinned Opus babysitter while later cells still run.
+    `ABORT_SYSTEMIC` / `ABORT_TWIN_FP` surgically stop only that `KOVO_RUN_TAG` (never `kovo-dispatch` / `dispatch-worker` / `claude` workers) and keep `kovo.sqlite`, reports, and cassettes. `--auto-fix` (opt-in) dispatches one non-kernel fix + one verification relaunch; kernel leases fail closed to `requires_r305_review`. Read only the <=8-line summary and the `--out` verdict.
 
 ## 6. Quiet wakeups & change-only updates
 
 1. **B1 — No-op wakeup → straight back to waiting.** If a wakeup has nothing to act on, the **only** call is `swarm_wait(since=<last_seq>)`: zero status write-ups, zero separate `read_board` turns, zero `manage_task` status polling. Never read the board in one turn and `swarm_wait` in the next — `swarm_wait` already returns the new messages when it wakes.
 2. **B2 — Update the user only when something changes.** Report **only** on a merge, a failure, a decision needed, an `exit 42` handoff, or something blocked on the user. If nothing changed, say nothing (the user can still ask "status?" at any time). This supersedes the pulse narration below: the pulse still runs and acts if needed, but produces **zero user output** when nothing is actionable or changed.
-3. **A1/A2 — Batch parallel dispatches & trust summary lines.** Start parallel dispatches as **one** background task with `node scripts/kovo-dispatch.mjs --batch <jobs.json>` (`WaitMsBeforeAsync: 500`; a single stream is `--stream <s> --prompt-file <f>`, still pool-placed). Do **not** read worker or merge log files unless a job failed or handed off (`exit 42`); treat the `[kovo-dispatch] DONE` table, `[dispatch-worker] DONE`, or `merge-stream:` summary line as the authoritative result.
+3. **A1/A2 — Batch parallel dispatches & trust summary lines.** Start parallel dispatches as **one** background task with `node scripts/kovo-dispatch.mjs --dag <jobs.json>` (`WaitMsBeforeAsync: 500`; a single stream is `--stream <s> --prompt-file <f>`, still pool-placed). Do **not** read worker or merge log files unless a job failed or handed off (`exit 42`); treat the `[kovo-dispatch] DONE` table, `[dispatch-worker] DONE`, or `merge-stream:` summary line as the authoritative result.
 
 ## 7. Coordinator memory & 256K compaction
 
@@ -323,7 +324,6 @@ When the operator authorizes a timed or goal-boxed autonomous window ("run until
 2. **No idle parking while the lease is active.** While `now < untilIso` and `goalMet === false`, parking on `swarm_wait` with `0` active workers/benchmarks is **forbidden**. Every pulse (at most 60 minutes apart) runs `scripts/parallel-pulse.sh`; on `ACTION LEASE_IDLE_VIOLATION`, immediately pop the head of `nextQueue` (or the top `kovo-why` reject when the queue is empty), dispatch it, and rewrite the lease file without that item. B1/B2 quiet-wakeup rules do not override this.
 3. **What counts as live.** The pulse counts `worker-registry.json` entries with `status: "running"` and a live PID, files under `${KOVO_STATE_DIR:-~/.config/kovo}/active-jobs/` touched within 2h (touch one per remote/KVM/benchmark job, re-touch it at least every 2h, delete it on completion), and local dispatch/benchmark processes.
 4. **Keep the queue ≥3 deep.** Refill `nextQueue` from triage, consult outcomes, and `kovo-why` rejects as items are dispatched; when the goal is met, set `goalMet: true` in the same turn as the final report.
-
 
 ## 11. Priorities hygiene (structured plans vs. auto-synced live status)
 

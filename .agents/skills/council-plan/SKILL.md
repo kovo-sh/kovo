@@ -4,7 +4,7 @@ description: >-
   Run a parallel 4-seat, 4-distinct-model, 3-model-family frontier architecture
   council on a hard engineering or design problem — 1 Claude Opus 5.5
   (`c<N>-opus`) + 1 Claude Fable 5.2 (`c<N>-fable`) seat dispatched as ONE
-  `scripts/kovo-dispatch.mjs --batch … --mode research` call across the
+  `scripts/kovo-dispatch.mjs --dag … --mode research` call across the
   local + kovo-worker-1 pool, PLUS 1 Gemini 4 Carbon High (`c<N>-carbon`) +
   1 Gemini 4 Neon XHigh (`c<N>-neon`) read-only seat spawned in parallel on
   EVERY council, unconditionally and regardless of Gemini swarm quota. Every
@@ -350,7 +350,7 @@ against the manifest's directory):
 ]
 ```
 
-**Optional astra seat (same `--batch`):** append
+**Optional astra seat (same `--dag`):** append
 `{ "stream": "c7-astra", "model": "astra", "mode": "research", "promptFile": "council-<slug>-astra.prompt.md", "out": "council-<slug>-astra.md" }`
 and launch with `--pool auto` instead of `--pool remote`. Codex seats always run on `local` (codex CLI + `~/.codex`
 auth live there), so `--pool remote` rejects a batch that contains one. To keep the Claude seats on `--pool
@@ -363,7 +363,7 @@ Launch it as **one** background task from the repo checkout
 (`WaitMsBeforeAsync: 500`):
 
 ```bash
-node scripts/kovo-dispatch.mjs --batch "<artifactDir>/scratch/council-<slug>.jobs.json" --pool remote --timeout-sec 3600
+node scripts/kovo-dispatch.mjs --dag "<artifactDir>/scratch/council-<slug>.jobs.json" --pool remote --timeout-sec 3600
 ```
 
 - **`--pool remote` is the council default** so read-only seats never stall
@@ -466,7 +466,7 @@ Write `<artifactDir>/<slug>-architecture.md` with `ArtifactMetadata: { UserFacin
 7. **Generalization & Anti-Overfitting Check:** Verify the design doesn't overindex on one language/framework/app, and define a held-out evaluation set.
 8. **Aggressive All-At-Once Dependency DAG & Falsifiable Gates (Operator Directive):** Partition strictly by **hard
    file-lease / import / cutover dependencies** — NEVER by conservative calendar phases. Put **every** disjoint stream
-   across the whole blueprint into Wave 0 (launched simultaneously in one `--batch`), and auto-chain only hard-dependent
+   across the whole blueprint into Wave 0 (launched simultaneously in one `--dag`), and auto-chain only hard-dependent
    / atomic-cutover streams into Wave 1+ the instant their blocker merges. Only separate a wave behind an experimental
    gate when a concrete, named falsifying unknown genuinely makes downstream code speculative. Every wave carries hard
    numeric exit criteria, and every stream is a `<= 4–5` file / `<= 12m` slice with a declared file `lease`
