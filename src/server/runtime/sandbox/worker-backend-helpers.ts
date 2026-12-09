@@ -19,12 +19,11 @@ import { isAbsolute, join, posix, relative, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import { isSensitiveRepoPath } from '../../core/repo-sensitive-filter.ts'
 import { emptyIpcDir } from './worker-ipc.ts'
+import { allocatePtcHostDir, stagedRepoModes } from './mount-manifest.ts'
 import {
   DEFAULT_WORKER_PULL_TIMEOUT_MS,
-  allocatePtcHostDir,
   allocateSessionIpcDir,
   disposePtcHostDir,
-  isContainerUid10001,
 } from './worker-backend-docker.ts'
 import { removeContainerConfirmed } from './worker-backend-portability.ts'
 import {
@@ -156,9 +155,7 @@ export function stageReadableReposTree(
     onTargetResolved?: (mountDir: string) => void
   },
 ): { mountDir: string; excludedCount: number; stagedBytes: number; stagedFiles: number } {
-  const sameContainerUid = isContainerUid10001()
-  const stageDirMode = sameContainerUid ? 0o700 : 0o755
-  const stageFileMode = sameContainerUid ? 0o600 : 0o644
+  const { dir: stageDirMode, file: stageFileMode } = stagedRepoModes()
   const env = options?.env ?? host.env
   const { maxBytes, maxFiles, maxInodes, maxDepth } = resolveStageLimits({ ...options, env })
   let mountDir: string

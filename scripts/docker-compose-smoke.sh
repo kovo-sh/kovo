@@ -157,6 +157,13 @@ docker compose "${COMPOSE_ARGS[@]}" exec -T -e KOVO_WARM_WORKERS=0 kovo node -e 
   });
 '
 
+echo "docker-compose-smoke: probing the daemon mount profile (nonce read/write via ${WORKER_IMAGE}, now present, volume-subpath)..."
+profile_out="$(docker compose "${COMPOSE_ARGS[@]}" exec -T kovo \
+  node scripts/lib/docker-mount-contract-probe.mts --daemon-profile --image "$WORKER_IMAGE" 2>&1)" \
+  || fail "daemon mount profile probe failed: ${profile_out}"
+grep -qx 'DAEMON_MOUNT_PROFILE status=ok' <<<"$profile_out" \
+  || fail "unexpected daemon mount profile output: ${profile_out}"
+
 echo "docker-compose-smoke: tearing down compose project '$PROJECT'..."
 docker compose "${COMPOSE_ARGS[@]}" down -v --remove-orphans >/dev/null
 rm -f "$OVERRIDE_FILE"

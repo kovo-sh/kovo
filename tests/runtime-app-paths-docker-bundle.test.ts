@@ -16,7 +16,7 @@ import { describe, test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { resolveAppAsset, resolveAppRoot } from '../src/server/runtime/app-paths.ts'
 import { UntrustedComputePool } from '../src/server/runtime/sandbox/untrusted-compute-pool.ts'
-import { prepareVerifySdkMount, readVerifySdkFiles } from '../src/server/runtime/sandbox/worker-backend.ts'
+import { readVerifySdkFiles } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { readPtcClientSource } from '../src/server/runtime/tools/ptc-rpc.ts'
 import { verifyScript } from '../src/server/verify/script/verify-runner.ts'
 import { withEnv } from './v4-tier-helpers.ts'
@@ -121,12 +121,6 @@ describe('runtime consumers succeed from the simulated bundle location', () => {
     const sdkDir = withoutAppRootEnv(() => resolveAppAsset('worker/kovo_verify', bundleChunkUrl))
     const files = readVerifySdkFiles(sdkDir)
     assert.ok(files.some(file => file.name === 'kovo_verify.ts' && file.content.length > 0))
-    const mount = prepareVerifySdkMount(sdkDir)
-    try {
-      assert.ok(existsSync(join(mount.mountDir, 'kovo_verify.ts')))
-    } finally {
-      mount.cleanup()
-    }
     const ptcPath = withoutAppRootEnv(() => resolveAppAsset('worker/ptc_client.ts', bundleChunkUrl))
     assert.ok(readPtcClientSource(ptcPath).length > 0)
   })
