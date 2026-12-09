@@ -16,8 +16,7 @@ import {
 } from '../ui/dialog.tsx'
 import { EmptyState } from '../ui/empty-state.tsx'
 import { PersonaFormModal } from './PersonaFormModal.tsx'
-import type { PersonaCaptureSlotPreset } from './persona-capture-slots.ts'
-import { PersonaSlotsReadiness } from './PersonaSlotsReadiness.tsx'
+import { personaAccessRows, personaAccessSummary } from './persona-access.ts'
 import type { PersonaTestState, ProjectLoaderData } from './types.ts'
 import { formatPersonaAuthBadge, safeHost } from './types.ts'
 
@@ -215,7 +214,6 @@ export function ProjectPersonasTab({ data, assets, personaTests, onTestPersona, 
   const resolvedAssets = assets ?? data.assets
   const [modalOpen, setModalOpen] = useState(false)
   const [editingPersona, setEditingPersona] = useState<PublicPersona | null>(null)
-  const [capturePreset, setCapturePreset] = useState<PersonaCaptureSlotPreset | null>(null)
   const [personaToDelete, setPersonaToDelete] = useState<PublicPersona | null>(null)
   const [notice, setNotice] = useState('')
   const [dismissedErrorKeys, setDismissedErrorKeys] = useState<Record<string, string>>({})
@@ -228,16 +226,16 @@ export function ProjectPersonasTab({ data, assets, personaTests, onTestPersona, 
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
   }, [])
 
-  function openCreateModal(preset: PersonaCaptureSlotPreset | null = null) {
+  const accessRows = personaAccessRows(data.personaAccess)
+
+  function openCreateModal() {
     setEditingPersona(null)
-    setCapturePreset(preset)
     setModalOpen(true)
     setNotice('')
   }
 
   function openEditModal(persona: PublicPersona) {
     setEditingPersona(persona)
-    setCapturePreset(null)
     setModalOpen(true)
     setNotice('')
   }
@@ -303,20 +301,30 @@ export function ProjectPersonasTab({ data, assets, personaTests, onTestPersona, 
         </p>
       )}
 
-      <PersonaSlotsReadiness
-        slots={data.personaSlots}
-        disabled={personaAction.pending}
-        onCapture={preset => openCreateModal(preset)}
-        onSetTenant={handle => {
-          const persona = personas.find(p => p.handle === handle)
-          if (persona) openEditModal(persona)
-        }}
-      />
+      {personas.length > 0 && (
+        <div
+          data-slot="persona-access-summary"
+          className="mb-3 flex min-w-0 flex-wrap items-center gap-1.5 text-[12px] text-fg-subtle"
+        >
+          <span className="min-w-0 [overflow-wrap:anywhere]">{personaAccessSummary(data.personaAccess)}</span>
+          {(
+            [
+              ['cross_privilege', 'Role escalation', data.personaAccess.crossPrivilegeReady],
+              ['cross_tenant', 'Cross-tenant', data.personaAccess.crossTenantReady],
+            ] as const
+          ).map(([key, label, ready]) => (
+            <Badge key={key} variant={ready ? 'ok' : 'warn'} data-readiness={key} data-ready={ready ? 'true' : 'false'}>
+              {`${label}: ${ready ? 'ready' : 'needs a typed pair'}`}
+            </Badge>
+          ))}
+        </div>
+      )}
 
       {personas.length > 0 ? (
         <div className="border-t border-line">
           {personas.map(persona => {
             const test = personaTests[persona.id]
+            const access = accessRows.get(persona.handle)
             const testVariant = test?.status === 'ok'
               ? 'ok'
               : test?.status === 'warn'
@@ -343,7 +351,31 @@ export function ProjectPersonasTab({ data, assets, personaTests, onTestPersona, 
                       <Badge variant="accent" className="max-w-[min(40ch,100%)]" title={persona.roleLabel}>
                         <span className="min-w-0 truncate">{persona.roleLabel}</span>
                       </Badge>
+                      {access && (
+                        <Badge
+                          variant={access.typed ? 'neutral' : 'warn'}
+                          className={access.typed ? 'bg-sunk' : undefined}
+                          data-persona-tier={access.tierLabel}
+                        >
+                          {access.tierLabel}
+                        </Badge>
+                      )}
+                      {access && (
+                        <Badge
+                          variant="neutral"
+                          className="max-w-[min(32ch,100%)] bg-sunk"
+                          title={`Tenant: ${access.tenantLabel}`}
+                          data-persona-tenant={access.tenantLabel}
+                        >
+                          {access.tenantLabel}
+                        </Badge>
+                      )}
                       <Badge variant="neutral" className="bg-sunk">{formatPersonaAuthBadge(persona)}</Badge>
+                      {access?.crawlSelected && (
+                        <Badge variant="neutral" className="bg-sunk" title="Picked for the signed-in discovery crawl">
+                          Crawl
+                        </Badge>
+                      )}
                       {test && (
                         <Badge
                           variant={testVariant}
@@ -358,6 +390,11 @@ export function ProjectPersonasTab({ data, assets, personaTests, onTestPersona, 
                     <div className="text-[12px] text-fg-subtle [overflow-wrap:anywhere]" data-slot="persona-meta">
                       {metaLine}
                     </div>
+                    {access?.hint && (
+                      <div className="text-[12px] text-warn-text [overflow-wrap:anywhere]" data-slot="persona-access-gap">
+                        {access.hint}
+                      </div>
+                    )}
                   </div>
                   <div className="flex flex-none items-center gap-2 max-[720px]:min-w-0 max-[720px]:max-w-full max-[720px]:basis-full max-[720px]:flex-wrap max-[720px]:gap-1" data-slot="persona-row-actions">
                     {/* Stable label + min width so the row's actions never shift; the badge carries the result. */}
@@ -485,13 +522,11 @@ export function ProjectPersonasTab({ data, assets, personaTests, onTestPersona, 
         onClose={() => {
           setModalOpen(false)
           setEditingPersona(null)
-          setCapturePreset(null)
         }}
         project={project}
         assets={resolvedAssets}
         existingPersonas={personas}
         editingPersona={editingPersona}
-        preset={capturePreset}
         onCreated={result => {
           const wasEditing = Boolean(editingPersona)
           setNotice(

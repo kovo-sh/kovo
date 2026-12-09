@@ -419,7 +419,10 @@ export function withDifferentialDiagnostics(
   rounds: number,
   persona: string | null,
 ): unknown {
-  const advisory = privilegedPersonaAdvisory(persona)
+  const advisory = privilegedPersonaAdvisory(
+    persona,
+    persona ? host.seededPersonaMetadata?.(persona) : null,
+  )
   if (!stop && !advisory) return verdict
   const diag = stop ? differentialRoundStopDiagnostic(stop, rounds) : null
   const prior = Array.isArray(verdict.missingEvidence) ? (verdict.missingEvidence as string[]) : []

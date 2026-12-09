@@ -3,7 +3,7 @@ import type { z } from 'zod'
 import { assetOriginForEnvironment, isLocalLabEnvEnabled } from '../../../domain.ts'
 import type { importProjectSpec } from '../../../domain.ts'
 import { listProjectPersonas } from '../../boundary/custody/vault.ts'
-import { stratifiedPersonaSlots } from '../../persona-privilege.ts'
+import { personaAccessMatrix } from '../../persona-privilege.ts'
 import { listModelProfiles, modelReady } from '../../runtime/llm/model-settings.ts'
 import { deleteProjectWithActiveGuard } from '../../store.ts'
 import type { Store } from '../../store.ts'
@@ -43,8 +43,8 @@ function projectData({ store, vcs }: ActionContext, data: { projectId: string })
     hasGithubPat: githubPatStatus.configured,
     githubPatStatus,
     localLabEnvEnabled: isLocalLabEnvEnabled(),
-    // Owner A / Member A / Owner B readiness from the crawler's own selector (non-secret metadata only).
-    personaSlots: stratifiedPersonaSlots(listProjectPersonas(db, data.projectId)),
+    // Typed N-persona access matrix from the crawler's own selector (non-secret metadata only).
+    personaAccess: personaAccessMatrix(listProjectPersonas(db, data.projectId)),
   }
 }
 
