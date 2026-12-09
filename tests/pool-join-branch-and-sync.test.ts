@@ -230,6 +230,44 @@ describe('pool-join.sh branch sync (real git, fake ssh)', { concurrency: true },
     assert.equal(git(foundry, 'rev-parse', 'HEAD'), l.foundrySha)
   })
 
+  test('a checkout AHEAD of the local ref fails fast at step 2 (no deps) unless --allow-ahead', t => {
+    const l = lab(t)
+    // The node holds a newer commit the coordinator knows (a side branch), while local main stays behind it.
+    git(l.guardian, 'checkout', '-q', '-b', 'newer')
+    writeFileSync(join(l.guardian, 'ahead.txt'), 'newer\n')
+    git(l.guardian, 'add', 'ahead.txt')
+    git(l.guardian, 'commit', '-q', '-m', 'ahead')
+    const ahead = git(l.guardian, 'rev-parse', 'HEAD')
+    git(l.guardian, 'checkout', '-q', 'main')
+    const repo = join(l.home, 'guardian-lab', 'repo')
+    mkdirSync(dirname(repo), { recursive: true })
+    git(dirname(repo), 'clone', '-q', '-b', 'newer', l.guardian, repo)
+    git(repo, 'checkout', '-q', '-B', 'main')
+    const r = l.run({})
+    assert.equal(r.status, 1, r.stdout)
+    assert.match(r.stdout, /SYNC guardian node=kovo-worker-4 status=REMOTE_AHEAD rc=1/)
+    assert.match(r.stdout, /NOT_READY node=kovo-worker-4 step=sync-guardian .*pass --allow-ahead/)
+    assert.doesNotMatch(
+      r.stdout,
+      /^pool-join: (?:DEPS|NODE_CHECK|REGISTER) /m,
+      'fails before the deps step',
+    )
+    assert.equal(existsSync(l.poolConfig), false)
+    // --allow-ahead: left untouched, and step 4 runs its checks only (no second sync verdict to trip on).
+    const ok = l.run({}, '--allow-ahead')
+    assert.equal(ok.status, 0, `${ok.stdout}\n${ok.stderr}`)
+    assert.match(
+      ok.stdout,
+      /WARN node=kovo-worker-4 guardian checkout is ahead of local main; left untouched/,
+    )
+    assert.ok(
+      ok.stdout.includes('NODE_CHECK node=kovo-worker-4 status=PREFLIGHT_OK rc=0'),
+      ok.stdout,
+    )
+    assert.ok(ok.stdout.includes('pool-join: READY node=kovo-worker-4'), ok.stdout)
+    assert.equal(git(repo, 'rev-parse', 'HEAD'), ahead, 'never rewound')
+  })
+
   test('node-check PREFLIGHT_FAILED -> NOT_READY (exit 1) and the node is never registered', t => {
     const l = lab(t)
     const r = l.run({ FAKE_NODE_PREFLIGHT: '{"ok":false,"codes":["playwright_missing"]}' })

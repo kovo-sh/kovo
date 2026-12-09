@@ -28,6 +28,7 @@ import { spawn as nodeSpawn } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
+import { finished } from 'node:stream'
 import { withDefensiveQaBanner } from '../check-worker-brief.mjs'
 import { createLogSink, resolveWorkerLogPath } from '../dispatch-worker.mjs'
 import { OPS_MODE, OPS_OPENCODE_DIRECTIVE } from './dispatch-ops-mode.mjs'
@@ -364,10 +365,12 @@ function spawnCodex({ bin, argv, cwd, env, input, signal, spawnImpl, sink }) {
     })
     child.stderr.on('data', c => sink.write(c))
     child.on('error', err => finish(null, err?.code ?? 'spawn-error'))
-    child.on('close', code => finish(code))
     child.stdin.on('error', err => {
-      stdinError = err?.code ?? 'stdin-error'
+      stdinError = err?.code ?? err?.message ?? 'stdin-error'
     })
+    // ChildProcess 'close' does not wait on stdin: settle only once the prompt flushed or failed (EPIPE).
+    const stdinSettled = new Promise(res => finished(child.stdin, { readable: false }, () => res()))
+    child.on('close', code => void stdinSettled.then(() => finish(code)))
     child.stdin.end(input)
   })
 }
@@ -407,6 +410,8 @@ function codexExit(r) {
   // Checked before the exit code: codex exits non-zero on a failed turn, and the gate must stay distinguishable.
   if (r.events.error && !r.events.turnCompleted && CODEX_HARDWARE_KEY_GATE_RE.test(r.events.error))
     return { exitCode: r.code || 1, reason: CODEX_HARDWARE_KEY_GATE_REASON }
+  // Before the exit code: codex may exit 0 on a truncated prompt (EPIPE), which must never read as clean / commit.
+  if (r.stdinError) return { exitCode: r.code || 1, reason: `codex-stdin:${r.stdinError}` }
   if (r.code !== 0) return { exitCode: r.code || 1, reason: `codex-exit:${r.code}` }
   if (r.events.error && !r.events.turnCompleted) return { exitCode: 1, reason: 'codex-turn-failed' }
   if (!r.events.text) return { exitCode: 1, reason: 'codex-no-agent-message' }

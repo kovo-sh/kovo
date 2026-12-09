@@ -55,6 +55,7 @@ import {
   validateRemoteRepoDir,
 } from './pool-scheduler.mjs'
 import { createInflightLedger } from './lib/run-batch-leases.mjs'
+import { rehomeLeaseToLocal } from './lib/pool-lease-rehome.mjs'
 import { admitPending, createWaitReporter } from './lib/run-batch-admission.mjs'
 
 export { createInflightLedger }
@@ -768,8 +769,8 @@ export function runBatch(opts, deps = {}) {
         if (!job.timedOut && job.remoteBundleDispatch && poolMode === 'auto' && code === REMOTE_UNREACHABLE_EXIT_CODE && !job.fellBackLocal && pool) {
           job.fellBackLocal = true
           stderr.write(`[run-batch] REMOTE_FALLBACK_LOCAL job=${job.name} host=${node?.host ?? node?.name ?? 'remote'} (ssh unreachable)\n`)
-          ledger.remove(job)
-          ledger.place(job, { force: pool.localNode }) // re-lease on local before relaunching there
+          // Shared with pool-exec's --node auto fallback: release the dead node's lease, then force one on local.
+          rehomeLeaseToLocal({ release: () => ledger.remove(job), placeLocal: () => ledger.place(job, { force: pool.localNode }) })
           start(job, { node: pool.localNode })
           return
         }

@@ -218,10 +218,14 @@ describe('streamed per-exercise results', () => {
       all.map(l => (JSON.parse(l) as { exercise: string }).exercise),
       [fast.id, slow.id],
     )
+    // The stub persists a vuln confirmation it never streamed: the divergence is flagged, never silently dropped.
+    const [doneLine, mismatch] = lines[0]!.split(' confirm_count_mismatch=')
+    assert.equal(mismatch, 'vuln', lines[0])
     assert.match(
-      lines[0]!,
+      doneLine!,
       /^\[MICRO_DONE\] ex=ex2-\S+ vuln=TP clean=TN spend=\$0\.0200 time=\d+\.\ds ttc=- vulnDb=\/cells\/vuln\/kovo\.sqlite cleanDb=\S+$/,
     )
+    assert.deepEqual(rec.confirmCountMismatch, ['vuln'])
   })
 })
 

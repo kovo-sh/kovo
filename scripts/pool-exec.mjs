@@ -60,6 +60,8 @@ import {
   heartbeatLease,
   releaseLease,
 } from './pool-daemon.mjs'
+import { forceLocalLease, rehomeLeaseToLocal } from './lib/pool-lease-rehome.mjs'
+import { runTagEnv } from './lib/pool-run-tag.mjs'
 import { artifactExit, buildArtifactStageScript, parsePullArtifact, pullLocalArtifacts, pullRemoteArtifacts } from './lib/pool-artifact-pull.mjs'
 import { MIRROR_ENV, buildMirrorHydrateScript, ensureMirror, mirrorDirExpr, parseMirrorSpec } from './lib/oss-mirror-cache.mjs'
 
@@ -514,6 +516,7 @@ async function runRemoteCommand({
     const commandShell = formatCommandForShell(commandArgs)
     const poolEnv = {
       ...extraEnv,
+      ...runTagEnv(env), // the babysitter's tag-scoped remote abort sweep matches this env
       KOVO_POOL_NODE: nodeName ?? host,
       KOVO_POOL_HOST: host,
       KOVO_POOL_REMOTE: '1',
@@ -561,6 +564,10 @@ async function runRemoteCommand({
   }
 }
 
+// The lease's owner PID (this process) exits next, so the ledger prunes an unreleased lease anyway.
+const warnRelease = (stderr, err) =>
+  stderr?.write?.(`[pool-exec] warn: lease release failed (${err?.code ?? err?.message ?? err})\n`)
+
 /**
  * Execute a command transparently on the compute pool with cross-room leasing, heartbeats,
  * optional dirty-patch shipping, clean remote teardown, and exact exit-code propagation.
@@ -587,7 +594,7 @@ export async function runPoolExec({
   stderr = process.stderr,
   deps = {},
 } = {}, commandArgs = []) {
-  resolveProfile(job)
+  const profile = resolveProfile(job)
   if (!Array.isArray(commandArgs) || commandArgs.length === 0) {
     throw new PoolConfigError('runPoolExec requires a non-empty command array')
   }
@@ -686,6 +693,13 @@ export async function runPoolExec({
 
     if (!remoteRes.ok && remoteRes.fallbackLocal && node === 'auto') {
       stderr?.write?.(`[pool-exec] remote ${lease.node} unreachable (${remoteRes.reason}); falling back to local\n`)
+      const remoteLeaseId = lease.leaseId
+      lease = await rehomeLeaseToLocal({ // run-batch REMOTE_FALLBACK_LOCAL parity: never run local on the dead node's lease
+        release: () => Promise.resolve(releaseFn(remoteLeaseId, leaseRef)).catch(err => warnRelease(stderr, err)),
+        placeLocal: () => forceLocalLease({ env, jobKind: job, caller, ttlSec, profile }),
+      })
+      Object.assign(leaseRef, { via: lease.via, ledger: lease.ledger })
+      if (!lease.ok) return { ok: false, exitCode: 1, node: 'local', remote: false, fallbackLocal: true, reason: lease.reason }
       const res = await runLocalJob(commandArgs, localJob)
       return {
         ...res,
@@ -701,10 +715,7 @@ export async function runPoolExec({
   } finally {
     if (hbTimer) clearInterval(hbTimer)
     if (lease?.leaseId) {
-      await Promise.resolve(releaseFn(lease.leaseId, leaseRef)).catch((err) => {
-        // The lease's owner PID (this process) exits next, so the ledger prunes it anyway.
-        stderr?.write?.(`[pool-exec] warn: lease release failed (${err?.code ?? err?.message ?? err})\n`)
-      })
+      await Promise.resolve(releaseFn(lease.leaseId, leaseRef)).catch(err => warnRelease(stderr, err))
     }
   }
 }

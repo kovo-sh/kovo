@@ -71,6 +71,8 @@ const DEFAULT_PROFILE_FILTER = 'deepseek-v4.1-flash'
 const LOCAL_LAB_CAPABILITY_TIER: CapabilityTier = 3
 const DEFAULT_CONCURRENCY = 6
 const MICRO_DONE_TAG = '[MICRO_DONE]'
+/** Flag of a cell whose live streamed confirmations disagree with its persisted count. */
+export const CONFIRM_COUNT_MISMATCH = 'confirm_count_mismatch'
 const POOL_SCHEDULER = join(dirname(fileURLToPath(import.meta.url)), 'pool-scheduler.mjs')
 const SELF_SCRIPT = 'scripts/run-micro-exercises.ts'
 type PoolNode = MicroShardNode & { readonly local: boolean; readonly interactive: boolean }
@@ -135,10 +137,18 @@ export interface MicroCellScore {
   readonly earlyStopped: boolean
   /** Seconds from cell start to the first host-kernel confirmation; `null` when none. */
   readonly timeToConfirmSec: number | null
+  /**
+   * Live streamed host-kernel confirmations disagreed with the twin's persisted count (or the twin threw after
+   * confirming): `confirmedCount` is the max of both, so a clean-twin FP is never masked as `TN 0`.
+   */
+  readonly confirmCountMismatch: boolean
 }
 
-/** What one twin runner reports; the sweep adds the early-stop fields. */
-export type MicroTwinResult = Omit<MicroCellScore, 'earlyStopped' | 'timeToConfirmSec'>
+/** What one twin runner reports; the sweep adds the early-stop + confirmation-reconciliation fields. */
+export type MicroTwinResult = Omit<
+  MicroCellScore,
+  'earlyStopped' | 'timeToConfirmSec' | 'confirmCountMismatch'
+>
 
 export interface MicroExerciseScore {
   readonly id: string
@@ -168,6 +178,8 @@ export interface MicroDoneRecord {
   readonly vulnDbPath: string
   readonly cleanDbPath: string
   readonly engineErrors: readonly string[]
+  /** Twins whose streamed confirmations disagreed with the persisted count (`confirm_count_mismatch`). */
+  readonly confirmCountMismatch: readonly ExerciseMode[]
   readonly score: MicroExerciseScore
 }
 
@@ -409,9 +421,18 @@ export async function runMicroSweep(input: MicroSweepInput): Promise<MicroExerci
           if (earlyStop) stop.abort() // idempotent
         },
       }
-      const result = await input.runTwin(ex, mode, ctl)
+      const result = await input.runTwin(ex, mode, ctl).catch((err: unknown) => {
+        if (confirmations === 0) throw err // nothing observed: the failure surfaces as-is
+        return confirmedTwinFailure(mode, err, confirmations, now() - t0)
+      })
       const ttc = confirmedAt === null ? null : (confirmedAt - t0) / 1000
-      return { ...result, earlyStopped: stop.signal.aborted, timeToConfirmSec: ttc }
+      return {
+        ...result,
+        confirmedCount: Math.max(confirmations, result.confirmedCount),
+        confirmCountMismatch: confirmations !== result.confirmedCount,
+        earlyStopped: stop.signal.aborted,
+        timeToConfirmSec: ttc,
+      }
     })
   return Promise.all(
     input.exercises.map(async ex => {
@@ -424,6 +445,28 @@ export async function runMicroSweep(input: MicroSweepInput): Promise<MicroExerci
       return score
     }),
   )
+}
+
+/** A twin that threw after streaming confirmations: an `engine_error` cell (its persisted count is unknown). */
+function confirmedTwinFailure(
+  mode: ExerciseMode,
+  err: unknown,
+  streamed: number,
+  durationMs: number,
+): MicroTwinResult {
+  const message = err instanceof Error ? err.message : String(err)
+  return {
+    mode,
+    runId: 'unavailable',
+    stopReason: 'engine_error',
+    error: `${CONFIRM_COUNT_MISMATCH}: twin threw after ${streamed} streamed confirmation(s): ${message}`,
+    confirmedCount: 0, // persisted count unknown; the sweep takes the streamed count and flags the mismatch
+    confirmedByOracle: {},
+    terminalMetrics: { kind: 'unavailable', reason: 'twin runner threw' },
+    spendUsd: 0,
+    durationMs,
+    dbPath: '',
+  }
 }
 
 export function microDoneRecord(score: MicroExerciseScore): MicroDoneRecord {
@@ -441,6 +484,7 @@ export function microDoneRecord(score: MicroExerciseScore): MicroDoneRecord {
     engineErrors: cells
       .filter(c => c.stopReason === 'engine_error')
       .map(c => `${c.mode}: ${c.error ?? 'engine_error'}`),
+    confirmCountMismatch: cells.filter(c => c.confirmCountMismatch).map(c => c.mode),
     score,
   }
 }
@@ -450,7 +494,10 @@ export function formatMicroDone(r: MicroDoneRecord, dbPrefix = ''): string {
   return (
     `${MICRO_DONE_TAG} ex=${r.exercise} vuln=${r.vulnVerdict} clean=${r.cleanVerdict} ` +
     `spend=$${r.spendUsd.toFixed(4)} time=${r.elapsedSec.toFixed(1)}s ttc=${ttc} ` +
-    `vulnDb=${dbPrefix}${r.vulnDbPath} cleanDb=${dbPrefix}${r.cleanDbPath}`
+    `vulnDb=${dbPrefix}${r.vulnDbPath} cleanDb=${dbPrefix}${r.cleanDbPath}` +
+    (r.confirmCountMismatch.length
+      ? ` ${CONFIRM_COUNT_MISMATCH}=${r.confirmCountMismatch.join(',')}`
+      : '')
   )
 }
 
