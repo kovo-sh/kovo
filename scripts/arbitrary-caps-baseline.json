@@ -106,7 +106,6 @@
     "src/server/discovery/audit/orm-adapters/ts-prisma-typeorm.ts": { "ARBITRARY-SLICE": 6 },
     "src/server/discovery/audit/policy-callee-guards.ts": { "COUNT-CAP-CONST": 1, "WORDLIST-REGEX": 3 },
     "src/server/discovery/audit/policy-model-extractor.ts": { "ARBITRARY-SLICE": 1, "WORDLIST-REGEX": 21 },
-    "src/server/discovery/detectors/deterministic-engine.ts": { "WORDLIST-REGEX": 3 },
     "src/server/discovery/graph/ast-grep-adapter.ts": { "COUNT-CAP-CONST": 10 },
     "src/server/discovery/graph/code-graph-port.ts": { "COUNT-CAP-CONST": 5, "WORDLIST-REGEX": 4 },
     "src/server/discovery/graph/nest-graphql-resolvers.ts": { "COUNT-CAP-CONST": 5, "WORDLIST-REGEX": 2 },

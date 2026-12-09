@@ -7,7 +7,6 @@ import type {
   RuntimeSpaRoute,
 } from '../../../invariant-synthesizer.ts'
 import type { StaticWorkspaceSnapshot } from '../../../static-workspace-snapshot.ts'
-import type { ProgramGraph } from '../../graph/program-graph.ts'
 import type {
   EdgeProtectedOriginRecord,
   EdgeProtectionVendor,
@@ -115,7 +114,6 @@ export interface Phase0RunCtx {
     },
   ) => void
   repoStaticExtraction: RepoStaticExtractionSummary | undefined
-  phase0ProgramGraph: ProgramGraph | undefined
   codeToRuntimeHypotheses: CodeSliceHypothesis[] | undefined
   codeSlices: Phase0CodeSliceSummary
   probePlan: Phase0ReconResult['probePlan']
