@@ -13,7 +13,7 @@ import type { Duplex } from 'node:stream'
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib'
 import { cloneNullProtoHeaders, isReservedProtoHeaderKey } from '../egress/gateway.ts'
 import { rawWirePathOf } from '../egress/gateway-http1.ts'
-import { canonicalizeUniqueHeaders, defaultUserAgent } from './transport-config.ts'
+import { canonicalizeUniqueHeaders, defaultUserAgent, fillHeaderProfileGaps } from './transport-config.ts'
 import type { TransportConfig } from './transport-config.ts'
 
 // ---------------------------------------------------------------------------
@@ -263,9 +263,7 @@ export function buildH2RequestHeaders(
   if (config.headerProfile?.userAgent && headers['user-agent'] === undefined) {
     headers['user-agent'] = config.headerProfile.userAgent
   }
-  for (const [name, value] of Object.entries(config.headerProfile?.headers ?? {})) {
-    if (headers[name] === undefined) headers[name] = value
-  }
+  fillHeaderProfileGaps(headers, config.headerProfile)
   if (headers['user-agent'] === undefined) headers['user-agent'] = defaultUserAgent
   if (headers.accept === undefined) headers.accept = 'text/html, application/json;q=0.9, */*;q=0.1'
   if (headers['accept-encoding'] === undefined) headers['accept-encoding'] = 'gzip, deflate, br'

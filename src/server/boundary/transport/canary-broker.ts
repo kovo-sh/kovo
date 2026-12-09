@@ -381,6 +381,7 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
     })
     server.listen(port, host)
     await once(server, 'listening')
+    this.listenerErrors.attach(server, 'dns_tcp')
     server.unref()
     const addr = server.address()
     if (!addr || typeof addr === 'string') {
@@ -417,6 +418,7 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
 
     socket.bind(port, host)
     await once(socket, 'listening')
+    this.listenerErrors.attach(socket, 'dns_udp')
     socket.unref()
 
     const addr = socket.address()
@@ -447,7 +449,7 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
       const { host, advertiseHost: advertise } = canaryListenerHosts(options)
       const port = parsePort(options.port, 'KOVO_CANARY_PORT')
       const handler = options.httpHandler ?? this.callbackHandler(host)
-      const bound = await this.bindCanaryHttpServer(handler, host, port, advertise)
+      const bound = await this.bindCanaryHttpServer(handler, host, port, advertise, 'http')
       this.server = bound.server
       this.boundHost = bound.address
       this.boundPort = bound.port
@@ -524,6 +526,7 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
     const server = createHttpsServer({ cert: tls.cert, key: tls.key }, this.callbackHandler(profile.https.host))
     server.listen(profile.https.port, profile.https.host)
     await once(server, 'listening')
+    this.listenerErrors.attach(server, 'https')
     server.unref()
     const addr = server.address()
     if (!addr || typeof addr === 'string') {

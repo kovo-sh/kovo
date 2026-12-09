@@ -281,9 +281,21 @@ export function applyHeaderProfile(
 ): Record<string, string> {
   const merged = canonicalizeUniqueHeaders(headers, 'HTTP headers')
   if (config.headerProfile?.userAgent) merged['user-agent'] = config.headerProfile.userAgent
-  for (const [k, v] of Object.entries(config.headerProfile?.headers ?? {})) {
-    // Only fill gaps unless the profile explicitly overrides the caller's authorized header.
-    if (merged[k] === undefined) merged[k] = v
-  }
+  fillHeaderProfileGaps(merged, config.headerProfile)
   return merged
+}
+
+/**
+ * Fill gaps in lowercase-canonical `headers` from the profile's headers. Profile names keep their
+ * operator display case (`Accept`), so the gap test and the inserted key are both lowercased;
+ * otherwise `Accept` + a later default `accept` collide as duplicate case-insensitive headers.
+ */
+export function fillHeaderProfileGaps(
+  headers: Record<string, string>,
+  profile: HeaderProfile | undefined,
+): void {
+  for (const [name, value] of Object.entries(profile?.headers ?? {})) {
+    const lower = name.toLowerCase()
+    if (headers[lower] === undefined) headers[lower] = value
+  }
 }
