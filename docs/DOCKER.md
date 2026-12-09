@@ -14,6 +14,8 @@ docker compose up
 
 Then open the one-time `?bootstrap=<secret>` URL printed in the `kovo` logs (for example, `http://127.0.0.1:8000/?bootstrap=...`).
 
+To develop Kovo from source (Node, Docker, Playwright, and worker-image setup), see [DEVELOPMENT.md](DEVELOPMENT.md).
+
 To build `kovo` from your local checkout instead of pulling from GHCR:
 
 ```sh

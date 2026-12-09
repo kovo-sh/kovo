@@ -55,6 +55,7 @@ export type DynamicPremiseUnresolvedReason =
   | 'missing_actor_subject'
   | 'page_route_not_probe_route'
   | 'page_owner_response_not_page'
+  | 'page_route_exclusivity_unverified'
   | 'sibling_not_get'
   | 'member_sibling_not_403_or_2xx'
   | 'sibling_not_read_operation'
@@ -271,7 +272,7 @@ export function mergeDynamicWitnessExchanges(
 export function resolveLiveDynamicRolePremise(
   input: ResolveDynamicPremiseInput,
 ): DynamicPremiseOutcome {
-  const { probe, probeReq, allExchanges, witnesses, roleOf, probeRank, tenant } = input
+  const { probe, probeReq, witnesses, roleOf, probeRank, tenant } = input
   if (probeReq.isReadOperation) return unresolvedOutcome('probe_is_read_operation')
   if (!tenant) return unresolvedOutcome('missing_probe_tenant')
   if (!probe.actorPersona) return unresolvedOutcome('missing_probe_actor')
@@ -339,19 +340,11 @@ export function resolveLiveDynamicRolePremise(
       miss('page_owner_response_not_page')
       continue
     }
-    const sharedLayout =
-      probeReq.transport === 'next-action' &&
-      allExchanges.some(
-        ex =>
-          ex.exchangeId !== probe.exchangeId &&
-          decodeProtocolRequest({
-            origin: ex.origin,
-            method: ex.method,
-            path: ex.path,
-            ...(ex.requestHeaders ? { headers: ex.requestHeaders } : {}),
-          }).opId === probeReq.opId &&
-          !samePathAndQueryStr(ex.path, probe.path),
-      )
+    // Route exclusivity is a witness fact, never inferred from transport shape: absent/false => no premise.
+    if (w.routeExclusiveVerified !== true) {
+      miss('page_route_exclusivity_unverified')
+      continue
+    }
     const targetSubject = [...probeToks].find(
       t =>
         t.length >= 2 &&
@@ -370,7 +363,7 @@ export function resolveLiveDynamicRolePremise(
         ownerPageId: w.ownerExchange.exchangeId,
         memberDeniedPageId: w.memberExchange.exchangeId,
         memberAliveId: alive.exchangeId,
-        routeExclusiveVerified: w.routeExclusiveVerified ?? !sharedLayout,
+        routeExclusiveVerified: true,
         probeEffectRank,
         ...(targetSubject ? { targetSubject } : {}),
         actorSubject,

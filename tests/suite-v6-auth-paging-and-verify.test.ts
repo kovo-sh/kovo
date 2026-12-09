@@ -2975,7 +2975,7 @@ writeFileSync(process.env.KOVO_PROOF_RESULT_FILE!, JSON.stringify({
 
   test('late OOB callback is promoted by the durable subscription (fake clock)', async () => {
     let clock = 1_700_000_000_000
-    const broker = new CanaryBroker({ now: () => clock })
+    const broker = new CanaryBroker({ publicProfile: { allowlist: ['127.0.0.1'] }, now: () => clock })
     const runId = 'run-late-oob'
     const assignmentId = 'assignment-late-oob'
     try {

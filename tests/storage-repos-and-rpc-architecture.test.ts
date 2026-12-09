@@ -498,7 +498,7 @@ describe('storage primitives', () => {
 
     test('OobRelay subscribes, records, promotes late and reports status through the repo', () => {
       let now = 1_000_000
-      const relay = new OobRelay({ directory: tempDir('oob-relay'), now: () => now, immediateMs: 0 })
+      const relay = new OobRelay({ allowlist: ['*'], directory: tempDir('oob-relay'), now: () => now, immediateMs: 0 })
       try {
         const runId = randomUUID()
         const token = canaryToken()

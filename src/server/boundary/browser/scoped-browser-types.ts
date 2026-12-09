@@ -174,11 +174,22 @@ export interface BrowserXhrRecord {
   bodyPreview?: string
 }
 
+/**
+ * Raw `message` handler source (`Function.prototype.toString`) as advisory evidence for the reader. The preview is
+ * bounded by a registered ceiling; `sourceChars` is the full source length and `previewTruncated` marks a clip.
+ */
+export interface BrowserPostMessageHandlerPreview {
+  preview: string
+  sourceChars: number
+  previewTruncated: boolean
+}
+
 export interface BrowserPostMessageSummary {
   count: number
   hasOnMessage: boolean
-  handlers: Array<{ preview: string; checksOrigin: boolean }>
+  handlers: BrowserPostMessageHandlerPreview[]
   observedEvents: number
+  /** True only when the untrusted-origin canary message produced an observed effect (canary newly in DOM / sink). */
   canaryHandledWithoutOriginCheck: boolean
 }
 

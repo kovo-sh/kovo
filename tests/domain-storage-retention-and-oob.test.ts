@@ -831,7 +831,7 @@ describe('async public OOB relay (formerly v6-oob)', () => {
   describe('v6 OOB: two-stage async correlation', () => {
     test('immediate hit promotes during the short 3 s check', async () => {
       const clock = new FakeClock()
-      const relay = new OobRelay({ directory: tempDir(), now: clock.now })
+      const relay = new OobRelay({ allowlist: ['*'], directory: tempDir(), now: clock.now })
       try {
         relay.registerCanary({ token: tokenA, canaryId: 'canary-1', runId: 'run-1', assignmentId: 'assign-1' })
         const recorded = relay.recordCallback({
@@ -866,7 +866,7 @@ describe('async public OOB relay (formerly v6-oob)', () => {
 
     test('late callback is promoted after 15 s via pending_oob (fake clock)', async () => {
       const clock = new FakeClock()
-      const relay = new OobRelay({ directory: tempDir(), now: clock.now })
+      const relay = new OobRelay({ allowlist: ['*'], directory: tempDir(), now: clock.now })
       try {
         relay.registerCanary({ token: tokenA, canaryId: 'canary-1', runId: 'run-1', assignmentId: 'assign-1' })
 
@@ -912,7 +912,7 @@ describe('async public OOB relay (formerly v6-oob)', () => {
     test('restart resumes the durable subscription from disk', async () => {
       const clock = new FakeClock()
       const dir = tempDir()
-      const first = new OobRelay({ directory: dir, now: clock.now })
+      const first = new OobRelay({ allowlist: ['*'], directory: dir, now: clock.now })
       first.registerCanary({ token: tokenA, canaryId: 'canary-1', runId: 'run-1', assignmentId: 'assign-1' })
       const immediate = await first.correlate(binding(), { immediateMs: 0 })
       assert.equal(immediate.stage, 'pending')
@@ -920,7 +920,7 @@ describe('async public OOB relay (formerly v6-oob)', () => {
       first.close()
 
       // Simulate a process restart: a brand-new relay opens the same directory.
-      const second = new OobRelay({ directory: dir, now: clock.now })
+      const second = new OobRelay({ allowlist: ['*'], directory: dir, now: clock.now })
       try {
         const resumed = second.pending('run-1')
         assert.equal(resumed.length, 1)
@@ -946,7 +946,7 @@ describe('async public OOB relay (formerly v6-oob)', () => {
 
     test('duplicate callback delivery is counted once (idempotent callback id)', () => {
       const clock = new FakeClock()
-      const relay = new OobRelay({ now: clock.now })
+      const relay = new OobRelay({ allowlist: ['*'], now: clock.now })
       try {
         relay.registerCanary({ token: tokenA, canaryId: 'canary-1', runId: 'run-1' })
         const input = {
@@ -970,7 +970,7 @@ describe('async public OOB relay (formerly v6-oob)', () => {
     })
 
     test('awaitAny resolves an already-delivered callback', async () => {
-      const relay = new OobRelay()
+      const relay = new OobRelay({ allowlist: ['*'] })
       try {
         relay.registerCanary({ token: tokenA, canaryId: 'canary-1', runId: 'run-1' })
         relay.recordCallback({ token: tokenA, artifact: 'ex-1', sourceIp: '198.51.100.3' })
@@ -989,7 +989,7 @@ describe('async public OOB relay (formerly v6-oob)', () => {
 
   describe('v6 OOB: correlation integrity', () => {
     test('mismatched token is rejected and logged as oob_rejected', () => {
-      const relay = new OobRelay()
+      const relay = new OobRelay({ allowlist: ['*'] })
       try {
         relay.registerCanary({ token: tokenA, canaryId: 'canary-1', runId: 'run-1' })
         const result = relay.recordCallback({
@@ -1012,7 +1012,7 @@ describe('async public OOB relay (formerly v6-oob)', () => {
 
     test('callback from a non-allowlisted source is rejected', () => {
       const clock = new FakeClock()
-      const relay = new OobRelay({ now: clock.now })
+      const relay = new OobRelay({ allowlist: ['*'], now: clock.now })
       try {
         relay.registerCanary({ token: tokenA, canaryId: 'canary-1', runId: 'run-1' })
         relay.subscribe({ ...binding(), allowlist: ['198.51.100.0/24'] })
@@ -1037,7 +1037,7 @@ describe('async public OOB relay (formerly v6-oob)', () => {
     })
 
     test('callback must carry the causal artifact bound to the subscription', () => {
-      const relay = new OobRelay()
+      const relay = new OobRelay({ allowlist: ['*'] })
       try {
         relay.registerCanary({ token: tokenA, canaryId: 'canary-1', runId: 'run-1' })
         relay.subscribe({ ...binding(), artifact: 'ex-proof-1' })
@@ -1063,7 +1063,7 @@ describe('async public OOB relay (formerly v6-oob)', () => {
 
   describe('v6 OOB: relay profiles', () => {
     test('loopback mode is the default and never opens public listeners', async () => {
-      const broker = new CanaryBroker()
+      const broker = new CanaryBroker({ publicProfile: { allowlist: ['*'] } })
       try {
         assert.equal(broker.relayProfile().mode, 'loopback')
         assert.equal(broker.relayProfile().publicEnabled, false)
@@ -1096,7 +1096,7 @@ describe('async public OOB relay (formerly v6-oob)', () => {
 
     test('public profile refuses to activate without explicit operator config', async () => {
       const env = withEnv({ KOVO_OOB_PUBLIC: undefined })
-      const broker = new CanaryBroker()
+      const broker = new CanaryBroker({ publicProfile: { allowlist: ['*'] } })
       try {
         const defaults = resolveOobRelayProfile({}, {})
         assert.equal(defaults.mode, 'loopback')
@@ -1134,7 +1134,7 @@ describe('async public OOB relay (formerly v6-oob)', () => {
     })
 
     test('setting a public base URL does not auto-open public listeners', async () => {
-      const broker = new CanaryBroker()
+      const broker = new CanaryBroker({ publicProfile: { allowlist: ['*'] } })
       try {
         const info = await broker.startListener({ host: '127.0.0.1', port: 0, publicBaseUrl: 'https://oob.example' })
         assert.equal(info.publicProfileActive, false)
@@ -1148,7 +1148,7 @@ describe('async public OOB relay (formerly v6-oob)', () => {
 
     test('explicit operator config activates the public profile and serves the ACME hook', async () => {
       const acmeCalls: string[] = []
-      const broker = new CanaryBroker()
+      const broker = new CanaryBroker({ publicProfile: { allowlist: ['*'] } })
       try {
         const info = await broker.startPublicProfile({ https: false, dnsTcp: false }, {
           enabled: true,
@@ -1248,7 +1248,7 @@ describe('async public OOB relay (formerly v6-oob)', () => {
         },
       }
 
-      const relay = new OobRelay({
+      const relay = new OobRelay({ allowlist: ['*'],
         profile: { enabled: true, publicBaseUrl: 'https://oob.example', dns: { domain: 'oob.example', provider } },
       })
       try {
@@ -1261,7 +1261,7 @@ describe('async public OOB relay (formerly v6-oob)', () => {
         relay.close()
       }
 
-      const broker = new CanaryBroker({ dnsDomain: 'oob.example' })
+      const broker = new CanaryBroker({ publicProfile: { allowlist: ['*'] }, dnsDomain: 'oob.example' })
       try {
         const info = await broker.startListener({
           host: '127.0.0.1',
