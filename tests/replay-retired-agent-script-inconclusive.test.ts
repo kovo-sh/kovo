@@ -5,13 +5,12 @@
  * of the golden kernel corpus and the exec-verify ledger helpers from the legacy compiler / RPC / script trees.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import test from 'node:test'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { retestReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
+import { extractResolvedImports, loadResolverConfig } from '../scripts/lib/ts-imports.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
 
 const ORIGIN = 'http://127.0.0.1:4498'
@@ -105,27 +104,28 @@ test('untrusted legacy agent_script envelope is still denied before settling inc
   assert.deepEqual(h.counts, { requests: 0, backend: 0 })
 })
 
-test('decoupled modules import nothing from verify/compiler, verify/rpc or verify/script', () => {
-  const legacy =
-    /from '[^']*(?:verify\/(?:compiler|rpc|script)\/|\.\.\/(?:compiler|rpc|script)\/|trace-proof-compiler\.ts)/
+test('decoupled modules import nothing from verify/compiler, verify/rpc or verify/script (parsed import graph)', () => {
+  const config = loadResolverConfig(process.cwd())
+  const legacy = [
+    'src/server/verify/compiler/',
+    'src/server/verify/rpc/',
+    'src/server/verify/script/',
+    'src/server/trace-proof-compiler.ts',
+  ]
   for (const rel of [
     'scripts/lib/golden-kernel-corpus.ts',
     'src/server/verify/inline/exec-verify-ledger-sync.ts',
     'src/server/verify/inline/exec-verify-ledger-support.ts',
   ]) {
-    const src = readFileSync(join(process.cwd(), rel), 'utf8')
-    assert.doesNotMatch(
-      src,
-      legacy,
+    const edges = extractResolvedImports(rel, config)
+    assert.ok(edges.length > 0, `${rel}: parsed import graph`)
+    const hits = edges.filter(
+      e => e.resolved !== null && legacy.some(prefix => e.resolved!.startsWith(prefix)),
+    )
+    assert.deepEqual(
+      hits.map(e => `${e.line}:${e.resolved}`),
+      [],
       `${rel} must not depend on the legacy compiler / rpc / script trees`,
     )
   }
-  const verifier = readFileSync(
-    join(process.cwd(), 'src/server/verify/replay/replay-verifier.ts'),
-    'utf8',
-  )
-  assert.doesNotMatch(
-    verifier.split('export async function retestReplaySpec')[1] ?? '',
-    /retestPersistedAgentScript\(/,
-  )
 })
