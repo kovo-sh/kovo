@@ -6,8 +6,7 @@
     "maxFileBytes": 45056
   },
   "totals": {
-    "manifestFiles": 108,
-    "totalBytes": 2939663,
+    "totalBytes": 2942744,
     "overMaxFileBytes": 11,
     "over160CharLines": 473,
     "is2xxCopies": 0,
@@ -211,9 +210,9 @@
       "deniedStatusCopies": 0
     },
     "src/server/kernel/oracles/compute-expr.ts": {
-      "bytes": 21970,
+      "bytes": 25051,
       "longLines": 0,
-      "maxLineLength": 113,
+      "maxLineLength": 124,
       "is2xxCopies": 0,
       "deniedStatusCopies": 0
     },
