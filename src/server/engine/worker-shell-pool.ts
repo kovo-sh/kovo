@@ -11,7 +11,11 @@
  *
  * A backend session that cannot `shell_exec` fails the open (fail closed; never a silent no-shell lease).
  */
-import type { ShellExecRequest, ShellExecResult, WorkerSessionOptions } from '../runtime/sandbox/worker-backend.ts'
+import type {
+  ShellExecRequest,
+  ShellExecResult,
+  WorkerSessionOptions,
+} from '../runtime/sandbox/worker-backend.ts'
 
 /** The `shell_exec`-capable worker session a lease hands out. */
 export interface WorkerShellSession {
@@ -71,17 +75,26 @@ export function createWorkerShellPool(options: WorkerShellPoolOptions): WorkerSh
 
   const dispose = (session: Pick<WorkerShellSession, 'close'>): Promise<void> =>
     session.close().catch((error: unknown) => options.onCloseFailed(error))
-  const open = async (signal: AbortSignal, mounts?: WorkerShellMounts): Promise<WorkerShellSession> => {
+  const open = async (
+    signal: AbortSignal,
+    mounts?: WorkerShellMounts,
+  ): Promise<WorkerShellSession> => {
     const slot = created++
-    const session = await options.backend.openSession(`${options.assignmentId}-shell-${slot}`, signal, {
-      runId: options.runId,
-      ...(options.reposDir ? { reposDir: options.reposDir } : {}),
-      ...(mounts ? { scratchDir: mounts.scratchDir, sharedDir: mounts.sharedDir } : {}),
-    })
+    const session = await options.backend.openSession(
+      `${options.assignmentId}-shell-${slot}`,
+      signal,
+      {
+        runId: options.runId,
+        ...(options.reposDir ? { reposDir: options.reposDir } : {}),
+        ...(mounts ? { scratchDir: mounts.scratchDir, sharedDir: mounts.sharedDir } : {}),
+      },
+    )
     const shellExec = session.shellExec?.bind(session)
     if (!shellExec || signal.aborted) {
       await dispose(session)
-      throw new Error(shellExec ? 'Worker shell open aborted.' : 'Worker session cannot shell_exec.')
+      throw new Error(
+        shellExec ? 'Worker shell open aborted.' : 'Worker session cannot shell_exec.',
+      )
     }
     return { shellExec, close: () => session.close() }
   }
@@ -153,7 +166,13 @@ export function createWorkerShellPool(options: WorkerShellPoolOptions): WorkerSh
       const handed = await waitForSession(signal)
       return handed ? sharedLease(handed) : pool.acquire(signal)
     },
-    stats: () => ({ live, idle: idle.length, waiting: waiters.length, created, dedicated: dedicated.size }),
+    stats: () => ({
+      live,
+      idle: idle.length,
+      waiting: waiters.length,
+      created,
+      dedicated: dedicated.size,
+    }),
     async close() {
       closed = true
       closing.abort(new Error('Worker shell pool is closed.'))

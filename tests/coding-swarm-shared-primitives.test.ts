@@ -525,16 +525,16 @@ describe('codingSwarmEngine: floor + agentic scoring', () => {
     const canonical = { confirmed: true, round: 2, receiptId: 'run:ex-1+ex-2' } as const
     const aliasKernel = (floorConfirms: boolean): MinimalSwarmRuntime['kernel'] =>
       testKernelPort({
-      prove: async input => {
-        const isFloor = input.hypothesis.startsWith('persona differential')
-        if (isFloor && !floorConfirms)
-          return { confirmed: false, oracle: input.oracle, reasonCode: 'insufficient_evidence' }
-        const receiptId = `run:${[...input.evidenceRefs].sort().join('+')}`
-        return { confirmed: true, oracle: input.oracle, reasonCode: 'confirmed', receiptId }
-      },
-      runProofScript: async ({ oracle }) => ({ ...canonical, oracle }),
-      listOracles: () => ['bola'],
-    })
+        prove: async input => {
+          const isFloor = input.hypothesis.startsWith('persona differential')
+          if (isFloor && !floorConfirms)
+            return { confirmed: false, oracle: input.oracle, reasonCode: 'insufficient_evidence' }
+          const receiptId = `run:${[...input.evidenceRefs].sort().join('+')}`
+          return { confirmed: true, oracle: input.oracle, reasonCode: 'confirmed', receiptId }
+        },
+        runProofScript: async ({ oracle }) => ({ ...canonical, oracle }),
+        listOracles: () => ['bola'],
+      })
     for (const floorConfirms of [true, false]) {
       const llm = scriptedLlm(c =>
         c.turn === 0
