@@ -1830,12 +1830,10 @@ test('path parity [verifyReceipt]: verifies all manifest receipt classes offline
         latencyMs: evt.latencyMs,
         receivedAtMs: baseTs + evt.receivedAtOffsetMs,
         ...(evt.injectedAtOffsetMs !== undefined ? { injectedAtMs: baseTs + evt.injectedAtOffsetMs } : {}),
-      }
-      return {
-        ...baseEvt,
-        callbackSignature: signOobCallback(baseEvt, SIGNING_KEY),
+        // SL2-02: the K4 boundary tier is HMAC-covered, so it must be present before signing.
         ...(evt.custodyBoundary ? { custodyBoundary: evt.custodyBoundary } : {}),
       }
+      return { ...baseEvt, callbackSignature: signOobCallback(baseEvt, SIGNING_KEY) }
     })
 
     const browserTraces: ReceiptBrowserTrace[] = (pr.browserTraces ?? []).map(tr => ({

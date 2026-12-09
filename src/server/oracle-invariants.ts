@@ -9,6 +9,7 @@
 
 import { compileSafeClaimRegex, MAX_CLAIM_REGEX_HAYSTACK, runUntrustedRegex } from './safe-regex.ts'
 import { isHttp2xx, isHttpAuthDenied } from './kernel/fact-graph/predicates.ts'
+import { isReadOnlyGraphqlPayload } from './protocol/graphql-document-ops.ts'
 import { foldStatus, outcomeIsDeniedOrNotFound, outcomeIsMalformedRefusal, outcomeIsOk, outcomeIsRefusalControl } from './kernel/support/typed-outcome.ts'
 import {
   DEFAULT_ORACLE_SPEC_REGISTRY,
@@ -570,31 +571,21 @@ export function isReadMethod(method: string | null | undefined): boolean {
 }
 
 /**
- * A POST that carries only a read-only GraphQL *query* does not mutate the target. GraphQL clients
- * send queries over POST, so the verb alone cannot classify the exchange as state-changing; doing so
- * would demand a persisted readback that a read can never produce. Only an explicit `query`
- * operation (or the shorthand selection-set form `{ ... }`) counts, and an opaque/absent body is
- * never assumed read-only. Documents containing `mutation`/`subscription` stay mutating.
+ * A POST carrying only read-only GraphQL (`query`/shorthand operations, batched or raw-document) does not mutate the
+ * target, so it never demands a persisted readback. Classified by the boundary-shared token parser (SL2-04 SL2-04).
  */
-export function isReadOnlyGraphqlRequest(step: Pick<ImpactStep, 'method' | 'requestJson'>): boolean {
-  if ((step.method ?? '').toUpperCase() !== 'POST') return false
-  const body = step.requestJson
-  if (!body || typeof body !== 'object' || Array.isArray(body)) return false
-  const query = (body as { query?: unknown }).query
-  if (typeof query !== 'string') return false
-  const text = query.trim()
-  if (text.length === 0 || text.length > 16_384) return false
-  if (!/^(?:query\b|\{)/.test(text)) return false
-  return !/\b(?:mutation|subscription)\b/.test(text)
+export function isReadOnlyGraphqlRequest(step: GraphqlStepView): boolean {
+  return (step.method ?? '').toUpperCase() === 'POST' && isReadOnlyGraphqlPayload(step.requestJson ?? step.requestBody)
 }
+type GraphqlStepView = Pick<ImpactStep, 'method' | 'requestJson' | 'requestBody'>
 
 /** True when this step changes target state (method mutates and it is not a read-only GraphQL query). */
-export function stepMutatesState(step: Pick<ImpactStep, 'method' | 'requestJson'>): boolean {
+export function stepMutatesState(step: GraphqlStepView): boolean {
   return isMutatingMethod(step.method) && !isReadOnlyGraphqlRequest(step)
 }
 
 /** True when this step reads target state (an explicit read verb or a read-only GraphQL query). */
-export function stepReadsState(step: Pick<ImpactStep, 'method' | 'requestJson'>): boolean {
+export function stepReadsState(step: GraphqlStepView): boolean {
   return isReadMethod(step.method) || isReadOnlyGraphqlRequest(step)
 }
 
@@ -997,7 +988,7 @@ interface PersistenceProof {
   controlDelta: StateDelta | null
 }
 
-function isDeleteStep(step: Pick<ImpactStep, 'method' | 'requestJson'>): boolean { return isMutatingMethod(step.method) && (step.method ?? '').toUpperCase() === 'DELETE' && !isReadOnlyGraphqlRequest(step) }
+function isDeleteStep(step: GraphqlStepView): boolean { return isMutatingMethod(step.method) && (step.method ?? '').toUpperCase() === 'DELETE' && !isReadOnlyGraphqlRequest(step) }
 
 function findPersistence(steps: readonly ImpactStep[], probe: ImpactStep): PersistenceProof {
   const reads = steps.filter(step => isReadMethod(step.method) && step.json !== undefined && step.json !== null)

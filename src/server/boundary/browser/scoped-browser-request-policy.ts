@@ -4,6 +4,10 @@ import type { Grant } from '../transport/broker.ts'
 import type { WireTapDeps } from './wire-tap.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { evaluateBrowserScopeRequest } from '../../core/scope/policy.ts'
+import {
+  graphqlMutationRootFields,
+  isReadOnlyGraphqlPayload,
+} from '../../protocol/graphql-document-ops.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type {
   AssetOriginScope,
@@ -204,23 +208,6 @@ export function isAssetOriginAllowed(origin: string, scope: AssetOriginScope | u
   return false
 }
 
-/** Strip GraphQL string/comment literals so operation keywords can be classified safely. */
-function stripGraphqlLiterals(doc: string): string {
-  return doc
-    .replace(/"""[\s\S]*?"""/g, '""')
-    .replace(/"(?:[^"\\]|\\.)*"/g, '""')
-    .replace(/#[^\n\r]*/g, '')
-}
-
-function isReadOnlyGraphqlDocument(doc: string): boolean {
-  if (!doc.trim()) return false
-  const stripped = stripGraphqlLiterals(doc)
-  // A mutation/subscription operation anywhere makes the document state-changing.
-  if (/\b(?:mutation|subscription)\s*(?:[A-Za-z_][A-Za-z0-9_]*\s*)?(?:\(|\{)/.test(stripped))
-    return false
-  return /^\s*(?:query\b|\{)/.test(stripped) || /^\s*fragment\b/.test(stripped)
-}
-
 const readOnlyRpcSegmentRe =
   /^(?:get|list|search|query|read|describe|introspect|fetch|lookup|find|count|view|status|health)/i
 const mutatingRpcSegments = new Set([
@@ -247,35 +234,9 @@ const mutatingRpcSegments = new Set([
   'grant',
 ])
 
-/**
- * True when a POST body is a read-only GraphQL operation (`query`/anonymous selection set) —
- * introspection-disabled targets still expose observed operations this way.
- */
+/** Read-only GraphQL body via the token parser shared with the oracle plane (`isReadOnlyGraphqlPayload`). */
 export function isReadOnlyGraphqlOperation(body: string | null | undefined): boolean {
-  if (!body || !body.trim()) return false
-  try {
-    const parsed = JSON.parse(body) as unknown
-    const checkOp = (op: unknown): boolean => {
-      if (!op || typeof op !== 'object') return false
-      const record = op as Record<string, unknown>
-      if (record.mutation !== undefined || record.subscription !== undefined) return false
-      if (typeof record.query !== 'string') return false
-      if (record.operationName !== undefined && typeof record.operationName !== 'string')
-        return false
-      if (
-        record.variables !== undefined &&
-        (typeof record.variables !== 'object' || Array.isArray(record.variables))
-      )
-        return false
-      return isReadOnlyGraphqlDocument(record.query)
-    }
-    if (Array.isArray(parsed))
-      return parsed.length > 0 && parsed.length <= 10 && parsed.every(checkOp)
-    return checkOp(parsed)
-  } catch {
-    // Raw GraphQL document body.
-    return isReadOnlyGraphqlDocument(body)
-  }
+  return typeof body === 'string' && isReadOnlyGraphqlPayload(body)
 }
 
 /** One JSON-RPC envelope names a read-only method and carries no mutating verb. */
@@ -363,10 +324,8 @@ function bodyOperationNames(body: string | null | undefined): string[] {
       if (typeof value === 'string') names.push(value)
     }
     if (typeof record.query === 'string') {
-      const root = /\bmutation\b[^{]*\{\s*([A-Za-z_][A-Za-z0-9_]*)/.exec(
-        stripGraphqlLiterals(record.query),
-      )
-      if (root?.[1]) names.push(root[1])
+      // Unparseable documents expose their whole text to the destructive predicate (fail closed).
+      names.push(...(graphqlMutationRootFields(record.query) ?? [record.query]))
     }
   }
   return names

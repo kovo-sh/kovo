@@ -5,8 +5,7 @@
  * for batches; full hash for persisted queries; root fragment spreads resolved), and classifies the
  * classic `200 + errors[]` response so an authorization denial is never counted as a succeeding read.
  *
- * Defensive QA framing only. Pure, synchronous, zero I/O, zero dependencies; a bounded hand-rolled
- * tokenizer (no GraphQL library) and static regex literals only (WS-20).
+ * Pure, synchronous, zero I/O; a bounded hand-rolled tokenizer (no GraphQL library), static regex literals only (WS-20).
  */
 import type { ArgSlot, CodecRequestMatch, CodecResponseDecode, ProtocolRequestView, ProtocolResponseView, SemanticOutcome } from '../operation-ir.ts'
 import { classifyErrorCode, classifyErrorObject, headerCI, isRecord, isSubstantive, outcomeFromHttpStatus, parseJsonLoose } from './rest.ts'
@@ -22,7 +21,7 @@ export interface GraphqlSlotInfo {
   readonly persistedHash: string | null
   readonly canonicalSignature: string
   readonly operationName: string | null
-  /** True when the tokenizer hit `MAX_QUERY_CHARS`/`MAX_TOKENS` or fragment expansion hit `MAX_FRAG_DEPTH`/cycle (fail-closed). */
+  /** Tokenizer hit `MAX_QUERY_CHARS`/`MAX_TOKENS` or fragment expansion hit `MAX_FRAG_DEPTH`/cycle (fail-closed). */
   readonly truncated: boolean
 }
 interface GqlOperation { readonly type: GqlOpType; readonly name?: string; readonly rootFields: string[]; readonly rootSelections: GraphqlSlotSelection[]; readonly truncated: boolean }
@@ -89,7 +88,7 @@ function skipDirectives(t: readonly string[], j: number): number {
   return j
 }
 
-/** Root selection-set fields (aliases map `responseKey -> field`; inline fragments flattened; spreads recorded as `...Name` for fragment resolution). */
+/** Root selection-set fields (alias `responseKey -> field`; inline fragments flattened; spreads kept as `...Name`). */
 function readSelection(t: readonly string[], start: number): { selections: GraphqlSlotSelection[]; next: number } {
   const selections: GraphqlSlotSelection[] = []
   let j = start + 1
@@ -116,7 +115,7 @@ function readSelection(t: readonly string[], start: number): { selections: Graph
   return { selections, next: j + 1 }
 }
 
-/** Cycle-safe, depth- and visit-bounded (`n <= MAX_TOKENS`, diamond-DAG safe) root fragment spread resolution; sets `state.truncated` on overflow/cycle. */
+/** Cycle-safe, depth/visit-bounded (`n <= MAX_TOKENS`) root fragment spread resolution; `state.truncated` on overflow/cycle. */
 function resolveFragmentSpreads(
   raw: readonly GraphqlSlotSelection[], fragments: ReadonlyMap<string, readonly GraphqlSlotSelection[]>, state: { truncated: boolean; n: number },
   seen: ReadonlySet<string> = new Set(), depth = 0,
@@ -208,7 +207,7 @@ function selectOperation(env: GqlEnvelope): { op: GqlOperation | null; multiOp: 
   if (env.query === undefined) return { op: null, multiOp: false, truncated: false }
   const { ops, truncated } = parseOperations(env.query)
   if (ops.length === 0) {
-    // If padding truncated the query before any operation token, keep a synthetic truncated slot so GraphQL paths fail closed instead of dropping to REST.
+    // Padding-truncated before any op token: keep a synthetic truncated slot so GraphQL paths fail closed (never REST).
     return truncated
       ? { op: { type: 'mutation', rootFields: [], rootSelections: [], truncated: true }, multiOp: false, truncated: true }
       : { op: null, multiOp: false, truncated: false }
@@ -220,7 +219,7 @@ function selectOperation(env: GqlEnvelope): { op: GqlOperation | null; multiOp: 
     }
     return { op: matched, multiOp: ops.length > 1, truncated: truncated || matched.truncated }
   }
-  // A multi-operation document without `operationName` is a spec error: never assume the first op executed.
+  // A multi-op document without `operationName` is a spec error: never assume the first op ran.
   if (ops.length > 1) return { op: { type: 'mutation', rootFields: [], rootSelections: [], truncated: true }, multiOp: true, truncated: true }
   const op = ops[0]!
   return { op, multiOp: false, truncated: truncated || op.truncated }
@@ -255,7 +254,7 @@ function parseGraphqlRequestView(req: ProtocolRequestView): ParsedGqlRequest | n
   else raws = typeof req.query.query === 'string' || typeof req.query.extensions === 'string' ? [req.query] : []
   const envs = raws.map(envelopeOf)
   if (envs.length === 0 || envs.some(e => e === null)) return null
-  // Oversized batches (> MAX_BATCH) are never silently sliced as if complete: every slot fails closed.
+  // Oversized batches (> MAX_BATCH) are never sliced as if complete: every slot fails closed.
   const overflow = Array.isArray(bodyJson) && bodyJson.length > MAX_BATCH
   const pairs = (envs as GqlEnvelope[]).map(env => { const s = selectOperation(env); return { env, ...s, truncated: s.truncated || overflow } })
   if (pairs.some(p => p.op === null && (p.env.persistedHash === undefined || !gqlPath))) return null
@@ -263,7 +262,7 @@ function parseGraphqlRequestView(req: ProtocolRequestView): ParsedGqlRequest | n
   return { isBatch: Array.isArray(bodyJson), pairs, overflow }
 }
 
-/** Per-slot GraphQL inspection for confirmation-kernel binding (per-slot query/hash signature + resolved root fields). */
+/** Per-slot GraphQL inspection for kernel binding (query/hash signature + resolved root fields). */
 export function inspectGraphqlRequestView(req: ProtocolRequestView): GraphqlSlotInfo[] | null {
   const parsed = parseGraphqlRequestView(req)
   if (!parsed) return null
@@ -312,7 +311,7 @@ export function graphqlOverlapSets(slots: readonly GraphqlSlotInfo[], resJson: u
   return { typed, anyField, persisted }
 }
 
-/** True iff every target GraphQL slot/root-field carries a typed denial error bound to that field (`path[0]`, or pathless ONLY when it is the sole root field). */
+/** True iff every target slot/root field carries a typed denial bound to it (`path[0]`, or pathless ONLY for a sole root field). */
 export function graphqlResponseHasTypedTargetDenial(
   slots: readonly GraphqlSlotInfo[] | null,
   ctrlResJson: unknown,
@@ -376,7 +375,7 @@ export function decodeGraphqlRequest(req: ProtocolRequestView): CodecRequestMatc
   })
   // Overflow is never a read (tail may hide a write; cf. jsonrpc-ws), slots fail closed via `truncated`; hashed reads need GET + sha256.
   const isReadOperation = !overflow && pairs.every(p => (p.op ? p.op.type === 'query' : req.method === 'GET' && SHA256_RE.test(p.env.persistedHash ?? '')))
-  // Position-preserving batch opId so slot swaps (`[getRecord, preview]` vs `[preview, getRecord]`) never collide.
+  // Position-preserving batch opId so slot swaps (`[a, b]` vs `[b, a]`) never collide.
   const opId = isBatch ? `gql:batch:[${subOperations.join('|')}]${overflow ? ':overflow' : ''}` : subOperations[0]!
   return { opId, isReadOperation, ...(isBatch ? { isBatch: true, subOperations } : {}), args, argSlots }
 }
@@ -398,7 +397,7 @@ function decodeOne(result: unknown, status: number): OneDecode {
     if (!hit) continue
     if (hit.reason === 'message') {
       const root = isRecord(err) && Array.isArray(err.path) && typeof err.path[0] === 'string' ? err.path[0] : undefined
-      // Only dismiss a message-only denial when it explicitly names a root field whose data IS substantive; pathless denials fail closed.
+      // Dismiss a message-only denial only when it names a root field with substantive data; pathless denials fail closed.
       const targetEmpty = data === undefined || (root !== undefined ? !isSubstantive(data[root]) : true)
       if (!targetEmpty) continue
     }
@@ -419,7 +418,7 @@ export function decodeGraphqlResponse(res: ProtocolResponseView): CodecResponseD
   const results = Array.isArray(res.json) ? res.json.slice(0, MAX_BATCH) : [res.json]
   const decoded = results.map(r => decodeOne(r, res.status))
   const payload = Array.isArray(res.json) ? decoded.map(d => d.data ?? null) : decoded[0]?.data
-  // An oversized batch response floors at `error` (never `ok`) since the tail went unclassified.
+  // An oversized batch response floors at `error` (never `ok`): the tail went unclassified.
   if (results.length < (Array.isArray(res.json) ? res.json.length : 1)) decoded.push({ outcome: 'error', reason: 'batch_overflow', substantive: false })
   const outcome = worstOutcome(decoded.map(d => d.outcome))
   const reason = decoded.find(d => d.outcome === outcome)?.reason
@@ -616,17 +615,15 @@ function itemHasDirectId(nodes: readonly GqlSelNode[], wrap: number): boolean {
 const sigTree = (ns: readonly GqlSelNode[]): string => ns.map(n =>
   `${n.out === n.f ? n.f : `${n.out}:${n.f}`}${[...n.dirs].sort().join('')}${n.ch.length ? `{${sigTree(n.ch)}}` : ''}`).sort().join(',')
 
-/** Fail-closed GraphQL operation selection signature, unconditional direct-`id` check, and path-keyed inline arg extraction. */
-export function parseGraphqlOperationSelection(
-  query: string, opName?: string, rawVars?: Readonly<Record<string, unknown>>,
-): { sig: string; hasDirectId: boolean; inlineArgs: Record<string, unknown> } | null {
+/** Fail-closed token-level parse of top-level definitions; shorthand `{...}` is a `query`. */
+export function parseGraphqlDocument(query: string) {
   const { t, trunc } = lexGqlValue(query); if (trunc) return null
   const frags = new Map<string, { onType: string; nodes: GqlSelNode[] }>()
-  const ops: Array<{ name?: string; varAt?: number; nodes: GqlSelNode[] }> = []
+  const ops: Array<{ kind: GqlOpType; name?: string; varAt?: number; nodes: GqlSelNode[] }> = []
   let i = 0
   while (i < t.length) {
     const tk = t[i]!
-    if (isP(tk, '{')) { const s = parseSelSet(t, i, 0); if (!s) return null; ops.push({ nodes: s[0] }); i = s[1]; continue }
+    if (isP(tk, '{')) { const s = parseSelSet(t, i, 0); if (!s) return null; ops.push({ kind: 'query', nodes: s[0] }); i = s[1]; continue }
     if (tk.k === 'n' && tk.v === 'fragment' && t[i + 1]?.k === 'n') {
       const fn = t[i + 1]!.v; i += 2
       if (!(t[i]?.k === 'n' && t[i]!.v === 'on' && t[i + 1]?.k === 'n')) return null
@@ -634,15 +631,24 @@ export function parseGraphqlOperationSelection(
       if (!isP(t[i], '{')) return null
       const s = parseSelSet(t, i, 0); if (!s) return null; frags.set(fn, { onType, nodes: s[0] }); i = s[1]; continue
     }
-    if (tk.k === 'n' && (tk.v === 'query' || tk.v === 'mutation' || tk.v === 'subscription')) {
-      i += 1; const name = t[i]?.k === 'n' ? t[i++]!.v : undefined
+    if (tk.k === 'n' && OP_KEYWORDS.has(tk.v)) {
+      const kind = tk.v as GqlOpType; i += 1; const name = t[i]?.k === 'n' ? t[i++]!.v : undefined
       const varAt = isP(t[i], '(') ? i : undefined; if (varAt !== undefined) i = skipParens(t, i)
       if (!isP(t[i], '{')) return null
       const s = parseSelSet(t, i, 0); if (!s) return null
-      ops.push({ ...(name ? { name } : {}), ...(varAt !== undefined ? { varAt } : {}), nodes: s[0] }); i = s[1]; continue
+      ops.push({ kind, ...(name ? { name } : {}), ...(varAt !== undefined ? { varAt } : {}), nodes: s[0] }); i = s[1]; continue
     }
     return null
   }
+  return { t, frags, ops }
+}
+
+/** Fail-closed GraphQL operation selection signature, unconditional direct-`id` check, and path-keyed inline arg extraction. */
+export function parseGraphqlOperationSelection(
+  query: string, opName?: string, rawVars?: Readonly<Record<string, unknown>>,
+): { sig: string; hasDirectId: boolean; inlineArgs: Record<string, unknown> } | null {
+  const doc = parseGraphqlDocument(query); if (!doc) return null
+  const { t, frags, ops } = doc
   const ch = opName ? ops.find(o => o.name === opName) : (ops.length === 1 ? ops[0] : undefined)
   if (!ch?.nodes.length) return null
   const res = resolveTree(ch.nodes, frags, new Set(), 0); if (!res?.length) return null

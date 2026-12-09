@@ -52,6 +52,7 @@ import {
   sanitizeSingleHopReceiptForHostCustody,
 } from '../src/server/terminal-oracle-registry.ts'
 import { TranscriptStore } from '../src/server/verify-claims.ts'
+import { signHostRecord, type HostOobEvent } from '../src/server/composite-receipt.ts'
 import {
   handleProveDifferential,
   handleProveInjection,
@@ -864,6 +865,76 @@ test('R2-H-11/H-6: OOB rejects response-only echoes, ambiguous carriers, pre-sta
     claims: [{ kind: 'oob', exchangeId: 'm1', expectHit: true }],
   })
   assert.equal(noRelayTs, null, 'WAIT artifact without host receivedAtMs must not synthesize callback time from WAIT endedAt')
+})
+
+test('SL2-02: OOB callback HMAC binds custodyBoundary, injectedAtMs, and stage; hostSignature is verified, never presence-only', () => {
+  const token = 'kovo-canary-0123456789abcdef01234567'
+  const carrier: ReceiptTranscriptEntry = {
+    exchangeId: 'ex-req',
+    op: 'http',
+    seq: 1,
+    startedAt: 1_700_000_001_000,
+    origin: ORIGIN,
+    step: mkStep({
+      id: 'ex-req', arm: 'probe', method: 'POST', route: '/api/fetch', pathAndQuery: '/api/fetch', status: 202,
+      requestJson: { url: `http://relay.invalid/c/${token}` }, body: '{"queued":true}',
+    }),
+  }
+  const base: ReceiptOobEvent = {
+    id: 'sub-2',
+    callbackId: 'cb-2',
+    canaryId: 'can-2',
+    token,
+    targetOrigin: ORIGIN,
+    delivered: true,
+    stage: 'immediate',
+    receivedAtMs: 1_700_000_001_500,
+    injectedAtMs: 1_700_000_001_000,
+    custodyBoundary: { tier: 'internal_imds_boundary', probeExchangeId: 'ex-req' },
+  }
+  const receipt = buildOobReceipt({
+    vulnClass: 'ssrf', origin: ORIGIN, method: 'POST', pathAndQuery: '/api/fetch', exchangeIds: ['ex-req'], oobEventId: 'sub-2',
+    claimedDelta: 'SSRF callback received after POST /api/fetch.',
+  })
+  const verdictFor = (event: ReceiptOobEvent) =>
+    verifyReceipt(receipt, { entries: [carrier], oobEvents: [event] }, { signingKey: SIGNING_KEY })
+  const tamper = (event: ReceiptOobEvent): Array<[string, ReceiptOobEvent]> => [
+    ['custodyBoundary.tier', { ...event, custodyBoundary: { tier: 'response_secret_readback', probeExchangeId: 'ex-req' } }],
+    ['injectedAtMs', { ...event, injectedAtMs: event.injectedAtMs! - 250 }],
+    ['stage', { ...event, stage: 'late' }],
+  ]
+
+  // callbackSignature path: every verdict-bearing field is HMAC-covered.
+  const cbSigned: ReceiptOobEvent = { ...base, callbackSignature: signOobCallback(base, SIGNING_KEY) }
+  const cbOk = verdictFor(cbSigned)
+  assert.equal(cbOk.confirmed, true, cbOk.reason)
+  for (const [field, forged] of tamper(cbSigned)) {
+    assert.equal(verifyOobCallbackSignature(forged, SIGNING_KEY), false, `callbackSignature must cover ${field}`)
+    const v = verdictFor(forged)
+    assert.equal(v.confirmed, false, `tampered ${field} must fail closed`)
+    assert.match(v.reason, /signature/)
+  }
+
+  // hostSignature path: a real host record HMAC (signHostRecord) is verified cryptographically.
+  const hostSigned: ReceiptOobEvent = { ...base, hostSignature: signHostRecord(base as HostOobEvent, SIGNING_KEY) }
+  const hostOk = verdictFor(hostSigned)
+  assert.equal(hostOk.confirmed, true, hostOk.reason)
+  for (const [field, forged] of tamper(hostSigned)) {
+    const v = verdictFor(forged)
+    assert.equal(v.confirmed, false, `host-signed tampered ${field} must fail closed`)
+    assert.match(v.reason, /signature/)
+  }
+  const bogusSignatures: Array<[string, string]> = [
+    ['non-hex placeholder', 'x'],
+    ['well-formed but unsigned', 'a'.repeat(64)],
+    ['signed with another key', signHostRecord(base as HostOobEvent, `${SIGNING_KEY}-other`)],
+  ]
+  for (const [label, hostSignature] of bogusSignatures) {
+    const v = verdictFor({ ...base, hostSignature })
+    assert.equal(v.confirmed, false, `bogus hostSignature (${label}) must fail closed`)
+    assert.match(v.reason, /signature/)
+  }
+  assert.equal(verdictFor(base).confirmed, false, 'an unsigned event never confirms under a signing key')
 })
 
 // ============================================================================
