@@ -201,6 +201,9 @@ interface PoolWorker {
   done: Promise<void>
 }
 
+/** Raw `ramp=` fact of the `[host progress]` footer ({@link SwarmWorkerPool.rampFact}). */
+export type SwarmRampFact = 'at_max' | 'need_full_slots' | 'declined' | 'ready'
+
 export class SwarmWorkerPool {
   private readonly o: SwarmWorkerPoolOptions
   private readonly workers = new Map<string, PoolWorker>()
@@ -215,10 +218,18 @@ export class SwarmWorkerPool {
   private isolated = 0
   /** Epoch ms since which no worker has been running (`null` while any runs). */
   private zeroSinceMs: number | null
+  /** Integrated idle slot-milliseconds (`(target - busy) * dt`) up to `idleMarkMs`. */
+  private idleSlotMs = 0
+  private idleMarkMs: number
+  /** The controller declined the last ramp check while every slot was busy. */
+  private rampDeclined = false
+  /** Host scratch dir of every started worker (its `shared/wire-index.jsonl` holds its browser frames). */
+  private readonly scratchDirs: string[] = []
 
   constructor(o: SwarmWorkerPoolOptions) {
     this.o = o
     this.zeroSinceMs = o.now()
+    this.idleMarkMs = this.zeroSinceMs
     o.board.listen((workerId, reason) => {
       if (workerId !== COORDINATOR_BOARD_ID) this.notify(reason)
     })
@@ -244,6 +255,29 @@ export class SwarmWorkerPool {
   get zeroWorkerElapsedSec(): number | null {
     if (this.zeroSinceMs === null) return null
     return Math.max(0, Math.round((this.o.now() - this.zeroSinceMs) / 1000))
+  }
+
+  /** Integrated idle slot-seconds of the run so far (one idle slot for one second = 1). */
+  get idleSlotSeconds(): number {
+    this.markIdle()
+    return Math.round(this.idleSlotMs / 1000)
+  }
+
+  /**
+   * What the adaptive controller's last decision means right now (raw, never a gate): `at_max` (target reached the
+   * workload ceiling), `need_full_slots` (a ramp only adds a lane once every slot is busy), `declined` (all slots busy
+   * and the last burn-rate / runway check refused a lane) or `ready` (all slots busy; checked at the next boundary).
+   */
+  get rampFact(): SwarmRampFact {
+    const { target, maxConcurrency } = this.o.concurrency
+    if (target >= maxConcurrency) return 'at_max'
+    if (this.running.size < target) return 'need_full_slots'
+    return this.rampDeclined ? 'declined' : 'ready'
+  }
+
+  /** Host scratch dirs of every worker started so far (run-scoped; cleared by `dispose()`). */
+  workerScratchDirs(): readonly string[] {
+    return this.scratchDirs
   }
 
   /** Workers retired by an isolated provider outage so far. */
@@ -294,7 +328,7 @@ export class SwarmWorkerPool {
     }
     this.workers.set(workerId, w)
     const busy = this.running.size
-    if (busy < concurrency.target || concurrency.tryRamp(busy)) {
+    if (busy < concurrency.target || this.ramp(busy)) {
       this.start(w)
       // Every slot is now busy: an unlock signalled before this spawn is consumed, never a stale wake.
       if (this.running.size >= concurrency.target) this.wakeReasons.delete('slot_unlocked')
@@ -361,6 +395,7 @@ export class SwarmWorkerPool {
     this.queue.length = 0
     this.unreported = []
     this.proveCallsByOracle.clear()
+    this.scratchDirs.length = 0
     this.wakeReasons.clear()
     for (const release of [...this.waiters]) release()
   }
@@ -388,10 +423,26 @@ export class SwarmWorkerPool {
   /** A worker turn boundary: live burn-rate ramp; an unlocked slot starts the next queued spawn or wakes `wait()`. */
   private boundary(): void {
     const before = this.o.concurrency.target
-    this.o.concurrency.tryRamp(this.running.size)
+    this.ramp(this.running.size)
     if (this.o.concurrency.target <= before) return
     if (this.queue.length > 0) this.startQueued()
     else this.notify('slot_unlocked')
+  }
+
+  /** Fold the idle slots since the last mark into `idleSlotMs` (before any `busy` / `target` change). */
+  private markIdle(): void {
+    const now = this.o.now()
+    const idle = Math.max(0, this.o.concurrency.target - this.running.size)
+    this.idleSlotMs += idle * Math.max(0, now - this.idleMarkMs)
+    this.idleMarkMs = now
+  }
+
+  /** One controller ramp check; its outcome is the `ramp=` fact while every slot stays busy. */
+  private ramp(busy: number): boolean {
+    this.markIdle()
+    const ramped = this.o.concurrency.tryRamp(busy)
+    this.rampDeclined = !ramped && busy >= this.o.concurrency.target
+    return ramped
   }
 
   private start(w: PoolWorker): void {
@@ -400,6 +451,7 @@ export class SwarmWorkerPool {
     w.startedMs = this.o.now()
     board.claimArea(w.workerId, w.area)
     factsBoard.recordWorkerLifecycle(w.workerId, { phase: 'spawned', area: w.area })
+    this.markIdle()
     this.running.add(w)
     this.zeroSinceMs = null
     concurrency.noteActive(this.running.size)
@@ -412,6 +464,8 @@ export class SwarmWorkerPool {
     let workspace: SwarmWorkspace | undefined
     try {
       workspace = o.rt.openWorkspace ? await o.rt.openWorkspace(w.workerId, o.signal) : undefined
+      const scratchDir = workspace?.scratchDir ?? join(o.scratchRoot, w.workerId)
+      this.scratchDirs.push(scratchDir)
       const result = await runMinimalCodingWorker({
         rt: this.observedRuntime(),
         llm: this.meteredLlm(w),
@@ -424,7 +478,7 @@ export class SwarmWorkerPool {
         steeringInbox: w.inbox,
         activity: w.activity,
         sessionId: `${o.sessionPrefix}:${w.workerId}`,
-        scratchDir: workspace?.scratchDir ?? join(o.scratchRoot, w.workerId),
+        scratchDir,
         ...(workspace ? { workspace } : {}),
         signal: o.signal,
         admitTurn: () => {
@@ -462,6 +516,7 @@ export class SwarmWorkerPool {
       if (undelivered > 0) o.counter('worker.steering_undelivered', undelivered)
       w.endedMs = o.now()
       o.factsBoard.recordWorkerLifecycle(w.workerId, { phase: 'stopped', reason: w.status })
+      this.markIdle()
       this.running.delete(w)
       if (this.running.size === 0) this.zeroSinceMs = o.now()
       o.counter(`worker.stop.${w.status}`)

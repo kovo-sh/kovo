@@ -49,10 +49,11 @@ Worker tools (every spawned worker has them in its own workspace):
 - kovo-board fact <text> | kovo-board lead <area> <text>: the shared SwarmBoard (facts, leads, kernel confirmations).
 - ${KOVO_ADOPT_RULE}`
 
-/** Research workflow (a): the Coordinator. */
+/** Research workflow (a): the Coordinator's two universal lines (orient fast + fill slots; workers probe live). */
 export const COORDINATOR_WORKFLOW_LINE =
-  'Research workflow: orient quickly and fill idle worker slots across distinct surfaces and vulnerability classes ' +
-  'rather than spending 20+ solo recon turns while slots sit empty.'
+  'Research workflow: orient in 2-4 quick turns, then spawn initial workers immediately to fill idle slots across ' +
+  'distinct surfaces and vulnerability classes rather than running 25+ solo bash calls while slots sit idle.\n' +
+  'Workers probe live via kovo-run and escalate to kovo-run --prove as soon as they spot a concrete boundary.'
 
 /** Research workflow (b): a worker. */
 export const WORKER_WORKFLOW_LINE =
@@ -62,6 +63,6 @@ export const WORKER_WORKFLOW_LINE =
 /** Raw host telemetry the Coordinator reads every turn (facts only: never a quota or a phase gate). */
 export const COORDINATOR_TELEMETRY_DOCS =
   'Raw host telemetry: a [host progress] line with spend / budget, elapsed / deadline, slots busy, idle_slots, ' +
-  'zero_worker_elapsed_sec (only while no worker runs) and kernel prove calls per oracle; worker facts { workerId, ' +
+  'zero_worker_elapsed (only while no worker runs) and kernel prove calls per oracle; worker facts { workerId, ' +
   'area, status, turns, sourceReads, liveProbes, proveCalls, elapsedSec }; a worker that exits without final text ' +
   'reports summary empty_exit (...), i.e. unfinished work. Plan against these facts yourself.'

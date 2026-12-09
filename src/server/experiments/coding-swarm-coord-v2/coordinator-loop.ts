@@ -9,7 +9,8 @@
  * a worker posts to the board — and returns reports, live per-worker facts and new board entries), `message_worker`
  * (appends a steering note to a running worker's warm session) and `finish` (awaits in-flight workers first). Each
  * turn after the first appends one raw `[host progress]` line (spend / budget, elapsed / deadline, slot occupancy,
- * `idle_slots=<N>` and, while no worker runs, `zero_worker_elapsed_sec=<S>`). Worker facts split `sourceReads` /
+ * `idle_slots=<N>` and, while no worker runs, `zero_worker_elapsed=<S>s`). A tool-less narration turn never finishes:
+ * the next progress message opens with one raw `[host notice]` line; only `finish` ends the conversation. Worker facts split `sourceReads` /
  * `liveProbes` / `proveCalls` (one shared `WorkerActivity` per worker), and a settled worker's `summary` is its actual
  * final text or an explicit `empty_exit (...)` line, never an earlier turn's prose.
  * The only physical guard is the context window: at the registered checkpoint ratio the coordinator stops issuing
@@ -30,6 +31,7 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import type { AdaptiveWorkerConcurrency } from '../../run-safety-budgets.ts'
 import { renderBoardEntry } from '../../engine/coding-swarm/board.ts'
+import { coordinatorWindowSec, renderNarrationOnlyNotice } from '../coordinator-host-notice.ts'
 import type { MinimalSwarmBoard } from '../../engine/coding-swarm/board.ts'
 import { renderSandboxResult } from '../../engine/coding-swarm/tool-surface.ts'
 import { errorSummary, WorkerScratch } from '../../engine/coding-swarm/run-artifacts.ts'
@@ -63,6 +65,12 @@ import type { CoordinatorOpeningFacts, ObservedSurfaceRow, WorkerBrief } from '.
 
 /** Board identity + provider conversation id of the coordinator. */
 export const COORDINATOR_ID = 'coordinator'
+const NARRATION_TOOLS = {
+  spawn: 'spawn_worker',
+  wait: 'wait_workers',
+  message: 'message_worker',
+  finish: 'finish',
+} as const
 /** Rough bytes-per-token for estimating tokens appended since the last provider-reported usage. */
 const BYTES_PER_TOKEN_ESTIMATE = 4
 
@@ -267,6 +275,8 @@ class Coordinator {
   private pendingBytes = 0
   private lastUsageTokens = 0
   private finishSummary: string | null = null
+  /** `[host notice]` of the last tool-less turn, opening the next `[host progress]` message. */
+  private narrationNotice: string | null = null
   /** Epoch ms since which no worker has been running (`null` while any runs). */
   private zeroSinceMs: number | null
   private readonly wakeReasons = new Set<WakeReason>()
@@ -332,8 +342,12 @@ class Coordinator {
       if (this.contextFull()) return 'context_full'
       if (!this.o.admitTurn()) return 'refused'
       if (this.turns > 0) {
-        const content = this.progressLine()
-        await this.append({ role: 'user', content }, { metadata: { hostProgress: true } })
+        const content = [this.narrationNotice, this.progressLine()]
+          .filter(l => l !== null)
+          .join('\n')
+        const metadata = { hostProgress: true, narrationNotice: this.narrationNotice !== null }
+        this.narrationNotice = null
+        await this.append({ role: 'user', content }, { metadata })
       }
       let res: SwarmLlmResponse
       try {
@@ -367,11 +381,11 @@ class Coordinator {
         },
       )
       if (res.toolCalls.length === 0) {
-        // A text-only reply is the coordinator's own finish: in-flight workers are awaited, never cut off.
-        counter('coordinator.text_finish')
-        this.finishSummary = res.text
-        await this.drainWorkers()
-        return 'finished'
+        // Narration only is NEVER a finish (only `finish`, the turn gate, abort or a provider failure end the loop):
+        // the next `[host progress]` message opens with one raw `[host notice]` fact line.
+        counter('coordinator.narration_only')
+        this.narrationNotice = this.renderNarrationNotice()
+        continue
       }
       let finished = false
       for (const call of res.toolCalls) {
@@ -667,6 +681,21 @@ class Coordinator {
     return [...this.running].map(([id, w]) => `${id}@${w.area}`).join(', ')
   }
 
+  private renderNarrationNotice(): string {
+    const { rt, pool, deadline } = this.o
+    const elapsedSec = rt.telemetry.elapsedSec()
+    const deadlineMs = deadline.kind === 'at' ? deadline.deadlineMs : null
+    const facts = {
+      activeWorkers: this.running.size,
+      idleSlots: Math.max(0, pool.target - this.running.size),
+      spendUsd: rt.telemetry.spendUsd(),
+      budgetUsd: this.o.budgetUsd,
+      elapsedSec,
+      windowSec: coordinatorWindowSec(elapsedSec, deadlineMs, this.o.now()),
+    }
+    return renderNarrationOnlyNotice(facts, NARRATION_TOOLS)
+  }
+
   private progressLine(): string {
     const { pool } = this.o
     const zero = this.zeroSinceMs
@@ -675,7 +704,7 @@ class Coordinator {
       `workers ${this.running.size}/${pool.target} slots busy (max ${pool.maxConcurrency})`,
       `idle_slots=${Math.max(0, pool.target - this.running.size)}`,
       ...(zero !== null
-        ? [`zero_worker_elapsed_sec=${Math.max(0, Math.round((this.o.now() - zero) / 1000))}`]
+        ? [`zero_worker_elapsed=${Math.max(0, Math.round((this.o.now() - zero) / 1000))}s`]
         : []),
       `finished_unreported ${this.unreported.length}`,
       `spawned ${this.spawned}`,
