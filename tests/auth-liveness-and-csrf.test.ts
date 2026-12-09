@@ -73,10 +73,16 @@ test('liveness: login redirect, 200 login shell, 401 and GraphQL UNAUTHENTICATED
   // Calibrated login-shell fingerprint matches even without heuristics (SPA shell with no password field rendered yet).
   const shell = '<html><body><div id="root" data-route="login">Welcome back</div></body></html>'
   const calibrated = { ...SIGNATURE, loginShellFp: fingerprintLoginShell(shell)! }
-  assert.deepEqual(await verifySessionLiveness(probe({ status: 200, finalUrl: `${APP}/dashboard`, body: shell }), calibrated), { status: 'dead', reason: 'login_shell' })
+  assert.deepEqual(
+    await verifySessionLiveness(probe({ status: 200, finalUrl: `${APP}/dashboard`, body: shell }), calibrated),
+    { status: 'dead', reason: 'login_shell' },
+  )
   // A shell fingerprint equal to the SPA catch-all cannot discriminate and is ignored.
   const catchall = { ...calibrated, spaCatchallFp: calibrated.loginShellFp }
-  assert.deepEqual(await verifySessionLiveness(probe({ status: 200, finalUrl: `${APP}/dashboard`, body: shell }), catchall), { status: 'alive' })
+  assert.deepEqual(
+    await verifySessionLiveness(probe({ status: 200, finalUrl: `${APP}/dashboard`, body: shell }), catchall),
+    { status: 'alive' },
+  )
 })
 
 test('liveness: MFA / CAPTCHA / lockout interstitials are typed blocked verdicts', async () => {
@@ -92,9 +98,15 @@ test('liveness: MFA / CAPTCHA / lockout interstitials are typed blocked verdicts
 })
 
 test('liveness: authenticated page is alive; settings pages with MFA copy and a sign-out link stay alive', async () => {
-  assert.deepEqual(await verifySessionLiveness(probe({ status: 200, finalUrl: `${APP}/dashboard`, body: AUTHED_HTML }), SIGNATURE), { status: 'alive' })
+  assert.deepEqual(
+    await verifySessionLiveness(probe({ status: 200, finalUrl: `${APP}/dashboard`, body: AUTHED_HTML }), SIGNATURE),
+    { status: 'alive' },
+  )
   const settings = `${AUTHED_HTML}<section>Two-factor authentication: enter the 6-digit code from your app to enable</section>`
-  assert.deepEqual(await verifySessionLiveness(probe({ status: 200, finalUrl: `${APP}/dashboard`, body: settings }), SIGNATURE), { status: 'alive' })
+  assert.deepEqual(
+    await verifySessionLiveness(probe({ status: 200, finalUrl: `${APP}/dashboard`, body: settings }), SIGNATURE),
+    { status: 'alive' },
+  )
   assert.deepEqual(await verifySessionLiveness(probe({ status: 502, finalUrl: `${APP}/dashboard` }), SIGNATURE), { status: 'inconclusive', reason: 'server_error' })
   let revoked = false
   const flip = async () => { revoked = true; return { status: 200, finalUrl: `${APP}/dashboard`, body: AUTHED_HTML } }
@@ -197,8 +209,10 @@ test('refreshBrowserSession never returns refreshed for login redirect / login s
       return true
     })
   }
-  await assert.rejects(refresh(mockBrowser({ status: 200, finalUrl: `${APP}/dashboard`, html: '{"ok":false,"code":"mfa_required"}' })), (err: unknown) =>
-    err instanceof SessionLivenessError && err.code === 'SESSION_BLOCKED' && err.verdict.reason === 'mfa')
+  await assert.rejects(
+    refresh(mockBrowser({ status: 200, finalUrl: `${APP}/dashboard`, html: '{"ok":false,"code":"mfa_required"}' })),
+    (err: unknown) => err instanceof SessionLivenessError && err.code === 'SESSION_BLOCKED' && err.verdict.reason === 'mfa',
+  )
   await assert.rejects(refresh(mockBrowser({ status: 200, finalUrl: `${APP}/dashboard`, html: AUTHED_HTML }), { isRevoked: () => true }), (err: unknown) =>
     err instanceof SessionLivenessError && err.verdict.reason === 'revoked')
   const alive = await refresh(mockBrowser({ status: 200, finalUrl: `${APP}/dashboard`, html: AUTHED_HTML }))

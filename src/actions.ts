@@ -18,6 +18,7 @@ import {
   maxProjectSeeds,
   newProject,
   newRun,
+  personaLoginConfigSchema,
   projectAsset,
   providerSettings,
   runCommand,
@@ -25,7 +26,6 @@ import {
   updatePersona as updatePersonaSchema,
 } from './domain.ts'
 import { actionContext } from './server/app/action-context.ts'
-import { SESSION_LIVENESS_BUDGET } from './server/core/budgets/run-safety-budgets-auth.ts'
 import { githubRpc } from './server/app/rpc/github.ts'
 import { labRpc } from './server/app/rpc/lab.ts'
 import { modelsRpc } from './server/app/rpc/models.ts'
@@ -238,8 +238,9 @@ export const testPersonaAuthAction = createServerFn({ method: 'POST' })
     projectId: id,
     personaId: id,
     origin: z.string().trim().min(1).max(253).optional(),
-    path: z.string().trim().startsWith('/').max(SESSION_LIVENESS_BUDGET.maxVerifyPathChars)
-      .refine(value => !value.startsWith('//') && !/[\t\r\n\\]/.test(value)).optional(),
+    path: personaLoginConfigSchema.shape.verifyPath.refine(
+      value => value === undefined || (value.length > 0 && !/[\t\r\n\\]/.test(value)),
+    ),
   }))
   .handler(({ data }) => personasRpc.checkPersonaAuth(actionContext(), data))
 
