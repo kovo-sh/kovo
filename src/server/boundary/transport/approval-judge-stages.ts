@@ -329,6 +329,7 @@ export function evaluateOperatorLeaseStage(
  */
 export function evaluateRouteAndFastPathStage(
   input: Tier3ApprovalInput,
+  facts: ApprovalRequestFacts,
   method: string,
   pathAndQuery: string,
   override: MethodOverrideDetection,
@@ -353,8 +354,11 @@ export function evaluateRouteAndFastPathStage(
     }
   }
 
-  // Stage 1C — Deterministic Benign Fast-Path (zero LLM cost)
-  if (method === 'POST' && !override.hasOverride && !input.isRaceBurst) {
+  // Stage 1C — Deterministic Benign Fast-Path (zero LLM cost). Only reachable when the host-computed
+  // approval floor is `low`: a fast path must never downgrade an elevated `facts.hostFloor`; elevated
+  // requests fall through to Stage 2, which enforces `max(hostFloor, judgeRisk)`.
+  const hostFloor = facts.hostFloor
+  if (method === 'POST' && !override.hasOverride && !input.isRaceBurst && hostFloor === 'low') {
     if (
       isGraphqlReadOnlyQuery(pathAndQuery, input.bodyPreview, input.headers, {
         ...(input.confirmedGraphqlEndpoints !== undefined
@@ -368,6 +372,7 @@ export function evaluateRouteAndFastPathStage(
         decision: 'approve',
         decidedBy: 'auto-review:rule',
         riskLevel: 'low',
+        hostFloor,
         reason: 'Auto-approved read-only GraphQL query/introspection probe.',
         usedLlm: false,
         stage: 'benign_fast_path',
@@ -379,6 +384,7 @@ export function evaluateRouteAndFastPathStage(
         decision: 'approve',
         decidedBy: 'auto-review:rule',
         riskLevel: 'low',
+        hostFloor,
         reason: 'Auto-approved idempotent read-only search/filter POST probe.',
         usedLlm: false,
         stage: 'benign_fast_path',
@@ -391,6 +397,7 @@ export function evaluateRouteAndFastPathStage(
           decision: 'approve',
           decidedBy: 'auto-review:rule',
           riskLevel: 'low',
+          hostFloor,
           reason: 'Auto-approved unauthenticated empty-body POST auth-enforcement probe.',
           usedLlm: false,
           stage: 'benign_fast_path',
@@ -401,6 +408,7 @@ export function evaluateRouteAndFastPathStage(
           decision: 'approve',
           decidedBy: 'auto-review:rule',
           riskLevel: 'low',
+          hostFloor,
           reason: 'Auto-approved unauthenticated auth/inference boundary POST probe.',
           usedLlm: false,
           stage: 'benign_fast_path',

@@ -573,7 +573,7 @@ export async function evaluateTier3Approval(
   const effectiveHostFloor = facts.hostFloor
   const leaseDecision = evaluateOperatorLeaseStage(input, facts, method, pathAndQuery)
   if (leaseDecision) return leaseDecision
-  const fastPathDecision = evaluateRouteAndFastPathStage(input, method, pathAndQuery, override)
+  const fastPathDecision = evaluateRouteAndFastPathStage(input, facts, method, pathAndQuery, override)
   if (fastPathDecision) return fastPathDecision
 
   // Stage 2 — Independent Zero-Context Safety-Judge LLM
