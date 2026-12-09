@@ -156,6 +156,8 @@ describe('rt.projectSurface -> rt.surface.read', () => {
       assert.equal(res.blackbox, false)
       assert.deepEqual(res.filesWritten.sort(), [
         'personas.json',
+        'repo-files.txt',
+        'repo-tree.md',
         'role-denials.json',
         'target.json',
         'wire-templates.json',

@@ -2,8 +2,7 @@
  * Class-level guard: distinct multiplexed operations sharing one `(method, path)` (Next.js Server Actions, GraphQL /
  * tRPC / JSON-RPC ops) keep their own operation identity through every runtime surface every engine reads:
  *   (a) `vault.listTemplates()` on BOTH the seam bridge and the hosted adapter (never collapsed to one row);
- *   (b) the hosted `/surface/` projection (`opId` written and read back), and the Next.js action lane gated on the
- *       anonymous landing exchange (a Next.js landing harvests a page-bound Server Action; a plain twin never dials);
+ *   (b) the hosted `/surface/` projection (`opId` written and read back);
  *   (c) `detectOperationProtocol` on full operation keys and bare protocol opIds;
  *   (d) obligation families / namespaces keep the multiplex marker, and the structural risk order (an RPC op never
  *       ranks below a bare page read).
@@ -19,7 +18,6 @@ import {
   readCodingSurface,
 } from '../src/server/app/coding-surface-projector.ts'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
-import { createRuntimeSurfaceBinding } from '../src/server/app/kovo-scan-runtime-surface.ts'
 import {
   computeObligationRiskScore,
   detectOperationProtocol,
@@ -27,11 +25,7 @@ import {
   extractRouteFamily,
   wireTemplateIdentity,
 } from '../src/server/core/coverage/obligation-priority.ts'
-import type {
-  RuntimeHttpRequest,
-  RuntimeHttpResponse,
-  RuntimeWireTemplate,
-} from '../src/server/core/ports/kovo-scan-runtime.ts'
+import type { RuntimeWireTemplate } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/index.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 
@@ -165,88 +159,6 @@ describe('multiplexed operation identity survives the runtime surface', () => {
       undefined,
       'REST rows stay METHOD path',
     )
-  })
-})
-
-const LANDING_ACTION = '40abcdef1234567890abcdef1234567890abcdef12'
-const LANDING_CHUNK = '/_next/static/chunks/app/page-landing.js'
-
-/** In-memory broker behind the binding: the landing document is Next.js (client chunk ref) or a plain twin. */
-function landingBinding(next: boolean) {
-  const sent: { persona: string; path: string }[] = []
-  const counters: Record<string, number> = {}
-  const send = async (persona: string, req: RuntimeHttpRequest): Promise<RuntimeHttpResponse> => {
-    const path = new URL(req.url).pathname
-    sent.push({ persona, path })
-    if (path === '/') {
-      const body = next
-        ? `<html><script src="${LANDING_CHUNK}"></script></html>`
-        : '<html>Plain landing</html>'
-      return { status: 200, headers: { 'content-type': 'text/html' }, body }
-    }
-    if (path === LANDING_CHUNK) {
-      return {
-        status: 200,
-        headers: { 'content-type': 'application/javascript' },
-        body: `createServerReference("${LANDING_ACTION}",callServer,void 0,void 0,"saveSettings");`,
-      }
-    }
-    return { status: 404, headers: {}, body: '' }
-  }
-  const binding = createRuntimeSurfaceBinding({
-    origin: ORIGIN,
-    targetUrl: `${ORIGIN}/`,
-    repoDir: null,
-    personas: [
-      { name: 'owner', tenant: 't1', role: 'admin', cookies: { session: 'landing-owner' } },
-    ],
-    sendNoRedirect: send,
-    listTemplates: () => [],
-    rolePairs: () => [],
-    bump: (name, delta = 1) => {
-      counters[name] = (counters[name] ?? 0) + delta
-    },
-  })
-  return { binding, sent, counters }
-}
-
-describe('Next.js action lane gated on the anonymous landing exchange', () => {
-  it('a Next.js landing response flips the gate and the lane harvests the page-bound Server Action', async () => {
-    const { binding, sent, counters } = landingBinding(true)
-    await binding.project({ outDir: join(tmp('next-action-landing-'), 'surface'), mode: 'minimal' })
-    assert.deepEqual(
-      sent[0],
-      { persona: 'anonymous', path: '/' },
-      'the landing GET is the first, anonymous exchange',
-    )
-    assert.equal(counters['surface.landing_exchanges'], 1)
-    assert.equal(
-      counters['surface.next_actions.lane_started'],
-      1,
-      'the landing signal opened the lane',
-    )
-    assert.ok(
-      sent.some(s => s.persona === 'owner'),
-      'the lane fetches pages as the credentialed persona',
-    )
-    const posts = binding.read()!.templates.filter(t => t.method === 'POST')
-    assert.deepEqual(
-      posts.map(t => t.opId),
-      [`POST /#next-action:${LANDING_ACTION}`],
-      JSON.stringify(posts),
-    )
-  })
-
-  it('a plain landing twin keeps the gate closed: zero persona exchanges, zero actions', async () => {
-    const { binding, sent, counters } = landingBinding(false)
-    await binding.project({
-      outDir: join(tmp('next-action-landing-plain-'), 'surface'),
-      mode: 'minimal',
-    })
-    assert.deepEqual(sent, [{ persona: 'anonymous', path: '/' }], 'only the landing GET is dialed')
-    assert.equal(counters['surface.landing_exchanges'], 1)
-    assert.equal(counters['surface.next_actions.lane_started'], undefined)
-    assert.deepEqual(binding.read()!.templates, [])
   })
 })
 

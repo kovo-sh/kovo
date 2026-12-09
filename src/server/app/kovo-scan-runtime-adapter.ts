@@ -53,10 +53,10 @@ import {
   type RuntimeShellSession,
   type RuntimeWorkspaceSessions,
 } from './kovo-scan-runtime-sandbox.ts'
-import type { NextActionHarvestDeps } from './kovo-scan-next-action-harvest.ts'
 import { createRuntimePremiseGapBridge } from './kovo-scan-runtime-premise-gap.ts'
 import {
   createRuntimeSurfaceBinding,
+  type RuntimeSurfaceDeps,
   type RuntimeSurfaceSpec,
 } from './kovo-scan-runtime-surface.ts'
 import { HostFactLog } from '../host-fact-log.ts'
@@ -587,15 +587,13 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
         })
       : null
   const vaultPort = createRuntimeVaultPort(vault, seedTemplates, ledger)
-  const surfaceDeps: NextActionHarvestDeps = {
+  const surfaceDeps: RuntimeSurfaceDeps = {
     origin,
     targetUrl: targetUrl.href,
     repoDir: opts.repoDir ?? null,
     personas: surfaceBindingPersonas(personasMap),
-    sendNoRedirect: (persona, req) => send(persona, req, false),
     listTemplates: () => vaultPort.listTemplates(),
     rolePairs: () => ledger.pairs(),
-    nextActionDiscovery: { vault, seedTemplates },
     bump,
   }
   const surface = createRuntimeSurfaceBinding(surfaceDeps)

@@ -61,8 +61,32 @@ export interface SourceModuleIndex {
   readonly oversizeSkipped: number
 }
 
-/** Server-side source extensions across mainstream languages (lockfiles / data / markup never match). */
+/**
+ * Server-side executable template / XML / query / schema extensions: request handling lives in these files as much as
+ * in code (view templates bound to controllers, XML handler/route/config descriptors, SQL and GraphQL / protobuf
+ * operation schemas), so the frontier and the repo topology digest never treat them as inert data.
+ */
+export const SERVER_TEMPLATE_SOURCE_EXTS: ReadonlySet<string> = new Set([
+  '.xml',
+  '.vm',
+  '.ftl',
+  '.erb',
+  '.ejs',
+  '.hbs',
+  '.jinja',
+  '.j2',
+  '.twig',
+  '.jsp',
+  '.gsp',
+  '.liquid',
+  '.graphql',
+  '.proto',
+  '.sql',
+])
+
+/** Server-side source extensions across mainstream languages plus executable templates / schemas (lockfiles never match). */
 export const POLYGLOT_SOURCE_EXTS: ReadonlySet<string> = new Set([
+  ...SERVER_TEMPLATE_SOURCE_EXTS,
   '.ts',
   '.tsx',
   '.mts',

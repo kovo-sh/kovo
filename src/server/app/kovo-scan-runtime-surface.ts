@@ -1,21 +1,14 @@
 /**
- * Runtime `/surface/` binding for `createKovoScanRuntime`: projects the secret-free coding surface through the run's
- * own broker and serves it back to engines through the `surface` port.
+ * Runtime `/surface/` binding for `createKovoScanRuntime`: projects the secret-free coding surface for the run and
+ * serves it back to engines through the `surface` port. Projection is `$0`: it dials no target exchange (framework
+ * pages / chunks are the agent's to navigate with the universal `kovo.get` / `kovo.browser` primitives).
  *
- *   - landing exchange: one anonymous `GET <targetUrl>` through the broker (no redirect following) at the start of
- *     every projection, so it lands in the fact log and captured-wire vault like any other exchange; its response
- *     feeds the Next.js action lane's gate (`kovo-scan-next-action-harvest.ts`). A transport error is counted
- *     (`surface.landing.transport_error`) and projection continues without the signal;
- *   - Next.js action lane: only on an observed Next.js signal, authenticated App Router pages + anonymous chunk
- *     fetches, all dialed through the same scope-jailed broker and fact-logged;
  *   - role denials: `role-denials.json` is written from the ledger's pairs, never re-classified here;
- *   - telemetry: `surface.landing_exchanges`, `surface.route_ir.records`, `surface.sink_hypotheses`,
- *     `surface.source_modules` (+ per-layer truncation counters) and variant leads;
+ *   - telemetry: `surface.route_ir.records`, `surface.sink_hypotheses`, `surface.source_modules`,
+ *     `surface.repo_topology.*` (+ per-layer truncation counters) and variant leads;
  *   - read-back: `read()` parses the written directory (`readCodingSurface`), fail-closed on malformed documents.
  */
 import type {
-  RuntimeHttpRequest,
-  RuntimeHttpResponse,
   RuntimeSurfaceSnapshot,
   RuntimeWireTemplate,
 } from '../core/ports/kovo-scan-runtime.ts'
@@ -27,8 +20,7 @@ import {
   type SurfaceMode,
   type SurfacePersonaInput,
 } from './coding-surface-projector.ts'
-import { createNextActionHarvest } from './kovo-scan-next-action-harvest.ts'
-import { ANONYMOUS_PERSONA } from '../verify/coding-prove/persona-aliases.ts'
+import { bumpRepoTopology } from '../discovery/repo-topology.ts'
 
 export interface RuntimeSurfaceSpec {
   readonly outDir: string
@@ -42,11 +34,6 @@ export interface RuntimeSurfaceDeps {
   readonly targetUrl: string
   readonly repoDir: string | null
   readonly personas: readonly SurfacePersonaInput[]
-  /** Runtime broker send with redirect following disabled (surface exchanges never chase redirects). */
-  readonly sendNoRedirect: (
-    persona: string,
-    req: RuntimeHttpRequest,
-  ) => Promise<RuntimeHttpResponse>
   readonly listTemplates: () => readonly RuntimeWireTemplate[]
   readonly rolePairs: () => readonly LiveRoleDenialPair[]
   readonly bump: (name: string, delta?: number) => void
@@ -59,25 +46,9 @@ export interface RuntimeSurfaceBinding {
 
 export function createRuntimeSurfaceBinding(deps: RuntimeSurfaceDeps): RuntimeSurfaceBinding {
   let dir: string | null = null
-  const nextActions = createNextActionHarvest(deps)
-  /** One anonymous landing exchange: its response is the Next.js action lane's gate signal. */
-  const observeLanding = async (): Promise<void> => {
-    let res: RuntimeHttpResponse
-    try {
-      res = await deps.sendNoRedirect(ANONYMOUS_PERSONA, { method: 'GET', url: deps.targetUrl })
-    } catch {
-      // A transient transport failure must not kill projection; it is counted, never swallowed silently.
-      deps.bump('surface.landing.transport_error')
-      return
-    }
-    deps.bump('surface.landing_exchanges')
-    nextActions.observe(deps.targetUrl, res)
-  }
   return {
     async project(spec) {
-      // Snapshot the vault BEFORE the landing probe: the host's own surface exchange is never projected as a target op.
       const capturedWireTemplates = deps.listTemplates()
-      await observeLanding()
       const result = await projectCodingSurface({
         outDir: spec.outDir,
         targetUrl: deps.targetUrl,
@@ -87,7 +58,6 @@ export function createRuntimeSurfaceBinding(deps: RuntimeSurfaceDeps): RuntimeSu
         mode: spec.mode,
         capturedWireTemplates,
         ...(spec.variantLeadsPath !== undefined ? { variantLeadsPath: spec.variantLeadsPath } : {}),
-        harvestNextActions: nextActions.harvest,
         readRoleDenials: () =>
           deps.rolePairs().map(p => ({
             method: p.method,
@@ -146,4 +116,5 @@ function bumpDiscoveryLayers(
     if (mods.truncated) bump('surface.source_modules.truncated')
     bump('surface.source_modules.oversize_skipped', mods.oversizeSkipped)
   }
+  if (result.repoTopology) bumpRepoTopology(bump, result.repoTopology)
 }
