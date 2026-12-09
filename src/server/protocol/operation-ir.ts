@@ -22,7 +22,7 @@ import {
   decodeFormFields, decodeRestRequest, decodeRestResponse, hasMediaType, headerCI, isOversizedJsonText, isRecord, isSubstantive, parseJsonLoose,
   parseMultipartFields, setArg,
 } from './codecs/rest.ts'
-import { decodeTrpcRequest, decodeTrpcResponse } from './codecs/trpc.ts'
+import { decodeTrpcRequest, decodeTrpcResponse, isTrpcResponseEnvelope } from './codecs/trpc.ts'
 export type { GraphqlSlotInfo, GraphqlSlotSelection }
 
 export type ProtocolTransport = 'rest' | 'graphql' | 'trpc' | 'next-action' | 'jsonrpc' | 'ws' | 'socketio'
@@ -194,6 +194,13 @@ export function decodeProtocolRequest(req: ProtocolRequestInput): DecodedRequest
   }
 }
 
+/** A normalized `ctx.prove` arm (`{ origin?, method?, path, headers?, body? }`, wire-text body) as a request input. */
+export function protocolRequestOfArm(arm: Readonly<Record<string, unknown>>): ProtocolRequestInput {
+  const s = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
+  const headers = isRecord(arm.headers) ? (arm.headers as Record<string, string>) : undefined
+  return { origin: s(arm.origin), method: s(arm.method)?.trim() || 'GET', path: s(arm.path) ?? '/', headers, body: s(arm.body) }
+}
+
 function isDecodedRequest(req: ProtocolRequestInput | DecodedRequest): req is DecodedRequest {
   return typeof (req as DecodedRequest).operationKey === 'string' && typeof (req as DecodedRequest).transport === 'string'
 }
@@ -206,9 +213,13 @@ export function decodeProtocolResponse(req: ProtocolRequestInput | DecodedReques
   const decoded = isDecodedRequest(req) ? req : decodeProtocolRequest(req)
   const view = toResponseView(res)
   let body: CodecResponseDecode
-  switch (decoded.transport) {
+  // F5: a custom-mount tRPC request the codec could not pin (`input` / `batch` query) is settled by its tRPC envelope.
+  const wireTrpc = decoded.transport === 'rest' && isTrpcResponseEnvelope(view.json)
+    && decoded.argSlots.some(sl => sl.location === 'query' && TRPC_QUERY_ALLOWED.has(sl.name))
+  const transport: ProtocolTransport = wireTrpc ? 'trpc' : decoded.transport
+  switch (transport) {
     case 'graphql': body = decodeGraphqlResponse(view); break
-    case 'trpc': body = decodeTrpcResponse(view, decoded.isBatch === true); break
+    case 'trpc': body = decodeTrpcResponse(view, wireTrpc ? Array.isArray(view.json) : decoded.isBatch === true); break
     case 'jsonrpc': body = decodeJsonRpcResponse(view, decoded); break
     case 'ws': body = decodeWsResponse(view); break
     case 'socketio': body = decodeSocketIoResponse(view, decoded); break
@@ -220,7 +231,7 @@ export function decodeProtocolResponse(req: ProtocolRequestInput | DecodedReques
     }
     default: body = decodeRestResponse(view)
   }
-  return { transport: decoded.transport, ...body }
+  return { transport, ...body }
 }
 
 export function isSemanticDenial(decoded: Pick<DecodedResponse, 'outcome'>): boolean { return decoded.outcome === 'denied' }
