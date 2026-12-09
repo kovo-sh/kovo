@@ -18,7 +18,11 @@ import { type NamedSecret, redact, redactHeaders } from '../../redact.ts'
 import { classifyTargetClass, type TargetClass } from '../../target-load-policy.ts'
 import { isServerActionApplicationError, isServerActionPost } from './breaker-status-exemptions.ts'
 import { classifyBrokerSession } from './broker-session-liveness.ts'
-import { isLogoutPath } from './session-destructive-path.ts'
+import {
+  createCustodyHost,
+  PERSONA_LIVENESS_PROBE_CLASS,
+  runPersonaSessionSentinel,
+} from './persona-auth-custody.ts'
 import { PersonaSessionKeeper } from '../auth/session-expiry.ts'
 import { type GlobalKillSwitch, KillSwitchTrippedError } from '../../kill-switch.ts'
 import type { ExchangeCtx } from './spi.ts'
@@ -58,8 +62,7 @@ import { sha256Hex } from './broker-ephemeral-tokens.ts'
 import { BrokerWsBase } from './broker-ws.ts'
 import type { Grant, JarKeyScope, RequestBroker } from './broker.ts'
 
-/** Seam event of every request-context soft-200 RPC session-expiry detection (keeper decision attached). */
-export const SOFT200_RPC_REAUTH_CHECKED_EVENT = 'broker.soft200_rpc_reauth_checked'
+export { SOFT200_RPC_REAUTH_CHECKED_EVENT } from './persona-auth-custody.ts'
 export const csrfCookieNameRegex = /^(?:xsrf-token|csrf[_-]?token|_csrf|csrf)$/i
 const csrfInputNameRegex =
   /^(?:_csrf|csrf[_-]?token|csrfmiddlewaretoken|__RequestVerificationToken|authenticity_token|_token)$/i
@@ -196,6 +199,9 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
   protected abstract setOutboundHeader(
     ...args: Parameters<RequestBroker['setOutboundHeader']>
   ): ReturnType<RequestBroker['setOutboundHeader']>
+  protected abstract executePreparedHttp(
+    ...args: Parameters<RequestBroker['executePreparedHttp']>
+  ): ReturnType<RequestBroker['executePreparedHttp']>
   protected abstract observeEphemeralResponseTokens(
     ...args: Parameters<RequestBroker['observeEphemeralResponseTokens']>
   ): ReturnType<RequestBroker['observeEphemeralResponseTokens']>
@@ -472,6 +478,17 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
     })
     const scopeRunKey = this.resolveScopeRunKey(req, grant)
     s.telemetryRunId = scopeRunKey === 'default' ? null : scopeRunKey
+    // A mutation that preceded a confirmed death of this shared persona session stays quarantined for the run.
+    const shared =
+      s.includePersona &&
+      !s.effectivePersona.isolatedKey &&
+      !req.authMutation &&
+      !req.allowSessionDestructive
+    const brickKey =
+      shared && s.personaHandle ? personaSessionKeeperKey(scopeRunKey, s.personaHandle, null) : null
+    const template = routeCircuitKey(s.url.origin, s.hopRouteTemplate)
+    const brick = this.authCustody.selfBrickDenial(brickKey, lease.method, template)
+    if (brick) this.denyExchangeHop(s, req, grant, lease.method, brick)
     ctx.hop.release = await this.admitWithinBudget(s.url.origin, lease.signal, s.deadline, () =>
       this.acquireSlot(
         s.url.origin,
@@ -542,11 +559,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
     this.personaKeeper?.disposeRun(normalizeRunKey(runId))
   }
 
-  /**
-   * Session-expiry auto-refresh (unless `req.disableAutoReauth`): on an expired persona session (status / redirect / protocol
-   * envelope, or a soft-200 RPC expiry the `PersonaSessionKeeper` judges unexpected), run the caller-signal-bounded
-   * re-auth (or isolated re-mint) once, single-flighted per persona SESSION (`personaSessionKeeperKey`: shared vs each
-   * distinct isolated key). `null` when no refresh applies. */
+  /** Always-on persona session sentinel + session-expiry auto-refresh (`runPersonaSessionSentinel`). */
   protected async refreshExchangePersona(
     ctx: ExchangeCtx,
     s: ExchangeHopState,
@@ -554,81 +567,63 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
     grant: Grant,
     reauthAttempted: boolean | undefined,
   ): Promise<Awaited<ReturnType<RequestBroker['refreshPersonaHeadersForRetry']>> | null> {
-    const { personaHandle } = s
-    const handler = s.effectivePersona.isolatedKey
-      ? this.mintIsolatedSessionHandler
-      : this.reauthHandler
-    if (
-      req.disableAutoReauth === true ||
-      !s.includePersona ||
-      !personaHandle ||
-      req.authMutation ||
-      reauthAttempted ||
-      !handler ||
-      s.deadline.aborted
-    )
-      return null
-    const keeper = this.personaSessionKeeper()
-    const runKey = this.resolveScopeRunKey(req, grant)
-    const personaKey = personaSessionKeeperKey(
-      runKey,
-      personaHandle,
-      s.effectivePersona.isolatedKey,
-    )
-    const template = routeCircuitKey(s.url.origin, s.hopRouteTemplate)
-    const persona = grant.personas?.get(personaHandle)
-    const wire = ctx.hop.wire
+    const { personaHandle } = s,
+      wire = ctx.hop.wire
+    if (!s.includePersona || !personaHandle || req.authMutation || s.deadline.aborted) return null
     if (!wire || wire.protocol === 'ws') return null
-    const signal = classifyBrokerSession(wire, s.response, ctx.hop.method ?? req.method, persona)
+    const runKey = this.resolveScopeRunKey(req, grant)
+    const isolatedKey = s.effectivePersona.isolatedKey
+    const persona = grant.personas?.get(personaHandle)
+    const method = ctx.hop.method ?? req.method
+    const signal = classifyBrokerSession(wire, s.response, method, persona)
     if (signal.blocked || signal.inconclusive) return null
-    if (!signal.expired) {
-      if (!keeper.noteSuccess(personaKey, template)) {
-        const storage = this.options.storage ?? grant.storage
-        storage?.event?.(
-          runKey === 'default' ? null : runKey,
-          'broker.session_keeper_budget_truncated',
-          'Session keeper template budget reached.',
-          { omittedTemplates: keeper.stats().omittedTemplates },
-        )
-      }
-      return null
+    const storage = this.options.storage ?? grant.storage
+    const handler = isolatedKey ? this.mintIsolatedSessionHandler : this.reauthHandler
+    const exchange = {
+      ...{
+        runKey,
+        handle: personaHandle,
+        persona,
+        origin: s.url.origin,
+        method,
+        startedAt: s.started,
+      },
+      personaKey: personaSessionKeeperKey(runKey, personaHandle, isolatedKey),
+      pathAndQuery: `${s.url.pathname}${s.url.search}`,
+      template: routeCircuitKey(s.url.origin, s.hopRouteTemplate),
+      mutating: this.isMutatingMethod(method, req.body),
+      status: s.response.status,
     }
-    if (
-      (signal.reason === 'login_redirect' || signal.reason === 'clerk_signed_out') &&
-      isLogoutPath(s.url.pathname)
-    ) {
-      return null
-    }
-    const trigger =
-      signal.reason === 'rpc_login_redirect' || signal.reason === 'spa_login_shell'
-        ? 'soft200'
-        : 'status'
-    const decision = keeper.gate(personaKey, template, trigger)
-    if (trigger === 'soft200') {
-      const storage = this.options.storage ?? grant.storage
-      storage?.event?.(
-        runKey === 'default' ? null : runKey,
-        SOFT200_RPC_REAUTH_CHECKED_EVENT,
-        `Soft-200 RPC session expiry for persona "${personaHandle}" (${decision.reason}).`,
-        { persona: personaHandle, status: s.response.status, ...decision, ...keeper.stats() },
-      )
-    }
-    if (!decision.refresh) return null
-    const { result, joined } = await keeper.refresh(personaKey, () =>
-      this.refreshPersonaHeadersForRetry({
-        req,
-        grant,
-        prepared: s.prepared, // request-time `personaServedGeneration` = the 401's re-auth dedup baseline
-        urlOrigin: s.url.origin,
-        personaHandle,
-        isolatedKey: s.effectivePersona.isolatedKey,
-        jar: s.jar,
-        callerSignal: s.signal,
+    return runPersonaSessionSentinel({
+      ...{ keeper: this.personaSessionKeeper(), custody: this.authCustody, exchange, signal },
+      isolated: isolatedKey !== null,
+      pathname: s.url.pathname,
+      autoReauth: req.disableAutoReauth !== true && !reauthAttempted,
+      livenessProbe: req.probeClass === PERSONA_LIVENESS_PROBE_CLASS,
+      response: {
+        ...{ headers: normalizeHeaders(s.response.headers), body: s.response.body ?? '' },
+        mediaType: s.obs.mediaType,
+      },
+      personaHeaders: s.personaHeaders,
+      host: createCustodyHost({
+        ...{ personaHandle, request: req, callerSignal: s.signal, now: () => this.now() },
+        // A liveness probe rides the full broker pipeline (scope, pacing, audit); it never re-auths or nests a probe.
+        send: (probe, opts) =>
+          this.executePreparedHttp(null, probe, grant, s.signal ?? s.deadline, opts),
+        registerSecret: (label, value) => this.registerSecret(runKey, label, value, storage),
+        event: (kind, message, detail) =>
+          storage?.event?.(runKey === 'default' ? null : runKey, kind, message, detail),
       }),
-    )
-    // A joiner's jar was not cleared by the shared refresh: drop its stale refreshed cookies too.
-    if (joined && result.ok) this.clearRefreshedJarCookies(s.jar, result.rebuilt ?? null)
-    return result
+      refresh: !handler
+        ? null
+        : () =>
+            this.refreshPersonaHeadersForRetry({
+              ...{ req, grant, personaHandle, isolatedKey, jar: s.jar, callerSignal: s.signal },
+              prepared: s.prepared, // request-time `personaServedGeneration` = the 401's re-auth dedup baseline
+              urlOrigin: s.url.origin,
+            }),
+      clearJoinedJar: rebuilt => this.clearRefreshedJarCookies(s.jar, rebuilt),
+    })
   }
 
   /** Capture response Set-Cookie / CSRF sources into the session jar (retired/transient values are redacted). */
