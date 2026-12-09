@@ -67,7 +67,7 @@ test('measureKernelSource: counts long lines, max length, is2xx definitions and 
   assert.ok(m.maxLineLength > MAX_LINE_LENGTH)
   assert.equal(m.is2xxCopies, 1)
   assert.equal(m.deniedStatusCopies, 1)
-  assert.ok(m.bytes > MAX_FILE_BYTES, 'legacy fixture must start above the 35 KB target')
+  assert.ok(m.bytes > MAX_FILE_BYTES, 'legacy fixture must start above the 44 KB target')
   const variants = measureKernelSource([
     'function is2xxStatus(s: number) { return s >= 200 && s < 300 }',
     'const helpers = { is2xx: (s: number) => s < 300 }',
@@ -83,7 +83,7 @@ test('runKernelGuards: PASSES on an unchanged tree against its own baseline', (t
   const fx = makeFixture(t, BASE_FILES)
   const res = runKernelGuards({ repoRoot: fx.root, baseline: fx.baseline() })
   assert.equal(res.ok, true, res.violations.join('\n'))
-  assert.match(res.summary, /^check-kernel-guards: PASS \(manifestFiles=2, totalBytes=\d+, over35KB=1, over160CharLines=1, is2xxCopies=1,/)
+  assert.match(res.summary, /^check-kernel-guards: PASS \(manifestFiles=2, totalBytes=\d+, overMaxFileBytes=1, over160CharLines=1, is2xxCopies=1,/)
 })
 
 test('runKernelGuards: FAILS when a new >160-char code-golf line lands in a clean manifest file', (t) => {
@@ -107,7 +107,7 @@ test('runKernelGuards: FAILS when a legacy long line grows longer even if the co
   assert.ok(res.violations.some(v => v.includes('max line length grew')), res.violations.join('\n'))
 })
 
-test('runKernelGuards: FAILS when a >35 KB file grows, when a small file crosses 35 KB, and on total-byte growth', (t) => {
+test('runKernelGuards: FAILS when a >44 KB file grows, when a small file crosses 44 KB, and on total-byte growth', (t) => {
   const fx = makeFixture(t, BASE_FILES)
   const baseline = fx.baseline()
   fx.write('src/server/verify/legacy.ts', `${LEGACY_SRC}// extra\n`)

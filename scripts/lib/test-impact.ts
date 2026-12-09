@@ -152,7 +152,7 @@ interface FileScan {
 
 class GraphError extends Error {}
 
-function toPosixRel(p: string): string {
+export function toPosixRel(p: string): string {
   return p.replace(/\\/g, '/').replace(/^\.\//, '')
 }
 
@@ -417,6 +417,22 @@ export interface ImportGraph {
   readonly dynamicFiles: Set<string>
 }
 
+/** Reverse adjacency of `graph.forward`: `reverse` follows every edge kind, `reverseImport` only `import` edges. */
+export function buildReverseEdges(graph: ImportGraph): { reverse: Map<string, string[]>; reverseImport: Map<string, string[]> } {
+  const reverse = new Map<string, string[]>()
+  const reverseImport = new Map<string, string[]>()
+  for (const [from, tos] of graph.forward) {
+    for (const [to, kind] of tos) {
+      for (const map of kind === 'import' ? [reverse, reverseImport] : [reverse]) {
+        let list = map.get(to)
+        if (!list) map.set(to, (list = []))
+        list.push(from)
+      }
+    }
+  }
+  return { reverse, reverseImport }
+}
+
 function listCodeFiles(root: string, dir: string, out: string[] = []): string[] {
   for (const e of readdirSync(resolve(root, dir), { withFileTypes: true })) {
     const rel = `${dir}/${e.name}`
@@ -594,7 +610,7 @@ export function buildImportGraph(root: string, roots: readonly string[]): Import
   return { forward, dirRefs, opaque, dynamicFiles }
 }
 
-function listFastTests(root: string): { universe: string[]; excluded: Set<string> } {
+export function listFastTests(root: string): { universe: string[]; excluded: Set<string> } {
   const excluded = new Set<string>()
   const runner = resolve(root, RUN_FAST_TESTS)
   if (existsSync(runner)) {
@@ -675,17 +691,7 @@ export function computeImpactedTests(repoRoot: string, changedFiles: readonly st
     const graph = buildImportGraph(root, universe)
     scannedFiles = graph.forward.size
 
-    const reverse = new Map<string, string[]>()
-    const reverseImport = new Map<string, string[]>()
-    for (const [from, tos] of graph.forward) {
-      for (const [to, kind] of tos) {
-        for (const map of kind === 'import' ? [reverse, reverseImport] : [reverse]) {
-          let list = map.get(to)
-          if (!list) map.set(to, (list = []))
-          list.push(from)
-        }
-      }
-    }
+    const { reverse, reverseImport } = buildReverseEdges(graph)
     // Change impact follows every edge (a spawned/path-referenced file's imports run too). Opacity of a
     // test-side file follows import edges only (reading another test's text never executes it); opacity of
     // any other file follows every edge (fail-closed).

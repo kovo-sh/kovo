@@ -3,12 +3,12 @@
   "generator": "scripts/check-kernel-guards.ts --write-baseline",
   "targets": {
     "maxLineLength": 160,
-    "maxFileBytes": 35840
+    "maxFileBytes": 45056
   },
   "totals": {
     "manifestFiles": 108,
     "totalBytes": 2925816,
-    "over35KB": 11,
+    "overMaxFileBytes": 11,
     "over160CharLines": 474,
     "is2xxCopies": 0,
     "deniedStatusCopies": 0

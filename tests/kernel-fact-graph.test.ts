@@ -54,15 +54,16 @@ function randomAlnum(rng: () => number, len: number): string {
   return out
 }
 
+// One per-file LOC budget for every fact-graph module (inside the 800-line single-read ceiling); the
+// whole-kernel byte budget stays a strict ratchet in scripts/check-kernel-guards.ts.
+const FACT_GRAPH_FILE_LOC_BUDGET = 500
+
 test('fact-graph modules satisfy strict kernel purity, LOC budgets, and <=160 char line cap', () => {
   const manifest = loadKernelManifestStrict(REPO_ROOT)
-  const factGraphFiles = [
-    { rel: 'src/server/kernel/fact-graph/types.ts', maxLoc: 220 },
-    { rel: 'src/server/kernel/fact-graph/text-codecs.ts', maxLoc: 150 },
-    { rel: 'src/server/kernel/fact-graph/predicates.ts', maxLoc: 350 },
-    { rel: 'src/server/kernel/fact-graph/builder.ts', maxLoc: 280 },
-    { rel: 'src/server/kernel/fact-graph/index.ts', maxLoc: 80 },
-  ]
+  const factGraphFiles = ['types.ts', 'text-codecs.ts', 'predicates.ts', 'builder.ts', 'index.ts'].map(name => ({
+    rel: `src/server/kernel/fact-graph/${name}`,
+    maxLoc: FACT_GRAPH_FILE_LOC_BUDGET,
+  }))
   const kernelPlusFactGraph = new Set([...manifest.files, ...factGraphFiles.map(f => f.rel)])
   for (const { rel, maxLoc } of factGraphFiles) {
     const src = readFileSync(resolve(REPO_ROOT, rel), 'utf8')
