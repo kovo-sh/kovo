@@ -105,7 +105,6 @@
     "src/server/discovery/audit/policy-model-extractor.ts": { "ARBITRARY-SLICE": 1, "WORDLIST-REGEX": 21 },
     "src/server/discovery/graph/world-graph-openapi.ts": { "COUNT-CAP-CONST": 1 },
     "src/server/discovery/graph/world-graph.ts": { "COUNT-CAP-CONST": 1, "UNPAGED-STORE-READ": 2 },
-    "src/server/discovery/nextjs-server-actions.ts": { "ARBITRARY-SLICE": 2, "COUNT-CAP-CONST": 5 },
     "src/server/discovery/providers/phase0-recon.ts": { "WORDLIST-REGEX": 10 },
     "src/server/discovery/surface/subdomain-discovery.ts": { "COUNT-CAP-CONST": 1 },
     "src/server/discovery/workspace-file-budget.ts": { "WORDLIST-REGEX": 4 },

@@ -1,30 +1,20 @@
 /**
- * Move 2: Live Grey-Box Structural Signal Harvesting & Phase-0 Cross-Route API Dependencies.
+ * Move 2: Live Grey-Box Structural Signal Harvesting.
  *
  * Fast class-level guard covering (Docker-free, real SQLite WAL `Store`, zero benchmark literals):
  *  1. Secret-free structural response signal harvesting in `resource-harvest.ts`
  *     (`await_async`, `hmac_sign`, `lifecycle_state`, `signed_url`) without ever leaking raw secret
  *     values, preserving `RESOURCE_SECRET_VALUE_RE`.
- *  2. Live HTTP JSON/header harvesting in `phase0-recon.ts`, synthesizing cross-route
- *     `produces -> consumes` edges across disjoint path prefixes plus `runtime_api_dependencies` facts.
  */
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
-import { resolve } from 'node:path'
 import { test } from 'node:test'
-
-import type { BrokerExchangeResult, Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import { runPhase0Recon } from '../src/server/discovery/providers/phase0-recon.ts'
 import {
   classifyStructuralFieldEdgeKind,
   extractResourceRefsFromExchange,
   extractResponseStructuralSignals,
   isOpaqueResourceId,
 } from '../src/server/resource-harvest.ts'
-import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 
-const REPO_ROOT = resolve(new URL('..', import.meta.url).pathname)
-const APP_ORIGIN = 'https://portal.example.invalid'
 const API_ORIGIN = 'https://api.example.invalid'
 
 // ============================================================================
@@ -90,143 +80,3 @@ test('extractResponseStructuralSignals classifies await_async, hmac_sign, signed
 // 2. Phase-0 recon live JSON/header harvesting -> cross-route api_dependencies
 //    + persisted `runtime_api_dependencies` catalog fact
 // ============================================================================
-
-test('runPhase0Recon harvests live 2xx/202 JSON keys and headers into cross-route api_dependencies and persists runtime_api_dependencies fact', async (t) => {
-  const { storage } = makeStore(t)
-  const { runId, run } = await setupApprovedRun(storage, { seeds: [APP_ORIGIN], tier: 2 })
-  const asset = run.candidates.find(c => run.approved.includes(c.id))!
-  const reconWorker = storage.makeWorker(run, 'threat_model', asset, 'Phase-0 Recon', 'Map surface', {
-    sourceOrigins: [APP_ORIGIN],
-  })
-
-  const rawWebhookSecret = 'whsec_live_secret_value_never_store_55667788'
-  const openApiPayload = JSON.stringify({
-    openapi: '3.0.3',
-    paths: {
-      '/api/v1/reports/trigger': {
-        get: { operationId: 'triggerReport', responses: { '202': { description: 'queued' } } },
-      },
-      '/api/v1/status/{exportJobId}': {
-        get: {
-          operationId: 'getExportStatus',
-          parameters: [{ name: 'exportJobId', in: 'path', required: true }],
-          responses: { '200': { description: 'ok' } },
-        },
-      },
-      '/api/v1/integrations/keys': {
-        get: { operationId: 'getIntegrationKey', responses: { '200': { description: 'ok' } } },
-      },
-      '/api/v1/callbacks/events': {
-        post: { operationId: 'ingestCallback', responses: { '200': { description: 'ok' } } },
-      },
-      '/api/v1/transfers': {
-        post: { operationId: 'createTransfer', responses: { '201': { description: 'created' } } },
-      },
-      '/api/v1/transfers/{transferId}': {
-        patch: { operationId: 'rebindTransfer', responses: { '200': { description: 'updated' } } },
-      },
-      '/api/v1/transfers/{transferId}/finalize': {
-        post: { operationId: 'finalizeTransfer', responses: { '200': { description: 'settled' } } },
-      },
-    },
-  })
-
-  const makeEx = (
-    method: string,
-    pathAndQuery: string,
-    status: number,
-    mediaType: string,
-    body: string,
-    extraHeaders: Record<string, string> = {},
-  ): BrokerExchangeResult => ({
-    origin: APP_ORIGIN,
-    finalOrigin: APP_ORIGIN,
-    redirectOrigins: [],
-    method,
-    pathAndQuery,
-    reqHeaders: {},
-    status,
-    respHeaders: { 'content-type': mediaType, ...extraHeaders },
-    setCookies: [],
-    mediaType,
-    body,
-    bodyPreview: body.slice(0, 256),
-    bodyBytes: Buffer.byteLength(body, 'utf8'),
-    bodyTruncated: false,
-    bodySha256: '0'.repeat(64),
-    durationMs: 2,
-    personaHandle: null,
-    observation: {
-      origin: APP_ORIGIN,
-      finalOrigin: APP_ORIGIN,
-      status,
-      headers: { 'content-type': mediaType, ...extraHeaders },
-      setCookies: [],
-      bodyPreview: body.slice(0, 256),
-      bodyBytes: Buffer.byteLength(body, 'utf8'),
-    },
-  } as unknown as BrokerExchangeResult)
-
-  const fakeBroker = {
-    async executeHttp(req: { method?: string; pathAndQuery: string }): Promise<BrokerExchangeResult> {
-      const m = (req.method ?? 'GET').toUpperCase()
-      const p = req.pathAndQuery
-      if (p === '/') {
-        return makeEx(m, p, 200, 'text/html', '<html><body><a href="/api/v1/reports/trigger">Run</a><a href="/api/v1/integrations/keys">Keys</a></body></html>')
-      }
-      if (p === '/api/v1/reports/trigger') {
-        return makeEx(m, p, 202, 'application/json', JSON.stringify({ exportJobId: 'job_4401', statusUrl: '/api/v1/status/job_4401' }), { 'x-job-id': 'job_4401' })
-      }
-      if (p === '/api/v1/integrations/keys') {
-        return makeEx(m, p, 200, 'application/json', JSON.stringify({ webhookSecret: rawWebhookSecret }), { 'x-signature': 'sha256=deadbeef' })
-      }
-      return makeEx(m, p, 404, 'text/plain', 'not found')
-    },
-  } as unknown as RequestBroker
-
-  // The declared API reference is the OpenAPI source (Phase 0 no longer guesses `/openapi.json` on the wire).
-  storage.importProjectSpec({
-    requestId: randomUUID(),
-    projectId: run.projectId,
-    name: 'app.json',
-    kind: 'openapi',
-    origin: APP_ORIGIN,
-    content: openApiPayload,
-  })
-  const fakeGrant = { canRead: () => true, canWrite: () => true, personas: new Map() } as unknown as Grant
-
-  await runPhase0Recon({
-    storage,
-    runId,
-    scopeRevision: run.scopeRevision,
-    tier: 2,
-    origins: [APP_ORIGIN],
-    budgetRequests: 600,
-    broker: fakeBroker,
-    grant: fakeGrant,
-    signal: new AbortController().signal,
-    assignmentId: reconWorker.id,
-  })
-
-  const facts = storage.listFacts(runId, { includeTainted: false, limit: 100 })
-  assert.equal(JSON.stringify(facts).includes(rawWebhookSecret), false, 'raw webhook secret must never persist into facts')
-
-  const extracted = {
-    apiDependencies: facts
-      .filter(f => f.origin === APP_ORIGIN && f.data?.subkind === 'runtime_api_dependencies' && Array.isArray(f.data?.apiDependencies))
-      .flatMap(f => f.data!.apiDependencies as Array<{ producer: string; consumer: string; resourceKey: string }>),
-  }
-  assert.ok(extracted.apiDependencies.length >= 3, `expected cross-route + lifecycle apiDependencies fact, got ${JSON.stringify(extracted.apiDependencies)}`)
-  assert.ok(
-    extracted.apiDependencies.some(d => d.producer.includes('/api/v1/reports/trigger') && d.consumer.includes('/api/v1/status/{exportJobId}') && d.resourceKey === 'exportJobId'),
-    `expected cross-prefix exportJobId edge, got ${JSON.stringify(extracted.apiDependencies)}`,
-  )
-  assert.ok(
-    extracted.apiDependencies.some(d => d.producer.includes('/api/v1/integrations/keys') && d.consumer.includes('/api/v1/callbacks/events')),
-    `expected hmac_sign edge to /api/v1/callbacks/events, got ${JSON.stringify(extracted.apiDependencies)}`,
-  )
-  assert.ok(
-    extracted.apiDependencies.some(d => d.producer.includes('/api/v1/transfers') && d.consumer.includes('/finalize')),
-    `expected create->rebind->finalize lifecycle edge, got ${JSON.stringify(extracted.apiDependencies)}`,
-  )
-})

@@ -4,9 +4,11 @@
  * No vendor headers, cookies, body markers or host names: an origin is a uniform edge wall only when every distinct
  * sampled path answered with the identical status AND either the identical body digest (RFC 9110 access-denial
  * status) or the identical foreign final origin. It is dead only when every sample failed at the transport or with an
- * unregistered (>511) gateway status. Anything else is live. The downstream quarantine (`detectQuarantinedOrigins`) still releases the
- * fact on any live non-401 response or an authenticated persona.
+ * origin-down status of the one authoritative target-load taxonomy (`classifyTargetLoadStatus`). Anything else is
+ * live. The downstream quarantine (`detectQuarantinedOrigins`) still releases the fact on any live non-401 response
+ * or an authenticated persona.
  */
+import { classifyTargetLoadStatus } from '../../../target-load-policy.ts'
 
 /** One liveness sample: a broker response (wire facts only) or a transport failure (error class name only). */
 export type Phase0LivenessSample =
@@ -24,15 +26,8 @@ export type Phase0OriginLiveness =
   | { readonly kind: 'dead'; readonly reason: string }
   | { readonly kind: 'edge_wall'; readonly reason: string; readonly status: number }
 
-/** Highest status code registered in the IANA HTTP status registry (RFC 9110 / RFC 6585). */
-const MAX_REGISTERED_HTTP_STATUS = 511
-
 /** RFC 9110 access-denial statuses (401 Unauthorized, 403 Forbidden, 407 Proxy Authentication Required). */
 const ACCESS_DENIAL_STATUSES: ReadonlySet<number> = new Set([401, 403, 407])
-
-function isUnregisteredGatewayStatus(status: number): boolean {
-  return status > MAX_REGISTERED_HTTP_STATUS && status < 600
-}
 
 /** True when the root alone already proves a live, unwalled origin (2xx served by the origin itself). */
 export function isSelfServedSuccess(origin: string, sample: Phase0LivenessSample): boolean {
@@ -46,7 +41,7 @@ export function classifyOriginLiveness(
   samplePaths: number,
 ): Phase0OriginLiveness {
   if (new Set(samples.map(s => s.path)).size < samplePaths) return { kind: 'live' }
-  const dead = samples.every(s => s.kind === 'transport_error' || isUnregisteredGatewayStatus(s.status))
+  const dead = samples.every(s => s.kind === 'transport_error' || classifyTargetLoadStatus(s.status) === 'origin_down')
   if (dead) {
     const last = samples[samples.length - 1]!
     return {

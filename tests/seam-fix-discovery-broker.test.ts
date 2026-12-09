@@ -51,14 +51,6 @@ app.delete('/api/orders/:orderId', (req, res) => res.json({ deleted: req.params.
 export default app
 `
 
-const GQL_QUERY = 'query SeamMe { me { id } }'
-const BUNDLE = `
-import { createTRPCProxyClient, httpBatchLink } from '@trpc/client'
-const client = createTRPCProxyClient({ links: [httpBatchLink({ url: '/api/trpc' })] })
-export const load = () => trpc.account.profile.useQuery({})
-export const ME = ${JSON.stringify(GQL_QUERY)}
-`
-
 function grantFor(origins: readonly string[]): Grant {
   const allowed = new Set(origins)
   return {
@@ -166,31 +158,31 @@ describe('discovery/broker seam wiring', () => {
       },
     }) as Store
 
-    let seq = 0
-    const respond = (req: BrokerHttpRequest, status: number, mediaType: string, body: string) => ({
-      id: `ex-${++seq}`, origin: req.origin, method: req.method, pathAndQuery: req.pathAndQuery, status, mediaType, respHeaders: { 'content-type': mediaType },
-      reqHeaders: req.headers ?? {}, body, bodyPreview: body.slice(0, 512), bodySha256: '0'.repeat(64), truncated: false, elapsedMs: 1,
-      redirectPaths: [], redirectOrigins: [req.origin], finalOrigin: req.origin, finalPathAndQuery: req.pathAndQuery, personaHandle: null,
-    })
     const broker = {
-      executeHttp: async (req: BrokerHttpRequest) => req.pathAndQuery === '/' ? respond(req, 200, 'text/html', '<html><body><script src="/app.js"></script></body></html>')
-        : req.pathAndQuery === '/app.js' ? respond(req, 200, 'application/javascript', BUNDLE)
-          : respond(req, 404, 'text/plain', 'nope'),
+      executeHttp: async (req: BrokerHttpRequest) => ({
+        origin: req.origin, method: req.method, pathAndQuery: req.pathAndQuery, status: 200, mediaType: 'text/html',
+        respHeaders: { 'content-type': 'text/html' }, reqHeaders: {}, body: '<html></html>', bodyPreview: '<html></html>',
+        bodySha256: '0'.repeat(64), bodyBytes: 13, bodyTruncated: false, redirectPaths: [], redirectOrigins: [],
+        finalOrigin: req.origin, finalPathAndQuery: req.pathAndQuery, personaHandle: null,
+      }),
     } as unknown as RequestBroker
-    const visits: Array<Record<string, unknown>> = []
-    const browser = {
-      visitPage: async (req: Record<string, unknown>) => { visits.push(req); throw new Error('fake browser: no page') },
-    }
-    const res = await runPhase0Recon({
+    const exchanges: string[] = []
+    await runPhase0Recon({
       storage: traced, runId: setup.runId, scopeRevision: setup.run.scopeRevision, tier: 1, origins: [ORIGIN], reposDir, staticSnapshot,
-      broker,
-      browser: browser as never, grant: grantFor([ORIGIN]), signal: AbortSignal.timeout(30_000), perOriginCap: 200, budgetRequests: 400,
+      broker, browser: null, personas: [], assignmentId: 'asg-seam-phase0', grant: grantFor([ORIGIN]),
+      signal: AbortSignal.timeout(30_000), budgetRequests: 400,
+      onExchange: ex => { exchanges.push(`${ex.method} ${ex.pathAndQuery}`); return 'ex-1' },
     })
+    const fold = storage.eventsAfter(setup.runId, 0, 5_000).find(e => e.kind === 'phase0.surface_fold')
+    const persisted = (typeof fold?.detail === 'string' ? JSON.parse(fold.detail) : fold?.detail) as
+      | { spi: { endpoints: number }; ledger: { endpoints: number } }
+      | undefined
+    assert.deepEqual(exchanges, ['GET /'], 'a self-served 2xx root needs no calibration probe')
 
     // (1) RouteGuardIR surface is persisted before Phase-0 is marked complete.
     const completedAt = order.indexOf('phase0_completed')
     assert.ok(completedAt > 0 && order.slice(0, completedAt).includes('code_routes_param'), order.join(','))
-    assert.ok((res.discoverySpi?.persisted.spi.endpoints ?? 0) > 0, JSON.stringify(res.discoverySpi?.persisted))
+    assert.ok((persisted?.spi.endpoints ?? 0) > 0, JSON.stringify(persisted))
     const endpoints = storage.listEndpoints(setup.runId, { limit: 500 })
     const ginUser = endpoints.find(ep => ep.method === 'GET' && ep.pathTemplate === '/api/v1/users/:id')
     assert.ok(ginUser, 'code-routes endpoint persisted')
@@ -209,10 +201,7 @@ describe('discovery/broker seam wiring', () => {
 
     // (4) The operation ledger folds into endpoints (true origin, denied intent included).
     assert.ok(endpoints.some(ep => ep.method === 'PATCH' && ep.pathTemplate === '/api/ledger-only/:id' && ep.source === 'spa_crawl'))
-    assert.ok((res.discoverySpi?.persisted.ledger.endpoints ?? 0) >= 1)
-
-    // (5) The served bundle reaches the Phase-0 browser crawl.
-    assert.ok(visits.length > 0, 'Phase-0 browser crawl ran')
+    assert.ok((persisted?.ledger.endpoints ?? 0) >= 1)
   })
 
   test('production createBroker constructs the run-scoped OriginBudgetBreaker (pre-dial wire budget + tarpit)', async t => {

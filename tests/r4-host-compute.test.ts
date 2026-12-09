@@ -7,7 +7,7 @@
  *    tasks) were deleted with the bitter-lesson purge; GraphQL SDL operation routes remain the only
  *    static repo route source and are pinned below.
  * 3. Static lint extending R3-H-12: bans `.slice(0, ...).split('\n')` on repo content in
- *    `src/server/discovery/providers/phase0-recon.ts` and keeps `agent-session.ts` free of
+ *    the Phase-0 repo scanners (`phase0/static-routes.ts`, `phase0/repo-files.ts`) and keeps `agent-session.ts` free of
  *    dynamic `new RegExp()` calls.
  */
 import assert from 'node:assert/strict'
@@ -15,7 +15,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
-import { extractStaticSdlRoutes } from '../src/server/discovery/providers/phase0-recon.ts'
+import { extractStaticSdlRoutes } from '../src/server/discovery/providers/phase0/static-routes.ts'
 import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
@@ -23,7 +23,7 @@ const SERVER_DIR = join(REPO_ROOT, 'src', 'server')
 
 describe('WS-11 static lint (R4-H-15 & R4-H-16)', () => {
   test('bans per-match .slice(0, ...).split(\\n) in phase0 repo scanners and dynamic RegExp in agent-session', () => {
-    const scannedFiles = ['discovery/providers/phase0-recon.ts'] as const
+    const scannedFiles = ['discovery/providers/phase0/static-routes.ts', 'discovery/providers/phase0/repo-files.ts'] as const
 
     const sliceSplitViolations: string[] = []
     const sliceSplitRe = /\.slice\s*\(\s*0\s*,[^)\n]{1,120}\)\s*\.split\s*\(\s*(?:['"`]\\n['"`]|\/\\r\?\\n\/)\s*\)/

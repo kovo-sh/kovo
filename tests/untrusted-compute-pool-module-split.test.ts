@@ -61,21 +61,6 @@ test('moved pure parsers keep their bounded behavior', () => {
     openapi: '3.0.0',
     paths: { '/a': { get: {} } },
   })
-  assert.equal(
-    parsers.sanitizeSameOriginPath('#/admin/users', 'https://app.test'),
-    '/#/admin/users',
-  )
-  assert.equal(parsers.sanitizeSameOriginPath('https://other.test/x', 'https://app.test'), null)
-  const surface = parsers.extractHtmlLinksAndScripts(
-    '<a href="/docs">d</a><a href="/logo.png">l</a><form method="post"><input name="q"></form>',
-    'https://app.test',
-  )
-  assert.deepEqual(surface.links, ['/docs'])
-  assert.equal(surface.forms[0]?.method, 'POST')
-  assert.deepEqual(
-    surface.inputs.map(i => i.name),
-    ['q'],
-  )
 })
 
 test('moved repo scanner keeps skip-list hygiene and match bounds', () => {

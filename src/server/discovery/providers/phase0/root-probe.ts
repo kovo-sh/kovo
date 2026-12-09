@@ -46,7 +46,9 @@ export async function probeOriginLiveness(
     if (params.signal.aborted) return stopped('aborted')
     if (samples.length === 1 && isSelfServedSuccess(origin, samples[0]!)) break
     if (ledger.requestsUsed >= ledger.ceiling) {
-      ledger.truncations.push({ category: 'prepass_request_ceiling', cap: ledger.ceiling, observed: ledger.requestsUsed + 1, dropped: 1, origin })
+      ledger.truncations.push({
+        category: 'prepass_request_ceiling', cap: ledger.ceiling, observed: ledger.requestsUsed + 1, dropped: 1, origin,
+      })
       return stopped('request_ceiling')
     }
     ledger.requestsUsed += 1
@@ -70,7 +72,8 @@ export async function probeOriginLiveness(
       params.onExchange(ex)
       if (ex.bodyTruncated) {
         ledger.truncations.push({
-          category: 'root_probe_body_bytes', cap: maxBodyBytes, observed: ex.bodyBytes, dropped: Math.max(0, ex.bodyBytes - maxBodyBytes), origin,
+          category: 'root_probe_body_bytes', cap: maxBodyBytes, observed: ex.bodyBytes,
+          dropped: Math.max(0, ex.bodyBytes - maxBodyBytes), origin,
         })
       }
       samples.push({ kind: 'response', path, status: ex.status, finalOrigin: ex.finalOrigin, bodySha256: ex.bodySha256 })

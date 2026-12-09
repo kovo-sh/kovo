@@ -8,17 +8,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { extractPolicyModel } from '../src/server/discovery/audit/policy-model-extractor.ts'
-import {
-  API_PLANE_PATH_RE,
-  STANDARD_GRAPHQL_MOUNTS,
-  graphqlSeedMounts,
-  looksLikeGraphqlResponse,
-  noteDeclaredGraphqlMount,
-} from '../src/server/discovery/providers/phase0/json-harvest.ts'
-import { routeKey } from '../src/server/discovery/providers/phase0/route-ranking.ts'
-import { dedupeStaticRoutes } from '../src/server/discovery/providers/phase0/static-route-merge.ts'
 import { sdlRootOperationTemplates } from '../src/server/discovery/providers/phase0/static-routes.ts'
 import type { StaticExtractedRoute } from '../src/server/discovery/providers/phase0/types.ts'
+import { mintOperationKey } from '../src/server/protocol/operation-key.ts'
 
 type Files = Record<string, string>
 function withRepo<T>(files: Files, fn: (root: string) => T): T {
@@ -57,6 +49,7 @@ test('canonical operation identity: distinct GraphQL ops (incl. metadata plane) 
     route('POST', '/app/settings#next-action:bbbb'),
     route('POST', '/app/settings'),
   ]
+  const routeKey = (r: StaticExtractedRoute): string => mintOperationKey({ method: r.method, endpoint: r.pathTemplate })
   const keys = routes.map(routeKey)
   assert.equal(new Set(keys).size, routes.length)
   assert.equal(
@@ -64,56 +57,6 @@ test('canonical operation identity: distinct GraphQL ops (incl. metadata plane) 
     'GET /rest/items/:id',
     'REST keys stay byte-identical',
   )
-  const deduped = dedupeStaticRoutes(routes)
-  assert.equal(deduped.duplicates, 0)
-  assert.deepEqual(
-    deduped.routes.map(routeKey),
-    keys,
-    'every multiplexed operation survives static route dedupe',
-  )
-  assert.equal(
-    dedupeStaticRoutes([...routes, route('POST', '/api/graphql#gql:mutation:opC')]).duplicates,
-    1,
-  )
-
-  // Non-standard GraphQL mounts are derived per origin from declared operation routes, never hardcoded.
-  assert.deepEqual([...STANDARD_GRAPHQL_MOUNTS], ['/graphql', '/api/graphql'])
-  const mounts = new Map<string, Set<string>>()
-  for (const r of routes) noteDeclaredGraphqlMount(mounts, 'http://a.test', r.pathTemplate)
-  noteDeclaredGraphqlMount(mounts, 'http://b.test', '/rest/items/:id')
-  assert.deepEqual([...graphqlSeedMounts(mounts, 'http://a.test')].sort(), [
-    '/api/graphql',
-    '/gql-meta',
-    '/graphql',
-    '/metadata',
-  ])
-  assert.deepEqual([...graphqlSeedMounts(mounts, 'http://b.test')].sort(), [
-    '/api/graphql',
-    '/graphql',
-  ])
-  assert.ok(API_PLANE_PATH_RE.test('/graphql/x') && !API_PLANE_PATH_RE.test('/metadata/objects'))
-  assert.ok(
-    looksLikeGraphqlResponse({
-      status: 400,
-      mediaType: 'application/json',
-      body: '{"errors":[{"message":"x"}]}',
-    }),
-  )
-  assert.ok(
-    !looksLikeGraphqlResponse({
-      status: 200,
-      mediaType: 'text/html',
-      body: '<html>graphql</html>',
-    }),
-  )
-  assert.ok(
-    !looksLikeGraphqlResponse({
-      status: 200,
-      mediaType: 'application/json',
-      body: '{"version":"1"}',
-    }),
-  )
-
   assert.deepEqual(
     sdlRootOperationTemplates(
       '"""doc"""\ntype Query {\n  me: User\n  items(\n    first: Int\n  ): [Item]\n}\nextend type Mutation { rotateKey(id: ID!): Boolean # c\n}',

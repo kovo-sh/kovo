@@ -85,7 +85,9 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
     endpointsDiscovered: declared.endpoints + declared.sdlRoutes, paramsDiscovered: declared.params,
   })
   emitStage(params, 'static_ast', 'Ingested declared API references and repository GraphQL SDL routes.', counts(), { hostsDone: 0 })
-  if (declared.specs > 0 || declared.sdlRoutes > 0) storage.event(runId, 'phase0.declared_surface', 'Phase-0 declared surface ingested.', declared)
+  if (declared.specs > 0 || declared.sdlRoutes > 0) {
+    storage.event(runId, 'phase0.declared_surface', 'Phase-0 declared surface ingested.', declared)
+  }
 
   const skippedDeadHosts: Phase0DeadHostRecord[] = []
   const edgeProtectedOrigins: EdgeProtectedOriginRecord[] = []
@@ -97,7 +99,9 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
       const outcome = await probeOriginLiveness(params, origin, ledger, timeoutMs)
       hostsDone += 1
       if (outcome.kind === 'stopped') stops.push({ origin, reason: outcome.reason })
-      else if (outcome.liveness.kind === 'dead') skippedDeadHosts.push({ origin, reason: outcome.liveness.reason, requestsUsed: outcome.requestsUsed })
+      else if (outcome.liveness.kind === 'dead') {
+        skippedDeadHosts.push({ origin, reason: outcome.liveness.reason, requestsUsed: outcome.requestsUsed })
+      }
       else if (outcome.liveness.kind === 'edge_wall') {
         const { reason, status } = outcome.liveness
         edgeProtectedOrigins.push({ origin, reason, status, requestsUsed: outcome.requestsUsed })
@@ -106,17 +110,19 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
     }, { shouldStop: () => signal.aborted })
   }
   if (ledger.truncations.length > 0) {
-    storage.event(runId, 'phase0.truncation', `Phase-0 hit ${ledger.truncations.length} finite ceiling(s).`, { truncations: ledger.truncations })
+    const label = `Phase-0 hit ${ledger.truncations.length} finite ceiling(s).`
+    storage.event(runId, 'phase0.truncation', label, { truncations: ledger.truncations })
   }
   storage.event(runId, 'phase0.discovery', 'Phase-0 discovery counts.', {
     ...counts(), frameworksDetected: declared.sdlRoutes > 0 ? ['graphql'] : [], declaredSurface: declared,
     skippedDeadHosts, edgeProtectedOrigins, stops,
   })
   if (signal.aborted) return { skippedDeadHosts, edgeProtectedOrigins }
+  const maxRequests = Number.isFinite(ledger.ceiling) ? Math.max(0, ledger.ceiling - ledger.requestsUsed) : Number.MAX_SAFE_INTEGER
   await finalizePhase0DiscoverySurface({
     storage, scopeRevision: params.scopeRevision, classify: PHASE0_SURFACE_CLASSIFIER,
     mountedRepos: phase0MountedRepos(params.reposDir, staticSnapshot), runId, origins, broker: params.broker,
-    grant: params.grant, signal, maxRequests: Number.isFinite(ledger.ceiling) ? Math.max(0, ledger.ceiling - ledger.requestsUsed) : Number.MAX_SAFE_INTEGER,
+    grant: params.grant, signal, maxRequests,
     browser: params.browser, personas: params.personas, assignmentId: params.assignmentId,
     requestTimeoutMs: resolvePhase0RequestTimeoutMs(params.requestTimeoutMs),
     ...(params.reposDir ? { repoRoot: params.reposDir } : {}),

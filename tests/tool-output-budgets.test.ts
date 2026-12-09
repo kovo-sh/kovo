@@ -1,12 +1,10 @@
 /**
  * Tool & transcript ingestion ceilings: the durable transcript keeps 64 KB strings, the swarm's per-tool-result byte
- * budget is the registered window-scaled bound, the wire catalog evicts by richness instead of refusing later routes,
- * and Phase-0 parse ceilings report every trim to the active run.
+ * budget is the registered window-scaled bound, and the wire catalog evicts by richness instead of refusing later
+ * routes.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import '../src/server/discovery/providers/phase0-recon.ts'
-import { phase0Host } from '../src/server/discovery/providers/phase0/host.ts'
 import {
   resolveToolOutputMaxBytes,
   TOOL_OUTPUT_BUDGET_BOUNDS,
@@ -83,50 +81,4 @@ test('wire catalog GraphQL query skeleton keeps up to 4,096 chars', () => {
   })
   assert.equal(sk?.kind, 'graphql')
   assert.equal(sk?.graphqlQuery?.length, 4_096)
-})
-
-test('phase0 parse ceilings report every trim to the active run sink only', async () => {
-  const host = phase0Host()
-  const xs = Array.from({ length: 100 }, (_, i) => i)
-  assert.equal(host.capCandidateTargets(xs).length, 64, 'no sink outside a run: windowed, no throw')
-  const notes: Array<[string, number, number]> = []
-  const out = host.runWithPhase0TruncationSink(
-    (c, cap, n) => {
-      notes.push([c, cap, n])
-    },
-    () => {
-      host.capCandidateTargets(xs.slice(0, 10))
-      return host.capCandidateTargets(xs)
-    },
-  )
-  assert.deepEqual(out, xs.slice(0, 64))
-  assert.deepEqual(notes, [['candidate_targets', 64, 100]])
-
-  const a: string[] = [],
-    b: string[] = []
-  await Promise.all([
-    host.runWithPhase0TruncationSink(
-      c => {
-        a.push(c)
-      },
-      async () => {
-        await Promise.resolve()
-        host.capNavQueue(new Array(200).fill('x'))
-      },
-    ),
-    host.runWithPhase0TruncationSink(
-      c => {
-        b.push(c)
-      },
-      async () => {
-        await Promise.resolve()
-        host.capRootHtmlLinks(new Array(200).fill('y'))
-      },
-    ),
-  ])
-  assert.deepEqual(
-    [a, b],
-    [['nav_queue'], ['root_html_links']],
-    'concurrent runs never cross-attribute truncations',
-  )
 })

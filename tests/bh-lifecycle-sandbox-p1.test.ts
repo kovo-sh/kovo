@@ -1,15 +1,14 @@
 /**
- * Runtime lifecycle / resource-cleanup guards: an aborted Phase 0 is never stamped complete, the verify
- * semaphore permit survives a repo-staging throw, a crashed `--no-llm` sweep closes failed, a stale request can
- * never release or escalate another request's half-open probe, and a session-op timeout drops its abort listener.
+ * Runtime lifecycle / resource-cleanup guards (the aborted-Phase-0 completion guard lives in
+ * `phase0-root-probe-loopback.test.ts`): the verify semaphore permit survives a repo-staging throw, a crashed
+ * `--no-llm` sweep closes failed, a stale request can never release or escalate another request's half-open probe,
+ * and a session-op timeout drops its abort listener.
  */
 import assert from 'node:assert/strict'
 import type { ChildProcess } from 'node:child_process'
 import { EventEmitter, getEventListeners } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { describe, test } from 'node:test'
-import type { Phase0RunCtx } from '../src/server/discovery/providers/phase0/context.ts'
-import { phase0BuildResult } from '../src/server/discovery/providers/phase0/stages/run-finalize.ts'
 import {
   HostTimeoutBreaker,
   sendThroughHostBreaker,
@@ -22,54 +21,6 @@ import {
   type DockerRunner,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { withEnv } from './helpers/with-env.ts'
-
-function abortedPhase0Ctx(stamps: number[]): Phase0RunCtx {
-  const controller = new AbortController()
-  controller.abort()
-  const ctx = {
-    host: {
-      PHASE0_SURFACE_CLASSIFIER: {},
-      capResultDynamicParams: (v: string[]) => v,
-      capResultDynamicPaths: (v: string[]) => v,
-    },
-    nextActionLedger: { flush: () => undefined, hints: () => [] },
-    storage: {
-      event: () => undefined,
-      updateRunPhase0Completed: (_runId: string, at: number) => stamps.push(at),
-    },
-    runId: 'run-aborted-phase0',
-    params: { assignmentId: 'asgn-1' },
-    noteTruncation: () => undefined,
-    dynamicPaths: new Set<string>(),
-    dynamicParams: new Set<string>(),
-    prepassCeiling: 10,
-    prepassBlocked: 0,
-    graphqlWsTransport: { conversations: 0 },
-    truncations: [],
-    perOriginCap: 10,
-    frameworksDetected: new Set<string>(),
-    techFingerprint: new Set<string>(),
-    readPagedMetrics: [],
-    skippedDeadHosts: [],
-    edgeProtectedOrigins: [],
-    signal: controller.signal,
-    scopeRevision: 1,
-    normalizedOrigins: ['https://app.example'],
-    requestTimeoutMs: 1_000,
-    paramDiscovery: { endpoints: [] },
-    visibleToPersonas: {},
-    privilegedSurface: [],
-    runtimeSpaRoutes: [],
-    runtimeGraphqlCatalogs: [],
-    runtimeOpenApiOperations: [],
-    requestsUsed: 3,
-    endpointsDiscovered: 0,
-    paramsDiscovered: 0,
-    stoppedReason: 'aborted',
-    methodHints: [],
-  }
-  return ctx as unknown as Phase0RunCtx
-}
 
 function silentSessionDocker() {
   const runner: DockerRunner = async () => ''
@@ -99,12 +50,6 @@ function silentSessionDocker() {
 }
 
 describe('runtime lifecycle + sandbox resource cleanup', () => {
-  test('an aborted Phase 0 leaves phase0CompletedAt unset so resume re-runs it', async () => {
-    const stamps: number[] = []
-    const result = await phase0BuildResult(abortedPhase0Ctx(stamps))
-    assert.equal(result.stoppedReason, 'aborted')
-    assert.deepEqual(stamps, [], 'aborted Phase 0 is never stamped complete')
-  })
 
   test('verifyStaticAst releases its verify permit when repo staging throws', async t => {
     using _env = withEnv({ KOVO_WORKER_AUTO_PULL: undefined })

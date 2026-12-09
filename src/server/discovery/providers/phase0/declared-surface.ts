@@ -60,7 +60,10 @@ function persistDeclaredDocument(
     const pathTemplate = normalizeRouteTemplate(op.routePath)
     const authRequirement = op.securitySchemes.length > 0 ? op.securitySchemes.join('|') : null
     const slots: Array<{ name: string; location: ParamLocation }> = [
-      ...op.params.flatMap(p => (DECLARED_PARAM_LOCATIONS[p.location] ? [{ name: p.name, location: DECLARED_PARAM_LOCATIONS[p.location]! }] : [])),
+      ...op.params.flatMap(p => {
+        const location = DECLARED_PARAM_LOCATIONS[p.location]
+        return location ? [{ name: p.name, location }] : []
+      }),
       ...op.bodyKeys.map(name => ({ name, location: 'json' as const })),
     ]
     for (const origin of origins) {
@@ -114,7 +117,8 @@ function persistRepoSdlRoutes(input: DeclaredSurfaceInput, origin: string): numb
       ownershipGuard: operation ? null : route.ownershipGuard,
     })
     if (operation) {
-      storage.upsertEndpoint({ ...base, pathTemplate: route.pathTemplate, authRequirement: route.authRequirement, ownershipGuard: route.ownershipGuard })
+      const { pathTemplate, authRequirement, ownershipGuard } = route
+      storage.upsertEndpoint({ ...base, pathTemplate, authRequirement, ownershipGuard })
     }
   }
   return routes.length

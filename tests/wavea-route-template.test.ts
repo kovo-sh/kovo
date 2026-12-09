@@ -11,7 +11,6 @@ import {
   registerCanaryMarker,
   type ImpactStep,
 } from '../src/server/oracle-invariants.ts'
-import { normalizeDiscoveryTemplate } from '../src/server/discovery/providers/phase0-recon.ts'
 import { normalizeRouteTemplate } from '../src/server/core/url/route-template.ts'
 import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
 
@@ -52,10 +51,13 @@ describe('Wave A #4: canonical normalizeRouteTemplate', () => {
       '/api/orgs/:orgId/users/:user_id',
     )
     assert.equal(
-      normalizeDiscoveryTemplate('/api/orgs/:orgId/invoices/:invoiceId'),
+      normalizeRouteTemplate('/api/orgs/:orgId/invoices/:invoiceId', { preserveColonParams: true, collapseConcreteIds: false }),
       '/api/orgs/:orgId/invoices/:invoiceId',
     )
-    assert.equal(normalizeDiscoveryTemplate('/api/items/<int:id>/view/'), '/api/items/:id/view')
+    assert.equal(
+      normalizeRouteTemplate('/api/items/<int:id>/view/', { preserveColonParams: true, collapseConcreteIds: false }),
+      '/api/items/:id/view',
+    )
 
     // Preserves static route words, versions, and protocol names
     assert.equal(normalizeRouteTemplate('/api/v1/user-profile'), '/api/v1/user-profile')
@@ -73,9 +75,8 @@ describe('Wave A #4: canonical normalizeRouteTemplate', () => {
   })
 
   test('phase0-recon and exec-recon-planner import canonical normalizeRouteTemplate without duplicates', () => {
-    // W2-B move (scripts/path-moves.json): phase0-recon.ts -> discovery/providers/ (legacy path is a pure shim). The facade
-    // re-exports normalizeDiscoveryTemplate from its extracted js-harvest module, which owns the canonical import.
-    const phase0 = readFileSync(resolve(REPO_ROOT, 'src/server/discovery/providers/phase0/js-harvest.ts'), 'utf8')
+    // Phase-0 declared-surface ingestion owns the canonical route-template import (no private normalizer).
+    const phase0 = readFileSync(resolve(REPO_ROOT, 'src/server/discovery/providers/phase0/declared-surface.ts'), 'utf8')
     // W3-B move (scripts/path-moves.json): exec-recon-planner.ts -> orchestration/planner/ (legacy path is a pure shim).
     const planner = readFileSync(resolve(REPO_ROOT, resolveCanonicalPath('src/server/exec-recon-planner.ts', loadRepoMoveLedger(REPO_ROOT))), 'utf8')
 

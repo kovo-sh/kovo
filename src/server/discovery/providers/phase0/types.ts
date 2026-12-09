@@ -42,7 +42,7 @@ export interface Phase0TruncationRecord {
   origin?: string
 }
 
-/** Origin whose every liveness sample failed at the transport or with an unregistered (>511) gateway status. */
+/** Origin whose every liveness sample failed at the transport or with an origin-down (`classifyTargetLoadStatus`) status. */
 export interface Phase0DeadHostRecord {
   origin: string
   reason: string

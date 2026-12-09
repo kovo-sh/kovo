@@ -30,7 +30,12 @@ function isUsefulParamForLocation(name: string, location: ParamLocation): boolea
  * Structural endpoint priority (no path wordlists): state-mutating methods rank above reads, then path parameters,
  * code-attested sinks and declared unauthenticated access. Ordering only; never gates coverage.
  */
-export function scoreEndpointRisk(method: string, pathTemplate: string, sinkKinds: readonly string[] = [], authReq?: string | null): number {
+export function scoreEndpointRisk(
+  method: string,
+  pathTemplate: string,
+  sinkKinds: readonly string[] = [],
+  authReq?: string | null,
+): number {
   const mutating = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method.toUpperCase())
   let score = mutating ? 60 : 45 // state-mutating methods +15 over the plain read baseline
   if (/:[a-zA-Z0-9_]+|\{[a-zA-Z0-9_]+\}/.test(pathTemplate)) score += 8
