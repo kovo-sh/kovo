@@ -6,6 +6,7 @@
  */
 import { resolve as resolvePath } from 'node:path'
 import type { IntraTenantRolePremise, RoleDefiningEffectKind } from '../../kernel/index.ts'
+import { intraTenantRoleRank } from '../../kernel/oracles/intra-tenant-rbac-helpers.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { mintOperationKey, splitOperationSuffix } from '../../protocol/operation-key.ts'
 
@@ -26,7 +27,7 @@ export interface PolicyRolePremiseInput {
 }
 
 export const DYNAMIC_PARAM_SEG_RE = /^(?::[A-Za-z_]\w*|\{[^}]+\}|\[\[?(?:\.\.\.)?[^\]]+\]\]?)$/
-export const TOKEN_BOUNDARY_RE = /[^a-z0-9]+/
+const TOKEN_BOUNDARY_RE = /[^a-z0-9]+/
 export const EFFECT_FIELD_PATTERNS: ReadonlyArray<
   readonly [RoleDefiningEffectKind, RegExp, RegExp]
 > = [
@@ -67,17 +68,10 @@ const SIBLING_LATTICE_EFFECT: Readonly<
   billing_change: null,
   org_delete: null,
 })
-const PRIVILEGED_GUARD_ROLES: ReadonlySet<string> = new Set([
-  'superadmin',
-  'owner',
-  'admin',
-  'billing',
-  'manager',
-  'editor',
-  'maintainer',
-  'moderator',
-  'staff',
-])
+/** A guard role binds a static premise only when the kernel's own role order ranks it above the member tier; roles the
+ * kernel does not rank bind nothing here and are left to observed dynamic denial premises (no second role table). */
+const isPrivilegedGuardRole = (role: string): boolean =>
+  intraTenantRoleRank(role) > intraTenantRoleRank('member')
 export const DEFAULT_EFFECT_FIELD: Readonly<Record<RoleDefiningEffectKind, string>> = Object.freeze(
   {
     org_delete: 'deleted',
@@ -139,12 +133,8 @@ export function buildHostRolePremisesFromPolicy(
 ): IntraTenantRolePremise[] {
   const out: IntraTenantRolePremise[] = []
   for (const rp of rolePremises) {
-    const requiredRole =
-      rp.requiredRoles
-        .map(norm)
-        .filter(r => PRIVILEGED_GUARD_ROLES.has(r))
-        .at(-1) ?? '' // any-of list: LEAST privileged
-    if (!PRIVILEGED_GUARD_ROLES.has(requiredRole)) continue
+    const requiredRole = rp.requiredRoles.map(norm).filter(isPrivilegedGuardRole).at(-1) ?? '' // any-of list: LEAST privileged
+    if (!isPrivilegedGuardRole(requiredRole)) continue
     const operationKey = canonicalizePremiseOpKey(rp.operationHint),
       guardPattern = rp.evidenceSummary
     const base = { hostVerified: true, operationKey, requiredRole }
