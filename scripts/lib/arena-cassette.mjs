@@ -27,8 +27,6 @@ import {
 import { buildResponsesPayload } from '../../src/server/app/kovo-scan-runtime-llm-wire.ts'
 import { resolveEnabledProfilesFromDataDir } from '../../src/server/app/kovo-scan-runtime-llm-pool.ts'
 import { redact } from '../../src/server/redact.ts'
-import { egressFetch } from '../../src/server/boundary/egress/gateway.ts'
-import { isLocalModelEnvEnabled } from '../../src/domain.ts'
 import { replayCassettePolicy } from './synth-llm/replay-policies.ts'
 import { parseResponsesRequest } from './synth-llm/world-tracker.ts'
 
@@ -37,8 +35,6 @@ export const PLAYBACK_MODEL = 'kovo-arena-cassette-playback'
 /** Asset-key suffix of tool-less (plain text) calls: never claimable by the tool-call replay policy. */
 const TEXT_KEY_SUFFIX = '#text'
 const KEY_MODEL = 'kovo-arena-cassette-key'
-/** Same per-request ceiling as the runtime adapter's own LLM egress (`LLM_TIMEOUT_MS`). */
-const LOCAL_MODEL_TIMEOUT_MS = 90_000
 
 export class ArenaCassetteError extends Error {
   constructor(message) {
@@ -209,25 +205,6 @@ function playbackPort({ path, origins }) {
 }
 
 /**
- * Operator loopback-model opt-in (`KOVO_ALLOW_LOCAL_MODEL=1` / `KOVO_OFFLINE=1`, the same `isLocalModelEnvEnabled()`
- * gate `runtime/llm/provider.ts` honors): the runtime LLM port dials through the egress gateway with the model origin
- * allowlisted and loopback-only hosts permitted. Off by default: the adapter's own egress refuses loopback.
- */
-function localModelRuntimeOptions() {
-  if (!isLocalModelEnvEnabled()) return {}
-  const llmFetchImpl = (input, init) => {
-    const url = input instanceof Request ? input.url : String(input)
-    return egressFetch(url, init, {
-      allowedOrigins: [new URL(url).origin],
-      allowedLoopbackOnlyHosts: ['127.0.0.1', 'localhost'],
-      followRedirects: false,
-      timeoutMs: LOCAL_MODEL_TIMEOUT_MS,
-    })
-  }
-  return { llmFetchImpl }
-}
-
-/**
  * Open one cell's cassette. `runtimeOptions` is spread into `createKovoScanRuntime` (playback injects the `$0` port
  * and disables data-dir profile resolution); `wrap(rt.llm)` is the LLM port handed to the engine; `summary` is the
  * secret-free `{ cassetteMode, cassettePath }` recorded on the cell.
@@ -244,7 +221,7 @@ export function openArenaCellCassette({
 }) {
   if (mode === 'none' || !dir)
     return {
-      runtimeOptions: localModelRuntimeOptions(),
+      runtimeOptions: {},
       wrap: llm => llm,
       summary: { cassetteMode: 'none', cassettePath: null },
     }
@@ -259,7 +236,7 @@ export function openArenaCellCassette({
       `--record-cassettes needs an enabled LLM profile for ${engineId}@${target} (pass --data-dir with one)`,
     )
   return {
-    runtimeOptions: localModelRuntimeOptions(),
+    runtimeOptions: {},
     wrap: llm => {
       if (!llm) throw new ArenaCassetteError(`no live LLM port bound for ${engineId}@${target}`)
       return recordingPort(llm, {
