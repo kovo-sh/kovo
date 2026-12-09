@@ -40,6 +40,7 @@
 #                                        # incremental tsc; NO fast suites, NO vite build. Never
 #                                        # authoritative: merge-stream.sh always runs the full gate.
 #   KOVO_GATE_FULL=1 scripts/worker-gate.sh  # forces full fast gate (disables narrow scoping)
+#   KOVO_GATE_TSC_CACHE=<file>   # shared incremental typecheck cache (default: $HOME/.cache/kovo/gate-tsc.tsbuildinfo)
 #   scripts/worker-gate.sh --shard <k>/<n>   # gate shard: fast-test shard k/n (static/tsc/unwired only on k=1)
 #   scripts/worker-gate.sh --sharded-nodes   # 2-node sharded gate (KOVO_GATE_SHARD_NODES=2, remote-sharded-gate.mjs)
 #   scripts/worker-gate.sh --scope=graph     # opt-in reverse-import-graph scoping (KOVO_GATE_GRAPH_SCOPE=1)
@@ -121,8 +122,8 @@ fi
 cd "$ROOT"
 
 # Static/AST/trailer check registry: the single authoritative list (`label<TAB>node<TAB>script<TAB>args`).
-# `static_check` only declares; `static_checks_launch` (below) executes the whole list in one
-# `scripts/run-static-checks.ts` process. `--print-static-checks` dumps it for the standalone runner.
+# `static_checks_launch` runs each declared check in its own process group.
+# `--print-static-checks` exposes the same registry to the standalone runner.
 STATIC_LABELS=()
 STATIC_SPECS=()
 PROD_DEPS_LABEL="production dependency reachability (npm ci --omit=dev)"
@@ -254,7 +255,7 @@ static_checks_declare() {
   # bundler externals in build/server/** whenever it exists, e.g. on merge-stream's merged tree) must
   # survive `npm ci --omit=dev` (v0.0.3 container boot crash: ERR_MODULE_NOT_FOUND 'typescript').
   # While a background `vite build` is in flight (PREBUILD_BG=1) it is NOT dropped: it is pulled out of
-  # the shared runner and launched on its own the moment the build finishes (see `prebuild_harvest`).
+  # the registry and launched the moment the build finishes (see `prebuild_harvest`).
   if (( ${PREBUILD_BG:-0} == 0 )); then
     static_check "$PROD_DEPS_LABEL" "${PROD_DEPS_CMD[@]}"
   fi
@@ -747,7 +748,8 @@ echo "parallelism: cpus=${GATE_CPUS} mem=${GATE_MEM_MB}MB ci=${GATE_CI} low_cpu=
 [[ -z "$GATE_SHARD" ]] || echo "worker-gate shard: ${GATE_SHARD} (static/tsc/unwired run only on shard 1)"
 (( PREFLIGHT == 1 )) && echo "preflight=1 (static + trailer + tsc + unwired only; fast suites and vite build skipped; NOT a merge gate)"
 
-GATE_LOG_DIR="$(mktemp -d "${TMPDIR}/kovo-worker-gate-XXXXXX")"
+GATE_LOG_ROOT="$HOME/.cache/kovo/tmp"
+mkdir -p "$GATE_LOG_ROOT" && GATE_LOG_DIR="$(mktemp -d "$GATE_LOG_ROOT/kovo-worker-gate-XXXXXX")" || exit 2
 
 # Every background check runs in its OWN process group (`set -m` while forking) so fail-fast can
 # kill a whole subtree (run-fast-tests.sh -> node --test -> suites) with one `kill -- -<pgid>`.
@@ -758,7 +760,8 @@ bg_launch() {
   local log="$1" rcf="$2"; shift 2
   set -m
   # `<rcf>.t` (start/end EPOCHREALTIME) is written BEFORE the rc file, so a visible rc always has timing.
-  ( set +m; _t0="$EPOCHREALTIME"; "$@" >"$log" 2>&1 </dev/null; _rc=$?
+  ( set +m; _t0="$EPOCHREALTIME"
+    if "$@" >"$log" 2>&1; then _rc=0; else _rc=$?; fi
     printf '%s %s\n' "$_t0" "$EPOCHREALTIME" >"${rcf}.t"; echo "$_rc" >"$rcf" ) </dev/null &
   BG_LAST_PID=$!
   set +m
@@ -788,34 +791,16 @@ trap 'gate_kill_all; rm -rf "$GATE_LOG_DIR"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# 1. Fast static lints & structural wiring invariants (declared above in `static_checks_declare`).
-#    Always run even for narrow diffs so git/trailer/ratchet invariants remain 100% enforced.
-#    They are independent read-only scans (each writes only its own baseline, and only under an
-#    explicit --write-baseline). They all run in ONE background process — `scripts/run-static-checks.ts`
-#    (in-process `main()` per check + one shared `ts.createSourceFile` parse cache) — concurrently with
-#    tsc / check-unwired / the fast suites below; per-check logs are replayed in declaration order.
-#    Every check still runs unconditionally; a failure in any one still fails the gate, and the
-#    runner's `static-firstfail` sentinel triggers fail-fast before the runner itself exits.
-#    Trees that do not ship the runner (fixture mini-repos) fall back to one process per check.
-STATIC_RUNNER=0
+# Independent check-mode scans run even for narrow diffs and report in registry order.
 static_checks_launch() {
-  STATIC_LABELS=()
-  STATIC_SPECS=()
-  static_checks_declare
-  if [[ -f scripts/run-static-checks.ts ]]; then
-    STATIC_RUNNER=1
-    printf '%s\n' "${STATIC_SPECS[@]}" >"$GATE_LOG_DIR/static-specs.tsv"
-    bg_launch "$GATE_LOG_DIR/static-runner.log" "$GATE_LOG_DIR/static-runner.rc" \
-      node scripts/run-static-checks.ts --specs "$GATE_LOG_DIR/static-specs.tsv" --log-dir "$GATE_LOG_DIR"
-    watch_check "static-runner" "static checks (single-process runner)" "$BG_LAST_PID" "$GATE_LOG_DIR/static-runner.rc"
-    return 0
-  fi
-  local i
+  local i key
   local -a spec
+  static_checks_declare
   for i in "${!STATIC_SPECS[@]}"; do
+    key="static-$i"
     IFS=$'\t' read -r -a spec <<<"${STATIC_SPECS[$i]}"
-    bg_launch "$GATE_LOG_DIR/static-$i.log" "$GATE_LOG_DIR/static-$i.rc" "${spec[@]:1}"
-    watch_check "static-$i" "${STATIC_LABELS[$i]}" "$BG_LAST_PID" "$GATE_LOG_DIR/static-$i.rc"
+    bg_launch "$GATE_LOG_DIR/$key.log" "$GATE_LOG_DIR/$key.rc" "${spec[@]:1}"
+    watch_check "$key" "${STATIC_LABELS[$i]}" "$BG_LAST_PID" "$GATE_LOG_DIR/$key.rc"
   done
 }
 static_checks_report() {
@@ -823,11 +808,8 @@ static_checks_report() {
   (( SHARD_K == 1 )) || { step "static checks"; echo "SKIPPED (${SKIP_WHY})"; }
   (( SHARD_K == 1 )) || { phase_record SKIPPED "static checks (${SKIP_WHY})"; return 0; }
   for i in "${!STATIC_LABELS[@]}"; do
-    rc="${CHK_RC[static-$i]:-}"
+    rc="${CHK_RC[static-$i]:-ABORTED}"
     rcf="$GATE_LOG_DIR/static-$i.rc"
-    if [[ -z "$rc" ]]; then
-      if [[ -s "$rcf" ]]; then rc="$(<"$rcf")"; else rc="ABORTED"; fi
-    fi
     step "${STATIC_LABELS[$i]}"
     [[ -f "$GATE_LOG_DIR/static-$i.log" ]] && cat "$GATE_LOG_DIR/static-$i.log"
     if [[ "$rc" == "ABORTED" ]]; then
@@ -836,7 +818,7 @@ static_checks_report() {
       static_failed=1
       phase_record ABORTED "static: ${STATIC_LABELS[$i]}" "$GATE_LOG_DIR/static-$i.log" "$rcf.t"
     elif (( $(rc_num "$rc") != 0 )); then
-      echo "FAILED: ${STATIC_LABELS[$i]}" >&2
+      echo "FAILED: ${STATIC_LABELS[$i]} (exit $rc)" >&2
       fail=1
       static_failed=1
       phase_record FAIL "static: ${STATIC_LABELS[$i]}" "$GATE_LOG_DIR/static-$i.log" "$rcf.t"
@@ -844,20 +826,8 @@ static_checks_report() {
       static_passed=$(( static_passed + 1 ))
     fi
   done
-  local agg_t="$GATE_LOG_DIR/static-runner.rc.t"
-  (( STATIC_RUNNER == 1 )) || agg_t=""
   if (( static_failed == 0 )); then
-    phase_record PASS "static checks (${static_passed}/${#STATIC_LABELS[@]})" "" "$agg_t"
-  fi
-  if (( STATIC_RUNNER == 1 )); then
-    local runner_rc="${CHK_RC[static-runner]:-ABORTED}"
-    step "static checks runner (single process, shared parse cache)"
-    cat "$GATE_LOG_DIR/static-runner.log" 2>/dev/null
-    if [[ "$runner_rc" != "0" ]] && (( static_failed == 0 )); then
-      echo "FAILED: scripts/run-static-checks.ts exited ${runner_rc} without a per-check failure (runner error)" >&2
-      fail=1
-      phase_record FAIL "static checks runner (scripts/run-static-checks.ts)" "$GATE_LOG_DIR/static-runner.log" "$agg_t"
-    fi
+    phase_record PASS "static checks (${static_passed}/${#STATIC_LABELS[@]})"
   fi
 }
 
@@ -917,9 +887,11 @@ fi
 #    resolved scope plan (stays <60s; never runs Playwright/Docker/dogfood).
 TSC_CACHE_DIR="${KOVO_TSC_CACHE_DIR:-${HOME}/.cache/kovo}"
 TSC_CACHE_FILE="${KOVO_TSC_CACHE_FILE:-${TSC_CACHE_DIR}/main.tsbuildinfo}"
+TSC_GATE_CACHE_FILE="${KOVO_GATE_TSC_CACHE:-$HOME/.cache/kovo/gate-tsc.tsbuildinfo}"
 TSC_LOCAL_BUILDINFO="${ROOT}/.kovo/tsc.tsbuildinfo"
 TSC_INCREMENTAL="${KOVO_TSC_INCREMENTAL:-1}"
 TSC_SEEDED=0
+TSC_PREPARE_RC=0
 # shellcheck source=lib/gate-strict-scope.sh
 [[ -f scripts/lib/gate-strict-scope.sh ]] && source scripts/lib/gate-strict-scope.sh
 
@@ -933,13 +905,6 @@ tsc_buildinfo_valid() {
         || typeof d.version !== "string" || d.version.length === 0) process.exit(1);
   ' "$1" 2>/dev/null
 }
-# Discard a corrupt local buildinfo before running tsc so it rebuilds cleanly (keeps a valid one).
-tsc_validate_local_buildinfo() {
-  [[ -f "$TSC_LOCAL_BUILDINFO" ]] || return 0
-  tsc_buildinfo_valid "$TSC_LOCAL_BUILDINFO" || rm -f "$TSC_LOCAL_BUILDINFO"
-  return 0
-}
-
 # Warm reuse (`.sha` = commit last typechecked at): a valid local buildinfo stamped at an ancestor of HEAD that descends
 # from the seed's stamp is at least as warm as the seed, so a newer-mtime seed never clobbers it (unstamped: mtime rule).
 tsc_local_warm() {
@@ -951,25 +916,9 @@ tsc_local_warm() {
 tsc_should_seed() {
   [[ -f "$TSC_CACHE_FILE" ]] && [[ ! -f "$TSC_LOCAL_BUILDINFO" || "$TSC_CACHE_FILE" -nt "$TSC_LOCAL_BUILDINFO" ]] && ! tsc_local_warm
 }
-run_typecheck_incremental() {
-  # Heap for tsc only (never leaks into the static checks / fast suites); see gate_parallelism_plan.
-  [[ -n "${GATE_TSC_HEAP_MB:-}" ]] && export NODE_OPTIONS="${NODE_OPTIONS:+${NODE_OPTIONS} }--max-old-space-size=${GATE_TSC_HEAP_MB}"
-  if [[ "$TSC_INCREMENTAL" == "0" ]]; then
-    npm run check
-    return $?
-  fi
-
-  mkdir -p "${ROOT}/.kovo"
-
-  # Validate any existing local .tsbuildinfo and seed from host cache when absent or older.
-  # Rebases symlinked node_modules/ relative prefixes in `fileNames` so cross-worktree seeds
-  # achieve full incremental cache reuse even when worktrees sit at different directory depths.
-  # A degenerate seed (no TS `version` or an EMPTY `fileNames`, e.g. a test fixture stub promoted into
-  # the host cache) is rejected WITHOUT touching a valid local buildinfo: it used to replace a warm
-  # local cache and force a cold ~35-50s typecheck on every gate.
-  if tsc_should_seed; then
-    rm -f "${TSC_LOCAL_BUILDINFO}.sha"
-    node - "$ROOT" "$TSC_CACHE_FILE" "$TSC_LOCAL_BUILDINFO" <<'EOF' 2>/dev/null || tsc_validate_local_buildinfo
+# Rebase dependency paths when worktrees share node_modules at different relative depths.
+tsc_seed_buildinfo() {
+  node - "$ROOT" "$1" "$TSC_LOCAL_BUILDINFO" <<'EOF' 2>/dev/null
 const fs = require('node:fs');
 const path = require('node:path');
 const [rootDir, seedFile, localFile] = process.argv.slice(2);
@@ -1003,16 +952,53 @@ const tmpFile = `${localFile}.tmp.${process.pid}`;
 fs.writeFileSync(tmpFile, JSON.stringify(data));
 fs.renameSync(tmpFile, localFile);
 EOF
-  elif [[ -f "$TSC_LOCAL_BUILDINFO" ]]; then
-    tsc_validate_local_buildinfo
-  fi
+}
 
-  local tsc_bin="${ROOT}/node_modules/.bin/tsc"
-  if [[ -x "$tsc_bin" ]]; then
-    "$tsc_bin" --noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo
-  else
-    npx tsc --noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo
+tsc_clear_buildinfo() {
+  rm -f -- "$TSC_LOCAL_BUILDINFO" "${TSC_LOCAL_BUILDINFO}.sha"
+}
+
+# Read shared seeds before launching fast suites, some of which spawn gates of their own.
+tsc_prepare_buildinfo() {
+  mkdir -p .kovo || return
+  if [[ -f "$TSC_GATE_CACHE_FILE" ]]; then
+    if ! tsc_seed_buildinfo "$TSC_GATE_CACHE_FILE"; then
+      echo "typecheck: gate cache rejected; running cold" >&2
+      tsc_clear_buildinfo
+      return
+    fi
+  elif ! tsc_should_seed || ! tsc_seed_buildinfo "$TSC_CACHE_FILE"; then
+    [[ ! -e "$TSC_LOCAL_BUILDINFO" ]] || tsc_buildinfo_valid "$TSC_LOCAL_BUILDINFO" || tsc_clear_buildinfo
+    return
   fi
+  TSC_SEEDED=1
+  rm -f -- "${TSC_LOCAL_BUILDINFO}.sha"
+}
+
+run_typecheck_incremental() {
+  (( TSC_PREPARE_RC == 0 )) || return "$TSC_PREPARE_RC"
+  # Apply the heap override to tsc's process group only.
+  [[ -z "$GATE_TSC_HEAP_MB" ]] || export NODE_OPTIONS="${NODE_OPTIONS:+${NODE_OPTIONS} }--max-old-space-size=${GATE_TSC_HEAP_MB}"
+  if [[ "$TSC_INCREMENTAL" == "0" ]]; then
+    npm run check
+    return $?
+  fi
+  local warm=0 rc
+  local -a tsc=(node_modules/.bin/tsc)
+  [[ -x "${tsc[0]}" ]] || tsc=(npx tsc)
+  tsc+=(--noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo)
+  [[ ! -f "$TSC_LOCAL_BUILDINFO" ]] || warm=1
+  if "${tsc[@]}"; then return 0; else rc=$?; fi
+  (( warm == 1 )) || return "$rc"
+  echo "typecheck: incremental run exited $rc; retrying once with a cold cache" >&2
+  tsc_clear_buildinfo && "${tsc[@]}"
+}
+
+tsc_publish_buildinfo() {
+  local cache="$1" tmp="$1.tmp.$$"
+  mkdir -p -- "$(dirname -- "$cache")" && cp -- "$TSC_LOCAL_BUILDINFO" "$tmp" && mv -fT -- "$tmp" "$cache" && return 0
+  rm -f -- "$tmp"
+  return 1
 }
 
 tsc_pid=""
@@ -1042,7 +1028,7 @@ watch_check() {
 (( fail != 0 )) && FAILFAST_REASON="wiring invariant"
 
 if (( RUN_TSC == 1 )); then
-  [[ "$TSC_INCREMENTAL" != "0" ]] && tsc_should_seed && TSC_SEEDED=1
+  if [[ "$TSC_INCREMENTAL" != "0" ]]; then tsc_prepare_buildinfo || TSC_PREPARE_RC=$?; fi
   bg_launch "$GATE_LOG_DIR/tsc.log" "$GATE_LOG_DIR/tsc.rc" run_typecheck_incremental
   tsc_pid=$BG_LAST_PID
   watch_check tsc "typecheck" "$tsc_pid" "$GATE_LOG_DIR/tsc.rc"
@@ -1130,7 +1116,7 @@ prebuild_harvest() {
   [[ "$PREBUILD_STATE" == "running" ]] || return 0
   if [[ -n "$FAILFAST_REASON" ]]; then
     kill_group "$PREBUILD_PID"
-    wait "$PREBUILD_PID" 2>/dev/null
+    wait "$PREBUILD_PID" 2>/dev/null || true
     PREBUILD_STATE="done"
     PREBUILD_RC="KILLED"
     [[ -L build ]] || rm -f -- build/server/server.js
@@ -1138,7 +1124,7 @@ prebuild_harvest() {
     return 0
   fi
   [[ ! -s "$GATE_LOG_DIR/build.rc" ]] && kill -0 "$PREBUILD_PID" 2>/dev/null && return 0
-  wait "$PREBUILD_PID" 2>/dev/null
+  wait "$PREBUILD_PID" 2>/dev/null || true
   if [[ -s "$GATE_LOG_DIR/build.rc" ]]; then PREBUILD_RC="$(<"$GATE_LOG_DIR/build.rc")"; else PREBUILD_RC="125"; fi
   PREBUILD_STATE="done"
   PREBUILD_DONE_S="$(date +%s)"
@@ -1168,7 +1154,7 @@ while :; do
     [[ -n "${CHK_RC[$key]:-}" ]] && continue
     rcf="${CHK_RCFILE[$key]}"
     if [[ -s "$rcf" ]] || ! kill -0 "${CHK_PID[$key]}" 2>/dev/null; then
-      wait "${CHK_PID[$key]}" 2>/dev/null
+      wait "${CHK_PID[$key]}" 2>/dev/null || true
       if [[ -s "$rcf" ]]; then CHK_RC[$key]="$(<"$rcf")"; else CHK_RC[$key]="ABORTED"; fi
       if [[ "${CHK_RC[$key]}" != "0" && -z "$FAILFAST_REASON" ]]; then
         FAILFAST_REASON="${CHK_LABEL[$key]}"
@@ -1178,11 +1164,6 @@ while :; do
       pending=1
     fi
   done
-  if [[ -z "$FAILFAST_REASON" && -s "$GATE_LOG_DIR/static-firstfail" ]]; then
-    FAILFAST_REASON="$(<"$GATE_LOG_DIR/static-firstfail")"
-    failfast_t0="$(now_ms)"
-  fi
-
   prebuild_harvest
 
   fast_alive=0
@@ -1210,7 +1191,7 @@ while :; do
     done
     for key in "${CHK_KEYS[@]}"; do
       [[ -n "${CHK_RC[$key]:-}" ]] && continue
-      wait "${CHK_PID[$key]}" 2>/dev/null
+      wait "${CHK_PID[$key]}" 2>/dev/null || true
       if [[ -s "${CHK_RCFILE[$key]}" ]]; then CHK_RC[$key]="$(<"${CHK_RCFILE[$key]}")"; else CHK_RC[$key]="ABORTED"; fi
     done
     continue
@@ -1219,14 +1200,14 @@ while :; do
 done
 
 if [[ -n "$fast_pid" ]]; then
-  wait "$fast_pid" 2>/dev/null
+  wait "$fast_pid" 2>/dev/null || true
   if [[ -s "$GATE_LOG_DIR/fast.rc" ]]; then fast_rc="$(<"$GATE_LOG_DIR/fast.rc")"; else fast_rc=143; fi
 fi
 # Normalise rc strings: anything non-numeric (ABORTED) is a failure, never an arithmetic 0.
 rc_num() { if [[ "$1" =~ ^[0-9]+$ ]]; then echo "$1"; else echo 125; fi; }
 fast_rc="$(rc_num "$fast_rc")"
 if [[ -n "$fast_late_pid" ]]; then
-  wait "$fast_late_pid" 2>/dev/null
+  wait "$fast_late_pid" 2>/dev/null || true
   fast_late_rc=143
   if [[ -s "$GATE_LOG_DIR/fast-late.rc" ]]; then fast_late_rc="$(rc_num "$(<"$GATE_LOG_DIR/fast-late.rc")")"; fi
   if (( fast_rc == 0 )); then fast_rc="$fast_late_rc"; fi
@@ -1288,18 +1269,14 @@ else
     phase_record PASS "typecheck" "" "$GATE_LOG_DIR/tsc.rc.t"
     if [[ "$TSC_INCREMENTAL" != "0" ]]; then
       echo "PASS: typecheck (incremental${TSC_SEEDED:+, seeded=${TSC_SEEDED}})"
-      tsc_buildinfo_valid "$TSC_LOCAL_BUILDINFO" && git rev-parse --verify HEAD >"${TSC_LOCAL_BUILDINFO}.sha" 2>/dev/null
-      # Atomically refresh host seed cache (+ its `.sha` stamp) when running cleanly on main.
-      if tsc_buildinfo_valid "$TSC_LOCAL_BUILDINFO" && [[ "$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)" == "main" ]]; then
-        if [[ -z "$(git status --porcelain --untracked-files=no 2>/dev/null | head -1)" ]]; then
-          if mkdir -p "$(dirname "$TSC_CACHE_FILE")" 2>/dev/null; then
-            tmp_cache="${TSC_CACHE_FILE}.tmp.$$"
-            if cp "$TSC_LOCAL_BUILDINFO" "$tmp_cache" 2>/dev/null && mv -f "$tmp_cache" "$TSC_CACHE_FILE" 2>/dev/null; then
-              cp "${TSC_LOCAL_BUILDINFO}.sha" "${TSC_CACHE_FILE}.sha" 2>/dev/null || rm -f "${TSC_CACHE_FILE}.sha"
-            else
-              rm -f "$tmp_cache" 2>/dev/null || true
-            fi
-          fi
+      # The fast suites have exited by this point, including any nested fixture gates.
+      if tsc_buildinfo_valid "$TSC_LOCAL_BUILDINFO"; then
+        tsc_publish_buildinfo "$TSC_GATE_CACHE_FILE" || echo "typecheck: could not update gate cache" >&2
+        git rev-parse --verify HEAD >"${TSC_LOCAL_BUILDINFO}.sha" 2>/dev/null || rm -f "${TSC_LOCAL_BUILDINFO}.sha"
+        if [[ "$(git rev-parse --abbrev-ref HEAD 2>/dev/null)" == "main" \
+          && -z "$(git status --porcelain --untracked-files=no 2>/dev/null | head -1)" ]] \
+          && tsc_publish_buildinfo "$TSC_CACHE_FILE" 2>/dev/null; then
+          cp "${TSC_LOCAL_BUILDINFO}.sha" "${TSC_CACHE_FILE}.sha" 2>/dev/null || rm -f "${TSC_CACHE_FILE}.sha"
         fi
       fi
     else
