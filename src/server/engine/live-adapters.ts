@@ -199,18 +199,6 @@ function makeLocalVerifyBackend(base: WorkerBackend | undefined, allowLocalLab: 
       return {
         stage: inner ? inner.stage.bind(inner) : async n => `/evidence/${n}`,
         exec: inner ? inner.exec.bind(inner) : async () => ({ exitCode: 0, stdout: '', stderr: '', outputs: {} }),
-        analyze: inner ? inner.analyze.bind(inner) : async () => ({ ok: true }),
-        sast: inner
-          ? inner.sast.bind(inner)
-          : async r => ({
-              repo: r.repo,
-              enginesRun: [],
-              engineStatus: {},
-              findings: [],
-              totalFindings: 0,
-              truncated: false,
-              durationMs: 1,
-            }),
         runScript: inner
           ? inner.runScript.bind(inner)
           : async r => ({

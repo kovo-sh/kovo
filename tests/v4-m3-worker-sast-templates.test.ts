@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile as execFileCb } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
@@ -17,13 +17,9 @@ import {
   TemplateValidationError,
 } from '../src/templates/loader.ts'
 import { MiniYamlError, parseMiniYaml } from '../src/templates/yaml.ts'
-import { buildCallGraphFromFiles } from '../worker/analyzers.ts'
 
 const execFile = promisify(execFileCb)
 const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)))
-
-const TEST_AWS_KEY = 'AKIA' + 'IOSFODNN7EXAMPLE'
-const TEST_STRIPE_KEY = 'sk_live_' + '51Abcdefghijklmnopqrstuvwxyz123456'
 
 function makeTempDir(t: test.TestContext, prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix))
@@ -63,84 +59,7 @@ test('M3-T1: worker/Dockerfile & worker-backend.ts enforce kovo-worker:v4, TRIVY
   assert.ok(rootPkg.scripts['worker:build']?.includes('kovo-worker:v4'))
 })
 
-test('M3-T2: worker/rules/opengrep contains >= 1,500 deduplicated rules across >= 50 YAML files and executes offline with 0 errors', async (t) => {
-  const rulesRoot = join(repoRoot, 'worker', 'rules', 'opengrep')
-  const manifestPath = join(rulesRoot, 'MANIFEST.json')
-  assert.ok(existsSync(manifestPath), 'MANIFEST.json missing in worker/rules/opengrep')
-
-  const yamlFiles: string[] = []
-  const walk = (d: string) => {
-    for (const entry of readdirSync(d, { withFileTypes: true })) {
-      const full = join(d, entry.name)
-      if (entry.isDirectory()) walk(full)
-      else if (/\.ya?ml$/i.test(entry.name)) yamlFiles.push(full)
-    }
-  }
-  walk(rulesRoot)
-  assert.ok(yamlFiles.length >= 50, `Expected >= 50 YAML rule files, got ${yamlFiles.length}`)
-
-  const ruleIds = new Set<string>()
-  for (const f of yamlFiles) {
-    const raw = readFileSync(f, 'utf8')
-    for (const m of raw.matchAll(/^(?:- |\s+- |\s{2,4})id:\s*["']?([^"'\s#]+)["']?/gm)) {
-      assert.ok(!ruleIds.has(m[1]), `Duplicate Opengrep rule id "${m[1]}" found in ${f}`)
-      ruleIds.add(m[1])
-    }
-  }
-  assert.ok(ruleIds.size >= 1500, `Expected >= 1,500 curated Opengrep rules, got ${ruleIds.size}`)
-
-  if (!(await dockerHasImage('kovo-worker:v4'))) {
-    t.skip('kovo-worker:v4 image not built')
-    return
-  }
-
-  const reposDir = makeTempDir(t, 'kovo-m3-og-')
-  const appDir = join(reposDir, 'app')
-  mkdirSync(join(appDir, 'src'), { recursive: true })
-  writeFileSync(join(appDir, 'src', 'vuln.ts'), `export function q(db: any, req: any) { return db.query("SELECT * FROM users WHERE id=" + req.query.id); }\n`)
-  writeFileSync(join(appDir, 'src', 'cmd.py'), `import subprocess\ndef run(x):\n    return subprocess.run(x, shell=True)\n`)
-
-  const backend = new LinuxWorkerBackend()
-  const session = await backend.openSession(randomUUID(), AbortSignal.timeout(30_000), { reposDir })
-  t.after(() => session.close())
-
-  const sast = await session.sast({ repo: 'app', engines: ['opengrep'] }, AbortSignal.timeout(90_000))
-  assert.equal(sast.engineStatus.opengrep?.status, 'ran', JSON.stringify(sast.engineStatus.opengrep))
-  assert.ok(sast.findings.length >= 2, `Expected >= 2 Opengrep findings on TS+Python fixture, got ${sast.findings.length}`)
-})
-
-test('M3-T3: trivy-fs runs offline CVE + misconfig scan against /opt/trivy-cache under --network none --read-only', async (t) => {
-  if (!(await dockerHasImage('kovo-worker:v4'))) {
-    t.skip('kovo-worker:v4 image not built')
-    return
-  }
-  const reposDir = makeTempDir(t, 'kovo-m3-trivy-')
-  const appDir = join(reposDir, 'app')
-  mkdirSync(appDir, { recursive: true })
-  writeFileSync(join(appDir, 'package.json'), JSON.stringify({ name: 'trivy-test', version: '1.0.0', dependencies: { lodash: '4.17.15' } }))
-  writeFileSync(join(appDir, 'package-lock.json'), JSON.stringify({
-    name: 'trivy-test',
-    version: '1.0.0',
-    lockfileVersion: 3,
-    requires: true,
-    packages: {
-      '': { name: 'trivy-test', version: '1.0.0', dependencies: { lodash: '4.17.15' } },
-      'node_modules/lodash': { version: '4.17.15', resolved: 'https://registry.npmjs.org/lodash/-/lodash-4.17.15.tgz' },
-    },
-  }))
-  writeFileSync(join(appDir, 'Dockerfile'), 'FROM ubuntu:latest\nUSER root\n')
-
-  const backend = new LinuxWorkerBackend()
-  const session = await backend.openSession(randomUUID(), AbortSignal.timeout(30_000), { reposDir })
-  t.after(() => session.close())
-
-  const res = await session.sast({ repo: 'app', engines: ['trivy-fs'] }, AbortSignal.timeout(60_000))
-  assert.equal(res.engineStatus['trivy-fs']?.status, 'ran', JSON.stringify(res.engineStatus['trivy-fs']))
-  assert.ok(res.findings.some(f => /CVE-2021-23337|CVE-2020-8203|lodash/i.test(f.ruleId + f.message)), 'Expected Trivy offline DB to detect lodash 4.17.15 CVE')
-  assert.ok(res.findings.some(f => f.file.includes('Dockerfile') || /DS-?0002|DS-?0026/i.test(f.ruleId)), 'Expected Trivy offline misconfig check on Dockerfile')
-})
-
-test('M3-T4: kovo-worker:v4 masks secrets, blocks traversal, and denies network/RO-mount writes', async (t) => {
+test('M3-T4: kovo-worker:v4 runs scripts as uid 10001 and denies network/RO-mount writes', async (t) => {
   if (!(await dockerHasImage('kovo-worker:v4'))) {
     t.skip('kovo-worker:v4 image not built')
     return
@@ -148,18 +67,11 @@ test('M3-T4: kovo-worker:v4 masks secrets, blocks traversal, and denies network/
   const reposDir = makeTempDir(t, 'kovo-m3-sec-')
   const appDir = join(reposDir, 'app')
   mkdirSync(appDir, { recursive: true })
-  writeFileSync(join(appDir, 'secrets.ts'), `export const A = "${TEST_AWS_KEY}";\nexport const S = "${TEST_STRIPE_KEY}";\n`)
+  writeFileSync(join(appDir, 'index.ts'), 'export const ok = true\n')
 
   const backend = new LinuxWorkerBackend()
   const session = await backend.openSession(randomUUID(), AbortSignal.timeout(30_000), { reposDir })
   t.after(() => session.close())
-
-  const sast = await session.sast({ repo: 'app', engines: ['gitleaks'] }, AbortSignal.timeout(30_000))
-  const serialized = JSON.stringify(sast)
-  assert.ok(!serialized.includes(TEST_AWS_KEY), 'Raw AWS key leaked from SAST')
-  assert.ok(!serialized.includes(TEST_STRIPE_KEY), 'Raw Stripe key leaked from SAST')
-
-  await assert.rejects(() => session.sast({ repo: '../etc', engines: ['gitleaks'] }, AbortSignal.timeout(15_000)))
 
   const scriptRes = await session.runScript({
     runtime: 'node',
@@ -178,43 +90,6 @@ sock.on('connect', () => { process.stdout.write(JSON.stringify({ uid: process.ge
   assert.equal(probe.uid, 10001)
   assert.equal(probe.roErr, true)
   assert.equal(probe.netBlocked, true)
-})
-
-// ============================================================================
-// Suite 2: Call-Graph Indexer
-// ============================================================================
-
-test('M3-T8: buildCallGraphFromFiles & live session.callGraph trace multi-file route -> helper -> sink and guard dominance', async (t) => {
-  const files = [
-    { file: 'src/db.ts', content: `export function queryOrder(db: any, id: string) { return db.query("SELECT * FROM orders WHERE id=" + id); }\n` },
-    { file: 'src/routes/public-orders.ts', content: `import { queryOrder } from '../db.ts'\napp.get('/api/orders', (req, res) => res.json(queryOrder(db, req.query.id)));\n` },
-    { file: 'src/routes/admin-orders.ts', content: `import { queryOrder } from '../db.ts'\napp.get('/api/admin/orders', (req, res) => { requireOrgMembership(req); return res.json(queryOrder(db, req.query.id)); });\n` },
-  ]
-  const cg = buildCallGraphFromFiles(files, { customGuardPatterns: ['requireOrgMembership'] })
-  const unguarded = cg.taintPaths.find(p => p.routeOrAction === '/api/orders')
-  const guarded = cg.taintPaths.find(p => p.routeOrAction === '/api/admin/orders')
-  assert.ok(unguarded, 'Expected backward taint path for unguarded /api/orders')
-  assert.equal(unguarded.isUnguardedPath, true)
-  assert.equal(unguarded.dominatingGuards.length, 0)
-  assert.ok(guarded, 'Expected backward taint path for guarded /api/admin/orders')
-  // v5: an auth guard is not an input sanitizer — the SQL sink stays injection-unsanitized.
-  assert.equal(guarded.isAuthUnguarded, false)
-  assert.equal(guarded.isInjectionUnsanitized, true)
-  assert.equal(guarded.isUnguardedPath, true)
-  assert.ok(guarded.dominatingGuards.includes('requireOrgMembership'))
-
-  if (!(await dockerHasImage('kovo-worker:v4'))) return
-  const reposDir = makeTempDir(t, 'kovo-m3-cg-')
-  const appDir = join(reposDir, 'app')
-  mkdirSync(join(appDir, 'src', 'routes'), { recursive: true })
-  for (const f of files) writeFileSync(join(appDir, f.file), f.content)
-
-  const backend = new LinuxWorkerBackend()
-  const session = await backend.openSession(randomUUID(), AbortSignal.timeout(30_000), { reposDir })
-  t.after(() => session.close())
-  const remoteCg = await session.callGraph!({ repo: 'app', customGuardPatterns: ['requireOrgMembership'] }, AbortSignal.timeout(30_000))
-  assert.ok(remoteCg.filesScanned >= 3)
-  assert.ok(remoteCg.taintPaths.some(p => p.routeOrAction === '/api/orders' && p.isUnguardedPath))
 })
 
 // ============================================================================

@@ -95,8 +95,6 @@ function stubBackend(): WorkerBackend {
       return {
         stage: async name => `/evidence/${name}`,
         exec: async () => ({ exitCode: 0, stdout: '', stderr: '', outputs: {} }),
-        analyze: async () => ({ ok: true }),
-        sast: async req => ({ repo: req.repo, enginesRun: [], engineStatus: {}, findings: [], totalFindings: 0, truncated: false, durationMs: 1 }),
         runScript: async req => ({ runtime: req.runtime, exitCode: 0, stdout: '', stderr: '', durationMs: 1, timedOut: false }),
         verifyStaticAst: async req => ({
           verified: false, engine: req.engine, repo: req.repo, file: req.file,

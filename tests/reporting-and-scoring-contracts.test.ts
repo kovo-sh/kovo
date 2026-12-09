@@ -1,10 +1,9 @@
 /**
- * Finding precision, dedupe, evidence capture, and static-audit scoring contract suite.
+ * Finding precision, dedupe, evidence capture, and scoring contract suite.
  *
  * Consolidates former per-ticket v5/v7 files (false-positive evidence capture, collection vs object-scoped
- * authz precision, boolean-branch FP triage, status-diff guard, static audit + CVE range matching,
- * structural dedupe key). Each former file lives in its own `describe` block with its original cases and
- * assertions unchanged.
+ * authz precision, boolean-branch FP triage, status-diff guard, structural dedupe key). Each former file lives
+ * in its own `describe` block with its original cases and assertions unchanged.
  */
 
 import assert from 'node:assert/strict'
@@ -49,7 +48,6 @@ import { Store } from '../src/server/store.ts'
 import { evaluateClaims } from '../src/server/verify-claims.ts'
 import { TranscriptStore } from '../src/server/verify/rpc/verify-rpc.ts'
 import type { VerifyClaim } from '../src/server/verify/rpc/verify-rpc.ts'
-import { buildCallGraphFromFiles } from '../worker/analyzers.ts'
 
 // Consolidated from tests/v7-spec-submission.test.ts.
 describe('false-positive evidence capture', () => {
@@ -814,85 +812,6 @@ describe('status-diff confirmation guard', () => {
     assert.equal(assessment.satisfied, false, 'status-only divergence must never confirm an injection claim')
     assert.match(assessment.reason, /status/i)
   })
-})
-
-// Consolidated from tests/v5-m1-static.test.ts.
-describe('static audit and CVE range matching', () => {
-  // ---------------------------------------------------------------------------
-  // 1. Guard vs. sanitizer separation and statement-order dominance (worker AST)
-  // ---------------------------------------------------------------------------
-
-  const staticFiles = [
-    {
-      file: 'src/db.ts',
-      content: `export function runQuery(db: any, sql: string) { return db.query(sql); }\n`,
-    },
-    {
-      file: 'src/routes/orders.ts',
-      content: `import { runQuery } from '../db.ts'\n` + [
-        `app.get('/api/admin/orders', async (req, res) => {`,
-        `  // requireAuth(req) — commented out, must not dominate`,
-        `  const page = parseInt(String(req.query.page ?? '1'), 10)`,
-        `  return res.json(await runQuery(db, 'SELECT * FROM orders LIMIT ' + page))`,
-        `})`,
-        ``,
-        `app.get('/api/reports', async (req, res) => {`,
-        `  requireAuth(req)`,
-        `  return res.json(await runQuery(db, 'SELECT * FROM reports WHERE id = ' + req.query.id))`,
-        `})`,
-        ``,
-        `app.get('/api/proxy', async (req, res) => {`,
-        `  requireAuth(req)`,
-        `  return fetch(req.query.url).then(r => res.send(r))`,
-        `})`,
-        ``,
-        `app.get('/api/post-check', async (req, res) => {`,
-        `  const rows = await runQuery(db, 'SELECT * FROM t WHERE id=' + req.query.id)`,
-        `  requireAuth(req) // post-sink check, must not dominate`,
-        `  return res.json(rows)`,
-        `})`,
-        ``,
-        `app.get('/api/string-guard', async (req, res) => {`,
-        `  const note = 'requireAuth(req)'`,
-        `  return res.json(await runQuery(db, 'SELECT * FROM t WHERE name=' + req.query.name))`,
-        `})`,
-      ].join('\n'),
-    },
-  ]
-
-  function pathsFor(route: string) {
-    const cg = buildCallGraphFromFiles(staticFiles)
-    const paths = cg.taintPaths.filter(p => p.routeOrAction === route)
-    assert.ok(paths.length > 0, `expected a taint path for ${route}`)
-    return paths
-  }
-
-  test('M1-static T1: parseInt sanitizer does not suppress a missing authz guard', () => {
-    const [path] = pathsFor('/api/admin/orders')
-    assert.equal(path.isAuthUnguarded, true, 'missing authz guard must be reported')
-    assert.equal(path.dominatingGuards.length, 0, 'comment-only/absent guards must not dominate')
-    assert.equal(path.isInjectionUnsanitized, false, 'parseInt is a real sanitizer for this sink')
-    assert.ok(path.dominatingSanitizers.includes('parseInt'))
-    assert.equal(path.isUnguardedPath, true)
-  })
-
-  test('M1-static T2: an auth guard does not sanitize a SQL or SSRF sink', () => {
-    const reports = pathsFor('/api/reports')
-    assert.ok(reports.some(p => p.isAuthUnguarded === false && p.isInjectionUnsanitized === true))
-    const proxy = pathsFor('/api/proxy')
-    assert.ok(proxy.some(p => p.isAuthUnguarded === false && p.isInjectionUnsanitized === true))
-    assert.ok(proxy.every(p => p.dominatingGuards.includes('requireAuth')))
-  })
-
-  test('M1-static T3: post-sink checks, comments and string literals do not dominate', () => {
-    const postCheck = pathsFor('/api/post-check')
-    assert.ok(postCheck.every(p => !p.dominatingGuards.includes('requireAuth')))
-    assert.ok(postCheck.some(p => p.isAuthUnguarded === true))
-
-    const stringGuard = pathsFor('/api/string-guard')
-    assert.ok(stringGuard.every(p => p.dominatingGuards.length === 0))
-  })
-
 })
 
 // Consolidated from tests/v5-integrate-port-dedupe.test.ts.

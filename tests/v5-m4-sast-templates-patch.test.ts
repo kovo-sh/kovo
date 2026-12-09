@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
@@ -18,7 +18,6 @@ import {
   techTagsFromManifests,
   techTagsFromResponse,
 } from '../src/templates/tech-tags.ts'
-import { buildCallGraphFromFiles } from '../worker/analyzers.ts'
 import { makeLabGrant, startHttpFixture, withEnv } from './v4-tier-helpers.ts'
 
 const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -55,138 +54,6 @@ test('M4-T1: compiled corpus includes 2021+ CVEs and Express limit 60 selects 0 
   const firstLegacy = ranked.findIndex(t => t.cve && Number(t.cve.split('-')[1]) < 2021)
   const firstModern = ranked.findIndex(t => t.cve && Number(t.cve.split('-')[1]) >= 2021)
   if (firstLegacy >= 0 && firstModern >= 0) assert.ok(firstModern < firstLegacy, 'modern CVEs must rank ahead of legacy CVEs')
-})
-
-// ============================================================================
-// M4-T3: Multi-framework call graph (NestJS, Express mounts, TS aliases, Next)
-// ============================================================================
-
-test('M4-T3: call graph resolves NestJS ClassMethod, Express app.use prefix+middleware, .js->.ts + @/* aliases, Next app routes', () => {
-  const files = [
-    { file: 'tsconfig.json', content: JSON.stringify({ compilerOptions: { baseUrl: '.', paths: { '@/*': ['src/*'] } } }) },
-    {
-      file: 'src/users.controller.ts',
-      content: [
-        "import { Controller, Get, UseGuards } from '@nestjs/common'",
-        "@Controller('users')",
-        'export class UsersController {',
-        "  @Get(':id')",
-        "  @UseGuards(AuthGuard('jwt'))",
-        '  findOne(req: any) { return this.repo.findById(req.params.id) }',
-        '}',
-      ].join('\n'),
-    },
-    { file: 'src/db.ts', content: 'export function q(db: any, id: string) { return db.query("SELECT * FROM users WHERE id=" + id) }\n' },
-    {
-      file: 'src/routes.ts',
-      content: [
-        "import { q } from '@/db.js'",
-        "import { Router } from 'express'",
-        'const router = Router()',
-        "router.get('/orders', (req, res) => res.json(q(db, req.query.id)))",
-      ].join('\n'),
-    },
-    {
-      file: 'src/server.ts',
-      content: [
-        "import express from 'express'",
-        "import router from './routes.js'",
-        'const app = express()',
-        "app.use('/api/v1', requireAuth, router)",
-      ].join('\n'),
-    },
-    {
-      file: 'src/app/(admin)/orders/[id]/route.ts',
-      content: 'export async function GET(req: Request) { return Response.json({ ok: true }) }\n',
-    },
-  ]
-  const cg = buildCallGraphFromFiles(files)
-  const routes = cg.nodes.filter(n => n.kind === 'entrypoint')
-  const byPath = new Map(routes.map(n => [n.routePath, n]))
-
-  const nest = byPath.get('/users/:id')
-  assert.ok(nest, `expected NestJS route /users/:id in ${[...byPath.keys()].join(',')}`)
-  assert.equal(nest.httpMethod, 'GET')
-  assert.ok(nest.guards.some(g => /AuthGuard|UseGuards|jwt/i.test(g)), `expected NestJS guard, got ${nest.guards.join(',')}`)
-
-  const express = byPath.get('/api/v1/orders')
-  assert.ok(express, 'expected Express mount prefix /api/v1/orders')
-  assert.equal(express.httpMethod, 'GET')
-  assert.ok(express.guards.includes('requireAuth'), `expected inherited mount guard, got ${express.guards.join(',')}`)
-
-  const next = byPath.get('/orders/:id')
-  assert.ok(next, 'expected Next.js app route with (group) removed and [id] normalized')
-  assert.equal(next.httpMethod, 'GET')
-
-  const taint = cg.taintPaths.find(p => p.routeOrAction === '/api/v1/orders' && p.sinkKind === 'db_query')
-  assert.ok(taint, 'expected backward taint path for Express route')
-  assert.equal(taint.isAuthUnguarded, false, 'mount middleware satisfies authorization')
-  assert.equal(taint.isInjectionUnsanitized, true, 'auth middleware must not sanitize the SQL sink')
-  assert.equal(taint.missingTenantScope, true)
-})
-
-// ============================================================================
-// M4-T4: Non-JS framework extractors
-// ============================================================================
-
-test('M4-T4: FastAPI/Flask/Django, Spring, Go gin/chi, and Rails routes resolve with framework guards', () => {
-  const py = [
-    'from fastapi import APIRouter, Depends',
-    "router = APIRouter(prefix='/api/v1')",
-    "@router.post('/orders/{order_id}')",
-    'async def update_order(order_id: int, body: dict, user = Depends(get_current_user)):',
-    "    return db.execute('UPDATE orders SET note=1 WHERE id=' + order_id)",
-    '',
-    "app = Flask(__name__)",
-    "@app.route('/settings', methods=['GET', 'POST'])",
-    'def settings():',
-    '    return render()',
-    '',
-    'urlpatterns = [',
-    "    path('api/items/<int:item_id>/', views.ItemView.as_view()),",
-    ']',
-  ].join('\n')
-
-  const java = [
-    '@RestController',
-    '@RequestMapping("/api")',
-    'public class UserController {',
-    '  @GetMapping("/users/{id}")',
-    '  @PreAuthorize("hasRole(\'ADMIN\')")',
-    '  public User get(String id) { return repo.findById(id); }',
-    '}',
-  ].join('\n')
-
-  const go = [
-    'func main() {',
-    '  r := gin.Default()',
-    '  api := r.Group("/api", requireOrg())',
-    '  api.GET("/orders", listOrders)',
-    '}',
-  ].join('\n')
-
-  const rails = [
-    "Rails.application.routes.draw do",
-    "  get '/orders/:id', to: 'orders#show'",
-    'end',
-  ].join('\n')
-
-  const cg = buildCallGraphFromFiles([
-    { file: 'app/main.py', content: py },
-    { file: 'src/UserController.java', content: java },
-    { file: 'cmd/server/main.go', content: go },
-    { file: 'config/routes.rb', content: rails },
-  ])
-  const routes = cg.nodes.filter(n => n.kind === 'entrypoint')
-  const paths = new Set(routes.map(r => r.routePath))
-
-  assert.ok(paths.has('/api/v1/orders/{order_id}'), `FastAPI route missing: ${[...paths].join(',')}`)
-  assert.equal(routes.find(r => r.routePath === '/api/v1/orders/{order_id}')?.httpMethod, 'POST')
-  assert.ok(routes.some(r => r.routePath === '/api/v1/orders/{order_id}' && r.guards.includes('get_current_user')), 'FastAPI Depends guard missing')
-  assert.ok(paths.has('/settings'), 'Flask route missing')
-  assert.ok(paths.has('/api/users/{id}') || paths.has('/api/users/:id'), 'Spring @GetMapping route missing')
-  assert.ok(paths.has('/api/orders'), `Go gin group route missing: ${[...paths].join(',')}`)
-  assert.ok(paths.has('/orders/:id'), 'Rails route missing')
 })
 
 // ============================================================================
@@ -342,46 +209,4 @@ test('M4-T8: tech tags unify live headers with mounted manifests; SCA advisories
   assert.ok(deps.some(d => d.ecosystem === 'Maven' && d.package === 'spring-core'))
   assert.ok(deps.some(d => d.ecosystem === 'Go' && d.package.includes('gin-gonic')))
   assert.ok(deps.some(d => d.ecosystem === 'RubyGems' && d.package === 'rails'))
-})
-
-// ============================================================================
-// M4-T9: Offline SCA lockfile bridge (optional Docker worker)
-// ============================================================================
-
-test('M4-T9: worker trivy-fs reports Python/Go/Java/Ruby advisory IDs from mounted manifests', async (t) => {
-  let hasImage = false
-  try {
-    const { execFile } = await import('node:child_process')
-    const { promisify } = await import('node:util')
-    await promisify(execFile)('docker', ['image', 'inspect', 'kovo-worker:v4'], { timeout: 5_000 })
-    hasImage = true
-  } catch {
-    hasImage = false
-  }
-  if (!hasImage) {
-    t.skip('kovo-worker:v4 image not available')
-    return
-  }
-
-  const { LinuxWorkerBackend } = await import('../src/server/runtime/sandbox/worker-backend.ts')
-  const { randomUUID } = await import('node:crypto')
-  const reposDir = mkdtempSync(join(tmpdir(), 'kovo-m4-sca-'))
-  chmodSync(reposDir, 0o755)
-  t.after(() => rmSync(reposDir, { recursive: true, force: true }))
-  const appDir = join(reposDir, 'app')
-  mkdirSync(appDir, { recursive: true })
-  writeFileSync(join(appDir, 'requirements.txt'), 'django==4.0.1\n')
-  writeFileSync(join(appDir, 'go.mod'), 'module example.test/app\n\ngo 1.22\n\nrequire github.com/gin-gonic/gin v1.8.0\n')
-  writeFileSync(join(appDir, 'Gemfile'), "source 'https://rubygems.org'\ngem 'rails', '7.0.4'\n")
-  writeFileSync(join(appDir, 'pom.xml'), '<project><dependencies><dependency><groupId>org.springframework</groupId><artifactId>spring-core</artifactId><version>6.0.10</version></dependency></dependencies></project>\n')
-
-  const backend = new LinuxWorkerBackend()
-  const session = await backend.openSession(randomUUID(), AbortSignal.timeout(30_000), { reposDir })
-  t.after(() => session.close())
-  const res = await session.sast({ repo: 'app', engines: ['trivy-fs'] }, AbortSignal.timeout(90_000))
-  const ids = res.findings.map(f => f.ruleId).join(',')
-  assert.ok(/CVE-2022-28346/.test(ids), `expected Django advisory, got ${ids}`)
-  assert.ok(res.findings.some(f => /CVE-2023-26125|CVE-2020-26160|CVE-2023-44487/.test(f.ruleId)), 'expected Go advisory')
-  assert.ok(res.findings.some(f => /CVE-2022-32224|CVE-2023-28362/.test(f.ruleId)), 'expected Ruby advisory')
-  assert.ok(res.findings.some(f => /CVE-2024-22233|CVE-2021-44228|CVE-2020-36518/.test(f.ruleId)), 'expected Java advisory')
 })

@@ -2,7 +2,7 @@
  * Kovo v3 boundary suite (SPEC-v3 §2 invariants, §7 threat model, §9 exit gates).
  *
  * Part A — subsystems that do not depend on RequestBroker v3:
- *   A1 hardened air-gapped worker (real Docker): flags, UID, SAST masking, offline scripts, static AST re-verification
+ *   A1 hardened air-gapped worker (real Docker): flags, UID, offline scripts, static AST re-verification
  *   A2 local-lab gating (domain origins + LabRunner) and live --internal lab isolation
  *   A3 submission-time dedupe
  *   A4 air-gapped patch author + host static gates (Gate 4 caller compatibility never certified offline)
@@ -48,7 +48,6 @@ import { withEnv } from './helpers/with-env.ts'
 const exec = promisify(execFile)
 const repoRootDir = new URL('..', import.meta.url).pathname
 
-const RAW_STRIPE = 'sk_live_TESTFIXTURE000000000000000000'
 const RAW_AWS = 'AKIAIOSFODNN7EXAMPLE'
 
 async function hostFixture(host = '0.0.0.0') {
@@ -83,7 +82,7 @@ function baseFinding(overrides: Partial<Finding> = {}): Finding {
 // A1. Hardened air-gapped worker (kovo-worker:local v3) — real Docker
 // ============================================================================
 
-test('A1 worker v3: --network none/read-only/cap-drop ALL/no-new-privileges/UID 10001 with v3 limits, masked SAST, offline scripts, static AST re-verification', async t => {
+test('A1 worker v3: --network none/read-only/cap-drop ALL/no-new-privileges/UID 10001, v3 limits, offline scripts, static AST', async t => {
   const root = mkdtempSync(join(tmpdir(), 'kovo-v3-worker-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const reposDir = join(root, 'repos')
@@ -123,25 +122,11 @@ test('A1 worker v3: --network none/read-only/cap-drop ALL/no-new-privileges/UID 
   assert.equal(reposMount.RW, false, '/repos must be read-only')
   assert.equal((inspect.Mounts as unknown[]).length, 1, 'only /repos may be bind-mounted')
 
-  // Real offline SAST: secret engines + structural engines; raw secrets never leave the container.
-  const sast = await session.sast({ repo: 'northstar-app', engines: ['gitleaks', 'trufflehog', 'opengrep', 'ast-grep'] }, AbortSignal.timeout(120_000))
-  const serialized = JSON.stringify(sast)
-  assert.ok(!serialized.includes(RAW_STRIPE), 'raw Stripe-style fixture secret must be masked')
-  assert.ok(!serialized.includes(RAW_AWS), 'raw AWS fixture key must be masked')
-  assert.ok(sast.totalFindings > 0, 'SAST must report findings on the planted repo')
-  for (const engine of ['gitleaks', 'opengrep', 'ast-grep'] as const) {
-    assert.ok(sast.enginesRun.includes(engine), `${engine} must run`)
-    assert.equal(sast.engineStatus[engine]?.status, 'ran', `${engine} must run offline: ${JSON.stringify(sast.engineStatus[engine])}`)
-  }
-  const secretHits = sast.findings.filter(f => f.engine === 'gitleaks' || f.engine === 'trufflehog')
-  assert.ok(secretHits.length > 0, 'secret scanners must detect the planted fixture secrets')
-  assert.ok(secretHits.every(f => /masked/.test(f.maskedPreview) || f.maskedPreview === ''), 'secret previews must be masked')
-  assert.ok(sast.findings.some(f => f.file.includes('src/routes/search.ts') || f.file.includes('src/client/preview-frame.ts') || f.file.includes('src/middleware/cors.ts')),
-    'structural engines must flag at least one planted sink')
-
-  // Traversal is rejected before any engine runs.
-  await assert.rejects(session.sast({ repo: '../etc', engines: ['gitleaks'] }, AbortSignal.timeout(20_000)))
-  await assert.rejects(session.sast({ repo: 'northstar-app', engines: ['gitleaks'], paths: ['../../etc'] }, AbortSignal.timeout(20_000)))
+  // Traversal is rejected before the worker reads /repos.
+  const astProbe = { file: 'src/routes/search.ts', startLine: 1, endLine: 5, engine: 'ast-grep', ruleOrPattern: '$X' } as const
+  await assert.rejects(session.verifyStaticAst({ ...astProbe, repo: '../etc' }, AbortSignal.timeout(20_000)))
+  const escapingFile = { ...astProbe, repo: 'northstar-app', file: '../../etc/passwd' }
+  await assert.rejects(session.verifyStaticAst(escapingFile, AbortSignal.timeout(20_000)))
 
   // Offline Python/Node: no sockets, UID 10001, /repos read-only, timeout enforced, stdout secret-masked.
   const py = await session.runScript({

@@ -206,7 +206,7 @@ test('PTC HTTP + race-burst wire types and WorkerRpcAction union are shape-corre
   assert.equal(burstReq.requests.length, 2)
 
   const ops = sharedContract.WORKER_RPC_OPS
-  assert.equal(ops.length, 30); assert.equal(new Set(ops).size, ops.length, 'unique ops')
+  assert.equal(ops.length, 29); assert.equal(new Set(ops).size, ops.length, 'unique ops')
   assert.deepEqual(Object.keys(sharedContract.WORKER_RPC_WIRE_OPS).sort(), [...ops].sort(), 'every op has a wire op')
   const actions: WorkerRpcAction[] = [
     { op: 'http.send', args: { path: '/a', method: 'GET' } }, { op: 'http.race_burst', args: { requests: [{ path: '/a', method: 'POST' }, { path: '/a', method: 'POST' }], barrier: 'auto' } },

@@ -82,67 +82,6 @@ export const resultSchema = z.object({
   timedOut: z.boolean().optional(),
 })
 
-export const sastEngineSchema = z.enum([
-  'opengrep',
-  'ast-grep',
-  'gitleaks',
-  'trufflehog',
-  'trivy-fs',
-  'bandit',
-])
-export const sastSeveritySchema = z.enum(['critical', 'high', 'medium', 'low', 'info'])
-
-export const sastFindingSchema = z.object({
-  engine: sastEngineSchema,
-  ruleId: z.string().min(1).max(256),
-  severity: sastSeveritySchema,
-  file: z.string().max(512),
-  line: z.number().int().min(0),
-  endLine: z.number().int().min(0).optional(),
-  message: z.string().max(1024),
-  maskedPreview: z.string().max(1024),
-  cwe: z.string().max(32).optional(),
-})
-
-export const sastScanRequestSchema = z.object({
-  repo: repoIdentifierSchema,
-  engines: z.array(sastEngineSchema).min(1).max(6),
-  paths: z.array(repoRelativePathSchema).max(32).optional(),
-  ruleFilter: z.string().min(1).max(128).optional(),
-  timeoutMs: z.number().int().min(5_000).max(120_000).optional(),
-})
-
-const sastEngineStatusBase = {
-  count: z.number().int().min(0),
-  durationMs: z.number().int().min(0),
-  toolVersion: z.string().optional(),
-}
-/** Mirrors `worker/protocol.ts` `SastEngineStatus`: a fallback/failed engine can never be reported as having run. */
-const sastEngineStatusSchema = z.discriminatedUnion('status', [
-  z.object({ ...sastEngineStatusBase, status: z.literal('ran') }).strict(),
-  z
-    .object({
-      ...sastEngineStatusBase,
-      status: z.literal('fallback'),
-      via: z.enum(['builtin-secret', 'offline-sca']),
-      reason: z.string(),
-    })
-    .strict(),
-  z.object({ ...sastEngineStatusBase, status: z.literal('skipped'), reason: z.string() }).strict(),
-  z.object({ ...sastEngineStatusBase, status: z.literal('failed'), reason: z.string() }).strict(),
-])
-
-export const sastScanResultSchema = z.object({
-  repo: z.string(),
-  enginesRun: z.array(sastEngineSchema),
-  engineStatus: z.record(z.string(), sastEngineStatusSchema),
-  findings: z.array(sastFindingSchema),
-  totalFindings: z.number().int().min(0),
-  truncated: z.boolean(),
-  evidencePath: z.string().optional(),
-  durationMs: z.number().int().min(0),
-})
-
 export const offlineScriptRequestSchema = z.object({
   runtime: z.enum(['python', 'node']),
   code: z
@@ -264,98 +203,8 @@ export const astVerifyResultSchema = z.object({
   durationMs: z.number().int().min(0),
   reason: z.string().optional(),
 })
-export const callGraphSinkKindSchema = z.enum([
-  'api_route',
-  'server_action',
-  'webhook',
-  'db_query',
-  'outbound_fetch',
-  'redirect',
-  'postmessage_iframe',
-  'upload_storage',
-  'auth_config',
-  'other',
-])
-export const callGraphRequestSchema = z.object({
-  repo: repoIdentifierSchema,
-  paths: z.array(repoRelativePathSchema).max(32).optional(),
-  maxDepth: z.number().int().min(2).max(12).optional(),
-  customGuardPatterns: z.array(z.string().min(1).max(200)).max(40).optional(),
-  customSanitizerPatterns: z.array(z.string().min(1).max(200)).max(40).optional(),
-  customSinkPatterns: z
-    .array(z.object({ pattern: z.string().min(1).max(200), sinkKind: callGraphSinkKindSchema }))
-    .max(40)
-    .optional(),
-  timeoutMs: z.number().int().min(5_000).max(120_000).optional(),
-})
-export const callGraphResultSchema = z.object({
-  repo: z.string(),
-  filesScanned: z.number().int().min(0),
-  nodes: z.array(
-    z.object({
-      id: z.string(),
-      file: z.string(),
-      line: z.number().int().min(0),
-      endLine: z.number().int().min(0).optional(),
-      symbol: z.string(),
-      kind: z.enum(['entrypoint', 'function', 'middleware', 'sink', 'guard', 'sanitizer']),
-      httpMethod: z.string().optional(),
-      routePath: z.string().optional(),
-      sinkKind: callGraphSinkKindSchema.optional(),
-      guards: z.array(z.string()),
-      sanitizers: z.array(z.string()),
-      calls: z.array(z.string()),
-    }),
-  ),
-  edges: z.array(
-    z.object({
-      fromId: z.string(),
-      toId: z.string(),
-      file: z.string(),
-      line: z.number().int().min(0),
-    }),
-  ),
-  taintPaths: z.array(
-    z.object({
-      entrypointId: z.string(),
-      entrypointSymbol: z.string(),
-      entrypointFile: z.string(),
-      entrypointLine: z.number().int().min(0),
-      routeOrAction: z.string(),
-      httpMethod: z.string().optional(),
-      sinkId: z.string(),
-      sinkSymbol: z.string(),
-      sinkFile: z.string(),
-      sinkLine: z.number().int().min(0),
-      sinkKind: callGraphSinkKindSchema,
-      callChain: z.array(
-        z.object({
-          file: z.string(),
-          line: z.number().int().min(0),
-          symbol: z.string(),
-          role: z.enum(['entrypoint', 'intermediate', 'guard', 'sanitizer', 'sink']),
-        }),
-      ),
-      dominatingGuards: z.array(z.string()),
-      partialGuards: z.array(z.string()),
-      dominatingSanitizers: z.array(z.string()),
-      isUnguardedPath: z.boolean(),
-      authCheck: z.string(),
-      ownershipCheck: z.string(),
-      severity: z.enum(['critical', 'high', 'medium', 'low']),
-      maskedSnippet: z.string(),
-    }),
-  ),
-  evidencePath: z.string().optional(),
-  durationMs: z.number().int().min(0),
-})
 export type WorkerJob = z.input<typeof jobSchema>
 export type WorkerResult = z.output<typeof resultSchema>
-export type SastEngine = z.infer<typeof sastEngineSchema>
-export type SastSeverity = z.infer<typeof sastSeveritySchema>
-export type SastFinding = z.infer<typeof sastFindingSchema>
-export type SastScanRequest = z.input<typeof sastScanRequestSchema>
-export type SastScanResult = z.output<typeof sastScanResultSchema>
 export type OfflineScriptRequest = z.input<typeof offlineScriptRequestSchema>
 export type OfflineScriptResult = z.output<typeof offlineScriptResultSchema>
 export type VerifyScriptRequest = z.input<typeof verifyScriptRequestSchema>
@@ -364,8 +213,6 @@ export type ShellExecRequest = z.input<typeof shellExecRequestSchema>
 export type ShellExecResult = z.output<typeof shellExecResultSchema>
 export type AstVerifyRequest = z.input<typeof astVerifyRequestSchema>
 export type AstVerifyResult = z.output<typeof astVerifyResultSchema>
-export type CallGraphRequest = z.input<typeof callGraphRequestSchema>
-export type CallGraphResult = z.output<typeof callGraphResultSchema>
 export interface WorkerSessionOptions {
   reposDir?: string
   /** Optional run identifier used to share a single immutable per-run `/repos` snapshot across workers. */

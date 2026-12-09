@@ -524,10 +524,10 @@ test('opens defensive circuit breaker on 5xx and 429 spikes and blocks further t
 })
 
 // ============================================================================
-// 5. Persistent --network none Intent Container, Analyzers, Abort Kill & Orphan Cleanup
+// 5. Persistent --network none Intent Container, Abort Kill & Orphan Cleanup
 // ============================================================================
 
-test('enforces --network none intent container, NDJSON staging, all offline analyzers, instant abort kill, and orphan cleanup', { timeout: 30_000 }, async t => {
+test('enforces --network none intent container, NDJSON staging, instant abort kill, and orphan cleanup', { timeout: 30_000 }, async t => {
   // Reject non-Unix DOCKER_HOST
   await withEnv({ DOCKER_HOST: 'tcp://docker.example:2376' }, () =>
     assert.rejects(
@@ -606,46 +606,6 @@ test('enforces --network none intent container, NDJSON staging, all offline anal
     session.exec("printf 'bad' > /evidence/bundle.js", [], AbortSignal.timeout(10_000)),
     /EROFS|read-only/i,
   )
-
-  // Test ALL offline analyzers inside the persistent --network none container
-  const secretOut = await session.analyze('secret-scan', { file: 'bundle.js' }, AbortSignal.timeout(10_000))
-  assert.ok((secretOut.matches as Array<{ kind: string }>).some(m => m.kind === 'aws-access-key'))
-
-  const techOut = await session.analyze('tech-fingerprint', {
-    url: northstar,
-    headers: { 'x-powered-by': 'Next.js 14.2.20', 'x-nextjs-cache': 'HIT' },
-    body: '<script src="/_next/static/chunks/main.js"></script>',
-  }, AbortSignal.timeout(10_000))
-  assert.ok((techOut.technologies as Array<{ package: string; version?: string }>).some(x => x.package === 'next' && x.version === '14.2.20'))
-
-  const fakeJwt = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url') + '.' +
-    Buffer.from(JSON.stringify({ sub: 'u1', role: 'admin' })).toString('base64url') + '.'
-  const jwtOut = await session.analyze('jwt-inspect', { text: fakeJwt }, AbortSignal.timeout(10_000))
-  assert.equal(jwtOut.valid, true)
-  assert.ok((jwtOut.warnings as string[]).some(w => w.includes('alg=none')))
-
-  const gqlOut = await session.analyze('graphql-parse', {
-    text: JSON.stringify({
-      data: {
-        __schema: {
-          queryType: { name: 'Query' },
-          types: [{ name: 'Query', kind: 'OBJECT', fields: [{ name: 'viewer' }, { name: 'adminSecrets' }] }],
-        },
-      },
-    }),
-  }, AbortSignal.timeout(10_000))
-  assert.equal(gqlOut.introspectionEnabled, true)
-  assert.ok((gqlOut.queries as string[]).includes('adminSecrets'))
-
-  const dnsOut = await session.analyze('dns-takeover', {
-    hostname: 'dangling.northstar.example',
-    cnames: ['ghost-app.github.io'],
-    a: [],
-    aaaa: [],
-    status: 404,
-    body: "There isn't a GitHub Pages site here.",
-  }, AbortSignal.timeout(10_000))
-  assert.equal(dnsOut.likelyTakeover, true)
 
   // Instant kill on sessionAbort
   sessionAbort.abort(new Error('scope revoked'))

@@ -57,16 +57,6 @@ describe('CQ-5 typed terminal outcomes and frontier dead-end suppression', () =>
         return {
           stage: async name => `/evidence/${name}`,
           exec: async () => ({ exitCode: 0, stdout: '', stderr: '', outputs: {} }),
-          analyze: async () => ({ ok: true }),
-          sast: async req => ({
-            repo: req.repo,
-            enginesRun: [],
-            engineStatus: {},
-            findings: [],
-            totalFindings: 0,
-            truncated: false,
-            durationMs: 1,
-          }),
           runScript: async req => ({
             runtime: req.runtime,
             exitCode: 0,

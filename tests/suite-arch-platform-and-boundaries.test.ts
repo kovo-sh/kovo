@@ -5,7 +5,7 @@
  * Consolidates the former per-proposal arch suites for platform lifecycle (execution/lab-runner signal
  * hooks, live exit hooks), the store repository split (thin `Store` facade over projects/runs/findings
  * repos), the boundary layer (scope, egress, custody, browser launch, auth adapters), and the
- * runtime/llm + runtime/sandbox + retry-governor split with worker analyzers.
+ * runtime/llm + runtime/sandbox + retry-governor split.
  * Each former file lives in its own `describe` block with its original cases and assertions unchanged.
  */
 
@@ -88,7 +88,6 @@ import {
 } from '../src/server/runtime/llm/retry-backoff.ts'
 import {
   installLiveExitHooks,
-  sastEngineSchema,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
 import * as storeFindings from '../src/server/storage/repos/findings.ts'
 import * as storeRuns from '../src/server/storage/repos/runs.ts'
@@ -97,17 +96,6 @@ import * as storeProjects from '../src/server/storage/store-projects.ts'
 import * as storeSession from '../src/server/storage/store-session.ts'
 import * as storeMod from '../src/server/store.ts'
 import { store as defaultStore, Store } from '../src/server/store.ts'
-import {
-  ANALYZER_NAMES,
-  ANALYZERS,
-  isAnalyzerName,
-  jwtInspect,
-  runAnalyzer,
-  secretScan,
-  techFingerprint,
-} from '../worker/analyzers.ts'
-import type { AnalyzerName } from '../worker/analyzers.ts'
-import { SAST_ENGINE_IDS, SAST_ENGINES } from '../worker/bridge.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 // Consolidated from tests/arch-a2-platform.test.ts.
@@ -1548,14 +1536,13 @@ describe('W1-A boundary layer (scope, egress, custody, browser, auth)', () => {
 // Consolidated from tests/arch-w1c-runtime-llm.test.ts.
 describe('W1-C runtime/llm, runtime/sandbox and retry-governor split', () => {
   /**
-   * W1-C (Wave 1 Stream C) — runtime/llm + runtime/sandbox + retry-governor split + worker ANALYZERS.
+   * W1-C (Wave 1 Stream C) — runtime/llm + runtime/sandbox + retry-governor split.
    *
    * Fast, hermetic (<2s, no network, no Docker, no real child processes):
    *   1. `FAILURE_POLICY` + `ModelPool` fault-injection attempt sequences (sticky affinity, anti-bounce,
    *      warm short-`Retry-After` retry vs. failover, hard-failure immediate failover).
    *   2. `_WorkerProtocolParity` type-only host/worker protocol parity check in `runtime/sandbox/worker-backend.ts`.
-   *   3. Worker `ANALYZERS` / `SAST_ENGINES` declarative dispatch tables.
-   *   4. `retry-governor.ts` kernel remediation parity + purity boundary vs. the extracted
+   *   3. `retry-governor.ts` kernel remediation parity + purity boundary vs. the extracted
    *      `runtime/llm/retry-backoff.ts`.
    */
 
@@ -1788,114 +1775,10 @@ describe('W1-C runtime/llm, runtime/sandbox and retry-governor split', () => {
     assert.ok(src.includes('type _WorkerProtocolParity = WorkerProtocol.AssertProtocolParity<['), '_WorkerProtocolParity assertion')
     // W4-D retired the flat `src/server/worker-backend.ts` D3=A shim; the canonical module is the only copy.
     assert.equal(existsSync(join(REPO_ROOT, 'src/server/worker-backend.ts')), false, 'flat worker-backend.ts shim must be deleted after W4-D')
-    // Worker SAST engine table mirrors the host schema exactly (host side may import both).
-    assert.deepEqual([...SAST_ENGINE_IDS], [...sastEngineSchema.options])
   })
 
   // ============================================================================
-  // 3. Worker ANALYZERS / SAST_ENGINES dispatch tables
-  // ============================================================================
-
-  /** Literal mirror of `AnalyzerName` (worker/protocol.ts) — keep in sync by hand, never import src. */
-  const W1C_EXPECTED_ANALYZERS: readonly AnalyzerName[] = [
-    'jwt-inspect', 'graphql-parse', 'openapi-parse',
-    'dns-takeover', 'secret-scan', 'tech-fingerprint', 'call-graph',
-  ]
-  /** Literal mirror of `sastEngineSchema` in src/server/**\/worker-backend.ts (same order). */
-  const W1C_EXPECTED_SAST_ENGINES = ['opengrep', 'ast-grep', 'gitleaks', 'trufflehog', 'trivy-fs', 'bandit'] as const
-
-  function w1cSampleToken(): string {
-    const seg = (o: Record<string, unknown>) => Buffer.from(JSON.stringify(o)).toString('base64url')
-    return `${seg({ alg: 'HS256', typ: 'JWT' })}.${seg({ sub: 'demo-user', iat: 1 })}.`
-  }
-
-  const w1cNoEvidence = (name: string): string => { throw new Error('Staged evidence file not found: ' + name) }
-
-  test('W1-C: ANALYZERS table covers every AnalyzerName exactly once with well-formed specs', () => {
-    assert.deepEqual([...ANALYZER_NAMES].sort(), [...W1C_EXPECTED_ANALYZERS].sort())
-    assert.deepEqual(Object.keys(ANALYZERS).sort(), [...W1C_EXPECTED_ANALYZERS].sort())
-    const ids = Object.values(ANALYZERS).map(spec => spec.id)
-    assert.equal(new Set(ids).size, ids.length, 'analyzer ids are unique')
-    assert.ok(Object.isFrozen(ANALYZERS))
-    assert.ok(Object.isFrozen(ANALYZER_NAMES))
-    for (const [key, spec] of Object.entries(ANALYZERS)) {
-      assert.equal(spec.id, key, `${key}: id matches its table key`)
-      assert.ok(Object.isFrozen(spec), `${key}: spec frozen`)
-      assert.ok(spec.description.trim().length > 0, `${key}: has a description`)
-      assert.ok(['text', 'json-payload', 'file-list'].includes(spec.input), `${key}: known input kind`)
-      assert.ok(Array.isArray(spec.args) && spec.args.length > 0, `${key}: declares the args it reads`)
-      assert.equal(typeof spec.run, 'function')
-    }
-  })
-
-  test('W1-C: isAnalyzerName accepts table ids only (never inherited Object.prototype keys)', () => {
-    for (const name of W1C_EXPECTED_ANALYZERS) assert.equal(isAnalyzerName(name), true, name)
-    for (const bad of ['', 'no-such-tool', 'constructor', '__proto__', 'toString', 'hasOwnProperty', 'JS-HARVEST', 42, null, undefined, {}]) {
-      assert.equal(isAnalyzerName(bad), false, String(bad))
-    }
-  })
-
-  test('W1-C: runAnalyzer routes through the table with identical results to the underlying analyzers', () => {
-    const token = w1cSampleToken()
-    const inline = runAnalyzer('jwt-inspect', { text: token }, w1cNoEvidence)
-    assert.deepEqual(inline, jwtInspect(token))
-    assert.equal(inline.valid, true)
-    assert.equal(inline.hasSignature, false)
-
-    const staged = new Map([['tok.txt', token]])
-    const read = (name: string): string => {
-      const hit = staged.get(name)
-      if (hit === undefined) throw new Error('Staged evidence file not found: ' + name)
-      return hit
-    }
-    assert.deepEqual(runAnalyzer('jwt-inspect', { file: 'tok.txt' }, read), jwtInspect(token))
-
-    // sourceName defaults: args.sourceName -> file -> 'inline'.
-    assert.deepEqual(runAnalyzer('secret-scan', { text: 'benign text' }, w1cNoEvidence), secretScan('benign text', 'inline'))
-    assert.equal(runAnalyzer('secret-scan', { text: 'benign text', sourceName: 'n.txt' }, w1cNoEvidence).sourceName, 'n.txt')
-
-    const fpArgs = { url: 'http://app.test', headers: { server: 'nginx/1.25.3' } }
-    assert.deepEqual(runAnalyzer('tech-fingerprint', fpArgs, w1cNoEvidence), techFingerprint(fpArgs))
-    staged.set('fp.json', JSON.stringify(fpArgs))
-    assert.deepEqual(runAnalyzer('tech-fingerprint', { file: 'fp.json' }, read), techFingerprint(fpArgs))
-
-    const cg = runAnalyzer('call-graph', {}, w1cNoEvidence)
-    assert.deepEqual(Object.keys(cg).sort(), ['edges', 'filesScanned', 'nodes', 'taintPaths'])
-  })
-
-  test('W1-C: unknown tools return undefined without throwing, after the eager evidence read', () => {
-    for (const tool of ['no-such-tool', 'constructor', '__proto__', 'toString']) {
-      assert.equal(runAnalyzer(tool as AnalyzerName, { text: 'x' }, w1cNoEvidence), undefined, tool)
-    }
-    // `args.file` is read before lookup for every tool (known or unknown), so a missing file throws.
-    assert.throws(() => runAnalyzer('no-such-tool' as AnalyzerName, { file: 'missing.txt' }, w1cNoEvidence), {
-      message: 'Staged evidence file not found: missing.txt',
-    })
-    assert.throws(() => runAnalyzer('jwt-inspect', { file: 'missing.txt' }, w1cNoEvidence), {
-      message: 'Staged evidence file not found: missing.txt',
-    })
-  })
-
-  test('W1-C: SAST_ENGINES table covers every sastEngineSchema engine in canonical order', () => {
-    assert.deepEqual([...SAST_ENGINE_IDS], [...W1C_EXPECTED_SAST_ENGINES])
-    assert.deepEqual(Object.keys(SAST_ENGINES), [...W1C_EXPECTED_SAST_ENGINES])
-    const ids = Object.values(SAST_ENGINES).map(spec => spec.id)
-    assert.equal(new Set(ids).size, ids.length, 'engine ids are unique')
-    assert.ok(Object.isFrozen(SAST_ENGINES))
-    assert.ok(Object.isFrozen(SAST_ENGINE_IDS))
-    for (const [key, spec] of Object.entries(SAST_ENGINES)) {
-      assert.equal(spec.id, key)
-      assert.ok(Object.isFrozen(spec))
-      assert.ok(spec.description.trim().length > 0)
-      assert.equal(typeof spec.run, 'function')
-    }
-    // Budget policy: only opengrep gets the dedicated weighted slice.
-    const dedicated = Object.values(SAST_ENGINES).filter(spec => spec.budget === 'dedicated').map(spec => spec.id)
-    assert.deepEqual(dedicated, ['opengrep'])
-  })
-
-  // ============================================================================
-  // 4. retry-governor.ts kernel remediation parity + purity boundary
+  // 3. retry-governor.ts kernel remediation parity + purity boundary
   // ============================================================================
 
   const KERNEL_RETRY_GOVERNOR = 'src/server/retry-governor.ts'

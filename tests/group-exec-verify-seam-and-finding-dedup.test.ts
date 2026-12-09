@@ -265,8 +265,6 @@ describe('live execution seam wiring (formerly v8-exec-wire)', () => {
         return {
           async stage() { throw new Error('stage() not implemented') },
           async exec() { throw new Error('exec() not implemented') },
-          async analyze() { throw new Error('analyze() not implemented') },
-          async sast() { throw new Error('sast() not implemented') },
           async runScript() {
             return { runtime: 'python', exitCode: 0, stdout: '', stderr: '', timedOut: false, durationMs: 0 }
           },

@@ -40,7 +40,11 @@ const BASH_TOOL: SwarmLlmToolDef = {
   function: {
     name: 'bash',
     description: [
-      'Run one command. Host builtins:',
+      'Run a command line. Independent work in one turn: emit SEVERAL bash tool calls together; the host runs',
+      'them concurrently and returns every result in call order. They must not depend on each other (no call',
+      'reads what a sibling writes): sequence dependent steps in one compound command (`rg -n X src && sed -n',
+      '"1,80p" f`) or in the next turn. A kovo-run --prove call or a piped builtin runs alone, in call order.',
+      'Host builtins:',
       "  kovo-run <<'EOF' ... EOF   explore: run a kovo.* script once (never settles); output is tagged [r<N>]",
       `  kovo-run --prove ${renderKovoRunProveArgs()} [<<'EOF' script]`,
       '    (verdict: the script (or explore script r<N>) runs in two isolated rounds settled by the kernel)',
@@ -100,18 +104,12 @@ async function dispatchBash(
   rawArgs: string,
   h: CodingSwarmToolHandlers,
 ): Promise<CodingSwarmToolOutput> {
-  let args: unknown
-  try {
-    args = JSON.parse(rawArgs)
-  } catch {
-    args = undefined // reported below as a malformed-args tool error (never a `{}` fallback)
-  }
-  const a = args as { command?: unknown; stdin?: unknown } | undefined
-  if (typeof a !== 'object' || a === null || typeof a.command !== 'string') {
+  const a = readBashArgs(rawArgs)
+  if (a === 'malformed_args') {
     h.counter('tool.malformed_args')
     return usageError('bash: arguments must be a JSON object with a string "command"')
   }
-  if (a.stdin !== undefined && typeof a.stdin !== 'string') {
+  if (a === 'invalid_args') {
     h.counter('tool.invalid_args')
     return usageError('bash: invalid_args: "stdin" must be a string when provided')
   }
@@ -133,8 +131,87 @@ async function dispatchBash(
   return h.shell(a.command, argv, a.stdin)
 }
 
+type BashArgs =
+  | { readonly command: string; readonly stdin: string | undefined }
+  | 'malformed_args'
+  | 'invalid_args'
+
+/** The `bash` tool arguments; a malformed / invalid shape is a reason string (never a `{}` fallback). */
+function readBashArgs(rawArgs: string): BashArgs {
+  let args: unknown
+  try {
+    args = JSON.parse(rawArgs)
+  } catch {
+    return 'malformed_args' // a malformed-args tool error (exit 2), never a `{}` fallback
+  }
+  const a = args as { command?: unknown; stdin?: unknown } | null
+  if (typeof a !== 'object' || a === null || typeof a.command !== 'string') return 'malformed_args'
+  if (a.stdin !== undefined && typeof a.stdin !== 'string') return 'invalid_args'
+  return { command: a.command, stdin: a.stdin }
+}
+
 const isProveArgv = (argv: readonly string[]): boolean =>
   argv.some(a => a === '--prove' || a.startsWith('--prove='))
+
+/**
+ * How one call of a multi-call turn is scheduled by `runToolCallBatch`. `ordered`: it runs alone, after every
+ * earlier call settled and before any later one starts — a `kovo-run --prove` (its kernel rounds see exactly the
+ * live state the calls before it left; cross-worker proves are serialized host-side by the route-family lease) and a
+ * piped builtin (its output is staged in the worker's one shared `last-run.out` file). Every other call — including
+ * a malformed one, which settles as a usage error without side effects — is `concurrent`.
+ */
+export type ToolCallScheduling = 'concurrent' | 'ordered'
+
+export function codingSwarmCallScheduling(call: SwarmLlmToolCall): ToolCallScheduling {
+  if (call.function.name !== 'bash') return 'concurrent'
+  const a = readBashArgs(call.function.arguments)
+  if (typeof a === 'string') return 'concurrent' // dispatch settles it as a usage error (exit 2)
+  const parsed = parseCodingSwarmCommand(a.command, a.stdin, 'execute')
+  if (parsed.kind !== 'builtin') return 'concurrent'
+  if (parsed.pipeTail !== undefined) return 'ordered'
+  return parsed.builtin === 'kovo-run' && isProveArgv(parsed.argv) ? 'ordered' : 'concurrent'
+}
+
+/** One turn's tool calls as a batch: `execute` may overlap; `commit` (the transcript append) never does. */
+export interface ToolCallBatch<T> {
+  readonly schedule: (call: SwarmLlmToolCall) => ToolCallScheduling
+  readonly execute: (call: SwarmLlmToolCall) => Promise<T>
+  /** Appends one call's result; invoked strictly in `toolCalls` index order, one at a time. */
+  readonly commit: (call: SwarmLlmToolCall, result: T) => Promise<void>
+  /** Read after every commit: `true` (a terminal control tool settled) skips every later call. */
+  readonly stopped: () => boolean
+}
+
+/**
+ * Execute one turn's tool calls: each maximal run of consecutive `concurrent` calls starts together (wall time
+ * ~max(t_i), not sum(t_i)); an `ordered` call runs alone at its index. Results are committed in EXACT call-index
+ * order whatever the completion order, so the append-only transcript (and the provider KV prefix built from it) is
+ * byte-identical to sequential execution. Every call of a run settles before anything is committed; a rejection is
+ * rethrown at its own index after the earlier results were committed (sequential semantics, no orphaned work).
+ */
+export async function runToolCallBatch<T>(
+  calls: readonly SwarmLlmToolCall[],
+  batch: ToolCallBatch<T>,
+): Promise<void> {
+  let i = 0
+  while (i < calls.length) {
+    const group: SwarmLlmToolCall[] = [calls[i]!]
+    if (batch.schedule(calls[i]!) === 'concurrent') {
+      while (
+        i + group.length < calls.length &&
+        batch.schedule(calls[i + group.length]!) === 'concurrent'
+      )
+        group.push(calls[i + group.length]!)
+    }
+    i += group.length
+    const settled = await Promise.allSettled(group.map(call => batch.execute(call)))
+    for (const [k, s] of settled.entries()) {
+      if (s.status === 'rejected') throw s.reason
+      await batch.commit(group[k]!, s.value)
+      if (batch.stopped()) return
+    }
+  }
+}
 
 /** Host builtin table: each builtin is documented in the `bash` schema; `parseCodingSwarmCommand` classified it. */
 function dispatchCodingSwarmBuiltin(

@@ -367,14 +367,14 @@ test('real repo worker/Dockerfile: the worker image carries bridge.ts and its lo
   // so a new local module must be both COPYed and un-ignored or buildx fails with "not found".
   const workerRoot = join(ROOT, 'worker')
   const closure = runtimeClosure(loadResolverConfig(workerRoot), ['bridge.ts'])
-  assert.ok(closure.sources.some(s => s.rel === 'analyzers.ts'), 'closure must follow bridge.ts into analyzers.ts')
+  assert.ok(closure.sources.some(s => s.rel === 'shell-exec.ts'), 'closure must follow bridge.ts into shell-exec.ts')
   const dockerfile = readFileSync(join(workerRoot, 'Dockerfile'), 'utf8')
   const dockerignore = readFileSync(join(workerRoot, '.dockerignore'), 'utf8')
   const input = {
     dockerfile,
     roots: closure.sources.map(s => s.rel),
     localImports: closure.localImports,
-    isDirectory: (rel: string) => ['rules'].includes(rel),
+    isDirectory: (_rel: string) => false,
   }
   const report = checkDockerfileCopies({ ...input, dockerignore })
   assert.equal(report.appRoot, '/opt/kovo-worker')

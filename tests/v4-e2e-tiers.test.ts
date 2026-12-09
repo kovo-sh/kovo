@@ -67,12 +67,9 @@ import {
   makeStore,
   makeTempDir,
   makeVirtualPublicBroker,
-  RAW_AWS_SECRET,
-  RAW_STRIPE_SECRET,
   repoRoot,
   requireExport,
   requireMethod,
-  runWorkerSast,
   stopExecution,
   setupApprovedRun,
   startHttpFixture,
@@ -1046,26 +1043,12 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     assert.match(backendSrc, /256/)
   })
 
-  test('T1-12d: worker/rules/opengrep contains expanded curated offline ruleset (>= 50 rule files)', () => {
-    const rulesDir = resolve(repoRoot, 'worker/rules/opengrep')
-    assert.ok(existsSync(rulesDir), 'worker/rules/opengrep directory missing')
-    const files: string[] = []
-    const walk = (d: string) => {
-      for (const entry of readdirSync(d, { withFileTypes: true })) {
-        const full = join(d, entry.name)
-        if (entry.isDirectory()) walk(full)
-        else if (/\.ya?ml$/i.test(entry.name)) files.push(full)
-      }
-    }
-    walk(rulesDir)
-    assert.ok(files.length >= 50, `Expected >= 50 curated Opengrep rule files, found ${files.length}`)
-  })
-
   test('T1-12e: LinuxWorkerBackend rejects /repos path traversal before launching container', async (t) => {
     const backend = new LinuxWorkerBackend()
     const repoDir = makeTempDir(t, 'kovo-v4-trav-')
+    const req = { repo: '../etc', file: 'passwd', startLine: 1, endLine: 1, engine: 'ast-grep', ruleOrPattern: '$X' } as const
     await assert.rejects(
-      () => runWorkerSast(backend as never, { repo: '../etc', engines: ['opengrep'], reposDir: repoDir }),
+      () => backend.verifyStaticAst(randomUUID(), req, AbortSignal.timeout(10_000), { reposDir: repoDir }),
       /invalid|traversal|repository/i,
     )
   })
@@ -1122,21 +1105,6 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     const serialized = JSON.stringify(facts)
     assert.match(serialized, /IDOR|BOLA|invoices/i)
     assert.ok(!serialized.includes('update README typo'))
-  })
-
-  test('T1-13e: Stage-2 path dominance evaluator distinguishes guarded vs unguarded entrypoint-to-sink paths', async (t) => {
-    assert.equal(await dockerAvailable(), true, 'Docker daemon is required for Stage-2 path dominance check')
-    const backend = new LinuxWorkerBackend()
-    const repoDir = makeTempDir(t, 'kovo-v4-dom-')
-    const appDir = join(repoDir, 'app')
-    mkdirSync(join(appDir, 'src'), { recursive: true })
-    writeFileSync(join(appDir, 'src/guarded.ts'), `export function guardedRead(db: any, req: any) { requireTenant(req); return db.query("SELECT * FROM invoices WHERE id = '" + req.query.id + "'"); }`)
-    writeFileSync(join(appDir, 'src/unguarded.ts'), `export function unguardedRead(db: any, req: any) { return db.query("SELECT * FROM orders WHERE id = '" + req.query.id + "'"); }`)
-    const res = await runWorkerSast(backend as never, { repo: 'app', engines: ['opengrep'], reposDir: repoDir }) as {
-      engineStatus: Record<string, { status: string }>; findings: Array<Record<string, unknown>>
-    }
-    assert.equal(res.engineStatus.opengrep.status, 'ran')
-    assert.ok(res.findings.some(f => JSON.stringify(f).includes('unguarded.ts')))
   })
 
   // --- Feature 14: Multi-Container --internal LabRunner v4 & Wiring ---
@@ -3328,52 +3296,6 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
 
   // --- Feature 12: kovo-worker:v4 Hardened Offline Toolchain ---
 
-  test('T2-12a: kovo-worker:v4 runs curated offline Opengrep ruleset with --network none', async (t) => {
-    assert.equal(await dockerAvailable(), true, 'Docker daemon required for T2-12a')
-    const backend = new LinuxWorkerBackend()
-    const repoDir = makeTempDir(t, 'kovo-v4-sast-')
-    writeLabRepoFixture(join(repoDir, 'app'), { withVulns: true })
-    const res = await runWorkerSast(backend as never, { repo: 'app', engines: ['opengrep'], reposDir: repoDir }) as {
-      engineStatus: Record<string, { status: string }>; findings: unknown[]
-    }
-    assert.equal(res.engineStatus.opengrep.status, 'ran')
-    assert.ok(res.findings.length >= 1)
-  })
-
-  test('T2-12b: kovo-worker:v4 trivy-fs runs offline scan against /opt/trivy-cache on vulnerable lockfile', async (t) => {
-    assert.equal(await dockerAvailable(), true, 'Docker daemon required for T2-12b')
-    const backend = new LinuxWorkerBackend()
-    const repoDir = makeTempDir(t, 'kovo-v4-trivy-')
-    const appDir = join(repoDir, 'app')
-    mkdirSync(appDir, { recursive: true })
-    writeFileSync(join(appDir, 'package.json'), JSON.stringify({ name: 'vuln-pkg', version: '1.0.0', dependencies: { lodash: '4.17.15' } }))
-    writeFileSync(join(appDir, 'package-lock.json'), JSON.stringify({
-      name: 'vuln-pkg', version: '1.0.0', lockfileVersion: 3, requires: true,
-      packages: {
-        '': { name: 'vuln-pkg', version: '1.0.0', dependencies: { lodash: '4.17.15' } },
-        'node_modules/lodash': { version: '4.17.15', resolved: 'https://registry.npmjs.org/lodash/-/lodash-4.17.15.tgz' },
-      },
-    }))
-    const res = await runWorkerSast(backend as never, { repo: 'app', engines: ['trivy-fs'], reposDir: repoDir }) as {
-      engineStatus: Record<string, { status: string }>; findings: unknown[]
-    }
-    assert.equal(res.engineStatus['trivy-fs'].status, 'ran')
-    assert.ok(res.findings.length >= 1, 'Expected offline Trivy DB to detect lodash 4.17.15 CVEs')
-  })
-
-  test('T2-12d: gitleaks/trufflehog SAST findings mask raw AWS/Stripe secrets in maskedPreview', async (t) => {
-    assert.equal(await dockerAvailable(), true, 'Docker daemon required for T2-12d')
-    const backend = new LinuxWorkerBackend()
-    const repoDir = makeTempDir(t, 'kovo-v4-secrets-')
-    const appDir = join(repoDir, 'app')
-    mkdirSync(appDir, { recursive: true })
-    writeFileSync(join(appDir, 'config.ts'), `export const STRIPE = "${RAW_STRIPE_SECRET}";\nexport const AWS = "${RAW_AWS_SECRET}";\n`)
-    const res = await runWorkerSast(backend as never, { repo: 'app', engines: ['gitleaks'], reposDir: repoDir })
-    const text = JSON.stringify(res)
-    assert.ok(!text.includes(RAW_STRIPE_SECRET), 'SAST output leaked Stripe secret')
-    assert.ok(!text.includes(RAW_AWS_SECRET), 'SAST output leaked AWS secret')
-  })
-
   test('T2-12e: verifyStaticAst confirms planted line range and rejects non-matching line range', async (t) => {
     assert.equal(await dockerAvailable(), true, 'Docker daemon required for T2-12e')
     const backend = new LinuxWorkerBackend()
@@ -3402,21 +3324,6 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
   })
 
   // --- Feature 13: 3-Stage Offline Semantic Audit Pipeline ---
-
-  test('T2-13b: Stage-2 sinkpoint-backward interprocedural traversal traces entrypoint -> helper -> SQL sink across 2 files', async (t) => {
-    assert.equal(await dockerAvailable(), true, 'Docker daemon required for T2-13b')
-    const backend = new LinuxWorkerBackend()
-    const repoDir = makeTempDir(t, 'kovo-v4-taint-')
-    const appDir = join(repoDir, 'app')
-    mkdirSync(join(appDir, 'src'), { recursive: true })
-    writeFileSync(join(appDir, 'src/repo.ts'), `export function findInvoice(db: any, id: string) { return db.query("SELECT * FROM invoices WHERE id = " + id) }`)
-    writeFileSync(join(appDir, 'src/route.ts'), `import { findInvoice } from './repo.ts'\napp.get('/api/invoices', (req, res) => res.json(findInvoice(db, req.query.id)))`)
-    const res = await runWorkerSast(backend as never, { repo: 'app', engines: ['opengrep'], reposDir: repoDir }) as {
-      engineStatus: Record<string, { status: string }>; findings: unknown[]
-    }
-    assert.equal(res.engineStatus.opengrep.status, 'ran')
-    assert.match(JSON.stringify(res.findings), /invoices/i)
-  })
 
   test('T2-13c: Stage-3 git-history miner scans mounted repo commits for security fix patterns', async (t) => {
     const repoRoot = makeTempDir(t, 'kovo-v4-gitmine-')
@@ -4954,25 +4861,6 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
       }),
     )
     assert.equal(res.verdict, 'confirmed')
-  })
-
-  test('T3-12: Offline worker detects planted CVE in package-lock.json via Trivy + Opengrep sink under --network none', async (t) => {
-    assert.equal(await dockerAvailable(), true, 'Docker daemon required for T3-12')
-    const backend = new LinuxWorkerBackend()
-    const repoDir = makeTempDir(t, 'kovo-v4-t3-worker-')
-    const appDir = join(repoDir, 'svc')
-    writeLabRepoFixture(appDir, { withVulns: true })
-    writeFileSync(join(appDir, 'package.json'), JSON.stringify({ name: 'svc', version: '1.0.0', dependencies: { lodash: '4.17.15' } }))
-    writeFileSync(join(appDir, 'package-lock.json'), JSON.stringify({
-      name: 'svc', version: '1.0.0', lockfileVersion: 3, requires: true,
-      packages: { '': { dependencies: { lodash: '4.17.15' } }, 'node_modules/lodash': { version: '4.17.15' } },
-    }))
-    const res = await runWorkerSast(backend as never, { repo: 'svc', engines: ['opengrep', 'trivy-fs'], reposDir: repoDir }) as {
-      engineStatus: Record<string, { status: string }>; findings: unknown[]
-    }
-    assert.equal(res.engineStatus.opengrep.status, 'ran')
-    assert.equal(res.engineStatus['trivy-fs'].status, 'ran')
-    assert.ok(res.findings.length >= 2)
   })
 
   test('T3-13: Variant Sweep after 1 confirmed BOLA auto-discovers & confirms sibling unguarded route', async (t) => {

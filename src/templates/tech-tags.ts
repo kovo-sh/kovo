@@ -1,6 +1,5 @@
 /**
- * Canonical technology-tag detection shared by Phase-0 recon, the offline worker
- * analyzer (`worker/analyzers.ts:techFingerprint`) and template selection.
+ * Canonical technology-tag detection shared by Phase-0 recon and template selection.
  *
  * Keeping one mapping avoids the v4 failure mode where Phase-0 emitted `spring`
  * while templates expected `springboot`, or where a mounted repo knew it used

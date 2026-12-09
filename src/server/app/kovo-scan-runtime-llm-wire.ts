@@ -57,6 +57,10 @@ function normalizeToolCalls(
   }))
 }
 
+/**
+ * Chat Completions body. Any tool-bearing request opts into `parallel_tool_calls`: the swarm loops dispatch the
+ * independent calls of one turn concurrently and append their results in call-index order (`runToolCallBatch`).
+ */
 export function buildChatCompletionsPayload(
   config: RuntimeLlmProfileConfig,
   req: RuntimeLlmRequest,
@@ -90,7 +94,7 @@ export function buildChatCompletionsPayload(
     reasoning: { effort },
     ...(req.temperature !== undefined ? { temperature: req.temperature } : {}),
     ...(req.tools && req.tools.length > 0
-      ? { tools: req.tools, tool_choice: req.toolChoice ?? 'auto' }
+      ? { tools: req.tools, tool_choice: req.toolChoice ?? 'auto', parallel_tool_calls: true }
       : {}),
   }
 }
@@ -167,6 +171,8 @@ export function buildResponsesPayload(
     ...(req.maxOutputTokens !== undefined ? { max_output_tokens: req.maxOutputTokens } : {}),
     reasoning: { effort },
     ...(req.temperature !== undefined ? { temperature: req.temperature } : {}),
-    ...(tools.length > 0 ? { tools, tool_choice: req.toolChoice ?? 'auto' } : {}),
+    ...(tools.length > 0
+      ? { tools, tool_choice: req.toolChoice ?? 'auto', parallel_tool_calls: true }
+      : {}),
   }
 }

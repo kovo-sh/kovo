@@ -39,8 +39,8 @@ COMMON_FLAGS=(
 
 echo "docker-smoke: checking UID 10001 readability in $IMAGE..."
 if ! timeout 10 docker run "${COMMON_FLAGS[@]}" --entrypoint sh "$IMAGE" -c \
-  'test -r /opt/kovo-worker/package.json && test -r /opt/kovo-worker/bridge.ts && test -r /opt/kovo-rules && test -x /opt/kovo-rules'; then
-  fail "Image '$IMAGE' failed UID 10001 readability check for /opt/kovo-worker/{package.json,bridge.ts} or /opt/kovo-rules. Rebuild with: npm run worker:build"
+  'test -r /opt/kovo-worker/package.json && test -r /opt/kovo-worker/bridge.ts && test -r /opt/kovo-worker/shell-exec.ts'; then
+  fail "Image '$IMAGE' failed UID 10001 readability check for /opt/kovo-worker/{package.json,bridge.ts,shell-exec.ts}. Rebuild with: npm run worker:build"
 fi
 
 echo "docker-smoke: booting bridge.ts --session NDJSON handshake in $IMAGE..."

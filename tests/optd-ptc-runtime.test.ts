@@ -3,7 +3,7 @@
  *
  * Covers:
  *  1. `worker/ptc_client.ts` live Unix-socket round-trip (test-local RPC host stub) for `http` (both
- *     positional and object call forms), `batch`, `race`, `browser`, `oob`, `probe`, `analyze`,
+ *     positional and object call forms), `batch`, `race`, `browser`, `oob`, `probe`,
  *     `searchRun`, `repo`, `recordFact`, `queryCves`, and error propagation.
  *  2. `runPtcScript` from `worker/bridge.ts` executing async TS snippets against the stub host,
  *     returning structured JSON separately from `console.log` stdout, masking secrets, capping result
@@ -168,14 +168,13 @@ describe('worker/ptc_client.ts end-to-end against the host RPC socket', () => {
     await kovo.browser({ url: '/dashboard' })
     await kovo.oob({ action: 'mint' })
     await kovo.probe({ family: 'authz' })
-    await kovo.analyze({ tool: 'jwt-decode' })
     await kovo.searchRun({ query: 'tenant' })
     await kovo.repo({ action: 'list' })
     await kovo.recordFact({ key: 'role', value: 'member' })
     await kovo.queryCves({ package: 'express' })
 
     const seenOps = new Set(received.map(r => r.op))
-    for (const op of ['http', 'browser', 'oob', 'probe', 'analyze', 'searchRun', 'repo', 'recordFact', 'queryCves']) {
+    for (const op of ['http', 'browser', 'oob', 'probe', 'searchRun', 'repo', 'recordFact', 'queryCves']) {
       // kovo.race routes through http with mode: 'race'
       assert.equal(seenOps.has(op), true, `expected op ${op} to be dispatched`)
     }

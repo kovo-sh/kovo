@@ -315,8 +315,6 @@ test('runAgentScriptProof confirms multi-hop CompositeProofReceipt in 1 attempt 
       return {
         async stage() { throw new Error('unused') },
         async exec() { throw new Error('unused') },
-        async analyze() { throw new Error('unused') },
-        async sast() { throw new Error('unused') },
         async runScript() { throw new Error('unused') },
         async verifyStaticAst() { throw new Error('unused') },
         async verifyScript(_req: VerifyScriptRequest): Promise<VerifyScriptResult> {

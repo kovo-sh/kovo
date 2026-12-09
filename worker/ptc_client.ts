@@ -18,7 +18,6 @@ export interface KovoPtcClient {
   browser(args: Record<string, unknown>): Promise<unknown>
   oob(args: Record<string, unknown>): Promise<unknown>
   probe(args: Record<string, unknown>): Promise<unknown>
-  analyze(args: Record<string, unknown>): Promise<unknown>
   searchRun(args: Record<string, unknown>): Promise<unknown>
   search_run(args: Record<string, unknown>): Promise<unknown>
   repo(args: Record<string, unknown>): Promise<unknown>
@@ -187,7 +186,6 @@ export function createKovoClient(opts: PtcClientOptions = {}): KovoPtcClient {
     browser: args => rpc('browser', args),
     oob: args => rpc('oob', args),
     probe: args => rpc('probe', args),
-    analyze: args => rpc('analyze', args),
     searchRun,
     search_run: args => searchRun(args),
     repo,

@@ -768,7 +768,7 @@ describe('canonical /opt/kovo-examples contract', () => {
     assert.match(df, /COPY bin\/kovo-cli\.ts \/opt\/kovo-worker\/bin\/kovo-cli\.ts/)
     assert.match(df, /for mode in http prove board; do ln -sf \/usr\/local\/bin\/kovo-cli/)
     assert.match(df, /chmod 0444 \/opt\/kovo-examples\/\*\.json/)
-    assert.match(df, /COPY analyzers\.ts bridge\.ts shell-exec\.ts/)
+    assert.match(df, /COPY bridge\.ts shell-exec\.ts/)
     assert.ok(
       !/\/tmp\/[^\s]*kovo-(?:http|prove|board|cli)/.test(df),
       'CLIs must never be staged into /tmp',

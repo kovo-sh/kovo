@@ -12,7 +12,7 @@
  *    `sdkFiles`, and worker-emitted fields the host result schema strips).
  *
  * `worker/bridge.ts` must only `import type` from this module so the worker image (which copies
- * `analyzers.ts` + `bridge.ts` only) keeps booting under Node type stripping. Host ↔ protocol
+ * `bridge.ts` + `shell-exec.ts` only) keeps booting under Node type stripping. Host ↔ protocol
  * parity is asserted at compile time in `src/server/worker-backend.ts` and characterized by
  * `tests/golden-worker-protocol.test.ts`.
  */
@@ -37,33 +37,8 @@ export type AssertProtocolParity<T extends readonly true[]> = T
 // Shared enums
 // ---------------------------------------------------------------------------
 
-/** Offline analyzers runnable via the session `analyze` op (mirrors `worker/analyzers.ts`). */
-export type AnalyzerName =
-  | 'jwt-inspect'
-  | 'graphql-parse'
-  | 'openapi-parse'
-  | 'dns-takeover'
-  | 'secret-scan'
-  | 'tech-fingerprint'
-  | 'call-graph'
-
-export type SastEngine = 'opengrep' | 'ast-grep' | 'gitleaks' | 'trufflehog' | 'trivy-fs' | 'bandit'
-export type SastSeverity = 'critical' | 'high' | 'medium' | 'low' | 'info'
 export type AstEngine = 'opengrep' | 'ast-grep'
 export type ScriptRuntime = 'python' | 'node'
-
-/** Call-graph sink taxonomy (mirrors `worker/analyzers.ts`). */
-export type CallGraphSinkKind =
-  | 'api_route'
-  | 'server_action'
-  | 'webhook'
-  | 'db_query'
-  | 'outbound_fetch'
-  | 'redirect'
-  | 'postmessage_iframe'
-  | 'upload_storage'
-  | 'auth_config'
-  | 'other'
 
 // ---------------------------------------------------------------------------
 // Sandboxed command execution (one-shot job / session `exec`)
@@ -151,61 +126,6 @@ export interface ShellExecSpilledResult extends ShellExecResultBase {
 }
 
 export type ShellExecResult = ShellExecInlineResult | ShellExecSpilledResult
-
-// ---------------------------------------------------------------------------
-// Offline SAST
-// ---------------------------------------------------------------------------
-
-export interface SastFinding {
-  engine: SastEngine
-  ruleId: string
-  severity: SastSeverity
-  file: string
-  line: number
-  endLine?: number
-  message: string
-  maskedPreview: string
-  cwe?: string
-}
-
-export interface SastScanRequest {
-  repo: string
-  engines: SastEngine[]
-  paths?: string[]
-  ruleFilter?: string
-  timeoutMs?: number
-}
-
-/**
- * Per-engine outcome of an offline SAST run. `ran` = the real engine produced the findings; `fallback` = the real engine
- * was missing/failed and a builtin substitute produced them; `skipped` = nothing in scope; `failed` = no trustworthy result.
- */
-export type SastEngineOutcome =
-  | { status: 'ran'; findings: SastFinding[] }
-  | { status: 'fallback'; via: SastFallbackVia; reason: string; findings: SastFinding[] }
-  | { status: 'skipped'; reason: string }
-  | { status: 'failed'; reason: string }
-
-export type SastFallbackVia = 'builtin-secret' | 'offline-sca'
-
-/** Wire form of {@link SastEngineOutcome}: findings are hoisted into `SastScanResult.findings`, the status stays exact. */
-export type SastEngineStatus = { count: number; durationMs: number; toolVersion?: string } & (
-  | { status: 'ran' }
-  | { status: 'fallback'; via: SastFallbackVia; reason: string }
-  | { status: 'skipped'; reason: string }
-  | { status: 'failed'; reason: string }
-)
-
-export interface SastScanResult {
-  repo: string
-  enginesRun: SastEngine[]
-  engineStatus: Record<string, SastEngineStatus>
-  findings: SastFinding[]
-  totalFindings: number
-  truncated: boolean
-  evidencePath?: string
-  durationMs: number
-}
 
 // ---------------------------------------------------------------------------
 // Offline scripts
@@ -325,108 +245,6 @@ export interface AstVerifyResult {
 }
 
 // ---------------------------------------------------------------------------
-// Offline call-graph / interprocedural data-flow index
-// ---------------------------------------------------------------------------
-
-export interface CallGraphSinkPattern {
-  pattern: string
-  sinkKind: CallGraphSinkKind
-}
-
-export interface CallGraphRequest {
-  repo: string
-  paths?: string[]
-  maxDepth?: number
-  customGuardPatterns?: string[]
-  customSanitizerPatterns?: string[]
-  customSinkPatterns?: CallGraphSinkPattern[]
-  timeoutMs?: number
-}
-
-export type CallGraphNodeKind = 'entrypoint' | 'function' | 'middleware' | 'sink' | 'guard' | 'sanitizer'
-export type CallGraphChainRole = 'entrypoint' | 'intermediate' | 'guard' | 'sanitizer' | 'sink'
-export type CallGraphSeverity = 'critical' | 'high' | 'medium' | 'low'
-
-export interface CallGraphNode {
-  id: string
-  file: string
-  line: number
-  endLine?: number
-  symbol: string
-  kind: CallGraphNodeKind
-  httpMethod?: string
-  routePath?: string
-  sinkKind?: CallGraphSinkKind
-  guards: string[]
-  sanitizers: string[]
-  calls: string[]
-}
-
-export interface CallGraphEdge {
-  fromId: string
-  toId: string
-  file: string
-  line: number
-}
-
-export interface CallGraphChainHop {
-  file: string
-  line: number
-  symbol: string
-  role: CallGraphChainRole
-}
-
-/** Taint path fields the host result schema validates and keeps. */
-export interface HostCallGraphTaintPath {
-  entrypointId: string
-  entrypointSymbol: string
-  entrypointFile: string
-  entrypointLine: number
-  routeOrAction: string
-  httpMethod?: string
-  sinkId: string
-  sinkSymbol: string
-  sinkFile: string
-  sinkLine: number
-  sinkKind: CallGraphSinkKind
-  callChain: CallGraphChainHop[]
-  dominatingGuards: string[]
-  partialGuards: string[]
-  dominatingSanitizers: string[]
-  isUnguardedPath: boolean
-  authCheck: string
-  ownershipCheck: string
-  severity: CallGraphSeverity
-  maskedSnippet: string
-}
-
-/** Taint path as emitted by the worker (superset; the host strips the extra split flags). */
-export interface CallGraphTaintPath extends HostCallGraphTaintPath {
-  /** Missing authorization/tenant guard on an auth-sensitive route. */
-  isAuthUnguarded: boolean
-  /** Missing input sanitizer on an injection-capable sink. */
-  isInjectionUnsanitized: boolean
-  /** Data-layer sink lacks a tenant/org/user ownership predicate. */
-  missingTenantScope?: boolean
-}
-
-/** Host-validated call-graph result. */
-export interface HostCallGraphResult {
-  repo: string
-  filesScanned: number
-  nodes: CallGraphNode[]
-  edges: CallGraphEdge[]
-  taintPaths: HostCallGraphTaintPath[]
-  evidencePath?: string
-  durationMs: number
-}
-
-/** Call-graph result as emitted by the worker. */
-export interface CallGraphResult extends Omit<HostCallGraphResult, 'taintPaths'> {
-  taintPaths: CallGraphTaintPath[]
-}
-
-// ---------------------------------------------------------------------------
 // Message envelopes
 // ---------------------------------------------------------------------------
 
@@ -440,13 +258,10 @@ export type SessionMessage =
   | { id: string; op: 'stage'; name: string; content: string }
   | { id: string; op: 'exec'; command: string; outputs: string[]; timeoutMs?: number }
   | ({ id: string; op: 'shell_exec' } & ShellExecRequest)
-  | { id: string; op: 'analyze'; tool: AnalyzerName; args: Record<string, unknown> }
-  | ({ id: string; op: 'sast' } & SastScanRequest)
   | ({ id: string; op: 'script' } & OfflineScriptRequest)
   | ({ id: string; op: 'verify' } & VerifyScriptRequest)
   | ({ id: string; op: 'ptc' } & PtcExecRequest)
   | ({ id: string; op: 'ast_verify' } & AstVerifyRequest)
-  | ({ id: string; op: 'call_graph' } & CallGraphRequest)
   | { id: string; op: 'shutdown' }
 
 export type SessionOp = SessionMessage['op']

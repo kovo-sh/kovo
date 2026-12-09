@@ -40,11 +40,14 @@ import { assertNever } from './seam-contracts.ts'
 import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
 import {
   CODING_SWARM_TOOLS,
+  codingSwarmCallScheduling,
   dispatchCodingSwarmToolCall,
   renderSandboxResult,
+  runToolCallBatch,
   usageError,
   type CodingSwarmToolHandlers,
   type CodingSwarmToolOutput,
+  type ToolCallBatch,
 } from './tool-surface.ts'
 import { toolCallTranscriptMetadata } from './transcript-tool-calls.ts'
 import { runKovoBoardCommand } from './worker-activity.ts'
@@ -220,7 +223,7 @@ class CoordinatorSession {
       }
       await this.noteTurn(res)
       if (handoffRequested) {
-        for (const call of res.toolCalls) await this.executeToolCall(call)
+        await runToolCallBatch(res.toolCalls, this.toolBatch)
         if (this.finished) return { kind: 'finished' }
         return { kind: 'handoff', cause: 'proactive_context_share', note: await this.saveNote(res) }
       }
@@ -232,10 +235,8 @@ class CoordinatorSession {
           { narrationNotice: true },
         )
       }
-      for (const call of res.toolCalls) {
-        await this.executeToolCall(call)
-        if (this.finished) return { kind: 'finished' }
-      }
+      await runToolCallBatch(res.toolCalls, this.toolBatch)
+      if (this.finished) return { kind: 'finished' }
       const promptTokens = res.usage.inputTokens
       if (promptTokens >= o.contextWindow * COORDINATOR_HANDOFF_CONTEXT_RATIO) {
         o.counter('coordinator.handoff.proactive_requested')
@@ -327,12 +328,22 @@ class CoordinatorSession {
     ].join('\n')
   }
 
-  private async executeToolCall(call: SwarmLlmToolCall): Promise<void> {
-    const name = call.function.name
-    this.o.counter(`coordinator.tool.${name}`)
-    const out = await this.dispatch(call)
-    const content = await this.shapeOutput(`${out}\n${this.footer()}`)
-    await this.append({ role: 'tool', tool_call_id: call.id, content }, undefined, name)
+  /**
+   * Independent `bash` calls of a turn dispatch concurrently; every Coordinator control tool is an ordered barrier
+   * (`finish_scan` stops the batch). The footer, spill and append run in call-index order.
+   */
+  private readonly toolBatch: ToolCallBatch<string> = {
+    schedule: call => (call.function.name === 'bash' ? codingSwarmCallScheduling(call) : 'ordered'),
+    execute: call => {
+      this.o.counter(`coordinator.tool.${call.function.name}`)
+      return this.dispatch(call)
+    },
+    commit: async (call, out) => {
+      const content = await this.shapeOutput(`${out}\n${this.footer()}`)
+      const msg = { role: 'tool', tool_call_id: call.id, content } as const
+      await this.append(msg, undefined, call.function.name)
+    },
+    stopped: () => this.finished,
   }
 
   private async dispatch(call: SwarmLlmToolCall): Promise<string> {

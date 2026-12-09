@@ -11,8 +11,6 @@ import {
 } from '../scripts/check-strict-scope.ts'
 import { diffResponse as hostDiffResponse } from '../src/server/core/text/response-diff.ts'
 import { RESPONSE_DIFF_MAX_TOKENS } from '../src/server/run-safety-budgets.ts'
-import * as workerAnalyzers from '../worker/analyzers.ts'
-import * as workerInspectors from '../worker/analyzers/inspectors.ts'
 
 function withFixtureRepo(fn: (dir: string) => void): void {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-strict-scope-'))
@@ -127,12 +125,6 @@ describe('strict scope down-only ratchet', () => {
 })
 
 describe('host response-diff is the single control-vs-variant diff primitive', () => {
-  test('the worker image does not regrow a diff-response analyzer copy', () => {
-    assert.equal('diffResponse' in workerAnalyzers, false)
-    assert.equal('diffResponse' in workerInspectors, false)
-    assert.equal(Object.hasOwn(workerAnalyzers.ANALYZERS, 'diff-response'), false)
-  })
-
   const cases: Array<
     [string, Parameters<typeof hostDiffResponse>[0], Parameters<typeof hostDiffResponse>[1]]
   > = [

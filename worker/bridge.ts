@@ -1,52 +1,35 @@
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, extname, join, posix as posixPath, relative } from 'node:path'
+import { dirname, extname, join, posix as posixPath } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { Bash, defineCommand, InMemoryFs, MountableFs, OverlayFs, type Command } from 'just-bash'
-import { buildCallGraphFromFiles, runAnalyzer } from './analyzers.ts'
 import { createShellExecRunner } from './shell-exec.ts'
 import type {
   AstVerifyRequest,
   AstVerifyResult,
-  CallGraphRequest,
-  CallGraphResult,
   OfflineScriptRequest,
   OfflineScriptResult,
   OneShotInput,
   PtcExecRequest,
   PtcExecResult,
-  SastEngine,
-  SastEngineOutcome,
-  SastEngineStatus,
-  SastFinding,
-  SastScanRequest,
-  SastScanResult,
-  SastSeverity,
   SessionMessage,
   VerifyScriptRequest,
   VerifyScriptResult,
 } from './protocol.ts'
 
 // Worker <-> host wire types live in `./protocol.ts` (type-only import: the worker image copies
-// `analyzers.ts` + `bridge.ts` only, and type imports are erased under Node type stripping).
+// `bridge.ts` + `shell-exec.ts` only, and type imports are erased under Node type stripping).
 export type {
   AstVerifyRequest,
   AstVerifyResult,
-  CallGraphRequest,
-  CallGraphResult,
   OfflineScriptRequest,
   OfflineScriptResult,
   PtcExecRequest,
   PtcExecResult,
-  SastEngine,
-  SastFinding,
-  SastScanRequest,
-  SastScanResult,
-  SastSeverity,
   ShellExecRequest,
   ShellExecResult,
   VerifyScriptRequest,
@@ -57,7 +40,6 @@ const maxInputBytes = 16 * 1024 * 1024
 const maxOutputBytes = 256 * 1024
 const maxFileBytes = 2 * 1024 * 1024
 const maxScratchBytes = 16 * 1024 * 1024
-const maxSastFindingsReturned = 400
 const maxScriptCodeBytes = 256 * 1024
 const maxToolCaptureBytes = 8 * 1024 * 1024
 // Chunked IPC: an NDJSON response above this size is written to the container tmpfs and the
@@ -70,17 +52,8 @@ const cleanPath = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}(?:\/[a-zA-Z0-9][a-zA-Z0-9_.-
 const cleanOutputName = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/
 const cleanRepoName = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}(?:\/[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}){0,3}$/
 const REPOS_ROOT = '/repos'
-const RULES_ROOT = '/opt/kovo-rules'
 const VENV_BIN = '/opt/kovo-venv/bin'
 const EVIDENCE_SYMLINK_TARGET = '/tmp/kovo-evidence'
-
-const SEVERITY_RANK: Record<SastSeverity, number> = {
-  critical: 0,
-  high: 1,
-  medium: 2,
-  low: 3,
-  info: 4,
-}
 
 // ============================================================================
 // Secret Masking (Non-Negotiable: NEVER leak raw secrets in NDJSON or evidence)
@@ -171,25 +144,6 @@ function validateRelativeSubpath(rel: string): string {
   return segments.join('/')
 }
 
-function resolveRepoSubpaths(repoRoot: string, paths?: string[]): string[] {
-  if (!paths || paths.length === 0) return [repoRoot]
-  const resolved: string[] = []
-  for (const raw of paths.slice(0, 32)) {
-    const clean = validateRelativeSubpath(raw)
-    const full = join(repoRoot, clean)
-    if (!existsSync(full)) continue
-    const lst = lstatSync(full)
-    if (lst.isSymbolicLink()) throw new Error(`Symlink target rejected: ${raw}`)
-    const real = realpathSync(full)
-    if (real !== repoRoot && !real.startsWith(repoRoot + '/')) {
-      throw new Error(`Path escapes repository boundary: ${raw}`)
-    }
-    resolved.push(real)
-  }
-  if (resolved.length === 0) throw new Error('None of the requested paths exist inside the repository.')
-  return resolved
-}
-
 function resolveRepoFile(repoRoot: string, relFile: string): string {
   const clean = validateRelativeSubpath(relFile)
   const full = join(repoRoot, clean)
@@ -203,16 +157,6 @@ function resolveRepoFile(repoRoot: string, relFile: string): string {
     throw new Error(`File escapes repository boundary: ${clean}`)
   }
   return real
-}
-
-function toRepoRelative(repoRoot: string, absOrRel: string): string {
-  if (!absOrRel) return ''
-  if (absOrRel.startsWith(repoRoot + '/')) return absOrRel.slice(repoRoot.length + 1)
-  if (absOrRel.startsWith('/')) {
-    const rel = relative(repoRoot, absOrRel)
-    return rel.startsWith('..') ? absOrRel : rel
-  }
-  return absOrRel.replace(/^\.\//, '')
 }
 
 // ============================================================================
@@ -429,819 +373,6 @@ export function createAstGrepCommands(options: AstGrepCommandOptions = {}): Comm
     const stderr = res.timedOut ? `${res.stderr}${name}: timed out after ${timeoutMs}ms\n` : res.stderr
     return { stdout: res.stdout, stderr, exitCode: res.exitCode }
   }))
-}
-
-// ============================================================================
-// File Walker (for Python presence, fallback secret scan, offline SCA)
-// ============================================================================
-
-const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', '.next', '.venv', 'venv', '__pycache__', 'vendor', 'target'])
-
-function walkFiles(roots: string[], maxFiles = 2000): string[] {
-  const results: string[] = []
-  const stack = [...roots]
-  while (stack.length > 0 && results.length < maxFiles) {
-    const cur = stack.pop()!
-    let lst
-    try {
-      lst = lstatSync(cur)
-    } catch {
-      continue
-    }
-    if (lst.isSymbolicLink()) continue
-    if (lst.isFile()) {
-      results.push(cur)
-      continue
-    }
-    if (!lst.isDirectory()) continue
-    let entries: string[]
-    try {
-      entries = readdirSync(cur)
-    } catch {
-      continue
-    }
-    for (const entry of entries) {
-      if (SKIP_DIRS.has(entry)) continue
-      stack.push(join(cur, entry))
-    }
-  }
-  return results
-}
-
-function normalizeSeverity(raw?: string): SastSeverity {
-  const v = String(raw ?? '').toLowerCase()
-  if (v === 'critical') return 'critical'
-  if (v === 'error' || v === 'high') return 'high'
-  if (v === 'warning' || v === 'warn' || v === 'medium') return 'medium'
-  if (v === 'low') return 'low'
-  return 'info'
-}
-
-function extractCwe(meta: unknown): string | undefined {
-  if (!meta) return undefined
-  if (typeof meta === 'string') {
-    const m = meta.match(/CWE-\d+/i)
-    return m ? m[0].toUpperCase() : undefined
-  }
-  if (typeof meta === 'number') return `CWE-${meta}`
-  if (Array.isArray(meta)) {
-    for (const item of meta) {
-      const found = extractCwe(item)
-      if (found) return found
-    }
-  }
-  if (typeof meta === 'object') {
-    const obj = meta as Record<string, unknown>
-    return extractCwe(obj.cwe ?? obj.id)
-  }
-  return undefined
-}
-
-// ============================================================================
-// Offline Semver Comparison + Built-in SCA & Fallback Secret Detectors
-// ============================================================================
-
-function parseSemver(raw: string): [number, number, number] | null {
-  const cleaned = raw.trim().replace(/^[~^=v<> ]+/, '')
-  const m = cleaned.match(/^(\d+)\.(\d+)(?:\.(\d+))?/)
-  if (!m) return null
-  return [Number(m[1]), Number(m[2]), Number(m[3] ?? '0')]
-}
-
-function cmpSemver(a: [number, number, number], b: [number, number, number]): number {
-  if (a[0] !== b[0]) return a[0] - b[0]
-  if (a[1] !== b[1]) return a[1] - b[1]
-  return a[2] - b[2]
-}
-
-interface ScaAdvisory {
-  id: string
-  ecosystem: 'npm' | 'pypi' | 'go' | 'java' | 'rubygems'
-  package: string
-  affectedRanges: Array<{ min: string; maxExclusive: string }>
-  severity: SastSeverity
-  cwe?: string
-  message: string
-}
-
-function versionAffected(version: string, ranges: Array<{ min: string; maxExclusive: string }>): boolean {
-  const parsed = parseSemver(version)
-  if (!parsed) return false
-  for (const r of ranges) {
-    const lo = parseSemver(r.min)
-    const hi = parseSemver(r.maxExclusive)
-    if (lo && hi && cmpSemver(parsed, lo) >= 0 && cmpSemver(parsed, hi) < 0) return true
-  }
-  return false
-}
-
-type OfflineScaRun = { kind: 'ran'; findings: SastFinding[] } | { kind: 'unavailable'; reason: string }
-
-function runOfflineSca(repoRoot: string, targets: string[]): OfflineScaRun {
-  const advisoryPath = join(RULES_ROOT, 'sca-advisories.json')
-  if (!existsSync(advisoryPath)) return { kind: 'unavailable', reason: `Missing ${advisoryPath}` }
-  let advisories: ScaAdvisory[] = []
-  try {
-    const raw = JSON.parse(readFileSync(advisoryPath, 'utf8')) as { advisories?: ScaAdvisory[] }
-    advisories = raw.advisories ?? []
-  } catch (err) {
-    return { kind: 'unavailable', reason: `Unreadable ${advisoryPath}: ${err instanceof Error ? err.message : 'parse error'}` }
-  }
-  const findings: SastFinding[] = []
-  const files = walkFiles(targets, 1500)
-  for (const file of files) {
-    const base = (file.split('/').pop() ?? '').toLowerCase()
-    if (!['package.json', 'package-lock.json', 'requirements.txt', 'pyproject.toml', 'pipfile', 'go.mod', 'pom.xml', 'build.gradle', 'build.gradle.kts', 'gemfile', 'gemfile.lock'].includes(base.toLowerCase())) continue
-    let text = ''
-    try {
-      const st = lstatSync(file)
-      if (st.size > 1024 * 1024) continue
-      text = readFileSync(file, 'utf8')
-    } catch {
-      continue
-    }
-    const rel = toRepoRelative(repoRoot, file)
-    const lines = text.split('\n')
-    const findLine = (needle: string) => {
-      const idx = lines.findIndex(l => l.includes(needle))
-      return idx >= 0 ? idx + 1 : 1
-    }
-
-    if (base === 'package.json') {
-      try {
-        const pkg = JSON.parse(text) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> }
-        const deps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) }
-        for (const [name, ver] of Object.entries(deps)) {
-          for (const adv of advisories) {
-            if (adv.ecosystem !== 'npm' || adv.package !== name) continue
-            if (versionAffected(ver, adv.affectedRanges)) {
-              findings.push({
-                engine: 'trivy-fs',
-                ruleId: adv.id,
-                severity: adv.severity,
-                file: rel,
-                line: findLine(`"${name}"`),
-                message: `${adv.message} (detected ${name}@${ver})`,
-                maskedPreview: `${name}: ${ver}`,
-                cwe: adv.cwe,
-              })
-            }
-          }
-        }
-      } catch { /* ignore malformed json */ }
-    } else if (base === 'package-lock.json') {
-      try {
-        const lock = JSON.parse(text) as { packages?: Record<string, { version?: string }> }
-        for (const [pkgPath, entry] of Object.entries(lock.packages ?? {})) {
-          const name = pkgPath.replace(/^.*node_modules\//, '')
-          const ver = entry?.version
-          if (!name || !ver) continue
-          for (const adv of advisories) {
-            if (adv.ecosystem !== 'npm' || adv.package !== name) continue
-            if (versionAffected(ver, adv.affectedRanges)) {
-              findings.push({
-                engine: 'trivy-fs',
-                ruleId: adv.id,
-                severity: adv.severity,
-                file: rel,
-                line: findLine(`"node_modules/${name}"`),
-                message: `${adv.message} (locked ${name}@${ver})`,
-                maskedPreview: `${name}@${ver}`,
-                cwe: adv.cwe,
-              })
-            }
-          }
-        }
-      } catch { /* ignore */ }
-    } else if (base === 'requirements.txt') {
-      lines.forEach((line, idx) => {
-        const m = line.trim().match(/^([A-Za-z0-9_.-]+)\s*==\s*([0-9][0-9A-Za-z._-]*)/)
-        if (!m) return
-        const name = m[1].toLowerCase()
-        const ver = m[2]
-        for (const adv of advisories) {
-          if (adv.ecosystem !== 'pypi' || adv.package.toLowerCase() !== name) continue
-          if (versionAffected(ver, adv.affectedRanges)) {
-            findings.push({
-              engine: 'trivy-fs',
-              ruleId: adv.id,
-              severity: adv.severity,
-              file: rel,
-              line: idx + 1,
-              message: `${adv.message} (pinned ${name}==${ver})`,
-              maskedPreview: `${name}==${ver}`,
-              cwe: adv.cwe,
-            })
-          }
-        }
-      })
-    } else if (base === 'go.mod') {
-      lines.forEach((line, idx) => {
-        const m = line.trim().match(/^(?:require\s+)?([A-Za-z0-9./_-]+)\s+v([0-9][0-9A-Za-z._-]*)/)
-        if (!m) return
-        const name = m[1]
-        const ver = m[2]
-        for (const adv of advisories) {
-          if (adv.ecosystem !== 'go' || adv.package !== name) continue
-          if (versionAffected(ver, adv.affectedRanges)) {
-            findings.push({
-              engine: 'trivy-fs',
-              ruleId: adv.id,
-              severity: adv.severity,
-              file: rel,
-              line: idx + 1,
-              message: `${adv.message} (go.mod ${name} v${ver})`,
-              maskedPreview: `${name} v${ver}`,
-              cwe: adv.cwe,
-            })
-          }
-        }
-      })
-    } else if (base === 'pyproject.toml' || base === 'pipfile') {
-      lines.forEach((line, idx) => {
-        for (const m of line.matchAll(/([A-Za-z0-9_.-]+)\s*(?:==|>=|~=|\^)\s*["']?([0-9][0-9A-Za-z._-]*)/g)) {
-          const name = m[1].toLowerCase()
-          const ver = m[2]
-          for (const adv of advisories) {
-            if (adv.ecosystem !== 'pypi' || adv.package.toLowerCase() !== name) continue
-            if (versionAffected(ver, adv.affectedRanges)) {
-              findings.push({
-                engine: 'trivy-fs', ruleId: adv.id, severity: adv.severity, file: rel, line: idx + 1,
-                message: `${adv.message} (declared ${name}==${ver})`,
-                maskedPreview: `${name}==${ver}`, cwe: adv.cwe,
-              })
-            }
-          }
-        }
-      })
-    } else if (base === 'pom.xml') {
-      const artifactIds = [...text.matchAll(/<artifactId>\s*([A-Za-z0-9_.-]+)\s*<\/artifactId>/g)]
-      const versions = [...text.matchAll(/<version>\s*([0-9][0-9A-Za-z._-]*)\s*<\/version>/g)]
-      artifactIds.forEach((artifact, i) => {
-        const name = artifact[1].toLowerCase()
-        const ver = versions[i]?.[1]
-        if (!ver) return
-        for (const adv of advisories) {
-          if (adv.ecosystem !== 'java' || adv.package.toLowerCase() !== name) continue
-          if (versionAffected(ver, adv.affectedRanges)) {
-            findings.push({
-              engine: 'trivy-fs', ruleId: adv.id, severity: adv.severity, file: rel,
-              line: findLine(`<artifactId>${artifact[1]}</artifactId>`),
-              message: `${adv.message} (pom ${name}:${ver})`,
-              maskedPreview: `${name}:${ver}`, cwe: adv.cwe,
-            })
-          }
-        }
-      })
-    } else if (base === 'build.gradle' || base === 'build.gradle.kts') {
-      lines.forEach((line, idx) => {
-        for (const m of line.matchAll(/["']([a-zA-Z0-9_.-]+):([a-zA-Z0-9_.-]+):([0-9][0-9A-Za-z._-]*)["']/g)) {
-          const name = m[2].toLowerCase()
-          const ver = m[3]
-          for (const adv of advisories) {
-            if (adv.ecosystem !== 'java' || adv.package.toLowerCase() !== name) continue
-            if (versionAffected(ver, adv.affectedRanges)) {
-              findings.push({
-                engine: 'trivy-fs', ruleId: adv.id, severity: adv.severity, file: rel, line: idx + 1,
-                message: `${adv.message} (gradle ${name}:${ver})`,
-                maskedPreview: `${name}:${ver}`, cwe: adv.cwe,
-              })
-            }
-          }
-        }
-      })
-    } else if (base === 'gemfile' || base === 'gemfile.lock') {
-      lines.forEach((line, idx) => {
-        const m = line.match(/^\s*gem\s+["']([A-Za-z0-9_.-]+)["']\s*,?\s*["']?([0-9][0-9A-Za-z._-]*)?/)
-          ?? line.match(/^\s{4}([A-Za-z0-9_.-]+) \(([0-9][0-9A-Za-z._-]*)\)/)
-        if (!m || !m[2]) return
-        const name = m[1].toLowerCase()
-        const ver = m[2]
-        for (const adv of advisories) {
-          if (adv.ecosystem !== 'rubygems' || adv.package.toLowerCase() !== name) continue
-          if (versionAffected(ver, adv.affectedRanges)) {
-            findings.push({
-              engine: 'trivy-fs', ruleId: adv.id, severity: adv.severity, file: rel, line: idx + 1,
-              message: `${adv.message} (bundler ${name} ${ver})`,
-              maskedPreview: `${name} ${ver}`, cwe: adv.cwe,
-            })
-          }
-        }
-      })
-    }
-  }
-  return { kind: 'ran', findings }
-}
-
-const FALLBACK_SECRET_RULES: Array<{ ruleId: string; severity: SastSeverity; cwe: string; message: string; regex: RegExp }> = [
-  { ruleId: 'kovo.secret.aws-access-key', severity: 'critical', cwe: 'CWE-798', message: 'Hardcoded AWS access key ID detected.', regex: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },
-  { ruleId: 'kovo.secret.github-token', severity: 'critical', cwe: 'CWE-798', message: 'Hardcoded GitHub personal access token detected.', regex: /\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g },
-  { ruleId: 'kovo.secret.stripe-key', severity: 'critical', cwe: 'CWE-798', message: 'Hardcoded Stripe live secret key detected.', regex: /\b(?:sk|rk)_live_[0-9a-zA-Z]{16,}\b/g },
-  { ruleId: 'kovo.secret.private-key', severity: 'critical', cwe: 'CWE-798', message: 'Private cryptographic key material committed to repository.', regex: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/g },
-  { ruleId: 'kovo.secret.openai-anthropic', severity: 'high', cwe: 'CWE-798', message: 'Hardcoded LLM API key detected.', regex: /\bsk-(?:proj-|ant-)[A-Za-z0-9_-]{20,}\b/g },
-  { ruleId: 'kovo.secret.google-api-key', severity: 'medium', cwe: 'CWE-798', message: 'Hardcoded Google API key detected.', regex: /\bAIza[0-9A-Za-z_-]{35}\b/g },
-  { ruleId: 'kovo.secret.slack-webhook', severity: 'high', cwe: 'CWE-798', message: 'Hardcoded Slack webhook URL detected.', regex: /https:\/\/hooks\.slack\.com\/services\/[A-Za-z0-9/]+/g },
-  { ruleId: 'kovo.secret.generic-assignment', severity: 'high', cwe: 'CWE-798', message: 'Hardcoded secret or credential literal detected.', regex: /\b(?:SERVICE_ROLE_KEY|SUPABASE_SERVICE_ROLE|JWT_SECRET|NEXTAUTH_SECRET|DATABASE_URL|POSTGRES_URL|STRIPE_SECRET|WEBHOOK_SECRET)\s*[:=]\s*["'`][^"'`\r\n]{8,160}["'`]/gi },
-]
-
-function runBuiltinSecretScan(repoRoot: string, targets: string[], engine: 'gitleaks' | 'trufflehog'): SastFinding[] {
-  const findings: SastFinding[] = []
-  const files = walkFiles(targets, 1500)
-  for (const file of files) {
-    let text = ''
-    try {
-      const st = lstatSync(file)
-      if (st.size > 512 * 1024) continue
-      const buf = readFileSync(file)
-      if (buf.subarray(0, 512).includes(0)) continue // skip binary
-      text = buf.toString('utf8')
-    } catch {
-      continue
-    }
-    const rel = toRepoRelative(repoRoot, file)
-    const lines = text.split('\n')
-    for (let i = 0; i < lines.length; i += 1) {
-      const line = lines[i]
-      for (const rule of FALLBACK_SECRET_RULES) {
-        rule.regex.lastIndex = 0
-        const match = rule.regex.exec(line)
-        if (!match) continue
-        findings.push({
-          engine,
-          ruleId: rule.ruleId,
-          severity: rule.severity,
-          file: rel,
-          line: i + 1,
-          message: rule.message,
-          maskedPreview: secretMask(match[0].slice(0, 200)),
-          cwe: rule.cwe,
-        })
-        if (findings.length >= 200) return findings
-      }
-    }
-  }
-  return findings
-}
-
-// ============================================================================
-// Engine Runners for op: 'sast'
-// ============================================================================
-
-async function runOpengrepEngine(repoRoot: string, targets: string[], timeoutMs: number): Promise<SastEngineOutcome> {
-  const configDir = join(RULES_ROOT, 'opengrep')
-  if (!existsSync(configDir)) return { status: 'failed', reason: 'Missing /opt/kovo-rules/opengrep' }
-  const interfileArgs = [
-    'scan', '--config', configDir, '--enable-interfile', '--interfile-depth=3', '--interfile-timeout=30',
-    '--max-memory=1024', '--json', '--no-git-ignore', '--quiet', ...targets,
-  ]
-  let res = await execTool('opengrep', interfileArgs, { cwd: repoRoot, timeoutMs })
-  if (!res.stdout.trim() && res.exitCode !== 0) {
-    // Fallback retry without --enable-interfile for huge/edge repositories
-    res = await execTool('opengrep', [
-      'scan', '--config', configDir, '--max-memory=1024', '--json', '--no-git-ignore', '--quiet', ...targets,
-    ], { cwd: repoRoot, timeoutMs })
-  }
-  if (!res.stdout.trim()) {
-    return res.exitCode === 0
-      ? { status: 'ran', findings: [] }
-      : { status: 'failed', reason: res.stderr.trim().slice(0, 200) || `exit ${res.exitCode}` }
-  }
-  try {
-    const parsed = JSON.parse(res.stdout) as {
-      errors?: Array<{ level?: string; message?: string }>
-      results?: Array<{
-        check_id?: string
-        path?: string
-        start?: { line?: number }
-        end?: { line?: number }
-        extra?: { severity?: string; message?: string; lines?: string; metadata?: Record<string, unknown> }
-      }>
-    }
-    const findings: SastFinding[] = (parsed.results ?? []).map(r => {
-      const ruleId = String(r.check_id ?? 'opengrep.rule').replace(/^opt\.kovo-rules\.opengrep\./, '')
-      const cwe = extractCwe(r.extra?.metadata)
-      return {
-        engine: 'opengrep',
-        ruleId,
-        severity: normalizeSeverity(r.extra?.severity),
-        file: toRepoRelative(repoRoot, r.path ?? ''),
-        line: Number(r.start?.line ?? 1),
-        endLine: r.end?.line ? Number(r.end.line) : undefined,
-        message: secretMask(String(r.extra?.message ?? 'Opengrep finding')).slice(0, 400),
-        maskedPreview: secretMask(String(r.extra?.lines ?? '').trim()).slice(0, 240),
-        cwe,
-      }
-    })
-    const fatalErr = (parsed.errors ?? []).find(e => e.level === 'error')
-    if (fatalErr && findings.length === 0) {
-      return { status: 'failed', reason: String(fatalErr.message ?? 'opengrep error').slice(0, 240) }
-    }
-    return { status: 'ran', findings }
-  } catch (err) {
-    return { status: 'failed', reason: `Failed to parse opengrep JSON: ${err instanceof Error ? err.message : 'parse error'}` }
-  }
-}
-
-async function runAstGrepEngine(repoRoot: string, targets: string[], timeoutMs: number): Promise<SastEngineOutcome> {
-  const configFile = join(RULES_ROOT, 'ast-grep', 'sgconfig.yml')
-  if (!existsSync(configFile)) return { status: 'failed', reason: 'Missing /opt/kovo-rules/ast-grep/sgconfig.yml' }
-  const res = await execTool('ast-grep', [
-    'scan', '--config', configFile, '--include-metadata', '--json=compact', ...targets,
-  ], { cwd: repoRoot, timeoutMs })
-  const raw = res.stdout.trim()
-  if (!raw) {
-    return res.exitCode === 0 || res.exitCode === 1
-      ? { status: 'ran', findings: [] }
-      : { status: 'failed', reason: res.stderr.trim().slice(0, 200) || `ast-grep exit ${res.exitCode}` }
-  }
-  try {
-    const parsed = JSON.parse(raw) as Array<{
-      ruleId?: string
-      severity?: string
-      message?: string
-      file?: string
-      text?: string
-      metadata?: Record<string, unknown>
-      range?: { start?: { line?: number }; end?: { line?: number } }
-    }>
-    const findings: SastFinding[] = (Array.isArray(parsed) ? parsed : []).map(m => ({
-      engine: 'ast-grep',
-      ruleId: String(m.ruleId ?? 'ast-grep.rule'),
-      severity: normalizeSeverity(m.severity),
-      file: toRepoRelative(repoRoot, m.file ?? ''),
-      line: Number(m.range?.start?.line ?? 0) + 1,
-      endLine: m.range?.end?.line !== undefined ? Number(m.range.end.line) + 1 : undefined,
-      message: secretMask(String(m.message ?? 'ast-grep structural match')).slice(0, 400),
-      maskedPreview: secretMask(String(m.text ?? '').trim().replace(/\s+/g, ' ')).slice(0, 240),
-      cwe: extractCwe(m.metadata),
-    }))
-    return { status: 'ran', findings }
-  } catch (err) {
-    return { status: 'failed', reason: `Failed to parse ast-grep JSON: ${err instanceof Error ? err.message : 'parse error'}` }
-  }
-}
-
-async function runGitleaksEngine(repoRoot: string, targets: string[], timeoutMs: number): Promise<SastEngineOutcome> {
-  const findings: SastFinding[] = []
-  let binaryOk = true
-  let note: string | undefined
-  for (const target of targets) {
-    const reportPath = join(tmpdir(), `kovo-gitleaks-${randomUUID()}.json`)
-    try {
-      const res = await execTool('gitleaks', [
-        'dir', '--no-banner', '--redact=100', '--exit-code', '0',
-        '--report-format', 'json', '--report-path', reportPath, target,
-      ], { cwd: repoRoot, timeoutMs })
-      if (res.exitCode !== 0) {
-        binaryOk = false
-        note = res.stderr.trim().slice(0, 200) || `gitleaks exit ${res.exitCode}`
-        break
-      }
-      if (existsSync(reportPath)) {
-        const raw = await readFile(reportPath, 'utf8')
-        const items = JSON.parse(raw || '[]') as Array<{
-          RuleID?: string
-          Description?: string
-          File?: string
-          StartLine?: number
-          EndLine?: number
-          Match?: string
-          Secret?: string
-        }>
-        for (const item of Array.isArray(items) ? items : []) {
-          const rawPreview = (item.Match || (item.Secret ? maskSecretValue(item.Secret) : '[masked]')).replace(/REDACTED/g, '[masked]')
-          const masked = secretMask(String(rawPreview))
-          const maskedPreview = (masked.includes('masked') ? masked : maskSecretValue(masked)).slice(0, 200)
-          findings.push({
-            engine: 'gitleaks',
-            ruleId: String(item.RuleID ?? 'gitleaks.secret'),
-            severity: 'high',
-            file: toRepoRelative(repoRoot, item.File ?? ''),
-            line: Number(item.StartLine ?? 1),
-            endLine: item.EndLine ? Number(item.EndLine) : undefined,
-            message: secretMask(String(item.Description ?? 'Hardcoded secret detected by gitleaks')).slice(0, 300),
-            maskedPreview,
-            cwe: 'CWE-798',
-          })
-        }
-      }
-    } catch (err) {
-      binaryOk = false
-      note = err instanceof Error ? err.message : 'gitleaks error'
-      break
-    } finally {
-      await unlink(reportPath).catch(() => undefined)
-    }
-  }
-  if (!binaryOk) {
-    const fallback = runBuiltinSecretScan(repoRoot, targets, 'gitleaks')
-    return { status: 'fallback', via: 'builtin-secret', reason: note ?? 'gitleaks unavailable', findings: fallback }
-  }
-  return { status: 'ran', findings }
-}
-
-async function runTrufflehogEngine(repoRoot: string, targets: string[], timeoutMs: number): Promise<SastEngineOutcome> {
-  const res = await execTool('trufflehog', [
-    'filesystem', '--no-verification', '--no-update', '--json', ...targets,
-  ], { cwd: repoRoot, timeoutMs })
-  if (res.exitCode !== 0 && !res.stdout.trim()) {
-    const fallback = runBuiltinSecretScan(repoRoot, targets, 'trufflehog')
-    const reason = res.stderr.trim().slice(0, 120) || `trufflehog exit ${res.exitCode}`
-    return { status: 'fallback', via: 'builtin-secret', reason, findings: fallback }
-  }
-  const findings: SastFinding[] = []
-  for (const line of res.stdout.split('\n')) {
-    const trimmed = line.trim()
-    if (!trimmed.startsWith('{')) continue
-    try {
-      const obj = JSON.parse(trimmed) as {
-        DetectorName?: string
-        Raw?: string
-        RawV2?: string
-        Redacted?: string
-        SourceMetadata?: { Data?: { Filesystem?: { file?: string; line?: number } } }
-      }
-      const fsMeta = obj.SourceMetadata?.Data?.Filesystem
-      if (!obj.DetectorName || !fsMeta) continue
-      const previewSource = obj.Raw || obj.RawV2 || obj.Redacted || ''
-      findings.push({
-        engine: 'trufflehog',
-        ruleId: `trufflehog.${obj.DetectorName}`,
-        severity: 'high',
-        file: toRepoRelative(repoRoot, fsMeta.file ?? ''),
-        line: Number(fsMeta.line ?? 1),
-        message: `Potential ${obj.DetectorName} credential detected (unverified offline scan).`,
-        maskedPreview: maskSecretValue(previewSource),
-        cwe: 'CWE-798',
-      })
-    } catch { /* skip log lines */ }
-  }
-  return { status: 'ran', findings }
-}
-
-async function runTrivyFsEngine(repoRoot: string, targets: string[], timeoutMs: number): Promise<SastEngineOutcome> {
-  const findings: SastFinding[] = []
-  let trivyOk = true
-  let note: string | undefined
-  const cacheDir = process.env.TRIVY_CACHE_DIR || '/opt/trivy-cache'
-  for (const target of targets) {
-    const res = await execTool('trivy', [
-      'fs', '--scanners', 'vuln,misconfig', '--offline-scan',
-      '--skip-check-update', '--skip-db-update', '--skip-java-db-update',
-      '--cache-dir', cacheDir, '--format', 'json', '--quiet', target,
-    ], { cwd: repoRoot, timeoutMs })
-    if (res.exitCode !== 0 && !res.stdout.trim()) {
-      trivyOk = false
-      note = res.stderr.trim().slice(0, 200) || `trivy exit ${res.exitCode}`
-      continue
-    }
-    try {
-      const parsed = JSON.parse(res.stdout || '{}') as {
-        Results?: Array<{
-          Target?: string
-          Misconfigurations?: Array<{
-            ID?: string
-            Title?: string
-            Description?: string
-            Severity?: string
-            CauseMetadata?: { StartLine?: number; EndLine?: number }
-          }>
-          Vulnerabilities?: Array<{
-            VulnerabilityID?: string
-            PkgName?: string
-            InstalledVersion?: string
-            FixedVersion?: string
-            Title?: string
-            Description?: string
-            Severity?: string
-            CweIDs?: string[]
-          }>
-        }>
-      }
-      for (const result of parsed.Results ?? []) {
-        const relTarget = toRepoRelative(repoRoot, result.Target ?? '')
-        for (const mis of result.Misconfigurations ?? []) {
-          findings.push({
-            engine: 'trivy-fs',
-            ruleId: String(mis.ID ?? 'trivy.misconfig'),
-            severity: normalizeSeverity(mis.Severity),
-            file: relTarget,
-            line: Number(mis.CauseMetadata?.StartLine ?? 1),
-            endLine: mis.CauseMetadata?.EndLine ? Number(mis.CauseMetadata.EndLine) : undefined,
-            message: secretMask(String(mis.Title || mis.Description || 'IaC misconfiguration')).slice(0, 400),
-            maskedPreview: secretMask(String(mis.Title ?? mis.ID ?? '')).slice(0, 200),
-          })
-        }
-        for (const vuln of result.Vulnerabilities ?? []) {
-          const vulnId = String(vuln.VulnerabilityID ?? 'trivy.vuln')
-          const pkg = String(vuln.PkgName ?? 'package')
-          const inst = String(vuln.InstalledVersion ?? '')
-          const fix = vuln.FixedVersion ? ` -> fix ${vuln.FixedVersion}` : ''
-          const cwe = Array.isArray(vuln.CweIDs) && vuln.CweIDs[0] ? extractCwe(vuln.CweIDs[0]) : undefined
-          findings.push({
-            engine: 'trivy-fs',
-            ruleId: vulnId,
-            severity: normalizeSeverity(vuln.Severity),
-            file: relTarget,
-            line: 1,
-            message: secretMask(`${vulnId}: ${pkg}@${inst}${fix} — ${vuln.Title || vuln.Description || 'Vulnerable dependency'}`).slice(0, 400),
-            maskedPreview: secretMask(`${pkg}@${inst} (${vulnId})`).slice(0, 200),
-            ...(cwe ? { cwe } : {}),
-          })
-        }
-      }
-    } catch {
-      trivyOk = false
-      note = 'Failed to parse trivy JSON output.'
-    }
-  }
-  // Complement with deterministic offline SCA lockfile scanner (deduplicated against Trivy CVEs)
-  const sca = runOfflineSca(repoRoot, targets)
-  if (sca.kind === 'unavailable') {
-    if (trivyOk) return { status: 'ran', findings }
-    return { status: 'failed', reason: `${note ?? 'trivy failed'}; offline SCA unavailable: ${sca.reason}` }
-  }
-  const seenKeys = new Set(findings.map(f => `${f.ruleId}|${f.file}|${f.maskedPreview}`))
-  for (const sf of sca.findings) {
-    const key = `${sf.ruleId}|${sf.file}|${sf.maskedPreview}`
-    if (!seenKeys.has(key)) {
-      seenKeys.add(key)
-      findings.push(sf)
-    }
-  }
-  return trivyOk
-    ? { status: 'ran', findings }
-    : { status: 'fallback', via: 'offline-sca', reason: note ?? 'trivy failed', findings }
-}
-
-async function runBanditEngine(repoRoot: string, targets: string[], timeoutMs: number): Promise<SastEngineOutcome> {
-  const pyFiles = walkFiles(targets, 2000).filter(f => f.endsWith('.py'))
-  if (pyFiles.length === 0) {
-    return { status: 'skipped', reason: 'No Python files in target scope.' }
-  }
-  const banditBin = existsSync(join(VENV_BIN, 'bandit')) ? join(VENV_BIN, 'bandit') : 'bandit'
-  const res = await execTool(banditBin, ['-r', '-f', 'json', '-q', ...targets], { cwd: repoRoot, timeoutMs })
-  if (res.exitCode > 1 && !res.stdout.trim()) {
-    return { status: 'failed', reason: res.stderr.trim().slice(0, 200) || `bandit exit ${res.exitCode}` }
-  }
-  try {
-    const parsed = JSON.parse(res.stdout || '{}') as {
-      results?: Array<{
-        test_id?: string
-        test_name?: string
-        issue_severity?: string
-        issue_text?: string
-        filename?: string
-        line_number?: number
-        end_col_offset?: number
-        code?: string
-        issue_cwe?: { id?: number }
-      }>
-    }
-    const findings: SastFinding[] = (parsed.results ?? []).map(item => ({
-      engine: 'bandit',
-      ruleId: `${item.test_id ?? 'B000'}${item.test_name ? '.' + item.test_name : ''}`,
-      severity: normalizeSeverity(item.issue_severity),
-      file: toRepoRelative(repoRoot, item.filename ?? ''),
-      line: Number(item.line_number ?? 1),
-      message: secretMask(String(item.issue_text ?? 'Bandit finding')).slice(0, 400),
-      maskedPreview: secretMask(String(item.code ?? '').trim().replace(/\s+/g, ' ')).slice(0, 240),
-      cwe: item.issue_cwe?.id ? `CWE-${item.issue_cwe.id}` : undefined,
-    }))
-    return { status: 'ran', findings }
-  } catch (err) {
-    return { status: 'failed', reason: `Failed to parse bandit JSON: ${err instanceof Error ? err.message : 'parse error'}` }
-  }
-}
-
-export interface SastEngineSpec {
-  readonly id: SastEngine
-  readonly description: string
-  /** `dedicated`: weighted slice (>= 50% of the total budget, minimum 30s); `shared`: equal split of the remainder. */
-  readonly budget: 'dedicated' | 'shared'
-  readonly run: (repoRoot: string, targets: string[], timeoutMs: number) => Promise<SastEngineOutcome>
-}
-
-/** Declarative SAST engine registry (key order = canonical engine order); `runSastScan` dispatches through it. */
-export const SAST_ENGINES: Readonly<Record<SastEngine, SastEngineSpec>> = Object.freeze({
-  opengrep: Object.freeze({ id: 'opengrep', description: 'Opengrep interfile taint/pattern rules (offline rule pack).', budget: 'dedicated', run: runOpengrepEngine }),
-  'ast-grep': Object.freeze({ id: 'ast-grep', description: 'ast-grep structural rules (offline rule pack).', budget: 'shared', run: runAstGrepEngine }),
-  gitleaks: Object.freeze({ id: 'gitleaks', description: 'Gitleaks secret scan (builtin secret-rule fallback).', budget: 'shared', run: runGitleaksEngine }),
-  trufflehog: Object.freeze({ id: 'trufflehog', description: 'TruffleHog filesystem secret scan (builtin secret-rule fallback).', budget: 'shared', run: runTrufflehogEngine }),
-  'trivy-fs': Object.freeze({ id: 'trivy-fs', description: 'Trivy filesystem dependency scan plus offline SCA lockfile checks.', budget: 'shared', run: runTrivyFsEngine }),
-  bandit: Object.freeze({ id: 'bandit', description: 'Bandit Python security linter.', budget: 'shared', run: runBanditEngine }),
-} satisfies Record<SastEngine, SastEngineSpec>)
-
-/** Every SAST engine id, in canonical order. */
-export const SAST_ENGINE_IDS: readonly SastEngine[] = Object.freeze(Object.keys(SAST_ENGINES) as SastEngine[])
-
-/** Project an engine outcome onto its wire status; exhaustive so a new outcome kind cannot be silently mislabelled. */
-export function sastEngineStatus(outcome: SastEngineOutcome, count: number, durationMs: number): SastEngineStatus {
-  switch (outcome.status) {
-    case 'ran': return { status: 'ran', count, durationMs }
-    case 'fallback': return { status: 'fallback', via: outcome.via, reason: outcome.reason, count, durationMs }
-    case 'skipped': return { status: 'skipped', reason: outcome.reason, count, durationMs }
-    case 'failed': return { status: 'failed', reason: outcome.reason, count, durationMs }
-    default: return assertNeverSastOutcome(outcome)
-  }
-}
-
-function assertNeverSastOutcome(value: never): never {
-  throw new Error(`Unhandled SAST engine outcome: ${JSON.stringify(value)}`)
-}
-
-async function runSastScan(
-  req: SastScanRequest,
-  id: string,
-  inputDirectory: string,
-  stagedContents: Map<string, string>,
-): Promise<SastScanResult> {
-  const startedAt = Date.now()
-  const repoRoot = resolveRepoRoot(req.repo)
-  const targets = resolveRepoSubpaths(repoRoot, req.paths)
-  const engines = [...new Set((req.engines ?? []).filter((e): e is SastEngine => SAST_ENGINE_IDS.includes(e)))]
-  if (engines.length === 0) throw new Error('At least one valid SAST engine must be specified.')
-
-  const totalBudgetMs = Math.max(5_000, Math.min(req.timeoutMs ?? 60_000, 120_000))
-  // opengrep --enable-interfile is the highest-recall engine: give it a dedicated
-  // weighted slice (>= 50% of the total budget, minimum 30s) instead of an equal share.
-  const dedicatedBudgetMs = engines.some(e => SAST_ENGINES[e].budget === 'dedicated')
-    ? Math.max(30_000, Math.floor(totalBudgetMs * 0.5))
-    : 0
-  const otherEngines = engines.filter(e => SAST_ENGINES[e].budget !== 'dedicated')
-  const remainingBudgetMs = Math.max(5_000, totalBudgetMs - dedicatedBudgetMs)
-  const perEngineMs = Math.max(5_000, Math.floor(remainingBudgetMs / Math.max(1, otherEngines.length)))
-  const engineStatus: SastScanResult['engineStatus'] = {}
-  const allFindings: SastFinding[] = []
-
-  for (const engine of engines) {
-    const t0 = Date.now()
-    const spec = SAST_ENGINES[engine]
-    const outcome = await spec.run(repoRoot, targets, spec.budget === 'dedicated' ? dedicatedBudgetMs : perEngineMs)
-
-    let filtered = outcome.status === 'ran' || outcome.status === 'fallback' ? outcome.findings : []
-    if (req.ruleFilter) {
-      const needle = req.ruleFilter.toLowerCase()
-      filtered = filtered.filter(f =>
-        f.ruleId.toLowerCase().includes(needle) ||
-        f.message.toLowerCase().includes(needle) ||
-        (f.cwe ?? '').toLowerCase().includes(needle))
-    }
-    // Enforce secretMask defense-in-depth on every finding
-    const masked = filtered.map(f => ({
-      ...f,
-      message: secretMask(f.message),
-      maskedPreview: secretMask(f.maskedPreview),
-    }))
-    engineStatus[engine] = sastEngineStatus(outcome, masked.length, Date.now() - t0)
-    allFindings.push(...masked)
-  }
-
-  // Deduplicate and sort by severity -> file -> line
-  const seen = new Set<string>()
-  const deduped: SastFinding[] = []
-  for (const f of allFindings) {
-    const key = `${f.engine}|${f.ruleId}|${f.file}|${f.line}`
-    if (seen.has(key)) continue
-    seen.add(key)
-    deduped.push(f)
-  }
-  deduped.sort((a, b) =>
-    (SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity]) ||
-    a.file.localeCompare(b.file) ||
-    (a.line - b.line))
-
-  const truncated = deduped.length > maxSastFindingsReturned
-  const returnedFindings = deduped.slice(0, maxSastFindingsReturned)
-
-  let evidencePath: string | undefined
-  if (deduped.length > 0) {
-    const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || randomUUID().slice(0, 12)
-    const relEvidence = `sast/${safeId}.json`
-    const fullJson = JSON.stringify({
-      repo: req.repo,
-      enginesRun: engines,
-      engineStatus,
-      totalFindings: deduped.length,
-      findings: deduped,
-    }, null, 2)
-    if (Buffer.byteLength(fullJson) <= maxFileBytes) {
-      await stageFile(inputDirectory, relEvidence, fullJson)
-      stagedContents.set(relEvidence, fullJson)
-      evidencePath = '/evidence/' + relEvidence
-    }
-  }
-
-  return {
-    repo: req.repo,
-    enginesRun: engines,
-    engineStatus,
-    findings: returnedFindings,
-    totalFindings: deduped.length,
-    truncated,
-    ...(evidencePath ? { evidencePath } : {}),
-    durationMs: Date.now() - startedAt,
-  }
 }
 
 // ============================================================================
@@ -1523,7 +654,6 @@ async function runAstVerify(req: AstVerifyRequest): Promise<AstVerifyResult> {
 
   if (req.engine === 'ast-grep') {
     const isYamlRule = /(?:^|\n)id:\s*\S/.test(trimmedRule) && /(?:^|\n)rule:\s*/.test(trimmedRule)
-    const isBuiltinRuleId = /^[a-z0-9][a-z0-9._-]{2,80}$/i.test(trimmedRule) && !trimmedRule.includes('$') && !trimmedRule.includes(' ')
     let tmpRulePath: string | undefined
     try {
       let args: string[]
@@ -1531,17 +661,14 @@ async function runAstVerify(req: AstVerifyRequest): Promise<AstVerifyResult> {
         tmpRulePath = join(tmpdir(), `kovo-ast-rule-${randomUUID()}.yaml`)
         await writeFile(tmpRulePath, trimmedRule, { mode: 0o600 })
         args = ['scan', '--rule', tmpRulePath, '--json=compact', targetFile]
-      } else if (isBuiltinRuleId && existsSync(join(RULES_ROOT, 'ast-grep', 'sgconfig.yml'))) {
-        args = ['scan', '--config', join(RULES_ROOT, 'ast-grep', 'sgconfig.yml'), '--json=compact', targetFile]
       } else {
         const lang = inferLanguageForFile(targetFile, 'ast-grep')
         args = ['run', '--pattern', trimmedRule, ...(lang ? ['--lang', lang] : []), '--json=compact', targetFile]
       }
       const res = await execTool('ast-grep', args, { cwd: repoRoot, timeoutMs })
       if (res.stdout.trim()) {
-        const parsed = JSON.parse(res.stdout.trim()) as Array<{ ruleId?: string; range?: { start?: { line?: number }; end?: { line?: number } } }>
+        const parsed = JSON.parse(res.stdout.trim()) as Array<{ range?: { start?: { line?: number }; end?: { line?: number } } }>
         for (const m of Array.isArray(parsed) ? parsed : []) {
-          if (isBuiltinRuleId && m.ruleId && m.ruleId !== trimmedRule) continue
           const s = Number(m.range?.start?.line ?? 0) + 1
           const e = m.range?.end?.line !== undefined ? Number(m.range.end.line) + 1 : s
           matchedSpans.push({ start: s, end: e })
@@ -1556,7 +683,6 @@ async function runAstVerify(req: AstVerifyRequest): Promise<AstVerifyResult> {
     }
   } else {
     const isYamlRule = /(?:^|\n)rules:\s*/.test(trimmedRule)
-    const isBuiltinRuleId = /^[a-z0-9][a-z0-9._-]{2,120}$/i.test(trimmedRule) && !trimmedRule.includes('$') && !trimmedRule.includes(' ')
     let tmpRulePath: string | undefined
     try {
       let args: string[]
@@ -1564,8 +690,6 @@ async function runAstVerify(req: AstVerifyRequest): Promise<AstVerifyResult> {
         tmpRulePath = join(tmpdir(), `kovo-og-rule-${randomUUID()}.yaml`)
         await writeFile(tmpRulePath, trimmedRule, { mode: 0o600 })
         args = ['scan', '--config', tmpRulePath, '--json', '--no-git-ignore', '--quiet', targetFile]
-      } else if (isBuiltinRuleId && existsSync(join(RULES_ROOT, 'opengrep'))) {
-        args = ['scan', '--config', join(RULES_ROOT, 'opengrep'), '--json', '--no-git-ignore', '--quiet', targetFile]
       } else {
         const lang = inferLanguageForFile(targetFile, 'opengrep') ?? 'generic'
         args = ['scan', '--pattern', trimmedRule, '--lang', lang, '--json', '--no-git-ignore', '--quiet', targetFile]
@@ -1573,13 +697,9 @@ async function runAstVerify(req: AstVerifyRequest): Promise<AstVerifyResult> {
       const res = await execTool('opengrep', args, { cwd: repoRoot, timeoutMs })
       if (res.stdout.trim()) {
         const parsed = JSON.parse(res.stdout.trim()) as {
-          results?: Array<{ check_id?: string; start?: { line?: number }; end?: { line?: number } }>
+          results?: Array<{ start?: { line?: number }; end?: { line?: number } }>
         }
         for (const r of parsed.results ?? []) {
-          if (isBuiltinRuleId) {
-            const cid = String(r.check_id ?? '')
-            if (cid !== trimmedRule && !cid.endsWith('.' + trimmedRule)) continue
-          }
           const s = Number(r.start?.line ?? 1)
           const e = r.end?.line ? Number(r.end.line) : s
           matchedSpans.push({ start: s, end: e })
@@ -1618,65 +738,6 @@ async function runAstVerify(req: AstVerifyRequest): Promise<AstVerifyResult> {
     durationMs: Date.now() - startedAt,
     reason,
   }
-}
-
-const CALL_GRAPH_EXTS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.py', '.go', '.java', '.php', '.rb'])
-
-async function runCallGraphIndex(
-  req: CallGraphRequest,
-  id: string,
-  inputDirectory: string,
-  stagedContents: Map<string, string>,
-): Promise<CallGraphResult> {
-  const startedAt = Date.now()
-  const repoRoot = resolveRepoRoot(req.repo)
-  const targets = resolveRepoSubpaths(repoRoot, req.paths)
-  const allFiles = walkFiles(targets, 1200)
-  const fileInputs: Array<{ file: string; content: string }> = []
-  let totalBytes = 0
-  for (const abs of allFiles) {
-    if (!CALL_GRAPH_EXTS.has(extname(abs).toLowerCase())) continue
-    try {
-      const st = lstatSync(abs)
-      if (!st.isFile() || st.isSymbolicLink() || st.size > 512 * 1024) continue
-      if (totalBytes + st.size > 8 * 1024 * 1024) break
-      const content = readFileSync(abs, 'utf8')
-      totalBytes += st.size
-      fileInputs.push({ file: toRepoRelative(repoRoot, abs), content })
-    } catch {
-      // skip unreadable files
-    }
-  }
-
-  const built = buildCallGraphFromFiles(fileInputs, {
-    maxDepth: req.maxDepth,
-    customGuardPatterns: req.customGuardPatterns,
-    customSanitizerPatterns: req.customSanitizerPatterns,
-    customSinkPatterns: req.customSinkPatterns,
-  })
-  const maskedPaths = built.taintPaths.map(tp => ({
-    ...tp,
-    maskedSnippet: secretMask(tp.maskedSnippet),
-  }))
-
-  const result: CallGraphResult = {
-    repo: req.repo,
-    filesScanned: built.filesScanned,
-    nodes: built.nodes.slice(0, 600),
-    edges: built.edges.slice(0, 1200),
-    taintPaths: maskedPaths.slice(0, 200),
-    durationMs: Date.now() - startedAt,
-  }
-
-  const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || randomUUID().slice(0, 12)
-  const relEvidence = `call-graph/${safeId}.json`
-  const fullJson = JSON.stringify({ ...result, nodes: built.nodes, edges: built.edges, taintPaths: maskedPaths }, null, 2)
-  if (Buffer.byteLength(fullJson) <= maxFileBytes) {
-    await stageFile(inputDirectory, relEvidence, fullJson)
-    stagedContents.set(relEvidence, fullJson)
-    result.evidencePath = '/evidence/' + relEvidence
-  }
-  return result
 }
 
 // ============================================================================
@@ -1923,7 +984,6 @@ async function resetSessionScratch(inputDirectory: string): Promise<void> {
 
 async function runSession() {
   const { inputDirectory, scratch, shell } = await createSandbox(MAX_EXEC_TIMEOUT_MS)
-  const stagedContents = new Map<string, string>()
   const runShellExec = createShellExecRunner()
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity })
   const respond = (payload: Record<string, unknown>) => {
@@ -1970,32 +1030,12 @@ async function runSession() {
       }
       if (msg.op === 'stage') {
         await stageFile(inputDirectory, msg.name, msg.content)
-        stagedContents.set(msg.name, msg.content)
         respond({ id: msg.id, ok: true, path: '/evidence/' + msg.name })
       } else if (msg.op === 'exec') {
         const result = await execCommand(shell, scratch, msg.command, msg.outputs, clampExecTimeoutMs(msg.timeoutMs))
         respond({ id: msg.id, ok: true, result })
       } else if (msg.op === 'shell_exec') {
         respond({ id: msg.id, ok: true, result: await runShellExec(msg) })
-      } else if (msg.op === 'analyze') {
-        if (msg.tool === 'call-graph' && typeof msg.args?.repo === 'string' && !Array.isArray(msg.args?.files)) {
-          const cgResult = await runCallGraphIndex(msg.args as unknown as CallGraphRequest, msg.id, inputDirectory, stagedContents)
-          respond({ id: msg.id, ok: true, result: cgResult })
-        } else {
-          const result = runAnalyzer(msg.tool, msg.args, (name: string) => {
-            const clean = name.replace(/^\/evidence\//, '')
-            const cached = stagedContents.get(clean)
-            if (cached !== undefined) return cached
-            throw new Error('Staged evidence file not found: ' + clean)
-          })
-          respond({ id: msg.id, ok: true, result })
-        }
-      } else if (msg.op === 'call_graph') {
-        const result = await runCallGraphIndex(msg, msg.id, inputDirectory, stagedContents)
-        respond({ id: msg.id, ok: true, result })
-      } else if (msg.op === 'sast') {
-        const result = await runSastScan(msg, msg.id, inputDirectory, stagedContents)
-        respond({ id: msg.id, ok: true, result })
       } else if (msg.op === 'script') {
         const result = await runOfflineScript(msg, inputDirectory)
         respond({ id: msg.id, ok: true, result })

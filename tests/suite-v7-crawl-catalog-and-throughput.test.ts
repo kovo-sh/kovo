@@ -257,8 +257,6 @@ describe('v7-agent-script-proofs', () => {
         return {
           async stage() { throw new Error('stage() not implemented on fake session') },
           async exec() { throw new Error('exec() not implemented on fake session') },
-          async analyze() { throw new Error('analyze() not implemented on fake session') },
-          async sast() { throw new Error('sast() not implemented on fake session') },
           async runScript() { throw new Error('runScript() not implemented on fake session') },
           async verifyStaticAst() { throw new Error('verifyStaticAst() not implemented on fake session') },
           async verifyScript(req: VerifyScriptRequest, signal: AbortSignal): Promise<VerifyScriptResult> {

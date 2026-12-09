@@ -92,7 +92,7 @@ test('the runtime pool serves discovery tasks from the discovery worker entry an
 
   for (const workerEntry of [
     'src/server/../../evil-worker-entry.ts',
-    'worker/analyzers.ts',
+    'worker/bridge.ts',
     'src/server/store.ts',
   ]) {
     await assert.rejects(
