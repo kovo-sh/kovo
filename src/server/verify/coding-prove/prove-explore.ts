@@ -537,9 +537,15 @@ export function kovoHttpVerbs(
     fetchPageBundles: KovoFetchPageBundles
   }
 > {
-  const verb = (method: string) => (persona: unknown, url: unknown, opts?: unknown) =>
-    // Non-object options reach the strict normalizer unchanged (fail closed, never silently dropped).
-    http(persona, url, opts === undefined || isPlainRecord(opts) ? { ...opts, method } : opts)
+  const verb =
+    (method: string) =>
+    (...args: unknown[]): Promise<unknown> => {
+      // A 4th argument (e.g. `{ role: 'probe' }` after the options) is never read: fail fast instead of dropping it.
+      if (args.length > 3) throw httpVerbArityError(method, args.length)
+      const [persona, url, o] = args
+      // Non-object options reach the strict normalizer unchanged (fail closed, never silently dropped).
+      return http(persona, url, o === undefined || isPlainRecord(o) ? { ...o, method } : o)
+    }
   return {
     get: verb('GET'),
     post: verb('POST'),
@@ -548,6 +554,14 @@ export function kovoHttpVerbs(
     delete: verb('DELETE'),
     fetchPageBundles: kovoFetchPageBundles(verb('GET')),
   }
+}
+
+function httpVerbArityError(method: string, count: number): ProveSandboxApiMisuseError {
+  const name = `kovo.${method.toLowerCase()}`
+  return new ProveSandboxApiMisuseError(
+    `${name}: called with ${count} arguments, but only 3 are read; put json / headers / role in the 3rd (options) argument`,
+    `await ${name}(persona, url, { json, headers, role })`,
+  )
 }
 
 /** The round call gate every async `kovo.*` call parks behind (`createRoundCallGate`). */

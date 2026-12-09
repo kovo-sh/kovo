@@ -325,7 +325,9 @@ export function createSeamKernelPort(
     })
     if (!settled.verified) {
       st.bump(`kernel.script_premise_gap_rejected.${settled.failureCode}`)
-      return outcome
+      // Verdict + reasonCode stay the host's; the white-box re-check's own failure is appended as a factual hint.
+      const note = `whitebox_premise:${settled.failureCode} ${settled.nextHint}`
+      return { ...outcome, hint: outcome.hint ? `${outcome.hint}\n${note}` : note }
     }
     st.bump('kernel.script_premise_gap_confirmed')
     return {

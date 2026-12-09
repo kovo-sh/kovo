@@ -74,6 +74,7 @@ import {
   selectOwnerReadbacks,
   selectSettlementProbe,
   strayMutationCanaryNote,
+  taintedCanaryReuseNote,
   victimObjectBindingNote,
 } from './prove-tenant-choreography.ts'
 import {
@@ -1104,7 +1105,9 @@ export class CodingProveHost {
     const note =
       verdict.rejectedBy === 'victim_object_binding_missing'
         ? victimObjectBindingNote(state.exchanges, victimSetup, probe, victimCanary, shadowed)
-        : ''
+        : verdict.rejectedBy === 'canary_provenance_tainted'
+          ? taintedCanaryReuseNote(state.exchanges, victimMint, probe)
+          : ''
     return stray || note ? { ...result, hint: `${result.hint ?? ''}${stray}${note}` } : result
   }
 
