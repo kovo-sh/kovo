@@ -157,17 +157,16 @@ function readSessionTelemetry(file) {
     const models = []
     let unreadableRows = 0
     for (const row of db.prepare('SELECT record FROM entries').iterate()) {
+      /** @type {unknown} */
       const record = typeof row.record === 'string' ? safeJsonParse(row.record, null) : null
-      if (
-        !record ||
-        typeof record !== 'object' ||
-        Array.isArray(record) ||
-        ('model' in record && !Array.isArray(record.model))
-      ) {
+      if (!record || typeof record !== 'object' || Array.isArray(record)) {
         unreadableRows += 1
         continue
       }
-      if (record.model) models.push(record.model)
+      if ('model' in record) {
+        if (Array.isArray(record.model)) models.push(record.model)
+        else unreadableRows += 1
+      }
     }
     return { ...telemetryFromModels(models), unreadableRows }
   } finally {
