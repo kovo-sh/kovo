@@ -71,39 +71,59 @@ for (const [name, location, dead] of redirections) {
 
 test('calibrated redirect requires the login origin and path', () => {
   const loginUrl = `${IDP}/resume`
-  checkParity({ status: 302, location: `${loginUrl}?return=%2Fdashboard` }, 'login_redirect', { loginUrl })
+  checkParity({ status: 302, location: `${loginUrl}?return=%2Fdashboard` }, 'login_redirect', {
+    loginUrl,
+  })
   checkParity({ status: 302, location: `${CDN}/resume` }, null, { loginUrl })
   checkParity({ status: 302, location: `${IDP}/resume-backup` }, null, { loginUrl })
   checkParity({ status: 302, location: `${CDN}/exports/file` }, null, { loginUrl: CDN })
-  checkParity({ status: 200, finalUrl: `${IDP}${VERIFY_PATH}` }, 'login_redirect', { loginUrl: `${IDP}${VERIFY_PATH}` })
-  checkParity({ status: 200, finalUrl: `${CDN}${VERIFY_PATH}`, renderedBody: ANONYMOUS }, null, { loginUrl })
+  checkParity({ status: 200, finalUrl: `${IDP}${VERIFY_PATH}` }, 'login_redirect', {
+    loginUrl: `${IDP}${VERIFY_PATH}`,
+  })
+  checkParity({ status: 200, finalUrl: `${CDN}${VERIFY_PATH}`, renderedBody: ANONYMOUS }, null, {
+    loginUrl,
+  })
   checkParity({ status: 200, finalUrl: `${APP}${VERIFY_PATH}?reauth=1` }, 'login_redirect')
-  checkParity({ status: 200, finalUrl: `${APP}${VERIFY_PATH}?reauth=1` }, null, { verifyPath: `${VERIFY_PATH}?reauth=1` })
+  checkParity({ status: 200, finalUrl: `${APP}${VERIFY_PATH}?reauth=1` }, null, {
+    verifyPath: `${VERIFY_PATH}?reauth=1`,
+  })
 })
 
 test('browser navigation attributes the final status to the redirect destination', async () => {
   const initialRequest = { url: () => `${APP}${VERIFY_PATH}` }
   const cdnUrl = `${CDN}${VERIFY_PATH}?reauth=1`
-  await assert.rejects(assertBrowserSessionLive({
-    page: { url: () => cdnUrl },
-    navResponse: {
-      status: () => 401,
-      request: () => ({ url: () => cdnUrl, redirectedFrom: () => initialRequest }),
-    },
-    verifyPath: VERIFY_PATH,
-  }), (error: unknown) => error instanceof SessionLivenessError && error.code === 'SESSION_INCONCLUSIVE')
+  await assert.rejects(
+    assertBrowserSessionLive({
+      page: { url: () => cdnUrl },
+      navResponse: {
+        status: () => 401,
+        request: () => ({ url: () => cdnUrl, redirectedFrom: () => initialRequest }),
+      },
+      verifyPath: VERIFY_PATH,
+    }),
+    (error: unknown) =>
+      error instanceof SessionLivenessError && error.code === 'SESSION_INCONCLUSIVE',
+  )
   checkParity({ status: 401, finalUrl: cdnUrl }, null)
 })
 
 test('session parity for explicit HTTP challenges and a calibrated 403 differential', () => {
   assert.deepEqual([...AUTH_DEAD_STATUSES], [401, 407, 419, 440])
-  for (const [status, reason] of [[401, 'http_401'], [407, 'http_407'], [419, 'http_419'], [440, 'http_440']] as const) {
+  for (const [status, reason] of [
+    [401, 'http_401'],
+    [407, 'http_407'],
+    [419, 'http_419'],
+    [440, 'http_440'],
+  ] as const) {
     checkParity({ status }, reason)
   }
   checkParity({ status: 403 }, null)
   checkParity({ status: 403 }, 'http_403_session_expired', { anonymousStatus: 403 })
   checkParity({ status: 403 }, null, { expectedStatus: 403, anonymousStatus: 403 })
-  checkParity({ status: 403, headers: { 'WWW-Authenticate': 'Bearer error="invalid_token"' } }, 'http_403_session_expired')
+  checkParity(
+    { status: 403, headers: { 'WWW-Authenticate': 'Bearer error="invalid_token"' } },
+    'http_403_session_expired',
+  )
   checkParity({ status: 403, body: '{"message":"session expired"}' }, null)
 })
 

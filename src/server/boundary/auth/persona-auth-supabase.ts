@@ -257,7 +257,9 @@ export async function inspectProviderTargetOrigin(
 function parseTokenResponse(text: string): Record<string, unknown> | null {
   try {
     const body: unknown = JSON.parse(text)
-    return body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null
+    return body && typeof body === 'object' && !Array.isArray(body)
+      ? (body as Record<string, unknown>)
+      : null
   } catch {
     return null
   }
@@ -269,9 +271,16 @@ function readTokenGrant(
   fallbackRefreshToken = '',
 ) {
   const accessToken = typeof body?.access_token === 'string' ? body.access_token : ''
-  const refreshToken = typeof body?.refresh_token === 'string' && body.refresh_token ? body.refresh_token : fallbackRefreshToken
-  const expiresInSec = typeof body?.expires_in === 'number' && body.expires_in > 0 ? body.expires_in : fallbackExpiresIn
-  const expiresAt = typeof body?.expires_at === 'number' ? body.expires_at * 1000 : Date.now() + expiresInSec * 1000
+  const refreshToken =
+    typeof body?.refresh_token === 'string' && body.refresh_token
+      ? body.refresh_token
+      : fallbackRefreshToken
+  const expiresInSec =
+    typeof body?.expires_in === 'number' && body.expires_in > 0
+      ? body.expires_in
+      : fallbackExpiresIn
+  const expiresAt =
+    typeof body?.expires_at === 'number' ? body.expires_at * 1000 : Date.now() + expiresInSec * 1000
   return { accessToken, refreshToken, expiresInSec, expiresAt }
 }
 
@@ -376,8 +385,12 @@ export async function supabaseLoginStrategy(
   ) => {
     const target = await deps.assertCredentialTarget(url, supabaseAllowlist, `${label} URL`)
     const res = await deps.credentialFetch(
-      url, { method: 'POST', headers: baseHeaders, body: JSON.stringify(grant) },
-      target, requestSignal, deps.timeoutMs, tenantId,
+      url,
+      { method: 'POST', headers: baseHeaders, body: JSON.stringify(grant) },
+      target,
+      requestSignal,
+      deps.timeoutMs,
+      tenantId,
     )
     const text = await res.text()
     rejectUnexpectedRedirect(res, label)
@@ -385,7 +398,12 @@ export async function supabaseLoginStrategy(
     return { res, text }
   }
 
-  const { res, text } = await postTokenGrant(loginUrl, 'Supabase login', { email, password }, signal)
+  const { res, text } = await postTokenGrant(
+    loginUrl,
+    'Supabase login',
+    { email, password },
+    signal,
+  )
   const body = parseTokenResponse(text)
   if (!res.ok) {
     const msg = String(body?.error_description || body?.msg || body?.error || `HTTP ${res.status}`)
@@ -399,7 +417,12 @@ export async function supabaseLoginStrategy(
     )
   }
 
-  const { accessToken, refreshToken: initialRefreshToken, expiresAt, expiresInSec } = readTokenGrant(body, 3600)
+  const {
+    accessToken,
+    refreshToken: initialRefreshToken,
+    expiresAt,
+    expiresInSec,
+  } = readTokenGrant(body, 3600)
   if (!accessToken) {
     throw new PersonaAuthError(
       'AUTH_FAILED',
@@ -443,7 +466,10 @@ export async function supabaseLoginStrategy(
       async () => {
         refreshToken = latestPersonaRefreshToken(flightKey, refreshToken) ?? refreshToken
         const { res, text } = await postTokenGrant(
-          refreshUrl, 'Supabase token refresh', { refresh_token: refreshToken }, refreshSignal,
+          refreshUrl,
+          'Supabase token refresh',
+          { refresh_token: refreshToken },
+          refreshSignal,
         )
         if (!res.ok) {
           throw new PersonaAuthError(
@@ -451,8 +477,11 @@ export async function supabaseLoginStrategy(
             `Supabase token refresh failed (${res.status}): ${sanitizeErrorText(text, [password, refreshToken])}`,
           )
         }
-        const { accessToken: nextAccess, refreshToken: nextRefresh, expiresAt: nextExpiresAt } =
-          readTokenGrant(parseTokenResponse(text), expiresInSec, refreshToken)
+        const {
+          accessToken: nextAccess,
+          refreshToken: nextRefresh,
+          expiresAt: nextExpiresAt,
+        } = readTokenGrant(parseTokenResponse(text), expiresInSec, refreshToken)
         if (!nextAccess)
           throw new PersonaAuthError(
             'AUTH_FAILED',
