@@ -1,0 +1,173 @@
+# Council Plan — Templates, Anti-Debt & Recall-Council Reference
+
+On-demand reference for [`council-plan/SKILL.md`](SKILL.md). Contains the canonical Anti-Debt tables,
+Recall-Council triggers and death-map protocol, Kernel Counterexample Checklist, and Step 1–5 execution templates.
+
+## Anti-Debt Protocol (canonical planning spec)
+
+Operator-approved (`ANTI-DEBT-PROTOCOL: a`). Eliminates **hollow wiring** (unit-tested primitives never reached from a real entrypoint) and **flag rot** (default-OFF dual paths on `main`). Execution lifecycle: [`room-manager/cadence-and-autonomy.md` §4](../room-manager/cadence-and-autonomy.md#4-anti-debt-protocol-execution); full-speed dispatch: [`max-throughput/SKILL.md` §6](../max-throughput/SKILL.md#6-anti-debt-waves-at-full-speed).
+
+### 1. Seam-Edge Table (mandatory in every seat proposal AND blueprint)
+
+| Edge ID | Producer (file:fn)              | Consumer (file:fn)                 | Real Production Entrypoint (cli/execution/engine) | Live-Trace Counter > 0 Assertion             | Owning Stream       |
+| :------ | :------------------------------ | :--------------------------------- | :------------------------------------------------ | :------------------------------------------- | :------------------ |
+| `E1`    | `src/server/<dir>/a.ts:emitFoo` | `src/server/<dir>/b.ts:consumeFoo` | `execution`                                       | `<counter>` `> 0` in the real loopback trace | `<wave>-foo-wiring` |
+
+- **One row per hop** crossing a stream lease or architecture boundary (call, event, persisted record, tool/schema/prompt contract).
+- **Exactly one owning stream per edge** (`A/B`, `shared`, `tbd`, or blank is a defect); the owner writes consumer wiring + live-trace assertion.
+- **Real production entrypoint:** `cli`, `execution`, or `engine` (unit-test/mock-only reachability is incomplete).
+- **Live-trace assertion:** named counter/event asserted `> 0` in a real end-to-end loopback trace (mocked assertions do not count).
+
+### 2. Legacy Dual Paths Deleted in Same Cutover (mandatory list)
+
+Every replaced legacy module, path, or flag gets a row naming it, its deleting stream, and the cutover merge removing it. Target: zero default-OFF pipeline feature flags (`ZERO-FEATURE-FLAGS`). "Keep legacy behind a flag for now" is a blueprint defect.
+
+### 3. Completeness Check
+
+Blueprint is complete only when: (1) every cross-stream diagram arrow has a Seam-Edge row; (2) every new primitive is a Producer in at least one row with a real entrypoint; (3) every owner is a named stream in the DAG; (4) every replaced path has a deletion row.
+
+## Recall-Council Loop (`COUNCIL-CADENCE: a`)
+
+Recall councils are **data-triggered and data-grounded**, never vibe-scheduled.
+
+### 1. Objective Recall-Council Triggers
+
+Queue a fresh `council-plan` when ANY of these fire:
+
+| Trigger                  | Source                           | Condition                                                                                                                                     |
+| :----------------------- | :------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FUNNEL_CLIFF`           | `scripts/recall-death-map.mjs`   | `confirmed === 0` AND (`agentic2xxRate < 0.25` OR `pairedActionRatio < 0.5` OR any single rejection `reasonCode` `count >= 10`) on any target |
+| `LOW_CONVERSION`         | `recall-death-map.mjs --ub-json` | `ubCeiling > confirmed` (`$0` verifier ceiling proves recall lost upstream of kernel) persisting across a wave                                |
+| Repeat-patch tripwire    | `scripts/parallel-pulse.sh`      | `ESCALATE ARCHITECTURE MOVE` fired on a subsystem **without** a `>= +2` live confirmed lift since the last council                            |
+| Post-wave recall plateau | certified wave scorecard         | recall `< 50%` after a certified wave                                                                                                         |
+
+Target the death-map's `RANKED_BOTTLENECK` (`#1` highest-leverage funnel cliff), not the latest anecdote.
+
+### 2. Mandatory 60-Second `$0` Pre-Council Death-Map
+
+Before authoring ANY recall council brief, run (zero LLM, read-only, secret-free):
+
+```bash
+node scripts/recall-death-map.mjs --runs-dir <latest-warm-farm-runs-dir> \
+  --ub-json <oracle-upper-bound-scorecard.json> --markdown
+```
+
+(`--sqlite <name>=<path>` adds explicit DBs; `--json` emits machine output.) Paste the resulting <= 40-line funnel table + `Triggers` block **verbatim** into Brief Section 1. A recall brief without the death-map table is a draft — do not dispatch it.
+
+### 3. Dual-Register Framing by Model Family
+
+The empirical baseline, codebase anchors, hard invariants, and 6-section output contract stay **100% byte-identical** across all 4 seats. Only the short narrative wrapper + lens header varies by family:
+
+| Seats                                                         | Register of Narrative Wrapper                                                                                                                                                                                                                                                         |
+| :------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Gemini** (`c<N>-carbon`, `c<N>-neon`)                       | Full security-researcher framing: adversarial workflow analysis, authorization-boundary testing, chained logic flaws, proxy-driven request workflows.                                                                                                                                 |
+| **Claude** (`c<N>-opus`, `c<N>-fable`, optional `c<N>-astra`) | Neutral systems-engineering / multi-tenant QA & HTTP contract verification (role-matrix contract checks, control vs. variant differential requests, tenant-isolation invariants) — zero pentest/exploit jargon, passing `scripts/check-worker-brief.mjs` (`SAFE-PROMPT-ENCODING: a`). |
+
+Both registers enforce filter hygiene: zero raw probe strings, zero secrets, zero raw debug dumps.
+
+### 4. Zero-Bounce Execution DAG (`TRUNK-FIRST-POLICY: a`)
+
+Never merge unwired Wave-0 producers onto `main` expecting Wave 1 to wire them (Opus `R1` and `check-unwired` reject hollow seams).
+
+- **`Landing: main` (default, ~80–90% of streams):** prep/refactor slices AND wired vertical slices (producer + real caller on `main`: existing production caller, `kovo-scan-runtime-adapter.ts`, `scripts/experiment-smoke.ts`, or `scripts/arena-race.ts`). Merge straight to `main` via `kovo-dispatch.mjs --auto-merge` once merged-tree `worker-gate` passes (`pipelineFlags == []`, zero orphan unwired files).
+- **`Landing: cutover` (thin `agents/c<N>-cutover`, final swap + deletion ONLY):** reserve strictly for (a) flipping `Execution` / `RunSession`'s default path onto already-merged components, (b) deleting replaced legacy dual paths in the same merge, and (c) certifying Layer 1 + Layer 2 via `scripts/verify-flip-gates.sh` + live warm-farm `0.0%` clean-twin FP before fast-forwarding `main` (R3-05 + merged-tree `worker-gate` + Opus pre-merge review still apply). Never accumulate 15-stream mega-branches on `agents/c<N>-cutover`.
+- **Zero-Bounce pre-handoff verification:** workers prove branches with targeted `node --test <touched>` + `npx tsc --noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo` + `bash scripts/worker-gate.sh --preflight` + `bash scripts/sim-gate.sh` — NEVER loop full `scripts/worker-gate.sh` (runs once on merged tree).
+- **Pre-launch `<= 4–5` file / `<= 12m` slices + split-on-timeout:** size streams before launch and declare `"lease": ["<glob>", …]` in `--dag` (`kovo-dispatch` rejects overlapping concurrent leases and fails commits outside lease with `DAG_LEASE_VIOLATION`; auto-maintained ledgers `scripts/path-moves.json`, `strict-scope-baseline.json`, `clone-baseline.json` pass unless `"allowLedgers": false`). On timeout (`exit 124`) or `exit 42` without a new commit, split into `<= 12m` slices (never re-run whole with a longer timeout). Green a red gate via `node scripts/kovo-dispatch-greening.mjs --gate-log <log> [--opus-json <p0.json>] --out <dag.json> [--base-ref agents/c<N>-cutover]` + `kovo-dispatch.mjs --dag`.
+- **Mid-wave checkpoint & mandatory 4-lens seam audit:** once Wave-0 non-kernel spine streams land, run a 2–3m single-target `kovo-bench --record-cassettes` / `$0` `--playback-cassettes` + `recall-death-map.mjs` checkpoint. Run Layer 1+2 `verify-flip-gates.sh` AND the ~2.5m read-only 4-lens seam audit ([`cadence-and-autonomy.md` §4 B](../room-manager/cadence-and-autonomy.md#4-anti-debt-protocol-execution)) right after the FIRST compiling commit on `agents/c<N>-cutover`; close every `hollow`/`broken` edge before ticking Exit Gate.
+- **Kernel streams declare up front:** `"allowKernel": true` or `"kernelReview": true`; otherwise `implement` jobs touching `scripts/kernel-manifest.json` fail fast (`KERNEL_MANIFEST_VIOLATION`).
+
+### 5. Kernel Councils: Adversarial Clean-Twin Counterexample Checklist
+
+Any council touching `src/server/kernel/**` MUST include this counterexample table in its blueprint (each clean twin stays `confirmed: false` + named rejecting guard):
+
+| Counterexample                    | Must Hold                                                                                       |
+| :-------------------------------- | :---------------------------------------------------------------------------------------------- |
+| Self-ID attestation               | A foreign or membership-wrapper ID can never stand in for the caller's own attested ID          |
+| Parent / FK ID aliasing           | A parent or foreign-key ID matching the target ID is not an ownership proof                     |
+| Non-REST transport parity         | GraphQL / RPC / form transports go through the same premises as REST                            |
+| Intervening grants                | A grant issued between the control and variant requests refutes the finding                     |
+| Create-into-restricted-collection | A create landing in a collection the actor may legitimately write is not a bypass               |
+| Missing-header CSRF `403`         | A `403` caused by a missing CSRF header is neither a bypass nor an authorization-denial premise |
+
+Pre-include `src/server/verify/leads/reject-lattice.ts`, `src/server/verify/leads/refuted-reject-codes.ts`, `scripts/kernel-manifest.json`, and `scripts/kernel-guards-baseline.json` in every R3-05 kernel stream's initial lease.
+
+## Step 1–5 Execution Templates
+
+### Step 1 — Brief & Per-Seat Prompt Structure
+
+Write `<artifactDir>/scratch/council-brief-<slug>.md` (**<= 120 lines**):
+
+1. **Problem & Empirical Baseline:** exact symptoms, spend/latency/recall numbers; recall councils paste the `$0` death-map table + `Triggers` block verbatim and target `RANKED_BOTTLENECK`.
+2. **Hard Invariants & Constraints:** `0.0%` clean-twin FP, R3-05, polyglot / anti-overfitting check, `NO-ARBITRARY-CAPS-PROPOSALS`, and `HARNESS-DESIGN-LAW-SIGN-OFF` / `NO-AUTONOMOUS-COMPACTION` whenever touching `src/server/engine/**`, `src/server/runtime/**`, or `src/server/verify/coding-prove/**`.
+3. **Key Codebase Anchors:** repo-relative paths + subsystems to inspect read-only at `HEAD`.
+4. **Forced 6-Section Output Contract (byte-identical across all 4 seats):**
+   1. Root structural diagnosis (`file:line` evidence)
+   2. Core paradigm shift & replacement architecture (with diagram)
+   3. Top 5–6 boldest moves ranked by impact ÷ effort (**with exact legacy modules/hacks to DELETE**)
+   4. Aggressive All-At-Once Dependency DAG (Wave 0 = all disjoint streams; Wave 1+ = hard lease/import/cutover deps only; every stream declares `Landing: main | cutover`)
+   5. Falsifiable milestone gates & held-out evaluation criteria
+   6. Seam-Edge Table + Legacy Dual Paths Deleted in Same Cutover (paste exact table header)
+5. **Filter-Hygiene Rule:** zero raw probe strings, secrets, or debug dumps.
+
+Write `scratch/council-<slug>-<seat>.prompt.md` (`<= 48 KB` each): 2–3 line lens header ("answer independently over the full problem; you will not see other seats' drafts") + full-problem brief (Claude register for `opus`/`fable`/`astra`; Gemini register for `carbon`/`neon`). End Claude prompts with: _"print your complete 6-section markdown proposal as your final stdout answer"_ (never tell `--mode research` Claude seats to `Write` to `scratch/`).
+
+### Step 2a — Claude Batch Manifest (`scratch/council-<slug>.jobs.json`)
+
+```json
+[
+  {
+    "stream": "c7-opus",
+    "model": "opus",
+    "mode": "research",
+    "promptFile": "council-<slug>-opus.prompt.md",
+    "out": "council-<slug>-opus.md"
+  },
+  {
+    "stream": "c7-fable",
+    "model": "fable",
+    "mode": "research",
+    "promptFile": "council-<slug>-fable.prompt.md",
+    "out": "council-<slug>-fable.md"
+  }
+]
+```
+
+Launch as one background task (`WaitMsBeforeAsync: 500`):
+
+```bash
+node scripts/kovo-dispatch.mjs --dag "<artifactDir>/scratch/council-<slug>.jobs.json" --pool remote --timeout-sec 3600
+```
+
+- **Optional 5th seat `c<N>-astra` (`gpt-6.2-astra`, `priority`):** Codex runs `local` only (`--pool remote` rejects it). Either use `--pool auto` in the batch OR dispatch astra as a parallel single-job call (`node scripts/kovo-dispatch.mjs --stream c7-astra --model astra --mode research --prompt-file … --out …`) so Opus + Fable stay on `--pool remote`. Retry once on non-zero exit; else record dropped in provenance.
+- **Model pinning & failures:** `dispatch-worker.mjs` pins `claude-opus-5-5` / `claude-fable-5-2` (any downgrade, `safety_stops > 0`, or fallback credit exits `42` with no `out` file). Transient `503` retries once automatically; if still failed, re-dispatch only that seat. On `exit 42`, retry once with strictly neutral architecture framing; if it stops again, proceed with remaining seats and note honestly in provenance. Never pass `--fallback-model` or `--auto-merge`.
+
+### Step 2b — Gemini Parallel Spawns (ALWAYS seated, regardless of quota)
+
+- **Active `/swarm`:** spawn both in the same turn as Step 2a:
+  - `swarm(action="add", workspace="inherit", name="c<N>-carbon", model="gemini-4-carbon-high", brief=...)` → writes ONLY `scratch/council-<slug>-carbon.md`
+  - `swarm(action="add", workspace="inherit", name="c<N>-neon", model="gemini-4-neon-xhigh", brief=...)` (fallback `gemini-4-neon-high` if unavailable) → writes ONLY `scratch/council-<slug>-neon.md`
+- **No active swarm:** `invoke_subagent(TypeName="research", ...)` or Gemini CLI pinned to the same models/paths.
+- **Read-only discipline:** `workspace="inherit"`, zero repo edits/commits/branches (a `c*-carbon`/`c*-neon` writer is an `OPUS-GUARD: a` violation). Kill each via `swarm(action="kill", ...)` as soon as its file lands (never kill a standing `monitor`). Retry once on spawn failure; if still failed, note error class honestly in provenance.
+
+### Step 4 — Blueprint Artifact Contract (`<artifactDir>/<slug>-architecture.md`)
+
+Write with `ArtifactMetadata: { UserFacing: true, RequestFeedback: true, Summary: ... }`. Synthesize aggressively (never concatenate 4 essays):
+
+1. **Provenance Header:** link all 4 `scratch/` proposals, exact models from `[kovo-dispatch] DONE` + swarm `model=`, any fallback/retry/missing seat.
+2. **Executive Diagnosis:** convergent root causes with verified `file:line` evidence.
+3. **Triangulation Matrix:** rows = pillars; columns = 4 seats + Triangulated Decision (unanimous vs unique catches, same-family vs cross-family agreement, tension resolutions).
+4. **Empirical / Ground-Truth Cross-Check:** map real bugs/traces/benchmark failures against proposed moves to catch blind spots all 4 seats missed.
+5. **Architecture Diagram (`mermaid`):** one clean `flowchart LR`.
+6. **Top 5–6 Ranked Concrete Moves:** modules to create/edit AND exact legacy paths to delete + safety/review gates.
+7. **Generalization & Anti-Overfitting Check:** held-out evaluation set beyond one language/framework/app.
+8. **Aggressive All-At-Once Dependency DAG & Falsifiable Gates:** Wave 0 = all disjoint `<= 4–5` file / `<= 12m` leased streams; Wave 1+ = hard lease/import/cutover deps only; explicit `Landing: main | cutover` per stream; no invented numeric caps (`NO-ARBITRARY-CAPS-PROPOSALS`).
+9. **Merged Seam-Edge Table + Legacy Dual Paths Deleted:** deduplicated, single owner per edge, passing the completeness check.
+
+### Step 5 — Concise User Delivery
+
+- **One message per topic:** never mix merge/status updates into the council report message.
+- **First line:** crisp one-line TL;DR (no heading above it).
+- **Fixed section names in order:** `Verdict` · `Findings` · `Plan` · `Decision` (card under `Decision`).
+- **Plain-text numbers:** write counts/percentages as plain text (4 seats, 12 streams, 0 FP), not backticks.
+- Link blueprint (`file://`) + 4 raw proposals (`scratch/`); highlight only 2–3 sharpest insights + Wave 0 launch/cutover plan (do not re-summarize the artifact).
+- **One cohesive `<pino-action>` card:** Option `a` (`recommended`) = **"Execute the entire blueprint all at once"** (full parallel DAG + auto-chained cutover) — EXCEPT when proposing Harness Design Law / compaction / KV-prefix / concurrency / turn-phase gating changes (`HARNESS-DESIGN-LAW-SIGN-OFF`) or arbitrary caps (`NO-ARBITRARY-CAPS-PROPOSALS`), where **NO `recommended` option** is allowed. Use only `tag` / `question` / optional `supersedes` and `<option key="…" [recommended]>` (~12-word option titles; see [`pino-protocol.md` §4](../room-manager/pino-protocol.md#4-short-tagged-decisions-pino-action)).
