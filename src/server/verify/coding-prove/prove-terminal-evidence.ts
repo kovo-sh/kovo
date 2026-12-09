@@ -20,9 +20,10 @@ import {
   type MachineReasonCode,
   type RejectReasonCode,
 } from '../../core/ports/reject-reason-codes.ts'
-import type { HostFactLog } from '../../host-fact-log.ts'
 import type { BoundKernel } from '../../kernel/index.ts'
 import type { ImpactStep } from '../../oracle-invariants.ts'
+import { assertNever } from '../../run-status.ts'
+import { FACT_LOG_UNBOUND, type ProveEvidenceBinding } from './prove-host-ports.ts'
 import { oracleNotRoutableHint } from './prove-oracle-routing.ts'
 
 /** Recorded round exchange fields terminal settlement reads. */
@@ -120,8 +121,7 @@ export function collectTerminalEvidence(
 
 export interface TerminalSettlementDeps {
   readonly kernel: BoundKernel
-  readonly factLog: HostFactLog | undefined
-  readonly recordedIds: ReadonlySet<string> | undefined
+  readonly evidence: ProveEvidenceBinding
   readonly runId: string
   readonly kernelVulnClassOf: (oracle: string) => string | null
 }
@@ -218,8 +218,23 @@ export function settleTerminalOracle(
   exchanges: readonly TerminalEvidenceExchange[],
   pathTemplate: string | undefined,
 ): TerminalSettlementResult {
-  const { factLog, recordedIds } = deps
-  if (!factLog || exchanges.length === 0) {
+  const { evidence } = deps
+  switch (evidence.kind) {
+    case 'recorded':
+      break
+    case 'unbound':
+      return {
+        confirmed: false,
+        pathTemplate,
+        failedStage: FACT_LOG_UNBOUND,
+        reasonCode: FACT_LOG_UNBOUND,
+        hint: `Oracle "${input.oracle}" requires a bound host fact log (${evidence.reason}).`,
+      }
+    default:
+      return assertNever(evidence, 'ProveEvidenceBinding')
+  }
+  const { factLog, recordedIds } = evidence
+  if (exchanges.length === 0) {
     return {
       confirmed: false,
       pathTemplate,
@@ -228,7 +243,7 @@ export function settleTerminalOracle(
       hint: `Oracle "${input.oracle}" requires recorded fact-log evidence.`,
     }
   }
-  const ev = collectTerminalEvidence(exchanges, id => !recordedIds || recordedIds.has(id))
+  const ev = collectTerminalEvidence(exchanges, id => recordedIds.has(id))
   const refs = ev.refs
   if (refs.length === 0) {
     return {

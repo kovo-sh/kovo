@@ -1576,8 +1576,7 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     ),
     endSession: session => releaseHostedSessionJars([cookieJars, csrfJars], session),
     personas: personaSummaries,
-    factLog,
-    recordedIds,
+    evidence: { kind: 'recorded', factLog, recordedIds },
     getRoleDenialWitnesses: filter => ledger.witnesses(filter),
     kernel,
     ...(opts.proveRoundTimeoutMs !== undefined

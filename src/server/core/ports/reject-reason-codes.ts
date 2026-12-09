@@ -51,6 +51,7 @@ const REJECT_REASON_CODE_TABLE = Object.freeze({
   // Coding-prove host settle / fallback codes (worker-fixable or non-rejections: they never settle an obligation).
   kernel_confirmed: true,
   evidence_not_in_fact_log: true,
+  fact_log_unbound: true,
   terminal_oracle_rejected: true,
   tenancy_canary_rejected: true,
   intra_tenant_rbac_rejected: true,

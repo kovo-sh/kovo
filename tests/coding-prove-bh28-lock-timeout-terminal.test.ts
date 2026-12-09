@@ -6,6 +6,7 @@ import { CODING_SWARM_PROOF_API_PREAMBLE } from '../src/server/engine/coding-swa
 import { createKernel } from '../src/server/kernel/index.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { RouteFamilyRwLock } from '../src/server/verify/coding-prove/route-family-lock.ts'
+import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const tick = () => new Promise<void>(resolve => setImmediate(resolve))
 
@@ -112,6 +113,7 @@ describe('BH28 round timeout: cleanup signal isolation and microtask starvation'
   it('timed-out script continuations park; only kovo.defer cleanups reach the wire', async () => {
     const sent: string[] = []
     const host = createCodingProveHost({
+      ...proveHostTestPorts(),
       runId: 'bh28-timeout',
       targetOrigin: 'http://127.0.0.1:9',
       personas: [...PERSONAS],
@@ -146,6 +148,7 @@ describe('BH28 round timeout: cleanup signal isolation and microtask starvation'
 
   it('a catch-and-retry loop over failing kovo.http calls cannot starve the round timeout', async () => {
     const host = createCodingProveHost({
+      ...proveHostTestPorts(),
       runId: 'bh28-spin',
       targetOrigin: 'http://127.0.0.1:9',
       personas: [...PERSONAS],
@@ -174,17 +177,24 @@ function spyHost(statusOf: (path: string) => number) {
       return { confirmed: false, kind: ref.kind, familyOrRule: 'spy', reason: 'spy_rejected' }
     },
   } as typeof real
+  // Every hop is "recorded": the transport stamps its id and the binding's recordedIds holds it.
+  const recordedIds = new Set<string>()
+  let seq = 0
   const host = createCodingProveHost({
+    ...proveHostTestPorts({ kind: 'recorded', factLog: {} as HostFactLog, recordedIds }),
     runId: 'bh28-terminal',
     targetOrigin: 'http://127.0.0.1:9',
     personas: [...PERSONAS],
-    factLog: {} as HostFactLog,
     kernel,
-    send: async (_persona, req) => ({
-      status: statusOf(new URL(req.url).pathname),
-      headers: {},
-      body: '{}',
-    }),
+    send: async (_persona, req) => {
+      const id = `bh28-terminal:x${++seq}`
+      recordedIds.add(id)
+      return {
+        status: statusOf(new URL(req.url).pathname),
+        headers: { 'x-kovo-exchange-id': id },
+        body: '{}',
+      }
+    },
   })
   return { host, calls }
 }
@@ -258,6 +268,7 @@ describe('BH28 terminal settlement forwards genuine recorded controls and roles'
 describe('BH28 sandbox ergonomics', () => {
   it('exposes TextEncoder/TextDecoder and surfaces kovo.note diagnostics on non-confirmed verdicts', async () => {
     const host = createCodingProveHost({
+      ...proveHostTestPorts(),
       runId: 'bh28-note',
       targetOrigin: 'http://127.0.0.1:9',
       personas: [...PERSONAS],
@@ -282,6 +293,7 @@ describe('BH28 sandbox ergonomics', () => {
 
   it('every runtime kovo.* sandbox member is documented in the LLM-facing proof-script API preamble', async () => {
     const host = createCodingProveHost({
+      ...proveHostTestPorts(),
       runId: 'bh28-note-contract',
       targetOrigin: 'http://127.0.0.1:9',
       personas: [...PERSONAS],

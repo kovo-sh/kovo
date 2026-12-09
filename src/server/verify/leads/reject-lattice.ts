@@ -233,6 +233,8 @@ const HOST_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   v9_no_verify_backend: G,
   v9_no_recorded_exchanges: G,
   v9_no_matched_host_exchanges: G,
+  // A terminal prove round settled with no bound host fact log: host wiring, never a kernel refutation.
+  fact_log_unbound: G,
   singleton_destructive_unprovable: S,
   body_destructive_mutation: S,
   destructive_payload: S,

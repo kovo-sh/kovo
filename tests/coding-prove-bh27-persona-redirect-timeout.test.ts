@@ -4,6 +4,7 @@ import { after, describe, it } from 'node:test'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
+import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {
@@ -57,6 +58,7 @@ describe('BH27 phantom-persona identity laundering', () => {
   it('CodingProveHost refuses unknown personas before dispatch and never marks them authenticated', async () => {
     const sent: string[] = []
     const host = createCodingProveHost({
+      ...proveHostTestPorts(),
       runId: 'bh27-persona',
       targetOrigin: 'http://127.0.0.1:9',
       personas: [{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true }],
@@ -116,6 +118,7 @@ describe('BH27 timeout releases route lock with in-flight writes', () => {
     const events: string[] = []
     let inflightSignal: AbortSignal | undefined
     const host = createCodingProveHost({
+      ...proveHostTestPorts(),
       runId: 'bh27-timeout',
       targetOrigin: 'http://127.0.0.1:9',
       personas: [{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true }],
