@@ -35,7 +35,10 @@ export function coordinatorWindowSec(
   return Math.round(elapsedSec + Math.max(0, (deadlineMs - nowMs) / 1000))
 }
 
-export function renderNarrationOnlyNotice(f: NarrationOnlyFacts, tools: CoordinatorToolNames): string {
+export function renderNarrationOnlyNotice(
+  f: NarrationOnlyFacts,
+  tools: CoordinatorToolNames,
+): string {
   const window = f.windowSec === null ? 'none' : `${f.windowSec}s`
   return (
     `[host notice] No tool called (narration only). active_workers=${f.activeWorkers} idle_slots=${f.idleSlots} ` +

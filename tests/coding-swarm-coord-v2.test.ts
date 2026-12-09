@@ -492,9 +492,16 @@ describe('coding-swarm-coord-v2 engine', () => {
         /^\[host notice\] No tool called \(narration only\)\. active_workers=0 idle_slots=2 spend=\$0\.00\/\$50\.00 elapsed=\d+s\/\S+\. Call a tool \(spawn_worker \/ wait_workers \/ message_worker \/ bash\) or call finish when done\.\n\[host progress\]/,
       )
     }
-    assert.ok(seen.some(s => s.id !== 'coordinator'), 'the worker spawned after the narration turns ran')
+    assert.ok(
+      seen.some(s => s.id !== 'coordinator'),
+      'the worker spawned after the narration turns ran',
+    )
     assert.equal(counters.get('coding_swarm_coord_v2.coordinator.stop.finished'), 1)
-    assert.equal(seen.filter(s => s.id === 'coordinator').length, 6, 'ended by the finish tool call')
+    assert.equal(
+      seen.filter(s => s.id === 'coordinator').length,
+      6,
+      'ended by the finish tool call',
+    )
     assertAppendOnly(seen)
   })
 
@@ -827,7 +834,10 @@ describe('coord-v2 coordinator oracle catalog', () => {
       for (const d of r.dialects)
         assert.ok(COORDINATOR_SYSTEM_PROMPT.includes(d.mode), `${r.canonical} mode ${d.mode}`)
     assert.match(COORDINATOR_SYSTEM_PROMPT, /secondary_fk_write/)
-    assert.match(COORDINATOR_SYSTEM_PROMPT, /spawn initial workers immediately to fill idle slots across/)
+    assert.match(
+      COORDINATOR_SYSTEM_PROMPT,
+      /spawn initial workers immediately to fill idle slots across/,
+    )
   })
 })
 

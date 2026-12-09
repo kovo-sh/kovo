@@ -34,10 +34,7 @@ import {
   type CoordinatorHandoffCause,
 } from './coordinator-prompts.ts'
 import { COORDINATOR_SWARM_TOOLS } from '../../engine/coding-swarm/coordinator-tool-surface.ts'
-import {
-  coordinatorWindowSec,
-  renderNarrationOnlyNotice,
-} from '../../engine/coding-swarm/coordinator-host-notice.ts'
+import { coordinatorWindowSec, renderNarrationOnlyNotice } from './coordinator-host-notice.ts'
 import { errorSummary, type WorkerScratch } from '../../engine/coding-swarm/run-artifacts.ts'
 import { assertNever } from '../../engine/coding-swarm/seam-contracts.ts'
 import type { SwarmBoard, SwarmBoardEvent } from '../../engine/coding-swarm/swarm-board.ts'
@@ -235,7 +232,10 @@ class CoordinatorSession {
       if (res.toolCalls.length === 0) {
         // Narration only is NEVER a finish: only finish_scan, the turn gate, abort or a provider failure end it.
         o.counter('coordinator.narration_only')
-        await this.append({ role: 'user', content: this.narrationNotice() }, { narrationNotice: true })
+        await this.append(
+          { role: 'user', content: this.narrationNotice() },
+          { narrationNotice: true },
+        )
       }
       for (const call of res.toolCalls) {
         await this.executeToolCall(call)

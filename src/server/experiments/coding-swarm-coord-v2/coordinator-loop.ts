@@ -34,7 +34,7 @@ import { renderBoardEntry } from '../../engine/coding-swarm/board.ts'
 import {
   coordinatorWindowSec,
   renderNarrationOnlyNotice,
-} from '../../engine/coding-swarm/coordinator-host-notice.ts'
+} from '../coding-swarm-coordinator/coordinator-host-notice.ts'
 import type { MinimalSwarmBoard } from '../../engine/coding-swarm/board.ts'
 import { renderSandboxResult } from '../../engine/coding-swarm/tool-surface.ts'
 import { errorSummary, WorkerScratch } from '../../engine/coding-swarm/run-artifacts.ts'
@@ -345,7 +345,9 @@ class Coordinator {
       if (this.contextFull()) return 'context_full'
       if (!this.o.admitTurn()) return 'refused'
       if (this.turns > 0) {
-        const content = [this.narrationNotice, this.progressLine()].filter(l => l !== null).join('\n')
+        const content = [this.narrationNotice, this.progressLine()]
+          .filter(l => l !== null)
+          .join('\n')
         const metadata = { hostProgress: true, narrationNotice: this.narrationNotice !== null }
         this.narrationNotice = null
         await this.append({ role: 'user', content }, { metadata })

@@ -638,11 +638,21 @@ describe('BITTER-LESSON-PROMPTS: a — 4-part Coordinator + worker prompt contra
       at('Your tools:'),
       at('Canonical confirmation-kernel oracles'),
     ]
-    assert.deepEqual([...parts].sort((a, b) => a - b), parts, 'goal → scope → safety → tools + oracles')
+    assert.deepEqual(
+      [...parts].sort((a, b) => a - b),
+      parts,
+      'goal → scope → safety → tools + oracles',
+    )
     assert.match(prompt, /observed-surface digest/)
-    assert.match(prompt, /orient in 2-4 quick turns, then spawn initial workers immediately to fill idle slots/)
+    assert.match(
+      prompt,
+      /orient in 2-4 quick turns, then spawn initial workers immediately to fill idle slots/,
+    )
     assert.match(prompt, /rather than running 25\+ solo bash calls while slots sit idle/)
-    assert.match(prompt, /Workers probe live via kovo-run and escalate to kovo-run --prove as soon as they spot/)
+    assert.match(
+      prompt,
+      /Workers probe live via kovo-run and escalate to kovo-run --prove as soon as they spot/,
+    )
     for (const fact of ['idle_slots', 'zero_worker_elapsed', 'idle_slot_seconds', 'ramp=<fact>'])
       assert.ok(prompt.includes(fact), fact)
     assert.match(prompt, /A turn without a tool call never ends the scan: only finish_scan/)
@@ -776,7 +786,8 @@ describe('coding-swarm-coordinator engine', () => {
       if (!isCoordinator(id)) return reply('teams: ruled out')
       if (turn > 0 && turn <= 3) notices.push(lastContent(req))
       if (turn < 3) return reply("I'll spawn w5 next")
-      if (turn === 3) return reply('spawn', [['spawn_worker', { area: 'teams-api', goal: 'reads' }]])
+      if (turn === 3)
+        return reply('spawn', [['spawn_worker', { area: 'teams-api', goal: 'reads' }]])
       if (turn === 4) return reply('wait', [['wait_for_workers', {}]])
       if (turn === 5) footer = lastContent(req)
       return reply('finish', [['finish_scan', { summary: 'done' }]])
@@ -790,10 +801,21 @@ describe('coding-swarm-coordinator engine', () => {
         n,
         /^\[host notice\] No tool called \(narration only\)\. active_workers=0 idle_slots=2 spend=\$0\.00\/\$50\.00 elapsed=1s\/\S+\. Call a tool \(spawn_worker \/ wait_for_workers \/ message_worker \/ bash\) or call finish_scan when done\.$/,
       )
-    assert.equal(counters.get('coding_swarm.worker.started'), 1, 'spawn_worker ran after the narration')
-    assert.match(footer, /\[host progress\].* · idle_slots=2 · queued 0 · zero_worker_elapsed=\d+s · /)
+    assert.equal(
+      counters.get('coding_swarm.worker.started'),
+      1,
+      'spawn_worker ran after the narration',
+    )
+    assert.match(
+      footer,
+      /\[host progress\].* · idle_slots=2 · queued 0 · zero_worker_elapsed=\d+s · /,
+    )
     assert.match(footer, / · idle_slot_seconds=\d+s · ramp=at_max/)
-    assert.equal(counters.get('coding_swarm.coordinator.finish.accepted'), 1, 'only finish_scan ends it')
+    assert.equal(
+      counters.get('coding_swarm.coordinator.finish.accepted'),
+      1,
+      'only finish_scan ends it',
+    )
     assert.equal(counters.get('coding_swarm.coordinator.session_end.finished'), 1)
     assertAppendOnly(seen, 'coordinator')
   })
@@ -805,12 +827,29 @@ describe('coding-swarm-coordinator engine', () => {
     const degraded = runtime(scriptedLlm(finish).port)
     await withSlots(2, () => runEngine({ ...degraded.rt, repo }))
     assert.equal(degraded.counters.get('session.advisory_stage.degraded'), 1)
-    assert.equal(degraded.counters.get('coding_swarm.coordinator.observed_surface_wire_index_lines'), 0)
+    assert.equal(
+      degraded.counters.get('coding_swarm.coordinator.observed_surface_wire_index_lines'),
+      0,
+    )
     const routed = runtime(scriptedLlm(finish).port)
-    const template = { method: 'GET', pathTemplate: '/api/teams/:id', sources: ['captured' as const] }
-    const surface = { read: () => ({ templates: [template], roleDenials: [], priorityHints: { focus: [], variantLeads: [] } }) }
+    const template = {
+      method: 'GET',
+      pathTemplate: '/api/teams/:id',
+      sources: ['captured' as const],
+    }
+    const surface = {
+      read: () => ({
+        templates: [template],
+        roleDenials: [],
+        priorityHints: { focus: [], variantLeads: [] },
+      }),
+    }
     await withSlots(2, () => runEngine({ ...routed.rt, repo, surface }))
-    assert.equal(routed.counters.get('session.advisory_stage.degraded'), undefined, 'advisory /surface/ templates present')
+    assert.equal(
+      routed.counters.get('session.advisory_stage.degraded'),
+      undefined,
+      'advisory /surface/ templates present',
+    )
   })
 
   it('(H2) finish_scan gets one raw-fact reflection while a worker is active, then is accepted', async () => {
