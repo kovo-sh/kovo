@@ -25,8 +25,6 @@ import {
   BoundedLineDecoder,
   astVerifyRequestSchema,
   astVerifyResultSchema,
-  callGraphRequestSchema,
-  callGraphResultSchema,
   maxDockerStderrBytes,
   normalizeReposDirKey,
   offlineScriptRequestSchema,
@@ -34,8 +32,6 @@ import {
   outputNameSchema,
   pathSchema,
   resultSchema,
-  sastScanRequestSchema,
-  sastScanResultSchema,
   shellExecRequestSchema,
   shellExecResultSchema,
   verifyScriptRequestSchema,
@@ -668,16 +664,6 @@ class WorkerSessionChannel {
         )
         return resultSchema.parse(res.result)
       },
-      async analyze(tool, args, opSignal) {
-        const res = await request({ op: 'analyze', tool, args }, opSignal, 30_000)
-        return (res.result as Record<string, unknown>) ?? {}
-      },
-      async sast(rawReq, opSignal) {
-        const parsed = sastScanRequestSchema.parse(rawReq)
-        const timeoutMs = (parsed.timeoutMs ?? 60_000) + 15_000
-        const res = await request({ op: 'sast', ...parsed }, opSignal, timeoutMs)
-        return sastScanResultSchema.parse(res.result)
-      },
       async runScript(rawReq, opSignal) {
         const parsed = offlineScriptRequestSchema.parse(rawReq)
         const timeoutMs = (parsed.timeoutMs ?? 30_000) + 10_000
@@ -744,12 +730,6 @@ class WorkerSessionChannel {
         const timeoutMs = (parsed.timeoutMs ?? 30_000) + 10_000
         const res = await request({ op: 'ast_verify', ...parsed }, opSignal, timeoutMs)
         return astVerifyResultSchema.parse(res.result)
-      },
-      async callGraph(rawReq, opSignal) {
-        const parsed = callGraphRequestSchema.parse(rawReq)
-        const timeoutMs = (parsed.timeoutMs ?? 45_000) + 15_000
-        const res = await request({ op: 'call_graph', ...parsed }, opSignal, timeoutMs)
-        return callGraphResultSchema.parse(res.result)
       },
       // `RunScope.use` / `await using` reaping: `[Symbol.asyncDispose]` is the same idempotent teardown as
       // `close()` (the inner `close` is memoized), so a leased session is reaped LIFO with the rest of the run.

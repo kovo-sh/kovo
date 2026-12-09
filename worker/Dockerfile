@@ -109,40 +109,16 @@ RUN chmod 0644 /opt/kovo-worker/package.json /opt/kovo-worker/package-lock.json 
   && ln -sf "${AST_GREP_BIN}" /usr/local/bin/ast-grep \
   && ln -sf "${AST_GREP_BIN}" /usr/local/bin/sg
 
-COPY rules /opt/kovo-rules
-RUN chmod -R a+rX /opt/kovo-rules \
-  && mkdir -p /tmp/.config /tmp/.cache /tmp/rule-check \
-  && printf 'const x = req.query.id; el.innerHTML = x;\n' > /tmp/rule-check/a.js \
-  && printf 'const x: string = req.query.id; el.innerHTML = String(x);\n' > /tmp/rule-check/a.ts \
-  && printf 'export const C = () => <div dangerouslySetInnerHTML={{ __html: x }} />;\n' > /tmp/rule-check/a.tsx \
-  && printf 'import subprocess\nsubprocess.run(x, shell=True)\n' > /tmp/rule-check/a.py \
-  && printf 'package main\nfunc f() { db.Query(fmt.Sprintf("%s", x)) }\n' > /tmp/rule-check/a.go \
-  && printf 'class A { void f(java.sql.Statement s, String x) throws Exception { s.executeQuery("SELECT " + x); } }\n' > /tmp/rule-check/a.java \
-  && printf '<?php eval($_GET["x"]); ?>\n' > /tmp/rule-check/a.php \
-  && printf 'system(params[:cmd])\n' > /tmp/rule-check/a.rb \
-  && printf 'resource "aws_s3_bucket" "b" { bucket = "x" }\n' > /tmp/rule-check/a.tf \
-  && printf 'hostNetwork: true\n' > /tmp/rule-check/a.yaml \
-  && printf 'FROM ubuntu:latest\nUSER root\n' > /tmp/rule-check/Dockerfile \
-  && HOME=/tmp XDG_CONFIG_HOME=/tmp/.config XDG_CACHE_HOME=/tmp/.cache opengrep scan --config /opt/kovo-rules/opengrep --json --no-git-ignore /tmp/rule-check \
-     | node -e 'const d = JSON.parse(require("fs").readFileSync(0,"utf8")); if ((d.errors||[]).length || (d.skipped_rules||[]).length) { console.error(JSON.stringify(d, null, 2)); process.exit(1); } if (!(d.results||[]).length) { console.error("No opengrep matches on fixture"); process.exit(1); }' \
-  && ast-grep scan --config /opt/kovo-rules/ast-grep/sgconfig.yml --json=compact /tmp/rule-check \
-     | node -e 'const d = JSON.parse(require("fs").readFileSync(0,"utf8")); if (!Array.isArray(d) || !d.some(m => m.ruleId === "kovo-ast-tsx-dangerous-html")) { console.error("Missing ast-grep tsx match", d); process.exit(1); }' \
-  && TRIVY_CACHE_DIR=/opt/trivy-cache trivy fs --scanners vuln,misconfig --offline-scan --skip-db-update --skip-java-db-update --skip-check-update --cache-dir /opt/trivy-cache --format json --quiet /tmp/rule-check \
+RUN mkdir -p /tmp/.config /tmp/.cache /tmp/tool-check \
+  && printf 'FROM ubuntu:latest\nUSER root\n' > /tmp/tool-check/Dockerfile \
+  && TRIVY_CACHE_DIR=/opt/trivy-cache trivy fs --scanners vuln,misconfig --offline-scan --skip-db-update --skip-java-db-update --skip-check-update --cache-dir /opt/trivy-cache --format json --quiet /tmp/tool-check \
      | node -e 'const d = JSON.parse(require("fs").readFileSync(0,"utf8")); if (!Array.isArray(d.Results)) { console.error("Trivy offline failed"); process.exit(1); }' \
   && XDG_CACHE_HOME=/nonexistent node -e 'const swc = require("@swc/core"); const m = swc.parseSync("export const x: number = 1;", { syntax: "typescript" }); if (m.type !== "Module") process.exit(1);' \
-  && rm -rf /tmp/rule-check /tmp/.config /tmp/.cache
+  && rm -rf /tmp/tool-check /tmp/.config /tmp/.cache
 
-COPY analyzers.ts bridge.ts shell-exec.ts ./
-COPY \
-  analyzers/ast-utils.ts \
-  analyzers/call-graph-model.ts \
-  analyzers/call-graph-taint.ts \
-  analyzers/call-graph-text.ts \
-  analyzers/call-graph.ts \
-  analyzers/inspectors.ts \
-  ./analyzers/
-RUN chmod 0644 /opt/kovo-worker/analyzers.ts /opt/kovo-worker/analyzers/*.ts /opt/kovo-worker/bridge.ts /opt/kovo-worker/shell-exec.ts /opt/kovo-worker/package.json /opt/kovo-worker/package-lock.json \
-  && chmod -R a+rX /opt/kovo-worker /opt/kovo-rules
+COPY bridge.ts shell-exec.ts ./
+RUN chmod 0644 /opt/kovo-worker/bridge.ts /opt/kovo-worker/shell-exec.ts /opt/kovo-worker/package.json /opt/kovo-worker/package-lock.json \
+  && chmod -R a+rX /opt/kovo-worker
 
 # Native-shell CLIs + canonical oracle examples live on the immutable rootfs (`/tmp` is tmpfs `noexec`).
 # `kovo-cli` passes its invoked name so the `kovo-{http,prove,board}` symlinks select the mode. They speak the
@@ -181,9 +157,9 @@ ENV PATH="/opt/kovo-venv/bin:/opt/kovo-worker/node_modules/.bin:/usr/local/bin:/
     KOVO_SCRATCH="/tmp/kovo-scratch"
 
 USER 10001:10001
-# Build-time non-root invariant: fail build immediately if any worker/rule file is unreadable by
+# Build-time non-root invariant: fail build immediately if any worker file is unreadable by
 # uid 10001 (e.g. host umask 0077 COPY 0600 on package.json) or bridge.ts fails to boot.
-RUN test -z "$(find /opt/kovo-worker /opt/kovo-rules ! -readable 2>/dev/null | head -n1)" \
+RUN test -z "$(find /opt/kovo-worker ! -readable 2>/dev/null | head -n1)" \
   && printf '{"id":"build-check","op":"shutdown"}\n' | node --max-old-space-size=512 /opt/kovo-worker/bridge.ts --session >/dev/null \
   && rm -rf /tmp/kovo-* /tmp/.cache /tmp/.config
 ENTRYPOINT ["node", "--max-old-space-size=512", "/opt/kovo-worker/bridge.ts"]

@@ -7,9 +7,4 @@ node_modules
 !bin/kovo-cli.ts
 !examples
 !examples/**
-!analyzers.ts
-!analyzers/
-!analyzers/**
 !Dockerfile
-!rules
-!rules/**

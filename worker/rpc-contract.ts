@@ -166,7 +166,7 @@ export const ASYNC_PIVOT_CHANNELS = ['poll_convergence', 'oob_relay', 'browser_t
 export const WORKER_RPC_OPS = [
   'http.send', 'http.race_burst', 'browser.visit', 'oob.mint', 'oob.check', 'capability.seal', 'crypto.hmac_sign', 'crypto.hash', 'crypto.jwt_sign', 'async.await',
   'prove.access_boundary', 'prove.persisted_mutation', 'prove.boolean_diff', 'prove.timing_diff', 'prove.oob_callback', 'prove.race_burst', 'prove.injection_diff', 'prove.signed_url_mint', 'composite.verify',
-  'ptc.http', 'ptc.batch', 'ptc.race', 'ptc.browser', 'ptc.oob', 'ptc.probe', 'ptc.analyze', 'ptc.searchRun', 'ptc.repo', 'ptc.recordFact', 'ptc.queryCves',
+  'ptc.http', 'ptc.batch', 'ptc.race', 'ptc.browser', 'ptc.oob', 'ptc.probe', 'ptc.searchRun', 'ptc.repo', 'ptc.recordFact', 'ptc.queryCves',
 ] as const
 export type WorkerRpcOp = (typeof WORKER_RPC_OPS)[number]
 export const WORKER_RPC_OP_SET: ReadonlySet<string> = new Set<string>(WORKER_RPC_OPS)
@@ -176,7 +176,7 @@ export const WORKER_RPC_WIRE_OPS: Readonly<Record<WorkerRpcOp, string>> = {
   'crypto.hmac_sign': 'crypto.hmacSign', 'crypto.hash': 'crypto.hash', 'crypto.jwt_sign': 'crypto.jwtSign', 'async.await': 'async.awaitResult',
   'prove.access_boundary': 'prove.accessBoundary', 'prove.persisted_mutation': 'prove.persistedMutation', 'prove.boolean_diff': 'prove.differential', 'prove.timing_diff': 'prove.differential',
   'prove.oob_callback': 'prove.oob', 'prove.race_burst': 'prove.race', 'prove.injection_diff': 'prove.injection', 'prove.signed_url_mint': 'prove.signedUrlMint', 'composite.verify': 'composite.verify',
-  'ptc.http': 'http', 'ptc.batch': 'http', 'ptc.race': 'http', 'ptc.browser': 'browser', 'ptc.oob': 'oob', 'ptc.probe': 'probe', 'ptc.analyze': 'analyze',
+  'ptc.http': 'http', 'ptc.batch': 'http', 'ptc.race': 'http', 'ptc.browser': 'browser', 'ptc.oob': 'oob', 'ptc.probe': 'probe',
   'ptc.searchRun': 'searchRun', 'ptc.repo': 'repo', 'ptc.recordFact': 'recordFact', 'ptc.queryCves': 'queryCves',
 }
 /** Wire args for `capability.seal` (the SDK resolves `exchange`/`hopId`/selector aliases before sending). */
@@ -192,7 +192,7 @@ export interface WorkerRpcArgsMap {
   'prove.oob_callback': Omit<OobCallbackInput, 'inject'> & { inject?: OobInjectionInput; phase?: 'start' | 'finish' }; 'prove.race_burst': RaceBurstInput
   'prove.injection_diff': InjectionDifferentialInput; 'prove.signed_url_mint': SignedUrlMintInput; 'composite.verify': { receipt: CompositeProofReceiptInput }
   'ptc.http': PtcHttpRequest; 'ptc.batch': { mode: 'batch'; requests: PtcHttpRequest[]; [key: string]: unknown }; 'ptc.race': Partial<Omit<PtcRaceBurstRequest, 'requests'>> & { mode: 'race'; requests: PtcHttpRequest[] }
-  'ptc.browser': Record<string, unknown>; 'ptc.oob': Record<string, unknown>; 'ptc.probe': Record<string, unknown>; 'ptc.analyze': Record<string, unknown>
+  'ptc.browser': Record<string, unknown>; 'ptc.oob': Record<string, unknown>; 'ptc.probe': Record<string, unknown>
   'ptc.searchRun': { target?: PtcSearchRunTarget; kind?: string; [key: string]: unknown }; 'ptc.repo': { action?: 'search' | 'read' | 'list'; [key: string]: unknown }
   'ptc.recordFact': Record<string, unknown>; 'ptc.queryCves': Record<string, unknown>
 }
@@ -201,7 +201,7 @@ export interface WorkerRpcResultMap {
   'crypto.hmac_sign': HmacSignResult; 'crypto.hash': HashResult; 'crypto.jwt_sign': JwtSignResult; 'async.await': AsyncAwaitResult
   'prove.access_boundary': AccessBoundaryProof; 'prove.persisted_mutation': PersistedMutationProof; 'prove.boolean_diff': DifferentialProof; 'prove.timing_diff': DifferentialProof
   'prove.oob_callback': OobCallbackProof; 'prove.race_burst': RaceBurstProof; 'prove.injection_diff': InjectionDifferentialProof; 'prove.signed_url_mint': SignedUrlMintProof; 'composite.verify': CompositeVerificationResult
-  'ptc.http': PtcHttpResponse; 'ptc.batch': PtcBatchResponse; 'ptc.race': PtcRaceResponse; 'ptc.browser': unknown; 'ptc.oob': unknown; 'ptc.probe': unknown; 'ptc.analyze': unknown
+  'ptc.http': PtcHttpResponse; 'ptc.batch': PtcBatchResponse; 'ptc.race': PtcRaceResponse; 'ptc.browser': unknown; 'ptc.oob': unknown; 'ptc.probe': unknown
   'ptc.searchRun': unknown; 'ptc.repo': unknown; 'ptc.recordFact': unknown; 'ptc.queryCves': unknown
 }
 /** Discriminated union over every host↔worker RPC action (narrow on `op`). */

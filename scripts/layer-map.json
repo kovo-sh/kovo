@@ -436,12 +436,11 @@
       "files": [
         "src/server/runtime/sandbox/runtimes/*.ts",
         "src/server/runtime/tools/packs/*.ts",
-        "worker/analyzers/*.ts",
         "tests/sandbox-runtime-*.test.ts"
       ],
       "registry": "src/server/runtime/sandbox/runtimes/index.ts",
       "maxRegistryLines": 4,
-      "description": "New sandbox runtime / tool pack / worker analyzer."
+      "description": "New sandbox runtime / tool pack."
     },
     "provider": {
       "files": [

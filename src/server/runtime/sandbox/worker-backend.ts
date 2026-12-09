@@ -8,7 +8,6 @@ import { createHash, randomUUID } from 'node:crypto'
 import { chmodSync, chownSync, existsSync, lstatSync, mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import type { z } from 'zod'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
 import { resolveAppAsset } from '../app-paths.ts'
 import { assertNever } from '../../run-status.ts'
@@ -34,11 +33,10 @@ import { liveStagedScratchDirRegistry } from '../../core/scratch/live-staged-scr
 import {
   DEFAULT_FOREIGN_OWNER_TTL_MS, DEFAULT_STALE_CREATED_MS, WORKER_OWNER_PID_LABEL, WORKER_OWNER_PID_NS_LABEL, WORKER_OWNER_START_TIME_LABEL,
   WORKER_POOL_INSTANCE_LABEL, assignmentNamespace, cellNamespace, createdAtNamespace, maxDockerStderrBytes, runNamespace, sessionNamespace,
-  normalizeReposDirKey, warmNamespace, workerNamespace, workerOptionsSignature, type callGraphSinkKindSchema,
-  type AstVerifyRequest, type AstVerifyResult, type CallGraphRequest, type CallGraphResult, type ContainerArgsInput, type DockerRunner,
+  normalizeReposDirKey, warmNamespace, workerNamespace, workerOptionsSignature,
+  type AstVerifyRequest, type AstVerifyResult, type ContainerArgsInput, type DockerRunner,
   type DoodScratchConfig, type OfflineScriptRequest, type OfflineScriptResult, type PreparedReadableMount, type PreparedReposMount,
-  type InstalledLiveExitHooks, type LiveExitHookOptions, type SastEngine, type SastFinding, type SastScanRequest, type SastScanResult,
-  type SastSeverity, type SharedWarmPoolInput, type ShellExecRequest, type ShellExecResult, type StageReposLimits, type VerifyScriptRequest,
+  type InstalledLiveExitHooks, type LiveExitHookOptions, type SharedWarmPoolInput, type ShellExecRequest, type ShellExecResult, type StageReposLimits, type VerifyScriptRequest,
   type VerifyScriptResult, type WorkerContainerStats, type WorkerHost, type WorkerJob, type WorkerResult,
   type WorkerSessionOptions as BaseWorkerSessionOptions,
 } from './worker-backend-types.ts'
@@ -46,14 +44,13 @@ import {
 export {
   BoundedLineDecoder, DEFAULT_FOREIGN_OWNER_TTL_MS, MAX_WORKER_LINE_BYTES, WORKER_OWNER_PID_LABEL,
   WORKER_OWNER_PID_NS_LABEL, WORKER_OWNER_START_TIME_LABEL, WORKER_POOL_INSTANCE_LABEL,
-  astVerifyRequestSchema, astVerifyResultSchema, callGraphRequestSchema, callGraphResultSchema,
-  callGraphSinkKindSchema, offlineScriptRequestSchema, offlineScriptResultSchema, sastEngineSchema, sastFindingSchema,
-  sastScanRequestSchema, sastScanResultSchema, sastSeveritySchema, shellExecRequestSchema, shellExecResultSchema,
+  astVerifyRequestSchema, astVerifyResultSchema, offlineScriptRequestSchema, offlineScriptResultSchema,
+  shellExecRequestSchema, shellExecResultSchema,
   verifyScriptRequestSchema, verifyScriptResultSchema, workerOptionsSignature, WorkerOutputStreamError,
 } from './worker-backend-types.ts'
 export type {
-  AstVerifyRequest, AstVerifyResult, CallGraphRequest, CallGraphResult, DockerRunner, DoodScratchConfig, OfflineScriptRequest,
-  OfflineScriptResult, PreparedReadableMount, PreparedReposMount, SastEngine, SastFinding, SastScanRequest, SastScanResult, SastSeverity,
+  AstVerifyRequest, AstVerifyResult, DockerRunner, DoodScratchConfig, OfflineScriptRequest,
+  OfflineScriptResult, PreparedReadableMount, PreparedReposMount,
   ShellExecRequest, ShellExecResult, StageReposLimits, VerifyScriptRequest, VerifyScriptResult, WorkerContainerStats, WorkerJob,
   WorkerResult, InstalledLiveExitHooks, LiveExitHookOptions, LiveExitHookTarget,
 } from './worker-backend-types.ts'
@@ -65,7 +62,7 @@ export { MAX_ACTIVE_WARM_POOLS } from './worker-backend-exec.ts'
 export { ptcExecRequestSchema, ptcExecResultSchema, type PtcExecRequest, type PtcExecResult }
 export { classifyOwnerLiveness, currentPidNamespace, isOwnerPidAlive, readProcStartTicks } from './worker-backend-owner.ts'
 import type * as WorkerProtocol from '../../../../worker/protocol.ts' // compile-time host <-> worker wire parity only (erased at runtime)
-type _WorkerProtocolParity = WorkerProtocol.AssertProtocolParity<[WorkerProtocol.ProtocolParity<WorkerJob, WorkerProtocol.WorkerJob>, WorkerProtocol.ProtocolParity<WorkerResult, WorkerProtocol.WorkerResult>, WorkerProtocol.ProtocolParity<SastEngine, WorkerProtocol.SastEngine>, WorkerProtocol.ProtocolParity<SastSeverity, WorkerProtocol.SastSeverity>, WorkerProtocol.ProtocolParity<SastFinding, WorkerProtocol.SastFinding>, WorkerProtocol.ProtocolParity<SastScanRequest, WorkerProtocol.SastScanRequest>, WorkerProtocol.ProtocolParity<SastScanResult, WorkerProtocol.SastScanResult>, WorkerProtocol.ProtocolParity<OfflineScriptRequest, WorkerProtocol.OfflineScriptRequest>, WorkerProtocol.ProtocolParity<OfflineScriptResult, WorkerProtocol.OfflineScriptResult>, WorkerProtocol.ProtocolParity<VerifyScriptRequest, WorkerProtocol.HostVerifyScriptRequest>, WorkerProtocol.ProtocolParity<VerifyScriptResult, WorkerProtocol.VerifyScriptResult>, WorkerProtocol.ProtocolParity<PtcExecRequest, WorkerProtocol.HostPtcExecRequest>, WorkerProtocol.ProtocolParity<PtcExecResult, WorkerProtocol.PtcExecResult>, WorkerProtocol.ProtocolParity<AstVerifyRequest, WorkerProtocol.AstVerifyRequest>, WorkerProtocol.ProtocolParity<AstVerifyResult, WorkerProtocol.AstVerifyResult>, WorkerProtocol.ProtocolParity<CallGraphRequest, WorkerProtocol.CallGraphRequest>, WorkerProtocol.ProtocolParity<CallGraphResult, WorkerProtocol.HostCallGraphResult>, WorkerProtocol.ProtocolParity<z.infer<typeof callGraphSinkKindSchema>, WorkerProtocol.CallGraphSinkKind>]>
+type _WorkerProtocolParity = WorkerProtocol.AssertProtocolParity<[WorkerProtocol.ProtocolParity<WorkerJob, WorkerProtocol.WorkerJob>, WorkerProtocol.ProtocolParity<WorkerResult, WorkerProtocol.WorkerResult>, WorkerProtocol.ProtocolParity<OfflineScriptRequest, WorkerProtocol.OfflineScriptRequest>, WorkerProtocol.ProtocolParity<OfflineScriptResult, WorkerProtocol.OfflineScriptResult>, WorkerProtocol.ProtocolParity<VerifyScriptRequest, WorkerProtocol.HostVerifyScriptRequest>, WorkerProtocol.ProtocolParity<VerifyScriptResult, WorkerProtocol.VerifyScriptResult>, WorkerProtocol.ProtocolParity<PtcExecRequest, WorkerProtocol.HostPtcExecRequest>, WorkerProtocol.ProtocolParity<PtcExecResult, WorkerProtocol.PtcExecResult>, WorkerProtocol.ProtocolParity<AstVerifyRequest, WorkerProtocol.AstVerifyRequest>, WorkerProtocol.ProtocolParity<AstVerifyResult, WorkerProtocol.AstVerifyResult>]>
 
 const processSessionId = randomUUID()
 const liveContainers = new Set<string>()
@@ -186,14 +183,11 @@ export interface WorkerSession extends Partial<AsyncDisposable> {
   exec(command: string, outputs: string[], signal: AbortSignal, timeoutMs?: number): Promise<WorkerResult>
   /** Native `/bin/bash -c` (`shell_exec`) over the stdio bridge (`EXEC=0` safe); sole `sandbox.execBash` backend. */
   shellExec?(req: ShellExecRequest, signal: AbortSignal): Promise<ShellExecResult>
-  analyze(tool: WorkerProtocol.AnalyzerName, args: Record<string, unknown>, signal: AbortSignal): Promise<Record<string, unknown>>
-  sast(req: SastScanRequest, signal: AbortSignal): Promise<SastScanResult>
   runScript(req: OfflineScriptRequest, signal: AbortSignal): Promise<OfflineScriptResult>
   /** Layer-3 `kovo_verify` script; claims are oracle-checked host-side. */
   verifyScript?(req: VerifyScriptRequest, signal: AbortSignal): Promise<VerifyScriptResult>
   ptcExec?(req: PtcExecRequest, signal: AbortSignal): Promise<PtcExecResult>
   verifyStaticAst(req: AstVerifyRequest, signal: AbortSignal): Promise<AstVerifyResult>
-  callGraph?(req: CallGraphRequest, signal: AbortSignal): Promise<CallGraphResult>
   close(): Promise<void> // `[Symbol.asyncDispose]` (when present) = idempotent `close()` for `RunScope.use` reaping.
 }
 
