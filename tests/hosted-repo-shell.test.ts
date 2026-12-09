@@ -22,7 +22,10 @@ describe('hosted repo shell (single worker shell_exec path)', () => {
       workspaceSessions: shell.workspaceSessions,
     })
     try {
-      assert.ok(rt.sandbox, 'black-box hosted runtime exposes sandbox.execBash via the worker shell')
+      assert.ok(
+        rt.sandbox,
+        'black-box hosted runtime exposes sandbox.execBash via the worker shell',
+      )
       assert.equal(typeof rt.openWorkspace, 'function', 'black-box cells bind sticky workspaces')
       assert.equal(rt.repo, null, 'black-box cells expose no repo port')
     } finally {
