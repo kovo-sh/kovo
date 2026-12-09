@@ -43,14 +43,12 @@ const META_KEYS: ReadonlySet<string> = new Set(
   'id ok success status statuscode code state error errors message detail reason type kind version ts timestamp createdat updatedat'.split(' '))
 const DENIAL_STRS: ReadonlySet<string> = new Set(
   'denied forbidden unauthorized unauthorised unauthenticated rejected refused failed error notfound accessdenied loginrequired'.split(' '))
-
 const pass = (reasonCode?: string): FactPredicateOutcome => (reasonCode ? { ok: true, reasonCode } : { ok: true })
 const fail = (rejectedBy: string, failedStage: string): FactPredicateOutcome => ({ ok: false, rejectedBy, failedStage })
 const normToken = (v: string | null | undefined): string => (typeof v === 'string' ? v.trim().toLowerCase() : '')
 const normKey = (k: string): string => k.trim().toLowerCase().replace(/[_-]+/g, '')
 /** True iff `key` is a non-substantive metadata/envelope key (e.g. `ok`, `status`, `message`, `id`). */
 export const isSubstantiveMetaKey = (key: string): boolean => META_KEYS.has(normKey(key))
-
 /** Pure recursive check that a JSON payload carries substantive non-denial, non-metadata content. */
 export function hasSubstantiveJson(node: unknown, depth = 0): boolean {
   if (depth > 5 || node === null || node === undefined) return false
@@ -64,7 +62,6 @@ export function hasSubstantiveJson(node: unknown, depth = 0): boolean {
   }
   return false
 }
-
 /** True iff `key` names a valid resource/object ID field (excluding user/owner/tenant/org keys). */
 export const isObjectIdKey = (key: string): boolean => { const nk = normKey(key); return nk.length > 0 && !EXCLUDED_ID_KEYS.has(nk) && OBJECT_ID_KEYS.has(nk) }
 /** Wire-success predicate over the folded {@link foldStatus} outcome (`ok`; rejects null/undefined/NaN/non-2xx). */
@@ -85,7 +82,6 @@ export const isAuthDenied = (exchange: FactExchange): boolean =>
 export const isNotFoundOutcome = (exchange: FactExchange): boolean =>
   outcomeIsNotFound(foldStatus(exchange.status))
   || (STRUCTURED_TRANSPORTS.has(exchange.transport) && exchange.semanticOutcome === 'not_found' && exchange.hasTypedDenialError && !exchange.isSubstantive)
-
 function collectRequestParts(exchange: FactExchange): string[] {
   const parts: string[] = []
   const push = (v: string | null | undefined): void => { if (typeof v === 'string' && v.length > 0) parts.push(v) }
@@ -103,7 +99,6 @@ function collectRequestParts(exchange: FactExchange): string[] {
   walk(exchange.requestJson, 0)
   return parts
 }
-
 /** Anti-reflection: URI/JSON/HTML/zero-width canonicalization, 3-alignment base64, and >=12-char sliding windows. */
 export function hasReflectionInRequest(exchange: FactExchange, needle: string): boolean {
   const trimmed = needle.trim()
@@ -133,7 +128,6 @@ export function hasReflectionInRequest(exchange: FactExchange, needle: string): 
 }
 
 type ShareGrantKind = 'visibility' | 'public_bool' | 'private_bool' | 'share_list'
-
 function scanShareOrGrantPayload(opts: {
   pathAndQuery?: string | null; requestJson?: unknown; requestBody?: string | null
   responseJson?: unknown; extraBlockedTokens?: readonly string[]; signals: Set<string>
@@ -187,6 +181,15 @@ function scanShareOrGrantPayload(opts: {
   if (opts.responseJson !== undefined) walk(opts.responseJson, '', null, 0)
 }
 
+/** R305-GRANT-04 (share-free routes): body minus top-level `access: proxy|direct`, iff exact (raw == JSON) and principal-free. */
+export function connModeStripped({ requestJson: json, requestBody: raw }: Pick<FactExchange, 'requestJson' | 'requestBody'>): unknown {
+  const free = (n: unknown, d: number): boolean => d < 9 && (n === null || typeof n !== 'object'
+    ? typeof n !== 'number' && !String(n).includes('@')
+    : !Array.isArray(n) && Object.entries(n).every(([k, v]) => !/ids?$/.test(normKey(k)) && free(v, d + 1)))
+  if (!free(json, 0) || (raw && raw.replace(/\s/g, '') !== (JSON.stringify(json) ?? '').replace(/\s/g, ''))) return json
+  return json === null || typeof json !== 'object' ? json : Object.fromEntries(Object.entries(json)
+    .filter(([k, v]) => !(normKey(k) === 'access' && typeof v === 'string' && /^(?:proxy|direct|browser|server)$/i.test(v.trim()))))
+}
 /** Pure scanner for share/grant/visibility/negated-private intent in request/response payloads. */
 export function detectShareOrGrantSignals(exchange: FactExchange, includeResponse = false): string[] {
   const signals = new Set<string>()
@@ -199,7 +202,6 @@ export function detectShareOrGrantSignals(exchange: FactExchange, includeRespons
   })
   return [...signals]
 }
-
 /** Fail-closed scanner for public/shared/negated-private/blocked-token inputs across query, JSON, JSON-in-string, and form bodies. */
 export const hasShareOrGrantInput = (input: {
   pathAndQuery?: string | null; requestJson?: unknown; requestBody?: string | null; extraBlockedTokens?: readonly string[]
@@ -235,7 +237,6 @@ export function hasPublicAccessVeto(graph: EvidenceFactGraph, query: PublicAcces
   }
   return pass('no_public_access_veto')
 }
-
 /** Full-window all-tenant scan for share/grant/role/visibility mutations or intervening object writes. */
 export function hasInterveningStateGrant(graph: EvidenceFactGraph, query: InterveningStateGrantQuery): FactPredicateOutcome {
   const startSeq = query.windowStartSeq ?? 0
@@ -257,7 +258,6 @@ export function hasInterveningStateGrant(graph: EvidenceFactGraph, query: Interv
   }
   return pass('no_intervening_state_grant')
 }
-
 /** Verify strict sequence ordering, clean session, same operation/object, distinct persona, and expected control polarity. */
 export function verifyControlBeforeProbe(graph: EvidenceFactGraph, query: ControlBeforeProbeQuery): FactPredicateOutcome {
   if (!graph.integrity.ok) return fail('transcript_integrity_failed', 'control_before_probe')
