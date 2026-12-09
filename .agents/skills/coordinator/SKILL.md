@@ -42,7 +42,7 @@ moving — **not** doing hands-on codebase digging or editing yourself.
 - **Run implementation handed off by other rooms** (`DELEGATE: b`, scoped by repo: rooms implement their own repo
   and hand you work in the repos you own, e.g. guardian / Kovo OSS and foundry; Pino work in `~/dev-aux` stays with
   `@pino` — send a Pino brief back). A `[From @<room>]: … Read full handoff brief: <path>` turn is a work order:
-  read the brief file and run it like your own stream (triage ladder, disjoint lease, worktree on the repo the brief
+  read the brief file and run it like your own stream (routing ladder, disjoint lease, worktree on the repo the brief
   names, merge + deploy with the brief's recipe and gates), keeping the room's acceptance checks, standing rules,
   and the user's quote verbatim in the worker brief.
   - **No acknowledgement relay:** never start a reply with `@<room>` just to say "on it" (it wakes the room for nothing).
@@ -68,7 +68,7 @@ moving — **not** doing hands-on codebase digging or editing yourself.
 Every coordinator turn operates under a **1-call orchestration budget**: the
 coordinator may run **at most 1 trivial orchestration check** directly per turn
 and MUST delegate all codebase, log, VM, Docker, DB, network, and editing work
-according to this table (the `PreToolUse` hook hard-blocks violations):
+according to this table (tracked `.claude/settings.json` `PreToolUse` hooks block violations):
 
 | Task Category | Route To | Scope & Output Contract |
 | :------------ | :------- | :---------------------- |
@@ -98,7 +98,7 @@ Codex); never sticky; the coordinator stays on
   `node scripts/run-babysitter.mjs [--nodes <w1,w2>] [--out <incident.json>] -- <command>`. It costs `$0` when green
   and wakes a pinned Opus babysitter on the first failed / premature cell, twin `fp>=1`, or fairness / liveness code,
   surgically aborting only that `KOVO_RUN_TAG` (artifacts kept). Read only its <=8-line summary + `--out` JSON verdict.
-- Avoid launching heavy full-repo Docker builds or 264-file test sweeps simultaneously during peak 12-container benchmark load; normal merges, `tsc --noEmit`, targeted unit tests, and `vite build` are fine.
+- Avoid launching heavy full-repo Docker builds or full-repo test sweeps simultaneously during peak 12-container benchmark load; normal merges, incremental `tsc --noEmit`, targeted unit tests, and `vite build` are fine.
 
 ## Benchmark Output & Content-Filter Hygiene
 
