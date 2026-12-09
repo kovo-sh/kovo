@@ -113,9 +113,11 @@ function ipv4ToInt(ip: string): number | null {
   return out >>> 0
 }
 
-/** Exact IP, IPv4 CIDR, or `*` wildcard. IPv6 is compared textually. */
+/**
+ * Exact IP, IPv4 CIDR, or `*` wildcard. IPv6 is compared textually. Fail closed: an empty allowlist admits nothing —
+ * allow-all requires an explicit operator `*` entry.
+ */
 export function ipInAllowlist(rawIp: string | undefined, allowlist: readonly string[]): boolean {
-  if (allowlist.length === 0) return true
   const ip = normalizeIp(rawIp)
   if (!ip) return false
   for (const entryRaw of allowlist) {

@@ -79,6 +79,7 @@ describe('oob-relay module split', () => {
     let now = 1_000_000
     const relay = new facade.OobRelay({
       env: {},
+      allowlist: ['*'],
       now: () => now,
       immediateMs: 0,
       maxCallbacksPerIpWindow: 1,

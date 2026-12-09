@@ -311,7 +311,7 @@ test('C-1: out-of-scope origin, non-http(s) scheme, scopePolicy, and tripped kil
 })
 
 test('H-20: real CanaryBroker + OobRelay callbacks match and promote without artifact: exchangeId mismatch', async () => {
-  const canary = new CanaryBroker()
+  const canary = new CanaryBroker({ publicProfile: { allowlist: ['*'] } })
   await canary.startLocalListener()
   const runId = `t1-oob-${randomUUID().slice(0, 8)}`
   const rpcServer = new VerifyRpcServer({

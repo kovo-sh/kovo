@@ -510,7 +510,7 @@ test('M0: a late blind pending_oob callback for an SSRF canary never becomes a c
   const asset = run.candidates[0]!
   const worker = storage.workerList(runId)[0]
     ?? storage.makeWorker(run, 'verification', asset, 'Async SSRF check', 'Promotion fixture')
-  const canaryBroker = new CanaryBroker({ storage })
+  const canaryBroker = new CanaryBroker({ publicProfile: { allowlist: ['*'] }, storage })
   const execution = new Execution(storage, { canaryBroker })
   t.after(() => execution.stop())
 
@@ -627,7 +627,7 @@ test('M0: a promotion without a carrying exchange or for a non-probe canary neve
   const asset = run.candidates[0]!
   const worker = storage.workerList(runId)[0]
     ?? storage.makeWorker(run, 'verification', asset, 'Async SSRF negative', 'Promotion fixture')
-  const canaryBroker = new CanaryBroker({ storage })
+  const canaryBroker = new CanaryBroker({ publicProfile: { allowlist: ['*'] }, storage })
   const execution = new Execution(storage, { canaryBroker })
   t.after(() => execution.stop())
 

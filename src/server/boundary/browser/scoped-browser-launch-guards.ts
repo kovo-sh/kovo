@@ -12,6 +12,14 @@ import type {
   PlaywrightBrowserLike,
 } from './scoped-browser-types.ts'
 import { isAssetOriginAllowed } from './scoped-browser-request-policy.ts'
+import { PHASE0_GRAPHQL_WS_EVENT_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
+
+/**
+ * Chars of raw `message` handler source kept per listener preview. No handler-preview budget is registered; the
+ * nearest registered runtime-capture preview ceiling applies. A clipped preview sets `previewTruncated` and keeps
+ * the full `sourceChars`, so the advisory evidence never hides that it was cut.
+ */
+const HANDLER_SOURCE_PREVIEW_CHARS = PHASE0_GRAPHQL_WS_EVENT_BUDGETS.maxSampleFrameChars
 
 /**
  * Determine whether a CONNECT / WebSocket port is allowed for the active grant and scope policy.
@@ -189,15 +197,20 @@ export const postMessageInstrumentationScript = `
     enumerable: false,
   });
 
+  // Advisory evidence only: the raw handler source (bounded, truncation recorded). Whether a handler validates
+  // event.origin is left to the reader; the canary verdict comes from observed effects in the probe snapshot.
   const inspectHandler = (fn) => {
+    let src;
     try {
-      const src = typeof fn === 'function' ? Function.prototype.toString.call(fn) : String(fn);
-      const preview = src.slice(0, 300);
-      const checksOrigin = /(?:event|evt|e|msg)\\.origin\\s*(?:===|!==|==|!=)|\\.origin\\.endsWith|\\.origin\\.includes|allowedOrigins/i.test(src);
-      state.handlers.push({ preview, checksOrigin });
-    } catch {
-      state.handlers.push({ preview: '[uninspectable handler]', checksOrigin: false });
+      src = typeof fn === 'function' ? Function.prototype.toString.call(fn) : String(fn);
+    } catch (err) {
+      src = '[uninspectable handler: ' + (err && err.name ? err.name : 'error') + ']';
     }
+    state.handlers.push({
+      preview: src.slice(0, ${HANDLER_SOURCE_PREVIEW_CHARS}),
+      sourceChars: src.length,
+      previewTruncated: src.length > ${HANDLER_SOURCE_PREVIEW_CHARS},
+    });
   };
 
   const origAdd = EventTarget.prototype.addEventListener;

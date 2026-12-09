@@ -222,6 +222,8 @@ export async function runIsolatedVisit(
   const consoleMessages: Array<{ type: 'error' | 'warning'; text: string }> = []
   const xhrWaiters: Array<(rec: BrowserXhrRecord) => void> = []
 
+  // Validated before any browser/proxy exists: an over-budget bundle throws `SessionBundleRejectedError` to the caller
+  // (whole-bundle rejection), so a context is never seeded with a partial or silently dropped persona session.
   const bundle = req.sessionBundle ? normalizeSeedBundle(req.sessionBundle) : null
   if (bundle) secrets.push(...collectBundleSecrets(bundle))
   const allowedOrigins = resolveBundleAllowedOrigins(grant, req.persona, initialOrigin)
