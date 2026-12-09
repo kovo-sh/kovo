@@ -23,7 +23,11 @@ export function canonicalPersonaId(persona: string): string {
  * Fail-closed brand boundary for owner / cross-tenant probe slots: `null` for a blank id or any id
  * {@link canonicalPersonaId} resolves to {@link ANONYMOUS_PERSONA} (same table the broker uses), else the id branded.
  */
-export function toAuthenticatedPersona(persona: string | undefined | null): AuthenticatedPersona | null {
+export function toAuthenticatedPersona(
+  persona: string | undefined | null,
+): AuthenticatedPersona | null {
   if (typeof persona !== 'string' || persona === '') return null
-  return canonicalPersonaId(persona) === ANONYMOUS_PERSONA ? null : (persona as AuthenticatedPersona)
+  return canonicalPersonaId(persona) === ANONYMOUS_PERSONA
+    ? null
+    : (persona as AuthenticatedPersona)
 }
