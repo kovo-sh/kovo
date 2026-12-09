@@ -7,8 +7,7 @@
 import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -22,7 +21,7 @@ const results = await load('scripts/lib/kovo-dispatch-results.mjs')
 const roots: string[] = []
 after(() => roots.forEach(r => rmSync(r, { recursive: true, force: true })))
 const tmp = () => {
-  const d = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-merge-lock-test-')))
+  const d = realpathSync(mkdtempSync(join(REPO_ROOT, '.kovo-merge-lock-test-')))
   roots.push(d)
   return d
 }
@@ -211,5 +210,18 @@ describe('kovo-dispatch merge lock vs AUTO_REPAIR', () => {
       /still held after/,
     )
     assert.equal(existsSync(lock), true, 'foreign lock left in place')
+  })
+
+  it('release preserves an owner whose PID no longer matches', async () => {
+    const lock = join(tmp(), 'kovo-dispatch-merge.lock')
+    const ownerFile = join(lock, 'owner.json')
+    const replacement = await lockMod.withMergeLock(lock, () => {
+      const owner = JSON.parse(readFileSync(ownerFile, 'utf8'))
+      assert.ok(owner.nonce)
+      const next = { ...owner, pid: process.pid + 1 }
+      writeFileSync(ownerFile, JSON.stringify(next))
+      return next
+    })
+    assert.deepEqual(JSON.parse(readFileSync(ownerFile, 'utf8')), replacement)
   })
 })

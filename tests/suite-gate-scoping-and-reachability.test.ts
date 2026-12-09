@@ -177,6 +177,7 @@ describe('Gate fast lanes and seeded incremental tsc', () => {
     for (const rel of [
       'scripts/worker-gate.sh',
       'scripts/merge-stream.sh',
+      'scripts/lib/kovo-dispatch-merge-lock.mjs',
       'scripts/lib/merge-early-layer1.sh',
       'scripts/run-fast-tests.sh',
       'scripts/test-tiers.ts',

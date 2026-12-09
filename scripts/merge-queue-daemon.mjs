@@ -337,7 +337,17 @@ export function discoverBranches(opts) {
 // Merge command runner + output parsing
 // --------------------------------------------------------------------------------------------
 
-let activeChild = null
+const MERGE_KILL_GRACE_MS = 1000
+
+function signalMergeGroup(pid, signal) {
+  try {
+    process.kill(-pid, signal)
+    return true
+  } catch (err) {
+    if (err?.code === 'ESRCH') return false
+    throw err
+  }
+}
 
 /**
  * BH7-14: forward a non-default `--base` to the merge command so a daemon serving another base never
@@ -356,19 +366,45 @@ export function remoteGateArgs(opts) {
 /** Run `<mergeCmd> <args...>` with stderr folded into stdout; resolves `{ code, output }`. */
 export function runMergeCmd(opts, args) {
   return new Promise((resolvePromise) => {
+    const abort = opts.abortSignal
+    if (abort?.aborted) {
+      resolvePromise({ code: 128, signal: 'SIGTERM', output: '' })
+      return
+    }
     const child = spawn('bash', ['-c', `${opts.mergeCmd} "$@" 2>&1`, 'merge-queue', ...args], {
       cwd: opts.repo,
       // The daemon parses full gate segments (rework briefs), so merge-stream.sh must stream verbosely.
       env: { ...process.env, KOVO_MERGE_STREAM_VERBOSE: '1' },
       stdio: ['ignore', 'pipe', 'inherit'],
+      detached: Boolean(abort), // Keep one-shot merges in the invoking terminal's process group.
     })
-    activeChild = child
     const chunks = []
+    let escalation
+    let result
+    const finish = () => {
+      if (!result || escalation) return
+      abort?.removeEventListener('abort', terminate)
+      resolvePromise(result)
+    }
+    const terminate = () => {
+      if (!child.pid || !signalMergeGroup(child.pid, 'SIGTERM')) return
+      escalation = setTimeout(() => {
+        signalMergeGroup(child.pid, 'SIGKILL')
+        escalation = undefined
+        finish()
+      }, MERGE_KILL_GRACE_MS)
+    }
+    abort?.addEventListener('abort', terminate, { once: true })
     child.stdout.on('data', (c) => chunks.push(c))
     child.on('error', (err) => chunks.push(Buffer.from(`\nmerge-queue: spawn error: ${err.message}\n`)))
     child.on('close', (code, signal) => {
-      activeChild = null
-      resolvePromise({ code: code ?? (signal ? 128 : 1), signal, output: Buffer.concat(chunks).toString('utf8') })
+      result = { code: code ?? (signal ? 128 : 1), signal, output: Buffer.concat(chunks).toString('utf8') }
+      // The leader can close its pipes while a descendant in the group is still alive.
+      if (escalation && !signalMergeGroup(child.pid, 0)) {
+        clearTimeout(escalation)
+        escalation = undefined
+      }
+      finish()
     })
   })
 }
@@ -707,6 +743,7 @@ async function handleFailures(opts, ctx, summary, output, trainLog, entries) {
     ...summary.conflict.map((b) => ({ branch: b, kind: 'conflict' })),
   ]
   for (const { branch, kind } of work) {
+    if (opts.abortSignal?.aborted) break
     const text = kind === 'conflict' ? output.split('\n').filter((l) => l.includes(branch)).join('\n') : extractBranchSegment(output, branch)
     const verdict = classifyFailure(text, kind)
     ctx.verdicts[branch] = verdict
@@ -938,6 +975,7 @@ function watchRefs(repo, onChange) {
 
 async function runDaemon(opts) {
   let stopping = false
+  const abort = new AbortController()
   let wake = null
   let timer = null
   let debounce = null
@@ -952,7 +990,7 @@ async function runDaemon(opts) {
   const onSignal = (sig) => {
     if (stopping) {
       log(`${sig} again — terminating in-flight merge command`)
-      if (activeChild) activeChild.kill('SIGTERM')
+      abort.abort()
       return
     }
     stopping = true
@@ -969,7 +1007,7 @@ async function runDaemon(opts) {
   try {
     while (!stopping) {
       try {
-        printPass(await runPass(opts), opts.json)
+        printPass(await runPass({ ...opts, abortSignal: abort.signal }), opts.json)
       } catch (err) {
         log(`pass error: ${err.stack || err.message}`)
       }
@@ -978,6 +1016,8 @@ async function runDaemon(opts) {
   } finally {
     if (debounce) clearTimeout(debounce)
     unwatch()
+    process.off('SIGINT', onSignal)
+    process.off('SIGTERM', onSignal)
   }
   log('daemon stopped')
   return 0

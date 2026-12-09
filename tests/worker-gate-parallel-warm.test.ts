@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import {
   copyFileSync,
   mkdirSync,
@@ -20,6 +20,20 @@ function gateFixture(t: TestContext) {
   mkdirSync(scratch, { recursive: true })
   const repo = mkdtempSync(join(scratch, 'gate-test-'))
   t.after(() => rmSync(repo, { recursive: true, force: true }))
+  const git = (...args: string[]) =>
+    execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim()
+  git('init', '-q', '-b', 'fixture')
+  const head = git(
+    '-c',
+    'user.name=Gate fixture',
+    '-c',
+    'user.email=gate@example.com',
+    'commit-tree',
+    git('write-tree'),
+    '-m',
+    'fixture',
+  )
+  git('update-ref', 'HEAD', head)
   mkdirSync(join(repo, 'scripts'))
   mkdirSync(join(repo, 'bin'))
   mkdirSync(join(repo, 'node_modules/.bin'), { recursive: true })
@@ -67,7 +81,7 @@ esac
   writeFileSync(
     join(repo, 'node_modules/.bin/tsc'),
     `#!/usr/bin/env bash
-[[ "$*" == '--noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo' ]] || exit 64
+[[ "$*" == '--noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo --pretty false' ]] || exit 64
 if [[ -f .kovo/tsc.tsbuildinfo ]]; then
   echo warm >> compiler-attempts
   if grep -q gateFixtureCorrupt .kovo/tsc.tsbuildinfo; then
@@ -118,6 +132,7 @@ exec "$GATE_TEST_NODE" "$GATE_TEST_TSC" "$@"
   return {
     cache,
     cacheDir,
+    head,
     local,
     source,
     run,
@@ -143,7 +158,7 @@ test('preflight overlaps static checks and reports both failures in full', t => 
 })
 
 test('preflight seeds from the shared cache, retries cold, and only publishes a green buildinfo', t => {
-  const { cache, cacheDir, local, source, run, attempts } = gateFixture(t)
+  const { cache, cacheDir, head, local, source, run, attempts } = gateFixture(t)
   const initial = run()
   assert.equal(initial.status, 0, initial.output)
   const good = readFileSync(cache, 'utf8')
@@ -164,12 +179,21 @@ test('preflight seeds from the shared cache, retries cold, and only publishes a 
   assert.equal(readFileSync(cache, 'utf8'), good)
   assert.deepEqual(readdirSync(cacheDir), ['gate-tsc.tsbuildinfo'])
 
+  assert.equal(readFileSync(`${local}.sha`, 'utf8').trim(), head)
+  writeFileSync(cache, JSON.stringify({ ...JSON.parse(good), gateFixtureCorrupt: true }))
+  const localWarm = run()
+  assert.equal(localWarm.status, 0, localWarm.output)
+  assert.doesNotMatch(localWarm.output, /rejected the seeded buildinfo|retrying once/)
+  assert.equal(attempts(), 'cold\nwarm\ncold\nwarm\n')
+  assert.equal(readFileSync(cache, 'utf8'), good)
+
   writeFileSync(source, 'export const value: number = "wrong"\n')
   const greenInode = statSync(cache).ino
   const failed = run()
   assert.equal(failed.status, 1, failed.output)
-  assert.match(failed.output, /TS2322/)
-  assert.equal(attempts(), 'cold\nwarm\ncold\nwarm\ncold\n')
+  assert.match(failed.output, /error TS2322:/)
+  assert.doesNotMatch(failed.output, /retrying once/)
+  assert.equal(attempts(), 'cold\nwarm\ncold\nwarm\nwarm\n')
   assert.equal(statSync(cache).ino, greenInode, 'a failed typecheck leaves the shared cache alone')
   assert.equal(readFileSync(cache, 'utf8'), good)
 })

@@ -109,20 +109,22 @@ RETRY_T0="${_KOVO_MERGE_STREAM_T0:-}"
 unset _KOVO_MERGE_STREAM_T0
 # Merge lock carried across a BASE_MOVED re-exec (internal; the exec keeps the owning PID).
 MERGE_LOCK_CARRIED="${_KOVO_MERGE_LOCK_OWNED:-}"
-unset _KOVO_MERGE_LOCK_OWNED
+MERGE_LOCK_NONCE="${_KOVO_MERGE_LOCK_NONCE:-}"
+unset _KOVO_MERGE_LOCK_OWNED _KOVO_MERGE_LOCK_NONCE
 MERGE_LOCK_DIR="${KOVO_MERGE_LOCK_DIR:-}"
 MERGE_LOCK_PATH=""   # resolved merge-lock directory ("" = disabled)
 MERGE_LOCK_STATE=""  # "" (not held) | owned (we created it; released on exit) | inherited (caller holds it)
-if [[ -n "$MERGE_LOCK_CARRIED" ]]; then
+if [[ -n "$MERGE_LOCK_CARRIED" && -n "$MERGE_LOCK_NONCE" ]]; then
   MERGE_LOCK_PATH="$MERGE_LOCK_CARRIED"
   MERGE_LOCK_STATE="owned"
 fi
 # release_merge_lock: remove the merge lock ONLY when this process created it (never an inherited one).
 release_merge_lock() {
   if [[ "$MERGE_LOCK_STATE" == "owned" && -n "$MERGE_LOCK_PATH" ]]; then
-    rm -rf -- "$MERGE_LOCK_PATH" >/dev/null 2>&1 || true
+    node "${SCRIPT_DIR}/lib/kovo-dispatch-merge-lock.mjs" release "$MERGE_LOCK_PATH" "$$" "$MERGE_LOCK_NONCE" || true
   fi
   MERGE_LOCK_STATE=""
+  MERGE_LOCK_NONCE=""
   return 0
 }
 # release_merge_gate_lease: release the merge-gate placement lease recorded by resolve_remote_gate_host
@@ -139,7 +141,7 @@ release_merge_gate_lease() {
   fi
   return 0
 }
-# start_merge_gate_heartbeat: while a remote gate runs, renew the merge-gate lease every
+# start_merge_gate_heartbeat: while a gate runs, renew the merge-gate lease every
 # KOVO_MERGE_GATE_LEASE_RENEW_SEC (default 60s; the lease TTL is 5 min, a remote gate 10-20 min) in a
 # background loop. A lease that is gone (renew exit 3 / not_found) is logged once and the loop stops; the
 # gate itself is never failed. stop_merge_gate_heartbeat (also run by release_merge_gate_lease, so every
@@ -178,8 +180,6 @@ stop_merge_gate_heartbeat() {
   MERGE_GATE_HEARTBEAT_PID=""
   return 0
 }
-# merge-gate placement lease handoff (see resolve_remote_gate_host); fixed before TMPDIR is rebound.
-MERGE_GATE_LEASE_FILE="${TMPDIR:-/tmp}/kovo-merge-gate-lease.$$"
 trap 'release_merge_gate_lease; release_merge_lock' EXIT
 DEFAULT_GATE_CMD="bash scripts/worker-gate.sh"
 BASE_REF="main"
@@ -719,7 +719,7 @@ cleanup() {
     rm -rf "$RUN_TMPDIR" >/dev/null 2>&1 || true
   fi
 }
-trap 'early_layer1_abort; release_merge_lock; cleanup; release_merge_gate_lease' EXIT
+trap 'early_layer1_abort; release_merge_lock; release_merge_gate_lease; cleanup' EXIT
 
 if [[ -z "${TMPDIR:-}" ]]; then
   _kovo_tmp_base="${KOVO_TMPDIR:-${HOME:+${HOME}/guardian-bench-tmp}}"
@@ -768,6 +768,7 @@ link_node_modules() {
 
 REPO_COMMON_DIR="$(git -C "$REPO_ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
 REPO_COMMON_DIR="$(readlink -f "$REPO_COMMON_DIR" 2>/dev/null || echo "$REPO_COMMON_DIR")"
+MERGE_GATE_LEASE_FILE="${RUN_TMPDIR:-${TMPDIR:-$REPO_COMMON_DIR}}/kovo-merge-gate-lease.$$"
 
 warm_slots_enabled() {
   case "$WARM_SLOTS_MODE" in
@@ -996,16 +997,6 @@ stamp_gate_build() {
   printf '%s\n' "$1" >"$b/${BUILD_STAMP_NAME}" 2>/dev/null || true
 }
 
-local_gate_has_headroom() {
-  local cores
-  cores="$(nproc 2>/dev/null)" || return 1
-  LC_ALL=C awk -v cores="$cores" '
-    FNR == NR && FNR == 1 && $1 ~ /^[0-9]+([.][0-9]+)?$/ { load_ok = $1 < 0.7 * cores }
-    $1 == "MemAvailable:" && $2 ~ /^[0-9]+$/ { memory_ok = $2 >= 12 * 1024 * 1024 }
-    END { exit !(load_ok && memory_ok) }
-  ' /proc/loadavg /proc/meminfo 2>/dev/null
-}
-
 # resolve_remote_gate_host [exclude]: returns "local" or a remote SSH host alias for the merged-tree gate
 # (a leased `pick`; `exclude` skips one node/host, used for the sibling retry after an unreachable remote gate).
 resolve_remote_gate_host() {
@@ -1018,16 +1009,14 @@ resolve_remote_gate_host() {
     echo "$REMOTE_GATE_MODE"
     return 0
   fi
-  if [[ -z "$exclude" && "${KOVO_GATE_LOCAL_FIRST:-1}" == "1" ]] && local_gate_has_headroom; then
-    echo "merge-stream: gate=local (local headroom ok)" >&2
-    echo "local"
-    return 0
-  fi
   if [[ ! -f "$POOL_SCHEDULER" ]] || ! command -v node >/dev/null 2>&1; then
     echo "local"
     return 0
   fi
   local pick_json="" fields="" action="" host="" lease_id="" reason="" best="" elapsed=0 t0="$SECONDS"
+  local picker
+  local -a pin=()
+  [[ -n "$exclude" || "${KOVO_GATE_LOCAL_FIRST:-1}" != "1" ]] || pin=(--node-name local)
   local max_wait="${KOVO_MERGE_GATE_PLACE_WAIT_SEC:-120}" poll="${KOVO_MERGE_GATE_PLACE_POLL_SEC:-15}"
   [[ "$max_wait" =~ ^[0-9]+$ ]] || max_wait=120
   [[ "$poll" =~ ^[1-9][0-9]*$ ]] || poll=15
@@ -1038,14 +1027,27 @@ resolve_remote_gate_host() {
   # Bounded placement wait: transient capacity waits re-pick every $poll s up to $max_wait s (a wait
   # records no lease); a non-transient wait (no_eligible_node, unparsable output) gates locally at once.
   while :; do
-    set +e
-    pick_json="$(node "$POOL_SCHEDULER" pick --job merge-gate --lease-pid "$$" --json \
-      ${exclude:+--exclude-node "$exclude"} 2>/dev/null)"
-    set -e
+    picker="$POOL_SCHEDULER"
+    if (( ${#pin[@]} )) && [[ "$picker" == "${SCRIPT_DIR}/pool-scheduler.mjs" ]]; then
+      picker="${SCRIPT_DIR}/lib/pool-headroom.mjs"
+    fi
+    pick_json="$(node "$picker" pick --job merge-gate --lease-pid "$$" --json \
+      "${pin[@]}" ${exclude:+--exclude-node "$exclude"} 2>/dev/null)" || true
     # One parse -> action, leaseId, remote host, wait reason, best=<node>:<pct> (\x1f keeps empty fields).
     fields="$(node "${SCRIPT_DIR}/lib/merge-gate-placement.mjs" pick-fields <<<"$pick_json")" || return 1
     IFS=$'\x1f' read -r action lease_id host reason best <<<"$fields" || true
-    [[ -n "$lease_id" ]] && printf '%s\n' "$lease_id" >"$MERGE_GATE_LEASE_FILE" 2>/dev/null || true
+    if [[ -n "$lease_id" ]] && ! printf '%s\n' "$lease_id" >"$MERGE_GATE_LEASE_FILE"; then
+      node "$POOL_SCHEDULER" release --lease-id "$lease_id" >/dev/null
+      return 1
+    fi
+    if (( ${#pin[@]} )); then
+      pin=()
+      if [[ "$action" != "place" || -n "$host" || -z "$lease_id" ]]; then
+        release_merge_gate_lease
+        continue
+      fi
+      echo "merge-stream: gate=local (local headroom ok)" >&2
+    fi
     [[ "$action" == "place" ]] && break
     host=""
     elapsed=$(( SECONDS - t0 ))
@@ -1275,7 +1277,6 @@ fast_forward_base_locked() {
 
 MERGE_LOCK_NAME="kovo-dispatch-merge.lock"
 MERGE_LOCK_WAIT_S=0
-MERGE_LOCK_ORPHAN_S=60
 
 # resolve_merge_lock_path: --merge-lock / KOVO_MERGE_LOCK_DIR (dir | off), default
 # <git-common-dir>/kovo-dispatch-merge.lock (the lock scripts/kovo-dispatch.mjs serializes merges on).
@@ -1308,69 +1309,39 @@ pid_is_ancestor() {
   return 1
 }
 
-pid_alive() {
-  [[ "$1" =~ ^[0-9]+$ ]] || return 1
-  [[ -d "/proc/$1" ]] || kill -0 "$1" 2>/dev/null || ps -p "$1" >/dev/null 2>&1
-}
-
-# acquire_merge_lock: mkdir lock compatible with kovo-dispatch.mjs `withMergeLock` (owner.json
-# {pid,host,at}; same-host dead-owner and unreadable-owner orphans older than 60s are reclaimed).
-# A lock owned by this process or an ancestor (caller already serializes us) is INHERITED, never
-# re-acquired or released. Returns 1 when still held after KOVO_MERGE_LOCK_WAIT_SEC (default 3600).
+# The dispatcher helper serializes lock mutations; an ancestor's lock is inherited here.
 acquire_merge_lock() {
   [[ -n "$MERGE_LOCK_PATH" && -z "$MERGE_LOCK_STATE" ]] || return 0
   if [[ "${KOVO_MERGE_LOCK_HELD:-0}" == "1" ]]; then
     MERGE_LOCK_STATE="inherited"
     return 0
   fi
-  local timeout="${KOVO_MERGE_LOCK_WAIT_SEC:-3600}" start me owner pid same_host stale mtime announced=0 prefix=""
+  local timeout="${KOVO_MERGE_LOCK_WAIT_SEC:-3600}" start result state owner reaped announced=0 prefix=""
   [[ "$timeout" =~ ^[0-9]+$ ]] || timeout=3600
-  me="$(uname -n 2>/dev/null || echo unknown)"
   start="$(date +%s)"
   while :; do
-    if mkdir -- "$MERGE_LOCK_PATH" 2>/dev/null; then
+    if ! result="$(node "${SCRIPT_DIR}/lib/kovo-dispatch-merge-lock.mjs" acquire "$MERGE_LOCK_PATH" "$$")"; then
+      MERGE_LOCK_WAIT_S=$(( $(date +%s) - start ))
+      return 1
+    fi
+    read -r state owner reaped <<<"$result"
+    if [[ "$state" == "owned" ]]; then
+      MERGE_LOCK_NONCE="$owner"
       MERGE_LOCK_STATE="owned"
-      printf '{"pid":%s,"host":"%s","at":"%s"}' "$$" "$(json_escape "$me")" "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" \
-        >"${MERGE_LOCK_PATH}/owner.json" 2>/dev/null || true
+      if [[ -n "$reaped" ]]; then
+        say "== merge-stream: reclaiming orphaned merge lock ${MERGE_LOCK_PATH} (owner pid ${reaped} gone)"
+      fi
       break
     fi
-    if [[ ! -d "$MERGE_LOCK_PATH" ]]; then
-      # mkdir failed for a reason other than EEXIST (missing parent / permissions): fail closed.
-      [[ -d "$(dirname -- "$MERGE_LOCK_PATH")" ]] || { MERGE_LOCK_WAIT_S=$(( $(date +%s) - start )); return 1; }
-      # A non-directory squatting on the lock path (stray file) must still honor the timeout.
-      if (( $(date +%s) - start >= timeout )); then
-        MERGE_LOCK_WAIT_S=$(( $(date +%s) - start ))
-        return 1
-      fi
-      sleep 0.2
-      continue
-    fi
-    owner="$(node -e '
-      let o; try { o = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")) } catch { process.exit(0) }
-      if (Number.isSafeInteger(o?.pid) && o.pid > 0) process.stdout.write(`${o.pid} ${Number(o.host === process.argv[2])}`)
-    ' "${MERGE_LOCK_PATH}/owner.json" "$me" 2>/dev/null)" || owner=unknown
-    read -r pid same_host <<<"$owner"
-    stale=0
-    if [[ "$same_host" == 1 ]]; then
-      if pid_is_ancestor "$pid"; then
-        MERGE_LOCK_STATE="inherited"
-        break
-      fi
-      pid_alive "$pid" || stale=1
-    elif [[ -z "$pid" ]]; then
-      mtime="$(stat -c %Y -- "$MERGE_LOCK_PATH" 2>/dev/null || echo "")"
-      [[ "$mtime" =~ ^[0-9]+$ ]] && (( $(date +%s) - mtime > MERGE_LOCK_ORPHAN_S )) && stale=1
-    fi
-    if (( stale == 1 )); then
-      say "== merge-stream: reclaiming orphaned merge lock ${MERGE_LOCK_PATH} (owner pid ${pid:-unknown} gone)"
-      rm -rf -- "$MERGE_LOCK_PATH" >/dev/null 2>&1 || true
-      continue
+    if [[ "$state" == "local" ]] && pid_is_ancestor "$owner"; then
+      MERGE_LOCK_STATE="inherited"
+      break
     fi
     # Announce BEFORE the timeout check: `date +%s` is whole-second, so a short wait can expire on
     # the first live-holder observation and must still report that it waited on the lock.
     if (( announced == 0 )); then
       [[ "${SERIALIZE_GATE:-0}" != "1" ]] && prefix="speculative gate PASSED; "
-      say "== merge-stream: ${prefix}waiting for merge lock ${MERGE_LOCK_PATH} (held by pid ${pid:-unknown})"
+      say "== merge-stream: ${prefix}waiting for merge lock ${MERGE_LOCK_PATH} (held by pid ${owner:-unknown})"
       announced=1
     fi
     if (( $(date +%s) - start >= timeout )); then
@@ -1480,8 +1451,8 @@ retry_on_base_moved() {
   local note
   note="merge-stream: notice — ${FF_REASON}; BASE_MOVED retry $(( MAX_BASE_MOVED_RETRIES - BASE_MOVED_RETRIES + 1 ))/${MAX_BASE_MOVED_RETRIES}: re-merging '${STREAM_REF}' onto the new '${BASE_REF}' and re-gating"
   log_status_line "$note"
-  cleanup
   release_merge_gate_lease
+  cleanup
   trap - EXIT
   if [[ -n "$SLOT_FD" ]]; then exec {SLOT_FD}>&-; fi
   [[ -n "$RUN_TMPDIR" ]] && unset TMPDIR
@@ -1493,7 +1464,7 @@ retry_on_base_moved() {
   local carry=""
   [[ "$MERGE_LOCK_STATE" == "owned" ]] && carry="$MERGE_LOCK_PATH"
   exec env KOVO_MERGE_BASE_MOVED_RETRIES="$(( BASE_MOVED_RETRIES - 1 ))" _KOVO_MERGE_STREAM_T0="$t0" \
-    _KOVO_MERGE_LOCK_OWNED="$carry" bash "$SCRIPT_PATH" "${ORIG_ARGS[@]}"
+    _KOVO_MERGE_LOCK_OWNED="$carry" _KOVO_MERGE_LOCK_NONCE="$MERGE_LOCK_NONCE" bash "$SCRIPT_PATH" "${ORIG_ARGS[@]}"
 }
 
 merge_args_base() {
@@ -1660,10 +1631,12 @@ if (( TRAIN == 1 )); then
         echo "merge-stream: notice — remote gate on '${gate_target}' unreachable; falling back to local gate" >&2
       else
         echo "TRAIN_GATE FAIL [${label}] (remote gate on '${gate_target}' exited ${rg_rc})" >&2
+        release_merge_gate_lease
         return 1
       fi
     fi
     if (( ran_remote == 0 )); then
+      start_merge_gate_heartbeat
       echo "== merge-train: gate #${TRAIN_GATE_RUNS} on ${BASE_REF}@${CUR_BASE:0:8} + [${label}] -> ${BUILT_TIP:0:8}" >&2
       set +e
       prepare_build "$CUR_BASE" "$BUILT_TIP" 1
@@ -1671,10 +1644,12 @@ if (( TRAIN == 1 )); then
       set -e
       if (( build_rc != 0 )); then
         echo "TRAIN_GATE FAIL [${label}] (pre-gate npm run build exited ${build_rc})" >&2
+        release_merge_gate_lease
         return 1
       fi
       if ! JSON_OUT=1 run_gate "$CUR_BASE"; then
         echo "TRAIN_GATE FAIL [${label}]" >&2
+        release_merge_gate_lease
         return 1
       fi
       stamp_gate_build "$BUILT_TIP"
@@ -1889,6 +1864,7 @@ if [[ "$gate_target" != "local" ]]; then
 fi
 
 if (( gate_ran_remote == 0 )); then
+  start_merge_gate_heartbeat
   # 3b. Prepare build/ before worker-gate.sh.
   build_rc=0
   set +e
