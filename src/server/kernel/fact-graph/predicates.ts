@@ -187,19 +187,14 @@ function scanShareOrGrantPayload(opts: {
   if (opts.responseJson !== undefined) walk(opts.responseJson, '', null, 0)
 }
 
-/**
- * R305-GRANT-04: `requestJson` minus bare `access` connection modes (`proxy`, `direct`), which grant nothing. Only for an
- * exact (raw body == parsed JSON) principal-free body: no arrays, numbers, `*id(s)` keys or `@` values. Else unchanged.
- */
+/** R305-GRANT-04 (share-free routes): body minus top-level `access: proxy|direct`, iff exact (raw == JSON) and principal-free. */
 export function connModeStripped({ requestJson: json, requestBody: raw }: Pick<FactExchange, 'requestJson' | 'requestBody'>): unknown {
   const free = (n: unknown, d: number): boolean => d < 9 && (n === null || typeof n !== 'object'
     ? typeof n !== 'number' && !String(n).includes('@')
     : !Array.isArray(n) && Object.entries(n).every(([k, v]) => !/ids?$/.test(normKey(k)) && free(v, d + 1)))
   if (!free(json, 0) || (raw && raw.replace(/\s/g, '') !== (JSON.stringify(json) ?? '').replace(/\s/g, ''))) return json
-  const strip = (n: unknown): unknown => (n === null || typeof n !== 'object' ? n : Object.fromEntries(Object.entries(n)
-    .filter(([k, v]) => !(normKey(k) === 'access' && typeof v === 'string' && /^(?:proxy|direct|browser|server)$/i.test(v.trim())))
-    .map(([k, v]) => [k, strip(v)])))
-  return strip(json)
+  return json === null || typeof json !== 'object' ? json : Object.fromEntries(Object.entries(json)
+    .filter(([k, v]) => !(normKey(k) === 'access' && typeof v === 'string' && /^(?:proxy|direct|browser|server)$/i.test(v.trim()))))
 }
 /** Pure scanner for share/grant/visibility/negated-private intent in request/response payloads. */
 export function detectShareOrGrantSignals(exchange: FactExchange, includeResponse = false): string[] {

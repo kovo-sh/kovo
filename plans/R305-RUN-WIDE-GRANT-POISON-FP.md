@@ -105,3 +105,15 @@ On a clean multi-tenant twin, the scan ran several workers in parallel:
   body without `access` never vetoed (the pre-existing scalar-recipient gap); closing it needs recipient attestation, not vocabulary.
 - Pre-existing gaps (not from this change): a form or query `access=public` on a POST never vetoes (the predicates scanner has no
   bare `access` key and the visibility scan reads only JSON); a principal list under a non-share key (`{userIds: [7]}`) never vetoes.
+
+## Second independent R3-05 review of R305-GRANT-04 (claude-opus-5-5, 2026-12-09)
+
+- Finding (fixed, `R305-GRANT-04`): `connModeStripped` stripped `access: proxy|direct` at every depth and on any route. A
+  share parent whose only child is the mode (`{linkSharing: {access: direct}}`, `publicAccess`, `anyoneWithLink`,
+  `guestAccess`, `sharingSettings`) was emptied and stopped vetoing. So did a top-level `{access: direct}` sent to a share-worded
+  sub-resource (`…/link`, `…/public-link`, `…/guest`, `…/audience`, `…/exposure`). `main` vetoed both. Fix: strip only the
+  top-level key, and only when every path/op token is share-free (`plainKey`, `SHAREY_KEY_RE`, `VIS_SCOPE_RE`). Pin:
+  `r305-review-bare-access-nested-link-share-fp` (confirms on 57ed82b4d, rejects with `intervening_share_or_grant`).
+- Residual: a principal-free top-level `{access: direct}` sent to a sub-resource with no kernel share vocabulary
+  (`…/delegate`, `…/embed`) is exempt. It names no recipient, so it can only be an open grant. Closing it needs route
+  semantics, not more words.

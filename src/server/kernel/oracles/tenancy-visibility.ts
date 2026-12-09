@@ -351,7 +351,8 @@ export function isShareOrGrantFact(
   if (detectShareOrGrantSignals(fact, fullResponse).some(s => s !== 'path_share_grant')) return true
   const res = new Set(splitKeyTokens(`${pathPart} ${fact.opId}`).map(sing))
   const hit = (j: unknown): boolean => objectHasShareKey(j, 0, res) || objectHasPublicShareIntent(j, 0, res)
-  if (hit(connModeStripped(fact)) || (fullResponse && hit(fact.responseJson)) || (cs !== null && pubFlag(fact.responseJson, res))) return true
+  const req = [...res].every(t => plainKey(t) && !SHAREY_KEY_RE.test(t) && !VIS_SCOPE_RE.test(t)) ? connModeStripped(fact) : fact.requestJson
+  if (hit(req) || (fullResponse && hit(fact.responseJson)) || (cs !== null && pubFlag(fact.responseJson, res))) return true
   return scope !== null && responseScopeHasShare(scope, res)
 }
 /** C29 own-tenant caps: attested `*id`s, else caller-relation enums. */
