@@ -44,6 +44,7 @@ import { callLlm, runEscalationSwarm, stopReason, syncTranscript } from './escal
 import type { SwarmContext } from './escalation-swarm.ts'
 import { EscalationBoard, LeadPlanner } from './lead-planner.ts'
 import { leadFamilyOf, prioritizeSurface, takeFamilyDiverse } from './surface-priority.ts'
+import { wireTemplateIdentity } from '../../core/coverage/obligation-priority.ts'
 import {
   buildCompactRouteCatalog,
   createRouteTriageCallerFromSwarmLlm,
@@ -53,7 +54,11 @@ import {
 import type { HighCoordRuntime } from './lead-planner.ts'
 
 const CODING_SWARM_HIGH_COORD_ID = 'coding-swarm-high-coord'
-/** Planner-declared exhaustion: one empty pass may be a fluke, a second consecutive one means nothing uncovered remains. */
+/**
+ * Planner-declared exhaustion: one empty pass may be a fluke, a second consecutive one means nothing uncovered remains.
+ * Only counted while the live host surface has no unvisited operation left: an unvisited template is always projected
+ * into a lead (and resets the streak) before another planning pass is judged.
+ */
 const CONSECUTIVE_EMPTY_PLANS_TO_STOP = 2
 
 /**
@@ -97,12 +102,15 @@ interface ProjectedTemplate extends RuntimeWireTemplate {
   readonly personas2xx: readonly string[]
 }
 
-/** Vault + surface wire templates, one per `METHOD template` (live 2xx personas merged), in host order. */
+/**
+ * Vault + surface wire templates, one per operation identity (`wireTemplateIdentity`: `METHOD template` plus its
+ * protocol opId, so distinct Server Actions / RPC operations on one URL never collapse), live 2xx personas merged.
+ */
 function surfaceTemplates(rt: HighCoordRuntime): ProjectedTemplate[] {
   const byOp = new Map<string, ProjectedTemplate>()
   const add = (t: RuntimeWireTemplate, personas2xx: readonly string[]): void => {
     if (!t.pathTemplate.startsWith('/')) return
-    const key = `${t.method.toUpperCase()} ${t.pathTemplate}`
+    const key = wireTemplateIdentity(t)
     const prev = byOp.get(key)
     const merged = [...new Set([...(prev?.personas2xx ?? []), ...personas2xx])]
     byOp.set(key, { ...(prev ?? t), personas2xx: merged })
@@ -185,27 +193,34 @@ async function triageRouteFamilies(
 
 /**
  * Concurrent execution + planning. Each iteration tops the open queue up to the pool's worker concurrency with
- * host-projected leads (coordinator batches already queued go first), runs one worker wave, and when nothing is
- * open parks until the background planning pass posts its next live batch or ends. A drained queue after a finished
- * pass starts a re-decomposition; two consecutive empty passes (or the run budget) end the run.
+ * host-projected leads over the LIVE unvisited surface (coordinator batches already queued go first), runs one worker
+ * wave, and when nothing is open parks until the background planning pass posts its next live batch or ends. A drained
+ * queue after a finished pass starts a re-decomposition over the live surface; two consecutive empty passes with no
+ * unvisited host operation left (or the run budget) end the run.
  */
 async function dispatchWaves(ctx: SwarmContext, planner: LeadPlanner): Promise<EngineStopReason> {
   const { rt, board } = ctx
   const discovered = surfaceTemplates(rt)
   await triageRouteFamilies(ctx, discovered)
   // Static build assets dropped; model-ranked families first (structural tier / interleave order breaks ties).
-  const pending = prioritizeSurface(discovered, board.familyPriorityRanks)
   rt.telemetry.recordCounter(
     'coding_swarm_high_coord.static_assets_filtered',
-    discovered.length - pending.length,
+    discovered.length - prioritizeSurface(discovered, board.familyPriorityRanks).length,
   )
+  /** Live host surface (re-read: workers grow the vault / surface mid-run) minus every visited or settled operation. */
+  const unvisited = (): ProjectedTemplate[] =>
+    prioritizeSurface(surfaceTemplates(rt), board.familyPriorityRanks).filter(
+      t => !board.isOperationCovered(t.method, t.pathTemplate, t.opId),
+    )
   // Same registered resolver (and inputs) the worker pool sizes itself with: one wave fills every worker slot.
   const { concurrency } = resolveRunWorkerConcurrency({
     budgetUsd: ctx.budgetUsd,
     approvedHosts: rt.allowedOrigins?.length ?? 1,
     mountedRepos: rt.repo ? 1 : 0,
   })
-  const project = (): void => {
+  /** Returns the number of host-projected leads posted. */
+  const project = (): number => {
+    const pending = unvisited()
     // Anti-pileup: one wave prefers families no open lead targets yet, even under a rank-major queue.
     const busy = new Set(
       [...board.leads.values()]
@@ -213,9 +228,9 @@ async function dispatchWaves(ctx: SwarmContext, planner: LeadPlanner): Promise<E
         .map(l => leadFamilyOf(l.pathTemplate)),
     )
     let open = openLeadCount(board)
+    let posted = 0
     while (open < concurrency && pending.length > 0) {
       const t = takeFamilyDiverse(pending, busy)!
-      if (board.isOperationCovered(t.method, t.pathTemplate, t.opId)) continue
       const opId = t.opId ? { opId: t.opId } : {}
       board.addLead({
         oracle: FLOOR_DIFFERENTIAL_ORACLE,
@@ -227,7 +242,9 @@ async function dispatchWaves(ctx: SwarmContext, planner: LeadPlanner): Promise<E
       rt.telemetry.recordCounter('coding_swarm_high_coord.projected_leads')
       busy.add(leadFamilyOf(t.pathTemplate))
       open += 1
+      posted += 1
     }
+    return posted
   }
   let planning = trackPlanning(planner.decompose(rt.vault.listTemplates()))
   let emptyStreak = 0
@@ -236,7 +253,8 @@ async function dispatchWaves(ctx: SwarmContext, planner: LeadPlanner): Promise<E
       if (planning.error) throw planning.error.err
       const budget = budgetStop(ctx)
       if (budget !== null) return budget
-      project()
+      // Unvisited surface (incl. operations discovered since the last pass) resets the planner's empty streak.
+      if (project() > 0) emptyStreak = 0
       if (openLeadCount(board) > 0) {
         rt.telemetry.recordCounter('coding_swarm_high_coord.worker_waves')
         await runEscalationSwarm(ctx)
@@ -246,10 +264,16 @@ async function dispatchWaves(ctx: SwarmContext, planner: LeadPlanner): Promise<E
         await Promise.race([planning.settled, board.whenLeadPosted()])
         continue
       }
+      // Per-pass telemetry: every finished pass, its posted leads, and whether it came back empty.
+      rt.telemetry.recordCounter('coding_swarm_high_coord.planning_passes')
       rt.telemetry.recordCounter('coding_swarm_high_coord.leads_planned', planning.posted)
+      if (planning.posted === 0)
+        rt.telemetry.recordCounter('coding_swarm_high_coord.planning_passes_empty')
       emptyStreak = planning.posted > 0 ? 0 : emptyStreak + 1
+      // Reached only after `project()` found no unvisited host operation: the surface itself is exhausted.
       if (emptyStreak >= CONSECUTIVE_EMPTY_PLANS_TO_STOP) return 'planner_exhausted'
-      planning = trackPlanning(planner.replan())
+      // Replan over the live surface (not the run-start vault snapshot) so new operations reach the digest.
+      planning = trackPlanning(planner.replan(surfaceTemplates(rt)))
     }
   }
   let stop: EngineStopReason

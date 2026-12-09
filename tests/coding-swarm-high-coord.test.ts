@@ -1066,6 +1066,49 @@ describe('coding-swarm-high-coord engine', () => {
     }
   })
 
+  it('empty planner passes rotate to unvisited live surface (distinct Server Actions, mid-run growth) before exhausting', async () => {
+    const actionA = { method: 'POST', pathTemplate: '/settings', opId: 'next-action:aa11' }
+    const actionB = { method: 'POST', pathTemplate: '/settings', opId: 'next-action:bb22' }
+    const late = { method: 'GET', pathTemplate: '/api/late/{id}' }
+    // A worker-side discovery grows the vault once replan 1 starts: a run-start snapshot never sees it.
+    const vaultTemplates: RuntimeWireTemplate[] = [actionA, actionB]
+    const { port, captured } = routedLlm({
+      // The planner never posts: every pass (decomposition + every replan) is an empty emit_plan.
+      coordinator: async user => {
+        if (taskOf(user).task === 'redecomposition' && !vaultTemplates.includes(late))
+          vaultTemplates.push(late)
+        return reply([tc('emit_plan', { leads: [] })])
+      },
+      worker: async () => reply([tc('finish', { note: 'no differential observed' })]),
+    })
+    const { rt, counters } = fakeRuntime({ llm: port, templates: vaultTemplates })
+    const res = await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5 })
+    assert.ok(res.spendUsd < 5, 'still a planner stop, not the budget')
+    assert.equal(stopReasonFromCounters(counters), 'planner_exhausted')
+    // Both Server Actions on one URL are distinct operations, and the late template was projected before exhaustion.
+    assert.deepEqual(workerOps(captured).sort(), ['GET /api/late/{id}', 'POST /settings'])
+    assert.equal(counters['coding_swarm_high_coord.projected_leads'], 3)
+    assert.equal(
+      counters['coding_swarm_high_coord.worker_sessions'],
+      3,
+      'one session per Server Action + late op',
+    )
+    // Decomposition + replan 1 are empty (the old run-start snapshot stopped here with the late op unvisited); the
+    // late op projected during replan 1 resets the streak, so exhaustion needs replan 2 empty over the live surface.
+    assert.equal(counters['coding_swarm_high_coord.planning_passes'], 3)
+    assert.equal(counters['coding_swarm_high_coord.planning_passes_empty'], 3)
+    assert.equal(counters['coding_swarm_high_coord.coordinator.replan_passes'], 2)
+    const lastReplan = captured.filter(c => c.req.reasoningEffort === 'high').at(-1)!
+    const uncovered = lastUser(lastReplan.messages)
+      .split('UNCOVERED WIRE TEMPLATES:')[1]!
+      .split('EXPLORED LEADS:')[0]!
+    assert.doesNotMatch(
+      uncovered,
+      /\/settings|\/api\/late/,
+      'exhausted only once every live operation had a lead',
+    )
+  })
+
   it('one model route triage call ranks families before projection; a failed call keeps structural order', async () => {
     const run = async (triage: () => Promise<RuntimeLlmResponse>) => {
       const { port, captured } = routedLlm({
