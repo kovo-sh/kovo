@@ -61,7 +61,6 @@ import {
   isTypedOracleRemediationCode,
   isUnbuildableReceiptOracleCode,
 } from '../src/server/retry-governor.ts'
-import { runAllRunDisposers } from '../src/server/run-disposers.ts'
 import {
   clampRateLimitCooldownMs,
   decideProfileCooldown,
@@ -82,13 +81,10 @@ import {
 import {
   computeProviderRetryBackoffMs,
   consumeLatestProviderFailureForProfile,
-  defaultRetryGovernor,
   isProviderFailureCode,
   noteLatestProviderFailureForProfile,
   peekLatestProviderFailureForProfile,
-  RetryGovernor,
 } from '../src/server/runtime/llm/retry-backoff.ts'
-import type { RetryEvaluationInput } from '../src/server/runtime/llm/retry-backoff.ts'
 import { dockerSandboxRuntime } from '../src/server/runtime/sandbox/runtimes/docker.ts'
 import { SANDBOX_RUNTIMES } from '../src/server/runtime/sandbox/runtimes/index.ts'
 import { processSandboxRuntime } from '../src/server/runtime/sandbox/runtimes/process.ts'
@@ -2053,7 +2049,7 @@ describe('W1-C runtime/llm, runtime/sandbox and retry-governor split', () => {
     assert.equal(KERNEL_RETRY_GOVERNOR in purity.files, false, 'retry-governor.ts purity debt fully retired')
   })
 
-  test('W1-C retry-backoff: profile failure handoff TTL, RetryGovernor budgets, and run disposer behave identically', () => {
+  test('W1-C retry-backoff: profile failure handoff TTL behaves identically', () => {
     const id = `w1c-profile-${process.pid}`
     const meta = { kind: 'rate_limited' as const, hard: false, status: 429, recordedAt: 1_000 }
     noteLatestProviderFailureForProfile('', meta)
@@ -2066,26 +2062,5 @@ describe('W1-C runtime/llm, runtime/sandbox and retry-governor split', () => {
     assert.equal(peekLatestProviderFailureForProfile(id, 1_000 + 30_001), null, 'expired past the TTL')
     assert.equal(peekLatestProviderFailureForProfile(id, 1_000), null, 'expired entries are evicted')
 
-    const input = (over: Partial<RetryEvaluationInput> = {}): RetryEvaluationInput => ({
-      runId: 'w1c-run', path: 'provider_transient', retryKey: 'k1', retryable: true, stepSkills: [],
-      runStatus: 'running', runPhase: 'investigation', budgetExhausted: false, requestBudgetExhausted: false,
-      runCreatedAt: 0, maxDurationMs: 10_000, nowMs: 5_000, existingStepCount: 1, effectiveStepCap: 10, ...over,
-    })
-    const gov = new RetryGovernor()
-    assert.equal(gov.evaluate(input()).allowed, true)
-    gov.recordRetry('w1c-run', 'k1', 'provider_transient')
-    assert.equal(gov.evaluate(input()).reason, 'retry_cap_reached')
-    assert.equal(gov.evaluate(input({ retryKey: 'k2', nowMs: 10_000 })).reason, 'wall_clock_exhausted')
-    assert.equal(gov.evaluate(input({ retryKey: 'k2', emitted: true, toolCallsExecutedInTurn: 1 })).reason, 'midstream_tool_call_executed')
-    assert.deepEqual(gov.getRunStats('w1c-run'), { totalRetries: 1, providerRetries: 1, stallRetries: 0, stepRequeues: 0, keysTracked: 1 })
-    gov.clearRun('w1c-run')
-    assert.equal(gov.getRunStats('w1c-run'), null)
-
-    // The process-wide governor is still evicted by the run-disposer registry.
-    defaultRetryGovernor.recordRetry('w1c-disposed-run', 'k', 'step_requeue')
-    assert.ok(defaultRetryGovernor.getRunStats('w1c-disposed-run'))
-    const drained = runAllRunDisposers('w1c-disposed-run')
-    assert.ok(JSON.stringify(drained).includes('retry-governor') || defaultRetryGovernor.getRunStats('w1c-disposed-run') === null)
-    assert.equal(defaultRetryGovernor.getRunStats('w1c-disposed-run'), null)
   })
 })

@@ -1,0 +1,336 @@
+/**
+ * Provider failure isolation on the production seam path (`createV9TurnDriver` -> `createSeamLlmPort` ->
+ * `coding-swarm-minimal`), over real loopback HTTP providers (< 5s, no Docker / live LLM):
+ *   - a pool-exhausted 429 -> 529 surfaces as a typed `ProviderFailureError` (status of the last hop), never an untyped
+ *     `Error`, so per-worker outage isolation fires (`llm.failure.isolated`) instead of failing every lane on prose;
+ *   - streamed provider error frames classify from their structured `error.code` / `error.type`;
+ *   - upstream run cancellation (`cfg.signal`, the seam's run signal) aborts every lane, pre-aborted or mid-run;
+ *   - the unused per-run `RetryGovernor` is gone from `retry-backoff.ts`.
+ */
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, describe, test } from 'node:test'
+import { codingSwarmEngine } from '../src/server/engine/coding-swarm/minimal-engine.ts'
+import { createSeamLlmPort } from '../src/server/engine/coding-swarm/seam-llm-port.ts'
+import type {
+  MinimalSwarmRuntime,
+  SwarmLlmPort,
+  SwarmLlmResponse,
+} from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { createV9TurnDriver } from '../src/server/engine/live-turn-driver.ts'
+import { runAllRunDisposers } from '../src/server/run-disposers.ts'
+import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
+import {
+  ProviderFailureError,
+  structuredFrameFailure,
+} from '../src/server/runtime/llm/provider-core-errors.ts'
+import { classifyProviderFailure } from '../src/server/runtime/llm/provider.ts'
+import * as retryBackoff from '../src/server/runtime/llm/retry-backoff.ts'
+import { withEnv } from './helpers/with-env.ts'
+
+const dataDir = mkdtempSync(join(tmpdir(), 'kovo-provider-failure-isolation-'))
+// Loopback plaintext providers are a local-lab model endpoint (the egress gate refuses them otherwise).
+const env = withEnv({
+  KOVO_DATA_DIR: dataDir,
+  KOVO_OFFLINE: undefined,
+  KOVO_ALLOW_LOCAL_LAB: '1',
+  KOVO_ALLOW_LOCAL_MODEL: '1',
+})
+after(() => {
+  env[Symbol.dispose]()
+  rmSync(dataDir, { recursive: true, force: true })
+})
+
+const TARGET = 'http://app.test'
+
+/** A provider that answers every request with `status` (JSON error body, no Retry-After). */
+async function failingProvider(
+  status: number,
+): Promise<{ baseUrl: string; calls: () => number; close: () => Promise<void> }> {
+  let calls = 0
+  const server: Server = createServer((req, res) => {
+    calls += 1
+    req.resume()
+    res.writeHead(status, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ error: { message: `upstream ${status}` } }))
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const port = (server.address() as AddressInfo).port
+  return {
+    baseUrl: `http://127.0.0.1:${port}/v1`,
+    calls: () => calls,
+    close: async () => {
+      server.closeAllConnections?.()
+      await new Promise<void>(resolve => server.close(() => resolve()))
+    },
+  }
+}
+
+function profile(id: string, endpoint: string, priority: number): ResolvedModelProfile {
+  return {
+    id,
+    name: id,
+    endpoint,
+    model: `${id}-model`,
+    protocol: 'responses',
+    key: `sk-${id}-${randomUUID().replace(/-/g, '')}`,
+    enabled: true,
+    priority,
+    contextWindow: 128_000,
+    maxTokens: 2048,
+    thinkingLevel: 'off',
+    roleAffinity: 'any',
+    inputCostPerMtok: 0,
+    cachedInputCostPerMtok: 0,
+    outputCostPerMtok: 0,
+    healthState: 'closed',
+    cooldownUntil: null,
+    lastError: null,
+  }
+}
+
+/** The production seam port over a real `createV9TurnDriver` serving `pool`. */
+function seamPort(runId: string, pool: readonly ResolvedModelProfile[]): SwarmLlmPort {
+  const driver = createV9TurnDriver({
+    storage: { event: () => undefined, recordLlmSpend: () => undefined } as never,
+    signal: new AbortController().signal,
+    run: {
+      id: runId,
+      projectId: 'project-isolation',
+      budgetUsd: 5,
+      candidates: [],
+      approved: [],
+    } as never,
+    pool,
+    secrets: [],
+    metrics: { costUsd: 0, tokens: 0, terminationReason: 'completed' },
+    deadlineMs: Date.now() + 30_000,
+    turnTimeouts: { firstEventTimeoutMs: 1_000, idleTimeoutMs: 1_000, totalTimeoutMs: 2_000 },
+    checkRunLimit: () => null,
+    assertRunLimit: () => undefined,
+  })
+  return createSeamLlmPort({ turnDriver: driver, model: 'seam-model', contextWindow: 128_000 }, [
+    TARGET,
+  ])
+}
+
+const done = (): SwarmLlmResponse => ({
+  text: 'done',
+  toolCalls: [],
+  finishReason: 'stop',
+  usage: { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, costUsd: 0 },
+  model: 'mock',
+})
+
+/** Area-lane runtime (three repo areas, no coverage port) around `llm`. */
+function swarmRuntime(llm: SwarmLlmPort) {
+  const counters = new Map<string, number>()
+  let sends = 0
+  const rt: MinimalSwarmRuntime = {
+    allowedOrigins: [TARGET],
+    llm,
+    personas: [
+      { id: 'alice', authenticated: true },
+      { id: 'anonymous', authenticated: false },
+    ],
+    broker: {
+      send: async () => ({
+        status: 200,
+        headers: { 'x-kovo-exchange-id': `ex-${++sends}` },
+        body: '{}',
+      }),
+      factLogCount: () => sends,
+    },
+    kernel: {
+      prove: async i => ({
+        confirmed: false,
+        oracle: i.oracle,
+        reasonCode: 'insufficient_evidence',
+      }),
+      listOracles: () => ['bola'],
+    },
+    vault: { listTemplates: () => [], roleDenialCount: () => 0 },
+    browser: { navigate: async () => ({ status: 200 }) },
+    repo: {
+      rootDir: '/repo',
+      readSlice: async () => '',
+      listFiles: async () => ['svc/api/a.ts', 'svc/web/b.ts', 'svc/jobs/c.ts'],
+    },
+    transcript: { recordTurn: () => {}, flush: async () => {} },
+    telemetry: {
+      recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
+      spendUsd: () => 0,
+      elapsedSec: () => 1,
+    },
+    surface: { read: () => null },
+  }
+  const c = (k: string) => counters.get(`coding_swarm_minimal.${k}`)
+  return { rt, c }
+}
+
+describe('production seam path isolates pool-exhausted provider outages', () => {
+  test('a 429 -> 529 pool exhaustion throws a typed ProviderFailureError and the engine isolates each worker', async () => {
+    const rateLimited = await failingProvider(429)
+    const overloaded = await failingProvider(529)
+    const runId = `run-isolation-${randomUUID()}`
+    try {
+      const pool = [
+        profile('rl-fixture', rateLimited.baseUrl, 400),
+        profile('ov-fixture', overloaded.baseUrl, 300),
+      ]
+      const port = seamPort(runId, pool)
+      const err = await port.complete({ messages: [{ role: 'user', content: 'Go.' }] }).then(
+        () => null,
+        (e: unknown) => e,
+      )
+      assert.ok(err instanceof ProviderFailureError, `typed failure, got ${String(err)}`)
+      assert.equal(err.status, 529, 'status of the last pool hop')
+      assert.equal(err.kind, 'server')
+      assert.ok(
+        rateLimited.calls() >= 1 && overloaded.calls() >= 1,
+        'both pool profiles were walked',
+      )
+
+      // Every lane hits the same outage: each worker is isolated (counted), then the total outage fails closed.
+      const f = swarmRuntime(port)
+      await assert.rejects(
+        codingSwarmEngine.run(f.rt, { target: TARGET, budgetUsd: 1 }),
+        (e: unknown) =>
+          e instanceof AggregateError && e.errors.every(x => x instanceof ProviderFailureError),
+      )
+      assert.ok((f.c('llm.failure.isolated') ?? 0) > 0, 'llm.failure.isolated emitted')
+      assert.equal(f.c('llm.failure.isolated'), f.c('worker.failed'))
+      assert.ok((f.c('worker.failed_isolated.http_529') ?? 0) > 0)
+      assert.equal(f.c('stop.worker_failed'), 1)
+    } finally {
+      runAllRunDisposers(runId)
+      await rateLimited.close()
+      await overloaded.close()
+    }
+  })
+
+  test('one worker hitting a typed pool-exhausted 429 is retired alone; a 400 still fails closed', async () => {
+    const byArea = (status: number): SwarmLlmPort => ({
+      model: 'mock',
+      calls: () => 0,
+      spendUsd: () => 0,
+      async complete(r) {
+        const user = r.messages.find(m => m.role === 'user')?.content ?? ''
+        if (/Your area lease: \S*svc\/web/.test(user)) {
+          throw new ProviderFailureError(`HTTP ${status}`, { kind: 'rate_limited', status })
+        }
+        return done()
+      },
+    })
+    const degraded = swarmRuntime(byArea(429))
+    await codingSwarmEngine.run(degraded.rt, { target: TARGET, budgetUsd: 1 })
+    assert.equal(degraded.c('llm.failure.isolated'), 1)
+    assert.equal(degraded.c('worker.failed_isolated.http_429'), 1)
+    assert.equal(degraded.c('stop.worker_degraded'), 1)
+    assert.equal(degraded.c('stop.worker_failed'), undefined)
+
+    const rejected = swarmRuntime(byArea(400))
+    await assert.rejects(
+      codingSwarmEngine.run(rejected.rt, { target: TARGET, budgetUsd: 1 }),
+      AggregateError,
+    )
+    assert.equal(
+      rejected.c('llm.failure.isolated'),
+      undefined,
+      'a request-level 400 is never isolated',
+    )
+  })
+
+  test('streamed error frames classify from structured code/type, never message prose', () => {
+    const overloaded = {
+      type: 'error',
+      error: { type: 'overloaded_error', message: 'busy right now' },
+    }
+    assert.deepEqual(structuredFrameFailure(overloaded).status, 529)
+    assert.equal(
+      classifyProviderFailure('busy right now', structuredFrameFailure(overloaded))?.kind,
+      'server',
+    )
+    const failed = {
+      type: 'response.failed',
+      response: { error: { code: 'rate_limit_exceeded', message: 'slow down please' } },
+    }
+    const typed = classifyProviderFailure('slow down please', structuredFrameFailure(failed))
+    assert.equal(typed?.kind, 'rate_limited')
+    assert.equal(typed?.status, 429)
+    assert.deepEqual(structuredFrameFailure({ type: 'error', error: { message: 'x' } }), {})
+  })
+})
+
+describe('upstream run cancellation reaches every lane', () => {
+  test('a pre-aborted run signal stops the engine before any LLM turn; a settled run detaches its listener', async () => {
+    let calls = 0
+    const f = swarmRuntime({
+      model: 'mock',
+      calls: () => calls,
+      spendUsd: () => 0,
+      complete: async () => {
+        calls += 1
+        return done()
+      },
+    })
+    const upstream = new AbortController()
+    upstream.abort(new Error('operator stop'))
+    await codingSwarmEngine.run(f.rt, { target: TARGET, budgetUsd: 1, signal: upstream.signal })
+    assert.equal(calls, 0)
+    assert.equal(f.c('stop.upstream_aborted'), 1)
+
+    const later = new AbortController()
+    const settled = swarmRuntime({
+      model: 'mock',
+      calls: () => 0,
+      spendUsd: () => 0,
+      complete: async () => done(),
+    })
+    await codingSwarmEngine.run(settled.rt, { target: TARGET, budgetUsd: 1, signal: later.signal })
+    later.abort(new Error('after the run'))
+    assert.equal(settled.c('stop.upstream_aborted'), undefined, 'no listener survives the run')
+  })
+
+  test('aborting the run signal mid-run stops every lane after its in-flight turn', async () => {
+    const upstream = new AbortController()
+    let calls = 0
+    const f = swarmRuntime({
+      model: 'mock',
+      calls: () => calls,
+      spendUsd: () => 0,
+      complete: async () => {
+        calls += 1
+        upstream.abort(new Error('operator stop'))
+        return {
+          ...done(),
+          text: '',
+          toolCalls: [
+            {
+              id: `c${calls}`,
+              type: 'function',
+              function: { name: 'bash', arguments: '{"cmd":"true"}' },
+            },
+          ],
+          finishReason: 'tool_calls',
+        }
+      },
+    })
+    await codingSwarmEngine.run(f.rt, { target: TARGET, budgetUsd: 1, signal: upstream.signal })
+    assert.equal(f.c('stop.upstream_aborted'), 1)
+    assert.ok(calls <= 3, `each lane stops after the in-flight turn (calls=${calls})`)
+    assert.equal(f.c('stop.worker_failed'), undefined)
+  })
+})
+
+describe('retry-backoff retires the unused RetryGovernor', () => {
+  test('retry-backoff.ts exports zero RetryGovernor symbols', () => {
+    const governorSymbols = Object.keys(retryBackoff).filter(k => k.includes('RetryGovernor'))
+    assert.equal(governorSymbols.length, 0)
+  })
+})

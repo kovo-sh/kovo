@@ -21,11 +21,13 @@
  * (`cfg.budgetUsd` vs `telemetry.spendUsd()`, optional `cfg.maxTurns`) through one shared turn gate + `AbortSignal`.
  * Every confirmation is a `rt.kernel` verdict.
  *
- * Worker failures are classified structurally (same rule as `coding-swarm-accelerated`): in area-lane mode, a typed
- * host `LlmUpstreamHttpError` with a pool-failover status (the priority pool already walked every profile) retires
- * that worker alone (`worker.failed_isolated.http_<status>`, engine stop `worker_degraded`) while sibling lanes keep
- * draining areas. Any other throw, every failure in coverage mode (the host barrier cannot retire a claimed worker, so
- * parked siblings would wait on it forever), or a total outage (no worker finished) fails the run closed.
+ * Worker failures are classified structurally: in area-lane mode, a typed provider failure the priority pool could not
+ * route around (`ProviderFailureError` from the seam turn driver after every profile failed, or the legacy host
+ * `LlmUpstreamHttpError`) with a pool-failover status (or, status-less, a transport-retryable kind) retires that
+ * worker alone (`llm.failure.isolated`, `worker.failed_isolated.http_<status>`, engine stop `worker_degraded`) while
+ * sibling lanes keep draining areas. Any other throw, every failure in coverage mode (the host barrier cannot retire a
+ * claimed worker, so parked siblings would wait on it forever), or a total outage (no worker finished) fails the run
+ * closed. Upstream run cancellation (`cfg.signal`, the seam's run signal) aborts every lane at once.
  */
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -42,6 +44,8 @@ import type {
   KovoScanRuntime,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
+import { failureKindPolicy } from '../../runtime/llm/failure-policy.ts'
+import { ProviderFailureError } from '../../runtime/llm/provider-core-errors.ts'
 import { createAdaptiveLaneSet, createAdaptiveWorkerConcurrency } from '../../run-safety-budgets.ts'
 import type { AdaptiveLaneSet } from '../../run-safety-budgets.ts'
 import {
@@ -87,8 +91,16 @@ const FLOOR_AREA = 'deterministic-floor'
 /** Board identity of the host's 1-call model route-family triage diagnostic. */
 const ROUTE_TRIAGE_AREA = 'route-triage'
 
-/** Upstream status of an LLM provider outage the priority pool could not route around, else `null` (fatal). */
+/**
+ * Upstream status of an LLM provider outage the priority pool could not route around (`0` = transport / status-less
+ * transport-retryable kind), else `null` (fatal). Classified from typed fields only, never from messages.
+ */
 function upstreamOutageStatus(error: unknown): number | null {
+  if (error instanceof ProviderFailureError) {
+    if (error.status !== undefined)
+      return isProfileFailoverStatus(error.status) ? error.status : null
+    return failureKindPolicy(error.kind).retryable ? 0 : null
+  }
   return error instanceof LlmUpstreamHttpError && isProfileFailoverStatus(error.status)
     ? error.status
     : null
@@ -278,6 +290,7 @@ async function runMinimalSwarmLanes(ctx: MinimalLanesContext): Promise<CoverageS
         if (outage !== null) {
           // Retire this worker alone; settled after the lanes (a total outage still fails closed).
           isolated.push(err)
+          counter('llm.failure.isolated')
           counter(`worker.failed_isolated.http_${outage}`)
           return
         }
@@ -460,6 +473,10 @@ async function runCodingSwarmMinimal(
     withinBudget,
     onTurnBudget: () => stop('turn_budget'),
   })
+  // Upstream run cancellation (the seam's run signal) aborts every lane immediately; detached in `finally`.
+  const upstreamAbort = () => stop('upstream_aborted')
+  if (cfg.signal?.aborted) upstreamAbort()
+  else cfg.signal?.addEventListener('abort', upstreamAbort, { once: true })
 
   try {
     const floor = await runSwarmDeterministicFloor({
@@ -517,6 +534,7 @@ async function runCodingSwarmMinimal(
       )
     }
   } finally {
+    cfg.signal?.removeEventListener('abort', upstreamAbort)
     if (coverageStop !== null && failures.length === 0) stop(coverageStop, 'host.stop')
     stop('run_end')
     await rt.transcript?.flush()

@@ -23,6 +23,7 @@ import {
   isQuotaResponseBody,
   notifyUsageObserver,
   parseRetryAfterMs,
+  structuredFrameFailure,
   withProviderFailureContext,
   type FailureContext,
 } from './provider-core-errors.ts'
@@ -692,7 +693,7 @@ function makeFetch(
                         ? (data.response as { error: { message: string } }).error.message
                         : 'The model stream failed before completion.'
                   internal.attemptFailureState.error =
-                    classifyProviderFailure(frameMsg, { emitted: emittedAnyChunk, profileId })
+                    classifyProviderFailure(frameMsg, { emitted: emittedAnyChunk, profileId, ...structuredFrameFailure(data) })
                     ?? new ProviderFailureError(frameMsg, {
                       kind: 'stream_drop',
                       emitted: emittedAnyChunk,

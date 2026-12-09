@@ -575,7 +575,12 @@ function resolveEngineConfig(
   const budgetUsd =
     positive(seam.budgetUsd) ?? positive(stored.budgetUsd) ?? Number.POSITIVE_INFINITY
   const deadlineMs = positive(seam.deadlineMs)
-  return { target, budgetUsd, ...(deadlineMs !== undefined ? { deadlineMs } : {}) }
+  return {
+    target,
+    budgetUsd,
+    ...(deadlineMs !== undefined ? { deadlineMs } : {}),
+    ...(seam.signal ? { signal: seam.signal } : {}),
+  }
 }
 
 /** Fail fast on a seam that cannot back the production ports (no silent `deterministic-no-llm`-style fallback). */

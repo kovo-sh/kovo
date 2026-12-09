@@ -37,8 +37,6 @@ import { runUnwiredCheck } from '../scripts/check-unwired.ts'
 import type * as CheckUnwired from '../scripts/check-unwired.ts'
 import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
 import { RunOrchestrationStateStore } from '../src/server/orchestration/assignments/exec-dispatch.ts'
-import { runAllRunDisposers } from '../src/server/run-disposers.ts'
-import { defaultRetryGovernor } from '../src/server/runtime/llm/retry-backoff.ts'
 import { runExportInWorker } from './helpers/run-export-in-worker.ts'
 
 // Consolidated from tests/r3-gate-speedups.test.ts.
@@ -1005,18 +1003,13 @@ describe('R3-09 run-scoped state, direct DB writes and reachability ratchets', (
       )
     })
 
-    test('per-run retry state lives in RunOrchestrationStateStore and the disposer-registered RetryGovernor, and both dispose cleanly', () => {
+    test('per-run retry state lives in RunOrchestrationStateStore and disposes cleanly', () => {
       // Kill-v8 Stage 2 retired the ExecWorkerRunner-owned runState (the v8 worker loop is gone); the shared store stays.
       const sharedRunState = new RunOrchestrationStateStore()
       sharedRunState.ensure('run-r309-a').providerRetriesTotal = 2
       assert.equal(sharedRunState.get('run-r309-a')?.providerRetriesTotal, 2)
       sharedRunState.disposeRun('run-r309-a')
       assert.equal(sharedRunState.get('run-r309-a'), undefined)
-
-      defaultRetryGovernor.recordRetry('run-r309-b', 'GET /r309::bola', 'provider_transient')
-      assert.ok(defaultRetryGovernor.getRunStats('run-r309-b') !== null)
-      runAllRunDisposers('run-r309-b')
-      assert.equal(defaultRetryGovernor.getRunStats('run-r309-b'), null)
     })
   })
 
