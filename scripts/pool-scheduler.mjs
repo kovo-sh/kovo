@@ -54,7 +54,7 @@
 import { execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { accessSync, constants as fsConstants, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { cpus, freemem, homedir, loadavg, totalmem } from 'node:os'
+import { cpus, freemem, loadavg, totalmem } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
@@ -69,6 +69,7 @@ import {
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { appendPoolEvent } from './lib/pool-events.mjs'
 import { resolveRemoteRepoDir } from './lib/pool-remote-repo-dir.mjs'
+import { NODE_NAME_RE, PoolConfigError, loadPoolConfig, poolConfigPath, validateRemoteRepoDir } from './lib/pool-registry.mts'
 import { DEFAULT_JOB_KIND, DEFAULT_POOL, JOB_PROFILES, RESERVES, leaseTtlMs } from './lib/pool-profiles.mjs'
 import { REMOTE_DISK_PROBE_FIELDS, REMOTE_DISK_PROBE_SH, parseRemoteDiskFields } from './lib/pool-disk-quota.mjs'
 import { probeLocalContainerActivity, probeLocalDiskAndContainers, readUsageQuota } from './lib/pool-disk-quota.mjs'
@@ -96,6 +97,7 @@ export { GATE_JOB_KINDS, HEADLESS_GATE_FLOOR, IO_BOUND_JOB_COST, LAUNCH_CPU_DECA
 export { billedProfile, launchCpuWeight, leaseInflight } from './lib/pool-headroom.mjs'
 export { DEFAULT_JOB_KIND, DEFAULT_LEASE_TTL_MS, DEFAULT_POOL, JOB_PROFILES, LEASE_TTL_MS, RESERVES, leaseTtlMs } from './lib/pool-profiles.mjs'
 
+export { PoolConfigError, loadPoolConfig, poolConfigPath, validateRemoteRepoDir } from './lib/pool-registry.mts'
 export const USAGE_EXIT_CODE = 2
 export const WAIT_EXIT_CODE = 3
 export const REMOTE_UNREACHABLE_EXIT_CODE = 75
@@ -113,22 +115,11 @@ const REMOTE_PREFLIGHT_MARKER = '__KOVO_PREFLIGHT__='
 export const SSH_KILL_GRACE_MS = 2000
 const KB_PER_GB = 1024 * 1024
 
-export class PoolConfigError extends Error {}
-
-const NODE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/
 const GIT_SHA_RE = /^[0-9a-f]{7,40}$/i
 const GIT_BRANCH_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/
-const REMOTE_DIR_RE = /^(?:~\/|\/)[A-Za-z0-9._/@+-]+(?:\/[A-Za-z0-9._/@+-]+)*$/
 
 export function shellQuote(value) {
   return `'${String(value).replace(/'/g, "'\\''")}'`
-}
-
-export function validateRemoteRepoDir(dir) {
-  if (typeof dir !== 'string' || !REMOTE_DIR_RE.test(dir) || dir.split('/').includes('..')) {
-    throw new PoolConfigError(`invalid remote repo dir ${JSON.stringify(dir)} (must start with ~/ or / with safe path characters)`)
-  }
-  return dir
 }
 
 export function remotePathExpr(dir) {
@@ -156,73 +147,6 @@ export function validateSha(sha, label = 'sha') {
     throw new PoolConfigError(`invalid ${label} ${JSON.stringify(sha)}`)
   }
   return sha
-}
-
-function normalizeNode(entry, i) {
-  const raw = typeof entry === 'string' ? { name: entry.trim() } : entry
-  if (!raw || typeof raw !== 'object' || typeof raw.name !== 'string' || !NODE_NAME_RE.test(raw.name)) {
-    throw new PoolConfigError(`compute pool node #${i} has an invalid name ${JSON.stringify(raw?.name ?? entry)}`)
-  }
-  const local = raw.name === 'local'
-  const host = local ? undefined : raw.host ?? raw.name
-  if (!local && (typeof host !== 'string' || !NODE_NAME_RE.test(host))) {
-    throw new PoolConfigError(`compute pool node "${raw.name}" has an invalid ssh host alias ${JSON.stringify(host)}`)
-  }
-  const ratio = raw.reserveCoresRatio
-  if (ratio !== undefined && !(typeof ratio === 'number' && ratio >= 0 && ratio < 1)) {
-    throw new PoolConfigError(`compute pool node "${raw.name}": reserveCoresRatio must be in [0, 1)`)
-  }
-  const ram = raw.reserveRamGb
-  if (ram !== undefined && !(typeof ram === 'number' && ram >= 0)) {
-    throw new PoolConfigError(`compute pool node "${raw.name}": reserveRamGb must be >= 0`)
-  }
-  const repoDir = !local && raw.repoDir !== undefined ? validateRemoteRepoDir(raw.repoDir) : undefined
-  return {
-    name: raw.name,
-    local,
-    ...(host ? { host } : {}),
-    interactive: typeof raw.interactive === 'boolean' ? raw.interactive : local,
-    ...(ratio !== undefined ? { reserveCoresRatio: ratio } : {}),
-    ...(ram !== undefined ? { reserveRamGb: ram } : {}),
-    ...(repoDir ? { repoDir } : {}),
-  }
-}
-
-function parsePoolSpec(text, source) {
-  const t = text.trim()
-  let list
-  if (t.startsWith('[') || t.startsWith('{')) {
-    let parsed
-    try {
-      parsed = JSON.parse(t)
-    } catch (err) {
-      throw new PoolConfigError(`${source}: invalid JSON (${err?.message ?? err})`)
-    }
-    list = Array.isArray(parsed) ? parsed : parsed?.nodes
-    if (!Array.isArray(list)) throw new PoolConfigError(`${source}: expected a JSON array or {"nodes": [...]}`)
-  } else {
-    list = t.split(/[\s,]+/).filter(Boolean)
-  }
-  const nodes = list.filter((e) => !(e && typeof e === 'object' && e.disabled === true)).map(normalizeNode)
-  if (nodes.length === 0) throw new PoolConfigError(`${source}: the compute pool is empty`)
-  const names = new Set()
-  for (const n of nodes) {
-    if (names.has(n.name)) throw new PoolConfigError(`${source}: duplicate node "${n.name}"`)
-    names.add(n.name)
-  }
-  return nodes
-}
-
-export function poolConfigPath(env = process.env) {
-  return join(env.KOVO_STATE_DIR || join(env.HOME || homedir(), '.config', 'kovo'), 'compute-pool.json')
-}
-
-/** Resolve the pool registry: KOVO_COMPUTE_POOL, then compute-pool.json, then DEFAULT_POOL. */
-export function loadPoolConfig({ env = process.env, readFile = (p) => readFileSync(p, 'utf8'), exists = existsSync } = {}) {
-  if (env.KOVO_COMPUTE_POOL?.trim()) return parsePoolSpec(env.KOVO_COMPUTE_POOL, 'KOVO_COMPUTE_POOL')
-  const path = poolConfigPath(env)
-  if (exists(path)) return parsePoolSpec(readFile(path), path)
-  return DEFAULT_POOL.map((n) => ({ ...n }))
 }
 
 // ---------------------------------------------------------------------------------------------
