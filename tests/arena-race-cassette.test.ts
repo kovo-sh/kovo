@@ -9,7 +9,9 @@
  *      Synth-LLM SSE replay lane (`startReplayLlm`): the recording listener sees no new request, the cell's provider
  *      port serves every recorded turn over the wire at `spendUsd = 0`, same engine turn / tool-call counts,
  *      `cassetteMode: 'playback'`;
- *   c) playback with a missing cassette fails the cell fast with a clear error (never a live endpoint).
+ *      `cassetteMode: 'playback'`, and the replay wire's `cassetteTelemetry` (served / remaining / 0 secret leaks);
+ *   c) playback with a missing cassette fails the cell fast with a clear error (never a live endpoint);
+ *   d) a replay wire that saw a registered secret fails closed with `cassette_secret_leak_detected`.
  */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -23,6 +25,7 @@ import { hasSecretLeak, loadCassetteFile } from '../src/server/engine/cassette.t
 import { seedReplayDataDir } from '../scripts/lib/warm-farm-llm-replay.ts'
 import { scriptedPolicy } from '../scripts/lib/synth-llm/replay-policies.ts'
 import { createSynthLlmServer, type SynthLlmServer } from '../scripts/lib/synth-llm/server.ts'
+import { CASSETTE_SECRET_LEAK, openArenaCellCassette } from '../scripts/lib/arena-cassette.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const ARENA = join(ROOT, 'scripts', 'arena-race.ts')
@@ -215,6 +218,12 @@ describe('arena-race LLM cassette record -> $0 playback (real process)', () => {
     assert.equal(cell.cassetteMode, 'playback')
     assert.equal(cell.cassettePath, cassette())
     assert.equal(cell.turnsUsed, recordedTurns, 'playback reproduces the recorded turn count')
+    const wire = cell.cassetteTelemetry as Record<string, number> | undefined
+    assert.ok(wire, 'playback cells surface the replay wire telemetry')
+    assert.equal(wire.served, recordedCalls, 'every recorded turn was served by the replay policy')
+    assert.equal(wire.remaining, 0, 'the cassette was fully consumed')
+    assert.equal(wire.secretLeaksDetected, 0)
+    assert.equal(typeof wire.sseStreamsCompleted, 'number')
     const counters = runtimeCounters(run.stderr)
     assert.equal(
       counters['llm.calls'] ?? 0,
@@ -238,5 +247,33 @@ describe('arena-race LLM cassette record -> $0 playback (real process)', () => {
     const run = await arena(['--playback-cassettes', tempDir('kovo-arena-no-cassette-')], out)
     const doc = readDoc(out, run)
     assert.match(doc.errors.map(e => e.error).join('\n'), /cassette not found for playback/)
+  })
+
+  it('fails closed with cassette_secret_leak_detected when the replay wire saw a registered secret', async () => {
+    const dir = tempDir('kovo-arena-leak-')
+    writeFileSync(join(dir, `${ENGINE}__${APP}.jsonl`), '')
+    let closed = 0
+    const telemetry = { served: 2, remaining: 0, sseStreamsCompleted: 2, secretLeaksDetected: 1 }
+    const cell = await openArenaCellCassette({
+      mode: 'playback',
+      dir,
+      engineId: ENGINE,
+      target: APP,
+      origins: ['http://127.0.0.1:1'],
+      env: {},
+      startReplay: async () => ({
+        endpoint: 'http://127.0.0.1:1',
+        dataDir: dir,
+        telemetry: () => telemetry,
+        close: async () => void closed++,
+      }),
+    })
+    await cell.close()
+    assert.equal(closed, 1)
+    assert.throws(
+      () => cell.finalSummary(),
+      (err: Error & { code?: string }) =>
+        err.code === CASSETTE_SECRET_LEAK && err.message.startsWith(CASSETTE_SECRET_LEAK),
+    )
   })
 })

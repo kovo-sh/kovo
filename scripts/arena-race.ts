@@ -38,7 +38,7 @@
  * when configured, never scored as 0). `PREMATURE_NON_BUDGET_STOP`, `TARGET_LIVENESS_LOST`, `COHORT_ASYMMETRY`, or
  * `TWIN_CELL_FAILED` turn the `WINNER:` line into `INCONCLUSIVE (FAIRNESS_VIOLATION: ...)`.
  * LLM cassettes (`lib/arena-cassette.mjs`): every cell records to / replays `$0` (Synth-LLM SSE replay lane) from
- * `<dir>/<engine>__<target>.jsonl`; cells carry `cassetteMode` + `cassettePath`.
+ * `<dir>/<engine>__<target>.jsonl`; cells carry `cassetteMode` + `cassettePath` (+ playback `cassetteTelemetry`).
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -588,6 +588,13 @@ export async function runExperimentStep(
     if (outcome.error instanceof ArenaUsageError) throw outcome.error
     throw new ArenaCellFailure(outcome.error, teardownErrors, spentBeforeTeardown)
   }
+  const cassetteSummary = (() => {
+    try {
+      return cassette.finalSummary() // fails closed on a replay-wire secret leak
+    } catch (err) {
+      throw new ArenaCellFailure(err, teardownErrors, spentBeforeTeardown)
+    }
+  })()
   const { result, counters, stop } = outcome
   const telemetry = buildArenaCellTelemetry({
     counters,
@@ -601,7 +608,7 @@ export async function runExperimentStep(
     ...result,
     ...stop,
     connRefused: refused.count(),
-    ...cassette.summary,
+    ...cassetteSummary,
     engineId: step.engineId,
     target: step.target,
   }

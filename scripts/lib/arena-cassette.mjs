@@ -31,11 +31,15 @@ const KEY_MODEL = 'kovo-arena-cassette-key'
 const LOCAL_MODEL_ENV = 'KOVO_ALLOW_LOCAL_MODEL'
 
 export class ArenaCassetteError extends Error {
-  constructor(message) {
+  constructor(message, code = 'cassette_error') {
     super(message)
     this.name = 'ArenaCassetteError'
+    this.code = code
   }
 }
+
+/** Fail-closed reason when the replay wire saw a registered secret (parity: `warm-farm-cassette-replay.mjs`). */
+export const CASSETTE_SECRET_LEAK = 'cassette_secret_leak_detected'
 
 /**
  * Cassette mode for the race from `--record-cassettes <dir>` / `--playback-cassettes <dir>` (mutually exclusive).
@@ -108,13 +112,32 @@ const NO_CASSETTE = Object.freeze({
   runtimeOptions: {},
   wrap: llm => llm,
   close: async () => {},
-  summary: { cassetteMode: 'none', cassettePath: null },
+  finalSummary: () => ({ cassetteMode: 'none', cassettePath: null }),
 })
+
+/**
+ * Playback summary over the replay lane's wire telemetry (snapshotted at `close()`, before the listener stops).
+ * Fails closed with `cassette_secret_leak_detected` when a registered secret reached the replay wire.
+ */
+function playbackFinalSummary(summary, telemetry, cellId) {
+  const { served, remaining, sseStreamsCompleted, secretLeaksDetected } = telemetry
+  if (secretLeaksDetected > 0)
+    throw new ArenaCassetteError(
+      `${CASSETTE_SECRET_LEAK}: ${secretLeaksDetected} registered secret(s) reached the replay wire for ${cellId}`,
+      CASSETTE_SECRET_LEAK,
+    )
+  return {
+    ...summary,
+    cassetteTelemetry: { served, remaining, sseStreamsCompleted, secretLeaksDetected },
+  }
+}
 
 /**
  * Open one cell's cassette. `runtimeOptions` is spread into `createKovoScanRuntime` (playback points profile
  * resolution at the replay lane's seeded `$0` data dir); `wrap(rt.llm)` is the LLM port handed to the engine;
- * `close()` stops the replay listener (idempotent); `summary` is the secret-free `{ cassetteMode, cassettePath }`.
+ * `close()` stops the replay listener (idempotent); `finalSummary()` (after `close()`) is the secret-free
+ * `{ cassetteMode, cassettePath }` plus, on playback, `cassetteTelemetry` — and throws on a replay-wire secret leak.
+ * `startReplay` is the `$0` replay lane (`startReplayLlm`).
  */
 export async function openArenaCellCassette({
   mode,
@@ -126,6 +149,7 @@ export async function openArenaCellCassette({
   origins,
   secrets = [],
   env = process.env,
+  startReplay = startReplayLlm,
 }) {
   if (mode === 'none' || !dir) return NO_CASSETTE
   const path = cellCassettePath(dir, engineId, target)
@@ -134,11 +158,13 @@ export async function openArenaCellCassette({
     if (!existsSync(path)) throw new ArenaCassetteError(`cassette not found for playback: ${path}`)
     // `--playback-cassettes` is the explicit operator opt-in for the loopback replay endpoint.
     env[LOCAL_MODEL_ENV] = '1'
-    const replay = await startReplayLlm({
+    const replay = await startReplay({
       cassette: path,
       origins,
       dataDir: mkdtempSync(join(tmpdir(), 'kovo-arena-replay-')), // removed by `close()`
     })
+    let telemetry = null
+    const snapshot = () => (telemetry ??= replay.telemetry())
     return {
       runtimeOptions: { dataDir: replay.dataDir, profileFilter: REPLAY_PROFILE_NAME },
       wrap: llm => {
@@ -146,8 +172,11 @@ export async function openArenaCellCassette({
           throw new ArenaCassetteError(`replay profile did not bind for ${engineId}@${target}`)
         return llm
       },
-      close: () => replay.close(),
-      summary,
+      close: async () => {
+        snapshot()
+        await replay.close()
+      },
+      finalSummary: () => playbackFinalSummary(summary, snapshot(), `${engineId}@${target}`),
     }
   }
   if (!dataDir || resolveEnabledProfilesFromDataDir(dataDir, profileFilter).length === 0)
@@ -166,6 +195,6 @@ export async function openArenaCellCassette({
       return recordingPort(llm, recorder, origins)
     },
     close: async () => {},
-    summary,
+    finalSummary: () => summary,
   }
 }
