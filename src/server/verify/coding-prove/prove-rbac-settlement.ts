@@ -7,8 +7,10 @@
  *     it and the declared roles do not order them the other way.
  * The probe is the `probe` slot (`role:` tag / `kovo.bind`), else the first same-tenant authenticated exchange some
  * configured persona outranks; the privileged control is the bound `privilegedControl` / `control` slot, else a
- * same-tenant exchange whose persona outranks the probe's. `--guard-anchor` binds a host-verified source guard premise per
- * round. The untouched kernel judges premise, control and probe.
+ * same-tenant exchange whose persona outranks the probe's. `--guard-anchor` (or the round's `kovo.bind({ guardAnchor })`)
+ * binds a host-verified source guard premise per round; with neither and no live-ledger premise, a mounted source repo
+ * auto-resolves the probe operation's verified route guard (same AST verification: a resolved deny-exit body only). The
+ * untouched kernel judges premise, control and probe.
  */
 import { createPersonaRankPort } from '../../core/auth/persona-rank.ts'
 import type {
@@ -32,7 +34,7 @@ import {
   type LiveDynamicDenialWitness,
 } from '../inline/live-dynamic-role-premises.ts'
 import { toRbacExchange } from './prove-exchange-views.ts'
-import type { ProveGuardAnchorPort } from './prove-host-core.ts'
+import type { ProveGuardAnchorPort, ProveGuardAnchorVerdict } from './prove-host-core.ts'
 import type { ProveRoleWitnessPort, ProveRoleWitnesses } from './prove-host-ports.ts'
 import { assertNever } from '../../run-status.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -58,6 +60,9 @@ export interface ProveRbacSettlementDeps {
   readonly ensureAnonControl: (probe: RecordedProveExchange) => Promise<void>
   /** Host source guard-anchor verifier `input.guardAnchor` binds through (per round, re-validated by the kernel). */
   readonly guardAnchors: ProveGuardAnchorPort
+  /** The round's `kovo.bind({ guardAnchor, guardScope })`, else null (`input.guardAnchor` is the CLI spelling). */
+  readonly scriptGuardAnchor: ProofScriptGuardAnchor | null
+  readonly onCounter: (name: string, delta?: number) => void
 }
 
 export interface ProveRbacSettlementResult {
@@ -149,16 +154,7 @@ function bindProveGuardAnchor(
       res.reason,
       `--guard-anchor ${anchor.anchor} failed host AST verification (${res.reason})`,
     )
-  const base = {
-    kind: 'whitebox_guard' as const,
-    hostVerified: true,
-    operationKey: fact.operationKey,
-    requiredRole: res.requiredRole,
-    file: res.file,
-    line: res.line,
-    symbol: res.symbol,
-    guardPattern: res.guardPattern,
-  }
+  const base = verifiedGuardBase(res, fact.operationKey)
   if (scope === 'target') return { kind: 'bound', premise: { ...base, scope } }
   const q = pathSegs(fact.pathTemplate),
     c = pathSegs(fact.pathAndQuery)
@@ -182,6 +178,48 @@ function bindProveGuardAnchor(
       targetSubject: c[i]!,
       actorSubject: probe.actorPersona,
     },
+  }
+}
+
+/** The kernel premise fields of a host-verified guard, keyed to the probe's kernel operation key. */
+function verifiedGuardBase(
+  res: Extract<ProveGuardAnchorVerdict, { verified: true }>,
+  operationKey: string,
+) {
+  return {
+    kind: 'whitebox_guard' as const,
+    hostVerified: true,
+    operationKey,
+    requiredRole: res.requiredRole,
+    file: res.file,
+    line: res.line,
+    symbol: res.symbol,
+    guardPattern: res.guardPattern,
+  }
+}
+
+/**
+ * No `--guard-anchor` / `kovo.bind({ guardAnchor })` and no live-ledger premise: the mounted repo auto-resolves the
+ * probe operation's verified route guard (`guardAnchors.resolve`: policy-model site re-verified by the AST verifier,
+ * so only a resolved deny-exit body binds) as a `target` premise. No repo, no verified guard => null (unchanged path).
+ */
+function autoResolvedGuardPremise(
+  deps: ProveRbacSettlementDeps,
+  probe: RecordedProveExchange,
+): { readonly premise: IntraTenantRolePremise; readonly anchor: string } | null {
+  if (deps.guardAnchors.kind !== 'mounted') return null
+  const view = toRbacExchange(probe)
+  const fact = buildOracleFactGraph([view]).exchangesById.get(oracleFactId(view))
+  if (!fact) return null
+  const res = deps.guardAnchors.resolve({ operationKey: fact.operationKey })
+  if (res.kind === 'unresolved') {
+    deps.onCounter(`coding_prove.guard_anchor.auto_unresolved.${res.reason}`)
+    return null
+  }
+  deps.onCounter('coding_prove.guard_anchor.auto_resolved')
+  return {
+    premise: { ...verifiedGuardBase(res.verdict, fact.operationKey), scope: 'target' },
+    anchor: res.anchor,
   }
 }
 
@@ -301,8 +339,27 @@ export async function settleProveIntraTenantRbac(
 
   let premise: IntraTenantRolePremise | null =
     (input.rolePremise as IntraTenantRolePremise | null | undefined) ?? null
-  if (!premise && input.guardAnchor) {
-    const anchored = bindProveGuardAnchor(deps.guardAnchors, input.guardAnchor, probe)
+  const cliAnchor = input.guardAnchor ?? null
+  const scriptAnchor = deps.scriptGuardAnchor
+  if (
+    !premise &&
+    cliAnchor &&
+    scriptAnchor &&
+    (cliAnchor.anchor !== scriptAnchor.anchor || cliAnchor.scope !== scriptAnchor.scope)
+  ) {
+    return {
+      confirmed: false,
+      pathTemplate: normalizePathTemplate(probe.path),
+      failedStage: 'guard_anchor_unbound',
+      reasonCode: 'guard_anchor_conflict',
+      hint:
+        `--guard-anchor ${cliAnchor.anchor} (${cliAnchor.scope}) and kovo.bind({ guardAnchor: ` +
+        `${JSON.stringify(scriptAnchor.anchor)}, guardScope: '${scriptAnchor.scope}' }) name different guards; keep one.`,
+    }
+  }
+  const namedAnchor = cliAnchor ?? scriptAnchor
+  if (!premise && namedAnchor) {
+    const anchored = bindProveGuardAnchor(deps.guardAnchors, namedAnchor, probe)
     if (anchored.kind === 'rejected') {
       return {
         confirmed: false,
@@ -374,6 +431,9 @@ export async function settleProveIntraTenantRbac(
     }
   }
 
+  // White-box parity with a named anchor: the probe operation's verified route guard, only when nothing else bound.
+  const auto = premise || namedAnchor ? null : autoResolvedGuardPremise(deps, probe)
+  if (auto) premise = auto.premise
   const toKernel = (ex: RecordedProveExchange) => toRbacExchange(ex, extraTranscript.length)
   // The field the host-recorded afterRead carries the minted marker in (never a script-supplied name).
   const readbackField =
@@ -410,7 +470,7 @@ export async function settleProveIntraTenantRbac(
               denialWitnessCount,
               unresolved,
             )
-          : verdict.reason,
+          : `${verdict.reason}${auto ? ` auto_guard_anchor=${auto.anchor} (host-resolved route guard)` : ''}`,
     }
   }
   return {

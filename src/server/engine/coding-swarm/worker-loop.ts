@@ -55,6 +55,7 @@ import {
   type ToolCallBatch,
 } from './tool-surface.ts'
 import { errorSummary, WorkerScratch, type SwarmWorkspace } from './run-artifacts.ts'
+import { readExploreStateSnapshot } from '../../verify/coding-prove/prove-explore-state.ts'
 import { spillOversizedOutput } from './spill-output.ts'
 import { runKovoBoardCommand, WorkerActivity } from './worker-activity.ts'
 import { isContextLengthRejection } from './swarm-llm-types.ts'
@@ -673,6 +674,14 @@ class MinimalCodingWorker {
       this.counter('tool.invalid_args')
       return usageError(anchored)
     }
+    // The worker's explore `kovo.state`, frozen once for both rounds (unreadable state fails closed, never reset).
+    let stateSnapshot: Readonly<Record<string, unknown>>
+    try {
+      stateSnapshot = readExploreStateSnapshot(this.scratch.exploreArchive().scratchDir)
+    } catch (err) {
+      this.counter('prove.state_snapshot_error')
+      return { exitCode: 1, text: `kovo-run --prove: explore kovo.state unreadable: ${errorSummary(err)}` }
+    }
     this.progress?.noteProve(this.turns)
     this.activity.proveCalls += 1
     let outcome: ProofScriptOutcome
@@ -680,6 +689,7 @@ class MinimalCodingWorker {
       outcome = await rt.kernel.runProofScript({
         oracle,
         script,
+        stateSnapshot,
         ...(args.hypothesis ? { hypothesis: args.hypothesis } : {}),
         ...(args.op ? { opId: args.op } : {}),
         ...(args.path ? { targetPath: args.path } : {}),

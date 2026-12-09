@@ -4,7 +4,6 @@
  * Extracted from `kovo-scan-runtime-adapter.ts`.
  */
 import type { ProofScriptOutcome, RuntimeProveResult } from '../core/ports/kovo-scan-runtime.ts'
-import type { PremiseGapBridge } from '../engine/coding-swarm/prove-premise-gap.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
 import type { BoundKernel } from '../kernel/index.ts'
 import {
@@ -23,13 +22,11 @@ export function createRuntimeKernelPort(deps: {
   readonly recordedIds: ReadonlySet<string>
   readonly kernel: BoundKernel
   readonly proveHost: CodingProveHost
-  /** Shared white-box premise-gap bridge (seam parity): AuthZ premise gaps re-settle via Mode-A `verifyFinding`. */
-  readonly premiseGaps: PremiseGapBridge
-  /** Coverage tap on the FINAL script verdict (after premise-gap re-settlement). */
+  /** Coverage tap on the FINAL script verdict (the prove host's own 2-round settlement). */
   readonly onOutcome: (outcome: ProofScriptOutcome, probeExchangeId: string | null) => void
   readonly bump: (name: string, delta?: number) => void
 }): HostedKovoScanRuntime['kernel'] {
-  const { runId, origin, factLog, recordedIds, kernel, proveHost, premiseGaps, bump } = deps
+  const { runId, origin, factLog, recordedIds, kernel, proveHost, bump } = deps
   const reject = (oracle: string, reasonCode: string, hint?: string): RuntimeProveResult => {
     bump(`kernel.rejected.${reasonCode}`)
     // `hint` rides along to the engine (JSON) so a misrouted oracle is recoverable in one turn.
@@ -40,9 +37,7 @@ export function createRuntimeKernelPort(deps: {
     runProofScript: async input => {
       bump('kernel.prove_calls')
       // The host settles directly, bypassing the public prove() counter path.
-      const { outcome: hostOutcome, probeExchangeId } =
-        await proveHost.runProofScriptDecisive(input)
-      const outcome = (await premiseGaps.settle(input, hostOutcome, probeExchangeId)) ?? hostOutcome
+      const { outcome, probeExchangeId } = await proveHost.runProofScriptDecisive(input)
       deps.onOutcome(outcome, probeExchangeId)
       bump(
         outcome.confirmed

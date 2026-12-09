@@ -2,27 +2,21 @@
  * The seam bridge's `kernel` port (extracted from `seam-runtime-bridge.ts`, C38 W3 S8c):
  *
  *   - `prove`          -> `seam.swarmRuntime.verifyFinding` (live kernel settlement + run `FindingSink`).
- *   - `runProofScript` -> `CodingProveHost` over the seam's single-hop broker send. Host-minted boolean pairs and
- *                         expression challenges carry per-exchange custody stamps into the run fact log (the transport
- *                         binds them to the recorded exchange id), so a 2-round confirmation re-settles through
- *                         `verifyFinding` custody under the EXACT host-settled class (`sqli_error`, `nosqli`, `cmdi`,
- *                         ...); a sink rejection downgrades the outcome (fail closed). An oracle the host
- *                         cannot route settles its identity through `verifyFinding` (the ONE oracle-identity gate,
- *                         shared with `prove`), so the run's verify ledger records `unknown_oracle`; never upgraded.
- *   - RBAC premises    -> the run's live role-denial ledger (`getRoleDenialWitnesses`), as the hosted adapter does.
+ *   - `runProofScript` -> `CodingProveHost` over the seam's single-hop broker send. ONE settlement authority: the prove
+ *                         host's untouched kernel confirms both isolated rounds, and its 2-round receipt persists
+ *                         directly through the run's FindingSink (`swarmRuntime.persistHostConfirmedReceipt`) under the
+ *                         EXACT class the confirming round settled (`sqli_error`, `nosqli`, `cmdi`, ...); there is no
+ *                         second `verifyFinding` re-replay of a host-settled receipt. A receipt the sink cannot persist
+ *                         (unbound port, unroutable identity, target absent from the run fact log) is downgraded (fail
+ *                         closed). An oracle the host cannot route settles its identity through `verifyFinding` (the ONE
+ *                         oracle-identity gate, shared with `prove`), so the run's verify ledger records
+ *                         `unknown_oracle`; never upgraded.
+ *   - RBAC premises    -> the run's live role-denial ledger (`getRoleDenialWitnesses`) and the white-box guard-anchor
+ *                         port (`guardAnchors`: `--guard-anchor`, `kovo.bind({ guardAnchor })` or the auto-resolved
+ *                         route guard), both judged inside the host round by the untouched kernel.
  *   - Rejected rounds  -> the run's lead tap (structured codes + host exchange ids only), never only a counter.
- *   - Premise gaps     -> the shared `prove-premise-gap.ts` bridge (hosted runtime parity): an AuthZ witness round the
- *                         host rejected ONLY for a missing role premise (`premise_gap` class: the host sees just the
- *                         live denial ledger) re-settles through `verifyFinding` (Mode A,
- *                         the round's host exchanges, probe terminal): the run's host role premises (white-box guards)
- *                         adjudicate it and its Kernel-Input Snapshot is persisted for the lead tap. A substantive
- *                         host rejection stays final and never reaches `verifyFinding` (clean twin: 0 FP).
  *   - `kovo.ws`        -> the seam's brokered WebSocket transport (`seam.v9WebSocketTransport`); a seam without one
  *                         leaves `kovo.ws` failing closed (`coding_prove.ws.unavailable`).
- *   - Host receipts   -> a confirmed class no `verify_finding` oracle re-settles (terminal `file_boundary` /
- *                         `auth_state_machine`, host-routed v8 families) persists its own 2-round kernel receipt
- *                         directly through the run's FindingSink (`swarmRuntime.persistHostConfirmedReceipt`); never a
- *                         `*_needs_script` / `oracle_not_routable` downgrade.
  *   - Prove artifacts -> a host-confirmed script that the FindingSink persisted is stored as the finding's versioned
  *                         `PersistedProveArtifact` (no minted values) via `swarmRuntime.persistProveArtifact`.
  *   - `runExploreScript` -> one zero-custody `kovo.round === 0` round on the same prove host: it never settles and never
@@ -40,6 +34,7 @@ import type {
   RuntimeProveResult,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import {
+  CANONICAL_PROVE_ORACLES,
   createCodingProveHost,
   resolveOracleRoute,
   type CodingProvePersonaInfo,
@@ -58,14 +53,11 @@ import {
 } from '../../verify/coding-prove/prove-host-ports.ts'
 import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-exchange-custody.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
-import type { VerifyFindingArgs, VerifyFindingOutcome } from '../tools/verify-finding.ts'
 import {
-  canonicalReceiptId,
-  createPremiseGapBridge,
-  rejectionFamilyOf,
-  VERIFY_FINDING_ORACLES,
-  verifyFindingOracleOf,
-} from './prove-premise-gap.ts'
+  ALL_VERIFY_FINDING_ORACLES,
+  type VerifyFindingArgs,
+  type VerifyFindingOutcome,
+} from '../tools/verify-finding.ts'
 
 /** Prove-host send: single-hop + the round's abort signal + the exchange's host custody stamper. */
 export type SeamProveSend = (
@@ -89,6 +81,44 @@ export interface SeamKernelState {
 }
 
 type SeamVerifyFinding = (args: VerifyFindingArgs) => Promise<VerifyFindingOutcome>
+
+export const VERIFY_FINDING_ORACLES: ReadonlySet<string> = new Set(ALL_VERIFY_FINDING_ORACLES)
+
+/** Canonical receipt id: reordered evidence for the same verdict maps to ONE id (hosted-adapter parity). */
+function canonicalReceiptId(runId: string, refs: readonly string[]): string {
+  return `${runId}:${[...refs].sort().join('+')}`
+}
+
+/**
+ * The `verify_finding` oracle id for an engine-facing prove oracle name (`prove` / the unroutable identity gate /
+ * the lead tap). `listOracles()` advertises the prove-route canonicals (`cross_tenant_read`, ...), which
+ * `verify_finding` does not know: resolve through the shared route table (the route's own names first, then a sibling
+ * route with the same settlement + kernel vulnClass). An unroutable name passes through unchanged so `verify_finding`
+ * fails it closed (`unknown_oracle`).
+ */
+export function verifyFindingOracleOf(oracle: string): string {
+  const given = oracle.trim()
+  if (VERIFY_FINDING_ORACLES.has(given)) return given
+  const route = resolveOracleRoute(given)
+  if (!route) return given
+  const siblings = CANONICAL_PROVE_ORACLES.map(resolveOracleRoute).filter(
+    r =>
+      r !== null &&
+      r !== route &&
+      r.settlement === route.settlement &&
+      r.kernelVulnClass === route.kernelVulnClass,
+  )
+  for (const r of [route, ...siblings]) {
+    const hit = [r!.canonical, ...r!.aliases].find(n => VERIFY_FINDING_ORACLES.has(n))
+    if (hit) return hit
+  }
+  return given
+}
+
+/** The `verify_finding` family of a rejected proof round (an explicit known mode wins over the route oracle). */
+function rejectionFamilyOf(r: CodingProveRejection): string {
+  return r.mode && VERIFY_FINDING_ORACLES.has(r.mode) ? r.mode : verifyFindingOracleOf(r.oracle)
+}
 
 function settleProveResult(
   runId: string,
@@ -123,20 +153,10 @@ function allRoundExchangeIds(outcome: ProofScriptOutcome): string[] {
   return [...new Set(ids)]
 }
 
-/** Exchange ids the confirming round cited. */
-function receiptExchangeIds(outcome: ProofScriptOutcome): string[] {
-  const ids = confirmingRound(outcome)?.['exchangeIds']
-  return Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : []
-}
-
-/**
- * The `verify_finding` oracle the receipt re-settles under: the host-settled class the round confirmed
- * (`sqli_error` / `nosqli` / `cmdi` / ...) when `verify_finding` knows it, else the route's oracle id.
- */
-function settlementOracleOf(input: ProofScriptInput, outcome: ProofScriptOutcome): string {
+/** The class the confirming round settled (`sqli_error`, `cmdi`, ...), else null (the route's kernel class applies). */
+function settledVulnClassOf(outcome: ProofScriptOutcome): string | null {
   const settled = confirmingRound(outcome)?.['vulnClass']
-  if (typeof settled === 'string' && VERIFY_FINDING_ORACLES.has(settled)) return settled
-  return verifyFindingOracleOf(input.oracle)
+  return typeof settled === 'string' && settled.trim().length > 0 ? settled : null
 }
 
 /** A rejected proof round -> the run's lead tap (codes + host exchange ids; the tap never alters the verdict). */
@@ -171,16 +191,6 @@ export function createSeamKernelPort(
   const verifyFinding: SeamVerifyFinding = st.seam.swarmRuntime!.verifyFinding!
   const ledger = st.seam.swarmRuntime?.liveRoleDenialLedger ?? null
   const wsTransport = st.seam.v9WebSocketTransport ?? null
-  // The shared white-box premise-gap bridge (hosted runtime parity): AuthZ premise gaps re-settle via `verifyFinding`.
-  const premiseGaps = createPremiseGapBridge({
-    runId: st.runId,
-    recheck: verifyFinding,
-    bump: (n, d) => st.bump(n, d),
-  })
-  const onRejected = (r: CodingProveRejection): void => {
-    tapRoundRejection(st, r)
-    premiseGaps.observe(r)
-  }
   // The run fact log the broker transport records every prove hop into; only ids it holds become terminal evidence.
   const factLog = st.seam.swarmRuntime?.factLog ?? null
   const recording: { send: CodingProveHostOptions['send']; evidence: ProveEvidenceBinding } =
@@ -202,7 +212,7 @@ export function createSeamKernelPort(
       : { kind: 'unavailable', reason: 'seam_live_role_denial_ledger_absent' },
     guardAnchors: camGuardAnchorPortOf(st.seam.v9RepoDir ?? null, c => st.bump(c)),
     onCounter: (name, delta) => st.bump(name, delta),
-    onRejected,
+    onRejected: r => tapRoundRejection(st, r),
     sendWebsocket: wsTransport
       ? { kind: 'bound', send: wsTransport }
       : { kind: 'unavailable', reason: 'seam_websocket_transport_absent' },
@@ -235,11 +245,12 @@ export function createSeamKernelPort(
       st.bump('kernel.prove_calls')
       const { outcome, probeExchangeId } = await proveHost.runProofScriptDecisive(input)
       const settled =
-        (await premiseGaps.settle(input, outcome, probeExchangeId ?? null)) ??
-        (outcome.reasonCode === 'oracle_not_routable' && !proveHost.routesOracle(input.oracle)
+        outcome.reasonCode === 'oracle_not_routable' && !proveHost.routesOracle(input.oracle)
           ? await settleUnroutableOracle(input, outcome)
-          : await settleProofScriptOutcome(input, outcome, probeExchangeId ?? null))
-      // These settlement paths call verifyFinding directly, so only the final script verdict is counted here.
+          : outcome.confirmed
+            ? persistHostReceipt(input, outcome, probeExchangeId ?? null)
+            : outcome
+      // Only the final script verdict is counted here (after FindingSink persistence).
       st.bump(
         settled.confirmed
           ? 'kernel.confirmed'
@@ -308,52 +319,25 @@ export function createSeamKernelPort(
     }
   }
 
-  async function settleProofScriptOutcome(
-    input: ProofScriptInput,
-    outcome: ProofScriptOutcome,
-    probeExchangeId: string | null,
-  ): Promise<ProofScriptOutcome> {
-    if (!outcome.confirmed) return outcome
-    const oracle = settlementOracleOf(input, outcome)
-    // No `verify_finding` oracle re-settles this class from exchanges: persist the host's own 2-round receipt.
-    if (!VERIFY_FINDING_ORACLES.has(oracle))
-      return persistHostReceipt(input, outcome, probeExchangeId)
-    // The prove host settled two rounds; the run's FindingSink is the one persistence authority, so the receipt's
-    // exchanges are re-settled through the live `verifyFinding` path. A sink rejection downgrades the outcome.
-    const ids = receiptExchangeIds(outcome)
-    const settled = await verifyFinding({
-      exchangeIds: ids,
-      oracle,
-      title: input.hypothesis ?? `Verified ${input.oracle}`,
-    })
-    if (settled.verified) {
-      st.bump('kernel.script_persisted')
-      persistProveArtifact(input, settled.findingId)
-      return {
-        ...outcome,
-        receiptId: settled.findingId ?? outcome.receiptId ?? canonicalReceiptId(st.runId, ids),
-      }
-    }
-    st.bump(`kernel.script_sink_rejected.${settled.failureCode}`)
-    return sinkRejected(input, outcome, settled.failureCode, settled.nextHint)
-  }
-
   /**
    * The persisted identity of a host-confirmed receipt: its route (canonical + kernel vulnClass), else — for an oracle
    * the host itself settled outside the route table (a registered v8 family or a kernel single-hop vulnClass, both
    * matched by exact id in `routesOracle`) — the oracle id, which IS the kernel class. `null` only when the host
    * cannot route the oracle at all (fail closed: `oracle_not_routable`).
    */
-  function hostReceiptIdentity(oracle: string): { oracle: string; vulnClass: string } | null {
+  function hostReceiptIdentity(
+    oracle: string,
+    settledClass: string | null,
+  ): { oracle: string; vulnClass: string } | null {
     const route = resolveOracleRoute(oracle)
-    if (route) return { oracle: route.canonical, vulnClass: route.kernelVulnClass }
+    if (route) return { oracle: route.canonical, vulnClass: settledClass ?? route.kernelVulnClass }
     return proveHost.routesOracle(oracle) ? { oracle, vulnClass: oracle } : null
   }
 
   /**
-   * Classes no `verify_finding` oracle re-settles (terminal `file_boundary` / `auth_state_machine`, registered v8
-   * families): the prove host kernel already confirmed both isolated rounds, so its receipt persists directly through
-   * the run's FindingSink. An unroutable oracle, an unbound port or a receipt whose target is absent from the run fact
+   * Every host-confirmed receipt (route canonicals, registered v8 families, kernel single-hop classes): the prove host
+   * kernel already confirmed both isolated rounds, so its receipt persists directly through the run's FindingSink under
+   * the confirming round's settled class. An unroutable oracle, an unbound port or a receipt whose target is absent from the run fact
    * log fails closed (downgrade), never a silent confirm.
    */
   function persistHostReceipt(
@@ -361,7 +345,7 @@ export function createSeamKernelPort(
     outcome: ProofScriptOutcome,
     probeExchangeId: string | null,
   ): ProofScriptOutcome {
-    const identity = hostReceiptIdentity(input.oracle)
+    const identity = hostReceiptIdentity(input.oracle, settledVulnClassOf(outcome))
     const persist = st.seam.swarmRuntime?.persistHostConfirmedReceipt ?? null
     if (!identity || !persist) {
       const code = identity ? 'host_receipt_sink_unbound' : 'oracle_not_routable'

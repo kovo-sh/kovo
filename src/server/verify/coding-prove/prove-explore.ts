@@ -15,8 +15,11 @@
  *   - Exchange archive: with an explore scratch dir, every exchange is written UNTRUNCATED (up to the physical
  *     `archiveBodyBytes` bound, clips marked `bodyTruncated`) and exact-scrubbed to `<scratch>/exchanges/`, so the
  *     inline `previewBytes` preview is no longer the only view of a large body.
- *   - `openExploreState` / `createProveDisabledState`: explore-only persistent `kovo.state` (`<scratch>/state.json`);
- *     inside `--prove` rounds every access fails closed (`state_unavailable_in_prove`) so proofs stay pure.
+ *   - `openExploreState` / `createProveSnapshotState`: explore rounds persist `kovo.state` (`<scratch>/state.json`);
+ *     a `--prove` round reads a frozen snapshot of it (taken once, before Round 1) and its `set` / `del` stay
+ *     round-local (discarded with the round), so both rounds start identical and proofs stay pure.
+ *   - `kovoMatrixApi`: `kovo.matrix(personas, values, fn)` runs `fn(persona, value)` over every combination
+ *     concurrently (each `kovo.*` call inside still goes through the round's gate, leases and broker caps).
  */
 import { createHash, randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -68,6 +71,11 @@ import {
   type ProveBrowserApi,
 } from './prove-browser.ts'
 import { ProveSandboxApiMisuseError, type ProveScriptNote } from './prove-sandbox-api.ts'
+import {
+  createProveSnapshotState,
+  openExploreState,
+  type KovoExploreState,
+} from './prove-explore-state.ts'
 import type { ProveBrowserBinding } from './prove-host-core.ts'
 import { assertNever } from '../../run-status.ts'
 import type { VmRejectionScope } from './vm-rejection-scope.ts'
@@ -395,8 +403,9 @@ export interface ExploreRoundIo {
 }
 
 /**
- * The io of a `--prove` round: no `kovo.state`, no scratch, no bundle archive; captured browser exchanges are still
- * counted by the bridge (`wire_catalog.from_browser`) but feed no explore outcome.
+ * The io of a `--prove` round: no explore `kovo.state` file (a proof reads the host's frozen snapshot), no scratch,
+ * no bundle archive; captured browser exchanges are still counted by the bridge (`wire_catalog.from_browser`) but
+ * feed no explore outcome.
  */
 export const PROOF_ROUND_IO: ExploreRoundIo = Object.freeze({ onBrowserExchange: () => undefined })
 
@@ -652,13 +661,71 @@ function browserUnavailable(emitCounter: (name: string, delta?: number) => void,
   }
 }
 
-/** `kovo.state` of one round: the explore io's state (none without a scratch dir); a refusing record in `--prove`. */
+/**
+ * `kovo.state` of one round: the explore io's state (none without a scratch dir); in `--prove` a fresh round-local
+ * view over the host-supplied frozen explore snapshot (`ProofScriptInput.stateSnapshot`, empty when none).
+ */
 export function roundStateApi(
   round: 0 | 1 | 2,
   io: ExploreRoundIo,
+  proof: {
+    readonly snapshot: Readonly<Record<string, unknown>>
+    readonly realm: () => Context | undefined
+    readonly onCounter: ((name: string, delta?: number) => void) | undefined
+  },
 ): { readonly state?: KovoExploreState } {
-  if (round !== 0) return { state: createProveDisabledState(round) }
+  if (round !== 0) return { state: createProveSnapshotState(proof.snapshot, proof) }
   return io.state ? { state: io.state } : {}
+}
+
+const KOVO_MATRIX_USAGE = 'await kovo.matrix(personas[], values[], async (persona, value) => ...)'
+
+/** One `kovo.matrix` cell: the combination and its settled result (a failing cell never rejects the sweep). */
+export type KovoMatrixCell =
+  | { readonly persona: unknown; readonly value: unknown; readonly ok: true; readonly result: unknown }
+  | {
+      readonly persona: unknown
+      readonly value: unknown
+      readonly ok: false
+      readonly error: { readonly name: string; readonly message: string }
+    }
+
+/**
+ * `kovo.matrix(personas, values, fn)`: `fn(persona, value)` for every persona x value combination, all started at once
+ * (`personas`-major order); resolves to one settled cell per combination in that order. Concurrency is the script's
+ * own (as with `Promise.all`): every `kovo.*` call inside `fn` still parks behind the round gate, the route-family
+ * leases and the broker's per-origin caps, so no new host bound is introduced. Non-array axes / a non-function `fn`
+ * fail closed (`sandbox_api_misuse`).
+ */
+export function kovoMatrixApi(
+  gate: RoundCallGate,
+  onCounter: ((name: string, delta?: number) => void) | undefined,
+): (personas: unknown, values: unknown, fn: unknown) => Promise<KovoMatrixCell[]> {
+  return (personas, values, fn) => {
+    if (!Array.isArray(personas) || !Array.isArray(values) || typeof fn !== 'function') {
+      throw new ProveSandboxApiMisuseError(
+        'kovo.matrix: expected (personas: array, values: array, fn: function)',
+        KOVO_MATRIX_USAGE,
+      )
+    }
+    const cells = personas.flatMap(persona => values.map(value => ({ persona, value })))
+    onCounter?.('coding_prove.matrix.calls')
+    onCounter?.('coding_prove.matrix.cells', cells.length)
+    const run = fn as (persona: unknown, value: unknown) => unknown
+    return gate(() =>
+      Promise.all(
+        cells.map(async ({ persona, value }): Promise<KovoMatrixCell> => {
+          try {
+            return { persona, value, ok: true, result: await run(persona, value) }
+          } catch (err) {
+            const name = readString(err, 'name') ?? typeof err
+            const message = readString(err, 'message') ?? formatProveValue(err)
+            return { persona, value, ok: false, error: { name, message } }
+          }
+        }),
+      ),
+    )
+  }
 }
 
 /** Read-only, secret-free scope metadata exposed as `kovo.origin` / `kovo.origins` / `kovo.personas`. */
@@ -681,153 +748,4 @@ export function sandboxScopeMetadataOf(
       ),
     ),
   }
-}
-
-/** Typed fail-closed `kovo.state` error (`reasonCode` is structured; never inferred from message text). */
-export type ExploreStateReasonCode =
-  | 'state_unavailable_in_prove'
-  | 'state_invalid_key'
-  | 'state_not_serializable'
-  | 'state_too_large'
-  | 'state_corrupt'
-
-export class ExploreStateError extends Error {
-  readonly reasonCode: ExploreStateReasonCode
-  constructor(reasonCode: ExploreStateReasonCode, message: string) {
-    super(message)
-    this.name = 'ExploreStateError'
-    this.reasonCode = reasonCode
-  }
-}
-
-/** Apply the host string scrub to every string (and key) of a parsed JSON value; structure stays valid JSON. */
-function scrubJsonStrings(v: unknown, scrub: (t: string) => string): unknown {
-  if (typeof v === 'string') return scrub(v)
-  if (Array.isArray(v)) return v.map(item => scrubJsonStrings(item, scrub))
-  if (!isPlainRecord(v)) return v
-  return Object.fromEntries(
-    Object.entries(v).map(([k, x]) => [scrub(k), scrubJsonStrings(x, scrub)]),
-  )
-}
-
-/** Explore-only persistent key-value `kovo.state`: JSON values, exact-scrubbed on write, deep-copied on read. */
-export interface KovoExploreState {
-  get(key: string): unknown
-  set(key: string, value: unknown): void
-  del(key: string): boolean
-  keys(): string[]
-  all(): Record<string, unknown>
-}
-
-/**
- * Open the explore round's persistent `kovo.state` at `<scratchDir>/state.json`. Every op re-reads the file (so
- * sequential / concurrent explore rounds share one view) and every mutation rewrites it atomically (mode `0o600`),
- * counted as `coding_prove.explore.state_ops`. Values pass the host `scrub` (minted secrets -> handles) before
- * they persist. A corrupt file, a non-JSON value or a file past `stateBytes` fails closed — never silently reset.
- * With a `realm`, every value read back is parsed by THAT realm's `JSON.parse`, so no host-realm object (nor the
- * host `Object.prototype`) ever reaches the script.
- */
-export function openExploreState(
-  scratchDir: string,
-  opts: {
-    readonly scrub?: (text: string) => string
-    readonly onCounter?: ((name: string, delta?: number) => void) | undefined
-    readonly realm?: () => Context | undefined
-  } = {},
-): KovoExploreState {
-  const file = join(scratchDir, 'state.json')
-  const scrub = opts.scrub ?? ((t: string) => t)
-  const load = (): Map<string, unknown> => {
-    let text: string
-    try {
-      text = readFileSync(file, 'utf8')
-    } catch (err) {
-      if ((err as { code?: unknown }).code === 'ENOENT') return new Map()
-      throw err
-    }
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(text)
-    } catch {
-      throw new ExploreStateError('state_corrupt', 'kovo.state: state.json is not valid JSON')
-    }
-    if (!isPlainRecord(parsed)) {
-      throw new ExploreStateError('state_corrupt', 'kovo.state: state.json is not a JSON object')
-    }
-    return new Map(Object.entries(parsed))
-  }
-  const save = (state: Map<string, unknown>) => {
-    const text = `${JSON.stringify(Object.fromEntries(state))}\n`
-    if (Buffer.byteLength(text, 'utf8') > PROVE_SCRIPT_IO_BUDGETS.stateBytes) {
-      opts.onCounter?.('coding_prove.explore.state_too_large')
-      throw new ExploreStateError(
-        'state_too_large',
-        'kovo.state: state exceeds the stateBytes bound',
-      )
-    }
-    mkdirShared(scratchDir)
-    writeFileAtomic(file, text, 0o600)
-    opts.onCounter?.('coding_prove.explore.state_ops')
-  }
-  const keyOf = (key: unknown): string => {
-    if (typeof key !== 'string' || key.length === 0) {
-      throw new ExploreStateError('state_invalid_key', 'kovo.state: key must be a non-empty string')
-    }
-    return key
-  }
-  let realmParse: { readonly ctx: Context; readonly parse: (text: string) => unknown } | undefined
-  const parseInRealm = (text: string): unknown => {
-    const ctx = opts.realm?.()
-    if (ctx === undefined) return JSON.parse(text)
-    if (realmParse?.ctx !== ctx) {
-      realmParse = { ctx, parse: REALM_JSON_PARSE.runInContext(ctx) as (t: string) => unknown }
-    }
-    return realmParse.parse(text)
-  }
-  const copy = (v: unknown): unknown =>
-    v === undefined ? undefined : parseInRealm(JSON.stringify(v))
-  return Object.freeze({
-    get: (key: string) => copy(load().get(keyOf(key))),
-    set: (key: string, value: unknown) => {
-      const k = keyOf(key)
-      let text: string | undefined
-      try {
-        text = JSON.stringify(value)
-      } catch {
-        text = undefined
-      }
-      if (text === undefined) {
-        throw new ExploreStateError('state_not_serializable', 'kovo.state: value must be JSON')
-      }
-      const state = load()
-      state.set(k, scrubJsonStrings(JSON.parse(text) as unknown, scrub))
-      save(state)
-    },
-    del: (key: string) => {
-      const state = load()
-      const had = state.delete(keyOf(key))
-      if (had) save(state)
-      return had
-    },
-    keys: () => copy([...load().keys()]) as string[],
-    all: () => copy(Object.fromEntries(load())) as Record<string, unknown>,
-  })
-}
-
-/** The realm's own `JSON.parse` (read once per round realm; values it builds carry the realm's prototypes). */
-const REALM_JSON_PARSE = new Script('JSON.parse', { filename: 'kovo-state-realm.js' })
-
-/**
- * `kovo.state` inside a `--prove` round (`round === 1 | 2`): every operation throws `state_unavailable_in_prove`, so
- * explore-side state can never leak into a 2-round proof. A frozen plain record of refusing methods (not a Proxy) so
- * the sandbox membrane can mirror it into the realm unchanged.
- */
-export function createProveDisabledState(round: 1 | 2): KovoExploreState {
-  const refuse = (): never => {
-    throw new ExploreStateError(
-      'state_unavailable_in_prove',
-      `kovo.state is explore-only and unavailable in --prove round ${round}`,
-    )
-  }
-  return Object.freeze({ get: refuse, set: refuse, del: refuse, keys: refuse, all: refuse })
 }

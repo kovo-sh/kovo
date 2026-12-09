@@ -134,6 +134,11 @@ export interface ProofScriptInput {
   readonly timeoutMs?: number
   /** Optional read-only arguments injected into `kovo.args`. */
   readonly args?: Readonly<Record<string, unknown>>
+  /**
+   * Host-supplied (never script-supplied) frozen snapshot of the worker's explore `kovo.state`, read once before
+   * Round 1: each round reads it, and its `set` / `del` stay round-local (absent => an empty snapshot).
+   */
+  readonly stateSnapshot?: Readonly<Record<string, unknown>>
 }
 
 export interface ProofScriptOutcome {

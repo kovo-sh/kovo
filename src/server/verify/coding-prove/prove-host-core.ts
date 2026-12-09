@@ -54,8 +54,22 @@ export type ProveGuardAnchorVerdict =
   | { readonly verified: false; readonly reason: string }
 
 /**
- * Source guard-anchor verifier the RBAC settlement binds `--guard-anchor` through (injected: `verify` never imports
- * the `discovery` AST verifier). `unavailable` (no mounted source repo) fails every anchored round closed.
+ * Auto-resolution of an operation's white-box route guard (no `--guard-anchor`): the policy model's verified premise
+ * site, re-verified by the same AST verifier (`verify`), so it binds only a guard with a resolved deny-exit body.
+ */
+export type ProveGuardAnchorResolution =
+  | {
+      readonly kind: 'resolved'
+      /** The `relPath:line` anchor the verifier accepted. */
+      readonly anchor: string
+      readonly verdict: Extract<ProveGuardAnchorVerdict, { verified: true }>
+    }
+  | { readonly kind: 'unresolved'; readonly reason: string }
+
+/**
+ * Source guard-anchor verifier the RBAC settlement binds `--guard-anchor` / `kovo.bind({ guardAnchor })` through, and
+ * auto-resolves the probe operation's verified route guard with when neither names one (injected: `verify` never
+ * imports the `discovery` AST verifier). `unavailable` (no mounted source repo) fails every anchored round closed.
  */
 export type ProveGuardAnchorPort =
   | {
@@ -65,6 +79,7 @@ export type ProveGuardAnchorPort =
         readonly operationKey: string
         readonly scope: 'target' | 'sibling'
       }) => ProveGuardAnchorVerdict
+      readonly resolve: (input: { readonly operationKey: string }) => ProveGuardAnchorResolution
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
 

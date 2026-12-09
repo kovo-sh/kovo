@@ -17,7 +17,8 @@ import { extname, isAbsolute, relative, resolve } from 'node:path'
 import ts from 'typescript'
 import { isPrivilegedRole, rankRole } from '../../core/auth/persona-rank.ts'
 import { resolvePolicyModelScanBudget } from '../../run-safety-budgets.ts'
-import { extractPolicyModel } from './policy-model-extractor.ts'
+import { extractPolicyModel, type PolicyModel } from './policy-model-extractor.ts'
+import { resolveVerifiedRolePremise } from './sibling-role-attestation.ts'
 
 export const CAM_GUARD_ANCHOR_HOST_VERIFIED = 'rbac.cam_guard_anchor.host_verified'
 
@@ -664,9 +665,45 @@ export function verifyCamGuardAnchor(
   }
 }
 
+/** Auto-resolved route guard of one operation (`ProveGuardAnchorResolution`, structurally). */
+export type CamGuardAnchorResolution =
+  | {
+      readonly kind: 'resolved'
+      readonly anchor: string
+      readonly verdict: Extract<CamGuardAnchorVerification, { verified: true }>
+    }
+  | { readonly kind: 'unresolved'; readonly reason: string }
+
+/**
+ * Auto-resolve `operationKey`'s white-box route guard: the policy model's verified `whitebox_guard_premise` site
+ * (`resolveVerifiedRolePremise`), then the SAME `file:line` AST verification an explicit `--guard-anchor` gets, so only
+ * a guard whose resolved body has a live deny exit binds. Sibling / schema premises never auto-bind (fail closed).
+ */
+function resolveCamGuardAnchor(
+  root: string,
+  model: () => PolicyModel,
+  operationKey: string,
+  count: (counter: typeof CAM_GUARD_ANCHOR_HOST_VERIFIED) => void,
+): CamGuardAnchorResolution {
+  const hit = resolveVerifiedRolePremise(model(), operationKey)
+  if (!hit) return { kind: 'unresolved', reason: 'no_verified_route_guard' }
+  if (hit.kind !== 'whitebox_guard_premise')
+    return { kind: 'unresolved', reason: `premise_kind_${hit.kind}` }
+  const anchor = `${hit.file}:${hit.line}`
+  const verdict = verifyCamGuardAnchor(
+    root,
+    { anchor, operationKey, scope: 'target' },
+    { count },
+  )
+  return verdict.verified
+    ? { kind: 'resolved', anchor, verdict }
+    : { kind: 'unresolved', reason: verdict.reason }
+}
+
 /**
  * The prove host's guard-anchor port over the run's mounted repository (`ProveGuardAnchorPort`, structurally):
- * `mounted` host-verifies each `--guard-anchor`; no repository => `unavailable` (anchored rounds fail closed).
+ * `mounted` host-verifies each `--guard-anchor` and auto-resolves an operation's route guard (the policy model is
+ * extracted once per port, i.e. per run, on first use); no repository => `unavailable` (anchored rounds fail closed).
  */
 export function camGuardAnchorPortOf(
   repoDir: string | null,
@@ -679,10 +716,16 @@ export function camGuardAnchorPortOf(
         readonly operationKey: string
         readonly scope: 'target' | 'sibling'
       }) => CamGuardAnchorVerification
+      readonly resolve: (input: { readonly operationKey: string }) => CamGuardAnchorResolution
     }
   | { readonly kind: 'unavailable'; readonly reason: string } {
   const root = repoDir?.trim() ?? ''
-  return root
-    ? { kind: 'mounted', verify: input => verifyCamGuardAnchor(root, input, { count }) }
-    : { kind: 'unavailable', reason: 'no_source_repo' }
+  if (!root) return { kind: 'unavailable', reason: 'no_source_repo' }
+  let model: PolicyModel | undefined
+  const modelOf = (): PolicyModel => (model ??= extractPolicyModel({ repoRoot: root }))
+  return {
+    kind: 'mounted',
+    verify: input => verifyCamGuardAnchor(root, input, { count }),
+    resolve: input => resolveCamGuardAnchor(root, modelOf, input.operationKey, count),
+  }
 }

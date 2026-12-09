@@ -54,7 +54,6 @@ import {
   type RuntimeShellSession,
   type RuntimeWorkspaceSessions,
 } from './kovo-scan-runtime-sandbox.ts'
-import { createRuntimePremiseGapBridge } from './kovo-scan-runtime-premise-gap.ts'
 import {
   createRuntimeSharedPlaneSeeder,
   createRuntimeSurfaceBinding,
@@ -527,17 +526,6 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     now,
   })
   const kernel = createKernel()
-  const premiseGaps = createRuntimePremiseGapBridge({
-    runId,
-    factLog,
-    repoDir: opts.repoDir ?? null,
-    ledger,
-    allowedOrigins,
-    personas: personaSummaries,
-    sendNoRedirect: (persona, req) => send(persona, req, false),
-    exchangeIdHeader: RUNTIME_EXCHANGE_ID_HEADER,
-    bump,
-  })
   const proveHost = createCodingProveHost({
     runId,
     targetOrigin: origin,
@@ -563,7 +551,6 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
       ? { defaultRoundTimeoutMs: opts.proveRoundTimeoutMs }
       : {}),
     onCounter: bump,
-    onRejected: r => premiseGaps.observe(r),
     browserPort:
       browser.kind === 'bound'
         ? { kind: 'bound', port: browser.port }
@@ -585,7 +572,6 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
       recordedIds,
       kernel,
       proveHost,
-      premiseGaps,
       onOutcome: coverage.observeProofScript,
       bump,
     }),
@@ -643,7 +629,6 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
       coverage.dispose()
       if (ownsBreaker) breaker.dispose()
       vault.dispose()
-      premiseGaps.dispose()
       void browser.dispose().catch(() => bump('browser.dispose_failed'))
       ledger.dispose()
       opts.oobBroker?.unsubscribeRun(runId)
