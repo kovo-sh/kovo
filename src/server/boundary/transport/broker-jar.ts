@@ -451,13 +451,13 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     // every persona read would evict the CSRF/setup jars the probe families rely on.
     // A run-scoped baseline persona jar, once created, serves every later assignment of the run (even plain persona
     // reads), so cookies / CSRF tokens harvested earlier stay live. It is created by CSRF-bound requests or by
-    // requests that explicitly opt into run-scoped harvesting (`jarIsolation: 'run_scoped'`).
+    // requests that explicitly opt into run-scoped harvesting (`jarIsolation: 'run_scoped'`). An anonymous CSRF-bound
+    // request (no persona, no session label) gets an assignment-scoped jar so its Set-Cookie / CSRF tokens persist.
     const existing = this.sessionJars.get(jarKey)
     const createsJar =
       req.session !== undefined ||
-      (persona !== undefined &&
-        (req.csrfBind !== undefined ||
-          (resolved.runScoped && (req as JarIsolationScope).jarIsolation === 'run_scoped')))
+      req.csrfBind !== undefined ||
+      (resolved.runScoped && (req as JarIsolationScope).jarIsolation === 'run_scoped')
     if (!createsJar && !(resolved.runScoped && existing)) return undefined
     const latestForRun = this.latestScopeRevisionByRun.get(runId) ?? 0
     const effectiveRevision = Math.max(latestForRun, req.scopeRevision ?? grant.scopeRevision ?? 0)
