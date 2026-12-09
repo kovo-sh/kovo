@@ -1,0 +1,501 @@
+/**
+ * Prove-host round settlement (`layer: verify`): routes a finished round's recorded exchanges to the
+ * untouched confirmation kernel (tenancy, intra-tenant RBAC, secondary FK, compute-expr, query-differential,
+ * terminal / OOB fallback). The script's own return value is never consulted.
+ */
+import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
+import { normalizePathTemplate } from '../../core/url/path-shape.ts'
+import type { TenancyCanaryMode } from '../../kernel/index.ts'
+import type { ComputeExprVulnClass } from '../../kernel/oracles/compute-expr.ts'
+import type { QueryDiffVulnClass } from '../../kernel/oracles/query-differential.ts'
+import {
+  dispatchNonAuthzCustody,
+  type NonAuthzCustodyOutcome,
+} from '../inline/non-authz-dispatch.ts'
+import { settleProveIntraTenantRbac } from './prove-rbac-settlement.ts'
+import { planSecondaryFkSettlement } from './prove-secondary-fk-settlement.ts'
+import {
+  adoptedVictimBinding,
+  bindMutationCanary,
+  bindVictimCanary,
+  hostMintLedgerOf,
+  missingVictimCanaryDiagnostic,
+  observeVictimBaselineBinding,
+  selectOwnerReadbacks,
+  selectSettlementProbe,
+  strayMutationCanaryNote,
+  taintedCanaryReuseNote,
+  victimObjectBindingNote,
+} from './prove-tenant-choreography.ts'
+import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
+import {
+  withTenantPersonaHint,
+  type RecordedProveExchange as RecordedRoundExchange,
+} from './prove-rejection-diagnostics.ts'
+import { machineCode, settleTerminalOracle } from './prove-terminal-evidence.ts'
+import {
+  attestRoundOobCustody,
+  isOobReceiptClass,
+  NO_OOB_ATTESTATION,
+} from './prove-oob-custody.ts'
+import { resolveOracleRoute } from './prove-oracle-routing.ts'
+import { swapHandleMap } from './prove-byte-parity.ts'
+import { resolveQueryDifferentialArms } from './prove-query-diff-arms.ts'
+import {
+  toComputeExprExchange,
+  toQueryDiffExchange,
+  toTenancyExchange,
+} from './prove-exchange-views.ts'
+import { replayProveWireBody } from './prove-wire-body.ts'
+import { traversalPreGate } from './prove-ws-external.ts'
+import {
+  credentialFingerprintOf,
+  kernelVulnClassOf,
+  personaInfoOf,
+  priorRunGrantsOf,
+  type ProveHostCore,
+} from './prove-host-core.ts'
+import {
+  inferPathTemplate,
+  tenancyVerdictResult,
+  type MathMintRecord,
+  type RoundExecutionResult,
+  type RoundState,
+} from './prove-round-state.ts'
+import { dispatchExchange, ensureAnonControl } from './prove-host-dispatch.ts'
+import { mintBooleanOperandsRecord, mintMathChallenge } from './prove-host-mints.ts'
+
+export async function settleRound(
+  core: ProveHostCore,
+  state: RoundState,
+  input: ProofScriptInput,
+  usedPlaintexts: Set<string>,
+): Promise<RoundExecutionResult> {
+  const gate = traversalPreGate(state.traversals)
+  if (gate) {
+    core.onCounter?.(`coding_prove.external.${gate.reasonCode}`)
+    const pathTemplate = inferPathTemplate(input, state.exchanges)
+    return { confirmed: false, pathTemplate, failedStage: 'external_pre_gate', ...gate }
+  }
+  if (state.bindings.explicit) core.onCounter?.('coding_prove.explicit_bindings.settled')
+  // Settle strictly through the untouched confirmation kernel (script return value is ignored).
+  switch (resolveOracleRoute(input.oracle)?.settlement) {
+    case 'tenancy':
+      return withTenantPersonaHint(
+        await settleTenancy(core, state, input),
+        state.exchanges,
+        core.personaMap.values(),
+      )
+    case 'intra_tenant_rbac':
+      return settleIntraTenantRbac(core, state, input)
+    case 'compute_expr':
+      return settleComputeExpr(core, state, input, usedPlaintexts)
+    case 'query_differential':
+      return settleQueryDifferential(core, state, input, usedPlaintexts)
+    default:
+      return settleTerminalFallback(core, state, input)
+  }
+}
+
+async function settleTenancy(
+  core: ProveHostCore,
+  state: RoundState,
+  input: ProofScriptInput,
+): Promise<RoundExecutionResult> {
+  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const mode = (input.mode ?? 'read') as TenancyCanaryMode
+  if (mode === 'secondary_fk_write') return settleSecondaryFk(core, state, pathTemplate)
+  const victimMint = bindVictimCanary(state.canaries, state.exchanges)
+  // No seed mint: bind a `kovo.adopt`-ed (else host-observed) tenant-A object id tenant B later targeted (read only).
+  const observed =
+    victimMint || mode !== 'read'
+      ? null
+      : (adoptedVictimBinding(state.exchanges, state.bindings.adopted) ??
+        observeVictimBaselineBinding(state.exchanges))
+  if (!victimMint && !observed) {
+    const missing = missingVictimCanaryDiagnostic(state.canaries, state.exchanges, mode)
+    return { confirmed: false, pathTemplate, failedStage: missing.reasonCode, ...missing }
+  }
+  const victimTenant = (victimMint ? victimMint.ownerTenant : observed?.ownerTenant) ?? null
+  const victimSetup =
+    observed?.anchor ?? state.exchanges.find(e => e.exchangeId === victimMint?.mintedInExchangeId)
+  const crossTenant = (e: RecordedRoundExchange) =>
+    victimTenant !== null && e.actorTenant !== null && e.actorTenant !== victimTenant
+  const selected = selectSettlementProbe(
+    state.exchanges,
+    e => e.actorPersona !== 'anonymous' && crossTenant(e),
+    crossTenant,
+    observed?.probe,
+  )
+  if (selected.kind === 'ambiguous_probe_tag')
+    return ambiguousProbeTagRejection(selected, pathTemplate)
+  const probe = selected.kind === 'probe' ? selected.probe : undefined
+  if (!probe) {
+    return {
+      confirmed: false,
+      pathTemplate,
+      failedStage: 'missing_cross_tenant_probe',
+      reasonCode: 'missing_cross_tenant_probe',
+      hint: 'Execute a cross-tenant probe exchange using an attacker persona.',
+    }
+  }
+
+  const mutationMint = bindMutationCanary(state.canaries, probe, victimTenant)
+
+  await ensureAnonControl(core, state, probe, undefined, mode === 'read', mutationMint?.plaintext)
+
+  const { beforeRead, afterRead } = selectOwnerReadbacks(state.exchanges, probe, victimTenant)
+  const attackerBaseline = state.exchanges.find(e => e.roleTag === 'attackerBaseline')
+  const anonExchanges = state.exchanges.filter(e => e.actorPersona === 'anonymous')
+  const controlExchanges = state.exchanges.filter(
+    e =>
+      e.roleTag === 'control' ||
+      (e.actorPersona !== 'anonymous' &&
+        e.actorTenant === victimTenant &&
+        e.exchangeId !== victimSetup?.exchangeId),
+  )
+
+  const hostMintLedger = hostMintLedgerOf(state.canaries, observed)
+
+  const victimCanary = victimMint ? victimMint.plaintext : observed!.canary
+  const verdict = core.kernel.evaluateTenancyCanary({
+    mode,
+    victimCanary,
+    ...(mutationMint ? { mutationCanary: mutationMint.plaintext } : {}),
+    hostMintLedger,
+    ...(victimSetup ? { victimSetupExchange: toTenancyExchange(victimSetup) } : {}),
+    ...(attackerBaseline ? { attackerBaselineExchange: toTenancyExchange(attackerBaseline) } : {}),
+    ...(beforeRead ? { beforeReadExchange: toTenancyExchange(beforeRead) } : {}),
+    probeExchange: toTenancyExchange(probe),
+    ...(afterRead ? { afterReadExchange: toTenancyExchange(afterRead) } : {}),
+    controlExchanges: controlExchanges.map(toTenancyExchange),
+    anonExchanges: anonExchanges.map(toTenancyExchange),
+    transcript: state.exchanges.map(toTenancyExchange),
+    ...priorRunGrantsOf(core, state.exchanges),
+  })
+
+  const result = tenancyVerdictResult(verdict, probe.path, state.exchanges)
+  const stray =
+    result.confirmed || mode === 'read' || mutationMint
+      ? ''
+      : strayMutationCanaryNote(state.canaries, state.exchanges, probe, victimTenant)
+  const shadowed = victimMint ? state.bindings.adopted.length : 0
+  const note =
+    verdict.rejectedBy === 'victim_object_binding_missing'
+      ? victimObjectBindingNote(state.exchanges, victimSetup, probe, victimCanary, shadowed)
+      : verdict.rejectedBy === 'canary_provenance_tainted'
+        ? taintedCanaryReuseNote(state.exchanges, victimMint, probe)
+        : ''
+  return stray || note ? { ...result, hint: `${result.hint ?? ''}${stray}${note}` } : result
+}
+
+async function settleIntraTenantRbac(
+  core: ProveHostCore,
+  state: RoundState,
+  input: ProofScriptInput,
+): Promise<RoundExecutionResult> {
+  const deps = {
+    kernel: core.kernel,
+    personas: [...core.personaMap.values()],
+    personaInfoOf: (p: string) => personaInfoOf(core, p),
+    credentialFingerprintOf: (p: string) => credentialFingerprintOf(core, p),
+    getRoleDenialWitnesses: core.getRoleDenialWitnesses,
+    ensureAnonControl: (probe: RecordedRoundExchange) => ensureAnonControl(core, state, probe),
+  }
+  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const marker = state.canaries.find(c => c.kind === 'mutationCanary')?.plaintext
+  return settleProveIntraTenantRbac(deps, state.exchanges, input, pathTemplate, marker)
+}
+
+/** `secondary_fk_write`: explicit `kovo.bind` / `kovo.adopt` bindings resolved, then the untouched kernel judges. */
+async function settleSecondaryFk(
+  core: ProveHostCore,
+  state: RoundState,
+  pathTemplate: string | undefined,
+): Promise<RoundExecutionResult> {
+  const plan = planSecondaryFkSettlement({
+    exchanges: state.exchanges,
+    canaries: state.canaries,
+    adopted: state.bindings.adopted,
+    fkLeafPath: state.bindings.fkLeafPath,
+    onCounter: core.onCounter,
+  })
+  if (!('probe' in plan))
+    return { confirmed: false, pathTemplate, failedStage: plan.reasonCode, ...plan }
+  // The kernel's provenance veto taints any non-probe request carrying the mutation canary: blank it.
+  await ensureAnonControl(core, state, plan.probe)
+  const verdict = core.kernel.evaluateTenancyCanary(
+    plan.kernelInput(priorRunGrantsOf(core, state.exchanges).priorRunGrants),
+  )
+  return tenancyVerdictResult(verdict, plan.probe.path, state.exchanges)
+}
+
+async function settleComputeExpr(
+  core: ProveHostCore,
+  state: RoundState,
+  input: ProofScriptInput,
+  usedPlaintexts: Set<string>,
+): Promise<RoundExecutionResult> {
+  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const vulnClass: ComputeExprVulnClass =
+    input.mode === 'cmdi' || input.mode === 'code_eval' || input.mode === 'ssti'
+      ? input.mode
+      : input.oracle === 'cmdi' || input.oracle === 'code_eval' || input.oracle === 'ssti'
+        ? input.oracle
+        : 'ssti'
+
+  const usedChallenges = state.mathChallenges
+    .map(mc => ({
+      mc,
+      ex: state.exchanges.find(e => e.usedHandles.includes(mc.exprHandle)),
+      benignEx: state.exchanges.find(e => e.usedHandles.includes(mc.benignHandle)),
+    }))
+    .filter(
+      (
+        row,
+      ): row is {
+        mc: MathMintRecord
+        ex: RecordedRoundExchange
+        benignEx: RecordedRoundExchange | undefined
+      } => row.ex !== undefined,
+    )
+
+  if (usedChallenges.length === 0) {
+    return {
+      confirmed: false,
+      pathTemplate,
+      failedStage: 'missing_host_math_challenge',
+      reasonCode: 'missing_host_math_challenge',
+      hint: 'Mint arithmetic challenges via kovo.mint("mathChallenge") so the host owns the factors.',
+    }
+  }
+
+  const first = usedChallenges[0]!
+  const benignEx = first.benignEx
+  if (!benignEx) {
+    return {
+      confirmed: false,
+      pathTemplate: normalizePathTemplate(first.ex.path),
+      failedStage: 'missing_benign_control',
+      reasonCode: 'missing_benign_control',
+      hint: 'Send the host-minted benign handle (m.benign) in the same slot BEFORE the challenge expression.',
+    }
+  }
+
+  let secondMc: MathMintRecord
+  let secondEx: RecordedRoundExchange
+  if (usedChallenges.length >= 2) {
+    secondMc = usedChallenges[1]!.mc
+    secondEx = usedChallenges[1]!.ex
+  } else {
+    secondMc = mintMathChallenge(core, state, usedPlaintexts, {
+      openDelim: first.mc.openDelim,
+      closeDelim: first.mc.closeDelim,
+      mode: vulnClass,
+    })
+    const swapHandle = (text: string | undefined): string | undefined =>
+      text === undefined ? undefined : text.split(first.mc.exprHandle).join(secondMc.exprHandle)
+    const swappedHeaders: Record<string, string> = {}
+    for (const [k, v] of Object.entries(first.ex.rawRequestHeaders)) {
+      swappedHeaders[k] = swapHandle(v) ?? v
+    }
+    secondEx = await dispatchExchange(core, state, first.ex.actorPersona, {
+      method: first.ex.method,
+      url: swapHandle(first.ex.rawRequestUrl) ?? first.ex.rawRequestUrl,
+      headers: swappedHeaders,
+      body: swapHandle(first.ex.rawRequestBody),
+      ...replayProveWireBody(first.ex, t => swapHandle(t)!),
+    })
+  }
+
+  const out: NonAuthzCustodyOutcome = dispatchNonAuthzCustody({
+    family: 'compute_expr',
+    input: {
+      vulnClass,
+      benignControl: {
+        literal: first.mc.benignLiteral,
+        exchange: toComputeExprExchange(benignEx),
+      },
+      challengeA: {
+        expr: first.mc.expr,
+        factors: first.mc.factors,
+        expected: first.mc.expected,
+        exchange: toComputeExprExchange(first.ex),
+      },
+      challengeB: {
+        expr: secondMc.expr,
+        factors: secondMc.factors,
+        expected: secondMc.expected,
+        exchange: toComputeExprExchange(secondEx),
+      },
+    },
+  })
+
+  const resolvedPath = normalizePathTemplate(first.ex.path)
+  if (!out.confirmed) {
+    return {
+      confirmed: false,
+      pathTemplate: resolvedPath,
+      failedStage: machineCode('custody_oracle_rejected', out.reasonCode),
+      reasonCode: machineCode('custody_oracle_rejected', out.reasonCode),
+      hint: out.reason,
+    }
+  }
+  return {
+    confirmed: out.confirmed,
+    pathTemplate: resolvedPath,
+    reasonCode: machineCode('kernel_confirmed', out.reasonCode),
+    receipt: {
+      oracle: out.oracle,
+      vulnClass,
+      witnessId: out.witnessId,
+      exchangeIds: [benignEx.exchangeId, first.ex.exchangeId, secondEx.exchangeId],
+    },
+  }
+}
+
+async function settleQueryDifferential(
+  core: ProveHostCore,
+  state: RoundState,
+  input: ProofScriptInput,
+  usedPlaintexts: Set<string>,
+): Promise<RoundExecutionResult> {
+  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const vulnClass: QueryDiffVulnClass =
+    input.mode === 'sqli_error' || input.mode === 'nosqli' || input.mode === 'sqli_boolean'
+      ? input.mode
+      : input.oracle === 'sqli_error' ||
+          input.oracle === 'nosqli' ||
+          input.oracle === 'sqli_boolean'
+        ? input.oracle
+        : 'sqli_boolean'
+
+  const resolved = resolveQueryDifferentialArms(
+    state.booleanPairs,
+    state.booleanOperands,
+    state.exchanges,
+    core.targetOrigin,
+    core.onCounter,
+  )
+  if (!resolved.ok) {
+    return {
+      confirmed: false,
+      pathTemplate: resolved.path ? normalizePathTemplate(resolved.path) : pathTemplate,
+      failedStage: resolved.failedStage,
+      reasonCode: resolved.reasonCode,
+      hint: resolved.hint,
+    }
+  }
+  const { baselineEx, trueEx, falseEx } = resolved
+  const replayArm = (
+    src: RecordedRoundExchange,
+    swaps: readonly (readonly [string, string])[] = [],
+  ): Promise<RecordedRoundExchange> =>
+    dispatchExchange(core, state, src.actorPersona, {
+      method: src.method,
+      url: swapHandleMap(src.rawRequestUrl, swaps) ?? src.rawRequestUrl,
+      headers: Object.fromEntries(
+        Object.entries(src.rawRequestHeaders).map(([k, v]) => [k, swapHandleMap(v, swaps) ?? v]),
+      ),
+      body: swapHandleMap(src.rawRequestBody, swaps),
+      ...replayProveWireBody(src, t => swapHandleMap(t, swaps)!),
+    })
+  let pair2TrueEx = resolved.pair2TrueEx
+  let pair2FalseEx = resolved.pair2FalseEx
+  if (!pair2TrueEx || !pair2FalseEx) {
+    if (resolved.freshOperandReplay) {
+      const prev = resolved.freshOperandReplay
+      const fresh = mintBooleanOperandsRecord(state, usedPlaintexts, prev.format)
+      pair2TrueEx = await replayArm(trueEx, [
+        [prev.aHandle, fresh.aHandle],
+        [prev.bEqualHandle, fresh.bEqualHandle],
+      ])
+      pair2FalseEx = await replayArm(falseEx, [
+        [prev.aHandle, fresh.aHandle],
+        [prev.bUnequalHandle, fresh.bUnequalHandle],
+      ])
+    } else {
+      ;[pair2TrueEx, pair2FalseEx] = [await replayArm(trueEx), await replayArm(falseEx)]
+    }
+  }
+
+  const out = dispatchNonAuthzCustody({
+    family: 'query_differential',
+    input: {
+      vulnClass,
+      baseline: toQueryDiffExchange(baselineEx),
+      pair1: { trueStep: toQueryDiffExchange(trueEx), falseStep: toQueryDiffExchange(falseEx) },
+      pair2: {
+        trueStep: toQueryDiffExchange(pair2TrueEx),
+        falseStep: toQueryDiffExchange(pair2FalseEx),
+      },
+    },
+  })
+  const resolvedPath = normalizePathTemplate(trueEx.path)
+  if (!out.confirmed) {
+    return {
+      confirmed: false,
+      pathTemplate: resolvedPath,
+      failedStage: machineCode('custody_oracle_rejected', out.reasonCode),
+      reasonCode: machineCode('custody_oracle_rejected', out.reasonCode),
+      hint: out.reason,
+    }
+  }
+  return {
+    confirmed: out.confirmed,
+    pathTemplate: resolvedPath,
+    reasonCode: machineCode('kernel_confirmed', out.reasonCode),
+    receipt: {
+      oracle: out.oracle,
+      vulnClass,
+      witnessId: out.witnessId,
+      exchangeIds: [
+        baselineEx.exchangeId,
+        trueEx.exchangeId,
+        falseEx.exchangeId,
+        pair2TrueEx.exchangeId,
+        pair2FalseEx.exchangeId,
+      ],
+    },
+  }
+}
+
+async function settleTerminalFallback(
+  core: ProveHostCore,
+  state: RoundState,
+  input: ProofScriptInput,
+): Promise<RoundExecutionResult> {
+  const deps = {
+    kernel: core.kernel,
+    evidence: core.evidence,
+    runId: core.runId,
+    kernelVulnClassOf: (oracle: string) => kernelVulnClassOf(core, oracle),
+  }
+  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const vulnClass = kernelVulnClassOf(core, input.oracle)
+  const oob = await (vulnClass !== null && isOobReceiptClass(vulnClass)
+    ? attestRoundOobCustody({
+        ...{
+          port: core.oobCustody,
+          evidence: core.evidence,
+          runId: core.runId,
+          oracle: input.oracle,
+          mode: input.mode,
+        },
+        ...{ mints: state.oobMints, recordedRefs: state.exchanges.map(e => e.exchangeId) },
+        onCounter: core.onCounter,
+      })
+    : NO_OOB_ATTESTATION)
+  if (oob.kind === 'rejected') {
+    const reasonCode = machineCode('oob_custody_rejected', oob.reasonCode)
+    return {
+      confirmed: false,
+      pathTemplate,
+      failedStage: 'oob_custody',
+      reasonCode,
+      hint: oob.hint,
+    }
+  }
+  const cited = oob.kind === 'attested' ? oob : null
+  return settleTerminalOracle(deps, input, state.exchanges, pathTemplate, cited)
+}
