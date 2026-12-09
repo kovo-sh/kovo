@@ -15,6 +15,7 @@ const SCRIPT_PATH = join(ROOT, 'scripts', 'docker-prod-smoke.sh')
 const VERIFY_YML = join(ROOT, '.github', 'workflows', 'verify.yml')
 const RELEASE_YML = join(ROOT, '.github', 'workflows', 'release.yml')
 const CLI_TS = join(ROOT, 'scripts', 'cli.ts')
+const CLI_ARGS_TS = join(ROOT, 'scripts', 'lib', 'cli-args.ts')
 const COMPOSE_YML = join(ROOT, 'docker-compose.yml')
 const SECCOMP_JSON = join(ROOT, 'docker', 'chromium-seccomp.json')
 
@@ -308,7 +309,12 @@ test('docker-prod-smoke.sh Pillar 1: static assets, compose parity, real 0-LLM s
   assert.deepEqual(flagsOf(scanCall), ['--local-lab', '--no-llm', '--origin', '--output-dir', '--timeout-sec'])
   assert.deepEqual(flagsOf(modelRequiredCall), ['--local-lab', '--origin', '--output-dir', '--timeout-sec'], 'negative control must omit --no-llm')
   const cli = readFileSync(CLI_TS, 'utf8')
-  for (const flag of [...flagsOf(scanCall), ...flagsOf(modelRequiredCall)]) assert.ok(cli.includes(`case '${flag}':`), `scripts/cli.ts has no ${flag} flag`)
+  // scripts/cli.ts delegates argv parsing to scripts/lib/cli-args.ts (parseCliArgs); the flag switch lives there.
+  assert.match(cli, /import \{[^}]*\bparseCliArgs\b[^}]*\} from '\.\/lib\/cli-args\.ts'/, 'scripts/cli.ts must parse argv via lib/cli-args.ts')
+  const cliArgs = readFileSync(CLI_ARGS_TS, 'utf8')
+  for (const flag of [...flagsOf(scanCall), ...flagsOf(modelRequiredCall)]) {
+    assert.ok(cliArgs.includes(`case '${flag}':`), `scripts/lib/cli-args.ts has no ${flag} flag`)
+  }
   assert.match(cli, /new Execution\(storage, \{[^}]*deterministicOnly: opts\.noLlm[^}]*\}\)/, '--no-llm must reach Execution.deterministicOnly')
   assert.doesNotMatch(scanCall, /--verifier/, 'scripts/cli.ts scan has no --verifier flag')
   assert.match(script, /--output-dir "\$SMOKE_OUT_MODEL_REQUIRED"/)
