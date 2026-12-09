@@ -1040,7 +1040,8 @@ const isChromium = p => /ms-playwright|headless_shell|chrom/i.test(p.argv[0] || 
 const nspidDepth = p => (/^NSpid:\s*(.*)$/m.exec(p.status)?.[1] ?? "").trim().split(/\s+/).filter(Boolean).length
 if (process.env.KOVO_INSECURE_NO_SANDBOX !== undefined) fail("KOVO_INSECURE_NO_SANDBOX must be unset")
 const auth = await import("/app/src/server/boundary/auth/browser-session-auth.ts")
-const launchOpts = auth.buildBrowserSessionChromiumLaunchOptions()
+const { buildPlaywrightChromiumLaunchOptions } = await import("/app/src/server/boundary/browser/launch.ts")
+const launchOpts = buildPlaywrightChromiumLaunchOptions()
 if (launchOpts.chromiumSandbox !== true || launchOpts.args.some(a => a.startsWith("--no-sandbox"))) fail("browser-session launch options are not chromiumSandbox: true")
 const path = url => new URL(url).pathname
 let session, summary

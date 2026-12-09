@@ -48,11 +48,8 @@ import {
   isMetadataOrLinkLocalAddress,
   isPublicIpAddress,
 } from '../src/server/boundary/egress/gateway.ts'
-import {
-  ScopedBrowser,
-  chromiumLaunchArgs,
-  originLockInitScript,
-} from '../src/server/boundary/browser/scoped-browser.ts'
+import { ScopedBrowser, originLockInitScript } from '../src/server/boundary/browser/scoped-browser.ts'
+import { buildChromiumLaunchArgs } from '../src/server/boundary/browser/launch.ts'
 import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scoped-browser.ts'
 import { VERIFY_NONCE_HEADER, VERIFY_RPC_HEADER, VerifyRpcServer } from '../src/server/verify/rpc/verify-rpc.ts'
 import { providerOptionsFor, type ProviderOptionsForInput } from '../src/server/provider-runtime-policy.ts'
@@ -599,7 +596,7 @@ describe('ScopedBrowser: EgressGateway loopback proxy & origin-locked storage hy
     const labEnv = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
     t.after(() => labEnv[Symbol.dispose]())
 
-    const launchArgs = chromiumLaunchArgs()
+    const launchArgs = buildChromiumLaunchArgs()
     assert.ok(launchArgs.includes('--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'))
     assert.ok(launchArgs.includes('--proxy-bypass-list=<-loopback>'))
 

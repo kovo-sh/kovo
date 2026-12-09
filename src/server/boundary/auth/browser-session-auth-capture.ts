@@ -6,7 +6,10 @@
  */
 import { randomBytes } from 'node:crypto'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
-import { newHardenedBrowserContext } from '../browser/launch.ts'
+import {
+  buildPlaywrightChromiumLaunchOptions,
+  newHardenedBrowserContext,
+} from '../browser/launch.ts'
 import { normalizeBrowserStorageBundle, normalizePlaywrightStorageState } from '../custody/vault.ts'
 import type { BrowserStorageBundle, PlaywrightStorageState } from '../custody/vault.ts'
 import type { BrowserLivenessCalibration } from '../custody/vault-types.ts'
@@ -30,10 +33,7 @@ import {
   detectInteractiveProxyResponseError,
   formatInteractiveNavigationError,
 } from './browser-session-auth-interactive.ts'
-import {
-  assertAllowedBrowserHost,
-  buildBrowserSessionChromiumLaunchOptions,
-} from './browser-session-auth-origins.ts'
+import { assertAllowedBrowserHost } from './browser-session-auth-origins.ts'
 import type {
   CaptureSessionState,
   CaptureStreamEvent,
@@ -44,8 +44,8 @@ import type {
   PlaywrightPageLike,
   ScreencastFrame,
 } from './browser-session-auth-types.ts'
-import { buildObservedHeaderMaps, findJwtInStorage } from './browser-session-headers.ts'
-import { fingerprintLoginShell } from './session-liveness.ts'
+import { buildObservedHeaderMaps } from './browser-session-headers.ts'
+import { fingerprintLoginShell, storageStateTokenCandidates } from './session-liveness.ts'
 import {
   captureCustodyManifest,
   createCustodyExchangeRecorder,
@@ -114,7 +114,7 @@ async function openInteractiveCaptureResources(
       scopePolicy: options.scopePolicy,
       resolveHost: options.resolveHost,
     })
-    browser = await launch(buildBrowserSessionChromiumLaunchOptions())
+    browser = await launch(buildPlaywrightChromiumLaunchOptions())
     context = await newHardenedBrowserContext(browser, {
       viewport,
       ignoreHTTPSErrors: false,
@@ -234,7 +234,9 @@ function buildCapturedBrowserBundle(
     headersByOrigin,
     appHeaderOrder,
     meta.verifyOrigin,
-    () => findJwtInStorage(storageState, new Set<string>(meta.capturedAppOrigins)),
+    () =>
+      storageStateTokenCandidates(storageState, new Set<string>(meta.capturedAppOrigins))[0]
+        ?.value ?? null,
   )
   return normalizeBrowserStorageBundle(
     {

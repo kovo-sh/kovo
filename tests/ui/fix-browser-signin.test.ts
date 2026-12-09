@@ -189,7 +189,9 @@ test('Interactive capture policy allows public HTTPS SSO/CDNs while strictly blo
 })
 
 test('classifyInteractiveCapturedOrigins separates verifyOrigin/verifyPath, same-apex app origins, and IdP origins cleanly', () => {
-  const meta = classifyInteractiveCapturedOrigins({
+  // Same-apex auth origins are identified by the custody manifest (observed credential minter), never by a
+  // subdomain-label wordlist: without the manifest `clerk.dyad.sh` is just an unclassified XHR origin.
+  const params = {
     targetOrigin: 'https://dyad.sh',
     initialAllowedOrigins: ['https://dyad.sh'],
     finalUrl: 'https://academy.dyad.sh/dashboard?tab=courses',
@@ -205,6 +207,15 @@ test('classifyInteractiveCapturedOrigins separates verifyOrigin/verifyPath, same
       'https://fonts.googleapis.com',
     ]),
     allowLocalLab: false,
+  }
+  const meta = classifyInteractiveCapturedOrigins({
+    ...params,
+    custodyManifest: {
+      v: 1,
+      capturedAt: 1_000,
+      refreshTuples: [{ origin: 'https://clerk.dyad.sh', method: 'POST', path: '/v1/client/sessions/sess_1/tokens' }],
+      truncated: false,
+    },
   })
 
   assert.equal(meta.verifyOrigin, 'https://academy.dyad.sh')
@@ -218,6 +229,7 @@ test('classifyInteractiveCapturedOrigins separates verifyOrigin/verifyPath, same
     'https://accounts.google.com',
     'https://clerk.dyad.sh',
   ])
+  assert.deepEqual(classifyInteractiveCapturedOrigins(params).capturedIdpOrigins, ['https://accounts.google.com'])
 })
 
 // ---------------------------------------------------------------------------

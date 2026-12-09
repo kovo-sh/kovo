@@ -38,11 +38,9 @@ import {
   registrableDomain,
 } from '../src/server/boundary/auth/persona-auth.ts'
 import {
-  browserWebRtcGuardScript,
-  buildChromiumLaunchOptions,
-  chromiumLaunchArgs,
-  installWebSocketGuard,
+  installScopedBrowserEgressGuards,
 } from '../src/server/boundary/browser/scoped-browser.ts'
+import { buildChromiumLaunchArgs, buildPlaywrightChromiumLaunchOptions } from '../src/server/boundary/browser/launch.ts'
 import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { evaluateTier3Approval } from '../src/server/boundary/transport/approval-judge.ts'
@@ -1394,22 +1392,21 @@ describe('local session auth and browser-auth scoping', () => {
   })
 
   test('Chromium sandbox is enabled by default and insecure mode requires an explicit opt-in', () => {
-    const secure = buildChromiumLaunchOptions({ env: {} })
+    const secure = buildPlaywrightChromiumLaunchOptions({ env: {} })
     assert.equal(secure.headless, true)
     assert.equal(secure.chromiumSandbox, true, 'Playwright chromiumSandbox must be explicitly true by default')
     assert.equal(secure.args.includes('--no-sandbox'), false)
     assert.ok(secure.args.some(arg => arg.startsWith('--host-resolver-rules=')))
     assert.ok(secure.args.some(arg => arg.includes('disable_non_proxied_udp')))
-    assert.deepEqual(secure.args, chromiumLaunchArgs())
+    assert.deepEqual(secure.args, buildChromiumLaunchArgs())
 
-    const insecureByOption = buildChromiumLaunchOptions({ insecureNoSandbox: true, env: {} })
+    const insecureByOption = buildPlaywrightChromiumLaunchOptions({ insecureNoSandbox: true, env: {} })
     assert.equal(insecureByOption.chromiumSandbox, false)
     assert.equal(insecureByOption.args.includes('--no-sandbox'), true)
 
-    const insecureByEnv = buildChromiumLaunchOptions({ env: { KOVO_INSECURE_NO_SANDBOX: '1' } })
+    const insecureByEnv = buildPlaywrightChromiumLaunchOptions({ env: { KOVO_INSECURE_NO_SANDBOX: '1' } })
     assert.equal(insecureByEnv.chromiumSandbox, false)
     assert.equal(insecureByEnv.args.includes('--no-sandbox'), true)
-    assert.match(browserWebRtcGuardScript, /RTCPeerConnection/)
   })
 
   test('WebSocket upgrades outside the granted scope are closed before connecting', async () => {
@@ -1418,17 +1415,21 @@ describe('local session auth and browser-auth scoping', () => {
       close(options?: { code?: number; reason?: string }): Promise<void> | void
       connectToServer?(): Promise<void> | void
     }) => Promise<void> | void) | undefined
+    const initScripts: string[] = []
     const context = {
+      addInitScript: async (script: string | (() => void)) => { initScripts.push(String(script)) },
       routeWebSocket: async (_pattern: string, cb: typeof handler) => { handler = cb },
     }
     const decisions: string[] = []
-    await installWebSocketGuard(context, {
-      canRead: origin => origin === 'https://app.northstar.example',
-      allowLocalLab: false,
+    const grant = {
+      canRead: (origin: string) => origin === 'https://app.northstar.example',
       scopePolicy: undefined,
-      audit: (_decision, origin) => decisions.push(origin),
-    })
+      allowedPorts: undefined,
+      audit: (_decision: unknown, origin: string) => { decisions.push(origin) },
+    }
+    await installScopedBrowserEgressGuards(context, () => ({ grant, allowLocalLab: false, assetScope: undefined }))
     assert.ok(handler)
+    assert.ok(initScripts.some(script => script.includes('RTCPeerConnection')), 'canonical WebRTC guard is installed')
 
     const makeSocket = (url: string) => {
       let closed = 0
@@ -1463,12 +1464,12 @@ describe('local session auth and browser-auth scoping', () => {
       close(options?: { code?: number; reason?: string }): Promise<void> | void
       connectToServer?(): Promise<void> | void
     }) => Promise<void> | void) | undefined
-    const context = { routeWebSocket: async (_pattern: string, cb: typeof handler) => { handler = cb } }
-    await installWebSocketGuard(context, {
-      canRead: () => true,
-      allowLocalLab: true,
-      scopePolicy: undefined,
-    })
+    const context = {
+      addInitScript: async () => undefined,
+      routeWebSocket: async (_pattern: string, cb: typeof handler) => { handler = cb },
+    }
+    const grant = { canRead: () => true, scopePolicy: undefined, allowedPorts: undefined, audit: () => undefined }
+    await installScopedBrowserEgressGuards(context, () => ({ grant, allowLocalLab: true, assetScope: undefined }))
     let connected = 0
     await handler!({
       url: () => 'ws://127.0.0.1:4000/socket',

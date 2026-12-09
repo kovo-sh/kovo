@@ -13,6 +13,7 @@ import { grantAllowsLocalLab } from '../../core/config/index.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { installWireTap, isXhrRecord } from './wire-tap.ts'
 import { buildDomSinkHookScript } from './scoped-browser-launch-guards.ts'
+import { newHardenedBrowserContext } from './launch.ts'
 import { BrowserWirePlaceholderVault } from './scoped-browser-wire-vault.ts'
 import { wireTapDeps } from './scoped-browser-request-policy.ts'
 import { runInteractiveActions } from './scoped-browser-interactive.ts'
@@ -162,7 +163,8 @@ async function openSessionContext(
 
   const { groupNeedsSinkHook, groupCanaryToken } = groupSinkHookPlan(s.validatedSteps, i)
 
-  s.context = await s.browser.newContext(
+  s.context = await newHardenedBrowserContext(
+    s.browser,
     scopedContextOptions(s.loopbackProxy.proxyConfig, 'Kovo/4 scoped headless session inspector'),
   )
   const context = s.context
@@ -170,7 +172,6 @@ async function openSessionContext(
     grant,
     allowLocalLab,
     assetScope: () => host.assetScopeFor({}),
-    webRtcGuardScript: host.helpers.webRtcGuardScript,
   })
   if (groupNeedsSinkHook) {
     await context.addInitScript(buildDomSinkHookScript(groupCanaryToken))

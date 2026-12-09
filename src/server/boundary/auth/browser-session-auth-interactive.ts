@@ -20,9 +20,6 @@ import { OBSERVABLE_AUTH_HEADER_RE } from './browser-session-headers.ts'
 // Interactive Human Sign-In Egress (Separate from Strict Unattended Refresher)
 // ---------------------------------------------------------------------------
 
-const AUTH_SUBDOMAIN_LABEL_RE =
-  /^(?:clerk|auth|sso|accounts?|login|signin|sign-in|id|idp|oauth|oauth2|fapi|identity|sts)\./i
-
 export function formatInteractiveNavigationError(err: unknown, attemptedUrl: string): string {
   const raw = err instanceof Error ? err.message : String(err ?? '')
   const firstLine = raw.split('\n')[0]?.trim() || 'Navigation failed.'
@@ -199,23 +196,13 @@ export function classifyCapturedOriginsWithIdpHosts(
   addApex(verifyOrigin)
   for (const o of initialAppSet) addApex(o)
 
-  const isAuthSubdomainOfApp = (origin: string): boolean => {
-    try {
-      const host = normalizeHostname(new URL(origin).hostname)
-      const apex = registrableApex(host)
-      if (!apex || !appApexes.has(apex) || host === apex) return false
-      return AUTH_SUBDOMAIN_LABEL_RE.test(host)
-    } catch {
-      return false
-    }
-  }
-
   const isFirstPartyAppOrigin = (origin: string): boolean => {
     if (origin === verifyOrigin) return true
     if (initialAppSet.has(origin)) return true
     const sib = wwwSiblingOrigin(origin)
     if (sib && (sib === verifyOrigin || initialAppSet.has(sib))) return true
-    if (isAuthSubdomainOfApp(origin)) return false
+    // A same-apex origin the custody manifest observed minting a credential is the app's auth/IdP origin.
+    if (isCredentialMintingOrigin(origin)) return false
     try {
       const host = normalizeHostname(new URL(origin).hostname)
       if (!host || isMultiTenantPublicSuffix(host)) return false
@@ -244,8 +231,8 @@ export function classifyCapturedOriginsWithIdpHosts(
     }
   }
 
-  // Also detect embedded/XHR auth origins seen during the login flow: an auth subdomain of the app, or any
-  // origin the custody manifest observed minting a credential the app then sent.
+  // Also detect embedded/XHR auth origins seen during the login flow: any origin the custody manifest
+  // observed minting a credential the app then sent.
   const storageOrigins = new Set<string>()
   for (const entry of storageState?.origins ?? []) {
     const norm = validateAndNormalizeOriginEntry(
@@ -260,7 +247,7 @@ export function classifyCapturedOriginsWithIdpHosts(
   for (const raw of candidateAuthOrigins) {
     const norm = validateAndNormalizeOriginEntry(raw, allowLocalLab, 'idpOrigins', false)
     if (!norm || appOriginsSet.has(norm)) continue
-    if (isAuthSubdomainOfApp(norm) || isCredentialMintingOrigin(norm)) {
+    if (isCredentialMintingOrigin(norm)) {
       idpOriginsSet.add(norm)
     }
   }

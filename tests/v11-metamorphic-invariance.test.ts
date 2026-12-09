@@ -80,7 +80,6 @@ const TARGET_APP_BIGRAMS = [['cal', 'com']] as const
  * listed file, fails; a listed file that drops to zero must be removed from this table.
  */
 const PLATFORM_INTEGRATION_CEILINGS: Readonly<Record<string, Readonly<Record<string, number>>>> = {
-  'src/server/boundary/auth/browser-session-auth.ts': { supabase: 1 },
   'src/server/boundary/custody/vault-secret-needles.ts': { supabase: 1 },
   'src/server/engine/static-route-vocab.ts': { supabase: 3 },
   'src/server/public-suffix-list.ts': { supabase: 5 },

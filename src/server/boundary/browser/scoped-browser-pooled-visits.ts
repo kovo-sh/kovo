@@ -13,10 +13,11 @@ import { seededPoolKey } from './session-seed.ts'
 import { installWireTap } from './wire-tap.ts'
 import type { WireTapBrokerScope } from './wire-tap.ts'
 import {
-  installWebSocketGuard,
+  installScopedBrowserEgressGuards,
   isBrowserConnectPortAllowed,
   postMessageInstrumentationScript,
 } from './scoped-browser-launch-guards.ts'
+import { newHardenedBrowserContext } from './launch.ts'
 import { BrowserWirePlaceholderVault } from './scoped-browser-wire-vault.ts'
 import {
   classifyBrowserHttpRequest,
@@ -155,7 +156,7 @@ export abstract class ScopedBrowserPooledVisits extends ScopedBrowserPool {
     grant: Grant,
     origin: string,
   ): Promise<BrowserSessionBundle | null>
-  /** Facade-pinned helpers (destructive-payload screen, secrets, C-8 attestation, WebRTC guard). */
+  /** Facade-pinned helpers (destructive-payload screen, secrets, C-8 attestation). */
   protected abstract get visitHelpers(): ScopedBrowserVisitHelpers
 
   /** Init scripts, guards, WireTap, the pooled page and its attestation binding / console / WebSocket capture. */
@@ -165,25 +166,14 @@ export abstract class ScopedBrowserPooledVisits extends ScopedBrowserPool {
     storageSeed: string | null,
   ): Promise<void> {
     await context.addInitScript(postMessageInstrumentationScript)
-    await context.addInitScript(this.visitHelpers.webRtcGuardScript)
-    await installWebSocketGuard(context, {
-      canRead: origin => Boolean(runtime.activeGrant?.canRead(origin)),
-      allowLocalLab: () => runtime.activeAllowLocalLab,
-      scopePolicy: () => runtime.activeGrant?.scopePolicy,
-      allowedPorts: () => runtime.activeGrant?.allowedPorts,
-      allowConnectPort: (port, hostname) => {
-        if (!runtime.activeGrant) return false
-        return isBrowserConnectPortAllowed({
-          port,
-          hostname,
-          grant: runtime.activeGrant,
-          allowLocalLab: runtime.activeAllowLocalLab,
-          assetScope: runtime.active?.assetScope,
-        })
-      },
-      audit: (decision, origin) => {
-        runtime.activeGrant?.audit(decision, origin)
-      },
+    await installScopedBrowserEgressGuards(context, () => {
+      const grant = runtime.activeGrant
+      if (!grant) return null
+      return {
+        grant,
+        allowLocalLab: runtime.activeAllowLocalLab,
+        assetScope: runtime.active?.assetScope,
+      }
     })
     if (storageSeed) await context.addInitScript(storageSeed)
 
@@ -339,7 +329,8 @@ export abstract class ScopedBrowserPooledVisits extends ScopedBrowserPool {
 
         let context: PlaywrightContext
         try {
-          context = await activeBrowser.newContext(
+          context = await newHardenedBrowserContext(
+            activeBrowser,
             scopedContextOptions(proxyBinding.proxyConfig, 'Kovo/6 pooled scoped inspector'),
           )
         } catch (err) {

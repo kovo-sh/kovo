@@ -364,7 +364,7 @@ export abstract class BrokerRaceBase extends BrokerHttpBase {
           grant,
         )
       }
-      throw new BrokerDenied(batchDecision.reason)
+      throw new BrokerDenied(batchDecision.reason, batchDecision.reasonCode)
     }
 
     const preparedList = reqs.map((req, idx) => ({
@@ -433,7 +433,7 @@ export abstract class BrokerRaceBase extends BrokerHttpBase {
           grant,
         )
       }
-      throw new BrokerDenied(batchDecision.reason)
+      throw new BrokerDenied(batchDecision.reason, batchDecision.reasonCode)
     }
     const preparedList = requests.map((req, idx) => ({
       req,

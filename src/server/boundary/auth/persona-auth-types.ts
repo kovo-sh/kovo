@@ -123,16 +123,6 @@ export interface PlaywrightFormBrowserLike {
   close(): Promise<void>
 }
 
-/** Chromium sandboxing defaults. `--no-sandbox` is an explicit, warned-about insecure opt-in. */
-export interface FormChromiumLaunchOptions {
-  insecureNoSandbox?: boolean | undefined
-  /**
-   * hostname -> validated addresses, resolved once before launch. Chromium is pinned to the
-   * first validated address with `--host-resolver-rules`; every other name is `~NOTFOUND`.
-   */
-  pinnedHosts?: ReadonlyMap<string, readonly string[]> | undefined
-}
-
 export interface ValidatedCredentialTarget {
   url: URL
   addresses: string[]

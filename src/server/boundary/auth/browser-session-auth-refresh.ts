@@ -19,8 +19,8 @@ import type {
   createBrowserSessionProxy,
   resolveBrowserSessionEgressPolicy,
 } from './browser-session-auth.ts'
+import { buildPlaywrightChromiumLaunchOptions } from '../browser/launch.ts'
 import {
-  buildBrowserSessionChromiumLaunchOptions,
   filterStorageStateForRefresh,
   isVerifyPathModifiedByRun,
   normalizeTargetOrigin,
@@ -191,7 +191,7 @@ export async function refreshBrowserSessionWith(
       timeoutMs,
     })
     throwIfRefreshAborted(signal, 'during proxy setup')
-    browser = await launch(buildBrowserSessionChromiumLaunchOptions())
+    browser = await launch(buildPlaywrightChromiumLaunchOptions())
     throwIfRefreshAborted(signal, 'during browser launch')
     context = await newRefreshBrowserContext(browser, filteredInputStorageState, proxy)
     throwIfRefreshAborted(signal, 'during context setup')

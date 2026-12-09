@@ -203,11 +203,17 @@ export interface AdmissionRateLimitContext extends AdmissionBudgetContext {
   maxRpsPerOrigin?: number
 }
 
+/** Admission denials meaning "capacity spent / throttled" (budget + rate-limit hooks), not a policy refusal. */
+export type AdmissionBudgetReasonCode = Extract<
+  AdmissionReasonCode,
+  'budget_exhausted' | 'rate_limited'
+>
+
 export type AdmissionHookResult =
   | { allowed: true }
   | {
       allowed: false
-      reasonCode?: 'budget_exhausted' | 'rate_limited'
+      reasonCode?: AdmissionBudgetReasonCode
       reason: string
       retryAfterMs?: number
     }

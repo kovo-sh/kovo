@@ -1,7 +1,7 @@
 /**
  * One-shot isolated {@link ScopedBrowser.visitPage} (split from `scoped-browser.ts`): a dedicated Chromium + context
  * behind a per-visit loopback proxy, 100% WireTap/RequestBroker-routed, torn down on completion or abort. The
- * facade-owned pinned helpers (destructive-payload screen, secret collection, C-8 attestation, WebRTC guard) and the
+ * facade-owned pinned helpers (destructive-payload screen, secret collection, C-8 attestation) and the
  * loopback-proxy factory reach this module through {@link IsolatedBrowserHost}.
  */
 import { BrokerDenied } from '../transport/broker.ts'
@@ -14,11 +14,12 @@ import { seedStorageInitScript } from './session-seed.ts'
 import { installWireTap, isXhrRecord } from './wire-tap.ts'
 import {
   buildDomSinkHookScript,
-  installWebSocketGuard,
-  isBrowserConnectPortAllowed,
+  installScopedBrowserEgressGuards,
   launchChromium,
   postMessageInstrumentationScript,
 } from './scoped-browser-launch-guards.ts'
+import { newHardenedBrowserContext } from './launch.ts'
+import type { HardenedBrowserContextOptions } from './launch.ts'
 import { BrowserWirePlaceholderVault } from './scoped-browser-wire-vault.ts'
 import {
   collectBundleSecrets,
@@ -71,7 +72,6 @@ export interface ScopedBrowserVisitHelpers {
     expectedOrigin?: string | null
   }): HostExecutionAttestor
   buildVerifiedTraceSinks: VerifiedTraceSinkBuilder
-  readonly webRtcGuardScript: string
   /** `KOVO_EXECUTION_ATTESTATION_BINDING`: the host `exposeBinding` name for C-8 attestation callbacks. */
   readonly executionAttestationBinding: string
 }
@@ -86,7 +86,10 @@ export interface IsolatedBrowserHost {
 }
 
 /** Hardened BrowserContext options shared by every scoped context (pooled and isolated). */
-export function scopedContextOptions(proxy: EgressLoopbackProxy['proxyConfig'], userAgent: string) {
+export function scopedContextOptions(
+  proxy: EgressLoopbackProxy['proxyConfig'],
+  userAgent: string,
+): HardenedBrowserContextOptions {
   return {
     ignoreHTTPSErrors: false,
     javaScriptEnabled: true,
@@ -97,34 +100,22 @@ export function scopedContextOptions(proxy: EgressLoopbackProxy['proxyConfig'], 
   }
 }
 
-/** postMessage instrumentation, WebRTC guard and the scoped WebSocket guard for an isolated context. */
+/** postMessage instrumentation plus the canonical WebRTC / scoped WebSocket egress guards for an isolated context. */
 export async function installIsolatedContextGuards(
   context: PlaywrightContext,
   opts: {
     grant: Grant
     allowLocalLab: boolean
     assetScope: () => AssetOriginScope | undefined
-    webRtcGuardScript: string
   },
 ): Promise<void> {
   const { grant, allowLocalLab } = opts
   await context.addInitScript(postMessageInstrumentationScript)
-  await context.addInitScript(opts.webRtcGuardScript)
-  await installWebSocketGuard(context, {
-    canRead: origin => grant.canRead(origin),
+  await installScopedBrowserEgressGuards(context, () => ({
+    grant,
     allowLocalLab,
-    scopePolicy: grant.scopePolicy,
-    allowedPorts: grant.allowedPorts,
-    allowConnectPort: (port, hostname) =>
-      isBrowserConnectPortAllowed({
-        port,
-        hostname,
-        grant,
-        allowLocalLab,
-        assetScope: opts.assetScope(),
-      }),
-    audit: (decision, origin) => grant.audit(decision, origin),
-  })
+    assetScope: opts.assetScope(),
+  }))
 }
 
 /** Capture page console errors/warnings and uncaught page errors (bounded, redacted). */
@@ -269,14 +260,14 @@ export async function runIsolatedVisit(
 
   try {
     deadline.throwIfAborted()
-    context = await browser.newContext(
+    context = await newHardenedBrowserContext(
+      browser,
       scopedContextOptions(loopbackProxy.proxyConfig, 'Kovo/3 scoped headless inspector'),
     )
     await installIsolatedContextGuards(context, {
       grant,
       allowLocalLab,
       assetScope: () => host.assetScopeFor(req),
-      webRtcGuardScript: host.helpers.webRtcGuardScript,
     })
     const storageSeed = seedStorageInitScript(bundle, initialOrigin)
     if (storageSeed) await context.addInitScript(storageSeed)

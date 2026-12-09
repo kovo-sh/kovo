@@ -40,9 +40,6 @@
   "baselinedExports": [
     "src/server/app-runtime.ts::createAppRuntime",
     "src/server/app-runtime.ts::disposeAllAppRuntimes",
-    "src/server/boundary/auth/browser-session-auth.ts::getBrowserCaptureManager",
-    "src/server/boundary/auth/browser-session-auth.ts::redeemCapturedBrowserSession",
-    "src/server/boundary/browser/scoped-browser.ts::visitPage",
     "src/server/boundary/external/external-canary-broker.ts::correlateExternalCanaryReceipts",
     "src/server/boundary/external/external-canary-broker.ts::mintExternalCanaryRound",
     "src/server/boundary/external/external-canary-broker.ts::resolveExternalCanaryBrokerConfig",

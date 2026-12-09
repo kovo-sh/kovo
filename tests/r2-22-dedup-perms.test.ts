@@ -30,11 +30,7 @@ import { fileURLToPath } from 'node:url'
 import { DEFAULT_MAX_FN_LINES, runFunctionGrowthCheck } from '../scripts/check-function-growth.ts'
 import { expandPathAliases, loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
-import {
-  browserSessionChromiumArgs,
-  buildBrowserSessionChromiumLaunchOptions,
-  formatChromiumSandboxLaunchError,
-} from '../src/server/boundary/auth/browser-session-auth.ts'
+import * as browserSessionAuth from '../src/server/boundary/auth/browser-session-auth.ts'
 import {
   buildChromiumLaunchArgs,
   buildPlaywrightChromiumLaunchOptions,
@@ -42,14 +38,8 @@ import {
   isInsecureNoSandboxEnabled,
   loadPlaywrightChromium,
 } from '../src/server/boundary/browser/launch.ts'
-import {
-  buildFormChromiumLaunchOptions,
-  formChromiumLaunchArgs,
-} from '../src/server/boundary/auth/persona-auth.ts'
-import {
-  buildChromiumLaunchOptions,
-  chromiumLaunchArgs,
-} from '../src/server/boundary/browser/scoped-browser.ts'
+import * as personaAuth from '../src/server/boundary/auth/persona-auth.ts'
+import * as scopedBrowser from '../src/server/boundary/browser/scoped-browser.ts'
 import {
   VERIFY_RPC_CONTEXT_NAME,
   VERIFY_RPC_SOCKET_NAME,
@@ -218,25 +208,29 @@ test('PR-22a: loadPlaywrightChromium falls back ONLY on MODULE_NOT_FOUND and ret
   }
 })
 
-test('PR-22a: all three browser entrypoints produce identical hardened Chromium args and options', () => {
+test('PR-22a: browser entrypoints share the single launch.ts builder (no per-entrypoint wrapper copies)', () => {
   const baseArgs = buildChromiumLaunchArgs()
-  assert.deepEqual(chromiumLaunchArgs(), baseArgs)
-  assert.deepEqual(formChromiumLaunchArgs(), baseArgs)
-  assert.deepEqual(browserSessionChromiumArgs({ env: {} }), baseArgs)
   assert.equal(baseArgs.includes('--no-sandbox'), false)
-
   const baseOpts = buildPlaywrightChromiumLaunchOptions({ env: {} })
-  assert.deepEqual(buildChromiumLaunchOptions({ env: {} }), baseOpts)
-  assert.deepEqual(buildFormChromiumLaunchOptions({ env: {} }), baseOpts)
-  assert.deepEqual(buildBrowserSessionChromiumLaunchOptions({ env: {} }), baseOpts)
   assert.equal(baseOpts.chromiumSandbox, true)
+  const retiredWrappers: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
+    ['chromiumLaunchArgs', scopedBrowser],
+    ['buildChromiumLaunchOptions', scopedBrowser],
+    ['formChromiumLaunchArgs', personaAuth],
+    ['buildFormChromiumLaunchOptions', personaAuth],
+    ['browserSessionChromiumArgs', browserSessionAuth],
+    ['buildBrowserSessionChromiumLaunchOptions', browserSessionAuth],
+  ]
+  for (const [name, mod] of retiredWrappers) {
+    assert.equal(name in mod, false, `${name} must not be re-introduced; call launch.ts builders directly`)
+  }
 
   assert.equal(isInsecureNoSandboxEnabled({}), false)
   assert.equal(isInsecureNoSandboxEnabled({ KOVO_INSECURE_NO_SANDBOX: 'true' }), false)
   assert.equal(isInsecureNoSandboxEnabled({ KOVO_INSECURE_NO_SANDBOX: '1' }), true)
 
   const errA = formatChromiumSandboxError(new Error('No usable sandbox'))
-  const errB = formatChromiumSandboxLaunchError(new Error('No usable sandbox'))
+  const errB = browserSessionAuth.formatChromiumSandboxLaunchError(new Error('No usable sandbox'))
   assert.equal(errA.message, errB.message)
   assert.ok(errA.cause instanceof Error)
 })

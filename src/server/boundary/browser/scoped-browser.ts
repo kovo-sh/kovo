@@ -54,18 +54,14 @@ export type {
   PlaywrightCdpSession,
   PlaywrightBrowserLike,
   ScopedBrowserOptions,
-  ChromiumLaunchOptions,
   PlaywrightWebSocketRoute,
   HostExecutionAttestor,
   BrowserRequestClassification,
   BrowserPoolStats,
 } from './scoped-browser-types.ts'
 export {
-  chromiumLaunchArgs,
-  buildChromiumLaunchOptions,
-  browserSocketDenyScript,
   isBrowserConnectPortAllowed,
-  installWebSocketGuard,
+  installScopedBrowserEgressGuards,
   launchChromium,
   buildDomSinkHookScript,
 } from './scoped-browser-launch-guards.ts'
@@ -99,14 +95,6 @@ export interface BrowserSeedCookie {
   sameSite?: 'Strict' | 'Lax' | 'None'
   expires?: number
 }
-
-/** Neutralise WebRTC constructors for target JS even if a platform ignores the launch flags. */
-export const browserWebRtcGuardScript = `(() => {
-  const deny = function () { throw new Error('WebRTC is disabled inside Kovo browser sessions.'); };
-  for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'WebTransport']) {
-    try { Object.defineProperty(window, name, { configurable: false, writable: false, value: deny }); } catch {}
-  }
-})();`
 
 // ---------------------------------------------------------------------------------------------
 // C-8: Host-minted isolated-world callback attestation (`page.exposeBinding`)
@@ -291,7 +279,6 @@ const SCOPED_BROWSER_VISIT_HELPERS: ScopedBrowserVisitHelpers = Object.freeze({
   collectSecrets,
   createHostExecutionAttestor,
   buildVerifiedTraceSinks,
-  webRtcGuardScript: browserWebRtcGuardScript,
   executionAttestationBinding: KOVO_EXECUTION_ATTESTATION_BINDING,
 })
 
@@ -419,14 +406,4 @@ export class ScopedBrowser extends ScopedBrowserPooledVisits implements AsyncDis
   ): Promise<BrowserVisitResult[]> {
     return await runIsolatedSession(this.isolatedHost(), steps, grant, signal)
   }
-}
-
-export async function visitPage(
-  broker: RequestBroker,
-  req: BrowserVisitRequest,
-  grant: Grant,
-  signal: AbortSignal,
-  options?: ScopedBrowserOptions,
-): Promise<BrowserVisitResult> {
-  return new ScopedBrowser(broker, options).visitPage(req, grant, signal)
 }

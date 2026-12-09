@@ -39,7 +39,6 @@ export {
   type AuthenticateResult,
   type EphemeralPersonaSessionHandle,
   type EphemeralSessionBootstrapOptions,
-  type FormChromiumLaunchOptions,
   type PersonaAuthErrorCode,
   type PersonaSessionClone,
   type PersonaSessionPoolOptions,
@@ -51,7 +50,7 @@ export {
 export { generateTotp, normalizeTotpSeed } from './persona-auth-tokens.ts'
 export { isHostInScope, isOriginInScope } from './persona-auth-cookies.ts'
 export { PersonaSessionCloneImpl, PersonaSessionPool, personaPoolKey } from './persona-auth-pool.ts'
-export { buildFormChromiumLaunchOptions, formChromiumLaunchArgs, launchDefaultChromium } from './persona-auth-browser.ts'
+export { launchDefaultChromium } from './persona-auth-browser.ts'
 export { cookieRecordsFromHeader } from './persona-cookie-jar.ts'
 export {
   formatChromiumSandboxError,

@@ -23,6 +23,7 @@ import type { StateChangeApprovalContext } from './approval-judge.ts'
 
 export type {
   AdmissionBudgetContext,
+  AdmissionBudgetReasonCode,
   AdmissionDecision,
   AdmissionExplicitDenylist,
   AdmissionHookResult,

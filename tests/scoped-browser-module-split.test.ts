@@ -31,18 +31,14 @@ const FACADE_RUNTIME_EXPORTS = [
   'BrowserWirePlaceholderVault',
   'KOVO_EXECUTION_ATTESTATION_BINDING',
   'ScopedBrowser',
-  'browserSocketDenyScript',
-  'browserWebRtcGuardScript',
-  'buildChromiumLaunchOptions',
   'buildDomSinkHookScript',
   'buildSoft404ProbePaths',
   'buildVerifiedTraceSinks',
-  'chromiumLaunchArgs',
   'classifyBrowserHttpRequest',
   'createHostExecutionAttestor',
   'filterCookiesForOrigin',
   'formatChromiumSandboxError',
-  'installWebSocketGuard',
+  'installScopedBrowserEgressGuards',
   'isAssetOriginAllowed',
   'isBrowserConnectPortAllowed',
   'isChromiumSandboxFailure',
@@ -53,7 +49,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'originLockInitScript',
   'personaSessionBundle',
   'resolvePersonaForBrowserRequest',
-  'visitPage',
   'waitForBrowserSettle',
 ]
 
@@ -122,7 +117,7 @@ describe('scoped-browser facade surface', () => {
         reexported += 1
       }
     }
-    assert.equal(reexported, 17)
+    assert.equal(reexported, 14)
   })
 
   test('sub-module helpers keep their pre-split behavior through the facade', () => {

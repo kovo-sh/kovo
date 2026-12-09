@@ -1,56 +1,17 @@
-import type { Grant } from '../transport/broker.ts'
 import {
-  buildChromiumLaunchArgs,
   buildPlaywrightChromiumLaunchOptions,
+  installBrowserContextEgressGuards,
   launchPlaywrightChromium,
 } from './launch.ts'
-import type { ChromiumPlaywrightLauncher, PlaywrightChromiumLaunchOptions } from './launch.ts'
+import type { ChromiumPlaywrightLauncher } from './launch.ts'
+import type { Grant } from '../transport/broker.ts'
 import { evaluateBrowserScopeRequest, isRouteDenylisted } from '../../core/scope/policy.ts'
-import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type {
-  ChromiumLaunchOptions,
   AssetOriginScope,
   PlaywrightContext,
   PlaywrightBrowserLike,
 } from './scoped-browser-types.ts'
 import { isAssetOriginAllowed } from './scoped-browser-request-policy.ts'
-
-/**
- * Sandboxing is on by default. Delegates to the single authoritative Chromium arg builder
- * in `src/server/chromium-launch.ts`.
- */
-export function chromiumLaunchArgs(options: ChromiumLaunchOptions = {}): string[] {
-  return buildChromiumLaunchArgs({ insecureNoSandbox: options.insecureNoSandbox })
-}
-
-/**
- * Build the authoritative Playwright `chromium.launch(...)` options for `ScopedBrowser`.
- * Explicitly sets `chromiumSandbox: true` by default because Playwright silently appends
- * `--no-sandbox` whenever `chromiumSandbox !== true`.
- */
-export function buildChromiumLaunchOptions(
-  options: ChromiumLaunchOptions & { env?: NodeJS.ProcessEnv | undefined } = {},
-): PlaywrightChromiumLaunchOptions {
-  const base = buildPlaywrightChromiumLaunchOptions({
-    insecureNoSandbox: options.insecureNoSandbox,
-    env: options.env,
-  })
-  return {
-    ...base,
-    args: chromiumLaunchArgs({ insecureNoSandbox: !base.chromiumSandbox }),
-  }
-}
-
-/**
- * Fail-closed fallback when the Playwright version has no `routeWebSocket`: the page loses the
- * socket constructors entirely instead of being allowed to open an unchecked connection.
- */
-export const browserSocketDenyScript = `(() => {
-  const deny = function () { throw new Error('WebSocket/WebTransport are disabled inside Kovo browser sessions.'); };
-  for (const name of ['WebSocket', 'WebTransport', 'RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel']) {
-    try { Object.defineProperty(window, name, { configurable: false, writable: false, value: deny }); } catch {}
-  }
-})();`
 
 /**
  * Determine whether a CONNECT / WebSocket port is allowed for the active grant and scope policy.
@@ -94,97 +55,83 @@ export function isBrowserConnectPortAllowed(params: {
   return false
 }
 
+/** Live scope a scoped-browser socket is checked against (`null` = no active grant: fail closed). */
+export interface ScopedSocketScope {
+  readonly grant: Pick<Grant, 'canRead' | 'allowedPorts' | 'scopePolicy' | 'audit'>
+  readonly allowLocalLab: boolean
+  readonly assetScope: AssetOriginScope | undefined
+}
+
 /**
- * HTTP interception does not cover WebSocket upgrades. Route every socket through an explicit
- * scope check (including `allowConnectPort` / `allowedPorts` and `scopePolicy`) and only call
- * `connectToServer()` for in-scope wss/ws origins. When the Playwright version has no
- * `routeWebSocket`, the guard fails closed (page-level deny script) instead of allowing upgrades.
+ * Scope decision for a WebSocket upgrade, evaluated on its HTTP(S)-equivalent URL. Enforces the grant's
+ * connect ports (`allowedPorts` / `scopePolicy` / local-lab), admits only `target` origins on non-denylisted
+ * routes (sockets are bidirectional active channels, never `asset`/`auth`), and audits every denial.
  */
-export async function installWebSocketGuard(
-  context: Pick<PlaywrightContext, 'routeWebSocket'> &
-    Partial<Pick<PlaywrightContext, 'addInitScript'>>,
-  options: {
-    canRead: (origin: string) => boolean
-    allowLocalLab: boolean | (() => boolean)
-    scopePolicy: ScopePolicy | (() => ScopePolicy | undefined) | undefined
-    allowedPorts?: readonly number[] | (() => readonly number[] | undefined) | undefined
-    allowConnectPort?: (port: number, hostname: string) => boolean
-    audit?: (decision: 'denied', origin: string) => void
-  },
-): Promise<void> {
-  if (typeof context.routeWebSocket !== 'function') {
-    // Fail closed: without socket interception an unchecked ws/wss upgrade is possible. Remove
-    // the constructors from the page; if even that is impossible, refuse the session.
-    if (typeof context.addInitScript === 'function') {
-      await context.addInitScript(browserSocketDenyScript)
-      return
-    }
-    throw new Error('WebSocket interception is unavailable; refusing a browser session without it.')
+function isScopedWebSocketAllowed(httpEquivalent: URL, scope: ScopedSocketScope | null): boolean {
+  if (!scope) return false
+  const { grant, allowLocalLab, assetScope } = scope
+  const origin = httpEquivalent.origin
+  const deny = (): false => {
+    grant.audit('denied', origin)
+    return false
   }
-  await context.routeWebSocket('**/*', async ws => {
-    let origin: string
-    let parsedUrl: URL
-    let port: number
-    const allowLocalLab =
-      typeof options.allowLocalLab === 'function' ? options.allowLocalLab() : options.allowLocalLab
-    try {
-      parsedUrl = new URL(ws.url())
-      const secure = parsedUrl.protocol === 'wss:'
-      if (!secure && !(allowLocalLab && parsedUrl.protocol === 'ws:')) {
-        options.audit?.('denied', parsedUrl.origin)
-        await ws.close({ code: 1008, reason: 'Blocked by Kovo scope.' })
-        return
-      }
-      port = parsedUrl.port ? Number(parsedUrl.port) : secure ? 443 : 80
-      origin = `${secure ? 'https:' : 'http:'}//${parsedUrl.host}`
-    } catch {
-      await ws.close({ code: 1008, reason: 'Blocked by Kovo scope.' })
-      return
-    }
-    const allowedPorts =
-      typeof options.allowedPorts === 'function' ? options.allowedPorts() : options.allowedPorts
-    if (allowedPorts && allowedPorts.length > 0 && !allowedPorts.includes(port)) {
-      options.audit?.('denied', origin)
-      await ws.close({ code: 1008, reason: 'Blocked by Kovo scope.' })
-      return
-    }
-    if (options.allowConnectPort && !options.allowConnectPort(port, parsedUrl.hostname)) {
-      options.audit?.('denied', origin)
-      await ws.close({ code: 1008, reason: 'Blocked by Kovo scope.' })
-      return
-    }
-    const scopePolicy =
-      typeof options.scopePolicy === 'function' ? options.scopePolicy() : options.scopePolicy
-    if (scopePolicy) {
-      const wsPath = `${parsedUrl.pathname}${parsedUrl.search}`
-      const decision = evaluateBrowserScopeRequest(scopePolicy, {
-        origin,
-        method: 'GET',
-        pathAndQuery: wsPath,
-        redirectHop: false,
-      })
-      // WebSocket upgrades are bidirectional active channels: permit only `target` origins
-      // and never allow upgrades to `asset`/`auth` origins or denylisted routes.
-      if (
-        !decision.allowed ||
-        decision.role !== 'target' ||
-        isRouteDenylisted(scopePolicy, wsPath)
-      ) {
-        options.audit?.('denied', origin)
-        await ws.close({ code: 1008, reason: 'Blocked by Kovo scope.' })
-        return
-      }
-    }
-    if (!options.canRead(origin)) {
-      options.audit?.('denied', origin)
-      await ws.close({ code: 1008, reason: 'Blocked by Kovo scope.' })
-      return
-    }
-    if (typeof ws.connectToServer !== 'function') {
-      await ws.close({ code: 1008, reason: 'Blocked by Kovo scope.' })
-      return
-    }
-    await ws.connectToServer()
+  const port = httpEquivalent.port
+    ? Number(httpEquivalent.port)
+    : httpEquivalent.protocol === 'https:'
+      ? 443
+      : 80
+  if (
+    !isBrowserConnectPortAllowed({
+      port,
+      hostname: httpEquivalent.hostname,
+      grant,
+      allowLocalLab,
+      assetScope,
+    })
+  ) {
+    return deny()
+  }
+  if (grant.scopePolicy) {
+    const wsPath = `${httpEquivalent.pathname}${httpEquivalent.search}`
+    const decision = evaluateBrowserScopeRequest(grant.scopePolicy, {
+      origin,
+      method: 'GET',
+      pathAndQuery: wsPath,
+      redirectHop: false,
+    })
+    if (
+      !decision.allowed ||
+      decision.role !== 'target' ||
+      isRouteDenylisted(grant.scopePolicy, wsPath)
+    )
+      return deny()
+  }
+  return grant.canRead(origin) ? true : deny()
+}
+
+/**
+ * Install the canonical {@link installBrowserContextEgressGuards} (WebRTC/WebTransport denial plus scope-checked
+ * WebSocket routing, constructor denial when `routeWebSocket` is unavailable) for a scoped-browser context.
+ * `scope` is read per socket so pooled contexts follow their currently leased grant.
+ */
+export async function installScopedBrowserEgressGuards(
+  context: Pick<PlaywrightContext, 'addInitScript' | 'routeWebSocket'>,
+  scope: () => ScopedSocketScope | null,
+): Promise<void> {
+  // HTTP routing is owned by WireTap (fulfill-only, 100% broker-routed), so only the init-script and socket
+  // surfaces are handed to the canonical guard; it never installs a second `context.route` handler here.
+  const routeWebSocket = context.routeWebSocket?.bind(context)
+  const addInitScript = (script: string): Promise<void> => context.addInitScript(script)
+  const guardSurface = { addInitScript, ...(routeWebSocket ? { routeWebSocket } : {}) }
+  await installBrowserContextEgressGuards(guardSurface, {
+    blockedReason: 'Blocked by Kovo scope.',
+    allowPlaintextWebSocket: url => {
+      const current = scope()
+      if (current?.allowLocalLab === true) return true
+      current?.grant.audit('denied', url.origin)
+      return false
+    },
+    allowWebSocket: httpEquivalent => isScopedWebSocketAllowed(httpEquivalent, scope()),
   })
 }
 
@@ -217,7 +164,7 @@ export async function launchChromium(deps?: {
   launch?: ChromiumPlaywrightLauncher<PlaywrightBrowserLike>['launch']
   env?: NodeJS.ProcessEnv
 }): Promise<PlaywrightBrowserLike> {
-  const launchOptions = buildChromiumLaunchOptions({ env: deps?.env })
+  const launchOptions = buildPlaywrightChromiumLaunchOptions({ env: deps?.env })
   try {
     return await launchPlaywrightChromium(launchOptions, deps?.launch)
   } catch (err) {
