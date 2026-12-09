@@ -5,7 +5,7 @@
  *   node scripts/recall-canary.mjs [--target formbricks] [--host kovo-worker-1]
  *     [--engine minimal | --engines coding-swarm-minimal,coding-swarm-high-coord,coding-swarm-accelerated]
  *     [--timeout-sec 180] [--budget-usd 0.35] [--include-clean-twin | --no-clean-twin]
- *     [--record-cassettes [<dir>] | --no-record-cassettes | --playback-cassettes <dir>] [--foundry-dir <dir>]
+ *     [--record-cassettes [<dir>] | --no-record-cassettes] [--foundry-dir <dir>]
  *     [--target-labels <labels.json>] [--remote-repo <dir>] [--remote-foundry-dir <dir>] [--out <canary.json>] [--dry-run]
  *   node scripts/recall-canary.mjs collect --transcripts <dir> --engines <csv> --targets <csv>   (worker side)
  *
@@ -42,8 +42,8 @@
  * Cassettes: `cassetteDir` is always created and reported. In-process arena experiment cells do not record LLM
  * cassettes today, so a requested recording that produced no `*.jsonl` file is surfaced as the
  * `cassettes_not_recorded` warning (never a silent claim that one exists). An explicit `--record-cassettes <dir>`
- * or `--playback-cassettes <dir>` is forwarded verbatim to `arena-cluster-race.mjs` (and becomes `cassetteDir`);
- * playback is a $0-LLM replay, so the provider preflight is skipped (`preflight_skipped_cassette_playback`).
+ * is forwarded verbatim to `arena-cluster-race.mjs` (and becomes `cassetteDir`). There is no playback lane here:
+ * in-process cassette playback is retired; `$0`-LLM replay is `scripts/warm-farm-cassette-replay.mjs replay`.
  * Exit: 0 PASS, 1 FAIL, 2 usage.
  */
 import { spawn } from 'node:child_process'
@@ -100,7 +100,7 @@ export const USAGE_EXIT_CODE = 2
 export const USAGE = `Usage: node scripts/recall-canary.mjs [--target <app>] [--host <ssh-host|local>]
     [--engine <minimal|high-coord|accelerated> | --engines <csv>]
     [--timeout-sec <s>] [--budget-usd <usd>] [--include-clean-twin|--no-clean-twin]
-    [--record-cassettes [<dir>]|--no-record-cassettes|--playback-cassettes <dir>] [--foundry-dir <dir>]
+    [--record-cassettes [<dir>]|--no-record-cassettes] [--foundry-dir <dir>]
     [--target-labels <labels.json>] [--remote-repo <dir>] [--remote-foundry-dir <dir>] [--out <canary.json>] [--dry-run]
   node scripts/recall-canary.mjs collect --transcripts <dir> --engines <csv> --targets <csv>`
 
@@ -187,7 +187,6 @@ export function parseCanaryArgs(argv) {
         '--timeout-sec': 'timeoutSec',
         '--budget-usd': 'budgetUsd',
         '--foundry-dir': 'foundryDir',
-        '--playback-cassettes': 'playbackCassettes',
         '--target-labels': 'targetLabels',
         '--remote-repo': 'remoteRepo',
         '--remote-foundry-dir': 'remoteFoundry',
@@ -210,7 +209,6 @@ export function parseCanaryArgs(argv) {
       includeCleanTwin: true,
       recordCassettes: true,
       recordCassettesDir: null,
-      playbackCassettes: null,
       targetLabels: null,
       dryRun: false,
       out: null,
@@ -230,14 +228,6 @@ export function parseCanaryArgs(argv) {
         ? [...CANARY_DEFAULTS.engines]
         : csv(opts.engines)
   opts.timeoutSec ??= opts.engine !== null ? FAST_CANARY_TIMEOUT_SEC : CANARY_DEFAULTS.timeoutSec
-  if (opts.playbackCassettes !== null) {
-    if (opts.recordCassettesDir !== null)
-      throw new CanaryUsageError(
-        '--playback-cassettes and --record-cassettes <dir> are mutually exclusive',
-      )
-    opts.recordCassettes = false
-    opts.playbackCassettes = resolve(opts.playbackCassettes)
-  }
   opts.recordCassettesDir =
     opts.recordCassettes && opts.recordCassettesDir !== null
       ? resolve(opts.recordCassettesDir)
@@ -279,13 +269,12 @@ export function buildCanaryPlan(opts, env = process.env) {
   const local = LOCAL_HOSTS.has(opts.host)
   const foundryDir = resolveFoundryDir(opts.foundryDir, env)
   const recordDir = opts.recordCassettesDir ?? null
-  const playbackDir = opts.playbackCassettes ?? null
   const paths = {
     runDir,
     outPath: opts.out ? resolve(opts.out) : join(runDir, 'canary.json'),
     racePath: join(runDir, 'race.json'),
     babysitPath: join(runDir, 'babysit.json'),
-    cassetteDir: recordDir ?? playbackDir ?? join(runDir, 'cassettes'),
+    cassetteDir: recordDir ?? join(runDir, 'cassettes'),
   }
   const raceArgv = [
     process.execPath,
@@ -312,7 +301,6 @@ export function buildCanaryPlan(opts, env = process.env) {
     '--out',
     paths.racePath,
     ...(recordDir ? ['--record-cassettes', recordDir] : []),
-    ...(playbackDir ? ['--playback-cassettes', playbackDir] : []),
   ]
   // Exit 1 with a written scorecard = scored without a WINNER: not an anomaly for the babysitter.
   const normalize =
@@ -330,7 +318,6 @@ export function buildCanaryPlan(opts, env = process.env) {
     budgetUsd: opts.budgetUsd,
     timeoutSec: opts.timeoutSec,
     recordCassettes: opts.recordCassettes,
-    playbackCassettes: playbackDir,
     foundryDir,
     targetLabels: opts.targetLabels ?? null,
     ...paths,
@@ -636,18 +623,12 @@ export async function runCanary(plan, deps = defaultCanaryDeps()) {
     warnings: [],
     top_rejected_attempts: [],
   }
-  if (plan.playbackCassettes) {
-    // $0-LLM cassette replay never reaches a provider: the live provider pool is not this run's dependency.
-    report.providerPreflight = { skipped: 'cassette_playback' }
-    report.warnings.push('preflight_skipped_cassette_playback')
-  } else {
-    const pre = await deps.preflight(plan)
-    report.providerPreflight = parsePreflightReport(pre)
-    if (pre.code !== 0) {
-      const detail = `exit=${pre.code}${pre.error ? ` ${pre.error}` : ''}`
-      report.failures.push({ engine: null, reason: 'preflight_failed', detail })
-      return report
-    }
+  const pre = await deps.preflight(plan)
+  report.providerPreflight = parsePreflightReport(pre)
+  if (pre.code !== 0) {
+    const detail = `exit=${pre.code}${pre.error ? ` ${pre.error}` : ''}`
+    report.failures.push({ engine: null, reason: 'preflight_failed', detail })
+    return report
   }
   const race = await deps.race(plan)
   report.race = { code: race.code }

@@ -959,7 +959,7 @@ describe('recall-canary real process: --engine fast canary + target manifest hea
         'local',
         '--run-id',
         runId,
-        '--playback-cassettes',
+        '--record-cassettes',
         s.cassettes,
         '--out',
         out,
@@ -985,17 +985,96 @@ describe('recall-canary real process: --engine fast canary + target manifest hea
     return { child, report: existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : null }
   }
 
-  it('--engine minimal races, collects and gates ONLY minimal (2 cells, 120s, 1 clone, cassettes forwarded)', () => {
+  it('real process: the fast canary keeps the provider preflight fail-closed (no race without a green pool)', () => {
+    // Temp HOME has no ~/guardian-data: the real preflight snapshot fails, so the stub race is never invoked.
+    const s = setup(['coding-swarm-minimal'], 'canary-fast-red', null)
+    const { child, report } = runCli(s, 'canary-fast-red', ['--engine', 'minimal'])
+    assert.equal(child.status, 1, child.stderr + child.stdout)
+    assert.equal(report.verdict, 'FAIL')
+    assert.deepEqual(report.engines, ['coding-swarm-minimal'])
+    assert.equal(report.timeoutSec, 120)
+    assert.deepEqual(
+      report.failures.map((f: Rec) => f.reason),
+      ['preflight_failed'],
+    )
+    assert.equal(existsSync(s.argvFile), false, 'no cell spends budget behind a red preflight')
+    assert.match(child.stdout, /RECALL_CANARY_FAIL/)
+  })
+
+  it('the retired --playback-cassettes lane is rejected as a usage error (replay lives in warm-farm-cassette-replay)', () => {
+    const s = setup(['coding-swarm-minimal'], 'canary-playback', null)
+    const child = spawnSync(
+      process.execPath,
+      [CANARY, '--host', 'local', '--engine', 'minimal', '--playback-cassettes', s.cassettes],
+      {
+        encoding: 'utf8',
+        timeout: 5000,
+        env: { ...process.env, HOME: s.home, KOVO_FOUNDRY_DIR: s.foundry },
+      },
+    )
+    assert.equal(child.status, rc.USAGE_EXIT_CODE)
+    assert.match(child.stderr, /unknown flag --playback-cassettes/)
+    assert.doesNotMatch(rc.USAGE, /playback/)
+  })
+
+  it('--engine minimal races (real babysitter -> stub race), collects and gates ONLY minimal', async () => {
     const s = setup(['coding-swarm-minimal'], 'canary-fast', null)
-    const { child, report } = runCli(s, 'canary-fast', ['--engine', 'minimal'])
-    assert.equal(child.status, 0, child.stderr + child.stdout)
+    const plan = rc.buildCanaryPlan(
+      rc.parseCanaryArgs([
+        '--host',
+        'local',
+        '--engine',
+        'minimal',
+        '--run-id',
+        'canary-fast',
+        '--record-cassettes',
+        s.cassettes,
+        '--foundry-dir',
+        s.foundry,
+      ]),
+      { HOME: s.home },
+    )
+    const saved = {
+      HOME: process.env.HOME,
+      PATH: process.env.PATH,
+      STUB: process.env.STUB_RACE_ARGV,
+    }
+    Object.assign(process.env, {
+      HOME: s.home,
+      PATH: `${s.bin}:${process.env.PATH}`,
+      STUB_RACE_ARGV: s.argvFile,
+    })
+    let report: Rec
+    try {
+      // Only the external provider pool is replaced; race / readRace / collect / listCassettes are production deps.
+      report = await rc.runCanary(plan, {
+        ...rc.defaultCanaryDeps(),
+        preflight: async () => ({
+          code: 0,
+          stdout: '{"schema":"kovo.preflight-provider-canary/v1","pass":true}',
+        }),
+      })
+    } finally {
+      for (const [k, v] of [
+        ['HOME', saved.HOME],
+        ['PATH', saved.PATH],
+        ['STUB_RACE_ARGV', saved.STUB],
+      ] as const)
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+    }
+    assert.equal(
+      existsSync(s.dispatchMarker),
+      false,
+      'a green canary never wakes the LLM babysitter',
+    )
     const argv: string[] = JSON.parse(readFileSync(s.argvFile, 'utf8'))
     const at = (f: string) => argv[argv.indexOf(f) + 1]
     assert.equal(at('--engines'), 'coding-swarm-minimal')
     assert.equal(at('--targets'), 'formbricks,formbricks-clean')
     assert.deepEqual([at('--clones'), at('--cell-timeout-sec')], ['1', '120'])
-    assert.equal(at('--playback-cassettes'), s.cassettes)
-    assert.equal(argv.includes('--record-cassettes'), false)
+    assert.equal(at('--record-cassettes'), s.cassettes)
+    assert.equal(argv.includes('--playback-cassettes'), false)
     assert.equal(report.verdict, 'PASS')
     assert.deepEqual(report.engines, ['coding-swarm-minimal'])
     assert.deepEqual(
@@ -1003,12 +1082,8 @@ describe('recall-canary real process: --engine fast canary + target manifest hea
       [['coding-swarm-minimal', 1, 0, 2, 2]],
     )
     assert.deepEqual(report.failures, [])
-    assert.deepEqual(report.providerPreflight, { skipped: 'cassette_playback' })
-    assert.ok(report.warnings.includes('preflight_skipped_cassette_playback'))
+    assert.equal(report.providerPreflight.verdict, 'PASS')
     assert.equal(report.targetManifest, null)
-    assert.match(child.stdout, /^\| coding-swarm-minimal \|.*\| PASS \|$/m)
-    assert.doesNotMatch(child.stdout, /high-coord|accelerated|^Target:/m)
-    assert.match(child.stdout, /RECALL_CANARY_PASS/)
   })
 
   it('a KOVO_FOUNDRY_DIR target manifest is printed as the header and embedded in canary.json', () => {
@@ -1017,7 +1092,8 @@ describe('recall-canary real process: --engine fast canary + target manifest hea
       notes: 'cross-org\nIDOR',
     })
     const { child, report } = runCli(s, 'canary-manifest', ['--engines', 'minimal'])
-    assert.equal(child.status, 0, child.stderr + child.stdout)
+    // The header is printed (and embedded) before the preflight, so it survives the temp HOME's red preflight.
+    assert.equal(child.status, 1, child.stderr + child.stdout)
     const lines = child.stdout.split('\n')
     assert.equal(
       lines[0],
@@ -1101,6 +1177,12 @@ describe('loadTargetManifest / --engine parsing', () => {
       () => collect.loadTargetManifest({ target: '../x', foundryDir: tmp() }),
       collect.TargetManifestError,
     )
+    // No second foundry resolver: the caller's resolveFoundryDir is the only source of the checkout.
+    assert.throws(
+      () => collect.loadTargetManifest({ target: 'formbricks' }),
+      /foundryDir is required/,
+    )
+    assert.equal('defaultManifestFoundryDir' in collect, false)
   })
 
   it('--engine resolves aliases, excludes --engines, and is the only flag that defaults to 120s', () => {
@@ -1116,7 +1198,7 @@ describe('loadTargetManifest / --engine parsing', () => {
     )
     for (const argv of [
       ['--engine', 'minimal', '--engines', 'accelerated'],
-      ['--playback-cassettes', '/c', '--record-cassettes', '/r'],
+      ['--playback-cassettes', '/c'],
     ])
       assert.throws(() => rc.parseCanaryArgs(argv), rc.CanaryUsageError, argv.join(' '))
     const rec = rc.parseCanaryArgs([

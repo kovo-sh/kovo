@@ -20,9 +20,8 @@ import {
   readFileSync,
   rmSync,
 } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { fileURLToPath } from 'node:url'
 
 /** Kernel prove tools dispatched directly (not through bash `kovo-run --prove`). */
 export const PROVE_TOOL_NAMES = Object.freeze(['run_proof_script', 'prove', 'prove_kernel'])
@@ -340,12 +339,6 @@ const TARGET_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/
 
 export class TargetManifestError extends Error {}
 
-/** Default foundry checkout for the manifest: `KOVO_FOUNDRY_DIR`, else the repo's sibling `../foundry`. */
-export const defaultManifestFoundryDir = (env = process.env) =>
-  env.KOVO_FOUNDRY_DIR
-    ? resolve(env.KOVO_FOUNDRY_DIR)
-    : resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'foundry')
-
 export const targetManifestPath = (foundryDir, target) =>
   join(foundryDir, 'scripts', 'oss-dogfood', 'targets', `${target}.manifest.json`)
 
@@ -400,18 +393,14 @@ function validateTargetManifest(raw, where) {
  * bugSource: 'upstream-cve' | 'planted', surfaceProtocols: string[], notes? }`. Returns null when neither a manifest
  * nor a `kovo.target.*` label exists (ad-hoc targets); a present but malformed one throws `TargetManifestError`.
  */
-export function loadTargetManifest({
-  target,
-  foundryDir,
-  containerLabels,
-  env = process.env,
-} = {}) {
+export function loadTargetManifest({ target, foundryDir, containerLabels } = {}) {
   if (!TARGET_NAME_RE.test(String(target ?? '')))
     throw new TargetManifestError(`invalid target name '${target}'`)
-  const file = targetManifestPath(
-    foundryDir ? resolve(foundryDir) : defaultManifestFoundryDir(env),
-    target,
-  )
+  // The caller owns foundry resolution (recall-canary's resolveFoundryDir) so the manifest and the race read the
+  // same checkout; there is deliberately no second default here.
+  if (typeof foundryDir !== 'string' || foundryDir === '')
+    throw new TargetManifestError('foundryDir is required (resolve it with resolveFoundryDir)')
+  const file = targetManifestPath(resolve(foundryDir), target)
   let fromFile = null
   if (existsSync(file)) {
     try {
