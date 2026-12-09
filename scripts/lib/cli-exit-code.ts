@@ -31,9 +31,17 @@ type ExitCodeFindingRow = {
  * `projectRunFindings`, so unverified leads (needs_review / pending / inconclusive / dismissed, or
  * `confirmed` rows whose verification class is not runtime-confirmed) can never fail CI.
  */
-export function projectCliFindings(findings: ReadonlyArray<ExitCodeFindingRow>, approvedOrigins?: readonly string[]) {
+export function projectCliFindings(
+  findings: ReadonlyArray<ExitCodeFindingRow>,
+  approvedOrigins?: readonly string[],
+) {
   return projectRunFindings(
-    findings.map((f, i) => ({ ...f, id: f.id ?? `cli-row-${i}`, origin: f.origin ?? '', severity: String(f.severity) })),
+    findings.map((f, i) => ({
+      ...f,
+      id: f.id ?? `cli-row-${i}`,
+      origin: f.origin ?? '',
+      severity: String(f.severity),
+    })),
     approvedOrigins ? { approvedOrigins } : {},
   )
 }
@@ -45,29 +53,52 @@ export function determineExitCode(
   approvedOrigins?: readonly string[],
 ): 0 | 1 | 2 {
   const view = projectCliFindings(findings, approvedOrigins)
-  return exitCodeForReportable(view.reportable.map(item => item.effectiveSeverity), failOn, runStatus)
+  return exitCodeForReportable(
+    view.reportable.map(item => item.effectiveSeverity),
+    failOn,
+    runStatus,
+  )
 }
 
 /** Reportable (confirmed + static advisory, never suppressed/superseded/out-of-scope) results of an emitted SARIF log. */
-export function sarifReportableFindings(log: SarifLog): Array<{ id: string; severity: string; runtimeConfirmed: boolean }> {
-  return log.runs.flatMap(run => (run.results ?? []).flatMap(result => {
-    const kovo = result.properties?.kovo
-    const section = kovo?.tierSection
-    if (result.suppressions?.length || (section !== 'confirmed' && section !== 'static_advisory')) return []
-    const severity = String(kovo?.effectiveSeverity ?? 'medium')
-    return [{ id: String(kovo?.findingId ?? ''), severity, runtimeConfirmed: section === 'confirmed' }]
-  }))
+export function sarifReportableFindings(
+  log: SarifLog,
+): Array<{ id: string; severity: string; runtimeConfirmed: boolean }> {
+  return log.runs.flatMap(run =>
+    (run.results ?? []).flatMap(result => {
+      const kovo = result.properties?.kovo
+      const section = kovo?.tierSection
+      if (result.suppressions?.length || (section !== 'confirmed' && section !== 'static_advisory'))
+        return []
+      const severity = String(kovo?.effectiveSeverity ?? 'medium')
+      return [
+        { id: String(kovo?.findingId ?? ''), severity, runtimeConfirmed: section === 'confirmed' },
+      ]
+    }),
+  )
 }
 
 /**
  * BH1-02: CI exit code from the SARIF log the scan emits, so the exit code and `summary.json` can
  * never disagree with SARIF (operator triage, superseded rows, scope/goalRevision, severityOverride).
  */
-export function determineExitCodeFromSarif(log: SarifLog, failOn: FailOnSeverity, runStatus?: string): 0 | 1 | 2 {
-  return exitCodeForReportable(sarifReportableFindings(log).map(f => f.severity), failOn, runStatus)
+export function determineExitCodeFromSarif(
+  log: SarifLog,
+  failOn: FailOnSeverity,
+  runStatus?: string,
+): 0 | 1 | 2 {
+  return exitCodeForReportable(
+    sarifReportableFindings(log).map(f => f.severity),
+    failOn,
+    runStatus,
+  )
 }
 
-function exitCodeForReportable(severities: readonly string[], failOn: FailOnSeverity, runStatus?: string): 0 | 1 | 2 {
+function exitCodeForReportable(
+  severities: readonly string[],
+  failOn: FailOnSeverity,
+  runStatus?: string,
+): 0 | 1 | 2 {
   const threshold = SEVERITY_ORDER[failOn] ?? SEVERITY_ORDER.high
   if (severities.some(sev => (SEVERITY_ORDER[sev] ?? 0) >= threshold)) return 2
   // Per SPEC-v3 §4.7A: exit 0 ONLY on complete runs; incomplete/stopped/paused/budget_paused/failed runs exit 1.

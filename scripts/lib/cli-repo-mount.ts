@@ -1,9 +1,21 @@
 /** `--repo` read-only mount staging + `--diff-base` scope (split from `scripts/cli.ts`; re-exported there). */
 import { execFileSync } from 'node:child_process'
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs'
+import {
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+} from 'node:fs'
 import { basename, join } from 'node:path'
 
-export function computeGitDiffScope(repoPath: string, diffBase: string): { diffBase: string; changedFiles: string[] } {
+export function computeGitDiffScope(
+  repoPath: string,
+  diffBase: string,
+): { diffBase: string; changedFiles: string[] } {
   if (!/^[a-zA-Z0-9._/@^~-]+$/.test(diffBase) || diffBase.startsWith('-')) {
     throw new Error(`Invalid --diff-base git ref: "${diffBase}"`)
   }
@@ -57,7 +69,10 @@ export const CLI_LOCAL_REPO_OWNER = 'local'
 
 /** Sanitize a source directory basename into a `listMountedRepos()`-safe segment (`[a-zA-Z0-9._-]{1,128}`, no dot prefix). */
 export function cliLocalRepoName(repoPath: string): string {
-  const name = basename(repoPath).replace(/[^a-zA-Z0-9._-]/g, '_').replace(/^\.+/, '').slice(0, 120)
+  const name = basename(repoPath)
+    .replace(/[^a-zA-Z0-9._-]/g, '_')
+    .replace(/^\.+/, '')
+    .slice(0, 120)
   return name || 'repo'
 }
 
@@ -65,7 +80,10 @@ export function cliLocalRepoName(repoPath: string): string {
  * Stage each `--repo <dir>` as a read-only copy at `<destReposDir>/local/<safeName>` (two levels deep, matching
  * the `<owner>/<repo>` layout `listMountedRepos()` / `resolveV9RepoDir()` read). Returns `local/<safeName>` per repo.
  */
-export function mountLocalReposReadOnlyCopy(repos: readonly string[], destReposDir: string): string[] {
+export function mountLocalReposReadOnlyCopy(
+  repos: readonly string[],
+  destReposDir: string,
+): string[] {
   const ownerDir = join(destReposDir, CLI_LOCAL_REPO_OWNER)
   mkdirSync(ownerDir, { recursive: true, mode: 0o700 })
   const mountedNames: string[] = []
@@ -86,7 +104,8 @@ export function mountLocalReposReadOnlyCopy(repos: readonly string[], destReposD
       verbatimSymlinks: false,
       filter: src => {
         const base = basename(src)
-        if (base === '.git' || base === 'node_modules' || /^\.env(?:\..+)?$/i.test(base)) return false
+        if (base === '.git' || base === 'node_modules' || /^\.env(?:\..+)?$/i.test(base))
+          return false
         return isNonSymlinkCopyEntry(src)
       },
     })

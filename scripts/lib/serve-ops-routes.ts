@@ -11,7 +11,12 @@ import {
 import type { QaAnomalyKind } from '../../src/server/qa-anomalies.ts'
 import { TenantIsolationError } from '../../src/server/store.ts'
 import {
-  isBodyTooLargeError, parseOptionalTenantId, readBoundedJsonBody, reject, sendJson, type ServeRouteContext,
+  isBodyTooLargeError,
+  parseOptionalTenantId,
+  readBoundedJsonBody,
+  reject,
+  sendJson,
+  type ServeRouteContext,
 } from './serve-http-guards.ts'
 
 const validQaAnomalyKinds: ReadonlySet<string> = new Set(qaAnomalyKinds)
@@ -24,7 +29,12 @@ export async function handleKillSwitchRequest(ctx: ServeRouteContext): Promise<v
     if (!tenantCheck.ok) return sendJson(res, 400, { error: tenantCheck.error })
     const state = killSwitch.status(tenantCheck.value)
     if (method === 'HEAD') {
-      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }).end()
+      res
+        .writeHead(200, {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+        })
+        .end()
       return
     }
     return sendJson(res, 200, state)
@@ -36,7 +46,9 @@ export async function handleKillSwitchRequest(ctx: ServeRouteContext): Promise<v
     body = await readBoundedJsonBody(req)
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Invalid JSON body.'
-    return sendJson(res, isBodyTooLargeError(err) || msg.includes('too large') ? 413 : 400, { error: msg })
+    return sendJson(res, isBodyTooLargeError(err) || msg.includes('too large') ? 413 : 400, {
+      error: msg,
+    })
   }
   const action = typeof body.action === 'string' ? body.action.toLowerCase() : 'trip'
   if (action !== 'trip' && action !== 'reset') {
@@ -45,16 +57,22 @@ export async function handleKillSwitchRequest(ctx: ServeRouteContext): Promise<v
   const tenantCheck = parseOptionalTenantId(body.tenantId)
   if (!tenantCheck.ok) return sendJson(res, 400, { error: tenantCheck.error })
   const tenantId = tenantCheck.value
-  const state = action === 'trip'
-    ? killSwitch.trip({
-        reason: typeof body.reason === 'string' && body.reason.trim()
-          ? body.reason.trim()
-          : 'Operator triggered emergency kill switch via HTTP API.',
-        trippedBy: 'operator:http',
-        tenantId,
-        now: now(),
-      })
-    : killSwitch.reset({ resetBy: 'operator:http', ...(tenantId ? { tenantId } : {}), now: now() })
+  const state =
+    action === 'trip'
+      ? killSwitch.trip({
+          reason:
+            typeof body.reason === 'string' && body.reason.trim()
+              ? body.reason.trim()
+              : 'Operator triggered emergency kill switch via HTTP API.',
+          trippedBy: 'operator:http',
+          tenantId,
+          now: now(),
+        })
+      : killSwitch.reset({
+          resetBy: 'operator:http',
+          ...(tenantId ? { tenantId } : {}),
+          now: now(),
+        })
   if (storeHandle) {
     try {
       storeHandle.appendTenantAuditLog({
@@ -63,7 +81,11 @@ export async function handleKillSwitchRequest(ctx: ServeRouteContext): Promise<v
         action: action === 'trip' ? 'ops.kill_switch.tripped' : 'ops.kill_switch.reset',
         resourceKind: 'kill_switch',
         outcome: action === 'trip' ? 'tripped' : 'allowed',
-        detail: { reason: state.reason, generation: state.generation, scope: tenantId ? 'tenant' : 'global' },
+        detail: {
+          reason: state.reason,
+          generation: state.generation,
+          scope: tenantId ? 'tenant' : 'global',
+        },
         now: now(),
       })
     } catch {
@@ -81,11 +103,12 @@ export function handleReceiptExportRequest(ctx: ServeRouteContext, runId: string
     return sendJson(res, 503, { error: 'Store is not attached to this local server.' })
   }
   const zdrParam = path.searchParams.get('zdr')
-  const zdr = zdrParam === '1' || zdrParam === 'true'
-    ? true
-    : zdrParam === '0' || zdrParam === 'false'
-      ? false
-      : undefined
+  const zdr =
+    zdrParam === '1' || zdrParam === 'true'
+      ? true
+      : zdrParam === '0' || zdrParam === 'false'
+        ? false
+        : undefined
   const tenantCheck = parseOptionalTenantId(path.searchParams.get('tenantId'))
   if (!tenantCheck.ok) return sendJson(res, 400, { error: tenantCheck.error })
   const tenantId = tenantCheck.value ?? undefined
@@ -155,7 +178,12 @@ export function handleQaAnomaliesRequest(ctx: ServeRouteContext): void {
       sinceTs = Number(rawSinceTs)
     }
     if (method === 'HEAD') {
-      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }).end()
+      res
+        .writeHead(200, {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+        })
+        .end()
       return
     }
     const anomalies = listQaAnomalies({

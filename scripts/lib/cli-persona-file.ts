@@ -54,17 +54,25 @@ export function loadPersonaFile(
   if (raw.startsWith('{')) {
     const parsed = JSON.parse(raw) as Record<string, unknown>
     const secret = typeof parsed.secret === 'string' ? parsed.secret.trim() : ''
-    if (!secret) throw new Error(`Persona JSON file "${filePath}" missing non-empty "secret" field.`)
-    const authKind = (parsed.authKind === 'cookie' || parsed.authKind === 'bearer' || parsed.authKind === 'header')
-      ? parsed.authKind
-      : 'bearer'
-    const rawAllowlist = Array.isArray(parsed.originAllowlist) && parsed.originAllowlist.length > 0
-      ? parsed.originAllowlist.map(o => validateOriginForCli(String(o), localLab))
-      : [...defaultOrigins]
+    if (!secret)
+      throw new Error(`Persona JSON file "${filePath}" missing non-empty "secret" field.`)
+    const authKind =
+      parsed.authKind === 'cookie' || parsed.authKind === 'bearer' || parsed.authKind === 'header'
+        ? parsed.authKind
+        : 'bearer'
+    const rawAllowlist =
+      Array.isArray(parsed.originAllowlist) && parsed.originAllowlist.length > 0
+        ? parsed.originAllowlist.map(o => validateOriginForCli(String(o), localLab))
+        : [...defaultOrigins]
     if (!rawAllowlist.length) {
-      throw new Error(`Persona "${handle}" requires at least one allowed origin (--origin or originAllowlist).`)
+      throw new Error(
+        `Persona "${handle}" requires at least one allowed origin (--origin or originAllowlist).`,
+      )
     }
-    const tenantRef = typeof parsed.tenantRef === 'string' && parsed.tenantRef.trim() ? parsed.tenantRef.trim() : null
+    const tenantRef =
+      typeof parsed.tenantRef === 'string' && parsed.tenantRef.trim()
+        ? parsed.tenantRef.trim()
+        : null
     const privilege = typeof parsed.privilege === 'string' ? normalizeRole(parsed.privilege) : null
     const headerName = typeof parsed.headerName === 'string' ? parsed.headerName : undefined
     let headers: Record<string, string>
@@ -75,7 +83,10 @@ export function loadPersonaFile(
     }
     return {
       handle,
-      roleLabel: typeof parsed.roleLabel === 'string' && parsed.roleLabel.trim() ? parsed.roleLabel.trim() : handle,
+      roleLabel:
+        typeof parsed.roleLabel === 'string' && parsed.roleLabel.trim()
+          ? parsed.roleLabel.trim()
+          : handle,
       tenantRef,
       privilege,
       authKind,
@@ -83,7 +94,9 @@ export function loadPersonaFile(
       ...(Object.keys(headers).length > 0 ? { headers } : {}),
       originAllowlist: rawAllowlist,
       secret,
-      canaryMarkers: Array.isArray(parsed.canaryMarkers) ? parsed.canaryMarkers.map(String).slice(0, 16) : [],
+      canaryMarkers: Array.isArray(parsed.canaryMarkers)
+        ? parsed.canaryMarkers.map(String).slice(0, 16)
+        : [],
     }
   }
 

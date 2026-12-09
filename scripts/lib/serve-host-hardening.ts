@@ -23,7 +23,9 @@ const RECOMMENDED_HARDENING_FLAGS =
 export function assertObjectPrototypeIntegrity(): void {
   const pollutedKeys = Object.keys(Object.prototype)
   if (pollutedKeys.length > 0) {
-    throw new Error(`Object.prototype integrity check failed: unexpected own enumerable properties [${pollutedKeys.join(', ')}]`)
+    throw new Error(
+      `Object.prototype integrity check failed: unexpected own enumerable properties [${pollutedKeys.join(', ')}]`,
+    )
   }
 }
 
@@ -50,12 +52,13 @@ export function hardenHostProcess(options?: {
   // Under --disable-proto=delete, Node removes `Object.prototype.__proto__` cleanly so `__proto__`
   // reads return undefined and property assignment cannot mutate Object.prototype, while
   // playwright-core/lib/utilsBundle.js:591 (`builder.__proto__ = proto`) does not crash.
-  const disableProtoDelete = Object.getOwnPropertyDescriptor(Object.prototype, '__proto__') === undefined
+  const disableProtoDelete =
+    Object.getOwnPropertyDescriptor(Object.prototype, '__proto__') === undefined
 
   const nodeOptionsTokens = (process.env.NODE_OPTIONS ?? '').trim().split(/\s+/).filter(Boolean)
   const linearFlagPresent =
-    process.execArgv.includes('--enable-experimental-regexp-engine-on-excessive-backtracks')
-    || nodeOptionsTokens.includes('--enable-experimental-regexp-engine-on-excessive-backtracks')
+    process.execArgv.includes('--enable-experimental-regexp-engine-on-excessive-backtracks') ||
+    nodeOptionsTokens.includes('--enable-experimental-regexp-engine-on-excessive-backtracks')
 
   let regexpSelfCheckMs: number | null = null
   let linearRegexpFallback = false
@@ -70,7 +73,9 @@ export function hardenHostProcess(options?: {
   const warnings: string[] = []
   let linearFailureMessage: string | null = null
   if (!disableProtoDelete) {
-    warnings.push(`Node started without --disable-proto=delete (recommended: node ${RECOMMENDED_HARDENING_FLAGS} scripts/serve.ts)`)
+    warnings.push(
+      `Node started without --disable-proto=delete (recommended: node ${RECOMMENDED_HARDENING_FLAGS} scripts/serve.ts)`,
+    )
   }
   if (!linearRegexpFallback) {
     linearFailureMessage = linearFlagPresent
@@ -83,8 +88,9 @@ export function hardenHostProcess(options?: {
   const allowUnhardenedForTest = process.env.KOVO_ALLOW_UNHARDENED_NODE_FOR_TEST === '1'
   // R3-H-11 backstop: linear-regexp fallback is mandatory at startup unless an explicit test opt-out
   // (`KOVO_ALLOW_UNHARDENED_NODE_FOR_TEST=1`) or `requireFlags: false` / `requireLinearRegexp: false` is set.
-  const requireLinearRegexp = options?.requireLinearRegexp
-    ?? (requireFlags ? true : (options?.requireFlags === false ? false : !allowUnhardenedForTest))
+  const requireLinearRegexp =
+    options?.requireLinearRegexp ??
+    (requireFlags ? true : options?.requireFlags === false ? false : !allowUnhardenedForTest)
 
   if (requireFlags && warnings.length > 0) {
     throw new Error(`Host process hardening check failed: ${warnings.join(' | ')}`)

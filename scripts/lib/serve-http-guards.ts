@@ -24,23 +24,44 @@ export interface ServeRouteContext {
 
 function isHttpsForwardedRequest(req: IncomingMessage): boolean {
   const rawProto = req.headers['x-forwarded-proto']
-  const firstProto = (Array.isArray(rawProto) ? rawProto[0] : rawProto ?? '').split(',')[0]?.trim().toLowerCase()
+  const firstProto = (Array.isArray(rawProto) ? rawProto[0] : (rawProto ?? ''))
+    .split(',')[0]
+    ?.trim()
+    .toLowerCase()
   if (firstProto === 'https') return true
   const rawScheme = req.headers['x-forwarded-scheme']
-  const firstScheme = (Array.isArray(rawScheme) ? rawScheme[0] : rawScheme ?? '').split(',')[0]?.trim().toLowerCase()
+  const firstScheme = (Array.isArray(rawScheme) ? rawScheme[0] : (rawScheme ?? ''))
+    .split(',')[0]
+    ?.trim()
+    .toLowerCase()
   if (firstScheme === 'https') return true
   const rawForwarded = req.headers.forwarded
-  const firstForwarded = (Array.isArray(rawForwarded) ? rawForwarded[0] : rawForwarded ?? '').split(',')[0] ?? ''
+  const firstForwarded =
+    (Array.isArray(rawForwarded) ? rawForwarded[0] : (rawForwarded ?? '')).split(',')[0] ?? ''
   return /(?:^|[;\s])proto\s*=\s*"?https"?(?:$|[;\s])/i.test(firstForwarded)
 }
 
 export function isTopLevelDocumentNavigation(req: IncomingMessage): boolean {
-  const mode = (Array.isArray(req.headers['sec-fetch-mode']) ? req.headers['sec-fetch-mode'][0] : req.headers['sec-fetch-mode'] ?? '').trim().toLowerCase()
-  const dest = (Array.isArray(req.headers['sec-fetch-dest']) ? req.headers['sec-fetch-dest'][0] : req.headers['sec-fetch-dest'] ?? '').trim().toLowerCase()
+  const mode = (
+    Array.isArray(req.headers['sec-fetch-mode'])
+      ? req.headers['sec-fetch-mode'][0]
+      : (req.headers['sec-fetch-mode'] ?? '')
+  )
+    .trim()
+    .toLowerCase()
+  const dest = (
+    Array.isArray(req.headers['sec-fetch-dest'])
+      ? req.headers['sec-fetch-dest'][0]
+      : (req.headers['sec-fetch-dest'] ?? '')
+  )
+    .trim()
+    .toLowerCase()
   return mode === 'navigate' && dest === 'document'
 }
 
-export function parseHttpsForwardedHost(req: IncomingMessage): { host: string; origin: string } | null {
+export function parseHttpsForwardedHost(
+  req: IncomingMessage,
+): { host: string; origin: string } | null {
   if (!isHttpsForwardedRequest(req)) return null
   const rawHost = (req.headers.host ?? '').trim().toLowerCase()
   if (!rawHost || !validHostHeaderRegex.test(rawHost)) return null
@@ -48,7 +69,12 @@ export function parseHttpsForwardedHost(req: IncomingMessage): { host: string; o
   if (!normalizedHost) return null
   try {
     const parsed = new URL(`https://${normalizedHost}`)
-    if (parsed.protocol !== 'https:' || parsed.host !== normalizedHost || isLoopbackOrigin(parsed.origin)) return null
+    if (
+      parsed.protocol !== 'https:' ||
+      parsed.host !== normalizedHost ||
+      isLoopbackOrigin(parsed.origin)
+    )
+      return null
     return { host: parsed.host, origin: parsed.origin }
   } catch {
     return null
@@ -65,7 +91,10 @@ export function isLoopbackOrigin(originUrl: string): boolean {
 }
 
 function escapeHtml(value: string): string {
-  return value.replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] ?? ch))
+  return value.replace(
+    /[&<>"']/g,
+    ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch] ?? ch,
+  )
 }
 
 function bootstrapNotice(options: { bootstrapActive?: boolean; hostHint?: string } = {}): string {
@@ -104,12 +133,19 @@ export function reject(res: ServerResponse, status: number, message: string) {
   res.writeHead(status, { 'content-type': 'text/plain; charset=utf-8' }).end(message)
 }
 
-export function sendJson(res: ServerResponse, status: number, body: unknown, extraHeaders: Record<string, string> = {}) {
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'cache-control': 'no-store',
-    ...extraHeaders,
-  }).end(JSON.stringify(body))
+export function sendJson(
+  res: ServerResponse,
+  status: number,
+  body: unknown,
+  extraHeaders: Record<string, string> = {},
+) {
+  res
+    .writeHead(status, {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      ...extraHeaders,
+    })
+    .end(JSON.stringify(body))
 }
 
 const TENANT_ID_RE = /^[A-Za-z0-9_.:-]{1,128}$/
@@ -149,7 +185,9 @@ export function isAllowedSecFetchSite(
   return normalized === 'same-origin' || normalized === 'none'
 }
 
-export function parseOptionalTenantId(raw: unknown): { ok: true; value: string | null } | { ok: false; error: string } {
+export function parseOptionalTenantId(
+  raw: unknown,
+): { ok: true; value: string | null } | { ok: false; error: string } {
   if (raw === undefined || raw === null) return { ok: true, value: null }
   if (typeof raw !== 'string') return { ok: false, error: 'tenantId must be a string.' }
   const trimmed = raw.trim()
@@ -162,16 +200,19 @@ export function parseOptionalTenantId(raw: unknown): { ok: true; value: string |
 
 export function shouldReturnJsonAuthError(pathname: string): boolean {
   return (
-    pathname.startsWith('/_kovo/auth/')
-    || pathname.startsWith('/_kovo/auth-capture')
-    || pathname.startsWith('/_kovo/qa/')
-    || pathname.startsWith('/api/')
-    || pathname.startsWith('/_serverFn/')
-    || receiptExportPathRegex.test(pathname)
+    pathname.startsWith('/_kovo/auth/') ||
+    pathname.startsWith('/_kovo/auth-capture') ||
+    pathname.startsWith('/_kovo/qa/') ||
+    pathname.startsWith('/api/') ||
+    pathname.startsWith('/_serverFn/') ||
+    receiptExportPathRegex.test(pathname)
   )
 }
 
-export async function readBoundedJsonBody(req: IncomingMessage, limitBytes = maxOpsBody): Promise<Record<string, unknown>> {
+export async function readBoundedJsonBody(
+  req: IncomingMessage,
+  limitBytes = maxOpsBody,
+): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = []
   let total = 0
   try {
@@ -197,7 +238,10 @@ export async function readBoundedJsonBody(req: IncomingMessage, limitBytes = max
   return parsed as Record<string, unknown>
 }
 
-export function rejectSession(res: ServerResponse, options?: { bootstrapActive?: boolean; hostHint?: string }) {
+export function rejectSession(
+  res: ServerResponse,
+  options?: { bootstrapActive?: boolean; hostHint?: string },
+) {
   res.writeHead(401, { 'content-type': 'text/html; charset=utf-8' }).end(bootstrapNotice(options))
 }
 
@@ -209,12 +253,22 @@ export const mime: Record<string, string> = {
   png: 'image/png',
 }
 
-export function allowedOrigins(port: number, publicOrigin?: string, hostPort?: number): Map<string, string> {
+export function allowedOrigins(
+  port: number,
+  publicOrigin?: string,
+  hostPort?: number,
+): Map<string, string> {
   const origins = new Map([
     [`127.0.0.1:${port}`, `http://127.0.0.1:${port}`],
     [`localhost:${port}`, `http://localhost:${port}`],
   ])
-  if (hostPort !== undefined && Number.isInteger(hostPort) && hostPort >= 1 && hostPort <= 65535 && hostPort !== port) {
+  if (
+    hostPort !== undefined &&
+    Number.isInteger(hostPort) &&
+    hostPort >= 1 &&
+    hostPort <= 65535 &&
+    hostPort !== port
+  ) {
     origins.set(`127.0.0.1:${hostPort}`, `http://127.0.0.1:${hostPort}`)
     origins.set(`localhost:${hostPort}`, `http://localhost:${hostPort}`)
   }
@@ -251,4 +305,3 @@ export function parseOptionalPort(rawPort: string | undefined): number | undefin
   }
   return parsed
 }
-

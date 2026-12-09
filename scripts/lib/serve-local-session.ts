@@ -1,6 +1,14 @@
 /** Local-session / bootstrap / pinned-origin persistence + authorization checks (split from `scripts/serve.ts`). */
 import { randomBytes, timingSafeEqual } from 'node:crypto'
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 
 export const bootstrapParam = 'bootstrap'
@@ -22,7 +30,8 @@ export function readOrCreateSessionToken(directory: string): string {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
   }
-  if ((statSync(file).mode & 0o077) !== 0) throw new Error('The local session file must have owner-only permissions.')
+  if ((statSync(file).mode & 0o077) !== 0)
+    throw new Error('The local session file must have owner-only permissions.')
   const value = readFileSync(file, 'utf8')
   if (!/^[a-f0-9]{64}$/.test(value)) throw new Error('Invalid local session file.')
   return value
@@ -40,7 +49,8 @@ export function rotateSessionToken(directory: string): string {
   writeFileSync(tmp, next, { flag: 'wx', mode: 0o600 })
   try {
     chmodSync(tmp, 0o600)
-    if ((statSync(tmp).mode & 0o077) !== 0) throw new Error('The local session file must have owner-only permissions.')
+    if ((statSync(tmp).mode & 0o077) !== 0)
+      throw new Error('The local session file must have owner-only permissions.')
     renameSync(tmp, file)
   } catch (error) {
     rmSync(tmp, { force: true })
@@ -60,7 +70,8 @@ export function readOrCreateBootstrapSecret(directory: string): string {
   const file = join(directory, 'bootstrap')
   writeFileSync(file, secret, { mode: 0o600 })
   chmodSync(file, 0o600)
-  if ((statSync(file).mode & 0o077) !== 0) throw new Error('The bootstrap file must have owner-only permissions.')
+  if ((statSync(file).mode & 0o077) !== 0)
+    throw new Error('The bootstrap file must have owner-only permissions.')
   return secret
 }
 
@@ -68,7 +79,6 @@ export function consumeBootstrapSecret(directory: string): void {
   rmSync(join(directory, 'bootstrap'), { force: true })
   rmSync(join(directory, 'bootstrap-url'), { force: true })
 }
-
 
 const pinnedOriginFilename = 'pinned-origin'
 
@@ -102,7 +112,8 @@ export function writePinnedOrigin(directory: string, origin: string): void {
   writeFileSync(tmp, `${parsed.origin}\n`, { flag: 'wx', mode: 0o600 })
   try {
     chmodSync(tmp, 0o600)
-    if ((statSync(tmp).mode & 0o077) !== 0) throw new Error('The pinned origin file must have owner-only permissions.')
+    if ((statSync(tmp).mode & 0o077) !== 0)
+      throw new Error('The pinned origin file must have owner-only permissions.')
     renameSync(tmp, file)
   } catch (error) {
     rmSync(tmp, { force: true })
@@ -138,16 +149,26 @@ export function formatBootstrapBanner(options: {
 
 export function isSessionAuthorized(cookieHeader: string | undefined, token: string): boolean {
   const cookies = cookieHeader?.split(';').map(cookie => cookie.trim()) ?? []
-  const value = cookies.find(cookie => cookie.startsWith('kovo_local='))?.slice('kovo_local='.length)
-  return Boolean(value && value.length === token.length && /^[0-9a-f]+$/.test(value)
-    && constantTimeEquals(value, token))
+  const value = cookies
+    .find(cookie => cookie.startsWith('kovo_local='))
+    ?.slice('kovo_local='.length)
+  return Boolean(
+    value &&
+    value.length === token.length &&
+    /^[0-9a-f]+$/.test(value) &&
+    constantTimeEquals(value, token),
+  )
 }
 
-export function isBootstrapAuthorized(candidate: string | null | undefined, secret: string): boolean {
-  return Boolean(candidate && /^[a-f0-9]{64}$/.test(candidate) && constantTimeEquals(candidate, secret))
+export function isBootstrapAuthorized(
+  candidate: string | null | undefined,
+  secret: string,
+): boolean {
+  return Boolean(
+    candidate && /^[a-f0-9]{64}$/.test(candidate) && constantTimeEquals(candidate, secret),
+  )
 }
 
 export function sessionCookie(token: string, origin: string): string {
   return `kovo_local=${token}; Path=/; HttpOnly; SameSite=Strict${origin.startsWith('https:') ? '; Secure' : ''}`
 }
-

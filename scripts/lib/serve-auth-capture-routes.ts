@@ -1,10 +1,21 @@
 /** Option 4: interactive browser login capture endpoints `/_kovo/auth-capture/*` (split from `scripts/serve.ts`). */
 import { assetOriginForEnvironment, isLocalLabEnvEnabled } from '../../src/domain.ts'
-import { updateBrowserSessionPersonaMeta, wwwSiblingOrigin } from '../../src/server/boundary/auth/browser-session-auth.ts'
-import type { CaptureKeyInput, CaptureMouseInput } from '../../src/server/boundary/auth/browser-session-auth.ts'
+import {
+  updateBrowserSessionPersonaMeta,
+  wwwSiblingOrigin,
+} from '../../src/server/boundary/auth/browser-session-auth.ts'
+import type {
+  CaptureKeyInput,
+  CaptureMouseInput,
+} from '../../src/server/boundary/auth/browser-session-auth.ts'
 import { isQaAnomaliesEnabled, recordQaAnomaly } from '../../src/server/qa-anomalies.ts'
 import { store } from '../../src/server/store.ts'
-import { readBoundedJsonBody, reject, sendJson, type ServeRouteContext } from './serve-http-guards.ts'
+import {
+  readBoundedJsonBody,
+  reject,
+  sendJson,
+  type ServeRouteContext,
+} from './serve-http-guards.ts'
 
 /** `POST /_kovo/auth-capture/start`. */
 export async function handleAuthCaptureStartRequest(ctx: ServeRouteContext): Promise<void> {
@@ -41,7 +52,9 @@ export async function handleAuthCaptureStartRequest(ctx: ServeRouteContext): Pro
         ...(detail.assets ?? []).filter(a => !a.thirdParty).map(a => a.origin),
       )
     } catch (err) {
-      return sendJson(res, 404, { error: err instanceof Error ? err.message : 'Project not found.' })
+      return sendJson(res, 404, {
+        error: err instanceof Error ? err.message : 'Project not found.',
+      })
     }
   } else if (body.allowLocalLab === true && isLocalLabEnvEnabled()) {
     allowLocalLab = true
@@ -51,7 +64,9 @@ export async function handleAuthCaptureStartRequest(ctx: ServeRouteContext): Pro
   const parsedTarget = originPolicy.safeParse(targetOrigin)
   if (!parsedTarget.success) {
     return sendJson(res, 400, {
-      error: parsedTarget.error.issues[0]?.message ?? `targetOrigin is not allowed for this ${projectEnv} project.`,
+      error:
+        parsedTarget.error.issues[0]?.message ??
+        `targetOrigin is not allowed for this ${projectEnv} project.`,
     })
   }
   const mergedAllowed = new Set<string>([parsedTarget.data])
@@ -64,7 +79,9 @@ export async function handleAuthCaptureStartRequest(ctx: ServeRouteContext): Pro
     const parsedCandidate = originPolicy.safeParse(candidate)
     if (!parsedCandidate.success) {
       return sendJson(res, 400, {
-        error: parsedCandidate.error.issues[0]?.message ?? `allowedOrigins entry "${candidate}" is not allowed for this ${projectEnv} project.`,
+        error:
+          parsedCandidate.error.issues[0]?.message ??
+          `allowedOrigins entry "${candidate}" is not allowed for this ${projectEnv} project.`,
       })
     }
     mergedAllowed.add(parsedCandidate.data)
@@ -86,7 +103,8 @@ export async function handleAuthCaptureStartRequest(ctx: ServeRouteContext): Pro
     }
   }
   const allowedOrigins = [...mergedAllowed].slice(0, 64)
-  const ttlMs = typeof body.ttlMs === 'number' && Number.isFinite(body.ttlMs) ? body.ttlMs : undefined
+  const ttlMs =
+    typeof body.ttlMs === 'number' && Number.isFinite(body.ttlMs) ? body.ttlMs : undefined
   try {
     const capture = await captureManager.startCapture({
       projectId,
@@ -142,21 +160,24 @@ export async function handleAuthCapturePersonaConfigRequest(ctx: ServeRouteConte
   if (!projectId || !personaId) {
     return sendJson(res, 400, { error: 'projectId and personaId are required.' })
   }
-  const verifyOrigin = body.verifyOrigin === null
-    ? null
-    : typeof body.verifyOrigin === 'string'
-      ? body.verifyOrigin.trim()
-      : undefined
-  const verifyPath = body.verifyPath === null
-    ? null
-    : typeof body.verifyPath === 'string'
-      ? body.verifyPath.trim()
-      : undefined
-  const idpOrigins = body.idpOrigins === null
-    ? null
-    : Array.isArray(body.idpOrigins)
-      ? body.idpOrigins.filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
-      : undefined
+  const verifyOrigin =
+    body.verifyOrigin === null
+      ? null
+      : typeof body.verifyOrigin === 'string'
+        ? body.verifyOrigin.trim()
+        : undefined
+  const verifyPath =
+    body.verifyPath === null
+      ? null
+      : typeof body.verifyPath === 'string'
+        ? body.verifyPath.trim()
+        : undefined
+  const idpOrigins =
+    body.idpOrigins === null
+      ? null
+      : Array.isArray(body.idpOrigins)
+        ? body.idpOrigins.filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+        : undefined
   try {
     const db = storeHandle ?? store()
     updateBrowserSessionPersonaMeta(db, {
@@ -174,7 +195,11 @@ export async function handleAuthCapturePersonaConfigRequest(ctx: ServeRouteConte
 }
 
 /** `/_kovo/auth-capture/:captureId/(stream|input|complete|cancel)`. */
-export async function handleAuthCaptureActionRequest(ctx: ServeRouteContext, captureId: string, action: string): Promise<void> {
+export async function handleAuthCaptureActionRequest(
+  ctx: ServeRouteContext,
+  captureId: string,
+  action: string,
+): Promise<void> {
   const { req, res, path, method, origin, captureManager } = ctx
   if (action === 'stream') {
     if (method !== 'GET') return reject(res, 405, 'Method not allowed.')
@@ -182,8 +207,10 @@ export async function handleAuthCaptureActionRequest(ctx: ServeRouteContext, cap
     if (!capture) {
       return sendJson(res, 404, { error: 'Capture session not found or expired.' })
     }
-    const pollMode = path.searchParams.get('mode') === 'poll' ||
-      (req.headers.accept?.includes('application/json') && !req.headers.accept?.includes('text/event-stream'))
+    const pollMode =
+      path.searchParams.get('mode') === 'poll' ||
+      (req.headers.accept?.includes('application/json') &&
+        !req.headers.accept?.includes('text/event-stream'))
     if (pollMode) {
       return sendJson(res, 200, {
         captureId: capture.id,
@@ -232,8 +259,7 @@ export async function handleAuthCaptureActionRequest(ctx: ServeRouteContext, cap
           })
         }
         sendEvent('nav_error', { message: ev.message, ...(ev.url ? { url: ev.url } : {}) })
-      }
-      else if (ev.type === 'status') {
+      } else if (ev.type === 'status') {
         sendEvent('status', { state: ev.state, ...(ev.reason ? { reason: ev.reason } : {}) })
         if (ev.state !== 'active' && !res.writableEnded) res.end()
       }
@@ -255,7 +281,13 @@ export async function handleAuthCaptureActionRequest(ctx: ServeRouteContext, cap
   if (action === 'cancel') {
     req.resume()
     const canceled = await captureManager.cancel(captureId)
-    return sendJson(res, canceled ? 200 : 404, canceled ? { ok: true, canceled: true } : { error: 'Capture session not found or already closed.' })
+    return sendJson(
+      res,
+      canceled ? 200 : 404,
+      canceled
+        ? { ok: true, canceled: true }
+        : { error: 'Capture session not found or already closed.' },
+    )
   }
 
   if (action === 'complete') {
@@ -276,7 +308,9 @@ export async function handleAuthCaptureActionRequest(ctx: ServeRouteContext, cap
       })
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unable to complete capture.'
-      return sendJson(res, /not found|already closed|expired/i.test(message) ? 404 : 400, { error: message })
+      return sendJson(res, /not found|already closed|expired/i.test(message) ? 404 : 400, {
+        error: message,
+      })
     }
   }
 
@@ -297,14 +331,22 @@ export async function handleAuthCaptureActionRequest(ctx: ServeRouteContext, cap
     try {
       if (kind === 'mouse') {
         const type = body.type
-        if (type !== 'mousePressed' && type !== 'mouseReleased' && type !== 'mouseMoved' && type !== 'mouseWheel') {
+        if (
+          type !== 'mousePressed' &&
+          type !== 'mouseReleased' &&
+          type !== 'mouseMoved' &&
+          type !== 'mouseWheel'
+        ) {
           return sendJson(res, 400, { error: 'Invalid mouse event type.' })
         }
         const input: CaptureMouseInput = {
           type,
           x: typeof body.x === 'number' ? body.x : 0,
           y: typeof body.y === 'number' ? body.y : 0,
-          ...(body.button === 'none' || body.button === 'left' || body.button === 'middle' || body.button === 'right'
+          ...(body.button === 'none' ||
+          body.button === 'left' ||
+          body.button === 'middle' ||
+          body.button === 'right'
             ? { button: body.button }
             : {}),
           ...(typeof body.clickCount === 'number' ? { clickCount: body.clickCount } : {}),
@@ -325,7 +367,9 @@ export async function handleAuthCaptureActionRequest(ctx: ServeRouteContext, cap
           ...(typeof body.key === 'string' ? { key: body.key } : {}),
           ...(typeof body.code === 'string' ? { code: body.code } : {}),
           ...(typeof body.text === 'string' ? { text: body.text } : {}),
-          ...(typeof body.windowsVirtualKeyCode === 'number' ? { windowsVirtualKeyCode: body.windowsVirtualKeyCode } : {}),
+          ...(typeof body.windowsVirtualKeyCode === 'number'
+            ? { windowsVirtualKeyCode: body.windowsVirtualKeyCode }
+            : {}),
           ...(typeof body.modifiers === 'number' ? { modifiers: body.modifiers } : {}),
         }
         await capture.dispatchKey(input)
@@ -339,7 +383,9 @@ export async function handleAuthCaptureActionRequest(ctx: ServeRouteContext, cap
       }
       return sendJson(res, 400, { error: 'input kind must be "mouse", "key", or "navigate".' })
     } catch (err) {
-      return sendJson(res, 400, { error: err instanceof Error ? err.message : 'Input dispatch failed.' })
+      return sendJson(res, 400, {
+        error: err instanceof Error ? err.message : 'Input dispatch failed.',
+      })
     }
   }
   // Unreachable for the regex-bounded actions; mirrors the `/_kovo/auth-capture` 404 fallthrough.

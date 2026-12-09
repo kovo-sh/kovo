@@ -5,7 +5,10 @@ import type { CapabilityTier } from '../../src/domain.ts'
 import { assertLocalLabAllowed } from '../../src/server/lab-runner.ts'
 import type { CodeAuditorBackendConfig } from '../../src/server/engine/code-auditor-backend.ts'
 import {
-  AUDITOR_BACKEND_HELP, isAuditorBackendFlag, resolveAuditorBackendFlags, type AuditorBackendFlags,
+  AUDITOR_BACKEND_HELP,
+  isAuditorBackendFlag,
+  resolveAuditorBackendFlags,
+  type AuditorBackendFlags,
 } from './cli-auditor-backend-args.ts'
 
 export type FailOnSeverity = 'critical' | 'high' | 'medium' | 'low'
@@ -312,8 +315,13 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
 
   const auditorBackend = resolveAuditorBackendFlags(auditorFlags, opts.noLlm)
   if (auditorBackend.kind !== 'default') opts.auditorBackend = auditorBackend
-  if (opts.knownAdvisoriesPath && !opts.advisoryOut) throw new Error('--known-advisories requires --advisory-out <dir>.')
-  if (opts.seedSurfaceOnly && !opts.seedSurfacePath) throw new Error('--seed-surface-only requires --seed-surface <json>.')
-  if (opts.seedSurfacePath && opts.noLlm) throw new Error('--seed-surface drives the agentic engine\'s Lead Market; it cannot be combined with --no-llm.')
+  if (opts.knownAdvisoriesPath && !opts.advisoryOut)
+    throw new Error('--known-advisories requires --advisory-out <dir>.')
+  if (opts.seedSurfaceOnly && !opts.seedSurfacePath)
+    throw new Error('--seed-surface-only requires --seed-surface <json>.')
+  if (opts.seedSurfacePath && opts.noLlm)
+    throw new Error(
+      "--seed-surface drives the agentic engine's Lead Market; it cannot be combined with --no-llm.",
+    )
   return opts
 }
