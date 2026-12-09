@@ -160,6 +160,8 @@ export interface ProviderRuntimePolicy {
 export interface ProviderOptionsForInput {
   runId?: string
   signal?: AbortSignal
+  /** Served prompt-cache prefix hint for aborted-attempt billing; see `ProviderOptions.estimatedCachedInputTokens`. */
+  estimatedCachedInputTokens?: number
   secrets?: SecretSource
   onUsage?: UsageCallback
   onTelemetry?: TelemetryCallback
@@ -581,6 +583,7 @@ export function providerOptionsFor(
 
   return {
     ...(overrides.signal ? { signal: overrides.signal } : {}),
+    ...(overrides.estimatedCachedInputTokens !== undefined ? { estimatedCachedInputTokens: overrides.estimatedCachedInputTokens } : {}),
     ...(overrides.record ? { record: overrides.record } : {}),
     ...(overrides.secrets ? { secrets: overrides.secrets } : {}),
     ...(overrides.maxCalls !== undefined ? { maxCalls: overrides.maxCalls } : {}),
