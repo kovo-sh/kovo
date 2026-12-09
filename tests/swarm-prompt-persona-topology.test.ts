@@ -34,7 +34,6 @@ function workerRuntime(origin: string, personas: readonly SwarmFloorPersona[]) {
     personas,
     kernel: {
       listOracles: () => ['cross_tenant_read'],
-      runProofScript: async () => ({ confirmed: false }) as never,
     },
     telemetry: {
       recordCounter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
