@@ -55,7 +55,9 @@ Worker tools (every spawned worker has them in its own workspace):
 export const COORDINATOR_WORKFLOW_LINE =
   'Research workflow: orient in 2-4 quick turns, then spawn initial workers immediately to fill idle slots across ' +
   'distinct surfaces and vulnerability classes rather than running 25+ solo bash calls while slots sit idle.\n' +
-  'Workers probe live via kovo-run and escalate to kovo-run --prove as soon as they spot a concrete boundary.'
+  'Workers probe live via kovo-run and escalate to kovo-run --prove as soon as they spot a concrete boundary.\n' +
+  "When a worker's facts show many sourceReads with liveProbes: 0, message_worker it to resolve live IDs and " +
+  'probe via kovo-run now.'
 
 /** Research workflow (b): a worker. */
 export const WORKER_WORKFLOW_LINE =

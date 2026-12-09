@@ -12,6 +12,7 @@ import {
   type ProveCanaryMint,
   selectOwnerReadbacks,
   selectSettlementProbe,
+  taintedCanaryReuseNote,
 } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
 import {
   mapProveWireBodyText,
@@ -661,5 +662,61 @@ describe('prove-tenant-choreography selectors', () => {
       'setup_rejected_non2xx',
       'a verbatim handle is never called mangled',
     )
+  })
+})
+
+describe('canary_provenance_tainted reuse note (facts only; verdict unchanged)', () => {
+  it('names every non-setup step that carried the minted canary (loopback, vulnerable app)', async () => {
+    const { prove } = await harness()
+    const out = await prove(`${SETUP}
+      await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: canary } });
+      await kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id, role: 'probe' });
+    `)
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'canary_provenance_tainted', JSON.stringify(out))
+    assert.match(
+      out.hint ?? '',
+      /canary_reused_across_steps: setup #1 \[victimSetup\] HTTP 201; also carried on #2 \[-\] HTTP 201 org_a — /,
+    )
+    assert.match(
+      out.hint ?? '',
+      /embed the minted canary in exactly one owner setup request; never reuse across setup steps/,
+    )
+    assert.doesNotMatch(out.hint ?? '', /#3 /, 'the settlement probe is never listed')
+  })
+
+  it('stays silent without a bound mint or without a second carrier', () => {
+    const base = {
+      seq: 1,
+      origin: 'http://o',
+      method: 'POST',
+      path: '/n',
+      pathAndQuery: '/n',
+      query: {},
+      rawRequestUrl: '/n',
+      rawRequestHeaders: {},
+      rawRequestBody: undefined,
+      requestHeaders: {},
+      requestBody: undefined,
+      requestJson: undefined,
+      status: 201,
+      responseHeaders: {},
+      responseBody: '',
+      responseJson: undefined,
+      actorPersona: 'org_a',
+      actorTenant: 'tenant-a',
+      actorRole: null,
+      credentialFingerprint: 'fp',
+    }
+    const setup: RecordedProveExchange = { ...base, exchangeId: 's', usedHandles: ['h'] }
+    const probe: RecordedProveExchange = { ...base, exchangeId: 'p', usedHandles: ['h'] }
+    const mint: ProveCanaryMint = {
+      handle: 'h',
+      kind: 'victimCanary',
+      plaintext: 'p',
+      mintedInExchangeId: 's',
+    }
+    assert.equal(taintedCanaryReuseNote([setup, probe], mint, probe), '')
+    assert.equal(taintedCanaryReuseNote([setup, probe], undefined, probe), '')
   })
 })

@@ -724,3 +724,29 @@ export function victimObjectBindingNote(
     : ''
   return `\nvictim_object_binding_facts: ${anchorFacts}${shadow}${publicNote}`
 }
+
+/**
+ * Facts for a `canary_provenance_tainted` rejection: every exchange whose request carried the bound victim mint
+ * besides the primary setup step (and the settlement probe, which the kernel's veto skips). Facts only; the kernel's
+ * rejection stands.
+ */
+export function taintedCanaryReuseNote(
+  exchanges: readonly RecordedProveExchange[],
+  mint: ProveCanaryMint | undefined,
+  probe: RecordedProveExchange,
+): string {
+  if (!mint) return ''
+  const carriers = exchanges.filter(
+    e =>
+      e.exchangeId !== mint.mintedInExchangeId &&
+      e !== probe &&
+      e.usedHandles.includes(mint.handle),
+  )
+  if (carriers.length === 0) return ''
+  const setup = exchanges.find(e => e.exchangeId === mint.mintedInExchangeId)
+  return (
+    `\ncanary_reused_across_steps: setup ${setup ? stepOf(exchanges, setup) : 'none'}; also carried on ` +
+    `${carriers.map(e => `${stepOf(exchanges, e)} ${e.actorPersona}`).join('; ')} — embed the minted canary in ` +
+    'exactly one owner setup request; never reuse across setup steps'
+  )
+}
