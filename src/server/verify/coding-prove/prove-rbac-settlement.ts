@@ -6,8 +6,8 @@
  *   - a host-recorded same-tenant denial witness (bound `roleWitnesses` ledger: A's request 2xx where B was denied) shows
  *     it and the declared roles do not order them the other way.
  * The probe is the `probe` slot (`role:` tag / `kovo.bind`), else the first same-tenant authenticated exchange some
- * configured persona outranks; the privileged control is the bound `privilegedControl` / `control` slot, else a
- * same-tenant exchange whose persona outranks the probe's. `--guard-anchor` (or the round's `kovo.bind({ guardAnchor })`)
+ * configured persona outranks; the privileged control is the bound `privilegedControl` slot, else `control`, else the
+ * latest earlier same-tenant 2xx call of the probe's own operation + path whose persona outranks the probe's. `--guard-anchor` (or the round's `kovo.bind({ guardAnchor })`)
  * binds a host-verified source guard premise per round; with neither and no live-ledger premise, a mounted source repo
  * auto-resolves the probe operation's verified route guard (same AST verification: a resolved deny-exit body only). The
  * untouched kernel judges premise, control and probe.
@@ -44,7 +44,11 @@ import { assertNever } from '../../run-status.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { tryParseJson } from './prove-sandbox-api.ts'
 import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
-import { missingProbeTagHint, selectSettlementProbe } from './prove-tenant-choreography.ts'
+import {
+  missingProbeTagHint,
+  proveOperationKeyOf,
+  selectSettlementProbe,
+} from './prove-tenant-choreography.ts'
 import { machineCode } from './prove-terminal-evidence.ts'
 
 /** Configured persona metadata the privilege order reads (ids, tenants, declared roles; never credentials). */
@@ -271,6 +275,35 @@ export function missingPremiseHint(
   return `${reason} ${facts}.${denied}${readProbe || shape}${noWitness}`
 }
 
+/**
+ * The privileged control: the bound `privilegedControl` slot (it always wins over a `control` tag, wherever either
+ * sits), else the `control` slot, else the LATEST earlier same-tenant 2xx call of the probe's own protocol operation
+ * and path by a persona that outranks the probe's — never an outranking persona's unrelated setup call.
+ */
+export function selectPrivilegedControl<E extends RecordedProveExchange>(
+  exchanges: readonly E[],
+  probe: E,
+  outranks: (persona: string, than: string, tenant: string | null) => boolean,
+): E | undefined {
+  const operation = proveOperationKeyOf(probe)
+  return (
+    exchanges.find(e => e.roleTag === 'privilegedControl') ??
+    exchanges.find(e => e.roleTag === 'control') ??
+    exchanges.findLast(
+      e =>
+        e.actorPersona !== 'anonymous' &&
+        e.actorTenant === probe.actorTenant &&
+        e.exchangeId !== probe.exchangeId &&
+        e.seq < probe.seq &&
+        e.status >= 200 &&
+        e.status < 300 &&
+        e.path === probe.path &&
+        proveOperationKeyOf(e) === operation &&
+        outranks(e.actorPersona, probe.actorPersona, probe.actorTenant),
+    )
+  )
+}
+
 /** A bound ledger's host-recorded witnesses; null when no live ledger backs this host (never a silent `[]` ledger). */
 function ledgerWitnessesOf(
   port: ProveRoleWitnessPort,
@@ -327,15 +360,7 @@ export async function settleProveIntraTenantRbac(
   await deps.ensureAnonControl(probe)
 
   const tenant = probe.actorTenant
-  const privControl =
-    exchanges.find(e => e.roleTag === 'privilegedControl' || e.roleTag === 'control') ??
-    exchanges.find(
-      e =>
-        e.actorPersona !== 'anonymous' &&
-        e.actorTenant === tenant &&
-        e.exchangeId !== probe.exchangeId &&
-        order.outranks(e.actorPersona, probe.actorPersona, tenant),
-    )
+  const privControl = selectPrivilegedControl(exchanges, probe, order.outranks)
   const beforeRead = exchanges.find(e => e.roleTag === 'beforeRead')
   const afterRead = exchanges.find(e => e.roleTag === 'afterRead')
   const anonExchanges = exchanges.filter(e => e.actorPersona === 'anonymous')

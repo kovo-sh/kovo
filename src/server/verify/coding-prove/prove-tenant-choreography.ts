@@ -19,7 +19,6 @@
  */
 import type { AuthenticatedPersona } from '../../core/ports/surface-types.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
-import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import type { ProveCanaryFormat } from './prove-mint-formats.ts'
 import type { HostCanaryMintRecord } from '../../kernel/index.ts'
 import {
@@ -34,7 +33,17 @@ import { toAuthenticatedPersona } from './persona-aliases.ts'
 import { jsonRootKeys } from './prove-explicit-bindings.ts'
 import { ambiguousProbeTagOf, type AmbiguousProbeTag } from './prove-probe-tag.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { findHandleSpans, tryParseJson } from './prove-sandbox-api.ts'
+import {
+  decodedRequestOf,
+  ineligibleTargetedIdNote,
+  isAuthenticatedActor,
+  isHttp2xx,
+  isTenantAttributedActor,
+  requestTargetsOf,
+  secondaryFkModeNote,
+  stepOf,
+} from './prove-request-targets.ts'
+import { findHandleSpans } from './prove-sandbox-api.ts'
 
 /** Role tags the host settlements consume for a non-probe slot: never listed as a probe-tag candidate. */
 const HOST_SLOT_ROLE_TAGS: ReadonlySet<string> = new Set([
@@ -47,17 +56,6 @@ const HOST_SLOT_ROLE_TAGS: ReadonlySet<string> = new Set([
   'baseline',
   'anon',
 ])
-
-/** The shared protocol decoder's view of a recorded exchange (`next-action` / GraphQL / tRPC / REST). */
-const decodedRequestOf = (ex: RecordedProveExchange) =>
-  decodeProtocolRequest({
-    origin: ex.origin,
-    method: ex.method,
-    path: ex.path,
-    query: ex.query,
-    headers: ex.requestHeaders,
-    body: ex.requestJson ?? ex.requestBody,
-  })
 
 /**
  * The canonical protocol operation identity of a recorded exchange (`POST /graphql#gql:query:<op>`,
@@ -87,21 +85,6 @@ export interface ProveCanaryMint {
   ownerTenant?: string
   mintedInExchangeId?: string
   mintedSeq?: number
-}
-
-type ActorView = Pick<
-  RecordedProveExchange,
-  'actorPersona' | 'actorTenant' | 'credentialFingerprint'
->
-
-/** True for a host-credentialed (authenticated) persona, whatever its tenant. */
-function isAuthenticatedActor(ex: ActorView): boolean {
-  return toAuthenticatedPersona(ex.actorPersona) !== null && ex.credentialFingerprint !== null
-}
-
-/** True for a host-credentialed persona with a named (non-public) configured tenant. */
-function isTenantAttributedActor(ex: ActorView): boolean {
-  return isAuthenticatedActor(ex) && isNamedTenant(ex.actorTenant)
 }
 
 /**
@@ -189,24 +172,56 @@ function bindMintToExchange(mint: ProveCanaryMint, ex: RecordedProveExchange): v
 export type BeforeReadBasis = 'tagged' | 'canary' | 'probe_path' | 'latest' | 'none'
 
 /**
- * Chronological owner readbacks, with matching paths preferred and no invented exchanges. An untagged write / delete
- * `beforeRead` first prefers the latest earlier owner 2xx readback whose response carries the bound victim canary (the
- * object's pre-mutation state, by host custody value), before the probe-path / latest-read fallbacks.
+ * The owner persona whose readbacks settle a round: the explicit `ownerPersona` (the bound mint / baseline owner),
+ * else the persona of the owner tenant's latest pre-probe 2xx `role: 'victimSetup'` exchange; `null` (tenant-wide)
+ * when neither exists. Attested host values only (persona id + credential + configured tenant).
+ */
+function readbackOwnerOf(
+  exchanges: readonly RecordedProveExchange[],
+  probe: RecordedProveExchange,
+  ownerTenant: string | null,
+  ownerPersona: AuthenticatedPersona | undefined,
+): string | null {
+  if (ownerPersona !== undefined) return ownerPersona
+  const setup = exchanges.findLast(
+    e =>
+      e.roleTag === 'victimSetup' &&
+      e.seq < probe.seq &&
+      isTenantAttributedActor(e) &&
+      e.actorTenant === ownerTenant &&
+      isHttp2xx(e.status),
+  )
+  return setup?.actorPersona ?? null
+}
+
+/**
+ * Chronological owner readbacks of ONE owner persona (a second persona of the same tenant never stands in, so the
+ * kernel never sees a `victim_anchor_persona_mismatch` the host introduced), with matching paths preferred and no
+ * invented exchanges. A tagged `beforeRead` is the LATEST tagged pre-probe read (the state right before the probe).
+ * An untagged write / delete `beforeRead` first prefers the latest earlier owner 2xx readback whose response carries
+ * the bound victim canary (the object's pre-mutation state, by host custody value), before the probe-path /
+ * latest-read fallbacks.
  */
 export function selectOwnerReadbacks<E extends RecordedProveExchange>(
   exchanges: readonly E[],
   probe: E,
   ownerTenant: string | null,
   victim: { readonly mode: TenancyHintMode; readonly canary: string | null },
+  ownerPersona?: AuthenticatedPersona,
 ): { beforeRead?: E; afterRead?: E; readonly beforeReadBasis: BeforeReadBasis } {
+  const owner = readbackOwnerOf(exchanges, probe, ownerTenant, ownerPersona)
   const ownerReads = exchanges.filter(
-    e => isTenantAttributedActor(e) && e.actorTenant === ownerTenant && isOwnerReadback(e),
+    e =>
+      isTenantAttributedActor(e) &&
+      e.actorTenant === ownerTenant &&
+      (owner === null || e.actorPersona === owner) &&
+      isOwnerReadback(e),
   )
   const before = ownerReads.filter(e => e.seq < probe.seq)
   const after = ownerReads.filter(e => e.seq > probe.seq)
   const canary = victim.mode === 'read' ? null : victim.canary
   const picks: readonly [Exclude<BeforeReadBasis, 'none'>, E | undefined][] = [
-    ['tagged', before.find(e => e.roleTag === 'beforeRead')],
+    ['tagged', before.findLast(e => e.roleTag === 'beforeRead')],
     [
       'canary',
       canary
@@ -297,35 +312,6 @@ export interface VictimBaselineBinding<E> {
   readonly ownerTenant: string
 }
 
-const pathSegmentsOf = (path: string): string[] =>
-  path.split('/').flatMap(s => {
-    try {
-      return [decodeURIComponent(s)]
-    } catch {
-      return [s]
-    }
-  })
-
-const isHttp2xx = (status: number): boolean => status >= 200 && status < 300
-
-function requestStringLeaves(ex: RecordedProveExchange): string[] {
-  const json = ex.requestJson ?? tryParseJson(ex.requestBody)
-  if (typeof json === 'string') return [json]
-  if (!json || typeof json !== 'object') return []
-  const leaves: string[] = []
-  const walk = walkJsonBfs(json, node => {
-    for (const value of Object.values(node)) if (typeof value === 'string') leaves.push(value)
-  })
-  return walk.exhausted ? [] : leaves
-}
-
-/** The values an exchange's request targets: path segments, query values, and JSON string leaves. */
-const requestTargetsOf = (ex: RecordedProveExchange): string[] => [
-  ...pathSegmentsOf(ex.path),
-  ...Object.values(ex.query),
-  ...requestStringLeaves(ex),
-]
-
 /**
  * A `kovo.adopt`-ed value (latest first) anchored on the exact recorded authenticated 2xx exchange it came from, when
  * the ONE `role: 'probe'`-tagged exchange is a later other-tenant authenticated request that targets it (path
@@ -340,14 +326,42 @@ export function adoptedVictimBinding<E extends RecordedProveExchange>(
   if (!probe || !isTenantAttributedActor(probe)) return null
   const targets = new Set(requestTargetsOf(probe))
   for (const a of [...adopted].reverse()) {
-    const anchor = exchanges.find(e => e.exchangeId === a.exchangeId && isTenantAttributedActor(e))
-    const ownerPersona = anchor ? toAuthenticatedPersona(anchor.actorPersona) : null
-    if (!anchor || ownerPersona === null || !isHttp2xx(anchor.status)) continue
-    if (probe.seq <= anchor.seq || norm(probe.actorTenant) === norm(anchor.actorTenant)) continue
-    if (targets.has(a.value))
-      return { canary: a.value, anchor, ownerPersona, ownerTenant: anchor.actorTenant! }
+    const source = exchanges.find(e => e.exchangeId === a.exchangeId && isTenantAttributedActor(e))
+    const ownerPersona = source ? toAuthenticatedPersona(source.actorPersona) : null
+    if (!source || ownerPersona === null || !isHttp2xx(source.status)) continue
+    if (probe.seq <= source.seq || norm(probe.actorTenant) === norm(source.actorTenant)) continue
+    if (!targets.has(a.value)) continue
+    const anchor = readAnchorOf(exchanges, source, probe, a.value)
+    return { canary: a.value, anchor, ownerPersona, ownerTenant: source.actorTenant! }
   }
   return null
+}
+
+/**
+ * The kernel's baseline anchor is a read: an id adopted from a write (create) response re-anchors on the same
+ * persona + credential's latest explicit `role: 'beforeRead'` 2xx read operation between that write and the probe
+ * whose response returns the id verbatim; a read source (or no such readback) anchors on the source itself.
+ */
+function readAnchorOf<E extends RecordedProveExchange>(
+  exchanges: readonly E[],
+  source: E,
+  probe: E,
+  value: string,
+): E {
+  if (decodedRequestOf(source).isReadOperation) return source
+  return (
+    exchanges.findLast(
+      e =>
+        e.roleTag === 'beforeRead' &&
+        e.seq > source.seq &&
+        e.seq < probe.seq &&
+        e.actorPersona === source.actorPersona &&
+        e.credentialFingerprint === source.credentialFingerprint &&
+        isHttp2xx(e.status) &&
+        decodedRequestOf(e).isReadOperation &&
+        e.responseBody.includes(value),
+    ) ?? source
+  )
 }
 
 /**
@@ -449,10 +463,6 @@ function carriesMangledHandle(ex: RecordedProveExchange): boolean {
   const texts = [ex.rawRequestUrl, ex.rawRequestBody ?? '', ...Object.values(ex.rawRequestHeaders)]
   return texts.some(t => countStem(t) > findHandleSpans(t).length)
 }
-
-/** `#n [role] HTTP status` of an exchange, numbered like the rejection `trace`. */
-const stepOf = (exchanges: readonly RecordedProveExchange[], ex: RecordedProveExchange): string =>
-  `#${exchanges.indexOf(ex) + 1} [${ex.roleTag ?? '-'}] HTTP ${ex.status}`
 
 /**
  * Factual `probe_already_denied` line when a `probe`-tagged exchange of the same round already answered 401 / 403:
@@ -615,47 +625,6 @@ function writeSeedPairLine(cs: readonly ProveCanaryMint[], xs: readonly Recorded
     : ''
 }
 
-/** Scalar values under id-classified keys (`baselineIdKeyKind`) of a response, numeric ones included. */
-function responseIdValues(json: unknown): string[] {
-  const out: string[] = []
-  if (!json || typeof json !== 'object') return out
-  walkJsonBfs(json, node => {
-    for (const [k, v] of Object.entries(node))
-      if ((typeof v === 'string' || typeof v === 'number') && baselineIdKeyKind(k) !== null)
-        out.push(String(v).trim())
-  })
-  return out
-}
-
-/**
- * Facts for an unbound victim: each id the `role: 'probe'`-tagged cross-tenant exchange targeted that another named
- * tenant's earlier authenticated 2xx response returned, but the kernel's baseline-id rule refuses (step + refusing
- * rule, e.g. `numeric_id_ineligible`), so even `kovo.adopt` could not bind it. Facts only; never a binding. Empty
- * when none.
- */
-function ineligibleTargetedIdNote(exchanges: readonly RecordedProveExchange[]): string {
-  const attributed = exchanges.filter(isTenantAttributedActor)
-  const lines = new Set<string>()
-  for (const probe of attributed.filter(e => e.roleTag === 'probe')) {
-    const targets = new Set(requestTargetsOf(probe))
-    for (const owner of attributed) {
-      if (owner.seq >= probe.seq || !isHttp2xx(owner.status)) continue
-      if (norm(owner.actorTenant) === norm(probe.actorTenant)) continue
-      for (const id of responseIdValues(owner.responseJson)) {
-        const why = targets.has(id) ? baselineIdIneligibility(id) : null
-        if (why === null) continue
-        lines.add(
-          `probe ${stepOf(exchanges, probe)} targeted id ${JSON.stringify(id)} returned by ` +
-            `${owner.actorPersona} (tenant ${owner.actorTenant}) on ${stepOf(exchanges, owner)}: ${why}`,
-        )
-      }
-    }
-  }
-  return lines.size > 0
-    ? `Unbindable victim ids (the baseline-id rule refuses them, kovo.adopt included): ${[...lines].join('; ')}. `
-    : ''
-}
-
 function setupStrictFormatAdvice(mode: TenancyHintMode): string {
   return mode === 'read'
     ? 'strict formats via kovo.mint("victimCanary", { format: "slug" | "email" | "uuid" })'
@@ -690,38 +659,6 @@ export function strayMutationCanaryNote(
     `\nmutation_canary_exchange_mismatch: the minted mutationCanary was sent on ${lines.join('; ')} — only the ` +
     "authenticated cross-tenant role: 'probe' write claims it; send it there (the owner afterRead then shows it)"
   )
-}
-
-/**
- * Write settlement bound no `mutationCanary`, yet the authenticated cross-tenant probe's JSON body carries an object
- * id that another named tenant's earlier authenticated 2xx response returned, and the probe path / query never
- * targets it: the write links another tenant's object by reference (foreign key) rather than mutating it, which the
- * `secondary_fk_write` mode settles. One factual hint line; the kernel's rejection stands.
- */
-function secondaryFkModeNote(
-  exchanges: readonly RecordedProveExchange[],
-  probe: RecordedProveExchange,
-): string {
-  if (!isTenantAttributedActor(probe)) return ''
-  const bodyLeaves = new Set(requestStringLeaves(probe))
-  const targeted = new Set([...pathSegmentsOf(probe.path), ...Object.values(probe.query)])
-  for (const owner of exchanges) {
-    if (owner.seq >= probe.seq || !isTenantAttributedActor(owner) || !isHttp2xx(owner.status))
-      continue
-    if (norm(owner.actorTenant) === norm(probe.actorTenant)) continue
-    const linked = extractBaselineObjectIds(owner.responseJson).some(
-      id => bodyLeaves.has(id) && !targeted.has(id),
-    )
-    if (!linked) continue
-    return (
-      `\nsecondary_fk_write_candidate: the probe ${stepOf(exchanges, probe)} body carries an object id that tenant ` +
-      `${owner.actorTenant}'s ${stepOf(exchanges, owner)} response returned, without a mutationCanary — if this write ` +
-      "links another tenant's object by reference, settle with --mode secondary_fk_write: kovo.adopt(res, " +
-      "'/id') (root-relative pointer, e.g. '/data/0/id') the id from that response and kovo.bind({ fkLeafPath }) " +
-      'the probe body leaf carrying it'
-    )
-  }
-  return ''
 }
 
 /**
@@ -788,68 +725,5 @@ export function taintedCanaryReuseNote(
   )
 }
 
-/** `key=value` id-classified scalars (`baselineIdKeyKind`) of the smallest response object holding `canary`. */
-function anchorObjectIdKeys(json: unknown, canary: string): string[] {
-  let holder: object | undefined
-  walkJsonBfs(json, node => {
-    if (Array.isArray(node)) return
-    if (Object.values(node).some(v => typeof v === 'string' && v.includes(canary))) holder = node
-    return holder !== undefined
-  })
-  const scope = holder ?? (isPlainObjectNode(json) ? json : undefined)
-  if (!scope) return []
-  return Object.entries(scope).flatMap(([k, v]) =>
-    (typeof v === 'string' || typeof v === 'number') && baselineIdKeyKind(k) !== null
-      ? [`${k}=${JSON.stringify(v)}`]
-      : [],
-  )
-}
-
-const isPlainObjectNode = (v: unknown): v is Record<string, unknown> =>
-  v !== null && typeof v === 'object' && !Array.isArray(v)
-
-/** Rejections the anchor facts serve, keyed to their host counter. */
-export const TENANCY_ANCHOR_DIAG_COUNTERS: ReadonlyMap<string, string> = new Map([
-  ['probe_target_object_mismatch', 'coding_prove.diag.target_mismatch'],
-  ['victim_anchor_unverified', 'coding_prove.diag.anchor_unverified'],
-])
-
-/**
- * Facts for a `probe_target_object_mismatch` / `victim_anchor_unverified` rejection: the anchor step (`anchor=#k`), the
- * bound object id (a baseline binding's own id, else the seed canary the kernel derives it from), the id-classified
- * keys of the anchor object holding the canary, the ids the probe targeted that any earlier authenticated 2xx
- * response returned, and the earlier owner 2xx steps whose response echoed the canary. Facts only; the kernel's
- * rejection stands.
- */
-export function tenancyAnchorFactsNote(
-  exchanges: readonly RecordedProveExchange[],
-  anchor: RecordedProveExchange | undefined,
-  probe: RecordedProveExchange,
-  canary: string,
-  boundObjectId: string | null,
-  code: string,
-): string {
-  const anchorStep = anchor
-    ? `anchor=${stepOf(exchanges, anchor)} ${anchor.actorPersona} (tenant ${anchor.actorTenant ?? 'none'})`
-    : 'anchor=none recorded'
-  const bound =
-    boundObjectId === null ? 'seed canary (kernel-derived object)' : JSON.stringify(boundObjectId)
-  const keys = anchor ? anchorObjectIdKeys(anchor.responseJson, canary) : []
-  const earlier = exchanges.filter(
-    e => e.seq < probe.seq && isAuthenticatedActor(e) && isHttp2xx(e.status),
-  )
-  const returnedIds = new Set(earlier.flatMap(e => responseIdValues(e.responseJson)))
-  if (boundObjectId !== null) returnedIds.add(boundObjectId)
-  const targeted = [...new Set(requestTargetsOf(probe))].filter(t => returnedIds.has(t))
-  const echoes = earlier.filter(
-    e =>
-      isTenantAttributedActor(e) &&
-      norm(e.actorTenant) === norm(anchor?.actorTenant ?? null) &&
-      e.responseBody.includes(canary),
-  )
-  return (
-    `\n${code}_facts: ${anchorStep} boundObjectId=${bound} anchorIdKeys=[${keys.join(', ')}] ` +
-    `probe ${stepOf(exchanges, probe)} targetedIds=[${targeted.map(t => JSON.stringify(t)).join(', ')}] ` +
-    `ownerCanaryEchoes=[${echoes.map(e => stepOf(exchanges, e)).join(', ')}]`
-  )
-}
+/** Targeted-id anchor facts live beside the request-target reads they compare (`prove-request-targets.ts`). */
+export { TENANCY_ANCHOR_DIAG_COUNTERS, tenancyAnchorFactsNote } from './prove-request-targets.ts'
