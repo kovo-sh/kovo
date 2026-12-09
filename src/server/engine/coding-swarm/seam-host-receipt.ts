@@ -4,7 +4,8 @@
  * traversal / archive slip) and `auth_state_machine` (account takeover) — have no `verify_finding` oracle: the prove
  * host's untouched confirmation kernel already confirmed BOTH isolated rounds over host-recorded fact-log exchanges,
  * so this projects that receipt onto the run's one persistence authority. It never adjudicates and never mints a
- * verdict; a receipt whose decisive target exchange is not in the run fact log fails closed (`null`).
+ * verdict: the prove host kernel's own `confirmed` is relayed verbatim, and a receipt the kernel did not confirm or whose
+ * decisive target exchange is not in the run fact log fails closed (`null`).
  */
 import { httpMethods, type HttpMethod } from '../../../domain.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
@@ -23,6 +24,8 @@ export interface HostConfirmedProofReceipt {
   readonly oracle: string
   /** The route's kernel vulnClass (`path_traversal`, `auth_bypass`): the persisted finding's class. */
   readonly vulnClass: string
+  /** The prove host kernel's own 2-round verdict, relayed verbatim (never minted here); `false` fails closed. */
+  readonly confirmed: boolean
   /** Kernel confirmation code of the confirming round. */
   readonly reasonCode: string
   /** Host exchange ids both confirming rounds cited (fact-log ids). */
@@ -53,6 +56,7 @@ function persistHostConfirmedReceipt(
   },
   r: HostConfirmedProofReceipt,
 ): ConfirmedFindingRef | null {
+  if (!r.confirmed) return null
   const secrets = [...deps.secrets]
   const recorded = deps.factLog.orderedExchanges(r.exchangeIds)
   const target =
@@ -77,7 +81,7 @@ function persistHostConfirmedReceipt(
     vulnClass: r.vulnClass,
     target: { origin, method, pathAndQuery },
     exchangeIds,
-    confirmed: true,
+    confirmed: r.confirmed,
     rule: `coding_prove:${r.oracle}`,
     reason,
     observed: r.reasonCode,

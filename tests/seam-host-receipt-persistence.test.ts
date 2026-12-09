@@ -213,3 +213,42 @@ test('classes verify_finding knows still re-settle through verifyFinding (one au
     [['tenancy_canary', ['r2-control', 'r2-probe']]],
   )
 })
+
+test('relays the prove host verdict: a non-confirmed receipt never reaches the sink', () => {
+  const factLog = createHostFactLog()
+  factLog.recordExchange({
+    exchangeId: 'r1-probe',
+    origin,
+    method: 'GET',
+    pathAndQuery: '/files?name=..%2f..%2fetc%2fpasswd',
+    status: 200,
+    actor: 'alice',
+  })
+  const confirms: ConfirmedOutcome[] = []
+  const persist = bindHostReceiptPersistence({
+    sink: {
+      confirm: outcome => {
+        confirms.push(outcome)
+        return { findingId: 'finding-1', created: true }
+      },
+      adoptPersisted: () => {},
+      confirmedPersisted: 0,
+    },
+    factLog,
+    secrets: [],
+  })
+  const receipt = {
+    oracle: 'file_boundary',
+    vulnClass: 'path_traversal',
+    reasonCode: 'kernel_confirmed',
+    exchangeIds: ['r1-probe'],
+    probeExchangeId: 'r1-probe',
+  }
+  assert.equal(persist({ ...receipt, confirmed: false }), null)
+  assert.equal(confirms.length, 0)
+  assert.deepEqual(persist({ ...receipt, confirmed: true }), {
+    findingId: 'finding-1',
+    created: true,
+  })
+  assert.equal(confirms[0]?.receipt.verification.confirmed, true)
+})

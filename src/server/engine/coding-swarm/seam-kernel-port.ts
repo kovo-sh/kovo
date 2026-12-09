@@ -424,6 +424,7 @@ export function createSeamKernelPort(
     const ref = persist({
       oracle: route.canonical,
       vulnClass: route.kernelVulnClass,
+      confirmed: outcome.confirmed,
       reasonCode: outcome.reasonCode ?? 'kernel_confirmed',
       exchangeIds: allRoundExchangeIds(outcome),
       probeExchangeId,
