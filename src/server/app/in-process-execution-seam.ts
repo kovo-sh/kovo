@@ -15,8 +15,9 @@
  * `ScopedBrowser` is grant-bound by the shared `bindLiveSeamBrowser` (it backs both `rt.browser` and the prove host's
  * `kovo.browser`). `seam.browser_bound` / `seam.in_process.repo_*` report what was bound.
  *
- * `dispose()` drains the run session + graph scope and removes the cell's repo mount (idempotent); every per-cell
- * counter lives on the returned handle.
+ * A `local-lab` cell leases the canary broker's loopback OOB listener (started here when no caller has started it);
+ * `dispose()` drains the run session + graph scope, removes the cell's repo mount and releases that listener lease
+ * (idempotent); every per-cell counter lives on the returned handle.
  */
 import { randomUUID } from 'node:crypto'
 import { constants as fsConstants, cpSync, mkdirSync, rmSync } from 'node:fs'
@@ -346,6 +347,72 @@ function cellProfilePool(storage: Store, profileFilter: string | undefined) {
   return pool
 }
 
+type CanaryListenerHost = InProcessServices['canaryBroker']
+
+/** Seam-started listeners, per broker: the cells holding it + its start; an in-flight stop is awaited by acquirers. */
+const ownedCanaryListeners = new WeakMap<
+  CanaryListenerHost,
+  { holders: number; readonly ready: Promise<unknown> }
+>()
+const stoppingCanaryListeners = new WeakMap<CanaryListenerHost, Promise<void>>()
+
+/**
+ * `local-lab` cells need a reachable OOB collector (else `mintCanary` falls back to a synthetic, unreachable URL):
+ * start the broker's loopback listener when nobody has, refcounted across concurrent cells sharing the broker. The
+ * returned release stops it once the last seam-started holder releases; a caller-started listener is never stopped.
+ */
+async function leaseLocalLabCanaryListener(
+  broker: CanaryListenerHost,
+  environment: InProcessExecutionSeamOptions['environment'],
+  bump: (name: string) => void,
+): Promise<() => Promise<void>> {
+  switch (environment) {
+    case 'public':
+      return async () => {}
+    case 'local-lab':
+      break
+    default:
+      return assertNever(environment, 'InProcessExecutionSeamOptions.environment')
+  }
+  await stoppingCanaryListeners.get(broker)
+  let entry = ownedCanaryListeners.get(broker)
+  if (!entry) {
+    if (broker.listenerInfo().running) {
+      bump('seam.in_process.canary_listener_external')
+      return async () => {}
+    }
+    entry = { holders: 0, ready: broker.startListener({ host: '127.0.0.1', port: 0 }) }
+    ownedCanaryListeners.set(broker, entry)
+  }
+  const held = entry
+  held.holders += 1
+  const release = async (): Promise<void> => {
+    held.holders -= 1
+    if (held.holders > 0 || ownedCanaryListeners.get(broker) !== held) return
+    ownedCanaryListeners.delete(broker)
+    const stopping = broker.stopListener()
+    stoppingCanaryListeners.set(broker, stopping)
+    try {
+      await stopping
+    } finally {
+      if (stoppingCanaryListeners.get(broker) === stopping) stoppingCanaryListeners.delete(broker)
+    }
+  }
+  try {
+    await held.ready
+  } catch (err) {
+    await release()
+    throw err
+  }
+  bump('seam.in_process.canary_listener_owned')
+  let released = false
+  return async () => {
+    if (released) return
+    released = true
+    await release()
+  }
+}
+
 /** Build one engine cell's real execution seam over a freshly approved in-process run. */
 export async function createInProcessExecutionSeam(
   opts: InProcessExecutionSeamOptions,
@@ -366,12 +433,19 @@ export async function createInProcessExecutionSeam(
     reauth,
     pool: services.personaAuth.sessions,
   })
-  const releaseCell = (): void => {
+  let releaseCanaryListener = async (): Promise<void> => {}
+  const releaseCell = async (): Promise<void> => {
     unbindCustody()
     removeRepoMount()
+    await releaseCanaryListener()
   }
   let graph: ReturnType<typeof composeRun>
   try {
+    releaseCanaryListener = await leaseLocalLabCanaryListener(
+      services.canaryBroker,
+      opts.environment,
+      bump,
+    )
     graph = composeRun(
       {
         storage,
@@ -385,7 +459,7 @@ export async function createInProcessExecutionSeam(
       run,
     )
   } catch (err) {
-    releaseCell()
+    await releaseCell()
     throw err
   }
   const source = createLlmTurnSource()
