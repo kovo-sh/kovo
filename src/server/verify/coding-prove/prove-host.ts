@@ -31,11 +31,9 @@ import {
 } from '../inline/non-authz-dispatch.ts'
 import type { ComputeExprVulnClass } from '../../kernel/oracles/compute-expr.ts'
 import type { QueryDiffVulnClass } from '../../kernel/oracles/query-differential.ts'
-import { booleanPairCarrierRejection } from './boolean-carrier-guard.ts'
 import {
   booleanPairBaseValueRejection,
   mintHostBooleanPair,
-  verifyBooleanArmBaseParity,
   type BooleanPairStyle,
   type HostMintedBooleanPair,
 } from '../../kernel/support/boolean-pair.ts'
@@ -66,7 +64,7 @@ import {
   PROVE_DIALECTS_SCHEMA,
   type ProveDialectEntry,
   type ProveDialectsCatalog,
-  type ProveMintKind,
+  type ProveMintKind as CatalogProveMintKind,
 } from './prove-dialects-catalog.ts'
 import { RouteFamilyRwLock, routeFamilyKeyOf } from './route-family-lock.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
@@ -129,6 +127,7 @@ import {
   frameProveHttpResponse,
   KOVO_DEFER_USAGE,
   kovoMintUsage,
+  normalizeBooleanOperandsMintOpts,
   normalizeProveByteHttpCall,
   normalizeProveHttpCall,
   parseStructuredProveResponse,
@@ -138,9 +137,16 @@ import {
   substituteUrlHandles,
   recordProveNote,
   tryParseJson,
+  type BooleanOperandFormat,
   type ProveHttpRequest,
   type ProveScriptNote,
 } from './prove-sandbox-api.ts'
+import {
+  mintBooleanOperands,
+  resolveQueryDifferentialArms,
+  swapHandleMap,
+  type BooleanOperandsMintRecord,
+} from './prove-byte-parity.ts'
 import { buildProveResponseHelpers } from './prove-response-helpers.ts'
 import {
   canaryMintFormatOf,
@@ -180,9 +186,15 @@ import {
 export const DEFAULT_PROVE_ROUND_TIMEOUT_MS = 30_000
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 
+export type ProveMintKind = CatalogProveMintKind | 'booleanOperands'
+const PROVE_HOST_MINT_KINDS: ReadonlySet<string> = new Set([
+  ...ALLOWED_MINT_KINDS,
+  'booleanOperands',
+])
+
 export { RouteFamilyRwLock, routeFamilyKeyOf }
 export { DEFAULT_PROVE_DIALECTS_CATALOG, parseProveDialectsCatalog, PROVE_DIALECTS_SCHEMA }
-export type { CodingProveRejection, ProveDialectEntry, ProveDialectsCatalog, ProveMintKind }
+export type { CodingProveRejection, ProveDialectEntry, ProveDialectsCatalog }
 
 export interface CodingProvePersonaInfo {
   readonly id: string
@@ -234,7 +246,15 @@ export interface CodingProveHostOptions {
 
 interface MintEntry {
   readonly handle: string
-  readonly kind: ProveMintKind | 'mathBenign' | 'booleanBase' | 'booleanTrue' | 'booleanFalse'
+  readonly kind:
+    | ProveMintKind
+    | 'mathBenign'
+    | 'booleanBase'
+    | 'booleanTrue'
+    | 'booleanFalse'
+    | 'booleanOperandA'
+    | 'booleanOperandEqual'
+    | 'booleanOperandUnequal'
   readonly plaintext: string
 }
 
@@ -270,6 +290,7 @@ interface RoundState {
   readonly canaries: ProveCanaryMint[]
   readonly mathChallenges: MathMintRecord[]
   readonly booleanPairs: BooleanMintRecord[]
+  readonly booleanOperands: BooleanOperandsMintRecord[]
   readonly exchanges: RecordedRoundExchange[]
   readonly deferred: Array<() => unknown>
   readonly traversals: ExternalStaticTraversalWitness[]
@@ -721,6 +742,31 @@ export class CodingProveHost {
       challenge,
     }
     state.booleanPairs.push(rec)
+    return rec
+  }
+
+  private mintBooleanOperandsRecord(
+    state: RoundState,
+    usedPlaintexts: Set<string>,
+    format: BooleanOperandFormat,
+  ): BooleanOperandsMintRecord {
+    const rec = mintBooleanOperands(usedPlaintexts, format, () => this.mintHandle())
+    state.mints.set(rec.aHandle, {
+      handle: rec.aHandle,
+      kind: 'booleanOperandA',
+      plaintext: rec.aValue,
+    })
+    state.mints.set(rec.bEqualHandle, {
+      handle: rec.bEqualHandle,
+      kind: 'booleanOperandEqual',
+      plaintext: rec.bEqualValue,
+    })
+    state.mints.set(rec.bUnequalHandle, {
+      handle: rec.bUnequalHandle,
+      kind: 'booleanOperandUnequal',
+      plaintext: rec.bUnequalValue,
+    })
+    state.booleanOperands.push(rec)
     return rec
   }
 
@@ -1299,113 +1345,68 @@ export class CodingProveHost {
           ? input.oracle
           : 'sqli_boolean'
 
-    const usedPairs = state.booleanPairs
-      .map(bp => ({
-        bp,
-        baseEx: state.exchanges.find(e => e.usedHandles.includes(bp.baseHandle)),
-        trueEx: state.exchanges.find(e => e.usedHandles.includes(bp.trueHandle)),
-        falseEx: state.exchanges.find(e => e.usedHandles.includes(bp.falseHandle)),
-      }))
-      .filter(
-        (
-          row,
-        ): row is {
-          bp: BooleanMintRecord
-          baseEx: RecordedRoundExchange | undefined
-          trueEx: RecordedRoundExchange
-          falseEx: RecordedRoundExchange
-        } => row.trueEx !== undefined && row.falseEx !== undefined,
-      )
-
-    if (usedPairs.length === 0) {
+    const resolved = resolveQueryDifferentialArms(
+      state.booleanPairs,
+      state.booleanOperands,
+      state.exchanges,
+      this.targetOrigin,
+      this.onCounter,
+    )
+    if (!resolved.ok) {
       return {
         confirmed: false,
-        pathTemplate,
-        failedStage: 'missing_host_boolean_pair',
-        reasonCode: 'missing_host_boolean_pair',
-        hint: 'Mint a boolean predicate pair via kovo.mint("booleanPair", { baseValue, style }) and send base, trueArm, and falseArm.',
+        pathTemplate: resolved.path ? normalizePathTemplate(resolved.path) : pathTemplate,
+        failedStage: resolved.failedStage,
+        reasonCode: resolved.reasonCode,
+        hint: resolved.hint,
       }
     }
-
-    for (const { bp, baseEx, trueEx } of usedPairs) {
-      const { baseValue, style } = bp.pair
-      const dslSlot =
-        (baseEx && booleanPairCarrierRejection(baseEx, bp.baseHandle, baseValue, style)) ||
-        booleanPairCarrierRejection(trueEx, bp.trueHandle, baseValue, style)
-      if (dslSlot) {
-        return {
-          confirmed: false,
-          pathTemplate: normalizePathTemplate(trueEx.path),
-          failedStage: dslSlot,
-          reasonCode: dslSlot,
-          hint:
-            'The request arg carrying the boolean pair is a query-DSL expression the endpoint evaluates by design; ' +
-            'send pair.base / trueArm / falseArm as the WHOLE value of a data-literal slot, never inside a filter clause.',
-        }
-      }
-    }
-
-    const first = usedPairs[0]!
-    const baselineEx =
-      first.baseEx ??
-      state.exchanges.find(e => e.roleTag === 'baseline' && e.path === first.trueEx.path)
-    if (!baselineEx) {
-      return {
-        confirmed: false,
-        pathTemplate: normalizePathTemplate(first.trueEx.path),
-        failedStage: 'missing_baseline_exchange',
-        reasonCode: 'missing_baseline_exchange',
-        hint: 'Send the baseline request carrying pair.base before sending pair.trueArm and pair.falseArm.',
-      }
-    }
-
-    for (const row of usedPairs) {
-      const parity = verifyBooleanArmBaseParity({
-        controlValue: row.bp.pair.trueValue,
-        variantValue: row.bp.pair.falseValue,
-        baselineValue: row.bp.pair.baseValue,
-        hostPair: row.bp.pair,
-      })
-      if (!parity.ok) {
-        return {
-          confirmed: false,
-          pathTemplate: normalizePathTemplate(row.trueEx.path),
-          failedStage: 'boolean_arm_parity_failed',
-          reasonCode: 'boolean_arm_parity_failed',
-          hint: `Host boolean arm parity check failed: ${parity.reason}`,
-        }
-      }
-    }
-
-    // ONE host challenge covers the baseline and both paired rounds (custody parity with `verifyFinding`: a second
-    // challenge's arms never share the baseline's stamp), so the host replays the first pair's arms as round 2.
-    const replayArm = (src: RecordedRoundExchange): Promise<RecordedRoundExchange> =>
+    const { baselineEx, trueEx, falseEx } = resolved
+    const replayArm = (
+      src: RecordedRoundExchange,
+      swaps: readonly (readonly [string, string])[] = [],
+    ): Promise<RecordedRoundExchange> =>
       this.dispatchExchange(state, src.actorPersona, {
         method: src.method,
-        url: src.rawRequestUrl,
-        headers: { ...src.rawRequestHeaders },
-        body: src.rawRequestBody,
-        ...replayProveWireBody(src),
+        url: swapHandleMap(src.rawRequestUrl, swaps) ?? src.rawRequestUrl,
+        headers: Object.fromEntries(
+          Object.entries(src.rawRequestHeaders).map(([k, v]) => [k, swapHandleMap(v, swaps) ?? v]),
+        ),
+        body: swapHandleMap(src.rawRequestBody, swaps),
+        ...replayProveWireBody(src, t => swapHandleMap(t, swaps)!),
       })
-    const pair2TrueEx = await replayArm(first.trueEx)
-    const pair2FalseEx = await replayArm(first.falseEx)
+    let pair2TrueEx = resolved.pair2TrueEx
+    let pair2FalseEx = resolved.pair2FalseEx
+    if (!pair2TrueEx || !pair2FalseEx) {
+      if (resolved.freshOperandReplay) {
+        const prev = resolved.freshOperandReplay
+        const fresh = this.mintBooleanOperandsRecord(state, usedPlaintexts, prev.format)
+        pair2TrueEx = await replayArm(trueEx, [
+          [prev.aHandle, fresh.aHandle],
+          [prev.bEqualHandle, fresh.bEqualHandle],
+        ])
+        pair2FalseEx = await replayArm(falseEx, [
+          [prev.aHandle, fresh.aHandle],
+          [prev.bUnequalHandle, fresh.bUnequalHandle],
+        ])
+      } else {
+        ;[pair2TrueEx, pair2FalseEx] = [await replayArm(trueEx), await replayArm(falseEx)]
+      }
+    }
 
     const out = dispatchNonAuthzCustody({
       family: 'query_differential',
       input: {
         vulnClass,
         baseline: toQueryDiffExchange(baselineEx),
-        pair1: {
-          trueStep: toQueryDiffExchange(first.trueEx),
-          falseStep: toQueryDiffExchange(first.falseEx),
-        },
+        pair1: { trueStep: toQueryDiffExchange(trueEx), falseStep: toQueryDiffExchange(falseEx) },
         pair2: {
           trueStep: toQueryDiffExchange(pair2TrueEx),
           falseStep: toQueryDiffExchange(pair2FalseEx),
         },
       },
     })
-    const resolvedPath = normalizePathTemplate(first.trueEx.path)
+    const resolvedPath = normalizePathTemplate(trueEx.path)
     if (!out.confirmed) {
       return {
         confirmed: false,
@@ -1425,8 +1426,8 @@ export class CodingProveHost {
         witnessId: out.witnessId,
         exchangeIds: [
           baselineEx.exchangeId,
-          first.trueEx.exchangeId,
-          first.falseEx.exchangeId,
+          trueEx.exchangeId,
+          falseEx.exchangeId,
           pair2TrueEx.exchangeId,
           pair2FalseEx.exchangeId,
         ],
@@ -1472,6 +1473,7 @@ export class CodingProveHost {
       canaries: [],
       mathChallenges: [],
       booleanPairs: [],
+      booleanOperands: [],
       exchanges,
       deferred: [],
       traversals: [],
@@ -1505,11 +1507,24 @@ export class CodingProveHost {
       http,
       ...kovoHttpVerbs(http),
       mint: (kind: ProveMintKind, mintOpts?: Record<string, unknown>) => {
-        if (!ALLOWED_MINT_KINDS.has(kind)) {
+        if (!PROVE_HOST_MINT_KINDS.has(kind)) {
           throw new ProveSandboxApiMisuseError(
             `kovo.mint: unsupported mint kind "${String(kind)}"`,
-            kovoMintUsage(ALLOWED_MINT_KINDS),
+            kovoMintUsage(PROVE_HOST_MINT_KINDS),
           )
+        }
+        if (kind === 'booleanOperands') {
+          const rec = this.mintBooleanOperandsRecord(
+            state,
+            usedPlaintexts,
+            normalizeBooleanOperandsMintOpts(mintOpts).format,
+          )
+          return Object.freeze({
+            challengeId: rec.challengeId,
+            a: rec.aHandle,
+            bEqual: rec.bEqualHandle,
+            bUnequal: rec.bUnequalHandle,
+          })
         }
         if (kind === 'victimCanary' || kind === 'mutationCanary') {
           // Formatted mints are self-substituting (handle === plaintext) so strict fields take them verbatim.
