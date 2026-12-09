@@ -28,8 +28,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, describe, it } from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { rehomeLeaseToLocal } from '../scripts/lib/pool-lease-rehome.mjs'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   CONFIRM_COUNT_MISMATCH,
   formatMicroDone,
@@ -47,6 +46,11 @@ import type { ExerciseMode } from './fixtures/micro-exercises/types.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const script = (rel: string): string => join(REPO_ROOT, 'scripts', rel)
+const { rehomeLeaseToLocal } = (await import(
+  pathToFileURL(script('lib/pool-lease-rehome.mjs')).href
+)) as {
+  rehomeLeaseToLocal: <T>(steps: { release: () => unknown; placeLocal: () => T }) => T | Promise<T>
+}
 
 const roots: string[] = []
 after(() => {
