@@ -2,7 +2,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { assertBrowserSessionLive } from '../src/server/boundary/auth/browser-session-auth-document.ts'
 import { detectSessionExpiry } from '../src/server/boundary/auth/persona-auth.ts'
-import { PERSONA_SESSION_KEEPER_LIMITS, SESSION_LIVENESS_BUDGET } from '../src/server/core/budgets/run-safety-budgets-auth.ts'
+import {
+  PERSONA_SESSION_KEEPER_LIMITS,
+  SESSION_LIVENESS_BUDGET,
+} from '../src/server/core/budgets/run-safety-budgets-auth.ts'
 import {
   classifyLivenessProbe,
   fingerprintLoginShell,
@@ -189,12 +192,17 @@ test('successful application payloads do not supply typed auth denials', () => {
     JSON.stringify({ code: 'mfa_required' }),
     JSON.stringify({ ok: false, code: 'captcha_required', data: { count: 1 } }),
     JSON.stringify({ error: { code: 'UNAUTHORIZED' } }),
-    JSON.stringify({ errors: [{ message: 'Missing session', extensions: { code: 'UNAUTHENTICATED' } }] }),
+    JSON.stringify({
+      errors: [{ message: 'Missing session', extensions: { code: 'UNAUTHENTICATED' } }],
+    }),
   ]) {
     const request = { method: 'GET', pathAndQuery: VERIFY_PATH }
     const probe = { status: 200, body, request }
     assert.deepEqual(classifyLivenessProbe(probe, SIGNATURE), { status: 'alive' })
-    assert.deepEqual(detectSessionExpiry({ ...probe, ...SIGNATURE }), { expired: false, reason: null })
+    assert.deepEqual(detectSessionExpiry({ ...probe, ...SIGNATURE }), {
+      expired: false,
+      reason: null,
+    })
   }
 })
 
@@ -202,9 +210,15 @@ test('browser and broker reject incomplete evidence and a changed calibrated sta
   for (const [observation, reason] of [
     [{ status: 204 }, 'unexpected_status'],
     [{ status: 200, body: ANONYMOUS, bodyIncomplete: true }, 'incomplete_evidence'],
-    [{ status: 200, body: ANONYMOUS.padEnd(SESSION_LIVENESS_BUDGET.maxBodyChars + 1) }, 'incomplete_evidence'],
+    [
+      { status: 200, body: ANONYMOUS.padEnd(SESSION_LIVENESS_BUDGET.maxBodyChars + 1) },
+      'incomplete_evidence',
+    ],
   ] as const) {
-    assert.deepEqual(classifyLivenessProbe(observation, SIGNATURE), { status: 'inconclusive', reason })
+    assert.deepEqual(classifyLivenessProbe(observation, SIGNATURE), {
+      status: 'inconclusive',
+      reason,
+    })
     assert.equal(detectSessionExpiry({ ...observation, ...SIGNATURE }).inconclusive, reason)
   }
 })

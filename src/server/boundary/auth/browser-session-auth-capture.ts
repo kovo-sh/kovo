@@ -46,7 +46,10 @@ import type {
 } from './browser-session-auth-types.ts'
 import { buildObservedHeaderMaps, findJwtInStorage } from './browser-session-headers.ts'
 import { fingerprintLoginShell } from './session-liveness.ts'
-import { mainFrameNavigationResponse, type BrowserDocumentResponse } from './browser-session-auth-document.ts'
+import {
+  mainFrameNavigationResponse,
+  type BrowserDocumentResponse,
+} from './browser-session-auth-document.ts'
 
 /** Normalized capture geometry/TTL resolved by `startInteractiveLoginCapture` from its options + defaults. */
 export interface InteractiveCaptureGeometry {
@@ -260,7 +263,9 @@ async function pairedCaptureCalibration(
     return undefined
   const expectedStatus = latestDocument.status()
   if (expectedStatus < 200 || expectedStatus >= 300) return undefined
-  const authenticatedBodyFp = fingerprintLoginShell(await latestDocument.text?.().catch(() => undefined))
+  const authenticatedBodyFp = fingerprintLoginShell(
+    await latestDocument.text?.().catch(() => undefined),
+  )
   if (
     !authenticatedBodyFp ||
     page.url() !== verifyUrl ||
@@ -606,7 +611,10 @@ export async function runInteractiveLoginCapture(
             ? await pairedCaptureCalibration(page, targetUrl.href, anonymous, capturedDocument)
             : undefined
         return buildCapturedBrowserBundle(
-          storageState, meta, headersByOrigin, capturedDocument === latestDocument ? calibration : undefined,
+          storageState,
+          meta,
+          headersByOrigin,
+          capturedDocument === latestDocument ? calibration : undefined,
         )
       } finally {
         await cleanupResources('completed')

@@ -9,7 +9,10 @@ export interface BrowserDocumentResponse {
   request(): { isNavigationRequest(): boolean; frame(): unknown; method(): string }
 }
 
-export function mainFrameNavigationResponse(page: PlaywrightPageLike, value: unknown): BrowserDocumentResponse | undefined {
+export function mainFrameNavigationResponse(
+  page: PlaywrightPageLike,
+  value: unknown,
+): BrowserDocumentResponse | undefined {
   const response = value as BrowserDocumentResponse
   const request = response.request()
   if (!request.isNavigationRequest() || !page.mainFrame) return undefined
@@ -43,7 +46,9 @@ export async function assertBrowserSessionLive(params: {
   signature: Partial<AuthLivenessSignature> & { requestOrigin: string }
 }): Promise<void> {
   const { page } = params
-  const response = (params.navResponse && typeof params.navResponse === 'object' ? params.navResponse : {}) as {
+  const response = (
+    params.navResponse && typeof params.navResponse === 'object' ? params.navResponse : {}
+  ) as {
     url?(): string
     status?(): number
     headers?(): Record<string, string>
@@ -62,17 +67,22 @@ export async function assertBrowserSessionLive(params: {
     if (documentUrl) documentUrl.hash = ''
     const responseUrl = navigationUrl(response.url?.())
     if (responseUrl) responseUrl.hash = ''
-    const belongsToDocument = Boolean(documentUrl && responseUrl?.href === documentUrl.href) &&
+    const belongsToDocument =
+      Boolean(documentUrl && responseUrl?.href === documentUrl.href) &&
       params.isNavigationCurrent?.() !== false
     const body = belongsToDocument ? await response.text?.().catch(() => undefined) : undefined
     const finalUrl = page.url()
-    const navigationStable = belongsToDocument && finalUrl === startingUrl && params.isNavigationCurrent?.() !== false
+    const navigationStable =
+      belongsToDocument && finalUrl === startingUrl && params.isNavigationCurrent?.() !== false
     return {
-      request: navigationStable && request && responseUrl ? {
-        method: signature.verifyMethod,
-        pathAndQuery: `${responseUrl.pathname}${responseUrl.search}`,
-        ...(request.headers ? { headers: request.headers() } : {}),
-      } : undefined,
+      request:
+        navigationStable && request && responseUrl
+          ? {
+              method: signature.verifyMethod,
+              pathAndQuery: `${responseUrl.pathname}${responseUrl.search}`,
+              ...(request.headers ? { headers: request.headers() } : {}),
+            }
+          : undefined,
       status: navigationStable ? response.status?.() : undefined,
       finalUrl,
       headers: navigationStable ? response.headers?.() : undefined,
@@ -83,4 +93,3 @@ export async function assertBrowserSessionLive(params: {
   const verdict = await verifySessionLiveness(probeFn, signature, params.isRevoked)
   if (verdict.status !== 'alive') throw new SessionLivenessError(verdict)
 }
-

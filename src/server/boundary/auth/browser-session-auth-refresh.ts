@@ -216,7 +216,8 @@ export async function refreshBrowserSessionWith(
     const verifyEpoch = navigationEpoch
     const landedUrl = page.url()
     const isNavigationCurrent = () =>
-      navigationEpoch === verifyEpoch && verifyPage.url() === landedUrl &&
+      navigationEpoch === verifyEpoch &&
+      verifyPage.url() === landedUrl &&
       (!tracksDocuments || latestDocument === navResponse)
     throwIfRefreshAborted(signal, 'during navigation')
 

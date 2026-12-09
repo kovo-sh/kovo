@@ -426,8 +426,10 @@ export async function supabaseLoginStrategy(
     const text = await res.text()
     rejectUnexpectedRedirect(res, label)
     const challenge = tokenGrantChallenge(res, text)
-    if (challenge === 'captcha_failed') throw new PersonaAuthError('CAPTCHA_DETECTED', captchaAbortMessage(url))
-    if (challenge === 'insufficient_aal') throw new PersonaAuthError('MFA_REQUIRED', deps.mfaAbortMessage(email))
+    if (challenge === 'captcha_failed')
+      throw new PersonaAuthError('CAPTCHA_DETECTED', captchaAbortMessage(url))
+    if (challenge === 'insufficient_aal')
+      throw new PersonaAuthError('MFA_REQUIRED', deps.mfaAbortMessage(email))
     return { res, text }
   }
 
