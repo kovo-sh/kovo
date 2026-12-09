@@ -239,12 +239,19 @@ describe('non-prove shell turns advance explores_since_prove', () => {
       assert.equal(JSON.stringify(seen[i]!.slice(0, seen[i - 1]!.length)), prev, `turn ${i}`)
     }
     const progress = seen.slice(1).map(m => m.at(-1)!.content!)
+    const rawProbeFacts = 'browser_exchanges 0 · live_2xx 0 · live_3xx 0 · live_4xx 0 · '
     assert.deepEqual(progress, [
       '[host progress] spend $0.10/$0.35 · elapsed 20s/180s · turns 1 · explores_since_prove 1 · ' +
+        'reads_since_live_probe 1 · ' +
+        rawProbeFacts +
         'source_reads 1 · live_probes 0 · prove_calls 0',
       '[host progress] spend $0.10/$0.35 · elapsed 20s/180s · turns 2 · explores_since_prove 2 · ' +
+        'reads_since_live_probe 2 · ' +
+        rawProbeFacts +
         'source_reads 2 · live_probes 0 · prove_calls 0',
       '[host progress] spend $0.10/$0.35 · elapsed 20s/180s · turns 3 · explores_since_prove 3 · ' +
+        'reads_since_live_probe 3 · ' +
+        rawProbeFacts +
         'source_reads 3 · live_probes 0 · prove_calls 0',
     ])
     assert.equal(counters.get('coding_swarm_minimal.tool.sandbox_exec'), 3)

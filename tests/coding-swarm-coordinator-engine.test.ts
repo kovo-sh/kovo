@@ -431,10 +431,15 @@ describe('coding-swarm-coordinator: dynamic worker pool', () => {
     assert.equal(exited.reports[0]!.workerId, 'w1')
     assert.deepEqual(Object.keys(exited.reports[0]!).sort(), [
       'area',
+      'browserExchanges',
       'confirmed',
       'elapsedSec',
+      'live2xx',
+      'live3xx',
+      'live4xx',
       'liveProbes',
       'proveCalls',
+      'readsSinceLiveProbe',
       'sourceReads',
       'status',
       'summary',
