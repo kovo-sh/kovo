@@ -13,9 +13,13 @@
  *
  * Pure, synchronous, zero I/O, zero module-level mutable state (per-call memo maps only).
  */
-import { protocolOpIdOf, splitOperationSuffix } from '../../protocol/operation-key.ts'
+import {
+  MULTIPLEXED_OP_ID_PROTOCOLS,
+  operationProtocolOpId,
+  wireTemplateIdentity,
+} from '../../protocol/operation-key.ts'
 import type { ObligationTier } from '../ports/kovo-scan-runtime.ts'
-import type { OperationKey, OperationProtocol, RouteFamilyKey } from '../ports/surface-types.ts'
+import type { OperationProtocol, RouteFamilyKey } from '../ports/surface-types.ts'
 import { normalizeRouteTemplate } from '../url/route-template.ts'
 
 /** RFC 9110 safe methods plus the GraphQL read operation; anything else (incl. `ALL` / `EVENT`) may change state. */
@@ -43,16 +47,7 @@ const pathOnly = (path: string): string => {
   return cut === -1 ? path : path.slice(0, cut)
 }
 
-// ---- branded identity constructors (sole mint sites for OperationKey / RouteFamilyKey) ------------------------
-
-/** Non-blank `METHOD` token, one space, then the (possibly `#<opId>`-suffixed) path on a single line. */
-const OPERATION_KEY_RE = /^\S+ [^\r\n]*$/
-
-/** Fail-closed: throws on a malformed key instead of branding it. */
-function toOperationKey(raw: string): OperationKey {
-  if (!OPERATION_KEY_RE.test(raw)) throw new TypeError('malformed operation key')
-  return raw as OperationKey
-}
+// ---- branded identity constructors (`OperationKey` is minted by `protocol/operation-key.ts`) ------------------
 
 /** Fail-closed: a route family is always an absolute path (optionally `#<protocol>`-marked). */
 function toRouteFamilyKey(raw: string): RouteFamilyKey {
@@ -65,18 +60,9 @@ function toRouteFamilyKey(raw: string): RouteFamilyKey {
 /** Canonical protocol union lives at the ports boundary (`surface-types.ts`); re-exported for existing importers. */
 export type { OperationProtocol }
 
-/**
- * Multiplexed-operation opId prefix -> protocol: the canonical `operation-key.ts` prefixes plus the route-IR static
- * Server Action symbol (`#action:<export>`) and the long-form GraphQL prefix (`#graphql:<op>`).
- */
-const OP_ID_PROTOCOLS: ReadonlyMap<string, OperationProtocol> = new Map([
-  ['next-action', 'next-action'],
-  ['action', 'next-action'],
-  ['gql', 'graphql'],
-  ['graphql', 'graphql'],
-  ['trpc', 'trpc'],
-  ['jsonrpc', 'jsonrpc'],
-])
+/** Wire-template identity + protocol opId parsing live in the framework-agnostic `protocol/operation-key.ts`. */
+export { operationProtocolOpId, wireTemplateIdentity }
+
 /** Transport endpoint segment (`/graphql`, `/api/trpc/<proc>`, `/jsonrpc`) -> protocol. */
 const SEGMENT_PROTOCOLS: ReadonlyMap<string, OperationProtocol> = new Map([
   ['graphql', 'graphql'],
@@ -84,39 +70,8 @@ const SEGMENT_PROTOCOLS: ReadonlyMap<string, OperationProtocol> = new Map([
   ['jsonrpc', 'jsonrpc'],
 ])
 
-/** `<prefix>:<id>` when `candidate` is one whitespace-free opId whose prefix is a known multiplexed protocol. */
-const multiplexedOpId = (candidate: string): string => {
-  const colon = candidate.indexOf(':')
-  const ok = colon > 0 && colon < candidate.length - 1 && !/\s/.test(candidate)
-  return ok && OP_ID_PROTOCOLS.has(candidate.slice(0, colon)) ? candidate : ''
-}
-
-/** A bare multiplexed opId, else the first `#<prefix>:<id>` fragment (up to the next `#` / `?`) of a key / template. */
-function multiplexedFragmentOpId(s: string): string {
-  const bare = s.includes('#') ? '' : multiplexedOpId(s.trim())
-  if (bare) return bare
-  for (const fragment of s.split('#').slice(1)) {
-    const id = multiplexedOpId(fragment.split('?', 1)[0] ?? '')
-    if (id) return id
-  }
-  return ''
-}
-
-/**
- * The protocol opId (`next-action:<id>`, `action:<export>`, `gql:…`) carried by an operation, read from the explicit
- * `opId` first (full `METHOD /path#<opId>` key or a bare opId), then the template's `#<opId>` suffix; `''` for REST.
- * Canonical `operation-key.ts` opIds win; a non-canonical multiplexed prefix (`OP_ID_PROTOCOLS`) is the fallback.
- */
-export function operationProtocolOpId(pathTemplate: string, opId?: string): string {
-  for (const s of [opId ?? '', pathTemplate]) {
-    const id = splitOperationSuffix(s).opId || protocolOpIdOf(s) || multiplexedFragmentOpId(s)
-    if (id) return id
-  }
-  return ''
-}
-
 const suffixProtocolOf = (protocolOpId: string): OperationProtocol | undefined =>
-  OP_ID_PROTOCOLS.get(protocolOpId.slice(0, protocolOpId.indexOf(':')))
+  MULTIPLEXED_OP_ID_PROTOCOLS.get(protocolOpId.slice(0, protocolOpId.indexOf(':')))
 
 /**
  * Protocol of an operation: its protocol opId (explicit `opId` or `#<opId>` template suffix) wins, so
@@ -133,7 +88,7 @@ export function detectOperationProtocol(pathTemplate: string, opId?: string): Op
 }
 
 /** Protocols a minted family / namespace key may carry as its trailing `#<protocol>` marker. */
-const FAMILY_KEY_PROTOCOLS: ReadonlySet<string> = new Set(OP_ID_PROTOCOLS.values())
+const FAMILY_KEY_PROTOCOLS: ReadonlySet<string> = new Set(MULTIPLEXED_OP_ID_PROTOCOLS.values())
 
 /**
  * `#<protocol>` marker for an operation multiplexed behind its URL by a protocol opId (`''` otherwise). An input
@@ -146,21 +101,6 @@ const multiplexMarker = (pathTemplate: string, opId: string | undefined): string
   const hash = pathTemplate.lastIndexOf('#')
   const keyMarker = hash === -1 ? '' : pathTemplate.slice(hash + 1)
   return FAMILY_KEY_PROTOCOLS.has(keyMarker) ? `#${keyMarker}` : ''
-}
-
-/**
- * Identity of a runtime wire template for de-duplication: `METHOD path` plus its protocol opId, so distinct
- * multiplexed operations on one URL (Server Actions, GraphQL / tRPC / JSON-RPC ops) never collapse into one row,
- * while REST rows keep their `METHOD path` identity (equal across catalog / vault / seed producers).
- */
-export function wireTemplateIdentity(t: {
-  readonly method: string
-  readonly pathTemplate: string
-  readonly opId?: string
-}): OperationKey {
-  const opId = operationProtocolOpId(t.pathTemplate, t.opId)
-  const path = splitOperationSuffix(t.pathTemplate).path
-  return toOperationKey(`${t.method.toUpperCase()} ${path}${opId ? `#${opId}` : ''}`)
 }
 
 // ---- route family / namespace --------------------------------------------------------------------------------
