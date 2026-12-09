@@ -34,7 +34,7 @@ multi-file implementation or deep codebase reading yourself.
 
 | Doc | Owns |
 | :-- | :--- |
-| [`dispatch-and-routing.md`](dispatch-and-routing.md) | 5-tier ladder + rush fast-lane, `OPUS-GUARD: a` hard ban, `kovo-dispatch.mjs` recipes, bridge guarantees, memory caps / OOM, `SAFE-PROMPT-ENCODING: a`, host model + Neon High consults, R3-05 review dispatch |
+| [`dispatch-and-routing.md`](dispatch-and-routing.md) | 5-tier ladder + rush fast-lane, `OPUS-GUARD: a` hard ban, `NEON-ONLY-AGENT-DOCS: a`, `kovo-dispatch.mjs` recipes, bridge guarantees, memory caps / OOM, `SAFE-PROMPT-ENCODING: a`, host model + Neon High consults, R3-05 review dispatch |
 | [`cadence-and-autonomy.md`](cadence-and-autonomy.md) | consult & push cadence, parallelization, `PACE-RULES: a`, Anti-Debt execution + 4-lens seam audit, Proactive Reflexes, quiet wakeups (B1/B2/A1/A2), memory & compaction (M1–M3), parallel pulse, autonomous lease, priorities hygiene |
 | [`pino-protocol.md`](pino-protocol.md) | `@<room>` handoffs (`AI-RELAY: b`), `<pino-room>` (`ROOM-UX: a`), `DELEGATE: b`, `<pino-action>` cards, `<pino-secret>` (`SECRET-TTL: c`) |
 
@@ -117,6 +117,10 @@ Full owner text (tiers, rush fast-lane, Codex CLI recipes): [`dispatch-and-routi
 5. Briefs pass `scripts/check-worker-brief.mjs` (`SAFE-PROMPT-ENCODING: a`);
    the host stays on `gemini-4-neon-medium` and escalates hard calls to a
    one-shot read-only `consult-neon` (Neon High) that is killed once it answers.
+6. **Agent docs (`NEON-ONLY-AGENT-DOCS: a`):** `AGENTS.md`, `CLAUDE.md`, and
+   `.agents/**` edits go ONLY to Gemini Neon (`gemini-4-neon-high`,
+   `workspace="share"`, no `exit=42` proof needed) — owner doc
+   [§2(c)](dispatch-and-routing.md#2-hard-ban--no-gemini-implementation-spawn-without-exit42-proof-opus-guard-a).
 
 ## 4. R3-05 independent kernel review (fresh Opus session)
 
@@ -160,7 +164,9 @@ Full owner text: [`cadence-and-autonomy.md`](cadence-and-autonomy.md).
 2. Is this edit ≤ 2 files / ≤ ~30 mechanical lines? Otherwise → Tier 1 Claude
    Opus dispatch (`--mode implement` or `--mode research`) — kernel and
    security-adjacent work included; no pre-routing. Other-repo work →
-   `@coordinator` brief (`DELEGATE: b`).
+   `@coordinator` brief (`DELEGATE: b`). Exception: `AGENTS.md`, `CLAUDE.md`,
+   and `.agents/**` edits go ONLY to Gemini Neon (`gemini-4-neon-high`,
+   `workspace="share"`, `NEON-ONLY-AGENT-DOCS: a`, no `exit=42` proof needed).
 3. Did any dispatch exit `42` / hit quota / capacity? → escalate that stream only, per
    [`dispatch-and-routing.md` §1](dispatch-and-routing.md#1-5-tier-routing-ladder--rush-fast-lane-codex-5tier-ladder-v2-a).
 4. Am I about to read raw logs/dumps/truth files or trace code inline? → stop

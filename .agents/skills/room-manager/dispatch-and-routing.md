@@ -2,7 +2,7 @@
 
 On-demand reference for [`room-manager/SKILL.md`](SKILL.md) and
 [`coordinator/SKILL.md`](../coordinator/SKILL.md). This file is the **one owner** of the 5-tier routing ladder (+ rush fast-lane),
-the `OPUS-GUARD: a` hard ban, `SAFE-PROMPT-ENCODING: a`, the host model, R3-05 kernel review dispatch, and
+the `OPUS-GUARD: a` hard ban, `NEON-ONLY-AGENT-DOCS: a`, `SAFE-PROMPT-ENCODING: a`, the host model, R3-05 kernel review dispatch, and
 per-worker memory caps. Every other skill links here and never restates these rules.
 
 ## 1. 5-Tier routing ladder + rush fast-lane (`CODEX-5TIER-LADDER-V2: a`)
@@ -38,8 +38,11 @@ existing branch to `local` and `wt-new.sh --reuse`s it; `.kovo-handoff.json` is 
 - **Code reviews (`SOL-CODE-REVIEWS: a`).** Codex `sol` and `sol-fast` are never used for code reviews, including
   in rush mode. Non-kernel `--dag` branches merge on the deterministic `worker-gate.sh` (~75s). Explicit LLM
   diff reviews (`opus-diff-review.mjs` and `merge-batch.mjs`) always use pinned Claude Opus (`claude-opus-5-5`).
-- **`.agents/**` edits → Claude Opus:** Codex's `workspace-write` sandbox mounts `.agents/` read-only, so route any
-  edit under `.agents/**` to `--model opus`.
+- **Agent Docs → Gemini Neon only (`NEON-ONLY-AGENT-DOCS: a`):** ONLY **Gemini Neon (`gemini-4-neon-high`,
+  `workspace="share"`)** may edit `AGENTS.md`, `CLAUDE.md`, or `.agents/**` (user-facing `README.md` and `docs/**`
+  stay editable by normal code PRs). Never dispatch Claude Opus, Fable, or Codex (`sol`/`sol-fast`/`sol-6`) to edit
+  agent-doc paths — split required agent-doc updates out of code PRs into a parallel Neon stream. Exempt from
+  `OPUS-GUARD: a` `exit=42` proof (see [§2(c)](#2-hard-ban--no-gemini-implementation-spawn-without-exit42-proof-opus-guard-a)).
 
 **Invariants:**
 
@@ -65,8 +68,8 @@ node scripts/kovo-dispatch.mjs --stream "$S" --prompt-file "$BRIEF" --model sol 
 
 ## 2. HARD BAN — no Gemini implementation spawn without `exit=42` proof (`OPUS-GUARD: a`)
 
-`swarm(action="add", model="gemini-*")` is **banned** for ANY implementation, coding, test, script, or doc
-stream (bypass-corpus authoring and gate repairs included) unless either:
+`swarm(action="add", model="gemini-*")` is **banned** for ANY implementation, coding, test, script, or non-agent-doc
+stream (bypass-corpus authoring and gate repairs included) unless one of:
 
 - **(a) `council-plan` seat:** a read-only (`workspace="inherit"`) worker named `c*-carbon` / `c*-neon`
   (e.g. `council-carbon`, `council-neon`), killed once its file lands. These names are reserved for read-only
@@ -79,13 +82,27 @@ stream (bypass-corpus authoring and gate repairs included) unless either:
   / `[kovo-dispatch] HANDOFF_IMMEDIATE job=<stream> exit=42 …` line, under
   `${KOVO_STATE_DIR:-~/.config/kovo}/worker-logs/`) **and** the `.kovo-handoff.json` path that same failed
   `scripts/dispatch-worker.mjs` Claude Opus run wrote on that stream's preserved worktree (for `--mode research`,
-  the out-of-repo path printed on stderr). Both must come from the same run, on that same stream.
+  the out-of-repo path printed on stderr). Both must come from the same run, on that same stream, **or**
+- **(c) Agent Docs (`NEON-ONLY-AGENT-DOCS: a`):**
+  - **Covered paths:** `AGENTS.md`, `CLAUDE.md`, and `.agents/**` (user-facing `README.md` and `docs/**` stay
+    editable by normal code PRs).
+  - **Authoring rule:** ONLY **Gemini Neon (`gemini-4-neon-high`, `workspace="share"`)** may edit `AGENTS.md`,
+    `CLAUDE.md`, or `.agents/**` (never Claude Opus, Fable, or Codex `sol`/`sol-fast`/`sol-6`).
+  - **`OPUS-GUARD` exemption:** Agent-docs-only Neon spawns (strictly leased to `AGENTS.md`, `CLAUDE.md`, and/or
+    `.agents/**`) do NOT require an Opus `exit=42` proof and are exempt from Playbook A's
+    `unjustified_gemini_spawns` count.
+  - **Split rule for code PRs:** When an Opus/Sol code PR also requires a skill or `AGENTS.md` update, keep the code
+    PR strictly inside code/tests and run the agent-doc update in a parallel Neon stream.
+  - **Mechanical enforcement:** `scripts/kovo-dispatch.mjs` fails fast (`AGENT_DOCS_NEON_ONLY`) if an
+    Opus/Fable/Codex `implement` job touches agent-doc paths; `scripts/worker-gate.sh` checks that commits modifying
+    `AGENTS.md`, `CLAUDE.md`, or `.agents/**` carry the `Agent-docs-author: gemini-4-neon` commit trailer (or
+    originate from a Neon swarm branch).
 
-**Zero exceptions** for "quick", "tiny", "trivial", "doc", "copy", "test-only", or "non-kernel" tasks (or "Opus
+**Zero exceptions** for "quick", "tiny", "trivial", "user-doc", "copy", "test-only", or "non-kernel" tasks (or "Opus
 is slow/busy", quota, convenience): all of them go through `node scripts/kovo-dispatch.mjs` (single job or
 `--batch`; Claude Opus via `scripts/dispatch-worker.mjs --tier standard --fallback handoff`). **No quick Gemini
 workers:** `gemini-4-hydrogen-*` (or any other `gemini-*`) native workers are **never** spawned for UI polish,
-layout/copy fixes, mechanical refactors, unit-test/doc cleanups, or "trivial 1-file" edits, and a native `self`
+layout/copy fixes, mechanical refactors, unit-test/user-doc cleanups, or "trivial 1-file" edits, and a native `self`
 subagent is never used for a standard coding task. One-shot Neon High consults ([§6](#6-host-model-neon-medium-default-one-shot-neon-high-consults))
 are advisory, not streams: spawn them read-only as `name="consult-neon"` (`workspace="inherit"`) so they fall
 under the reserved seat names, and never let them edit files. Violations are counted nightly as
@@ -94,7 +111,7 @@ under the reserved seat names, and never let them edit files. Violations are cou
 
 ## 3. Tier 1 — Default for EVERYTHING: Claude Code `opus`
 
-Implementation, tests, refactors, docs, kernel / verifier / security-adjacent work, **and** codebase research /
+Implementation, tests, refactors, user docs (`README.md`, `docs/**`; never agent docs — see [§2(c)](#2-hard-ban--no-gemini-implementation-spawn-without-exit42-proof-opus-guard-a)), kernel / verifier / security-adjacent work, **and** codebase research /
 forensics / architecture lookups / code review all start here (`--tier standard`, the default): Claude Code
 pinned to `claude-opus-5-5`, dispatched only through **`scripts/kovo-dispatch.mjs`** — the one declarative
 cluster dispatcher for single jobs AND batches. It places EVERY job (a single job too) through
@@ -270,8 +287,8 @@ Codex tiers fail, and ONLY with an Opus `exit 42` proof.**
   `model="gemini-4-neon-high"` ONLY for: (a) the one-shot High consults below (`name="consult-neon"`), (b) Tier 4
   `exit 42` (`safety_stops`) fallback workers carrying the `exit=42` proof, (c) cross-family kernel reviews only
   as the proven `exit=42` fallback for a failed Opus review dispatch ([§7](#7-r3-05-independent-kernel-review-fresh-opus-session)),
-  and (d) the always-on read-only `council-plan` `c<N>-neon` seat (which pins `gemini-4-neon-xhigh` first; its
-  sibling `c<N>-carbon` pins `gemini-4-carbon-high`).
+  (d) the always-on read-only `council-plan` `c<N>-neon` seat (which pins `gemini-4-neon-xhigh` first; its
+  sibling `c<N>-carbon` pins `gemini-4-carbon-high`), and (e) agent-docs-only workers (`NEON-ONLY-AGENT-DOCS: a`).
 - **Escalate ONLY these to a one-shot Neon High consult**, via `swarm(action="add", model="gemini-4-neon-high",
   workspace="inherit", name="consult-neon")` (read-only, no file edits), and `swarm(action="kill")` that worker
   **immediately once it answers**:
