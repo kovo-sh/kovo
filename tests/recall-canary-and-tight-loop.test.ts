@@ -1013,20 +1013,13 @@ describe('recall-canary real process: --engine fast canary + target manifest hea
     assert.match(child.stdout, /RECALL_CANARY_FAIL/)
   })
 
-  it('the retired --playback-cassettes lane is rejected as a usage error (replay lives in warm-farm-cassette-replay)', () => {
-    const s = setup(['coding-swarm-minimal'], 'canary-playback', null)
-    const child = spawnSync(
-      process.execPath,
-      [CANARY, '--host', 'local', '--engine', 'minimal', '--playback-cassettes', s.cassettes],
-      {
-        encoding: 'utf8',
-        timeout: 5000,
-        env: { ...process.env, HOME: s.home, KOVO_FOUNDRY_DIR: s.foundry },
-      },
-    )
+  it('--playback-cassettes requires a directory', () => {
+    const runId = 'canary-playback'
+    const s = setup(['coding-swarm-minimal'], runId, null)
+    const { child } = runCli(s, runId, ['--engine', 'minimal', '--playback-cassettes'])
     assert.equal(child.status, rc.USAGE_EXIT_CODE)
-    assert.match(child.stderr, /unknown flag --playback-cassettes/)
-    assert.doesNotMatch(rc.USAGE, /playback/)
+    assert.match(child.stderr, /--playback-cassettes needs a value/)
+    assert.match(child.stderr, /--playback-cassettes <dir>/)
   })
 
   it('--engine minimal races (real babysitter -> stub race), collects and gates ONLY minimal', async () => {
@@ -1208,11 +1201,10 @@ describe('loadTargetManifest / --engine parsing', () => {
       rc.parseCanaryArgs(['--engines', 'minimal,coding-swarm-accelerated']).engines,
       ['coding-swarm-minimal', 'coding-swarm-accelerated'],
     )
-    for (const argv of [
-      ['--engine', 'minimal', '--engines', 'accelerated'],
-      ['--playback-cassettes', '/c'],
-    ])
-      assert.throws(() => rc.parseCanaryArgs(argv), rc.CanaryUsageError, argv.join(' '))
+    assert.throws(
+      () => rc.parseCanaryArgs(['--engine', 'minimal', '--engines', 'accelerated']),
+      rc.CanaryUsageError,
+    )
     const rec = rc.parseCanaryArgs([
       '--record-cassettes',
       'rec-dir',
@@ -1223,11 +1215,10 @@ describe('loadTargetManifest / --engine parsing', () => {
     ])
     const race = rc.buildCanaryPlan(rec, { HOME: '/home/op' }).steps.race as string[]
     assert.equal(race[race.indexOf('--record-cassettes') + 1], resolve('rec-dir'))
-    // Bare `--record-cassettes` keeps the report-only cassetteDir and forwards nothing.
     const bare = rc.buildCanaryPlan(rc.parseCanaryArgs(['--record-cassettes', '--run-id', 'r']), {
       HOME: '/h',
     })
-    assert.equal((bare.steps.race as string[]).includes('--record-cassettes'), false)
     assert.equal(bare.cassetteDir, '/h/.cache/kovo/canaries/r/cassettes')
+    assert.deepEqual(bare.steps.race.slice(-2), ['--record-cassettes', bare.cassetteDir])
   })
 })
