@@ -9,11 +9,19 @@
  *   GraphQL / tRPC / Next-Action) contributes its best op to a head round, then the rest are dealt by structural tier
  *   (object-scoped + mutating API ops first; unparameterized collection reads, anonymous entry points, and non-API
  *   routes last), round-robin across namespaces and, within a namespace, across resource families (path with
- *   parameter segments collapsed and trailing parameters dropped).
+ *   parameter segments collapsed and trailing parameters dropped). With a model route-family ranking
+ *   (`familyPriorityRanks`, shared 1-call triage `rankRouteFamiliesWithLlm`, keyed by `extractRouteFamily`) the
+ *   ranked families lead in rank order, dealt round-robin one family at a time so concurrent area workers / shards
+ *   start on distinct families; structural order applies only within a family, to unranked ops, or when the map is
+ *   empty (`--no-llm`, skipped or failed triage).
  * - `renderTopWithinBytes`: byte-bounded rendering that keeps the HEAD of a prioritized list (the newest-kept
  *   renderer would keep the lowest-priority tail).
  */
 import { hasStaticAssetExtension } from '../../core/discovery/harvest-route-class.ts'
+import {
+  extractRouteFamily,
+  type FamilyPriorityRanks,
+} from '../../core/coverage/obligation-priority.ts'
 
 /** Structural fields of a seeded surface op the prioritizer reads. */
 export interface PrioritizableOp {
@@ -90,11 +98,40 @@ function interleave<T>(queues: readonly (readonly T[])[]): T[] {
   return out
 }
 
+const NO_RANKS: FamilyPriorityRanks = new Map()
+
 /**
  * Deterministic stratified order (see module doc). A permutation of `ops`: nothing is dropped, so every downstream
- * consumer (packet, shard deal, frontier slice) still covers the whole surface — only the order changes.
+ * consumer (packet, shard deal, frontier slice) still covers the whole surface — only the order changes. A non-empty
+ * `familyPriorityRanks` (rank `0` = highest) puts model-ranked route families first: one op per family per round in
+ * rank order (each family's ops in structural order), then every unranked op in structural order.
  */
 export function stratifyOps<T extends PrioritizableOp>(
+  ops: readonly T[],
+  anonymous: ReadonlySet<string>,
+  familyPriorityRanks: FamilyPriorityRanks = NO_RANKS,
+): T[] {
+  if (familyPriorityRanks.size === 0) return stratifyStructural(ops, anonymous)
+  const ranked = new Map<number, T[]>()
+  const unranked: T[] = []
+  for (const op of ops) {
+    const rank = familyPriorityRanks.get(extractRouteFamily(op.pathTemplate))
+    if (rank === undefined) {
+      unranked.push(op)
+      continue
+    }
+    const family = ranked.get(rank) ?? []
+    family.push(op)
+    ranked.set(rank, family)
+  }
+  const families = [...ranked.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([, family]) => stratifyStructural(family, anonymous))
+  return [...interleave(families), ...stratifyStructural(unranked, anonymous)]
+}
+
+/** Structural-only stratified order (namespace head round, then tiers round-robin across namespaces / families). */
+function stratifyStructural<T extends PrioritizableOp>(
   ops: readonly T[],
   anonymous: ReadonlySet<string>,
 ): T[] {

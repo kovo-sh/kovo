@@ -7,7 +7,10 @@
  *      `session_and_state`) with a starvation repair pass, in white-box and black-box (`repo: null`) runs alike.
  *   2. Mode parity: the shared deterministic floor (`runSwarmDeterministicFloor`) runs FIRST in both `--no-llm` and
  *      agentic mode, writing into the run ledger; its kernel receipts are cited to the workers (never re-proved).
- *   3. Agentic increment (model bound): concurrent append-only area specialists (`runAreaWorkers`), sized by the
+ *   3. Agentic route triage (model bound): one tool-less model call (`triageSeededSurface`, shared
+ *      `rankRouteFamiliesWithLlm`) ranks the static-asset-free route families before any area worker starts; the
+ *      ranking leads packet, shard, and frontier order (structural order on ties, skips, and failures).
+ *   4. Agentic increment (model bound): concurrent append-only area specialists (`runAreaWorkers`), sized by the
  *      registered workload-scaled run worker concurrency (at least one per packet; extra slots split the most-loaded
  *      packets into disjoint shards), with registered spill / overflow-checkpoint budgets and exact kernel rejection
  *      feedback. A finished packet is a pass, not the end: while the budget admits turns each worker refills from the
@@ -56,8 +59,9 @@ import type {
 } from './area-tools.ts'
 import { runAreaWorkers } from './area-workers.ts'
 import type { AcceleratedLlmPort, AreaWorkerFailure } from './area-workers.ts'
-import { seedSurface, SurfaceFrontier } from './surface-seeder.ts'
+import { seedSurface, SurfaceFrontier, triageSeededSurface } from './surface-seeder.ts'
 import type { SeededSurface } from './surface-seeder.ts'
+import type { RouteTriageCaller } from '../../core/coverage/llm-route-triage.ts'
 
 const CODING_SWARM_ACCELERATED_ID = 'coding-swarm-accelerated'
 const COUNTER_PREFIX = 'coding_swarm_accelerated'
@@ -118,7 +122,13 @@ async function runCodingSwarmAccelerated(
     for (const c of floor.confirmations) ledger.receipts.add(c.receiptId)
     counter('floor.confirmed', floor.confirmations.length)
     const llm = art.llm ?? null
-    if (llm) await runAgentic(llm, seeded, floor)
+    if (llm) {
+      // One tool-less route-family triage call BEFORE area workers start (ranks lead the initial assignment).
+      const ranked = withinBudget()
+        ? await triageSeededSurface(art, routeTriageCaller(llm), seeded)
+        : seeded
+      await runAgentic(llm, ranked, floor)
+    }
   } finally {
     stop('run_end')
     await rt.transcript?.flush()
@@ -220,6 +230,21 @@ async function runCodingSwarmAccelerated(
     turnsUsed: ledger.turns,
     spendUsd: rt.telemetry.spendUsd(),
     elapsedSec: rt.telemetry.elapsedSec(),
+  }
+}
+
+/** Adapt the accelerated LLM port to the shared triage caller: one tool-less system + user completion. */
+function routeTriageCaller(llm: AcceleratedLlmPort): RouteTriageCaller {
+  return async ({ system, user }) => {
+    const res = await llm.complete({
+      messages: [
+        { role: 'system', content: system },
+        { role: 'user', content: user },
+      ],
+      tools: [],
+      toolChoice: 'auto',
+    })
+    return res.text
   }
 }
 
