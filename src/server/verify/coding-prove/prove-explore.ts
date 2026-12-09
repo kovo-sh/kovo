@@ -30,6 +30,7 @@ import {
   runDeferredCleanups,
   runRoundScriptWithTimeout,
 } from './prove-round-lifecycle.ts'
+import { kovoFetchPageBundles, type KovoFetchPageBundles } from './prove-page-bundles.ts'
 import type { ProveScriptNote } from './prove-sandbox-api.ts'
 import type { VmRejectionScope } from './vm-rejection-scope.ts'
 
@@ -278,11 +279,17 @@ function isPlainRecord(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === 'object' && !Array.isArray(v)
 }
 
-/** `kovo.get/post/put/patch/delete(persona, url, options?)` over the round's `kovo.http`. */
+/**
+ * `kovo.get/post/put/patch/delete(persona, url, options?)` over the round's `kovo.http`, plus
+ * `kovo.fetchPageBundles(persona, pagePath, { match?, maxBundles?, contextChars? })`: framework-agnostic live
+ * page + same-origin script-asset inspection over the same brokered `kovo.get` (see `prove-page-bundles.ts`).
+ */
 export function kovoHttpVerbs(
   http: (first: unknown, second?: unknown, third?: unknown) => Promise<unknown>,
 ): Readonly<
-  Record<'get' | 'post' | 'put' | 'patch' | 'delete', (...a: unknown[]) => Promise<unknown>>
+  Record<'get' | 'post' | 'put' | 'patch' | 'delete', (...a: unknown[]) => Promise<unknown>> & {
+    fetchPageBundles: KovoFetchPageBundles
+  }
 > {
   const verb = (method: string) => (persona: unknown, url: unknown, opts?: unknown) =>
     // Non-object options reach the strict normalizer unchanged (fail closed, never silently dropped).
@@ -293,6 +300,7 @@ export function kovoHttpVerbs(
     put: verb('PUT'),
     patch: verb('PATCH'),
     delete: verb('DELETE'),
+    fetchPageBundles: kovoFetchPageBundles(verb('GET')),
   }
 }
 

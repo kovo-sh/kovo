@@ -8,6 +8,19 @@
 import { decodeNextFlightPayload } from '../../core/http/next-flight.ts'
 import { tryParseJson } from './prove-sandbox-api.ts'
 
+/**
+ * Host-reserved response header marking a body the broker truncated at its response-size cap (hosted runtime and the
+ * live seam bridge set it); surfaced to scripts as `bodyTruncated`.
+ */
+const PROVE_BODY_TRUNCATED_HEADER = 'x-kovo-truncated'
+
+/** The reserved truncation header for a transport response (empty when the body arrived whole). */
+export function bodyTruncatedMark(res: {
+  readonly bodyTruncated?: boolean | undefined
+}): Readonly<Record<string, string>> {
+  return res.bodyTruncated === true ? { [PROVE_BODY_TRUNCATED_HEADER]: '1' } : {}
+}
+
 export interface ProveRawResponse {
   readonly status: number
   readonly headers: Readonly<Record<string, string>> | undefined
@@ -22,6 +35,8 @@ export interface ProveResponseView {
   readonly headers: Readonly<Record<string, string>>
   readonly body: string
   readonly text: string
+  /** True when the broker cut the body at its response-size cap (content past the cap is not in `body`). */
+  readonly bodyTruncated: boolean
   readonly exchangeId: string
   readonly location: string | null
   readonly cookies: Readonly<Record<string, string>>
@@ -141,6 +156,7 @@ export function buildProveResponseHelpers(raw: ProveRawResponse): ProveResponseV
     headers,
     body,
     text: body,
+    bodyTruncated: Boolean(header(PROVE_BODY_TRUNCATED_HEADER)),
     exchangeId: raw.exchangeId,
     location: header('location') ?? header('x-action-redirect') ?? null,
     cookies: parseCookies(header('set-cookie')),
