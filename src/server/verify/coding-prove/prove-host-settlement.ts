@@ -473,7 +473,7 @@ async function settleStoredComputeExpr(
     }
   }
   return {
-    confirmed: true,
+    confirmed: out.confirmed,
     pathTemplate: storePath,
     reasonCode: machineCode('kernel_confirmed', out.reasonCode),
     receipt: {
