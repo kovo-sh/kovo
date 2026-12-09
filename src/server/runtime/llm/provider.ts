@@ -49,6 +49,7 @@ import {
 } from './provider-core-options.ts'
 import { providerPoolWithHost, testProviderWithHost } from './provider-core-pool.ts'
 import { providerWithHost } from './provider-core-stream.ts'
+import { isSubstantiveStreamFrame } from './stream-substance.ts'
 import {
   SseUsageAccumulator,
   applySessionAffinityHeaders,
@@ -322,8 +323,8 @@ function makeFetch(
         onTotalAbortHook?.()
       }
       totalSignal.addEventListener('abort', onTotalAbort, { once: true })
-      // Enforce firstEventTimeoutMs ONLY until the first chunk/event arrives (disarmed via
-      // clearFirstEventTimer), so healthy multi-chunk streams are never aborted mid-body.
+      // Enforce firstEventTimeoutMs until the first SUBSTANTIVE frame (`isSubstantiveStreamFrame`): `response.created` /
+      // keepalives never disarm it; once output flows only the idle timer runs, so healthy streams never abort mid-body.
       const fetchSignal = AbortSignal.any([totalSignal, firstEventController.signal, streamAbortController.signal])
       let handoffToStream = false
       let awaitingResponse = true
@@ -606,12 +607,9 @@ function makeFetch(
         const sanitized = sanitizeProviderStream(response.body, settings.key, settings.protocol, {
           secrets: getSecrets,
           responseLimit,
-          onFirstChunk: () => {
-            emittedAnyChunk = true
-            clearFirstEventTimer()
-            armIdleTimer()
-          },
+          onFirstChunk: () => { emittedAnyChunk = true },
           onFrame: data => {
+            if (isSubstantiveStreamFrame(data)) { clearFirstEventTimer(); armIdleTimer(); options.onStreamActivity?.() }
             usageAccumulator.feedData(data)
             responseSignals.feedData(data)
             internal.argTracker?.feedData(data)
@@ -639,11 +637,6 @@ function makeFetch(
               }
             }
           },
-          onActivity: () => {
-            clearFirstEventTimer()
-            armIdleTimer()
-            options.onStreamActivity?.()
-          },
         })
 
         const monitorTransformer: Transformer<Uint8Array, Uint8Array> & { cancel?: () => void } = {
@@ -660,7 +653,7 @@ function makeFetch(
               failStream(typed)
               return
             }
-            armIdleTimer()
+            if (firstEventTimer === undefined) armIdleTimer() // else armed by the first substantive frame
           },
           transform(chunk, controller) {
             emittedAnyChunk = true

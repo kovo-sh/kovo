@@ -474,8 +474,10 @@ test('H-26: Active stream that stalls after chunk 1 is still aborted by idleTime
     res.writeHead(200, { 'content-type': 'text/event-stream' })
     res.write(sse([
       { type: 'response.created', response: { id: 'resp_stall', status: 'in_progress' } },
+      { type: 'response.output_text.delta', item_id: 'msg_stall', output_index: 0, content_index: 0, delta: 'Hel' },
     ]))
-    // Disarms firstEventTimeoutMs, then stalls silently forever -> idleTimeoutMs must fire.
+    // The substantive delta disarms firstEventTimeoutMs (`response.created` alone never does), then the stream
+    // stalls silently forever -> idleTimeoutMs must fire.
   }).listen(0, '127.0.0.1')
   t.after(async () => {
     server.closeAllConnections()

@@ -4,6 +4,7 @@ import { DEFAULT_PROVIDER, providerSettings } from '../src/domain.ts'
 import {
   CONSERVATIVE_UNKNOWN_CONTEXT_WINDOW,
   FAILOVER_FIRST_EVENT_SWITCH_MS,
+  FAILOVER_MAX_PREFILL_ALLOWANCE_MS,
   MAX_PREFILL_FIRST_EVENT_TIMEOUT_MS,
   MIN_EXPLICIT_CONTEXT_WINDOW,
   overflowHalveWindow,
@@ -162,12 +163,19 @@ describe('prefill-aware turn timeouts', () => {
     assert.equal(t.prefillAllowanceMs, 0)
   })
 
-  test('a 150K-token uncached prefill extends first-event far past the 15s / 28s windows', () => {
-    const t = resolveTurnTimeouts(policy, { hasBackup: true, uncachedPromptTokens: 150_000 })
+  test('a 150K-token uncached prefill extends the last candidate; a queued backup caps the switch at 18s', () => {
+    const t = resolveTurnTimeouts(policy, { uncachedPromptTokens: 150_000 })
     assert.ok(t.firstEventTimeoutMs >= 60_000, `got ${t.firstEventTimeoutMs}`)
     assert.ok(t.totalTimeoutMs >= t.firstEventTimeoutMs + t.idleTimeoutMs)
+    const backup = resolveTurnTimeouts(policy, { hasBackup: true, uncachedPromptTokens: 150_000 })
+    assert.equal(
+      backup.firstEventTimeoutMs,
+      FAILOVER_FIRST_EVENT_SWITCH_MS + FAILOVER_MAX_PREFILL_ALLOWANCE_MS,
+    )
+    assert.ok(backup.firstEventTimeoutMs <= 18_000)
+    assert.ok(backup.totalTimeoutMs >= backup.firstEventTimeoutMs + backup.idleTimeoutMs)
     const small = resolveTurnTimeouts(policy, { hasBackup: true, uncachedPromptTokens: 5_000 })
-    assert.ok(small.firstEventTimeoutMs < t.firstEventTimeoutMs)
+    assert.ok(small.firstEventTimeoutMs < backup.firstEventTimeoutMs)
   })
 
   test('the prefill extension is capped', () => {
