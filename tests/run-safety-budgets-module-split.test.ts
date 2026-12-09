@@ -147,6 +147,11 @@ const FACADE_RUNTIME_EXPORTS = [
   'runKeyedExclusive',
   'settledValuesOrThrow',
   'withPrepassRequestCeiling',
+  // C47-MWPI W0-S1: multi-worker origin isolation physical ceilings
+  'ORIGIN_QUIESCE_HOLD_MAX_MS',
+  'ORIGIN_QUIESCE_WAIT_MAX_MS',
+  'WORKER_TELEMETRY_MAX_BUCKETS',
+  'resolveMaxActiveJarsPerRun',
 ]
 
 function withLiveEnv<T>(vars: Record<string, string>, fn: () => T): T {
