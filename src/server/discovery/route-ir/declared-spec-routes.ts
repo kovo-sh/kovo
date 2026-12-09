@@ -40,8 +40,8 @@ export interface ExtractDeclaredRouteIROptions {
 }
 
 /** `/users/{id}` -> `/users/:id` (query / fragment suffixes of multiplexed keys are dropped). */
-const routeTemplateOf = (rawPath: string): string =>
-  (rawPath.split(/[?#]/)[0] ?? rawPath).replace(/\{([^}/]+)\}/g, ':$1')
+const routeTemplateOf = (routePath: string): string =>
+  (routePath.split(/[?#]/)[0] ?? routePath).replace(/\{([^}/]+)\}/g, ':$1')
 
 /** 1-based line of the first quoted or bare `rawPath:` key in `content` (1 when the key is not found verbatim). */
 function keyLine(content: string, rawPath: string): number {
@@ -106,7 +106,7 @@ export function extractDeclaredRouteIR(options: ExtractDeclaredRouteIROptions): 
       continue
     }
     for (const op of declaredSpecDocumentOperations(doc)) {
-      const pathTemplate = routeTemplateOf(op.rawPath)
+      const pathTemplate = routeTemplateOf(op.routePath)
       const opKey = `http:${op.method} ${pathTemplate}`
       const line = keyLine(file.content, op.rawPath)
       const key = `${opKey}@${file.path}:${line}`
