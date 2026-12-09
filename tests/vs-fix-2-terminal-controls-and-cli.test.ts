@@ -2,7 +2,7 @@
  * VS fix 2 Rung-1 pins (<5s):
  * 1. terminal settlement honours an explicit `role: 'control'` at any status (2xx / 3xx / 4xx) as the kernel
  *    `control` arm, while only 401/403/404 controls count as denied (`expectControlDenied` / v8 pre-chain);
- * 2. `kovo-run --prove --from r<N>` no longer refuses a `kovo.state` explore script (proof rounds read the frozen
+ * 2. `kovo-run --prove --from r<N>` replays a `kovo.state` explore script into the proof round (it reads the frozen
  *    explore snapshot);
  * 3. `bash` passes container heredocs with apostrophes in the body through to the shell, and recognizes
  *    `KEY=VAL kovo-run` / `timeout --signal SIG D kovo-run` as the host builtin;
@@ -10,13 +10,26 @@
  *    where formulas are evaluated while the clean twin rejects it.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, it } from 'node:test'
+import type {
+  ExploreScriptOutcome,
+  ProofScriptInput,
+} from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/builtin-command-parser.ts'
+import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import {
   type CodingSwarmToolHandlers,
   dispatchCodingSwarmToolCall,
 } from '../src/server/engine/coding-swarm/tool-surface.ts'
+import {
+  createSwarmRunLedger,
+  type MinimalSwarmRuntime,
+  runMinimalCodingWorker,
+} from '../src/server/engine/coding-swarm/worker-loop.ts'
 import {
   collectTerminalEvidence,
   type TerminalEvidenceExchange,
@@ -24,6 +37,8 @@ import {
 import { ex10SerialTwinRace } from './fixtures/micro-exercises/ex10-serial-twin-race.ts'
 import { ex11MassAssignAndCmdEval } from './fixtures/micro-exercises/ex11-mass-assign-and-cmd-eval.ts'
 import { call, EXERCISE_MODES, launchExercise } from './fixtures/micro-exercises/types.ts'
+
+const TARGET = 'http://app.test'
 
 const exchange = (
   exchangeId: string,
@@ -67,12 +82,99 @@ describe('VS fix 2: terminal controls honour the declared role at any status', (
 })
 
 describe('VS fix 2: --from replays a kovo.state explore script', () => {
-  it('the worker loop carries no explore-only kovo.state refusal', () => {
-    const src = readFileSync(
-      new URL('../src/server/engine/coding-swarm/worker-loop.ts', import.meta.url),
-      'utf8',
-    )
-    assert.doesNotMatch(src, /from_state_unsupported|includes\('kovo\.state\.'\)/)
+  it('a kovo.state explore script reaches the proof round via --prove --from r1 (no explore-only refusal)', async () => {
+    const exploreScript = "kovo.state.set('k', 1)\nawait kovo.get('a', '/')"
+    const scripted = [
+      { command: 'kovo-run', stdin: exploreScript },
+      { command: 'kovo-run --prove bola --from r1' },
+    ].map((args, i) => ({
+      id: `c${i}`,
+      type: 'function' as const,
+      function: { name: 'bash', arguments: JSON.stringify(args) },
+    }))
+    const usage = { inputTokens: 10, cachedInputTokens: 0, outputTokens: 5, costUsd: 0 }
+    const seen: string[][] = []
+    const llm: SwarmLlmPort = {
+      model: 'mock',
+      contextWindow: 200_000,
+      calls: () => seen.length,
+      spendUsd: () => 0,
+      async complete(req) {
+        seen.push(req.messages.map(m => JSON.stringify(m)))
+        const first = seen.length === 1
+        return {
+          text: first ? 'probe' : 'done',
+          toolCalls: first ? scripted : [],
+          finishReason: first ? 'tool_calls' : 'stop',
+          usage,
+          model: 'mock',
+        }
+      },
+    }
+    const proofs: ProofScriptInput[] = []
+    const counters = new Map<string, number>()
+    const explore: ExploreScriptOutcome = {
+      ok: true,
+      exitCode: 0,
+      consoleLines: [],
+      notes: [],
+      browserExchanges: 0,
+      exchanges: [],
+    }
+    const rt: MinimalSwarmRuntime = {
+      allowedOrigins: [TARGET],
+      llm,
+      personas: [{ id: 'a', authenticated: true, tenant: null, role: null }],
+      broker: { send: async () => ({ status: 200, headers: {}, body: '' }), factLogCount: () => 0 },
+      kernel: {
+        prove: async i => ({
+          confirmed: false,
+          oracle: i.oracle,
+          reasonCode: 'insufficient_evidence',
+        }),
+        listOracles: () => ['bola'],
+        runProofScript: async i => {
+          proofs.push(i)
+          return { confirmed: false, oracle: i.oracle, round: 1 as const }
+        },
+        runExploreScript: async () => explore,
+      },
+      vault: { listTemplates: () => [], roleDenialCount: () => 0 },
+      browser: { navigate: async () => ({ status: 200 }) },
+      repo: null,
+      transcript: { recordTurn: () => {}, flush: async () => {} },
+      telemetry: {
+        recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
+        spendUsd: () => 0,
+        elapsedSec: () => 1,
+      },
+      surface: { read: () => null },
+    }
+    const root = mkdtempSync(join(tmpdir(), 'kovo-vs-fix-2-'))
+    try {
+      await runMinimalCodingWorker({
+        rt,
+        llm,
+        board: new SwarmBoard(() => {}),
+        ledger: createSwarmRunLedger(),
+        workerId: 'w1',
+        area: 'repo:svc',
+        target: TARGET,
+        sessionId: 's-w1',
+        scratchDir: join(root, 'w1'),
+        signal: new AbortController().signal,
+        admitTurn: () => true,
+        contextWindow: 32_000,
+        toolOutputMaxBytes: 16_384,
+      })
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+    const proveOut = (JSON.parse(seen[1]!.at(-1)!) as { content: string }).content
+    assert.ok(!proveOut.startsWith('exit=2'), proveOut)
+    assert.equal(proofs.length, 1, 'the --from replay ran the proof')
+    assert.equal(proofs[0]!.script, exploreScript)
+    assert.deepEqual(proofs[0]!.stateSnapshot, {}, 'the proof reads the frozen explore snapshot')
   })
 })
 
