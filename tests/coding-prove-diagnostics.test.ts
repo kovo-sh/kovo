@@ -378,11 +378,9 @@ describe('protocol-faithful ensureAnonControl', () => {
     assert.ok(control, 'host issued the automatic anonymous control')
     assert.equal(control.headers['next-action'], 'act_7f3a')
     assert.equal(control.headers['content-type'], 'text/plain;charset=UTF-8')
-    assert.equal(
-      control.headers['x-debug-token'],
-      undefined,
-      'non-protocol headers are never replayed',
-    )
+    // BL2-PH-01: any non-credential framing header replays verbatim; persona credentials never do.
+    assert.equal(control.headers['x-debug-token'], 'scr1pt-set', 'non-credential headers replay')
+    assert.equal(control.headers['x-session'], undefined, 'persona credential never replayed')
     assert.match(JSON.parse(control.body)[0], /^5\d\d$/, 'body envelope preserved')
   })
 

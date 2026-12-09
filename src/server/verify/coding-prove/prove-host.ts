@@ -175,6 +175,8 @@ import {
   replayProveWireBody,
 } from './prove-wire-body.ts'
 import type { ExternalStaticTraversalWitness } from '../../boundary/external/index.ts'
+import { attestedAnonReplayHeaders } from '../../boundary/transport/broker-request-send.ts'
+import { AUTH_OR_BYPASS_HEADER_RE } from '../../proof-kernel/reflection.ts'
 import {
   normalizeProveWsCall,
   planProveWebsocket,
@@ -364,13 +366,6 @@ function custodyMintsOf(state: RoundState, handles: ReadonlySet<string>): ProveC
   }
   return out
 }
-
-/**
- * Protocol framing headers a host anonymous control replays (never credentials: persona auth is broker-injected
- * and every other header is dropped). Names are the HTTP / Server Action / tRPC / GraphQL wire-protocol headers.
- */
-const PROTOCOL_CONTROL_HEADER_RE =
-  /^(content-type|accept|next-action|next-router-state-tree|rsc|x-trpc-[a-z0-9-]+|trpc-accept|apollo-require-preflight|x-apollo-operation-name|graphql-[a-z0-9-]+)$/i
 
 /** `body` with every host-minted plaintext (canaries, arms, challenges) replaced by an empty string. */
 function blankMintedSecrets(
@@ -956,12 +951,14 @@ export class CodingProveHost {
         proveOperationKeyOf(e) === targetOp,
     )
     if (hasSameOpAnon) return
-    // Protocol-faithful control: the probe's protocol framing headers and its body envelope with every host-minted
-    // secret blanked (except `keepSecret`: the probe's own attacker mutation canary, which non-REST same-object
-    // controls need byte-identical), so framework legitimacy checks (Server Action ids, RPC content types) still pass.
-    const headers = Object.fromEntries(
-      Object.entries(probe.requestHeaders).filter(([k]) => PROTOCOL_CONTROL_HEADER_RE.test(k)),
-    )
+    // Protocol-faithful control: the probe's headers minus credentials (static auth/bypass names, broker-attested
+    // injected names, persona-credential-bearing values) and its body envelope with every host-minted secret blanked
+    // (except `keepSecret`: the probe's own attacker mutation canary, which non-REST same-object controls need
+    // byte-identical), so any framework's framing / legitimacy checks still pass on a public endpoint.
+    const fact = this.factLog?.getExchange(probe.exchangeId)
+    const replay = attestedAnonReplayHeaders(probe.requestHeaders, fact, AUTH_OR_BYPASS_HEADER_RE)
+    const { headers, attested } = replay
+    this.onCounter?.(`coding_prove.anon_control.${attested ? 'attested' : 'unattested'}_replay`)
     const body = READ_METHODS.has(targetMethod)
       ? undefined
       : blankMintedSecrets(probe.requestBody, state, keepSecret)
