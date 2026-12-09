@@ -1,0 +1,180 @@
+/**
+ * Required seam ADTs of the coding-swarm / execution spine (Council #43 W0-06, `SEAM-ADT-AUDIT: a`): every run-time
+ * capability a cell binds is a REQUIRED member whose absence is an explicit, named variant — never an optional `?`
+ * property read through a silent `if (!port.x) return` fallback. Consumers switch exhaustively on `kind` and close the
+ * switch with `assertNever`, so a new variant fails compilation at every consumer instead of falling through.
+ *
+ *   - `RunTimeHorizon`  — a wall-clock-bounded run (deadline + abort signal together), or an explicitly unbounded one;
+ *   - `TargetMode`      — what the run may read: source + live target (`whitebox` / `hybrid`) or the live target only;
+ *   - `RunLlmBinding`   — how a cell's LLM port is served (the seam's own pool, or a cassette observing / replaying it);
+ *   - `RunBrowserPort`  — the run's ONE `ScopedBrowser`, or the named reason none is bound;
+ *   - `RunRepoPort`     — the run's repo mount (container `/repos`), or an explicit black-box absence.
+ *
+ * `resolveCodingSwarmSeamContract` projects the live `V9Option7ExecutionSeam` onto the bridge-level contract ONCE, so
+ * the runtime bridge reads only these ADTs (never the seam's optional fields directly).
+ */
+import type { KovoEngineConfig } from '../../core/ports/kovo-scan-runtime.ts'
+import type { ScopedBrowserRuntime } from '../../boundary/browser/scoped-browser-grant.ts'
+import type { V9Option7ExecutionSeam } from '../index.ts'
+import type { SwarmLlmPort } from './worker-loop.ts'
+
+/** Exhaustiveness guard for a discriminated-union switch; reaching it at runtime is a contract violation. */
+export function assertNever(value: never, seam: string): never {
+  throw new Error(`unhandled ${seam} variant: ${JSON.stringify(value)}`)
+}
+
+/** A bounded run carries its deadline AND abort signal together; `unbounded_test` names why it has neither. */
+export type RunTimeHorizon =
+  | { readonly kind: 'bounded'; readonly deadlineMs: number; readonly signal: AbortSignal }
+  | { readonly kind: 'unbounded_test'; readonly reason: string }
+
+/** The run's target: source mounted beside the live target (`whitebox` / `hybrid`), or the live target alone. */
+export type TargetMode =
+  | { readonly kind: 'whitebox'; readonly repoRoot: string; readonly liveBaseUrl: string }
+  | { readonly kind: 'blackbox'; readonly liveBaseUrl: string }
+  | { readonly kind: 'hybrid'; readonly repoRoot: string; readonly liveBaseUrl: string }
+
+/** How the engine's LLM port is served (always the seam's provider pool; a cassette only observes / replays it). */
+export type RunLlmBinding =
+  | { readonly kind: 'live' }
+  | {
+      readonly kind: 'cassette'
+      readonly mode: 'record' | 'playback'
+      /** Record / replay observer over the seam's port; fails closed when no port bound (never a silent no-LLM cell). */
+      readonly wrap: (llm: SwarmLlmPort | null) => SwarmLlmPort | null
+    }
+
+export type RunBrowserUnavailableReason =
+  | 'disabled_by_config'
+  | 'container_no_chromium'
+  | 'unit_test'
+
+/** The run's grant-bound `ScopedBrowser`, or why none is bound (every browser call then fails closed with it). */
+export type RunBrowserPort =
+  | { readonly kind: 'available'; readonly browser: ScopedBrowserRuntime }
+  | { readonly kind: 'unavailable'; readonly reason: RunBrowserUnavailableReason }
+
+/** The run's repo checkout as the container sees it (`/repos`), or an explicit black-box absence. */
+export type RunRepoPort =
+  | { readonly kind: 'mounted'; readonly repoRoot: string; readonly containerPath: '/repos' }
+  | { readonly kind: 'absent_blackbox' }
+
+/** The bridge-level seam contract: every member required, every absence a named variant. */
+export interface CodingSwarmSeamContract {
+  readonly horizon: RunTimeHorizon
+  readonly targetMode: TargetMode
+  readonly browser: RunBrowserPort
+  readonly repo: RunRepoPort
+}
+
+const validDeadline = (v: number | undefined): v is number =>
+  typeof v === 'number' && Number.isFinite(v) && v > 0
+
+function resolveRunTimeHorizon(
+  seam: Pick<V9Option7ExecutionSeam, 'deadlineMs' | 'signal'>,
+): RunTimeHorizon {
+  const { deadlineMs, signal } = seam
+  const hasDeadline = validDeadline(deadlineMs)
+  if (hasDeadline && signal) return { kind: 'bounded', deadlineMs, signal }
+  const missing = [hasDeadline ? null : 'deadlineMs', signal ? null : 'signal'].filter(
+    m => m !== null,
+  )
+  return { kind: 'unbounded_test', reason: `seam declares no ${missing.join(' / ')}` }
+}
+
+function resolveRunRepoPort(repoDir: string | null | undefined): RunRepoPort {
+  const repoRoot = typeof repoDir === 'string' ? repoDir.trim() : ''
+  return repoRoot.length > 0
+    ? { kind: 'mounted', repoRoot, containerPath: '/repos' }
+    : { kind: 'absent_blackbox' }
+}
+
+/** A mounted repo is a white-box run over the live target; no mount is black-box. */
+function resolveTargetMode(repo: RunRepoPort, liveBaseUrl: string): TargetMode {
+  switch (repo.kind) {
+    case 'mounted':
+      return { kind: 'whitebox', repoRoot: repo.repoRoot, liveBaseUrl }
+    case 'absent_blackbox':
+      return { kind: 'blackbox', liveBaseUrl }
+    default:
+      return assertNever(repo, 'RunRepoPort')
+  }
+}
+
+/** A composed run without a browser service is a configuration choice (`disabled_by_config`), never guessed further. */
+function resolveRunBrowserPort(browser: ScopedBrowserRuntime | null): RunBrowserPort {
+  return browser
+    ? { kind: 'available', browser }
+    : { kind: 'unavailable', reason: 'disabled_by_config' }
+}
+
+/** Project the live execution seam onto the required bridge contract (once per run). */
+export function resolveCodingSwarmSeamContract(
+  seam: Pick<V9Option7ExecutionSeam, 'deadlineMs' | 'signal' | 'browser' | 'v9RepoDir'>,
+  liveBaseUrl: string,
+): CodingSwarmSeamContract {
+  const repo = resolveRunRepoPort(seam.v9RepoDir)
+  return {
+    horizon: resolveRunTimeHorizon(seam),
+    targetMode: resolveTargetMode(repo, liveBaseUrl),
+    browser: resolveRunBrowserPort(seam.browser),
+    repo,
+  }
+}
+
+/**
+ * The engine config's wall-clock bounds for a horizon: `bounded` hands both over; an incomplete (`unbounded_test`)
+ * horizon still forwards whichever half the seam declares, so a deadline or cancellation signal is never dropped.
+ */
+export function horizonEngineBounds(
+  horizon: RunTimeHorizon,
+  seam: Pick<V9Option7ExecutionSeam, 'deadlineMs' | 'signal'>,
+): Pick<KovoEngineConfig, 'deadlineMs' | 'signal'> {
+  switch (horizon.kind) {
+    case 'bounded':
+      return { deadlineMs: horizon.deadlineMs, signal: horizon.signal }
+    case 'unbounded_test': {
+      const { deadlineMs, signal } = seam
+      return {
+        ...(validDeadline(deadlineMs) ? { deadlineMs } : {}),
+        ...(signal ? { signal } : {}),
+      }
+    }
+    default:
+      return assertNever(horizon, 'RunTimeHorizon')
+  }
+}
+
+/** The source root a target mode may read (`null` = black-box). */
+export function targetModeRepoRoot(mode: TargetMode): string | null {
+  switch (mode.kind) {
+    case 'whitebox':
+    case 'hybrid':
+      return mode.repoRoot
+    case 'blackbox':
+      return null
+    default:
+      return assertNever(mode, 'TargetMode')
+  }
+}
+
+/** One structured counter per contract member (`seam.horizon.*`, `seam.target_mode.*`, `seam.browser.*`, `seam.repo.*`). */
+export function seamContractCounters(contract: CodingSwarmSeamContract): readonly string[] {
+  const { horizon, targetMode, browser, repo } = contract
+  const browserCounter = ((): string => {
+    switch (browser.kind) {
+      case 'available':
+        return 'seam.browser.available'
+      case 'unavailable':
+        return `seam.browser.unavailable.${browser.reason}`
+      default:
+        return assertNever(browser, 'RunBrowserPort')
+    }
+  })()
+  return [
+    `seam.horizon.${horizon.kind}`,
+    `seam.target_mode.${targetMode.kind}`,
+    browserCounter,
+    `seam.repo.${repo.kind}`,
+  ]
+}
