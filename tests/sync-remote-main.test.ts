@@ -353,7 +353,7 @@ describe('sync-remote-main: end-to-end against a shimmed remote', () => {
   it('suite state is isolated: default state + scratch dirs resolve under the suite root, never ~/.config/kovo', () => {
     assert.equal(sync.stateDir(), join(ROOT, 'suite-state'))
     assert.equal(resolveKovoTmpDir(), join(ROOT, 'suite-tmp'))
-    for (const env of [GIT_ENV, fixture().env]) assert.ok(String(env.KOVO_STATE_DIR).startsWith(ROOT))
+    for (const env of [GIT_ENV, fixture().env]) assert.ok(String((env as Record<string, unknown>).KOVO_STATE_DIR).startsWith(ROOT))
   })
 
   it('--async spawns itself detached + unref()ed with output appended to sync-remote.log', () => {

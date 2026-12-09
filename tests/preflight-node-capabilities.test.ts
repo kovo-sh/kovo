@@ -32,10 +32,13 @@ import {
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
-import { REMOTE_PATH_PREFIX } from '../scripts/pool-scheduler.mjs'
+import { pathToFileURL } from 'node:url'
 import { mintLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
+const { REMOTE_PATH_PREFIX } = (await import(
+  pathToFileURL(join(REPO_ROOT, 'scripts/pool-scheduler.mjs')).href
+)) as { REMOTE_PATH_PREFIX: string }
 const PREFLIGHT = join(REPO_ROOT, 'scripts/preflight-node-capabilities.ts')
 const SYNC_SH = join(REPO_ROOT, 'scripts/sync-warm-farm.sh')
 
