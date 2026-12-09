@@ -12,6 +12,7 @@ import type { NamedSecret } from '../../redact.ts'
 import type { InteractiveActionResults } from './scoped-browser-interactive.ts'
 import type { PooledVisitState } from './scoped-browser-pool.ts'
 import type { BrowserWebSocketRecord } from './scoped-browser-context-capture.ts'
+import { raceDeadline } from './scoped-browser-deadline.ts'
 import type {
   BrowserDomSinkTrace,
   BrowserExecutionAttestation,
@@ -244,8 +245,12 @@ export function captureProbeSnapshot(page: PlaywrightPage, probeOptions: ProbeSn
 
 export type ProbeSnapshot = Awaited<ReturnType<typeof captureProbeSnapshot>>
 
-/** In-page snapshot for pooled visits (no probes; key names only). */
-export function capturePooledSnapshot(page: PlaywrightPage) {
+/** In-page snapshot for pooled visits (no probes; key names only), settled no later than the visit `deadline`. */
+export function capturePooledSnapshot(page: PlaywrightPage, deadline?: AbortSignal) {
+  return raceDeadline(pooledSnapshotEvaluate(page), deadline)
+}
+
+function pooledSnapshotEvaluate(page: PlaywrightPage) {
   return page.evaluate(() => {
     const probe = (
       window as unknown as {
@@ -337,7 +342,7 @@ export function capturePooledSnapshot(page: PlaywrightPage) {
   })
 }
 
-export type PooledSnapshot = Awaited<ReturnType<typeof capturePooledSnapshot>>
+export type PooledSnapshot = Awaited<ReturnType<typeof pooledSnapshotEvaluate>>
 
 /** Live per-visit (or per-session-step) collectors and identity feeding {@link assembleProbeVisitResult}. */
 export interface ProbeVisitResultInput {
@@ -519,7 +524,7 @@ export async function assemblePooledVisitResult(
   const finalUrl = egress.redactText(finalUrlRaw, 'browser_result')
   // kovo-cap: render:browser-result-title (bounded page title in the visit report)
   const title = egress
-    .redactText(await page.title().catch(() => ''), 'browser_result')
+    .redactText(await raceDeadline(page.title(), state.signal).catch(() => ''), 'browser_result')
     .slice(0, 300)
   let finalOrigin = initialOrigin
   try {
