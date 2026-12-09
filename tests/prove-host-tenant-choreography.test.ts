@@ -7,9 +7,16 @@ import type { RecordedProveExchange } from '../src/server/verify/coding-prove/pr
 import { withTenantPersonaHint } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   attributeCanaryMints,
+  bindMutationCanary,
   type ProveCanaryMint,
+  selectOwnerReadbacks,
   selectSettlementProbe,
 } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+import {
+  mapProveWireBodyText,
+  proveWireBodyHandleCarrier,
+  proveWireBodyRequestText,
+} from '../src/server/verify/coding-prove/prove-wire-body.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {
@@ -22,6 +29,7 @@ interface Note {
   readonly id: string
   readonly tenant: string
   readonly body: string
+  readonly seed: string
   readonly title: string
 }
 
@@ -49,6 +57,7 @@ async function startNotesApp(): Promise<{ origin: string; setMode: (m: Mode) => 
         id: randomUUID(),
         tenant,
         body: String(parsed.body ?? ''),
+        seed: String(parsed.body ?? ''),
         title: `t${randomBytes(6).toString('hex')}`,
       }
       notes.set(note.id, note)
@@ -63,6 +72,15 @@ async function startNotesApp(): Promise<{ origin: string; setMode: (m: Mode) => 
       if (!note) return json(res, 404, { error: 'not_found' })
       if (mode === 'clean' && note.tenant !== tenant) return json(res, 403, { error: 'forbidden' })
       return json(res, 200, note)
+    }
+    if (m && req.method === 'PUT') {
+      const note = notes.get(m[1]!)
+      if (!note) return json(res, 404, { error: 'not_found' })
+      if (mode === 'clean' && note.tenant !== tenant) return json(res, 403, { error: 'forbidden' })
+      const parsed = JSON.parse(body || '{}') as { body?: string }
+      const updated = { ...note, body: String(parsed.body ?? '') }
+      notes.set(note.id, updated)
+      return json(res, 200, updated)
     }
     json(res, 404, { error: 'not_found' })
   }
@@ -88,8 +106,8 @@ async function harness() {
     },
   })
   disposers.push(() => rt.dispose())
-  const prove = (script: string) =>
-    rt.kernel.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script })
+  const prove = (script: string, mode: 'read' | 'write' = 'read') =>
+    rt.kernel.runProofScript({ oracle: 'tenancy_canary', mode, script })
   return { app, prove }
 }
 
@@ -186,6 +204,47 @@ describe('prove-host tenant persona choreography', () => {
     assert.equal(unbound.confirmed, false)
     assert.equal(unbound.reasonCode, 'missing_host_victim_canary')
   })
+
+  it('write mode binds the transmitted mutation mint to the cross-tenant probe, including bodyBase64', async () => {
+    const { app, prove } = await harness()
+    const script = `
+      const victim = kovo.mint('victimCanary');
+      const created = (await kovo.http('org_a', {
+        method: 'POST', url: '/api/notes', json: { body: victim }, role: 'victimSetup'
+      })).json();
+      await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id });
+      kovo.mint('mutationCanary');
+      const sent = kovo.mint('mutationCanary');
+      await kovo.http('org_b', {
+        method: 'PUT', url: '/api/notes/' + created.id,
+        bodyBase64: btoa(JSON.stringify({ body: sent })), role: 'probe'
+      });
+      await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id });
+    `
+    const vulnerable = await prove(script, 'write')
+    assert.equal(vulnerable.confirmed, true, JSON.stringify(vulnerable))
+    app.setMode('clean')
+    const clean = await prove(script, 'write')
+    assert.equal(clean.confirmed, false, JSON.stringify(clean))
+    assert.notEqual(clean.reasonCode, 'unminted_mutation_canary')
+  })
+
+  it('write-mode missing setup names the four authenticated exchanges without credentials', async () => {
+    const { prove } = await harness()
+    const out = await prove(
+      `
+      await kovo.http('org_a', { method: 'GET', url: '/api/notes' });
+    `,
+      'write',
+    )
+    assert.equal(out.reasonCode, 'missing_host_victim_canary')
+    assert.match(
+      out.hint ?? '',
+      /1\).*victimSetup.*2\).*beforeRead.*3\).*mutationCanary.*4\).*afterRead/,
+    )
+    assert.match(out.hint ?? '', /org_a \(tenant tenant-a\), org_b \(tenant tenant-b\)/)
+    assert.doesNotMatch(JSON.stringify(out), /tok-a|tok-b|x-session/)
+  })
 })
 
 describe('prove-tenant-choreography selectors', () => {
@@ -252,6 +311,97 @@ describe('prove-tenant-choreography selectors', () => {
         mintedSeq: 3,
       },
     )
+  })
+
+  it('claims only the transmitted probe mutation mint and sees handles inside bodyBase64', () => {
+    const unsent: ProveCanaryMint = { handle: 'unsent', kind: 'mutationCanary', plaintext: 'one' }
+    const sent: ProveCanaryMint = { handle: 'sent', kind: 'mutationCanary', plaintext: 'two' }
+    const canaries = [unsent, sent]
+    const owner = ex({
+      exchangeId: 'owner',
+      actorPersona: 'org_a',
+      actorTenant: 'tenant-a',
+      credentialFingerprint: 'owner-fp',
+      roleTag: 'victimSetup',
+      usedHandles: ['sent'],
+    })
+    attributeCanaryMints(canaries, owner.usedHandles, {
+      persona: 'org_a',
+      authenticated: true,
+      tenant: 'tenant-a',
+      exchangeId: 'owner',
+      seq: 1,
+      roleTag: 'victimSetup',
+    })
+    assert.equal(sent.ownerTenant, undefined)
+    const probe = ex({
+      exchangeId: 'probe',
+      actorPersona: 'org_b',
+      actorTenant: 'tenant-b',
+      credentialFingerprint: 'probe-fp',
+      roleTag: 'probe',
+      usedHandles: ['sent'],
+    })
+    assert.equal(bindMutationCanary(canaries, probe, 'tenant-a'), sent)
+    assert.equal(sent.ownerTenant, 'tenant-b')
+    assert.equal(sent.mintedInExchangeId, 'probe')
+    assert.equal(unsent.mintedInExchangeId, undefined)
+    const carrier = {
+      bodyBase64: Buffer.from('{"body":"__KOVO_MINT_0123456789abcdef__"}').toString('base64'),
+    }
+    assert.match(proveWireBodyHandleCarrier(carrier), /__KOVO_MINT_0123456789abcdef__/)
+    const mapped = mapProveWireBodyText(carrier, text =>
+      text.replace('__KOVO_MINT_0123456789abcdef__', 'two'),
+    )
+    assert.deepEqual(JSON.parse(proveWireBodyRequestText(mapped)), { body: 'two' })
+    const multipart = { multipartParts: [{ name: 'body', contentBase64: carrier.bodyBase64 }] }
+    assert.match(proveWireBodyHandleCarrier(multipart), /__KOVO_MINT_0123456789abcdef__/)
+    const mappedMultipart = mapProveWireBodyText(multipart, text =>
+      text.replace('__KOVO_MINT_0123456789abcdef__', 'two'),
+    )
+    assert.match(proveWireBodyRequestText(mappedMultipart), /"body":"two"/)
+  })
+
+  it('selects untagged authenticated owner readbacks around a different probe path', () => {
+    const owner = {
+      actorPersona: 'org_a',
+      actorTenant: 'tenant-a',
+      credentialFingerprint: 'fp',
+    }
+    const before = ex({ ...owner, exchangeId: 'before', seq: 2, path: '/api/notes' })
+    const probe = ex({
+      actorPersona: 'org_b',
+      actorTenant: 'tenant-b',
+      credentialFingerprint: 'fp-b',
+      exchangeId: 'probe',
+      seq: 3,
+      method: 'PUT',
+      path: '/api/notes/n1',
+      roleTag: 'probe',
+    })
+    const afterRead = ex({ ...owner, exchangeId: 'after', seq: 4, path: '/api/notes' })
+    assert.deepEqual(selectOwnerReadbacks([before, probe, afterRead], probe, 'tenant-a'), {
+      beforeRead: before,
+      afterRead,
+    })
+  })
+
+  it('gives the four-step write recipe for both missing canary rejection codes', () => {
+    const personas = [
+      { id: 'org_a', tenant: 'tenant-a', authenticated: true },
+      { id: 'org_b', tenant: 'tenant-b', authenticated: true },
+    ]
+    for (const reasonCode of ['missing_host_victim_canary', 'unminted_mutation_canary']) {
+      const rejected: { confirmed: boolean; reasonCode: string; hint?: string } = {
+        confirmed: false,
+        reasonCode,
+      }
+      const result = withTenantPersonaHint(rejected, [], personas, 'write')
+      assert.match(
+        result.hint ?? '',
+        /1\).*victimSetup.*2\).*beforeRead.*3\).*mutationCanary.*4\).*afterRead/,
+      )
+    }
   })
 
   it('keeps an anonymous probe when no authenticated eligible exchange exists and never steals host slot tags', () => {

@@ -73,8 +73,8 @@ function isTenantAttributedActor(ex: ActorView): boolean {
 }
 
 /**
- * Bind every still-unclaimed canary the sender's exchange carried to that sender — only when it is an authenticated,
- * named-tenant persona (never anonymous / tenant-less, so an anonymous send never blanks the owner tenant).
+ * Provisionally bind owner canaries to authenticated non-probe senders. Mutation mints wait for settlement's
+ * selected cross-tenant probe, so an earlier setup send cannot claim them.
  */
 export function attributeCanaryMints(
   canaries: readonly ProveCanaryMint[],
@@ -85,6 +85,7 @@ export function attributeCanaryMints(
     readonly tenant: string | null
     readonly exchangeId: string
     readonly seq: number
+    readonly roleTag?: string
   },
 ): void {
   const owner = toAuthenticatedPersona(sender.persona)
@@ -92,11 +93,75 @@ export function attributeCanaryMints(
   const used = new Set(usedHandles)
   for (const canary of canaries) {
     if (!used.has(canary.handle) || canary.mintedInExchangeId) continue
+    if (canary.kind === 'mutationCanary' || sender.roleTag === 'probe') continue
     canary.ownerPersona = owner
     canary.ownerTenant = sender.tenant
     canary.mintedInExchangeId = sender.exchangeId
     canary.mintedSeq = sender.seq
   }
+}
+
+/** Select an actually transmitted owner mint, preferring an explicit setup/read role over an untagged send. */
+export function bindVictimCanary(
+  canaries: readonly ProveCanaryMint[],
+  exchanges: readonly RecordedProveExchange[],
+): ProveCanaryMint | undefined {
+  const owners = exchanges.filter(e => isTenantAttributedActor(e) && e.roleTag !== 'probe')
+  const preferred = owners.filter(e => e.roleTag === 'victimSetup' || e.roleTag === 'beforeRead')
+  for (const ex of [...preferred, ...owners.filter(e => !preferred.includes(e))]) {
+    const mint = canaries.find(c => c.kind === 'victimCanary' && ex.usedHandles.includes(c.handle))
+    if (!mint) continue
+    bindMintToExchange(mint, ex)
+    return mint
+  }
+  return undefined
+}
+
+/** Only the selected authenticated cross-tenant probe can claim a transmitted mutation mint. */
+export function bindMutationCanary(
+  canaries: readonly ProveCanaryMint[],
+  probe: RecordedProveExchange,
+  victimTenant: string | null,
+): ProveCanaryMint | undefined {
+  if (!isTenantAttributedActor(probe) || !victimTenant || probe.actorTenant === victimTenant)
+    return undefined
+  const mint = canaries.find(
+    c => c.kind === 'mutationCanary' && probe.usedHandles.includes(c.handle),
+  )
+  if (mint) bindMintToExchange(mint, probe)
+  return mint
+}
+
+function bindMintToExchange(mint: ProveCanaryMint, ex: RecordedProveExchange): void {
+  const owner = toAuthenticatedPersona(ex.actorPersona)
+  if (owner === null || !isNamedTenant(ex.actorTenant) || ex.credentialFingerprint === null) return
+  mint.ownerPersona = owner
+  mint.ownerTenant = ex.actorTenant
+  mint.mintedInExchangeId = ex.exchangeId
+  mint.mintedSeq = ex.seq
+}
+
+/** Chronological owner readbacks, with matching paths preferred and no invented exchanges. */
+export function selectOwnerReadbacks<E extends RecordedProveExchange>(
+  exchanges: readonly E[],
+  probe: E,
+  ownerTenant: string | null,
+): { beforeRead?: E; afterRead?: E } {
+  const ownerReads = exchanges.filter(
+    e => isTenantAttributedActor(e) && e.actorTenant === ownerTenant && READ_METHODS.has(e.method),
+  )
+  const before = ownerReads.filter(e => e.seq < probe.seq)
+  const after = ownerReads.filter(e => e.seq > probe.seq)
+  const beforeRead =
+    before.find(e => e.roleTag === 'beforeRead') ??
+    [...before].reverse().find(e => e.origin === probe.origin && e.path === probe.path) ??
+    before.at(-1)
+  const afterRead =
+    after.find(e => e.roleTag === 'afterRead') ??
+    after.find(e => e.origin === beforeRead?.origin && e.path === beforeRead.path) ??
+    after.find(e => e.origin === probe.origin && e.path === probe.path) ??
+    after[0]
+  return { ...(beforeRead ? { beforeRead } : {}), ...(afterRead ? { afterRead } : {}) }
 }
 
 /**
