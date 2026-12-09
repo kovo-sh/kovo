@@ -174,7 +174,7 @@ function seamLlm(pool: readonly ResolvedModelProfile[]): V9SeamLlm {
   return { turnDriver, model: 'seam-model', contextWindow: 128_000 }
 }
 
-/** The minimal live seam the bridge binds (no REPL pool, no browser, durable transcript in a temp dir). */
+/** The minimal live seam the bridge binds (no worker shell pool, no browser, durable transcript in a temp dir). */
 function bridgeSeam(v9Llm: V9SeamLlm | null): V9Option7ExecutionSeam {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-seam-llm-bridge-'))
   dirs.push(dir)
@@ -216,7 +216,7 @@ describe('canonical LLM counters: live turn driver -> seam LLM port -> seam brid
     assert.equal(counters[LLM_COUNTERS.http429], 1)
     assert.equal(counters[LLM_COUNTERS.profileFailovers], 1)
     assert.equal(counters[LLM_FINISH_COUNTERS.stop], 1)
-    assert.equal(counters['seam.workspace.unavailable.no_sandbox_repl_pool'], 1)
+    assert.equal(counters['seam.workspace.unavailable.no_worker_shell_pool'], 1)
   })
 
   it('response signals (empty / refusal / length) reach the sink under the shared classifier keys', async () => {
@@ -323,19 +323,19 @@ describe('seam ADTs fail closed', () => {
   }
   const observeNothing = { observeSandbox: () => ({}) }
 
-  it('RunWorkspacePort: no REPL pool is a named unavailable variant that binds nothing', async () => {
+  it('RunWorkspacePort: no worker shell pool is a named unavailable variant that binds nothing', async () => {
     const port = resolveRunWorkspacePort({})
-    assert.deepEqual(port, { kind: 'unavailable', reason: 'no_sandbox_repl_pool' })
+    assert.deepEqual(port, { kind: 'unavailable', reason: 'no_worker_shell_pool' })
     const st = state()
     const binding = bindSeamWorkspace(st, port, () => undefined)
-    assert.equal(st.seen.get('seam.workspace.unavailable.no_sandbox_repl_pool'), 1)
+    assert.equal(st.seen.get('seam.workspace.unavailable.no_worker_shell_pool'), 1)
     assert.deepEqual(seamWorkspaceFields(binding, observeNothing), {})
     await disposeSeamWorkspace(binding)
   })
 
-  it('RunWorkspacePort: a REPL pool binds docker workspaces under the run scratch root', async () => {
+  it('RunWorkspacePort: a worker shell pool binds docker workspaces under the run scratch root', async () => {
     const pool = { acquire: async () => assert.fail('no lease before a command') }
-    const port = resolveRunWorkspacePort({ sandboxReplPool: pool as never, runScratchDir: null })
+    const port = resolveRunWorkspacePort({ workerShellPool: pool as never, runScratchDir: null })
     assert.equal(port.kind, 'docker_pool')
     assert.equal(runWorkspaceCounter(port), 'seam.workspace.docker_pool')
     const binding = bindSeamWorkspace(state(), port, () => undefined)

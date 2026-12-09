@@ -1,19 +1,17 @@
 /**
  * `flow_canary` confirmation rendering: a same-path anonymous control recorded AFTER the cross-tenant probe must stay a
- * control. Regression for chronological "last same-path exchange is the probe" tagging, which rendered a confirmed
- * cross-tenant read as "Missing authentication ... the server answered HTTP 401".
+ * control. Regression for a confirmed cross-tenant read rendered as "Missing authentication ... the server answered
+ * HTTP 401".
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import {
-  claimProbeExchangeId,
   composeKernelFindingNarrative,
   kernelFindingVulnClass,
   kernelReceiptShape,
-  replayStepRoles,
-  roleTaggedClaimSteps,
   type CitedClaimExchange,
+  type ReplayTranscriptExchange,
 } from '../src/server/engine/finding-narrative.ts'
 import { agentProofAttribution } from '../src/server/verify/inline/exec-verify-finding-identity.ts'
 
@@ -40,15 +38,20 @@ const cited: CitedClaimExchange[] = [
   },
   { exchangeId: 'gx-anon', origin: ORIGIN, method: 'GET', pathAndQuery: TARGET, status: 401 },
 ]
-const claim = {
-  oracle: 'flow_canary',
-  canary: 'tc',
-  seedExchangeId: 'gx-seed',
-  probeExchangeId: 'gx-probe',
-  anonControlExchangeId: 'gx-anon',
+/** Host-tagged transcript: the named exchange is the probe, everything else a control. */
+function tagged(probeExchangeId: string): ReplayTranscriptExchange[] {
+  return cited.map(ex => ({
+    exchangeId: ex.exchangeId,
+    origin: ex.origin,
+    method: ex.method,
+    pathAndQuery: ex.pathAndQuery,
+    status: ex.status,
+    personaHandle: ex.persona ?? null,
+    sessionRole: ex.exchangeId === probeExchangeId ? 'probe' : 'control',
+  }))
 }
 
-function narrate(steps: ReturnType<typeof roleTaggedClaimSteps>) {
+function narrate(steps: readonly ReplayTranscriptExchange[]) {
   const shape = kernelReceiptShape(
     {},
     steps.map(ex => ex.personaHandle),
@@ -71,25 +74,8 @@ function narrate(steps: ReturnType<typeof roleTaggedClaimSteps>) {
 }
 
 describe('flow_canary finding narrative', () => {
-  it('tags the explicit claim probe, not the chronologically last same-path anon control', () => {
-    const steps = roleTaggedClaimSteps(cited, {
-      probeExchangeId: claimProbeExchangeId(claim),
-      targetPathAndQuery: TARGET,
-    })
-    assert.deepEqual(replayStepRoles(steps), ['control', 'probe', 'control'])
-    assert.equal(steps[1]!.sessionRole, 'probe')
-    assert.equal(steps[2]!.sessionRole, 'control')
-  })
-
-  it('never picks a rejected anonymous exchange as the probe without an explicit pointer', () => {
-    const steps = roleTaggedClaimSteps(cited, { targetPathAndQuery: TARGET })
-    assert.deepEqual(replayStepRoles(steps), ['control', 'probe', 'control'])
-  })
-
   it('renders a cross-tenant read with probe HTTP 200 and control HTTP 401', () => {
-    const story = narrate(
-      roleTaggedClaimSteps(cited, { probeExchangeId: 'gx-probe', targetPathAndQuery: TARGET }),
-    )
+    const story = narrate(tagged('gx-probe'))
     assert.equal(story.title, 'Cross-tenant data access on GET /api/storages/s3/')
     assert.equal(story.actorMode, 'cross_account')
     assert.match(story.reason, /signed in as org_a_member/)
@@ -102,11 +88,7 @@ describe('flow_canary finding narrative', () => {
   })
 
   it('does not describe a rejected anon control as a missing-authentication probe even when roles arrive inverted', () => {
-    const inverted = roleTaggedClaimSteps(cited, {
-      probeExchangeId: 'gx-anon',
-      targetPathAndQuery: TARGET,
-    })
-    const story = narrate(inverted)
+    const story = narrate(tagged('gx-anon'))
     assert.doesNotMatch(story.title, /Missing authentication/)
     assert.doesNotMatch(story.reason, /answered HTTP 401/)
     assert.match(story.reason, /the server answered HTTP 200/)

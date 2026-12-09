@@ -71,14 +71,16 @@ test('moved repo scanner keeps skip-list hygiene and match bounds', () => {
     writeFileSync(join(root, 'src', 'a.ts'), 'const needle = 1\nconst other = 2\nneedle()\n')
     writeFileSync(join(root, 'node_modules', 'b.ts'), 'needle\n')
     writeFileSync(join(root, '.env'), 'needle=1\n')
-    const result = facade.executeSearchRepoScan({
-      realTarget: root,
-      relPosix: '',
-      query: 'needle',
-      regex: false,
-      caseSensitive: true,
-      maxMatches: 1,
-    })
+    const result = facade.executeSearchRepoScan(
+      searchRepo.resolveSearchRepoWorkerRequest({
+        realTarget: root,
+        relPosix: '',
+        query: 'needle',
+        regex: false,
+        caseSensitive: true,
+        maxMatches: 1,
+      }),
+    )
     assert.equal(result.mode, 'literal')
     assert.equal(result.pathPrefix, '/repos')
     assert.deepEqual(result.matches, [

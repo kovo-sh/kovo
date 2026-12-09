@@ -1,10 +1,7 @@
 /**
- * Script-proof persistence describes ONLY receipt-cited exchanges, and a settled universal `ctx.prove.*` confirmation
- * never swallows a co-confirmed single/composite script receipt.
- *
- * - An uncited third persona's exploration requests (even >8 of them, before the proof) must not become the narrative's
- *   victim, nor crowd the cited control/variant pair out of the declarative replay spec.
- * - `settleUniversalWithScriptReceipt` persists the script receipt alongside the already-persisted universal finding.
+ * Script-proof persistence describes ONLY receipt-cited exchanges: an uncited third persona's exploration requests
+ * (even >8 of them, before the proof) must not become the narrative's victim, nor crowd the cited control/variant pair
+ * out of the declarative replay spec.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -13,8 +10,6 @@ import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
 import {
   citedTranscriptOf,
   persistConfirmedScriptProofFinding,
-  settleUniversalWithScriptReceipt,
-  type UniversalProveOutcome,
 } from '../src/server/engine/script-proof-finding.ts'
 import type { Assignment, Run } from '../src/server/store.ts'
 import type { FindingSink } from '../src/server/verify/finding-sink.ts'
@@ -158,81 +153,4 @@ test('citedTranscriptOf falls back to the full transcript only when no cited ID 
     citedTranscriptOf(t, row(['zz']), null).map(e => e.exchangeId),
     ['a', 'b'],
   )
-})
-
-const universal: UniversalProveOutcome = {
-  confirmed: true,
-  reason: 'universal header contract confirmed',
-  composite: false,
-  findingId: 'f-universal',
-  origin: ORIGIN,
-  method: 'GET',
-  path: '/api/cors/me',
-  vulnClass: 'cors_misconfiguration',
-}
-
-test('a settled universal confirmation keeps a co-confirmed single-hop script receipt (neither finding dropped)', async () => {
-  const proof = scriptProof(
-    [
-      { exchangeId: 'gx-control', persona: 'alice', path: '/api/orders/alice-1', role: 'control' },
-      { exchangeId: 'gx-variant', persona: 'bob', path: '/api/orders/alice-1' },
-    ],
-    ['gx-control', 'gx-variant'],
-  )
-  const h = harness()
-  const out = await settleUniversalWithScriptReceipt(universal, proof, [], () =>
-    persistConfirmedScriptProofFinding({
-      host: h.host,
-      run: h.run,
-      assignment: h.assignment,
-      proof,
-      script: 'x',
-      reason: 'r',
-      approvedOrigins: [ORIGIN],
-      secrets: [],
-      sink: h.sink,
-    }),
-  )
-  assert.equal(h.confirmed.length, 1, 'script receipt persisted')
-  assert.equal(out.findingId, 'f-universal')
-  assert.deepEqual(out.findingIds, ['f-universal', h.confirmed[0]!.findingId])
-  assert.equal(out.composite, false)
-})
-
-test('a settled universal confirmation keeps a co-confirmed composite receipt and reports it as composite', async () => {
-  let persists = 0
-  const proof = {
-    verdict: { confirmed: true },
-    receipt: null,
-    compositeReceipt: { verification: { confirmed: true } },
-  } as unknown as AgentScriptProofResult
-  const out = await settleUniversalWithScriptReceipt(universal, proof, [], async () => ({
-    findingId: `f-comp-${++persists}`,
-  }))
-  assert.equal(persists, 1)
-  assert.deepEqual(out.findingIds, ['f-universal', 'f-comp-1'])
-  assert.equal(out.composite, true)
-})
-
-test('no co-confirmed script receipt: the universal outcome stands alone and nothing extra persists', async () => {
-  let persists = 0
-  for (const proof of [
-    {
-      verdict: { confirmed: false },
-      receipt: { verification: { confirmed: true } },
-      compositeReceipt: null,
-    },
-    {
-      verdict: { confirmed: true },
-      receipt: { verification: { confirmed: false } },
-      compositeReceipt: null,
-    },
-  ] as unknown as AgentScriptProofResult[]) {
-    const out = await settleUniversalWithScriptReceipt(universal, proof, [], async () => ({
-      findingId: `f-${++persists}`,
-    }))
-    assert.deepEqual(out.findingIds, ['f-universal'])
-    assert.equal(out.composite, false)
-  }
-  assert.equal(persists, 0)
 })

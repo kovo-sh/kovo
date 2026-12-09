@@ -26,7 +26,7 @@ import type {
   ScopedBrowserOptions,
 } from './scoped-browser-types.ts'
 import { isBrowserConnectPortAllowed } from './scoped-browser-launch-guards.ts'
-import { classifyBrowserHttpRequest } from './scoped-browser-request-policy.ts'
+import { classifyBrowserHttpRequest, isGrantedLoopbackOrigin } from './scoped-browser-request-policy.ts'
 import { normalizeSeedBundle, personaSessionBundle } from './scoped-browser-session-bundle.ts'
 import { ScopedBrowserPooledVisits } from './scoped-browser-pooled-visits.ts'
 import { runIsolatedVisit } from './scoped-browser-isolated-visit.ts'
@@ -317,6 +317,8 @@ export class ScopedBrowser extends ScopedBrowserPooledVisits implements AsyncDis
     const { grant, tier, allowLocalLab, assetScope, wireVault, getBlockedOrigins } = params
     return await EgressGateway.createLoopbackProxy({
       allowLocalLab,
+      // Same exact-origin loopback rule the WireTap classifier admits (no local-lab needed for a granted port).
+      allowLoopbackOrigin: origin => isGrantedLoopbackOrigin(origin, o => grant.canRead(o)),
       ...(grant.scopePolicy ? { scopePolicy: grant.scopePolicy } : {}),
       allowConnectPort: (port, hostname) => isBrowserConnectPortAllowed({
         port,

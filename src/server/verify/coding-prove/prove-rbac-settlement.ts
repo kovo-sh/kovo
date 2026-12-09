@@ -3,7 +3,7 @@
  *
  * Privilege is RELATIVE and behavioral (`core/auth/persona-rank.ts`): persona A outranks persona B in a tenant when
  *   - the operator-declared roles order them (ascending kernel-parity `rankRole`, both ranked), or
- *   - a host-recorded same-tenant denial witness (`getRoleDenialWitnesses`: A's request 2xx where B was denied) shows
+ *   - a host-recorded same-tenant denial witness (bound `roleWitnesses` ledger: A's request 2xx where B was denied) shows
  *     it and the declared roles do not order them the other way.
  * The probe is the `probe` slot (`role:` tag / `kovo.bind`), else the first same-tenant authenticated exchange some
  * configured persona outranks; the privileged control is the bound `privilegedControl` / `control` slot, else a
@@ -33,10 +33,12 @@ import {
 } from '../inline/live-dynamic-role-premises.ts'
 import { toRbacExchange } from './prove-exchange-views.ts'
 import type { ProveGuardAnchorPort } from './prove-host-core.ts'
+import type { ProveRoleWitnessPort, ProveRoleWitnesses } from './prove-host-ports.ts'
+import { assertNever } from '../../run-status.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { tryParseJson } from './prove-sandbox-api.ts'
 import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
-import { selectSettlementProbe } from './prove-tenant-choreography.ts'
+import { missingProbeTagHint, selectSettlementProbe } from './prove-tenant-choreography.ts'
 import { machineCode } from './prove-terminal-evidence.ts'
 
 /** Configured persona metadata the privilege order reads (ids, tenants, declared roles; never credentials). */
@@ -51,12 +53,8 @@ export interface ProveRbacSettlementDeps {
   readonly personas: readonly ProveRbacPersona[]
   readonly personaInfoOf: (persona: string) => ProveRbacPersona
   readonly credentialFingerprintOf: (persona: string) => string | null
-  readonly getRoleDenialWitnesses?:
-    | ((filter?: {
-        readonly origin?: string
-        readonly tenant?: string
-      }) => readonly LiveDynamicDenialWitness[])
-    | undefined
+  /** The run's live role-denial ledger (`unavailable` => only a declared / anchored premise can settle). */
+  readonly roleWitnesses: ProveRoleWitnessPort
   readonly ensureAnonControl: (probe: RecordedProveExchange) => Promise<void>
   /** Host source guard-anchor verifier `input.guardAnchor` binds through (per round, re-validated by the kernel). */
   readonly guardAnchors: ProveGuardAnchorPort
@@ -229,6 +227,21 @@ export function missingPremiseHint(
   return `${reason} ${facts}.${denied}${readProbe || shape}${noWitness}`
 }
 
+/** A bound ledger's host-recorded witnesses; null when no live ledger backs this host (never a silent `[]` ledger). */
+function ledgerWitnessesOf(
+  port: ProveRoleWitnessPort,
+  filter: Parameters<ProveRoleWitnesses>[0],
+): readonly LiveDynamicDenialWitness[] | null {
+  switch (port.kind) {
+    case 'bound':
+      return port.witnesses(filter)
+    case 'unavailable':
+      return null
+    default:
+      return assertNever(port, 'ProveRoleWitnessPort')
+  }
+}
+
 export async function settleProveIntraTenantRbac(
   deps: ProveRbacSettlementDeps,
   exchanges: RecordedProveExchange[],
@@ -237,7 +250,8 @@ export async function settleProveIntraTenantRbac(
   mutationMarker: string | undefined,
 ): Promise<ProveRbacSettlementResult> {
   const order = createPersonaRankPort({
-    witnesses: deps.getRoleDenialWitnesses?.() ?? [],
+    // No live ledger orders personas by their declared roles alone.
+    witnesses: ledgerWitnessesOf(deps.roleWitnesses, undefined) ?? [],
     roleOf: p => deps.personaInfoOf(p).role,
   })
   const outranked = (e: RecordedProveExchange): boolean =>
@@ -245,21 +259,23 @@ export async function settleProveIntraTenantRbac(
     deps.personas.some(
       p => p.tenant === e.actorTenant && order.outranks(p.id, e.actorPersona, e.actorTenant),
     )
-  const selected = selectSettlementProbe(exchanges, outranked, outranked)
+  const selected = selectSettlementProbe(exchanges, outranked)
   if (selected.kind === 'ambiguous_probe_tag')
     return ambiguousProbeTagRejection(selected, pathTemplate)
-  const probe = selected.kind === 'probe' ? selected.probe : undefined
-  if (!probe) {
+  if (selected.kind === 'missing_probe_tag') {
     return {
       confirmed: false,
       pathTemplate,
       failedStage: 'missing_member_probe',
       reasonCode: 'missing_member_probe',
-      hint:
-        'Execute a same-tenant probe as a persona another configured persona outranks (declared role order or a ' +
-        'recorded denial witness), or bind it: kovo.bind({ probe: res }).',
+      hint: missingProbeTagHint(
+        exchanges,
+        selected.candidates,
+        'outranked same-tenant (declared role order or a recorded denial witness)',
+      ),
     }
   }
+  const probe = selected.probe
 
   const denied = probeDeniedByTarget(probe, normalizePathTemplate(probe.path))
   if (denied) return denied
@@ -303,8 +319,11 @@ export async function settleProveIntraTenantRbac(
   let denialWitnessCount = 0
   let unresolved: DynamicPremiseUnresolvedReason | null = null
 
-  if (!premise && deps.getRoleDenialWitnesses && tenant) {
-    const witnesses = deps.getRoleDenialWitnesses({ origin: probe.origin, tenant })
+  const witnesses =
+    !premise && tenant
+      ? ledgerWitnessesOf(deps.roleWitnesses, { origin: probe.origin, tenant })
+      : null
+  if (!premise && witnesses !== null && tenant) {
     denialWitnessCount = witnesses.length
     const resolved = resolveLiveDynamicRolePremise({
       probe: toRbacExchange(probe),

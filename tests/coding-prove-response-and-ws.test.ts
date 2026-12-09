@@ -14,10 +14,10 @@ import {
   ProveHttpBodyError,
 } from '../src/server/verify/coding-prove/prove-http-body.ts'
 import { buildProveResponseHelpers } from '../src/server/verify/coding-prove/prove-response-helpers.ts'
+import { parseStructuredProveResponse } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import {
   normalizeProveWsCall,
   planProveWebsocket,
-  ProveWsRequestError,
 } from '../src/server/verify/coding-prove/prove-ws-external.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { BrokerWebsocketRequest } from '../src/server/boundary/transport/broker-ws.ts'
@@ -33,7 +33,7 @@ const res = (over: Partial<Parameters<typeof buildProveResponseHelpers>[0]> = {}
     ...over,
   })
 
-test('response view: ok, case-insensitive headers / header(), location fallback, cookies', () => {
+test('response view: ok, case-insensitive headers / header(), raw Location, cookies', () => {
   const r = res({
     status: 302,
     headers: {
@@ -53,8 +53,10 @@ test('response view: ok, case-insensitive headers / header(), location fallback,
   assert.equal(r.location, '/next')
   assert.deepEqual({ ...r.cookies }, { sid: 'abc123', prefs: 'dark' })
   assert.ok(Object.isFrozen(r))
+  // `location` is the raw `Location` header only; protocol redirect headers stay raw via header().
   const action = res({ headers: { 'X-Action-Redirect': '/done;push' } })
-  assert.equal(action.location, '/done;push')
+  assert.equal(action.location, null)
+  assert.equal(action.header('x-action-redirect'), '/done;push')
   assert.equal(res().location, null)
   // Comma-joined Set-Cookie lines split without breaking an `Expires=` date.
   const joined = res({
@@ -63,7 +65,7 @@ test('response view: ok, case-insensitive headers / header(), location fallback,
   assert.deepEqual({ ...joined.cookies }, { a: '1', b: '2' })
 })
 
-test('response view: json() parses JSON and auto-decodes RSC Flight; malformed bodies never throw', () => {
+test('response view: json() shares the host structured decoder (JSON, Flight, XML); malformed never throws', () => {
   assert.deepEqual(res({ body: '{"id":7}' }).json(), { id: 7 })
   const flight = res({
     headers: { 'content-type': 'text/x-component' },
@@ -71,6 +73,10 @@ test('response view: json() parses JSON and auto-decodes RSC Flight; malformed b
   })
   assert.deepEqual(flight.json(), { owner: 'u-2', items: [1, 2] })
   assert.equal(res({ body: '<html>' }).json(), undefined)
+  // Same decode as the host-recorded `responseJson` (`parseStructuredProveResponse`): XML media decodes too.
+  const xml = { headers: { 'Content-Type': 'application/xml' }, body: '<r><id>7</id></r>' }
+  assert.deepEqual(res(xml).json(), parseStructuredProveResponse(xml.body, xml.headers))
+  assert.notEqual(res(xml).json(), undefined)
   assert.equal(
     res({ body: '{broken', headers: { 'content-type': 'application/json' } }).json(),
     undefined,
@@ -224,23 +230,9 @@ test('kovo.ws misuse fails closed with the usage signature', () => {
   bad(() => normalizeProveWsCall(7))
   bad(() => normalizeProveWsCall('alice', { url: '/ws', send: 'x' }))
   bad(() => normalizeProveWsCall('alice', '/ws', { role: 'probe' }))
+  // untilFirstNext is a strict boolean option (never coerced).
   bad(() => normalizeProveWsCall({ url: '/ws', untilFirstNext: 'yes' }))
   bad(() => normalizeProveWsCall({ url: '/ws', timeoutMs: Number.POSITIVE_INFINITY }))
-  // GraphQL dialect frames are host-owned: raw messages[] are refused.
-  assert.throws(
-    () =>
-      planProveWebsocket(
-        {
-          url: '/graphql',
-          protocol: 'graphql-ws',
-          subscribeMessage: 'subscription { a }',
-          messages: ['x'],
-        },
-        scope,
-        t => t,
-      ),
-    ProveWsRequestError,
-  )
 })
 
 const ORIGIN = 'http://127.0.0.1:9'
@@ -259,33 +251,36 @@ function liveHost(wsCalls: { persona: string | null; req: BrokerWebsocketRequest
       httpSent.push(`${req.method} ${new URL(req.url).pathname}`)
       return { status: 200, headers: { 'content-type': 'application/json' }, body: '{}' }
     },
-    sendWebsocket: async (persona, req) => {
-      wsCalls.push({ persona, req })
-      return {
-        origin: req.origin,
-        pathAndQuery: req.pathAndQuery,
-        personaHandle: persona,
-        originHeader: req.originHeader ?? null,
-        connected: true,
-        upgradeStatus: 101,
-        upgradeHeaders: {},
-        subprotocol: null,
-        sentFrames: req.sendMessages?.length ?? 0,
-        receivedFrames: 1,
-        totalBytes: 2,
-        frames: [...(req.sendMessages ?? []), '{"ok":true}'].map((data, i, all) => ({
-          direction: i < all.length - 1 ? ('sent' as const) : ('received' as const),
-          opcode: 'text' as const,
-          data,
-          bytes: data.length,
-          timestamp: 0,
-        })),
-        closeCode: 1000,
-        closeReason: null,
-        error: null,
-        durationMs: 1,
-        graphqlWs: null,
-      }
+    sendWebsocket: {
+      kind: 'bound',
+      send: async (persona, req) => {
+        wsCalls.push({ persona, req })
+        return {
+          origin: req.origin,
+          pathAndQuery: req.pathAndQuery,
+          personaHandle: persona,
+          originHeader: req.originHeader ?? null,
+          connected: true,
+          upgradeStatus: 101,
+          upgradeHeaders: {},
+          subprotocol: null,
+          sentFrames: req.sendMessages?.length ?? 0,
+          receivedFrames: 1,
+          totalBytes: 2,
+          frames: [...(req.sendMessages ?? []), '{"ok":true}'].map((data, i, all) => ({
+            direction: i < all.length - 1 ? ('sent' as const) : ('received' as const),
+            opcode: 'text' as const,
+            data,
+            bytes: data.length,
+            timestamp: 0,
+          })),
+          closeCode: 1000,
+          closeReason: null,
+          error: null,
+          durationMs: 1,
+          graphqlWs: null,
+        }
+      },
     },
   })
   return { host, httpSent }

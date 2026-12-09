@@ -1,17 +1,11 @@
 /**
  * `kovo-cli` — zero-dependency (Node 24, `node:*` only) worker-side CLI for the host verification RPCs.
  *
- * Installed on the immutable rootfs as `/usr/local/bin/kovo-cli` with `kovo-http` / `kovo-prove` / `kovo-board`
- * symlinks (`/tmp` is `noexec`). The mode comes from the invoked name or the first positional (`http|prove|board`).
+ * Installed on the immutable rootfs as `/usr/local/bin/kovo-cli` with `kovo-http` / `kovo-prove` symlinks
+ * (`/tmp` is `noexec`). The mode comes from the invoked name or the first positional (`http|prove`).
  *
- * Swarm transport (`SwarmRpcServer`, `src/server/verify/coding-prove/swarm-rpc-server.ts`) — selected when
- * `$KOVO_SWARM_RPC_SOCK` (or `$KOVO_RPC_SOCK` together with `$KOVO_SWARM_RPC_TOKEN`) is set: one bearer-authenticated
- * NDJSON line `{ id, token, method, params }` per call over the Unix socket, one `{ id, ok, result?, error? }` line
- * back. Token from `$KOVO_SWARM_RPC_TOKEN` (or `$KOVO_RPC_TOKEN`); fail closed when absent. Methods: `http`,
- * `prove.list`, `prove.run`, `board.read|post|claim` (`kovo-board` is swarm-only).
- *
- * Legacy transport (`VerifyRpcServer`, `src/server/verify/rpc/verify-rpc.ts`), the same per-session channel the
- * `kovo_verify` SDK uses: *
+ * Transport: `VerifyRpcServer` (`src/server/verify/rpc/verify-rpc.ts`), the same per-session channel the
+ * `kovo_verify` SDK uses.
  * Wire: `POST /rpc` `{ op, args }` over the host-mounted socket `$KOVO_RPC_SOCKET` (default `/kovo-rpc/verify.sock`,
  * `--socket` overrides) with `x-kovo-rpc-token` (`$KOVO_RPC_TOKEN_FILE`), `x-kovo-verify-nonce` and
  * `x-kovo-sdk-version` (both from the host-written `$KOVO_RPC_CONTEXT_FILE`). Ops: `http` (persona-scoped broker
@@ -20,11 +14,10 @@
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
-import { createConnection } from 'node:net'
 import { basename, join } from 'node:path'
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util'
 
-type CliMode = 'http' | 'prove' | 'board'
+type CliMode = 'http' | 'prove'
 
 const DEFAULT_SOCKET = '/kovo-rpc/verify.sock'
 const DEFAULT_TOKEN_FILE = '/kovo-rpc/token'
@@ -38,19 +31,14 @@ const MAX_SPEC_BYTES = 256 * 1024
 const DEFAULT_TIMEOUT_MS = 120_000
 /** `prove.<method>` selector shape; the host dispatcher is the single authority on which methods exist. */
 const PROVE_METHOD_RE = /^[a-z][A-Za-z0-9]{0,63}$/
-const MODES: readonly CliMode[] = ['http', 'prove', 'board']
+const MODES: readonly CliMode[] = ['http', 'prove']
 
 const USAGE: Record<CliMode, string> = {
   http:
-    'usage: kovo-http --persona <name> [--method GET] (--path </x> | --url <abs url, swarm RPC>) ' +
+    'usage: kovo-http --persona <name> [--method GET] --path </x> ' +
     "[--header \"K: V\" ...] [--json '{...}'] [--body '...']",
   prove:
-    "usage: kovo-prove --op <method> (--spec <file.json> | --json '{...}') | kovo-prove --list | kovo-prove --example <method>\n" +
-    '       kovo-prove --oracle <name> --script <file|-> [--mode m] [--target-path /p] [--op-id id] ' +
-    "[--hypothesis h] [--args '{...}']  (swarm RPC)",
-  board:
-    "usage: kovo-board read [--since <id>] [--kind <k>] | kovo-board post --kind <k> --json '{...}' | " +
-    'kovo-board claim --key <k>  (swarm RPC)',
+    "usage: kovo-prove --op <method> (--spec <file.json> | --json '{...}') | kovo-prove --list | kovo-prove --example <method>",
 }
 
 class CliError extends Error {}
@@ -59,19 +47,12 @@ interface Io {
   stdout: (text: string) => void
   stderr: (text: string) => void
   env: NodeJS.ProcessEnv
-  stdin: AsyncIterable<Buffer | string>
 }
 
 interface RpcTarget {
   socket: string
   tokenFile: string
   contextFile: string
-  timeoutMs: number
-}
-
-interface SwarmTarget {
-  socket: string
-  token: string
   timeoutMs: number
 }
 
@@ -95,7 +76,7 @@ function resolveMode(argv1: string, args: readonly string[]): { mode: CliMode; r
   if (rest[0] === 'kovo-cli') rest.shift()
   const mode = rest[0] ? modeFromName(rest[0]) : null
   if (!mode)
-    throw new CliError(`usage: kovo-cli <http|prove|board> ...\n${Object.values(USAGE).join('\n')}`)
+    throw new CliError(`usage: kovo-cli <http|prove> ...\n${Object.values(USAGE).join('\n')}`)
   return { mode, rest: rest.slice(1) }
 }
 
@@ -191,64 +172,6 @@ function redactToken(text: string, token: string): string {
   return token ? text.split(token).join('[REDACTED]') : text
 }
 
-/** One authenticated NDJSON request/reply over the `SwarmRpcServer` Unix socket. */
-function callSwarm(
-  target: SwarmTarget,
-  method: string,
-  params: Record<string, unknown>,
-): Promise<unknown> {
-  const frame = `${JSON.stringify({ id: 1, token: target.token, method, params })}\n`
-  const fail = (message: string): CliError => new CliError(redactToken(message, target.token))
-  return new Promise((resolve, reject) => {
-    const socket = createConnection(target.socket)
-    const chunks: Buffer[] = []
-    let size = 0
-    let settled = false
-    const finish = (error: CliError | null, value?: unknown): void => {
-      if (settled) return
-      settled = true
-      socket.destroy()
-      if (error) reject(error)
-      else resolve(value)
-    }
-    socket.setTimeout(target.timeoutMs, () => finish(fail(`swarm RPC call "${method}" timed out.`)))
-    socket.on('connect', () => socket.write(frame))
-    socket.on('data', (chunk: Buffer) => {
-      size += chunk.length
-      if (size > MAX_RESPONSE_BYTES) {
-        finish(fail('swarm RPC response exceeded the 8 MiB CLI limit.'))
-        return
-      }
-      chunks.push(chunk)
-      const raw = Buffer.concat(chunks)
-      const nl = raw.indexOf(0x0a)
-      if (nl === -1) return
-      let envelope: {
-        ok?: unknown
-        result?: unknown
-        error?: { code?: unknown; message?: unknown }
-      }
-      try {
-        envelope = JSON.parse(raw.subarray(0, nl).toString('utf8')) as typeof envelope
-      } catch {
-        finish(fail('swarm RPC returned a malformed JSON line.'))
-        return
-      }
-      if (envelope.ok !== true) {
-        const code = typeof envelope.error?.code === 'string' ? envelope.error.code : 'error'
-        const message = typeof envelope.error?.message === 'string' ? envelope.error.message : ''
-        finish(fail(`swarm RPC rejected "${method}": ${code}${message ? `: ${message}` : ''}`))
-        return
-      }
-      finish(null, envelope.result)
-    })
-    socket.on('end', () =>
-      finish(fail(`swarm RPC closed the connection before replying to "${method}".`)),
-    )
-    socket.on('error', error => finish(fail(`swarm RPC connection failed: ${error.message}`)))
-  })
-}
-
 type ParsedValues = Record<string, string | boolean | Array<string | boolean> | undefined>
 
 function parse(
@@ -292,30 +215,6 @@ function timeoutFrom(values: Record<string, unknown>): number {
   return timeoutMs
 }
 
-/** The swarm transport when its socket is configured (token required, fail closed); `null` => legacy RPC. */
-function swarmTarget(values: Record<string, unknown>, env: NodeJS.ProcessEnv): SwarmTarget | null {
-  const socket =
-    env.KOVO_SWARM_RPC_SOCK || (env.KOVO_SWARM_RPC_TOKEN ? env.KOVO_RPC_SOCK : undefined)
-  if (!socket) return null
-  const token = (env.KOVO_SWARM_RPC_TOKEN || env.KOVO_RPC_TOKEN || '').trim()
-  if (!token) throw new CliError('swarm RPC token is missing (set KOVO_SWARM_RPC_TOKEN).')
-  return {
-    socket: (values.socket as string | undefined) || socket,
-    token,
-    timeoutMs: timeoutFrom(values),
-  }
-}
-
-function requireSwarm(
-  values: Record<string, unknown>,
-  env: NodeJS.ProcessEnv,
-  what: string,
-): SwarmTarget {
-  const target = swarmTarget(values, env)
-  if (!target) throw new CliError(`${what} requires the swarm RPC (set KOVO_SWARM_RPC_SOCK).`)
-  return target
-}
-
 function parseJsonObject(raw: string, label: string): Record<string, unknown> {
   let parsed: unknown
   try {
@@ -353,7 +252,6 @@ async function runHttp(rest: string[], io: Io): Promise<unknown> {
       persona: { type: 'string' },
       method: { type: 'string' },
       path: { type: 'string' },
-      url: { type: 'string' },
       header: { type: 'string', multiple: true },
       json: { type: 'string' },
       body: { type: 'string' },
@@ -362,9 +260,6 @@ async function runHttp(rest: string[], io: Io): Promise<unknown> {
   )
   if (values.help) return usage('http', io)
   const persona = requireString(values, 'persona', 'http')
-  const swarm = swarmTarget(values, io.env)
-  if (swarm) return runSwarmHttp(swarm, persona, values)
-  if (values.url !== undefined) throw new CliError('--url requires the swarm RPC; use --path.')
   const path = requireString(values, 'path', 'http')
   if (!path.startsWith('/')) throw new CliError('--path must start with "/".')
   if (values.json !== undefined && values.body !== undefined)
@@ -384,34 +279,6 @@ async function runHttp(rest: string[], io: Io): Promise<unknown> {
   }
   if (typeof values.body === 'string') args.body = values.body
   return callRpc(rpcTarget(values, io.env), 'http', args)
-}
-
-/** `http` over the swarm RPC: absolute in-scope `--url`; `--json` is serialized with a JSON content type. */
-function runSwarmHttp(swarm: SwarmTarget, persona: string, values: ParsedValues): Promise<unknown> {
-  if (values.path !== undefined)
-    throw new CliError('the swarm RPC needs an absolute --url (not --path).')
-  const url = requireString(values, 'url', 'http')
-  if (!/^https?:\/\//i.test(url)) throw new CliError('--url must be an absolute http(s) URL.')
-  if (values.json !== undefined && values.body !== undefined)
-    throw new CliError('--json and --body are mutually exclusive.')
-  const headers = parseHeaders(values.header)
-  const params: Record<string, unknown> = {
-    persona,
-    method: typeof values.method === 'string' ? values.method.toUpperCase() : 'GET',
-    url,
-    headers,
-  }
-  if (typeof values.json === 'string') {
-    try {
-      params.body = JSON.stringify(JSON.parse(values.json))
-    } catch {
-      throw new CliError('--json must be valid JSON.')
-    }
-    if (!Object.keys(headers).some(k => k.toLowerCase() === 'content-type'))
-      headers['content-type'] = 'application/json'
-  }
-  if (typeof values.body === 'string') params.body = values.body
-  return callSwarm(swarm, 'http', params)
 }
 
 function examplesDir(env: NodeJS.ProcessEnv): string {
@@ -454,28 +321,10 @@ async function runProve(rest: string[], io: Io): Promise<unknown> {
       json: { type: 'string' },
       list: { type: 'boolean' },
       example: { type: 'string' },
-      oracle: { type: 'string' },
-      script: { type: 'string' },
-      mode: { type: 'string' },
-      'target-path': { type: 'string' },
-      'op-id': { type: 'string' },
-      hypothesis: { type: 'string' },
-      args: { type: 'string' },
     },
     'prove',
   )
   if (values.help) return usage('prove', io)
-  const swarm = swarmTarget(values, io.env)
-  if (swarm && values.list) {
-    const listed = (await callSwarm(swarm, 'prove.list', {})) as { oracles?: unknown }
-    if (!Array.isArray(listed?.oracles))
-      throw new CliError('swarm RPC prove.list returned no oracle list.')
-    io.stdout(listed.oracles.map(String).join('\n') + '\n')
-    return undefined
-  }
-  if (values.oracle !== undefined || values.script !== undefined) {
-    return runSwarmProve(requireSwarm(values, io.env, '--oracle/--script'), values, io)
-  }
   if (values.list) {
     io.stdout(listExamples(io.env).join('\n') + '\n')
     return undefined
@@ -489,8 +338,6 @@ async function runProve(rest: string[], io: Io): Promise<unknown> {
     io.stdout(readBoundedFile(join(examplesDir(io.env), `${values.example}.json`), 'example'))
     return undefined
   }
-  if (swarm)
-    throw new CliError(`the swarm RPC proves with --oracle/--script (prove.run).\n${USAGE.prove}`)
   const method = requireString(values, 'op', 'prove')
   if (!PROVE_METHOD_RE.test(method))
     throw new CliError('--op must be a camelCase prove method (e.g. accessBoundary).')
@@ -503,71 +350,6 @@ async function runProve(rest: string[], io: Io): Promise<unknown> {
   return callRpc(rpcTarget(values, io.env), `prove.${method}`, args)
 }
 
-async function readBoundedStdin(io: Io, label: string): Promise<string> {
-  const chunks: Buffer[] = []
-  let size = 0
-  for await (const chunk of io.stdin) {
-    const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk
-    size += buf.length
-    if (size > MAX_SPEC_BYTES) throw new CliError(`${label} exceeds ${MAX_SPEC_BYTES} bytes.`)
-    chunks.push(buf)
-  }
-  return Buffer.concat(chunks).toString('utf8')
-}
-
-/** `prove.run`: the host runs the script twice and the confirmation kernel settles the full outcome. */
-async function runSwarmProve(swarm: SwarmTarget, values: ParsedValues, io: Io): Promise<unknown> {
-  const oracle = requireString(values, 'oracle', 'prove')
-  const scriptArg = requireString(values, 'script', 'prove')
-  const script =
-    scriptArg === '-' ? await readBoundedStdin(io, 'script') : readBoundedFile(scriptArg, 'script')
-  if (!script.trim()) throw new CliError('script is empty.')
-  const params: Record<string, unknown> = { oracle, script }
-  for (const [flag, key] of [
-    ['mode', 'mode'],
-    ['target-path', 'targetPath'],
-    ['op-id', 'opId'],
-    ['hypothesis', 'hypothesis'],
-  ] as const) {
-    if (typeof values[flag] === 'string') params[key] = values[flag]
-  }
-  if (typeof values.args === 'string') params.args = parseJsonObject(values.args, '--args')
-  return callSwarm(swarm, 'prove.run', params)
-}
-
-const BOARD_ACTIONS = ['read', 'post', 'claim'] as const
-
-/** `kovo-board read|post|claim` -> `board.<action>`; the host stamps the authenticated worker as author/owner. */
-async function runBoard(rest: string[], io: Io): Promise<unknown> {
-  const { values, positionals } = parse(
-    rest,
-    {
-      since: { type: 'string' },
-      kind: { type: 'string' },
-      json: { type: 'string' },
-      key: { type: 'string' },
-    },
-    'board',
-  )
-  if (values.help) return usage('board', io)
-  const action = positionals[0]
-  if (positionals.length !== 1 || !(BOARD_ACTIONS as readonly string[]).includes(action ?? ''))
-    throw new CliError(`expected exactly one of read|post|claim.\n${USAGE.board}`)
-  const swarm = requireSwarm(values, io.env, 'kovo-board')
-  if (action === 'read') {
-    const params: Record<string, unknown> = {}
-    if (typeof values.since === 'string') params.sinceId = values.since
-    if (typeof values.kind === 'string') params.kind = values.kind
-    return callSwarm(swarm, 'board.read', params)
-  }
-  if (action === 'post') {
-    const kind = requireString(values, 'kind', 'board')
-    const body = parseJsonObject(requireString(values, 'json', 'board'), '--json')
-    return callSwarm(swarm, 'board.post', { kind, body })
-  }
-  return callSwarm(swarm, 'board.claim', { key: requireString(values, 'key', 'board') })
-}
-
 function usage(mode: CliMode, io: Io): undefined {
   io.stdout(USAGE[mode] + '\n')
   return undefined
@@ -576,7 +358,6 @@ function usage(mode: CliMode, io: Io): undefined {
 const RUNNERS: Record<CliMode, (rest: string[], io: Io) => Promise<unknown>> = {
   http: runHttp,
   prove: runProve,
-  board: runBoard,
 }
 
 /** CLI entry: returns the process exit code (0 success, 1 rejection/error). */
@@ -590,8 +371,8 @@ async function main(argv: readonly string[], io: Io): Promise<number> {
     return 0
   } catch (error) {
     let message = error instanceof Error ? error.message : 'failed.'
-    for (const secret of [io.env.KOVO_SWARM_RPC_TOKEN, io.env.KOVO_RPC_TOKEN])
-      if (secret?.trim()) message = redactToken(message, secret.trim())
+    const secret = io.env.KOVO_RPC_TOKEN?.trim()
+    if (secret) message = redactToken(message, secret)
     io.stderr(`${label}: ${message}\n`)
     return 1
   }
@@ -602,7 +383,6 @@ if (import.meta.main) {
     stdout: text => process.stdout.write(text),
     stderr: text => process.stderr.write(text),
     env: process.env,
-    stdin: process.stdin,
   }).then(code => {
     process.exitCode = code
   })

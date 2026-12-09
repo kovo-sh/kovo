@@ -95,18 +95,6 @@ export function kernelCustodyMissingEvidence(o: NonAuthzCustodyOutcome | null): 
   return token ? [custodyMissingEvidence(o), token] : [custodyMissingEvidence(o)]
 }
 
-/** Inverse of `kernelCustodyRejectionToken`: the custody family + exact kernel reasonCode, or `null`. */
-export function parseKernelCustodyRejectionToken(
-  token: string,
-): { readonly family: 'query_differential' | 'compute_expr'; readonly reasonCode: string } | null {
-  for (const family of ['query_differential', 'compute_expr'] as const) {
-    const prefix = KERNEL_CUSTODY_TOKEN_PREFIX[family]!
-    const code = token.startsWith(prefix) ? token.slice(prefix.length) : ''
-    if (code && KERNEL_CUSTODY_CODE_RE.test(code)) return { family, reasonCode: code }
-  }
-  return null
-}
-
 export interface DifferentialArms {
   readonly host: ProveHandlerHost
   readonly args: Record<string, unknown>
@@ -267,8 +255,6 @@ export async function prepareBooleanPlan(
         'supported_boolean_args',
         'Remove sqlContext from the boolean differential arguments.',
         null,
-        undefined,
-        { cachePreflight: false },
       ),
     }
   }
@@ -495,10 +481,15 @@ export function finishTimingDifferential(
   })
   const kernelCustody = timingChallenge
     ? dispatchNonAuthzCustody(
-        timingDoseCustodyRequest(host.transcript, timingChallenge.family, [
-          ...controlExchanges.map(doseOf(0)),
-          ...variantExchanges.map(doseOf(timingChallenge.delayMs / 1000)),
-        ]),
+        timingDoseCustodyRequest(
+          host.transcript,
+          timingChallenge.family,
+          [
+            ...controlExchanges.map(doseOf(0)),
+            ...variantExchanges.map(doseOf(timingChallenge.delayMs / 1000)),
+          ],
+          args.timingMechanism ?? args.timing_mechanism,
+        ),
       )
     : null
   const complete = controlIds.length >= rounds && variantIds.length >= rounds

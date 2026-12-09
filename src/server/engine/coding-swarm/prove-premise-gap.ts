@@ -21,10 +21,10 @@ import {
 /** The runtime's Mode-A `verify_finding` (seam: `swarmRuntime.verifyFinding`; hosted runtime: its own). */
 export type PremiseGapRecheck = (args: VerifyFindingArgs) => Promise<VerifyFindingOutcome>
 
-export const VERIFY_FINDING_ORACLES: ReadonlySet<string> = new Set(ALL_VERIFY_FINDING_ORACLES)
+const VERIFY_FINDING_ORACLES: ReadonlySet<string> = new Set(ALL_VERIFY_FINDING_ORACLES)
 
 /** Canonical receipt id: reordered evidence for the same verdict maps to ONE id (hosted-adapter parity). */
-export function canonicalReceiptId(runId: string, refs: readonly string[]): string {
+function canonicalReceiptId(runId: string, refs: readonly string[]): string {
   return `${runId}:${[...refs].sort().join('+')}`
 }
 
@@ -34,7 +34,7 @@ export function canonicalReceiptId(runId: string, refs: readonly string[]): stri
  * (the route's own names first, then a sibling route with the same settlement + kernel vulnClass). An unroutable name
  * passes through unchanged so `verify_finding` fails it closed (`unknown_oracle`).
  */
-export function verifyFindingOracleOf(oracle: string): string {
+function verifyFindingOracleOf(oracle: string): string {
   const given = oracle.trim()
   if (VERIFY_FINDING_ORACLES.has(given)) return given
   const route = resolveOracleRoute(given)

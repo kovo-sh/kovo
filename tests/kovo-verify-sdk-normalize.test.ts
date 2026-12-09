@@ -1,5 +1,6 @@
 /**
- * Unit + live VerifyRpcServer regression tests for kovo_verify.ts capability handle unwrapping,
+ * Unit + live VerifyRpcServer regression tests for kovo_verify.ts capability handle unwrapping (exactly a
+ * handle string or the documented `{ handle }` field — no alias keys, nesting, or array unwrapping),
  * value_binding alias normalization, and unambiguous capability auto-inference.
  */
 import assert from 'node:assert/strict'
@@ -156,7 +157,7 @@ async function startFixture(t: TestContext, runId: string): Promise<{ origin: st
   return { origin, server, ctx: new VerifyContext() }
 }
 
-test('unwrapCapabilityHandle unwraps capability objects and preserves valid strings/JSON specs unchanged', () => {
+test('unwrapCapabilityHandle reads only a handle string or the documented `handle` field; never guesses alias keys', () => {
   assert.equal(unwrapCapabilityHandle('cap:hop_1:tok'), 'cap:hop_1:tok')
   assert.equal(unwrapCapabilityHandle('  cap:hop_1:tok  '), 'cap:hop_1:tok')
   assert.equal(unwrapCapabilityHandle('cap_opaque_123'), 'cap_opaque_123')
@@ -166,22 +167,23 @@ test('unwrapCapabilityHandle unwraps capability objects and preserves valid stri
 
   const sealedObj = { handle: 'cap:hop_1:tok', meta: { kind: 'bearer_token' }, exchangeId: 'ex-1', sealExchangeId: 'ex-2', scrubbedPreview: 'cap...' }
   assert.equal(unwrapCapabilityHandle(sealedObj), 'cap:hop_1:tok')
-  assert.equal(unwrapCapabilityHandle({ derivedHandle: 'cap:hop_2:jwt' }), 'cap:hop_2:jwt')
-  assert.equal(unwrapCapabilityHandle({ capability: 'cap:hop_1:tok' }), 'cap:hop_1:tok')
-  assert.equal(unwrapCapabilityHandle({ capabilityHandle: 'cap:hop_1:tok' }), 'cap:hop_1:tok')
-  assert.equal(unwrapCapabilityHandle({ capability_handle: 'cap:hop_1:tok' }), 'cap:hop_1:tok')
-  assert.equal(unwrapCapabilityHandle({ sealedHandle: 'cap:hop_1:tok' }), 'cap:hop_1:tok')
-  assert.equal(unwrapCapabilityHandle({ sealedCapability: 'cap:hop_1:tok' }), 'cap:hop_1:tok')
-  assert.equal(unwrapCapabilityHandle({ cap: 'cap:hop_1:tok' }), 'cap:hop_1:tok')
-  assert.equal(unwrapCapabilityHandle({ token: 'cap:hop_1:tok' }), 'cap:hop_1:tok')
-  assert.equal(unwrapCapabilityHandle({ id: 'cap:hop_1:tok' }), 'cap:hop_1:tok')
+  assert.equal(unwrapCapabilityHandle({ handle: ' cap:hop_1:tok ', target: 'bearer' }), 'cap:hop_1:tok')
 
-  // Nested sealed capability objects unwrap cleanly
-  assert.equal(unwrapCapabilityHandle({ handle: sealedObj, target: 'bearer' }), 'cap:hop_1:tok')
-  assert.equal(unwrapCapabilityHandle({ sealedCapability: sealedObj }), 'cap:hop_1:tok')
-  assert.equal(unwrapCapabilityHandle({ handle: '   ', capability: 'cap:hop_1:tok' }), 'cap:hop_1:tok')
-
-  // Unrecognized objects & non-objects are returned untouched (never fabricated)
+  // Alias keys, nested handle objects, blank handles, and arrays are returned untouched (the caller fails loudly).
+  const aliasKeys = [
+    'derivedHandle', 'capability', 'capabilityHandle', 'capability_handle', 'sealedHandle', 'sealedCapability', 'cap', 'cap_id',
+    'capId', 'capabilityId', 'sourceCapabilityId', 'derivedCapabilityId', 'tokenHandle', 'artifactHandle', 'secretHandle', 'token', 'id',
+  ]
+  for (const key of aliasKeys) {
+    const aliased = { [key]: 'cap:hop_1:tok' }
+    assert.strictEqual(unwrapCapabilityHandle(aliased), aliased, `alias key ${key} must not be guessed`)
+  }
+  const notHandles = [
+    { handle: sealedObj, target: 'bearer' }, { handle: '   ', capability: 'cap:hop_1:tok' }, ['cap:hop_1:tok'], [sealedObj],
+  ]
+  for (const v of notHandles) {
+    assert.strictEqual(unwrapCapabilityHandle(v), v)
+  }
   const bogus = { unrelated: 'foo' }
   assert.strictEqual(unwrapCapabilityHandle(bogus), bogus)
   assert.equal(unwrapCapabilityHandle(null), null)
@@ -365,41 +367,41 @@ test('live VerifyRpcServer: http_send, hmac_sign, jwt_sign, ChainBuilder, and pr
   const tokCap = await ctx.seal_capability({ exchange: mint, hopReceiptId: 'hop_1', slot: 'tok', jsonPath: '$.token', kind: 'bearer_token' })
   const keyCap = await ctx.seal_capability({ exchange: mint, hopReceiptId: 'hop_1', slot: 'key', jsonPath: '$.signingKey', kind: 'hmac_key' })
 
-  // 1) http_send accepts raw SealedCapability object, nested { handle: cap, target }, and aliased wrappers
+  // 1) http_send accepts the raw SealedCapability object and { handle, target? } specs; alias wrappers are rejected
   const exRawObj = await ctx.http_send('/api/v1/export', { as: 'member_a', role: 'probe', capability: tokCap as never })
   assert.equal(exRawObj.status, 200)
   assert.equal(exRawObj.consumedCapabilityId, tokCap.handle)
 
-  const exNestedSpec = await ctx.http_send('/api/v1/export', { as: 'member_a', role: 'probe', capability: { handle: tokCap, target: 'bearer' } as never })
+  const bearerSpec = { handle: tokCap.handle, target: 'bearer' } as const
+  const exNestedSpec = await ctx.http_send('/api/v1/export', { as: 'member_a', role: 'probe', capability: bearerSpec })
   assert.equal(exNestedSpec.status, 200)
   assert.equal(exNestedSpec.consumedCapabilityId, tokCap.handle)
 
-  const exHeaderAlias = await ctx.http_send('/api/v1/export', { as: 'member_a', role: 'probe', capability: { capability: tokCap, target: 'header', headerName: 'X-Export-Token' } as never })
+  const capSpec = { handle: tokCap.handle, target: 'header', headerName: 'X-Export-Token' } as const
+  const exHeaderAlias = await ctx.http_send('/api/v1/export', { as: 'member_a', role: 'probe', capability: capSpec })
   assert.equal(exHeaderAlias.status, 200)
   assert.equal(exHeaderAlias.consumedCapabilityId, tokCap.handle)
 
-  const exSealedHandle = await ctx.http_send('/api/v1/export', { as: 'member_a', role: 'probe', capability: { sealedHandle: tokCap.handle } as never })
-  assert.equal(exSealedHandle.status, 200)
-  assert.equal(exSealedHandle.consumedCapabilityId, tokCap.handle)
+  // Alias wrappers, nested handle objects, and objects with no handle are rejected (never guessed, never sent as the persona)
+  const notHandles = [
+    { sealedHandle: tokCap.handle }, { id: tokCap.handle }, { capability: tokCap }, { handle: tokCap }, { bogus: 'nope' }, [tokCap],
+  ]
+  for (const capability of notHandles) {
+    await assert.rejects(
+      () => ctx.http_send('/api/v1/export', { as: 'member_a', role: 'probe', capability: capability as never }),
+      /capability must be a handle string/i,
+    )
+  }
 
-  const exIdAlias = await ctx.http_send('/api/v1/export', { as: 'member_a', role: 'probe', capability: { id: tokCap.handle } as never })
-  assert.equal(exIdAlias.status, 200)
-  assert.equal(exIdAlias.consumedCapabilityId, tokCap.handle)
-
-  // Malformed object with no handle is still rejected cleanly by host
-  await assert.rejects(
-    () => ctx.http_send('/api/v1/export', { as: 'member_a', role: 'probe', capability: { bogus: 'nope' } as never }),
-    /capability must be a handle string/i,
-  )
-
-  // 2) hmac_sign & jwt_sign unwrap aliased capability wrappers
+  // 2) hmac_sign & jwt_sign accept the sealed { handle } result; alias wrappers are rejected
   const payload = JSON.stringify({ action: 'sync' })
-  const sig = await ctx.hmac_sign({ secretHandle: { sealedHandle: keyCap.handle } as never, payload })
+  await assert.rejects(() => ctx.hmac_sign({ secretHandle: { sealedHandle: keyCap.handle } as never, payload }), /secretHandle is empty/)
+  const sig = await ctx.hmac_sign({ secretHandle: keyCap as never, payload })
   assert.match(sig.derivedHandle, /^cap:/)
   const signedRes = await ctx.http_send('/api/v1/signed', { method: 'POST', as: 'member_a', role: 'probe', headers: { 'x-sig': sig.derivedHandle, 'content-type': 'application/json' }, body: payload })
   assert.equal(signedRes.status, 200)
 
-  const jwt = await ctx.jwt_sign({ secretHandle: { capability: keyCap } as never, claims: { sub: 'svc' }, hopReceiptId: 'hop_j', slot: 'jwt' })
+  const jwt = await ctx.jwt_sign({ secretHandle: keyCap.handle, claims: { sub: 'svc' }, hopReceiptId: 'hop_j', slot: 'jwt' })
   assert.match(jwt.derivedHandle, /^cap:/)
 
   // 3) prove_composite confirms live with aliased `capability: tokCap` on value_binding
@@ -453,7 +455,7 @@ test('live VerifyRpcServer: http_send, hmac_sign, jwt_sign, ChainBuilder, and pr
   assert.equal(provedChain.confirmed, true, `Expected ChainBuilder with unwrapped capability objects to confirm: ${JSON.stringify(provedChain)}`)
 })
 
-test('expanded CAP_OBJ_KEYS, single-element array unwrapping, and normalizeEdgeRecord aliases', () => {
+test('capability alias keys and single-element arrays are never unwrapped; normalizeEdgeRecord edge aliases still map', () => {
   const sealed = { handle: 'cap:hop_1:tok', meta: {}, exchangeId: 'ex-1' }
   const extraKeys = [
     'cap_id', 'capId', 'capabilityId', 'sourceCapabilityId',
@@ -461,29 +463,23 @@ test('expanded CAP_OBJ_KEYS, single-element array unwrapping, and normalizeEdgeR
   ] as const
 
   for (const key of extraKeys) {
-    assert.equal(unwrapCapabilityHandle({ [key]: 'cap:hop_1:tok' }), 'cap:hop_1:tok')
-    assert.equal(unwrapCapabilityHandle({ [key]: sealed }), 'cap:hop_1:tok')
-    assert.equal(normalizeCapabilityInjection({ [key]: 'cap:hop_1:tok' }), 'cap:hop_1:tok')
-    assert.deepEqual(
-      normalizeCapabilityInjection({ [key]: sealed, target: 'header', headerName: 'X-Export-Token' }),
-      { handle: 'cap:hop_1:tok', target: 'header', headerName: 'X-Export-Token' },
-    )
+    for (const v of [{ [key]: 'cap:hop_1:tok' }, { [key]: sealed }, { [key]: sealed, target: 'header', headerName: 'X-Export-Token' }]) {
+      assert.strictEqual(unwrapCapabilityHandle(v), v, `alias key ${key} must not be guessed`)
+      assert.strictEqual(normalizeCapabilityInjection(v), v, `alias key ${key} must not be guessed`)
+    }
   }
-
-  // Single-element capability arrays unwrap cleanly; empty/multi-element arrays are left untouched
-  assert.equal(unwrapCapabilityHandle(['cap:hop_1:tok']), 'cap:hop_1:tok')
-  assert.equal(unwrapCapabilityHandle([sealed]), 'cap:hop_1:tok')
-  assert.equal(normalizeCapabilityInjection(['cap:hop_1:tok']), 'cap:hop_1:tok')
-  assert.equal(normalizeCapabilityInjection([sealed]), 'cap:hop_1:tok')
   assert.deepEqual(
-    normalizeCapabilityInjection([{ tokenHandle: sealed, target: 'header', headerName: 'X-Export-Token' }]),
+    normalizeCapabilityInjection({ handle: ' cap:hop_1:tok ', target: 'header', headerName: 'X-Export-Token', header_name: 'X-Other' }),
     { handle: 'cap:hop_1:tok', target: 'header', headerName: 'X-Export-Token' },
+    'only canonical camelCase spec fields are read',
   )
-  const emptyArr: unknown[] = []
-  const multiArr = ['cap:hop_1:a', 'cap:hop_1:b']
-  assert.strictEqual(normalizeCapabilityInjection(emptyArr), emptyArr)
-  assert.strictEqual(normalizeCapabilityInjection(multiArr), multiArr)
-  assert.strictEqual(unwrapCapabilityHandle(multiArr), multiArr)
+  assert.equal(normalizeCapabilityInjection({ handle: 'cap:hop_1:tok', header_name: 'X-Other', body_field: 'tok' }), 'cap:hop_1:tok')
+
+  // Arrays (single- or multi-element) are left untouched
+  for (const arr of [['cap:hop_1:tok'], [sealed], [{ handle: 'cap:hop_1:tok', target: 'header' }], [], ['cap:hop_1:a', 'cap:hop_1:b']]) {
+    assert.strictEqual(unwrapCapabilityHandle(arr), arr)
+    assert.strictEqual(normalizeCapabilityInjection(arr), arr)
+  }
 
   // normalizeCompositeReceipt maps all expanded aliases on value_binding and strips alias keys
   for (const key of extraKeys) {
@@ -503,7 +499,7 @@ test('expanded CAP_OBJ_KEYS, single-element array unwrapping, and normalizeEdgeR
     assert.equal(compositeProofReceiptSchema.safeParse(rec).success, true, `Alias ${key} failed Zod schema`)
   }
 
-  // derived_crypto_binding preserves sourceCapabilityId & derivedCapabilityId while unwrapping objects
+  // derived_crypto_binding preserves sourceCapabilityId & derivedCapabilityId while unwrapping `{ handle }` objects
   const cryptoNorm = normalizeCompositeReceipt({
     chainId: 'chain-derived-crypto',
     terminalVulnClass: 'cross_tenant_read',
@@ -512,7 +508,10 @@ test('expanded CAP_OBJ_KEYS, single-element array unwrapping, and normalizeEdgeR
       { hopId: 'hop_2', target: 'POST /api/v1/signed', exchangeIds: ['ex-2'], claimedDelta: 'Signed request.', consumedCapabilities: ['cap:hop_1:key'] },
     ],
     causalEdges: [
-      { kind: 'derived_crypto_binding', fromHopId: 'hop_1', toHopId: 'hop_2', sourceCapabilityId: { cap_id: 'cap:hop_1:key' }, derivedCapabilityId: { tokenHandle: 'cap:hop_2:sig' } },
+      {
+        kind: 'derived_crypto_binding', fromHopId: 'hop_1', toHopId: 'hop_2',
+        sourceCapabilityId: { handle: 'cap:hop_1:key' }, derivedCapabilityId: { handle: 'cap:hop_2:sig' },
+      },
     ],
     terminalImpact: { terminalHopId: 'hop_2', claimedImpact: 'Forged signature accepted.' },
   }, ORIGIN).receipt as { causalEdges: Array<Record<string, unknown>> }
@@ -521,20 +520,21 @@ test('expanded CAP_OBJ_KEYS, single-element array unwrapping, and normalizeEdgeR
   assert.equal(compositeProofReceiptSchema.safeParse(cryptoNorm).success, true)
 })
 
-test('normalizeProofCapabilities recursively normalizes proof arms & lists without touching request bodies', () => {
+test('normalizeProofCapabilities recursively normalizes proof arms & lists without touching request bodies or guessing aliases', () => {
   const sealed = { handle: 'cap:hop_1:tok', meta: {}, exchangeId: 'ex-1' }
-  const spec = { tokenHandle: sealed, target: 'header', headerName: 'X-Export-Token' }
+  const spec = { handle: 'cap:hop_1:tok', target: 'header', headerName: 'X-Export-Token' }
+  const aliasSpec = { tokenHandle: sealed, target: 'header', headerName: 'X-Export-Token' }
   const input = {
-    capability: [sealed],
-    control: { path: '/a', capability: { cap_id: 'cap:hop_1:tok' }, body: { capability: { preserve: true } } },
+    capability: sealed,
+    control: { path: '/a', capability: { handle: ' cap:hop_1:tok ' }, body: { capability: { preserve: true } } },
     probe: { target: '/a', options: { capability: spec } },
     before: { path: '/b', capability: sealed },
     after: { path: '/b', capability: [spec] },
     attacker: { path: '/c', capability: { secretHandle: 'cap:hop_1:tok' } },
-    victim: { path: '/c', capability: { artifactHandle: 'cap:hop_1:tok' } },
-    requests: [{ path: '/r1', capability: [sealed] }, { path: '/r2', options: { capability: { capId: 'cap:hop_1:tok' } } }],
-    steps: [{ path: '/s1', capability: { capabilityId: 'cap:hop_1:tok' } }],
-    arms: [{ path: '/m1', capability: { derivedCapabilityId: 'cap:hop_1:tok' } }],
+    victim: { path: '/c', capability: aliasSpec },
+    requests: [{ path: '/r1', capability: sealed }, { path: '/r2', options: { capability: { capId: 'cap:hop_1:tok' } } }],
+    steps: [{ path: '/s1', capability: ' cap:hop_1:tok ' }],
+    arms: [{ path: '/m1', capability: [sealed] }],
     controlBody: { capability: { untouched: 1 } },
     probeBody: { capability: { untouched: 2 } },
   }
@@ -542,15 +542,16 @@ test('normalizeProofCapabilities recursively normalizes proof arms & lists witho
   assert.equal(out.capability, 'cap:hop_1:tok')
   assert.equal(out.control.capability, 'cap:hop_1:tok')
   assert.deepEqual(out.control.body, { capability: { preserve: true } })
-  assert.deepEqual(out.probe.options.capability, { handle: 'cap:hop_1:tok', target: 'header', headerName: 'X-Export-Token' })
+  assert.deepEqual(out.probe.options.capability, spec)
   assert.equal(out.before.capability, 'cap:hop_1:tok')
-  assert.deepEqual(out.after.capability, { handle: 'cap:hop_1:tok', target: 'header', headerName: 'X-Export-Token' })
-  assert.equal(out.attacker.capability, 'cap:hop_1:tok')
-  assert.equal(out.victim.capability, 'cap:hop_1:tok')
   assert.equal(out.requests[0].capability, 'cap:hop_1:tok')
-  assert.equal(out.requests[1].options.capability, 'cap:hop_1:tok')
   assert.equal(out.steps[0].capability, 'cap:hop_1:tok')
-  assert.equal(out.arms[0].capability, 'cap:hop_1:tok')
+  // Arrays and alias wrappers pass through untouched so the host rejects them (never guessed)
+  assert.deepEqual(out.after.capability, [spec])
+  assert.deepEqual(out.attacker.capability, { secretHandle: 'cap:hop_1:tok' })
+  assert.deepEqual(out.victim.capability, aliasSpec)
+  assert.deepEqual(out.requests[1].options.capability, { capId: 'cap:hop_1:tok' })
+  assert.deepEqual(out.arms[0].capability, [sealed])
   assert.deepEqual(out.controlBody, { capability: { untouched: 1 } })
   assert.deepEqual(out.probeBody, { capability: { untouched: 2 } })
 })
@@ -563,12 +564,12 @@ test('live VerifyRpcServer: prove_* capability normalization, hmac_sign _capOrig
   const tokCap = await ctx.seal_capability({ exchange: mint, hopReceiptId: 'hop_1', slot: 'tok', jsonPath: '$.token', kind: 'bearer_token' })
   const keyCap = await ctx.seal_capability({ exchange: mint, hopReceiptId: 'hop_1', slot: 'key', jsonPath: '$.signingKey', kind: 'hmac_key' })
 
-  // 1) prove_* helpers normalize capability objects, single-element arrays, and aliased wrappers cleanly
+  // 1) prove_* helpers normalize sealed results and { handle, ... } specs cleanly
   const ab = await ctx.prove_access_boundary({
     route: '/api/v1/export',
     controlPersona: 'member_a',
     probePersona: 'member_a',
-    probeOptions: { capability: [tokCap] as never },
+    probeOptions: { capability: tokCap as never },
     boundaryClass: 'access',
     vulnClass: 'bola',
   })
@@ -577,7 +578,7 @@ test('live VerifyRpcServer: prove_* capability normalization, hmac_sign _capOrig
 
   const pm = await ctx.prove_persisted_mutation({
     readRoute: '/api/v1/settings',
-    mutation: { target: '/api/v1/settings', method: 'POST', body: JSON.stringify({ mode: 'elevated' }), capability: { tokenHandle: tokCap } as never } as never,
+    mutation: { target: '/api/v1/settings', method: 'POST', body: JSON.stringify({ mode: 'elevated' }), capability: tokCap } as never,
     fieldPath: 'mode',
     expectDelta: 'elevated',
     readPersona: 'member_a',
@@ -591,16 +592,16 @@ test('live VerifyRpcServer: prove_* capability normalization, hmac_sign _capOrig
   const diff = await ctx.prove_boolean_or_timing_diff({
     mode: 'boolean',
     rounds: 1,
-    control: { target: '/api/v1/export?view=a', options: { as: 'member_a', capability: [tokCap] as never } },
-    variant: { target: '/api/v1/export?view=b', options: { as: 'member_a', capability: { cap_id: tokCap.handle } as never } },
+    control: { target: '/api/v1/export?view=a', options: { as: 'member_a', capability: tokCap as never } },
+    variant: { target: '/api/v1/export?view=b', options: { as: 'member_a', capability: { handle: tokCap.handle } } },
   })
   assert.equal(diff.exchanges.control[0]?.status, 200)
   assert.equal(diff.exchanges.variant[0]?.status, 200)
 
   const race = await ctx.prove_race_burst({
     requests: [
-      { path: '/api/v1/export', as: 'member_a', capability: [tokCap] as never } as never,
-      { path: '/api/v1/export', as: 'member_a', capability: { artifactHandle: tokCap } as never } as never,
+      { path: '/api/v1/export', as: 'member_a', capability: tokCap.handle } as never,
+      { path: '/api/v1/export', as: 'member_a', capability: { handle: tokCap.handle, target: 'bearer' } } as never,
     ],
   })
   assert.equal(race.exchanges.length, 2)
@@ -608,21 +609,21 @@ test('live VerifyRpcServer: prove_* capability normalization, hmac_sign _capOrig
 
   const inj = await ctx.prove_injection_differential({
     control: { target: '/api/v1/export', options: { as: 'member_a' } },
-    probe: { target: '/api/v1/export', options: { as: 'member_a', capability: { capabilityId: tokCap.handle } as never } },
+    probe: { target: '/api/v1/export', options: { as: 'member_a', capability: { handle: tokCap.handle } } },
   })
   assert.equal(inj.control.status, 403)
   assert.equal(inj.probe.status, 200)
 
   const sum = await ctx.prove_signed_url_mint({
     control: { target: '/api/v1/export', options: { as: 'member_a' } },
-    probe: { target: '/api/v1/export', options: { as: 'member_a', capability: [tokCap] as never } },
+    probe: { target: '/api/v1/export', options: { as: 'member_a', capability: tokCap as never } },
   })
   assert.equal(sum.control.status, 403)
   assert.equal(sum.probe.status, 200)
 
   // 2) hmac_sign records derived handle into _capOrigins so normalizeCompositeReceipt unambiguously infers value_binding.capabilityHandle
   const payload = JSON.stringify({ action: 'sync' })
-  const sig = await ctx.hmac_sign({ secretHandle: { secretHandle: keyCap } as never, payload })
+  const sig = await ctx.hmac_sign({ secretHandle: keyCap as never, payload })
   assert.match(sig.derivedHandle, /^cap:/)
   assert.equal(ctx._capOriginOf(sig.derivedHandle), sig.exchangeId)
   const signedRes = await ctx.http_send('/api/v1/signed', { method: 'POST', as: 'member_a', role: 'probe', headers: { 'x-sig': sig.derivedHandle, 'content-type': 'application/json' }, body: payload })
@@ -664,7 +665,8 @@ test('live VerifyRpcServer: prove_* capability normalization, hmac_sign _capOrig
   })
   const mEx = await chain.hop('hop_mint', () => chainCtx.http_send('/api/v1/mint', { method: 'POST', as: 'member_a', role: 'probe' }))
   const cTok = await chainCtx.seal_capability({ exchange: mEx, hopReceiptId: 'hop_mint', slot: 'tok2', jsonPath: '$.token', kind: 'bearer_token' })
-  const expEx = await chain.hop('hop_export', () => chainCtx.http_send('/api/v1/export', { as: 'member_a', role: 'probe', capability: [cTok] as never }))
+  const expOpts = { as: 'member_a', role: 'probe', capability: cTok.handle } as const
+  const expEx = await chain.hop('hop_export', () => chainCtx.http_send('/api/v1/export', expOpts))
   const built = chain.build({ claimedImpact: 'Foreign tenant read with demoted control hop.', terminalExchange: expEx })
   assert.equal(built.hops.some(h => h.hopId === 'hop_ctrl'), false, 'Control-only hop should be demoted out of causal DAG')
   assert.ok((built.terminalImpact.preChainControlExchangeIds?.length ?? 0) >= 1)

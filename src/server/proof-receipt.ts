@@ -14,7 +14,7 @@
  */
 import { createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
 import { z } from 'zod'; import { rawExpressionEchoExplainsOutput } from './kernel/oracles/compute-expr.ts'
-import { isHttp2xx as is2xxStatus, isHttpAuthDenied } from './kernel/fact-graph/predicates.ts'
+import { isHttp2xx as is2xxStatus } from './kernel/fact-graph/predicates.ts'
 import { foldStatus, outcomeIsClientRejection, outcomeIsOk } from './kernel/support/typed-outcome.ts'
 import {
   HOST_DISCLOSURE_SECRET_PATTERNS,
@@ -71,7 +71,7 @@ import {
   type NormalizedRequestCarrier,
   type RequestCarrierInput,
 } from './proof-kernel/reflection.ts'
-import { assertLegitimateControl, transcriptEntryToControlExchange } from './proof-kernel/control-legitimacy.ts'
+import { assertLegitimateControl, authBypassDenies, transcriptEntryToControlExchange } from './proof-kernel/control-legitimacy.ts'
 import { crossTenantReadBindsVictimRecord, evaluateMustBeNonPublicStage } from './proof-kernel/publicness.ts'
 export { normalizeRequestCarrier }
 export type { NormalizedRequestCarrier, RequestCarrierInput }
@@ -2161,7 +2161,7 @@ function collectSubstantiveAuthDataFields(value: unknown, prefix = '', depth = 0
  * Fail-closed `auth_bypass` rule (`CWE-287` / `CWE-347`):
  * authentication bypass or forged-token access on a protected route.
  * Requires:
- *  1. a 401/403 control on the same route & method (the route IS gated),
+ *  1. a 401/403/anon-login-3xx control on the same route & method,
  *  2. a 2xx probe there with a distinct auth header/token, bypass param,
  *     or body differential (never a vault-persona login crossing an anon-401),
  *  3. substantive private data in the probe response distinct from the control
@@ -2183,12 +2183,12 @@ function verifyAuthBypassReceipt(
     return reject(receipt, rule, 'An auth_bypass receipt requires at least one control arm and one probe arm.')
   }
 
-  const deniedControls = controls.filter(entry => isHttpAuthDenied(entry.step.status))
+  const deniedControls = controls.filter(c => probes.some(p => authBypassDenies(c, p)))
   if (deniedControls.length === 0) {
     return reject(
       receipt,
       rule,
-      'Auth bypass rejected: no control exchange was denied with 401 or 403 on the target route (a public or ungated endpoint is not an authentication bypass).',
+      'Auth bypass rejected: no 401 or 403 or anon path-leaving 3xx control on the target route (ungated routes are no bypass).',
     )
   }
 
@@ -2214,11 +2214,11 @@ function verifyAuthBypassReceipt(
       lastRejection = `The probe route (${probeRoute}) does not match the receipt target (${normalizePath(receipt.target.pathAndQuery)}).`
       continue
     }
-    const sameRouteControls = deniedControls.filter(
-      control => routeOf(control.step) === probeRoute && control.step.method.toUpperCase() === probeMethod,
+    const sameRouteControls = deniedControls.filter(control => authBypassDenies(control, probe)
+      && routeOf(control.step) === probeRoute && control.step.method.toUpperCase() === probeMethod,
     )
     if (sameRouteControls.length === 0) {
-      lastRejection = `No 401/403 control exists on the exact same route and method (${probeMethod} ${probeRoute}).`
+      lastRejection = `No 401/403 or anon path-leaving 3xx control on the same route and method (${probeMethod} ${probeRoute}).`
       continue
     }
     for (const control of sameRouteControls) {
@@ -2299,7 +2299,7 @@ function verifyAuthBypassReceipt(
     rule,
     reason: `Authentication bypass confirmed on ${matchedPair.probe.step.method.toUpperCase()} ${routeOf(matchedPair.probe.step)}: control denied (${matchedPair.control.step.status}) while probe with distinct ${matchedPair.differential} bypass returned ${matchedPair.probe.step.status} with structured protected data (${matchedPair.dataFields.slice(0, 6).join(', ')}).`,
     observed: receipt.claimedDelta,
-    expected: 'forged tokens, bypass headers, or unauthenticated bypass parameters are rejected identically to the 401/403 control',
+    expected: 'forged tokens, bypass headers, or unauthenticated bypass parameters are rejected like the denied control',
     evidence: {
       controlStatus: matchedPair.control.step.status,
       probeStatus: matchedPair.probe.step.status,

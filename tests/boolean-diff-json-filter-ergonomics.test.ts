@@ -20,7 +20,6 @@ import { queryDifferentialCustodyFromFacts } from '../src/server/verify/compiler
 import { normalizeBooleanDiffArgs } from '../src/server/verify/inline/boolean-diff-arm-normalizer.ts'
 import {
   BOOLEAN_STYLE_INVALID_HINT,
-  consumeBooleanDiffPreflightRejection,
   normalizeBooleanStyleArg,
 } from '../src/server/verify/inline/boolean-diff-style-ladder.ts'
 import { dispatchNonAuthzCustody } from '../src/server/verify/inline/non-authz-dispatch.ts'
@@ -281,7 +280,7 @@ describe('booleanStyle sink-kind / embedding alias coercion', () => {
 })
 
 describe('prove.differential over a depth-5 nested JSON filter array', () => {
-  test('rejects an explicit sqlContext without contacting the target or caching the rejection', async () => {
+  test('rejects an explicit sqlContext without contacting the target', async () => {
     const runId = 'run-json-filter-unsupported-context'
     try {
       const args = {
@@ -296,7 +295,6 @@ describe('prove.differential over a depth-5 nested JSON filter array', () => {
         assert.equal(out.confirmed, false)
         assert.equal(requests, 0)
       }
-      assert.equal(consumeBooleanDiffPreflightRejection(runId, ['unrelated-exchange']), null)
     } finally {
       await disposeRunScope(runId)
     }

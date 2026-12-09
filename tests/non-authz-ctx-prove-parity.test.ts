@@ -2,7 +2,7 @@
  * Non-AuthZ `ctx.prove.*` parity + trace host-custody extraction.
  *
  * 1. Every `ctx.prove.<method>` named by the trace `verify_finding` hints is a callable member of
- *    the staged SDK's `ctx.prove` (`kovo_verify.ts`) and is declared by the shim's SDK tables, and each non-AuthZ
+ *    the staged SDK's `ctx.prove` (`kovo_verify.ts`) and is declared by the host SDK method tables, and each non-AuthZ
  *    method forwards to its existing host proof op.
  * 2. `buildNonAuthzCustodyFromFactLog` carries real host-minted `compute_expr` / `timing_dose` custody into the kernel
  *    and fails closed (typed preflight, `0` FP) on forged, transplanted, or absent custody; `browser_exec` has no host
@@ -28,10 +28,8 @@ import { dispatchNonAuthzCustody } from '../src/server/verify/inline/non-authz-d
 import {
   NON_AUTHZ_PROVE_SDK_METHODS,
   UNIVERSAL_PROVE_SDK_METHODS,
-  withReproducerPrimitives,
 } from '../src/server/verify/script/plain-reproducer-shim.ts'
 import { VerifyContext } from '../worker/kovo_verify/kovo_verify.ts'
-import { createReproducerContext } from '../worker/kovo_verify/reproducer.ts'
 
 const ORIGIN = 'http://127.0.0.1:4010'
 const ROUTE = '/render'
@@ -114,7 +112,7 @@ function computeTrace(opts: { runId: string; evaluate: boolean; mintRunId?: stri
 }
 
 describe('ctx.prove non-AuthZ parity', () => {
-  test('every ctx.prove method in the trace hints exists on the staged SDK and the shim tables', async () => {
+  test('every ctx.prove method in the trace hints exists on the staged SDK and the host SDK method tables', async () => {
     const hints: string[] = []
     for (const oracle of NON_AUTHZ_ORACLE_IDS) {
       const v = await verifyNonAuthzFinding({
@@ -145,17 +143,13 @@ describe('ctx.prove non-AuthZ parity', () => {
     ])
     const { ctx } = stubContext()
     for (const m of referenced) {
-      assert.ok(declared.has(m), `ctx.prove.${m} is declared by plain-reproducer-shim SDK tables`)
+      assert.ok(declared.has(m), `ctx.prove.${m} is declared by the host SDK method tables`)
       assert.equal(
         typeof (ctx.prove as Record<string, unknown>)[m],
         'function',
         `staged SDK ctx.prove.${m} is callable`,
       )
     }
-    const bridged = withReproducerPrimitives(
-      'export default async function (ctx) { return ctx.summary({ title: "t" }) }',
-    )
-    assert.ok(!bridged.includes('prove.'), 'the shim never re-implements ctx.prove.*')
   })
 
   test('non-AuthZ ctx.prove methods route through the existing host proof ops (one path, forced mode)', async () => {
@@ -174,30 +168,6 @@ describe('ctx.prove non-AuthZ parity', () => {
       ],
     )
     await assert.rejects(() => ctx.prove.injection(null as never), /requires an argument object/)
-  })
-
-  test('plain reproducer runtime exposes the same ctx.prove surface and op routing as the staged SDK (mode parity)', async () => {
-    const plainCalls: Call[] = []
-    const { ctx: plain } = createReproducerContext({
-      context: { runId: 'run-parity', targetOrigins: [ORIGIN] },
-      rpc: async (op, args) => {
-        plainCalls.push({ op, args })
-        return { ok: false, confirmed: false }
-      },
-    })
-    const { ctx: staged, calls: stagedCalls } = stubContext()
-    assert.deepEqual(Object.keys(plain.prove).sort(), Object.keys(staged.prove).sort())
-    for (const m of NON_AUTHZ_PROVE_SDK_METHODS)
-      assert.equal(typeof plain.prove[m], 'function', `plain ctx.prove.${m}`)
-    for (const c of [plain, staged]) {
-      await c.prove.booleanDiff({ control: '/a', variant: '/b', mode: 'timing' })
-      await c.prove.timingDiff({ control: '/a', variant: '/b' })
-      await c.prove.injection({ control: '/a', probe: '/b' })
-      await c.prove.oob({ target: '/a' })
-    }
-    const shape = (calls: Call[]) => calls.map(c => [c.op, c.args.mode ?? null])
-    assert.deepEqual(shape(plainCalls), shape(stagedCalls))
-    await assert.rejects(() => plain.prove.oob([] as never), /requires an argument object/)
   })
 })
 

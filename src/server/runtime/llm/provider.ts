@@ -91,9 +91,7 @@ export {
 } from './provider-core-options.ts'
 
 const CONTEXT_OVERFLOW_RE = /(?:context[_\s-]?(?:length|window|limit)|maximum context|too many tokens|token[\s_-]?limit|prompt is too long|exceeds the context)/i
-
 const NON_PROVIDER_ABORT_OR_LOCAL_RE = /(?:aborted|cancelled|canceled|budget|exceeded Kovo’s size limit|Unexpected model endpoint|Local provider request|refused by SSRF policy|never permitted|Plaintext HTTP egress|without local-lab or explicit loopback|Egress (?:host|origin|destination|URL|redirect)|KOVO_ALLOW_LOCAL_MODEL)/i
-
 const INFRA_ONLY_ERROR_RE = /\b(?:docker|container|sandbox|epipe|openSession|spawn)\b/i
 
 /**
@@ -752,6 +750,11 @@ function makeFetch(
 
 /** The single host handed to `provider-core-stream.ts` / `provider-core-pool.ts` (see `ProviderCoreHost`). */
 const providerCoreHost: ProviderCoreHost = Object.freeze({ makeFetch, classifyProviderFailure })
+/** Bounded GET under the provider egress policy (local-lab off; loopback only if `isLocalModelEnvEnabled`): `/models` probes. */
+export function providerEgressGet(url: string, headers: Record<string, string>, limits: { timeoutMs: number; maxResponseBytes: number }) {
+  const policy = { ...limits, allowedLoopbackOnlyHosts: isLocalModelEnvEnabled() ? ['127.0.0.1', 'localhost'] : undefined }
+  return EgressGateway.egressFetch(url, { method: 'GET', headers, redirect: 'error' }, policy)
+}
 
 export function provider(
   settings: ProviderConfig,

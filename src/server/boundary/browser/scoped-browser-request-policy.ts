@@ -50,6 +50,25 @@ function isLoopbackHost(hostname: string): boolean {
   return lower === 'localhost' || lower === '127.0.0.1' || lower === '[::1]' || lower === '::1'
 }
 
+/**
+ * The ONE browser rule for plaintext loopback: an exact in-scope (`canRead`, scheme + host + port) origin on a
+ * loopback host. Shared by the WireTap classifier and the visit/pooled loopback proxies (`allowLoopbackOrigin`),
+ * so a page the classifier admits is never refused again by the proxy's plaintext/loopback gate.
+ */
+export function isGrantedLoopbackOrigin(
+  origin: string,
+  canRead: (origin: string) => boolean,
+): boolean {
+  let parsed: URL
+  try {
+    parsed = new URL(origin)
+  } catch {
+    return false
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
+  return isLoopbackHost(parsed.hostname) && canRead(parsed.origin)
+}
+
 function areSiblingSiteOrigins(originA: string, originB: string): boolean {
   let urlA: URL
   let urlB: URL
@@ -408,7 +427,7 @@ export function classifyBrowserHttpRequest(input: {
   const protocolOk =
     parsed.protocol === 'https:' ||
     (parsed.protocol === 'http:' &&
-      (input.allowLocalLab || (inScope && isLoopbackHost(parsed.hostname))))
+      (input.allowLocalLab || isGrantedLoopbackOrigin(parsed.origin, input.canRead)))
   const readOnlyGraphql =
     method === 'POST' &&
     isReadOnlyProtocolPost({ url: parsed, headers: input.headers, body: input.body ?? null })

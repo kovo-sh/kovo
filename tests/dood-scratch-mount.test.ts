@@ -1,7 +1,7 @@
 /**
  * DooD-safe private worker mounts: `/kovo-scratch` (RW, caller-provisioned via `prepareStickyScratchDir`) and
- * `/kovo-shared` (RO, the run-shared plane) translated into the real Docker CLI argv of a dedicated REPL lease (PATH `docker` shim, no
- * daemon), the security rejections of `resolveScratchMountArgs`, and the pool's dedicated-lease lifecycle.
+ * `/kovo-shared` (RO, the run-shared plane) translated into the real Docker CLI argv of a dedicated worker shell lease (PATH `docker` shim,
+ * no daemon), the security rejections of `resolveScratchMountArgs`, and the pool's dedicated-lease lifecycle.
  */
 import assert from 'node:assert/strict'
 import { channel } from 'node:diagnostics_channel'
@@ -24,10 +24,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import type { RuntimeSandboxPort } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { WorkerScratch } from '../src/server/engine/coding-swarm/run-artifacts.ts'
-import {
-  createLocalLoopbackReplBackend,
-  createSandboxReplPool,
-} from '../src/server/engine/sandbox-repl.ts'
+import { createWorkerShellPool } from '../src/server/engine/worker-shell-pool.ts'
 import {
   LinuxWorkerBackend,
   resolveWorkerSharedGid,
@@ -37,7 +34,6 @@ import {
   prepareStickyScratchDir,
   resolveScratchMountArgs,
 } from '../src/server/runtime/sandbox/worker-backend-mounts.ts'
-import type { ExploreRpcServer } from '../src/server/verify/rpc/explore-rpc.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 function fixture(t: test.TestContext) {
@@ -61,19 +57,6 @@ function argv(env: NodeJS.ProcessEnv, scratchDir?: string, sharedDir?: string) {
   })
 }
 
-function rpcServer(hostDir: string): ExploreRpcServer {
-  const server = {
-    hostDir,
-    async start() {
-      mkdirSync(hostDir, { mode: 0o700 })
-    },
-    async close() {
-      await rm(hostDir, { recursive: true, force: true })
-    },
-  }
-  return server as unknown as ExploreRpcServer
-}
-
 /** A private (no world bits) run-shared plane readable by the worker UID / shared group. */
 function makeSharedDir(root: string, env: NodeJS.ProcessEnv) {
   const dir = join(root, 'shared')
@@ -85,15 +68,24 @@ function makeSharedDir(root: string, env: NodeJS.ProcessEnv) {
 }
 
 const okSession = (onClose: () => void) => ({
-  async verifyScript() {
-    return { exitCode: 0, result: null, stdout: '', stderr: '', durationMs: 0, timedOut: false }
+  async shellExec() {
+    return {
+      exitCode: 0,
+      signal: null,
+      timedOut: false,
+      durationMs: 0,
+      stdout: '',
+      stderr: '',
+      totalBytes: 0,
+      truncated: false as const,
+    }
   },
   async close() {
     onClose()
   },
 })
 
-test('a dedicated REPL lease sends DooD-translated private mounts through the real Docker CLI argv', async t => {
+test('a dedicated worker shell lease sends DooD-translated private mounts through the real Docker CLI argv', async t => {
   const { root, env } = fixture(t)
   const shimDir = join(root, 'bin')
   const captures = join(root, 'captures')
@@ -133,12 +125,13 @@ test('a dedicated REPL lease sends DooD-translated private mounts through the re
   metric.subscribe(count)
   t.after(() => metric.unsubscribe(count))
   const backend = new LinuxWorkerBackend({ runId: 'run-dedicated' })
-  const pool = createSandboxReplPool({
+  const pool = createWorkerShellPool({
     backend,
     assignmentId: 'a',
     runId: 'run-dedicated',
+    reposDir: null,
     capacity: 1,
-    createServer: slot => rpcServer(join(root, `rpc-${slot}`)),
+    onCloseFailed: error => assert.fail(`unexpected close failure: ${String(error)}`),
   })
   const first = prepareStickyScratchDir(process.env)
   const second = prepareStickyScratchDir(process.env)
@@ -165,7 +158,7 @@ test('a dedicated REPL lease sends DooD-translated private mounts through the re
     assert.equal(statSync(first.scratchDir).mode & 0o777, sharedGid === null ? 0o700 : 0o770)
     assert.equal(mounted, 1)
     // Dedicated leases sit outside capacity: a second lane opens while the first is still held.
-    const other = await pool.acquire(signal, { scratchDir: second.scratchDir })
+    const other = await pool.acquire(signal, { scratchDir: second.scratchDir, sharedDir })
     assert.equal(pool.stats().dedicated, 2)
     writeFileSync(join(first.scratchDir, 'marker'), 'first', { mode: 0o600 })
     assert.equal(existsSync(join(second.scratchDir, 'marker')), false)
@@ -401,15 +394,15 @@ test('pipeBuiltin turns a sandbox exec failure into a model-visible bash error i
   })
 })
 
-test('dedicated leases never wait on shared capacity, dispose on release, and are released by pool.close', async t => {
-  const { root } = fixture(t)
+test('dedicated leases never wait on shared capacity, dispose on release, and are released by pool.close', async () => {
   let closed = 0
   const seen: { scratchDir?: string; sharedDir?: string }[] = []
-  const pool = createSandboxReplPool({
+  const pool = createWorkerShellPool({
     assignmentId: 'capacity',
     runId: 'run-capacity',
+    reposDir: null,
     capacity: 1,
-    createServer: slot => rpcServer(join(root, `rpc-${slot}`)),
+    onCloseFailed: error => assert.fail(`unexpected close failure: ${String(error)}`),
     backend: {
       async openSession(_id, _signal, options) {
         seen.push({
@@ -422,12 +415,13 @@ test('dedicated leases never wait on shared capacity, dispose on release, and ar
   })
   const signal = AbortSignal.timeout(3_000)
   const shared = await pool.acquire(signal)
-  const lane = await pool.acquire(signal, { scratchDir: '/host/scratch/w1' })
-  const parked = await pool.acquire(signal, { scratchDir: '/host/scratch/w2' })
+  const sharedDir = '/host/run/shared'
+  const lane = await pool.acquire(signal, { scratchDir: '/host/scratch/w1', sharedDir })
+  const parked = await pool.acquire(signal, { scratchDir: '/host/scratch/w2', sharedDir })
   assert.deepEqual(seen, [
     {},
-    { scratchDir: '/host/scratch/w1' },
-    { scratchDir: '/host/scratch/w2' },
+    { scratchDir: '/host/scratch/w1', sharedDir },
+    { scratchDir: '/host/scratch/w2', sharedDir },
   ])
   assert.equal(pool.stats().waiting, 0)
   await lane.release()
@@ -447,16 +441,8 @@ test('dedicated leases never wait on shared capacity, dispose on release, and ar
   )
   assert.deepEqual(pool.stats(), { live: 0, idle: 0, waiting: 0, created: 3, dedicated: 0 })
   await parked.release()
-  await assert.rejects(pool.acquire(signal, { scratchDir: '/host/scratch/w3' }), /pool is closed/)
-})
-
-test('the host-process loopback REPL backend refuses private scratch / shared mounts', async () => {
-  const backend = createLocalLoopbackReplBackend()
-  const signal = AbortSignal.timeout(1_000)
-  for (const mount of [{ scratchDir: '/x/scratch' }, { sharedDir: '/x/shared' }]) {
-    await assert.rejects(
-      backend.openSession('a', signal, { rpcMountDir: '/x/rpc', ...mount }),
-      /require the Docker worker backend/,
-    )
-  }
+  await assert.rejects(
+    pool.acquire(signal, { scratchDir: '/host/scratch/w3', sharedDir }),
+    /pool is closed/,
+  )
 })

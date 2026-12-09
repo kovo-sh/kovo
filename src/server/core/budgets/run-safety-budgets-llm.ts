@@ -44,6 +44,15 @@ export const SANDBOX_REPL_POOL_BOUNDS = Object.freeze({
   envKey: LLM_RUNTIME_ENV_KEYS.sandboxReplConcurrency,
 } as const)
 
+/**
+ * Live `<endpoint>/models` context-window probe ceilings (`discoverContextWindow`). Gateway catalogs list hundreds of
+ * models with descriptions (multi-MiB JSON); an oversize or slow body fails closed to the offline catalog tier.
+ */
+export const MODEL_CATALOG_PROBE_BOUNDS = Object.freeze({
+  timeoutMs: 5_000,
+  maxResponseBytes: 32 * 1024 * 1024,
+} as const)
+
 export interface CompactionTokenBudget {
   /** `effectiveWindow - maxOutput`: the hard input ceiling. */
   readonly inputBudget: number

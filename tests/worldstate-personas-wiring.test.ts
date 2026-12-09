@@ -1,8 +1,7 @@
 /**
  * WorldState + persona wiring guards (pre-Phase-2 funnel gaps):
  *   1. server-first repo walk: a monorepo's backend is indexed before its frontend under a tight `maxFiles` budget;
- *   2. enum-safe verify rejection telemetry (`failedStage` / `rejectedBy`) that the dogfood scorecard accepts verbatim;
- *   3. the run's `WireTemplateCatalog` is registered BEFORE Phase 0, adopted + backfilled by the live v9 seam, and
+ *   2. the run's `WireTemplateCatalog` is registered BEFORE Phase 0, adopted + backfilled by the live v9 seam, and
  *      released instance-safely on every exit path (no cross-run / superseded-task leaks).
  * The OSS dogfood target-plugin persona seeding checks live with those plugins in the external benchmark repo.
  */
@@ -23,8 +22,6 @@ import { Store } from '../src/server/store.ts'
 import { Execution } from '../src/server/execution.ts'
 import { hydrateWireCatalogFromStoredExchanges, openV9RunWorldState, releaseV9RunWorldState } from '../src/server/engine/run-world-state.ts'
 import type { Option7RunResult } from '../src/server/engine/engine-contracts.ts'
-import { classifyV9VerifyRejection, toVerifyRejectCode, type V9VerifyGap } from '../src/server/engine/verify-reject-telemetry.ts'
-import { REGISTERED_SINGLE_HOP_RULES } from '../src/server/oracle-spec.ts'
 import { getRunWireCatalog, WireTemplateCatalog } from '../src/server/engine/wire-template-catalog.ts'
 import { createStubWorkerBackend } from './sim/flight-sim.ts'
 import { setupApprovedRun, stopExecution } from './v4-tier-helpers.ts'
@@ -87,67 +84,14 @@ test('monorepo walk indexes packages/app-server before a much larger packages/ap
   }
 })
 
-// ---- 2. structured verify rejection telemetry -------------------------------------------------------------------
-
-/** The external OSS dogfood scorecard's acceptance shape (its `enumCode`; that harness pins its CODE_RE to
- * `VERIFY_REJECT_CODE_RE`). */
+/** The external OSS dogfood scorecard's acceptance shape for verify rejection `failedStage` / `rejectedBy` codes. */
 function dogfoodEnumCode(v: unknown): string | null {
   if (typeof v !== 'string') return null
   const t = v.trim().toLowerCase()
   return t.length <= 64 && /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/.test(t) && !/[0-9a-f]{16,}/.test(t) ? t : null
 }
 
-test('every host verify gap classifies to a distinct, dogfood-accepted failedStage + rejectedBy', () => {
-  const gaps: V9VerifyGap[] = ['v9_kernel_rejected', 'v9_kernel_compile_failed', 'v9_kernel_script_error', 'v9_no_verify_backend', 'v9_no_recorded_exchanges', 'v9_no_matched_host_exchanges']
-  const stages = new Set<string>()
-  for (const gap of gaps) {
-    const codes = classifyV9VerifyRejection({ gap })
-    assert.equal(dogfoodEnumCode(codes.failedStage), codes.failedStage, `${gap} failedStage`)
-    assert.equal(dogfoodEnumCode(codes.rejectedBy), codes.rejectedBy, `${gap} rejectedBy`)
-    stages.add(codes.failedStage)
-  }
-  assert.equal(stages.size, gaps.length, 'each gap tallies under its own stage')
-  // Kernel rejections carry the kernel's own enum verdict and first rejecting validator.
-  assert.deepEqual(classifyV9VerifyRejection({ gap: 'v9_kernel_rejected', kernelReason: 'oracle_failed', kernelRejectedBy: 'execution' }), { failedStage: 'oracle_failed', rejectedBy: 'kernel_execution' })
-  assert.deepEqual(classifyV9VerifyRejection({ gap: 'v9_kernel_rejected', kernelReason: 'claims_missing', kernelRejectedBy: 'status_differential' }), { failedStage: 'claims_missing', rejectedBy: 'status_differential' })
-  assert.equal(classifyV9VerifyRejection({ gap: 'v9_kernel_rejected', kernelReason: 'confirmed' }).failedStage, 'receipt_unconfirmed')
-  assert.equal(classifyV9VerifyRejection({ gap: 'v9_kernel_compile_failed', kernelReason: 'oracle_failed' }).failedStage, 'trace_compile_failed', 'host gaps never borrow kernel codes')
-})
-
-test('claim-free host preflight rejections keep their concrete code as the stage (never opaque claims_missing)', () => {
-  const kernel = (kernelRejectedBy: string | null) =>
-    classifyV9VerifyRejection({ gap: 'v9_kernel_rejected', kernelReason: 'claims_missing', kernelRejectedBy })
-  for (const code of ['oob_privileged_persona_forbidden', 'boolean_privileged_persona_forbidden', 'missing_victim_seed_canary']) {
-    assert.deepEqual(kernel(code), { failedStage: code, rejectedBy: code })
-  }
-  // Generic runner buckets and kernel single-hop rule validators still settle as claims_missing.
-  assert.deepEqual(kernel('claims'), { failedStage: 'claims_missing', rejectedBy: 'kernel_claims' })
-  assert.deepEqual(kernel('execution'), { failedStage: 'claims_missing', rejectedBy: 'kernel_execution' })
-  assert.deepEqual(kernel(null), { failedStage: 'claims_missing', rejectedBy: 'confirmation_kernel' })
-  assert.deepEqual(kernel('sdk_preflight'), { failedStage: 'claims_missing', rejectedBy: 'sdk_preflight' })
-  // Every registered kernel single-hop rule validator stays a claims_missing validator, never a promoted stage.
-  for (const rule of REGISTERED_SINGLE_HOP_RULES) {
-    assert.equal(kernel(rule).failedStage, 'claims_missing', `${rule} must stay listed in NON_PREFLIGHT_REJECTORS`)
-  }
-  // Free-form text is never promoted into a stage.
-  assert.deepEqual(kernel('https://victim.example.com/x'), { failedStage: 'claims_missing', rejectedBy: 'confirmation_kernel' })
-})
-
-test('free-form or sensitive rejection inputs are refused, never rewritten into telemetry codes', () => {
-  const hostile = [
-    'https://victim.example.com/api/users/42', '/api/v1/orgs/7/members', 'Bearer eyJhbGciOiJIUzI1NiJ9', 'user@example.com',
-    'deadbeefdeadbeefdeadbeef_stage', 'status 403 on GET /admin', 'a'.repeat(80), '', '   ', '127.0.0.1', 'Cookie: sid=abc',
-  ]
-  for (const raw of hostile) assert.equal(toVerifyRejectCode(raw, 'kernel'), null, raw)
-  for (const raw of hostile) {
-    const codes = classifyV9VerifyRejection({ gap: 'v9_kernel_rejected', kernelReason: raw, kernelRejectedBy: raw })
-    assert.deepEqual(codes, { failedStage: 'kernel_verdict_rejected', rejectedBy: 'confirmation_kernel' }, raw)
-  }
-  assert.equal(toVerifyRejectCode('Claims-Missing', 'kernel'), 'claims_missing')
-  assert.equal(toVerifyRejectCode('checkpoint', 'kernel'), 'kernel_checkpoint')
-})
-
-// ---- 3. pre-Phase-0 WorldState registration ---------------------------------------------------------------------
+// ---- 2. pre-Phase-0 WorldState registration ---------------------------------------------------------------------
 
 test('openV9RunWorldState registers a fresh run catalog; release is instance-aware across superseded tasks and runs', async () => {
   const runA = `ws-${randomUUID()}`, runB = `ws-${randomUUID()}`

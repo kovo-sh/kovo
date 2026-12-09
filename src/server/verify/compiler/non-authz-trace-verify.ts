@@ -84,14 +84,7 @@ import type {
   WriterAuthority,
 } from '../../kernel/oracles/protocol-state-mass-premise.ts'
 import type { HostCanaryMintRecord } from '../../kernel/oracles/tenancy-canary.ts'
-import {
-  fileBoundaryAliasHint,
-  nonAuthzFamilyScriptHint,
-  nonAuthzOracleOverrideHint,
-  normalizeComputeExprAlias,
-  normalizeQueryDiffAlias,
-} from './non-authz-script-hints.ts'
-import { resolveReceiptRule } from '../../oracle-spec.ts'
+import { nonAuthzFamilyScriptHint, nonAuthzOracleOverrideHint } from './non-authz-script-hints.ts'
 import { isDecodedWrite } from './non-authz-decoded-op.ts'
 import type { KernelEvaluationsEvent, KernelVerdictSettlement } from './trace-to-kernel.ts'
 
@@ -478,31 +471,6 @@ function nextHintForNonAuthz(oracle: NonAuthzOracleId, outcome: NonAuthzCustodyO
       ? queryDifferentialCustodyHint('sqli_error', outcome.reasonCode)
       : nonAuthzFamilyScriptHint(NON_AUTHZ_ORACLE_FAMILY[oracle]!, oracle)
   return `${base}${missing}`
-}
-
-/** Single-hop label rule (`oracle-spec`) -> non-AuthZ family + the oracle id its hint names (AuthZ rules map to none). */
-const RULE_FAMILY: Readonly<Record<string, readonly [NonAuthzOracleFamily, NonAuthzOracleId]>> =
-  Object.freeze({
-    boolean: ['query_differential', 'sqli_boolean'],
-    status_differential: ['query_differential', 'sqli_boolean'],
-    timing: ['timing_dose', 'blind_time_sqli'],
-    oob: ['oob_custody', 'blind_oob'],
-  })
-
-/**
- * Class-aware script usage hint for a non-AuthZ `vulnClass` (exact oracle id, else its registered single-hop label
- * rule). `null` = AuthZ / unknown class: the caller keeps its AuthZ `ctx.prove.*` hint.
- */
-export function nonAuthzScriptUsageHint(vulnClass: string | null | undefined): string | null {
-  const raw = (vulnClass ?? '').trim().toLowerCase().replaceAll('-', '_').replaceAll(' ', '_')
-  const key = normalizeComputeExprAlias(raw) ?? normalizeQueryDiffAlias(raw) ?? raw
-  if (!key) return null
-  const fileHint = fileBoundaryAliasHint(key)
-  if (fileHint) return fileHint
-  if (isNonAuthzOracle(key)) return nonAuthzFamilyScriptHint(NON_AUTHZ_ORACLE_FAMILY[key]!, key)
-  const { rule } = resolveReceiptRule(key)
-  const byRule = Object.hasOwn(RULE_FAMILY, rule) ? RULE_FAMILY[rule] : undefined
-  return byRule ? nonAuthzFamilyScriptHint(byRule[0], byRule[1]) : null
 }
 
 const NO_TRANSPORT_HINT =

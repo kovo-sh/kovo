@@ -615,19 +615,19 @@ export class SwarmWorkerPool {
     const { rt } = this.o
     const { runProofScript: prove } = rt.kernel
     const byOracle = this.proveCallsByOracle
-    const kernel = { ...rt.kernel }
     const explore = rt.kernel.runExploreScript
-    if (explore !== undefined)
-      kernel.runExploreScript = async input => {
+    const kernel: MinimalSwarmRuntime['kernel'] = {
+      ...rt.kernel,
+      runExploreScript: async input => {
         const outcome = await explore.call(rt.kernel, input)
         w.activity.noteExplore(outcome.exchanges, outcome.browserExchanges)
         return outcome
-      }
-    if (prove !== undefined)
-      kernel.runProofScript = (input: ProofScriptInput): Promise<ProofScriptOutcome> => {
+      },
+      runProofScript: (input: ProofScriptInput): Promise<ProofScriptOutcome> => {
         byOracle.set(input.oracle, (byOracle.get(input.oracle) ?? 0) + 1)
         return prove.call(rt.kernel, input)
-      }
+      },
+    }
     return { ...rt, kernel }
   }
 }

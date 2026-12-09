@@ -2,7 +2,7 @@
  * C45-S07 Rung-1: a legacy host-persisted `agentScript` replay envelope is a pre-C42 record. Its fix retest settles
  * `inconclusive` (never `fixed`, never `reproduced`) without touching the broker or the worker backend; only a
  * persisted coding-prove artifact (`retestPersistedProveArtifact`, Gate-6) can re-execute. Also pins the decoupling
- * of the golden kernel corpus and the exec-verify ledger helpers from the legacy compiler / RPC / script trees.
+ * of the golden kernel corpus from the legacy compiler / RPC / script trees.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -112,11 +112,7 @@ test('decoupled modules import nothing from verify/compiler, verify/rpc or verif
     'src/server/verify/script/',
     'src/server/trace-proof-compiler.ts',
   ]
-  for (const rel of [
-    'scripts/lib/golden-kernel-corpus.ts',
-    'src/server/verify/inline/exec-verify-ledger-sync.ts',
-    'src/server/verify/inline/exec-verify-ledger-support.ts',
-  ]) {
+  for (const rel of ['scripts/lib/golden-kernel-corpus.ts']) {
     const edges = extractResolvedImports(rel, config)
     assert.ok(edges.length > 0, `${rel}: parsed import graph`)
     const hits = edges.filter(

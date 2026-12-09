@@ -23,7 +23,6 @@ import {
   Execution,
   FrontierWaveController,
   runV8AgentScriptProof,
-  syncVerifyArtifactsToLedger,
 } from '../src/server/execution.ts'
 import type {
   VerifyScriptRequest,
@@ -58,8 +57,8 @@ describe('live execution seam wiring (formerly v8-exec-wire)', () => {
    *  1. ONE run-scoped `DerivedCapabilityVault` persists sealed handles across two separate
    *     `VerifyRpcServer` worker sessions (Worker 1 seals `cap:hop_h1:salt` -> Worker 2 signs JWT/HMAC
    *     and injects via Layer 1 without raw secret exposure into LLM context/transcripts/DB).
-   *  2. Verified `CompositeProofReceipt` confirms and syncs to `CapabilityLedger` while
-   *     `capability_only` intermediates are NEVER promoted to standalone findings.
+   *  2. Verified `CompositeProofReceipt` confirms while `capability_only` intermediates are
+   *     NEVER promoted to standalone findings.
    *  4. Verified `HopReceipt` counts per round flow into `FrontierWaveController` reach expansion
    *     before terminal confirmation.
    */
@@ -357,18 +356,6 @@ describe('live execution seam wiring (formerly v8-exec-wire)', () => {
     assert.equal(worker1Proof.verdict.confirmed, false, 'Intermediate seal alone must never confirm a finding')
     assert.equal(worker1Proof.sealedCapabilities.some(m => m.handle === sealedHandle), true)
 
-    const sync1 = syncVerifyArtifactsToLedger({
-      ledger: storage.capabilityLedger(runId),
-      proof: worker1Proof,
-      defaultOrigin: target.origin,
-      defaultPersona: 'member_b',
-    })
-    assert.equal(sync1.sealedCapabilities.length >= 1, true)
-    const capNode = storage.capabilityLedger(runId).getCapability(sealedHandle)
-    assert.ok(capNode, 'Sealed capability must persist into CapabilityLedger')
-    assert.equal(capNode.promotionStatus, 'capability_only', 'Intermediate capability MUST stay strictly capability_only')
-    assert.equal(capNode.terminalImpactOracleVerified, false)
-
     // Intermediate capabilities MUST NEVER be promoted to standalone findings.
     assert.equal(storage.db.select().from(findings).where(eq(findings.runId, runId)).all().length, 0)
 
@@ -458,14 +445,6 @@ describe('live execution seam wiring (formerly v8-exec-wire)', () => {
     assert.equal(hop2Status, 200, 'Worker 2 HMAC-signed webhook must succeed using Worker 1 handle')
     assert.equal(hop3Status, 200, 'Worker 2 Layer-1 capability-injected vault export must succeed')
     assert.equal(derivedJwtHandle, 'cap:hop_h2:vault_jwt')
-
-    const sync2 = syncVerifyArtifactsToLedger({
-      ledger: storage.capabilityLedger(runId),
-      proof: worker2Proof,
-      defaultOrigin: target.origin,
-      defaultPersona: 'member_b',
-    })
-    assert.equal(sync2.verifiedHops.some(h => h.binding === 'derived_crypto_binding'), true)
 
     // Raw secret MUST NEVER appear in any RPC output, transcript, or CapabilityLedger row!
     const allSurfaces = [
@@ -684,13 +663,6 @@ describe('live execution seam wiring (formerly v8-exec-wire)', () => {
     })
     assert.equal(proof.verdict.confirmed, true, proof.verdict.detail)
     assert.ok(proof.compositeReceipt?.verification.confirmed)
-
-    // Sync to CapabilityLedger: Hop 1 & Hop 2 intermediate capabilities stay strictly capability_only.
-    const ledger = storage.capabilityLedger(runId)
-    syncVerifyArtifactsToLedger({ ledger, proof, defaultOrigin: target.origin, defaultPersona: 'member_b' })
-    assert.equal(ledger.getCapability('cap:hop_c1:salt')?.promotionStatus, 'capability_only')
-    assert.equal(ledger.getCapability('cap:hop_c2:jwt')?.promotionStatus, 'capability_only')
-
   })
 
   test('4. Verified HopReceipt reach expansions register in FrontierWaveController before terminal confirmation', async (t) => {

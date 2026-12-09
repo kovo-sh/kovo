@@ -1,12 +1,12 @@
 /**
- * Hermetic tests for the `CodingProveHost` WebSocket + external-HTTP adapters:
- *   1. sandbox `kovo.ws` runs a `graphql-ws` conversation through the real `RequestBroker.probeWebsocket`
- *      (vault persona auth, same-origin Origin, forced dialect subprotocol), substitutes mint handles on
- *      egress and scrubs minted secrets + persona credentials on ingress;
+ * Hermetic tests for the `CodingProveHost` WebSocket adapter:
+ *   1. sandbox `kovo.ws` carries a script-composed `graphql-transport-ws` conversation through the real
+ *      `RequestBroker.probeWebsocket` (vault persona auth, same-origin Origin, script-offered subprotocol),
+ *      substitutes mint handles on egress and scrubs minted secrets + persona credentials on ingress;
  *   2. the production `createKovoScanRuntime` wiring serves `kovo.ws` end to end (persona auth from the
  *      runtime jar, pinned egress, credential scrubbing); off-scope / malformed requests and a missing
- *      port fail closed before any dial;
- *   3. external static-traversal differential rejects a clean twin (`0` FP) and defers on a held differential.
+ *      port fail closed before any dial. The host never synthesizes GraphQL frames: a dialect name is just a
+ *      raw subprotocol offer.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -67,7 +67,7 @@ function takeClientFrames(state: { buf: Buffer }): Array<{ opcode: number; text:
   }
 }
 
-/** Loopback `graphql-transport-ws` server that echoes subscribe variables + the auth header back. */
+/** Loopback `graphql-transport-ws` server that echoes subscribe variables + the auth header back, then closes. */
 async function startGraphqlWsLoopback(): Promise<{
   origin: string
   upgrades: IncomingHttpHeaders[]
@@ -125,6 +125,7 @@ async function startGraphqlWsLoopback(): Promise<{
           const echo = { vars: payload.variables ?? null, auth: req.headers.authorization ?? null }
           send({ id: msg.id, type: 'next', payload: { data: { onEvent: echo } } })
           send({ id: msg.id, type: 'complete' })
+          if (!socket.destroyed) socket.write(Buffer.from([0x88, 0x02, 0x03, 0xe8]))
         }
       }
     })
@@ -190,26 +191,29 @@ function hostFor(
   })
 }
 
-function reportingSend(reports: unknown[], route?: (url: URL) => RuntimeHttpResponse): SendFn {
+function reportingSend(reports: unknown[]): SendFn {
   return async (_persona, req) => {
     const url = new URL(req.url)
     if (url.pathname === '/report') {
       reports.push(JSON.parse(req.body ?? 'null'))
       return { status: 204, headers: {}, body: '' }
     }
-    return route ? route(url) : { status: 200, headers: {}, body: '{}' }
+    return { status: 200, headers: {}, body: '{}' }
   }
 }
 
-test('kovo.ws runs graphql-ws with persona auth, same-origin Origin, mint substitution and secret scrubbing', async () => {
+test('kovo.ws carries a script-composed graphql-transport-ws conversation with persona auth, same-origin Origin, mint substitution and secret scrubbing', async () => {
   using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   const lb = await startGraphqlWsLoopback()
   const broker = new RequestBroker({ rejectUnauthorized: false })
   try {
     const reports: unknown[] = []
     const host = hostFor(lb.origin, reportingSend(reports), {
-      sendWebsocket: (_persona, req) =>
-        broker.probeWebsocket(req, labGrant(lb.origin), AbortSignal.timeout(10_000)),
+      sendWebsocket: {
+        kind: 'bound',
+        send: (_persona, req) =>
+          broker.probeWebsocket(req, labGrant(lb.origin), AbortSignal.timeout(10_000)),
+      },
     })
     const outcome = await host.runProofScript({
       oracle: 'tenancy_canary',
@@ -218,14 +222,19 @@ test('kovo.ws runs graphql-ws with persona auth, same-origin Origin, mint substi
         const r = await kovo.ws({
           url: kovo.args.wsUrl,
           persona: 'alice',
-          protocol: 'graphql-ws',
-          subscribeMessage: { query: 'subscription OnEvent { onEvent { n } }', variables: { tag } },
+          protocol: 'graphql-transport-ws',
+          initMessage: { type: 'connection_init' },
+          subscribeMessage: {
+            id: '1',
+            type: 'subscribe',
+            payload: { query: 'subscription OnEvent { onEvent { n } }', variables: { tag } },
+          },
         })
         const text = JSON.stringify(r.frames)
+        const types = r.frames.filter(f => f.direction === 'received').map(f => JSON.parse(f.data).type)
         await kovo.http('alice', { method: 'POST', url: '/report', json: {
-          outcome: r.graphqlWs && r.graphqlWs.outcome,
-          acked: r.graphqlWs && r.graphqlWs.acked,
-          nextCount: r.graphqlWs && r.graphqlWs.nextCount,
+          types,
+          graphqlWs: r.graphqlWs,
           handleEchoed: text.includes(tag),
           bearerLeaked: text.includes(kovo.args.bearer),
         } })
@@ -240,14 +249,14 @@ test('kovo.ws runs graphql-ws with persona auth, same-origin Origin, mint substi
     )
     for (const report of reports) {
       assert.deepEqual(report, {
-        outcome: 'completed',
-        acked: true,
-        nextCount: 1,
+        types: ['connection_ack', 'next', 'complete'],
+        graphqlWs: null,
         handleEchoed: true,
         bearerLeaked: false,
       })
     }
-    // Persona auth + same-origin Origin are host/broker-owned; the wire carried plaintext, never the handle.
+    // Persona auth + same-origin Origin are host/broker-owned; the script owns the subprotocol + frames; the
+    // wire carried plaintext, never the handle.
     assert.equal(lb.upgrades[0]?.authorization, `Bearer ${BEARER}`)
     assert.equal(lb.upgrades[0]?.origin, lb.origin)
     assert.equal(lb.upgrades[0]?.['sec-websocket-protocol'], 'graphql-transport-ws')
@@ -278,15 +287,16 @@ test('createKovoScanRuntime wires kovo.ws end to end; off-scope, malformed and p
         const r = await kovo.ws({
           url: '/graphql',
           persona: 'alice',
-          protocol: 'graphql-ws',
-          subscribeMessage: 'subscription OnEvent { onEvent { n } }',
+          protocol: 'graphql-transport-ws',
+          initMessage: { type: 'connection_init' },
+          subscribeMessage: { id: '1', type: 'subscribe', payload: { query: 'subscription OnEvent { onEvent { n } }' } },
         })
         let offScope = 'none'
         try { await kovo.ws({ url: 'ws://127.0.0.2:9/graphql', persona: 'alice' }) } catch (e) { offScope = e.code }
         let badSubprotocol = 'dialed'
         try { await kovo.ws({ url: '/graphql', persona: 'alice', protocol: 'a b' }) } catch { badSubprotocol = 'refused' }
         await kovo.http('alice', { method: 'POST', url: '/report', json: {
-          outcome: r.graphqlWs && r.graphqlWs.outcome,
+          types: r.frames.filter(f => f.direction === 'received').map(f => JSON.parse(f.data).type),
           connected: r.connected,
           bearerLeaked: JSON.stringify(r.frames).includes(kovo.args.bearer),
           offScope,
@@ -297,7 +307,7 @@ test('createKovoScanRuntime wires kovo.ws end to end; off-scope, malformed and p
     })
     assert.equal(outcome.confirmed, false)
     assert.deepEqual(lb.reports[0], {
-      outcome: 'completed',
+      types: ['connection_ack', 'next', 'complete'],
       connected: true,
       bearerLeaked: false,
       offScope: 'off_scope',
@@ -322,13 +332,24 @@ test('createKovoScanRuntime wires kovo.ws end to end; off-scope, malformed and p
     () => planProveWebsocket({ url: 'ftp://127.0.0.1/graphql' }, scope, t => t),
     (err: unknown) => err instanceof ProveWsRequestError && err.code === 'invalid_request',
   )
+  // A GraphQL dialect name is a plain subprotocol offer: the script's frames go out verbatim, no host plan.
+  assert.deepEqual(
+    planProveWebsocket(
+      { url: '/graphql', protocol: 'graphql-ws', initMessage: { type: 'connection_init' } },
+      scope,
+      t => t,
+    ),
+    {
+      origin: lb.origin,
+      pathAndQuery: '/graphql',
+      originHeader: lb.origin,
+      subprotocols: ['graphql-ws'],
+      sendMessages: ['{"type":"connection_init"}'],
+    },
+  )
+  // untilFirstNext rides only the broker GraphQL-over-WS conversation: without a GraphQL subprotocol it fails closed.
   assert.throws(
-    () =>
-      planProveWebsocket(
-        { url: '/graphql', protocol: 'graphql-ws', initMessage: {} },
-        scope,
-        t => t,
-      ),
+    () => planProveWebsocket({ url: '/graphql', untilFirstNext: true }, scope, t => t),
     (err: unknown) => err instanceof ProveWsRequestError && err.code === 'invalid_request',
   )
 
@@ -341,52 +362,4 @@ test('createKovoScanRuntime wires kovo.ws end to end; off-scope, malformed and p
   assert.equal(scripted.confirmed, false)
   assert.equal(scripted.reasonCode, 'script_error')
   assert.ok(counted.includes('coding_prove.ws.unavailable'))
-})
-
-const INDICATOR = {
-  label: 'app_package_manifest',
-  escapeTarget: 'package.json',
-  structuralMarkers: ['"dependencies"'],
-}
-const TRAVERSAL_SCRIPT = `
-  const w = await kovo.externalTraversal({ assetPath: '/static/app.js', indicator: kovo.args.indicator })
-  await kovo.http('anonymous', { method: 'POST', url: '/report', json: w })
-`
-
-function staticRoute(vulnerable: boolean): (url: URL) => RuntimeHttpResponse {
-  return url => {
-    if (url.pathname === '/static/app.js')
-      return { status: 200, headers: {}, body: 'console.log(1)' }
-    if (vulnerable && url.pathname.endsWith('package.json')) {
-      return { status: 200, headers: {}, body: '{"name":"fixture","dependencies":{}}' }
-    }
-    return { status: 404, headers: {}, body: 'not found' }
-  }
-}
-
-test('external static traversal rejects a clean twin (0 FP) and defers a held differential to the kernel', async () => {
-  const cleanReports: unknown[] = []
-  const clean = await hostFor(
-    'https://app.example.test',
-    reportingSend(cleanReports, staticRoute(false)),
-  ).runProofScript({
-    oracle: 'file_boundary',
-    script: TRAVERSAL_SCRIPT,
-    args: { indicator: INDICATOR },
-  })
-  assert.equal(clean.confirmed, false)
-  assert.equal(clean.reasonCode, 'external_traversal_differential_failed')
-  assert.equal((cleanReports[0] as { differentialHeld: boolean }).differentialHeld, false)
-
-  const vulnReports: unknown[] = []
-  const vuln = await hostFor(
-    'https://app.example.test',
-    reportingSend(vulnReports, staticRoute(true)),
-  ).runProofScript({
-    oracle: 'file_boundary',
-    script: TRAVERSAL_SCRIPT,
-    args: { indicator: INDICATOR },
-  })
-  assert.deepEqual(vulnReports[0], { differentialHeld: true, rejections: [] })
-  assert.doesNotMatch(vuln.reasonCode ?? '', /^external_/, 'held differential defers to the kernel')
 })

@@ -22,9 +22,6 @@ export type WorkloadBudgetTables = Pick<
   | 'RUN_WORKER_CONCURRENCY_ENV_KEYS'
   | 'V9_GLOBAL_TURN_BUDGET_DEFAULTS'
   | 'V9_GLOBAL_TURN_BUDGET_HARD_CEILINGS'
-  | 'VERIFY_SCRIPT_CAP_DEFAULTS'
-  | 'VERIFY_SCRIPT_CAP_HARD_CEILINGS'
-  | 'VERIFY_SCRIPT_CAP_ENV_KEYS'
   | 'PREPASS_REQUEST_SHARE_DEFAULTS'
   | 'PREPASS_REQUEST_CEILING_STOP_REASON'
 >
@@ -46,12 +43,6 @@ export type RunWorkerConcurrencyInput = {
 export type V9GlobalTurnBudgetInput = {
   readonly maxDurationMs?: number
   readonly budgetUsd?: number
-}
-
-export type VerifyScriptSubmissionCapInput = {
-  readonly budgetUsd?: number
-  readonly explicit?: number
-  readonly env?: Readonly<Record<string, string | undefined>>
 }
 
 export type PrepassRequestCeilingInput = {
@@ -448,80 +439,6 @@ export function resolveSwarmTurnWindowWith(
         ? [remainingMs, 'remaining']
         : [defaultMs, 'default_window']
   return { windowMs, source, remainingMs, preSwarmShrinkAbsorbed: remainingMs < windowMs }
-}
-
-export type VerifyScriptCapSource = 'explicit' | 'env' | 'budget_scaled' | 'default'
-
-export interface ResolvedVerifyScriptSubmissionCap {
-  readonly cap: number
-  readonly source: VerifyScriptCapSource
-  readonly hardMax: number
-  readonly minOverride: number
-  /** Budget-scaled cap (always computed for telemetry, even when an override wins). */
-  readonly scaled: number
-  readonly clamped: boolean
-}
-
-/**
- * Resolve the per-run `submit_verify_script` submission cap:
- *   - Default: `16`
- *   - Budget-scaled (`budgetUsd > 0`): `Math.round(budgetUsd * 8)` clamped to `[16, 64]`
- *   - Override (`explicit` or `KOVO_VERIFY_SCRIPT_CAP`): clamped to `[4, 128]`
- */
-export function resolveVerifyScriptSubmissionCapWith(
-  tables: WorkloadBudgetTables,
-  input: VerifyScriptSubmissionCapInput = {},
-): ResolvedVerifyScriptSubmissionCap {
-  const {
-    VERIFY_SCRIPT_CAP_DEFAULTS,
-    VERIFY_SCRIPT_CAP_ENV_KEYS,
-    VERIFY_SCRIPT_CAP_HARD_CEILINGS,
-  } = tables
-  const d = VERIFY_SCRIPT_CAP_DEFAULTS
-  const hardMax = VERIFY_SCRIPT_CAP_HARD_CEILINGS.maxSubmissions
-  const env = input.env ?? defaultRuntimeEnv().env
-  const usd = finiteNonNegative(input.budgetUsd)
-  const rawScaled = usd > 0 ? Math.round(usd * d.perUsd) : d.base
-  const scaled = Math.max(d.base, Math.min(d.maxScaled, rawScaled))
-  const explicit =
-    input.explicit !== undefined && Number.isFinite(input.explicit) && input.explicit > 0
-      ? Math.floor(input.explicit)
-      : undefined
-  const fromEnv =
-    explicit === undefined
-      ? parseBoundedBudgetEnv(VERIFY_SCRIPT_CAP_ENV_KEYS.maxSubmissions, env)
-      : undefined
-  if (explicit !== undefined) {
-    const cap = Math.max(d.minOverride, Math.min(hardMax, explicit))
-    return {
-      cap,
-      source: 'explicit',
-      hardMax,
-      minOverride: d.minOverride,
-      scaled,
-      clamped: cap !== explicit,
-    }
-  }
-  if (fromEnv !== undefined) {
-    const cap = Math.max(d.minOverride, Math.min(hardMax, fromEnv))
-    return {
-      cap,
-      source: 'env',
-      hardMax,
-      minOverride: d.minOverride,
-      scaled,
-      clamped: cap !== fromEnv,
-    }
-  }
-  const source: VerifyScriptCapSource = usd > 0 && scaled > d.base ? 'budget_scaled' : 'default'
-  return {
-    cap: scaled,
-    source,
-    hardMax,
-    minOverride: d.minOverride,
-    scaled,
-    clamped: usd > 0 && rawScaled !== scaled,
-  }
 }
 
 export interface ResolvedPrepassRequestCeiling {

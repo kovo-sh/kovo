@@ -52,6 +52,12 @@ import {
 } from '../../kernel/oracles/signed-url-upload-policy.ts'
 import { evaluateTimingDose, type TimingDoseInput } from '../../kernel/oracles/timing-dose.ts'
 import type { TranscriptStore } from '../../verify-claims.ts'
+import {
+  attestedBrowserExecInput,
+  raceBatchStateOf,
+  type CustodyBrowserSinkCustody,
+  type RaceStateCustody,
+} from './non-authz-custody-observations.ts'
 import { parseJsonSafe } from './verify-prove-handlers-shared.ts'
 import {
   runUploadBrowserChoreo,
@@ -338,8 +344,15 @@ export function queryDiffVulnClassOf(hint: string | undefined): QueryDiffVulnCla
 // These seams relay the kernel verdict as non-gating `kernelCustody` evidence: every field is the host-observed
 // fact or explicitly absent (never synthesized), so the verdict names the first custody fact the seam still lacks.
 
-/** Host timing construct family -> linear sleep mechanism id (unregistered families stay as-is -> kernel rejects). */
-export function timingDoseMechanismOf(family: string): string {
+/**
+ * Linear sleep mechanism of a timing construct. A requested mechanism (`timingMechanism`: `pg_sleep`, `mysql_sleep`,
+ * `mssql_waitfor_delay`, `oracle_dbms_sleep`, `shell_sleep`, ...) is forwarded verbatim: the kernel is the one
+ * registry and rejects anything unregistered (`timing_dose_mechanism_unknown`); a non-string request fails closed.
+ * Without a request: the mechanism of the family's host-minted default delay token (`SLEEP(n)` / `sleep n` / `sleep(ms)`).
+ */
+export function timingDoseMechanismOf(family: string, requested?: unknown): string {
+  if (requested !== undefined && requested !== null)
+    return typeof requested === 'string' ? requested : ''
   return family === 'sqli'
     ? 'mysql_sleep'
     : family === 'cmdi'
@@ -358,6 +371,7 @@ export function timingDoseCustodyRequest(
     readonly exchangeId: string
     readonly durationMs: number
   }[],
+  requestedMechanism?: unknown,
 ): NonAuthzCustodyRequest {
   const trials = arms
     .map(a => ({
@@ -366,7 +380,8 @@ export function timingDoseCustodyRequest(
       latencyMs: a.durationMs,
     }))
     .sort((a, b) => a.seq - b.seq)
-  return { family: 'timing_dose', input: { mechanism: timingDoseMechanismOf(family), trials } }
+  const mechanism = timingDoseMechanismOf(family, requestedMechanism)
+  return { family: 'timing_dose', input: { mechanism, trials } }
 }
 
 const pathOnly = (pathAndQuery: string): string => {
@@ -398,21 +413,27 @@ function protocolExchangeOf(transcript: TranscriptStore, arm: CustodyRaceArm) {
 }
 
 /**
- * Shape the serial-twin race request. The live seam replays ONE serial request against the SAME state the burst
- * mutated (no fresh-state reset, no numeric conserved-state readback), so both batches carry one shared state id.
+ * Shape the serial-twin race request. `fresh_twins` custody forwards each twin's own fresh-state id and the numeric
+ * readbacks of its host-recorded bracketing `beforeRead` / `afterRead` exchanges; `shared_state` (a serial replay on
+ * the burst-mutated state) carries one shared id and no readbacks. Missing evidence stays absent (kernel rejects).
  */
 export function serialTwinRaceCustodyRequest(args: {
   readonly transcript: TranscriptStore
   readonly batchId: string
   readonly burst: readonly CustodyRaceArm[]
   readonly serial: readonly CustodyRaceArm[]
+  readonly state: RaceStateCustody
 }): NonAuthzCustodyRequest {
-  const sharedState = `${args.batchId}:shared`
-  const batch = (id: string, views: readonly CustodyRaceArm[]) => ({
+  const shared = `${args.batchId}:shared`
+  const batch = (id: string, side: 'parallel' | 'serial', views: readonly CustodyRaceArm[]) => ({
     batchId: id,
-    freshStateId: sharedState,
-    stateBefore: null,
-    stateAfter: null,
+    ...raceBatchStateOf(
+      args.transcript,
+      args.state,
+      side,
+      shared,
+      views.map(v => v.exchangeId),
+    ),
     exchanges: views.map(v => protocolExchangeOf(args.transcript, v)),
   })
   return {
@@ -421,8 +442,8 @@ export function serialTwinRaceCustodyRequest(args: {
       oracle: 'serial_twin_race',
       input: {
         allowedLimit: 1,
-        parallelBatch: batch(args.batchId, args.burst),
-        serialControlTwin: batch(`${args.batchId}:serial`, args.serial),
+        parallelBatch: batch(args.batchId, 'parallel', args.burst),
+        serialControlTwin: batch(`${args.batchId}:serial`, 'serial', args.serial),
       },
     },
   }
@@ -446,6 +467,8 @@ export interface CustodyBrowserTrace {
    * binding install/invocation, witnesses and clean twin instead of a nonce-less placeholder.
    */
   readonly upload?: UploadBrowserChoreoEvidence | null
+  /** Host isolated execution-attestor custody (minted sink nonce, attested probe + clean-twin navigations). */
+  readonly sinkCustody?: CustodyBrowserSinkCustody | null
 }
 
 /**
@@ -453,9 +476,10 @@ export interface CustodyBrowserTrace {
  *
  * With host-recorded upload→render evidence (run-bound, same origin) the REAL per-run sink nonce, binding
  * install/invocation, sink witnesses and same-page clean twin are shaped by
- * {@link shapeBrowserExecCustodyFromUpload}. Without it the trace only records sink names: no isolated binding
- * install, no per-run sink nonce and no clean-twin navigation, so none is claimed (the kernel rejects fail-closed
- * naming the missing custody) — the dead `nonce: ''` stub is never presented as custody.
+ * {@link shapeBrowserExecCustodyFromUpload}; with host execution-attestor custody the minted sink nonce, attested
+ * binding evidence and clean-twin navigation are forwarded verbatim (an absent twin -> `xss_missing_clean_twin`).
+ * Without either, the trace only records sink names: no sink nonce, binding or clean twin is claimed, so the kernel
+ * rejects fail-closed on the empty nonce custody.
  */
 export function browserExecCustodyRequest(args: {
   readonly runId: string
@@ -472,8 +496,16 @@ export function browserExecCustodyRequest(args: {
   ) {
     return shapeBrowserExecCustodyFromUpload(upload)
   }
-  const at = args.trace.timestampMs ?? Number.NaN
   const vulnClass = BROWSER_EXEC_CLASSES.has(args.vulnClass) ? args.vulnClass : 'xss_dom'
+  const custody = args.trace.sinkCustody
+  if (custody) {
+    const { runId, targetOrigin } = args
+    return {
+      family: 'browser_exec',
+      input: attestedBrowserExecInput({ runId, vulnClass, targetOrigin, custody }),
+    }
+  }
+  const at = args.trace.timestampMs ?? Number.NaN
   return {
     family: 'browser_exec',
     input: {

@@ -10,6 +10,7 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { type Context, Script } from 'node:vm'
+import { ProveHttpTransportError } from './prove-transport-error.ts'
 import type { VmRejectionScope } from './vm-rejection-scope.ts'
 
 /**
@@ -34,7 +35,12 @@ export class ProveSandboxTimeoutError extends Error {
   }
 }
 
+/**
+ * The SANDBOX's own timeout (round deadline / VM sync timeout). A brokered-send failure is classified first: a target
+ * that timed out (`ProveHttpTransportError` "... timed out") is an `http_error`, never a `sandbox_timeout`.
+ */
 export function isProveTimeoutError(err: unknown): boolean {
+  if (err instanceof ProveHttpTransportError) return false
   if (err instanceof ProveSandboxTimeoutError) return true
   if (err && typeof err === 'object') {
     const rec = err as { code?: unknown; message?: unknown }

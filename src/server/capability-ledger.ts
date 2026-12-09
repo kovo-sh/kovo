@@ -39,8 +39,8 @@ import { CapabilityLedgerReadLayer } from './storage/capability-ledger-read-laye
 
 export {
   ALWAYS_QUARANTINED_KINDS, CAPABILITY_KINDS, CAPABILITY_PROVENANCES, CAPABILITY_SURFACES, CAPABILITY_TEMPORAL_STATES,
-  CapabilityLedgerError, canonicalPreconditionKey, CAUSAL_EDGE_BINDING_KINDS, computeArtifactDigest,
-  DERIVED_CAPABILITY_HANDLE_RE, formatDerivedCapabilityHandle, NEGATIVE_EDGE_REASONS, PROMOTION_STATUSES,
+  CapabilityLedgerError, canonicalPreconditionKey, CAUSAL_EDGE_BINDING_KINDS,
+  DERIVED_CAPABILITY_HANDLE_RE, NEGATIVE_EDGE_REASONS, PROMOTION_STATUSES,
 } from './storage/capability-ledger-types.ts'
 export type {
   AddCapabilityInput, AddCausalEdgeInput, AttackerProvenanceResult, AttackerProvenanceViolation, CapabilityKind,
