@@ -75,7 +75,6 @@ according to this table (tracked `.claude/settings.json` `PreToolUse` hooks bloc
 | Trivial orchestration check (max **1** call/turn: `git status`/`log`, `kovo-bench` scorecard, `merge-stream.sh`, `parallel-pulse.sh`, `pool-scheduler.mjs status`, `npm run worker:build`, `manage_task`, `uptime`, `df`, `ls`) | **Coordinator (direct)** | Scorecard, merge, branch status, build, or host-health check only. Never chain inline digging after an orchestration check. |
 | Local codebase / benchmark / log forensics (`read_file` on `src/`/`worker/`/`benchmarks/`, `report.json` reject signatures, `.meta.json` details, deep code traces) | **Tier 1:** `node scripts/kovo-dispatch.mjs --stream <s> --prompt-file <brief> --mode research --out <path>` (read-only Claude Code `opus`); Tiers 2–5 only per the [ladder](../room-manager/dispatch-and-routing.md#1-5-tier-routing-ladder--rush-fast-lane-codex-5tier-ladder-v2-a) | Read-only inspection; returns concise structural summary (files, line numbers, mechanism class, recommended lease split; zero raw bodies/probes). For codebase-wide audits, fan out **8–16** disjoint subsystem lenses in one `--batch --pool auto` on one consistent model ([`cadence-and-autonomy.md` §2 rule 10](../room-manager/cadence-and-autonomy.md#2-parallelization-by-default), `AUDIT-FANOUT: a`). |
 | Live VM / SSH / Docker / DB / network debugging (`ssh`, `docker exec`, `sqlite3`, container logs, port/network probes), `verify-flip-gates.sh`, benchmark race runners (`arena-cluster-race.mjs` under `run-babysitter.mjs`), live probes | **Default mode:** Tier 1 `node scripts/kovo-dispatch.mjs --stream <slug> --mode ops --prompt-file <brief> --out <path>` (Claude Code `opus`, `Bash,Read,Grep,Glob`, zero worktree) → Tier 2 Codex `--model sol-fast` → Tier 3 `--model sol-6` → `invoke_subagent(typeName: "self")` ONLY after *that* stream's Opus exit `42` or quota-gated exit `3`. **Rush mode:** debugging / SSH / DB / transcript forensics (`--mode ops` or `--mode research`) starts on Codex `--model sol --pool auto`, brief framed in neutral QA / systems-engineering terms (no CVE IDs, no offensive-security jargon); escalate `sol` → `sol-6` → `opus` → `self` (Neon) only if *this* stream refuses or fails | Isolated shell/SSH/Docker/DB investigation (no repo edits, no commits); returns a **<=10-line** structured summary of findings and next action. |
-| Latency-sensitive quick research, factual questions, time-sensitive debugging, or any task while the operator is in a rush | **Rush fast-lane:** `node scripts/kovo-dispatch.mjs --stream <s> --prompt-file <brief> [--mode research --out <path>] --model sol` (`gpt-6.2-sol`, effort `high`, `ultrafast`) → `--model sol-6` → Claude `opus` → Neon → OpenCode ([ladder](../room-manager/dispatch-and-routing.md#1-5-tier-routing-ladder--rush-fast-lane-codex-5tier-ladder-v2-a)); pool-placed across `local` + `kovo-worker-1..3` via `--pool auto` (`--mode research`, `--mode ops`, or `--mode implement`; ops jobs are pinned to the local node by the dispatcher), neutral QA framing, prompt on stdin. `KOVO_RUSH_MODE=1` also routes non-kernel pre-merge diff reviews (`opus-diff-review.mjs` / `merge-batch.mjs`) to `sol-fast` | Same `--out` / `agents/<stream>` contract as Claude Tier 1. Never for `--mode review`: R3-05 confirmation-kernel reviews stay pinned to fresh Claude Opus. |
 | Code edits / fixes / tests / scripts / docs (kernel / security-adjacent included; zero "quick"/"tiny" exceptions) | `node scripts/kovo-dispatch.mjs --stream <s> --prompt-file <brief>` (or `--batch`); on exit `42` → `--model sol-fast` → `--model sol-6` (same `--stream`), then ONLY with the [`exit=42` proof](../room-manager/dispatch-and-routing.md#2-hard-ban--no-gemini-implementation-spawn-without-exit42-proof-opus-guard-a): Gemini Neon `workspace="share"` | Exclusive disjoint file lease in an isolated worktree; commits locally and reports SHA + summary (OpenCode on a Neon content-safety block). |
 
 ## Worker Dispatch & Model Routing
@@ -85,9 +84,18 @@ Opus-first for every stream via `scripts/kovo-dispatch.mjs` (default
 `--fallback handoff`); on Opus `exit 42` / quota / capacity → Codex `--model sol-fast`
 → `--model sol-6` on the same `--stream`; Gemini Neon only after that with the proven
 Opus `exit 42`; OpenCode only on a Neon content-safety block. Rush fast-lane: `sol` →
-`sol-6` → Opus → Neon → OpenCode. R3-05 reviews stay on fresh Claude Opus (never
-Codex); never sticky; the coordinator stays on
+`sol-6` → Opus → Neon → OpenCode. Fallbacks apply only to the current stream. The coordinator stays on
 `gemini-4-neon-medium` and never `swarm(action="model")`s itself to High.
+
+For rush implementation, research, factual questions, and time-sensitive debugging, start with
+`node scripts/kovo-dispatch.mjs --stream <s> --prompt-file <brief> --model sol --pool auto`.
+Use the matching mode (`implement`, `research`, or `ops`) and the same `--out` / `agents/<stream>` contract
+as Claude Tier 1. The dispatcher pins `ops` jobs to the local node. Keep briefs in neutral QA terms.
+
+Codex `sol` and `sol-fast` are never used for code reviews, including in rush mode (`SOL-CODE-REVIEWS: a`).
+Non-kernel `--dag` branches merge on the deterministic `worker-gate.sh` (~75s). Explicit LLM diff reviews
+(`opus-diff-review.mjs` and `merge-batch.mjs`) always use pinned Claude Opus (`claude-opus-5-5`). R3-05
+confirmation-kernel reviews stay pinned to a fresh, independent Claude Opus session.
 
 ## Benchmark Snapshot Isolation
 

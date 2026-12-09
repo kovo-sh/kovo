@@ -11,7 +11,7 @@
  *   - `main-red.lock` blocks everything unless --clear-red-lock (lock removed only after a PASS landing);
  *   - every branch clears the independent kernel review lane (R3-05) or is partitioned out as
  *     BLOCKED_KERNEL_REVIEW — it never poisons the rest of the batch;
- *   - every non-test/non-doc tip runs the 8-Rule seam gate (Opus default, rush sol-fast for non-kernel diffs)
+ *   - every non-test/non-doc tip runs the 8-Rule seam gate on pinned Claude Opus
  *     IN PARALLEL with the gate (~0s added wall-clock); un-overridden P0 findings eject only the blamed
  *     branch(es) as BLOCKED_OPUS_REVIEW and the clean rest re-runs; timeouts degrade to DEGRADED_ASYNC.
  *     A branch whose `refs/notes/premerge-opus-review` PASS note is bound to its exact tree SHA AND the
@@ -64,7 +64,7 @@ const FALLBACK_ID = { GIT_AUTHOR_NAME: 'kovo-merge-batch', GIT_AUTHOR_EMAIL: 'me
 
 export const USAGE = `Usage: node scripts/merge-batch.mjs <branch1> [branch2 ...] | --from-queue [--base main]
          [--remote-gate auto|force|off] [--clear-red-lock] [--push] [--sync-warm-farm] [--dry-run]
-         [--no-opus-review] [--review-model opus|sol-fast] [--json]
+         [--no-opus-review] [--review-model opus] [--json]
 
 Speculative batch merge train: combines N disjoint ready branches into ONE ephemeral merge tip,
 runs ONE gate, fast-forwards <base> on PASS, and on FAIL bisects both halves in parallel
@@ -81,7 +81,7 @@ until the guilty branch(es) are isolated.
                         KOVO_MERGE_AUTO_SYNC_FARM=1; offline host / sync failure only warns)
   --dry-run             gate + bisect, but never stamp notes or move <base>
   --no-opus-review      skip the parallel 8-Rule Opus seam gate (also KOVO_NO_OPUS_REVIEW=1)
-  --review-model <id>   opus (default) or sol-fast; KOVO_RUSH_MODE=1 selects sol-fast
+  --review-model opus   use pinned Claude Opus (also the default)
   --json                machine-readable result on stdout
 
 Statuses: MERGED WOULD_MERGE NOOP MISSING BLOCKED_RED_MAIN BLOCKED_KERNEL_REVIEW BLOCKED_OPUS_REVIEW
@@ -346,14 +346,14 @@ export function makeDefaultGate(opts, io = {}) {
  * scripts/opus-diff-review.mjs (this checkout's copy) in a detached tip worktree. Never deadlocks: a crash,
  * unparsable output, or a hung child (script timeout + grace) degrades to DEGRADED_ASYNC and is queued.
  */
-async function defaultOpusReview({ repo, baseSha, tipSha, queueFile, reviewModel }) {
+async function defaultOpusReview({ repo, baseSha, tipSha, queueFile }) {
   if (!changedProdFiles(repo, baseSha, tipSha).length) return { verdict: 'PASS', skipped: true, reason: 'no_prod_files', findings: [] }
   const wt = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-merge-batch-opus-'))
   rmSync(wt, { recursive: true, force: true })
   try {
     git(repo, ['worktree', 'add', '--quiet', '--detach', wt, tipSha])
     const args = [join(SCRIPT_DIR, 'opus-diff-review.mjs'), '--base', baseSha, '--head', 'HEAD', '--cwd', wt,
-      '--queue-file', queueFile, '--json', ...(reviewModel === 'sol-fast' ? ['--model', 'sol-fast'] : [])]
+      '--queue-file', queueFile, '--json']
     const r = await new Promise((done) => {
       let out = ''
       const child = spawn(process.execPath, args, { cwd: wt, env: ensureKovoTmpEnv(), stdio: ['ignore', 'pipe', 'inherit'] })
@@ -469,7 +469,6 @@ export async function runMergeBatch(rawOpts, deps = {}) {
     dryRun: !!rawOpts.dryRun,
     stateDir: rawOpts.stateDir || process.env.KOVO_GATE_STATE_DIR || join(homedir(), '.config', 'kovo'),
     opusReview: rawOpts.opusReview !== false && process.env.KOVO_NO_OPUS_REVIEW !== '1',
-    reviewModel: rawOpts.reviewModel === 'sol-fast' || process.env.KOVO_RUSH_MODE === '1' ? 'sol-fast' : 'opus',
   }
   opts.queueFile = rawOpts.queueFile || process.env.KOVO_REVIEW_QUEUE_FILE || join(opts.stateDir, 'review-queue.json')
   const now = deps.now || Date.now
@@ -573,14 +572,14 @@ export async function runMergeBatch(rawOpts, deps = {}) {
         baseSha, tipSha: built.tip, label: label(built.included), hint, ...(host ? { host } : {}),
         branches: built.included.map((b) => b.name),
       }),
-      review ? opusReview({ repo, baseSha, tipSha: built.tip, queueFile: opts.queueFile, reviewModel: opts.reviewModel,
+      review ? opusReview({ repo, baseSha, tipSha: built.tip, queueFile: opts.queueFile,
         branches: built.included.map((b) => b.name) }) : null,
     ])
     const res = { group: built.included, baseSha, tip: built.tip, pass: !!g.ok, unavailable: !!g.unavailable, logPath: g.logPath || '', host: g.host || '' }
-    if (rv?.verdict === 'BLOCK') return { ...res, pass: false, reviewerModel: rv.reviewerModel,
+    if (rv?.verdict === 'BLOCK') return { ...res, pass: false,
       opusBlock: (rv.findings || []).filter((f) => f.severity === 'P0' && !f.overridden) }
     if (rv) for (const b of built.included)
-      opusCleared.set(b.sha, rv.reviewerModel === 'sol-fast' ? `sol-fast:${rv.verdict}` : rv.skipped ? 'SKIP' : rv.verdict)
+      opusCleared.set(b.sha, rv.skipped ? 'SKIP' : rv.verdict)
     return res
   }
   /**
@@ -592,9 +591,8 @@ export async function runMergeBatch(rawOpts, deps = {}) {
     const blame = res.group.length > 1 && res.opusBlock.length ? blameBranches(repo, res.baseSha, res.tip, res.group, res.opusBlock) : null
     const plan = planOpusEjection(res.group, res.opusBlock, blame)
     for (const { branch: b, findings: fs } of plan.ejected) {
-      const reviewer = res.reviewerModel === 'sol-fast' ? 'review=sol-fast:BLOCK' : 'opus'
       const detail = fs.map((f) => `${f.ruleId} ${f.file}${f.line ? `:${f.line}` : ''}`).join(', ') || 'unattributed'
-      set(b.name, 'BLOCKED_OPUS_REVIEW', b.sha, `${reviewer} P0: ${detail}`)
+      set(b.name, 'BLOCKED_OPUS_REVIEW', b.sha, `opus P0: ${detail}`)
       opusFindings.push({ branch: b.name, sha: b.sha, findings: fs })
     }
     if (!plan.isolate) return solve(plan.rest, false, retries)
@@ -604,7 +602,7 @@ export async function runMergeBatch(rawOpts, deps = {}) {
   }
   const opusNote = (b) => {
     const v = opusCleared.get(b.sha)
-    return v ? v.startsWith('sol-fast:') ? `; review=${v}` : `; opus=${v}` : ''
+    return v ? `; opus=${v}` : ''
   }
   async function land(res, externalRetries) {
     let external = false
@@ -755,7 +753,7 @@ export function parseArgs(argv) {
     else o.branches.push(a)
   }
   if (!['auto', 'force', 'off'].includes(o.remoteGate)) throw new Error(`invalid --remote-gate '${o.remoteGate}' (expected auto|force|off)`)
-  if (o.reviewModel && !['opus', 'sol-fast'].includes(o.reviewModel)) throw new Error('--review-model must be opus or sol-fast')
+  if (o.reviewModel !== undefined && o.reviewModel !== 'opus') throw new Error('--review-model must be opus')
   if (o.fromQueue && o.branches.length) throw new Error('--from-queue takes no explicit branches')
   if (!o.help && !o.fromQueue && !o.branches.length) throw new Error('at least one branch is required')
   return o
