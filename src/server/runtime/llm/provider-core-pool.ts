@@ -29,6 +29,7 @@ import {
   type ProviderConfig,
   type ProviderCoreHost,
   type ProviderOptions,
+  type ProviderTestSeams,
 } from './provider-core-options.ts'
 import { buildSingleStreamImpl, providerWithHost } from './provider-core-stream.ts'
 import { llmConcurrencyGovernorFor } from './llm-concurrency-governor.ts'
@@ -103,6 +104,7 @@ interface PoolCallContext {
   readonly scenario: string
   readonly options: ProviderOptions
   readonly poolOptions: ProviderOptions
+  readonly testSeams: ProviderTestSeams
   readonly pool: ModelPool
   readonly callCounter: { count: number; maxCalls: number }
   readonly emitTelemetry: ReturnType<typeof createTelemetryEmitter>
@@ -134,8 +136,8 @@ async function* runPoolCallAttempts(
   circuitSession: string | null,
   callBox: PoolCallBox | undefined,
 ) {
-  const { host, scenario, options, poolOptions, pool, callCounter, emitTelemetry, retryBaseMs } =
-    ctx
+  const { host, scenario, options, poolOptions, testSeams, pool, callCounter, emitTelemetry } = ctx
+  const { retryBaseMs } = ctx
   const { recordPoolAttemptFailure, reportPoolCandidateFailure, noteCandidateSuccess } = ctx
   options.beforeCall?.()
   if (callCounter.count + 1 > callCounter.maxCalls) {
@@ -196,6 +198,7 @@ async function* runPoolCallAttempts(
           {
             chargeLogicalTurn: false,
             retryTransientInFetch: false,
+            testSeams,
             attemptFailureState,
             attemptBurstCooldownState,
             ...(attemptTelemetryState ? { attemptTelemetryState } : {}),
@@ -441,7 +444,8 @@ export function providerPoolWithHost(
   host: ProviderCoreHost,
   profiles: readonly ResolvedModelProfile[],
   scenario: string,
-  options: ProviderOptions = {},
+  options: ProviderOptions,
+  testSeams: ProviderTestSeams,
 ) {
   if (!profiles.length) throw new Error('No enabled workspace model profiles are configured.')
   // W1-C: `ModelPool` owns ordering, sticky affinity, anti-bounce cooldown overrides, and retry planning.
@@ -470,6 +474,7 @@ export function providerPoolWithHost(
     {
       chargeLogicalTurn: false,
       retryTransientInFetch: false,
+      testSeams,
     },
   )
   const tokenEstimator = createTranscriptTokenEstimator()
@@ -509,6 +514,7 @@ export function providerPoolWithHost(
     scenario,
     options,
     poolOptions,
+    testSeams,
     pool,
     callCounter,
     emitTelemetry,
@@ -577,20 +583,19 @@ export function providerPoolWithHost(
 export async function testProviderWithHost(
   host: ProviderCoreHost,
   settings: ProviderConfig,
-  record?: CallRecorder,
-  extraOptions: Pick<ProviderOptions, 'fetch' | 'resolveHost'> = {},
+  record: CallRecorder | undefined,
+  testSeams: ProviderTestSeams,
 ): Promise<{ ok: true }> {
   const { models, model } = providerWithHost(
     host,
     settings,
     'connection',
     providerOptionsFor(undefined, 'fast', 'connection', {
-      profile: settings,
       record,
       maxCalls: 2,
       maxTransportRetries: 0,
-      ...extraOptions,
     }),
+    testSeams,
   )
   const stream = models.stream(model, {
     systemPrompt: 'Kovo connection test. Call kovo_connection with status ready. Do not add prose.',

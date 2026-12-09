@@ -30,23 +30,23 @@ import {
 import {
   createTelemetryEmitter,
   createTranscriptTokenEstimator,
-  defaultFirstEventTimeoutMs,
-  defaultIdleTimeoutMs,
   defaultMaxRequestBytes,
   defaultMaxTransportRetries,
-  defaultTotalTimeoutMs,
   defaultTransportRetryBaseMs,
   cacheWriteTelemetry,
   estimateUsageCostUsd,
   isStallAbortReason,
   maxRequestBytesCeiling,
   notifyProactiveBurstCooldown,
+  noProviderTestSeams,
   resolveProviderEndpoint,
+  resolveProviderTimeouts,
   type CallRecorder,
   type MakeFetchInternalOptions,
   type ProviderConfig,
   type ProviderCoreHost,
   type ProviderOptions,
+  type ProviderTestSeams,
 } from './provider-core-options.ts'
 import { providerPoolWithHost, testProviderWithHost } from './provider-core-pool.ts'
 import { providerWithHost } from './provider-core-stream.ts'
@@ -89,6 +89,7 @@ export {
   defaultMaxRequestBytes,
   defaultMaxTransportRetries,
   defaultTotalTimeoutMs,
+  defaultExplicitProviderTimeouts,
   estimateCostUsd,
   maxRequestBytesCeiling,
   type CallRecorder,
@@ -96,6 +97,8 @@ export {
   type ProviderConfig,
   type ProviderFailureCallbackMeta,
   type ProviderOptions,
+  type ProviderTestSeams,
+  type ProviderTimeouts,
   type TelemetryCallback,
 } from './provider-core-options.ts'
 
@@ -260,8 +263,8 @@ function makeFetch(
   scenario: string,
   options: ProviderOptions,
   callCounter: { count: number; maxCalls: number },
-  profileId?: string,
-  internal: MakeFetchInternalOptions = {},
+  profileId: string | undefined,
+  internal: MakeFetchInternalOptions,
 ) {
   const chargeLogicalTurn = internal.chargeLogicalTurn ?? true
   const retryTransientInFetch = internal.retryTransientInFetch ?? false
@@ -280,13 +283,12 @@ function makeFetch(
     purpose: scenario === 'connection' ? 'connection' : options.purpose,
     thinkingLevel: scenario === 'connection' ? 'off' : options.thinkingLevel,
   })
-  const firstEventTimeoutMs = options.runtimePolicyManaged
-    ? candidatePolicy.firstEventTimeoutMs
-    : (options.firstEventTimeoutMs ?? (Number(process.env.KOVO_PROVIDER_FIRST_EVENT_TIMEOUT_MS) > 0 ? Math.floor(Number(process.env.KOVO_PROVIDER_FIRST_EVENT_TIMEOUT_MS)) : defaultFirstEventTimeoutMs))
-  const idleTimeoutMs = options.runtimePolicyManaged
-    ? candidatePolicy.idleTimeoutMs
-    : (options.idleTimeoutMs ?? (Number(process.env.KOVO_PROVIDER_IDLE_TIMEOUT_MS) > 0 ? Math.floor(Number(process.env.KOVO_PROVIDER_IDLE_TIMEOUT_MS)) : defaultIdleTimeoutMs))
-  const totalTimeoutMs = options.runtimePolicyManaged ? candidatePolicy.totalTimeoutMs : (options.totalTimeoutMs ?? defaultTotalTimeoutMs)
+  const {
+    firstEventMs: firstEventTimeoutMs,
+    idleMs: idleTimeoutMs,
+    totalMs: totalTimeoutMs,
+  } = resolveProviderTimeouts(options.timeouts, candidatePolicy)
+  const { fetch: seamFetch, resolveHost: seamResolveHost } = internal.testSeams
   const responseLimit = options.responseLimit ?? defaultStreamResponseLimit
   const maxTransportRetries = options.maxTransportRetries !== undefined ? Math.max(0, Math.floor(options.maxTransportRetries)) : defaultMaxTransportRetries
   const retryBaseMs = options.transportRetryBaseMs !== undefined && Number.isFinite(options.transportRetryBaseMs) ? Math.max(0, Math.floor(options.transportRetryBaseMs)) : defaultTransportRetryBaseMs
@@ -387,8 +389,8 @@ function makeFetch(
       let awaitingResponse = true
 
       try {
-        const response = options.fetch
-          ? await options.fetch(targetUrl, {
+        const response = seamFetch
+          ? await seamFetch(targetUrl, {
               method: 'POST',
               headers,
               body: outboundRaw,
@@ -409,7 +411,7 @@ function makeFetch(
                 allowedLoopbackOnlyHosts: allowLocalModel ? ['127.0.0.1', 'localhost'] : undefined,
                 timeoutMs: totalTimeoutMs,
                 maxResponseBytes: Math.max(responseLimit * 2, 4 * 1024 * 1024),
-                ...(options.resolveHost ? { resolveHost: options.resolveHost } : {}),
+                ...(seamResolveHost ? { resolveHost: seamResolveHost } : {}),
               },
             )
         awaitingResponse = false
@@ -834,26 +836,27 @@ const providerCoreHost: ProviderCoreHost = Object.freeze({ makeFetch, classifyPr
 export function provider(
   settings: ProviderConfig,
   scenario: string,
-  signalOrOptions?: AbortSignal | ProviderOptions,
-  record?: CallRecorder,
+  options: ProviderOptions,
+  testSeams: ProviderTestSeams = noProviderTestSeams,
 ) {
-  return providerWithHost(providerCoreHost, settings, scenario, signalOrOptions, record)
+  return providerWithHost(providerCoreHost, settings, scenario, options, testSeams)
 }
 
 export function providerPool(
   profiles: readonly ResolvedModelProfile[],
   scenario: string,
-  options: ProviderOptions = {},
+  options: ProviderOptions,
+  testSeams: ProviderTestSeams = noProviderTestSeams,
 ) {
-  return providerPoolWithHost(providerCoreHost, profiles, scenario, options)
+  return providerPoolWithHost(providerCoreHost, profiles, scenario, options, testSeams)
 }
 
 export async function testProvider(
   settings: ProviderConfig,
   record?: CallRecorder,
-  extraOptions: Pick<ProviderOptions, 'fetch' | 'resolveHost'> = {},
+  testSeams: ProviderTestSeams = noProviderTestSeams,
 ): Promise<{ ok: true }> {
-  return testProviderWithHost(providerCoreHost, settings, record, extraOptions)
+  return testProviderWithHost(providerCoreHost, settings, record, testSeams)
 }
 
 // Boundary -> runtime inversion: the Tier-3 Safety Judge opens its single tool-less `fast` stream through this port.
@@ -863,14 +866,12 @@ registerLlmJudgePort({
     const { resolveProfilePoolForRole } = await import('./model-settings.ts') // lazy: model-settings value-imports this module
     const routed = resolveProfilePoolForRole('fast', profiles as readonly ResolvedModelProfile[])
     const options = providerOptionsFor(runId, 'fast', purpose, {
-      profile: routed[0],
       ...callbacks,
-      ...(fetch ? { fetch } : {}),
       maxCalls: 1,
       maxTransportRetries: 0,
       thinkingLevel: 'off',
     })
-    const { models, model } = providerPool(routed, purpose, options)
+    const { models, model } = providerPool(routed, purpose, options, fetch ? { fetch } : noProviderTestSeams)
     return models.stream(model, request)
   },
 })

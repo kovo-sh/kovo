@@ -17,6 +17,9 @@ import { afterEach, describe, test } from 'node:test'
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import {
   TOOL_CALL_JSON_REPAIR_HINT,
+  defaultExplicitProviderTimeouts,
+  defaultFirstEventTimeoutMs,
+  defaultTotalTimeoutMs,
   provider,
   providerPool,
   type UsageEvent,
@@ -341,7 +344,7 @@ describe('Gap #4: provider.ts & providerPool() Streaming Telemetry Integration',
       model: 'gpt-telemetry',
       protocol: 'responses',
       key: apiKey,
-    }, 'worker-investigation')
+    }, 'worker-investigation', { timeouts: defaultExplicitProviderTimeouts })
     const su = untracked.models.stream(untracked.model, {
       systemPrompt: 'sys',
       messages: [{ role: 'user', content: 'hi', timestamp: Date.now() }],
@@ -366,6 +369,7 @@ describe('Gap #4: provider.ts & providerPool() Streaming Telemetry Integration',
       outputCostPerMtok: 2.0,
     }, 'worker-investigation', {
       runId,
+      timeouts: defaultExplicitProviderTimeouts,
       secrets: [{ value: vaultSecret, placeholder: '[redacted]' }],
       onUsage: u => usages.push(u),
       onTelemetry: ev => events.push(ev),
@@ -388,6 +392,7 @@ describe('Gap #4: provider.ts & providerPool() Streaming Telemetry Integration',
       outputCostPerMtok: 2.0,
     }, 'worker-investigation', {
       runId,
+      timeouts: defaultExplicitProviderTimeouts,
       onUsage: u => usages.push(u),
       onTelemetry: ev => events.push(ev),
     })
@@ -451,6 +456,8 @@ describe('Gap #4: provider.ts & providerPool() Streaming Telemetry Integration',
       maxTransportRetries: 1,
       transportRetryBaseMs: 1,
       secrets: [{ value: secret, placeholder: '[redacted]' }],
+      timeouts: defaultExplicitProviderTimeouts,
+    }, {
       fetch: async () => {
         callIdx += 1
         if (callIdx === 1) {
@@ -484,8 +491,9 @@ describe('Gap #4: provider.ts & providerPool() Streaming Telemetry Integration',
       outputCostPerMtok: 2.0,
     }, 'worker-investigation', {
       runId,
-      idleTimeoutMs: 40,
+      timeouts: { kind: 'explicit', firstEventMs: defaultFirstEventTimeoutMs, idleMs: 40, totalMs: defaultTotalTimeoutMs },
       maxTransportRetries: 0,
+    }, {
       fetch: async () => {
         const body = new ReadableStream<Uint8Array>({
           start(controller) {

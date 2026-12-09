@@ -33,6 +33,7 @@ import {
 } from '../src/server/boundary/custody/vault.ts'
 import {
   classifyProviderFailure,
+  defaultExplicitProviderTimeouts,
   provider,
 } from '../src/server/runtime/llm/provider.ts'
 import {
@@ -519,6 +520,9 @@ describe('R3-H-10: Outbound provider request scrubber preserves protocol fields 
       {
         secrets: liveSecrets,
         thinkingLevel: 'medium',
+        timeouts: defaultExplicitProviderTimeouts,
+      },
+      {
         fetch: async (_input, init) => {
           capturedResponsesBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
           return new Response(responsesTextTurn('ok'), {
@@ -578,6 +582,9 @@ describe('R3-H-10: Outbound provider request scrubber preserves protocol fields 
       {
         secrets: liveSecrets,
         thinkingLevel: 'off',
+        timeouts: defaultExplicitProviderTimeouts,
+      },
+      {
         fetch: async (_input, init) => {
           capturedMessagesBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
           return new Response(messagesTextTurn('ok'), {
@@ -712,6 +719,9 @@ describe('R3-H-10: Payload integrity verification & local-mutation HTTP 400 diag
       'worker-investigation',
       {
         secrets: [{ value: secret, placeholder: '[persona:diag:secret]' }],
+        timeouts: defaultExplicitProviderTimeouts,
+      },
+      {
         fetch: async () => new Response(
           JSON.stringify({
             error: {

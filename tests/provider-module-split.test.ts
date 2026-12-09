@@ -24,6 +24,7 @@ const FACADE_VALUE_EXPORTS = [
   'TOOL_CALL_JSON_REPAIR_HINT',
   'classifyProviderFailure',
   'createTranscriptTokenEstimator',
+  'defaultExplicitProviderTimeouts',
   'defaultFirstEventTimeoutMs',
   'defaultIdleTimeoutMs',
   'defaultMaxCalls',
@@ -109,7 +110,9 @@ const jsonError = (status: number, message: string) =>
     headers: { 'content-type': 'application/json' },
   })
 
-const stubTimeouts = { firstEventTimeoutMs: 2_000, idleTimeoutMs: 2_000, totalTimeoutMs: 5_000 }
+const stubTimeouts = {
+  timeouts: { kind: 'explicit', firstEventMs: 2_000, idleMs: 2_000, totalMs: 5_000 },
+} as const
 
 test('provider facade keeps the full runtime export surface and re-exports moved bindings by identity', () => {
   const runtimeExports = Object.keys(facade).sort()
@@ -134,18 +137,24 @@ test('providerPool fails over to the next profile through the facade-owned trans
   const calls: string[] = []
   const primary = makeProfile('split-primary', 18181)
   const secondary = makeProfile('split-secondary', 18182)
-  const { models, model } = facade.providerPool([primary, secondary], 'worker-investigation', {
-    ...stubTimeouts,
-    maxTransportRetries: 0,
-    transportRetryBaseMs: 0,
-    fetch: async url => {
-      const target = String(url)
-      calls.push(target)
-      return target.includes(':18181/')
-        ? jsonError(503, 'upstream unavailable')
-        : sseResponse(responsesTextStreamBody('split-ok'))
+  const { models, model } = facade.providerPool(
+    [primary, secondary],
+    'worker-investigation',
+    {
+      ...stubTimeouts,
+      maxTransportRetries: 0,
+      transportRetryBaseMs: 0,
     },
-  })
+    {
+      fetch: async url => {
+        const target = String(url)
+        calls.push(target)
+        return target.includes(':18181/')
+          ? jsonError(503, 'upstream unavailable')
+          : sseResponse(responsesTextStreamBody('split-ok'))
+      },
+    },
+  )
   const stream = models.stream(model, {
     systemPrompt: 'Split contract probe.',
     messages: [{ role: 'user', content: 'Run check.', timestamp: Date.now() }],
@@ -179,8 +188,8 @@ test('single provider and testProvider surface typed failures classified by the 
     {
       ...stubTimeouts,
       maxTransportRetries: 0,
-      fetch: async () => jsonError(401, 'invalid api key'),
     },
+    { fetch: async () => jsonError(401, 'invalid api key') },
   )
   const stream = models.stream(model, {
     systemPrompt: 'Split contract probe.',
