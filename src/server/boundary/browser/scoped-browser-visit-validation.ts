@@ -86,6 +86,26 @@ export function validateVisitTarget(
   return { initialOrigin, targetUrl }
 }
 
+/** A `navigate` action target: absolute http(s), credential-free, and readable by the grant (fail closed). */
+function validateNavigateTarget(raw: string, origin: string, grant: Grant): void {
+  let target: URL | null = null
+  try {
+    target = new URL(raw)
+  } catch {
+    target = null
+  }
+  const ok =
+    target !== null &&
+    (target.protocol === 'https:' || target.protocol === 'http:') &&
+    !target.username &&
+    !target.password &&
+    grant.canRead(target.origin)
+  if (!ok) {
+    grant.audit('denied', target?.origin ?? origin)
+    throw new BrokerDenied('Browser navigate target must be an absolute in-scope http(s) URL.')
+  }
+}
+
 /** Safe-selector + destructive-value screening for every interactive action. */
 export function validateVisitActions(
   actions: readonly BrowserInteractiveAction[],
@@ -104,6 +124,8 @@ export function validateVisitActions(
       }
     } else if (action.type === 'click' || action.type === 'wait_for_selector') {
       validateSafeSelector(action.selector, origin, grant)
+    } else if (action.type === 'navigate') {
+      validateNavigateTarget(action.url, origin, grant)
     }
   }
 }

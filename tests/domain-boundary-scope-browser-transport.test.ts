@@ -22,13 +22,13 @@ import {
   classifyBrowserHttpRequest,
   isAssetOriginAllowed,
   isReadOnlyGraphqlOperation,
-  isReadOnlyRpcOperation,
   type PlaywrightBrowserLike,
   type PlaywrightCdpSession,
   ScopedBrowser,
   type ScopedBrowserOptions,
 } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
+import { isReadOnlyProtocolPost } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
 import {
   authorizeStateChange,
   computeStateChangeBodyHash,
@@ -1276,9 +1276,10 @@ describe('scoped SPA browser runtime (formerly v6-browser)', () => {
       assert.equal(isReadOnlyGraphqlOperation('{"query":"subscription S { onEvent { id } }"}'), false)
       assert.equal(isReadOnlyGraphqlOperation('{"mutation":"DeleteUser","variables":{}}'), false)
       assert.equal(isReadOnlyGraphqlOperation('[{"query":"query A { a }"},{"query":"mutation B { b }"}]'), false)
-      assert.equal(isReadOnlyRpcOperation('{"jsonrpc":"2.0","method":"users.list","params":{}}'), true)
-      assert.equal(isReadOnlyRpcOperation('{"jsonrpc":"2.0","method":"users.delete","params":{}}'), false)
-      assert.equal(isReadOnlyRpcOperation('{"method":"billing.charge","id":1}'), false)
+      const rpcUrl = new URL('https://app.example/rpc')
+      assert.equal(isReadOnlyProtocolPost({ url: rpcUrl, body: '{"jsonrpc":"2.0","method":"users.list","params":{}}' }), true)
+      assert.equal(isReadOnlyProtocolPost({ url: rpcUrl, body: '{"jsonrpc":"2.0","method":"users.delete","params":{}}' }), false)
+      assert.equal(isReadOnlyProtocolPost({ url: rpcUrl, body: '{"method":"billing.charge","id":1}' }), false)
     })
   })
 })

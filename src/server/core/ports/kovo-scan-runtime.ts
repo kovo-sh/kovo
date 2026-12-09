@@ -393,6 +393,19 @@ export type RuntimeBrowserStep =
   | { readonly kind: 'click'; readonly selector: string }
   | { readonly kind: 'fill'; readonly selector: string; readonly value: string }
   | { readonly kind: 'waitForSelector'; readonly selector: string; readonly timeoutMs?: number }
+  | { readonly kind: 'selectOption'; readonly selector: string; readonly value: string }
+  | { readonly kind: 'waitForXhr'; readonly urlPattern?: string; readonly timeoutMs?: number }
+  /** Same-page navigation to an absolute in-scope URL. */
+  | { readonly kind: 'navigate'; readonly url: string }
+  /** Full rendered DOM written to the visit's scratch dir (requires {@link RuntimeBrowserVisitOptions.scratch}). */
+  | { readonly kind: 'domSnapshot' }
+
+/** Host scratch dir a visit persists its HAR JSONL / DOM snapshots into, plus the container-visible twin. */
+export interface RuntimeBrowserScratch {
+  readonly dir: string
+  readonly containerDir: string
+  readonly onCounter?: ((name: string, delta?: number) => void) | undefined
+}
 
 export interface RuntimeBrowserVisitOptions {
   /** Wall-clock bound of the whole visit; the lease is torn down when it fires. */
@@ -401,6 +414,8 @@ export interface RuntimeBrowserVisitOptions {
   readonly attest?: boolean
   /** Caller cancellation (e.g. the proof round); aborting tears the browser lease down. */
   readonly signal?: AbortSignal
+  /** Persist every captured wire frame (`<visitId>.jsonl`) and DOM snapshot under this scratch dir. */
+  readonly scratch?: RuntimeBrowserScratch
 }
 
 /** A same-origin XHR/fetch exchange the rendered page issued (wire-tap), secret-scrubbed; never headers. */
@@ -416,6 +431,8 @@ export interface RuntimeBrowserStepOutcome {
   readonly kind: string
   readonly ok: boolean
   readonly detail?: string
+  /** Container-visible scratch path of a `domSnapshot` step's rendered DOM. */
+  readonly path?: string
 }
 
 /** Rendered (post-JS) page state from a real broker-proxied browser visit; zero credential material. */
@@ -429,6 +446,8 @@ export interface RuntimeBrowserVisitResult {
   readonly steps: readonly RuntimeBrowserStepOutcome[]
   /** True ONLY when the host attestation binding received the visit's exact host-minted nonce. */
   readonly c8Attested: boolean
+  /** Lossless redacted wire frames of the visit (one JSONL record per frame), when a scratch dir was bound. */
+  readonly har?: { readonly path: string; readonly frames: number }
 }
 
 export interface RuntimeRepoSearchOptions {

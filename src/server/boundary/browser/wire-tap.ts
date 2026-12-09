@@ -21,7 +21,7 @@ import { createHash } from 'node:crypto'
 import type { CsrfBind } from '../../../replay-spec.ts'
 import { classifyApqTier1Negotiation, evaluateReadOnlyPrivilegedGuard } from '../../core/scope/policy.ts'
 import type { OperationDisposition } from '../../core/discovery/operation-ledger-types.ts'
-import { redact } from '../../redact.ts'
+import { redact, SENSITIVE_HTTP_HEADER_RE } from '../../redact.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { decodeOperationIntent, operationLedgerForRun } from '../ledger/operation-ledger.ts'
 import { BrokerCircuitOpen, BrokerDenied } from '../transport/broker.ts'
@@ -99,10 +99,14 @@ export interface WireTapCapturedFrame {
   readonly requestBodyTruncated: boolean
   readonly status: number
   readonly mediaType: string
+  /** Response headers (lower-cased names); credential-bearing header values are replaced, the rest redacted. */
+  readonly responseHeaders: Readonly<Record<string, string>>
   readonly responseBody: string | null
   readonly responseBodyTruncated: boolean
-  /** Server action / tRPC / GraphQL POST shape. */
+  /** Operation IR decoded a non-REST protocol POST (server action / tRPC / GraphQL / JSON-RPC). */
   readonly frameworkRpc: boolean
+  /** ISO-8601 host timestamp the exchange completed at. */
+  readonly capturedAt: string
 }
 
 /** Same-grant script chunk body (redacted, bounded) for route / action-id discovery. */
@@ -315,6 +319,11 @@ function buildCapturedFrame(
   const capturable = Boolean(exchange.body)
     && (capturableResponseMediaRe.test(exchange.mediaType) || /^\s*[{[]/.test(exchange.body.substring(0, 64)))
   const respBody = capturable ? boundedRedacted(exchange.body, site.secrets, frameResponseBodyChars, budget) : null
+  const responseHeaders: Record<string, string> = {}
+  for (const [k, v] of Object.entries(exchange.respHeaders)) {
+    const name = k.toLowerCase()
+    responseHeaders[name] = SENSITIVE_HTTP_HEADER_RE.test(name) ? '[redacted]' : redact(v, site.secrets)
+  }
   return {
     method: req.method,
     url: redact(req.url.href, site.secrets),
@@ -326,9 +335,11 @@ function buildCapturedFrame(
     requestBodyTruncated: reqBody?.truncated ?? false,
     status: exchange.status,
     mediaType: exchange.mediaType,
+    responseHeaders,
     responseBody: respBody ? respBody.text : null,
     responseBodyTruncated: respBody?.truncated ?? false,
-    frameworkRpc: isFrameworkRpcPost({ method: req.method, url: req.url, headers: req.headers }),
+    frameworkRpc: isFrameworkRpcPost({ method: req.method, url: req.url, headers: req.headers, body: req.body }),
+    capturedAt: new Date().toISOString(),
   }
 }
 

@@ -48,7 +48,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'isChromiumSandboxFailure',
   'isInsecureNoSandboxEnabled',
   'isReadOnlyGraphqlOperation',
-  'isReadOnlyRpcOperation',
   'launchChromium',
   'mintExecutionAttestationNonce',
   'originLockInitScript',
@@ -123,7 +122,7 @@ describe('scoped-browser facade surface', () => {
         reexported += 1
       }
     }
-    assert.equal(reexported, 18)
+    assert.equal(reexported, 17)
   })
 
   test('sub-module helpers keep their pre-split behavior through the facade', () => {

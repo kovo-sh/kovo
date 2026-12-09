@@ -9,7 +9,7 @@ import { describe, test } from 'node:test'
 import {
   classifyBrowserHttpRequest,
   harvestDestructiveReason,
-  isReadOnlyRpcOperation,
+  isReadOnlyProtocolPost,
   isSessionDestructiveText,
   resolvePersonaForBrowserRequest,
 } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
@@ -142,18 +142,13 @@ describe('safe_interactive browser request policy', () => {
     assert.equal(classify('DELETE', '/api/x', { tier: 3 }).allowed, true)
   })
 
-  test('JSON-RPC batch arrays classify read-only only when every envelope is read-only', () => {
-    assert.equal(
-      isReadOnlyRpcOperation(JSON.stringify([{ method: 'user.get' }, { method: 'project.list' }])),
-      true,
-    )
-    assert.equal(
-      isReadOnlyRpcOperation(
-        JSON.stringify([{ method: 'user.get' }, { method: 'project.create' }]),
-      ),
-      false,
-    )
-    assert.equal(isReadOnlyRpcOperation(JSON.stringify(['arg-one', 2])), false)
+  test('JSON-RPC batch arrays classify read-only (Operation IR) only when every envelope is read-only', () => {
+    const url = new URL('https://app.example/rpc')
+    const rpc = (methods: string[]) =>
+      JSON.stringify(methods.map((method, id) => ({ jsonrpc: '2.0', id, method, params: {} })))
+    assert.equal(isReadOnlyProtocolPost({ url, body: rpc(['user.get', 'project.list']) }), true)
+    assert.equal(isReadOnlyProtocolPost({ url, body: rpc(['user.get', 'project.create']) }), false)
+    assert.equal(isReadOnlyProtocolPost({ url, body: JSON.stringify(['arg-one', 2]) }), false)
   })
 
   test('session-destructive predicate covers each family and spares benign text', () => {
@@ -861,9 +856,11 @@ describe('SpaStateExplorer seeds and the stratified harvest', () => {
           requestBodyTruncated: false,
           status: 200,
           mediaType: 'text/x-component',
+          responseHeaders: {},
           responseBody: '0:[]',
           responseBodyTruncated: false,
           frameworkRpc: true,
+          capturedAt: new Date(0).toISOString(),
         })
         const links =
           req.pathAndQuery === '/'

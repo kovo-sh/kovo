@@ -375,11 +375,16 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* verif
   and its same-origin script assets -> { status, bundleUrls, bundles: [{ url, status, bytes, bodyTruncated }],
   matches: [{ url, index, snippet }], omittedBundles, omittedMatches, skippedCrossOrigin, truncatedBundles }. Use it to
   resolve unmapped routes, lazy chunks and compiled operation ids. A response with bodyTruncated hit the size cap.
-- await kovo.browser.visit(persona, url, { attest?, timeoutMs? }) or kovo.browser.session(persona, url, [{ kind:
-  'fill' | 'click' | 'waitForSelector', selector, value? }]) renders the page in the run's brokered browser ->
-  { status, finalUrl, title, domText, exchanges: [{ method, url, status, mediaType, bodyPreview }], console, steps,
-  c8Attested }. Use it when content or XHR calls only appear after client-side JS. A run without a browser
-  fails closed (reasonCode browser_unavailable): fall back to kovo.get / kovo.fetchPageBundles.
+- await kovo.browser.visit(persona, url, { attest?, timeoutMs? }) or kovo.browser.session(persona, url, steps) renders
+  the page in the run's brokered browser; steps: { kind: 'fill' | 'selectOption', selector, value } | { kind: 'click',
+  selector } | { kind: 'waitForSelector', selector, timeoutMs? } | { kind: 'waitForXhr', urlPattern?, timeoutMs? } |
+  { kind: 'navigate', url } | { kind: 'domSnapshot' } -> { status, finalUrl, title, domText, exchanges: [{ method,
+  url, status, mediaType, bodyPreview }], console, steps: [{ kind, ok, detail?, path? }], c8Attested, har?: { path,
+  frames } }. In explore rounds har.path is a JSONL file (one redacted wire frame per line: method, url, request
+  headers/body, status, response headers/body incl. 4xx/5xx, ts) under /kovo-scratch/browser/ — read it with jq/rg;
+  a domSnapshot step's path holds the full rendered DOM. Use it when content or XHR calls only appear after
+  client-side JS. A run without a browser fails closed (reasonCode browser_unavailable): fall back to kovo.get /
+  kovo.fetchPageBundles.
 - kovo.mint(kind, opts?): ${HANDLE_MINT_KINDS_TEXT} -> opaque handle string
   (the host substitutes it in url/body/json/headers); 'mathChallenge' -> { id, expr, benign };
   'booleanPair' (opts { baseValue, style: ${BOOLEAN_STYLES_TEXT} }) -> { challengeId, base,

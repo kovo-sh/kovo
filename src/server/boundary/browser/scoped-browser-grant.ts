@@ -18,7 +18,12 @@ import { personaSecrets } from '../custody/vault.ts'
 import type { Grant } from '../transport/broker.ts'
 import { createBoundedBrowserPort, isCanonicalHttpOrigin, type BrowserPort } from './port.ts'
 import { mintExecutionAttestationNonce } from './scoped-browser.ts'
-import type { BrowserInteractiveAction, BrowserVisitResult } from './scoped-browser-types.ts'
+import type {
+  BrowserActionOutcome,
+  BrowserInteractiveAction,
+  BrowserVisitResult,
+} from './scoped-browser-types.ts'
+import { openBrowserScratchVisit, type BrowserScratchVisit } from './har-scratch-sink.ts'
 import { isXhrRecord } from './wire-tap.ts'
 
 /** Opaque wire-vault placeholders (`BROWSER_PLACEHOLDER_MARKER` family) are handles, never script-visible. */
@@ -38,13 +43,36 @@ export interface ScopedBrowserGrantOptions {
 }
 
 function toAction(step: RuntimeBrowserStep): BrowserInteractiveAction {
-  if (step.kind === 'click') return { type: 'click', selector: step.selector }
-  if (step.kind === 'fill') return { type: 'fill', selector: step.selector, value: step.value }
-  return {
-    type: 'wait_for_selector',
-    selector: step.selector,
-    ...(step.timeoutMs !== undefined ? { timeoutMs: step.timeoutMs } : {}),
+  switch (step.kind) {
+    case 'click':
+      return { type: 'click', selector: step.selector }
+    case 'fill':
+      return { type: 'fill', selector: step.selector, value: step.value }
+    case 'selectOption':
+      return { type: 'select_option', selector: step.selector, value: step.value }
+    case 'navigate':
+      return { type: 'navigate', url: step.url }
+    case 'domSnapshot':
+      return { type: 'dom_snapshot' }
+    case 'waitForXhr':
+      return {
+        type: 'wait_for_xhr',
+        ...(step.urlPattern !== undefined ? { urlPattern: step.urlPattern } : {}),
+        ...(step.timeoutMs !== undefined ? { timeoutMs: step.timeoutMs } : {}),
+      }
+    case 'waitForSelector':
+      return {
+        type: 'wait_for_selector',
+        selector: step.selector,
+        ...(step.timeoutMs !== undefined ? { timeoutMs: step.timeoutMs } : {}),
+      }
   }
+}
+
+/** A `dom_snapshot` outcome's redacted HTML (`data.html`), else `null`. */
+function snapshotHtml(outcome: BrowserActionOutcome): string | null {
+  const html = outcome.type === 'dom_snapshot' && outcome.ok ? outcome.data?.html : undefined
+  return typeof html === 'string' ? html : null
 }
 
 export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): ScopedBrowserRuntime {
@@ -64,7 +92,10 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
     resolveHostComputePoolConcurrency(availableParallelism()).maxConcurrency
   const pool = createBoundedBrowserPort(options.port, width)
 
-  const project = (r: BrowserVisitResult): RuntimeBrowserVisitResult => ({
+  const project = (
+    r: BrowserVisitResult,
+    scratch: BrowserScratchVisit | null,
+  ): RuntimeBrowserVisitResult => ({
     status: r.status,
     finalUrl: scrub(r.finalUrl),
     title: scrub(r.title),
@@ -79,12 +110,18 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
         ...(x.bodyPreview !== undefined ? { bodyPreview: scrub(x.bodyPreview) } : {}),
       })),
     console: r.consoleMessages.map(m => ({ type: m.type, text: scrub(m.text) })),
-    steps: (r.actionResults ?? []).map(a => ({
-      kind: a.type,
-      ok: a.ok,
-      ...(a.detail ? { detail: scrub(a.detail) } : {}),
-    })),
+    steps: (r.actionResults ?? []).map((a, i) => {
+      const html = snapshotHtml(a)
+      if (html !== null && !scratch) throw new Error('browser domSnapshot requires a scratch dir')
+      return {
+        kind: a.type,
+        ok: a.ok,
+        ...(a.detail ? { detail: scrub(a.detail) } : {}),
+        ...(html !== null && scratch ? { path: scratch.writeDomSnapshot(i, html) } : {}),
+      }
+    }),
     c8Attested: r.attestation?.verified === true,
+    ...(scratch ? { har: scratch.close() } : {}),
   })
 
   const visit = async (
@@ -99,20 +136,29 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
     const signals = [opts.signal, opts.timeoutMs ? AbortSignal.timeout(opts.timeoutMs) : undefined]
     const signal = AbortSignal.any(signals.filter((s): s is AbortSignal => s !== undefined))
     const scope = { allowedOrigins: [...allowed], scopePolicy: base.scopePolicy, persona }
-    await using lease = await pool.open(scope, signal)
-    const result = await lease.browser.visitPage(
-      {
-        origin: url.origin,
-        pathAndQuery: `${url.pathname}${url.search}`,
-        persona,
-        ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
-        ...(opts.attest ? { attestationNonce: mintExecutionAttestationNonce() } : {}),
-        ...(steps.length > 0 ? { actions: steps.map(toAction) } : {}),
-      },
-      grant,
-      lease.signal,
-    )
-    return project(result)
+    const scratch = opts.scratch
+      ? openBrowserScratchVisit(opts.scratch, { scrub, onCounter: opts.scratch.onCounter })
+      : null
+    try {
+      await using lease = await pool.open(scope, signal)
+      const result = await lease.browser.visitPage(
+        {
+          origin: url.origin,
+          pathAndQuery: `${url.pathname}${url.search}`,
+          persona,
+          ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
+          ...(opts.attest ? { attestationNonce: mintExecutionAttestationNonce() } : {}),
+          ...(steps.length > 0 ? { actions: steps.map(toAction) } : {}),
+          ...(scratch ? { onCapturedFrame: scratch.onFrame } : {}),
+        },
+        grant,
+        lease.signal,
+      )
+      return project(result, scratch)
+    } finally {
+      // Releases the JSONL fd on the error path too (no-op once `project` closed it); never masks the visit error.
+      scratch?.release()
+    }
   }
 
   return Object.freeze({
