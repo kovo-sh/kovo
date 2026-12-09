@@ -50,6 +50,17 @@ function authorizePublicStateChange(host: LiveRunGraph, f: Run, assignmentId: st
   return false
 }
 
+/**
+ * Connect ports the broker must admit for the approved origins: once any names an explicit non-default port (an `:8443`
+ * target), every approved origin's effective port — so the explicit target is admitted and the default-port origins are
+ * not narrowed out of the browser connect guard. All-default origins keep the admission default (`[]`, field omitted).
+ */
+export function v9ApprovedOriginPorts(origins: Iterable<string>): number[] {
+  const urls = [...origins].map(o => new URL(o))
+  if (!urls.some(u => u.port !== '')) return []
+  return [...new Set(urls.map(u => Number(u.port || (u.protocol === 'http:' ? 80 : 443))))].sort((a, b) => a - b)
+}
+
 export function buildV9Grant(
   host: LiveRunGraph, run: Run, assignmentId: string, personas: Map<string, ResolvedPersona>, secrets: NamedSecret[],
 ): Grant {
@@ -57,9 +68,9 @@ export function buildV9Grant(
   const allowLocalLab = project.environment === 'local-lab'
   const permittedAtAdmission = new Set(run.candidates.filter(c => run.approved.includes(c.id)).map(c => c.origin))
   const readMaxRps = (): number => { try { return host.storage.run(run.id)?.maxRpsPerOrigin ?? run.maxRpsPerOrigin } catch { return run.maxRpsPerOrigin } }
-  const deniedStateChanges = new Set<string>()
+  const deniedStateChanges = new Set<string>(), allowedPorts = v9ApprovedOriginPorts(permittedAtAdmission)
   return {
-    tier: run.capabilityTier, tenantId: project.tenantId,
+    tier: run.capabilityTier, tenantId: project.tenantId, ...(allowedPorts.length > 0 ? { allowedPorts } : {}),
     get maxRpsPerOrigin() { return readMaxRps() }, getMaxRpsPerOrigin: readMaxRps,
     allowLocalLab, personas, secrets,
     ...(project.sandboxWriteAllowlist?.length ? { sandboxWriteAllowlist: project.sandboxWriteAllowlist } : {}),

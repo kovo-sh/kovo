@@ -280,17 +280,24 @@ export function roundDiffOf(
 const SETTLEMENT_ROLE_TAGS: Readonly<Record<string, readonly (readonly string[])[]>> = {
   tenancy: [['victimSetup'], ['probe']],
   intra_tenant_rbac: [['probe'], ['privilegedControl', 'control']],
-  compute_expr: [['probe']],
+  // Same-exchange compute_expr settles on the minted handles alone (no role tag); `mode: 'stored'` reads `afterRead`.
+  compute_expr: [],
   query_differential: [['baseline']],
   terminal: [],
 }
 
+const STORED_COMPUTE_EXPR_ROLE_TAGS: readonly (readonly string[])[] = [['afterRead']]
+
 export function expectedRolesOf(
   oracle: string,
   exchanges: readonly RecordedProveExchange[],
+  mode: string | undefined,
 ): ProofScriptExpectedRoles {
   const settlement = resolveOracleRoute(oracle)?.settlement ?? 'terminal'
-  const table = SETTLEMENT_ROLE_TAGS[settlement] ?? []
+  const table =
+    settlement === 'compute_expr' && mode === 'stored'
+      ? STORED_COMPUTE_EXPR_ROLE_TAGS
+      : (SETTLEMENT_ROLE_TAGS[settlement] ?? [])
   const present = [...new Set(exchanges.flatMap(e => (e.roleTag ? [e.roleTag] : [])))]
   return {
     settlement,
@@ -421,7 +428,7 @@ export function rejectedProofOutcome(ctx: RejectedProofRunContext): ProofScriptO
     ...(hint ? { hint } : {}),
     trace: traceOf(rejecting.exchanges, clip, rejecting.scrub),
     ...(diff ? { roundDiff: diff } : {}),
-    expectedRoles: expectedRolesOf(input.oracle, rejecting.exchanges),
+    expectedRoles: expectedRolesOf(input.oracle, rejecting.exchanges, input.mode),
     ...(lint.length > 0 ? { literalIdLint: lint } : {}),
     console: {
       round1: [...ctx.round1.console],

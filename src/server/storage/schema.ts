@@ -12,6 +12,7 @@ import type { DeclarativeReplaySpec } from '../../replay-spec.ts'
 import type { SecretMatch } from '../redact.ts'
 import type { EnvironmentMode } from '../core/scope/policy.ts'
 import type { CompiledVerifyFixPredicate } from '../verify-fix-predicate.ts'
+import { brokerExchangeAttributionColumns } from './broker-exchange-attribution.ts'
 
 export const workspaces = sqliteTable('workspaces', {
   id: text('id').primaryKey().notNull(),
@@ -288,6 +289,7 @@ export const brokerExchanges = sqliteTable('broker_exchanges', {
   reqBodyArtifactId: text('req_body_artifact_id'),
   /** C10: broker-attested, alias-invariant principal credential fingerprint (broker `principalCredentialFingerprint`, the kernel's `credentialFingerprint`; 16-byte hex or `anon`). Never a secret. */
   credentialFingerprint: text('credential_fingerprint'),
+  ...brokerExchangeAttributionColumns(), // C47 wireSeq + worker / auth-generation attribution
   bodySha256: text('body_sha256').notNull(),
   /** Redacted structural evidence from the pre-scrub response (fingerprints only). */
   secretMatches: text('secret_matches', { mode: 'json' }).$type<SecretMatch[]>().default([]).notNull(),

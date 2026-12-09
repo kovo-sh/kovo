@@ -543,6 +543,33 @@ export type ResolveBooleanPairResult =
       readonly path?: string | undefined
     }
 
+/**
+ * Names the exact `booleanPair` arm(s) (`base` / `trueArm` / `falseArm`) whose minted handle no recorded request
+ * carried, for the minted pair that came closest to complete; empty with no minted pair.
+ */
+function missingPairArmsLine(
+  records: readonly BooleanPairRecordView[],
+  exchanges: readonly RecordedProveExchange[],
+): string {
+  const sent = (h: string) => exchanges.some(e => e.usedHandles.includes(h))
+  const missing = records.map(bp =>
+    (
+      [
+        ['base', bp.baseHandle],
+        ['trueArm', bp.trueHandle],
+        ['falseArm', bp.falseHandle],
+      ] as const
+    )
+      .filter(([, h]) => !sent(h))
+      .map(([arm]) => arm),
+  )
+  const closest = missing.reduce<readonly string[] | undefined>(
+    (best, m) => (best === undefined || m.length < best.length ? m : best),
+    undefined,
+  )
+  return closest ? `Missing arm(s): ${closest.join(', ')} — no request carried that handle. ` : ''
+}
+
 /** Validate minted `booleanPair` arms (DSL-slot guard, base parity, and byte-envelope parity). */
 export function resolveBooleanPairArms(
   records: readonly BooleanPairRecordView[],
@@ -572,7 +599,10 @@ export function resolveBooleanPairArms(
       ok: false,
       failedStage: 'missing_host_boolean_pair',
       reasonCode: 'missing_host_boolean_pair',
-      hint: 'Mint a boolean predicate pair via kovo.mint("booleanPair", { baseValue, style }) or kovo.mint("booleanOperands") and send base, trueArm, and falseArm.',
+      hint:
+        missingPairArmsLine(records, exchanges) +
+        'Mint a boolean predicate pair via kovo.mint("booleanPair", { baseValue, style }) or ' +
+        'kovo.mint("booleanOperands") and send base, trueArm, and falseArm.',
     }
   }
   for (const { bp, baseEx, trueEx } of usedPairs) {
@@ -601,7 +631,9 @@ export function resolveBooleanPairArms(
       path: first.trueEx.path,
       failedStage: 'missing_baseline_exchange',
       reasonCode: 'missing_baseline_exchange',
-      hint: 'Send the baseline request carrying pair.base before sending pair.trueArm and pair.falseArm.',
+      hint:
+        'Missing arm: base — send the baseline request carrying pair.base before sending pair.trueArm and ' +
+        'pair.falseArm.',
     }
   }
   for (const row of usedPairs) {

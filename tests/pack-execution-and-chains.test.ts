@@ -155,7 +155,8 @@ describe('execution prep: live SSE activity and watchdog thresholds (formerly v7
         { systemPrompt: 'test', messages: [{ role: 'user', content: 'hi', timestamp: Date.now() }] },
       )
       for await (const _ev of stream) { /* consume */ }
-      assert.ok(activities >= 5, `expected >= 5 upstream SSE activity pings, got ${activities}`)
+      // Only substantive frames (2 text deltas + completion) are liveness; `response.created` / `output_item.added` never are.
+      assert.equal(activities, 3, `expected 3 substantive SSE activity pings, got ${activities}`)
     } finally {
       env[Symbol.dispose]()
       await new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()) })

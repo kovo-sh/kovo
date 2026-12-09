@@ -5,8 +5,12 @@
  *   1. ONE ssh call reads the remote branch SHA, checked-out ref, and recorded package-lock hashes.
  *   2. equal -> UP_TO_DATE; remote ancestor -> incremental bundle `^remote target`; remote unknown or
  *      missing -> full bundle; remote ahead -> REMOTE_AHEAD (never rewinds); diverged -> DIVERGED (--force).
- *   3. scp bundle, `git fetch --force <bundle> ...:refs/remotes/local-sync/<branch>`, then `reset --hard`
- *      (checked out) or CAS `update-ref`; a concurrent remote move fails closed (remote_moved).
+ *   3. scp bundle, `git fetch --force <bundle> ...:refs/remotes/local-sync/<branch>`, CAS on the branch ref
+ *      (a concurrent remote move fails closed: remote_moved), then move the WORKING TREE: `reset --hard` when the
+ *      branch is checked out; a clean, fast-forward detached HEAD is re-attached (`checkout -B <branch>`), also when
+ *      the ref is already current but HEAD is stale (mode=reattach, no bundle). Dirty / non-fast-forward detached
+ *      HEAD -> SYNC_DETACHED; HEAD on another named branch -> SYNC_WORKTREE_STALE. Every applied sync asserts
+ *      `HEAD == target` remotely, so SYNCED / UP_TO_DATE always mean the checkout itself runs the target commit.
  *   4. Detached, non-fatal `sandbox-dev npm ci` (else `npm ci --ignore-scripts`) ONLY when a lockfile hash drifted;
  *      success re-records `<git-dir>/kovo-sync-deps` and pool-join's `node_modules/.kovo-pool-join-lock.sha256`.
  * Scratch: the local bundle under resolveKovoTmpDir() (never /tmp); the remote copy inside the remote `$GIT_DIR`.
@@ -146,6 +150,10 @@ export function buildQueryScript({ repoDir, branch }) {
     `echo "SHA=$(git rev-parse -q --verify ${shellQuote(`refs/heads/${branch}^{commit}`)} || echo none)"`,
     'echo "CHECKED_OUT=$(git symbolic-ref -q HEAD || echo detached)"',
     'echo "GIT_DIR=$(git rev-parse --absolute-git-dir)"',
+    'echo "HEAD=$(git rev-parse -q --verify \'HEAD^{commit}\' || echo none)"',
+    // Tracked edits only (untracked build/ + node_modules links are expected); a failing status is never "clean".
+    'ST="$(git status --porcelain --untracked-files=no 2>/dev/null)" &&',
+    '  { [ -z "$ST" ] && echo CLEAN=yes || echo CLEAN=no; } || echo CLEAN=unknown',
     'S="$(git rev-parse --git-dir)/kovo-sync-deps"',
     // Recorded hashes = stamp from the last successful npm ci, else the installed tree's lockfiles.
     `if [ -s "$S" ]; then echo "DEPS=$(cat "$S")"; else echo "DEPS=${LOCK_FILES.map((f) => `$(git hash-object ${shellQuote(f)} 2>/dev/null || echo none)`).join(',')}"; fi`,
@@ -159,7 +167,24 @@ export function parseQuery(stdout) {
   const sha = /^[0-9a-f]{40}$/.test(kv.SHA ?? '') ? kv.SHA : null
   const deps = (kv.DEPS ?? '').split(',')
   const gitDir = REMOTE_GIT_DIR_RE.test(kv.GIT_DIR ?? '') && !kv.GIT_DIR.split('/').includes('..') ? kv.GIT_DIR : null
-  return { repo: 'ok', sha, checkedOut: kv.CHECKED_OUT ?? 'detached', gitDir, deps: LOCK_FILES.map((_, i) => deps[i] || 'none') }
+  const head = /^[0-9a-f]{40}$/.test(kv.HEAD ?? '') ? kv.HEAD : null
+  const checkedOut = kv.CHECKED_OUT ?? 'detached'
+  return { repo: 'ok', sha, checkedOut, head, clean: kv.CLEAN === 'yes', gitDir, deps: LOCK_FILES.map((_, i) => deps[i] || 'none') }
+}
+
+/** Can the remote working tree be moved to the target? null = yes, else the fail-closed error code. */
+function worktreeBlocker(remote, branch) {
+  if (remote.checkedOut === `refs/heads/${branch}`) return null
+  if (remote.checkedOut !== 'detached') return 'SYNC_WORKTREE_STALE' // another named (agents/*) branch: never moved
+  return remote.clean ? null : 'SYNC_DETACHED'
+}
+
+/** Apply-script exit code -> result error (6/7 = the in-script worktree guards). */
+function applyError(code) {
+  if (code === 5) return 'remote_moved'
+  if (code === 6) return 'SYNC_DETACHED'
+  if (code === 7) return 'SYNC_WORKTREE_STALE'
+  return 'apply_failed'
 }
 
 /** Decide UP_TO_DATE / incremental / full / skip from remote + local ancestry. */
@@ -189,25 +214,48 @@ export function depsDrift(local, remoteDeps) {
   return LOCK_FILES.map((_, i) => local[i] !== 'none' && local[i] !== remoteDeps[i])
 }
 
+/**
+ * Remote apply script. `remoteBundle: null` = the branch ref is already at the target (stale detached HEAD only):
+ * skip the fetch and re-attach straight to the target commit. The working tree only ever moves when HEAD is the
+ * branch (`reset --hard`) or a clean detached ancestor of the target (`checkout -B`); anything else exits 6/7, and
+ * the final guard exits 7 unless `HEAD == target`.
+ */
 export function buildApplyScript({ repoDir, branch, remoteBundle, bundleRef, oldSha, targetSha, checkedOut, drift, stamp }) {
   const br = shellQuote(`refs/heads/${branch}`)
-  const syncRef = shellQuote(`refs/remotes/local-sync/${branch}`)
+  const onBranch = checkedOut === `refs/heads/${branch}`
+  const src = remoteBundle ? shellQuote(`refs/remotes/local-sync/${branch}`) : shellQuote(targetSha)
+  const fetch = remoteBundle
+    ? [
+        `B=${shellQuote(remoteBundle)}; trap 'rm -f "$B"' EXIT`,
+        `cd ${remotePathExpr(repoDir)}`,
+        `$LP git fetch --force -q "$B" ${shellQuote(`${bundleRef}:refs/remotes/local-sync/${branch}`)}`,
+        `[ "$(git rev-parse ${src})" = ${shellQuote(targetSha)} ] || { echo sync_ref_mismatch >&2; exit 4; }`,
+      ]
+    : [`cd ${remotePathExpr(repoDir)}`]
+  const stale = (code, tag) => `{ echo ${tag} >&2; exit ${code}; }`
+  const moveTree = onBranch
+    ? [`$LP git reset -q --hard ${src}`]
+    : [
+        // Detached: only a clean, fast-forward HEAD is re-attached (never strands local commits or edits).
+        `ST="$(git status --porcelain --untracked-files=no)"; [ -z "$ST" ] || ${stale(6, 'SYNC_DETACHED')}`,
+        `git merge-base --is-ancestor HEAD ${src} || ${stale(6, 'SYNC_DETACHED')}`,
+        `$LP git checkout -q -B ${shellQuote(branch)} ${src}`,
+      ]
   const lines = [
     `PATH="${REMOTE_PATH_PREFIX}:$PATH"; export PATH`,
     REMOTE_LOW_PRIORITY_SH,
     'set -e',
-    `B=${shellQuote(remoteBundle)}; trap 'rm -f "$B"' EXIT`,
-    `cd ${remotePathExpr(repoDir)}`,
-    `$LP git fetch --force -q "$B" ${shellQuote(`${bundleRef}:refs/remotes/local-sync/${branch}`)}`,
-    `[ "$(git rev-parse ${syncRef})" = ${shellQuote(targetSha)} ] || { echo sync_ref_mismatch >&2; exit 4; }`,
+    ...fetch,
+    // HEAD must still be the branch or detached (an agents/* branch is never reset), as seen by the query.
+    `[ "$(git symbolic-ref -q HEAD || echo detached)" = ${shellQuote(onBranch ? `refs/heads/${branch}` : 'detached')} ] ||`,
+    `  ${stale(7, 'SYNC_WORKTREE_STALE')}`,
     // Compare-and-swap: a concurrent writer moved the branch since the query -> fail closed.
     `CUR="$(git rev-parse -q --verify ${br} || true)"; [ "$CUR" = ${shellQuote(oldSha ?? '')} ] || { echo remote_moved >&2; exit 5; }`,
-    checkedOut === `refs/heads/${branch}`
-      ? `$LP git reset -q --hard ${syncRef}`
-      : `git update-ref ${br} ${syncRef}${oldSha ? ` ${shellQuote(oldSha)}` : ''}`,
+    ...moveTree,
+    `[ "$(git rev-parse HEAD)" = ${shellQuote(targetSha)} ] || ${stale(7, 'SYNC_WORKTREE_STALE')}`,
     'G="$(git rev-parse --git-dir)"',
   ]
-  if (checkedOut === `refs/heads/${branch}` && oldSha) {
+  if (onBranch && oldSha) {
     // BH7-11: the checkout moved under build/. Carry the stamp forward ONLY when it proves build/ came
     // from the old tip and no UI/SSR build input changed; otherwise it stays stale (never re-linked).
     const old = shellQuote(oldSha)
@@ -304,10 +352,25 @@ export async function syncHost(target, { branch, targetSha, repoRoot, dryRun, fo
   const plan = await planSync({ remote, targetSha, repoRoot, run, force })
   const local = await localLockHashes({ repoRoot, targetSha, run })
   const drift = depsDrift(local, remote.deps)
-  const info = { remoteSha: remote.sha, depsDrift: Object.fromEntries(LOCK_FILES.map((f, i) => [f, drift[i]])) }
-  if (plan.status !== 'SYNC') return done({ status: plan.status, ...info })
+  const info = { remoteSha: remote.sha, remoteHead: remote.head, depsDrift: Object.fromEntries(LOCK_FILES.map((f, i) => [f, drift[i]])) }
+  if (plan.status !== 'SYNC' && plan.status !== 'UP_TO_DATE') return done({ status: plan.status, ...info })
+  // UP_TO_DATE / SYNCED must mean the working tree runs the target: a current ref under a stale HEAD is not synced.
+  if (plan.status === 'UP_TO_DATE' && remote.head === targetSha) return done({ status: 'UP_TO_DATE', ...info })
+  const blocker = worktreeBlocker(remote, branch)
+  if (blocker) return done({ status: 'ERROR', error: blocker, checkedOut: remote.checkedOut, ...info })
+  const npmCi = drift.some(Boolean) ? 'would_trigger' : 'skipped'
+  const applyArgs = { repoDir: target.repoDir, branch, oldSha: remote.sha, targetSha, checkedOut: remote.checkedOut, drift, stamp: local }
+  if (plan.status === 'UP_TO_DATE') {
+    // Ref already current, detached HEAD stale (e.g. an earlier update-ref-only sync): re-attach, no bundle.
+    if (dryRun) return done({ status: 'PLANNED', mode: 'reattach', npmCi, ...info })
+    const script = buildApplyScript({ ...applyArgs, remoteBundle: null, bundleRef: null })
+    const a = await run(sshBin, [...sshOpts(connectSec), '--', target.host, script])
+    if (a.code !== 0) return done({ status: 'ERROR', error: applyError(a.code), mode: 'reattach', ...info })
+    return done({ status: 'SYNCED', mode: 'reattach', npmCi: /NPM=triggered/.test(a.stdout) ? 'triggered' : 'skipped', ...info })
+  }
   const bundleRef = `refs/kovo-sync/${target.host}-${process.pid}`
-  if (dryRun) return done({ status: 'PLANNED', mode: plan.mode, prereq: plan.prereq, bundleRange: `${plan.prereq ? `^${plan.prereq} ` : ''}${targetSha}`, npmCi: drift.some(Boolean) ? 'would_trigger' : 'skipped', ...info })
+  const bundleRange = `${plan.prereq ? `^${plan.prereq} ` : ''}${targetSha}`
+  if (dryRun) return done({ status: 'PLANNED', mode: plan.mode, prereq: plan.prereq, bundleRange, npmCi, ...info })
   const dir = mkdtempSync(join(tmpRoot, 'kovo-sync-'))
   const bundle = join(dir, 'main.bundle')
   const remoteBundle = `${remote.gitDir}/kovo-sync-${target.host}-${process.pid}-${Date.now()}.bundle`
@@ -322,9 +385,9 @@ export async function syncHost(target, { branch, targetSha, repoRoot, dryRun, fo
     const bundleBytes = statSync(bundle).size
     const s = await run(scpBin, ['-q', ...sshOpts(connectSec), '--', bundle, `${target.host}:${remoteBundle}`])
     if (s.code !== 0) return done({ status: 'ERROR', error: 'scp_failed', mode: plan.mode, bundleBytes, ...info })
-    const script = buildApplyScript({ repoDir: target.repoDir, branch, remoteBundle, bundleRef, oldSha: remote.sha, targetSha, checkedOut: remote.checkedOut, drift, stamp: local })
+    const script = buildApplyScript({ ...applyArgs, remoteBundle, bundleRef })
     const a = await run(sshBin, [...sshOpts(connectSec), '--', target.host, script])
-    if (a.code !== 0) return done({ status: 'ERROR', error: a.code === 5 ? 'remote_moved' : 'apply_failed', mode: plan.mode, bundleBytes, ...info })
+    if (a.code !== 0) return done({ status: 'ERROR', error: applyError(a.code), mode: plan.mode, bundleBytes, ...info })
     return done({ status: 'SYNCED', mode: plan.mode, bundleBytes, npmCi: /NPM=triggered/.test(a.stdout) ? 'triggered' : 'skipped', ...info })
   } finally {
     rmSync(dir, { recursive: true, force: true })

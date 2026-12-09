@@ -924,7 +924,8 @@ describe('persona auth, cookie scoping, and CSRF', () => {
         if (url.pathname === '/gateway' && gatewayFail) {
           return { status: 503, headers: {}, body: 'unavailable' }
         }
-        if (url.pathname.startsWith('/crash/')) return { status: 500, headers: {}, body: 'boom' }
+        // 507 is a transient (route-scoped) 5xx; plain 500/501 are application evidence and never trip a breaker.
+        if (url.pathname.startsWith('/crash/')) return { status: 507, headers: {}, body: 'boom' }
         return { status: 200, headers: {}, body: 'ok' }
       },
     })
@@ -936,7 +937,7 @@ describe('persona auth, cookie scoping, and CSRF', () => {
     const sig = AbortSignal.timeout(5_000)
 
     const first = await broker.executeHttp({ origin, method: 'GET', pathAndQuery: '/crash/1' }, grant, sig)
-    assert.equal(first.status, 500)
+    assert.equal(first.status, 507)
     await assert.rejects(
       broker.executeHttp({ origin, method: 'GET', pathAndQuery: '/crash/2' }, grant, sig),
       BrokerCircuitOpen,

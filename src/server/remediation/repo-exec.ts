@@ -65,7 +65,7 @@ export type RepoExecTier = 'offline_preinstalled' | 'registry_deps' | 'none'
 export interface RepoExecResult {
   status: 'passed' | 'failed' | 'toolchain_unavailable'
   tier: RepoExecTier
-  /** Why the run did not produce a pass/fail verdict (or why it failed without a command exit, e.g. timeout). */
+  /** Why the run did not produce a pass/fail verdict (Docker missing, container timeout/abort, failed install, ...). */
   reason?: string
   exitCode: number | null
   stdout: string
@@ -311,10 +311,11 @@ function verdictOf(tier: RepoExecTier, res: DockerExecResult, cacheHit?: boolean
     return unavailable(tier, `docker_unavailable: ${res.spawnError}`, res, cacheHit)
   if (res.exitCode === 125) return unavailable(tier, 'container_start_failed', res, cacheHit)
   if (res.exitCode === 127) return unavailable(tier, 'command_not_found', res, cacheHit)
+  // No exit code = the container was killed (timeout / abort): the toolchain gave no verdict, so never blame the patch.
+  if (res.exitCode === null) return unavailable(tier, 'container_timeout_or_aborted', res, cacheHit)
   return {
     status: res.exitCode === 0 ? 'passed' : 'failed',
     tier,
-    ...(res.exitCode === null ? { reason: 'container_timeout_or_aborted' } : {}),
     exitCode: res.exitCode,
     stdout: res.stdout,
     stderr: res.stderr,

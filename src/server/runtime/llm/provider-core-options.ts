@@ -146,6 +146,11 @@ export type ProviderOptions = {
   signal?: AbortSignal
   /** Optional session identifier propagated to prompt_cache_key and session-affinity headers. */
   sessionId?: string
+  /**
+   * Prompt tokens this session last served on THIS profile (its warm cached prefix). An aborted / preempted attempt
+   * without a usage frame bills that prefix at the cached rate instead of the full prompt at the uncached rate.
+   */
+  estimatedCachedInputTokens?: number
   circuitBreaker?: ProviderCircuitBreakerRouter // V9-A5: shared sticky-session circuit-breaker router (`providerPool` default: one per pool).
   investigatorId?: string // V9-A5: persistent investigator affinity key (preferred over `sessionId` for sticky circuit routing).
   record?: CallRecorder
@@ -277,6 +282,22 @@ export function estimateCostUsd(
       outputTokens * pricing.outputCostPerMtok) /
     1_000_000
   )
+}
+
+/**
+ * Usage of an attempt aborted / stalled before a usage frame: the outbound request bytes (~4 bytes/token) are the
+ * prompt, of which the caller's served-prefix hint (clamped to the prompt) bills as cached input.
+ */
+export function estimateAbortUsage(
+  requestBytes: number,
+  estimatedCachedInputTokens: number | undefined,
+): { inputTokens: number; cachedInputTokens: number; outputTokens: number } {
+  const inputTokens = Math.max(1, Math.ceil(nonNegativeTokens(requestBytes) / 4))
+  const cachedInputTokens = Math.min(
+    inputTokens,
+    Math.floor(nonNegativeTokens(estimatedCachedInputTokens)),
+  )
+  return { inputTokens, cachedInputTokens, outputTokens: 0 }
 }
 
 function estimateValueChars(

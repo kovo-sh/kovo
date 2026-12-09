@@ -4,7 +4,12 @@
  * independent of whether a re-auth handler is wired (static / arena runs included).
  *
  * - Liveness: an ordinary 401 on a restricted route never declares a session dead. Death is CONFIRMED only when the
- *   persona's known-2xx liveness template (its first `2xx` GET) now answers 401 / 419 / 440.
+ *   persona's known-2xx liveness template (its first `2xx` GET) now answers 401 / 419 / 440. A GET template that answered
+ *   `2xx` earlier in the run and now answers 401 / 419 / 440 is promoted to the liveness template (a public first GET
+ *   such as `/` never proves an authenticated session alive).
+ * - Re-mint: a persona with no liveness template yet whose exchange answers 401 / 419 / 440 re-mints directly, and a
+ *   degraded persona retries its re-mint paced by the keeper's soft-refresh interval (one transient failure never
+ *   bricks it for the rest of the run).
  * - Rotation escrow: a `2xx` persona mutation returning a fresh credential shaped like the persona's live one is
  *   escrowed; on confirmed death each candidate is probed against the liveness template and the first alive one is
  *   adopted atomically (grant persona credential + `PersonaSessionPool.rotate()` for every clone).
@@ -296,6 +301,12 @@ export function createCustodyHost(io: {
   }
 }
 
+const livenessOf = (x: CustodyExchange): LivenessTemplate => ({
+  origin: x.origin,
+  pathAndQuery: x.pathAndQuery,
+  template: x.template,
+})
+
 export type CustodyRecovery = { readonly ok: boolean; readonly rebuilt?: Record<string, string> }
 const NOT_RECOVERED: CustodyRecovery = { ok: false }
 
@@ -412,6 +423,10 @@ export class PersonaAuthCustody {
   private readonly suspects = new Map<string, { method: string; template: string; at: number }>()
   private readonly quarantined = new Set<string>()
   private readonly lastAliveProbeAt = new Map<string, number>()
+  private readonly lastRemintAt = new Map<string, number>()
+  /** `personaKey\0template` of every GET that answered `2xx` (liveness-template promotion candidates). */
+  private readonly okGets = new Set<string>()
+  private okGetsOmitted = 0
   private readonly degraded = new Set<string>()
   private readonly generations = new Map<string, number>()
 
@@ -438,12 +453,10 @@ export class PersonaAuthCustody {
   ): void {
     const pk = x.personaKey
     const ok = x.status >= 200 && x.status < 300
-    if (ok && x.method.toUpperCase() === 'GET' && !this.liveness.has(pk))
-      this.liveness.set(pk, {
-        origin: x.origin,
-        pathAndQuery: x.pathAndQuery,
-        template: x.template,
-      })
+    if (ok && x.method.toUpperCase() === 'GET') {
+      if (!this.liveness.has(pk)) this.liveness.set(pk, livenessOf(x))
+      this.noteOkGet(pk, x.template, host)
+    }
     if (ok && this.degraded.has(pk) && this.liveness.get(pk)?.template === x.template)
       this.healed(x, 'liveness_success', null, host)
     if (!x.mutating) {
@@ -481,11 +494,18 @@ export class PersonaAuthCustody {
     host: CustodyHost,
   ): Promise<CustodyRecovery> {
     const pk = x.personaKey
+    if (this.degraded.has(pk)) return this.pacedRemint(x, personaHeaders, reauth, host)
+    const ownVerdict = livenessProbeOutcome(x.status)
+    const isGet = x.method.toUpperCase() === 'GET'
+    if (isGet && ownVerdict === 'dead' && this.okGets.has(`${pk}\0${x.template}`))
+      this.promoteLiveness(x, host)
     const liveness = this.liveness.get(pk)
-    if (!liveness || this.degraded.has(pk)) return NOT_RECOVERED
+    if (!liveness)
+      return ownVerdict === 'dead'
+        ? this.pacedRemint(x, personaHeaders, reauth, host)
+        : NOT_RECOVERED
     let verdict: LivenessProbeOutcome
-    if (liveness.template === x.template && x.method.toUpperCase() === 'GET')
-      verdict = livenessProbeOutcome(x.status)
+    if (liveness.template === x.template && isGet) verdict = ownVerdict
     else {
       const last = this.lastAliveProbeAt.get(pk)
       if (
@@ -529,11 +549,64 @@ export class PersonaAuthCustody {
     this.healed(x, 'refresh', null, host)
   }
 
+  /**
+   * Re-mint without a confirmed death on the liveness template (no template yet, or a degraded persona), paced by the
+   * keeper's soft-refresh interval since the persona's last re-mint attempt.
+   */
+  private async pacedRemint(
+    x: CustodyExchange,
+    personaHeaders: Record<string, string> | undefined,
+    reauth: PersonaReauth | undefined,
+    host: CustodyHost,
+  ): Promise<CustodyRecovery> {
+    const slot = personaCredentialSlot(x.persona)
+    if (reauth?.kind !== 'remint' || !slot || !personaHeaders) return NOT_RECOVERED
+    const last = this.lastRemintAt.get(x.personaKey)
+    if (
+      last !== undefined &&
+      host.now() - last < PERSONA_SESSION_KEEPER_LIMITS.minSoftRefreshIntervalMs
+    )
+      return NOT_RECOVERED
+    const minted = await this.remint(x, reauth.mint, host)
+    return minted
+      ? { ok: true, rebuilt: withCredential(personaHeaders, slot, minted) }
+      : NOT_RECOVERED
+  }
+
+  /** Record a `2xx` GET template (promotion candidate), bounded by the keeper's template budget with telemetry. */
+  private noteOkGet(pk: string, template: string, host: CustodyHost): void {
+    const key = `${pk}\0${template}`
+    if (this.okGets.has(key)) return
+    if (this.okGets.size >= PERSONA_SESSION_KEEPER_LIMITS.maxTemplates) {
+      this.okGetsOmitted += 1
+      host.event(
+        'broker.persona_liveness_candidates_truncated',
+        'Persona liveness-template candidate budget reached.',
+        { maxTemplates: PERSONA_SESSION_KEEPER_LIMITS.maxTemplates, omitted: this.okGetsOmitted },
+      )
+      return
+    }
+    this.okGets.add(key)
+  }
+
+  /** A previously-`2xx` GET now answering 401 / 419 / 440 becomes the persona's liveness template. */
+  private promoteLiveness(x: CustodyExchange, host: CustodyHost): void {
+    const prev = this.liveness.get(x.personaKey)
+    if (prev?.template === x.template) return
+    this.liveness.set(x.personaKey, livenessOf(x))
+    host.event(
+      'broker.persona_liveness_template_promoted',
+      `Persona "${x.handle}" liveness template promoted to ${x.template}.`,
+      { persona: x.handle, template: x.template, previous: prev?.template ?? null },
+    )
+  }
+
   private async remint(
     x: CustodyExchange,
     mint: (signal: AbortSignal) => Promise<MintedCredential>,
     host: CustodyHost,
   ) {
+    this.lastRemintAt.set(x.personaKey, host.now())
     let secret: string
     try {
       secret = (await mint(host.reauthSignal())).secret
@@ -637,10 +710,11 @@ export class PersonaAuthCustody {
       this.escrow,
       this.suspects,
       this.lastAliveProbeAt,
+      this.lastRemintAt,
       this.generations,
     ])
       for (const key of [...store.keys()]) if (key.startsWith(prefix)) store.delete(key)
-    for (const store of [this.quarantined, this.degraded])
+    for (const store of [this.quarantined, this.degraded, this.okGets])
       for (const key of [...store]) if (key.startsWith(prefix)) store.delete(key)
   }
 }

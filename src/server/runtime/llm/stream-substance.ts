@@ -1,0 +1,59 @@
+/**
+ * Provider stream liveness decoder: does ONE parsed upstream SSE data frame carry substantive model output?
+ *
+ * `makeFetch` disarms the first-event (first-substantive-token) timer, (re)arms the idle timer and reports
+ * `onStreamActivity` ONLY on a substantive frame, so a provider that answers `response.created` / `message_start` /
+ * `ping` / empty keepalive deltas but never produces a token stalls into a typed `stall` failover instead of holding
+ * the turn hostage. Pure wire-protocol decoding over the three supported shapes (Responses, Chat Completions,
+ * Messages); SSE comment frames carry no data and never reach this decoder.
+ */
+
+/** Messages-protocol events carrying output (deltas) or completion; `message_start` / `content_block_start` / `ping` do not. */
+const MESSAGES_OUTPUT_EVENTS: ReadonlySet<string> = new Set([
+  'content_block_delta',
+  'content_block_stop',
+  'message_delta',
+  'message_stop',
+])
+/** Responses-protocol terminal events (completion or typed failure: either ends the first-token wait). */
+const RESPONSES_TERMINAL_EVENTS: ReadonlySet<string> = new Set([
+  'response.completed',
+  'response.incomplete',
+  'response.failed',
+  'error',
+])
+
+const nonEmpty = (value: unknown): boolean => {
+  if (typeof value === 'string') return value.length > 0
+  if (Array.isArray(value)) return value.length > 0
+  if (value && typeof value === 'object') return Object.keys(value).length > 0
+  return typeof value === 'number' || typeof value === 'boolean'
+}
+
+/** Chat Completions chunk: a choice with a finish reason or any non-empty delta field beyond `role`. */
+function chatChunkIsSubstantive(data: Record<string, unknown>): boolean {
+  if (data.error !== undefined && data.error !== null) return true
+  const choices = Array.isArray(data.choices) ? (data.choices as unknown[]) : []
+  // A usage-only chunk (`choices: []`) closes a stream whose finish chunk already arrived.
+  if (choices.length === 0) return data.usage !== undefined && data.usage !== null
+  return choices.some(choice => {
+    if (!choice || typeof choice !== 'object') return false
+    const c = choice as { finish_reason?: unknown; delta?: unknown }
+    if (c.finish_reason !== undefined && c.finish_reason !== null) return true
+    if (!c.delta || typeof c.delta !== 'object') return false
+    return Object.entries(c.delta as Record<string, unknown>).some(
+      ([field, value]) => field !== 'role' && nonEmpty(value),
+    )
+  })
+}
+
+/** True when the frame carries a text / reasoning / tool-call delta, an output item, or the stream's completion. */
+export function isSubstantiveStreamFrame(data: Record<string, unknown> | '[DONE]'): boolean {
+  if (data === '[DONE]') return true
+  const type = typeof data.type === 'string' ? data.type : null
+  if (type === null) return chatChunkIsSubstantive(data)
+  if (RESPONSES_TERMINAL_EVENTS.has(type) || MESSAGES_OUTPUT_EVENTS.has(type)) return true
+  if (type.endsWith('.delta')) return nonEmpty(data.delta)
+  // `response.output_item.done` / `*.done` close a streamed part (some gateways emit only these, never deltas).
+  return type.startsWith('response.') && type.endsWith('.done')
+}

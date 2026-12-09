@@ -277,7 +277,7 @@ describe('fail-closed approval judge, breaker, and admission', () => {
     }
   })
 
-  test('R2-01 broker breaker: plain 500/501 under error-inducing probeClass is bounded per window then opens route breaker', async () => {
+  test('R2-01 broker breaker: plain 500/501 are application evidence that never trip; other transient 5xx open the route breaker', async () => {
     let clock = 3_000_000
     let statusToReturn = 500
     const origin = 'https://bounded500.r2-01.example'
@@ -297,12 +297,13 @@ describe('fail-closed approval judge, breaker, and admission', () => {
     const grant = makeBrokerGrant(origin)
     const signal = AbortSignal.timeout(5_000)
 
-    // With circuit5xxThreshold=2, per-window probe-induced cap is max(6, 2*3) = 6.
-    // First 5 plain 500/501 responses return cleanly as evidence without opening route or origin breakers.
-    for (let i = 0; i < 5; i += 1) {
+    // Plain 500/501 (with or without a probeClass) are always returned as evidence: well past circuit5xxThreshold=2
+    // within one window, neither the route nor the origin breaker ever opens.
+    for (let i = 0; i < 10; i += 1) {
+      clock += 1_000 // pace past the per-origin RPS limiter while staying inside the 30s window
       statusToReturn = i % 2 === 0 ? 500 : 501
       const res = await broker.executeHttp(
-        { origin, method: 'GET', pathAndQuery: `/search/${i}`, probeClass: 'sqli_boolean' },
+        { origin, method: 'GET', pathAndQuery: `/search/${i}`, ...(i % 3 === 0 ? {} : { probeClass: 'sqli_boolean' }) },
         grant,
         signal,
       )
@@ -310,23 +311,10 @@ describe('fail-closed approval judge, breaker, and admission', () => {
       assert.equal(broker.isCircuitOpen(origin), false)
       assert.equal(broker.isRouteCircuitOpen(origin, '/search/*'), false)
     }
-    assert.equal(broker.getCircuitState(origin).probeInduced5xx, 5)
+    assert.equal(broker.getCircuitState(origin).probeInduced5xx, 10)
     assert.equal(broker.getCircuitState(origin).failures5xx, 0)
 
-    // 6th plain 500 within the window exceeds the per-window cap -> opens the ROUTE breaker (not origin breaker).
-    statusToReturn = 500
-    await assert.rejects(
-      broker.executeHttp(
-        { origin, method: 'GET', pathAndQuery: '/search/5', probeClass: 'sqli_boolean' },
-        grant,
-        signal,
-      ),
-      (err: unknown) => err instanceof BrokerCircuitOpen && /probe-induced 5xx budget/i.test(err.message),
-    )
-    assert.equal(broker.isRouteCircuitOpen(origin, '/search/*'), true, 'exceeding probe-induced cap must open route breaker')
-    assert.equal(broker.isCircuitOpen(origin), false, 'origin breaker remains closed for sibling routes')
-
-    // Sibling healthy route continues to succeed while /search/* cools down.
+    // Sibling healthy route continues to succeed.
     const sibling = await broker.executeHttp({ origin, method: 'GET', pathAndQuery: '/healthy' }, grant, signal)
     assert.equal(sibling.status, 200)
 

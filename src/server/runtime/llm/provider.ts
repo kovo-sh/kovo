@@ -33,6 +33,7 @@ import {
   defaultMaxTransportRetries,
   defaultTransportRetryBaseMs,
   cacheWriteTelemetry,
+  estimateAbortUsage,
   estimateUsageCostUsd,
   isStallAbortReason,
   maxRequestBytesCeiling,
@@ -49,6 +50,7 @@ import {
 } from './provider-core-options.ts'
 import { providerPoolWithHost, testProviderWithHost } from './provider-core-pool.ts'
 import { providerWithHost } from './provider-core-stream.ts'
+import { isSubstantiveStreamFrame } from './stream-substance.ts'
 import {
   SseUsageAccumulator,
   applySessionAffinityHeaders,
@@ -273,11 +275,11 @@ function makeFetch(
     // Known reasoning-unsupported `(endpoint, model)` pairs are stripped before egress (no repeat 400 round-trip).
     let outboundRaw = withReasoningCapability(settings, outboundPayload !== payload ? JSON.stringify(outboundPayload) : raw)
     if (outboundRaw !== raw && Buffer.byteLength(outboundRaw) > maxRequestBytes) throw new Error('The model request exceeded Kovo’s size limit.')
-    const estimatedRequestInputTokens = Math.max(1, Math.ceil(Buffer.byteLength(outboundRaw, 'utf8') / 4))
-    const emitPreStreamAbortUsage = () => { // prompt spend of an attempt stalled/aborted before any response
-      const usage = { inputTokens: estimatedRequestInputTokens, cachedInputTokens: 0, outputTokens: 0 }
-      const costUsd = estimateUsageCostUsd(settings, usage)
-      notifyUsageObserver(options.onUsage, { ...usage, costUsd, costEstimated: true, costSource: 'abort_delta_estimate', profileId })
+    // Prompt spend of an attempt aborted before a usage frame; the session's served prefix bills at the cached rate.
+    const abortUsage = estimateAbortUsage(Buffer.byteLength(outboundRaw, 'utf8'), options.estimatedCachedInputTokens)
+    const emitPreStreamAbortUsage = () => {
+      const costUsd = estimateUsageCostUsd(settings, abortUsage)
+      notifyUsageObserver(options.onUsage, { ...abortUsage, costUsd, costEstimated: true, costSource: 'abort_delta_estimate', profileId })
     }
     const targetUrl = beta ? endpoint + '?beta=true' : endpoint
     const allowLocalModel = isLocalModelEnvEnabled()
@@ -322,8 +324,8 @@ function makeFetch(
         onTotalAbortHook?.()
       }
       totalSignal.addEventListener('abort', onTotalAbort, { once: true })
-      // Enforce firstEventTimeoutMs ONLY until the first chunk/event arrives (disarmed via
-      // clearFirstEventTimer), so healthy multi-chunk streams are never aborted mid-body.
+      // Enforce firstEventTimeoutMs until the first SUBSTANTIVE frame (`isSubstantiveStreamFrame`): `response.created` /
+      // keepalives never disarm it; once output flows only the idle timer runs, so healthy streams never abort mid-body.
       const fetchSignal = AbortSignal.any([totalSignal, firstEventController.signal, streamAbortController.signal])
       let handoffToStream = false
       let awaitingResponse = true
@@ -483,6 +485,7 @@ function makeFetch(
 
             let effectiveInputTokens = usage.inputTokens
             let effectiveOutputTokens = usage.outputTokens
+            let effectiveCachedInputTokens = usage.cachedInputTokens
             let costUsd = 0
             let costEstimated = false
             let costSource: UsageCostSource = 'token_rates'
@@ -497,10 +500,11 @@ function makeFetch(
               costSource = 'token_rates'
             } else if (deltaChars > 0 || (isAbortOrErrorPath && emittedAnyChunk) || stalled || streamAborted) {
               // Mid-stream abort/stall/drop (or a stall/abort before any chunk) without a terminal usage frame:
-              // estimate output tokens from streamed deltas + outbound request input tokens, labeled as an estimate.
-              effectiveInputTokens = usage.inputTokens > 0 ? usage.inputTokens : estimatedRequestInputTokens
+              // estimate output from streamed deltas + input from the outbound request (served prefix cached), as an estimate.
+              effectiveInputTokens = abortUsage.inputTokens // no usage frame: hasReportedUsage is false on this branch
+              effectiveCachedInputTokens = abortUsage.cachedInputTokens
               effectiveOutputTokens = deltaChars > 0 ? Math.max(1, Math.ceil(deltaChars / 4)) : 0
-              costUsd = estimateUsageCostUsd(settings, { ...usage, inputTokens: effectiveInputTokens, outputTokens: effectiveOutputTokens })
+              costUsd = estimateUsageCostUsd(settings, { ...usage, ...abortUsage, outputTokens: effectiveOutputTokens })
               costEstimated = true
               costSource = 'abort_delta_estimate'
             }
@@ -509,7 +513,7 @@ function makeFetch(
             if (shouldEmitUsage) {
               notifyUsageObserver(options.onUsage, {
                 inputTokens: effectiveInputTokens,
-                cachedInputTokens: usage.cachedInputTokens,
+                cachedInputTokens: effectiveCachedInputTokens,
                 outputTokens: effectiveOutputTokens,
                 ...(reasoningTokens > 0 ? { reasoningTokens } : {}),
                 costUsd,
@@ -606,12 +610,9 @@ function makeFetch(
         const sanitized = sanitizeProviderStream(response.body, settings.key, settings.protocol, {
           secrets: getSecrets,
           responseLimit,
-          onFirstChunk: () => {
-            emittedAnyChunk = true
-            clearFirstEventTimer()
-            armIdleTimer()
-          },
+          onFirstChunk: () => { emittedAnyChunk = true },
           onFrame: data => {
+            if (isSubstantiveStreamFrame(data)) { clearFirstEventTimer(); armIdleTimer(); options.onStreamActivity?.() }
             usageAccumulator.feedData(data)
             responseSignals.feedData(data)
             internal.argTracker?.feedData(data)
@@ -639,11 +640,6 @@ function makeFetch(
               }
             }
           },
-          onActivity: () => {
-            clearFirstEventTimer()
-            armIdleTimer()
-            options.onStreamActivity?.()
-          },
         })
 
         const monitorTransformer: Transformer<Uint8Array, Uint8Array> & { cancel?: () => void } = {
@@ -660,7 +656,7 @@ function makeFetch(
               failStream(typed)
               return
             }
-            armIdleTimer()
+            if (firstEventTimer === undefined) armIdleTimer() // else armed by the first substantive frame
           },
           transform(chunk, controller) {
             emittedAnyChunk = true

@@ -1,7 +1,7 @@
 /**
  * Prove-host round settlement (`layer: verify`): routes a finished round's recorded exchanges to the
  * untouched confirmation kernel (tenancy, intra-tenant RBAC, secondary FK, compute-expr, query-differential,
- * terminal / OOB fallback). The script's own return value is never consulted.
+ * protocol-state, timing-dose, terminal / OOB fallback). The script's own return value is never consulted.
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
@@ -14,7 +14,16 @@ import {
   type NonAuthzCustodyOutcome,
 } from '../inline/non-authz-dispatch.ts'
 import { settleProveIntraTenantRbac } from './prove-rbac-settlement.ts'
+import {
+  settleAuthStateMachine,
+  settleFileBoundary,
+  settleHeaderContract,
+  settleMissingAuthentication,
+  settleSignedUrlUploadPolicy,
+} from './prove-nonauthz-extra-settlement.ts'
+import { settleProtocolState } from './prove-protocol-state-settlement.ts'
 import { planSecondaryFkSettlement } from './prove-secondary-fk-settlement.ts'
+import { settleTimingDose } from './prove-timing-dose-settlement.ts'
 import {
   adoptedVictimBinding,
   bindMutationCanary,
@@ -90,6 +99,22 @@ export async function settleRound(
       return settleComputeExpr(core, state, input, usedPlaintexts)
     case 'query_differential':
       return settleQueryDifferential(core, state, input, usedPlaintexts)
+    case 'file_boundary':
+      return settleFileBoundary(core, state, input)
+    case 'auth_state_machine':
+      return (
+        settleAuthStateMachine(core, state, input) ?? settleTerminalFallback(core, state, input)
+      )
+    case 'header_contract':
+      return settleHeaderContract(core, state, input)
+    case 'missing_authentication':
+      return settleMissingAuthentication(core, state, input)
+    case 'signed_url_upload_policy':
+      return settleSignedUrlUploadPolicy(core, state, input)
+    case 'protocol_state':
+      return settleProtocolState(core, state, input)
+    case 'timing_dose':
+      return settleTimingDose(state, input, (src, swaps) => replayExchange(core, state, src, swaps))
     default:
       return settleTerminalFallback(core, state, input)
   }

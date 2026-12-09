@@ -13,7 +13,13 @@ import { basename, join, relative } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
-import { exerciseKey, MICRO_EXERCISES, selectExercises } from './fixtures/micro-exercises/index.ts'
+import { EXERCISE_REGISTRY } from '../scripts/lib/micro-exercise-graduation.ts'
+import {
+  ALL_MICRO_EXERCISES,
+  exerciseKey,
+  MICRO_EXERCISES,
+  selectExercises,
+} from './fixtures/micro-exercises/index.ts'
 import { call, EXERCISE_MODES, launchExercise } from './fixtures/micro-exercises/types.ts'
 
 const dirs: string[] = []
@@ -51,6 +57,17 @@ describe('micro-exercise registry', () => {
     )
     assert.throws(() => selectExercises(['ex9']), /unknown exercise/)
     assert.throws(() => selectExercises(['ex2', 'ex2']), /selected twice/)
+  })
+
+  it('registers all 25 exercises (ex1..ex25) once each and the runner registry discovers exactly them', () => {
+    const keys = Array.from({ length: 25 }, (_, i) => `ex${i + 1}`)
+    assert.deepEqual(ALL_MICRO_EXERCISES.map(exerciseKey), keys)
+    assert.equal(new Set(ALL_MICRO_EXERCISES.map(e => e.id)).size, 25)
+    assert.equal(new Set(ALL_MICRO_EXERCISES.map(e => e.appName)).size, 25)
+    assert.deepEqual(
+      EXERCISE_REGISTRY.map(e => e.id),
+      ALL_MICRO_EXERCISES.map(e => e.id),
+    )
   })
 })
 

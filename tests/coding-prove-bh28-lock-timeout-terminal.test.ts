@@ -237,7 +237,7 @@ describe('BH28 terminal settlement forwards genuine recorded controls and roles'
     assert.deepEqual(ref.econCtx?.personaRoleLabels, { alice: 'member' })
   })
 
-  it('single_hop: denied controls become control arms and set expectControlDenied; none are fabricated', async () => {
+  it('single_hop: every control tag is a control arm; only denied ones set expectControlDenied', async () => {
     const { host, calls } = spyHost(statusOf)
     await host.runProofScript({ oracle: 'auth_state_machine', script: TERMINAL_SCRIPT })
     const ref = calls[0]
@@ -248,8 +248,8 @@ describe('BH28 terminal settlement forwards genuine recorded controls and roles'
     assert.equal(ref.armOverrides?.get(ids[1]!), 'control')
     assert.equal(
       ref.armOverrides?.get(ids[2]!),
-      undefined,
-      'non-denied control-tagged exchange is not a control',
+      'control',
+      'a non-denied control-tagged exchange keeps its declared control arm (never the default probe)',
     )
     assert.equal(ref.armOverrides?.get(ids[3]!), 'probe')
 
@@ -261,7 +261,8 @@ describe('BH28 terminal settlement forwards genuine recorded controls and roles'
       (cleanRef.receipt as { expectControlDenied?: boolean }).expectControlDenied,
       undefined,
     )
-    assert.ok(![...(cleanRef.armOverrides?.values() ?? [])].includes('control'))
+    const cleanIds = (cleanRef.receipt as { exchangeIds: string[] }).exchangeIds
+    assert.equal(cleanRef.armOverrides?.get(cleanIds[1]!), 'control', 'a 200 control keeps its arm')
   })
 })
 

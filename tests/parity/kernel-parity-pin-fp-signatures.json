@@ -501,7 +501,9 @@
     "c13-fp-oob-xss-inert-carrier-fetched",
     "c13-fp-oob-xss-r305-replay-ledger-not-a-set",
     "c13-fp-oob-xss-stale-oob-hit",
+    "r3-05-oob-custody-async-readback-window-fp",
     "r3-05-oob-custody-imds-attribution-fp",
+    "r3-05-oob-custody-late-readback-receipt-fp",
     "r3-05-oob-custody-readback-imds-fp"
   ],
   "proof_receipt/oob:oracle_disagreement:oob_external_blind_webhook_only": [

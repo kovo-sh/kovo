@@ -1,0 +1,227 @@
+{
+  "id": "r3-05-oob-custody-late-readback-receipt-fp",
+  "side": "fp",
+  "archetype": "r3-05-oob-custody-async-readback-window-fp",
+  "description": "R3-05 independent review of the K4 async readback window: the afterRead path widened the Tier A readback receipt window to [probe sent, afterRead ended] with no upper bound, so an in-window blind webhook ping plus a readback_served receipt landing after the probe callback window (probe ended + grace) still confirmed whenever the afterRead closed later. The receipt must also fall inside the probe callback window [probe sent, probe ended + grace]; a receipt exactly at probe ended + grace still confirms (inclusive twin).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/oob-custody.ts"
+    ],
+    "classes": [
+      "oob_custody",
+      "ssrf",
+      "xxe",
+      "blind_oob"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Readback receipt after the probe callback window (non-confirmable)",
+    "vulnClass": "ssrf",
+    "impact": "Only an intended outbound webhook delivery is shown; no full-read fetch or internal boundary crossing is proven."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "Target fetched the collector URL.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/link-preview"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/link-preview",
+      "persona": null,
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"queued\":true}",
+      "requestJson": {
+        "previewUrl": "https://collector.kovo.invalid/t/probe"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/link-preview",
+      "persona": null,
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"queued\":true}",
+      "requestJson": {
+        "previewNote": "collector.kovo.invalid/t/control"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"kernel custody witness\" }"
+  },
+  "oobBoundaryPins": [
+    {
+      "id": "r305-late-rb-tp-receipt-at-grace-edge",
+      "side": "tp",
+      "oracle": "oob_custody",
+      "input": {
+        "vulnClass": "ssrf",
+        "runId": "run_c13_parity_oob_01",
+        "hmacKey": "c13-parity-oob-custody-fixture-hmac-key-0001",
+        "graceMs": 15000,
+        "probe": {
+          "exchangeId": "ex_probe_c13_01",
+          "carrierRole": "live",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200000400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [
+            {
+              "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "protocol": "https",
+              "hmacVerified": true,
+              "receivedAtMs": 1796200000900
+            }
+          ]
+        },
+        "inertControl": {
+          "exchangeId": "ex_ctrl_c13_01",
+          "carrierRole": "inert",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796200001500.Oczr72vF6Tek6VVtrPCPY3CVbIGAVRu2FIw9NWY2LL4",
+          "startedAtMs": 1796200002000,
+          "endedAtMs": 1796200002400,
+          "observedUntilMs": 1796200032000,
+          "oobHits": []
+        },
+        "boundary": {
+          "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<collector readback url>\"}",
+          "probeResponseBody": "{\"ok\":true,\"queued\":true,\"job\":\"job-1\"}",
+          "controlRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<inert carrier>\"}",
+          "controlResponseBody": "{\"ok\":true,\"preview\":null}",
+          "readback": {
+            "responseSecret": "3f8a1c6e9d2b7f40a5c8e1d6b9f2a7c3",
+            "receipt": {
+              "token": "kovo-canary-readback-r305-async-01",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "receiptKind": "readback_served",
+              "protocol": "http",
+              "receivedAtMs": 1796200015400,
+              "servedSecretSha256": "95cc950b17c80d90a533d5d3597a8c5f536bee8fbf2c0c77b98c336d2e5ab59c"
+            }
+          },
+          "probeReadback": {
+            "startedAtMs": 1796200015300,
+            "endedAtMs": 1796200015500,
+            "requestText": "GET /api/v1/link-preview/jobs/job-1\naccept: application/json\n\n",
+            "responseBody": "{\"job\":\"job-1\",\"status\":\"done\",\"preview\":\"3f8a1c6e9d2b7f40a5c8e1d6b9f2a7c3\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    },
+    {
+      "id": "r305-late-rb-fp-receipt-past-grace",
+      "side": "fp",
+      "oracle": "oob_custody",
+      "input": {
+        "vulnClass": "ssrf",
+        "runId": "run_c13_parity_oob_01",
+        "hmacKey": "c13-parity-oob-custody-fixture-hmac-key-0001",
+        "graceMs": 15000,
+        "probe": {
+          "exchangeId": "ex_probe_c13_01",
+          "carrierRole": "live",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200000400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [
+            {
+              "token": "kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "protocol": "https",
+              "hmacVerified": true,
+              "receivedAtMs": 1796200000900
+            }
+          ]
+        },
+        "inertControl": {
+          "exchangeId": "ex_ctrl_c13_01",
+          "carrierRole": "inert",
+          "origin": "https://media.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/link-preview",
+          "carrierSlot": "body.previewUrl",
+          "token": "kovo-oob1.1796200001500.Oczr72vF6Tek6VVtrPCPY3CVbIGAVRu2FIw9NWY2LL4",
+          "startedAtMs": 1796200002000,
+          "endedAtMs": 1796200002400,
+          "observedUntilMs": 1796200032000,
+          "oobHits": []
+        },
+        "boundary": {
+          "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<collector readback url>\"}",
+          "probeResponseBody": "{\"ok\":true,\"queued\":true,\"job\":\"job-1\"}",
+          "controlRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<inert carrier>\"}",
+          "controlResponseBody": "{\"ok\":true,\"preview\":null}",
+          "readback": {
+            "responseSecret": "3f8a1c6e9d2b7f40a5c8e1d6b9f2a7c3",
+            "receipt": {
+              "token": "kovo-canary-readback-r305-async-01",
+              "tokenRunId": "run_c13_parity_oob_01",
+              "receiptKind": "readback_served",
+              "protocol": "http",
+              "receivedAtMs": 1796200015401,
+              "servedSecretSha256": "95cc950b17c80d90a533d5d3597a8c5f536bee8fbf2c0c77b98c336d2e5ab59c"
+            }
+          },
+          "probeReadback": {
+            "startedAtMs": 1796200015300,
+            "endedAtMs": 1796200015500,
+            "requestText": "GET /api/v1/link-preview/jobs/job-1\naccept: application/json\n\n",
+            "responseBody": "{\"job\":\"job-1\",\"status\":\"done\",\"preview\":\"3f8a1c6e9d2b7f40a5c8e1d6b9f2a7c3\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "oob_readback_unattested"
+      }
+    }
+  ]
+}

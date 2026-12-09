@@ -473,34 +473,33 @@ describe('structured reasonCode / failedStage (never prose)', () => {
     assert.equal(machineCode('fallback_code', null, undefined, 'Prose.', 'v8:auth'), 'v8:auth')
   })
 
-  for (const [name, script, controls] of [
-    [
-      'no control',
-      `await kovo.http('member', { method: 'GET', url: '/api/admin/users', role: 'probe' })`,
-      0,
-    ],
-    [
-      'control on a mismatched route that is not denied',
-      `await kovo.http('owner', { method: 'GET', url: '/api/other', role: 'control' })
-       await kovo.http('member', { method: 'GET', url: '/api/admin/users', role: 'probe' })`,
-      1,
-    ],
-  ] as const) {
-    it(`auth_state_machine control-legitimacy rejection (${name}) emits codes + an actionable hint`, async () => {
-      const rt = await startAuthStateFixture()
-      const out = await rt.kernel.runProofScript({ oracle: 'auth_state_machine', script })
-      assert.equal(out.confirmed, false, JSON.stringify(out))
-      assert.match(out.reasonCode ?? '', MACHINE_CODE, JSON.stringify(out))
-      assert.match(out.failedStage ?? '', MACHINE_CODE, JSON.stringify(out))
-      assert.equal(out.failedStage, 'control_legitimacy')
-      assert.equal(out.reasonCode, 'missing_negative_control')
-      assert.match(out.hint ?? '', /Control legitimacy rejected/, 'prose stays in hint')
-      assert.ok(
-        out.hint?.includes(`Recorded role:'control' exchanges: ${controls}`),
-        out.hint ?? '',
-      )
-    })
-  }
+  it('auth_state_machine control-legitimacy rejection (no control) emits codes + an actionable hint', async () => {
+    const rt = await startAuthStateFixture()
+    const script = `await kovo.http('member', { method: 'GET', url: '/api/admin/users', role: 'probe' })`
+    const out = await rt.kernel.runProofScript({ oracle: 'auth_state_machine', script })
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.match(out.reasonCode ?? '', MACHINE_CODE, JSON.stringify(out))
+    assert.match(out.failedStage ?? '', MACHINE_CODE, JSON.stringify(out))
+    assert.equal(out.failedStage, 'control_legitimacy')
+    assert.equal(out.reasonCode, 'missing_negative_control')
+    assert.match(out.hint ?? '', /Control legitimacy rejected/, 'prose stays in hint')
+    assert.ok(out.hint?.includes(`Recorded role:'control' exchanges: 0`), out.hint ?? '')
+  })
+
+  it('auth_state_machine rejects a declared control on a mismatched route that is not denied (kernel-owned)', async () => {
+    // The declared control keeps its `control` arm at any status; the kernel's own oracle rejects it as no denial.
+    const rt = await startAuthStateFixture()
+    const script = `await kovo.http('owner', { method: 'GET', url: '/api/other', role: 'control' })
+       await kovo.http('member', { method: 'GET', url: '/api/admin/users', role: 'probe' })`
+    const out = await rt.kernel.runProofScript({ oracle: 'auth_state_machine', script })
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.failedStage, 'terminal_oracle')
+    assert.equal(out.reasonCode, 'oracle_disagreement')
+    assert.match(
+      out.hint ?? '',
+      /no 401 or 403 or anon path-leaving 3xx control on the target route/,
+    )
+  })
 
   it('tenancy / rbac rejections never copy prose into the code slots', async () => {
     const host = createCodingProveHost({

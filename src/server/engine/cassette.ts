@@ -135,46 +135,87 @@ function parseUsage(raw: unknown): CassetteUsage | null {
   return { inputTokens, outputTokens, cachedInputTokens: Math.min(inputTokens, tokenCount(raw.cachedInputTokens) ?? 0) }
 }
 
-function parseEntryObject(obj: unknown, fallbackSeq: number): CassetteTurnEntry | null {
-  if (!isPlainRecord(obj)) return null
-  const callKind = obj.callKind === 'wb_plan' ? 'wb_plan' : obj.callKind === 'turn' ? 'turn' : null
-  if (!callKind) return null
-  const toolCalls: CassetteToolCall[] = (Array.isArray(obj.toolCalls) ? obj.toolCalls : [])
-    .filter((tc): tc is Record<string, unknown> => isPlainRecord(tc) && typeof tc.name === 'string')
-    .map(tc => ({ name: tc.name as string, arguments: isPlainRecord(tc.arguments) ? tc.arguments : {}, ...(typeof tc.callId === 'string' ? { callId: tc.callId } : {}) }))
+/**
+ * A corrupt cassette (malformed JSON line, unknown `callKind`, blank `assetKey`, nameless tool call, non-object tool
+ * `arguments`, ...). It is a `SyntaxError` of the cassette format, so every caller that already fails closed on a
+ * malformed JSON line fails closed on it too. `manifestSeen`: the file declared `kovo-v9-cassette-v1` before the bad
+ * line (a pinned cassette, never an unrelated JSONL file). The message carries codes and line numbers only.
+ */
+export class CassetteParseError extends SyntaxError {
+  readonly code: string; readonly line: number; readonly manifestSeen: boolean
+  constructor(code: string, line: number, manifestSeen: boolean) {
+    super(`corrupt cassette (${code}) at entry ${line}`)
+    this.name = 'CassetteParseError'; this.code = code; this.line = line; this.manifestSeen = manifestSeen
+  }
+}
+
+const optionalString = (v: unknown, fallback: string, fail: (code: string) => never, code: string): string =>
+  v === undefined ? fallback : typeof v === 'string' ? v : fail(code)
+
+/** Strict entry parse: every recorded field is validated; nothing is defaulted into a wildcard or `{}` reply. */
+function parseEntryObject(obj: unknown, fallbackSeq: number, fail: (code: string) => never): CassetteTurnEntry {
+  if (!isPlainRecord(obj)) return fail('entry_not_object')
+  const callKind: CassetteCallKind = obj.callKind === 'wb_plan' ? 'wb_plan' : obj.callKind === 'turn' ? 'turn' : fail('unknown_call_kind')
+  if (typeof obj.assetKey !== 'string' || !obj.assetKey.trim()) return fail('missing_asset_key')
+  if (typeof obj.turnIndex !== 'number' || !Number.isInteger(obj.turnIndex) || obj.turnIndex < 1) return fail('invalid_turn_index')
+  if (!Array.isArray(obj.toolCalls)) return fail('tool_calls_not_array')
+  const toolCalls = obj.toolCalls.map((tc: unknown): CassetteToolCall => {
+    if (!isPlainRecord(tc) || typeof tc.name !== 'string' || !tc.name.trim()) return fail('nameless_tool_call')
+    if (!isPlainRecord(tc.arguments)) return fail('tool_arguments_not_object')
+    if (tc.callId !== undefined && typeof tc.callId !== 'string') return fail('invalid_tool_call_id')
+    return { name: tc.name, arguments: tc.arguments, ...(tc.callId !== undefined ? { callId: tc.callId } : {}) }
+  })
+  if (obj.usage !== undefined && !parseUsage(obj.usage)) return fail('invalid_usage')
   const usage = parseUsage(obj.usage)
   return {
     seq: typeof obj.seq === 'number' && Number.isFinite(obj.seq) ? obj.seq : fallbackSeq, callKind,
-    assetKey: typeof obj.assetKey === 'string' && obj.assetKey.trim() ? obj.assetKey.trim() : '*',
-    turnIndex: typeof obj.turnIndex === 'number' && Number.isFinite(obj.turnIndex) ? Math.floor(obj.turnIndex) : 1,
-    text: typeof obj.text === 'string' ? obj.text : '', toolCalls,
-    stopReason: typeof obj.stopReason === 'string' ? obj.stopReason : 'stop',
+    assetKey: obj.assetKey.trim(), turnIndex: obj.turnIndex,
+    text: optionalString(obj.text, '', fail, 'text_not_string'), toolCalls,
+    stopReason: optionalString(obj.stopReason, 'stop', fail, 'stop_reason_not_string'),
     ...(usage ? { usage } : {}),
   }
 }
 
-/** Parse either JSONL (optional line-1 manifest header + turn lines) or JSON `{ manifest?, turns }`. */
+const failAt = (line: number, manifestSeen: boolean) => (code: string): never => {
+  throw new CassetteParseError(code, line, manifestSeen)
+}
+
+/**
+ * Parse either JSONL (optional line-1 manifest header + turn lines) or JSON `{ manifest?, turns }`. Strict: any line
+ * that is neither the manifest nor a valid entry throws `CassetteParseError` (never silently dropped or defaulted).
+ */
 export function parseCassetteContent(raw: string): ParsedCassette {
   const trimmed = raw.trim()
   if (!trimmed) return { manifest: null, entries: [] }
   if (trimmed.startsWith('{') && trimmed.includes('"turns"')) {
+    let parsed: unknown = null
     try {
-      const parsed = JSON.parse(trimmed) as unknown
-      if (isPlainRecord(parsed) && Array.isArray(parsed.turns)) {
-        const manifest = isPlainRecord(parsed.manifest) && parsed.manifest.format === 'kovo-v9-cassette-v1' ? (parsed.manifest as unknown as CassetteManifest) : null
-        return { manifest, entries: parsed.turns.map((t, i) => parseEntryObject(t, i + 1)).filter((e): e is CassetteTurnEntry => e !== null) }
-      }
-    } catch { /* fall through to JSONL */ }
+      parsed = JSON.parse(trimmed) as unknown
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) throw err // multi-line JSONL: parsed line by line below
+    }
+    if (isPlainRecord(parsed) && Array.isArray(parsed.turns)) {
+      const manifest = isPlainRecord(parsed.manifest) && parsed.manifest.format === 'kovo-v9-cassette-v1'
+        ? (parsed.manifest as unknown as CassetteManifest) : null
+      return { manifest, entries: parsed.turns.map((t, i) => parseEntryObject(t, i + 1, failAt(i + 1, manifest !== null))) }
+    }
   }
   let manifest: CassetteManifest | null = null
   const entries: CassetteTurnEntry[] = []
-  for (const line of trimmed.split('\n')) {
-    const clean = line.trim()
+  const lines = trimmed.split('\n')
+  for (let i = 0; i < lines.length; i += 1) {
+    const clean = lines[i]!.trim()
     if (!clean) continue
-    const obj = JSON.parse(clean) as unknown
+    const fail = failAt(i + 1, manifest !== null)
+    let obj: unknown
+    try {
+      obj = JSON.parse(clean) as unknown
+    } catch (err) {
+      if (err instanceof SyntaxError) fail('malformed_json_line')
+      throw err
+    }
     if (!manifest && isPlainRecord(obj) && obj.format === 'kovo-v9-cassette-v1') { manifest = obj as unknown as CassetteManifest; continue }
-    const entry = parseEntryObject(obj, entries.length + 1)
-    if (entry) entries.push(entry)
+    entries.push(parseEntryObject(obj, entries.length + 1, fail))
   }
   return { manifest, entries }
 }

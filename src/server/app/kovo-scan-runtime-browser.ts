@@ -177,8 +177,9 @@ export class RuntimeSendBroker extends RequestBroker {
 
   /** Non-credential jar cookies (CSRF / rotated session state) mirrored into the page; persona credentials never. */
   override sessionCookiesForBrowser(scope: JarKeyScope, origin: string): BrowserMirrorCookie[] {
-    const persona = scope.persona ?? scope.personaHandle
-    if (persona === undefined || !this.#allowed.has(origin)) return []
+    // An anonymous page mirrors its anonymous jar too (page JS reads double-submit CSRF cookies).
+    const persona = scope.persona ?? scope.personaHandle ?? ANONYMOUS_PERSONA
+    if (!this.#allowed.has(origin)) return []
     const wire = this.#deps.personas[persona]
     if (!wire && persona !== ANONYMOUS_PERSONA) return []
     const credentialNames = new Set(Object.keys(wire?.cookies ?? {}))

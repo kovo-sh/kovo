@@ -30,8 +30,8 @@
  *   `127.0.0.1:0` (`scripts/lib/warm-farm-llm-replay.ts`): the farm's `scan --dry-run` plan supplies the
  *   `<origin:0>` binding, `--data-dir` is a throwaway `$0` profile source pointing at that listener (no
  *   real key; the retired `KOVO_LLM_CASSETTE_PLAYBACK` is never set), and the listener + data dir are torn
- *   down in `finally`. A scan that served zero cassette turns fails closed (`replay_llm_unserved`). The scan's
- *   `kovo.sqlite` (`WARM_FARM_SCAN` line `db` / `out_dir`, else `<scan-out>/data/kovo.sqlite`) is copied to
+ *   down in `finally`. Zero served turns (`replay_llm_unserved`) or any divergence (`replay_llm_diverged`) fails. The
+ *   scan's `kovo.sqlite` (`WARM_FARM_SCAN` line `db` / `out_dir`, else `<scan-out>/data/kovo.sqlite`) is copied to
  *   `<out-dir>/<app>/`, then `recall-death-map` (`--runs-dir <out-dir>/<app> --json` semantics) is
  *   diffed against the manifest baseline: a Markdown delta table is printed and the structured JSON
  *   written to `--out`. `--dry-run` prints the redacted JSON plan only (no Docker, network or writes).
@@ -54,7 +54,7 @@ import { parseArgs } from 'node:util'
 import { hasSecretLeak, parseCassetteContent } from '../src/server/engine/cassette.ts'
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { mapBounded, parseFarmPlanOrigin, REPLAY_SCAN_ENV } from './lib/warm-farm-llm-replay.ts'
-import { spawnBounded, startReplayLlm } from './lib/warm-farm-llm-replay.ts'
+import { replayDivergenceDetail, spawnBounded, startReplayLlm } from './lib/warm-farm-llm-replay.ts'
 import { buildReport, discoverSqlite, sanitizeCode, SQLITE_NAME } from './recall-death-map.mjs'
 import { homeNodeFor, loadWarmFarmTopology } from './lib/warm-farm-topology.mjs'
 import { scanEnvPairs, withFarmNodeLease } from './lib/warm-farm-placement.mjs'
@@ -240,7 +240,7 @@ export function discoverCassettes(targetDir) {
       try {
         parsed = parseCassetteContent(raw)
       } catch (err) {
-        if (!(err instanceof SyntaxError)) throw err
+        if (!(err instanceof SyntaxError) || err.manifestSeen) throw err // corrupt pinned cassette
         skipped.nonCassetteJsonl++
         continue
       }
@@ -608,6 +608,8 @@ async function replayOne(step, plan, exec, env, startLlm) {
     const wire = llm.telemetry()
     if (wire.secretLeaksDetected > 0) return fail('replay_llm_secret_leak', null)
     if (wire.served === 0) return fail('replay_llm_unserved', r.stderr)
+    const diverged = replayDivergenceDetail(wire)
+    if (diverged) return { ...fail('replay_llm_diverged', diverged), wire }
     const db = [parseScanDb(r.stdout), step.fallbackDb].find(p => p && existsSync(p))
     if (!db) return { target: step.target, failure: 'replay_db_missing', wire }
     mkdirSync(step.runDir, { recursive: true, mode: 0o700 })

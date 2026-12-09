@@ -29,9 +29,44 @@ import { isXhrRecord } from './wire-tap.ts'
 /** Opaque wire-vault placeholders (`BROWSER_PLACEHOLDER_MARKER` family) are handles, never script-visible. */
 const WIRE_PLACEHOLDER_RE = /kovo_ph_(?:ck|auth|hdr)_[0-9a-f]+/g
 
-export type ScopedBrowserRuntime = Required<
-  Pick<KovoScanRuntime['browser'], 'visitPage' | 'runSession'>
->
+/** Visit options of the bound grant: the runtime options plus an optional caller-minted C-8 attestation nonce. */
+export interface ScopedBrowserVisitOptions extends RuntimeBrowserVisitOptions {
+  /**
+   * Caller-minted C-8 nonce (>= `MIN_CALLER_ATTESTATION_NONCE_CHARS`) the payload under test presents through the
+   * host binding; implies `attest`. A caller can only embed a nonce it knew BEFORE the visit, so a host-minted one
+   * (plain `attest: true`) can never be presented by a script-planted payload.
+   */
+  readonly attestationNonce?: string
+}
+
+export interface ScopedBrowserRuntime {
+  visitPage(
+    persona: string,
+    url: string,
+    opts?: ScopedBrowserVisitOptions,
+  ): ReturnType<Required<KovoScanRuntime['browser']>['visitPage']>
+  runSession(
+    persona: string,
+    url: string,
+    steps: readonly RuntimeBrowserStep[],
+    opts?: ScopedBrowserVisitOptions,
+  ): ReturnType<Required<KovoScanRuntime['browser']>['runSession']>
+}
+
+/** Same floor the host attestor applies; a shorter caller nonce fails fast (never a silent host re-mint). */
+export const MIN_CALLER_ATTESTATION_NONCE_CHARS = 16
+
+/** The visit's C-8 nonce: the caller-minted one, else a fresh host mint on `attest`, else none. */
+function visitAttestationNonce(opts: ScopedBrowserVisitOptions): string | null {
+  const supplied = opts.attestationNonce
+  if (supplied === undefined) return opts.attest ? mintExecutionAttestationNonce() : null
+  if (supplied.trim() !== supplied || supplied.length < MIN_CALLER_ATTESTATION_NONCE_CHARS) {
+    throw new TypeError(
+      `browser attestationNonce must be >= ${MIN_CALLER_ATTESTATION_NONCE_CHARS} chars without surrounding whitespace`,
+    )
+  }
+  return supplied
+}
 
 export interface ScopedBrowserGrantOptions {
   readonly port: BrowserPort
@@ -130,11 +165,12 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
     persona: string,
     rawUrl: string,
     steps: readonly RuntimeBrowserStep[],
-    opts: RuntimeBrowserVisitOptions = {},
+    opts: ScopedBrowserVisitOptions = {},
   ): Promise<RuntimeBrowserVisitResult> => {
     const url = new URL(rawUrl)
     if (!grant.canRead(url.origin))
       throw new Error(`browser refused off-scope origin ${url.origin}`)
+    const attestationNonce = visitAttestationNonce(opts)
     const signals = [opts.signal, opts.timeoutMs ? AbortSignal.timeout(opts.timeoutMs) : undefined]
     const signal = AbortSignal.any(signals.filter((s): s is AbortSignal => s !== undefined))
     const scope = { allowedOrigins: [...allowed], scopePolicy: base.scopePolicy, persona }
@@ -146,10 +182,11 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
       const result = await lease.browser.visitPage(
         {
           origin: url.origin,
-          pathAndQuery: `${url.pathname}${url.search}`,
+          // The fragment rides the navigation (client-side routers and fragment-fed DOM sinks read it).
+          pathAndQuery: `${url.pathname}${url.search}${url.hash}`,
           persona,
           ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
-          ...(opts.attest ? { attestationNonce: mintExecutionAttestationNonce() } : {}),
+          ...(attestationNonce !== null ? { attestationNonce } : {}),
           ...(steps.length > 0 ? { actions: steps.map(toAction) } : {}),
           ...(scratch ? { onCapturedFrame: scratch.onFrame } : {}),
         },
@@ -164,13 +201,13 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
   }
 
   return Object.freeze({
-    visitPage: (persona: string, url: string, opts?: RuntimeBrowserVisitOptions) =>
+    visitPage: (persona: string, url: string, opts?: ScopedBrowserVisitOptions) =>
       visit(persona, url, [], opts),
     runSession: (
       persona: string,
       url: string,
       steps: readonly RuntimeBrowserStep[],
-      opts?: RuntimeBrowserVisitOptions,
+      opts?: ScopedBrowserVisitOptions,
     ) => visit(persona, url, steps, opts),
   })
 }

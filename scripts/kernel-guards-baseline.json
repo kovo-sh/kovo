@@ -6,8 +6,7 @@
     "maxFileBytes": 45056
   },
   "totals": {
-    "manifestFiles": 108,
-    "totalBytes": 2941045,
+    "totalBytes": 2942744,
     "overMaxFileBytes": 11,
     "over160CharLines": 473,
     "is2xxCopies": 0,
@@ -302,7 +301,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/kernel/oracles/oob-custody.ts": {
-      "bytes": 20026,
+      "bytes": 21725,
       "longLines": 0,
       "maxLineLength": 151,
       "is2xxCopies": 0,

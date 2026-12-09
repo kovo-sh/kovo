@@ -1725,8 +1725,9 @@ describe('broker transport: h1/h2/ws (formerly v6-transport)', () => {
       circuit5xxThreshold: 2,
       circuitCooldownMs: 1_000,
       resolve: async () => [publicAddr],
+      // 507 is a transient (route-scoped) 5xx; plain 500/501 never trip a breaker.
       transport: async url => (url.pathname.startsWith('/crash')
-        ? { status: 500, headers: {}, body: 'boom' }
+        ? { status: 507, headers: {}, body: 'boom' }
         : { status: 200, headers: {}, body: 'ok' }),
     })
     const origin = 'https://app.v6state.example'

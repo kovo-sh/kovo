@@ -1,5 +1,5 @@
 /**
- * Explore-round `[differential facts]` footer, the `kovo-run --prove --from r<N>` `kovo.state` preflight, and the
+ * Explore-round `[differential facts]` footer, the `kovo-run --prove --from r<N>` `kovo.state` replay, and the
  * run-shared `/kovo-shared/probe-coverage.jsonl` plane (deduplicated, secret-free, mode 0644 under umask 0077).
  */
 import assert from 'node:assert/strict'
@@ -124,8 +124,8 @@ describe('/kovo-shared/probe-coverage.jsonl', () => {
   })
 })
 
-describe('worker kovo-run wiring: [diff] footer, coverage plane, --from kovo.state preflight', () => {
-  it('appends the footer + coverage and fails fast on a kovo.state --from replay before any proof round', async () => {
+describe('worker kovo-run wiring: [diff] footer, coverage plane, --from kovo.state replay', () => {
+  it('appends the footer + coverage and replays a kovo.state explore script via --from', async () => {
     const scripted: SwarmLlmResponse['toolCalls'] = [
       { command: 'kovo-run', stdin: "kovo.state.set('k', 1)\nawait kovo.get('a', '/')" },
       { command: 'kovo-run --prove bola --from r1' },
@@ -219,13 +219,13 @@ describe('worker kovo-run wiring: [diff] footer, coverage plane, --from kovo.sta
       .slice(-2)
       .map(m => (JSON.parse(m) as { content: string }).content)
     assert.ok(exploreOut!.endsWith('[diff] GET /api/items/:id: 200(20B) vs 500(9B)'), exploreOut)
-    assert.ok(
-      proveOut!.startsWith('exit=2\nkovo-run --prove --from r1: the script calls kovo.state'),
-      proveOut,
-    )
-    assert.equal(proofs.length, 0, 'no proof round ran')
+    assert.ok(!proveOut!.startsWith('exit=2'), proveOut)
+    // The proof reads the host's frozen explore-state snapshot, so a kovo.state script replays verbatim.
+    assert.equal(proofs.length, 1, 'the --from replay reached the proof round')
+    assert.equal(proofs[0]!.script, "kovo.state.set('k', 1)\nawait kovo.get('a', '/')")
+    assert.deepEqual(proofs[0]!.stateSnapshot, {})
     assert.equal(counters.get('coding_swarm.explore.delta_surfaced'), 1)
-    assert.equal(counters.get('coding_swarm_minimal.kovo_run.from_state_unsupported'), 1)
+    assert.equal(counters.get('coding_swarm_minimal.kovo_run.from_state_unsupported'), undefined)
     assert.equal(counters.get('coding_swarm.probe_coverage.appended'), 2)
     const coverage = readFileSync(join(scratchDir, 'shared', PROBE_COVERAGE_FILE), 'utf8')
     assert.ok(!coverage.includes('s3cr3t'), 'query strings never reach the plane')

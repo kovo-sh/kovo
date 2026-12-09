@@ -352,6 +352,37 @@ async function cloneSingleRepoLocked(
 }
 
 /**
+ * Resolve the cloned HEAD fail-closed. Every probe below exits 0 for both a born and an unborn HEAD, so ANY rejected git
+ * call (timeout, abort, corrupt metadata) propagates instead of being mistaken for an empty repo. A repo counts as empty
+ * ONLY when HEAD is a symbolic ref to a branch with no commit AND `for-each-ref` lists no refs at all; an unborn HEAD in a
+ * repo that does carry refs (remote HEAD naming a missing branch) is refused rather than synced as a silent empty tree.
+ */
+async function resolveClonedHead(
+  git: (args: string[]) => Promise<{ stdout: string }>,
+): Promise<{ defaultBranch: string; commitSha: string | undefined; hasHead: boolean }> {
+  let headRef: string
+  try {
+    headRef = (await git(['symbolic-ref', '-q', 'HEAD'])).stdout.trim()
+  } catch {
+    // Detached HEAD (`symbolic-ref` exit 1) always names a commit: it must resolve, or the whole sync fails closed.
+    const sha = (await git(['rev-parse', '--verify', '--short', 'HEAD^{commit}'])).stdout.trim()
+    if (!sha) throw new Error('git rev-parse returned no commit for a detached HEAD.')
+    return { defaultBranch: 'main', commitSha: sha, hasHead: true }
+  }
+  if (!headRef.startsWith('refs/heads/'))
+    throw new Error(`Cloned HEAD is not a branch ref (${headRef || 'empty'}).`)
+  const defaultBranch = headRef.slice('refs/heads/'.length)
+  const sha = (await git(['for-each-ref', '--format=%(objectname:short)', headRef])).stdout.trim()
+  if (sha) return { defaultBranch, commitSha: sha, hasHead: true }
+  const anyRef = (await git(['for-each-ref', '--count=1', '--format=%(refname)'])).stdout.trim()
+  if (anyRef)
+    throw new Error(
+      `Cloned HEAD ${headRef} is unborn but the repo has refs (${anyRef}); refusing an empty sync.`,
+    )
+  return { defaultBranch, commitSha: undefined, hasHead: false }
+}
+
+/**
  * Steps 1-5: `--no-checkout` clone, HEAD resolution, `.git` sanitize, pre-checkout project / `.git`
  * quota, streamed tree + `.gitattributes` inspection, then ONE bounded working-tree materialization.
  */
@@ -382,9 +413,6 @@ async function stageRepoCheckout(
   })
   await runGit(cloneArgs, gitEnv, secrets, signal, cloneTimeoutMs)
 
-  let defaultBranch = 'main'
-  let commitSha: string | undefined
-  let hasHead = false
   const revParsePrefix = [
     '-C',
     stagingDir,
@@ -401,33 +429,9 @@ async function stageRepoCheckout(
     '-c',
     'submodule.recurse=false',
   ]
-  try {
-    const br = await runGit(
-      [...revParsePrefix, 'rev-parse', '--abbrev-ref', 'HEAD'],
-      gitEnv,
-      secrets,
-      signal,
-      10_000,
-    )
-    if (br.stdout.trim() && br.stdout.trim() !== 'HEAD') defaultBranch = br.stdout.trim()
-  } catch {
-    /* fallback to main */
-  }
-  try {
-    const sha = await runGit(
-      [...revParsePrefix, 'rev-parse', '--short', 'HEAD'],
-      gitEnv,
-      secrets,
-      signal,
-      10_000,
-    )
-    if (sha.stdout.trim()) {
-      commitSha = sha.stdout.trim()
-      hasHead = true
-    }
-  } catch {
-    /* empty repo / unborn HEAD */
-  }
+  const { defaultBranch, commitSha, hasHead } = await resolveClonedHead(args =>
+    runGit([...revParsePrefix, ...args], gitEnv, secrets, signal, 10_000),
+  )
 
   // 2. Sanitize `.git` metadata BEFORE inspecting or checking out anything.
   const gitDirPath = join(stagingDir, '.git')

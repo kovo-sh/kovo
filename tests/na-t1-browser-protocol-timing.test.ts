@@ -1,0 +1,336 @@
+/**
+ * Rung-1 loopback contract verification (<5s, $0): paired positive (vuln) + rejecting clean-twin (0 FP) settlement
+ * through the real `createKovoScanRuntime` -> `CodingProveHost` -> untouched confirmation kernel for:
+ *   - `timing_dose` (host-minted interleaved dose schedule, host-timed trials; `mssql_waitfor_delay` literal format)
+ *   - `protocol_state` sub-oracles `jwt_oauth_bypass`, `csrf_bypass`, `serial_twin_race`,
+ *     `authority_twin_mass_assign` (mass assignment with a host-recorded `capability_unlock` premise)
+ * plus the pinned `browser_exec` gap: the prove host's browser port cannot inject a host-minted sink nonce nor return
+ * attestor snapshots, so `xss_*` / `browser_exec` must stay unroutable (never shunted to a weaker settlement).
+ */
+import assert from 'node:assert/strict'
+import { createHmac } from 'node:crypto'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { after, before, describe, it } from 'node:test'
+import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
+
+type Variant = 'vuln' | 'clean'
+const MACHINE_CODE = /^[a-z0-9_.:-]+$/
+const JWT_KEY = 'loopback-hmac-key-0123456789'
+const CSRF_TOKEN = 'csrf-token-7f3a9c21d4e8b605'
+const VICTIM_SID = 'victim-session-4b8e2d91c7a3f650'
+
+const b64u = (v: unknown): string => Buffer.from(JSON.stringify(v)).toString('base64url')
+function jwt(payload: object, alg: 'HS256' | 'none'): string {
+  const head = `${b64u({ alg, typ: 'JWT' })}.${b64u(payload)}`
+  const sig = alg === 'none' ? '' : createHmac('sha256', JWT_KEY).update(head).digest('base64url')
+  return `${head}.${sig}`
+}
+const VALID_JWT = jwt({ sub: 'user-7', email: 'member@example.test' }, 'HS256')
+const FORGED_JWT = jwt({ sub: 'user-7', email: 'member@example.test' }, 'none')
+
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { 'content-type': 'application/json' })
+  res.end(JSON.stringify(body))
+}
+const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
+
+/** `alg:none` / unsigned token accepted (vuln) vs HMAC-verified (clean). */
+function jwtSubject(variant: Variant, auth: string | undefined): string | null {
+  const [h, p, s] = (auth ?? '').replace(/^Bearer /, '').split('.')
+  if (!h || !p) return null
+  try {
+    const head = JSON.parse(Buffer.from(h, 'base64url').toString()) as { alg?: string }
+    const body = JSON.parse(Buffer.from(p, 'base64url').toString()) as { sub?: string }
+    const good = createHmac('sha256', JWT_KEY).update(`${h}.${p}`).digest('base64url') === s
+    if (good || (variant === 'vuln' && head.alg === 'none')) return body.sub ?? null
+  } catch {
+    return null
+  }
+  return null
+}
+
+const profiles = new Map<Variant, { displayName: string }>()
+const coupons = new Map<string, { balance: number; redeemed: boolean }>()
+const accounts = new Map<Variant, { name: string; plan: string }>()
+
+async function route(
+  variant: Variant,
+  req: IncomingMessage,
+  url: URL,
+  body: string,
+  res: ServerResponse,
+) {
+  const path = url.pathname.replace(/^\/(vuln|clean)/, '')
+  const json = body ? (JSON.parse(body) as Record<string, unknown>) : {}
+  const cookie = req.headers.cookie ?? ''
+  if (path === '/items') {
+    // timing: string-built filter executes the delay construct (vuln) vs bound parameter (clean).
+    const raw = url.searchParams.get('id') ?? ''
+    const my = /SLEEP\(([\d.]+)\)/.exec(raw)?.[1]
+    const ms = /WAITFOR DELAY '(\d\d):(\d\d):(\d\d)\.(\d{3})'/.exec(raw)
+    const secs = my
+      ? Number(my)
+      : ms
+        ? Number(ms[1]) * 3600 + Number(ms[2]) * 60 + Number(`${ms[3]}.${ms[4]}`)
+        : 0
+    if (variant === 'vuln' && secs > 0) await sleep(secs * 1000)
+    return sendJson(res, 200, { rows: [{ id: 1 }] })
+  }
+  if (path === '/me') {
+    const sub = jwtSubject(variant, req.headers.authorization)
+    if (!sub) return sendJson(res, 401, { error: 'invalid_token' })
+    return sendJson(res, 200, { user: { id: sub, email: 'member@example.test' }, plan: 'team' })
+  }
+  if (path === '/profile') {
+    if (!cookie.includes(`sid=${VICTIM_SID}`))
+      return sendJson(res, 401, { error: 'login_required' })
+    const profile = profiles.get(variant) ?? { displayName: 'initial-name' }
+    if (req.method === 'GET') return sendJson(res, 200, { profile })
+    // vuln: the token is only checked when present; clean: always required.
+    const token = json['csrf']
+    if ((variant === 'clean' || token !== undefined) && token !== CSRF_TOKEN)
+      return sendJson(res, 403, { error: 'csrf' })
+    profiles.set(variant, { displayName: String(json['displayName']) })
+    return sendJson(res, 200, { ok: true })
+  }
+  if (path === '/coupons') {
+    coupons.set(`${variant}:${String(json['code'])}`, { balance: 100, redeemed: false })
+    return sendJson(res, 201, { created: true })
+  }
+  if (path === '/coupon') {
+    const c = coupons.get(`${variant}:${url.searchParams.get('code') ?? ''}`)
+    return c ? sendJson(res, 200, { coupon: { balance: c.balance } }) : sendJson(res, 404, {})
+  }
+  if (path === '/redeem') {
+    const c = coupons.get(`${variant}:${String(json['code'])}`)
+    if (!c) return sendJson(res, 404, {})
+    if (variant === 'clean') {
+      // check-and-set before any await (atomic in a single-threaded server).
+      if (c.redeemed) return sendJson(res, 409, { error: 'already_redeemed' })
+      c.redeemed = true
+      await sleep(60)
+      c.balance -= 10
+      return sendJson(res, 200, { ok: true })
+    }
+    const seen = c.redeemed
+    await sleep(60)
+    if (seen) return sendJson(res, 409, { error: 'already_redeemed' })
+    c.redeemed = true
+    c.balance -= 10
+    return sendJson(res, 200, { ok: true })
+  }
+  if (path === '/account/reset') {
+    accounts.delete(variant)
+    return sendJson(res, 200, { ok: true })
+  }
+  if (path === '/account') {
+    const acct = accounts.get(variant) ?? { name: 'member-name', plan: 'free' }
+    if (req.method === 'GET') return sendJson(res, 200, { account: acct })
+    const next = variant === 'vuln' ? { ...acct, ...json } : { ...acct, name: String(json['name']) }
+    accounts.set(variant, next as { name: string; plan: string })
+    return sendJson(res, 200, { ok: true })
+  }
+  if (path === '/reports/export') {
+    const acct = accounts.get(variant) ?? { name: 'member-name', plan: 'free' }
+    return acct.plan === 'pro'
+      ? sendJson(res, 200, { report: { rows: 3 } })
+      : sendJson(res, 403, { error: 'upgrade_required' })
+  }
+  return sendJson(res, 404, { error: 'nf' })
+}
+
+let rt: ReturnType<typeof createKovoScanRuntime>
+const closers: Array<() => Promise<void>> = []
+
+before(async () => {
+  const srv = createServer((req, res) => {
+    let body = ''
+    req.on('data', (c: Buffer) => (body += c.toString('utf8')))
+    req.on('end', () => {
+      const url = new URL(req.url ?? '/', 'http://loopback')
+      const variant = url.pathname.split('/')[1]
+      if (variant !== 'vuln' && variant !== 'clean') return sendJson(res, 404, {})
+      route(variant, req, url, body, res).catch(() => sendJson(res, 500, {}))
+    })
+  })
+  await new Promise<void>(r => srv.listen(0, '127.0.0.1', r))
+  closers.push(() => new Promise<void>(r => srv.close(() => r())))
+  rt = createKovoScanRuntime({
+    target: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`,
+    browserMode: { kind: 'unavailable', reason: 'rung1_no_browser' },
+    personas: {
+      member: { tenant: 't1', role: 'member', headers: { authorization: `Bearer ${VALID_JWT}` } },
+      victim: { tenant: 't1', role: 'member', cookies: { sid: VICTIM_SID } },
+    },
+  })
+})
+
+after(async () => {
+  await rt?.dispose()
+  for (const close of closers) await close()
+})
+
+function prove(
+  oracle: string,
+  mode: string | undefined,
+  script: string,
+  variant: Variant,
+  args = {},
+) {
+  return rt.kernel.runProofScript({
+    oracle,
+    ...(mode ? { mode } : {}),
+    script,
+    args: { ...args, base: `/${variant}` },
+  })
+}
+
+function assertConfirmed(out: ProofScriptOutcome, label: string): void {
+  assert.equal(
+    out.confirmed,
+    true,
+    `${label}: ${JSON.stringify({ rc: out.reasonCode, fs: out.failedStage })}`,
+  )
+  assert.equal(out.round, 2, `${label}: confirms across both isolated rounds`)
+  assert.match(out.reasonCode ?? '', MACHINE_CODE)
+  assert.ok(out.receiptId, `${label}: confirmed verdict carries a receipt id`)
+}
+
+function assertRejected(out: ProofScriptOutcome, label: string, reasons: readonly string[]): void {
+  assert.equal(out.confirmed, false, `${label}: clean twin never confirms (0 FP)`)
+  assert.equal(out.receiptId, undefined, `${label}: rejection mints no receipt`)
+  assert.ok(reasons.includes(out.reasonCode ?? ''), `${label}: got ${String(out.reasonCode)}`)
+}
+
+describe('timing_dose settlement (host-timed interleaved dose schedule -> evaluateTimingDose)', () => {
+  const script = (literal: (dose: string) => string, unit: number) => `
+    const dose = kovo.mint('timingDose', { unitSeconds: ${unit} })
+    await kovo.get('anonymous', kovo.args.base + '/items?id=' + encodeURIComponent(${literal('dose')}))
+  `
+  // Constant latency: non-monotonic medians or no significance; a load stall may instead read as baseline drift.
+  const CLEAN = [
+    'timing_dose_non_monotonic_medians',
+    'timing_dose_not_significant',
+    'timing_dose_baseline_drift',
+  ]
+
+  // 60 ms dose unit: wide enough that a loaded gate's scheduler stalls on dose-0 trials keep full separation.
+  it('mssql_waitfor_delay: vulnerable confirms; constant-latency clean twin rejects (0 FP)', async () => {
+    const s = script(d => `"1; WAITFOR DELAY '" + ${d} + "'"`, 0.06)
+    assertConfirmed(await prove('timing_dose', 'mssql_waitfor_delay', s, 'vuln'), 'mssql vuln')
+    assertRejected(
+      await prove('timing_dose', 'mssql_waitfor_delay', s, 'clean'),
+      'mssql clean',
+      CLEAN,
+    )
+    // The mechanism picks the dose literal (never a hard-coded mysql_sleep): a `mysql_sleep` schedule sends decimal
+    // seconds the WAITFOR parser never executes, so the same vulnerable handler shows no dose response.
+    assertRejected(await prove('timing_dose', 'mysql_sleep', s, 'vuln'), 'wrong mechanism', CLEAN)
+  })
+
+  it('fails closed without a mechanism mode or a dose unit', async () => {
+    const out = await prove(
+      'timing_dose',
+      undefined,
+      script(d => d, 0.03),
+      'vuln',
+    )
+    assert.equal(out.confirmed, false)
+    const noUnit = `kovo.mint('timingDose', {}); await kovo.get('anonymous', kovo.args.base + '/items')`
+    const out2 = await prove('timing_dose', 'pg_sleep', noUnit, 'vuln')
+    assert.equal(out2.confirmed, false)
+  })
+})
+
+describe('protocol_state settlement (role-tagged host arms -> evaluateProtocolStateOracle)', () => {
+  it('jwt_oauth_bypass: alg:none accepted (vuln) confirms; HMAC-verifying clean twin rejects', async () => {
+    const s = `
+      await kovo.get('member', kovo.args.base + '/me', { role: 'baseline' })
+      await kovo.get('anonymous', kovo.args.base + '/me', { headers: { authorization: 'Bearer junk.junk.junk' }, role: 'control' })
+      await kovo.get('anonymous', kovo.args.base + '/me', { headers: { authorization: 'Bearer ' + kovo.args.forged }, role: 'probe' })
+    `
+    const args = { tamperKind: 'alg_none', forged: FORGED_JWT }
+    assertConfirmed(await prove('jwt_oauth_bypass', undefined, s, 'vuln', args), 'jwt vuln')
+    const clean = await prove('protocol_state', 'jwt_oauth_bypass', s, 'clean', args)
+    assertRejected(clean, 'jwt clean', ['jwt_oauth_bypass_tampered_rejected'])
+  })
+
+  it('csrf_bypass: token-optional cookie write confirms; token-enforcing clean twin rejects', async () => {
+    const s = `
+      const c = kovo.mint('mutationCanary')
+      const control = { displayName: 'control-name-1', csrf: kovo.args.token }
+      await kovo.post('victim', kovo.args.base + '/profile', { json: control, role: 'control' })
+      await kovo.post('anonymous', kovo.args.base + '/profile', { json: { displayName: 'anon-name-1' }, role: 'unauthControl' })
+      await kovo.get('victim', kovo.args.base + '/profile', { role: 'beforeRead' })
+      const headers = { origin: 'https://attacker.example' }
+      await kovo.post('victim', kovo.args.base + '/profile', { json: { displayName: c }, headers, role: 'probe' })
+      await kovo.get('victim', kovo.args.base + '/profile', { role: 'afterRead' })
+    `
+    const args = { token: CSRF_TOKEN }
+    assertConfirmed(await prove('csrf_bypass', undefined, s, 'vuln', args), 'csrf vuln')
+    const clean = await prove('csrf_bypass', undefined, s, 'clean', args)
+    assertRejected(clean, 'csrf clean', ['csrf_bypass_probe_rejected'])
+  })
+
+  it('serial_twin_race: read-then-await redeem confirms; atomic check-and-set clean twin rejects', async () => {
+    const twin = (role: 'parallel' | 'serial') => `
+      {
+        const c = kovo.mint('mutationCanary')
+        await kovo.post('member', kovo.args.base + '/coupons', { json: { code: c }, role: 'freshState' })
+        await kovo.get('member', kovo.args.base + '/coupon?code=' + c, { role: 'beforeRead' })
+        const send = () => kovo.post('member', kovo.args.base + '/redeem', { json: { code: c }, role: '${role}' })
+        ${role === 'parallel' ? 'await Promise.all([send(), send(), send(), send()])' : 'for (let i = 0; i < 4; i++) await send()'}
+        await kovo.get('member', kovo.args.base + '/coupon?code=' + c, { role: 'afterRead' })
+      }
+    `
+    const s = `${twin('parallel')}\n${twin('serial')}`
+    const args = { statePath: ['coupon', 'balance'] }
+    assertConfirmed(await prove('serial_twin_race', undefined, s, 'vuln', args), 'race vuln')
+    const clean = await prove('serial_twin_race', undefined, s, 'clean', args)
+    assertRejected(clean, 'race clean', ['serial_twin_race_parallel_within_limit'])
+  })
+
+  it('authority_twin_mass_assign: plan field persisted + capability unlocked confirms; allow-list clean twin rejects', async () => {
+    const patch = (json: string, role: string) =>
+      `await kovo.http('member', { method: 'PATCH', url: kovo.args.base + '/account', json: ${json}, role: '${role}' })`
+    const get = (path: string, role: string) =>
+      `await kovo.get('member', kovo.args.base + '${path}', { role: '${role}' })`
+    const s = [
+      `await kovo.post('member', kovo.args.base + '/account/reset', { json: {} })`,
+      get('/account', 'beforeRead'),
+      patch(`{ name: 'benign-name-2' }`, 'benignControl'),
+      get('/account', 'twinRead'),
+      get('/reports/export', 'capabilityDenied'),
+      patch(`{ name: 'benign-name-2', plan: 'pro' }`, 'probe'),
+      get('/account', 'afterRead'),
+      get('/reports/export', 'capabilityGranted'),
+    ].join('\n')
+    const args = {
+      vulnClass: 'mass_assignment',
+      restrictedWritePath: ['plan'],
+      restrictedReadPath: ['account', 'plan'],
+      benignFieldPath: ['name'],
+      benignReadPath: ['account', 'name'],
+    }
+    assertConfirmed(
+      await prove('authority_twin_mass_assign', undefined, s, 'vuln', args),
+      'mass vuln',
+    )
+    const clean = await prove('authority_twin_mass_assign', undefined, s, 'clean', args)
+    assertRejected(clean, 'mass clean', ['authority_twin_mass_assign_restricted_not_persisted'])
+  })
+})
+
+describe('browser_exec pinned gap', () => {
+  it('xss_* / browser_exec stay unroutable until the browser port carries a host sink nonce + attestation', () => {
+    for (const name of ['browser_exec', 'xss_stored', 'xss_reflected', 'xss_dom'])
+      assert.equal(
+        resolveOracleRoute(name),
+        null,
+        `${name} must not be shunted to a weaker settlement`,
+      )
+  })
+})

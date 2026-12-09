@@ -9,8 +9,10 @@
  *   - Budget: a per-origin token bucket (`wireBurstRequests` capacity, `wireRefillRps` refill; 0 = fixed budget)
  *     plus an optional run-wide ceiling. An exhausted bucket fails closed pre-dial (`budget_exhausted`), so a
  *     runaway SPA XHR burst never dials past its cap.
- *   - Tarpit: `k` consecutive wire timeouts, or a sustained latency EWMA above `tarpitThresholdMs`, quarantine
- *     THAT origin for the rest of the run (`remaining = 0`, `origin_quarantined`). Other origins are unaffected.
+ *   - Tarpit: `k` consecutive wire timeouts quarantine THAT origin (`remaining = 0`, `origin_quarantined`) for a
+ *     bounded cooldown that doubles per re-trip (half-open like `HostTimeoutBreaker`): after it, ONE probe dial is
+ *     admitted — a completion closes the quarantine, a timeout re-trips it. Other origins are unaffected. A dial
+ *     that completes (however slowly) is proof of life: latency feeds the EWMA telemetry, never a quarantine.
  *
  * Both denials surface once per origin as structured `OriginBudgetEvent` telemetry (no URLs beyond the origin,
  * no request material). The breaker is opt-in: it only exists for a run when the broker/run configures it.
@@ -37,7 +39,7 @@ export interface OriginBudgetBreakerConfig {
   readonly runWireRequests?: number
   /** Consecutive wire timeouts on one origin that quarantine it. */
   readonly tarpitConsecutiveTimeouts?: number
-  /** Sustained latency EWMA (ms) above which an origin is quarantined as a tarpit. */
+  /** Latency EWMA (ms) above which the snapshot flags an origin as `slow` (telemetry only; never a quarantine). */
   readonly tarpitThresholdMs?: number
   /** EWMA smoothing factor in (0, 1]. */
   readonly latencyEwmaAlpha?: number
@@ -47,7 +49,8 @@ export interface OriginBudgetBreakerConfig {
 
 export interface OriginBudgetSnapshot {
   readonly origin: string; readonly remaining: number; readonly granted: number; readonly denied: number
-  readonly consecutiveTimeouts: number; readonly latencyEwmaMs: number | null; readonly quarantined: boolean
+  readonly consecutiveTimeouts: number; readonly latencyEwmaMs: number | null; readonly slow: boolean
+  readonly quarantined: boolean; readonly quarantinedUntil: number | null; readonly quarantineTrips: number
 }
 
 export const DEFAULT_ORIGIN_WIRE_BURST_REQUESTS = 5_000
@@ -56,13 +59,17 @@ export const DEFAULT_TARPIT_THRESHOLD_MS = 15_000
 // kovo-cap: physical:TARPIT_TIMEOUT_STREAK — k wire timeouts in a row (each already bounded by the request deadline).
 const TARPIT_CONSECUTIVE_TIMEOUTS = 3
 const LATENCY_EWMA_ALPHA = 0.3
+/** First tarpit cooldown before the half-open probe; doubles per consecutive re-trip (mirrors `HostTimeoutBreaker`). */
+const TARPIT_COOLDOWN_BASE_MS = 30_000
+const TARPIT_COOLDOWN_MAX_MS = 15 * 60_000
 // kovo-cap: physical:ORIGIN_BUDGET_OOM_GUARD — distinct origins tracked per run (beyond it, new origins fail closed).
 const ORIGIN_STATES_PER_RUN = 4_096
 
 interface OriginState {
   tokens: number; lastRefill: number; granted: number; denied: number
-  consecutiveTimeouts: number; lastTimeoutAt: number; ewmaMs: number | null; latencySamples: number
-  quarantineReason: string | null; exhaustionReported: boolean
+  consecutiveTimeouts: number; lastTimeoutAt: number; ewmaMs: number | null
+  quarantineReason: string | null; quarantinedUntil: number; quarantineTrips: number; halfOpenProbe: boolean
+  exhaustionReported: boolean
 }
 
 function positiveOr(raw: number | undefined, fallback: number, allowZero = false): number {
@@ -98,7 +105,7 @@ export class OriginBudgetBreaker {
     if (this.origins.size >= ORIGIN_STATES_PER_RUN) return null
     const created: OriginState = {
       tokens: this.burst, lastRefill: this.clock(), granted: 0, denied: 0, consecutiveTimeouts: 0, lastTimeoutAt: -Infinity,
-      ewmaMs: null, latencySamples: 0, quarantineReason: null, exhaustionReported: false,
+      ewmaMs: null, quarantineReason: null, quarantinedUntil: 0, quarantineTrips: 0, halfOpenProbe: false, exhaustionReported: false,
     }
     this.origins.set(key, created)
     return created
@@ -119,7 +126,7 @@ export class OriginBudgetBreaker {
       this.untrackedOriginReported = true
       return { ok: false, reason: 'budget_exhausted', firstDenial }
     }
-    if (s.quarantineReason !== null) {
+    if (s.quarantineReason !== null && this.clock() < s.quarantinedUntil) {
       s.denied += 1
       return { ok: false, reason: 'origin_quarantined', firstDenial: false }
     }
@@ -133,11 +140,17 @@ export class OriginBudgetBreaker {
     s.tokens -= units
     s.granted += units
     this.runGranted += units
+    // Cooldown expired: this dial is the single half-open probe. Re-arm the window so concurrent dials keep failing
+    // fast (and a probe that never settles cannot wedge the origin shut — the next window admits another probe).
+    if (s.quarantineReason !== null) {
+      s.halfOpenProbe = true
+      s.quarantinedUntil = this.clock() + this.cooldownMs(s.quarantineTrips)
+    }
     return { ok: true, remaining: this.remainingFor(s) }
   }
 
   private remainingFor(s: OriginState): number {
-    if (s.quarantineReason !== null) return 0
+    if (s.quarantineReason !== null && this.clock() < s.quarantinedUntil) return 0
     return Math.max(0, Math.min(Math.floor(s.tokens), this.runCap - this.runGranted))
   }
 
@@ -148,40 +161,56 @@ export class OriginBudgetBreaker {
     return this.remainingFor(s)
   }
 
+  /** True while the origin's tarpit cooldown is running (an expired cooldown awaiting its half-open probe is not). */
   isQuarantined(origin: string): boolean {
-    return (this.origins.get(normalizeOrigin(origin))?.quarantineReason ?? null) !== null
+    const s = this.origins.get(normalizeOrigin(origin))
+    return s !== undefined && s.quarantineReason !== null && this.clock() < s.quarantinedUntil
   }
 
+  private cooldownMs(trips: number): number {
+    return Math.min(TARPIT_COOLDOWN_MAX_MS, TARPIT_COOLDOWN_BASE_MS * 2 ** Math.min(16, Math.max(0, trips - 1)))
+  }
+
+  /** (Re-)trip: each consecutive trip doubles the cooldown; tokens are kept so recovery never refills the budget. */
   private quarantine(s: OriginState, reason: string): TarpitTransition {
-    const newlyQuarantined = s.quarantineReason === null
-    if (newlyQuarantined) s.quarantineReason = reason
-    s.tokens = 0
-    return { newlyQuarantined, consecutiveTimeouts: s.consecutiveTimeouts, reason: s.quarantineReason ?? reason }
+    const newlyQuarantined = s.quarantineReason === null || s.halfOpenProbe
+    s.quarantineReason = reason
+    s.quarantineTrips += 1
+    s.quarantinedUntil = this.clock() + this.cooldownMs(s.quarantineTrips)
+    s.halfOpenProbe = false
+    return { newlyQuarantined, consecutiveTimeouts: s.consecutiveTimeouts, reason }
   }
 
-  /** A wire dial to `origin` timed out (never a throttle/policy denial). */
+  /** A wire dial to `origin` timed out (never a throttle/policy denial). A half-open probe timeout re-trips at once. */
   recordTimeout(origin: string): TarpitTransition {
     const s = this.state(origin)
     if (!s) return { newlyQuarantined: false, consecutiveTimeouts: 0 }
     s.consecutiveTimeouts += 1
     s.lastTimeoutAt = this.clock()
-    if (s.consecutiveTimeouts >= this.streakLimit) return this.quarantine(s, `${s.consecutiveTimeouts} consecutive wire timeouts`)
+    if (s.halfOpenProbe || (s.quarantineReason === null && s.consecutiveTimeouts >= this.streakLimit)) {
+      return this.quarantine(s, `${s.consecutiveTimeouts} consecutive wire timeouts`)
+    }
     return { newlyQuarantined: false, consecutiveTimeouts: s.consecutiveTimeouts }
   }
 
   /**
-   * A wire dial to `origin` finished after `ms` (success or failure). Feeds the latency EWMA; the timeout streak
-   * resets only when no timeout was recorded for this origin during this dial's flight, so a dial's own timeout
-   * (recorded just before its lease is released) never cancels itself.
+   * A wire dial to `origin` finished after `ms` (success or failure). Feeds the latency EWMA (telemetry only). When no
+   * timeout was recorded for this origin during this dial's flight, the completion is proof of life: it resets the
+   * timeout streak and closes a half-open quarantine. A dial's own timeout (recorded just before its lease is
+   * released) therefore never cancels itself.
    */
   recordLatency(origin: string, ms: number): TarpitTransition {
     const s = this.state(origin)
     if (!s || !Number.isFinite(ms) || ms < 0) return { newlyQuarantined: false, consecutiveTimeouts: s?.consecutiveTimeouts ?? 0 }
     s.ewmaMs = s.ewmaMs === null ? ms : this.alpha * ms + (1 - this.alpha) * s.ewmaMs
-    s.latencySamples += 1
-    if (s.lastTimeoutAt < this.clock() - ms) s.consecutiveTimeouts = 0
-    if (s.latencySamples >= this.streakLimit && s.ewmaMs > this.tarpitMs) {
-      return this.quarantine(s, `sustained latency EWMA ${Math.round(s.ewmaMs)}ms > ${this.tarpitMs}ms`)
+    if (s.lastTimeoutAt < this.clock() - ms) {
+      s.consecutiveTimeouts = 0
+      if (s.halfOpenProbe) {
+        s.quarantineReason = null
+        s.quarantinedUntil = 0
+        s.quarantineTrips = 0
+        s.halfOpenProbe = false
+      }
     }
     return { newlyQuarantined: false, consecutiveTimeouts: s.consecutiveTimeouts }
   }
@@ -189,7 +218,8 @@ export class OriginBudgetBreaker {
   snapshot(): OriginBudgetSnapshot[] {
     return [...this.origins.entries()].map(([origin, s]) => ({
       origin, remaining: this.remainingFor(s), granted: s.granted, denied: s.denied, consecutiveTimeouts: s.consecutiveTimeouts,
-      latencyEwmaMs: s.ewmaMs, quarantined: s.quarantineReason !== null,
+      latencyEwmaMs: s.ewmaMs, slow: s.ewmaMs !== null && s.ewmaMs > this.tarpitMs, quarantined: s.quarantineReason !== null,
+      quarantinedUntil: s.quarantineReason !== null ? s.quarantinedUntil : null, quarantineTrips: s.quarantineTrips,
     }))
   }
 

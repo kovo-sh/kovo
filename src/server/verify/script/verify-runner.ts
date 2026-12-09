@@ -562,6 +562,28 @@ export function buildLocalAttemptFactory(
   }
 }
 
+type ProofResultFileErrorCode = 'proof_result_oversized' | 'proof_result_unparseable'
+
+/** Typed proof-result-file failure, carried as a code-shaped `rejectedBy` so `runAttempt` never misblames `claims`. */
+function proofResultFileError(code: ProofResultFileErrorCode, detail: string): Record<string, unknown> {
+  return { error: `${code}: ${detail}`, rejectedBy: code, evidence: { missingEvidence: ['parseable_proof_result'] } }
+}
+
+/** `null` only when the script never wrote a result; oversized / non-JSON files fail closed with a typed error. */
+function readLocalProofResult(resultPath: string): unknown {
+  if (!existsSync(resultPath)) return null
+  const size = statSync(resultPath).size
+  if (size > RESULT_FILE_MAX_BYTES) {
+    return proofResultFileError('proof_result_oversized', `proof result is ${size} bytes (limit ${RESULT_FILE_MAX_BYTES}).`)
+  }
+  const raw = readFileSync(resultPath, 'utf8')
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return proofResultFileError('proof_result_unparseable', `proof result (${Buffer.byteLength(raw)} bytes) is not valid JSON.`)
+  }
+}
+
 export interface RunCandidateLocallyOptions {
   socketPath: string
   tokenPath: string
@@ -621,15 +643,8 @@ export async function runCandidateLocally(
         resolve({ code, stdout, stderr, timedOut: timedOut || Boolean(options.signal?.aborted) })
       })
     })
-    let result: unknown = null
-    if (existsSync(resultPath)) {
-      const raw = readFileSync(resultPath, 'utf8')
-      if (Buffer.byteLength(raw) <= RESULT_FILE_MAX_BYTES) {
-        try { result = JSON.parse(raw) } catch { result = null }
-      }
-    }
     return {
-      result,
+      result: readLocalProofResult(resultPath),
       stdout: outcome.stdout,
       stderr: outcome.stderr,
       exitCode: outcome.code ?? (outcome.timedOut ? 124 : 1),

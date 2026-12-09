@@ -92,11 +92,19 @@ function matchOperandRow(
     e !== falseEx &&
     (!trueEx || e.path === trueEx.path) &&
     precedesArms(e, trueEx, falseEx)
+  // Untagged, only the LATEST earlier request of the true arm's own method + actor (persona and credential) stands
+  // in for the baseline: an earlier setup write on the same path is never the clean baseline.
+  const sameRequestShape = (e: RecordedProveExchange) =>
+    !trueEx ||
+    (e.method === trueEx.method &&
+      e.actorPersona === trueEx.actorPersona &&
+      e.credentialFingerprint === trueEx.credentialFingerprint)
   const baselineEx =
     free.find(e => e.roleTag === 'baseline' && baselineSlot(e)) ??
-    free.find(
+    free.findLast(
       e =>
         baselineSlot(e) &&
+        sameRequestShape(e) &&
         !carries(e, rec.bEqualHandle) &&
         !carries(e, rec.bUnequalHandle) &&
         !(
@@ -135,13 +143,15 @@ function resolveBooleanOperandArms(
   const first = rows.find(r => r.trueEx && r.falseEx) ?? rows[0]!
   if (!first.trueEx || !first.falseEx) {
     onCounter?.('coding_prove.byte_envelope_parity_checked')
+    const missingArms = [first.trueEx ? null : 'trueArm', first.falseEx ? null : 'falseArm']
     return {
       ok: false,
       failedStage: 'missing_minted_operand_handle',
       reasonCode: 'missing_minted_operand_handle',
       hint:
-        'Missing minted operand handle: trueArm needs ops.a and ops.bEqual; ' +
-        'falseArm needs ops.a and ops.bUnequal. Place the minted handles directly in the target query/JSON value slot.',
+        `Missing minted operand arm(s): ${missingArms.filter(Boolean).join(', ')} — no request carried that ` +
+        'arm. trueArm needs ops.a and ops.bEqual; falseArm needs ops.a and ops.bUnequal. Place the minted ' +
+        'handles directly in the target query/JSON value slot.',
     }
   }
   const missingBaseline = (path: string): ArmsRejection => ({
@@ -149,7 +159,9 @@ function resolveBooleanOperandArms(
     path,
     failedStage: 'missing_baseline_exchange',
     reasonCode: 'missing_baseline_exchange',
-    hint: 'Send the clean baseline request (role: "baseline") before sending trueArm and falseArm.',
+    hint:
+      'Missing arm: base — send the clean baseline request (role: "baseline", same method and persona as ' +
+      'trueArm) before sending trueArm and falseArm.',
   })
   if (!first.baselineEx) return missingBaseline(first.trueEx.path)
 

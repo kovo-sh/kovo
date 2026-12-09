@@ -14,6 +14,7 @@ import type {
   OobBoundaryEvidence,
   OobBoundaryReceipt,
   OobCarrierArm,
+  OobProbeReadback,
 } from '../../../kernel/oracles/oob-custody.ts'
 import type { NonAuthzCustodyRequest } from '../../inline/non-authz-dispatch.ts'
 import { scalarLeaves, tryParseJson } from './json-leaves.ts'
@@ -178,10 +179,12 @@ function kernelToken(collector: HostOobCollectorCustody, c: Carrier): string {
 
 const factStartMs = (f: Readonly<HostExchangeFact>): number =>
   f.startedAt ?? f.timestampMs ?? Number.NaN
+const factEndMs = (f: Readonly<HostExchangeFact>): number =>
+  f.endedAt ?? factStartMs(f) + f.durationMs
 
 function armOf(c: Carrier, collector: HostOobCollectorCustody): OobCarrierArm {
   const startedAtMs = factStartMs(c.fact)
-  const endedAtMs = c.fact.endedAt ?? startedAtMs + c.fact.durationMs
+  const endedAtMs = factEndMs(c.fact)
   const token = kernelToken(collector, c)
   // A live carrier sent in several exchanges cannot attribute a callback to this one (fail closed: no receipts).
   const hits = c.role === 'inert' || c.custody.sends === 1 ? c.custody.hits : []
@@ -283,9 +286,9 @@ function echoedSecret(body: string, sha256: string): string | null {
   return null
 }
 
-/** Optional host-recorded 2-step readback response bodies paired with the probe and inert control arms. */
+/** Optional host-recorded 2-step readbacks paired with the probe (timed, see `oobProbeReadbackOf`) and inert control. */
 export interface OobReadbackBodies {
-  readonly probeReadbackBody?: string | null
+  readonly probeReadback?: OobProbeReadback | null
   readonly controlReadbackBody?: string | null
 }
 
@@ -293,8 +296,34 @@ const combineResponseBodies = (primary: string, readback?: string | null): strin
   readback ? (primary ? `${primary}\n${readback}` : readback) : primary
 
 /**
+ * The probe's 2-step `afterRead` readback for the kernel: host span (earliest start .. latest end) and request planes
+ * of the recorded readback exchanges plus the caller's (relay-scrubbed) `body`. Null without a body or host timing,
+ * so the kernel only ever widens the Tier A window on a host-timed readback.
+ */
+export function oobProbeReadbackOf(
+  facts: readonly Readonly<HostExchangeFact>[],
+  body: string,
+): OobProbeReadback | null {
+  const startedAtMs = Math.min(...facts.map(factStartMs))
+  const endedAtMs = Math.max(...facts.map(factEndMs))
+  if (
+    !body ||
+    facts.length === 0 ||
+    !Number.isSafeInteger(startedAtMs) ||
+    !Number.isSafeInteger(endedAtMs)
+  )
+    return null
+  return {
+    startedAtMs,
+    endedAtMs,
+    requestText: facts.map(requestText).join('\n'),
+    responseBody: body,
+  }
+}
+
+/**
  * Tier A / Tier B boundary evidence for the kernel from broker receipts on the carriers the probe sent: a
- * `readback_served` receipt (single-send token) whose attested secret the probe (or host-recorded probe readback)
+ * `readback_served` receipt (single-send token) whose attested secret the probe (or its host-timed 2-step readback)
  * response echoes, and every `imds_hit` receipt on a carried IMDS sentinel token. Receipts on an arm's own carrier
  * keep that arm's kernel token so the kernel's own-token vetoes still fire. `undefined` (blind external callback)
  * when none exist.
@@ -319,10 +348,8 @@ function boundaryOf(
     receivedAtMs: r.receivedAtMs,
     servedSecretSha256: r.servedSecretSha256,
   })
-  const probeBody = combineResponseBodies(
-    live.fact.rawResponseBody ?? '',
-    readbackBodies?.probeReadbackBody,
-  )
+  const probeBody = live.fact.rawResponseBody ?? ''
+  const probeReadback = readbackBodies?.probeReadback ?? null
   const controlBody = combineResponseBodies(
     control?.fact.rawResponseBody ?? '',
     readbackBodies?.controlReadbackBody,
@@ -333,7 +360,12 @@ function boundaryOf(
     if (readback || c.custody.sends !== 1) continue
     for (const r of c.custody.receipts ?? []) {
       const secret =
-        r.kind === 'readback_served' ? echoedSecret(probeBody, r.servedSecretSha256) : null
+        r.kind === 'readback_served'
+          ? echoedSecret(
+              combineResponseBodies(probeBody, probeReadback?.responseBody),
+              r.servedSecretSha256,
+            )
+          : null
       if (secret) {
         readback = { responseSecret: secret, receipt: receipt(c, r) }
         break
@@ -351,6 +383,7 @@ function boundaryOf(
     probeResponseBody: probeBody,
     controlRequestText: control ? requestText(control.fact) : '',
     controlResponseBody: controlBody,
+    probeReadback,
   }
 }
 
