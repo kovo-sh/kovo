@@ -76,7 +76,9 @@ export function fileInLease(file, lease) {
 // --- 2. failure parsing ----------------------------------------------------------------------------
 
 const FAILED_PHASES_RE = /^worker-gate: FAILED_PHASES=(.*)$/gm
-const TAIL_HEAD_RE = /^-- (?:FAIL|ABORTED|KILLED) (.+) \(last \d+ log lines\)\s*$/
+const TAIL_HEAD_RE = /^-- (FAIL|ABORTED|KILLED) (.+) \(last \d+ log lines\)\s*$/
+/** `== phase summary` row (`  <STATUS> <secs>s  <label>`): the status of a phase that printed no tail. */
+const STATUS_ROW_RE = /^ {2}(FAIL|ABORTED|KILLED) +(?:[\d.]+|-)s {2}(.+)$/
 const TAIL_LINE_RE = /^ {3}\| ?(.*)$/
 const PATH_RE =
   /(?<![\w./-])(?:src|scripts|tests|worker|packages|foundry|\.agents)\/[\w./-]*\w\.\w+/g
@@ -100,16 +102,22 @@ export const RATCHET_RULES = Object.freeze([
   ['oxfmt', true, /\boxfmt\b/i, null],
 ])
 
-/** worker-gate output -> `[{ label, tail, ratchet: name|null, pure }]` (the last FAILED_PHASES line wins). */
+/**
+ * worker-gate output -> `[{ label, status, tail, ratchet: name|null, pure }]` (the last FAILED_PHASES line
+ * wins). `status` is FAIL / ABORTED / KILLED from the phase tail header or summary row (FAIL when absent).
+ */
 export function parseGateFailures(text) {
   const last = [...String(text ?? '').matchAll(FAILED_PHASES_RE)].at(-1)
   if (!last) return []
   const tails = new Map()
+  const statuses = new Map()
   let current = null
   for (const line of String(text).split('\n')) {
     const head = TAIL_HEAD_RE.exec(line)
     const body = TAIL_LINE_RE.exec(line)
-    if (head) current = head[1].trim()
+    const row = STATUS_ROW_RE.exec(line)
+    if (row) statuses.set(row[2].trim(), row[1])
+    if (head) statuses.set((current = head[2].trim()), head[1])
     else if (current && body) tails.set(current, [...(tails.get(current) ?? []), body[1]])
     else current = null
   }
@@ -118,7 +126,8 @@ export function parseGateFailures(text) {
   return [...labels].map(label => {
     const tail = tails.get(label) ?? []
     const rule = RATCHET_RULES.find(r => r[2].test(r[4] ? tail.join('\n') : label))
-    return { label, tail, ratchet: rule?.[0] ?? null, pure: Boolean(rule?.[1]) }
+    const status = statuses.get(label) ?? 'FAIL'
+    return { label, status, tail, ratchet: rule?.[0] ?? null, pure: Boolean(rule?.[1]) }
   })
 }
 

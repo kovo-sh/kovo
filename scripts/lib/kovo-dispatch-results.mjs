@@ -27,6 +27,8 @@ import {
 } from './kovo-dispatch-velocity.mjs'
 import { saveOpusFindings } from './kovo-dispatch-velocity.mjs'
 import { JOB_DONE_RESULT_SCHEMA, parseJobDoneResultV1 } from './harness-contracts.mts'
+import { classifyGatePhases } from './merge-gate-phases.mjs'
+import { planMarkdownFix, writeMarkdownFix } from './pre-gate-markdown-fmt.mjs'
 
 export const OOM_EXIT_CODE = 137
 export const ABORT_EXIT_CODE = 130
@@ -94,9 +96,13 @@ const SECRET_RES = [
   /\b[A-Za-z0-9+/_-]{48,}={0,2}/g,
 ]
 const SIGNAL_RE =
-  /merge-stream:|merge-batch:|first-failing-test|^\s*\|\s|error TS\d+|not ok|✖|FAIL|fail(?:ed|ure)?\b|CONFLICT|conflict|oxfmt|check-[a-z-]+|BLOCKED_|KERNEL_REVIEW|Reviewed-by|R3-05|error:/i
+  /merge-stream:|merge-batch:|first-failing-test|^\s*\|\s|error TS\d+|not ok|✖|FAIL|fail(?:ed|ure)?\b|ABORTED|KILLED|CONFLICT|conflict|oxfmt|check-[a-z-]+|BLOCKED_|KERNEL_REVIEW|Reviewed-by|R3-05|error:/i
+const FAILED_PHASES_PREFIX = 'worker-gate: FAILED_PHASES='
 
-/** Concise, secret-free failure excerpt of a merge run's output (signal lines first, else the tail). */
+/**
+ * Concise, secret-free failure excerpt of a merge run's output (signal lines first, else the tail). The
+ * last `worker-gate: FAILED_PHASES=` line is always kept: `classifyMergeFailure` reads it first.
+ */
 export function extractMergeErrorSummary(text, maxLines = MAX_SUMMARY_LINES) {
   const lines = String(text ?? '')
     .split('\n')
@@ -114,7 +120,10 @@ export function extractMergeErrorSummary(text, maxLines = MAX_SUMMARY_LINES) {
     seen.add(l)
     out.push(l)
   }
-  return out.slice(-maxLines).join('\n')
+  const phases = out.filter(l => l.startsWith(FAILED_PHASES_PREFIX)).at(-1)
+  const kept = out.slice(-maxLines)
+  if (phases && !kept.includes(phases)) kept.splice(0, 1, phases) // only a full window can drop it
+  return kept.join('\n')
 }
 
 /** Hard stops first (never auto-repaired), then mechanical gate / rebase bounces in priority order. */
@@ -132,7 +141,11 @@ const MECHANICAL = [
     /merge-stream: CONFLICT|TRAIN_EJECT_CONFLICT|CONFLICT_DEFERRED|merge conflict|CONFLICT \(/,
   ],
   ['base-moved', /BASE_MOVED/],
-  ['oxfmt', /oxfmt/i],
+  // Without a FAILED_PHASES line only an actual FAIL line counts (a passing `oxfmt-changed: ...: OK` never).
+  [
+    'oxfmt',
+    /^.*\bFAIL(?:ED)?\b.*(?:oxfmt|Markdown formatting)|added line is \d+ chars .*wrap to/im,
+  ],
   ['unwired', /check-unwired/],
   ['architecture-ratchets', /check-architecture-ratchets/],
   ['function-growth', /check-function-growth/],
@@ -140,10 +153,16 @@ const MECHANICAL = [
   ['fast-test', /first-failing-test|not ok \d+|✖|tests\/\S+\.test\.(?:ts|mjs|js)/],
 ]
 
-/** -> { repairable, reason }: only mechanical gate/rebase failures are hot-resumed by --auto-repair. */
+/**
+ * -> { repairable, reason }: only mechanical gate/rebase failures are hot-resumed by --auto-repair. Hard
+ * stops win; then the authoritative `worker-gate: FAILED_PHASES=` phases (merge-gate-phases.mjs); only a
+ * log without that line (rebase / merge-stream bounce) falls back to the MECHANICAL signal regexes.
+ */
 export function classifyMergeFailure(text) {
   const s = String(text ?? '')
   for (const [reason, re] of HARD_STOPS) if (re.test(s)) return { repairable: false, reason }
+  const gate = classifyGatePhases(s)
+  if (gate) return gate
   for (const [reason, re] of MECHANICAL) if (re.test(s)) return { repairable: true, reason }
   return { repairable: false, reason: 'unknown' }
 }
@@ -436,8 +455,9 @@ export function planOxfmtFix(report, kernelFiles = new Set()) {
 
 /**
  * Zero-LLM pre-gate on a CLEAN implement worktree checked out on `job.branch`: if check-oxfmt-changed
- * (diffed against `oxfmtBase(job, deps.base)`) reports ANY oxfmt drift, run `--write` on ONLY the drifted
- * files (never non-drifted, never kernel files), re-check them, and commit `style: auto-oxfmt before merge
+ * (diffed against `oxfmtBase(job, deps.base)`) or the gate's Markdown check (pre-gate-markdown-fmt.mjs:
+ * changed `.md`, never agent docs) reports ANY oxfmt drift, run `--write` on ONLY the drifted files
+ * (never non-drifted, never kernel files), re-check them, and commit `style: auto-oxfmt before merge
  * gate`. An unreadable kernel manifest fails closed before anything runs. Any failure after the write
  * hard-resets to the starting HEAD and verifies the rollback (`<reason>+rollback-failed` if it did not
  * restore a clean tree at that HEAD). Unfixable legacy line failures are reported as `legacy=<n>` for the
@@ -480,12 +500,15 @@ export function runPreGateOxfmtAll(job, deps = {}) {
     return { code: r.status ?? 1, json }
   }
   const first = check(['--json'])
-  if (first.code === 0) return done(false, 'clean')
-  if (first.code !== 1 || !Array.isArray(first.json?.failures)) return done(false, 'check-error')
-  const plan = planOxfmtFix(first.json, kernelFiles)
+  const codeClean = first.code === 0
+  if (!codeClean && (first.code !== 1 || !Array.isArray(first.json?.failures)))
+    return done(false, 'check-error')
+  const plan = codeClean ? planOxfmtFix(null) : planOxfmtFix(first.json, kernelFiles)
   legacy = plan.legacy
-  if (plan.drifted.length === 0)
-    return done(false, plan.kernel ? 'kernel-only' : 'legacy-lines-only')
+  const md = planMarkdownFix(wt, base, { git, spawnSync, env, kernelFiles })
+  if (md.error) return done(false, `markdown-${md.error}`)
+  if (plan.drifted.length === 0 && md.drifted.length === 0)
+    return done(false, codeClean ? 'clean' : plan.kernel ? 'kernel-only' : 'legacy-lines-only')
   const only = ['--files', plan.drifted.join(',')]
   // Single rollback path: hard-reset index + tracked files to the starting HEAD, then verify it held.
   const restore = reason => {
@@ -495,13 +518,15 @@ export function runPreGateOxfmtAll(job, deps = {}) {
       git(wt, ['diff', '--quiet', 'HEAD']).code === 0
     return done(false, back ? reason : `${reason}+rollback-failed`)
   }
-  check([...only, '--write'])
+  if (plan.drifted.length) check([...only, '--write'])
+  const mdOk = md.drifted.length === 0 || writeMarkdownFix(wt, md.drifted, { spawnSync, env })
   const diff = git(wt, ['diff', '--name-only'])
   if (diff.code !== 0) return restore('diff-failed')
   const changed = diff.stdout.split('\n').filter(Boolean)
   if (changed.length === 0) return done(false, 'write-noop')
-  if (changed.some(p => !plan.drifted.includes(p))) return restore('touched-non-drifted')
-  if (check(only).code !== 0) return restore('still-failing')
+  const allowed = new Set([...plan.drifted, ...md.drifted])
+  if (changed.some(p => !allowed.has(p))) return restore('touched-non-drifted')
+  if (!mdOk || (plan.drifted.length && check(only).code !== 0)) return restore('still-failing')
   const ident = git(wt, ['config', 'user.email']).stdout
     ? []
     : ['-c', 'user.name=kovo-dispatch', '-c', 'user.email=kovo-dispatch@localhost']

@@ -38,8 +38,14 @@ import {
   extractMergeErrorSummary,
   mergeFailureDetail,
 } from './kovo-dispatch-results.mjs'
-import { finalExitCode, formatSummary, runDeferredMerges } from './kovo-dispatch-results.mjs'
+import {
+  finalExitCode,
+  formatSummary,
+  runDeferredMerges,
+  runPreGateOxfmtAll,
+} from './kovo-dispatch-results.mjs'
 import { withMergeLockReleased } from './kovo-dispatch-merge-lock.mjs'
+import { FORMAT_REASON, formatGatePhaseTails } from './merge-gate-phases.mjs'
 import { TIMEOUT_EXIT_CODE } from '../run-batch.mjs'
 import {
   MAX_OPUS_REVIEW_REPAIRS,
@@ -394,7 +400,16 @@ export function rebaseStreamOntoMain({
       }
 }
 
-export function buildRepairPrompt({ stream, branch, reason, summary, rebase, attempt, attempts }) {
+export function buildRepairPrompt({
+  stream,
+  branch,
+  reason,
+  summary,
+  phaseTails,
+  rebase,
+  attempt,
+  attempts,
+}) {
   const rebaseLine = rebase.conflict
     ? `Rebasing onto ${REPAIR_BASE_REF} hit conflicts and was aborted (${rebase.note}). ` +
       `Run \`git merge ${REPAIR_BASE_REF}\` in this worktree and resolve the conflicts first.`
@@ -405,6 +420,15 @@ export function buildRepairPrompt({ stream, branch, reason, summary, rebase, att
     `\`scripts/merge-stream.sh ${branch}\` failed with a mechanical bounce (reason: ${reason}).`,
     rebaseLine,
     '',
+    ...(phaseTails
+      ? [
+          'Failing worker-gate phases (FAILED_PHASES, root causes only):',
+          '```',
+          phaseTails,
+          '```',
+          '',
+        ]
+      : []),
     'Structured failure summary (secret-free excerpt of the merge log):',
     '```',
     summary || '(no summary lines captured)',
@@ -419,11 +443,13 @@ export function buildRepairPrompt({ stream, branch, reason, summary, rebase, att
 
 /**
  * Hot-resume loop for one merge-failed implement row. Deps: `rebase(row)` -> rebase verdict,
- * `remerge(row)` / `redispatch(row, prompt, attempt)` -> `{ exit, detail, merge }`.
+ * `remerge(row)` / `redispatch(row, prompt, attempt)` -> `{ exit, detail, merge }`, `reformat(row)` ->
+ * `runPreGateOxfmtAll` verdict. A formatting-only bounce (FORMAT_REASON) that rebases cleanly is fixed by
+ * `reformat` and re-merged for $0 (AUTO_REPAIR_OXFMT); only an unfixable one falls through to a worker.
  */
 export async function runAutoRepair(
   row,
-  { attempts, rebase, remerge, redispatch, say = () => {} },
+  { attempts, rebase, remerge, redispatch, reformat, say = () => {} },
 ) {
   let current = row
   let repaired = 0
@@ -449,12 +475,26 @@ export async function runAutoRepair(
     repaired = k
     if (opus) opusRepairs += 1
     const rb = await rebase(row)
+    const fmt = verdict.reason === FORMAT_REASON && rb.ok ? await reformat(row) : null
+    if (fmt) {
+      const why = fmt.reason ? ` reason=${fmt.reason}` : ''
+      say(`[kovo-dispatch] AUTO_REPAIR_OXFMT job=${row.stream} fixed=${fmt.fixed ? 1 : 0}${why}`)
+    }
     const summary = extractMergeErrorSummary(text)
+    const phaseTails = formatGatePhaseTails(text)
     const prompt = opus
       ? buildOpusReviewRepairPrompt(row.branch, p0, { stream: row.stream, rebaseNote: rb.note })
-      : buildRepairPrompt({ ...row, ...verdict, summary, rebase: rb, attempt: k, attempts })
+      : buildRepairPrompt({
+          ...row,
+          ...verdict,
+          summary,
+          phaseTails,
+          rebase: rb,
+          attempt: k,
+          attempts,
+        })
     const next =
-      REBASE_ONLY.has(verdict.reason) && rb.ok
+      fmt?.fixed || (REBASE_ONLY.has(verdict.reason) && rb.ok)
         ? await remerge(row)
         : await redispatch(row, prompt, k, { opus })
     current = { ...current, ...next, opusFindings: opusFindingsOf(next) } // never reuse stale findings
@@ -563,8 +603,19 @@ export async function repairMergeFailedRow(row, deps) {
     }
     return remerge({ requireBatch: true })
   }
+  // $0 deterministic oxfmt on the rebased local worktree (the same PRE_GATE_OXFMT as job-done; no LLM).
+  const reformat = async () =>
+    runPreGateOxfmtAll(
+      {
+        stream: row.stream,
+        mode: 'implement',
+        branch: row.branch,
+        localWorktree: job.local.worktree,
+      },
+      { env, say, git, base: REPAIR_BASE_REF },
+    )
   try {
-    return await runAutoRepair(row, { attempts, rebase, remerge, redispatch, say })
+    return await runAutoRepair(row, { attempts, rebase, remerge, redispatch, reformat, say })
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }
