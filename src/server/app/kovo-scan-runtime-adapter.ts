@@ -80,7 +80,7 @@ import {
   resolveEnabledProfilesFromDataDir,
   upstreamProfileHttpError,
 } from './kovo-scan-runtime-llm-pool.ts'
-import { LlmUpstreamHttpError } from '../core/ports/kovo-scan-runtime.ts'
+import { LlmBudgetExceededError, LlmUpstreamHttpError } from '../core/ports/kovo-scan-runtime.ts'
 import { createRuntimeWebsocketSend } from './kovo-scan-runtime-ws.ts'
 import {
   buildChatCompletionsPayload,
@@ -213,16 +213,7 @@ export interface RuntimeLlmProfileConfig {
   readonly reasoningEffort?: RuntimeReasoningEffort
 }
 
-export class LlmBudgetExceededError extends Error {
-  readonly spendUsd: number
-  readonly budgetUsd: number
-  constructor(spendUsd: number, budgetUsd: number) {
-    super(`LLM budget exhausted (spend=$${spendUsd.toFixed(4)} >= budget=$${budgetUsd.toFixed(4)})`)
-    this.name = 'LlmBudgetExceededError'
-    this.spendUsd = spendUsd
-    this.budgetUsd = budgetUsd
-  }
-}
+export { LlmBudgetExceededError }
 
 export { resolveEnabledProfilesFromDataDir } from './kovo-scan-runtime-llm-pool.ts'
 export { normalizeToolCallArguments } from './kovo-scan-runtime-llm-wire.ts'
