@@ -29,7 +29,6 @@ import {
   resolveToolOutputMaxBytes,
 } from '../../core/budgets/run-safety-budgets-llm.ts'
 import { createTurnGate, createTurnProgress } from '../../core/budgets/turn-gate.ts'
-import { WIRE_INDEX_FILE, WIRE_INDEX_SUBDIR } from '../../boundary/browser/har-scratch-sink.ts'
 import { detectOperationProtocol } from '../../core/coverage/obligation-priority.ts'
 import { PassiveRunFactsLedger } from '../../core/coverage/host-run-telemetry.ts'
 import type {
@@ -189,15 +188,15 @@ interface CoordinatorRunInput extends AgenticContext {
   readonly deadlineMs: number | null
 }
 
-/** Raw browser wire-index lines every started worker (e.g. the Solo-Lead) recorded in its scratch so far. */
+/** Raw browser wire-index lines every started worker (e.g. the Solo-Lead) appended to the run-shared plane so far. */
 async function workerWireIndexLines(i: CoordinatorRunInput): Promise<ObservedSurfaceLine[]> {
   const out: ObservedSurfaceLine[] = []
-  for (const dir of i.pool.workerScratchDirs()) {
+  for (const file of i.pool.workerWireIndexFiles()) {
     let text: string
     try {
-      text = await readFile(join(dir, WIRE_INDEX_SUBDIR, WIRE_INDEX_FILE), 'utf8')
+      text = await readFile(file, 'utf8')
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue // that worker never browsed
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue // no worker browsed yet
       throw err
     }
     for (const raw of text.split('\n')) {

@@ -11,8 +11,8 @@
  * in `wire_catalog.from_browser`; every visit counts `coding_prove.browser.visits`. With a bound scratch dir every
  * captured wire frame (4xx/5xx and request bodies included) lands, redacted, in `har.path` (one JSONL record per
  * frame, `browser.har_scratch.frames_written`) and each `domSnapshot` step returns its rendered-DOM file `path`.
- * Every frame's scrubbed request template (codec-decoded `operationKey`, header names + allowlisted protocol header
- * values, body template) is appended to the shared `har.wireIndex` (`/kovo-scratch/shared/wire-index.jsonl`,
+ * Every frame's scrubbed request template (codec-decoded `operationKey`, headers with credential values redacted, body
+ * template) is appended to the run-shared `har.wireIndex` (`/kovo-shared/wire-index.jsonl`,
  * `browser.wiretap_ops_indexed`) and rides its exchange, so multiplexed RPC calls never collapse into `POST /page`.
  */
 import type {
@@ -190,6 +190,7 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
     ? Object.freeze({
         dir: options.scratch.dir,
         containerDir: options.scratch.containerDir,
+        shared: options.scratch.shared,
         onCounter: emitCounter,
       })
     : undefined

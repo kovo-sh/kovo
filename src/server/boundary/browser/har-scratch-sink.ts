@@ -13,12 +13,14 @@
  * swallowed: it is held and rethrown by {@link BrowserScratchVisit.close}, so a visit never reports a partial file
  * as complete.
  *
- * Every frame is also appended to the scratch root's shared wire index (`<scratchDir>/shared/wire-index.jsonl`, cited
- * at `/kovo-scratch/shared/wire-index.jsonl`): one line per observed browser request carrying its codec-decoded
- * operation identity (`wireTemplateIdentity`, so `POST /page#next-action:<id>` / `POST /graphql#gql:…` never collapse
- * into a bare `POST /page`), every request header NAME with only allowlisted protocol header values, and the scrubbed
- * request-body template, plus a `visit` + `line` back-reference to the lossless per-visit record
- * (`browser.wiretap_ops_indexed`). The same template rides the visit's `RuntimeBrowserExchange` projection.
+ * Every frame is also appended to the RUN-SHARED wire index (`<shared>/wire-index.jsonl`, cited at
+ * `/kovo-shared/wire-index.jsonl`, one file for the Coordinator and every worker): one line per observed browser
+ * request carrying its codec-decoded operation identity (`wireTemplateIdentity`, so `POST /page#next-action:<id>` /
+ * `POST /graphql#gql:…` never collapse into a bare `POST /page`), every request header with its value — credential-
+ * bearing names (`SENSITIVE_HTTP_HEADER_RE`) strictly `[redacted]`, every other value exact-scrubbed then heuristically
+ * `redact()`ed, so tenant selectors like `x-team-id: 42` survive — and the scrubbed request-body template, plus a
+ * `visit` + `line` back-reference to the lossless per-visit record (`browser.wiretap_ops_indexed`). The same template
+ * rides the visit's `RuntimeBrowserExchange` projection.
  */
 import { randomBytes } from 'node:crypto'
 import {
@@ -45,36 +47,21 @@ export const BROWSER_SCRATCH_SUBDIR = 'browser'
 export const REDACTED_HEADER_VALUE = '[redacted]'
 /** Counter emitted once per shared wire-index line written. */
 export const WIRETAP_OPS_INDEXED_COUNTER = 'browser.wiretap_ops_indexed'
-/** Scratch subdirectory (sibling of {@link BROWSER_SCRATCH_SUBDIR}) holding the shared wire index. */
-export const WIRE_INDEX_SUBDIR = 'shared'
+/** File name of the run-shared append-only wire index (`<shared>/wire-index.jsonl`). */
 export const WIRE_INDEX_FILE = 'wire-index.jsonl'
-
-/**
- * Request headers whose VALUE is a non-secret protocol selector (multiplexed RPC operation / codec negotiation) and
- * may be persisted in a wire template. Every other header keeps only its name (value `[redacted]`); a
- * credential-bearing name (`SENSITIVE_HTTP_HEADER_RE`) is redacted even if listed here.
- */
-const PROTOCOL_HEADER_VALUE_ALLOWLIST: ReadonlySet<string> = new Set([
-  'accept',
-  'apollo-require-preflight',
-  'content-type',
-  'next-action',
-  'soapaction',
-  'x-apollo-operation-name',
-  'x-requested-with',
-  'x-trpc-source',
-])
 
 const SCRATCH_DIR_MODE = 0o755
 /** Container workers run as a different uid than the host: artifacts stay world-readable, never writable. */
 const SCRATCH_FILE_MODE = 0o644
 
-/** Host scratch root + its container-visible twin (`/kovo-scratch/browser`). */
+/** Host scratch root + its container-visible twin (`/kovo-scratch/browser`), plus the run-shared plane. */
 export interface BrowserScratchTarget {
   /** Host directory the visit files are written into (created on demand). */
   readonly dir: string
   /** Container-visible directory the returned paths are rendered under. */
   readonly containerDir: string
+  /** Run-shared plane (`/kovo-shared`) whose `wire-index.jsonl` every frame's request template is appended to. */
+  readonly shared: { readonly dir: string; readonly containerDir: string }
 }
 
 export interface BrowserScratchVisitOptions {
@@ -106,7 +93,7 @@ export interface HarScratchSummary {
   /** Container-visible JSONL path. */
   readonly path: string
   readonly frames: number
-  /** Container-visible shared wire index every frame of the visit was appended to. */
+  /** Container-visible run-shared wire index every frame of the visit was appended to. */
   readonly wireIndex: string
 }
 
@@ -161,7 +148,11 @@ function scrubHeaders(
   return out
 }
 
-/** Every header name; values only for allowlisted protocol headers, exact-scrubbed then key-redacted. */
+/**
+ * Every header with its value, fail closed: a credential-bearing name (`SENSITIVE_HTTP_HEADER_RE`) is strictly
+ * `[redacted]`; every other value passes the exact persona-secret scrub, then the heuristic `redact()`, so a secret
+ * smuggled into a non-credential header name still never persists while tenant / org / workspace selectors survive.
+ */
 function templateHeaders(
   headers: Readonly<Record<string, string>>,
   scrub: (text: string) => string,
@@ -169,8 +160,7 @@ function templateHeaders(
   const out: Record<string, string> = {}
   for (const [name, value] of Object.entries(headers)) {
     const lower = name.toLowerCase()
-    const keep = PROTOCOL_HEADER_VALUE_ALLOWLIST.has(lower) && !SENSITIVE_HTTP_HEADER_RE.test(lower)
-    out[lower] = keep ? redact(scrub(value)) : REDACTED_HEADER_VALUE
+    out[lower] = SENSITIVE_HTTP_HEADER_RE.test(lower) ? REDACTED_HEADER_VALUE : redact(scrub(value))
   }
   return out
 }
@@ -240,14 +230,19 @@ export function harScratchRecord(
   }
 }
 
-/** Scratch target of an explore archive root: `<scratchDir>/browser`, cited under `<containerRoot>/browser`. */
+/**
+ * Scratch target of an explore archive root: `<scratchDir>/browser`, cited under `<containerRoot>/browser`; the wire
+ * index lands in the run-shared plane `shared`.
+ */
 export function browserScratchTargetOf(
   scratchDir: string,
   containerRoot: string,
+  shared: BrowserScratchTarget['shared'],
 ): BrowserScratchTarget {
   return {
     dir: join(scratchDir, BROWSER_SCRATCH_SUBDIR),
     containerDir: posix.join(containerRoot, BROWSER_SCRATCH_SUBDIR),
+    shared,
   }
 }
 
@@ -264,9 +259,13 @@ function widenCreatedDirs(target: string, firstCreated: string | undefined): voi
   }
 }
 
-/** Open the shared append-only wire index (created world-readable on first use; every write is one `O_APPEND`). */
+/**
+ * Open the run-shared append-only wire index (created world-readable on first use; every write is one `O_APPEND` line,
+ * so concurrent workers never interleave a record). A pre-existing plane root keeps its private mount mode.
+ */
 function openWireIndex(dir: string): number {
-  widenCreatedDirs(dir, mkdirSync(dir, { recursive: true, mode: SCRATCH_DIR_MODE }))
+  const created = mkdirSync(dir, { recursive: true, mode: SCRATCH_DIR_MODE })
+  if (created !== undefined) widenCreatedDirs(dir, created)
   const path = join(dir, WIRE_INDEX_FILE)
   const append = constants.O_WRONLY | constants.O_APPEND
   try {
@@ -295,16 +294,11 @@ export function openBrowserScratchVisit(
   const visitId = mintVisitId()
   const fileName = `${visitId}.jsonl`
   const visitPath = posix.join(target.containerDir, fileName)
-  // The wire index sits beside `browser/` under the same scratch root and container mount.
-  const indexPath = posix.join(
-    posix.dirname(target.containerDir),
-    WIRE_INDEX_SUBDIR,
-    WIRE_INDEX_FILE,
-  )
+  const indexPath = posix.join(target.shared.containerDir, WIRE_INDEX_FILE)
   let fd: number | null = createExclusive(join(target.dir, fileName))
   let indexFd: number | null = null
   try {
-    indexFd = openWireIndex(join(dirname(target.dir), WIRE_INDEX_SUBDIR))
+    indexFd = openWireIndex(target.shared.dir)
   } catch (err) {
     closeSync(fd)
     throw err

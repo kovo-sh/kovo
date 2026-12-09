@@ -5,14 +5,16 @@
  *                        (`docker-proxy EXEC=0` safe);
  *   - `openWorkspace` -> ONE dedicated (sticky) worker container per swarm worker: a private host scratch dir
  *                        (`prepareStickyScratchDir`: `0o700` / `0o770` + shared worker gid, live staged-scratch
- *                        registry) DooD-mounted read/write at `/kovo-scratch`, plus the runtime's host-projected
- *                        `/surface/` read-only at `/kovo-surface` when one is bound. The container opens lazily on the
+ *                        registry) DooD-mounted read/write at `/kovo-scratch`, plus the ONE run-shared host-written
+ *                        plane (`prepareRunSharedDir`: wire index + archived page bundles) read-only at `/kovo-shared`,
+ *                        identical for the Coordinator and every worker. The container opens lazily on the
  *                        worker's first command; `release()` disposes it in `finally`. With a `runScratchDir` the
  *                        scratch lives under the run's persistent root (`<dataDir>/scratch/<runId>/ws-*`) and survives
  *                        release for the run-file viewer (the orphan sweep owns retention); without one (or when DooD
  *                        cannot mount it: `workspace.run_scratch_unmountable`) it is ephemeral and removed on release.
  *
- * Every workspace still open when the bridge closes is released by `dispose()` (deterministic, idempotent).
+ * Every workspace still open when the bridge closes is released by `dispose()` (deterministic, idempotent); the shared
+ * plane is prepared on the first `openWorkspace` and cleaned up by `dispose()` after every workspace released.
  */
 import { runtimeConfigEnv } from '../../core/config/index.ts'
 import type {
@@ -22,15 +24,17 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import type { WorkerSession } from '../../runtime/sandbox/worker-backend.ts'
 import {
+  prepareRunSharedDir,
   prepareStickyScratchDir,
   WORKER_SCRATCH_MOUNT_TARGET,
+  WORKER_SHARED_MOUNT_TARGET,
 } from '../../runtime/sandbox/worker-backend-mounts.ts'
 import type {
   SandboxReplLease,
   SandboxReplMounts,
   SandboxReplSessionPort,
 } from '../sandbox-repl.ts'
-import type { SwarmWorkspace } from './run-artifacts.ts'
+import type { RunSharedPlane, SwarmWorkspace } from './run-artifacts.ts'
 
 type ShellCapableSession = SandboxReplSessionPort & Required<Pick<WorkerSession, 'shellExec'>>
 
@@ -54,8 +58,6 @@ export interface SeamSandboxDeps {
   /** The run's abort signal: aborting it closes every port below. */
   readonly runSignal?: AbortSignal
   readonly bump: (name: string, delta?: number) => void
-  /** The runtime's host-projected `/surface/` directory (mounted read-only into each workspace when non-null). */
-  readonly surfaceDir: () => string | null | undefined
   /** The run's persistent scratch root (`resolveRunScratchRoot`); absent/null => ephemeral per-workspace scratch. */
   readonly runScratchDir?: string | null
 }
@@ -108,6 +110,18 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
   const controller = new AbortController()
   const closed = runSignal ? AbortSignal.any([runSignal, controller.signal]) : controller.signal
   const open = new Set<SwarmWorkspace>()
+  // The run-shared plane: prepared once (first workspace), mounted read-only into every workspace, cleaned on dispose.
+  let shared: { readonly plane: RunSharedPlane; readonly cleanup: () => void } | null = null
+  const sharedPlane = (): RunSharedPlane => {
+    if (shared) return shared.plane
+    const dir = prepareRunSharedDir(runtimeConfigEnv(), deps.runScratchDir ?? undefined)
+    shared = {
+      plane: { hostDir: dir.sharedDir, mountedAt: WORKER_SHARED_MOUNT_TARGET },
+      cleanup: dir.cleanup,
+    }
+    bump('workspace.shared_plane_prepared')
+    return shared.plane
+  }
   const assertOpen = (signal: AbortSignal = closed): void => {
     if (!signal.aborted) return
     const reason: unknown = signal.reason
@@ -134,11 +148,14 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
     const scratch = prepareStickyScratchDir(runtimeConfigEnv(), runScratchDir)
     if (runScratchDir !== undefined && !scratch.persistent)
       bump('workspace.run_scratch_unmountable')
-    const surfaceDir = deps.surfaceDir() ?? undefined
-    const mounts: SandboxReplMounts = {
-      scratchDir: scratch.scratchDir,
-      ...(surfaceDir ? { surfaceDir } : {}),
+    let plane: RunSharedPlane
+    try {
+      plane = sharedPlane()
+    } catch (err) {
+      scratch.cleanup()
+      throw err
     }
+    const mounts: SandboxReplMounts = { scratchDir: scratch.scratchDir, sharedDir: plane.hostDir }
     let lease: Promise<SeamSandboxLease> | null = null
     let released: Promise<void> | null = null
     const dropLease = async (broken: boolean): Promise<void> => {
@@ -150,6 +167,7 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
     const workspace: SwarmWorkspace = {
       scratchDir: scratch.scratchDir,
       mountedAt: WORKER_SCRATCH_MOUNT_TARGET,
+      shared: plane,
       sandbox: {
         async execBash(req) {
           if (released) throw new Error(`coding-swarm workspace ${workerId} is released.`)
@@ -200,6 +218,9 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
     async dispose() {
       controller.abort(new Error('coding-swarm seam sandbox closed.'))
       await Promise.allSettled([...open].map(w => w.release()))
+      const held = shared
+      shared = null
+      held?.cleanup()
     },
   }
 }

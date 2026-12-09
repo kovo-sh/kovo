@@ -59,8 +59,8 @@ export interface SandboxReplPoolOptions {
 export interface SandboxReplMounts {
   /** Mounted read/write at `/kovo-scratch` (`KOVO_SCRATCH`). */
   readonly scratchDir?: string
-  /** Mounted read-only at `/kovo-surface` (`KOVO_SURFACE`). */
-  readonly surfaceDir?: string
+  /** Run-shared host-written plane mounted read-only at `/kovo-shared` (`KOVO_SHARED`). */
+  readonly sharedDir?: string
 }
 
 type PoolEntry = Pick<SandboxReplLease, 'server' | 'session'>
@@ -110,7 +110,7 @@ export function createSandboxReplPool(options: SandboxReplPoolOptions): SandboxR
         runId,
         ...(reposDir ? { reposDir } : {}),
         ...(mounts?.scratchDir !== undefined ? { scratchDir: mounts.scratchDir } : {}),
-        ...(mounts?.surfaceDir !== undefined ? { surfaceDir: mounts.surfaceDir } : {}),
+        ...(mounts?.sharedDir !== undefined ? { sharedDir: mounts.sharedDir } : {}),
       }
       session = await options.backend.openSession(
         `${options.assignmentId}-repl-${slot}`,
@@ -221,10 +221,10 @@ export function createSandboxReplPool(options: SandboxReplPoolOptions): SandboxR
 export function createLocalLoopbackReplBackend(sdkDir?: string): SandboxReplBackendPort {
   const dir = sdkDir ?? resolveAppAsset('worker/kovo_verify', import.meta.url)
   return {
-    async openSession(assignmentId, _signal, { rpcMountDir, scratchDir, surfaceDir }) {
-      if (scratchDir !== undefined || surfaceDir !== undefined) {
+    async openSession(assignmentId, _signal, { rpcMountDir, scratchDir, sharedDir }) {
+      if (scratchDir !== undefined || sharedDir !== undefined) {
         throw new Error(
-          'Private /kovo-scratch and /kovo-surface mounts require the Docker worker backend.',
+          'Private /kovo-scratch and /kovo-shared mounts require the Docker worker backend.',
         )
       }
       return {

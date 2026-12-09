@@ -186,8 +186,20 @@ export interface ExploreScriptInput {
   /**
    * Host-supplied (never script-supplied) worker scratch binding: every exchange of the round is archived untruncated
    * (exact-scrubbed) under `<scratchDir>/exchanges/`, cited at `containerDir` (default `/kovo-scratch/exchanges`).
+   * `shared` is the run-shared plane (`/kovo-shared`): browser frames append to its `wire-index.jsonl` and
+   * `kovo.fetchPageBundles` archives exact-scrubbed page / bundle bodies under its `bundles/`.
    */
-  readonly archive?: { readonly scratchDir: string; readonly containerDir?: string }
+  readonly archive?: {
+    readonly scratchDir: string
+    readonly containerDir?: string
+    readonly shared: RuntimeSharedPlaneBinding
+  }
+}
+
+/** Host directory of the run-shared plane plus the path commands see it at (`/kovo-shared` when mounted). */
+export interface RuntimeSharedPlaneBinding {
+  readonly dir: string
+  readonly containerDir: string
 }
 
 export interface ExploreScriptExchange {
@@ -217,6 +229,8 @@ export interface ExploreScriptOutcome {
   readonly consoleLines: readonly string[]
   readonly notes: readonly { readonly label: string; readonly detail?: string }[]
   readonly exchanges: readonly ExploreScriptExchange[]
+  /** Same-origin XHR / fetch exchanges the round's `kovo.browser` visits captured (live browser recon). */
+  readonly browserExchanges: number
   readonly error?: ExploreScriptErrorInfo
 }
 
@@ -372,6 +386,8 @@ export type RuntimeBrowserStep =
 export interface RuntimeBrowserScratch {
   readonly dir: string
   readonly containerDir: string
+  /** Run-shared plane every captured frame's request template is appended to (`<shared>/wire-index.jsonl`). */
+  readonly shared: RuntimeSharedPlaneBinding
   readonly onCounter?: ((name: string, delta?: number) => void) | undefined
 }
 
@@ -436,7 +452,7 @@ export interface RuntimeBrowserVisitResult {
   readonly c8Attested: boolean
   /**
    * Lossless redacted wire frames of the visit (one JSONL record per frame), when a scratch dir was bound, plus the
-   * shared append-only wire index (`/kovo-scratch/shared/wire-index.jsonl`) every frame's request template joined.
+   * run-shared append-only wire index (`/kovo-shared/wire-index.jsonl`) every frame's request template joined.
    */
   readonly har?: { readonly path: string; readonly frames: number; readonly wireIndex: string }
 }

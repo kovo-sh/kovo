@@ -688,7 +688,6 @@ export function buildCodingSwarmRuntimeFromSeam(
   const personaIds = new Set(personas.prove.map(p => p.id))
   const { send, proveSend } = createSeamSend(st, personaIds, coverage.observeExchange)
   const pool = seam.swarmRuntime?.sandboxReplPool ?? null
-  const surfaceDir = (): string | null => runtime.surfaceDir ?? null
   const runScratchDir = seam.swarmRuntime?.runScratchDir ?? null
   const sandbox = pool
     ? createSeamSandbox({
@@ -696,7 +695,6 @@ export function buildCodingSwarmRuntimeFromSeam(
         runScratchDir,
         ...(seam.signal ? { runSignal: seam.signal } : {}),
         bump: st.bump,
-        surfaceDir,
       })
     : null
   const observed = coverage.observeSandbox(sandbox ? { sandbox: sandbox.port } : {})
@@ -730,7 +728,7 @@ export function buildCodingSwarmRuntimeFromSeam(
     getCoverageSummary: () => coverage.port.getSummary(),
     vault: createSeamVaultPort(st, allowedOrigins),
     browser: createSeamBrowserPort(st, personaIds, contract.browser),
-    // The live seam has no `/surface/` projector yet: `surfaceDir` stays null and nothing is mounted at /kovo-surface.
+    // The live seam has no `/surface/` projector yet: `surfaceDir` stays null.
     surface: { read: () => null },
     surfaceDir: null,
     repo: createSeamRepoPort(

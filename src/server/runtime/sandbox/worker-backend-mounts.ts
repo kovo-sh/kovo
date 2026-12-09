@@ -1,7 +1,7 @@
 /**
  * Worker container bind-mount argument builders, split from the `worker-backend.ts` host-policy facade: the
  * read-only `/repos` mount, the per-session verification RPC mount at `/kovo-rpc`, the sticky private
- * `/kovo-scratch` (RW) and `/kovo-surface` (RO) mounts, and their DooD scratch translation. Callers pass the resolved
+ * `/kovo-scratch` (RW) mount, the run-shared host-written `/kovo-shared` (RO) plane, and their DooD scratch translation. Callers pass the resolved
  * host env explicitly; the facade remains the single `process.env` root.
  */
 import { randomUUID } from 'node:crypto'
@@ -49,17 +49,20 @@ const WORKER_UID = 10001
 const scratchMounted = channel('sandbox.dood_scratch_mounted')
 /** Container path of a worker's private read/write scratch (`KOVO_SCRATCH`). */
 export const WORKER_SCRATCH_MOUNT_TARGET = '/kovo-scratch'
-const SURFACE_TARGET = '/kovo-surface'
+/** Container path of the run-shared, host-written plane (`KOVO_SHARED`): wire index + archived page bundles. */
+export const WORKER_SHARED_MOUNT_TARGET = '/kovo-shared'
+/** Directory name of the run-shared plane under the run scratch root (sibling of every `ws-*`, never nested). */
+const RUN_SHARED_DIRNAME = 'shared'
 
 export interface WorkerScratchMountOptions {
   /** Private host directory mounted read/write for one container's lifetime. */
   scratchDir?: string
-  /** Host-owned archive mounted read-only. */
-  surfaceDir?: string
+  /** Run-shared host-written plane mounted read-only at `/kovo-shared` in every workspace of the run. */
+  sharedDir?: string
 }
 
 export function hasWorkerScratchMount(options?: WorkerScratchMountOptions): boolean {
-  return options?.scratchDir !== undefined || options?.surfaceDir !== undefined
+  return options?.scratchDir !== undefined || options?.sharedDir !== undefined
 }
 
 function workerScratchConfig(env: NodeJS.ProcessEnv) {
@@ -135,6 +138,60 @@ export function prepareStickyScratchDir(env: NodeJS.ProcessEnv, runScratchDir?: 
 }
 
 /**
+ * Prepare the run-shared plane every workspace of one run mounts read-only at `/kovo-shared`: the host (explore
+ * rounds, browser WireTap) writes the shared wire index and archived page bundles here; containers only read. With a
+ * mountable `runScratchDir` it is `<runScratchDir>/shared` (a sibling of every `ws-*`, never nested inside a
+ * per-worker `/kovo-scratch`, so a workspace `rmSync` never hits a busy mount), reused across seam sandboxes of the run
+ * and retained by the orphan sweep (`persistent: true`, `cleanup()` only unregisters). Otherwise it is an ephemeral
+ * session / temp dir `cleanup()` removes. The root stays private to the worker uid / shared group (`0o750` /
+ * `0o2750`) so the read-only mount validation (`resolvePrivateWorkerDir`) accepts it.
+ */
+export function prepareRunSharedDir(env: NodeJS.ProcessEnv, runScratchDir?: string) {
+  const uid = process.getuid?.()
+  const sharedGid = resolveWorkerSharedGid(env)
+  if (uid !== 0 && uid !== WORKER_UID && sharedGid === null) {
+    throw new Error('Worker shared plane requires UID 10001 or a shared worker group.')
+  }
+  const runRoot = runScratchDir === undefined ? null : mountableRunScratchRoot(env, runScratchDir)
+  let root: string
+  if (runRoot !== null) {
+    mkdirSync(join(runRoot, RUN_SHARED_DIRNAME), { recursive: true, mode: 0o700 })
+    root = realpathSync(join(runRoot, RUN_SHARED_DIRNAME))
+    if (dirname(root) !== runRoot) throw new Error('Run shared plane resolves outside its run root.')
+  } else {
+    root = realpathSync(
+      workerScratchConfig(env)
+        ? prepareSessionScratchDir(`shared-${randomUUID()}`, undefined, env)
+        : mkdtempSync(join(tmpdir(), 'kovo-shared-')),
+    )
+  }
+  const persistent = runRoot !== null
+  const liveScratchDirs = liveStagedScratchDirRegistry()
+  const remove = () => {
+    try {
+      rmSync(root, { recursive: true, force: true })
+    } finally {
+      liveScratchDirs.delete(root)
+    }
+  }
+  const cleanup = persistent ? () => void liveScratchDirs.delete(root) : remove
+  try {
+    if (uid === 0) {
+      chownSync(root, WORKER_UID, WORKER_UID)
+      chmodSync(root, 0o750)
+    } else if (sharedGid !== null && uid !== WORKER_UID) {
+      chownSync(root, -1, sharedGid)
+      chmodSync(root, 0o2750)
+    } else chmodSync(root, 0o750)
+    liveScratchDirs.add(root)
+    return { sharedDir: root, cleanup, persistent }
+  } catch (error) {
+    if (!persistent) remove()
+    throw error
+  }
+}
+
+/**
  * Make one host-written file or directory under a worker scratch mount readable (directories: traversable) by the
  * container UID 10001, from attested runtime values only (no env): a root host hands it to `10001:10001`; any other
  * host copies the mount root's group (the shared worker group `prepareStickyScratchDir` set) and grants that group
@@ -179,7 +236,7 @@ function resolvePrivateWorkerDir(
   sharedGid: number | null,
 ): string {
   if (!isAbsolute(path) || /[\0,\r\n:]/.test(path) || path.split('/').includes('..')) {
-    throw new Error('Invalid worker scratch or surface mount path.')
+    throw new Error('Invalid worker scratch or shared mount path.')
   }
   const resolved = realpathSync(path)
   const tempRoot = tmpdir()
@@ -188,20 +245,20 @@ function resolvePrivateWorkerDir(
     (existsSync(tempRoot) && resolved === realpathSync(tempRoot)) ||
     /[\0,\r\n:]/.test(resolved)
   ) {
-    throw new Error('Worker scratch and surface mounts require a private subdirectory.')
+    throw new Error('Worker scratch and shared mounts require a private subdirectory.')
   }
   const stat = statSync(resolved)
-  if (!stat.isDirectory()) throw new Error('Worker scratch and surface mounts require a directory.')
+  if (!stat.isDirectory()) throw new Error('Worker scratch and shared mounts require a directory.')
   const { uid, gid, mode } = stat
   const workerGroup = gid === WORKER_UID || gid === sharedGid
   const access = uid === WORKER_UID ? (mode >> 6) & 0o7 : workerGroup ? (mode >> 3) & 0o7 : 0
   const required = readonly ? 0o5 : 0o7
   if ((mode & 0o7) !== 0 || (!readonly && ![0o700, 0o770].includes(mode & 0o777))) {
-    throw new Error('Worker scratch and surface mount directories must have private permissions.')
+    throw new Error('Worker scratch and shared mount directories must have private permissions.')
   }
   if ((access & required) !== required) {
     throw new Error(
-      'Worker scratch or surface mount permissions do not grant UID 10001 the required access.',
+      'Worker scratch or shared mount permissions do not grant UID 10001 the required access.',
     )
   }
   return resolved
@@ -229,13 +286,13 @@ export function resolveScratchMountArgs(
 ): string[] {
   if (!options || !hasWorkerScratchMount(options)) return []
   const dood = workerScratchConfig(env)
-  const { scratchDir, surfaceDir } = options
+  const { scratchDir, sharedDir } = options
   const scratch =
     scratchDir === undefined ? undefined : resolvePrivateWorkerDir(scratchDir, false, sharedGid)
-  const surface =
-    surfaceDir === undefined ? undefined : resolvePrivateWorkerDir(surfaceDir, true, sharedGid)
-  if (scratch && surface && (isWithinDir(scratch, surface) || isWithinDir(surface, scratch))) {
-    throw new Error('Worker scratch and read-only surface mount directories must not overlap.')
+  const shared =
+    sharedDir === undefined ? undefined : resolvePrivateWorkerDir(sharedDir, true, sharedGid)
+  if (scratch && shared && (isWithinDir(scratch, shared) || isWithinDir(shared, scratch))) {
+    throw new Error('Worker scratch and read-only shared mount directories must not overlap.')
   }
   const args = [
     ...(scratch
@@ -245,11 +302,11 @@ export function resolveScratchMountArgs(
           `KOVO_SCRATCH=${WORKER_SCRATCH_MOUNT_TARGET}`,
         ]
       : []),
-    ...(surface
+    ...(shared
       ? [
-          ...privateMountArgs(surface, SURFACE_TARGET, true, env),
+          ...privateMountArgs(shared, WORKER_SHARED_MOUNT_TARGET, true, env),
           '--env',
-          `KOVO_SURFACE=${SURFACE_TARGET}`,
+          `KOVO_SHARED=${WORKER_SHARED_MOUNT_TARGET}`,
         ]
       : []),
   ]
