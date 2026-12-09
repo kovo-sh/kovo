@@ -15,6 +15,7 @@ import {
   buildPlaywrightChromiumLaunchOptions,
   launchPlaywrightChromium,
 } from '../../src/server/boundary/browser/launch.ts'
+import { assertLayoutGates } from './_gates.ts'
 
 describe('host headless Chromium loopback boot', () => {
   test('sandboxed headless Chromium loads a 127.0.0.1 page (< 3s) when the Playwright browser is installed', async t => {
@@ -36,6 +37,7 @@ describe('host headless Chromium loopback boot', () => {
       })
       assert.equal(await page.textContent('#c'), 'loopback-canary')
       assert.ok(Date.now() - started < 3_000, `chromium boot + load took ${Date.now() - started}ms`)
+      await assertLayoutGates(page, { label: 'host chromium loopback canary' })
     } finally {
       await browser?.close()
       await new Promise(r => server.close(r))
