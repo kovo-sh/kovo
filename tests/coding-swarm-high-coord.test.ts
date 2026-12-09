@@ -23,6 +23,7 @@ import type {
   RuntimeWireTemplate,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import '../src/server/experiments/coding-swarm-high-coord/index.ts'
+import { ROUTE_TRIAGE_SYSTEM_PROMPT } from '../src/server/core/coverage/llm-route-triage.ts'
 import {
   EscalationBoard,
   LeadPlanner,
@@ -1063,6 +1064,49 @@ describe('coding-swarm-high-coord engine', () => {
         'coordinator KV prefix preserved',
       )
     }
+  })
+
+  it('one model route triage call ranks families before projection; a failed call keeps structural order', async () => {
+    const run = async (triage: () => Promise<RuntimeLlmResponse>) => {
+      const { port, captured } = routedLlm({
+        coordinator: async () => reply([tc('emit_plan', { leads: [] })]),
+        worker: async () => reply([tc('finish', { note: 'no differential observed' })]),
+      })
+      let triageCalls = 0
+      const routed: RuntimeLlmPort = {
+        ...port,
+        async complete(req) {
+          if (req.messages[0]?.content !== ROUTE_TRIAGE_SYSTEM_PROMPT) return port.complete(req)
+          triageCalls += 1
+          assert.equal(req.tools, undefined, 'triage is tool-less')
+          assert.ok(
+            captured.every(c => c.req.reasoningEffort !== 'medium'),
+            'triage precedes every worker',
+          )
+          return triage()
+        },
+      }
+      const { rt, counters } = fakeRuntime({ llm: routed, templates: VAULT_TEMPLATES })
+      await codingSwarmHighCoordEngine.run(rt, { target: TARGET, budgetUsd: 5 })
+      assert.equal(triageCalls, 1)
+      return { counters, ops: workerOps(captured) }
+    }
+    const ranked = await run(async () =>
+      reply([], 100, JSON.stringify({ rankedFamilies: ['/api/health', '/api/docs'] })),
+    )
+    const c = (name: string) => ranked.counters[`coding_swarm_high_coord.route_triage.${name}`]
+    assert.equal(c('applied'), 1)
+    assert.equal(c('families_ranked'), 2)
+    assert.equal(c('families_total'), 2)
+    // The model rank overrides the structural order (object-scoped docs ahead of the bare health read).
+    assert.deepEqual(ranked.ops, ['GET /api/health', 'GET /api/docs/{id}'])
+
+    const failed = await run(async () => {
+      throw new Error('upstream unavailable')
+    })
+    assert.equal(failed.counters['coding_swarm_high_coord.route_triage.fallback.llm_error'], 1)
+    assert.equal(failed.counters['coding_swarm_high_coord.route_triage.applied'], undefined)
+    assert.deepEqual(failed.ops, ['GET /api/docs/{id}', 'GET /api/health'])
   })
 
   it('keeps streaming fresh live batches until the USD budget stops the run', async () => {

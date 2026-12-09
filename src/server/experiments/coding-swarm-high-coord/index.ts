@@ -43,7 +43,13 @@ import {
 import { callLlm, runEscalationSwarm, stopReason, syncTranscript } from './escalation-swarm.ts'
 import type { SwarmContext } from './escalation-swarm.ts'
 import { EscalationBoard, LeadPlanner } from './lead-planner.ts'
-import { prioritizeSurface } from './surface-priority.ts'
+import { leadFamilyOf, prioritizeSurface, takeFamilyDiverse } from './surface-priority.ts'
+import {
+  buildCompactRouteCatalog,
+  createRouteTriageCallerFromSwarmLlm,
+  describeRouteTriage,
+  rankRouteFamiliesWithLlm,
+} from '../../core/coverage/llm-route-triage.ts'
 import type { HighCoordRuntime } from './lead-planner.ts'
 
 const CODING_SWARM_HIGH_COORD_ID = 'coding-swarm-high-coord'
@@ -143,6 +149,41 @@ const openLeadCount = (board: EscalationBoard): number =>
   [...board.leads.values()].filter(l => l.status === 'open').length
 
 /**
+ * One tool-less model call (shared `llm-route-triage.ts`) ranks the discovered route families BEFORE any lead is
+ * projected or planned; the ranking lands on the board (planner digest order + worker claim priority). Fail-soft but
+ * never silent: a skip / fallback keeps the structural order and is reported as `route_triage.*` counters + a fact.
+ */
+async function triageRouteFamilies(
+  ctx: SwarmContext,
+  discovered: readonly RuntimeWireTemplate[],
+): Promise<void> {
+  const { rt, board } = ctx
+  const counter = (name: string, delta?: number): void =>
+    rt.telemetry.recordCounter(`coding_swarm_high_coord.route_triage.${name}`, delta)
+  if (!rt.llm) throw new Error('coding-swarm-high-coord: route triage attempted without rt.llm')
+  if (budgetStop(ctx) !== null) {
+    counter('skipped.budget')
+    return
+  }
+  const result = await rankRouteFamiliesWithLlm({
+    catalog: buildCompactRouteCatalog(discovered),
+    callLlm: createRouteTriageCallerFromSwarmLlm(rt.llm),
+  })
+  counter('families_total', result.totalFamilies)
+  counter('duration_ms', result.durationMs)
+  if (result.skippedReason !== undefined) counter(`skipped.${result.skippedReason}`)
+  if (result.fallbackReason !== undefined) counter(`fallback.${result.fallbackReason}`)
+  if (result.unknownFamilies > 0) counter('unknown_families', result.unknownFamilies)
+  if (result.ok && result.familyPriorityRanks.size > 0) {
+    board.familyPriorityRanks = result.familyPriorityRanks
+    counter('applied')
+    counter('families_ranked', result.rankedCount)
+  }
+  // Full ranked order (top families first) or the structured skip / fallback reason; family strings only.
+  board.postFact(describeRouteTriage(result))
+}
+
+/**
  * Concurrent execution + planning. Each iteration tops the open queue up to the pool's worker concurrency with
  * host-projected leads (coordinator batches already queued go first), runs one worker wave, and when nothing is
  * open parks until the background planning pass posts its next live batch or ends. A drained queue after a finished
@@ -150,9 +191,10 @@ const openLeadCount = (board: EscalationBoard): number =>
  */
 async function dispatchWaves(ctx: SwarmContext, planner: LeadPlanner): Promise<EngineStopReason> {
   const { rt, board } = ctx
-  // Static build assets dropped; API namespaces / resource families interleaved, high-signal tiers first.
   const discovered = surfaceTemplates(rt)
-  const pending = prioritizeSurface(discovered)
+  await triageRouteFamilies(ctx, discovered)
+  // Static build assets dropped; model-ranked families first (structural tier / interleave order breaks ties).
+  const pending = prioritizeSurface(discovered, board.familyPriorityRanks)
   rt.telemetry.recordCounter(
     'coding_swarm_high_coord.static_assets_filtered',
     discovered.length - pending.length,
@@ -164,9 +206,15 @@ async function dispatchWaves(ctx: SwarmContext, planner: LeadPlanner): Promise<E
     mountedRepos: rt.repo ? 1 : 0,
   })
   const project = (): void => {
+    // Anti-pileup: one wave prefers families no open lead targets yet, even under a rank-major queue.
+    const busy = new Set(
+      [...board.leads.values()]
+        .filter(l => l.status === 'open')
+        .map(l => leadFamilyOf(l.pathTemplate)),
+    )
     let open = openLeadCount(board)
     while (open < concurrency && pending.length > 0) {
-      const t = pending.shift()!
+      const t = takeFamilyDiverse(pending, busy)!
       if (board.isOperationCovered(t.method, t.pathTemplate, t.opId)) continue
       const opId = t.opId ? { opId: t.opId } : {}
       board.addLead({
@@ -177,6 +225,7 @@ async function dispatchWaves(ctx: SwarmContext, planner: LeadPlanner): Promise<E
         brief: projectedBrief(t),
       })
       rt.telemetry.recordCounter('coding_swarm_high_coord.projected_leads')
+      busy.add(leadFamilyOf(t.pathTemplate))
       open += 1
     }
   }

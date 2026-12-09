@@ -42,6 +42,7 @@ import {
 import type { HighCoordRepoPort } from './coordinator-tools.ts'
 import { buildSystemPrompt, PLAN_NUDGE_TURN, PLAN_RESUME_TURN, planAck } from './planner-prompts.ts'
 import { prioritizeSurface, tailPriorityOrder } from './surface-priority.ts'
+import type { FamilyPriorityRanks } from '../../core/coverage/obligation-priority.ts'
 
 export type LeadStatus = 'open' | 'stuck' | 'confirmed' | 'abandoned'
 
@@ -113,6 +114,8 @@ export class EscalationBoard {
   readonly leads = new Map<string, VerificationLead>()
   readonly confirmed: ConfirmedVerdict[] = []
   escalations = 0
+  /** Run's model route-family ranking (`0` = highest; empty = structural order): planner digest + worker claims. */
+  familyPriorityRanks: FamilyPriorityRanks = new Map()
   private seq = 0
   /** Every scored kernel receipt id (floor + workers): each receipt scores at most once run-wide. */
   private readonly seenReceiptIds = new Set<string>()
@@ -269,6 +272,7 @@ export class EscalationBoard {
   }
 
   dispose(): void {
+    this.familyPriorityRanks = new Map()
     this.facts.length = 0
     this.leads.clear()
     this.confirmed.length = 0
@@ -384,7 +388,7 @@ export class LeadPlanner {
    * until an `emit_plan` adds no new lead. Resolves with the number of leads the whole pass posted.
    */
   decompose(templates: readonly RuntimeWireTemplate[]): Promise<number> {
-    this.templates = prioritizeSurface(templates)
+    this.templates = prioritizeSurface(templates, this.board.familyPriorityRanks)
     return this.planLoop('decomposition', async () => {
       this.messages.push({ role: 'user', content: this.openingTurn('decomposition') })
     })

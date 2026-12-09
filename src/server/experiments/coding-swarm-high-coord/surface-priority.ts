@@ -13,9 +13,17 @@
  *     each tier, interleaves round-robin across namespaces (leading segments through the first version segment, or
  *     the first segment) and, inside each namespace, across resource families;
  *   - lets workers claim leads on resource families no other active worker session is probing yet.
+ * When the run's one-call model route triage (`core/coverage/llm-route-triage.ts`) produced a family ranking
+ * (`FamilyPriorityRanks`, keyed by the shared `extractRouteFamily`), that rank is the primary order: the structural
+ * tier / interleave order above only breaks ties (and is the whole order under `--no-llm` or a triage fallback).
+ * Static-asset filtering and the anti-pileup family spread (`takeFamilyDiverse`, `FamilyAwareLeadQueue`) still apply.
  * Pure ordering and filtering: no route is truncated here, and no numeric ceiling is introduced.
  */
 import { hasStaticAssetExtension } from '../../core/discovery/harvest-route-class.ts'
+import {
+  extractRouteFamily,
+  type FamilyPriorityRanks,
+} from '../../core/coverage/obligation-priority.ts'
 import type { RuntimeWireTemplate } from '../../core/ports/kovo-scan-runtime.ts'
 import type { EscalationBoard, VerificationLead } from './lead-planner.ts'
 
@@ -94,11 +102,32 @@ function interleave<T>(byNamespace: Map<string, Map<string, T[]>>): T[] {
   return out
 }
 
+const NO_RANKS: FamilyPriorityRanks = new Map()
+
+/** Model rank of a route's family (`0` = highest); families the triage did not see sort after every ranked one. */
+function familyRank(ranks: FamilyPriorityRanks, pathTemplate: string): number {
+  return ranks.get(extractRouteFamily(pathTemplate)) ?? ranks.size
+}
+
 /**
  * Drop frontend build assets, then order every remaining route by signal tier, interleaving each tier round-robin
- * across API namespaces and resource families (host order kept inside a family). Every non-asset route survives.
+ * across API namespaces and resource families (host order kept inside a family). With a non-empty model family
+ * ranking, routes are ordered by family rank ascending and that structural order only breaks ties. Every non-asset
+ * route survives.
  */
-export function prioritizeSurface<T extends RuntimeWireTemplate>(templates: readonly T[]): T[] {
+export function prioritizeSurface<T extends RuntimeWireTemplate>(
+  templates: readonly T[],
+  familyPriorityRanks: FamilyPriorityRanks = NO_RANKS,
+): T[] {
+  const structural = structuralOrder(templates)
+  if (familyPriorityRanks.size === 0) return structural
+  return structural
+    .map((t, i) => ({ t, i, rank: familyRank(familyPriorityRanks, t.pathTemplate) }))
+    .sort((a, b) => a.rank - b.rank || a.i - b.i)
+    .map(e => e.t)
+}
+
+function structuralOrder<T extends RuntimeWireTemplate>(templates: readonly T[]): T[] {
   const tiers = Array.from({ length: SIGNAL_TIERS }, () => new Map<string, Map<string, T[]>>())
   for (const t of templates) {
     if (hasStaticAssetExtension(t.pathTemplate)) continue
@@ -121,22 +150,41 @@ export function tailPriorityOrder<T>(prioritized: readonly T[]): T[] {
   return [...prioritized].reverse()
 }
 
-const familyOf = (pathTemplate: string): string => {
+/** Anti-pileup resource family of a route (namespace + static resource head). */
+export const leadFamilyOf = (pathTemplate: string): string => {
   const key = surfaceKey(pathTemplate)
   return `${key.namespace} ${key.family}`
 }
 
 /**
- * Run-scoped worker lead queue: a claim prefers the earliest open lead whose resource family no active worker
- * session is probing (then the least-loaded family), so concurrent workers spread across families instead of
- * piling onto one block. Active counts live only while a session runs (`run`), so the map drains with the pool.
+ * Remove and return the earliest queued route whose anti-pileup family is not in `busyFamilies` (falling back to the
+ * earliest route when every family is busy), so a rank-ordered queue still spreads one wave across families.
+ */
+export function takeFamilyDiverse<T extends RuntimeWireTemplate>(
+  queue: T[],
+  busyFamilies: ReadonlySet<string>,
+): T | undefined {
+  const idx = queue.findIndex(t => !busyFamilies.has(leadFamilyOf(t.pathTemplate)))
+  return queue.splice(Math.max(idx, 0), 1)[0]
+}
+
+/**
+ * Run-scoped worker lead queue: a claim prefers an open lead whose resource family no active worker session is
+ * probing (then the least-loaded family), so concurrent workers spread across families instead of piling onto one
+ * block; among equally loaded leads the model family rank (the board's triage ranking by default) wins, then queue
+ * order. Active counts live only while a session runs (`run`), so the map drains with the pool.
  */
 export class FamilyAwareLeadQueue {
   private readonly leads: VerificationLead[]
   private readonly active = new Map<string, number>()
+  private readonly ranks: FamilyPriorityRanks
 
-  constructor(board: EscalationBoard) {
+  constructor(
+    board: EscalationBoard,
+    familyPriorityRanks: FamilyPriorityRanks = board.familyPriorityRanks,
+  ) {
     this.leads = [...board.leads.values()].filter(l => l.status === 'open')
+    this.ranks = familyPriorityRanks
   }
 
   push(lead: VerificationLead): void {
@@ -146,16 +194,20 @@ export class FamilyAwareLeadQueue {
   claim(): VerificationLead | undefined {
     let best = -1
     let bestLoad = Infinity
-    for (let i = 0; i < this.leads.length && bestLoad > 0; i += 1) {
-      const load = this.active.get(familyOf(this.leads[i]!.pathTemplate)) ?? 0
-      if (load < bestLoad) [best, bestLoad] = [i, load]
+    let bestRank = Infinity
+    for (let i = 0; i < this.leads.length; i += 1) {
+      const path = this.leads[i]!.pathTemplate
+      const load = this.active.get(leadFamilyOf(path)) ?? 0
+      if (load > bestLoad) continue
+      const rank = this.ranks.size > 0 ? familyRank(this.ranks, path) : 0
+      if (load < bestLoad || rank < bestRank) [best, bestLoad, bestRank] = [i, load, rank]
     }
     return best < 0 ? undefined : this.leads.splice(best, 1)[0]
   }
 
   /** Count `lead`'s family as active while `session` runs (claim + run happen without an await in between). */
   async run<T>(lead: VerificationLead, session: () => Promise<T>): Promise<T> {
-    const family = familyOf(lead.pathTemplate)
+    const family = leadFamilyOf(lead.pathTemplate)
     this.active.set(family, (this.active.get(family) ?? 0) + 1)
     try {
       return await session()

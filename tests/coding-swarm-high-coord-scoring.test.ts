@@ -22,7 +22,9 @@ import type { HighCoordRuntime } from '../src/server/experiments/coding-swarm-hi
 import { hasStaticAssetExtension } from '../src/server/core/discovery/harvest-route-class.ts'
 import {
   FamilyAwareLeadQueue,
+  leadFamilyOf,
   prioritizeSurface,
+  takeFamilyDiverse,
 } from '../src/server/experiments/coding-swarm-high-coord/surface-priority.ts'
 
 const TARGET = 'http://127.0.0.1:9/'
@@ -407,5 +409,100 @@ describe('coding-swarm-high-coord surface prioritization', () => {
     await running
     assert.equal(queue.claim()?.pathTemplate, '/api/v2/a/{id}/x')
     assert.equal(queue.claim(), undefined)
+  })
+})
+
+describe('coding-swarm-high-coord model route-family triage ordering', () => {
+  const opsOf = (ts: readonly { method: string; pathTemplate: string }[]): string[] =>
+    ts.map(t => `${t.method} ${t.pathTemplate}`)
+  const SURFACE = [
+    { method: 'GET', pathTemplate: '/dashboard' },
+    { method: 'GET', pathTemplate: '/_next/static/chunks/app-1a2b.js' },
+    { method: 'GET', pathTemplate: '/rest/things' },
+    { method: 'GET', pathTemplate: '/svc/v3/things/{id}' },
+    { method: 'POST', pathTemplate: '/zz/orders' },
+    { method: 'GET', pathTemplate: '/zz/orders/{id}' },
+  ]
+
+  it('orders model-ranked families first (ahead of structural tiers) and still drops static assets', () => {
+    // Rank keys are the shared `extractRouteFamily` strings the triage catalog uses.
+    const ranks = new Map([
+      ['/dashboard', 0],
+      ['/zz/orders', 1],
+      ['/_next/static/chunks/app-1a2b.js', 2],
+    ])
+    assert.deepEqual(opsOf(prioritizeSurface(SURFACE, ranks)), [
+      'GET /dashboard',
+      // Same family, same rank: the structural order (object-scoped / mutating tier) breaks the tie.
+      'POST /zz/orders',
+      'GET /zz/orders/{id}',
+      // Families the triage did not rank follow every ranked one, in structural order.
+      'GET /svc/v3/things/{id}',
+      'GET /rest/things',
+    ])
+  })
+
+  it('falls back to the structural order when the ranking is empty (`--no-llm` / triage fallback)', () => {
+    assert.deepEqual(prioritizeSurface(SURFACE, new Map()), prioritizeSurface(SURFACE))
+    assert.equal(opsOf(prioritizeSurface(SURFACE))[0], 'GET /svc/v3/things/{id}')
+  })
+
+  it('projection spreads one wave across families even under a rank-major queue', () => {
+    const queue = prioritizeSurface(
+      [
+        { method: 'GET', pathTemplate: '/api/v1/a/{id}' },
+        { method: 'DELETE', pathTemplate: '/api/v1/a/{id}' },
+        { method: 'GET', pathTemplate: '/api/v1/b/{id}' },
+      ],
+      new Map([
+        ['/api/v1/a', 0],
+        ['/api/v1/b', 1],
+      ]),
+    )
+    const busy = new Set<string>()
+    const wave = [takeFamilyDiverse(queue, busy)!]
+    busy.add(leadFamilyOf(wave[0]!.pathTemplate))
+    wave.push(takeFamilyDiverse(queue, busy)!)
+    assert.deepEqual(
+      wave.map(t => t.pathTemplate),
+      ['/api/v1/a/{id}', '/api/v1/b/{id}'],
+      'the second slot goes to the idle family, not the top family again',
+    )
+    busy.add(leadFamilyOf(wave[1]!.pathTemplate))
+    assert.equal(takeFamilyDiverse(queue, busy)?.method, 'DELETE', 'all busy: earliest route')
+    assert.equal(takeFamilyDiverse(queue, busy), undefined)
+  })
+
+  it('worker claims take the best-ranked idle family, never piling onto a busy ranked family', async () => {
+    const h = harness(scriptedPort([]))
+    for (const p of ['/api/v1/c/{id}', '/api/v1/a/{id}', '/api/v1/a', '/api/v1/b/{id}']) h.lead(p)
+    h.board.familyPriorityRanks = new Map([
+      ['/api/v1/a', 0],
+      ['/api/v1/b', 1],
+    ])
+    // Default ranks come from the board (the engine installs the triage result there before any wave).
+    const queue = new FamilyAwareLeadQueue(h.board)
+    const first = queue.claim()!
+    assert.equal(first.pathTemplate, '/api/v1/a/{id}', 'rank 0 beats host order')
+    let release!: () => void
+    const running = queue.run(first, () => new Promise<void>(r => void (release = r)))
+    assert.equal(
+      queue.claim()?.pathTemplate,
+      '/api/v1/b/{id}',
+      'idle rank-1 family beats busy rank 0',
+    )
+    assert.equal(queue.claim()?.pathTemplate, '/api/v1/c/{id}', 'idle unranked family beats busy')
+    release()
+    await running
+    assert.equal(queue.claim()?.pathTemplate, '/api/v1/a')
+    h.board.dispose()
+    assert.equal(h.board.familyPriorityRanks.size, 0, 'run-scoped ranking is dropped on dispose')
+  })
+
+  it('an empty ranking keeps the host-order claim fallback', () => {
+    const h = harness(scriptedPort([]))
+    for (const p of ['/api/v1/c/{id}', '/api/v1/a/{id}']) h.lead(p)
+    const queue = new FamilyAwareLeadQueue(h.board, new Map())
+    assert.equal(queue.claim()?.pathTemplate, '/api/v1/c/{id}')
   })
 })
