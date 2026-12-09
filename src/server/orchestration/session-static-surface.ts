@@ -3,7 +3,7 @@
  * (`agentic` and `--no-llm` see the identical surface; `tests/mode-parity-run-session.test.ts`).
  *
  *   1. deployed workspace scope (`resolveWorkspaceRootScope` over the mounted repo(s), fails open);
- *   2. unified route + guard IR, walked once inside the deployed scope;
+ *   2. declared-spec route IR (the repo's OpenAPI / Swagger documents), walked once inside the deployed scope;
  *   3. Next.js Server Actions: live Phase-0 action ids paired with their AST `'use server'` exports, plus the
  *      source-only exports no live id paired with;
  *   4. policy model (walked ONCE inside the deployed scope and reused by `verify_finding` premise resolution) + ORM
@@ -61,7 +61,8 @@ import {
   compileSinkHypotheses,
   type CompiledSinkHypothesis,
 } from '../discovery/audit/sink-hypothesis-compiler.ts'
-import { extractRouteGuardIR, type RouteGuardIRRecord } from '../discovery/route-ir/index.ts'
+import { extractDeclaredRouteIR } from '../discovery/route-ir/declared-spec-routes.ts'
+import type { RouteGuardIRRecord } from '../discovery/route-ir/types.ts'
 import { resolveWorkspaceRootScope, type WorkspaceRootScope } from '../discovery/workspace-scope.ts'
 import { pairStaticServerActions } from '../engine/app-knowledge-static-ops.ts'
 import type { CamAdvisoryLead } from '../engine/code-auditor-missions.ts'
@@ -209,7 +210,10 @@ export function buildSessionStaticSurface(
 
   const routeIrStage = degradeTo(
     attempt('session.route_ir', () =>
-      extractRouteGuardIR({ root: repoDir, signal: graph.signal, allowedRelRoots }),
+      extractDeclaredRouteIR({
+        source: { kind: 'root', root: repoDir, allowedRelRoots },
+        signal: graph.signal,
+      }),
     ),
     null,
   )
@@ -334,7 +338,6 @@ export function buildSessionStaticSurface(
         reachFanoutTruncated: sinkReport.reachFanoutTruncated,
         goHelperHopTruncated: sinkReport.goHelperHopTruncated,
         sliceHeadersTruncated: sinkReport.sliceHeadersTruncated,
-        guardLabelClips: routeIrStage.value?.diagnostics.guardLabelClips ?? 0,
         scoped: allowedRelRoots !== null,
       },
     )

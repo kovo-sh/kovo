@@ -5,7 +5,7 @@
 import ts from 'typescript'
 import * as rsb from '../../run-safety-budgets.ts'
 import { isSecretWorkspacePath } from '../../static-workspace-snapshot.ts'
-import { isPassthroughMiddlewareFn } from '../route-ir/ts-extractors.ts'
+import { isPassthroughMiddlewareFn } from './middleware-passthrough.ts'
 import type { RouteGuardIRRecord } from '../route-ir/types.ts'
 import { anchorRouteIrEntryFiles, repoRelSourcePath } from '../route-ir/walker.ts'
 import * as dao from './data-access-obligations.ts'

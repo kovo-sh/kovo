@@ -1,0 +1,126 @@
+/**
+ * Declared-spec route IR (C42-W2-03): the repo's own OpenAPI / Swagger documents projected onto `RouteGuardIRRecord`s.
+ *
+ * Framework-agnostic by construction — no route-registration grammar, decorator, or router vocabulary: the walker's
+ * bounded `declared_spec` file set (JSON / YAML, gitignore-aware, symlinks never followed), a structural document test
+ * (`openapi` / `swagger` version + `paths` object), and the shared catalog primitives for `$ref`, parameter, request-body
+ * key, and security-requirement reads. Every `paths` operation becomes one `proven` HTTP record anchored at its
+ * declaring spec line; guard chains are the declared security scheme names as written.
+ */
+import { declaredSpecDocumentOperations, isOpenApiDocument } from '../graph/world-graph-openapi.ts'
+import { parseJsonOrYaml } from '../providers/phase0/surface-parsers.ts'
+import type {
+  RouteGuardIRRecord,
+  RouteIRParamSlot,
+  RouteIRResult,
+  RouteIRSourceFile,
+  RouteIRTruncation,
+} from './types.ts'
+import { DEFAULT_ROUTE_IR_BUDGET, selectRouteIRFiles, walkRouteIRFiles } from './walker.ts'
+
+const PROVEN_CONFIDENCE = 0.9
+/** Version marker of an OpenAPI 3.x / Swagger 2.0 document (JSON or YAML key followed by a version literal). */
+const SPEC_VERSION_MARKER_RE = /(?:^|[{,\s])["']?(?:openapi|swagger)["']?\s*:\s*["']?\d/m
+
+/** Where the declared documents come from: a repo root walk (deployed-root scoped) or an in-memory source set. */
+export type DeclaredSpecSource =
+  | { readonly kind: 'root'; readonly root: string; readonly allowedRelRoots: readonly string[] | null }
+  | { readonly kind: 'files'; readonly files: Iterable<RouteIRSourceFile> | ReadonlyMap<string, string> }
+
+export interface ExtractDeclaredRouteIROptions {
+  readonly source: DeclaredSpecSource
+  readonly signal: AbortSignal | null
+}
+
+/** `/users/{id}` -> `/users/:id` (query / fragment suffixes of multiplexed keys are dropped). */
+const routeTemplateOf = (rawPath: string): string =>
+  (rawPath.split(/[?#]/)[0] ?? rawPath).replace(/\{([^}/]+)\}/g, ':$1')
+
+/** 1-based line of the first quoted or bare `rawPath:` key in `content` (1 when the key is not found verbatim). */
+function keyLine(content: string, rawPath: string): number {
+  const at = [`"${rawPath}"`, `'${rawPath}'`, `${rawPath}:`].map(k => content.indexOf(k)).find(i => i >= 0)
+  if (at === undefined) return 1
+  let line = 1
+  for (let i = content.indexOf('\n'); i >= 0 && i < at; i = content.indexOf('\n', i + 1)) line++
+  return line
+}
+
+function slotsOf(
+  path: string,
+  params: readonly { readonly name: string; readonly location: string }[],
+  bodyKeys: readonly string[],
+): RouteIRParamSlot[] {
+  const slots = new Map<string, RouteIRParamSlot>()
+  const add = (s: RouteIRParamSlot): void => void slots.set(`${s.location}:${s.name}`, s)
+  for (const seg of path.split('/')) if (seg.startsWith(':') && seg.length > 1) add({ name: seg.slice(1), location: 'path' })
+  for (const p of params) if (p.location === 'path' || p.location === 'query') add({ name: p.name, location: p.location })
+  for (const k of bodyKeys) add({ name: k, location: 'body' })
+  return [...slots.values()]
+}
+
+function inputFiles(source: DeclaredSpecSource, signal: AbortSignal | null) {
+  switch (source.kind) {
+    case 'root':
+      return walkRouteIRFiles(
+        source.root,
+        'declared_spec',
+        DEFAULT_ROUTE_IR_BUDGET,
+        signal ?? undefined,
+        source.allowedRelRoots,
+      )
+    case 'files':
+      return selectRouteIRFiles(source.files, 'declared_spec', DEFAULT_ROUTE_IR_BUDGET)
+    default: {
+      const never: never = source
+      throw new Error(`declared spec routes: unknown source ${String(never)}`)
+    }
+  }
+}
+
+/** Project every repo-declared OpenAPI / Swagger operation onto the route IR (bounded, deterministic, total). */
+export function extractDeclaredRouteIR(options: ExtractDeclaredRouteIROptions): RouteIRResult {
+  const { signal } = options
+  const input = inputFiles(options.source, signal)
+  const maxRecords = DEFAULT_ROUTE_IR_BUDGET.maxRecords
+  const byKey = new Map<string, RouteGuardIRRecord>()
+  let dropped = 0
+  let parseFailures = 0
+  for (const file of input.files) {
+    if (signal?.aborted) throw signal.reason ?? new DOMException('declared spec routes aborted', 'AbortError')
+    if (!SPEC_VERSION_MARKER_RE.test(file.content)) continue
+    const doc = parseJsonOrYaml(file.content)
+    if (!isOpenApiDocument(doc)) {
+      parseFailures++
+      continue
+    }
+    for (const op of declaredSpecDocumentOperations(doc)) {
+      const pathTemplate = routeTemplateOf(op.rawPath)
+      const opKey = `http:${op.method} ${pathTemplate}`
+      const line = keyLine(file.content, op.rawPath)
+      const key = `${opKey}@${file.path}:${line}`
+      if (byKey.has(key)) continue
+      if (byKey.size >= maxRecords) {
+        dropped++
+        continue
+      }
+      byKey.set(key, {
+        opKey,
+        protocol: 'http',
+        framework: 'openapi',
+        method: op.method,
+        pathTemplate,
+        sourceFile: file.path,
+        line,
+        mountChain: [],
+        guardChain: op.securitySchemes,
+        paramSlots: slotsOf(pathTemplate, op.params, op.bodyKeys),
+        provenance: 'proven',
+        confidence: PROVEN_CONFIDENCE,
+      })
+    }
+  }
+  const truncated: RouteIRTruncation[] = [...input.truncated]
+  if (dropped > 0) truncated.push({ budget: 'maxRecords', limit: maxRecords, dropped })
+  const records = [...byKey.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).map(([, r]) => r)
+  return { records, filesScanned: input.files.length, truncated, diagnostics: { parseFailures } }
+}

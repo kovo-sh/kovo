@@ -9,7 +9,7 @@
  *   git-priority-hints.json (repo is a git checkout) release-diff focus (`sinceRef..HEAD`) + unedited variant siblings of
  *                       past fix commits (`buildGitPrioritySurface`); skipped when the repo has no `.git`;
  *   ghsa-variant-leads.json (leads file configured) validated, secret-free copy of pre-computed advisory variant leads;
- *   route-ir.json       (accelerated + repo) Layer 1: unified route + guard IR; its declaring files boost the git
+ *   route-ir.json       (accelerated + repo) Layer 1: declared-spec (OpenAPI) route IR; its spec files boost the git
  *                       release-diff ranking (`routeFiles`);
  *   sink-hypotheses.json (accelerated + repo) Layer 1: route-bound sink hypotheses over that IR (locations only, never
  *                       code slices);
@@ -46,7 +46,7 @@ import {
   repoWalkPriority,
 } from '../discovery/audit/data-access-obligations.ts'
 import { compileSinkHypotheses } from '../discovery/audit/sink-hypothesis-compiler.ts'
-import { extractRouteGuardIR } from '../discovery/route-ir/index.ts'
+import { extractDeclaredRouteIR } from '../discovery/route-ir/declared-spec-routes.ts'
 import { redact, redactJsonValue, type NamedSecret } from '../redact.ts'
 import { resolveDataAccessObligationScanBudgets } from '../run-safety-budgets.ts'
 
@@ -325,7 +325,7 @@ function projectStaticLayers(
     const code = (err as NodeJS.ErrnoException).code ?? 'error'
     throw new Error(`coding surface: repository root is not readable (${code})`, { cause: err })
   }
-  const ir = extractRouteGuardIR({ root: repoDir })
+  const ir = extractDeclaredRouteIR({ source: { kind: 'root', root: repoDir, allowedRelRoots: null }, signal: null })
   const routeFiles = new Set(ir.records.map(r => r.sourceFile))
   write('route-ir.json', {
     schema: SURFACE_SCHEMA,

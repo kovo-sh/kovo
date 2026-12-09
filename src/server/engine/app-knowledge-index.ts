@@ -25,7 +25,7 @@ import {
   type MissingRoleGuardLead,
 } from '../discovery/audit/policy-model-extractor.ts'
 import type { CompiledSinkHypothesis } from '../discovery/audit/sink-hypothesis-compiler.ts'
-import type { RouteGuardIRRecord } from '../discovery/route-ir/index.ts'
+import type { RouteGuardIRRecord } from '../discovery/route-ir/types.ts'
 import { decodeProtocolRequest } from '../protocol/operation-ir.ts'
 import { type TurnOneBriefingStats } from './app-knowledge-briefing.ts'
 import { type SourceOnlyActionDraft } from './app-knowledge-static-ops.ts'

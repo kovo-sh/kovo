@@ -546,8 +546,6 @@ export const resolveNextPostHarvestPageLaneRequests = (pageTemplates: number): n
   return Math.min(lane.hardCeilingRequests, lane.baseRequests + lane.requestsPerPageTemplate * Math.max(0, Math.floor(pageTemplates) || 0))
 }
 export const MAX_SINK_CALL_DEPTH = 5
-/** Route-IR `'use server'` binding: page -> layout / client wrappers -> action module hops (`importDepth` truncation). */
-export const MAX_SERVER_ACTION_BIND_DEPTH = 6
 export const SINK_REACH_FANOUT_MAX = 128
 /** Template sink indexing bounds (reverse include walk, live-route projection, taint fixpoint; truncation reported). */
 export const TEMPLATE_SINK_SCAN_BUDGETS = {

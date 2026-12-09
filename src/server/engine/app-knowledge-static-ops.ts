@@ -1,4 +1,4 @@
-import type { RouteGuardIRRecord } from '../discovery/route-ir/index.ts'
+import type { RouteGuardIRRecord } from '../discovery/route-ir/types.ts'
 import type { RuntimeServerAction } from './probing-helpers.ts'
 
 const ACTION_OP_MARKER = '#action:'
