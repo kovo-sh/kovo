@@ -8,6 +8,7 @@
  *        [--templates-json <path>] [--data-dir <dir>]
  *        [--profile-filter <substr>] [--no-llm] [--skip-smoke] [--dry-run] [--local] [--out <json>]
  *        [--health-path <path>] [--restart-hook <shell cmd>] [--timeout-sec <n> | --cell-timeout-sec <n>]
+ *        [--record-cassettes <dir> | --playback-cassettes <dir>]
  *
  * Engines: `default` (the production engine via `kovo-bench`) plus quarantined experiments, each resolved by a
  * single slug through `src/server/experiments/registry.ts` (experiments never compose). Every experiment dir is
@@ -36,6 +37,8 @@
  * (`--health-path`, 2xx/3xx = alive) and a target that dies is `target_died` (retried once after `--restart-hook`
  * when configured, never scored as 0). `PREMATURE_NON_BUDGET_STOP`, `TARGET_LIVENESS_LOST`, `COHORT_ASYMMETRY`, or
  * `TWIN_CELL_FAILED` turn the `WINNER:` line into `INCONCLUSIVE (FAIRNESS_VIOLATION: ...)`.
+ * LLM cassettes (`lib/arena-cassette.mjs`, also `KOVO_LLM_CASSETTE_RECORD|PLAYBACK=<dir>`): every cell records to /
+ * replays `$0` from `<dir>/<engine>__<target>.jsonl`; cells carry `cassetteMode` + `cassettePath`.
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -50,6 +53,7 @@ import type {
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import { createArenaCellTick } from './lib/arena-cell-tick.ts'
+import { openArenaCellCassette, resolveArenaCassetteMode } from './lib/arena-cassette.mjs'
 import type { CellHostStop } from './lib/arena-host-coverage.ts'
 import { createHostedRepoShell } from './lib/hosted-repo-shell.ts'
 import * as arenaStop from './lib/arena-graceful-stop.ts'
@@ -154,6 +158,8 @@ export interface ArenaOptions {
   healthPath: string | null
   /** Shell command restarting a dead target (`KOVO_ARENA_TARGET` / `KOVO_ARENA_TARGET_URL` set); one retry per cell. */
   restartHook: string | null
+  /** LLM cassette mode for every cell (`record` / `playback` read / write `<dir>/<engine>__<target>.jsonl`). */
+  cassette: { mode: 'record' | 'playback' | 'none'; dir: string | null }
 }
 
 export interface ArenaStep {
@@ -214,7 +220,10 @@ export function parseArenaArgs(argv: readonly string[]): ArenaOptions {
     out: null,
     healthPath: null,
     restartHook: null,
+    cassette: { mode: 'none', dir: null },
   }
+  let recordDir: string | null = null
+  let playbackDir: string | null = null
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!
     const val = (): string => {
@@ -238,6 +247,8 @@ export function parseArenaArgs(argv: readonly string[]): ArenaOptions {
     else if (a === '--skip-smoke') opts.skipSmoke = true
     else if (a === '--health-path') opts.healthPath = val()
     else if (a === '--restart-hook') opts.restartHook = val()
+    else if (a === '--record-cassettes') recordDir = val()
+    else if (a === '--playback-cassettes') playbackDir = val()
     else if (a === '--target-urls') {
       for (const pair of csv(val())) {
         const eq = pair.indexOf('=')
@@ -254,6 +265,13 @@ export function parseArenaArgs(argv: readonly string[]): ArenaOptions {
     throw new ArenaUsageError('--budget must be a positive USD amount')
   if (new Set(opts.engines).size !== opts.engines.length)
     throw new ArenaUsageError('duplicate --engines entry')
+  try {
+    opts.cassette = resolveArenaCassetteMode({ recordDir, playbackDir })
+  } catch (err) {
+    throw new ArenaUsageError((err as Error).message)
+  }
+  if (opts.cassette.mode !== 'none' && opts.noLlm)
+    throw new ArenaUsageError(`--${opts.cassette.mode}-cassettes needs an LLM cell (drop --no-llm)`)
   return opts
 }
 
@@ -377,6 +395,7 @@ export function buildArenaPlan(
             '--mode',
             'agentic',
             ...(opts.profileFilter ? ['--profile-filter', opts.profileFilter] : []),
+            ...(opts.cassette.dir ? [`--${opts.cassette.mode}-cassettes`, opts.cassette.dir] : []),
           ],
     })),
   )
@@ -477,15 +496,21 @@ export async function runExperimentStep(
   const seedTemplates = loadTemplatesForTarget(opts, step.target)
   const dataDir = resolveDataDirForRun(opts)
   const cellId = `${step.engineId}@${step.target}`
+  const secrets = personaSecrets(personas)
+  // Opened before any binding: a missing playback cassette / record cell without a live profile fails fast.
+  const cassette = openArenaCellCassette({
+    ...opts.cassette,
+    ...step,
+    dataDir,
+    profileFilter: opts.profileFilter,
+    origins: [url],
+    secrets,
+  })
   const tick = createArenaCellTick(step) // live `[cell-tick]` heartbeat; env validated before any binding
   const transcriptRoot = cellTranscriptDir(opts, cellId)
   // White-box cells: `sandbox.execBash` runs only in a Docker worker session over the staged repo.
   const repoShell = createHostedRepoShell({ repoDir: opts.repoDir, runId: cellId })
-  const transcript = createArenaTranscriptSink({
-    directory: transcriptRoot.dir,
-    cellId,
-    secrets: personaSecrets(personas),
-  })
+  const transcript = createArenaTranscriptSink({ directory: transcriptRoot.dir, cellId, secrets })
   const rt = createKovoScanRuntime({
     target: url,
     repoDir: opts.repoDir,
@@ -496,12 +521,13 @@ export async function runExperimentStep(
     dataDir,
     profileFilter: opts.profileFilter,
     transcript,
+    ...cassette.runtimeOptions,
   })
   // Scored cells read the same `/surface/` projection the smoke gate projects (`rt.surface` feeds engine seeding).
   // The projection lives in a per-cell temp dir (never inside `--repo-dir`) removed once the runtime is disposed.
   const surfaceDir = mkdtempSync(join(tmpdir(), 'kovo-arena-surface-'))
   const refused = countConnRefused(rt.broker)
-  const cellRt = tick.start({ ...rt, broker: refused.broker })
+  const cellRt = tick.start({ ...rt, broker: refused.broker, llm: cassette.wrap(rt.llm) })
   const cellStop = raceStop.cell(rt, step) // `--timeout-sec` / SIGTERM: host-attested partial result
   type CellRun = { result: KovoEngineResult; counters: Record<string, number>; stop: CellHostStop }
   type CellOutcome = Readonly<CellRun> | { readonly error: unknown }
@@ -560,6 +586,7 @@ export async function runExperimentStep(
     ...result,
     ...stop,
     connRefused: refused.count(),
+    ...cassette.summary,
     engineId: step.engineId,
     target: step.target,
   }
