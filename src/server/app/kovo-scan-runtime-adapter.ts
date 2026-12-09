@@ -351,7 +351,13 @@ async function admitHostedHop(
   const mode = PASSIVE_HOP_METHODS.has(hop.method) ? 'PASSIVE_READ' : 'EXPLORE_MUTATION'
   const signal = hop.signal ?? null
   try {
-    const entered = await barrier.enterHop({ origin: hop.origin, leaseToken, workerId, signal, mode })
+    const entered = await barrier.enterHop({
+      origin: hop.origin,
+      leaseToken,
+      workerId,
+      signal,
+      mode,
+    })
     bump('broker.quiesce.hosted_admitted')
     return { release: () => (entered.release(), releaseHopLease(barrier, leaseToken)) }
   } catch (err) {

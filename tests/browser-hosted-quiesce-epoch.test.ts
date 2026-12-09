@@ -22,7 +22,10 @@ import {
   type WireTapSite,
 } from '../src/server/boundary/browser/wire-tap.ts'
 import { personaAuthHealthFeed } from '../src/server/boundary/transport/persona-auth-custody.ts'
-import type { BrokerExchangeResult, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type {
+  BrokerExchangeResult,
+  RequestBroker,
+} from '../src/server/boundary/transport/broker.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
@@ -97,7 +100,8 @@ describe('SE-06 WireTap jar-deleted cookie sync', () => {
     const context = {
       addInitScript: async () => undefined,
       route: async () => undefined,
-      addCookies: async (cookies: Array<{ name: string }>) => void added.push(...cookies.map(c => c.name)),
+      addCookies: async (cookies: Array<{ name: string }>) =>
+        void added.push(...cookies.map(c => c.name)),
       clearCookies: async (filter?: { name: string }) => void cleared.push(filter),
     }
     const broker = {
@@ -107,7 +111,15 @@ describe('SE-06 WireTap jar-deleted cookie sync', () => {
           { name: 'theme', secure: true, httpOnly: false, sameSite: null },
         ]),
       sessionCookiesForBrowser: () => [
-        { name: 'theme', value: 'dark-mode', domain: 'app.fixture.test', path: '/', secure: true, httpOnly: false, sameSite: 'Lax' },
+        {
+          name: 'theme',
+          value: 'dark-mode',
+          domain: 'app.fixture.test',
+          path: '/',
+          secure: true,
+          httpOnly: false,
+          sameSite: 'Lax',
+        },
       ],
     } as unknown as RequestBroker
     const site: WireTapSite = {
@@ -236,12 +248,25 @@ describe('SE-06 pooled auth epoch rotation', () => {
     const grant = makeLabGrant(ORIGIN, { tier: 2, allowLocalLab: false })
     const visit = () =>
       scoped.visitPages(
-        [{ origin: ORIGIN, pathAndQuery: '/app', runId, persona: 'member', waitForNetworkIdle: false }],
+        [
+          {
+            origin: ORIGIN,
+            pathAndQuery: '/app',
+            runId,
+            persona: 'member',
+            waitForNetworkIdle: false,
+          },
+        ],
         grant,
         AbortSignal.timeout(4_000),
       )
     const heal = (generation: number) =>
-      personaAuthHealthFeed.publish(runId, { kind: 'healed', persona: 'member', generation, via: 'remint' })
+      personaAuthHealthFeed.publish(runId, {
+        kind: 'healed',
+        persona: 'member',
+        generation,
+        via: 'remint',
+      })
 
     await visit()
     assert.equal(contexts.length, 1)
@@ -261,7 +286,11 @@ describe('SE-06 pooled auth epoch rotation', () => {
     assert.equal(contexts[1]!.closed, true, 'leased context retired on release')
     heal(2)
     await visit()
-    assert.equal(contexts.length, 3, 'epoch-2 visit minted a fresh context; a replayed generation is ignored')
+    assert.equal(
+      contexts.length,
+      3,
+      'epoch-2 visit minted a fresh context; a replayed generation is ignored',
+    )
 
     await scoped.releaseRun(runId)
     const epochs = (scoped as unknown as { runAuthEpochs: Map<string, unknown> }).runAuthEpochs
