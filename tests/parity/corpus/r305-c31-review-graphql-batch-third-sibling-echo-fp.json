@@ -15,6 +15,8 @@
       "src/server/verify-claims.ts",
       "src/server/proof-receipt.ts",
       "src/server/oracle-invariants.ts",
+      "src/server/protocol/codecs/graphql.ts",
+      "src/server/protocol/graphql-document-ops.ts",
       "src/server/kernel/floor/engine-verdicts.ts"
     ],
     "classes": [

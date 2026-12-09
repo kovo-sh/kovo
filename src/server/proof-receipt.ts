@@ -75,6 +75,7 @@ import { assertLegitimateControl, transcriptEntryToControlExchange } from './pro
 import { crossTenantReadBindsVictimRecord, evaluateMustBeNonPublicStage } from './proof-kernel/publicness.ts'
 export { normalizeRequestCarrier }
 export type { NormalizedRequestCarrier, RequestCarrierInput }
+import { verifyHostRecordSignature } from './kernel/invariants/crypto-forgery.ts'
 import { hasBracketingBaselineDelta, selectVerifiedPostMutationReadback } from './kernel/invariants/state-witness.ts'; import { evaluateOriginParity, extractTenantMarkers, intermediateLifecycleState, isCapabilityMintReadback, isJobOrHandleStub, normalizeExchangeOrigin } from './v8-oracle-families.ts'
 import { isKernelRecipeAllowedForSpecKind, kernelOriginSchema } from './kernel/support/conversion-guards.ts'
 import { deriveBooleanRemediationCode, deriveImpactRemediationCode, type OracleFailureCode } from './retry-governor.ts'
@@ -399,20 +400,13 @@ export class HostMintedOracle {
 
 export const defaultHostMintedOracle = new HostMintedOracle()
 
-/** R2-H-11: canonical HMAC over the host-recorded OOB callback timestamp and ids. */
-export function signOobCallback(
-  event: Pick<ReceiptOobEvent, 'id' | 'callbackId' | 'canaryId' | 'token' | 'targetOrigin' | 'delivered' | 'receivedAtMs'>,
-  signingKey: string,
-): string {
-  const canonical = JSON.stringify({
-    id: event.id,
-    callbackId: event.callbackId ?? null,
-    canaryId: event.canaryId ?? null,
-    token: event.token ?? null,
-    targetOrigin: event.targetOrigin ?? null,
-    delivered: event.delivered === true,
-    receivedAtMs: event.receivedAtMs,
-  })
+/** R2-H-11/SL2-02: HMAC over EVERY verdict-bearing OOB callback field (ids, timing, stage, K4 tier). */
+export function signOobCallback(event: Omit<ReceiptOobEvent, 'hostSignature' | 'callbackSignature'>, signingKey: string): string {
+  const { callbackId: cbId, canaryId, token, targetOrigin, injectedAtMs, latencyMs, stage, custodyBoundary: cb } = event
+  const canonical = JSON.stringify({ id: event.id, callbackId: cbId ?? null, canaryId: canaryId ?? null, token: token ?? null,
+    targetOrigin: targetOrigin ?? null, delivered: event.delivered === true, receivedAtMs: event.receivedAtMs,
+    injectedAtMs: injectedAtMs ?? null, latencyMs: latencyMs ?? null, stage: stage ?? null,
+    custodyBoundary: cb ? { tier: cb.tier, probeExchangeId: cb.probeExchangeId } : null })
   return createHmac('sha256', signingKey).update(canonical, 'utf8').digest('hex')
 }
 
@@ -640,7 +634,7 @@ function webhookReadbackBound(steps: readonly ImpactStep[], probeIndex: number, 
  * event, mismatched target, or unsubstantiated impact claim rejects —
  * no "trust me" branch.
  */
-/** R3-16: Verify a sealed `HostEvidence` view constructed exclusively by host custody (`constructHostEvidence`). */
+/** R3-16: Verify a sealed `HostEvidence` view built only by host custody (`constructHostEvidence`). */
 export function verifyHostEvidence(evidence: HostEvidence, options: VerifyReceiptOptions = {}): ReceiptVerification {
   if (!isHostEvidence(evidence)) {
     throw new Error('verifyHostEvidence requires a sealed HostEvidence instance from constructHostEvidence.')
@@ -721,8 +715,8 @@ export function verifyReceipt(
           if (!verifyOobCallbackSignature(event, oobSigningKey)) {
             return reject(receipt, rule, `OOB event ${event.id} failed host callback timestamp/id signature verification.`)
           }
-        } else if (!event.hostSignature) {
-          return reject(receipt, rule, `OOB event ${event.id} is missing a host-signed callback signature.`)
+        } else if (!verifyHostRecordSignature(event, oobSigningKey)) {
+          return reject(receipt, rule, `OOB event ${event.id} is missing a valid host-signed callback signature.`)
         }
       }
       const injectedAt = event.injectedAtMs
@@ -975,7 +969,7 @@ export function verifyReceipt(
         `A timing receipt requires >= 5 control arms and >= 5 probe arms (got ${controls.length} control, ${probes.length} probe).`,
       )
     }
-    // H-15: Enforce interleaving in host chronological order (reject contiguous control/probe blocks).
+    // H-15: interleaving in host chronological order (reject contiguous control/probe blocks).
     const orderedArms = timed
       .filter(entry => entry.step.arm === 'control' || entry.step.arm === 'probe')
       .map(entry => entry.step.arm)
@@ -1567,7 +1561,7 @@ function parseStepJson(step: ImpactStep): unknown {
   return undefined
 }
 
-/** Collect finite numeric leaf fields up to depth 2 (e.g. `balance`, `wallet.balance`, `seats_used`). */
+/** Collect finite numeric leaf fields up to depth 2. */
 function extractNumericFields(value: unknown, prefix = '', depth = 0, out = new Map<string, number>()): Map<string, number> {
   if (!value || typeof value !== 'object' || Array.isArray(value) || depth > 2) return out
   for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
@@ -1852,7 +1846,7 @@ function verifyConservedBalanceReceipt(
     )
   }
 
-  // Timestamp sanity check: baseline cannot start after burst, and post-burst cannot start before burst.
+  // Timestamp sanity: baseline never starts after the burst; post-burst never before it.
   const minBurstStart = Math.min(...ackedWindows.map(w => w.start))
   const maxBurstEnd = Math.max(...ackedWindows.map(w => w.end))
   const baseWin = entryWindow(baselineEntry)
@@ -2501,7 +2495,7 @@ export function isCrossSiteSendableCsrfRequest(
   return { sendable: true }
 }
 
-/** R2-C-9 / R3-C-3: Detect any `[redacted...]` placeholder anywhere in a transcript entry's request plane. */
+/** R2-C-9 / R3-C-3: any `[redacted...]` placeholder in a transcript entry's request plane. */
 export function entryHasVaultScrubbedRequestPlane(entry: ReceiptTranscriptEntry): boolean {
   if (entry.requestPlaneVaultScrubbed === true) return true
   const reqBody = entry.step.requestJson !== undefined
@@ -3092,7 +3086,7 @@ function stepCarries(step: ImpactStep, token: string): boolean {
   return false
 }
 
-/** R2-H-11: Strictly request-side carrier match for an OOB transcript entry (excluding `op: 'oob'` and response echoes). */
+/** R2-H-11: request-side-only OOB carrier match (never `op: 'oob'` or response echoes). */
 function entryCarriesTokenInRequest(entry: ReceiptTranscriptEntry, token: string): boolean {
   if (entry.op === 'oob') return false
   if (stepCarries(entry.step, token)) return true
@@ -3361,11 +3355,8 @@ export function buildProofReceipt(input: z.input<typeof proofReceiptSchema>): Pr
   return proofReceiptSchema.parse(input)
 }
 
-// ---------------------------------------------------------------------------
-// Agent-script receipts (v7 M5): host transcript + script claims -> the floor's
-// `ProofReceipt`, re-checked by `verifyReceipt()`. Null for any class with no
-// receipt rule (the caller keeps the script verdict alone).
-// ---------------------------------------------------------------------------
+// Agent-script receipts (v7 M5): host transcript + script claims -> floor `ProofReceipt`, re-checked by
+// `verifyReceipt()`; null for a class with no receipt rule (caller keeps the script verdict).
 
 /** One host-recorded Layer-3 exchange, reduced to what a receipt needs. */
 export interface ScriptProofExchange {
@@ -3444,7 +3435,7 @@ function stringArray(value: unknown): string[] {
  * target, and exchange IDs; bodies, actor roles/tenants, ambient auth, SameSite,
  * and ordering come from the immutable `HostFactLog`.
  */
-/** C-7: host-authoritative boolean arms: every host-recorded exchange stamped with a cited pair challenge (no cherry-picked rounds). */
+/** C-7: host-authoritative boolean arms: every host exchange stamped with a cited pair challenge (no cherry-picked rounds). */
 function hostBooleanPairArms(factLog: HostFactLog, wControls: readonly string[], wVariants: readonly string[]): BooleanPairArms | null {
   const stamp = (id: string) => factLog.getExchange(id)?.hostBooleanPair
   const sized = (a: BooleanPairArms) => (a.controls.length >= 2 && a.controls.length === a.variants.length ? a : null)

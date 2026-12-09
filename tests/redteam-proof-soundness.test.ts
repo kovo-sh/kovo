@@ -656,7 +656,7 @@ test('#8 oob_custody: kernel.verifyReceipt rejects undelivered / foreign-origin 
     [
       'unsigned callback under a host signing key',
       { ...oobTranscript(), oobSigningKey: OOB_KEY },
-      /missing a host-signed callback signature/,
+      /missing a valid host-signed callback signature/,
     ],
   ]
   for (const [label, transcript, reasonRe] of cases) {
