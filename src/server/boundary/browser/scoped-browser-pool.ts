@@ -18,6 +18,7 @@ import type {
 import { BrowserLaunchUnavailableError, launchChromium } from './scoped-browser-launch-guards.ts'
 import type { BrowserWirePlaceholderVault } from './scoped-browser-wire-vault.ts'
 import type { BrowserWebSocketRecord } from './scoped-browser-context-capture.ts'
+import { raceDeadline } from './scoped-browser-deadline.ts'
 
 const DEFAULT_POOL_ACQUIRE_TIMEOUT_MS = 15_000
 
@@ -48,6 +49,12 @@ export function isBrowserConnected(browser: PlaywrightBrowserLike | null): boole
 /** Upper bound on the best-effort `about:blank` navigation when a lease is released. */
 const LEASE_RELEASE_BLANK_NAV_TIMEOUT_MS = 2_000
 
+/**
+ * Upper bound `close()` waits for in-flight launches / context creations to settle. Stragglers past it still
+ * self-close: a launch checks `disposed` and a creation fails its `admitPooledRuntime` generation check.
+ */
+const POOL_CLOSE_INFLIGHT_SETTLE_TIMEOUT_MS = 5_000
+
 function severBindingSockets(runtime: PooledRuntime): void {
   try {
     runtime.proxyBinding.severAll()
@@ -61,16 +68,35 @@ function severBindingSockets(runtime: PooledRuntime): void {
  * (`CONNECT` / WebSocket tunnels stay open past per-request grant checks), navigate the page away
  * so no in-flight document re-dials under the next lease, and drop the WebSocket capture.
  */
-async function severLeaseTunnels(runtime: PooledRuntime): Promise<void> {
+async function severLeaseTunnels(runtime: PooledRuntime): Promise<boolean> {
   severBindingSockets(runtime)
+  let blanked = runtime.closed
   if (!runtime.closed) {
     try {
-      await runtime.page.goto('about:blank', { timeout: LEASE_RELEASE_BLANK_NAV_TIMEOUT_MS })
+      // The host-side race bounds a wedged renderer that never honours Playwright's own navigation timeout.
+      await raceDeadline(
+        runtime.page.goto('about:blank', { timeout: LEASE_RELEASE_BLANK_NAV_TIMEOUT_MS }),
+        AbortSignal.timeout(LEASE_RELEASE_BLANK_NAV_TIMEOUT_MS),
+      )
+      blanked = true
     } catch {
-      /* best-effort: a closed or crashed page has no live document to re-dial from */
+      // A page that cannot blank may still hold a live document: the caller retires it instead of recycling it.
+      blanked = false
     }
   }
   runtime.sockets.clear()
+  return blanked
+}
+
+/** In-flight pooled-context creations for one run (see {@link ScopedBrowserPool.releaseRun}). */
+interface PendingRunCreations {
+  count: number
+  released: boolean
+}
+
+/** Handle for one in-flight pooled-context creation; pass back to `admitPooledRuntime` / `endPooledCreation`. */
+export interface PooledCreationTicket {
+  readonly runId: string | undefined
 }
 
 export interface PooledRuntime {
@@ -96,7 +122,10 @@ export interface PooledRuntime {
   leaseOwner: symbol | null
   /** FIFO serialization queue for concurrent visits targeting the same runtime key. */
   leaseQueue: PooledLeaseWaiter[]
-  /** Set by `releaseRun` when a run is disposed while a visit is still in flight. */
+  /**
+   * Retire instead of recycling on release: set by `releaseRun` (run disposed mid-visit or mid-creation), a
+   * renderer crash, a deadline-abandoned page call, or a failed lease-release blank navigation.
+   */
   closeOnRelease: boolean
   /** True once this runtime has been torn down. */
   closed: boolean
@@ -153,6 +182,12 @@ export abstract class ScopedBrowserPool implements AsyncDisposable {
   protected pooledCreating = 0
   private readonly poolSlotWaiters: PoolSlotWaiter[] = []
   private readonly runActiveLeases = new Map<string, number>()
+  /** Per-run in-flight creations; entries exist only while `count > 0`, so the map never outlives its creations. */
+  private readonly pendingRunCreations = new Map<string, PendingRunCreations>()
+  /** Set once by {@link close}: no further launches or pooled contexts are admitted. */
+  private disposed = false
+  /** Bumped on every Chromium disconnect reset and on close; creations from an older generation are discarded. */
+  private browserGeneration = 0
   private disposal: Promise<void> | null = null
   protected readonly poolStats: BrowserPoolStats = {
     launches: 0,
@@ -177,9 +212,64 @@ export abstract class ScopedBrowserPool implements AsyncDisposable {
     return this.runActiveLeases.get(runId) ?? 0
   }
 
+  /** Current Chromium generation; capture it before creating a context and pass it to `admitPooledRuntime`. */
+  protected get poolGeneration(): number {
+    return this.browserGeneration
+  }
+
+  protected assertPoolOpen(): void {
+    if (this.disposed) {
+      throw new Error('ScopedBrowser was closed; no new pooled browser or context can be created.')
+    }
+  }
+
+  /** Register an in-flight pooled-context creation so `releaseRun` can retire it once it lands. */
+  protected beginPooledCreation(runId: string | undefined): PooledCreationTicket {
+    this.assertPoolOpen()
+    if (runId) {
+      const entry = this.pendingRunCreations.get(runId)
+      if (entry) entry.count += 1
+      else this.pendingRunCreations.set(runId, { count: 1, released: false })
+    }
+    return { runId }
+  }
+
+  protected endPooledCreation(ticket: PooledCreationTicket): void {
+    if (!ticket.runId) return
+    const entry = this.pendingRunCreations.get(ticket.runId)
+    if (!entry) return
+    entry.count -= 1
+    if (entry.count <= 0) this.pendingRunCreations.delete(ticket.runId)
+  }
+
+  /**
+   * Admit a freshly created runtime into the pool. A runtime created against a pool that was closed or whose
+   * Chromium disconnected (generation changed) is closed and rejected; a runtime whose run was released while it was
+   * being created is admitted for its creator's single visit but retires on release.
+   */
+  protected async admitPooledRuntime(
+    runtime: PooledRuntime,
+    ticket: PooledCreationTicket,
+    generation: number,
+  ): Promise<void> {
+    if (this.disposed || generation !== this.browserGeneration) {
+      await this.closePooledRuntime(runtime)
+      throw new Error(
+        this.disposed
+          ? 'ScopedBrowser was closed while a pooled browser context was being created.'
+          : 'Pooled Chromium disconnected while a pooled browser context was being created.',
+      )
+    }
+    if (ticket.runId && this.pendingRunCreations.get(ticket.runId)?.released) {
+      runtime.closeOnRelease = true
+    }
+    this.pooled.set(runtime.key, runtime)
+  }
+
   /** Atomically tear down stale pool state when the underlying Chromium process disconnects/crashes. */
   private resetPoolOnBrowserDisconnect(disconnectedBrowser: PlaywrightBrowserLike): void {
     if (this.poolBrowser !== disconnectedBrowser) return
+    this.browserGeneration += 1
     this.poolBrowserDisconnectCleanup?.()
     this.poolBrowserDisconnectCleanup = null
     this.poolBrowser = null
@@ -211,7 +301,7 @@ export abstract class ScopedBrowserPool implements AsyncDisposable {
       entry.wireVault.clear()
       entry.proxyBinding.unregister()
       void entry.cdp?.detach?.().catch(() => undefined)
-      void entry.page.close().catch(() => undefined)
+      if (entry.page) void entry.page.close().catch(() => undefined)
       void entry.context.close().catch(() => undefined)
       this.poolStats.contextsClosed += 1
     }
@@ -219,6 +309,7 @@ export abstract class ScopedBrowserPool implements AsyncDisposable {
   }
 
   protected async ensurePoolBrowser(allowRetry = true): Promise<PlaywrightBrowserLike> {
+    this.assertPoolOpen()
     if (this.poolBrowser) {
       if (isBrowserConnected(this.poolBrowser)) {
         return this.poolBrowser
@@ -238,6 +329,11 @@ export abstract class ScopedBrowserPool implements AsyncDisposable {
             throw new Error(
               'Launched Chromium browser disconnected before pool initialization completed.',
             )
+          }
+          if (this.disposed) {
+            // close() ran while Chromium was launching: never adopt a browser nobody will close.
+            await browser.close().catch(() => undefined)
+            throw new Error('ScopedBrowser was closed while the pooled Chromium was launching.')
           }
           this.poolStats.launches += 1
           this.poolBrowser = browser
@@ -290,7 +386,8 @@ export abstract class ScopedBrowserPool implements AsyncDisposable {
     }
   }
 
-  private async closePooledRuntime(entry: PooledRuntime): Promise<void> {
+  /** Idempotent teardown of one runtime; safe on a partially instrumented runtime (no page / CDP yet). */
+  protected async closePooledRuntime(entry: PooledRuntime): Promise<void> {
     if (entry.closed) return
     entry.closed = true
     if (this.pooled.get(entry.key) === entry) {
@@ -311,7 +408,7 @@ export abstract class ScopedBrowserPool implements AsyncDisposable {
     entry.wireVault.clear()
     entry.proxyBinding.unregister()
     await entry.cdp?.detach?.().catch(() => undefined)
-    await entry.page.close().catch(() => undefined)
+    if (entry.page) await entry.page.close().catch(() => undefined)
     await entry.context.close().catch(() => undefined)
     this.poolStats.contextsClosed += 1
     this.notifyPoolSlotWaiters()
@@ -442,6 +539,7 @@ export abstract class ScopedBrowserPool implements AsyncDisposable {
 
     for (;;) {
       signal?.throwIfAborted()
+      this.assertPoolOpen()
       await this.evictIdleLruIfNeeded(maxContexts)
       // Synchronously check capacity after eviction and reserve slot before any further await.
       if (this.pooled.size + this.pooledCreating < hardCap) {
@@ -505,7 +603,7 @@ export abstract class ScopedBrowserPool implements AsyncDisposable {
   protected async releaseRuntimeLease(runtime: PooledRuntime, owner: symbol): Promise<void> {
     // Ownership-checked release: a caller that does not own the lease can never clobber an active visit.
     if (runtime.leaseOwner !== owner) return
-    await severLeaseTunnels(runtime)
+    if (!(await severLeaseTunnels(runtime))) runtime.closeOnRelease = true
     runtime.active = null
     runtime.activeGrant = null
     runtime.activeAllowLocalLab = false
@@ -520,7 +618,9 @@ export abstract class ScopedBrowserPool implements AsyncDisposable {
       if (nextCount <= 0) this.runActiveLeases.delete(runtime.runId)
       else this.runActiveLeases.set(runtime.runId, nextCount)
     }
-    if (runtime.closeOnRelease && runtime.activeLeases === 0 && runtime.leaseQueue.length === 0) {
+    // Queued waiters are rejected by the close and re-acquire a fresh runtime (`leasePooledRuntime` retry), so a
+    // retired page is never handed to the next lease.
+    if (runtime.closeOnRelease && runtime.activeLeases === 0) {
       await this.closePooledRuntime(runtime)
       return
     }
@@ -561,6 +661,9 @@ export abstract class ScopedBrowserPool implements AsyncDisposable {
    */
   async releaseRun(runId: string): Promise<number> {
     if (!runId) return 0
+    // Contexts still being created for this run (`pooledPending`) land with `closeOnRelease` set.
+    const pending = this.pendingRunCreations.get(runId)
+    if (pending) pending.released = true
     let closedCount = 0
     for (const entry of [...this.pooled.values()]) {
       if (entry.runId !== runId) continue
@@ -574,11 +677,24 @@ export abstract class ScopedBrowserPool implements AsyncDisposable {
     return closedCount
   }
 
-  /** Close every pooled context and the single Chromium process. Idempotent. */
+  /**
+   * Close every pooled context and the single Chromium process. Idempotent. New launches / contexts are rejected
+   * from the first call on; in-flight launches and creations are awaited (best-effort) so none lands after teardown.
+   */
   async close(): Promise<void> {
+    this.disposed = true
+    this.browserGeneration += 1
     this.rejectAllPoolSlotWaiters(
       new Error('ScopedBrowser was closed while waiting for a pooled context slot.'),
     )
+    await raceDeadline(
+      Promise.allSettled([
+        ...(this.poolLaunch ? [this.poolLaunch] : []),
+        ...(this.poolProxyLaunch ? [this.poolProxyLaunch] : []),
+        ...this.pooledPending.values(),
+      ]),
+      AbortSignal.timeout(POOL_CLOSE_INFLIGHT_SETTLE_TIMEOUT_MS),
+    ).catch(() => undefined)
     for (const entry of [...this.pooled.values()]) {
       await this.closePooledRuntime(entry)
     }

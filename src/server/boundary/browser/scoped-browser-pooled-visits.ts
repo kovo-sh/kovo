@@ -35,6 +35,7 @@ import {
   waitForBrowserSettle,
 } from './scoped-browser-context-capture.ts'
 import { traverseInteractive } from './scoped-browser-interactive.ts'
+import { raceDeadline } from './scoped-browser-deadline.ts'
 import {
   assemblePooledVisitResult,
   capturePooledSnapshot,
@@ -69,6 +70,9 @@ interface VisitHarvestSite {
   readonly frameBudget: { chars: number }
 }
 const visitHarvestSites = new WeakMap<PooledVisitState, VisitHarvestSite>()
+
+/** Per-runtime abort for the visit currently leasing it: a renderer crash fails that visit immediately. */
+const activeVisitCrashAborts = new WeakMap<PooledRuntime, AbortController>()
 
 /** Per-runtime (`runId`, persona, origin) benign form-submit ledger: one submit per form fingerprint. */
 interface RuntimeFormLedger {
@@ -270,6 +274,14 @@ export abstract class ScopedBrowserPooledVisits extends ScopedBrowserPool {
         text: redact(err.message || String(err), state.secrets).slice(0, 500),
       })
     })
+    runtime.page.on('crash', () => {
+      // A crashed renderer is never recycled: fail the active visit now, retire the runtime on release (or now if idle).
+      runtime.closeOnRelease = true
+      activeVisitCrashAborts
+        .get(runtime)
+        ?.abort(new Error('Pooled browser page crashed during the visit.'))
+      if (runtime.activeLeases === 0) void this.closePooledRuntime(runtime)
+    })
     if (this.options.captureWebSockets !== false) {
       runtime.cdp = await attachWebSocketCapture(context, runtime.page, runtime.sockets, [])
     }
@@ -301,10 +313,13 @@ export abstract class ScopedBrowserPooledVisits extends ScopedBrowserPool {
     }
 
     const createPromise = (async (): Promise<PooledRuntime> => {
-      await this.reservePoolCreationSlot(signal)
-      let slotReserved = true
+      const ticket = this.beginPooledCreation(req.runId)
+      let slotReserved = false
       try {
+        await this.reservePoolCreationSlot(signal)
+        slotReserved = true
         const activeBrowser = isBrowserConnected(browser) ? browser : await this.ensurePoolBrowser()
+        const generation = this.poolGeneration
         const poolProxy = await this.ensurePoolProxy()
         const wireVault = new BrowserWirePlaceholderVault()
         const runtime: PooledRuntime = {
@@ -349,13 +364,20 @@ export abstract class ScopedBrowserPooledVisits extends ScopedBrowserPool {
         runtime.context = context
         this.poolStats.contextsCreated += 1
 
-        await this.instrumentPooledContext(context, runtime, storageSeed)
-        this.pooled.set(key, runtime)
+        try {
+          await this.instrumentPooledContext(context, runtime, storageSeed)
+        } catch (err) {
+          // Partial instrumentation never leaks: close the context/page, unregister the binding, clear the vault.
+          await this.closePooledRuntime(runtime)
+          throw err
+        }
+        await this.admitPooledRuntime(runtime, ticket, generation)
         this.retireStaleSeedRuntimes(key)
         slotReserved = false
         this.pooledCreating = Math.max(0, this.pooledCreating - 1)
         return runtime
       } finally {
+        this.endPooledCreation(ticket)
         if (slotReserved) {
           this.pooledCreating = Math.max(0, this.pooledCreating - 1)
           this.notifyPoolSlotWaiters()
@@ -399,13 +421,17 @@ export abstract class ScopedBrowserPooledVisits extends ScopedBrowserPool {
     if (state.primaryNavigationError && state.exchanges.length === 0) {
       throw state.primaryNavigationError
     }
+    const deadline = state.signal
     if (req.waitForNetworkIdle !== false) {
-      await waitForBrowserSettle(
-        runtime.page,
-        Math.max(500, timeoutMs - (Date.now() - started) - 250),
+      await raceDeadline(
+        waitForBrowserSettle(runtime.page, Math.max(500, timeoutMs - (Date.now() - started) - 250)),
+        deadline,
       )
     } else if ((req.waitAfterLoadMs ?? 0) > 0) {
-      await runtime.page.waitForTimeout(Math.min(req.waitAfterLoadMs ?? 0, 5_000))
+      await raceDeadline(
+        runtime.page.waitForTimeout(Math.min(req.waitAfterLoadMs ?? 0, 5_000)),
+        deadline,
+      )
     }
     let interactiveTraversal: BrowserInteractiveTraversalSummary | undefined
     const traversal = req.interactiveTraversal
@@ -430,19 +456,22 @@ export abstract class ScopedBrowserPooledVisits extends ScopedBrowserPool {
           formSubmitsPerOrigin - ledger.submits,
         ),
       )
-      interactiveTraversal = await traverseInteractive(runtime.page, {
-        maxClicks,
-        readOnlyMode,
-        timeoutMs: Math.max(1_000, timeoutMs - (Date.now() - started)),
-        secrets,
-        harvestMode,
-        maxFormSubmits,
-        submittedFormFingerprints: ledger.fingerprints,
-      })
+      interactiveTraversal = await raceDeadline(
+        traverseInteractive(runtime.page, {
+          maxClicks,
+          readOnlyMode,
+          timeoutMs: Math.max(1_000, timeoutMs - (Date.now() - started)),
+          secrets,
+          harvestMode,
+          maxFormSubmits,
+          submittedFormFingerprints: ledger.fingerprints,
+        }),
+        deadline,
+      )
       ledger.submits += interactiveTraversal.formsSubmitted ?? 0
-      await waitForBrowserSettle(
-        runtime.page,
-        Math.max(500, timeoutMs - (Date.now() - started) - 250),
+      await raceDeadline(
+        waitForBrowserSettle(runtime.page, Math.max(500, timeoutMs - (Date.now() - started) - 250)),
+        deadline,
       )
     }
     return { navResponse, interactiveTraversal }
@@ -508,7 +537,8 @@ export abstract class ScopedBrowserPooledVisits extends ScopedBrowserPool {
 
       const started = Date.now()
       const timeoutMs = resolveVisitTimeoutMs(req)
-      const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+      const crashAbort = new AbortController()
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs), crashAbort.signal])
       const secrets = [...helpers.collectSecrets(req, grant), ...this.broker.getRegisteredSecrets()]
       const bundle = await this.resolveBundle(req, grant, initialOrigin)
       secrets.push(...collectBundleSecrets(bundle))
@@ -561,6 +591,7 @@ export abstract class ScopedBrowserPooledVisits extends ScopedBrowserPool {
         ...(req.onJsChunk ? { onJsChunk: req.onJsChunk } : {}),
       })
 
+      activeVisitCrashAborts.set(runtime, crashAbort)
       try {
         await hydrateContextSession(
           runtime.context,
@@ -582,7 +613,7 @@ export abstract class ScopedBrowserPooledVisits extends ScopedBrowserPool {
           state,
           { started, timeoutMs, secrets },
         )
-        const snapshot = await capturePooledSnapshot(runtime.page)
+        const snapshot = await capturePooledSnapshot(runtime.page, deadline)
 
         results.push(
           await assemblePooledVisitResult({
@@ -601,7 +632,13 @@ export abstract class ScopedBrowserPooledVisits extends ScopedBrowserPool {
             startedAt: started,
           }),
         )
+      } catch (err) {
+        // A deadline-abandoned page call may still be running in the renderer: retire the page, never recycle it.
+        if (deadline.aborted) runtime.closeOnRelease = true
+        throw err
       } finally {
+        if (activeVisitCrashAborts.get(runtime) === crashAbort)
+          activeVisitCrashAborts.delete(runtime)
         await this.releaseRuntimeLease(runtime, leaseOwner)
       }
     }

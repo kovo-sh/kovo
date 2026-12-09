@@ -309,6 +309,8 @@ export interface PlaywrightBindingSource {
 export interface PlaywrightPage {
   on(event: 'console', listener: (msg: { type(): string; text(): string }) => void): void
   on(event: 'pageerror', listener: (err: Error) => void): void
+  /** Renderer process crash: pending page calls may never settle (see `raceDeadline`). */
+  on(event: 'crash', listener: () => void): void
   exposeBinding?(
     name: string,
     callback: (source: PlaywrightBindingSource, ...args: unknown[]) => unknown,
