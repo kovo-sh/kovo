@@ -194,6 +194,17 @@ test('compile cache + tsbuildinfo are restored per job/shard, saved only from ma
   }
 })
 
+test('fast-tests installs ripgrep before the suites, mirroring the worker image runtime', () => {
+  const { jobs } = loadWorkflow()
+  const fast = steps(jobs['fast-tests'])
+  const install = fast.findIndex(s => /apt-get install[^\n]*\bripgrep\b/.test(s.run ?? ''))
+  const suites = fast.findIndex(s => (s.run ?? '').includes('bash scripts/run-fast-tests.sh --suites-only'))
+  assert.ok(install >= 0, 'fast-tests must apt-get install ripgrep (workspace rg / Patch Author rg tool suites)')
+  assert.ok(install < suites, 'ripgrep must be installed before the fast suites run')
+  const dockerfile = readFileSync(join(REPO_ROOT, 'worker/Dockerfile'), 'utf8')
+  assert.match(dockerfile, /apt-get install[^\n]*\bripgrep\b/, 'worker image is the runtime ripgrep contract CI mirrors')
+})
+
 test('verify aggregator needs every job and fails closed on any non-success result', () => {
   const { jobs } = loadWorkflow()
   const verify = jobs.verify

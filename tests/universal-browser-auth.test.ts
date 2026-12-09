@@ -16,6 +16,7 @@ import { refreshBrowserSessionForTest } from './helpers/browser-session-test-fac
 import type { PlaywrightBrowserLike, PlaywrightStorageState } from '../src/server/boundary/auth/browser-session-auth.ts'
 import { parseCurlCommand, parseCurlOrHeaderInput, tokenizeCurlArgs } from '../src/server/curl-parse.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
+import type { ObservedCustodyManifest } from '../src/server/boundary/auth/observed-custody-manifest.ts'
 import {
   buildPersonaHeader,
   createBrowserSessionPersona,
@@ -213,10 +214,31 @@ test('refreshBrowserSession & PersonaAuthManager perform 100% generic zero-IdP-c
     origins: [],
   }
 
+  // The operator's login capture proved `POST /api/auth/refresh` mints the credential the SPA sends; that
+  // custody-manifest tuple is the only approval for the unattended refresher to replay the mutation.
+  const custodyManifest: ObservedCustodyManifest = {
+    v: 1,
+    capturedAt: Date.now(),
+    refreshTuples: [{ origin, method: 'POST', path: '/api/auth/refresh' }],
+    truncated: false,
+  }
+
+  // 2a0. No custody manifest admits no first-party refresh mutation (fail closed, no path-name table).
+  const unapproved = await refreshBrowserSessionForTest({
+    storageState: initialStorageState,
+    targetOrigin: origin,
+    verifyPath: '/dashboard',
+    allowLocalLab: true,
+    settleMs: 200,
+  })
+  assert.equal(rotationCounter, 0, 'refresh POST must be blocked without a custody-manifest minter tuple')
+  assert.equal(unapproved.observedHeaders.Authorization, undefined)
+
   // 2a. Direct refreshBrowserSession() call: rotates HttpOnly cookie + observes Authorization Bearer + persists 0600 bundle!
   const refreshed1 = await refreshBrowserSessionForTest({
     storageState: initialStorageState,
     targetOrigin: origin,
+    custodyManifest,
     verifyPath: '/dashboard',
     allowLocalLab: true,
     settleMs: 800,
@@ -255,7 +277,14 @@ test('refreshBrowserSession & PersonaAuthManager perform 100% generic zero-IdP-c
     handle: 'spa-user',
     roleLabel: 'SPA User A',
     originAllowlist: [origin],
-    storageState: initialStorageState,
+    storageState: {
+      v: 1,
+      kind: 'browser_session',
+      targetOrigin: origin,
+      capturedAt: Date.now(),
+      storageState: initialStorageState,
+      custodyManifest,
+    },
     verifyPath: '/dashboard',
   })
 

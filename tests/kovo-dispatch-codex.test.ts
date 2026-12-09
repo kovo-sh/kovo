@@ -579,6 +579,15 @@ process.stdin.resume().on('end', () => {
 `,
     )
     chmodSync(stub, 0o755)
+    // Pool admission places every dispatch job as `coding-worker` (requiresClaude): the local probe only checks that
+    // `claude` resolves on PATH. CI runners have no Claude CLI, so pin the capability with a stub that fails loudly
+    // if a codex job ever spawns it.
+    const claudeStub = join(bin, 'claude')
+    writeFileSync(
+      claudeStub,
+      '#!/usr/bin/env bash\necho "unexpected claude spawn in codex ladder" >&2\nexit 97\n',
+    )
+    chmodSync(claudeStub, 0o755)
     const state = join(root, 'state')
     const env = {
       PATH: `${bin}:${process.env.PATH}`,

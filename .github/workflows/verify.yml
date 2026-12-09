@@ -146,6 +146,12 @@ jobs:
             node-compile-cache-${{ runner.os }}-node24-fast-tests-${{ matrix.shard }}-
       - run: npm ci
       - run: npm run worker:install
+      - name: Install ripgrep (workspace rg tools; mirrors worker/Dockerfile)
+        run: |
+          # Remove pre-installed Microsoft APT repo to prevent upstream packages.microsoft.com 403 flakes on Ubuntu 24.04 runners.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true
+          sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ripgrep
+          rg --version
       - name: Run fast hermetic unit suites (shard ${{ matrix.shard }}/4, quarantine & orphan enforced)
         run: bash scripts/run-fast-tests.sh --suites-only --quarantine tests/QUARANTINE.json --jobs 2 --shard ${{ matrix.shard }}/4
       - name: Save Node compile cache (main pushes only)
