@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { isLocalLabAllowed } from '../../core/config/index.ts'
+import { isLocalLabAllowed, resolveSafetyConfig } from '../../core/config/index.ts'
 import {
   ContainerSupervisor,
   getSharedContainerSupervisor,
@@ -28,12 +28,44 @@ import type {
   SeededPersonaSummary,
 } from './lab-runner-types.ts'
 
+/** Compose socket-proxy service host (README topology: `DOCKER_HOST=tcp://docker-proxy:2375`). */
+const COMPOSE_DOCKER_PROXY_HOST = 'docker-proxy'
+
+/**
+ * Typed refusal: the local lab needs Docker verbs (networks, volumes, image builds) that the
+ * compose `docker-proxy` allowlist denies (`NETWORKS/VOLUMES/BUILD: "0"`), so it must run against
+ * a host Docker daemon. Thrown up front instead of failing mid-boot on a proxy 403.
+ */
+export class LabRequiresHostDockerError extends Error {
+  readonly code = 'LAB_REQUIRES_HOST_DOCKER'
+  readonly dockerHost: string
+
+  constructor(dockerHost: string) {
+    super(
+      `Local-lab app runner requires a host Docker daemon, but DOCKER_HOST (${dockerHost}) targets the compose ` +
+        'docker-proxy, whose allowlist denies the network/volume/build verbs the lab needs (LAB_REQUIRES_HOST_DOCKER).',
+    )
+    this.name = 'LabRequiresHostDockerError'
+    this.dockerHost = dockerHost
+  }
+}
+
+/** True when `DOCKER_HOST` is a TCP/HTTP endpoint on the compose `docker-proxy` service host. */
+export function dockerHostTargetsComposeProxy(dockerHost: string | null): boolean {
+  const host = dockerHost?.trim().match(/^(?:tcp|https?):\/\/(?:[^@/?#]*@)?([^/:?#]+)/i)?.[1]
+  return host?.toLowerCase() === COMPOSE_DOCKER_PROXY_HOST
+}
+
 export function assertLocalLabAllowed(environment: string): void {
   if (environment !== 'local-lab') {
     throw new Error(
       `Local-lab app runner is forbidden on "${environment}" projects. Requires project.environment === 'local-lab'.`,
     )
   }
+  // Checked before (and regardless of) the KOVO_ALLOW_LOCAL_LAB opt-in: the proxy cannot serve the lab.
+  const { dockerHost } = resolveSafetyConfig()
+  if (dockerHost && dockerHostTargetsComposeProxy(dockerHost))
+    throw new LabRequiresHostDockerError(dockerHost)
   if (!isLocalLabAllowed()) {
     throw new Error('Local-lab app runner requires KOVO_ALLOW_LOCAL_LAB=1.')
   }

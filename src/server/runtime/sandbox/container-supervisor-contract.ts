@@ -66,6 +66,8 @@ export interface LabRecoveryResult {
   volumesRemoved: number
   tempDirsRemoved: number
   recoveredFromRecord: boolean
+  /** Docker verbs (e.g. `network rm`) a socket proxy refused with HTTP 403; resources may remain. */
+  proxyDenied?: string[]
 }
 
 export interface SupervisedTargetHandle {

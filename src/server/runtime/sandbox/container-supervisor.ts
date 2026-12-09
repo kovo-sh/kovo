@@ -10,7 +10,8 @@
  *   - Synchronous signal/exit best-effort reaping (`reapSyncAll`)
  *
  * Facade over cohesive `container-supervisor-*.ts` sub-modules: `-contract` (owner labels + types),
- * `-records` (crash-recovery record files), `-signals` (signal/exit reaping hooks), and the class
+ * `-records` (crash-recovery record files), `-signals` (signal/exit reaping hooks), `-proxy-denial`
+ * (socket-proxy 403 classification), and the class
  * chain `-registry` -> `-reaper` -> `ContainerSupervisor` (option resolution, label scans, recovery).
  */
 import { isAbsolute, join } from 'node:path'
@@ -36,6 +37,7 @@ import type {
   PersistedLabContainerRef,
 } from './container-supervisor-contract.ts'
 import { ContainerSupervisorReaper, isMissingContainerError } from './container-supervisor-reaper.ts'
+import { isDockerProxyDeniedError, removeDockerArtifact } from './container-supervisor-proxy-denial.ts'
 import { releaseLabNetworkSubnet } from '../lab/lab-proxy-container-args.ts'
 import { resolveKovoTmpDir } from '../lab/lab-runner-repo-sandbox.ts'
 import { currentPidNamespace, normalizeDockerLabel, readProcStartTicks } from './worker-backend-owner.ts'
@@ -148,7 +150,15 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
     this.foreignOwnerTtlMs = Math.max(0, options.foreignOwnerTtlMs ?? DEFAULT_LAB_FOREIGN_OWNER_TTL_MS)
   }
 
-  async listByLabel(kind: 'container' | 'network' | 'volume', runId: string): Promise<string[]> {
+  /**
+   * Label scan. A docker-proxy 403 (verb outside the compose allowlist) is recorded in `denied`
+   * when supplied, so recovery reports it instead of silently looking like "nothing to reap".
+   */
+  async listByLabel(
+    kind: 'container' | 'network' | 'volume',
+    runId: string,
+    denied?: Set<string>,
+  ): Promise<string[]> {
     const args = kind === 'container'
       ? ['ps', '-aq', '--filter', `label=${LAB_LABELS.run}=${runId}`]
       : kind === 'network'
@@ -157,7 +167,8 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
     try {
       const out = await this.docker(args, AbortSignal.timeout(10_000))
       return out.trim().split(/\s+/).filter(Boolean).slice(0, 64)
-    } catch {
+    } catch (err) {
+      if (isDockerProxyDeniedError(err)) denied?.add(`${kind} ls`)
       return []
     }
   }
@@ -271,13 +282,14 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
       tempDirsRemoved: 0,
       recoveredFromRecord: record !== null,
     }
+    const denied = new Set<string>()
 
     const containerTargets = new Set<string>([
       ...(record?.containerNames ?? []),
       ...(record?.containerIds ?? []),
       ...(record?.proxyContainerName ? [record.proxyContainerName] : []),
       ...extraContainerNames,
-      ...(await this.listByLabel('container', runId)),
+      ...(await this.listByLabel('container', runId, denied)),
     ])
     const processedContainers = new Set<string>()
     for (const target of containerTargets) {
@@ -298,21 +310,29 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
 
     const networkTargets = new Set<string>([
       ...(record?.networkName ? [record.networkName] : []),
-      ...(await this.listByLabel('network', runId)),
+      ...(await this.listByLabel('network', runId, denied)),
     ])
     for (const network of networkTargets) {
       if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(network)) continue
-      if (await this.tryDocker(['network', 'rm', network])) result.networksRemoved += 1
+      if (await removeDockerArtifact(this.docker, ['network', 'rm', network], denied)) result.networksRemoved += 1
       releaseLabNetworkSubnet(network)
     }
 
     const volumeTargets = new Set<string>([
       ...(record?.volumes ?? []),
-      ...(await this.listByLabel('volume', runId)),
+      ...(await this.listByLabel('volume', runId, denied)),
     ])
     for (const volume of volumeTargets) {
       if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(volume)) continue
-      if (await this.tryDocker(['volume', 'rm', '--force', volume])) result.volumesRemoved += 1
+      if (await removeDockerArtifact(this.docker, ['volume', 'rm', '--force', volume], denied)) result.volumesRemoved += 1
+    }
+    if (denied.size > 0) {
+      result.proxyDenied = [...denied].sort()
+      // Distinct from "0 removed": the Docker endpoint refused these verbs, so resources may remain.
+      console.warn(
+        `[container-supervisor] docker-proxy denied ${result.proxyDenied.join(', ')} for lab run ${runId}; ` +
+          'lab networks/volumes were not reaped (local lab requires a host Docker daemon).',
+      )
     }
 
     if (safeRemoveLabTempDir(record?.sanitizedRepoDir, [LAB_PATHS.repoPrefix])) result.tempDirsRemoved += 1
