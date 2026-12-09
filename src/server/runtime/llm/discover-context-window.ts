@@ -1,24 +1,20 @@
 /**
  * Universal context-window discovery for a model profile that omits `contextWindow`. Three tiers, no model tables:
- *  1. Live `<endpoint>/models` probe through `EgressGateway` (same SSRF / loopback policy as provider streams), reading
+ *  1. Live `<endpoint>/models` probe via `providerEgressGet` (same SSRF / loopback policy as provider streams), reading
  *     the OpenAI-compatible catalog's window field (`context_window` / `context_length` / `max_model_len` /
  *     `top_provider.context_length`).
  *  2. The `@earendil-works/pi-ai` built-in model catalog (endpoint-origin matches first).
  *  3. `defaultContextWindowForModel` (the Flash-family 1M default, else `CONSERVATIVE_UNKNOWN_CONTEXT_WINDOW`).
  */
 import type { ProviderProtocol } from '../../../domain.ts'
-import {
-  defaultContextWindowForModel,
-  isFlashFamilyModelId,
-  isLocalModelEnvEnabled,
-} from '../../../domain.ts'
-import { EgressGateway } from '../../boundary/egress/gateway.ts'
+import { defaultContextWindowForModel, isFlashFamilyModelId } from '../../../domain.ts'
 import { MODEL_CATALOG_PROBE_BOUNDS } from '../../core/budgets/run-safety-budgets-llm.ts'
 import {
   MAX_EXPLICIT_CONTEXT_WINDOW,
   MIN_EXPLICIT_CONTEXT_WINDOW,
 } from '../../provider-runtime-policy.ts'
 import { redact } from '../../redact.ts'
+import { providerEgressGet } from './provider.ts'
 
 /** Smallest live / catalog window accepted as real (smaller values are treated as absent). */
 const MIN_DISCOVERED_CONTEXT_WINDOW = 4_096
@@ -119,17 +115,11 @@ function catalogAuthHeaders(target: ContextWindowTarget): Record<string, string>
 
 async function probeLiveModelsEndpoint(target: ContextWindowTarget): Promise<LiveProbe> {
   const url = target.endpoint.replace(/\/+$/, '') + '/models'
-  const allowLocalModel = isLocalModelEnvEnabled()
   try {
-    const response = await EgressGateway.egressFetch(
+    const response = await providerEgressGet(
       url,
-      { method: 'GET', headers: catalogAuthHeaders(target), redirect: 'error' },
-      {
-        allowLocalLab: false,
-        allowedLoopbackOnlyHosts: allowLocalModel ? ['127.0.0.1', 'localhost'] : undefined,
-        timeoutMs: MODEL_CATALOG_PROBE_BOUNDS.timeoutMs,
-        maxResponseBytes: MODEL_CATALOG_PROBE_BOUNDS.maxResponseBytes,
-      },
+      catalogAuthHeaders(target),
+      MODEL_CATALOG_PROBE_BOUNDS,
     )
     if (!response.ok)
       return { kind: 'missed', error: `GET /models returned HTTP ${response.status}` }
