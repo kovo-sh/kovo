@@ -1,0 +1,449 @@
+/**
+ * C47-MWPI W0-S1: run-scoped FIFO quiesce barrier, one lane per origin. Hops carry an explicit `leaseToken` from
+ * `openLease` (never `AsyncLocalStorage`, which Playwright `route` callbacks drop), so the exclusive holder re-enters
+ * instead of self-deadlocking. `PASSIVE_READ` is granted at once; `EXPLORE_MUTATION` is shared but waits out a foreign
+ * exclusive hold; `EXCLUSIVE_PROVE` waits for foreign in-flight mutations to drain, then holds the origin until
+ * `releaseLease` or `ORIGIN_QUIESCE_HOLD_MAX_MS` (revocation). Every mutating hop bumps `originMutationEpoch`, so
+ * `snapshotLease` counts foreign mutations in a window exactly. A drain that times out or aborts with foreign mutations
+ * in flight retires them as uncertain: they stop blocking drains and every overlapping window reports
+ * `uncertainEpoch: true`, so proof settlement fails closed.
+ */
+import { randomUUID } from 'node:crypto'
+import {
+  ORIGIN_QUIESCE_HOLD_MAX_MS,
+  ORIGIN_QUIESCE_WAIT_MAX_MS,
+  WORKER_TELEMETRY_MAX_BUCKETS,
+} from '../../run-safety-budgets.ts'
+
+interface HopRequestBase {
+  readonly origin: string
+  readonly leaseToken: string
+  readonly workerId: string
+  readonly signal: AbortSignal | null
+}
+export type OriginQuiesceHopRequest = HopRequestBase &
+  (
+    | { readonly mode: 'PASSIVE_READ' | 'EXPLORE_MUTATION' }
+    | { readonly mode: 'EXCLUSIVE_PROVE'; readonly mutating: boolean }
+  )
+
+export interface OriginQuiesceHop {
+  readonly epoch: number
+  readonly mutating: boolean
+  /** Idempotent; a mutating hop counts as in flight (blocking exclusive drains) until released. */
+  release(): void
+}
+
+export interface OriginQuiesceCounters {
+  exclusive_grants: number
+  shared_grants: number
+  reentrant_hits: number
+  uncertain_retirements: number
+}
+
+export interface OriginQuiesceLeaseSnapshot {
+  readonly state: 'open' | 'released' | 'revoked'
+  readonly holdsExclusive: boolean
+  readonly epochStart: number
+  readonly epochEnd: number
+  readonly ownMutatingExchanges: number
+  /** Foreign mutating hops entered inside the window plus foreign hops already in flight when the lease opened. */
+  readonly foreignMutationsInWindow: number
+  readonly uncertainEpoch: boolean
+  readonly lockWaitMs: number
+  readonly counters: Readonly<OriginQuiesceCounters>
+}
+
+export type OriginQuiesceErrorCode =
+  | 'wait_timeout'
+  | 'aborted'
+  | 'unknown_lease'
+  | 'lease_revoked'
+  | 'lease_released'
+  | 'lease_origin_mismatch'
+  | 'lease_worker_mismatch'
+  | 'invalid_origin'
+  | 'barrier_disposed'
+
+const quiesceError = (code: OriginQuiesceErrorCode, detail: string) =>
+  new OriginQuiesceError(code, detail)
+
+export class OriginQuiesceError extends Error {
+  readonly code: OriginQuiesceErrorCode
+  constructor(code: OriginQuiesceErrorCode, detail: string) {
+    super(`origin quiesce barrier: ${code}: ${detail}`)
+    this.name = 'OriginQuiesceError'
+    this.code = code
+  }
+}
+
+/** Test/operator overrides; each one is clamped to its registered physical ceiling in `run-safety-budgets.ts`. */
+export interface OriginQuiesceBarrierOptions {
+  readonly waitMaxMs?: number
+  readonly holdMaxMs?: number
+  readonly telemetryMaxBuckets?: number
+}
+
+interface LeaseState {
+  readonly token: string
+  readonly workerId: string
+  readonly lane: Lane
+  readonly epochStart: number
+  readonly foreignInFlightAtOpen: number
+  readonly counters: OriginQuiesceCounters
+  state: 'open' | 'released' | 'revoked'
+  epochEnd: number | null
+  own: number
+  uncertain: boolean
+  lockWaitMs: number
+  holdTimer: ReturnType<typeof setTimeout> | null
+}
+
+interface Waiter {
+  readonly lease: LeaseState
+  readonly exclusive: boolean
+  readonly mutating: boolean
+  readonly enqueuedAt: number
+  readonly settle: (outcome: OriginQuiesceHop | OriginQuiesceError) => void
+  detach: () => void
+}
+
+interface Lane {
+  readonly origin: string
+  epoch: number
+  holder: LeaseState | null
+  readonly queue: Waiter[]
+  readonly liveMutations: Set<{ readonly token: string; uncertain: boolean }>
+  readonly leases: Set<LeaseState>
+  uncertainLive: number
+}
+
+const zeroCounters = (): OriginQuiesceCounters => ({
+  exclusive_grants: 0,
+  shared_grants: 0,
+  reentrant_hits: 0,
+  uncertain_retirements: 0,
+})
+
+const clampToCeiling = (value: number | undefined, ceiling: number): number =>
+  value === undefined || !Number.isFinite(value)
+    ? ceiling
+    : Math.max(1, Math.min(ceiling, Math.floor(value)))
+
+function normalizeOrigin(raw: string): string {
+  let origin: string
+  try {
+    origin = new URL(raw).origin
+  } catch (error) {
+    throw quiesceError('invalid_origin', `${JSON.stringify(raw)}: ${(error as Error).message}`)
+  }
+  if (origin === 'null') throw quiesceError('invalid_origin', `${JSON.stringify(raw)} is opaque`)
+  return origin
+}
+
+/** One run's barrier: a FIFO lane per origin plus its leases. Built only via the run registry below. */
+export type { OriginQuiesceBarrier }
+class OriginQuiesceBarrier {
+  readonly #waitMaxMs: number
+  readonly #holdMaxMs: number
+  readonly #maxBuckets: number
+  readonly #lanes = new Map<string, Lane>()
+  readonly #leases = new Map<string, LeaseState>()
+  readonly #workerBuckets = new Map<string, OriginQuiesceCounters>()
+  #overflow: OriginQuiesceCounters | null = null
+  #foldedEvents = 0
+  #disposed = false
+
+  constructor(options: OriginQuiesceBarrierOptions = {}) {
+    this.#waitMaxMs = clampToCeiling(options.waitMaxMs, ORIGIN_QUIESCE_WAIT_MAX_MS)
+    this.#holdMaxMs = clampToCeiling(options.holdMaxMs, ORIGIN_QUIESCE_HOLD_MAX_MS)
+    this.#maxBuckets = clampToCeiling(options.telemetryMaxBuckets, WORKER_TELEMETRY_MAX_BUCKETS)
+  }
+
+  /** Opens a lease window on `origin`; every hop of that worker's probe passes the returned token explicitly. */
+  openLease(input: { readonly origin: string; readonly workerId: string }): string {
+    this.#assertLive()
+    const origin = normalizeOrigin(input.origin)
+    const lane = this.#lane(origin)
+    const lease: LeaseState = {
+      token: `oqb_${randomUUID()}`,
+      workerId: input.workerId,
+      lane,
+      epochStart: lane.epoch,
+      foreignInFlightAtOpen: lane.liveMutations.size,
+      counters: zeroCounters(),
+      state: 'open',
+      epochEnd: null,
+      own: 0,
+      uncertain: lane.uncertainLive > 0,
+      lockWaitMs: 0,
+      holdTimer: null,
+    }
+    lane.leases.add(lease)
+    this.#leases.set(lease.token, lease)
+    return lease.token
+  }
+
+  async enterHop(request: OriginQuiesceHopRequest): Promise<OriginQuiesceHop> {
+    const lease = this.#requireLease(request.leaseToken)
+    const lane = lease.lane
+    if (lease.state === 'revoked')
+      throw quiesceError('lease_revoked', `${lease.token} held > ${this.#holdMaxMs}ms`)
+    const origin = normalizeOrigin(request.origin)
+    if (origin !== lane.origin)
+      throw quiesceError('lease_origin_mismatch', `${origin} != ${lane.origin}`)
+    const { workerId, signal, mode } = request
+    if (workerId !== lease.workerId)
+      throw quiesceError('lease_worker_mismatch', `${workerId} != ${lease.workerId}`)
+    if (signal?.aborted) throw quiesceError('aborted', `signal aborted before ${mode} hop`)
+    const mutating = mode === 'EXPLORE_MUTATION' || (mode === 'EXCLUSIVE_PROVE' && request.mutating)
+    if (lane.holder === lease || mode === 'PASSIVE_READ') {
+      this.#count(lease, lane.holder === lease ? 'reentrant_hits' : 'shared_grants')
+      return this.#admit(lease, mutating)
+    }
+    return new Promise<OriginQuiesceHop>((resolve, reject) => {
+      const exclusive = mode === 'EXCLUSIVE_PROVE'
+      const waiter: Waiter = {
+        lease,
+        exclusive,
+        mutating,
+        enqueuedAt: performance.now(),
+        settle: outcome =>
+          outcome instanceof OriginQuiesceError ? reject(outcome) : resolve(outcome),
+        detach: () => {},
+      }
+      const timer = setTimeout(() => this.#failWaiter(waiter, 'wait_timeout'), this.#waitMaxMs)
+      const onAbort = () => this.#failWaiter(waiter, 'aborted')
+      signal?.addEventListener('abort', onAbort, { once: true })
+      waiter.detach = () => (clearTimeout(timer), signal?.removeEventListener('abort', onAbort))
+      timer.unref()
+      lane.queue.push(waiter)
+      this.#pump(lane)
+    })
+  }
+
+  snapshotLease(leaseToken: string): OriginQuiesceLeaseSnapshot {
+    return this.#snapshot(this.#requireLease(leaseToken))
+  }
+
+  /** Closes the lease window (dropping exclusivity) and returns its final snapshot; the lease state is deleted. */
+  releaseLease(leaseToken: string): OriginQuiesceLeaseSnapshot {
+    const lease = this.#requireLease(leaseToken)
+    const lane = lease.lane
+    this.#rejectLeaseWaiters(lease, 'lease_released')
+    this.#endWindow(lease, lease.state === 'revoked' ? 'revoked' : 'released')
+    const snapshot = this.#snapshot(lease)
+    lane.leases.delete(lease)
+    this.#leases.delete(leaseToken)
+    this.#pump(lane)
+    return snapshot
+  }
+
+  /** Per-worker counters; workers past the bucket ceiling fold into `overflow` (`foldedEvents` = truncation). */
+  telemetry() {
+    const workers = Object.fromEntries(
+      [...this.#workerBuckets].map(([id, counters]) => [id, { ...counters }]),
+    )
+    const overflow = this.#overflow ? { ...this.#overflow } : null
+    return { workers, overflow, foldedEvents: this.#foldedEvents, maxBuckets: this.#maxBuckets }
+  }
+
+  /** Run teardown: rejects every waiter, clears hold timers, and drops all per-run state. */
+  dispose(): void {
+    if (this.#disposed) return
+    this.#disposed = true
+    for (const lane of this.#lanes.values())
+      for (const waiter of lane.queue.splice(0))
+        this.#settleWaiter(waiter, quiesceError('barrier_disposed', lane.origin))
+    for (const lease of this.#leases.values()) if (lease.holdTimer) clearTimeout(lease.holdTimer)
+    this.#lanes.clear()
+    this.#leases.clear()
+    this.#workerBuckets.clear()
+  }
+
+  #assertLive(): void {
+    if (this.#disposed) throw quiesceError('barrier_disposed', 'run barrier already disposed')
+  }
+
+  #requireLease(leaseToken: string): LeaseState {
+    this.#assertLive()
+    const lease = this.#leases.get(leaseToken)
+    if (!lease) throw quiesceError('unknown_lease', leaseToken)
+    return lease
+  }
+
+  #lane(origin: string): Lane {
+    const existing = this.#lanes.get(origin)
+    if (existing) return existing
+    const lane: Lane = {
+      origin,
+      epoch: 0,
+      holder: null,
+      queue: [],
+      liveMutations: new Set(),
+      leases: new Set(),
+      uncertainLive: 0,
+    }
+    this.#lanes.set(origin, lane)
+    return lane
+  }
+
+  #admit(lease: LeaseState, mutating: boolean): OriginQuiesceHop {
+    const lane = lease.lane
+    if (!mutating) return { epoch: lane.epoch, mutating, release: () => undefined }
+    lane.epoch += 1
+    lease.own += 1
+    const record = { token: lease.token, uncertain: false }
+    lane.liveMutations.add(record)
+    return {
+      epoch: lane.epoch,
+      mutating,
+      release: () => {
+        if (!lane.liveMutations.delete(record)) return
+        if (record.uncertain) lane.uncertainLive -= 1
+        if (!this.#disposed) this.#pump(lane)
+      },
+    }
+  }
+
+  /** An exclusive head must wait: nobody holds the origin, but foreign un-retired mutations are still in flight. */
+  #drainBlocked(lane: Lane, waiter: Waiter): boolean {
+    if (!waiter.exclusive || lane.holder !== null) return false
+    for (const record of lane.liveMutations)
+      if (record.token !== waiter.lease.token && !record.uncertain) return true
+    return false
+  }
+
+  /** Strict FIFO: grant from the head until the first request that is incompatible with the current holder/drain. */
+  #pump(lane: Lane): void {
+    while (lane.queue.length > 0) {
+      const head = lane.queue[0]!
+      if (lane.holder !== null && lane.holder !== head.lease) return
+      if (this.#drainBlocked(lane, head)) return
+      lane.queue.shift()
+      this.#grant(lane, head)
+    }
+  }
+
+  #grant(lane: Lane, waiter: Waiter): void {
+    const lease = waiter.lease
+    lease.lockWaitMs += performance.now() - waiter.enqueuedAt
+    if (lane.holder === lease) {
+      this.#count(lease, 'reentrant_hits')
+    } else if (waiter.exclusive) {
+      lane.holder = lease
+      this.#count(lease, 'exclusive_grants')
+      lease.holdTimer = setTimeout(() => this.#revoke(lease), this.#holdMaxMs)
+      lease.holdTimer.unref()
+    } else {
+      this.#count(lease, 'shared_grants')
+    }
+    this.#settleWaiter(waiter, this.#admit(lease, waiter.mutating))
+  }
+
+  #failWaiter(waiter: Waiter, code: 'wait_timeout' | 'aborted'): void {
+    const lane = waiter.lease.lane
+    const index = lane.queue.indexOf(waiter)
+    if (index < 0) return
+    const lease = waiter.lease
+    const drainStalled = index === 0 && this.#drainBlocked(lane, waiter)
+    lane.queue.splice(index, 1)
+    lease.lockWaitMs += performance.now() - waiter.enqueuedAt
+    if (drainStalled) this.#retireUncertain(lane, lease)
+    const detail = `${lane.origin} exclusive=${waiter.exclusive} max=${this.#waitMaxMs}ms drain_stalled=${drainStalled}`
+    this.#settleWaiter(waiter, quiesceError(code, detail))
+    this.#pump(lane)
+  }
+
+  /** Drain failed with foreign mutations in flight: retire them as uncertain and taint every overlapping window. */
+  #retireUncertain(lane: Lane, lease: LeaseState): void {
+    for (const record of lane.liveMutations) {
+      if (record.token === lease.token || record.uncertain) continue
+      record.uncertain = true
+      lane.uncertainLive += 1
+    }
+    for (const open of lane.leases) open.uncertain = true
+    this.#count(lease, 'uncertain_retirements')
+  }
+
+  /** `ORIGIN_QUIESCE_HOLD_MAX_MS` elapsed: drop exclusivity, freeze the window as uncertain, reject queued hops. */
+  #revoke(lease: LeaseState): void {
+    if (lease.lane.holder !== lease || lease.state !== 'open') return
+    lease.uncertain = true
+    this.#rejectLeaseWaiters(lease, 'lease_revoked')
+    this.#endWindow(lease, 'revoked')
+    this.#pump(lease.lane)
+  }
+
+  #endWindow(lease: LeaseState, state: 'released' | 'revoked'): void {
+    if (lease.holdTimer) clearTimeout(lease.holdTimer)
+    lease.holdTimer = null
+    if (lease.lane.holder === lease) lease.lane.holder = null
+    if (lease.epochEnd === null) lease.epochEnd = lease.lane.epoch
+    lease.state = state
+  }
+
+  #rejectLeaseWaiters(lease: LeaseState, code: 'lease_revoked' | 'lease_released'): void {
+    const lane = lease.lane
+    for (let index = lane.queue.length - 1; index >= 0; index -= 1) {
+      const waiter = lane.queue[index]!
+      if (waiter.lease !== lease) continue
+      lane.queue.splice(index, 1)
+      this.#settleWaiter(waiter, quiesceError(code, lease.token))
+    }
+  }
+
+  #settleWaiter(waiter: Waiter, outcome: OriginQuiesceHop | OriginQuiesceError): void {
+    waiter.detach()
+    waiter.settle(outcome)
+  }
+
+  #snapshot(lease: LeaseState): OriginQuiesceLeaseSnapshot {
+    const epochEnd = lease.epochEnd ?? lease.lane.epoch
+    return {
+      state: lease.state,
+      holdsExclusive: lease.lane.holder === lease,
+      epochStart: lease.epochStart,
+      epochEnd,
+      ownMutatingExchanges: lease.own,
+      foreignMutationsInWindow:
+        epochEnd - lease.epochStart - lease.own + lease.foreignInFlightAtOpen,
+      uncertainEpoch: lease.uncertain,
+      lockWaitMs: lease.lockWaitMs,
+      counters: { ...lease.counters },
+    }
+  }
+
+  #count(lease: LeaseState, key: keyof OriginQuiesceCounters): void {
+    lease.counters[key] += 1
+    const [buckets, id] = [this.#workerBuckets, lease.workerId]
+    if (!buckets.has(id) && buckets.size < this.#maxBuckets) buckets.set(id, zeroCounters())
+    const bucket = buckets.get(id) ?? (this.#overflow ??= zeroCounters())
+    if (bucket === this.#overflow) this.#foldedEvents += 1
+    bucket[key] += 1
+  }
+}
+
+/** Run-level registry: every transport seam of one run shares ONE barrier (and so one FIFO lane per origin). */
+export class OriginQuiesceBarrierRegistry {
+  readonly #options: OriginQuiesceBarrierOptions
+  readonly #barriers = new Map<string, OriginQuiesceBarrier>()
+
+  constructor(options: OriginQuiesceBarrierOptions = {}) {
+    this.#options = options
+  }
+
+  forRun(runId: string): OriginQuiesceBarrier {
+    const existing = this.#barriers.get(runId)
+    if (existing) return existing
+    const barrier = new OriginQuiesceBarrier(this.#options)
+    this.#barriers.set(runId, barrier)
+    return barrier
+  }
+
+  /** Run teardown (R7): disposes and forgets the run's barrier; a no-op for unknown runs. */
+  disposeRun(runId: string): void {
+    this.#barriers.get(runId)?.dispose()
+    this.#barriers.delete(runId)
+  }
+}
