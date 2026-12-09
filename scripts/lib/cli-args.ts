@@ -1,0 +1,319 @@
+/** `kovo scan` argv parsing + help text (split from `scripts/cli.ts`; re-exported there). */
+import { resolve } from 'node:path'
+import { assetOriginForEnvironment } from '../../src/domain.ts'
+import type { CapabilityTier } from '../../src/domain.ts'
+import { assertLocalLabAllowed } from '../../src/server/lab-runner.ts'
+import type { CodeAuditorBackendConfig } from '../../src/server/engine/code-auditor-backend.ts'
+import {
+  AUDITOR_BACKEND_HELP, isAuditorBackendFlag, resolveAuditorBackendFlags, type AuditorBackendFlags,
+} from './cli-auditor-backend-args.ts'
+
+export type FailOnSeverity = 'critical' | 'high' | 'medium' | 'low'
+
+export interface CliOptions {
+  command: 'scan' | 'help'
+  repos: string[]
+  diffBase?: string
+  origins: string[]
+  tier?: CapabilityTier
+  personas: string[]
+  maxRps: number
+  budgetUsd: number
+  budgetRequests?: number
+  sarifPath?: string
+  failOn: FailOnSeverity
+  localLab: boolean
+  composeFile?: string
+  labPort?: number
+  labHealthPath?: string
+  labSeedCommand?: string
+  iast: boolean
+  outputDir: string
+  goal?: string
+  timeoutSec: number
+  /** True when the operator passed `--timeout-sec` explicitly (makes it the engine's explicit run budget). */
+  timeoutExplicit?: boolean
+  /** `--no-llm`: run `Execution` with zero LLM (no model profile required): the deterministic Recall v10 matrix sweep
+   *  (the sole `--no-llm` path; `KOVO_V10_MATRIX_SWEEP` only gates the agentic sweep). */
+  noLlm: boolean
+  /** Dev-only stage ablation: `--seed-surface <json>` leads injected into the Lead Market at T=0 (discovery hints only). */
+  seedSurfacePath?: string
+  /** `--resume-run <runId>`: re-owe the OPEN coverage obligations that prior run (same `--output-dir`) saved. */
+  resumeRunId?: string
+  /** `--seed-surface-only`: run ONLY the seeded leads (no white-box pre-pass, matrix sweep, browser crawl, or hunters). */
+  seedSurfaceOnly: boolean
+  /** `--advisory-out <dir>`: Gate-6 auto-certify + local human-review advisory bundle per confirmed CVSS >= 7.0 finding. */
+  advisoryOut?: string
+  /** `--known-advisories <file>`: offline OSV/GHSA records for the advisory duplicate check (needs --advisory-out). */
+  knownAdvisoriesPath?: string
+  /** Dual-Role Code Auditor backend (`--auditor-*`; absent => the default single-model auditor). */
+  auditorBackend?: CodeAuditorBackendConfig
+  help: boolean
+}
+
+export function formatCliHelp(): string {
+  return [
+    'Kovo Headless Security Scanner CLI',
+    '',
+    'Usage:',
+    '  kovo scan [options]',
+    '',
+    'Options:',
+    '  --repo <path>              Local repository path to mount read-only into /repos (repeatable)',
+    '  --diff-base <ref>          PR-diff CI mode: scope audit to `git diff --name-only <ref>...HEAD`',
+    '  --origin <url>             Approved target origin URL (repeatable)',
+    '  --tier <0-3>               Capability tier (0=offline/static, 1=read-only, 2=auth, 3=active/HITL)',
+    '  --persona <handle:file>    Persona credential file (repeatable; file MUST be mode 0600)',
+    '                             JSON form: {"secret","authKind":"cookie|bearer|header","headerName",',
+    '                             "headers":{"x-api-key":"..."}} sends extra headers with the credential',
+    '  --max-rps <n>              Max requests per second per origin (default: 5)',
+    '  --budget-usd <n>           Max LLM spend budget in USD (default: 15)',
+    '  --budget-requests <n>      Max brokered requests (default: 4000 public / 10000 local-lab)',
+    '  --sarif <path>             Write OASIS SARIF 2.1.0 report JSON to path',
+    '  --fail-on <severity>       Exit code 2 threshold: critical|high|medium|low (default: high)',
+    '  --local-lab                Enable local-lab HTTP/port target mode (requires KOVO_ALLOW_LOCAL_LAB=1)',
+    '  --compose <file>           Docker Compose file relative to --repo for --local-lab stack',
+    '  --lab-port <n>             Internal port for --local-lab container (default: 8080)',
+    '  --lab-health <path>        Health check path for --local-lab container (default: /health)',
+    '  --lab-seed <cmd>           Deterministic persona seed command for --local-lab stack',
+    '  --iast                     Enable opt-in local-lab IAST & coverage telemetry side-channel',
+    '  --output-dir <dir>         Output directory for SQLite state, Markdown & JSON reports',
+    '  --goal <text>              Custom assessment goal prompt',
+    '  --timeout-sec <n>          Maximum run duration in seconds (default: 900)',
+    '  --no-llm                   Zero-LLM scan (no model profile needed): runs the deterministic Recall v10 matrix',
+    '                             sweep (the sole --no-llm path).',
+    '                             Without it a live scan requires an enabled model profile and fails fast with',
+    '                             V9_MODEL_REQUIRED',
+    '  --seed-surface <json>      Dev-only stage ablation: JSON array of leads ({method, path, vulnClass, opId?, origin?,',
+    '                             notes?}) seeded into the Lead Market at T=0. Hints only: every finding still needs live',
+    '                             brokered verification + the confirmation kernel. Not with --no-llm',
+    '  --seed-surface-only        With --seed-surface: probe ONLY the seeded leads (skips white-box pre-pass, matrix sweep,',
+    '                             browser crawl, and background hunters) and finish when they settle',
+    '  --advisory-out <dir>       Gate-6 auto-certify + write local GitHub PVR advisory bundles for confirmed',
+    '                             CVSS >= 7.0 findings (human review only; never submitted). See "kovo advisory --help"',
+    '  --known-advisories <file>  Offline OSV/GHSA JSON records for the advisory duplicate check',
+    '  --resume-run <runId>       Resume the open coverage frontier a prior run in this --output-dir saved',
+    ...AUDITOR_BACKEND_HELP,
+    '  -h, --help                 Show this help message',
+    '',
+    'Exit Codes:',
+    '  0  Completed cleanly with zero confirmed/static_verified findings >= --fail-on',
+    '  1  Fatal error, invalid arguments, policy violation, or incomplete/failed run',
+    '  2  One or more confirmed/static_verified findings >= --fail-on threshold',
+  ].join('\n')
+}
+
+export function validateOriginForCli(raw: string, localLab: boolean): string {
+  if (localLab) {
+    assertLocalLabAllowed('local-lab')
+  }
+  return assetOriginForEnvironment(localLab ? 'local-lab' : 'public').parse(raw)
+}
+
+export function parseCliArgs(argv: readonly string[]): CliOptions {
+  const args = [...argv]
+  let command: 'scan' | 'help' = 'scan'
+  if (args[0] === 'scan') {
+    args.shift()
+  } else if (args[0] === 'help' || args[0] === '--help' || args[0] === '-h') {
+    return {
+      command: 'help',
+      repos: [],
+      origins: [],
+      personas: [],
+      maxRps: 5,
+      budgetUsd: 15,
+      failOn: 'high',
+      localLab: false,
+      iast: false,
+      outputDir: resolve('.kovo', 'cli-run'),
+      timeoutSec: 900,
+      noLlm: false,
+      seedSurfaceOnly: false,
+      help: true,
+    }
+  } else if (args[0] && !args[0].startsWith('-')) {
+    throw new Error(`Unknown Kovo CLI command: "${args[0]}". Expected "kovo scan".`)
+  }
+
+  const opts: CliOptions = {
+    command,
+    repos: [],
+    origins: [],
+    personas: [],
+    maxRps: 5,
+    budgetUsd: 15,
+    failOn: 'high',
+    localLab: false,
+    iast: false,
+    outputDir: resolve('.kovo', `cli-run-${Date.now()}`),
+    timeoutSec: 900,
+    noLlm: false,
+    seedSurfaceOnly: false,
+    help: false,
+  }
+
+  const nextValue = (flag: string, i: number): string => {
+    const val = args[i + 1]
+    if (val === undefined || val.startsWith('--')) {
+      throw new Error(`Missing value for ${flag}.`)
+    }
+    return val
+  }
+
+  const auditorFlags: AuditorBackendFlags = {}
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]
+    if (isAuditorBackendFlag(arg)) {
+      auditorFlags[arg] = nextValue(arg, i++)
+      continue
+    }
+    switch (arg) {
+      case '-h':
+      case '--help':
+        opts.help = true
+        opts.command = 'help'
+        return opts
+      case '--repo':
+        opts.repos.push(resolve(nextValue(arg, i)))
+        i++
+        break
+      case '--diff-base':
+        opts.diffBase = nextValue(arg, i).trim()
+        i++
+        break
+      case '--origin':
+        opts.origins.push(nextValue(arg, i).trim())
+        i++
+        break
+      case '--tier': {
+        const raw = Number(nextValue(arg, i))
+        if (!Number.isInteger(raw) || raw < 0 || raw > 3) {
+          throw new Error(`Invalid --tier value "${args[i + 1]}": expected integer 0, 1, 2, or 3.`)
+        }
+        opts.tier = raw as CapabilityTier
+        i++
+        break
+      }
+      case '--persona':
+        opts.personas.push(nextValue(arg, i))
+        i++
+        break
+      case '--max-rps': {
+        const n = Number(nextValue(arg, i))
+        if (!Number.isInteger(n) || n < 1 || n > 20) {
+          throw new Error(`Invalid --max-rps value "${args[i + 1]}": expected integer 1..20.`)
+        }
+        opts.maxRps = n
+        i++
+        break
+      }
+      case '--budget-usd': {
+        const n = Number(nextValue(arg, i))
+        if (!Number.isFinite(n) || n < 0.1 || n > 500) {
+          throw new Error(`Invalid --budget-usd value "${args[i + 1]}": expected 0.1..500.`)
+        }
+        opts.budgetUsd = n
+        i++
+        break
+      }
+      case '--budget-requests': {
+        const n = Number(nextValue(arg, i))
+        if (!Number.isInteger(n) || n < 0 || n > 25_000) {
+          throw new Error(`Invalid --budget-requests value "${args[i + 1]}": expected 0..25000.`)
+        }
+        opts.budgetRequests = n
+        i++
+        break
+      }
+      case '--sarif':
+        opts.sarifPath = resolve(nextValue(arg, i))
+        i++
+        break
+      case '--fail-on': {
+        const val = nextValue(arg, i).toLowerCase()
+        if (!['critical', 'high', 'medium', 'low'].includes(val)) {
+          throw new Error(`Invalid --fail-on value "${val}": expected critical|high|medium|low.`)
+        }
+        opts.failOn = val as FailOnSeverity
+        i++
+        break
+      }
+      case '--local-lab':
+        opts.localLab = true
+        break
+      case '--compose':
+        opts.composeFile = nextValue(arg, i).trim()
+        i++
+        break
+      case '--lab-port': {
+        const n = Number(nextValue(arg, i))
+        if (!Number.isInteger(n) || n < 1 || n > 65_535) {
+          throw new Error(`Invalid --lab-port value "${args[i + 1]}": expected integer 1..65535.`)
+        }
+        opts.labPort = n
+        i++
+        break
+      }
+      case '--lab-health':
+        opts.labHealthPath = nextValue(arg, i).trim()
+        i++
+        break
+      case '--lab-seed':
+        opts.labSeedCommand = nextValue(arg, i).trim()
+        i++
+        break
+      case '--iast':
+        opts.iast = true
+        break
+      case '--no-llm':
+        opts.noLlm = true
+        break
+      case '--seed-surface':
+        opts.seedSurfacePath = resolve(nextValue(arg, i))
+        i++
+        break
+      case '--seed-surface-only':
+        opts.seedSurfaceOnly = true
+        break
+      case '--resume-run':
+        opts.resumeRunId = nextValue(arg, i++).trim()
+        break
+      case '--output-dir':
+        opts.outputDir = resolve(nextValue(arg, i))
+        i++
+        break
+      case '--advisory-out':
+        opts.advisoryOut = resolve(nextValue(arg, i))
+        i++
+        break
+      case '--known-advisories':
+        opts.knownAdvisoriesPath = resolve(nextValue(arg, i))
+        i++
+        break
+      case '--goal':
+        opts.goal = nextValue(arg, i).trim()
+        i++
+        break
+      case '--timeout-sec': {
+        const n = Number(nextValue(arg, i))
+        if (!Number.isFinite(n) || n < 5 || n > 14_400) {
+          throw new Error(`Invalid --timeout-sec value "${args[i + 1]}".`)
+        }
+        opts.timeoutSec = Math.floor(n)
+        opts.timeoutExplicit = true
+        i++
+        break
+      }
+      default:
+        throw new Error(`Unknown CLI flag: "${arg}". Run "kovo scan --help" for usage.`)
+    }
+  }
+
+  const auditorBackend = resolveAuditorBackendFlags(auditorFlags, opts.noLlm)
+  if (auditorBackend.kind !== 'default') opts.auditorBackend = auditorBackend
+  if (opts.knownAdvisoriesPath && !opts.advisoryOut) throw new Error('--known-advisories requires --advisory-out <dir>.')
+  if (opts.seedSurfaceOnly && !opts.seedSurfacePath) throw new Error('--seed-surface-only requires --seed-surface <json>.')
+  if (opts.seedSurfacePath && opts.noLlm) throw new Error('--seed-surface drives the agentic engine\'s Lead Market; it cannot be combined with --no-llm.')
+  return opts
+}
