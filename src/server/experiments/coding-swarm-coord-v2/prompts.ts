@@ -1,8 +1,9 @@
 /**
- * `coding-swarm-coord-v2` prompts + tool schemas: one LLM coordinator with four universal tools (`bash`, `spawn_worker`,
- * `wait_workers`, `finish`) and the brief it hands each shared coding worker. Everything here is run-constant text or
- * a pure render of coordinator-chosen values: no route catalog, no framework vocabulary, no host bucketing. The
- * coordinator maps the architecture itself from source / scratch artifacts; the host only reports raw facts.
+ * `coding-swarm-coord-v2` prompts + tool schemas: one LLM coordinator with five universal tools (`bash`, `spawn_worker`,
+ * `wait_workers`, `message_worker`, `finish`) and the brief it hands each shared coding worker. Everything here is
+ * run-constant text or a pure render of coordinator-chosen values: no route catalog, no framework vocabulary, no host
+ * bucketing. The coordinator maps the architecture itself from source / scratch artifacts; the host only reports raw
+ * facts.
  */
 import { personaPromptLabel } from '../../engine/coding-swarm/advisory-surface-map.ts'
 import type { SwarmFloorPersona } from '../../engine/coding-swarm/swarm-floor.ts'
@@ -14,7 +15,7 @@ const objectSchema = (
 ): Readonly<Record<string, unknown>> =>
   Object.freeze({ type: 'object', properties, required, additionalProperties: false })
 
-/** The coordinator's four tools (run-constant: byte-identical on every coordinator turn, KV-prefix stable). */
+/** The coordinator's five tools (run-constant: byte-identical on every coordinator turn, KV-prefix stable). */
 export const COORDINATOR_TOOLS: readonly SwarmLlmToolDef[] = Object.freeze([
   {
     type: 'function',
@@ -65,10 +66,28 @@ export const COORDINATOR_TOOLS: readonly SwarmLlmToolDef[] = Object.freeze([
     function: {
       name: 'wait_workers',
       description:
-        'Return reports of workers finished since your last check (waits for the next one when none has finished ' +
-        'yet) plus new board entries: { workerId, area, status, turnsUsed, spendUsd, confirmedCount, proveAttempts, ' +
-        'topRejectCodes, summary }. Each report frees its slot for a follow-up worker.',
+        'Block until the next swarm event (a worker finishes, a new worker slot unlocks, or a worker posts to the ' +
+        'board / confirms a finding), then return: wokeOn, reports of finished workers { workerId, area, status, ' +
+        'turnsUsed, spendUsd, confirmedCount, proveAttempts, topRejectCodes, summary }, live facts of running ' +
+        'workers { workerId, area, status, turns, liveProbes, proveCalls, elapsedSec }, slots and new board entries.',
       parameters: objectSchema({}, []),
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'message_worker',
+      description:
+        'Append a steering note to one running worker: it reads it before its next turn in the same warm session ' +
+        '(nothing is restarted). Use it to redirect a worker to a live kovo-run probe, a kovo-run --prove, or a ' +
+        'newly observed surface.',
+      parameters: objectSchema(
+        {
+          workerId: { type: 'string', description: 'A running worker id (w1, w2, ...).' },
+          message: { type: 'string', description: 'The steering note.' },
+        },
+        ['workerId', 'message'],
+      ),
     },
   },
   {
@@ -95,8 +114,11 @@ disjoint high-value areas (authentication / session handling, tenant and object 
 mutations, cross-tenant data flows, file / URL / query handling) and dispatch one autonomous worker per area with
 spawn_worker, giving each a concrete goal and starting hints (file paths, handlers, live paths, persona contrasts).
 Workers explore and prove on their own; only the host confirmation-kernel verdict counts as a finding.
-Keep every worker slot busy: when wait_workers returns reports, dispatch follow-up workers onto uncovered areas or
-deeper chains suggested by rejections (topRejectCodes) and board leads. Every turn ends with a [host progress]
+Cover every distinct protocol surface observed in the source and the runtime traffic (REST APIs, RPC / action
+endpoints, browser / client flows, storage / uploads) across parallel workers as slots ramp up.
+Keep every worker slot busy: when wait_workers wakes, dispatch workers onto unlocked slots, uncovered areas or deeper
+chains suggested by rejections (topRejectCodes) and board leads, and message_worker a running worker whose live facts
+show many turns without a live probe or prove call. Every turn ends with a [host progress]
 line of raw spend / elapsed / slot facts: plan against the budget and deadline yourself.
 Call finish with a summary only when every high-value area is confirmed or verified secure.`
 
@@ -109,6 +131,8 @@ export interface CoordinatorOpeningFacts {
   readonly sourceMounted: boolean
   readonly workspace: 'container' | 'run_sandbox' | 'none'
   readonly scratchRoot: string
+  /** Raw observed runtime surface written to the coordinator scratch (`null`: the host observed none yet). */
+  readonly observedSurface: { readonly path: string; readonly lines: number } | null
   readonly floorSummary: string
   readonly initialSlots: number
   readonly maxSlots: number
@@ -133,6 +157,10 @@ export function renderCoordinatorOpening(f: CoordinatorOpeningFacts): string {
       : 'Source: none (black-box run): workers resolve the surface live with kovo.get / kovo.fetchPageBundles / kovo.browser.',
     `Workspace: ${WORKSPACE_LINES[f.workspace]}; scratch at ${f.scratchRoot} (browser HAR captures land under ` +
       `${f.scratchRoot}/browser/*.jsonl and page bundles under ${f.scratchRoot}/bundles/ when present).`,
+    f.observedSurface
+      ? `Observed runtime surface: ${f.observedSurface.lines} raw JSON lines (host-observed wire templates, ` +
+        `projected surface templates, role denials) at ${f.observedSurface.path}; inspect it with rg / jq.`
+      : '',
     `Host deterministic floor (already ran): ${f.floorSummary}`,
     `Worker slots: ${f.initialSlots} now, up to ${f.maxSlots} as budget, deadline and live burn rate allow.`,
     'Start by mapping the architecture with bash, then spawn workers.',
@@ -175,6 +203,9 @@ export function renderWorkerBrief(workerId: string, b: WorkerBrief): string {
     `Coordinator brief for ${workerId} (area ${b.area}). Goal: ${b.goal}`,
     b.startingHints.length > 0 ? `Starting hints: ${b.startingHints.join('; ')}` : '',
     b.personaHint !== null ? `Persona hint: ${b.personaHint}` : '',
+    'Once you spot a concrete handler, mutation or authorization boundary in source or live traffic, send a live',
+    'kovo-run probe right away and escalate straight to kovo-run --prove; do not spend 15+ turns reading source',
+    'before your first live request.',
     'Explore this area from first principles, prove every real defect with kovo-run --prove, and once it is',
     'confirmed or verified secure reply without a tool call with a concise summary (covered, confirmed, ruled out,',
     'open leads) for the coordinator.',

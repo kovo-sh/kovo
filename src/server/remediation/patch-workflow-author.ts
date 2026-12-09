@@ -146,9 +146,7 @@ async function finalizeAuthoredPatch(
     backend: params.backend,
     signal: params.signal,
     ...(draft.testCommand ? { testCommand: draft.testCommand } : {}),
-    ...(params.allowPublicRegistryDeps !== undefined
-      ? { allowPublicRegistryDeps: params.allowPublicRegistryDeps }
-      : {}),
+    registryPolicy: params.registryPolicy,
     ...(params.onCounter ? { onCounter: params.onCounter } : {}),
   })
   return {
@@ -221,9 +219,7 @@ function llmSession(
     repoRoot,
     currentDiff: () => latestDiff,
     image: params.backend?.workerImage ?? '',
-    ...(params.allowPublicRegistryDeps !== undefined
-      ? { allowPublicRegistryDeps: params.allowPublicRegistryDeps }
-      : {}),
+    registryPolicy: params.registryPolicy,
     ...(params.signal ? { signal: params.signal } : {}),
     ...(params.onCounter ? { onCounter: params.onCounter } : {}),
   }

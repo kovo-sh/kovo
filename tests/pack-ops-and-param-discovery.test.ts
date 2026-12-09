@@ -482,6 +482,8 @@ describe('M4 operational hardening (formerly v7-m4-ops)', () => {
         artifactTtlMs: 60 * 60_000,
         tempFileTtlMs: 60 * 60_000,
         now,
+        runGuard: { kind: 'terminal_only', protectedRunIds: new Set() },
+        pinnedRunIds: new Set(),
       })
 
       assert.equal(purged.runsScanned, 1)

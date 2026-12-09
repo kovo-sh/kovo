@@ -2,7 +2,9 @@
  * W3-A2 — `RunSupervisor`: per-run facade over the pure FSM.
  *
  * Owns one `RunScope`, the current `RunState`, the (driver-composed) reducer and an
- * `EffectInterpreter`, and coordinates an optional `FrontierPort` + `AssignmentPipeline`:
+ * `EffectInterpreter`. `RunSupervisorOptions` is a `mode`-discriminated union: active mode REQUIRES a
+ * `FrontierPort`, an `AssignmentPipeline` and `ActiveEffectPorts` (live `verify`), so committed work can
+ * never stall on a missing dispatch route:
  *
  *  - `dispatch(input)` reduces one input and interprets its effects. Inputs produced while
  *    interpreting (assignment settlements from the pipeline, verdicts returned by the `verify` port)
@@ -19,7 +21,14 @@
  *
  * Instance-owned state only; there is no module-level mutable state.
  */
-import { createEffectInterpreter, type EffectInterpreter, type EffectInterpreterDeps, type EffectPorts } from './effects/interpreter.ts'
+import {
+  createEffectInterpreter,
+  type ActiveEffectPorts,
+  type EffectInterpreter,
+  type EffectInterpreterDeps,
+  type EffectPorts,
+  type ShadowEffectPorts,
+} from './effects/interpreter.ts'
 import type { AssignmentPipeline } from './assignments/pipeline.ts'
 import { createRunScope, type RunDrainReport, type RunScope } from './scope/run-scope.ts'
 import type { FrontierPort, StepProposal } from './spi.ts'
@@ -33,26 +42,55 @@ import {
   type ShadowDiffEvent,
 } from './state/shadow-diff.ts'
 import { createInitialRunState } from './state/types.ts'
-import type { AssignmentPlan, PhaseDriver, Reducer, RunInput, RunPhaseId, RunState, Transition, VerdictSummary } from './state/types.ts'
+import { assertNever } from '../run-status.ts'
+import type {
+  AssignmentPlan,
+  PhaseDriver,
+  Reducer,
+  RunInput,
+  RunPhaseId,
+  RunState,
+  Transition,
+  VerdictSummary,
+  VerifyCandidate,
+} from './state/types.ts'
 
-export type RunSupervisorMode = 'active' | 'shadow'
+export type RunSupervisorMode = RunSupervisorOptions['mode']
 
-export interface RunSupervisorOptions {
+interface RunSupervisorBaseOptions {
   readonly runId: string
-  readonly mode?: RunSupervisorMode
   /** Defaults to a fresh `createRunScope(runId)` owned by the supervisor. */
   readonly scope?: RunScope
   readonly initialState?: RunState
   readonly drivers?: readonly PhaseDriver[]
   readonly reduceOptions?: ReduceOptions
-  /** Host ports. In shadow mode only `emit`, `onTimer` and `dispose` are ever used. */
-  readonly ports?: EffectPorts
-  readonly frontier?: FrontierPort
-  readonly pipeline?: AssignmentPipeline
   readonly timers?: Pick<EffectInterpreterDeps, 'setTimer' | 'clearTimer'>
   readonly onEffectError?: EffectInterpreterDeps['onError']
-  /** Shadow mode: structured `shadow_diff` sink. */
+}
+
+/** Legacy-observe cutover: state fed from legacy observations; only observe-only ports are ever called. */
+export interface ShadowRunSupervisorOptions extends RunSupervisorBaseOptions {
+  readonly mode: 'shadow'
+  readonly ports?: ShadowEffectPorts
+  /** Structured `shadow_diff` sink. */
   readonly onDiff?: (event: ShadowDiffEvent) => void
+}
+
+/** Active FSM driver: frontier, pipeline and `verify` port are required so work can never stall unrouted. */
+export interface ActiveRunSupervisorOptions extends RunSupervisorBaseOptions {
+  readonly mode: 'active'
+  readonly frontier: FrontierPort
+  readonly pipeline: AssignmentPipeline
+  readonly ports: ActiveEffectPorts
+}
+
+export type RunSupervisorOptions = ShadowRunSupervisorOptions | ActiveRunSupervisorOptions
+
+/** Active-mode collaborators, present iff `mode === 'active'`. */
+interface ActiveWiring {
+  readonly frontier: FrontierPort
+  readonly pipeline: AssignmentPipeline
+  readonly ports: ActiveEffectPorts
 }
 
 export interface RunSupervisorStep {
@@ -93,8 +131,7 @@ export class RunSupervisor {
   private readonly scope: RunScope
   private readonly reducer: Reducer
   private readonly interpreter: EffectInterpreter
-  private readonly frontier: FrontierPort | undefined
-  private readonly pipeline: AssignmentPipeline | undefined
+  private readonly active: ActiveWiring | undefined
   private readonly shadow: RunShadowComparator | undefined
   private state: RunState
   private readonly queue: RunInput[] = []
@@ -103,19 +140,37 @@ export class RunSupervisor {
 
   constructor(opts: RunSupervisorOptions) {
     this.runId = opts.runId
-    this.mode = opts.mode ?? 'active'
+    this.mode = opts.mode
     this.scope = opts.scope ?? createRunScope(opts.runId)
     this.state = opts.initialState ?? createInitialRunState(opts.runId)
     const base: Reducer = (s, i) => reduceRunState(s, i, opts.reduceOptions)
     this.reducer = opts.drivers?.length ? composePhaseDrivers(opts.drivers, base) : base
-    this.frontier = opts.frontier
-    this.pipeline = this.mode === 'active' ? opts.pipeline : undefined
-    const host = opts.ports ?? {}
-    const ports: EffectPorts = this.mode === 'shadow'
-      ? { ...(host.emit ? { emit: host.emit } : {}), ...(host.onTimer ? { onTimer: host.onTimer } : {}), ...(host.dispose ? { dispose: host.dispose } : {}) }
-      : { ...host, dispatch: (plan, scope) => this.runAssignment(plan, scope, host), verify: (c, scope) => this.runVerify(c, scope, host) }
+    let ports: EffectPorts
+    switch (opts.mode) {
+      case 'shadow': {
+        const host = opts.ports ?? {}
+        ports = {
+          ...(host.emit ? { emit: host.emit } : {}),
+          ...(host.onTimer ? { onTimer: host.onTimer } : {}),
+          ...(host.dispose ? { dispose: host.dispose } : {}),
+        }
+        this.active = undefined
+        break
+      }
+      case 'active': {
+        const active: ActiveWiring = { frontier: opts.frontier, pipeline: opts.pipeline, ports: opts.ports }
+        ports = {
+          ...opts.ports,
+          dispatch: (plan, scope) => this.runAssignment(active, plan, scope),
+          verify: (c, scope) => this.runVerify(active, c, scope),
+        }
+        this.active = active
+        break
+      }
+      default: assertNever(opts, 'Unhandled RunSupervisorOptions mode')
+    }
     this.interpreter = createEffectInterpreter({ scope: this.scope, ports, ...opts.timers, ...(opts.onEffectError ? { onError: opts.onEffectError } : {}) })
-    this.shadow = this.mode === 'shadow'
+    this.shadow = opts.mode === 'shadow'
       ? createRunShadowComparator({
         runId: opts.runId,
         initialState: this.state,
@@ -143,9 +198,10 @@ export class RunSupervisor {
 
   /** Active mode: frontier preview -> optimistic commit -> `dispatch` effects through the pipeline. */
   async submitProposals(proposals: readonly StepProposal[]): Promise<ProposalSubmission> {
-    if (this.shadow || !this.frontier || isTerminalRunPhase(this.state.phase)) return { committed: [], stale: false, steps: [] }
-    const preview = this.frontier.preview(proposals)
-    const result = this.frontier.commit(preview, preview.revision)
+    if (!this.active || isTerminalRunPhase(this.state.phase)) return { committed: [], stale: false, steps: [] }
+    const { frontier } = this.active
+    const preview = frontier.preview(proposals)
+    const result = frontier.commit(preview, preview.revision)
     if (result.stale || result.committed.length === 0) return { committed: result.committed, stale: result.stale, steps: [] }
     const committed = new Set(result.committed)
     const plans = preview.accepted.filter(p => committed.has(p.id)).map(p => planFromProposal(this.runId, p))
@@ -196,20 +252,23 @@ export class RunSupervisor {
     return this.draining
   }
 
-  private async runAssignment(plan: AssignmentPlan, scope: RunScope, host: EffectPorts): Promise<unknown> {
-    if (!this.pipeline) return host.dispatch?.(plan, scope)
-    const result = await this.pipeline.execute(plan, scope)
+  private async runAssignment(active: ActiveWiring, plan: AssignmentPlan, scope: RunScope): Promise<unknown> {
+    const result = await active.pipeline.execute(plan, scope)
     const outcome = result.status === 'settled'
       ? result.outcome
-      : { assignmentId: plan.id, kind: plan.kind, status: result.reason === 'scope_disposed' ? 'cancelled' as const : 'failed' as const, error: result.reason }
+      : result.reason === 'scope_disposed'
+        ? { assignmentId: plan.id, kind: plan.kind, status: 'cancelled' as const, reason: result.reason }
+        : { assignmentId: plan.id, kind: plan.kind, status: 'failed' as const, error: result.reason }
     this.queue.push({ type: 'assignment_settled', assignmentId: plan.id, outcome })
     return result
   }
 
-  private async runVerify(candidate: Parameters<NonNullable<EffectPorts['verify']>>[0], scope: RunScope, host: EffectPorts): Promise<unknown> {
-    const verdict = await host.verify?.(candidate, scope)
+  private async runVerify(active: ActiveWiring, candidate: VerifyCandidate, scope: RunScope): Promise<unknown> {
+    const verdict = await active.ports.verify(candidate, scope)
     if (isVerdictSummary(verdict)) {
-      if (verdict.confirmed && verdict.rootViolationKey) this.frontier?.closeRootViolationEdge?.(verdict.rootViolationKey, verdict.findingId ?? verdict.candidateId)
+      if (verdict.confirmed && verdict.rootViolationKey) {
+        active.frontier.closeRootViolationEdge(verdict.rootViolationKey, verdict.findingId ?? verdict.candidateId)
+      }
       this.queue.push({ type: 'verdict', verdict })
     }
     return verdict

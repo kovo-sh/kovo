@@ -23,7 +23,10 @@
  *                             resolved.
  *      undeclared_driver_tool — a provider schema the live turn driver can offer (`OPTION7_PI_TOOLS` in
  *                             `src/server/engine/live-turn-driver.ts`) that is not a `CODING_SWARM_TOOLS` schema (a
- *                             dead / retired tool schema can never sneak back onto a provider turn).
+ *                             dead / retired tool schema can never sneak back onto a provider turn) nor a Coordinator
+ *                             schema (`COORDINATOR_SWARM_TOOLS` in `coding-swarm/coordinator-tool-surface.ts`).
+ *      stripped_coordinator_tool — a `COORDINATOR_SWARM_TOOLS` schema missing from `OPTION7_PI_TOOLS` (the live driver
+ *                             would silently drop it from every production Coordinator turn).
  *      missing_seam_call    — an invariant has no AST call site, or a confirmation trigger marker is missing.
  *   C3 verdict_tool_orphan  — the unified `kovo-run` builtin (C40) is missing from the builtin dispatcher, or the
  *                             `bash` schema description never documents it together with its `--prove` verdict mode
@@ -60,6 +63,8 @@ const SKIP_DIRS: ReadonlySet<string> = new Set(['node_modules', 'dist', 'build',
 export const TOOL_SURFACE_FILE = 'src/server/engine/coding-swarm/tool-surface.ts'
 export const LIVE_DRIVER_FILE = 'src/server/engine/live-turn-driver.ts'
 export const LIVE_DRIVER_SCHEMA_CONST = 'OPTION7_PI_TOOLS'
+export const COORDINATOR_TOOL_SURFACE_FILE = 'src/server/engine/coding-swarm/coordinator-tool-surface.ts'
+export const COORDINATOR_SCHEMA_CONST = 'COORDINATOR_SWARM_TOOLS'
 export const SKILLS_DIR = 'src/skills'
 export const SCHEMA_CONST = 'CODING_SWARM_TOOLS'
 export const DISPATCH_FN = 'dispatchCodingSwarmToolCall'
@@ -75,6 +80,7 @@ const SKILL_TOOL_CALL_RE = /(?<![.\w$])([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\(/g
 
 export type SeamRule =
   | 'pipeline_flag' | 'unregistered_tool' | 'undispatched_tool' | 'unresolved_schema' | 'undeclared_driver_tool'
+  | 'stripped_coordinator_tool'
   | 'verdict_tool_orphan' | 'retired_builtin' | 'orphan_skill' | 'phantom_skill_tool' | 'missing_seam_file' | 'missing_seam_call'
 export interface SeamViolation { readonly rule: SeamRule; readonly file: string; readonly line: number; readonly detail: string }
 export interface SeamBaseline { readonly pipelineFlags: readonly string[]; readonly orphanSkills: readonly string[]; readonly phantomSkillToolRefs: readonly string[] }
@@ -87,7 +93,7 @@ export interface SeamReport {
   readonly lowerable: SeamBaseline
   readonly stats: {
     readonly flagFilesScanned: number; readonly schemaTools: number; readonly dispatchedTools: number
-    readonly driverTools: number; readonly builtins: number; readonly skills: number
+    readonly driverTools: number; readonly coordinatorTools: number; readonly builtins: number; readonly skills: number
   }
 }
 
@@ -290,13 +296,29 @@ export function collectDriverTools(root: string, ctx: SeamCtx = makeCtx(root)): 
   return collectSchemaList(ctx, LIVE_DRIVER_FILE, LIVE_DRIVER_SCHEMA_CONST)
 }
 
-/** D4: every live-driver provider schema is a `CODING_SWARM_TOOLS` schema (no dead schema on a provider turn). */
-function checkDriverTools(schema: ReadonlyMap<string, string>, driver: SchemaList): SeamViolation[] {
+/** Coordinator tool schemas (`COORDINATOR_SWARM_TOOLS`); a sparse `--root` fixture without the module skips them. */
+export function collectCoordinatorTools(root: string, ctx: SeamCtx = makeCtx(root), completeRoot = true): SchemaList {
+  if (!completeRoot && !ctx.source(COORDINATOR_TOOL_SURFACE_FILE)) return { names: new Map(), lines: new Map(), violations: [] }
+  return collectSchemaList(ctx, COORDINATOR_TOOL_SURFACE_FILE, COORDINATOR_SCHEMA_CONST)
+}
+
+/**
+ * D4: every live-driver provider schema is a `CODING_SWARM_TOOLS` or `COORDINATOR_SWARM_TOOLS` schema (no dead schema on
+ * a provider turn), and every Coordinator schema is registered in `OPTION7_PI_TOOLS` (never silently stripped).
+ */
+function checkDriverTools(schema: ReadonlyMap<string, string>, coordinator: SchemaList, driver: SchemaList): SeamViolation[] {
   const out: SeamViolation[] = []
   for (const [tool, line] of driver.lines) {
-    if (schema.has(tool)) continue
-    const detail = `'${tool}' is offered by ${LIVE_DRIVER_SCHEMA_CONST} but is not a ${SCHEMA_CONST} schema (dead provider schema)`
+    if (schema.has(tool) || coordinator.names.has(tool)) continue
+    const detail = `'${tool}' is offered by ${LIVE_DRIVER_SCHEMA_CONST} but is not a ${SCHEMA_CONST} schema`
+      + ` (nor a ${COORDINATOR_SCHEMA_CONST} schema: dead provider schema)`
     out.push({ rule: 'undeclared_driver_tool', file: LIVE_DRIVER_FILE, line, detail })
+  }
+  for (const [tool, line] of coordinator.lines) {
+    if (driver.names.has(tool)) continue
+    const detail = `'${tool}' is a ${COORDINATOR_SCHEMA_CONST} schema missing from ${LIVE_DRIVER_SCHEMA_CONST}`
+      + ' (the live driver would strip it from every production Coordinator turn)'
+    out.push({ rule: 'stripped_coordinator_tool', file: COORDINATOR_TOOL_SURFACE_FILE, line, detail })
   }
   return out
 }
@@ -461,15 +483,16 @@ export function checkSeamReachability(root: string = REPO_ROOT, baseline: SeamBa
   }
   const schema = collectSchemaTools(root, ctx), dispatched = collectDispatchedTools(root, ctx)
   const builtins = collectCaseLiterals(ctx, BUILTIN_DISPATCH_FN), driver = collectDriverTools(root, ctx)
-  const surfaceMissing = [...schema.violations, ...dispatched.violations, ...builtins.violations]
+  const coordinator = collectCoordinatorTools(root, ctx, completeRoot)
+  const surfaceMissing = [...schema.violations, ...dispatched.violations, ...builtins.violations, ...coordinator.violations]
   const driverMissing = driver.violations.filter(v => v.rule === 'missing_seam_file')
   violations.push(...surfaceMissing, ...driverMissing)
   // A missing declaration is the root cause: cross-checks against an empty side would only add noise.
   if (!surfaceMissing.some(v => v.rule === 'missing_seam_file')) {
     violations.push(...checkToolSurface(schema.names, dispatched.tools, builtins.tools))
-    if (driverMissing.length === 0) violations.push(...driver.violations, ...checkDriverTools(schema.names, driver))
+    if (driverMissing.length === 0) violations.push(...driver.violations, ...checkDriverTools(schema.names, coordinator, driver))
   }
-  const known = new Set([...schema.names.keys(), ...dispatched.tools.keys(), ...builtins.tools.keys()])
+  const known = new Set([...schema.names.keys(), ...coordinator.names.keys(), ...dispatched.tools.keys(), ...builtins.tools.keys()])
   const skills = scanSkills(root, texts, known)
   const allowedOrphans = new Set(baseline.orphanSkills), allowedPhantoms = new Set(baseline.phantomSkillToolRefs)
   for (const rel of skills.orphans) if (!allowedOrphans.has(rel)) violations.push({ rule: 'orphan_skill', file: rel, line: 0, detail: 'skill file is referenced by no src/server or worker source (wire a loader or delete it)' })
@@ -479,7 +502,8 @@ export function checkSeamReachability(root: string = REPO_ROOT, baseline: SeamBa
   const lowerable: SeamBaseline = { pipelineFlags: gone(baseline.pipelineFlags, current.pipelineFlags), orphanSkills: gone(baseline.orphanSkills, current.orphanSkills), phantomSkillToolRefs: gone(baseline.phantomSkillToolRefs, current.phantomSkillToolRefs) }
   const stats = {
     flagFilesScanned: files.length, schemaTools: schema.names.size, dispatchedTools: dispatched.tools.size,
-    driverTools: driver.names.size, builtins: builtins.tools.size, skills: skills.skills.length,
+    driverTools: driver.names.size, coordinatorTools: coordinator.names.size, builtins: builtins.tools.size,
+    skills: skills.skills.length,
   }
   return { ok: violations.length === 0, violations, current, lowerable, stats }
 }
@@ -524,7 +548,7 @@ export function main(argv: string[] = process.argv.slice(2)): number {
     const { stats } = report
     const flags = `${report.current.pipelineFlags.length} baselined pipeline flag(s) ratcheting to 0`
     const tools = `${stats.dispatchedTools} dispatched tools = ${stats.schemaTools} schemas`
-      + ` ⊇ ${stats.driverTools} live-driver schema(s); ${stats.builtins} documented builtins`
+      + ` (+ ${stats.coordinatorTools} coordinator) ⊇ ${stats.driverTools} live-driver schema(s); ${stats.builtins} documented builtins`
     console.log(`${TAG}: PASS (${stats.flagFilesScanned} files; ${flags}; ${tools}; ${stats.skills} skill file(s))${lower}`)
   } else {
     console.error(`${TAG}: FAIL — ${report.violations.length} violation(s)`)

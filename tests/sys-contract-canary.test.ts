@@ -109,6 +109,7 @@ import {
 import { SECURITY_GUARD_ENTRY_REGISTRY } from '../scripts/check-security-optional.ts'
 import { REPRODUCER_STEP_SCHEMA } from '../src/server/engine/captured-fork-source.ts'
 import { CODING_SWARM_TOOLS } from '../src/server/engine/coding-swarm/tool-surface.ts'
+import { COORDINATOR_SWARM_TOOLS } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import { OPTION7_PI_TOOLS, option7ActiveTools } from '../src/server/engine/live-turn-driver.ts'
 import { armOnlyPrincipalIdsOf } from '../src/server/engine/prompt-views.ts'
 import {
@@ -1607,13 +1608,15 @@ test('Check 10: C17 — verify_finding dispatches every core oracle family', () 
   assert.ok(ALL_VERIFY_FINDING_ORACLES.includes('ssrf'))
 })
 
-test('Check 11: C38 — the live driver offers exactly CODING_SWARM_TOOLS, verbatim per turn', () => {
+test('Check 11: C38/C43 — the live driver offers CODING_SWARM_TOOLS + COORDINATOR_SWARM_TOOLS, verbatim per turn', () => {
   const declared = OPTION7_PI_TOOLS.map(t => t.name)
-  assert.deepEqual(declared, CODING_SWARM_TOOLS.map(t => t.function.name), 'OPTION7_PI_TOOLS mirrors CODING_SWARM_TOOLS')
-  for (const retired of ['http_send', 'verify_finding', 'run_sandbox_script', 'spawn_worker', 'read_source', 'emit_blueprint', 'complete']) {
+  const contract = [...CODING_SWARM_TOOLS.map(t => t.function.name), ...COORDINATOR_SWARM_TOOLS.map(t => t.name)]
+  assert.deepEqual(declared, contract, 'OPTION7_PI_TOOLS = CODING_SWARM_TOOLS + COORDINATOR_SWARM_TOOLS')
+  // `spawn_worker` is the C43 Coordinator schema now (not the retired Option-7 subagent tool).
+  for (const retired of ['http_send', 'verify_finding', 'run_sandbox_script', 'read_source', 'emit_blueprint', 'complete']) {
     assert.equal(declared.includes(retired), false, `retired Option-7 tool ${retired} must not exist in OPTION7_PI_TOOLS`)
   }
-  assert.deepEqual(option7ActiveTools(['bash']).map(t => t.name), ['bash'])
+  assert.deepEqual(option7ActiveTools(['bash']).map(t => t.name), ['bash'], 'a worker turn offers exactly bash')
   assert.deepEqual(option7ActiveTools([]), [], 'empty tool turns offer no schemas')
   assert.deepEqual(option7ActiveTools(['http_send', 'verify_finding']), [], 'an undeclared tool name is never offered')
 })

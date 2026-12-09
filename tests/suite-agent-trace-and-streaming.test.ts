@@ -66,6 +66,7 @@ import {
 } from '../src/server/runtime/sandbox/worker-backend.ts'
 import type { DockerRunner } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { deleteRunWithActiveGuard, store } from '../src/server/store.ts'
+import { makeDeleteControls } from './helpers/delete-controls.ts'
 import type { Run } from '../src/server/store.ts'
 import { makeLabGrant, makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -1064,8 +1065,7 @@ describe('browser pool grants and warm-pool ownership', () => {
       scheduleFinalReport(host, run)
       assert.equal(isOobDrainActive(runId), true)
 
-      const mockExec = { wake: () => {}, getLabTargetHandle: () => undefined }
-      const mockLab = { getTarget: () => undefined, stopLabTarget: async () => undefined }
+      const { exec: mockExec, lab: mockLab } = makeDeleteControls()
 
       // Without stopActive, active/draining run cannot be deleted.
       await assert.rejects(
@@ -1107,6 +1107,9 @@ describe('browser pool grants and warm-pool ownership', () => {
       const fkErrors: unknown[] = []
       const fkStore: FinalizeStore = {
         run: () => fakeRun,
+        // Fakes never finalize partial, so the report-gap `db` merge is unreachable here.
+        workerList: () => [],
+        db: {} as FinalizeStore['db'],
         transaction: fn => fn(),
         updateRun: () => ({ ...fakeRun, phase: 'complete', status: 'complete' }),
         writeReport: () => 'report',
@@ -1137,6 +1140,9 @@ describe('browser pool grants and warm-pool ownership', () => {
 
       const brokenStore: FinalizeStore = {
         run: () => fakeRun,
+        // Fakes never finalize partial, so the report-gap `db` merge is unreachable here.
+        workerList: () => [],
+        db: {} as FinalizeStore['db'],
         transaction: fn => fn(),
         updateRun: () => { throw ioErr },
         writeReport: () => 'report',

@@ -1270,7 +1270,13 @@ test('R2-12 fail-closed decoders: corrupt declined_origins throws & blocks admis
   // 4. Corrupt JSON in a citing column MUST abort the entire TTL prune with ZERO deletions!
   store.client.prepare('UPDATE messages SET evidence_ids = ? WHERE id = ?').run('{not-valid-json', msgId)
   assert.throws(
-    () => purgeExpiredArtifacts(store, { runId: run.id, artifactTtlMs: 1_000, now: Date.now() }),
+    () => purgeExpiredArtifacts(store, {
+      runId: run.id,
+      artifactTtlMs: 1_000,
+      now: Date.now(),
+      runGuard: { kind: 'terminal_only', protectedRunIds: new Set() },
+      pinnedRunIds: new Set(),
+    }),
     /Evidence protection aborted: corrupt JSON in messages\.evidence_ids/,
   )
   const remainingAfterAbort = (store.client.prepare('SELECT id FROM evidence WHERE run_id = ?').all(run.id) as Array<{ id: string }>)
@@ -1284,7 +1290,13 @@ test('R2-12 fail-closed decoders: corrupt declined_origins throws & blocks admis
 
   // Fix messages.evidence_ids -> prune deletes ONLY the unreferenced orphan while protecting all 3 cited rows
   store.client.prepare('UPDATE messages SET evidence_ids = ? WHERE id = ?').run(JSON.stringify([msgEvId]), msgId)
-  const purged = purgeExpiredArtifacts(store, { runId: run.id, artifactTtlMs: 1_000, now: Date.now() })
+  const purged = purgeExpiredArtifacts(store, {
+    runId: run.id,
+    artifactTtlMs: 1_000,
+    now: Date.now(),
+    runGuard: { kind: 'terminal_only', protectedRunIds: new Set() },
+    pinnedRunIds: new Set(),
+  })
   assert.equal(purged.artifactsDeleted, 1)
   const remainingAfterPurge = (store.client.prepare('SELECT id FROM evidence WHERE run_id = ?').all(run.id) as Array<{ id: string }>)
     .map(r => r.id)

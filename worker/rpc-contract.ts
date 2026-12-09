@@ -87,7 +87,8 @@ export interface InjectionDifferentialInput { control?: DifferentialArmInput | H
 export interface SignedUrlMintInput { control?: DifferentialArmInput | HttpTarget; probe?: DifferentialArmInput | HttpTarget; controlExchangeId?: string; probeExchangeId?: string; variant?: 'auto' | 'key_traversal' | 'unauth_write_mint'; url?: string; path?: string; pathAndQuery?: string; endpoint?: string; route?: string; method?: string; headers?: Record<string, string>; as?: string; controlBody?: string | Record<string, unknown>; probeBody?: string | Record<string, unknown>; session?: string; message?: string }
 export interface ProofResult { sdk: 'kovo_verify.ts'; nonce: string; title: string; severity: string; description?: string; claims: VerifyClaim[] }
 export interface RpcContext { nonce: string; runId: string; targetOrigins: string[]; sdkVersion: string }
-export interface RpcEnvelope { ok: boolean; result?: unknown; error?: string }
+/** Host RPC reply: success carries `result`, failure carries `error` — never both, never neither. */
+export type RpcEnvelope = { ok: true; result: unknown; error?: never } | { ok: false; error: string; result?: never }
 export interface HttpExchange { exchangeId: string; status: number; method: string; pathAndQuery: string; finalPathAndQuery?: string; redirectOrigins?: string[]; mediaType: string; headers: Record<string, string>; body: string; text: string; json: unknown; data: unknown; bodyPreview: string; bodyBytes: number; bodySha256: string; durationMs: number; personaHandle: string | null; raceBatchId?: string; consumedCapabilityId?: string | null; consumedCapabilities?: string[]; derivedFromCapabilityIds?: string[]; protocol?: 'h2'; /** `text/event-stream` responses: parsed JSON `data:` frames in order (`json` stays null). */ sseFrames?: unknown[] }
 export interface RaceBurstHopResult { mode: 'h2-single-packet' | 'http1-fallback'; fallbackReason: string | null; raceBatchId: string; summary: Record<string, unknown>; results: HttpExchange[]; exchanges: HttpExchange[]; baseline?: HttpExchange; post?: HttpExchange }
 export type CapabilityTarget = 'bearer' | 'header' | 'cookie' | 'url' | 'json' | 'body'; export interface CapabilityInjectionSpec { handle: string; target?: CapabilityTarget; headerName?: string; cookieName?: string; queryParam?: string; /** `target: 'json' | 'body'`: JSON request-body field path (`token`, `$.a.b`). */ bodyField?: string; jsonPath?: string }
@@ -98,7 +99,13 @@ export interface JwtSignInput { secretHandle: string; claims: Record<string, unk
 export interface JwtSignResult { exchangeId: string; derivedHandle: string; handle: string; token: string; attestation: { derivedFromCapabilityId: string; derivedHandle: string; alg: string; claimsDigest: string; tokenDigest: string; sourceSecretDigest: string; runId: string; timestampMs: number } }
 export interface AsyncMatchPredicate { status?: number | number[]; bodyContains?: string; bodyMatches?: string; jsonPath?: string; equals?: unknown; in?: unknown[]; matches?: string; header?: { name: string; equals?: string; matches?: string } }
 export interface AsyncAwaitInput extends HttpOptions { pollRequest?: HttpTarget | (HttpOptions & { path?: string; url?: string; origin?: string }); path?: string; url?: string; pathAndQuery?: string; endpoint?: string; route?: string; target?: HttpTarget; origin?: string; matchPredicate?: AsyncMatchPredicate; expectStatus?: number | number[]; profile?: 'fast_lab' | 'wan'; timeoutMs?: number; intervalMs?: number; maxAttempts?: number; triggerExchangeId?: string | { exchangeId: string }; tTriggerMs?: number; correlationId?: string; correlationIds?: string[]; entityId?: string }
-export interface AsyncAwaitResult { pollRecordId: string; converged: boolean; status: 'converged' | 'timeout' | 'aborted' | 'max_attempts' | 'monotonic_violation'; exchangeId: string | null; exchange: HttpExchange | null; evidence: Record<string, unknown> }
+/** `async.awaitResult` reply: a converged poll always carries the matching exchange; a non-converged one may not. */
+export type AsyncAwaitResult = { pollRecordId: string; evidence: Record<string, unknown> } & (
+  | { converged: true; status: 'converged'; exchangeId: string; exchange: HttpExchange }
+  | {
+    converged: false; status: 'timeout' | 'aborted' | 'max_attempts' | 'monotonic_violation'
+    exchangeId: string | null; exchange: HttpExchange | null
+  })
 export type HopSurface = 'http' | 'graphql' | 'ws' | 'sse' | 'browser' | 'webhook' | 'async_job' | 'idp' | 'cdn' | 'storage'
 export type ReplayMode = 'fresh_clean_replay' | 'one_shot_transcript'
 export type OracleFamily = 'dual_tenant_abac' | 'temporal_revocation' | 'economic_conservation' | 'cryptographic_scope_replay' | 'parser_cache_differential' | 'cross_surface_pivot'

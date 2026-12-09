@@ -469,6 +469,7 @@ test('R4-H-9 Guard 1: Body-validating unpatched target with no-op patch NEVER yi
   // Case 1A: No factLog (request body missing from broker_exchanges) -> MUST fail closed as inconclusive/withheld, NEVER fixed/approved!
   const noFactSeed = seedCompositeFinding({ storage, run, assetId: asset.id, worker, origin, withFactLog: false })
   const noFactRes = await generateAndReviewPatch({
+    registryPolicy: 'allow_public',
     runId: run.id,
     finding: noFactSeed.finding,
     repo: 'svc',
@@ -503,6 +504,7 @@ test('R4-H-9 Guard 1: Body-validating unpatched target with no-op patch NEVER yi
   // Case 1B: With host factLog carrying sealed rawRequestBody -> faithfully replays body and reproduces no-op patch as still_vulnerable/rejected!
   const withFactSeed = seedCompositeFinding({ storage, run, assetId: asset.id, worker, origin, withFactLog: true })
   const withFactRes = await generateAndReviewPatch({
+    registryPolicy: 'allow_public',
     runId: run.id,
     finding: withFactSeed.finding,
     repo: 'svc',
@@ -601,6 +603,7 @@ test('R4-H-9 Guard 2: Nonce-rotating target faithfully re-binds fresh tokens (re
   // (NOT fail on old valueDigest!) and reproduce as still_vulnerable/rejected!
   const seeded = seedCompositeFinding({ storage, run, assetId: asset.id, worker, origin, withFactLog: true, withValueDigests: true })
   const noopRes = await generateAndReviewPatch({
+    registryPolicy: 'allow_public',
     runId: run.id,
     finding: seeded.finding,
     repo: 'svc',
@@ -634,6 +637,7 @@ test('R4-H-9 Guard 2: Nonce-rotating target faithfully re-binds fresh tokens (re
   // Case 2B: Same nonce-rotating target with a GENUINE patch -> unpatched control reproduces via fresh re-binding,
   // then patched lab blocks at hop-3 -> approved & fixed!
   const fixedRes = await generateAndReviewPatch({
+    registryPolicy: 'allow_public',
     runId: run.id,
     finding: seeded.finding,
     repo: 'svc',
@@ -788,6 +792,7 @@ test('R4-H-10 Guard 3: Rejected/unmerged Gate-6 candidate patch never writes ret
   })
 
   const rejectedPatch = await generateAndReviewPatch({
+    registryPolicy: 'allow_public',
     runId: run.id,
     finding: seeded.finding,
     repo: 'svc',
@@ -966,6 +971,7 @@ test('R4-H-8 Guard 4: author and full workflow decide Gate 1 host-locally and ne
 
   // 1) Direct author session: host applicability + offline syntax check, no worker job.
   const authorOut = await createPatchAuthorSession({
+    registryPolicy: 'allow_public',
     runId: 'run-r4-h8-author',
     finding,
     repo: 'svc',
@@ -975,11 +981,11 @@ test('R4-H-8 Guard 4: author and full workflow decide Gate 1 host-locally and ne
   }).propose()
   assert.ok(authorOut)
   assert.equal(authorOut.applicability?.applicable, true)
-  assert.equal(authorOut.syntaxCheck.ran, true)
-  assert.equal(authorOut.syntaxCheck.passed, true)
+  assert.equal(authorOut.syntaxCheck.kind, 'passed')
 
   // 2) Full generateAndReviewPatch: host static gates 1-3 approve; Gate 4 stays unverified without a lab baseline.
   const full = await generateAndReviewPatch({
+    registryPolicy: 'allow_public',
     runId: 'run-r4-h8-full',
     finding,
     repo: 'svc',

@@ -11,6 +11,7 @@ import { isSensitiveRepoRelativePath } from '../safety-primitives.ts'
 import { normalizeRepoRelPath, SKIP_SCAN_DIRS } from './patch-workflow-git.ts'
 import { patchWorkflowHost } from './patch-workflow-types.ts'
 import { execOnPatchedRepoCopy } from './patch-workflow-validate.ts'
+import type { RegistryPolicy } from './repo-exec.ts'
 
 export const PATCH_AUTHOR_TOOL_TRUNCATED_COUNTER = 'remediation.patch_author.tool_output_truncated'
 
@@ -35,7 +36,7 @@ export interface AuthorToolContext {
   readonly repoRoot: string
   readonly currentDiff: () => string
   readonly image: string
-  readonly allowPublicRegistryDeps?: boolean
+  readonly registryPolicy: RegistryPolicy
   readonly signal?: AbortSignal
   readonly onCounter?: (name: string) => void
 }
@@ -164,9 +165,7 @@ export async function runAuthorTool(
     diff: ctx.currentDiff(),
     command: req.command,
     image: ctx.image,
-    ...(ctx.allowPublicRegistryDeps !== undefined
-      ? { allowPublicRegistryDeps: ctx.allowPublicRegistryDeps }
-      : {}),
+    registryPolicy: ctx.registryPolicy,
     ...(ctx.signal ? { signal: ctx.signal } : {}),
     ...(ctx.onCounter ? { onCounter: ctx.onCounter } : {}),
   })

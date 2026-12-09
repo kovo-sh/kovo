@@ -17,7 +17,8 @@ import { availableParallelism } from 'node:os'
 import { after, before, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { startFortressClean } from '../../benchmarks/multihop-v2/apps/fortress-clean/index.ts'
-import { OPTION7_PI_TOOLS } from '../../src/server/engine/live-turn-driver.ts'
+import { option7ActiveTools } from '../../src/server/engine/live-turn-driver.ts'
+import { CODING_SWARM_TOOLS } from '../../src/server/engine/coding-swarm/tool-surface.ts'
 // Direct module imports (not the barrel): the main thread only hosts the Synth-LLM server + clean twin; the full
 // `Execution` graph loads in the clean-twin worker threads.
 import type * as ExecutionHarness from '../../scripts/lib/synth-llm/execution-harness.ts'
@@ -78,7 +79,10 @@ interface WireTool {
   readonly parameters: Record<string, unknown>
 }
 
-const OFFERED_TOOLS: readonly WireTool[] = OPTION7_PI_TOOLS.map(t => ({
+// A coding-swarm worker turn's provider surface (Coordinator schemas are offered only to Coordinator sessions).
+const OFFERED_TOOLS: readonly WireTool[] = option7ActiveTools(
+  CODING_SWARM_TOOLS.map(t => t.function.name),
+).map(t => ({
   type: 'function',
   name: t.name,
   parameters: t.parameters as unknown as Record<string, unknown>,

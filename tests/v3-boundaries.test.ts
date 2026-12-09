@@ -131,7 +131,7 @@ test('A1 worker v3: --network none/read-only/cap-drop ALL/no-new-privileges/UID 
   assert.ok(sast.totalFindings > 0, 'SAST must report findings on the planted repo')
   for (const engine of ['gitleaks', 'opengrep', 'ast-grep'] as const) {
     assert.ok(sast.enginesRun.includes(engine), `${engine} must run`)
-    assert.equal(sast.engineStatus[engine]?.ok, true, `${engine} must succeed offline: ${sast.engineStatus[engine]?.note ?? ''}`)
+    assert.equal(sast.engineStatus[engine]?.status, 'ran', `${engine} must run offline: ${JSON.stringify(sast.engineStatus[engine])}`)
   }
   const secretHits = sast.findings.filter(f => f.engine === 'gitleaks' || f.engine === 'trufflehog')
   assert.ok(secretHits.length > 0, 'secret scanners must detect the planted fixture secrets')
@@ -407,6 +407,7 @@ test('A4 patch workflow: host gates approve the ownership fix; offline caller co
   const fixBefore = '  // BUG: missing ownership check comparing invoice.ownerId === _sessionUserId\n  return { ok: true, invoice }'
 
   const good = await generateAndReviewPatch({
+    registryPolicy: 'allow_public',
     runId: randomUUID(), finding, repo: 'northstar-app', reposDir,
     candidatePatch: {
       fixBefore,
@@ -432,19 +433,24 @@ test('A4 patch workflow: host gates approve the ownership fix; offline caller co
   }
   // A top-level unconditional 403 is no longer auto-withheld by a source regex, but it is never certified
   // caller-compatible offline: no lab baseline replay ran, so Gate 4 and Gate 6 stay unverified.
-  const offlineBad = await generateAndReviewPatch({ runId: randomUUID(), finding, repo: 'northstar-app', reposDir, candidatePatch: breaking })
+  const offlineBad = await generateAndReviewPatch({
+    registryPolicy: 'allow_public',
+    runId: randomUUID(), finding, repo: 'northstar-app', reposDir, candidatePatch: breaking })
   assert.notEqual(offlineBad.callerCompatibility, 'attacker_only')
   assert.equal(offlineBad.gates[3]?.passed, false)
   assert.equal(offlineBad.gates[5]?.passed, false)
   assert.equal(offlineBad.dynamicRetestVerdict, 'skipped')
 
   const notVerbatim = await generateAndReviewPatch({
+    registryPolicy: 'allow_public',
     runId: randomUUID(), finding, repo: 'northstar-app', reposDir,
     candidatePatch: { ...breaking, fixBefore: '  return { ok: true, invoice: hallucinated }', fixAfter: '  return null' },
   }).catch(err => ({ status: 'error', err }))
   assert.notEqual((notVerbatim as { status: string }).status, 'approved', 'non-verbatim fixBefore can never be approved')
 
-  await assert.rejects(generateAndReviewPatch({ runId: randomUUID(), finding, repo: '../../etc', reposDir, candidatePatch: breaking }))
+  await assert.rejects(generateAndReviewPatch({
+    registryPolicy: 'allow_public',
+    runId: randomUUID(), finding, repo: '../../etc', reposDir, candidatePatch: breaking }))
   assert.equal(readFileSync(join(repoDir, 'app/actions/invoice.ts'), 'utf8'), original, '/repos must never be mutated by patch workflow')
 })
 

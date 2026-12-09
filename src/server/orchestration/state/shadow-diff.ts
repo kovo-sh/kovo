@@ -207,7 +207,8 @@ export class RunShadowComparator {
     if (plans.length > 0) this.commit({ type: 'plan' }, () => planAssignments(this.state, plans))
     for (const a of Object.values(this.state.assignments)) {
       if ((a.status === 'queued' || a.status === 'running') && !legacy.has(a.id)) {
-        this.apply({ type: 'assignment_settled', assignmentId: a.id, outcome: { assignmentId: a.id, kind: a.kind, status: 'completed' } })
+        const outcome = { assignmentId: a.id, kind: a.kind, status: 'completed', verifyCandidates: [] } as const
+        this.apply({ type: 'assignment_settled', assignmentId: a.id, outcome })
       }
     }
   }

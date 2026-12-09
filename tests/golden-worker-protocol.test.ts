@@ -13,6 +13,8 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 
@@ -33,9 +35,11 @@ import {
   sastSeveritySchema,
   verifyScriptRequestSchema,
   verifyScriptResultSchema,
+  type SastScanResult as HostSastScanResult,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
 import type * as Analyzers from '../worker/analyzers.ts'
 import type * as Bridge from '../worker/bridge.ts'
+import { SAST_ENGINES, sastEngineStatus } from '../worker/bridge.ts'
 import type * as P from '../worker/protocol.ts'
 import { assertTrue, jsonRoundTrip, type Equal, type MutuallyAssignable, type Parity } from './golden/type-parity.ts'
 
@@ -56,6 +60,7 @@ assertTrue<Equal<Bridge.SastSeverity, P.SastSeverity>>()
 assertTrue<Equal<Bridge.SastFinding, P.SastFinding>>()
 assertTrue<Equal<Bridge.SastScanRequest, P.SastScanRequest>>()
 assertTrue<Equal<Bridge.SastScanResult, P.SastScanResult>>()
+assertTrue<MutuallyAssignable<HostSastScanResult, P.SastScanResult>>()
 assertTrue<Equal<Bridge.OfflineScriptRequest, P.OfflineScriptRequest>>()
 assertTrue<Equal<Bridge.OfflineScriptResult, P.OfflineScriptResult>>()
 assertTrue<Equal<Bridge.VerifyScriptRequest, P.VerifyScriptRequest>>()
@@ -105,7 +110,12 @@ const SAST_REQUEST = {
 const SAST_RESULT = {
   repo: 'acme/web',
   enginesRun: ['opengrep'],
-  engineStatus: { opengrep: { ok: true, count: 1, durationMs: 40, toolVersion: '1.0.0' } },
+  engineStatus: {
+    opengrep: { status: 'ran', count: 1, durationMs: 40, toolVersion: '1.0.0' },
+    gitleaks: { status: 'fallback', via: 'builtin-secret', reason: 'spawn gitleaks ENOENT', count: 0, durationMs: 2 },
+    bandit: { status: 'skipped', reason: 'No Python files in target scope.', count: 0, durationMs: 1 },
+    'trivy-fs': { status: 'failed', reason: 'trivy exit 1', count: 0, durationMs: 3 },
+  },
   findings: [SAST_FINDING],
   totalFindings: 1,
   truncated: false,
@@ -173,6 +183,15 @@ describe('golden: SAST schemas', () => {
     assert.deepEqual(sastFindingSchema.parse(SAST_FINDING), SAST_FINDING)
     assert.deepEqual(sastScanRequestSchema.parse(SAST_REQUEST), SAST_REQUEST)
     assert.deepEqual(sastScanResultSchema.parse(SAST_RESULT), SAST_RESULT)
+    const withStatus = (status: unknown) => ({ ...SAST_RESULT, engineStatus: { gitleaks: status } })
+    const illegal = [
+      { ok: true, count: 0, durationMs: 1 }, // legacy boolean masked fallbacks as success
+      { status: 'ran', reason: 'fallback hidden as ran', count: 0, durationMs: 1 },
+      { status: 'fallback', reason: 'no via', count: 0, durationMs: 1 },
+      { status: 'fallback', via: 'builtin-secret', count: 0, durationMs: 1 },
+      { status: 'failed', count: 0, durationMs: 1 },
+    ]
+    assert.deepEqual(illegal.map(st => sastScanResultSchema.safeParse(withStatus(st)).success), illegal.map(() => false))
     assert.deepEqual(sastScanRequestSchema.parse({ repo: '.', engines: ['bandit'] }), { repo: '.', engines: ['bandit'] })
   })
 
@@ -331,6 +350,74 @@ function runBridge(args: string[], input: string): { status: number | null; stdo
   const out = spawnSync(process.execPath, [BRIDGE, ...args], { input, encoding: 'utf8', timeout: 20_000 })
   return { status: out.status, stdout: out.stdout }
 }
+
+describe('golden: SAST engine outcomes never mask a missing/failing engine as ran', () => {
+  const ENGINE_BUDGET_MS = 4_000
+  const withShimPath = async <T>(shims: Record<string, string>, fn: (repo: string) => Promise<T>): Promise<T> => {
+    const root = mkdtempSync(join(tmpdir(), 'kovo-sast-shim-'))
+    const bin = join(root, 'bin')
+    const repo = join(root, 'repo')
+    mkdirSync(bin)
+    mkdirSync(repo)
+    // Benign synthetic canary matched by the builtin secret rules.
+    writeFileSync(join(repo, 'config.env'), 'JWT_SECRET = "qa-benign-canary-value-0001"\n')
+    for (const [name, script] of Object.entries(shims)) {
+      writeFileSync(join(bin, name), `#!/bin/sh\n${script}\n`)
+      chmodSync(join(bin, name), 0o755)
+    }
+    const prevPath = process.env.PATH
+    process.env.PATH = bin
+    try {
+      return await fn(repo)
+    } finally {
+      process.env.PATH = prevPath
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+
+  test('missing gitleaks -> fallback via builtin-secret (findings kept, never ran)', async () => {
+    const outcome = await withShimPath({}, repo => SAST_ENGINES.gitleaks.run(repo, [repo], ENGINE_BUDGET_MS))
+    assert.equal(outcome.status, 'fallback')
+    assert.ok(outcome.status === 'fallback' && outcome.via === 'builtin-secret' && outcome.reason.length > 0)
+    assert.ok(outcome.status === 'fallback' && outcome.findings.some(f => f.ruleId === 'kovo.secret.generic-assignment'))
+    const wire = sastEngineStatus(outcome, 1, 5)
+    const via = wire.status === 'fallback' ? wire.via : null
+    assert.deepEqual({ status: wire.status, via }, { status: 'fallback', via: 'builtin-secret' })
+    assert.equal(sastScanResultSchema.safeParse({ ...SAST_RESULT, engineStatus: { gitleaks: wire } }).success, true)
+  })
+
+  test('failing gitleaks / trufflehog binaries -> fallback (never ran)', async () => {
+    const outcomes = await withShimPath({ gitleaks: 'echo boom >&2; exit 2', trufflehog: 'echo boom >&2; exit 3' }, repo =>
+      Promise.all([SAST_ENGINES.gitleaks.run(repo, [repo], ENGINE_BUDGET_MS), SAST_ENGINES.trufflehog.run(repo, [repo], ENGINE_BUDGET_MS)]))
+    assert.deepEqual(outcomes.map(o => o.status), ['fallback', 'fallback'])
+    assert.deepEqual(outcomes.map(o => (o.status === 'fallback' ? o.reason : '')), ['boom', 'boom'])
+  })
+
+  test('failing trivy without the offline SCA advisory pack -> failed', async t => {
+    if (existsSync('/opt/kovo-rules/sca-advisories.json')) {
+      t.skip('offline SCA advisory pack present: trivy failure degrades to fallback via offline-sca')
+      return
+    }
+    const outcome = await withShimPath({ trivy: 'echo "trivy: db unavailable" >&2; exit 1' }, repo =>
+      SAST_ENGINES['trivy-fs'].run(repo, [repo], ENGINE_BUDGET_MS))
+    assert.equal(outcome.status, 'failed')
+    const reason = outcome.status === 'failed' ? outcome.reason : ''
+    assert.match(reason, /trivy: db unavailable; offline SCA unavailable/)
+    assert.deepEqual(sastEngineStatus(outcome, 0, 3), { status: 'failed', reason, count: 0, durationMs: 3 })
+  })
+
+  test('wire projection is exhaustive over every outcome kind', () => {
+    const outcomes: P.SastEngineOutcome[] = [
+      { status: 'ran', findings: [] },
+      { status: 'fallback', via: 'offline-sca', reason: 'trivy exit 1', findings: [] },
+      { status: 'skipped', reason: 'nothing in scope' },
+      { status: 'failed', reason: 'parse error' },
+    ]
+    const wire = outcomes.map(o => sastEngineStatus(o, 0, 1))
+    assert.deepEqual(wire.map(w => w.status), ['ran', 'fallback', 'skipped', 'failed'])
+    assert.ok(wire.every(w => sastScanResultSchema.safeParse({ ...SAST_RESULT, engineStatus: { e: w } }).success))
+  })
+})
 
 describe('golden: live worker bridge', () => {
   test('session NDJSON exchange: stage, exec, analyze, malformed, unsupported, shutdown', () => {

@@ -14,7 +14,8 @@ import test, { type TestContext } from 'node:test'
 import type { Finding } from '../src/domain.ts'
 import { FindingCodec } from '../src/server/core/dedup/finding-codec.ts'
 import { Store } from '../src/server/store.ts'
-import { createFindingSink, type ConfirmedOutcome } from '../src/server/verify/finding-sink.ts'
+import type { ConfirmedOutcome } from '../src/server/verify/finding-sink.ts'
+import { createRecordingFindingSink } from './helpers/finding-sink-fake.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -31,7 +32,7 @@ async function approvedRun(t: TestContext) {
   })
   const { run } = await setupApprovedRun(storage, { seeds: [ORIGIN] })
   const assignment = storage.makeWorker(run, 'investigation', run.candidates[0]!, 'leads', 'test')
-  const sink = createFindingSink({ storage, run, assignment, secrets: [] })
+  const { sink } = createRecordingFindingSink({ storage, run, assignment })
   return { storage, run, assignment, sink }
 }
 

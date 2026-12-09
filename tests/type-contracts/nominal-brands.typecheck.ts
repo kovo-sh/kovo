@@ -114,8 +114,7 @@ requiresKernelWitness(plainVerdict)
 
 // --- FindingSink.confirm: confirmed-only copies; idempotent kinds carry their deterministic finding id ---
 declare const sink: FindingSink
-type ProducerOutcome = Extract<ConfirmedOutcome, { kind: 'kernel' | 'script_proof' }>
-declare const kernelOutcome: Omit<ProducerOutcome, 'findingId'> & { readonly kind: 'kernel' }
+declare const kernelOutcome: Omit<Extract<ConfirmedOutcome, { kind: 'kernel' }>, 'findingId'>
 sink.confirm(kernelOutcome)
 sink.confirm({ ...kernelOutcome, kind: 'matrix_tenancy', findingId: 'matrix-id' })
 // @ts-expect-error a non-confirmed finding copy belongs in verification_leads, never the sink
@@ -124,6 +123,13 @@ sink.confirm({ ...kernelOutcome, finding: { ...kernelOutcome.finding, status: 'c
 sink.confirm({ ...kernelOutcome, kind: 'matrix_tenancy' })
 // @ts-expect-error unknown outcome kinds are not persistable
 sink.confirm({ ...kernelOutcome, kind: 'llm_claim' })
+declare const scriptOutcome: Extract<ConfirmedOutcome, { kind: 'script_proof' }>
+sink.confirm(scriptOutcome)
+const { scriptSha256: _digest, ...digestless } = scriptOutcome
+// @ts-expect-error a script_proof outcome must carry its proof-script digest
+sink.confirm(digestless)
+// @ts-expect-error host-custody outcomes carry no script digest (the receipt digest stands in)
+sink.confirm({ ...kernelOutcome, scriptSha256: 'ab'.repeat(32) })
 
 // --- TracePlan: impossible witness-mode / replay-mode / payload combinations ---
 type PlanArm<M extends TracePlan['witnessMode']> = Extract<TracePlan, { witnessMode: M }>

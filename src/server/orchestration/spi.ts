@@ -127,7 +127,7 @@ export interface FrontierPort {
   /** Optimistic commit of a preview; must refuse (stale) if the frontier revision moved. */
   commit(preview: FrontierPreview, expectedRevision: number): FrontierCommitResult
   /** Primitive 2: close a root-violation edge once its primary finding is confirmed. */
-  closeRootViolationEdge?(edgeKey: string, primaryFindingId: string): void
+  closeRootViolationEdge(edgeKey: string, primaryFindingId: string): void
 }
 
 // ============================================================================

@@ -1246,7 +1246,11 @@ describe('W3-C assignments pipeline and typed runner lanes', () => {
   }
 
   function outcome(id: string, status: AssignmentOutcome['status'] = 'completed', kind: AssignmentKind = 'investigation'): AssignmentOutcome {
-    return { assignmentId: id, kind, status }
+    switch (status) {
+      case 'completed': return { assignmentId: id, kind, status, verifyCandidates: [] }
+      case 'failed': return { assignmentId: id, kind, status, error: 'test failure' }
+      case 'cancelled': return { assignmentId: id, kind, status, reason: 'test cancel' }
+    }
   }
 
   function runner<K extends AssignmentKind>(
@@ -1258,7 +1262,7 @@ describe('W3-C assignments pipeline and typed runner lanes', () => {
       kind,
       async run(a) {
         calls.push(a)
-        return impl ? impl(a) : { assignmentId: a.id, kind, status: 'completed', summary: `${kind}:${a.id}` }
+        return impl ? impl(a) : { assignmentId: a.id, kind, status: 'completed', summary: `${kind}:${a.id}`, verifyCandidates: [] }
       },
     }
   }
@@ -1530,7 +1534,7 @@ describe('W3-C assignments pipeline and typed runner lanes', () => {
       const res = await pipeline.execute(plan('a1'), createRunScope('run-a'))
       assert.equal(res.status, 'settled')
       assert.equal(res.status === 'settled' && res.outcome.status, 'failed')
-      assert.equal(res.status === 'settled' && res.outcome.error, 'worker crashed')
+      assert.equal(res.status === 'settled' && res.outcome.status === 'failed' && res.outcome.error, 'worker crashed')
       assert.equal(ledger.snapshot('run-a').settled.a1?.status, 'failed')
       assert.deepEqual(ledger.inFlight('run-a'), [])
       assert.ok(ledger.lease(plan('a2')), 'slot is free again')
@@ -1569,7 +1573,8 @@ describe('W3-C assignments pipeline and typed runner lanes', () => {
         runners: {
           investigation: runner('investigation', [], async a => {
             await scope.dispose('late stop')
-            return { assignmentId: a.id, kind: 'investigation', status: 'completed', summary: 'finished before abort observed' }
+            const summary = 'finished before abort observed'
+            return { assignmentId: a.id, kind: 'investigation', status: 'completed', summary, verifyCandidates: [] }
           }),
         },
       })

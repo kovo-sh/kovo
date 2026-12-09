@@ -55,6 +55,8 @@ import {
   runSwarmDeterministicFloor,
 } from './swarm-floor.ts'
 import { MinimalSwarmBoard } from './board.ts'
+import { SwarmBoard } from './swarm-board.ts'
+import { PassiveRunFactsLedger } from '../../core/coverage/host-run-telemetry.ts'
 import {
   assignStartingFocusFamilies,
   buildAdvisorySurfaceMap,
@@ -188,6 +190,8 @@ interface MinimalLanesContext {
   readonly llm: SwarmLlmPort
   readonly coverage: SwarmCoveragePort | null
   readonly board: MinimalSwarmBoard
+  /** Raw run facts board (worker lifecycle + kernel confirmations), drained by the passive run-facts ledger. */
+  readonly factsBoard: SwarmBoard
   readonly ledger: SwarmRunLedger
   readonly controller: AbortController
   readonly results: MinimalWorkerResult[]
@@ -200,7 +204,7 @@ interface MinimalLanesContext {
 
 /** Run the agentic worker lanes (coverage-barrier lanes or structural area lanes) inside a run-scoped scratch dir. */
 async function runMinimalSwarmLanes(ctx: MinimalLanesContext): Promise<CoverageStopReason | null> {
-  const { srt, cfg, llm, coverage, board, ledger, controller, results, failures } = ctx
+  const { srt, cfg, llm, coverage, board, factsBoard, ledger, controller, results, failures } = ctx
   const { counter, stop, withinBudget, admitTurn } = ctx
   const contextWindow = resolveProfileContextWindow({
     model: llm.model,
@@ -258,6 +262,8 @@ async function runMinimalSwarmLanes(ctx: MinimalLanesContext): Promise<CoverageS
     ): Promise<void> => {
       active += 1
       let workspace: SwarmWorkspace | undefined
+      let stopReason = 'failed'
+      factsBoard.recordWorkerLifecycle(workerId, { phase: 'spawned', area })
       try {
         // One dedicated workspace container per worker (scratch mounted at /kovo-scratch), released in `finally`.
         workspace = await srt.openWorkspace?.(workerId, controller.signal)
@@ -286,6 +292,7 @@ async function runMinimalSwarmLanes(ctx: MinimalLanesContext): Promise<CoverageS
             : {}),
         })
         results.push(result)
+        stopReason = result.stopReason
         noteStop(workerId, result.stopReason)
       } catch (err) {
         counter('worker.failed')
@@ -301,6 +308,7 @@ async function runMinimalSwarmLanes(ctx: MinimalLanesContext): Promise<CoverageS
         failures.push(err)
         stop('worker_failed')
       } finally {
+        factsBoard.recordWorkerLifecycle(workerId, { phase: 'stopped', reason: stopReason })
         await workspace?.release()
         opts.release?.()
         active -= 1
@@ -439,9 +447,12 @@ async function runMinimalSwarmLanes(ctx: MinimalLanesContext): Promise<CoverageS
 }
 
 async function runCodingSwarmMinimal(
-  rt: KovoScanRuntime,
+  hostRt: KovoScanRuntime,
   cfg: KovoEngineConfig,
 ): Promise<KovoEngineResult> {
+  // Passive raw-fact observer (C43-E8): counts kernel requests + board lifecycle / confirmation events, never steers.
+  const facts = new PassiveRunFactsLedger()
+  const rt = facts.observeRuntime(hostRt)
   const srt = rt as MinimalSwarmRuntime
   const counter = (name: string, delta = 1) =>
     rt.telemetry.recordCounter(`coding_swarm_minimal.${name}`, delta)
@@ -453,13 +464,19 @@ async function runCodingSwarmMinimal(
     counter('board.text_truncated')
     counter('board.text_truncated_bytes', omittedBytes)
   })
+  const factsBoard = new SwarmBoard(omittedBytes =>
+    counter('facts_board.text_truncated_bytes', omittedBytes),
+  )
+  facts.observeBoard(factsBoard)
   const ledger = createSwarmRunLedger()
   const controller = new AbortController()
   const results: MinimalWorkerResult[] = []
   const failures: unknown[] = []
+  let stopReason = 'unreported'
 
   const stop = (reason: string, scope = 'stop'): false => {
     if (!controller.signal.aborted) {
+      stopReason = reason
       counter(`${scope}.${reason}`)
       controller.abort(new Error(`coding-swarm-minimal stopped: ${reason}`))
     }
@@ -517,6 +534,7 @@ async function runCodingSwarmMinimal(
         llm,
         coverage,
         board,
+        factsBoard,
         ledger,
         controller,
         results,
@@ -541,7 +559,14 @@ async function runCodingSwarmMinimal(
     if (coverageStop !== null && failures.length === 0) stop(coverageStop, 'host.stop')
     stop('run_end')
     await rt.transcript?.flush()
+    // Mirror the kernel-receipt confirmations (floor + workers) onto the facts board, then emit the host summary.
+    for (const e of board.confirmations()) {
+      if (e.oracle && e.receiptId)
+        factsBoard.markConfirmed({ workerId: e.workerId, oracle: e.oracle, receiptId: e.receiptId })
+    }
+    facts.emitHostSummary(rt.telemetry, { distinct2xxOps: ledger.ok2xxOps.size, stopReason })
     board.dispose()
+    factsBoard.dispose()
   }
 
   let confirmedCount = 0

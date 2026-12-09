@@ -3,7 +3,7 @@
  *
  * Split from `patch-workflow.ts` (Council 15); public types are re-exported unchanged by the facade.
  */
-import type { RepoExecResult } from './repo-exec.ts'
+import type { RegistryPolicy, RepoExecResult } from './repo-exec.ts'
 import { z } from 'zod'
 import type { Finding } from '../../domain.ts'
 import type { DeclarativeReplaySpec } from '../../replay-spec.ts'
@@ -68,13 +68,15 @@ export interface CoverageInventoryEntry {
   coveredByPatch: boolean
   notes: string
 }
-export interface PatchSyntaxCheckResult {
-  ran: boolean
-  command?: string
-  passed: boolean
-  output?: string
-  toolchainUnavailable?: boolean
-}
+/**
+ * Host offline syntax / static-AST verdict for an authored patch. A discriminated union so "never ran" can never read
+ * as a pass: only `passed` clears Gate 1 (`not_applicable` = nothing checkable, e.g. a pure deletion diff).
+ */
+export type PatchSyntaxCheckResult =
+  | { kind: 'passed'; command: string; output?: string }
+  | { kind: 'failed'; command: string; output: string }
+  | { kind: 'toolchain_unavailable'; reason: string; output?: string }
+  | { kind: 'not_applicable'; reason: string }
 export interface PatchApplicabilityResult {
   applicable: boolean
   filesModified: string[]
@@ -185,8 +187,8 @@ export interface PatchWorkflowParams {
   onUsage?: UsageCallback
   /** Run-scoped telemetry counter sink (e.g. `remediation.repo_exec.runs`). */
   onCounter?: (name: string) => void
-  /** Per-project opt-out of `kovo.repoExec` Tier-2 public-registry dependency installs (default ON). */
-  allowPublicRegistryDeps?: boolean
+  /** `kovo.repoExec` Tier-2 public-registry dependency install policy (required at every hop; never defaulted). */
+  registryPolicy: RegistryPolicy
 }
 export interface FocusedFileContext {
   file: string
@@ -251,7 +253,8 @@ export interface CompositeHopReplayContext {
   signal?: AbortSignal
 }
 export interface CompositeHopReplayResult {
-  outcome?: CompositeHopReplayOutcome
+  /** Runner-claimed outcome (required: an empty result must never classify as `succeeded`). */
+  outcome: CompositeHopReplayOutcome
   entries?: readonly HostTranscriptEntry[]
   oobEvents?: readonly HostOobEvent[]
   browserTraces?: readonly HostBrowserTrace[]

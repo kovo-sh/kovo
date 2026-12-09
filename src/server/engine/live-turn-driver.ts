@@ -34,6 +34,9 @@ import { estimatePromptTokens } from './prompt-budget.ts'
 import { attachTurnUsage } from './swarm-worker.ts'
 import { resolveSwarmGlobalTurnCeiling } from './coding-swarm/turn-ceiling.ts'
 import { CODING_SWARM_BASH_PI_TOOL } from './coding-swarm/tool-surface.ts'
+import {
+  FINISH_SCAN_PI_TOOL, MESSAGE_WORKER_PI_TOOL, requestsCoordinatorTools, SPAWN_WORKER_PI_TOOL, WAIT_FOR_WORKERS_PI_TOOL,
+} from './coding-swarm/coordinator-tool-surface.ts'
 import type { Option7TurnDriver, Option7TurnRequest } from './engine-contracts.ts'
 import type { InvestigatorAction } from './tools/index.ts'
 import type { ProviderCircuitFailureKind } from './provider-circuit-breaker.ts'
@@ -89,10 +92,18 @@ export function isOneShotPlannerRequest(req: Pick<Option7TurnRequest, 'asset' | 
 }
 
 /**
- * Provider tool schemas the live driver can offer: exactly the coding swarm's `CODING_SWARM_TOOLS` surface (in provider
- * shape). `scripts/check-seam-reachability.ts` fails any element that is not a `CODING_SWARM_TOOLS` schema.
+ * Provider tool schemas the live driver can offer: the coding swarm's `CODING_SWARM_TOOLS` surface plus every Coordinator
+ * tool (`COORDINATOR_SWARM_TOOLS`), in provider shape. A turn is offered only the schemas it names, so worker sessions
+ * (`bash`) keep a byte-identical tool list. `scripts/check-seam-reachability.ts` fails any element outside both lists
+ * and any Coordinator schema missing here (`stripped_coordinator_tool`).
  */
-export const OPTION7_PI_TOOLS: readonly Tool[] = [CODING_SWARM_BASH_PI_TOOL]
+export const OPTION7_PI_TOOLS: readonly Tool[] = [
+  CODING_SWARM_BASH_PI_TOOL, SPAWN_WORKER_PI_TOOL, WAIT_FOR_WORKERS_PI_TOOL, MESSAGE_WORKER_PI_TOOL, FINISH_SCAN_PI_TOOL,
+]
+/** Live-trace counter: a turn requested a tool name with no `OPTION7_PI_TOOLS` schema (dropped from the provider turn). */
+export const UNDECLARED_TOOL_DROPPED_COUNTER = 'swarm.turn.undeclared_tool_dropped'
+/** Live-trace counter: a Coordinator session turn (its surface requested >= 1 `COORDINATOR_SWARM_TOOLS` schema). */
+export const COORDINATOR_TURN_COUNTER = 'swarm.turn.coordinator_surface'
 
 /** Turn request served by the live driver; `toolNames` are offered verbatim (`expand` admits only `false`). */
 export interface Option7SurfaceTurnRequest extends Option7TurnRequest { readonly expand?: false }
@@ -262,6 +273,14 @@ function bumpTraceCounter(deps: V9TurnDriverDeps, key: string, detail: Readonly<
     const message = `Option 7 v9 live-trace counter ${key} reached ${count}.`
     deps.storage.event(deps.run.id, TRACE_COUNTER_EVENT, message, { key, count, ...detail, counters: { ...counters } })
   } catch { /* telemetry is additive; the counter on metrics.traceCounters stays authoritative */ }
+}
+
+/** Count a turn's tool surface once per logical turn: Coordinator sessions and requested-but-undeclared tool names. */
+function noteToolSurface(deps: V9TurnDriverDeps, toolNames: readonly string[]): void {
+  if (requestsCoordinatorTools(toolNames)) bumpTraceCounter(deps, COORDINATOR_TURN_COUNTER)
+  const declared = new Set(OPTION7_PI_TOOLS.map(t => t.name))
+  const dropped = toolNames.filter(n => !declared.has(n))
+  if (dropped.length > 0) bumpTraceCounter(deps, UNDECLARED_TOOL_DROPPED_COUNTER, { dropped })
 }
 
 function toCircuitFailureKind(typed: ProviderFailureError | null): ProviderCircuitFailureKind {
@@ -543,6 +562,7 @@ export function createV9TurnDriver(deps: V9TurnDriverDeps): Option7TurnDriver {
     if (logicalTurns >= maxGlobalTurns) return onTurnCap()
     logicalTurns += 1
     const oneShotPlanner = isOneShotPlannerRequest(req)
+    noteToolSurface(deps, req.toolNames)
     const sendReq = oneShotPlanner ? req : guardKvPrefix(req)
     const activePool = req.role === 'reasoning' && deps.reasoningPool && deps.reasoningPool.length > 0 ? deps.reasoningPool : deps.pool
     const sessionKey = v9SessionKey(deps.run.id, req.asset.assetId, req.branchId)

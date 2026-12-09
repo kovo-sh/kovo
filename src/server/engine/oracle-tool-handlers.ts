@@ -20,7 +20,7 @@ import type { WorkerBackend } from '../runtime/sandbox/worker-backend.ts'
 import type { ReplayProofReceiptRow } from '../storage/schema.ts'
 import type { Assignment, Run } from '../store.ts'
 import { recordWireExchange } from '../verify/exchange-recorder.ts'
-import { createFindingSink, type FindingSink } from '../verify/finding-sink.ts'
+import type { FindingSink } from '../verify/finding-sink.ts'
 import { adjudicateTranscriptWithChoreography, mergePathAndQuery, type ExperimentBrokerTransport, type MissingFactSlot, type TranscriptAdjudicationOutcome, type V11OracleClaim } from '../verify/adjudicator/transcript-adjudicator.ts'
 import type { RecordedRequestExchange } from '../trace-proof-compiler.ts'
 import { adjudicateScriptProofTranscript, scriptAdjudicationRejectCodes, scriptPreflightReason, scriptWitnessFallback, type ScriptProofAdjudication, type ScriptWitnessFallback } from '../verify/adjudicator/script-proof-adjudication.ts'
@@ -367,8 +367,8 @@ interface V9LiveOracleHandlerDeps {
   readonly budgetUsd?: number
   /** Optional env map (kept for call-site compatibility). */
   readonly env?: Readonly<Record<string, string | undefined>>
-  /** Run-bound `FindingSink` (live seam); absent => a sink writing through to `metrics.confirmedPersisted`. */
-  readonly findingSink?: FindingSink
+  /** Run-bound `FindingSink` (the run's ONE sink; its observers write through to `metrics.confirmedPersisted`). */
+  readonly findingSink: FindingSink
   /** C19 W1 silent kernel-rejection tap into the run's review-lead escrow (never changes a tool response). */
   readonly leadTap?: LeadRejectionTap
   /** C22 `SwarmContextBudget.toolResultBytes`: the `code_graph` result byte budget. */
@@ -379,7 +379,7 @@ interface V9LiveOracleHandlerDeps {
 
 export function createV9LiveOracleHandlers(deps: V9LiveOracleHandlerDeps): Option7OracleHandlers {
   const { host, run, assignment, grant, secrets, metrics, approvedOrigins, verifyBackend } = deps
-  const sink = deps.findingSink ?? createFindingSink({ storage: host.storage, run, assignment, secrets, metrics })
+  const sink = deps.findingSink
   const compositeOpts = buildCompositeVerifyOptionsFromGrant(grant)
   const personaOriginScopes = v9PersonaOriginScopesFromGrant(grant)
   // Advisory telemetry snapshot only (no VERIFY_SCRIPT_CAP_REACHED micro-cap enforced).

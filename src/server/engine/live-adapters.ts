@@ -5,10 +5,6 @@
  * oracles), and native `Store` persistence + `FindingSink` + terminal run closure.
  */
 import { join } from 'node:path'
-import { createBrowserPort } from '../boundary/browser/port.ts'
-import type { ScopedBrowser } from '../boundary/browser/scoped-browser.ts'
-import { bindScopedBrowserGrant, type ScopedBrowserRuntime } from '../boundary/browser/scoped-browser-grant.ts'
-import type { Grant } from '../boundary/transport/broker.ts'
 import { getOrCreatePrincipalCustodyStore } from '../boundary/custody/principal.ts'
 import { isLocalLabAllowed } from '../core/config/index.ts'
 import { resolveRunScratchRoot } from '../core/scratch/run-scratch-root.ts'
@@ -30,6 +26,7 @@ import type {
 import type { Run, Store } from '../store.ts'
 import type { RecordedRequestExchange } from '../trace-proof-compiler.ts'
 import { createHostFactLog } from '../verify/compiler/trace-to-kernel.ts'
+import { bindLiveSeamBrowser } from './live-seam-browser.ts'
 import { isNonAuthzOracle, NON_AUTHZ_ORACLE_FAMILY } from '../verify/compiler/non-authz-trace-verify.ts'
 import type { HostExchangeFact } from '../host-fact-log.ts'
 import { llmConcurrencyGovernorTotals } from '../runtime/llm/llm-concurrency-governor.ts'
@@ -293,13 +290,6 @@ function liveSeamActionExports(session: LiveSeamSession): Map<string, string> {
 /** REPL pool width of a live seam: the ONE asset pool width the session resolved (never re-derived here). */
 function liveSeamReplCapacity(session: LiveSeamSession, assetConcurrency: number | undefined): number {
   return resolveLiveSandboxReplCapacity(session.run.workerConcurrency, assetConcurrency ?? session.run.workerConcurrency)
-}
-
-/** The run's ONE `ScopedBrowser`, grant-bound to the approved origins; leases never close it (the run releases it). */
-function bindLiveSeamBrowser(browser: ScopedBrowser | null, grant: Grant, origins: readonly string[]): ScopedBrowserRuntime | null {
-  if (!browser) return null
-  const port = createBrowserPort({ openBrowser: async () => ({ browser, close: async () => undefined }) })
-  return bindScopedBrowserGrant({ port, grant, allowedOrigins: origins })
 }
 
 /**

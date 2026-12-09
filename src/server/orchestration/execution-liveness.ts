@@ -298,9 +298,9 @@ export function checkRunLiveness(snapshot: RunLivenessSnapshot): RunLivenessViol
 export interface EmitRunLivenessStore {
   workerList: (runId: string) => RunLivenessSnapshot['assignments']
   listChainSteps: (runId: string, goalRevision?: number) => RunLivenessSnapshot['chainSteps']
-  listBoardMembers?: (runId: string) => NonNullable<RunLivenessSnapshot['boardMembers']>
-  listApprovalRequests?: (runId: string) => NonNullable<RunLivenessSnapshot['approvalRequests']>
-  listApprovalLeases?: (runId: string) => NonNullable<RunLivenessSnapshot['approvalLeases']>
+  listBoardMembers: (runId: string) => NonNullable<RunLivenessSnapshot['boardMembers']>
+  listApprovalRequests: (runId: string) => NonNullable<RunLivenessSnapshot['approvalRequests']>
+  listApprovalLeases: (runId: string) => NonNullable<RunLivenessSnapshot['approvalLeases']>
 }
 
 /** Codes whose first observation is debounced by `BOARD_MEMBER_IDLE_GRACE_MS` (transient in-flight races). */
@@ -338,9 +338,9 @@ export function emitRunLivenessViolations(
     run,
     assignments: storage.workerList(run.id),
     chainSteps: storage.listChainSteps(run.id, run.goalRevision),
-    boardMembers: storage.listBoardMembers?.(run.id) ?? [],
-    approvalRequests: storage.listApprovalRequests?.(run.id) ?? [],
-    approvalLeases: storage.listApprovalLeases?.(run.id) ?? [],
+    boardMembers: storage.listBoardMembers(run.id),
+    approvalRequests: storage.listApprovalRequests(run.id),
+    approvalLeases: storage.listApprovalLeases(run.id),
     activeAssignmentIds,
     now,
   })
