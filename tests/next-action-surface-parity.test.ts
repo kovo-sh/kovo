@@ -13,7 +13,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 
-import { projectCodingSurface, readCodingSurface } from '../src/server/app/coding-surface-projector.ts'
+import {
+  projectCodingSurface,
+  readCodingSurface,
+} from '../src/server/app/coding-surface-projector.ts'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import {
   buildCompactRouteCatalog,
@@ -91,14 +94,22 @@ describe('multiplexed operation identity survives the runtime surface', () => {
     const rows = bridge.runtime.vault.listTemplates()
     assert.deepEqual(actionOpIds(rows), ACTION_IDS.map(opKey).sort())
     assert.equal(rows.filter(t => t.method === 'GET').length, 1, 'REST rows still de-duplicate')
-    assert.equal(rows.length, ACTION_IDS.length + 1, 'the suffix-carrying stored route is not a 5th row')
+    assert.equal(
+      rows.length,
+      ACTION_IDS.length + 1,
+      'the suffix-carrying stored route is not a 5th row',
+    )
     await bridge.close()
   })
 
   it('(a) hosted adapter listTemplates keeps every Server Action on one URL', () => {
     const rt = createKovoScanRuntime({
       target: ORIGIN,
-      seedTemplates: [...ACTION_TEMPLATES, ACTION_TEMPLATES[0]!, { method: 'get', pathTemplate: PAGE }],
+      seedTemplates: [
+        ...ACTION_TEMPLATES,
+        ACTION_TEMPLATES[0]!,
+        { method: 'get', pathTemplate: PAGE },
+      ],
     })
     try {
       const rows = rt.vault.listTemplates()
@@ -114,7 +125,10 @@ describe('multiplexed operation identity survives the runtime surface', () => {
     const ids = ACTION_TEMPLATES.map(wireTemplateIdentity)
     assert.equal(new Set(ids).size, ACTION_IDS.length)
     assert.equal(
-      wireTemplateIdentity({ method: 'POST', pathTemplate: `${PAGE}#next-action:${ACTION_IDS[0]}` }),
+      wireTemplateIdentity({
+        method: 'POST',
+        pathTemplate: `${PAGE}#next-action:${ACTION_IDS[0]}`,
+      }),
       ids[0],
       'a suffix-carrying template equals its opId-carrying twin',
     )
@@ -145,7 +159,11 @@ describe('multiplexed operation identity survives the runtime surface', () => {
     const posts = snap.templates.filter(t => t.method === 'POST')
     assert.deepEqual(posts.map(t => t.opId).sort(), [...ACTION_IDS, 'suffixonly'].map(opKey).sort())
     assert.ok(posts.every(t => t.pathTemplate === PAGE))
-    assert.equal(snap.templates.find(t => t.method === 'GET')?.opId, undefined, 'REST rows stay METHOD path')
+    assert.equal(
+      snap.templates.find(t => t.method === 'GET')?.opId,
+      undefined,
+      'REST rows stay METHOD path',
+    )
   })
 })
 
@@ -155,7 +173,10 @@ describe('protocol identity in route triage', () => {
     assert.equal(detectOperationProtocol('/', 'POST /#next-action:abc'), 'next-action')
     assert.equal(detectOperationProtocol('/', 'next-action:abc'), 'next-action')
     assert.equal(detectOperationProtocol(`${PAGE}#next-action:abc`), 'next-action')
-    assert.equal(detectOperationProtocol('/graphql', 'POST /graphql#gql:mutation:update'), 'graphql')
+    assert.equal(
+      detectOperationProtocol('/graphql', 'POST /graphql#gql:mutation:update'),
+      'graphql',
+    )
     assert.equal(detectOperationProtocol('/api/graphql'), 'graphql')
     assert.equal(detectOperationProtocol('/api/trpc/items.list'), 'trpc')
     assert.equal(detectOperationProtocol('/rpc', 'jsonrpc:items.get'), 'jsonrpc')
@@ -179,7 +200,9 @@ describe('protocol identity in route triage', () => {
     assert.equal(actions?.namespace, '/environments#next-action')
     assert.equal(catalog.find(e => e.family === '/#next-action')?.namespace, '/#next-action')
     const prompt = renderRouteCatalogPrompt(catalog)
-    const line = prompt.split('\n').find(l => l.startsWith('/environments/env1/surveys#next-action |'))
+    const line = prompt
+      .split('\n')
+      .find(l => l.startsWith('/environments/env1/surveys#next-action |'))
     assert.ok(line?.includes('protocol=next-action | operations=3'), String(line))
     for (const id of ACTION_IDS) assert.ok(line?.includes(`next-action:${id}`))
     const pageLine = prompt.split('\n').find(l => l.startsWith('/environments/env1/surveys |'))
@@ -194,7 +217,10 @@ describe('protocol identity in route triage', () => {
     const risk = (method: string, pathTemplate: string): number =>
       computeObligationRiskScore({ method, pathTemplate })
     assert.ok(risk('POST', action) > risk('GET', PAGE), 'never below a bare page read')
-    assert.ok(risk('POST', action) >= risk('POST', '/api/v1/items/{id}'), 'alongside API object routes')
+    assert.ok(
+      risk('POST', action) >= risk('POST', '/api/v1/items/{id}'),
+      'alongside API object routes',
+    )
     assert.ok(risk('POST', '/#next-action:x') > risk('POST', '/'), 'above a plain page POST')
   })
 })

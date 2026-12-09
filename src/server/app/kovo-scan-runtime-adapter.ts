@@ -1190,7 +1190,11 @@ function createRuntimeVaultPort(
         const key = wireTemplateIdentity(t)
         if (!seen.has(key)) {
           const method = t.method.toUpperCase()
-          seen.set(key, { method, pathTemplate: t.pathTemplate, opId: t.opId ?? `${method} ${t.pathTemplate}` })
+          seen.set(key, {
+            method,
+            pathTemplate: t.pathTemplate,
+            opId: t.opId ?? `${method} ${t.pathTemplate}`,
+          })
         }
       }
       for (const f of vault.listTemplates(limit === undefined ? {} : { limit })) {
