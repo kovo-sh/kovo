@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Tier 1 pre-merge 8-Rule Claude Opus Architecture & Seam Gate.
+ * Tier 1 pre-merge 8-Rule Architecture & Seam Gate.
  *
- * Reviews `<base>..<head>` with a pinned, read-only Claude Opus session (caller-tracing prompt, strict
- * JSON verdict). Runs IN PARALLEL with the merge gate from scripts/merge-batch.mjs, so it adds ~0s
+ * Reviews `<base>..<head>` with a read-only Claude Opus session by default; rush mode uses Codex sol-fast
+ * for non-kernel diffs (same caller-tracing prompt, strict JSON verdict). Runs IN PARALLEL with the merge gate,
  * wall-clock. Never deadlocks: a timeout, crash, model downgrade, or malformed output degrades to
  * `DEGRADED_ASYNC` (exit 0) and is logged to the review queue for Tier 2 async post-merge review.
  *
@@ -34,8 +34,9 @@ import { spawn, spawnSync } from 'node:child_process'
 import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { CLAUDE_KILL_SWITCH_ENV, DEFAULT_EXPECTED_MODEL, REVIEW_TOOLS, createStreamParser, isExpectedModel } from './dispatch-worker.mjs'
+import { buildCodexExecArgv, createCodexEventCollector, resolveCodexModel } from './lib/dispatch-codex.mjs'
 import {
   RUNAWAY_CEILING_SEC, SHARD_DIFF_BYTES, STALL_TIMEOUT_SEC, armReviewWatchdog, cutAtLine, findDeltaState, planDeltaShard, planDiffShards,
   readShardCache, resolveReviewCacheDir, reviewerIdentity, sha256, shardCacheKey, writeDeltaState, writeShardCache,
@@ -103,9 +104,10 @@ const QUEUE_LOCK_WAIT_MS = 2_000
 const QUEUE_LOCK_STALE_MS = 30_000
 
 export const USAGE = `Usage: node scripts/opus-diff-review.mjs --base <sha> [--head HEAD] [--cwd <dir>]
-         [--timeout-sec ${DEFAULT_TIMEOUT_SEC}] [--stall-sec ${DEFAULT_STALL_SEC}] [--queue-file <path>] [--json]
+         [--model opus|sol-fast] [--timeout-sec ${DEFAULT_TIMEOUT_SEC}] [--stall-sec ${DEFAULT_STALL_SEC}] [--queue-file <path>] [--json]
 
-8-Rule Claude Opus Architecture & Seam Gate over <base>..<head>. Exit 0 PASS / DEGRADED_ASYNC,
+8-Rule Architecture & Seam Gate over <base>..<head> (Opus default; rush sol-fast for non-kernel diffs).
+Exit 0 PASS / DEGRADED_ASYNC,
 1 BLOCK (un-overridden P0 finding), 2 usage error. --timeout-sec is the per-shard runaway ceiling,
 --stall-sec the per-shard no-output watchdog. Override a rule with a commit trailer:
   Review-override: R2 <concrete reason, >= ${MIN_OVERRIDE_REASON_CHARS} chars>
@@ -130,6 +132,20 @@ export function isProdFile(path) {
 
 export function changedProdFiles(cwd, base, head = 'HEAD') {
   return git(cwd, ['diff', '--name-only', '--no-renames', base, head]).split('\n').filter(Boolean).filter(isProdFile)
+}
+
+/** The manifest is authoritative; unreadable/invalid membership pins the review to Opus. */
+export function touchesKernelManifest(cwd, base, head = 'HEAD') {
+  const changed = new Set(git(cwd, ['diff', '--name-only', '--no-renames', base, head]).split('\n').filter(Boolean))
+  if (changed.has('scripts/kernel-manifest.json')) return true
+  try {
+    const manifest = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'kernel-manifest.json'), 'utf8'))
+    if (!Array.isArray(manifest.files) || !manifest.files.every((file) => typeof file === 'string')) return true
+    return manifest.files.some((file) => changed.has(file))
+  } catch {
+    process.stderr.write('[opus-diff-review] kernel manifest unavailable — pinning fresh opus\n')
+    return true
+  }
 }
 
 const OVERRIDE_RE = /^\s*Review-override:\s+(R[1-8])\s+(.+?)\s*$/i
@@ -465,6 +481,41 @@ export function runReviewer({
   })
 }
 
+/** Same shard prompt and watchdog as Opus, with the dispatch backend's pinned Codex model flags. */
+export function runCodexReviewer({ cwd, prompt, stallSec = DEFAULT_STALL_SEC, ceilingSec = DEFAULT_TIMEOUT_SEC, env = process.env }) {
+  const model = resolveCodexModel('sol-fast')
+  const args = buildCodexExecArgv({ mode: 'research', cwd, ...model })
+    .map((arg) => arg === '-s' ? '--sandbox' : arg)
+  return new Promise((done) => {
+    let settled = false
+    let watchdog = null
+    let bytes = 0
+    let overflow = false
+    const events = createCodexEventCollector()
+    const finish = (r) => { if (!settled) { settled = true; watchdog?.clear(); done(r) } }
+    const child = spawn('codex', args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true })
+    watchdog = armReviewWatchdog({ child, stallSec, ceilingSec, onTimeout: (reason) => finish({ ok: false, reason }) })
+    child.stdout.on('data', (chunk) => {
+      watchdog.touch()
+      bytes += chunk.length
+      if (bytes > MAX_REVIEW_STDOUT_BYTES) overflow = true
+      else events.push(chunk)
+    })
+    child.stderr.on('data', () => watchdog.touch())
+    child.stdin.on('error', () => { /* A failed CLI may close stdin before reading the prompt. */ })
+    child.on('error', (err) => finish({ ok: false, reason: `spawn-error: ${err.code || err.message}` }))
+    child.on('close', (code, signal) => {
+      const result = events.finish()
+      if (code !== 0) finish({ ok: false, reason: `codex exit ${code ?? signal}` })
+      else if (overflow) finish({ ok: false, reason: 'codex event stream exceeded limit' })
+      else if (result.error || !result.turnCompleted || !result.text)
+        finish({ ok: false, reason: result.error || 'codex review had no completed verdict' })
+      else finish({ ok: true, stdout: result.text })
+    })
+    child.stdin.end(prompt)
+  })
+}
+
 /** `git merge-base --is-ancestor a b`; an unknown / pruned commit is "not an ancestor" (full review), with a note. */
 function isAncestor(cwd, a, b) {
   const r = spawnSync('git', ['merge-base', '--is-ancestor', a, b], { cwd, encoding: 'utf8' })
@@ -478,7 +529,7 @@ function isAncestor(cwd, a, b) {
  * of this lineage exists, else a full shard review. Returns `{ shard, label, parsed, reason, source }`.
  */
 async function reviewShard({ shard, i, shardCount, ctx }) {
-  const { cwd, baseSha, headSha, files, diffStat, tmp, cacheDir, contract, delta, stallSec, timeoutSec, env } = ctx
+  const { cwd, baseSha, headSha, files, diffStat, tmp, cacheDir, contract, delta, stallSec, timeoutSec, env, model } = ctx
   const label = `${i + 1}/${shardCount}`
   const key = shardCacheKey({ fileDiffs: shard.fileDiffs, ...contract })
   const cached = readShardCache(cacheDir, key)
@@ -500,45 +551,58 @@ async function reviewShard({ shard, i, shardCount, ctx }) {
     ...(useDelta ? { deltaFrom: delta.priorHead, deltaFiles: plan.deltaFiles } : {}),
   })
   writeFileSync(promptFile, prompt, { mode: 0o600 })
-  const rr = await runReviewer({
+  const claude = () => runReviewer({
     cwd, prompt, promptFile, base: baseSha, head: headSha, stallSec, ceilingSec: timeoutSec, env, shard: label,
   })
-  if (!rr.ok) return { shard, label, parsed: null, reason: rr.reason, source: 'review' }
+  let reviewerModel = model
+  let rr = model === 'sol-fast' ? await runCodexReviewer({ cwd, prompt, stallSec, ceilingSec: timeoutSec, env }) : await claude()
   let parsed
-  try {
-    parsed = parseReviewOutput(rr.stdout, { cwd })
-  } catch (err) {
-    return { shard, label, parsed: null, reason: `malformed reviewer output: ${err.message}`, source: 'review' }
+  try { if (rr.ok) parsed = parseReviewOutput(rr.stdout, { cwd }) } catch (err) {
+    rr = { ok: false, reason: `malformed reviewer output: ${err.message}` }
   }
+  if (model === 'sol-fast' && !rr.ok) {
+    process.stderr.write(`[opus-diff-review] sol-fast failed (${rr.reason}); falling back to fresh opus\n`)
+    reviewerModel = 'opus'
+    rr = await claude()
+    try { if (rr.ok) parsed = parseReviewOutput(rr.stdout, { cwd }) } catch (err) {
+      rr = { ok: false, reason: `malformed reviewer output: ${err.message}` }
+    }
+  }
+  if (!rr.ok) return { shard, label, parsed: null, reason: rr.reason, source: 'review', reviewerModel }
   // A P0-free verdict (full or delta) means the whole shard content is clean: reusable next round.
   writeShardCache(cacheDir, key, { parsed, files: shard.files })
-  return { shard, label, parsed, reason: '', source: useDelta ? 'delta' : 'review' }
+  return { shard, label, parsed, reason: '', source: useDelta ? 'delta' : 'review', reviewerModel }
 }
 
 /** Full review over base..head. Never throws for reviewer failures (those degrade); git/usage errors do throw. */
 export async function runReview({
   base, head = 'HEAD', cwd = process.cwd(), timeoutSec = DEFAULT_TIMEOUT_SEC, stallSec = DEFAULT_STALL_SEC, queueFile = defaultQueueFile(),
-  env = process.env, now = Date.now,
+  env = process.env, now = Date.now, model = 'opus',
 }) {
   const t0 = now()
   const baseSha = git(cwd, ['rev-parse', '--verify', `${base}^{commit}`]).trim()
   const headSha = git(cwd, ['rev-parse', '--verify', `${head}^{commit}`]).trim()
   const files = changedProdFiles(cwd, baseSha, headSha)
+  const requestedModel = model === 'sol-fast' || env.KOVO_RUSH_MODE === '1' ? 'sol-fast' : 'opus'
+  const kernel = requestedModel === 'sol-fast' && touchesKernelManifest(cwd, baseSha, headSha)
+  if (kernel) process.stderr.write('[opus-diff-review] kernel-manifest diff detected — pinning fresh opus\n')
+  const reviewerModel = kernel ? 'opus' : requestedModel
   const ts = new Date(t0).toISOString()
   const done = (r) => ({ base: baseSha, head: headSha, files, ...r, elapsedMs: now() - t0 })
-  if (!files.length) return done({ verdict: 'PASS', skipped: true, reason: 'no_prod_files', findings: [], overrides: [] })
+  if (!files.length) return done({ verdict: 'PASS', skipped: true, reason: 'no_prod_files', findings: [], overrides: [], reviewerModel })
   const { overrides, rejected } = parseOverrides(cwd, baseSha, headSha)
   for (const r of rejected) process.stderr.write(`opus-diff-review: ignoring Review-override ${r.ruleId} on ${r.commit.slice(0, 8)} (reason must be concrete, >= ${MIN_OVERRIDE_REASON_CHARS} chars)\n`)
   const tmp = mkdtempSync(join(tmpdir(), 'kovo-opus-review-'))
   try {
-    const cacheDir = resolveReviewCacheDir(env)
+    const cacheDir = kernel || reviewerModel === 'sol-fast' ? '' : resolveReviewCacheDir(env)
     const contract = { reviewer: reviewerIdentity(env, REVIEW_MODEL), contractVersion: REVIEW_CONTRACT_VERSION }
     const delta = findDeltaState(cacheDir, { base: baseSha, head: headSha, ...contract, isAncestor: (a, b) => isAncestor(cwd, a, b) })
     const shards = collectDiffShards(cwd, baseSha, headSha, files)
     const diffStat = collectDiffStat(cwd, baseSha, headSha)
-    const ctx = { cwd, baseSha, headSha, files, diffStat, tmp, cacheDir, contract, delta, stallSec, timeoutSec, env }
+    const ctx = { cwd, baseSha, headSha, files, diffStat, tmp, cacheDir, contract, delta, stallSec, timeoutSec, env, model: reviewerModel }
     // Every shard starts at once with its own watchdog: no shared deadline, no unstarted shard.
     const results = await Promise.all(shards.map((shard, i) => reviewShard({ shard, i, shardCount: shards.length, ctx })))
+    const actualModel = results.every((r) => r.reviewerModel === 'sol-fast') ? 'sol-fast' : 'opus'
     const ok = results.filter((r) => r.parsed)
     const failed = results.filter((r) => !r.parsed)
     const stats = {
@@ -555,7 +619,7 @@ export async function runReview({
       : []
     if (!ok.length) {
       appendQueue(queueFile, degradedEntries)
-      return done({ verdict: 'DEGRADED_ASYNC', reason, findings: [], overrides, ...stats })
+      return done({ verdict: 'DEGRADED_ASYNC', reason, findings: [], overrides, reviewerModel: actualModel, ...stats })
     }
     const applied = applyOverrides(mergeShardFindings(ok.map((r) => r.parsed.findings)), overrides)
     const usedOverrides = overrides.filter((o) => applied.findings.some((f) => f.overridden && f.ruleId === o.ruleId))
@@ -578,6 +642,7 @@ export async function runReview({
       findings: applied.findings,
       blocking: applied.blocking,
       overrides: usedOverrides,
+      reviewerModel: actualModel,
       ...stats,
     })
   } finally {
@@ -588,7 +653,7 @@ export async function runReview({
 export function parseArgs(argv) {
   const o = {
     base: '', head: 'HEAD', cwd: process.cwd(), timeoutSec: DEFAULT_TIMEOUT_SEC, stallSec: DEFAULT_STALL_SEC,
-    queueFile: '', json: false, help: false,
+    queueFile: '', model: 'opus', json: false, help: false,
   }
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i]
@@ -599,6 +664,10 @@ export function parseArgs(argv) {
     else if (flag === '--head') o.head = val()
     else if (flag === '--cwd') o.cwd = resolve(val())
     else if (flag === '--queue-file') o.queueFile = resolve(val())
+    else if (flag === '--model') {
+      o.model = val()
+      if (!['opus', 'sol-fast'].includes(o.model)) throw new Error('--model must be opus or sol-fast')
+    }
     else if (flag === '--timeout-sec') {
       o.timeoutSec = Number(val())
       if (!Number.isFinite(o.timeoutSec) || o.timeoutSec <= 0) throw new Error('--timeout-sec must be a positive number')
@@ -628,7 +697,9 @@ async function main(argv) {
   if (o.help) { process.stdout.write(USAGE); return 0 }
   let r
   const { base, head, cwd, timeoutSec, stallSec } = o
-  try { r = await runReview({ base, head, cwd, timeoutSec, stallSec, queueFile: o.queueFile || defaultQueueFile() }) } catch (e) {
+  try {
+    r = await runReview({ base, head, cwd, timeoutSec, stallSec, model: o.model, queueFile: o.queueFile || defaultQueueFile() })
+  } catch (e) {
     process.stderr.write(`opus-diff-review: ${e.message}\n`)
     return 2
   }
