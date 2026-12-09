@@ -35,6 +35,43 @@ export function kovoMintUsage(kinds: Iterable<string>): string {
   return `kovo.mint(kind, opts?) with kind one of: [${[...kinds].join(', ')}]`
 }
 
+export type BooleanOperandFormat = 'numeric' | 'alphanumeric'
+
+const BOOLEAN_OPERAND_FORMATS: ReadonlySet<string> = new Set<BooleanOperandFormat>([
+  'numeric',
+  'alphanumeric',
+])
+const BOOLEAN_OPERANDS_MINT_USAGE =
+  'kovo.mint("booleanOperands", { format?: "numeric" | "alphanumeric" })'
+
+/** Validate optional `kovo.mint("booleanOperands", opts?)` arguments; unknown keys or formats fail closed. */
+export function normalizeBooleanOperandsMintOpts(mintOpts?: Record<string, unknown>): {
+  readonly format: BooleanOperandFormat
+} {
+  if (mintOpts === undefined) return { format: 'numeric' }
+  if (!isPlainObject(mintOpts)) {
+    throw new ProveSandboxApiMisuseError(
+      'kovo.mint("booleanOperands"): options must be a plain object',
+      BOOLEAN_OPERANDS_MINT_USAGE,
+    )
+  }
+  const unknownKeys = Object.keys(mintOpts).filter(k => k !== 'format')
+  if (unknownKeys.length > 0) {
+    throw new ProveSandboxApiMisuseError(
+      `kovo.mint("booleanOperands"): unknown option key(s): ${unknownKeys.join(', ')}`,
+      BOOLEAN_OPERANDS_MINT_USAGE,
+    )
+  }
+  if (mintOpts.format === undefined) return { format: 'numeric' }
+  if (typeof mintOpts.format !== 'string' || !BOOLEAN_OPERAND_FORMATS.has(mintOpts.format)) {
+    throw new ProveSandboxApiMisuseError(
+      `kovo.mint("booleanOperands"): unsupported format "${String(mintOpts.format)}"`,
+      BOOLEAN_OPERANDS_MINT_USAGE,
+    )
+  }
+  return { format: mintOpts.format as BooleanOperandFormat }
+}
+
 /**
  * Mirrors of host errors handed into the VM realm (mirror -> original). `instanceof` on a host error class sees
  * through its mirror, so host classification of a script-thrown/rejected host error survives the realm membrane.
@@ -390,6 +427,29 @@ const slugHandlesIn = (text: string, mints: MintLookup): string[] =>
       ? [handle]
       : [],
   )
+
+export interface MintHandleSpan {
+  readonly handle: string
+  readonly start: number
+  readonly end: number
+}
+
+/** Exact `[start, end)` character spans of opaque minted handles inside `text` (optionally filtered to `targetHandles`). */
+export function findHandleSpans(
+  text: string | undefined,
+  targetHandles?: ReadonlySet<string>,
+): readonly MintHandleSpan[] {
+  if (typeof text !== 'string' || text.length === 0) return []
+  const spans: MintHandleSpan[] = []
+  MINT_HANDLE_RE.lastIndex = 0
+  for (let m = MINT_HANDLE_RE.exec(text); m !== null; m = MINT_HANDLE_RE.exec(text)) {
+    const handle = m[0]
+    if (!targetHandles || targetHandles.has(handle)) {
+      spans.push({ handle, start: m.index, end: m.index + handle.length })
+    }
+  }
+  return spans
+}
 
 export function extractHandles(text: string | undefined, mints?: MintLookup): string[] {
   if (typeof text !== 'string' || text.length === 0) return []
