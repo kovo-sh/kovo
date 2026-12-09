@@ -9,10 +9,11 @@
  * - single-hop: `armOverrides` (denied controls -> `control`, declared probes -> `probe`) and
  *   `expectControlDenied` when at least one genuine denied control was recorded.
  *
- * A negative control is a recorded exchange the script tagged `role: 'control'` whose host-observed
- * status is an authorization denial (401/403/404). Nothing is ever synthesized: a `control`-tagged
- * exchange that was not denied is simply not forwarded as a control, and the kernel re-checks every
- * binding against the fact log.
+ * Every recorded exchange the script tagged `role: 'control'` is forwarded under the kernel's `control` arm whatever
+ * its status (a `3xx` login redirect, a benign `2xx` comparison arm, or a `4xx` denial): the declared role, never the
+ * status, picks the arm. A negative (denied) control is additionally one whose host-observed status is an
+ * authorization denial (401/403/404); only those feed `expectControlDenied` / the v8 pre-chain controls. Nothing is
+ * ever synthesized, and the kernel re-checks every binding against the fact log.
  */
 import {
   isRejectReasonCode,
@@ -73,7 +74,7 @@ const ROLE_FIELD_SHAPE = /^[A-Za-z][A-Za-z0-9]*$/
 export interface TerminalEvidence {
   /** Recorded (fact-log) exchange ids of the round, in round order. */
   readonly refs: readonly string[]
-  /** Recorded `control`-tagged exchanges whose observed status is a denial. */
+  /** Recorded `control`-tagged exchanges whose observed status is a denial (every `control` tag gets the arm). */
   readonly negativeControlIds: readonly string[]
   /** Declared kernel role field -> recorded exchange id (first declaration wins). */
   readonly roleBindings: Readonly<Record<string, string>>
@@ -97,13 +98,13 @@ export function collectTerminalEvidence(
   const personaRoleLabels: Record<string, string> = {}
   for (const e of recorded) {
     const tag = e.roleTag
-    const isControl = tag === CONTROL_ROLE_TAG && DENIED_CONTROL_STATUSES.has(e.status)
-    if (isControl) {
-      negativeControlIds.push(e.exchangeId)
+    if (tag === CONTROL_ROLE_TAG) {
+      // The declared role picks the arm: a 3xx / 2xx control is never re-read as the transcript's default `probe`.
       armOverrides.set(e.exchangeId, 'control')
+      if (DENIED_CONTROL_STATUSES.has(e.status)) negativeControlIds.push(e.exchangeId)
     } else if (tag === READBACK_ROLE_TAG) {
       readbackIds.push(e.exchangeId)
-    } else if (tag !== CONTROL_ROLE_TAG) {
+    } else {
       termHopIds.push(e.exchangeId)
       if (tag === PROBE_ROLE_TAG) armOverrides.set(e.exchangeId, 'probe')
     }

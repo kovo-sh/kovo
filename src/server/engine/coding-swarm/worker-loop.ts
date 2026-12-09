@@ -587,14 +587,6 @@ class MinimalCodingWorker {
           `kovo-run: unknown or evicted explore script '${args.from}' (available: ${known}); resubmit the script`,
         )
       }
-      // Fail fast before round 1 burns HTTP calls: `kovo.state` is explore-only (every call throws in a proving round).
-      if (source.includes('kovo.state.')) {
-        this.counter('kovo_run.from_state_unsupported')
-        return usageError(
-          `kovo-run --prove --from ${args.from}: the script calls kovo.state, which is explore-only (` +
-            'state_unavailable_in_prove); resubmit the proof script inline with those values as literals or re-read live',
-        )
-      }
     }
     if (source === undefined) {
       this.counter('tool.invalid_args')
