@@ -12,11 +12,15 @@ import { EgressGateway } from '../egress/gateway.ts'
 import { bindRawWirePath, rawWirePathOf } from '../egress/gateway-http1.ts'
 import { type StateChangeApprovalContext } from './approval-judge.ts'
 import { type CanaryBroker, type SecondOrderStore } from './canary-broker.ts'
-import { personaSecrets, type ResolvedPersona } from '../custody/vault.ts'
+import { buildPersonaHeader, personaSecrets, type ResolvedPersona } from '../custody/vault.ts'
 import { resolvePrivilegeClass } from '../custody/principal.ts'
 import {
-  type IsolatedPersonaSession, type MintIsolatedSessionHandler, type MintIsolatedSessionInput,
+  BROKER_REAUTH_DEADLINE_MS, type IsolatedFreshMint, type IsolatedPersonaSession, type MintIsolatedSessionHandler,
+  type MintIsolatedSessionInput,
 } from '../../broker-session-isolation.ts'
+import { createCustodyHost, type CustodyHost } from './persona-auth-custody.ts'
+import type { OriginQuiesceLeaseSnapshot } from './origin-quiesce-barrier.ts'
+import { type PersonaAuthCounters, quiesceWorkerId } from './broker-origin-quiesce.ts'
 import { type NamedSecret } from '../../redact.ts'
 import {
   type AggregateBucketKind, classifyTargetClass, type EffectiveTargetLoadPolicy, EXTERNAL_APEX_MAX_RPS_CAP,
@@ -663,6 +667,85 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
   /** Case-insensitive outbound header write (`setHeaderCaseInsensitive`, kept here with its clone-baseline entry). */
   protected setOutboundHeader(headers: Record<string, string>, key: string, value: string): void {
     setHeaderCaseInsensitive(headers, key, value)
+  }
+
+  /**
+   * C47: open an `EXCLUSIVE_PROVE` quiesce lease on `origin` for one worker (`assignmentId`), waiting (bounded by
+   * `ORIGIN_QUIESCE_WAIT_MAX_MS` and `signal`) until foreign in-flight mutations drain. Requests carrying the returned
+   * `leaseToken` re-enter the hold; every other worker's mutation on the origin waits until `releaseQuiesceLease`.
+   */
+  acquireQuiesceLease(
+    scope: { runId: string; assignmentId?: string; origin: string },
+    signal: AbortSignal | null,
+  ): Promise<string> {
+    const runKey = normalizeRunKey(scope.runId)
+    return this.originQuiesce.acquireLease({ runKey, origin: scope.origin, workerId: quiesceWorkerId(scope), signal })
+  }
+
+  /** Current window of a quiesce lease (own / foreign mutations, `uncertainEpoch` after a stalled drain retirement). */
+  snapshotQuiesceLease(runId: string, leaseToken: string): OriginQuiesceLeaseSnapshot {
+    return this.originQuiesce.snapshotLease(normalizeRunKey(runId), leaseToken)
+  }
+
+  /** Close a quiesce lease window (dropping exclusivity); returns its final snapshot. */
+  releaseQuiesceLease(runId: string, leaseToken: string): OriginQuiesceLeaseSnapshot {
+    return this.originQuiesce.releaseLease(normalizeRunKey(runId), leaseToken)
+  }
+
+  /** Persona auth custody v2 counters of one run (`broker.persona_auth.<name>`). */
+  personaAuthCounters(runId: string): Readonly<PersonaAuthCounters> {
+    return this.personaAuthTally.counters(normalizeRunKey(runId))
+  }
+
+  /** Per-run teardown also disposes the run's quiesce barrier (rejecting its waiters) and custody counters. */
+  override disposeRun(runId: string): void {
+    super.disposeRun(runId)
+    this.originQuiesce.disposeRun(normalizeRunKey(runId))
+    this.personaAuthTally.disposeRun(normalizeRunKey(runId))
+  }
+
+  /** Persona custody host: probes ride the full broker pipeline (never re-auth); events feed storage + the tally. */
+  protected brokerCustodyHost(
+    req: BrokerHttpRequest,
+    grant: Grant,
+    personaHandle: string,
+    callerSignal: AbortSignal | undefined,
+    fallbackSignal: AbortSignal,
+  ): CustodyHost {
+    const runKey = this.resolveScopeRunKey(req, grant)
+    const storage = this.options.storage ?? grant.storage
+    return createCustodyHost({
+      ...{ personaHandle, request: req, callerSignal, now: () => this.now() },
+      send: (probe, headers) =>
+        this.executePreparedHttp(null, probe, grant, callerSignal ?? fallbackSignal, {
+          ...{ bypassConcurrency: true, reauthAttempted: true },
+          ...(headers ? { refreshedPersonaHeaders: headers } : {}),
+        }),
+      registerSecret: (label, value) => this.registerSecret(runKey, label, value, storage),
+      event: (kind, message, detail) => {
+        this.personaAuthTally.noteCustodyEvent(runKey, kind, detail)
+        storage?.event?.(runKey === 'default' ? null : runKey, kind, message, detail)
+      },
+    })
+  }
+
+  /** First login of an isolated session: ONE liveness GET of the shared session (single-session) + cookie escrow. */
+  protected async probeIsolatedSiblingMint(
+    req: BrokerHttpRequest,
+    grant: Grant,
+    initialOrigin: string,
+    personaHandle: string,
+    mint: IsolatedFreshMint,
+  ): Promise<void> {
+    const persona = grant.personas?.get(personaHandle)
+    const shared = persona ? buildPersonaHeader(persona, initialOrigin) : null
+    const host = this.brokerCustodyHost(req, grant, personaHandle, undefined, AbortSignal.timeout(BROKER_REAUTH_DEADLINE_MS))
+    await this.authCustody.probeSessionConcurrency(
+      { runKey: this.resolveScopeRunKey(req, grant), handle: personaHandle, persona },
+      mint.startedAt,
+      host,
+      { mintedHeaders: mint.headers, sharedHeaders: shared ? { ...shared } : null },
+    )
   }
 
   /** Local-lab trace correlation header for H1/H2 hops (bounded header value). */

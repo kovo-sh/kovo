@@ -170,6 +170,13 @@ export interface CustodyExchange {
   readonly startedAt: number
 }
 
+/** An isolated sibling login's minted credential headers + the shared persona's current headers (escrow input). */
+export interface SiblingMintEscrow {
+  readonly mintedHeaders: Record<string, string>
+  /** The shared persona session's current headers (`null` when the persona carries no grant credential). */
+  readonly sharedHeaders: Record<string, string> | null
+}
+
 type LivenessTemplate = {
   readonly origin: string
   readonly pathAndQuery: string
@@ -330,6 +337,9 @@ export async function runPersonaSessionSentinel(
   }
   const trigger = x.autoReauth ? sessionExpiryTrigger(signal.reason, x.pathname) : null
   if (trigger === null) return null
+  // One custody generation for every shared-session recovery path (broker-wide re-auth included).
+  const stale = x.isolated ? null : custody.retryStaleGeneration(exchange, x.personaHeaders, host)
+  if (stale) return stale
   const decision = keeper.gate(personaKey, template, trigger)
   if (trigger === 'soft200')
     host.event(
@@ -350,7 +360,7 @@ export async function runPersonaSessionSentinel(
     if (joined && result.ok) x.clearJoinedJar(result.rebuilt ?? null)
     if (result.ok && !x.isolated) custody.noteRefreshed(exchange, host)
     if (result.ok && x.isolated && !joined)
-      await custody.probeSessionConcurrency(exchange, mintStartedAt, host)
+      await custody.probeSessionConcurrency(exchange, mintStartedAt, host, null)
     if (result.ok || x.isolated) return result
   }
   if (x.isolated) return null
@@ -466,7 +476,7 @@ export class PersonaAuthCustody {
     host: CustodyHost,
   ): Promise<CustodyRecovery> {
     const pk = x.personaKey
-    const stale = this.staleGenerationRetry(x, personaHeaders, host)
+    const stale = this.retryStaleGeneration(x, personaHeaders, host)
     if (stale) return stale
     if (this.degraded.has(pk)) return this.pacedRemint(x, personaHeaders, reauth, host)
     const ownVerdict = livenessProbeOutcome(x.status, false)
@@ -529,12 +539,15 @@ export class PersonaAuthCustody {
   /**
    * An isolated sibling session of `x`'s persona re-minted at `mintStartedAt`: record it for blame and, while the
    * persona's concurrency is unknown and its shared session was alive within the keeper's soft-refresh interval, issue
-   * ONE liveness GET of the shared session — dead now = single-session ping-pong eviction.
+   * ONE liveness GET of the shared session — dead now = single-session ping-pong eviction. A single-session cookie
+   * persona then adopts the sibling's freshly minted cookie session (escrow) once it proves alive on the liveness
+   * template, instead of re-logging in (which would evict the sibling again).
    */
   async probeSessionConcurrency(
-    x: CustodyExchange,
+    x: Pick<CustodyExchange, 'runKey' | 'handle' | 'persona'>,
     mintStartedAt: number,
     host: CustodyHost,
+    sibling: SiblingMintEscrow | null,
   ): Promise<void> {
     const shared = personaSessionKeeperKey(x.runKey, x.handle, null)
     this.siblingMintAt.set(shared, mintStartedAt)
@@ -552,17 +565,47 @@ export class PersonaAuthCustody {
       `Persona "${x.handle}" session concurrency: ${mode.kind}.`,
       { persona: x.handle, mode: mode.kind, template: liveness.template },
     )
+    if (mode.kind === 'single_session' && sibling)
+      await this.adoptSiblingCookieEscrow({ ...x, personaKey: shared }, liveness, sibling, host)
+  }
+
+  /** Adopt a single-session cookie persona's sibling-minted cookie session once it answers the liveness template. */
+  private async adoptSiblingCookieEscrow(
+    x: Pick<CustodyExchange, 'runKey' | 'handle' | 'persona' | 'personaKey'>,
+    liveness: LivenessTemplate,
+    sibling: SiblingMintEscrow,
+    host: CustodyHost,
+  ): Promise<void> {
+    const carrier = personaCredentialCarrier(x.persona)
+    if (carrier?.kind !== 'cookie' || !sibling.sharedHeaders) return
+    const minted = Object.entries(sibling.mintedHeaders).find(
+      ([name]) => name.toLowerCase() === 'cookie',
+    )?.[1]
+    if (!minted || minted === carrier.current) return
+    const headers = withCarrierCredential(sibling.sharedHeaders, carrier, minted)
+    if ((await host.probe(liveness, headers)) !== 'alive') return
+    const generation = this.adopt(x, carrier, minted, 'rotation_escrow', host)
+    host.event(
+      'broker.persona_auth.cookie_escrow_adopted',
+      `Persona "${x.handle}" single-session cookie healed with its sibling's minted session.`,
+      { persona: x.handle, generation, template: liveness.template },
+    )
+  }
+
+  /** Generation that superseded `x`'s credential (sent before the persona's latest heal); `null` when current. */
+  supersedingGeneration(x: Pick<CustodyExchange, 'personaKey' | 'startedAt'>): number | null {
+    const healedAt = this.healedAt.get(x.personaKey)
+    return healedAt === undefined || x.startedAt >= healedAt ? null : this.generation(x.personaKey)
   }
 
   /** An expiry of a request sent before the persona's latest heal: retry once with the current credential. */
-  private staleGenerationRetry(
+  retryStaleGeneration(
     x: CustodyExchange,
     personaHeaders: Record<string, string> | undefined,
     host: CustodyHost,
   ): CustodyRecovery | null {
-    const healedAt = this.healedAt.get(x.personaKey)
-    if (healedAt === undefined || x.startedAt >= healedAt) return null
-    const generation = this.generation(x.personaKey)
+    const generation = this.supersedingGeneration(x)
+    if (generation === null) return null
     host.event(
       'broker.persona_auth.stale_generation_retry',
       `Persona "${x.handle}" expiry predates its generation ${generation} heal; retrying with the current credential.`,
@@ -662,7 +705,7 @@ export class PersonaAuthCustody {
 
   /** Adopt `token` atomically: redaction first (fails closed), then the grant persona + every pool clone. */
   private adopt(
-    x: CustodyExchange,
+    x: Pick<CustodyExchange, 'runKey' | 'personaKey' | 'handle'>,
     carrier: AdoptablePersonaCarrier,
     token: string,
     via: PersonaHealVia,
@@ -684,7 +727,7 @@ export class PersonaAuthCustody {
   }
 
   private healed(
-    x: CustodyExchange,
+    x: Pick<CustodyExchange, 'runKey' | 'personaKey' | 'handle'>,
     via: PersonaHealVia,
     poolGeneration: number | null,
     host: CustodyHost,
