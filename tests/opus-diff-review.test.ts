@@ -230,6 +230,29 @@ describe('opus-diff-review helpers', () => {
     assert.equal(odr.applyOverrides(parsed.findings, []).verdict, 'BLOCK')
   })
 
+  test('reviewer prompt carries the blocking shared-spine (engine-local classifier) rule under the R5 contract ID', () => {
+    const text: string = odr.SHARED_SPINE_RULE_TEXT
+    assert.match(text, /src\/server\/experiments\/coding-swarm-\*\/\*\*/)
+    assert.match(text, /_next\/static/)
+    assert.match(text, /next-action:/)
+    assert.match(text, /core\/coverage\/obligation-priority\.ts/)
+    assert.match(text, /hasStaticAssetExtension/)
+    assert.match(text, /coordination\s+topology/)
+    assert.match(text, /tests\/engine-surface-parity-contract\.test\.ts/)
+    assert.match(text, /P0, report as ruleId "R5"/)
+    const prompt: string = odr.buildPrompt({ base: 'a'.repeat(40), head: 'b'.repeat(40), files: ['src/x.ts'], diff: '' })
+    assert.equal(prompt.split(text).length, 2, 'shared-spine rule rendered exactly once')
+    assert.ok(prompt.indexOf(odr.HARNESS_REAL_PROCESS_RULE_TEXT) < prompt.indexOf(text), 'rendered after the R6 extension')
+    assert.ok(prompt.indexOf(text) < prompt.indexOf('Reply with STRICT JSON ONLY'), 'rule precedes the verdict contract')
+    const finding = {
+      severity: 'P0', ruleId: 'R5', file: 'src/server/experiments/coding-swarm-accelerated/surface-priority.ts', line: 7,
+      proof: 'hand-rolled next-action prefix check beside detectOperationProtocol',
+    }
+    const parsed = odr.parseReviewOutput(JSON.stringify({ verdict: 'BLOCK', findings: [finding] }))
+    assert.deepEqual(parsed.findings, [finding])
+    assert.equal(odr.applyOverrides(parsed.findings, []).verdict, 'BLOCK')
+  })
+
   test('appendQueue keeps a bounded history', (t) => {
     const dir = mkdtempSync(join(tmpdir(), 'kovo-odr-q-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
