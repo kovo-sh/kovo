@@ -2,7 +2,8 @@
  * kovo-dispatch `--dag`: process-level SIGTERM/SIGINT custody. The DAG owns ONE listener pair on `process`
  * and fans signals out to every concurrently running node's run-batch over a run-scoped emitter, so >= 10
  * parallel nodes never trip MaxListenersExceededWarning and a SIGTERM still aborts every in-flight node.
- * Real process: spawns the actual CLI against a temp git repo with a PATH-shim `claude` that parks forever.
+ * Real process: spawns the actual CLI against a temp git repo with a PATH-shim `claude` that parks forever. Nodes
+ * are `mode: ops` (lightweight, never parked behind a pool capacity wait) so the fan-out holds on a loaded host.
  */
 import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -47,31 +48,37 @@ function fixture() {
   symlinkSync(join(REPO_ROOT, 'scripts'), join(repo, 'scripts'))
   git('add', '-A')
   git('commit', '-q', '-m', 'init')
-  const brief = join(root, 'brief.md')
-  writeFileSync(brief, 'Wire the seam.\n')
   const started = join(root, 'started')
   mkdirSync(started)
   const bin = join(root, 'bin')
   mkdirSync(bin)
   const claude = join(bin, 'claude')
-  // Records its worktree name, then parks until the dispatcher's kill reaches its process group.
+  // Records which node's brief reached it (the ops-mode cwd is shared), then parks until the dispatcher's kill
+  // reaches its process group.
   writeFileSync(
     claude,
     `#!/usr/bin/env node
 const fs = require('node:fs')
 const path = require('node:path')
-fs.writeFileSync(path.join(process.env.FAKE_STARTED_DIR, path.basename(process.cwd())), '')
-process.stdin.on('data', () => {})
+let seen = ''
+process.stdin.on('data', c => {
+  seen += c
+  const m = /dag-signal-node=(sig-n\\d+)/.exec(seen)
+  if (m) fs.writeFileSync(path.join(process.env.FAKE_STARTED_DIR, m[1]), '')
+})
 setInterval(() => {}, 1000)
 `,
   )
   chmodSync(claude, 0o755)
   const dag = join(root, 'dag.json')
-  const nodes = Array.from({ length: NODES }, (_, i) => ({
-    id: `n${i}`,
-    stream: `sig-n${i}`,
-    promptFile: brief,
-  }))
+  // mode ops = lightweight run-batch jobs: admitted without a pool capacity wait, so all NODES run
+  // concurrently even when the host is saturated (implement nodes on a loaded merge-gate host get exactly
+  // one POOL_FLOOR token between them and the rest park in POOL_WAIT).
+  const nodes = Array.from({ length: NODES }, (_, i) => {
+    const promptFile = join(root, `brief-n${i}.md`)
+    writeFileSync(promptFile, `Report on the seam. dag-signal-node=sig-n${i}\n`)
+    return { id: `n${i}`, stream: `sig-n${i}`, mode: 'ops', promptFile }
+  })
   writeFileSync(dag, JSON.stringify(nodes))
   const state = join(root, 'state')
   const env = {
