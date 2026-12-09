@@ -16,7 +16,6 @@ import type { HttpMethod } from '../../domain.ts'
 import type { Grant, RequestBroker } from '../boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../boundary/transport/broker-types.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
-import { createHostFactLog } from '../verify/compiler/trace-to-kernel.ts'
 import { classifyPersonaMetadata } from '../persona-privilege.ts'
 import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../core/ports/kovo-scan-runtime.ts'
 import type { Store } from '../store.ts'
@@ -28,6 +27,7 @@ import {
 import type { CodingProvePersonaInfo } from '../verify/coding-prove/prove-host.ts'
 import {
   bindRecordedEvidence,
+  createProveHostFactLog,
   createProveHostKernel,
   NO_ROLE_DENIAL_WITNESSES,
   NO_SESSION_JARS,
@@ -131,7 +131,7 @@ export function gate6ProveRetestDeps(input: {
 }): RetestProveScriptDeps {
   const personas = grantProvePersonas(input.grant)
   const tenants = new Map(personas.map(p => [p.id, p.tenant]))
-  const factLog = createHostFactLog()
+  const factLog = createProveHostFactLog()
   const scope = {
     runId: input.runId,
     ...(input.assignmentId ? { assignmentId: input.assignmentId } : {}),

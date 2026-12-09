@@ -7,6 +7,7 @@
 import { assertNever } from '../../run-status.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
 import { createKernel, type BoundKernel } from '../../kernel/index.ts'
+import { createHostFactLog } from '../compiler/trace-to-kernel.ts'
 import type { LiveDynamicDenialWitness } from '../inline/live-dynamic-role-premises.ts'
 import type { CodingProveHostOptions } from './prove-host.ts'
 
@@ -42,6 +43,12 @@ export function evidenceFactLog(evidence: ProveEvidenceBinding): HostFactLog | u
  * value-import `kernel/**`, so they mint it here (verify layer) once per host and pass it explicitly.
  */
 export const createProveHostKernel = (): BoundKernel => createKernel()
+
+/**
+ * A fresh recording fact log for a prove host whose root owns no run fact log (Gate-6 retest trial). Remediation roots
+ * may not import `verify/compiler`, so they mint it here alongside the kernel.
+ */
+export const createProveHostFactLog = (): HostFactLog => createHostFactLog()
 
 /** Round-end disposal of a round-isolated `session` jar key (`explore:<n>`, `r1:<n>`, `r2:<n>`). */
 export type ProveSessionEnd = (session: string) => void
