@@ -1,7 +1,7 @@
 /**
  * postMessage probe signal: the canary verdict comes only from an OBSERVED effect of the untrusted-origin message
  * (canary newly in the DOM / a hooked sink), never from handler source text. Handler source is emitted raw as
- * advisory evidence, bounded by `PHASE0_GRAPHQL_WS_EVENT_BUDGETS.maxSampleFrameChars` with a truncation flag.
+ * advisory evidence, bounded by `BROWSER_MESSAGE_HANDLER_PREVIEW_BUDGETS.maxSourceChars` with a truncation flag.
  * Pure helpers + the instrumentation script in a node:vm sandbox (no browser launch).
  */
 import assert from 'node:assert/strict'
@@ -16,14 +16,14 @@ import type {
   ProbeVisitResultInput,
 } from '../src/server/boundary/browser/scoped-browser-probe-snapshot.ts'
 import { postMessageInstrumentationScript } from '../src/server/boundary/browser/scoped-browser-launch-guards.ts'
-import { PHASE0_GRAPHQL_WS_EVENT_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
+import { BROWSER_MESSAGE_HANDLER_PREVIEW_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
 import type {
   BrowserExecutionAttestation,
   BrowserPostMessageHandlerPreview,
   PlaywrightPage,
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
 
-const PREVIEW_CHARS = PHASE0_GRAPHQL_WS_EVENT_BUDGETS.maxSampleFrameChars
+const PREVIEW_CHARS = BROWSER_MESSAGE_HANDLER_PREVIEW_BUDGETS.maxSourceChars
 const ORIGIN = 'https://app.fixture.test'
 const UNTRUSTED = 'https://untrusted-origin.invalid'
 

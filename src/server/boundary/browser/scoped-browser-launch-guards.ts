@@ -12,14 +12,13 @@ import type {
   PlaywrightBrowserLike,
 } from './scoped-browser-types.ts'
 import { isAssetOriginAllowed } from './scoped-browser-request-policy.ts'
-import { PHASE0_GRAPHQL_WS_EVENT_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
+import { BROWSER_MESSAGE_HANDLER_PREVIEW_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 
 /**
- * Chars of raw `message` handler source kept per listener preview. No handler-preview budget is registered; the
- * nearest registered runtime-capture preview ceiling applies. A clipped preview sets `previewTruncated` and keeps
- * the full `sourceChars`, so the advisory evidence never hides that it was cut.
+ * Chars of raw `message` handler source kept per listener preview (registered ceiling). A clipped preview sets
+ * `previewTruncated` and keeps the full `sourceChars`, so the advisory evidence never hides that it was cut.
  */
-const HANDLER_SOURCE_PREVIEW_CHARS = PHASE0_GRAPHQL_WS_EVENT_BUDGETS.maxSampleFrameChars
+const HANDLER_SOURCE_PREVIEW_CHARS = BROWSER_MESSAGE_HANDLER_PREVIEW_BUDGETS.maxSourceChars
 
 /**
  * Determine whether a CONNECT / WebSocket port is allowed for the active grant and scope policy.

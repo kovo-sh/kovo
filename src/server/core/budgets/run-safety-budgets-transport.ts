@@ -35,3 +35,13 @@ export const RUNTIME_PROVE_WS_BUDGETS = Object.freeze({
   maxTimeoutMs: 20_000,
   admissionGraceMs: 2_000,
 } as const)
+
+/**
+ * Scoped-browser `message` listener capture (`boundary/browser/scoped-browser-launch-guards.ts`): chars of raw handler
+ * source kept per listener preview. Never silent: a clipped preview sets `previewTruncated` and keeps the full
+ * `sourceChars`, so the advisory evidence always reports that it was cut.
+ */
+// kovo-cap: physical:BROWSER_MESSAGE_HANDLER_PREVIEW_BUDGETS (per-listener preview; clip flagged + full length kept)
+export const BROWSER_MESSAGE_HANDLER_PREVIEW_BUDGETS = Object.freeze({
+  maxSourceChars: 512,
+} as const)
