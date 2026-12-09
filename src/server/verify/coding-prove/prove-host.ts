@@ -39,6 +39,7 @@ import {
   compileProveScript,
   ExploreStateError,
   lineSuffixOf,
+  PROOF_ROUND_IO,
   runExploreRound,
   scriptLineOf,
   type ProveExploreInput,
@@ -125,6 +126,7 @@ export class CodingProveHost {
       usedPlaintexts,
       notes,
       exchanges,
+      PROOF_ROUND_IO,
     )
     const { state, roundAbort, vmContext, scope } = sandbox
     try {

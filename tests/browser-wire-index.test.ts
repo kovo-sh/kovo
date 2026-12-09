@@ -1,8 +1,9 @@
 /**
- * Shared browser wire index (`/kovo-scratch/shared/wire-index.jsonl`) + `RuntimeBrowserExchange` request templates:
+ * Run-shared browser wire index (`/kovo-shared/wire-index.jsonl`) + `RuntimeBrowserExchange` request templates:
  * every captured WireTap frame becomes one append-only index line keyed by its codec-decoded `wireTemplateIdentity`
- * (Next-Action / GraphQL ops never collapse into a bare `POST /page`), header names survive with only allowlisted
- * protocol header values, and credential headers / persona needles / key-named body secrets never reach disk.
+ * (Next-Action / GraphQL ops never collapse into a bare `POST /page`), every header survives with its scrubbed value
+ * (tenant selectors like `x-team-id: 42` included) except credential-bearing names (`[redacted]`), and credential
+ * headers / persona needles / key-named body secrets never reach disk.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
@@ -80,6 +81,8 @@ const nextAction = (id: string) =>
       'x-csrf-token': 'csrf-raw-value-9q',
       'x-api-key': 'api-key-raw-value-3z',
       'x-custom-trace': 'opaque',
+      'x-team-id': '42',
+      'x-forwarded-user': NEEDLE,
     },
     `["${NEEDLE}",{"password":"hunter2-raw"}]`,
   )
@@ -109,11 +112,15 @@ describe('browser wire index: append-only shared JSONL of observed request templ
     const root = mkdtempSync(join(tmpdir(), 'kovo-wire-index-'))
     t.after(() => rmSync(root, { recursive: true, force: true }))
     const counters: string[] = []
-    const target = { dir: join(root, 'browser'), containerDir: '/kovo-scratch/browser' }
+    const target = {
+      dir: join(root, 'browser'),
+      containerDir: '/kovo-scratch/browser',
+      shared: { dir: join(root, 'shared'), containerDir: '/kovo-shared' },
+    }
     const visit = openBrowserScratchVisit(target, { scrub, onCounter: n => counters.push(n) })
     for (const f of [nextAction(ACTION_A), graphql, rest]) visit.onFrame(f)
     const summary = visit.close()
-    assert.equal(summary.wireIndex, '/kovo-scratch/shared/wire-index.jsonl')
+    assert.equal(summary.wireIndex, '/kovo-shared/wire-index.jsonl')
     assert.equal(counters.filter(c => c === WIRETAP_OPS_INDEXED_COUNTER).length, 3)
     assert.equal(statSync(join(root, 'shared', 'wire-index.jsonl')).mode & 0o777, 0o644)
 
@@ -136,7 +143,9 @@ describe('browser wire index: append-only shared JSONL of observed request templ
       authorization: '[redacted]',
       'x-csrf-token': '[redacted]',
       'x-api-key': '[redacted]',
-      'x-custom-trace': '[redacted]',
+      'x-custom-trace': 'opaque',
+      'x-team-id': '42',
+      'x-forwarded-user': '[redacted:persona]',
     })
     assert.equal(action.requestBody?.preview, '["[redacted:persona]",{"password":"[redacted]"}]')
     const gql = lines[1]!
@@ -199,10 +208,14 @@ describe('kovo.browser exchanges carry the scrubbed request template', () => {
       onCapturedExchange: () => undefined,
       allowedOrigins: [APP],
       personas: ['owner'],
-      scratch: { dir: join(root, 'browser'), containerDir: '/kovo-scratch/browser' },
+      scratch: {
+        dir: join(root, 'browser'),
+        containerDir: '/kovo-scratch/browser',
+        shared: { dir: join(root, 'shared'), containerDir: '/kovo-shared' },
+      },
     })
     const result = await api.visit('owner', '/settings')
-    assert.equal(result.har?.wireIndex, '/kovo-scratch/shared/wire-index.jsonl')
+    assert.equal(result.har?.wireIndex, '/kovo-shared/wire-index.jsonl')
     assert.deepEqual(
       result.exchanges.map(x => x.operationKey),
       [
@@ -213,6 +226,7 @@ describe('kovo.browser exchanges carry the scrubbed request template', () => {
     )
     assert.equal(result.exchanges[1]!.requestHeaders?.['next-action'], ACTION_B)
     assert.equal(result.exchanges[1]!.requestHeaders?.cookie, '[redacted]')
+    assert.equal(result.exchanges[1]!.requestHeaders?.['x-team-id'], '42')
     assert.equal(Object.isFrozen(result.exchanges[0]!.requestHeaders), true)
     const projected = JSON.stringify(result.exchanges)
     for (const secret of RAW_SECRETS) assert.equal(projected.includes(secret), false, secret)

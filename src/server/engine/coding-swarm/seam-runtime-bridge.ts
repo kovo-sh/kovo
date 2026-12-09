@@ -30,7 +30,8 @@
  *                           rendered `navigate` / `visitPage` / `runSession` under the same persona gate as `broker.send`.
  *   - `repo`             -> jailed `readSlice` / `listFiles` + host-side `search` (`seam-repo-port.ts`).
  *   - `surface`          -> `seam-surface.ts`: live wire templates + role denials, and (white-box) the `$0` repo topology
- *                           digest mounted read-only at `/kovo-surface` (the app projector's SAME walker + writer).
+ *                           digest seeded into the read-only run-shared `/kovo-shared` plane (the app projector's
+ *                           SAME walker + writer).
  *   - `coverage`         -> the SAME earned-completion binding `createKovoScanRuntime` uses
  *                           (`runtime-coverage-binding.ts`), fed passively by every broker hop, `kernel.prove` /
  *                           proof-script verdict, `repo.readSlice` and workspace shell read; resumed from the run's
@@ -696,7 +697,6 @@ export function buildCodingSwarmRuntimeFromSeam(
   const vault = createSeamVaultPort(st, allowedOrigins)
   const surface = createSeamSurface({
     repoRoot,
-    runScratchDir,
     listTemplates: vault.listTemplates,
     rolePairs: () => seam.swarmRuntime?.liveRoleDenialLedger?.pairs() ?? [],
     bump: st.bump,
@@ -707,7 +707,7 @@ export function buildCodingSwarmRuntimeFromSeam(
         runScratchDir,
         ...(seam.signal ? { runSignal: seam.signal } : {}),
         bump: st.bump,
-        surfaceDir: surface.mountDir,
+        seedSharedPlane: surface.seedSharedPlane,
       })
     : null
   const observed = coverage.observeSandbox(sandbox ? { sandbox: sandbox.port } : {})
@@ -779,8 +779,7 @@ export function buildCodingSwarmRuntimeFromSeam(
       try {
         await transcript.close()
       } finally {
-        // The surface mount outlives no container: released once every workspace is down (even on a failed dispose).
-        await Promise.all([sandbox?.dispose(), runtime.repo?.dispose()]).finally(surface.dispose)
+        await Promise.all([sandbox?.dispose(), runtime.repo?.dispose()])
       }
       mirrorSeamCoverage(st, coverage)
       const final = snapshot()

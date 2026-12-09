@@ -23,7 +23,7 @@ export const SHELL_ENV_ALLOWLIST: readonly string[] = Object.freeze([
   'HOME',
   'TMPDIR',
   'KOVO_REPO',
-  'KOVO_SURFACE',
+  'KOVO_SHARED',
   'KOVO_EXAMPLES',
   'KOVO_SCRATCH',
   'KOVO_RPC_SOCKET',
