@@ -3,16 +3,14 @@
  * 1. `mapOriginsWithConcurrency` fans Phase-0 per-origin work across DISTINCT origins in bounded lanes
  *    (default 6, `KOVO_PHASE0_ORIGIN_CONCURRENCY` clamped 1..12), starting in priority order and
  *    returning results in input order.
- * 2. `createPhase0Semaphore` never exceeds its permit count (direct hand-off to FIFO waiters).
- * 3. The Phase-0 subdomain pass reuses a fresh identical scope-review pass instead of re-querying
+ * 2. The Phase-0 subdomain pass reuses a fresh identical scope-review pass instead of re-querying
  *    CT/DNS, and refuses reuse whenever it could hide a host a fresh pass would surface.
- * 4. Egress HTTP/1.1 dial honors `timeoutMs` during TCP connect (a blackholed SYN used to hang >80s).
+ * 3. Egress HTTP/1.1 dial honors `timeoutMs` during TCP connect (a blackholed SYN used to hang >80s).
  */
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { test } from 'node:test'
 import {
-  createPhase0Semaphore,
   mapOriginsWithConcurrency,
   resolvePhase0OriginConcurrency,
 } from '../src/server/discovery/providers/phase0-concurrency.ts'
@@ -96,30 +94,6 @@ test('origin/browser lane resolvers clamp env and agree with the target-load pol
     const env = raw === undefined ? {} : { KOVO_PHASE0_ORIGIN_CONCURRENCY: raw }
     assert.equal(resolveTargetLoadPolicy({ env }).lanes.phase0OriginConcurrency, resolvePhase0OriginConcurrency(raw))
   }
-})
-
-test('createPhase0Semaphore never exceeds its permit count under contention', async () => {
-  const sem = createPhase0Semaphore(2)
-  let inFlight = 0
-  let peak = 0
-  const task = async () => {
-    inFlight += 1
-    peak = Math.max(peak, inFlight)
-    await sleep(10)
-    inFlight -= 1
-  }
-  await Promise.all(Array.from({ length: 8 }, () => sem.withPermit(task)))
-  assert.equal(peak, 2)
-  assert.equal(sem.active, 0)
-
-  const ctl = new AbortController()
-  const blocker = sem.withPermit(() => sleep(30))
-  const blocker2 = sem.withPermit(() => sleep(30))
-  const waiting = sem.withPermit(async () => 'never', ctl.signal)
-  ctl.abort()
-  await assert.rejects(waiting, /aborted/)
-  await Promise.all([blocker, blocker2])
-  assert.equal(sem.active, 0)
 })
 
 interface CountingDeps {

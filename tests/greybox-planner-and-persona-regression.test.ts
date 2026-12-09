@@ -16,7 +16,7 @@ import { validateCallerHeaders } from '../src/server/boundary/transport/request-
 import { CapabilityLedger } from '../src/server/capability-ledger.ts'
 import type { AddCapabilityInput } from '../src/server/capability-ledger.ts'
 import { collectOpenChainHypotheses } from '../src/server/discovery/graph/world-graph.ts'
-import { scoreEndpointRisk } from '../src/server/discovery/providers/phase0-recon.ts'
+import { scoreEndpointRisk } from '../src/server/discovery/providers/phase0/surface-classifier.ts'
 import { computeDynamicStepBudget } from '../src/server/orchestration/assignments/exec-dispatch.ts'
 import { classifyPersonaMetadata, isDefaultLowPrivPersona, rankPersonasLowestPrivFirst } from '../src/server/persona-privilege.ts'
 import type { Fact } from '../src/server/store.ts'

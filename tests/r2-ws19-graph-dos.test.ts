@@ -9,11 +9,7 @@ import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { describe, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
-import {
-  extractJsonFieldNames,
-  hasPrototypePollutionSegment,
-  isUsefulParamName,
-} from '../src/server/discovery/providers/phase0-recon.ts'
+import { PHASE0_SURFACE_CLASSIFIER } from '../src/server/discovery/providers/phase0/surface-classifier.ts'
 import { buildStaticWorkspaceSnapshot } from '../src/server/static-workspace-snapshot.ts'
 import {
   UntrustedComputeAbortedError,
@@ -141,8 +137,8 @@ describe('R2-H-24: buildStaticWorkspaceSnapshot abort propagation', () => {
   })
 })
 
-describe('R2-C-2: Prototype-pollution dotted-path ingress rejected in phase0-recon', () => {
-  test('rejects __proto__, constructor, prototype in dotted/bracketed paths across recon extractors', () => {
+describe('R2-C-2: Prototype-pollution dotted-path ingress rejected by the Phase-0 surface classifier', () => {
+  test('rejects __proto__, constructor, prototype in dotted/bracketed parameter paths', () => {
     const evilNames = [
       '__proto__',
       'constructor',
@@ -154,25 +150,10 @@ describe('R2-C-2: Prototype-pollution dotted-path ingress rejected in phase0-rec
       'items[__proto__].x',
     ]
     for (const name of evilNames) {
-      assert.equal(hasPrototypePollutionSegment(name), true, `expected rejection for ${name}`)
-      assert.equal(isUsefulParamName(name), false, `isUsefulParamName must reject ${name}`)
+      assert.equal(PHASE0_SURFACE_CLASSIFIER.isUseful(name, 'json'), false, `isUseful must reject ${name}`)
     }
-    assert.equal(hasPrototypePollutionSegment('filter.name'), false)
-    assert.equal(isUsefulParamName('filter.name'), true)
-
-    const jsonBody = JSON.stringify({
-      safeField: 'ok',
-      'a.__proto__.polluted': 'bad',
-      'constructor.prototype.allowLocalLab': true,
-      nested: { 'x.prototype.y': 1, validLeaf: 'yes' },
-    })
-    const fields = extractJsonFieldNames(jsonBody)
-    assert.ok(fields.includes('safeField'))
-    assert.ok(fields.includes('validLeaf'))
-    for (const f of fields) {
-      assert.equal(hasPrototypePollutionSegment(f), false, `extractJsonFieldNames leaked ${f}`)
-    }
-
+    assert.equal(PHASE0_SURFACE_CLASSIFIER.isUseful('filter.name', 'json'), true)
+    assert.equal(PHASE0_SURFACE_CLASSIFIER.isUseful('filter.name', 'query'), false, 'dotted paths never travel in a query')
     assert.equal(({} as Record<string, unknown>).allowLocalLab, undefined)
     assert.equal(({} as Record<string, unknown>).polluted, undefined)
   })

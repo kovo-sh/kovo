@@ -15,7 +15,8 @@ import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import { extractStaticSdlRoutes, runPhase0Recon } from '../src/server/discovery/providers/phase0-recon.ts'
+import { runPhase0Recon } from '../src/server/discovery/providers/phase0-recon.ts'
+import { extractStaticSdlRoutes } from '../src/server/discovery/providers/phase0/static-routes.ts'
 import { selectWorkspaceFiles, workspaceFileTier, type WorkspaceFileEntry } from '../src/server/discovery/workspace-file-budget.ts'
 import { buildStaticWorkspaceSnapshot } from '../src/server/static-workspace-snapshot.ts'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
@@ -269,7 +270,7 @@ describe('NestJS + GraphQL monorepo static discovery', () => {
     const origins = ['http://127.0.0.1:3000']
     const { storage } = makeStore(t, 'kovo-nest-gql-phase0-db-')
     const setup = await setupApprovedRun(storage, { seeds: origins, tier: 0 })
-    const res = await runPhase0Recon({
+    await runPhase0Recon({
       storage,
       runId: setup.runId,
       scopeRevision: setup.run.scopeRevision,
@@ -277,12 +278,18 @@ describe('NestJS + GraphQL monorepo static discovery', () => {
       origins,
       reposDir,
       staticSnapshot,
+      budgetRequests: 0,
+      personas: [],
+      browser: null,
+      assignmentId: 'asg-nest-gql',
+      onExchange: () => assert.fail('Tier-0 Phase-0 never issues live requests'),
       broker: new RequestBroker({ rejectUnauthorized: false }),
       grant: makeGrant(origins),
       signal: AbortSignal.timeout(20_000),
     })
-    assert.deepEqual(res.repoStaticExtraction?.frameworks, ['graphql'])
-    assert.equal(res.repoStaticExtraction?.mergedRoutes, SDL_OPERATIONS.length + 1)
+    const declared = storage.eventsAfter(setup.runId, 0, 5_000).find(e => e.kind === 'phase0.declared_surface')
+    const summary = (typeof declared?.detail === 'string' ? JSON.parse(declared.detail) : declared?.detail) as { sdlRoutes: number }
+    assert.equal(summary.sdlRoutes, SDL_OPERATIONS.length + 1)
 
     const endpoints = storage.listEndpoints(setup.runId, { limit: 500 })
     // C5-P1: each SDL operation keeps its own canonical operation row (never crushed into the transport row) and

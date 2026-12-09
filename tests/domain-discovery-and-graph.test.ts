@@ -176,7 +176,11 @@ describe('mounted repo -> Phase-0 static routes (formerly v6-graphwire)', () => 
     origin: string
     openapi?: string
   }): Promise<{
-    result: Awaited<ReturnType<typeof runPhase0Recon>>
+    discovery: {
+      requestsUsed: number
+      frameworksDetected: string[]
+      declaredSurface: { specs: number; unparsedSpecs: number; endpoints: number; params: number; sdlRoutes: number }
+    }
     endpoints: ReturnType<ReturnType<typeof makeStore>['storage']['listEndpoints']>
   }> {
     const { storage } = makeStore(input.t, 'kovo-v6-graphwire-')
@@ -185,19 +189,25 @@ describe('mounted repo -> Phase-0 static routes (formerly v6-graphwire)', () => 
       storage.upsertProjectSpecRaw(setup.projectId, { name: 'reference.json', kind: 'openapi', content: input.openapi })
     }
     const grant: Grant = makeLabGrant(input.origin, { tier: 0 })
-    const result = await runPhase0Recon({
+    await runPhase0Recon({
       storage,
       runId: setup.runId,
       scopeRevision: setup.run.scopeRevision,
       tier: 0,
       origins: [input.origin],
       budgetRequests: 900,
-      ...(input.reposDir ? { reposDir: input.reposDir } : {}),
+      reposDir: input.reposDir,
+      personas: [],
+      browser: null,
+      assignmentId: 'asg-graphwire',
+      onExchange: () => assert.fail('Tier-0 Phase-0 never issues live requests'),
       broker: new RequestBroker({ rejectUnauthorized: false }),
       grant,
       signal: AbortSignal.timeout(20_000),
     })
-    return { result, endpoints: storage.listEndpoints(setup.runId, { origin: input.origin }) }
+    const event = storage.eventsAfter(setup.runId, 0, 5_000).find(e => e.kind === 'phase0.discovery')
+    const discovery = (typeof event?.detail === 'string' ? JSON.parse(event.detail) : event?.detail)
+    return { discovery, endpoints: storage.listEndpoints(setup.runId, { origin: input.origin }) }
   }
 
   describe('v6 graphwire: SDL routes merged with declared surface', () => {
@@ -220,28 +230,22 @@ describe('mounted repo -> Phase-0 static routes (formerly v6-graphwire)', () => 
         ].join('\n'),
       })
 
-      const { result, endpoints } = await runStaticRecon({ t, reposDir, origin, openapi: OPENAPI_SPEC })
+      const { discovery, endpoints } = await runStaticRecon({ t, reposDir, origin, openapi: OPENAPI_SPEC })
       const keys = endpoints.map(endpoint => `${endpoint.method} ${endpoint.pathTemplate}`)
       assert.ok(keys.includes('POST /graphql'), `transport route stored (${keys.join(', ')})`)
       assert.ok(keys.includes('POST /graphql#gql:query:invoice'))
       assert.ok(keys.includes('POST /graphql#gql:mutation:archiveInvoice'))
       assert.ok(!keys.some(key => key.includes('/api/v2/ledger')), 'framework source routes are not pre-harvested')
-      const invoices = endpoints.filter(endpoint => endpoint.pathTemplate === '/api/v2/invoices/{id}')
+      const invoices = endpoints.filter(endpoint => endpoint.pathTemplate === '/api/v2/invoices/:id')
       assert.equal(invoices.filter(endpoint => endpoint.method === 'GET').length, 1, 'declared GET is stored once')
       assert.equal(invoices.filter(endpoint => endpoint.method === 'DELETE').length, 1, 'declared DELETE is stored once')
       assert.ok(endpoints.some(endpoint => endpoint.method === 'GET' && endpoint.pathTemplate === '/api/v2/reports'))
 
-      const summary = result.repoStaticExtraction
-      assert.ok(summary, 'recon result reports the static SDL extraction')
-      assert.equal(summary.sdlRoutes, 3)
-      assert.equal(
-        summary.mergedRoutes,
-        summary.sdlRoutes - summary.duplicateRoutes,
-        'merged route accounting is consistent',
-      )
-      assert.deepEqual(summary.frameworks, ['graphql'])
-      assert.ok(result.frameworksDetected.includes('graphql'))
-      assert.equal(result.requestsUsed, 0, 'Tier-0 extraction never issues live requests')
+      assert.equal(discovery.declaredSurface.sdlRoutes, 3, 'transport + two operation routes from the SDL')
+      assert.equal(discovery.declaredSurface.specs, 1)
+      assert.equal(discovery.declaredSurface.unparsedSpecs, 0)
+      assert.deepEqual(discovery.frameworksDetected, ['graphql'])
+      assert.equal(discovery.requestsUsed, 0, 'Tier-0 extraction never issues live requests')
     })
 
     test('declared-surface route count does not decrease when a repo is mounted', async (t) => {
@@ -263,24 +267,22 @@ describe('mounted repo -> Phase-0 static routes (formerly v6-graphwire)', () => 
       for (const declared of controlKeys) {
         assert.ok(repoKeys.has(declared), `declared route ${declared} must survive repo ingestion`)
       }
-      assert.ok(control.result.declaredSurface && control.result.declaredSurface.endpoints > 0)
-      assert.ok((withRepo.result.declaredSurface?.endpoints ?? 0) >= 0)
+      assert.ok(control.discovery.declaredSurface.endpoints > 0)
       assert.ok(withRepo.endpoints.length >= control.endpoints.length)
-      assert.equal(control.result.repoStaticExtraction, undefined, 'no repo means no static route summary')
+      assert.equal(control.discovery.declaredSurface.sdlRoutes, 0, 'no repo means no static SDL routes')
     })
   })
 
   describe('v6 graphwire: missing repo fallback', () => {
     test('falls back cleanly when no repo is mounted or the mounted repo has no SDL', async (t) => {
       const origin = 'https://app.graphwire.test'
-      const { result, endpoints } = await runStaticRecon({ t, origin, openapi: OPENAPI_SPEC })
-      assert.equal(result.repoStaticExtraction, undefined)
+      const { discovery, endpoints } = await runStaticRecon({ t, origin, openapi: OPENAPI_SPEC })
+      assert.equal(discovery.declaredSurface.sdlRoutes, 0)
       assert.ok(endpoints.length >= 3, 'declared surface ingestion is unaffected by the missing repo')
 
       const emptyDir = makeRepoDir(t, 'graphwire-empty-')
       const empty = await runStaticRecon({ t, reposDir: emptyDir, origin, openapi: OPENAPI_SPEC })
-      assert.equal(empty.result.repoStaticExtraction?.sdlRoutes, 0)
-      assert.equal(empty.result.repoStaticExtraction?.mergedRoutes, 0)
+      assert.equal(empty.discovery.declaredSurface.sdlRoutes, 0)
       assert.ok(!empty.endpoints.some(endpoint => endpoint.pathTemplate.startsWith('/graphql')))
     })
   })

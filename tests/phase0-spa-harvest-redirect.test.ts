@@ -1,27 +1,19 @@
 /**
- * Phase-0 SPA browser harvest truthfulness: document 3xx passthrough (Chromium follows the scope-validated redirect so
+ * SPA browser wire truthfulness: document 3xx passthrough (Chromium follows the scope-validated redirect so
  * SPA routers hydrate at the real URL), Set-Cookie-gated jar mirroring, the per-run immutable JS chunk cache with
- * page-stamped chunks, opaque-origin-safe snapshots, the drained router-history trail feeding the frontier, per-pass
- * wall-clock slices that keep bootstrap personas running, and the depth-bounded once-per-path link frontier.
+ * page-stamped chunks, and opaque-origin-safe snapshots that drain the router-history trail.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
-  assemblePooledVisitResult,
   capturePooledSnapshot,
   captureProbeSnapshot,
 } from '../src/server/boundary/browser/scoped-browser-probe-snapshot.ts'
-import type { PooledVisitState } from '../src/server/boundary/browser/scoped-browser-pool.ts'
 import {
   classifyBrowserHttpRequest,
   resolvePersonaForBrowserRequest,
 } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
-import type {
-  BrowserExecutionAttestation,
-  BrowserVisitRequest,
-  BrowserVisitResult,
-  PlaywrightPage,
-} from '../src/server/boundary/browser/scoped-browser-types.ts'
+import type { PlaywrightPage } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import { interceptBrowserRequest } from '../src/server/boundary/browser/wire-tap.ts'
 import type {
   WireTapContext,
@@ -35,11 +27,6 @@ import type {
   Grant,
   RequestBroker,
 } from '../src/server/boundary/transport/broker.ts'
-import {
-  AUTORIZE_HARVEST_COUNTERS,
-  runAutorizeHarvest,
-} from '../src/server/discovery/explorer/autorize-harvester.ts'
-import type { AutorizeHarvestPorts } from '../src/server/discovery/explorer/autorize-harvester.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
 
 const APP = 'https://app.redirect.example'
@@ -317,9 +304,6 @@ class FakeEl {
     return []
   }
 }
-class FakeInput extends FakeEl {}
-class FakeTextArea extends FakeEl {}
-class FakeSelect extends FakeEl {}
 
 function matchesCompound(el: FakeEl, compound: string): boolean {
   const m = /^([a-z]*)(?:#([\w-]+))?((?:\[[^\]]+\])*)$/i.exec(compound.trim())
@@ -367,21 +351,6 @@ function installGlobals(values: Record<string, unknown>): () => void {
       else delete g[k]
     }
   }
-}
-
-function installFakeDom(body: FakeEl, extra: Record<string, unknown> = {}): () => void {
-  return installGlobals({
-    document: {
-      querySelectorAll: (s: string) => querySelectorAllFrom(body, s),
-      querySelector: (s: string) => querySelectorAllFrom(body, s)[0] ?? null,
-    },
-    HTMLElement: FakeEl,
-    HTMLInputElement: FakeInput,
-    HTMLTextAreaElement: FakeTextArea,
-    HTMLSelectElement: FakeSelect,
-    location: { pathname: '/app' },
-    ...extra,
-  })
 }
 
 function fakePage(body: FakeEl, url = `${APP}/app`): PlaywrightPage & { clicked: string[] } {
@@ -457,204 +426,5 @@ describe('opaque-origin-safe snapshots + router-history trail', () => {
     } finally {
       restore()
     }
-  })
-
-  test('drained router-trail routes become visit links that the harvester expands', async () => {
-    const restore = installGlobals({
-      document: opaqueDocument(),
-      window: {
-        __kovoRouterTrail: [{ kind: 'pushState', path: '/app/reports', hashRoute: '' }],
-        localStorage: {},
-        sessionStorage: {},
-      },
-    })
-    let rootVisit: BrowserVisitResult
-    try {
-      const page = fakePage(new FakeEl('body'), `${APP}/`)
-      const snapshot = await capturePooledSnapshot(page)
-      const state = {
-        exchanges: [],
-        exchangeIds: [],
-        xhrRequests: [],
-        allRequests: [],
-        blockedOrigins: new Set<string>(),
-        consoleMessages: [],
-      } as unknown as PooledVisitState
-      rootVisit = await assemblePooledVisitResult({
-        page,
-        snapshot,
-        runtimeSecrets: [],
-        state,
-        sockets: new Map(),
-        initialOrigin: APP,
-        targetHref: `${APP}/`,
-        navResponse: { status: () => 200 },
-        canaryToken: null,
-        attestation: () =>
-          ({ verified: false, nonce: 'n' }) as unknown as BrowserExecutionAttestation,
-        verifyTraceSinks: () => [],
-        startedAt: Date.now(),
-      })
-    } finally {
-      restore()
-    }
-    assert.ok(rootVisit.links.includes('/app/reports'))
-    const visited: string[] = []
-    await runAutorizeHarvest(
-      {
-        origin: APP,
-        runId: 'run-trail',
-        grant: grantFor(1),
-        personas: [{ persona: 'owner', stratum: 'primary' }],
-        signal: AbortSignal.timeout(5_000),
-      },
-      {
-        visitPages: async requests => {
-          visited.push(requests[0]!.pathAndQuery)
-          return [requests[0]!.pathAndQuery === '/' ? rootVisit : visitOf(requests[0]!, [])]
-        },
-      },
-    )
-    assert.ok(visited.includes('/app/reports'), `router-trail route visited: ${visited.join(',')}`)
-  })
-})
-
-// ---------------------------------------------------------------------------------------------
-// Harvester: redirect truth, wall-clock slices, ledger novelty.
-
-function grantFor(tier: number): Grant {
-  return {
-    tier,
-    canRead: (origin: string) => origin === APP,
-    audit: () => undefined,
-  } as unknown as Grant
-}
-
-function visitOf(
-  req: BrowserVisitRequest,
-  links: string[],
-  init: Partial<BrowserVisitResult> = {},
-): BrowserVisitResult {
-  return {
-    origin: APP,
-    finalUrl: `${APP}${req.pathAndQuery}`,
-    status: 200,
-    links,
-    forms: [],
-    exchanges: [],
-    xhrRequests: [],
-    allRequests: [],
-    ...init,
-  } as unknown as BrowserVisitResult
-}
-
-describe('Autorize harvester: redirect truth, wall clock, link frontier', () => {
-  test('a passed-through document redirect counts and expands relative links against the landing page', async () => {
-    const visited: string[] = []
-    const res = await runAutorizeHarvest(
-      {
-        origin: APP,
-        runId: 'run-redirect',
-        grant: grantFor(1),
-        personas: [{ persona: 'owner', stratum: 'primary' }],
-        signal: AbortSignal.timeout(5_000),
-      },
-      {
-        visitPages: async requests => {
-          const req = requests[0]!
-          visited.push(req.pathAndQuery)
-          if (req.pathAndQuery !== '/') return [visitOf(req, [])]
-          return [
-            visitOf(req, ['settings'], {
-              finalUrl: `${APP}/app/home`,
-              exchanges: [
-                exchange({
-                  pathAndQuery: '/',
-                  status: 302,
-                  respHeaders: { location: '/app/home' },
-                }),
-                exchange({ pathAndQuery: '/app/home', body: '<html></html>' }),
-              ],
-            }),
-          ]
-        },
-      },
-    )
-    assert.equal(res.counters[AUTORIZE_HARVEST_COUNTERS.documentRedirectPassthrough], 1)
-    assert.ok(
-      visited.includes('/app/settings'),
-      `landing-relative link expanded: ${visited.join(',')}`,
-    )
-  })
-
-  test('the primary wall-clock slice ends that pass with budget and the bootstrap persona still runs', async () => {
-    const seen: Array<{ persona: string | undefined; path: string }> = []
-    const res = await runAutorizeHarvest(
-      {
-        origin: APP,
-        runId: 'run-wallclock',
-        grant: grantFor(2),
-        personas: [
-          { persona: 'owner', stratum: 'primary' },
-          { persona: undefined, stratum: 'anonymous' },
-        ],
-        pageBudget: { primary: 4, bootstrap: 2 },
-        wallClockMs: 300,
-        signal: AbortSignal.timeout(10_000),
-      },
-      {
-        visitPages: async (requests, _grant, signal) => {
-          const req = requests[0]!
-          seen.push({ persona: req.persona, path: req.pathAndQuery })
-          if (req.persona && req.pathAndQuery !== '/') {
-            await new Promise<void>(resolve => {
-              if (signal.aborted) return resolve()
-              signal.addEventListener('abort', () => resolve(), { once: true })
-            })
-            throw new Error('visit aborted')
-          }
-          return [visitOf(req, ['/slow'])]
-        },
-      },
-    )
-    const [primary, anon] = res.personas
-    assert.equal(primary!.stoppedReason, 'budget')
-    assert.equal(primary!.wallClockExpired, true)
-    assert.ok(anon, 'the bootstrap pass ran after the primary wall clock')
-    assert.ok(anon.statesVisited >= 1, 'the bootstrap persona visited at least one state')
-    assert.equal(res.stoppedReason, 'budget')
-    assert.equal(
-      res.counters[AUTORIZE_HARVEST_COUNTERS.visitFailures],
-      0,
-      'a slice expiry is not a page failure',
-    )
-  })
-
-  test('the link frontier expands identical shells to maxDepth, visiting each path once', async () => {
-    const visited: string[] = []
-    const ports: AutorizeHarvestPorts = {
-      visitPages: async requests => {
-        const req = requests[0]!
-        visited.push(req.pathAndQuery)
-        const n = req.pathAndQuery === '/' ? 0 : Number(req.pathAndQuery.split('/').pop())
-        // Every page renders the same shell: a back link plus one `/items/:id` link.
-        return [visitOf(req, ['/', `/items/${n + 1}`])]
-      },
-    }
-    const result = await runAutorizeHarvest(
-      {
-        origin: APP,
-        runId: 'run-link-frontier',
-        grant: grantFor(1),
-        personas: [{ persona: 'owner', stratum: 'primary' }],
-        maxDepth: 3,
-        pageBudget: { primary: 8 },
-        signal: AbortSignal.timeout(5_000),
-      },
-      ports,
-    )
-    assert.deepEqual(visited, ['/', '/items/1', '/items/2', '/items/3'])
-    assert.equal(result.statesExplored, 4)
-    assert.equal(result.stoppedReason, 'exhausted')
   })
 })
