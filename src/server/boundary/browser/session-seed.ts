@@ -1,8 +1,8 @@
 /**
  * Persona session seeding primitives for scoped browser contexts.
  *
- * - Storage hydration init scripts (origin-locked) plus a content fingerprint so a pooled context
- *   created with a pre-refresh token is retired instead of re-seeding the stale token on `goto()`.
+ * - Storage hydration init scripts (origin-locked) plus a content fingerprint and the persona auth epoch, so a
+ *   pooled context created with a pre-refresh token / pre-rotation auth epoch is retired instead of reused.
  * - Cookie normalization for Playwright `context.addCookies`: epoch-ms `expires` -> Unix seconds,
  *   `SameSite=None` without `Secure` repaired (Chromium otherwise rejects the WHOLE batch), and vault
  *   domain cookies (leading `.` stripped) re-dotted only for strict subdomains of the cookie domain.
@@ -88,10 +88,16 @@ export function storageSeedFingerprint(seedScript: string | null): string {
   return createHash('sha256').update(seedScript).digest('hex').slice(0, 16)
 }
 
-/** Pooled-context key `<baseKey>::seed:<fingerprint>` plus the storage seed script baked into that context. */
-export function seededPoolKey(baseKey: string, bundle: BrowserSessionBundle | null, origin: string): { key: string; storageSeed: string | null } {
+/**
+ * Pooled-context key `<baseKey>::seed:<fingerprint>:auth:<authEpoch>` plus the storage seed script baked into that
+ * context. The persona's auth epoch (custody heal generation) sits after `::seed:`, so a rotation yields a fresh key
+ * and `retireStaleSeedRuntimes` retires every context (cookies + storage) minted under the superseded epoch.
+ */
+export function seededPoolKey(
+  baseKey: string, bundle: BrowserSessionBundle | null, origin: string, authEpoch: number,
+): { key: string; storageSeed: string | null } {
   const storageSeed = seedStorageInitScript(bundle, origin)
-  return { key: `${baseKey}::seed:${storageSeedFingerprint(storageSeed)}`, storageSeed }
+  return { key: `${baseKey}::seed:${storageSeedFingerprint(storageSeed)}:auth:${authEpoch}`, storageSeed }
 }
 
 /**

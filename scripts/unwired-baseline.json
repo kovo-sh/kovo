@@ -45,8 +45,6 @@
     "src/server/boundary/external/external-canary-broker.ts::resolveExternalCanaryBrokerConfig",
     "src/server/boundary/external/upload-browser-exec.ts::collectUploadBrowserExecWitness",
     "src/server/boundary/external/upload-browser-exec.ts::runUploadBrowserExecRound",
-    "src/server/boundary/transport/origin-quiesce-barrier.ts::OriginQuiesceBarrierRegistry",
-    "src/server/boundary/transport/origin-quiesce-barrier.ts::OriginQuiesceError",
     "src/server/capability-ledger.ts::isDerivedCapabilityHandle",
     "src/server/capability-ledger.ts::parseHopCheckpointBriefJson",
     "src/server/compose-parse.ts::isValidOciImageReference",
@@ -193,18 +191,6 @@
       "owner": "p2-external-http",
       "ticket": "P2-EXTERNAL-HTTP-ORACLE-WIRING",
       "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/boundary/transport/origin-quiesce-barrier.ts::OriginQuiesceBarrierRegistry",
-      "owner": "c47-mwpi-w0-s1",
-      "ticket": "C47-MWPI-W1-BROKER-BARRIER-WIRING",
-      "expires": "2026-12-23"
-    },
-    {
-      "key": "src/server/boundary/transport/origin-quiesce-barrier.ts::OriginQuiesceError",
-      "owner": "c47-mwpi-w0-s1",
-      "ticket": "C47-MWPI-W1-BROKER-BARRIER-WIRING",
-      "expires": "2026-12-23"
     },
     {
       "key": "src/server/capability-ledger.ts::parseHopCheckpointBriefJson",
