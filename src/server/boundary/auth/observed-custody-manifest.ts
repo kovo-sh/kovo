@@ -187,7 +187,8 @@ interface PlaywrightResponseShape {
 
 /**
  * Only script-initiated API responses (`xhr` / `fetch`) can hand a credential to app code, so only their bodies
- * are read; rendered resources and open-ended streams (`text/event-stream`) never block capture completion.
+ * are read; rendered resources and `text/event-stream` bodies are skipped, and any other body still streaming
+ * at the settle deadline is abandoned, so no response blocks capture completion.
  */
 const READ_BODY_RESOURCE_TYPES = new Set(['xhr', 'fetch'])
 
@@ -215,9 +216,14 @@ function isResponseShape(value: unknown): value is PlaywrightResponseShape {
   )
 }
 
+/** Resolution of a read still open when `settle()`'s deadline fires. */
+const SETTLE_CUTOFF: unique symbol = Symbol('custody-settle-cutoff')
+
 /**
  * Per-capture exchange recorder for Playwright `page.on('response')`. Order is fixed at the synchronous
- * `response` event; header/body reads resolve in `settle()`. Bounded by `CREDENTIAL_PROVENANCE_BUDGET`.
+ * `response` event; header/body reads resolve in `settle()`. Bounded by `CREDENTIAL_PROVENANCE_BUDGET`: reads
+ * still open `settleDeadlineMs` after `settle()` starts (a never-ending stream body) are abandoned and the
+ * capture reports `truncated` instead of holding capture completion open until the page closes.
  */
 export function createCustodyExchangeRecorder(): {
   onResponse: (value: unknown) => void
@@ -225,27 +231,38 @@ export function createCustodyExchangeRecorder(): {
 } {
   const pending: Array<Promise<CapturedExchange | null>> = []
   let truncated = false
+  let cutOff: () => void = () => {}
+  const cutoff = new Promise<typeof SETTLE_CUTOFF>(resolve => {
+    cutOff = () => resolve(SETTLE_CUTOFF)
+  })
+  const untilCutoff = <T>(value: T | Promise<T>) => Promise.race([Promise.resolve(value), cutoff])
   const read = async (response: PlaywrightResponseShape): Promise<CapturedExchange | null> => {
     const request = response.request()
-    const requestHeaders = (await request.allHeaders?.()) ?? request.headers()
-    const responseHeaders = (await response.allHeaders?.()) ?? response.headers()
+    const requestHeaders = await untilCutoff(request.allHeaders?.())
+    const responseHeaders = await untilCutoff(response.allHeaders?.())
+    if (requestHeaders === SETTLE_CUTOFF || responseHeaders === SETTLE_CUTOFF) {
+      truncated = true
+      return null
+    }
+    const resolvedResponseHeaders = responseHeaders ?? response.headers()
     const status = response.status()
     // A closed-page body read has no text; the headers above remain evidence.
-    const text = readsBody(request.resourceType?.(), status, responseHeaders)
-      ? await response.text?.().catch(() => undefined)
+    const text = readsBody(request.resourceType?.(), status, resolvedResponseHeaders)
+      ? await untilCutoff(Promise.resolve(response.text?.()).catch(() => undefined))
       : undefined
-    if (text !== undefined && text.length > CREDENTIAL_PROVENANCE_BUDGET.maxResponseBodyChars)
+    if (text === SETTLE_CUTOFF) truncated = true
+    else if (text !== undefined && text.length > CREDENTIAL_PROVENANCE_BUDGET.maxResponseBodyChars)
       truncated = true
     const responseBody =
-      text !== undefined && text.length <= CREDENTIAL_PROVENANCE_BUDGET.maxResponseBodyChars
+      typeof text === 'string' && text.length <= CREDENTIAL_PROVENANCE_BUDGET.maxResponseBodyChars
         ? text
         : undefined
     return {
       method: request.method(),
       url: response.url(),
-      requestHeaders,
+      requestHeaders: requestHeaders ?? request.headers(),
       status,
-      responseHeaders,
+      responseHeaders: resolvedResponseHeaders,
       responseBody,
     }
   }
@@ -265,10 +282,15 @@ export function createCustodyExchangeRecorder(): {
       )
     },
     async settle() {
-      const exchanges = (await Promise.all(pending)).filter(
-        (entry): entry is CapturedExchange => entry !== null,
-      )
-      return { exchanges, truncated }
+      const deadline = setTimeout(cutOff, CREDENTIAL_PROVENANCE_BUDGET.settleDeadlineMs)
+      try {
+        const exchanges = (await Promise.all(pending)).filter(
+          (entry): entry is CapturedExchange => entry !== null,
+        )
+        return { exchanges, truncated }
+      } finally {
+        clearTimeout(deadline)
+      }
     },
   }
 }

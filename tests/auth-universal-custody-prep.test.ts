@@ -4,6 +4,10 @@
  * exact-tuple allow/deny for a self-hosted IdP refresh endpoint. Pure loopback, no browser binary.
  */
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { performance } from 'node:perf_hooks'
 import test from 'node:test'
 import {
   classifyInteractiveCapturedOrigins,
@@ -24,6 +28,21 @@ import {
 } from '../src/server/boundary/auth/observed-custody-manifest.ts'
 import type { CustodyEvent } from '../src/server/boundary/auth/observed-custody-manifest.ts'
 import { normalizeBrowserStorageBundle } from '../src/server/boundary/custody/vault.ts'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
+import type {
+  BrowserSessionChromiumLaunchOptions,
+  PlaywrightBrowserLike,
+  PlaywrightStorageState,
+} from '../src/server/boundary/auth/browser-session-auth.ts'
+import { oidcLoginStrategy } from '../src/server/boundary/auth/persona-auth-login.ts'
+import type {
+  PersonaAuthStrategyDeps,
+  PlaywrightFormBrowserLike,
+  PlaywrightFormPage,
+} from '../src/server/boundary/auth/persona-auth-types.ts'
+import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway.ts'
+import type { GlobalKillSwitch } from '../src/server/kill-switch.ts'
+import { refreshBrowserSessionForTest } from './helpers/browser-session-test-factory.ts'
 import affordanceCatalog from '../src/server/boundary/auth/login-affordances.data.json' with { type: 'json' }
 
 const b64url = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
@@ -452,4 +471,317 @@ test('the vault bundle persists a valid custody manifest and fails closed on a m
     () => normalizeBrowserStorageBundle({ ...raw, custodyManifest: malformed }),
     /custody manifest/,
   )
+})
+
+// ---------------------------------------------------------------------------
+// 6. Capture completion, refresh scheduling and single-page IdP forms
+// ---------------------------------------------------------------------------
+
+test('settle() abandons a never-ending x-ndjson body at the deadline: headers kept, capture truncated', async () => {
+  const recorder = createCustodyExchangeRecorder()
+  const [bootstrap] = loginExchanges()
+  const shape = (ex: CapturedExchange, text: () => Promise<string>) => ({
+    url: () => ex.url,
+    status: () => ex.status ?? 200,
+    headers: () => ({ ...ex.responseHeaders }),
+    text,
+    request: () => ({
+      method: () => ex.method,
+      resourceType: () => 'fetch',
+      headers: () => ({ ...ex.requestHeaders }),
+    }),
+  })
+  const stream: CapturedExchange = {
+    method: 'GET',
+    url: `${APP}/api/flux`,
+    requestHeaders: {},
+    status: 200,
+    responseHeaders: { 'content-type': 'application/x-ndjson' },
+  }
+  recorder.onResponse(shape(stream, () => new Promise<string>(() => {})))
+  recorder.onResponse(shape(bootstrap!, async () => bootstrap!.responseBody ?? ''))
+  const started = performance.now()
+  const settled = await recorder.settle()
+  assert.ok(performance.now() - started < 2_000, 'settle must not wait for the open stream')
+  assert.equal(settled.truncated, true)
+  assert.deepEqual(
+    settled.exchanges.map(ex => ex.url),
+    [stream.url, bootstrap!.url],
+  )
+  assert.equal(settled.exchanges[0]!.responseBody, undefined)
+  assert.deepEqual(settled.exchanges[0]!.responseHeaders, stream.responseHeaders)
+  assert.equal(settled.exchanges[1]!.responseBody, bootstrap!.responseBody)
+  assert.equal(captureCustodyManifest({ ...settled, nowMs, onEvent: () => {} }).truncated, true)
+})
+
+const REFRESH_APP = 'https://app.lab.example'
+const AUTHED_HTML =
+  '<html><body><nav><a href="/logout">Log out</a></nav><main>Dashboard</main></body></html>'
+
+/** Fake Chromium whose verify page is authenticated and sends no Authorization header at all. */
+function cookieOnlyBrowser(freshState: PlaywrightStorageState) {
+  return async (_opts: BrowserSessionChromiumLaunchOptions): Promise<PlaywrightBrowserLike> => ({
+    async newContext() {
+      const frame = {}
+      let currentUrl = ''
+      let onResponse: ((response: unknown) => void) | undefined
+      const page = {
+        async goto(url: string) {
+          currentUrl = url
+          const response = {
+            url: () => url,
+            status: () => 200,
+            headers: () => ({ 'content-type': 'text/html' }),
+            text: async () => AUTHED_HTML,
+            request: () => ({
+              isNavigationRequest: () => true,
+              frame: () => frame,
+              method: () => 'GET',
+            }),
+          }
+          onResponse?.(response)
+          return response
+        },
+        async waitForLoadState() {},
+        async waitForTimeout() {},
+        url: () => currentUrl,
+        mainFrame: () => frame,
+        async content() {
+          return AUTHED_HTML
+        },
+        on(event: string, listener: (response: unknown) => void) {
+          if (event === 'response') onResponse = listener
+        },
+        async close() {},
+      }
+      return {
+        async newPage() {
+          return page
+        },
+        async addInitScript() {},
+        async route() {},
+        async routeWebSocket() {},
+        async storageState() {
+          return freshState
+        },
+        async close() {},
+      }
+    },
+    async close() {},
+  })
+}
+
+const cookieState = (value: string): PlaywrightStorageState => ({
+  cookies: [
+    {
+      name: 'session',
+      value,
+      domain: 'app.lab.example',
+      path: '/',
+      expires: -1,
+      httpOnly: true,
+      secure: true,
+      sameSite: 'Lax',
+    },
+  ],
+  origins: [],
+})
+
+test('refresh schedules exp from a cookie-held JWT and keeps the prior exp point when none is observed', async () => {
+  const issuedSec = Math.floor(Date.now() / 1000)
+  const priorExp = {
+    issuedAtMs: 1_000,
+    expiresAtMs: 9_000_000_000_000,
+    refreshAtMs: 6_000_000_000_000,
+  }
+  const custodyManifest = {
+    v: 1 as const,
+    capturedAt: 1_000,
+    refreshTuples: [],
+    expRefresh: priorExp,
+    truncated: false,
+  }
+  const refresh = (freshState: PlaywrightStorageState) =>
+    refreshBrowserSessionForTest({
+      storageState: cookieState('opaque_prior_session_cookie_0001'),
+      targetOrigin: REFRESH_APP,
+      verifyPath: '/dashboard',
+      settleMs: 200,
+      custodyManifest,
+      launchBrowser: cookieOnlyBrowser(freshState),
+      resolveHost: async () => ['93.184.216.34'],
+    })
+
+  const jwtCookie = jwt({ iat: issuedSec, exp: issuedSec + 60 })
+  const rotated = await refresh(cookieState(jwtCookie))
+  assert.equal(rotated.observedHeaders.Authorization, undefined)
+  assert.ok(rotated.expRefresh, 'a cookie JWT must schedule the proactive refresh')
+  const refreshIntervalSec = Math.ceil(rotated.expRefresh.intervalMs / 1000)
+  assert.ok(refreshIntervalSec >= 30 && refreshIntervalSec <= 60, `interval ${refreshIntervalSec}s`)
+  assert.equal(rotated.expRefresh.expiresAtMs, (issuedSec + 60) * 1000)
+  assert.equal(rotated.bundle.custodyManifest?.expRefresh?.expiresAtMs, (issuedSec + 60) * 1000)
+
+  const opaque = await refresh(cookieState('opaque_rotated_session_cookie_0002'))
+  assert.equal(opaque.expRefresh, undefined)
+  assert.deepEqual(opaque.bundle.custodyManifest?.expRefresh, priorExp)
+})
+
+test('OIDC login on a single-page identifier+password form sends exactly one POST with the password', async t => {
+  const posts: Array<{ email: string; password: string }> = []
+  const server = createServer((req, res) => {
+    let body = ''
+    req.on('data', chunk => (body += chunk))
+    req.on('end', () => {
+      const form = new URLSearchParams(body)
+      posts.push({ email: form.get('email') ?? '', password: form.get('password') ?? '' })
+      const ok = form.get('password') === 'correct-horse-canary'
+      res.writeHead(
+        ok ? 200 : 401,
+        ok ? { 'set-cookie': 'sid=canary_sid_0123456789; HttpOnly' } : {},
+      )
+      res.end()
+    })
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+
+  // One page rendering both fields: submitting POSTs whatever the fields hold right now.
+  const fields = { email: '', password: '' }
+  let sessionCookie: string | null = null
+  let currentUrl = ''
+  const formLocator = (
+    present: () => boolean,
+    onFill?: (value: string) => void,
+    onClick?: () => Promise<void>,
+  ) => {
+    const locator = {
+      async count() {
+        return present() ? 1 : 0
+      },
+      first: () => locator,
+      async isVisible() {
+        return present()
+      },
+      async fill(value: string) {
+        onFill?.(value)
+      },
+      async click() {
+        await onClick?.()
+      },
+      async press() {
+        await onClick?.()
+      },
+    }
+    return locator
+  }
+  const onForm = () => sessionCookie === null
+  const submitForm = async () => {
+    const res = await fetch(`${origin}/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams(fields).toString(),
+    })
+    const cookie = res.headers.get('set-cookie')
+    if (cookie) {
+      sessionCookie = cookie.split(';')[0]!.split('=')[1]!
+      currentUrl = `${origin}/home`
+    }
+  }
+  const page: PlaywrightFormPage = {
+    async goto(url) {
+      currentUrl = url
+    },
+    async waitForTimeout() {},
+    async waitForLoadState() {},
+    url: () => currentUrl,
+    locator(selector) {
+      if (selector === LOGIN_AFFORDANCES.identifier)
+        return formLocator(onForm, value => (fields.email = value), submitForm)
+      if (selector === LOGIN_AFFORDANCES.password)
+        return formLocator(onForm, value => (fields.password = value), submitForm)
+      if (selector === LOGIN_AFFORDANCES.submitControls[0])
+        return formLocator(onForm, undefined, submitForm)
+      return formLocator(() => false)
+    },
+    frames: () => [],
+    evaluate: async <T>() => [] as T,
+    async close() {},
+  }
+  const browser: PlaywrightFormBrowserLike = {
+    async newContext() {
+      return {
+        async route() {},
+        async addInitScript() {},
+        async routeWebSocket() {},
+        async newPage() {
+          return page
+        },
+        async cookies() {
+          return sessionCookie
+            ? [{ name: 'sid', value: sessionCookie, domain: '127.0.0.1', path: '/' }]
+            : []
+        },
+        async close() {},
+      }
+    },
+    async close() {},
+  }
+  const deps = {
+    killSwitch: { assertAllowed() {} } as unknown as GlobalKillSwitch,
+    timeoutMs: 2_000,
+    resolveHost: async () => ['127.0.0.1'],
+    launchBrowser: async () => browser,
+    launchBrowserSession: undefined,
+    clerkRefreshSec: 60,
+    mfaAbortMessage: (email: string) => `MFA required for ${email}`,
+    async assertCredentialTarget(rawUrl: string) {
+      return { url: new URL(rawUrl), addresses: ['127.0.0.1'], exactAllowlisted: true }
+    },
+    async credentialFetch(): Promise<Response> {
+      throw new Error('OIDC login must not use credentialFetch')
+    },
+    finishSession: (_path: string | undefined, session: unknown) => session,
+    async browserHostSafety() {
+      return { safe: true, addresses: ['127.0.0.1'] }
+    },
+    async createFormLoopbackProxy() {
+      return {
+        proxyConfig: { server: 'http://127.0.0.1:9' },
+        close: async () => {},
+      } as unknown as EgressLoopbackProxy
+    },
+  } as unknown as PersonaAuthStrategyDeps
+  const persona = {
+    id: 'persona-a',
+    handle: 'alice',
+    roleLabel: 'User A',
+    originAllowlist: [origin],
+    authKind: 'login',
+    headerName: null,
+    secret: '',
+    canaryMarkers: [],
+  } as unknown as ResolvedPersona
+
+  const started = performance.now()
+  const result = await oidcLoginStrategy(
+    deps,
+    persona,
+    { adapter: 'auto', loginUrl: `${origin}/login` },
+    'alice@corp.local',
+    'correct-horse-canary',
+    origin,
+    undefined,
+    null,
+    false,
+  )
+  assert.ok(performance.now() - started < 2_000)
+  assert.equal(
+    posts.length,
+    1,
+    `expected one form POST, saw ${JSON.stringify(posts.map(p => p.password.length))}`,
+  )
+  assert.deepEqual(posts[0], { email: 'alice@corp.local', password: 'correct-horse-canary' })
+  assert.equal(result.session?.value.includes('canary_sid_0123456789'), true)
 })
