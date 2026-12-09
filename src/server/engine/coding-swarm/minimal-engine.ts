@@ -48,6 +48,7 @@ import {
   runSwarmDeterministicFloor,
 } from './swarm-floor.ts'
 import { MinimalSwarmBoard } from './board.ts'
+import { assignStartingFocusFamilies, buildAdvisorySurfaceMap } from './advisory-surface-map.ts'
 import {
   awaitCoverageAssignment,
   coverageWorkLabel,
@@ -56,7 +57,10 @@ import {
   type SwarmCoveragePort,
 } from './coverage-yield.ts'
 import type { CoverageWorkItem } from '../../core/coverage/host-coverage-ledger.ts'
-import { extractRouteFamily } from '../../core/coverage/obligation-priority.ts'
+import {
+  extractRouteFamily,
+  type FamilyPriorityRanks,
+} from '../../core/coverage/obligation-priority.ts'
 import { applyLlmRouteTriage, describeRouteTriage } from '../../core/coverage/llm-route-triage.ts'
 import { createSwarmRunLedger, runMinimalCodingWorker } from './worker-loop.ts'
 import type {
@@ -162,6 +166,240 @@ function reconcileConfirmations(
   return errors
 }
 
+interface MinimalLanesContext {
+  readonly srt: MinimalSwarmRuntime
+  readonly cfg: KovoEngineConfig
+  readonly llm: SwarmLlmPort
+  readonly coverage: SwarmCoveragePort | null
+  readonly board: MinimalSwarmBoard
+  readonly ledger: SwarmRunLedger
+  readonly controller: AbortController
+  readonly results: MinimalWorkerResult[]
+  readonly failures: unknown[]
+  readonly counter: (name: string, delta?: number) => void
+  readonly stop: (reason: string, scope?: string) => false
+  readonly withinBudget: () => boolean
+  readonly admitTurn: () => boolean
+}
+
+/** Run the agentic worker lanes (coverage-barrier lanes or structural area lanes) inside a run-scoped scratch dir. */
+async function runMinimalSwarmLanes(ctx: MinimalLanesContext): Promise<CoverageStopReason | null> {
+  const { srt, cfg, llm, coverage, board, ledger, controller, results, failures } = ctx
+  const { counter, stop, withinBudget, admitTurn } = ctx
+  const contextWindow = resolveProfileContextWindow({
+    model: llm.model,
+    ...(llm.contextWindow !== undefined ? { contextWindow: llm.contextWindow } : {}),
+  })
+  const toolOutputMaxBytes = resolveToolOutputMaxBytes(contextWindow)
+  // Run-scoped scratch (spills + checkpoints), removed deterministically once every lane settled.
+  const root = await mkdtemp(join(tmpdir(), `${CODING_SWARM_MINIMAL_ID}-`))
+  let coverageStop: CoverageStopReason | null = null
+  try {
+    let active = 0
+    let spawned = 0
+    /** Workers retired by an isolatable upstream LLM outage (area-lane mode only). */
+    const isolated: unknown[] = []
+    let wake: () => void = () => {}
+    let woken = new Promise<void>(r => (wake = r))
+    const signalFinish = () => {
+      wake()
+      woken = new Promise<void>(r => (wake = r))
+    }
+    const nextWorkerId = (): string => `w${++spawned}`
+
+    const { concurrency } = resolveRunWorkerConcurrency({
+      budgetUsd: cfg.budgetUsd,
+      approvedHosts: (srt.allowedOrigins ?? [new URL(cfg.target).origin]).length,
+      mountedRepos: srt.repo ? 1 : 0,
+    })
+    counter('concurrency', concurrency)
+
+    const noteStop = (workerId: string, reason: MinimalWorkerStopReason): void => {
+      if (reason === 'coverage_converged' || reason === 'blocked_fixed_point') coverageStop = reason
+      // A refused turn is a run-level refusal: stop every lane (and every `$0`-parked sibling) with it.
+      else if (reason === 'budget') stop('worker_budget')
+      else if (reason === 'finished' && coverage !== null) {
+        // Fail closed: a worker that bypassed the barrier would leave parked siblings waiting on it forever.
+        failures.push(new Error(`${workerId}: stopped without yielding to rt.coverage`))
+        stop('coverage_yield_bypassed')
+      }
+    }
+
+    /** LLM-ranked route families from the 1-call startup triage (advisory map + non-idle backstop). */
+    let familyPriorityRanks: FamilyPriorityRanks | undefined
+
+    const runWorker = async (
+      workerId: string,
+      area: string,
+      opts: {
+        readonly assignment?: CoverageWorkItem
+        readonly suggestedFocusFamily?: string
+        readonly release?: () => void
+      } = {},
+    ): Promise<void> => {
+      active += 1
+      try {
+        const result = await runMinimalCodingWorker({
+          rt: srt,
+          llm,
+          board,
+          ledger,
+          workerId,
+          area,
+          target: cfg.target,
+          sessionId: `${srt.runId ?? CODING_SWARM_MINIMAL_ID}:${workerId}`,
+          scratchDir: join(root, workerId),
+          signal: controller.signal,
+          admitTurn,
+          contextWindow,
+          toolOutputMaxBytes,
+          ...(coverage !== null ? { coverage } : {}),
+          ...(opts.assignment !== undefined ? { assignment: opts.assignment } : {}),
+          ...(familyPriorityRanks ? { familyPriorityRanks } : {}),
+          ...(opts.suggestedFocusFamily !== undefined
+            ? { suggestedFocusFamily: opts.suggestedFocusFamily }
+            : {}),
+        })
+        results.push(result)
+        noteStop(workerId, result.stopReason)
+      } catch (err) {
+        counter('worker.failed')
+        const outage = coverage === null ? upstreamOutageStatus(err) : null
+        if (outage !== null) {
+          // Retire this worker alone; settled after the lanes (a total outage still fails closed).
+          isolated.push(err)
+          counter(`worker.failed_isolated.http_${outage}`)
+          return
+        }
+        // Fail closed: a worker error stops the whole run and is rethrown below (never a partial scored result).
+        failures.push(err)
+        stop('worker_failed')
+      } finally {
+        opts.release?.()
+        active -= 1
+        signalFinish()
+      }
+    }
+
+    /** Distinct route families the lanes' first claims landed on (diversity telemetry; run-scoped). */
+    const laneFamilies = new Set<string>()
+    const coverageLane = async (port: SwarmCoveragePort): Promise<void> => {
+      const workerId = nextWorkerId()
+      const claimed = port.claimNextObligation(workerId)
+      const first =
+        claimed !== null
+          ? ({ kind: 'work', work: claimed } as const)
+          : await awaitCoverageAssignment(port, workerId, controller.signal, counter)
+      if (first.kind === 'stop') {
+        if (first.reason !== 'aborted') noteStop(workerId, first.reason)
+        return
+      }
+      counter(`coverage.claimed.${first.work.kind}`)
+      let suggestedFocusFamily: string | undefined
+      if (first.work.kind === 'obligation') {
+        suggestedFocusFamily = extractRouteFamily(first.work.obligation.pathTemplate)
+        board.touchFamily(workerId, suggestedFocusFamily)
+        if (!laneFamilies.has(suggestedFocusFamily)) counter('coverage.lane_route_families')
+        laneFamilies.add(suggestedFocusFamily)
+      }
+      await runWorker(workerId, coverageWorkLabel(first.work), {
+        assignment: first.work,
+        ...(suggestedFocusFamily !== undefined ? { suggestedFocusFamily } : {}),
+      })
+    }
+
+    /** Structural areas (no seeded coverage): one area-leased worker per area; board leads enqueue new areas. */
+    const areas =
+      coverage?.yieldDecision() === 'continue' ? null : await discoverAreas(srt, cfg.target)
+    const queue = [...(areas ?? [])]
+    const queued = new Set(queue)
+    const areaFocusQueue =
+      areas !== null
+        ? assignStartingFocusFamilies(
+            buildAdvisorySurfaceMap({
+              wireTemplates: srt.vault.listTemplates(),
+              surfaceTemplates: srt.surface.read()?.templates ?? [],
+              board,
+            }).families,
+            Math.max(concurrency, queue.length),
+          ).filter((f): f is string => f !== null)
+        : []
+    let leadSeq = 0
+    const pullLeads = () => {
+      const delta = board.snapshotDelta(leadSeq)
+      leadSeq = delta.seq
+      for (const e of delta.entries) {
+        if (e.kind !== 'lead' || e.targetArea === undefined || queued.has(e.targetArea)) continue
+        queued.add(e.targetArea)
+        queue.push(e.targetArea)
+        counter('areas.from_lead')
+      }
+    }
+    const areaLane = async (): Promise<void> => {
+      for (;;) {
+        if (controller.signal.aborted) return
+        pullLeads()
+        const area = queue.shift()
+        if (area === undefined) {
+          if (active === 0) return
+          await woken
+          continue
+        }
+        const workerId = nextWorkerId()
+        if (!board.claimArea(workerId, area)) {
+          counter('lease.collision')
+          continue
+        }
+        const suggestedFocusFamily = area.startsWith('http:/')
+          ? extractRouteFamily(area.slice('http:'.length))
+          : areaFocusQueue.shift()
+        if (suggestedFocusFamily !== undefined) board.touchFamily(workerId, suggestedFocusFamily)
+        await runWorker(workerId, area, {
+          ...(suggestedFocusFamily !== undefined ? { suggestedFocusFamily } : {}),
+          release: () => board.releaseArea(workerId, area),
+        })
+      }
+    }
+
+    if (coverage !== null) {
+      const { pending, blocked } = coverage.frontier()
+      counter('coverage.obligations_seeded', pending.length + blocked.length)
+      if (areas !== null) counter('coverage.unseeded_area_fallback')
+    }
+    if (areas !== null) counter('areas.discovered', areas.length)
+    if (areas === null && coverage !== null && withinBudget()) {
+      // One tool-less model call ranks the open route families BEFORE any lane claims (advisory map + claim order).
+      const triage = await applyLlmRouteTriage({ coverage, llm, counter })
+      if (triage !== null) {
+        if (triage.ok && triage.familyPriorityRanks.size > 0) {
+          familyPriorityRanks = triage.familyPriorityRanks
+        }
+        board.postFact(FLOOR_WORKER_ID, ROUTE_TRIAGE_AREA, describeRouteTriage(triage))
+      }
+    }
+    const lane = areas === null && coverage !== null ? () => coverageLane(coverage) : areaLane
+    const lanes = await Promise.allSettled(Array.from({ length: concurrency }, () => lane()))
+    for (const l of lanes) if (l.status === 'rejected') failures.push(l.reason)
+    if (isolated.length > 0 && results.length === 0) {
+      // Total outage: no worker finished, so there is no degraded result to score.
+      failures.push(...isolated)
+      stop('worker_failed')
+    } else if (isolated.length > 0) {
+      counter('worker.failed_isolated', isolated.length)
+      stop('worker_degraded')
+    }
+    for (const r of results) {
+      counter(`worker.stop.${r.stopReason}`)
+      counter('worker.tool_calls', r.toolCalls)
+      counter('worker.spills', r.spills)
+      counter('worker.checkpoint_resets', r.checkpointResets)
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+  return coverageStop
+}
+
 async function runCodingSwarmMinimal(
   rt: KovoScanRuntime,
   cfg: KovoEngineConfig,
@@ -231,7 +469,23 @@ async function runCodingSwarmMinimal(
       counter('floor.confirmed_duplicate')
     }
     board.postFact(FLOOR_WORKER_ID, FLOOR_AREA, floorSummaryFact(floor))
-    if (llm) await runAgenticSwarm(llm)
+    if (llm) {
+      coverageStop = await runMinimalSwarmLanes({
+        srt,
+        cfg,
+        llm,
+        coverage,
+        board,
+        ledger,
+        controller,
+        results,
+        failures,
+        counter,
+        stop,
+        withinBudget,
+        admitTurn,
+      })
+    }
     failures.push(...reconcileConfirmations(board, ledger, results, counter))
     if (failures.length > 0) {
       // The run-level message carries each failure's own reason: an aggregate count alone is blind evidence.
@@ -246,197 +500,6 @@ async function runCodingSwarmMinimal(
     stop('run_end')
     await rt.transcript?.flush()
     board.dispose()
-  }
-
-  /** Agentic increment on top of the floor: area-leased workers sharing the run ledger + board. */
-  async function runAgenticSwarm(llm: SwarmLlmPort): Promise<void> {
-    const contextWindow = resolveProfileContextWindow({
-      model: llm.model,
-      ...(llm.contextWindow !== undefined ? { contextWindow: llm.contextWindow } : {}),
-    })
-    const toolOutputMaxBytes = resolveToolOutputMaxBytes(contextWindow)
-    // Run-scoped scratch (spills + checkpoints), removed deterministically once every lane settled.
-    const root = await mkdtemp(join(tmpdir(), `${CODING_SWARM_MINIMAL_ID}-`))
-    try {
-      await runLanes(llm, root, contextWindow, toolOutputMaxBytes)
-    } finally {
-      await rm(root, { recursive: true, force: true })
-    }
-  }
-
-  async function runLanes(
-    llm: SwarmLlmPort,
-    root: string,
-    contextWindow: number,
-    toolOutputMaxBytes: number,
-  ): Promise<void> {
-    let active = 0
-    let spawned = 0
-    /** Workers retired by an isolatable upstream LLM outage (area-lane mode only). */
-    const isolated: unknown[] = []
-    let wake: () => void = () => {}
-    let woken = new Promise<void>(r => (wake = r))
-    const signalFinish = () => {
-      wake()
-      woken = new Promise<void>(r => (wake = r))
-    }
-    const nextWorkerId = (): string => `w${++spawned}`
-
-    const { concurrency } = resolveRunWorkerConcurrency({
-      budgetUsd: cfg.budgetUsd,
-      approvedHosts: (rt.allowedOrigins ?? [new URL(cfg.target).origin]).length,
-      mountedRepos: rt.repo ? 1 : 0,
-    })
-    counter('concurrency', concurrency)
-
-    const noteStop = (workerId: string, reason: MinimalWorkerStopReason): void => {
-      if (reason === 'coverage_converged' || reason === 'blocked_fixed_point') coverageStop = reason
-      // A refused turn is a run-level refusal: stop every lane (and every `$0`-parked sibling) with it.
-      else if (reason === 'budget') stop('worker_budget')
-      else if (reason === 'finished' && coverage !== null) {
-        // Fail closed: a worker that bypassed the barrier would leave parked siblings waiting on it forever.
-        failures.push(new Error(`${workerId}: stopped without yielding to rt.coverage`))
-        stop('coverage_yield_bypassed')
-      }
-    }
-
-    const runWorker = async (
-      workerId: string,
-      area: string,
-      assignment?: CoverageWorkItem,
-      release?: () => void,
-    ): Promise<void> => {
-      active += 1
-      try {
-        const result = await runMinimalCodingWorker({
-          rt: srt,
-          llm,
-          board,
-          ledger,
-          workerId,
-          area,
-          target: cfg.target,
-          sessionId: `${srt.runId ?? CODING_SWARM_MINIMAL_ID}:${workerId}`,
-          scratchDir: join(root, workerId),
-          signal: controller.signal,
-          admitTurn,
-          contextWindow,
-          toolOutputMaxBytes,
-          ...(coverage !== null ? { coverage } : {}),
-          ...(assignment !== undefined ? { assignment } : {}),
-        })
-        results.push(result)
-        noteStop(workerId, result.stopReason)
-      } catch (err) {
-        counter('worker.failed')
-        const outage = coverage === null ? upstreamOutageStatus(err) : null
-        if (outage !== null) {
-          // Retire this worker alone; settled after the lanes (a total outage still fails closed).
-          isolated.push(err)
-          counter(`worker.failed_isolated.http_${outage}`)
-          return
-        }
-        // Fail closed: a worker error stops the whole run and is rethrown below (never a partial scored result).
-        failures.push(err)
-        stop('worker_failed')
-      } finally {
-        release?.()
-        active -= 1
-        signalFinish()
-      }
-    }
-
-    /**
-     * One coverage lane = one worker session for the whole run. The first claim is synchronous so every lane is
-     * attached to the barrier before any sibling can yield (no early convergence); a lane with nothing claimable
-     * parks at `$0` before its worker exists, and spawns it only once the barrier hands it work.
-     */
-    /** Distinct route families the lanes' first claims landed on (diversity telemetry; run-scoped). */
-    const laneFamilies = new Set<string>()
-    const coverageLane = async (port: SwarmCoveragePort): Promise<void> => {
-      const workerId = nextWorkerId()
-      const claimed = port.claimNextObligation(workerId)
-      const first =
-        claimed !== null
-          ? ({ kind: 'work', work: claimed } as const)
-          : await awaitCoverageAssignment(port, workerId, controller.signal, counter)
-      if (first.kind === 'stop') {
-        if (first.reason !== 'aborted') noteStop(workerId, first.reason)
-        return
-      }
-      counter(`coverage.claimed.${first.work.kind}`)
-      if (first.work.kind === 'obligation') {
-        const family = extractRouteFamily(first.work.obligation.pathTemplate)
-        if (!laneFamilies.has(family)) counter('coverage.lane_route_families')
-        laneFamilies.add(family)
-      }
-      await runWorker(workerId, coverageWorkLabel(first.work), first.work)
-    }
-
-    /** Structural areas (no seeded coverage): one area-leased worker per area; board leads enqueue new areas. */
-    const areas =
-      coverage?.yieldDecision() === 'continue' ? null : await discoverAreas(srt, cfg.target)
-    const queue = [...(areas ?? [])]
-    const queued = new Set(queue)
-    let leadSeq = 0
-    const pullLeads = () => {
-      const delta = board.snapshotDelta(leadSeq)
-      leadSeq = delta.seq
-      for (const e of delta.entries) {
-        if (e.kind !== 'lead' || e.targetArea === undefined || queued.has(e.targetArea)) continue
-        queued.add(e.targetArea)
-        queue.push(e.targetArea)
-        counter('areas.from_lead')
-      }
-    }
-    const areaLane = async (): Promise<void> => {
-      for (;;) {
-        if (controller.signal.aborted) return
-        pullLeads()
-        const area = queue.shift()
-        if (area === undefined) {
-          if (active === 0) return
-          await woken
-          continue
-        }
-        const workerId = nextWorkerId()
-        if (!board.claimArea(workerId, area)) {
-          counter('lease.collision')
-          continue
-        }
-        await runWorker(workerId, area, undefined, () => board.releaseArea(workerId, area))
-      }
-    }
-
-    if (coverage !== null) {
-      const { pending, blocked } = coverage.frontier()
-      counter('coverage.obligations_seeded', pending.length + blocked.length)
-      if (areas !== null) counter('coverage.unseeded_area_fallback')
-    }
-    if (areas !== null) counter('areas.discovered', areas.length)
-    if (areas === null && coverage !== null && withinBudget()) {
-      // One tool-less model call ranks the open route families BEFORE any lane claims (claim priority after anti-pileup).
-      const triage = await applyLlmRouteTriage({ coverage, llm, counter })
-      if (triage !== null)
-        board.postFact(FLOOR_WORKER_ID, ROUTE_TRIAGE_AREA, describeRouteTriage(triage))
-    }
-    const lane = areas === null && coverage !== null ? () => coverageLane(coverage) : areaLane
-    const lanes = await Promise.allSettled(Array.from({ length: concurrency }, () => lane()))
-    for (const l of lanes) if (l.status === 'rejected') failures.push(l.reason)
-    if (isolated.length > 0 && results.length === 0) {
-      // Total outage: no worker finished, so there is no degraded result to score.
-      failures.push(...isolated)
-      stop('worker_failed')
-    } else if (isolated.length > 0) {
-      counter('worker.failed_isolated', isolated.length)
-      stop('worker_degraded')
-    }
-    for (const r of results) {
-      counter(`worker.stop.${r.stopReason}`)
-      counter('worker.tool_calls', r.toolCalls)
-      counter('worker.spills', r.spills)
-      counter('worker.checkpoint_resets', r.checkpointResets)
-    }
   }
 
   let confirmedCount = 0
