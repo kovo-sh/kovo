@@ -19,6 +19,7 @@
  */
 import type { ProofScriptGuardAnchor } from '../../core/ports/kovo-scan-runtime.ts'
 import { isNamedTenant } from '../inline/live-tenancy-baseline-helpers.ts'
+import { parseProveJsonPath } from './oracle-spec-registry.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { retagRecordedExchange } from './prove-wire-body.ts'
@@ -99,27 +100,17 @@ function indexOfRecorded(
   )
 }
 
-/** Unescaped segments of a JSON pointer (`/a/b~1c`) or a dotted path (`a.b`); empty segments fail closed. */
+/** Unescaped segments of a JSON pointer (`/a/b~1c`) or dotted path (`a.b`) via the one `parseProveJsonPath` grammar. */
 function pathSegmentsOfPointer(raw: unknown, where: string, usage: string): string[] {
-  if (typeof raw !== 'string' || raw.trim() !== raw || raw.length === 0) {
-    throw new ProveSandboxApiMisuseError(
-      `${where}: expected a non-empty JSON pointer or dotted path`,
-      usage,
-    )
+  if (typeof raw !== 'string') {
+    throw new ProveSandboxApiMisuseError(`${where}: expected a non-empty JSON pointer or dotted path`, usage)
   }
-  const segs = raw.startsWith('/')
-    ? raw
-        .slice(1)
-        .split('/')
-        .map(s => s.replace(/~1/g, '/').replace(/~0/g, '~'))
-    : raw.split('.')
-  if (segs.some(s => s.length === 0 || /\s/.test(s))) {
-    throw new ProveSandboxApiMisuseError(
-      `${where}: empty or whitespace path segment in "${raw}"`,
-      usage,
-    )
+  try {
+    return [...parseProveJsonPath(raw)]
+  } catch (err) {
+    if (err instanceof TypeError) throw new ProveSandboxApiMisuseError(`${where}: ${err.message} ("${raw}")`, usage)
+    throw err
   }
-  return segs
 }
 
 /**

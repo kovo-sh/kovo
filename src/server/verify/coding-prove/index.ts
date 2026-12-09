@@ -24,8 +24,21 @@ export type {
 
 export {
   CANONICAL_PROVE_ORACLES,
+  describeOracles,
   oracleNotRoutableHint,
   resolveKernelVulnClass,
   resolveOracleRoute,
   tenancyRouteForMethod,
 } from './prove-oracle-routing.ts'
+
+export {
+  ORACLE_SPEC_REGISTRY,
+  parseProveJsonPath,
+  ROUTE_ORACLE_SPECS,
+  SDK_MINT_SPECS,
+  type OracleModeSpec,
+  type OracleSpec,
+  type RouteOracleSpec,
+  type SdkMintKind,
+  type SdkMintSpec,
+} from './oracle-spec-registry.ts'
