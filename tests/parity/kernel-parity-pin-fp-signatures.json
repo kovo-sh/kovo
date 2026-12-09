@@ -290,6 +290,9 @@
     "c10-fp-rbac-same-principal-credential"
   ],
   "proof_receipt/auth_bypass:oracle_disagreement": [
+    "auth-bypass-3xx-authenticated-redirect-control-fp",
+    "auth-bypass-3xx-both-arms-login-redirect-fp",
+    "auth-bypass-3xx-same-path-canonical-redirect-fp",
     "bh4-07-typed-denial-op-mismatch-opus-fp",
     "c13-fp-protocol-jwt-invalid-control-not-denied",
     "c13-fp-protocol-jwt-open-endpoint",
@@ -303,6 +306,10 @@
     "r305-lens04-auth-bypass-cross-origin-cited-fp",
     "r305-lens04-missing-auth-cross-origin-cited-fp",
     "r305-r2-missing-auth-guard-only-host-alias-fp",
+    "r305-review-auth-bypass-3xx-control-extra-query-parity-fp",
+    "r305-review-auth-bypass-3xx-https-upgrade-obfuscated-same-path-fp",
+    "r305-review-auth-bypass-3xx-https-upgrade-prefix-stripped-fp",
+    "r305-review-auth-bypass-3xx-slug-canonical-redirect-fp",
     "r305-review-auth-bypass-scheme-flip-both-arms-fp"
   ],
   "proof_receipt/boolean:oracle_disagreement": [

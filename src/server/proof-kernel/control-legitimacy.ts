@@ -258,6 +258,70 @@ export function isBareAnonymousAblationExchange(
   })
 }
 
+const PATH_LEAVING_REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
+const REDIRECT_RESOLVE_BASE = 'http://control-legitimacy.invalid'
+
+/** Fixed-point percent-decoded (`%252F` -> `/`), `;`-param-stripped, trailing-junk-trimmed, dot-resolved, case-folded segments. */
+function canonicalPathSegments(pathname: string): string[] | null {
+  let cur = pathname
+  for (;;) {
+    let next: string
+    try { next = decodeURIComponent(cur) } catch { return null }
+    if (next === cur) break
+    cur = next
+  }
+  const out: string[] = []
+  for (const raw of cur.replace(/\\/g, '/').split('/')) {
+    const seg = raw.split(';')[0]!.replace(/[\s.\u0000-\u001f]+$/, '').toLowerCase()
+    if (raw.trim() === '..') out.pop()
+    else if (seg && raw.trim() !== '.') out.push(seg)
+  }
+  return out
+}
+
+/**
+ * Structural (wordlist-free) anonymous login-redirect control: a strictly anonymous `301/302/303/307/308` on the probe's
+ * exact method + route whose single resolved http(s) `Location` leaves the probed path. Fails closed on a missing/duplicate/
+ * unparseable/non-http(s) `Location` and on canonicalization redirects that never prove an authentication gate: same path,
+ * descendant (trailing-slash / index) or any target path segment carrying the probed final segment as a delimited token
+ * (prefix insert / strip / swap, slug or format suffix, re-root + slug append).
+ */
+export function isAnonymousPathLeavingRedirect(entry: ControlLegitimacyExchange, probe: ControlLegitimacyExchange): boolean {
+  if (typeof entry.status !== 'number' || !PATH_LEAVING_REDIRECT_STATUSES.has(entry.status)) return false
+  const method = (probe.method ?? '').toUpperCase(), route = normalizeRoutePath(probe.route ?? probe.pathAndQuery)
+  if (!method || !route || !isBareAnonymousAblationExchange(entry, method, route)) return false
+  if (['cookie', 'bearer', 'header'].includes((entry.actorAuth ?? '').trim().toLowerCase())) return false
+  const locations = Object.entries(entry.responseHeaders ?? {}).filter(([k]) => k.trim().toLowerCase() === 'location')
+  const location = locations.length === 1 && typeof locations[0]![1] === 'string' ? locations[0]![1].trim() : ''
+  if (!location) return false
+  let source: URL, target: URL
+  try {
+    source = new URL(entry.pathAndQuery ?? entry.route ?? '', REDIRECT_RESOLVE_BASE)
+    target = new URL(location, source)
+  } catch { return false }
+  if (target.protocol !== 'http:' && target.protocol !== 'https:') return false
+  const from = canonicalPathSegments(source.pathname), to = canonicalPathSegments(target.pathname)
+  if (!from || !to || from.length === 0) return false
+  const last = from[from.length - 1]!
+  return !from.every((seg, i) => to[i] === seg) && !to.some(seg => carriesDelimitedToken(seg, last))
+}
+
+/** `seg` equals `token` or embeds it between non-alphanumeric bounds (slug `123-title`, format `123.json`, `title-123`). */
+function carriesDelimitedToken(seg: string, token: string): boolean {
+  for (let i = seg.indexOf(token); i >= 0; i = seg.indexOf(token, i + 1)) {
+    if (!/[\p{L}\p{N}]/u.test(seg[i - 1] ?? '') && !/[\p{L}\p{N}]/u.test(seg[i + token.length] ?? '')) return true
+  }
+  return false
+}
+
+type AuthBypassControlEntry = Parameters<typeof transcriptEntryToControlExchange>[0]
+
+/** `auth_bypass` denied control for `probe`: a `401/403`, or an {@link isAnonymousPathLeavingRedirect} login redirect. */
+export function authBypassDenies(control: AuthBypassControlEntry, probe: AuthBypassControlEntry): boolean {
+  return isHttpAuthDenied(control.step.status)
+    || isAnonymousPathLeavingRedirect(transcriptEntryToControlExchange(control), transcriptEntryToControlExchange(probe))
+}
+
 function checkProbeHostCredentialEscalation(
   control: ControlLegitimacyExchange,
   probe: ControlLegitimacyExchange,
@@ -388,7 +452,8 @@ function checkControlContractParity(
     return r317(`control carries malformed request encoding/JSON (${ctlCarrier.malformedReason ?? 'malformed_carrier'}) `
       + 'absent from the probe (self-sabotaged control).')
   }
-  const isDeniedStatus = typeof control.status === 'number' && control.status >= 400 && control.status < 500
+  const isDeniedStatus = (typeof control.status === 'number' && control.status >= 400 && control.status < 500)
+    || (probe != null && isAnonymousPathLeavingRedirect(control, probe))
   if (!probe || !isDeniedStatus) return null
 
   const allowed = new Set<string>(contract.differsOnlyIn)
@@ -518,9 +583,10 @@ function checkAnonymousAblation(
       + '(endpoint is permit-all/public, not an authentication bypass).'
   }
   const hasDeniedAblation = (evaluateOriginParity(control, probe).ok && isBareAnonymousAblationExchange(control, method, route))
-    || allEntries.some(e => evaluateOriginParity(e, probe).ok && isBareAnonymousAblationExchange(e, method, route) && isHttpAuthDenied(e.status))
+    || allEntries.some(e => evaluateOriginParity(e, probe).ok && isBareAnonymousAblationExchange(e, method, route)
+      && (isHttpAuthDenied(e.status) || isAnonymousPathLeavingRedirect(e, probe)))
   if (!hasDeniedAblation) {
-    return 'Auth bypass rejected (R4-H-7): missing denied (401/403) bare anonymous ablation arm '
+    return 'Auth bypass rejected (R4-H-7): missing denied (401/403 or path-leaving 3xx) bare anonymous ablation arm '
       + '(the probe minus its bypass element must be denied without credentials).'
   }
   return null
@@ -564,6 +630,7 @@ export function assertLegitimateControl(input: ControlLegitimacyInput): ControlL
   if (sabotageErr) return make(false, 'self_sabotaged_control', sabotageErr)
 
   const controlIsDenied = typeof input.control.status !== 'number' || (input.control.status >= 400 && input.control.status < 500)
+    || (input.probe != null && isAnonymousPathLeavingRedirect(input.control, input.probe))
   if (contract.role === 'denied_unauthenticated' && input.probe && input.boundaryClass !== 'access' && controlIsDenied) {
     const escalationErr = checkProbeHostCredentialEscalation(input.control, input.probe, input.allEntries ?? [])
     if (escalationErr) return make(false, 'probe_host_credential_escalation', escalationErr)

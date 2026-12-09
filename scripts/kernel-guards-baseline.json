@@ -7,9 +7,9 @@
   },
   "totals": {
     "manifestFiles": 108,
-    "totalBytes": 2929055,
+    "totalBytes": 2932959,
     "overMaxFileBytes": 11,
-    "over160CharLines": 474,
+    "over160CharLines": 473,
     "is2xxCopies": 0,
     "deniedStatusCopies": 0
   },
@@ -365,7 +365,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/kernel/oracles/tenancy-canary.ts": {
-      "bytes": 35681,
+      "bytes": 35965,
       "longLines": 0,
       "maxLineLength": 159,
       "is2xxCopies": 0,
@@ -379,9 +379,9 @@
       "deniedStatusCopies": 0
     },
     "src/server/kernel/oracles/tenancy-created-id.ts": {
-      "bytes": 3779,
+      "bytes": 6734,
       "longLines": 0,
-      "maxLineLength": 132,
+      "maxLineLength": 145,
       "is2xxCopies": 0,
       "deniedStatusCopies": 0
     },
@@ -610,7 +610,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/proof-kernel/control-legitimacy.ts": {
-      "bytes": 35712,
+      "bytes": 39617,
       "longLines": 0,
       "maxLineLength": 157,
       "is2xxCopies": 0,
@@ -652,8 +652,8 @@
       "deniedStatusCopies": 0
     },
     "src/server/proof-receipt.ts": {
-      "bytes": 229383,
-      "longLines": 91,
+      "bytes": 229382,
+      "longLines": 90,
       "maxLineLength": 630,
       "is2xxCopies": 0,
       "deniedStatusCopies": 0
