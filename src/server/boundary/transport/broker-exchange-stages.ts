@@ -608,8 +608,11 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
       host: createCustodyHost({
         ...{ personaHandle, request: req, callerSignal: s.signal, now: () => this.now() },
         // A liveness probe rides the full broker pipeline (scope, pacing, audit); it never re-auths or nests a probe.
-        send: (probe, opts) =>
-          this.executePreparedHttp(null, probe, grant, s.signal ?? s.deadline, opts),
+        send: (probe, headers) =>
+          this.executePreparedHttp(null, probe, grant, s.signal ?? s.deadline, {
+            ...{ bypassConcurrency: true, reauthAttempted: true },
+            ...(headers ? { refreshedPersonaHeaders: headers } : {}),
+          }),
         registerSecret: (label, value) => this.registerSecret(runKey, label, value, storage),
         event: (kind, message, detail) =>
           storage?.event?.(runKey === 'default' ? null : runKey, kind, message, detail),

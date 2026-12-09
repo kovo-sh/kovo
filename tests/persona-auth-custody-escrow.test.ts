@@ -1,5 +1,5 @@
 /**
- * Council #46 S1 Rung-1 loopback: always-on persona auth custody over a real 127.0.0.1 app and the real broker pipeline.
+ * Rung-1 loopback: always-on persona auth custody over a real 127.0.0.1 app and the real broker pipeline.
  *
  * - The self-credential lifecycle shield denies an unopted shared-persona `POST /api/current-user/reset-token/` before
  *   any byte reaches the app.

@@ -78,10 +78,10 @@ class PersonaAuthHealthFeed {
 }
 export const personaAuthHealthFeed = new PersonaAuthHealthFeed()
 
-export type LivenessVerdict = 'alive' | 'dead' | 'inconclusive'
+export type LivenessProbeOutcome = 'alive' | 'dead' | 'inconclusive'
 
 /** Confirmed session death = the persona's known-2xx liveness template now answers 401 / 419 / 440. */
-export function livenessVerdict(status: number): LivenessVerdict {
+export function livenessProbeOutcome(status: number): LivenessProbeOutcome {
   if (status >= 200 && status < 300) return 'alive'
   return status === 401 || status === 419 || status === 440 ? 'dead' : 'inconclusive'
 }
@@ -230,7 +230,7 @@ export interface CustodyHost {
   probe(
     liveness: LivenessTemplate,
     headers: Record<string, string> | null,
-  ): Promise<LivenessVerdict>
+  ): Promise<LivenessProbeOutcome>
   registerSecret(label: string, value: string): void
   event(kind: string, message: string, detail: Record<string, unknown>): void
   reauthSignal(): AbortSignal
@@ -248,13 +248,10 @@ export const PERSONA_LIVENESS_PROBE_CLASS = 'session_liveness'
 export function createCustodyHost(io: {
   readonly personaHandle: string
   readonly request: Pick<BrokerHttpRequest, 'runId' | 'assignmentId' | 'scopeRevision'>
+  /** Send through the full broker pipeline without auto re-auth; `headers` = candidate persona headers (or `null`). */
   send(
     probe: BrokerHttpRequest,
-    opts: {
-      bypassConcurrency: true
-      reauthAttempted: true
-      refreshedPersonaHeaders?: Record<string, string>
-    },
+    headers: Record<string, string> | null,
   ): Promise<{ readonly status: number }>
   registerSecret(label: string, value: string): void
   event: CustodyHost['event']
@@ -276,12 +273,7 @@ export function createCustodyHost(io: {
         ...(request.scopeRevision !== undefined ? { scopeRevision: request.scopeRevision } : {}),
       }
       try {
-        const opts = { bypassConcurrency: true, reauthAttempted: true } as const
-        const sent = await io.send(
-          probe,
-          headers ? { ...opts, refreshedPersonaHeaders: headers } : opts,
-        )
-        return livenessVerdict(sent.status)
+        return livenessProbeOutcome((await io.send(probe, headers)).status)
       } catch (err) {
         io.event(
           'broker.persona_liveness_probe_failed',
@@ -491,9 +483,9 @@ export class PersonaAuthCustody {
     const pk = x.personaKey
     const liveness = this.liveness.get(pk)
     if (!liveness || this.degraded.has(pk)) return NOT_RECOVERED
-    let verdict: LivenessVerdict
+    let verdict: LivenessProbeOutcome
     if (liveness.template === x.template && x.method.toUpperCase() === 'GET')
-      verdict = livenessVerdict(x.status)
+      verdict = livenessProbeOutcome(x.status)
     else {
       const last = this.lastAliveProbeAt.get(pk)
       if (
