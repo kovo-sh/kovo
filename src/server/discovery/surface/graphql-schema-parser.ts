@@ -37,13 +37,44 @@ function parseSdlTypeString(raw: string): {
   return { typeName, isNonNull, isList, rawType: clean }
 }
 
+/**
+ * Single left-to-right lexer pass that blanks `#` comments, `"..."` strings (backslash escapes) and
+ * `"""..."""` block strings (`\"""` escape) — so a `#` inside a description/default value
+ * (`"Issue #12"`) never swallows the rest of its line, and a quote inside a comment never opens a
+ * string. An unterminated string/comment runs to end of input (block) or end of line (others).
+ */
+function stripSdlCommentsAndStrings(sdl: string): string {
+  let out = ''
+  let i = 0
+  while (i < sdl.length) {
+    const ch = sdl[i]
+    if (ch === '#') {
+      while (i < sdl.length && sdl[i] !== '\n' && sdl[i] !== '\r') i += 1
+      out += ' '
+    } else if (sdl.startsWith('"""', i)) {
+      i += 3
+      while (i < sdl.length && !sdl.startsWith('"""', i)) i += sdl.startsWith('\\"""', i) ? 4 : 1
+      i += 3
+      out += ' '
+    } else if (ch === '"') {
+      i += 1
+      while (i < sdl.length && sdl[i] !== '"' && sdl[i] !== '\n' && sdl[i] !== '\r') {
+        i += sdl[i] === '\\' ? 2 : 1
+      }
+      i += 1
+      out += ' '
+    } else {
+      out += ch
+      i += 1
+    }
+  }
+  return out
+}
+
 /** Deterministic GraphQL SDL parser (no external parser dependency; safe against malformed input). */
 export function parseGraphqlSdl(sdl: string): GraphqlParsedSchema {
   const types: Record<string, GraphqlFieldDef[]> = {}
-  const stripped = sdl
-    .replace(/#[^\r\n]*/g, ' ')
-    .replace(/"""[\s\S]*?"""/g, ' ')
-    .replace(/"(?:\\.|[^"\\])*"/g, ' ')
+  const stripped = stripSdlCommentsAndStrings(sdl)
 
   const typeRe = /\btype\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+implements\s+[^{]+)?\s*\{([^}]*)\}/g
   for (const m of stripped.matchAll(typeRe)) {
