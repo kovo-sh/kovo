@@ -3,7 +3,7 @@
  * tight-loop: autonomous closed-loop sync -> live canary -> diagnose -> (cassette-guided fix) -> re-canary driver.
  *
  *   node scripts/tight-loop.mjs [--target formbricks] [--host kovo-worker-1]
- *     [--engines coding-swarm-minimal,coding-swarm-high-coord,coding-swarm-accelerated]
+ *     [--engines coding-swarm-minimal,coding-swarm-coord-v2]
  *     [--timeout-sec 180] [--budget-usd 0.35] [--auto-fix] [--fast-diag] [--out <loop.json>] [--dry-run]
  *
  * Steps (each one a separate, injectable runner so the hermetic test drives the whole loop at $0):

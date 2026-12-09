@@ -224,7 +224,7 @@ describe('check-experiments invariant #5 (no_custom_plumbing)', () => {
     assert.equal(plumbingCase(`export const go = () => fetch('/x')\n`, 'engine.test.ts').ok, true)
   })
 
-  it('passes on the real src/server/experiments tree (lead-coordinator)', () => {
+  it('passes on the real src/server/experiments tree (coding-swarm-coord-v2)', () => {
     const srcDir = join(ROOT, 'src/server')
     const r = validateExperimentsDir({
       experimentsDir: join(srcDir, 'experiments'),
@@ -235,7 +235,7 @@ describe('check-experiments invariant #5 (no_custom_plumbing)', () => {
       r.errors.filter(e => e.kind === 'no_custom_plumbing'),
       [],
     )
-    assert.ok(r.inventory.some(row => row.id === 'lead-coordinator'))
+    assert.ok(r.inventory.some(row => row.id === 'coding-swarm-coord-v2'))
   })
 })
 
@@ -509,12 +509,12 @@ describe('experiment-smoke CLI', () => {
       encoding: 'utf8',
     })
 
-  it('--engine lead-coordinator --dry-run --json exits 0 with the smoke plan', () => {
-    const res = cli(['--engine', 'lead-coordinator', '--dry-run', '--json'])
+  it('--engine coding-swarm-coord-v2 --dry-run --json exits 0 with the smoke plan', () => {
+    const res = cli(['--engine', 'coding-swarm-coord-v2', '--dry-run', '--json'])
     assert.equal(res.status, 0, res.stderr)
     const plan = JSON.parse(res.stdout)
     assert.equal(plan.schema, 'kovo-experiment-smoke-plan/v1')
-    assert.equal(plan.engine, 'lead-coordinator')
+    assert.equal(plan.engine, 'coding-swarm-coord-v2')
     assert.equal(plan.engineKind, 'experiment')
     assert.deepEqual(
       plan.checks.map((c: { id: string }) => c.id),
@@ -545,7 +545,7 @@ describe('arena-race First-Contact Liveness preflight', () => {
     spawnSync(process.execPath, ['scripts/arena-race.ts', ...args], { cwd: ROOT, encoding: 'utf8' })
   const dryPlan = (extra: string[]) => {
     const res = arenaCli([
-      ...['--engines', 'default,lead-coordinator', '--apps', 'app1,app2', '--dry-run'],
+      ...['--engines', 'default,coding-swarm-coord-v2', '--apps', 'app1,app2', '--dry-run'],
       ...extra,
     ])
     assert.equal(res.status, 0, res.stderr)
@@ -560,7 +560,7 @@ describe('arena-race First-Contact Liveness preflight', () => {
     assert.deepEqual(plan.smokePreflight, {
       enabled: true,
       firstTarget: 'app1',
-      engines: ['lead-coordinator'],
+      engines: ['coding-swarm-coord-v2'],
     })
     assert.equal(plan.steps.length, 4)
   })

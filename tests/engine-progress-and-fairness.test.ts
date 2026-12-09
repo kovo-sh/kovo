@@ -1,11 +1,10 @@
 /**
- * Cross-engine turn fairness + worker progress guards:
+ * Turn fairness + worker progress guards:
  *   (a) the shared turn gate reserves turns synchronously before `complete()` (no `maxTurns` overshoot under
  *       concurrency) and `isRunRefusal` is the one run-refusal classifier;
- *   (b) `high-coord` and `accelerated` treat a seam `SwarmTurnRefusedError` as a graceful stop, never `worker_failed`;
- *   (c) the minimal worker appends a host-attested progress line (append-only history), emits the explore-before-prove
+ *   (b) the minimal worker appends a host-attested progress line (append-only history), emits the explore-before-prove
  *       counters, and survives a throwing sandbox as a structured tool error;
- *   (d) the seam bridge threads the run deadline into the engine config and commits pending transcript turns before
+ *   (c) the seam bridge threads the run deadline into the engine config and commits pending transcript turns before
  *       a (possibly hanging) sandbox shutdown.
  */
 import assert from 'node:assert/strict'
@@ -22,10 +21,6 @@ import {
   reserveTurn,
   SwarmTurnRefusedError,
 } from '../src/server/core/budgets/turn-gate.ts'
-import type {
-  KovoScanRuntime,
-  RuntimeSurfaceSnapshot,
-} from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { MinimalSwarmBoard } from '../src/server/engine/coding-swarm/board.ts'
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/index.ts'
 import {
@@ -37,12 +32,6 @@ import {
   type SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
-import '../src/server/experiments/coding-swarm-accelerated/index.ts'
-import {
-  callLlm,
-  type SwarmContext,
-} from '../src/server/experiments/coding-swarm-high-coord/escalation-swarm.ts'
-import { resolveExperimentEngine } from '../src/server/experiments/registry.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -251,99 +240,6 @@ describe('minimal worker progress + sandbox resilience', () => {
     assert.equal(counters.get('coding_swarm_minimal.tool.sandbox_error'), 1)
     assert.equal(counters.get('coding_swarm_minimal.explore_since_prove'), 1)
     assert.equal(counters.get('coding_swarm_minimal.turns_to_first_prove'), 3)
-  })
-})
-
-// ---- high-coord -------------------------------------------------------------------------------------------------
-
-function highCoordContext(complete: () => Promise<unknown>, maxTurns?: number) {
-  const c = counterMap()
-  const ctx = {
-    rt: {
-      llm: { complete },
-      telemetry: { recordCounter: c.bump, spendUsd: () => 0, elapsedSec: () => 1 },
-    },
-    budgetUsd: 5,
-    ...(maxTurns !== undefined ? { maxTurns } : {}),
-    turns: 0,
-    budgetExhausted: false,
-    recorded: new Map<string, number>(),
-  } as unknown as SwarmContext
-  return { ctx, counters: c.m }
-}
-
-describe('high-coord turn fairness', () => {
-  test('concurrent escalation workers reserve before complete() and never exceed maxTurns', async () => {
-    const { ctx } = highCoordContext(async () => {
-      await new Promise(r => setTimeout(r, 2))
-      return reply('ok')
-    }, 2)
-    const out = await Promise.all(
-      Array.from({ length: 5 }, (_, i) => callLlm(ctx, [], [], 'high', `s${i}`)),
-    )
-    assert.equal(out.filter(r => r !== null).length, 2)
-    assert.equal(ctx.turns, 2)
-  })
-
-  test('a seam SwarmTurnRefusedError is a graceful budget stop with the reservation released', async () => {
-    const { ctx, counters } = highCoordContext(async () => {
-      throw new SwarmTurnRefusedError('the run refused another LLM turn')
-    })
-    assert.equal(await callLlm(ctx, [], [], 'medium', 's0'), null)
-    assert.equal(ctx.budgetExhausted, true)
-    assert.equal(ctx.turns, 0, 'an unserved turn is not a used turn')
-    assert.equal(counters.get('coding_swarm_high_coord.stop.budget'), 1)
-  })
-})
-
-// ---- accelerated ------------------------------------------------------------------------------------------------
-
-const SNAPSHOT: RuntimeSurfaceSnapshot = {
-  templates: [
-    { method: 'GET', pathTemplate: '/api/a/:id', sources: ['captured'], personas2xx: [] },
-    { method: 'POST', pathTemplate: '/api/b', sources: ['captured'], personas2xx: [] },
-  ],
-  roleDenials: [],
-  testRoutes: [],
-  miningCoverage: null,
-  priorityHints: { focus: [], variantLeads: [] },
-}
-
-describe('accelerated turn refusal', () => {
-  test('a seam SwarmTurnRefusedError stops area workers gracefully (never worker_failed)', async () => {
-    const c = counterMap()
-    let refused = 0
-    const rt = {
-      allowedOrigins: [TARGET],
-      personas: [{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true }],
-      llm: {
-        model: 'mock',
-        async complete() {
-          refused += 1
-          throw new SwarmTurnRefusedError('the run refused another LLM turn')
-        },
-      },
-      broker: {
-        send: async () => ({ status: 404, headers: {}, body: '{}' }),
-        factLogCount: () => 0,
-      },
-      kernel: {
-        listOracles: () => ['bola'],
-        prove: async (input: { oracle: string }) => ({ confirmed: false, oracle: input.oracle }),
-      },
-      vault: { listTemplates: () => [], roleDenialCount: () => 0 },
-      browser: { navigate: async () => ({ status: 200 }) },
-      surface: { read: () => SNAPSHOT },
-      repo: null,
-      transcript: { recordTurn: () => {}, flush: async () => {} },
-      telemetry: { recordCounter: c.bump, spendUsd: () => 0, elapsedSec: () => 1 },
-    } as unknown as KovoScanRuntime
-    const engine = resolveExperimentEngine('coding-swarm-accelerated').engine
-    const res = await engine.run(rt, { target: TARGET, budgetUsd: 5 })
-    assert.ok(refused >= 1, 'workers reached the refusing port')
-    assert.equal(res.turnsUsed, 0)
-    assert.equal(c.m.get('coding_swarm_accelerated.stop.worker_failed'), undefined)
-    assert.ok((c.m.get('coding_swarm_accelerated.worker.stop.budget') ?? 0) >= 1)
   })
 })
 
