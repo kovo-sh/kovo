@@ -13,10 +13,15 @@
  * Usage:
  *   node scripts/audit-confirmation-consistency.ts --data-dir /tmp/heldout-.../data
  *   node scripts/audit-confirmation-consistency.ts /tmp/cell/data/app-seed1-grey-box
- * Exit code 1 when any confirmed finding is contradicted by its persisted evidence.
+ * Store discovery is an unbounded, cycle-safe walk (directories are keyed by `realpath`, so symlink loops terminate).
+ * It fails closed: an unreadable subtree, a missing root, a supplied root that yields 0 stores, or an unparseable
+ * persisted JSON field is an audit error, never a silently smaller (and therefore vacuously clean) audit.
+ *
+ * Exit code 1 when any confirmed finding is contradicted by its persisted evidence; exit code 2 on usage or audit
+ * errors (unreadable subtree / root without stores / unparseable rows).
  */
 import { DatabaseSync } from 'node:sqlite'
-import { existsSync, readdirSync, statSync } from 'node:fs'
+import { readdirSync, realpathSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 interface AuditRow {
@@ -33,29 +38,80 @@ interface AuditRow {
   conflictEvent: boolean
 }
 
-function dbsUnder(root: string): string[] {
+const STORE_FILE = 'kovo.sqlite'
+
+const errorMessage = (err: unknown): string =>
+  (err as NodeJS.ErrnoException)?.code ?? (err instanceof Error ? err.message : String(err))
+
+/** Every `kovo.sqlite` under `root` (cycle-safe, no depth cutoff); each unreadable path is reported in `errors`. */
+function dbsUnder(root: string, errors: string[]): string[] {
   const out: string[] = []
-  const visit = (dir: string, depth: number) => {
-    if (depth > 6) return
-    let entries: string[] = []
-    try { entries = readdirSync(dir) } catch { return }
-    for (const name of entries) {
+  const seen = new Set<string>()
+  const stack: string[] = []
+  try {
+    if (statSync(root).isFile()) {
+      if (root.endsWith(STORE_FILE)) return [root]
+      errors.push(`root is not a ${STORE_FILE} store: ${root}`)
+      return out
+    }
+    stack.push(root)
+  } catch (err) {
+    errors.push(`unreadable root ${root}: ${errorMessage(err)}`)
+    return out
+  }
+  while (stack.length > 0) {
+    const dir = stack.pop()!
+    let entries: string[]
+    try {
+      const real = realpathSync(dir)
+      if (seen.has(real)) continue
+      seen.add(real)
+      entries = readdirSync(dir)
+    } catch (err) {
+      errors.push(`unreadable subtree ${dir}: ${errorMessage(err)}`)
+      continue
+    }
+    for (const name of entries.sort()) {
       const path = join(dir, name)
-      let isDir = false
-      try { isDir = statSync(path).isDirectory() } catch { continue }
-      if (isDir) { if (name !== 'node_modules') visit(path, depth + 1) }
-      else if (name === 'kovo.sqlite') out.push(path)
+      let isDir: boolean
+      try {
+        isDir = statSync(path).isDirectory()
+      } catch (err) {
+        errors.push(`unreadable entry ${path}: ${errorMessage(err)}`)
+        continue
+      }
+      if (isDir) {
+        if (name !== 'node_modules') stack.push(path)
+      } else if (name === STORE_FILE) out.push(path)
     }
   }
-  if (!existsSync(root)) return out
-  try { if (statSync(root).isFile()) return root.endsWith('kovo.sqlite') ? [root] : [] } catch { return out }
-  visit(root, 0)
-  return out
+  if (out.length === 0) errors.push(`root yielded 0 ${STORE_FILE} stores: ${root}`)
+  return out.sort()
 }
 
-function auditDb(dbPath: string): AuditRow[] {
+function auditDb(dbPath: string, errors: string[]): AuditRow[] {
   const db = new DatabaseSync(dbPath, { readOnly: true })
   const rows: AuditRow[] = []
+  /** Parse one persisted JSON field; an unparseable field is an audit error (fail closed), never skipped silently. */
+  const parse = (text: unknown, where: string): Record<string, unknown> | null => {
+    try {
+      const parsed = JSON.parse(String(text)) as unknown
+      if (parsed !== null && typeof parsed === 'object') return parsed as Record<string, unknown>
+      errors.push(`${dbPath}: ${where} is not a JSON object`)
+    } catch (err) {
+      errors.push(`${dbPath}: unparseable ${where}: ${errorMessage(err)}`)
+    }
+    return null
+  }
+  const eventFindingIds = (kind: string): Set<string> => {
+    const ids = new Set<string>()
+    const events = db.prepare(`select id, detail from events where kind = ?`).all(kind) as Array<{ id: unknown; detail: string }>
+    for (const event of events) {
+      const detail = parse(event.detail, `${kind} event ${String(event.id)} detail`)
+      if (detail) ids.add(String(detail.findingId))
+    }
+    return ids
+  }
   try {
     const findings = db.prepare(
       `select id, check_id, finding_kind, verification_class, verification_tier, replay_spec_id, provenance, finding from findings`,
@@ -64,32 +120,21 @@ function auditDb(dbPath: string): AuditRow[] {
     for (const spec of db.prepare(`select id, last_verification_diff from replay_specs`).all() as Array<Record<string, unknown>>) {
       specs.set(String(spec.id), spec)
     }
-    const receiptFindings = new Set<string>()
-    for (const event of db.prepare(`select detail from events where kind = 'oob.receipt_confirmed'`).all() as Array<{ detail: string }>) {
-      try { receiptFindings.add(String(JSON.parse(event.detail).findingId)) } catch { /* ignore */ }
-    }
-    const conflictFindings = new Set<string>()
-    for (const event of db.prepare(`select detail from events where kind = 'finding.confirmation_conflict'`).all() as Array<{ detail: string }>) {
-      try { conflictFindings.add(String(JSON.parse(event.detail).findingId)) } catch { /* ignore */ }
-    }
-    const floorConfirmed = new Set<string>()
-    for (const event of db.prepare(`select detail from events where kind = 'deterministic_engine.confirmed'`).all() as Array<{ detail: string }>) {
-      try { floorConfirmed.add(String(JSON.parse(event.detail).findingId)) } catch { /* ignore */ }
-    }
+    const receiptFindings = eventFindingIds('oob.receipt_confirmed')
+    const conflictFindings = eventFindingIds('finding.confirmation_conflict')
+    const floorConfirmed = eventFindingIds('deterministic_engine.confirmed')
 
     for (const row of findings) {
       if (row.verification_class !== 'runtime_confirmed') continue
-      let finding: Record<string, unknown> = {}
-      try { finding = JSON.parse(String(row.finding)) } catch { /* ignore */ }
-      if (finding.status !== 'confirmed') continue
+      const finding = parse(row.finding, `finding ${String(row.id)}`)
+      if (finding === null || finding.status !== 'confirmed') continue
       const specId = row.replay_spec_id ? String(row.replay_spec_id) : null
       const spec = specId ? specs.get(specId) : undefined
       let verdict: string | null = null
       if (spec?.last_verification_diff) {
-        try {
-          const parsed = JSON.parse(String(spec.last_verification_diff)) as { verdict?: string }
-          verdict = parsed.verdict ?? null
-        } catch { /* ignore */ }
+        const parsed = parse(spec.last_verification_diff, `replay spec ${specId} last_verification_diff`)
+        if (parsed === null) continue
+        verdict = typeof parsed.verdict === 'string' ? parsed.verdict : null
       }
       const baseline = row.finding_kind === 'baseline_check' || row.verification_tier === 'baseline_confirmed'
       const receipt = receiptFindings.has(String(row.id))
@@ -127,12 +172,13 @@ if (roots.length === 0 || roots.some(root => !root)) {
   process.exit(2)
 }
 
-const dbs = roots.flatMap(root => dbsUnder(resolve(root)))
+const errors: string[] = []
+const dbs = roots.flatMap(root => dbsUnder(resolve(root), errors))
 let confirmed = 0
 let conflicts = 0
 const rows: AuditRow[] = []
 for (const dbPath of dbs) {
-  for (const row of auditDb(dbPath)) {
+  for (const row of auditDb(dbPath, errors)) {
     rows.push(row)
     confirmed += 1
     if (!row.ok) conflicts += 1
@@ -157,5 +203,6 @@ const byKind = rows.reduce<Record<string, number>>((acc, row) => {
   acc[row.evidenceKind] = (acc[row.evidenceKind] ?? 0) + 1
   return acc
 }, {})
-console.log(JSON.stringify({ dbs: dbs.length, confirmed, conflicts, evidenceKinds: byKind }))
-process.exit(conflicts === 0 ? 0 : 1)
+for (const error of errors) console.error(`audit-confirmation-consistency: ERROR ${error}`)
+console.log(JSON.stringify({ dbs: dbs.length, confirmed, conflicts, auditErrors: errors.length, evidenceKinds: byKind }))
+process.exit(errors.length > 0 ? 2 : conflicts === 0 ? 0 : 1)

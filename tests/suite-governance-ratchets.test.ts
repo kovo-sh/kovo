@@ -23,7 +23,6 @@ import { runCloneCheck } from '../scripts/check-clones.ts'
 import type { CloneCheckReport } from '../scripts/check-clones.ts'
 import {
   loadConfirmationKernelFiles,
-  FALLBACK_CONFIRMATION_KERNEL_FILES as PROVENANCE_FALLBACK_CONFIRMATION_KERNEL_FILES,
   resolveIdInPlans,
   runFixProvenanceCheck,
 } from '../scripts/check-fix-provenance.ts'
@@ -829,8 +828,6 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
 
 // Consolidated from tests/r3-10-size-clones.test.ts.
 describe('R3-10 function-growth, fix-provenance and AST-clone ratchets', () => {
-  const FALLBACK_CONFIRMATION_KERNEL_FILES = PROVENANCE_FALLBACK_CONFIRMATION_KERNEL_FILES
-
   // @fixes R3-10
   /**
    * R3-10 Stream A class-level guard suite:
@@ -1067,8 +1064,6 @@ describe('R3-10 function-growth, fix-provenance and AST-clone ratchets', () => {
   // ---------------------------------------------------------------------------
 
   test('R3-10 Step 2: check-fix-provenance enforces resolvable Fixes: on kernel & audit commits and supports kernel-manifest.json', t => {
-    assert.equal(FALLBACK_CONFIRMATION_KERNEL_FILES.length, 18)
-
     const repo = makeTempDir(t, 'kovo-r3-10-prov-')
     initTempGitRepo(repo)
     mkdirSync(join(repo, 'src', 'server'), { recursive: true })
@@ -1081,6 +1076,8 @@ describe('R3-10 function-growth, fix-provenance and AST-clone ratchets', () => {
     )
     writeFileSync(join(repo, 'src', 'server', 'oracle-invariants.ts'), 'export const v = 1\n')
     writeFileSync(join(repo, 'src', 'server', 'non-kernel.ts'), 'export const n = 1\n')
+    const manifest = (files: string[]) => `${JSON.stringify({ version: 1, files })}\n`
+    writeFileSync(join(repo, 'scripts', 'kernel-manifest.json'), manifest(['src/server/oracle-invariants.ts']))
     git(repo, ['add', '-A'])
     git(repo, ['commit', '-m', 'chore: initial commit'])
 
@@ -1122,13 +1119,10 @@ describe('R3-10 function-growth, fix-provenance and AST-clone ratchets', () => {
     const nonKernelPass = runFixProvenanceCheck({ rootDir: repo, baseRef: 'HEAD~1' })
     assert.equal(nonKernelPass.ok, true)
 
-    // 6. Custom scripts/kernel-manifest.json overrides fallback kernel set.
-    writeFileSync(
-      join(repo, 'scripts', 'kernel-manifest.json'),
-      JSON.stringify({ files: ['src/server/non-kernel.ts'] }),
-    )
+    // 6. The repo's own scripts/kernel-manifest.json is the authoritative kernel set.
+    writeFileSync(join(repo, 'scripts', 'kernel-manifest.json'), manifest(['src/server/non-kernel.ts']))
     const loaded = loadConfirmationKernelFiles(repo)
-    assert.equal(loaded.source, 'manifest')
+    assert.equal(loaded.origin, 'root')
     assert.equal(loaded.files.has('src/server/non-kernel.ts'), true)
     const manifestFail = runFixProvenanceCheck({ rootDir: repo, baseRef: 'HEAD~1' })
     assert.equal(manifestFail.ok, false, 'manifest-listed file must require Fixes: trailer')

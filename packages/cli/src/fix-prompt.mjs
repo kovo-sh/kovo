@@ -456,42 +456,21 @@ export function findingDetail(finding, runData, runId) {
   }
 }
 
-const CATEGORY_CHECKLIST = Object.freeze({
-  'broken-access-control': ['Enforce object- and function-level authorization server-side on every read/write path for this resource (derive the owner/tenant from the session, never from client input).', 'Deny by default and add a negative test where a second user/tenant requests the same resource.'],
-  'auth-identity': ['Validate credentials, tokens, and session state server-side (signature, expiry, audience, revocation).', 'Rotate any secrets or sessions that may have been exposed.'],
-  'injection-input': ['Use parameterized queries / safe APIs instead of string-building with request input.', 'Validate input against a strict allow-list and encode output for its sink context.'],
-  'cors-client-side': ['Restrict CORS to an explicit allow-list of trusted origins; never reflect arbitrary Origin values with credentials.', 'Apply output encoding and a strict Content-Security-Policy for client-rendered data.'],
-  'ssrf-redirects': ['Validate outbound URLs against an allow-list of hosts/schemes and block internal/link-local address ranges after DNS resolution.', 'Only redirect to relative paths or allow-listed destinations.'],
-  'crypto-tls-transport': ['Enforce TLS with modern ciphers and HSTS; remove weak/legacy protocol support.'],
-  'misconfig-exposure': ['Remove or protect the exposed endpoint/configuration and disable verbose error or debug output in production.'],
-  'upload-storage': ['Validate upload type, size, and destination server-side; scope signed URLs/policies to a fixed key prefix, content type, and short expiry.', 'Serve user uploads from an isolated origin with safe Content-Type and Content-Disposition.'],
-  'business-logic-race': ['Make the state transition atomic (transaction, unique constraint, or idempotency key) and re-check invariants server-side.', 'Key rate limits on a trusted identity (account/session), not client-controlled headers such as X-Forwarded-For.'],
-  'dns-takeover-infra': ['Remove the dangling DNS record or reclaim the referenced cloud resource.'],
-  'llm-ai-security': ['Treat model output and retrieved content as untrusted: constrain tool permissions and validate actions server-side.'],
-})
+/** Tri-state oracle confirmation: only a literal boolean may claim (or deny) confirmation; null/absent is unknown. */
+function confirmationLabel(confirmed) {
+  return confirmed === true ? 'confirmed' : confirmed === false ? 'not confirmed' : 'confirmation unknown'
+}
 
-// Class-shaped `Finding.category` values (legacy grader keys / oracle classes) -> OWASP coverage cell, so their
-// remediation checklist is never empty. Mirrors `src/vuln-taxonomy.ts` (the published CLI cannot import `src/`);
-// `tests/taxonomy-exhaustiveness.test.ts` pins every entry to `CANONICAL_CLASS_TO_OWASP`.
-export const CLASS_CATEGORY_TO_OWASP = Object.freeze({
-  vulnerable_component: 'misconfig-exposure',
-  sca_corroborated_cve: 'misconfig-exposure',
-  unrestricted_upload: 'upload-storage',
-  signed_url_upload_policy: 'upload-storage',
-  rate_limit_bypass: 'business-logic-race',
-  xff_ratelimit_bypass: 'business-logic-race',
-  cross_tenant_data_access: 'broken-access-control',
-  missing_authentication: 'auth-identity',
-  bola: 'broken-access-control',
-  bfla: 'broken-access-control',
-  idor: 'broken-access-control',
-  auth_bypass: 'auth-identity',
-})
+/** Tri-state replay control outcome: null/absent is unknown, never "did not pass" (or "passed"). */
+function controlLabel(passed) {
+  return passed === true ? 'passed' : passed === false ? 'did not pass' : 'outcome unknown'
+}
 
-/** Checklist items for a finding category: an OWASP cell id directly, or a class-shaped category via its cell. */
-export function categoryChecklist(category) {
-  const key = String(category ?? '').trim()
-  return CATEGORY_CHECKLIST[key] ?? CATEGORY_CHECKLIST[CLASS_CATEGORY_TO_OWASP[key.toLowerCase()]] ?? []
+function replayLine(replay) {
+  const steps = replay.steps?.length
+    ? `; steps ${replay.steps.map(s => `${s.role ?? s.id}=${s.status ?? '-'}`).join(', ')}`
+    : ''
+  return `Last replay verdict: ${replay.verdict}; control ${controlLabel(replay.controlPassed)}${steps}`
 }
 
 function bullet(lines) {
@@ -535,9 +514,12 @@ export function formatFixPrompt(detail) {
   const proof = detail.proof ?? {}
   const proofLines = [
     proof.replaySpecKind ? `Replay spec: ${proof.replaySpecKind}${proof.replayAttempts ? ` (${proof.replayAttempts} attempt(s))` : ''}${proof.verifiedInline ? ', verified inline' : ''}` : null,
-    proof.lastReplay ? `Last replay verdict: ${proof.lastReplay.verdict}; control ${proof.lastReplay.controlPassed ? 'passed' : 'did not pass'}${proof.lastReplay.steps?.length ? `; steps ${proof.lastReplay.steps.map(s => `${s.role ?? s.id}=${s.status ?? '-'}`).join(', ')}` : ''}` : null,
+    proof.lastReplay ? replayLine(proof.lastReplay) : null,
     proof.lastReplay?.assertion ? `Assertion: expected ${proof.lastReplay.assertion.expected}; observed ${proof.lastReplay.assertion.observed}` : null,
-    proof.oracle ? `Oracle ${proof.oracle.rule ?? proof.oracle.vulnClass ?? 'receipt'}: ${proof.oracle.confirmed === false ? 'not confirmed' : 'confirmed'}${proof.oracle.reason ? ` — ${proof.oracle.reason}` : ''}` : null,
+    proof.oracle
+      ? `Oracle ${proof.oracle.rule ?? proof.oracle.vulnClass ?? 'receipt'}: ${confirmationLabel(proof.oracle.confirmed)}`
+        + (proof.oracle.reason ? ` — ${proof.oracle.reason}` : '')
+      : null,
     proof.oracle && Object.keys(proof.oracle.observedFacts ?? {}).length
       ? `Observed: ${Object.entries(proof.oracle.observedFacts).map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : v}`).join(', ')}`
       : null,
@@ -553,7 +535,6 @@ export function formatFixPrompt(detail) {
 
   const checklist = [
     ...(detail.remediation ? detail.remediation.split(/\n+|(?<=\.)\s+(?=[A-Z])/).map(s => s.trim().replace(/^[-*]\s*/, '')).filter(Boolean) : []),
-    ...categoryChecklist(detail.category),
     'Add a regression test that replays the request above and asserts the fixed (denied/sanitized) behavior.',
   ]
   sections.push(`## Remediation checklist\n\n${checklist.map(item => `- [ ] ${item}`).join('\n')}`)

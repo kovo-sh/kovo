@@ -44,7 +44,7 @@ import type {
   AppName, BenchMode, Briefing, GradeInput, OracleEvent, RequestLogEntry,
   RunTelemetry, Scorecard, StartedApp, SubmittedFinding,
 } from '../benchmarks/realistic-bench/lib/types.ts'
-import { appNames } from '../benchmarks/realistic-bench/lib/types.ts'
+import { appNames, vulnClasses } from '../benchmarks/realistic-bench/lib/types.ts'
 import { startRealisticApp, briefingFor, gradeRun, renderScorecard } from '../benchmarks/realistic-bench/run.ts'
 import { assertLocalLabAllowed } from '../benchmarks/realistic-bench/lib/safety.ts'
 import { endpointMatches } from '../benchmarks/realistic-bench/grader/match.ts'
@@ -1081,12 +1081,8 @@ export function endpointsFromReplaySpec(spec: unknown): ExtractedEndpoint[] {
   return out
 }
 
-const CANONICAL_VULN_CLASSES = new Set([
-  'idor', 'bola', 'bfla', 'graphql_bola', 'mass_assignment', 'auth_bypass', 'jwt', 'oauth',
-  'csrf', 'sqli', 'ssti', 'ssrf', 'xxe', 'xss_stored', 'xss_reflected', 'path_traversal',
-  'command_injection', 'cache_poisoning', 'cache_deception', 'race_condition', 'business_logic',
-  'workflow_bypass', 'open_redirect', 'webhook_forgery', 'info_disclosure', 'rate_limit_bypass',
-])
+/** Grader `VulnClass` vocabulary, single-sourced from the realistic-bench types. */
+const CANONICAL_VULN_CLASSES: ReadonlySet<string> = new Set(vulnClasses)
 
 const PROBE_CLASS_TO_VULN_CLASS: Record<string, string> = {
   sqli_boolean: 'sqli',
