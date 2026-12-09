@@ -1,5 +1,5 @@
 /**
- * Advisory Surface Map + first-principles autonomous verification prompt for `coding-swarm-minimal`
+ * Advisory Surface Map + first-principles autonomous verification prompt for the production coding swarm
  * (`FIRST-PRINCIPLES-EXPLORE: a`).
  *
  * Uncages workers from single-obligation lock-in while preserving every hard guardrail:

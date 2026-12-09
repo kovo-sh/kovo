@@ -18,10 +18,7 @@
 import { describeOracles } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { personaPromptLabel } from './advisory-surface-map.ts'
 import { assertNever, type TargetMode } from './seam-contracts.ts'
-import {
-  codingSwarmProofApiPreamble,
-  renderNewestWithinBytes,
-} from './swarm-floor.ts'
+import { codingSwarmProofApiPreamble, renderNewestWithinBytes } from './swarm-floor.ts'
 import type { SwarmFloorPersona } from './swarm-floor.ts'
 import {
   COORDINATOR_TELEMETRY_DOCS,

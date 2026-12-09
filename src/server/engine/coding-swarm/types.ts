@@ -2,14 +2,14 @@
  * Coding-swarm role cost attribution (C43 W0): every LLM turn an engine serves is metered onto exactly one role, so
  * coordinator overhead is always measured explicitly (never inferred from totals):
  *   - `coordinator`: turns whose `conversation.id` is a declared coordinator conversation
- *     (`SWARM_COORDINATOR_CONVERSATION_ID`, the id the coord-v2 coordinator loop extends);
+ *     (`SWARM_COORDINATOR_CONVERSATION_ID` and its `.h<n>` handoff generations, `coordinator-engine.ts`);
  *   - `worker`: every other turn that extends a conversation (worker sessions, checkpoint-reset `<id>.r<n>` included);
  *   - `untagged`: one-shot calls that extend no conversation (e.g. tool-less route triage).
  * The meter is a pure observing decorator over the engine-facing LLM port: requests and responses pass through
  * unchanged (KV prefix untouched), and a run with no LLM port reports the explicit all-zero breakdown.
  */
 
-/** Conversation id of the swarm coordinator's append-only session (coord-v2 `COORDINATOR_ID`). */
+/** Conversation id of the swarm Coordinator's append-only session (`coordinator-engine.ts`). */
 export const SWARM_COORDINATOR_CONVERSATION_ID = 'coordinator'
 
 /**

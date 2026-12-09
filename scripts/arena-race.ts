@@ -157,7 +157,7 @@ export interface ArenaOptions {
 }
 
 export interface ArenaStep {
-  /** The `--engines` selector verbatim (`solo`, `coord-v2`, a full id): the `--out` join key callers look up. */
+  /** The `--engines` selector verbatim (`solo`, `coordinator`, a full id): the `--out` join key callers look up. */
   engineId: string
   target: string
   role: 'app' | 'twin'

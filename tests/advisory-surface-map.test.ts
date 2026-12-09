@@ -4,38 +4,19 @@ import {
   HostCompletionGate,
   HostCoverageLedger,
 } from '../src/server/core/coverage/host-coverage-ledger.ts'
-import { ROUTE_TRIAGE_SYSTEM_PROMPT } from '../src/server/core/coverage/llm-route-triage.ts'
 import {
-  assignStartingFocusFamilies,
   buildAdvisorySurfaceMap,
   buildMinimalSwarmSystemPrompt,
-  httpAreaOf,
   renderAdvisorySurfaceMap,
   selectBackstopUntouchedFamilies,
-  takeAreaFocusFamily,
 } from '../src/server/engine/coding-swarm/advisory-surface-map.ts'
 import { MinimalSwarmBoard } from '../src/server/engine/coding-swarm/board.ts'
 import {
   yieldToCoverage,
   type SwarmCoveragePort,
 } from '../src/server/engine/coding-swarm/coverage-yield.ts'
-import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
-import type {
-  MinimalSwarmRuntime,
-  SwarmLlmPort,
-  SwarmLlmRequest,
-  SwarmLlmResponse,
-} from '../src/server/engine/coding-swarm/worker-loop.ts'
 
 const TARGET = 'http://app.test'
-
-const done = (text: string): SwarmLlmResponse => ({
-  text,
-  toolCalls: [],
-  finishReason: 'stop',
-  usage: { inputTokens: 10, cachedInputTokens: 0, outputTokens: 5, costUsd: 0 },
-  model: 'mock',
-})
 
 function seededCoverage(
   routes: readonly { method: string; pathTemplate: string; sourceFile?: string }[],
@@ -78,7 +59,7 @@ function seededCoverage(
 }
 
 describe('Advisory Surface Map', () => {
-  it('renders LLM-ranked route & RPC families in priority order, marks peer board status, and assigns distinct starting focuses', () => {
+  it('renders LLM-ranked route & RPC families in priority order, marks peer board status, and honours the suggested focus', () => {
     const cov = seededCoverage([
       { method: 'GET', pathTemplate: '/api/v1/health' },
       { method: 'POST', pathTemplate: '/api/v1/billing/[orgId]' },
@@ -150,11 +131,6 @@ describe('Advisory Surface Map', () => {
       assert.ok(rendered.text.includes('confirmed=1 (w3)'))
       assert.ok(rendered.text.includes('siblings=1 (w2)'))
       assert.ok(!rendered.text.includes('app.js'))
-
-      // Distinct starting focuses prefer untouched families in ranked order across concurrent workers.
-      const focuses = assignStartingFocusFamilies(map.families, 3)
-      assert.deepEqual(focuses, ['/api/v1/billing', '/graphql', '/api/v1/health'])
-      assert.equal(new Set(focuses).size, 3)
 
       // Physical byte ceiling bounds output without arbitrary item-count caps.
       const bounded = renderAdvisorySurfaceMap(map, {
@@ -282,109 +258,22 @@ describe('Advisory Surface Map', () => {
       cov.dispose()
     }
   })
-
-  it('gives concurrent minimal workers distinct starting focuses plus full Advisory Surface Maps end-to-end', async () => {
-    const cov = seededCoverage([
-      { method: 'POST', pathTemplate: '/api/v1/alpha' },
-      { method: 'POST', pathTemplate: '/api/v1/bravo' },
-      { method: 'POST', pathTemplate: '/api/v1/charlie' },
-      { method: 'POST', pathTemplate: '/api/v1/delta' },
-    ])
-    const openings = new Map<string, string>()
-    const systems = new Set<string>()
-    const llm: SwarmLlmPort = {
-      model: 'mock',
-      calls: () => openings.size,
-      spendUsd: () => 0,
-      async complete(req: SwarmLlmRequest) {
-        const sys = req.messages.find(m => m.role === 'system')?.content ?? ''
-        if (sys === ROUTE_TRIAGE_SYSTEM_PROMPT) {
-          return done('{"rankedFamilies": ["/api/v1/delta", "/api/v1/charlie", "/api/v1/bravo"]}')
-        }
-        systems.add(sys)
-        const user = req.messages.find(m => m.role === 'user')?.content ?? ''
-        const wid = /Worker id: (\S+)/.exec(user)?.[1] ?? '?'
-        if (!openings.has(wid)) openings.set(wid, user)
-        return done('done')
-      },
-    }
-    const rt: MinimalSwarmRuntime = {
-      allowedOrigins: [TARGET],
-      llm,
-      coverage: cov.port,
-      personas: [{ id: 'alice', authenticated: true }],
-      broker: {
-        send: async () => ({ status: 200, headers: {}, body: '{}' }),
-        factLogCount: () => 0,
-      },
-      kernel: {
-        prove: async i => ({ confirmed: false, oracle: i.oracle, reasonCode: 'insufficient' }),
-        listOracles: () => ['bola'],
-      },
-      vault: { listTemplates: () => [], roleDenialCount: () => 0 },
-      browser: { navigate: async () => ({ status: 200 }) },
-      repo: { rootDir: '/repo', readSlice: async () => '', listFiles: async () => ['src/app.ts'] },
-      telemetry: { recordCounter: () => {}, spendUsd: () => 0, elapsedSec: () => 1 },
-      surface: { read: () => null },
-    }
-    const saved = process.env.KOVO_WORKER_CONCURRENCY
-    process.env.KOVO_WORKER_CONCURRENCY = '2'
-    try {
-      await codingSwarmEngine.run(rt, { target: TARGET, budgetUsd: 1, maxTurns: 20 })
-      assert.equal(systems.size, 1, 'shared KV-cache system prompt across concurrent workers')
-      assert.equal(openings.size, 2)
-      const focusLines = [...openings.values()].map(o => {
-        assert.ok(o.includes('## Advisory Surface Map'))
-        assert.ok(o.includes('### (a) Suggested starting focus for this worker:'))
-        const m = /### \(a\) Suggested starting focus for this worker:\n- \[rank #\d+\] (\S+)/.exec(
-          o,
-        )
-        return m?.[1] ?? ''
-      })
-      assert.deepEqual(focusLines.sort(), ['/api/v1/charlie', '/api/v1/delta'])
-    } finally {
-      if (saved === undefined) delete process.env.KOVO_WORKER_CONCURRENCY
-      else process.env.KOVO_WORKER_CONCURRENCY = saved
-      cov.dispose()
-    }
-  })
 })
 
-describe('HTTP area focus (seam R1: opId-aware area -> advisory focus)', () => {
-  it('a lone Server Action with a separate opId gets its own area and a focus the advisory map lists', () => {
-    const wireTemplates = [{ method: 'POST', pathTemplate: '/page', opId: 'next-action:00ab' }]
-    const area = httpAreaOf(wireTemplates[0]!)
-    assert.equal(area, 'http:/page#next-action', 'the action is not reduced to the bare page area')
-    const families = buildAdvisorySurfaceMap({ wireTemplates }).families
-    const queue = assignStartingFocusFamilies(families, families.length).filter(
-      (f): f is string => f !== null,
-    )
-    const focus = takeAreaFocusFamily(queue, area)
-    assert.equal(focus, '/page#next-action')
-    const map = buildAdvisorySurfaceMap({ wireTemplates, suggestedFocusFamily: focus! })
-    assert.equal(map.suggestedFocus?.family, '/page#next-action', 'focus resolves, never null')
-    assert.deepEqual(map.suggestedFocus?.opIds, ['next-action:00ab'])
-  })
-
-  it('an HTTP area focuses inside its own namespace; non-HTTP areas take the queue head', () => {
+describe('Server Action focus (opId-aware family -> advisory focus)', () => {
+  it('a lone Server Action with a separate opId gets its own family and a focus the advisory map resolves', () => {
     const wireTemplates = [
       { method: 'GET', pathTemplate: '/page' },
       { method: 'POST', pathTemplate: '/page', opId: 'next-action:00ab' },
       { method: 'GET', pathTemplate: '/{tenant}/orders/{id}' },
     ]
-    assert.deepEqual([...new Set(wireTemplates.map(httpAreaOf))].sort(), [
-      'http:/orders',
-      'http:/page',
-      'http:/page#next-action',
-    ])
-    const families = buildAdvisorySurfaceMap({ wireTemplates }).families
-    const queue = assignStartingFocusFamilies(families, families.length).filter(
-      (f): f is string => f !== null,
-    )
-    assert.equal(takeAreaFocusFamily(queue, 'http:/page'), '/page')
-    assert.equal(takeAreaFocusFamily(queue, 'http:/page#next-action'), '/page#next-action')
-    assert.equal(takeAreaFocusFamily(queue, 'http:/page'), undefined, 'namespace exhausted')
-    assert.equal(takeAreaFocusFamily(queue, 'repo:src'), '/orders')
-    assert.deepEqual(queue, [])
+    const families = buildAdvisorySurfaceMap({ wireTemplates }).families.map(f => f.family)
+    assert.deepEqual([...families].sort(), ['/orders', '/page', '/page#next-action'])
+    const map = buildAdvisorySurfaceMap({
+      wireTemplates,
+      suggestedFocusFamily: '/page#next-action',
+    })
+    assert.equal(map.suggestedFocus?.family, '/page#next-action', 'focus resolves, never null')
+    assert.deepEqual(map.suggestedFocus?.opIds, ['next-action:00ab'])
   })
 })

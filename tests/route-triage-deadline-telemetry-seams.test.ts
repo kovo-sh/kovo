@@ -1,7 +1,7 @@
 /**
  * R12 hop-3 hollow-seam guards (Rung-1, <5s):
- *   (a) the hosted coverage port (`createRuntimeCoverageBinding`) is a family-rank sink, so the engine's one-call LLM
- *       route triage installs its ranking and the claim order follows it (never `route_triage.skipped.no_rank_sink`);
+ *   (a) the hosted coverage port (`createRuntimeCoverageBinding`) is a family-rank sink, so a one-call LLM route
+ *       triage (`rankRouteFamiliesWithLlm`) can install its ranking and the claim order follows it;
  *   (b) an armed arena cell hands the engine its real abort signal and absolute deadline (`engineStop`), so adaptive
  *       lane ramping and `[host progress]` see the cell's wall clock instead of `/none`;
  *   (c) executed workspace shell commands (source reads) count toward `explores_since_prove` in the append-only
@@ -17,7 +17,10 @@ import { after, describe, test } from 'node:test'
 import { createArenaRaceStop } from '../scripts/lib/arena-graceful-stop.ts'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import {
-  applyLlmRouteTriage,
+  acceptsFamilyRanks,
+  buildCompactRouteCatalog,
+  createRouteTriageCallerFromSwarmLlm,
+  rankRouteFamiliesWithLlm,
   ROUTE_TRIAGE_SYSTEM_PROMPT,
 } from '../src/server/core/coverage/llm-route-triage.ts'
 import { extractRouteFamily } from '../src/server/core/coverage/obligation-priority.ts'
@@ -117,24 +120,22 @@ describe('hosted coverage port accepts the LLM route triage ranking', () => {
     )
 
     const binding = seededBinding()
-    assert.equal(typeof binding.port.setFamilyPriorityRanks, 'function')
+    assert.equal(acceptsFamilyRanks(binding.port), true, 'the hosted port is a family-rank sink')
     const prompts: string[] = []
-    const counters = new Map<string, number>()
-    const triage = await applyLlmRouteTriage({
-      coverage: binding.port,
-      llm: {
+    const { pending, blocked } = binding.port.frontier()
+    const triage = await rankRouteFamiliesWithLlm({
+      catalog: buildCompactRouteCatalog([...pending, ...blocked]),
+      callLlm: createRouteTriageCallerFromSwarmLlm({
         async complete(req) {
           const system = req.messages.find(m => m.role === 'system')?.content ?? ''
           prompts.push(system)
           return { text: JSON.stringify({ rankedFamilies: [MANAGEMENT] }) }
         },
-      },
-      counter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
+      }),
     })
     assert.deepEqual(prompts, [ROUTE_TRIAGE_SYSTEM_PROMPT], 'exactly one triage call')
-    assert.equal(triage?.ok, true)
-    assert.equal(counters.get('route_triage.skipped.no_rank_sink'), undefined)
-    assert.equal(counters.get('route_triage.applied'), 1)
+    assert.equal(triage.ok, true)
+    binding.port.setFamilyPriorityRanks(triage.familyPriorityRanks)
     assert.equal(claimedFamily(binding, 'w1'), MANAGEMENT)
   })
 })
@@ -149,7 +150,10 @@ describe('arena cell threads its stop into the engine config', () => {
     t.after(() => race.dispose())
     race.parseArgs(['--timeout-sec', '180'])
     const before = Date.now()
-    const cell = race.cell(rt, { target: 'http://127.0.0.1:1', engineId: 'minimal' })
+    const cell = race.cell(rt, {
+      target: 'http://127.0.0.1:1',
+      engineId: 'coding-swarm-coordinator',
+    })
     t.after(() => cell.dispose())
     const { deadlineMs, signal } = cell.engineStop
     assert.ok(deadlineMs !== undefined && Number.isFinite(deadlineMs))
@@ -163,7 +167,10 @@ describe('arena cell threads its stop into the engine config', () => {
     t.after(() => rt.dispose())
     const race = createArenaRaceStop(proc)
     t.after(() => race.dispose())
-    const cell = race.cell(rt, { target: 'http://127.0.0.1:1', engineId: 'minimal' })
+    const cell = race.cell(rt, {
+      target: 'http://127.0.0.1:1',
+      engineId: 'coding-swarm-coordinator',
+    })
     t.after(() => cell.dispose())
     assert.equal('deadlineMs' in cell.engineStop, false)
     proc.emit('SIGTERM')

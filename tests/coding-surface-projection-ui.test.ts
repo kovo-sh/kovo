@@ -329,10 +329,10 @@ describe('experiment-smoke surface flags', () => {
       encoding: 'utf8',
     })
 
-  it('--engine coding-swarm-coord-v2 --surface-mode accelerated --dry-run --json exits 0 with the surface plan', () => {
+  it('--engine coding-swarm-coordinator --surface-mode accelerated --dry-run --json exits 0 with the surface plan', () => {
     const res = smoke([
       '--engine',
-      'coding-swarm-coord-v2',
+      'coding-swarm-coordinator',
       '--surface-mode',
       'accelerated',
       '--dry-run',
@@ -360,7 +360,7 @@ describe('experiment-smoke surface flags', () => {
     const res = smoke([
       ...[
         '--engine',
-        'coding-swarm-coord-v2',
+        'coding-swarm-coordinator',
         '--target',
         'http://127.0.0.1:9',
         '--surface-mode',
@@ -391,7 +391,13 @@ describe('experiment-smoke surface flags', () => {
   })
 
   it('rejects an unknown --surface-mode as a usage error', () => {
-    const res = smoke(['--engine', 'coding-swarm-coord-v2', '--surface-mode', 'turbo', '--dry-run'])
+    const res = smoke([
+      '--engine',
+      'coding-swarm-coordinator',
+      '--surface-mode',
+      'turbo',
+      '--dry-run',
+    ])
     assert.equal(res.status, 2)
     assert.match(res.stderr, /--surface-mode must be one of minimal, accelerated/)
   })

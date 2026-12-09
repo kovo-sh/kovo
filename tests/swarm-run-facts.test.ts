@@ -22,6 +22,7 @@ import type {
   MinimalSwarmRuntime,
   SwarmLlmPort,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { withEnv } from './helpers/with-env.ts'
 
 function telemetry(spendUsd = 0.25, elapsedSec = 12.5) {
   const counters: Record<string, number> = {}
@@ -215,7 +216,7 @@ describe('production coding swarm emits the passive host summary', () => {
     await codingSwarmEngine.run(rt, { target: 'http://127.0.0.1:9', budgetUsd: 1 })
     assert.equal(counters[HOST_SUMMARY_EMITTED_COUNTER], 1)
     assert.equal(counters['host_summary.workers_spawned'], 0)
-    assert.equal(counters['host_summary.stop_reason.run_end'], 1)
+    assert.equal(counters['host_summary.stop_reason.floor_complete'], 1)
   })
 
   test('agentic mode: every spawned worker lifecycle reaches the summary', async () => {
@@ -232,7 +233,10 @@ describe('production coding swarm emits the passive host summary', () => {
       }),
     }
     const { rt, counters } = engineRuntime(llm)
-    await codingSwarmEngine.run(rt, { target: 'http://127.0.0.1:9', budgetUsd: 1 })
+    // One operator-pinned slot: the Solo-Lead worker settles on its text-only reply (no Coordinator finish loop).
+    await withEnv({ KOVO_WORKER_CONCURRENCY: '1' }, () =>
+      codingSwarmEngine.run(rt, { target: 'http://127.0.0.1:9', budgetUsd: 1 }),
+    )
     assert.equal(counters[HOST_SUMMARY_EMITTED_COUNTER], 1)
     assert.ok((counters['host_summary.workers_spawned'] ?? 0) >= 1)
     assert.equal(counters[HOST_SUMMARY_INVALID_COUNTER], undefined)

@@ -1,5 +1,5 @@
 /**
- * Experiment `coding-swarm-minimal` — prefix-stable facts & leads board with disjoint area leases.
+ * Production coding swarm — prefix-stable facts & leads board with disjoint area leases.
  *
  * The board is an append-only, sequence-numbered log: an entry is never rewritten or reordered once posted, so a
  * worker that has seen everything up to `seq` only ever needs `snapshotDelta(seq)` — a compact increment it can

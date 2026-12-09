@@ -1,6 +1,6 @@
 /**
  * Real-process arena harness E2E: spawns the ACTUAL `node scripts/arena-race.ts` binary (no stub engine, no
- * `--dry-run`) with the production `coding-swarm-minimal` engine bound to the real host runtime (broker, kernel,
+ * `--dry-run`) with the production `coding-swarm-coordinator` engine bound to the real host runtime (broker, kernel,
  * coverage ledger, white-box repo shell) against loopback multi-tenant targets and a temp `repoRoot`:
  *
  *   1. a full cell runs the engine through real kernel prove calls and flushes a complete `--out` JSON;
@@ -40,7 +40,7 @@ import {
 const ROOT = resolve(import.meta.dirname, '..')
 const ARENA = join(ROOT, 'scripts', 'arena-race.ts')
 const BABYSITTER = join(ROOT, 'scripts', 'run-babysitter.mjs')
-const ENGINE = 'coding-swarm-minimal'
+const ENGINE = 'coding-swarm-coordinator'
 const APP = 'e2e-app'
 const CELL_ID = `${ENGINE}@${APP}`
 
@@ -270,7 +270,7 @@ describe('arena-race real-process harness E2E', { concurrency: true }, () => {
     fx = await createFixture()
   })
 
-  it('runs the real coding-swarm-minimal cell through kernel prove calls and flushes a complete cell.json', async () => {
+  it('runs the real coding-swarm-coordinator cell through kernel prove calls and flushes a complete cell.json', async () => {
     const out = join(tempDir('kovo-arena-e2e-out-'), 'cell.json')
     const run = await launch(arenaArgv(fx.fastUrl, out))
     assert.equal(run.signal, null)

@@ -1,5 +1,5 @@
 /**
- * Shared floor + proof-API primitives of the production coding swarm (`minimal-engine.ts`), also imported directly by
+ * Shared floor + proof-API primitives of the production coding swarm (`coordinator-engine.ts`), also imported directly by
  * the quarantined challengers so every swarm engine routes through ONE
  * implementation instead of per-engine copies. Never imports `src/server/experiments/**` (1-way fence).
  *

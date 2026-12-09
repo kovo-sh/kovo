@@ -1,8 +1,9 @@
 /**
  * Provider failure isolation on the production seam path (`createV9TurnDriver` -> `createSeamLlmPort` ->
- * `coding-swarm-minimal`), over real loopback HTTP providers (< 5s, no Docker / live LLM):
+ * `coding-swarm-coordinator`), over real loopback HTTP providers (< 5s, no Docker / live LLM):
  *   - a pool-exhausted 429 -> 529 surfaces as a typed `ProviderFailureError` (status of the last hop), never an untyped
  *     `Error`, so per-worker outage isolation fires (`llm.failure.isolated`) instead of failing every lane on prose;
+ *   - a Coordinator over three workers retires only the one whose provider is exhausted; a 400 still fails closed;
  *   - streamed provider error frames classify from their structured `error.code` / `error.type`;
  *   - upstream run cancellation (`cfg.signal`, the seam's run signal) aborts every lane, pre-aborted or mid-run;
  *   - the unused per-run `RetryGovernor` is gone from `retry-backoff.ts`.
@@ -47,6 +48,10 @@ after(() => {
 })
 
 const TARGET = 'http://app.test'
+
+/** Run with `slots` operator-pinned worker slots (1 = one Solo-Lead worker that settles on a text-only reply). */
+const withSlots = <T>(slots: number, run: () => Promise<T>): Promise<T> =>
+  withEnv({ KOVO_WORKER_CONCURRENCY: String(slots) }, run)
 
 /** A provider that answers every request with `status` (JSON error body, no Retry-After). */
 async function failingProvider(
@@ -127,7 +132,7 @@ const done = (): SwarmLlmResponse => ({
   model: 'mock',
 })
 
-/** Area-lane runtime (three repo areas, no coverage port) around `llm`. */
+/** Swarm runtime (three repo areas) around `llm`. */
 function swarmRuntime(llm: SwarmLlmPort) {
   const counters = new Map<string, number>()
   let sends = 0
@@ -169,7 +174,7 @@ function swarmRuntime(llm: SwarmLlmPort) {
     },
     surface: { read: () => null },
   }
-  const c = (k: string) => counters.get(`coding_swarm_minimal.${k}`)
+  const c = (k: string) => counters.get(`coding_swarm.${k}`)
   return { rt, c }
 }
 
@@ -199,9 +204,11 @@ describe('production seam path isolates pool-exhausted provider outages', () => 
       // Every lane hits the same outage: each worker is isolated (counted), then the total outage fails closed.
       const f = swarmRuntime(port)
       await assert.rejects(
-        codingSwarmEngine.run(f.rt, { target: TARGET, budgetUsd: 1 }),
+        withSlots(1, () => codingSwarmEngine.run(f.rt, { target: TARGET, budgetUsd: 1 })),
         (e: unknown) =>
-          e instanceof AggregateError && e.errors.every(x => x instanceof ProviderFailureError),
+          e instanceof AggregateError &&
+          e.errors.length === 1 &&
+          /all 1 worker\(s\) failed on isolated provider outages/.test(String(e.errors[0])),
       )
       assert.ok((f.c('llm.failure.isolated') ?? 0) > 0, 'llm.failure.isolated emitted')
       assert.equal(f.c('llm.failure.isolated'), f.c('worker.failed'))
@@ -215,30 +222,58 @@ describe('production seam path isolates pool-exhausted provider outages', () => 
   })
 
   test('one worker hitting a typed pool-exhausted 429 is retired alone; a 400 still fails closed', async () => {
-    const byArea = (status: number): SwarmLlmPort => ({
-      model: 'mock',
-      calls: () => 0,
-      spendUsd: () => 0,
-      async complete(r) {
-        const user = r.messages.find(m => m.role === 'user')?.content ?? ''
-        if (/Your area lease: \S*svc\/web/.test(user)) {
-          throw new ProviderFailureError(`HTTP ${status}`, { kind: 'rate_limited', status })
-        }
-        return done()
-      },
+    const AREAS = ['svc/api', 'svc/web', 'svc/jobs']
+    const call = (name: string, args: unknown, i: number) => ({
+      id: `c${i}`,
+      type: 'function' as const,
+      function: { name, arguments: JSON.stringify(args) },
     })
+    // A scripted Coordinator spawns one worker per area, collects every report, then calls finish_scan.
+    const byArea = (status: number): SwarmLlmPort => {
+      let reports = 0
+      return {
+        model: 'mock',
+        calls: () => 0,
+        spendUsd: () => 0,
+        async complete(r) {
+          const id = r.conversation?.id ?? ''
+          if (id === 'coordinator') {
+            const last = r.messages.at(-1)?.content ?? ''
+            if (last.startsWith('{') && last.includes('"wokeOn"'))
+              reports += (JSON.parse(last.split('\n[host progress]')[0]!) as { reports: [] })
+                .reports.length
+            const tools =
+              r.conversation?.turn === 0
+                ? AREAS.map((area, i) => call('spawn_worker', { area, goal: 'reads' }, i))
+                : reports < AREAS.length
+                  ? [call('wait_for_workers', {}, 0)]
+                  : [call('finish_scan', { summary: 'done' }, 0)]
+            return { ...done(), text: '', toolCalls: tools, finishReason: 'tool_calls' }
+          }
+          if (r.messages.some(m => m.content?.includes('— area svc/web]'))) {
+            throw new ProviderFailureError(`HTTP ${status}`, { kind: 'rate_limited', status })
+          }
+          return done()
+        },
+      }
+    }
     const degraded = swarmRuntime(byArea(429))
-    await codingSwarmEngine.run(degraded.rt, { target: TARGET, budgetUsd: 1 })
+    await withSlots(3, () => codingSwarmEngine.run(degraded.rt, { target: TARGET, budgetUsd: 1 }))
+    assert.equal(degraded.c('start_mode.coordinator'), 1)
+    assert.equal(degraded.c('worker.started'), 3)
     assert.equal(degraded.c('llm.failure.isolated'), 1)
     assert.equal(degraded.c('worker.failed_isolated.http_429'), 1)
-    assert.equal(degraded.c('stop.worker_degraded'), 1)
+    assert.equal(degraded.c('worker.stop.failed_isolated'), 1)
+    // Siblings settle normally and the run finishes (degraded, never failed closed).
+    assert.equal(degraded.c('stop.finished'), 1)
     assert.equal(degraded.c('stop.worker_failed'), undefined)
 
     const rejected = swarmRuntime(byArea(400))
     await assert.rejects(
-      codingSwarmEngine.run(rejected.rt, { target: TARGET, budgetUsd: 1 }),
+      withSlots(3, () => codingSwarmEngine.run(rejected.rt, { target: TARGET, budgetUsd: 1 })),
       AggregateError,
     )
+    assert.equal(rejected.c('stop.worker_failed'), 1)
     assert.equal(
       rejected.c('llm.failure.isolated'),
       undefined,
@@ -281,7 +316,9 @@ describe('upstream run cancellation reaches every lane', () => {
     })
     const upstream = new AbortController()
     upstream.abort(new Error('operator stop'))
-    await codingSwarmEngine.run(f.rt, { target: TARGET, budgetUsd: 1, signal: upstream.signal })
+    await withSlots(1, () =>
+      codingSwarmEngine.run(f.rt, { target: TARGET, budgetUsd: 1, signal: upstream.signal }),
+    )
     assert.equal(calls, 0)
     assert.equal(f.c('stop.upstream_aborted'), 1)
 
@@ -292,7 +329,9 @@ describe('upstream run cancellation reaches every lane', () => {
       spendUsd: () => 0,
       complete: async () => done(),
     })
-    await codingSwarmEngine.run(settled.rt, { target: TARGET, budgetUsd: 1, signal: later.signal })
+    await withSlots(1, () =>
+      codingSwarmEngine.run(settled.rt, { target: TARGET, budgetUsd: 1, signal: later.signal }),
+    )
     later.abort(new Error('after the run'))
     assert.equal(settled.c('stop.upstream_aborted'), undefined, 'no listener survives the run')
   })
@@ -321,7 +360,9 @@ describe('upstream run cancellation reaches every lane', () => {
         }
       },
     })
-    await codingSwarmEngine.run(f.rt, { target: TARGET, budgetUsd: 1, signal: upstream.signal })
+    await withSlots(3, () =>
+      codingSwarmEngine.run(f.rt, { target: TARGET, budgetUsd: 1, signal: upstream.signal }),
+    )
     assert.equal(f.c('stop.upstream_aborted'), 1)
     assert.ok(calls <= 3, `each lane stops after the in-flight turn (calls=${calls})`)
     assert.equal(f.c('stop.worker_failed'), undefined)

@@ -1,6 +1,6 @@
 /**
- * Raw host fact appended when a swarm Coordinator turn calls no tool (narration only). Shared by every Coordinator loop
- * (`coding-swarm-coordinator`, `coding-swarm-coord-v2`): a tool-less turn is NEVER a finish — the Coordinator ends only
+ * Raw host fact appended when a swarm Coordinator turn calls no tool (narration only), by the Coordinator loop
+ * (`coordinator-loop.ts`, `coding-swarm-coordinator`): a tool-less turn is NEVER a finish — the Coordinator ends only
  * via its explicit finish tool, the budget / turn gate, the deadline / abort signal, or a fatal provider failure.
  * The notice is appended as one new user message (the KV prefix is never rewritten).
  */

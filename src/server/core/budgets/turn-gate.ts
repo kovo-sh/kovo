@@ -1,5 +1,5 @@
 /**
- * The ONE LLM turn-admission primitive shared by every coding-swarm engine (`minimal`, `coord-v2`):
+ * The ONE LLM turn-admission primitive shared by the coding swarm (Coordinator + Solo-Lead / workers):
  *   - `reserveTurn` / `createTurnGate` reserve a turn synchronously BEFORE `complete()` is awaited, so concurrent
  *     workers can never overshoot the operator's `maxTurns` between a check and the post-response increment;
  *   - `isRunRefusal` is the single classifier for "the run itself refused this turn" (USD / turn budget, deadline,

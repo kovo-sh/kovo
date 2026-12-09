@@ -43,6 +43,7 @@ import type {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import type { GcLivenessSnapshot } from '../src/server/storage/repos/evidence-pins.ts'
 import { sweepOrphansWithSnapshot } from '../src/server/storage/storage-maintenance-orphans.ts'
+import { withEnv } from './helpers/with-env.ts'
 
 const RUN_A = 'run_alpha_0001'
 const RUN_B = 'run_bravo_0002'
@@ -391,7 +392,10 @@ describe('run scratch producer -> run-file viewer loopback', () => {
       telemetry: { recordCounter: () => undefined, spendUsd: () => 0, elapsedSec: () => 1 },
       surface: { read: () => null },
     }
-    await codingSwarmEngine.run(rt, { target: 'http://app.test', budgetUsd: 1 })
+    // One operator-pinned slot: the Solo-Lead worker spills, then settles on its text-only reply.
+    await withEnv({ KOVO_WORKER_CONCURRENCY: '1' }, () =>
+      codingSwarmEngine.run(rt, { target: 'http://app.test', budgetUsd: 1 }),
+    )
     assert.ok(calls >= 2, 'the worker ran a spilling command')
 
     const top = list('')

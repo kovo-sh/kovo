@@ -43,6 +43,7 @@ import {
   setModelProfileEnabled,
 } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
+import { withEnv } from './helpers/with-env.ts'
 
 const topProfile = (dir: string, filter?: string) =>
   resolveEnabledProfilesFromDataDir(dir, filter)[0] ?? null
@@ -687,8 +688,14 @@ describe('upstream HTTP error diagnostics (profile + sanitized error code)', () 
   })
 })
 
-describe('coding-swarm-minimal isolates single-worker upstream LLM outages', () => {
+describe('coding-swarm-coordinator isolates single-worker upstream LLM outages', () => {
   const TARGET = 'http://app.test'
+  const AREAS = ['svc/api', 'svc/web', 'svc/jobs']
+  const call = (name: string, args: unknown, i: number) => ({
+    id: `c${i}`,
+    type: 'function' as const,
+    function: { name, arguments: JSON.stringify(args) },
+  })
   const done = (): SwarmLlmResponse => ({
     text: 'done',
     toolCalls: [],
@@ -697,15 +704,31 @@ describe('coding-swarm-minimal isolates single-worker upstream LLM outages', () 
     model: 'mock',
   })
 
+  /** A scripted Coordinator spawns one worker per area, collects every report, then calls finish_scan. */
   function swarmRuntime(failArea: (area: string) => Error | null) {
     const counters = new Map<string, number>()
+    let reports = 0
     const llm: SwarmLlmPort = {
       model: 'mock',
       calls: () => 0,
       spendUsd: () => 0,
       async complete(r) {
-        const user = r.messages.find(m => m.role === 'user')?.content ?? ''
-        const err = failArea(/Your area lease: (\S+)/.exec(user)?.[1] ?? '?')
+        if (r.conversation?.id === 'coordinator') {
+          const last = r.messages.at(-1)?.content ?? ''
+          if (last.startsWith('{') && last.includes('"wokeOn"'))
+            reports += (JSON.parse(last.split('\n[host progress]')[0]!) as { reports: [] }).reports
+              .length
+          const tools =
+            r.conversation.turn === 0
+              ? AREAS.map((area, i) => call('spawn_worker', { area, goal: 'reads' }, i))
+              : reports < AREAS.length
+                ? [call('wait_for_workers', {}, 0)]
+                : [call('finish_scan', { summary: 'done' }, 0)]
+          return { ...done(), text: '', toolCalls: tools, finishReason: 'tool_calls' }
+        }
+        const brief =
+          r.messages.find(m => m.content?.includes('[coordinator brief for '))?.content ?? ''
+        const err = failArea(/— area (\S+)\]/.exec(brief)?.[1] ?? '?')
         if (err) throw err
         return done()
       },
@@ -751,34 +774,43 @@ describe('coding-swarm-minimal isolates single-worker upstream LLM outages', () 
     }
     return { rt, counters }
   }
-  const c = (m: Map<string, number>, k: string) => m.get(`coding_swarm_minimal.${k}`)
+  const c = (m: Map<string, number>, k: string) => m.get(`coding_swarm.${k}`)
+  /** Three operator-pinned slots: the Coordinator boots straight away over one worker per area. */
+  const run = (rt: MinimalSwarmRuntime) =>
+    withEnv({ KOVO_WORKER_CONCURRENCY: String(AREAS.length) }, () =>
+      codingSwarmEngine.run(rt, { target: TARGET, budgetUsd: 1 }),
+    )
 
   test('one worker hitting a pool-exhausted 429 is retired alone; the run degrades, not fails', async () => {
     const f = swarmRuntime(area =>
       area.endsWith('svc/web') ? new LlmUpstreamHttpError(429, 'HTTP 429') : null,
     )
-    await codingSwarmEngine.run(f.rt, { target: TARGET, budgetUsd: 1 })
-    assert.equal(c(f.counters, 'worker.failed_isolated'), 1)
+    await run(f.rt)
+    assert.equal(c(f.counters, 'start_mode.coordinator'), 1)
+    assert.equal(c(f.counters, 'worker.started'), 3)
+    assert.equal(c(f.counters, 'llm.failure.isolated'), 1)
     assert.equal(c(f.counters, 'worker.failed_isolated.http_429'), 1)
-    assert.equal(c(f.counters, 'stop.worker_degraded'), 1)
+    assert.equal(c(f.counters, 'worker.stop.failed_isolated'), 1)
+    assert.equal(c(f.counters, 'stop.finished'), 1)
     assert.equal(c(f.counters, 'stop.worker_failed'), undefined)
   })
 
   test('a total upstream outage and a non-failover HTTP 400 still fail the run closed', async () => {
     const outage = swarmRuntime(() => new LlmUpstreamHttpError(503, 'HTTP 503'))
     await assert.rejects(
-      codingSwarmEngine.run(outage.rt, { target: TARGET, budgetUsd: 1 }),
-      (e: unknown) => e instanceof AggregateError && /3 failure\(s\)/.test(e.message),
+      run(outage.rt),
+      (e: unknown) =>
+        e instanceof AggregateError &&
+        /all 3 worker\(s\) failed on isolated provider outages/.test(e.message),
     )
+    assert.equal(c(outage.counters, 'llm.failure.isolated'), 3)
     assert.equal(c(outage.counters, 'stop.worker_failed'), 1)
     const rejected = swarmRuntime(area =>
       area.endsWith('svc/web') ? new LlmUpstreamHttpError(400, 'HTTP 400') : null,
     )
-    await assert.rejects(
-      codingSwarmEngine.run(rejected.rt, { target: TARGET, budgetUsd: 1 }),
-      AggregateError,
-    )
-    assert.equal(c(rejected.counters, 'worker.failed_isolated'), undefined)
+    await assert.rejects(run(rejected.rt), AggregateError)
+    assert.equal(c(rejected.counters, 'llm.failure.isolated'), undefined)
+    assert.equal(c(rejected.counters, 'stop.worker_failed'), 1)
   })
 })
 

@@ -250,7 +250,11 @@ describe('arena persona auth liveness gate', () => {
     const { code, stderr, stdout, out } = await runArena(t.url, ['--auth-check-path', '/api/me'])
     assert.equal(code, 1, `race is unfair (exit 1)\n${stderr}`)
     assert.match(stderr, /PERSONA_AUTH_DEAD \{"target":"app","persona":"bob","status":401/)
-    assert.doesNotMatch(stderr, /coding-swarm-minimal@app: llm=/, 'the engine runtime never bound')
+    assert.doesNotMatch(
+      stderr,
+      /coding-swarm-coordinator@app: llm=/,
+      'the engine runtime never bound',
+    )
     for (const secret of [LIVE, DEAD])
       assert.ok(!(stderr + stdout).includes(secret), 'credentials are never printed')
     assert.match(stdout, /INCONCLUSIVE \(FAIRNESS_VIOLATION: COHORT_ASYMMETRY\)/)
@@ -295,7 +299,7 @@ async function runArena(url: string, extra: readonly string[]) {
   const child = spawn(
     process.execPath,
     [
-      ...[ARENA, '--engines', 'coding-swarm-minimal', '--apps', 'app', '--target-urls'],
+      ...[ARENA, '--engines', 'coding-swarm-coordinator', '--apps', 'app', '--target-urls'],
       ...[`app=${url}`, '--personas-json', personasJson, ...extra],
       ...['--no-llm', '--budget', '1', '--local', '--skip-smoke', '--out', out],
     ],

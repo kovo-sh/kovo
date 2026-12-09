@@ -38,21 +38,13 @@ import {
   renderWorkerBrief,
 } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import {
-  COORDINATOR_SYSTEM_PROMPT as V2_SYSTEM_PROMPT,
-  renderCoordinatorOpening as renderV2Opening,
-  renderWorkerBrief as renderV2WorkerBrief,
-} from '../src/server/experiments/coding-swarm-coord-v2/prompts.ts'
-import {
   COORDINATOR_WORKFLOW_LINE,
   KOVO_ADOPT_RULE,
   OBSERVED_SURFACE_SEED_NOTE,
   SWARM_IMPACT_GOAL,
   WORKER_WORKFLOW_LINE,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
-import {
-  resolveSwarmStartMode,
-  runSoloLead,
-} from '../src/server/engine/coding-swarm/solo-lead.ts'
+import { resolveSwarmStartMode, runSoloLead } from '../src/server/engine/coding-swarm/solo-lead.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
   CoordinatedSwarmBoard,
@@ -577,7 +569,7 @@ describe('coding-swarm-coordinator: empty-response glitch + raw activity facts',
 
 describe('BITTER-LESSON-PROMPTS: a — 4-part Coordinator + worker prompt contract', () => {
   const brief = { area: 'a', goal: 'g', startingHints: [], personaHint: null }
-  const prompts = { coordinator: buildCoordinatorSystemPrompt(), 'coord-v2': V2_SYSTEM_PROMPT }
+  const prompts = { coordinator: buildCoordinatorSystemPrompt() }
   for (const [name, prompt] of Object.entries(prompts)) {
     it(`${name}: 1-line impact goal, non-destructive rules, full oracle catalog, tool docs, no framework hints`, () => {
       const goal = prompt.split('\n').filter(l => l.startsWith('Goal:'))
@@ -673,25 +665,8 @@ describe('BITTER-LESSON-PROMPTS: a — 4-part Coordinator + worker prompt contra
       maxSlots: 4,
       activeWorkers: [],
     })
-    const v2Opening = renderV2Opening({
-      target: ORIGIN,
-      origins: [ORIGIN],
-      personas: [],
-      oracles: [],
-      sourceMounted: false,
-      workspace: 'none',
-      scratchRoot: '/kovo-scratch',
-      observedSurface: null,
-      floorSummary: 'none',
-      initialSlots: 2,
-      maxSlots: 4,
-    })
-    for (const text of [opening, v2Opening]) assert.ok(text.includes(OBSERVED_SURFACE_SEED_NOTE))
-    const briefs = [
-      renderWorkerBrief('w1', brief),
-      renderV2WorkerBrief('w1', brief),
-      renderSoloLeadBrief(ORIGIN),
-    ]
+    assert.ok(opening.includes(OBSERVED_SURFACE_SEED_NOTE))
+    const briefs = [renderWorkerBrief('w1', brief), renderSoloLeadBrief(ORIGIN)]
     for (const text of briefs) {
       assert.ok(text.includes(SWARM_IMPACT_GOAL))
       assert.ok(text.includes(WORKER_WORKFLOW_LINE))

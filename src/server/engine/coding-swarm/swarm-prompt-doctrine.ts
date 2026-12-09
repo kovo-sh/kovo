@@ -1,6 +1,6 @@
 /**
  * Operator-approved Bitter-Lesson prompt structure (`BITTER-LESSON-PROMPTS: a`) shared by the Coordinator prompts and
- * worker briefs of every coding-swarm experiment (`coding-swarm-coordinator`, `coding-swarm-coord-v2`). Four parts, all
+ * worker briefs of the production coding swarm (`coding-swarm-coordinator`, `coordinator-prompts.ts`). Four parts, all
  * run-constant text (KV-prefix stable) — never a ranked checklist, a protocol / framework hunting hint or a tenancy-only
  * bias; the model decides what to do from raw host facts:
  *

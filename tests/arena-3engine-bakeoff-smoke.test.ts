@@ -1,11 +1,11 @@
 /**
  * `<10s` hermetic 2-engine loopback bake-off smoke (FAST-BAKEOFF-UPGRADES #1, Rung 1): ONE real-process
- * `node scripts/arena-race.ts` (never stubbed, never `--dry-run`) races the surviving swarm engines
- * `coding-swarm-minimal` and `coding-swarm-coord-v2` against a vulnerable loopback multi-tenant Next.js-style
+ * `node scripts/arena-race.ts` (never stubbed, never `--dry-run`) races the registered swarm arms
+ * `coding-swarm-coordinator` and `coding-swarm-solo` against a vulnerable loopback multi-tenant Next.js-style
  * app and its clean twin (`tests/helpers/arena-bakeoff-loopback.ts`), then reads every engine's cell through the
  * real consumers (`cell.json`, `[cell-tick]` lines, host runtime counters, `scripts/lib/recall-canary-collect.mjs`).
  *
- * Mode: `--no-llm` (the shared deterministic floor every engine runs in both modes; coord-v2 runs
+ * Mode: `--no-llm` (the shared deterministic floor every engine runs in both modes; the coordinator runs
  * `runSwarmDeterministicFloor` first and stops at `floor_complete` without a model). The agentic layer cannot be
  * driven hermetically from the real binary today: the runtime LLM port dials only through the egress gateway
  * pinned to the profile endpoint origin with no private-host allowance (`createOpenRouterLlmPort`), so a loopback
@@ -39,7 +39,7 @@ const collect = (await import(
   pathToFileURL(join(ROOT, 'scripts', 'lib', 'recall-canary-collect.mjs')).href
 )) as Rec
 
-const ENGINES = ['coding-swarm-minimal', 'coding-swarm-coord-v2']
+const ENGINES = ['coding-swarm-coordinator', 'coding-swarm-solo']
 const VULN = 'bake-vuln'
 const TWIN = 'bake-clean'
 const WALL_BUDGET_MS = 10_000

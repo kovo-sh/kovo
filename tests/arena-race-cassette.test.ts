@@ -29,7 +29,7 @@ import { CASSETTE_SECRET_LEAK, openArenaCellCassette } from '../scripts/lib/aren
 
 const ROOT = resolve(import.meta.dirname, '..')
 const ARENA = join(ROOT, 'scripts', 'arena-race.ts')
-const ENGINE = 'coding-swarm-minimal'
+const ENGINE = 'coding-swarm-coordinator'
 const APP = 'cassette-app'
 const CELL_ID = `${ENGINE}@${APP}`
 const SESSION = 'arena-cassette'
@@ -83,7 +83,7 @@ before(async () => {
   const targetUrl = `http://127.0.0.1:${(target.address() as AddressInfo).port}`
   synth = await createSynthLlmServer()
   // Two real tool turns (the first names the live target origin, recorded as `<origin:0>`), then the scripted
-  // policy is exhausted and every worker settles through the engine's own completion path.
+  // policy is exhausted and the Solo-Lead worker settles through the engine's own completion path.
   const bash = (command: string) => ({
     kind: 'tool_calls' as const,
     calls: [{ name: 'bash', arguments: { command } }],
@@ -137,6 +137,9 @@ function arena(extra: readonly string[], out: string): Promise<Run> {
     ...process.env,
     KOVO_ALLOW_LOCAL_MODEL: '1',
     KOVO_TMPDIR: tempDir('kovo-arena-cassette-tmp-'),
+    // One Solo-Lead worker (ends on its text-only reply once the scripted policy is exhausted): a deterministic
+    // turn count for record vs playback, and no Coordinator session looping on tool-less replies.
+    KOVO_WORKER_CONCURRENCY: '1',
   }
   delete env.NODE_TEST_CONTEXT
   delete env.KOVO_DATA_DIR
@@ -173,7 +176,13 @@ describe('arena-race LLM cassette record -> $0 playback (real process)', () => {
   let recordedTurns = 0
   let recordedToolCalls = 0
   let recordedCalls = 0
-  const TOOL_CALLS = 'coding_swarm_minimal.worker.tool_calls'
+  // Per-call worker tool dispatch counters of the two scripted calls (`kovo-board fact ...`, then `ls`).
+  const TOOL_COUNTERS = [
+    'coding_swarm_minimal.tool.kovo_board',
+    'coding_swarm_minimal.tool.read_only',
+  ]
+  const toolCalls = (c: Record<string, number>): number =>
+    TOOL_COUNTERS.reduce((n, k) => n + (c[k] ?? 0), 0)
   const cassette = (): string => join(fx.cassetteDir, `${ENGINE}__${APP}.jsonl`)
 
   it('records every live LLM turn into <dir>/<engine>__<target>.jsonl with zero secrets', async () => {
@@ -211,7 +220,7 @@ describe('arena-race LLM cassette record -> $0 playback (real process)', () => {
     assert.doesNotMatch(raw, /authorization|bearer/i)
     recordedTurns = cell.turnsUsed
     recordedCalls = liveCalls
-    recordedToolCalls = counters[TOOL_CALLS] ?? 0
+    recordedToolCalls = toolCalls(counters)
     assert.ok(recordedToolCalls >= 2, 'the worker executed the scripted tool calls')
   })
 
@@ -240,11 +249,7 @@ describe('arena-race LLM cassette record -> $0 playback (real process)', () => {
       'every recorded turn is served over the replay wire',
     )
     assert.match(run.stderr, new RegExp(`${CELL_ID}: llm=kovo-warm-farm-cassette-replay `))
-    assert.equal(
-      counters[TOOL_CALLS] ?? 0,
-      recordedToolCalls,
-      'the recorded tool calls are replayed',
-    )
+    assert.equal(toolCalls(counters), recordedToolCalls, 'the recorded tool calls are replayed')
     assert.equal(synth!.getTelemetry(SESSION).requests, servedBefore)
     assert.equal(cell.spendUsd, 0)
     const cellMs = Number(cell.elapsedSec) * 1000

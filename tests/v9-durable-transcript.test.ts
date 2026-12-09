@@ -99,7 +99,9 @@ function scriptedSwarmLlm(): SwarmLlmPort & { readonly requests: SwarmLlmRequest
 
 test('1+2: coding swarm turns persist to the worker session sqlite and round-trip through readWorkerSession', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'kovo-v9-transcript-'))
-  await withEnv({ KOVO_DATA_DIR: dataDir, KOVO_ALLOW_LOCAL_LAB: '1', KOVO_MAX_DURATION_MS: undefined, KOVO_WORKER_CONCURRENCY: '1' }, async () => {
+  // One slot: the Solo-Lead ends on a text-only reply (multi-slot Coordinators never treat narration as finish).
+  const env = { KOVO_DATA_DIR: dataDir, KOVO_ALLOW_LOCAL_LAB: '1', KOVO_MAX_DURATION_MS: undefined, KOVO_WORKER_CONCURRENCY: '1' }
+  await withEnv(env, async () => {
     const storage = new Store(dataDir)
     try {
       const setup = await setupApprovedRun(storage, { environment: 'local-lab', seeds: [ORIGIN], tier: 2, budgetUsd: 2, budgetRequests: 50 })

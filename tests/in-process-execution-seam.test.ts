@@ -254,7 +254,7 @@ describe('scripts/run-cell.ts (real process)', () => {
     assert.equal(result.stopReason, 'engine_error', stderr)
     assert.equal(code, 1)
     assert.match(String(result.error), /ECONNREFUSED/)
-    assert.equal(result.engineId, 'coding-swarm-minimal')
+    assert.equal(result.engineId, 'coding-swarm-coordinator')
     const counters = result.hostCounters as Record<string, number>
     assert.equal(counters['seam.in_process.cells_bound'], 1)
   })

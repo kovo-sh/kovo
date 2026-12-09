@@ -59,7 +59,7 @@ import { ANONYMOUS_PERSONA } from '../verify/coding-prove/persona-aliases.ts'
 
 /**
  * `rt.coverage`: the ledger port plus the completion barrier, summary, resumable snapshot, and the rank sink the
- * engine's one-call LLM route triage (`applyLlmRouteTriage`) installs its family ranking on (claim order).
+ * one-call LLM route triage (`rankRouteFamiliesWithLlm`) installs its family ranking on (claim order).
  */
 export interface HostedRuntimeCoveragePort extends RuntimeCoveragePort, FamilyRankSink {
   /** Two-phase quiescence barrier: `continue` with work, `park_quiescent` (await `wake`), or a terminal decision. */

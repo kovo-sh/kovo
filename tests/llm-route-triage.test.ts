@@ -6,15 +6,13 @@ import {
   HostCoverageLedger,
 } from '../src/server/core/coverage/host-coverage-ledger.ts'
 import {
-  applyLlmRouteTriage,
+  acceptsFamilyRanks,
   buildCompactRouteCatalog,
-  describeRouteTriage,
+  createRouteTriageCallerFromSwarmLlm,
   rankRouteFamiliesWithLlm,
   ROUTE_TRIAGE_SYSTEM_PROMPT,
   type RouteTriageCaller,
 } from '../src/server/core/coverage/llm-route-triage.ts'
-import { extractRouteFamily } from '../src/server/core/coverage/obligation-priority.ts'
-import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { createSeamLlmPort } from '../src/server/engine/coding-swarm/seam-llm-port.ts'
 import type { InvestigatorAction } from '../src/server/engine/tools/index.ts'
 import type { V9SeamLlm } from '../src/server/engine/index.ts'
@@ -23,12 +21,6 @@ import {
   attachAssistantOutput,
   markTextOnlySettle,
 } from '../src/server/engine/live-transcript-writer.ts'
-import type {
-  MinimalSwarmRuntime,
-  SwarmLlmPort,
-  SwarmLlmRequest,
-  SwarmLlmResponse,
-} from '../src/server/engine/coding-swarm/worker-loop.ts'
 
 const ROUTES = [
   { method: 'GET', pathTemplate: '/api/v1/items', sourceFile: 'api/items.ts' },
@@ -86,7 +78,6 @@ describe('rankRouteFamiliesWithLlm', () => {
         ['/api/v2/items/exports', 2],
       ],
     )
-    assert.match(describeRouteTriage(r), /ranked 1\/3 .*\/api\/v2\/settings > \/api\/v1\/items/)
   })
 
   test('tolerates fenced JSON wrapped in prose', async () => {
@@ -138,7 +129,6 @@ describe('rankRouteFamiliesWithLlm', () => {
       assert.equal(r.familyPriorityRanks.size, 0)
       assert.equal(r.rankedCount, 0)
       assert.equal(r.totalFamilies, 3)
-      assert.match(describeRouteTriage(r), new RegExp(`fallback \\(${reason}\\)`))
     }
     let called = false
     const trivial = await rankRouteFamiliesWithLlm({
@@ -152,151 +142,31 @@ describe('rankRouteFamiliesWithLlm', () => {
     assert.equal(called, false)
   })
 
-  test('applyLlmRouteTriage spends no call when the coverage port cannot accept ranks', async () => {
-    const counters = new Map<string, number>()
-    let calls = 0
-    const r = await applyLlmRouteTriage({
-      coverage: { frontier: () => ({ pending: [], blocked: [] }) },
-      llm: {
-        complete: async () => {
-          calls += 1
-          return { text: '' }
-        },
-      },
-      counter: n => void counters.set(n, (counters.get(n) ?? 0) + 1),
-    })
-    assert.equal(r, null)
-    assert.equal(calls, 0)
-    assert.equal(counters.get('route_triage.skipped.no_rank_sink'), 1)
-  })
-})
-
-// ---- minimal engine wiring --------------------------------------------------------------------------------------
-
-const TARGET = 'http://app.test'
-const done = (text: string): SwarmLlmResponse => ({
-  text,
-  toolCalls: [],
-  finishReason: 'stop',
-  usage: { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, costUsd: 0 },
-  model: 'mock',
-})
-
-function fakeRuntime(llm: SwarmLlmPort, coverage: MinimalSwarmRuntime['coverage']) {
-  const counters = new Map<string, number>()
-  const rt: MinimalSwarmRuntime = {
-    allowedOrigins: [TARGET],
-    llm,
-    coverage,
-    personas: [
-      { id: 'alice', authenticated: true },
-      { id: 'anonymous', authenticated: false },
-    ],
-    broker: {
-      send: async () => ({ status: 200, headers: {}, body: '{}' }),
-      factLogCount: () => 0,
-    },
-    kernel: {
-      prove: async input => ({
-        confirmed: false,
-        oracle: input.oracle,
-        reasonCode: 'insufficient_evidence',
-      }),
-      listOracles: () => ['bola'],
-    },
-    vault: { listTemplates: () => [], roleDenialCount: () => 0 },
-    browser: { navigate: async () => ({ status: 200 }) },
-    repo: null,
-    transcript: { recordTurn: () => {}, flush: async () => {} },
-    telemetry: {
-      recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
-      spendUsd: () => 0,
-      elapsedSec: () => 1,
-    },
-    surface: { read: () => null },
-  }
-  return { rt, counters }
-}
-
-describe('coding-swarm-minimal runs the 1-call route triage before any worker claim', () => {
-  test('lanes start on the model-prioritized families (one worker each)', async () => {
+  test('acceptsFamilyRanks only admits a coverage port that can install a ranking', () => {
     const ledger = new HostCoverageLedger({
       actors: [{ role: 'alice', authenticated: true }],
       oracleFamiliesFor: () => ['bola'],
       whiteBox: true,
       dynamicDiscovery: false,
     })
-    ledger.seedRouteIr(
-      TARGET,
-      ['alpha', 'bravo', 'charlie', 'delta'].map(f => ({
-        method: 'POST',
-        pathTemplate: `/api/v1/${f}`,
-        sourceFile: `svc/${f}.ts`,
-        guardChain: ['session'],
-        paramSlots: [],
-      })),
-    )
     const gate = new HostCompletionGate(ledger)
-    const coverage = {
-      register: ledger.register.bind(ledger),
-      settle: ledger.settle.bind(ledger),
-      frontier: () => ledger.frontier(),
-      yieldDecision: () => ledger.yieldDecision(),
-      requestYieldOrComplete: (id: string) => gate.requestYieldOrComplete(id),
-      claimNextObligation: (id: string) => gate.claim(id),
-      setFamilyPriorityRanks: gate.setFamilyPriorityRanks.bind(gate),
-    }
-    const seen: { kind: 'triage' | 'worker'; workerId: string; area: string }[] = []
-    const llm: SwarmLlmPort = {
-      model: 'mock',
-      calls: () => seen.length,
-      spendUsd: () => 0,
-      async complete(req: SwarmLlmRequest) {
-        const system = req.messages.find(m => m.role === 'system')?.content
-        if (system === ROUTE_TRIAGE_SYSTEM_PROMPT) {
-          seen.push({ kind: 'triage', workerId: '', area: '' })
-          return done('```json\n{"rankedFamilies": ["/api/v1/delta", "/api/v1/charlie"]}\n```')
-        }
-        const user = req.messages.find(m => m.role === 'user')?.content ?? ''
-        const workerId = /Worker id: (\S+)/.exec(user)?.[1] ?? '?'
-        seen.push({
-          kind: 'worker',
-          workerId,
-          area: /Your area lease: (\S+)/.exec(user)?.[1] ?? '?',
-        })
-        return done('done')
-      },
-    }
-    const { rt, counters } = fakeRuntime(llm, coverage)
-    const saved = process.env.KOVO_WORKER_CONCURRENCY
-    process.env.KOVO_WORKER_CONCURRENCY = '2'
     try {
-      await codingSwarmEngine.run(rt, { target: TARGET, budgetUsd: 1, maxTurns: 50 })
+      assert.equal(acceptsFamilyRanks({ frontier: () => ({ pending: [], blocked: [] }) }), false)
+      assert.equal(acceptsFamilyRanks({ setFamilyPriorityRanks: 'not-a-function' }), false)
+      assert.equal(acceptsFamilyRanks(gate), true)
     } finally {
-      if (saved === undefined) delete process.env.KOVO_WORKER_CONCURRENCY
-      else process.env.KOVO_WORKER_CONCURRENCY = saved
       gate.dispose()
       ledger.dispose()
     }
-    assert.equal(seen.filter(s => s.kind === 'triage').length, 1, 'exactly one triage call')
-    assert.equal(seen[0]?.kind, 'triage', 'triage precedes every worker turn')
-    const firstArea = new Map<string, string>()
-    for (const s of seen)
-      if (s.kind === 'worker' && !firstArea.has(s.workerId)) firstArea.set(s.workerId, s.area)
-    const laneFamilies = [...firstArea.values()].map(a =>
-      extractRouteFamily(/^obligation:[A-Z]+:(\S+)@/.exec(a)?.[1] ?? a, undefined),
-    )
-    assert.deepEqual(laneFamilies.sort(), ['/api/v1/charlie', '/api/v1/delta'])
-    assert.equal(counters.get('coding_swarm_minimal.route_triage.applied'), 1)
-    assert.equal(counters.get('coding_swarm_minimal.route_triage.families_ranked'), 2)
-    assert.equal(counters.get('coding_swarm_minimal.route_triage.families_total'), 4)
   })
 })
+
+const TARGET = 'http://app.test'
 
 // ---- production seam LLM port contract ----------------------------------------------------------------------------
 
 describe('route triage over the production seam LLM port (createSeamLlmPort)', () => {
-  test('a triage call is served on its own conversation: applied, zero llm_error fallback', async () => {
+  test('a triage call is served on its own conversation, ranks cleanly, and reorders the gate claims', async () => {
     const reqs: Option7SurfaceTurnRequest[] = []
     const ranked = '{"rankedFamilies": ["/api/v1/bravo", "/api/v1/alpha"]}'
     const v9: V9SeamLlm = {
@@ -326,21 +196,22 @@ describe('route triage over the production seam LLM port (createSeamLlmPort)', (
       })),
     )
     const gate = new HostCompletionGate(ledger)
-    const counters = new Map<string, number>()
-    const coverage = {
-      frontier: () => ledger.frontier(),
-      setFamilyPriorityRanks: gate.setFamilyPriorityRanks.bind(gate),
-    }
     try {
-      const r = await applyLlmRouteTriage({
-        coverage,
-        llm: port,
-        counter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
+      const { pending, blocked } = ledger.frontier()
+      const r = await rankRouteFamiliesWithLlm({
+        catalog: buildCompactRouteCatalog([...pending, ...blocked]),
+        callLlm: createRouteTriageCallerFromSwarmLlm(port),
       })
-      assert.equal(r?.ok, true)
-      assert.equal(counters.get('route_triage.applied'), 1)
-      assert.equal(counters.get('route_triage.fallback.llm_error'), undefined)
-      assert.equal(counters.get('route_triage.families_ranked'), 2)
+      assert.equal(r.ok, true)
+      assert.equal(r.fallbackReason, undefined, 'zero llm_error fallback')
+      assert.equal(r.rankedCount, 2)
+      assert.equal(r.totalFamilies, 3)
+      gate.setFamilyPriorityRanks(r.familyPriorityRanks)
+      const claimed = ['w1', 'w2', 'w3'].map(id => {
+        const work = gate.claim(id)
+        return work?.kind === 'obligation' ? work.obligation.pathTemplate : work?.kind
+      })
+      assert.deepEqual(claimed, ['/api/v1/bravo', '/api/v1/alpha', '/api/v1/charlie'])
       assert.equal(reqs.length, 1)
       assert.equal(reqs[0]!.branchId, 'route-triage.1', 'the triage owns a one-shot conversation')
       assert.equal(reqs[0]!.turn, 0)

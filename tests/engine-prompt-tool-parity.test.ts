@@ -2,9 +2,10 @@
  * Engine prompt <-> tool-table parity (Shift-Left Audit L5 #2, AGENTS.md *Contract-test every cross-layer boundary*).
  *
  * Every tool or shell command an engine's system prompt names must be one that engine actually offers for the same
- * runtime capabilities: `kovo-run` / `kovo-board` (shell commands) only when the `bash` tool is offered (`minimal`
- * workers, including the shared workers `coord-v2` spawns), and the `coord-v2` coordinator prompt names only its own
- * four tools. Prompts come from each engine's real builder; tool tables from each engine's real tool table.
+ * runtime capabilities: `kovo-run` / `kovo-board` (shell commands) only when the `bash` tool is offered (shared
+ * coding workers, i.e. the workers the Coordinator spawns and the Solo-Lead), and the `coding-swarm-coordinator`
+ * Coordinator prompt names only its own session tools (`bash` + the four Coordinator tools). Prompts come from each
+ * engine's real builder; tool tables from each engine's real tool table.
  * Hermetic, `$0`, well under 5s.
  */
 import { describe, test } from 'node:test'
@@ -12,14 +13,16 @@ import assert from 'node:assert/strict'
 
 import { buildMinimalSwarmSystemPrompt } from '../src/server/engine/coding-swarm/advisory-surface-map.ts'
 import { CODING_SWARM_TOOLS } from '../src/server/engine/coding-swarm/tool-surface.ts'
+import { COORDINATOR_SESSION_TOOLS } from '../src/server/engine/coding-swarm/coordinator-loop.ts'
 import {
-  COORDINATOR_SYSTEM_PROMPT,
-  COORDINATOR_TOOLS,
+  buildCoordinatorSystemPrompt,
+  renderSoloLeadBrief,
   renderWorkerBrief,
-} from '../src/server/experiments/coding-swarm-coord-v2/prompts.ts'
+} from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
+import { COORDINATOR_SWARM_TOOLS } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 
 const TARGET = 'http://app.test'
-/** Shell commands that only exist inside the `minimal` engine's `bash` tool. */
+/** Shell commands that only exist inside the shared workers' `bash` tool. */
 const SHELL_COMMANDS = ['kovo-run', 'kovo-board'] as const
 const ORACLES = ['bola', 'tenancy_canary', 'query_differential']
 
@@ -43,7 +46,11 @@ const names = (tools: readonly { readonly function: { readonly name: string } }[
 /** Every tool name any engine can offer plus the bash-only shell commands. */
 function toolVocabulary(): string[] {
   return [
-    ...new Set([...names(CODING_SWARM_TOOLS), ...names(COORDINATOR_TOOLS), ...SHELL_COMMANDS]),
+    ...new Set([
+      ...names(CODING_SWARM_TOOLS),
+      ...names(COORDINATOR_SESSION_TOOLS),
+      ...SHELL_COMMANDS,
+    ]),
   ].sort()
 }
 
@@ -87,32 +94,37 @@ function fakeRuntime(c: Capabilities) {
 describe('engine prompt/tool parity: prompts name only tools the engine offers', () => {
   test('the vocabulary covers every engine tool channel (checker is not vacuous)', () => {
     const vocab = toolVocabulary()
-    for (const n of ['bash', 'kovo-run', 'spawn_worker', 'wait_workers', 'finish']) {
+    for (const n of ['bash', 'kovo-run', 'spawn_worker', 'wait_for_workers', 'finish_scan']) {
       assert.ok(vocab.includes(n), n)
     }
-    assert.deepEqual(unbacked('call spawn_worker then kovo-run', ['finish']), [
+    assert.deepEqual(unbacked('call spawn_worker then kovo-run', ['finish_scan']), [
       'kovo-run',
       'spawn_worker',
     ])
     assert.deepEqual(unbacked('use kovo-run --prove; do not re-prove', ['bash']), [])
   })
 
-  test('coord-v2 coordinator: names only its four tools; worker briefs name only worker tools', () => {
-    const offered = names(COORDINATOR_TOOLS)
-    assert.deepEqual(unbacked(COORDINATOR_SYSTEM_PROMPT, offered), [])
-    for (const n of offered) assert.ok(mentions(COORDINATOR_SYSTEM_PROMPT, n), n)
+  test('coordinator: names only its session tools; worker + Solo-Lead briefs name only worker tools', () => {
+    const offered = names(COORDINATOR_SESSION_TOOLS)
+    const coordinatorTools = COORDINATOR_SWARM_TOOLS.map(t => t.name)
+    for (const n of coordinatorTools) assert.ok(offered.includes(n), `session offers ${n}`)
+    const prompt = buildCoordinatorSystemPrompt()
+    assert.deepEqual(unbacked(prompt, offered), [])
+    for (const n of offered) assert.ok(mentions(prompt, n), n)
     const brief = renderWorkerBrief('w1', {
       area: 'auth',
       goal: 'verify tenancy',
       startingHints: ['src/routes'],
       personaHint: 'owner vs member',
     })
-    assert.deepEqual(unbacked(brief, names(CODING_SWARM_TOOLS)), [])
-    assert.ok(mentions(brief, 'kovo-run'))
+    for (const text of [brief, renderSoloLeadBrief(TARGET)]) {
+      assert.deepEqual(unbacked(text, names(CODING_SWARM_TOOLS)), [])
+      assert.ok(mentions(text, 'kovo-run'))
+    }
   })
 
   for (const caps of CAPABILITY_MATRIX) {
-    test(`minimal (${label(caps)}): bash + kovo-run only`, () => {
+    test(`shared worker (${label(caps)}): bash + kovo-run only`, () => {
       const rt = fakeRuntime(caps)
       const prompt = buildMinimalSwarmSystemPrompt(rt as never, TARGET)
       const offered = names(CODING_SWARM_TOOLS)

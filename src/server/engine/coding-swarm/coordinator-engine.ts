@@ -56,11 +56,7 @@ import {
   type ObservedSurfaceSummary,
 } from './coordinator-prompts.ts'
 import { WorkerScratch, type SwarmWorkspace } from './run-artifacts.ts'
-import {
-  assertNever,
-  type RunTimeHorizon,
-  type TargetMode,
-} from './seam-contracts.ts'
+import { assertNever, type RunTimeHorizon, type TargetMode } from './seam-contracts.ts'
 import { resolveSwarmStartMode, runSoloLead } from './solo-lead.ts'
 import { SwarmBoard } from './swarm-board.ts'
 import {
@@ -76,11 +72,7 @@ import {
   type SwarmRoleCost,
 } from './types.ts'
 import { createSwarmRunLedger } from './worker-loop.ts'
-import type {
-  MinimalSwarmRuntime,
-  SwarmLlmPort,
-  SwarmRunLedger,
-} from './worker-loop.ts'
+import type { MinimalSwarmRuntime, SwarmLlmPort, SwarmRunLedger } from './worker-loop.ts'
 
 export const CODING_SWARM_COORDINATOR_ID = 'coding-swarm-coordinator'
 const FLOOR_ID = 'floor'

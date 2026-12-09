@@ -1,7 +1,7 @@
 /**
  * Arena engine arms + role cost (C43 W0): the `default` arm races the TRUE `--no-llm` baseline with its USD cap
  * forwarded (unit + real-process `kovo-bench` PATH shim), every in-process cell meters coordinator vs worker LLM cost,
- * and the single-lane `solo` arm races beside `coord-v2` / `minimal` (real-process loopback race).
+ * and the single-lane `solo` arm races beside the production `coordinator` (real-process loopback race).
  */
 import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
@@ -24,7 +24,6 @@ import {
   SWARM_COORDINATOR_CONVERSATION_ID,
   swarmRoleCostOf,
 } from '../src/server/engine/coding-swarm/types.ts'
-import { COORDINATOR_ID } from '../src/server/experiments/coding-swarm-coord-v2/coordinator-loop.ts'
 import { resolveExperimentEngine } from '../src/server/experiments/registry.ts'
 import {
   ARENA,
@@ -114,8 +113,8 @@ describe('per-role LLM cost attribution', () => {
     assert.equal(cost.roleBreakdown.workerCalls, 2)
   })
 
-  it('pins the coordinator conversation id to the coord-v2 coordinator loop', () => {
-    assert.equal(SWARM_COORDINATOR_CONVERSATION_ID, COORDINATOR_ID)
+  it('pins the coordinator conversation id the production coordinator engine extends (metered above)', () => {
+    assert.equal(SWARM_COORDINATOR_CONVERSATION_ID, 'coordinator')
   })
 
   it('folds per-engine rows and renders the coordinator tax; unmetered cells are counted, never zero-filled', () => {
@@ -123,8 +122,8 @@ describe('per-role LLM cost attribution', () => {
       roleCost: swarmRoleCostOf({ ...EMPTY_SWARM_ROLE_BREAKDOWN, coordinatorUsd, workerUsd }),
     })
     const rows = buildRoleCostRows([
-      { engineId: 'coding-swarm-coord-v2', ...metered(0.25, 0.75) },
-      { engineId: 'coding-swarm-coord-v2', ...metered(0.25, 0.75) },
+      { engineId: 'coding-swarm-coordinator', ...metered(0.25, 0.75) },
+      { engineId: 'coding-swarm-coordinator', ...metered(0.25, 0.75) },
       { engineId: 'default' },
     ])
     assert.equal(rows[0]!.coordinatorSpendUsd, 0.5)
@@ -133,27 +132,24 @@ describe('per-role LLM cost attribution', () => {
     const text = formatRoleCostLines(rows).join('\n')
     assert.match(
       text,
-      /coding-swarm-coord-v2: COORD_USD=0\.5000 WORKER_USD=1\.5000 .*COORD_TAX=25\.0% /,
+      /coding-swarm-coordinator: COORD_USD=0\.5000 WORKER_USD=1\.5000 .*COORD_TAX=25\.0% /,
     )
     assert.match(text, /default: .*COORD_TAX=— .*metered=0\/1/)
   })
 })
 
 describe('solo baseline arm', () => {
-  it('resolves `solo` beside coord-v2 / minimal as an in-process arm; cells keep the selector as their id', () => {
-    const opts = parseArenaArgs(['--engines', 'coord-v2,minimal,solo', '--apps', 'a', '--local'])
-    assert.deepEqual(
-      opts.engines,
-      ['coord-v2', 'minimal', 'solo'],
-      'never rewritten: callers join on it',
-    )
+  it('resolves `solo` beside the coordinator as an in-process arm; cells keep the selector as their id', () => {
+    const opts = parseArenaArgs(['--engines', 'coordinator,solo', '--apps', 'a', '--local'])
+    assert.deepEqual(opts.engines, ['coordinator', 'solo'], 'never rewritten: callers join on it')
     const plan = buildArenaPlan(opts, topo, {})
     assert.ok(plan.every(s => s.benchCmd === null))
     assert.deepEqual(
       plan.map(s => s.engineId),
-      ['coord-v2', 'minimal', 'solo'],
+      ['coordinator', 'solo'],
     )
     assert.equal(resolveArenaEngine('solo').engine, soloSwarmEngine)
+    assert.equal(resolveArenaEngine('coordinator').engine.id, 'coding-swarm-coordinator')
     assert.equal(resolveExperimentEngine(SOLO_ENGINE_ID).engine, soloSwarmEngine)
     assert.throws(
       () => parseArenaArgs(['--engines', `solo,${SOLO_ENGINE_ID}`, '--apps', 'a', '--local']),
@@ -264,7 +260,7 @@ describe('arena-race real process', { concurrency: true }, () => {
     const run = await runArena(
       [
         '--engines',
-        'solo,minimal',
+        'solo,coordinator',
         '--apps',
         'solo-app',
         '--target-urls',
@@ -288,12 +284,12 @@ describe('arena-race real process', { concurrency: true }, () => {
       results: { engineId: string; roleCost?: unknown; cellFailed?: boolean }[]
     }
     const ids = doc.results.map(r => r.engineId)
-    assert.deepEqual(ids, ['solo', 'minimal'], run.stderr)
+    assert.deepEqual(ids, ['solo', 'coordinator'], run.stderr)
     for (const r of doc.results) {
       assert.notEqual(r.cellFailed, true, run.stderr)
       assert.deepEqual(r.roleCost, swarmRoleCostOf(EMPTY_SWARM_ROLE_BREAKDOWN))
     }
     assert.match(run.stdout, /^ {2}solo: COORD_USD=0\.0000 .*metered=1\/1/m)
-    assert.match(run.stdout, /^ {2}minimal: COORD_USD=0\.0000 .*metered=1\/1/m)
+    assert.match(run.stdout, /^ {2}coordinator: COORD_USD=0\.0000 .*metered=1\/1/m)
   })
 })

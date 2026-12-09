@@ -7,9 +7,7 @@
 const ENGINE_PREFIX = 'coding-swarm-'
 
 /** Every coding-swarm arena engine id that has a short alias. */
-export const SWARM_ENGINE_IDS: readonly string[] = Object.freeze([
-  'coding-swarm-coordinator',
-])
+export const SWARM_ENGINE_IDS: readonly string[] = Object.freeze(['coding-swarm-coordinator'])
 
 /** Short alias -> arena engine id. */
 export const ENGINE_ALIASES: Readonly<Record<string, string>> = Object.freeze(

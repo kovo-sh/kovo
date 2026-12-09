@@ -1,56 +1,53 @@
 /**
- * G0 earned-completion falsifiers for the coding swarm on the host barrier (`rt.coverage`, C39-W2-A2): a worker's
- * text-only reply never ends the run while host-tracked work is open; continuations are append-only; parked workers
- * cost `$0` and wake on a sibling's `variant_sweep` / `impact_escalation` obligations.
+ * G0 earned-completion falsifiers for the shared coding worker on a bound host barrier (`coverage` option of
+ * `runMinimalCodingWorker`, C39-W2-A2): a worker's text-only reply never ends the session while host-tracked work is
+ * open, and continuations are append-only. The Coordinator engine binds no coverage ledger (`PassiveRunFactsLedger`),
+ * so engine-level barrier / park-wake choreography is no longer exercised here.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { describe, it } from 'node:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, describe, it } from 'node:test'
 import {
   HostCompletionGate,
   HostCoverageLedger,
-  paramShapeHash,
   type CompletionDirective,
-  type HostCoverageLedgerPorts,
 } from '../src/server/core/coverage/host-coverage-ledger.ts'
 import type { SourceModuleRank } from '../src/server/core/coverage/source-map-frontier.ts'
-import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { MinimalSwarmBoard } from '../src/server/engine/coding-swarm/board.ts'
 import {
   renderCoverageWork,
   type SwarmCoveragePort,
 } from '../src/server/engine/coding-swarm/coverage-yield.ts'
-import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
-import type {
-  MinimalSwarmRuntime,
-  SwarmLlmMessage,
-  SwarmLlmPort,
-  SwarmLlmResponse,
+import {
+  createSwarmRunLedger,
+  runMinimalCodingWorker,
+  type MinimalSwarmRuntime,
+  type SwarmLlmMessage,
+  type SwarmLlmPort,
+  type SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 
 const TARGET = 'http://app.test'
-const EMPTY_SHAPE = paramShapeHash([])
+const dirs: string[] = []
+after(() => {
+  for (const d of dirs) rmSync(d, { recursive: true, force: true })
+})
 
 // ---- Host coverage (real ledger + barrier behind the hosted port shape) ----
 
-type Event =
-  | { readonly kind: 'decision'; readonly workerId: string; readonly decision: string }
-  | { readonly kind: 'settle'; readonly key: string; readonly outcome: string }
-
 function hostCoverage(ledger: HostCoverageLedger) {
   const gate = new HostCompletionGate(ledger)
-  const events: Event[] = []
   const uninspectedAtConvergence: number[] = []
   const port: SwarmCoveragePort = {
     register: (sig, tier) => ledger.register(sig, tier),
-    settle: (key, outcome, reason, receipt) => {
-      events.push({ kind: 'settle', key, outcome })
-      return ledger.settle(key, outcome, reason, receipt)
-    },
+    settle: (key, outcome, reason, receipt) => ledger.settle(key, outcome, reason, receipt),
     frontier: () => ledger.frontier(),
     yieldDecision: () => ledger.yieldDecision(),
     requestYieldOrComplete: (workerId): CompletionDirective => {
       const d = gate.requestYieldOrComplete(workerId)
-      events.push({ kind: 'decision', workerId, decision: d.decision })
       if (d.decision === 'coverage_converged') {
         const gating = ledger.exportSnapshot().sourceModules.filter(m => !m.inspected && m.tier < 2)
         uninspectedAtConvergence.push(gating.length)
@@ -59,13 +56,12 @@ function hostCoverage(ledger: HostCoverageLedger) {
     },
     claimNextObligation: workerId => gate.claim(workerId),
   }
-  return { port, events, uninspectedAtConvergence, dispose: () => gate.dispose() }
+  return { port, uninspectedAtConvergence, dispose: () => gate.dispose() }
 }
 
 // ---- Mock LLM ----
 
 interface Call {
-  readonly workerId: string
   readonly messages: readonly SwarmLlmMessage[]
 }
 type Step = (c: Call) => SwarmLlmResponse
@@ -94,9 +90,7 @@ function mockLlm(step: Step) {
     calls: () => calls.length,
     spendUsd: () => 0,
     async complete(req) {
-      const first = req.messages.find(m => m.role === 'user')?.content ?? ''
-      const workerId = /Worker id: (\S+)/.exec(first)?.[1] ?? '?'
-      const call = { workerId, messages: req.messages.map(m => ({ ...m })) }
+      const call = { messages: req.messages.map(m => ({ ...m })) }
       calls.push(call)
       await new Promise(r => setTimeout(r, 5))
       return step(call)
@@ -117,16 +111,11 @@ function pendingAssignment(messages: readonly SwarmLlmMessage[]): string | null 
 
 // ---- Fake runtime ----
 
-function fakeRuntime(
-  llm: SwarmLlmPort,
-  coverage: SwarmCoveragePort,
-  over: Partial<MinimalSwarmRuntime> = {},
-) {
+function fakeRuntime(llm: SwarmLlmPort, over: Partial<MinimalSwarmRuntime> = {}) {
   const counters = new Map<string, number>()
   const rt: MinimalSwarmRuntime = {
     allowedOrigins: [TARGET],
     llm,
-    coverage,
     personas: [{ id: 'alice', authenticated: true }],
     broker: {
       send: async () => ({ status: 200, headers: {}, body: '{"ok":true}' }),
@@ -152,18 +141,6 @@ function fakeRuntime(
   }
   const counter = (name: string) => counters.get(`coding_swarm_minimal.${name}`)
   return { rt, counter }
-}
-
-async function withWorkerConcurrency<T>(workers: number, fn: () => Promise<T>): Promise<T> {
-  const key = 'KOVO_WORKER_CONCURRENCY'
-  const saved = process.env[key]
-  process.env[key] = String(workers)
-  try {
-    return await fn()
-  } finally {
-    if (saved === undefined) delete process.env[key]
-    else process.env[key] = saved
-  }
 }
 
 const sha256 = (v: unknown): string => createHash('sha256').update(JSON.stringify(v)).digest('hex')
@@ -206,7 +183,7 @@ const RUST_MODULES: SourceModuleRank[] = [
 ]
 const GATING = ['src/handlers/orders.rs', 'src/handlers/users.rs', 'src/router.rs']
 
-function rustRepoRun(diligent: boolean, workers: number) {
+function rustRepoRun(diligent: boolean) {
   const ledger = new HostCoverageLedger({
     actors: [{ role: 'alice', authenticated: true }],
     oracleFamiliesFor: () => ['tenancy_read'],
@@ -223,7 +200,7 @@ function rustRepoRun(diligent: boolean, workers: number) {
     const rel = work === null ? null : /inspect source module (\S+)/.exec(work)?.[1]
     return diligent && rel ? resp('reading', { command: `cat ${rel}` }) : resp('done')
   })
-  const f = fakeRuntime(llm.port, host.port, {
+  const f = fakeRuntime(llm.port, {
     repo: {
       rootDir: '/repo',
       readSlice: async path => {
@@ -234,48 +211,65 @@ function rustRepoRun(diligent: boolean, workers: number) {
       listFiles: async () => RUST_MODULES.map(m => m.rel),
     },
   })
-  const run = withWorkerConcurrency(workers, () =>
-    codingSwarmEngine.run(f.rt, { target: TARGET, budgetUsd: 1 }),
-  )
+  // The worker is spawned on its first claimed work item, exactly as a barrier-owning pool would.
+  const first = host.port.requestYieldOrComplete('w1')
+  if (first.decision !== 'continue')
+    throw new Error(`expected a first work item, got ${first.decision}`)
+  const scratch = mkdtempSync(join(tmpdir(), 'swarm-convergence-'))
+  dirs.push(scratch)
+  const board = new MinimalSwarmBoard(() => {})
+  const run = runMinimalCodingWorker({
+    rt: f.rt,
+    llm: llm.port,
+    board,
+    ledger: createSwarmRunLedger(),
+    workerId: 'w1',
+    area: 'repo:src',
+    target: TARGET,
+    sessionId: 's-w1',
+    scratchDir: join(scratch, 'w1'),
+    signal: new AbortController().signal,
+    admitTurn: () => true,
+    contextWindow: 64_000,
+    toolOutputMaxBytes: 16_384,
+    coverage: host.port,
+    assignment: first.work,
+  }).finally(() => board.dispose())
   return { run, ledger, host, llm, reads, counter: f.counter }
 }
 
-describe('coding swarm earned completion (rt.coverage barrier)', () => {
+describe('coding worker earned completion (bound coverage barrier)', () => {
   it('refuses early exit on a zero-route custom-router repo until handler modules are inspected', async () => {
-    const lazy = rustRepoRun(false, 1)
+    const lazy = rustRepoRun(false)
     const lazyResult = await lazy.run
     // Every text stop was refused while gating modules stayed open: the barrier handed out each one in turn and
-    // the run settled `blocked_fixed_point` — never `coverage_converged` with uninspected handler modules.
+    // the worker settled `blocked_fixed_point` — never `coverage_converged` with uninspected handler modules.
     assert.equal(lazy.llm.calls.length, GATING.length)
     assert.equal(lazy.counter('coverage.yield.continue'), GATING.length - 1)
-    assert.equal(lazy.counter('host.stop.blocked_fixed_point'), 1)
-    assert.equal(lazy.counter('host.stop.coverage_converged'), undefined)
-    assert.equal(lazy.counter('worker.stop.blocked_fixed_point'), 1)
-    assert.equal(lazy.counter('stop.run_end'), undefined)
+    assert.equal(lazy.counter('coverage.yield.blocked_fixed_point'), 1)
+    assert.equal(lazy.counter('coverage.yield.coverage_converged'), undefined)
+    assert.equal(lazyResult.stopReason, 'blocked_fixed_point')
     assert.deepEqual(lazy.host.uninspectedAtConvergence, [])
-    assert.equal(lazyResult.turnsUsed, GATING.length)
+    assert.equal(lazyResult.turns, GATING.length)
     lazy.host.dispose()
 
-    const diligent = rustRepoRun(true, 2)
-    await diligent.run
+    const diligent = rustRepoRun(true)
+    const diligentResult = await diligent.run
     assert.deepEqual([...new Set(diligent.reads)].sort(), GATING)
     // The tier-2 utility module never gates completion and is never assigned.
     assert.ok(!diligent.reads.includes('src/util/fmt.rs'))
-    assert.equal(diligent.counter('coverage.obligations_seeded'), 0)
-    assert.equal(diligent.counter('coverage.claimed.source_module'), 2)
     assert.ok((diligent.counter('coverage.yield_evaluated') ?? 0) >= GATING.length)
-    assert.equal(diligent.counter('host.stop.coverage_converged'), 1)
-    assert.equal(diligent.counter('areas.discovered'), undefined)
+    assert.equal(diligent.counter('coverage.yield.coverage_converged'), 1)
+    assert.equal(diligentResult.stopReason, 'coverage_converged')
     assert.ok(diligent.host.uninspectedAtConvergence.length > 0)
     assert.ok(diligent.host.uninspectedAtConvergence.every(n => n === 0))
     diligent.host.dispose()
   })
 
   it('appends continuation nudges: messages[0..k] SHA-256 prefix is immutable across yields', async () => {
-    const r = rustRepoRun(true, 1)
+    const r = rustRepoRun(true)
     await r.run
-    const calls = r.llm.calls.filter(c => c.workerId === 'w1')
-    assert.equal(calls.length, r.llm.calls.length)
+    const calls = r.llm.calls
     let nudges = 0
     for (let i = 1; i < calls.length; i++) {
       const prev = calls[i - 1]!.messages
@@ -292,7 +286,6 @@ describe('coding swarm earned completion (rt.coverage barrier)', () => {
       assert.equal(before.tool_calls, undefined)
     }
     assert.equal(nudges, GATING.length - 1)
-    assert.equal(new Set(calls.map(c => sha256(c.messages.slice(0, 2)))).size, 1)
     r.host.dispose()
   })
 
@@ -333,101 +326,4 @@ describe('coding swarm earned completion (rt.coverage barrier)', () => {
     for (const p of prompts) assert.doesNotMatch(p, /kovo-(?:http|prove)\b/)
     gate.dispose()
   })
-
-  for (const twin of ['vulnerable', 'clean'] as const) {
-    it(`parks quiescent workers at $0 and wakes them on VARIANT_SWEEP / IMPACT_ESCALATION (${twin} twin)`, async () => {
-      const ports: HostCoverageLedgerPorts = {
-        actors: [{ role: 'alice', authenticated: true }],
-        oracleFamiliesFor: s => [s.method === 'GET' ? 'tenancy_read' : 'tenancy_write'],
-        impactEscalationsFor: fam => (fam === 'tenancy_read' ? ['impact_followup'] : []),
-      }
-      const ledger = new HostCoverageLedger({ ...ports, whiteBox: false, dynamicDiscovery: false })
-      const routes = ['GET', 'PUT'].map(method => ({
-        method,
-        pathTemplate: '/orders/{id}',
-        sourceFile: 'src/orders.ts',
-        guardChain: [],
-        paramSlots: [],
-      }))
-      ledger.seedRouteIr(TARGET, routes)
-      const host = hostCoverage(ledger)
-      const proofs: string[] = []
-      let receipts = 0
-      const runProofScript = async (input: ProofScriptInput) => {
-        const [method = '', path = '', role = ''] = (input.opId ?? '').split(' ')
-        const key = `cov1:${JSON.stringify([TARGET, method, path, role, input.oracle, EMPTY_SHAPE])}`
-        proofs.push(`${method} ${input.oracle}`)
-        const vulnerable =
-          twin === 'vulnerable' && method === 'GET' && input.oracle === 'tenancy_read'
-        // The confirming sibling is slow, so the other worker yields and parks before new work exists.
-        if (vulnerable) await new Promise(r => setTimeout(r, 60))
-        if (!vulnerable) {
-          host.port.settle(key, 'enforced_control', 'denied', null)
-          return { confirmed: false, oracle: input.oracle, round: 2 as const, reasonCode: 'denied' }
-        }
-        const receiptId = `r-${++receipts}`
-        host.port.settle(key, 'confirmed', null, receiptId)
-        return { confirmed: true, oracle: input.oracle, round: 2 as const, receiptId }
-      }
-      const llm = mockLlm(c => {
-        const work = pendingAssignment(c.messages)
-        const m =
-          work && /\): (\S+) (\S+)\nas persona '([^']+)', oracle family '([^']+)'/.exec(work)
-        if (!m) return resp('done')
-        const op = `${m[1]} ${m[2]!.slice(TARGET.length)} ${m[3]}`
-        return resp('prove', {
-          command: `kovo-run --prove ${m[4]} --op "${op}"`,
-          stdin: 'proof-script',
-        })
-      })
-      const f = fakeRuntime(llm.port, host.port)
-      const kernel = { ...f.rt.kernel, runProofScript, listOracles: () => ['tenancy_read'] }
-      const result = await withWorkerConcurrency(3, () =>
-        codingSwarmEngine.run({ ...f.rt, kernel }, { target: TARGET, budgetUsd: 1 }),
-      )
-
-      const summary = ledger.exportSummary()
-      assert.equal(summary.frontier.pending.length + summary.frontier.blocked.length, 0)
-      assert.equal(f.counter('coverage.obligations_seeded'), 2)
-      assert.equal(f.counter('host.stop.coverage_converged'), 1)
-      assert.equal(f.counter('host.stop.blocked_fixed_point'), undefined)
-      // Phase 2 latches only after the last settle, and only once a worker had parked quiescent.
-      const lastSettle = host.events.findLastIndex(e => e.kind === 'settle')
-      const firstTerminal = host.events.findIndex(
-        e => e.kind === 'decision' && e.decision === 'coverage_converged',
-      )
-      assert.ok(firstTerminal > lastSettle)
-      const firstPark = host.events.findIndex(
-        e => e.kind === 'decision' && e.decision === 'park_quiescent',
-      )
-      assert.ok(firstPark >= 0 && firstPark < firstTerminal)
-
-      if (twin === 'clean') {
-        assert.equal(result.confirmedCount, 0)
-        assert.deepEqual(proofs.sort(), ['GET tenancy_read', 'PUT tenancy_write'])
-        assert.equal(f.counter('coverage.wake.new_work'), undefined)
-        assert.equal(summary.obligations, 2)
-      } else {
-        assert.equal(result.confirmedCount, 1)
-        // The confirmation spawned the variant sweep (sibling PUT, same handler + family) and the host-declared
-        // impact escalation, woke the parked workers, and both follow-ups were attempted before convergence.
-        const kinds = ledger
-          .exportSnapshot()
-          .obligations.map(o => o.kind)
-          .sort()
-        assert.deepEqual(kinds, ['impact_escalation', 'route_ir', 'route_ir', 'variant_sweep'])
-        assert.deepEqual(proofs.sort(), [
-          'GET impact_followup',
-          'GET tenancy_read',
-          'PUT tenancy_read',
-          'PUT tenancy_write',
-        ])
-        assert.ok(firstPark < lastSettle, 'a worker parked before the confirmation minted work')
-        assert.ok((f.counter('coverage.wake.new_work') ?? 0) >= 1)
-      }
-      // A parked lane never ran an LLM turn while it waited: every call belongs to a worker holding work.
-      assert.equal(result.turnsUsed, llm.calls.length)
-      host.dispose()
-    })
-  }
 })

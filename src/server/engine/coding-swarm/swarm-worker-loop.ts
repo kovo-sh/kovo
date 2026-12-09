@@ -32,11 +32,7 @@ import {
 import type { AdaptiveWorkerConcurrency } from '../../run-safety-budgets.ts'
 import { failureKindPolicy } from '../../runtime/llm/failure-policy.ts'
 import { ProviderFailureError } from '../../runtime/llm/provider-core-errors.ts'
-import {
-  MinimalSwarmBoard,
-  type MinimalBoardEntry,
-  type MinimalConfirmation,
-} from './board.ts'
+import { MinimalSwarmBoard, type MinimalBoardEntry, type MinimalConfirmation } from './board.ts'
 import { errorSummary, type SwarmWorkspace } from './run-artifacts.ts'
 import type { SwarmBoard } from './swarm-board.ts'
 import { WorkerActivity } from './worker-activity.ts'

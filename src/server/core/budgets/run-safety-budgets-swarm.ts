@@ -1,5 +1,5 @@
 /**
- * `coding-swarm-minimal` facts & leads board: per-entry text ceiling (bytes). Board entries are a terse bulletin appended
+ * Coding-swarm facts & leads board: per-entry text ceiling (bytes). Board entries are a terse bulletin appended
  * to every sibling worker's history (full evidence stays in the poster's spill files). Never silent: each cut is counted
  * (`coding_swarm_minimal.board.text_truncated` + omitted bytes) and the entry carries an explicit omitted-bytes marker.
  */

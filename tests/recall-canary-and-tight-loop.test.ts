@@ -123,11 +123,11 @@ describe('buildCanaryPlan / formatCanaryTable / scorecard rows', () => {
   const env = { HOME: '/home/op' }
   const opts = rc.parseCanaryArgs(['--run-id', 'canary-t', '--foundry-dir', '/f'])
 
-  it('defaults: formbricks + clean twin on kovo-worker-1, 2 engines, 180s, $0.35, cassettes under ~/.cache', () => {
+  it('defaults: formbricks + clean twin on kovo-worker-1, the coordinator engine, 180s, $0.35, cassettes under ~/.cache', () => {
     const plan = rc.buildCanaryPlan(opts, env)
     assert.deepEqual(plan.targets, ['formbricks', 'formbricks-clean'])
     assert.equal(plan.host, 'kovo-worker-1')
-    assert.deepEqual(plan.engines, ['coding-swarm-minimal', 'coding-swarm-coord-v2'])
+    assert.deepEqual(plan.engines, ['coding-swarm-coordinator'])
     assert.equal(plan.cassetteDir, '/home/op/.cache/kovo/canaries/canary-t/cassettes')
     const race = plan.steps.race as string[]
     assert.ok(race[1].endsWith('scripts/run-babysitter.mjs'))
@@ -138,7 +138,7 @@ describe('buildCanaryPlan / formatCanaryTable / scorecard rows', () => {
     const at = (f: string) => race[race.indexOf(f) + 1]
     assert.equal(at('--cell-timeout-sec'), '180')
     assert.equal(at('--budget'), '0.35')
-    assert.equal(at('--clones'), '2')
+    assert.equal(at('--clones'), '1') // one clone per engine
     assert.deepEqual(JSON.parse(at('--hosts')), {
       'kovo-worker-1': ['formbricks', 'formbricks-clean'],
     })
@@ -798,10 +798,10 @@ const collect = (await import(
 )) as Rec
 
 /**
- * Engine labels per transcript wire format: bash `kovo-run --prove` (minimal; coord-v2 shares it) plus two direct-tool
+ * Engine labels per transcript wire format: bash `kovo-run --prove` (the coordinator engine) plus two direct-tool
  * `PROVE_TOOL_NAMES` wires the collector still parses from archived transcripts.
  */
-const ENGINE_IDS = ['coding-swarm-minimal', 'direct-prove', 'direct-script']
+const ENGINE_IDS = ['coding-swarm-coordinator', 'direct-prove', 'direct-script']
 const verdictJson = (oracle: string, reasonCode: string, extra: Rec = {}) =>
   JSON.stringify({ confirmed: false, oracle, reasonCode, receiptId: null, ...extra })
 
@@ -822,8 +822,8 @@ const turn = (calls: Array<{ id: string; name: string; args: Rec; result: string
 
 /** Per-engine turns in the exact wire each engine produces (bash exit= vs bare kernel JSON). */
 const ENGINE_TURNS: Record<string, Rec[][]> = {
-  // minimal: bash `kovo-run --prove` -> `exit=<n>\n<verdict JSON>` (one with a log line before the JSON).
-  'coding-swarm-minimal': [
+  // coordinator: bash `kovo-run --prove` -> `exit=<n>\n<verdict JSON>` (one with a log line before the JSON).
+  'coding-swarm-coordinator': [
     turn([
       {
         id: 'm1',
@@ -910,7 +910,7 @@ function buildEngineTranscripts(root: string, target: string) {
 }
 
 const EXPECTED: Record<string, Rec> = {
-  'coding-swarm-minimal': {
+  'coding-swarm-coordinator': {
     proveCalls: 2,
     exit127: 1,
     rejects: [{ oracle: 'authz_diff', failedStage: 'round2', reasonCode: 'no_diff', count: 2 }],
@@ -1012,10 +1012,10 @@ describe('recall-canary-collect: every prove wire format', () => {
       assert.deepEqual(row.topRejects, EXPECTED[engine].rejects, engine)
       assert.ok(row.topRejects.length > 0, `${engine} topRejects populated`)
     }
-    // minimal's exit=127 fails its row closed; the other two engines are green.
+    // the coordinator's exit=127 fails its row closed; the other two engines are green.
     assert.deepEqual(
       report.failures.map((f: Rec) => [f.engine, f.reason]),
-      [['coding-swarm-minimal', 'exit_127']],
+      [['coding-swarm-coordinator', 'exit_127']],
     )
     assert.equal(report.providerPreflight.verdict, 'PASS')
   })
@@ -1230,11 +1230,11 @@ describe('recall-canary real process: --engine fast canary + target manifest hea
 
   it('real process: the fast canary keeps the provider preflight fail-closed (no race without a green pool)', () => {
     // Temp HOME has no ~/guardian-data: the real preflight snapshot fails, so the stub race is never invoked.
-    const s = setup(['coding-swarm-minimal'], 'canary-fast-red', null)
-    const { child, report } = runCli(s, 'canary-fast-red', ['--engine', 'minimal'])
+    const s = setup(['coding-swarm-coordinator'], 'canary-fast-red', null)
+    const { child, report } = runCli(s, 'canary-fast-red', ['--engine', 'coordinator'])
     assert.equal(child.status, 1, child.stderr + child.stdout)
     assert.equal(report.verdict, 'FAIL')
-    assert.deepEqual(report.engines, ['coding-swarm-minimal'])
+    assert.deepEqual(report.engines, ['coding-swarm-coordinator'])
     assert.equal(report.timeoutSec, 120)
     assert.deepEqual(
       report.failures.map((f: Rec) => f.reason),
@@ -1246,8 +1246,8 @@ describe('recall-canary real process: --engine fast canary + target manifest hea
 
   it('--playback-cassettes requires a directory', () => {
     const runId = 'canary-playback'
-    const s = setup(['coding-swarm-minimal'], runId, null)
-    const { child } = runCli(s, runId, ['--engine', 'minimal', '--playback-cassettes'])
+    const s = setup(['coding-swarm-coordinator'], runId, null)
+    const { child } = runCli(s, runId, ['--engine', 'coordinator', '--playback-cassettes'])
     assert.equal(child.status, rc.USAGE_EXIT_CODE)
     assert.match(child.stderr, /--playback-cassettes needs a value/)
     assert.match(child.stderr, /--playback-cassettes <dir>/)
@@ -1298,9 +1298,9 @@ describe('recall-canary real process: --engine fast canary + target manifest hea
     }
   }
 
-  it('--engine minimal races (real babysitter -> stub race), collects and gates ONLY minimal', async () => {
-    const s = setup(['coding-swarm-minimal'], 'canary-fast', null)
-    const report = await raceLocal(s, 'canary-fast', ['--engine', 'minimal'])
+  it('--engine coordinator races (real babysitter -> stub race), collects and gates ONLY the coordinator', async () => {
+    const s = setup(['coding-swarm-coordinator'], 'canary-fast', null)
+    const report = await raceLocal(s, 'canary-fast', ['--engine', 'coordinator'])
     assert.equal(
       existsSync(s.dispatchMarker),
       false,
@@ -1308,7 +1308,7 @@ describe('recall-canary real process: --engine fast canary + target manifest hea
     )
     const argv: string[] = JSON.parse(readFileSync(s.argvFile, 'utf8'))
     const at = (f: string) => argv[argv.indexOf(f) + 1]
-    assert.equal(at('--engines'), 'coding-swarm-minimal')
+    assert.equal(at('--engines'), 'coding-swarm-coordinator')
     assert.equal(at('--targets'), 'formbricks,formbricks-clean')
     assert.deepEqual([at('--clones'), at('--cell-timeout-sec')], ['1', '120'])
     assert.equal(at('--record-cassettes'), s.cassettes)
@@ -1316,10 +1316,10 @@ describe('recall-canary real process: --engine fast canary + target manifest hea
     assert.equal(argv.includes('--no-repo'), false)
     assert.equal(report.verdict, 'PASS')
     assert.equal(report.noRepo, false)
-    assert.deepEqual(report.engines, ['coding-swarm-minimal'])
+    assert.deepEqual(report.engines, ['coding-swarm-coordinator'])
     assert.deepEqual(
       report.rows.map((r: Rec) => [r.engine, r.confirmed, r.twinFp, r.proveCalls, r.sessions]),
-      [['coding-swarm-minimal', 1, 0, 2, 2]],
+      [['coding-swarm-coordinator', 1, 0, 2, 2]],
     )
     assert.deepEqual(report.failures, [])
     assert.equal(report.providerPreflight.verdict, 'PASS')
@@ -1331,8 +1331,8 @@ describe('recall-canary real process: --engine fast canary + target manifest hea
   })
 
   it('--no-repo forwards black-box mode to the real race argv and records noRepo: true', async () => {
-    const s = setup(['coding-swarm-minimal'], 'canary-no-repo', null)
-    const report = await raceLocal(s, 'canary-no-repo', ['--engine', 'minimal', '--no-repo'])
+    const s = setup(['coding-swarm-coordinator'], 'canary-no-repo', null)
+    const report = await raceLocal(s, 'canary-no-repo', ['--engine', 'coordinator', '--no-repo'])
     const argv: string[] = JSON.parse(readFileSync(s.argvFile, 'utf8'))
     assert.equal(argv.filter(a => a === '--no-repo').length, 1)
     // The cassette pair stays last: the legacy-help fallback strips exactly the trailing two args.
@@ -1342,11 +1342,11 @@ describe('recall-canary real process: --engine fast canary + target manifest hea
   })
 
   it('a KOVO_FOUNDRY_DIR target manifest is printed as the header and embedded in canary.json', () => {
-    const s = setup(['coding-swarm-minimal'], 'canary-manifest', {
+    const s = setup(['coding-swarm-coordinator'], 'canary-manifest', {
       ...MANIFEST,
       notes: 'cross-org\nIDOR',
     })
-    const { child, report } = runCli(s, 'canary-manifest', ['--engines', 'minimal'])
+    const { child, report } = runCli(s, 'canary-manifest', ['--engines', 'coordinator'])
     // The header is printed (and embedded) before the preflight, so it survives the temp HOME's red preflight.
     assert.equal(child.status, 1, child.stderr + child.stdout)
     const lines = child.stdout.split('\n')
@@ -1356,7 +1356,7 @@ describe('recall-canary real process: --engine fast canary + target manifest hea
     )
     assert.equal(lines[1], 'Notes: cross-org IDOR')
     assert.deepEqual(report.targetManifest, { ...MANIFEST, notes: 'cross-org IDOR' })
-    // `--engines minimal` is a subset, not the fast preset: the default per-cell timeout stands.
+    // `--engines coordinator` is a subset, not the fast preset: the default per-cell timeout stands.
     assert.equal(report.timeoutSec, 180)
   })
 })
@@ -1441,16 +1441,19 @@ describe('loadTargetManifest / --engine parsing', () => {
   })
 
   it('--engine resolves aliases, excludes --engines, and is the only flag that defaults to 120s', () => {
-    const o = rc.parseCanaryArgs(['--engine', 'coord-v2'])
-    assert.deepEqual([o.engines, o.timeoutSec], [['coding-swarm-coord-v2'], 120])
-    assert.equal(rc.parseCanaryArgs(['--engine', 'minimal', '--timeout-sec', '90']).timeoutSec, 90)
-    assert.deepEqual(rc.parseCanaryArgs(['--engines', 'minimal,coding-swarm-coord-v2']).engines, [
-      'coding-swarm-minimal',
-      'coding-swarm-coord-v2',
+    const o = rc.parseCanaryArgs(['--engine', 'coordinator'])
+    assert.deepEqual([o.engines, o.timeoutSec], [['coding-swarm-coordinator'], 120])
+    assert.equal(
+      rc.parseCanaryArgs(['--engine', 'coordinator', '--timeout-sec', '90']).timeoutSec,
+      90,
+    )
+    assert.deepEqual(rc.parseCanaryArgs(['--engines', 'coordinator,coding-swarm-solo']).engines, [
+      'coding-swarm-coordinator',
+      'coding-swarm-solo',
     ])
     assert.deepEqual(rc.parseCanaryArgs(['--engine', 'high-coord']).engines, ['high-coord'])
     assert.throws(
-      () => rc.parseCanaryArgs(['--engine', 'minimal', '--engines', 'coord-v2']),
+      () => rc.parseCanaryArgs(['--engine', 'coordinator', '--engines', 'coding-swarm-solo']),
       rc.CanaryUsageError,
     )
     const rec = rc.parseCanaryArgs([

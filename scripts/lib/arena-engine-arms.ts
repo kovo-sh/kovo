@@ -121,7 +121,8 @@ export function registerArenaSwarmArms(): void {
       createdAt: '2026-12-09T00:00:00Z',
       hypothesis:
         'Baseline: one warm production-swarm worker with the full budget/deadline beats paying a coordinator tax.',
-      winMetric: 'kernel-confirmed findings per USD at 0 clean-twin FP vs the multi-lane coordinator',
+      winMetric:
+        'kernel-confirmed findings per USD at 0 clean-twin FP vs the multi-lane coordinator',
       killCriterion: 'any clean-twin FP',
       status: 'active',
     },

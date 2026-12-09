@@ -1,13 +1,13 @@
 /**
  * Engine surface-parity contract (`SHIFT-LEFT-VERTICAL-LADDER: a`, AGENTS.md *One shared runtime spine*).
  *
- * The surviving coding-swarm engines (`minimal`, `coord-v2`) may differ only in coordination topology:
- * static-asset filtering, operation-protocol classification, route-family identity, and the 1-call model route
- * triage all come from the shared spine (`core/discovery/harvest-route-class.ts`, `core/coverage/obligation-priority.ts`,
- * `core/coverage/llm-route-triage.ts`). This file feeds one realistic multi-protocol template set plus one
- * deterministic triage reply through the `minimal` engine's real ordering entry point (the shared catalog, triage,
- * and ledger order) and asserts its surface decisions; it also walks the experiment engines' TypeScript AST to reject
- * hand-rolled static-asset / protocol classifiers and to pin that `coord-v2` orders no host surface at all.
+ * Coding-swarm engines may differ only in coordination topology: static-asset filtering, operation-protocol
+ * classification, route-family identity, and the 1-call model route triage all come from the shared spine
+ * (`core/discovery/harvest-route-class.ts`, `core/coverage/obligation-priority.ts`, `core/coverage/llm-route-triage.ts`).
+ * This file feeds one realistic multi-protocol template set plus one deterministic triage reply through the shared
+ * spine (catalog, `rankRouteFamiliesWithLlm` triage, ledger order) and asserts its surface decisions; it also walks the
+ * TypeScript AST of the production Coordinator (`engine/coding-swarm/`, C43) and of any experiment engine to reject
+ * hand-rolled static-asset / protocol classifiers and to pin that the Coordinator orders no host surface at all.
  * Hermetic, `$0`, well under 5s.
  */
 import { describe, test } from 'node:test'
@@ -27,8 +27,8 @@ import {
 } from '../src/server/core/coverage/obligation-priority.ts'
 import { buildAdvisorySurfaceMap } from '../src/server/engine/coding-swarm/advisory-surface-map.ts'
 import {
-  applyLlmRouteTriage,
   buildCompactRouteCatalog,
+  rankRouteFamiliesWithLlm,
 } from '../src/server/core/coverage/llm-route-triage.ts'
 import type {
   CoverageObligation,
@@ -88,10 +88,10 @@ const OPID_ONLY_FIXTURE: Fixture = { templates: OPID_ONLY_TEMPLATES, reply: OPID
 const familyOf = (t: { readonly pathTemplate: string; readonly opId?: string }): string =>
   extractRouteFamily(t.pathTemplate, t.opId)
 
-// ---- engine driver (through its real ordering entry point) ---------------------------------------------------
+// ---- shared-spine driver (catalog -> triage -> ledger order) -------------------------------------------------
 
-/** `minimal`: shared catalog + `applyLlmRouteTriage` on a rank-accepting coverage port, then the shared ledger order. */
-async function minimalOrder(useRanks: boolean, fx: Fixture = PATH_SUFFIX_FIXTURE) {
+/** Shared catalog of the open frontier + `rankRouteFamiliesWithLlm` triage, then the shared ledger order. */
+async function spineOrder(useRanks: boolean, fx: Fixture = PATH_SUFFIX_FIXTURE) {
   const pending: CoverageObligation[] = fx.templates
     .filter(t => !hasStaticAssetExtension(t.pathTemplate))
     .map((t, i) => ({
@@ -110,29 +110,20 @@ async function minimalOrder(useRanks: boolean, fx: Fixture = PATH_SUFFIX_FIXTURE
       receiptId: null,
     }))
   let ranks: FamilyPriorityRanks = new Map()
-  const counters: string[] = []
-  // Rank-accepting coverage port (the hosted completion gate's `FamilyRankSink` + frontier shape).
-  const coverage = {
-    frontier: () => ({ pending, blocked: [] }),
-    setFamilyPriorityRanks: (r: FamilyPriorityRanks) => void (ranks = r),
-  }
   if (useRanks) {
-    await applyLlmRouteTriage({
-      coverage,
-      llm: { complete: async () => ({ text: fx.reply }) },
-      counter: name => void counters.push(name),
+    const triage = await rankRouteFamiliesWithLlm({
+      catalog: buildCompactRouteCatalog(pending),
+      callLlm: async () => fx.reply,
     })
-    assert.ok(
-      counters.includes('route_triage.applied'),
-      `minimal triage applied (${counters.join(',')})`,
-    )
+    assert.ok(triage.ok, `triage applied (${triage.fallbackReason ?? triage.skippedReason})`)
+    ranks = triage.familyPriorityRanks
   }
   return { ordered: orderObligationsByDiversity(pending, pending, ranks), ranks }
 }
 
 // ---- behavioral parity ---------------------------------------------------------------------------------------
 
-describe('engine surface parity: the shared spine drives the minimal engine surface decisions', () => {
+describe('engine surface parity: the shared spine drives every engine surface decision', () => {
   test('shared catalog drops the build chunk and keeps both same-page Server Actions in one next-action family', () => {
     const catalog = buildCompactRouteCatalog(TEMPLATES)
     assert.deepEqual(
@@ -149,8 +140,8 @@ describe('engine surface parity: the shared spine drives the minimal engine surf
     ])
   })
 
-  test('minimal: static chunk dropped, both Server Actions kept, top-ranked family first', async () => {
-    const { ordered, ranks } = await minimalOrder(true)
+  test('shared spine: static chunk dropped, both Server Actions kept, top-ranked family first', async () => {
+    const { ordered, ranks } = await spineOrder(true)
     assert.deepEqual([...ranks.keys()], RANKED_FAMILIES)
     assert.equal(
       ordered.some(o => o.pathTemplate === STATIC_CHUNK),
@@ -166,15 +157,15 @@ describe('engine surface parity: the shared spine drives the minimal engine surf
     assert.equal(familyOf(ordered[0]!), REST_FAMILY)
   })
 
-  test('minimal keeps the ranked family set, and the rank map (not structure) leads with the REST family', async () => {
-    const minimal = await minimalOrder(true)
+  test('the shared spine keeps the ranked family set, and the rank map (not structure) leads with the REST family', async () => {
+    const spine = await spineOrder(true)
     const families = (xs: readonly { readonly pathTemplate: string; readonly opId?: string }[]) =>
       [...new Set(xs.map(familyOf))].sort()
     const expected = [...RANKED_FAMILIES].sort()
-    assert.deepEqual(families(minimal.ordered), expected)
+    assert.deepEqual(families(spine.ordered), expected)
     // The structural (`--no-llm`) order does not lead with the unparameterized REST read:
     // the shared ranking, not structure, is what moves it first.
-    assert.notEqual(familyOf((await minimalOrder(false)).ordered[0]!), REST_FAMILY)
+    assert.notEqual(familyOf((await spineOrder(false)).ordered[0]!), REST_FAMILY)
   })
 })
 
@@ -195,15 +186,15 @@ describe('engine surface parity: opId-only multiplexed rows keep their triage ra
     }
   })
 
-  test('minimal keys opId-only rows by familyOf and leads with the top-ranked RPC family', async () => {
-    const minimal = await minimalOrder(true, OPID_ONLY_FIXTURE)
-    assert.deepEqual([...minimal.ranks.keys()], OPID_ONLY_RANKED)
-    assert.deepEqual(families(minimal.ordered), [...OPID_ONLY_RANKED].sort())
-    assert.equal(familyOf(minimal.ordered[0]!), GQL_FAMILY, 'top-ranked family')
+  test('the shared spine keys opId-only rows by familyOf and leads with the top-ranked RPC family', async () => {
+    const spine = await spineOrder(true, OPID_ONLY_FIXTURE)
+    assert.deepEqual([...spine.ranks.keys()], OPID_ONLY_RANKED)
+    assert.deepEqual(families(spine.ordered), [...OPID_ONLY_RANKED].sort())
+    assert.equal(familyOf(spine.ordered[0]!), GQL_FAMILY, 'top-ranked family')
   })
 
-  test('minimal advisory map ranks opId-only rows under their triage family and resolves RPC focus families', async () => {
-    const { ranks } = await minimalOrder(true, OPID_ONLY_FIXTURE)
+  test('the worker advisory map ranks opId-only rows under their triage family and resolves RPC focus families', async () => {
+    const { ranks } = await spineOrder(true, OPID_ONLY_FIXTURE)
     const map = buildAdvisorySurfaceMap({
       wireTemplates: OPID_ONLY_TEMPLATES,
       familyPriorityRanks: ranks,
@@ -284,10 +275,12 @@ function findDuplicatedClassifiers(file: string, text: string): ClassifierHit[] 
   return hits
 }
 
-function engineSources(engineDir: string): { file: string; text: string }[] {
-  const root = join(REPO_ROOT, 'src', 'server', 'experiments', engineDir)
+function sourcesUnder(
+  root: string,
+  keep: (f: string) => boolean,
+): { file: string; text: string }[] {
   return readdirSync(root, { recursive: true, encoding: 'utf8' })
-    .filter(f => f.endsWith('.ts'))
+    .filter(f => f.endsWith('.ts') && keep(f))
     .sort()
     .map(f => {
       const abs = join(root, f)
@@ -295,11 +288,19 @@ function engineSources(engineDir: string): { file: string; text: string }[] {
     })
 }
 
-const ENGINE_DIRS = readdirSync(join(REPO_ROOT, 'src', 'server', 'experiments')).filter(d =>
-  d.startsWith('coding-swarm-'),
-)
+const EXPERIMENTS_ROOT = join(REPO_ROOT, 'src', 'server', 'experiments')
+const ENGINE_DIRS = readdirSync(EXPERIMENTS_ROOT).filter(d => d.startsWith('coding-swarm-'))
+const engineSources = (dir: string) => sourcesUnder(join(EXPERIMENTS_ROOT, dir), () => true)
 
-describe('engine surface parity: experiment engines never duplicate shared classifiers', () => {
+/** The production Coordinator (C43): every `coordinator-*.ts` module plus its Solo-Lead / worker-pool / doctrine files. */
+const COORDINATOR_ROOT = join(REPO_ROOT, 'src', 'server', 'engine', 'coding-swarm')
+const COORDINATOR_EXTRA = ['solo-lead.ts', 'swarm-worker-loop.ts', 'swarm-prompt-doctrine.ts']
+const coordinatorSources = () =>
+  sourcesUnder(COORDINATOR_ROOT, f => f.startsWith('coordinator-') || COORDINATOR_EXTRA.includes(f))
+/** Shared protocol / identity classifiers the Coordinator may import from `obligation-priority.ts` (never its order). */
+const SHARED_CLASSIFIERS = ['detectOperationProtocol', 'extractRouteFamily', 'wireTemplateIdentity']
+
+describe('engine surface parity: the Coordinator and experiment engines never duplicate shared classifiers', () => {
   test('the AST scan flags hand-rolled static-asset and protocol classifiers (detector is not vacuous)', () => {
     const dirty = [
       `const ASSET = /\\.(?:js|css|map)$/i`,
@@ -318,22 +319,46 @@ describe('engine surface parity: experiment engines never duplicate shared class
     assert.deepEqual(findDuplicatedClassifiers('clean.ts', clean), [])
   })
 
-  test('every experiment engine is discovered', () => {
-    assert.deepEqual(ENGINE_DIRS.sort(), ['coding-swarm-coord-v2', 'coding-swarm-coordinator'])
+  test('every Coordinator source file is discovered', () => {
+    const files = coordinatorSources().map(f => f.file.split('/').at(-1))
+    for (const f of [
+      'coordinator-engine.ts',
+      'coordinator-loop.ts',
+      'coordinator-prompts.ts',
+      ...COORDINATOR_EXTRA,
+    ])
+      assert.ok(files.includes(f), f)
   })
 
-  // coord-v2 orders no host surface (its LLM coordinator chooses areas from source): it must import no host
-  // route-bucketing module at all, rather than the shared surface-ordering spine.
-  test('coding-swarm-coord-v2: imports no host route-bucketing / obligation-claim module', () => {
-    const bucketing = ['obligation-priority.ts', 'llm-route-triage.ts', 'host-coverage-ledger.ts']
-    for (const { file, text } of engineSources('coding-swarm-coord-v2')) {
+  // The Coordinator orders no host surface (its LLM chooses areas from source and live facts): it imports no host
+  // route-bucketing / claim-order module, and from `obligation-priority.ts` only the shared protocol classifiers.
+  test('coding-swarm-coordinator: imports no host route-bucketing / obligation-claim module', () => {
+    const bucketing = ['llm-route-triage.ts', 'host-coverage-ledger.ts']
+    for (const { file, text } of coordinatorSources()) {
       const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
       for (const stmt of sf.statements) {
         if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue
         const spec = stmt.moduleSpecifier.text
         assert.ok(!bucketing.some(m => spec.endsWith(`/${m}`)), `${file} imports ${spec}`)
+        if (!spec.endsWith('/obligation-priority.ts')) continue
+        const bindings = stmt.importClause?.namedBindings
+        assert.ok(
+          bindings && ts.isNamedImports(bindings),
+          `${file}: named imports only from ${spec}`,
+        )
+        for (const el of bindings.elements) {
+          const name = (el.propertyName ?? el.name).text
+          assert.ok(SHARED_CLASSIFIERS.includes(name), `${file} imports ${name} from ${spec}`)
+        }
       }
     }
+  })
+
+  test('coding-swarm-coordinator: zero hand-rolled static-asset / next-action / RPC protocol classifiers', () => {
+    assert.deepEqual(
+      coordinatorSources().flatMap(f => findDuplicatedClassifiers(f.file, f.text)),
+      [],
+    )
   })
 
   for (const dir of ENGINE_DIRS) {

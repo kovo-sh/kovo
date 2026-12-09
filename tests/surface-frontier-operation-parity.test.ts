@@ -4,8 +4,8 @@
  *   (a) the coverage binding seeds route-IR Server Actions on their full `opKey` path (`<page>#action:<export>`), never
  *       collapsed onto a bare page POST, and a live `Next-Action` attempt settles on its `#next-action:<id>` obligation;
  *   (b) the response frontier extractor binds every Server Action edge to its response origin + page template;
- *   (c) `readCodingSurface` and the minimal engine's route triage (`applyLlmRouteTriage` over the real coverage
- *       binding) both rank > 4 route families (incl. the frontier's `next-action:<id>` op) when the vault holds only
+ *   (c) `readCodingSurface` and the LLM route triage (`rankRouteFamiliesWithLlm` over the real coverage binding's
+ *       frontier) both rank > 4 route families (incl. the frontier's `next-action:<id>` op) when the vault holds only
  *       four bootstrap login templates.
  * Hermetic (temp `/surface/` dir, in-memory runtime), < 5s.
  */
@@ -17,8 +17,9 @@ import { after, describe, it } from 'node:test'
 
 import { readCodingSurface } from '../src/server/app/coding-surface-projector.ts'
 import {
-  applyLlmRouteTriage,
   buildCompactRouteCatalog,
+  createRouteTriageCallerFromSwarmLlm,
+  rankRouteFamiliesWithLlm,
   ROUTE_TRIAGE_SYSTEM_PROMPT,
 } from '../src/server/core/coverage/llm-route-triage.ts'
 import type { RuntimeWireTemplate } from '../src/server/core/ports/kovo-scan-runtime.ts'
@@ -204,27 +205,26 @@ describe('surface frontier operation parity', () => {
     assert.ok(buildCompactRouteCatalog(snap.templates).length > BOOTSTRAP.length)
   })
 
-  it('(c2) the minimal engine route triage sees the coverage frontier (> 4 families, incl. the Server Action)', async () => {
+  it('(c2) the route triage sees the coverage frontier (> 4 families, incl. the Server Action)', async () => {
     const { binding } = seededCoverage(surfaceDir())
     assert.ok(
       coverageFrontierTemplates(binding.port, []).some(t => t.opId === `POST ${actionPath}`),
     )
     const prompts: string[] = []
-    const counters: Record<string, number> = {}
-    await applyLlmRouteTriage({
-      coverage: binding.port,
-      llm: {
+    const { pending, blocked } = binding.port.frontier()
+    const triage = await rankRouteFamiliesWithLlm({
+      catalog: buildCompactRouteCatalog([...pending, ...blocked]),
+      callLlm: createRouteTriageCallerFromSwarmLlm({
         async complete(req) {
           assert.equal(req.messages[0]?.content, ROUTE_TRIAGE_SYSTEM_PROMPT)
           prompts.push(req.messages.at(-1)?.content ?? '')
           return { text: JSON.stringify({ rankedFamilies: [] }) }
         },
-      },
-      counter: (name, delta = 1) => void (counters[name] = (counters[name] ?? 0) + delta),
+      }),
     })
     assert.equal(prompts.length, 1, 'one route triage call')
     assert.ok(
-      counters['route_triage.families_total']! > BOOTSTRAP.length,
+      triage.totalFamilies > BOOTSTRAP.length,
       'route triage sees more than the bootstrap families',
     )
     assert.match(
