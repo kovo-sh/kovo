@@ -20,6 +20,10 @@ import { assertNever, type RunLlmBinding } from '../engine/coding-swarm/seam-con
 import type { V9Option7ExecutionSeam, V9Option7StorageSeam } from '../engine/index.ts'
 import { BudgetExceededError } from '../runtime/llm/provider-core-errors.ts'
 import {
+  getRunTokenTelemetrySummary,
+  type RunTokenTelemetrySummary,
+} from '../runtime/llm/token-telemetry.ts'
+import {
   createInProcessExecutionSeam,
   type InProcessExecutionSeamOptions,
   type InProcessPrincipalSummary,
@@ -35,9 +39,19 @@ export type RunCellStopReason =
 /** The cell's LLM binding is one of the canonical required seam ADTs (`seam-contracts.ts`). */
 export type { RunLlmBinding }
 
+export type { RunTokenTelemetrySummary }
+
+/** The runtime the engine receives (the seam's own, with the cell's LLM binding applied). */
+export type CellRuntime = Parameters<KovoEngine['run']>[0] & { readonly llm?: SwarmLlmPort | null }
+
 export interface RunCellOptions extends InProcessExecutionSeamOptions {
   readonly engine: KovoEngine
   readonly llm: RunLlmBinding
+  /**
+   * Observing decorator over the ONE runtime, applied after the LLM binding (arena role-cost / latency / tick meters);
+   * it must return the same runtime contract it was given. Absent: the engine receives the bound runtime as is.
+   */
+  readonly observe?: (rt: CellRuntime) => CellRuntime
 }
 
 export interface RunCellResult {
@@ -58,6 +72,8 @@ export interface RunCellResult {
   readonly hostCounters: Readonly<Record<string, number>>
   /** Bridge counters (`broker.*`, `kernel.*`, `coverage.*`, ...) from the run's completion / failure event. */
   readonly engineCounters: Readonly<Record<string, number>>
+  /** The run's provider token / cache / back-pressure / response-signal summary, read before the cell disposed it. */
+  readonly tokenTelemetry: RunTokenTelemetrySummary
 }
 
 const TERMINAL_EVENTS: ReadonlySet<string> = new Set(['v9.option7.completed', 'v9.option7.failed'])
@@ -87,8 +103,6 @@ const numericRecord = (v: unknown): Record<string, number> =>
       )
     : {}
 
-type CellRuntime = Parameters<KovoEngine['run']>[0] & { readonly llm?: SwarmLlmPort | null }
-
 /** The runtime handed to the engine: the seam's own, or (cassette) the same runtime over the observed LLM port. */
 function bindCellLlm(rt: CellRuntime, binding: RunLlmBinding): CellRuntime {
   switch (binding.kind) {
@@ -113,7 +127,10 @@ export async function runCell(opts: RunCellOptions): Promise<RunCellResult> {
   const observed: KovoEngine = {
     id: engine.id,
     ...(engine.experimental !== undefined ? { experimental: engine.experimental } : {}),
-    run: async (rt, cfg) => (engineResult = await engine.run(bindCellLlm(rt, opts.llm), cfg)),
+    run: async (rt, cfg) => {
+      const bound = bindCellLlm(rt, opts.llm)
+      return (engineResult = await engine.run(opts.observe ? opts.observe(bound) : bound, cfg))
+    },
   }
   const base = cell.seam
   // Tap the terminal event for the bridge's measured counters; every other storage member delegates to the run store.
@@ -130,9 +147,12 @@ export async function runCell(opts: RunCellOptions): Promise<RunCellResult> {
       base.onError?.(err)
     },
   }
+  let tokenTelemetry: RunTokenTelemetrySummary
   try {
     await runCodingSwarmOnSeam(seam, { id: cell.run.id }, observed)
   } finally {
+    // Run-scoped telemetry is purged by the session's disposers: read it first.
+    tokenTelemetry = getRunTokenTelemetrySummary(cell.run.id)
     await cell.dispose()
   }
   const metrics = base.getMetrics?.()
@@ -155,5 +175,6 @@ export async function runCell(opts: RunCellOptions): Promise<RunCellResult> {
       ...(opts.llm.kind === 'cassette' ? { [`run_cell.llm_cassette_${opts.llm.mode}`]: 1 } : {}),
     },
     engineCounters,
+    tokenTelemetry,
   }
 }
