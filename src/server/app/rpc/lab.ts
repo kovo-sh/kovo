@@ -11,6 +11,11 @@ import type { ActionContext } from '../action-context.ts'
 
 /** Out-of-root FS sentinels minted by product lab launches (`ctx.prove.fileBoundary`), keyed by run id. */
 const ownedSentinelsByRun = new Map<string, LabFsSentinelMount>()
+/**
+ * Single-flight guard: the sentinel minted by the one in-flight `startRunLab` boot per run id. Overlapping
+ * starts are refused before any owned sentinel is touched, so a racing call never tears down an active boot.
+ */
+const inflightBootSentinelsByRun = new Map<string, LabFsSentinelMount>()
 
 function releaseOwnedLabFsSentinel(runId: string): void {
   const mount = ownedSentinelsByRun.get(runId)
@@ -18,8 +23,17 @@ function releaseOwnedLabFsSentinel(runId: string): void {
   if (mount) removeLabFsSentinel(mount)
 }
 
+function disposeRunLabFsSentinels(runId: string): void {
+  const owned = ownedSentinelsByRun.get(runId)
+  const inflight = inflightBootSentinelsByRun.get(runId)
+  ownedSentinelsByRun.delete(runId)
+  inflightBootSentinelsByRun.delete(runId)
+  if (owned) removeLabFsSentinel(owned)
+  if (inflight) removeLabFsSentinel(inflight)
+}
+
 // Product-launched lab sentinels never outlive their run (lab stop releases them earlier).
-registerRunDisposer('lab:owned-fs-sentinel', releaseOwnedLabFsSentinel)
+registerRunDisposer('lab:owned-fs-sentinel', disposeRunLabFsSentinels)
 
 export function serializeLabTarget(handle: LabTargetHandle | undefined) {
   if (!handle) return null
@@ -48,10 +62,12 @@ async function startRunLab({ store, execution }: ActionContext, data: { runId: s
     throw new Error('Enable local lab in Project settings before starting LabRunner.')
   }
   const repoDir = resolvePrimaryLabRepoDir(db.directory, project.id, project.labConfig.repo)
+  if (inflightBootSentinelsByRun.has(run.id)) {
+    throw new Error('LabRunner is already starting for this run; wait for the in-flight boot to finish.')
+  }
   // Per-run out-of-root FS sentinels (`ctx.prove.fileBoundary`), removed on lab stop or run cleanup.
-  releaseOwnedLabFsSentinel(run.id) // a relaunch stops the previous stack first
   const fsSentinelMount = mintLabFsSentinel({ baseDir: tmpdir() })
-  ownedSentinelsByRun.set(run.id, fsSentinelMount)
+  inflightBootSentinelsByRun.set(run.id, fsSentinelMount)
   try {
     const handle = await execution().labRunner.startLabTarget({
       runId: run.id,
@@ -63,10 +79,21 @@ async function startRunLab({ store, execution }: ActionContext, data: { runId: s
       fsSentinelMount,
       signal: AbortSignal.timeout(120_000),
     })
+    if (inflightBootSentinelsByRun.get(run.id) !== fsSentinelMount) {
+      // Run state was disposed mid-boot: the disposer already removed this sentinel; never re-own it.
+      await execution().labRunner.stopLabTarget(run.id)
+      throw new Error('LabRunner boot finished after its run was disposed; lab sentinel already released.')
+    }
+    // The relaunch has replaced the previous stack: only now release the previous owned sentinel.
+    releaseOwnedLabFsSentinel(run.id)
+    ownedSentinelsByRun.set(run.id, fsSentinelMount)
     return { target: serializeLabTarget(handle) }
   } catch (err) {
-    releaseOwnedLabFsSentinel(run.id)
+    // Release only the sentinel THIS call minted; the previously owned (active) sentinel stays intact.
+    if (ownedSentinelsByRun.get(run.id) !== fsSentinelMount) removeLabFsSentinel(fsSentinelMount)
     throw err
+  } finally {
+    if (inflightBootSentinelsByRun.get(run.id) === fsSentinelMount) inflightBootSentinelsByRun.delete(run.id)
   }
 }
 
