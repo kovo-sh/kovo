@@ -40,6 +40,7 @@
  * (`lib/arena-persona-liveness.ts`, `--auth-check-path`, `--persona-refresh-hook`) fails a cell before any LLM call.
  * LLM cassettes (`lib/arena-cassette.mts`): every cell records to / replays `$0` (Synth-LLM SSE replay lane) from
  * `<dir>/<engine>__<target>.jsonl`; cells carry `cassetteMode` + `cassettePath` (+ playback `cassetteTelemetry`).
+ * OOB custody (`lib/arena-oob-broker.ts`): one real canary listener per race backs every cell's `oob_custody` rounds.
  * Role cost: in-process cells carry `roleCost` (coordinator vs worker USD + cached-input shares), printed per engine.
  */
 import { spawnSync } from 'node:child_process'
@@ -51,7 +52,6 @@ import type {
   ExperimentManifest,
   KovoEngine,
   KovoEngineResult,
-  RuntimeWireTemplate,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import {
@@ -63,6 +63,8 @@ import { createArenaCellTick } from './lib/arena-cell-tick.ts'
 import { openArenaCellCassette, resolveArenaCassetteMode } from './lib/arena-cassette.mts'
 import type { CellHostStop } from './lib/arena-host-coverage.ts'
 import { createHostedRepoShell } from './lib/hosted-repo-shell.ts'
+import { createArenaOobBroker, type ArenaOobBroker } from './lib/arena-oob-broker.ts'
+import { loadTemplatesForTarget } from './lib/arena-templates.ts'
 import * as arenaStop from './lib/arena-graceful-stop.ts'
 import * as personaAuth from './lib/arena-persona-liveness.ts'
 import type { ArenaCellError, SmokePreflightRecord } from './lib/arena-graceful-stop.ts'
@@ -269,41 +271,6 @@ export function loadPersonasForTarget(
   })
 }
 
-function normalizeTemplates(raw: unknown): RuntimeWireTemplate[] {
-  if (!Array.isArray(raw)) return []
-  const out: RuntimeWireTemplate[] = []
-  for (const item of raw) {
-    if (!item || typeof item !== 'object') continue
-    const rec = item as Record<string, unknown>
-    const method = typeof rec.method === 'string' ? rec.method.toUpperCase() : 'GET'
-    const rawPath = typeof rec.pathTemplate === 'string' ? rec.pathTemplate : rec.path
-    const pathTemplate = typeof rawPath === 'string' ? rawPath : null
-    if (!pathTemplate) continue
-    out.push({
-      method,
-      pathTemplate,
-      ...(typeof rec.opId === 'string' ? { opId: rec.opId } : {}),
-    })
-  }
-  return out
-}
-
-/** Load optional wire template seeds for `target` from `--templates-json`. */
-export function loadTemplatesForTarget(opts: ArenaOptions, target: string): RuntimeWireTemplate[] {
-  if (!opts.templatesJson) return []
-  const filePath = resolve(opts.templatesJson)
-  if (!existsSync(filePath))
-    throw new ArenaUsageError(`--templates-json not found: ${opts.templatesJson}`)
-  const parsed: unknown = JSON.parse(readFileSync(filePath, 'utf8'))
-  if (Array.isArray(parsed)) return normalizeTemplates(parsed)
-  if (parsed && typeof parsed === 'object') {
-    const rec = parsed as Record<string, unknown>
-    if (Array.isArray(rec[target])) return normalizeTemplates(rec[target])
-    if (Array.isArray(rec.templates)) return normalizeTemplates(rec.templates)
-  }
-  return []
-}
-
 function resolveDataDirForRun(opts: ArenaOptions): string | null {
   if (opts.noLlm) return null
   if (opts.dataDir) return resolve(opts.dataDir)
@@ -461,6 +428,7 @@ export async function runExperimentStep(
   step: ArenaStep,
   opts: ArenaOptions,
   raceStop = arenaStop.unarmedArenaRaceStop(),
+  oob: Pick<ArenaOobBroker, 'runtimeOptions'> | null = null, // null: OOB rounds fail closed
 ): Promise<ArenaCellResult> {
   const url = experimentTargetUrl(opts, step.target)
   const { engine } = resolveExperimentEngine(step.engineId)
@@ -503,6 +471,7 @@ export async function runExperimentStep(
         profileFilter: opts.profileFilter,
         transcript,
         ...cassette.runtimeOptions,
+        ...oob?.runtimeOptions,
       })
       // Scored cells read the same `/surface/` projection the smoke gate projects (`rt.surface` feeds engine seeding).
       // The projection lives in a per-cell temp dir (never inside `--repo-dir`) removed once the runtime is disposed.
@@ -674,6 +643,7 @@ function runStep(step: ArenaStep): ArenaCellOutcome {
 
 export async function main(argv: readonly string[] = process.argv.slice(2)): Promise<number> {
   const raceStop = arenaStop.createArenaRaceStop()
+  let oob: ArenaOobBroker | null = null // one canary listener per race, shared by every in-process cell
   try {
     const opts = parseArenaArgs(raceStop.parseArgs(argv))
     await loadExperimentEngines()
@@ -701,6 +671,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       return 0
     }
     for (const s of plan) if (s.benchCmd === null) experimentTargetUrl(opts, s.target)
+    if (plan.some(s => s.benchCmd === null)) oob = await createArenaOobBroker({ local: opts.local })
     const results: ArenaCellOutcome[] = []
     const errors: ArenaCellError[] = []
     const preflight = new Map<string, SmokePreflightRecord>()
@@ -756,7 +727,8 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
         url: targetBaseUrl(opts, s.target),
         healthPath: opts.healthPath,
         restartHook: opts.restartHook,
-        run: async () => (s.benchCmd !== null ? runStep(s) : runExperimentStep(s, opts, raceStop)),
+        run: async () =>
+          s.benchCmd !== null ? runStep(s) : runExperimentStep(s, opts, raceStop, oob),
         connRefusedOf: cell => cell.connRefused ?? 0,
         keepAttempt: o =>
           'value' in o &&
@@ -793,6 +765,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     return err instanceof ArenaUsageError ? 2 : 1
   } finally {
     raceStop.dispose()
+    await oob?.close()
   }
 }
 

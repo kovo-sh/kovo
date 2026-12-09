@@ -283,6 +283,8 @@ describe('arena-race real-process harness E2E', { concurrency: true }, () => {
     assert.ok((counters['broker.exchanges'] ?? 0) >= 1, 'every request crossed the host broker')
     for (const tick of run.stderr.split('\n').filter(l => l.startsWith(TICK)))
       assert.match(tick, / exit127=0 /, 'no sandbox command was missing')
+    // `--local`: one real loopback canary listener backs the cell's oob_custody rounds.
+    assert.match(run.stderr, /\[arena-race\] oob canary listener http:\/\/127\.0\.0\.1:\d+ /)
   })
 
   it('--timeout-sec 2 stops a stuck cell on the wall clock and still flushes a valid cell.json', async () => {

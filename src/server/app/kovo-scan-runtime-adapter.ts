@@ -17,6 +17,7 @@
  *                 strictly single-stringified `tool_calls` arguments on turn 2+;
  *   - personas  — secret-free metadata for all configured authenticated personas plus `anonymous`;
  *   - telemetry — counter map, spend meter (including LLM spend), elapsed seconds.
+ *   - oob       — `oobBroker` (a live `CanaryBroker`) binds real `oob_custody` prove custody, else fails closed.
  * The host owns disposal: `dispose()` clears every per-run store.
  */
 import { isReplaySafeReadMethod } from '../core/http/method-semantics.ts'
@@ -104,6 +105,10 @@ import {
   type SwarmRpcServer,
 } from '../verify/coding-prove/index.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../verify/coding-prove/persona-aliases.ts'
+import {
+  bindBrokerOobCustody,
+  type ProveOobBroker,
+} from '../verify/coding-prove/prove-oob-custody.ts'
 import {
   hostedJarKey,
   hostedWireBodyOf,
@@ -230,6 +235,11 @@ export interface HostedRepoPort {
   listFiles(prefix?: string): Promise<readonly string[]>
 }
 
+/** The run's canary broker (a real `CanaryBroker` satisfies it); `unsubscribeRun` evicts this run on `dispose()`. */
+export interface RuntimeOobBroker extends ProveOobBroker {
+  unsubscribeRun(runId: string): unknown
+}
+
 export interface KovoScanRuntimeOptions {
   /** In-scope target URL; the broker refuses origins outside `allowedOrigins` (fail-closed). */
   readonly target: string
@@ -287,6 +297,8 @@ export interface KovoScanRuntimeOptions {
   readonly nowMs?: () => number
   /** Prior `rt.coverage.exportSnapshot()` (untrusted JSON) to resume the open coverage frontier (`--resume-run`). */
   readonly coverageResume?: unknown
+  /** Live canary broker backing `oob_custody` rounds; absent => OOB rounds settle `verify_backend_unavailable`. */
+  readonly oobBroker?: RuntimeOobBroker
 }
 
 export interface HostedKovoScanRuntime extends KovoScanRuntime {
@@ -1580,8 +1592,10 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
       { byteBodies: true as const },
     ),
     endSession: session => releaseHostedSessionJars([cookieJars, csrfJars], session),
-    // The hosted adapter owns no canary broker: OOB-rule rounds settle glue `verify_backend_unavailable`.
-    oobCustody: { kind: 'unavailable', reason: 'hosted_adapter_no_oob_broker' },
+    // No bound canary broker: OOB-rule rounds settle glue `verify_backend_unavailable` (fail closed).
+    oobCustody: opts.oobBroker
+      ? bindBrokerOobCustody(opts.oobBroker, runId, origin)
+      : { kind: 'unavailable', reason: 'hosted_adapter_no_oob_broker' },
     personas: personaSummaries,
     evidence: { kind: 'recorded', factLog, recordedIds },
     getRoleDenialWitnesses: filter => ledger.witnesses(filter),
@@ -1668,6 +1682,7 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
       if (ownsBreaker) breaker.dispose()
       vault.dispose()
       ledger.dispose()
+      opts.oobBroker?.unsubscribeRun(runId)
       recordedIds.clear()
       cookieJars.clear()
       csrfJars.clear()
