@@ -36,7 +36,6 @@ import { copyRepoTreeWithoutSymlinks } from '../src/server/remediation/patch-wor
 import {
   BoundedLineDecoder,
   MAX_WORKER_LINE_BYTES,
-  MAX_WORKER_OUTPUT_BYTES,
   WorkerOutputStreamError,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
 
@@ -440,9 +439,8 @@ describe('v5 security: repository ingestion and lab container user', () => {
   // MEDIUM #11 — bounded worker output
   // ============================================================================
 
-  test('worker output caps are 64 KiB per line and 4 MiB total', () => {
+  test('worker output cap is 64 KiB per line', () => {
     assert.equal(MAX_WORKER_LINE_BYTES, 64 * 1024)
-    assert.equal(MAX_WORKER_OUTPUT_BYTES, 4 * 1024 * 1024)
   })
 
   test('bounded worker decoder passes normal chunked NDJSON through unchanged', () => {
@@ -463,13 +461,14 @@ describe('v5 security: repository ingestion and lab container user', () => {
     )
   })
 
-  test('bounded worker decoder enforces the total output cap', () => {
-    const decoder = new BoundedLineDecoder({ maxLineBytes: 64, maxTotalBytes: 128 })
-    assert.deepEqual(decoder.push('{"chunk":"' + 'a'.repeat(40) + '"}\n'), ['{"chunk":"' + 'a'.repeat(40) + '"}'])
+  test('bounded worker decoder accounts bytes per line, not per session', () => {
+    const decoder = new BoundedLineDecoder({ maxLineBytes: 64 })
+    const line = '{"chunk":"' + 'a'.repeat(40) + '"}'
+    for (let i = 0; i < 16; i++) assert.deepEqual(decoder.push(line + '\n'), [line])
+    assert.equal(decoder.pendingBytes, 0)
     assert.throws(
-      () => decoder.push(Buffer.alloc(128, 0x42)),
-      (err: unknown) => err instanceof WorkerOutputStreamError && err.limit === 'total',
+      () => decoder.push(Buffer.alloc(65, 0x42)),
+      (err: unknown) => err instanceof WorkerOutputStreamError && err.limit === 'line',
     )
-    assert.ok(decoder.totalBytes > 128)
   })
 })
