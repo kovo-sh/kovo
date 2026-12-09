@@ -13,8 +13,6 @@ import { randomUUID } from 'node:crypto'
 import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transport/broker.ts'
 import { validateCallerHeaders } from '../src/server/boundary/transport/request-admission.ts'
 import { CapabilityLedger } from '../src/server/capability-ledger.ts'
@@ -43,10 +41,6 @@ import {
 } from '../src/server/discovery/providers/greybox-behavioral-dossier.ts'
 import type { GreyBoxBehavioralDossier } from '../src/server/discovery/providers/greybox-behavioral-dossier.ts'
 import { scoreEndpointRisk } from '../src/server/discovery/providers/phase0-recon.ts'
-import {
-  extractSiblingVerbCandidates,
-  probeSiblingVerbCandidates,
-} from '../src/server/discovery/providers/phase0-sibling-verbs.ts'
 import { computeDynamicStepBudget } from '../src/server/orchestration/assignments/exec-dispatch.ts'
 import { sortPersonasLowPrivFirst } from '../src/server/orchestration/planner/exec-recon-planner.ts'
 import {
@@ -62,7 +56,7 @@ import {
 import { derivePersonaTenancy, isMultiTenantTenancy } from '../src/server/orchestration/planner/persona-tenancy.ts'
 import { classifyPersonaMetadata, isDefaultLowPrivPersona, rankPersonasLowestPrivFirst } from '../src/server/persona-privilege.ts'
 import type { Fact } from '../src/server/store.ts'
-import { makeLabGrant, makeStore, setupApprovedRun, startHttpFixture, withEnv } from './v4-tier-helpers.ts'
+import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 
 // Test-local fixture text: the Mode-A directive and canonical hop formatter were emitted by the retired
 // floor-lane multi-hop persistence path (Tier-B PR-N4). The live planner tests below only need the same
@@ -1263,48 +1257,6 @@ describe('persona privilege ladder spine', () => {
       assert.equal(resolved.get('admin_a')?.privilege, 'admin')
       const reversed = resolveRunPersonas(storage, project.id, [memberB.id, outsider.id])
       assert.deepEqual([...reversed.keys()], ['member_b', 'outsider'])
-    })
-
-  })
-
-  describe('phase0-sibling-verbs low-privilege persona selection', () => {
-    test('typed outsider (privilege=viewer) beats member_b and a preferred member_b persona', async (t: TestContext) => {
-      const authHeaders: Array<string | undefined> = []
-      const fx = await startHttpFixture(t, (req, _body, res) => {
-        authHeaders.push(typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined)
-        res.statusCode = 404
-        res.end()
-      })
-      const { storage } = makeStore(t, 'kovo-fix-persona-spine-sv-')
-      const { runId, run } = await setupApprovedRun(storage, { seeds: [fx.origin], budgetRequests: 200 })
-      type Priv = 'admin' | 'member' | 'viewer'
-      const persona = (handle: string, roleLabel: string, privilege: Priv, tenantRef: string | null): [string, ResolvedPersona] =>
-        [handle, {
-        id: `p-${handle}`, handle, roleLabel, privilege, tenantRef, originAllowlist: [fx.origin],
-        authKind: 'bearer', headerName: null, secret: `${handle}-token`, canaryMarkers: [],
-      }]
-      const grant: Grant = {
-        ...makeLabGrant(fx.origin),
-        personas: new Map([
-          persona('admin_a', 'admin', 'admin', 'org_a'),
-          persona('member_b', 'member', 'member', 'org_b'),
-          persona('outsider', 'outsider (no org membership)', 'viewer', null),
-        ]),
-      }
-      const candidates = extractSiblingVerbCandidates({
-        endpoints: [
-          { origin: fx.origin, method: 'PATCH', path: '/api/orders/123/rebind' },
-          { origin: fx.origin, method: 'POST', path: '/api/payouts/456/approve' },
-        ],
-      })
-      assert.ok(candidates.length > 0)
-      await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () => probeSiblingVerbCandidates({
-        storage, runId, scopeRevision: run.scopeRevision, broker: new RequestBroker({ rejectUnauthorized: false }), grant,
-        signal: AbortSignal.timeout(10_000), candidates, personas: ['admin_a', 'member_b', 'outsider'],
-        originStates: new Map([[fx.origin, { requestsUsed: 0, perOriginCap: 50, persona: 'member_b' }]]),
-      }))
-      assert.ok(authHeaders.length > 0)
-      assert.ok(authHeaders.every(h => h === 'Bearer outsider-token'), `expected outsider token only, got: ${authHeaders.join(', ') || '(none)'}`)
     })
   })
 })

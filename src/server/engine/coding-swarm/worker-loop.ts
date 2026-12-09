@@ -21,6 +21,10 @@ import {
 } from '../../core/budgets/run-safety-budgets-llm.ts'
 import type { FamilyPriorityRanks } from '../../core/coverage/obligation-priority.ts'
 import {
+  collectSurfaceJsonlOps,
+  writeSurfaceJsonl,
+} from '../../core/coverage/surface-jsonl-writer.ts'
+import {
   createTurnProgress,
   isRunRefusal,
   type TurnProgress,
@@ -411,11 +415,20 @@ class MinimalCodingWorker {
     const head = [`Your area lease: ${area}`, `Worker id: ${workerId}`, work, cp?.header ?? '']
     const tail =
       'Orient with the starting focus and Advisory Surface Map, inspect auth/tenancy logic and cross-file flows freely, post brief claims/discoveries with kovo-board, prove defects with kovo-run --prove, and reply without a tool call only when high-value leads are exhausted.'
-    const advisory = buildAdvisorySurfaceMap({
+    const surfaceInput = {
       frontier: coverage?.frontier() ?? null,
       wireTemplates: rt.vault.listTemplates(),
       surfaceTemplates: rt.surface.read()?.templates ?? [],
       ...(this.o.familyPriorityRanks ? { familyPriorityRanks: this.o.familyPriorityRanks } : {}),
+    }
+    const rawOps = collectSurfaceJsonlOps(surfaceInput)
+    const surfaceJsonl = rawOps.length > 0 ? await writeSurfaceJsonl(scratchDir, rawOps) : null
+    if (surfaceJsonl) {
+      this.scratch.shareWithWorker(surfaceJsonl.path)
+      this.counter('surface.jsonl.ops_written', surfaceJsonl.opsWritten)
+    }
+    const advisory = buildAdvisorySurfaceMap({
+      ...surfaceInput,
       board,
       workerId,
       ...(this.o.suggestedFocusFamily !== undefined
@@ -432,6 +445,7 @@ class MinimalCodingWorker {
       const rendered = renderAdvisorySurfaceMap(advisory, {
         maxBytes: Math.floor(spare * (cp ? 0.4 : 0.5)),
         fullMapPath: this.scratch.shown(mapPath),
+        ...(surfaceJsonl ? { surfaceJsonlPath: this.scratch.shown(surfaceJsonl.path) } : {}),
         ...(this.o.suggestedFocusFamily ? { focusLabel: this.o.suggestedFocusFamily } : {}),
       })
       if (rendered.omitted > 0) {
