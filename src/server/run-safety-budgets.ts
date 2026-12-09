@@ -531,15 +531,6 @@ export const NEXT_ACTIONS_PER_CHUNK_MAX = 500
 export const NEXT_ACTIONS_PER_ORIGIN_MAX = 2_000
 /** Mounted-build `server-reference-manifest.json` read: byte cap, app-root walk depth, walk entries examined (truncation reported). */
 export const NEXT_SERVER_REFERENCE_MANIFEST_CEILINGS = { manifestBytes: 8_000_000, appRootDepth: 4, walkEntries: 4_000 } as const
-/** Post-harvest App Router page lane: its own per-origin request ceiling (pages + their chunks), scaled by distinct page
- * templates and bounded by a finite DoS ceiling; plus the per-origin structural route-param candidate index bounds. */
-export const NEXT_POST_HARVEST_PAGE_LANE = {
-  baseRequests: 16, requestsPerPageTemplate: 6, hardCeilingRequests: 640, paramCandidatesPerOrigin: 1_024, paramScanBodyBytes: 1_048_576,
-} as const
-export const resolveNextPostHarvestPageLaneRequests = (pageTemplates: number): number => {
-  const lane = NEXT_POST_HARVEST_PAGE_LANE
-  return Math.min(lane.hardCeilingRequests, lane.baseRequests + lane.requestsPerPageTemplate * Math.max(0, Math.floor(pageTemplates) || 0))
-}
 export const MAX_SINK_CALL_DEPTH = 5
 export const SINK_REACH_FANOUT_MAX = 128
 /** Template sink indexing bounds (reverse include walk, live-route projection, taint fixpoint; truncation reported). */
