@@ -185,10 +185,15 @@ unfenced.
   force-pushes, prod deploys, spend raises, destructive deletes, proposed hard
   numeric caps, count limits, LOC limits, or TTL hard-fails
   (`NO-ARBITRARY-CAPS-PROPOSALS`; prefer structural invariants + informational
-  telemetry, AGENTS.md _Systemic fixes_ #4), and any change to
+  telemetry, AGENTS.md _Systemic fixes_ #4), any change to
   conversation/message/tool-output compaction or context-rewriting policies
   (`NO-AUTONOMOUS-COMPACTION`; requires explicit operator sign-off — never
-  decided autonomously, AGENTS.md _Bitter-Lesson Engineering Doctrine_)) — a
+  decided autonomously, AGENTS.md _Harness Design Laws_), and **any change to
+  the Harness Design Laws** (`.agents/skills/harness-design/SKILL.md` /
+  `AGENTS.md` _Harness Design Laws_) or to KV-prefix mutating middleware,
+  concurrency architecture, or turn/phase gating
+  (`HARNESS-DESIGN-LAW-SIGN-OFF`; strictly human-only with **NO `recommended`
+  option EVER**)) — a
   card with no `recommended` always waits for the human. Treat `[auto-picked] TAG: key`
   like a pick (`DECISION: TAG → key (auto-picked)`); the user reviews/acks it
   later and may override with a normal `TAG: …` reply.

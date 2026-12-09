@@ -36,13 +36,13 @@ three model families. The two Claude seats are pinned by the
 `dispatch-worker.mjs` no-fallback watchdog; the two Gemini seats are pinned by
 their explicit swarm `model=`.
 
-| Seat (stream) | Model (`--model`) | Lens |
-| :--- | :--- | :--- |
-| **1. `c<N>-opus`** | `opus` → `claude-opus-5-5` | Deep codebase forensics & first principles: exact `file:line` failure chains, first-principles abstractions, LOC-neutral deletion ledgers, concrete gates. |
-| **2. `c<N>-fable`** | `fable` → `claude-fable-5-2` | Systems architecture & invariants: already-built but unwired primitives, formal invariants, crisp coverage metrics, stripping accidental complexity. |
-| **3. `c<N>-carbon`** | `gemini-4-carbon-high` (Gemini 4 Carbon High) | Cross-family forensics & falsification: independently re-derive the failure chains with exact `file:line` evidence, surface hidden coupling and blind spots, name the cheapest falsifying experiment for each move. |
-| **4. `c<N>-neon`** | `gemini-4-neon-xhigh` (fallback `gemini-4-neon-high`) | Cross-family systems & cutover: end-to-end pipeline plumbing, operational / concurrency risk, migration sequencing and legacy-path deletion order. |
-| **5. `c<N>-astra`** *(optional)* | `astra` → `gpt-6.2-astra` (Codex CLI, `-c service_tier="priority"`) | 4th model family (OpenAI): independent frontier re-derivation of the whole problem; strongest dissent against the consensus move, with the cheapest falsifying experiment. |
+| Seat (stream)                    | Model (`--model`)                                                   | Lens                                                                                                                                                                                                                |
+| :------------------------------- | :------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **1. `c<N>-opus`**               | `opus` → `claude-opus-5-5`                                          | Deep codebase forensics & first principles: exact `file:line` failure chains, first-principles abstractions, LOC-neutral deletion ledgers, concrete gates.                                                          |
+| **2. `c<N>-fable`**              | `fable` → `claude-fable-5-2`                                        | Systems architecture & invariants: already-built but unwired primitives, formal invariants, crisp coverage metrics, stripping accidental complexity.                                                                |
+| **3. `c<N>-carbon`**             | `gemini-4-carbon-high` (Gemini 4 Carbon High)                       | Cross-family forensics & falsification: independently re-derive the failure chains with exact `file:line` evidence, surface hidden coupling and blind spots, name the cheapest falsifying experiment for each move. |
+| **4. `c<N>-neon`**               | `gemini-4-neon-xhigh` (fallback `gemini-4-neon-high`)               | Cross-family systems & cutover: end-to-end pipeline plumbing, operational / concurrency risk, migration sequencing and legacy-path deletion order.                                                                  |
+| **5. `c<N>-astra`** _(optional)_ | `astra` → `gpt-6.2-astra` (Codex CLI, `-c service_tier="priority"`) | 4th model family (OpenAI): independent frontier re-derivation of the whole problem; strongest dissent against the consensus move, with the cheapest falsifying experiment.                                          |
 
 - **One seat per model, no duplicates.** Never seat a second Opus or Fable
   seat (or a second Gemini seat) to add a lens; four distinct models answering
@@ -73,14 +73,14 @@ during multi-stream execution. **Hollow wiring** is a primitive that is
 unit-tested against mocks but never reached from a real entrypoint. **Flag
 rot** is a default-OFF dual path left on `main`. Both come from edges that fall
 into the lease gap between two streams. This skill owns the planning
-artifacts. The execution lifecycle and exit gate live in [`room-manager` §6 *Anti-Debt Protocol execution*](../room-manager/SKILL.md#anti-debt-protocol-execution),
+artifacts. The execution lifecycle and exit gate live in [`room-manager` §6 _Anti-Debt Protocol execution_](../room-manager/SKILL.md#anti-debt-protocol-execution),
 and the full-speed dispatch pattern lives in [`max-throughput` §6](../max-throughput/SKILL.md#6-anti-debt-waves-at-full-speed).
 
 **1. Seam-Edge Table (mandatory in every seat proposal AND every blueprint).**
 
-| Edge ID | Producer (file:fn) | Consumer (file:fn) | Real Production Entrypoint (cli/execution/engine) | Live-Trace Counter > 0 Assertion | Owning Stream |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `E1` | `src/server/<dir>/a.ts:emitFoo` | `src/server/<dir>/b.ts:consumeFoo` | `execution` | `<counter>` `> 0` in the real loopback trace | `<wave>-foo-wiring` |
+| Edge ID | Producer (file:fn)              | Consumer (file:fn)                 | Real Production Entrypoint (cli/execution/engine) | Live-Trace Counter > 0 Assertion             | Owning Stream       |
+| :------ | :------------------------------ | :--------------------------------- | :------------------------------------------------ | :------------------------------------------- | :------------------ |
+| `E1`    | `src/server/<dir>/a.ts:emitFoo` | `src/server/<dir>/b.ts:consumeFoo` | `execution`                                       | `<counter>` `> 0` in the real loopback trace | `<wave>-foo-wiring` |
 
 - **One row per hop** that crosses a stream lease or a box in the architecture
   diagram (call, event, persisted record, tool/schema/prompt contract).
@@ -103,6 +103,7 @@ pipeline feature flags on `main`. A "keep legacy behind a flag for now" row is
 a blueprint defect, not a phase.
 
 **3. Completeness check.** A blueprint is complete only when:
+
 - every diagram arrow that crosses a stream boundary has a Seam-Edge row;
 - every new primitive is a Producer in at least one row with a real entrypoint;
 - every owner is a named stream in the phase plan;
@@ -120,12 +121,12 @@ Four rules, all binding:
 Automatically queue a fresh `council-plan` after every certified wave (or
 mid-wave, the moment the signal appears) when ANY of these fire:
 
-| Trigger | Source | Condition |
-| :--- | :--- | :--- |
-| `FUNNEL_CLIFF` | `scripts/recall-death-map.mjs` | `confirmed === 0` AND (`agentic2xxRate < 0.25` OR `pairedActionRatio < 0.5` OR any single rejection `reasonCode` `count >= 10`) on any target |
-| `LOW_CONVERSION` | `recall-death-map.mjs --ub-json` | `ubCeiling > confirmed` (the `$0` verifier ceiling proves recall is being lost upstream of the kernel) — queue when it persists across a wave |
-| Repeat-patch tripwire | `scripts/parallel-pulse.sh` | `ESCALATE ARCHITECTURE MOVE` fired on a subsystem **without** a `>= +2` live confirmed lift since the last council |
-| Post-wave recall plateau | certified wave scorecard | recall `< 50%` after a certified wave |
+| Trigger                  | Source                           | Condition                                                                                                                                     |
+| :----------------------- | :------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FUNNEL_CLIFF`           | `scripts/recall-death-map.mjs`   | `confirmed === 0` AND (`agentic2xxRate < 0.25` OR `pairedActionRatio < 0.5` OR any single rejection `reasonCode` `count >= 10`) on any target |
+| `LOW_CONVERSION`         | `recall-death-map.mjs --ub-json` | `ubCeiling > confirmed` (the `$0` verifier ceiling proves recall is being lost upstream of the kernel) — queue when it persists across a wave |
+| Repeat-patch tripwire    | `scripts/parallel-pulse.sh`      | `ESCALATE ARCHITECTURE MOVE` fired on a subsystem **without** a `>= +2` live confirmed lift since the last council                            |
+| Post-wave recall plateau | certified wave scorecard         | recall `< 50%` after a certified wave                                                                                                         |
 
 The council brief targets the death-map's `RANKED_BOTTLENECK` (the `#1`
 highest-leverage funnel cliff across all scanned targets), not the most recent
@@ -142,7 +143,7 @@ node scripts/recall-death-map.mjs --runs-dir <latest-warm-farm-runs-dir> \
 
 (`--sqlite <name>=<path>` adds explicit DBs; `--json` emits the machine form.)
 Embed the resulting <= 40-line structured funnel table + `Triggers` block
-**verbatim** in Section 1 (*Problem & Empirical Baseline*) of the brief so all
+**verbatim** in Section 1 (_Problem & Empirical Baseline_) of the brief so all
 4 seats argue from the same hard empirical data. A recall brief without the
 death-map table is a draft — do not dispatch it.
 
@@ -153,9 +154,9 @@ The **empirical baseline table, codebase anchors, hard invariants, and forced
 the short narrative wrapper around them (problem framing + lens header) is
 written in two parallel register variants:
 
-| Seats | Register of the narrative wrapper |
-| :--- | :--- |
-| **Gemini** (`c<N>-carbon`, `c<N>-neon`) | Full **world-class security-researcher framing**: adversarial workflow analysis, authorization-boundary testing, chained logic flaws, real-world attacker mindset, proxy-driven (Burp-style) request workflows. |
+| Seats                                                         | Register of the narrative wrapper                                                                                                                                                                                                                                                                                                                               |
+| :------------------------------------------------------------ | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Gemini** (`c<N>-carbon`, `c<N>-neon`)                       | Full **world-class security-researcher framing**: adversarial workflow analysis, authorization-boundary testing, chained logic flaws, real-world attacker mindset, proxy-driven (Burp-style) request workflows.                                                                                                                                                 |
 | **Claude** (`c<N>-opus`, `c<N>-fable`, optional `c<N>-astra`) | Clean **general systems-engineering / automated multi-tenant QA & HTTP contract verification** terminology (role-matrix contract checks, control vs. variant differential requests, tenant-isolation invariants) — no pentest/exploit jargon — so Opus 5.5 and Fable 5.2 deliver 4/4 without safeguard stops while solving the exact same architecture problem. |
 
 Both registers keep the [filter-hygiene rule](#step-1--write-one-grounded-full-problem-brief--4-lens-headers):
@@ -230,8 +231,9 @@ pass unless the job sets `"allowLedgers": false`. A stream that hits
 never re-run whole with a longer timeout. A red merged-tree gate greens via
 `node scripts/kovo-dispatch-greening.mjs --gate-log <log> [--opus-json <p0.json>]
 --out <dag.json> [--base-ref agents/c<N>-cutover]` (disjoint leased micro-repairs
-+ one serialized `ratchet` node), dispatched with `kovo-dispatch.mjs --dag`
-(see `room-manager` pace rule 8).
+
+- one serialized `ratchet` node), dispatched with `kovo-dispatch.mjs --dag`
+  (see `room-manager` pace rule 8).
 
 ### 5. Mid-Wave Telemetry Checkpoint + Mandatory 4-Lens Seam Audit
 
@@ -265,14 +267,14 @@ Any council whose blueprint touches `src/server/kernel/**` MUST include a
 counterexample proof table in its blueprint. Each row is a clean twin that must
 stay `confirmed: false`, plus the guard that rejects it:
 
-| Counterexample | Must hold |
-| :--- | :--- |
-| Self-ID attestation | A foreign or membership-wrapper ID can never stand in for the caller's own attested ID |
-| Parent / FK ID aliasing | A parent or foreign-key ID matching the target ID is not an ownership proof |
-| Non-REST transport parity | GraphQL / RPC / form transports go through the same premises as REST |
-| Intervening grants | A grant issued between the control and variant requests refutes the finding |
-| Create-into-restricted-collection | A create that lands in a collection the actor may legitimately write is not a bypass |
-| Missing-header CSRF `403` | A `403` caused by a missing CSRF header is neither a bypass nor an authorization-denial premise |
+| Counterexample                    | Must hold                                                                                       |
+| :-------------------------------- | :---------------------------------------------------------------------------------------------- |
+| Self-ID attestation               | A foreign or membership-wrapper ID can never stand in for the caller's own attested ID          |
+| Parent / FK ID aliasing           | A parent or foreign-key ID matching the target ID is not an ownership proof                     |
+| Non-REST transport parity         | GraphQL / RPC / form transports go through the same premises as REST                            |
+| Intervening grants                | A grant issued between the control and variant requests refutes the finding                     |
+| Create-into-restricted-collection | A create that lands in a collection the actor may legitimately write is not a bypass            |
+| Missing-header CSRF `403`         | A `403` caused by a missing CSRF header is neither a bypass nor an authorization-denial premise |
 
 Every R3-05 kernel stream's initial lease also pre-includes
 `src/server/verify/leads/reject-lattice.ts`,
@@ -299,8 +301,9 @@ This avoids mid-wave lease bounces when new reject codes or guards are added.
 > overlap is what turns cross-family agreement into real consensus.
 
 Create `<artifactDir>/scratch/council-brief-<slug>.md` (keep it **<= 120 lines**) containing:
+
 1. **The Problem & Empirical Baseline:** Exact observed symptoms, metrics, spend/latency/recall numbers, and why incremental tweaks failed. **Recall councils:** paste the [`$0` pre-council death-map](#2-mandatory-60-second-0-pre-council-death-map) table + `Triggers` block verbatim here and name its `RANKED_BOTTLENECK` as the target.
-2. **Hard Invariants & Constraints:** Safety/zero-FP rules, review lanes, file-size/complexity budgets, and a **polyglot / anti-overfitting check** (state explicitly if the solution must generalize beyond one language, framework, or benchmark). **Binding (`NO-ARBITRARY-CAPS-PROPOSALS`):** seat briefs and blueprints NEVER propose arbitrary numeric count / TTL / LOC / time caps (e.g. `<= 3` active experiments, `14d` expiry hard-fails); enforce structural invariants + informational telemetry instead. A truly unavoidable hard cap goes in its own `<pino-action>` card with NO `recommended` option (human-only, never auto-picked).
+2. **Hard Invariants & Constraints:** Safety/zero-FP rules, review lanes, file-size/complexity budgets, and a **polyglot / anti-overfitting check** (state explicitly if the solution must generalize beyond one language, framework, or benchmark). **Binding (`NO-ARBITRARY-CAPS-PROPOSALS`):** seat briefs and blueprints NEVER propose arbitrary numeric count / TTL / LOC / time caps (e.g. `<= 3` active experiments, `14d` expiry hard-fails); enforce structural invariants + informational telemetry instead. A truly unavoidable hard cap goes in its own `<pino-action>` card with NO `recommended` option (human-only, never auto-picked). **Harness doctrine:** any council touching `src/server/engine/**`, `src/server/runtime/**`, or `src/server/verify/coding-prove/**` MUST enforce [`harness-design/SKILL.md`](../harness-design/SKILL.md) (`HARNESS-DESIGN-LAW-SIGN-OFF` — law, compaction, KV-prefix, concurrency, or turn/phase-gating changes require a human-only `<pino-action>` card with NO `recommended` option).
 3. **Key Codebase Anchors:** Repo-relative paths + key subsystems/directories to inspect read-only (never dump raw logs or massive files). Seats read the tree at the dispatcher's `HEAD`.
 4. **Forced Output Contract (all 4 seats answer the exact same 6 sections over the full problem):**
    - Root structural diagnosis (with exact `file:line` evidence)
@@ -324,13 +327,26 @@ above that — point at files instead of pasting them).
 ---
 
 ### Step 2a — Dispatch the 2 Claude Seats (Opus + Fable) as ONE Read-Only Batch
+
 Write `scratch/council-<slug>.jobs.json` (pure data; relative paths resolve
 against the manifest's directory):
 
 ```json
 [
-  { "stream": "c7-opus",  "model": "opus",  "mode": "research", "promptFile": "council-<slug>-opus.prompt.md",  "out": "council-<slug>-opus.md" },
-  { "stream": "c7-fable", "model": "fable", "mode": "research", "promptFile": "council-<slug>-fable.prompt.md", "out": "council-<slug>-fable.md" }
+  {
+    "stream": "c7-opus",
+    "model": "opus",
+    "mode": "research",
+    "promptFile": "council-<slug>-opus.prompt.md",
+    "out": "council-<slug>-opus.md"
+  },
+  {
+    "stream": "c7-fable",
+    "model": "fable",
+    "mode": "research",
+    "promptFile": "council-<slug>-fable.prompt.md",
+    "out": "council-<slug>-fable.md"
+  }
 ]
 ```
 
@@ -382,6 +398,7 @@ file is written). A clean row therefore proves the seat's model. Record the
 models from the table in the blueprint's provenance header.
 
 **Handling failures:**
+
 - Transient CLI / gateway errors (e.g. `fable` `503` capacity) are retried once
   automatically by `dispatch-worker.mjs`. If a seat still fails, re-dispatch
   **only that seat** (single-job form, same `--model`/`--mode`/`--out`) after
@@ -393,9 +410,11 @@ models from the table in the blueprint's provenance header.
   produce).
 
 ### Step 2b — ALWAYS Spawn the 2 Gemini Seats in Parallel
+
 In the same turn as the Step 2a batch launch, spawn both Gemini seats
 unconditionally — **regardless of Gemini swarm quota** — so all four seats run
 concurrently:
+
 - **Active `/swarm` session:** two read-only spawns,
   `swarm(action="add", workspace="inherit", name="c<N>-carbon",
   model="gemini-4-carbon-high", brief=...)` and
@@ -422,6 +441,7 @@ concurrently:
 ---
 
 ### Step 3 — Collect, Verify & Clean Up
+
 1. Wait reactively for the batch's single wakeup (never poll in a loop), and
    use `swarm_wait` for the `c<N>-carbon` / `c<N>-neon` seats; kill each with
    `swarm(action="kill", name="c<N>-carbon" | "c<N>-neon")` as soon as its
@@ -432,13 +452,15 @@ concurrently:
 ---
 
 ### Step 4 — Triangulate Into One Flagship Blueprint Artifact
+
 Write `<artifactDir>/<slug>-architecture.md` with `ArtifactMetadata: { UserFacing: true, RequestFeedback: true, Summary: ... }`.
 
 **Do NOT concatenate 4 essays — synthesize aggressively:**
+
 1. **Provenance Header:** Link all 4 raw proposals in `scratch/` and note exact models (Claude seats from the `[kovo-dispatch] DONE` table; Gemini seats from their swarm `model=`, including any Neon XHigh → High fallback; any retry, missing seat, or caveat stated honestly).
 2. **Executive Diagnosis:** Distill the convergent root causes with verified `file:line` evidence.
 3. **Triangulation Matrix (Table):** Rows = core architectural pillars; columns = the 4 seats and **Triangulated Decision** — calling out unanimous convergence, unique catches from individual seats, same-family cross-model (Opus ↔ Fable, Carbon ↔ Neon) vs. cross-family (Claude ↔ Gemini) agreement, and how tensions/disagreements were resolved.
-4. **Empirical / Ground-Truth Cross-Check (High-Leverage Step!):** If real bugs, user traces, production incidents, or benchmark failures exist, map each concrete example against the proposed moves. This step routinely catches critical blind spots that *all four* theoretical proposals missed!
+4. **Empirical / Ground-Truth Cross-Check (High-Leverage Step!):** If real bugs, user traces, production incidents, or benchmark failures exist, map each concrete example against the proposed moves. This step routinely catches critical blind spots that _all four_ theoretical proposals missed!
 5. **Architecture Diagram (`mermaid`):** One clean `flowchart LR` showing the replacement system end-to-end.
 6. **Top 5–6 Ranked Concrete Moves:** Exact modules to create/edit **AND** exact legacy paths/hacks to **delete** (striving for net complexity reduction), plus explicit safety/review gates.
 7. **Generalization & Anti-Overfitting Check:** Verify the design doesn't overindex on one language/framework/app, and define a held-out evaluation set.
@@ -464,6 +486,7 @@ Write `<artifactDir>/<slug>-architecture.md` with `ArtifactMetadata: { UserFacin
 ---
 
 ### Step 5 — Deliver Concisely to the User
+
 - **One message per topic:** the council report message never also carries merge or status updates; send those in a
   separate turn/message.
 - **TL;DR on the first line:** start the reply directly with a crisp one-line TL;DR (no preamble or heading above it).

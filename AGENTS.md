@@ -2,25 +2,35 @@
 
 ## Bitter-Lesson Engineering Doctrine (`BITTER-LESSON-PRIMITIVE-RULE: a`)
 
-Every engineer and agent (Opus, Sol, Neon) starts from one design rule: **prefer general, universal host primitives + LLM-first reasoning** over framework-specific crawlers, hardcoded regex extractors, brittle payload shapers, or heuristic lookup tables.
+Default to **universal host primitives + LLM-first reasoning** over framework-specific crawlers, regex extractors, payload shapers, or heuristic lookup tables.
 
-- **Universal Gate Question** — apply across the entire system (**discovery, verification choreography, payload synthesis, browser/bundle inspection, and engine design**):
+- **Universal Gate Question** — apply everywhere (discovery, choreography, payloads, browser/bundles, engine):
   _"Could a strong human researcher with general tools (`read source`, `kovo.get`/`kovo.fetchPageBundles`, `kovo.browser`, `/kovo-scratch`, `kovo-run | jq/rg`, `prove`) solve this across any framework without framework-specific pre-harvesting or shaping?"_
-  - **Yes** → strengthen the universal primitive or LLM prompt/capability so it generalizes across frameworks. Keep framework-specific crawlers, extractors, and payload shapers out.
+  - **Yes** → strengthen the universal primitive or LLM prompt/capability so it generalizes across frameworks. No framework-specific crawlers, extractors, or shapers.
   - **No** → build a framework-agnostic host primitive: auth custody, universal wire codecs, `prove-host`, the untouched `0`-FP kernel, or untruncated bundle/scratch inspection.
-- **Clear ownership split:** the **host** owns auth custody, universal wire codecs, `prove-host`, the untouched `0`-FP kernel, and an advisory starting `/surface/` map. The **LLM** owns framework-specific navigation, bundle/ID resolution, payload synthesis, and multi-step reasoning.
+- **Ownership split:** **host** owns auth custody, wire codecs, `prove-host`, `0`-FP kernel, and advisory `/surface/`; **LLM** owns navigation, bundle/ID resolution, payload synthesis, and reasoning.
 - **Deletion-first cutover:** when a universal primitive replaces a narrow heuristic or legacy dual path, **delete the old code in the same change** — net LOC and cognitive load must trend _down_.
-- **No autonomous compaction (`NO-AUTONOMOUS-COMPACTION`):** Never add, remove, or change conversation-history / tool-output compaction or context-rewriting policies autonomously (arbitrary compaction destroys prompt caching and working context). Any change to compaction requires explicit operator sign-off via a human-only `<pino-action>` card with **NO `recommended` option**.
+
+### Harness Design Laws (`.agents/skills/harness-design/SKILL.md`)
+
+**Governance (`HARNESS-DESIGN-LAW-SIGN-OFF`):** Any change to the Harness Design Laws themselves — or to conversation/tool-output compaction, KV-prefix mutating middleware, concurrency architecture, or turn/phase gating — **MUST ALWAYS require explicit operator sign-off via a human-only `<pino-action>` card with NO `recommended` option** (never changed autonomously, never auto-picked).
+
+1. **Preserve KV cache prefix & verbatim memory (`NO-AUTONOMOUS-COMPACTION`):** Never compact, truncate, or rewrite prior turns/tool outputs autonomously; improve call-time ergonomics (`rg`, `jq`, `/kovo-scratch` spill pointers) instead.
+2. **Depth beats fragmentation:** Size concurrency dynamically from `budgetUsd`, `durationSec`/`deadlineMs`, and live `$/sec` burn rate so warm-cache workers have real runway.
+3. **Raw host facts, not cages:** Surface per-turn telemetry (`spend/budget`, `elapsed/deadline`, `turns`, `explores_since_prove`) instead of brittle phase gates or invented caps (`NO-ARBITRARY-CAPS-PROPOSALS`).
+4. **Universal tools over crippled fallbacks:** Share one runtime spine (`openWorkspace`, container `rg`/`jq`/`ast-grep`, `/kovo-scratch`, `kovo.browser`) across arena and production — zero degraded stubs.
+5. **Fix the structural cause, not the metric symptom:** Trace which layer caused bad tokens/proofs/budget before patching.
+6. **Monotonic compute scaling is the judge:** Keep or steepen `confirmed(4x) > confirmed(2x) > confirmed(1x) > confirmed(--no-llm)` at `0.0%` clean-twin FP; delete anything that flattens it.
 
 ## Environment, safety & credentials
 
-- **Defensive QA:** Kovo detects, verifies, and remediates vulnerabilities in authorized web apps and local benchmarks. Use defensive QA language in prompts, tool summaries, and reports (e.g., "differential probe", "benign canary verification").
+- **Defensive QA:** Authorized web apps and local benchmarks only; use defensive QA wording in prompts, tool summaries, and reports (e.g., "differential probe", "benign canary verification").
 - **Portable paths:** Use repo-relative paths for repo files and `$HOME`, `~`, or `os.homedir()` for user state/cache. Never hardcode host-specific home paths in scripts, tests, or worker briefs.
 - **GitHub push credential:** Keep `~/.config/guardian-git/github.pat` outside the repo (mode 600); use it only via a credential helper. Never print, copy, or commit it.
 - **OpenRouter credential (agentic runs):** Set `KOVO_DATA_DIR="$HOME/guardian-data"` for the enabled `OpenRouter DeepSeek V4.1 Flash` profile (`deepseek/deepseek-v4.1-flash-1017`, `https://openrouter.ai/api/v1`, protocol `responses`). Keep `$KOVO_DATA_DIR/credentials/<profile-id>` outside the repo (mode 600); never print, copy, or commit it.
 - **Docker backend for agentic runs:** `Execution` specialist workers require the Docker worker backend (`newgrp docker -c '<command>' --verifier docker`).
 - **Held-out benchmark salt:** `~/.config/guardian-bench/heldout.salt` (outside the repo, mode 600, 48 hex chars), passed as `KOVO_RB_HELDOUT_SALT` for salted realistic-bench seeds (≥1,000,000); never print or commit it.
-- **Dependency install safety:** `~/.npmrc` enforces `ignore-scripts=true` and `min-release-age=7`, and `~/.config/uv/uv.toml` enforces `exclude-newer = "7 days"` (configs & `sandbox-dev` live in `~/dev-aux/dev-safety/`). Run routine installs via `sandbox-dev npm ci` / `sandbox-dev uv sync --frozen`; opt in only for vetted native deps (`npm rebuild <pkg>`) or urgent patches (`--min-release-age-exclude <pkg>`).
+- **Dependency install safety:** `~/.npmrc` enforces `ignore-scripts=true` and `min-release-age=7`, and `~/.config/uv/uv.toml` enforces `exclude-newer = "7 days"` (`~/dev-aux/dev-safety/`). Use `sandbox-dev npm ci` / `sandbox-dev uv sync --frozen`; opt in only for vetted native deps (`npm rebuild <pkg>`) or urgent patches (`--min-release-age-exclude <pkg>`).
 
 ## Telemetry privacy invariant
 
@@ -84,7 +94,7 @@ Classify the **failure class** before fixing a bug, benchmark drop, or audit fin
 1. **Fix the shared primitive across callers.** Eliminate micro-caps, dual paths, runtime/prompt drift, silent error/JSON erasure, and manual LLM wiring of host-known state at the source.
 2. **One authoritative path.** Route all callers through the stronger universal primitive (e.g., unified `kovo-run --prove`, shared classifiers), delete the predecessor in the same cutover, and add a static guard.
 3. **Contract-test every cross-layer boundary.** RPC selector, SDK method, receipt stage, or tool schema changes must update prompts and skills in the same batch; keep `tests/sys-contract-canary.test.ts` green in `scripts/worker-gate.sh`.
-4. **Scale ceilings, surface failures, and reject invented caps (`NO-ARBITRARY-CAPS-PROPOSALS`).** Register OOM/DoS ceilings in `src/server/run-safety-budgets.ts`, scale to workload, emit structured truncation telemetry, and fail fast (no silent `catch {}`, `{}` tool args, or unintended `deterministic-no-llm` fallbacks). Use structural invariants and informational telemetry in proposals, blueprints, briefs, and scripts; caps beyond operator spend/time limits or registered OOM/DoS bounds require a human-only `<pino-action>` card without `recommended` (`scripts/check-no-arbitrary-caps.ts` ratchets `src/server/` and `scripts/` down).
+4. **Scale ceilings, surface failures, and reject invented caps (`NO-ARBITRARY-CAPS-PROPOSALS`).** Register OOM/DoS ceilings in `src/server/run-safety-budgets.ts`, scale to workload, emit structured truncation telemetry, and fail fast (no silent `catch {}`, `{}` tool args, or unintended `deterministic-no-llm` fallbacks). Prefer structural invariants + telemetry; caps beyond operator spend/time or registered OOM/DoS bounds need a human-only `<pino-action>` card without `recommended` (`scripts/check-no-arbitrary-caps.ts` ratchets `src/server/` & `scripts/`).
 5. **Guard the failure class.** Before rerunning long benchmarks after a regression, add a fast (`<5s`) `worker-gate` test covering the relevant scale, malformed input, or concurrency.
 6. **Escalate repeat patches.** A second point patch in the same subsystem/file requires a systemic refactor ticket with reviewer sign-off (`scripts/parallel-pulse.sh` flags repeats; urgent critical security fixes may proceed).
 7. **Broker repeated verification choreography on the host.** For repeated failures with ordered controls, readbacks, canary binding, or cross-protocol requests, build a general fail-closed primitive feeding the untouched kernel, verified with vulnerable and clean-twin (`0` FP) loopback tests.
