@@ -4,13 +4,18 @@
  * no minted value), and the untouched kernel settles both rounds exactly as at confirmation.
  *
  * Verdicts are fail closed: `fixed` is returned ONLY when the script ran cleanly and the kernel refuted Round 1.
- * A script / transport / timeout error, a Round-2 divergence after a confirmed Round 1, a premise-gap or glue-class
- * rejection, an unroutable oracle, an invalid artifact, or persona-binding drift are all `inconclusive`. The retest's
+ * A script / transport / timeout error, a Round-2 divergence after a confirmed Round 1, a premise-gap, glue-class (a
+ * non-2xx victim setup included) or unclassified rejection, an unroutable oracle, an invalid artifact, or persona-binding
+ * drift are all `inconclusive`. The retest's
  * fact-log custody, role-denial witnesses, kernel and session disposal are REQUIRED ports: an `unbound` evidence binding
  * settles terminal rounds as glue `fact_log_unbound` (inconclusive), never a refutation (false `fixed`).
  */
 import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
-import { classifyKernelRejectCode } from '../leads/reject-lattice.ts'
+import {
+  classifyKernelRejectCode,
+  isClassifiedRejectCode,
+  isKernelRefutation,
+} from '../leads/reject-lattice.ts'
 import {
   ProveArtifactValidationError,
   validatePersistedProveArtifact,
@@ -79,8 +84,13 @@ function classifySettled(outcome: ProofScriptOutcome): {
   // Round 1 re-confirmed, Round 2 did not: the exploit still partially reproduces, never `fixed`.
   if (outcome.round === 2) return { verdict: 'inconclusive', reasonCode: 'retest_round2_diverged' }
   if (!outcome.reasonCode) return { verdict: 'inconclusive', reasonCode: 'retest_unsettled' }
-  const rejectClass = classifyKernelRejectCode(outcome.reasonCode)
-  if (rejectClass !== 'refuted') {
+  // `fixed` needs a positive, explicitly classified kernel refutation; a host setup / plumbing code (e.g. a 503 on the
+  // victim setup) or an unclassified code never judged the probe, so it stays inconclusive (fail closed).
+  const code = outcome.reasonCode
+  if (!isKernelRefutation(code)) {
+    const rejectClass = isClassifiedRejectCode(code)
+      ? classifyKernelRejectCode(code)
+      : 'unclassified'
     return { verdict: 'inconclusive', reasonCode: `retest_rejected_${rejectClass}` }
   }
   return { verdict: 'fixed', reasonCode: `kernel_refuted:${outcome.reasonCode}` }

@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
-import { createServer } from 'node:http'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -18,12 +18,27 @@ import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-ker
 import { evaluateGate6BaselineDecision } from '../src/server/remediation/patch-workflow-gate6-baseline.ts'
 import { Store } from '../src/server/store.ts'
 import {
+  buildPersistedProveArtifact,
   proveArtifactStorageRow,
   type PersistedProveArtifact,
   validatePersistedProveArtifact,
 } from '../src/server/verify/coding-prove/prove-artifact.ts'
 import { NO_ROLE_DENIAL_WITNESSES } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import {
+  missingVictimCanaryDiagnostic,
+  type ProveCanaryMint,
+  type TenancyHintMode,
+} from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+import {
+  ProveHttpTransportError,
+  settlementTransportRejection,
+} from '../src/server/verify/coding-prove/prove-transport-error.ts'
 import { retestProveScript } from '../src/server/verify/coding-prove/retest-prove-script.ts'
+import {
+  classifyKernelRejectCode,
+  isKernelRefutation,
+} from '../src/server/verify/leads/reject-lattice.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -299,4 +314,157 @@ test('Gate-4/6 baseline decision truth table: before/after replay decides caller
     callerCompatibility: 'breaks_callers',
   })
   assert.equal(d('reproduced', true, true, false).callerCompatibility, 'breaks_callers')
+})
+
+/** Notes API: `vulnerable` serves any authenticated reader, `clean` enforces ownership; `setupStatus` breaks the create. */
+async function tenantNotesTarget(t: test.TestContext) {
+  const state = { mode: 'vulnerable' as 'vulnerable' | 'clean', setupStatus: 201 }
+  const sessions: Readonly<Record<string, string>> = { 'tok-a': 'tenant-a', 'tok-b': 'tenant-b' }
+  const notes = new Map<string, { id: string; tenant: string; body: string }>()
+  const json = (res: ServerResponse, status: number, value: unknown) => {
+    res.writeHead(status, { 'content-type': 'application/json' })
+    res.end(JSON.stringify(value))
+  }
+  const handle = (req: IncomingMessage, res: ServerResponse, body: string) => {
+    const tenant = sessions[String(req.headers['x-session'] ?? '')]
+    const url = new URL(req.url ?? '/', 'http://loopback')
+    if (!tenant) return json(res, 401, { error: 'unauthorized' })
+    if (url.pathname === '/api/notes' && req.method === 'POST') {
+      if (state.setupStatus !== 201) return json(res, state.setupStatus, { error: 'unavailable' })
+      const note = { id: randomUUID(), tenant, body: String(JSON.parse(body || '{}').body ?? '') }
+      notes.set(note.id, note)
+      return json(res, 201, note)
+    }
+    const m = /^\/api\/notes\/([^/]+)$/.exec(url.pathname)
+    const note = m ? notes.get(m[1]!) : undefined
+    if (!note) return json(res, 404, { error: 'not_found' })
+    if (state.mode === 'clean' && note.tenant !== tenant)
+      return json(res, 403, { error: 'forbidden' })
+    return json(res, 200, note)
+  }
+  const srv = createServer((req, res) => {
+    let body = ''
+    req.on('data', c => (body += c))
+    req.on('end', () => handle(req, res, body))
+  })
+  await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise<void>(resolve => srv.close(() => resolve())))
+  const addr = srv.address()
+  assert.ok(addr && typeof addr !== 'string')
+  return { origin: `http://127.0.0.1:${addr.port}`, state }
+}
+
+const TENANCY_SCRIPT = `
+  const canary = kovo.mint('victimCanary');
+  const created = (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: canary }, role: 'victimSetup' })).json();
+  await kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id, role: 'probe' });
+`
+
+test('retest: a 503 victim setup settles inconclusive (glue), never `fixed`; clean twin still refutes', async t => {
+  const target = await tenantNotesTarget(t)
+  const rt = createKovoScanRuntime({
+    target: target.origin,
+    personas: {
+      org_a: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'admin' },
+      org_b: { headers: { 'x-session': 'tok-b' }, tenant: 'tenant-b', role: 'admin' },
+    },
+  })
+  t.after(() => rt.dispose())
+  const artifact = buildPersistedProveArtifact({
+    proof: { oracle: 'tenancy_canary', mode: 'read', script: TENANCY_SCRIPT, hypothesis: 'idor' },
+    targetOrigin: target.origin,
+    personas: rt.personas,
+    createdAt: 1,
+  })
+  const deps = {
+    ...proveHostTestPorts(),
+    getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
+    runId: 'run-retest-setup-503',
+    send: rt.broker.send,
+    personas: rt.personas,
+  }
+  const reproduced = await retestProveScript(artifact, deps)
+  assert.equal(reproduced.verdict, 'reproduced', JSON.stringify(reproduced))
+
+  // The target is now "patched" AND the setup hop is down: the kernel never judges the probe.
+  target.state.mode = 'clean'
+  target.state.setupStatus = 503
+  const broken = await retestProveScript(artifact, deps)
+  assert.equal(broken.settled?.reasonCode, 'setup_rejected_non2xx', JSON.stringify(broken))
+  assert.deepEqual([broken.verdict, broken.reasonCode], ['inconclusive', 'retest_rejected_glue'])
+
+  // Clean twin with a healthy setup: a genuine kernel refutation is still `fixed` (the guard is not over-broad).
+  target.state.setupStatus = 201
+  const fixed = await retestProveScript(artifact, deps)
+  assert.equal(fixed.verdict, 'fixed', JSON.stringify(fixed))
+  assert.match(fixed.reasonCode, /^kernel_refuted:/)
+})
+
+test('every prove-host setup / canary-plumbing / transport settlement code is glue, never a refutation', () => {
+  const ex = (over: Partial<RecordedProveExchange>): RecordedProveExchange => ({
+    exchangeId: 'x',
+    seq: 1,
+    origin: 'http://o',
+    method: 'POST',
+    path: '/api/notes',
+    pathAndQuery: '/api/notes',
+    query: {},
+    rawRequestUrl: '/api/notes',
+    rawRequestHeaders: {},
+    rawRequestBody: undefined,
+    requestHeaders: {},
+    requestBody: undefined,
+    requestJson: undefined,
+    status: 201,
+    responseHeaders: {},
+    responseBody: '',
+    responseJson: undefined,
+    actorPersona: 'anonymous',
+    actorTenant: null,
+    actorRole: null,
+    credentialFingerprint: null,
+    usedHandles: [],
+    ...over,
+  })
+  const owner = { actorPersona: 'org_a', actorTenant: 't-a', credentialFingerprint: 'fa' }
+  const seed: ProveCanaryMint[] = [{ handle: 'h1', kind: 'victimCanary', plaintext: 'p1' }]
+  const slug: ProveCanaryMint[] = [
+    { handle: 'h2', kind: 'victimCanary', plaintext: 'p2', format: 'slug' },
+  ]
+  const rows: ReadonlyArray<
+    readonly [ProveCanaryMint[], RecordedProveExchange[], TenancyHintMode]
+  > = [
+    [seed, [ex({ ...owner, roleTag: 'victimSetup', status: 503, usedHandles: ['h1'] })], 'read'],
+    [seed, [ex({ ...owner, roleTag: 'victimSetup', status: 429, usedHandles: ['h1'] })], 'write'],
+    [seed, [ex({})], 'read'],
+    [seed, [ex({ usedHandles: ['h1'] })], 'read'],
+    [seed, [ex({ actorPersona: 'svc', credentialFingerprint: 'fs', usedHandles: ['h1'] })], 'read'],
+    [slug, [ex({ ...owner, usedHandles: ['h2'] })], 'write'],
+    [[], [ex({ ...owner })], 'read'],
+  ]
+  const codes: string[] = rows.map(([c, e, m]) => missingVictimCanaryDiagnostic(c, e, m).reasonCode)
+  codes.push(
+    settlementTransportRejection(
+      new ProveHttpTransportError('reset', 'ECONNRESET'),
+      '/x',
+      undefined,
+    ).reasonCode,
+  )
+  assert.deepEqual([...new Set(codes)].sort(), [
+    'formatted_victim_canary_read_only',
+    'missing_host_victim_canary',
+    'settlement_transport_error',
+    'setup_rejected_non2xx',
+    'victim_canary_handle_not_transmitted',
+    'victim_canary_not_owner_sent',
+    'victim_owner_not_tenant_attributed',
+  ])
+  for (const code of codes) {
+    assert.equal(classifyKernelRejectCode(code), 'glue', code)
+    assert.equal(isKernelRefutation(code), false, code)
+  }
+  // Unknown codes still fail closed for leads (`refuted`), but never count as a refutation for a retest.
+  assert.equal(classifyKernelRejectCode('definitely_not_a_kernel_code'), 'refuted')
+  assert.equal(isKernelRefutation('definitely_not_a_kernel_code'), false)
+  assert.equal(isKernelRefutation('oob_no_hit'), true)
 })
