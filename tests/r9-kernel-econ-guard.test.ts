@@ -39,6 +39,9 @@ import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { hydrateV8OracleInput } from '../src/server/v8-oracle-hydrate.ts'
 import { VerifyRpcServer, VERIFY_NONCE_HEADER, VERIFY_RPC_HEADER } from '../src/server/verify/rpc/verify-rpc.ts'
 
+/** Full typed `V8AgentScriptProofResult` fixture (the ledger sync reads only its `LedgerSyncProofArtifacts` slice). */
+const agentProof = (p: V8AgentScriptProofResult): V8AgentScriptProofResult => p
+
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const ORIGIN = 'https://api.example.test'
@@ -355,7 +358,7 @@ test('2: VerifyRpcServer auto-lifts sealed cap:* passed via as/persona (http & r
       ledger,
       defaultOrigin: targetOrigin,
       defaultPersona: 'fallback_actor',
-      proof: {
+      proof: agentProof({
         verdict: {
           confirmed: false, reason: 'checkpoint_only', detail: '', attempts: [],
           disagreements: [], claimTitle: null, rejectedBy: null, missingEvidence: [], transcriptSummary: [],
@@ -365,7 +368,7 @@ test('2: VerifyRpcServer auto-lifts sealed cap:* passed via as/persona (http & r
         transcriptRecords: rpc.transcript.list(),
         hostTranscript: rpc.buildHostSignedTranscript(),
         claimTitle: null, severity: null, description: null,
-      },
+      }),
     })
     const nestedNode = ledger.getCapability(nestedHandle)
     assert.ok(nestedNode)
@@ -766,7 +769,7 @@ test('4 (R3-05 Opus B1/A1/A2): same-wallet repeated deposits & partial captures 
     ledger,
     defaultOrigin: ORIGIN,
     defaultPersona: 'unrelated_default',
-    proof: {
+    proof: agentProof({
       verdict: { confirmed: false, reason: 'checkpoint_only', detail: '', attempts: [], disagreements: [], claimTitle: null, rejectedBy: null, missingEvidence: [], transcriptSummary: [] },
       exchanges: [], receipt: null, compositeReceipt: null, vulnClass: null, transcriptDigests: [],
       sealedCapabilities: [
@@ -795,7 +798,7 @@ test('4 (R3-05 Opus B1/A1/A2): same-wallet repeated deposits & partial captures 
       ],
       hostTranscript: { entries: [parentEntry, childEntry], oobEvents: [], browserTraces: [], asyncPollRecords: [] },
       claimTitle: null, severity: null, description: null,
-    },
+    }),
   })
   const parentNode = ledger.getCapability(parentCap)
   const childNode = ledger.getCapability(childCap)

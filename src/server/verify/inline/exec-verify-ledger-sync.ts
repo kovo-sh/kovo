@@ -19,10 +19,10 @@ import {
   resolveBasePersonaHandle,
   resolveSealedCapabilitySyncContext,
 } from '../../own-org-terminal-guard.ts'
-import type { VerifyTranscriptRecord } from '../rpc/verify-rpc.ts'
-import type { V8AgentScriptProofResult } from './exec-verify.ts'
+import type { VerifyTranscriptRecord } from '../../verify-claims.ts'
 import {
   mapDerivedSecretKindToCapabilityKind,
+  type LedgerSyncProofArtifacts,
   mapTranscriptOpToSurface,
   nextMonotonicEdgeTimestamps,
   normalizeLedgerCapHandle,
@@ -43,7 +43,7 @@ type LedgerSyncContext = ReturnType<typeof createLedgerSyncContext>
  */
 export function syncVerifyArtifactsToLedger(input: {
   ledger: CapabilityLedger
-  proof: V8AgentScriptProofResult
+  proof: LedgerSyncProofArtifacts
   defaultOrigin: string
   defaultPersona?: string
 }): SyncVerifyArtifactsResult {

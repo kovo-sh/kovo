@@ -13,7 +13,20 @@ import {
   type CausalEdgeBindingKind,
 } from '../../capability-ledger.ts'
 import type { DerivedCapabilityMeta, DerivedSecretKind } from '../../boundary/custody/derived.ts'
-import type { VerifyTranscriptRecord } from '../rpc/verify-rpc.ts'
+import type { HostSignedTranscript } from '../../composite-receipt.ts'
+import type { V8CompositeProofBundle } from '../../kernel/receipts/composite-script.ts'
+import type { VerifyTranscriptRecord } from '../../verify-claims.ts'
+
+/**
+ * The host-verified proof artifacts `syncVerifyArtifactsToLedger` reads. A structural port over core / kernel types so
+ * the ledger sync never depends on the agent-script runner (`verify/script/*`) or the RPC server (`verify/rpc/*`).
+ */
+export interface LedgerSyncProofArtifacts {
+  readonly sealedCapabilities: readonly DerivedCapabilityMeta[]
+  readonly transcriptRecords: readonly VerifyTranscriptRecord[]
+  readonly hostTranscript: HostSignedTranscript | null
+  readonly compositeReceipt: V8CompositeProofBundle | null
+}
 
 export interface SyncVerifyArtifactsResult {
   sealedCapabilities: Array<{
