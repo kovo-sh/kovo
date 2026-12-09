@@ -435,6 +435,10 @@ Skeleton C - compute_expr: benign control arm BEFORE the challenge arm, same slo
   const ch = kovo.mint('mathChallenge')
   await kovo.http(P, { method: METHOD, url: PATH, json: { FIELD: ch.benign } })
   await kovo.http(P, { method: METHOD, url: PATH, json: { FIELD: ch.expr } })
+Skeleton D - oob_custody: bare inert BEFORE verbatim live, same route/slot; requires broker-secret readback or IMDS sentinel:
+  const inert = kovo.mint('oobCanary', { carrier: 'inert' }), live = kovo.mint('oobCanary')
+  await kovo.http(P, { method: METHOD, url: PATH, json: { FIELD: inert }, role: 'control' }) // no http://; 400/403 is fine
+  await kovo.http(P, { method: METHOD, url: PATH, json: { FIELD: live }, role: 'probe' }) // blind webhook fails
 The host runs every script TWICE in isolated rounds with fresh minted values: write ONE clean round. On a
 rejection read failedStage, reasonCode, trace, roundDiff, expectedRoles and hint, repair exactly that gap, and
 resubmit.`

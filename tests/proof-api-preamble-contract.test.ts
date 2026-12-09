@@ -71,7 +71,7 @@ const quoted = (s: string): string[] => [...s.matchAll(/'([A-Za-z_]+)'/g)].map(m
 describe('proof API preamble contract: Script API core matches the host sandbox', () => {
   test('every skeleton block compiles through the real sandbox compiler', () => {
     const blocks = skeletonBlocks(CORE)
-    assert.deepEqual([...blocks.keys()], ['A', 'B', 'C'])
+    assert.deepEqual([...blocks.keys()], ['A', 'B', 'C', 'D'])
     for (const [id, body] of blocks) {
       assert.ok(body.includes('kovo.'), `skeleton ${id} calls the kovo API`)
       assert.doesNotThrow(
