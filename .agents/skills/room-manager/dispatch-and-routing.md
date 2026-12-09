@@ -28,13 +28,19 @@ existing branch to `local` and `wt-new.sh --reuse`s it; `.kovo-handoff.json` is 
 `exit=42` proof, so a rush-lane task reaches Neon only after its Tier 3 Opus run exits `42`.
 
 - **Scope:** the Rush ladder (`sol` → `sol-6` → `opus` → `neon` → `opencode`) applies to non-kernel
-  implementation, research, codebase/transcript debugging and forensics, and `--mode ops` (SSH/Docker/SQLite
+  implementation, research, codebase/high-level JSON debugging, and `--mode ops` (SSH/Docker/SQLite
   inspection) — placed across the cluster (`local` + `kovo-worker-1..3`) via `--pool auto` (the dispatcher still
-  pins `--mode ops` jobs to the local node, `scripts/lib/dispatch-ops-mode.mjs`).
+  pins `--mode ops` jobs to the local node, `scripts/lib/dispatch-ops-mode.mjs`); see the canary /
+  `--prove`-transcript exception below.
 - **Neutral framing, no cross-task bleed-through:** a refusal or `exit 42` on an earlier stream (e.g. an ops canary
-  run) NEVER justifies skipping `sol` on a brand-new debugging or forensics task. Frame the new brief in neutral
-  systems-engineering / multi-tenant QA contract terms (no CVE IDs, no offensive-security jargon), start at `sol`
-  (`--pool auto`), and escalate only if *this* stream fails or refuses.
+  run) NEVER justifies skipping `sol` on a brand-new non-security debugging or infra task. Frame the new brief in
+  neutral systems-engineering / multi-tenant QA contract terms (no CVE IDs, no offensive-security jargon), start at
+  `sol` (`--pool auto`), and escalate only if *this* stream fails or refuses.
+- **Canary / prove-transcript ops exception (`RUSH-OPUS-CANARY-FORENSICS`):** Live `recall-canary.mjs` runs,
+  benchmark race runners, and `--prove`-transcript forensics consistently trip OpenAI's Daybreak Blue hardware-key
+  gate on Codex `sol`; route them straight to **Claude Opus (`--model opus --mode ops`)** even in Rush mode
+  (falling back to `invoke_subagent(typeName: "self")` only on Opus `exit=42` / quota exit `3`), while keeping
+  `sol` first for all non-security code, scripts, gates, and high-level JSON/infra diagnostics.
 - **Code reviews (`SOL-CODE-REVIEWS: a`).** Codex `sol` and `sol-fast` are never used for code reviews, including
   in rush mode. Non-kernel `--dag` branches merge on the deterministic `worker-gate.sh` (~75s). Explicit LLM
   diff reviews (`opus-diff-review.mjs` and `merge-batch.mjs`) always use pinned Claude Opus (`claude-opus-5-5`).
