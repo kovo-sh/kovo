@@ -9,12 +9,11 @@
  *  - `--model astra` (`gpt-6.2-astra`, tier `priority`): an extra frontier council seat (`--mode research --out`).
  *  - Any other `gpt-6.<n>-<name>` id passes through with tier `priority`; `--service-tier <tier>` overrides.
  *
- * `~/.codex/config.toml` may pin a global `service_tier` / `model_reasoning_effort`, so every call passes
- * `-c service_tier="<tier>"` + `-c model_reasoning_effort="<effort>"` explicitly (plus `-c daybreak=true` for
- * daybreak entries; a typed boolean config key), `-c approval_policy="never"` (non-interactive) and an explicit
- * `-s` sandbox per mode. The prompt is piped on stdin (`-`), never on argv (no `ps` leak). `--json` events are
- * folded by `createCodexEventCollector` into the final `agent_message` text + token usage, which feeds the same
- * `--out` / RESULT relay contract as Claude Code workers.
+ * `~/.codex/config.toml` may pin global model settings, so every call passes tier, reasoning effort, and
+ * `daybreak` explicitly with `-c` (including `daybreak=false`), plus `-c approval_policy="never"`
+ * (non-interactive) and `-s` sandbox per mode. The prompt is piped on stdin (`-`), never on argv (no `ps` leak).
+ * `--json` events are folded by `createCodexEventCollector` into the final `agent_message` text + token usage,
+ * which feeds the same `--out` / RESULT relay contract as Claude Code workers.
  *
  * `--mode review` is FORBIDDEN: R3-05 confirmation-kernel reviews stay pinned to a fresh Claude Opus session.
  * Codex jobs always run on the local node (the codex binary + `~/.codex` auth are local); implement jobs run in
@@ -138,7 +137,7 @@ export function resolveCodexModel(model, serviceTier, { UsageError = Error } = {
   }
 }
 
-/** `codex exec` argv (prompt on stdin via `-`); explicit tier, effort, approval policy, and sandbox on every call. */
+/** `codex exec` argv (prompt on stdin via `-`); explicit tier, effort, daybreak, approval policy, and sandbox. */
 export function buildCodexExecArgv({
   mode,
   model,
@@ -164,7 +163,8 @@ export function buildCodexExecArgv({
     `service_tier="${serviceTier}"`,
     '-c',
     `model_reasoning_effort="${reasoningEffort}"`,
-    ...(daybreak ? ['-c', 'daybreak=true'] : []),
+    '-c',
+    `daybreak=${daybreak}`,
     '-c',
     'approval_policy="never"',
     '-s',

@@ -205,6 +205,7 @@ describe('buildCodexExecArgv', () => {
       assert.ok(argv.includes('service_tier="ultrafast"'))
       assert.ok(argv.includes('approval_policy="never"'))
       assert.ok(argv.includes('model_reasoning_effort="high"'))
+      assert.equal(argv[argv.indexOf('daybreak=false') - 1], '-c')
       assert.equal(argv.includes('daybreak=true'), false)
       assert.equal(argv[argv.indexOf('-s') + 1], sandbox)
       assert.equal(argv[argv.indexOf('-C') + 1], '/w')
@@ -216,6 +217,24 @@ describe('buildCodexExecArgv', () => {
     assert.throws(() => codex.buildCodexExecArgv({ ...base, mode: 'review' }), /R3-05/)
     const db = codex.buildCodexExecArgv({ ...base, mode: 'research', daybreak: true })
     assert.equal(db[db.indexOf('daybreak=true') - 1], '-c')
+  })
+
+  it('overrides a global daybreak setting for every resolved model', () => {
+    for (const [alias, enabled] of [
+      ['sol', false],
+      ['sol-fast', false],
+      ['sol-61', false],
+      ['astra', false],
+      ['sol-6', true],
+    ] as const) {
+      const argv = codex.buildCodexExecArgv({
+        ...codex.resolveCodexModel(alias),
+        mode: 'research',
+        cwd: '/w',
+      })
+      assert.equal(argv[argv.indexOf(`daybreak=${enabled}`) - 1], '-c', alias)
+      assert.equal(argv.filter((arg: string) => arg.startsWith('daybreak=')).length, 1, alias)
+    }
   })
 })
 
@@ -568,8 +587,16 @@ process.stdin.resume().on('end', () => {
   it('a/b/c: sol | sol-fast | sol-6 pass the exact model, high effort, daybreak and service tier', () => {
     const { repo, env, brief, calls } = ladderRepo()
     const cases: Array<[string, string, string[]]> = [
-      ['sol', 'gpt-6.2-sol', ['service_tier="ultrafast"', 'model_reasoning_effort="high"']],
-      ['sol-fast', 'gpt-6.2-sol', ['service_tier="fast"', 'model_reasoning_effort="high"']],
+      [
+        'sol',
+        'gpt-6.2-sol',
+        ['service_tier="ultrafast"', 'model_reasoning_effort="high"', 'daybreak=false'],
+      ],
+      [
+        'sol-fast',
+        'gpt-6.2-sol',
+        ['service_tier="fast"', 'model_reasoning_effort="high"', 'daybreak=false'],
+      ],
       [
         'sol-6',
         'gpt-6-sol',
@@ -630,7 +657,11 @@ process.stdin.resume().on('end', () => {
       'codex runs inside the preserved stream worktree, never the repo root',
     )
     assert.equal(argv[argv.indexOf('-s') + 1], 'workspace-write')
-    assert.deepEqual(cfg(argv), ['service_tier="fast"', 'model_reasoning_effort="high"'])
+    assert.deepEqual(cfg(argv), [
+      'service_tier="fast"',
+      'model_reasoning_effort="high"',
+      'daybreak=false',
+    ])
     assert.equal(
       git(repo, 'rev-parse', 'agents/lad-d~1'),
       wip,
