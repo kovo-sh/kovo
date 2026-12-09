@@ -384,7 +384,7 @@ test('OOB relay & CanaryBroker forbid empty/"default" runId and enforce concurre
   const runtime = createAppRuntime({ dataDir: dir })
   t.after(() => runtime.dispose())
 
-  const broker = new CanaryBroker({ oobDirectory: dir })
+  const broker = new CanaryBroker({ publicProfile: { allowlist: ['*'] }, oobDirectory: dir })
   runtime.attachCanaryBroker(broker)
   const relay = broker.oob
   assert.ok(relay instanceof OobRelay)
