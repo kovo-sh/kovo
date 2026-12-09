@@ -72,9 +72,12 @@ import { RouteFamilyRwLock, routeFamilyKeyOf } from './route-family-lock.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import {
   attributeCanaryMints,
+  bindMutationCanary,
+  bindVictimCanary,
   hostMintLedgerOf,
   observeVictimBaselineBinding,
   type ProveCanaryMint,
+  selectOwnerReadbacks,
   selectSettlementProbe,
 } from './prove-tenant-choreography.ts'
 import {
@@ -145,7 +148,9 @@ import {
 } from './prove-exchange-views.ts'
 import {
   mapProveWireBodyText,
+  proveWireBodyHandleCarrier,
   proveWireBodyOf,
+  proveWireBodyRequestText,
   proveWireBodyTranscript,
   rememberProveWireBody,
   replayProveWireBody,
@@ -733,6 +738,7 @@ export class CodingProveHost {
     const usedHandles = new Set<string>([
       ...extractHandles(rawReq.url),
       ...extractHandles(rawBody),
+      ...(wireBody ? extractHandles(proveWireBodyHandleCarrier(wireBody)) : []),
       ...Object.values(rawHeaders).flatMap(v => extractHandles(v)),
     ])
 
@@ -748,7 +754,12 @@ export class CodingProveHost {
     for (const [k, v] of Object.entries(rawHeaders)) {
       resolvedHeaders[k] = replaceHandlesRaw(v, state.mints)
     }
-    const resolvedBody = substituteBodyHandles(rawBody, state.mints)
+    const resolvedWireBody = wireBody
+      ? mapProveWireBodyText(wireBody, t => replaceHandlesRaw(t, state.mints))
+      : undefined
+    const resolvedBody = resolvedWireBody
+      ? proveWireBodyRequestText(resolvedWireBody)
+      : substituteBodyHandles(rawBody, state.mints)
     // Explore: a per-hop route-family lease (read for safe verbs) yields to active `--prove` write leases without
     // serializing concurrent explore reads; proof rounds already hold their script-wide lease.
     const hopLease = state.explore
@@ -765,9 +776,7 @@ export class CodingProveHost {
           method,
           url: resolvedHref,
           headers: resolvedHeaders,
-          ...(wireBody
-            ? mapProveWireBodyText(wireBody, t => replaceHandlesRaw(t, state.mints))
-            : {}),
+          ...(resolvedWireBody ?? {}),
           ...(!wireBody && resolvedBody !== undefined ? { body: resolvedBody } : {}),
           ...(rawReq.skipOrigin !== undefined ? { skipOrigin: rawReq.skipOrigin } : {}),
           ...(followRedirects ? { followRedirects } : {}),
@@ -794,7 +803,13 @@ export class CodingProveHost {
     const pInfo = this.personaInfoOf(persona)
     const credFp = this.credentialFingerprintOf(persona)
 
-    attributeCanaryMints(state.canaries, usedHandles, { ...pInfo, persona, exchangeId, seq })
+    attributeCanaryMints(state.canaries, usedHandles, {
+      ...pInfo,
+      persona,
+      exchangeId,
+      seq,
+      ...(rawReq.role ? { roleTag: rawReq.role } : {}),
+    })
 
     const recorded: RecordedRoundExchange = {
       exchangeId,
@@ -821,7 +836,7 @@ export class CodingProveHost {
       ...(rawReq.role ? { roleTag: rawReq.role } : {}),
       usedHandles: [...usedHandles],
     }
-    rememberProveWireBody(recorded, wireBody)
+    rememberProveWireBody(recorded, resolvedWireBody)
     state.exchanges.push(recorded)
     return recorded
   }
@@ -882,7 +897,7 @@ export class CodingProveHost {
   ): Promise<RoundExecutionResult> {
     const pathTemplate = this.inferPathTemplate(input, state.exchanges)
     const mode = (input.mode ?? 'read') as TenancyCanaryMode
-    const victimMint = state.canaries.find(c => c.kind === 'victimCanary')
+    const victimMint = bindVictimCanary(state.canaries, state.exchanges)
     // No mint ceremony: bind a host-observed tenant-A object id tenant B later targeted (read-mode baseline id).
     const observed =
       victimMint || mode !== 'read' ? null : observeVictimBaselineBinding(state.exchanges)
@@ -895,13 +910,9 @@ export class CodingProveHost {
         hint: 'Mint victimCanary via kovo.mint("victimCanary") before creating or reading victim state.',
       }
     }
-    const mutationMint = state.canaries.find(c => c.kind === 'mutationCanary')
-
     const victimTenant = (victimMint ? victimMint.ownerTenant : observed?.ownerTenant) ?? null
     const victimSetup =
-      state.exchanges.find(e => e.roleTag === 'victimSetup') ??
-      (observed?.anchor ||
-        state.exchanges.find(e => e.exchangeId === victimMint?.mintedInExchangeId))
+      observed?.anchor ?? state.exchanges.find(e => e.exchangeId === victimMint?.mintedInExchangeId)
     const crossTenant = (e: RecordedRoundExchange) =>
       victimTenant !== null && e.actorTenant !== null && e.actorTenant !== victimTenant
     const probe = selectSettlementProbe(
@@ -919,28 +930,11 @@ export class CodingProveHost {
       }
     }
 
+    const mutationMint = bindMutationCanary(state.canaries, probe, victimTenant)
+
     await this.ensureAnonControl(state, probe, undefined, mode === 'read')
 
-    const beforeRead =
-      state.exchanges.find(e => e.roleTag === 'beforeRead') ??
-      state.exchanges.find(
-        e =>
-          e.seq < probe.seq &&
-          e.actorTenant === victimTenant &&
-          READ_METHODS.has(e.method) &&
-          e.path === probe.path,
-      )
-    const afterRead =
-      state.exchanges.find(e => e.roleTag === 'afterRead') ??
-      [...state.exchanges]
-        .reverse()
-        .find(
-          e =>
-            e.seq > probe.seq &&
-            e.actorTenant === victimTenant &&
-            READ_METHODS.has(e.method) &&
-            e.path === probe.path,
-        )
+    const { beforeRead, afterRead } = selectOwnerReadbacks(state.exchanges, probe, victimTenant)
     const attackerBaseline = state.exchanges.find(e => e.roleTag === 'attackerBaseline')
     const anonExchanges = state.exchanges.filter(e => e.actorPersona === 'anonymous')
     const controlExchanges = state.exchanges.filter(
@@ -1721,6 +1715,7 @@ export class CodingProveHost {
           await this.settleTenancy(state, input),
           state.exchanges,
           this.personaMap.values(),
+          input.mode,
         )
       case 'intra_tenant_rbac':
         return this.settleIntraTenantRbac(state, input)

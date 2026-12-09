@@ -250,6 +250,7 @@ const PERSONA_CHOREOGRAPHY_CODES: ReadonlySet<string> = new Set([
   'unminted_or_untrusted_canary',
   'missing_cross_tenant_probe',
   'missing_host_victim_canary',
+  'unminted_mutation_canary',
 ])
 
 /** Configured run persona metadata the fix hint may name (ids + tenants only, never credentials). */
@@ -270,7 +271,12 @@ export function withTenantPersonaHint<
     readonly reasonCode: string
     readonly hint?: string | undefined
   },
->(result: R, exchanges: readonly RecordedProveExchange[], personas: Iterable<ProvePersonaView>): R {
+>(
+  result: R,
+  exchanges: readonly RecordedProveExchange[],
+  personas: Iterable<ProvePersonaView>,
+  mode: string | undefined = 'read',
+): R {
   if (result.confirmed) return result
   const probe = exchanges.find(e => e.roleTag === 'probe')
   const unauthProbe = probe !== undefined && probe.credentialFingerprint === null
@@ -279,11 +285,20 @@ export function withTenantPersonaHint<
   const listed = authed.map(p => `${p.id} (tenant ${p.tenant})`).join(', ') || 'none'
   const owner = authed[0]
   const peer = owner ? authed.find(p => p.tenant !== owner.tenant) : undefined
+  const writeRecipe =
+    mode === 'write' &&
+    (result.reasonCode === 'missing_host_victim_canary' ||
+      result.reasonCode === 'unminted_mutation_canary')
   const fix =
-    owner && peer
-      ? `retry: kovo.http('${owner.id}', …, { role: 'victimSetup' }) to create/read the victim object, then ` +
-        `kovo.http('${peer.id}', …, { role: 'probe' }) on the same object id; anonymous is only the public control`
-      : 'a cross-tenant proof needs two authenticated personas in distinct tenants; anonymous is only the public control'
+    writeRecipe && owner && peer
+      ? `retry: 1) kovo.http('${owner.id}', …, { role: 'victimSetup' }) with victimCanary; ` +
+        `2) kovo.http('${owner.id}', …) beforeRead; ` +
+        `3) kovo.http('${peer.id}', …, { role: 'probe' }) with mutationCanary; ` +
+        `4) kovo.http('${owner.id}', …) afterRead`
+      : owner && peer
+        ? `retry: kovo.http('${owner.id}', …, { role: 'victimSetup' }) to create/read the victim object, then ` +
+          `kovo.http('${peer.id}', …, { role: 'probe' }) on the same object id; anonymous is only the public control`
+        : 'a cross-tenant proof needs two authenticated personas in distinct tenants; anonymous is only the public control'
   const line = `persona fix (${result.reasonCode}): authenticated personas: ${listed}; ${fix}`
   return { ...result, hint: result.hint ? `${result.hint}\n${line}` : line }
 }

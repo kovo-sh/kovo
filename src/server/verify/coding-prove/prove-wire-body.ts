@@ -13,6 +13,7 @@
  * so host settlement replays resend the exact bytes.
  */
 import { createHash } from 'node:crypto'
+import { isUtf8 } from 'node:buffer'
 import { isUint8Array } from 'node:util/types'
 
 import {
@@ -82,14 +83,60 @@ export function mapProveWireBodyText(
   body: ProveWireBody,
   fn: (t: string) => string,
 ): ProveWireBody {
-  if (!body.multipartParts) return body
+  if (!body.multipartParts) {
+    if (body.bodyBase64 === undefined) return body
+    return { bodyBase64: mapEncodedBytes(body.bodyBase64, fn) }
+  }
   return {
     multipartParts: body.multipartParts.map(p => ({
       ...p,
       ...(p.value !== undefined ? { value: fn(p.value) } : {}),
+      ...(p.contentBase64 !== undefined
+        ? { contentBase64: mapEncodedBytes(p.contentBase64, fn) }
+        : {}),
       ...(p.filename !== undefined ? { filename: fn(p.filename) } : {}),
     })),
   }
+}
+
+function mapEncodedBytes(base64: string, fn: (text: string) => string): string {
+  const bytes = decodeBodyBase64(base64)
+  const utf8 = isUtf8(bytes)
+  const text = bytes.toString(utf8 ? 'utf8' : 'latin1')
+  const mapped = fn(text)
+  if (mapped === text) return base64
+  // Replacing a handle in arbitrary binary bytes cannot preserve the caller's byte encoding.
+  if (!utf8) wireTextOfBytes(bytes)
+  return Buffer.from(mapped, 'utf8').toString('base64')
+}
+
+/** The bounded decoded carrier used only for host-side handle custody, never for the public transcript. */
+export function proveWireBodyHandleCarrier(body: ProveWireBody): string {
+  if (body.bodyBase64 !== undefined) return decodeBodyBase64(body.bodyBase64).toString('latin1')
+  return (body.multipartParts ?? [])
+    .filter(p => p.contentBase64 !== undefined)
+    .map(p => Buffer.from(p.contentBase64!, 'base64').toString('latin1'))
+    .join('\n')
+}
+
+/** Host-visible request text for UTF-8 byte bodies; opaque binary remains digest-only. */
+export function proveWireBodyRequestText(body: ProveWireBody): string {
+  if (body.bodyBase64 !== undefined) {
+    const bytes = decodeBodyBase64(body.bodyBase64)
+    return isUtf8(bytes) ? bytes.toString('utf8') : digestOf(body.bodyBase64)
+  }
+  return (body.multipartParts ?? [])
+    .map(p => {
+      const head = [`--part name=${JSON.stringify(p.name)}`]
+      if (p.filename !== undefined) head.push(`filename=${JSON.stringify(p.filename)}`)
+      if (p.contentType !== undefined) head.push(`type=${JSON.stringify(p.contentType)}`)
+      const bytes = p.contentBase64 === undefined ? undefined : decodeBodyBase64(p.contentBase64)
+      const content =
+        p.value ??
+        (bytes && isUtf8(bytes) ? bytes.toString('utf8') : digestOf(p.contentBase64 ?? ''))
+      return `${head.join('; ')}\r\n${content}`
+    })
+    .join('\r\n')
 }
 
 const digestOf = (base64: string): string => {
