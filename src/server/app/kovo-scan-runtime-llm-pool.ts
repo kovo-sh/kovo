@@ -93,6 +93,36 @@ export interface FailoverLlmPortOptions {
   readonly nowMs?: () => number
 }
 
+/** Runtime counter names for provider back-pressure (raw host facts read by arena cell telemetry). */
+export const RUNTIME_LLM_RETRY_COUNTERS = {
+  retries: 'llm.retries',
+  failovers: 'llm.profile_failovers',
+  http429: 'llm.http_429',
+  retryWaitMs: 'llm.retry_wait_ms',
+} as const
+
+/**
+ * Retry-ladder + failover hooks that meter provider back-pressure as runtime counters: every retried attempt, every
+ * HTTP 429 that triggered a retry or a profile hop, and the backoff (`Retry-After` / exponential) ms slept.
+ */
+export function runtimeLlmRetryCounters(bump: (name: string, delta?: number) => void): {
+  readonly onRetry: (status: number, attempt: number, waitMs: number) => void
+  readonly onFailover: (status: number) => void
+} {
+  const c = RUNTIME_LLM_RETRY_COUNTERS
+  return {
+    onRetry: (status, _attempt, waitMs) => {
+      bump(c.retries)
+      if (status === 429) bump(c.http429)
+      if (waitMs > 0) bump(c.retryWaitMs, Math.round(waitMs))
+    },
+    onFailover: status => {
+      bump(c.failovers)
+      if (status === 429) bump(c.http429)
+    },
+  }
+}
+
 /** Cooldown a transiently failing profile sits out when the provider sent no longer `Retry-After`. */
 const PROFILE_TRANSIENT_COOLDOWN_MS = 30_000
 /** Ceiling on a provider-sent `Retry-After` cooldown so one profile recovers within the run. */

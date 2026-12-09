@@ -188,6 +188,15 @@ describe('arena-race LLM cassette record -> $0 playback (real process)', () => {
     const liveCalls = counters['llm.calls'] ?? 0
     assert.ok(liveCalls >= 1, 'the cell dialed the loopback model')
     assert.equal(synth!.getTelemetry(SESSION).requests, liveCalls)
+    // Raw per-call latency + provider back-pressure counters persisted into the cell JSON (pure numbers).
+    const latency = cell.llmLatency as Record<string, unknown>
+    assert.equal(latency.llmCalls, liveCalls)
+    assert.equal(latency.rateLimit429Count, 0)
+    assert.equal(latency.governorWaitMs, 0)
+    for (const k of ['p50Ms', 'p95Ms', 'maxMs', 'stallsOver10s'])
+      assert.equal(typeof latency[k], 'number', k)
+    assert.ok((latency.p50Ms as number) <= (latency.p95Ms as number))
+    assert.ok((latency.p95Ms as number) <= (latency.maxMs as number))
 
     const raw = readFileSync(cassette(), 'utf8')
     const { manifest, entries } = loadCassetteFile(cassette())
