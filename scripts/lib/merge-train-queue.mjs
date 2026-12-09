@@ -6,16 +6,16 @@
  * `${KOVO_STATE_DIR:-$KOVO_GATE_STATE_DIR:-$HOME/.config/kovo}/merge-train-queue.json`. Every
  * read-modify-write runs under an exclusive `flock` on `<queue>.lock` (kernel-released on process death,
  * so a crashed producer never wedges the queue) and is published by tmp + rename (readers never see a
- * torn file). The ONE consumer (`merge-batch.mjs --from-queue`, driven by
- * `merge-queue-daemon.mjs --watch|--drain`) claims every ready ticket with `dequeueReadyBatch()`, gates
- * them as ONE merged tip, and settles each claim with `applyBatchResults()` / `markLanded()` /
+ * torn file). The consumer (`merge-queue-daemon.mjs --once|--watch|--drain`) claims every ready
+ * ticket with `dequeueReadyBatch()`, gates one merged tip, and settles each claim with `applyBatchResults()` / `markLanded()` /
  * `markFailed()`. Settlement is SHA-guarded: a branch re-enqueued at a new head while its old head was
  * in flight stays queued for the next rolling cycle instead of being marked landed/failed.
  *
  * Also hosts two merge-lane helpers that must stay fail-closed:
  *   - `verifyPremergeReview()`: a `refs/notes/premerge-opus-review` note lets merge-batch skip ONLY the
  *     redundant per-branch Opus seam review, and only when the note is a concrete PASS bound to the
- *     branch's exact tree SHA AND the exact base SHA being merged onto. Anything else -> full review.
+ *     branch's exact tree SHA AND the exact base SHA being merged onto. A gate-only DAG claim may
+ *     also skip that review after checking that the pinned diff is outside the kernel lane.
  *     The merged-tree worker-gate and the R3-05 kernel review lane are never skipped.
  *   - `redLockFields()` / `describeRedLock()`: structured `failed_jobs=` / `failed_tests=` diagnostics for
  *     `main-red.lock` (from `gh run view --json jobs` + the failed-job log) so repair workers dispatch
@@ -27,14 +27,16 @@
  *   node scripts/lib/merge-train-queue.mjs status
  *   node scripts/lib/merge-train-queue.mjs red-lock-fields --run <gh-run-id> [--gh <bin>]
  */
-import { spawn, spawnSync } from 'node:child_process'
+import { execFile, spawn, spawnSync } from 'node:child_process'
 import {
   closeSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readFileSync,
   renameSync,
+  rmSync,
   unlinkSync,
   watch,
   writeFileSync,
@@ -42,7 +44,11 @@ import {
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { setTimeout as delay } from 'node:timers/promises'
+import { promisify } from 'node:util'
 import { parseMergeBatchResultV1 } from './harness-contracts.mts'
+import { KERNEL_MANIFEST_REL, parseKernelManifest } from './kovo-dispatch-kernel-review.mjs'
+import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import {
   isMergeStatus,
   LANDED_STATUSES,
@@ -54,8 +60,6 @@ import {
 const SCRIPT_DIR = dirname(dirname(fileURLToPath(import.meta.url)))
 export const QUEUE_SCHEMA = 'kovo.merge-train-queue/v1'
 export const PREMERGE_NOTES_REF = 'refs/notes/premerge-opus-review'
-/** Claims per rolling cycle (the merged-tip gate + O(log N) bisect stay cheap at this width). */
-export const MAX_BATCH = 12
 /** Dequeues a ticket may spend on re-queue outcomes (conflict / base moved / gate unavailable). */
 export const MAX_ATTEMPTS = 3
 const LOCK_WAIT_SEC = 15
@@ -63,6 +67,9 @@ const GH_TIMEOUT_MS = 4000
 const MAX_DIAG_ITEMS = 12
 const SHA_RE = /^[0-9a-f]{40}$/
 const PLACEHOLDER_REVIEWERS = new Set(['', 'self', 'tbd', 'none', 'claude', 'opus', 'unknown'])
+const DAG_GATE_ONLY = Symbol('DAG ticket uses the deterministic merge gate')
+const runFile = promisify(execFile)
+const COALESCE_MS = 50
 
 function log(msg) {
   process.stderr.write(`merge-train-queue: ${msg}\n`)
@@ -75,10 +82,6 @@ export function queueStateDir(env = process.env) {
 export function queuePath(env = process.env) {
   return join(queueStateDir(env), 'merge-train-queue.json')
 }
-
-// --------------------------------------------------------------------------------------------
-// flock-serialized critical sections
-// --------------------------------------------------------------------------------------------
 
 /**
  * Acquire an exclusive `flock` on `lockPath`. The lock is taken by `flock(1)` on a file descriptor
@@ -158,10 +161,6 @@ export function withQueue(file, mutate) {
   }
 }
 
-// --------------------------------------------------------------------------------------------
-// Producer / consumer API
-// --------------------------------------------------------------------------------------------
-
 function pidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false
   try {
@@ -189,6 +188,7 @@ export function enqueueBranch(
     const fields = {
       stream: ticket.stream || branch.replace(/^agents\//, ''),
       preflightVerified: ticket.preflightVerified === true,
+      skipPreflightReview: ticket.skipPreflightReview === true,
       opusReviewSha: SHA_RE.test(String(ticket.opusReviewSha || '')) ? ticket.opusReviewSha : null,
     }
     const cur = q.entries.find(e => e.branch === branch)
@@ -196,6 +196,7 @@ export function enqueueBranch(
       // Same head: only ever ADD facts (a bare discovery re-enqueue never erases a worker's attestation).
       cur.stream = ticket.stream || cur.stream
       cur.preflightVerified = cur.preflightVerified || fields.preflightVerified
+      if (fields.skipPreflightReview) cur.skipPreflightReview = true
       cur.opusReviewSha = fields.opusReviewSha || cur.opusReviewSha
       return { ...cur, enqueued: false }
     }
@@ -209,6 +210,7 @@ export function enqueueBranch(
       updatedAt: at,
       status: null,
       reason: '',
+      logPath: null,
     }
     if (cur) Object.assign(cur, entry, { claimedBy: null, claimedAt: null })
     else q.entries.push(entry)
@@ -222,7 +224,7 @@ export function enqueueBranch(
  */
 export function dequeueReadyBatch({
   file = queuePath(),
-  max = MAX_BATCH,
+  max = Infinity,
   claimant = process.pid,
 } = {}) {
   return withQueue(file, q => {
@@ -244,7 +246,12 @@ export function dequeueReadyBatch({
         attempts: (e.attempts || 0) + 1,
       })
     }
-    return ready.map(e => ({ ...e }))
+    return ready.map(e => {
+      // merge-batch forwards opusReviewSha to verifyPremergeReview for the exact pinned head.
+      // Keep this in-process marker out of the persisted ticket and preserve explicit preflight.
+      const skip = e.skipPreflightReview === true && !e.preflightVerified && !e.opusReviewSha
+      return { ...e, ...(skip ? { opusReviewSha: DAG_GATE_ONLY } : {}) }
+    })
   })
 }
 
@@ -269,7 +276,7 @@ export function markFailed(
 }
 
 function verdictPatch(r, attempts) {
-  const base = { status: r.status, reason: r.note || '' }
+  const base = { status: r.status, reason: r.note || '', logPath: r.logPath || null }
   if (LANDED_STATUSES.includes(r.status)) return [{ ...base, state: 'landed' }, 'landed']
   if (NEUTRAL_STATUSES.includes(r.status))
     return [{ ...base, state: 'queued', attempts: Math.max(0, attempts - 1) }, 'requeued']
@@ -321,13 +328,32 @@ export function releaseClaims(claimed, { file = queuePath() } = {}) {
   })
 }
 
-// --------------------------------------------------------------------------------------------
-// Tree-SHA-bound premerge Opus review note
-// --------------------------------------------------------------------------------------------
-
 function gitOut(repo, args) {
   const r = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', maxBuffer: 16 << 20 })
   return { ok: r.status === 0, out: (r.stdout || '').trim() }
+}
+
+const isKernelPath = path => path === KERNEL_MANIFEST_REL || path.startsWith('src/server/kernel/')
+function changedPaths(repo, range) {
+  const diff = gitOut(repo, ['diff', '--name-only', '--no-renames', '-z', range])
+  return diff.ok ? diff.out.split('\0').filter(Boolean) : null
+}
+
+function isNonKernelBranch(repo, base, head) {
+  const changed = changedPaths(repo, `${base}...${head}`)
+  if (!changed || changed.some(isKernelPath)) return false
+  const branchBase = gitOut(repo, ['merge-base', base, head]).out
+  try {
+    return [base, branchBase, head].every(ref => {
+      const manifest = gitOut(repo, ['show', `${ref}:${KERNEL_MANIFEST_REL}`])
+      if (!manifest.ok) return false
+      const files = parseKernelManifest(manifest.out)
+      return !changed.some(path => files.has(path))
+    })
+  } catch (err) {
+    log(`could not classify ${head.slice(0, 8)} for gate-only review: ${err.message}`)
+    return false
+  }
 }
 
 export function formatPremergeReviewNote({ verdict = 'PASS', tree, base, reviewer }) {
@@ -351,6 +377,11 @@ export function parsePremergeReviewNote(text) {
 export function verifyPremergeReview({ repo, branchSha, baseSha, opusReviewSha = null }) {
   if (!SHA_RE.test(String(branchSha || '')) || !SHA_RE.test(String(baseSha || '')))
     return { ok: false, reason: 'non-sha input' }
+  if (opusReviewSha === DAG_GATE_ONLY) {
+    return isNonKernelBranch(repo, baseSha, branchSha)
+      ? { ok: true, reason: 'DAG ticket uses the deterministic merge gate' }
+      : { ok: false, reason: 'gate-only review requires a non-kernel diff' }
+  }
   if (opusReviewSha && opusReviewSha !== branchSha)
     return { ok: false, reason: `ticket reviewed ${opusReviewSha.slice(0, 8)}, head moved` }
   const note = gitOut(repo, ['notes', `--ref=${PREMERGE_NOTES_REF}`, 'show', branchSha])
@@ -366,10 +397,6 @@ export function verifyPremergeReview({ repo, branchSha, baseSha, opusReviewSha =
   if (n.base !== baseSha) return { ok: false, reason: 'note base SHA does not match merge base' }
   return { ok: true, reason: `premerge review ${n.reviewer}` }
 }
-
-// --------------------------------------------------------------------------------------------
-// main-red.lock diagnostics
-// --------------------------------------------------------------------------------------------
 
 const clean = s =>
   String(s)
@@ -469,20 +496,52 @@ export function describeRedLock(lockFile) {
   return parts.join('; ').slice(0, 600)
 }
 
-// --------------------------------------------------------------------------------------------
-// Rolling drain (merge-queue-daemon.mjs --drain | --watch)
-// --------------------------------------------------------------------------------------------
+async function consumeCycle(base, push, remoteGate) {
+  const { runQueuedBatch } = await import('../merge-batch.mjs')
+  const { checkKernelReviewRepo, loadConfirmationKernelManifest } =
+    await import('../check-kernel-review.ts')
+  return runQueuedBatch(
+    { base, push, remoteGate },
+    {
+      kernelReview({ worktree, base: baseRef }) {
+        const changed = changedPaths(worktree, `${baseRef}..HEAD`)
+        if (!changed) return { ok: false, note: 'could not read the candidate diff for R3-05' }
+        const check = manifestPath =>
+          checkKernelReviewRepo({ rootDir: worktree, baseRef, manifestPath })
+        let review = check()
+        const special = changed.filter(isKernelPath)
+        if (review.ok && special.some(path => !review.kernelFilesTouched.includes(path))) {
+          const dir = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-train-manifest-'))
+          try {
+            const manifest = join(dir, 'kernel-manifest.json')
+            const { files } = loadConfirmationKernelManifest(worktree)
+            writeFileSync(
+              manifest,
+              JSON.stringify({ version: 1, files: [...new Set([...files, ...special])] }),
+            )
+            review = check(manifest)
+          } finally {
+            rmSync(dir, { recursive: true, force: true })
+          }
+        }
+        return {
+          ok: review.ok && special.every(path => review.kernelFilesTouched.includes(path)),
+          note: review.violations.join('; '),
+        }
+      },
+    },
+  )
+}
 
-/** One rolling cycle: `merge-batch.mjs --from-queue --json --remote-gate auto` (one merged-tip gate). */
+/** Run the queue consumer in its own process, with one gate for the pinned batch. */
 export function spawnMergeBatchCycle(opts) {
   const args = [
-    join(SCRIPT_DIR, 'merge-batch.mjs'),
-    '--from-queue',
-    '--json',
-    '--remote-gate',
-    'auto',
+    fileURLToPath(import.meta.url),
+    'consume',
     '--base',
     opts.base,
+    '--remote-gate',
+    opts.remoteGate === 'local' ? 'off' : 'auto',
   ]
   if (opts.push) args.push('--push')
   return new Promise(resolveP => {
@@ -499,8 +558,8 @@ export function spawnMergeBatchCycle(opts) {
         const field = parsed.ok ? 'queue or merged' : parsed.reason
         return resolveP({ code, error: `invalid merge-batch summary (rc=${code}): ${field}` })
       }
-      const { merged, results, queue } = parsed.value
-      resolveP({ code, dequeued: queue.dequeued, merged, results, queue })
+      const { merged, results, queue, gateCalls, landings } = parsed.value
+      resolveP({ code, dequeued: queue.dequeued, merged, results, queue, gateCalls, landings })
     })
   })
 }
@@ -531,12 +590,14 @@ export async function drainRollingTrain(opts, deps) {
       dequeued: r.dequeued,
       merged: r.merged,
       settled: r.queue ? r.queue.settled : null,
+      gateCalls: r.gateCalls,
+      landings: r.landings,
     })
     deps.onCycle?.(cycles.at(-1))
   }
 }
 
-/** `--drain` (sweep then exit) or `--watch` (sweep, sleep until the queue/refs change or interval). */
+/** Sweep once to exhaustion, or wait for queue updates between sweeps in watch mode. */
 export async function runRollingTrain(opts, deps) {
   const file = deps.file || queuePath()
   let stopping = false
@@ -567,7 +628,13 @@ export async function runRollingTrain(opts, deps) {
       })
       if (!stopping) print((last = await drainRollingTrain(opts, full)))
     }
-    return ['CYCLE_FAILED', 'LOCK_BUSY'].includes(last.status) && opts.mode === 'drain' ? 1 : 0
+    if (opts.mode === 'watch') return 0
+    const hasFailures = last.cycles.some(c => c.settled?.failed.length)
+    return Number(
+      last.status === 'CYCLE_FAILED' ||
+        (opts.mode === 'drain' && last.status === 'LOCK_BUSY') ||
+        (opts.mode === 'once' && hasFailures),
+    )
   } finally {
     watcher?.close()
     process.off('SIGINT', onSignal)
@@ -575,24 +642,119 @@ export async function runRollingTrain(opts, deps) {
   }
 }
 
-// --------------------------------------------------------------------------------------------
-// CLI
-// --------------------------------------------------------------------------------------------
+/** Share a daemon invocation across concurrently completing DAG nodes and wait for their exact tickets. */
+export function createDagMergeTrain({ repo, env, say, lockTimeoutMs, lockPollMs }) {
+  const file = queuePath(env)
+  const pins = new Map()
+  let tick
+  const kick = () => {
+    tick ??= delay(COALESCE_MS)
+      .then(async () => {
+        const args = [
+          join(SCRIPT_DIR, 'merge-queue-daemon.mjs'),
+          '--once',
+          '--queued-only',
+          '--json',
+        ]
+        let output
+        try {
+          output = await runFile(process.execPath, args, { cwd: repo, env })
+        } catch (err) {
+          if (!err.stdout)
+            return { status: 'CYCLE_FAILED', error: err.stderr?.trim() || err.message }
+          output = err
+        }
+        if (output.stderr) say(output.stderr.trimEnd())
+        return JSON.parse(output.stdout)
+      })
+      .finally(() => {
+        tick = undefined
+      })
+    return tick
+  }
+  const outcome = (branch, status, exit, note = '', logPath = null) => {
+    const line = `merge-train: ${status} ${branch}${note ? ` — ${note}` : ''}`
+    say(`[kovo-dispatch] ${line}`)
+    return {
+      exit,
+      status,
+      line,
+      ...(logPath ? { logPath } : {}),
+      ...(exit ? { summary: line } : {}),
+    }
+  }
+  async function wait(branch, sha) {
+    const deadline = Date.now() + lockTimeoutMs
+    let sweep
+    for (;;) {
+      const ticket = readQueue(file).entries.find(e => e.branch === branch)
+      if (ticket?.sha !== sha) return outcome(branch, 'UNRESOLVED', 1, 'queued head was replaced')
+      if (ticket.state === 'landed' || ticket.state === 'failed')
+        return outcome(
+          branch,
+          ticket.status,
+          Number(ticket.state === 'failed'),
+          ticket.reason,
+          ticket.logPath,
+        )
+      if (sweep?.status === 'BLOCKED_RED_LOCK')
+        return outcome(branch, 'BLOCKED_RED_MAIN', 1, sweep.redLock)
+      if (sweep?.status === 'CYCLE_FAILED' || sweep?.status === 'STOPPED')
+        return outcome(
+          branch,
+          'UNRESOLVED',
+          1,
+          sweep.error || 'merge train stopped before settlement',
+        )
+      if (sweep?.status === 'LOCK_BUSY' || sweep?.status === 'IDLE') {
+        if (Date.now() >= deadline)
+          return outcome(branch, 'LOCK_TIMEOUT', 1, 'merge train consumer lock stayed busy')
+        await delay(lockPollMs)
+      }
+      sweep = await kick()
+    }
+  }
+  return {
+    async enqueue(branch, { stream, preflightVerified }) {
+      const { out: sha } = gitOut(repo, ['rev-parse', '--verify', `refs/heads/${branch}^{commit}`])
+      if (!sha) return outcome(branch, 'MISSING', 1, 'finished branch tip does not resolve')
+      const skipPreflightReview = !preflightVerified && isNonKernelBranch(repo, 'main', sha)
+      const ticket = enqueueBranch(
+        { branch, sha, stream, preflightVerified, skipPreflightReview },
+        { file },
+      )
+      pins.set(branch, sha)
+      say(
+        `[kovo-dispatch] MERGE_ENQUEUED job=${stream} sha=${sha.slice(0, 12)} state=${ticket.state}`,
+      )
+      return wait(branch, sha)
+    },
+    resume: branch => (pins.has(branch) ? wait(branch, pins.get(branch)) : null),
+  }
+}
 
 function cliArgs(argv) {
   const o = { _: [] }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--preflight-verified') o.preflightVerified = true
+    else if (a === '--skip-preflight-review') o.skipPreflightReview = true
+    else if (a === '--push') o.push = true
     else if (a.startsWith('--')) o[a.slice(2)] = argv[++i]
     else o._.push(a)
   }
   return o
 }
 
-export function cli(argv) {
+export async function cli(argv) {
   const o = cliArgs(argv)
   const cmd = o._[0]
+  if (cmd === 'consume') {
+    process.stdout.write(
+      `${JSON.stringify(await consumeCycle(o.base, o.push, o['remote-gate']))}\n`,
+    )
+    return 0
+  }
   if (cmd === 'red-lock-fields') {
     process.stdout.write(redLockFields(diagnoseCiRun({ runId: o.run, ghBin: o.gh || 'gh' })))
     return 0
@@ -611,6 +773,7 @@ export function cli(argv) {
       sha,
       stream: o.stream,
       preflightVerified: o.preflightVerified,
+      skipPreflightReview: o.skipPreflightReview,
       opusReviewSha: o['opus-review-sha'],
     }
     const r = enqueueBranch(ticket)
@@ -618,16 +781,20 @@ export function cli(argv) {
     return 0
   }
   process.stderr.write(
-    'usage: merge-train-queue.mjs enqueue --branch <b> [--sha s] | status | red-lock-fields --run <id> [--gh bin]\n',
+    'usage: merge-train-queue.mjs enqueue --branch <b> [--sha s] [--skip-preflight-review]' +
+      ' | status | red-lock-fields --run <id> [--gh bin]\n',
   )
   return 2
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  try {
-    process.exitCode = cli(process.argv.slice(2))
-  } catch (err) {
-    process.stderr.write(`merge-train-queue: ${err.message}\n`)
-    process.exitCode = 1
-  }
+  cli(process.argv.slice(2)).then(
+    code => {
+      process.exitCode = code
+    },
+    err => {
+      process.stderr.write(`merge-train-queue: ${err.message}\n`)
+      process.exitCode = 1
+    },
+  )
 }

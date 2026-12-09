@@ -64,8 +64,9 @@ import { PREFLIGHT_REVIEW_USAGE, PREMERGE_FLAGS, premergeJobCtx, premergePlan } 
 import { runPreMergeChain, validatePremergeOpts } from './lib/kovo-dispatch-preflight-review.mjs'
 import { kernelGuardJobCtx, runKernelGuardedPreMerge } from './lib/kovo-dispatch-kernel-guard.mjs'
 import { DEFAULT_RED_LOCK_WAIT_SEC, MAX_RED_LOCK_WAIT_SEC } from './lib/kovo-dispatch-dag.mjs'
-import { MERGE_LOCK_NAME, MERGE_LOCK_TIMEOUT_MS, MERGE_REMOTE_GATE } from './lib/kovo-dispatch-results.mjs'
-import { buildMergeCommand } from './lib/kovo-dispatch-results.mjs'
+import { MERGE_LOCK_NAME, MERGE_LOCK_TIMEOUT_MS, MERGE_REMOTE_GATE, MERGE_LOCK_POLL_MS } from './lib/kovo-dispatch-results.mjs'
+import { buildMergeCommand, extractMergeErrorSummary, mergeFailureDetail } from './lib/kovo-dispatch-results.mjs'
+import { createDagMergeTrain } from './lib/merge-train-queue.mjs'
 import { ABORT_EXIT_CODE, DONE_PREFIX, KovoDispatchUsageError, RESCUE_MARKER, RESULT_MARKER } from './lib/kovo-dispatch-results.mjs'
 import { defaultGit, extractFinalResult, finalExitCode, formatSummary, parseJobLog, readOr } from './lib/kovo-dispatch-results.mjs'
 import { resolveJobExit, runJobDone, statusForExit } from './lib/kovo-dispatch-results.mjs'
@@ -173,8 +174,8 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
                          succeed (and merge, when auto-merge applies); a failure skips only its transitive
                          dependents (skipped-upstream-failed). --dry-run prints the topological wave plan.
   --pool <mode>          auto (default; local under CI / KOVO_POOL_OFF=1) | local | remote.
-  --auto-merge           implement jobs that exit 0: bash scripts/merge-stream.sh agents/<stream>
-                         --remote-gate ${MERGE_REMOTE_GATE} as each job finishes, with a repo-wide landing lock.
+  --auto-merge           land successful implement branches. Multi-job DAGs use the rolling merge train.
+                         Single-job DAGs and KOVO_MERGE_TRAIN=0 use merge-stream.sh --remote-gate ${MERGE_REMOTE_GATE}.
                          Before any merge, a clean branch failing check-oxfmt-changed on formatting only gets
                          a "style: auto-oxfmt before merge gate" commit (PRE_GATE_OXFMT, zero LLM).
   --auto-repair <n>      Mechanical merge bounces (oxfmt, check-unwired, ratchets, function growth, tsc,
@@ -1071,6 +1072,7 @@ async function executePlan(plan, opts, deps) {
       j.stream,
       { stream: j.stream, mode: j.mode, branch: j.branch, baseSha: j.baseSha, localWorktree: j.local.worktree, out: j.out ?? null,
         autoMerge: Boolean(j.autoMerge),
+        deferMerge: Boolean(j.autoMerge && deps.dagMergeTrain),
         ...kernelGuardJobCtx(j, premergeJobCtx(j, plan.premerge)),
         startTip: j.branch ? branchStartTip(plan.repoRoot, j.branch, git) : null,
         ...(j.resume?.detachDuringRemote ? { resume: { branch: j.branch, worktree: j.resume.worktree } } : {}) },
@@ -1091,7 +1093,7 @@ async function executePlan(plan, opts, deps) {
       for (const j of plan.jobs) if (j.resume?.detachDuringRemote) syncResumeWorktree(j.stream, j.resume, { git, say })
     }
     let registry
-    const rows = jobs.map((bj) => {
+    const rows = await Promise.all(jobs.map(async (bj) => {
       const p = plan.jobs.find((j) => j.stream === bj.name) ?? { mode: '-', model: '-', unplanned: true } // fail closed
       // Post-job cooldown: the node run-batch placed this job on stays briefly leased while it cleans up.
       registry ??= bj.node ? poolRegistry(deps, env) : undefined
@@ -1108,12 +1110,20 @@ async function executePlan(plan, opts, deps) {
         const what = p.autoMerge || p.targetMerge ? 'merge' : p.out ? '--out' : 'preflight review'
         stderr.write(`[kovo-dispatch] JOB_DONE_HOOK_FAILED job=${bj.name} (no result; ${what} did not run)\n`)
       }
-      return {
+      const row = {
         stream: bj.name, mode: p.mode, model: p.model, branch: p.branch,
         node: bj.node ?? hook?.node, exit, detail, merge: hook?.merge ?? null, out: hook?.out ?? null,
         worktree: hook?.worktree ?? null, log: bj.logPath, tail: bj.tail ?? '', opusFindings: hook?.merge?.opusFindings ?? null,
       }
-    })
+      const job = jobCtx[bj.name]
+      if (exit !== 0 || !job?.deferMerge || detail === 'no-commits') return row
+      if (!hook?.mergePending || (existsSync(job.localWorktree) && worktreeIsDirty(job.localWorktree, git))) {
+        return { ...row, exit: 1, detail: hook?.mergePending ? 'dirty-worktree' : 'merge-not-deferred' }
+      }
+      const merge = await deps.dagMergeTrain.enqueue(row.branch, { stream: row.stream, preflightVerified: job.preflightReview })
+      if (merge.exit && merge.logPath) merge.summary = extractMergeErrorSummary(`${merge.line}\n${readOr(merge.logPath, '')}`)
+      return { ...row, merge, exit: merge.exit, detail: merge.exit ? mergeFailureDetail(merge) : null }
+    }))
     const attempts = repairBudget(opts, plan.autoMerge)
     const repair = {
       plan, attempts, env, say, git, rebaseStream: deps.rebaseStream,
@@ -1338,7 +1348,15 @@ export async function runKovoDispatch(argv, deps = {}) {
       return USAGE_EXIT_CODE
     }
     if (!ensureTarget(opts, repoRoot, deps, say)) return USAGE_EXIT_CODE
-    host.remerge = (branch) => runMergeStream(branch, { repoRoot, env, spawnSync: deps.mergeSpawnSync, say })
+    const implementNodes = opts.dag.filter(n => n.job?.mode === 'implement')
+    if (!opts.targetBranch && env.KOVO_MERGE_TRAIN !== '0' && implementNodes.length >= 2
+      && implementNodes.some(n => n.autoMerge ?? opts.autoMerge)) {
+      dagDeps.dagMergeTrain = createDagMergeTrain({
+        repo: repoRoot, env, say, lockTimeoutMs: MERGE_LOCK_TIMEOUT_MS, lockPollMs: MERGE_LOCK_POLL_MS,
+      })
+    }
+    host.remerge = (branch) => dagDeps.dagMergeTrain?.resume(branch)
+      ?? runMergeStream(branch, { repoRoot, env, spawnSync: deps.mergeSpawnSync, say })
     const exitCode = await runDagDispatch(opts, host)
     return promoteTargetToMain(opts, exitCode, { repoRoot, env, deps, say })
   }

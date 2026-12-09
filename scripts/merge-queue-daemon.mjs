@@ -2,10 +2,8 @@
 /**
  * Event-driven merge-train queue daemon + auto-rework classifier (VELOCITY c, stream V4).
  *
- * Drains clean + ahead `agents/*` branches into `main` strictly THROUGH `scripts/merge-stream.sh --train`
- * (never around it: `refs/notes/merge-gate`, `main-red.lock`, the verify.yml CI check, and the independent
- * kernel review lane all stay enforced by merge-stream.sh itself). Every drain pass is serialized by a
- * `flock` lockfile so two passes (daemon tick, manual `--once`, coordinator) can never collide.
+ * `--once` drains pending queue tickets via merge-batch. With an empty queue it also supports the
+ * branch-discovery and rework pass below. Both paths share the same consumer flock.
  *
  * One pass:
  *   1. Acquire `${KOVO_GATE_STATE_DIR:-$HOME/.config/kovo}/merge-queue.lock` (non-blocking by default).
@@ -22,11 +20,11 @@
  *      `--cleanup-worktrees` -> remove the worktree + local branch ONLY for branches that merged.
  *
  * Usage:
- *   node scripts/merge-queue-daemon.mjs --once [--push] [--cleanup-worktrees] [--json] [--branches b1,b2]
+ *   node scripts/merge-queue-daemon.mjs --once [--queued-only] [--push] [--cleanup-worktrees] [--json] [--branches b1,b2]
  *   node scripts/merge-queue-daemon.mjs --daemon [--interval 60] [--push] [--cleanup-worktrees] [--json]
  *   node scripts/merge-queue-daemon.mjs --status [--json]
  *   node scripts/merge-queue-daemon.mjs --drain|--watch [--interval 60] [--push] [--json]   (rolling train: every
- *     cycle sweeps ALL ready merge-train-queue.mjs tickets in ONE `merge-batch.mjs --from-queue --remote-gate auto`)
+ *     cycle sweeps all ready merge-train-queue.mjs tickets in one merge-batch)
  *
  * Options:
  *   --base <ref>          Base branch (default: main)
@@ -61,7 +59,7 @@ import {
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { acquireQueueLock, runRollingTrain } from './lib/merge-train-queue.mjs'
+import { acquireQueueLock, readQueue, runRollingTrain } from './lib/merge-train-queue.mjs'
 export { acquireQueueLock }
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
@@ -76,7 +74,7 @@ const MAX_TRAIN_LOGS = 30
 // --------------------------------------------------------------------------------------------
 
 const USAGE = `usage:
-  merge-queue-daemon.mjs --once [--push] [--cleanup-worktrees] [--json] [--branches b1,b2]
+  merge-queue-daemon.mjs --once [--queued-only] [--push] [--cleanup-worktrees] [--json] [--branches b1,b2]
   merge-queue-daemon.mjs --daemon [--interval 60] [--push] [--cleanup-worktrees] [--json]
   merge-queue-daemon.mjs --status [--json]
   merge-queue-daemon.mjs --drain|--watch [--interval 60] [--push] [--json]
@@ -112,6 +110,7 @@ export function parseArgs(argv) {
     const a = argv[i]
     switch (a) {
       case '--once': setMode('once'); break
+      case '--queued-only': opts.queuedOnly = true; break
       case '--daemon': setMode('daemon'); break
       case '--status': setMode('status'); break
       case '--drain': setMode('drain'); break
@@ -747,6 +746,8 @@ async function runLockedPass(opts, startedAt) {
     return result
   }
   const found = discoverBranches(opts)
+  const ticketHeads = new Map(readQueue().entries.map(e => [e.branch, e.sha]))
+  found.ready = found.ready.filter(e => ticketHeads.get(e.branch) !== e.head)
   const queue = {
     ready: slim(found.ready),
     skipped_dirty: slim(found.dirty),
@@ -1011,7 +1012,11 @@ export async function main(argv) {
   if (opts.mode === 'daemon') return runDaemon(opts)
   const p = paths()
   const discover = () => discoverBranches(opts).ready
-  if (opts.mode !== 'once') return runRollingTrain(opts, { discover, lockPath: p.queueLock, redLock: p.redLock })
+  const rolling = { lockPath: p.queueLock, redLock: p.redLock }
+  if (opts.mode !== 'once') return runRollingTrain(opts, { ...rolling, discover })
+  if (opts.queuedOnly || readQueue().entries.some(e => e.state === 'queued' || e.state === 'in_flight')) {
+    return runRollingTrain(opts, rolling)
+  }
   const result = await runPass(opts)
   printPass(result, opts.json)
   return result.ok ? 0 : 1
