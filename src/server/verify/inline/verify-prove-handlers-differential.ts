@@ -481,10 +481,15 @@ export function finishTimingDifferential(
   })
   const kernelCustody = timingChallenge
     ? dispatchNonAuthzCustody(
-        timingDoseCustodyRequest(host.transcript, timingChallenge.family, [
-          ...controlExchanges.map(doseOf(0)),
-          ...variantExchanges.map(doseOf(timingChallenge.delayMs / 1000)),
-        ]),
+        timingDoseCustodyRequest(
+          host.transcript,
+          timingChallenge.family,
+          [
+            ...controlExchanges.map(doseOf(0)),
+            ...variantExchanges.map(doseOf(timingChallenge.delayMs / 1000)),
+          ],
+          args.timingMechanism ?? args.timing_mechanism,
+        ),
       )
     : null
   const complete = controlIds.length >= rounds && variantIds.length >= rounds

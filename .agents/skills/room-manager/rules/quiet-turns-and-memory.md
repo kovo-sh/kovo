@@ -3,7 +3,8 @@
 ## Quiet wakeups & change-only updates
 
 - **Idle wakeup → `swarm_wait(since=<last_seq>)` only:** when nothing is actionable, call `swarm_wait` with zero status write-ups and zero separate `read_board` or `manage_task` polling turns (subject to the continuity and active-lease checks in [`pulse-and-autonomous-lease.md`](pulse-and-autonomous-lease.md)).
-- **Speak only on change:** post to the user only on a merge, failure, decision needed, `exit 42` handoff, or user blocker; emit zero user output when idle or unchanged.
+- **Plain-English launch & milestone visibility:** whenever you launch meaningful new work (reactive fixes, new feature/refactor streams, audits, benchmarks) or finish/merge work, briefly explain in plain English _what_ is being built or fixed and _why_ it matters — never drop bare stream slugs or launch meaningful new streams silently. Always include clickable `task-###` IDs alongside plain-English descriptions so the operator can click straight into live task logs in the message UI.
+- **Stay silent on pure mechanical noise:** keep empty pulses, idle wakeups, unchanged polls, and automatic mechanical retries silent (still speak on merges, meaningful launches, failures, `exit 42` handoffs, user blockers, or decisions needed).
 - **Batch parallel dispatches & trust summary lines:** launch parallel waves as one `kovo-dispatch.mjs --dag` background task (`WaitMsBeforeAsync: 500`); trust `[kovo-dispatch] DONE` summary tables and read worker logs only on failure or `exit 42`.
 
 ## Coordinator memory & 256K compaction

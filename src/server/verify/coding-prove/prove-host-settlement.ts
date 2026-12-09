@@ -10,6 +10,7 @@ import type { ComputeExprVulnClass } from '../../kernel/oracles/compute-expr.ts'
 import type { QueryDiffVulnClass } from '../../kernel/oracles/query-differential.ts'
 import {
   dispatchNonAuthzCustody,
+  dispatchStoredComputeExprCustody,
   type NonAuthzCustodyOutcome,
 } from '../inline/non-authz-dispatch.ts'
 import { settleProveIntraTenantRbac } from './prove-rbac-settlement.ts'
@@ -248,6 +249,9 @@ async function settleComputeExpr(
       : input.oracle === 'cmdi' || input.oracle === 'code_eval' || input.oracle === 'ssti'
         ? input.oracle
         : 'ssti'
+  // `mode: 'stored'` or any `afterRead` readback: 2-step store -> render custody; otherwise same-exchange (default).
+  if (input.mode === 'stored' || state.exchanges.some(e => e.roleTag === 'afterRead'))
+    return settleStoredComputeExpr(core, state, pathTemplate, vulnClass, usedPlaintexts)
 
   const usedChallenges = state.mathChallenges
     .map(mc => ({
@@ -298,19 +302,9 @@ async function settleComputeExpr(
       closeDelim: first.mc.closeDelim,
       mode: vulnClass,
     })
-    const swapHandle = (text: string | undefined): string | undefined =>
-      text === undefined ? undefined : text.split(first.mc.exprHandle).join(secondMc.exprHandle)
-    const swappedHeaders: Record<string, string> = {}
-    for (const [k, v] of Object.entries(first.ex.rawRequestHeaders)) {
-      swappedHeaders[k] = swapHandle(v) ?? v
-    }
-    secondEx = await dispatchExchange(core, state, first.ex.actorPersona, {
-      method: first.ex.method,
-      url: swapHandle(first.ex.rawRequestUrl) ?? first.ex.rawRequestUrl,
-      headers: swappedHeaders,
-      body: swapHandle(first.ex.rawRequestBody),
-      ...replayProveWireBody(first.ex, t => swapHandle(t)!),
-    })
+    secondEx = await replayExchange(core, state, first.ex, [
+      [first.mc.exprHandle, secondMc.exprHandle],
+    ])
   }
 
   const out: NonAuthzCustodyOutcome = dispatchNonAuthzCustody({
@@ -359,6 +353,146 @@ async function settleComputeExpr(
   }
 }
 
+/** Re-send `src` verbatim (same persona, method, headers, wire body) with each `[from, to]` handle swapped. */
+function replayExchange(
+  core: ProveHostCore,
+  state: RoundState,
+  src: RecordedRoundExchange,
+  swaps: readonly (readonly [string, string])[],
+): Promise<RecordedRoundExchange> {
+  return dispatchExchange(core, state, src.actorPersona, {
+    method: src.method,
+    url: swapHandleMap(src.rawRequestUrl, swaps) ?? src.rawRequestUrl,
+    headers: Object.fromEntries(
+      Object.entries(src.rawRequestHeaders).map(([k, v]) => [k, swapHandleMap(v, swaps) ?? v]),
+    ),
+    body: swapHandleMap(src.rawRequestBody, swaps),
+    ...replayProveWireBody(src, t => swapHandleMap(t, swaps)!),
+  })
+}
+
+/** Stored custody pins one shared origin across every exchange, so the stored view carries the recorded origin. */
+const storedView = (ex: RecordedRoundExchange) => ({
+  ...toComputeExprExchange(ex),
+  origin: ex.origin,
+})
+
+const STORED_CHOREOGRAPHY_HINT =
+  'mode "stored": render the eval route once (role "afterRead") as the baseline, store m.benign then render it ' +
+  '(role "afterRead"), then store m.expr then render it (role "afterRead"); the render request never carries the expr.'
+
+/**
+ * `compute_expr` stored/workflow custody (C27-W1-K1 kernel `mode: 'stored'`): store exchanges carry the host-minted
+ * benign / expr handles; each is evaluated by the first later `afterRead` readback. A single used challenge is
+ * paired with a fresh host-minted one by replaying its store and its readback verbatim.
+ */
+async function settleStoredComputeExpr(
+  core: ProveHostCore,
+  state: RoundState,
+  pathTemplate: string | undefined,
+  vulnClass: ComputeExprVulnClass,
+  usedPlaintexts: Set<string>,
+): Promise<RoundExecutionResult> {
+  const reject = (reasonCode: string, path: string | undefined): RoundExecutionResult => ({
+    confirmed: false,
+    pathTemplate: path,
+    failedStage: reasonCode,
+    reasonCode,
+    hint: STORED_CHOREOGRAPHY_HINT,
+  })
+  const readbacks = state.exchanges.filter(e => e.roleTag === 'afterRead')
+  const storeOf = (handle: string): RecordedRoundExchange | undefined =>
+    state.exchanges.find(e => e.roleTag !== 'afterRead' && e.usedHandles.includes(handle))
+  const readbackAfter = (ex: RecordedRoundExchange): RecordedRoundExchange | undefined =>
+    readbacks.find(r => r.seq > ex.seq)
+  const stored = state.mathChallenges
+    .map(mc => ({ mc, store: storeOf(mc.exprHandle) }))
+    .filter((row): row is { mc: MathMintRecord; store: RecordedRoundExchange } => !!row.store)
+  if (stored.length === 0) return reject('missing_host_math_challenge', pathTemplate)
+  const first = stored[0]!
+  const storePath = normalizePathTemplate(first.store.path)
+  const benignStore = storeOf(first.mc.benignHandle)
+  if (!benignStore) return reject('missing_benign_control', storePath)
+  const baseline = readbacks.filter(r => r.seq < benignStore.seq).at(-1)
+  if (!baseline) return reject('missing_stored_baseline', storePath)
+  const controlEval = readbackAfter(benignStore)
+  const firstEval = readbackAfter(first.store)
+  if (!controlEval || !firstEval) return reject('missing_stored_readback', storePath)
+
+  const challenge = (
+    mc: MathMintRecord,
+    store: RecordedRoundExchange,
+    ev: RecordedRoundExchange,
+  ) => ({
+    expr: mc.expr,
+    factors: mc.factors,
+    expected: mc.expected,
+    storeExchange: storedView(store),
+    evalExchange: storedView(ev),
+  })
+  const secondUsed = stored[1]
+  const secondEval = secondUsed ? readbackAfter(secondUsed.store) : undefined
+  let challengeB: ReturnType<typeof challenge>
+  if (secondUsed && secondEval) {
+    challengeB = challenge(secondUsed.mc, secondUsed.store, secondEval)
+  } else if (secondUsed) {
+    return reject('missing_stored_readback', storePath)
+  } else {
+    const secondMc = mintMathChallenge(core, state, usedPlaintexts, {
+      openDelim: first.mc.openDelim,
+      closeDelim: first.mc.closeDelim,
+      mode: vulnClass,
+      disjointFrom: first.mc.factors,
+    })
+    const secondStore = await replayExchange(core, state, first.store, [
+      [first.mc.exprHandle, secondMc.exprHandle],
+    ])
+    challengeB = challenge(secondMc, secondStore, await replayExchange(core, state, firstEval, []))
+  }
+
+  const out = dispatchStoredComputeExprCustody({
+    mode: 'stored',
+    vulnClass,
+    baselineRender: storedView(baseline),
+    inertControl: {
+      literal: first.mc.benignLiteral,
+      storeExchange: storedView(benignStore),
+      evalExchange: storedView(controlEval),
+    },
+    challengeA: challenge(first.mc, first.store, firstEval),
+    challengeB,
+  })
+  if (!out.confirmed) {
+    const reasonCode = machineCode('custody_oracle_rejected', out.reasonCode)
+    return {
+      confirmed: false,
+      pathTemplate: storePath,
+      failedStage: reasonCode,
+      reasonCode,
+      hint: out.reason,
+    }
+  }
+  return {
+    confirmed: out.confirmed,
+    pathTemplate: storePath,
+    reasonCode: machineCode('kernel_confirmed', out.reasonCode),
+    receipt: {
+      oracle: out.oracle,
+      vulnClass,
+      witnessId: out.witnessId,
+      exchangeIds: [
+        baseline.exchangeId,
+        benignStore.exchangeId,
+        controlEval.exchangeId,
+        first.store.exchangeId,
+        firstEval.exchangeId,
+        challengeB.storeExchange.exchangeId,
+        challengeB.evalExchange.exchangeId,
+      ],
+    },
+  }
+}
+
 async function settleQueryDifferential(
   core: ProveHostCore,
   state: RoundState,
@@ -395,16 +529,7 @@ async function settleQueryDifferential(
   const replayArm = (
     src: RecordedRoundExchange,
     swaps: readonly (readonly [string, string])[] = [],
-  ): Promise<RecordedRoundExchange> =>
-    dispatchExchange(core, state, src.actorPersona, {
-      method: src.method,
-      url: swapHandleMap(src.rawRequestUrl, swaps) ?? src.rawRequestUrl,
-      headers: Object.fromEntries(
-        Object.entries(src.rawRequestHeaders).map(([k, v]) => [k, swapHandleMap(v, swaps) ?? v]),
-      ),
-      body: swapHandleMap(src.rawRequestBody, swaps),
-      ...replayProveWireBody(src, t => swapHandleMap(t, swaps)!),
-    })
+  ): Promise<RecordedRoundExchange> => replayExchange(core, state, src, swaps)
   let pair2TrueEx = resolved.pair2TrueEx
   let pair2FalseEx = resolved.pair2FalseEx
   if (!pair2TrueEx || !pair2FalseEx) {

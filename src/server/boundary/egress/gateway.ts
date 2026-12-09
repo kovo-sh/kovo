@@ -120,6 +120,12 @@ export interface EgressPolicy {
   allowedPrivateHosts?: readonly string[]
   /** Hostnames or origins permitted to resolve ONLY to loopback (RFC1918/ULA still blocked). */
   allowedLoopbackOnlyHosts?: readonly string[]
+  /**
+   * Exact-origin grant for a loopback-literal host (`127.0.0.1` / `localhost` / `[::1]`): `true` admits plaintext
+   * HTTP and a loopback-only dial for THAT origin (port-exact). Sibling ports, DNS names resolving to loopback,
+   * RFC1918/ULA, metadata, and Docker control endpoints stay refused.
+   */
+  allowLoopbackOrigin?: (origin: string) => boolean
   /** Explicit denylist of hostnames or wildcard suffixes (`*.internal.example`). */
   deniedHosts?: readonly string[]
   /** Manual redirect following (default `false` — fail closed / return 3xx directly). */
@@ -255,6 +261,7 @@ function resolveDynamicLoopbackPolicy(state: LoopbackProxyPolicy): {
       ...(state.allowOrigin ? { allowOrigin: state.allowOrigin } : {}),
       ...(state.allowedPrivateHosts ? { allowedPrivateHosts: state.allowedPrivateHosts } : {}),
       ...(state.allowedLoopbackOnlyHosts ? { allowedLoopbackOnlyHosts: state.allowedLoopbackOnlyHosts } : {}),
+      ...(state.allowLoopbackOrigin ? { allowLoopbackOrigin: state.allowLoopbackOrigin } : {}),
       ...(state.deniedHosts ? { deniedHosts: state.deniedHosts } : {}),
       ...(state.timeoutMs !== undefined ? { timeoutMs: state.timeoutMs } : {}),
       ...(state.maxResponseBytes !== undefined ? { maxResponseBytes: state.maxResponseBytes } : {}),

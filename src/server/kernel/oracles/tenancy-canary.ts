@@ -20,7 +20,7 @@ import {
 } from './tenancy-visibility.ts'
 import { evaluateBoundaryWitness } from './boundary-witness.ts'
 import { priorRunGrantVeto } from './tenancy-prior-grant-scope.ts'
-import { createdObjectIdForProbe } from './tenancy-created-id.ts'
+import { createdObjectIdForProbe, createdParentSubresourceId } from './tenancy-created-id.ts'
 import { assessPeerIsolation, assessPeerTier, assessUnauthClaim, assessUnauthPrivateWitness } from './tenancy-peer-unauth.ts'
 import { walkJsonLeaves } from '../wire-leaves.ts'
 import {
@@ -344,18 +344,19 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
   if (own) return fail(own, 'victim canary not victim-exclusive', ev)
   const probeKey = oracleFactId(probe), anchorKey = oracleFactId(anchor)
   const probeFact = graph.exchangesById.get(probeKey)!, anchorFact = graph.exchangesById.get(anchorKey)!
+  const subId = createdParentSubresourceId(graph, mintedFactKey, input) // S6: id-less singleton sub-resource of a victim create
   const anchorOk = anchorFact.semanticOutcome === 'ok' && !anchorFact.hasTypedDenialError && (isBaseline
     ? (anchorFact.isReadOperation && anchorFact.decodeSucceeded && !hasRangeHdr(anchor, anchorFact) && isSubstantiveSuccess(anchorFact)
       && findObjectById(stripErrorSubtrees(responseLeaf(anchorFact)), input.victimCanary) !== null)
     : mode === 'read'
       ? (requestContainsLiteral(anchorFact, input.victimCanary) || dataPayloadContainsCanary(anchor, anchorFact, input.victimCanary))
-      : (isSubstantiveSuccess(anchorFact) && dataPayloadContainsCanary(anchor, anchorFact, input.victimCanary)))
+      : (isSubstantiveSuccess(anchorFact) && (dataPayloadContainsCanary(anchor, anchorFact, input.victimCanary) || (mode === 'write' && !!subId))))
   if (!anchorOk) return fail('victim_anchor_unverified', 'victim anchor unverified', ev)
   const uc = unauth && assessUnauthClaim(anchor, anchorFact, probe, probeFact, input)
   if (uc) return fail(uc, 'unauth', ev)
   // W10: non-echoing creates bind their created id (tenancy-created-id.ts).
   const victimId = isBaseline ? input.victimCanary : innermostCanaryObjectId(stripErrorSubtrees(responseLeaf(anchorFact)), input.victimCanary)
-    ?? (mode === 'read' && !peer && !unauth ? createdObjectIdForProbe(anchorFact, probe, probeFact, input.victimCanary) : null)
+    ?? (mode === 'read' && !peer && !unauth ? createdObjectIdForProbe(anchorFact, probe, probeFact, input.victimCanary) : subId)
   const team = (mode === 'read' && !isBaseline && !peer && !unauth && serverDefaultedEnums(graph, pending, anchorFact, probeFact, anchor)) || null
   if (isShareOrGrantFact(anchorFact, anchor.isShareOrGrantMutation, true, victimId, team, input.victimCanary, peer ? [] : [victimTenant])) {
     return fail('victim_anchor_public_or_shared', 'anchor public/shared', ev)
@@ -467,8 +468,9 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
     if (!sameConcreteTarget(anchorFact, afterFact)) return fail('readback_operation_mismatch', 'afterRead target mismatch', evPub)
     if (mode === 'write') {
       if (dataPayloadContainsCanary(anchor, anchorFact, input.mutationCanary!)) return fail('mutation_canary_already_present_before', 'pre-existed', evPub)
+      const aj = stripErrorSubtrees(responseLeaf(afterFact)), mut = input.mutationCanary!
       if (afterFact.semanticOutcome !== 'ok' || afterFact.hasTypedDenialError
-        || !objectBoundCanary(stripErrorSubtrees(responseLeaf(afterFact)), victimId, input.mutationCanary!)) {
+        || !(objectBoundCanary(aj, victimId, mut) || (victimId === subId && subtreeContainsCanary(aj, mut)))) {
         return fail('mutation_canary_not_in_bound_object', 'mutation absent from object', evPub)
       }
     } else if (!victimCanaryDeleted(after, anchorFact, afterFact, input.victimCanary)) {

@@ -49,19 +49,15 @@ import {
 } from './seam-contracts.ts'
 import type { SeamProveSend } from './seam-kernel-port.ts'
 import { createSeamSandbox, type SeamSandbox } from './seam-workspace.ts'
+import type { SwarmFloorPersona } from './swarm-floor.ts'
 import { readTranscriptToolCalls, type TranscriptTurnCalls } from './transcript-tool-calls.ts'
 import type { MinimalSwarmRuntime } from './worker-loop.ts'
 
 /** Response header carrying the run fact-log exchange id an engine cites back as `kernel.prove` evidence. */
 const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
 
-/** Persona summary engines read off the runtime (`rt.personas`). */
-export interface SeamSwarmPersona {
-  readonly id: string
-  readonly authenticated: boolean
-  /** The broker-enforced origin scope (grant persona, else grid principal); absent = unscoped. */
-  readonly originAllowlist?: readonly string[]
-}
+/** Persona summary engines read off the runtime (`rt.personas`): the floor / prompt shape, tenant + role kept. */
+export type SeamSwarmPersona = SwarmFloorPersona
 
 /** Per-run bridge state shared by every assembled port (released by the bridge's `close()`). */
 export interface SeamBridgeState {
@@ -109,12 +105,19 @@ export function resolvePersonas(seam: V9Option7ExecutionSeam): {
     const tenant = p && p.tenantId !== 'unresolved' ? p.tenantId : null
     return { id, tenant, role: p?.role ?? null, authenticated: true }
   })
+  // Summaries keep the prove host's (tenant, role) topology so prompts can attribute every persona.
   const summaries = [
-    { id: ANONYMOUS_PERSONA, authenticated: false },
-    ...sorted.map((id): SeamSwarmPersona => {
+    { id: ANONYMOUS_PERSONA, authenticated: false, tenant: null, role: null },
+    ...prove.map(({ id, tenant, role }): SeamSwarmPersona => {
       const raw = grantPersonas?.get(id)?.originAllowlist ?? principals.get(id)?.originAllowlist
       const originAllowlist = normalizeOriginAllowlist(raw)
-      return { id, authenticated: true, ...(originAllowlist ? { originAllowlist } : {}) }
+      return {
+        id,
+        authenticated: true,
+        tenant,
+        role,
+        ...(originAllowlist ? { originAllowlist } : {}),
+      }
     }),
   ]
   return { summaries, prove }

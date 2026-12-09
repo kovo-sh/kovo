@@ -230,8 +230,8 @@ test('kovo.ws misuse fails closed with the usage signature', () => {
   bad(() => normalizeProveWsCall(7))
   bad(() => normalizeProveWsCall('alice', { url: '/ws', send: 'x' }))
   bad(() => normalizeProveWsCall('alice', '/ws', { role: 'probe' }))
-  // The host plans no GraphQL conversation, so the former plan-only option is an unknown key.
-  bad(() => normalizeProveWsCall({ url: '/ws', untilFirstNext: true }))
+  // untilFirstNext is a strict boolean option (never coerced).
+  bad(() => normalizeProveWsCall({ url: '/ws', untilFirstNext: 'yes' }))
   bad(() => normalizeProveWsCall({ url: '/ws', timeoutMs: Number.POSITIVE_INFINITY }))
 })
 
