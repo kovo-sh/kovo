@@ -15,6 +15,7 @@ import type { Browser, BrowserContext, Page } from '@playwright/test'
 import { spawnKovoServer } from '../helpers/kovo-server.ts'
 import type { KovoServerProcess } from '../helpers/kovo-server.ts'
 import { removeModelProfileRow, seedEnabledModelProfile } from '../helpers/seed-model-profile.ts'
+import { assertLayoutGates } from './_gates.ts'
 
 const SYSTEM_CHROMIUM_CANDIDATES = [
   '/usr/bin/chromium',
@@ -561,28 +562,6 @@ async function textContrast(page: Page, selector: string): Promise<ContrastProbe
   }, selector)
 }
 
-/** Horizontal overflow + clipped-text invariants for the page's primary containers. */
-async function assertNoPageOverflow(page: Page, label: string): Promise<void> {
-  const overflow = await page.evaluate(() => {
-    const doc = document.scrollingElement ?? document.documentElement
-    const main = document.querySelector('main') as HTMLElement | null
-    return {
-      doc: { scrollWidth: doc.scrollWidth, clientWidth: doc.clientWidth },
-      main: main ? { scrollWidth: main.scrollWidth, clientWidth: main.clientWidth } : null,
-    }
-  })
-  assert.ok(
-    overflow.doc.scrollWidth <= overflow.doc.clientWidth + 1,
-    `${label}: page has horizontal overflow (${overflow.doc.scrollWidth} > ${overflow.doc.clientWidth})`,
-  )
-  if (overflow.main) {
-    assert.ok(
-      overflow.main.scrollWidth <= overflow.main.clientWidth + 1,
-      `${label}: <main> has horizontal overflow (${overflow.main.scrollWidth} > ${overflow.main.clientWidth})`,
-    )
-  }
-}
-
 const MODEL_KEY_1 = 'sk-or-v1-e2e-first-profile-secret-11111111'
 const MODEL_KEY_2 = 'sk-or-v1-e2e-second-profile-secret-22222222'
 
@@ -657,6 +636,7 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
     })
     await page.getByRole('heading', { name: 'Projects', level: 1 }).waitFor({ state: 'visible', timeout: 15_000 })
     assert.equal(new URL(page.url()).searchParams.has('bootstrap'), false, 'Bootstrap query param must be stripped via 303 redirect')
+    await assertLayoutGates(page, { label: 'Projects', cta: page.getByRole('button', { name: 'Create project', exact: true }) })
 
     // Verify sidebar navigation link says "Settings" (not legacy "Model settings").
     const workspaceNav = page.getByRole('navigation', { name: 'Workspace' })
@@ -695,6 +675,7 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
     })
     await approveSwitch.waitFor({ state: 'visible', timeout: 5_000 })
     assert.equal(await approveSwitch.getAttribute('aria-checked'), 'true')
+    await assertLayoutGates(page, { label: 'Project inventory' })
     assert.deepEqual(pageErrors, [], `Unexpected browser pageerror(s): ${pageErrors.join('; ')}`)
   })
 
@@ -914,7 +895,8 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
         const personasSection = qaPage.getByRole('region', { name: 'Test accounts' })
         await personasSection.waitFor({ state: 'visible', timeout: 10_000 })
         await personasSection.locator('[data-slot="persona-meta"]').first().waitFor({ state: 'visible', timeout: 5_000 })
-        await assertNoPageOverflow(qaPage, `Test Accounts ${tag}`)
+        const addAccount = personasSection.getByRole('button', { name: 'Add test account', exact: true })
+        await assertLayoutGates(qaPage, { label: `Test Accounts ${tag}`, cta: addAccount })
         const rowActions = await qaPage.evaluate(() => {
           const row = document.querySelector('[data-slot="persona-row-actions"]')
           return Array.from(row?.querySelectorAll('button') ?? []).map(b => {
@@ -1000,13 +982,14 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
 
         // PersonaFormModal: a clean wizard still dismisses on a backdrop press...
         const dialog = qaPage.getByRole('dialog')
-        await personasSection.getByRole('button', { name: 'Add test account', exact: true }).click()
+        await addAccount.click()
         await dialog.waitFor({ state: 'visible', timeout: 10_000 })
         await assertDialogGeometry(qaPage, `PersonaFormModal ${tag}`)
+        await assertLayoutGates(qaPage, { label: `PersonaFormModal ${tag}` })
         await pressBackdrop(qaPage)
         await dialog.waitFor({ state: 'hidden', timeout: 5_000 })
         // ...but a dirty one does not, and keeps the in-progress value.
-        await personasSection.getByRole('button', { name: 'Add test account', exact: true }).click()
+        await addAccount.click()
         await dialog.waitFor({ state: 'visible', timeout: 10_000 })
         const labelInput = dialog.locator('input[name="roleLabel"]')
         await labelInput.fill('QA dirty label')
@@ -1026,6 +1009,8 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
         await qaPage.getByRole('button', { name: 'New run', exact: true }).click()
         await dialog.waitFor({ state: 'visible', timeout: 10_000 })
         await assertDialogGeometry(qaPage, `New Run ${tag}`)
+        const startRun = dialog.locator('[data-slot="dialog-footer"] button[type="submit"]')
+        await assertLayoutGates(qaPage, { label: `New Run ${tag}`, cta: startRun })
         const footer = await qaPage.evaluate(() => {
           const dlg = document.querySelector('[role="dialog"]')
           const summary = dlg?.querySelector('[data-slot="new-run-footer-summary"]') as HTMLElement | null
@@ -1091,6 +1076,7 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
     await supervisedCard.waitFor({ state: 'visible', timeout: 5_000 })
     await autonomousCard.waitFor({ state: 'visible', timeout: 5_000 })
     assert.equal(await supervisedCard.getAttribute('aria-checked'), 'true', 'Supervised Scan must be selected by default')
+    await assertLayoutGates(page, { label: 'New Run dialog', cta: dialog.getByRole('button', { name: 'Start run', exact: true }) })
 
     // Expand Advanced configuration so we also verify legacy controls are absent inside it.
     await dialog.getByRole('button', { name: /Advanced configuration/ }).click()
@@ -1137,6 +1123,7 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
       0,
       'Board/Coordinator pane must not render while run is in review phase',
     )
+    await assertLayoutGates(page, { label: 'Run scope review' })
     assert.deepEqual(pageErrors, [], `Unexpected browser pageerror(s): ${pageErrors.join('; ')}`)
   })
 
@@ -1229,12 +1216,14 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
     await page.getByText(seededEventMsg2).waitFor({ state: 'visible', timeout: 10_000 })
     await page.getByText(seededDeniedMsg).waitFor({ state: 'visible', timeout: 10_000 })
     assert.equal(await page.getByText('Quiet so far').count(), 0, 'Activity view must not show "Quiet so far" after reload')
+    await assertLayoutGates(page, { label: 'Run Activity after reload' })
 
     // Open Exchanges view and assert both seeded exchange and historical denied event render cleanly.
     await telemetryNav.getByRole('button', { name: /^Exchanges/ }).click()
     await page.getByText('/api/me').waitFor({ state: 'visible', timeout: 10_000 })
     await page.getByText('/api/admin/reset').waitFor({ state: 'visible', timeout: 10_000 })
     assert.equal(await page.getByText('No exchanges yet').count(), 0, 'Exchanges view must not show "No exchanges yet" after reload')
+    await assertLayoutGates(page, { label: 'Run Exchanges after reload' })
     assert.deepEqual(pageErrors, [], `Unexpected browser pageerror(s): ${pageErrors.join('; ')}`)
   })
 

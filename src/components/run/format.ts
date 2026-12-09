@@ -239,6 +239,12 @@ const WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eig
 /** Small numbers as words ("two medium-severity weaknesses"), larger as digits. */
 export const words = (n: number) => n < WORDS.length ? WORDS[n] : fmtN(n)
 export const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
+/** Join user-visible copy parts with spaces, dropping empty / `null` / `undefined` / `false` parts (never "undefined"). */
+export const joinCopy = (...parts: (string | number | false | null | undefined)[]) =>
+  parts.filter(p => p != null && p !== false && String(p).trim() !== '').map(p => String(p).trim()).join(' ')
+/** Decision copy, e.g. "Approved POST api.example.com/v1/items"; just the label when the approval row is missing. */
+export const approvalDecisionCopy = (label: string, a?: { method?: string | null; origin?: string | null; pathAndQuery?: string | null }) =>
+  joinCopy(label, a?.method, host(a?.origin) + (a?.pathAndQuery ?? '')) || label
 
 export const firstSentence = (input: string | null | undefined) => {
   const s = String(input ?? '').trim()

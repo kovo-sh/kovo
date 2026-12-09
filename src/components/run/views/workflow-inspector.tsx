@@ -39,6 +39,8 @@ import { fmtTurns, LocalTime, localTimeText, useHydrated } from '../turn-format.
 import { isLive, nodeLineage, QUEUE_ID, queuedSteps, requestCamera, setExpanded, useExpanded, useWorkflowLayout } from './workflow-layout.ts'
 import type { WfLayout } from './workflow-layout.ts'
 import { fmtSince, useNowTick } from './workflow.tsx'
+import { createWorkerSessionPoller } from './worker-session-poll.ts'
+import type { WorkerSessionPoller, WorkerSessionPollState } from './worker-session-poll.ts'
 
 const OPEN_STEP = ['pending', 'ready', 'running', 'blocked']
 const runEnded = (s: string) => s === 'complete' || s === 'stopped' || s === 'failed'
@@ -142,26 +144,20 @@ function FactItem({ f }: { f: Fact }) {
 
 // ---------------------------------------------------------------- worker session (transcript)
 
-/** `updatedAt`: when `data` was last read successfully. A failed refresh keeps the previous `data`. */
-type SessionState = { data?: WorkerSessionData; loading: boolean; error?: boolean; updatedAt?: number; retry?: () => void }
+type SessionState = WorkerSessionPollState<WorkerSessionData> & { retry?: () => void }
+/** Live transcript reads never cancel on SSE ticks; see `createWorkerSessionPoller`. */
 function useWorkerSession(runId: string, a: Assignment | undefined): SessionState {
   const [s, setS] = useState<SessionState>({ loading: true })
-  const [reload, setReload] = useState(0)
+  const poller = useRef<WorkerSessionPoller | null>(null)
   useEffect(() => {
-    if (!a) return
-    let live = true
-    setS(prev => (prev.data?.workerId === a.id
-      ? { data: prev.data, updatedAt: prev.updatedAt, error: prev.error, loading: true }
-      : { loading: true }))
-    readWorkerSessionAction({ data: { runId, workerId: a.id } }).then(
-      data => { if (live) setS({ data, loading: false, updatedAt: Date.now() }) },
-      // Never discard a loaded trace on a failed poll: keep it and flag the refresh error inline.
-      () => { if (live) setS(prev => ({ data: prev.data, updatedAt: prev.updatedAt, loading: false, error: true })) },
-    )
-    return () => { live = false }
-    // re-read as a live worker takes turns
-  }, [runId, a?.id, a?.turnsUsed, a?.status, reload])
-  return { ...s, retry: () => setReload(n => n + 1) }
+    const p = createWorkerSessionPoller(workerId => readWorkerSessionAction({ data: { runId, workerId } }), setS)
+    poller.current = p
+    return () => { p.dispose(); poller.current = null }
+  }, [runId])
+  const key = a ? { workerId: a.id, turnsUsed: a.turnsUsed, status: a.status } : undefined
+  // re-read as a live worker takes turns
+  useEffect(() => { if (key) poller.current?.request(key) }, [runId, key?.workerId, key?.turnsUsed, key?.status])
+  return { ...s, retry: () => { if (key) poller.current?.request(key, true) } }
 }
 
 function Transcript({ a, s }: { a: Assignment; s: SessionState }) {

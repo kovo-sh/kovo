@@ -18,7 +18,7 @@ import { Dropdown } from './controls.tsx'
 import { useRun, useRunModel } from './data.tsx'
 import { ACTIONS, approvalCommand, useDecisions } from './decisions.tsx'
 import { Kbd } from './display.tsx'
-import { cap, capF, fmtDay, fmtTime, host, plural, short, words } from './format.ts'
+import { approvalDecisionCopy, cap, capF, fmtDay, fmtTime, host, plural, short, words } from './format.ts'
 import { StatusGlyph } from './glyphs.tsx'
 import { Icon } from './icons.tsx'
 import { useShortcuts } from './keyboard.tsx'
@@ -110,8 +110,8 @@ function useApprovalDecide() {
   const model = useRunModel()
   const q = useDecisions()
   return (id: string, act: 'approve' | 'deny') => {
-    const a = model.approvalById.get(id)
-    q.decide('ap:' + id, act, { command: approvalCommand(id, act), message: `${ACTIONS[act].label} ${a?.method ?? ''} ${host(a?.origin)}${a?.pathAndQuery ?? ''}` })
+    const message = approvalDecisionCopy(ACTIONS[act].label, model.approvalById.get(id))
+    q.decide('ap:' + id, act, { command: approvalCommand(id, act), message })
   }
 }
 
@@ -167,8 +167,10 @@ function ApprovalRow({ a, inset = false, now }: { a: Approval; inset?: boolean; 
       : a.status !== 'pending'
         ? <span className="flex flex-none items-center gap-[5px] text-[11.5px] text-fg-subtle"><StatusGlyph status={a.status} />{cap(a.status)}</span>
         : <span className="flex flex-none gap-0.5">
-          <button type="button" className={runIconBtn({ size: 'sm', tone: 'danger' })} title={`Deny ${a.method} ${host(a.origin)}${a.pathAndQuery}`} aria-label="Deny" onClick={() => decide(a.id, 'deny')}><Icon name="x" /></button>
-          <button type="button" className={runIconBtn({ size: 'sm', tone: 'ok' })} title={`Approve ${a.method} ${host(a.origin)}${a.pathAndQuery}`} aria-label="Approve" onClick={() => decide(a.id, 'approve')}><Icon name="check" /></button>
+          <button type="button" className={runIconBtn({ size: 'sm', tone: 'danger' })} title={approvalDecisionCopy('Deny', a)}
+            aria-label="Deny" onClick={() => decide(a.id, 'deny')}><Icon name="x" /></button>
+          <button type="button" className={runIconBtn({ size: 'sm', tone: 'ok' })} title={approvalDecisionCopy('Approve', a)}
+            aria-label="Approve" onClick={() => decide(a.id, 'approve')}><Icon name="check" /></button>
         </span>}
   </div>
 }

@@ -57,7 +57,8 @@ h2 { font-size: 15px; font-weight: 600; line-height: 22px; letter-spacing: -0.01
 h3 { font-size: 13.5px; font-weight: 600; line-height: 20px; }
 /* Zero specificity so Tailwind `text-*` / `underline` utilities on <Link> win without `!`. */
 :where(a) { color: inherit; text-decoration: none; }
-button, input, textarea, select { font: inherit; color: inherit; }
+/* Zero specificity so the control rules below (and any utility) set font-size / weight. */
+:where(button, input, textarea, select) { font: inherit; color: inherit; }
 button, [role=checkbox] { cursor: pointer; }
 
 /* No preflight ships, so `divide-*` children keep the UA "medium" left/right
@@ -65,11 +66,11 @@ button, [role=checkbox] { cursor: pointer; }
    border style. Zero specificity: explicit border-l/x utilities still win. */
 :where([class*="divide-"]) > * { border-left-width: 0; border-right-width: 0; }
 
-/* Base control defaults kept at (0,0,1) specificity via :where() so Tailwind v4
-   utilities override them cleanly on migrated routes without !important.
+/* Base control defaults kept at (0,0,0) specificity via :where() so Tailwind v4
+   utilities and any class rule override them cleanly without !important.
    Compact single-line controls only: multi-line, card or radio-card buttons must
    opt out explicitly with `h-auto whitespace-normal shadow-none`. */
-button, select {
+:where(button, select) {
   height: 26px;
   border: 0;
   border-radius: 6px;
@@ -115,7 +116,7 @@ textarea {
   color: var(--fg);
 }
 input:where(:not([type=checkbox]):not([type=range])) { height: 28px; padding: 0 9px; }
-select { height: 28px; padding: 0 8px; }
+:where(select) { height: 28px; padding: 0 8px; }
 input:where(:not([type=checkbox]):not([type=range])):focus,
 textarea:focus,
 select:focus {

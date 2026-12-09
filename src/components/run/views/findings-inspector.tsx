@@ -39,8 +39,11 @@ import {
 import type {
   FindingPresentation, FixPromptStep, ProofFamily, ProofPairDecision, RateLimitProof, ReproTarget, UploadPolicyProof,
 } from './finding-proof-model.ts'
+import { useServerDraft } from '../../settings/useServerDraft.ts'
 import { getTriageStatusMeta, getTriageStatusOptions } from './findings.tsx'
 import type { FindingWithTriage } from './findings.tsx'
+import { savedTriageDraft, triageDraftEquals } from './triage-draft.ts'
+import type { TriageDraft } from './triage-draft.ts'
 import { CodeLocations, extractReplayInfraFailure, FoundBy, OnSurface, redactedCurlFor, ReplayFailureCallout } from './queue-read.tsx'
 
 /** Unified Verify Fix gate across FindingInspector and ReportView: server requires runtime-confirmed finding + `replaySpecId`. */
@@ -654,22 +657,12 @@ function TriageForm({ runId, f, onSaved }: { runId: string; f: FindingWithTriage
   const { refresh } = useRun()
   const toast = useToast()
   const triage = f.operatorTriage ?? null
-  const savedStatus: OperatorTriageStatus = triage?.status ?? 'open'
-  const savedSeverity: OperatorSeverityOverride | null = triage?.severityOverride ?? null
-  const savedNotes = triage?.notes ?? ''
-
-  const [status, setStatus] = useState<OperatorTriageStatus>(savedStatus)
-  const [severityOverride, setSeverityOverride] = useState<OperatorSeverityOverride | null>(savedSeverity)
-  const [notes, setNotes] = useState(savedNotes)
+  // Background refreshes (SSE, other operators) never clobber unsaved status / severity / notes.
+  const [draft, setDraft, meta] = useServerDraft(savedTriageDraft(f), { equals: triageDraftEquals })
+  const { status, severityOverride, notes } = draft
+  const set = (patch: Partial<TriageDraft>) => setDraft(d => ({ ...d, ...patch }))
   const [saving, setSaving] = useState(false)
-
-  useEffect(() => {
-    setStatus(savedStatus)
-    setSeverityOverride(savedSeverity)
-    setNotes(savedNotes)
-  }, [f.id, triage?.updatedAt, savedStatus, savedSeverity, savedNotes])
-
-  const dirty = status !== savedStatus || severityOverride !== savedSeverity || notes.trim() !== savedNotes.trim()
+  const dirty = meta.dirty
 
   const save = async () => {
     setSaving(true)
@@ -692,18 +685,20 @@ function TriageForm({ runId, f, onSaved }: { runId: string; f: FindingWithTriage
     </div>
     <div className="flex flex-wrap items-center gap-1.5">
       <select aria-label="Triage status" className={cn(RW.fieldInput, 'min-w-[130px] flex-1')} value={status} disabled={saving}
-        onChange={e => setStatus(e.target.value as OperatorTriageStatus)}>
+        onChange={e => set({ status: e.target.value as OperatorTriageStatus })}>
         {getTriageStatusOptions().map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
       </select>
       <select aria-label="Severity override" className={cn(RW.fieldInput, 'min-w-[135px] flex-1')} value={severityOverride ?? ''} disabled={saving}
-        onChange={e => setSeverityOverride((e.target.value || null) as OperatorSeverityOverride | null)}>
+        onChange={e => set({ severityOverride: (e.target.value || null) as OperatorSeverityOverride | null })}>
         <option value="">{f.severity ? `Severity: Machine (${SEV_LABEL[f.severity] ?? f.severity})` : 'Severity: Machine (unrated)'}</option>
         {SEVERITY_OVERRIDE_OPTIONS.map(opt => <option key={opt.value} value={opt.value}>Override: {opt.label}</option>)}
       </select>
     </div>
     <textarea aria-label="Operator triage notes" rows={2} className={cn(RW.fieldTextarea, 'mt-1.5 w-full')} placeholder="Operator triage notes…"
-      value={notes} disabled={saving} onChange={e => setNotes(e.target.value)} />
-    <div className="mt-1.5 flex justify-end">
+      value={notes} disabled={saving} onChange={e => set({ notes: e.target.value })} />
+    <div className="mt-1.5 flex items-center justify-end gap-2">
+      {dirty && meta.serverChanged && <span role="status" className="mr-auto text-[11.5px] text-fg-subtle">Updated elsewhere ·{' '}
+        <button type="button" className={runBtn({ variant: 'link' })} onClick={meta.acceptServer}>Reload</button></span>}
       <button type="button" className={runBtn({ variant: dirty ? 'primary' : 'default', size: 'sm' })} disabled={!dirty || saving} onClick={() => void save()}>
         <Icon name="check" />{saving ? 'Saving…' : 'Save'}
       </button>
@@ -742,7 +737,7 @@ function TriagePopover({ runId, f }: { runId: string; f: FindingWithTriage }) {
     {/* Anchored to the inspector aside (nearest positioned ancestor) so it spans the pane at any width. */}
     {open && <div role="dialog" aria-label="Triage" data-slot="triage-popover"
       className="absolute inset-x-3 top-[46px] z-30 rounded-card bg-raise p-2.5 shadow-[0_0_0_1px_var(--line-2),var(--shadow-pop)]">
-      <TriageForm runId={runId} f={f} onSaved={close} />
+      <TriageForm key={f.id} runId={runId} f={f} onSaved={close} />
     </div>}
   </div>
 }
