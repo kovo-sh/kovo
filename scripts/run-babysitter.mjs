@@ -59,18 +59,18 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { loadKernelManifest } from './lib/kovo-dispatch-kernel-review.mjs'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
-import { CELL_TICK_THRESHOLDS, classifyLine } from './lib/run-babysitter-classify.mjs'
+import { CELL_TICK_THRESHOLDS, classifyLine } from './lib/run-babysitter-classify.mts'
 import { sshExec } from './pool-scheduler.mjs'
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 export const REPORT_SCHEMA = 'kovo.run-babysitter/v1'
-/** Layer-1 line classifier (`scripts/lib/run-babysitter-classify.mjs`). */
+/** Layer-1 line classifier (`scripts/lib/run-babysitter-classify.mts`). */
 export {
   CELL_TICK_THRESHOLDS,
   classifyCellTick,
   classifyLine,
   STRUCTURAL_CODES,
-} from './lib/run-babysitter-classify.mjs'
+} from './lib/run-babysitter-classify.mts'
 export const BABYSIT_VERDICTS = Object.freeze(['CONTINUE', 'ABORT_SYSTEMIC', 'ABORT_TWIN_FP'])
 export const ABORT_VERDICTS = Object.freeze(['ABORT_SYSTEMIC', 'ABORT_TWIN_FP'])
 const TICK_THRESHOLD_FLAGS = Object.freeze({

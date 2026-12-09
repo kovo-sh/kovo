@@ -17,7 +17,11 @@ import { createHash } from 'node:crypto'
 export const GATE_CACHE_REF = 'refs/notes/gate-cache'
 export const GATE_CACHE_VERSION = 'gate-cache-v1'
 export const GATE_CACHE_BYPASS_ENV = 'KOVO_GATE_CACHE_BYPASS'
-/** Distinct (base tree, gate) entries kept per tip tree; the oldest are pruned first. */
+/**
+ * Distinct (base tree, gate) entries kept per tip tree; the oldest are pruned first. Bounds the size of one tree's
+ * `refs/notes/gate-cache` note blob (it is rewritten in full on every PASS), not a work/recall budget.
+ */
+// kovo-cap: physical:GATE_CACHE_NOTE_ENTRIES_PER_TREE
 const MAX_ENTRIES_PER_TREE = 16
 const ENTRY_RE =
   /^gate-cache: PASS ([0-9a-f]{64}) tree=([0-9a-f]{40,64}) base-tree=([0-9a-f]{40,64}) gate=([0-9a-f]{64})(?: |$)/
@@ -25,17 +29,43 @@ const ENTRY_RE =
 const GATE_SCRIPT_RE =
   /(?:^|[\s'"=])((?:scripts|tests|foundry)\/[A-Za-z0-9._/-]+\.(?:sh|mjs|ts|js))/g
 
-const sha256 = s => createHash('sha256').update(s).digest('hex')
+/** Result of one injected git invocation. */
+interface GitResult {
+  ok: boolean
+  out: string
+  err?: string
+}
+/** Injected git runner: `git(cwd, args, { env, allowFail })`. */
+type GitRunner = (
+  cwd: string,
+  args: string[],
+  opts: { env?: NodeJS.ProcessEnv | undefined; allowFail?: boolean },
+) => GitResult
+/** Strict cache key: tip tree, base tree, gate fingerprint and their combined digest. */
+interface GateCacheKey {
+  tree: string
+  baseTree: string
+  gate: string
+  digest: string
+}
+type GateCacheLookup = { hit: true; entry: string } | { hit: false; reason: 'bypass' | 'miss' }
 
-function treeOf(git, repo, sha) {
+const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
+
+function treeOf(git: GitRunner, repo: string, sha: string): string {
   const r = git(repo, ['rev-parse', '--verify', '--quiet', `${sha}^{tree}`], { allowFail: true })
   if (!r.ok || !r.out) throw new Error(`gate-cache: ${sha} does not resolve to a tree`)
   return r.out
 }
 
 /** Gate fingerprint: cache version + exact gate command + the tip-tree blob id of every script it names. */
-export function gateFingerprint(git, repo, tipSha, gateCmd) {
-  const scripts = [...new Set([...String(gateCmd).matchAll(GATE_SCRIPT_RE)].map(m => m[1]))].sort()
+export function gateFingerprint(
+  git: GitRunner,
+  repo: string,
+  tipSha: string,
+  gateCmd: string,
+): string {
+  const scripts = [...new Set([...String(gateCmd).matchAll(GATE_SCRIPT_RE)].map(m => m[1]!))].sort()
   const blobs = scripts.map(p => {
     const r = git(repo, ['rev-parse', '--verify', '--quiet', `${tipSha}:${p}`], { allowFail: true })
     return `${p}=${r.ok && r.out ? r.out : 'absent'}`
@@ -44,7 +74,11 @@ export function gateFingerprint(git, repo, tipSha, gateCmd) {
 }
 
 /** Full cache key for gating `tipSha` against `baseSha` with `gateCmd`. Throws when either SHA is unresolvable. */
-export function gateCacheKey(git, repo, { baseSha, tipSha, gateCmd }) {
+export function gateCacheKey(
+  git: GitRunner,
+  repo: string,
+  { baseSha, tipSha, gateCmd }: { baseSha: string; tipSha: string; gateCmd: string },
+): GateCacheKey {
   const tree = treeOf(git, repo, tipSha)
   const baseTree = treeOf(git, repo, baseSha)
   const gate = gateFingerprint(git, repo, tipSha, gateCmd)
@@ -56,26 +90,36 @@ export function gateCacheKey(git, repo, { baseSha, tipSha, gateCmd }) {
   }
 }
 
-function readEntries(git, repo, tree) {
+function readEntries(git: GitRunner, repo: string, tree: string): string[] {
   const r = git(repo, ['notes', `--ref=${GATE_CACHE_REF}`, 'show', tree], { allowFail: true })
   return r.ok ? r.out.split('\n').filter(l => ENTRY_RE.test(l)) : []
 }
 
 /** Strict lookup: a hit needs an entry whose digest, tree, base tree and gate fingerprint ALL match `key`. */
-export function lookupGateCache(git, repo, key, env = process.env) {
+export function lookupGateCache(
+  git: GitRunner,
+  repo: string,
+  key: GateCacheKey,
+  env: NodeJS.ProcessEnv = process.env,
+): GateCacheLookup {
   if (env[GATE_CACHE_BYPASS_ENV] === '1') return { hit: false, reason: 'bypass' }
   for (const line of readEntries(git, repo, key.tree)) {
     const m = ENTRY_RE.exec(line)
-    if (m[1] === key.digest && m[2] === key.tree && m[3] === key.baseTree && m[4] === key.gate)
+    if (m && m[1] === key.digest && m[2] === key.tree && m[3] === key.baseTree && m[4] === key.gate)
       return { hit: true, entry: line }
   }
   return { hit: false, reason: 'miss' }
 }
 
 /** Record a gate PASS for `key` (replaces an older entry with the same digest). Returns false (with a warning) on failure. */
-export function recordGatePass(git, repo, key, { host = '', env } = {}) {
+export function recordGatePass(
+  git: GitRunner,
+  repo: string,
+  key: GateCacheKey,
+  { host = '', env }: { host?: string; env?: NodeJS.ProcessEnv } = {},
+): boolean {
   const keep = readEntries(git, repo, key.tree)
-    .filter(l => ENTRY_RE.exec(l)[1] !== key.digest)
+    .filter(l => ENTRY_RE.exec(l)?.[1] !== key.digest)
     .slice(-(MAX_ENTRIES_PER_TREE - 1))
   const where = String(host || 'local')
     .replace(/[^A-Za-z0-9._-]/g, '_')

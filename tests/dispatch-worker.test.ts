@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { PassThrough, Writable } from 'node:stream'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { createOpencodeResultCollector } from '../scripts/lib/opencode-json-events.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPT = join(REPO_ROOT, 'scripts', 'dispatch-worker.mjs')
@@ -1047,18 +1048,15 @@ describe('dispatch-worker: opencode --format json events', () => {
     ev('step_finish', { part: { type: 'step-finish', reason: 'stop' } }),
   ]
 
-  it('collector joins assistant text events across split chunks and ignores activity events', async () => {
-    const lib = (await import(pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'opencode-json-events.mjs')).href)) as {
-      createOpencodeResultCollector(): { push(c: string): void; text(): string }
-    }
-    const c = lib.createOpencodeResultCollector()
+  it('collector joins assistant text events across split chunks and ignores activity events', () => {
+    const c = createOpencodeResultCollector()
     const all = OC_EVENTS.join('') + ev('text', { part: { type: 'text', text: 'Second block.' } }).trimEnd()
     for (let i = 0; i < all.length; i += 7) c.push(all.slice(i, i + 7))
     assert.equal(c.text(), 'Audited the oracle; no issues.\n\nSecond block.')
-    const err = lib.createOpencodeResultCollector()
+    const err = createOpencodeResultCollector()
     err.push(ev('error', { error: { name: 'APIError', data: { message: 'rate limited' } } }))
     assert.equal(err.text(), '[opencode error] rate limited')
-    const plain = lib.createOpencodeResultCollector()
+    const plain = createOpencodeResultCollector()
     plain.push('> build · model\nDone.\n')
     assert.equal(plain.text(), '> build · model\nDone.\n', 'no JSON events -> raw stdout fallback')
   })

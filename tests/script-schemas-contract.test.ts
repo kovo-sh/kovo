@@ -1,5 +1,5 @@
 /**
- * script-schemas contract: the shared typed preflight wire (`scripts/lib/script-schemas.mjs`) round-trips through
+ * script-schemas contract: the shared typed preflight wire (`scripts/lib/script-schemas.mts`) round-trips through
  * the REAL producer and its ONLY consumer, not paraphrases.
  *   a) the real `preflight-provider-canary.mjs --json` process dials through the production scan LLM port: without
  *      the operator loopback-model opt-in (`KOVO_ALLOW_LOCAL_MODEL` / `KOVO_OFFLINE`, the one gate shared with
@@ -17,13 +17,11 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import * as sch from '../scripts/lib/script-schemas.mts'
 
 type Rec = Record<string, any>
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CANARY = join(REPO_ROOT, 'scripts/preflight-provider-canary.mjs')
-const sch = (await import(
-  pathToFileURL(join(REPO_ROOT, 'scripts/lib/script-schemas.mjs')).href
-)) as Rec
 const collect = (await import(
   pathToFileURL(join(REPO_ROOT, 'scripts/lib/recall-canary-collect.mjs')).href
 )) as Rec
@@ -114,7 +112,7 @@ describe('kovo.preflight-canary/v1: real preflight-provider-canary.mjs --json (p
     assert.equal(requests, 0, 'the production scan port never dials a loopback model endpoint')
     // Consumers capture stdout with surrounding log noise; the typed parser must tolerate it.
     const parsed = sch.parsePreflightResult(`[recall-canary] preflight\n${run.stdout}\ndone\n`)
-    assert.equal(parsed.ok, true, parsed.error)
+    assert.ok(parsed.ok, JSON.stringify(parsed))
     assert.equal(parsed.value.schema, pf.REPORT_SCHEMA)
     assert.deepEqual([parsed.value.verdict, parsed.value.ok], ['FAIL', false])
     assert.equal(parsed.value.reason, 'required_profile_failed')
@@ -136,7 +134,7 @@ describe('parsePreflightResult: fail-closed parsing', () => {
     const fail = report({ pass: false, reason: 'required_profile_failed', rows: [{ ok: false }] })
     const pass = report({ pass: true, rows: [{ ok: true }] })
     const parsed = sch.parsePreflightResult(`log {not json}\n${fail}\nmid\n${pass}\ntrailing`)
-    assert.equal(parsed.ok, true)
+    assert.ok(parsed.ok)
     assert.equal(parsed.value.verdict, 'PASS')
   })
 
