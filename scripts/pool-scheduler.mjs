@@ -18,7 +18,7 @@
  *    and heavy process groups classified by executable, deduplicated by pgid, weighted per kind with a 180s
  *    launch ramp (scripts/lib/pool-heavy-procs.mjs).
  *  - remote: ONE `ssh -o ConnectTimeout=3 -o BatchMode=yes -- <host> <probe>` call. It prints `load1 load5 nproc
- *    memTotalKb memAvailKb hasClaude hasDocker [hasKvm heavy [diskKb containers rssKb [standing [psiCpu psiMem [hasCodex]]]]]`
+ *    memTotalKb memAvailKb hasClaude hasDocker [hasKvm heavy [diskKb containers rssKb [standing [psiCpu psiMem [hasCodex [bench]]]]]]`
  *    (`heavy` = a bare total from legacy probes, or the per-kind `total:counts:cores` breakdown).
  *  - capabilities (CAPS: claude, codex, docker, kvm): scripts/lib/pool-capabilities.mts; `codex` = the codex CLI resolves
  *    (mise wrapper / shim / PATH) where dispatch-codex would spawn it (advisory: kovo-dispatch pins every codex job to
@@ -31,6 +31,8 @@
  * near-tie breaking. `opts.requiredCap` (a job's backend capability, e.g. `codex`) refuses nodes without it
  * (`requires_<cap>`) first. Wait reasons: `no_eligible_node`, `pool_saturated` (admission backpressure), and
  * `insufficient_cores` / `insufficient_ram` (a healthy node exists but the job does not fit it right now).
+ * Rank-only spread (scripts/lib/pool-placement-spread.mjs): among nodes that fit, each live lease costs one near-tie
+ * band and each active arena-race / experiment-smoke process costs 20% (coding-worker / merge-gate / code-audit).
  *
  * Cross-process leases (`scripts/lib/pool-leases.mjs`): `pick` folds every live lease into the
  *    in-flight load (pool-headroom `leaseInflight`: 45s decay-only CPU launch reservation, I/O-bound Claude
@@ -71,8 +73,9 @@ import { DEFAULT_JOB_KIND, DEFAULT_POOL, JOB_PROFILES, RESERVES, leaseTtlMs } fr
 import { REMOTE_DISK_PROBE_FIELDS, REMOTE_DISK_PROBE_SH, parseRemoteDiskFields } from './lib/pool-disk-quota.mjs'
 import { probeLocalContainerActivity, probeLocalDiskAndContainers, readUsageQuota } from './lib/pool-disk-quota.mjs'
 import { MIN_HEADROOM, REMOTE_PSI_PROBE_FIELDS, REMOTE_PSI_PROBE_SH, computeHeadroom } from './lib/pool-headroom.mjs'
-import { parseRemotePsiFields, probeLocalPsi, selectNodeForProfile, inflightWeight } from './lib/pool-headroom.mjs'
+import { parseRemotePsiFields, probeLocalPsi, inflightWeight } from './lib/pool-headroom.mjs'
 import { billedProfile, leaseInflight } from './lib/pool-headroom.mjs'
+import { REMOTE_BENCH_PROC_AWK, countBenchmarkProcesses, parseBenchmarkField, selectWithPlacementSpread } from './lib/pool-placement-spread.mjs'
 import { gcPool } from './lib/docker-node-gc.mjs'
 import { REMOTE_CODEX_PROBE_FIELD, REMOTE_CODEX_PROBE_SH, assertNodeCapability, localCodexAvailable } from './lib/pool-capabilities.mts'
 import { nodeCapabilities, partitionByCapability } from './lib/pool-capabilities.mts'
@@ -294,6 +297,7 @@ export async function probeLocal(node = DEFAULT_POOL[0], deps = {}) {
     hasDocker: onPath('docker', env) && (deps.dockerWritable ?? dockerSocketWritable)(env),
     hasKvm: exists('/dev/kvm'),
     heavyProcs: psText == null ? null : countHeavyProcesses(psText),
+    benchmarkProcs: psText == null ? null : countBenchmarkProcesses(psText),
     ...(deps.disk ?? probeLocalDiskAndContainers)({ env }),
     ...(deps.containers ?? probeLocalContainerActivity)(),
     ...probeLocalPsi(readFile),
@@ -317,13 +321,14 @@ export const REMOTE_PROBE_SCRIPT = [
   'd=0; command -v docker >/dev/null 2>&1 && [ -w "$dsock" ] && d=1',
   'k=0; [ -e /dev/kvm ] && k=1',
   `h=$(ps ${HEAVY_PS_ARGS.join(' ')} 2>/dev/null | awk -v by=1 '${REMOTE_HEAVY_PROC_AWK}')`,
+  `b=$(ps ${HEAVY_PS_ARGS.join(' ')} 2>/dev/null | awk '${REMOTE_BENCH_PROC_AWK}')`,
   ...REMOTE_DISK_PROBE_SH,
   ...REMOTE_PSI_PROBE_SH,
   REMOTE_CODEX_PROBE_SH,
-  `echo "$l1 $l5 $n $t $a $c $d $k $h ${REMOTE_DISK_PROBE_FIELDS} ${REMOTE_PSI_PROBE_FIELDS} ${REMOTE_CODEX_PROBE_FIELD}"`,
+  `echo "$l1 $l5 $n $t $a $c $d $k $h ${REMOTE_DISK_PROBE_FIELDS} ${REMOTE_PSI_PROBE_FIELDS} ${REMOTE_CODEX_PROBE_FIELD} $b"`,
 ].join('; ')
 
-/** Parse `load1 load5 nproc memTotalKb memAvailKb hasClaude hasDocker [hasKvm heavy [disk... [standing [psi... [hasCodex]]]]]`. */
+/** Parse `load1 load5 nproc memTotalKb memAvailKb hasClaude hasDocker [hasKvm heavy [disk... [standing [psi... [hasCodex [bench]]]]]]`. */
 export function parseRemoteProbe(stdout) {
   const line = String(stdout).trim().split('\n').at(-1) ?? ''
   const f = line.trim().split(/\s+/)
@@ -342,6 +347,7 @@ export function parseRemoteProbe(stdout) {
     ...(f.length > 9 ? parseRemoteDiskFields(nums.slice(9, 13)) : {}),
     ...(f.length > 13 ? parseRemotePsiFields(nums.slice(13, 15)) : {}),
     ...(f.length > 15 ? { hasCodex: nums[15] === 1 } : {}), // legacy probes: no codex field -> cap not advertised
+    ...(f.length > 16 ? { benchmarkProcs: parseBenchmarkField(nums[16]) } : {}), // arena-race / experiment-smoke groups
   }
 }
 
@@ -427,14 +433,15 @@ export function resolveProfile(jobKind) {
 }
 
 /**
- * Pick the node for one job (scripts/lib/pool-headroom.mjs selectNodeForProfile). `poolState` is probePool()'s
+ * Pick the node for one job (pool-headroom selectNodeForProfile + pool-placement-spread rank-only spread).
+ * `poolState` is probePool()'s
  * result (or its `nodes` array); `inflightByNode` maps node name -> { cores, ramGb, jobs } already scheduled there
  * (see inflightLoad / pool-headroom leaseInflight). `lastPlacedAt` maps node name -> epoch ms of its last placement.
  */
 export function selectNode(poolState, jobKind = DEFAULT_JOB_KIND, inflightByNode = {}, opts = {}) {
   const { requiredCap, ...rest } = opts
   const { capable, rejected } = partitionByCapability(Array.isArray(poolState) ? poolState : poolState?.nodes ?? [], requiredCap)
-  const d = selectNodeForProfile(capable, resolveProfile(jobKind), inflightByNode, rest)
+  const d = selectWithPlacementSpread(capable, resolveProfile(jobKind), jobKind, inflightByNode, rest) // rank-only burst/benchmark spread
   return rejected.length ? { ...d, rejected: [...rejected, ...(d.rejected ?? [])] } : d
 }
 
@@ -1310,7 +1317,7 @@ export function formatStatus(state, inflightByNode = {}, { lastPlacedAt = {}, ac
       String(n.nproc),
       `${(n.memAvailKb / KB_PER_GB).toFixed(1)}/${(n.memTotalKb / KB_PER_GB).toFixed(1)}G`,
       `${pct(h.effectiveFreeRatio)} (cpu ${pct(h.freeCpuRatio)} ram ${pct(h.freeRamRatio)})`,
-      n.heavyProcs ? `${n.heavyProcs.total} (${h.heavyBurstCores}c)` : '-',
+      `${n.heavyProcs ? `${n.heavyProcs.total} (${h.heavyBurstCores}c)` : '-'}${n.benchmarkProcs > 0 ? ` +${n.benchmarkProcs}bench` : ''}`,
       `cpu ${psi(n.psiCpuSome60)} mem ${psi(n.psiMemSome60)}`,
       Number.isFinite(n.diskAvailGb) ? `${Math.round(n.diskAvailGb)}G` : '-',
       ctrs(n),
