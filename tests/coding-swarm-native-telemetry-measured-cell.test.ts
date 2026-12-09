@@ -166,7 +166,7 @@ describe('Coordinator footer: raw Law-3 live facts', () => {
       runId: 'run-c46-s4a',
       allowedOrigins: [ORIGIN],
       llm,
-      personas: [{ id: 'alice', authenticated: true }],
+      personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
       broker: {
         send: async () => ({ status: 200, headers: {}, body: '{}' }),
         factLogCount: () => 0,
