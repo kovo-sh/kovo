@@ -37,7 +37,8 @@ const KOVO_BIND_USAGE =
   'kovo.bind({ probe?, victimSetup?, beforeRead?, afterRead?, attackerBaseline?, privilegedControl?, ' +
   "controls?: [..], fkLeafPath?: '/field' }) — each slot an exchangeId or a kovo.http response of this round"
 const KOVO_ADOPT_USAGE =
-  "kovo.adopt(exchangeIdOrResponse, '/json/pointer') -> string (a scalar from a recorded authenticated tenant 2xx response)"
+  "kovo.adopt(exchangeIdOrResponse, '/id' | '/data/0/id') -> string (RFC 6901 pointer relative to the parsed " +
+  'JSON response root; a scalar from a recorded authenticated tenant 2xx response)'
 
 /** A script-adopted target-generated value and the recorded exchange it came from. */
 export interface ProveAdoptedValue {
@@ -121,8 +122,9 @@ export function applyProveBindCall(
     k => !SINGLE_SLOTS.has(k) && k !== 'controls' && k !== 'fkLeafPath',
   )
   if (unknown.length > 0) {
+    const singular = unknown.includes(CONTROL_SLOT) ? ' (use controls: [res])' : ''
     throw new ProveSandboxApiMisuseError(
-      `kovo.bind: unknown key(s): ${unknown.join(', ')}`,
+      `kovo.bind: unknown key(s): ${unknown.join(', ')}${singular}`,
       KOVO_BIND_USAGE,
     )
   }
@@ -177,6 +179,23 @@ function valueAtPointer(root: unknown, segs: readonly string[]): unknown {
     else return undefined
   }
   return cur
+}
+
+/** The keys a JSON response root exposes: an object's own keys, else the first array element's keys. */
+export function jsonRootKeys(json: unknown): { readonly where: string; readonly keys: string[] } {
+  if (isPlainObject(json)) return { where: 'top-level', keys: Object.keys(json) }
+  if (Array.isArray(json) && isPlainObject(json[0]))
+    return { where: 'array[0]', keys: Object.keys(json[0]) }
+  return { where: Array.isArray(json) ? 'array' : 'scalar', keys: [] }
+}
+
+/** Pointer-miss facts: the response root's actual keys and, for a `/json/...` pointer, the root-relative spelling. */
+function pointerMissFacts(json: unknown, rawPointer: string): string {
+  const { where, keys } = jsonRootKeys(json)
+  const prefix = rawPointer.startsWith('/json/')
+    ? `; omit "/json" prefix (e.g. "/${rawPointer.slice(6)}") — pointers are relative to the JSON response root`
+    : ''
+  return `; ${where} keys: [${keys.join(', ')}]${prefix}`
 }
 
 /** The recorded response `Content-Type` (header names compared case-insensitively), else `(none)`. */
@@ -235,7 +254,7 @@ export function adoptRecordedValue(
   if (value === null || value.length === 0) {
     throw new ProveSandboxApiMisuseError(
       `kovo.adopt: ${rawPointer || '""'} of ${id} is not a non-empty string or number ` +
-        `(Content-Type: ${responseContentType(ex)})`,
+        `(Content-Type: ${responseContentType(ex)})${pointerMissFacts(ex.responseJson, rawPointer)}`,
       KOVO_ADOPT_USAGE,
     )
   }

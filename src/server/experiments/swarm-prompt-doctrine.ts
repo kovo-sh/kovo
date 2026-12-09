@@ -34,8 +34,10 @@ Safety (non-destructive, authorized scope only):
 
 /** `kovo.adopt` SDK rules (the exact host refusals: non-JSON responses and minted values). */
 export const KOVO_ADOPT_RULE =
-  "kovo.adopt(res, '/json/pointer') parses JSON responses only (for an XML / text response send Accept: " +
-  'application/json or omit kovo.adopt), and is omitted when a minted handle already names the object (the handle ' +
+  "kovo.adopt(res, '/id' | '/data/0/id') takes an RFC 6901 pointer relative to the JSON response root (no '/json' " +
+  'prefix) and parses JSON responses only (for an XML / text response send Accept: application/json or omit ' +
+  "kovo.adopt). It binds a baseline-id read only without kovo.mint('victimCanary') (a minted seed shadows it) or " +
+  'with --mode secondary_fk_write, and is omitted when a minted handle already names the object (the handle ' +
   'already carries host custody).'
 
 /** Part 4 — what every spawned worker can do (the Coordinator plans against it; workers run it). */
