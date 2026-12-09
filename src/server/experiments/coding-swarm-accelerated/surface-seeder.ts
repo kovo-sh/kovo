@@ -11,7 +11,9 @@
  *
  * Partitioning is structural only (no wordlists): object-id path parameters, paired role-denial observations, persona
  * reach, method mutability, and protocol shape (GraphQL / Next-Action op ids, tRPC paths via the shared codec). Oracle
- * focus comes from the host's authoritative oracle-family tables. Black-box runs (`repo === null`) and runs the host
+ * focus comes from the host's authoritative oracle-family tables. Static frontend build assets never become ops, and
+ * every op list (packets, frontier slices) is stratified across API namespaces and resource families
+ * (`surface-priority.ts`) so one namespace can never crowd out another. Black-box runs (`repo === null`) and runs the host
  * has not projected yet (`surface.read() === null`) seed from the vault alone.
  */
 import type {
@@ -28,6 +30,7 @@ import {
   WITNESS_KERNEL_ORACLES,
 } from '../../verify/compiler/trace-to-kernel.ts'
 import type { NonAuthzOracleFamily } from '../../verify/inline/non-authz-dispatch.ts'
+import { isStaticAssetOp, stratifyOps } from './surface-priority.ts'
 
 export type AreaFamily = 'authz_tenancy' | 'query_and_expr' | 'file_and_oob' | 'session_and_state'
 const AREA_FAMILIES: readonly AreaFamily[] = Object.freeze([
@@ -328,7 +331,7 @@ function partitionSurface(
   leads.forEach((lead, i) => share.get(AREA_FAMILIES[i % AREA_FAMILIES.length]!)!.push(lead))
   return AREA_FAMILIES.map(area => ({
     area,
-    ops: [...assigned.get(area)!].sort((a, b) => a.opId.localeCompare(b.opId)),
+    ops: stratifyOps(assigned.get(area)!, anonymousPersonas),
     focusOracles: focusOracles.get(area)!,
     priority: share.get(area)!,
     rebalancedIn: rebalancedIn.get(area)!,
@@ -345,6 +348,8 @@ function foldSurface(rt: SeederRuntime): {
   readonly leads: PriorityLead[]
   readonly projected: boolean
   readonly unmatchedDenials: number
+  /** Persona-invariant frontend build assets folded out of the surface (`isStaticAssetOp`). */
+  readonly staticAssets: number
 } {
   const folder = new OpFolder()
   for (const t of rt.vault.listTemplates()) folder.add(t.method, t.pathTemplate, t.opId, ['vault'])
@@ -358,15 +363,19 @@ function foldSurface(rt: SeederRuntime): {
   let unmatchedDenials = 0
   for (const d of snapshot?.roleDenials ?? []) if (!folder.noteRoleDenial(d)) unmatchedDenials += 1
   const leads = snapshot ? priorityLeadsOf(snapshot.priorityHints) : []
-  return { ops: folder.freeze(), leads, projected: snapshot !== null, unmatchedDenials }
+  const folded = folder.freeze()
+  const ops = folded.filter(op => !isStaticAssetOp(op))
+  const staticAssets = folded.length - ops.length
+  return { ops, leads, projected: snapshot !== null, unmatchedDenials, staticAssets }
 }
 
 /** Seed the run's surface from the host's $0 advisory sources and partition it into disjoint area packets. */
 export function seedSurface(rt: SeederRuntime): SeededSurface {
   const counter = (name: string, delta = 1) =>
     rt.telemetry.recordCounter(`coding_swarm_accelerated.seed.${name}`, delta)
-  const { ops, leads, projected, unmatchedDenials } = foldSurface(rt)
+  const { ops, leads, projected, unmatchedDenials, staticAssets } = foldSurface(rt)
   if (!projected) counter('surface_unprojected')
+  if (staticAssets > 0) counter('static_assets_dropped', staticAssets)
   if (unmatchedDenials > 0) counter('role_denial_own_op', unmatchedDenials)
   counter('priority_leads', leads.length)
   counter('variant_leads', leads.filter(l => l.variantOf !== null).length)
@@ -523,13 +532,23 @@ export class SurfaceFrontier {
     if (newLeads > 0) this.counter('new_leads', newLeads)
   }
 
-  /** Uncovered pairs under one lens: ops by that lens' structural affinity, then leads by rank. */
+  /**
+   * Uncovered pairs under one lens: ops by that lens' structural affinity (each affinity band stratified across API
+   * namespaces and resource families), then leads by rank.
+   */
   private uncovered(lens: AreaFamily): FrontierItem[] {
-    const ops = [...this.ops.values()]
-      .filter(op => !this.covered.has(pairKey(lens, 'op', op.opId)))
-      .map(op => ({ op, score: areaAffinity(op, this.anonymous)[lens] }))
-      .sort((a, b) => b.score - a.score || a.op.opId.localeCompare(b.op.opId))
-      .map(({ op }): FrontierItem => ({ kind: 'op', lens, op }))
+    const bands = new Map<number, SurfaceOp[]>()
+    for (const op of this.ops.values()) {
+      if (this.covered.has(pairKey(lens, 'op', op.opId))) continue
+      const score = areaAffinity(op, this.anonymous)[lens]
+      const band = bands.get(score)
+      if (band) band.push(op)
+      else bands.set(score, [op])
+    }
+    const ops = [...bands.entries()]
+      .sort(([a], [b]) => b - a)
+      .flatMap(([, band]) => stratifyOps(band, this.anonymous))
+      .map((op): FrontierItem => ({ kind: 'op', lens, op }))
     const leads = [...this.leads.values()]
       .filter(lead => !this.covered.has(pairKey(lens, 'lead', lead.path)))
       .sort((a, b) => a.rank - b.rank)

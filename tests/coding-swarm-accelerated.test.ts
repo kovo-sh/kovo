@@ -1134,3 +1134,129 @@ test('default pool runs >= 6 concurrent disjoint shard workers; env override sca
     assert.equal(f.flushes(), 1)
   }
 })
+
+/** Letter-only resource family name (digit-bearing segments would normalize to `:id`). */
+const familyName = (i: number): string =>
+  i < 26 ? String.fromCharCode(97 + i) : familyName(Math.floor(i / 26) - 1) + familyName(i % 26)
+
+/** Multi-version API surface: many `/api/v2` families, anonymous entry routes, build chunks, few `/api/v1` ops. */
+function multiVersionSnapshot(v2Families: number): RuntimeSurfaceSnapshot {
+  const t = (method: string, pathTemplate: string, personas2xx: readonly string[] = []) => ({
+    method,
+    pathTemplate,
+    sources: ['captured' as const],
+    personas2xx: [...personas2xx],
+  })
+  return {
+    ...SNAPSHOT,
+    roleDenials: [],
+    testRoutes: [],
+    templates: [
+      ...Array.from({ length: v2Families }, (_, i) =>
+        t('GET', `/api/v2/management/${familyName(i)}/:id`),
+      ),
+      t('PUT', '/api/v2/management/a/:id'),
+      t('GET', '/api/v2/management/a'),
+      t('POST', '/api/auth/signin', ['anonymous']),
+      t('GET', '/api/auth/session', ['anonymous', 'user-a']),
+      t('GET', '/api/auth/providers', ['anonymous']),
+      t('GET', '/_next/static/chunks/app-page.js'),
+      t('GET', '/_next/static/css/layout.css'),
+      t('GET', '/_next/static/media/inter.woff2'),
+      t('GET', '/api/v1/management/surveys'),
+      t('GET', '/api/v1/management/surveys/:id', ['user-a']),
+      t('DELETE', '/api/v1/management/responses/:id'),
+    ],
+  }
+}
+
+const namespaceOf = (path: string) => /^\/api\/(v\d+)\//.exec(path)?.[1] ?? 'other'
+
+test('seeding drops static frontend build assets; server route files and API endpoints are kept', () => {
+  const f = fixture({
+    repo: true,
+    snapshot: {
+      ...multiVersionSnapshot(2),
+      priorityHints: {
+        focus: ['apps/web/app/api/v1/management/surveys/route.ts'],
+        variantLeads: [],
+      },
+    },
+    vault: [
+      { method: 'GET', pathTemplate: '/_next/static/chunks/main-app.mjs' },
+      { method: 'GET', pathTemplate: '/assets/index-abc.js.map' },
+      { method: 'GET', pathTemplate: '/assets/:id' },
+    ],
+  })
+  const seeded = seedSurface(f.rt)
+  const paths = seeded.packets.flatMap(p => p.ops.map(o => o.pathTemplate))
+  for (const asset of ['.js', '.mjs', '.css', '.woff2', '.map'])
+    assert.ok(!paths.some(p => p.endsWith(asset)), `${asset} asset seeded`)
+  assert.equal(f.counters.get('coding_swarm_accelerated.seed.static_assets_dropped'), 5)
+  assert.ok(
+    paths.includes('/assets/:id'),
+    'extension-less application endpoint under /assets stays',
+  )
+  assert.ok(paths.includes('/api/v1/management/surveys/:id'))
+  assert.ok(paths.includes('/api/v2/management/b/:id'))
+  const leads = seeded.packets.flatMap(p => p.priority.map(l => l.path))
+  assert.deepEqual(leads, ['apps/web/app/api/v1/management/surveys/route.ts'])
+})
+
+test('stratified seeding: every API namespace heads the packets and shards; object-scoped/mutating first', () => {
+  const seeded = seedSurface(fixture({ snapshot: multiVersionSnapshot(40) }).rt)
+  const authz = seeded.packets.find(p => p.area === 'authz_tenancy')!
+  // The packet head covers BOTH versioned namespaces before any namespace repeats twice in a row.
+  const head = authz.ops.slice(0, 2).map(o => namespaceOf(o.pathTemplate))
+  assert.deepEqual([...head].sort(), ['v1', 'v2'])
+  // Object-scoped mutating ops lead their namespace; a v1 op is in the first round-robin rounds, not the tail.
+  assert.equal(authz.ops[0]!.method === 'GET' && authz.ops[1]!.method === 'GET', false)
+  const v1Positions = authz.ops
+    .map((o, i) => (namespaceOf(o.pathTemplate) === 'v1' ? i : -1))
+    .filter(i => i >= 0)
+  assert.ok(v1Positions.length >= 2 && v1Positions[1]! < 4, `v1 interleaved early: ${v1Positions}`)
+  // Every op in every packet: unparameterized collection reads and anonymous entry routes come after scoped ops.
+  for (const p of seeded.packets) {
+    const firstUnscoped = p.ops.findIndex(
+      o => !o.pathTemplate.includes(':') && o.protocol === 'rest',
+    )
+    const lastScoped = p.ops.findLastIndex(o => o.pathTemplate.includes(':'))
+    if (firstUnscoped >= 0 && lastScoped >= 0 && p.ops.length > 2)
+      assert.ok(lastScoped < firstUnscoped || p.ops[firstUnscoped]!.method !== 'GET', p.area)
+  }
+  // Initial worker assignment: the shards' head rounds (one op per versioned namespace) jointly cover v1 and v2.
+  for (const concurrency of [PER_PACKET, 6, 8]) {
+    const { shards } = shardAreaPackets(seeded.packets, concurrency)
+    const heads = shards.flatMap(s =>
+      s.packet.ops.slice(0, 2).map(o => namespaceOf(o.pathTemplate)),
+    )
+    assert.ok(heads.includes('v1') && heads.includes('v2'), `${concurrency}: ${heads}`)
+    const v2Families = new Set(
+      shards.flatMap(s => s.packet.ops.slice(0, 2).map(o => o.pathTemplate.split('/')[4])),
+    )
+    assert.ok(
+      v2Families.size > 2,
+      `distinct resource families dispatched first: ${[...v2Families]}`,
+    )
+  }
+})
+
+test('a brief-overflowing v2 surface never pushes /api/v1 out of the opening turn (head-kept render)', async () => {
+  // Enough v2 families to overflow the registered opening-brief budget for the AuthZ packet.
+  const families = Math.ceil(resolveSwarmSessionBriefMaxBytes(WINDOW) / 64)
+  const { port, requests } = scriptedLlm({})
+  const f = fixture({ llm: port, snapshot: multiVersionSnapshot(families) })
+  await run(f, 5, PER_PACKET)
+  const opening = requests.find(r => r.area === 'authz_tenancy')!.messages[1]!.content ?? ''
+  assert.ok(opening.includes('lower-priority entries omitted'), 'brief overflowed')
+  assert.ok(
+    opening.includes('/api/v1/management/responses/:id'),
+    'v1 mutating op in the opening turn',
+  )
+  assert.ok(
+    opening.includes('/api/v1/management/surveys/:id'),
+    'v1 scoped read in the opening turn',
+  )
+  assert.ok(!opening.includes('/_next/static/'), 'no build chunks in the opening turn')
+  assert.ok((f.counters.get('coding_swarm_accelerated.brief.ops_omitted') ?? 0) > 0)
+})

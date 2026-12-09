@@ -49,6 +49,7 @@ import type {
   ConfirmedVerdict,
   RejectedAttempt,
 } from './area-tools.ts'
+import { renderTopWithinBytes } from './surface-priority.ts'
 import { renderFrontierItem } from './surface-seeder.ts'
 import type { AreaFamily, AreaPacket, SeededSurface, SurfaceFrontier } from './surface-seeder.ts'
 
@@ -366,8 +367,9 @@ class AreaWorker {
   }
 
   /**
-   * One opening-turn section within `share` bytes (title + omission marker included), newest lines kept. Drops are
-   * counted as `brief.<key>_omitted`; the full text stays on disk at `file` (readable with `read_scratch_slice`).
+   * One opening-turn section within `share` bytes (title + omission marker included). `keep: 'newest'` keeps the tail
+   * of a chronological log; `keep: 'top'` keeps the head of a priority-ordered list (stratified ops, ranked leads).
+   * Drops are counted as `brief.<key>_omitted`; the full text stays on disk at `file` (`read_scratch_slice`).
    */
   private section(
     title: string,
@@ -375,16 +377,21 @@ class AreaWorker {
     share: number,
     file: string,
     key: string,
+    keep: 'newest' | 'top' = 'newest',
   ): string {
     if (lines.length === 0) return `${title} none`
     const hint = `full text: read_scratch_slice ${file}`
     const reserve = Buffer.byteLength(`${title}\n${hint}`, 'utf8') + OMISSION_MARKER_RESERVE_BYTES
-    const r = renderNewestWithinBytes(lines, Math.max(0, Math.floor(share) - reserve), hint)
+    const render = keep === 'top' ? renderTopWithinBytes : renderNewestWithinBytes
+    const r = render(lines, Math.max(0, Math.floor(share) - reserve), hint)
     if (r.omitted > 0) this.counter(`brief.${key}_omitted`, r.omitted)
     return `${title}\n${r.text}`
   }
 
-  /** Area packet opening turn, bounded by the registered brief budget (the full packet is `packet.json`). */
+  /**
+   * Area packet opening turn, bounded by the registered brief budget (the full packet is `packet.json`). Ops arrive
+   * stratified (every API namespace's best op first) and leads rank-ordered, so a tight budget keeps their heads.
+   */
   private async kickoff(): Promise<string> {
     const p = this.packet
     const head = [
@@ -408,6 +415,7 @@ class AreaWorker {
         spare / 4,
         'packet.json',
         'priority',
+        'top',
       ),
       this.section(
         `Assigned operations (${ops.length}):`,
@@ -415,6 +423,7 @@ class AreaWorker {
         (spare * 3) / 4,
         'packet.json',
         'ops',
+        'top',
       ),
     ].join('\n\n')
   }
@@ -545,7 +554,8 @@ const itemLoad = (p: AreaPacket): number => p.ops.length + p.priority.length
  * Split the seeded packets into `max(packets, concurrency)` worker shards. Every packet keeps one shard; each extra
  * slot goes to the packet with the highest items-per-shard load that can still give every shard at least one item
  * (ties: seeding order). A packet's ops then its priority leads are dealt round-robin in rank order, so shards are
- * pairwise disjoint and their union is exactly the packet. Deterministic; `unfilled` counts slots no packet could use.
+ * pairwise disjoint and their union is exactly the packet; dealing preserves the packet's stratified order, so the
+ * shards' opening heads jointly cover every API namespace. Deterministic; `unfilled` counts slots no packet could use.
  */
 export function shardAreaPackets(
   packets: readonly AreaPacket[],
