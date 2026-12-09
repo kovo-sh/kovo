@@ -68,11 +68,14 @@ function isRouteIRPath(path: string, kind: RouteIRFileKind): boolean {
     case 'source':
       return !/\.d\.[mc]?ts$/.test(path) && SOURCE_EXTS.some(ext => path.endsWith(ext))
     case 'declared_spec':
-      return DECLARED_SPEC_EXTS.some(ext => path.endsWith(ext))
+      return isDeclaredSpecPath(path)
     default:
       return assertNever(kind)
   }
 }
+
+/** A route-IR record anchored in a declared API document (JSON / YAML spec) rather than in code. */
+export const isDeclaredSpecPath = (path: string): boolean => DECLARED_SPEC_EXTS.some(ext => path.endsWith(ext))
 
 function assertNever(x: never): never {
   throw new Error(`route-ir walker: unknown file kind ${String(x)}`)

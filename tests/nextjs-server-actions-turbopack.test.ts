@@ -7,7 +7,7 @@
  *     module-boundary and mangled-key rejection;
  *   - redirect-URL query ids and live collection ids materializing parameterized App Router page seeds;
  *   - the route-module closure fallback pairing a nameless live action to its page's sole static export (1:1 only);
- *   - Server Action param shapes restricted to the route-IR AST declarations (no second repo walk).
+ *   - Server Action param shapes restricted to the AST Server Action declarations (no second repo walk).
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -20,7 +20,7 @@ import {
   routeParamIdsFromCollections,
   routeParamIdsFromUrls,
 } from '../src/server/discovery/nextjs-server-actions.ts'
-import type { RouteGuardIRRecord } from '../src/server/discovery/route-ir/index.ts'
+import type { RepoServerActionDeclaration } from '../src/server/discovery/server-action-declarations.ts'
 import { pairStaticServerActions } from '../src/server/engine/app-knowledge-static-ops.ts'
 import { extractServerActionParamShapesFromRepo } from '../src/server/engine/next-action-hydrate.ts'
 
@@ -200,43 +200,26 @@ describe('ledger-id App Router page seeding', () => {
   })
 })
 
-const actionRecord = (
-  name: string,
-  path: string,
-  file: string,
-  line: number,
-): RouteGuardIRRecord => ({
-  opKey: `server_action:POST ${path}#action:${name}`,
-  protocol: 'server_action',
-  framework: 'next-server-action',
-  method: 'POST',
-  pathTemplate: path,
-  sourceFile: file,
+/** One `'use server'` declaration; its colocated `app/` file is the page template the closure fallback matches. */
+const declaration = (name: string, file: string, line: number): RepoServerActionDeclaration => ({
+  name,
+  file,
   line,
-  mountChain: [],
-  guardChain: [],
-  paramSlots: [],
-  provenance: 'proven',
-  confidence: 1,
 })
 
 describe('route-module closure fallback pairing', () => {
   const origin = 'http://app.test'
   const records = [
-    actionRecord(
-      'updateSurveyAction',
-      '/environments/:environmentId/surveys',
-      'app/surveys/actions.ts',
-      4,
-    ),
-    actionRecord('createTagAction', '/environments/:environmentId/tags', 'app/tags/actions.ts', 3),
-    actionRecord('deleteTagAction', '/environments/:environmentId/tags', 'app/tags/actions.ts', 9),
+    declaration('updateSurveyAction', 'app/environments/[environmentId]/surveys/actions.ts', 4),
+    declaration('createTagAction', 'app/environments/[environmentId]/tags/actions.ts', 3),
+    declaration('deleteTagAction', 'app/environments/[environmentId]/tags/actions.ts', 9),
   ]
 
   it('pairs a nameless live action with its page sole unpaired static export', () => {
     const { live, sourceOnly } = pairStaticServerActions(
       [{ origin, actionId: hex40(20), pageRoute: '/environments/env-1/surveys' }],
       records,
+      [],
     )
     assert.equal(live[0]!.source?.name, 'updateSurveyAction')
     assert.deepEqual(sourceOnly.map(s => s.symbol).sort(), ['createTagAction', 'deleteTagAction'])
@@ -246,6 +229,7 @@ describe('route-module closure fallback pairing', () => {
     const twoStatic = pairStaticServerActions(
       [{ origin, actionId: hex40(21), pageRoute: '/environments/env-1/tags' }],
       records,
+      [],
     )
     assert.equal(twoStatic.live[0]!.source, undefined)
     const twoLive = pairStaticServerActions(
@@ -254,6 +238,7 @@ describe('route-module closure fallback pairing', () => {
         { origin, actionId: hex40(23), pageRoute: '/environments/env-1/surveys' },
       ],
       records,
+      [],
     )
     assert.deepEqual(
       twoLive.live.map(l => l.source),
@@ -271,6 +256,7 @@ describe('route-module closure fallback pairing', () => {
         { origin, actionId: hex40(25), pageRoute: '/environments/env-1/tags' },
       ],
       records,
+      [],
     )
     assert.deepEqual(
       named.live.map(l => l.source?.name),
@@ -279,7 +265,7 @@ describe('route-module closure fallback pairing', () => {
   })
 })
 
-describe('server action param shapes come from the route-IR AST declarations', () => {
+describe('server action param shapes come from the AST server action declarations', () => {
   it('describes declared exports only (a commented-out export is not an action)', async () => {
     await withRepo(
       {

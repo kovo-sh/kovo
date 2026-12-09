@@ -24,8 +24,15 @@ const SPEC_VERSION_MARKER_RE = /(?:^|[{,\s])["']?(?:openapi|swagger)["']?\s*:\s*
 
 /** Where the declared documents come from: a repo root walk (deployed-root scoped) or an in-memory source set. */
 export type DeclaredSpecSource =
-  | { readonly kind: 'root'; readonly root: string; readonly allowedRelRoots: readonly string[] | null }
-  | { readonly kind: 'files'; readonly files: Iterable<RouteIRSourceFile> | ReadonlyMap<string, string> }
+  | {
+      readonly kind: 'root'
+      readonly root: string
+      readonly allowedRelRoots: readonly string[] | null
+    }
+  | {
+      readonly kind: 'files'
+      readonly files: Iterable<RouteIRSourceFile> | ReadonlyMap<string, string>
+    }
 
 export interface ExtractDeclaredRouteIROptions {
   readonly source: DeclaredSpecSource
@@ -38,7 +45,9 @@ const routeTemplateOf = (rawPath: string): string =>
 
 /** 1-based line of the first quoted or bare `rawPath:` key in `content` (1 when the key is not found verbatim). */
 function keyLine(content: string, rawPath: string): number {
-  const at = [`"${rawPath}"`, `'${rawPath}'`, `${rawPath}:`].map(k => content.indexOf(k)).find(i => i >= 0)
+  const at = [`"${rawPath}"`, `'${rawPath}'`, `${rawPath}:`]
+    .map(k => content.indexOf(k))
+    .find(i => i >= 0)
   if (at === undefined) return 1
   let line = 1
   for (let i = content.indexOf('\n'); i >= 0 && i < at; i = content.indexOf('\n', i + 1)) line++
@@ -52,8 +61,10 @@ function slotsOf(
 ): RouteIRParamSlot[] {
   const slots = new Map<string, RouteIRParamSlot>()
   const add = (s: RouteIRParamSlot): void => void slots.set(`${s.location}:${s.name}`, s)
-  for (const seg of path.split('/')) if (seg.startsWith(':') && seg.length > 1) add({ name: seg.slice(1), location: 'path' })
-  for (const p of params) if (p.location === 'path' || p.location === 'query') add({ name: p.name, location: p.location })
+  for (const seg of path.split('/'))
+    if (seg.startsWith(':') && seg.length > 1) add({ name: seg.slice(1), location: 'path' })
+  for (const p of params)
+    if (p.location === 'path' || p.location === 'query') add({ name: p.name, location: p.location })
   for (const k of bodyKeys) add({ name: k, location: 'body' })
   return [...slots.values()]
 }
@@ -86,7 +97,8 @@ export function extractDeclaredRouteIR(options: ExtractDeclaredRouteIROptions): 
   let dropped = 0
   let parseFailures = 0
   for (const file of input.files) {
-    if (signal?.aborted) throw signal.reason ?? new DOMException('declared spec routes aborted', 'AbortError')
+    if (signal?.aborted)
+      throw signal.reason ?? new DOMException('declared spec routes aborted', 'AbortError')
     if (!SPEC_VERSION_MARKER_RE.test(file.content)) continue
     const doc = parseJsonOrYaml(file.content)
     if (!isOpenApiDocument(doc)) {
@@ -121,6 +133,8 @@ export function extractDeclaredRouteIR(options: ExtractDeclaredRouteIROptions): 
   }
   const truncated: RouteIRTruncation[] = [...input.truncated]
   if (dropped > 0) truncated.push({ budget: 'maxRecords', limit: maxRecords, dropped })
-  const records = [...byKey.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).map(([, r]) => r)
+  const records = [...byKey.entries()]
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+    .map(([, r]) => r)
   return { records, filesScanned: input.files.length, truncated, diagnostics: { parseFailures } }
 }

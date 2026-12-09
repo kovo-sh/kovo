@@ -1,10 +1,11 @@
 /**
  * Org-in-a-Box Layer-2 white-box static index (C21): the run session's single `SessionStaticSurface` built over the
  * seeded 16-repo AcmeCloud org reports counts-only multi-repo coverage on `session.static_surface.built`, and that
- * detail clears the Layer-2 white-box scorecard's `>= 3 repos` static-index bar (hermetic, $0, no Docker).
+ * detail clears the Layer-2 white-box scorecard's `>= 3 repos` static-index bar (hermetic, $0, no Docker). The route
+ * IR is declared-spec only, so each route-bearing seeded repo gets a minimal `openapi.json` on top of the seed.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { after } from 'node:test'
@@ -15,6 +16,7 @@ import type { Run } from '../src/server/store.ts'
 
 const DIR = join(fileURLToPath(new URL('..', import.meta.url)), 'scripts', 'org-in-a-box')
 interface SeedModule {
+  GITHUB_ORG: string
   ALL_REPOS: readonly string[]
   CODE_ONLY_REPOS: readonly string[]
   seedAcmeRepos(outDir: string, o?: { port?: number }): { totalFiles: number }
@@ -40,6 +42,10 @@ test('session.static_surface.built indexes >= 3 seeded org repos and clears the 
   const root = mkdtempSync(join(tmpdir(), 'kovo-org-surface-'))
   roots.push(root)
   seed.seedAcmeRepos(root)
+  for (const repo of seed.ALL_REPOS.filter(r => !seed.CODE_ONLY_REPOS.includes(r))) {
+    const spec = { openapi: '3.0.0', paths: { [`/api/${repo}/{id}`]: { get: { responses: {} } } } }
+    writeFileSync(join(root, seed.GITHUB_ORG, repo, 'openapi.json'), JSON.stringify(spec))
+  }
   const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
   const storage = {
     event: (_runId: string, kind: string, _message: string, detail: Record<string, unknown>) => {

@@ -323,8 +323,6 @@
   "tests/reporting-and-scoring-contracts.test.ts": 800,
   "tests/request-admission-module-split.test.ts": 200,
   "tests/request-admission.test.ts": 400,
-  "tests/route-ir-polyglot.test.ts": 600,
-  "tests/route-ir-ts-frameworks.test.ts": 500,
   "tests/rpc-tracked-broker-guard.test.ts": 300,
   "tests/run-actor-facade-split.test.ts": 500,
   "tests/run-batch.test.ts": 9200,

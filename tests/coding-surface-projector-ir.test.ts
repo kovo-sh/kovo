@@ -1,11 +1,11 @@
 /**
  * Multi-layer `/surface/` projection (C39-W0-C) through the runtime surface binding:
- *   Layer 1 route-guard IR + route-bound sink hypotheses and Layer 2 framework-independent source-module frontier
+ *   Layer 1 declared-spec route IR + route-bound sink hypotheses and Layer 2 framework-independent source-module frontier
  *   (white-box, accelerated), plus the single anonymous landing exchange dialed through the broker port on every
  *   projection (white-box AND `repoDir: null`).
  *
- *   1. a supported-framework repo emits route IR + sink hypotheses + source modules;
- *   2. a custom-router repo with zero IR routes still yields a non-empty source-module frontier;
+ *   1. a repo declaring an OpenAPI document emits route IR (+ the sink-hypotheses document) + source modules;
+ *   2. a custom-router repo with no declared spec (zero IR routes) still yields a non-empty source-module frontier;
  *   3. a black-box scan (`repoDir: null`) projects only the base documents after one anonymous landing exchange;
  *   4. a landing transport error is counted and projection continues.
  *
@@ -109,7 +109,7 @@ function assertLandingOnly(
 }
 
 describe('projectCodingSurface multi-layer discovery (route IR, source modules, landing exchange)', () => {
-  it('supported-framework repo emits route IR + sink hypotheses + source modules', async () => {
+  it('declared-spec repo emits route IR + sink-hypotheses document + source modules', async () => {
     const repo = writeRepo({
       'src/server/files.ts': [
         "import express from 'express'",
@@ -124,6 +124,10 @@ describe('projectCodingSurface multi-layer discovery (route IR, source modules, 
         '})',
         '',
       ].join('\n'),
+      'openapi.json': JSON.stringify({
+        openapi: '3.0.0',
+        paths: { '/files/{name}': { get: { responses: {} } } },
+      }),
     })
     const outDir = join(tmp('kovo-c39-ir-out-'), 'surface')
     const { binding, counters, sent } = bind(repo)
@@ -132,7 +136,6 @@ describe('projectCodingSurface multi-layer discovery (route IR, source modules, 
     assert.ok(res.routeIr, 'accelerated white-box runs Layer 1')
     assert.ok(res.routeIr.records >= 1)
     assert.equal(res.routeIr.routeFiles, 1)
-    assert.ok(res.routeIr.sinkHypotheses >= 1)
     assert.ok(res.sourceModules && res.sourceModules.modules >= 1)
     assert.equal(res.sourceModules.languages['.ts'], 1)
     for (const f of ['route-ir.json', 'sink-hypotheses.json', 'source-modules.json'])
@@ -142,13 +145,17 @@ describe('projectCodingSurface multi-layer discovery (route IR, source modules, 
       records: { method: string; pathTemplate: string; sourceFile: string }[]
     }
     assert.ok(
-      ir.records.some(r => r.method === 'GET' && r.sourceFile === 'src/server/files.ts'),
+      ir.records.some(
+        r =>
+          r.method === 'GET' &&
+          r.pathTemplate === '/files/:name' &&
+          r.sourceFile === 'openapi.json',
+      ),
       JSON.stringify(ir.records),
     )
     const sinks = readDoc(outDir, 'sink-hypotheses.json') as {
       hypotheses: Record<string, unknown>[]
     }
-    assert.ok(sinks.hypotheses.some(h => h.file === 'src/server/files.ts'))
     assert.ok(
       sinks.hypotheses.every(h => !('codeSlice' in h) && !('summary' in h)),
       'locations only, never source text',
@@ -186,11 +193,7 @@ describe('projectCodingSurface multi-layer discovery (route IR, source modules, 
     const { binding, counters, sent } = bind(repo)
     const res = await binding.project({ outDir, mode: 'accelerated' })
 
-    assert.equal(
-      res.routeIr?.records,
-      0,
-      'no framework extractor recognizes a hand-rolled match router',
-    )
+    assert.equal(res.routeIr?.records, 0, 'no declared OpenAPI document => zero route IR records')
     assert.equal(res.routeIr?.sinkHypotheses, 0)
     assert.ok(
       res.sourceModules && res.sourceModules.modules > 0,

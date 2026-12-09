@@ -121,7 +121,7 @@ export function resolveNextActionPagePath(
 }
 
 /** App Router page of a colocated `"use server"` file: a static path, or a `:param` template under `[param]` segments. */
-function inferPageFromRelFile(relFile: string): { path?: string; template?: string } {
+export function inferPageFromRelFile(relFile: string): { path?: string; template?: string } {
   const norm = relFile.split(sep).join('/'), idx = norm.search(/(?:^|\/)app\//); if (idx < 0) return {}
   const segs = norm.slice(idx).replace(/^\/?app\//, '').split('/').slice(0, -1)
     .filter(s => s && !s.startsWith('(') && !s.startsWith('@') && !s.startsWith('_'))
