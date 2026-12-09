@@ -129,6 +129,8 @@ async function canary(
       KOVO_TMPDIR: join(home, 'scratch'),
       KOVO_DATA_DIR: args.includes(playbackFlag) ? join(home, 'no-provider') : providerDataDir,
       KOVO_ALLOW_LOCAL_MODEL: '1',
+      // run-babysitter resolves --nodes through the compute pool (unknown nodes fail closed).
+      KOVO_COMPUTE_POOL: 'local,fixture-worker',
     },
   }).then(
     ({ stderr, stdout }) => ({ code: 0, stderr, stdout }),
