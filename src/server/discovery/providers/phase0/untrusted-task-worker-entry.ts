@@ -281,8 +281,8 @@ async function executeDiscoveryTask(kind: string, payload: unknown): Promise<unk
     }
     case 'extract_static_framework_routes': {
       const req = (payload ?? {}) as { reposDir?: string; staticSnapshot?: StaticWorkspaceSnapshot }
-      const { extractStaticFrameworkRoutes } = await import('../phase0-recon.ts')
-      return extractStaticFrameworkRoutes(
+      const { extractStaticSdlRoutes } = await import('../phase0-recon.ts')
+      return extractStaticSdlRoutes(
         typeof req?.reposDir === 'string' ? req.reposDir : '',
         req?.staticSnapshot,
       )

@@ -29,7 +29,7 @@ import {
   emptyCodeSliceSummary,
   routeKey,
 } from '../route-ranking.ts'
-import { extractStaticFrameworkRoutes } from '../static-routes.ts'
+import { extractStaticSdlRoutes } from '../static-routes.ts'
 import type { DeclaredSurfaceSummary } from '../types.ts'
 import { isPathInRelRoots } from '../../../route-ir/walker.ts'
 import { resolveWorkspaceRootScope } from '../../../workspace-scope.ts'
@@ -55,8 +55,8 @@ export async function phase0ExtractStaticGraph(run: Phase0RunCtx): Promise<void>
   }
 
   // 1. White-box static route extraction (runs at ALL tiers including Tier 0).
-  //    AST Program Graph is authoritative when a mounted/synced repo is present: it resolves full mount prefixes, exact methods, input schemas
-  //    and middleware/guard chains. Regex extraction stays as an explicitly-marked fallback for constructs the structural scanner cannot attribute.
+  //    The AST Program Graph is the only framework route source: it resolves full mount prefixes, exact methods, input schemas
+  //    and middleware/guard chains. GraphQL SDL documents add their schema-declared operation routes (wire codec, not a scan).
 
   run.codeSlices = emptyCodeSliceSummary(params.maxCodeSlices)
 
@@ -68,8 +68,8 @@ export async function phase0ExtractStaticGraph(run: Phase0RunCtx): Promise<void>
       force: true,
     })
     const primaryOrigin = normalizedOrigins[0]!
-    const regexExtracted = withRepoRelativeCodeLocations(
-      extractStaticFrameworkRoutes(params.reposDir ?? '', run.staticSnapshot),
+    const sdlExtracted = withRepoRelativeCodeLocations(
+      extractStaticSdlRoutes(params.reposDir ?? '', run.staticSnapshot),
       phase0MountedRepos(params.reposDir, run.staticSnapshot),
     )
     let graphExtraction: RepoProgramGraphExtraction | null = null
@@ -88,14 +88,14 @@ export async function phase0ExtractStaticGraph(run: Phase0RunCtx): Promise<void>
       storage.event(
         runId,
         'phase0.graph_extraction_failed',
-        'White-box program graph extraction failed; regex route fallback only.',
-        { reason: graphExtractionError, regexFallback: true },
+        'White-box program graph extraction failed; GraphQL SDL routes only.',
+        { reason: graphExtractionError, sdlOnly: true },
       )
     }
     const originMappings = graphExtraction?.originMappings ?? []
-    const regexRoutesWithOrigins =
+    const sdlRoutesWithOrigins =
       normalizedOrigins.length > 1 && originMappings.length
-        ? regexExtracted.routes.map(route => {
+        ? sdlExtracted.routes.map(route => {
             if (route.origin || route.originConfidence) return route
             const resolved = resolveRouteOrigin(
               repoQualifiedPath(route.codeLocation),
@@ -109,7 +109,7 @@ export async function phase0ExtractStaticGraph(run: Phase0RunCtx): Promise<void>
               originConfidence: resolved.confidence,
             }
           })
-        : regexExtracted.routes
+        : sdlExtracted.routes
     // A single origin serves the deployed workspace app(s) only: undeployed sibling apps are never stamped onto it.
     const scopeRoots = resolvePhase0WorkspaceScope(run)
     const inScope = (route: { codeLocation: { repo: string; file: string } }): boolean =>
@@ -119,18 +119,18 @@ export async function phase0ExtractStaticGraph(run: Phase0RunCtx): Promise<void>
     }
     const merged = mergeStaticRouteExtractions({
       astRoutes: graphExtraction?.routes ?? [],
-      regexRoutes: scopeRoots ? regexRoutesWithOrigins.filter(inScope) : regexRoutesWithOrigins,
+      regexRoutes: scopeRoots ? sdlRoutesWithOrigins.filter(inScope) : sdlRoutesWithOrigins,
       defaultOrigin: primaryOrigin,
     })
     for (const fw of graphExtraction?.frameworks ?? []) frameworksDetected.add(fw)
-    for (const fw of regexExtracted.frameworks) frameworksDetected.add(fw)
+    for (const fw of sdlExtracted.frameworks) frameworksDetected.add(fw)
     const unmappedRoutes = persistMergedStaticRoutes(run, merged.routes, primaryOrigin)
     for (const t of graphExtraction?.truncations ?? []) {
       noteTruncation(t.category, t.cap, t.observed, t.origin)
     }
     const extractionWarnings = [
       ...(graphExtractionError
-        ? [`Program graph extraction failed (${graphExtractionError}); regex fallback only.`]
+        ? [`Program graph extraction failed (${graphExtractionError}); GraphQL SDL routes only.`]
         : []),
       ...(graphExtraction?.warnings ?? []),
       ...(unmappedRoutes > 0
@@ -141,16 +141,13 @@ export async function phase0ExtractStaticGraph(run: Phase0RunCtx): Promise<void>
     ]
     run.repoStaticExtraction = {
       astRoutes: graphExtraction?.routes.length ?? 0,
-      regexFallbackRoutes: regexExtracted.routes.length,
+      sdlRoutes: sdlExtracted.routes.length,
       mergedRoutes: merged.routes.length,
       duplicateRoutes: merged.duplicates,
       ...(unmappedRoutes > 0 ? { unmappedRoutes } : {}),
       frameworks: [
-        ...new Set([...(graphExtraction?.frameworks ?? []), ...regexExtracted.frameworks]),
+        ...new Set([...(graphExtraction?.frameworks ?? []), ...sdlExtracted.frameworks]),
       ],
-      ...(regexExtracted.serverActions.length > 0
-        ? { serverActions: regexExtracted.serverActions }
-        : {}),
       originMappings: graphExtraction?.originMappings ?? [],
       routeOrigins: graphExtraction?.routeOrigins ?? {},
       warnings: extractionWarnings,
@@ -204,16 +201,13 @@ export async function phase0ExtractStaticGraph(run: Phase0RunCtx): Promise<void>
       storage.event(
         runId,
         'phase0.program_graph',
-        'Program Graph route extraction (AST primary, regex fallback).',
+        'Program Graph route extraction (AST routes + GraphQL SDL operations).',
         {
           astRoutes: run.repoStaticExtraction.astRoutes,
-          regexFallbackRoutes: run.repoStaticExtraction.regexFallbackRoutes,
+          sdlRoutes: run.repoStaticExtraction.sdlRoutes,
           mergedRoutes: run.repoStaticExtraction.mergedRoutes,
           duplicateRoutes: run.repoStaticExtraction.duplicateRoutes,
           hypotheses: run.codeToRuntimeHypotheses.length,
-          ...(regexExtracted.serverActions.length > 0
-            ? { serverActionsCount: regexExtracted.serverActions.length }
-            : {}),
           origins: run.repoStaticExtraction.originMappings,
           warnings: capStaticExtractionWarnings(run.repoStaticExtraction.warnings),
         },
@@ -394,7 +388,7 @@ function recordAuthzVisibilityHints(
 }
 
 export async function phase0IngestDeclaredSurface(run: Phase0RunCtx): Promise<void> {
-  const { MAX_DECLARED_SPECS, siblingDerivationRequestedByEnv } = run.host
+  const { MAX_DECLARED_SPECS } = run.host
   const {
     normalizedOrigins,
     storage,
@@ -480,32 +474,5 @@ export async function phase0IngestDeclaredSurface(run: Phase0RunCtx): Promise<vo
         total,
       )
     }
-  }
-  run.siblingEndpoints = 0
-  run.methodHints = 0
-  // Sibling derivation and its OPTIONS probes are opt-in and stay a blind-target fallback: when
-  // the mounted AST or the declared API reference already describes the surface, speculative
-  // collection->item derivation is disabled (the declared truth is strictly better evidence).
-  const siblingDerivationRequested = siblingDerivationRequestedByEnv()
-  const declaredOrAstSurfacePresent =
-    (run.repoStaticExtraction?.mergedRoutes ?? 0) > 0 ||
-    (run.declaredSurface?.declaredOpsMatched ?? 0) > 0
-  const siblingDerivationEnabled = siblingDerivationRequested && !declaredOrAstSurfacePresent
-  run.siblingDerivationEnabled = siblingDerivationEnabled
-  const siblingDerivationSuppressed =
-    siblingDerivationRequested && declaredOrAstSurfacePresent
-      ? ('declared_surface' as const)
-      : undefined
-  run.siblingDerivationSuppressed = siblingDerivationSuppressed
-  if (siblingDerivationSuppressed) {
-    storage.event(
-      runId,
-      'phase0.siblings_suppressed',
-      'Speculative sibling derivation disabled: AST/declared surface is available for this origin.',
-      {
-        astRoutes: run.repoStaticExtraction?.mergedRoutes ?? 0,
-        declared: run.declaredSurface?.declaredOpsMatched ?? run.declaredSurface?.endpoints ?? 0,
-      },
-    )
   }
 }

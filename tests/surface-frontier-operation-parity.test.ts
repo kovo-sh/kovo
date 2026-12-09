@@ -1,11 +1,13 @@
 /**
  * Surface starvation guard: repo-discovered operations (route IR REST routes + statically extracted Server Actions) and
- * black-box Server Action edges reach every engine's surface and coverage frontier, not only the bootstrap wire templates.
+ * black-box wire-standard link edges reach every engine's surface and coverage frontier, not only the bootstrap wire
+ * templates.
  *   (a) the coverage binding seeds route-IR Server Actions on their full `opKey` path (`<page>#action:<export>`), never
- *       collapsed onto a bare page POST, and a live `Next-Action` attempt settles on its `#next-action:<id>` obligation;
- *   (b) the response frontier extractor binds every Server Action edge to its response origin + page template;
+ *       collapsed onto a bare page POST, and a live `Next-Action` attempt settles on its `#next-action:<id>` key;
+ *   (b) the response frontier extractor binds an RFC 8288 `Link` edge to its response origin + route template and
+ *       never scrapes Server Action ids out of an HTML body;
  *   (c) `readCodingSurface` and the real coverage binding's open frontier both span > 4 route families (incl. the
- *       frontier's `next-action:<id>` op) when the vault holds only four bootstrap login templates.
+ *       black-box `Link` route) when the vault holds only four bootstrap login templates.
  * Hermetic (temp `/surface/` dir, in-memory runtime), < 5s.
  */
 import assert from 'node:assert/strict'
@@ -31,6 +33,7 @@ const SCHEMA = 'kovo-coding-surface/v1'
 const SETTINGS = '/environments/:environmentId/settings'
 const ACTION_ID = '7f'.repeat(20)
 const LIVE_PAGE = '/environments/env1/settings'
+const LINKED = '/api/v1/reports'
 
 /** The four bootstrap login templates the vault holds before any repo-discovered surface is merged. */
 const BOOTSTRAP: readonly RuntimeWireTemplate[] = [
@@ -89,7 +92,7 @@ function surfaceDir(): string {
 
 const SETTINGS_HTML = `<form action=""><input type="hidden" name="$ACTION_ID_${ACTION_ID}"></form>`
 
-/** Real coverage binding seeded from the projection, plus one live page response revealing a Server Action id. */
+/** Real coverage binding seeded from the projection, plus one live page response with an RFC 8288 `Link` header. */
 function seededCoverage(
   dir: string,
   facts: Readonly<Record<string, Partial<HostExchangeFact>>> = {},
@@ -111,7 +114,7 @@ function seededCoverage(
     url: `${ORIGIN}${LIVE_PAGE}`,
     method: 'GET',
     status: 200,
-    headers: { 'content-type': 'text/html' },
+    headers: { 'content-type': 'text/html', link: `<${LINKED}>; rel="related"` },
     body: SETTINGS_HTML,
   })
   after(() => binding.dispose())
@@ -145,9 +148,12 @@ describe('surface frontier operation parity', () => {
       `${SETTINGS}#action:updateWidgetAction`,
       `${SETTINGS}#action:deleteWidgetAction`,
       '/#action:createTeamAction',
-      actionPath,
     ])
       assert.ok(seeded.includes(path), `obligation seeded on ${path}`)
+    assert.ok(
+      !seeded.includes(actionPath),
+      'HTML-embedded action ids are not scraped into obligations',
+    )
     assert.ok(!seeded.includes('/'), 'no Server Action collapsed onto a bare root POST')
     assert.ok(!seeded.includes(SETTINGS), 'no Server Action collapsed onto a bare page POST')
 
@@ -169,20 +175,20 @@ describe('surface frontier operation parity', () => {
     )
   })
 
-  it('(b) Server Action edges carry the response origin and page template', () => {
+  it('(b) Link edges carry the response origin and route template; HTML action ids are not scraped', () => {
     const edges = extractResponseDiscoveryEdges({
       url: `${ORIGIN}${LIVE_PAGE}?tab=general`,
       method: 'GET',
       status: 200,
-      headers: { 'content-type': 'text/html' },
+      headers: { 'content-type': 'text/html', link: `<${LINKED}>; rel="related"` },
       body: SETTINGS_HTML,
     })
-    const action = edges.find(e => e.kind === 'next_action')
-    assert.ok(action, 'the action id is mined')
-    assert.equal(action.origin, ORIGIN)
-    assert.equal(action.pathTemplate, actionPath)
-    assert.equal(action.method, 'POST')
-    assert.equal(action.label, ACTION_ID)
+    assert.equal(edges.length, 1, 'only the Link header yields an edge')
+    const link = edges[0]!
+    assert.equal(link.kind, 'api_link')
+    assert.equal(link.origin, ORIGIN)
+    assert.equal(link.pathTemplate, LINKED)
+    assert.equal(link.method, null)
   })
 
   it('(c1) readCodingSurface merges route-IR operations (opKey kept, deduped against the wire)', () => {
@@ -202,10 +208,12 @@ describe('surface frontier operation parity', () => {
     assert.ok(familyCount(snap.templates) > BOOTSTRAP.length, 'more than the bootstrap families')
   })
 
-  it('(c2) the coverage frontier spans > 4 families, incl. the Server Action', () => {
+  it('(c2) the coverage frontier spans > 4 families, incl. the black-box Link route', () => {
     const { binding } = seededCoverage(surfaceDir())
     assert.ok(
-      coverageFrontierTemplates(binding.port, []).some(t => t.opId === `POST ${actionPath}`),
+      coverageFrontierTemplates(binding.port, []).some(
+        t => t.method === 'GET' && t.pathTemplate === LINKED,
+      ),
     )
     const { pending, blocked } = binding.port.frontier()
     const open = [...pending, ...blocked]
@@ -214,8 +222,8 @@ describe('surface frontier operation parity', () => {
       'frontier spans more than the bootstrap families',
     )
     assert.ok(
-      open.some(o => o.pathTemplate === actionPath),
-      'frontier Server Action listed',
+      open.some(o => o.pathTemplate === LINKED),
+      'frontier black-box Link route listed',
     )
     assert.ok(
       open.some(o => o.pathTemplate.startsWith('/api/v1/webhooks')),

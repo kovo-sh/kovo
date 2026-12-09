@@ -9,6 +9,7 @@
  *     `produces -> consumes` edges across disjoint path prefixes plus `runtime_api_dependencies` facts.
  */
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
 
@@ -173,7 +174,6 @@ test('runPhase0Recon harvests live 2xx/202 JSON keys and headers into cross-rout
       if (p === '/') {
         return makeEx(m, p, 200, 'text/html', '<html><body><a href="/api/v1/reports/trigger">Run</a><a href="/api/v1/integrations/keys">Keys</a></body></html>')
       }
-      if (p === '/openapi.json') return makeEx(m, p, 200, 'application/json', openApiPayload)
       if (p === '/api/v1/reports/trigger') {
         return makeEx(m, p, 202, 'application/json', JSON.stringify({ exportJobId: 'job_4401', statusUrl: '/api/v1/status/job_4401' }), { 'x-job-id': 'job_4401' })
       }
@@ -184,6 +184,15 @@ test('runPhase0Recon harvests live 2xx/202 JSON keys and headers into cross-rout
     },
   } as unknown as RequestBroker
 
+  // The declared API reference is the OpenAPI source (Phase 0 no longer guesses `/openapi.json` on the wire).
+  storage.importProjectSpec({
+    requestId: randomUUID(),
+    projectId: run.projectId,
+    name: 'app.json',
+    kind: 'openapi',
+    origin: APP_ORIGIN,
+    content: openApiPayload,
+  })
   const fakeGrant = { canRead: () => true, canWrite: () => true, personas: new Map() } as unknown as Grant
 
   await runPhase0Recon({

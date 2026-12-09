@@ -73,10 +73,6 @@ export interface Phase0ReconResult {
     params: string[]
   }
   stoppedReason: string | null
-  /** Endpoints expanded from served route-map/config artifacts. */
-  routeMapEndpoints?: number
-  /** Client router-table literals harvested from bundles. */
-  jsRouterRoutes?: number
   /** JSON navigation fetches performed during discovery. */
   navigationRequests?: number
   navigationEndpoints?: number
@@ -86,8 +82,6 @@ export interface Phase0ReconResult {
   soft404Rejected?: number
   /** Declared operations ingested offline from the imported OpenAPI/API reference. */
   declaredSurface?: DeclaredSurfaceSummary
-  /** Sibling detail routes derived from observed collections / Location headers (passive, no probe). */
-  siblingEndpoints?: number
   /** Allowed methods learned from OPTIONS/405 `Allow` headers and validation 400/422 bodies. */
   methodHints?: number
   /** Endpoint union visibility: `METHOD pathTemplate` -> persona handles (or `anonymous`). */
@@ -120,8 +114,6 @@ export interface Phase0ReconResult {
     /** First probe-subset keys (`METHOD pathTemplate`), bounded for artifact size. */
     sample: string[]
   }
-  /** Set when speculative sibling derivation was disabled because declared/AST routes exist. */
-  siblingDerivationSuppressed?: 'declared_surface'
   /** Cached Phase A StaticWorkspaceSnapshot built or reused during Phase 0. */
   staticSnapshot?: StaticWorkspaceSnapshot
   /** Origins short-circuited early due to consecutive transport timeouts/errors or 520–526 responses. */
@@ -157,28 +149,15 @@ export interface EdgeProtectedOriginRecord {
   evidence: string[]
 }
 
-export interface StaticServerActionHint {
-  actionName: string
-  framework: 'nextjs'
-  /** Inferred importing or sibling Next.js App Router page route (invoked via POST <page> + Next-Action header). */
-  pageRoute?: string
-  headerHint: 'Next-Action'
-  authRequirement: string | null
-  ownershipGuard: string | null
-  sinkKinds: string[]
-  codeLocation: CodeLocation
-}
-
 export interface RepoStaticExtractionSummary {
   astRoutes: number
-  regexFallbackRoutes: number
+  /** GraphQL SDL operation routes (schema documents in the mounted workspace). */
+  sdlRoutes: number
   mergedRoutes: number
   duplicateRoutes: number
   /** Count of multi-origin AST routes left explicitly unmapped instead of misattributing to origins[0]. */
   unmappedRoutes?: number
   frameworks: string[]
-  /** Next.js `"use server"` functions recorded as metadata/hints (invoked via page route + `Next-Action` header, never synthetic `/_actions/*` routes). */
-  serverActions?: StaticServerActionHint[]
   /** Service -> origin resolution reused for AST route attribution. */
   originMappings: ServiceOriginMapping[]
   /** `METHOD pathTemplate` -> origin provenance for AST routes (multi-origin targets). */
@@ -252,7 +231,7 @@ export interface StaticExtractedRoute {
   riskScore: number
   params: Array<{ name: string; location: ParamLocation; isObjectId: boolean }>
   codeLocation: CodeLocation
-  /** AST (Program Graph) extraction is authoritative; regex stays an explicit fallback. */
+  /** AST (Program Graph) extraction is authoritative; `regex` marks GraphQL SDL schema operation routes. */
   extraction?: 'ast' | 'regex'
   /** Resolved auth/RBAC/tenant class for this route. */
   authClass?: 'admin' | 'tenant' | 'auth' | 'unguarded'

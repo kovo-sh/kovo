@@ -22,7 +22,6 @@ import {
   computeDockerVerifyHardwareCap,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
 import {
-  extractRuntimeSpaRoutesFromJs,
   hasUnexpandedJsTemplateArtifact,
   runPhase0Recon,
 } from '../src/server/discovery/providers/phase0-recon.ts'
@@ -212,25 +211,6 @@ test('hasUnexpandedJsTemplateArtifact rejects raw/encoded JS template expression
   }
 })
 
-test('extractRuntimeSpaRoutesFromJs filters unexpanded JS template literals and derives stateActions structurally', () => {
-  const bundle = [
-    `const routes = [{ path: '/widgets' }, { path: '/api/\${e}' }, { path: '/api/$%7Be%7D' }]`,
-    "fetch('/api/${e}')",
-    "fetch('/api/$%7Be%7D')",
-    "fetch('https://app.example.invalid/api/%24%7Be%7D', { method: 'POST' })",
-    "fetch('/api/v1/widgets/:widgetId/qux', { method: 'POST' })",
-    "fetch('/api/v1/widgets/123/qux', { method: 'POST' })",
-  ].join('\n')
-  const routes = extractRuntimeSpaRoutesFromJs(bundle, ORIGIN)
-  assert.ok(routes.length >= 1)
-  const serialized = JSON.stringify(routes)
-  assert.equal(serialized.includes('${'), false, 'raw ${...} must not enter SPA routes')
-  assert.equal(serialized.toLowerCase().includes('$%7b'), false, 'encoded $%7B must not enter SPA routes')
-  assert.equal(serialized.toLowerCase().includes('%24%7b'), false, 'encoded %24%7B must not enter SPA routes')
-  const widgetRoute = routes.find(r => r.path === '/widgets')
-  assert.ok(widgetRoute?.stateActions?.includes('qux'), 'structural tail segment of mutating API call must populate stateActions without domain regex')
-})
-
 // ============================================================================
 // 4. Generic Structural Collection/Member Grouping + End-to-End Phase-0 Filter
 // ============================================================================
@@ -241,23 +221,14 @@ test('runPhase0Recon filters JS template artifacts and groups generic structural
   const asset = run.candidates.find(c => c.origin === ORIGIN)!
   const worker = storage.makeWorker(run, 'threat_model', asset, 'Recon', 'Map', { sourceOrigins: [ORIGIN] })
 
-  const openApiPayload = JSON.stringify({
-    openapi: '3.0.3',
-    paths: {
-      '/api/v1/widgets': {
-        post: { operationId: 'createWidget', responses: { '201': { description: 'created' } } },
-      },
-      '/api/v1/widgets/{widgetId}': {
-        patch: { operationId: 'mutateWidget', responses: { '200': { description: 'mutated' } } },
-      },
-      '/api/v1/widgets/{widgetId}/qux': {
-        post: { operationId: 'quxWidget', responses: { '200': { description: 'done' } } },
-      },
-      '/api/${e}': {
-        get: { operationId: 'badTemplate', responses: { '200': { description: 'bad' } } },
-      },
-    },
-  })
+  // Declared collection/member/sub-route surface (as a declared spec would persist it) for the grouping stage.
+  for (const [method, pathTemplate] of [
+    ['POST', '/api/v1/widgets'],
+    ['PATCH', '/api/v1/widgets/{widgetId}'],
+    ['POST', '/api/v1/widgets/{widgetId}/qux'],
+  ] as const) {
+    storage.upsertEndpoint({ runId, scopeRevision: run.scopeRevision, origin: ORIGIN, method, pathTemplate, source: 'openapi' })
+  }
 
   const bundleJs = `
     export async function run(e) {
@@ -282,7 +253,6 @@ test('runPhase0Recon filters JS template artifacts and groups generic structural
       const p = req.pathAndQuery
       if (p === '/') return makeEx(m, p, 200, 'text/html', '<html><body><script src="/assets/app.js"></script><a href="/api/${e}">bad</a><a href="/api/$%7Be%7D">bad2</a></body></html>')
       if (p === '/assets/app.js') return makeEx(m, p, 200, 'application/javascript', bundleJs)
-      if (p === '/openapi.json') return makeEx(m, p, 200, 'application/json', openApiPayload)
       return makeEx(m, p, 404, 'text/plain', 'not found')
     },
   } as unknown as RequestBroker

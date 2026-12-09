@@ -6,7 +6,6 @@ import {
   OBJECT_ID_PARAM_RE,
   isSafeParamName,
   normalizeDiscoveryTemplate,
-  type RouteMapParamBinding,
 } from '../js-harvest.ts'
 import { normalizeRouteTemplate } from '../../../../core/url/route-template.ts'
 import {
@@ -110,12 +109,8 @@ export function phase0OriginOpen(run: Phase0RunCtx, oc: Phase0OriginCtx): boolea
   oc.jsonDocCandidates = jsonDocCandidates
   const navSeeds: Array<{ path: string; depth: number }> = []
   oc.navSeeds = navSeeds
-  const writeOnlyPaths = new Set<string>()
-  oc.writeOnlyPaths = writeOnlyPaths
   const protectedPaths = new Set<string>()
   oc.protectedPaths = protectedPaths
-  const configBindings = new Map<string, RouteMapParamBinding[]>()
-  oc.configBindings = configBindings
   // Crawl-time parameter evidence, keyed by normalized route template. `fields` comes from a
   // served JSON response body; `redirectQuery` comes from a same-origin Location header.
   const paramEvidence = new Map<string, { fields: Set<string>; redirectQuery: Set<string> }>()
@@ -139,10 +134,6 @@ export function phase0OriginOpen(run: Phase0RunCtx, oc: Phase0OriginCtx): boolea
   oc.candidatePathsObserved = 0
   oc.templatesObserved = 0
   oc.jsQueueObserved = 0
-  oc.jsRoutesObserved = 0
-  oc.jsReqParamsObserved = 0
-  oc.jsRouteTableObserved = 0
-  oc.trpcProcsObserved = 0
 }
 
 export function phase0OriginReadHelpers(run: Phase0RunCtx, oc: Phase0OriginCtx): void {

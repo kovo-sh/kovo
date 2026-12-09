@@ -14,7 +14,6 @@ import type {
 import type { CapturedWireVault } from '../engine/captured-wire-vault.ts'
 import type { LiveRoleDenialLedger } from '../engine/live-role-denial-ledger.ts'
 import { wireTemplateIdentity } from '../core/coverage/obligation-priority.ts'
-import type { ResponseExchange } from '../discovery/blackbox/response-frontier-extractor.ts'
 import type { HostedRepoPort, RuntimeBrowserPage } from './kovo-scan-runtime-adapter.ts'
 
 const TITLE_RE = /<title[^>]*>([^<]*)<\/title>/i
@@ -140,8 +139,6 @@ export function createRuntimeBrowserPort(deps: {
   readonly browserPages?: Readonly<Record<string, RuntimeBrowserPage>>
   readonly send: (persona: string, req: RuntimeHttpRequest) => Promise<RuntimeHttpResponse>
   readonly bump: (name: string, delta?: number) => void
-  /** Attached-page navigations (HTTP fallbacks are observed by the broker itself). */
-  readonly observePage: (exchange: ResponseExchange) => void
 }): KovoScanRuntime['browser'] {
   return {
     async navigate(persona: string, url: string) {
@@ -153,11 +150,7 @@ export function createRuntimeBrowserPort(deps: {
         }
         const res = await page.goto(abs.href)
         deps.bump('browser.page_navigations')
-        const status = res?.status() ?? 0
-        if (page.content) {
-          deps.observePage({ url: abs.href, status, headers: {}, body: await page.content() })
-        }
-        return { status, title: await page.title() }
+        return { status: res?.status() ?? 0, title: await page.title() }
       }
       deps.bump('browser.http_fallback')
       const res = await deps.send(persona, { method: 'GET', url })

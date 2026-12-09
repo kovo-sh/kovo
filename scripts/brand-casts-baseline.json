@@ -31,7 +31,6 @@
     "src/server/core/dedup/finding-codec.ts": 1,
     "src/server/core/redact/redact-heuristic.ts": 3,
     "src/server/core/redact/redact-pii.ts": 2,
-    "src/server/discovery/providers/phase0/route-map.ts": 1,
     "src/server/engine/cassette.ts": 3,
     "src/server/engine/live-egress.ts": 1,
     "src/server/engine/live-transcript-writer.ts": 1,

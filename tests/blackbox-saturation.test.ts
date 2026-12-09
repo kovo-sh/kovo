@@ -20,13 +20,13 @@ const ORIGIN = 'https://app.test'
 describe('BlackBoxSaturationEstimator (replay-proof Good-Turing / Chao1)', () => {
   it('repeating one URL 50x never inflates N or fakes saturation', () => {
     const est = new BlackBoxSaturationEstimator()
-    const body = '<a href="/a">a</a><a href="/b">b</a><a href="/c">c</a>'
+    const link = '</a>; rel="a", </b>; rel="b", </c>; rel="c"'
     for (let i = 0; i < 50; i += 1) {
       const edges = extractResponseDiscoveryEdges({
         url: `${ORIGIN}/`,
         status: 200,
-        headers: {},
-        body,
+        headers: { link },
+        body: '',
       })
       for (const edge of edges) est.observe(edge)
     }
@@ -43,13 +43,13 @@ describe('BlackBoxSaturationEstimator (replay-proof Good-Turing / Chao1)', () =>
   it('a genuinely saturated finite space (every page links every page) saturates', () => {
     const est = new BlackBoxSaturationEstimator()
     const pages = ['/p1', '/p2', '/p3', '/p4']
-    const body = pages.map(p => `<a href="${p}">x</a>`).join('')
+    const link = pages.map(p => `<${p}>; rel="item"`).join(', ')
     for (const page of pages) {
       for (const edge of extractResponseDiscoveryEdges({
         url: `${ORIGIN}${page}`,
         status: 200,
-        headers: {},
-        body,
+        headers: { link },
+        body: '',
       })) {
         est.observe(edge)
       }
@@ -66,11 +66,11 @@ describe('BlackBoxSaturationEstimator (replay-proof Good-Turing / Chao1)', () =>
   it('an open frontier (each page reveals a new page) stays unsaturated with Chao1 above S_obs', () => {
     const est = new BlackBoxSaturationEstimator()
     for (let i = 0; i < 6; i += 1) {
-      const body = `<a href="/">home</a><a href="/n${i + 1}">next</a>`
+      const body = JSON.stringify({ _links: { home: { href: '/' }, next: { href: `/n${i + 1}` } } })
       for (const edge of extractResponseDiscoveryEdges({
         url: `${ORIGIN}/n${i}`,
         status: 200,
-        headers: {},
+        headers: { 'content-type': 'application/hal+json' },
         body,
       })) {
         est.observe(edge)
@@ -118,38 +118,33 @@ describe('BlackBoxSaturationEstimator (replay-proof Good-Turing / Chao1)', () =>
 })
 
 describe('extractResponseDiscoveryEdges', () => {
-  it('mines HTML links, forms, and Location; drops assets, queries, and opaque id segments', () => {
-    const body = [
-      '<a href="/orders/12345?token=abc">o</a>',
-      '<link href="/static/app.css" rel="stylesheet">',
-      '<a href="mailto:x@y.test">m</a>',
-      '<form method="post" action="/settings/profile"></form>',
-      '<form></form>',
-    ].join('\n')
+  it('mines Location and RFC 8288 Link headers; drops assets, queries, and opaque id segments', () => {
     const edges = extractResponseDiscoveryEdges({
       url: `${ORIGIN}/dashboard`,
-      status: 200,
-      headers: { Location: '/login' },
-      body,
+      status: 302,
+      headers: {
+        Location: '/orders/12345?token=abc',
+        link: '</static/app.css>; rel="preload", <mailto:x@y.test>; rel="author", </help>; rel="help"',
+      },
+      body: '',
     })
     const keys = edges.map(e => e.species).sort()
-    assert.deepEqual(keys, [
-      `endpoint|${ORIGIN}/login`,
-      `endpoint|${ORIGIN}/orders/:id`,
-      `form_action|GET ${ORIGIN}/dashboard`,
-      `form_action|POST ${ORIGIN}/settings/profile`,
-    ])
+    assert.deepEqual(keys, [`api_link|${ORIGIN}/help`, `endpoint|${ORIGIN}/orders/:id`])
     assert.ok(edges.every(e => e.source === 'GET /dashboard'))
     assert.ok(edges.every(e => !e.species.includes('token')))
   })
 
-  it('mines JSON HAL / JSON:API links, path values, GraphQL types, and digested resource ids', () => {
+  it('mines HAL / JSON:API link targets and GraphQL types only; no path-value or id-key heuristics', () => {
     const json = {
-      _links: { self: { href: '/api/items/7' }, next: { href: `${ORIGIN}/api/items?page=2` } },
+      _links: {
+        self: { href: '/api/items/7', title: 'Item seven' },
+        next: { href: `${ORIGIN}/api/items?page=2` },
+        item: [{ href: '/api/items/8', name: 'eight' }],
+      },
       data: [
         { id: 'itm_secretvalue', __typename: 'Item', ownerId: 42, detail: '/api/items/7/detail' },
       ],
-      links: { related: '/api/related' },
+      links: { related: '/api/related', meta: { note: '/api/not-a-link' } },
     }
     const edges = extractResponseDiscoveryEdges({
       url: `${ORIGIN}/api/items`,
@@ -171,31 +166,23 @@ describe('extractResponseDiscoveryEdges', () => {
       `api_link|${ORIGIN}/api/items/:id`,
       `api_link|${ORIGIN}/api/related`,
     ])
-    assert.deepEqual(byKind('endpoint'), [`endpoint|${ORIGIN}/api/items/:id/detail`])
     assert.deepEqual(byKind('graphql_type'), ['graphql_type|Item'])
-    const ids = edges.filter(e => e.kind === 'resource_id')
-    assert.equal(ids.length, 2)
-    assert.ok(
-      ids.every(
-        e => e.pathTemplate === '/api/items' && /^(id|ownerId)#[0-9a-f]{16}$/.test(e.label ?? ''),
-      ),
-    )
+    assert.equal(edges.length, 4, 'no endpoint edges from JSON path values, no resource-id edges')
     assert.ok(edges.every(e => !e.species.includes('secretvalue')))
   })
 
-  it('mines Next.js server-action ids from RSC / HTML hints', () => {
-    const actionId = 'a'.repeat(40)
+  it('does not scrape HTML or RSC bodies (links, forms, Server Action ids)', () => {
     const body =
-      `<input type="hidden" name="$ACTION_ID_${actionId}"/>` +
+      '<a href="/orders/1">o</a><form method="post" action="/settings/profile"></form>' +
+      `<input type="hidden" name="$ACTION_ID_${'a'.repeat(40)}"/>` +
       `<script>createServerReference("${'b'.repeat(40)}", callServer)</script>`
     const edges = extractResponseDiscoveryEdges({
       url: `${ORIGIN}/`,
       status: 200,
-      headers: {},
+      headers: { 'content-type': 'text/html' },
       body,
     })
-    const actions = edges.filter(e => e.kind === 'next_action').map(e => e.label)
-    assert.deepEqual(actions.sort(), [actionId, 'b'.repeat(40)])
+    assert.deepEqual(edges, [])
   })
 
   it('returns no edges for an unparseable request URL', () => {

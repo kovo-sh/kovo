@@ -261,7 +261,7 @@ describe('World Graph planner grouping and risk scoring', () => {
    *     `/rest[/v<N>]/<res>` APIs per resource (no single `/v1` mega-group).
    *  2. `serializeWorldGraph` keeps distinct groups + multiple unprobed samples at the grey-box budget
    *     and still fits tight budgets.
-   *  3. `scoreEndpointRisk` ranks mutating/high-value routes above static/health.
+   *  3. `scoreEndpointRisk` orders routes structurally (method, path params, sinks), never by path words.
    */
 
   const ORIGIN = 'https://gb-worldgraph.example.invalid'
@@ -325,18 +325,13 @@ describe('World Graph planner grouping and risk scoring', () => {
     }
   })
 
-  test('scoreEndpointRisk ranks mutating + high-value API routes above static/health GET routes', () => {
-    const health = scoreEndpointRisk('GET', '/health')
-    const asset = scoreEndpointRisk('GET', '/static/app.js')
+  test('scoreEndpointRisk orders structurally: mutating methods, then path params, sinks and anonymous access', () => {
     const plainRead = scoreEndpointRisk('GET', '/v1/widgets')
-    for (const [method, path] of [['GET', '/v1/search/projects'], ['GET', '/v1/runners/shared/events'], ['POST', '/v1/automations'],
-      ['POST', '/v2/deployments/:id/promote'], ['POST', '/v1/widgets']] as const) {
-      const score = scoreEndpointRisk(method, path)
-      assert.ok(score >= 60, `${method} ${path} = ${score}`)
-      assert.ok(score > plainRead && score > health && score > asset, `${method} ${path} outranks plain/static reads`)
-    }
-    assert.ok(health < plainRead && asset < plainRead, 'static/health reads stay below plain API reads')
     assert.equal(scoreEndpointRisk('POST', '/v1/widgets') - plainRead, 15, 'state-mutating methods add +15')
+    assert.ok(scoreEndpointRisk('GET', '/v1/widgets/:id') > plainRead, 'a path parameter outranks the plain read')
+    assert.ok(scoreEndpointRisk('GET', '/v1/widgets', ['db_query']) > plainRead, 'code-attested sinks raise the score')
+    assert.ok(scoreEndpointRisk('GET', '/v1/widgets', [], 'none') > plainRead, 'declared anonymous access raises the score')
+    assert.equal(scoreEndpointRisk('GET', '/admin/billing'), plainRead, 'path words never change the score')
   })
 })
 

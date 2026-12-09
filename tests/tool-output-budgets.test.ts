@@ -181,19 +181,19 @@ test('wire catalog GraphQL query skeleton keeps up to 4,096 chars', () => {
 test('phase0 parse ceilings report every trim to the active run sink only', async () => {
   const host = phase0Host()
   const xs = Array.from({ length: 100 }, (_, i) => i)
-  assert.equal(host.capJsRequestParams(xs).length, 40, 'no sink outside a run: windowed, no throw')
+  assert.equal(host.capProbePlanSample(xs).length, 40, 'no sink outside a run: windowed, no throw')
   const notes: Array<[string, number, number]> = []
   const out = host.runWithPhase0TruncationSink(
     (c, cap, n) => {
       notes.push([c, cap, n])
     },
     () => {
-      host.capJsRequestParams(xs.slice(0, 10))
-      return host.capJsRequestParams(xs)
+      host.capProbePlanSample(xs.slice(0, 10))
+      return host.capProbePlanSample(xs)
     },
   )
   assert.deepEqual(out, xs.slice(0, 40))
-  assert.deepEqual(notes, [['js_request_params', 40, 100]])
+  assert.deepEqual(notes, [['probe_plan_sample', 40, 100]])
 
   const a: string[] = [],
     b: string[] = []

@@ -62,8 +62,6 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   bodyStructuralSignature,
-  extractStaticFrameworkRoutes,
-  isPathLikeRouteLiteral,
   isSoftNotFound,
   normalizeDiscoveryTemplate,
   runPhase0Recon,
@@ -823,155 +821,12 @@ describe('discovered-route probing and soft-404 calibration', () => {
   const withEnv = withTierEnv
 
   /**
-   * v5 M2 follow-up: discovered-route probing, XHR route-map expansion, static route filtering and
-   * soft-404 calibration under an API prefix.
+   * v5 M2 follow-up: soft-404 calibration under an API prefix.
    *
    * Fixtures are synthetic; no benchmark challenge literals appear in engine-facing assertions.
    */
 
-  describe('v5 M2 recon probing: static route literals', () => {
-    test('rejects SQL/query fragments picked up from verb-named data helpers', (t: TestContext) => {
-      const repoDir = makeTempDir(t, 'kovo-v5m2-repo-')
-      const write = (rel: string, content: string) => {
-        const full = join(repoDir, rel)
-        mkdirSync(join(full, '..'), { recursive: true })
-        writeFileSync(full, content, 'utf8')
-      }
-      write('svc/routes.ts', [
-        'import express from "express"',
-        'const app = express()',
-        'const db = { all: (sql: string, args: unknown[]) => args }',
-        'function listTickets(team: string) {',
-        '  return db.all("SELECT ext_id, subject, status FROM tickets WHERE team_id = ?", [team])',
-        '}',
-        'app.all("SELECT ext_id, subject FROM tickets WHERE team_id = ?", [])',
-        'app.get("/api/tickets", (_req, res) => res.json(listTickets("t1")))',
-        'app.get("/api/tickets/:ticketId", (_req, res) => res.json({}))',
-        'app.post("/api/tickets/:ticketId/notes", (_req, res) => res.json({}))',
-      ].join('\n'))
-
-      assert.equal(isPathLikeRouteLiteral('SELECT ext_id, subject FROM tickets WHERE team_id = ?'), false)
-      assert.equal(isPathLikeRouteLiteral('/api/tickets/:ticketId'), true)
-      assert.equal(isPathLikeRouteLiteral('api/tickets'), true)
-
-      const { routes } = extractStaticFrameworkRoutes(repoDir)
-      const paths = routes.map(route => route.pathTemplate)
-      assert.ok(paths.includes('/api/tickets'), 'legit collection route survives')
-      assert.ok(paths.includes('/api/tickets/:id'), 'legit detail route survives')
-      assert.ok(paths.includes('/api/tickets/:id/notes'), 'legit nested route survives')
-      assert.ok(
-        !paths.some(path => /\bselect\b|\bfrom\b|\bwhere\b|\s/i.test(path)),
-        `no SQL fragment should become a route: ${paths.join(', ')}`,
-      )
-    })
-  })
-
-  describe('v5 M2 recon probing: phase-0 route-map probing and soft-404 calibration', () => {
-    test('probes templated entry routes with harvested ids and rejects the API catch-all shell', async (t: TestContext) => {
-      const shell = '<html><body><div id="app">Loading…</div><script src="/app.js"></script></body></html>'
-      const routes = {
-        apiPrefix: '/api',
-        routes: {
-          issues: { method: 'GET', path: '/api/issues' },
-          issueGet: { method: 'GET', path: '/api/issues/:issueId' },
-          issueView: { method: 'GET', path: '/api/issues/:issueId/view' },
-          issueNoteCreate: { method: 'POST', path: '/api/issues/:issueId/notes' },
-          reportRender: { method: 'POST', path: '/api/reports/render' },
-        },
-        params: { templateSrc: 'template' },
-      }
-      const appBundle = `
-      async function boot() { await fetch('/app-config.json'); await fetch('/api/issues') }
-      function render() {
-        const field = (config.params && config.params.templateSrc) || 'template'
-        const body = {}
-        body[field] = document.getElementById('layout').value
-        return api('reportRender', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
-      }
-      boot()
-    `
-      const fx = await startHttpFixture(t, (req, _body, res) => {
-        const url = req.url ?? '/'
-        if (url === '/') {
-          res.setHeader('Content-Type', 'text/html')
-          res.end(shell.replace('</body>', '<a href="/ghost-page">Ghost</a></body>'))
-          return
-        }
-        if (url === '/app.js') {
-          res.setHeader('Content-Type', 'application/javascript')
-          res.end(appBundle)
-          return
-        }
-        if (url === '/app-config.json') {
-          res.setHeader('Content-Type', 'application/json')
-          res.end(JSON.stringify(routes))
-          return
-        }
-        if (url === '/api/issues') {
-          res.setHeader('Content-Type', 'application/json')
-          res.end(JSON.stringify({ items: [{ ext_id: 'AX-1', subject: 'First' }, { ext_id: 'AX-2', subject: 'Second' }] }))
-          return
-        }
-        if (url === '/api/issues/AX-1' || url === '/api/issues/AX-2') {
-          res.setHeader('Content-Type', 'application/json')
-          res.end(JSON.stringify({ ext_id: url.split('/').at(-1), subject: 'First' }))
-          return
-        }
-        if (url === '/api/issues/AX-1/view' || url === '/api/issues/AX-2/view') {
-          res.setHeader('Content-Type', 'application/json')
-          res.end(JSON.stringify({ view: 'detail' }))
-          return
-        }
-        if (url === '/api/reports/render') {
-          res.setHeader('Content-Type', 'application/json')
-          res.end(JSON.stringify({ rendered: true }))
-          return
-        }
-        // SPA catch-all for unknown navigation *and* unknown API paths: same shell with HTTP 200.
-        res.setHeader('Content-Type', 'text/html')
-        res.end(shell)
-      })
-
-      const { storage } = makeStore(t, 'kovo-v5m2-phase0-')
-      const setup = await setupApprovedRun(storage, { seeds: [fx.origin], budgetRequests: 900 })
-      const grant: Grant = makeLabGrant(fx.origin, { tier: 1 })
-
-      const result = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () => runPhase0Recon({
-        storage,
-        runId: setup.runId,
-        scopeRevision: setup.run.scopeRevision,
-        tier: 1,
-        origins: [fx.origin],
-        budgetRequests: 900,
-        broker: new RequestBroker({ rejectUnauthorized: false }),
-        grant,
-        signal: AbortSignal.timeout(30_000),
-      }))
-
-      const requested = fx.requests.map(r => r.url ?? '/')
-      assert.ok(requested.includes('/api/issues/AX-1'), `entry route probed with a harvested id (${requested.join(', ')})`)
-      const requestedPaths = requested.map(url => {
-        try { return new URL(url, fx.origin).pathname } catch { return url.split('?')[0] ?? url }
-      })
-      assert.ok(
-        !requestedPaths.some(path => /:[A-Za-z]|\{|\}/.test(path)),
-        `templates are never probed with placeholder literals (${requestedPaths.join(', ')})`,
-      )
-      assert.ok((result.routeMapEndpoints ?? 0) >= 4, 'route-map entries expanded')
-      assert.ok((result.soft404Rejected ?? 0) > 0, 'SPA catch-all rejected by calibration')
-
-      const endpoints = storage.listEndpoints(setup.runId, { origin: fx.origin })
-      assert.ok(!endpoints.some(e => e.pathTemplate === '/ghost-page'), 'catch-all navigation route rejected')
-      assert.ok(!endpoints.some(e => /\/api\/\.kovo-cal-/.test(e.pathTemplate)), 'calibration probes are not surface')
-      const probed = endpoints.filter(e => e.method === 'GET' && e.pathTemplate.startsWith('/api/issues'))
-      assert.ok(probed.length >= 2, 'collection and detail routes recorded as live surface')
-
-      const render = endpoints.find(e => e.method === 'POST' && e.pathTemplate === '/api/reports/render')
-      assert.ok(render, 'route-map write route discovered')
-      const renderParams = storage.listEndpointParams(setup.runId).filter(p => p.endpointId === render.id)
-      assert.ok(renderParams.some(p => p.name === 'template' && p.location === 'json'), 'logical->actual param binding kept')
-    })
-
+  describe('v5 M2 recon probing: soft-404 calibration', () => {
     test('calibration under an API prefix rejects the shell but keeps real JSON routes', () => {
       const shell = '<html><body><div id="app">Loading…</div><script src="/app.js"></script></body></html>'
       const calibration = {

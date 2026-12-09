@@ -1,25 +1,17 @@
 /**
- * `$0` black-box response frontier extractor (C39-W0-B): mines one observed HTTP exchange for newly reachable
- * discovery species — endpoints (HTML links / `Location`), API links (HAL `_links`, JSON:API `links`, RFC 8288
- * `Link` headers, JSON path values), form actions, GraphQL `__typename`s, Next.js server-action ids, and JSON
- * resource ids. Pure and deterministic: no I/O, no LLM.
+ * `$0` black-box response frontier extractor (C39-W0-B): mines one observed HTTP exchange for the discovery
+ * species its standards wire signals reveal — endpoints (`Location` header), API links (RFC 8288 `Link` headers,
+ * HAL `_links` / JSON:API `links` containers), and GraphQL `__typename`s. No HTML scraping, no framework-specific
+ * id sniffing, no key-name heuristics: navigation beyond these wire standards is the LLM's job. Pure and
+ * deterministic: no I/O, no LLM.
  *
  * Secret-free by construction: URLs are reduced to `origin + route template` (query string, fragment, and opaque
- * id/token segments are dropped via the shared `normalizeRouteTemplate`), and resource id VALUES are emitted only
- * as a one-way digest. Each edge carries `source` (the request's `METHOD template`) so saturation estimators can
- * dedupe identical replays of the same request.
+ * id/token segments are dropped via the shared `normalizeRouteTemplate`). Each edge carries `source` (the request's
+ * `METHOD template`) so saturation estimators can dedupe identical replays of the same request.
  */
-import { createHash } from 'node:crypto'
 import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
-import { withOperationSuffix } from '../../protocol/operation-key.ts'
 
-export type ResponseDiscoveryEdgeKind =
-  | 'endpoint'
-  | 'api_link'
-  | 'form_action'
-  | 'graphql_type'
-  | 'next_action'
-  | 'resource_id'
+export type ResponseDiscoveryEdgeKind = 'endpoint' | 'api_link' | 'graphql_type'
 
 export interface ResponseDiscoveryEdge {
   readonly kind: ResponseDiscoveryEdgeKind
@@ -27,16 +19,13 @@ export interface ResponseDiscoveryEdge {
   readonly species: string
   /** `METHOD /route/template` of the request whose response yielded this edge. */
   readonly source: string
-  /** Target origin for URL-bearing and Server Action edges (`https://app.example`); `null` for other species. */
+  /** Target origin for URL-bearing edges (`https://app.example`); `null` for GraphQL types. */
   readonly origin: string | null
-  /**
-   * Route template for URL-bearing edges, the response route for resource ids, and `<page>#next-action:<id>` for
-   * Server Actions; `null` otherwise.
-   */
+  /** Route template for URL-bearing edges; `null` for GraphQL types. */
   readonly pathTemplate: string | null
-  /** Upper-case method for form actions (`GET` default per HTML) and Server Actions (`POST`); `null` otherwise. */
+  /** No current species carries a method (a link does not declare one); always `null`. */
   readonly method: string | null
-  /** GraphQL type name, Next.js action id, or `jsonKey#digest` for resource ids; `null` for URL edges. */
+  /** GraphQL type name; `null` for URL edges. */
   readonly label: string | null
 }
 
@@ -71,12 +60,7 @@ const STATIC_ASSET_EXTS: ReadonlySet<string> = new Set([
   'mp3',
 ])
 
-const HTML_URL_ATTR_RE = /\b(?:href|src|data-href|data-url)\s*=\s*(["'])([^"'<>\s]+)\1/gi
-const FORM_TAG_RE = /<form\b([^>]*)>/gi
-const ATTR_RE = /\b([a-z-]+)\s*=\s*(["'])([^"']*)\2/gi
 const LINK_HEADER_RE = /<([^>]+)>/g
-const NEXT_ACTION_RE =
-  /(?:\$ACTION_ID_|createServerReference\)?\(\s*["']|"\$h(?:\$ACTION_ID_)?|next-action["']?\s*[:=]\s*["'])([0-9a-f]{40,42})\b/gi
 const IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
 const LINK_CONTAINER_KEYS: ReadonlySet<string> = new Set(['_links', 'links'])
 
@@ -89,9 +73,6 @@ const headerValues = (headers: ResponseExchange['headers'], name: string): strin
   }
   return out
 }
-
-const digest = (value: string): string =>
-  createHash('sha256').update(value).digest('hex').slice(0, 16) // kovo-cap: render:digest-width
 
 const isStaticAsset = (pathname: string): boolean => {
   const last = pathname.slice(pathname.lastIndexOf('/') + 1)
@@ -138,56 +119,43 @@ class EdgeSink {
     this.edges.push({ kind, species, source: this.source, ...fields })
   }
 
-  url(kind: ResponseDiscoveryEdgeKind, shape: UrlShape | null, method: string | null = null): void {
+  url(kind: ResponseDiscoveryEdgeKind, shape: UrlShape | null): void {
     if (!shape) return
-    const key = `${method ? `${method} ` : ''}${shape.origin}${shape.pathTemplate}`
-    this.add(kind, key, {
+    this.add(kind, `${shape.origin}${shape.pathTemplate}`, {
       origin: shape.origin,
       pathTemplate: shape.pathTemplate,
-      method,
+      method: null,
       label: null,
     })
   }
 }
 
-function mineHtml(body: string, base: URL, sink: EdgeSink): void {
-  for (const m of body.matchAll(HTML_URL_ATTR_RE)) sink.url('endpoint', urlShape(m[2]!, base))
-  for (const form of body.matchAll(FORM_TAG_RE)) {
-    let action = ''
-    let method = 'GET'
-    for (const attr of form[1]!.matchAll(ATTR_RE)) {
-      const name = attr[1]!.toLowerCase()
-      if (name === 'action') action = attr[3]!
-      else if (name === 'method' && attr[3]!.trim()) method = attr[3]!.trim().toUpperCase()
-    }
-    // An empty/missing `action` posts back to the document URL (HTML form submission algorithm).
-    sink.url('form_action', urlShape(action || base.href, base), method)
+/**
+ * Iterative JSON walk (no recursion, so adversarially deep JSON cannot blow the stack). Link targets per the
+ * standards: a HAL `_links` / JSON:API `links` link object's `href`, or a JSON:API string link directly under the
+ * container, is an `api_link`; other link members (`title`, `name`, `meta`, ...) are not URLs. `__typename`
+ * (GraphQL wire standard) names a type.
+ */
+function mineJson(root: unknown, base: URL, sink: EdgeSink): void {
+  interface Frame {
+    readonly value: unknown
+    /** Inside a link container. */
+    readonly inLinks: boolean
+    /** This value IS a link container (`_links` / `links`). */
+    readonly container: boolean
+    /** A string here is a link target URL. */
+    readonly linkTarget: boolean
   }
-}
-
-const looksLikePathValue = (value: string): boolean =>
-  (value.startsWith('/') && !value.startsWith('//') && value.length > 1 && !/\s/.test(value)) ||
-  /^https?:\/\//i.test(value)
-
-/** Iterative JSON walk (no recursion, so adversarially deep JSON cannot blow the stack). */
-function mineJson(root: unknown, base: URL, responsePath: string, sink: EdgeSink): void {
-  const stack: Array<{ readonly value: unknown; readonly key: string; readonly inLinks: boolean }> =
-    [{ value: root, key: '', inLinks: false }]
+  const stack: Frame[] = [{ value: root, inLinks: false, container: false, linkTarget: false }]
   while (stack.length > 0) {
-    const { value, key, inLinks } = stack.pop()!
+    const { value, inLinks, container, linkTarget } = stack.pop()!
     if (typeof value === 'string') {
-      if (looksLikePathValue(value))
-        sink.url(inLinks ? 'api_link' : 'endpoint', urlShape(value, base))
-      continue
-    }
-    if (typeof value === 'number') {
-      if (key === 'id' || key.endsWith('Id') || key.endsWith('_id'))
-        mineResourceId(key, String(value), responsePath, sink)
+      if (linkTarget) sink.url('api_link', urlShape(value, base))
       continue
     }
     if (value === null || typeof value !== 'object') continue
     if (Array.isArray(value)) {
-      for (const item of value) stack.push({ value: item, key, inLinks })
+      for (const item of value) stack.push({ value: item, inLinks, container: false, linkTarget })
       continue
     }
     for (const [childKey, child] of Object.entries(value as Record<string, unknown>)) {
@@ -200,42 +168,14 @@ function mineJson(root: unknown, base: URL, responsePath: string, sink: EdgeSink
         })
         continue
       }
-      if (
-        typeof child === 'string' &&
-        (childKey === 'id' || childKey.endsWith('Id') || childKey.endsWith('_id'))
-      ) {
-        mineResourceId(childKey, child, responsePath, sink)
-        continue
-      }
+      const childContainer = LINK_CONTAINER_KEYS.has(childKey)
       stack.push({
         value: child,
-        key: childKey,
-        inLinks: inLinks || LINK_CONTAINER_KEYS.has(childKey),
+        inLinks: inLinks || childContainer,
+        container: childContainer,
+        linkTarget: container || (inLinks && childKey === 'href'),
       })
     }
-  }
-}
-
-function mineResourceId(key: string, value: string, responsePath: string, sink: EdgeSink): void {
-  if (!value) return
-  const label = `${key}#${digest(value)}`
-  sink.add('resource_id', `${responsePath}|${label}`, {
-    origin: null,
-    pathTemplate: responsePath,
-    method: null,
-    label,
-  })
-}
-
-/**
- * Server Action ids the response reveals, each bound to the page that served it (`POST <page>#next-action:<id>` on the
- * response origin): an action posts back to its own page route, so the edge seeds a keyed coverage surface.
- */
-function mineNextActions(body: string, origin: string, responsePath: string, sink: EdgeSink): void {
-  for (const m of body.matchAll(NEXT_ACTION_RE)) {
-    const id = m[1]!.toLowerCase()
-    const pathTemplate = withOperationSuffix(responsePath, `next-action:${id}`)
-    sink.add('next_action', id, { origin, pathTemplate, method: 'POST', label: id })
   }
 }
 
@@ -246,7 +186,7 @@ function parseJsonBody(body: string, contentType: string): unknown {
   try {
     return JSON.parse(body) as unknown
   } catch {
-    return undefined // not JSON despite the hint: the HTML/text miners below still run on the raw body
+    return undefined // not JSON despite the hint: only the header wire signals apply
   }
 }
 
@@ -273,8 +213,6 @@ export function extractResponseDiscoveryEdges(exchange: ResponseExchange): Respo
 
   const contentType = headerValues(exchange.headers, 'content-type').join(';').toLowerCase()
   const json = parseJsonBody(exchange.body, contentType)
-  if (json !== undefined) mineJson(json, base, responsePath, sink)
-  else mineHtml(exchange.body, base, sink)
-  mineNextActions(exchange.body, base.origin, responsePath, sink)
+  if (json !== undefined) mineJson(json, base, sink)
   return sink.edges
 }

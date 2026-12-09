@@ -58,7 +58,6 @@ function abortedPhase0Ctx(stamps: number[]): Phase0RunCtx {
     requestTimeoutMs: 1_000,
     paramDiscovery: { endpoints: [] },
     visibleToPersonas: {},
-    siblingDerivationSuppressed: false,
     privilegedSurface: [],
     runtimeSpaRoutes: [],
     runtimeGraphqlCatalogs: [],
@@ -68,7 +67,6 @@ function abortedPhase0Ctx(stamps: number[]): Phase0RunCtx {
     paramsDiscovered: 0,
     stoppedReason: 'aborted',
     codeSlices: [],
-    siblingEndpoints: 0,
     methodHints: [],
   }
   return ctx as unknown as Phase0RunCtx

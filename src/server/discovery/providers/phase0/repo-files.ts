@@ -30,14 +30,6 @@ export const SKIP_DIRS = new Set([
   '.idea',
 ])
 
-export function lineNumberAt(text: string, index: number): number {
-  let line = 1
-  for (let i = 0; i < index && i < text.length; i += 1) {
-    if (text.charCodeAt(i) === 10) line += 1
-  }
-  return line
-}
-
 const NO_FOLLOW = (fsConstants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0
 
 /**

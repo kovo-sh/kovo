@@ -23,7 +23,7 @@ import type {
   ServiceOriginMapping,
 } from '../../graph/program-graph.ts'
 import type { ExtractedHtmlSurface } from './surface-parsers.ts'
-import type { StaticExtractedRoute, StaticServerActionHint } from './types.ts'
+import type { StaticExtractedRoute } from './types.ts'
 
 const DISCOVERY_TASK_WORKER_ENTRY =
   'src/server/discovery/providers/phase0/untrusted-task-worker-entry.ts'
@@ -84,10 +84,9 @@ export function extractProgramGraphInWorker(
   return runComputeTask<ProgramGraph>('extract_program_graph', input, opts, PROGRAM_GRAPH_ROUTE)
 }
 
-export interface StaticFrameworkRoutesWorkerResult {
+export interface StaticSdlRoutesWorkerResult {
   routes: StaticExtractedRoute[]
   frameworks: string[]
-  serverActions: StaticServerActionHint[]
 }
 
 /**
@@ -123,17 +122,17 @@ export function mapServicesToOriginsInWorker(
 }
 
 /**
- * Run `extractStaticFrameworkRoutes` off the host event loop on the host-compute lane with a
+ * Run `extractStaticSdlRoutes` (GraphQL SDL operation routes) off the host event loop on the host-compute lane with a
  * hard wall-clock deadline (`R4-H-16`).
  */
-export function extractStaticFrameworkRoutesInWorker(
+export function extractStaticSdlRoutesInWorker(
   input: {
     reposDir: string
     staticSnapshot?: StaticWorkspaceSnapshot
   },
   opts: UntrustedTaskOptions = {},
-): Promise<StaticFrameworkRoutesWorkerResult> {
-  return runComputeTask<StaticFrameworkRoutesWorkerResult>(
+): Promise<StaticSdlRoutesWorkerResult> {
+  return runComputeTask<StaticSdlRoutesWorkerResult>(
     'extract_static_framework_routes',
     input,
     opts,
@@ -146,5 +145,5 @@ export function extractStaticFrameworkRoutesInWorker(
 const POST_GRAPH_WORKER_ENTRYPOINTS = Object.freeze({
   synthesize_invariants: synthesizeInvariantsInWorker,
   map_services_to_origins: mapServicesToOriginsInWorker,
-  extract_static_framework_routes: extractStaticFrameworkRoutesInWorker,
+  extract_static_framework_routes: extractStaticSdlRoutesInWorker,
 })

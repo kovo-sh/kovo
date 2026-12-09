@@ -19,8 +19,6 @@ import {
 import {
   astRouteClusterSignature,
   extractRepoProgramGraph,
-  extractStaticFrameworkRoutes,
-  mergeStaticRouteExtractions,
   rankAndClusterAstRoutes,
   runPhase0Recon,
   type StaticExtractedRoute,
@@ -28,7 +26,7 @@ import {
 import { detLeadEvidenceFactFields } from '../src/server/graph-leads.ts'
 import { cloneGithubRepos, readRepoCommitDiffs } from '../src/server/remediation/github-connector.ts'
 import { detLeadsFromParentFacts } from '../src/server/runtime/agent/agent-session.ts'
-import { makeLabGrant, makeStore, setupApprovedRun, startHttpFixture, withEnv } from './v4-tier-helpers.ts'
+import { makeLabGrant, makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -589,19 +587,6 @@ describe('program graph -> Phase-0 discovery wiring (formerly v6-graphwire)', ()
       assert.ok(astPaths.includes('GET /api/v2/invoices/:id'), `full mounted prefix resolved (${astPaths.join(', ')})`)
       assert.ok(astPaths.includes('DELETE /api/v2/invoices/:id'))
 
-      const regex = extractStaticFrameworkRoutes(reposDir)
-      const merged = mergeStaticRouteExtractions({
-        astRoutes: extracted.routes,
-        regexRoutes: regex.routes,
-        defaultOrigin: origin,
-      })
-      assert.ok(merged.duplicates >= 1, 'the unmounted /health route is deduped across AST and regex')
-      assert.equal(
-        merged.routes.filter(route => route.method === 'GET' && route.pathTemplate === '/health').length,
-        1,
-        'dedupe key is (origin, METHOD, pathTemplate)',
-      )
-
       const { result, endpoints } = await runStaticRecon({ t, reposDir, origin, openapi: OPENAPI_SPEC })
       const invoices = endpoints.filter(endpoint => endpoint.pathTemplate === '/api/v2/invoices/:id')
       assert.equal(invoices.filter(endpoint => endpoint.method === 'GET').length, 1, 'GET declared + AST is stored once')
@@ -609,11 +594,11 @@ describe('program graph -> Phase-0 discovery wiring (formerly v6-graphwire)', ()
       assert.ok(endpoints.some(endpoint => endpoint.method === 'GET' && endpoint.pathTemplate === '/api/v2/reports'))
 
       const summary = result.repoStaticExtraction
-      assert.ok(summary, 'recon result reports the AST/regex split')
+      assert.ok(summary, 'recon result reports the AST/SDL split')
       assert.ok(summary.astRoutes >= 3)
       assert.equal(
         summary.mergedRoutes,
-        summary.astRoutes + summary.regexFallbackRoutes - summary.duplicateRoutes,
+        summary.astRoutes + summary.sdlRoutes - summary.duplicateRoutes,
         'merged route accounting is consistent',
       )
       assert.ok(result.frameworksDetected.includes('express'))
@@ -911,68 +896,6 @@ describe('program graph -> Phase-0 discovery wiring (formerly v6-graphwire)', ()
       assert.ok(result.probePlan.probeSubset <= result.probePlan.totalRoutes)
       assert.ok(result.probePlan.sample.length > 0)
       assert.equal(endpoints.length, result.probePlan.totalRoutes, 'all AST routes remain stored')
-    })
-  })
-
-  describe('v6 graphwire: sibling derivation suppression', () => {
-    test('declared/AST surface disables speculative collection->item derivation', async (t) => {
-      const fx = await startHttpFixture(t, (req, _body, res) => {
-        const url = req.url ?? '/'
-        if ((req.method ?? 'GET').toUpperCase() === 'OPTIONS') {
-          res.statusCode = 204
-          res.setHeader('Allow', 'GET, PATCH, DELETE, OPTIONS')
-          res.end()
-          return
-        }
-        if (url === '/') {
-          res.setHeader('Content-Type', 'text/html')
-          res.end('<html><body><a href="/api/things">things</a></body></html>')
-          return
-        }
-        if (url === '/api/things') {
-          res.setHeader('Content-Type', 'application/json')
-          res.end(JSON.stringify({ items: [{ id: 'k-1', label: 'first' }] }))
-          return
-        }
-        res.statusCode = 404
-        res.end('{"error":"not found"}')
-      })
-      const reposDir = makeRepoDir(t, 'graphwire-siblings-')
-      writeTree(reposDir, {
-        'acme/app/src/app.ts': [
-          'const app = express()',
-          "app.get('/api/things', listThings)",
-        ].join('\n'),
-      })
-
-      const { storage } = makeStore(t, 'kovo-v6-graphwire-sib-')
-      const setup = await setupApprovedRun(storage, { seeds: [fx.origin], budgetRequests: 900 })
-      const grant: Grant = makeLabGrant(fx.origin, { tier: 1 })
-      const result = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1', KOVO_RECON_SIBLINGS: '1' }, () => runPhase0Recon({
-        storage,
-        runId: setup.runId,
-        scopeRevision: setup.run.scopeRevision,
-        tier: 1,
-        origins: [fx.origin],
-        budgetRequests: 900,
-        reposDir,
-        broker: new RequestBroker({ rejectUnauthorized: false }),
-        grant,
-        signal: AbortSignal.timeout(20_000),
-      }))
-
-      assert.equal(result.siblingDerivationSuppressed, 'declared_surface')
-      const endpoints = storage.listEndpoints(setup.runId, { origin: fx.origin })
-      assert.equal(
-        endpoints.filter(endpoint => endpoint.pathTemplate === '/api/things/:id').length,
-        0,
-        'no speculative item routes are added beside the AST-declared surface',
-      )
-      assert.equal(
-        fx.requests.filter(request => (request.method ?? 'GET').toUpperCase() === 'OPTIONS').length,
-        0,
-        'suppression also skips sibling OPTIONS probes',
-      )
     })
   })
 

@@ -1,6 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { join } from 'node:path'
-import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
 import type { EndpointRow, Store } from '../../store.ts'
 import type { Phase0SurfaceClassifier } from './index.ts'
 import { mapOriginsWithConcurrency } from './phase0-concurrency.ts'
@@ -10,9 +9,8 @@ import { classifyEdgeProtectionWallResponse } from './phase0/edge-wall.ts'
 import { bindPhase0Host } from './phase0/host.ts'
 import {
   CSRF_PARAM_RE, hasUnexpandedJsTemplateArtifact, normalizeDiscoveryTemplate, OBJECT_ID_PARAM_RE,
-  type JsRequestParam, type JsRequestSpec, type RouteMapParamBinding, type TrpcProcedure,
 } from './phase0/js-harvest.ts'
-import { extractJsonFieldNames, extractJsonLinkTargets, extractJsonRecordIds, harvestAllowMethods } from './phase0/json-harvest.ts'
+import { extractJsonFieldNames, extractJsonLinkTargets, extractJsonRecordIds } from './phase0/json-harvest.ts'
 import { computeAdaptivePhase0PerOriginCap } from './phase0/origin-runtime.ts'
 import { isUsefulParamForLocation, scoreParamDiscoveryConfidence } from './phase0/param-discovery.ts'
 import {
@@ -25,17 +23,16 @@ import { buildRepoProgramGraphExtraction } from './phase0/repo-graph.ts'
 import {
   attachCodeSlicesToPhase0Hypotheses, emptyCodeSliceSummary, type AstRouteCluster, type RankedAstProbePlan,
 } from './phase0/route-ranking.ts'
-import { indexPageTokens } from './phase0/static-routes.ts'
 import {
-  ENDPOINT_PAGE_SIZE, listEndpointsPaged, type PagedReadMetric, type ParsedOpenApiOperation, type RouteMapEntry,
-  type RouteMapParamHints, type RouteMapParseOptions, type TolerantOpenApiOperation,
+  ENDPOINT_PAGE_SIZE, listEndpointsPaged, type PagedReadMetric, type ParsedOpenApiOperation,
+  type TolerantOpenApiOperation,
 } from './phase0/surface-catalog.ts'
 import {
   extractHtmlLinksAndScripts, parseJsonOrYaml, parseYamlLikeDocument, sanitizeSameOriginPath,
 } from './phase0/surface-parsers.ts'
 import type {
   DeclaredSurfaceSummary, EdgeProtectedOriginRecord, EdgeProtectionVendor, Phase0ReconParams, Phase0ReconResult,
-  Phase0TruncationRecord, StaticExtractedRoute, StaticServerActionHint,
+  Phase0TruncationRecord, StaticExtractedRoute,
 } from './phase0/types.ts'
 import { phase0OriginQueues, phase0OriginSafeGet, phase0OriginSeedRoot } from './phase0/stages/origin-fetch.ts'
 import { phase0OriginJsChunks, phase0OriginJsonDocsAndTemplates } from './phase0/stages/origin-js.ts'
@@ -61,11 +58,9 @@ import { phase0ExtractStaticGraph, phase0IngestDeclaredSurface } from './phase0/
 
 export { ingestDeclaredApiSurfaceAsync } from './phase0/declared-surface.ts'
 export {
-  extractAssetReferences, extractJsModuleImports, harvestJsRouteTable, hasPrototypePollutionSegment,
-  hasUnexpandedJsTemplateArtifact, normalizeDiscoveryTemplate, type JsRequestParam, type JsRequestSpec,
-  type RouteMapParamBinding, type TrpcProcedure,
+  extractAssetReferences, extractJsModuleImports, hasPrototypePollutionSegment, hasUnexpandedJsTemplateArtifact,
+  normalizeDiscoveryTemplate,
 } from './phase0/js-harvest.ts'
-export { extractXmlHintTags, harvestConfigParamBindings, harvestJsRequestParams, harvestTrpcProcedures } from './phase0/js-params.ts'
 export {
   extractJsonFieldNames, extractJsonLinkTargets, extractJsonRecordIds, harvestAllowMethods,
   harvestValidationFieldHints,
@@ -73,8 +68,8 @@ export {
 export { countTolerantOpenApiOperations, harvestTolerantOpenApiOperations, parseOpenApiDoc } from './phase0/openapi-doc.ts'
 export { computeAdaptivePhase0PerOriginCap, resolveSpaCrawlMaxPages, type AdaptivePhase0CapInput } from './phase0/origin-runtime.ts'
 export {
-  deriveResponseFieldParams, isUsefulParamForLocation, isUsefulParamName, orderDiscoveredParams,
-  paramCandidatesFromRedirect, routeParamVocabulary, summarizeParamDiscovery,
+  isUsefulParamForLocation, isUsefulParamName, orderDiscoveredParams, paramCandidatesFromRedirect,
+  summarizeParamDiscovery,
 } from './phase0/param-discovery.ts'
 export {
   bodyStructuralSignature, compareDiscoveredParams, isSoftNotFound, paramProvenanceOfSource,
@@ -85,24 +80,21 @@ export { mergeStaticRouteExtractions, type RepoProgramGraphExtraction } from './
 export { readRepoManifests } from './phase0/repo-files.ts'
 export { extractRepoProgramGraphInWorker } from './phase0/repo-graph.ts'
 export { rankAndClusterAstRoutes } from './phase0/route-clusters.ts'
-export { harvestRouteMapDocument, harvestRouteMapParamHints, parseRouteMapDoc } from './phase0/route-map.ts'
 export {
   attachCodeSlicesToPhase0Hypotheses, emptyCodeSliceSummary, sliceRouteOnDemand, type AstRouteCluster,
   type CodeSliceHypothesis, type Phase0CodeSliceSummary, type RankedAstProbePlan,
 } from './phase0/route-ranking.ts'
-export {
-  buildRuntimeGraphqlCatalogFromSchema, extractRuntimeSpaRoutesFromJs,
-} from './phase0/runtime-catalogs.ts'
-export { extractStaticFrameworkRoutes } from './phase0/static-routes.ts'
+export { buildRuntimeGraphqlCatalogFromSchema } from './phase0/runtime-catalogs.ts'
+export { extractStaticSdlRoutes } from './phase0/static-routes.ts'
 export {
   ENDPOINT_PAGE_SIZE, listEndpointsPaged, type EndpointListFilter, type PagedReadMetric, type ParsedOpenApiOperation,
-  type RouteMapEntry, type RouteMapParamHints, type RouteMapParseOptions, type TolerantOpenApiOperation,
+  type TolerantOpenApiOperation,
 } from './phase0/surface-catalog.ts'
 export { extractHtmlLinksAndScripts, parseJsonOrYaml, parseYamlLikeDocument } from './phase0/surface-parsers.ts'
 export type {
   DeclaredSurfaceSummary, EdgeProtectedOriginRecord,
   EdgeProtectionVendor, Phase0ReconParams, Phase0ReconResult, Phase0TruncationRecord, RepoStaticExtractionSummary,
-  StaticExtractedRoute, StaticServerActionHint,
+  StaticExtractedRoute,
 } from './phase0/types.ts'
 
 /**
@@ -114,25 +106,13 @@ export type {
 // kovo-cap: physical:PHASE0_DISCOVERY_PARSE_CEILING
 const PHASE0_DISCOVERY_PARSE_CEILINGS = Object.freeze({
   ranked_repo_routes: 24,
-  js_request_params: 40,
   json_link_walk_items: 80,
   allow_methods: 6,
   validation_walk_items: 12,
   validation_field_hints: 8,
   query_param_names: 12,
-  route_map_entry_params: 20,
-  route_map_walk_items: 100,
-  route_map_hint_walk_items: 80,
-  route_map_param_hints: 60,
-  route_map_hint_param_list: 40,
-  route_map_doc_entries: 120,
-  route_map_ranked_hints: 4,
   open_api_scopes: 4,
   open_api_roles: 4,
-  spa_js_request_specs: 24,
-  spa_js_route_table: 24,
-  spa_attached_calls: 6,
-  spa_route_actions: 8,
   graphql_schema_fields: 64,
   graphql_schema_field_args: 16,
   open_api_tags: 8,
@@ -144,12 +124,9 @@ const PHASE0_DISCOVERY_PARSE_CEILINGS = Object.freeze({
   static_extraction_warnings: 8,
   recorded_params: 64,
   root_html_links: 160,
-  spec_route_map_entries: 120,
-  seed_route_map_entries: 120,
   next_server_actions: 10,
   unique_json_docs: 16,
   json_doc_list_items: 64,
-  json_doc_route_map_entries: 120,
   template_protected_paths: 24,
   template_api_paths: 24,
   candidate_json_links: 8,
@@ -161,7 +138,6 @@ const PHASE0_DISCOVERY_PARSE_CEILINGS = Object.freeze({
   attached_field_names: 4,
   nav_collection_ids: 2,
   template_probe_ids: 2,
-  xml_candidates: 3,
   graphql_root_args: 24,
   stateful_html_links: 60,
   async_consumers: 4,
@@ -193,10 +169,6 @@ const PHASE0_DISCOVERY_PARSE_CEILINGS = Object.freeze({
   discovered_templates: 96,
   js_queue: 128,
   js_chunks_fetch: 96,
-  js_routes_per_chunk: 400,
-  js_req_params_per_chunk: 120,
-  js_route_table_per_chunk: 120,
-  trpc_procs_per_chunk: 120,
 })
 type Phase0ParseCeilingId = keyof typeof PHASE0_DISCOVERY_PARSE_CEILINGS
 type Phase0TruncationSink = (category: string, cap: number, observed: number) => void
@@ -225,25 +197,13 @@ function phase0ParseCeiling(id: Phase0ParseCeilingId): <T>(xs: readonly T[]) => 
  * here so the per-file ledgers keep counting every site; the modules reach them via `PHASE0_HOST`.
  */
 const capRankedRepoRoutes = phase0ParseCeiling('ranked_repo_routes')
-const capJsRequestParams = phase0ParseCeiling('js_request_params')
 const capJsonLinkWalkItems = phase0ParseCeiling('json_link_walk_items')
 const capAllowMethods = phase0ParseCeiling('allow_methods')
 const capValidationWalkItems = phase0ParseCeiling('validation_walk_items')
 const capValidationFieldHints = phase0ParseCeiling('validation_field_hints')
 const capQueryParamNames = phase0ParseCeiling('query_param_names')
-const capRouteMapEntryParams = phase0ParseCeiling('route_map_entry_params')
-const capRouteMapWalkItems = phase0ParseCeiling('route_map_walk_items')
-const capRouteMapHintWalkItems = phase0ParseCeiling('route_map_hint_walk_items')
-const capRouteMapParamHints = phase0ParseCeiling('route_map_param_hints')
-const capRouteMapHintParamList = phase0ParseCeiling('route_map_hint_param_list')
-const capRouteMapDocEntries = phase0ParseCeiling('route_map_doc_entries')
-const capRouteMapRankedHints = phase0ParseCeiling('route_map_ranked_hints')
 const capOpenApiScopes = phase0ParseCeiling('open_api_scopes')
 const capOpenApiRoles = phase0ParseCeiling('open_api_roles')
-const capSpaJsRequestSpecs = phase0ParseCeiling('spa_js_request_specs')
-const capSpaJsRouteTable = phase0ParseCeiling('spa_js_route_table')
-const capSpaAttachedCalls = phase0ParseCeiling('spa_attached_calls')
-const capSpaRouteActions = phase0ParseCeiling('spa_route_actions')
 const capGraphqlSchemaFields = phase0ParseCeiling('graphql_schema_fields')
 const capGraphqlSchemaFieldArgs = phase0ParseCeiling('graphql_schema_field_args')
 const capOpenApiTags = phase0ParseCeiling('open_api_tags')
@@ -259,13 +219,10 @@ const capProbePlanSample = phase0ParseCeiling('probe_plan_sample')
 const capStaticExtractionWarnings = phase0ParseCeiling('static_extraction_warnings')
 const capRecordedParams = phase0ParseCeiling('recorded_params')
 const capRootHtmlLinks = phase0ParseCeiling('root_html_links')
-const capSpecRouteMapEntries = phase0ParseCeiling('spec_route_map_entries')
-const capSeedRouteMapEntries = phase0ParseCeiling('seed_route_map_entries')
 const capNextServerActions = phase0ParseCeiling('next_server_actions')
 const capNextActionId = (s: string): string => s.slice(0, 40)
 const capUniqueJsonDocs = phase0ParseCeiling('unique_json_docs')
 const capJsonDocListItems = phase0ParseCeiling('json_doc_list_items')
-const capJsonDocRouteMapEntries = phase0ParseCeiling('json_doc_route_map_entries')
 const capTemplateProtectedPaths = phase0ParseCeiling('template_protected_paths')
 const capTemplateApiPaths = phase0ParseCeiling('template_api_paths')
 const capCandidateJsonLinks = phase0ParseCeiling('candidate_json_links')
@@ -277,7 +234,6 @@ const capFieldAttachTargets = phase0ParseCeiling('field_attach_targets')
 const capAttachedFieldNames = phase0ParseCeiling('attached_field_names')
 const capNavCollectionIds = phase0ParseCeiling('nav_collection_ids')
 const capTemplateProbeIds = phase0ParseCeiling('template_probe_ids')
-const capXmlCandidates = phase0ParseCeiling('xml_candidates')
 const capGraphqlRootArgs = phase0ParseCeiling('graphql_root_args')
 const capStatefulHtmlLinks = phase0ParseCeiling('stateful_html_links')
 const capAsyncConsumers = phase0ParseCeiling('async_consumers')
@@ -295,19 +251,13 @@ const capStaticDynamicPaths = phase0ParseCeiling('static_dynamic_paths')
 const capStaticDynamicParams = phase0ParseCeiling('static_dynamic_params')
 const capStageEventFrameworks = phase0ParseCeiling('stage_event_frameworks')
 const GLOBAL_AUTH_GUARD_RE = /\b(?:auth|session|jwt|guard|login|authorize)/i
-const XML_HINT_NOISE_TAG_RE = /^(?:error|errors|html|body|head|request|response|root|result|results|message|status|code|detail|details)$/i
-const trpcClientCallRe = (): RegExp => /\btrpc[ \t]{0,8}\.[ \t]{0,8}([A-Za-z_$][\w$]{0,63})[ \t]{0,8}\.[ \t]{0,8}([A-Za-z_$][\w$]{0,63})[ \t]{0,8}\.[ \t]{0,8}(?:useQuery|useMutation|useInfiniteQuery|query|mutation|fetch|mutate)\b/g
 const RESPONSE_ONLY_FIELD_RE = /^(?:html|output|error|errors|message|messages|ok|success|detail|error_description|authenticated)$/i
 const tolerantOpenApiParamRe = (): RegExp => /"name"\s*:\s*"([A-Za-z0-9_.\-\[\]]{1,64})"[\s\S]{0,240}?"in"\s*:\s*"(query|path|header|formData|form|body|cookie)"/g
-const JSON_CONFIG_DOC_PATH_RE = /(?:^|\/)(?:config|routes|route-map|manifest|endpoints|links|nav|menu|bootstrap)(?:\.|$)/i
 const NON_TEXT_INPUT_TYPE_RE = /^(?:hidden|submit|button|reset|checkbox|radio|file|image)$/i
 const INTERESTING_FIELD_NAME_RE = /(url|uri|link|callback|redirect|endpoint|token|role|plan|price|amount|name|query|filter|template)/i
 const JSON_COLLECTION_BODY_RE = /"(?:items|data|results|rows|records|list|values)"\s*:\s*\[/
-const XMLISH_PATH_RE = /(?:xml|soap|wsdl|saml|rss|atom|svg|import|upload|feed|sitemap)/i
 const ASYNC_JOB_PATH_RE = /\/(?:status|poll|result|progress|export|job|task)(?:\/|$)/i
-const configBindingUsageRe = (escaped: string): RegExp => new RegExp(`\\[[ \\t]{0,16}${escaped}[ \\t]{0,16}\\][ \\t]{0,16}=`)
 const listParamSummaryEndpoints = (storage: Store, runId: string): EndpointRow[] => listEndpointsPaged(storage, runId)
-const siblingDerivationRequestedByEnv = (): boolean => /^(?:1|true|on|yes)$/i.test((process.env.KOVO_RECON_SIBLINGS ?? '').trim())
 const PARAM_DISCOVERY_ACTIVE_CAP = PHASE0_DISCOVERY_PARSE_CEILINGS.param_discovery_active_probes
 /** Removes a dead inferred parameter (the sensitivity differential showed the target never reads it). */
 const deleteDeadInferredParam = (
@@ -318,25 +268,6 @@ const deleteDeadInferredParam = (
 }
 const PHASE0_SURFACE_CLASSIFIER: Phase0SurfaceClassifier = { riskOf: (m, p) => scoreEndpointRisk(m, p), isCsrf: n => CSRF_PARAM_RE.test(n), isObjectId: n => OBJECT_ID_PARAM_RE.test(n), isUseful: (n, l) => isUsefulParamForLocation(n, l) }
 const STATIC_ASSET_RE = /\.(?:css|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|eot|mp4|webm|mp3|zip|tar|gz|pdf)(?:\?|$)/i
-// SQL/query fragments that surface as quoted literals in source (for example DB helpers named like
-// HTTP verbs). They are never route paths, so structural route extraction must reject them.
-const SQL_ROUTE_FRAGMENT_RE = /\b(?:select|insert|update|delete|from|where|join|having|union|values|into|pragma|drop|alter|truncate|limit|offset|order\s+by|group\s+by|create\s+(?:table|index|view))\b/i
-
-/**
- * True when a quoted source literal can plausibly be an HTTP route path. Rejects SQL/query fragments,
- * prose, and other non-path literals while keeping framework token shapes (`:id`, `{id}`, `[id]`).
- */
-export function isPathLikeRouteLiteral(raw: string): boolean {
-  const literal = raw.trim()
-  if (!literal || literal.length > 300) return false
-  if (/\s/.test(literal)) return false
-  if (/[<>\\"'`]/.test(literal)) return false
-  if (/[?#=;,()]/.test(literal)) return false
-  if (literal.startsWith('//')) return false
-  if (!/^\/?[A-Za-z0-9._~:/@{}\[\]-]+$/.test(literal)) return false
-  if (SQL_ROUTE_FRAGMENT_RE.test(literal)) return false
-  return true
-}
 function sanitizePathCandidate(raw: string, baseOrigin: string): string | null {
   if (hasUnexpandedJsTemplateArtifact(raw)) return null
   const clean = sanitizeSameOriginPath(raw, baseOrigin)
@@ -351,13 +282,13 @@ export function isPrivilegedPathTemplate(pathTemplate: string): boolean {
   return /(?:^|\/)(?:admin|administrator|internal|debug|audit|staff|manage|management|console|superuser|settings|billing|roles?|permissions?|security|orgs?|tenants?)(?:\/|$)/i.test(pathTemplate)
 }
 
+/**
+ * Structural endpoint priority (no path wordlists): state-mutating methods rank above reads, then path parameters,
+ * code-attested sinks and declared unauthenticated access. Ordering only; never gates coverage.
+ */
 export function scoreEndpointRisk(method: string, pathTemplate: string, sinkKinds: readonly string[] = [], authReq?: string | null): number {
-  const lower = pathTemplate.toLowerCase(), mutating = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method.toUpperCase())
+  const mutating = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method.toUpperCase())
   let score = mutating ? 60 : 45 // state-mutating methods +15 over the plain read baseline
-  if (/(?:admin|internal|debug|billing|invoice|payment|webhook|secret|export|upload|token|auth|oauth|graphql|transfer|refund|role|permission|config|user|org|tenant|order)/.test(lower)) score += 30
-  else if (/(?:^|[^a-z])(?:search\w*|streams?|events?|automations?|deploy\w*|promot\w*|builds?|pipelines?|runners?|repos?|repositor\w*|sync\w*|previews?|disputes?|exports?|invit\w*|scim|jobs?|workflows?|integrations?|keys?|members?|sessions?)(?=$|[^a-z])/.test(lower)) score += 20
-  // Static assets / liveness probes rank below every API route (never skipped, only de-prioritized).
-  else if (!mutating && /(?:^|\/)(?:healthz?|health[_-]?check|readyz?|livez?|ping|favicon[^/]*|robots\.txt|static|assets|_next)(?:\/|$)|\.(?:css|js|map|png|jpe?g|gif|svg|ico|woff2?|ttf)$/.test(lower)) score -= 15
   if (/:[a-zA-Z0-9_]+|\{[a-zA-Z0-9_]+\}/.test(pathTemplate)) score += 8
   if (sinkKinds.length > 0) score += Math.min(20, sinkKinds.length * 7)
   if (authReq === 'none') score += 5
@@ -384,69 +315,6 @@ function detectSinksAndGuards(code: string): {
   }
 }
 
-/**
- * Index Next.js App Router pages ONCE in O(pageBytes) so "use server" functions can link to their
- * importing page route in O(1) average lookup without O(actions * pageBytes) `.includes()` scans (R4-H-16).
- */
-function buildServerActionPageRouteInferer(
-  sourceEntries: ReadonlyArray<{ rel: string; code: string }>,
-): (actionRel: string, actionName: string) => string | undefined {
-  interface IndexedNextAppPage {
-    readonly rel: string
-    readonly pageRoute: string
-    readonly repoRoot: string
-    readonly tokens: Set<string>
-  }
-  const nextAppPages: IndexedNextAppPage[] = []
-  const pagesByToken = new Map<string, number[]>()
-  for (const entry of sourceEntries) {
-    const pageMatch = /(?:^|\/)(?:src\/)?app((?:\/[^?#]*)?)\/page\.(?:ts|tsx|js|jsx|mjs)$/i.exec(entry.rel)
-    if (!pageMatch) continue
-    const rawPageRoute = (pageMatch[1] || '/').replace(/\/\([^)]+\)/g, '') || '/'
-    const tokens = indexPageTokens(entry.code)
-    const pageIdx = nextAppPages.length
-    nextAppPages.push({
-      rel: entry.rel,
-      pageRoute: normalizeRouteTemplate(rawPageRoute),
-      repoRoot: entry.rel.split('/')[0] ?? '',
-      tokens,
-    })
-    for (const tok of tokens) {
-      const list = pagesByToken.get(tok)
-      if (list) list.push(pageIdx)
-      else pagesByToken.set(tok, [pageIdx])
-    }
-  }
-  const inferServerActionPageRoute = (actionRel: string, actionName: string): string | undefined => {
-    const fileStem = (actionRel.split('/').pop() ?? '').replace(/\.(?:ts|tsx|js|jsx|mjs|cjs)$/i, '')
-    const repoPrefix = actionRel.split('/', 2).join('/')
-    const actionRepoRoot = actionRel.split('/')[0] ?? ''
-    const actionPages = pagesByToken.get(actionName)
-    if (actionPages && actionPages.length > 0) {
-      const stemPages = fileStem ? pagesByToken.get(fileStem) : undefined
-      if (!fileStem || (stemPages && stemPages.length > 0)) {
-        const candidates = stemPages && stemPages.length < actionPages.length ? stemPages : actionPages
-        const checkAction = candidates === stemPages
-        for (const idx of candidates) {
-          const p = nextAppPages[idx]!
-          if (
-            (p.rel.startsWith(`${repoPrefix}/`) || actionRepoRoot === p.repoRoot)
-            && (checkAction ? p.tokens.has(actionName) : (!fileStem || p.tokens.has(fileStem)))
-          ) {
-            return p.pageRoute
-          }
-        }
-      }
-    }
-    const appDirMatch = /(?:^|\/)(?:src\/)?app((?:\/[^?#]*)?)\/[^/]+\.(?:ts|tsx|js|jsx|mjs)$/i.exec(actionRel)
-    if (appDirMatch) {
-      const rawRoute = (appDirMatch[1] || '/').replace(/\/\([^)]+\)/g, '') || '/'
-      return normalizeRouteTemplate(rawRoute)
-    }
-    return undefined
-  }
-  return inferServerActionPageRoute
-}
 
 /** Guard-chain classifiers mirroring the Program Graph's middleware taxonomy. */
 const ADMIN_CHAIN_RE = /\b(?:admin\w*|isAdmin|requireAdmin\w*|superuser\w*|staff\w*|role\w*|rbac|permission\w*|privilege\w*|policy\w*|hasRole|hasAuthority)/i
@@ -486,8 +354,6 @@ export function extractRepoProgramGraph(
   return buildRepoProgramGraphExtraction(input)
 }
 
-const JS_RESERVED_BODY_KEYS = /^(?:query|variables|operationName|method|headers|body|mode|credentials|cache|redirect|referrer|integrity|keepalive|signal|url|data|params)$/i
-
 const JSON_LINK_KEYS = /^(?:href|url|uri|link|links|self|next|prev|first|last|path|endpoint|action|resource|target|location|canonical|_links|@id)$/i
 
 /** Parameter-name confidence (0-100) by discovery source; see `scoreParamDiscoveryConfidence`. */
@@ -497,18 +363,6 @@ export function paramDiscoveryConfidence(source: string): number {
 
 /** JS/UI noise literals that look like names but can never be request parameters. */
 const PARAM_NOISE_RE = /^(?:undefined|null|true|false|nan|this|self|window|document|console|function|return|then|catch|finally|length|prototype|constructor|tostring|valueof|hasownproperty|appendchild|addeventlistener|preventdefault|stoppropagation|innerhtml|textcontent|classname|queryselector|queryselectorall|getelementbyid|setattribute|getattribute|removeattribute|classlist|dataset|style|children|props|component|render|mount|unmount|jsx|css)$/i
-
-const SEARCH_ROUTE_HINT = /(?:^|[/_.-])(?:search|searches|lookup|find|filter|query|queries|browse|catalog)(?:$|[/_.-])/i
-const FILE_ROUTE_HINT = /(?:^|[/_.-])(?:download|downloads|file|files|asset|assets|view|serve|log|logs|journal|journals|billing[-_]?docs?|document|documents|attachment|attachments|backup|backups|archive|archives)(?:$|[/_.-])/i
-const URL_ROUTE_HINT = /(?:^|[/_.-])(?:avatar|avatars|image|images|photo|photos|logo|logos|media|thumbnail|webhook|webhooks|hook|hooks|callback|callbacks|integration|integrations|connector|connectors|proxy|proxies|fetch|remote|link|links|manifest|manifests)(?:$|[/_.-])/i
-const REDIRECT_ROUTE_HINT = /(?:^|[/_.-])(?:redirect|return|callback|continue|resume|sso|oauth|authorize|checkout|download|export|next)(?:$|[/_.-])/i
-const SPA_ROLE_GUARD_PATTERNS: readonly RegExp[] = [
-  /\b(?:requiredRoles?|allowedRoles?|roles?)\s*[:=]\s*\[\s*([^\]]{1,120})\]/g,
-  /\b(?:requiredRole|minRole|roleGuard|allowRole)\s*[:=(]\s*["'`]([A-Za-z0-9_:-]{2,32})["'`]/g,
-  /\b(?:hasRole|requireRole|checkRole|isRole)\s*\(\s*["'`]([A-Za-z0-9_:-]{2,32})["'`]/g,
-  /\b(?:requiresAdmin|requireAdmin|adminOnly|isAdmin|isOwner|isStaff)\b/g,
-]
-const GQL_PRIVILEGED_FIELD_RE = /(?:admin|internal|role|grant|revoke|impersonat|secret|key|config|billing|export|audit|delete|mutat|transfer|approve)/i
 
 /** Cap for malformed/truncated references only; the lossless JSON/YAML path stays uncapped. */
 export const DEFAULT_TOLERANT_OP_CAP: number = PHASE0_DISCOVERY_PARSE_CEILINGS.tolerant_openapi_operations
@@ -602,10 +456,6 @@ function phase0OriginDiscoveryCaps(_run: Phase0RunCtx, oc: Phase0OriginCtx): voi
   oc.MAX_DISCOVERED_TEMPLATES = PHASE0_DISCOVERY_PARSE_CEILINGS.discovered_templates
   oc.MAX_JS_QUEUE = PHASE0_DISCOVERY_PARSE_CEILINGS.js_queue
   oc.MAX_JS_CHUNKS_FETCH = PHASE0_DISCOVERY_PARSE_CEILINGS.js_chunks_fetch
-  oc.MAX_JS_ROUTES_PER_CHUNK = PHASE0_DISCOVERY_PARSE_CEILINGS.js_routes_per_chunk
-  oc.MAX_JS_REQ_PARAMS_PER_CHUNK = PHASE0_DISCOVERY_PARSE_CEILINGS.js_req_params_per_chunk
-  oc.MAX_JS_ROUTE_TABLE_PER_CHUNK = PHASE0_DISCOVERY_PARSE_CEILINGS.js_route_table_per_chunk
-  oc.MAX_TRPC_PROCS_PER_CHUNK = PHASE0_DISCOVERY_PARSE_CEILINGS.trpc_procs_per_chunk
 }
 
 /**
@@ -614,33 +464,25 @@ function phase0OriginDiscoveryCaps(_run: Phase0RunCtx, oc: Phase0OriginCtx): voi
  * keeps the stage modules free of a runtime import cycle back to the facade.
  */
 const PHASE0_HOST = Object.freeze({
-  astRouteClusterSignature, deleteDeadInferredParam, runWithPhase0TruncationSink,
-  ADMIN_CHAIN_RE, ASYNC_JOB_PATH_RE, buildServerActionPageRouteInferer, capAllowMethods, capAsyncConsumers,
-  capAttachedFieldNames, capAwsWafActionHeader, capCandidateFormInputs, capCandidateJsonLinks, capCandidateTargets,
-  capCfRayHeader, capEdgeAuthHeader, capFieldAttachTargets,
-  capGraphqlRootArgs, capGraphqlSchemaFieldArgs, capGraphqlSchemaFields, capJsonDocListItems,
-  capJsonDocRouteMapEntries, capJsonLinkWalkItems, capJsRequestParams, capLifecycleSubs, capMergedGraphqlArgs,
-  capMergedSpaActions, capMergedSpaRoles, capNavCollectionIds, capNavQueue, capNavSeedPaths, capNextActionId,
-  capNextServerActions, capOpenApiDeclaredParams, capOpenApiRoles, capOpenApiScopes, capOpenApiTags,
-  capParamProbeNames, capPrivilegedSurfaceEvent, capProbePlanSample, capQueryParamNames, capRankedRepoRoutes,
-  capRecordedParams, capResultDynamicParams, capResultDynamicPaths, capRootHtmlLinks, capRouteMapDocEntries,
-  capRouteMapEntryParams, capRouteMapHintParamList, capRouteMapHintWalkItems, capRouteMapParamHints,
-  capRouteMapRankedHints, capRouteMapWalkItems, capRuntimeGraphqlFields, capRuntimeOpenApiOps, capRuntimeSpaRoutes,
-  capSeedRouteMapEntries, capSpaAttachedCalls, capSpaJsRequestSpecs, capSpaJsRouteTable, capSpaRouteActions,
-  capSpecRouteMapEntries, capStatefulHtmlLinks, capStaticDynamicParams, capStaticDynamicPaths,
-  capStaticExtractionWarnings, capStorageConsumers, capTemplateApiPaths, capTemplateProbeIds,
-  capTemplateProtectedPaths, capUniqueJsonDocs, capValidationFieldHints, capValidationWalkItems, capVercelIdHeader,
-  capWebhookConsumers, capXmlCandidates, classifyEdgeProtectionWallResponse, configBindingUsageRe,
-  createPhase0StageEmitter, DEFAULT_TOLERANT_OP_CAP, detectSinksAndGuards,
-  emitStaticPhase0DiscoveryCounts, extractJsonFieldNames, FILE_ROUTE_HINT, GLOBAL_AUTH_GUARD_RE,
-  GQL_PRIVILEGED_FIELD_RE, harvestAllowMethods, INTERESTING_FIELD_NAME_RE, isPathLikeRouteLiteral,
-  isPrivilegedPathTemplate, JS_RESERVED_BODY_KEYS, JSON_COLLECTION_BODY_RE, JSON_CONFIG_DOC_PATH_RE, JSON_LINK_KEYS,
-  listParamSummaryEndpoints, MAX_DECLARED_SPECS, MAX_REPO_COMPOSE_FILES, MAX_REPO_DOCKERFILES, MAX_REPO_GRAPH_FILES,
-  MAX_REPO_GRAPH_SERVICES, MAX_REPO_INGRESS_FILES, MAX_REPO_MANIFESTS, NON_TEXT_INPUT_TYPE_RE,
-  PARAM_DISCOVERY_ACTIVE_CAP, PARAM_NOISE_RE, PHASE0_SURFACE_CLASSIFIER, REDIRECT_ROUTE_HINT, RESPONSE_ONLY_FIELD_RE,
-  sanitizePathCandidate, scoreEndpointRisk, SEARCH_ROUTE_HINT, siblingDerivationRequestedByEnv,
-  SPA_ROLE_GUARD_PATTERNS, STATIC_ASSET_RE, TENANT_CHAIN_RE, tolerantOpenApiParamRe, trpcClientCallRe, URL_ROUTE_HINT,
-  XML_HINT_NOISE_TAG_RE, XMLISH_PATH_RE,
+  astRouteClusterSignature, deleteDeadInferredParam, runWithPhase0TruncationSink, ADMIN_CHAIN_RE, ASYNC_JOB_PATH_RE,
+  capAllowMethods, capAsyncConsumers, capAttachedFieldNames, capAwsWafActionHeader, capCandidateFormInputs,
+  capCandidateJsonLinks, capCandidateTargets, capCfRayHeader, capEdgeAuthHeader, capFieldAttachTargets,
+  capGraphqlRootArgs, capGraphqlSchemaFieldArgs, capGraphqlSchemaFields, capJsonDocListItems, capJsonLinkWalkItems,
+  capLifecycleSubs, capMergedGraphqlArgs, capMergedSpaActions, capMergedSpaRoles, capNavCollectionIds, capNavQueue,
+  capNavSeedPaths, capNextActionId, capNextServerActions, capOpenApiDeclaredParams, capOpenApiRoles,
+  capOpenApiScopes, capOpenApiTags, capParamProbeNames, capPrivilegedSurfaceEvent, capProbePlanSample,
+  capQueryParamNames, capRankedRepoRoutes, capRecordedParams, capResultDynamicParams, capResultDynamicPaths,
+  capRootHtmlLinks, capRuntimeGraphqlFields, capRuntimeOpenApiOps, capRuntimeSpaRoutes, capStatefulHtmlLinks,
+  capStaticDynamicParams, capStaticDynamicPaths, capStaticExtractionWarnings, capStorageConsumers,
+  capTemplateApiPaths, capTemplateProbeIds, capTemplateProtectedPaths, capUniqueJsonDocs, capValidationFieldHints,
+  capValidationWalkItems, capVercelIdHeader, capWebhookConsumers, classifyEdgeProtectionWallResponse,
+  createPhase0StageEmitter, DEFAULT_TOLERANT_OP_CAP, detectSinksAndGuards, emitStaticPhase0DiscoveryCounts,
+  extractJsonFieldNames, GLOBAL_AUTH_GUARD_RE, INTERESTING_FIELD_NAME_RE, isPrivilegedPathTemplate,
+  JSON_COLLECTION_BODY_RE, JSON_LINK_KEYS, listParamSummaryEndpoints, MAX_DECLARED_SPECS, MAX_REPO_COMPOSE_FILES,
+  MAX_REPO_DOCKERFILES, MAX_REPO_GRAPH_FILES, MAX_REPO_GRAPH_SERVICES, MAX_REPO_INGRESS_FILES, MAX_REPO_MANIFESTS,
+  NON_TEXT_INPUT_TYPE_RE, PARAM_DISCOVERY_ACTIVE_CAP, PARAM_NOISE_RE, PHASE0_SURFACE_CLASSIFIER,
+  RESPONSE_ONLY_FIELD_RE, sanitizePathCandidate, scoreEndpointRisk, STATIC_ASSET_RE, TENANT_CHAIN_RE,
+  tolerantOpenApiParamRe,
 })
 bindPhase0Host(PHASE0_HOST)
 export type Phase0Host = typeof PHASE0_HOST
@@ -673,7 +515,7 @@ async function runPhase0OriginStages(run: Phase0RunCtx, origin: string, originIn
 /**
  * Zero-LLM Phase-0 deterministic surface mapper (SPEC-v4 §4.3A).
  * Enforces adaptive per-origin request budget (`computeAdaptivePhase0PerOriginCap`),
- * skips live HTTP at Tier 0, runs 11-framework static route extraction, harvests JS/OpenAPI/GraphQL,
+ * skips live HTTP at Tier 0, runs AST Program Graph + GraphQL SDL route extraction, harvests JS/OpenAPI/GraphQL,
  * synthesizes deduplicated dynamic wordlists, and populates SQLite `endpoints` + `endpoint_params`.
  */
 export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0ReconResult> {

@@ -11,30 +11,36 @@ import {
   routeParamIdsFromCollections,
 } from '../../../nextjs-server-actions.ts'
 import { runBoundedPool } from '../../phase0-concurrency.ts'
-import type { Phase0OriginCtx, Phase0RunCtx } from '../context.ts'
-import { safeExtractHtmlInWorker, safeParseJsonOrYamlInWorker } from '../declared-surface.ts'
-import {
-  CSRF_PARAM_RE,
-  OBJECT_ID_PARAM_RE,
-  PHASE0_SEED_PATHS,
-  normalizeDiscoveryTemplate,
-} from '../js-harvest.ts'
+import type { Phase0OriginCtx, Phase0RequestLane, Phase0RunCtx } from '../context.ts'
+import { safeExtractHtmlInWorker } from '../declared-surface.ts'
+import { CSRF_PARAM_RE, OBJECT_ID_PARAM_RE, PHASE0_SEED_PATHS } from '../js-harvest.ts'
 import {
   STANDARD_GRAPHQL_MOUNTS,
   extractJsonLinkTargets,
   graphqlSeedMounts,
   looksLikeGraphqlResponse,
 } from '../json-harvest.ts'
-import { parseOpenApiDoc } from '../openapi-doc.ts'
 import { PHASE0_INNER_CONCURRENCY, isHtmlLikeResponse } from '../origin-runtime.ts'
 import { isUsefulParamForLocation, isUsefulParamName } from '../param-discovery.ts'
-import { harvestRouteMapDocument, parseRouteMapDoc } from '../route-map.ts'
-import { fetchPageSeedAsPrimaryOwner } from './origin-next-pages.ts'
 import { stratifiedPrimaryOwnerFor } from './origin-setup.ts'
 import { browserHarvestSlice } from './origin-surface.ts'
 
-/** Owner-first App Router page-seed transport (home: `origin-next-pages.ts`; re-exported for existing importers). */
-export { fetchPageSeedAsPrimaryOwner }
+/**
+ * Authenticated App Router page-seed fetch: the stratified primary owner/admin persona first (owner-only pages and
+ * their privileged chunk manifests), then the default discovery persona when the owner view is refused.
+ */
+export async function fetchPageSeedAsPrimaryOwner(
+  oc: Pick<Phase0OriginCtx, 'safeGet' | 'discoveryPersona'>,
+  owner: string | undefined,
+  path: string,
+  opts?: { readonly exceedCap?: boolean; readonly lane?: Phase0RequestLane },
+): ReturnType<Phase0OriginCtx['safeGet']> {
+  const lane = opts?.lane ? { lane: opts.lane } : opts?.exceedCap ? { exceedCap: true } : undefined
+  if (!owner || owner === oc.discoveryPersona) return oc.safeGet(path, lane)
+  const asOwner = await oc.safeGet(path, { persona: owner, ...lane })
+  if (asOwner && asOwner.status < 400) return asOwner
+  return (await oc.safeGet(path, lane)) ?? asOwner
+}
 
 export function phase0OriginParamRecorders(run: Phase0RunCtx, oc: Phase0OriginCtx): void {
   const { capRecordedParams } = run.host
@@ -231,18 +237,8 @@ export function phase0OriginRootSurface(run: Phase0RunCtx, oc: Phase0OriginCtx):
 }
 
 export async function phase0OriginSeedPool(run: Phase0RunCtx, oc: Phase0OriginCtx): Promise<void> {
-  const { capSeedRouteMapEntries, capSpecRouteMapEntries, sanitizePathCandidate } = run.host
-  const {
-    perOriginCap,
-    signal,
-    dynamicPaths,
-    storage,
-    runId,
-    scopeRevision,
-    dynamicParams,
-    mergeRuntimeOpenApiOp,
-    techFingerprint,
-  } = run
+  const { sanitizePathCandidate } = run.host
+  const { perOriginCap, signal, dynamicPaths, techFingerprint } = run
   const {
     seedBudget,
     safeGet,
@@ -252,10 +248,7 @@ export async function phase0OriginSeedPool(run: Phase0RunCtx, oc: Phase0OriginCt
     discoveredCandidatePaths,
     recordEndpoint,
     softNotFoundResponse,
-    queueDiscoveredRoute,
-    configBindings,
     navSeeds,
-    writeOnlyPaths,
   } = oc
   // 2a-seeds. Probe remaining read-only seed paths in a bounded inner pool.
   // GraphQL transport mounts: the standard mounts plus every mount the static route graph declares for this origin
@@ -321,60 +314,6 @@ export async function phase0OriginSeedPool(run: Phase0RunCtx, oc: Phase0OriginCt
           /* ignore invalid JSON */
         }
       } else if (
-        /(?:openapi|swagger|api-docs)/i.test(seedPath) &&
-        ex.status < 400 &&
-        !softNotFoundResponse(ex)
-      ) {
-        const specDoc = await safeParseJsonOrYamlInWorker(ex.body, signal)
-        const parsed = parseOpenApiDoc(
-          ex.body,
-          origin,
-          storage,
-          runId,
-          scopeRevision,
-          dynamicPaths,
-          dynamicParams,
-          { parsedDoc: specDoc },
-        )
-        run.endpointsDiscovered += parsed.endpoints
-        run.paramsDiscovered += parsed.params
-        for (const op of parsed.operations) {
-          mergeRuntimeOpenApiOp({
-            method: op.method,
-            path: op.pathTemplate,
-            serviceOrigin: origin,
-            ...(op.operationId ? { operationId: op.operationId } : {}),
-            ...(op.security !== undefined ? { security: op.security } : {}),
-            ...(op.authRequirement !== undefined ? { authRequirement: op.authRequirement } : {}),
-            ...(op.parameters ? { parameters: op.parameters } : {}),
-            ...(op.requestBodyKeys ? { requestBodyKeys: op.requestBodyKeys } : {}),
-            ...(op.tags ? { tags: op.tags } : {}),
-          })
-        }
-        if (parsed.endpoints > 0) {
-          if (specDoc && typeof specDoc === 'object') {
-            for (const entry of capSpecRouteMapEntries(harvestRouteMapDocument(specDoc))) {
-              queueDiscoveredRoute(entry.method, entry.path)
-            }
-          }
-        }
-        if (parsed.endpoints === 0) {
-          // Swagger-less API index documents are handled by the structural route-map expander.
-          const expanded = parseRouteMapDoc(
-            ex.body,
-            origin,
-            storage,
-            runId,
-            scopeRevision,
-            dynamicPaths,
-            dynamicParams,
-            { bindings: configBindings, parsedDoc: specDoc },
-          )
-          run.endpointsDiscovered += expanded.endpoints
-          run.paramsDiscovered += expanded.params
-          run.routeMapEndpoints += expanded.endpoints
-        }
-      } else if (
         graphqlMounts.has(seedPath) &&
         // standard mounts keep their 2xx/3xx contract; a declared mount needs structural GraphQL evidence
         ((ex.status < 400 && STANDARD_GRAPHQL_MOUNTS.includes(seedPath)) ||
@@ -388,46 +327,9 @@ export async function phase0OriginSeedPool(run: Phase0RunCtx, oc: Phase0OriginCt
           return
         }
         recordEndpoint('GET', seedPath, 'surface_probe')
-        // Any served JSON/YAML document may be a route map or config with an endpoint table.
-        if (/json|yaml/i.test(ex.mediaType) || /^\s*[{[]/.test(ex.body)) {
-          try {
-            const doc = await safeParseJsonOrYamlInWorker(ex.body, signal)
-            const parsed = parseRouteMapDoc(
-              ex.body,
-              origin,
-              storage,
-              runId,
-              scopeRevision,
-              dynamicPaths,
-              dynamicParams,
-              { bindings: configBindings, parsedDoc: doc },
-            )
-            run.endpointsDiscovered += parsed.endpoints
-            run.paramsDiscovered += parsed.params
-            run.routeMapEndpoints += parsed.endpoints
-            if (doc && typeof doc === 'object') {
-              for (const link of extractJsonLinkTargets(ex.body, origin))
-                navSeeds.push({ path: link, depth: 0 })
-              const entries = capSeedRouteMapEntries(harvestRouteMapDocument(doc))
-              const docGetPaths = new Set(
-                entries
-                  .filter(entry => entry.method === 'GET')
-                  .map(entry => normalizeDiscoveryTemplate(entry.path)),
-              )
-              for (const entry of entries) {
-                const tmpl = normalizeDiscoveryTemplate(entry.path)
-                if (entry.method !== 'GET' && entry.method !== 'HEAD' && !docGetPaths.has(tmpl))
-                  writeOnlyPaths.add(tmpl)
-                else if (entry.method === 'GET') {
-                  queueDiscoveredRoute(entry.method, entry.path)
-                  if (!/:/.test(entry.path)) navSeeds.push({ path: entry.path, depth: 0 })
-                }
-              }
-            }
-          } catch {
-            /* not a route map */
-          }
-        }
+        // Served JSON documents: link-valued fields are navigation seeds (non-JSON bodies yield none).
+        for (const link of extractJsonLinkTargets(ex.body, origin))
+          navSeeds.push({ path: link, depth: 0 })
       }
     },
     () => oc.originHalted || oc.originUsed >= perOriginCap || signal.aborted,

@@ -18,7 +18,6 @@ import {
   hasPrototypePollutionSegment,
   normalizeDiscoveryTemplate,
 } from '../js-harvest.ts'
-import { extractXmlHintTags } from '../js-params.ts'
 import { buildRuntimeGraphqlCatalogFromSchema } from '../runtime-catalogs.ts'
 import {
   graphqlSubscriptionProbeQuery,
@@ -30,7 +29,7 @@ export async function phase0OriginStatefulProbes(
   run: Phase0RunCtx,
   oc: Phase0OriginCtx,
 ): Promise<void> {
-  const { XMLISH_PATH_RE, capGraphqlRootArgs, capStatefulHtmlLinks, capXmlCandidates } = run.host
+  const { capGraphqlRootArgs, capStatefulHtmlLinks } = run.host
   const {
     signal,
     grant,
@@ -54,56 +53,6 @@ export async function phase0OriginStatefulProbes(
     discoveredCandidatePaths,
     navSeeds,
   } = oc
-  // 2d-ter. XML-accepting surface discovery: xml-ish routes frequently only reveal their element
-  // schema in a parse-error response. Send a benign probe document and learn the expected element.
-  const xmlish = XMLISH_PATH_RE
-  if (!oc.originHalted && !signal.aborted && grant.canRead(origin)) {
-    const known = readPaged(
-      'xml_surface',
-      rows =>
-        rows.filter(e => xmlish.test(e.pathTemplate) && !/\{|\/:|\[/.test(e.pathTemplate)).length,
-    )
-    const xmlCandidates = capXmlCandidates(
-      [...new Set(known.map(e => e.pathTemplate))].filter(
-        p => xmlish.test(p) && !/\{|\/:|\[/.test(p),
-      ),
-    )
-    for (const xmlPath of xmlCandidates) {
-      if (oc.originUsed >= perOriginCap - 2) break
-      const xmlEx = await safeGet(xmlPath, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/xml' },
-        body: '<?xml version="1.0" encoding="UTF-8"?><kovo><probe>kovo-shape</probe></kovo>',
-      })
-      if (
-        !xmlEx ||
-        xmlEx.status === 404 ||
-        xmlEx.status === 405 ||
-        xmlEx.status === 415 ||
-        xmlEx.status === 501
-      )
-        continue
-      const xmlEp = recordEndpoint('POST', xmlPath, 'surface_probe')
-      if (xmlEx.status >= 400) {
-        const tags = extractXmlHintTags(xmlEx.body)
-        const learned = tags[tags.length - 1]
-        if (learned) {
-          storage.upsertEndpointParam({
-            runId,
-            endpointId: xmlEp.id,
-            name: learned,
-            location: 'xml',
-            isCsrf: CSRF_PARAM_RE.test(learned),
-            isObjectId: OBJECT_ID_PARAM_RE.test(learned),
-            source: 'phase0_xml',
-          })
-          dynamicParams.add(learned)
-          run.paramsDiscovered += 1
-        }
-      }
-    }
-  }
-
   // 2d-ter. GraphQL argument discovery from live introspection so variable-level injection probes
   // can be formed for root fields that accept user arguments.
   if (

@@ -140,8 +140,6 @@ export interface RuntimePersonaSummary {
 export interface RuntimeBrowserPage {
   goto(url: string): Promise<{ status(): number } | null>
   title(): Promise<string>
-  /** Rendered document HTML (Playwright `Page.content`); mined for coverage discovery edges when present. */
-  content?(): Promise<string>
 }
 
 export type RuntimeReasoningEffort = 'low' | 'medium' | 'high'
@@ -624,7 +622,6 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
       ...(opts.browserPages ? { browserPages: opts.browserPages } : {}),
       send: (persona, req) => send(persona, req),
       bump,
-      observePage: coverage.observeExchange,
     }),
     repo: createRuntimeRepoPort(opts.repoDir ?? null, bump, coverage.observeSourceRead),
     telemetry: {

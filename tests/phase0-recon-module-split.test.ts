@@ -15,7 +15,6 @@ import type {
 import * as declaredSurface from '../src/server/discovery/providers/phase0/declared-surface.ts'
 import { phase0Host } from '../src/server/discovery/providers/phase0/host.ts'
 import * as jsHarvest from '../src/server/discovery/providers/phase0/js-harvest.ts'
-import * as jsParams from '../src/server/discovery/providers/phase0/js-params.ts'
 import * as jsonHarvest from '../src/server/discovery/providers/phase0/json-harvest.ts'
 import * as openApiDoc from '../src/server/discovery/providers/phase0/openapi-doc.ts'
 import * as paramDiscovery from '../src/server/discovery/providers/phase0/param-discovery.ts'
@@ -25,7 +24,6 @@ import * as programGraphMerge from '../src/server/discovery/providers/phase0/pro
 import * as repoFiles from '../src/server/discovery/providers/phase0/repo-files.ts'
 import * as repoGraph from '../src/server/discovery/providers/phase0/repo-graph.ts'
 import * as routeClusters from '../src/server/discovery/providers/phase0/route-clusters.ts'
-import * as routeMap from '../src/server/discovery/providers/phase0/route-map.ts'
 import * as routeRanking from '../src/server/discovery/providers/phase0/route-ranking.ts'
 import * as runtimeCatalogs from '../src/server/discovery/providers/phase0/runtime-catalogs.ts'
 import * as staticRoutes from '../src/server/discovery/providers/phase0/static-routes.ts'
@@ -45,7 +43,6 @@ const FACADE_VALUE_EXPORTS = [
   'compareDiscoveredParams',
   'computeAdaptivePhase0PerOriginCap',
   'countTolerantOpenApiOperations',
-  'deriveResponseFieldParams',
   'emptyCodeSliceSummary',
   'extractAssetReferences',
   'extractHtmlLinksAndScripts',
@@ -55,23 +52,14 @@ const FACADE_VALUE_EXPORTS = [
   'extractJsonRecordIds',
   'extractRepoProgramGraph',
   'extractRepoProgramGraphInWorker',
-  'extractRuntimeSpaRoutesFromJs',
-  'extractStaticFrameworkRoutes',
-  'extractXmlHintTags',
+  'extractStaticSdlRoutes',
   'harvestAllowMethods',
-  'harvestConfigParamBindings',
-  'harvestJsRequestParams',
-  'harvestJsRouteTable',
-  'harvestRouteMapDocument',
-  'harvestRouteMapParamHints',
   'harvestTolerantOpenApiOperations',
-  'harvestTrpcProcedures',
   'harvestValidationFieldHints',
   'hasPrototypePollutionSegment',
   'hasUnexpandedJsTemplateArtifact',
   'ingestDeclaredApiSurface',
   'ingestDeclaredApiSurfaceAsync',
-  'isPathLikeRouteLiteral',
   'isPrivilegedPathTemplate',
   'isSoftNotFound',
   'isUsefulParamForLocation',
@@ -86,12 +74,10 @@ const FACADE_VALUE_EXPORTS = [
   'paramSourceSensitivityPassed',
   'parseJsonOrYaml',
   'parseOpenApiDoc',
-  'parseRouteMapDoc',
   'parseYamlLikeDocument',
   'rankAndClusterAstRoutes',
   'readRepoManifests',
   'resolveSpaCrawlMaxPages',
-  'routeParamVocabulary',
   'runPhase0Recon',
   'scoreEndpointRisk',
   'sliceRouteOnDemand',
@@ -132,7 +118,6 @@ describe('phase0-recon facade keeps its public surface', () => {
 
   test('re-exported helpers are the same bindings as the extracted modules', () => {
     assert.equal(facade.normalizeDiscoveryTemplate, jsHarvest.normalizeDiscoveryTemplate)
-    assert.equal(facade.harvestJsRouteTable, jsHarvest.harvestJsRouteTable)
     assert.equal(
       facade.computeAdaptivePhase0PerOriginCap,
       originRuntime.computeAdaptivePhase0PerOriginCap,
@@ -153,17 +138,17 @@ describe('phase0-recon facade keeps its public surface', () => {
 describe('extracted phase0 modules reach the facade-pinned helpers through the bound host', () => {
   test('moved functions are re-exported from the facade as the same bindings', () => {
     const pairs: Array<[unknown, unknown]> = [
-      [facade.extractStaticFrameworkRoutes, staticRoutes.extractStaticFrameworkRoutes],
+      [facade.extractStaticSdlRoutes, staticRoutes.extractStaticSdlRoutes],
       [facade.extractRepoProgramGraphInWorker, repoGraph.extractRepoProgramGraphInWorker],
       [facade.rankAndClusterAstRoutes, routeClusters.rankAndClusterAstRoutes],
-      [facade.harvestJsRequestParams, jsParams.harvestJsRequestParams],
-      [facade.harvestTrpcProcedures, jsParams.harvestTrpcProcedures],
+      [
+        facade.buildRuntimeGraphqlCatalogFromSchema,
+        runtimeCatalogs.buildRuntimeGraphqlCatalogFromSchema,
+      ],
       [facade.extractJsonRecordIds, jsonHarvest.extractJsonRecordIds],
       [facade.harvestAllowMethods, jsonHarvest.harvestAllowMethods],
       [facade.summarizeParamDiscovery, paramDiscovery.summarizeParamDiscovery],
       [facade.isUsefulParamName, paramDiscovery.isUsefulParamName],
-      [facade.harvestRouteMapDocument, routeMap.harvestRouteMapDocument],
-      [facade.extractRuntimeSpaRoutesFromJs, runtimeCatalogs.extractRuntimeSpaRoutesFromJs],
       [facade.parseOpenApiDoc, openApiDoc.parseOpenApiDoc],
       [facade.harvestTolerantOpenApiOperations, openApiDoc.harvestTolerantOpenApiOperations],
       [facade.ingestDeclaredApiSurfaceAsync, declaredSurface.ingestDeclaredApiSurfaceAsync],

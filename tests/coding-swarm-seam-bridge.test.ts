@@ -1628,8 +1628,11 @@ describe('coding swarm seam bridge: earned-completion coverage port', () => {
       transport: async (_req, n) => ({
         status: 200,
         exchangeId: `ex-${n}`,
-        headers: { 'content-type': 'text/html' },
-        bodyText: '<a href="/api/orders">orders</a><a href="/api/invoices">invoices</a>',
+        headers: {
+          'content-type': 'text/html',
+          link: '</api/orders>; rel="a", </api/invoices>; rel="b"',
+        },
+        bodyText: '<html></html>',
       }),
     })
     const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-1' })

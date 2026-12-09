@@ -1061,26 +1061,12 @@ describe('structural parameter discovery (formerly v7-param-discovery)', () => {
       }
     })
 
-    test('bundle literal is inferred (still lets the floor form a hypothesis); link ?q= is observed; unrelated route invents nothing', async (t: TestContext) => {
+    test('link ?q= is observed; unrelated route invents nothing', async (t: TestContext) => {
       const { storage, runId } = await runRecon(t, 'bundle-link', (req, res) => {
         const url = (req.url ?? '/').split('?')[0] ?? '/'
         if (req.method === 'GET' && url === '/') {
           res.setHeader('Content-Type', 'text/html')
           res.end(shell({ links: [`${BASE}/items?q=alpha`, `${BASE}/health`] }))
-          return true
-        }
-        if (req.method === 'GET' && url === '/app.js') {
-          // Client bundle downloads the collection with a free-text filter. The name exists only in
-          // shipped JS; the crawler never sees it on the wire before it probes.
-          res.setHeader('Content-Type', 'text/javascript')
-          res.end(`export async function load(){ return fetch("${BASE}/bundle-items?flavor=" + encodeURIComponent("x")).then(r=>r.json()) }`)
-          return true
-        }
-        if (req.method === 'GET' && url === `${BASE}/bundle-items`) {
-          const flavor = new URL(req.url ?? '/', 'http://x').searchParams.get('flavor') ?? ''
-          // The bundle-supplied name is real: a benign value narrows the collection.
-          const items = flavor ? [] : [{ id: '1' }]
-          json(res, 200, { items })
           return true
         }
         if (req.method === 'GET' && url === `${BASE}/items`) {
@@ -1095,14 +1081,6 @@ describe('structural parameter discovery (formerly v7-param-discovery)', () => {
       })
 
       const endpoints = listEndpointsPaged(storage, runId)
-      const bundle = endpoints.find(ep => ep.method === 'GET' && ep.pathTemplate === `${BASE}/bundle-items`)
-      assert.ok(bundle, 'bundle-referenced route was discovered')
-      const bundleParam = storage.listEndpointParams(runId, bundle.id).find(param => param.name === 'flavor')
-      assert.ok(bundleParam, 'bundle literal produced the candidate parameter')
-      assert.equal(paramProvenanceOfSource(bundleParam.source), 'inferred_bundle', 'bundle-derived names are inferred_bundle')
-      assert.match(bundleParam.source, /sensitive/, 'the paired sensitivity check kept a live bundle parameter')
-      assert.ok(paramDiscoveryConfidence(bundleParam.source) >= 80, 'sensitivity-checked bundle evidence has high confidence')
-
       const listed = endpoints.find(ep => ep.method === 'GET' && ep.pathTemplate === `${BASE}/items`)
       assert.ok(listed, 'link-referenced route was discovered')
       const linkParam = storage.listEndpointParams(runId, listed.id).find(param => param.name === 'q')
@@ -1113,52 +1091,6 @@ describe('structural parameter discovery (formerly v7-param-discovery)', () => {
       assert.ok(health, 'health route was discovered')
       assert.deepEqual(storage.listEndpointParams(runId, health.id).map(param => param.name), [],
         'no parameter is invented when nothing supports it')
-    })
-
-    test('randomized search parameter is discovered from a response field and kept as sensitivity-checked inferred_html', async (t: TestContext) => {
-      const rows = [{ id: '1', title: 'alpha' }, { id: '2', title: 'beta' }]
-      const { storage, runId, result } = await runRecon(t, 'active-diff', (req, res) => {
-        const parsed = new URL(req.url ?? '/', 'http://x')
-        const url = parsed.pathname
-        if (req.method === 'GET' && url === '/') {
-          res.setHeader('Content-Type', 'text/html')
-          res.end(shell({ links: [`${BASE}/search`] }))
-          return true
-        }
-        if (req.method === 'GET' && url === `${BASE}/search`) {
-          const term = parsed.searchParams.get('query') ?? ''
-          // A randomized name: only `query` reads; every other candidate is ignored.
-          const filtered = term ? rows.filter(row => row.title.includes(term)) : rows
-          json(res, 200, { query: term, items: filtered })
-          return true
-        }
-        return false
-      })
-
-      const search = listEndpointsPaged(storage, runId).find(ep => ep.method === 'GET' && ep.pathTemplate === `${BASE}/search`)
-      assert.ok(search, 'search route was discovered')
-      const param = storage.listEndpointParams(runId, search.id).find(entry => entry.name === 'query')
-      assert.ok(param, 'response field `query` plus a positive differential discovered the real name')
-      assert.equal(paramProvenanceOfSource(param.source), 'inferred_html', 'document-derived name stays inferred_html')
-      assert.match(param.source, /sensitive/, 'sensitivity passed is recorded in the provenance tag')
-      assert.ok(paramDiscoveryConfidence(param.source) >= 80, 'sensitivity-checked inference has high confidence')
-      assert.ok(search.riskScore >= 70, `verified reading parameter raises probe priority (risk ${search.riskScore})`)
-
-      const event = storage.eventsAfter(runId, 0, 20_000).find(entry => entry.kind === 'phase0.param_discovery')
-      assert.ok(event, 'one param-discovery metric event is emitted')
-      const detail = event.detail as {
-        endpoints: Array<{ endpoint: string; observed: number; inferred: number; sensitivityPassed: number; byProvenance: Record<string, number>; bySource: Record<string, number> }>
-        totals: { observed: number; inferred: number; sensitivityPassed: number; byProvenance: Record<string, number> }
-        sensitivity: { checked: number; passed: number; dropped: number }
-      }
-      assert.ok((detail.totals.byProvenance.inferred_html ?? 0) >= 1, 'metrics count inferred_html params')
-      assert.ok(detail.sensitivity.passed >= 1, 'metrics count sensitivity-checked inferences')
-      const row = detail.endpoints.find(entry => entry.endpoint === `GET ${BASE}/search`)
-      assert.ok(row, 'metrics are recorded per endpoint')
-      assert.ok(row.inferred >= 1 && (row.byProvenance.inferred_html ?? 0) >= 1)
-      assert.ok((row.bySource['inferred_html:sensitive'] ?? 0) >= 1)
-      assert.equal(detail.totals.observed, detail.totals.byProvenance.observed, 'provenance totals add up')
-      assert.ok(result.paramDiscovery, 'recon result exposes the discovery summary')
     })
 
     test('determinism: shuffled crawl arrival order yields the same ordered parameter set', async (t: TestContext) => {

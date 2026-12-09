@@ -11,9 +11,6 @@ import { describe, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import {
   extractJsonFieldNames,
-  harvestConfigParamBindings,
-  harvestJsRequestParams,
-  harvestRouteMapParamHints,
   hasPrototypePollutionSegment,
   isUsefulParamName,
 } from '../src/server/discovery/providers/phase0-recon.ts'
@@ -393,28 +390,6 @@ describe('R2-C-2: Prototype-pollution dotted-path ingress rejected in phase0-rec
       assert.equal(hasPrototypePollutionSegment(f), false, `extractJsonFieldNames leaked ${f}`)
     }
 
-    const jsCode = [
-      "fetch('/api/update', { method: 'POST', body: JSON.stringify({ constructor: { prototype: { isAdmin: true } }, safeKey: 1 }) });",
-      "const p = cfg.params && cfg.params['__proto__.polluted']; payload[p] = 1; api('save', JSON.stringify(payload));",
-    ].join('\n')
-    for (const spec of harvestJsRequestParams(jsCode)) {
-      for (const p of spec.params) {
-        assert.equal(hasPrototypePollutionSegment(p.name), false, `harvestJsRequestParams leaked ${p.name}`)
-      }
-    }
-    for (const b of harvestConfigParamBindings(jsCode)) {
-      assert.equal(hasPrototypePollutionSegment(b.name), false, `harvestConfigParamBindings leaked ${b.name}`)
-    }
-
-    const hints = harvestRouteMapParamHints({
-      paramNames: ['__proto__.allowLocalLab', 'constructor.prototype.x', 'orderId'],
-      paramMap: { '__proto__.a': 'b', safeLogical: 'constructor.prototype.y', id: 'order_id' },
-    })
-    assert.ok(hints.paramHints.includes('orderId'))
-    assert.ok(hints.paramHints.includes('order_id'))
-    for (const h of hints.paramHints) {
-      assert.equal(hasPrototypePollutionSegment(h), false)
-    }
     assert.equal(({} as Record<string, unknown>).allowLocalLab, undefined)
     assert.equal(({} as Record<string, unknown>).polluted, undefined)
   })

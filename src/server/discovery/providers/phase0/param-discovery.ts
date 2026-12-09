@@ -1,6 +1,6 @@
 /**
  * Phase-0 parameter discovery: query-param recording, usefulness/ordering of discovered names,
- * route-derived vocabularies, and the persisted per-endpoint discovery summary.
+ * redirect-observed query keys, and the persisted per-endpoint discovery summary.
  */
 import type { ParamLocation } from '../../../../domain.ts'
 import type { Store } from '../../../store.ts'
@@ -131,49 +131,6 @@ export function orderDiscoveredParams<T extends DiscoveredParamCandidate>(
     out.push(candidate)
   }
   return out
-}
-
-/**
- * Candidate free-text parameter names implied by a route's semantics. These are *inferred* and are
- * only attached when independent evidence (a response field, a bundle literal, a form/link) already
- * points at the route; the name itself is never treated as observed.
- */
-export function routeParamVocabulary(
-  pathTemplate: string,
-  method = 'GET',
-): DiscoveredParamCandidate[] {
-  const { FILE_ROUTE_HINT, REDIRECT_ROUTE_HINT, SEARCH_ROUTE_HINT, URL_ROUTE_HINT } = phase0Host()
-  if (method.toUpperCase() !== 'GET') return []
-  const bare = pathTemplate.split('?')[0] || '/'
-  const names: string[] = []
-  if (/(?:^|[/_.-])(?:logs?|journals?|audit)(?:$|[/_.-])/i.test(bare))
-    names.push('filter', 'q', 'query')
-  else if (SEARCH_ROUTE_HINT.test(bare)) names.push('q', 'query', 'term', 'keyword')
-  if (FILE_ROUTE_HINT.test(bare)) names.push('file', 'path', 'name')
-  if (URL_ROUTE_HINT.test(bare)) names.push('url', 'src', 'target')
-  if (REDIRECT_ROUTE_HINT.test(bare)) names.push('next', 'returnUrl', 'redirect')
-  return [...new Set(names)].map(name => ({
-    name,
-    location: 'query' as ParamLocation,
-    source: 'inferred_html',
-  }))
-}
-
-/**
- * Response field names that match the route's inferred vocabulary. A search route that publishes
- * `{"query": ...}` names its own reading parameter; the name is still only an inference until a
- * response differential verifies it.
- */
-export function deriveResponseFieldParams(
-  pathTemplate: string,
-  responseFields: Iterable<string>,
-  method = 'GET',
-): DiscoveredParamCandidate[] {
-  const fields = new Set<string>()
-  for (const field of responseFields) fields.add(field.toLowerCase())
-  return routeParamVocabulary(pathTemplate, method)
-    .filter(candidate => fields.has(candidate.name.toLowerCase()))
-    .map(candidate => ({ ...candidate, source: 'inferred_html' }))
 }
 
 /** Query keys carried by a same-origin redirect Location are wire-observed for the target route. */

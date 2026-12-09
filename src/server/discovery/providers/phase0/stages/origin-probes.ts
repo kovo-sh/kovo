@@ -41,9 +41,7 @@ export async function phase0OriginCandidateProbes(
     softNotFoundResponse,
     recordEndpoint,
     origin,
-    recordLocationSibling,
     idsByCollection,
-    recordSiblingSurface,
     queueDiscoveredRoute,
     queuePageAssets,
     navSeeds,
@@ -85,7 +83,6 @@ export async function phase0OriginCandidateProbes(
       runId,
       dynamicParams,
     })
-    await recordLocationSibling(candidate, ex)
     // A 400/422 validation body names the schema the route wants; learn it passively.
     if (ex.status === 400 || ex.status === 422) {
       for (const field of harvestValidationFieldHints(ex.body)) {
@@ -108,11 +105,8 @@ export async function phase0OriginCandidateProbes(
     if (/json/i.test(ex.mediaType) || /^\s*[{[]/.test(ex.body.slice(0, 64))) {
       // Collection listings seed concrete ids for templated detail routes.
       const ids = extractJsonRecordIds(ex.body)
-      if (ids.length > 0) {
+      if (ids.length > 0)
         idsByCollection.set(normalizeDiscoveryTemplate(candidate.split('?')[0] || '/'), ids)
-        // Observed collection: derive the object siblings without assuming any noun.
-        await recordSiblingSurface(candidate.split('?')[0] || '/', ids[0])
-      }
       for (const link of capCandidateJsonLinks(extractJsonLinkTargets(ex.body, origin))) {
         queueDiscoveredRoute('GET', link)
       }
@@ -250,7 +244,6 @@ export async function phase0OriginNavigation(
     navOriginCap,
     origin,
     navVisited,
-    writeOnlyPaths,
     safeGet,
     softNotFoundResponse,
     recordEndpoint,
@@ -258,7 +251,6 @@ export async function phase0OriginNavigation(
     queuePageAssets,
     attachObservedFields,
     idsByCollection,
-    recordSiblingSurface,
     navGetTemplates,
     discoveredTemplates,
     probeDiscovered,
@@ -274,7 +266,6 @@ export async function phase0OriginNavigation(
     const clean = sanitizePathCandidate(item.path, origin)
     if (!clean || clean === '/' || STATIC_ASSET_RE.test(clean)) continue
     if (/[:{}]/.test(clean) || navVisited.has(clean)) continue
-    if (writeOnlyPaths.has(normalizeDiscoveryTemplate(clean))) continue
     navVisited.add(clean)
     const ex = await safeGet(clean, { exceedCap: true })
     if (!ex) continue
@@ -323,15 +314,11 @@ export async function phase0OriginNavigation(
     if (item.depth < 2) {
       for (const link of extractJsonLinkTargets(ex.body, origin)) {
         if (navQueue.length >= 64) break
-        if (writeOnlyPaths.has(normalizeDiscoveryTemplate(link))) continue
         navQueue.push({ path: link, depth: item.depth + 1 })
       }
     }
     const ids = extractJsonRecordIds(ex.body)
-    if (ids.length > 0) {
-      idsByCollection.set(normalizeDiscoveryTemplate(bare), ids)
-      await recordSiblingSurface(bare, ids[0])
-    }
+    if (ids.length > 0) idsByCollection.set(normalizeDiscoveryTemplate(bare), ids)
     if (
       ids.length > 0 &&
       item.depth === 0 &&

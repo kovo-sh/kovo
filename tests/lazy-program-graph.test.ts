@@ -10,6 +10,7 @@
  *    dependency facts keep >40 / >120 rows and resolve endpoints past the first 500-row page.
  */
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { describe, test } from 'node:test'
 
 import type { BrokerExchangeResult, Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
@@ -218,9 +219,8 @@ describe('Phase-0 lossless route hydration', () => {
     assert.deepEqual(sliceRouteOnDemand(graph, 'route:449'), late.codeSlice)
   })
 
-  test('runtime SPA/OpenAPI facts keep >200 rows and API dependencies resolve endpoints past row 500', async (t) => {
+  test('runtime OpenAPI facts keep >200 rows and API dependencies resolve endpoints past row 500', async (t) => {
     const ORIGIN = 'https://portal.example.invalid'
-    const SPA_ROUTES = 220
     const OPS = 220
     const { storage } = makeStore(t)
     const { runId, run } = await setupApprovedRun(storage, { seeds: [ORIGIN], tier: 2 })
@@ -235,14 +235,6 @@ describe('Phase-0 lossless route hydration', () => {
     const consumer = storage.upsertEndpoint({ runId, origin: ORIGIN, method: 'GET', pathTemplate: '/zz/consumer/:id', source: 'spa_crawl', riskScore: 0 })
     storage.recordApiDependency({ runId, producerEndpointId: producer.id, consumerEndpointId: consumer.id, resourceKey: 'itemId' })
 
-    // 10 bundle chunks x 22 router-table routes: >200 runtime SPA routes merged across chunks.
-    const CHUNKS = 10
-    const chunkJs = (k: number) => [
-      'const routes = [',
-      ...Array.from({ length: SPA_ROUTES / CHUNKS }, (_, i) => `  { path: '/section${k * 100 + i}/view', requiredRoles: ['member'] },`),
-      '];',
-      "async function loadItem(id) { return fetch('/api/v1/items/' + id, { method: 'GET' }) }",
-    ].join('\n')
     const openApi = JSON.stringify({
       openapi: '3.0.3',
       security: [{ bearerAuth: [] }],
@@ -257,28 +249,25 @@ describe('Phase-0 lossless route hydration', () => {
     const broker = {
       async executeHttp(req: { method?: string; pathAndQuery: string }): Promise<BrokerExchangeResult> {
         const method = (req.method ?? 'GET').toUpperCase()
-        if (req.pathAndQuery === '/') return exchange(method, '/', 200, 'text/html', `<html><body>${Array.from({ length: CHUNKS }, (_, k) => `<script src="/assets/chunk${k}.js"></script>`).join('')}<a href="/section0/view">Home</a></body></html>`)
-        const chunk = /^\/assets\/chunk(\d+)\.js$/.exec(req.pathAndQuery)
-        if (chunk) return exchange(method, req.pathAndQuery, 200, 'application/javascript', chunkJs(Number(chunk[1])))
-        if (req.pathAndQuery === '/openapi.json') return exchange(method, req.pathAndQuery, 200, 'application/json', openApi)
+        if (req.pathAndQuery === '/') return exchange(method, '/', 200, 'text/html', '<html><body>portal</body></html>')
         return exchange(method, req.pathAndQuery, 404, 'text/plain', 'not found')
       },
     } as unknown as RequestBroker
+    // The declared API reference is the OpenAPI source (Phase 0 no longer guesses `/openapi.json` on the wire).
+    storage.importProjectSpec({
+      requestId: randomUUID(), projectId: run.projectId, name: 'portal.json', kind: 'openapi', origin: ORIGIN, content: openApi,
+    })
     const grant = { canRead: () => true, canWrite: () => true, personas: new Map() } as unknown as Grant
 
     const recon = await runPhase0Recon({
       storage, runId, scopeRevision: run.scopeRevision, tier: 2, origins: [ORIGIN], budgetRequests: 600,
       broker, grant, signal: new AbortController().signal, assignmentId: worker.id,
     })
-    assert.ok((recon.runtimeSpaRoutes?.length ?? 0) > 200, `runtime SPA routes=${recon.runtimeSpaRoutes?.length}`)
     assert.ok((recon.runtimeOpenApiOperations?.length ?? 0) >= OPS, `runtime OpenAPI ops=${recon.runtimeOpenApiOperations?.length}`)
 
     const facts = storage.listFacts(runId, { includeTainted: false, limit: 1000 })
     const factData = (subkind: string) => facts.filter(f => f.data?.subkind === subkind).map(f => f.data as Record<string, unknown>)
-    const spaRows = factData('runtime_spa_routes').flatMap(d => (Array.isArray(d.spaRoutes) ? d.spaRoutes : []))
     const opRows = factData('runtime_openapi_catalog').flatMap(d => (Array.isArray(d.openApiOperations) ? d.openApiOperations : []))
-    assert.equal(spaRows.length, recon.runtimeSpaRoutes!.length, 'SPA fact keeps every runtime route (no 40 cap)')
-    assert.ok(spaRows.length > 200)
     assert.ok(opRows.length >= OPS, `OpenAPI fact keeps every operation (no 120 cap): ${opRows.length}`)
     const deps = factData('runtime_api_dependencies').flatMap(d => (Array.isArray(d.apiDependencies) ? d.apiDependencies : [])) as Array<{ producer?: string }>
     assert.ok(deps.some(dep => dep.producer === 'POST /zz/producer'), 'dependency endpoints past the first 500 rows are resolved')

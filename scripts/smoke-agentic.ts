@@ -1129,7 +1129,6 @@ function baseEnv(opts: SmokeArgs): NodeJS.ProcessEnv {
     ...process.env,
     KOVO_ALLOW_LOCAL_LAB: '1',
     KOVO_DATA_DIR: opts.dataDir,
-    KOVO_RECON_SIBLINGS: '1',
   }
 }
 

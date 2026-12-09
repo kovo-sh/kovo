@@ -5,11 +5,7 @@ import { probeSurface } from '../../../../surface-engine.ts'
 import type { ProbeSurfaceResult } from '../../../../surface-engine.ts'
 import type { Phase0OriginCtx, Phase0RunCtx } from '../context.ts'
 import { CSRF_PARAM_RE, OBJECT_ID_PARAM_RE, normalizeDiscoveryTemplate } from '../js-harvest.ts'
-import {
-  deriveResponseFieldParams,
-  orderDiscoveredParams,
-  paramCandidatesFromRedirect,
-} from '../param-discovery.ts'
+import { orderDiscoveredParams, paramCandidatesFromRedirect } from '../param-discovery.ts'
 import { paramProvenanceOfSource, paramSourceSensitivityPassed } from '../param-provenance.ts'
 
 export async function phase0OriginParamDiscovery(
@@ -37,9 +33,9 @@ export async function phase0OriginParamDiscovery(
   const { readPaged, paramEvidence, origin, noteDiscoveryResponse } = oc
   // 2f-bis. Parameter discovery from crawl evidence. A held-out surface can randomize the search
   // parameter name so it never appears verbatim in a link or a declaration. Recon attaches the
-  // names its own evidence supports (response field echo, same-origin redirect query, bundle/AST
-  // literal, route vocabulary) with an explicit provenance tag, then runs a bounded paired
-  // control-vs-probe sensitivity check on inferred names. A name the target demonstrably reads is
+  // names its own evidence supports (same-origin redirect query, bundle/AST literal) with an
+  // explicit provenance tag, then runs a bounded paired control-vs-probe sensitivity check on
+  // inferred names. A name the target demonstrably reads is
   // kept as `inferred_*:sensitive` (never `observed`, never a confirmation); a dead literal is
   // dropped so it cannot inflate probe queues.
   const PARAM_DISCOVERY_RISK_BONUS = 15
@@ -67,10 +63,9 @@ export async function phase0OriginParamDiscovery(
       paramEvidence.get(ep.pathTemplate) ?? paramEvidence.get(normalizeDiscoveryTemplate(bare))
     const existingParams = storage.listEndpointParams(runId, ep.id)
     const existing = new Set(existingParams.map(param => `${param.name}|${param.location}`))
-    const candidates = orderDiscoveredParams([
-      ...(evidence ? deriveResponseFieldParams(bare, evidence.fields, 'GET') : []),
-      ...(evidence ? paramCandidatesFromRedirect(evidence.redirectQuery) : []),
-    ]).filter(candidate => !existing.has(`${candidate.name}|${candidate.location}`))
+    const candidates = orderDiscoveredParams(
+      evidence ? paramCandidatesFromRedirect(evidence.redirectQuery) : [],
+    ).filter(candidate => !existing.has(`${candidate.name}|${candidate.location}`))
     const inferredExisting = existingParams.filter(
       param => paramProvenanceOfSource(param.source) !== 'observed' && param.location === 'query',
     )

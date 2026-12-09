@@ -748,12 +748,11 @@ describe('v6-phase0-paging', () => {
    * Kovo v6 — Phase-0 planning reads must page past the store's default 500-row page.
    *
    * Regression for the monorepo fixture finding: `runPhase0Recon` ingested the declared surface
-   * losslessly, but the discovery planning phases (nav targets, GraphQL argument pass, XML surface,
-   * sibling derivation, api-dependency inference, persona visibility) still read
+   * losslessly, but the discovery planning phases (nav targets, GraphQL argument pass,
+   * api-dependency inference, persona visibility) still read
    * `listEndpoints(runId, { origin })`, which the store caps at 500 rows. On a 6,000-endpoint app
-   * those phases planned against a truncated surface: a GraphQL root, an XML feed, or a detail route
-   * that ranked past the first page was invisible, and sibling derivation re-created methods that
-   * already existed. Every planning read now goes through `listEndpointsPaged` and reports a
+   * those phases planned against a truncated surface: a GraphQL root or a detail route
+   * that ranked past the first page was invisible. Every planning read now goes through `listEndpointsPaged` and reports a
    * `phase0.read_paged` metric with `truncated: false`.
    *
    * Fixtures are synthetic; no benchmark challenge literals appear in engine-facing assertions.
@@ -765,7 +764,6 @@ describe('v6-phase0-paging', () => {
   const FILLER_COUNT = 6000
 
   const GRAPHQL_PATH = '/api/graphql'
-  const XML_PATH = '/api/feed.xml'
   const DETAIL_PATH = `${BASE}/:id`
 
   const INTROSPECTION = {
@@ -788,9 +786,8 @@ describe('v6-phase0-paging', () => {
   }
 
   /**
-   * Deterministic fixture: a SPA shell that links one JSON collection (so sibling derivation has a
-   * real collection to derive from), a GraphQL root answering introspection, and an XML route that
-   * only reveals its element schema through a parse error.
+   * Deterministic fixture: a SPA shell that links one JSON collection and a GraphQL root answering
+   * introspection.
    */
   async function startSurfaceFixture(t: TestContext) {
     return startHttpFixture(t, (req, _body, res) => {
@@ -805,22 +802,9 @@ describe('v6-phase0-paging', () => {
         res.end(JSON.stringify({ items: [{ ext_id: 'TH-1' }, { ext_id: 'TH-2' }] }))
         return
       }
-      if (req.method === 'OPTIONS' && url.startsWith(`${BASE}/`)) {
-        res.statusCode = 204
-        res.setHeader('Allow', 'GET, PATCH, DELETE, OPTIONS')
-        res.setHeader('allow', 'GET, PATCH, DELETE, OPTIONS')
-        res.end()
-        return
-      }
       if (req.method === 'POST' && url === GRAPHQL_PATH) {
         res.setHeader('Content-Type', 'application/json')
         res.end(JSON.stringify(INTROSPECTION))
-        return
-      }
-      if (req.method === 'POST' && url === XML_PATH) {
-        res.statusCode = 400
-        res.setHeader('Content-Type', 'application/xml')
-        res.end('<error><feedItem><entryId/></feedItem></error>')
         return
       }
       res.statusCode = 404
@@ -831,7 +815,7 @@ describe('v6-phase0-paging', () => {
 
   /**
    * Seed the full stored surface. Filler rows carry the higher risk band so the tail rows (GraphQL,
-   * XML, the existing detail PATCH) rank past the store's default 500-row page.
+   * the existing detail PATCH) rank past the store's default 500-row page.
    */
   function seedSurface(
     storage: Store,
@@ -855,9 +839,6 @@ describe('v6-phase0-paging', () => {
       // Tail rows: risk 0, so they land far past the 500-row default page.
       storage.upsertEndpoint({
         runId, origin, method: 'POST', pathTemplate: GRAPHQL_PATH, source: 'spa_crawl', riskScore: 0,
-      })
-      storage.upsertEndpoint({
-        runId, origin, method: 'GET', pathTemplate: XML_PATH, source: 'spa_crawl', riskScore: 0,
       })
       storage.upsertEndpoint({
         runId, origin, method: 'PATCH', pathTemplate: DETAIL_PATH, source: 'spa_crawl', riskScore: 0,
@@ -889,7 +870,7 @@ describe('v6-phase0-paging', () => {
       paged: listEndpointsPaged(storage, setup.runId, { origin: fx.origin }).length,
     }
     const result = await withEnv(
-      { KOVO_ALLOW_LOCAL_LAB: '1', KOVO_RECON_SIBLINGS: '1' },
+      { KOVO_ALLOW_LOCAL_LAB: '1' },
       () => runPhase0Recon({
         storage,
         runId: setup.runId,
@@ -929,8 +910,8 @@ describe('v6-phase0-paging', () => {
       for (const cleanup of suiteCleanups.reverse()) await cleanup()
     })
 
-    test('nav/GraphQL/XML/sibling phases see 6,000+ endpoints and report truncated=false', async () => {
-      const { storage, runId, origin, beforeRecon, result } = await sharedForwardRun()
+    test('nav/GraphQL phases see 6,000+ endpoints and report truncated=false', async () => {
+      const { storage, runId, origin, beforeRecon } = await sharedForwardRun()
 
       // The regression: a single unpaged read still truncates, the paged read does not.
       assert.equal(beforeRecon.unpaged, 500,
@@ -946,7 +927,7 @@ describe('v6-phase0-paging', () => {
       assert.ok(pagedEvents.length > 0, 'planning reads report paged-read metrics')
 
       const byPhase = new Map(pagedEvents.map(event => [event.phase, event]))
-      for (const phase of ['detail_methods', 'nav_targets', 'api_dependencies', 'persona_visibility']) {
+      for (const phase of ['nav_targets', 'api_dependencies', 'persona_visibility']) {
         const metric = byPhase.get(phase)
         assert.ok(metric, `${phase} reports a paged-read metric`)
         assert.equal(metric.truncated, false, `${phase} read is complete (truncated=false)`)
@@ -955,9 +936,6 @@ describe('v6-phase0-paging', () => {
         assert.ok(metric.pages >= Math.ceil(metric.considered / 1000), `${phase} paged through the store`)
         assert.equal(metric.origin, origin)
       }
-      // The detail read is the one sibling derivation depends on: it must see the tail PATCH row.
-      assert.ok((byPhase.get('detail_methods')?.used ?? 0) >= 1,
-        'detail-method map is built from the full surface, past the default page')
 
       // GraphQL: the root ranks past the 500-row page; introspection arguments must still be learned.
       const gqlMetric = byPhase.get('graphql_args')
@@ -969,28 +947,6 @@ describe('v6-phase0-paging', () => {
       assert.equal(gqlEndpoints.length, 1, 'GraphQL root is persisted exactly once')
       const gqlParams = storage.listEndpointParams(runId, gqlEndpoints[0]!.id).map(param => param.name).sort()
       assert.deepEqual(gqlParams, ['flagName', 'nodeId'], 'introspection arguments were learned from the tail-ranked root')
-
-      // XML: same story for the feed route that reveals its element via a parse error.
-      const xmlMetric = byPhase.get('xml_surface')
-      assert.ok(xmlMetric, 'XML surface phase reports a paged read')
-      assert.equal(xmlMetric.truncated, false)
-      const xmlEndpoint = listEndpointsPaged(storage, runId, { origin: origin })
-        .find(endpoint => endpoint.method === 'POST' && endpoint.pathTemplate === XML_PATH)
-      assert.ok(xmlEndpoint, 'XML feed was found past the default page')
-      const xmlParams = storage.listEndpointParams(runId, xmlEndpoint.id)
-      assert.ok(xmlParams.some(param => param.location === 'xml'), 'XML element schema was learned')
-
-      // Sibling derivation: the pre-existing tail PATCH must suppress a duplicate sibling PATCH while
-      // GET/DELETE siblings are still derived. With a truncated detail read the PATCH would be re-created.
-      const detailRows = listEndpointsPaged(storage, runId, { origin: origin })
-        .filter(endpoint => endpoint.pathTemplate === DETAIL_PATH)
-      const methods = detailRows.map(endpoint => endpoint.method).sort()
-      assert.deepEqual(methods, ['DELETE', 'GET', 'PATCH'],
-        `sibling derivation deduped against the full surface (got ${methods.join(', ')})`)
-      assert.equal(detailRows.filter(endpoint => endpoint.method === 'PATCH').length, 1,
-        'the tail PATCH method is not duplicated by sibling derivation')
-      assert.ok((result.siblingEndpoints ?? 0) >= 2, 'GET/DELETE siblings were derived from the collection')
-      assert.equal(result.siblingDerivationSuppressed, undefined)
 
       // api-dependency inference reads the same full surface.
       const dependencies = storage.listApiDependencies(runId)
@@ -1027,7 +983,7 @@ describe('v6-phase0-paging', () => {
           .filter(endpoint => endpoint.pathTemplate === DETAIL_PATH)
           .map(endpoint => endpoint.method)
           .sort()
-      assert.deepEqual(detailMethods(forward), detailMethods(reverse), 'derived sibling method set is identical')
+      assert.deepEqual(detailMethods(forward), detailMethods(reverse), 'detail method set is identical')
 
       const gqlParams = (outcome: RunOutcome): string[] => {
         const root = listEndpointsPaged(outcome.storage, outcome.runId)
@@ -1047,7 +1003,6 @@ describe('v6-phase0-paging', () => {
         [...reverse.result.dynamicWordlist.params].sort(),
         'discovered parameter wordlist is identical',
       )
-      assert.equal(forward.result.siblingEndpoints, reverse.result.siblingEndpoints)
       assert.equal(forward.result.endpointsDiscovered, reverse.result.endpointsDiscovered)
       assert.equal(forward.result.requestsUsed, reverse.result.requestsUsed)
     })

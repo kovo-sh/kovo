@@ -23,7 +23,6 @@ import type { EndpointSource, ParamLocation } from '../../../../domain.ts'
 import type { ResponseSignalEdgeKind } from '../../../resource-harvest.ts'
 import type { BrokerExchangeResult } from '../../../boundary/transport/broker.ts'
 import type { GraphqlWsConversationOutcome } from '../../../boundary/transport/ws-broker.ts'
-import type { RouteMapParamBinding } from './js-harvest.ts'
 
 export type Phase0StageId =
   | 'static_ast'
@@ -66,8 +65,6 @@ export interface Phase0RunCtx {
   endpointsDiscovered: number
   paramsDiscovered: number
   stoppedReason: string | null
-  routeMapEndpoints: number
-  jsRouterRoutes: number
   navigationRequests: number
   navigationEndpoints: number
   authRequests: number
@@ -118,10 +115,7 @@ export interface Phase0RunCtx {
   codeSlices: Phase0CodeSliceSummary
   probePlan: Phase0ReconResult['probePlan']
   declaredSurface: Phase0ReconResult['declaredSurface']
-  siblingEndpoints: number
   methodHints: number
-  siblingDerivationEnabled: boolean
-  siblingDerivationSuppressed: 'declared_surface' | undefined
   hostsTotal: number
   originConcurrency: number
   browserSemaphore: {
@@ -170,9 +164,7 @@ export interface Phase0OriginCtx {
   idsByCollection: Map<string, string[]>
   jsonDocCandidates: string[]
   navSeeds: Array<{ path: string; depth: number }>
-  writeOnlyPaths: Set<string>
   protectedPaths: Set<string>
-  configBindings: Map<string, RouteMapParamBinding[]>
   paramEvidence: Map<string, { fields: Set<string>; redirectQuery: Set<string> }>
   evidenceFor: (template: string) => { fields: Set<string>; redirectQuery: Set<string> }
   observedFieldAttachments: number
@@ -184,20 +176,12 @@ export interface Phase0OriginCtx {
   candidatePathsObserved: number
   templatesObserved: number
   jsQueueObserved: number
-  jsRoutesObserved: number
-  jsReqParamsObserved: number
-  jsRouteTableObserved: number
-  trpcProcsObserved: number
   MAX_PROTECTED_PATHS: number
   MAX_JSON_DOCS: number
   MAX_CANDIDATE_PATHS: number
   MAX_DISCOVERED_TEMPLATES: number
   MAX_JS_QUEUE: number
   MAX_JS_CHUNKS_FETCH: number
-  MAX_JS_ROUTES_PER_CHUNK: number
-  MAX_JS_REQ_PARAMS_PER_CHUNK: number
-  MAX_JS_ROUTE_TABLE_PER_CHUNK: number
-  MAX_TRPC_PROCS_PER_CHUNK: number
   readPaged: (phase: string, countUsed?: (rows: EndpointRow[]) => number) => EndpointRow[]
   recordEndpoint: (
     method: string,
@@ -263,8 +247,6 @@ export interface Phase0OriginCtx {
   jsLateLane: boolean
   drainJs: () => Promise<void>
   parentProbes: string[]
-  recordSiblingSurface: (rawCollection: string, sampleId?: string) => Promise<number>
-  recordLocationSibling: (requestPath: string, ex: BrokerExchangeResult) => Promise<void>
   probeDiscovered: (candidate: string) => Promise<void>
   navVisited: Set<string>
   navQueue: { path: string; depth: number }[]

@@ -25,7 +25,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { CLI_LOCAL_REPO_OWNER, mountLocalReposReadOnlyCopy } from '../scripts/cli.ts'
-import { extractStaticFrameworkRoutes, readRepoManifests } from '../src/server/discovery/providers/phase0-recon.ts'
+import { extractStaticSdlRoutes, readRepoManifests } from '../src/server/discovery/providers/phase0-recon.ts'
 import {
   applyUnifiedDiffToDirectory,
   buildLabContainerRunArgs,
@@ -248,15 +248,18 @@ describe('v5 security: repository ingestion and lab container user', () => {
     writeFileSync(join(outside, 'outside.ts'), `import express from 'express'\nconst r = express.Router()\nr.get('/outside-route', (_req, res) => res.end('x'))\n`)
     writeFileSync(join(outside, 'outside-manifest.json'), JSON.stringify({ name: 'outside-pkg', dependencies: { 'left-pad': '1.0.0' } }))
     writeFileSync(join(outside, 'secret.txt'), OUTSIDE_CANARY)
+    writeFileSync(join(outside, 'outside.graphql'), 'type Query { outsideField: String }\n')
 
     const repo = join(root, 'repo')
     mkdirSync(join(repo, 'src'), { recursive: true })
     writeFileSync(join(repo, 'src', 'app.ts'), `import express from 'express'\nconst app = express()\napp.get('/inside-route', (_req, res) => res.end('ok'))\n`)
     writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'inside-pkg', dependencies: { express: '4.0.0' } }))
+    writeFileSync(join(repo, 'src', 'schema.graphql'), 'type Query { insideField: String }\n')
     symlinkSync('/etc/passwd', join(repo, 'passwd-link.txt'))
     symlinkSync(join(outside, 'secret.txt'), join(repo, 'linked-secret.txt'))
     symlinkSync(outside, join(repo, 'linked-dir'))
     symlinkSync(join(outside, 'outside.ts'), join(repo, 'linked-route.ts'))
+    symlinkSync(join(outside, 'outside.graphql'), join(repo, 'linked-schema.graphql'))
     symlinkSync(join(outside, 'outside-manifest.json'), join(repo, 'requirements.txt'))
     return { root, repo, outside }
   }
@@ -319,9 +322,9 @@ describe('v5 security: repository ingestion and lab container user', () => {
     assert.equal(names.includes('requirements.txt'), false, 'symlinked manifest is skipped')
     assert.ok(manifests.every(m => !m.content.includes(OUTSIDE_CANARY)), 'outside content is never read')
 
-    const { routes } = extractStaticFrameworkRoutes(repo)
-    assert.ok(routes.some(r => r.pathTemplate === '/inside-route'), 'regular route is still extracted')
-    assert.equal(routes.some(r => r.pathTemplate.includes('outside-route')), false, 'symlinked route file is never read')
+    const { routes } = extractStaticSdlRoutes(repo)
+    assert.ok(routes.some(r => r.pathTemplate === '/graphql#gql:query:insideField'), 'regular SDL route is still extracted')
+    assert.equal(routes.some(r => r.pathTemplate.includes('outsideField')), false, 'symlinked SDL file is never read')
   })
 
   // ============================================================================

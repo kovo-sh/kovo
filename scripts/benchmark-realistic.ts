@@ -3437,9 +3437,6 @@ export async function runCell(args: RealisticArgs, app: AppName, seed: number, l
   // KOVO_DETERMINISTIC_ENGINE). Record the effective value in cell meta and scorecard JSON.
   if (args.conventionalWordlist) process.env.KOVO_CONVENTIONAL_WORDLIST = '1'
   else process.env.KOVO_CONVENTIONAL_WORDLIST = '0'
-  // The product surface benefits from response-driven object siblings; the procedural capability
-  // harness keeps its historical corpus (the flag is opt-in in phase0-recon).
-  process.env.KOVO_RECON_SIBLINGS = '1'
   const cellCount = cellKeys(args).length
   // --no-llm must never inherit a model-enabled data dir: use an isolated deterministic store.
   // --synth likewise needs a fresh data dir whose only profile is the ephemeral loopback Synth-LLM.

@@ -90,8 +90,7 @@ export function phase0PrepareRun(run: Phase0RunCtx): void {
   run.endpointsDiscovered = 0
   run.paramsDiscovered = 0
   run.stoppedReason = null
-  run.routeMapEndpoints = 0
-  run.jsRouterRoutes = 0
+  run.methodHints = 0
   run.navigationRequests = 0
   run.navigationEndpoints = 0
   run.authRequests = 0

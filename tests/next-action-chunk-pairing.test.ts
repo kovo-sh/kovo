@@ -43,10 +43,6 @@ import {
 } from '../src/server/discovery/nextjs-server-actions.ts'
 import { discoverNextServerReferenceManifestActions } from '../src/server/discovery/next-server-reference-manifest.ts'
 import { runPhase0Recon } from '../src/server/discovery/providers/phase0-recon.ts'
-import {
-  browserObservedNextChunk,
-  noteBrowserNextChunk,
-} from '../src/server/discovery/providers/phase0/stages/origin-browser-next-signals.ts'
 import { resolveJsChunkFetchCeilings } from '../src/server/discovery/providers/phase0/stages/origin-js.ts'
 import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
 import { buildSessionStaticSurface } from '../src/server/orchestration/session-static-surface.ts'
@@ -504,10 +500,7 @@ describe('loopback App Router fixture: landing redirect + chunk-map harvesting p
   })
 })
 
-const SUMMARY_TEMPLATE = '/environments/:environmentId/surveys/:surveyId/summary'
-const SUMMARY_DIR = 'app/(app)/environments/[environmentId]/surveys/[surveyId]/summary'
-
-describe('browser-only Next.js signals feed the action ledger and the post-harvest page pass', () => {
+describe('browser-observed Next-Action frames feed the action ledger', () => {
   const ORIGIN = 'https://app.example.test'
   const OBSERVED_ID = 'ab'.repeat(20)
 
@@ -540,13 +533,9 @@ describe('browser-only Next.js signals feed the action ledger and the post-harve
     } as unknown as BrokerExchangeResult
   }
 
-  it('a Next-Action frame records the action and browser RSC bodies unlock the 2-param summary page', async t => {
+  it('a Next-Action frame records the action as POST <pageRoute> without any fetched Next.js chunk', async t => {
     const repoDir = mkdtempSync(join(tmpdir(), 'kovo-next-browser-signals-'))
     roots.push(repoDir)
-    const page = join(repoDir, 'web', SUMMARY_DIR, 'page.tsx')
-    mkdirSync(dirname(page), { recursive: true })
-    writeFileSync(page, `export default function Page() { return <form action={reset} /> }\n`)
-    writeFileSync(join(repoDir, 'web', 'next.config.js'), 'module.exports = {}\n')
 
     const brokerPaths: string[] = []
     const broker = {
@@ -555,8 +544,6 @@ describe('browser-only Next.js signals feed the action ledger and the post-harve
         // The seed document carries no `/_next/` script (an auth shell); only the browser renders the app.
         if (req.pathAndQuery === '/')
           return exchange(req, 200, 'text/html', '<html><body>loading</body></html>')
-        if (req.pathAndQuery === '/environments/env_1/surveys/surv_1/summary')
-          return exchange(req, 200, 'text/html', '<html><body>summary</body></html>')
         return exchange(req, 404, 'text/plain', 'not found')
       },
     } as unknown as RequestBroker
@@ -652,10 +639,6 @@ describe('browser-only Next.js signals feed the action ledger and the post-harve
       endpoints.some(e => e.method === 'POST' && e.pathTemplate === '/environments/:id/surveys'),
       'the observed action is recorded as POST <pageRoute> (+ Next-Action header param)',
     )
-    assert.ok(
-      brokerPaths.includes('/environments/env_1/surveys/surv_1/summary'),
-      `browser-loaded bodies bind ${SUMMARY_TEMPLATE}: ${JSON.stringify(brokerPaths)}`,
-    )
   })
 
   it('the ledger records header-observed ids once, keeps the first route, and rejects malformed ids', () => {
@@ -670,14 +653,6 @@ describe('browser-only Next.js signals feed the action ledger and the post-harve
     assert.equal(ledger.addObserved({ origin: ORIGIN, actionId: 'not-a-hash' }), null)
     assert.equal(ledger.hints().length, 1)
     assert.equal(ledger.harvestCounts()['autorize.harvest.next_actions_observed'], 1)
-  })
-
-  it('a browser-loaded Next.js client chunk marks the origin as Next.js; other scripts do not', () => {
-    const oc = { origin: ORIGIN }
-    noteBrowserNextChunk(oc, `${ORIGIN}/assets/vendor.js`)
-    assert.equal(browserObservedNextChunk(oc), undefined)
-    noteBrowserNextChunk(oc, `${ORIGIN}/_next/static/chunks/main-app-1.js`)
-    assert.equal(browserObservedNextChunk(oc), '/_next/static/chunks/main-app-1.js')
   })
 })
 

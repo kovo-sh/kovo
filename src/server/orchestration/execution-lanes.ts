@@ -79,9 +79,6 @@ export abstract class ExecutionLanes extends ExecutionGrants {
       }
     })()
     const resolvedReceiptMode = effectiveProofReceiptMode(defaultRuntimeEnv().env)
-    const siblings = /^(?:1|true|on|yes)$/i.test(
-      (defaultRuntimeEnv().env.KOVO_RECON_SIBLINGS ?? '').trim(),
-    )
     const effectiveMaxDurationMs = this.runMaxDurationMs(run)
     const floorDurationMs = this.deterministicOnly
       ? defaultEngineMaxDurationMs
@@ -109,7 +106,6 @@ export abstract class ExecutionLanes extends ExecutionGrants {
         wordlistOn,
         conventionalEndpointsProbed,
         proofReceiptMode: resolvedReceiptMode,
-        siblings,
         floorDurationMs,
         floorWallMarginMs: deterministicWallMarginMs,
         maxDurationMs: effectiveMaxDurationMs,

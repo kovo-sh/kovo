@@ -117,7 +117,7 @@
     "src/server/discovery/graph/world-graph-openapi.ts": { "COUNT-CAP-CONST": 3, "WORDLIST-REGEX": 1 },
     "src/server/discovery/graph/world-graph.ts": { "ARBITRARY-SLICE": 3, "COUNT-CAP-CONST": 12, "UNPAGED-STORE-READ": 2 },
     "src/server/discovery/nextjs-server-actions.ts": { "ARBITRARY-SLICE": 2, "COUNT-CAP-CONST": 5 },
-    "src/server/discovery/providers/phase0-recon.ts": { "WORDLIST-REGEX": 25 },
+    "src/server/discovery/providers/phase0-recon.ts": { "WORDLIST-REGEX": 12 },
     "src/server/discovery/surface/subdomain-discovery.ts": { "COUNT-CAP-CONST": 1 },
     "src/server/discovery/workspace-file-budget.ts": { "WORDLIST-REGEX": 4 },
     "src/server/engine/code-graph-tool.ts": { "COUNT-CAP-CONST": 3 },

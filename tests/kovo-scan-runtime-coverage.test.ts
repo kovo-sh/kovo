@@ -24,12 +24,17 @@ import type { KovoEngine, KovoScanRuntime } from '../src/server/core/ports/kovo-
 import { registerExperimentEngine } from '../src/server/experiments/registry.ts'
 import { parseSmokeArgs, runLiveSmoke } from '../scripts/experiment-smoke.ts'
 
-const PAGES: Record<string, { type: string; body: string }> = {
+const PAGES: Record<string, { type: string; body: string; link?: string }> = {
   '/': {
     type: 'text/html',
-    body: '<html><a href="/api/items">items</a><a href="/about">about</a><form action="/login" method="post"></form></html>',
+    body: '<html>home</html>',
+    link: '</api/items>; rel="collection", </about>; rel="about"',
   },
-  '/about': { type: 'text/html', body: '<html><a href="/api/items">items</a></html>' },
+  '/about': {
+    type: 'text/html',
+    body: '<html>about</html>',
+    link: '</api/items>; rel="collection"',
+  },
   '/api/items': {
     type: 'application/json',
     body: JSON.stringify({
@@ -55,7 +60,10 @@ before(async () => {
   process.env.KOVO_ALLOW_LOCAL_LAB = '1'
   server = createServer((req, res) => {
     const page = PAGES[new URL(req.url ?? '/', 'http://x').pathname]
-    res.writeHead(page ? 200 : 404, { 'content-type': page?.type ?? 'text/plain' })
+    res.writeHead(page ? 200 : 404, {
+      'content-type': page?.type ?? 'text/plain',
+      ...(page?.link ? { link: page.link } : {}),
+    })
     res.end(page?.body ?? 'not found')
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -81,7 +89,7 @@ function runtime(
 
 const counter = (rt: HostedKovoScanRuntime, name: string): number => rt.counters()[name] ?? 0
 
-describe('C39-E3 black-box discovery edges from broker hops and page navigations', () => {
+describe('C39-E3 black-box discovery edges from broker hops', () => {
   it('mines broker responses replay-proof and seeds the black-box frontier', async () => {
     const rt = runtime()
     try {
@@ -108,25 +116,6 @@ describe('C39-E3 black-box discovery edges from broker hops and page navigations
       assert.ok(
         counter(rt, 'coverage.blackbox.discovery_observations') > observed,
         'a second independent source corroborates the species',
-      )
-    } finally {
-      rt.dispose()
-    }
-  })
-
-  it('mines attached-page navigations (rendered HTML) into the same frontier', async () => {
-    const page = {
-      goto: async () => ({ status: () => 200 }),
-      title: async () => 'Reports',
-      content: async () => '<html><a href="/reports/annual">annual</a></html>',
-    }
-    const rt = runtime({ browserPages: { alice: page } })
-    try {
-      const nav = await rt.browser.navigate('alice', '/reports')
-      assert.equal(nav.status, 200)
-      assert.ok(counter(rt, 'coverage.blackbox.discovery_observations') > 0)
-      assert.ok(
-        rt.getCoverageSummary().frontier.pending.some(o => o.pathTemplate === '/reports/annual'),
       )
     } finally {
       rt.dispose()

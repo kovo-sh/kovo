@@ -17,12 +17,7 @@ import {
   type NextServerActionHint,
 } from '../../../nextjs-server-actions.ts'
 import { classifyPersonaPrivilege } from '../../../../persona-privilege.ts'
-import { phase0PostHarvestNextPages } from './origin-next-pages.ts'
-import {
-  noteBrowserExchangeRouteParams,
-  noteBrowserNextActionFrame,
-  noteBrowserNextChunk,
-} from './origin-browser-next-signals.ts'
+import { noteBrowserNextActionFrame } from './origin-browser-next-signals.ts'
 import { stratifiedCrawlPersonasFor, stratifiedPrimaryOwnerFor } from './origin-setup.ts'
 
 /** Share of the per-origin request cap reserved for the browser crawl on HTML origins with a browser. */
@@ -161,32 +156,13 @@ function recordNextActionHints(
   }
 }
 
+/** Parent-route probe derivation (`oc.parentProbes`) + soft-404 calibration under the discovered API prefix. */
 export async function phase0OriginSiblingSurface(
   run: Phase0RunCtx,
   oc: Phase0OriginCtx,
 ): Promise<void> {
-  const { STATIC_ASSET_RE, harvestAllowMethods, scoreEndpointRisk, sanitizePathCandidate } =
-    run.host
-  const {
-    signal,
-    perOriginCap,
-    siblingDerivationEnabled,
-    broker,
-    requestTimeoutMs,
-    runId,
-    params,
-    grant,
-    storage,
-    dynamicParams,
-  } = run
-  const {
-    discoveredCandidatePaths,
-    discoveredTemplates,
-    safeGet,
-    readPaged,
-    origin,
-    recordEndpoint,
-  } = oc
+  const { signal, perOriginCap } = run
+  const { discoveredCandidatePaths, discoveredTemplates, safeGet } = oc
   // 2c-bis. Parent-route derivation: a documented subresource (`/api/reports/summary`) implies its
   // parent resource (`/api/reports`). Bounded to a handful of read-only confirmation probes; the
   // soft-404 calibration below filters SPA catch-all responses.
@@ -240,116 +216,6 @@ export async function phase0OriginSiblingSurface(
       }
     }
   }
-
-  // 2d. Bounded probe of discovered route candidates (links, route maps, JS-AST/OpenAPI paths).
-  // Strictly within perOriginCap; template routes are probed later with concrete ids.
-  const siblingSeen = new Set<string>()
-  const siblingPending = new Set<string>()
-  const detailMethodsSeen = new Set<string>()
-  for (const ep of readPaged('detail_methods')) {
-    const template = ep.pathTemplate.split('?')[0] || '/'
-    const detailBase = /^(.+)\/(?::[A-Za-z0-9_]+|\{[^}]+\}|\[[^\]]+\])$/.exec(template)?.[1]
-    if (detailBase) detailMethodsSeen.add(`${detailBase}|${ep.method.toUpperCase()}`)
-  }
-  let siblingOptionsProbes = 0
-  const recordSiblingSurface = async (
-    rawCollection: string,
-    sampleId?: string,
-  ): Promise<number> => {
-    if (!siblingDerivationEnabled) return 0
-    if (siblingSeen.size >= 8) return 0
-    const bare = (rawCollection.split('?')[0] || '/').replace(/\/+$/, '')
-    if (!bare || bare === '/' || STATIC_ASSET_RE.test(bare)) return 0
-    if (/[:{}[\]]/.test(bare)) return 0
-    const segments = bare.split('/').filter(Boolean)
-    if (segments.length === 0 || segments.length > 5) return 0
-    const template = `${bare}/:id`
-    if (siblingSeen.has(template) || siblingPending.has(template)) return 0
-    siblingPending.add(template)
-    try {
-      // Methods the target advertises for the object route (OPTIONS is a safe, read-only request).
-      let allowed = new Set<string>(['GET'])
-      if (
-        sampleId &&
-        siblingOptionsProbes < 6 &&
-        oc.originUsed < perOriginCap - 2 &&
-        !oc.originHalted &&
-        !signal.aborted
-      ) {
-        siblingOptionsProbes += 1
-        try {
-          const optionsEx = await broker.executeHttp(
-            {
-              origin,
-              method: 'OPTIONS',
-              pathAndQuery: `${bare}/${encodeURIComponent(sampleId)}`,
-              ...(oc.discoveryPersona ? { persona: oc.discoveryPersona } : {}),
-              followRedirects: false,
-              timeoutMs: Math.min(6_000, requestTimeoutMs),
-              runId,
-              assignmentId: params.assignmentId,
-            },
-            grant,
-            signal,
-          )
-          oc.originUsed += 1
-          run.requestsUsed += 1
-          params.onExchange?.(optionsEx)
-          const advertised = harvestAllowMethods(optionsEx.respHeaders)
-          if (advertised.length > 0) {
-            allowed = new Set(['GET', ...advertised])
-            run.methodHints += advertised.length
-          }
-        } catch {
-          /* OPTIONS is optional; fall back to the safe GET sibling */
-        }
-      }
-      if (siblingSeen.has(template) || siblingSeen.size >= 8) return 0
-      siblingSeen.add(template)
-      let added = 0
-      for (const method of ['GET', 'PATCH', 'DELETE'] as const) {
-        if (!allowed.has(method)) continue
-        if (detailMethodsSeen.has(`${bare}|${method}`)) continue
-        const ep = recordEndpoint(method, template, 'surface_probe', {
-          riskScore: scoreEndpointRisk(method, template),
-        })
-        storage.upsertEndpointParam({
-          runId,
-          endpointId: ep.id,
-          name: 'id',
-          location: 'path',
-          isObjectId: true,
-          isCsrf: false,
-          source: 'phase0_sibling',
-        })
-        dynamicParams.add('id')
-        detailMethodsSeen.add(`${bare}|${method}`)
-        run.siblingEndpoints += 1
-        run.paramsDiscovered += 1
-        added += 1
-      }
-      return added
-    } finally {
-      siblingPending.delete(template)
-    }
-  }
-  oc.recordSiblingSurface = recordSiblingSurface
-  /** A Location header that points below the requested path implies a created resource sibling. */
-  const recordLocationSibling = async (
-    requestPath: string,
-    ex: BrokerExchangeResult,
-  ): Promise<void> => {
-    const rawLocation = ex.respHeaders?.location ?? ex.respHeaders?.Location
-    if (!rawLocation) return
-    const clean = sanitizePathCandidate(rawLocation, origin)
-    if (!clean) return
-    const requested = (requestPath.split('?')[0] || '/').replace(/\/+$/, '')
-    const located = (clean.split('?')[0] || '/').replace(/\/+$/, '')
-    if (!requested || requested === '/' || !located.startsWith(`${requested}/`)) return
-    const sampleId = located.slice(requested.length + 1).split('/')[0]
-    await recordSiblingSurface(requested, sampleId)
-  }
-  oc.recordLocationSibling = recordLocationSibling
 }
 
 export async function phase0OriginCrawl(run: Phase0RunCtx, oc: Phase0OriginCtx): Promise<void> {
@@ -404,8 +270,6 @@ export async function phase0OriginCrawl(run: Phase0RunCtx, oc: Phase0OriginCtx):
   // The credited slice is a floor: sanctioned overflow lanes (nav / late JS) may run past the debited cap, but the
   // worst-case origin total stays `perOriginCap + navOverflow` because those lanes stopped `reservedSlice` earlier.
   const reservedSlice = releaseBrowserSlice(oc)
-  /** Concrete documents the browser harvest reached: they bind `[param]` page templates in the post-harvest pass. */
-  const harvestedDocuments = new Set<string>()
   const crawlBudgetNow = (): number => Math.max(0, perOriginCap - oc.originUsed, reservedSlice)
   const remainingForCrawl = crawlBudgetNow()
   if (
@@ -484,12 +348,8 @@ export async function phase0OriginCrawl(run: Phase0RunCtx, oc: Phase0OriginCtx):
               const who = requests[i]?.persona ?? 'anonymous'
               const reqPath = requests[i]?.pathAndQuery || '/'
               const pagePath = reqPath.split(/[?#]/, 1)[0] || '/'
-              harvestedDocuments.add(reqPath)
               for (const ex of visit.exchanges ?? []) {
-                if (ex.status < 400 && /html/i.test(ex.mediaType))
-                  harvestedDocuments.add(ex.pathAndQuery)
                 phase0IngestCrawlExchange(run, oc, ex, reqPath)
-                noteBrowserExchangeRouteParams(oc, ex)
                 browserExchanges += 1
                 oc.originUsed += 1
                 run.requestsUsed += 1
@@ -568,7 +428,6 @@ export async function phase0OriginCrawl(run: Phase0RunCtx, oc: Phase0OriginCtx):
                 })
               },
               onJsChunk: chunk => {
-                noteBrowserNextChunk(oc, chunk.url)
                 const hints = run.nextActionLedger.ingestChunkBody(
                   chunk.url,
                   chunk.body,
@@ -630,9 +489,6 @@ export async function phase0OriginCrawl(run: Phase0RunCtx, oc: Phase0OriginCtx):
   }
   // In-stream pairing: chunks queued from crawled documents drain on the late lane bound to their live page route.
   await lateDrain('post_crawl')
-  await phase0PostHarvestNextPages(run, oc, [...harvestedDocuments], hints =>
-    recordNextActionHints(run, oc, hints),
-  )
 }
 
 export function phase0OriginClose(run: Phase0RunCtx, oc: Phase0OriginCtx): void {
@@ -660,10 +516,6 @@ export function phase0OriginClose(run: Phase0RunCtx, oc: Phase0OriginCtx): void 
     maxJsChunks,
     jsQueue,
     jsCursor,
-    MAX_JS_ROUTES_PER_CHUNK,
-    MAX_JS_REQ_PARAMS_PER_CHUNK,
-    MAX_JS_ROUTE_TABLE_PER_CHUNK,
-    MAX_TRPC_PROCS_PER_CHUNK,
   } = oc
   // 2g. Persona-union visibility: persist `visibleToPersonas` on discovered endpoints and surface
   // admin/privileged routes immediately instead of waiting for a later probe pass.
@@ -728,10 +580,6 @@ export function phase0OriginClose(run: Phase0RunCtx, oc: Phase0OriginCtx): void 
     oc.jsFetched >= maxJsChunks ? oc.jsFetched + (jsQueue.length - jsCursor.i) : oc.jsFetched,
     origin,
   )
-  noteTruncation('js_routes_per_chunk', MAX_JS_ROUTES_PER_CHUNK, oc.jsRoutesObserved, origin)
-  noteTruncation('js_request_params', MAX_JS_REQ_PARAMS_PER_CHUNK, oc.jsReqParamsObserved, origin)
-  noteTruncation('js_route_table', MAX_JS_ROUTE_TABLE_PER_CHUNK, oc.jsRouteTableObserved, origin)
-  noteTruncation('trpc_procedures', MAX_TRPC_PROCS_PER_CHUNK, oc.trpcProcsObserved, origin)
   run.hostsDone += 1
   emitPhase0Stage(
     'auth_privileged',

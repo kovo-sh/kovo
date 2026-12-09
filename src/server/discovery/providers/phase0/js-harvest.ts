@@ -13,21 +13,6 @@ export const PHASE0_SEED_PATHS: readonly string[] = [
   '/.well-known/openid-configuration',
   '/.well-known/jwks.json',
   '/.well-known/security.txt',
-  '/openapi.json',
-  '/graphql',
-  '/swagger.json',
-  // Common servable route-map/config artifacts (SPA route tables, endpoint manifests).
-  '/config.json',
-  '/routes.json',
-  '/manifest.json',
-  '/api/routes',
-  // Framework API-description conventions.
-  '/api-docs',
-  '/v3/api-docs',
-  '/api/openapi.json',
-  '/api/swagger.json',
-  '/api/graphql',
-  '/trpc',
 ]
 
 const UNEXPANDED_JS_TEMPLATE_RE = /(?:(?:\$|%24)(?:\{|%7b)|`|%60)/i
@@ -59,48 +44,7 @@ export function extractDynamicPathParams(
   return out
 }
 
-/** Return the balanced `( ... )` slice starting at openParenIndex (quote-aware, bounded). */
-export function sliceBalancedCall(code: string, openParenIndex: number, max = 1400): string {
-  let depth = 0
-  let quote: string | null = null
-  let escaped = false
-  for (let i = openParenIndex; i < code.length && i - openParenIndex < max; i += 1) {
-    const ch = code[i]
-    if (quote) {
-      if (escaped) escaped = false
-      else if (ch === '\\') escaped = true
-      else if (ch === quote) quote = null
-      continue
-    }
-    if (ch === '"' || ch === "'" || ch === '`') {
-      quote = ch
-      continue
-    }
-    if (ch === '(') depth += 1
-    else if (ch === ')') {
-      depth -= 1
-      if (depth === 0) return code.slice(openParenIndex, i + 1)
-    }
-  }
-  return code.slice(openParenIndex, openParenIndex + max)
-}
-
-export interface JsRequestParam {
-  name: string
-  location: 'query' | 'json' | 'form' | 'xml'
-}
-
-export interface JsRequestSpec {
-  method: string
-  path: string
-  params: JsRequestParam[]
-}
-
-/**
- * Bounded regex scan of client bundles for request literals: fetch()/axios()/XHR URLs, HTTP methods,
- * JSON/urlencoded body keys, and XML element names adjacent to a concatenation. Deterministic and
- * dependency-free (works when the AST parser is unavailable).
- */
+/** Byte window scanned by the bundle module-import / asset-reference URL extractors. */
 export const MAX_PHASE0_JS_SCAN_BYTES = 512 * 1024
 
 const PROTO_POLLUTION_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype'])
@@ -121,21 +65,10 @@ export function isSafeParamName(name: string): boolean {
   return PARAM_NAME_RE.test(name) && !hasPrototypePollutionSegment(name)
 }
 
-/** Record every query-string parameter of a discovered URL onto its endpoint. */
-// ---------------------------------------------------------------------------------------------
-// v5 M2 discovery helpers: config bindings, JSON navigation, XHR shapes, JS manifests, YAML.
-// ---------------------------------------------------------------------------------------------
-
-export interface RouteMapParamBinding {
-  routeKey: string
-  name: string
-  location: 'json' | 'form' | 'query'
-}
-
 /**
  * Same-origin ES module specifiers referenced by a bundle (static import/export-from and dynamic
  * import). SPA bootstrap bundles usually keep their API client in an imported chunk, so following
- * these is required before request-literal scanning can see config fetches.
+ * these is required before the chunk bytes are fetched into the bundle inventory.
  */
 export function extractJsModuleImports(rawCode: string): string[] {
   const code =
@@ -194,39 +127,4 @@ export function extractAssetReferences(rawCode: string, max = 32): string[] {
   ))
     push(match[1])
   return out
-}
-
-export interface TrpcProcedure {
-  router: string
-  procedure: string
-}
-
-/** Bounded scan for client router tables / navigation literals in JS bundles. */
-export function harvestJsRouteTable(code: string): string[] {
-  const out = new Set<string>()
-  const push = (p: string): void => {
-    if (
-      p.startsWith('/') &&
-      !p.startsWith('//') &&
-      p.length <= 160 &&
-      !/[\r\n\0\\]/.test(p) &&
-      out.size < 80
-    )
-      out.add(p.split('?')[0] || '/')
-  }
-  for (const m of code.matchAll(/["'`](\/[A-Za-z0-9_\-./:{}[\]]{1,140})["'`]\s*:\s*\{/g)) push(m[1])
-  for (const m of code.matchAll(
-    /\b(?:path|route|to|href)\s*:\s*["'`](\/[A-Za-z0-9_\-./:{}[\]]{1,140})["'`]/g,
-  ))
-    push(m[1])
-  for (const m of code.matchAll(
-    /\b(?:navigate|router\.(?:push|replace)|redirect)\s*\(\s*["'`](\/[A-Za-z0-9_\-./:{}[\]]{1,140})["'`]/g,
-  ))
-    push(m[1])
-  // Express/Fastify/Koa-style router tables: `router.get('/api/x', handler)`.
-  for (const m of code.matchAll(
-    /\.(?:get|post|put|patch|delete|all|use)\s*\(\s*["'`](\/[A-Za-z0-9_\-./:{}[\]]{1,140})["'`]/g,
-  ))
-    push(m[1])
-  return [...out]
 }

@@ -7,10 +7,8 @@
  *       overrides (`[]` -> `'none'`), role-scoped `security`, `operationId`, `requestBodyKeys`,
  *       and OpenAPI auth extension/header hints on both stored `EndpointRow.authRequirement` and
  *       returned `operations`.
- *     - `extractRuntimeSpaRoutesFromJs`, `buildRuntimeGraphqlCatalogFromSchema`, and
- *       `runPhase0Recon` emit structured
- *       `RuntimeSpaRoute[]`, `RuntimeGraphqlCatalog`, and `RuntimeOpenApiOperation[]` summary facts
- *       (`runtime_spa_routes`, `runtime_graphql_catalog`, `runtime_openapi_catalog`).
+ *     - `buildRuntimeGraphqlCatalogFromSchema` and `runPhase0Recon` emit a structured
+ *       `RuntimeGraphqlCatalog` summary fact (`runtime_graphql_catalog`) without keyword-guessed roles.
  *  (The real-repo anti-contamination scan is asserted in tests/v8-contamination.test.ts + scripts/check-v8-contamination.ts.)
  */
 import assert from 'node:assert/strict'
@@ -20,7 +18,6 @@ import { test } from 'node:test'
 import type { BrokerExchangeResult, Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import {
   buildRuntimeGraphqlCatalogFromSchema,
-  extractRuntimeSpaRoutesFromJs,
   parseOpenApiDoc,
   runPhase0Recon,
 } from '../src/server/discovery/providers/phase0-recon.ts'
@@ -126,7 +123,7 @@ test('parseOpenApiDoc preserves document-level default security, operation overr
 
 })
 
-test('Phase-0 recon emits structured SPA route, GraphQL catalog, and OpenAPI catalog facts', async (t) => {
+test('Phase-0 recon emits a structured GraphQL catalog fact from live introspection', async (t) => {
   const { storage } = makeStore(t)
   const { runId, run } = await setupApprovedRun(storage, { seeds: [APP_ORIGIN], tier: 2 })
   const asset = run.candidates.find(c => run.approved.includes(c.id))!
@@ -134,20 +131,7 @@ test('Phase-0 recon emits structured SPA route, GraphQL catalog, and OpenAPI cat
     sourceOrigins: [APP_ORIGIN],
   })
 
-  // Unit-check JS & GraphQL helpers directly first.
-  const bundleJs = `
-    const routes = [
-      { path: '/admin/approvals', requiredRoles: ['admin', 'finance'] },
-      { path: '/billing/transfers', requiredRoles: ['member'] },
-    ];
-    async function approveTransfer(id) {
-      return fetch('/api/v1/transfers/' + id + '/approve', { method: 'POST', body: JSON.stringify({ amount: 100 }) });
-    }
-  `
-  const extractedSpa = extractRuntimeSpaRoutesFromJs(bundleJs, APP_ORIGIN)
-  assert.ok(extractedSpa.length >= 2)
-  assert.ok(extractedSpa.some(r => r.path === '/admin/approvals' && (r.requiredRoles?.includes('admin') ?? false)))
-
+  // Unit-check the GraphQL catalog builder directly first.
   const gqlSchema = parseGraphqlIntrospection({
     queryType: { name: 'Query' },
     mutationType: { name: 'Mutation' },
@@ -166,19 +150,11 @@ test('Phase-0 recon emits structured SPA route, GraphQL catalog, and OpenAPI cat
   })
   const gqlCatalog = buildRuntimeGraphqlCatalogFromSchema(gqlSchema, '/graphql', APP_ORIGIN)
   assert.equal(gqlCatalog.fields.length, 2)
-  assert.ok(gqlCatalog.fields.some(f => f.kind === 'mutation' && f.name === 'approveOrder' && f.requiredRole === 'admin'))
+  // Field names never imply a role: the catalog carries only what the schema declares.
+  assert.ok(gqlCatalog.fields.some(f => f.kind === 'mutation' && f.name === 'approveOrder'))
+  assert.ok(gqlCatalog.fields.every(f => f.requiredRole === undefined))
 
-  // Run full runPhase0Recon against a deterministic synthetic broker serving HTML + JS bundle + OpenAPI + GraphQL introspection.
-  const openApiPayload = JSON.stringify({
-    openapi: '3.0.3',
-    security: [{ bearerAuth: [] }],
-    paths: {
-      '/api/v1/orders': { get: { operationId: 'listOrders', responses: { '200': { description: 'ok' } } } },
-      '/api/v1/orders/{orderId}/approve': {
-        post: { operationId: 'approveOrder', security: [], responses: { '200': { description: 'ok' } } },
-      },
-    },
-  })
+  // Run full runPhase0Recon against a deterministic synthetic broker serving HTML + GraphQL introspection.
   const introspectionPayload = JSON.stringify({
     data: {
       __schema: {
@@ -234,13 +210,7 @@ test('Phase-0 recon emits structured SPA route, GraphQL catalog, and OpenAPI cat
       const p = req.pathAndQuery
       const m = (req.method ?? 'GET').toUpperCase()
       if (p === '/') {
-        return makeEx(m, p, 200, 'text/html', '<html><body><script src="/assets/app.js"></script><a href="/admin/approvals">Approvals</a></body></html>')
-      }
-      if (p === '/assets/app.js') {
-        return makeEx(m, p, 200, 'application/javascript', bundleJs)
-      }
-      if (p === '/openapi.json') {
-        return makeEx(m, p, 200, 'application/json', openApiPayload)
+        return makeEx(m, p, 200, 'text/html', '<html><body><a href="/admin/approvals">Approvals</a></body></html>')
       }
       if (p === '/graphql' && m === 'POST') {
         return makeEx(m, p, 200, 'application/json', introspectionPayload)
@@ -271,20 +241,14 @@ test('Phase-0 recon emits structured SPA route, GraphQL catalog, and OpenAPI cat
     assignmentId: reconWorker.id,
   })
 
-  assert.ok((recon.runtimeSpaRoutes?.length ?? 0) >= 1, 'Phase-0 recon must return structured runtimeSpaRoutes')
   assert.ok((recon.runtimeGraphqlCatalogs?.length ?? 0) >= 1, 'Phase-0 recon must return structured runtimeGraphqlCatalogs')
-  assert.ok((recon.runtimeOpenApiOperations?.length ?? 0) >= 2, 'Phase-0 recon must return structured runtimeOpenApiOperations')
 
   const facts = storage.listFacts(runId, { includeTainted: false, limit: 100 })
   const factData = (subkind: string): Array<Record<string, unknown>> => facts
     .filter(f => f.origin === APP_ORIGIN && f.data?.subkind === subkind)
     .map(f => f.data as Record<string, unknown>)
-  const spaRoutes = factData('runtime_spa_routes').flatMap(d => Array.isArray(d.spaRoutes) ? d.spaRoutes : [])
   const graphqlCatalogs = factData('runtime_graphql_catalog').flatMap(d =>
     Array.isArray(d.graphqlCatalogs) ? d.graphqlCatalogs : d.graphqlCatalog ? [d.graphqlCatalog] : []) as Array<{ fields?: unknown[] }>
-  const openApiOperations = factData('runtime_openapi_catalog').flatMap(d => Array.isArray(d.openApiOperations) ? d.openApiOperations : [])
-  assert.ok(spaRoutes.length >= 1, 'runtime_spa_routes fact must be persisted with structured routes')
   assert.ok(graphqlCatalogs.some(c => (c.fields?.length ?? 0) >= 2), 'runtime_graphql_catalog fact must be persisted with structured fields')
-  assert.ok(openApiOperations.length >= 2, 'runtime_openapi_catalog fact must be persisted with structured operations')
 })
 

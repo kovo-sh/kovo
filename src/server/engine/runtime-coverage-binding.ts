@@ -244,7 +244,7 @@ function attemptSignature(
     ...[...url.searchParams.keys()].map(name => ({ name, location: 'query' })),
     ...(bodyFields ?? []).map(name => ({ name, location: 'body' })),
   ]
-  // A Server Action POST is keyed on its `#next-action:<id>` operation (as the response frontier seeds it).
+  // A Server Action POST is keyed on its `#next-action:<id>` operation (the `Next-Action` request header).
   const action = headerValue(fact.requestHeaders, 'next-action').trim().toLowerCase()
   return {
     origin: fact.origin,
