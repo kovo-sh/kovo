@@ -50,7 +50,11 @@ describe('(a) XML wire codec', () => {
     ]
     for (const body of rejected) assert.equal(parseXmlDocument(body), null, body)
     const html = '<!doctype html><html><body><p>hi</p></body></html>'
-    assert.equal(decodeXmlWireBody({ 'content-type': 'text/html' }, html), null, 'HTML is never projected')
+    assert.equal(
+      decodeXmlWireBody({ 'content-type': 'text/html' }, html),
+      null,
+      'HTML is never projected',
+    )
     assert.deepEqual(parseXmlDocument('<!DOCTYPE r SYSTEM "r.dtd"><r>ok</r>'), { r: 'ok' })
   })
 
@@ -81,7 +85,10 @@ describe('(a) XML wire codec', () => {
     assert.deepEqual(framed.json(), denial)
     // JSON still wins; HTML never gains structure on the prove sandbox path.
     assert.deepEqual(parseStructuredProveResponse('{"a":1}', XML), { a: 1 })
-    assert.equal(parseStructuredProveResponse('<p>x</p>', { 'content-type': 'text/html' }), undefined)
+    assert.equal(
+      parseStructuredProveResponse('<p>x</p>', { 'content-type': 'text/html' }),
+      undefined,
+    )
   })
 })
 
@@ -177,7 +184,11 @@ describe('(b)/(c) direct host-confirmed receipt persistence', () => {
     const cases: ReadonlyArray<readonly [string, HostFactLog, typeof base]> = [
       ['round-1 id unrecorded', recordedLog(ROUND_IDS.slice(1)), base],
       ['round-2 id unrecorded', recordedLog(ROUND_IDS.slice(0, 3)), base],
-      ['forged id cited', recordedLog(ROUND_IDS), { ...base, exchangeIds: [...ROUND_IDS, 'forged'] }],
+      [
+        'forged id cited',
+        recordedLog(ROUND_IDS),
+        { ...base, exchangeIds: [...ROUND_IDS, 'forged'] },
+      ],
       ['forged decisive probe', recordedLog(ROUND_IDS), { ...base, probeExchangeId: 'forged' }],
       ['no cited exchange', recordedLog(ROUND_IDS), { ...base, exchangeIds: [] }],
       ['alias, not canonical', recordedLog(ROUND_IDS), { ...base, oracle: 'sqli' }],
