@@ -10,9 +10,12 @@
  *    rank access > unknown > `id_token`. A credential observed for one origin never binds to another.
  */
 import { createHash } from 'node:crypto'
+import { z } from 'zod'
+import { PERSONA_SESSION_KEEPER_LIMITS, SESSION_LIVENESS_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
+import { bearerChallengeErrors } from './http-auth-challenge.ts'
 import { decodeProtocolResponse, formatOperationKey, semanticHttpStatus } from '../../protocol/index.ts'
 import type { DecodedRequest, DecodedResponse, ProtocolResponseInput } from '../../protocol/index.ts'
-import type { PlaywrightStorageState } from '../custody/vault.ts'
+import type { BrowserLivenessCalibration, PlaywrightStorageState } from '../custody/vault-types.ts'
 import { bindBearerToOrigin } from './persona-cookie-jar.ts'
 import { decodeJwtPayloadObject, isJwtTokenCharCode } from './persona-auth-tokens.ts'
 import type { AuthLivenessCalibration } from './spi.ts'
@@ -28,6 +31,7 @@ export type SessionLivenessState =
       status: 'dead'
       reason: 'redirect_login' | 'login_shell' | 'unauthorized_status'
         | 'graphql_unauthenticated' | 'protocol_unauthenticated' | 'revoked'
+      redirectTarget?: string
     }
   | { status: 'blocked'; reason: 'mfa' | 'captcha' | 'lockout' }
   | { status: 'inconclusive'; reason: 'server_error' | 'unexpected_status' }
@@ -36,6 +40,7 @@ type FailedLiveness = Exclude<SessionLivenessState, { status: 'alive' }>
 export interface LivenessProbeResult {
   /** Final HTTP status (`undefined` when the transport exposed none). */
   status?: number | undefined
+  request?: SessionExpiryRequestContext | null | undefined
   /** Final URL after redirects / client-side routing; `location` = 3xx target for non-following probes. */
   finalUrl?: string | undefined
   location?: string | undefined
@@ -47,37 +52,20 @@ export interface LivenessProbeResult {
 
 export type LivenessProbeFn = (method: string, path: string) => Promise<LivenessProbeResult>
 
-/** Physical bound on probe bytes inspected / fingerprinted. */
-export const LIVENESS_MAX_BODY_BYTES = 262_144
-
-// These route shapes are checked against parsed HTTP(S) paths, never the raw Location string.
-const LOGIN_PATH_RE = /\/(?:log[-_]?in|sign[-_]?in|signon|authenticate|authorize)(?:\.html?)?$/i
-const IDP_PATH_RE = /\/(?:session\/new|(?:oidc|openid-connect)\/auth|oauth2?(?:\/[^/]+)?(?:\/v[\d.]+)?\/(?:authorize|auth))$/i
-const LOGIN_ACTION_PATH_RE = /\/(?:bin|wiki\/[^/]+)\/login\/[^/]+\/[^/.]+$/i
-const LOCAL_AUTH_PATH_RE = /\/(?:auth|sso)$/i
-const LOGIN_REDIRECT_QUERY_RE = /[?&](?:session_expired|expired|reauth)=(?:1|true)(?:&|$)/i
-const MFA_PATH_RE = /\/(?:mfa|2fa|otp|totp|two[-_]?factor|second[-_]?factor|verify[-_]?(?:device|otp|code))(?:[/?#.]|$)/i
-const CAPTCHA_PATH_RE = /\/(?:captcha|challenge|cdn-cgi\/challenge-platform)(?:[/?#.]|$)/i
-const LOCKOUT_PATH_RE = /\/(?:locked|lockout|account[-_]?locked)(?:[/?#.]|$)/i
-const MFA_BODY_RE = /needs_second_factor|mfa_required|totp_required|autocomplete=["']?one-time-code|enter (?:the |your )?(?:6-digit |verification |authentication |one-time |security )code/i
-const CAPTCHA_BODY_RE = /verify (?:you are|you're|that you are) (?:a )?human|complete the (?:captcha|security check)|cf-chl-|cf_chl_opt|captcha_required/i
-const LOCKOUT_BODY_RE = /account (?:has been |is )?(?:temporarily )?locked|too many (?:failed )?(?:login |sign-in )?attempts|account_locked/i
-const AUTH_CHALLENGE_ERROR_RE = /(?:^|[\s,])error\s*=\s*(?:"([^"]*)"|([^\s,]+))/i
-const REVOKED_DESCRIPTION_RE = /(?:^|[\s,])error_description\s*=\s*"token revoked"(?=\s|,|$)/i
-const REVOKED_AUTH_CODES: ReadonlySet<unknown> = new Set(['session_revoked', 'token_revoked'])
-const EXPIRED_AUTH_CODES = new Set(['session_expired', 'token_expired', 'jwt_expired', 'invalid_token'])
+const WIRE_AUTH_ERROR = z.enum([
+  'session_revoked', 'token_revoked', 'session_expired', 'token_expired', 'jwt_expired', 'invalid_token',
+  'needs_second_factor', 'mfa_required', 'totp_required', 'captcha_required', 'account_locked',
+])
+type WireAuthError = z.infer<typeof WIRE_AUTH_ERROR>
+const BLOCKED_AUTH_CODES = {
+  needs_second_factor: 'mfa', mfa_required: 'mfa', totp_required: 'mfa',
+  captcha_required: 'captcha', account_locked: 'lockout',
+} as const satisfies Partial<Record<WireAuthError, 'mfa' | 'captcha' | 'lockout'>>
 const HTML_DOC_RE = /^\s*(?:<!doctype\s+html|<html[\s>])/i
-const PASSWORD_INPUT_RE = /<input\b[^>]*\btype\s*=\s*["']?password\b/gi
-const SIGN_IN_TEXT_RE = /\b(?:sign|log)\s?in\b/i
-const LOGOUT_TEXT_RE = /\b(?:sign|log)\s?out\b/i
-const DATA_REQUEST_PATH_RE = /(?:^|\/)(?:api|graphql|trpc|rpc|v\d+)(?:\/|$|\?)/i
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 const RPC_REDIRECT_HEADERS = ['x-action-redirect', 'x-nextjs-redirect'] as const
 const PROBE_BASE = 'http://liveness.invalid'
-
 const AUTH_DEAD_REASONS = { 401: 'http_401', 407: 'http_407', 419: 'http_419', 440: 'http_440' } as const
-/** HTTP status codes that explicitly challenge or indicate an expired session. */
-export const AUTH_DEAD_STATUSES: ReadonlySet<number> = new Set(Object.keys(AUTH_DEAD_REASONS).map(Number))
 
 export interface SessionExpiryRequestContext {
   method?: string
@@ -88,8 +76,6 @@ export interface SessionExpiryRequestContext {
 
 export interface SessionExpiryResponseInput extends LivenessProbeResult, AuthLivenessCalibration {
   status: number
-  /** Request that produced the response; enables exact protocol decoding and structural SPA login-shell detection. */
-  request?: SessionExpiryRequestContext | null
   /** Calibrated {@link fingerprintLoginShell} of the target's unauthenticated login shell document. */
   loginShellFingerprint?: string | null
 }
@@ -110,11 +96,10 @@ export interface SessionExpirySignal {
   expired: boolean
   reason: SessionExpiryReason | null
   redirectTarget?: string
+  blocked?: Extract<SessionLivenessState, { status: 'blocked' }>['reason']
 }
 
 type AuthStateObservation = LivenessProbeResult & AuthLivenessCalibration & {
-  request?: SessionExpiryRequestContext | null
-  requestPath?: string
   loginShellFingerprint?: string | null
 }
 
@@ -126,8 +111,8 @@ type AuthState = Exclude<SessionLivenessState, { status: 'dead' }> | {
   graphql?: true
 }
 
-const capBody = (text: string | undefined): string =>
-  !text ? '' : text.length > LIVENESS_MAX_BODY_BYTES ? text.substring(0, LIVENESS_MAX_BODY_BYTES) : text
+const evidenceBody = (text: string | undefined): string | undefined =>
+  text !== undefined && text.length <= SESSION_LIVENESS_BUDGET.maxBodyChars ? text : undefined
 
 function httpUrl(raw: string | undefined | null, base = PROBE_BASE): URL | null {
   if (!raw || !URL.canParse(raw, base)) return null
@@ -135,20 +120,14 @@ function httpUrl(raw: string | undefined | null, base = PROBE_BASE): URL | null 
   return (url.protocol === 'http:' || url.protocol === 'https:') && !url.username && !url.password ? url : null
 }
 
-const normalizedPath = (url: URL): string => url.pathname.replace(/\/+$/, '') || '/'
-
-function matchesLoginPath(target: URL, configured: URL | null, local: boolean): boolean {
-  const path = normalizedPath(target)
-  const expected = configured && normalizedPath(configured)
-  if (configured?.origin === target.origin && expected &&
-      (path === expected || (expected !== '/' && path.startsWith(`${expected}/`)))) return true
-  return LOGIN_PATH_RE.test(path) || IDP_PATH_RE.test(path) || LOGIN_ACTION_PATH_RE.test(path) ||
-    (local && LOCAL_AUTH_PATH_RE.test(path))
-}
-
-function isLoginRedirect(target: URL, configured: URL | null, requestOrigin: string): boolean {
-  const local = target.origin === requestOrigin
-  return matchesLoginPath(target, configured, local) || (local && LOGIN_REDIRECT_QUERY_RE.test(target.search))
+function matchesLoginUrl(target: URL, configured: URL | null): boolean {
+  if (!configured || target.origin !== configured.origin ||
+      target.pathname !== configured.pathname || target.hash !== configured.hash) return false
+  return [...new Set(configured.searchParams.keys())].every(key => {
+    const expected = configured.searchParams.getAll(key)
+    const values = target.searchParams.getAll(key)
+    return expected.length === values.length && expected.every((value, index) => values[index] === value)
+  })
 }
 
 function flatHeaders(headers: LivenessProbeResult['headers']): Record<string, string> {
@@ -161,7 +140,7 @@ function flatHeaders(headers: LivenessProbeResult['headers']): Record<string, st
 }
 
 function stableDocument(body: string): string {
-  return capBody(body)
+  return body
     .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '<script>')
     .replace(/\s(?:nonce|integrity|value|content)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
     .replace(/[A-Za-z0-9+/_=-]{24,}/g, '#')
@@ -170,20 +149,23 @@ function stableDocument(body: string): string {
     .trim()
 }
 
-/** Stable body fingerprint for comparing authenticated, anonymous and catch-all responses. */
-export function fingerprintLivenessBody(body: string): string {
+function fingerprintLivenessBody(body: string): string {
   return createHash('sha256').update(stableDocument(body)).digest('hex').substring(0, 32)
 }
 
 export function fingerprintLoginShell(html: string | null | undefined): string | null {
-  return typeof html === 'string' && HTML_DOC_RE.test(html) ? fingerprintLivenessBody(html) : null
+  const body = evidenceBody(html ?? undefined)
+  return body && HTML_DOC_RE.test(body) ? fingerprintLivenessBody(body) : null
 }
 
-function isDataRequest(req: SessionExpiryRequestContext): boolean {
-  const method = (req.method ?? 'GET').toUpperCase()
-  if (method !== 'GET' && method !== 'HEAD') return true
-  const accept = flatHeaders(req.headers).accept ?? ''
-  return (/json/i.test(accept) && !/html/i.test(accept)) || DATA_REQUEST_PATH_RE.test(req.pathAndQuery)
+export function calibrationForRequest(
+  calibration: BrowserLivenessCalibration | undefined,
+  method: string,
+  url: URL,
+): AuthLivenessCalibration {
+  if (method.toUpperCase() !== 'GET' || calibration?.url !== url.href) return {}
+  const { expectedStatus, anonymousStatus, authenticatedBodyFp, loginShellFp, spaCatchallFp } = calibration
+  return { expectedStatus, anonymousStatus, authenticatedBodyFp, loginShellFp, spaCatchallFp }
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -215,123 +197,112 @@ function decodeAuthEnvelope(
 ): DecodedResponse | null {
   if (request) {
     const { pathAndQuery, ...context } = request
-    return decodeProtocolResponse({ ...context, origin, path: pathAndQuery }, response)
+    const decoded = decodeProtocolResponse({ ...context, origin, path: pathAndQuery }, response)
+    if (decoded.transport !== 'rest') return decoded
   }
-  const body = response.body?.trimStart()
-  if (!body || !/^[[{]/.test(body)) return null
-  const json = parseBody(body)
-  const envelope = envelopeRequest(json)
-  return envelope ? decodeProtocolResponse(envelope, { ...response, json }) : null
+  const envelope = envelopeRequest(response.json)
+  return envelope ? decodeProtocolResponse(envelope, response) : null
 }
 
-function blockedAuthState(
-  status: number | undefined,
-  movedPath: string,
-  body: string,
-  rendered: string,
-): Extract<AuthState, { status: 'blocked' }> | null {
-  if (status === 423 || LOCKOUT_PATH_RE.test(movedPath)) return { status: 'blocked', reason: 'lockout' }
-  if (MFA_PATH_RE.test(movedPath)) return { status: 'blocked', reason: 'mfa' }
-  if (CAPTCHA_PATH_RE.test(movedPath)) return { status: 'blocked', reason: 'captcha' }
-  if (movedPath || (status ?? 200) >= 400 || !LOGOUT_TEXT_RE.test(rendered)) {
-    const text = body === rendered ? body : `${body}\n${rendered}`
-    if (CAPTCHA_BODY_RE.test(text)) return { status: 'blocked', reason: 'captcha' }
-    if (MFA_BODY_RE.test(text)) return { status: 'blocked', reason: 'mfa' }
-    if (LOCKOUT_BODY_RE.test(text)) return { status: 'blocked', reason: 'lockout' }
+function readWireAuthError(json: unknown): WireAuthError | undefined {
+  const record = asRecord(json)
+  if (!record) return undefined
+  for (const value of [record.error_code, record.code, record.error]) {
+    const result = WIRE_AUTH_ERROR.safeParse(value)
+    if (result.success) return result.data
   }
-  return null
+  return undefined
 }
 
-function isLoginShell(input: AuthStateObservation, rendered: string): boolean {
+function matchesAnonymousShell(input: AuthStateObservation, body: string | undefined): boolean {
   const anonymous = input.loginShellFp ?? input.loginShellFingerprint
-  if (rendered && (anonymous || input.authenticatedBodyFp || input.spaCatchallFp)) {
-    const observed = fingerprintLivenessBody(rendered)
-    if (observed === input.authenticatedBodyFp || observed === input.spaCatchallFp) return false
-    if (observed === anonymous) return true
-  }
-  const passwords = rendered.match(PASSWORD_INPUT_RE)?.length ?? 0
-  if (HTML_DOC_RE.test(rendered) && input.request && isDataRequest(input.request)) return passwords > 0
-  return Boolean(input.requestPath && passwords === 1 && SIGN_IN_TEXT_RE.test(rendered) && !LOGOUT_TEXT_RE.test(rendered))
+  if (!body || !anonymous || anonymous === input.authenticatedBodyFp || anonymous === input.spaCatchallFp) return false
+  return fingerprintLoginShell(body) === anonymous
 }
 
-/** Classify a response against the authenticated status and anonymous login signature when available. */
+/** Classify a response against wire evidence and calibrated observations of the same route. */
 export function classifyAuthState(input: AuthStateObservation): AuthState {
   const { status } = input
   const headers = flatHeaders(input.headers)
   const requestOrigin = httpUrl(input.requestOrigin)?.origin
-  const requested = httpUrl(input.request?.pathAndQuery ?? input.requestPath, requestOrigin)
+  const requested = httpUrl(input.request?.pathAndQuery, requestOrigin)
   const base = requestOrigin ?? requested?.origin ?? PROBE_BASE
   const final = httpUrl(input.finalUrl, base)
   const login = httpUrl(input.loginUrl, base)
-  const explicitLocation = input.location ?? (status !== undefined && REDIRECT_STATUSES.has(status) ? headers.location : undefined)
-  const location = explicitLocation?.trim()
+  const location = (input.location ?? (status !== undefined && REDIRECT_STATUSES.has(status) ? headers.location : undefined))?.trim()
   const landed = location ? httpUrl(location, final?.href ?? requested?.href ?? base) : final
-  const moved = landed && (Boolean(location) || !requested || normalizedPath(landed) !== normalizedPath(requested) ||
-    landed.search !== requested.search || (base !== PROBE_BASE && landed.origin !== base))
-  const body = capBody(input.body)
-  const rendered = capBody(input.renderedBody) || body
+  const moved = landed && (Boolean(location) || !requested || landed.origin !== requested.origin ||
+    landed.pathname !== requested.pathname || landed.search !== requested.search || landed.hash !== requested.hash)
 
-  const blocked = blockedAuthState(status, moved ? landed.pathname : '', body, rendered)
-  if (blocked) return blocked
-  // The final status of a followed cross-origin hop belongs to the destination.
-  const redirectOrigin = location ? final?.origin ?? base : base
-  const loginRedirect = moved && isLoginRedirect(landed, login, redirectOrigin)
-  if (!location && final && base !== PROBE_BASE && final.origin !== base) {
-    if (loginRedirect) return { status: 'dead', reason: 'login_redirect', redirectTarget: final.href }
-    if (status !== undefined && status >= 400) return { status: 'inconclusive', reason: 'unexpected_status' }
-    return { status: 'alive' }
+  // A followed navigation's HTTP/DOM evidence belongs to its final origin.
+  if (input.finalUrl !== undefined && (!final || (base !== PROBE_BASE && final.origin !== base))) {
+    return final && moved && matchesLoginUrl(final, login)
+      ? { status: 'dead', reason: 'login_redirect', redirectTarget: final.href }
+      : { status: 'inconclusive', reason: 'unexpected_status' }
   }
-  // A provider's explicit wire status is preserved for callers that distinguish an intentional sign-out.
+
+  const body = evidenceBody(input.body)
+  const rendered = evidenceBody(input.renderedBody)
+  const json = body && /^[[{]/.test(body.trimStart()) ? parseBody(body) : undefined
+  const code = readWireAuthError(json)
+  const onRequestedRoute = !final || !requested ||
+    (final.pathname === requested.pathname && final.search === requested.search && final.hash === requested.hash)
+  const blocked = code && Object.hasOwn(BLOCKED_AUTH_CODES, code)
+    ? BLOCKED_AUTH_CODES[code as keyof typeof BLOCKED_AUTH_CODES] : undefined
+  if (blocked || status === 423) return { status: 'blocked', reason: blocked ?? 'lockout' }
   if (headers['x-clerk-auth-status']?.trim().toLowerCase() === 'signed-out') {
     return { status: 'dead', reason: 'clerk_signed_out' }
   }
-  const challenge = headers['www-authenticate'] ?? ''
-  const challengeError = AUTH_CHALLENGE_ERROR_RE.exec(challenge)
-  const challengeCode = (challengeError?.[1] ?? challengeError?.[2])?.toLowerCase()
-  const denial = (status === 401 || status === 403) && body.length === input.body?.length
-    ? asRecord(parseBody(body)) : null
-  const code = denial?.error ?? denial?.code ?? denial?.error_code
-  const revoked = (status === 401 || status === 403) &&
-    (REVOKED_AUTH_CODES.has(code) || REVOKED_AUTH_CODES.has(challengeCode) || REVOKED_DESCRIPTION_RE.test(challenge))
-  if (status !== undefined && AUTH_DEAD_STATUSES.has(status)) {
-    return { status: 'dead', reason: AUTH_DEAD_REASONS[status as keyof typeof AUTH_DEAD_REASONS], ...(revoked ? { revoked } : {}) }
+
+  const challengeErrors = status === 401 || status === 403 ? bearerChallengeErrors(input.headers ?? {}) : null
+  const revoked = code === 'session_revoked' || code === 'token_revoked' ||
+    challengeErrors?.has('session_revoked') || challengeErrors?.has('token_revoked')
+  if (status !== undefined && Object.hasOwn(AUTH_DEAD_REASONS, status)) {
+    const reason = AUTH_DEAD_REASONS[status as keyof typeof AUTH_DEAD_REASONS]
+    return { status: 'dead', reason, ...(revoked ? { revoked: true } : {}) }
   }
   if (status === 403) {
     const matchedAnonymous = input.expectedStatus !== undefined && input.expectedStatus >= 200 &&
-      input.expectedStatus < 400 && input.anonymousStatus === status
-    if (revoked || challengeCode === 'invalid_token' || (typeof code === 'string' && EXPIRED_AUTH_CODES.has(code)) || matchedAnonymous) {
-      return { status: 'dead', reason: 'http_403_session_expired', ...(revoked ? { revoked } : {}) }
+      input.expectedStatus < 300 && input.anonymousStatus === status && onRequestedRoute
+    if (revoked || challengeErrors?.has('invalid_token') || code === 'invalid_token' ||
+        code === 'session_expired' || code === 'token_expired' || code === 'jwt_expired' || matchedAnonymous) {
+      return { status: 'dead', reason: 'http_403_session_expired', ...(revoked ? { revoked: true } : {}) }
     }
   }
 
-  if (loginRedirect) {
-    return { status: 'dead', reason: 'login_redirect', redirectTarget: location ?? landed.href }
+  if (moved && matchesLoginUrl(landed, login)) {
+    return { status: 'dead', reason: 'login_redirect', redirectTarget: landed.href }
   }
 
   if (status === undefined || (status >= 200 && status < 300)) {
-    if ((!requested || !matchesLoginPath(requested, login, true)) && (!moved || landed.origin === base)) {
-      if (isLoginShell(input, rendered)) return { status: 'dead', reason: 'spa_login_shell' }
+    if (!requested || !matchesLoginUrl(requested, login)) {
+      if (onRequestedRoute && matchesAnonymousShell(input, rendered ?? body)) {
+        return { status: 'dead', reason: 'spa_login_shell' }
+      }
       if (input.request) {
         for (const name of RPC_REDIRECT_HEADERS) {
-          const raw = headers[name]?.split(';')[0]?.trim()
-          const target = httpUrl(raw, requested?.href ?? base)
-          if (raw && target && isLoginRedirect(target, login, base)) {
-            return { status: 'dead', reason: 'rpc_login_redirect', redirectTarget: raw }
+          const header = headers[name]
+          const raw = name === 'x-action-redirect' ? header?.replace(/;(?:push|replace)$/, '') : header
+          const target = httpUrl(raw?.trim(), requested?.href ?? base)
+          if (target && matchesLoginUrl(target, login)) {
+            return { status: 'dead', reason: 'rpc_login_redirect', redirectTarget: target.href }
           }
         }
       }
     }
-    const decoded = body.length === (input.body?.length ?? 0)
-      ? decodeAuthEnvelope({ status: status ?? 200, headers, body }, input.request, base) : null
-    const headerRedirect = decoded?.denialReason === 'auth_redirect' && RPC_REDIRECT_HEADERS.some(name => Boolean(headers[name]))
-    if (!headerRedirect && decoded?.transport !== 'rest' && decoded?.outcome === 'denied' && !decoded.hasSubstantiveData &&
-        semanticHttpStatus(status ?? 200, decoded) === 401) {
+
+    // The envelope fallback covers callers without a captured operation, including browser navigations.
+    const response = { status: status ?? 200, headers, ...(body !== undefined ? { body } : {}), json }
+    const decoded = json ? decodeAuthEnvelope(response, input.request, base) : null
+    if (decoded?.denialReason !== 'auth_redirect' && decoded?.transport !== 'rest' &&
+        decoded?.outcome === 'denied' && !decoded.hasSubstantiveData && semanticHttpStatus(status ?? 200, decoded) === 401) {
       return { status: 'dead', reason: 'protocol_unauthenticated', ...(decoded.transport === 'graphql' ? { graphql: true } : {}) }
     }
   }
 
   if (status !== undefined && status >= 500) return { status: 'inconclusive', reason: 'server_error' }
-  if (status !== undefined && status >= 400 && input.expectedStatus !== undefined && status !== input.expectedStatus) {
+  if (status !== undefined && (status < 200 || status >= 300)) return { status: 'inconclusive', reason: 'unexpected_status' }
+  if (input.expectedStatus !== undefined && (status !== input.expectedStatus || !onRequestedRoute)) {
     return { status: 'inconclusive', reason: 'unexpected_status' }
   }
   return { status: 'alive' }
@@ -339,12 +310,17 @@ export function classifyAuthState(input: AuthStateObservation): AuthState {
 
 /** Preserve the existing browser refresh verdict names over the shared classification. */
 export function classifyLivenessProbe(probe: LivenessProbeResult, signature: AuthLivenessSignature): SessionLivenessState {
-  const verdict = classifyAuthState({ ...probe, ...signature, requestPath: signature.verifyPath })
+  const verdict = classifyAuthState({
+    ...probe,
+    ...signature,
+    request: probe.request ?? { method: signature.verifyMethod, pathAndQuery: signature.verifyPath },
+  })
   if (verdict.status !== 'dead') return verdict
   if (verdict.revoked) return { status: 'dead', reason: 'revoked' }
   switch (verdict.reason) {
     case 'login_redirect':
-    case 'rpc_login_redirect': return { status: 'dead', reason: 'redirect_login' }
+    case 'rpc_login_redirect':
+      return { status: 'dead', reason: 'redirect_login', ...(verdict.redirectTarget ? { redirectTarget: verdict.redirectTarget } : {}) }
     case 'spa_login_shell': return { status: 'dead', reason: 'login_shell' }
     case 'protocol_unauthenticated':
       return { status: 'dead', reason: verdict.graphql ? 'graphql_unauthenticated' : 'protocol_unauthenticated' }
@@ -385,21 +361,28 @@ export class SessionLivenessError extends Error {
 export function normalizeVerifyPath(raw?: string): string {
   const trimmed = (raw ?? '/').trim()
   if (!trimmed) return '/'
-  if (!trimmed.startsWith('/') || trimmed.startsWith('//')) throw new Error('verifyPath must be a relative path starting with "/".')
-  return trimmed.substring(0, 512)
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || /[\t\r\n\\]/.test(trimmed)) {
+    throw new Error('verifyPath must be a relative path starting with "/".')
+  }
+  if (trimmed.length > SESSION_LIVENESS_BUDGET.maxVerifyPathChars) {
+    throw new Error('verifyPath exceeds the verification path budget.')
+  }
+  return trimmed
 }
 
 interface NavigationRequest {
   url?(): string
+  method?(): string
+  headers?(): Record<string, string>
   redirectedFrom?(): NavigationRequest | null
 }
 
-function initialNavigationOrigin(request: NavigationRequest | undefined): string | undefined {
+function initialNavigationRequest(request: NavigationRequest | undefined): NavigationRequest | undefined {
   const visited = new Set<NavigationRequest>()
   for (let hop = request; hop && !visited.has(hop); ) {
     visited.add(hop)
     const previous = hop.redirectedFrom?.()
-    if (!previous) return httpUrl(hop.url?.())?.origin
+    if (!previous) return hop
     hop = previous
   }
   return undefined
@@ -424,19 +407,36 @@ export async function assertBrowserSessionLive(params: {
     text?(): Promise<string>
     request?(): NavigationRequest
   }
-  const probeFn: LivenessProbeFn = async () => ({
-    status: typeof response.status === 'function' ? response.status() : undefined,
-    finalUrl: page.url(),
-    headers: typeof response.headers === 'function' ? response.headers() : undefined,
-    body: typeof response.text === 'function' ? await response.text().catch(() => undefined) : undefined,
-    renderedBody: typeof page.content === 'function' ? await page.content().catch(() => undefined) : undefined,
-  })
+  const initial = initialNavigationRequest(response.request?.())
   const signature: AuthLivenessSignature = {
-    verifyMethod: 'GET', requestOrigin: initialNavigationOrigin(response.request?.()),
-    ...params.signature, verifyPath: params.verifyPath,
+    verifyMethod: initial?.method?.() ?? 'GET',
+    requestOrigin: httpUrl(initial?.url?.())?.origin,
+    ...params.signature,
+    verifyPath: params.verifyPath,
+  }
+  let navigationStable = true
+  const probeFn: LivenessProbeFn = async () => {
+    const startingUrl = page.url()
+    const body = await response.text?.().catch(() => undefined)
+    const renderedBody = await page.content?.().catch(() => undefined)
+    const finalUrl = page.url()
+    navigationStable = finalUrl === startingUrl
+    return {
+      request: {
+        method: signature.verifyMethod,
+        pathAndQuery: signature.verifyPath,
+        ...(initial?.headers ? { headers: initial.headers() } : {}),
+      },
+      status: response.status?.(),
+      finalUrl,
+      headers: response.headers?.(),
+      body,
+      renderedBody: navigationStable ? renderedBody : undefined,
+    }
   }
   const verdict = await verifySessionLiveness(probeFn, signature, params.isRevoked)
   if (verdict.status !== 'alive') throw new SessionLivenessError(verdict)
+  if (!navigationStable) throw new SessionLivenessError({ status: 'inconclusive', reason: 'unexpected_status' })
 }
 
 export type StorageTokenKind = 'access' | 'unknown' | 'id'
@@ -669,13 +669,6 @@ export function reauthErrorClass(err: unknown): string {
   return 'unknown'
 }
 
-// kovo-cap: PersonaSessionKeeper bounds (known-good templates LRU-evicted and counted; soft-200 refresh pacing window)
-export const PERSONA_SESSION_KEEPER_LIMITS = Object.freeze({
-  maxTemplates: 4_096,
-  minSoftRefreshIntervalMs: 5_000,
-  consecutiveFailureThreshold: 3,
-})
-
 /** What flagged the expiry: a status / redirect / envelope signal (`status`) or the request-context soft-200 RPC check. */
 export type KeeperRefreshTrigger = 'status' | 'soft200'
 
@@ -693,7 +686,7 @@ export interface PersonaSessionKeeperStats {
   readonly refreshes: number
   readonly joined: number
   readonly paced: number
-  readonly evictedTemplates: number
+  readonly omittedTemplates: number
 }
 
 /**
@@ -710,7 +703,7 @@ export class PersonaSessionKeeper {
   private readonly lastSoftRefresh = new Map<string, number>()
   private readonly inflight = new Map<string, Promise<unknown>>()
   private readonly counters = {
-    successes: 0, authFailures: 0, unexpectedFailures: 0, refreshes: 0, joined: 0, paced: 0, evictedTemplates: 0,
+    successes: 0, authFailures: 0, unexpectedFailures: 0, refreshes: 0, joined: 0, paced: 0, omittedTemplates: 0,
   }
   private readonly now: () => number
   private readonly limits: typeof PERSONA_SESSION_KEEPER_LIMITS
@@ -721,17 +714,17 @@ export class PersonaSessionKeeper {
   }
 
   /** A `2xx` answer without an expiry signal: the template is known-good for the persona; its failure streak resets. */
-  noteSuccess(personaKey: string, template: string): void {
+  noteSuccess(personaKey: string, template: string): boolean {
     this.counters.successes += 1
     this.failures.delete(personaKey)
     const key = `${personaKey}\0${template}`
-    this.knownGood.delete(key)
-    this.knownGood.set(key, true)
-    for (const k of this.knownGood.keys()) {
-      if (this.knownGood.size <= this.limits.maxTemplates) break
-      this.knownGood.delete(k)
-      this.counters.evictedTemplates += 1
+    if (this.knownGood.has(key)) return true
+    if (this.knownGood.size >= this.limits.maxTemplates) {
+      this.counters.omittedTemplates += 1
+      return false
     }
+    this.knownGood.set(key, true)
+    return true
   }
 
   /** Record one auth failure and decide whether it may trigger a refresh. */

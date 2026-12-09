@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { detectSessionExpiry } from '../src/server/boundary/auth/persona-auth.ts'
+import { PERSONA_SESSION_KEEPER_LIMITS } from '../src/server/core/budgets/run-safety-budgets-auth.ts'
 import {
-  AUTH_DEAD_STATUSES,
   assertBrowserSessionLive,
   classifyLivenessProbe,
-  fingerprintLivenessBody,
+  fingerprintLoginShell,
+  PersonaSessionKeeper,
   SessionLivenessError,
   type AuthLivenessSignature,
   type LivenessProbeResult,
@@ -18,14 +19,14 @@ const CDN = 'https://assets.example.test'
 const VERIFY_PATH = '/dashboard'
 const AUTHENTICATED = '<html><main data-view="dashboard">Welcome</main></html>'
 const ANONYMOUS = '<html><main data-view="signin">Welcome</main></html>'
-const anonymousFp = fingerprintLivenessBody(ANONYMOUS)
+const anonymousFp = fingerprintLoginShell(ANONYMOUS)!
 const SIGNATURE: AuthLivenessSignature = {
   verifyMethod: 'GET',
   verifyPath: VERIFY_PATH,
   requestOrigin: APP,
   expectedStatus: 200,
   anonymousStatus: 302,
-  authenticatedBodyFp: fingerprintLivenessBody(AUTHENTICATED),
+  authenticatedBodyFp: fingerprintLoginShell(AUTHENTICATED)!,
   loginShellFp: anonymousFp,
 }
 
@@ -48,67 +49,82 @@ function checkParity(
   assert.equal(liveness.status === 'dead', expiry.expired)
 }
 
-const redirections = [
-  ['Devise', '/users/sign_in', true],
-  ['Rails', '/session/new', true],
-  ['Keycloak', `${IDP}/realms/demo/protocol/openid-connect/auth?client_id=qa`, true],
-  ['XWiki', '/xwiki/bin/login/XWiki/XWikiLogin', true],
-  ['NextAuth', '/api/auth/signin?callbackUrl=%2Fdashboard', true],
-  ['Okta', `${IDP}/oauth2/default/v1/authorize?client_id=qa`, true],
-  ['CDN', `${CDN}/exports/download`, false],
-  ['CDN with login query', `${CDN}/exports/download?session_expired=true&next=/login`, false],
-  ['CDN login assets', `${CDN}/assets/login/logo.svg`, false],
-  ['S3', 'https://bucket.s3.amazonaws.com/archive?reauth=1', false],
-  ['OAuth metadata', `${IDP}/oauth2/default/v1/keys`, false],
-  ['non-HTTP location', 'javascript:/login', false],
-] as const
-
-for (const [name, location, dead] of redirections) {
-  test(`session parity for ${name} redirect`, () => {
-    checkParity({ status: 302, headers: { Location: [location] } }, dead ? 'login_redirect' : null)
-  })
-}
-
-test('calibrated redirect requires the login origin and path', () => {
-  const loginUrl = `${IDP}/resume`
-  checkParity({ status: 302, location: `${loginUrl}?return=%2Fdashboard` }, 'login_redirect', {
+test('login redirects require the configured origin, exact path and configured query values', () => {
+  const loginUrl = `${IDP}/resume?flow=login`
+  checkParity({ status: 302, location: `${loginUrl}&return=%2Fdashboard` }, 'login_redirect', {
     loginUrl,
   })
-  checkParity({ status: 302, location: `${CDN}/resume` }, null, { loginUrl })
-  checkParity({ status: 302, location: `${IDP}/resume-backup` }, null, { loginUrl })
-  checkParity({ status: 302, location: `${CDN}/exports/file` }, null, { loginUrl: CDN })
-  checkParity({ status: 200, finalUrl: `${IDP}${VERIFY_PATH}` }, 'login_redirect', {
-    loginUrl: `${IDP}${VERIFY_PATH}`,
-  })
+  checkParity({ status: 302, location: `${CDN}/resume?flow=login` }, null, { loginUrl })
+  checkParity({ status: 302, location: `${IDP}/resume/extra?flow=login` }, null, { loginUrl })
+  checkParity({ status: 302, location: `${IDP}/resume?flow=other` }, null, { loginUrl })
+  checkParity({ status: 200, finalUrl: loginUrl }, 'login_redirect', { loginUrl })
   checkParity({ status: 200, finalUrl: `${CDN}${VERIFY_PATH}`, renderedBody: ANONYMOUS }, null, {
     loginUrl,
   })
-  checkParity({ status: 200, finalUrl: `${APP}${VERIFY_PATH}?reauth=1` }, 'login_redirect')
-  checkParity({ status: 200, finalUrl: `${APP}${VERIFY_PATH}?reauth=1` }, null, {
-    verifyPath: `${VERIFY_PATH}?reauth=1`,
-  })
+
+  for (const location of [
+    '/authorize',
+    '/auth',
+    '/xwiki/bin/login/XWiki/XWikiLogin',
+    '/exports?expired=true',
+    'javascript:/login',
+  ]) {
+    checkParity({ status: 302, headers: { Location: [location] } }, null, { loginUrl })
+  }
+  checkParity({ status: 200, finalUrl: `${APP}${VERIFY_PATH}?reauth=1` }, null)
+  checkParity({ status: 200, finalUrl: `${APP}/#/settings` }, null, { loginUrl: `${APP}/#/login` })
 })
 
-test('browser navigation attributes the final status to the redirect destination', async () => {
-  const initialRequest = { url: () => `${APP}${VERIFY_PATH}` }
-  const cdnUrl = `${CDN}${VERIFY_PATH}?reauth=1`
+test('browser navigation does not attribute a cross-origin HTTP status to the verification origin', async () => {
+  const cdnUrl = `${CDN}${VERIFY_PATH}`
+  for (const status of [200, 401]) {
+    await assert.rejects(
+      assertBrowserSessionLive({
+        page: { url: () => cdnUrl },
+        navResponse: { status: () => status },
+        verifyPath: VERIFY_PATH,
+        signature: { requestOrigin: APP },
+      }),
+      (error: unknown) =>
+        error instanceof SessionLivenessError && error.code === 'SESSION_INCONCLUSIVE',
+    )
+    checkParity({ status, finalUrl: cdnUrl }, null)
+  }
+})
+
+test('browser and broker preserve the resolved RPC login redirect', async () => {
+  const headers = { 'x-action-redirect': '../resume;push' }
+  const path = '/account/dashboard'
+  const loginUrl = `${APP}/resume`
+  const request = { method: 'GET', pathAndQuery: path }
+  const verdict = detectSessionExpiry({
+    status: 200,
+    headers,
+    request,
+    requestOrigin: APP,
+    loginUrl,
+  })
+  assert.deepEqual(verdict, {
+    expired: true,
+    reason: 'rpc_login_redirect',
+    redirectTarget: loginUrl,
+  })
   await assert.rejects(
     assertBrowserSessionLive({
-      page: { url: () => cdnUrl },
-      navResponse: {
-        status: () => 401,
-        request: () => ({ url: () => cdnUrl, redirectedFrom: () => initialRequest }),
-      },
-      verifyPath: VERIFY_PATH,
+      page: { url: () => `${APP}${path}` },
+      navResponse: { status: () => 200, headers: () => headers },
+      verifyPath: path,
+      signature: { requestOrigin: APP, loginUrl },
     }),
     (error: unknown) =>
-      error instanceof SessionLivenessError && error.code === 'SESSION_INCONCLUSIVE',
+      error instanceof SessionLivenessError &&
+      error.verdict.status === 'dead' &&
+      error.verdict.reason === 'redirect_login' &&
+      error.verdict.redirectTarget === loginUrl,
   )
-  checkParity({ status: 401, finalUrl: cdnUrl }, null)
 })
 
-test('session parity for explicit HTTP challenges and a calibrated 403 differential', () => {
-  assert.deepEqual([...AUTH_DEAD_STATUSES], [401, 407, 419, 440])
+test('session parity for explicit statuses and a calibrated 403 differential', () => {
   for (const [status, reason] of [
     [401, 'http_401'],
     [407, 'http_407'],
@@ -120,17 +136,63 @@ test('session parity for explicit HTTP challenges and a calibrated 403 different
   checkParity({ status: 403 }, null)
   checkParity({ status: 403 }, 'http_403_session_expired', { anonymousStatus: 403 })
   checkParity({ status: 403 }, null, { expectedStatus: 403, anonymousStatus: 403 })
-  checkParity(
-    { status: 403, headers: { 'WWW-Authenticate': 'Bearer error="invalid_token"' } },
-    'http_403_session_expired',
-  )
   checkParity({ status: 403, body: '{"message":"session expired"}' }, null)
 })
 
-test('session parity for anonymous shells distinct from authenticated and catch-all responses', () => {
+test('only typed Bearer error parameters can establish token expiry or revocation', () => {
+  const classify = (header: string | string[]) =>
+    detectSessionExpiry({ status: 403, headers: { 'WWW-Authenticate': header } })
+  assert.equal(classify('Basic realm="resource, error=invalid_token"').expired, false)
+  assert.equal(
+    classify('Basic realm="a \\"quoted\\" realm", error="invalid_token", Bearer realm="api"')
+      .expired,
+    false,
+  )
+  assert.equal(classify('Bearer error_description="token revoked"').expired, false)
+  assert.equal(classify('Bearer error="invalid_token", error="insufficient_scope"').expired, false)
+  assert.equal(
+    classify(['Basic realm="api, public"', 'Bearer realm="api", error="invalid_token"']).reason,
+    'http_403_session_expired',
+  )
+  assert.deepEqual(
+    classifyLivenessProbe(
+      { status: 403, headers: { 'www-authenticate': 'Bearer error="token_revoked"' } },
+      SIGNATURE,
+    ),
+    { status: 'dead', reason: 'revoked' },
+  )
+})
+
+test('route words and uncalibrated password forms provide no auth verdict', () => {
+  checkParity({ status: 401, finalUrl: `${APP}/challenge` }, 'http_401')
+  const settings = '<html><main>Sign in help<form><input type="password"></form></main></html>'
+  checkParity({ status: 200, body: settings }, null, {
+    verifyPath: '/v2/settings',
+    loginShellFp: undefined,
+  })
+  checkParity({ status: 200, renderedBody: settings }, null, { loginShellFp: undefined })
+})
+
+test('anonymous shells must differ from authenticated and catch-all responses', () => {
   checkParity({ status: 200, body: AUTHENTICATED }, null)
   checkParity({ status: 200, body: ANONYMOUS }, 'spa_login_shell')
   checkParity({ status: 200, body: ANONYMOUS }, null, { authenticatedBodyFp: anonymousFp })
   checkParity({ status: 200, body: ANONYMOUS }, null, { spaCatchallFp: anonymousFp })
-  checkParity({ status: 200, body: ANONYMOUS }, null, { verifyPath: '/users/sign_in' })
+  checkParity({ status: 200, body: ANONYMOUS }, null, {
+    verifyPath: '/resume',
+    loginUrl: `${APP}/resume`,
+  })
+})
+
+test('template budget pressure keeps previously admitted refresh evidence', () => {
+  const keeper = new PersonaSessionKeeper()
+  assert.equal(keeper.noteSuccess('run\0member', '/known'), true)
+  for (let i = 1; i < PERSONA_SESSION_KEEPER_LIMITS.maxTemplates; i += 1) {
+    assert.equal(keeper.noteSuccess('run\0member', `/route-${i}`), true)
+  }
+  assert.equal(keeper.noteSuccess('run\0member', '/overflow'), false)
+  assert.equal(keeper.stats().omittedTemplates, 1)
+  assert.equal(keeper.gate('run\0member', '/known', 'soft200').reason, 'known_good_template')
+  keeper.disposeRun('run')
+  assert.equal(keeper.noteSuccess('next\0member', '/overflow'), true)
 })

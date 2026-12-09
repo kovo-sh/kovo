@@ -1,6 +1,6 @@
 /** Compatibility exports for the broker and persona session manager. */
 export {
-  fingerprintLoginShell, PERSONA_SESSION_KEEPER_LIMITS, PersonaSessionKeeper,
+  fingerprintLoginShell, PersonaSessionKeeper,
   poolRefreshToReauthOutcome, reauthErrorClass, reauthSucceeded,
 } from './session-liveness.ts'
 export type {

@@ -92,9 +92,17 @@ describe('soft-200 RPC session expiry', () => {
     )
     const action = { method: 'POST', pathAndQuery: '/dashboard', headers: { 'next-action': 'a1' } }
     const actionRedirect = { 'x-action-redirect': '/login;push' }
+    const loginUrl = 'https://app.durability.example/login'
+    const requestOrigin = new URL(loginUrl).origin
     assert.equal(
-      detectSessionExpiry({ status: 200, headers: actionRedirect, body: '', request: action })
-        .expired,
+      detectSessionExpiry({
+        status: 200,
+        headers: actionRedirect,
+        body: '',
+        request: action,
+        loginUrl,
+        requestOrigin,
+      }).expired,
       true,
     )
     const rsc = { method: 'GET', pathAndQuery: '/dashboard', headers: { rsc: '1' } }
@@ -103,11 +111,18 @@ describe('soft-200 RPC session expiry', () => {
       headers: { 'x-nextjs-redirect': '/login' },
       body: '',
       request: rsc,
+      loginUrl,
+      requestOrigin,
     })
     assert.equal(next.reason, 'rpc_login_redirect')
     assert.equal(
-      detectSessionExpiry({ status: 200, headers: { 'x-nextjs-redirect': '/login' }, body: '' })
-        .expired,
+      detectSessionExpiry({
+        status: 200,
+        headers: { 'x-nextjs-redirect': '/login' },
+        body: '',
+        loginUrl,
+        requestOrigin,
+      }).expired,
       false,
     )
     const elsewhere = detectSessionExpiry({
@@ -115,6 +130,8 @@ describe('soft-200 RPC session expiry', () => {
       headers: { 'x-nextjs-redirect': '/items/3' },
       body: '',
       request: rsc,
+      loginUrl,
+      requestOrigin,
     })
     assert.equal(elsewhere.expired, false)
   })
@@ -154,6 +171,7 @@ describe('soft-200 RPC session expiry', () => {
       roleLabel: 'member',
       originAllowlist: [origin],
       authKind: 'login',
+      loginConfig: { adapter: 'json', loginUrl: `${origin}/login` },
       headerName: 'Authorization',
       secret: 'pw',
       canaryMarkers: [],

@@ -17,6 +17,8 @@ import { type NamedSecret, redact, redactHeaders } from '../../redact.ts'
 import { classifyTargetClass, type TargetClass } from '../../target-load-policy.ts'
 import { isServerActionApplicationError, isServerActionPost } from './breaker-status-exemptions.ts'
 import { detectSessionExpiry } from '../auth/persona-auth.ts'
+import { calibrationForRequest } from '../auth/session-liveness.ts'
+import { isLogoutPath } from './session-destructive-path.ts'
 import { PersonaSessionKeeper } from '../auth/session-expiry.ts'
 import { type GlobalKillSwitch, KillSwitchTrippedError } from '../../kill-switch.ts'
 import type { ExchangeCtx } from './spi.ts'
@@ -58,9 +60,6 @@ import type { Grant, JarKeyScope, RequestBroker } from './broker.ts'
 
 /** Seam event of every request-context soft-200 RPC session-expiry detection (keeper decision attached). */
 export const SOFT200_RPC_REAUTH_CHECKED_EVENT = 'broker.soft200_rpc_reauth_checked'
-/** Next.js RPC redirect headers that gate the request-context soft-200 check (cheap pre-filter). */
-const RPC_REDIRECT_HEADERS = ['x-action-redirect', 'x-nextjs-redirect'] as const
-
 export const csrfCookieNameRegex = /^(?:xsrf-token|csrf[_-]?token|_csrf|csrf)$/i
 const csrfInputNameRegex =
   /^(?:_csrf|csrf[_-]?token|csrfmiddlewaretoken|__RequestVerificationToken|authenticity_token|_token)$/i
@@ -544,41 +543,11 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
   }
 
   /**
-   * Request-context soft-200 RPC expiry (Next.js action / RSC redirect to login, structural SPA login shell on a data
-   * request): only `2xx` answers that carry an RPC redirect header or an HTML body are decoded (cheap pre-filter).
-   */
-  private soft200RpcExpired(
-    s: ExchangeHopState,
-    req: BrokerHttpRequest,
-    grant: Grant,
-    personaHandle: string,
-  ): boolean {
-    const { status, headers, body } = s.response
-    if (status < 200 || status >= 300) return false
-    const lower = new Set(Object.keys(headers ?? {}).map(k => k.toLowerCase()))
-    const html = (body ?? '').trimStart().startsWith('<')
-    if (!html && !RPC_REDIRECT_HEADERS.some(h => lower.has(h))) return false
-    const persona = grant.personas?.get(personaHandle)
-    return detectSessionExpiry({
-      status,
-      headers,
-      ...(body !== undefined ? { body } : {}),
-      requestOrigin: s.url.origin,
-      loginUrl: persona?.loginConfig?.loginUrl ?? null,
-      request: {
-        method: req.method,
-        pathAndQuery: `${s.url.pathname}${s.url.search}`,
-        headers: s.cleanHeaders,
-        ...(req.body !== undefined ? { body: req.body } : {}),
-      },
-    }).expired
-  }
-
-  /**
    * Session-expiry auto-refresh (unless `req.disableAutoReauth`): on an expired persona session (status / redirect / protocol
    * envelope, or a soft-200 RPC expiry the `PersonaSessionKeeper` judges unexpected), run the caller-signal-bounded
    * re-auth (or isolated re-mint) once, single-flighted per persona. `null` when no refresh applies. */
   protected async refreshExchangePersona(
+    ctx: ExchangeCtx,
     s: ExchangeHopState,
     req: BrokerHttpRequest,
     grant: Grant,
@@ -602,16 +571,48 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
     const runKey = this.resolveScopeRunKey(req, grant)
     const personaKey = `${runKey}\0${personaHandle}`
     const template = routeCircuitKey(s.url.origin, s.hopRouteTemplate)
-    const trigger = this.shouldAutoReauthOnResponse(s.response, s.url, personaHandle, grant)
-      ? 'status'
-      : this.soft200RpcExpired(s, req, grant, personaHandle)
-        ? 'soft200'
-        : null
-    if (trigger === null) {
-      if (s.response.status >= 200 && s.response.status < 300)
-        keeper.noteSuccess(personaKey, template)
+    const persona = grant.personas?.get(personaHandle)
+    const { status, headers, body } = s.response
+    const wire = ctx.hop.wire
+    if (!wire || wire.protocol === 'ws') return null
+    const method = ctx.hop.method ?? req.method
+    const signal = detectSessionExpiry({
+      ...calibrationForRequest(persona?.livenessCalibration, method, s.url),
+      status,
+      headers,
+      body,
+      requestOrigin: s.url.origin,
+      loginUrl: persona?.loginConfig?.loginUrl,
+      request: {
+        method,
+        pathAndQuery: `${s.url.pathname}${s.url.search}`,
+        ...(wire.options.headers ? { headers: wire.options.headers } : {}),
+        ...(typeof wire.options.body === 'string' ? { body: wire.options.body } : {}),
+      },
+    })
+    if (signal.blocked) return null
+    if (!signal.expired) {
+      if (status >= 200 && status < 300 && !keeper.noteSuccess(personaKey, template)) {
+        const storage = this.options.storage ?? grant.storage
+        storage?.event?.(
+          runKey === 'default' ? null : runKey,
+          'broker.session_keeper_budget_truncated',
+          'Session keeper template budget reached.',
+          { omittedTemplates: keeper.stats().omittedTemplates },
+        )
+      }
       return null
     }
+    if (
+      (signal.reason === 'login_redirect' || signal.reason === 'clerk_signed_out') &&
+      isLogoutPath(s.url.pathname)
+    ) {
+      return null
+    }
+    const trigger =
+      signal.reason === 'rpc_login_redirect' || signal.reason === 'spa_login_shell'
+        ? 'soft200'
+        : 'status'
     const decision = keeper.gate(personaKey, template, trigger)
     if (trigger === 'soft200') {
       const storage = this.options.storage ?? grant.storage

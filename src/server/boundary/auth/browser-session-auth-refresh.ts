@@ -45,6 +45,7 @@ import {
 } from './refresh-abort.ts'
 import {
   assertBrowserSessionLive,
+  calibrationForRequest,
   normalizeVerifyPath,
   wireTruthStorageBearer,
 } from './session-liveness.ts'
@@ -122,7 +123,9 @@ export async function refreshBrowserSessionWith(
     )
   }
 
-  const visitUrl = `${targetUrl.origin}${verifyPath}`
+  const verifyUrl = new URL(verifyPath, targetUrl.origin)
+  const livenessCalibration =
+    options.livenessCalibration?.url === verifyUrl.href ? options.livenessCalibration : undefined
   const settleMs = Math.max(
     200,
     Math.min(10_000, Math.floor(options.settleMs ?? DEFAULT_REFRESH_SETTLE_MS)),
@@ -190,7 +193,7 @@ export async function refreshBrowserSessionWith(
     throwIfRefreshAborted(signal, 'during page setup')
     page.on?.('request', onRequest)
 
-    const navResponse = await page.goto(visitUrl, {
+    const navResponse = await page.goto(verifyUrl.href, {
       waitUntil: 'domcontentloaded',
       timeout: timeoutMs,
     })
@@ -205,7 +208,17 @@ export async function refreshBrowserSessionWith(
     await page.waitForTimeout(Math.min(settleMs, 1_500))
     throwIfRefreshAborted(signal, 'while settling')
     // Behavioral liveness: login redirect / login shell / 401 / GraphQL UNAUTHENTICATED / MFA never yield `refreshed`.
-    await assertBrowserSessionLive({ page, navResponse, verifyPath, isRevoked: options.isRevoked })
+    await assertBrowserSessionLive({
+      page,
+      navResponse,
+      verifyPath,
+      isRevoked: options.isRevoked,
+      signature: {
+        ...calibrationForRequest(livenessCalibration, 'GET', verifyUrl),
+        requestOrigin: targetUrl.origin,
+        loginUrl: options.loginUrl,
+      },
+    })
 
     const rawFreshState = await context.storageState()
     throwIfRefreshAborted(signal, 'while reading storage state')
@@ -243,6 +256,7 @@ export async function refreshBrowserSessionWith(
         targetOrigin: targetUrl.origin,
         capturedAt: Date.now(),
         storageState: freshStorageState,
+        ...(livenessCalibration ? { livenessCalibration } : {}),
         ...(Object.keys(mergedHeaders).length ? { observedHeaders: mergedHeaders } : {}),
         ...(mergedByOrigin ? { observedHeadersByOrigin: mergedByOrigin } : {}),
       },

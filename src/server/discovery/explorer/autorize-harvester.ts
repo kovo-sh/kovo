@@ -206,6 +206,7 @@ class HarvestRun {
       origin: this.origin,
       maxDepth: opts.maxDepth ?? AUTORIZE_HARVEST_NAV_BUDGET.maxDepth,
       clean,
+      personas: opts.grant.personas,
       ...(ports.ledgerRows ? { ledgerRows: ports.ledgerRows } : {}),
     })
   }

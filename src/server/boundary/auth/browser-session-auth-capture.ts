@@ -9,6 +9,8 @@ import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import { newHardenedBrowserContext } from '../browser/launch.ts'
 import { normalizeBrowserStorageBundle, normalizePlaywrightStorageState } from '../custody/vault.ts'
 import type { BrowserStorageBundle, PlaywrightStorageState } from '../custody/vault.ts'
+import type { BrowserLivenessCalibration } from '../custody/vault-types.ts'
+import { SESSION_LIVENESS_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
 import type {
   InteractiveCaptureHost,
@@ -43,6 +45,7 @@ import type {
   ScreencastFrame,
 } from './browser-session-auth-types.ts'
 import { buildObservedHeaderMaps, findJwtInStorage } from './browser-session-headers.ts'
+import { fingerprintLoginShell } from './session-liveness.ts'
 
 /** Normalized capture geometry/TTL resolved by `startInteractiveLoginCapture` from its options + defaults. */
 export interface InteractiveCaptureGeometry {
@@ -209,6 +212,7 @@ function buildCapturedBrowserBundle(
   storageState: PlaywrightStorageState,
   meta: InteractiveCaptureMetadata,
   headersByOrigin: InteractiveRequestObserver['headersByOrigin'],
+  livenessCalibration?: BrowserLivenessCalibration,
 ): BrowserStorageBundle {
   // H-8 credential isolation: extract observed auth headers ONLY from first-party app origins
   // (never from external IdP origins), preferring `verifyOrigin` last so it wins.
@@ -229,6 +233,7 @@ function buildCapturedBrowserBundle(
       targetOrigin: meta.verifyOrigin,
       capturedAt: Date.now(),
       storageState,
+      ...(livenessCalibration ? { livenessCalibration } : {}),
       ...(Object.keys(headers).length ? { observedHeaders: headers } : {}),
       ...(observedHeadersByOrigin ? { observedHeadersByOrigin } : {}),
     },
@@ -237,6 +242,46 @@ function buildCapturedBrowserBundle(
 }
 
 const CAPTURE_NAVIGATION_OPTIONS = { waitUntil: 'domcontentloaded', timeout: 15_000 } as const
+
+interface CaptureResponse {
+  url(): string
+  status(): number
+  request(): { isNavigationRequest(): boolean; frame(): unknown; method(): string }
+}
+
+async function pairedCaptureCalibration(
+  page: PlaywrightPageLike,
+  verifyUrl: string,
+  anonymous: { status: number; fingerprint: string | null } | undefined,
+  latestDocument: CaptureResponse | undefined,
+): Promise<BrowserLivenessCalibration | undefined> {
+  if (
+    !anonymous ||
+    !latestDocument ||
+    latestDocument.url() !== verifyUrl ||
+    page.url() !== verifyUrl
+  )
+    return undefined
+  const expectedStatus = latestDocument.status()
+  if (expectedStatus < 200 || expectedStatus >= 300) return undefined
+  // If DOM observation is unavailable, retain only the captured credentials.
+  const authenticatedBodyFp = fingerprintLoginShell(await page.content?.().catch(() => undefined))
+  if (
+    !authenticatedBodyFp ||
+    page.url() !== verifyUrl ||
+    anonymous.fingerprint === authenticatedBodyFp
+  )
+    return undefined
+  return {
+    url: verifyUrl,
+    expectedStatus,
+    anonymousStatus: anonymous.status,
+    authenticatedBodyFp,
+    ...(anonymous.fingerprint && anonymous.status < 300
+      ? { loginShellFp: anonymous.fingerprint }
+      : {}),
+  }
+}
 
 function isHttpPageUrl(url: string): boolean {
   return url.startsWith('http://') || url.startsWith('https://')
@@ -337,6 +382,8 @@ export async function runInteractiveLoginCapture(
   let lastTitle = ''
   let lastNavigationError: string | null = null
   let completedMeta: InteractiveCaptureMetadata | null = null
+  let latestDocument: CaptureResponse | undefined
+  let anonymous: { status: number; fingerprint: string | null } | undefined
   const { listeners, emit } = createCaptureEmitter()
   let disposing: Promise<void> | null = null
 
@@ -356,6 +403,17 @@ export async function runInteractiveLoginCapture(
     void cleanupResources('expired', 'Capture session timed out after TTL.')
   }, ttlMs)
   ttlTimer.unref?.()
+
+  page.on?.('response', (value: unknown) => {
+    const response = value as CaptureResponse
+    const request = response.request()
+    if (!request.isNavigationRequest() || request.method() !== 'GET') return
+    try {
+      if (request.frame() === page.mainFrame?.()) latestDocument = response
+    } catch {
+      // Early navigation requests can lack a Playwright frame and cannot attest the document.
+    }
+  })
 
   page.on?.('framenavigated', (frame?: unknown) => {
     if (state !== 'active' || !page) return
@@ -408,6 +466,20 @@ export async function runInteractiveLoginCapture(
       initialRes,
       targetUrl.toString(),
     )
+    const response = initialRes as CaptureResponse | null
+    const status = response?.status?.()
+    // Only the initial navigation of the empty context can attest an anonymous observation.
+    if (
+      !lastNavigationError &&
+      response?.url?.() === targetUrl.href &&
+      page.url() === targetUrl.href &&
+      status !== undefined &&
+      status >= 200 &&
+      status < 500
+    ) {
+      const fingerprint = fingerprintLoginShell(await page.content?.().catch(() => undefined))
+      if (page.url() === targetUrl.href) anonymous = { status, fingerprint }
+    }
   } catch (err) {
     lastNavigationError = formatInteractiveNavigationError(err, targetUrl.toString())
   }
@@ -536,7 +608,12 @@ export async function runInteractiveLoginCapture(
         const storageState = normalizePlaywrightStorageState(rawState)
         const meta = computeMetadata(storageState)
         completedMeta = meta
-        return buildCapturedBrowserBundle(storageState, meta, headersByOrigin)
+        const calibration =
+          `${meta.verifyOrigin}${meta.verifyPath}` === targetUrl.href &&
+          meta.verifyPath.length <= SESSION_LIVENESS_BUDGET.maxVerifyPathChars
+            ? await pairedCaptureCalibration(page, targetUrl.href, anonymous, latestDocument)
+            : undefined
+        return buildCapturedBrowserBundle(storageState, meta, headersByOrigin, calibration)
       } finally {
         await cleanupResources('completed')
       }

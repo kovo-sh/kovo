@@ -370,6 +370,7 @@ export type { ReauthOutcome, SessionExpiryReason, SessionExpiryResponseInput, Se
 /** Report actionable expiry from the same response classifier used during browser refresh. */
 export function detectSessionExpiry(input: SessionExpiryResponseInput): SessionExpirySignal {
   const verdict = classifyAuthState(input)
+  if (verdict.status === 'blocked') return { expired: false, reason: null, blocked: verdict.reason }
   if (verdict.status !== 'dead') return { expired: false, reason: null }
   const { reason, redirectTarget } = verdict
   return { expired: true, reason, ...(redirectTarget !== undefined ? { redirectTarget } : {}) }

@@ -636,6 +636,8 @@ export async function browserSessionLoginStrategy(
             modifiedPaths,
             verifyPathModifiedByRun,
             verifyPath,
+            loginUrl: config.loginUrl,
+            livenessCalibration: bundle.livenessCalibration,
             allowLocalLab,
             priorObservedHeaders: bundle.observedHeaders,
             priorObservedHeadersByOrigin: bundle.observedHeadersByOrigin,

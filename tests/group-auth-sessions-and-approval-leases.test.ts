@@ -1407,9 +1407,10 @@ describe('WS-9 persona auth sessions, kill switch, and single-flight refresh (fo
       detectSessionExpiry({
         status: 302,
         headers: { Location: '/login?next=/dashboard' },
+        loginUrl: `${APP_ORIGIN}/login`,
         requestOrigin: APP_ORIGIN,
       }),
-      { expired: true, reason: 'login_redirect', redirectTarget: '/login?next=/dashboard' },
+      { expired: true, reason: 'login_redirect', redirectTarget: `${APP_ORIGIN}/login?next=/dashboard` },
     )
     assert.deepEqual(
       detectSessionExpiry({
@@ -1452,6 +1453,11 @@ describe('WS-9 persona auth sessions, kill switch, and single-flight refresh (fo
     t.after(() => labEnv[Symbol.dispose]())
 
     const server = createServer((req, res) => {
+      if (req.method === 'POST' && req.url === '/login') {
+        res.writeHead(200, { 'set-cookie': 'sid=fixture-expired; Path=/' })
+        res.end('{}')
+        return
+      }
       if (req.url === '/protected') {
         res.writeHead(302, { location: '/login?next=/protected' })
         res.end()
@@ -1483,8 +1489,9 @@ describe('WS-9 persona auth sessions, kill switch, and single-flight refresh (fo
       handle: 'expired_user',
       roleLabel: 'Member',
       originAllowlist: [origin],
-      authKind: 'cookie',
-      secret: 'sid=stale_1234',
+      authKind: 'login',
+      loginConfig: { adapter: 'json', email: 'fixture@example.test', loginUrl: `${origin}/login` },
+      secret: 'fixture-password',
       canaryMarkers: [],
     })
     const broker = new RequestBroker({

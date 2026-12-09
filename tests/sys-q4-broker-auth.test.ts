@@ -98,6 +98,7 @@ test('Q4.1: broker auto-reauth triggers on 302 /login (pre-redirect), 403 sessio
 
   const persona = makePersona('member_a', {
     authKind: 'login',
+    loginConfig: { adapter: 'json', loginUrl: `${APP_ORIGIN}/login` },
     secret: 'pw',
     session: { headerType: 'bearer', value: activeToken, adapterUsed: 'json' },
   })
@@ -275,6 +276,7 @@ test('Q4.1b: HTTP/2 executeHttp2Exchange auto-reauths on 403 session_expired and
     const persona = makePersona('h2_member', {
       originAllowlist: [origin],
       authKind: 'login',
+      loginConfig: { adapter: 'json', loginUrl: `${origin}/signin` },
       secret: 'pw',
       session: { headerType: 'bearer', value: expectedToken, adapterUsed: 'json' },
     })
@@ -364,6 +366,7 @@ test('Q4.2: first server-issued Set-Cookie rotation wins immediately while untou
 
   const persona = makePersona('cookie_rot', {
     authKind: 'login',
+    loginConfig: { adapter: 'json', loginUrl: `${APP_ORIGIN}/login` },
     secret: 'pw',
     session: {
       headerType: 'cookie',

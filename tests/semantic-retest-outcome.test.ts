@@ -210,7 +210,9 @@ test('detectSessionExpiry: GraphQL/tRPC 200 UNAUTHENTICATED expires; FORBIDDEN (
   assert.equal(detectSessionExpiry({ status: 200, body: body(DOC) }).expired, false)
   assert.equal(detectSessionExpiry({ status: 200, body: body({ errors: ['not authenticated'], items: [1] }), request: { pathAndQuery: '/api/items' } }).expired, false, 'REST envelopes never trigger re-auth')
   assert.equal(detectSessionExpiry({ status: 401 }).reason, 'http_401')
-  assert.equal(detectSessionExpiry({ status: 302, headers: { location: '/login' } }).reason, 'login_redirect')
+  assert.equal(detectSessionExpiry({
+    status: 302, headers: { location: '/login' }, requestOrigin: ORIGIN, loginUrl: `${ORIGIN}/login`,
+  }).reason, 'login_redirect')
   assert.equal(detectSessionExpiry({ status: 403, body: 'role admin required' }).expired, false)
 })
 
@@ -220,7 +222,10 @@ test('detectSessionExpiry: calibrated SPA soft-200 login shell triggers re-auth;
   assert.ok(fp); assert.equal(fingerprintLoginShell(shell('bbb')), fp, 'nonce/csrf/inline-script churn normalizes away')
   assert.equal(detectSessionExpiry({ status: 200, body: shell('ccc'), loginShellFingerprint: fp, request: { pathAndQuery: '/app/settings' } }).reason, 'spa_login_shell')
   assert.equal(detectSessionExpiry({ status: 200, body: shell('ccc'), loginShellFingerprint: fp, loginUrl: 'https://gql.example.test/signin', requestOrigin: ORIGIN, request: { pathAndQuery: '/signin' } }).expired, false)
-  assert.equal(detectSessionExpiry({ status: 200, body: shell('ddd'), request: { method: 'GET', pathAndQuery: '/api/me' } }).reason, 'spa_login_shell', 'a data request answered with a login form')
+  assert.equal(
+    detectSessionExpiry({ status: 200, body: shell('ddd'), request: { method: 'GET', pathAndQuery: '/api/me' } }).expired,
+    false, 'an uncalibrated HTML form on a data route is insufficient',
+  )
   assert.equal(detectSessionExpiry({ status: 200, body: shell('ddd'), request: { method: 'GET', pathAndQuery: '/settings/password' } }).expired, false, 'an uncalibrated HTML page with a password field is not expiry')
   assert.equal(detectSessionExpiry({ status: 200, body: '<!doctype html><html><body>dashboard</body></html>', loginShellFingerprint: fp }).expired, false)
 })

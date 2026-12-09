@@ -66,11 +66,18 @@ describe('ledger fold: strict true-origin buckets', () => {
 describe('access classes from broker redirect truth', () => {
   test('broker-followed 302 -> /login returning 200 HTML is login_shell, never authorized', () => {
     const ex = exchange({ pathAndQuery: '/admin', status: 200, redirectPaths: ['/login?next=%2Fadmin'], finalPathAndQuery: '/login?next=%2Fadmin' })
-    assert.equal(classifyAccess({ origin: APP, requestedPathAndQuery: '/admin', exchange: ex }), 'login_shell')
+    assert.equal(
+      classifyAccess({ origin: APP, requestedPathAndQuery: '/admin', exchange: ex }, { loginUrl: `${APP}/login` }), 'login_shell',
+    )
     const onlyFinal = exchange({ pathAndQuery: '/admin', status: 200, finalPathAndQuery: '/signin' })
-    assert.equal(classifyAccess({ origin: APP, requestedPathAndQuery: '/admin', exchange: onlyFinal }), 'login_shell')
+    assert.equal(
+      classifyAccess({ origin: APP, requestedPathAndQuery: '/admin', exchange: onlyFinal }, { loginUrl: `${APP}/signin` }),
+      'login_shell',
+    )
     assert.equal(classifyAccess({ origin: APP, requestedPathAndQuery: '/admin', exchange: exchange({ pathAndQuery: '/admin', status: 200 }) }), 'authorized')
-    assert.equal(classifyAccess({ origin: APP, requestedPathAndQuery: '/admin', status: 200, finalUrl: `${APP}/login` }), 'login_shell', 'client-router login redirect')
+    assert.equal(classifyAccess({
+      origin: APP, requestedPathAndQuery: '/admin', status: 200, finalUrl: `${APP}/login`,
+    }, { loginUrl: `${APP}/login` }), 'login_shell', 'client-router login redirect')
     assert.equal(classifyAccess({ origin: APP, requestedPathAndQuery: '/login', exchange: exchange({ pathAndQuery: '/login', status: 200 }) }), 'authorized', 'the login page itself')
   })
 
@@ -80,13 +87,25 @@ describe('access classes from broker redirect truth', () => {
     assert.equal(at(401), 'forbidden')
     assert.equal(at(404), 'soft404')
     assert.equal(at(502), 'error')
-    assert.equal(at(200, { body: '<html><body><form><input type="password" name="p"></form></body></html>', reqHeaders: { accept: 'application/json' } }), 'login_shell')
+    assert.equal(at(200, { body: '{"code":"captcha_required"}' }), 'blocked')
+    assert.equal(at(200, { body: '{"code":"mfa_required"}' }), 'blocked')
+    assert.equal(at(200, {
+      body: '<html><body><form><input type="password" name="p"></form></body></html>',
+      reqHeaders: { accept: 'application/json' },
+    }), 'authorized')
     const soft = classifyAccess({ origin: APP, requestedPathAndQuery: '/nope', exchange: exchange({ pathAndQuery: '/nope', status: 200 }) }, { isSoftNotFound: () => true })
     assert.equal(soft, 'soft404')
   })
 })
 
 describe('paired-differential role_restricted', () => {
+  test('an auth interstitial does not establish role restriction', () => {
+    const ledger = new PairedAccessLedger()
+    ledger.note(APP, 'GET /account', 'member', 'authorized')
+    ledger.note(APP, 'GET /account', 'anonymous', 'blocked')
+    assert.equal(ledger.roleRestrictedKeys(APP).size, 0)
+  })
+
   test('anon budget exhaustion (no anon observation) yields 0 role_restricted', () => {
     const ledger = new PairedAccessLedger()
     ledger.note(APP, 'GET /admin', 'admin', 'authorized')

@@ -255,13 +255,27 @@ export async function inspectProviderTargetOrigin(
 }
 
 function parseTokenResponse(text: string): Record<string, unknown> | null {
+  const body: unknown = JSON.parse(text)
+  return body && typeof body === 'object' && !Array.isArray(body)
+    ? (body as Record<string, unknown>)
+    : null
+}
+
+function parseSuccessfulGrant(text: string, operation: 'login' | 'refresh') {
   try {
-    const body: unknown = JSON.parse(text)
-    return body && typeof body === 'object' && !Array.isArray(body)
-      ? (body as Record<string, unknown>)
-      : null
+    return parseTokenResponse(text)
   } catch {
-    return null
+    // Native parse errors can include excerpts from the response, which may contain credentials.
+    throw new PersonaAuthError('AUTH_FAILED', `Supabase ${operation} response was not valid JSON.`)
+  }
+}
+
+function tokenErrorMessage(text: string, status: number): string {
+  try {
+    const body = parseTokenResponse(text)
+    return String(body?.error_description || body?.msg || body?.error || `HTTP ${status}`)
+  } catch {
+    return `HTTP ${status} (non-JSON error response)`
   }
 }
 
@@ -404,9 +418,8 @@ export async function supabaseLoginStrategy(
     { email, password },
     signal,
   )
-  const body = parseTokenResponse(text)
   if (!res.ok) {
-    const msg = String(body?.error_description || body?.msg || body?.error || `HTTP ${res.status}`)
+    const msg = tokenErrorMessage(text, res.status)
     const missingKeyHint =
       !apiKey && /api\s*key|apikey|no api key/i.test(msg)
         ? ' (configure loginConfig.apikey or ensure the Supabase public anon key is discoverable on the target origin)'
@@ -422,7 +435,7 @@ export async function supabaseLoginStrategy(
     refreshToken: initialRefreshToken,
     expiresAt,
     expiresInSec,
-  } = readTokenGrant(body, 3600)
+  } = readTokenGrant(parseSuccessfulGrant(text, 'login'), 3600)
   if (!accessToken) {
     throw new PersonaAuthError(
       'AUTH_FAILED',
@@ -481,7 +494,7 @@ export async function supabaseLoginStrategy(
           accessToken: nextAccess,
           refreshToken: nextRefresh,
           expiresAt: nextExpiresAt,
-        } = readTokenGrant(parseTokenResponse(text), expiresInSec, refreshToken)
+        } = readTokenGrant(parseSuccessfulGrant(text, 'refresh'), expiresInSec, refreshToken)
         if (!nextAccess)
           throw new PersonaAuthError(
             'AUTH_FAILED',

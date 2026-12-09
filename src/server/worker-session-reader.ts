@@ -10,6 +10,7 @@ import { safeJsonParse } from './core/ports/store-primitives.ts'
 import { globalKillSwitch, KillSwitchTrippedError } from './kill-switch.ts'
 import type { GlobalKillSwitch } from './kill-switch.ts'
 import { detectSessionExpiry, PersonaAuthManager } from './boundary/auth/persona-auth.ts'
+import { calibrationForRequest } from './boundary/auth/session-liveness.ts'
 import { personaSecrets, refreshPersonaSession, resolveRunPersonas } from './boundary/custody/vault.ts'
 import { loadKeyring, requireRedactionKeyring } from './core/result/stage-result.ts'
 import { redact } from './redact.ts'
@@ -586,7 +587,9 @@ export async function testPersonaAuth(
     let totalDurationMs = firstAuthRes.durationMs
     let headersLower = lowercaseHeaders(res.respHeaders)
     const firstExpiry = detectSessionExpiry({
+      ...calibrationForRequest(persona.livenessCalibration, 'GET', new URL(initialPath, origin)),
       status: firstAuthRes.status,
+      request: { method: 'GET', pathAndQuery: initialPath },
       headers: firstAuthRes.respHeaders,
       body: firstAuthRes.body,
       requestOrigin: origin,
@@ -595,7 +598,7 @@ export async function testPersonaAuth(
 
     // Follow at most 1 same-origin non-login redirect (e.g. GET / -> 302 /dashboard).
     // Never follow a 3xx login redirect into a 200 sign-in page and misreport it as authenticated.
-    if (!firstExpiry.expired && res.status >= 300 && res.status < 400 && headersLower['location']) {
+    if (!firstExpiry.expired && !firstExpiry.blocked && res.status >= 300 && res.status < 400 && headersLower['location']) {
       const sameOriginNext = resolveSameOriginRedirectPath(origin, headersLower['location'])
       if (sameOriginNext && sameOriginNext !== initialPath) {
         authRedirectPath = sameOriginNext
@@ -617,8 +620,10 @@ export async function testPersonaAuth(
       }
     }
 
-    const finalExpiry = detectSessionExpiry({
+    const finalExpiry = res === firstAuthRes ? firstExpiry : detectSessionExpiry({
+      ...calibrationForRequest(persona.livenessCalibration, 'GET', new URL(effectivePath, origin)),
       status: res.status,
+      request: { method: 'GET', pathAndQuery: effectivePath },
       headers: res.respHeaders,
       body: res.body,
       requestOrigin: origin,
@@ -641,7 +646,9 @@ export async function testPersonaAuth(
     if (res.status >= 300 && res.status < 400 && headersLower['location']) {
       hints.push(`redirect -> ${redact(headersLower['location'], secrets).slice(0, 80)}`)
     }
-    if (finalExpiry.reason === 'login_redirect') {
+    if (finalExpiry.blocked) {
+      hints.push(`Session verification blocked (${finalExpiry.blocked})`)
+    } else if (finalExpiry.redirectTarget) {
       hints.push('Session expired (redirected to login)')
     } else if (finalExpiry.reason === 'http_403_session_expired') {
       hints.push('Session expired (HTTP 403)')
@@ -649,7 +656,7 @@ export async function testPersonaAuth(
 
     const explicitClerkSignedIn = headersLower['x-clerk-auth-status'] === 'signed-in'
     const explicitClerkSignedOut = headersLower['x-clerk-auth-status'] === 'signed-out'
-    let ok = res.status >= 200 && res.status < 300 && !explicitClerkSignedOut && !finalExpiry.expired
+    let ok = res.status >= 200 && res.status < 300 && !explicitClerkSignedOut && !finalExpiry.expired && !finalExpiry.blocked
     let inconclusive = false
 
     // Diff authenticated vs anonymous GET so identical public 200 SPA shells are flagged

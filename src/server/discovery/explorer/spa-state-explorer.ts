@@ -14,6 +14,8 @@
  *     {@link PairedAccessLedger}, the only source of `role_restricted` on this path.
  */
 import { affordanceFingerprint } from '../../boundary/browser/wire-tap.ts'
+import { calibrationForRequest } from '../../boundary/auth/session-liveness.ts'
+import type { Grant } from '../../boundary/transport/broker.ts'
 import type { OperationLedgerRow } from '../../core/discovery/operation-ledger-types.ts'
 import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
 import { accessKey, classifyAccess, PairedAccessLedger } from './access-verdict.ts'
@@ -50,6 +52,7 @@ export interface SpaStateExplorerOptions {
   /** Run OperationLedger rows (WireTap-recorded); omitted -> affordance-only novelty. */
   readonly ledgerRows?: () => readonly OperationLedgerRow[]
   readonly calibration?: AccessCalibration
+  readonly personas?: Grant['personas']
 }
 
 interface PersonaFrontier {
@@ -183,16 +186,35 @@ export class SpaStateExplorer {
   }
 
   private noteAccess(f: PersonaFrontier, item: ExplorerItem, visit: ExplorerVisit): void {
-    const { origin, calibration } = this.opts
+    const { origin } = this.opts
     const nav = visit.exchanges.find(ex => ex.origin === origin && ex.method.toUpperCase() === 'GET' && ex.pathAndQuery === item.pathAndQuery)
     if (nav || (visit.status ?? 0) > 0) {
-      const access = classifyAccess({ origin, requestedPathAndQuery: item.pathAndQuery, exchange: nav ?? null, status: visit.status ?? null, finalUrl: visit.finalUrl ?? null })
+      const access = classifyAccess({
+        origin, requestedPathAndQuery: item.pathAndQuery, exchange: nav ?? null,
+        status: visit.status ?? null, finalUrl: visit.finalUrl ?? null,
+      }, this.accessCalibration(f, origin, 'GET', item.pathAndQuery))
       this.access.note(origin, accessKey('GET', normalizeRouteTemplate(item.pathAndQuery)), f.who, access)
     }
     for (const ex of visit.exchanges) {
       if (ex === nav) continue
-      const access = classifyAccess({ origin: ex.origin, requestedPathAndQuery: ex.pathAndQuery, exchange: ex }, ex.origin === origin ? calibration : {})
+      const access = classifyAccess(
+        { origin: ex.origin, requestedPathAndQuery: ex.pathAndQuery, exchange: ex },
+        this.accessCalibration(f, ex.origin, ex.method, ex.pathAndQuery),
+      )
       this.access.note(ex.origin, accessKey(ex.method, normalizeRouteTemplate(ex.pathAndQuery)), f.who, access)
+    }
+  }
+
+  private accessCalibration(f: PersonaFrontier, origin: string, method: string, path: string): AccessCalibration {
+    const { personas } = this.opts
+    const url = urlOf(path, origin)
+    const persona = f.persona ? personas?.get(f.persona) : undefined
+    const calibration = origin === this.opts.origin ? this.opts.calibration : undefined
+    if (!url || !persona?.originAllowlist.includes(origin)) return calibration ?? {}
+    return {
+      loginUrl: persona.loginConfig?.loginUrl,
+      ...calibration,
+      ...calibrationForRequest(persona.livenessCalibration, method, url),
     }
   }
 
