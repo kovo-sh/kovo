@@ -15,6 +15,8 @@ import { withEnv } from './helpers/with-env.ts'
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPT = join(REPO_ROOT, 'scripts', 'opus-diff-review.mjs')
 const WAVE_SCRIPT = join(REPO_ROOT, 'scripts', 'wave-post-review.mjs')
+const R7_RUNTIME_FILE = 'src/server/runtime/sandbox/worker-backend-mounts.ts'
+const R7_DISCOVERY_FILE = 'src/server/discovery/providers/phase0/foo.ts'
 const odr = await import(pathToFileURL(SCRIPT).href)
 const mb = await import(pathToFileURL(join(REPO_ROOT, 'scripts', 'merge-batch.mjs')).href)
 
@@ -50,7 +52,7 @@ else if (mode === 'shard' || mode === 'shardfail') {
   const prompt = readFileSync(process.env.KOVO_REVIEW_PROMPT_FILE, 'utf8')
   const files = [...prompt.matchAll(/^diff --git a\\/(\\S+) /gm)].map((m) => m[1])
   const findings = files.map((file) => f(file.includes('p0') ? 'P0' : 'P1', file.includes('p0') ? 'R1' : 'R8', file))
-  findings.push({ severity: 'P1', ruleId: 'R7', file: 'src/shared.ts', line: 1, proof: 'cross-shard duplicate' })
+  findings.push({ severity: 'P1', ruleId: 'R8', file: 'src/shared.ts', line: 1, proof: 'cross-shard duplicate' })
   out(findings.some((x) => x.severity === 'P0') ? 'BLOCK' : 'PASS', findings)
 }
 else if (mode === 'harness') {
@@ -115,7 +117,9 @@ function installCodexStub(env: ReturnType<typeof setup>) {
 const fs = require('node:fs')
 fs.writeFileSync(process.env.CODEX_CALL, JSON.stringify({ argv: process.argv.slice(2), prompt: fs.readFileSync(0, 'utf8') }))
 if (process.env.CODEX_FAIL === '1') process.exit(42)
-const findings = process.env.CODEX_P0 === '1'
+const findings = process.env.CODEX_R7_FILE
+  ? [{ severity: 'P0', ruleId: 'R7', file: process.env.CODEX_R7_FILE, line: 1, proof: 'stub framework finding' }]
+  : process.env.CODEX_P0 === '1'
   ? [{ severity: 'P0', ruleId: 'R1', file: 'src/feature.ts', line: 1, proof: 'stub seam defect' }] : []
 console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: JSON.stringify({
   verdict: findings.length ? 'BLOCK' : 'PASS', findings,
@@ -157,6 +161,26 @@ describe('opus-diff-review CLI', () => {
       assert.match(invocation.prompt, /Rules \(report a finding only/)
     }
     assert.deepEqual(env.stubCalls(), [])
+  })
+
+  test('rush review passes on a runtime R7 finding and blocks on a discovery R7 finding', (t) => {
+    const env = setup(t)
+    env.commit({ [R7_RUNTIME_FILE]: 'export const mounts = []\n', [R7_DISCOVERY_FILE]: 'export const routes = []\n' }, 'seam fixtures')
+    const { bin, call } = installCodexStub(env)
+    const runtime = runRush(env, bin, call, { CODEX_R7_FILE: R7_RUNTIME_FILE })
+    assert.equal(runtime.code, 0, runtime.stderr)
+    assert.equal(runtime.out.reviewerVerdict, 'BLOCK')
+    assert.equal(runtime.out.verdict, 'PASS')
+    assert.deepEqual(runtime.out.findings, [])
+    assert.deepEqual(runtime.out.blocking, [])
+    assert.deepEqual(env.queue(), [])
+
+    const discovery = runRush(env, bin, call, { CODEX_R7_FILE: R7_DISCOVERY_FILE })
+    assert.equal(discovery.code, 1, discovery.stderr)
+    assert.equal(discovery.out.verdict, 'BLOCK')
+    assert.deepEqual(discovery.out.blocking, [
+      { severity: 'P0', ruleId: 'R7', file: R7_DISCOVERY_FILE, line: 1, proof: 'stub framework finding', overridden: false },
+    ])
   })
 
   test('rush kernel-manifest diff pins fresh opus and never invokes codex', (t) => {
@@ -378,7 +402,7 @@ describe('opus-diff-review helpers', () => {
     assert.equal(odr.applyOverrides(parsed.findings, []).verdict, 'BLOCK')
   })
 
-  test('reviewer prompt includes both R7 checks and the framework evidence requirement', () => {
+  test('reviewer prompt scopes R7 and documents the framework evidence and severity requirements', () => {
     const prompt: string = odr.buildPrompt({
       base: 'a'.repeat(40), head: 'b'.repeat(40), files: ['src/server/discovery/routes.ts'], diff: '',
     })
@@ -387,11 +411,19 @@ describe('opus-diff-review helpers', () => {
       prompt.indexOf('R7 scope extension:'), prompt.indexOf('Reply with STRICT JSON ONLY'),
     )
     assert.match(rule, /Bitter-Lesson Framework-Heuristic Guard \(report as ruleId "R7"\)/)
-    assert.match(rule, /src\/server\/discovery\/\*\* or src\/server\/app\/\*\*/)
+    assert.match(rule, /R7 applies ONLY to files under src\/server\/discovery\/\*\* or src\/server\/app\/\*\*/)
+    assert.ok(rule.replace(/\s+/g, ' ').includes('NEVER raise R7 on src/server/runtime/**, src/server/boundary/**, ' +
+      'src/server/verify/**, src/server/engine/**, scripts/**, or tests/**.'))
     assert.match(rule, /hydration, URL-shape, or chunk-scraping regexes or crawlers/)
-    assert.match(rule, /Report P0 when runtime resolution depends on the heuristic\s+and P1/)
+    assert.match(rule, /depends on the heuristic\s+and that dependency causes a concrete correctness failure/)
     assert.match(rule, /concrete evidence in the diff or commit messages/)
     assert.match(rule, /generic kovo\.get and\s+kovo\.fetchPageBundles cannot resolve the route or wire ID at runtime/)
+    const guidance = prompt.replace(/\s+/g, ' ')
+    assert.ok(guidance.includes('Reserve P0 strictly for indisputable, concrete correctness or security bugs, ' +
+      'broken production wiring, or broken fail-closed invariants.'))
+    assert.ok(guidance.includes('test-helper preferences, and additive Wave-0 primitives with explicit unit or ' +
+      'loopback tests do not justify P0.'))
+    assert.match(guidance, /advisory suggestions as P1, never P0/)
   })
 
   test('R7 structured findings preserve P0 and P1 severity', () => {
@@ -530,7 +562,7 @@ describe('opus-diff-review prompt budget', () => {
     assert.doesNotMatch(prompt, /SPEED CONTRACT|turns?, then you are cut off|IMMEDIATELY/)
     assert.match(prompt, /VERIFICATION CONTRACT \(full depth, no turn budget\)/)
     assert.match(prompt, /EXHAUSTIVE CONTRACT/)
-    assert.match(prompt, /Check EVERY rule R1-R8 against EVERY file/)
+    assert.match(prompt, /Check EVERY applicable rule R1-R8 against each file/)
     assert.match(prompt, /Production diff \(-U2\)/)
     for (const f of files) assert.match(d.diff, new RegExp(`^diff --git a/${f} `, 'm'))
   })
@@ -601,7 +633,7 @@ describe('opus-diff-review prompt budget', () => {
     assert.deepEqual(env.stubCalls().sort(), ['shard 1/4', 'shard 2/4', 'shard 3/4', 'shard 4/4'])
     const key = (f: { severity: string; ruleId: string; file: string }) => `${f.severity} ${f.ruleId} ${f.file}`
     assert.deepEqual(r.out.findings.map(key).sort(), [
-      'P0 R1 src/alpha/a-p0.ts', 'P0 R1 src/gamma/c-p0.ts', 'P1 R7 src/shared.ts', 'P1 R8 src/beta/b-ok.ts', 'P1 R8 src/delta/d-ok.ts',
+      'P0 R1 src/alpha/a-p0.ts', 'P0 R1 src/gamma/c-p0.ts', 'P1 R8 src/beta/b-ok.ts', 'P1 R8 src/delta/d-ok.ts', 'P1 R8 src/shared.ts',
     ])
     assert.deepEqual(r.out.blocking.map(key).sort(), ['P0 R1 src/alpha/a-p0.ts', 'P0 R1 src/gamma/c-p0.ts'])
     assert.deepEqual(
