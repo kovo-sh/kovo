@@ -18,9 +18,11 @@
 #   scripts/worker-gate.sh --print-plan  # print resolved fast-lane plan JSON and exit 0
 #   scripts/worker-gate.sh --print-static-checks  # print the static-check spec TSV and exit 0
 #   scripts/worker-gate.sh --print-parallelism    # print the resolved CPU/RAM/job/heap plan JSON and exit 0
-#   scripts/worker-gate.sh --preflight   # worker pre-handoff mode (<=15s): every static/AST/size/
-#                                        # contract/verdict-flip/fix-provenance/unwired check +
-#                                        # incremental tsc; NO fast suites, NO vite build. Never
+#   scripts/worker-gate.sh --preflight   # worker pre-handoff mode: every static/AST/size/contract/
+#                                        # verdict-flip/fix-provenance/unwired check + incremental tsc +
+#                                        # the nearest affected fast suites within a ~45s wall-clock budget
+#                                        # (scripts/lib/preflight-test-select.ts; KOVO_PREFLIGHT_TEST_BUDGET_MS,
+#                                        # KOVO_PREFLIGHT_SKIP_TESTS=1 opts out); NO vite build. Never
 #                                        # authoritative: merge-stream.sh always runs the full gate.
 #   KOVO_GATE_FULL=1 scripts/worker-gate.sh  # forces full fast gate (disables narrow scoping)
 #   KOVO_GATE_TSC_CACHE=<file>   # shared incremental typecheck cache (default: $HOME/.cache/kovo/gate-tsc.tsbuildinfo)
@@ -391,8 +393,13 @@ MARKDOWN_FILES=()
 BRIEF_FILES=()
 SCRIPT_LINT_FILES=()
 SCOPE_BASE=""
+# Preflight affected-suite plan (filled by the plan below; `error` when the plan itself cannot be resolved).
+PREFLIGHT_TEST_MODE="error"
+PREFLIGHT_TEST_REASON="gate plan unavailable"
+PREFLIGHT_TEST_FILES=()
+PREFLIGHT_DEFERRED_COUNT=0
 
-if SCOPE_PLAN="$(FORCE_FULL_SCOPE="$FORCE_FULL_SCOPE" PRINT_PLAN="$PRINT_PLAN" \
+if SCOPE_PLAN="$(FORCE_FULL_SCOPE="$FORCE_FULL_SCOPE" PRINT_PLAN="$PRINT_PLAN" PREFLIGHT="$PREFLIGHT" \
   SHARD="$GATE_SHARD" SLICE_COUNT="${#SLICE_ARGS[@]}" node - <<'EOF'
 const { execFileSync } = require('node:child_process');
 const { lstatSync, readFileSync } = require('node:fs');
@@ -518,11 +525,24 @@ async function classify() {
   }
 }
 
+// --preflight: the nearest affected fast suites of the same diff within a wall-clock budget (none for skip lanes).
+async function withPreflight(plan) {
+  if (process.env.PREFLIGHT !== '1') return plan;
+  const skip = (reason) => ({ ...plan, preflight: { mode: 'skip', reason, selectedTests: [], deferredTests: [] } });
+  if (process.env.KOVO_PREFLIGHT_SKIP_TESTS === '1') return skip('KOVO_PREFLIGHT_SKIP_TESTS=1');
+  if (plan.fastTestMode === 'skip' || !plan.changedFiles.length) return skip('no suites for this diff (' + plan.reason + ')');
+  const { selectGatePreflightTests } = await import(pathToFileURL(join(root, 'scripts/lib/preflight-test-select.ts')));
+  return { ...plan, preflight: selectGatePreflightTests(root, plan.changedFiles, process.env) };
+}
+
 function render(plan) {
   if (process.env.PRINT_PLAN === '1') return JSON.stringify(plan);
   const sh = (value) => "'" + String(value).replace(/'/g, "'\\''") + "'";
   const array = (files = []) => '(' + files.map(sh).join(' ') + ')';
+  const pf = plan.preflight;
   return [
+    ...(pf ? ['PREFLIGHT_TEST_MODE=' + sh(pf.mode), 'PREFLIGHT_TEST_REASON=' + sh(pf.reason),
+      'PREFLIGHT_TEST_FILES=' + array(pf.selectedTests), 'PREFLIGHT_DEFERRED_COUNT=' + pf.deferredTests.length] : []),
     'SCOPE_MODE=' + sh(plan.mode), 'SCOPE_REASON=' + sh(plan.reason), 'SCOPE_BASE=' + sh(plan.baseRef ?? ''),
     'RUN_TSC=' + Number(plan.runTsc), 'RUN_UNWIRED=' + Number(plan.runUnwired),
     'FAST_TEST_MODE=' + sh(plan.fastTestMode), 'CHANGED_FILE_COUNT=' + plan.changedFiles.length,
@@ -530,7 +550,7 @@ function render(plan) {
     'BRIEF_FILES=' + array(plan.briefFiles), 'SCRIPT_LINT_FILES=' + array(plan.scriptLintFiles),
   ].join('\n');
 }
-classify().then((plan) => process.stdout.write(render(plan)));
+classify().then(withPreflight).then((plan) => process.stdout.write(render(plan)));
 EOF
 )"; then
   if (( PRINT_PLAN == 1 )); then
@@ -543,6 +563,12 @@ elif (( PRINT_PLAN == 1 )); then
   exit 0
 fi
 
+# Build-artifact consumers: suites that read build/server|build/client (or lazily `npm run build`
+# themselves). Only these, plus check-prod-deps (scans build/server/**), need the SSR/client bundle.
+test_needs_build() {
+  case "$1" in tests/ux-*|tests/ui-*|tests/e2e-*) return 0;; esac
+  grep -Eq "build/(server|client)|npm run build|['\"]build['\"]" "$1" 2>/dev/null
+}
 FAST_CMD=(bash scripts/run-fast-tests.sh --suites-only --quarantine tests/QUARANTINE.json)
 FAST_SEL_ARGS=()
 if [[ "$FAST_TEST_MODE" == "scoped" ]]; then
@@ -550,16 +576,30 @@ if [[ "$FAST_TEST_MODE" == "scoped" ]]; then
 elif [[ -n "$GATE_SHARD" ]]; then
   FAST_SEL_ARGS=(--shard "$GATE_SHARD")
 fi
-if (( PREFLIGHT == 1 )); then
-  # Preflight never runs behavioral suites (and therefore never needs the vite prebuild);
-  # check-prod-deps still runs and scans build/server/** only when it already exists.
-  FAST_TEST_MODE="skip"
-elif [[ "$SCOPE_MODE" == "scripts-only" && "$FAST_TEST_MODE" == "scoped" ]]; then
-  # The runner can exclude explicit --file selections. A scoped run must never pass with zero suites.
-  if ! "${FAST_CMD[@]}" --check-only --json "${FAST_SEL_ARGS[@]}" | node -e '
+# The runner can exclude explicit --file selections (quarantine/tiers). A scoped run must never pass with zero suites.
+fast_selection_runnable() {
+  "${FAST_CMD[@]}" --check-only --json "${FAST_SEL_ARGS[@]}" | node -e '
     const inventory = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
     process.exit(inventory.ok && inventory.selectedFiles?.length > 0 ? 0 : 1);
-  ' 2>/dev/null; then
+  ' 2>/dev/null
+}
+PREFLIGHT_BUILD_DEFERRED=0
+if (( PREFLIGHT == 1 )); then
+  # Nearest affected fast suites within the budget (scripts/lib/preflight-test-select.ts). Preflight never runs the
+  # vite prebuild: build-artifact consumers are deferred to the merge gate (check-prod-deps scans an existing build/).
+  FAST_TEST_MODE="skip"; SCOPED_TEST_FILES=(); FAST_SEL_ARGS=()
+  for tf in "${PREFLIGHT_TEST_FILES[@]}"; do
+    if test_needs_build "$tf"; then PREFLIGHT_BUILD_DEFERRED=$(( PREFLIGHT_BUILD_DEFERRED + 1 ))
+    else SCOPED_TEST_FILES+=("$tf"); FAST_SEL_ARGS+=(--file "$tf"); fi
+  done
+  if [[ "$PREFLIGHT_TEST_MODE" == "scoped" && ${#SCOPED_TEST_FILES[@]} -gt 0 ]] && fast_selection_runnable; then
+    FAST_TEST_MODE="scoped"
+  elif [[ "$PREFLIGHT_TEST_MODE" == "scoped" ]]; then
+    PREFLIGHT_TEST_REASON+="; no runnable suite after build-consumer/quarantine/tier exclusion"
+    SCOPED_TEST_FILES=(); FAST_SEL_ARGS=()
+  fi
+elif [[ "$SCOPE_MODE" == "scripts-only" && "$FAST_TEST_MODE" == "scoped" ]]; then
+  if ! fast_selection_runnable; then
     echo "worker-gate: no runnable scoped suites or invalid inventory; running the complete fast test suite"
     FAST_TEST_MODE=full
     FAST_SEL_ARGS=()
@@ -622,7 +662,12 @@ case "$SCOPE_MODE" in
 esac
 echo "parallelism: cpus=${GATE_CPUS} mem=${GATE_MEM_MB}MB ci=${GATE_CI} low_cpu=${GATE_LOW_CPU} fast_jobs=${GATE_FAST_JOBS:-auto} (${GATE_FAST_JOBS_SOURCE}) tsc_heap=${GATE_TSC_HEAP_MB:-inherit}MB (${GATE_TSC_HEAP_SOURCE})"
 [[ -z "$GATE_SHARD" ]] || echo "worker-gate shard: ${GATE_SHARD} (static/tsc/unwired run only on shard 1)"
-(( PREFLIGHT == 1 )) && echo "preflight=1 (static + trailer + tsc + unwired only; fast suites and vite build skipped; NOT a merge gate)"
+if (( PREFLIGHT == 1 )); then
+  echo "preflight=1 (static + trailer + tsc + unwired + affected fast suites; vite build skipped; NOT a merge gate)"
+  echo "worker-gate: PREFLIGHT_TESTS=${PREFLIGHT_TEST_MODE} run=${#SCOPED_TEST_FILES[@]}" \
+    "deferred=$(( PREFLIGHT_DEFERRED_COUNT + PREFLIGHT_BUILD_DEFERRED )) (budget ${PREFLIGHT_DEFERRED_COUNT}," \
+    "build-consumer ${PREFLIGHT_BUILD_DEFERRED}) — ${PREFLIGHT_TEST_REASON}"
+fi
 
 GATE_LOG_ROOT="$HOME/.cache/kovo/tmp"
 mkdir -p "$GATE_LOG_ROOT" && GATE_LOG_DIR="$(mktemp -d "$GATE_LOG_ROOT/kovo-worker-gate-XXXXXX")" || exit 2
@@ -707,12 +752,6 @@ static_checks_report() {
   fi
 }
 
-# Build-artifact consumers: suites that read build/server|build/client (or lazily `npm run build`
-# themselves). Only these, plus check-prod-deps (scans build/server/**), need the SSR/client bundle.
-test_needs_build() {
-  case "$1" in tests/ux-*|tests/ui-*|tests/e2e-*) return 0;; esac
-  grep -Eq "build/(server|client)|npm run build|['\"]build['\"]" "$1" 2>/dev/null
-}
 # Scoped (narrow) runs only prebuild when a scoped suite actually consumes the bundle; narrow
 # non-code diffs (FAST_TEST_MODE=skip) and `--preflight` never run `vite build`.
 scoped_needs_build() {
@@ -1052,7 +1091,7 @@ while :; do
     fast_alive=1
     fast_alive_pgids+=("$fast_late_pid")
   fi
-  if [[ -n "$FAILFAST_REASON" && $fast_alive -eq 1 && $FAST_KILLED -eq 0 ]]; then
+  if [[ -n "$FAILFAST_REASON" && $fast_alive -eq 1 && $FAST_KILLED -eq 0 ]] && (( PREFLIGHT == 0 )); then
     echo "worker-gate: FAIL-FAST — '${FAILFAST_REASON}' failed; killing fast suites (pgid ${fast_alive_pgids[*]})" >&2
     for pgid in "${fast_alive_pgids[@]}"; do kill_group "$pgid"; done
     FAST_KILLED=1
@@ -1181,9 +1220,13 @@ else
 fi
 
 step "fast behavioral suites + quarantine/orphan gate"
-if (( PREFLIGHT == 1 )); then
-  echo "fast-tests: SKIPPED (--preflight; merge-stream.sh runs them on the merged tree)"
-  phase_record SKIPPED "fast behavioral suites (--preflight)"
+if (( PREFLIGHT == 1 )) && [[ "$PREFLIGHT_TEST_MODE" == "error" ]]; then
+  echo "FAILED: preflight affected-suite selection: ${PREFLIGHT_TEST_REASON}" >&2
+  fail=1
+  phase_record FAIL "preflight affected-suite selection (${PREFLIGHT_TEST_REASON})"
+elif (( PREFLIGHT == 1 )) && [[ "$FAST_TEST_MODE" == "skip" ]]; then
+  echo "fast-tests: SKIPPED (--preflight: ${PREFLIGHT_TEST_REASON}; merge-stream.sh runs the full set on the merged tree)"
+  phase_record SKIPPED "fast behavioral suites (--preflight: no affected runnable suite)"
 elif [[ "$FAST_TEST_MODE" == "skip" ]]; then
   echo "fast-tests: SKIPPED (${SKIP_WHY:-narrow non-code diff})"
   phase_record SKIPPED "fast behavioral suites (${SKIP_WHY:-narrow non-code diff})"

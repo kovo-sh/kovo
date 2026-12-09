@@ -6,8 +6,9 @@
  * non-regressing ratchets against `scripts/kernel-guards-baseline.json`:
  *   1. Line length (target <= 160 chars): a baselined file's count of >160-char lines and its max line
  *      length may only shrink; a file new to the manifest may carry zero >160-char lines.
- *   2. File bytes (target <= 35 KB): a baselined file already over 35 KB may not grow; any other file
- *      (baselined or new) may not exceed 35 KB; total manifest bytes may never exceed the baseline.
+ *   2. File bytes (target <= 44 KB, inside the 46,080-byte single-read ceiling): a baselined file already over
+ *      44 KB may not grow; any other file (baselined or new) may not exceed 44 KB; total manifest bytes may
+ *      never exceed the baseline (the whole-kernel budget stays a strict ratchet).
  *   3. Duplicate helper ratchet: local `is2xx` helper definitions and hard-coded `[401, 403]` /
  *      `401 || 403` denied-status checks across the manifest may not exceed the baselined totals.
  *
@@ -24,7 +25,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 export const MAX_LINE_LENGTH = 160
-export const MAX_FILE_BYTES = 35 * 1024
+export const MAX_FILE_BYTES = 44 * 1024
 export const DEFAULT_MANIFEST_REL = 'scripts/kernel-manifest.json'
 export const DEFAULT_BASELINE_REL = 'scripts/kernel-guards-baseline.json'
 
@@ -53,7 +54,7 @@ export interface KernelFileMetrics {
 export interface KernelGuardTotals {
   manifestFiles: number
   totalBytes: number
-  over35KB: number
+  overMaxFileBytes: number
   over160CharLines: number
   is2xxCopies: number
   deniedStatusCopies: number
@@ -132,7 +133,7 @@ export function measureKernel(repoRoot: string, manifestFiles: readonly string[]
   const totals: KernelGuardTotals = {
     manifestFiles: manifestFiles.length,
     totalBytes: all.reduce((s, m) => s + m.bytes, 0),
-    over35KB: all.filter(m => m.bytes > MAX_FILE_BYTES).length,
+    overMaxFileBytes: all.filter(m => m.bytes > MAX_FILE_BYTES).length,
     over160CharLines: all.reduce((s, m) => s + m.longLines, 0),
     is2xxCopies: all.reduce((s, m) => s + m.is2xxCopies, 0),
     deniedStatusCopies: all.reduce((s, m) => s + m.deniedStatusCopies, 0),
@@ -184,7 +185,9 @@ export function compareKernelGuards(
   }
   const b = baseline.totals
   if (totals.totalBytes > b.totalBytes) violations.push(`total manifest bytes grew ${b.totalBytes} -> ${totals.totalBytes}`)
-  if (totals.over35KB > b.over35KB) violations.push(`files over ${MAX_FILE_BYTES} bytes grew ${b.over35KB} -> ${totals.over35KB}`)
+  if (totals.overMaxFileBytes > b.overMaxFileBytes) {
+    violations.push(`files over ${MAX_FILE_BYTES} bytes grew ${b.overMaxFileBytes} -> ${totals.overMaxFileBytes}`)
+  }
   if (totals.over160CharLines > b.over160CharLines) {
     violations.push(`total >${MAX_LINE_LENGTH}-char lines grew ${b.over160CharLines} -> ${totals.over160CharLines}`)
   }
@@ -198,7 +201,7 @@ export function compareKernelGuards(
 }
 
 export function formatKernelGuardsSummary(ok: boolean, t: KernelGuardTotals): string {
-  return `check-kernel-guards: ${ok ? 'PASS' : 'FAIL'} (manifestFiles=${t.manifestFiles}, totalBytes=${t.totalBytes}, over35KB=${t.over35KB}, `
+  return `check-kernel-guards: ${ok ? 'PASS' : 'FAIL'} (manifestFiles=${t.manifestFiles}, totalBytes=${t.totalBytes}, overMaxFileBytes=${t.overMaxFileBytes}, `
     + `over160CharLines=${t.over160CharLines}, is2xxCopies=${t.is2xxCopies}, deniedStatusCopies=${t.deniedStatusCopies})`
 }
 
@@ -223,7 +226,7 @@ export function runKernelGuards(opts: KernelGuardsOptions = {}): KernelGuardsRes
 /** Returns the ratchets a candidate baseline would loosen relative to the current one (empty = tighten-only). */
 export function loosenedRatchets(current: KernelGuardsBaseline, candidate: KernelGuardsBaseline): string[] {
   const out: string[] = []
-  const keys: ReadonlyArray<keyof KernelGuardTotals> = ['totalBytes', 'over35KB', 'over160CharLines', 'is2xxCopies', 'deniedStatusCopies']
+  const keys: ReadonlyArray<keyof KernelGuardTotals> = ['totalBytes', 'overMaxFileBytes', 'over160CharLines', 'is2xxCopies', 'deniedStatusCopies']
   for (const k of keys) if (candidate.totals[k] > current.totals[k]) out.push(`totals.${k} ${current.totals[k]} -> ${candidate.totals[k]}`)
   for (const [rel, cand] of Object.entries(candidate.files)) {
     const cur = current.files[rel]
