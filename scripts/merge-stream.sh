@@ -78,7 +78,7 @@
 #   KOVO_MERGE_BASE_MOVED_RETRIES  Single-branch BASE_MOVED auto-retries (0|1, default 1; capped at 1)
 #   KOVO_REF_LOCK_WAIT_SEC   Max wait for the ref-update flock (default: 10)
 #   KOVO_MERGE_LOCK_DIR      Override --merge-lock (dir | off)
-#   KOVO_MERGE_LOCK_WAIT_SEC Max wait for the shared merge lock (default: 3600)
+#   KOVO_MERGE_LOCK_WAIT_SEC Max wait for the merge-train queue lock and the shared merge lock, each (default: 3600)
 #   KOVO_MERGE_LOCK_HELD     Set to 1 when the caller already holds the merge lock (never re-acquired)
 #   KOVO_SERIALIZE_MAIN_GATE  Take the merge lock before reading the candidate base (default: 1 on main, 0 elsewhere)
 #   KOVO_DEFER_RED_LOCK_CLEAR With --clear-red-lock: bypass main-red.lock but leave it on disk (caller clears after push)
@@ -88,10 +88,12 @@
 #   KOVO_SYNC_WARM_FARM_BIN  Override the --sync-warm-farm script (default: scripts/sync-warm-farm.sh)
 #   KOVO_WARM_FARM_HOST      Single host for --sync-warm-farm (unset: sync-warm-farm.sh --all-pool, every headless node)
 #
-# Concurrency: main gates take the dispatcher-compatible mkdir lock before building the candidate.
-# Speculative gates acquire it only to land. The short ref-update flock checks for outside movement
-# before stamping and advancing the base. A single-branch BASE_MOVED retry carries the merge lock
-# across exec to gate again on the latest base. An ancestor-held merge lock is inherited.
+# Concurrency: main gates take the merge-train queue lock (<state-dir>/merge-queue.lock, the flock
+# merge-queue-daemon / rolling merge-batch cycles hold while gating + landing) and then the
+# dispatcher-compatible mkdir lock before building the candidate, so merge-batch pauses landing meanwhile.
+# Speculative gates acquire both only to land. The short ref-update flock checks for outside movement
+# before stamping and advancing the base. A single-branch BASE_MOVED retry carries both locks
+# across exec to gate again on the latest base. Ancestor-held locks (e.g. the daemon's) are inherited.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -118,6 +120,17 @@ if [[ -n "$MERGE_LOCK_CARRIED" && -n "$MERGE_LOCK_NONCE" ]]; then
   MERGE_LOCK_PATH="$MERGE_LOCK_CARRIED"
   MERGE_LOCK_STATE="owned"
 fi
+# Merge-train queue lock holder carried across a BASE_MOVED re-exec (internal; see acquire_queue_lock).
+QUEUE_LOCK_HOLDER="${_KOVO_QUEUE_LOCK_HOLDER:-}"
+QUEUE_LOCK_STATE=""  # "" (not held) | owned (our holder process) | inherited (an ancestor holds it)
+QUEUE_LOCK_WAIT_S=0
+LANDING_LOCK_REASON=""
+unset _KOVO_QUEUE_LOCK_HOLDER
+if [[ "$QUEUE_LOCK_HOLDER" =~ ^[0-9]+$ ]] && kill -0 "$QUEUE_LOCK_HOLDER" 2>/dev/null; then
+  QUEUE_LOCK_STATE="owned"
+else
+  QUEUE_LOCK_HOLDER=""
+fi
 # release_merge_lock: remove the merge lock ONLY when this process created it (never an inherited one).
 release_merge_lock() {
   if [[ "$MERGE_LOCK_STATE" == "owned" && -n "$MERGE_LOCK_PATH" ]]; then
@@ -125,6 +138,7 @@ release_merge_lock() {
   fi
   MERGE_LOCK_STATE=""
   MERGE_LOCK_NONCE=""
+  [[ -z "${QUEUE_LOCK_STATE:-}" ]] || release_queue_lock
   return 0
 }
 # release_merge_gate_lease: release the merge-gate placement lease recorded by resolve_remote_gate_host
@@ -1407,6 +1421,78 @@ acquire_merge_lock() {
   return 0
 }
 
+# Merge-train queue lock: the `<state-dir>/merge-queue.lock` flock (+ `.owner` pid file) that
+# merge-queue-daemon.mjs passes and rolling merge-batch cycles (lib/merge-train-queue.mjs) hold while
+# they gate + land. Holding it here pauses merge-batch landings while this script gates + lands, so
+# merge-batch can no longer fast-forward the base underneath us (BASE_MOVED). An ancestor holder (the
+# daemon running us as its merge command) is inherited. The flock lives in a dedicated holder process
+# with every inherited fd closed, so gate children never pin it; the holder exits when released or when
+# this PID dies (it survives the same-PID BASE_MOVED re-exec, which carries it).
+acquire_queue_lock() {
+  [[ -z "$QUEUE_LOCK_STATE" ]] || return 0
+  local lock="${STATE_DIR}/merge-queue.lock" owner="" ready="" start announced=0
+  local timeout="${KOVO_MERGE_LOCK_WAIT_SEC:-3600}"
+  [[ "$timeout" =~ ^[0-9]+$ ]] || timeout=3600
+  owner="$(sed -n 's/^pid=//p' "${lock}.owner" 2>/dev/null | head -n1 || true)"
+  if [[ -n "$owner" && "$owner" != "$$" ]] && pid_is_ancestor "$owner"; then
+    QUEUE_LOCK_STATE="inherited"
+    return 0
+  fi
+  mkdir -p "$STATE_DIR"
+  ready="$(mktemp "${TMPDIR:-/tmp}/kovo-queue-lock.XXXXXX")"
+  start="$(date +%s)"
+  bash -c 'for f in /dev/fd/*; do n="${f##*/}"; (( n > 2 )) && eval "exec ${n}>&-"; done
+    exec {fd}>>"$1" || exit 70
+    flock -n "$fd" || { echo waiting >"$4"; flock -w "$2" -E 75 "$fd" || exit 75; }
+    printf "pid=%s\nsince=%s\n" "$3" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$1.owner"
+    echo locked >"$4"
+    while kill -0 "$3" 2>/dev/null; do sleep 0.2 {fd}>&-; done' \
+    merge-queue-lock "$lock" "$timeout" "$$" "$ready" </dev/null >/dev/null 2>&1 &
+  QUEUE_LOCK_HOLDER=$!
+  while [[ "$(<"$ready")" != locked ]]; do
+    if ! kill -0 "$QUEUE_LOCK_HOLDER" 2>/dev/null && [[ "$(<"$ready")" != locked ]]; then
+      rm -f -- "$ready"
+      QUEUE_LOCK_HOLDER=""
+      QUEUE_LOCK_WAIT_S=$(( $(date +%s) - start ))
+      LANDING_LOCK_REASON="merge-train queue lock ${lock} not acquired after ${QUEUE_LOCK_WAIT_S}s"
+      return 1
+    fi
+    # Announce once, only when the holder's non-blocking attempt found the lock held elsewhere.
+    if (( announced == 0 )) && [[ "$(<"$ready")" == waiting ]]; then
+      owner="$(sed -n 's/^pid=//p' "${lock}.owner" 2>/dev/null | head -n1 || true)"
+      say "== merge-stream: waiting for merge lock ${lock} (merge-train queue; held by pid ${owner:-unknown})"
+      announced=1
+    fi
+    sleep 0.1
+  done
+  rm -f -- "$ready"
+  QUEUE_LOCK_STATE="owned"
+  QUEUE_LOCK_WAIT_S=$(( $(date +%s) - start ))
+  return 0
+}
+
+release_queue_lock() {
+  local lock="${STATE_DIR}/merge-queue.lock"
+  if [[ "$QUEUE_LOCK_STATE" == "owned" && -n "$QUEUE_LOCK_HOLDER" ]]; then
+    [[ "$(sed -n 's/^pid=//p' "${lock}.owner" 2>/dev/null | head -n1)" != "$$" ]] || rm -f -- "${lock}.owner"
+    kill "$QUEUE_LOCK_HOLDER" 2>/dev/null || true
+  fi
+  QUEUE_LOCK_STATE=""
+  QUEUE_LOCK_HOLDER=""
+  return 0
+}
+
+# acquire_landing_locks: queue lock FIRST, then the dispatch merge lock (the daemon's order: its queue
+# lock is taken before its merge-stream child takes the merge lock), so the two never deadlock.
+acquire_landing_locks() {
+  acquire_queue_lock || return 1
+  if ! acquire_merge_lock; then
+    LANDING_LOCK_REASON="merge lock ${MERGE_LOCK_PATH} not acquired after ${MERGE_LOCK_WAIT_S}s"
+    return 1
+  fi
+  return 0
+}
+
 # Atomically update host incremental `tsc` seed cache AFTER PASS + fast-forward.
 # Only a real buildinfo (TS `version` + NON-EMPTY `fileNames`) is ever promoted: a degenerate stub
 # (e.g. a warm-slot test fixture) in the shared host seed made every later worktree typecheck cold.
@@ -1514,10 +1600,13 @@ retry_on_base_moved() {
   printf '%s\n' "$note" >&2
   # An OWNED merge lock is carried across the exec (same PID keeps owning it), so the re-merge +
   # re-gate onto the moved base runs under the lock and lock-respecting peers cannot move it again.
-  local carry=""
+  # The merge-train queue lock holder follows this PID, so it is carried the same way.
+  local carry="" queue_carry=""
   [[ "$MERGE_LOCK_STATE" == "owned" ]] && carry="$MERGE_LOCK_PATH"
+  [[ "$QUEUE_LOCK_STATE" == "owned" ]] && queue_carry="$QUEUE_LOCK_HOLDER"
   exec env KOVO_MERGE_BASE_MOVED_RETRIES="$(( BASE_MOVED_RETRIES - 1 ))" _KOVO_MERGE_STREAM_T0="$t0" \
-    _KOVO_MERGE_LOCK_OWNED="$carry" _KOVO_MERGE_LOCK_NONCE="$MERGE_LOCK_NONCE" bash "$SCRIPT_PATH" "${ORIG_ARGS[@]}"
+    _KOVO_MERGE_LOCK_OWNED="$carry" _KOVO_MERGE_LOCK_NONCE="$MERGE_LOCK_NONCE" _KOVO_QUEUE_LOCK_HOLDER="$queue_carry" \
+    bash "$SCRIPT_PATH" "${ORIG_ARGS[@]}"
 }
 
 merge_args_base() {
@@ -1531,8 +1620,8 @@ SERIALIZE_GATE="${KOVO_SERIALIZE_MAIN_GATE:-}"
 if [[ -z "$SERIALIZE_GATE" && "$BASE_REF" == "main" ]]; then SERIALIZE_GATE=1; fi
 resolve_merge_lock_path
 if [[ "$SERIALIZE_GATE" == "1" ]]; then
-  if ! acquire_merge_lock; then
-    emit_result "LOCK_TIMEOUT" "false" "merge lock ${MERGE_LOCK_PATH} not acquired after ${MERGE_LOCK_WAIT_S}s" \
+  if ! acquire_landing_locks; then
+    emit_result "LOCK_TIMEOUT" "false" "$LANDING_LOCK_REASON" \
       "$BASE_SHA" "$BASE_SHA" "$(( $(date +%s) - t0 ))" "false"
     exit 1
   fi
@@ -1726,9 +1815,9 @@ if (( TRAIN == 1 )); then
     label="$(join_csv "$@")"
     if (( DRY_RUN == 0 )); then
       # Speculative trains take the shared lock here. Serialized trains already hold it.
-      if ! acquire_merge_lock; then
+      if ! acquire_landing_locks; then
         TRAIN_ABORT_STATUS="LOCK_TIMEOUT"
-        TRAIN_ABORT_REASON="merge lock ${MERGE_LOCK_PATH} not acquired after ${MERGE_LOCK_WAIT_S}s; '${BASE_REF}' left at ${CUR_BASE:0:8}"
+        TRAIN_ABORT_REASON="${LANDING_LOCK_REASON}; '${BASE_REF}' left at ${CUR_BASE:0:8}"
         return 1
       fi
       if red_lock_present; then
@@ -1998,8 +2087,8 @@ if (( DRY_RUN == 1 )); then
 fi
 
 # 5.2 Speculative gates acquire the merge lock after PASS. The ref update checks the gated base.
-if [[ "$MERGED_SHA" != "$BASE_SHA" ]] && ! acquire_merge_lock; then
-  emit_result "LOCK_TIMEOUT" "false" "merge lock ${MERGE_LOCK_PATH} not acquired after ${MERGE_LOCK_WAIT_S}s" \
+if [[ "$MERGED_SHA" != "$BASE_SHA" ]] && ! acquire_landing_locks; then
+  emit_result "LOCK_TIMEOUT" "false" "$LANDING_LOCK_REASON" \
     "$BASE_SHA" "$MERGED_SHA" "$(( $(date +%s) - t0 ))" "false"
   exit 1
 fi
