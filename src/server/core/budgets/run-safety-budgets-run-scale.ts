@@ -37,6 +37,7 @@ export interface RunSafetyBudgets {
   readonly originQuarantineWindowMs: number
   readonly searchRepoDeadlineMs: number
   readonly searchRepoMaxBytes: number
+  readonly searchRepoMaxFiles: number
   readonly oobMaxCallbacksPerToken: number
   readonly oobMaxCallbacksPerRun: number
   readonly oobMaxProtectedCallbacks: number
@@ -62,6 +63,7 @@ export interface RunSafetyBudgetOverrides {
   originQuarantineWindowMs?: number
   searchRepoDeadlineMs?: number
   searchRepoMaxBytes?: number
+  searchRepoMaxFiles?: number
   oobMaxCallbacksPerToken?: number
   oobMaxCallbacksPerRun?: number
   oobMaxProtectedCallbacks?: number
@@ -325,6 +327,13 @@ export function resolveRunSafetyBudgetsWith(
       RUN_SAFETY_BUDGET_ENV_KEYS.searchRepoMaxBytes,
       RUN_SAFETY_BUDGET_DEFAULTS.searchRepoMaxBytes,
       RUN_SAFETY_BUDGET_HARD_CEILINGS.searchRepoMaxBytes,
+      env,
+    ),
+    searchRepoMaxFiles: resolveBoundedBudgetCap(
+      overrides.searchRepoMaxFiles,
+      RUN_SAFETY_BUDGET_ENV_KEYS.searchRepoMaxFiles,
+      RUN_SAFETY_BUDGET_DEFAULTS.searchRepoMaxFiles,
+      RUN_SAFETY_BUDGET_HARD_CEILINGS.searchRepoMaxFiles,
       env,
     ),
     oobMaxCallbacksPerToken: resolveBoundedBudgetCap(

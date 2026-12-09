@@ -20,7 +20,7 @@
  *      disagrees, and fails closed to `'ambiguous'` (never `null` any-family widening) when
  *      untyped prose conflicts across multiple families.
  *   6. `bindConfirmedFindingIdentity` derives consistent class severity bands (`open_redirect`
- *      -> `'medium'`) and `IMMUTABLE_CONFIRMED_FINDING_FIELDS` includes `'severity'`.
+ *      -> `'medium'`).
  */
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -32,11 +32,9 @@ import type { Finding } from '../src/domain.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import { categoryToOwaspCoverageCategory } from '../src/server/coverage-category.ts'
 import {
-  IMMUTABLE_CONFIRMED_FINDING_FIELDS,
   agentProofAttribution,
   bindConfirmedFindingIdentity,
   cweFamilyForReceiptClass,
-  isCweConsistentWithReceiptClass,
   isSensitiveRepoEntry as execVerifyIsSensitiveRepoEntry,
   isSensitiveRepoRelativePath as execVerifyIsSensitiveRepoRelativePath,
 } from '../src/server/verify/inline/exec-verify.ts'
@@ -602,11 +600,7 @@ test('R2-15 typed-first inferInjectionFamily: typed override wins over prose, co
   )
 })
 
-test('R2-15 severity derivation + IMMUTABLE_CONFIRMED_FINDING_FIELDS includes severity', () => {
-  assert.ok(
-    (IMMUTABLE_CONFIRMED_FINDING_FIELDS as readonly string[]).includes('severity'),
-    'IMMUTABLE_CONFIRMED_FINDING_FIELDS must include severity',
-  )
+test('R2-15 severity derivation', () => {
 
 
   const openRedirectFinding: Finding = {
@@ -710,14 +704,14 @@ test('R3-11: live mislabels eliminated (cross_tenant_read/write, injection CWE-8
   const inj = cweFamilyForReceiptClass('injection')
   assert.deepEqual(inj.family, ['CWE-74'], 'generic injection family must stay tight (CWE-74 only)')
   assert.equal(inj.category, 'injection-input')
-  assert.equal(isCweConsistentWithReceiptClass('CWE-89', 'injection'), false, 'CWE-89 under generic injection receipt must report drift')
-  assert.equal(isCweConsistentWithReceiptClass('CWE-78', 'injection'), false, 'CWE-78 under generic injection receipt must report drift')
-  assert.equal(isCweConsistentWithReceiptClass('CWE-1336', 'injection'), false, 'CWE-1336 under generic injection receipt must report drift')
-  assert.equal(isCweConsistentWithReceiptClass('CWE-943', 'injection'), false, 'CWE-943 under generic injection receipt must report drift')
-  assert.equal(isCweConsistentWithReceiptClass('CWE-74', 'injection'), true)
-  assert.equal(isCweConsistentWithReceiptClass('CWE-74', 'sqli'), true, 'specific sqli receipt may confirm generic CWE-74 one-directionally')
-  assert.equal(isCweConsistentWithReceiptClass('CWE-89', 'sqli'), true)
-  assert.equal(isCweConsistentWithReceiptClass('CWE-943', 'nosqli'), true)
+  assert.equal(inj.family.includes('CWE-89'), false, 'CWE-89 under generic injection receipt must report drift')
+  assert.equal(inj.family.includes('CWE-78'), false, 'CWE-78 under generic injection receipt must report drift')
+  assert.equal(inj.family.includes('CWE-1336'), false, 'CWE-1336 under generic injection receipt must report drift')
+  assert.equal(inj.family.includes('CWE-943'), false, 'CWE-943 under generic injection receipt must report drift')
+  assert.equal(inj.family.includes('CWE-74'), true)
+  assert.equal(sqliFam.family.includes('CWE-74'), true, 'specific sqli receipt may confirm generic CWE-74 one-directionally')
+  assert.equal(sqliFam.family.includes('CWE-89'), true)
+  assert.equal(nosqliFam.family.includes('CWE-943'), true)
 
   // 4. XSS, XXE, CSRF, and webhook_forgery OWASP cells match across exec-verify and coverage-category.
   for (const [cls, expectedOwasp, expectedCwe] of [

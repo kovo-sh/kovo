@@ -17,7 +17,6 @@ import type { Grant } from '../../boundary/transport/broker.ts'
 import type { CanaryBroker } from '../../boundary/transport/canary-broker.ts'
 import {
   runAgentScriptProof,
-  safeVaultRunId,
   type AgentScriptProofParams,
   type AgentScriptProofResult,
   type V8CompositeProofBundle,
@@ -35,7 +34,7 @@ import {
   selectCitedReceiptExchange,
   type HostRecordedExchangeView,
 } from '../../kernel/receipts/composite-host.ts'
-import { DerivedCapabilityVault } from '../../boundary/custody/derived.ts'
+import type { DerivedCapabilityVault } from '../../boundary/custody/derived.ts'
 import { checkCoverage, readComparisons, verificationCommand, type EvidenceReview } from '../../evidence-checks.ts'
 import type { InlineVerificationVerdictPost } from '../../core/ports/remediation-and-verify.ts'
 import {
@@ -47,7 +46,7 @@ import {
   type ExecReviewInput,
   type ExecTier3ApprovalInput,
 } from './exec-verify-exchange.ts'
-import { normalizeCwe, normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
+import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import { proofReceiptMode, type ProofReceipt, type ReceiptVerification } from '../../proof-receipt.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import { buildInlineVerifyFeedback, verifyReplaySpec } from '../replay/replay-verifier.ts'
@@ -73,16 +72,12 @@ import {
 import {
   bindConfirmedFindingIdentity,
   buildTier3VerifyGateReq,
-  cweFamilyForReceiptClass,
   deriveReplayOutcomeStatus,
   isLiveRuntimeVerificationRun,
   replayUnclassifiedConfirmationNote,
   serializeProofReceiptRow,
   type ReplayVerificationResult,
 } from './exec-verify-finding-identity.ts'
-import {
-  type SyncVerifyArtifactsResult,
-} from './exec-verify-ledger-support.ts'
 import { convertOobPromotionsToFindings, type OobCarrierRecord, type OobCustodyAttestation } from './exec-verify-oob.ts'
 import type { OobReceiptCustodyBoundary } from '../../kernel/oracles/oob-custody.ts'
 import {
@@ -102,10 +97,7 @@ export {
   replayUnclassifiedConfirmationNote,
   type InlineDeferredFindingCandidate,
 } from './exec-verify-finding-identity.ts'
-export type { SyncVerifyArtifactsResult } from './exec-verify-ledger-support.ts'
-import { syncVerifyArtifactsToLedger } from './exec-verify-ledger-sync.ts'
 import { ExecVerifierReplay } from './exec-verify-replay.ts'
-export { syncVerifyArtifactsToLedger }
 export type { OobCarrierRecord, OobCustodyAttestation, OobPromotionRejectCode } from './exec-verify-oob.ts'
 export { findOobMatchingReplaySpec } from './exec-verify-finding-store.ts'
 
@@ -130,7 +122,7 @@ export interface ExecVerifyHost extends ExecCoreServices {
   recordSpecVerification: (runId: string, specId: string, feedback: InlineVerifyFeedback, summary: string) => void
   resolveInlineVerdictRow: (runId: string, findingRow: typeof findings.$inferSelect | undefined) => typeof findings.$inferSelect | undefined
   /** Shared run-scoped Layer-1 DerivedCapabilityVault across all VerifyRpcServer worker sessions. */
-  capabilityVaultFor?: (runId: string) => DerivedCapabilityVault
+  capabilityVaultFor: (runId: string) => DerivedCapabilityVault
 }
 
 /**
@@ -143,70 +135,6 @@ export function effectiveProofReceiptMode(env: Readonly<Record<string, string | 
 
 export const STATIC_AST_LIVE_TARGET_REJECT_MESSAGE =
   "Live target is reachable — static_ast_proof cannot be submitted as a finding because static pattern matches cannot prove runtime exploitability or rule out runtime guards. Record static code observations with record_fact(kind='code_audit_suspect') and prove runtime exploitability with kovo_verify instead."
-
-/**
- * Confirmed findings have immutable core identity fields once runtime_confirmed or static_verified.
- * Post-confirmation updates (`update_proposed_finding`, inline retries, etc.) must never mutate
- * these fields to disguise or swap the confirmed vulnerability class, origin, endpoint, or title.
- */
-export const IMMUTABLE_CONFIRMED_FINDING_FIELDS = ['cwe', 'origin', 'title', 'category', 'severity', 'fingerprintHash', 'endpoint'] as const
-
-/** Check whether a finding CWE belongs to the accepted CWE family of a verified receipt class. */
-export function isCweConsistentWithReceiptClass(
-  cwe: string | null | undefined,
-  receiptVulnClass: string,
-): boolean {
-  const normalized = cwe ? normalizeCwe(cwe) : ''
-  if (!normalized) return false
-  const family = cweFamilyForReceiptClass(receiptVulnClass)
-  return family.family.includes(normalized)
-}
-
-/**
- * H-18: Guard post-confirmation updates (`update_proposed_finding`, etc.) from mutating a
- * confirmed or static_verified finding's CWE, origin, endpoint, category, fingerprint, or title.
- */
-export function guardConfirmedFindingMutation(
-  existingFinding: Finding & { endpoint?: string },
-  patch: Partial<Finding> & { endpoint?: string },
-): { allowed: boolean; blockedFields: string[]; sanitizedPatch: Partial<Finding> } {
-  const isVerified = existingFinding.status === 'confirmed' || existingFinding.status === 'static_verified'
-  if (!isVerified) {
-    const { endpoint: _ep, ...rest } = patch
-    return { allowed: true, blockedFields: [], sanitizedPatch: rest }
-  }
-  const blockedFields: string[] = []
-  const sanitizedPatch: Partial<Finding> = { ...patch }
-  delete (sanitizedPatch as { endpoint?: string }).endpoint
-  if (patch.cwe !== undefined && normalizeCwe(patch.cwe) !== normalizeCwe(existingFinding.cwe ?? '')) {
-    blockedFields.push('cwe')
-    delete sanitizedPatch.cwe
-  }
-  if (patch.origin !== undefined && normalizeOrigin(patch.origin) !== normalizeOrigin(existingFinding.origin)) {
-    blockedFields.push('origin')
-    delete sanitizedPatch.origin
-  }
-  if (patch.title !== undefined && patch.title.trim() !== existingFinding.title.trim()) {
-    blockedFields.push('title')
-    delete sanitizedPatch.title
-  }
-  if (patch.category !== undefined && patch.category !== existingFinding.category) {
-    blockedFields.push('category')
-    delete sanitizedPatch.category
-  }
-  if (patch.severity !== undefined && patch.severity !== existingFinding.severity) {
-    blockedFields.push('severity')
-    delete sanitizedPatch.severity
-  }
-  if (patch.fingerprintHash !== undefined && patch.fingerprintHash !== existingFinding.fingerprintHash) {
-    blockedFields.push('fingerprintHash')
-    delete sanitizedPatch.fingerprintHash
-  }
-  if (patch.endpoint !== undefined && patch.endpoint !== existingFinding.endpoint) {
-    blockedFields.push('endpoint')
-  }
-  return { allowed: blockedFields.length === 0, blockedFields, sanitizedPatch }
-}
 
 export function buildReplayFindingPatch(
   spec: DeclarativeReplaySpec,
@@ -379,7 +307,6 @@ export function serializeCompositeProofReceiptRow(
 }
 
 export class ExecVerifier extends ExecVerifierReplay {
-  private readonly fallbackVaults = new Map<string, DerivedCapabilityVault>()
   private readonly oobCarriersByRun = new Map<string, Map<string, OobCarrierRecord>>()
   /** SL2-01: K4 boundary tiers keyed by run then lower-cased OOB token (host memory only; never worker-writable). */
   private readonly oobCustodyBoundariesByRun = new Map<string, Map<string, OobReceiptCustodyBoundary>>()
@@ -434,30 +361,8 @@ export class ExecVerifier extends ExecVerifierReplay {
 
   /** Return the shared run-scoped Layer-1 DerivedCapabilityVault across worker sessions. */
   capabilityVaultFor(runId: string): DerivedCapabilityVault {
-    if (this.host.capabilityVaultFor) return this.host.capabilityVaultFor(runId)
-    let vault = this.fallbackVaults.get(runId)
-    if (!vault) {
-      vault = new DerivedCapabilityVault({ runId: safeVaultRunId(runId) })
-      this.fallbackVaults.set(runId, vault)
-    }
-    return vault
+    return this.host.capabilityVaultFor(runId)
   }
-
-  /** Persist sealed capabilities and verified hops from a `kovo_verify` run into `CapabilityLedger`. */
-  syncVerifyArtifactsToLedger(input: {
-    runId: string
-    proof: V8AgentScriptProofResult
-    defaultOrigin: string
-    defaultPersona?: string
-  }): SyncVerifyArtifactsResult {
-    return syncVerifyArtifactsToLedger({
-      ledger: this.storage.capabilityLedger(input.runId),
-      proof: input.proof,
-      defaultOrigin: input.defaultOrigin,
-      ...(input.defaultPersona ? { defaultPersona: input.defaultPersona } : {}),
-    })
-  }
-
 
   // --- Phase 3: Zero-LLM Verification (Replay Specs + Baseline Checks) ---
 

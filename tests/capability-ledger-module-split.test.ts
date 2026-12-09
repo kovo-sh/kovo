@@ -10,6 +10,10 @@ import * as facade from '../src/server/capability-ledger.ts'
 import * as brief from '../src/server/storage/capability-ledger-brief.ts'
 import { CapabilityLedgerReadLayer } from '../src/server/storage/capability-ledger-read-layer.ts'
 import * as types from '../src/server/storage/capability-ledger-types.ts'
+import {
+  computeArtifactDigest,
+  formatDerivedCapabilityHandle,
+} from './helpers/capability-handles.ts'
 
 const TYPES_REEXPORTS = [
   'ALWAYS_QUARANTINED_KINDS',
@@ -23,8 +27,6 @@ const TYPES_REEXPORTS = [
   'NEGATIVE_EDGE_REASONS',
   'PROMOTION_STATUSES',
   'canonicalPreconditionKey',
-  'computeArtifactDigest',
-  'formatDerivedCapabilityHandle',
 ] as const
 const BRIEF_REEXPORTS = [
   'sanitizeCheckpointHandleRef',
@@ -79,8 +81,8 @@ test('in-memory ledger dispatches through facade writes and read-layer queries',
   const ledger = new facade.CapabilityLedger(':memory:', { runId: 'split-run' })
   try {
     assert.ok(ledger instanceof CapabilityLedgerReadLayer)
-    const root = facade.formatDerivedCapabilityHandle('seed', 'session')
-    const child = facade.formatDerivedCapabilityHandle('h1', 'token')
+    const root = formatDerivedCapabilityHandle('seed', 'session')
+    const child = formatDerivedCapabilityHandle('h1', 'token')
     const base = {
       tenantScope: 'org_a',
       actorPersona: 'attacker',
@@ -93,14 +95,14 @@ test('in-memory ledger dispatches through facade writes and read-layer queries',
       capId: root,
       kind: 'identity_session',
       provenance: 'attacker_seed',
-      artifactDigest: facade.computeArtifactDigest(root),
+      artifactDigest: computeArtifactDigest(root),
     })
     ledger.addCapability({
       ...base,
       capId: child,
       kind: 'scoped_token',
       provenance: 'derived_hop',
-      artifactDigest: facade.computeArtifactDigest(child),
+      artifactDigest: computeArtifactDigest(child),
     })
     ledger.addCausalEdge({
       edgeId: 'edge-1',

@@ -29,15 +29,3 @@ export {
   resolveOracleRoute,
   tenancyRouteForMethod,
 } from './prove-oracle-routing.ts'
-
-export {
-  createSwarmRpcLineHandler,
-  createSwarmRpcServer,
-  MAX_RPC_FRAME_BYTES,
-  SwarmRpcServer,
-  type SwarmRpcBoardClaimResult,
-  type SwarmRpcBoardEntry,
-  type SwarmRpcBoardPort,
-  type SwarmRpcHandlerDeps,
-  type SwarmRpcServerOptions,
-} from './swarm-rpc-server.ts'

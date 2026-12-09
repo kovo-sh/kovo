@@ -44,7 +44,6 @@
     "src/server/orchestration/planner/exec-recon-planner-state.ts:ExecReconPlannerHost.spawnRunTask",
     "src/server/orchestration/run-actor-types.ts:Tier3ApprovalCoordinatorHost.registerTimer",
     "src/server/verify/compiler/trace-witness-factory-seed.ts:WitnessEntityFactoryPort.learnFromExchanges",
-    "src/server/verify/inline/exec-verify.ts:ExecVerifyHost.capabilityVaultFor",
     "src/server/verify/inline/verify-prove-handlers-shared.ts:ProveHandlerHost.attestOobCustodyBoundary",
     "src/server/verify/inline/verify-prove-handlers-shared.ts:ProveHandlerHost.exchangeCleanSession",
     "src/server/verify/inline/verify-prove-handlers-shared.ts:ProveHandlerHost.exchangeViewFromTranscript",

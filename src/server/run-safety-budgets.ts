@@ -114,9 +114,10 @@ export const RUN_SAFETY_BUDGET_DEFAULTS = {
   originQuarantineMin401Count: 3,
   originQuarantineMinDistinctPaths: 2,
   originQuarantineWindowMs: 300_000,
-  /** R4-H-15 (WS-11): per-call host `search_repo` wall-clock deadline and byte budget. */
+  /** R4-H-15 (WS-11): per-call host `search_repo` wall-clock deadline, byte and file-count budgets (host-resolved). */
   searchRepoDeadlineMs: 2_500,
   searchRepoMaxBytes: 8 * 1024 * 1024,
+  searchRepoMaxFiles: 4_000,
   /** R4-H-20 (WS-14): OOB callback retention & ingest quotas. */
   oobMaxCallbacksPerToken: 64,
   oobMaxCallbacksPerRun: 2_048,
@@ -146,6 +147,7 @@ export const RUN_SAFETY_BUDGET_HARD_CEILINGS = {
   originQuarantineWindowMs: 3_600_000,
   searchRepoDeadlineMs: 15_000,
   searchRepoMaxBytes: 32 * 1024 * 1024,
+  searchRepoMaxFiles: 16_000,
   oobMaxCallbacksPerToken: 512,
   oobMaxCallbacksPerRun: 16_384,
   oobMaxProtectedCallbacks: 8_192,
@@ -171,6 +173,7 @@ export const RUN_SAFETY_BUDGET_ENV_KEYS = {
   originQuarantineWindowMs: 'KOVO_ORIGIN_QUARANTINE_WINDOW_MS',
   searchRepoDeadlineMs: 'KOVO_SEARCH_REPO_DEADLINE_MS',
   searchRepoMaxBytes: 'KOVO_SEARCH_REPO_MAX_BYTES',
+  searchRepoMaxFiles: 'KOVO_SEARCH_REPO_MAX_FILES',
   oobMaxCallbacksPerToken: 'KOVO_OOB_MAX_CALLBACKS_PER_TOKEN',
   oobMaxCallbacksPerRun: 'KOVO_OOB_MAX_CALLBACKS_PER_RUN',
   oobMaxProtectedCallbacks: 'KOVO_OOB_MAX_PROTECTED_CALLBACKS',

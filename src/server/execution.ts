@@ -15,6 +15,7 @@ import {
   type Grant,
 } from './boundary/transport/broker.ts'
 import type { CanaryBroker, SecondOrderStore } from './boundary/transport/canary-broker.ts'
+import { defaultMaxBodyBytes } from './boundary/transport/broker-types.ts'
 import { resetRunCustodyBudgets } from './boundary/custody/derived.ts'
 import { getOrCreatePrincipalCustodyStore, mergeRunSecretsWithCustody } from './boundary/custody/principal.ts'
 import { deferRunCleanup, disposeRunScope, type RunScopeDisposeResult } from './run-disposers.ts'
@@ -34,7 +35,7 @@ import {
 } from './orchestration/planner/exec-recon-planner.ts'
 import { ExecVerifier } from './verify/inline/exec-verify.ts'
 import { ExecWorkerRunner } from './orchestration/assignments/exec-worker-runner.ts'
-export { agentProofAttribution, probeCanaryClass, runV8AgentScriptProof, syncVerifyArtifactsToLedger } from './verify/inline/exec-verify.ts'
+export { agentProofAttribution, probeCanaryClass, runV8AgentScriptProof } from './verify/inline/exec-verify.ts'
 import { joinScanStartRepoSync } from './orchestration/startup-parallel.ts'
 import type { LabRunner } from './lab-runner.ts'
 import { assertV9ModelConfigured } from './engine/live-adapters.ts'
@@ -112,6 +113,25 @@ import {
 } from './orchestration/execution-patch-workflow.ts'
 type CoordinatorTask = ExecCoordinatorTask
 
+/** Fixture body read bounded in bytes: keeps at most `cap` bytes, cancels the stream past it, and reports truncation. */
+async function readFixtureBody(response: Response, cap: number): Promise<{ body: string; bodyBytes: number; bodyTruncated: boolean }> {
+  const reader = response.body?.getReader()
+  const chunks: Uint8Array[] = []
+  let kept = 0
+  while (reader) {
+    const { done, value } = await reader.read()
+    if (done) break
+    if (value.byteLength > cap - kept) {
+      chunks.push(value.subarray(0, cap - kept))
+      await reader.cancel()
+      return { body: new TextDecoder().decode(Buffer.concat(chunks)), bodyBytes: cap, bodyTruncated: true }
+    }
+    chunks.push(value)
+    kept += value.byteLength
+  }
+  return { body: new TextDecoder().decode(Buffer.concat(chunks)), bodyBytes: kept, bodyTruncated: false }
+}
+
 export function createBroker(options: {
   storage: SecondOrderStore
   canaryBroker: CanaryBroker
@@ -152,14 +172,10 @@ export function createBroker(options: {
         signal,
         redirect: 'manual',
       })
-      const body = options?.readBody === false ? '' : (await response.text()).slice(0, options?.maxBodyBytes ?? 1024 * 1024)
-      return {
-        status: response.status,
-        headers: Object.fromEntries(response.headers),
-        body,
-        bodyBytes: Buffer.byteLength(body, 'utf8'),
-        bodyTruncated: false,
-      }
+      const read = options?.readBody === false
+        ? { body: '', bodyBytes: 0, bodyTruncated: false }
+        : await readFixtureBody(response, options?.maxBodyBytes ?? defaultMaxBodyBytes)
+      return { status: response.status, headers: Object.fromEntries(response.headers), ...read }
     },
   })
 }
