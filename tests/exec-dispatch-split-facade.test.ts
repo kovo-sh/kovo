@@ -65,14 +65,7 @@ const FACADE_RUNTIME_EXPORTS = [
 ] as const
 
 /** Sub-module helpers the facade consumes internally but never re-exports. */
-const FACADE_PRIVATE_HELPERS = [
-  'extractPrefixedRunId',
-  'inferServiceScopeFromSuspect',
-  'inferSinkKindFromFactText',
-  'makeBackedMap',
-  'makeBackedSet',
-  'sinkCategoryAndSkills',
-] as const
+const FACADE_PRIVATE_HELPERS = ['extractPrefixedRunId', 'makeBackedMap', 'makeBackedSet'] as const
 
 describe('exec-dispatch facade split', () => {
   test('facade runtime export surface is unchanged', () => {

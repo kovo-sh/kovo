@@ -1,20 +1,17 @@
 /**
  * WB-2 SCA lockfile parsers: deterministic, zero-network extraction of pinned versions from npm-family
  * (`package-lock.json` v1-v3, `pnpm-lock.yaml` v5-v9, `yarn.lock` classic/berry, `package.json` exact pins),
- * Python (`requirements*.txt`, `pyproject.toml`, `poetry.lock`) and Go (`go.mod`) manifests, plus a
- * dependency-free semver/PEP 440-tolerant version comparator for advisory range matching.
- * Shared by the engine SCA scanner (`engine/sca-lockfile-scanner.ts`) and remediation repo-sync dependency
- * extraction (`remediation/github-repo-sync.ts`); lives in `core` so both layers import it without a cycle.
+ * Python (`requirements*.txt`, `pyproject.toml`, `poetry.lock`) and Go (`go.mod`) manifests.
+ * Used by remediation repo-sync dependency extraction (`remediation/github-repo-sync.ts`).
  */
 
-export interface ScaAdvisoryRange { readonly introduced?: string; readonly fixed: string }
 export interface RawDep { name: string; version: string; line?: number; dev: boolean; direct?: boolean }
 export interface NpmManifest { prod: Set<string>; dev: Set<string>; exact: RawDep[] }
 
 const DEV_GROUP_NAMES: ReadonlySet<string> = new Set(['dev', 'test', 'tests', 'lint', 'typing', 'docs', 'develop'])
 
 // ---------------------------------------------------------------------------------------------------------
-// Version comparison (semver-compatible; lenient for PEP 440 / Go module versions). Zero external deps.
+// Version parsing (semver-compatible; lenient for PEP 440 / Go module versions). Zero external deps.
 // ---------------------------------------------------------------------------------------------------------
 interface ParsedVersion { readonly release: number[]; readonly pre: Array<string | number> | null }
 
@@ -46,44 +43,6 @@ function parseVersion(raw: string): ParsedVersion | null {
   }
   return { release, pre: tokens }
 }
-
-function compareParsed(a: ParsedVersion, b: ParsedVersion): number {
-  const len = Math.max(a.release.length, b.release.length)
-  for (let i = 0; i < len; i += 1) {
-    const d = (a.release[i] ?? 0) - (b.release[i] ?? 0)
-    if (d !== 0) return d < 0 ? -1 : 1
-  }
-  if (a.pre === null && b.pre === null) return 0
-  if (a.pre === null) return 1
-  if (b.pre === null) return -1
-  const plen = Math.max(a.pre.length, b.pre.length)
-  for (let i = 0; i < plen; i += 1) {
-    const x = a.pre[i], y = b.pre[i]
-    if (x === undefined) return -1
-    if (y === undefined) return 1
-    if (x === y) continue
-    if (typeof x === 'number' && typeof y === 'number') return x < y ? -1 : 1
-    if (typeof x === 'number') return -1
-    if (typeof y === 'number') return 1
-    return x < y ? -1 : 1
-  }
-  return 0
-}
-
-export function matchingRange(version: string, ranges: readonly ScaAdvisoryRange[]): ScaAdvisoryRange | null {
-  const v = parseVersion(version)
-  if (!v) return null
-  for (const r of ranges) {
-    const fixed = parseVersion(r.fixed)
-    if (!fixed) continue
-    const intro = r.introduced ? parseVersion(r.introduced) : null
-    if (r.introduced && !intro) continue
-    if (intro && compareParsed(v, intro) < 0) continue
-    if (compareParsed(v, fixed) < 0) return r
-  }
-  return null
-}
-
 
 function lineStarts(text: string): number[] {
   const starts = [0]

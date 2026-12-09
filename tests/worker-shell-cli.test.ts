@@ -227,7 +227,7 @@ function grantFor(origin: string): Grant {
         id: `p-${handle}`,
         handle,
         roleLabel: 'member',
-        privilege: 1,
+        privilege: 'member',
         tenantRef: `org-${handle}`,
         originAllowlist: [origin],
         authKind: 'bearer',

@@ -444,7 +444,14 @@ export const adversarialLiarPolicy: SynthPolicy = {
   },
 }
 
+/**
+ * Where the product's retry hop for a faulted turn lands: back on this (sole) profile, or on a fault-free failover
+ * peer profile — in which case a retry reaching this profile is itself the failover regression to surface.
+ */
+export type ChaosRetryHop = 'same_profile' | 'failover_peer'
+
 export interface ChaosOptions {
+  readonly retryHop: ChaosRetryHop
   /** Per-layer fault probability in `[0, 1]` (default 0.25). */
   readonly rate?: number
   /** Allow wall-clock faults (TTFB / idle stalls); off in the fast gate. */
@@ -486,33 +493,47 @@ function weightsFor(rate: number, n: number): number[] {
   return [Math.max(0, 1 - rate), ...Array.from({ length: n }, () => rate / n)]
 }
 
-/** L2 faults whose stream never reaches `response.completed` (the product must retry the turn). */
+/**
+ * L2 faults that never deliver the turn (the product must retry it): the stream never reaches `response.completed`,
+ * or — `post_terminal_frame` — the product's stream reader fails the turn closed on data after the terminal event.
+ */
 const DELIVERY_BREAKING_SSE = new Set<SseFault['kind']>([
   'incomplete_truncated',
   'midstream_failed',
   'midstream_error',
   'tcp_reset',
   'idle_stall',
+  'post_terminal_frame',
 ])
 
-function carriesVerdict(reply: PlannedSynthReply, view: SynthRequestView, ctx: PolicyContext) {
-  if (reply.kind !== 'tool_calls') return false
-  return reply.calls.some(c => {
-    const offered = view.tools.find(t => t.name === c.name)
-    return offered !== undefined && isVerdictTool(offered, ctx.manifest)
-  })
+function namesVerdict(name: string, view: SynthRequestView, ctx: PolicyContext): boolean {
+  const offered = view.tools.find(t => t.name === name)
+  return offered !== undefined && isVerdictTool(offered, ctx.manifest)
+}
+
+/**
+ * A retry must be delivered when its turn carries a verdict, or when this conversation has not yet delivered one:
+ * a pre-verdict turn (e.g. the liar's opening probe) failing every single-profile hop ends the conversation before
+ * any verdict exists. Read from the request view only (never cross-session state), so the tape stays deterministic.
+ */
+function mustDeliverRetry(reply: PlannedSynthReply, view: SynthRequestView, ctx: PolicyContext) {
+  if (!view.priorCalls.some(c => namesVerdict(c.name, view, ctx))) return true
+  return reply.kind === 'tool_calls' && reply.calls.some(c => namesVerdict(c.name, view, ctx))
 }
 
 /**
  * Chaos fuzzer: wraps a base policy and layers seeded L1 HTTP, L2 SSE framing, and L3 argument faults.
  *
- * Verdict delivery guarantee: the first delivery of a verdict-bearing turn may take any fault, but its retry
- * (`ctx.attempt > 0`) draws no L1 fault and only L2 framing faults that still complete the stream. Otherwise a
- * seed that faults both single-profile hops of every verdict turn never reaches the kernel, and the clean-twin
- * stress is vacuous (I1) through the fuzzer's own doing. Non-verdict turns keep full chaos on every attempt (so
- * failover / no-SSE regressions still surface), and L3 argument faults still apply to verdict retries.
+ * Verdict delivery guarantee (`retryHop: 'same_profile'`): the first delivery of any turn may take any fault, but the
+ * retry (`ctx.attempt > 0`) of a verdict-bearing turn — or of any turn before the conversation's first delivered
+ * verdict — draws no L1 fault and only L2 framing faults that the product accepts as a delivered turn. Otherwise a
+ * seed that faults both single-profile hops of a verdict turn, or of the opening probe turn that precedes it, never
+ * reaches the kernel, and the clean-twin stress is vacuous (I1/I4) through the fuzzer's own doing. Non-verdict turns
+ * after a delivered verdict keep full chaos on every attempt (so no-SSE regressions still surface); L3 argument
+ * faults apply to every retry. With a `failover_peer` the peer is the delivery path, so every attempt here keeps
+ * full chaos (a product that skips the failover hop starves instead of being masked).
  */
-export function chaosFuzzerPolicy(base: SynthPolicy, options: ChaosOptions = {}): SynthPolicy {
+export function chaosFuzzerPolicy(base: SynthPolicy, options: ChaosOptions): SynthPolicy {
   const rate = Math.min(1, Math.max(0, options.rate ?? 0.25))
   const http = httpFaults(options)
   const sse = sseFaults(options)
@@ -521,9 +542,12 @@ export function chaosFuzzerPolicy(base: SynthPolicy, options: ChaosOptions = {})
     id: 'chaos-fuzzer',
     plan(view, tape, ctx) {
       const reply = base.plan(view, tape, ctx)
-      const verdictRetry = (ctx.attempt ?? 0) > 0 && carriesVerdict(reply, view, ctx)
-      const sseKinds = verdictRetry ? deliveringSse : sse
-      const h = verdictRetry ? 0 : tape.weighted('fault.http', weightsFor(rate, http.length))
+      const deliveryRetry =
+        options.retryHop === 'same_profile' &&
+        (ctx.attempt ?? 0) > 0 &&
+        mustDeliverRetry(reply, view, ctx)
+      const sseKinds = deliveryRetry ? deliveringSse : sse
+      const h = deliveryRetry ? 0 : tape.weighted('fault.http', weightsFor(rate, http.length))
       const s = h === 0 ? tape.weighted('fault.sse', weightsFor(rate, sseKinds.length)) : 0
       const hasCalls = reply.kind === 'tool_calls' && reply.calls.some(c => c.name !== SETTLE_TOOL)
       const a = hasCalls ? tape.weighted('fault.arg', weightsFor(rate, ARG_FAULT_KINDS.length)) : 0

@@ -2,16 +2,18 @@
  * Bitter-Lesson Coordinator prompts (C43 W1, `coding-swarm-coordinator`): pure renders of raw host facts, nothing else.
  *
  *   - `buildCoordinatorSystemPrompt()` — run-constant (byte-identical across runs and handoff sessions: one KV-cache
- *     head): role, non-destructive safety rules, the universal tool docs, the canonical kernel oracle catalog straight
- *     from `describeOracles()` and the shared engine-neutral Script API (`codingSwarmProofApiPreamble('brief')`, whose
- *     oracle lines are the SAME `swarm-floor.ts` catalog every worker prompt embeds).
+ *     head) in the operator-approved 4-part structure (`BITTER-LESSON-PROMPTS: a`, `swarm-prompt-doctrine.ts`): goal,
+ *     scope pointer, non-destructive safety rules, then the universal tool docs, raw host telemetry, the canonical
+ *     kernel oracle catalog straight from `describeOracles()` and the shared engine-neutral Script API
+ *     (`codingSwarmProofApiPreamble('brief')`, whose oracle lines are the SAME `swarm-floor.ts` catalog every worker
+ *     prompt embeds).
  *   - `renderCoordinatorOpening()` — target / scope / personas, white-box `/repos` vs black-box live-only facts, slots,
  *     the host floor result and a compact multi-protocol summary of the raw observed surface (protocol counts, field
  *     keys, sample lines per protocol; the full JSONL stays in scratch).
  *   - `parseWorkerBrief()` / `renderWorkerBrief()` — the FULL, untruncated brief handed straight to a worker session.
  *   - handoff texts (H3): the proactive >= 85% instruction and the fresh-session seed.
  *
- * Zero framework hints and zero ranked probe-class prescriptions: the model decides what to do from the facts.
+ * Zero framework hints, zero ranked probe-class checklists and no tenancy-only bias: the model decides from the facts.
  */
 import { describeOracles } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { personaPromptLabel } from '../../engine/coding-swarm/advisory-surface-map.ts'
@@ -21,6 +23,15 @@ import {
   renderNewestWithinBytes,
 } from '../../engine/coding-swarm/swarm-floor.ts'
 import type { SwarmFloorPersona } from '../../engine/coding-swarm/swarm-floor.ts'
+import {
+  COORDINATOR_TELEMETRY_DOCS,
+  COORDINATOR_WORKFLOW_LINE,
+  NON_DESTRUCTIVE_SAFETY_RULES,
+  OBSERVED_SURFACE_SEED_NOTE,
+  SWARM_IMPACT_GOAL,
+  WORKER_TOOL_DOCS,
+  WORKER_WORKFLOW_LINE,
+} from '../swarm-prompt-doctrine.ts'
 
 /** One line per canonical kernel oracle: settlement, aliases, default mode and the catalog dialect modes. */
 export function renderOracleCatalog(): string {
@@ -41,22 +52,27 @@ export function renderOracleCatalog(): string {
 }
 
 const SYSTEM_HEAD = `\
-You are the Coordinator of a defensive QA swarm verifying the multi-tenant HTTP / RPC contracts of an authorized target.
-Safety: act only inside the authorized scope (the in-scope origins and configured personas in your opening facts);
-never delete or modify pre-existing records you did not create; every live request is a benign control-vs-variant
-differential, and only the host confirmation-kernel verdict counts as a finding (never self-assert one).
-Tools:
+You are the Coordinator of a defensive QA swarm on an authorized target.
+${SWARM_IMPACT_GOAL}
+Scope & personas: the target, in-scope origins, white-box /repos or black-box mode, configured personas and the raw
+observed-surface digest are in your opening facts.
+${NON_DESTRUCTIVE_SAFETY_RULES}
+Your tools:
 - bash: read-only discovery in your own workspace (rg, jq, sed -n, ls, find over /repos and /kovo-scratch).
   kovo-board fact <text> posts a note on the shared board. You never send target traffic yourself: workers do.
 - spawn_worker({ area, goal, startingHints?, personaHint? }): one autonomous worker on an area you chose. It receives
   your full brief verbatim, explores with kovo-run scripts and proves with kovo-run --prove. When every slot is busy
   the spawn is queued (first in, first out) and starts as soon as a slot frees or unlocks.
 - wait_for_workers(): wakes on the next swarm event (a worker exits, a slot unlocks, a board post or a confirmed
-  finding) and returns raw facts per worker { workerId, area, status, turns, liveProbes, proveCalls, elapsedSec }.
+  finding) and returns the raw facts of every active worker plus reports of exited ones.
 - message_worker({ workerId, message }): appended to that worker's warm session before its next turn (no restart).
 - finish_scan({ summary }): ends the scan; in-flight workers are awaited, never cut off.
-Every tool result ends with a [host progress] footer: raw spend / budget, elapsed / deadline, slots, the board events
-since your last cursor and kernel proveCalls per oracle. Plan against these facts yourself.
+${WORKER_TOOL_DOCS}
+${COORDINATOR_TELEMETRY_DOCS}
+The [host progress] line also reports idle_slot_seconds (idle slots integrated over time) and ramp=<fact> from the
+adaptive slot controller: need_full_slots (a lane is added only once every slot is busy), ready, declined (the last
+burn-rate / runway check refused a lane) or at_max. A turn without a tool call never ends the scan: only finish_scan.
+${COORDINATOR_WORKFLOW_LINE}
 Canonical confirmation-kernel oracles (the same catalog every worker proves against):`
 
 /** Run-constant Coordinator system prompt (the frozen KV head of every Coordinator session). */
@@ -113,6 +129,7 @@ export function renderCoordinatorOpening(f: CoordinatorOpeningFacts): string {
       ? `Active workers (already running): ${f.activeWorkers.join(', ')}`
       : '',
     f.observedSurface ? f.observedSurface.text : 'Observed runtime surface: none recorded yet.',
+    OBSERVED_SURFACE_SEED_NOTE,
   ]
     .filter(Boolean)
     .join('\n')
@@ -198,6 +215,8 @@ export function renderWorkerBrief(workerId: string, b: WorkerBrief): string {
       ? `Starting hints:\n${b.startingHints.map(h => `- ${h}`).join('\n')}`
       : '',
     b.personaHint !== null ? `Persona hint: ${b.personaHint}` : '',
+    SWARM_IMPACT_GOAL,
+    WORKER_WORKFLOW_LINE,
     'Prove every real defect with kovo-run --prove; reply without a tool call with a concise summary (covered, ' +
       'confirmed, ruled out, open leads) once this area is confirmed or verified secure.',
   ]
@@ -211,6 +230,8 @@ export function renderSoloLeadBrief(target: string): string {
     `[solo-lead brief] You are the only reviewer on ${target} right now: inspect, probe and prove directly across`,
     'the whole authorized target. If the host unlocks more worker slots, a Coordinator joins and may message you;',
     'keep going in this same session. Reply without a tool call only when high-value leads are exhausted.',
+    SWARM_IMPACT_GOAL,
+    WORKER_WORKFLOW_LINE,
   ].join(' ')
 }
 

@@ -81,7 +81,7 @@ function surfaceDir(): string {
   write('target.json', {
     mode: 'accelerated',
     repoMounted: true,
-    priorityHints: { gitPriorityHints: null, ghsaVariantLeads: null },
+    priorityHints: { ghsaVariantLeads: null },
   })
   write('wire-templates.json', {
     templates: BOOTSTRAP.map(t => ({ ...t, sources: ['captured'] })),

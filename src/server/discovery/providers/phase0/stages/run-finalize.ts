@@ -402,7 +402,6 @@ export async function phase0BuildResult(run: Phase0RunCtx): Promise<Phase0ReconR
         grant,
         signal,
         maxRequests: perOriginCap * normalizedOrigins.length - run.requestsUsed,
-        graph: run.phase0ProgramGraph,
         browser: params.browser,
         personas: params.personas,
         assignmentId: params.assignmentId,

@@ -58,10 +58,7 @@ import {
   resolveAndValidateHost,
 } from '../src/server/boundary/egress/gateway.ts'
 import {
-  compileSafeSealRegex,
   createEgressSanitizer,
-  extractSafeSealRegexMatch,
-  sanitizeHttpHeaders,
   validateCapabilitySealValue,
 } from '../src/server/boundary/egress/sanitizer.ts'
 import {
@@ -1075,7 +1072,7 @@ describe('H8: EgressSanitizer, derived-custody.ts, and redact.ts hardening', () 
   })
 
   test('redact.ts strips expanded sensitive headers and generates hex, double-URL, \\uXXXX, and cookie value-only variants', () => {
-    const headers = sanitizeHttpHeaders({
+    const headers = createEgressSanitizer().sanitizeHttpHeaders({
       'WWW-Authenticate': 'Bearer realm="secret"',
       'Proxy-Authenticate': 'Basic realm="proxy"',
       'Set-Cookie2': 'sid=abc123456',
@@ -1099,30 +1096,9 @@ describe('H8: EgressSanitizer, derived-custody.ts, and redact.ts hardening', () 
     assert.ok(variants.includes('s3cr3t+val/99'), 'cookie value-only stripped variant must be included')
   })
 
-  test('compileSafeSealRegex / extractSafeSealRegexMatch block ReDoS and binary-search oracles while allowing legitimate SSE/token regexes', () => {
-    // ReDoS patterns rejected
-    assert.throws(() => compileSafeSealRegex('(a+)+$'), /ReDoS|Nested quantifiers/i)
-    assert.throws(() => compileSafeSealRegex('([a-zA-Z]+)*$'), /ReDoS|Nested quantifiers/i)
-    assert.throws(() => compileSafeSealRegex('(a|aa)+$'), /ReDoS|alternation/i)
-
-    // Byte-by-byte binary-search oracle patterns rejected
-    assert.throws(() => compileSafeSealRegex('"token":"sec_live_[a-m]'), /partial-alphabet|binary-search/i)
-    assert.throws(() => compileSafeSealRegex('"token":"sec_live_[n-z]'), /partial-alphabet|binary-search/i)
-    assert.throws(() => compileSafeSealRegex('"token":"sec_live_[0-4]'), /partial-alphabet|binary-search/i)
-    assert.throws(() => compileSafeSealRegex('"token":"(sec_live_[a-m])"'), /partial-alphabet|binary-search/i)
-    assert.throws(() => compileSafeSealRegex('"token":"sec_live_[abcdefghijklm]'), /subset class|binary-search/i)
-    assert.throws(() => compileSafeSealRegex('"token":"(.)"'), /variable token/i)
-    assert.throws(() => compileSafeSealRegex('"token":"(sec_live_.)"'), /variable token/i)
-
+  test('capability.seal rejects low-entropy extracted values and caps per-session seal attempts', () => {
     // Low-entropy alternating value rejected by validateCapabilitySealValue
     assert.throws(() => validateCapabilitySealValue('ababababab', 'regex'), /low-entropy|distinct/i)
-
-    // Legitimate kovo_verify SSE / JSON / Bearer / hex token regexes PASS
-    const sseBody = 'event: auth\ndata: tok_live_99887766aabb\n\n'
-    assert.equal(extractSafeSealRegexMatch('data:\\s*([A-Za-z0-9._-]{8,})', sseBody), 'tok_live_99887766aabb')
-    assert.equal(extractSafeSealRegexMatch('"token"\\s*:\\s*"([^"]+)"', '{"token":"sec_valid_12345678"}'), 'sec_valid_12345678')
-    assert.equal(extractSafeSealRegexMatch('Bearer\\s+([A-Za-z0-9._~+/-]+=*)', 'Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig123'), 'eyJhbGciOiJIUzI1NiJ9.payload.sig123')
-    assert.equal(extractSafeSealRegexMatch('token=([0-9a-fA-F]{16,64})', 'token=0123456789abcdef9876'), '0123456789abcdef9876')
 
     // Per-session seal attempt cap & symlink persistence refusal in DerivedCapabilityVault
     const cappedVault = new DerivedCapabilityVault({ runId: 'run-h8-cap', maxSealAttempts: 2 })

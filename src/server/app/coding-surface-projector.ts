@@ -6,11 +6,8 @@
  *   personas.json       persona name / tenant / role / authenticated flag — NEVER headers, cookies, or tokens;
  *   wire-templates.json `METHOD /path` templates (host-captured, Next.js page actions);
  *   role-denials.json   live role-denial pairs from the host's authoritative ledger;
- *   git-priority-hints.json (repo is a git checkout) release-diff focus (`sinceRef..HEAD`) + unedited variant siblings of
- *                       past fix commits (`buildGitPrioritySurface`); skipped when the repo has no `.git`;
  *   ghsa-variant-leads.json (leads file configured) validated, secret-free copy of pre-computed advisory variant leads;
- *   route-ir.json       (accelerated + repo) Layer 1: declared-spec (OpenAPI) route IR; its spec files boost the git
- *                       release-diff ranking (`routeFiles`);
+ *   route-ir.json       (accelerated + repo) Layer 1: declared-spec (OpenAPI) route IR;
  *   sink-hypotheses.json (accelerated + repo) Layer 1: route-bound sink hypotheses over that IR (locations only, never
  *                       code slices);
  *   source-modules.json (accelerated + repo) Layer 2: `$0` framework-independent ranked source-module frontier, so a
@@ -37,10 +34,6 @@ import type {
   RuntimeSurfaceTemplateSource,
   RuntimeWireTemplate,
 } from '../core/ports/kovo-scan-runtime.ts'
-import {
-  buildGitPrioritySurface,
-  type GitPrioritySurface,
-} from '../discovery/git-diff-variant-hints.ts'
 import {
   buildRepoSourceIndex,
   repoWalkPriority,
@@ -75,8 +68,6 @@ export interface ProjectCodingSurfaceInput {
   readonly capturedWireTemplates: readonly RuntimeWireTemplate[]
   /** Authoritative live role-denial pairs from the host ledger. */
   readonly readRoleDenials: () => readonly RuntimeSurfaceRoleDenial[]
-  /** Release-diff base ref for `git-priority-hints.json`; omitted => the nearest tag strictly before HEAD. */
-  readonly sinceRef?: string
   /** Pre-computed `ghsa-variant-leads.json`; omitted => `KOVO_VARIANT_LEADS_PATH`; neither => not projected. */
   readonly variantLeadsPath?: string
   /** Persona-bound App Router harvest, with same-origin GET paths discovered during projection. */
@@ -89,7 +80,7 @@ export interface ProjectCodingSurfaceInput {
 export interface RouteIrProjection {
   readonly records: number
   readonly filesScanned: number
-  /** Distinct repo-relative files declaring >= 1 route (the git release-diff `routeFiles` boost). */
+  /** Distinct repo-relative files declaring >= 1 route. */
   readonly routeFiles: number
   /** Route-IR budget ceilings hit (records / files / bytes / depth). */
   readonly truncations: number
@@ -105,18 +96,6 @@ export interface SourceModulesProjection {
   readonly oversizeSkipped: number
 }
 
-/** `git-priority-hints.json` projection outcome (`null` on black-box runs). */
-export interface GitPriorityProjection {
-  readonly written: boolean
-  readonly releaseDiffReason: string | null
-  readonly fixVariantsReason: string | null
-  readonly releaseDiffFiles: number
-  readonly fixCommits: number
-  readonly variantSiblings: number
-  readonly focus: number
-  readonly truncated: number
-}
-
 /** `ghsa-variant-leads.json` projection outcome (`null` when no leads file is configured). */
 export interface VariantLeadsProjection {
   readonly leads: number
@@ -130,7 +109,6 @@ export interface ProjectCodingSurfaceResult {
   readonly roleDenialPairs: number
   readonly mode: SurfaceMode
   readonly blackbox: boolean
-  readonly gitPriority: GitPriorityProjection | null
   readonly variantLeads: VariantLeadsProjection | null
   readonly routeIr: RouteIrProjection | null
   readonly sourceModules: SourceModulesProjection | null
@@ -215,16 +193,6 @@ export async function projectCodingSurface(
     input.mode === 'accelerated' && input.repoDir !== null
       ? projectStaticLayers(input.repoDir, writeRedacted)
       : null
-  const gitPriority =
-    input.repoDir === null
-      ? null
-      : projectGitPriority(
-          await buildGitPrioritySurface(input.repoDir, {
-            sinceRef: input.sinceRef ?? '',
-            ...(staticLayers ? { routeFiles: staticLayers.routeFiles } : {}),
-          }),
-          writeRedacted,
-        )
   const variantLeads = projectVariantLeads(
     input.variantLeadsPath ?? defaultRuntimeEnv().env.KOVO_VARIANT_LEADS_PATH ?? '',
     writeRedacted,
@@ -238,15 +206,7 @@ export async function projectCodingSurface(
     mode: input.mode,
     blackbox,
     repoMounted: !blackbox,
-    priorityHints: {
-      gitPriorityHints: gitPriority?.written
-        ? {
-            releaseDiffFiles: gitPriority.releaseDiffFiles,
-            variantSiblings: gitPriority.variantSiblings,
-          }
-        : null,
-      ghsaVariantLeads: variantLeads?.leads ?? null,
-    },
+    priorityHints: { ghsaVariantLeads: variantLeads?.leads ?? null },
   })
   write('personas.json', {
     schema: SURFACE_SCHEMA,
@@ -293,7 +253,6 @@ export async function projectCodingSurface(
     roleDenialPairs: denials.length,
     mode: input.mode,
     blackbox,
-    gitPriority,
     variantLeads,
     routeIr: staticLayers?.routeIr ?? null,
     sourceModules: staticLayers?.sourceModules ?? null,
@@ -305,7 +264,6 @@ export async function projectCodingSurface(
 interface StaticLayers {
   readonly routeIr: RouteIrProjection
   readonly sourceModules: SourceModulesProjection
-  readonly routeFiles: ReadonlySet<string>
   readonly getPaths: readonly string[]
 }
 
@@ -329,7 +287,7 @@ function projectStaticLayers(
     source: { kind: 'root', root: repoDir, allowedRelRoots: null },
     signal: null,
   })
-  const routeFiles = new Set(ir.records.map(r => r.sourceFile))
+  const routeFiles = new Set(ir.records.map(r => r.sourceFile)).size
   write('route-ir.json', {
     schema: SURFACE_SCHEMA,
     advisory: true,
@@ -372,14 +330,13 @@ function projectStaticLayers(
   const index = indexSourceModules(repoDir, buildRepoSourceIndex, repoWalkPriority)
   write('source-modules.json', { schema: SURFACE_SCHEMA, advisory: true, ...index })
   return {
-    routeFiles,
     getPaths: ir.records
       .filter(r => r.protocol === 'http' && r.method === 'GET')
       .map(r => r.pathTemplate),
     routeIr: {
       records: ir.records.length,
       filesScanned: ir.filesScanned,
-      routeFiles: routeFiles.size,
+      routeFiles,
       truncations: ir.truncated.length,
       sinkHypotheses: sinks.hypotheses.length,
       sinkTruncated: sinks.truncated,
@@ -393,30 +350,9 @@ function projectStaticLayers(
   }
 }
 
-// ---- priority hints (release diff, fix-commit variant siblings, pre-computed advisory variant leads) -------------
-
-/** Writes `git-priority-hints.json` unless the repo is not a git checkout (structured reasons stay in the doc). */
-function projectGitPriority(
-  surface: GitPrioritySurface,
-  write: (name: string, doc: unknown) => void,
-): GitPriorityProjection {
-  const { releaseDiff, fixVariants } = surface
-  const notGit = releaseDiff.reason === 'not_a_git_repo' && fixVariants.reason === 'not_a_git_repo'
-  if (!notGit) write('git-priority-hints.json', { ...surface, advisory: true })
-  return {
-    written: !notGit,
-    releaseDiffReason: releaseDiff.reason ?? null,
-    fixVariantsReason: fixVariants.reason ?? null,
-    releaseDiffFiles: releaseDiff.files.length,
-    fixCommits: fixVariants.fixCommits.length,
-    variantSiblings: fixVariants.siblings.length,
-    focus: surface.focus.length,
-    truncated: releaseDiff.truncated.length + fixVariants.truncated.length,
-  }
-}
+// ---- priority hints (pre-computed advisory variant leads) -------------------------------------------------------
 
 const VARIANT_LEADS_SCHEMA = 'kovo-ghsa-variant-leads/v1'
-const GIT_PRIORITY_SCHEMA: GitPrioritySurface['schema'] = 'kovo.git-priority-hints/v1'
 const L = 'ghsa-variant-leads.json'
 
 function nullableStr(row: Record<string, unknown>, key: string): string | null {
@@ -613,34 +549,28 @@ function routeIrTemplates(
   return out
 }
 
-/** Reads back the priority docs `target.json` `priorityHints` says were written (a recorded doc must parse). */
+/** Reads back the priority doc `target.json` `priorityHints` says was written (a recorded doc must parse). */
 function readPriorityHints(
   dir: string,
   target: Record<string, unknown>,
 ): RuntimeSurfacePriorityHints {
-  const G = 'git-priority-hints.json'
   const hints = target.priorityHints
   if (!hints || typeof hints !== 'object' || Array.isArray(hints)) {
     throw new Error(`coding surface: target.json 'priorityHints' must be an object`)
   }
-  const { gitPriorityHints, ghsaVariantLeads } = hints as Record<string, unknown>
-  const readJson = (name: string): Record<string, unknown> => {
-    const doc: unknown = JSON.parse(readFileSync(join(dir, name), 'utf8'))
+  const { ghsaVariantLeads } = hints as Record<string, unknown>
+  const readLeads = (): Record<string, unknown> => {
+    const doc: unknown = JSON.parse(readFileSync(join(dir, L), 'utf8'))
     if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
-      throw new Error(`coding surface: ${name} must be a JSON object`)
+      throw new Error(`coding surface: ${L} must be a JSON object`)
     }
     return doc as Record<string, unknown>
   }
-  const git = gitPriorityHints === null ? null : readJson(G)
-  if (git && git.schema !== GIT_PRIORITY_SCHEMA) {
-    throw new Error(`coding surface: ${G} is not a ${GIT_PRIORITY_SCHEMA} document`)
-  }
-  const leads = ghsaVariantLeads === null ? null : readJson(L)
+  const leads = ghsaVariantLeads === null ? null : readLeads()
   if (leads && leads.schema !== VARIANT_LEADS_SCHEMA) {
     throw new Error(`coding surface: ${L} is not a ${VARIANT_LEADS_SCHEMA} document`)
   }
   return {
-    focus: git ? strList(git, 'focus', G) : [],
     variantLeads: leads
       ? rows(leads, 'leads', L).map(r => ({
           sibling: str(r, 'sibling', L),

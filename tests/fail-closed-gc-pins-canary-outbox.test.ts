@@ -21,7 +21,7 @@ import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { createPersona, newProject, newRun } from '../src/domain.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
-import { CanaryBroker, resetSecondOrderSurfaceTracking, scanSecondOrderMarkers } from '../src/server/boundary/transport/canary-broker.ts'
+import { CanaryBroker, evictSecondOrderSurfacesForRun, scanSecondOrderMarkers } from '../src/server/boundary/transport/canary-broker.ts'
 import {
   attempt,
   degradeTo,
@@ -225,8 +225,7 @@ test('C8-S5 GC: evidence_pins protect pinned evidence from TTL; active runs are 
 test('C8-S5 canary outbox: faulted OOB + second-order promotions are 100% promoted after restart', (t) => {
   const { store } = makeTempStore(t)
   const setup = setupRun(store, 'Canary outbox run')
-  resetSecondOrderSurfaceTracking()
-  t.after(() => resetSecondOrderSurfaceTracking())
+  t.after(() => evictSecondOrderSurfacesForRun(setup.runId))
 
   const broker1 = new CanaryBroker({ storage: store, outbox: new SqliteCanaryOutbox(store.client) })
   const minted = Array.from({ length: 4 }, (_, i) => broker1.mintCanary(setup.runId, `oob-${i}`, ORIGIN, { storage: store, assignmentId: setup.worker.id }))
@@ -259,7 +258,7 @@ test('C8-S5 canary outbox: faulted OOB + second-order promotions are 100% promot
   assert.ok(broker1.canaryPersistenceTelemetry().faults > 0, 'faults are counted, never silent')
 
   // Restart: a fresh broker (fresh in-memory state) recovers the outbox on construction.
-  resetSecondOrderSurfaceTracking()
+  evictSecondOrderSurfacesForRun(setup.runId)
   const broker2 = new CanaryBroker({ storage: store, outbox: new SqliteCanaryOutbox(store.client) })
   t.after(() => { try { broker2.closeOob() } catch (error) { void error } })
   const telemetry = broker2.canaryPersistenceTelemetry()

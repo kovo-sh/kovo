@@ -10,8 +10,7 @@
  *   3. `orm-obligations`      `collectDataAccessObligations` with every production ORM adapter + the sibling scoping
  *                             diff, over TS (Prisma / Zod), Python (Django), and Ruby (ActiveRecord) twins, plus the
  *                             static-route validator vocabulary (PK fetchers are never validation).
- *   4. `sca-subpath`          `scanAndCorrelateAppSca` correlated leads for an unused vs. used vulnerable subpath.
- *   5. `trpc-next-action`     live loopback tRPC procedures + Next.js Server Actions on one page -> Operation IR
+ *   4. `trpc-next-action`     live loopback tRPC procedures + Next.js Server Actions on one page -> Operation IR
  *                             (distinct procedures / actions never collapse onto one `OperationKey`).
  *
  * Every scenario emits a flat set of string SIGNALS; a row passes when every `mustFind` signal is present and no
@@ -25,23 +24,22 @@ import { collectDataAccessObligations, type OrmObligationAdapter } from '../../s
 import { POLYGLOT_ORM_ADAPTERS } from '../../src/server/discovery/audit/orm-adapters/polyglot-ruby-go-java.ts'
 import { pythonDjangoSqlaAdapter } from '../../src/server/discovery/audit/orm-adapters/python-django-sqla.ts'
 import { tsPrismaTypeormAdapter } from '../../src/server/discovery/audit/orm-adapters/ts-prisma-typeorm.ts'
-import { scanAndCorrelateAppSca, type ScaAdvisoryEntry } from '../../src/server/engine/sca-config-correlator.ts'
 import { diffOrmQueryScoping } from '../../src/server/engine/sibling-guard-diff.ts'
 import { isValidatorCall } from '../../src/server/engine/static-route-vocab.ts'
 import { loadJailedSourceLines } from '../../src/server/engine/source-tools.ts'
 import { detectWorkspaceApps, workspaceDependencyClosure } from '../../src/server/engine/workspace-apps.ts'
 import {
   MONOREPO, MONOREPO_OUTSIDE, ORM_PY_CLEAN, ORM_PY_VULNERABLE, ORM_RB_CLEAN, ORM_RB_VULNERABLE, ORM_TS_CLEAN, ORM_TS_VULNERABLE,
-  SCA_SUBPATH_CATALOG, SCA_SUBPATH_CVE, SCA_UNUSED_SUBPATH, SCA_USED_SUBPATH, withTempRepo, type FileMap,
+  withTempRepo, type FileMap,
 } from './fixtures/repos.ts'
 import {
   ACTION_DELETE_WORKSPACE, ACTION_UPDATE_DISPLAY_NAME, CROSS_TENANT_CANARY, PERSONA_TOKENS, startMultiplexedSaasApp, type FixtureMode,
 } from './fixtures/multiplexed-saas-app.ts'
 
-export type ScenarioId = 'graphql-multiplexed' | 'monorepo-closure' | 'orm-obligations' | 'sca-subpath' | 'trpc-next-action'
+export type ScenarioId = 'graphql-multiplexed' | 'monorepo-closure' | 'orm-obligations' | 'trpc-next-action'
 export type FixtureId =
   | 'graphql:vulnerable' | 'graphql:clean' | 'trpc-next:vulnerable' | 'trpc-next:clean' | 'monorepo' | 'orm:ts:vulnerable' | 'orm:ts:clean' | 'orm:py:vulnerable' | 'orm:py:clean'
-  | 'orm:rb:vulnerable' | 'orm:rb:clean' | 'sca:used' | 'sca:unused'
+  | 'orm:rb:vulnerable' | 'orm:rb:clean'
 
 export interface LedgerRow {
   readonly id: string
@@ -121,18 +119,7 @@ export const LEDGER_ROWS: readonly LedgerRow[] = [
     id: 'orm-rb-clean', scenario: 'orm-obligations', bugClass: 'orm-unguarded-pk-lookup', variant: 'clean', fixture: 'orm:rb:clean',
     mustFind: ['orm:scanned:ruby'], mustNotFind: ['orm:ruby:*'],
   },
-  // 4. Unused subpath SCA reachability
-  {
-    id: 'sca-used-subpath', scenario: 'sca-subpath', bugClass: 'sca-unused-subpath-false-confirmed', variant: 'vulnerable', fixture: 'sca:used',
-    mustFind: ['sca:reach:imported_subpath', 'sca:strength:confirmed_config_match'],
-    mustNotFind: ['sca:reach:not_applicable', 'sca:strength:dependency_only'],
-  },
-  {
-    id: 'sca-unused-subpath', scenario: 'sca-subpath', bugClass: 'sca-unused-subpath-false-confirmed', variant: 'clean', fixture: 'sca:unused',
-    mustFind: ['sca:reach:not_applicable', 'sca:strength:dependency_only', 'sca:lead-present'],
-    mustNotFind: ['sca:strength:confirmed_config_match', 'sca:strength:plausible_surface_match', 'sca:candidate-route:*'],
-  },
-  // 5. tRPC / Next-Action multiplexed operation isolation
+  // 4. tRPC / Next-Action multiplexed operation isolation
   {
     id: 'trpc-next-vulnerable', scenario: 'trpc-next-action', bugClass: 'multiplexed-nk-isolation', variant: 'vulnerable',
     fixture: 'trpc-next:vulnerable',
@@ -266,20 +253,6 @@ async function runOrmScenario(files: FileMap, language: string): Promise<Set<str
   })
 }
 
-async function runScaScenario(files: FileMap): Promise<Set<string>> {
-  return withTempRepo(files, async repoRoot => {
-    const signals = new Set<string>()
-    const res = await scanAndCorrelateAppSca(repoRoot, { catalog: SCA_SUBPATH_CATALOG as unknown as ScaAdvisoryEntry[], trivy: 'off' })
-    for (const lead of res.leads.filter(l => l.cveIds.includes(SCA_SUBPATH_CVE))) {
-      signals.add('sca:lead-present')
-      signals.add(`sca:reach:${lead.reachability ?? 'unknown'}`)
-      signals.add(`sca:strength:${lead.matchStrength}`)
-      for (const r of lead.candidateRoutes) signals.add(`sca:candidate-route:${r.method} ${r.path}`)
-    }
-    return signals
-  })
-}
-
 // ---- runner ---------------------------------------------------------------------------------------------------
 
 const FIXTURE_RUNNERS: Readonly<Record<FixtureId, () => Promise<Set<string>>>> = {
@@ -294,8 +267,6 @@ const FIXTURE_RUNNERS: Readonly<Record<FixtureId, () => Promise<Set<string>>>> =
   'orm:py:clean': () => runOrmScenario(ORM_PY_CLEAN, 'python'),
   'orm:rb:vulnerable': () => runOrmScenario(ORM_RB_VULNERABLE, 'ruby'),
   'orm:rb:clean': () => runOrmScenario(ORM_RB_CLEAN, 'ruby'),
-  'sca:used': () => runScaScenario(SCA_USED_SUBPATH),
-  'sca:unused': () => runScaScenario(SCA_UNUSED_SUBPATH),
 }
 
 const matchesPattern = (signal: string, pattern: string): boolean =>

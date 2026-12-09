@@ -1,7 +1,6 @@
 /**
  * Phase-0 static stages: mounted-repo graph extraction / AST probe plan and declared-surface ingestion.
  */
-import { join } from 'node:path'
 import { mergeTechTags, techTagsFromManifests } from '../../../../../templates/tech-tags.ts'
 import { UntrustedComputeAbortedError } from '../../../../core/ports/runtime-discovery.ts'
 import { operationSuffixOfTemplate } from '../../../../core/url/operation-suffix.ts'
@@ -34,7 +33,6 @@ import { extractStaticFrameworkRoutes } from '../static-routes.ts'
 import type { DeclaredSurfaceSummary } from '../types.ts'
 import { isPathInRelRoots } from '../../../route-ir/walker.ts'
 import { resolveWorkspaceRootScope } from '../../../workspace-scope.ts'
-import { buildGitPrioritySurface } from '../../../git-diff-variant-hints.ts'
 
 export async function phase0ExtractStaticGraph(run: Phase0RunCtx): Promise<void> {
   const { capProbePlanSample, capStaticExtractionWarnings } = run.host
@@ -160,9 +158,7 @@ export async function phase0ExtractStaticGraph(run: Phase0RunCtx): Promise<void>
         ? { truncations: [...graphExtraction.truncations] }
         : {}),
     }
-    await recordGitPriorityHints(run, merged.routes)
     if (graphExtraction) {
-      run.phase0ProgramGraph = graphExtraction.graph
       // Lossless store, ranked probe: every AST route is persisted above; this plan only prioritizes and clusters the probing/consumption order for downstream consumers.
       const plan = rankAndClusterAstRoutes({
         routes: graphExtraction.routes,
@@ -247,41 +243,6 @@ export async function phase0ExtractStaticGraph(run: Phase0RunCtx): Promise<void>
       codeSlice: run.codeSlices.codeSlice,
     },
   )
-}
-
-/**
- * White-box regression prioritization: for every mounted git repo, records the release-diff focus (since the previous
- * tag) and fix-commit variant siblings as `phase0.git_priority_hints`, boosting changed files that host merged static
- * routes. Byte-ceiling hits are noted as Phase-0 truncations; a repo without usable history records its `reason`.
- */
-async function recordGitPriorityHints(
-  run: Phase0RunCtx,
-  routes: ReturnType<typeof mergeStaticRouteExtractions>['routes'],
-): Promise<void> {
-  const reposDir = run.params.reposDir
-  if (!reposDir) return // snapshot-only runs carry no `.git` history
-  for (const repo of phase0MountedRepos(reposDir, undefined)) {
-    const prefix = `${repo}/`
-    const routeFiles = new Set<string>()
-    for (const route of routes) {
-      const qualified = repoQualifiedPath(route.codeLocation)
-      if (qualified.startsWith(prefix)) routeFiles.add(qualified.slice(prefix.length))
-    }
-    const surface = await buildGitPrioritySurface(join(reposDir, repo), {
-      routeFiles,
-      signal: run.signal,
-    })
-    for (const t of [...surface.releaseDiff.truncated, ...surface.fixVariants.truncated]) {
-      run.noteTruncation(`git_priority_${t.stage}`, t.maxBytes, t.observedBytes)
-    }
-    run.storage.event(
-      run.runId,
-      'phase0.git_priority_hints',
-      `Git priority hints for ${repo}: ${surface.releaseDiff.files.length} release-diff file(s), ` +
-        `${surface.fixVariants.siblings.length} fix-variant sibling(s).`,
-      { repo, ...surface },
-    )
-  }
 }
 
 /**

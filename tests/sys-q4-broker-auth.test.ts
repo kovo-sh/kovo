@@ -738,6 +738,8 @@ test('Q4.4: provenance-bound ephemeral signed tokens pass within same run with a
   const vaultAlice = makePersona('alice', { secret: vaultSecretJwt, originAllowlist: [APP_ORIGIN, API_ORIGIN] })
   const adminPersona = makePersona('admin_owner', {
     roleLabel: 'admin:tenant-a',
+    // Typed config is the sole privilege authority for the ephemeral-token channel (never handle/label text).
+    privilege: 'admin',
     secret: 'admin_vault_secret_abcdef123456',
     originAllowlist: [APP_ORIGIN],
   })

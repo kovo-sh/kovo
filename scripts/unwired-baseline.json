@@ -40,17 +40,11 @@
   "baselinedExports": [
     "src/server/app-runtime.ts::createAppRuntime",
     "src/server/app-runtime.ts::disposeAllAppRuntimes",
-    "src/server/boundary/egress/sanitizer.ts::describeJsonTopKeys",
-    "src/server/boundary/egress/sanitizer.ts::extractSafeSealRegexMatch",
-    "src/server/boundary/egress/sanitizer.ts::sanitizeHttpHeaders",
     "src/server/boundary/external/external-canary-broker.ts::correlateExternalCanaryReceipts",
     "src/server/boundary/external/external-canary-broker.ts::mintExternalCanaryRound",
     "src/server/boundary/external/external-canary-broker.ts::resolveExternalCanaryBrokerConfig",
     "src/server/boundary/external/upload-browser-exec.ts::collectUploadBrowserExecWitness",
     "src/server/boundary/external/upload-browser-exec.ts::runUploadBrowserExecRound",
-    "src/server/boundary/transport/broker.ts::isPublicAddress",
-    "src/server/boundary/transport/canary-broker.ts::resetSecondOrderSurfaceTracking",
-    "src/server/boundary/transport/canary-broker.ts::trackedSecondOrderSurfaceCount",
     "src/server/capability-ledger.ts::isDerivedCapabilityHandle",
     "src/server/capability-ledger.ts::parseHopCheckpointBriefJson",
     "src/server/compose-parse.ts::isValidOciImageReference",
@@ -82,8 +76,6 @@
     "src/server/discovery/graph/world-graph.ts::buildWorldGraphSnapshot",
     "src/server/discovery/graph/world-graph.ts::rankCapabilitiesForPlanner",
     "src/server/discovery/graph/world-graph.ts::serializeWorldGraph",
-    "src/server/discovery/providers/greybox-behavioral-dossier.ts::collectGreyBoxBehavioralDossier",
-    "src/server/discovery/providers/greybox-behavioral-dossier.ts::compactBehavioralDossierForPrompt",
     "src/server/discovery/providers/phase0-recon.ts::extractRepoProgramGraph",
     "src/server/discovery/providers/phase0-recon.ts::ingestDeclaredApiSurface",
     "src/server/discovery/providers/phase0-recon.ts::paramDiscoveryConfidence",
@@ -141,14 +133,6 @@
     "src/server/orchestration/assignments/exec-dispatch.ts::isTerminalChainStepStatus",
     "src/server/orchestration/assignments/exec-dispatch.ts::secretGenerationFingerprint",
     "src/server/orchestration/assignments/exec-dispatch.ts::structuredCoverageRouteMethodKey",
-    "src/server/orchestration/planner/exec-recon-multiorigin.ts::canonicalPlannerDedupeFamily",
-    "src/server/orchestration/planner/exec-recon-multiorigin.ts::classifyRepoDirTier",
-    "src/server/orchestration/planner/exec-recon-multiorigin.ts::resolveWave1MultiOriginFallback",
-    "src/server/orchestration/planner/exec-recon-multiorigin.ts::selectBalancedRepoSourceCandidates",
-    "src/server/orchestration/planner/greybox-multihop.ts::PURE_DISCOVERY_COLLECTION_RE",
-    "src/server/orchestration/planner/greybox-multihop.ts::buildGreyBoxMultiHopProofObligation",
-    "src/server/orchestration/planner/greybox-multihop.ts::hasAlnumBoundaryToken",
-    "src/server/orchestration/planner/greybox-multihop.ts::selectGreyBoxChainPersonas",
     "src/server/orchestration/scope/active-clock.ts::getAssignmentClock",
     "src/server/probes/context.ts::injectUniversalParam",
     "src/server/probes/context.ts::surfaceParamLocations",
@@ -172,11 +156,6 @@
     "src/server/runtime/agent/agent-prompts.ts::matchesMultiHopStepSignal",
     "src/server/runtime/agent/agent-prompts.ts::wallClockSettlementMs",
     "src/server/runtime/agent/agent-prompts.ts::workerInput",
-    "src/server/runtime/agent/agent-trace.ts::clearRegisteredSecrets",
-    "src/server/runtime/agent/agent-trace.ts::createAgentTrace",
-    "src/server/runtime/agent/agent-trace.ts::readBlob",
-    "src/server/runtime/agent/agent-trace.ts::redactTraceText",
-    "src/server/runtime/agent/agent-trace.ts::registerSecret",
     "src/server/runtime/llm/model-settings.ts::privateModelSettings",
     "src/server/runtime/llm/model-settings.ts::saveModelSettings",
     "src/server/runtime/llm/provider-stream.ts::createProviderStreamTelemetry",
@@ -369,18 +348,6 @@
     },
     {
       "key": "src/server/discovery/graph/world-graph.ts::serializeWorldGraph",
-      "owner": "kill-v8-stage2",
-      "ticket": "KILL-V8-STAGE3-ORPHANED-V8-PRIMITIVES",
-      "expires": "2026-12-16"
-    },
-    {
-      "key": "src/server/discovery/providers/greybox-behavioral-dossier.ts::collectGreyBoxBehavioralDossier",
-      "owner": "kill-v8-stage2",
-      "ticket": "KILL-V8-STAGE3-ORPHANED-V8-PRIMITIVES",
-      "expires": "2026-12-16"
-    },
-    {
-      "key": "src/server/discovery/providers/greybox-behavioral-dossier.ts::compactBehavioralDossierForPrompt",
       "owner": "kill-v8-stage2",
       "ticket": "KILL-V8-STAGE3-ORPHANED-V8-PRIMITIVES",
       "expires": "2026-12-16"
@@ -584,54 +551,6 @@
       "expires": "2026-12-16"
     },
     {
-      "key": "src/server/orchestration/planner/exec-recon-multiorigin.ts::canonicalPlannerDedupeFamily",
-      "owner": "purge-3-v8-orchestration",
-      "ticket": "PURGE-D3-V8-BRIEF-AND-HOP-CHECKPOINT-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/orchestration/planner/exec-recon-multiorigin.ts::classifyRepoDirTier",
-      "owner": "purge-3-v8-orchestration",
-      "ticket": "PURGE-D3-V8-BRIEF-AND-HOP-CHECKPOINT-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/orchestration/planner/exec-recon-multiorigin.ts::resolveWave1MultiOriginFallback",
-      "owner": "purge-3-v8-orchestration",
-      "ticket": "PURGE-D3-V8-BRIEF-AND-HOP-CHECKPOINT-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/orchestration/planner/exec-recon-multiorigin.ts::selectBalancedRepoSourceCandidates",
-      "owner": "purge-3-v8-orchestration",
-      "ticket": "PURGE-D3-V8-BRIEF-AND-HOP-CHECKPOINT-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/orchestration/planner/greybox-multihop.ts::buildGreyBoxMultiHopProofObligation",
-      "owner": "purge-3-v8-orchestration",
-      "ticket": "PURGE-D3-V8-BRIEF-AND-HOP-CHECKPOINT-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/orchestration/planner/greybox-multihop.ts::hasAlnumBoundaryToken",
-      "owner": "purge-3-v8-orchestration",
-      "ticket": "PURGE-D3-V8-BRIEF-AND-HOP-CHECKPOINT-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/orchestration/planner/greybox-multihop.ts::PURE_DISCOVERY_COLLECTION_RE",
-      "owner": "purge-3-v8-orchestration",
-      "ticket": "PURGE-D3-V8-BRIEF-AND-HOP-CHECKPOINT-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/orchestration/planner/greybox-multihop.ts::selectGreyBoxChainPersonas",
-      "owner": "purge-3-v8-orchestration",
-      "ticket": "PURGE-D3-V8-BRIEF-AND-HOP-CHECKPOINT-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
       "key": "src/server/proof-receipt.ts::safeRegexTest",
       "owner": "d2-delete-jq-vm",
       "ticket": "D2-RETAINED-DECLARATIVE-PARITY-ASSESSORS",
@@ -690,12 +609,6 @@
       "owner": "test-tuneup-2-dead-tests",
       "ticket": "TEST-TUNEUP-2-CAPTURE-MODEL-CASCADE-ORPHANS",
       "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/runtime/agent/agent-trace.ts::createAgentTrace",
-      "owner": "kill-v8-stage2",
-      "ticket": "KILL-V8-STAGE3-ORPHANED-V8-PRIMITIVES",
-      "expires": "2026-12-16"
     },
     {
       "key": "src/server/runtime/llm/provider-stream.ts::createProviderStreamTelemetry",

@@ -23,7 +23,9 @@ import { NON_TENANT_HEADERS } from '../compiler/trace-witness-modes.ts'
 import { isOkMutationCarrier } from './host-mint-carrier.ts'
 import { isKernelEligibleVictimMint, selectKernelEligibleMint } from './canary-mint-selector.ts'
 import { isConcreteIdValue, premiseMatchesProbe } from './role-premise-coverage.ts'
-import { DEFAULT_EFFECT_FIELD, DELETE_OP_RE, EFFECT_FIELD_PATTERNS, TOKEN_BOUNDARY_RE } from './role-premise-projection.ts'
+import { DEFAULT_EFFECT_FIELD, DELETE_OP_RE, EFFECT_FIELD_PATTERNS } from './role-premise-projection.ts'
+import { createPersonaRoleOrder, resolveHostRole } from './persona-role-order.ts'
+import { intraTenantRoleRank } from '../../kernel/oracles/intra-tenant-rbac-helpers.ts'
 import {
   privControlMarkerConflictReason, PRIV_CONTROL_MARKER_CONFLICT, selectParityPrivilegedControls,
 } from './rbac-priv-control-parity.ts'
@@ -95,10 +97,6 @@ interface HostPersonaIdentity {
   readonly roleRank: number; readonly canaryMarkers: readonly string[]; readonly email: string
   readonly credentialFingerprint: string
 }
-const ROLE_RANK: Readonly<Record<string, number>> = Object.freeze({
-  guest: 0, readonly: 0, viewer: 0, member: 1, user: 1, editor: 2, manager: 2, billing: 2, admin: 3, owner: 4, superadmin: 5,
-})
-const ROLE_ORDER: readonly string[] = ['superadmin', 'owner', 'admin', 'billing', 'manager', 'editor', 'member', 'user', 'viewer', 'readonly', 'guest']
 const PUBLIC_TENANTS: ReadonlySet<string> = new Set(['', 'anon', 'anonymous', 'public', 'unresolved', 'unknown', 'none', 'null'])
 const HOST_MARKER_RE = /^(?:kovo_rb_|kovo_tc_)[A-Za-z0-9_-]{16,128}$/
 const norm = (s: string | null | undefined): string => (typeof s === 'string' ? s.trim().toLowerCase() : '')
@@ -122,13 +120,6 @@ export function mintTenancyCanaryIntoLedger(
   ledger.push({ canary: token, ownerPersona: owner, ownerTenant: owner ? ident?.tenant ?? '' : '', purpose })
   return { token, httpUrl: '', url: '', dnsHost: '', listenerActive: false, dnsListenerActive: false, synthetic: false }
 }
-function inferHostRole(p: ResolvedPersona): { role: string | null; roleRank: number } {
-  const priv = norm(p.privilege)
-  if (priv && Object.prototype.hasOwnProperty.call(ROLE_RANK, priv)) return { role: priv, roleRank: ROLE_RANK[priv]! }
-  const tokens = new Set([...norm(p.roleLabel).split(TOKEN_BOUNDARY_RE), ...norm(p.handle).split(TOKEN_BOUNDARY_RE)])
-  const r = ROLE_ORDER.find(x => tokens.has(x))
-  return r ? { role: r, roleRank: ROLE_RANK[r]! } : { role: null, roleRank: -1 }
-}
 function buildPersonaDirectory(personas: ReadonlyMap<string, ResolvedPersona>): Map<string, HostPersonaIdentity> {
   const map = new Map<string, HostPersonaIdentity>()
   for (const [key, p] of personas) {
@@ -140,7 +131,7 @@ function buildPersonaDirectory(personas: ReadonlyMap<string, ResolvedPersona>): 
     })
     const rawTenant = norm(p.tenantRef) || norm(cls.tenants[0])
     const tenant = isNamedTenant(rawTenant) ? rawTenant : null
-    const { role, roleRank } = inferHostRole(p)
+    const { role, roleRank } = resolveHostRole(p)
     const canaryMarkers = (p.canaryMarkers ?? []).map(c => c.trim()).filter(c => c.length > 0)
     const entry: HostPersonaIdentity = {
       handle: p.handle, tenant, role, roleRank, canaryMarkers, email: norm(p.loginConfig?.email),
@@ -562,7 +553,7 @@ function matchHostRolePremise(
 ): IntraTenantRolePremise | null {
   const hits = (premises ?? []).filter(p => p.hostVerified === true && premiseMatchesProbe(p, probeReq)).map(bind)
   if (hits.length === 0) return null
-  const above = (p: IntraTenantRolePremise): boolean => (ROLE_RANK[norm(p.requiredRole)] ?? -1) > probeRank
+  const above = (p: IntraTenantRolePremise): boolean => intraTenantRoleRank(p.requiredRole) > probeRank
   const sibling = (p: IntraTenantRolePremise): boolean | null =>
     (p.kind === 'whitebox_guard' && p.scope === 'sibling' ? p.actorSubject !== undefined : null)
   // C21: a subject-bound sibling lattice guard first; an unbound one only when nothing else matches.
@@ -598,7 +589,11 @@ function evaluateLiveIntraTenantRbac(
   dir: ReadonlyMap<string, HostPersonaIdentity>, initialProbe: IntraTenantRbacExchange,
 ): LiveTenancyVerificationOutcome {
   let allExchanges = initialExchanges, probe = initialProbe
-  const probeDec = decodeEx(probe), tenant = norm(probe.actorTenant), probeRank = ROLE_RANK[norm(probe.actorRole)] ?? -1
+  const probeDec = decodeEx(probe), tenant = norm(probe.actorTenant), probeRank = intraTenantRoleRank(probe.actorRole)
+  const outranks = createPersonaRoleOrder({
+    exchanges: initialExchanges, tenant, beforeSeq: probe.seq ?? 0, witnesses: input.liveDenialWitnesses ?? [],
+  })
+  const probeHolder = { persona: probe.actorPersona, role: probe.actorRole }
   // Collect host-minted markers (never LLM-invented strings) for mutating readback attribution.
   const hostMarkers = new Set([...(input.hostMintLedger ?? []).map(m => m.canary), ...[...dir.values()].flatMap(i => i.canaryMarkers)]
     .filter(c => HOST_MARKER_RE.test(c)))
@@ -610,7 +605,9 @@ function evaluateLiveIntraTenantRbac(
   if (!rawExplicitPremise && input.liveDenialWitnesses?.length) {
     const dyn = resolveLiveDynamicRolePremise({
       probe, probeReq: probeDec.req, allExchanges, witnesses: input.liveDenialWitnesses,
-      roleOf: p => dir.get(norm(p)), probeRank, tenant,
+      roleOf: p => { const i = dir.get(norm(p)) // rank relative to the probe persona (declared, else observed)
+        return i && { ...i, roleRank: outranks({ persona: p ?? null, role: i.role }, probeHolder) ? 1 : 0 } },
+      probeRank: 0, tenant,
     })
     if (dyn) {
       const merged = mergeDynamicWitnessExchanges(input.recordedExchanges, dyn.injectedExchanges)
@@ -620,16 +617,17 @@ function evaluateLiveIntraTenantRbac(
     }
   }
   const requiredRoleNorm = norm(rawExplicitPremise?.requiredRole)
-  const requiredRoleRank = requiredRoleNorm && Object.hasOwn(ROLE_RANK, requiredRoleNorm) ? ROLE_RANK[requiredRoleNorm]! : -1
+  const requiredRoleRank = intraTenantRoleRank(requiredRoleNorm)
   // Kernel parity (`rbac-priv-control-parity.ts`): same concrete target by the kernel's own identity, byte-identical non-REST body.
   const isPrivilegedEligible = (ex: IntraTenantRbacExchange): boolean => {
     if (ex.exchangeId === probe.exchangeId || (ex.seq ?? 0) >= (probe.seq ?? 0) || norm(ex.actorTenant) !== tenant || norm(ex.actorPersona) === norm(probe.actorPersona)) return false
-    const exRole = norm(ex.actorRole), exRank = ROLE_RANK[exRole] ?? -1
-    if (exRank <= probeRank || (requiredRoleNorm && (requiredRoleRank >= 0 ? exRank < requiredRoleRank : exRole !== requiredRoleNorm))) return false
+    const exRole = norm(ex.actorRole), exRank = intraTenantRoleRank(exRole)
+    if (!outranks({ persona: ex.actorPersona, role: exRole }, probeHolder)) return false
+    if (requiredRoleNorm && (requiredRoleRank >= 0 ? exRank < requiredRoleRank : exRole !== requiredRoleNorm)) return false
     if (ex.status < 200 || ex.status >= 300 || (readbackMarker && exchangeTextHas(ex, readbackMarker, 'req'))) return false
     return decodeEx(ex).outcome === 'ok'
   }
-  const rankOfEx = (ex: IntraTenantRbacExchange): number => ROLE_RANK[norm(ex.actorRole)] ?? -1
+  const rankOfEx = (ex: IntraTenantRbacExchange): number => intraTenantRoleRank(ex.actorRole)
   const parity = selectParityPrivilegedControls(allExchanges.filter(isPrivilegedEligible), probe, readbackMarker, allExchanges)
   const privCandidates = parity.controls.sort((a, b) => (rankOfEx(b) - rankOfEx(a)) || ((b.seq ?? 0) - (a.seq ?? 0)))
   const explicitPriv = input.ownerExchangeId ? privCandidates.find(ex => ex.exchangeId === input.ownerExchangeId) : undefined
@@ -684,7 +682,8 @@ function evaluateLiveIntraTenantRbac(
   const explicitPremise = rawExplicitPremise?.kind === 'role_defining_mutation' && rawMarkerField && preferredFieldRe?.test(rawMarkerField)
     ? { ...rawExplicitPremise, changedField: rawMarkerField }
     : rawExplicitPremise
-  const sameTenantHigherRole = [...dir.values()].filter(p => p.tenant === tenant && p.role !== null && p.roleRank > probeRank)
+  const sameTenantHigherRole = [...dir.values()]
+    .filter(p => p.tenant === tenant && p.role !== null && outranks({ persona: p.handle, role: p.role }, probeHolder))
     .sort((a, b) => b.roleRank - a.roleRank)[0]?.role
   const inferredRequiredRole = privilegedControl?.actorRole ?? sameTenantHigherRole
   const premise: IntraTenantRolePremise | null = explicitPremise

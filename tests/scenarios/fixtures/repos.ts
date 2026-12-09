@@ -142,32 +142,3 @@ export const ORM_RB_CLEAN: FileMap = {
     'class ProjectsController < ApplicationController', '  def show', '    @project = current_user.organization.projects.find(params[:id])', '  end', 'end',
   ),
 }
-
-// ---- 4. SCA subpath reachability (`hono/css` unused vs used) ---------------------------------------------------
-
-export const SCA_SUBPATH_ADVISORY_ID = 'LEDGER-TEST-HONO-CSS'
-export const SCA_SUBPATH_CVE = 'CVE-2099-0001'
-
-/** Synthetic advisory naming a vulnerable subpath (test-only id; never a real advisory). */
-export const SCA_SUBPATH_CATALOG = [{
-  id: SCA_SUBPATH_ADVISORY_ID, ecosystem: 'npm', packageName: 'hono', cveIds: [SCA_SUBPATH_CVE], severity: 'high', vulnClass: 'xss',
-  title: 'Synthetic style-helper injection in hono/css (ledger fixture)', affected: [{ fixed: '4.6.5' }], requiredSurfaces: ['redirect'],
-}] as const
-
-const HONO_BASE: FileMap = {
-  '.git/HEAD': 'ref: refs/heads/main\n',
-  'package.json': pkg({ name: 'svc', dependencies: { hono: '4.6.0' } }),
-  'package-lock.json': pkg({ lockfileVersion: 3, packages: { '': { dependencies: { hono: '4.6.0' } }, 'node_modules/hono': { version: '4.6.0' } } }),
-  'src/index.ts': lines("import { Hono } from 'hono'", 'const app = new Hono()', "app.get('/api/auth/session', c => c.redirect('/login'))", 'export default app'),
-  // Non-production imports of the vulnerable subpath never count as reachability.
-  'tests/theme.test.ts': lines("import { css } from 'hono/css'", 'export const t = css``'),
-  'src/theme.stories.tsx': lines("import { css } from 'hono/css'"),
-}
-
-/** The vulnerable subpath is pinned but never imported by production source. */
-export const SCA_UNUSED_SUBPATH: FileMap = HONO_BASE
-/** Production source imports the vulnerable subpath. */
-export const SCA_USED_SUBPATH: FileMap = {
-  ...HONO_BASE,
-  'src/theme.ts': lines("import { css } from 'hono/css'", 'export const card = css`padding: 4px;`'),
-}

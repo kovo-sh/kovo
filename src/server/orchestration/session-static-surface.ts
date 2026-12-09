@@ -10,8 +10,7 @@
  *      data-access obligations (+ disk GraphQL SDL operations);
  *   5. route-bound sink hypotheses (`compileSinkHypotheses`, kernel leads, never findings) over that same IR + scope;
  *   6. the repo static route projection the matrix sweep / knowledge index enrich routes from (held for the session);
- *   7. a background catalog-only SCA x config pass over the deployed units (`session-sca.ts`, aborted on release);
- *   8. on local-lab runs, the lab persona / custody-sentinel provisioning provenance (`lab-persona-provisioner.ts`).
+ *   7. on local-lab runs, the lab persona / custody-sentinel provisioning provenance (`lab-persona-provisioner.ts`).
  *
  * Every stage is advisory: a degraded stage is one structured `session.advisory_stage.degraded` event and contributes
  * an empty slice. Telemetry is counts only (no routes, files, sink text, or source).
@@ -71,7 +70,6 @@ import type { LiveRunGraph } from '../engine/live-adapters.ts'
 import type { RuntimeServerAction } from '../engine/probing-helpers.ts'
 import { detectRepoLayout, repoForRelPath } from '../engine/multirepo-layout.ts'
 import { diffOrmQueryScoping } from '../engine/sibling-guard-diff.ts'
-import type { ScaCorrelationResult } from '../engine/sca-config-correlator.ts'
 import { acquireStaticRouteProjection } from '../engine/static-route-projection.ts'
 import { attachSessionPolicySurface } from '../engine/tools/verify-finding-premises.ts'
 import {
@@ -89,7 +87,6 @@ import {
   buildPolicyOperationIndex,
   type PolicyOperationIndex,
 } from '../verify/inline/role-premise-coverage.ts'
-import { correlateSessionSca } from './session-sca.ts'
 
 const SESSION_ORM_ADAPTERS = [
   tsPrismaTypeormAdapter,
@@ -131,8 +128,6 @@ export interface SessionStaticSurface {
   /** Read-only guarded / unguarded operation keys of the policy model (RBAC premise-miss coverage telemetry). */
   readonly policyOperationIndex: PolicyOperationIndex
   readonly sinkHypotheses: readonly CompiledSinkHypothesis[]
-  /** Background catalog-only SCA x config results per deployed unit (never rejects; `[]` on abort / black-box). */
-  readonly sca: Promise<readonly ScaCorrelationResult[]>
   /** Drop the session's hold on the repo static route projection (idempotent; called by session close). */
   release(): void
 }
@@ -161,7 +156,6 @@ function emptySurface(): SessionStaticSurface {
     restrictedFieldPremises: [],
     policyOperationIndex: buildPolicyOperationIndex(null),
     sinkHypotheses: [],
-    sca: Promise.resolve([]),
     release: () => {},
   }
 }
@@ -372,30 +366,8 @@ export function buildSessionStaticSurface(
       },
     )
   }
-  // Off the critical path; aborted with the run or when the session releases its surface.
-  const scaAbort = new AbortController()
-  const onRunAbort = (): void => scaAbort.abort()
-  graph.signal.addEventListener('abort', onRunAbort, { once: true })
-  const sca = correlateSessionSca({
-    repoDir,
-    audit: projectionStage.value?.projection.audit,
-    allowedRelRoots,
-    signal: scaAbort.signal,
-    emit: (kind, message, detail) => {
-      if (!scaAbort.signal.aborted) event(kind, message, detail)
-    },
-  }).catch((err: unknown) => {
-    if (!scaAbort.signal.aborted)
-      event('session.advisory_stage.degraded', 'session.sca failed', {
-        stage: 'session.sca',
-        error: err instanceof Error ? err.name : 'unknown',
-      })
-    return [] as readonly ScaCorrelationResult[]
-  })
   const releaseProjection = projectionStage.value?.release
   const release = (): void => {
-    graph.signal.removeEventListener('abort', onRunAbort)
-    scaAbort.abort()
     releaseProjection?.()
     detachPolicy()
     funnel.release()
@@ -417,7 +389,6 @@ export function buildSessionStaticSurface(
     restrictedFieldPremises: premiseReport?.premises ?? [],
     policyOperationIndex: buildPolicyOperationIndex(policyModel),
     sinkHypotheses: sinkReport?.hypotheses ?? [],
-    sca,
     release,
   }
   const staticIndex = projectStaticSurfaceIndex(routeIrStage.value, sinkReport, premiseIndex)

@@ -26,9 +26,8 @@ import { RequestBroker, type Grant } from '../src/server/boundary/transport/brok
 import { Store } from '../src/server/store.ts'
 import type { RecordedRequestExchange } from '../src/server/trace-proof-compiler.ts'
 import { captureV9ExchangeCustody } from '../src/server/engine/exchange-custody-helpers.ts'
-import { evaluateModernSaasKernelCase, type CustodyExchange, type ModernSaasParityRequest } from './helpers/modern-saas-kernel-inputs.ts'
+import { evaluateModernSaasKernelCase, type CustodyExchange, type ModernSaasParityRequest, type ParityScaCorrelationResult } from './helpers/modern-saas-kernel-inputs.ts'
 import { createV9CoverageLedger } from '../src/server/engine/live-seam-helpers.ts'
-import type { ScaCorrelationResult } from '../src/server/engine/sca-config-correlator.ts'
 import {
   deriveSignedTerminalOrigin,
   signHostRecord,
@@ -164,7 +163,7 @@ interface ParityCase {
     request: ModernSaasParityRequest
     brokerEgressIp?: string | null
     nowMs?: number
-    precomputedScaResults?: ScaCorrelationResult[]
+    precomputedScaResults?: ParityScaCorrelationResult[]
     repoFiles?: Record<string, string>
   }
   /** Substring the agentScriptReceipt rejection reason must contain (pins the specific soundness gate). */

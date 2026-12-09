@@ -28,6 +28,7 @@ import {
   resolveToolOutputMaxBytes,
 } from '../../core/budgets/run-safety-budgets-llm.ts'
 import { createTurnGate, createTurnProgress } from '../../core/budgets/turn-gate.ts'
+import { WIRE_INDEX_FILE, WIRE_INDEX_SUBDIR } from '../../boundary/browser/har-scratch-sink.ts'
 import { detectOperationProtocol } from '../../core/coverage/obligation-priority.ts'
 import { PassiveRunFactsLedger } from '../../core/coverage/host-run-telemetry.ts'
 import type {
@@ -195,12 +196,56 @@ interface CoordinatorRunInput extends AgenticContext {
   readonly deadlineMs: number | null
 }
 
+/** Raw browser wire-index lines every started worker (e.g. the Solo-Lead) recorded in its scratch so far. */
+async function workerWireIndexLines(i: CoordinatorRunInput): Promise<ObservedSurfaceLine[]> {
+  const out: ObservedSurfaceLine[] = []
+  for (const dir of i.pool.workerScratchDirs()) {
+    let text: string
+    try {
+      text = await readFile(join(dir, WIRE_INDEX_SUBDIR, WIRE_INDEX_FILE), 'utf8')
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue // that worker never browsed
+      throw err
+    }
+    for (const raw of text.split('\n')) {
+      if (raw.trim() === '') continue
+      let rec: Record<string, unknown>
+      try {
+        rec = JSON.parse(raw) as Record<string, unknown>
+      } catch {
+        i.counter('coordinator.wire_index_malformed_lines') // counted, never a silent drop
+        continue
+      }
+      const url = typeof rec.url === 'string' ? URL.parse(rec.url) : null
+      out.push({
+        protocol: detectOperationProtocol(url?.pathname ?? '/'),
+        record: { source: 'wire_index', ...rec },
+      })
+    }
+  }
+  return out
+}
+
+/**
+ * Observed surface lines for the opening turn. F3: a white-box run whose advisory `/surface/` projection holds zero
+ * templates is a degraded advisory stage (`session.advisory_stage.degraded`); the live vault wire templates are
+ * already included and every worker's browser wire index joins them.
+ */
+async function openingSurfaceLines(i: CoordinatorRunInput): Promise<ObservedSurfaceLine[]> {
+  const lines = observedSurfaceLines(i.srt)
+  if (!i.srt.repo || lines.some(l => l.record.source === 'surface')) return lines
+  i.srt.telemetry.recordCounter('session.advisory_stage.degraded', 1)
+  const wire = await workerWireIndexLines(i)
+  i.counter('coordinator.observed_surface_wire_index_lines', wire.length)
+  return [...lines, ...wire]
+}
+
 /** Write the observed surface into the Coordinator scratch and summarize it for the opening turn. */
 async function writeObservedSurface(
   i: CoordinatorRunInput,
   scratch: WorkerScratch,
 ): Promise<{ readonly lines: number; readonly summary: ObservedSurfaceSummary | null }> {
-  const lines = observedSurfaceLines(i.srt)
+  const lines = await openingSurfaceLines(i)
   if (lines.length === 0) return { lines: 0, summary: null }
   const dir = join(scratch.root, 'shared')
   const path = join(dir, 'observed-surface.jsonl')

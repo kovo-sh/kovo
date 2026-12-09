@@ -8,6 +8,7 @@ import type {
   ApprovalRiskLevel,
 } from '../../core/ports/storage-upward.ts'
 import type { MultipartRequestKind } from './approval-judge-request-shape.ts'
+import type { RequestMutationKind } from './request-admission-types.ts'
 
 export type {
   ApprovalDecidedBy,
@@ -51,7 +52,7 @@ export interface ApprovalRequestFacts {
   hasCompressedBody: boolean
   hasMethodOverride: boolean
   isStructuralMutation?: boolean
-  mutationKind?: string
+  mutationKind: RequestMutationKind
   hostFloor: ApprovalRiskLevel
   environmentMode?: EnvironmentMode | null
   confirmedGraphqlEndpoints?: readonly string[]

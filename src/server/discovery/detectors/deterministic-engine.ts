@@ -4,16 +4,14 @@
  * The legacy in-product deterministic closed loop (`runDeterministicEngine`) and its floor-lane
  * planning/harvest/probe helpers were retired in Tier-B (PR-N3/PR-N4): the Recall v10 matrix sweep is
  * the sole `--no-llm` path. What remains are the small primitives still consumed by live callers:
- * run budget defaults (`execution.ts`), the conventional-wordlist flag, parameter name-shape
- * scoring (`discovery/detectors/index.ts`), intent families (`exec-dispatch.ts`), and run-scoped
- * staging cleanup (`run-actor.ts`).
+ * run budget defaults (`execution.ts`), the conventional-wordlist flag, intent families
+ * (`exec-dispatch.ts`), and run-scoped staging cleanup (`run-actor.ts`).
  */
 import type { Grant, RequestBroker } from '../../boundary/transport/broker.ts'
 import type { PersonaPrivilege } from '../../../domain.ts'
 
 export const defaultEngineMaxRequests = 1800
 export const defaultEngineMaxDurationMs = 240_000
-export const defaultEnginePerProbeRequests = 28
 /** Wall-clock safety margin over `maxDurationMs` for `--no-llm` runs (request-count driven). */
 export const deterministicWallMarginMs = 120_000
 /** Conventional wordlist routes default OFF unless `KOVO_CONVENTIONAL_WORDLIST=1|true|on|yes`. */
@@ -32,30 +30,6 @@ export interface EnginePersona {
   roleLabel: string
   privilege: PersonaPrivilege | null
   tenant?: string
-}
-
-// ---------------------------------------------------------------------------------------------
-// Explicit parameter / risk ranking (v6 Phase 1)
-// ---------------------------------------------------------------------------------------------
-//
-// Name heuristics are *scores*, never eligibility gates. The structural inputs are the declared
-// schema type, the value shape the target itself returned, the parameter family (identifier,
-// number, URL, path, XML, JWT), the HTTP method semantics and whether the route requires auth.
-
-export type ParamValueShape = 'url' | 'path' | 'xml' | 'jwt' | 'uuid' | 'number' | 'email' | 'text' | 'unknown'
-
-/** Name-shape family: id/number/url/path/xml/jwt. Used as one score input, never a gate. */
-export function paramNameShape(name: string): ParamValueShape | 'id' {
-  const lower = name.toLowerCase()
-  const camelEnd = (suffixes: readonly string[]) => suffixes.some(suffix =>
-    name.endsWith(suffix) || name.endsWith(suffix[0].toUpperCase() + suffix.slice(1)))
-  if (/(?:^|[_-])(?:id|uuid|uid|ref|key|slug)$/.test(lower) || /^(?:id|uuid|uid|ref)$/.test(lower) || camelEnd(['id', 'uuid', 'uid', 'ref', 'key'])) return 'id'
-  if (/(?:url|uri|href|callback|webhook|redirect|avatar|image|photo|logo|src|destination|return_to|returnto|next)$/.test(lower)) return 'url'
-  if (/(?:path|file|filename|filepath|document|attachment|log|journal)$/.test(lower)) return 'path'
-  if (/(?:xml|soap)/i.test(name) || /(?:payload|body|markup)$/.test(lower)) return 'xml'
-  if (/(?:jwt|token|assertion|bearer|auth)$/.test(lower)) return 'jwt'
-  if (/(?:page|limit|offset|cursor|count|size|qty|quantity|amount|price|total|num|number|index|since|until)$/.test(lower)) return 'number'
-  return 'text'
 }
 
 /**

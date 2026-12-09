@@ -43,7 +43,6 @@ import type { MintedPersonaSession } from '../src/server/boundary/custody/vault.
 import { collectExchangeSecretMatches } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { buildWorldGraphSnapshot, serializeWorldGraph } from '../src/server/discovery/graph/world-graph.ts'
-import type { GreyBoxBehavioralDossier } from '../src/server/discovery/providers/greybox-behavioral-dossier.ts'
 import { Execution } from '../src/server/execution.ts'
 import { sha256Prefix } from '../src/server/redact.ts'
 import {
@@ -710,38 +709,8 @@ describe('exchange secret-field and header fidelity', () => {
   test('Fix 2: world-graph projects observedHeaders and keeps them under tight serialization budgets', () => {
     const runId = 'run-fidelity-1'
 
-      // Behavioral dossier custom headers are surfaced verbatim in observedHeaders and survive dossier pruning.
-      const dossier: GreyBoxBehavioralDossier = {
-        version: 1,
-        probesExecuted: 4,
-        budgetLimit: 20,
-        timedOut: false,
-        personaTiers: { elevatedExcluded: [] },
-        routes: [
-          {
-            origin: ORIGIN_A,
-            method: 'GET',
-            path: '/public/profile/sample.css',
-            statuses: { anonymous: 200 },
-            headers: { 'cache-control': 'public, max-age=60', 'x-delegation-key': '[redacted]' },
-          },
-        ],
-        anomalies: [
-          {
-            kind: 'public_cache_with_custom_header',
-            origin: ORIGIN_A,
-            method: 'GET',
-            path: '/public/profile/sample.css',
-            persona: 'anonymous',
-            status: 200,
-            detail: 'Cache-Control=public, max-age=60 with x-delegation-key',
-          },
-        ],
-        producerConsumerLinks: [],
-        graphql: [],
-      }
-
-      const snapWithDossier = buildWorldGraphSnapshot({
+      // Host-fact custom headers are surfaced verbatim in observedHeaders and survive budget pruning.
+      const snapWithHeaders = buildWorldGraphSnapshot({
         runId: runId,
         approvedOrigins: [ORIGIN_A],
         endpoints: [],
@@ -752,18 +721,34 @@ describe('exchange secret-field and header fidelity', () => {
           { capId: 'cap:secret:token', kind: 'scoped_token', surface: 'http', serviceOrigin: ORIGIN_A, tenantScope: 'unknown', endpoint: '/public/profile/sample.css', producerRoute: 'GET /public/profile/sample.css', header: 'x-delegation-key' },
           { capId: 'cap:hop_1:opaque_ref_1', kind: 'opaque_object_ref', surface: 'http', serviceOrigin: ORIGIN_A, tenantScope: 'tenant_a', endpoint: '/v1/items/:id' },
         ],
-        behavioralDossier: dossier,
+        facts: [
+          {
+            id: 'fact:hdr:1',
+            origin: ORIGIN_A,
+            kind: 'observation',
+            summary: 'custom header on a public cacheable asset',
+            data: { method: 'GET', route: '/public/profile/sample.css', header: 'x-delegation-key' },
+          },
+          // Prunable planner facts ahead of observedHeaders on the serialization ladder.
+          ...Array.from({ length: 12 }, (_, i) => ({
+            id: `fact:filler:${i}`,
+            origin: ORIGIN_A,
+            kind: 'observation',
+            summary: `filler observation ${i} on a tenant-scoped collection route`,
+            data: { method: 'GET', route: `/v1/collection-${i}/:id` },
+          })),
+        ],
       })
-      assert.deepEqual(snapWithDossier.observedHeaders, [
+      assert.deepEqual(snapWithHeaders.observedHeaders, [
         { origin: ORIGIN_A, route: 'GET /public/profile/sample.css', header: 'x-delegation-key' },
       ])
 
-      // Even under a tight byte budget where behavioralDossier is pruned, observedHeaders survives.
-      const fullBytes = Buffer.byteLength(JSON.stringify(snapWithDossier), 'utf8')
+      // Even under a tight byte budget that prunes other planner lists, observedHeaders survives.
+      const fullBytes = Buffer.byteLength(JSON.stringify(snapWithHeaders), 'utf8')
       const tightBudget = Math.max(1200, fullBytes - 200)
-      const tightJson = serializeWorldGraph(snapWithDossier, tightBudget)
-      const parsedTight = JSON.parse(tightJson) as typeof snapWithDossier
-      assert.equal(parsedTight.behavioralDossier, undefined, 'tight budget should prune full behavioralDossier first')
+      const tightJson = serializeWorldGraph(snapWithHeaders, tightBudget)
+      const parsedTight = JSON.parse(tightJson) as typeof snapWithHeaders
+      assert.ok(parsedTight.facts.length < snapWithHeaders.facts.length, 'tight budget pruned planner facts')
       assert.ok(parsedTight.observedHeaders?.some(h => h.header === 'x-delegation-key' && h.route === 'GET /public/profile/sample.css'))
   })
 })

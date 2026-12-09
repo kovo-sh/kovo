@@ -64,7 +64,6 @@
     "src/server/remediation/github-repo-sync.ts": 6,
     "src/server/remediation/scan-start-repo-sync.ts": 1,
     "src/server/run-safety-budgets.ts": 2,
-    "src/server/runtime/agent/agent-trace.ts": 1,
     "src/server/runtime/app-paths.ts": 1,
     "src/server/runtime/llm/model-settings.ts": 1,
     "src/server/runtime/llm/provider-stream.ts": 1,

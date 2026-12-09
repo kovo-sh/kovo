@@ -9,6 +9,7 @@ import {
   hasCompressedContentEncoding,
 } from './approval-judge-request-shape.ts'
 import type { MultipartRequestKind } from './approval-judge-request-shape.ts'
+import type { RequestMutationKind } from './request-admission-types.ts'
 
 // ---------------------------------------------------------------------------
 // Exact-fingerprint, single-use Tier-3 approvals
@@ -46,7 +47,7 @@ export interface StateChangeApprovalContext {
   hostFloor?: ApprovalRiskLevel | undefined
   /** Optional mutation-classification hints passed from RequestAdmissionEngine (`R3-03`). */
   isStructuralMutation?: boolean | undefined
-  mutationKind?: string | undefined
+  mutationKind?: RequestMutationKind | undefined
   environmentMode?: EnvironmentMode | null | undefined
   confirmedGraphqlEndpoints?: readonly string[] | undefined
   /** Optional assignment ID binding a grant to a specific worker assignment (`H-4`). */

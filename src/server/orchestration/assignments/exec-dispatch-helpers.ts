@@ -3,7 +3,6 @@
  * public name here): paging, provider-error classification, evidence-based origin quarantine,
  * det-lead/route text helpers, turn-latency telemetry, and code-audit suspect normalization.
  */
-import type { OwaspCategory } from '../../../domain.ts'
 import { normalizeEndpointTemplate } from '../../core/dedup/index.ts'
 import { intentFamily } from '../../discovery/detectors/deterministic-engine.ts'
 import { classifyProviderFailure } from '../../runtime/llm/provider.ts'
@@ -333,52 +332,6 @@ export function summarizeTurnLatencies(
   }
 }
 
-export function sinkCategoryAndSkills(sinkKind: string): {
-  category: OwaspCategory
-  skills: string[]
-} {
-  switch (sinkKind) {
-    case 'server_action':
-    case 'api_route':
-      return {
-        category: 'broken-access-control',
-        skills: ['source-first-audit', 'bola-idor-race', 'false-positive-elimination'],
-      }
-    case 'webhook':
-    case 'auth_config':
-      return {
-        category: 'auth-identity',
-        skills: ['source-first-audit', 'false-positive-elimination'],
-      }
-    case 'outbound_fetch':
-    case 'redirect':
-      return {
-        category: 'ssrf-redirects',
-        skills: ['source-first-audit', 'oob-ssrf-browser-chain', 'false-positive-elimination'],
-      }
-    case 'postmessage_iframe':
-      return {
-        category: 'cors-client-side',
-        skills: ['cross-host-chaining', 'oob-ssrf-browser-chain'],
-      }
-    case 'upload_storage':
-      return {
-        category: 'upload-storage',
-        skills: ['source-first-audit', 'false-positive-elimination'],
-      }
-    case 'db_query':
-      return {
-        category: 'injection-input',
-        skills: ['source-first-audit', 'false-positive-elimination'],
-      }
-    default:
-      return {
-        category: 'broken-access-control',
-        skills: ['source-first-audit', 'false-positive-elimination'],
-      }
-  }
-}
-
 /**
  * First-seen dedupe of code-audit suspects by source location `(repo, file, line, sinkKind)`; suspects with no file
  * fall back to their id. Inlined here (pure) so the exec scheduler has no audit-pipeline dependency.
@@ -454,52 +407,6 @@ export function dedupePromotableCodeAuditFacts<
     out.push(fact)
   }
   return out
-}
-
-export function inferSinkKindFromFactText(text: string): string {
-  const lower = text.toLowerCase()
-  if (/\bwebhook\b|hmac|x-signature|x-hub-signature/.test(lower)) return 'webhook'
-  if (/\boutbound[- ]?fetch\b|\bssrf\b|internal\s+service|proxy|redirect/.test(lower))
-    return 'outbound_fetch'
-  if (
-    /\bjwt\b|\boauth\b|\boidc\b|signing\s+key|auth[-_ ]?config|token\s+(?:mint|forg|leak|expos)/.test(
-      lower,
-    )
-  )
-    return 'auth_config'
-  if (/\bupload\b|\bstorage\b|\bbucket\b|\bexport\b/.test(lower)) return 'upload_storage'
-  if (/\bsql\b|db[._]query|raw\s+query|injection/.test(lower)) return 'db_query'
-  return 'api_route'
-}
-
-export function inferServiceScopeFromSuspect(
-  fileLoc: string,
-  endpointHint: string,
-  origin: string,
-): string {
-  const cleanFile = fileLoc.replace(/:\d+$/, '').replace(/^\/+/, '')
-  if (cleanFile) {
-    const parts = cleanFile.split('/').filter(Boolean)
-    if (
-      parts.length >= 2 &&
-      /^(?:services|apps|packages|microservices|workers|modules|src)$/i.test(parts[0]!)
-    ) {
-      return `${parts[0]!.toLowerCase()}/${parts[1]!.toLowerCase()}`
-    }
-    if (parts.length >= 2) return parts[0]!.toLowerCase()
-  }
-  const routeSeg = endpointHint
-    .replace(/^[A-Z]+\s+/, '')
-    .split('/')
-    .filter(Boolean)[0]
-  const host = (() => {
-    try {
-      return new URL(origin).hostname.toLowerCase()
-    } catch {
-      return origin.toLowerCase()
-    }
-  })()
-  return routeSeg ? `${host}/${routeSeg.toLowerCase()}` : host
 }
 
 const CONFIRMED_CATEGORY_FAMILY_RULES: ReadonlyArray<[RegExp, string]> = [

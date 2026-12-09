@@ -98,7 +98,7 @@ interface AssignmentOutcomeBase<K extends AssignmentKind> {
   readonly metrics?: Readonly<Record<string, number>>
 }
 
-/** Terminal assignment outcome, discriminated on `status` (exhaustive in `reduceRunState`). */
+/** Terminal assignment outcome, discriminated on `status`. */
 export type AssignmentOutcome<K extends AssignmentKind = AssignmentKind> =
   | (AssignmentOutcomeBase<K> & {
     readonly status: 'completed'

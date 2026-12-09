@@ -6,7 +6,7 @@
  *        [--twin-personas <path>] [--personas-dir <warm-farm state>] [--transcript-dir <dir>]
  *        [--telemetry-json <path>] [--no-llm] [--dry-run] [--json] [--window-ms <ms>] [--budget-usd <usd>]
  *        [--data-dir <dir>] [--repo-dir <dir>] [--surface-mode minimal|accelerated] [--surface-dir <dir>]
- *        [--since-ref <git-ref>] [--variant-leads <ghsa-variant-leads.json>] [--coverage-dir <dir>]
+ *        [--variant-leads <ghsa-variant-leads.json>] [--coverage-dir <dir>]
  *        [--profile-filter <substr>]  (narrow the `--data-dir` priority pool; default: every enabled profile)
  *
  * Six structural plumbing invariants — never recall — evaluated by the pure `evaluateSmokeLiveness`:
@@ -30,9 +30,8 @@
  * `/surface/` directory through the runtime host. `--surface-mode accelerated` with `--repo-dir` adds the repo route-IR,
  * sink-hypothesis, and source-module layers; without `--repo-dir` the projection is black-box. The engine reads the
  * projection back through `rt.surface`. Live
- * runs pass `--data-dir` (model profile + credentials) and `--repo-dir` to `createKovoScanRuntime`. `--since-ref`
- * sets the release-diff base of `git-priority-hints.json` (default: the previous tag); `--variant-leads` projects a
- * pre-computed `ghsa-variant-leads.json` (default: `KOVO_VARIANT_LEADS_PATH`).
+ * runs pass `--data-dir` (model profile + credentials) and `--repo-dir` to `createKovoScanRuntime`. `--variant-leads`
+ * projects a pre-computed `ghsa-variant-leads.json` (default: `KOVO_VARIANT_LEADS_PATH`).
  *
  * `--coverage-dir <dir>` resumes each cell's earned-completion coverage ledger from `<dir>/<cell>.coverage.json` when
  * present and writes the cell's `rt.coverage.exportSnapshot()` back there after a non-aborted run (`--resume-run`).
@@ -279,7 +278,6 @@ export interface SmokeOptions {
   repoDir: string | null
   surfaceMode: SurfaceMode
   surfaceDir: string | null
-  sinceRef: string | null
   variantLeadsPath: string | null
   /** Per-cell coverage ledger snapshot dir: resumed from when present, rewritten after a non-aborted run. */
   coverageDir: string | null
@@ -306,7 +304,6 @@ export function parseSmokeArgs(argv: readonly string[]): SmokeOptions {
     repoDir: null,
     surfaceMode: 'minimal',
     surfaceDir: null,
-    sinceRef: null,
     variantLeadsPath: null,
     coverageDir: null,
     profileFilter: null,
@@ -340,7 +337,6 @@ export function parseSmokeArgs(argv: readonly string[]): SmokeOptions {
     else if (a === '--data-dir') opts.dataDir = resolve(value(i++, a))
     else if (a === '--repo-dir') opts.repoDir = resolve(value(i++, a))
     else if (a === '--surface-dir') opts.surfaceDir = resolve(value(i++, a))
-    else if (a === '--since-ref') opts.sinceRef = value(i++, a)
     else if (a === '--variant-leads') opts.variantLeadsPath = resolve(value(i++, a))
     else if (a === '--coverage-dir') opts.coverageDir = resolve(value(i++, a))
     else if (a === '--profile-filter') opts.profileFilter = value(i++, a)
@@ -552,15 +548,11 @@ function cellTranscriptDir(
   return { dir: join(transcriptDir, cellId.replace(/[^A-Za-z0-9._-]/g, '_')), persisted: true }
 }
 
-/** Priority-hint inputs of `rt.projectSurface` (`--since-ref`, `--variant-leads`); unset flags keep the defaults. */
-function priorityHintSpec(opts: Pick<SmokeOptions, 'sinceRef' | 'variantLeadsPath'>): {
-  sinceRef?: string
+/** Priority-hint input of `rt.projectSurface` (`--variant-leads`); unset keeps the default. */
+function priorityHintSpec(opts: Pick<SmokeOptions, 'variantLeadsPath'>): {
   variantLeadsPath?: string
 } {
-  return {
-    ...(opts.sinceRef !== null ? { sinceRef: opts.sinceRef } : {}),
-    ...(opts.variantLeadsPath !== null ? { variantLeadsPath: opts.variantLeadsPath } : {}),
-  }
+  return opts.variantLeadsPath !== null ? { variantLeadsPath: opts.variantLeadsPath } : {}
 }
 
 /** Dry-run projection (no engine): only when `--surface-dir` is set. */
@@ -600,7 +592,6 @@ async function microRun(
     | 'repoDir'
     | 'surfaceDir'
     | 'surfaceMode'
-    | 'sinceRef'
     | 'variantLeadsPath'
     | 'transcriptDir'
     | 'coverageDir'
