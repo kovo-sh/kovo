@@ -29,7 +29,17 @@ const needsKey = (k: OperationKey): string => k
 
 describe('AuthenticatedPersona boundary (fail-closed)', () => {
   test('rejects every unauthenticated / blank persona id', () => {
-    const rejected = ['anonymous', 'anon', 'public', 'unauthenticated', 'guest', '', '   ', 'ANONYMOUS', ' Anon ']
+    const rejected = [
+      'anonymous',
+      'anon',
+      'public',
+      'unauthenticated',
+      'guest',
+      '',
+      '   ',
+      'ANONYMOUS',
+      ' Anon ',
+    ]
     for (const name of [...rejected, null, undefined]) {
       assert.equal(toAuthenticatedPersona(name), null, String(name))
       assert.equal(isAnonymousPersona(name), true, String(name))
@@ -58,9 +68,7 @@ describe('AuthenticatedPersona boundary (fail-closed)', () => {
   })
 
   test('canary mint attribution refuses an anonymous sender even when flagged authenticated', () => {
-    const canaries: ProveCanaryMint[] = [
-      { handle: 'h1', kind: 'victimCanary', plaintext: 'c1' },
-    ]
+    const canaries: ProveCanaryMint[] = [{ handle: 'h1', kind: 'victimCanary', plaintext: 'c1' }]
     const sender = { authenticated: true, tenant: 'org_a', exchangeId: 'x1', seq: 1 }
     attributeCanaryMints(canaries, ['h1'], { ...sender, persona: 'public' })
     assert.equal(canaries[0]!.ownerPersona, undefined)
