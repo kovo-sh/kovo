@@ -100,7 +100,8 @@ export function bindRecordedEvidence(
 }
 
 /** Carrier shape of a host-minted OOB canary: `live` = a fetchable callback URL, `inert` = the bare (non-fetching) token. */
-export type ProveOobCarrier = 'live' | 'inert'
+/** `json` = a live carrier whose broker readback is served as JSON (`<broker>/r/<token>.json`). */
+export type ProveOobCarrier = 'live' | 'json' | 'inert'
 
 /** One run-bound broker canary minted for `kovo.mint('oobCanary')`: `value` is what the script's handle substitutes to. */
 export interface ProveOobMint {

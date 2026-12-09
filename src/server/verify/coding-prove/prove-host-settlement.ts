@@ -487,6 +487,7 @@ async function settleTerminalFallback(
           mode: input.mode,
         },
         ...{ mints: state.oobMints, recordedRefs: state.exchanges.map(e => e.exchangeId) },
+        readbackRefs: state.exchanges.filter(e => e.roleTag === 'afterRead').map(e => e.exchangeId),
         onCounter: core.onCounter,
       })
     : NO_OOB_ATTESTATION)

@@ -3,7 +3,10 @@
  *
  *   - `kovo.mint('oobCanary')` under a `bound` port mints a REAL run-bound canary on the run's canary broker: the
  *     handle substitutes to a routable broker callback URL (`<broker>/r/<token>`, with a per-token readback secret),
- *     and `kovo.mint('oobCanary', { carrier: 'inert' })` to a second bare token (the non-fetching control twin).
+ *     `carrier: 'json'` to the same live token's JSON readback route (`<broker>/r/<token>.json`), and
+ *     `kovo.mint('oobCanary', { carrier: 'inert' })` to a second bare token (the non-fetching control twin).
+ *   - 2-step readback: a target that stores the fetched body and only serves it on a later read is settled with the
+ *     round's `role: 'afterRead'` response bodies, each paired to the nearest preceding probe / inert-control arm.
  *   - After an OOB-rule round (the kernel's own receipt rule for the route's vulnClass is `oob`), the host drains the
  *     broker for a bounded window, then settles the round's recorded exchanges through the untouched kernel
  *     `oob_custody` oracle (`assembleOobCustodyFromTrace` + `evaluateOobCustody`: live carrier, inert twin, K4 boundary
@@ -14,12 +17,14 @@
  * Nothing is synthesized: callbacks come only from the broker's run-scoped records, and a rejected kernel verdict is
  * relayed verbatim (its reason code), so a silent target / missing twin / blind webhook confirms nothing (0 FP).
  */
+import { toReadbackJsonUrl } from '../../boundary/transport/canary-broker-listeners.ts'
 import { receiptRuleFor } from '../../proof-receipt.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import {
   assembleOobCustodyFromTrace,
   hostOobCollectorFromBroker,
   type HostOobBrokerView,
+  type OobReadbackBodies,
 } from './support/oob-custody-assembly.ts'
 import { dispatchNonAuthzCustody } from '../inline/non-authz-dispatch.ts'
 import { assertNever } from '../../run-status.ts'
@@ -48,9 +53,12 @@ const OOB_VERBATIM_URL_HINT =
   'URL value (never prepend http://oob.test/ or any other scheme / hostname / path).'
 
 export const OOB_MINT_USAGE =
-  "kovo.mint('oobCanary', { carrier?: 'live' | 'inert' }) -> handle string. live (default) substitutes to the run's " +
-  'broker callback URL (<broker>/r/<token>; a full-read fetch returns a per-token secret); inert substitutes to a ' +
-  "second bare broker token (no http:// scheme) — send it in the SAME slot / route as the probe, tagged role:'control'. " +
+  "kovo.mint('oobCanary', { carrier?: 'live' | 'json' | 'inert' }) -> handle string. live (default) substitutes to " +
+  "the run's broker callback URL (<broker>/r/<token>; a full-read fetch returns a per-token secret); json substitutes " +
+  'to the same kind of live callback served as JSON (<broker>/r/<token>.json -> {"kovo_readback":"<secret>"}) for ' +
+  'targets that only import JSON; inert substitutes to a second bare broker token (no http:// scheme) — send it in ' +
+  "the SAME slot / route as the probe, tagged role:'control'. When the target stores the fetched body and only " +
+  "returns it on a later read, tag that read role:'afterRead' (after the probe, and after the control for its twin). " +
   OOB_VERBATIM_URL_HINT
 
 /** The run's canary broker surface the bound port needs (`CanaryBroker` satisfies it structurally). */
@@ -72,12 +80,23 @@ export function bindBrokerOobCustody(
   return {
     kind: 'bound',
     mintOobCallback: carrier => {
-      if (carrier === 'live') {
-        const m = broker.issueReadbackToken(runId, 'coding-prove-oob', targetOrigin)
-        return { token: m.token, carrier, value: m.httpUrl }
+      switch (carrier) {
+        case 'live':
+        case 'json': {
+          const m = broker.issueReadbackToken(runId, 'coding-prove-oob', targetOrigin)
+          return {
+            token: m.token,
+            carrier,
+            value: carrier === 'json' ? toReadbackJsonUrl(m.httpUrl) : m.httpUrl,
+          }
+        }
+        case 'inert': {
+          const m = broker.mintCanary(runId, 'coding-prove-oob-inert', targetOrigin)
+          return { token: m.token, carrier, value: m.token }
+        }
+        default:
+          return assertNever(carrier, 'ProveOobCarrier')
       }
-      const m = broker.mintCanary(runId, 'coding-prove-oob-inert', targetOrigin)
-      return { token: m.token, carrier, value: m.token }
     },
     drainOobEvents: (tokens, bound) => drainBrokerCallbacks(broker, runId, tokens, bound),
     collector: sessionExchanges => hostOobCollectorFromBroker(broker, runId, sessionExchanges),
@@ -127,7 +146,7 @@ async function drainBrokerCallbacks(
 export function oobMintCarrierOf(mintOpts: Record<string, unknown> | undefined): ProveOobCarrier {
   const extra = Object.keys(mintOpts ?? {}).filter(k => k !== 'carrier')
   const carrier = mintOpts?.['carrier'] ?? 'live'
-  if (extra.length > 0 || (carrier !== 'live' && carrier !== 'inert')) {
+  if (extra.length > 0 || (carrier !== 'live' && carrier !== 'json' && carrier !== 'inert')) {
     throw new ProveSandboxApiMisuseError(
       `kovo.mint("oobCanary"): unsupported options ${JSON.stringify(mintOpts)}`,
       OOB_MINT_USAGE,
@@ -200,6 +219,46 @@ function inertMintDiagnostic(
   return 'An inert control was sent, but the kernel found no inert-carrier control in the probe route and slot.'
 }
 
+/** Every request-plane value of a recorded exchange (path + query, headers, body), lowercased. */
+const requestPlanes = (f: Readonly<HostExchangeFact>): string[] =>
+  [f.pathAndQuery, ...Object.values(f.requestHeaders), f.rawRequestBody ?? ''].map(v =>
+    v.toLowerCase(),
+  )
+
+/** Blank every 128-bit hex run of `body` some round request plane itself carried (a relay, never a fetch echo). */
+const scrubRelayedHex = (body: string, planes: readonly string[]): string =>
+  body.replace(/[0-9a-f]+/gi, run =>
+    run.length === 32 && planes.some(p => p.includes(run.toLowerCase())) ? '' : run,
+  )
+
+/**
+ * 2-step readback bodies: each recorded `role: 'afterRead'` response is paired to the nearest preceding kernel arm in
+ * round order (probe -> `probeReadbackBody`, inert control -> `controlReadbackBody`). Fail closed: a 128-bit hex value
+ * any round request carried is blanked from the readback (the script relayed it, so its echo proves no fetch).
+ */
+function afterReadBodies(
+  facts: readonly Readonly<HostExchangeFact>[],
+  readbackRefs: readonly string[],
+  probeId: string,
+  controlId: string | undefined,
+): OobReadbackBodies {
+  const readbacks = new Set(readbackRefs)
+  const planes = facts.flatMap(requestPlanes)
+  const probe: string[] = []
+  const control: string[] = []
+  let arm: string[] | null = null
+  for (const f of facts) {
+    if (f.exchangeId === probeId) arm = probe
+    else if (controlId !== undefined && f.exchangeId === controlId) arm = control
+    else if (arm && readbacks.has(f.exchangeId) && f.rawResponseBody)
+      arm.push(scrubRelayedHex(f.rawResponseBody, planes))
+  }
+  return {
+    probeReadbackBody: probe.length > 0 ? probe.join('\n') : null,
+    controlReadbackBody: control.length > 0 ? control.join('\n') : null,
+  }
+}
+
 /** Wait only within the already-running OOB drain window; the broker keeps recording inert-token callbacks. */
 async function waitWithinDrain(ms: number, signal: AbortSignal): Promise<void> {
   if (ms <= 0 || signal.aborted) return
@@ -229,6 +288,8 @@ export async function attestRoundOobCustody(args: {
   readonly mode: string | undefined
   readonly mints: readonly ProveOobMint[]
   readonly recordedRefs: readonly string[]
+  /** Recorded `role: 'afterRead'` exchange ids of the round (2-step readback reads; may be empty). */
+  readonly readbackRefs: readonly string[]
   readonly onCounter?: ((name: string, delta?: number) => void) | undefined
 }): Promise<ProveOobRoundAttestation> {
   const { port } = args
@@ -242,7 +303,7 @@ export async function attestRoundOobCustody(args: {
     }
   }
   const factLog = evidenceFactLog(args.evidence)
-  const live = args.mints.filter(m => m.carrier === 'live')
+  const live = args.mints.filter(m => m.carrier !== 'inert')
   if (args.oracle === 'oob_custody' && live.length === 0) {
     args.onCounter?.('coding_prove.oob.missing_live_mint')
     return {
@@ -264,15 +325,31 @@ export async function attestRoundOobCustody(args: {
   args.onCounter?.(`coding_prove.oob.drain_${callbacks.length > 0 ? 'hit' : 'silent'}`)
   const facts = factLog.orderedExchanges(args.recordedRefs)
   const vulnClass = args.mode ?? OOB_CUSTODY_DEFAULT_CLASS
-  const settle = () => {
-    const request = assembleOobCustodyFromTrace(
+  const assemble = (readbackBodies?: OobReadbackBodies) => {
+    const { request } = assembleOobCustodyFromTrace(
       vulnClass,
       facts,
       port.collector(() => facts),
       args.runId,
-    ).request
+      readbackBodies,
+    )
     if (request.family !== 'oob_custody')
       throw new Error('OOB trace assembly returned a different oracle')
+    return request
+  }
+  const settle = () => {
+    const arms = assemble().input
+    const request =
+      args.readbackRefs.length > 0
+        ? assemble(
+            afterReadBodies(
+              facts,
+              args.readbackRefs,
+              arms.probe.exchangeId,
+              arms.inertControl?.exchangeId,
+            ),
+          )
+        : assemble()
     return { input: request.input, verdict: dispatchNonAuthzCustody(request) }
   }
   let settled = settle()
