@@ -21,6 +21,7 @@ import { newHardenedBrowserContext } from './launch.ts'
 import { BrowserWirePlaceholderVault } from './scoped-browser-wire-vault.ts'
 import {
   classifyBrowserHttpRequest,
+  isGrantedLoopbackOrigin,
   collectBundleSecrets,
   effectiveHarvestMode,
   resolveBundleAllowedOrigins,
@@ -84,6 +85,10 @@ function registerPooledContextPolicy(
 ): LoopbackProxyContextBinding {
   return poolProxy.registerContextPolicy({
     allowLocalLab: () => Boolean(runtime.active && runtime.activeAllowLocalLab),
+    allowLoopbackOrigin: origin => {
+      const grant = runtime.active ? runtime.activeGrant : undefined
+      return grant ? isGrantedLoopbackOrigin(origin, o => grant.canRead(o)) : false
+    },
     scopePolicy: () => runtime.activeGrant?.scopePolicy,
     allowConnectPort: (port, hostname) => {
       if (!runtime.active || !runtime.activeGrant) return false

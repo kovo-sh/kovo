@@ -29,6 +29,7 @@ import { createH2Transport, type H2TransportDeps } from './transports/h2.ts'
 import { createWsTransport } from './transports/ws.ts'
 import { notePersonaCookieJar, type PersonaCookieLedger } from '../identity/cookie-ablation.ts'
 import type { SessionJar } from './broker-jar.ts'
+import { PersonaAuthCustody, type RunPersonaCustodyBinding } from './persona-auth-custody.ts'
 import {
   type AggregateRateBucket,
   type BrokerAuditMeta,
@@ -122,6 +123,8 @@ export abstract class BrokerRecordingBase {
   protected reauthHandler?: BrokerOptions['reauth']
   protected mintIsolatedSessionHandler?: BrokerOptions['mintIsolatedSession']
   protected readonly isolatedSessions = new IsolatedSessionCache()
+  /** Always-on shared-persona auth custody (liveness, rotation escrow, self-brick quarantine, degraded health). */
+  protected readonly authCustody = new PersonaAuthCustody()
   protected csrfGeneration = 0
 
   constructor(options: BrokerOptions, defaults: BrokerCoreDefaults) {
@@ -166,6 +169,19 @@ export abstract class BrokerRecordingBase {
   /** Attach or replace the broker's persona 401 re-authentication callback. */
   setReauth(reauth: BrokerOptions['reauth']): void {
     this.reauthHandler = reauth
+  }
+
+  /**
+   * Bind one run's persona custody (per-persona `PersonaReauth` + the clone pool): it takes precedence over the
+   * broker-wide `setReauth` handler for that run's shared persona sessions, so one run never replaces another's.
+   * Returns the unbind (also released by `disposeRun`).
+   */
+  bindRunPersonaCustody(runId: string, binding: RunPersonaCustodyBinding): () => void {
+    const key = normalizeRunKey(runId)
+    this.authCustody.bindings.set(key, binding)
+    return () => {
+      if (this.authCustody.bindings.get(key) === binding) this.authCustody.bindings.delete(key)
+    }
   }
 
   /** Attach or replace the broker's isolated persona session minter (non-persisted control/session isolation). */
@@ -621,6 +637,7 @@ export abstract class BrokerRecordingBase {
     this.redactionCapacityWarnedByRun.delete(key)
     this.redactionCapacitySaturatedByRun.delete(key)
     this.isolatedSessions.disposeRun(key)
+    this.authCustody.disposeRun(key)
     this.disposeAggregateBuckets(key, this.now())
   }
 

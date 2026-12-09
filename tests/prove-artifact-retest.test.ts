@@ -4,7 +4,9 @@
  * A `query_differential` proof script is confirmed through the real seam kernel port (real `CodingProveHost`, real
  * broker send to a 127.0.0.1 target); its `PersistedProveArtifact` lands in the run's SQLite next to a historical
  * finding that has none. The artifact is then re-executed with fresh host mints: `reproduced` on the vulnerable
- * handler, `fixed` after the handler is patched in memory. Only `verifyFinding` (the FindingSink) is stubbed.
+ * handler, `fixed` after the handler is patched in memory. The host-confirmed receipt persists directly through the
+ * run's FindingSink (`bindHostReceiptPersistence` over the seam fact log); only the sink's row write is stubbed and
+ * `verifyFinding` is never reached.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -14,7 +16,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
-import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
+import { bindHostReceiptPersistence } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
+import {
+  createSeamKernelPort,
+  type SeamProveSend,
+} from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
 import { evaluateGate6BaselineDecision } from '../src/server/remediation/patch-workflow-gate6-baseline.ts'
 import { Store } from '../src/server/store.ts'
 import {
@@ -35,6 +41,8 @@ import {
   settlementTransportRejection,
 } from '../src/server/verify/coding-prove/prove-transport-error.ts'
 import { retestProveScript } from '../src/server/verify/coding-prove/retest-prove-script.ts'
+import { createHostFactLog } from '../src/server/verify/compiler/trace-to-kernel.ts'
+import type { ConfirmedOutcome } from '../src/server/verify/finding-sink.ts'
 import {
   classifyKernelRejectCode,
   isKernelRefutation,
@@ -129,6 +137,30 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
   const bump = (name: string, delta = 1) =>
     void counters.set(name, (counters.get(name) ?? 0) + delta)
   let sinkFindingId: string | null = null
+  const sunk: ConfirmedOutcome[] = []
+  let verifyCalls = 0
+  // The seam fact log: every broker hop is recorded under its broker exchange id with its host custody stamp.
+  const factLog = createHostFactLog()
+  const proveSend: SeamProveSend = async (persona, req, _signal, custody) => {
+    const res = await rt.broker.send(persona, req)
+    const exchangeId = res.headers['x-kovo-exchange-id']
+    assert.ok(exchangeId, 'the broker assigns an exchange id')
+    const url = new URL(req.url, target.origin)
+    const wire = {
+      exchangeId,
+      origin: url.origin,
+      method: req.method,
+      pathAndQuery: `${url.pathname}${url.search}`,
+    }
+    factLog.recordExchange({
+      ...custody?.({ ...wire, requestBody: req.body ?? null }),
+      ...wire,
+      status: res.status,
+      rawResponseBody: res.body,
+      actor: persona,
+    })
+    return res
+  }
   const kernel = createSeamKernelPort(
     {
       runId,
@@ -142,21 +174,30 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
           run: id => ({ id, approvedPersonaIds: [] }),
         },
         swarmRuntime: {
+          factLog,
           verifyFinding: async () => {
-            throw new Error(
-              'a host-settled proof script is never re-replayed through verifyFinding',
-            )
+            verifyCalls += 1
+            throw new Error('a host-confirmed receipt never re-settles through verifyFinding')
           },
-          // The FindingSink stub (C46 single settlement): persists the host's 2-round receipt as a finding row.
-          persistHostConfirmedReceipt: ({ oracle }) => {
-            sinkFindingId = upsertConfirmedFinding(
-              storage,
-              runId,
-              target.origin,
-              `Confirmed ${oracle}`,
-            )
-            return { findingId: sinkFindingId, created: true }
-          },
+          // The run's FindingSink: persists a confirmed finding row and reports its id.
+          persistHostConfirmedReceipt: bindHostReceiptPersistence({
+            sink: {
+              confirm: outcome => {
+                sunk.push(outcome)
+                sinkFindingId = upsertConfirmedFinding(
+                  storage,
+                  runId,
+                  target.origin,
+                  `Confirmed ${outcome.vulnClass}`,
+                )
+                return { findingId: sinkFindingId, created: true }
+              },
+              adoptPersisted: () => {},
+              confirmedPersisted: 0,
+            },
+            factLog,
+            secrets: [],
+          }),
           // Production wiring (live-adapters.ts): the run's findings repo sidecar table.
           persistProveArtifact: (findingId, artifact) =>
             storage.findingsRepo.recordProveArtifact(
@@ -167,7 +208,7 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
         },
       },
     },
-    rt.broker.send,
+    proveSend,
     [target.origin],
     rt.personas,
   )
@@ -180,6 +221,13 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
   })
   assert.equal(confirmed.confirmed, true, JSON.stringify(confirmed))
   assert.ok(sinkFindingId)
+  assert.equal(confirmed.receiptId, sinkFindingId)
+  assert.equal(verifyCalls, 0)
+  assert.deepEqual(
+    sunk.map(c => c.vulnClass),
+    ['sqli_boolean'],
+    'persisted once under the host-settled class',
+  )
   assert.equal(counters.get('prove_artifact.persisted'), 1)
   const confirmMints = target.state.seen.filter(v => v !== '1')
   assert.ok(confirmMints.length >= 4)

@@ -28,6 +28,7 @@ import {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { createRuntimeCoverageBinding } from '../src/server/engine/runtime-coverage-binding.ts'
 import type { HostFactLog } from '../src/server/host-fact-log.ts'
+import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 
 const ORIGIN = 'http://app.test'
 const dirs: string[] = []
@@ -194,16 +195,15 @@ describe('non-prove shell turns advance explores_since_prove', () => {
     const rt: MinimalSwarmRuntime = {
       allowedOrigins: [ORIGIN],
       llm,
-      personas: [{ id: 'alice', authenticated: true }],
+      personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
       broker: {
         send: async () => ({ status: 200, headers: {}, body: '{}' }),
         factLogCount: () => 0,
       },
-      kernel: {
-        runProofScript: async () => ({ confirmed: false }) as never,
+      kernel: testKernelPort({
         prove: async input => ({ confirmed: false, oracle: input.oracle, reasonCode: 'no_diff' }),
         listOracles: () => ['bola'],
-      },
+      }),
       vault: { listTemplates: () => [], roleDenialCount: () => 0 },
       browser: { navigate: async () => ({ status: 200 }) },
       surface: { read: () => null },
@@ -240,7 +240,9 @@ describe('non-prove shell turns advance explores_since_prove', () => {
       assert.equal(JSON.stringify(seen[i]!.slice(0, seen[i - 1]!.length)), prev, `turn ${i}`)
     }
     const progress = seen.slice(1).map(m => m.at(-1)!.content!)
-    const rawProbeFacts = 'browser_exchanges 0 · live_2xx 0 · live_3xx 0 · live_4xx 0 · '
+    const rawProbeFacts =
+      'browser_exchanges 0 · live_2xx 0 · live_3xx 0 · live_401 0 · live_4xx 0 · live_5xx 0 · ' +
+      'live_other 0 · probes_since_prove 0 · '
     assert.deepEqual(progress, [
       '[host progress] spend $0.10/$0.35 · elapsed 20s/180s · turns 1 · explores_since_prove 1 · ' +
         'reads_since_live_probe 1 · ' +

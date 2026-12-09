@@ -139,7 +139,6 @@ function buildSeam(
 ): V9Option7ExecutionSeam {
   const pool = {
     acquire: async () => ({
-      server: {},
       session: { close: async () => undefined, shellExec: shell.shellExec },
       release: async () => undefined,
     }),
@@ -169,8 +168,8 @@ function buildSeam(
       personas: new Map([['victim', {}]]),
       verifyFinding: async () => rejectedVerdict(),
       hostBreaker: { check: () => ({ quarantined: false }) },
-      sandboxReplPool: pool,
-      closeSandboxRepl: async () => undefined,
+      workerShellPool: pool,
+      closeWorkerShellPool: async () => undefined,
     },
     transcript: { directory: transcriptDir, sessionId: 'parity-session' },
     onTurn: () => undefined,

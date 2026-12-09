@@ -11,11 +11,8 @@ import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
 import type { HostCanaryMintRecord, IntraTenantRolePremise } from '../../kernel/index.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import type { RecordedRequestExchange } from '../../trace-proof-compiler.ts'
-import type { HostSignedTranscript } from '../../composite-receipt.ts'
-import { HostFactLog } from '../../host-fact-log.ts'
-import { isOkMutationCarrier } from './host-mint-carrier.ts'
 import {
-  attributeOwnerlessMutationMint, buildMinimalTenancyReplaySpec, extractBaselineObjectIds, isBindableCreateResponse, isCleanEmptyQueryGet,
+  buildMinimalTenancyReplaySpec, extractBaselineObjectIds, isCleanEmptyQueryGet,
   isValidBaselineId, mintHostTenancyCanary, mintLedgerCustodyCanary, registerBaselineIdsFromExchange,
   TENANCY_MUT_CANARY_RE as TENANCY_CANARY_RE,
 } from './live-tenancy-baseline-helpers.ts'
@@ -24,7 +21,7 @@ import {
   DYNAMIC_PREMISE_EVALUATED_COUNTER, type DynamicPremiseEvalHook, type LiveDynamicDenialWitness,
 } from './live-dynamic-role-premises.ts'
 import {
-  buildPersonaDirectory, HOST_MARKER_RE, isNamedTenant, norm, ownScopeOfRecorded, pathOnly, safeSerialize, toKernelExchange,
+  buildPersonaDirectory, HOST_MARKER_RE, isNamedTenant, norm, ownScopeOfRecorded, pathOnly, toKernelExchange,
   type LiveTenancyOracleId, type LiveTenancyVerificationOutcome, type LiveTenancyVerifierInput,
 } from './live-tenancy-verifier-shared.ts'
 import { evaluateLiveTenancyCanary } from './live-tenancy-canary-eval.ts'
@@ -129,30 +126,3 @@ export function seedHostMintLedgerFromGrant(personas?: ReadonlyMap<string, Resol
   }
   return out
 }
-
-/** Bind each unbound host-minted `kovo_tc_` victim_seed mint in place (first binding wins) to its owner persona's first recorded 2xx exchange carrying it in request path/query/body (any sender: http_send / run_experiment / submit_verify_script); an ownerless attacker_mutation mint takes its single authenticated carrier tenant (`attributeOwnerlessMutationMint`). */
-export function bindHostMintsFromRecordedExchanges(ledger: HostCanaryMintRecord[] | undefined, exchanges: readonly RecordedRequestExchange[], personas: ReadonlyMap<string, ResolvedPersona>): number {
-  const dir = buildPersonaDirectory(personas); let bound = 0
-  ledger?.forEach((m, i) => {
-    if (m.purpose === 'attacker_mutation') { const owned = attributeOwnerlessMutationMint(m, exchanges, p => dir.get(p)); if (owned) { ledger[i] = owned; bound += 1 } return }
-    if (m.purpose !== 'victim_seed' || m.mintedInExchangeId || !TENANCY_CANARY_RE.test(m.canary)) return
-    for (const [idx, ex] of exchanges.entries()) {
-      if (!`${ex.pathAndQuery}\n${ex.requestBody ?? ''}\n${safeSerialize(ex.requestJson)}`.includes(m.canary)) continue
-      const id = dir.get(norm(ex.persona)), tenant = id?.tenant
-      // A declared owner skips other senders (an attacker echo never blocks the owner's later create).
-      if (m.ownerPersona && norm(m.ownerPersona) !== norm(id?.handle)) continue
-      const foreignTenant = !m.ownerPersona && isNamedTenant(m.ownerTenant) && norm(m.ownerTenant) !== tenant
-      if (!id || !tenant || foreignTenant) return // ownerless: foreign / anon carrier first never re-attributes custody
-      if (!isBindableCreateResponse(ex.status, ex.responseHeaders) || !isOkMutationCarrier(ex)) continue
-      const ownerTenant = isNamedTenant(m.ownerTenant) ? m.ownerTenant : tenant
-      const ownerPersona = m.ownerPersona || id.handle
-      ledger[i] = { ...m, ownerPersona, ownerTenant, mintedInExchangeId: ex.exchangeId, mintedSeq: idx + 1 }
-      bound += 1
-      return
-    }
-  })
-  return bound
-}
-/** `bindHostMintsFromRecordedExchanges` over a `submit_verify_script` proof's host-signed transcript (request bytes re-derived by `HostFactLog`). */
-export const bindHostMintsFromSignedTranscript = (ledger: HostCanaryMintRecord[] | undefined, transcript: HostSignedTranscript, runId: string, personas: ReadonlyMap<string, ResolvedPersona>): number =>
-  bindHostMintsFromRecordedExchanges(ledger, HostFactLog.fromTranscript(transcript, { runId }).orderedExchanges().map(f => ({ exchangeId: f.exchangeId, origin: f.origin, method: f.method, pathAndQuery: f.pathAndQuery, ...(f.actor ? { persona: f.actor } : {}), ...(f.rawRequestBody !== null ? { requestBody: f.rawRequestBody } : {}), status: f.status ?? 0, timestampMs: f.seq })), personas)

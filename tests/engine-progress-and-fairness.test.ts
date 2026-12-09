@@ -146,7 +146,7 @@ function workerRuntime(llm: SwarmLlmPort) {
   const rt: MinimalSwarmRuntime = {
     allowedOrigins: [TARGET],
     llm,
-    personas: [{ id: 'alice', authenticated: true }],
+    personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
     kernel: {
       prove: async input => ({ confirmed: false, oracle: input.oracle, reasonCode: 'no_diff' }),
@@ -231,8 +231,8 @@ describe('minimal worker progress + sandbox resilience', () => {
     assert.equal(
       progress[0]!.content,
       '[host progress] spend $0.25/$5.00 · elapsed 12s/72s · turns 1 · explores_since_prove 1 · ' +
-        'reads_since_live_probe 0 · browser_exchanges 0 · live_2xx 0 · live_3xx 0 · live_4xx 0 · ' +
-        'source_reads 0 · live_probes 0 · prove_calls 0',
+        'reads_since_live_probe 0 · browser_exchanges 0 · live_2xx 0 · live_3xx 0 · live_401 0 · live_4xx 0 · ' +
+        'live_5xx 0 · live_other 0 · probes_since_prove 0 · source_reads 0 · live_probes 0 · prove_calls 0',
     )
     assert.match(
       progress[2]!.content!,
@@ -265,7 +265,7 @@ function bridgeSeam(pool: unknown, turns: number[]) {
       personas: new Map([['alice', {}]]),
       verifyFinding: async () => ({ verified: false, failureCode: 'x', rejectedBy: 'k' }),
       hostBreaker: { check: () => ({ quarantined: false }) },
-      sandboxReplPool: pool,
+      workerShellPool: pool,
     },
     transcript: { directory: fresh('bridge-close-'), sessionId: 'close-1' },
     onTurn: (record: { turnsExecuted: number }) => void turns.push(record.turnsExecuted),
@@ -280,7 +280,6 @@ describe('seam bridge deadline + shutdown order', () => {
     const hang = () => (closing ? new Promise<never>(() => {}) : Promise.resolve())
     const pool = {
       acquire: async () => ({
-        server: {},
         session: {
           close: hang,
           shellExec: async () => ({

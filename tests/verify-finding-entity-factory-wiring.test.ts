@@ -4,9 +4,7 @@
  *   1. an attacker-only `verify_finding` trace is auto-seeded per witness round through the live entity factory port
  *      (Plane-1 recipe) and confirms on the vulnerable twin, rejects the clean twin (0 FP), and fails closed without it;
  *   2. `field_scope_rls` binds a GraphQL create mutation that selects `{ id }` only (the sole id is proven against the minted
- *      canary by the privileged read, the kernel decides) and fails closed when the returned id does not carry the canary;
- *   3. `scriptWitnessFallback` yields a signed fact log only for claim-less seed / control gaps (substantive gaps stay
- *      final).
+ *      canary by the privileged read, the kernel decides) and fails closed when the returned id does not carry the canary.
  */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
@@ -26,7 +24,6 @@ import {
 } from '../src/server/engine/tools/verify-finding.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { HostCanaryMintRecord } from '../src/server/kernel/index.ts'
-import { scriptWitnessFallback } from '../src/server/verify/adjudicator/script-proof-adjudication.ts'
 import { injectFieldCanary } from '../src/server/verify/compiler/field-canary-inject.ts'
 import { choreographMassAssignment } from '../src/server/verify/compiler/non-authz-protocol-choreo.ts'
 import { mutateJsonPath } from '../src/server/verify/compiler/trace-to-kernel.ts'
@@ -629,57 +626,4 @@ test('mass_assignment: a non-2xx benign control write is a structured schema dia
   )
   assert.ok(!out.ok && /schema-valid/.test(out.hint))
   assert.ok(statuses.includes(400), 'the benign control was actually sent')
-})
-
-// ===== 3. script witness fallback helper (prove-host transcript -> signed fact log) =====
-
-test('scriptWitnessFallback: only claims_missing seed / control gaps yield the signed fact log (origins backfilled)', () => {
-  const origin = 'http://127.0.0.1:9'
-  const entry = (exchangeId: string, actor: string | null) => ({
-    exchangeId,
-    step: {
-      method: 'GET',
-      pathAndQuery: '/api/leaky/docs/7',
-      status: 200,
-      body: '{}',
-      actor: { handle: actor, tenant: null },
-    },
-  })
-  const proof = {
-    verdict: { confirmed: false, reason: 'claims_missing' },
-    receipt: null,
-    compositeReceipt: null,
-    hostTranscript: { runId: 'r1', entries: [entry('e1', 'org_b_owner'), entry('e2', null)] },
-    transcriptRecords: [{ exchangeId: 'e1', request: { origin } }],
-  } as unknown as Parameters<typeof scriptWitnessFallback>[0]
-  const fb = scriptWitnessFallback(
-    proof,
-    { trigger: 'claims_missing', confirmed: false, missingFact: 'victim_seed' },
-    'r1',
-  )
-  assert.ok(fb)
-  assert.deepEqual(
-    fb.exchangeIds,
-    ['e1'],
-    'only persona-attributed exchanges on a known origin are cited',
-  )
-  assert.equal(fb.factLog.getExchange('e1')?.origin, origin)
-  assert.equal(
-    scriptWitnessFallback(
-      proof,
-      { trigger: 'claims_missing', confirmed: false, missingFact: 'role_restriction_premise' },
-      'r1',
-    ),
-    null,
-    'a substantive gap stays final',
-  )
-  assert.equal(
-    scriptWitnessFallback(
-      proof,
-      { trigger: 'rbac_role_premise', confirmed: false, missingFact: 'victim_seed' },
-      'r1',
-    ),
-    null,
-  )
-  assert.equal(scriptWitnessFallback(proof, null, 'r1'), null)
 })

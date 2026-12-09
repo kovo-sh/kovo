@@ -127,8 +127,8 @@ function runtime(llm: SwarmLlmPort, whitebox: boolean) {
     allowedOrigins: [ORIGIN],
     llm,
     personas: [
-      { id: 'alice', authenticated: true },
-      { id: 'bob', authenticated: true },
+      { id: 'alice', authenticated: true, tenant: null, role: null },
+      { id: 'bob', authenticated: true, tenant: null, role: null },
     ],
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
     kernel: {

@@ -201,42 +201,6 @@ export interface CitedClaimExchange {
   readonly persona?: string
 }
 
-/**
- * BH2-02: the claim field naming each v11 oracle's probe (receipt-target) exchange. Every claim kind carries an explicit
- * pointer, so a trailing same-path masked replay (`POST /graphql`) can never be mistaken for the probe by chronology.
- */
-export const V11_CLAIM_PROBE_POINTER: Readonly<Record<string, string>> = Object.freeze({
-  field_scope_rls: 'witnessExchangeId', identity_binding: 'selfReadExchangeId', anti_abuse_parity: 'validControlExchangeId',
-  flow_canary: 'probeExchangeId', intra_tenant_rbac: 'probeExchangeId',
-})
-
-/** Explicit probe pointer named by an oracle claim (per v11 kind via `V11_CLAIM_PROBE_POINTER`, else `probeExchangeId`). */
-export function claimProbeExchangeId(claim: object): string | null {
-  const rec = claim as Record<string, unknown>
-  const kind = typeof rec.oracle === 'string' && Object.hasOwn(V11_CLAIM_PROBE_POINTER, rec.oracle) ? rec.oracle : null
-  const field = (kind ? V11_CLAIM_PROBE_POINTER[kind] : null) ?? 'probeExchangeId'
-  const id = rec[field]
-  return typeof id === 'string' && id.trim() ? id : null
-}
-
-/**
- * Role-tag the exchanges a live claim adjudication cited. The claim's explicit probe pointer always wins over chronology
- * (a same-path anonymous control recorded AFTER the cross-tenant probe must never become the probe); without one, the
- * last exchange on the receipt target that is not a rejected anonymous control is the probe. Everything else is a control.
- */
-export function roleTaggedClaimSteps(
-  cited: readonly CitedClaimExchange[],
-  opts: { readonly probeExchangeId?: string | null; readonly targetPathAndQuery?: string | null },
-): ReplayTranscriptExchange[] {
-  const explicit = opts.probeExchangeId && cited.some(ex => ex.exchangeId === opts.probeExchangeId) ? opts.probeExchangeId : null
-  const probeId =
-    explicit ?? cited.findLast(ex => ex.pathAndQuery === opts.targetPathAndQuery && !isRejectedAnonymous(ex.persona, ex.status))?.exchangeId
-  return cited.map(ex => ({
-    exchangeId: ex.exchangeId, origin: ex.origin, method: ex.method, pathAndQuery: ex.pathAndQuery, status: ex.status,
-    personaHandle: ex.persona ?? null, sessionRole: ex.exchangeId === probeId ? 'probe' : 'control',
-  }))
-}
-
 /** Replay-spec step roles: explicit host session roles when both arms are tagged, else first step control / rest probe. */
 export function replayStepRoles(steps: readonly Pick<ReplayTranscriptExchange, 'sessionRole'>[]): ('control' | 'probe')[] {
   const explicit = steps.some(ex => ex.sessionRole === 'control') && steps.some(ex => ex.sessionRole !== 'control')

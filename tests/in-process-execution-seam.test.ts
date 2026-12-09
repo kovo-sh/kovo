@@ -174,7 +174,11 @@ describe('runCell over createInProcessExecutionSeam', () => {
       )
       assert.ok((result.hostCounters['seam.in_process.cells_bound'] ?? 0) > 0)
       assert.equal(result.hostCounters['seam.in_process.declared_personas'], 2)
-      assert.ok(result.probesSent >= 2, 'probes ride the run broker transport')
+      assert.equal(result.terminalMetrics.kind, 'measured', 'metrics snapshotted before disposal')
+      assert.equal(result.hostCounters['cell.metrics_measured'], 1)
+      const probesSent =
+        result.terminalMetrics.kind === 'measured' ? result.terminalMetrics.probesSent : -1
+      assert.ok(probesSent >= 2, 'probes ride the run broker transport')
       assert.deepEqual(
         result.principals.filter(p => p.privilegeTier !== 'anon'),
         [

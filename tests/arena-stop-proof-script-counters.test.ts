@@ -11,8 +11,11 @@ import type {
   KovoEngineResult,
   ProofScriptInput,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { bindHostReceiptPersistence } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
 import { CodingProveHost } from '../src/server/verify/coding-prove/index.ts'
+import { createHostFactLog } from '../src/server/verify/compiler/trace-to-kernel.ts'
+import type { ConfirmedOutcome } from '../src/server/verify/finding-sink.ts'
 
 const target = 'http://127.0.0.1:1'
 const oracle = 'cross_tenant_read'
@@ -71,9 +74,37 @@ test('wall-clock stop reports the hosted proof-script verdicts from one counter 
   assert.deepEqual(host.topRejectedAttempts, [{ reasonCode: 'negative_control', count: 1 }])
 })
 
+/** The seam fact log: the script's confirming exchange + a forged-token admin read the direct prove settles on. */
+function seamFactLog() {
+  const log = createHostFactLog()
+  const ex = { origin: target, method: 'GET', cleanSession: true, actor: 'anonymous' } as const
+  log.recordExchange({ ...ex, exchangeId: 'script-ref', pathAndQuery: '/items/1', status: 200 })
+  log.recordExchange({
+    ...ex,
+    exchangeId: 'direct-ctl',
+    pathAndQuery: '/api/v1/admin/settings',
+    status: 401,
+    rawResponseBody: '{"error":"unauthorized"}',
+    timestampMs: 1000,
+  })
+  log.recordExchange({
+    ...ex,
+    exchangeId: 'direct-prb',
+    pathAndQuery: '/api/v1/admin/settings',
+    status: 200,
+    requestHeaders: { authorization: 'Bearer forged.unsigned.token' },
+    rawResponseBody: '{"admin":true,"email":"root@tenant.example","apiKeys":["k_01"]}',
+    timestampMs: 1100,
+  })
+  return log
+}
+
 test('signal stop counts final seam verdicts once, including a separate direct prove call', async t => {
   t.mock.method(CodingProveHost.prototype, 'runProofScriptDecisive', settleScript)
   const counters = new Map<string, number>()
+  const factLog = seamFactLog()
+  const persisted: ConfirmedOutcome[] = []
+  let verifyCalls = 0
   const kernel = createSeamKernelPort(
     {
       runId: 'run',
@@ -86,25 +117,24 @@ test('signal stop counts final seam verdicts once, including a separate direct p
         },
         hostRolePremises: [],
         swarmRuntime: {
-          verifyFinding: async ({ exchangeIds }) => {
-            assert.ok(exchangeIds)
-            return {
-              verified: true,
-              mode: 'A',
-              oracleId: oracle,
-              vulnClass: oracle,
-              reason: 'confirmed',
-              roundsConfirmed: 2,
-              exchangeIds,
-              findingId: null,
-              findingCreated: true,
-            }
+          factLog,
+          // The kernel port never re-checks through verifyFinding; confirmations persist directly.
+          verifyFinding: async () => {
+            verifyCalls += 1
+            throw new Error('confirmations never re-settle through verifyFinding')
           },
-          // C46 single settlement: a host-confirmed script persists its own 2-round receipt.
-          persistHostConfirmedReceipt: receipt => {
-            assert.equal(receipt.oracle, oracle)
-            return { findingId: 'host-finding', created: true }
-          },
+          persistHostConfirmedReceipt: bindHostReceiptPersistence({
+            sink: {
+              confirm: outcome => {
+                persisted.push(outcome)
+                return { findingId: `finding-${persisted.length}`, created: true }
+              },
+              adoptPersisted: () => {},
+              confirmedPersisted: 0,
+            },
+            factLog,
+            secrets: [],
+          }),
         },
       },
       bump: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
@@ -139,7 +169,11 @@ test('signal stop counts final seam verdicts once, including a separate direct p
   await Promise.all([
     kernel.runProofScript(proof),
     kernel.runProofScript(rejectedProof),
-    kernel.prove({ oracle, hypothesis: 'direct proof', evidenceRefs: ['direct-ref'] }),
+    kernel.prove({
+      oracle: 'auth_state_machine',
+      hypothesis: 'direct proof',
+      evidenceRefs: ['direct-ctl', 'direct-prb'],
+    }),
   ])
   proc.emit('SIGTERM')
   const result = await stopped
@@ -147,7 +181,14 @@ test('signal stop counts final seam verdicts once, including a separate direct p
   assert.equal(host.stopReason, 'signal')
   assert.equal(result.confirmedCount, 2)
   assert.equal(counters.get('kernel.script_host_receipt_persisted'), 1)
+  assert.equal(counters.get('kernel.prove_host_receipt_persisted'), 1)
   assert.equal(counters.get('kernel.prove_calls'), 3)
+  assert.equal(verifyCalls, 0)
+  assert.deepEqual(
+    persisted.map(c => c.vulnClass).sort(),
+    ['auth_bypass', 'bola'],
+    'one sink row per confirmation, the rejected script never reaches the sink',
+  )
   assert.deepEqual(host.topRejectedAttempts, [{ reasonCode: 'negative_control', count: 1 }])
 })
 

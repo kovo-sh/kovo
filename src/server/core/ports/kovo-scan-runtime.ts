@@ -505,11 +505,11 @@ export interface KovoScanRuntime {
   readonly kernel: {
     prove(input: RuntimeProveInput): Promise<RuntimeProveResult>
     /** Dynamically registered confirmation-kernel oracle identifiers. */
-    listOracles?(): readonly string[]
+    listOracles(): readonly string[]
     /** Execute an isolated 2-round verification script settled strictly by the host confirmation kernel. */
-    runProofScript?(input: ProofScriptInput): Promise<ProofScriptOutcome>
+    runProofScript(input: ProofScriptInput): Promise<ProofScriptOutcome>
     /** One zero-custody explore round (`kovo.round === 0`): never settles, never mints verifiable custody. */
-    runExploreScript?(input: ExploreScriptInput): Promise<ExploreScriptOutcome>
+    runExploreScript(input: ExploreScriptInput): Promise<ExploreScriptOutcome>
   }
   readonly vault: {
     listTemplates(limit?: number): readonly RuntimeWireTemplate[]

@@ -73,7 +73,8 @@ function scopedSeam(): { seam: V9Option7ExecutionSeam; wire: EngineHttpRequest[]
     hostRolePremises: [],
     principals: [],
     swarmRuntime: {
-      factLog: { size: 0 },
+      // Empty run log: every floor `kernel.prove` fails closed (`evidence_not_in_fact_log`), never a crash.
+      factLog: { size: 0, getExchange: () => undefined, orderedExchanges: () => [] },
       personas: GRANT,
       verifyFinding: async () => ({
         verified: false,
@@ -202,9 +203,9 @@ describe('coding swarm multi-origin persona scope', () => {
       },
     } as unknown as KovoScanRuntime
     const personas: SwarmFloorPersona[] = [
-      { id: 'carol', authenticated: true },
-      { id: 'dave', authenticated: true },
-      { id: 'anonymous', authenticated: false },
+      { id: 'carol', authenticated: true, tenant: null, role: null },
+      { id: 'dave', authenticated: true, tenant: null, role: null },
+      { id: 'anonymous', authenticated: false, tenant: null, role: null },
     ]
     const l = ledger()
     const r = await runSwarmDeterministicFloor({

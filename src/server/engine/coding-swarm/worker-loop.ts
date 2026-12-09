@@ -27,10 +27,13 @@ import {
   type TurnProgress,
 } from '../../core/budgets/turn-gate.ts'
 import {
+  appendProbeCoverage,
   observedSurfaceLines,
   publishObservedSurface,
   renderSharedPlaneFacts,
+  type ProbeCoverageRecord,
 } from './shared-plane-surface.ts'
+import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { renderSwarmBoardEvent, type SwarmBoard } from './swarm-board.ts'
 import { buildWorkerSystemPrompt } from './swarm-prompt-doctrine.ts'
 import { renderNewestWithinBytes } from './swarm-floor.ts'
@@ -38,8 +41,10 @@ import type { SwarmFloorLedger, SwarmFloorPersona } from './swarm-floor.ts'
 import {
   parseKovoRunArgv,
   proveGuardAnchorOf,
+  renderExploreDifferentialFacts,
   renderExploreRun,
   renderProveRun,
+  statusBucketOf,
 } from './kovo-run-render.ts'
 import type { KovoRunArgs } from './kovo-run-render.ts'
 import { toolCallTranscriptMetadata } from './transcript-tool-calls.ts'
@@ -136,7 +141,7 @@ export interface MinimalWorkerOptions {
   readonly toolOutputMaxBytes: number
   /** Live steering queue (coordinator `message_worker`): drained at each turn boundary into one appended user turn. */
   readonly steeringInbox?: string[]
-  /** Live raw activity tally (`source_reads` / `live_probes` / `prove_calls`) a pool reads while the worker runs. */
+  /** Live raw activity tally a pool reads while the worker runs (the pool's observed kernel records exchanges + proves). */
   readonly activity?: WorkerActivity
   /** Run USD budget + absolute deadline (epoch ms): when either is bound, each turn appends a host progress line. */
   readonly budgetUsd?: number
@@ -471,6 +476,7 @@ class MinimalCodingWorker {
       await this.append(msg, { toolName: call.function.name })
     },
     stopped: () => false,
+    counter: name => this.o.rt.telemetry.recordCounter(`coding_swarm.${name}`),
   }
 
   /** Spill-before-append: large outputs go to disk first; the inline result is a head+tail preview + path. */
@@ -511,7 +517,7 @@ class MinimalCodingWorker {
       try {
         const r = await sandbox.execBash({ command, env: { KOVO_SCRATCH: this.scratch.shownRoot } })
         this.progress?.noteExplore() // an executed command (source read / probe) counts toward [host progress]
-        this.activity.sourceReads += 1
+        this.activity.noteCommand()
         return { exitCode: r.exitCode, text: renderSandboxResult(r) }
       } catch (err) {
         return this.sandboxError(err)
@@ -521,7 +527,7 @@ class MinimalCodingWorker {
     const served = await this.scratch.readOnly(argv, rt.repo)
     if (served !== null) {
       this.progress?.noteExplore()
-      this.activity.sourceReads += 1
+      this.activity.noteCommand()
     }
     return (
       served ?? {
@@ -581,6 +587,14 @@ class MinimalCodingWorker {
           `kovo-run: unknown or evicted explore script '${args.from}' (available: ${known}); resubmit the script`,
         )
       }
+      // Fail fast before round 1 burns HTTP calls: `kovo.state` is explore-only (every call throws in a proving round).
+      if (source.includes('kovo.state.')) {
+        this.counter('kovo_run.from_state_unsupported')
+        return usageError(
+          `kovo-run --prove --from ${args.from}: the script calls kovo.state, which is explore-only (` +
+            'state_unavailable_in_prove); resubmit the proof script inline with those values as literals or re-read live',
+        )
+      }
     }
     if (source === undefined) {
       this.counter('tool.invalid_args')
@@ -593,9 +607,6 @@ class MinimalCodingWorker {
 
   private async kovoRunExplore(script: string | undefined): Promise<ToolOutput> {
     const { rt } = this.o
-    if (!rt.kernel.runExploreScript) {
-      return usageError('kovo-run: script exploration is unavailable on this host')
-    }
     if (script === undefined) {
       this.counter('tool.invalid_args')
       return usageError("kovo-run: provide an explore script (kovo-run <<'EOF' ... EOF, or stdin)")
@@ -610,14 +621,24 @@ class MinimalCodingWorker {
       this.counter('kovo_run.error')
       return { exitCode: 1, text: `kovo-run: host error: ${errorSummary(err)}` }
     }
-    // Live recon = brokered HTTP exchanges + same-origin XHR / fetch the round's rendered browser visits captured.
-    this.activity.liveProbes += out.exchanges.length + out.browserExchanges
-    this.recordRunExchanges(out.exchanges)
-    const text = renderExploreRun(id, out)
+    const coverage = this.recordRunExchanges(out.exchanges)
+    const diff = renderExploreDifferentialFacts(out.exchanges, rt.personas?.length ?? 0)
+    if (diff !== undefined) rt.telemetry.recordCounter('coding_swarm.explore.delta_surfaced')
+    const text =
+      diff === undefined ? renderExploreRun(id, out) : `${renderExploreRun(id, out)}\n${diff}`
     try {
       this.scratch.shareExploreArchive(out.exchanges)
     } catch (err) {
       this.counter('kovo_run.archive_share_error')
+      return { exitCode: 1, text: `${text}\nkovo-run: host error: ${errorSummary(err)}` }
+    }
+    try {
+      const { appended, dropped } = appendProbeCoverage(this.scratch.shared, coverage)
+      if (appended > 0) rt.telemetry.recordCounter('coding_swarm.probe_coverage.appended', appended)
+      if (dropped > 0)
+        rt.telemetry.recordCounter('coding_swarm.probe_coverage.dropped_at_ceiling', dropped)
+    } catch (err) {
+      this.counter('kovo_run.probe_coverage_error')
       return { exitCode: 1, text: `${text}\nkovo-run: host error: ${errorSummary(err)}` }
     }
     return { exitCode: out.exitCode, text }
@@ -640,14 +661,18 @@ class MinimalCodingWorker {
     }
   }
 
-  /** Tap host-recorded exchanges into the run ledger with the deterministic floor's op key (`GET /path`). */
-  private recordRunExchanges(exchanges: readonly ExploreScriptExchange[]): void {
+  /**
+   * Tap host-recorded exchanges into the run ledger with the deterministic floor's op key (`GET /path`); returns the
+   * round's `/kovo-shared/probe-coverage.jsonl` records (method, id-folded path template, persona name, status class).
+   */
+  private recordRunExchanges(exchanges: readonly ExploreScriptExchange[]): ProbeCoverageRecord[] {
     const { ledger, target } = this.o
     const targetOrigin = new URL(target).origin
+    const coverage: ProbeCoverageRecord[] = []
     for (const ex of exchanges) {
       ledger.sends += 1
-      if (ex.status < 200 || ex.status >= 300) continue
-      ledger.sends2xx += 1
+      const ok = ex.status >= 200 && ex.status < 300
+      if (ok) ledger.sends2xx += 1
       let url: URL
       try {
         url = new URL(ex.path, target)
@@ -656,8 +681,17 @@ class MinimalCodingWorker {
         continue
       }
       const where = url.origin === targetOrigin ? '' : url.origin
-      ledger.ok2xxOps.add(`${ex.method.toUpperCase()} ${where}${url.pathname}`)
+      const method = ex.method.toUpperCase()
+      if (ok) ledger.ok2xxOps.add(`${method} ${where}${url.pathname}`)
+      const pathTemplate = `${where}${normalizePathTemplate(url.pathname)}`
+      coverage.push({
+        method,
+        pathTemplate,
+        persona: ex.persona,
+        statusBucket: statusBucketOf(ex.status),
+      })
     }
+    return coverage
   }
 
   private async kovoRunProve(
@@ -666,9 +700,6 @@ class MinimalCodingWorker {
     args: KovoRunArgs,
   ): Promise<ToolOutput> {
     const { rt, board, ledger, workerId } = this.o
-    if (!rt.kernel.runProofScript) {
-      return usageError('kovo-run --prove: script proofs are unavailable on this host')
-    }
     const anchored = proveGuardAnchorOf(args)
     if (typeof anchored === 'string') {
       this.counter('tool.invalid_args')
@@ -686,7 +717,6 @@ class MinimalCodingWorker {
       }
     }
     this.progress?.noteProve(this.turns)
-    this.activity.proveCalls += 1
     let outcome: ProofScriptOutcome
     try {
       outcome = await rt.kernel.runProofScript({

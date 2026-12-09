@@ -63,19 +63,23 @@ export const COORDINATOR_TELEMETRY_DOCS =
   'Raw host telemetry: a [host progress] line with spend / budget, elapsed / deadline, slots busy, idle_slots, ' +
   'zero_worker_elapsed (only while no worker runs) and kernel prove calls per oracle; worker facts { workerId, ' +
   'area, status, turns, sourceReads, liveProbes, proveCalls, elapsedSec, readsSinceLiveProbe, ' +
-  'browserExchanges, live2xx, live3xx, live4xx }; wait_for_workers also wakes on a physical host heartbeat; ' +
+  'browserExchanges, live2xx, live3xx, live4xx (non-401), live401, live5xx, liveOther, httpExchanges (the ' +
+  'status buckets sum to it), probesSinceProve, unprovedDiffs (routes with a live 2xx/5xx flip or 2xx byte delta ' +
+  'and no prove attempt), lastReject { oracle, reasonCode, count } }; the footer repeats the live ones per active ' +
+  'worker (worker_live_facts); wait_for_workers also wakes on a physical host heartbeat; ' +
   'a worker that exits without final text ' +
   'reports summary empty_exit (...), i.e. unfinished work. Plan against these facts yourself.'
 
 /**
- * The host facts a worker prompt renders. The port (`KovoScanRuntime`) still types them optional for other
- * engines; {@link buildWorkerSystemPrompt} fails closed when any is absent (no silent prompt fallback).
+ * The host facts a worker prompt renders. The port (`KovoScanRuntime`) still types origins / personas optional for
+ * other engines; {@link buildWorkerSystemPrompt} fails closed when either is absent (no silent prompt fallback).
  */
 export interface WorkerPromptRuntime {
   readonly allowedOrigins?: KovoScanRuntime['allowedOrigins']
   readonly personas?: readonly SwarmFloorPersona[]
   readonly repo: KovoScanRuntime['repo']
-  readonly kernel: Pick<KovoScanRuntime['kernel'], 'listOracles' | 'runProofScript'>
+  readonly kernel: Pick<KovoScanRuntime['kernel'], 'listOracles'>
+  readonly telemetry: Pick<KovoScanRuntime['telemetry'], 'recordCounter'>
 }
 
 /** Thrown when a worker prompt runtime lacks a fact the worker prompt needs (fail closed, never a fallback). */
@@ -90,10 +94,27 @@ class WorkerPromptRuntimeError extends Error {
   }
 }
 
-/** `id`, its unauthenticated mark, and the origins it is scoped to (the broker refuses it elsewhere). */
+/**
+ * `id (tenant=T, role=R) [origins: ...]`: the persona's host-attested (tenant, role) topology (null parts omitted, an
+ * unauthenticated mark instead for the anonymous persona) and the origins it is scoped to (the broker refuses it
+ * elsewhere).
+ */
 export function personaPromptLabel(p: SwarmFloorPersona): string {
+  const attrs = [
+    p.authenticated ? '' : 'unauthenticated',
+    p.tenant !== null ? `tenant=${p.tenant}` : '',
+    p.role !== null ? `role=${p.role}` : '',
+  ].filter(Boolean)
   const scope = p.originAllowlist ? ` [origins: ${p.originAllowlist.join(' ') || 'none'}]` : ''
-  return `${p.id}${p.authenticated ? '' : ' (unauthenticated)'}${scope}`
+  return `${p.id}${attrs.length > 0 ? ` (${attrs.join(', ')})` : ''}${scope}`
+}
+
+/** Live-trace counter: configured personas a prompt render attributed a tenant and / or role to. */
+export const PERSONAS_ATTRIBUTED_COUNTER = 'coding_swarm.prompt.personas_attributed'
+
+/** Personas whose label carries a host-attested tenant or role. */
+function attributedPersonaCount(personas: readonly SwarmFloorPersona[]): number {
+  return personas.filter(p => p.tenant !== null || p.role !== null).length
 }
 
 /** Run-invariant worker head: byte-identical across every worker, run and target (one cross-run KV prefix). */
@@ -113,22 +134,17 @@ const WORKER_STATIC_HEAD: string = [
  */
 export function buildWorkerSystemPrompt(rt: WorkerPromptRuntime, target: string): string {
   const { allowedOrigins: origins, personas, kernel } = rt
-  if (
-    origins === undefined ||
-    personas === undefined ||
-    kernel.listOracles === undefined ||
-    kernel.runProofScript === undefined
-  ) {
+  if (origins === undefined || personas === undefined) {
     throw new WorkerPromptRuntimeError(
       [
         origins === undefined ? 'allowedOrigins' : '',
         personas === undefined ? 'personas' : '',
-        kernel.listOracles === undefined ? 'kernel.listOracles' : '',
-        kernel.runProofScript === undefined ? 'kernel.runProofScript' : '',
       ].filter(Boolean),
     )
   }
   const oracles = kernel.listOracles()
+  const attributed = attributedPersonaCount(personas)
+  if (attributed > 0) rt.telemetry.recordCounter(PERSONAS_ATTRIBUTED_COUNTER, attributed)
   return [
     WORKER_STATIC_HEAD,
     'Run facts:',

@@ -1,11 +1,9 @@
 /**
  * Wave #9 Lane W9-A unit & loopback vulnerable-vs-clean-twin (0 FP) suite:
  *   - S1–S10 boolean-diff placeholder shaping & normalizer upgrades
- *   - Top-level `reason` on `rejectDifferential`, `parityDefect` in `adjudicateScriptNonAuthzCustody`,
- *     and zero-exchange `scopePreflightRejections` drain on `RunScope`
- *   - Modes A/B/C custody hints & `nonAuthzScriptUsageHint` bounds
- *   - Loopback `VerifyRpcServer` -> `queryDifferentialCustodyFromFacts` ->
- *     `adjudicateScriptNonAuthzCustody` against vulnerable twin + 3 clean twins (0 FP)
+ *   - Top-level `reason` on `rejectDifferential`
+ *   - Modes A/B/C custody hints & `query_differential` family script hint bounds
+ *   - Loopback `VerifyRpcServer` -> `queryDifferentialCustodyFromFacts` against vulnerable twin + 3 clean twins (0 FP)
  */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
@@ -17,15 +15,8 @@ import { RequestBroker, type Grant } from '../src/server/boundary/transport/brok
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { TranscriptStore } from '../src/server/verify-claims.ts'
-import { adjudicateScriptNonAuthzCustody } from '../src/server/verify/adjudicator/script-nonauthz-custody.ts'
-import {
-  adjudicateScriptProofTranscript,
-  type ScriptProofTranscriptView,
-} from '../src/server/verify/adjudicator/script-proof-adjudication.ts'
-import {
-  nonAuthzScriptUsageHint,
-  verifyNonAuthzFinding,
-} from '../src/server/verify/compiler/non-authz-trace-verify.ts'
+import { nonAuthzFamilyScriptHint } from '../src/server/verify/compiler/non-authz-script-hints.ts'
+import { verifyNonAuthzFinding } from '../src/server/verify/compiler/non-authz-trace-verify.ts'
 import {
   queryDifferentialCustodyFromFacts,
   queryDifferentialCustodyHint,
@@ -264,10 +255,7 @@ async function runFilterLoopback(
     } catch (err) {
       custody = { confirmed: false, reason: err instanceof Error ? err.message : String(err) }
     }
-    const hostTx = rpc.buildHostSignedTranscript()
-    const origins = new Map((hostTx.entries ?? []).map(e => [e.exchangeId, app.origin]))
-    const adjudication = adjudicateScriptNonAuthzCustody(oracle, hostTx, runId, origins)
-    return { resp, out: resp.result ?? {}, sentCount, custody, adjudication }
+    return { resp, out: resp.result ?? {}, sentCount, custody }
   } finally {
     await rpc.close()
     await app.close()
@@ -576,7 +564,7 @@ describe('W9-A shaping & canonicalization (S1–S10)', () => {
   })
 })
 
-describe('W9-A diagnostic fidelity, zero-exchange drain & Modes A/B/C custody hints', () => {
+describe('W9-A diagnostic fidelity & Modes A/B/C custody hints', () => {
   const seedReject = (
     runId: string,
     defect: Parameters<typeof booleanParityDefectHint>[0],
@@ -613,56 +601,7 @@ describe('W9-A diagnostic fidelity, zero-exchange drain & Modes A/B/C custody hi
     }
   })
 
-  test('adjudicateScriptProofTranscript drains zero-exchange preflight so later ctx.http scripts stay clean', () => {
-    const runId = 'run-w9-zero-ex-drain'
-    try {
-      seedReject(runId, 'missing_boolean_base', 'boolean_base_value_parity', 'missing base')
-      const proof: ScriptProofTranscriptView = {
-        verdict: { confirmed: false, reason: 'missing base', rejectedBy: 'boolean_base_mismatch' },
-        receipt: null,
-        compositeReceipt: null,
-        hostTranscript: { entries: [] },
-        transcriptRecords: [],
-      }
-      assert.equal(
-        adjudicateScriptProofTranscript({ proof, runId, vulnClassHint: 'sqli_boolean' }),
-        null,
-      )
-      const log = new HostFactLog({ runId })
-      recordFilterEx(log, 'ex-raw-1')
-      const adj = adjudicateScriptNonAuthzCustody(
-        'sqli_boolean',
-        log.toHostSignedTranscript(),
-        runId,
-        new Map([['ex-raw-1', ORIGIN]]),
-      )
-      assert.equal(adj.confirmed, false)
-      assert.equal(adj.rejectedBy, 'host_boolean_pair_custody_missing')
-    } finally {
-      void disposeRunScope(runId)
-    }
-  })
-
-  test('adjudicateScriptNonAuthzCustody exposes parityDefect and routes sqli_error missing pair to sqli_error steer', () => {
-    const runId = 'run-w9-sqli-err-preflight'
-    try {
-      seedReject(
-        runId,
-        'missing_host_boolean_pair',
-        'host_boolean_pair_custody_missing',
-        'sqli_error cannot confirm from error-only concrete arms',
-      )
-      const adj = adjudicateScriptNonAuthzCustody('sqli_error', { entries: [] }, runId, new Map())
-      assert.equal(adj.confirmed, false)
-      assert.equal(adj.rejectedBy, 'boolean_base_mismatch')
-      assert.ok(adj.reason.includes('boolean_base_mismatch/missing_host_boolean_pair'), adj.reason)
-      assert.equal(adj.recoveryHint, nonAuthzScriptUsageHint('sqli_error'))
-    } finally {
-      void disposeRunScope(runId)
-    }
-  })
-
-  test('Modes A/B/C custody hints & nonAuthzScriptUsageHint teach Mode D ONLY 1-template {{bool}} within bounds', async () => {
+  test('Modes A/B/C custody hints & the query_differential family hint teach Mode D ONLY 1-template {{bool}} within bounds', async () => {
     const log = new HostFactLog({ runId: 'run-w9-hints' })
     recordFilterEx(log, 'ex-1')
     const sqliBool = await verifyNonAuthzFinding({
@@ -688,7 +627,7 @@ describe('W9-A diagnostic fidelity, zero-exchange drain & Modes A/B/C custody hi
       'ctx.prove.timingDiff',
       'ctx.prove.injection',
     ])
-    const fam = nonAuthzScriptUsageHint('sqli_boolean')!
+    const fam = nonAuthzFamilyScriptHint('query_differential', 'sqli_boolean')
     assert.ok(fam.length <= 320, `${fam.length} chars > 320`)
     assertTokens(fam, [
       BOOLEAN_DIFF_SCRIPT_EXAMPLE,
@@ -750,7 +689,6 @@ describe('W9-A loopback nested-JSON vulnerable vs 3 clean twins (0 FP)', () => {
         label,
       )
       assert.equal(vuln.custody.confirmed, true, `${label}: ${vuln.custody.reason}`)
-      assert.equal(vuln.adjudication.confirmed, true, `${label}: ${vuln.adjudication.reason}`)
 
       for (const mode of ['clean_allowlist', 'clean_echo', 'clean_error'] as const) {
         const clean = await runFilterLoopback(mode, args)
@@ -761,7 +699,6 @@ describe('W9-A loopback nested-JSON vulnerable vs 3 clean twins (0 FP)', () => {
           `${label}/${mode}`,
         )
         assert.equal(clean.custody.confirmed, false, `${label}/${mode} custody (0 FP)`)
-        assert.equal(clean.adjudication.confirmed, false, `${label}/${mode} adj (0 FP)`)
       }
     }
   })
@@ -779,12 +716,5 @@ describe('W9-A loopback nested-JSON vulnerable vs 3 clean twins (0 FP)', () => {
     assert.ok(String(clean.out.reason).includes('"sqli_boolean"'), String(clean.out.reason))
     assert.ok(String(clean.out.reason).includes('ctx.prove.timingDiff'), String(clean.out.reason))
     assert.equal(clean.custody.confirmed, false, '0 FP')
-    assert.equal(clean.adjudication.confirmed, false, '0 FP')
-    assert.equal(clean.adjudication.rejectedBy, 'boolean_base_mismatch')
-    assert.ok(
-      clean.adjudication.reason.includes('boolean_base_mismatch/missing_host_boolean_pair'),
-      clean.adjudication.reason,
-    )
-    assert.equal(clean.adjudication.recoveryHint, nonAuthzScriptUsageHint('sqli_error'))
   })
 })
