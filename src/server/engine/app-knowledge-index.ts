@@ -182,7 +182,7 @@ const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE', 'MUTATION'])
 
 /**
  * Procedure list of every canonical tRPC route form the extractors emit: `/api/trpc/<proc>` / `/trpc/<proc>` (live +
- * enriched static), `trpc:<proc>` (static route matrix), and `<mount>#trpc:<proc>` (Operation IR suffix).
+ * enriched static), bare `trpc:<proc>` logical rows, and `<mount>#trpc:<proc>` (Operation IR suffix).
  */
 function trpcProceduresOfRoute(pathTemplate: string): string | undefined {
   const t = pathTemplate.trim()

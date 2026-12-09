@@ -304,7 +304,11 @@ export function noteEndpointProbeWith(
   try {
     host.assertTenantRun(input.runId)
     const method = input.method.trim().toUpperCase()
-    const pathTemplate = normalizeEndpointTemplate(input.pathAndQuery.split('?')[0] || '/')
+    // Endpoint rows are replayed as live request routes (matrix sweep base routes): case-sensitive segments
+    // (mixed-case RPC procedure / resource names) must survive, matching `isUnrecorded404Probe`'s template key.
+    const pathTemplate = normalizeEndpointTemplate(input.pathAndQuery.split('?')[0] || '/', {
+      preserveCase: true,
+    })
     const existing = host.session.db
       .select({ id: tables.endpoints.id })
       .from(tables.endpoints)

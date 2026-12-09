@@ -36,7 +36,6 @@
     "src/server/engine/live-egress.ts": 1,
     "src/server/engine/live-transcript-writer.ts": 1,
     "src/server/engine/principal-topology.ts": 1,
-    "src/server/engine/static-route-js.ts": 1,
     "src/server/evidence-provenance.ts": 2,
     "src/server/kernel/receipts/script-replay.ts": 1,
     "src/server/kernel/support/stale-privilege-guard.ts": 2,

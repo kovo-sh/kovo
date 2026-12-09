@@ -1,14 +1,13 @@
 /**
  * Run-session static surface: ONE static white-box pass per run (deployed workspace scope -> scoped declared-spec route
- * IR -> sink hypotheses), structured counts-only telemetry, and the held repo static route projection every
- * route-enrichment consumer reads instead of re-walking the workspace.
+ * IR -> sink hypotheses), structured counts-only telemetry, and the held repo static projection (Server Action shapes)
+ * every consumer reads instead of re-walking the workspace.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test, { after, describe } from 'node:test'
-import { enrichMatrixSweepRoutes } from '../src/server/engine/static-obligation-sweep.ts'
 import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
 import { staticRouteProjectionFor } from '../src/server/engine/static-route-projection.ts'
 import { buildSessionStaticSurface } from '../src/server/orchestration/session-static-surface.ts'
@@ -111,7 +110,6 @@ describe('session static surface', () => {
       assert.equal(scope.quarantinedApps, 1)
       const built = events.find(e => e.kind === 'session.static_surface.built')!.detail
       assert.equal(built.routeIrRecords, 1)
-      assert.ok(Number(built.staticRoutes) >= 1, 'the repo static route projection is held')
       // Secret-free, counts-only telemetry: no repo paths or source text in any event detail.
       assert.ok(!JSON.stringify(events).includes('apps/'), 'no repo paths in telemetry')
       assert.equal(kinds.includes('session.advisory_stage.degraded'), false)
@@ -120,7 +118,7 @@ describe('session static surface', () => {
     }
   })
 
-  test('route enrichment reads the session-held projection (no re-walk) until the session releases it', () => {
+  test('consumers read the session-held projection (no re-walk) until the session releases it', () => {
     const root = fixture(MONOREPO)
     const { graph } = fakeGraph()
     const surface = buildSessionStaticSurface({
@@ -134,14 +132,9 @@ describe('session static surface', () => {
     })
     const held = staticRouteProjectionFor(root)
     assert.equal(staticRouteProjectionFor(root), held, 'one projection per held repo')
-    const enriched = enrichMatrixSweepRoutes({
-      baseRoutes: [],
-      primaryOrigin: ORIGIN,
-      repoDir: root,
-    })
     assert.ok(
-      enriched.some(r => r.method === 'GET' && r.pathTemplate.startsWith('/api/projects/')),
-      'held static routes reach the enrichment',
+      held.serverActionShapes.some(s => s.actionName === 'archiveProject'),
+      'held projection carries the repo Server Action shapes',
     )
     surface.release()
     surface.release()

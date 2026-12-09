@@ -50,7 +50,6 @@ import {
   type SeedTarget,
 } from './static-obligation-seed-plan.ts'
 import { staticRouteProjectionFor } from './static-route-projection.ts'
-import { resolveTrpcMountPrefix } from './trpc-mount-prefix.ts'
 
 export interface EnrichMatrixSweepRoutesInput {
   readonly baseRoutes: readonly GridRoute[]
@@ -156,9 +155,9 @@ export function extractRouteHintsFromObligationFile(
 }
 
 /**
- * Shared route enrichment: base routes + the session's HTTP route IR (never a synchronous
- * repo re-walk) + policy-lead route hints + static route projection
- * (HTTP routes, tRPC procedures on resolved live mounts, obligation hints, Server Action shapes) + GraphQL mount.
+ * Shared route enrichment: base routes (observed wire) + the session's declared-spec HTTP route IR (never a
+ * synchronous repo re-walk) + policy-lead route hints + obligation route hints + the held Server Action shapes +
+ * GraphQL mount.
  */
 export function enrichMatrixSweepRoutes(input: EnrichMatrixSweepRoutesInput): GridRoute[] {
   const primaryOrigin = input.primaryOrigin?.trim().toLowerCase()
@@ -195,13 +194,6 @@ export function enrichMatrixSweepRoutes(input: EnrichMatrixSweepRoutesInput): Gr
   }
   if (input.repoDir) {
     const projection = staticRouteProjectionFor(input.repoDir)
-    for (const r of projection.httpRoutes) add(r.method, r.path)
-    if (projection.trpcProcedures.length > 0) {
-      const { mounts } = resolveTrpcMountPrefix(out, input.repoDir, projection.audit)
-      for (const t of projection.trpcProcedures) {
-        for (const mount of mounts) add(t.method, `${mount}/${t.proc}`)
-      }
-    }
     for (const obl of input.obligations ?? []) {
       for (const h of extractRouteHintsFromObligationFile(input.repoDir, obl.file)) {
         add(h.method, h.path)
