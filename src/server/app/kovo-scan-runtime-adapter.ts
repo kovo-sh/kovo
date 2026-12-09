@@ -870,6 +870,9 @@ async function executeSingleHop(params: {
   } catch (err) {
     if (err instanceof EgressDeniedError && err.code === 'response_too_large') {
       if (usingDefaultEgress) {
+        // The request already reached the target and its status was never observed: only a replay-safe read is
+        // re-sent; a write fails closed (never sent twice, never given a fabricated status).
+        if (!isReplaySafeReadMethod(method)) throw err
         const validated = await resolveAndValidateHost(url.href, egressPolicy, method)
         const raw = await egressRawHttp1(validated.url, validated.addresses[0]!, {
           method,
