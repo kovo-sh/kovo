@@ -34,7 +34,10 @@ import { bindLiveSeamBrowser } from '../engine/live-seam-browser.ts'
 import { redactExactValues, type NamedSecret } from '../redact.ts'
 import { ANONYMOUS_PERSONA } from '../verify/coding-prove/persona-aliases.ts'
 import type { RuntimePersonaWire } from './kovo-scan-runtime-adapter.ts'
-import { RUNTIME_EXCHANGE_ID_HEADER, RUNTIME_TRUNCATED_HEADER } from './kovo-scan-runtime-broker-hop.ts'
+import {
+  RUNTIME_EXCHANGE_ID_HEADER,
+  RUNTIME_TRUNCATED_HEADER,
+} from './kovo-scan-runtime-broker-hop.ts'
 import { collectCredentialNeedles } from './kovo-scan-runtime-personas.ts'
 
 /** Operator choice for the runtime's rendered browser; `unavailable` is for hermetic hosts without Chromium only. */
@@ -76,7 +79,9 @@ export interface RuntimeBrowserDeps {
 
 /** Base `RequestBroker` transport: never dialed — every browser exchange rides the runtime send. */
 async function refuseDirectTransport(): Promise<never> {
-  throw new BrokerDenied('runtime browser broker: direct transport disabled (egress rides the runtime send)')
+  throw new BrokerDenied(
+    'runtime browser broker: direct transport disabled (egress rides the runtime send)',
+  )
 }
 
 /** Arena `IncomingHttpHeaders` view of a runtime response (`set-cookie` lines re-split) for the shared observers. */
@@ -155,7 +160,9 @@ export class RuntimeSendBroker extends RequestBroker {
       personaHandle: persona === ANONYMOUS_PERSONA ? null : persona,
       status: res.status,
       mediaType: observation.mediaType,
-      reqHeaders: Object.fromEntries(Object.entries(req.headers ?? {}).map(([k, v]) => [k, scrub(v)])),
+      reqHeaders: Object.fromEntries(
+        Object.entries(req.headers ?? {}).map(([k, v]) => [k, scrub(v)]),
+      ),
       respHeaders,
       setCookies: parseSetCookies(raw.headers),
       bodyPreview: body.slice(0, bodyPreviewLimit),
@@ -218,7 +225,8 @@ export function createRuntimeBrowserBinding(
         },
       }
       const port = bindLiveSeamBrowser(browser, grant, deps.allowedOrigins)
-      if (port === null) throw new Error('createRuntimeBrowserBinding: ScopedBrowser binding returned null')
+      if (port === null)
+        throw new Error('createRuntimeBrowserBinding: ScopedBrowser binding returned null')
       deps.bump('browser.bound')
       let closing: Promise<void> | null = null
       return {
@@ -233,6 +241,10 @@ export function createRuntimeBrowserBinding(
 }
 
 /** The assertable, secret-free projection of a binding. */
-export function runtimeBrowserBindingState(binding: RuntimeBrowserBinding): RuntimeBrowserBindingState {
-  return binding.kind === 'bound' ? { kind: 'bound' } : { kind: 'unavailable', reason: binding.reason }
+export function runtimeBrowserBindingState(
+  binding: RuntimeBrowserBinding,
+): RuntimeBrowserBindingState {
+  return binding.kind === 'bound'
+    ? { kind: 'bound' }
+    : { kind: 'unavailable', reason: binding.reason }
 }

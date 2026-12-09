@@ -93,7 +93,8 @@ export function createRuntimeSandboxBinding(
   seedSharedPlane: RuntimeSharedPlaneSeeder,
   workspaceSessions?: RuntimeWorkspaceSessions,
 ): RuntimeSandboxBinding {
-  if (session === undefined) return createRuntimeWorkspaceBinding(workspaceSessions, bump, seedSharedPlane)
+  if (session === undefined)
+    return createRuntimeWorkspaceBinding(workspaceSessions, bump, seedSharedPlane)
   const shellExec = session.shellExec?.bind(session)
   if (!shellExec) {
     throw new Error(
