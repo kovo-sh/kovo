@@ -16,6 +16,10 @@
  * workers never contend on single-row write transactions. `flush()` / `close()` drain the pending batch at once, and
  * the window timer stays referenced so a worker exiting with queued turns still commits them first
  * (`turnsUsed > 0 => durableTranscriptTurns > 0`).
+ *
+ * Commit-acked durability: `turnsWritten()` counts only rows SQLite acknowledged, and `durability()` / `flush()` report
+ * every row that will never commit (refused or failed batch, rows recorded after the writer degraded) so a health check
+ * can demand `committed === recorded` instead of trusting an earlier committed row.
  */
 import { writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -110,14 +114,28 @@ export interface V9DurableTranscriptWriterOptions {
   readonly now?: () => number
 }
 
+/** Commit acknowledgment state of one durable transcript (`committed + dropped + pending === recorded`). */
+export interface TranscriptDurability {
+  /** Turn rows owed to the transcript: every non-empty turn handed to `recordTurn` (including after degradation). */
+  readonly recorded: number
+  /** Rows SQLite acknowledged as committed. */
+  readonly committed: number
+  /** Rows that will never commit (encode failure, refused/failed batch, recorded after the writer degraded or closed). */
+  readonly dropped: number
+  /** First failure diagnostic (`null` while nothing failed). */
+  readonly error: string | null
+}
+
 export interface V9DurableTranscriptWriter {
   readonly sessionPath: string
   /** Queue one completed investigator turn (assistant message + one toolResult per executed action). */
   recordTurn(record: Option7TurnRecord): void
-  /** Resolves once queued writes settle. Permanent failures are reported through `onError`. */
-  flush(): Promise<void>
-  /** Number of turns committed so far. */
+  /** Resolves once queued writes settle with the commit acknowledgment state (never rejects; failures also go to `onError`). */
+  flush(): Promise<TranscriptDurability>
+  /** Number of turn rows SQLite acknowledged as committed so far. */
   turnsWritten(): number
+  /** Current commit acknowledgment state (pending rows are neither committed nor dropped yet). */
+  durability(): TranscriptDurability
   /** Flush and close the durable storage (idempotent; never rejects). */
   close(): Promise<void>
 }
@@ -167,9 +185,13 @@ export function createV9DurableTranscriptWriter(options: V9DurableTranscriptWrit
   let disabled = false
   let closed = false
   let written = 0
+  let recorded = 0
+  let dropped = 0
+  let firstError: string | null = null
   const fail = (message: string): void => {
     if (disabled) return
     disabled = true
+    firstError = message
     try {
       if (options.onError) options.onError(message)
       else console.warn(`[kovo] v9 transcript: ${message}`)
@@ -233,9 +255,11 @@ export function createV9DurableTranscriptWriter(options: V9DurableTranscriptWrit
     if (pending.length === 0) return
     const rows = pending
     pending = []
+    let stored = 0
     queue = queue.then(async () => {
       const handle = await opened
-      if (!handle || disabled) return
+      // A degraded writer never commits again: the queued rows are counted as dropped, never silently discarded.
+      if (!handle || disabled) return void (dropped += rows.length)
       const batches: StorageWrite[][] = []
       for (const row of rows) {
         const id = await handle.storage.mintId<EntryId>()
@@ -248,18 +272,30 @@ export function createV9DurableTranscriptWriter(options: V9DurableTranscriptWrit
       // pi-durable rolls back rejected SQLite transactions, so retry the same batch with the same entry IDs.
       const res = await retryTranscriptBusy(() => handle.storage.commit(batches, () => undefined, BACKGROUND_CONTEXT))
       written += res.stored
+      stored = res.stored
       if (res.stored < rows.length) throw new Error(`commit refused ${rows.length - res.stored} of ${rows.length} turns`)
     }).catch(err => {
+      dropped += rows.length - stored
       const span = `${rows[0]!.turnsExecuted}..${rows[rows.length - 1]!.turnsExecuted}`
       fail(`could not persist turns ${span}: ${errorMessage(err)}`)
     })
   }
 
+  /** Same emptiness rule as `buildMessages`: a turn with no prose and no actions owes no row. */
+  const owesRow = (r: Option7TurnRecord): boolean => Boolean(r.thinking?.trim() || r.text?.trim() || r.entries.length > 0)
   const recordTurn = (record: Option7TurnRecord): void => {
+    // A degraded or closed writer still counts the row it owes as dropped (never silently discarded).
+    if ((disabled || closed) && owesRow(record)) { recorded += 1; dropped += 1 }
     if (disabled || closed) return
     let model: Array<Record<string, unknown>> | null
-    try { model = buildMessages(record) } catch (err) { fail(`could not encode turn ${record.turnsExecuted}: ${errorMessage(err)}`); return }
+    try { model = buildMessages(record) } catch (err) {
+      recorded += 1
+      dropped += 1
+      fail(`could not encode turn ${record.turnsExecuted}: ${errorMessage(err)}`)
+      return
+    }
     if (!model) return
+    recorded += 1
     const data = { assetId: record.assetId, branchId: record.branchId, turn: record.turn, turnsExecuted: record.turnsExecuted }
     pending.push({ model, data, turnsExecuted: record.turnsExecuted })
     // Referenced timer: a process with queued turns stays alive until the window commits them.
@@ -267,9 +303,10 @@ export function createV9DurableTranscriptWriter(options: V9DurableTranscriptWrit
     else timer ??= setTimeout(drain, TRANSCRIPT_BATCH_FLUSH_MS)
   }
 
-  const flush = (): Promise<void> => {
+  const durability = (): TranscriptDurability => ({ recorded, committed: written, dropped, error: firstError })
+  const flush = (): Promise<TranscriptDurability> => {
     drain()
-    return queue.then(() => undefined, () => undefined)
+    return queue.then(durability, durability)
   }
   let closing: Promise<void> | null = null
   return {
@@ -277,6 +314,7 @@ export function createV9DurableTranscriptWriter(options: V9DurableTranscriptWrit
     recordTurn,
     flush,
     turnsWritten: () => written,
+    durability,
     close: () => {
       closed = true
       closing ??= flush().then(async () => {

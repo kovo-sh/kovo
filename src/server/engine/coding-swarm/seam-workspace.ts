@@ -98,20 +98,24 @@ async function execOnLease(
 
 export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
   const { pool, runSignal, bump } = deps
+  // `AbortSignal.any` is born aborted when the run signal already is, so a pre-aborted run never opens a lease or
+  // scratch dir; no listener is attached, so nothing leaks past `dispose()`.
   const controller = new AbortController()
-  const onRunAbort = (): void => controller.abort(new Error('Run aborted.'))
-  runSignal?.addEventListener('abort', onRunAbort, { once: true })
+  const closed = runSignal ? AbortSignal.any([runSignal, controller.signal]) : controller.signal
   const open = new Set<SwarmWorkspace>()
-  const assertOpen = (): void => {
-    if (controller.signal.aborted) throw new Error('coding-swarm seam sandbox is closed.')
+  const assertOpen = (signal: AbortSignal = closed): void => {
+    if (!signal.aborted) return
+    const reason: unknown = signal.reason
+    const detail = reason instanceof Error ? reason.message : String(reason)
+    throw new Error(`coding-swarm seam sandbox is closed or aborted: ${detail}`)
   }
 
   const port: RuntimeSandboxPort = {
     async execBash(req) {
       assertOpen()
       bump('sandbox.shell_exec.calls')
-      const lease = await pool.acquire(controller.signal)
-      const out = await execOnLease(lease, req, controller.signal, bump)
+      const lease = await pool.acquire(closed)
+      const out = await execOnLease(lease, req, closed, bump)
       await lease.release(out.broken)
       if (out.res) return out.res
       throw out.err
@@ -119,14 +123,14 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
   }
 
   const openWorkspace = async (workerId: string, signal: AbortSignal): Promise<SwarmWorkspace> => {
-    assertOpen()
+    const laneSignal = AbortSignal.any([signal, closed])
+    assertOpen(laneSignal)
     const scratch = prepareStickyScratchDir(runtimeConfigEnv())
     const surfaceDir = deps.surfaceDir() ?? undefined
     const mounts: SandboxReplMounts = {
       scratchDir: scratch.scratchDir,
       ...(surfaceDir ? { surfaceDir } : {}),
     }
-    const laneSignal = AbortSignal.any([signal, controller.signal])
     let lease: Promise<SeamSandboxLease> | null = null
     let released: Promise<void> | null = null
     const dropLease = async (broken: boolean): Promise<void> => {
@@ -141,7 +145,7 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
       sandbox: {
         async execBash(req) {
           if (released) throw new Error(`coding-swarm workspace ${workerId} is released.`)
-          assertOpen()
+          assertOpen(laneSignal)
           bump('sandbox.shell_exec.calls')
           bump('workspace.shell_exec.calls')
           if (!lease) {
@@ -186,7 +190,6 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
     port,
     openWorkspace,
     async dispose() {
-      runSignal?.removeEventListener('abort', onRunAbort)
       controller.abort(new Error('coding-swarm seam sandbox closed.'))
       await Promise.allSettled([...open].map(w => w.release()))
     },

@@ -49,6 +49,7 @@ test('real transcript writes round-trip through the worker reader and the recall
     })
     await writer.close()
     assert.equal(writer.turnsWritten(), 2)
+    assert.deepEqual(writer.durability(), { recorded: 2, committed: 2, dropped: 0, error: null })
 
     const checkReaders = async (expectedUnreadableRows: number) => {
       // The real CLI's collect command calls collectTranscriptTelemetry and serializes its result.
