@@ -1,5 +1,5 @@
 /**
- * SL4 fix stream 4 Rung-1 guard (`< 5s`, 127.0.0.1 Synth-LLM loopback + real child processes):
+ * Cassette replay strict-parity + profile-failure-meta Rung-1 guard (`< 5s`, 127.0.0.1 Synth-LLM loopback + real child processes):
  *   1. ONE shared divergence check (`replayDivergenceDetail`): warm-farm replay fails closed `replay_llm_diverged`
  *      and the arena cell `cassette_replay_diverged` on any non-zero unmatched / outOfOrder / droppedCalls / remaining;
  *   2. a tool-less request with no recorded `<key>#text` turn counts as `unmatched` (never a silent `{}`);
