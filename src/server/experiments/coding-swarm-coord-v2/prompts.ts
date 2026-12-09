@@ -132,6 +132,7 @@ export const COORDINATOR_ORACLE_CATALOG: string = describeOracles()
       modes.length > 0 ? `: modes ${modes.join('|')}` : '',
       mints.length > 0 ? `; mints ${mints.join('+')}` : '',
       r.defaultMode !== undefined ? `; default mode ${r.defaultMode}` : '',
+      r.note !== undefined ? `. ${r.note}` : '',
     ].join('')
   })
   .join('\n')

@@ -22,6 +22,7 @@ import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { findMarkerField, norm } from '../inline/live-tenancy-baseline-helpers.ts'
 import {
   resolveLiveDynamicRolePremise,
+  type DynamicPremiseUnresolvedReason,
   type LiveDynamicDenialWitness,
 } from '../inline/live-dynamic-role-premises.ts'
 import { toRbacExchange } from './prove-exchange-views.ts'
@@ -97,18 +98,32 @@ export interface ProveRbacSettlementResult {
 const MISSING_ROLE_PREMISE_CODE = 'missing_role_restriction_premise'
 
 /**
- * `missing_role_restriction_premise` diagnostic with the host-recorded denial witness count for the probe's origin +
- * tenant. `denialWitnessCount=0` means no persona pair was ever seen split (one 2xx, one denied) on this tenant's
- * endpoints, e.g. personas holding equal privilege: no role premise can be derived from live traffic, so retrying the
- * same probe cannot confirm.
+ * `missing_role_restriction_premise` diagnostic: the host-recorded denial witness count for the probe's origin +
+ * tenant, the first structural check the live premise resolver failed (`unresolved=`), and the witness shape the host
+ * derives a premise from. `kovo-run --prove` takes no script-declared premise, so the shape is the only route.
  */
-function missingPremiseHint(reason: string, denialWitnessCount: number): string {
-  const head = `${reason} denialWitnessCount=${denialWitnessCount}.`
-  return denialWitnessCount > 0
-    ? head
-    : `${head} No host-recorded same-tenant denial witness exists (no persona was ever denied where another ` +
-        'succeeded), so the personas show no live privilege split; pass a declared rolePremise or pursue a ' +
-        'different oracle instead of retrying this probe.'
+function missingPremiseHint(
+  reason: string,
+  denialWitnessCount: number,
+  unresolved: DynamicPremiseUnresolvedReason | null,
+): string {
+  const facts = `denialWitnessCount=${denialWitnessCount}${unresolved ? ` unresolved=${unresolved}` : ''}`
+  const shape =
+    ' A live role premise is host-derived, never script-declared: record (1) an outranking same-tenant persona GET ' +
+    'of a sibling resource under the probe path prefix returning 2xx, (2) the probe persona on that same sibling GET ' +
+    "returning 403, and (3) a later probe-persona 2xx GET naming its own user id (the member's active session), then " +
+    'run the mutating probe.'
+  const readProbe =
+    unresolved === 'probe_is_read_operation'
+      ? ' The probe is a read: live witnesses never license a read probe; that needs a white-box guard premise ' +
+        '(a source-declared role guard on the route), so probe a mutating operation or pursue a different oracle.'
+      : ''
+  const noWitness =
+    denialWitnessCount > 0
+      ? ''
+      : ' No host-recorded same-tenant denial witness exists (no persona was ever denied where another succeeded), ' +
+        'so retrying the same probe cannot confirm.'
+  return `${reason} ${facts}.${readProbe || shape}${noWitness}`
 }
 
 export async function settleProveIntraTenantRbac(
@@ -164,6 +179,7 @@ export async function settleProveIntraTenantRbac(
   const extraTranscript: IntraTenantRbacExchange[] = []
   // Host-recorded same-tenant denial witnesses consulted for the premise (surfaced on a missing-premise rejection).
   let denialWitnessCount = 0
+  let unresolved: DynamicPremiseUnresolvedReason | null = null
 
   if (!premise && deps.getRoleDenialWitnesses && tenant) {
     const witnesses = deps.getRoleDenialWitnesses({ origin: probe.origin, tenant })
@@ -190,7 +206,8 @@ export async function settleProveIntraTenantRbac(
       probeRank: 0,
       tenant,
     })
-    if (resolved) {
+    unresolved = resolved.unresolved
+    if (resolved.premise) {
       premise = resolved.premise
       // Witnesses are host-recorded BEFORE this round: seqs 0..k-1, the round's own exchanges shift past them.
       for (const [i, inj] of resolved.injectedExchanges.entries()) {
@@ -246,7 +263,7 @@ export async function settleProveIntraTenantRbac(
       reasonCode: code,
       hint:
         code === MISSING_ROLE_PREMISE_CODE
-          ? missingPremiseHint(verdict.reason, denialWitnessCount)
+          ? missingPremiseHint(verdict.reason, denialWitnessCount, unresolved)
           : verdict.reason,
     }
   }

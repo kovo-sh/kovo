@@ -38,6 +38,47 @@ export interface DynamicPremiseResolution {
   readonly injectedExchanges: readonly RecordedRequestExchange[]
 }
 
+/**
+ * First structural check a live dynamic premise failed, ordered by how far the best witness got (raw host fact for
+ * rejection hints; never a verdict input). Witness-level codes come from the witness that progressed furthest;
+ * shape-level codes (`sibling_*` / `page_*`) name the first sibling check that failed across eligible witnesses.
+ */
+export type DynamicPremiseUnresolvedReason =
+  | 'probe_is_read_operation'
+  | 'missing_probe_tenant'
+  | 'missing_probe_actor'
+  | 'no_denial_witnesses'
+  | 'no_witness_for_probe_origin_tenant'
+  | 'no_witness_for_probe_persona'
+  | 'owner_does_not_outrank_probe'
+  | 'missing_member_active_exchange'
+  | 'missing_actor_subject'
+  | 'page_route_not_probe_route'
+  | 'page_owner_response_not_page'
+  | 'sibling_not_get'
+  | 'member_sibling_not_403_or_2xx'
+  | 'sibling_not_read_operation'
+  | 'sibling_same_operation_as_probe'
+  | 'sibling_path_not_prefix'
+  | 'sibling_entity_id_ineligible'
+  | 'sibling_response_lists_items'
+  | 'sibling_collection_missing_probe_id'
+
+/** `{ premise, unresolved }`: a resolved premise (+ witness exchanges to inject), or the first failed check. */
+export type DynamicPremiseOutcome =
+  | (DynamicPremiseResolution & { readonly unresolved: null })
+  | {
+      readonly premise: null
+      readonly injectedExchanges: readonly []
+      readonly unresolved: DynamicPremiseUnresolvedReason
+    }
+
+const unresolvedOutcome = (unresolved: DynamicPremiseUnresolvedReason): DynamicPremiseOutcome => ({
+  premise: null,
+  injectedExchanges: [],
+  unresolved,
+})
+
 export interface ResolveDynamicPremiseInput {
   readonly probe: IntraTenantRbacExchange
   readonly probeReq: DecodedRequest
@@ -223,12 +264,18 @@ export function mergeDynamicWitnessExchanges(
   return prefix.length > 0 ? [...prefix, ...existing] : [...existing]
 }
 
-/** Resolve a host-attested Tier-1 (`server_page_gate`) or Tier-2 (`dynamic_sibling_denial`) premise, or `null`. */
+/**
+ * Resolve a host-attested Tier-1 (`server_page_gate`) or Tier-2 (`dynamic_sibling_denial`) premise, else name the
+ * first structural check that failed (`unresolved`).
+ */
 export function resolveLiveDynamicRolePremise(
   input: ResolveDynamicPremiseInput,
-): DynamicPremiseResolution | null {
+): DynamicPremiseOutcome {
   const { probe, probeReq, allExchanges, witnesses, roleOf, probeRank, tenant } = input
-  if (probeReq.isReadOperation || !witnesses?.length || !tenant || !probe.actorPersona) return null
+  if (probeReq.isReadOperation) return unresolvedOutcome('probe_is_read_operation')
+  if (!tenant) return unresolvedOutcome('missing_probe_tenant')
+  if (!probe.actorPersona) return unresolvedOutcome('missing_probe_actor')
+  if (!witnesses?.length) return unresolvedOutcome('no_denial_witnesses')
   const probeOrigin = normOrigin(probe.origin),
     probeActor = norm(probe.actorPersona)
   const probeEffectRank: 1 | 2 = probe.method.toUpperCase() === 'DELETE' ? 2 : 1
@@ -238,26 +285,39 @@ export function resolveLiveDynamicRolePremise(
       : probe.path
   const probeSegs = pathSegs(probePq),
     probeToks = collectProbeTokens(probe)
+  // Witness-level checks run in `depth` order; the deepest failure any witness reached is the reported code.
+  const furthest: { depth: number; reason: DynamicPremiseUnresolvedReason } = {
+    depth: -1,
+    reason: 'no_witness_for_probe_origin_tenant',
+  }
+  const failAt = (depth: number, reason: DynamicPremiseUnresolvedReason): [] => {
+    if (depth > furthest.depth) Object.assign(furthest, { depth, reason })
+    return []
+  }
   const eligible = witnesses.flatMap(w => {
-    if (
-      normOrigin(w.origin) !== probeOrigin ||
-      norm(w.tenant) !== tenant ||
-      norm(w.memberExchange.persona) !== probeActor
-    )
-      return []
+    if (normOrigin(w.origin) !== probeOrigin || norm(w.tenant) !== tenant)
+      return failAt(0, 'no_witness_for_probe_origin_tenant')
+    if (norm(w.memberExchange.persona) !== probeActor)
+      return failAt(1, 'no_witness_for_probe_persona')
     const ownerInfo = roleOf(w.ownerExchange.persona),
       alive = w.memberAliveExchange
-    const actorSubject = alive ? extractActorSubjectFromAlive(alive) : null
-    if (
-      !ownerInfo?.role ||
-      ownerInfo.roleRank <= probeRank ||
-      ownerInfo.tenant !== tenant ||
-      !alive ||
-      !actorSubject
-    )
-      return []
+    if (!ownerInfo?.role || ownerInfo.roleRank <= probeRank || ownerInfo.tenant !== tenant)
+      return failAt(2, 'owner_does_not_outrank_probe')
+    if (!alive) return failAt(3, 'missing_member_active_exchange')
+    const actorSubject = extractActorSubjectFromAlive(alive)
+    if (!actorSubject) return failAt(4, 'missing_actor_subject')
     return [{ w, ownerRole: ownerInfo.role, alive, actorSubject }]
   })
+  if (eligible.length === 0) return unresolvedOutcome(furthest.reason)
+  // First sibling-shape check that failed across eligible witnesses (diagnostic only).
+  // Hand-off misses (a page witness off the probe route, a listing sibling the same-entity tier skips) yield to the
+  // next tier's more specific miss.
+  const shape: { first: DynamicPremiseUnresolvedReason | null } = { first: null }
+  const handOff = (r: DynamicPremiseUnresolvedReason | null): boolean =>
+    r === null || r.startsWith('page_') || r === 'sibling_response_lists_items'
+  const miss = (reason: DynamicPremiseUnresolvedReason): void => {
+    if (handOff(shape.first) && !(shape.first !== null && handOff(reason))) shape.first = reason
+  }
   const isPageResponse = (ex: RecordedRequestExchange): boolean => {
     const ct = (
       Object.entries(ex.responseHeaders ?? {}).find(
@@ -270,13 +330,15 @@ export function resolveLiveDynamicRolePremise(
     ex.status === 403 || (ex.status >= 200 && ex.status < 300)
   // 1) Tier 1: server_page_gate (Next.js Server Actions or HTML/RSC page gate on exact same route)
   for (const { w, ownerRole, alive, actorSubject } of eligible) {
-    if (
-      w.kind !== 'page_denial' ||
-      w.method.toUpperCase() !== 'GET' ||
-      !samePathAndQueryStr(w.pathAndQuery, probePq)
-    )
+    if (w.kind !== 'page_denial') continue
+    if (w.method.toUpperCase() !== 'GET' || !samePathAndQueryStr(w.pathAndQuery, probePq)) {
+      miss('page_route_not_probe_route')
       continue
-    if (probeReq.transport !== 'next-action' && !isPageResponse(w.ownerExchange)) continue
+    }
+    if (probeReq.transport !== 'next-action' && !isPageResponse(w.ownerExchange)) {
+      miss('page_owner_response_not_page')
+      continue
+    }
     const sharedLayout =
       probeReq.transport === 'next-action' &&
       allExchanges.some(
@@ -299,6 +361,7 @@ export function resolveLiveDynamicRolePremise(
         !probeSegs.includes(t),
     )
     return {
+      unresolved: null,
       premise: {
         kind: 'server_page_gate',
         hostVerified: true,
@@ -317,31 +380,53 @@ export function resolveLiveDynamicRolePremise(
   }
   if (probeReq.transport === 'rest') {
     for (const { w, ownerRole, alive, actorSubject } of eligible) {
-      if (w.method.toUpperCase() !== 'GET' || !strictAuthz(w.memberExchange)) continue
+      if (w.method.toUpperCase() !== 'GET') {
+        miss('sibling_not_get')
+        continue
+      }
+      if (!strictAuthz(w.memberExchange)) {
+        miss('member_sibling_not_403_or_2xx')
+        continue
+      }
       const sib = decodeRec(w.ownerExchange),
         sc = pathSegs(w.pathAndQuery),
         eid = sc[sc.length - 1] ?? ''
-      if (
-        sib.transport !== 'rest' ||
-        !sib.isReadOperation ||
-        sib.operationKey === probeReq.operationKey
-      )
+      if (sib.transport !== 'rest' || !sib.isReadOperation) {
+        miss('sibling_not_read_operation')
         continue
+      }
+      if (sib.operationKey === probeReq.operationKey) {
+        miss('sibling_same_operation_as_probe')
+        continue
+      }
       if (
         sc.length < 2 ||
         sc.length > probeSegs.length ||
-        !sc.every((s, i) => s === probeSegs[i]) ||
+        !sc.every((s, i) => s === probeSegs[i])
+      ) {
+        miss('sibling_path_not_prefix')
+        continue
+      }
+      if (
         eid.length < 2 ||
         eid.length > 128 ||
         !isConcreteIdValue(eid) ||
-        collectItemIds(w.ownerExchange.responseJson ?? parseJsonBody(w.ownerExchange.responseBody))
-          .size > 0 ||
         eid === tenant ||
         eid === actorSubject ||
         eid === probeActor
-      )
+      ) {
+        miss('sibling_entity_id_ineligible')
         continue
+      }
+      if (
+        collectItemIds(w.ownerExchange.responseJson ?? parseJsonBody(w.ownerExchange.responseBody))
+          .size > 0
+      ) {
+        miss('sibling_response_lists_items')
+        continue
+      }
       return {
+        unresolved: null,
         premise: {
           kind: 'dynamic_sibling_denial',
           hostVerified: true,
@@ -361,18 +446,26 @@ export function resolveLiveDynamicRolePremise(
     }
   }
   for (const { w, ownerRole, alive, actorSubject } of eligible) {
-    if (!strictAuthz(w.memberExchange)) continue
-    const sib = decodeRec(w.ownerExchange)
-    if (
-      !sib.isReadOperation ||
-      sib.transport !== probeReq.transport ||
-      sib.operationKey === probeReq.operationKey
-    )
+    if (!strictAuthz(w.memberExchange)) {
+      miss('member_sibling_not_403_or_2xx')
       continue
+    }
+    const sib = decodeRec(w.ownerExchange)
+    if (!sib.isReadOperation || sib.transport !== probeReq.transport) {
+      miss('sibling_not_read_operation')
+      continue
+    }
+    if (sib.operationKey === probeReq.operationKey) {
+      miss('sibling_same_operation_as_probe')
+      continue
+    }
     const itemIds = collectItemIds(
       w.ownerExchange.responseJson ?? parseJsonBody(w.ownerExchange.responseBody),
     )
-    if (itemIds.size === 0) continue
+    if (itemIds.size === 0) {
+      miss('sibling_collection_missing_probe_id')
+      continue
+    }
     let matchedId: string | undefined,
       routeModuleId = w.routeModuleId
     if (sib.transport === 'rest') {
@@ -381,22 +474,28 @@ export function resolveLiveDynamicRolePremise(
       if (
         sc.length === 0 ||
         probeSegs.length !== sc.length + 1 ||
-        !sc.every((s, i) => s === probeSegs[i]) ||
-        !itemIds.has(cand) ||
-        cand === actorSubject ||
-        cand === tenant ||
-        cand === probeActor
-      )
+        !sc.every((s, i) => s === probeSegs[i])
+      ) {
+        miss('sibling_path_not_prefix')
         continue
+      }
+      if (!itemIds.has(cand) || cand === actorSubject || cand === tenant || cand === probeActor) {
+        miss('sibling_collection_missing_probe_id')
+        continue
+      }
       matchedId = cand
       if (!routeModuleId && sc.length === 1 && sc[0]!.length >= 4) routeModuleId = sc[0]!
     } else {
       matchedId = [...itemIds].find(
         id => id !== actorSubject && id !== tenant && id !== probeActor && probeToks.has(id),
       )
-      if (!matchedId) continue
+      if (!matchedId) {
+        miss('sibling_collection_missing_probe_id')
+        continue
+      }
     }
     return {
+      unresolved: null,
       premise: {
         kind: 'dynamic_sibling_denial',
         hostVerified: true,
@@ -416,5 +515,5 @@ export function resolveLiveDynamicRolePremise(
       injectedExchanges: [w.ownerExchange, w.memberExchange, alive],
     }
   }
-  return null
+  return unresolvedOutcome(shape.first ?? 'sibling_collection_missing_probe_id')
 }

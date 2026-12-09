@@ -609,7 +609,7 @@ function evaluateLiveIntraTenantRbac(
         return i && { ...i, roleRank: outranks({ persona: p ?? null, role: i.role }, probeHolder) ? 1 : 0 } },
       probeRank: 0, tenant,
     })
-    if (dyn) {
+    if (dyn.premise) {
       const merged = mergeDynamicWitnessExchanges(input.recordedExchanges, dyn.injectedExchanges)
       allExchanges = merged.map((ex, idx) => toKernelExchange(ex, idx + 1, dir, input.onRscFlightTruncated))
       probe = allExchanges.find(ex => ex.exchangeId === initialProbe.exchangeId) ?? probe

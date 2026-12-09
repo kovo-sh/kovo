@@ -40,6 +40,21 @@ export function isValidBaselineId(token: unknown): token is string {
   return /\d/.test(trimmed) || (trimmed.length >= 12 && distinctChars >= 6)
 }
 
+export type BaselineIdIneligibility =
+  | 'non_string_id_ineligible' | 'numeric_id_ineligible' | 'id_shape_ineligible' | 'generic_id_ineligible'
+  | 'low_entropy_id_ineligible'
+
+/** Diagnostic twin of {@link isValidBaselineId}: `null` iff it accepts `token`, else which rule refused it (facts only). */
+export function baselineIdIneligibility(token: unknown): BaselineIdIneligibility | null {
+  if (isValidBaselineId(token)) return null
+  if (typeof token === 'number') return 'numeric_id_ineligible'
+  if (typeof token !== 'string') return 'non_string_id_ineligible'
+  if (/^\d+$/.test(token.trim())) return 'numeric_id_ineligible'
+  if (token.trim() !== token || !BASELINE_ID_RE.test(token)) return 'id_shape_ineligible'
+  if (PUBLIC_TENANTS.has(token.toLowerCase()) || GENERIC_BASELINE_RE.test(token)) return 'generic_id_ineligible'
+  return 'low_entropy_id_ineligible'
+}
+
 /**
  * OOM ceiling on IDs / JSON nodes one baseline walk retains (far above any real listing page). It replaces the former
  * 16-ID truncation: a baseline anchor at row 17+ of a listing is just as valid as row 1, so membership checks

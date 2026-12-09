@@ -30,6 +30,8 @@ export interface ProveOracleRoute {
   readonly readOnly: boolean
   /** Kernel single-hop vulnClass used when the oracle name itself has no kernel spec. */
   readonly kernelVulnClass: string
+  /** One sentence on how the settlement establishes its premise, rendered beside the route in oracle catalogs. */
+  readonly note?: string
 }
 
 const ORACLE_ROUTES: readonly ProveOracleRoute[] = Object.freeze([
@@ -55,6 +57,10 @@ const ORACLE_ROUTES: readonly ProveOracleRoute[] = Object.freeze([
     aliases: ['intra_tenant_rbac_bfla', 'bfla', 'role_escalation'],
     readOnly: false,
     kernelVulnClass: 'bfla',
+    note:
+      'The role premise is host-derived, never script-declared: an outranking same-tenant persona 2xx plus the ' +
+      'probe persona 403 on a sibling GET under the probe path and a probe-persona active-session GET (read ' +
+      'probes need a white-box guard premise).',
   },
   {
     canonical: 'query_differential',
