@@ -50,6 +50,7 @@ import {
   type ToolCallBatch,
 } from './tool-surface.ts'
 import { errorSummary, WorkerScratch, type SwarmWorkspace } from './run-artifacts.ts'
+import { spillOversizedOutput } from './spill-output.ts'
 import { runKovoBoardCommand, WorkerActivity } from './worker-activity.ts'
 import { isContextLengthRejection } from './swarm-llm-types.ts'
 import type {
@@ -473,23 +474,17 @@ class MinimalCodingWorker {
     const buf = Buffer.from(out.text, 'utf8')
     const inlineMax = this.o.toolOutputMaxBytes
     if (buf.byteLength <= inlineMax) return `${header}\n${out.text}`
-    const path = join(this.outputsDir, `turn-${this.outputSeq}.txt`)
-    await writeFile(path, buf)
-    this.scratch.shareWithWorker(this.outputsDir, path)
-    this.spills += 1
-    this.counter('spill')
-    // Head + tail preview together stay within the registered in-context bound.
-    const headBytes = Math.floor(inlineMax / 2)
-    const tailBytes = inlineMax - headBytes
-    const head = buf.subarray(0, headBytes).toString('utf8')
-    const tail = buf.subarray(buf.byteLength - tailBytes).toString('utf8')
-    const omitted = buf.byteLength - headBytes - tailBytes
-    return [
-      `${header} (output ${buf.byteLength} bytes spilled to ${this.scratch.shown(path)})`,
-      head,
-      `… [${omitted} bytes omitted — full output: ${this.scratch.shown(path)}; read ranges with sed -n] …`,
-      tail,
-    ].join('\n')
+    // `call-<seq>`: disjoint from the container's own `turn-<seq>` spills in the same shared `outputs/` dir.
+    const spill = await spillOversizedOutput({
+      buf,
+      inlineMax,
+      path: join(this.outputsDir, `call-${this.outputSeq}.txt`),
+      shareDirs: [this.outputsDir],
+      scratch: this.scratch,
+    })
+    if (spill.kind === 'written') this.spills += 1
+    this.counter(spill.kind === 'written' ? 'spill' : 'spill_failed')
+    return `${header} (${spill.lead})\n${spill.preview}`
   }
 
   /** Non-builtin command (`dispatchCodingSwarmToolCall` already routed the `kovo-*` builtins host-side). */

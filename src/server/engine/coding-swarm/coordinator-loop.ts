@@ -39,6 +39,7 @@ import { COORDINATOR_SWARM_TOOLS } from './coordinator-tool-surface.ts'
 import { coordinatorWindowSec, renderNarrationOnlyNotice } from './coordinator-host-notice.ts'
 import { errorSummary, type WorkerScratch } from './run-artifacts.ts'
 import { assertNever } from './seam-contracts.ts'
+import { spillOversizedOutput } from './spill-output.ts'
 import { renderSwarmBoardEvent, type SwarmBoard } from './swarm-board.ts'
 import {
   CODING_SWARM_TOOLS,
@@ -499,19 +500,15 @@ class CoordinatorSession {
     const inlineMax = o.toolOutputMaxBytes
     if (buf.byteLength <= inlineMax) return text
     this.outputSeq += 1
-    const path = join(o.scratch.root, `${o.conversationId}-out-${this.outputSeq}.txt`)
-    await writeFile(path, buf)
-    o.scratch.shareWithWorker(path)
-    o.counter('coordinator.spill')
-    const headBytes = Math.floor(inlineMax / 2)
-    const tailBytes = inlineMax - headBytes
-    const shown = o.scratch.shown(path)
-    return [
-      `(output ${buf.byteLength} bytes spilled to ${shown})`,
-      buf.subarray(0, headBytes).toString('utf8'),
-      `… [${buf.byteLength - inlineMax} bytes omitted — full output: ${shown}; read ranges with sed -n] …`,
-      buf.subarray(buf.byteLength - tailBytes).toString('utf8'),
-    ].join('\n')
+    const spill = await spillOversizedOutput({
+      buf,
+      inlineMax,
+      path: join(o.scratch.root, `${o.conversationId}-out-${this.outputSeq}.txt`),
+      shareDirs: [],
+      scratch: o.scratch,
+    })
+    o.counter(spill.kind === 'written' ? 'coordinator.spill' : 'coordinator.spill_failed')
+    return `(${spill.lead})\n${spill.preview}`
   }
 
   private async append(
