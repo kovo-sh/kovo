@@ -460,9 +460,15 @@ describe('run-babysitter pure helpers', () => {
     assert.equal(job.mode, 'research')
     assert.deepEqual(job.placement.candidates, ['local'])
     assert.equal(job.remote, null)
-    // Teeth: the same research job under `--pool auto` is remote-eligible.
-    const auto = argv.slice(2).map((a, i, all) => (all[i - 1] === '--pool' ? 'auto' : a))
-    assert.deepEqual(plan(auto).placement.candidates, ['local', 'remote'])
+    // CODEX-LOCAL-ONLY: sol stays local even under `--pool auto`; teeth: an Opus override under auto is remote-eligible.
+    const swap = (flag: string, v: string) => (a: string, i: number, all: string[]) =>
+      all[i - 1] === flag ? v : a
+    const auto = argv.slice(2).map(swap('--pool', 'auto'))
+    assert.deepEqual(plan(auto).placement.candidates, ['local'])
+    assert.deepEqual(plan(auto.map(swap('--model', 'opus'))).placement.candidates, [
+      'local',
+      'remote',
+    ])
   })
 })
 
