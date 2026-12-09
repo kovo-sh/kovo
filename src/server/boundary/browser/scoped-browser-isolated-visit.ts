@@ -226,6 +226,7 @@ export async function runIsolatedVisit(
   const xhrRequests: BrowserXhrRecord[] = []
   const allRequests: BrowserXhrRecord[] = []
   const xhrBodyBudget = { chars: 0 }
+  const frameBudget = { chars: 0 }
   const blockedOrigins = new Set<string>()
   const consoleMessages: Array<{ type: 'error' | 'warning'; text: string }> = []
   const xhrWaiters: Array<(rec: BrowserXhrRecord) => void> = []
@@ -315,6 +316,8 @@ export async function runIsolatedVisit(
       xhrBodyBudget,
       readOnlyPrivileged:
         tier <= 1 && req.readOnlyMode !== false ? { primaryHref: targetUrl.href } : null,
+      // Structural frame capture (e.g. per-visit scratch HAR): one shared per-visit body budget.
+      ...(req.onCapturedFrame ? { onCapturedFrame: req.onCapturedFrame, frameBudget } : {}),
       onDenied: origin => {
         blockedOrigins.add(origin)
       },

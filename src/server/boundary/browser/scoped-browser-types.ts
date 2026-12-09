@@ -65,6 +65,10 @@ export type BrowserInteractiveAction =
   | { type: 'select_option'; selector: string; value: string }
   | { type: 'wait_for_selector'; selector: string; timeoutMs?: number }
   | { type: 'wait_for_xhr'; urlPattern?: string; timeoutMs?: number }
+  /** Same-page navigation to an absolute in-grant URL (every request still rides the WireTap). */
+  | { type: 'navigate'; url: string }
+  /** Full rendered `outerHTML` (redacted) returned on the outcome `data.html` for the caller to persist. */
+  | { type: 'dom_snapshot' }
   | { type: 'evaluate_builtin'; builtinCheck: BrowserBuiltinCheck }
   | { type: 'dom_xss_sink_hook' }
 

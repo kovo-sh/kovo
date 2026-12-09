@@ -79,7 +79,6 @@ export {
   resolvePersonaForBrowserRequest,
   isAssetOriginAllowed,
   isReadOnlyGraphqlOperation,
-  isReadOnlyRpcOperation,
   classifyBrowserHttpRequest,
   buildSoft404ProbePaths,
 } from './scoped-browser-request-policy.ts'

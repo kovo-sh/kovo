@@ -10,6 +10,7 @@ import { redact, redactJsonValue } from '../../redact.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { waitForBrowserSettle } from './scoped-browser-context-capture.ts'
 import { isSessionDestructiveText } from './scoped-browser-request-policy.ts'
+import { runDomSnapshotAction, runNavigateAction } from './scoped-browser-nav-actions.ts'
 import { isLogoutPath } from '../transport/session-destructive-path.ts'
 import type {
   BrowserActionOutcome,
@@ -716,6 +717,10 @@ export async function runInteractiveActions(
               : 'Timed out waiting for matching XHR.',
           })
         }
+      } else if (action.type === 'navigate') {
+        actionResults.push(await runNavigateAction(page, action.url, remainingMs, ctx.secrets))
+      } else if (action.type === 'dom_snapshot') {
+        actionResults.push(await runDomSnapshotAction(page, ctx.secrets))
       } else if (action.type === 'evaluate_builtin') {
         const data = await evaluateBuiltinCheck(page, action.builtinCheck, ctx.canaryToken)
         const safeData = redactJsonValue(data, ctx.secrets) as Record<string, unknown>

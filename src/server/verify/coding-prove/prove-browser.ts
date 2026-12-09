@@ -5,14 +5,17 @@
  * (the port projection is header-free and secret-scrubbed), and returns a frozen, plain-data copy.
  *
  *   await kovo.browser.visit(persona, url, { attest?, timeoutMs? })
- *   await kovo.browser.session(persona, url, [{ kind: 'fill' | 'click' | 'waitForSelector', selector, value? }])
+ *   await kovo.browser.session(persona, url, [step, ...])   // see SESSION_USAGE for the step kinds
  *
  * Every same-origin XHR/fetch the page issued is reported to `onCapturedExchange` (wire-catalog seeding) and counted
- * in `wire_catalog.from_browser`; every visit counts `coding_prove.browser.visits`.
+ * in `wire_catalog.from_browser`; every visit counts `coding_prove.browser.visits`. With a bound scratch dir every
+ * captured wire frame (4xx/5xx and request bodies included) lands, redacted, in `har.path` (one JSONL record per
+ * frame, `browser.har_scratch.frames_written`) and each `domSnapshot` step returns its rendered-DOM file `path`.
  */
 import type {
   KovoScanRuntime,
   RuntimeBrowserExchange,
+  RuntimeBrowserScratch,
   RuntimeBrowserStep,
   RuntimeBrowserVisitResult,
 } from '../../core/ports/kovo-scan-runtime.ts'
@@ -22,7 +25,9 @@ import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 const VISIT_USAGE =
   'await kovo.browser.visit(persona, url, { attest?: boolean, timeoutMs?: number })'
 const SESSION_USAGE =
-  "await kovo.browser.session(persona, url, [{ kind: 'fill' | 'click' | 'waitForSelector', selector, value? }])"
+  "await kovo.browser.session(persona, url, [{ kind: 'fill' | 'selectOption', selector, value } | " +
+  "{ kind: 'click', selector } | { kind: 'waitForSelector', selector, timeoutMs? } | " +
+  "{ kind: 'waitForXhr', urlPattern?, timeoutMs? } | { kind: 'navigate', url } | { kind: 'domSnapshot' }])"
 
 export type ProveBrowserPort = Required<
   Pick<KovoScanRuntime['browser'], 'visitPage' | 'runSession'>
@@ -56,33 +61,83 @@ export interface CreateProveBrowserApiOptions {
   readonly personas: readonly string[]
   /** Round cancellation: aborting tears down any open browser lease. */
   readonly signal?: AbortSignal
+  /** Explore scratch (`/kovo-scratch/browser`): per-visit HAR JSONL + DOM snapshots. Absent => no `har`. */
+  readonly scratch?: Omit<RuntimeBrowserScratch, 'onCounter'>
 }
 
 function misuse(problem: string, usage: string, reasonCode = 'sandbox_api_misuse'): never {
   throw new ProveSandboxApiMisuseError(problem, usage, reasonCode)
 }
 
-function validateSteps(raw: unknown): RuntimeBrowserStep[] {
+function optionalTimeout(s: Record<string, unknown>, i: number): { timeoutMs?: number } {
+  const t = s.timeoutMs
+  if (t !== undefined && (typeof t !== 'number' || !(t > 0)))
+    misuse(`steps[${i}].timeoutMs must be > 0`, SESSION_USAGE)
+  return t !== undefined ? { timeoutMs: t } : {}
+}
+
+function requiredString(s: Record<string, unknown>, key: string, i: number, kind: string): string {
+  const v = s[key]
+  if (typeof v !== 'string' || v.length === 0)
+    misuse(`steps[${i}].${key} must be a non-empty string for ${kind}`, SESSION_USAGE)
+  return v
+}
+
+/**
+ * Validate session steps fail-closed. `navigate` urls pass the same origin gate as the visit url (`resolveUrl`);
+ * `domSnapshot` needs a bound scratch dir to land in.
+ */
+function validateSteps(
+  raw: unknown,
+  resolveUrl: (url: unknown) => string,
+  hasScratch: boolean,
+): RuntimeBrowserStep[] {
   if (!Array.isArray(raw) || raw.length === 0)
     misuse('steps must be a non-empty array', SESSION_USAGE)
   return raw.map((step: unknown, i): RuntimeBrowserStep => {
     const s = (step ?? {}) as Record<string, unknown>
-    const selector = s.selector
-    if (typeof selector !== 'string' || selector.length === 0)
-      misuse(`steps[${i}].selector must be a string`, SESSION_USAGE)
-    if (s.kind === 'click') return { kind: 'click', selector }
-    if (s.kind === 'fill') {
-      if (typeof s.value !== 'string')
-        misuse(`steps[${i}].value must be a string for fill`, SESSION_USAGE)
-      return { kind: 'fill', selector, value: s.value }
+    switch (s.kind) {
+      case 'click':
+        return { kind: 'click', selector: requiredString(s, 'selector', i, 'click') }
+      case 'fill':
+      case 'selectOption': {
+        const selector = requiredString(s, 'selector', i, s.kind)
+        if (typeof s.value !== 'string')
+          misuse(`steps[${i}].value must be a string for ${s.kind}`, SESSION_USAGE)
+        return { kind: s.kind, selector, value: s.value }
+      }
+      case 'waitForSelector':
+        return {
+          kind: 'waitForSelector',
+          selector: requiredString(s, 'selector', i, 'waitForSelector'),
+          ...optionalTimeout(s, i),
+        }
+      case 'waitForXhr': {
+        const p = s.urlPattern
+        if (p !== undefined && (typeof p !== 'string' || p.length === 0))
+          misuse(`steps[${i}].urlPattern must be a non-empty string`, SESSION_USAGE)
+        return {
+          kind: 'waitForXhr',
+          ...(p !== undefined ? { urlPattern: p } : {}),
+          ...optionalTimeout(s, i),
+        }
+      }
+      case 'navigate':
+        return { kind: 'navigate', url: resolveUrl(s.url) }
+      case 'domSnapshot':
+        if (!hasScratch)
+          misuse(
+            'domSnapshot needs an explore scratch dir; this round has none',
+            SESSION_USAGE,
+            'browser_scratch_unavailable',
+          )
+        return { kind: 'domSnapshot' }
+      default:
+        return misuse(
+          `steps[${i}].kind must be fill, selectOption, click, waitForSelector, waitForXhr, navigate or domSnapshot`,
+          SESSION_USAGE,
+        )
     }
-    if (s.kind === 'waitForSelector') {
-      const t = s.timeoutMs
-      if (t !== undefined && (typeof t !== 'number' || !(t > 0)))
-        misuse(`steps[${i}].timeoutMs must be > 0`, SESSION_USAGE)
-      return { kind: 'waitForSelector', selector, ...(t !== undefined ? { timeoutMs: t } : {}) }
-    }
-    return misuse(`steps[${i}].kind must be fill, click or waitForSelector`, SESSION_USAGE)
   })
 }
 
@@ -96,6 +151,7 @@ function plainCopy(r: RuntimeBrowserVisitResult): RuntimeBrowserVisitResult {
     console: Object.freeze(r.console.map(m => Object.freeze({ type: m.type, text: m.text }))),
     steps: Object.freeze(r.steps.map(s => Object.freeze({ ...s }))),
     c8Attested: r.c8Attested === true,
+    ...(r.har ? { har: Object.freeze({ path: r.har.path, frames: r.har.frames }) } : {}),
   })
 }
 
@@ -110,14 +166,15 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
   const personas = new Set(options.personas)
   const base = options.allowedOrigins[0] as string
 
-  const resolve = (
-    persona: unknown,
-    url: unknown,
-    usage: string,
-  ): { persona: string; href: string } => {
-    if (typeof persona !== 'string' || !personas.has(persona)) {
-      misuse('persona must be one of the round persona handles', usage, 'browser_persona_denied')
-    }
+  const scratch = options.scratch
+    ? Object.freeze({
+        dir: options.scratch.dir,
+        containerDir: options.scratch.containerDir,
+        onCounter: emitCounter,
+      })
+    : undefined
+
+  const resolveUrl = (url: unknown, usage: string): string => {
     if (typeof url !== 'string' || url.length === 0) misuse('url must be a non-empty string', usage)
     let abs: URL
     try {
@@ -129,7 +186,18 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
       emitCounter('coding_prove.browser.origin_denied')
       misuse('url origin is outside the approved scope', usage, 'browser_origin_denied')
     }
-    return { persona, href: abs.href }
+    return abs.href
+  }
+
+  const resolve = (
+    persona: unknown,
+    url: unknown,
+    usage: string,
+  ): { persona: string; href: string } => {
+    if (typeof persona !== 'string' || !personas.has(persona)) {
+      misuse('persona must be one of the round persona handles', usage, 'browser_persona_denied')
+    }
+    return { persona, href: resolveUrl(url, usage) }
   }
 
   const record = (
@@ -155,18 +223,17 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
         ...(opts?.attest === true ? { attest: true } : {}),
         ...(t !== undefined ? { timeoutMs: t } : {}),
         ...(signal ? { signal } : {}),
+        ...(scratch ? { scratch } : {}),
       })
       return record(target.persona, result)
     },
     async session(persona: string, url: string, steps: readonly RuntimeBrowserStep[]) {
       const target = resolve(persona, url, SESSION_USAGE)
-      const valid = validateSteps(steps)
-      const result = await browserPort.runSession(
-        target.persona,
-        target.href,
-        valid,
-        signal ? { signal } : {},
-      )
+      const valid = validateSteps(steps, u => resolveUrl(u, SESSION_USAGE), scratch !== undefined)
+      const result = await browserPort.runSession(target.persona, target.href, valid, {
+        ...(signal ? { signal } : {}),
+        ...(scratch ? { scratch } : {}),
+      })
       return record(target.persona, result)
     },
   })

@@ -20,7 +20,7 @@
  */
 import { createHash, randomBytes } from 'node:crypto'
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, posix } from 'node:path'
 import { type Context, Script } from 'node:vm'
 import { isSensitiveHttpHeaderName } from '../../../secret-redaction.ts'
 import {
@@ -47,6 +47,10 @@ import {
 } from './prove-round-lifecycle.ts'
 import { kovoFetchPageBundles, type KovoFetchPageBundles } from './prove-page-bundles.ts'
 import { isCanonicalHttpOrigin } from '../../boundary/browser/port.ts'
+import {
+  browserScratchTargetOf,
+  type BrowserScratchTarget,
+} from '../../boundary/browser/har-scratch-sink.ts'
 import {
   createProveBrowserApi,
   type CreateProveBrowserApiOptions,
@@ -401,6 +405,8 @@ export interface ExploreRoundDeps {
 /** Host-owned explore round I/O the sandbox opener binds: `kovo.state` exists only with a scratch dir. */
 export interface ExploreRoundIo {
   readonly state?: KovoExploreState
+  /** `kovo.browser` scratch (`<scratchDir>/browser`, cited under `/kovo-scratch/browser`): HAR JSONL + DOM snapshots. */
+  readonly browserScratch?: BrowserScratchTarget
 }
 
 const INVALID_EXPLORE_SCRIPT: ProveExploreOutcome = Object.freeze<ProveExploreOutcome>({
@@ -444,7 +450,14 @@ export async function runExploreRound(
       scrub: t => opened?.scrub(t) ?? t,
       realm: () => opened?.vmContext,
     })
-  const round = open(state ? { state } : {})
+  // Browser artifacts sit beside `exchanges/` (same scratch root, same container mount).
+  const browserScratch =
+    archive &&
+    browserScratchTargetOf(
+      archive.scratchDir,
+      posix.dirname(archive.containerDir ?? `${EXPLORE_SCRATCH_CONTAINER_ROOT}/exchanges`),
+    )
+  const round = open({ ...(state ? { state } : {}), ...(browserScratch ? { browserScratch } : {}) })
   opened = round
   const filename = 'kovo-explore.js'
   let returned: unknown
@@ -550,9 +563,11 @@ export type RoundCallGate = <T>(op: () => Promise<T>) => Promise<T>
 export function roundBrowserApi(
   port: ProveBrowserPort | undefined,
   gate: RoundCallGate,
+  /** The round io: an explore round's `browserScratch` persists per-visit HAR JSONL + DOM snapshots. */
+  io: ExploreRoundIo,
   scope: Omit<
     CreateProveBrowserApiOptions,
-    'browserPort' | 'allowedOrigins' | 'onCapturedExchange'
+    'browserPort' | 'allowedOrigins' | 'onCapturedExchange' | 'scratch'
   > & {
     readonly origin: string
     readonly origins: Iterable<string>
@@ -566,6 +581,7 @@ export function roundBrowserApi(
         browserPort: port,
         allowedOrigins: [origin, ...others],
         onCapturedExchange: () => undefined,
+        ...(io.browserScratch ? { scratch: io.browserScratch } : {}),
       })
     : {
         visit: browserUnavailable(options.emitCounter),

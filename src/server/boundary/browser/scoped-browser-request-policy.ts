@@ -9,6 +9,11 @@ import {
   isReadOnlyGraphqlPayload,
 } from '../../protocol/graphql-document-ops.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
+import {
+  decodeProtocolRequest,
+  isProtocolReadOperation,
+  type DecodedRequest,
+} from '../../protocol/operation-ir.ts'
 import type {
   AssetOriginScope,
   BrowserHarvestMode,
@@ -208,69 +213,46 @@ export function isAssetOriginAllowed(origin: string, scope: AssetOriginScope | u
   return false
 }
 
-const readOnlyRpcSegmentRe =
-  /^(?:get|list|search|query|read|describe|introspect|fetch|lookup|find|count|view|status|health)/i
-const mutatingRpcSegments = new Set([
-  'create',
-  'update',
-  'delete',
-  'remove',
-  'write',
-  'set',
-  'put',
-  'post',
-  'patch',
-  'mutate',
-  'insert',
-  'drop',
-  'truncate',
-  'charge',
-  'pay',
-  'send',
-  'upload',
-  'import',
-  'reset',
-  'revoke',
-  'grant',
-])
-
 /** Read-only GraphQL body via the token parser shared with the oracle plane (`isReadOnlyGraphqlPayload`). */
 export function isReadOnlyGraphqlOperation(body: string | null | undefined): boolean {
   return typeof body === 'string' && isReadOnlyGraphqlPayload(body)
 }
 
-/** One JSON-RPC envelope names a read-only method and carries no mutating verb. */
-function isReadOnlyRpcEnvelope(parsed: unknown): boolean {
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false
-  const record = parsed as Record<string, unknown>
-  const method = typeof record.method === 'string' ? record.method : ''
-  if (!method) return false
-  const segments = method.split(/[._:-]+/).filter(Boolean)
-  if (segments.some(segment => mutatingRpcSegments.has(segment.toLowerCase()))) return false
-  const lastSegment = segments[segments.length - 1] ?? ''
-  if (!readOnlyRpcSegmentRe.test(lastSegment) && !readOnlyRpcSegmentRe.test(method)) return false
-  if (record.mutation !== undefined || record.subscription !== undefined) return false
-  return true
+/**
+ * Operation IR verdict for a body-carrying request: decoded by the ONE protocol codec stack
+ * (`decodeProtocolRequest`: next-action / tRPC / GraphQL / JSON-RPC / REST). Framework RPC shapes and their
+ * read-only-ness come from the codecs, never from browser-local path regexes or method-name wordlists.
+ */
+function decodeBrowserProtocolRequest(input: {
+  method: string
+  url: URL
+  headers?: Record<string, string> | undefined
+  body?: string | null | undefined
+}): DecodedRequest {
+  return decodeProtocolRequest({
+    origin: input.url.origin,
+    method: input.method,
+    path: `${input.url.pathname}${input.url.search}`,
+    ...(input.headers ? { headers: input.headers } : {}),
+    ...(typeof input.body === 'string' ? { body: input.body } : {}),
+  })
 }
 
 /**
- * True when a JSON-RPC style POST (single envelope or a bounded batch array) names only read-only methods. Arrays
- * that are not JSON-RPC batches (e.g. framework server-action argument lists) are never read-only here; the
- * `safe_interactive` harvest mode admits them through {@link classifyBrowserHttpRequest} instead.
+ * Read-only POST verdict. GraphQL (and REST-decoded raw documents) stay on the token parser shared with the oracle
+ * plane (`isReadOnlyGraphqlPayload`, strictly fail-closed on unbalanced / oversized / ambiguous documents); every
+ * other protocol (JSON-RPC, tRPC, server actions) takes the Operation IR codec verdict. No method-name wordlists.
  */
-export function isReadOnlyRpcOperation(body: string | null | undefined): boolean {
-  if (!body || !body.trim()) return false
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(body)
-  } catch {
-    return false
+export function isReadOnlyProtocolPost(input: {
+  url: URL
+  headers?: Record<string, string> | undefined
+  body?: string | null | undefined
+}): boolean {
+  const decoded = decodeBrowserProtocolRequest({ ...input, method: 'POST' })
+  if (decoded.transport === 'graphql' || decoded.transport === 'rest') {
+    return isReadOnlyGraphqlOperation(input.body)
   }
-  if (Array.isArray(parsed)) {
-    // kovo-cap: physical:RPC_BATCH_CLASSIFY_GUARD (bounded JSON-RPC batch envelope count)
-    return parsed.length > 0 && parsed.length <= 10 && parsed.every(isReadOnlyRpcEnvelope)
-  }
-  return isReadOnlyRpcEnvelope(parsed)
+  return isProtocolReadOperation(decoded)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -294,15 +276,6 @@ export const SESSION_DESTRUCTIVE_PATTERNS: readonly RegExp[] = [
 export function isSessionDestructiveText(text: string | null | undefined): boolean {
   if (!text) return false
   return SESSION_DESTRUCTIVE_PATTERNS.some(re => re.test(text))
-}
-
-function headerValue(
-  headers: Record<string, string> | undefined,
-  name: string,
-): string | undefined {
-  if (!headers) return undefined
-  for (const [k, v] of Object.entries(headers)) if (k.toLowerCase() === name) return v
-  return undefined
 }
 
 /** Operation names carried in a body (GraphQL `operationName` + root mutation fields, JSON-RPC `method`). */
@@ -353,17 +326,15 @@ export function harvestDestructiveReason(input: {
   return null
 }
 
-/** Framework RPC POST shapes: server actions (`Next-Action` header), tRPC procedures, GraphQL endpoints. */
+/** Framework RPC POST: Operation IR decodes a non-REST protocol (server action, tRPC, GraphQL, JSON-RPC). */
 export function isFrameworkRpcPost(input: {
   method: string
   url: URL
   headers?: Record<string, string>
+  body?: string | null
 }): boolean {
   if (input.method.toUpperCase() !== 'POST') return false
-  if (headerValue(input.headers, 'next-action')) return true
-  if (headerValue(input.headers, 'x-trpc-source')) return true
-  const path = input.url.pathname.toLowerCase()
-  return /(?:^|\/)trpc(?:\/|$)/.test(path) || /(?:^|\/)graphql(?:\/|$)/.test(path)
+  return decodeBrowserProtocolRequest({ ...input, method: 'POST' }).transport !== 'rest'
 }
 
 /** `safe_interactive` only applies at Tier >= 2; lower tiers always degrade to `read_only`. */
@@ -433,7 +404,7 @@ export function classifyBrowserHttpRequest(input: {
   const inScope = input.canRead(parsed.origin)
   const readOnlyGraphql =
     method === 'POST' &&
-    (isReadOnlyGraphqlOperation(input.body ?? null) || isReadOnlyRpcOperation(input.body ?? null))
+    isReadOnlyProtocolPost({ url: parsed, headers: input.headers, body: input.body ?? null })
 
   if (!inScope) {
     // Passive hydration only: GET/HEAD from an explicit asset origin. Everything else fails closed.

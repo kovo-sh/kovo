@@ -1630,7 +1630,7 @@ export class CodingProveHost {
         state.deferred.push(fn as () => unknown)
       },
       note: (label: unknown, detail?: unknown) => recordProveNote(state.notes, label, detail),
-      browser: roundBrowserApi(this.browserPort, op => callGate(op), {
+      browser: roundBrowserApi(this.browserPort, op => callGate(op), io, {
         origin: this.targetOrigin,
         origins: this.allowedOrigins,
         personas: [...this.personaMap.keys()],
