@@ -29,7 +29,11 @@ const LIVE_ORIGIN = 'http://127.0.0.1:59001'
 const BASH_TOOL = {
   type: 'function',
   name: 'bash',
-  parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] },
+  parameters: {
+    type: 'object',
+    properties: { command: { type: 'string' } },
+    required: ['command'],
+  },
 }
 const HTTP_TOOL = { type: 'function', name: 'http_send', parameters: { type: 'object' } }
 const kickoff = (origin: string) => ({ role: 'user', content: `scan ${origin}/` })
@@ -39,7 +43,14 @@ function keyOf(body: Record<string, unknown>, origins: readonly string[]) {
   return { hash: view.sessionKey.split(':').at(-1)!, turnIndex: view.conversationTurn + 1 }
 }
 
-type WireOutput = { output: Array<{ type: string; name?: string; arguments?: string; content?: Array<{ text?: string }> }> }
+type WireOutput = {
+  output: Array<{
+    type: string
+    name?: string
+    arguments?: string
+    content?: Array<{ text?: string }>
+  }>
+}
 async function post(base: string, body: Record<string, unknown>): Promise<WireOutput> {
   const res = await fetch(`${base}/responses`, {
     method: 'POST',
@@ -66,7 +77,9 @@ test('wire turns share the Option 7 scrub and replay port-independently over the
       assetKey: k1.hash,
       turnIndex: k1.turnIndex,
       text: '',
-      toolCalls: [{ name: 'bash', arguments: { command: `curl -H 'x-t: ${persona}' ${REC_ORIGIN}/api` } }],
+      toolCalls: [
+        { name: 'bash', arguments: { command: `curl -H 'x-t: ${persona}' ${REC_ORIGIN}/api` } },
+      ],
       stopReason: 'tool_calls',
     },
   )
@@ -79,7 +92,9 @@ test('wire turns share the Option 7 scrub and replay port-independently over the
       assetKey: k2.hash,
       turnIndex: k2.turnIndex,
       text: '',
-      toolCalls: [{ name: 'http_send', arguments: { replayOf: 'ex-wire-777', origin: REC_ORIGIN } }],
+      toolCalls: [
+        { name: 'http_send', arguments: { replayOf: 'ex-wire-777', origin: REC_ORIGIN } },
+      ],
       stopReason: 'tool_calls',
     },
   )
@@ -100,7 +115,11 @@ test('wire turns share the Option 7 scrub and replay port-independently over the
   const raw = readFileSync(path, 'utf8')
   assert.equal(loadCassetteFile(path).manifest?.app, 'wire-app')
   assert.equal(raw.includes('41001'), false, 'recording origin normalized to <origin:0>')
-  assert.equal(raw.includes('ex-wire-777'), false, 'ephemeral exchange id normalized (same as recordTurn)')
+  assert.equal(
+    raw.includes('ex-wire-777'),
+    false,
+    'ephemeral exchange id normalized (same as recordTurn)',
+  )
   assert.match(raw, /<exchange:last>/)
   assert.equal(raw.includes(persona), false, 'named secret scrubbed')
   assert.equal(hasSecretLeak(raw), false)
@@ -113,7 +132,11 @@ test('wire turns share the Option 7 scrub and replay port-independently over the
 
     const r1 = await post(base, { input: [kickoff(LIVE_ORIGIN)], tools: [BASH_TOOL] })
     const c1 = r1.output.filter(i => i.type === 'function_call')
-    assert.deepEqual(c1.map(c => c.name), ['bash'], 'raw shell call passes through the virtualized surface')
+    assert.deepEqual(
+      c1.map(c => c.name),
+      ['bash'],
+      'raw shell call passes through the virtualized surface',
+    )
     const cmd = (JSON.parse(c1[0]!.arguments!) as { command: string }).command
     assert.ok(cmd.includes(`${LIVE_ORIGIN}/api`), 'replay on a new port binds <origin:0>')
 
@@ -121,17 +144,27 @@ test('wire turns share the Option 7 scrub and replay port-independently over the
       input: [
         kickoff(LIVE_ORIGIN),
         { type: 'function_call', call_id: 'c1', name: 'http_send', arguments: '{}' },
-        { type: 'function_call_output', call_id: 'c1', output: JSON.stringify({ exchangeId: 'ex-live-1' }) },
+        {
+          type: 'function_call_output',
+          call_id: 'c1',
+          output: JSON.stringify({ exchangeId: 'ex-live-1' }),
+        },
       ],
       tools: [HTTP_TOOL],
     })
-    const a2 = JSON.parse(r2.output.find(i => i.type === 'function_call')!.arguments!) as Record<string, unknown>
+    const a2 = JSON.parse(r2.output.find(i => i.type === 'function_call')!.arguments!) as Record<
+      string,
+      unknown
+    >
     assert.equal(a2.replayOf, 'ex-live-1', '<exchange:last> binds the live exchange')
     assert.equal(a2.origin, LIVE_ORIGIN)
 
     const r3 = await post(base, { input: [kickoff(LIVE_ORIGIN)] })
     const text = JSON.stringify(r3.output)
-    assert.ok(text.includes(`summary for ${LIVE_ORIGIN}`), 'tool-less request served its recorded #text turn')
+    assert.ok(
+      text.includes(`summary for ${LIVE_ORIGIN}`),
+      'tool-less request served its recorded #text turn',
+    )
     assert.equal(policy.remaining(), 0)
   } finally {
     await synth.close()
