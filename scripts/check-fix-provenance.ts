@@ -37,26 +37,26 @@ import {
 
 /** Canonical 20-file confirmation-kernel fallback set used when `scripts/kernel-manifest.json` is absent. */
 export const FALLBACK_CONFIRMATION_KERNEL_FILES: readonly string[] = [
-  'src/server/agent-script-proof.ts',
+  'src/server/verify/script/agent-script-proof.ts',
   'src/server/causal-proof-compiler.ts',
   'src/server/composite-autodag.ts',
   'src/server/composite-receipt.ts',
   'src/server/composite-terminal.ts',
-  'src/server/exec-verify.ts',
-  'src/server/floor-recipe-engine.ts',
-  'src/server/floor-recipes.ts',
+  'src/server/verify/inline/exec-verify.ts',
+  'src/server/verify/floor/floor-recipe-engine.ts',
+  'src/server/verify/floor/floor-recipes.ts',
   'src/server/host-fact-log.ts',
   'src/server/oracle-invariants.ts',
   'src/server/proof-receipt.ts',
-  'src/server/replay-verifier.ts',
+  'src/server/verify/replay/replay-verifier.ts',
   'src/server/retest-health.ts',
   'src/server/terminal-oracle-registry.ts',
   'src/server/v8-oracle-families.ts',
   'src/server/v8-oracle-hydrate.ts',
   'src/server/verify-claims.ts',
   'src/server/verify-prove-handlers.ts',
-  'src/server/verify-rpc.ts',
-  'src/server/verify-support.ts',
+  'src/server/verify/rpc/verify-rpc.ts',
+  'src/server/verify/script/verify-support.ts',
 ]
 
 export const DEFAULT_KERNEL_MANIFEST_FILE = 'scripts/kernel-manifest.json'

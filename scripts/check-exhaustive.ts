@@ -8,10 +8,10 @@
  *   - `RunStatus` (`src/domain.ts`)
  *   - `WorkerStatus` (`src/domain.ts`)
  *   - `FindingStatus` (`src/domain.ts`)
- *   - `ReplayVerdict` & `RetestVerdict` (`src/server/verify/replay/replay-verifier.ts`, via the move ledger)
+ *   - `ReplayVerdict` & `RetestVerdict` (`src/server/verify/replay/replay-verifier.ts`)
  *   - `DynamicRetestVerdict` (`src/domain.ts`)
  *   - `FindingDisposition` (`src/findings-view.ts`)
- *   - `RunStatusCategory` (`src/server/run-status.ts`)
+ *   - `RunStatusCategory` (`src/shared/run-status.ts`)
  *   - `TracePlanWitnessMode` (`src/server/verify/compiler/trace-witness-plan-types.ts`, the `TracePlan` arm key)
  *   - `AuthzWitnessMode` (`src/server/verify/compiler/trace-witness-modes.ts`, the reported witness mode)
  *
@@ -34,7 +34,6 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript'
-import { loadRepoMoveLedger, resolveCanonicalPath } from './lib/path-aliases.ts'
 
 export interface GuardedUnionSpec {
   readonly name: string
@@ -61,6 +60,8 @@ export interface ExhaustiveReport {
   readonly switchesChecked: number
   readonly guardedUnions: readonly { name: string; count: number }[]
   readonly violations: readonly ExhaustiveViolation[]
+  /** Default guarded-union sources that are missing or unparseable (stale guard paths fail closed). */
+  readonly guardSourceErrors: readonly GuardSourceError[]
   readonly durationMs: number
 }
 
@@ -148,49 +149,66 @@ function parseStepStatusKeysFromFile(absPath: string): string[] {
   return keys
 }
 
-export function loadDefaultGuardedUnions(rootDir: string): GuardedUnionSpec[] {
-  const stepStatusPath = join(rootDir, 'src', 'step-status.ts')
-  const domainPath = join(rootDir, 'src', 'domain.ts')
-  // W4-A1: the replay verifier is ledger-moved (`scripts/path-moves.json`); read the canonical file, not the shim.
-  const replayVerifierRel = resolveCanonicalPath('src/server/replay-verifier.ts', loadRepoMoveLedger(rootDir))
-  const replayVerifierPath = join(rootDir, ...replayVerifierRel.split('/'))
-  const findingsViewPath = join(rootDir, 'src', 'findings-view.ts')
-  const runStatusPath = join(rootDir, 'src', 'server', 'run-status.ts')
-  const tracePlanTypesRel = 'src/server/verify/compiler/trace-witness-plan-types.ts'
-  const witnessModesRel = 'src/server/verify/compiler/trace-witness-modes.ts'
+type UnionParser = 'string-union' | 'const-array' | 'step-status-keys'
 
+/**
+ * Static guarded-union sources (repo-relative, canonical paths — never ledger-resolved shims). A missing
+ * file or an unparseable union fails the check closed (`guardSourceErrors`) instead of silently dropping
+ * the guard (`tests/guard-path-literals.test.ts` pins every literal here to an existing file).
+ */
+const GUARDED_UNION_SOURCES: readonly { name: string; sourceFile: string; parser: UnionParser; symbol: string }[] = [
+  { name: 'ChainStepStatus', sourceFile: 'src/step-status.ts', parser: 'step-status-keys', symbol: 'STEP_STATUS' },
+  { name: 'RunStatus', sourceFile: 'src/domain.ts', parser: 'string-union', symbol: 'RunStatus' },
+  { name: 'WorkerStatus', sourceFile: 'src/domain.ts', parser: 'string-union', symbol: 'WorkerStatus' },
+  { name: 'FindingStatus', sourceFile: 'src/domain.ts', parser: 'const-array', symbol: 'findingStatuses' },
+  { name: 'DynamicRetestVerdict', sourceFile: 'src/domain.ts', parser: 'const-array', symbol: 'dynamicRetestVerdicts' },
+  { name: 'ReplayVerdict', sourceFile: 'src/server/verify/replay/replay-verifier.ts', parser: 'string-union', symbol: 'ReplayVerdict' },
+  { name: 'RetestVerdict', sourceFile: 'src/server/verify/replay/replay-verifier.ts', parser: 'string-union', symbol: 'RetestVerdict' },
+  { name: 'FindingDisposition', sourceFile: 'src/findings-view.ts', parser: 'string-union', symbol: 'FindingDisposition' },
+  { name: 'RunStatusCategory', sourceFile: 'src/shared/run-status.ts', parser: 'string-union', symbol: 'RunStatusCategory' },
+  {
+    name: 'TracePlanWitnessMode',
+    sourceFile: 'src/server/verify/compiler/trace-witness-plan-types.ts',
+    parser: 'string-union',
+    symbol: 'TracePlanWitnessMode',
+  },
+  {
+    name: 'AuthzWitnessMode',
+    sourceFile: 'src/server/verify/compiler/trace-witness-modes.ts',
+    parser: 'string-union',
+    symbol: 'AuthzWitnessMode',
+  },
+]
+
+export interface GuardSourceError {
+  readonly name: string
+  readonly sourceFile: string
+  readonly reason: 'missing_source_file' | 'unparseable_union'
+}
+
+function collectDefaultGuardedUnions(rootDir: string): { specs: GuardedUnionSpec[]; sourceErrors: GuardSourceError[] } {
   const specs: GuardedUnionSpec[] = []
-  const add = (name: string, relPath: string, members: string[]) => {
-    if (members.length >= 2) {
-      specs.push({ name, sourceFile: relPath, members })
+  const sourceErrors: GuardSourceError[] = []
+  for (const { name, sourceFile, parser, symbol } of GUARDED_UNION_SOURCES) {
+    const abs = join(rootDir, ...sourceFile.split('/'))
+    if (!existsSync(abs)) {
+      sourceErrors.push({ name, sourceFile, reason: 'missing_source_file' })
+      continue
     }
+    const members =
+      parser === 'step-status-keys'
+        ? parseStepStatusKeysFromFile(abs)
+        : parser === 'const-array'
+          ? parseConstArrayUnionFromFile(abs, symbol)
+          : parseStringUnionFromFile(abs, symbol)
+    if (members.length >= 2) specs.push({ name, sourceFile, members })
+    else sourceErrors.push({ name, sourceFile, reason: 'unparseable_union' })
   }
+  return { specs, sourceErrors }
+}
 
-  if (existsSync(stepStatusPath)) {
-    add('ChainStepStatus', 'src/step-status.ts', parseStepStatusKeysFromFile(stepStatusPath))
-  }
-  if (existsSync(domainPath)) {
-    add('RunStatus', 'src/domain.ts', parseStringUnionFromFile(domainPath, 'RunStatus'))
-    add('WorkerStatus', 'src/domain.ts', parseStringUnionFromFile(domainPath, 'WorkerStatus'))
-    add('FindingStatus', 'src/domain.ts', parseConstArrayUnionFromFile(domainPath, 'findingStatuses'))
-    add('DynamicRetestVerdict', 'src/domain.ts', parseConstArrayUnionFromFile(domainPath, 'dynamicRetestVerdicts'))
-  }
-  if (existsSync(replayVerifierPath)) {
-    add('ReplayVerdict', replayVerifierRel, parseStringUnionFromFile(replayVerifierPath, 'ReplayVerdict'))
-    add('RetestVerdict', replayVerifierRel, parseStringUnionFromFile(replayVerifierPath, 'RetestVerdict'))
-  }
-  if (existsSync(findingsViewPath)) {
-    add('FindingDisposition', 'src/findings-view.ts', parseStringUnionFromFile(findingsViewPath, 'FindingDisposition'))
-  }
-  if (existsSync(runStatusPath)) {
-    add('RunStatusCategory', 'src/server/run-status.ts', parseStringUnionFromFile(runStatusPath, 'RunStatusCategory'))
-  }
-  for (const [name, rel] of [['TracePlanWitnessMode', tracePlanTypesRel], ['AuthzWitnessMode', witnessModesRel]] as const) {
-    const abs = join(rootDir, ...rel.split('/'))
-    if (existsSync(abs)) add(name, rel, parseStringUnionFromFile(abs, name))
-  }
-
-  return specs
+export function loadDefaultGuardedUnions(rootDir: string): GuardedUnionSpec[] {
+  return collectDefaultGuardedUnions(rootDir).specs
 }
 
 function listSourceFiles(dir: string): string[] {
@@ -343,7 +361,9 @@ export function checkExhaustiveSource(
 export function runExhaustiveCheck(options: ExhaustiveCheckOptions = {}): ExhaustiveReport {
   const started = Date.now()
   const rootDir = resolve(options.rootDir ?? join(fileURLToPath(new URL('..', import.meta.url))))
-  const unions = options.unions ?? loadDefaultGuardedUnions(rootDir)
+  const defaults = options.unions ? null : collectDefaultGuardedUnions(rootDir)
+  const unions = options.unions ?? defaults?.specs ?? []
+  const guardSourceErrors = defaults?.sourceErrors ?? []
   const scanDirs = options.scanDirs ?? ['src']
   const files = scanDirs.flatMap(dir => listSourceFiles(join(rootDir, dir)))
 
@@ -359,12 +379,13 @@ export function runExhaustiveCheck(options: ExhaustiveCheckOptions = {}): Exhaus
   }
 
   return {
-    ok: violations.length === 0,
+    ok: violations.length === 0 && guardSourceErrors.length === 0,
     rootDir,
     filesScanned: files.length,
     switchesChecked,
     guardedUnions: unions.map(u => ({ name: u.name, count: u.members.length })),
     violations,
+    guardSourceErrors,
     durationMs: Date.now() - started,
   }
 }
@@ -384,6 +405,9 @@ export function main(): void {
       process.stderr.write(
         `check-exhaustive FAIL (${report.durationMs}ms): ${report.violations.length} violation(s) across ${report.filesScanned} files:\n`,
       )
+      for (const e of report.guardSourceErrors) {
+        process.stderr.write(`  - guard source ${e.sourceFile} [${e.name}]: ${e.reason}\n`)
+      }
       for (const v of report.violations) {
         process.stderr.write(`  - ${v.file}:${v.line} switch (${v.expression}) [${v.unionName}]: ${v.reason}\n`)
       }
