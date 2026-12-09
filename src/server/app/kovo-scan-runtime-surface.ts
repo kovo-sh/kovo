@@ -8,8 +8,9 @@
  *   - replay budget: the registered workload-scaled pre-swarm hydration ceiling
  *     (`resolveStaticObligationFallbackBudget`), split evenly across persona clients;
  *   - role denials: `role-denials.json` is written from the ledger's pairs, never re-classified here;
- *   - live black-box harvest (Layer 3, every run): anonymous artifacts plus authenticated App Router page chunks,
- *     dialed through the same scope-jailed broker and fact-logged;
+ *   - live black-box harvest (Layer 3, every run): anonymous artifacts, then (only on an observed Next.js signal)
+ *     authenticated App Router pages + anonymous chunk fetches (`kovo-scan-next-action-harvest.ts`), all dialed
+ *     through the same scope-jailed broker and fact-logged;
  *   - telemetry: `surface.route_ir.records`, `surface.sink_hypotheses`, `surface.source_modules`,
  *     `surface.blackbox.artifacts_written` (+ per-layer truncation counters and `blackbox.harvest.*`);
  *   - read-back: `read()` parses the written directory (`readCodingSurface`), fail-closed on malformed documents.
@@ -23,15 +24,6 @@ import type {
 import { resolveStaticObligationFallbackBudget } from '../core/budgets/run-safety-budgets-workload.ts'
 import type { HarvestFetch } from '../discovery/blackbox/index.ts'
 import { createScopedHttpClient } from '../discovery/surface/http.ts'
-import {
-  NextPageChunkHarvester,
-  extractNextPageChunkRefs,
-} from '../discovery/next-page-chunk-harvest.ts'
-import { NextServerActionLedger } from '../discovery/nextjs-server-actions.ts'
-import { appRouterCanonicalPaths } from '../discovery/next-flight-canonical.ts'
-import { extractHtmlLinksAndScripts } from '../discovery/providers/phase0/surface-parsers.ts'
-import { PHASE0_INNER_CONCURRENCY } from '../discovery/providers/phase0/origin-runtime.ts'
-import { resolveNextPostHarvestPageLaneRequests } from '../run-safety-budgets.ts'
 import type { LiveRoleDenialPair } from '../engine/live-role-denial-ledger.ts'
 import {
   projectCodingSurface,
@@ -41,6 +33,7 @@ import {
   type SurfacePersonaInput,
 } from './coding-surface-projector.ts'
 import { classifyTargetClass } from '../target-load-policy.ts'
+import { createNextActionHarvest } from './kovo-scan-next-action-harvest.ts'
 import { ANONYMOUS_PERSONA } from '../verify/coding-prove/persona-aliases.ts'
 
 export interface RuntimeSurfaceSpec {
@@ -102,6 +95,7 @@ export function createRuntimeSurfaceBinding(deps: RuntimeSurfaceDeps): RuntimeSu
       }),
     }))
   }
+  const nextActions = createNextActionHarvest(deps)
   // Layer 3 dialer: the harvester reads bounded streams, so the broker's string body is re-wrapped as one.
   const harvestFetch: HarvestFetch = async (url, init) => {
     const headers: Record<string, string> = {}
@@ -115,111 +109,12 @@ export function createRuntimeSurfaceBinding(deps: RuntimeSurfaceDeps): RuntimeSu
       ...(typeof init.body === 'string' ? { body: init.body } : {}),
     })
     deps.bump('surface.blackbox.harvest_exchanges')
+    nextActions.observe(url, res)
     return {
       status: res.status,
       headers: new Headers(res.headers),
       body: new Response(res.body).body,
     }
-  }
-  const harvestNextActions = async () => {
-    const persona = deps.personas.find(
-      p =>
-        p.name !== ANONYMOUS_PERSONA &&
-        (Object.keys(p.headers ?? {}).length > 0 || Object.keys(p.cookies ?? {}).length > 0),
-    )
-    if (!persona) return []
-    const ledger = new NextServerActionLedger()
-    const visited = new Set<string>()
-    let ceiling = resolveNextPostHarvestPageLaneRequests(0)
-    let used = 0
-    let truncated = false
-    const onTruncate = (category: string, cap: number, observed: number) =>
-      deps.bump(`surface.next_actions.${category}_truncated`, Math.max(1, observed - cap))
-    const get = async (raw: string) => {
-      let url = new URL(raw, deps.origin)
-      while (url.origin === deps.origin) {
-        if (used >= ceiling) {
-          truncated = true
-          return undefined
-        }
-        used += 1
-        let res: RuntimeHttpResponse
-        try {
-          res = await deps.sendNoRedirect(persona.name, { method: 'GET', url: url.href })
-        } catch {
-          deps.bump('surface.next_actions.fetch_failed')
-          return undefined
-        }
-        deps.bump('surface.next_actions.harvest_exchanges')
-        if (![301, 302, 303, 307, 308].includes(res.status)) return { url, res }
-        const location = Object.entries(res.headers).find(
-          ([key]) => key.toLowerCase() === 'location',
-        )?.[1]
-        if (!location) return { url, res }
-        let next: URL
-        try {
-          next = new URL(location, url)
-        } catch {
-          deps.bump('surface.next_actions.invalid_redirect')
-          return undefined
-        }
-        if (next.origin !== deps.origin || visited.has(next.href)) return undefined
-        visited.add(next.href)
-        url = next
-      }
-      return undefined
-    }
-    const harvester = new NextPageChunkHarvester(ledger, {
-      concurrency: PHASE0_INNER_CONCURRENCY,
-      shouldStop: () => used >= ceiling,
-      onTruncate,
-      fetchChunk: async url => {
-        const page = await get(url)
-        return page?.res.status === 200 ? page.res.body : undefined
-      },
-    })
-    const landing = await get(deps.targetUrl)
-    if (!landing || landing.res.status !== 200) return []
-    const first = extractHtmlLinksAndScripts(landing.res.body, deps.origin)
-    const scripts = extractNextPageChunkRefs(landing.res.body, onTruncate)
-    // A non-Next.js origin has no authenticated client chunks to inspect.
-    if (scripts.length === 0) return []
-    ceiling = resolveNextPostHarvestPageLaneRequests(
-      ledger.appRouterPageSeeds(deps.repoDir ?? undefined).length,
-    )
-    const links = [...new Set([...first.links, ...appRouterCanonicalPaths(landing.res.body)])]
-    const visit = async (url: URL, body: string) => {
-      const page = extractHtmlLinksAndScripts(body, deps.origin)
-      await harvester.harvestPage(url.href, body)
-      for (const path of [...page.links, ...appRouterCanonicalPaths(body)]) {
-        if (!links.includes(path)) links.push(path)
-      }
-    }
-    await visit(landing.url, landing.res.body)
-    await ledger.visitPageSeeds({
-      origin: deps.origin,
-      origins: [deps.origin],
-      ...(deps.repoDir ? { reposDir: deps.repoDir } : {}),
-      scripts,
-      links,
-      concreteUrls: [landing.url.pathname],
-      shouldStop: () => used >= ceiling,
-      visit: async route => {
-        const page = await get(route)
-        if (page?.res.status === 200) await visit(page.url, page.res.body)
-        return page ? [page.url.pathname] : []
-      },
-    })
-    if (deps.repoDir) ledger.nameFromBuildManifest(deps.repoDir)
-    if (truncated || used >= ceiling) deps.bump('surface.next_actions.harvest_truncated')
-    const hints = ledger.hints().filter(h => h.pageRoute && /^[0-9a-f]{40}$/.test(h.actionId))
-    deps.bump('surface.next_actions.harvested', hints.length)
-    return hints.map(h => ({
-      method: 'POST',
-      pathTemplate: h.pageRoute!,
-      opId: `POST ${h.pageRoute}#next-action:${h.actionId}`,
-      ...(h.exportName ? { exportName: h.exportName } : {}),
-    }))
   }
   return {
     async project(spec) {
@@ -235,7 +130,7 @@ export function createRuntimeSurfaceBinding(deps: RuntimeSurfaceDeps): RuntimeSu
         ...(spec.sinceRef !== undefined ? { sinceRef: spec.sinceRef } : {}),
         ...(spec.variantLeadsPath !== undefined ? { variantLeadsPath: spec.variantLeadsPath } : {}),
         harvestFetch,
-        harvestNextActions,
+        harvestNextActions: nextActions.harvest,
         onHarvestCounter: deps.bump,
         readRoleDenials: () =>
           deps.rolePairs().map(p => ({

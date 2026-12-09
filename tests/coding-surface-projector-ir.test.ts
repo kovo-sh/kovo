@@ -2,7 +2,7 @@
  * Multi-layer `/surface/` projection (C39-W0-C) through the runtime surface binding:
  *   Layer 1 route-guard IR + route-bound sink hypotheses, Layer 2 framework-independent source-module frontier
  *   (white-box, accelerated), and Layer 3 the always-on live black-box harvest dialed through the broker port as the
- *   anonymous persona, plus credentialed App Router page checks (white-box AND `repoDir: null`).
+ *   anonymous persona (white-box AND `repoDir: null`).
  *
  *   1. a supported-framework repo emits route IR + sink hypotheses + source modules + black-box artifacts;
  *   2. a custom-router repo with zero IR routes still yields a non-empty source-module frontier + live frontier;
@@ -109,23 +109,17 @@ function assertLiveHarvest(
   assert.equal(res.liveHarvest.openapiOperations, 1)
   assert.ok(res.liveHarvest.jsRoutes > 0)
   assert.equal(counters['surface.blackbox.artifacts_written'], res.liveHarvest.artifacts.length)
-  assert.equal(
-    counters['surface.blackbox.harvest_exchanges'],
-    sent.filter(s => s.persona === 'anonymous').length,
-  )
-  assert.equal(
-    counters['surface.next_actions.harvest_exchanges'],
-    sent.filter(s => s.persona === 'beta').length,
-  )
+  assert.equal(counters['surface.blackbox.harvest_exchanges'], sent.length)
+  // No Next.js wire signal on this origin => the authenticated App Router lane never dials.
+  assert.equal(counters['surface.next_actions.harvest_exchanges'] ?? 0, 0)
   assert.ok((counters['blackbox.harvest.bundles_out_of_scope'] ?? 0) >= 1, 'off-scope CDN refused')
   const jsRoutes = readDoc(dir, 'js-routes.json') as { routes: string[]; callPaths: string[] }
   assert.ok(jsRoutes.routes.includes('/api/reports'))
   assert.ok(jsRoutes.callPaths.includes('/api/items/1'))
   assert.ok(sent.length > 0)
-  assert.ok(sent.every(s => s.persona === 'anonymous' || s.persona === 'beta'))
-  assert.deepEqual(
-    sent.filter(s => s.persona === 'beta').map(s => new URL(s.url).pathname),
-    ['/app'],
+  assert.ok(
+    sent.every(s => s.persona === 'anonymous'),
+    'harvest never rides a credentialed persona',
   )
   assert.ok(sent.every(s => new URL(s.url).origin === ORIGIN))
   const bytes = res.filesWritten

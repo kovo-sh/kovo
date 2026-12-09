@@ -4,8 +4,7 @@
  *
  *   target.json         target origin / path (query dropped), allowed origins, mode, black-box flag;
  *   personas.json       persona name / tenant / role / authenticated flag — NEVER headers, cookies, or tokens;
- *   wire-templates.json `METHOD /path` templates (host-captured, authenticated Next.js chunks, repo-test mined,
- *                       replay-confirmed);
+ *   wire-templates.json `METHOD /path` templates (host-captured, Next.js page actions, repo-test mined, replay-confirmed);
  *   role-denials.json   live role-denial pairs from the host's authoritative ledger (read after the replay);
  *   route-sink-map.json (accelerated + repo) advisory route -> test source map + per-language stack summary;
  *   git-priority-hints.json (repo is a git checkout) release-diff focus (`sinceRef..HEAD`) + unedited variant siblings of
@@ -302,24 +301,13 @@ export async function projectCodingSurface(
     })),
   })
 
-  const harvestedActions = (await input.harvestNextActions?.()) ?? []
-  const projected: ProjectedTemplate[] = [...input.capturedWireTemplates, ...harvestedActions].map(
-    t => ({
-      method: t.method.toUpperCase(),
-      pathTemplate: t.pathTemplate,
-      ...projectedOpId(t, secrets),
-      ...(harvestedActions.includes(t)
-        ? {
-            protocol: 'next-action' as const,
-            ...('exportName' in t && typeof t.exportName === 'string'
-              ? { exportName: redact(t.exportName, secrets) }
-              : {}),
-          }
-        : {}),
-      sources: ['captured'],
-      personas2xx: [],
-    }),
-  )
+  const projected: ProjectedTemplate[] = input.capturedWireTemplates.map(t => ({
+    method: t.method.toUpperCase(),
+    pathTemplate: t.pathTemplate,
+    ...projectedOpId(t, secrets),
+    sources: ['captured'],
+    personas2xx: [],
+  }))
   let mining: RepoTestMiningResult | null = null
   let replay: ReplayMinedTemplatesResult | null = null
 
@@ -352,12 +340,6 @@ export async function projectCodingSurface(
     write('route-sink-map.json', routeSinkMap(mining, replay, clean))
   }
 
-  const templates = mergeTemplates(
-    projected
-      .map(t => ({ ...t, pathTemplate: clean(t.pathTemplate) }))
-      .filter(t => t.pathTemplate.startsWith('/')),
-  )
-  write('wire-templates.json', { schema: SURFACE_SCHEMA, templates })
   const denials = input.readRoleDenials()
   write('role-denials.json', {
     schema: SURFACE_SCHEMA,
@@ -371,6 +353,24 @@ export async function projectCodingSurface(
     ...(input.harvestFetch ? { fetchImpl: input.harvestFetch } : {}),
     ...(input.onHarvestCounter ? { onCounter: input.onHarvestCounter } : {}),
   })
+  // The authenticated App Router lane is gated on Layer 3's anonymous Next.js wire signal, so it runs after it.
+  for (const t of (await input.harvestNextActions?.()) ?? []) {
+    projected.push({
+      method: t.method.toUpperCase(),
+      pathTemplate: t.pathTemplate,
+      ...projectedOpId(t, secrets),
+      protocol: 'next-action',
+      ...(t.exportName !== undefined ? { exportName: redact(t.exportName, secrets) } : {}),
+      sources: ['captured'],
+      personas2xx: [],
+    })
+  }
+  const templates = mergeTemplates(
+    projected
+      .map(t => ({ ...t, pathTemplate: clean(t.pathTemplate) }))
+      .filter(t => t.pathTemplate.startsWith('/')),
+  )
+  write('wire-templates.json', { schema: SURFACE_SCHEMA, templates })
 
   return {
     dir: input.outDir,

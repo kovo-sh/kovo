@@ -41,9 +41,10 @@ describe('authenticated App Router page harvest across the shared surface', () =
       bump: () => undefined,
     })
     await binding.project({ outDir: join(dir, 'surface'), mode: 'minimal', replay: false })
+    // No Next.js wire signal on the anonymous harvest => the authenticated lane sends nothing.
     assert.deepEqual(
       sent.filter(s => s.startsWith('owner ')),
-      ['owner /'],
+      [],
     )
     assert.equal(
       binding.read()?.templates.some(t => t.opId?.includes('#next-action:')),
@@ -77,7 +78,7 @@ describe('authenticated App Router page harvest across the shared surface', () =
           headers: { 'content-type': 'text/html' },
           body: '<html><script src="/_next/static/chunks/app/surveys-page.js"></script></html>',
         }
-      } else if (path === '/_next/static/chunks/app/surveys-page.js' && owner) {
+      } else if (path === '/_next/static/chunks/app/surveys-page.js') {
         return {
           status: 200,
           headers: { 'content-type': 'application/javascript' },
@@ -147,8 +148,12 @@ describe('authenticated App Router page harvest across the shared surface', () =
         'anonymous harvest reaches the login wall',
       )
       assert.ok(seen.some(s => s.path === PAGE && s.cookie.includes('valid-owner')))
-      assert.ok(
-        seen.some(s => s.path.endsWith('/surveys-page.js') && s.cookie.includes('valid-owner')),
+      const chunkFetches = seen.filter(s => s.path.endsWith('/surveys-page.js'))
+      assert.ok(chunkFetches.length > 0, 'the page-referenced chunk is harvested')
+      assert.deepEqual(
+        chunkFetches.filter(s => s.cookie),
+        [],
+        'static build chunks are never a persona-bearing exchange',
       )
     } finally {
       rt.dispose()
