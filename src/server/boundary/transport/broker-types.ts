@@ -735,6 +735,21 @@ export type OriginHealth = {
   retryAfterUntil?: number | undefined
 }
 
+/**
+ * Route-scoped `429` cooldown keyed by `routeCircuitKey`: a single throttled route waits out its own Retry-After /
+ * backoff while sibling routes keep flowing; only >= 2 distinct throttled templates escalate origin-wide.
+ */
+export type RouteThrottleHealth = {
+  readonly origin: string
+  readonly template: string
+  /** Admission deadline for THIS route only (Retry-After, else the doubling circuit backoff). */
+  retryAfterUntil: number
+  /** Last ambient (non-self-induced) 429 on this route; the escalation window reads it. */
+  lastAmbient429At: number
+  /** Consecutive throttles on this route (drives the backoff when no Retry-After is sent). */
+  consecutive: number
+}
+
 export type RouteHealth = {
   failures: number[]
   openUntil?: number | undefined

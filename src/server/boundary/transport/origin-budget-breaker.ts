@@ -305,6 +305,55 @@ export function recordOriginWireFailure(runId: string | null | undefined, origin
   if (breaker) emitQuarantine(breaker.recordTimeout(origin), origin, emit)
 }
 
+// Engine host-breaker classifiers (absorbed from `engine/host-timeout-breaker.ts`): broader than `isWireTimeout` —
+// they also count aborts / timeout-worded messages, because the engine's per-probe deadline surfaces as an abort.
+const HOST_TIMEOUT_ERROR_NAMES: ReadonlySet<string> = new Set([
+  'AbortError', 'TimeoutError', 'ConnectTimeoutError', 'HeadersTimeoutError', 'BodyTimeoutError',
+])
+const HOST_TIMEOUT_ERROR_CODES: ReadonlySet<string> = new Set([
+  'ETIMEDOUT', 'ECONNABORTED', 'ESOCKETTIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'ABORT_ERR',
+])
+/** Policy/budget errors are never transport hangs, even when their message mentions a timeout. */
+const NON_TRANSPORT_ERROR_NAMES: ReadonlySet<string> = new Set([
+  'BrokerDenied', 'BrokerCircuitOpen', 'BrokerThrottled', 'BudgetExceededError', 'HostQuarantinedError',
+])
+/** Rate-limit deferrals: the host answered (politely) — never a hang, never quarantine evidence. */
+const THROTTLE_ERROR_CODES: ReadonlySet<string> = new Set(['BROKER_THROTTLED'])
+const TIMEOUT_MESSAGE_RE = /\btimed?\s*out\b|\btimeout\b/i
+
+/** Canonical breaker key: `new URL(url).origin.toLowerCase()`; unparsable input is trimmed + lowercased. */
+export function normalizeBreakerOrigin(urlOrOrigin: string): string {
+  try { return new URL(urlOrOrigin).origin.toLowerCase() } catch { return urlOrOrigin.trim().toLowerCase() }
+}
+
+function errorField(err: unknown, key: 'name' | 'code' | 'message'): string {
+  const v = (err as Record<string, unknown> | null | undefined)?.[key]
+  return typeof v === 'string' ? v : ''
+}
+
+/** True for broker rate-limit deferrals (Retry-After / admission queue over budget), walking `cause` like `isTimeoutError`. */
+export function isThrottleError(err: unknown): boolean {
+  let cur: unknown = err
+  for (let depth = 0; depth < 4 && cur !== null && cur !== undefined; depth += 1) {
+    if (THROTTLE_ERROR_CODES.has(errorField(cur, 'code')) || errorField(cur, 'name') === 'BrokerThrottled') return true
+    cur = (cur as { cause?: unknown }).cause
+  }
+  return false
+}
+
+/** True for transport hang / timeout errors (walks up to 4 `cause` levels, e.g. undici `fetch failed`). */
+export function isTimeoutError(err: unknown): boolean {
+  let cur: unknown = err
+  for (let depth = 0; depth < 4 && cur !== null && cur !== undefined; depth += 1) {
+    const name = errorField(cur, 'name')
+    if (NON_TRANSPORT_ERROR_NAMES.has(name)) return false
+    if (HOST_TIMEOUT_ERROR_NAMES.has(name) || HOST_TIMEOUT_ERROR_CODES.has(errorField(cur, 'code'))) return true
+    if (TIMEOUT_MESSAGE_RE.test(errorField(cur, 'message'))) return true
+    cur = (cur as { cause?: unknown }).cause
+  }
+  return false
+}
+
 const AUTH_HEADER_NAMES = new Set(['authorization', 'proxy-authorization', 'x-api-key', 'x-auth-token', 'x-access-token', 'x-session-token', 'x-session-id'])
 const CUSTOM_AUTH_HEADER_RE = /^x-[a-z0-9-]*(?:auth|token|api-?key|session|secret|credential)[a-z0-9-]*$/
 /** Per-request anti-CSRF material rotates within one session; it never identifies the principal. */
