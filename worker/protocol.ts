@@ -115,26 +115,42 @@ export interface ShellExecRequest {
   maxInlineBytes?: number
 }
 
-export interface ShellExecResult {
+interface ShellExecResultBase {
   exitCode: number
   /** Terminating signal of `/bin/bash` itself (`null` on a normal exit). */
   signal: string | null
   timedOut: boolean
   durationMs: number
-  /** Full streams when `truncated` is false; empty when the combined output spilled to disk. */
-  stdout: string
-  stderr: string
   /** Combined stdout+stderr bytes produced by the command (including bytes beyond the spill cap). */
   totalBytes: number
-  truncated: boolean
-  /** Spill-only: leading / trailing slices of the interleaved combined output. */
-  head?: string
-  tail?: string
-  /** Spill-only: absolute path of the full raw output inside the worker scratch dir. */
-  outputPath?: string
-  /** Spill-only: `true` when the on-disk spill itself hit the worker disk ceiling. */
-  spillTruncated?: boolean
 }
+
+/** Inline result: the full streams fit the inline budget; spill-only fields are unrepresentable. */
+export interface ShellExecInlineResult extends ShellExecResultBase {
+  truncated: false
+  stdout: string
+  stderr: string
+  head?: never
+  tail?: never
+  outputPath?: never
+  spillTruncated?: never
+}
+
+/** Spilled result: the combined output went to disk; the response MUST carry the spill locator + head/tail slices. */
+export interface ShellExecSpilledResult extends ShellExecResultBase {
+  truncated: true
+  stdout: ''
+  stderr: ''
+  /** Leading / trailing slices of the interleaved combined output. */
+  head: string
+  tail: string
+  /** Absolute path of the full raw output inside the worker scratch dir. */
+  outputPath: string
+  /** `true` when the on-disk spill itself hit the worker disk ceiling. */
+  spillTruncated: boolean
+}
+
+export type ShellExecResult = ShellExecInlineResult | ShellExecSpilledResult
 
 // ---------------------------------------------------------------------------
 // Offline SAST
@@ -160,13 +176,25 @@ export interface SastScanRequest {
   timeoutMs?: number
 }
 
-export interface SastEngineStatus {
-  ok: boolean
-  count: number
-  durationMs: number
-  toolVersion?: string
-  note?: string
-}
+/**
+ * Per-engine outcome of an offline SAST run. `ran` = the real engine produced the findings; `fallback` = the real engine
+ * was missing/failed and a builtin substitute produced them; `skipped` = nothing in scope; `failed` = no trustworthy result.
+ */
+export type SastEngineOutcome =
+  | { status: 'ran'; findings: SastFinding[] }
+  | { status: 'fallback'; via: SastFallbackVia; reason: string; findings: SastFinding[] }
+  | { status: 'skipped'; reason: string }
+  | { status: 'failed'; reason: string }
+
+export type SastFallbackVia = 'builtin-secret' | 'offline-sca'
+
+/** Wire form of {@link SastEngineOutcome}: findings are hoisted into `SastScanResult.findings`, the status stays exact. */
+export type SastEngineStatus = { count: number; durationMs: number; toolVersion?: string } & (
+  | { status: 'ran' }
+  | { status: 'fallback'; via: SastFallbackVia; reason: string }
+  | { status: 'skipped'; reason: string }
+  | { status: 'failed'; reason: string }
+)
 
 export interface SastScanResult {
   repo: string

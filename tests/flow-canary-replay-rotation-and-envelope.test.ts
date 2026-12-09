@@ -14,6 +14,7 @@ import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { V9LiveMetrics } from '../src/server/engine/live-adapters.ts'
 import { createV9LiveOracleHandlers } from '../src/server/engine/oracle-tool-handlers.ts'
+import { createRecordingFindingSink } from './helpers/finding-sink-fake.ts'
 import { HostFactLog, type HostExchangeFactInput } from '../src/server/host-fact-log.ts'
 import type { HostCanaryMintRecord } from '../src/server/kernel/index.ts'
 import type { RecordedRequestExchange } from '../src/server/trace-proof-compiler.ts'
@@ -287,6 +288,10 @@ test('S2 verify_claim routes through the shared host choreography seam: broker-d
   const handlers = createV9LiveOracleHandlers({
     host: host as never, run: { id: 'run_c', scopeRevision: 1 } as never, assignment: { id: 'as_c' } as never,
     grant: { personas: RBAC_PERSONAS } as never, secrets: [], metrics, approvedOrigins: [ORIGIN], verifyBackend: null, hostMintLedger: [],
+    findingSink: createRecordingFindingSink({
+      storage: host.storage as never, run: { id: 'run_c', scopeRevision: 1 } as never, assignment: { id: 'as_c' } as never,
+      observers: { metrics },
+    }).sink,
     hostRolePremises: [{
       kind: 'whitebox_guard', hostVerified: true, operationKey: 'GET /api/trpc/organisation.member.invite.find',
       file: 'server/org/find-invites.ts', line: 18, symbol: 'findInvites', guardPattern: 'requireRole("owner")', requiredRole: 'owner', scope: 'target',

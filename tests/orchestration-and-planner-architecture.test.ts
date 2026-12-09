@@ -158,7 +158,8 @@ describe('run FSM, effect interpreter and supervisor cutover', () => {
 
     test('same (state, input) yields deep-equal { state, effects } and never mutates a deep-frozen input', () => {
       let s = deepFreeze(withAssignments(running(), ['a1']))
-      for (const input of [...script, { type: 'assignment_settled', assignmentId: 'a1', outcome: { assignmentId: 'a1', kind: 'investigation', status: 'completed' } } as RunInput]) {
+      const settledA1 = { assignmentId: 'a1', kind: 'investigation', status: 'completed', verifyCandidates: [] } as const
+      for (const input of [...script, { type: 'assignment_settled', assignmentId: 'a1', outcome: settledA1 } as RunInput]) {
         const snapshot = JSON.stringify(s)
         const a = reduceRunState(s, deepFreeze(input))
         const b = reduceRunState(s, input)
@@ -241,7 +242,11 @@ describe('run FSM, effect interpreter and supervisor cutover', () => {
           { type: 'phase_complete', phase: 'cancelled' },
           { type: 'tick', nowMs: 1 },
           { type: 'kill_switch', reason: 'again' },
-          { type: 'assignment_settled', assignmentId: 'a1', outcome: { assignmentId: 'a1', kind: 'investigation', status: 'completed' } },
+          {
+            type: 'assignment_settled',
+            assignmentId: 'a1',
+            outcome: { assignmentId: 'a1', kind: 'investigation', status: 'completed', verifyCandidates: [] },
+          },
         ] as RunInput[]) {
           const r = reduceRunState(t.state, later)
           assert.equal(r.state, t.state)
@@ -255,13 +260,27 @@ describe('run FSM, effect interpreter and supervisor cutover', () => {
   describe('6. Budgets, wall-clock and stale revisions', () => {
     test('assignment settlement accrues budgets and pauses the run once a cap is hit', () => {
       const s = withAssignments(running('run-1', { maxRequests: 10 }), ['a1', 'a2'])
-      const first = reduceRunState(s, { type: 'assignment_settled', assignmentId: 'a1', outcome: { assignmentId: 'a1', kind: 'investigation', status: 'completed', metrics: { requests: 4, costUsd: 0.5, turns: 2 } } })
+      const first = reduceRunState(s, {
+        type: 'assignment_settled',
+        assignmentId: 'a1',
+        outcome: {
+          assignmentId: 'a1',
+          kind: 'investigation',
+          status: 'completed',
+          verifyCandidates: [],
+          metrics: { requests: 4, costUsd: 0.5, turns: 2 },
+        },
+      })
       assert.equal(first.state.budgets.usedRequests, 4)
       assert.equal(first.state.budgets.spentUsd, 0.5)
       assert.equal(first.state.status, 'running')
       assert.equal(first.state.frontier.inFlight, 1)
       assert.equal(first.state.frontier.completed, 1)
-      const second = reduceRunState(first.state, { type: 'assignment_settled', assignmentId: 'a2', outcome: { assignmentId: 'a2', kind: 'investigation', status: 'completed', metrics: { requests: 6 } } })
+      const second = reduceRunState(first.state, {
+        type: 'assignment_settled',
+        assignmentId: 'a2',
+        outcome: { assignmentId: 'a2', kind: 'investigation', status: 'completed', verifyCandidates: [], metrics: { requests: 6 } },
+      })
       assert.equal(second.state.budgets.exhausted, true)
       assert.equal(second.state.status, 'budget_paused')
       assert.ok(types(second.effects).includes('emit:run.budget_exhausted'))
@@ -300,7 +319,11 @@ describe('run FSM, effect interpreter and supervisor cutover', () => {
       assert.ok(!stale.effects.some(e => e.type === 'verify'))
       const fresh = reduceRunState(stale.state, { type: 'assignment_settled', assignmentId: 'a2', outcome: { assignmentId: 'a2', kind: 'investigation', status: 'completed', verifyCandidates: [candidate], metrics: { goalRevision: 1 } } })
       assert.deepEqual(fresh.effects.filter(e => e.type === 'verify'), [{ type: 'verify', candidate }])
-      const unknown = reduceRunState(fresh.state, { type: 'assignment_settled', assignmentId: 'a1', outcome: { assignmentId: 'a1', kind: 'investigation', status: 'completed' } })
+      const unknown = reduceRunState(fresh.state, {
+        type: 'assignment_settled',
+        assignmentId: 'a1',
+        outcome: { assignmentId: 'a1', kind: 'investigation', status: 'completed', verifyCandidates: [] },
+      })
       assert.equal(unknown.state, fresh.state)
       assert.deepEqual(types(unknown.effects), ['emit:assignment.stale'])
     })
@@ -498,6 +521,7 @@ describe('run FSM, effect interpreter and supervisor cutover', () => {
       const emitted: string[] = []
       const sup = createRunSupervisor({
         runId: 'run-e2e',
+        mode: 'active',
         frontier,
         pipeline,
         ports: {
@@ -526,7 +550,13 @@ describe('run FSM, effect interpreter and supervisor cutover', () => {
     })
 
     test('early kill_switch tears down via RunScope.dispose() and refuses further transitions', async () => {
-      const sup = createRunSupervisor({ runId: 'run-k' })
+      const sup = createRunSupervisor({
+        runId: 'run-k',
+        mode: 'active',
+        frontier: createFrontierPort(),
+        pipeline: createAssignmentPipeline({ ledger: createAssignmentLedger(), runners: {} }),
+        ports: { verify: c => ({ candidateId: c.id, confirmed: false }) },
+      })
       await sup.dispatch({ type: 'operator', command: { type: 'resume' } })
       await sup.dispatch({ type: 'phase_complete', phase: 'recon' })
       const t: Transition = await sup.dispatch({ type: 'kill_switch', reason: 'operator kill switch' })

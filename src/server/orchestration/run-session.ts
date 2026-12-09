@@ -251,10 +251,13 @@ export function openRunSession(
   const findingSink = graph.findingSink.bind({
     assignment,
     secrets,
-    coverage,
-    metrics,
-    onConfirmedOperation: (origin, method, path, opId) =>
-      observeLeadConfirmed(reviewLeadEscrow, trace, origin, method, path, opId),
+    observers: {
+      coverage,
+      metrics,
+      trace,
+      onConfirmedOperation: (origin, method, path, opId) =>
+        observeLeadConfirmed(reviewLeadEscrow, trace, origin, method, path, opId),
+    },
   })
   const repoDir = resolveV9RepoDir(storage, run.projectId)
   const runtimeServerActions = loadRuntimeServerActionsFromStorage(storage, run.id)

@@ -61,7 +61,7 @@ export type AssignmentKind = 'recon' | 'deterministic' | 'investigation' | 'veri
 
 export type AssignmentStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
 
-export type AssignmentSettledStatus = 'completed' | 'failed' | 'cancelled'
+export type AssignmentSettledStatus = AssignmentOutcome['status']
 
 export interface AssignmentState {
   readonly id: string
@@ -91,15 +91,22 @@ export interface VerifyCandidate {
   readonly evidence?: Readonly<Record<string, unknown>>
 }
 
-export interface AssignmentOutcome<K extends AssignmentKind = AssignmentKind> {
+interface AssignmentOutcomeBase<K extends AssignmentKind> {
   readonly assignmentId: string
   readonly kind: K
-  readonly status: AssignmentSettledStatus
-  readonly summary?: string
-  readonly error?: string
-  readonly verifyCandidates?: readonly VerifyCandidate[]
+  /** Spend + `goalRevision` telemetry; charged to budgets for every settled status. */
   readonly metrics?: Readonly<Record<string, number>>
 }
+
+/** Terminal assignment outcome, discriminated on `status` (exhaustive in `reduceRunState`). */
+export type AssignmentOutcome<K extends AssignmentKind = AssignmentKind> =
+  | (AssignmentOutcomeBase<K> & {
+    readonly status: 'completed'
+    readonly summary?: string
+    readonly verifyCandidates: readonly VerifyCandidate[]
+  })
+  | (AssignmentOutcomeBase<K> & { readonly status: 'failed'; readonly error: string })
+  | (AssignmentOutcomeBase<K> & { readonly status: 'cancelled'; readonly reason: string })
 
 export interface VerdictSummary {
   readonly candidateId: string

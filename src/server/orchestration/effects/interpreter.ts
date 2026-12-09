@@ -29,6 +29,14 @@ export interface EffectPorts {
   dispose?(reason: string): MaybePromise<unknown>
 }
 
+/** Host ports for an active `RunSupervisor`: its pipeline owns `dispatch`, so `verify` must be live. */
+export interface ActiveEffectPorts extends Omit<EffectPorts, 'dispatch' | 'verify'> {
+  verify(candidate: VerifyCandidate, scope: RunScope): MaybePromise<unknown>
+}
+
+/** Observe-only host ports for a shadow `RunSupervisor` (no dispatch / verify / persist ever runs). */
+export type ShadowEffectPorts = Pick<EffectPorts, 'emit' | 'onTimer' | 'dispose'>
+
 export type TimerHandle = unknown
 
 export interface EffectInterpreterDeps {

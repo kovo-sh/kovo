@@ -14,6 +14,7 @@
  *    emits `dispatch` effects); `composePhaseDrivers` layers per-phase `PhaseDriver`s on top.
  */
 import type { RunStatus } from '../../../domain.ts'
+import { assertNever } from '../../run-status.ts'
 import type {
   AssignmentOutcome,
   AssignmentPlan,
@@ -142,6 +143,17 @@ function settleBudgets(b: BudgetSnapshot, metrics: Readonly<Record<string, numbe
   return Object.freeze({ ...next, exhausted: b.exhausted || capHit(next) })
 }
 
+/** Exhaustive per-status settlement detail: failures/cancellations always carry their cause. */
+function settledDetail(outcome: AssignmentOutcome): Readonly<Record<string, string>> {
+  switch (outcome.status) {
+    case 'completed':
+      return outcome.summary !== undefined ? { status: outcome.status, summary: outcome.summary } : { status: outcome.status }
+    case 'failed': return { status: outcome.status, error: outcome.error }
+    case 'cancelled': return { status: outcome.status, reason: outcome.reason }
+    default: return assertNever(outcome, 'Unhandled AssignmentOutcome status in reduceSettled')
+  }
+}
+
 function reduceSettled(state: RunState, assignmentId: string, outcome: AssignmentOutcome): Transition {
   const current = state.assignments[assignmentId]
   if (!current || !isInFlight(current)) {
@@ -153,12 +165,13 @@ function reduceSettled(state: RunState, assignmentId: string, outcome: Assignmen
   const budgets = settleBudgets(state.budgets, outcome.metrics)
   const frontier = withFrontier(state.frontier, { inFlight: countInFlight(assignments), completed: state.frontier.completed + 1 })
   let next: RunState = { ...state, assignments, budgets, frontier }
+  const detail = settledDetail(outcome)
   const effects: Effect[] = [
-    { type: 'persist', entity: 'assignment', payload: { runId: state.runId, assignmentId, kind: current.kind, status: outcome.status, staleRevision } },
-    emit(staleRevision ? 'assignment.stale_revision' : 'assignment.settled', `Assignment ${outcome.status}.`, { assignmentId, status: outcome.status }),
+    { type: 'persist', entity: 'assignment', payload: { runId: state.runId, assignmentId, kind: current.kind, staleRevision, ...detail } },
+    emit(staleRevision ? 'assignment.stale_revision' : 'assignment.settled', `Assignment ${outcome.status}.`, { assignmentId, ...detail }),
   ]
   if (!staleRevision && outcome.status === 'completed') {
-    for (const candidate of outcome.verifyCandidates ?? []) effects.push({ type: 'verify', candidate })
+    for (const candidate of outcome.verifyCandidates) effects.push({ type: 'verify', candidate })
   }
   if (budgets.exhausted && !state.budgets.exhausted) next = budgetExhaustedPause(next, budgets, effects)
   return transition(next, effects)

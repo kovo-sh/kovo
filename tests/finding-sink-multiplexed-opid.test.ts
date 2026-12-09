@@ -10,8 +10,9 @@ import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { computeFindingFingerprint } from '../src/server/core/dedup/finding-fingerprint.ts'
 import { Store } from '../src/server/store.ts'
-import { createFindingSink, type ConfirmedOutcome } from '../src/server/verify/finding-sink.ts'
+import type { ConfirmedOutcome } from '../src/server/verify/finding-sink.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { createRecordingFindingSink } from './helpers/finding-sink-fake.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const ORIGIN = 'http://127.0.0.1:4418'
@@ -36,7 +37,7 @@ async function sinkHarness(t: TestContext) {
     'test',
   )
   const superseded: string[] = []
-  const sink = createFindingSink({
+  const { sink } = createRecordingFindingSink({
     storage: {
       addArtifact: storage.addArtifact.bind(storage),
       createReplaySpec: storage.createReplaySpec.bind(storage),
@@ -51,7 +52,6 @@ async function sinkHarness(t: TestContext) {
     },
     run,
     assignment,
-    secrets: [],
   })
   const fingerprintOf = (findingId: string): string | undefined =>
     storage.queryFindings(run.id, { id: findingId, includeSuperseded: true, limit: 1 })[0]

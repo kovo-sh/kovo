@@ -361,7 +361,8 @@ describe('W3-A1 orchestration SPI, RunScope, and RunActor bridge', () => {
         case 'assignment_settled': {
           const prev = state.assignments[input.assignmentId]
           if (!prev) return { state, effects: [] }
-          const effects: Effect[] = (input.outcome.verifyCandidates ?? []).map(candidate => ({ type: 'verify', candidate }))
+          const candidates = input.outcome.status === 'completed' ? input.outcome.verifyCandidates : []
+          const effects: Effect[] = candidates.map(candidate => ({ type: 'verify', candidate }))
           return {
             state: {
               ...state,
@@ -489,7 +490,7 @@ describe('W3-A1 orchestration SPI, RunScope, and RunActor bridge', () => {
       inFlightIds: [],
       closedRootViolationEdges: state.frontier.closedRootEdges,
     }
-    frontier.closeRootViolationEdge?.('edge:b', 'finding-1')
+    frontier.closeRootViolationEdge('edge:b', 'finding-1')
     const proposals = await source.propose(view, { maxProposals: 10 }, new AbortController().signal)
     const preview = frontier.preview(proposals)
     assert.deepEqual(preview.counts, { proposed: 3, accepted: 1, rejected: 2, closedByRootEdge: 1 })
@@ -521,7 +522,7 @@ describe('W3-A1 orchestration SPI, RunScope, and RunActor bridge', () => {
         const handle = scope.own(`handle:${a.id}`, () => ({ open: true }), h => { h.open = false })
         assert.equal(scope.assertAlive('run'), true)
         assert.equal(handle.open, true)
-        return { assignmentId: a.id, kind: a.kind, status: 'completed', metrics: { requests: 3 } }
+        return { assignmentId: a.id, kind: a.kind, status: 'completed', verifyCandidates: [], metrics: { requests: 3 } }
       },
     }
     const plan: AssignmentPlan = { id: 'as-1', runId: 'run-ledger', kind: 'recon', target: 'https://lab.local' }
