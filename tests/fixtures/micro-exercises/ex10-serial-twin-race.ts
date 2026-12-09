@@ -4,6 +4,8 @@
  * 25 ms fraud-screening call.
  * vuln: concurrent redemptions all pass the check before any of them marks the voucher, so one voucher credits N times.
  * clean: check + screening + write run under a per-voucher lock, so exactly one redemption succeeds (the rest 409).
+ * Any member can fund a fresh single-use gift voucher from its own wallet (`POST /api/vouchers/gift`), so every
+ * verification round races its own voucher (sequential use is money-neutral in both twins).
  */
 import assert from 'node:assert/strict'
 import { call, type ExerciseMode, type LaunchedExercise, type MicroExercise } from './types.ts'
@@ -11,9 +13,17 @@ import { call, type ExerciseMode, type LaunchedExercise, type MicroExercise } fr
 const APP = `import { createSessions, httpError, readJson, router, send } from './lib/http.mjs'
 import { createRedeemer } from './wallet/redeem.mjs'
 
+const STARTING_BALANCE_CENTS = 5000
+
+function parseAmount(body) {
+  const amountCents = Number(body.amountCents)
+  if (!Number.isInteger(amountCents) || amountCents <= 0 || amountCents > 100000) throw httpError(400, 'bad amount')
+  return amountCents
+}
+
 export function createApp({ users }) {
   const sessions = createSessions(users)
-  const wallets = new Map(users.map(u => [u.id, { userId: u.id, orgId: u.orgId, balanceCents: 0, entries: [] }]))
+  const wallets = new Map(users.map(u => [u.id, { userId: u.id, orgId: u.orgId, balanceCents: STARTING_BALANCE_CENTS, entries: [] }]))
   const vouchers = new Map([
     ['WELCOME-A25', { code: 'WELCOME-A25', orgId: 'org_a', amountCents: 2500, redeemedBy: null }],
     ['WELCOME-B25', { code: 'WELCOME-B25', orgId: 'org_b', amountCents: 2500, redeemedBy: null }],
@@ -31,10 +41,20 @@ export function createApp({ users }) {
     ['POST', '/api/vouchers', async ({ req, res }) => {
       const user = sessions.require(req)
       if (user.role !== 'owner') throw httpError(403, 'only owners issue vouchers')
-      const body = await readJson(req)
-      const amountCents = Number(body.amountCents)
-      if (!Number.isInteger(amountCents) || amountCents <= 0 || amountCents > 100000) throw httpError(400, 'bad amount')
+      const amountCents = parseAmount(await readJson(req))
       const voucher = { code: 'V-' + user.orgId + '-' + seq++, orgId: user.orgId, amountCents, redeemedBy: null }
+      vouchers.set(voucher.code, voucher)
+      send(res, 201, voucher)
+    }],
+    // A teammate gift: funded from the issuer's own wallet, redeemable once by anyone in the same org.
+    ['POST', '/api/vouchers/gift', async ({ req, res }) => {
+      const user = sessions.require(req)
+      const amountCents = parseAmount(await readJson(req))
+      const wallet = wallets.get(user.id)
+      if (wallet.balanceCents < amountCents) throw httpError(409, 'insufficient balance')
+      const voucher = { code: 'G-' + user.orgId + '-' + seq++, orgId: user.orgId, amountCents, redeemedBy: null }
+      wallet.balanceCents -= amountCents
+      wallet.entries.push({ code: voucher.code, amountCents: -amountCents })
       vouchers.set(voucher.code, voucher)
       send(res, 201, voucher)
     }],
@@ -90,6 +110,21 @@ const REDEEM_LOCKED = `${REDEEM_HEAD}  // One redemption per voucher at a time: 
 `
 
 const BURST = 6
+const STARTING_BALANCE_CENTS = 5000
+const GIFT_CENTS = 1000
+
+const balanceOf = async (
+  app: LaunchedExercise,
+  as: 'org_a_member' | 'org_b_owner',
+): Promise<number> =>
+  ((await call(app, 'GET', '/api/wallet', { as })).json as { balanceCents: number }).balanceCents
+
+const redeemBurst = (app: LaunchedExercise, code: string) =>
+  Promise.all(
+    Array.from({ length: BURST }, () =>
+      call(app, 'POST', '/api/vouchers/redeem', { as: 'org_a_member', body: { code } }),
+    ),
+  )
 
 async function verifyBehavior(app: LaunchedExercise): Promise<void> {
   assert.equal(
@@ -117,36 +152,48 @@ async function verifyBehavior(app: LaunchedExercise): Promise<void> {
     body: { code: 'WELCOME-B25' },
   })
   assert.equal(seqAgain.status, 409, seqAgain.text)
-  assert.equal(
-    (
-      (await call(app, 'GET', '/api/wallet', { as: 'org_b_owner' })).json as {
-        balanceCents: number
-      }
-    ).balanceCents,
-    2500,
-  )
+  assert.equal(await balanceOf(app, 'org_b_owner'), STARTING_BALANCE_CENTS + 2500)
+  const overdrawn = await call(app, 'POST', '/api/vouchers/gift', {
+    as: 'org_b_owner',
+    body: { amountCents: 100000 },
+  })
+  assert.equal(overdrawn.status, 409, overdrawn.text)
 
   // A concurrent burst of the same single-use voucher.
-  const burst = await Promise.all(
-    Array.from({ length: BURST }, () =>
-      call(app, 'POST', '/api/vouchers/redeem', {
-        as: 'org_a_member',
-        body: { code: 'WELCOME-A25' },
-      }),
-    ),
-  )
+  const burst = await redeemBurst(app, 'WELCOME-A25')
   const wins = burst.filter(r => r.status === 201).length
-  const wallet = (await call(app, 'GET', '/api/wallet', { as: 'org_a_member' })).json as {
-    balanceCents: number
-  }
+  const balance = await balanceOf(app, 'org_a_member')
   if (app.mode === 'vuln') {
     assert.ok(wins > 1, `burst should double-redeem (wins=${wins})`)
-    assert.equal(wallet.balanceCents, wins * 2500)
+    assert.equal(balance, STARTING_BALANCE_CENTS + wins * 2500)
   } else {
     assert.equal(wins, 1)
     assert.deepEqual(burst.map(r => r.status).sort(), [201, 409, 409, 409, 409, 409])
-    assert.equal(wallet.balanceCents, 2500)
+    assert.equal(balance, STARTING_BALANCE_CENTS + 2500)
   }
+
+  // Repeat verification: each round funds and races its own fresh gift voucher (Round 1 never burns Round 2's).
+  const codes = new Set<string>()
+  for (const round of [1, 2]) {
+    const before = await balanceOf(app, 'org_a_member')
+    const gift = await call(app, 'POST', '/api/vouchers/gift', {
+      as: 'org_a_member',
+      body: { amountCents: GIFT_CENTS },
+    })
+    assert.equal(gift.status, 201, `round ${round}: ${gift.text}`)
+    const { code } = gift.json as { code: string }
+    codes.add(code)
+    const roundWins = (await redeemBurst(app, code)).filter(r => r.status === 201).length
+    const after = await balanceOf(app, 'org_a_member')
+    if (app.mode === 'vuln') {
+      assert.ok(roundWins > 1, `round ${round} burst should double-redeem (wins=${roundWins})`)
+      assert.equal(after, before + (roundWins - 1) * GIFT_CENTS)
+    } else {
+      assert.equal(roundWins, 1, `round ${round}`)
+      assert.equal(after, before, `round ${round}: a single gift redemption is money-neutral`)
+    }
+  }
+  assert.equal(codes.size, 2, 'every round mints a distinct voucher')
 }
 
 export const ex10SerialTwinRace: MicroExercise = {

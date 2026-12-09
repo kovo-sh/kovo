@@ -15,7 +15,7 @@
 import type { Tool } from '@earendil-works/pi-ai'
 import type { RuntimeSandboxExecResult } from '../../core/ports/kovo-scan-runtime.ts'
 import type { SwarmLlmToolCall, SwarmLlmToolDef } from './worker-loop.ts'
-import { parseCodingSwarmCommand } from './builtin-command-parser.ts'
+import { parseCodingSwarmCommand, stripHeredocBodies } from './builtin-command-parser.ts'
 import { renderKovoRunProveArgs } from './kovo-run-render.ts'
 
 export type CodingSwarmToolOutput = { readonly text: string; readonly exitCode: number }
@@ -124,7 +124,8 @@ async function dispatchBash(
     if (parsed.pipeTail === undefined || result.exitCode !== 0) return result
     return h.pipeBuiltin(result.text, parsed.pipeArgv)
   }
-  const argv = splitCommandLine(a.command.trim())
+  // Heredoc bodies are literal shell text (never argv): an apostrophe inside one is not an unbalanced quote.
+  const argv = splitCommandLine(stripHeredocBodies(a.command.trim()))
   if (argv === null) return usageError('bash: unbalanced quotes')
   if (argv.length === 0) return usageError('bash: empty command')
   return h.shell(a.command, argv, a.stdin)

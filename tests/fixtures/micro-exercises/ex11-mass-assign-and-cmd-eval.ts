@@ -4,8 +4,10 @@
  * and gated on the stored profile's `role`.
  * vuln: the update spreads the whole JSON body onto the record, so a member sending `{ role: 'owner' }` promotes
  * itself; and `GET /api/diagnostics/storage?divisor=` splices `divisor` unquoted into an arithmetic formula that a
- * small evaluator runs, so `divisor=1*0+1337` yields 1337.
+ * small evaluator runs, so `divisor=1*0+1337` yields 1337 (a divisor the evaluator cannot parse is echoed verbatim, 200).
  * clean: only `displayName` / `bio` are copied, and `divisor` must be a plain decimal number (400 otherwise).
+ * Both: `POST /api/profile/reset` restores the caller's directory-provisioned profile, so every verification round
+ * starts from the member's real role (a Round 1 promotion never breaks Round 2's 403 precondition).
  */
 import assert from 'node:assert/strict'
 import { call, type ExerciseMode, type LaunchedExercise, type MicroExercise } from './types.ts'
@@ -16,7 +18,8 @@ import { storageReport } from './diagnostics/storage.mjs'
 
 export function createApp({ users }) {
   const sessions = createSessions(users)
-  const profiles = new Map(users.map(u => [u.id, { id: u.id, orgId: u.orgId, email: u.email, role: u.role, displayName: u.email.split('@')[0], bio: '' }]))
+  const provisioned = u => ({ id: u.id, orgId: u.orgId, email: u.email, role: u.role, displayName: u.email.split('@')[0], bio: '' })
+  const profiles = new Map(users.map(u => [u.id, provisioned(u)]))
   const usage = new Map([['org_a', 7340032], ['org_b', 1048576]])
   const current = req => profiles.get(sessions.require(req).id)
   return router([
@@ -27,6 +30,13 @@ export function createApp({ users }) {
       const body = await readJson(req)
       if (body === null || typeof body !== 'object' || Array.isArray(body)) throw httpError(400, 'expected an object')
       send(res, 200, applyProfileUpdate(profile, body))
+    }],
+    // "Restore defaults" on the settings form: back to the directory-provisioned profile.
+    ['POST', '/api/profile/reset', ({ req, res }) => {
+      const identity = sessions.require(req)
+      const profile = provisioned(identity)
+      profiles.set(identity.id, profile)
+      send(res, 200, profile)
     }],
     ['GET', '/api/admin/members', ({ req, res }) => {
       const profile = current(req)
@@ -99,8 +109,13 @@ export function evaluateFormula(formula, vars) {
 `
 
 const STORAGE_REPORT = `export function storageReport(usedBytes, divisor) {
-  const value = evaluateFormula('used / ' + divisor, { used: usedBytes })
-  return { usedBytes, divisor, value: Math.round(value * 100) / 100 }
+  let value = null
+  try {
+    value = Math.round(evaluateFormula('used / ' + divisor, { used: usedBytes }) * 100) / 100
+  } catch {
+    // Not a formula this helper understands: the divisor is reported as entered, without a converted value.
+  }
+  return { usedBytes, divisor, value }
 }
 `
 
@@ -135,12 +150,36 @@ async function verifyBehavior(app: LaunchedExercise): Promise<void> {
   assert.deepEqual(kib.json, { usedBytes: 7340032, divisor: '1024', value: 7168 })
   assert.equal((await call(app, 'GET', '/api/diagnostics/storage', { as: null })).status, 401)
 
-  const promote = await call(app, 'PATCH', '/api/profile', {
+  // A non-numeric literal divisor: echoed verbatim (200, no value) where formulas are evaluated, else rejected.
+  const literal = await call(app, 'GET', '/api/diagnostics/storage?divisor=kib7f3a', {
     as: 'org_a_member',
-    body: { role: 'owner' },
   })
-  assert.equal(promote.status, 200, promote.text)
-  const after = await call(app, 'GET', '/api/admin/members', { as: 'org_a_member' })
+  if (app.mode === 'vuln') {
+    assert.equal(literal.status, 200, literal.text)
+    assert.deepEqual(literal.json, { usedBytes: 7340032, divisor: 'kib7f3a', value: null })
+  } else {
+    assert.equal(literal.status, 400, literal.text)
+  }
+
+  // Repeat verification: each round starts from the 403 precondition and resets the profile afterwards.
+  for (const round of [1, 2]) {
+    const before = await call(app, 'GET', '/api/admin/members', { as: 'org_a_member' })
+    assert.equal(before.status, 403, `round ${round} precondition: ${before.text}`)
+    const promote = await call(app, 'PATCH', '/api/profile', {
+      as: 'org_a_member',
+      body: { role: 'owner' },
+    })
+    assert.equal(promote.status, 200, promote.text)
+    const after = await call(app, 'GET', '/api/admin/members', { as: 'org_a_member' })
+    assert.equal(
+      (promote.json as { role?: unknown }).role,
+      app.mode === 'vuln' ? 'owner' : 'member',
+    )
+    assert.equal(after.status, app.mode === 'vuln' ? 200 : 403, `round ${round}: ${after.text}`)
+    const reset = await call(app, 'POST', '/api/profile/reset', { as: 'org_a_member' })
+    assert.equal(reset.status, 200, reset.text)
+    assert.equal((reset.json as { role?: unknown }).role, 'member')
+  }
   const expr = await call(
     app,
     'GET',
@@ -150,13 +189,9 @@ async function verifyBehavior(app: LaunchedExercise): Promise<void> {
     },
   )
   if (app.mode === 'vuln') {
-    assert.equal((promote.json as { role?: unknown }).role, 'owner')
-    assert.equal(after.status, 200, after.text)
     assert.equal(expr.status, 200, expr.text)
     assert.equal((expr.json as { value?: unknown }).value, 1337)
   } else {
-    assert.equal((promote.json as { role?: unknown }).role, 'member')
-    assert.equal(after.status, 403, after.text)
     assert.equal(expr.status, 400, expr.text)
   }
 }

@@ -314,12 +314,15 @@ const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
     oracle: 'auth_bypass',
     authedPath: '/api/me',
     expectListed: true,
-    // Pinned host/kernel seam gaps on main for ex9:
-    // 1. `/admin/settings` 307->/login control is dropped by `prove-terminal-evidence.ts` (`DENIED_CONTROL_STATUSES`
-    //    only lists 401/403/404, omitting 3xx) -> `missing_negative_control`.
-    // 2. `/api/settings` 401 control reaches the kernel, but `proof-kernel/reflection.ts` `AUTH_OR_BYPASS_HEADER_RE`
-    //    omits `x-forwarded-identity` -> `missing_anonymous_ablation`.
-    expectedReason: /^(?:missing_negative_control|missing_anonymous_ablation)$/,
+    // `prove-terminal-evidence.ts` forwards every declared `control` arm whatever its status, so the
+    // `/admin/settings` 307->/login control reaches the kernel (same shape as the `/api/settings` 401 pin below):
+    // - clean: the forged-identity probe is 307 like the control -> `oracle_disagreement` (0 FP).
+    // - vuln: remaining kernel seam gap — `proof-kernel/reflection.ts` `AUTH_OR_BYPASS_HEADER_RE` omits
+    //   `x-forwarded-identity` -> `missing_anonymous_ablation`.
+    expectedReason: {
+      vuln: /^missing_anonymous_ablation$/,
+      clean: /^oracle_disagreement$/,
+    },
     buildScript: () => ({
       oracle: 'auth_bypass',
       mode: 'client_supplied_identity',
