@@ -20,10 +20,11 @@
  *      each cell under `--cell-timeout-sec <timeout-sec>` and `--budget <budget-usd>`. The babysitter aborts on the
  *      first failed / FP `cell-done` line. A scored race that only lacked a WINNER (exit 1 with a scorecard)
  *      is normalized to 0 so the babysitter wakes only on real anomalies; this gate decides from the JSON.
- *   3. `collect` on the worker (ssh, or in-process for `--host local`): counts, computed inside SQLite over the
+ *   3. `collect` on the worker (ssh, or in-process for `--host local`): read-only counts over the
  *      cell transcripts (`<run>/transcripts/<slot>/<engine>_<target>/agent-sessions/*.sqlite`), only
- *      structured fields leave: prove calls (bash `kovo-run --prove` + `run_proof_script` / `prove_kernel`
- *      tool calls; the cell JSON's host `kernel.prove_calls` counter wins when every cell reports it), `exit=127` tool results, and the top
+ *      structured fields leave: prove calls (bash `kovo-run --prove` + direct `PROVE_TOOL_NAMES`
+ *      tool calls, see `lib/recall-canary-collect.mjs`; the cell JSON's host `kernel.prove_calls` counter wins
+ *      when every cell reports it), `exit=127` tool results, and the top
  *      `{ oracle, failedStage, reasonCode }` prove-rejection tuples. Raw tool text never leaves SQLite.
  *   4. Gate (`evaluateCanaryGate`): exit 0 ONLY when every requested engine has `confirmed >= 1`, `twinFp === 0`,
  *      `exit127 === 0`, `proveCalls >= 1` (and, with a twin, a twin cell that actually ran); else exit 1 with
@@ -35,22 +36,25 @@
  * Exit: 0 PASS, 1 FAIL, 2 usage.
  */
 import { spawn } from 'node:child_process'
-import {
-  chmodSync,
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import {
+  codeOrNull,
+  collectTranscriptTelemetry,
+  lastJsonLine,
+  parsePreflightReport,
+  snapshotPreflightDataDir,
+} from './lib/recall-canary-collect.mjs'
 import { DEFAULT_REMOTE_REPO_DIR, remotePathExpr, shellQuote } from './pool-scheduler.mjs'
+
+export {
+  collectTranscriptTelemetry,
+  parsePreflightReport,
+  PROVE_TOOL_NAMES,
+  snapshotPreflightDataDir,
+} from './lib/recall-canary-collect.mjs'
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 export const CANARY_SCHEMA = 'kovo.recall-canary/v1'
@@ -78,7 +82,6 @@ export const USAGE = `Usage: node scripts/recall-canary.mjs [--target <app>] [--
   node scripts/recall-canary.mjs collect --transcripts <dir> --engines <csv> --targets <csv>`
 
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/
-const CODE_RE = /^[A-Za-z0-9_.:/-]{1,80}$/
 const LOCAL_HOSTS = new Set(['local', 'localhost'])
 
 export class CanaryUsageError extends Error {}
@@ -189,50 +192,6 @@ export const canaryRoot = (env = process.env) =>
 /** Source Kovo data dir the preflight snapshots: `KOVO_DATA_DIR`, else `~/guardian-data` (never opened writable). */
 export const preflightSourceDataDir = (env = process.env) =>
   resolve(env.KOVO_DATA_DIR || join(env.HOME || homedir(), 'guardian-data'))
-
-/** Top-level data-dir files the snapshot carries besides `kovo.sqlite` (profile breaker metadata). */
-const SNAPSHOT_EXTRA_FILES = Object.freeze(['.model-profile-failures.json'])
-
-/**
- * Ephemeral, owner-only preflight data dir under `scratchRoot`: `kovo.sqlite` copied through a read-only
- * `VACUUM INTO` (consistent even mid-write under WAL) plus the regular files of `credentials/` at mode 600.
- * Nothing else is copied, so `process-lock*` is never read or touched. `cleanup()` removes the whole dir.
- */
-export function snapshotPreflightDataDir(sourceDir, scratchRoot) {
-  mkdirSync(scratchRoot, { recursive: true, mode: 0o700 })
-  const dir = mkdtempSync(join(scratchRoot, 'recall-canary-preflight-'))
-  chmodSync(dir, 0o700)
-  const cleanup = () => rmSync(dir, { recursive: true, force: true })
-  try {
-    const db = join(sourceDir, 'kovo.sqlite')
-    if (existsSync(db)) {
-      const dest = join(dir, 'kovo.sqlite')
-      const src = new DatabaseSync(db, { readOnly: true })
-      try {
-        src.exec(`VACUUM INTO '${dest.replaceAll("'", "''")}'`)
-      } finally {
-        src.close()
-      }
-      chmodSync(dest, 0o600)
-    }
-    const copy = (from, to) => {
-      copyFileSync(from, to)
-      chmodSync(to, 0o600)
-    }
-    for (const f of SNAPSHOT_EXTRA_FILES)
-      if (existsSync(join(sourceDir, f))) copy(join(sourceDir, f), join(dir, f))
-    const creds = join(sourceDir, 'credentials')
-    if (existsSync(creds)) {
-      mkdirSync(join(dir, 'credentials'), { mode: 0o700 })
-      for (const e of readdirSync(creds, { withFileTypes: true }))
-        if (e.isFile()) copy(join(creds, e.name), join(dir, 'credentials', e.name))
-    }
-  } catch (err) {
-    cleanup()
-    throw err
-  }
-  return { dir, cleanup }
-}
 
 /** Local foundry checkout: `--foundry-dir` > `KOVO_FOUNDRY_DIR` > `~/guardian-lab/foundry` > `~/foundry`. */
 export function resolveFoundryDir(explicit, env = process.env, exists = existsSync) {
@@ -427,94 +386,6 @@ export function engineRowsFromRace(raceDoc, plan) {
   })
 }
 
-/** Kernel prove tools dispatched directly (not through bash `kovo-run --prove`). */
-export const PROVE_TOOL_NAMES = Object.freeze(['run_proof_script', 'prove_kernel'])
-const PROVE_CMD = `coalesce(json_extract(c.value, '$.arguments.command'), '')`
-const PROVE_CALLS_SQL = `SELECT count(*) AS n
-  FROM entries e, json_each(e.record, '$.model') m, json_each(m.value, '$.content') c
- WHERE json_extract(m.value, '$.role') = 'assistant' AND json_extract(c.value, '$.type') = 'toolCall'
-   AND (json_extract(c.value, '$.name') IN (${PROVE_TOOL_NAMES.map(n => `'${n}'`).join(', ')})
-        OR (substr(ltrim(${PROVE_CMD}), 1, 8) = 'kovo-run' AND instr(${PROVE_CMD}, '--prove') > 0))`
-const RESULT_TEXT = `json_extract(c.value, '$.text')`
-const EXIT127_SQL = `SELECT count(*) AS n
-  FROM entries e, json_each(e.record, '$.model') m, json_each(m.value, '$.content') c
- WHERE json_extract(m.value, '$.role') = 'toolResult'
-   AND (${RESULT_TEXT} = 'exit=127' OR substr(${RESULT_TEXT}, 1, 9) = 'exit=127' || char(10))`
-const BODY = `substr(${RESULT_TEXT}, instr(${RESULT_TEXT}, char(10)) + 1)`
-const REJECTS_SQL = `SELECT json_extract(b, '$.oracle') AS oracle, json_extract(b, '$.failedStage') AS failedStage,
-       json_extract(b, '$.reasonCode') AS reasonCode, count(*) AS n
-  FROM (SELECT ${BODY} AS b
-          FROM entries e, json_each(e.record, '$.model') m, json_each(m.value, '$.content') c
-         WHERE json_extract(m.value, '$.role') = 'toolResult' AND json_extract(c.value, '$.type') = 'text'
-           AND substr(${RESULT_TEXT}, 1, 5) = 'exit=')
- WHERE json_valid(b) AND json_type(b, '$.confirmed') = 'false' AND json_extract(b, '$.reasonCode') IS NOT NULL
- GROUP BY 1, 2, 3`
-
-const codeOrNull = v => (typeof v === 'string' && CODE_RE.test(v) ? v : null)
-const cellDirName = (engine, target) => `${engine}@${target}`.replace(/[^A-Za-z0-9._-]/g, '_')
-
-/** Every `agent-sessions/*.sqlite` under `<transcripts>/<slot>/<cellDir>/`, keyed by cell dir name. */
-function sessionFilesByCell(transcriptsRoot) {
-  const out = new Map()
-  const dirs = p =>
-    existsSync(p) ? readdirSync(p, { withFileTypes: true }).filter(d => d.isDirectory()) : []
-  for (const slot of dirs(transcriptsRoot))
-    for (const cell of dirs(join(transcriptsRoot, slot.name))) {
-      const sessions = join(transcriptsRoot, slot.name, cell.name, 'agent-sessions')
-      if (!existsSync(sessions)) continue
-      const files = readdirSync(sessions)
-        .filter(f => f.endsWith('.sqlite'))
-        .map(f => join(sessions, f))
-      out.set(cell.name, [...(out.get(cell.name) ?? []), ...files])
-    }
-  return out
-}
-
-/**
- * Worker-side, read-only transcript counts per engine (summed over its vuln + twin cells). Only counts and
- * code-shaped rejection tuples leave SQLite; an unreadable session is counted in `unreadableSessions`.
- */
-export function collectTranscriptTelemetry(transcriptsRoot, { engines, targets }) {
-  const byCell = sessionFilesByCell(transcriptsRoot)
-  const telemetry = {}
-  for (const engine of engines) {
-    const t = { proveCalls: 0, exit127: 0, sessions: 0, unreadableSessions: 0, rejects: [] }
-    const tally = new Map()
-    for (const target of targets)
-      for (const file of byCell.get(cellDirName(engine, target)) ?? []) {
-        let db
-        try {
-          db = new DatabaseSync(file, { readOnly: true })
-          t.proveCalls += Number(db.prepare(PROVE_CALLS_SQL).get()?.n ?? 0)
-          t.exit127 += Number(db.prepare(EXIT127_SQL).get()?.n ?? 0)
-          for (const r of db.prepare(REJECTS_SQL).all()) {
-            const tuple = [r.oracle, r.failedStage, r.reasonCode].map(codeOrNull)
-            const key = tuple.join('\u0000')
-            const prev = tally.get(key) ?? {
-              oracle: tuple[0],
-              failedStage: tuple[1],
-              reasonCode: tuple[2],
-              count: 0,
-            }
-            prev.count += Number(r.n) || 0
-            tally.set(key, prev)
-          }
-          t.sessions += 1
-        } catch {
-          // Counted and carried into every row; evaluateCanaryGate fails closed on any unreadable session.
-          t.unreadableSessions += 1
-        } finally {
-          db?.close()
-        }
-      }
-    t.rejects = [...tally.values()].sort(
-      (a, b) => b.count - a.count || String(a.reasonCode).localeCompare(String(b.reasonCode)),
-    )
-    telemetry[engine] = t
-  }
-  return telemetry
-}
-
 /**
  * Join scorecard rows with transcript telemetry (null telemetry = unavailable, the gate fails closed).
  * `proveCalls` prefers the host cell counter (`cellProveCalls`) over the transcript count; `proveCallsSource` says which.
@@ -619,17 +490,6 @@ export function runArgv(argv, { env = process.env, stream = false } = {}) {
   })
 }
 
-const lastJsonLine = text => {
-  for (const line of String(text).trim().split('\n').reverse()) {
-    try {
-      return JSON.parse(line)
-    } catch {
-      // not a JSON line; keep scanning upwards
-    }
-  }
-  return null
-}
-
 const readJsonOrNull = path => {
   try {
     return JSON.parse(readFileSync(path, 'utf8'))
@@ -705,7 +565,7 @@ export async function runCanary(plan, deps = defaultCanaryDeps()) {
     top_rejected_attempts: [],
   }
   const pre = await deps.preflight(plan)
-  report.preflight = { code: pre.code, verdict: lastJsonLine(pre.stdout)?.verdict ?? null }
+  report.providerPreflight = parsePreflightReport(pre)
   if (pre.code !== 0) {
     const detail = `exit=${pre.code}${pre.error ? ` ${pre.error}` : ''}`
     report.failures.push({ engine: null, reason: 'preflight_failed', detail })
