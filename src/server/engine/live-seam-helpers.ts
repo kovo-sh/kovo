@@ -16,6 +16,7 @@ import { findDeterministicHeaderViolation, normalizeOriginAllowlist, personaAllo
 import { hostCoverageOutcome, normalizeBreakerOrigin, type HostTimeoutBreaker } from './host-timeout-breaker.ts'
 import type { LiveRunGraph } from './live-adapters.ts'
 import { isLocalLabAllowed } from '../core/config/index.ts'
+import { assertNever } from '../../shared/run-status.ts'
 
 /** Stable, actionable denial code for an unapproved public-target state change (kept in audit meta + events). */
 export const V9_STATE_CHANGE_DENIAL_CODE = 'state_change_requires_approval'
@@ -182,40 +183,97 @@ export type V9CoverageRecorder = (run: Run, assignmentId: string, entry: V9Cover
 /** Default OWASP cell for an origin-level v9 sweep close-out (v9 hunts authorization / invariant chains). */
 export const V9_SWEEP_COVERAGE_CATEGORY = 'broken-access-control'
 const MAX_SWEEP_EXCHANGE_IDS = 3
+/** Sweep cells are origin-wide: the wildcard route keeps the store from inferring a single probed route from an exchange. */
+const V9_SWEEP_ROUTE = '*'
+
+/**
+ * How one candidate chain for an `(origin, category)` cell ended: a kernel verdict (`confirmed` / `refuted`), a verify
+ * attempt that ended on a proof gap (`unsettled`), or a formed candidate no verifier ever ran (`not_attempted`).
+ */
+export type V9CandidateOutcome = 'confirmed' | 'refuted' | 'unsettled' | 'not_attempted'
+
+/** Ledger outcome of one reported coverage cell (a route-scoped cell is one candidate the engine tested). */
+function reportedCandidateOutcome(status: V9CoverageEntry['status']): V9CandidateOutcome {
+  switch (status) {
+    case 'reported': return 'confirmed'
+    case 'no_issue_found': return 'refuted'
+    case 'needs_follow_up': return 'unsettled'
+    default: return assertNever(status, 'v9 coverage status')
+  }
+}
+
+/** Candidate tally of one `(origin, category)` cell; `cellRecorded` = the host accepted a v9-authored cell for it. */
+interface V9CandidateTally { formed: number; settled: number; cellRecorded: boolean }
 
 export interface V9CoverageLedger {
   /** Report one cell (advisory: never throws into the engine; host errors become one structured event). */
   report(entry: V9CoverageEntry): void
-  /** Close out every probed approved origin v9 recorded no cell for (`no_issue_found` on a clean sweep, else a proof gap). */
+  /** Count one candidate chain the `$0` confirm loop formed for `(origin, category)` and how its verify attempt ended. */
+  noteAttempt(origin: string, category: string, outcome: V9CandidateOutcome): void
+  /**
+   * Close out every probed approved origin with no recorded sweep-category cell: `no_issue_found` ONLY when the sweep
+   * completed, reached the origin, and >= 1 candidate settled on a kernel verdict; otherwise a `needs_follow_up` proof gap.
+   */
   closeSweep(approvedOrigins: readonly string[], exchanges: readonly RecordedRequestExchange[], outcome: { completed: boolean; terminationReason: string }): number
+}
+
+const cellKey = (origin: string, category: string): string => `${origin.toLowerCase()}\0${category}`
+
+/** Proof-gap code of an unclean sweep cell (precedence: unreached origin, cut-short sweep, no candidate, no settled verify). */
+function sweepProofGap(
+  reached: boolean, completed: boolean, terminationReason: string, tally: V9CandidateTally | undefined,
+): string | null {
+  if (!reached) return 'v9_sweep_no_answered_exchange'
+  if (!completed) return `v9_sweep_${terminationReason}`
+  if (!tally || tally.formed === 0) return 'v9_sweep_no_candidate_formed'
+  return tally.settled === 0 ? 'v9_sweep_no_verify_attempt' : null
 }
 
 export function createV9CoverageLedger(
   host: Pick<LiveRunGraph, 'storage' | 'recordCoverage'>, run: Run, assignmentId: string,
 ): V9CoverageLedger {
-  const touchedOrigins = new Set<string>()
+  // Run-scoped (dropped with the session): bounded by approved origins x the finding-category taxonomy.
+  const tallies = new Map<string, V9CandidateTally>()
+  const tallyOf = (origin: string, category: string): V9CandidateTally => {
+    const key = cellKey(origin, category)
+    let t = tallies.get(key)
+    if (!t) { t = { formed: 0, settled: 0, cellRecorded: false }; tallies.set(key, t) }
+    return t
+  }
+  const noteAttempt = (origin: string, category: string, outcome: V9CandidateOutcome): void => {
+    const t = tallyOf(origin, category)
+    t.formed += 1
+    if (outcome === 'confirmed' || outcome === 'refuted') t.settled += 1
+  }
   const report = (entry: V9CoverageEntry): void => {
     if (!host.recordCoverage) return
-    touchedOrigins.add(entry.origin.toLowerCase())
-    try { host.recordCoverage(run, assignmentId, entry) } catch (err) {
+    const route = entry.route?.trim()
+    if (route && route !== V9_SWEEP_ROUTE) noteAttempt(entry.origin, entry.category, reportedCandidateOutcome(entry.status))
+    try {
+      host.recordCoverage(run, assignmentId, entry)
+      tallyOf(entry.origin, entry.category).cellRecorded = true
+    } catch (err) {
       try { host.storage.event(run.id, 'v9.option7.coverage_error', `v9 coverage cell rejected for ${entry.origin}: ${(err instanceof Error ? err.message : String(err)).slice(0, 240)}`, { origin: entry.origin, category: entry.category, status: entry.status }) } catch { /* ignore if closed */ }
     }
   }
   return {
     report,
+    noteAttempt,
     closeSweep: (approvedOrigins, exchanges, outcome) => {
       let closed = 0
       for (const origin of approvedOrigins) {
-        const key = origin.toLowerCase()
-        if (touchedOrigins.has(key)) continue
+        const key = origin.toLowerCase(), tally = tallies.get(cellKey(origin, V9_SWEEP_COVERAGE_CATEGORY))
+        if (tally?.cellRecorded) continue
         const onOrigin = exchanges.filter(ex => ex.origin.toLowerCase() === key)
         if (onOrigin.length === 0) continue
         const exchangeIds = onOrigin.filter(ex => ex.status > 0 && ex.status < 500).map(ex => ex.exchangeId).slice(0, MAX_SWEEP_EXCHANGE_IDS)
-        const clean = outcome.completed && exchangeIds.length > 0
+        const gap = sweepProofGap(exchangeIds.length > 0, outcome.completed, outcome.terminationReason, tally)
+        const formed = tally?.formed ?? 0, settled = tally?.settled ?? 0
         report({
-          origin, category: V9_SWEEP_COVERAGE_CATEGORY, status: clean ? 'no_issue_found' : 'needs_follow_up',
-          summary: `Option 7 v9 swept ${onOrigin.length} live exchange(s) on this origin; no candidate chain reached confirmation-kernel confirmation (${outcome.terminationReason}).`,
-          ...(clean ? {} : { proofGapReason: exchangeIds.length === 0 ? 'v9_sweep_no_answered_exchange' : `v9_sweep_${outcome.terminationReason}` }),
+          origin, category: V9_SWEEP_COVERAGE_CATEGORY, route: V9_SWEEP_ROUTE, status: gap === null ? 'no_issue_found' : 'needs_follow_up',
+          summary: `Option 7 v9 swept ${onOrigin.length} live exchange(s) on this origin; ${formed} candidate chain(s) formed, ${settled} settled by a`
+            + ` confirmation-kernel verdict (${outcome.terminationReason}).`,
+          ...(gap === null ? {} : { proofGapReason: gap }),
           ...(exchangeIds.length > 0 ? { exchangeIds } : {}),
         })
         closed += 1
