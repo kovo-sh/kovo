@@ -15,6 +15,7 @@ import {
 } from '../../coverage-category.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { routePatternForPath } from '../../core/scope/policy.ts'
+import { erasedRoute, kernelRoute, matchesTemplate } from '../../core/url/route-shape.ts'
 import { collectCappedOutGaps, formatRouteLabel, normalizeMethodAndRoute, scrub } from './coverage-gaps-capped.ts'
 import type { Store } from '../../store.ts'
 
@@ -52,6 +53,8 @@ export interface CoverageGapReport {
   countsByKind: Record<CoverageGapKind, number>
   gaps: CoverageGapEntry[]
   honestSummary: string
+  /** Structured join counters (`coverage.template_join.matched`); present only when non-zero. */
+  counters?: Readonly<Record<string, number>>
 }
 
 export interface BuildCoverageGapOptions {
@@ -60,11 +63,6 @@ export interface BuildCoverageGapOptions {
   zdr?: boolean
   now?: number
 }
-
-const wafBodyOrHeaderPattern =
-  /\b(?:cloudflare|cf-ray|akamai|incapsula|imperva|aws\s*waf|sucuri|mod_security|modsecurity|datadome|perimeterx|captcha|access\s+denied|request\s+blocked|bot\s+detected|rate\s+limit(?:ed)?)\b/i
-
-const wafHeaderNames = new Set(['cf-mitigated', 'x-sucuri-id', 'x-akamai-transformed', 'x-amzn-waf-action', 'x-datadome'])
 
 const authGapEventKinds = new Set([
   'auth.failed',
@@ -78,16 +76,14 @@ const oobUnreachableEventPattern = /oob[._-]?(?:unreachable|disabled|failed|rela
 const authGapReasonPattern = /auth[._-]?failed|no_authenticated_persona|401\/401\/401|unauthenticated|session\s+expired|login\s+failed/i
 const wafGapReasonPattern = /waf[._-]?blocked|rate[._-]?limit|circuit[._-]?open|429|captcha/i
 
-function isWafBlockedExchange(status: number, respHeaders: Record<string, string>, bodyPreview: string): boolean {
+/**
+ * Status / structured block classification (no vendor body or header vocabulary): `429 Too Many Requests` always, and
+ * a `403` / `406` / `503` refusal that carries the standard `Retry-After` back-off header (RFC 9110 section 10.2.3).
+ */
+function isWafBlockedExchange(status: number, respHeaders: Record<string, string>): boolean {
   if (status === 429) return true
   if (status !== 403 && status !== 406 && status !== 503) return false
-  for (const [name, value] of Object.entries(respHeaders)) {
-    const lower = name.toLowerCase()
-    if (wafHeaderNames.has(lower)) return true
-    if (lower === 'server' && wafBodyOrHeaderPattern.test(value)) return true
-    if (lower === 'cf-ray' && (status === 403 || status === 503)) return true
-  }
-  return wafBodyOrHeaderPattern.test(bodyPreview)
+  return Object.keys(respHeaders).some(name => name.toLowerCase() === 'retry-after')
 }
 
 /**
@@ -177,7 +173,7 @@ export function buildCoverageGapReport(
     return bucket
   }
   for (const ex of runExchanges) {
-    if (ex.personaHandle && (ex.status === 401 || (ex.status === 403 && !isWafBlockedExchange(ex.status, ex.respHeaders, ex.bodyPreview)))) {
+    if (ex.personaHandle && (ex.status === 401 || (ex.status === 403 && !isWafBlockedExchange(ex.status, ex.respHeaders)))) {
       const b = noteAuth(ex.origin)
       b.exchangeIds.push(ex.id)
       b.statuses.add(ex.status)
@@ -228,7 +224,7 @@ export function buildCoverageGapReport(
     return bucket
   }
   for (const ex of runExchanges) {
-    if (isWafBlockedExchange(ex.status, ex.respHeaders, ex.bodyPreview)) {
+    if (isWafBlockedExchange(ex.status, ex.respHeaders)) {
       const b = noteWaf(ex.origin)
       b.exchangeIds.push(ex.id)
       b.statuses.add(ex.status)
@@ -516,16 +512,34 @@ export function buildCoverageGapReport(
 
   // 8. uncovered_routes: keyed per (origin, method, route, class) — never marks a route covered
   //    across HTTP methods or untested sink classes after a single unrelated exchange.
+  //    Templated routes (`/orgs/{orgId}/items/:itemId`) join concrete exchanges (`/orgs/42/items/99`) through
+  //    `matchesTemplate` over each (origin, method)'s distinct kernel-view exchange paths.
   const exchangeOriginById = new Map<string, string>()
   const testedMethodRouteKeys = new Set<string>()
+  const testedKernelPaths = new Map<string, Set<string>>()
+  const addPath = (index: Map<string, Set<string>>, key: string, path: string) => {
+    const paths = index.get(key) ?? new Set<string>()
+    paths.add(kernelRoute(path))
+    index.set(key, paths)
+  }
   for (const ex of runExchanges) {
     const normOrigin = normalizeOriginForCoverage(ex.origin)
+    const method = ex.method.toUpperCase()
     exchangeOriginById.set(ex.id, normOrigin)
-    testedMethodRouteKeys.add(`${normOrigin}\0${ex.method.toUpperCase()}\0${routePatternForPath(ex.pathAndQuery)}`)
+    testedMethodRouteKeys.add(`${normOrigin}\0${method}\0${routePatternForPath(ex.pathAndQuery)}`)
+    addPath(testedKernelPaths, `${normOrigin}\0${method}`, ex.pathAndQuery)
+  }
+  let templateJoinMatched = 0
+  const joinsTemplate = (index: Map<string, Set<string>>, key: string, template: string): boolean => {
+    for (const path of index.get(key) ?? []) {
+      if (matchesTemplate(template, path)) return true
+    }
+    return false
   }
 
   // Index verified route-scoped coverage entries (origin + route + OWASP category).
   const verifiedRouteClassKeys = new Set<string>()
+  const verifiedRouteClassPaths = new Map<string, Set<string>>()
   for (const cov of runCoverage) {
     const normOrigin = normalizeOriginForCoverage(cov.origin)
     const meta = extractCoverageEvidenceMetadata(cov)
@@ -539,6 +553,9 @@ export function buildCoverageGapReport(
       if (norm.method === 'ANY') {
         verifiedRouteClassKeys.add(`${normOrigin}\0ANY\0${norm.normalizedPath}\0${cov.category}`)
       }
+      if (norm.route !== '*') {
+        addPath(verifiedRouteClassPaths, `${normOrigin}\0${norm.method}\0${cov.category}`, norm.route)
+      }
     }
   }
 
@@ -547,6 +564,8 @@ export function buildCoverageGapReport(
     const method = ep.method.toUpperCase()
     const normOrigin = normalizeOriginForCoverage(ep.origin)
     const normalized = routePatternForPath(ep.pathTemplate)
+    // Gap identity is placeholder-spelling-free: `/orgs/{orgId}` and `/orgs/:orgId` are one route.
+    const uncoveredKey = `${normOrigin}\0${method}\0${erasedRoute(normalized)}`
     const routeLabel = `${method} ${ep.pathTemplate}`
     const sinkClasses = Array.isArray(ep.sinkKinds)
       ? [...new Set(ep.sinkKinds.map(c => c.trim()).filter(Boolean))]
@@ -571,7 +590,15 @@ export function buildCoverageGapReport(
             || verifiedRouteClassKeys.has(`${normOrigin}\0ANY\0${normalized}\0${mappedOwasp}`))
           : false
         if (isTestedOnEndpoint || isVerifiedInCoverage) continue
-        const dedupeKey = `${normOrigin}\0${method}\0${normalized}\0${lowerClass}`
+        if (
+          mappedOwasp
+          && [method, 'ANY'].some(m =>
+            joinsTemplate(verifiedRouteClassPaths, `${normOrigin}\0${m}\0${mappedOwasp}`, ep.pathTemplate))
+        ) {
+          templateJoinMatched += 1
+          continue
+        }
+        const dedupeKey = `${uncoveredKey}\0${lowerClass}`
         if (seenUncovered.has(dedupeKey)) continue
         seenUncovered.add(dedupeKey)
         gaps.push({
@@ -594,8 +621,12 @@ export function buildCoverageGapReport(
     }
 
     const methodRouteKey = `${normOrigin}\0${method}\0${normalized}`
-    if (testedMethodRouteKeys.has(methodRouteKey) || seenUncovered.has(methodRouteKey)) continue
-    seenUncovered.add(methodRouteKey)
+    if (testedMethodRouteKeys.has(methodRouteKey) || seenUncovered.has(uncoveredKey)) continue
+    if (joinsTemplate(testedKernelPaths, `${normOrigin}\0${method}`, ep.pathTemplate)) {
+      templateJoinMatched += 1
+      continue
+    }
+    seenUncovered.add(uncoveredKey)
     gaps.push({
       kind: 'uncovered_routes',
       origin: ep.origin,
@@ -640,6 +671,7 @@ export function buildCoverageGapReport(
     countsByKind,
     gaps,
     honestSummary,
+    ...(templateJoinMatched > 0 ? { counters: { 'coverage.template_join.matched': templateJoinMatched } } : {}),
   }
 }
 
@@ -650,6 +682,8 @@ export function formatCoverageGapMarkdown(report: CoverageGapReport): string {
     report.honestSummary,
     '',
   ]
+  const counters = Object.entries(report.counters ?? {})
+  if (counters.length > 0) lines.push(`Coverage join counters: ${counters.map(([k, n]) => `\`${k}\`=${n}`).join(', ')}.`, '')
   if (report.totalGaps === 0) return lines.join('\n')
   lines.push(
     '| Gap category | Origin | Route / Scope | Count | Details |',

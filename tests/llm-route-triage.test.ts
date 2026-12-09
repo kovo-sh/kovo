@@ -53,7 +53,11 @@ describe('buildCompactRouteCatalog', () => {
     const items = CATALOG[0]!
     assert.equal(items.namespace, '/api/v1')
     assert.deepEqual(items.methods, ['DELETE', 'GET', 'POST'])
-    assert.deepEqual(items.samplePaths, ['/api/v1/items', '/api/v1/items/{id}'])
+    assert.deepEqual(items.samplePaths, [
+      '/api/v1/items',
+      '/api/v1/items/[itemId]',
+      '/api/v1/items/{id}',
+    ])
     assert.equal(items.routeCount, 4)
     assert.equal(items.parameterized, true)
     assert.deepEqual(items.sourceFiles, ['api/items.ts'])
