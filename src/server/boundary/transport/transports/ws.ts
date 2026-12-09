@@ -24,6 +24,7 @@ async function runWebsocketSession(
   chosen: PublicAddress,
   options: WebsocketWireOptions,
   turns: readonly BrokerWebsocketTurn[],
+  deadline: AbortSignal,
 ): Promise<WebsocketWireResult> {
   const { headers, subprotocols, rejectUnauthorized, timeoutMs, maxFrames } = options
   const frames: BrokerWebsocketFrame[] = []
@@ -39,6 +40,7 @@ async function runWebsocketSession(
     subprotocols,
     rejectUnauthorized,
     timeoutMs,
+    signal: deadline,
   })
   try {
     upgradeStatus = session.handshake.status
@@ -90,7 +92,7 @@ export function createWsTransport(deps: WsTransportDeps): Transport {
       const raw = wire.graphqlWs
         ? await runGraphqlWsExchange(wire.url, wire.address, wire.options, wire.graphqlWs, wire.deadline)
         : wire.session
-          ? await runWebsocketSession(wire.url, wire.address, wire.options, wire.session.turns)
+          ? await runWebsocketSession(wire.url, wire.address, wire.options, wire.session.turns, wire.deadline)
           : await deps.wire()(wire.url, wire.address, wire.deadline, wire.options)
       ctx.response = { protocol: 'ws', raw }
     },

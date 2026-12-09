@@ -352,6 +352,7 @@ export async function runGraphqlWsExchange(
     subprotocols: [subprotocol],
     rejectUnauthorized: options.rejectUnauthorized,
     timeoutMs: options.timeoutMs,
+    signal: deadline,
   })
   const onAbort = (): void => session.close(1000, 'deadline')
   deadline.addEventListener('abort', onAbort, { once: true })
