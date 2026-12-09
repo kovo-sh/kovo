@@ -40,6 +40,7 @@ import {
 import type { SwarmFloorResult } from '../../engine/coding-swarm/swarm-floor.ts'
 import { toolCallTranscriptMetadata } from '../../engine/coding-swarm/transcript-tool-calls.ts'
 import { executeAreaTool, isGracefulStop } from './area-tools.ts'
+import { isRunRefusal } from '../../core/budgets/turn-gate.ts'
 import type {
   AcceleratedRunLedger,
   AcceleratedWorkerRuntime,
@@ -139,9 +140,6 @@ const OMISSION_MARKER_RESERVE_BYTES = 64
  * confirms it (the exhaustion signal the continuation prompt asks for); never a spend bound.
  */
 const EXHAUSTION_SIGNAL_PASSES = 2
-
-const isBudgetError = (err: unknown): boolean =>
-  err instanceof Error && err.name === 'LlmBudgetExceededError'
 
 /**
  * Run-constant system prompt: byte-identical for every area worker of a run (shared cache prefix). Every verdict
@@ -258,7 +256,7 @@ class AreaWorker {
         res = await llm.complete({ messages: [...this.messages], tools, toolChoice: 'auto' })
       } catch (err) {
         if (signal.aborted) stopReason = isGracefulStop(signal) ? 'budget' : 'aborted'
-        else if (isBudgetError(err)) stopReason = 'budget'
+        else if (isRunRefusal(err)) stopReason = 'budget'
         else throw err
         break
       }

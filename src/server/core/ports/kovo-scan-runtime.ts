@@ -513,6 +513,8 @@ export interface KovoEngineConfig {
   /** Hard USD budget for the run (the host enforces it through `telemetry.spendUsd()`). */
   readonly budgetUsd: number
   readonly maxTurns?: number
+  /** Absolute run deadline (epoch ms) the host enforces; engines render it into worker progress status. */
+  readonly deadlineMs?: number
 }
 
 export interface KovoEngineResult {

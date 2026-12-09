@@ -68,6 +68,7 @@ import {
 } from '../../core/coverage/obligation-priority.ts'
 import { applyLlmRouteTriage, describeRouteTriage } from '../../core/coverage/llm-route-triage.ts'
 import { createSwarmRunLedger, runMinimalCodingWorker } from './worker-loop.ts'
+import { createTurnGate } from '../../core/budgets/turn-gate.ts'
 import type { SwarmWorkspace } from './run-artifacts.ts'
 import type {
   MinimalSwarmRuntime,
@@ -255,6 +256,8 @@ async function runMinimalSwarmLanes(ctx: MinimalLanesContext): Promise<CoverageS
           ...(workspace ? { workspace } : {}),
           signal: controller.signal,
           admitTurn,
+          budgetUsd: cfg.budgetUsd,
+          ...(cfg.deadlineMs !== undefined ? { deadlineMs: cfg.deadlineMs } : {}),
           contextWindow,
           toolOutputMaxBytes,
           ...(coverage !== null ? { coverage } : {}),
@@ -424,7 +427,6 @@ async function runCodingSwarmMinimal(
   const controller = new AbortController()
   const results: MinimalWorkerResult[] = []
   const failures: unknown[] = []
-  let admitted = 0
 
   const stop = (reason: string, scope = 'stop'): false => {
     if (!controller.signal.aborted) {
@@ -438,12 +440,12 @@ async function runCodingSwarmMinimal(
     if (controller.signal.aborted) return false
     return rt.telemetry.spendUsd() >= cfg.budgetUsd ? stop('usd_budget') : true
   }
-  const admitTurn = (): boolean => {
-    if (!withinBudget()) return false
-    if (cfg.maxTurns !== undefined && admitted >= cfg.maxTurns) return stop('turn_budget')
-    admitted += 1
-    return true
-  }
+  // Shared atomic reservation (before `complete()`): concurrent lanes never overshoot `maxTurns`.
+  const admitTurn = createTurnGate({
+    ...(cfg.maxTurns !== undefined ? { maxTurns: cfg.maxTurns } : {}),
+    withinBudget,
+    onTurnBudget: () => stop('turn_budget'),
+  })
 
   try {
     const floor = await runSwarmDeterministicFloor({
