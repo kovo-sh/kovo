@@ -86,17 +86,10 @@ import {
   noteLatestProviderFailureForProfile,
   peekLatestProviderFailureForProfile,
 } from '../src/server/runtime/llm/retry-backoff.ts'
-import { dockerSandboxRuntime } from '../src/server/runtime/sandbox/runtimes/docker.ts'
-import { SANDBOX_RUNTIMES } from '../src/server/runtime/sandbox/runtimes/index.ts'
-import { processSandboxRuntime } from '../src/server/runtime/sandbox/runtimes/process.ts'
-import { createSandboxRuntimeRegistry } from '../src/server/runtime/sandbox/spi.ts'
-import type { ProcessSandboxDeps } from '../src/server/runtime/sandbox/spi.ts'
 import {
   installLiveExitHooks,
-  LinuxWorkerBackend,
   sastEngineSchema,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
-import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import * as storeFindings from '../src/server/storage/repos/findings.ts'
 import * as storeRuns from '../src/server/storage/repos/runs.ts'
 import * as tables from '../src/server/storage/schema.ts'
@@ -1560,7 +1553,7 @@ describe('W1-C runtime/llm, runtime/sandbox and retry-governor split', () => {
    * Fast, hermetic (<2s, no network, no Docker, no real child processes):
    *   1. `FAILURE_POLICY` + `ModelPool` fault-injection attempt sequences (sticky affinity, anti-bounce,
    *      warm short-`Retry-After` retry vs. failover, hard-failure immediate failover).
-   *   2. `SandboxRuntime` SPI contract for the `docker` and `process` runtimes.
+   *   2. `_WorkerProtocolParity` type-only host/worker protocol parity check in `runtime/sandbox/worker-backend.ts`.
    *   3. Worker `ANALYZERS` / `SAST_ENGINES` declarative dispatch tables.
    *   4. `retry-governor.ts` kernel remediation parity + purity boundary vs. the extracted
    *      `runtime/llm/retry-backoff.ts`.
@@ -1786,85 +1779,10 @@ describe('W1-C runtime/llm, runtime/sandbox and retry-governor split', () => {
   })
 
   // ============================================================================
-  // 2. SandboxRuntime SPI
+  // 2. Worker protocol parity
   // ============================================================================
 
-  function fakeWorkerBackend(log: string[], extra: Record<string, unknown> = {}): WorkerBackend {
-    return {
-      run: async () => { log.push('run'); return { exitCode: 0, stdout: '', stderr: '', outputs: {} } as never },
-      openSession: async (id: string) => { log.push(`session:${id}`); return {} as never },
-      verifyStaticAst: async (id: string) => { log.push(`ast:${id}`); return {} as never },
-      closeWarmPool: async () => { log.push('closeWarmPool') },
-      ...extra,
-    } as WorkerBackend
-  }
-
-  test('W1-C SandboxRuntime: registry exposes exactly the docker and process runtimes and fails closed', () => {
-    assert.deepEqual([...SANDBOX_RUNTIMES.kinds], ['docker', 'process'])
-    assert.equal(SANDBOX_RUNTIMES.get('docker'), dockerSandboxRuntime)
-    assert.equal(SANDBOX_RUNTIMES.get('process'), processSandboxRuntime)
-    const described = SANDBOX_RUNTIMES.describe()
-    assert.deepEqual(described.map(d => [d.kind, d.isolation]), [['docker', 'container'], ['process', 'os_process']])
-    assert.ok(described.every(d => d.capabilities.length > 0 && d.description.length > 0))
-    assert.ok(dockerSandboxRuntime.capabilities.includes('session'))
-    assert.deepEqual([...processSandboxRuntime.capabilities], ['untrusted_compute'])
-    assert.throws(() => SANDBOX_RUNTIMES.get('wasm' as never), /unknown sandbox runtime kind/)
-    assert.throws(() => SANDBOX_RUNTIMES.get('constructor' as never), /unknown sandbox runtime kind/)
-    assert.throws(() => createSandboxRuntimeRegistry({ docker: processSandboxRuntime as never, process: processSandboxRuntime }), /declares kind 'process'/)
-    assert.throws(() => createSandboxRuntimeRegistry({ docker: { ...dockerSandboxRuntime, capabilities: [] }, process: processSandboxRuntime }), /no capabilities/)
-  })
-
-  test('W1-C SandboxRuntime: docker runtime adapts LinuxWorkerBackend (session-capable) and treats other backends as replay-only', async () => {
-    const backend = new LinuxWorkerBackend({ dockerRunner: async () => '', maxConcurrentVerifyContainers: 1 })
-    assert.equal(backend.sandboxKind, 'docker')
-    const live = backend.sandboxRuntime()
-    assert.equal(live.kind, 'docker')
-    assert.equal(live.isolation, 'container')
-    assert.equal(live.backend, backend)
-    assert.deepEqual([...live.capabilities].sort(), ['exec', 'session', 'static_ast', 'warm_pool'])
-    assert.deepEqual(live.probe(), { available: true, reason: null })
-    await live.dispose()
-    await live.dispose()
-    assert.equal(live.probe().available, false)
-
-    const log: string[] = []
-    const replay = SANDBOX_RUNTIMES.get('docker').create({ backend: fakeWorkerBackend(log) })
-    assert.deepEqual([...replay.capabilities], ['static_ast'])
-    const probe = replay.probe()
-    assert.equal(probe.available, false)
-    assert.ok(probe.reason?.includes('--verifier docker'), probe.reason ?? '')
-    // Lifecycle delegation is a pure pass-through to the WorkerBackend contract.
-    const signal = new AbortController().signal
-    await replay.openSession('as-1', signal)
-    await replay.exec({ command: 'true', files: [], outputs: [] } as never, signal)
-    await replay.verifyStaticAst('as-2', {} as never, signal)
-    await replay.dispose()
-    await replay.dispose()
-    assert.deepEqual(log, ['session:as-1', 'run', 'ast:as-2', 'closeWarmPool'])
-  })
-
-  test('W1-C SandboxRuntime: process runtime runs untrusted tasks on a process-isolated pool only', async () => {
-    const calls: string[] = []
-    let closed = false
-    const pool: NonNullable<ProcessSandboxDeps['pool']> = {
-      isolation: 'process',
-      run: async <T,>(kind: string, payload: unknown) => { calls.push(`${kind}:${JSON.stringify(payload)}`); return { ok: true } as T },
-      stats: () => ({ closed }),
-      close: async () => { closed = true; calls.push('close') },
-    }
-    const runtime = SANDBOX_RUNTIMES.get('process').create({ pool })
-    assert.equal(runtime.kind, 'process')
-    assert.equal(runtime.isolation, 'os_process')
-    assert.deepEqual([...runtime.capabilities], ['untrusted_compute'])
-    assert.deepEqual(runtime.probe(), { available: true, reason: null })
-    assert.deepEqual(await runtime.runTask('parse_json', { text: '{}' }), { ok: true })
-    await runtime.dispose()
-    assert.equal(runtime.probe().available, false)
-    assert.deepEqual(calls, ['parse_json:{"text":"{}"}', 'close'])
-    assert.throws(() => processSandboxRuntime.create({ pool: { ...pool, isolation: 'thread' } }), /process-isolated pool/)
-  })
-
-  test('W1-C SandboxRuntime: _WorkerProtocolParity type-only check stays inside runtime/sandbox/worker-backend.ts', () => {
+  test('W1-C sandbox: _WorkerProtocolParity type-only check stays inside runtime/sandbox/worker-backend.ts', () => {
     const src = readFileSync(join(REPO_ROOT, 'src/server/runtime/sandbox/worker-backend.ts'), 'utf8')
     assert.ok(src.includes("import type * as WorkerProtocol from '../../../../worker/protocol.ts'"), 'type-only worker/protocol.ts import')
     assert.ok(src.includes('type _WorkerProtocolParity = WorkerProtocol.AssertProtocolParity<['), '_WorkerProtocolParity assertion')

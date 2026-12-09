@@ -2,7 +2,6 @@
  * Per-run orchestration state shape and its live `Map`/`Set` projection primitives (split out of
  * `exec-dispatch.ts`, which re-exports every public name here and owns `RunOrchestrationStateStore`).
  */
-import type { AgentTrace } from '../../runtime/agent/agent-trace.ts'
 import type { Grant } from '../../boundary/transport/broker.ts'
 import type { DerivedCapabilityVault } from '../../boundary/custody/derived.ts'
 import type { ExecCoordinatorTask } from '../exec-exchange.ts'
@@ -94,7 +93,6 @@ export interface RunOrchestrationState {
   agenticFloorDispatchedAt?: number
   agenticFloorStartedAt?: number
   agenticFloorFinishedAt?: number
-  runTrace?: AgentTrace
   capabilityVault?: DerivedCapabilityVault
   detLeadConsumedIds?: Set<string>
   // Phase-B throughput & stall telemetry

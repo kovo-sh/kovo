@@ -94,23 +94,6 @@ export interface ExecReconPlannerHost extends ExecCoreServices {
       planned: number
     },
   ) => void
-  tracePlannerDecision: (
-    runId: string,
-    payload: {
-      roundIdx: number
-      factsCount: number
-      detLeadsCount: number
-      alreadyConfirmedCount: number
-      spawnedSteps: number
-      k6DryStreak: number
-      dynamicStepBudget: number
-      durationMs: number
-      costUsd: number
-      inputStateHash?: string
-      summary?: string
-      error?: string
-    },
-  ) => void
   codeSliceForAssignment: (
     run: Pick<Run, 'id'>,
     step: Pick<ChainStep, 'title' | 'hypothesis'>,

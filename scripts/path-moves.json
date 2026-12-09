@@ -373,13 +373,6 @@
       "kind": "move"
     },
     {
-      "from": "src/server/agent-trace.ts",
-      "to": "src/server/runtime/agent/agent-trace.ts",
-      "wave": "W2",
-      "shimExpiresWave": "W4-D",
-      "kind": "move"
-    },
-    {
       "from": "src/server/exec-recon-planner.ts",
       "to": "src/server/orchestration/planner/exec-recon-planner.ts",
       "wave": "W3",

@@ -141,14 +141,6 @@ export function getSharedUntrustedProcessPool(): UntrustedComputePool {
   return sharedProcessPool
 }
 
-export async function closeSharedUntrustedProcessPool(): Promise<void> {
-  const pool = sharedProcessPool
-  sharedProcessPool = undefined
-  if (pool) {
-    await pool.close()
-  }
-}
-
 export async function closeSharedUntrustedComputePool(): Promise<void> {
   const pools = [sharedPool, sharedProcessPool, sharedHostComputePool, ...routedPools.values()]
   sharedPool = undefined

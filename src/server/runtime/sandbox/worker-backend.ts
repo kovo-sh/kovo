@@ -13,7 +13,6 @@ import { runtimeConfigEnv } from '../../core/config/index.ts'
 import { resolveAppAsset } from '../app-paths.ts'
 import { assertNever } from '../../run-status.ts'
 import { PTC_CONTAINER_DIR, ptcExecRequestSchema, ptcExecResultSchema, type PtcExecRequest, type PtcExecResult } from '../tools/ptc-rpc.ts'
-import { SANDBOX_RUNTIMES } from './runtimes/index.ts' // W1-C SandboxRuntime SPI registry (docker + process)
 import { WORKER_IPC_CONTAINER_DIR } from './worker-ipc.ts'
 import { VERIFY_ROOT_CONTAINER_DIR } from './run-container-pool.ts'
 import { VERIFY_RPC_CONTEXT_NAME, VERIFY_RPC_SOCKET_NAME, VERIFY_RPC_TOKEN_NAME } from '../../core/ports/runtime-and-boundary.ts'
@@ -569,9 +568,6 @@ export class WarmWorkerPool extends sandboxHelpers.WarmWorkerPoolCore {
 }
 
 export class LinuxWorkerBackend extends WorkerSessionBackend implements WorkerBackend {
-  /** W1-C: brands the real `--network none` container backend so the `docker` SandboxRuntime advertises `session`. */
-  readonly sandboxKind = 'docker' as const
-  sandboxRuntime() { return SANDBOX_RUNTIMES.get('docker').create({ backend: this }) }
   private readonly staleCreatedMs: number
   private readonly foreignOwnerTtlMs: number
   private readonly ownerPidNs: string | null
