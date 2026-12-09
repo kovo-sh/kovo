@@ -6,9 +6,10 @@
  * resumed waiter is invisible to concurrent `acquire` calls or to map-entry disposal.
  */
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
-import { trpcProceduresOf } from '../../protocol/codecs/trpc.ts'
+import { decodeProtocolRequest } from '../../protocol/index.ts'
 import { splitOperationSuffix } from '../../protocol/operation-key.ts'
 import { OVERSIZED_OP_ID } from '../../protocol/operation-key-serializer.ts'
+import { detectTrpcFormat } from '../../protocol/slot-codec-framings.ts'
 
 type LeaseMode = 'read' | 'write'
 
@@ -81,18 +82,30 @@ export class RouteFamilyRwLock {
 
 /** Accept a target path or `METHOD /path[#opId]` key. Read and write leases share the same key. */
 export function routeFamilyKeyOf(origin: string, target: string): string {
-  const { path, opId } = splitOperationSuffix(target.replace(/^[^/\s]+ +(?=\/)/, ''))
+  const { path, opId: suffix } = splitOperationSuffix(target.replace(/^[^/\s]+ +(?=\/)/, ''))
   const originKey = origin.toLowerCase()
 
-  if (opId && opId !== OVERSIZED_OP_ID) {
+  let opId = suffix === OVERSIZED_OP_ID ? '' : suffix
+  if (!opId) {
+    const rawPath = path.split('?', 1)[0]!
+    const decoded = decodeProtocolRequest({ path: rawPath })
+    if (decoded.transport === 'trpc') opId = decoded.opId
+    // Path normalization can fold a hex-named procedure to :id. Validate the original path before restoring it.
+    else if (
+      decoded.key.pathTemplate.endsWith('/:id') &&
+      detectTrpcFormat({ method: 'GET', path: rawPath }, rawPath, [])
+    ) {
+      const procedure = rawPath.split('/').filter(Boolean).at(-1)!
+      opId = `trpc:${procedure}`
+    }
+  }
+
+  if (opId) {
     const canonicalOpId = opId.startsWith('next-action:')
       ? opId.toLowerCase()
       : opId.replace(/^trpc:batch:/, 'trpc:')
     return `${originKey}|${canonicalOpId}`
   }
-
-  const procedures = trpcProceduresOf(path)
-  if (procedures) return `${originKey}|trpc:${procedures.join(',')}`
 
   const shape = normalizePathTemplate(path)
   const parts = shape.split('/').filter(Boolean)

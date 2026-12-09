@@ -95,6 +95,10 @@ test('equivalent RPC target spellings resolve to the same operation lease', () =
     routeFamilyKeyOf(origin, '/api/trpc#trpc:batch:project.update'),
   )
   assert.equal(
+    routeFamilyKeyOf(origin, '/api/trpc/abcdef0123456789'),
+    routeFamilyKeyOf(origin, '/api/trpc#trpc:abcdef0123456789'),
+  )
+  assert.equal(
     routeFamilyKeyOf(origin, `POST /page#next-action:${actionA.toUpperCase()}`),
     routeFamilyKeyOf(origin, `/other-page#next-action:${actionA}`),
   )
