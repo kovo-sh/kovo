@@ -368,6 +368,15 @@ interface CandidateAttemptOutcome {
   readonly elapsedMs: number
 }
 
+/** Per-candidate prefill split: the prompt tokens this session last served on THAT profile are its warm prefix. */
+interface CandidatePrefill {
+  readonly cachedPromptTokens: number
+  readonly uncachedPromptTokens: number
+}
+
+/** Prompt-cache prefixes are per provider profile: a failover hop to a cold backup re-prefills the whole prompt. */
+const servedPrefixKey = (sessionKey: string, profileId: string): string => `${sessionKey}\u0000${profileId}`
+
 async function runCandidateAttempt(
   deps: V9TurnDriverDeps,
   candidate: ResolvedModelProfile,
@@ -377,14 +386,14 @@ async function runCandidateAttempt(
   assertTurnBudget: () => void,
   attempt: InFlightAttempt,
   hasBackup: boolean,
-  uncachedPromptTokens: number,
+  prefill: CandidatePrefill,
   tally: LlmTurnTally,
 ): Promise<CandidateAttemptOutcome> {
   const attemptStartMs = attempt.startedAtMs
   const oneShotPlanner = isOneShotPlannerRequest(req)
   const effectiveRole = req.role === 'reasoning' ? 'reasoning' : 'tactical'
   const timeouts = resolveV9TurnTimeouts(candidate, remainingMs, deps.turnTimeouts, {
-    isOneShotPlanner: oneShotPlanner, role: effectiveRole, hasBackup, uncachedPromptTokens,
+    isOneShotPlanner: oneShotPlanner, role: effectiveRole, hasBackup, uncachedPromptTokens: prefill.uncachedPromptTokens,
   })
   let usage: ContextTurnUsage | undefined
   const turnController = attempt.controller
@@ -402,6 +411,8 @@ async function runCandidateAttempt(
   try {
     const { models, model } = providerPool([candidate], 'v9-option7', providerOptionsFor(deps.run.id, effectiveRole, 'worker', {
       signal: attemptSignal, secrets: deps.secrets, maxCalls: 2, maxTransportRetries: 0,
+      // An aborted / preempted attempt bills this profile's warm served prefix at the cached rate, not the full prompt.
+      ...(prefill.cachedPromptTokens > 0 ? { estimatedCachedInputTokens: prefill.cachedPromptTokens } : {}),
       timeouts: {
         kind: 'explicit', firstEventMs: timeouts.firstEventTimeoutMs, idleMs: timeouts.idleTimeoutMs, totalMs: timeouts.totalTimeoutMs,
       },
@@ -535,7 +546,7 @@ export function createV9TurnDriver(deps: V9TurnDriverDeps): Option7TurnDriver {
   // Provider-stall deadline credit: discarded stall / 429 / 5xx hops extend the deadline this driver enforces.
   const stallCredit = createProviderStallCreditLedger({ baseDeadlineMs: deps.deadlineMs, maxDurationMs: deps.maxDurationMs })
   const kvPrefix = createKvPrefixGuard()
-  /** Estimated prompt tokens of each conversation's last served request (bounded by the run's conversations). */
+  /** Estimated prompt tokens of each conversation's last served request per profile (bounded by conversations x pool). */
   const servedPromptTokens = new Map<string, number>()
   const inFlight = new Map<string, Set<InFlightAttempt>>()
   /** Abort sibling attempts still silently waiting on a profile that just tripped on a stall. */
@@ -620,9 +631,9 @@ export function createV9TurnDriver(deps: V9TurnDriverDeps): Option7TurnDriver {
     const sendReq = oneShotPlanner ? req : guardKvPrefix(req)
     const activePool = req.role === 'reasoning' && deps.reasoningPool && deps.reasoningPool.length > 0 ? deps.reasoningPool : deps.pool
     const sessionKey = v9SessionKey(deps.run.id, req.asset.assetId, req.branchId)
-    // Prefill-aware first-event window: only the tail appended since this conversation's last served prompt is uncached.
+    // Prefill-aware first-event window: only the tail appended since this conversation's last served prompt ON THE
+    // SAME profile is uncached (resolved per candidate below; a cold failover backup prefills everything).
     const promptTokens = estimateRequestTokens(sendReq.messages)
-    const uncachedPromptTokens = Math.max(0, promptTokens - (servedPromptTokens.get(sessionKey) ?? 0))
     const { ordered, allOpenFallback } = circuitRouter.orderCandidates(activePool, oneShotPlanner ? undefined : { sessionId: sessionKey })
     if (allOpenFallback && ordered.length > 1) noteAllCooling(req, ordered.map(c => c.id))
     const single = ordered.length === 1
@@ -661,8 +672,10 @@ export function createV9TurnDriver(deps: V9TurnDriverDeps): Option7TurnDriver {
       let outcome: CandidateAttemptOutcome
       try {
         const hasBackup = !single && i + 1 < plan.length
+        const cachedPromptTokens = Math.min(promptTokens, servedPromptTokens.get(servedPrefixKey(sessionKey, candidate.id)) ?? 0)
+        const prefill: CandidatePrefill = { cachedPromptTokens, uncachedPromptTokens: promptTokens - cachedPromptTokens }
         outcome = await runCandidateAttempt(
-          attemptDeps, candidate, sendReq, sessionKey, remainingMs, assertTurnBudget, attempt, hasBackup, uncachedPromptTokens, tally,
+          attemptDeps, candidate, sendReq, sessionKey, remainingMs, assertTurnBudget, attempt, hasBackup, prefill, tally,
         )
       } finally {
         siblings.delete(attempt)
@@ -671,7 +684,7 @@ export function createV9TurnDriver(deps: V9TurnDriverDeps): Option7TurnDriver {
       if (outcome.terminated) return terminated()
       if (outcome.ok && outcome.actions) {
         circuitRouter.recordSuccess(candidate.id, oneShotPlanner ? undefined : sessionKey, { startedAtMs: attempt.startedAtMs })
-        if (!oneShotPlanner) servedPromptTokens.set(sessionKey, promptTokens)
+        if (!oneShotPlanner) servedPromptTokens.set(servedPrefixKey(sessionKey, candidate.id), promptTokens)
         if (recorder) {
           // A write / redaction refusal never disrupts the live turn, but is counted (never silently erased).
           const toolLess = option7ActiveTools(sendReq.toolNames).length === 0

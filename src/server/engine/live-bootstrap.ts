@@ -219,10 +219,14 @@ export const computeV9MaxTurnsPerBranch = (
   )
   return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : undefined
 }
+/**
+ * Swarm deadline = start + duration - wrap-up reserve. The reserve scales smoothly at 10% of the duration up to 15s
+ * (unchanged for runs >= 150s), so short runs never hit the old 30s cliff that halved a 30s run's working window.
+ */
 export const computeV9DeadlineMs = (startedAt: number, maxDurationMs: number): number => {
   const effective =
     Number.isFinite(maxDurationMs) && maxDurationMs > 0 ? maxDurationMs : 30 * 60_000
-  return startedAt + (effective >= 30_000 ? Math.max(10_000, effective - 15_000) : effective)
+  return startedAt + effective - Math.min(15_000, Math.floor(effective * 0.1))
 }
 
 function extractOpenApiSpecRoutes(

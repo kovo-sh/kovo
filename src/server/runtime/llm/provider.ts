@@ -33,6 +33,7 @@ import {
   defaultMaxTransportRetries,
   defaultTransportRetryBaseMs,
   cacheWriteTelemetry,
+  estimateAbortUsage,
   estimateUsageCostUsd,
   isStallAbortReason,
   maxRequestBytesCeiling,
@@ -274,11 +275,11 @@ function makeFetch(
     // Known reasoning-unsupported `(endpoint, model)` pairs are stripped before egress (no repeat 400 round-trip).
     let outboundRaw = withReasoningCapability(settings, outboundPayload !== payload ? JSON.stringify(outboundPayload) : raw)
     if (outboundRaw !== raw && Buffer.byteLength(outboundRaw) > maxRequestBytes) throw new Error('The model request exceeded Kovo’s size limit.')
-    const estimatedRequestInputTokens = Math.max(1, Math.ceil(Buffer.byteLength(outboundRaw, 'utf8') / 4))
-    const emitPreStreamAbortUsage = () => { // prompt spend of an attempt stalled/aborted before any response
-      const usage = { inputTokens: estimatedRequestInputTokens, cachedInputTokens: 0, outputTokens: 0 }
-      const costUsd = estimateUsageCostUsd(settings, usage)
-      notifyUsageObserver(options.onUsage, { ...usage, costUsd, costEstimated: true, costSource: 'abort_delta_estimate', profileId })
+    // Prompt spend of an attempt aborted before a usage frame; the session's served prefix bills at the cached rate.
+    const abortUsage = estimateAbortUsage(Buffer.byteLength(outboundRaw, 'utf8'), options.estimatedCachedInputTokens)
+    const emitPreStreamAbortUsage = () => {
+      const costUsd = estimateUsageCostUsd(settings, abortUsage)
+      notifyUsageObserver(options.onUsage, { ...abortUsage, costUsd, costEstimated: true, costSource: 'abort_delta_estimate', profileId })
     }
     const targetUrl = beta ? endpoint + '?beta=true' : endpoint
     const allowLocalModel = isLocalModelEnvEnabled()
@@ -484,6 +485,7 @@ function makeFetch(
 
             let effectiveInputTokens = usage.inputTokens
             let effectiveOutputTokens = usage.outputTokens
+            let effectiveCachedInputTokens = usage.cachedInputTokens
             let costUsd = 0
             let costEstimated = false
             let costSource: UsageCostSource = 'token_rates'
@@ -498,10 +500,11 @@ function makeFetch(
               costSource = 'token_rates'
             } else if (deltaChars > 0 || (isAbortOrErrorPath && emittedAnyChunk) || stalled || streamAborted) {
               // Mid-stream abort/stall/drop (or a stall/abort before any chunk) without a terminal usage frame:
-              // estimate output tokens from streamed deltas + outbound request input tokens, labeled as an estimate.
-              effectiveInputTokens = usage.inputTokens > 0 ? usage.inputTokens : estimatedRequestInputTokens
+              // estimate output from streamed deltas + input from the outbound request (served prefix cached), as an estimate.
+              effectiveInputTokens = abortUsage.inputTokens // no usage frame: hasReportedUsage is false on this branch
+              effectiveCachedInputTokens = abortUsage.cachedInputTokens
               effectiveOutputTokens = deltaChars > 0 ? Math.max(1, Math.ceil(deltaChars / 4)) : 0
-              costUsd = estimateUsageCostUsd(settings, { ...usage, inputTokens: effectiveInputTokens, outputTokens: effectiveOutputTokens })
+              costUsd = estimateUsageCostUsd(settings, { ...usage, ...abortUsage, outputTokens: effectiveOutputTokens })
               costEstimated = true
               costSource = 'abort_delta_estimate'
             }
@@ -510,7 +513,7 @@ function makeFetch(
             if (shouldEmitUsage) {
               notifyUsageObserver(options.onUsage, {
                 inputTokens: effectiveInputTokens,
-                cachedInputTokens: usage.cachedInputTokens,
+                cachedInputTokens: effectiveCachedInputTokens,
                 outputTokens: effectiveOutputTokens,
                 ...(reasoningTokens > 0 ? { reasoningTokens } : {}),
                 costUsd,
