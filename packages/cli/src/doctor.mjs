@@ -1,7 +1,10 @@
 // `kovo doctor`: structured PASS/WARN/FAIL diagnostics for the local Kovo stack.
 import { existsSync, readFileSync } from 'node:fs'
 import { checkHealth, resolveHome } from './rpc.mjs'
-import { BUNDLED_COMPOSE, BUNDLED_SECCOMP, compose, maybePrintUpdateHint, resolveStackConfig, stackPaths } from './stack.mjs'
+import {
+  BUNDLED_COMPOSE, BUNDLED_SECCOMP, MIN_DOCKER_API_VERSION, checkAppArmorUserns, checkDockerApiVersion, compose, maybePrintUpdateHint,
+  resolveStackConfig, stackPaths,
+} from './stack.mjs'
 import { table } from './util.mjs'
 import { MIN_NODE_VERSION, compareVersions } from './version.mjs'
 
@@ -94,6 +97,18 @@ export async function runDoctor(ctx, flags) {
   checks.push(check('docker', 'Docker CLI & daemon', true, dockerOk ? PASS : FAIL,
     dockerOk ? `server ${firstLine(info.stdout)}` : firstLine(info.stderr) || `docker info exited ${info.code}`,
     info.code === 127 ? 'Install Docker (https://docs.docker.com/get-docker/).' : 'Start the Docker daemon / Docker Desktop and make sure your user can reach it.'))
+
+  // 2b. Docker Engine 26+ (API >= 1.45) for worker volume-subpath scratch mounts
+  const api = dockerOk ? await checkDockerApiVersion(ctx) : null
+  checks.push(api
+    ? check('docker-api', `Docker Engine API >= ${MIN_DOCKER_API_VERSION}`, true, api.ok ? PASS : FAIL, api.detail, api.hint)
+    : check('docker-api', `Docker Engine API >= ${MIN_DOCKER_API_VERSION}`, false, WARN, 'skipped (Docker daemon unavailable)',
+      'Start the Docker daemon, then re-run `kovo doctor`.'))
+
+  // 2c. Host AppArmor userns gate (Ubuntu 23.10+/24.04) for the Chromium sandbox
+  const userns = checkAppArmorUserns(ctx)
+  checks.push(check('apparmor-userns', 'Host AppArmor userns (Chromium sandbox)', true, userns.ok ? PASS : FAIL,
+    userns.detail, userns.hint))
 
   // 3. docker compose v2
   const cv = await ctx.runner('docker', ['compose', 'version', '--short'], {})
