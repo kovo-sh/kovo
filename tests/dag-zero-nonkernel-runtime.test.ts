@@ -136,6 +136,6 @@ describe('worker-backend split', () => {
     assert.equal(workerBackend.currentPidNamespace, workerOwner.currentPidNamespace)
     assert.equal(workerBackend.readProcStartTicks, workerOwner.readProcStartTicks)
     assert.equal(workerBackend.isOwnerPidAlive, workerOwner.isOwnerPidAlive)
-    assert.equal(workerBackend.isOwnerProvablyDead, workerOwner.isOwnerProvablyDead)
+    assert.equal(workerBackend.classifyOwnerLiveness, workerOwner.classifyOwnerLiveness)
   })
 })

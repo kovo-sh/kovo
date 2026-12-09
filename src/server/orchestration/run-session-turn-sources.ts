@@ -14,6 +14,7 @@ import {
   type MatrixSweepConfirmResult,
   type MatrixSweepResult,
 } from '../engine/index.ts'
+import { matrixSweepStopLabel } from '../engine/engine-contracts.ts'
 import { runCodingSwarmOnSeam } from '../engine/coding-swarm/index.ts'
 import { buildProtocolSurface } from '../engine/app-knowledge-index.ts'
 import {
@@ -310,7 +311,7 @@ async function driveMatrixSweep(session: RunSession): Promise<MatrixNoLlmRunSumm
         elapsedMs: Date.now() - metrics.startedAt,
       })
     }
-    completedCleanly = !sweep.aborted && shouldStop() === null
+    completedCleanly = sweep.stop.kind === 'completed' && shouldStop() === null
   } catch (err) {
     // A crashed sweep must never settle as `complete`: fail the worker (and the run unless an abort owns it), then rethrow.
     const message = stripNamedSecrets(err instanceof Error ? err.message : String(err), secrets)
@@ -337,7 +338,7 @@ async function driveMatrixSweep(session: RunSession): Promise<MatrixNoLlmRunSumm
       completed: completedCleanly,
       terminationReason: completedCleanly
         ? 'completed'
-        : (shouldStop() ?? sweep.stopReason ?? (sweep.aborted ? 'aborted' : 'incomplete')),
+        : (shouldStop() ?? matrixSweepStopLabel(sweep.stop)),
     },
     workerOutcome: `V10 matrix sweep (--no-llm) completed: ${findingSink.confirmedPersisted} confirmed finding(s), ${metrics.probesSent} probe(s).`,
   })
