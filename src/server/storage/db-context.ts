@@ -21,6 +21,8 @@
  * primitive, so there is exactly one BEGIN/SAVEPOINT/COMMIT implementation in the storage layer.
  */
 import type { DatabaseSync } from 'node:sqlite'
+import { SQLITE_BUSY_RETRY_DEADLINE_MS } from '../core/budgets/run-safety-budgets-bounds.ts'
+import { isSqliteBusyResultCode } from '../core/result/stage-result.ts'
 
 /** SQLite transaction lock behavior for the outermost `write()`. */
 export type DbWriteBehavior = 'deferred' | 'immediate' | 'exclusive'
@@ -50,22 +52,30 @@ export interface DbContextOptions {
 
 const busyRetrySleepBuffer = new Int32Array(new SharedArrayBuffer(4))
 
-/** Bounded synchronous retry wrapper for transient SQLite BUSY/LOCKED errors. */
-export function withBusyRetry<T>(fn: () => T, maxAttempts = 6, baseBackoffMs = 5): T {
-  const attempts = Math.max(1, Math.floor(maxAttempts))
+/**
+ * Synchronous SQLite BUSY retry wrapper bounded by ONE overall monotonic deadline per call
+ * (default {@link SQLITE_BUSY_RETRY_DEADLINE_MS}; `deadlineMs: 0` = a single attempt). Backoff sleeps never
+ * extend past the deadline; the last BUSY error is rethrown once the budget is spent.
+ */
+export function withBusyRetry<T>(fn: () => T, options: { deadlineMs?: number | undefined } = {}): T {
+  const requested = options.deadlineMs ?? SQLITE_BUSY_RETRY_DEADLINE_MS
+  const deadlineMs = Number.isFinite(requested) ? Math.max(0, requested) : SQLITE_BUSY_RETRY_DEADLINE_MS
+  const startedAt = performance.now()
   let attempt = 0
   for (;;) {
+    const attemptStartedAt = performance.now()
     try {
       return fn()
     } catch (error) {
+      if (!isSqliteBusyResultCode(error)) throw error
       attempt += 1
-      const message = error instanceof Error ? error.message : String(error)
-      const isBusy = /SQLITE_BUSY|database is locked/i.test(message)
-      if (!isBusy || attempt >= attempts) throw error
-      if (baseBackoffMs > 0) {
-        const delayMs = Math.min(100, Math.max(1, Math.floor(baseBackoffMs * attempt)))
-        try { Atomics.wait(busyRetrySleepBuffer, 0, 0, delayMs) } catch { /* ignore on restricted runtimes */ }
-      }
+      const now = performance.now()
+      const elapsedMs = now - startedAt
+      const delayMs = Math.min(100, 5 * attempt)
+      if (elapsedMs + delayMs + (now - attemptStartedAt) > deadlineMs) throw error
+      // Atomics.wait throws on runtimes that forbid blocking the thread (e.g. a browser main thread):
+      // retrying immediately is still bounded by the deadline check above, so the sleep is best-effort.
+      try { Atomics.wait(busyRetrySleepBuffer, 0, 0, delayMs) } catch { /* sleep unavailable: retry without backoff */ }
     }
   }
 }
@@ -97,16 +107,21 @@ export class DbContext implements DbTx {
     return fn(this)
   }
 
-  write<T>(fn: (tx: DbTx) => T, options: { behavior?: DbWriteBehavior } = {}): T {
+  /**
+   * `busyDeadlineMs` bounds the outermost BEGIN and COMMIT busy retries (default {@link SQLITE_BUSY_RETRY_DEADLINE_MS};
+   * `0` = one attempt for callers that requeue on BUSY themselves). Ignored for nested savepoints.
+   */
+  write<T>(fn: (tx: DbTx) => T, options: { behavior?: DbWriteBehavior; busyDeadlineMs?: number } = {}): T {
     if (this.frames.length === 0) this.beforeOuterBegin?.()
     if (this.frames.length > 0) return this.writeSavepoint(fn)
-    withBusyRetry(() => this.begin(options.behavior ?? 'immediate'))
+    const busy = { deadlineMs: options.busyDeadlineMs }
+    withBusyRetry(() => this.begin(options.behavior ?? 'immediate'), busy)
     const frame: Array<() => void> = []
     this.frames.push(frame)
     let result: T
     try {
       result = fn(this)
-      withBusyRetry(() => this.client.exec('COMMIT'))
+      withBusyRetry(() => this.client.exec('COMMIT'), busy)
     } catch (error) {
       this.frames.pop()
       this.rollbackOuter()

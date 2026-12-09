@@ -21,11 +21,20 @@ export interface KillSwitchTripInput {
   now?: number
 }
 
+/**
+ * SL-TX-05: DB backing port for the kill switch. The storage-layer `DbContext` satisfies it structurally, so the
+ * kill switch never opens raw transactions (immediate lock, savepoint nesting, rollback, busy budget live there).
+ */
+export interface KillSwitchDbContext {
+  readonly client: DatabaseSync
+  write<T>(fn: (tx: { readonly client: DatabaseSync }) => T): T
+}
+
 export interface KillSwitchOptions {
   /** Optional path to an owner-only (0600) JSON backing file for cross-process trips. */
   filePath?: string
-  /** Optional SQLite DatabaseSync handle for DB-backed persistence. */
-  db?: DatabaseSync
+  /** Optional DB-backed persistence through the shared storage transaction owner (`DbContext`). */
+  db?: KillSwitchDbContext
   /** Minimum interval between external file/DB polls when in-memory state is inactive (ms). Default 25 ms. */
   pollIntervalMs?: number
   /** Optional injectable clock for deterministic tests. */

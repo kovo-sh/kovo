@@ -9,7 +9,18 @@
  *  3. Supports either a global trip (`tenantId = null`) or a tenant-scoped trip.
  */
 import { randomBytes } from 'node:crypto'
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  closeSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import {
@@ -21,6 +32,7 @@ import {
 import {
   emptyState,
   type ExternalKillSwitchSnapshot,
+  type KillSwitchDbContext,
   type KillSwitchOptions,
   type KillSwitchState,
   type KillSwitchTripInput,
@@ -32,6 +44,93 @@ import {
 export type { KillSwitchOptions, KillSwitchState, KillSwitchTripInput } from './core/kill-switch/kill-switch-state.ts'
 export { KillSwitchTrippedError } from './core/kill-switch/kill-switch-state.ts'
 
+/** Fail-closed trip reason when the JSON backing file exists but cannot be read/parsed/validated (SL-KS-04). */
+const STATE_UNREADABLE_REASON = 'state_unreadable'
+
+function errnoCode(err: unknown): string | undefined {
+  if (!err || typeof err !== 'object' || !('code' in err)) return undefined
+  return typeof err.code === 'string' ? err.code : undefined
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isOptionalString(value: unknown): boolean {
+  return value === undefined || value === null || typeof value === 'string'
+}
+
+function isOptionalNumber(value: unknown, allowNull: boolean): boolean {
+  if (value === undefined || (allowNull && value === null)) return true
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+/** Structural check for one persisted scope entry (global top-level slot or a `tenants[...]` value). */
+function isWellFormedEntry(entry: Record<string, unknown>): boolean {
+  return typeof entry.active === 'boolean'
+    && isOptionalString(entry.reason)
+    && isOptionalString(entry.trippedBy)
+    && isOptionalString(entry.tenantId)
+    && isOptionalNumber(entry.trippedAt, true)
+    && isOptionalNumber(entry.generation, false)
+}
+
+/** Every payload `persistExternal` writes passes; anything else is corrupt and must fail closed. */
+function isWellFormedFilePayload(value: unknown): value is KillSwitchFilePayload {
+  if (!isPlainObject(value) || !isWellFormedEntry(value)) return false
+  if (!isOptionalNumber(value.globalGeneration, false)) return false
+  if (value.tenants === undefined) return true
+  if (!isPlainObject(value.tenants)) return false
+  return Object.values(value.tenants).every(entry => isPlainObject(entry) && isWellFormedEntry(entry))
+}
+
+/**
+ * fsync a directory so a preceding rename inside it is durable. Some platforms/filesystems cannot open
+ * or fsync a directory (Windows: EISDIR/EPERM on open; some FUSE/network filesystems: EINVAL on fsync).
+ * Only those explicit "directory fsync unsupported" codes are tolerated; every other error propagates.
+ */
+function fsyncDirectory(dirPath: string): void {
+  let fd: number
+  try {
+    fd = openSync(dirPath, 'r')
+  } catch (err) {
+    if (isUnsupportedDirFsync(err)) return
+    throw err
+  }
+  try {
+    fsyncSync(fd)
+  } catch (err) {
+    if (!isUnsupportedDirFsync(err)) throw err
+  } finally {
+    closeSync(fd)
+  }
+}
+
+function isUnsupportedDirFsync(err: unknown): boolean {
+  const code = errnoCode(err)
+  return code === 'EISDIR' || code === 'EINVAL' || code === 'EPERM'
+}
+
+/** Crash-safe replace: 0600 temp file -> fsync -> close -> rename into place -> fsync parent directory. */
+function writeFileDurably(filePath: string, contents: string): void {
+  const tmp = `${filePath}.${randomBytes(6).toString('hex')}.tmp`
+  const fd = openSync(tmp, 'wx', 0o600)
+  try {
+    try {
+      writeFileSync(fd, contents)
+      fsyncSync(fd)
+    } finally {
+      closeSync(fd)
+    }
+    chmodSync(tmp, 0o600)
+    renameSync(tmp, filePath)
+  } catch (err) {
+    rmSync(tmp, { force: true })
+    throw err
+  }
+  fsyncDirectory(dirname(filePath))
+}
+
 export class GlobalKillSwitch {
   private globalState: KillSwitchState = emptyState(0)
   private readonly tenantStates = new Map<string, KillSwitchState>()
@@ -41,7 +140,8 @@ export class GlobalKillSwitch {
   private readonly sseRevocationListeners = new Set<(state: KillSwitchState) => void>()
   private signalController: AbortController = new AbortController()
   private filePath: string | null = null
-  private db: DatabaseSync | null = null
+  /** Shared transaction owner (`DbContext`): immediate-lock outer tx, savepoint nesting, rollback on throw, busy budget. */
+  private db: KillSwitchDbContext | null = null
   private pollIntervalMs = 25
   private lastExternalCheckMs = 0
   private lastFileStatKey: string | null = null
@@ -63,7 +163,7 @@ export class GlobalKillSwitch {
     }
     if ('db' in options) {
       this.db = options.db ?? null
-      if (this.db) this.ensureDbTable(this.db)
+      if (this.db) this.ensureDbTable(this.db.client)
     }
     if (options.pollIntervalMs !== undefined) {
       this.pollIntervalMs = Math.max(0, options.pollIntervalMs)
@@ -192,120 +292,148 @@ export class GlobalKillSwitch {
   private persistExternal(): void {
     if (this.filePath) {
       // Read-merge-write monotonically by generation so concurrent sibling writes never drop trips (`H-2`).
-      const diskSnapshot = this.readFileSnapshot(true)
-      if (diskSnapshot) {
+      // An unreadable file is not merged: every caller (trip/reset/resetAll) already adopted its
+      // fail-closed `state_unreadable` trip via `syncFromExternal(true)`, and this write repairs it.
+      const diskSnapshot = this.readFileState(true)
+      if (diskSnapshot && diskSnapshot !== 'unreadable') {
         const merged = mergeExternalSnapshots(this.localSnapshot(), diskSnapshot)
         const effects = this.adoptMergedSnapshot(merged)
         this.applyTransitionEffects(effects)
       }
       mkdirSync(dirname(this.filePath), { recursive: true, mode: 0o700 })
-      const tmp = `${this.filePath}.${randomBytes(6).toString('hex')}.tmp`
       const payload = {
         ...this.globalState,
         generation: this.generation,
         globalGeneration: this.globalState.generation,
         tenants: Object.fromEntries(this.tenantStates),
       }
-      writeFileSync(tmp, JSON.stringify(payload) + '\n', { flag: 'wx', mode: 0o600 })
-      try {
-        chmodSync(tmp, 0o600)
-        renameSync(tmp, this.filePath)
-        this.lastFileStatKey = this.fileStatKey(statSync(this.filePath))
-      } catch (err) {
-        rmSync(tmp, { force: true })
-        throw err
-      }
+      writeFileDurably(this.filePath, JSON.stringify(payload) + '\n')
+      this.lastFileStatKey = this.fileStatKey(statSync(this.filePath))
     }
     if (this.db) {
-      this.ensureDbTable(this.db)
-      let begun = false
-      try {
-        this.db.exec('BEGIN IMMEDIATE')
-        begun = true
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err)
-        if (!/within a transaction/i.test(msg)) throw err
-      }
-      let dbEffects: ReturnType<GlobalKillSwitch['adoptMergedSnapshot']> | null = null
-      try {
-        const dbSnapshot = this.readDbSnapshot()
-        if (dbSnapshot) {
-          const merged = mergeExternalSnapshots(this.localSnapshot(), dbSnapshot)
-          dbEffects = this.adoptMergedSnapshot(merged)
-        }
-        this.db.prepare(`
-          INSERT INTO kill_switch_state (id, active, reason, tripped_by, tripped_at, tenant_id, generation)
-          VALUES (1, ?, ?, ?, ?, NULL, ?)
-          ON CONFLICT(id) DO UPDATE SET
-            active = excluded.active,
-            reason = excluded.reason,
-            tripped_by = excluded.tripped_by,
-            tripped_at = excluded.tripped_at,
-            tenant_id = NULL,
-            generation = excluded.generation
-        `).run(
-          this.globalState.active ? 1 : 0,
-          this.globalState.reason,
-          this.globalState.trippedBy,
-          this.globalState.trippedAt,
-          this.globalState.generation,
-        )
-        const upsertTenant = this.db.prepare(`
-          INSERT INTO kill_switch_tenants (tenant_id, active, reason, tripped_by, tripped_at, generation)
-          VALUES (?, ?, ?, ?, ?, ?)
-          ON CONFLICT(tenant_id) DO UPDATE SET
-            active = excluded.active,
-            reason = excluded.reason,
-            tripped_by = excluded.tripped_by,
-            tripped_at = excluded.tripped_at,
-            generation = excluded.generation
-        `)
-        for (const [tenantId, state] of this.tenantStates) {
-          upsertTenant.run(
-            tenantId,
-            state.active ? 1 : 0,
-            state.reason,
-            state.trippedBy,
-            state.trippedAt,
-            state.generation,
-          )
-        }
-        if (begun) this.db.exec('COMMIT')
-      } catch (err) {
-        if (begun) {
-          try { this.db.exec('ROLLBACK') } catch { /* ignore */ }
-        }
-        throw err
-      }
+      const db = this.db.client
+      this.ensureDbTable(db)
+      // A transaction opened on this raw connection by another owner (outside our DbContext) is
+      // joined as-is, exactly like the pre-DbContext "already within a transaction" path; otherwise
+      // DbContext owns the immediate-lock transaction lifecycle (open, finish, undo-on-throw) and busy retry.
+      const dbEffects = db.isTransaction
+        ? this.mergeAndWriteDb(db)
+        : this.db.write(tx => this.mergeAndWriteDb(tx.client))
       if (dbEffects) this.applyTransitionEffects(dbEffects)
     }
   }
 
-  private readFileSnapshot(ignoreStatCache = false): ExternalKillSwitchSnapshot | null {
+  private mergeAndWriteDb(db: DatabaseSync): ReturnType<GlobalKillSwitch['adoptMergedSnapshot']> | null {
+    let dbEffects: ReturnType<GlobalKillSwitch['adoptMergedSnapshot']> | null = null
+    const dbSnapshot = readDbSnapshot(db)
+    if (dbSnapshot) {
+      const merged = mergeExternalSnapshots(this.localSnapshot(), dbSnapshot)
+      dbEffects = this.adoptMergedSnapshot(merged)
+    }
+    db.prepare(`
+      INSERT INTO kill_switch_state (id, active, reason, tripped_by, tripped_at, tenant_id, generation)
+      VALUES (1, ?, ?, ?, ?, NULL, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        active = excluded.active,
+        reason = excluded.reason,
+        tripped_by = excluded.tripped_by,
+        tripped_at = excluded.tripped_at,
+        tenant_id = NULL,
+        generation = excluded.generation
+    `).run(
+      this.globalState.active ? 1 : 0,
+      this.globalState.reason,
+      this.globalState.trippedBy,
+      this.globalState.trippedAt,
+      this.globalState.generation,
+    )
+    const upsertTenant = db.prepare(`
+      INSERT INTO kill_switch_tenants (tenant_id, active, reason, tripped_by, tripped_at, generation)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(tenant_id) DO UPDATE SET
+        active = excluded.active,
+        reason = excluded.reason,
+        tripped_by = excluded.tripped_by,
+        tripped_at = excluded.tripped_at,
+        generation = excluded.generation
+    `)
+    for (const [tenantId, state] of this.tenantStates) {
+      upsertTenant.run(
+        tenantId,
+        state.active ? 1 : 0,
+        state.reason,
+        state.trippedBy,
+        state.trippedAt,
+        state.generation,
+      )
+    }
+    return dbEffects
+  }
+
+  /**
+   * Read the JSON backing file. `null` = no file-backed state (file absent, or unchanged since the last
+   * stat when `ignoreStatCache` is false). `'unreadable'` = the file exists but cannot be read, parsed,
+   * or validated: callers MUST fail closed (SL-KS-04).
+   */
+  private readFileState(ignoreStatCache: boolean): ExternalKillSwitchSnapshot | null | 'unreadable' {
     if (!this.filePath) return null
+    let raw: string
     try {
       const info = statSync(this.filePath)
       const statKey = this.fileStatKey(info)
       if (!ignoreStatCache && statKey === this.lastFileStatKey) return null
       this.lastFileStatKey = statKey
-      const parsed = JSON.parse(readFileSync(this.filePath, 'utf8')) as KillSwitchFilePayload
-      return parseFileSnapshotPayload(parsed, this.generation)
-    } catch {
-      // Absent file means no file-backed trip.
+      raw = readFileSync(this.filePath, 'utf8')
+    } catch (err) {
+      // Only a missing file proves "never tripped via file". Any other error (EACCES, EISDIR, EIO, ...)
+      // means we cannot prove the switch is clear, and a safety interlock must not fail open on that.
+      if (errnoCode(err) === 'ENOENT') return null
+      return 'unreadable'
     }
-    return null
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(raw)
+    } catch {
+      // Torn/truncated/corrupt JSON: fail closed rather than treating the switch as clear.
+      return 'unreadable'
+    }
+    if (!isWellFormedFilePayload(parsed)) return 'unreadable'
+    return parseFileSnapshotPayload(parsed, this.generation)
+  }
+
+  /** Global fail-closed snapshot adopted when the backing file is unreadable (`state_unreadable`). */
+  private unreadableSnapshot(generationFloor: number): ExternalKillSwitchSnapshot {
+    // Equal generations merge fail-closed (active wins), so `generationFloor` >= every other known
+    // generation guarantees this trip is adopted over stale in-memory or DB "inactive" state.
+    const generation = Math.max(this.generation, this.globalState.generation, generationFloor)
+    return {
+      global: {
+        active: true,
+        reason: STATE_UNREADABLE_REASON,
+        trippedBy: 'kill-switch',
+        trippedAt: this.nowFn(),
+        tenantId: null,
+        generation,
+      },
+      tenants: new Map(),
+      generation,
+    }
   }
 
   private readDbSnapshot(): ExternalKillSwitchSnapshot | null {
     if (!this.db) return null
-    return readDbSnapshot(this.db)
+    return readDbSnapshot(this.db.client)
   }
 
   private readExternalState(ignoreStatCache = false): ExternalKillSwitchSnapshot | null {
-    const fileSnap = this.readFileSnapshot(ignoreStatCache)
+    const fileState = this.readFileState(ignoreStatCache)
     const dbSnap = this.readDbSnapshot()
-    if (fileSnap && dbSnap) return mergeExternalSnapshots(fileSnap, dbSnap)
-    return fileSnap ?? dbSnap
+    if (fileState === 'unreadable') {
+      const failClosed = this.unreadableSnapshot(Math.max(dbSnap?.generation ?? 0, dbSnap?.global.generation ?? 0))
+      return dbSnap ? mergeExternalSnapshots(dbSnap, failClosed) : failClosed
+    }
+    if (fileState && dbSnap) return mergeExternalSnapshots(fileState, dbSnap)
+    return fileState ?? dbSnap
   }
 
   /** Sync state from file/DB backing when another process tripped or reset the switch. */

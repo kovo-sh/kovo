@@ -5,6 +5,7 @@ import { stripTypeScriptTypes } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { DbContext } from '../src/server/storage/db-context.ts'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createKovoLocalServer } from '../scripts/serve.ts'
@@ -177,7 +178,7 @@ test('H-2: GlobalKillSwitch isolates tenant trips from global state, preserves g
     rmSync(dir, { recursive: true, force: true })
   })
 
-  const ks = new GlobalKillSwitch({ filePath: ksFile, db, pollIntervalMs: 0 })
+  const ks = new GlobalKillSwitch({ filePath: ksFile, db: new DbContext(db), pollIntervalMs: 0 })
 
   // 1. Trip tenant-a -> global MUST remain inactive, tenant-b MUST remain allowed
   ks.trip({ reason: 'Pause tenant A', tenantId: 'tenant-a' })
@@ -201,7 +202,7 @@ test('H-2: GlobalKillSwitch isolates tenant trips from global state, preserves g
   assert.equal(fileSibling.isActive('tenant-b'), true)
   assert.equal(fileSibling.isActive('tenant-c'), false)
 
-  const dbSibling = new GlobalKillSwitch({ db, pollIntervalMs: 0 })
+  const dbSibling = new GlobalKillSwitch({ db: new DbContext(db), pollIntervalMs: 0 })
   assert.equal(dbSibling.isActive(), false)
   assert.equal(dbSibling.isActive('tenant-a'), true)
   assert.equal(dbSibling.isActive('tenant-b'), true)
