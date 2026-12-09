@@ -7,7 +7,7 @@
   },
   "totals": {
     "manifestFiles": 108,
-    "totalBytes": 2925067,
+    "totalBytes": 2925902,
     "over35KB": 11,
     "over160CharLines": 474,
     "is2xxCopies": 0,
@@ -99,7 +99,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/kernel/fact-graph/predicates.ts": {
-      "bytes": 26605,
+      "bytes": 27690,
       "longLines": 0,
       "maxLineLength": 159,
       "is2xxCopies": 0,
@@ -407,7 +407,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/kernel/oracles/tenancy-visibility.ts": {
-      "bytes": 35795,
+      "bytes": 35545,
       "longLines": 0,
       "maxLineLength": 148,
       "is2xxCopies": 0,
