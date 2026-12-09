@@ -3,7 +3,8 @@
  * `RunSession` (`openRunSession`) exactly as `Execution` does, then build the live Option 7 seam over it.
  */
 import { composeRun, type RunComposeDeps } from '../../src/server/app/compose/compose-run.ts'
-import { buildV9LiveSeam, type V9Option7ExecutionSeam } from '../../src/server/engine/index.ts'
+import type { V9Option7ExecutionSeam } from '../../src/server/engine/index.ts'
+import { buildV9LiveSeam } from '../../src/server/engine/live-adapters.ts'
 import {
   openRunSession,
   runRunSession,

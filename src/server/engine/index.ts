@@ -1,6 +1,7 @@
 /**
- * Engine public barrel + the live execution seam contract (`V9Option7ExecutionSeam`) that `buildV9LiveSeam`
- * (`live-adapters.ts`) produces and the coding swarm (`coding-swarm/index.ts`) consumes.
+ * The live execution seam contract (`V9Option7ExecutionSeam`) that `buildV9LiveSeam` (`live-adapters.ts`) produces and
+ * the coding swarm (`coding-swarm/index.ts`) consumes. Contract types only: callers import implementations from their
+ * source modules directly (no barrel re-exports).
  */
 import type { ScopedBrowserRuntime } from '../boundary/browser/scoped-browser-grant.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
@@ -8,7 +9,6 @@ import type { CredentialProvenanceStore } from '../core/auth/credential-provenan
 import type { CapturedWireVaultPort } from '../core/ports/run-graph.ts'
 import type { DataAccessObligation, GraphqlSdlOperation } from '../discovery/audit/data-access-obligations.ts'
 import type { MissingRoleGuardLead } from '../discovery/audit/policy-model-extractor.ts'
-import { attestSiblingRolePremise } from '../discovery/audit/sibling-role-attestation.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
 import type { PersistedProveArtifact } from '../verify/coding-prove/prove-artifact.ts'
 import type { PersistHostConfirmedReceipt } from './coding-swarm/seam-host-receipt.ts'
@@ -17,175 +17,27 @@ import type { LeadRejectionTap } from '../verify/leads/rejection-tap.ts'
 import type { LiveRoleDenialLedger } from './live-role-denial-ledger.ts'
 import type { NamedSecret } from '../redact.ts'
 import type { ResourceSampleRow } from '../resource-harvest.ts'
-import { ExploreRpcServer, SWARM_REPL_BROKER_EXCHANGES_RECORDED } from '../verify/rpc/explore-rpc.ts'
 import type { IntraTenantRolePremise } from '../verify/inline/live-tenancy-verifier.ts'
 import type {
-  EngineHttpRequest,
-  EngineHttpResponse,
-  EngineRaceBurstRequest,
-  Option7ConfirmedFinding,
   Option7FactRecord,
   Option7HttpTransport,
   Option7PreSwarmHandoff,
   Option7RaceTransport,
   Option7RunResult,
   Option7TurnDriver,
-  Option7TurnRequest,
-  Option7Wave2Stats,
   PreSwarmHandle,
 } from './engine-contracts.ts'
-import type {
-  AssetFrontierStoreOptions,
-  CodeAuditHypothesis,
-  CrownJewelAsset,
-  SecurityInvariant,
-  SecurityInvariantKind,
-} from './engine-types.ts'
+import type { AssetFrontierStoreOptions, CodeAuditHypothesis } from './engine-types.ts'
 import type { V9WebSocketTransport } from './live-adapters.ts'
-import { createV9DurableTranscriptWriter, type Option7TurnRecord } from './live-transcript-writer.ts'
+import type { Option7TurnRecord } from './live-transcript-writer.ts'
 import type { Option7OracleHandlers } from './oracle-tool-handlers.ts'
-import { PersonaObjectLedger } from './persona-object-ledger.ts'
+import type { PersonaObjectLedger } from './persona-object-ledger.ts'
 import type { RuntimeServerAction } from './probing-helpers.ts'
 import type { GridPrincipal, GridRoute, PrincipalScopePolicy } from './proxy-grid.ts'
-import {
-  createLocalLoopbackReplBackend,
-  createSandboxReplPool,
-  type SandboxReplPool,
-} from './sandbox-repl.ts'
+import type { SandboxReplPool } from './sandbox-repl.ts'
 import type { SwarmQuarantineView } from './swarm-wind-down.ts'
-import type { InvestigatorAction, Option7ToolMixCounts } from './tools/index.ts'
-import {
-  executeVerifyFinding,
-  type VerifyFindingArgs,
-  type VerifyFindingOutcome,
-} from './tools/verify-finding.ts'
+import type { VerifyFindingArgs, VerifyFindingOutcome } from './tools/verify-finding.ts'
 import type { WireTemplateCatalog } from './wire-template-catalog.ts'
-
-export {
-  attestSiblingRolePremise,
-  createLocalLoopbackReplBackend,
-  createSandboxReplPool,
-  createV9DurableTranscriptWriter,
-  executeVerifyFinding,
-  ExploreRpcServer,
-  SWARM_REPL_BROKER_EXCHANGES_RECORDED,
-}
-export type {
-  CodeAuditHypothesis,
-  CrownJewelAsset,
-  EngineHttpRequest,
-  EngineHttpResponse,
-  EngineRaceBurstRequest,
-  InvestigatorAction,
-  Option7ConfirmedFinding,
-  Option7FactRecord,
-  Option7HttpTransport,
-  Option7RaceTransport,
-  Option7RunResult,
-  Option7ToolMixCounts,
-  Option7TurnDriver,
-  Option7TurnRequest,
-  Option7Wave2Stats,
-  SecurityInvariant,
-  SecurityInvariantKind,
-}
-export type {
-  Option7AssistantOutput,
-  Option7TurnEntry,
-  Option7TurnRecord,
-  V9DurableTranscriptWriter,
-  V9DurableTranscriptWriterOptions,
-} from './live-transcript-writer.ts'
-export { hashContextPrefix } from './context-fork.ts'
-export type { ContextMessage, ContextMessageRole, ForkBranch, ForkBranchResult } from './context-fork.ts'
-export {
-  assertV9ModelConfigured,
-  bootstrapV9Routes,
-  buildV9LiveSeam,
-  computeV9DeadlineMs,
-  executeV9BrokerWebSocket,
-  resolveV9RepoDir,
-  toBrokerRequest,
-  V9_MODEL_REQUIRED_CODE,
-} from './live-adapters.ts'
-export type {
-  LiveRunGraph,
-  LiveRunSession,
-  V9CoverageEntry,
-  V9CoverageRecorder,
-  V9CsrfMode,
-  V9EgressCtx,
-  V9EngineHttpRequest,
-  V9LiveMetrics,
-  V9TerminationReason,
-  V9WebSocketCapableBroker,
-  V9WebSocketRequest,
-  V9WebSocketTransport,
-} from './live-adapters.ts'
-export {
-  armedRunSeedSurface,
-  armRunSeedSurface,
-  disarmRunSeedSurface,
-  MAX_SEED_SURFACE_LEADS,
-  parseSeedSurfaceLeads,
-} from './seed-surface.ts'
-export type { SeedSurfaceConfig, SeedSurfaceLead } from './seed-surface.ts'
-export {
-  extractDeepEntityIds,
-  hydratePersonaLedgerFromStorage,
-  parsePersonaIdentity,
-  PersonaObjectLedger,
-  SECONDARY_FK_SLOTS,
-} from './persona-object-ledger.ts'
-export type {
-  DeepExtractedEntityId,
-  LiveResponseIngestInput,
-  PersonaHint,
-  PersonaObjectEntry,
-  PersonaObjectMintSource,
-  PersonaObjectQuery,
-  PersonaRoleKind,
-  RedirectOrPathIngestInput,
-} from './persona-object-ledger.ts'
-export {
-  buildRedactedBodySkeleton,
-  extractSafeProtocolHeaders,
-  getRunWireCatalog,
-  registerRunWireCatalog,
-  unregisterRunWireCatalog,
-  WireTemplateCatalog,
-} from './wire-template-catalog.ts'
-export type {
-  RedactedBodySkeleton,
-  WireBodyKind,
-  WireExemplar,
-  WireExemplarCaptureInput,
-  WireProtocolHeaders,
-} from './wire-template-catalog.ts'
-export { resolveMatrixSweepActors } from './principal-topology.ts'
-export type { MatrixSweepPersona } from './principal-topology.ts'
-export type {
-  MatrixSweepConfirmResult,
-  MatrixSweepResult,
-  MatrixSweepTelemetry,
-} from './engine-contracts.ts'
-export {
-  enrichMatrixSweepRoutes,
-  extractRouteHintsFromObligationFile,
-  type EnrichMatrixSweepRoutesInput,
-} from './static-obligation-sweep.ts'
-export { createV9LiveOracleHandlers } from './oracle-tool-handlers.ts'
-export type {
-  BrowserVerifyArgs,
-  BrowserVerifyOutcome,
-  CheckCanaryArgs,
-  CheckCanaryOutcome,
-  MintCanaryArgs,
-  MintCanaryOutcome,
-  Option7OracleHandlers,
-  SubmitVerifyScriptArgs,
-  SubmitVerifyScriptOutcome,
-} from './oracle-tool-handlers.ts'
 
 export interface V9Option7RunRef {
   readonly id: string

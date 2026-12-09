@@ -15,7 +15,7 @@
  *   - an upstream provider failure every pool profile hit -> the driver's typed `ProviderFailureError` (HTTP status +
  *     kind of the last attempt), propagated verbatim so the engine isolates the worker structurally (never prose).
  */
-import type { ContextMessage } from '../context-fork.ts'
+import type { ContextMessage } from '../engine-contracts.ts'
 import type { Option7SurfaceTurnRequest } from '../live-turn-driver.ts'
 import type { CrownJewelAsset } from '../engine-types.ts'
 import type { V9SeamLlm } from '../index.ts'

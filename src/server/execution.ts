@@ -39,7 +39,7 @@ import { ExecWorkerRunner } from './orchestration/assignments/exec-worker-runner
 export { agentProofAttribution, probeCanaryClass, runV8AgentScriptProof, syncVerifyArtifactsToLedger } from './verify/inline/exec-verify.ts'
 import { joinScanStartRepoSync } from './orchestration/startup-parallel.ts'
 import type { LabRunner } from './lab-runner.ts'
-import { assertV9ModelConfigured } from './engine/index.ts'
+import { assertV9ModelConfigured } from './engine/live-adapters.ts'
 import { runRunSession } from './orchestration/run-session.ts'
 import { closeUnsettledRun } from './orchestration/run-session-close.ts'
 import { createLlmTurnSource, createNullTurnSource } from './orchestration/run-session-turn-sources.ts'

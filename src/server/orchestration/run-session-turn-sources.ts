@@ -8,13 +8,12 @@
  */
 import { defaultWorkerConcurrency, maxWorkerConcurrency } from '../../domain.ts'
 import { stripNamedSecrets } from '../engine/exchange-custody-helpers.ts'
+import { assertV9ModelConfigured, buildV9LiveSeam } from '../engine/live-adapters.ts'
 import {
-  assertV9ModelConfigured,
-  buildV9LiveSeam,
+  matrixSweepStopLabel,
   type MatrixSweepConfirmResult,
   type MatrixSweepResult,
-} from '../engine/index.ts'
-import { matrixSweepStopLabel } from '../engine/engine-contracts.ts'
+} from '../engine/engine-contracts.ts'
 import { runCodingSwarmOnSeam } from '../engine/coding-swarm/index.ts'
 import { buildProtocolSurface } from '../engine/app-knowledge-index.ts'
 import {

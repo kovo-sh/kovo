@@ -28,7 +28,8 @@ import {
   resolveCodingSwarmSeamContract,
   type CodingSwarmSeamContract,
 } from '../engine/coding-swarm/seam-contracts.ts'
-import { buildV9LiveSeam, type V9Option7ExecutionSeam } from '../engine/index.ts'
+import type { V9Option7ExecutionSeam } from '../engine/index.ts'
+import { buildV9LiveSeam } from '../engine/live-adapters.ts'
 import { splitV9PrincipalScope } from '../engine/live-bootstrap.ts'
 import type { GridPersonaPrincipal, GridPrincipal } from '../engine/proxy-grid.ts'
 import { openRunSession, type RunSession } from '../orchestration/run-session.ts'

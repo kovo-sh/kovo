@@ -33,7 +33,7 @@ import type {
 import { registerExperimentEngine } from '../src/server/experiments/registry.ts'
 import { parseArenaArgs, runExperimentStep } from '../scripts/arena-race.ts'
 import { parseSmokeArgs, runLiveSmoke } from '../scripts/experiment-smoke.ts'
-import { createV9DurableTranscriptWriter } from '../src/server/engine/index.ts'
+import { createV9DurableTranscriptWriter } from '../src/server/engine/live-transcript-writer.ts'
 import { Store } from '../src/server/store.ts'
 import { readWorkerSession } from '../src/server/worker-session-reader.ts'
 import { withEnv } from './helpers/with-env.ts'

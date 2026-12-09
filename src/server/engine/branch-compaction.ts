@@ -9,7 +9,7 @@
  * tail delta (`kvPrefixHash` / `kvPrefixMutations`), and tracks WHOLE-conversation prefix reuse between consecutive sent
  * arrays (`conversationPrefixReuseBytes`, `conversationPrefixInvalidations`) so `messages[2..N]` thrash is visible.
  */
-import { hashContextPrefix, type ContextMessage } from './context-fork.ts'
+import { hashContextPrefix, type ContextMessage } from './engine-contracts.ts'
 
 /** One tool call inside an assistant turn (`id` pairs it with the `tool` message carrying the same `name`). */
 export interface AssistantToolCall {

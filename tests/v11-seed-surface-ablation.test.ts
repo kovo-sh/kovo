@@ -18,7 +18,7 @@ import { loadSeedSurfaceFile, parseCliArgs, runCli } from '../scripts/cli.ts'
 import {
   armedRunSeedSurface, armRunSeedSurface, MAX_SEED_SURFACE_LEADS, parseSeedSurfaceLeads,
   type SeedSurfaceConfig,
-} from '../src/server/engine/index.ts'
+} from '../src/server/engine/seed-surface.ts'
 import { Execution } from '../src/server/execution.ts'
 import type { Store } from '../src/server/store.ts'
 

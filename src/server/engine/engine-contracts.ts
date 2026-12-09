@@ -3,15 +3,32 @@
  * Plane-1 pre-swarm handoff/stream types, and the engine turn/fact/run-result contracts the live seam
  * (`live-adapters.ts`, `coding-swarm/`) and its turn sources share.
  */
+import { createHash } from 'node:crypto'
 import type { NamedSecret } from '../redact.ts'
 import { assertNever } from '../run-status.ts'
 import type { AutorizeAnomalyDossier } from './autorize-dossier.ts'
-import type { ContextMessage } from './context-fork.ts'
 import type { CrownJewelAsset, ExecutableLeadInput, SecurityInvariantKind } from './engine-types.ts'
 import type { ProviderCircuitRouterSnapshot } from './provider-circuit-breaker.ts'
 import type { PrincipalScopePolicy } from './proxy-grid.ts'
 import type { SwarmRunResult } from './swarm-wind-down.ts'
 import type { InvestigatorAction, Option7ToolMixCounts } from './tools/index.ts'
+
+export type ContextMessageRole = 'system' | 'user' | 'assistant' | 'tool'
+
+/** One turn-driver context message (system prompt, dossier, assistant turn, or tool result). */
+export interface ContextMessage {
+  readonly role: ContextMessageRole
+  readonly content: string
+  readonly name?: string
+}
+
+/** Deterministic SHA-256 digest over the serialized message sequence (KV-prefix byte-identity contract). */
+export function hashContextPrefix(messages: readonly ContextMessage[]): string {
+  const serialized = JSON.stringify(
+    messages.map(message => [message.role, message.name ?? '', message.content]),
+  )
+  return createHash('sha256').update(serialized, 'utf8').digest('hex')
+}
 
 export type NonProbeArm = 'setup' | 'control'
 export type ArmScopedPrincipalPolicy = PrincipalScopePolicy & {
