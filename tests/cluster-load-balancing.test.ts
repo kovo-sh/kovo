@@ -429,9 +429,9 @@ describe('LB-E2 headroom tiers and SCHEDULER-TURBO', () => {
           assert.equal(d.action, 'place', `${kind}@${ratio}/${nproc}c: ${d.reason}`)
           assert.equal(d.node, 'kovo-worker-2')
         }
-    // Below the floor it is genuine saturation; a non-gate kind at 14% is saturation too.
+    // Below the 8% gate tier it is genuine saturation; a non-gate kind at 14% (< 22% tier) is saturation too.
     assert.equal(
-      pool.selectNode([headlessAt('kovo-worker-2', 0.1, 96)], 'merge-gate').reason,
+      pool.selectNode([headlessAt('kovo-worker-2', 0.06, 96)], 'merge-gate').reason,
       'pool_saturated',
     )
     assert.equal(
