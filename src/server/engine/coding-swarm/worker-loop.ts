@@ -616,7 +616,8 @@ class MinimalCodingWorker {
       this.counter('kovo_run.error')
       return { exitCode: 1, text: `kovo-run: host error: ${errorSummary(err)}` }
     }
-    this.activity.liveProbes += out.exchanges.length
+    // Live recon = brokered HTTP exchanges + same-origin XHR / fetch the round's rendered browser visits captured.
+    this.activity.liveProbes += out.exchanges.length + out.browserExchanges
     this.recordRunExchanges(out.exchanges)
     const text = renderExploreRun(id, out)
     try {

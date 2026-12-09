@@ -66,8 +66,13 @@ function createRuntimeWorkspaceBinding(
   bump: (name: string, delta?: number) => void,
 ): RuntimeSandboxBinding {
   if (sessions === undefined) return { fields: {}, dispose: () => undefined }
-  // The hosted runtime mounts no `/kovo-surface`: the `/surface/` projection is served by `rt.surface`.
-  const seam = createSeamSandbox({ pool: workspacePool(sessions), bump, surfaceDir: () => null })
+  // Same spine as production: every workspace mounts the run-shared `/kovo-shared` plane (ephemeral here: no run root).
+  // Nothing is seeded into it: the hosted runtime serves the `/surface/` projection through `rt.surface`.
+  const seam = createSeamSandbox({
+    pool: workspacePool(sessions),
+    bump,
+    seedSharedPlane: () => undefined,
+  })
   return {
     fields: { openWorkspace: (workerId, signal) => seam.openWorkspace(workerId, signal) },
     dispose: () =>

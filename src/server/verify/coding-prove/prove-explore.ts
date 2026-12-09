@@ -19,8 +19,8 @@
  *     inside `--prove` rounds every access fails closed (`state_unavailable_in_prove`) so proofs stay pure.
  */
 import { createHash, randomBytes } from 'node:crypto'
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join, posix } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { join, posix } from 'node:path'
 import { type Context, Script } from 'node:vm'
 import { isSensitiveHttpHeaderName } from '../../../secret-redaction.ts'
 import {
@@ -30,6 +30,7 @@ import {
   redactSignedUrlQueryParams,
 } from '../../redact.ts'
 import type {
+  RuntimeBrowserExchange,
   ExploreScriptErrorInfo,
   ExploreScriptExchange,
   ExploreScriptInput,
@@ -45,7 +46,17 @@ import {
   runDeferredCleanups,
   runRoundScriptWithTimeout,
 } from './prove-round-lifecycle.ts'
-import { kovoFetchPageBundles, type KovoFetchPageBundles } from './prove-page-bundles.ts'
+import {
+  kovoFetchPageBundles,
+  type KovoFetchPageBundles,
+  type PageBundleArchive,
+} from './prove-page-bundles.ts'
+import {
+  mkdirShared,
+  openPageBundleArchive,
+  SHARED_FILE_MODE,
+  writeFileAtomic,
+} from './prove-shared-plane.ts'
 import { isCanonicalHttpOrigin } from '../../boundary/browser/port.ts'
 import {
   browserScratchTargetOf,
@@ -259,37 +270,6 @@ function headerOf(headers: Readonly<Record<string, string>> | undefined, name: s
   return ''
 }
 
-/** Atomic write: temp file (`wx`, `mode` applied umask-independently) then rename; readers never see a torn file. */
-function writeFileAtomic(path: string, data: string | Buffer, mode: number): void {
-  const tmp = `${path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
-  try {
-    writeFileSync(tmp, data, { mode, flag: 'wx' })
-    chmodSync(tmp, mode)
-    renameSync(tmp, path)
-  } catch (err) {
-    rmSync(tmp, { force: true })
-    throw err
-  }
-}
-
-/**
- * Scratch dirs / archived exchanges are read back by the sandboxed worker, which runs as a different uid than the host
- * (container uid 10001): dirs the host creates are world-traversable and archive files world-readable. Their contents
- * are exact-scrubbed (no credential bytes), so the shared modes widen no secret.
- */
-const SHARED_DIR_MODE = 0o755
-const SHARED_FILE_MODE = 0o644
-
-/** `mkdir -p` with every dir THIS call created chmod-ed to `SHARED_DIR_MODE` (umask-independent; pre-existing untouched). */
-function mkdirShared(dir: string): void {
-  const first = mkdirSync(dir, { recursive: true, mode: SHARED_DIR_MODE })
-  if (first === undefined) return
-  for (let p = dir; p.length >= first.length; p = dirname(p)) {
-    chmodSync(p, SHARED_DIR_MODE)
-    if (p === first) break
-  }
-}
-
 function archiveExploreExchange(
   ex: ExploreRecordedExchange,
   body: string,
@@ -393,21 +373,31 @@ export interface ExploreRoundDeps {
   /**
    * Explore scratch dir: every exchange of the round is archived to `<scratchDir>/exchanges/<runTag>-e<N>.*`
    * (`runTag` defaults to a fresh random tag; `containerDir` to `/kovo-scratch/exchanges`) and the round's
-   * persistent `kovo.state` (`<scratchDir>/state.json`) is handed to the sandbox opener as `io.state`.
+   * persistent `kovo.state` (`<scratchDir>/state.json`) is handed to the sandbox opener as `io.state`. `shared` is
+   * the run-shared plane (browser wire index + `kovo.fetchPageBundles` bundle archive).
    */
-  readonly archive?: {
-    readonly scratchDir: string
-    readonly runTag?: string
-    readonly containerDir?: string
-  }
+  readonly archive?: NonNullable<ExploreScriptInput['archive']> & { readonly runTag?: string }
 }
 
 /** Host-owned explore round I/O the sandbox opener binds: `kovo.state` exists only with a scratch dir. */
 export interface ExploreRoundIo {
   readonly state?: KovoExploreState
-  /** `kovo.browser` scratch (`<scratchDir>/browser`, cited under `/kovo-scratch/browser`): HAR JSONL + DOM snapshots. */
+  /**
+   * `kovo.browser` scratch (`<scratchDir>/browser`, cited under `/kovo-scratch/browser`): HAR JSONL + DOM snapshots,
+   * with every frame's request template appended to the run-shared wire index (`/kovo-shared/wire-index.jsonl`).
+   */
   readonly browserScratch?: BrowserScratchTarget
+  /** Run-shared `kovo.fetchPageBundles` archive (`/kovo-shared/bundles/`); absent => nothing persisted. */
+  readonly bundleArchive?: PageBundleArchive
+  /** Every same-origin exchange a `kovo.browser` visit captured (tallied into the outcome's `browserExchanges`). */
+  readonly onBrowserExchange: (persona: string, exchange: RuntimeBrowserExchange) => void
 }
+
+/**
+ * The io of a `--prove` round: no `kovo.state`, no scratch, no bundle archive; captured browser exchanges are still
+ * counted by the bridge (`wire_catalog.from_browser`) but feed no explore outcome.
+ */
+export const PROOF_ROUND_IO: ExploreRoundIo = Object.freeze({ onBrowserExchange: () => undefined })
 
 const INVALID_EXPLORE_SCRIPT: ProveExploreOutcome = Object.freeze<ProveExploreOutcome>({
   ok: false,
@@ -415,6 +405,7 @@ const INVALID_EXPLORE_SCRIPT: ProveExploreOutcome = Object.freeze<ProveExploreOu
   consoleLines: [],
   notes: [],
   exchanges: [],
+  browserExchanges: 0,
   error: {
     name: 'TypeError',
     message: 'script must be a non-empty string of JS (or a 1-line expression) using kovo.*',
@@ -450,14 +441,31 @@ export async function runExploreRound(
       scrub: t => opened?.scrub(t) ?? t,
       realm: () => opened?.vmContext,
     })
-  // Browser artifacts sit beside `exchanges/` (same scratch root, same container mount).
+  // Browser artifacts sit beside `exchanges/` (same scratch root, same container mount); the wire index is run-shared.
   const browserScratch =
     archive &&
     browserScratchTargetOf(
       archive.scratchDir,
       posix.dirname(archive.containerDir ?? `${EXPLORE_SCRATCH_CONTAINER_ROOT}/exchanges`),
+      archive.shared,
     )
-  const round = open({ ...(state ? { state } : {}), ...(browserScratch ? { browserScratch } : {}) })
+  const bundleArchive =
+    archive &&
+    openPageBundleArchive({
+      shared: archive.shared,
+      scrub: t => exactRoundScrub(opened, t),
+      onCounter,
+    })
+  let browserExchanges = 0
+  const round = open({
+    ...(state ? { state } : {}),
+    ...(browserScratch ? { browserScratch } : {}),
+    ...(bundleArchive ? { bundleArchive } : {}),
+    onBrowserExchange: () => {
+      browserExchanges += 1
+      onCounter?.('coding_prove.explore.browser_exchanges')
+    },
+  })
   opened = round
   const filename = 'kovo-explore.js'
   let returned: unknown
@@ -517,8 +525,23 @@ export async function runExploreRound(
         archiveTarget && { ...archiveTarget, index: i + 1 },
       ),
     ),
+    browserExchanges,
     ...(error ? { error } : {}),
   }
+}
+
+/**
+ * Exact scrub of a body the round persists to the run-shared plane: the host mint scrub plus every attested credential
+ * value the round's own exchanges carried on sensitive headers (`exchangeCredentialSecrets`). Fails closed before the
+ * round is open (no unscrubbed byte can be written).
+ */
+function exactRoundScrub(round: OpenedExploreRound | undefined, text: string): string {
+  if (!round) throw new Error('explore round is not open: refusing to persist an unscrubbed body')
+  const secrets = round.exchanges.flatMap(exchangeCredentialSecrets)
+  const scrubbed = round.scrub(text)
+  return secrets.length > 0
+    ? compileSecretMatcher(secrets, { minLength: 4 }).redact(scrubbed)
+    : scrubbed
 }
 
 function isPlainRecord(v: unknown): v is Record<string, unknown> {
@@ -532,6 +555,8 @@ function isPlainRecord(v: unknown): v is Record<string, unknown> {
  */
 export function kovoHttpVerbs(
   http: (first: unknown, second?: unknown, third?: unknown) => Promise<unknown>,
+  /** The round's run-shared bundle archive (`io.bundleArchive`; `null` in proof rounds). */
+  bundleArchive: PageBundleArchive | null,
 ): Readonly<
   Record<'get' | 'post' | 'put' | 'patch' | 'delete', (...a: unknown[]) => Promise<unknown>> & {
     fetchPageBundles: KovoFetchPageBundles
@@ -552,7 +577,7 @@ export function kovoHttpVerbs(
     put: verb('PUT'),
     patch: verb('PATCH'),
     delete: verb('DELETE'),
-    fetchPageBundles: kovoFetchPageBundles(verb('GET')),
+    fetchPageBundles: kovoFetchPageBundles(verb('GET'), bundleArchive),
   }
 }
 
@@ -594,7 +619,7 @@ export function roundBrowserApi(
         ...options,
         browserPort: port,
         allowedOrigins: [origin, ...others],
-        onCapturedExchange: () => undefined,
+        onCapturedExchange: io.onBrowserExchange,
         ...(io.browserScratch ? { scratch: io.browserScratch } : {}),
       })
     : {

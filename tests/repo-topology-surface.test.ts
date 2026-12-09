@@ -7,7 +7,8 @@
  *      vendored trees, binaries and symlinks; ceiling drops are counted, never silent;
  *   2. the hosted projector writes `repo-files.txt` + `repo-tree.md` beside the other `/surface/` docs;
  *   3. the production seam bridge wires a non-null surface: `read()` serves the live wire templates, and the first
- *      workspace mounts the same topology docs read-only (released at `close()`); a black-box seam mounts nothing.
+ *      workspace seeds the same topology docs into the read-only `/kovo-shared` plane (released at `close()`); a
+ *      black-box seam seeds nothing.
  *
  * Hermetic (temp repos, in-memory transport, fake REPL backend), < 5s.
  */
@@ -137,7 +138,7 @@ describe('repo topology digest', () => {
 
 function seamFor(repoDir: string | null) {
   const root = tempDir('c44-seam-')
-  const mounts: { surfaceDir?: string; listed?: string }[] = []
+  const mounts: { sharedDir?: string; listed?: string | null }[] = []
   const pool = createSandboxReplPool({
     assignmentId: 'a1',
     runId: 'run-c44',
@@ -153,11 +154,12 @@ function seamFor(repoDir: string | null) {
     },
     backend: {
       async openSession(_id, _signal, options) {
-        const surfaceDir = options.surfaceDir
+        const sharedDir = options.sharedDir
+        const docs = sharedDir === undefined ? null : join(sharedDir, 'repo-files.txt')
         mounts.push(
-          surfaceDir
-            ? { surfaceDir, listed: readFileSync(join(surfaceDir, 'repo-files.txt'), 'utf8') }
-            : {},
+          sharedDir === undefined
+            ? {}
+            : { sharedDir, listed: existsSync(docs!) ? readFileSync(docs!, 'utf8') : null },
         )
         return {
           verifyScript: async () => ({
@@ -219,7 +221,7 @@ function seamFor(repoDir: string | null) {
 }
 
 describe('live seam surface binding', () => {
-  it('white-box: non-null surface, topology telemetry, read-only mount of the same docs, released at close', async () => {
+  it('white-box: non-null surface, topology telemetry, docs seeded into the shared plane, released at close', async () => {
     const { seam, mounts } = seamFor(fixtureRepo())
     const bridge = buildCodingSwarmRuntimeFromSeam(seam, { id: 'run-c44' })
     const snap = bridge.runtime.surface.read()
@@ -229,15 +231,15 @@ describe('live seam surface binding', () => {
     await bridge.runtime.openWorkspace!('w1', new AbortController().signal).then(
       ws => ws.sandbox.execBash({ command: 'true' }).catch(() => undefined), // fake session: no shell
     )
-    const mounted = mounts.find(m => m.surfaceDir)
-    assert.ok(mounted, `workspace mounted the surface: ${JSON.stringify(mounts)}`)
+    const mounted = mounts.find(m => m.listed)
+    assert.ok(mounted, `workspace mounted the seeded shared plane: ${JSON.stringify(mounts)}`)
     for (const target of TARGETS) assert.ok(mounted.listed!.includes(target), target)
     assert.ok(!mounted.listed!.includes('.env'))
     await bridge.close()
-    assert.ok(!existsSync(mounted.surfaceDir!), 'ephemeral surface mount removed at close')
+    assert.ok(!existsSync(mounted.sharedDir!), 'ephemeral shared plane removed at close')
   })
 
-  it('black-box: non-null surface read, nothing mounted', async () => {
+  it('black-box: non-null surface read, no topology docs seeded', async () => {
     const { seam, mounts } = seamFor(null)
     const bridge = buildCodingSwarmRuntimeFromSeam(seam, { id: 'run-c44-bb' })
     assert.ok(bridge.runtime.surface.read())
@@ -245,7 +247,10 @@ describe('live seam surface binding', () => {
     await bridge.runtime.openWorkspace!('w1', new AbortController().signal).then(
       ws => ws.sandbox.execBash({ command: 'true' }).catch(() => undefined), // fake session: no shell
     )
-    assert.ok(mounts.every(m => !m.surfaceDir))
+    assert.ok(
+      mounts.every(m => !m.listed),
+      JSON.stringify(mounts),
+    )
     await bridge.close()
   })
 })

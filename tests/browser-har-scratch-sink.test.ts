@@ -175,7 +175,11 @@ describe('har-scratch-sink: lossless redacted JSONL', () => {
     t.after(() => rmSync(root, { recursive: true, force: true }))
     const counters: string[] = []
     const sink = openBrowserScratchVisit(
-      { dir: join(root, 'browser'), containerDir: '/kovo-scratch/browser' },
+      {
+        dir: join(root, 'browser'),
+        containerDir: '/kovo-scratch/browser',
+        shared: { dir: join(root, 'shared'), containerDir: '/kovo-shared' },
+      },
       { scrub: text => redactExactValues(text, secrets), onCounter: name => counters.push(name) },
     )
     const captured: WireTapCapturedFrame[] = []
@@ -225,7 +229,11 @@ describe('har-scratch-sink: container-readable modes', () => {
     try {
       const dir = join(root, 'scratch', 'browser')
       const visit = openBrowserScratchVisit(
-        { dir, containerDir: '/kovo-scratch/browser' },
+        {
+          dir,
+          containerDir: '/kovo-scratch/browser',
+          shared: { dir: join(root, 'shared'), containerDir: '/kovo-shared' },
+        },
         { scrub: text => text },
       )
       const snapshot = visit.writeDomSnapshot(0, '<html></html>')
@@ -284,7 +292,11 @@ describe('kovo.browser -> grant binder -> WireTap -> scratch', () => {
       onCapturedExchange: () => undefined,
       allowedOrigins: [APP],
       personas: ['owner'],
-      scratch: { dir: join(root, 'browser'), containerDir: '/kovo-scratch/browser' },
+      scratch: {
+        dir: join(root, 'browser'),
+        containerDir: '/kovo-scratch/browser',
+        shared: { dir: join(root, 'shared'), containerDir: '/kovo-shared' },
+      },
     })
 
     const visited = await api.visit('owner', '/')

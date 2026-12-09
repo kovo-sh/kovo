@@ -157,6 +157,7 @@ function workerRuntime(llm: SwarmLlmPort) {
         consoleLines: [],
         notes: [],
         exchanges: [],
+        browserExchanges: 0,
       }),
       runProofScript: async input => ({
         confirmed: false,

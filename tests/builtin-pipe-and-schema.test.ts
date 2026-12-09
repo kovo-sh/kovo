@@ -114,7 +114,13 @@ for (const mounted of [false, true]) {
     const seen: string[] = []
     const sandbox = bashSandbox(seen)
     // A mounted workspace whose mount point is the host dir itself, so the host bash reads the same file.
-    const workspace = { scratchDir: dir, mountedAt: dir, sandbox, release: async () => {} }
+    const workspace = {
+      scratchDir: dir,
+      mountedAt: dir,
+      shared: { hostDir: join(dir, 'shared'), mountedAt: join(dir, 'shared') },
+      sandbox,
+      release: async () => {},
+    }
     const scratch = new WorkerScratch(dir, mounted ? workspace : undefined)
     const input = "single ' quote, $(printf expanded), \\c, and NUL:\0\nlast line"
     const output = await bashCall("kovo-run <<'EOF'\nscript\nEOF | rg -F 'literal; | >'", {
