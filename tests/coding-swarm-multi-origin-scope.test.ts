@@ -237,7 +237,7 @@ describe('seam LLM port reasoning', () => {
           text: 'probing',
         }),
     } as unknown as V9SeamLlm
-    const port = createSeamLlmPort(llm, [APP])
+    const port = createSeamLlmPort(llm, [APP], () => undefined)
     const res = await port.complete({
       messages: [{ role: 'user', content: 'go' }],
       conversation: { id: 'w1', turn: 0 },

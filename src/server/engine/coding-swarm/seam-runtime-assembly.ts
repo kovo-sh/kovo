@@ -1,0 +1,523 @@
+/**
+ * Port assembly for the production seam bridge (`seam-runtime-bridge.ts`): the per-run helpers that bind one
+ * `V9Option7ExecutionSeam` onto the engine-facing `KovoScanRuntime` ports —
+ *
+ *   - approved origins + credentialed personas (grant personas + seam principals; `anonymous` is never credentialed);
+ *   - `broker.send` / the prove host's single-hop send over the run's ONE broker transport, with structured refusals
+ *     (`SeamBrokerRefusal`) and the exact-scrubbed agent wire view;
+ *   - the durable transcript binding (commit-ordered `turnsExecuted`, writer-ACK durability);
+ *   - the rendered `browser` port over the required `RunBrowserPort`;
+ *   - the sandbox / per-worker workspace ports over the required `RunWorkspacePort` (`docker_pool` | `unavailable`).
+ *
+ * Every helper takes the bridge's `SeamBridgeState`; the bridge's `close()` releases what they allocate.
+ */
+import { BrokerCircuitOpen, BrokerDenied } from '../../boundary/transport/broker-types.ts'
+import type {
+  KovoScanRuntime,
+  RuntimeHttpRequest,
+  RuntimeHttpResponse,
+  RuntimeTranscriptPort,
+  RuntimeTranscriptTurn,
+} from '../../core/ports/kovo-scan-runtime.ts'
+import type { ResponseExchange } from '../../discovery/blackbox/response-frontier-extractor.ts'
+import type { CodingProvePersonaInfo } from '../../verify/coding-prove/index.ts'
+import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-exchange-custody.ts'
+import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../verify/coding-prove/persona-aliases.ts'
+import { bodyTruncatedMark as truncationMark } from '../../verify/coding-prove/prove-response-helpers.ts'
+import { readRawCapture, type EngineHttpResponse } from '../engine-contracts.ts'
+import { normalizeOriginAllowlist, V9BrokerPolicyRejection } from '../broker-policy.ts'
+import { HostQuarantinedError } from '../host-timeout-breaker.ts'
+import type { V9Option7ExecutionSeam } from '../index.ts'
+import type { V9EngineHttpRequest } from '../live-egress.ts'
+import { projectExactScrubbedWireView } from '../live-wire-body.ts'
+import {
+  createV9DurableTranscriptWriter,
+  type Option7TurnEntry,
+  type Option7TurnRecord,
+  type TranscriptDurability,
+  type V9DurableTranscriptWriter,
+} from '../live-transcript-writer.ts'
+import { PrincipalScopeDeniedError } from '../proxy-grid.ts'
+import type { RuntimeCoverageBinding } from '../runtime-coverage-binding.ts'
+import { SeamBrokerRefusal } from './broker-refusal.ts'
+import {
+  assertNever,
+  runWorkspaceCounter,
+  type RunBrowserPort,
+  type RunWorkspacePort,
+  type RunWorkspaceUnavailableReason,
+} from './seam-contracts.ts'
+import type { SeamProveSend } from './seam-kernel-port.ts'
+import { createSeamSandbox, type SeamSandbox } from './seam-workspace.ts'
+import { readTranscriptToolCalls, type TranscriptTurnCalls } from './transcript-tool-calls.ts'
+import type { MinimalSwarmRuntime } from './worker-loop.ts'
+
+/** Response header carrying the run fact-log exchange id an engine cites back as `kernel.prove` evidence. */
+const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
+
+/** Persona summary engines read off the runtime (`rt.personas`). */
+export interface SeamSwarmPersona {
+  readonly id: string
+  readonly authenticated: boolean
+  /** The broker-enforced origin scope (grant persona, else grid principal); absent = unscoped. */
+  readonly originAllowlist?: readonly string[]
+}
+
+/** Per-run bridge state shared by every assembled port (released by the bridge's `close()`). */
+export interface SeamBridgeState {
+  readonly runId: string
+  readonly seam: V9Option7ExecutionSeam
+  readonly counters: Map<string, number>
+  readonly refusals: Map<string, number>
+  readonly visited: Set<string>
+  bump(name: string, delta?: number): void
+}
+
+function normalizedOrigin(raw: string): string | null {
+  return URL.canParse(raw) ? new URL(raw).origin.toLowerCase() : null
+}
+
+/** Approved in-scope origins: the seam's approved set, else the routes' origins (fail fast when none). */
+export function resolveAllowedOrigins(seam: V9Option7ExecutionSeam, runId: string): string[] {
+  const raw =
+    seam.allowedOrigins && seam.allowedOrigins.length > 0
+      ? seam.allowedOrigins
+      : (seam.routes ?? []).map(r => r.origin)
+  const out = [...new Set(raw.map(normalizedOrigin).filter((o): o is string => o !== null))]
+  if (out.length === 0)
+    throw new Error(`coding-swarm seam bridge: run ${runId} has no approved in-scope origin.`)
+  return out
+}
+
+/** Credentialed personas = the run grant's personas (the broker's credential authority) + seam principals. */
+export function resolvePersonas(seam: V9Option7ExecutionSeam): {
+  summaries: SeamSwarmPersona[]
+  prove: CodingProvePersonaInfo[]
+} {
+  // The grid's synthetic unauthenticated principal (`privilegeTier: 'anon'`, or any unauthenticated alias id) is the
+  // `anonymous` persona, never a credentialed one: kept as such, it was an "authenticated" actor outside the grant
+  // whose differentials cite only unapproved terminals (`terminal_actor_unapproved`).
+  const principals = new Map(
+    (seam.principals ?? []).filter(p => p.privilegeTier !== 'anon').map(p => [p.id, p]),
+  )
+  const grantPersonas = seam.swarmRuntime?.personas
+  const ids = new Set<string>([...(grantPersonas?.keys() ?? []), ...principals.keys()])
+  for (const id of ids) if (canonicalPersonaId(id) === ANONYMOUS_PERSONA) ids.delete(id)
+  const sorted = [...ids].sort()
+  const prove = sorted.map(id => {
+    const p = principals.get(id)
+    const tenant = p && p.tenantId !== 'unresolved' ? p.tenantId : null
+    return { id, tenant, role: p?.role ?? null, authenticated: true }
+  })
+  const summaries = [
+    { id: ANONYMOUS_PERSONA, authenticated: false },
+    ...sorted.map((id): SeamSwarmPersona => {
+      const raw = grantPersonas?.get(id)?.originAllowlist ?? principals.get(id)?.originAllowlist
+      const originAllowlist = normalizeOriginAllowlist(raw)
+      return { id, authenticated: true, ...(originAllowlist ? { originAllowlist } : {}) }
+    }),
+  ]
+  return { summaries, prove }
+}
+
+function classifyRefusal(err: unknown, origin: string): SeamBrokerRefusal | null {
+  if (err instanceof BrokerCircuitOpen)
+    return new SeamBrokerRefusal('BROKER_CIRCUIT_OPEN', origin, err.reason, err)
+  if (err instanceof HostQuarantinedError)
+    return new SeamBrokerRefusal('BROKER_CIRCUIT_OPEN', origin, err.reason, err)
+  if (err instanceof BrokerDenied)
+    return new SeamBrokerRefusal('BROKER_DENIED', origin, err.reasonCode ?? null, err)
+  // Pre-broker admission (zero wire bytes): a persona outside its origin scope is a principal-scope refusal; a
+  // caller-set broker-owned header is a broker denial. Enforcement is unchanged — only the throw is structured.
+  if (err instanceof V9BrokerPolicyRejection) {
+    const code =
+      err.reason === 'origin_not_in_persona_allowlist' ? 'PRINCIPAL_SCOPE_DENIED' : 'BROKER_DENIED'
+    return new SeamBrokerRefusal(code, origin, err.reason, err)
+  }
+  if (err instanceof PrincipalScopeDeniedError) {
+    return new SeamBrokerRefusal('PRINCIPAL_SCOPE_DENIED', origin, err.principalId, err)
+  }
+  return null
+}
+
+/**
+ * The engine-facing response: projected from the transport's pre-heuristic raw capture through the shared exact-value
+ * scrub of the capture's persona secrets. A response without a capture keeps the transport's redacted view (counted).
+ */
+function toRuntimeResponse(st: SeamBridgeState, res: EngineHttpResponse): RuntimeHttpResponse {
+  const hasRaw = readRawCapture(res) !== null
+  st.bump(hasRaw ? 'seam.raw_exact_scrub_projected' : 'seam.raw_capture_absent')
+  const view = projectExactScrubbedWireView(res)
+  return {
+    status: view.status,
+    headers: { ...view.headers, ...truncationMark(view), [EXCHANGE_ID_HEADER]: view.exchangeId },
+    body: view.bodyText ?? '',
+  }
+}
+
+type SeamSend = (persona: string, req: RuntimeHttpRequest) => Promise<RuntimeHttpResponse>
+
+/**
+ * Fail closed on unconfigured personas (BH27 parity with the hosted adapter): a configured run persona passes as-is,
+ * an explicit unauthenticated alias canonicalises to `anonymous`, anything else is refused BEFORE the broker so an
+ * invented id is never sent uncredentialed while recorded as an authenticated actor.
+ */
+function resolveSendPersona(
+  personaIds: ReadonlySet<string>,
+  requested: string,
+  origin: string,
+  refuse: (refusal: SeamBrokerRefusal) => never,
+): string {
+  if (personaIds.has(requested)) return requested
+  const canonical = canonicalPersonaId(requested)
+  if (canonical === ANONYMOUS_PERSONA) return canonical
+  const valid = [...personaIds, ANONYMOUS_PERSONA].sort().join(', ')
+  return refuse(
+    new SeamBrokerRefusal(
+      'UNKNOWN_PERSONA',
+      origin,
+      requested,
+      undefined,
+      `valid personas: ${valid}`,
+    ),
+  )
+}
+
+/** `broker.send` over the run's ONE broker transport (approval grant, `prod_readonly`, origin budget breaker). */
+export function createSeamSend(
+  st: SeamBridgeState,
+  personaIds: ReadonlySet<string>,
+  observe: (exchange: ResponseExchange) => void,
+): { send: SeamSend; proveSend: SeamProveSend } {
+  const transport = st.seam.v9Transport!
+  const refuse = (refusal: SeamBrokerRefusal): never => {
+    st.refusals.set(refusal.error, (st.refusals.get(refusal.error) ?? 0) + 1)
+    st.bump(`broker.refused.${refusal.error}`)
+    throw refusal
+  }
+  const dispatch = async (
+    requested: string,
+    req: RuntimeHttpRequest,
+    proveHop: boolean,
+    signal?: AbortSignal,
+    custody?: ProveExchangeStamper,
+  ): Promise<RuntimeHttpResponse> => {
+    const url = new URL(req.url)
+    if (req.skipOrigin) refuse(new SeamBrokerRefusal('SKIP_ORIGIN_UNSUPPORTED', url.origin, null))
+    // Prove-host hops are single-hop unless an explore hop opts in; a custody-stamped (proof) exchange never follows.
+    const follow = proveHop && req.followRedirects === true
+    if (follow && custody) {
+      throw new TypeError(
+        'coding-swarm seam bridge: a custody-stamped proof exchange is single-hop.',
+      )
+    }
+    if (follow) st.bump('broker.explore_follow_redirects')
+    const persona = resolveSendPersona(personaIds, requested, url.origin, refuse)
+    const anonymous = persona === ANONYMOUS_PERSONA
+    // A timed-out prove round never starts a new wire write; an in-flight one settles and is drained by the host.
+    signal?.throwIfAborted()
+    st.bump('broker.exchanges')
+    const wire: V9EngineHttpRequest = {
+      origin: url.origin,
+      method: req.method.toUpperCase(),
+      path: `${url.pathname}${url.search}`,
+      headers: { ...(req.headers ?? {}) },
+      ...(req.body !== undefined ? { body: req.body } : {}),
+      // In-memory bytes ride the broker byte staging verbatim; `live-egress` rejects conflicting body shapes.
+      ...(req.multipartParts !== undefined ? { multipartParts: req.multipartParts } : {}),
+      ...(req.bodyBase64 !== undefined ? { bodyBase64: req.bodyBase64 } : {}),
+      ...(req.session !== undefined ? { session: req.session } : {}),
+      ...(anonymous ? {} : { principalId: persona }),
+      ...(proveHop ? { followRedirects: follow } : {}),
+      ...(custody ? { hostCustody: custody } : {}),
+    }
+    let res: EngineHttpResponse
+    try {
+      res = await transport(wire)
+    } catch (err) {
+      const refusal = classifyRefusal(err, url.origin)
+      if (refusal) refuse(refusal)
+      throw err
+    }
+    st.visited.add(url.origin.toLowerCase())
+    const { status, headers = {}, bodyText = '' } = res
+    observe({ url: url.href, method: wire.method, status, headers, body: bodyText })
+    return toRuntimeResponse(st, res)
+  }
+  return {
+    send: (persona, req) => dispatch(persona, req, false),
+    // The broker carries `multipartParts` / `bodyBase64` as raw bytes (the prove host's byte-body capability).
+    proveSend: Object.assign(
+      (
+        persona: string,
+        req: RuntimeHttpRequest,
+        signal: AbortSignal,
+        custody?: ProveExchangeStamper,
+      ) => dispatch(persona, req, true, signal, custody),
+      { byteBodies: true as const },
+    ),
+  }
+}
+
+const stringField = (
+  meta: Readonly<Record<string, unknown>> | undefined,
+  key: string,
+): string | undefined => {
+  const v = meta?.[key]
+  return typeof v === 'string' && v.trim().length > 0 ? v : undefined
+}
+
+export interface SeamTranscriptBinding {
+  readonly port: RuntimeTranscriptPort
+  turnsExecuted(): number
+  durability(): TranscriptDurability
+  close(): Promise<void>
+}
+
+/**
+ * Engine transcript turns -> durable v9 turn records. An assistant turn opens one record per engine session; the tool
+ * results that follow pair with its calls (`readTranscriptToolCalls`: provider id, else deterministic
+ * `${turnId}:${callIndex}`); the next turn of that session (or `flush`) commits it, entries in call order, to the durable
+ * writer AND `seam.onTurn`. System / user prompts are not investigator turns. A record's `turnsExecuted` is its COMMIT
+ * sequence, not its open order: concurrent sessions (and each worker's final text-only turn, which stays open until
+ * `flush`) commit out of open order, and the durable rows + `onTurn` stream must stay strictly increasing (1, 2, ...).
+ * Durability is the writer's commit ACK (`durability()`), never the enqueue count.
+ */
+export function createSeamTranscript(
+  st: SeamBridgeState,
+  writer: V9DurableTranscriptWriter,
+): SeamTranscriptBinding {
+  const open = new Map<string, { record: Option7TurnRecord; calls: TranscriptTurnCalls }>()
+  /** Assistant turns executed (opened). */
+  let turnsExecuted = 0
+  /** Assistant turns committed to the writer + `onTurn` (the emitted `turnsExecuted` sequence). */
+  let turnsCommitted = 0
+  let closed = false
+  const seal = (calls: TranscriptTurnCalls): Option7TurnEntry[] => {
+    const entries = calls.finish()
+    for (const d of calls.diagnostics) st.bump(`transcript.${d.defect}`)
+    return entries
+  }
+  const commit = (sessionId: string): void => {
+    const held = open.get(sessionId)
+    if (!held) return
+    open.delete(sessionId)
+    const { record } = held
+    record.entries = seal(held.calls)
+    record.turnsExecuted = ++turnsCommitted
+    if (!record.text && !record.thinking && record.entries.length === 0)
+      record.text = '(no assistant text)'
+    writer.recordTurn(record)
+    st.seam.onTurn?.(record)
+  }
+  const recordTurn = (turn: RuntimeTranscriptTurn): void => {
+    if (closed) return void st.bump('transcript.turn_after_close')
+    const assetId = stringField(turn.metadata, 'area') ?? turn.sessionId
+    if (turn.role === 'tool') {
+      const pending = open.get(turn.sessionId)
+      const calls =
+        pending?.calls ?? readTranscriptToolCalls(undefined, `${turn.sessionId}:${turn.turnIndex}`)
+      const toolCallId = stringField(turn.metadata, 'toolCallId')
+      calls.addResult({
+        ...(toolCallId !== undefined ? { toolCallId } : {}),
+        ...(turn.toolName ? { toolName: turn.toolName } : {}),
+        content: turn.content,
+        isError: turn.metadata?.['isError'] === true,
+      })
+      if (pending) return
+      st.bump('transcript.orphan_tool_result')
+      const entries = seal(calls)
+      writer.recordTurn({
+        assetId,
+        branchId: turn.sessionId,
+        turn: turn.turnIndex,
+        turnsExecuted: turnsCommitted,
+        entries,
+      })
+      return
+    }
+    commit(turn.sessionId)
+    if (turn.role !== 'assistant') return
+    // LLM usage (`llm.cached_input_tokens`, ...) is metered once, by the seam LLM port off the turn driver.
+    turnsExecuted += 1
+    const thinking =
+      stringField(turn.metadata, 'thinking') ?? stringField(turn.metadata, 'reasoning')
+    open.set(turn.sessionId, {
+      calls: readTranscriptToolCalls(turn.metadata, `${turn.sessionId}:${turn.turnIndex}`),
+      record: {
+        assetId,
+        branchId: turn.sessionId,
+        turn: turn.turnIndex,
+        turnsExecuted: 0, // assigned on commit
+        ...(turn.content.trim() ? { text: turn.content } : {}),
+        ...(thinking ? { thinking } : {}),
+        entries: [],
+      },
+    })
+  }
+  const flush = async (): Promise<void> => {
+    for (const sessionId of [...open.keys()]) commit(sessionId)
+    await writer.flush()
+  }
+  return {
+    port: { recordTurn, flush },
+    turnsExecuted: () => turnsExecuted,
+    durability: () => writer.durability(),
+    close: async () => {
+      if (closed) return
+      await flush()
+      closed = true
+      open.clear()
+      await writer.close()
+    },
+  }
+}
+
+/**
+ * Rendered navigation through the run's real `ScopedBrowser` (`RunBrowserPort`), persona-gated exactly like
+ * `broker.send` (unconfigured personas refused before any page load). An `unavailable` port fails every call
+ * closed with its named reason — never an HTTP GET passed off as a rendered visit.
+ */
+export function createSeamBrowserPort(
+  st: SeamBridgeState,
+  personaIds: ReadonlySet<string>,
+  port: RunBrowserPort,
+): KovoScanRuntime['browser'] {
+  const persona = (requested: string, url: string): string => {
+    const refuse = (refusal: SeamBrokerRefusal): never => {
+      st.bump(`browser.refused.${refusal.error}`)
+      throw refusal
+    }
+    return resolveSendPersona(personaIds, requested, new URL(url).origin, refuse)
+  }
+  const bound = (): NonNullable<V9Option7ExecutionSeam['browser']> => {
+    switch (port.kind) {
+      case 'available':
+        return port.browser
+      case 'unavailable':
+        st.bump('browser.unbound')
+        throw new Error(
+          `coding-swarm seam bridge: run ${st.runId} has no ScopedBrowser bound (seam.browser: ${port.reason}).`,
+        )
+      default:
+        return assertNever(port, 'RunBrowserPort')
+    }
+  }
+  return {
+    async navigate(requested, url) {
+      const r = await bound().visitPage(persona(requested, url), url)
+      st.bump('browser.visits')
+      return { status: r.status ?? 0, ...(r.title ? { title: r.title } : {}) }
+    },
+    async visitPage(requested, url, opts) {
+      const r = await bound().visitPage(persona(requested, url), url, opts)
+      st.bump('browser.visits')
+      return r
+    },
+    async runSession(requested, url, steps, opts) {
+      const r = await bound().runSession(persona(requested, url), url, steps, opts)
+      st.bump('browser.sessions')
+      return r
+    },
+  }
+}
+
+export function openSeamTranscriptWriter(
+  seam: V9Option7ExecutionSeam,
+  runId: string,
+): V9DurableTranscriptWriter {
+  const t = seam.transcript
+  if (!t || !t.directory || !t.sessionId) {
+    throw new Error(
+      `coding-swarm seam bridge: run ${runId} has no durable transcript binding (seam.transcript).`,
+    )
+  }
+  return createV9DurableTranscriptWriter({
+    directory: t.directory,
+    sessionId: t.sessionId,
+    ...(t.secrets ? { secrets: t.secrets } : {}),
+    onError: message =>
+      seam.storage.event(
+        runId,
+        'v9.option7.transcript_error',
+        `Durable transcript degraded: ${message}`,
+        {
+          sessionId: t.sessionId,
+        },
+      ),
+  })
+}
+
+/** The run's `RunWorkspacePort` bound to live sandbox ports (`docker_pool`), or its named absence. */
+export type SeamWorkspaceBinding =
+  | { readonly kind: 'docker_pool'; readonly sandbox: SeamSandbox }
+  | { readonly kind: 'unavailable'; readonly reason: RunWorkspaceUnavailableReason }
+
+/** Bind the workspace port once per run (counted `seam.workspace.*`); an `unavailable` port allocates nothing. */
+export function bindSeamWorkspace(
+  st: SeamBridgeState,
+  port: RunWorkspacePort,
+  seedSharedPlane: (sharedDir: string) => void,
+): SeamWorkspaceBinding {
+  st.bump(runWorkspaceCounter(port))
+  switch (port.kind) {
+    case 'docker_pool': {
+      const { signal } = st.seam
+      const sandbox = createSeamSandbox({
+        pool: port.pool,
+        runScratchDir: port.runScratchDir,
+        ...(signal ? { runSignal: signal } : {}),
+        bump: st.bump,
+        seedSharedPlane,
+      })
+      return { kind: 'docker_pool', sandbox }
+    }
+    case 'unavailable':
+      return port
+    default:
+      return assertNever(port, 'RunWorkspacePort')
+  }
+}
+
+/** Engine-facing sandbox fields of a workspace binding (`openWorkspace` absent = workers use host scratch). */
+export interface SeamWorkspaceFields {
+  readonly sandbox?: KovoScanRuntime['sandbox']
+  readonly openWorkspace?: MinimalSwarmRuntime['openWorkspace']
+}
+
+/** The run sandbox + per-worker `openWorkspace`, every shell read observed by the coverage ledger. */
+export function seamWorkspaceFields(
+  binding: SeamWorkspaceBinding,
+  coverage: Pick<RuntimeCoverageBinding, 'observeSandbox'>,
+): SeamWorkspaceFields {
+  switch (binding.kind) {
+    case 'docker_pool': {
+      const { sandbox } = binding
+      return {
+        ...coverage.observeSandbox({ sandbox: sandbox.port }),
+        openWorkspace: async (workerId, signal) => {
+          const ws = await sandbox.openWorkspace(workerId, signal)
+          // Workspace shell reads feed coverage exactly like run-sandbox reads.
+          const observed = coverage.observeSandbox({ sandbox: ws.sandbox }).sandbox
+          return { ...ws, sandbox: observed ?? ws.sandbox }
+        },
+      }
+    }
+    case 'unavailable':
+      return {}
+    default:
+      return assertNever(binding, 'SeamWorkspaceBinding')
+  }
+}
+
+/** Release the workspace binding's containers + shared plane (bridge `close()`); `unavailable` holds nothing. */
+export async function disposeSeamWorkspace(binding: SeamWorkspaceBinding): Promise<void> {
+  switch (binding.kind) {
+    case 'docker_pool':
+      return binding.sandbox.dispose()
+    case 'unavailable':
+      return
+    default:
+      return assertNever(binding, 'SeamWorkspaceBinding')
+  }
+}

@@ -13,10 +13,13 @@
  *   - an unserved turn (the driver refused it: budget, deadline, abort) -> `SwarmTurnRefusedError`, so the worker
  *     stops with `budget` instead of reading an empty turn as "area exhausted";
  *   - an upstream provider failure every pool profile hit -> the driver's typed `ProviderFailureError` (HTTP status +
- *     kind of the last attempt), propagated verbatim so the engine isolates the worker structurally (never prose).
+ *     kind of the last attempt), propagated verbatim so the engine isolates the worker structurally (never prose);
+ *   - every turn exit (served, refused or thrown) forwards the driver's canonical `LLM_COUNTERS` / `llm.finish.*`
+ *     deltas (`readTurnLlmCounters`) into the run's counter sink, so the seam bridge meters the prod provider path
+ *     with the arena's exact keys.
  */
 import type { ContextMessage } from '../engine-contracts.ts'
-import type { Option7SurfaceTurnRequest } from '../live-turn-driver.ts'
+import { readTurnLlmCounters, type Option7SurfaceTurnRequest } from '../live-turn-driver.ts'
 import type { CrownJewelAsset } from '../engine-types.ts'
 import type { V9SeamLlm } from '../index.ts'
 import { isTextOnlySettle, readAssistantOutput } from '../live-transcript-writer.ts'
@@ -100,8 +103,20 @@ function toSwarmToolCalls(
   return out
 }
 
+/** The run's counter sink (the seam bridge's `bump`): receives each turn's canonical LLM counter deltas. */
+export type SeamLlmCounterSink = (name: string, delta: number) => void
+
+/** Forward one turn's driver-attached LLM counters (its actions, or its thrown error) into the run's sink. */
+function forwardTurnLlmCounters(outcome: unknown, sink: SeamLlmCounterSink): void {
+  for (const [name, delta] of Object.entries(readTurnLlmCounters(outcome) ?? {})) sink(name, delta)
+}
+
 /** Build the seam-backed `SwarmLlmPort` (one per run; every worker shares the run's driver + meters). */
-export function createSeamLlmPort(llm: V9SeamLlm, origins: readonly string[]): SwarmLlmPort {
+export function createSeamLlmPort(
+  llm: V9SeamLlm,
+  origins: readonly string[],
+  counters: SeamLlmCounterSink,
+): SwarmLlmPort {
   const asset: CrownJewelAsset = {
     assetId: CODING_SWARM_TURN_ASSET_ID,
     category: 'coding_swarm',
@@ -138,7 +153,14 @@ export function createSeamLlmPort(llm: V9SeamLlm, origins: readonly string[]): S
         toolNames: (req.tools ?? []).map(t => t.function.name),
         expand: false,
       }
-      const actions = await llm.turnDriver(turnReq)
+      let actions: Awaited<ReturnType<V9SeamLlm['turnDriver']>>
+      try {
+        actions = await llm.turnDriver(turnReq)
+      } catch (err) {
+        forwardTurnLlmCounters(err, counters)
+        throw err
+      }
+      forwardTurnLlmCounters(actions, counters)
       // A served turn always yields >= 1 action (a text-only reply carries the driver's settle brand).
       if (actions.length === 0) throw new SwarmTurnRefusedError('the run refused another LLM turn')
       calls += 1

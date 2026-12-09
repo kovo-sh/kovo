@@ -6,9 +6,11 @@
  *
  *   - `RunTimeHorizon`  — a wall-clock-bounded run (deadline + abort signal together), or an explicitly unbounded one;
  *   - `TargetMode`      — what the run may read: source + live target (`whitebox` / `hybrid`) or the live target only;
- *   - `RunLlmBinding`   — how a cell's LLM port is served (the seam's own pool, or a cassette observing / replaying it);
+ *   - `RunLlmBinding`   — how a cell's LLM port is served (the seam's own pool, a cassette observing / replaying it, or
+ *                         an explicit `--no-llm` deterministic floor);
  *   - `RunBrowserPort`  — the run's ONE `ScopedBrowser`, or the named reason none is bound;
- *   - `RunRepoPort`     — the run's repo mount (container `/repos`), or an explicit black-box absence.
+ *   - `RunRepoPort`     — the run's repo mount (container `/repos`), or an explicit black-box absence;
+ *   - `RunWorkspacePort` — the run's docker REPL pool backing per-worker workspaces, or the named reason none is bound.
  *
  * `resolveCodingSwarmSeamContract` projects the live `V9Option7ExecutionSeam` onto the bridge-level contract ONCE, so
  * the runtime bridge reads only these ADTs (never the seam's optional fields directly).
@@ -16,6 +18,7 @@
 import type { KovoEngineConfig } from '../../core/ports/kovo-scan-runtime.ts'
 import type { ScopedBrowserRuntime } from '../../boundary/browser/scoped-browser-grant.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
+import type { SandboxReplPool } from '../sandbox-repl.ts'
 import type { SwarmLlmPort } from './worker-loop.ts'
 
 /** Exhaustiveness guard for a discriminated-union switch; reaching it at runtime is a contract violation. */
@@ -34,9 +37,13 @@ export type TargetMode =
   | { readonly kind: 'blackbox'; readonly liveBaseUrl: string }
   | { readonly kind: 'hybrid'; readonly repoRoot: string; readonly liveBaseUrl: string }
 
-/** How the engine's LLM port is served (always the seam's provider pool; a cassette only observes / replays it). */
+/**
+ * How the engine's LLM port is served: the seam's provider pool (a cassette only observes / replays it), or an explicit
+ * `--no-llm` cell whose engine runs its deterministic floor only (never a silent `null` port on a live cell).
+ */
 export type RunLlmBinding =
   | { readonly kind: 'live' }
+  | { readonly kind: 'disabled_no_llm' }
   | {
       readonly kind: 'cassette'
       readonly mode: 'record' | 'playback'
@@ -58,6 +65,40 @@ export type RunBrowserPort =
 export type RunRepoPort =
   | { readonly kind: 'mounted'; readonly repoRoot: string; readonly containerPath: '/repos' }
   | { readonly kind: 'absent_blackbox' }
+
+export type RunWorkspaceUnavailableReason = 'no_sandbox_repl_pool'
+
+/** The run's docker REPL pool (one dedicated workspace container per swarm worker), or why none is bound. */
+export type RunWorkspacePort =
+  | {
+      readonly kind: 'docker_pool'
+      readonly pool: SandboxReplPool
+      /** Persistent run scratch root the workspaces mount under (`null`: per-workspace ephemeral scratch). */
+      readonly runScratchDir: string | null
+    }
+  | { readonly kind: 'unavailable'; readonly reason: RunWorkspaceUnavailableReason }
+
+/** Project the seam's swarm runtime onto the required workspace port (no pool = a named `unavailable` variant). */
+export function resolveRunWorkspacePort(
+  swarmRuntime: V9Option7ExecutionSeam['swarmRuntime'],
+): RunWorkspacePort {
+  const pool = swarmRuntime?.sandboxReplPool
+  return pool
+    ? { kind: 'docker_pool', pool, runScratchDir: swarmRuntime?.runScratchDir ?? null }
+    : { kind: 'unavailable', reason: 'no_sandbox_repl_pool' }
+}
+
+/** The workspace port's structured counter (`seam.workspace.docker_pool` / `seam.workspace.unavailable.<reason>`). */
+export function runWorkspaceCounter(port: RunWorkspacePort): string {
+  switch (port.kind) {
+    case 'docker_pool':
+      return 'seam.workspace.docker_pool'
+    case 'unavailable':
+      return `seam.workspace.unavailable.${port.reason}`
+    default:
+      return assertNever(port, 'RunWorkspacePort')
+  }
+}
 
 /** The bridge-level seam contract: every member required, every absence a named variant. */
 export interface CodingSwarmSeamContract {

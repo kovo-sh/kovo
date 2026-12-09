@@ -8,8 +8,9 @@
  *
  * Arena races, experiment smoke runs and hosted `Execution` share this ONE spine (Council #43 W0-05): the repo mount
  * and the `ScopedBrowser` are bound by the seam, and the LLM port is the seam's own (`RunLlmBinding`): `live` serves the
- * Store's enabled model profiles; `cassette` hands the engine that same port through the cassette's record / replay
- * observer (playback cells open their Store on the replay lane's seeded `$0` data dir, so the port IS the replay).
+ * Store's enabled model profiles; `disabled_no_llm` runs the engine's deterministic floor only; `cassette` hands
+ * the engine that same port through the cassette's record / replay observer (playback cells open their Store on the
+ * replay lane's seeded `$0` data dir, so the port IS the replay).
  */
 import type { KovoEngine, KovoEngineResult } from '../core/ports/kovo-scan-runtime.ts'
 import { LlmBudgetExceededError } from '../core/ports/llm-errors.ts'
@@ -96,6 +97,8 @@ function bindCellLlm(rt: CellRuntime, binding: RunLlmBinding): CellRuntime {
       return rt
     case 'cassette':
       return { ...rt, llm: binding.wrap(rt.llm ?? null) }
+    case 'disabled_no_llm':
+      return { ...rt, llm: null }
     default:
       return assertNever(binding, 'RunLlmBinding')
   }

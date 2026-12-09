@@ -41,6 +41,8 @@ import type { InvestigatorAction } from './tools/index.ts'
 import type { ProviderCircuitFailureKind } from './provider-circuit-breaker.ts'
 import { runProviderCircuit } from './run-provider-circuit.ts'
 import { readEngineRunConfig } from '../core/config/index.ts'
+import { LLM_COUNTERS, LLM_FINISH_COUNTERS } from '../core/ports/llm-telemetry.ts'
+import type { ProviderUsageTelemetryInput } from '../runtime/llm/token-telemetry.ts'
 
 export interface V9TurnTimeoutOverrides {
   readonly firstEventTimeoutMs?: number
@@ -257,6 +259,51 @@ export function extractActionsFromContent(
   return attachAssistantOutput(out, { ...(thinking ? { thinking } : {}), ...(text ? { text } : {}) })
 }
 
+/** Canonical `LLM_COUNTERS` / `LLM_FINISH_COUNTERS` deltas of ONE driver turn (provider attempts + driver retries / failovers). */
+export type LlmTurnCounters = Readonly<Record<string, number>>
+
+/** Driver -> turn-source channel: a turn's counters keyed by its outcome object (served / refused actions, or the throw). */
+const TURN_LLM_COUNTERS = new WeakMap<object, LlmTurnCounters>()
+
+/** Turn-source side: the canonical LLM counter deltas of the turn that produced `outcome` (its actions or its error). */
+export function readTurnLlmCounters(outcome: unknown): LlmTurnCounters | undefined {
+  return typeof outcome === 'object' && outcome !== null ? TURN_LLM_COUNTERS.get(outcome) : undefined
+}
+
+interface LlmTurnTally {
+  bump(key: string, delta?: number): void
+  /** One provider attempt's telemetry (tokens, finish bucket, refusal / empty, HTTP 429, provider-level retries). */
+  observe(event: ProviderUsageTelemetryInput): void
+  /** Attach the tally to the turn's outcome object (never overwrites an inner turn's own attachment). */
+  seal(outcome: unknown): void
+}
+
+function createLlmTurnTally(): LlmTurnTally {
+  const counts = new Map<string, number>()
+  const bump = (key: string, delta = 1): void => {
+    if (Number.isFinite(delta) && delta > 0) counts.set(key, (counts.get(key) ?? 0) + delta)
+  }
+  const c = LLM_COUNTERS
+  return {
+    bump,
+    observe: e => {
+      if (e.finish !== undefined) { bump(c.calls); bump(LLM_FINISH_COUNTERS[e.finish]) }
+      bump(c.inputTokens, e.inputTokens ?? 0)
+      bump(c.cachedInputTokens, e.cachedInputTokens ?? 0)
+      bump(c.outputTokens, e.outputTokens ?? 0)
+      bump(c.http429, typeof e.http429 === 'number' ? e.http429 : e.http429 ? 1 : 0)
+      bump(c.retryWaitMs, Math.round(e.retryWaitMs ?? 0))
+      if (e.retried) bump(c.retries, Math.max(1, e.retryCount ?? 0))
+      if (e.refused) bump(c.refusals)
+      if (e.empty) bump(c.emptyResponses)
+    },
+    seal: outcome => {
+      if (counts.size === 0 || typeof outcome !== 'object' || outcome === null || TURN_LLM_COUNTERS.has(outcome)) return
+      TURN_LLM_COUNTERS.set(outcome, Object.freeze(Object.fromEntries(counts)))
+    },
+  }
+}
+
 /** Durable run event carrying C17 live-trace counters (`metrics.traceCounters`). */
 const TRACE_COUNTER_EVENT = 'v9.turn.trace_counter'
 
@@ -330,6 +377,7 @@ async function runCandidateAttempt(
   attempt: InFlightAttempt,
   hasBackup: boolean,
   uncachedPromptTokens: number,
+  tally: LlmTurnTally,
 ): Promise<CandidateAttemptOutcome> {
   const attemptStartMs = attempt.startedAtMs
   const oneShotPlanner = isOneShotPlannerRequest(req)
@@ -357,6 +405,7 @@ async function runCandidateAttempt(
         kind: 'explicit', firstEventMs: timeouts.firstEventTimeoutMs, idleMs: timeouts.idleTimeoutMs, totalMs: timeouts.totalTimeoutMs,
       },
       beforeCall: assertTurnBudget,
+      onTelemetry: tally.observe,
       // B2: the sanitized pi-ai stream buffers events until terminal, so liveness flips on the first upstream SSE
       // frame instead; a healthy, actively streaming sibling is never preempted by another turn's stall trip.
       onStreamActivity: () => { attempt.live = true },
@@ -436,7 +485,7 @@ async function runCandidateAttempt(
  */
 async function waitRetryAfter(
   deps: V9TurnDriverDeps, req: Option7TurnRequest, profileId: string, kind: ProviderCircuitFailureKind, retryAfterMs: number,
-): Promise<void> {
+): Promise<number> {
   const clampedMs = computeProviderRetryBackoffMs({ retryAfterMs, attempt: 1, baseMs: 0 })
   const waitMs = Math.max(0, Math.min(clampedMs, deps.deadlineMs - Date.now()))
   try {
@@ -445,13 +494,14 @@ async function waitRetryAfter(
       assetId: req.asset.assetId, turn: req.turn, profileId, failureKind: kind, retryAfterMs, waitMs,
     })
   } catch { /* telemetry is additive */ }
-  if (waitMs <= 0) return
+  if (waitMs <= 0) return 0
   const signal = AbortSignal.any(req.signal ? [deps.signal, req.signal] : [deps.signal])
   try {
     await sleep(waitMs, undefined, { signal })
   } catch (err) {
     if (!(err instanceof Error && err.name === 'AbortError')) throw err
   }
+  return waitMs
 }
 
 function resolveCassetteOrigins(deps: V9TurnDriverDeps): string[] {
@@ -558,7 +608,7 @@ export function createV9TurnDriver(deps: V9TurnDriverDeps): Option7TurnDriver {
     if (logicalTurns > maxGlobalTurns) throw new BudgetExceededError('The v9 turn budget for this run was reached.')
   }
 
-  return async (req: Option7TurnRequest): Promise<readonly InvestigatorAction[]> => {
+  const serveTurn = async (req: Option7TurnRequest, tally: LlmTurnTally): Promise<readonly InvestigatorAction[]> => {
     if (deps.checkRunLimit() !== null || req.signal?.aborted) return terminated()
     if (logicalTurns >= maxGlobalTurns) return onTurnCap()
     logicalTurns += 1
@@ -608,7 +658,7 @@ export function createV9TurnDriver(deps: V9TurnDriverDeps): Option7TurnDriver {
       try {
         const hasBackup = !single && i + 1 < plan.length
         outcome = await runCandidateAttempt(
-          deps, candidate, sendReq, sessionKey, remainingMs, assertTurnBudget, attempt, hasBackup, uncachedPromptTokens,
+          deps, candidate, sendReq, sessionKey, remainingMs, assertTurnBudget, attempt, hasBackup, uncachedPromptTokens, tally,
         )
       } finally {
         siblings.delete(attempt)
@@ -653,7 +703,11 @@ export function createV9TurnDriver(deps: V9TurnDriverDeps): Option7TurnDriver {
       if (kind === 'context_overflow') overflowWindows.push(resolveProviderRuntimePolicy(candidate).contextWindow)
       const nextCandidate = plan[i + 1]
       if (ordered.length === 1 && !outcome.retryable) break
-      if (single && nextCandidate && outcome.retryAfterMs != null) await waitRetryAfter(deps, req, candidate.id, kind, outcome.retryAfterMs)
+      if (single && nextCandidate && outcome.retryAfterMs != null) {
+        tally.bump(LLM_COUNTERS.retryWaitMs, await waitRetryAfter(deps, req, candidate.id, kind, outcome.retryAfterMs))
+      }
+      // A single-profile plan re-sends to the SAME profile (a retry); a multi-profile plan hops to the next one.
+      if (nextCandidate) tally.bump(single ? LLM_COUNTERS.retries : LLM_COUNTERS.profileFailovers)
       if (nextCandidate) {
         try {
           deps.storage.event(deps.run.id, 'v9.option7.provider_failover', `Option 7 v9 failover on ${req.asset.assetId} turn ${req.turn}: ${candidate.name} (${kind}) -> ${nextCandidate.name}.`, {
@@ -691,5 +745,17 @@ export function createV9TurnDriver(deps: V9TurnDriverDeps): Option7TurnDriver {
       })
     }
     throw new Error(failure)
+  }
+  // Every exit (served, refused, or thrown) carries the turn's canonical LLM counters to its turn source.
+  return async (req: Option7TurnRequest): Promise<readonly InvestigatorAction[]> => {
+    const tally = createLlmTurnTally()
+    try {
+      const actions = await serveTurn(req, tally)
+      tally.seal(actions)
+      return actions
+    } catch (err) {
+      tally.seal(err)
+      throw err
+    }
   }
 }
