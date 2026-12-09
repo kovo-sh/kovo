@@ -102,6 +102,7 @@ function readInput(
   const firstOnes = others.filter((_, i) => extra[i]!.first),
     rest = others.filter((_, i) => !extra[i]!.first)
   return {
+    priorRunGrants: [],
     mode: 'read',
     victimCanary,
     hostMintLedger: [...firstOnes, victim, ...rest],

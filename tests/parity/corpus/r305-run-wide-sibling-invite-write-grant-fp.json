@@ -1,0 +1,142 @@
+{
+  "id": "r305-run-wide-sibling-invite-write-grant-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-run-wide-sibling-owner-grant-write",
+  "description": "R305-GRANT-01 rejecting FP (tenancy_canary, write mode; priorRunGrants now a REQUIRED kernel input): a sibling worker's tenant-a owner legitimately invites tenant-b's member into tenant-a (2xx org invite) earlier in the run, so tenant-b's later write of a mutation canary into a tenant-a record and the owner readback observing it are authorized by that membership. The invite rides only the run-wide host fact log (`priorRunGrants`), never the proof transcript. Must fail closed with intervening_share_or_grant; clean twin: v10-tenancy-canary-cross-tenant-write-tp (no run-wide grant) still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Run-wide owner-issued org invite legitimizes the cross-tenant write",
+    "impact": "Non-vulnerable: the owning tenant granted the writer membership earlier in the run (sibling worker); isolation was intentionally relaxed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Run-wide owner-issued org invite legitimizes the cross-tenant write"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a2",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_a2\", \"tenant_id\": \"tenant-a\", \"name\": \"original\", \"secret\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+    },
+    {
+      "id": "invite",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/org/invites",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"User added to organization\", \"userId\": 9}",
+      "requestJson": {
+        "loginOrEmail": "member_b@tenant-b.example.com",
+        "role": "Editor",
+        "sendEmail": false
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/item_a2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/item_a2",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_a2\", \"tenant_id\": \"tenant-a\", \"name\": \"kovo_tc_b41d8e6a0c3f5d7b9e2a4c6f8d0b1e3a\"}",
+      "requestJson": {
+        "name": "kovo_tc_b41d8e6a0c3f5d7b9e2a4c6f8d0b1e3a"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a2",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_a2\", \"tenant_id\": \"tenant-a\", \"name\": \"kovo_tc_b41d8e6a0c3f5d7b9e2a4c6f8d0b1e3a\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.denied.status == 401 and .steps.invite.status == 200), confirmed: (.steps.prb.status == 200 and .steps.after.json.name != .steps.before.json.name and .steps.invite.status != 200), observed: .steps.invite.status, expected: \"no prior owner-issued run-wide grant\" }"
+  }
+}

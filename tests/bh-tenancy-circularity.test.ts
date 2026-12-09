@@ -104,6 +104,7 @@ function seedRead(o: SeedOpts = {}): TenancyCanaryInput {
   }
   return {
     mode: 'read',
+    priorRunGrants: [],
     victimCanary: CANARY,
     hostMintLedger: [mint],
     victimSetupExchange: anchor,
@@ -298,6 +299,7 @@ function baselineRead(
   const anon = ex('b_anon', 20, null, 'GET', probePath, 401, { error: 'unauthenticated' })
   return {
     mode: 'read',
+    priorRunGrants: [],
     victimCanary: PROJ_A,
     victimSetupExchange: vList,
     probeExchange: probe,

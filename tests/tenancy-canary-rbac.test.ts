@@ -237,6 +237,7 @@ test('v10 tenancy-canary: live loopback read/write/delete confirm only on host-m
   const readProbe = await call(origin, 'GET', `/api/leaky/items/${itemId}`, attacker)
   const readAnon = await anonCall(origin, 'GET', `/api/leaky/items/${itemId}`)
   const readVerdict = evaluateTenancyCanary({
+    priorRunGrants: [],
     mode: 'read', victimCanary: READ_CANARY, hostMintLedger: mintLedger(setup.exchangeId),
     victimSetupExchange: toTenancy(setup, 1), probeExchange: toTenancy(readProbe, 2), anonExchanges: [toTenancy(readAnon, 3)], transcript: [],
   })
@@ -251,6 +252,7 @@ test('v10 tenancy-canary: live loopback read/write/delete confirm only on host-m
   const writeAnon = await anonCall(origin, 'PATCH', `/api/leaky/items/${writeId}`)
   const after = await call(origin, 'GET', `/api/items/${writeId}`, owner)
   const writeVerdict = evaluateTenancyCanary({
+    priorRunGrants: [],
     mode: 'write', victimCanary: WRITE_CANARY, mutationCanary: MUTATION_CANARY, hostMintLedger: mintLedger(writeSetup.exchangeId),
     beforeReadExchange: toTenancy(before, 1), probeExchange: toTenancy(writeProbe, 2), afterReadExchange: toTenancy(after, 3),
     anonExchanges: [toTenancy(writeAnon, 4)],
@@ -269,6 +271,7 @@ test('v10 tenancy-canary: live loopback read/write/delete confirm only on host-m
   const deleteAfter = await call(origin, 'GET', `/api/items/${deleteId}`, owner)
   assert.equal(deleteAfter.status, 404)
   const deleteVerdict = evaluateTenancyCanary({
+    priorRunGrants: [],
     mode: 'delete', victimCanary: DELETE_CANARY, hostMintLedger: mintLedger(deleteSetup.exchangeId),
     beforeReadExchange: toTenancy(deleteBefore, 1), probeExchange: toTenancy(deleteProbe, 3), afterReadExchange: toTenancy(deleteAfter, 4),
     anonExchanges: [toTenancy(deleteAnon, 2)],
@@ -285,6 +288,7 @@ test('v10 tenancy-canary bypasses: reflection, public route, unminted, interveni
 
   const reflected = await call(origin, 'GET', `/api/leaky/items/${itemId}?note=${READ_CANARY}`, attacker)
   const reflectionVerdict = evaluateTenancyCanary({
+    priorRunGrants: [],
     mode: 'read', victimCanary: READ_CANARY, hostMintLedger: mintLedger(setup.exchangeId), victimSetupExchange: toTenancy(setup, 1),
     probeExchange: toTenancy(reflected, 2), anonExchanges: [toTenancy(await anonCall(origin, 'GET', `/api/leaky/items/${itemId}`), 3)], transcript: [],
   })
@@ -296,6 +300,7 @@ test('v10 tenancy-canary bypasses: reflection, public route, unminted, interveni
   const publicProbe = await call(origin, 'GET', `/api/public/items/${publicId}`, attacker)
   const publicAnon = await anonCall(origin, 'GET', `/api/public/items/${publicId}`)
   const publicVerdict = evaluateTenancyCanary({
+    priorRunGrants: [],
     mode: 'read', victimCanary: READ_CANARY, hostMintLedger: mintLedger(publicSetup.exchangeId), victimSetupExchange: toTenancy(publicSetup, 1),
     probeExchange: toTenancy(publicProbe, 2), anonExchanges: [toTenancy(publicAnon, 3)], transcript: [],
   })
@@ -303,6 +308,7 @@ test('v10 tenancy-canary bypasses: reflection, public route, unminted, interveni
   assert.equal(publicVerdict.rejectedBy, 'public_route_or_anon_canary_leak')
 
   const unmintedVerdict = evaluateTenancyCanary({
+    priorRunGrants: [],
     mode: 'read', victimCanary: UNMINTED_CANARY, hostMintLedger: mintLedger(setup.exchangeId), victimSetupExchange: toTenancy(setup, 1),
     probeExchange: toTenancy(await call(origin, 'GET', `/api/leaky/items/${itemId}`, attacker), 2),
     anonExchanges: [toTenancy(await anonCall(origin, 'GET', `/api/leaky/items/${itemId}`), 3)], transcript: [],
@@ -312,6 +318,7 @@ test('v10 tenancy-canary bypasses: reflection, public route, unminted, interveni
 
   const shareProbe = await call(origin, 'GET', `/api/leaky/items/${itemId}`, attacker)
   const shareVerdict = evaluateTenancyCanary({
+    priorRunGrants: [],
     mode: 'read', victimCanary: READ_CANARY, hostMintLedger: mintLedger(setup.exchangeId), victimSetupExchange: toTenancy(setup, 1),
     probeExchange: toTenancy(shareProbe, 3), anonExchanges: [toTenancy(await anonCall(origin, 'GET', `/api/leaky/items/${itemId}`), 4)],
     transcript: [{
@@ -327,6 +334,7 @@ test('v10 tenancy-canary bypasses: reflection, public route, unminted, interveni
   const gqlAnon = await call(origin, 'POST', '/graphql', null, gqlBody)
   assert.equal(gqlProbe.status, 200)
   const gqlVerdict = evaluateTenancyCanary({
+    priorRunGrants: [],
     mode: 'read', victimCanary: READ_CANARY, hostMintLedger: mintLedger(setup.exchangeId), victimSetupExchange: toTenancy(setup, 1),
     probeExchange: toTenancy(gqlProbe, 2), anonExchanges: [toTenancy(gqlAnon, 3)], transcript: [],
   })
@@ -350,6 +358,7 @@ test('v10 tenancy-canary R3-05 B1-B5: object-bound controls and provenance rejec
   const anonOther = tex({ exchangeId: 'anon_other', seq: 3, method: 'GET', path: '/api/items/1041', status: 404, responseJson: { error: 'not_found' } })
   const anonSame = tex({ exchangeId: 'anon_same', seq: 3, method: 'GET', path: '/api/items/1042', status: 403, responseJson: { error: 'forbidden' } })
   const base = (over: Partial<TenancyCanaryInput>): TenancyCanaryInput => ({
+    priorRunGrants: [],
     mode: 'read', victimCanary: READ_CANARY, hostMintLedger: ledger, victimSetupExchange: setupPrivate,
     probeExchange: prb, anonExchanges: [anonSame], transcript: [], ...over,
   })
@@ -408,6 +417,7 @@ test('v10 tenancy-canary R3-05 B1-B5: object-bound controls and provenance rejec
 
   // B5: delete readback must prove actual deletion at the exact before-state object.
   const delBase: TenancyCanaryInput = {
+    priorRunGrants: [],
     mode: 'delete', victimCanary: DELETE_CANARY, hostMintLedger: mintLedger('before'),
     beforeReadExchange: tex({ exchangeId: 'before', seq: 1, method: 'GET', path: '/api/items/1042', ...ownerA, responseJson: { id: 1042, tenant_id: 'org-a', secret: DELETE_CANARY } }),
     probeExchange: tex({ exchangeId: 'del', seq: 3, method: 'DELETE', path: '/api/items/1042', ...ownerB, responseJson: { deleted: true, id: 1042 } }),
@@ -438,6 +448,7 @@ test('v10 tenancy-canary R3-05 B9-B12/N1/N4: sequence, privacy, innermost-object
   const prb = tex({ exchangeId: 'prb', seq: 3, method: 'GET', path: '/api/items/1042', ...ownerB, responseJson: { id: 1042, tenant_id: 'org-a', secret: READ_CANARY } })
   const anonSame = tex({ exchangeId: 'anon_same', seq: 5, method: 'GET', path: '/api/items/1042', status: 403, responseJson: { error: 'forbidden' } })
   const base = (over: Partial<TenancyCanaryInput>): TenancyCanaryInput => ({
+    priorRunGrants: [],
     mode: 'read', victimCanary: READ_CANARY, hostMintLedger: ledger, victimSetupExchange: setupPrivate,
     probeExchange: prb, anonExchanges: [anonSame], transcript: [], ...over,
   })
@@ -614,6 +625,7 @@ test('v10 tenancy-canary R3-05 B9-B12/N1/N4: sequence, privacy, innermost-object
     responseJson: { items: [{ id: 9001, tenant_id: 'org-a', secret: WRITE_CANARY }, { id: 9002, tenant_id: 'org-b', name: MUTATION_CANARY }] } })
   const anonAt = (id: string): TenancyCanaryExchange => tex({ exchangeId: `anon_${id}`, seq: 5, method: 'PATCH', path: `/api/items/${id}`, status: 401, responseJson: { error: 'authentication_required' } })
   const writeBase = (over: Partial<TenancyCanaryInput>): TenancyCanaryInput => ({
+    priorRunGrants: [],
     mode: 'write', victimCanary: WRITE_CANARY, mutationCanary: MUTATION_CANARY, hostMintLedger: writeLedger,
     beforeReadExchange: feedBefore, probeExchange: tex({ exchangeId: 'prb_w', seq: 3, method: 'PATCH', path: '/api/items/9002', ...ownerB,
       requestBody: { name: MUTATION_CANARY }, responseJson: { id: 9002 } }),
@@ -649,6 +661,7 @@ test('v10 tenancy-canary R3-05 B9-B12/N1/N4: sequence, privacy, innermost-object
   // B12: a delete readback by a DIFFERENT victim-tenant persona does not prove the record was deleted.
   const deleteLedger = mintLedger('del_before')
   const deleteBase = (afterPersona: typeof ownerA | typeof memberA): TenancyCanaryInput => ({
+    priorRunGrants: [],
     mode: 'delete', victimCanary: DELETE_CANARY, hostMintLedger: deleteLedger,
     beforeReadExchange: tex({ exchangeId: 'del_before', seq: 1, method: 'GET', path: '/api/items/9001', ...ownerA, responseJson: { id: 9001, secret: DELETE_CANARY } }),
     probeExchange: tex({ exchangeId: 'del_prb', seq: 3, method: 'DELETE', path: '/api/items/9001', ...ownerB, responseJson: { deleted: true } }),
@@ -1018,6 +1031,7 @@ test('v10 matrix-sweep: unconditional deterministic plan feeds the live tenancy 
   assert.equal(probe.status, 200, `${primary.captureId} ${primary.pathAndQuery}`)
   const anon = await anonCall(origin, primary.method, primary.pathAndQuery)
   const verdict = evaluateTenancyCanary({
+    priorRunGrants: [],
     mode: 'read', victimCanary: READ_CANARY, hostMintLedger: mintLedger(setup.exchangeId),
     victimSetupExchange: toTenancy(setup, 1), probeExchange: toTenancy(probe, 2), anonExchanges: [toTenancy(anon, 3)], transcript: [],
   })
@@ -1164,6 +1178,7 @@ test('v10 kernel upgrade #3: tenancy_canary host-attested pre-existing victim_ba
     purpose: 'victim_baseline_id' as const, mintedInExchangeId: 'victim_list',
   }]
   const base = (over: Partial<TenancyCanaryInput> = {}): TenancyCanaryInput => ({
+    priorRunGrants: [],
     mode: 'read', victimCanary: BASELINE_ID, hostMintLedger: baselineLedger,
     victimSetupExchange: victimList, attackerBaselineExchange: attackerListClean,
     probeExchange: probeRead, anonExchanges: [anonDenied], transcript: [attackerListClean], ...over,
@@ -1231,6 +1246,7 @@ test('v10 kernel upgrade #3: tenancy_canary host-attested pre-existing victim_ba
 
   // FP 7: victim_baseline_id MUST NEVER be accepted for write/delete modes.
   const writeAttempt = evaluateTenancyCanary({
+    priorRunGrants: [],
     mode: 'write', victimCanary: BASELINE_ID, mutationCanary: WRITE_CANARY, hostMintLedger: baselineLedger,
     beforeReadExchange: victimList, probeExchange: probeRead, anonExchanges: [anonDenied], transcript: [],
   })
@@ -1356,6 +1372,7 @@ test('v10-w7 capability #1: tenancy_canary secondary_fk_write cross-tenant creat
     { canary: WRITE_CANARY, ownerPersona: ownerB.actorPersona, ownerTenant: ownerB.actorTenant, purpose: 'attacker_mutation' as const },
   ]
   const base = (over: Partial<TenancyCanaryInput> = {}): TenancyCanaryInput => ({
+    priorRunGrants: [],
     mode: 'secondary_fk_write', secondaryFkField: 'team_id', victimCanary: VICTIM_FK, mutationCanary: WRITE_CANARY,
     hostMintLedger: secFkLedger, victimSetupExchange: victimTeams, attackerBaselineExchange: attTeams,
     beforeReadExchange: beforeTasks, probeExchange: probeCreate, afterReadExchange: afterTasks,
@@ -1387,6 +1404,7 @@ test('v10-w7 capability #1: tenancy_canary secondary_fk_write cross-tenant creat
     responseJson: { error: { json: { data: { code: 'UNAUTHORIZED', httpStatus: 401 } } } },
   })
   const tpTrpc = evaluateTenancyCanary({
+    priorRunGrants: [],
     mode: 'secondary_fk_write', secondaryFkField: 'projectId', victimCanary: PROJ_FK, mutationCanary: WRITE_CANARY,
     hostMintLedger: [
       { canary: PROJ_FK, ownerPersona: ownerA.actorPersona, ownerTenant: ownerA.actorTenant, purpose: 'victim_baseline_id', mintedInExchangeId: 'v_projs' },
@@ -1439,6 +1457,7 @@ test('v10-w7 capability #1: tenancy_canary secondary_fk_write cross-tenant creat
     responseJson: { error: { json: { data: { code: 'FORBIDDEN', httpStatus: 403 } } } },
   })
   assert.equal(evaluateTenancyCanary({
+    priorRunGrants: [],
     mode: 'secondary_fk_write', secondaryFkField: 'projectId', victimCanary: PROJ_FK, mutationCanary: WRITE_CANARY,
     hostMintLedger: [
       { canary: PROJ_FK, ownerPersona: ownerA.actorPersona, ownerTenant: ownerA.actorTenant, purpose: 'victim_baseline_id', mintedInExchangeId: 'v_projs' },

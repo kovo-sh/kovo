@@ -67,6 +67,7 @@ function buildInput(c: CorpusCase, withFp = true): TenancyCanaryInput {
   const mutationCanary = w.mode === 'write' ? JSON.stringify(probe.requestBody ?? '').match(CANARY_RE)?.[0] : undefined
   const skip = new Set([anchor.exchangeId, probe.exchangeId, ...(after ? [after.exchangeId] : [])])
   return {
+    priorRunGrants: [],
     mode: w.mode, victimCanary,
     ...(mutationCanary ? { mutationCanary } : {}),
     hostMintLedger: [

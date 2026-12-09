@@ -161,6 +161,7 @@ function run(s: Scenario = {}): ReturnType<typeof evaluateTenancyCanary> {
     : []
   controls.push(...(s.moreControls ?? []))
   return evaluateTenancyCanary({
+    priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -484,6 +485,7 @@ for (const id of [
     assert.equal(outsider.actorTenant, 'tenant-c')
     const canary = /kovo_tc_[0-9a-f]{32}/.exec(setup.responseBody ?? '')![0]
     const v = evaluateTenancyCanary({
+      priorRunGrants: [],
       mode: 'read',
       victimCanary: canary,
       hostMintLedger: [
@@ -529,6 +531,7 @@ for (const id of [
       }
     }
     const twin = evaluateTenancyCanary({
+      priorRunGrants: [],
       mode: 'read',
       victimCanary: canary,
       hostMintLedger: [

@@ -6,11 +6,11 @@
   "filesOver4000Lines": 3,
   "files": {
     "src/server/oracle-invariants.ts": 4510,
-    "src/server/proof-receipt.ts": 4356,
+    "src/server/proof-receipt.ts": 4248,
     "src/server/public-suffix-list.ts": 9049
   },
   "functions": {
     "src/server/proof-receipt.ts::buildAgentScriptReceipt": 601,
-    "src/server/proof-receipt.ts::verifyReceipt": 880
+    "src/server/proof-receipt.ts::verifyReceipt": 834
   }
 }

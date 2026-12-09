@@ -80,6 +80,7 @@ function tx(
 function headerSwapTp(): TenancyCanaryInput {
   return {
     mode: 'read',
+    priorRunGrants: [],
     victimCanary: VID,
     hostMintLedger: [
       {

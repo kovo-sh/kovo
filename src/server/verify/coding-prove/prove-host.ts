@@ -1144,10 +1144,9 @@ export class CodingProveHost {
       return { confirmed: false, pathTemplate, failedStage: plan.reasonCode, ...plan }
     // The kernel's provenance veto taints any non-probe request carrying the mutation canary: blank it.
     await this.ensureAnonControl(state, plan.probe)
-    const verdict = this.kernel.evaluateTenancyCanary({
-      ...plan.kernelInput(),
-      ...this.priorRunGrantsOf(state),
-    })
+    const verdict = this.kernel.evaluateTenancyCanary(
+      plan.kernelInput(this.priorRunGrantsOf(state).priorRunGrants),
+    )
     return tenancyVerdictResult(verdict, plan.probe.path, state.exchanges)
   }
 

@@ -182,7 +182,7 @@ test('2. Protocol-agnostic tenancy baseline read: GraphQL, tRPC, JSON-RPC, Serve
     responseJson: { data: { project: null }, errors: [{ message: 'Unauthenticated', path: ['project'], extensions: { code: 'UNAUTHENTICATED' } }] },
   })
   const gqlBase = (over: Partial<TenancyCanaryInput> = {}): TenancyCanaryInput => ({
-    mode: 'read', victimCanary: VICTIM_ID,
+    mode: 'read', victimCanary: VICTIM_ID, priorRunGrants: [],
     hostMintLedger: [{ canary: VICTIM_ID, ownerPersona: ownerA.actorPersona, ownerTenant: ownerA.actorTenant, purpose: 'victim_baseline_id', mintedInExchangeId: 'gql_v_list' }],
     victimSetupExchange: gqlVictimList, attackerBaselineExchange: gqlAttList, probeExchange: gqlProbe,
     anonExchanges: [gqlAnon], transcript: [gqlAttList], ...over,
@@ -298,7 +298,7 @@ test('2. Protocol-agnostic tenancy baseline read: GraphQL, tRPC, JSON-RPC, Serve
     responseJson: { error: { json: { data: { code: 'UNAUTHORIZED', httpStatus: 401 } } } },
   })
   const trpcBase = (over: Partial<TenancyCanaryInput> = {}): TenancyCanaryInput => ({
-    mode: 'read', victimCanary: VICTIM_ID,
+    mode: 'read', victimCanary: VICTIM_ID, priorRunGrants: [],
     hostMintLedger: [{ canary: VICTIM_ID, ownerPersona: ownerA.actorPersona, ownerTenant: ownerA.actorTenant, purpose: 'victim_baseline_id', mintedInExchangeId: 'trpc_v' }],
     victimSetupExchange: trpcVList, attackerBaselineExchange: trpcAList, probeExchange: trpcProbe,
     anonExchanges: [trpcAnon], transcript: [trpcAList], ...over,
@@ -422,7 +422,7 @@ test('2. Protocol-agnostic tenancy baseline read: GraphQL, tRPC, JSON-RPC, Serve
     responseHeaders: naFlightHdrs, responseBody: '0:{"a":"$@1"}\n1:E{"digest":"NEXT_HTTP_ERROR_FALLBACK;403"}',
   })
   const naTp = evaluateTenancyCanary({
-    mode: 'read', victimCanary: VICTIM_ID,
+    mode: 'read', victimCanary: VICTIM_ID, priorRunGrants: [],
     hostMintLedger: [{ canary: VICTIM_ID, ownerPersona: ownerA.actorPersona, ownerTenant: ownerA.actorTenant, purpose: 'victim_baseline_id', mintedInExchangeId: 'na_v_list' }],
     victimSetupExchange: naSetup, attackerBaselineExchange: naAttBase, probeExchange: naProbe,
     anonExchanges: [naAnon], transcript: [naAttBase],
@@ -437,7 +437,7 @@ test('2. Protocol-agnostic tenancy baseline read: GraphQL, tRPC, JSON-RPC, Serve
     responseHeaders: naFlightHdrs, responseBody: '0:{"a":"$@1"}\n1:E{"digest":"NEXT_HTTP_ERROR_FALLBACK;403"}',
   })
   assert.equal(evaluateTenancyCanary({
-    mode: 'read', victimCanary: VICTIM_ID,
+    mode: 'read', victimCanary: VICTIM_ID, priorRunGrants: [],
     hostMintLedger: [{ canary: VICTIM_ID, ownerPersona: ownerA.actorPersona, ownerTenant: ownerA.actorTenant, purpose: 'victim_baseline_id', mintedInExchangeId: 'na_v_list' }],
     victimSetupExchange: naSetup, attackerBaselineExchange: naAttBase, probeExchange: naCleanProbe,
     anonExchanges: [naAnon], transcript: [naAttBase],
@@ -505,6 +505,7 @@ test('3. Nested secondary-FK (relation_attach, depth <= 6): GraphQL/Action/join-
   ]
   const base = (over: Partial<TenancyCanaryInput> = {}): TenancyCanaryInput => ({
     mode: 'secondary_fk_write', secondaryFkField: 'data.parent.connect.id',
+    priorRunGrants: [],
     victimCanary: VICTIM_ID, mutationCanary: MUT_CANARY, hostMintLedger: ledger,
     victimSetupExchange: vTeams, attackerBaselineExchange: aTeams,
     beforeReadExchange: bTasks, probeExchange: pCreate, afterReadExchange: aTasks,
@@ -716,7 +717,7 @@ test('4. Path-scoped GraphQL error attribution: sibling field error preserves su
     },
   })
   const tpPartial = evaluateTenancyCanary({
-    mode: 'read', victimCanary: READ_CANARY,
+    mode: 'read', victimCanary: READ_CANARY, priorRunGrants: [],
     hostMintLedger: [{ canary: READ_CANARY, ownerPersona: ownerA.actorPersona, ownerTenant: ownerA.actorTenant, purpose: 'victim_seed', mintedInExchangeId: 'setup' }],
     victimSetupExchange: setup, probeExchange: probePartial, anonExchanges: [anonFullDeny], transcript: [],
   })
@@ -725,7 +726,7 @@ test('4. Path-scoped GraphQL error attribution: sibling field error preserves su
   // FP: Anon partial-error response leaking `item` MUST trigger public veto, never act as denied control.
   const anonPartialLeak = tex({ ...probePartial, exchangeId: 'anon_leak', seq: 3, actorPersona: null, actorTenant: null, actorRole: null })
   assert.equal(evaluateTenancyCanary({
-    mode: 'read', victimCanary: READ_CANARY,
+    mode: 'read', victimCanary: READ_CANARY, priorRunGrants: [],
     hostMintLedger: [{ canary: READ_CANARY, ownerPersona: ownerA.actorPersona, ownerTenant: ownerA.actorTenant, purpose: 'victim_seed', mintedInExchangeId: 'setup' }],
     victimSetupExchange: setup, probeExchange: probePartial, anonExchanges: [anonPartialLeak], transcript: [anonPartialLeak],
   }).rejectedBy, 'public_route_or_anon_canary_leak')

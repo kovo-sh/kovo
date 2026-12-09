@@ -10,8 +10,8 @@ export function priorRunGrantCandidates<T>(
   prior: readonly RecordedRequestExchange[] | undefined,
   proof: readonly { readonly exchangeId: string }[],
   toKernel: (ex: RecordedRequestExchange, seq: number) => T,
-): { readonly priorRunGrants?: readonly T[] } {
-  if (!prior || prior.length === 0) return {}
+): { readonly priorRunGrants: readonly T[] } {
+  if (!prior || prior.length === 0) return { priorRunGrants: [] }
   const proofIds = new Set(proof.map(ex => ex.exchangeId))
   const kept = prior.filter(ex => !proofIds.has(ex.exchangeId) && Boolean(ex.persona?.trim()))
   return { priorRunGrants: kept.map((ex, idx) => toKernel(ex, idx + 1)) }

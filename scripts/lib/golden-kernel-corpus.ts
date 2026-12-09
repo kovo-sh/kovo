@@ -442,6 +442,7 @@ export function replayFixture(f: GoldenFixture, kernel: BoundKernel = createKern
       ...opt('victimSetupExchange', get(b.victimSetup)), ...opt('attackerBaselineExchange', get(b.attackerBaseline)),
       ...opt('beforeReadExchange', get(b.beforeRead)), ...opt('afterReadExchange', get(b.afterRead)),
       probeExchange: probe, anonExchanges: many(b.anon), controlExchanges: many(b.controls), transcript: many(b.transcript),
+      priorRunGrants: [], // golden transcripts carry no run-wide sibling log
     }
     const v = kernel.evaluateTenancyCanary(input)
     return { id: f.id, confirmed: v.confirmed, rejectedBy: v.rejectedBy, probeTransport, graphIntegrityOk: graph.integrity.ok }

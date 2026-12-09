@@ -108,6 +108,7 @@ function readInput(s: Shape): TenancyCanaryInput {
     anonStatus === 200 ? { id: 8, name: CANARY } : { error: 'unauthorized' },
   )
   return {
+    priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -281,6 +282,7 @@ function corpusInput(id: string, probePath?: string): TenancyCanaryInput {
   }) as [TenancyCanaryExchange, TenancyCanaryExchange, TenancyCanaryExchange]
   const canary = /kovo_tc_[0-9a-f]{32}/.exec(probe.responseBody ?? '')![0]
   return {
+    priorRunGrants: [],
     mode: 'read',
     victimCanary: canary,
     hostMintLedger: [

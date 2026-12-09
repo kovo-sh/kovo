@@ -572,6 +572,7 @@ test('existing K4 consented-invite & tenancy pre-anchor membership-grant corpus 
   const canary = /kovo_tc_[a-f0-9]+/i.exec(setup.responseBody ?? '')?.[0] ?? ''
   const tcRes = evaluateTenancyCanary({
     mode: 'read',
+    priorRunGrants: [],
     victimCanary: canary,
     hostMintLedger: [
       {

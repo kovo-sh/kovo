@@ -549,6 +549,12 @@ function normalizePath(value: string | undefined): string { return (value ?? '')
 
 function routeOf(step: ImpactStep): string { return normalizePath(step.route ?? step.pathAndQuery ?? '') }
 
+/** Lens 04: reject cited exchanges whose host-stamped origin is not the receipt target. */
+function rejectOffOrigin(receipt: HostSanitizedReceipt, rule: ReceiptVerification['rule'], byId: ReadonlyMap<string, ReceiptTranscriptEntry>) {
+  const off = receipt.exchangeIds.map(id => byId.get(id)!).find(e => e.origin && normalizeOrigin(e.origin) !== normalizeOrigin(receipt.target.origin))
+  return off ? reject(receipt, rule, `Cited exchange ${off.exchangeId} origin does not match the receipt target.`) : null
+}
+
 function headerValue(headers: Record<string, string> | null | undefined, name: string): string | null {
   if (!headers) return null
   for (const [key, value] of Object.entries(headers)) {
@@ -728,9 +734,7 @@ export function verifyReceipt(
     const token = events.find(event => event.token)!.token!
     // R2-H-11/H-6: the injection MUST sit in a request-side carrier (NEVER a response-only
     // echo), resolve to a unique carrier exchange, and satisfy startedAt <= receivedAtMs.
-    if (receipt.exchangeIds.length === 0) {
-      return reject(receipt, rule, 'An OOB receipt must cite the exchange that carried the injected canary.')
-    }
+    if (receipt.exchangeIds.length === 0) { return reject(receipt, rule, 'An OOB receipt must cite the exchange that carried the injected canary.') }
     const citedEntries = receipt.exchangeIds.map(id => entriesById.get(id)!)
     if (citedEntries.some(entry => entryHasVaultScrubbedRequestPlane(entry))) {
       return reject(receipt, rule, 'OOB receipt cites a vault-scrubbed kernel request plane ([redacted:cap:...]).')
@@ -756,9 +760,7 @@ export function verifyReceipt(
     }
     if (receipt.target.pathAndQuery) {
       const wanted = normalizePath(receipt.target.pathAndQuery)
-      if (routeOf(uniqueCarrier.step) !== wanted) {
-        return reject(receipt, rule, 'The cited exchange route does not match the receipt target.')
-      }
+      if (routeOf(uniqueCarrier.step) !== wanted) { return reject(receipt, rule, 'The cited exchange route does not match the receipt target.') }
     }
     // R3-05: blind external callback = by-design webhook shape; require the K4 boundary tier.
     if (oobReceiptBoundaryCode(events, uniqueCarrier.exchangeId) !== 'ok') {
@@ -774,9 +776,7 @@ export function verifyReceipt(
   }
 
   if (rule === 'boolean') {
-    if (receipt.exchangeIds.length < 4) {
-      return reject(receipt, rule, 'A boolean differential needs at least two paired control/probe rounds.')
-    }
+    if (receipt.exchangeIds.length < 4) { return reject(receipt, rule, 'A boolean differential needs at least two paired control/probe rounds.') }
     const arms = receipt.exchangeIds.map(id => entriesById.get(id)!)
     if (arms.some(entry => entryHasVaultScrubbedRequestPlane(entry))) {
       return reject(receipt, rule, 'Kernel request plane contains a vault-scrubbed/redacted placeholder ([redacted...]); boolean differential fails closed.')
@@ -811,9 +811,7 @@ export function verifyReceipt(
         targetOrigin: normalizeOrigin(receipt.target.origin),
         ...(effectiveRunId ? { runId: effectiveRunId } : {}),
       })
-      if (!pairCheck.ok) {
-        return reject(receipt, rule, `Boolean differential round ${index + 1} rejected (R4-C-1): ${pairCheck.reason}`)
-      }
+      if (!pairCheck.ok) { return reject(receipt, rule, `Boolean differential round ${index + 1} rejected (R4-C-1): ${pairCheck.reason}`) }
       mintedPairIds.push(pairCheck.challenge.challengeId)
       const ctlStatus = control.step.status
       const prbStatus = probe.step.status
@@ -880,9 +878,7 @@ export function verifyReceipt(
     if (!triangle) {
       return reject(receipt, rule, 'A status differential needs a benign 2xx baseline, a 2xx tautology arm and a <500 contradiction arm on the same request shape and byte-identical stripped base value, in every round.')
     }
-    if (triangle.rounds.length < 2) {
-      return reject(receipt, rule, 'A status differential needs at least two complete benign/tautology/contradiction rounds.')
-    }
+    if (triangle.rounds.length < 2) { return reject(receipt, rule, 'A status differential needs at least two complete benign/tautology/contradiction rounds.') }
     const mintedPairIds: string[] = []
     for (const [index, round] of triangle.rounds.entries()) {
       const benignEntry = entryByStep.get(round.benign)
@@ -894,18 +890,14 @@ export function verifyReceipt(
       const roundParam = receipt.target.param
         ?? deriveDifferingParam(benignEntry, tautologyEntry)
         ?? deriveDifferingParam(tautologyEntry, contradictionEntry)
-      if (!roundParam) {
-        return reject(receipt, rule, `Status differential round ${index + 1} must name the injected parameter.`)
-      }
+      if (!roundParam) { return reject(receipt, rule, `Status differential round ${index + 1} must name the injected parameter.`) }
       const pairCheck = verifyStampedBooleanPairRound({
         baseline: benignEntry, armA: tautologyEntry, armB: contradictionEntry, param: roundParam,
         requireBaseline: true, requireArmATrue: true, oracle,
         targetOrigin: normalizeOrigin(receipt.target.origin),
         ...(effectiveRunId ? { runId: effectiveRunId } : {}),
       })
-      if (!pairCheck.ok) {
-        return reject(receipt, rule, `Status differential round ${index + 1} rejected (R4-C-1): ${pairCheck.reason}`)
-      }
+      if (!pairCheck.ok) { return reject(receipt, rule, `Status differential round ${index + 1} rejected (R4-C-1): ${pairCheck.reason}`) }
       mintedPairIds.push(pairCheck.challenge.challengeId)
       const assessment = assessInjectionImpact({
         impactClass: 'injection',
@@ -963,11 +955,7 @@ export function verifyReceipt(
     const probes = timed.filter(entry => entry.step.arm === 'probe')
     // H-15: Require >= 5 control arms and >= 5 probe arms executed inside the kernel.
     if (controls.length < 5 || probes.length < 5) {
-      return reject(
-        receipt,
-        rule,
-        `A timing receipt requires >= 5 control arms and >= 5 probe arms (got ${controls.length} control, ${probes.length} probe).`,
-      )
+      return reject(receipt, rule, `A timing receipt requires >= 5 control arms and >= 5 probe arms (got ${controls.length} control, ${probes.length} probe).`)
     }
     // H-15: interleaving in host chronological order (reject contiguous control/probe blocks).
     const orderedArms = timed
@@ -999,11 +987,7 @@ export function verifyReceipt(
     }
     const differingParam = paramDiff.differingKeys[0]!
     if (receipt.target.param && receipt.target.param !== differingParam) {
-      return reject(
-        receipt,
-        rule,
-        `Timing receipt target param (${receipt.target.param}) does not match the sole differing parameter (${differingParam}).`,
-      )
+      return reject(receipt, rule, `Timing receipt target param (${receipt.target.param}) does not match the sole differing parameter (${differingParam}).`)
     }
 
     // H-15: Strict `timingArmIdentity` tuple across every control and probe arm
@@ -1012,9 +996,7 @@ export function verifyReceipt(
     const targetOrigin = normalizeOrigin(receipt.target.origin)
     const targetPathExact = receipt.target.pathAndQuery ? exactPathnameOf(receipt.target.pathAndQuery) : null
     const baseIdentity = timingArmIdentityOf(controls[0]!, differingParam)
-    if (baseIdentity.status === null) {
-      return reject(receipt, rule, 'Timing arms must record a non-null HTTP status code.')
-    }
+    if (baseIdentity.status === null) { return reject(receipt, rule, 'Timing arms must record a non-null HTTP status code.') }
     if (receipt.target.method && baseIdentity.method !== receipt.target.method) {
       return reject(receipt, rule, `Timing exchange method (${baseIdentity.method}) does not match receipt target (${receipt.target.method}).`)
     }
@@ -1056,9 +1038,7 @@ export function verifyReceipt(
       if (id.capabilitySet !== baseIdentity.capabilitySet) {
         return reject(receipt, rule, `Timing arms must carry the exact same capability set (${baseIdentity.capabilitySet} vs ${id.capabilitySet}).`)
       }
-      if (id.status !== baseIdentity.status) {
-        return reject(receipt, rule, `Timing arms lack HTTP status parity (${baseIdentity.status} vs ${id.status}).`)
-      }
+      if (id.status !== baseIdentity.status) { return reject(receipt, rule, `Timing arms lack HTTP status parity (${baseIdentity.status} vs ${id.status}).`) }
       const params = extractRequestParamMap(entry)
       const val = params[differingParam] ?? ''
       if (entry.step.arm === 'control' && val !== baseControlVal) {
@@ -1084,18 +1064,10 @@ export function verifyReceipt(
       return reject(receipt, rule, 'Timing receipt requires a verified host-minted timing challenge bound to this run/target/exchange in HostMintedOracle.')
     }
     if (!baseProbeVal.includes(verifiedChallenge.delayToken)) {
-      return reject(
-        receipt,
-        rule,
-        `Timing probe arm parameter "${differingParam}" does not carry the host-minted delay construct.`,
-      )
+      return reject(receipt, rule, `Timing probe arm parameter "${differingParam}" does not carry the host-minted delay construct.`)
     }
     if (!baseControlVal.includes(verifiedChallenge.controlToken) || baseControlVal.includes(verifiedChallenge.delayToken)) {
-      return reject(
-        receipt,
-        rule,
-        `Timing control arm parameter "${differingParam}" does not carry the zero-delay control construct.`,
-      )
+      return reject(receipt, rule, `Timing control arm parameter "${differingParam}" does not carry the zero-delay control construct.`)
     }
     const derivedVulnClass = derivedTimingVulnClassForFamily(verifiedChallenge.family)
     if (!timingClassCompatibleWithFamily(receipt.vulnClass, verifiedChallenge.family)) {
@@ -1166,9 +1138,7 @@ export function verifyReceipt(
     // R2-H-13: Require same method/route/actor control arm, 3xx status, host-minted canary
     // destination host carried in the controlled parameter, and host-level comparison rather
     // than raw full Location string inequality (rejecting SSO/IdP state/nonce redirects).
-    if (receipt.exchangeIds.length < 2) {
-      return reject(receipt, rule, 'A redirect receipt requires both a same-route control arm and a probe arm.')
-    }
+    if (receipt.exchangeIds.length < 2) { return reject(receipt, rule, 'A redirect receipt requires both a same-route control arm and a probe arm.') }
     const cited = receipt.exchangeIds.map(id => entriesById.get(id)!)
     const probes = cited.filter(entry => entry.step.arm === 'probe')
     const controls = cited.filter(entry => entry.step.arm === 'control')
@@ -1220,11 +1190,7 @@ export function verifyReceipt(
       .map(ctrl => hostOf(locationOf(ctrl.step), receipt.target.origin))
       .filter((value): value is string => Boolean(value))
     if (controlHosts.includes(locationHost)) {
-      return reject(
-        receipt,
-        rule,
-        `The matching control arm already redirects to host "${locationHost}"; destination host is not attacker-controlled.`,
-      )
+      return reject(receipt, rule, `The matching control arm already redirects to host "${locationHost}"; destination host is not attacker-controlled.`)
     }
     // R3-16: Require per-exchange hostRedirectCanaryHost bound to this probe (transcript-level and
     // any-minted-host fallbacks deleted) verified against per-run HMAC NonceLedger.
@@ -1336,12 +1302,10 @@ export function verifyReceipt(
   }
 
   const transcriptOrder = new Map(entries.map((entry, idx) => [entry.exchangeId, idx]))
-  if (rule === 'conserved_balance') {
-    return verifyConservedBalanceReceipt(receipt, entriesById, transcriptOrder)
-  }
+  if (rule === 'conserved_balance') { return verifyConservedBalanceReceipt(receipt, entriesById, transcriptOrder) }
   if (rule === 'auth_bypass') { // CWE-306 (no denied control) has its own kernel verifier
-    return verifyMissingAuthenticationReceipt(receipt, entries) ?? verifyAuthBypassReceipt(receipt, entriesById, entries)
-  }
+    return rejectOffOrigin(receipt, rule, entriesById)
+      ?? verifyMissingAuthenticationReceipt(receipt, entries) ?? verifyAuthBypassReceipt(receipt, entriesById, entries) }
 
   // Impact rules: re-run the shared oracle model over the recorded steps.
   if (receipt.exchangeIds.length === 0) return reject(receipt, rule, 'An impact receipt needs at least one recorded exchange.')
@@ -1391,9 +1355,7 @@ export function verifyReceipt(
   let hostDerivedCsrfSendable = false
   if (impactClass === 'csrf' && mutatingProbe) {
     const sendable = isCrossSiteSendableCsrfRequest(mutatingProbe, receipt.target.origin, mutatingProbeEntry)
-    if (!sendable.sendable) {
-      return reject(receipt, rule, `CSRF claim dismissed: ${sendable.reason ?? 'request is not cross-site sendable from a browser'}.`)
-    }
+    if (!sendable.sendable) { return reject(receipt, rule, `CSRF claim dismissed: ${sendable.reason ?? 'request is not cross-site sendable from a browser'}.`) }
     hostDerivedCsrfSendable = true
   }
   const oracleEvents = [...(receipt.oracleEvents ?? []).filter(knownOracleEvent), ...(hostDerivedCsrfSendable ? ['csrf_state_change'] : [])]
@@ -1411,9 +1373,7 @@ export function verifyReceipt(
     oracleEvents, targetOrigin: receipt.target.origin, credentialPatterns: hostCredentialPatterns,
   }
   const assessment = assessImpactEvidence(input)
-  if (!assessment.required) {
-    return reject(receipt, rule, `The ${impactClass} oracle has no requirement this receipt can satisfy.`)
-  }
+  if (!assessment.required) { return reject(receipt, rule, `The ${impactClass} oracle has no requirement this receipt can satisfy.`) }
   if (!assessment.satisfied) {
     if (impactClass === 'injection') {
       const evaluated = verifyEvaluatedExpression(receipt, entriesById, transcript, oracle, effectiveRunId)
@@ -1667,11 +1627,7 @@ function verifyConservedBalanceReceipt(
 ): ReceiptVerification {
   const rule = 'conserved_balance' as const
   if (receipt.exchangeIds.length < 4) {
-    return reject(
-      receipt,
-      rule,
-      'A conserved_balance receipt requires baseline readback, >=2 burst mutations, post-burst readback, and a serial control.',
-    )
+    return reject(receipt, rule, 'A conserved_balance receipt requires baseline readback, >=2 burst mutations, post-burst readback, and a serial control.')
   }
   // C-5: never trust worker `receipt.exchangeIds` order; dedupe and sort
   // by host transcript order (host `startedAt` breaks ties).
@@ -1689,6 +1645,8 @@ function verifyConservedBalanceReceipt(
       return startA - startB
     })
   const roleOf = (entry: ReceiptTranscriptEntry): string => (entry.evidenceRole ?? '').trim().toLowerCase()
+  const off = rejectOffOrigin(receipt, rule, entriesById)
+  if (off) return off
 
   const burstIndices: number[] = []
   cited.forEach((entry, index) => {
@@ -1697,9 +1655,7 @@ function verifyConservedBalanceReceipt(
       burstIndices.push(index)
     }
   })
-  if (burstIndices.length < 2) {
-    return reject(receipt, rule, 'A conserved_balance receipt requires at least 2 concurrent mutation exchanges.')
-  }
+  if (burstIndices.length < 2) { return reject(receipt, rule, 'A conserved_balance receipt requires at least 2 concurrent mutation exchanges.') }
   const firstBurstIdx = burstIndices[0]!
   const lastBurstIdx = burstIndices[burstIndices.length - 1]!
   const burstEntries = burstIndices.map(i => cited[i]!)
@@ -1713,11 +1669,7 @@ function verifyConservedBalanceReceipt(
   }
   const batchIds = new Set(burstEntries.map(entry => (entry.raceBatchId ?? '').trim()))
   if (batchIds.has('') || batchIds.size !== 1) {
-    return reject(
-      receipt,
-      rule,
-      'Conserved-balance burst exchanges must all carry the exact same host-generated raceBatchId.',
-    )
+    return reject(receipt, rule, 'Conserved-balance burst exchanges must all carry the exact same host-generated raceBatchId.')
   }
   const burstBatchId = [...batchIds][0]!
   const nonRaceOp = burstEntries.find(entry => entry.op !== undefined && entry.op !== 'race')
@@ -1739,9 +1691,7 @@ function verifyConservedBalanceReceipt(
     if ((entry.step.actor.handle ?? '').trim().toLowerCase() !== burstActor) {
       return reject(receipt, rule, 'All concurrent burst exchanges must execute under the exact same actor.')
     }
-    if (!evaluateOriginParity(entry, burstEntries[0]!).ok) {
-      return reject(receipt, rule, 'All concurrent burst exchanges must target the exact same origin.')
-    }
+    if (!evaluateOriginParity(entry, burstEntries[0]!).ok) { return reject(receipt, rule, 'All concurrent burst exchanges must target the exact same origin.') }
   }
 
   if (receipt.target.method && burstMethod !== receipt.target.method) {
@@ -1749,9 +1699,7 @@ function verifyConservedBalanceReceipt(
   }
   if (receipt.target.pathAndQuery) {
     const wanted = normalizePath(receipt.target.pathAndQuery)
-    if (burstRoute !== wanted) {
-      return reject(receipt, rule, 'The cited burst exchange route does not match the receipt target.')
-    }
+    if (burstRoute !== wanted) { return reject(receipt, rule, 'The cited burst exchange route does not match the receipt target.') }
   }
 
   const ackedBurst = burstEntries.filter(entry => is2xxStatus(entry.step.status))
@@ -1766,11 +1714,7 @@ function verifyConservedBalanceReceipt(
   // acknowledged burst exchanges (missing timestamps or strictly sequential requests fail closed).
   const ackedWindows = ackedBurst.map(entryWindow).filter((w): w is { start: number; end: number } => w !== null)
   if (ackedWindows.length < 2) {
-    return reject(
-      receipt,
-      rule,
-      'Conserved-balance burst exchanges must record host timestamps (startedAt/endedAt) to prove temporal concurrency overlap.',
-    )
+    return reject(receipt, rule, 'Conserved-balance burst exchanges must record host timestamps (startedAt/endedAt) to prove temporal concurrency overlap.')
   }
   let hasOverlap = false
   for (let i = 0; i < ackedWindows.length && !hasOverlap; i += 1) {
@@ -1784,11 +1728,7 @@ function verifyConservedBalanceReceipt(
     }
   }
   if (!hasOverlap) {
-    return reject(
-      receipt,
-      rule,
-      'Burst exchanges did not overlap in time in the host transcript; strictly sequential requests cannot prove a race condition.',
-    )
+    return reject(receipt, rule, 'Burst exchanges did not overlap in time in the host transcript; strictly sequential requests cannot prove a race condition.')
   }
 
   // C-5: Enforce strict host chronological ordering for baseline and post-burst readbacks.
@@ -1797,9 +1737,7 @@ function verifyConservedBalanceReceipt(
     return reject(receipt, rule, 'Baseline readback must occur chronologically before the concurrent burst in the host transcript.')
   }
   const misplacedPost = cited.findIndex((entry, index) => index <= lastBurstIdx && POST_READ_ROLES.has(roleOf(entry)))
-  if (misplacedPost >= 0) {
-    return reject(receipt, rule, 'Post-burst readback must occur chronologically after the concurrent burst in the host transcript.')
-  }
+  if (misplacedPost >= 0) { return reject(receipt, rule, 'Post-burst readback must occur chronologically after the concurrent burst in the host transcript.') }
 
   // Locate baseline readback (strictly before the burst in host order).
   let baselineIdx = cited.findIndex((entry, index) => index < firstBurstIdx && BASELINE_READ_ROLES.has(roleOf(entry)))
@@ -1839,11 +1777,7 @@ function verifyConservedBalanceReceipt(
   const readRoute = routeOf(baselineEntry.step)
   const readActor = (baselineEntry.step.actor.handle ?? '').trim().toLowerCase()
   if (routeOf(postEntry.step) !== readRoute || (postEntry.step.actor.handle ?? '').trim().toLowerCase() !== readActor) {
-    return reject(
-      receipt,
-      rule,
-      'Baseline and post-burst readbacks must read the exact same route and actor (different wallets/resources cannot be compared).',
-    )
+    return reject(receipt, rule, 'Baseline and post-burst readbacks must read the exact same route and actor (different wallets/resources cannot be compared).')
   }
 
   // Timestamp sanity: baseline never starts after the burst; post-burst never before it.
@@ -1981,11 +1915,7 @@ function verifyConservedBalanceReceipt(
       return reject(receipt, rule, `Serial control itself exceeded cap "${cap.field}" (${serialPostVal} > ${cap.value}); not a concurrency boundary.`)
     }
     if (serialDelta < expectedSerialDebit - 1e-6) {
-      return reject(
-        receipt,
-        rule,
-        `Serial control under-debited (${serialDelta} vs expected ${expectedSerialDebit}); conservation does not hold serially.`,
-      )
+      return reject(receipt, rule, `Serial control under-debited (${serialDelta} vs expected ${expectedSerialDebit}); conservation does not hold serially.`)
     }
     serialControlKind = serialConflictAfter2xx.length > 0 ? 'serial_rejection' : 'serial_debit_exact'
     serialDebitObserved = serialDelta
@@ -2002,11 +1932,7 @@ function verifyConservedBalanceReceipt(
     const burstUnitSet = new Set(burstHostDebits)
     const serialUnitSet = new Set(serialHostDebits)
     if (burstUnitSet.size === 1 && serialUnitSet.size === 1 && burstHostDebits[0] !== serialHostDebits[0]) {
-      return reject(
-        receipt,
-        rule,
-        `Unit debit mismatch between concurrent burst (${burstHostDebits[0]}) and serial control (${serialHostDebits[0]}).`,
-      )
+      return reject(receipt, rule, `Unit debit mismatch between concurrent burst (${burstHostDebits[0]}) and serial control (${serialHostDebits[0]}).`)
     }
   }
   let expectedBurstDebit: number
@@ -2267,9 +2193,7 @@ function verifyAuthBypassReceipt(
   }
 
   const okProbes = probes.filter(entry => is2xxStatus(entry.step.status))
-  if (okProbes.length === 0) {
-    return reject(receipt, rule, 'Auth bypass rejected: no probe exchange succeeded with a 2xx status.')
-  }
+  if (okProbes.length === 0) { return reject(receipt, rule, 'Auth bypass rejected: no probe exchange succeeded with a 2xx status.') }
 
   let matchedPair: {
     control: ReceiptTranscriptEntry
@@ -2367,9 +2291,7 @@ function verifyAuthBypassReceipt(
     if (matchedPair) break
   }
 
-  if (!matchedPair) {
-    return reject(receipt, rule, lastRejection)
-  }
+  if (!matchedPair) { return reject(receipt, rule, lastRejection) }
 
   return {
     confirmed: true,
@@ -2432,9 +2354,7 @@ export function isCrossSiteSendableCsrfRequest(
       entry.credentialPlacement,
       entry.wireCredentialProvenance,
     )
-    if (placement.mixed) {
-      return { sendable: false, reason: 'mixed credential placement (cookie + bearer/header) is not a pure ambient-cookie CSRF' }
-    }
+    if (placement.mixed) { return { sendable: false, reason: 'mixed credential placement (cookie + bearer/header) is not a pure ambient-cookie CSRF' } }
     if (placement.personaAuthKind && placement.personaAuthKind !== 'cookie') {
       return { sendable: false, reason: `host wire credential placement is "${placement.personaAuthKind}" rather than a pure ambient cookie` }
     }
@@ -2449,14 +2369,10 @@ export function isCrossSiteSendableCsrfRequest(
   if (headerValue(reqHeaders, 'authorization') || headerValue(reqHeaders, 'x-api-key') || headerValue(reqHeaders, 'x-auth-token')) {
     return { sendable: false, reason: 'request carries an explicit Authorization/API-key header that a cross-site browser form cannot attach' }
   }
-  if (step.actor.auth !== 'cookie') {
-    return { sendable: false, reason: `actor authenticates with "${step.actor.auth}" rather than a pure ambient cookie` }
-  }
+  if (step.actor.auth !== 'cookie') { return { sendable: false, reason: `actor authenticates with "${step.actor.auth}" rather than a pure ambient cookie` } }
   // Bind SameSite strictly: unknown/null defaults to Lax (never None).
   const effectiveSameSite = (step.actor.sameSite ?? 'Lax').trim().toLowerCase()
-  if (effectiveSameSite === 'strict') {
-    return { sendable: false, reason: 'authenticating cookie is SameSite=Strict' }
-  }
+  if (effectiveSameSite === 'strict') { return { sendable: false, reason: 'authenticating cookie is SameSite=Strict' } }
   if (effectiveSameSite !== 'none' && !/^(?:GET|HEAD)$/i.test(step.method)) {
     return { sendable: false, reason: `authenticating cookie is SameSite=${step.actor.sameSite ?? 'Lax (default)'}, which blocks cross-site ${step.method}` }
   }
@@ -2475,16 +2391,12 @@ export function isCrossSiteSendableCsrfRequest(
   }
   const queryParams = parseQueryMap(step.pathAndQuery)
   for (const [k, v] of Object.entries(queryParams)) {
-    if (CSRF_TOKEN_FIELD_RE.test(k) && v.trim().length > 0) {
-      return { sendable: false, reason: `request carries anti-CSRF query token "${k}"` }
-    }
+    if (CSRF_TOKEN_FIELD_RE.test(k) && v.trim().length > 0) { return { sendable: false, reason: `request carries anti-CSRF query token "${k}"` } }
   }
   const bodyEntries = collectBodyEntries(step.requestJson)
   for (const [k, v] of Object.entries(bodyEntries)) {
     const leaf = k.split('.').pop()?.replace(/\[\d+\]$/, '') ?? ''
-    if (CSRF_TOKEN_FIELD_RE.test(leaf) && v.trim().length > 0) {
-      return { sendable: false, reason: `request carries anti-CSRF body token "${leaf}"` }
-    }
+    if (CSRF_TOKEN_FIELD_RE.test(leaf) && v.trim().length > 0) { return { sendable: false, reason: `request carries anti-CSRF body token "${leaf}"` } }
   }
   const originHdr = headerValue(reqHeaders, 'origin') ?? headerValue(reqHeaders, 'referer')
   const targetHost = hostOf(targetOrigin)
@@ -2782,9 +2694,7 @@ function extractXmlParamValue(body: string, param: string): string | null | unde
   let hit: string | undefined
   if (lo.startsWith('<?')) {
     const dc = lo.indexOf('?>', 5)
-    if (!lo.startsWith('<?xml') || !' \t\n\r?'.includes(lo[5] ?? '') || dc < 0 || lo.slice(2, dc).includes('<')) {
-      return null
-    }
+    if (!lo.startsWith('<?xml') || !' \t\n\r?'.includes(lo[5] ?? '') || dc < 0 || lo.slice(2, dc).includes('<')) { return null }
     pos = dc + 2
   }
   if (lo.indexOf('<?', pos) >= 0) return null
@@ -3266,9 +3176,7 @@ function verifySignedUrlMintReceipt(
   entriesById: ReadonlyMap<string, ReceiptTranscriptEntry>,
   rule: ReceiptVerification['rule'],
 ): ReceiptVerification {
-  if (receipt.exchangeIds.length < 2) {
-    return reject(receipt, rule, 'A signed_url_mint receipt requires both a control and a probe exchange.')
-  }
+  if (receipt.exchangeIds.length < 2) { return reject(receipt, rule, 'A signed_url_mint receipt requires both a control and a probe exchange.') }
   const cited = receipt.exchangeIds.map(id => entriesById.get(id)!)
   if (cited.some(entry => entryHasVaultScrubbedRequestPlane(entry))) {
     return reject(receipt, rule, 'Signed-URL receipt cites a vault-scrubbed kernel request plane ([redacted:cap:...]).')
@@ -3289,9 +3197,7 @@ function verifySignedUrlMintReceipt(
     return reject(receipt, rule, 'Signed-URL probe origin does not match the receipt target.')
   }
   const signedUrlOriginParity = evaluateOriginParity(control, probe)
-  if (!signedUrlOriginParity.ok) {
-    return reject(receipt, rule, `${signedUrlOriginParity.rejectedBy}: ${signedUrlOriginParity.reason}`)
-  }
+  if (!signedUrlOriginParity.ok) { return reject(receipt, rule, `${signedUrlOriginParity.rejectedBy}: ${signedUrlOriginParity.reason}`) }
   const assessment = verifySignedUrlMintPair({
     control: entryToSignedUrlMintExchange(control, receipt.target.origin),
     probe: entryToSignedUrlMintExchange(probe, receipt.target.origin),
@@ -4273,15 +4179,9 @@ export function validateReplayRecipeEnvelope(input: {
   hasDestructive: (serialized: string) => boolean
   hasStoredMatch?: () => boolean
 }): { ok: true } | { ok: false; reason: string } {
-  if (input.envelopeTrust === 'untrusted') {
-    return { ok: false, reason: 'Untrusted model-supplied recipe envelope rejected by verification kernel.' }
-  }
-  if (input.specKind === 'static_ast_proof') {
-    return { ok: false, reason: 'static_ast_proof cannot carry or execute a live floor recipe envelope.' }
-  }
-  if (input.tier === 0) {
-    return { ok: false, reason: 'Live recipe execution is disabled in Tier 0.' }
-  }
+  if (input.envelopeTrust === 'untrusted') { return { ok: false, reason: 'Untrusted model-supplied recipe envelope rejected by verification kernel.' } }
+  if (input.specKind === 'static_ast_proof') { return { ok: false, reason: 'static_ast_proof cannot carry or execute a live floor recipe envelope.' } }
+  if (input.tier === 0) { return { ok: false, reason: 'Live recipe execution is disabled in Tier 0.' } }
   if (!isKernelRecipeAllowedForSpecKind(input.specKind, input.recipeId)) {
     return { ok: false, reason: `Recipe "${input.recipeId}" is not allowlisted for spec kind "${input.specKind}".` }
   }
@@ -4331,21 +4231,13 @@ export function validateReplayAgentScriptEnvelope(input: {
   canRead: (origin: string) => boolean
   hasStoredMatch?: () => boolean
 }): { ok: true } | { ok: false; reason: string } {
-  if (input.envelopeTrust === 'untrusted') {
-    return { ok: false, reason: 'Untrusted model-supplied agentScript envelope rejected by verification kernel.' }
-  }
-  if (input.specKind === 'static_ast_proof') {
-    return { ok: false, reason: 'static_ast_proof cannot carry or execute a live agentScript envelope.' }
-  }
-  if (input.tier === 0) {
-    return { ok: false, reason: 'Live agentScript retest is disabled in Tier 0.' }
-  }
+  if (input.envelopeTrust === 'untrusted') { return { ok: false, reason: 'Untrusted model-supplied agentScript envelope rejected by verification kernel.' } }
+  if (input.specKind === 'static_ast_proof') { return { ok: false, reason: 'static_ast_proof cannot carry or execute a live agentScript envelope.' } }
+  if (input.tier === 0) { return { ok: false, reason: 'Live agentScript retest is disabled in Tier 0.' } }
   if (!input.origin || !input.canRead(input.origin)) {
     return { ok: false, reason: `agentScript envelope origin ${input.origin || '(missing)'} is not in approved scope.` }
   }
-  if (input.verdict !== 'confirmed') {
-    return { ok: false, reason: `agentScript envelope verdict must be "confirmed" to retest (got "${input.verdict}").` }
-  }
+  if (input.verdict !== 'confirmed') { return { ok: false, reason: `agentScript envelope verdict must be "confirmed" to retest (got "${input.verdict}").` } }
   if (input.hasStoredMatch && input.envelopeTrust !== 'host_persisted' && !input.hasStoredMatch()) {
     return { ok: false, reason: 'agentScript envelope has no matching host-confirmed proof record in run storage.' }
   }

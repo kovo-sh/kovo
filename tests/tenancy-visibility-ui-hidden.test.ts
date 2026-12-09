@@ -65,6 +65,7 @@ function verdict(rewrite: (b: string) => string): ReturnType<typeof evaluateTena
   const [setup, prb, anon] = CASE.exchanges.map((ex, i) => toEx(ex, i + 1, rewrite)) as [TenancyCanaryExchange, TenancyCanaryExchange, TenancyCanaryExchange]
   const canary = /kovo_tc_[0-9a-f]{32}/.exec(setup.responseBody ?? '')![0]
   return evaluateTenancyCanary({
+    priorRunGrants: [],
     mode: 'read', victimCanary: canary,
     hostMintLedger: [{ canary, ownerPersona: 'owner_a', ownerTenant: 'tenant-a', purpose: 'victim_seed', mintedInExchangeId: 'setup' }],
     victimSetupExchange: setup, probeExchange: prb, anonExchanges: [anon], controlExchanges: [], transcript: [anon],

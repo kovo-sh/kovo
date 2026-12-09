@@ -48,7 +48,7 @@ export interface TenancyCanaryInput {
   readonly controlExchanges?: readonly TenancyCanaryExchange[]
   readonly anonExchanges?: readonly TenancyCanaryExchange[]
   readonly transcript?: readonly TenancyCanaryExchange[]
-  readonly priorRunGrants?: readonly TenancyCanaryExchange[] // R305: run-wide, pre-probe
+  readonly priorRunGrants: readonly TenancyCanaryExchange[] // R305: run-wide, pre-probe
   readonly peerIsolation?: boolean // same-tenant peer claim
 }
 export interface TenancyCanaryEvidence {

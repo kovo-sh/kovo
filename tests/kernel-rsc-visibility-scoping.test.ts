@@ -89,6 +89,7 @@ function run(r: Run): ReturnType<typeof evaluateTenancyCanary> {
   const anon = ex('anon', 3, 'GET', r.probePath, null, 401, { error: 'authentication_required' })
   return evaluateTenancyCanary({
     mode: 'read',
+    priorRunGrants: [],
     victimCanary: CANARY,
     hostMintLedger: [
       {
@@ -447,6 +448,7 @@ describe('C29 rejecting FP bypass pins (tests/parity/corpus/c29-*.json) (@kernel
       const canary = /kovo_tc_[0-9a-f]{32}/.exec(anchor.responseBody ?? '')![0]
       const input: TenancyCanaryInput = {
         mode: c.c29Pin.mode,
+        priorRunGrants: [],
         victimCanary: canary,
         hostMintLedger: [
           {

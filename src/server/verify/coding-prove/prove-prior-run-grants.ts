@@ -61,9 +61,9 @@ export function provePriorRunGrants(
   evidence: ProveEvidenceBinding,
   round: readonly { readonly exchangeId: string }[],
   dir: ProvePriorRunGrantPersonas,
-): { readonly priorRunGrants?: readonly TenancyCanaryExchange[] } {
+): { readonly priorRunGrants: readonly TenancyCanaryExchange[] } {
   const factLog = evidenceFactLog(evidence)
-  if (!factLog) return {}
+  if (!factLog) return { priorRunGrants: [] }
   return priorRunGrantCandidates(buildRecordedExchangesFromFactLog(factLog), round, (ex, seq) =>
     toPriorRunGrant(ex, seq, dir),
   )

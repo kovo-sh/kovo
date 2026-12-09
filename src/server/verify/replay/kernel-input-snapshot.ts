@@ -82,6 +82,8 @@ export interface KisClaims {
   readonly controls: readonly string[]
   /** `null` = the kernel input carried no transcript (fail-closed signal preserved). */
   readonly transcript: readonly string[] | null
+  /** R305-GRANT-01 run-wide sibling exchanges (kernel `priorRunGrants`); absent on pre-capture legacy snapshots. */
+  readonly priorRunGrants?: readonly string[]
   readonly victimCanary?: string
   /** `flow_canary`: host-attested prober identities (replay parity for the seed share-grant exemption). */
   readonly probeIdentifiers?: readonly string[]
@@ -189,6 +191,7 @@ interface ExchangeFamilyInput {
   readonly controlExchanges?: readonly OracleExchange[]
   readonly anonExchanges?: readonly OracleExchange[]
   readonly transcript?: readonly OracleExchange[]
+  readonly priorRunGrants?: readonly OracleExchange[]
 }
 interface ExchangeFamilyVerdict {
   readonly confirmed: boolean
@@ -197,10 +200,12 @@ interface ExchangeFamilyVerdict {
   readonly operationKey: string | null
 }
 const exchangeFamilyFacts = (input: ExchangeFamilyInput, anchors: ReadonlyArray<OracleExchange | undefined>): KisFact[] =>
-  collectFacts([anchors, input.controlExchanges ?? [], input.anonExchanges ?? [], input.transcript ?? []])
-const exchangeFamilyClaimLists = (input: ExchangeFamilyInput): Pick<KisClaims, 'anonControls' | 'controls' | 'transcript'> => ({
+  collectFacts([anchors, input.controlExchanges ?? [], input.anonExchanges ?? [], input.transcript ?? [], input.priorRunGrants ?? []])
+type FamilyClaimLists = Pick<KisClaims, 'anonControls' | 'controls' | 'transcript' | 'priorRunGrants'>
+const exchangeFamilyClaimLists = (input: ExchangeFamilyInput): FamilyClaimLists => ({
   anonControls: (input.anonExchanges ?? []).map(e => e.exchangeId), controls: (input.controlExchanges ?? []).map(e => e.exchangeId),
   transcript: Array.isArray(input.transcript) ? input.transcript.map(e => e.exchangeId) : null,
+  priorRunGrants: (input.priorRunGrants ?? []).map(e => e.exchangeId),
 })
 function exchangeFamilySnapshot(
   oracle: KisOracle, verdict: ExchangeFamilyVerdict, meta: KisCaptureMeta, facts: KisFact[],
@@ -332,6 +337,7 @@ function exchangeResolver(s: KernelInputSnapshotV1) {
     lists: {
       controlExchanges: list(c.controls), anonExchanges: list(c.anonControls),
       ...(c.transcript !== null ? { transcript: list(c.transcript) } : {}),
+      priorRunGrants: list(c.priorRunGrants ?? []),
     },
   }
 }

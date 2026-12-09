@@ -94,7 +94,7 @@ function tenancyInput(mut: { probeTenant?: null; mintedIn?: string; probeStatus?
   const probe = { ...base, ...('probeTenant' in mut ? { actorTenant: null } : {}), ...(mut.probeStatus ? { status: mut.probeStatus } : {}) }
   const anchor = ex.get('entitled')!
   return {
-    mode: 'read', victimCanary: TENANCY_CANARY,
+    mode: 'read', victimCanary: TENANCY_CANARY, priorRunGrants: [],
     hostMintLedger: [{ canary: TENANCY_CANARY, ownerPersona: 'owner_a', ownerTenant: 'tenant-a', purpose: 'victim_seed', mintedInExchangeId: mut.mintedIn ?? 'entitled' }],
     victimSetupExchange: anchor, probeExchange: probe, anonExchanges: [ex.get('denied')!], controlExchanges: [], transcript: [ex.get('denied')!],
   }

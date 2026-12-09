@@ -367,6 +367,10 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'r305-run-wide-sibling-invite-grant-fp': {
     mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['invite'], seq: { entitled: 1, invite: 2, prb: 3, denied: 4 },
   },
+  'r305-run-wide-sibling-invite-write-grant-fp': {
+    mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], priorRunGrants: ['invite'],
+    seq: { before: 1, invite: 2, prb: 3, after: 4, denied: 5 },
+  },
   'r305-review-run-wide-grant-proof-id-collision-fp': {
     mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['invite'], priorRunGrantIds: { invite: 'entitled' },
     seq: { entitled: 1, invite: 2, prb: 3, denied: 4 },
@@ -792,7 +796,7 @@ function tenancyVerdict(c: Case): Verdict & { rejectedBy?: string } {
     ...(before ? { beforeReadExchange: before } : {}),
     ...(attackerBaseline ? { attackerBaselineExchange: attackerBaseline } : {}),
     probeExchange: probe, ...(after ? { afterReadExchange: after } : {}),
-    anonExchanges: anon, controlExchanges: controls, transcript, ...(priorRunGrants.length ? { priorRunGrants } : {}),
+    anonExchanges: anon, controlExchanges: controls, transcript, priorRunGrants,
   })
   return { confirmed: res.confirmed, signature: res.confirmed ? 'confirmed' : `tenancy_canary/${res.rejectedBy ?? '-'}`, reason: res.reason, rejectedBy: res.rejectedBy ?? undefined }
 }
