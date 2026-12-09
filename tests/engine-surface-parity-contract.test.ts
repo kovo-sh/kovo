@@ -319,7 +319,7 @@ describe('engine surface parity: experiment engines never duplicate shared class
   })
 
   test('every experiment engine is discovered', () => {
-    assert.deepEqual(ENGINE_DIRS.sort(), ['coding-swarm-coord-v2'])
+    assert.deepEqual(ENGINE_DIRS.sort(), ['coding-swarm-coord-v2', 'coding-swarm-coordinator'])
   })
 
   // coord-v2 orders no host surface (its LLM coordinator chooses areas from source): it must import no host
