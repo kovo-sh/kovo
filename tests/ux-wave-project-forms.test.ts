@@ -269,13 +269,15 @@ test('B1/B2/B3 + #607: ProjectNewRunSheet 3-card Scan Mode picker, removes Worke
   assert.match(src, /Verify sign-in/)
 })
 
-test('A9c/B6/#608: PersonaFormModal & ProjectPersonasTab keep clerk_client, remove Handle input & auto-generate unique handles, auto-populate Account label, place Header name outside Disclosure, and remove canaryMarkers UI', () => {
+test('A9c/B6/#608: PersonaFormModal offers 3 universal login adapters, auto handles/labels, outer Header name, no canaryMarkers UI', () => {
   const modalSrc = readSrc('src/components/project/PersonaFormModal.tsx')
   const tabSrc = readSrc('src/components/project/ProjectPersonasTab.tsx')
 
-  // Preserves Clerk __client cookie option
-  assert.match(modalSrc, /value="clerk_client"/)
-  assert.match(modalSrc, /Clerk __client cookie \(auto-refresh\)/)
+  // Login adapter select offers exactly the 3 universal adapters; imported credentials get their own input
+  assert.match(modalSrc, /<option value="browser_session">Browser login<\/option>/)
+  assert.match(modalSrc, /<option value="json">JSON API \(headless\)<\/option>/)
+  assert.match(modalSrc, /<option value="imported">Imported cookie \/ token<\/option>/)
+  assert.match(modalSrc, /Imported cookie or token/)
 
   // #608: Handle input removed from UI; Account label auto-populated; unique handle auto-generated
   assert.doesNotMatch(modalSrc, /name="handle"/)

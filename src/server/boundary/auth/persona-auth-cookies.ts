@@ -131,20 +131,6 @@ export function readSetCookieRecords(headers: Headers, url: URL): PersonaCookieR
   return records
 }
 
-/** Live (non-deleted) cookies a response at `url` sets, keyed by name/domain/path rather than collapsed by name. */
-export function extractSetCookies(headers: Headers, url: URL): PersonaCookieRecord[] {
-  return mergeBundleCookies(undefined, readSetCookieRecords(headers, url))?.cookies ?? []
-}
-
-/** Value of the live `name` cookie scoped closest to the root path (`/` beats `/api`). */
-export function setCookieValue(
-  cookies: readonly PersonaCookieRecord[],
-  name: string,
-): string | undefined {
-  const matches = cookies.filter(cookie => cookie.name === name)
-  return matches.sort((a, b) => a.path.length - b.path.length)[0]?.value
-}
-
 export function cookiesToHeader(cookies: ReadonlyMap<string, string>): string {
   return [...cookies.entries()].map(([k, v]) => `${k}=${v}`).join('; ')
 }

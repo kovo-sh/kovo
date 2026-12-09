@@ -123,7 +123,7 @@ describe('boundary -> storage DAG', () => {
     assert.equal(vault.readProjectPersonaLoginConfig(store, otherProjectId, personaId), undefined)
     assert.equal(vault.readProjectPersonaLoginConfig(store, projectId, randomUUID()), undefined)
 
-    const loginConfig = { adapter: 'form', loginUrl: `${ORIGIN}/login` } as const
+    const loginConfig = { adapter: 'browser_session', loginUrl: `${ORIGIN}/login` } as const
     vault.writeProjectPersonaLoginConfig(store, otherProjectId, personaId, loginConfig)
     assert.deepEqual(vault.readProjectPersonaLoginConfig(store, projectId, personaId), {
       loginConfig: null,

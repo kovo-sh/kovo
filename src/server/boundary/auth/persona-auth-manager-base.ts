@@ -128,11 +128,7 @@ export abstract class PersonaAuthManagerBase {
   protected readonly strategyDeps: PersonaAuthStrategyDeps
   private readonly refresherHost: PersonaRunRefresherHost
 
-  constructor(
-    options: PersonaAuthManagerOptions,
-    clerkRefreshSec: number,
-    mfaAbortMessage: (email: string) => string,
-  ) {
+  constructor(options: PersonaAuthManagerOptions, mfaAbortMessage: (email: string) => string) {
     this.fetchImplInjected = Boolean(options.fetchImpl)
     this.resolveHostInjected = Boolean(options.resolveHost)
     this.fetchImpl = options.fetchImpl
@@ -155,14 +151,12 @@ export abstract class PersonaAuthManagerBase {
       resolveHost: this.resolveHost,
       launchBrowser: this.launchBrowser,
       launchBrowserSession: this.launchBrowserSession,
-      clerkRefreshSec,
       mfaAbortMessage,
       assertCredentialTarget: (...args) => this.assertCredentialTarget(...args),
       credentialFetch: (...args) => this.credentialFetch(...args),
       finishSession: (...args) => this.finishSession(...args),
       browserHostSafety: (...args) => this.browserHostSafety(...args),
       createFormLoopbackProxy: params => this.createFormLoopbackProxy(params),
-      inspectTargetOrigin: (...args) => this.inspectTargetOrigin(...args),
       resolveBrowserRefresherHostInputs: (...args) =>
         this.resolveBrowserRefresherHostInputs(...args),
     })
@@ -697,10 +691,6 @@ export abstract class PersonaAuthManagerBase {
     runId?: string,
     options?: { persist?: boolean },
   ): Promise<AuthenticateResult>
-
-  protected abstract inspectTargetOrigin(
-    ...args: Parameters<PersonaAuthStrategyDeps['inspectTargetOrigin']>
-  ): ReturnType<PersonaAuthStrategyDeps['inspectTargetOrigin']>
 
   protected abstract resolveBrowserRefresherHostInputs(
     ...args: Parameters<PersonaAuthStrategyDeps['resolveBrowserRefresherHostInputs']>

@@ -1,12 +1,13 @@
 /**
  * Multi-layer `/surface/` projection (C39-W0-C) through the runtime surface binding:
- *   Layer 1 route-guard IR + route-bound sink hypotheses, Layer 2 framework-independent source-module frontier
- *   (white-box, accelerated), and Layer 3 the always-on live black-box harvest dialed through the broker port as the
- *   anonymous persona (white-box AND `repoDir: null`).
+ *   Layer 1 route-guard IR + route-bound sink hypotheses and Layer 2 framework-independent source-module frontier
+ *   (white-box, accelerated), plus the single anonymous landing exchange dialed through the broker port on every
+ *   projection (white-box AND `repoDir: null`).
  *
- *   1. a supported-framework repo emits route IR + sink hypotheses + source modules + black-box artifacts;
- *   2. a custom-router repo with zero IR routes still yields a non-empty source-module frontier + live frontier;
- *   3. a black-box scan (`repoDir: null`) projects only the live harvest, scope-jailed to the target origin.
+ *   1. a supported-framework repo emits route IR + sink hypotheses + source modules;
+ *   2. a custom-router repo with zero IR routes still yields a non-empty source-module frontier;
+ *   3. a black-box scan (`repoDir: null`) projects only the base documents after one anonymous landing exchange;
+ *   4. a landing transport error is counted and projection continues.
  *
  * Hermetic (in-memory broker port, temp repos), < 5s.
  */
@@ -43,15 +44,11 @@ function writeRepo(files: Readonly<Record<string, string>>): string {
   return root
 }
 
-const OPENAPI = JSON.stringify({
-  openapi: '3.0.0',
-  paths: { '/api/items/{id}': { get: { operationId: 'getItem' } } },
-})
-const PAGE = `<html><script src="/static/app.js"></script><script src="https://cdn.other.test/x.js"></script></html>`
-const BUNDLE = `const routes = [{ path: '/dashboard' }]; fetch('/api/items/1'); router.get('/api/reports', h)`
+const TARGET_URL = `${ORIGIN}/app`
+const PAGE = `<html><script src="/static/app.js"></script></html>`
 
 /** In-memory target behind the broker port; records every (persona, method, path) the binding sends. */
-function fakeTarget(): {
+function fakeTarget(down: boolean): {
   sent: { persona: string; method: string; url: string }[]
   send: (persona: string, req: RuntimeHttpRequest) => Promise<RuntimeHttpResponse>
 } {
@@ -60,27 +57,20 @@ function fakeTarget(): {
     const url = new URL(req.url)
     if (url.origin !== ORIGIN) throw new Error('broker refused off-scope origin')
     sent.push({ persona, method: req.method, url: req.url })
-    const ok = (body: string, type: string): RuntimeHttpResponse => ({
-      status: 200,
-      headers: { 'content-type': type },
-      body,
-    })
-    if (req.method === 'GET' && url.pathname === '/') return ok(PAGE, 'text/html')
-    if (req.method === 'GET' && url.pathname === '/static/app.js')
-      return ok(BUNDLE, 'application/javascript')
-    if (req.method === 'GET' && url.pathname === '/openapi.json')
-      return ok(OPENAPI, 'application/json')
+    if (down) throw new Error('transport down')
+    if (req.method === 'GET' && url.pathname === '/app')
+      return { status: 200, headers: { 'content-type': 'text/html' }, body: PAGE }
     return { status: 404, headers: {}, body: '' }
   }
   return { sent, send }
 }
 
-function bind(repoDir: string | null) {
-  const target = fakeTarget()
+function bind(repoDir: string | null, down = false) {
+  const target = fakeTarget(down)
   const counters: Record<string, number> = {}
   const binding = createRuntimeSurfaceBinding({
     origin: ORIGIN,
-    targetUrl: `${ORIGIN}/app`,
+    targetUrl: TARGET_URL,
     repoDir,
     personas: [{ name: 'beta', tenant: 't1', role: 'viewer', cookies: { sid: PERSONA_COOKIE } }],
     sendNoRedirect: target.send,
@@ -96,41 +86,30 @@ function bind(repoDir: string | null) {
 const readDoc = (dir: string, name: string): Record<string, unknown> =>
   JSON.parse(readFileSync(join(dir, name), 'utf8')) as Record<string, unknown>
 
-/** Layer 3 invariants shared by every scan shape. */
-function assertLiveHarvest(
+/** Landing-exchange invariants shared by every scan shape. */
+function assertLandingOnly(
   dir: string,
   res: Awaited<ReturnType<ReturnType<typeof bind>['binding']['project']>>,
   counters: Readonly<Record<string, number>>,
   sent: readonly { persona: string; method: string; url: string }[],
 ): void {
-  assert.ok(res.liveHarvest.artifacts.includes('openapi.json'))
-  assert.ok(res.liveHarvest.artifacts.includes('js-routes.json'))
-  assert.ok(res.liveHarvest.artifacts.some(a => a.startsWith('js-bundles/')))
-  assert.equal(res.liveHarvest.openapiOperations, 1)
-  assert.ok(res.liveHarvest.jsRoutes > 0)
-  assert.equal(counters['surface.blackbox.artifacts_written'], res.liveHarvest.artifacts.length)
-  assert.equal(counters['surface.blackbox.harvest_exchanges'], sent.length)
-  // No Next.js wire signal on this origin => the authenticated App Router lane never dials.
-  assert.equal(counters['surface.next_actions.harvest_exchanges'] ?? 0, 0)
-  assert.ok((counters['blackbox.harvest.bundles_out_of_scope'] ?? 0) >= 1, 'off-scope CDN refused')
-  const jsRoutes = readDoc(dir, 'js-routes.json') as { routes: string[]; callPaths: string[] }
-  assert.ok(jsRoutes.routes.includes('/api/reports'))
-  assert.ok(jsRoutes.callPaths.includes('/api/items/1'))
-  assert.ok(sent.length > 0)
-  assert.ok(
-    sent.every(s => s.persona === 'anonymous'),
-    'harvest never rides a credentialed persona',
+  assert.deepEqual(
+    sent,
+    [{ persona: 'anonymous', method: 'GET', url: TARGET_URL }],
+    'one anonymous landing GET',
   )
-  assert.ok(sent.every(s => new URL(s.url).origin === ORIGIN))
-  const bytes = res.filesWritten
-    .concat(res.liveHarvest.artifacts)
-    .map(n => readFileSync(join(dir, n), 'utf8'))
-    .join('\n')
+  assert.equal(counters['surface.landing_exchanges'], 1)
+  assert.equal(counters['surface.landing.transport_error'], undefined)
+  // No Next.js wire signal on this origin => the authenticated App Router lane never dials.
+  assert.equal(counters['surface.next_actions.lane_started'], undefined)
+  for (const gone of ['openapi.json', 'js-routes.json', 'graphql-schema.json'])
+    assert.ok(!res.filesWritten.includes(gone), gone)
+  const bytes = res.filesWritten.map(n => readFileSync(join(dir, n), 'utf8')).join('\n')
   assert.ok(!bytes.includes(PERSONA_COOKIE), 'persona credentials never reach /surface/')
 }
 
-describe('projectCodingSurface multi-layer discovery (route IR, source modules, live harvest)', () => {
-  it('supported-framework repo emits route IR + sink hypotheses + source modules + black-box artifacts', async () => {
+describe('projectCodingSurface multi-layer discovery (route IR, source modules, landing exchange)', () => {
+  it('supported-framework repo emits route IR + sink hypotheses + source modules', async () => {
     const repo = writeRepo({
       'src/server/files.ts': [
         "import express from 'express'",
@@ -148,7 +127,7 @@ describe('projectCodingSurface multi-layer discovery (route IR, source modules, 
     })
     const outDir = join(tmp('kovo-c39-ir-out-'), 'surface')
     const { binding, counters, sent } = bind(repo)
-    const res = await binding.project({ outDir, mode: 'accelerated', replay: false })
+    const res = await binding.project({ outDir, mode: 'accelerated' })
 
     assert.ok(res.routeIr, 'accelerated white-box runs Layer 1')
     assert.ok(res.routeIr.records >= 1)
@@ -185,10 +164,10 @@ describe('projectCodingSurface multi-layer discovery (route IR, source modules, 
     assert.equal(counters['surface.sink_hypotheses'], res.routeIr.sinkHypotheses)
     assert.equal(counters['surface.source_modules'], res.sourceModules.modules)
     assert.equal(counters['surface.source_modules.ext.ts'], 1)
-    assertLiveHarvest(outDir, res, counters, sent)
+    assertLandingOnly(outDir, res, counters, sent)
   })
 
-  it('custom-router repo with zero IR routes still yields source modules + the live black-box frontier', async () => {
+  it('custom-router repo with zero IR routes still yields source modules', async () => {
     const repo = writeRepo({
       'Cargo.toml': '[package]\nname = "svc"\nversion = "0.1.0"\n',
       'src/main.rs': [
@@ -205,7 +184,7 @@ describe('projectCodingSurface multi-layer discovery (route IR, source modules, 
     })
     const outDir = join(tmp('kovo-c39-rs-out-'), 'surface')
     const { binding, counters, sent } = bind(repo)
-    const res = await binding.project({ outDir, mode: 'accelerated', replay: false })
+    const res = await binding.project({ outDir, mode: 'accelerated' })
 
     assert.equal(
       res.routeIr?.records,
@@ -223,13 +202,13 @@ describe('projectCodingSurface multi-layer discovery (route IR, source modules, 
     assert.equal(counters['surface.source_modules.ext.rs'], 2)
     const mods = readDoc(outDir, 'source-modules.json') as { modules: { rel: string }[] }
     assert.deepEqual(mods.modules.map(m => m.rel).sort(), ['src/jobs.rs', 'src/main.rs'])
-    assertLiveHarvest(outDir, res, counters, sent)
+    assertLandingOnly(outDir, res, counters, sent)
   })
 
-  it('black-box scan (repoDir: null) projects the live harvest only, scope-jailed and secret-free', async () => {
+  it('black-box scan (repoDir: null) projects the base documents after one anonymous landing exchange', async () => {
     const outDir = join(tmp('kovo-c39-bb-out-'), 'surface')
     const { binding, counters, sent } = bind(null)
-    const res = await binding.project({ outDir, mode: 'minimal', replay: true })
+    const res = await binding.project({ outDir, mode: 'minimal' })
 
     assert.equal(res.blackbox, true)
     assert.equal(res.routeIr, null)
@@ -242,14 +221,20 @@ describe('projectCodingSurface multi-layer discovery (route IR, source modules, 
       'target.json',
       'wire-templates.json',
     ])
-    const openapi = readDoc(outDir, 'openapi.json') as {
-      operations: { method: string; path: string }[]
-    }
-    assert.deepEqual(
-      openapi.operations.map(o => `${o.method} ${o.path}`),
-      ['GET /api/items/{id}'],
-    )
-    assert.ok(binding.read(), 'read-back still parses next to the harvested artifacts')
-    assertLiveHarvest(outDir, res, counters, sent)
+    assert.ok(binding.read(), 'read-back parses the projection')
+    assertLandingOnly(outDir, res, counters, sent)
+  })
+
+  it('a landing transport error is counted and projection continues', async () => {
+    const outDir = join(tmp('kovo-c39-down-out-'), 'surface')
+    const { binding, counters, sent } = bind(null, true)
+    const res = await binding.project({ outDir, mode: 'minimal' })
+
+    assert.equal(sent.length, 1, 'the landing GET is attempted once, never retried')
+    assert.equal(counters['surface.landing.transport_error'], 1)
+    assert.equal(counters['surface.landing_exchanges'], undefined)
+    assert.equal(counters['surface.projected'], 1)
+    assert.ok(res.filesWritten.includes('wire-templates.json'))
+    assert.ok(binding.read(), 'projection still read back after a transient landing failure')
   })
 })

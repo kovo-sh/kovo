@@ -577,7 +577,8 @@ function setupStrictFormatAdvice(mode: TenancyHintMode): string {
 /**
  * Write / delete settlement bound no `mutationCanary` although a minted one reached the wire: name each exchange
  * that carried it and why it is not the selected authenticated cross-tenant probe (another tag / persona, or the
- * probe itself is same-tenant / unattributed). Facts only; the kernel's rejection stands.
+ * probe itself is same-tenant / unattributed). With no minted mutationCanary on the wire, a probe body linking another
+ * tenant's object id gets the `secondary_fk_write` mode note instead. Facts only; the kernel's rejection stands.
  */
 export function strayMutationCanaryNote(
   canaries: readonly ProveCanaryMint[],
@@ -587,7 +588,7 @@ export function strayMutationCanaryNote(
 ): string {
   const mutations = canaries.filter(c => c.kind === 'mutationCanary')
   const carriers = exchanges.filter(e => mutations.some(c => e.usedHandles.includes(c.handle)))
-  if (carriers.length === 0) return ''
+  if (carriers.length === 0) return secondaryFkModeNote(exchanges, probe)
   const probeStep = `${stepOf(exchanges, probe)} ${probe.actorPersona} (tenant ${probe.actorTenant ?? 'none'})`
   const why = (e: RecordedProveExchange): string => {
     if (e !== probe) return `not the settlement probe ${probeStep}`
@@ -601,4 +602,35 @@ export function strayMutationCanaryNote(
     `\nmutation_canary_exchange_mismatch: the minted mutationCanary was sent on ${lines.join('; ')} — only the ` +
     "authenticated cross-tenant role: 'probe' write claims it; send it there (the owner afterRead then shows it)"
   )
+}
+
+/**
+ * Write settlement bound no `mutationCanary`, yet the authenticated cross-tenant probe's JSON body carries an object
+ * id that another named tenant's earlier authenticated 2xx response returned, and the probe path / query never
+ * targets it: the write links another tenant's object by reference (foreign key) rather than mutating it, which the
+ * `secondary_fk_write` mode settles. One factual hint line; the kernel's rejection stands.
+ */
+function secondaryFkModeNote(
+  exchanges: readonly RecordedProveExchange[],
+  probe: RecordedProveExchange,
+): string {
+  if (!isTenantAttributedActor(probe)) return ''
+  const bodyLeaves = new Set(requestStringLeaves(probe))
+  const targeted = new Set([...pathSegmentsOf(probe.path), ...Object.values(probe.query)])
+  for (const owner of exchanges) {
+    if (owner.seq >= probe.seq || !isTenantAttributedActor(owner) || !isHttp2xx(owner.status))
+      continue
+    if (norm(owner.actorTenant) === norm(probe.actorTenant)) continue
+    const linked = extractBaselineObjectIds(owner.responseJson).some(
+      id => bodyLeaves.has(id) && !targeted.has(id),
+    )
+    if (!linked) continue
+    return (
+      `\nsecondary_fk_write_candidate: the probe ${stepOf(exchanges, probe)} body carries an object id that tenant ` +
+      `${owner.actorTenant}'s ${stepOf(exchanges, owner)} response returned, without a mutationCanary — if this write ` +
+      "links another tenant's object by reference, settle with --mode secondary_fk_write: kovo.adopt(res, " +
+      "'/json/pointer') the id from that response and kovo.bind({ fkLeafPath }) the probe body leaf carrying it"
+    )
+  }
+  return ''
 }

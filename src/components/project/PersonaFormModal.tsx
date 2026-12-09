@@ -4,6 +4,7 @@ import {
   registerBrowserSessionPersona,
   updateBrowserSessionPersonaAction,
 } from '../../actions-auth-capture.ts'
+import { canonicalPersonaLoginAdapter } from '../../domain.ts'
 import type { PersonaAuthKind, PersonaLoginAdapter, PersonaPrivilege, PublicPersona } from '../../domain.ts'
 import { cn } from '../../lib/cn.ts'
 import { parseCurlOrHeaderInput } from '../../shared/curl-parse.ts'
@@ -26,7 +27,6 @@ import { LOGIN_URL_PLACEHOLDERS, safeHost } from './types.ts'
 
 export type UniversalAuthMode = 'browser_session' | 'header_cookie' | 'automated_login'
 export type StaticCredentialKind = 'cookie' | 'bearer' | 'header'
-export type PersonaSignInMethod = PersonaAuthKind | 'clerk_client' | 'browser_session'
 
 interface CaptureSummary {
   targetOrigin: string
@@ -152,7 +152,7 @@ const AUTH_METHOD_OPTIONS: readonly { mode: UniversalAuthMode; label: string; de
   {
     mode: 'browser_session',
     label: 'Browser Session',
-    desc: 'Works with SSO, Passkeys, MFA, CAPTCHA, Clerk, Auth0, Supabase & auto-refreshes.',
+    desc: 'Works with SSO, passkeys, MFA, CAPTCHA and any identity provider; auto-refreshes.',
     badge: 'Recommended',
   },
   {
@@ -249,29 +249,33 @@ function getKeyModifiers(event: { altKey?: boolean; ctrlKey?: boolean; metaKey?:
   return mask
 }
 
+/** A captured browser-session persona stores no login email; a `browser_session` email+password login does. */
+function isCapturedBrowserSessionPersona(persona: PublicPersona): boolean {
+  return (persona.loginConfig?.adapter as string | undefined) === 'browser_session' && !persona.loginConfig?.email
+}
+
 function resolveInitialMode(editingPersona: PublicPersona | null): {
   mode: UniversalAuthMode
   staticKind: StaticCredentialKind
   adapter: PersonaLoginAdapter
 } {
   if (!editingPersona) {
-    return { mode: 'browser_session', staticKind: 'cookie', adapter: 'auto' }
+    return { mode: 'browser_session', staticKind: 'cookie', adapter: 'browser_session' }
   }
   if (editingPersona.authKind === 'login') {
-    const adapterStr = (editingPersona.loginConfig?.adapter as string | undefined) ?? 'auto'
-    if (adapterStr === 'browser_session') {
-      return { mode: 'browser_session', staticKind: 'cookie', adapter: 'auto' }
+    if (isCapturedBrowserSessionPersona(editingPersona)) {
+      return { mode: 'browser_session', staticKind: 'cookie', adapter: 'browser_session' }
     }
     return {
       mode: 'automated_login',
       staticKind: 'cookie',
-      adapter: (editingPersona.loginConfig?.adapter ?? 'auto') as PersonaLoginAdapter,
+      adapter: canonicalPersonaLoginAdapter(editingPersona.loginConfig?.adapter) ?? 'browser_session',
     }
   }
   return {
     mode: 'header_cookie',
     staticKind: editingPersona.authKind,
-    adapter: 'auto',
+    adapter: 'browser_session',
   }
 }
 
@@ -291,7 +295,7 @@ export function PersonaFormModal({
   )
   const [authMode, setAuthMode] = useState<UniversalAuthMode>('browser_session')
   const [staticKind, setStaticKind] = useState<StaticCredentialKind>('cookie')
-  const [loginAdapter, setLoginAdapter] = useState<PersonaLoginAdapter>('auto')
+  const [loginAdapter, setLoginAdapter] = useState<PersonaLoginAdapter>('browser_session')
   const [loginEmail, setLoginEmail] = useState('')
   const [loginUrl, setLoginUrl] = useState('')
   const [verifyOrigin, setVerifyOrigin] = useState('')
@@ -357,21 +361,20 @@ export function PersonaFormModal({
   }, [personaAction.error])
 
   const isBrowserSessionMode = authMode === 'browser_session'
-  const isClerkClient = authMode === 'automated_login' && loginAdapter === 'clerk_client'
+  const isImported = authMode === 'automated_login' && loginAdapter === 'imported'
   const effectiveAuthKind: PersonaAuthKind = authMode === 'header_cookie' ? staticKind : 'login'
 
-  const editingAdapterStr = editingPersona?.authKind === 'login'
-    ? ((editingPersona.loginConfig?.adapter as string | undefined) ?? 'auto')
-    : null
-  const editingIsBrowserSession = editingAdapterStr === 'browser_session'
-  const editingIsClerkClient = editingAdapterStr === 'clerk_client'
+  const editingIsLogin = editingPersona?.authKind === 'login'
+  const editingIsBrowserSession = Boolean(editingPersona && editingIsLogin && isCapturedBrowserSessionPersona(editingPersona))
+  const editingIsImported = editingIsLogin && canonicalPersonaLoginAdapter(editingPersona?.loginConfig?.adapter) === 'imported'
 
   const keepingSameAuthKind = Boolean(
     editingPersona &&
     (
       (isBrowserSessionMode && editingIsBrowserSession) ||
       (authMode === 'header_cookie' && editingPersona.authKind === staticKind) ||
-      (authMode === 'automated_login' && editingPersona.authKind === 'login' && !editingIsBrowserSession && editingIsClerkClient === isClerkClient)
+      (authMode === 'automated_login' && editingPersona.authKind === 'login' && !editingIsBrowserSession &&
+        editingIsImported === isImported)
     ),
   )
   const secretRequired = !keepingSameAuthKind
@@ -656,7 +659,7 @@ export function PersonaFormModal({
     setHeaderName('')
     setAuthMode('browser_session')
     setStaticKind('cookie')
-    setLoginAdapter('auto')
+    setLoginAdapter('browser_session')
     setLoginEmail('')
     setLoginUrl('')
     setVerifyOrigin('')
@@ -1192,7 +1195,7 @@ export function PersonaFormModal({
 
     // Mode 2 (Header / Cookie / cURL) & Mode 3 (Automated Login CI / Staging)
     if (secretRequired && !secret.trim()) {
-      setSecretError(effectiveAuthKind === 'login' && !isClerkClient ? 'Enter the account password.' : 'Enter the credential secret.')
+      setSecretError(effectiveAuthKind === 'login' && !isImported ? 'Enter the account password.' : 'Enter the credential secret.')
       requestAnimationFrame(() => {
         const el = document.querySelector<HTMLInputElement>('[data-slot="persona-form"] [name="secret"]')
         el?.scrollIntoView({ block: 'nearest' })
@@ -1215,8 +1218,8 @@ export function PersonaFormModal({
         ...(effectiveAuthKind === 'header' && headerNameRaw ? { headerName: headerNameRaw } : {}),
         ...(effectiveAuthKind === 'login' ? {
           loginConfig: {
-            adapter: isClerkClient ? 'clerk_client' : loginAdapter,
-            ...(!isClerkClient ? { email: loginEmail.trim() } : {}),
+            adapter: loginAdapter,
+            ...(!isImported ? { email: loginEmail.trim() } : {}),
             ...(loginUrlRaw ? { loginUrl: loginUrlRaw } : {}),
           },
         } : {}),
@@ -1240,8 +1243,8 @@ export function PersonaFormModal({
       ...(effectiveAuthKind === 'header' && headerNameRaw ? { headerName: headerNameRaw } : {}),
       ...(effectiveAuthKind === 'login' ? {
         loginConfig: {
-          adapter: isClerkClient ? 'clerk_client' : loginAdapter,
-          ...(!isClerkClient ? { email: loginEmail.trim() } : {}),
+          adapter: loginAdapter,
+          ...(!isImported ? { email: loginEmail.trim() } : {}),
           ...(loginUrlRaw ? { loginUrl: loginUrlRaw } : {}),
         },
       } : {}),
@@ -2015,10 +2018,10 @@ export function PersonaFormModal({
 
               {/* Mode 3: Automated Login (CI / Staging) */}
               {authMode === 'automated_login' && (
-                isClerkClient ? (
+                isImported ? (
                   <div className="grid gap-3">
                     <label className="grid gap-1.5 text-[12px] font-medium text-fg-muted">
-                      Clerk __client cookie (legacy)
+                      Imported cookie or token
                       <Input
                         className="w-full font-mono text-[12px]"
                         name="secret"
@@ -2035,28 +2038,15 @@ export function PersonaFormModal({
                         placeholder={
                           keepingSameAuthKind
                             ? 'Leave blank to keep existing secret'
-                            : 'Paste __client cookie value from DevTools (clerk.yourdomain.com)'
+                            : 'Cookie header (name=value; …), Bearer <token>, or a JWT'
                         }
                       />
                       {secretError && (
                         <p id="persona-secret-err" className="form-error m-0 text-[11.5px] font-normal">{secretError}</p>
                       )}
                       <small className="text-[11.5px] font-normal text-fg-subtle">
-                        Legacy adapter — prefer <strong>Browser Session</strong> for universal auto-refresh across all identity providers.
+                        JWT credentials refresh on their own <code>exp</code>; re-import when the credential expires.
                       </small>
-                    </label>
-                    <label className="grid gap-1.5 text-[12px] font-medium text-fg-muted">
-                      Clerk Frontend API URL (optional)
-                      <Input
-                        className="w-full"
-                        name="loginUrl"
-                        type="url"
-                        maxLength={500}
-                        autoComplete="off"
-                        value={loginUrl}
-                        onChange={e => setLoginUrl(e.target.value)}
-                        placeholder={LOGIN_URL_PLACEHOLDERS.clerk_client}
-                      />
                     </label>
                   </div>
                 ) : (
@@ -2145,7 +2135,7 @@ export function PersonaFormModal({
                           rows={2}
                           value={idpOriginsText}
                           onChange={e => setIdpOriginsText(e.target.value)}
-                          placeholder="https://clerk.example.com"
+                          placeholder="https://idp.example.com"
                         />
                         <small className="text-[11.5px] font-normal text-fg-subtle">
                           Auto-captured from your interactive sign-in; permitted during unattended background token refresh.
@@ -2164,12 +2154,9 @@ export function PersonaFormModal({
                           value={loginAdapter}
                           onChange={e => setLoginAdapter(e.target.value as PersonaLoginAdapter)}
                         >
-                          <option value="auto">Auto-detect</option>
-                          <option value="form">Login Form (Browser)</option>
-                          <option value="json">JSON API / Better Auth</option>
-                          <option value="clerk">Clerk (legacy)</option>
-                          <option value="clerk_client">Clerk __client cookie (auto-refresh)</option>
-                          <option value="supabase">Supabase Auth (legacy)</option>
+                          <option value="browser_session">Browser login</option>
+                          <option value="json">JSON API (headless)</option>
+                          <option value="imported">Imported cookie / token</option>
                         </NativeSelect>
                       </label>
                       <label className="grid gap-1.5 text-[12px] font-medium text-fg-muted">

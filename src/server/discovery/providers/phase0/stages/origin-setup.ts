@@ -1,6 +1,5 @@
 import { resolveTargetLoadPolicy } from '../../../../target-load-policy.ts'
 import { createPhase0Semaphore } from '../../phase0-concurrency.ts'
-import type { SiblingVerbOriginSnapshot } from '../../phase0-sibling-verbs.ts'
 import type { Phase0OriginCtx, Phase0RunCtx } from '../context.ts'
 import {
   CSRF_PARAM_RE,
@@ -55,8 +54,6 @@ export function phase0PrepareOriginPool(run: Phase0RunCtx): void {
   run.browserSemaphore = browserSemaphore
   run.hostsDone = 0
   run.hostsStarted = 0
-  const siblingVerbOrigins = new Map<string, SiblingVerbOriginSnapshot>()
-  run.siblingVerbOrigins = siblingVerbOrigins
 }
 
 export function phase0OriginOpen(run: Phase0RunCtx, oc: Phase0OriginCtx): boolean | void {

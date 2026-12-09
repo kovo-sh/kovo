@@ -18,6 +18,7 @@ import {
   PROVE_SANDBOX_CONTEXT_OPTIONS,
   ProveSandboxApiMisuseError,
 } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
+import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const PERSONAS = [{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true }] as const
 const ESCAPE_FLAG = '__kovoRealmEscape'
@@ -33,6 +34,7 @@ interface SentRequest {
 
 function hostWith(sent: SentRequest[], runId = 'realm') {
   return createCodingProveHost({
+    ...proveHostTestPorts(),
     runId,
     targetOrigin: 'http://127.0.0.1:9',
     personas: [...PERSONAS],
@@ -254,6 +256,7 @@ describe('fetch-shaped kovo.http', () => {
   it('scrubs host-minted plaintexts from response headers exactly like the body', async () => {
     let reflected = ''
     const host = createCodingProveHost({
+      ...proveHostTestPorts(),
       runId: 'realm-headers',
       targetOrigin: 'http://127.0.0.1:9',
       personas: [...PERSONAS],
@@ -464,6 +467,7 @@ describe('mint substitution and strict-field formats', () => {
 
   it('a 4xx-rejected owner setup never binds the victimCanary: settlement reports setup_rejected_non2xx', async () => {
     const host = createCodingProveHost({
+      ...proveHostTestPorts(),
       runId: 'realm-setup-4xx',
       targetOrigin: 'http://127.0.0.1:9',
       personas: [...PERSONAS, { id: 'bob', tenant: 't-b', role: 'member', authenticated: true }],

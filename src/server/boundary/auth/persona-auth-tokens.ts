@@ -1,14 +1,10 @@
 /**
  * Persona-auth credential primitives shared by every login strategy: JWT / TOTP / bearer-token decoding,
- * credential-response hygiene (CAPTCHA/MFA abort guard, unexpected-redirect refusal, secret-safe error text),
- * and the Clerk session-token minter.
+ * and credential-response hygiene (CAPTCHA/MFA abort guard, unexpected-redirect refusal, secret-safe error text).
  */
 
-import type { MintedPersonaSession, ResolvedPersona } from '../custody/vault.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
-import type { PersonaAuthStrategyDeps } from './persona-auth-types.ts'
 import { createHmac } from 'node:crypto'
-import { extractSetCookies, setCookieValue } from './persona-auth-cookies.ts'
 import { redact } from '../../redact.ts'
 
 export const CAPTCHA_PATTERN =
@@ -36,23 +32,6 @@ export function decodeJwtPayload(
       ...(typeof parsed.sub === 'string' ? { sub: parsed.sub } : {}),
       ...(typeof parsed.sid === 'string' ? { sid: parsed.sid } : {}),
     }
-  } catch {
-    return null
-  }
-}
-
-export function decodeClerkPublishableKey(key: string): string | null {
-  const encoded = /^pk_(?:live|test)_([A-Za-z0-9+/=_-]+)$/.exec(key.trim())?.[1]
-  if (encoded === undefined) return null
-  try {
-    const raw = encoded.replace(/-/g, '+').replace(/_/g, '/')
-    const pad = raw.length % 4 === 0 ? '' : '='.repeat(4 - (raw.length % 4))
-    const host = Buffer.from(raw + pad, 'base64')
-      .toString('utf8')
-      .replace(/\$+$/, '')
-      .trim()
-    if (!host || !/^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$/i.test(host)) return null
-    return `https://${host.toLowerCase()}`
   } catch {
     return null
   }
@@ -188,171 +167,4 @@ export function isJwtTokenCharCode(code: number): boolean {
     code === 95 || // _
     code === 46 // .
   )
-}
-
-export function createClerkTokenMinter(
-  deps: PersonaAuthStrategyDeps,
-  params: {
-    persona: ResolvedPersona
-    fapiOrigin: string
-    targetOrigin: string
-    clerkAllowlist: readonly string[]
-    sessionId: string
-    initialClientCookie: string
-    authHeaderToken?: string
-    email: string
-    extraSecrets?: readonly string[]
-    tenantId?: string | null | undefined
-    persist?: boolean
-  },
-): {
-  mintFreshToken: (
-    signal?: AbortSignal,
-  ) => Promise<{ jwt: string; expiresAt: number; session: MintedPersonaSession }>
-  getClientCookie: () => string
-} {
-  let clientCookie = params.initialClientCookie
-  let jwt = ''
-  let inFlight: Promise<{ jwt: string; expiresAt: number; session: MintedPersonaSession }> | null =
-    null
-  const extraSecrets = (params.extraSecrets ?? []).filter(Boolean)
-
-  const mintFreshToken = (
-    refreshSignal?: AbortSignal,
-  ): Promise<{ jwt: string; expiresAt: number; session: MintedPersonaSession }> => {
-    deps.killSwitch.assertAllowed(params.tenantId ?? null)
-    if (refreshSignal?.aborted) {
-      return Promise.reject(
-        refreshSignal.reason instanceof Error
-          ? refreshSignal.reason
-          : new PersonaAuthError('AUTH_FAILED', 'Clerk token refresh aborted.'),
-      )
-    }
-    if (inFlight) return inFlight
-    const task = (async (): Promise<{
-      jwt: string
-      expiresAt: number
-      session: MintedPersonaSession
-    }> => {
-      try {
-        if (!params.sessionId) {
-          throw new PersonaAuthError(
-            'AUTH_FAILED',
-            'Clerk sign-in did not return a session ID for token refresh.',
-          )
-        }
-        const tokenHeaders: Record<string, string> = {
-          Accept: 'application/json',
-          Origin: params.targetOrigin,
-        }
-        if (clientCookie) tokenHeaders.Cookie = `__client=${clientCookie}`
-        else if (params.authHeaderToken) tokenHeaders.Authorization = params.authHeaderToken
-
-        const tokenUrl = `${params.fapiOrigin}/v1/client/sessions/${encodeURIComponent(params.sessionId)}/tokens`
-        const tokenTarget = await deps.assertCredentialTarget(
-          tokenUrl,
-          params.clerkAllowlist,
-          'Clerk token URL',
-        )
-        const tokRes = await deps.credentialFetch(
-          tokenUrl,
-          { method: 'POST', headers: tokenHeaders },
-          tokenTarget,
-          refreshSignal,
-          deps.timeoutMs,
-          params.tenantId,
-        )
-        const tokText = await tokRes.text()
-        rejectUnexpectedRedirect(tokRes, 'Clerk token refresh')
-        let tokJson: Record<string, unknown> = {}
-        let tokParsed = false
-        try {
-          tokJson = tokText ? (JSON.parse(tokText) as Record<string, unknown>) : {}
-          tokParsed = true
-        } catch {
-          // Non-JSON response checked below
-        }
-        if (!tokParsed) {
-          checkResponseForCaptchaOrMfa(
-            tokText,
-            params.fapiOrigin,
-            params.email,
-            deps.mfaAbortMessage,
-          )
-        }
-        const tokErrors = Array.isArray(tokJson.errors)
-          ? (tokJson.errors as Array<Record<string, unknown>>)
-          : []
-        for (const errObj of tokErrors) {
-          const joined = `${String(errObj.code ?? '')} ${String(errObj.message ?? '')} ${String(errObj.long_message ?? '')}`
-          checkResponseForCaptchaOrMfa(
-            joined,
-            params.fapiOrigin,
-            params.email,
-            deps.mfaAbortMessage,
-          )
-        }
-        if (!tokRes.ok) {
-          throw new PersonaAuthError(
-            'AUTH_FAILED',
-            `Clerk token refresh failed (${tokRes.status}): ${sanitizeErrorText(tokText, [...extraSecrets, clientCookie, jwt])}`,
-          )
-        }
-        if (!tokParsed) {
-          throw new PersonaAuthError(
-            'AUTH_FAILED',
-            'Clerk token refresh returned non-JSON response.',
-          )
-        }
-        const rotatedClient = setCookieValue(
-          extractSetCookies(tokRes.headers, tokenTarget.url),
-          '__client',
-        )
-        const previousClientCookie = clientCookie
-        if (rotatedClient) clientCookie = rotatedClient
-
-        const freshJwt = typeof tokJson.jwt === 'string' ? tokJson.jwt : ''
-        if (!freshJwt) {
-          throw new PersonaAuthError(
-            'AUTH_FAILED',
-            'Clerk token refresh response did not contain a JWT.',
-          )
-        }
-        const claims = decodeJwtPayload(freshJwt)
-        const iat = claims?.iat ?? Math.floor(Date.now() / 1000)
-        const expiresAt = claims?.exp ? claims.exp * 1000 : Date.now() + 55_000
-        const cookieHeader = `__session=${freshJwt}; __client_uat=${iat}`
-        const scrubTokens = [
-          freshJwt,
-          previousClientCookie,
-          clientCookie,
-          rotatedClient ?? '',
-          params.authHeaderToken ?? '',
-          ...extraSecrets,
-        ].filter(Boolean)
-        const session = deps.finishSession(
-          params.persona.sessionPath,
-          {
-            headerType: 'cookie',
-            value: cookieHeader,
-            expiresAt,
-            adapterUsed: 'clerk',
-            scrubTokens,
-          },
-          params.persist !== false,
-        )
-        jwt = freshJwt
-        return { jwt: freshJwt, expiresAt, session }
-      } finally {
-        inFlight = null
-      }
-    })()
-    inFlight = task
-    return task
-  }
-
-  return {
-    mintFreshToken,
-    getClientCookie: () => clientCookie,
-  }
 }

@@ -27,9 +27,9 @@
  * LLM liveness is read from the runtime counters `llm.calls` / `llm.tool_arg_parse_errors` the engine records.
  *
  * Surface projection (`rt.projectSurface`): `--surface-dir` (any mode) or a live run writes the secret-free
- * `/surface/` directory through the runtime host. `--surface-mode accelerated` with `--repo-dir` mines repo integration
- * tests and, on live runs, safely replays them through the runtime broker across the `--personas-json` personas;
- * without `--repo-dir` the projection is black-box. The engine reads the projection back through `rt.surface`. Live
+ * `/surface/` directory through the runtime host. `--surface-mode accelerated` with `--repo-dir` adds the repo route-IR,
+ * sink-hypothesis, and source-module layers; without `--repo-dir` the projection is black-box. The engine reads the
+ * projection back through `rt.surface`. Live
  * runs pass `--data-dir` (model profile + credentials) and `--repo-dir` to `createKovoScanRuntime`. `--since-ref`
  * sets the release-diff base of `git-priority-hints.json` (default: the previous tag); `--variant-leads` projects a
  * pre-computed `ghsa-variant-leads.json` (default: `KOVO_VARIANT_LEADS_PATH`).
@@ -401,7 +401,6 @@ export function buildSmokePlan(opts: SmokeOptions): Record<string, unknown> {
       blackbox: opts.repoDir === null,
       dir: opts.surfaceDir,
       projectsOn: opts.surfaceDir !== null ? 'dry-run+live' : mode === 'live' ? 'live' : 'none',
-      replay: opts.surfaceMode === 'accelerated' && opts.repoDir !== null && mode === 'live',
     },
     checks: SMOKE_CHECK_IDS.map(id => ({
       id,
@@ -564,7 +563,7 @@ function priorityHintSpec(opts: Pick<SmokeOptions, 'sinceRef' | 'variantLeadsPat
   }
 }
 
-/** Dry-run projection (no replay, no engine): only when `--surface-dir` is set. */
+/** Dry-run projection (no engine): only when `--surface-dir` is set. */
 async function projectDryRunSurface(
   opts: SmokeOptions,
   personas: Readonly<Record<string, RuntimePersonaWire>>,
@@ -575,7 +574,6 @@ async function projectDryRunSurface(
     return await rt.projectSurface({
       outDir: opts.surfaceDir,
       mode: opts.surfaceMode,
-      replay: false,
       ...priorityHintSpec(opts),
     })
   } finally {
@@ -699,7 +697,6 @@ async function microRun(
       rt.projectSurface({
         outDir: tempSurfaceDir ?? opts.surfaceDir!,
         mode: opts.surfaceMode,
-        replay: true,
         ...priorityHintSpec(opts),
       }),
       signal,

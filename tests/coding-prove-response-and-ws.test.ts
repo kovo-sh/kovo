@@ -22,6 +22,7 @@ import {
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { BrokerWebsocketRequest } from '../src/server/boundary/transport/broker-ws.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
+import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const res = (over: Partial<Parameters<typeof buildProveResponseHelpers>[0]> = {}) =>
   buildProveResponseHelpers({
@@ -247,6 +248,7 @@ const ORIGIN = 'http://127.0.0.1:9'
 function liveHost(wsCalls: { persona: string | null; req: BrokerWebsocketRequest }[]) {
   const httpSent: string[] = []
   const host = createCodingProveHost({
+    ...proveHostTestPorts(),
     runId: 'ws-live',
     targetOrigin: ORIGIN,
     personas: [

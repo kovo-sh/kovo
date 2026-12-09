@@ -16,6 +16,7 @@ import { LlmBudgetExceededError } from '../core/ports/llm-errors.ts'
 import { runCodingSwarmOnSeam } from '../engine/coding-swarm/index.ts'
 import type { SwarmLlmPort } from '../engine/coding-swarm/worker-loop.ts'
 import { seamFailureMessage } from '../engine/coding-swarm/seam-runtime-bridge.ts'
+import { assertNever, type RunLlmBinding } from '../engine/coding-swarm/seam-contracts.ts'
 import type { V9Option7ExecutionSeam, V9Option7StorageSeam } from '../engine/index.ts'
 import { BudgetExceededError } from '../runtime/llm/provider-core-errors.ts'
 import {
@@ -31,15 +32,8 @@ export type RunCellStopReason =
   | 'aborted'
   | 'engine_error'
 
-/** How the engine's LLM port is served (always the seam's provider pool; a cassette only observes / replays it). */
-export type RunLlmBinding =
-  | { readonly kind: 'live' }
-  | {
-      readonly kind: 'cassette'
-      readonly mode: 'record' | 'playback'
-      /** Record / replay observer over the seam's port; fails closed when no port bound (never a silent no-LLM cell). */
-      readonly wrap: (llm: SwarmLlmPort | null) => SwarmLlmPort | null
-    }
+/** The cell's LLM binding is one of the canonical required seam ADTs (`seam-contracts.ts`). */
+export type { RunLlmBinding }
 
 export interface RunCellOptions extends InProcessExecutionSeamOptions {
   readonly engine: KovoEngine
@@ -103,12 +97,8 @@ function bindCellLlm(rt: CellRuntime, binding: RunLlmBinding): CellRuntime {
     case 'cassette':
       return { ...rt, llm: binding.wrap(rt.llm ?? null) }
     default:
-      return assertNeverLlm(binding)
+      return assertNever(binding, 'RunLlmBinding')
   }
-}
-
-function assertNeverLlm(binding: never): never {
-  throw new Error(`unknown run-cell LLM binding: ${JSON.stringify(binding)}`)
 }
 
 /** Run one engine cell end to end; the cell's run session is always disposed before the result returns. */

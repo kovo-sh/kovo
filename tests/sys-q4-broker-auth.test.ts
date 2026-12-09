@@ -380,7 +380,7 @@ test('Q4.2: first server-issued Set-Cookie rotation wins immediately while untou
       persona.session = {
         headerType: 'cookie',
         value: 'sid=VAULT_REAUTH_V2; pref=VAULT_PREF',
-        adapterUsed: 'form',
+        adapterUsed: 'browser_session',
         updatedAt: Date.now() + 10,
       }
       shouldExpireAfterRot = false
@@ -422,7 +422,7 @@ test('Q4.2: first server-issued Set-Cookie rotation wins immediately while untou
     session: {
       headerType: 'cookie',
       value: 'sid=VAULT_SEED_V1; pref=VAULT_PREF',
-      adapterUsed: 'form',
+      adapterUsed: 'browser_session',
       updatedAt: Date.now() - 1_000,
     },
   })
@@ -622,7 +622,7 @@ test('Q4.3: importStorageState, importHar, and buildSessionFromBrowserBundle iso
     roleLabel: 'Member',
     originAllowlist: [APP_ORIGIN, API_ORIGIN, OTHER_ORIGIN],
     authKind: 'login',
-    loginConfig: { adapter: 'form', email: 'multi@q4test.example' },
+    loginConfig: { adapter: 'browser_session', email: 'multi@q4test.example' },
     secret: 'MultiPass!123',
     canaryMarkers: [],
   })

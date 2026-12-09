@@ -38,7 +38,7 @@ const FACADE_VALUE_EXPORTS = [
   'isSessionExpired',
   'listProjectPersonas',
   'normalizeBrowserStorageBundle',
-  'normalizeClerkClientCookie',
+  'normalizeImportedSecret',
   'normalizePersonaBundle',
   'normalizePlaywrightStorageState',
   'originMatchesAttachment',

@@ -23,6 +23,11 @@ import { constants as fsConstants, cpSync, mkdirSync, rmSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { createPersona, newProject, newRun, runCommand } from '../../domain.ts'
 import { createProjectPersona } from '../boundary/custody/vault.ts'
+import {
+  assertNever,
+  resolveCodingSwarmSeamContract,
+  type CodingSwarmSeamContract,
+} from '../engine/coding-swarm/seam-contracts.ts'
 import { buildV9LiveSeam, type V9Option7ExecutionSeam } from '../engine/index.ts'
 import { splitV9PrincipalScope } from '../engine/live-bootstrap.ts'
 import type { GridPersonaPrincipal, GridPrincipal } from '../engine/proxy-grid.ts'
@@ -126,12 +131,8 @@ function mountCellRepo(
       return owner
     }
     default:
-      return assertNeverRepo(repo)
+      return assertNever(repo, 'InProcessRepoBinding')
   }
-}
-
-function assertNeverRepo(repo: never): never {
-  throw new Error(`unknown in-process repo binding: ${JSON.stringify(repo)}`)
 }
 
 /** Project (+ its repo mount) and an approved run; a failed approval removes the mount before the error propagates. */
@@ -237,6 +238,18 @@ function declaredPrincipals(
   }
 }
 
+/** `seam.browser_bound`, or the fail-closed unbound counter (every rendered visit then refuses). */
+function boundBrowserCounter(port: CodingSwarmSeamContract['browser']): string {
+  switch (port.kind) {
+    case 'available':
+      return 'seam.browser_bound'
+    case 'unavailable':
+      return 'seam.in_process.browser_unbound'
+    default:
+      return assertNever(port, 'RunBrowserPort')
+  }
+}
+
 /** Build one engine cell's real execution seam over a freshly approved in-process run. */
 export async function createInProcessExecutionSeam(
   opts: InProcessExecutionSeamOptions,
@@ -271,11 +284,6 @@ export async function createInProcessExecutionSeam(
   let session: RunSession | null = null
   try {
     session = openRunSession(graph, source.prepare(graph, run), source)
-    // Fail closed: the session must resolve exactly the declared source mode (a white-box cell never runs black-box).
-    if ((opts.repo.kind === 'whitebox') !== (session.repoDir !== null))
-      throw new Error(
-        `in-process cell ${opts.repo.kind} repo binding did not resolve (repoDir=${session.repoDir})`,
-      )
     const declared = declaredPrincipals(opts.personas, session.approvedOrigins)
     session.personaLedger.registerPrincipals(declared.principals)
     const bound = Object.create(session, {
@@ -283,10 +291,16 @@ export async function createInProcessExecutionSeam(
       scopePolicy: { value: declared.scopePolicy },
     }) as RunSession
     const seam = buildV9LiveSeam(bound)
+    // Fail closed: the seam must resolve exactly the declared source mode (a white-box cell never runs black-box).
+    const contract = resolveCodingSwarmSeamContract(seam, opts.target)
+    if ((opts.repo.kind === 'whitebox') !== (contract.repo.kind === 'mounted'))
+      throw new Error(
+        `in-process cell ${opts.repo.kind} repo binding did not resolve (repo port ${contract.repo.kind})`,
+      )
     bump('seam.in_process.cells_bound')
     bump('seam.in_process.declared_personas', opts.personas.length)
     bump(`seam.in_process.repo_${opts.repo.kind}`)
-    bump(seam.browser ? 'seam.browser_bound' : 'seam.in_process.browser_unbound')
+    bump(boundBrowserCounter(contract.browser))
     const principals = declared.principals.map(p => ({
       id: p.id,
       tenantId: p.tenantId,

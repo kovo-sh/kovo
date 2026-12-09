@@ -4,6 +4,7 @@
  * (`live-adapters.ts`, `coding-swarm/`) and its turn sources share.
  */
 import type { NamedSecret } from '../redact.ts'
+import { assertNever } from '../run-status.ts'
 import type { AutorizeAnomalyDossier } from './autorize-dossier.ts'
 import type { ContextMessage } from './context-fork.ts'
 import type { CrownJewelAsset, ExecutableLeadInput, SecurityInvariantKind } from './engine-types.ts'
@@ -91,6 +92,36 @@ export function readRawCapture(res: EngineHttpResponse): RawResponseCapture | nu
   return RAW_CAPTURES.get(res) ?? null
 }
 
+/**
+ * Why a pre-swarm sweep/replay stopped before exhausting its slots: the host run stop (`aborted` / `timed_out`) or a
+ * registered stage ceiling (`PRE_SWARM_STAGE_DEADLINE_STOP_REASON`, `PRE_SWARM_WALLCLOCK_CEILING_STOP_REASON`,
+ * `PREPASS_REQUEST_CEILING_STOP_REASON`, `MATRIX_SWEEP_CONFIRM_RESERVE_STOP_REASON`).
+ */
+export type MatrixSweepStopReason =
+  | 'aborted'
+  | 'timed_out'
+  | 'pre_swarm_stage_deadline'
+  | 'pre_swarm_wallclock_ceiling'
+  | 'prepass_request_ceiling'
+  | 'confirm_grace_reserved'
+
+/** How a pre-swarm sweep settled: it ran every planned slot, or a named stop cut it short. */
+export type MatrixSweepStop =
+  | { readonly kind: 'completed' }
+  | { readonly kind: 'aborted'; readonly reason: MatrixSweepStopReason }
+
+/** The telemetry / termination label of a settled sweep: `completed`, or the named stop reason. */
+export function matrixSweepStopLabel(stop: MatrixSweepStop): MatrixSweepStopReason | 'completed' {
+  switch (stop.kind) {
+    case 'completed':
+      return 'completed'
+    case 'aborted':
+      return stop.reason
+    default:
+      return assertNever(stop, 'Unexpected MatrixSweepStop')
+  }
+}
+
 /** Pre-swarm `$0` stage summary (projected from the unified Plane-1 Autorize stage). */
 export interface MatrixSweepResult {
   readonly sweepId: string
@@ -107,11 +138,7 @@ export interface MatrixSweepResult {
   readonly seededObjectsCount?: number
   readonly enrichedRoutesCount?: number
   readonly elapsedMs: number
-  readonly aborted: boolean
-  readonly slotsTotal?: number
-  readonly slotsProbed?: number
-  readonly slotsUnreached?: number
-  readonly stopReason?: string
+  readonly stop: MatrixSweepStop
 }
 
 /**

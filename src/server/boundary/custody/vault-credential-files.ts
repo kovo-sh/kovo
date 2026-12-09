@@ -76,45 +76,14 @@ export function readVerifiedSessionFile(
 }
 
 /**
- * Normalize a user-pasted Clerk `__client` cookie value.
- * Accepts a raw token string, `__client=<value>` (with optional attributes),
- * or a full `Cookie:` / `Set-Cookie:` header containing `__client=<value>`.
+ * Normalize an operator-imported credential (`imported` adapter): trim it and drop a leading `Cookie:` /
+ * `Authorization:` header name. `''` when nothing remains; the auth layer validates the credential's form.
  */
-export function normalizeClerkClientCookie(raw: string): string {
-  let text = raw.trim()
-  if (!text) return ''
-  text = text.replace(/^(?:set-)?cookie\s*:\s*/i, '').trim()
-  if (!text) return ''
-
-  const parts = text.split(';')
-  for (const part of parts) {
-    const trimmed = part.trim()
-    const captured = /^__client\s*=\s*(.+)$/i.exec(trimmed)?.[1]
-    if (captured !== undefined) {
-      let val = captured.trim()
-      if (
-        (val.startsWith('"') && val.endsWith('"')) ||
-        (val.startsWith("'") && val.endsWith("'"))
-      ) {
-        val = val.slice(1, -1).trim()
-      }
-      if (!val || /[\r\n\0\s]/.test(val)) return ''
-      return val
-    }
-  }
-
-  // Multi-cookie header without a __client entry is not a valid __client token.
-  if (text.includes(';')) return ''
-  if (
-    (text.startsWith('"') && text.endsWith('"')) ||
-    (text.startsWith("'") && text.endsWith("'"))
-  ) {
-    text = text.slice(1, -1).trim()
-  }
-  if (!text || /[\r\n\0\s]/.test(text)) return ''
-  // Reject another single named cookie (e.g. `__session=abc`), while still allowing base64 `=` padding.
-  if (text.includes('=') && !/^[A-Za-z0-9+/_.-]+={1,2}$/.test(text)) return ''
-  return text
+export function normalizeImportedSecret(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^(?:cookie|authorization)\s*:\s*/i, '')
+    .trim()
 }
 
 export function readLoginCredentialFile(

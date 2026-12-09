@@ -1,0 +1,18 @@
+/**
+ * The ONE canonical test factory for `CodingProveHost`'s explicit seam ports (SEAM-ADT-AUDIT): an `unbound` fact-log
+ * evidence binding unless the test records one, a fresh confirmation kernel, and no host-held session jars.
+ */
+import { createKernel } from '../../src/server/kernel/index.ts'
+import {
+  NO_SESSION_JARS,
+  type ProveEvidenceBinding,
+} from '../../src/server/verify/coding-prove/prove-host-ports.ts'
+
+export function proveHostTestPorts(
+  evidence: ProveEvidenceBinding = { kind: 'unbound', reason: 'test_no_fact_log' },
+): Pick<
+  import('../../src/server/verify/coding-prove/prove-host.ts').CodingProveHostOptions,
+  'evidence' | 'kernel' | 'endSession'
+> {
+  return { evidence, kernel: createKernel(), endSession: NO_SESSION_JARS }
+}

@@ -42,8 +42,6 @@ async function fixture(
   const reply = (method: string, path: string, headers: Headers) => {
     const cookie = headers.get('cookie') ?? ''
     seen.push({ method, path, cookie, accept: headers.get('accept') ?? '' })
-    if (path === '/openapi.json' && !options.discovery)
-      return json({ openapi: '3.1.0', paths: { [declaredCollection]: { get: {} } } })
     if (path === collection) {
       if (cookie === SESSION) return json({ data: [{ id: 'itm_secret_99' }] })
       if (cookie === 'session=nested-fixture-peer') return json({ data: [{ id: 'itm_peer_98' }] })
@@ -125,7 +123,6 @@ async function fixture(
     await runtime.projectSurface({
       outDir: join(dir, 'surface'),
       mode: repoDir ? 'accelerated' : 'minimal',
-      replay: false,
     })
     return runtime.surface.read()?.templates ?? []
   }
@@ -133,7 +130,7 @@ async function fixture(
 }
 
 test('authenticated collection backfill unlocks a black-box nested App Router action', async t => {
-  const { collection, project, seen } = await fixture(t)
+  const { collection, project, seen } = await fixture(t, { discovery: 'seed' })
   const templates = await project()
   assert.ok(
     templates.some(
@@ -149,7 +146,10 @@ test('authenticated collection backfill unlocks a black-box nested App Router ac
 })
 
 test('the landing parent ID materializes a parameterized GET collection', async t => {
-  const { collection, project, seen } = await fixture(t, { scopedCollection: true })
+  const { collection, project, seen } = await fixture(t, {
+    scopedCollection: true,
+    discovery: 'seed',
+  })
   assert.ok((await project()).some(row => row.opId === `POST ${SUMMARY}#next-action:${ACTION}`))
   assert.deepEqual(
     seen.filter(req => req.path === collection).map(req => req.cookie),
@@ -178,7 +178,7 @@ test('captured same-persona JSON supplies the ID without another GET', async t =
 })
 
 test('other personas and non-2xx responses do not seed the owner route', async t => {
-  const { collection, project, runtime, seen } = await fixture(t)
+  const { collection, project, runtime, seen } = await fixture(t, { discovery: 'seed' })
   assert.equal((await runtime.broker.send('peer', { method: 'GET', url: collection })).status, 200)
   assert.equal(
     (await runtime.broker.send('anonymous', { method: 'GET', url: collection })).status,

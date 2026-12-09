@@ -138,8 +138,18 @@ interface HypothesisClassResolution extends HypothesisClassSpec {
   readonly umbrella: boolean
 }
 
-function refineTenancy(op: HypothesisOperationView | undefined): ProveHypothesisClass {
-  if (!op) return 'tenancy_read'
+/** What a generic tenancy alias is refined against: a concrete operation, or the alias spelling alone. */
+type HypothesisRefinement = HypothesisOperationView | { readonly kind: 'familyOnly' }
+
+/** Curated tenancy aliases whose spelling states a write / delete mode (family-only callers keep that mode). */
+const STATED_TENANCY_MODE: ReadonlyMap<string, ProveHypothesisClass> = new Map([
+  ['cross_tenant_write', 'tenancy_write'],
+  ['cross_tenant_delete', 'tenancy_delete'],
+])
+
+function refineTenancy(key: string, op: HypothesisRefinement): ProveHypothesisClass {
+  // Family-only: a mode-stating alias keeps its mode; a mode-less alias (`bola`, `idor`) is the family's read class.
+  if ('kind' in op) return STATED_TENANCY_MODE.get(key) ?? 'tenancy_read'
   const method = op.method.trim().toUpperCase()
   const extra = {
     ...(op.origin ? { origin: op.origin } : {}),
@@ -156,11 +166,12 @@ function refineTenancy(op: HypothesisOperationView | undefined): ProveHypothesis
 /**
  * Resolve any authz class spelling to its canonical hypothesis class (+ oracle / vuln class / bug class), or `null` when
  * the spelling names no provable authz class. Generic tenancy aliases (`bola`, `idor`, `cross_tenant_write`, ...) are
- * refined by `op`'s decoded read/write semantics; without `op` they resolve to `tenancy_read` (family-level callers).
+ * refined by `op`'s decoded read/write semantics; `{ kind: 'familyOnly' }` callers (no operation in hand) get the
+ * alias's own stated mode (`cross_tenant_write` -> `tenancy_write`, `cross_tenant_delete` -> `tenancy_delete`).
  */
 export function resolveHypothesisClass(
   alias: string | null | undefined,
-  op?: HypothesisOperationView,
+  op: HypothesisRefinement,
 ): HypothesisClassResolution | null {
   const key = normAlias(alias),
     hit = ALIAS_FAMILY.get(key)
@@ -171,6 +182,6 @@ export function resolveHypothesisClass(
       ? family
       : EXPLICIT_TENANCY.has(key)
         ? (key as ProveHypothesisClass)
-        : refineTenancy(op)
+        : refineTenancy(key, op)
   return { hypothesisClass, umbrella: !curated, ...HYPOTHESIS_CLASS_SPECS[hypothesisClass] }
 }

@@ -6,7 +6,7 @@
 import { admissionDenialCode } from '../../boundary/transport/admission-denial.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import {
-  compileControlEnvelope,
+  compileIdentityEnvelope,
   compileVariant,
   type CompiledRequestTemplate,
   type CompileVariantResult,
@@ -35,7 +35,7 @@ export interface SetupRecoveryMemo {
 }
 
 export const compileWith = (tpl: CompiledRequestTemplate, bindings: readonly VariantBinding[]) =>
-  bindings.length > 0 ? compileVariant(tpl, bindings) : compileControlEnvelope(tpl)
+  bindings.length > 0 ? compileVariant(tpl, bindings) : compileIdentityEnvelope(tpl)
 
 export interface RoundCtx {
   readonly input: ReplayTraceInput

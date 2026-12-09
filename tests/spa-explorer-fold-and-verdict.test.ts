@@ -122,7 +122,7 @@ describe('persona visit access noting', () => {
     const persona: ResolvedPersona = {
       id: 'member', handle: 'member', roleLabel: 'Member', originAllowlist: [APP],
       authKind: 'login', headerName: null, secret: '', canaryMarkers: [],
-      loginConfig: { adapter: 'form', loginUrl: `${APP}/resume` },
+      loginConfig: { adapter: 'browser_session', email: 'member@app.example', loginUrl: `${APP}/resume` },
       livenessCalibration: {
         url: `${APP}${protectedPath}`, bodySource: 'response', expectedStatus: 200, anonymousStatus: 200,
         authenticatedBodyFp: fingerprintLoginShell(exchange({ pathAndQuery: protectedPath, status: 200 }).body)!,

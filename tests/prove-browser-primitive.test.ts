@@ -23,6 +23,7 @@ import type { RuntimeBrowserExchange } from '../src/server/core/ports/kovo-scan-
 import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
+import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const SESSION_CANARY = `sess_${randomBytes(12).toString('hex')}`
 const PLACEHOLDER = `kovo_ph_ck_${randomBytes(16).toString('hex')}`
@@ -295,6 +296,7 @@ describe('kovo.browser bridge over the ScopedBrowser grant binder', () => {
     const { runtime } = harness()
     const host = (browserPort?: typeof runtime) =>
       createCodingProveHost({
+        ...proveHostTestPorts(),
         runId: 'sl2-browser-wiring',
         targetOrigin: origin,
         personas: [{ id: 'alice', tenant: 't-a', role: 'admin', authenticated: true }],

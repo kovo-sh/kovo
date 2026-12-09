@@ -40,7 +40,10 @@ const MEMBER_B: PersonaSpec = { handle: 'member_b', role: 'member', tenant: 'org
 const MEMBER_C: PersonaSpec = { handle: 'member_c', role: 'member', tenant: 'org_c', label: 'member (org_c)', email: 'c@x.example' }
 
 function grantOf(personas: Array<{ handle: string; roleLabel: string; email?: string }>): Pick<Grant, 'personas'> {
-  return { personas: new Map(personas.map(p => [p.handle, { handle: p.handle, roleLabel: p.roleLabel, ...(p.email !== undefined ? { loginConfig: { adapter: 'auto', email: p.email } } : {}) }])) } as unknown as Pick<Grant, 'personas'>
+  const loginConfigOf = (email: string | undefined) =>
+    email !== undefined ? { loginConfig: { adapter: 'browser_session', email } } : {}
+  const entries = personas.map(p => [p.handle, { handle: p.handle, roleLabel: p.roleLabel, ...loginConfigOf(p.email) }] as const)
+  return { personas: new Map(entries) } as unknown as Pick<Grant, 'personas'>
 }
 const grantFor = (specs: PersonaSpec[]) => grantOf(specs.map(p => ({ handle: p.handle, roleLabel: p.label, ...(p.email ? { email: p.email } : {}) })))
 const HOST_OPTS: CompositeVerifyOptions = { signingKey: KEY, ...buildCompositeVerifyOptionsFromGrant(grantFor([BASE, SIB, MEMBER_B, MEMBER_C])) }

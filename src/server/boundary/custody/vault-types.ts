@@ -92,10 +92,15 @@ export type BrowserSessionLoginConfig = Omit<PersonaLoginConfig, 'adapter'> & {
   verifyPath?: string
 }
 
+/**
+ * A captured browser-session persona (credential file = `BrowserStorageBundle`). A `browser_session` persona that
+ * carries a login email is a browser credential login instead (credential file = email + password): captured
+ * configs are written by the capture/vault paths without an email, and the login schema requires one.
+ */
 export function isBrowserSessionConfig(
-  config: { adapter?: string } | null | undefined,
+  config: { adapter?: string; email?: string | undefined } | null | undefined,
 ): config is BrowserSessionLoginConfig {
-  return Boolean(config && config.adapter === 'browser_session')
+  return Boolean(config && config.adapter === 'browser_session' && !config.email)
 }
 
 export interface ResolvedPersona {

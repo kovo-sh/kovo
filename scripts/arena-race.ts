@@ -520,7 +520,6 @@ export async function runExperimentStep(
       rt.projectSurface({
         outDir: surfaceDir,
         mode: opts.repoDir !== null ? 'accelerated' : 'minimal',
-        replay: true,
       }),
       `${cellId} surface projection`,
     )
@@ -530,12 +529,10 @@ export async function runExperimentStep(
       `${cellId} engine run`,
     )
     const counters = rt.counters()
-    // Secret-free projection telemetry: mining coverage (incl. oversize skips) and every replay skip reason / phase.
+    // Secret-free projection telemetry.
     const surface = {
       templates: projection.templatesProjected,
       roleDenialPairs: projection.roleDenialPairs,
-      mining: projection.mining,
-      replay: projection.replay,
     }
     const head = `${cellId}: llm=${rt.llm?.model ?? 'none'} personas=${rt.personas.length}`
     console.error(`${head} surface=${JSON.stringify(surface)} runtime=${JSON.stringify(counters)}`)

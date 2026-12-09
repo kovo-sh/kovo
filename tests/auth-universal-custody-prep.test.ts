@@ -34,7 +34,7 @@ import type {
   PlaywrightBrowserLike,
   PlaywrightStorageState,
 } from '../src/server/boundary/auth/browser-session-auth.ts'
-import { oidcLoginStrategy } from '../src/server/boundary/auth/persona-auth-login.ts'
+import { browserLoginStrategy } from '../src/server/boundary/auth/persona-auth-login.ts'
 import type {
   PersonaAuthStrategyDeps,
   PlaywrightFormBrowserLike,
@@ -626,7 +626,7 @@ test('refresh schedules exp from a cookie-held JWT and keeps the prior exp point
   assert.deepEqual(opaque.bundle.custodyManifest?.expRefresh, priorExp)
 })
 
-test('OIDC login on a single-page identifier+password form sends exactly one POST with the password', async t => {
+test('browser login on a single-page identifier+password form sends exactly one POST with the password', async t => {
   const posts: Array<{ email: string; password: string }> = []
   const server = createServer((req, res) => {
     let body = ''
@@ -734,13 +734,12 @@ test('OIDC login on a single-page identifier+password form sends exactly one POS
     resolveHost: async () => ['127.0.0.1'],
     launchBrowser: async () => browser,
     launchBrowserSession: undefined,
-    clerkRefreshSec: 60,
     mfaAbortMessage: (email: string) => `MFA required for ${email}`,
     async assertCredentialTarget(rawUrl: string) {
       return { url: new URL(rawUrl), addresses: ['127.0.0.1'], exactAllowlisted: true }
     },
     async credentialFetch(): Promise<Response> {
-      throw new Error('OIDC login must not use credentialFetch')
+      throw new Error('browser login must not use credentialFetch')
     },
     finishSession: (_path: string | undefined, session: unknown) => session,
     async browserHostSafety() {
@@ -765,10 +764,10 @@ test('OIDC login on a single-page identifier+password form sends exactly one POS
   } as unknown as ResolvedPersona
 
   const started = performance.now()
-  const result = await oidcLoginStrategy(
+  const result = await browserLoginStrategy(
     deps,
     persona,
-    { adapter: 'auto', loginUrl: `${origin}/login` },
+    { adapter: 'browser_session', email: 'alice@corp.local', loginUrl: `${origin}/login` },
     'alice@corp.local',
     'correct-horse-canary',
     origin,
@@ -784,4 +783,6 @@ test('OIDC login on a single-page identifier+password form sends exactly one POS
   )
   assert.deepEqual(posts[0], { email: 'alice@corp.local', password: 'correct-horse-canary' })
   assert.equal(result.session?.value.includes('canary_sid_0123456789'), true)
+  assert.equal(result.adapterUsed, 'browser_session')
+  assert.equal(result.session?.adapterUsed, 'browser_session')
 })

@@ -36,6 +36,7 @@ import type {
   BrowserSessionAuthRequest,
   CredentialAuthAdapter,
   CredentialAuthRequest,
+  ImportedAuthRequest,
 } from '../src/server/boundary/auth/spi.ts'
 import { installBrowserContextEgressGuards, newHardenedBrowserContext } from '../src/server/boundary/browser/launch.ts'
 import type { BrowserGuardRoute, BrowserGuardWebSocketRoute } from '../src/server/boundary/browser/launch.ts'
@@ -942,33 +943,30 @@ describe('W1-A boundary layer (scope, egress, custody, browser, auth)', () => {
   // 1. AuthAdapter SPI + AuthAdapterRegistry
   // ---------------------------------------------------------------------------
 
-  test('W1-A auth: default registry covers every explicit persona login adapter plus oidc and browser_session', () => {
-    const explicit = personaLoginAdapters.filter(a => a !== 'auto')
-    for (const id of explicit) {
-      assert.equal(defaultAuthAdapterRegistry.get(id)?.requestKind, 'credential', `missing credential adapter ${id}`)
-    }
-    assert.equal(defaultAuthAdapterRegistry.get('oidc')?.requestKind, 'credential')
+  test('W1-A auth: default registry is exactly the three universal persona login adapters', () => {
+    assert.deepEqual([...defaultAuthAdapterRegistry.ids()].sort(), [...personaLoginAdapters].sort())
     assert.equal(defaultAuthAdapterRegistry.get('browser_session')?.requestKind, 'browser_session')
-    assert.deepEqual(
-      [...defaultAuthAdapterRegistry.ids()].sort(),
-      [...explicit, 'oidc', 'browser_session'].sort(),
-    )
-    assert.equal(defaultAuthAdapterRegistry.has('auto'), false, "'auto' is resolved by detection, never registered")
+    assert.equal(defaultAuthAdapterRegistry.get('json')?.requestKind, 'credential')
+    assert.equal(defaultAuthAdapterRegistry.get('imported')?.requestKind, 'imported')
+    for (const legacy of ['auto', 'form', 'oidc', 'clerk', 'clerk_client', 'supabase']) {
+      assert.equal(defaultAuthAdapterRegistry.has(legacy), false, `legacy id '${legacy}' maps onto a universal adapter, never registered`)
+    }
     assert.equal(defaultAuthAdapterRegistry.get('saml'), undefined)
     assert.ok(Object.isFrozen(defaultAuthAdapterRegistry))
     for (const id of defaultAuthAdapterRegistry.ids()) assert.ok(Object.isFrozen(defaultAuthAdapterRegistry.get(id)))
   })
 
   function fakeHost(calls: string[]): AuthStrategyHost {
-    const result = (adapterUsed: 'form' | 'browser_session') => ({ personaId: 'p', handle: 'h', adapterUsed, headerType: 'cookie' as const })
-    const credential = (name: string) => async (r: CredentialAuthRequest) => { calls.push(`${name}:${r.targetOrigin}`); return result('form') }
+    type Used = 'browser_session' | 'json' | 'imported'
+    const result = (adapterUsed: Used) => ({ personaId: 'p', handle: 'h', adapterUsed, headerType: 'cookie' as const })
+    const call = (name: string, used: Used) => async (r: { targetOrigin: string }) => {
+      calls.push(`${name}:${r.targetOrigin}`)
+      return result(used)
+    }
     return {
-      authenticateForm: credential('form'),
-      authenticateJson: credential('json'),
-      authenticateOidc: credential('oidc'),
-      authenticateClerk: credential('clerk'),
-      authenticateClerkClientCookie: credential('clerk_client'),
-      authenticateSupabase: credential('supabase'),
+      authenticateBrowserLogin: call('browser_login', 'browser_session'),
+      authenticateJson: call('json', 'json'),
+      authenticateImported: call('imported', 'imported'),
       authenticateBrowserSession: async (_r, targetOrigin) => { calls.push(`browser_session:${targetOrigin}`); return result('browser_session') },
     }
   }
@@ -977,15 +975,26 @@ describe('W1-A boundary layer (scope, egress, custody, browser, auth)', () => {
     return { host: fakeHost(calls), egress: defaultEgressBoundary, custody: defaultCustodyVault, scope: defaultScopeEvaluator }
   }
 
-  test('W1-A auth: each built-in credential adapter dispatches to exactly its host strategy', async () => {
-    const expected: Record<string, string> = { form: 'form', json: 'json', oidc: 'oidc', clerk: 'clerk', clerk_client: 'clerk_client', supabase: 'supabase' }
-    for (const [id, hostName] of Object.entries(expected)) {
-      const calls: string[] = []
-      const adapter = defaultAuthAdapterRegistry.get(id)
-      assert.ok(adapter && adapter.requestKind === 'credential')
-      await adapter.authenticate({ kind: 'credential', targetOrigin: `https://${id}.example` } as CredentialAuthRequest, fakeContext(calls))
-      assert.deepEqual(calls, [`${hostName}:https://${id}.example`])
-    }
+  test('W1-A auth: each built-in adapter dispatches to exactly its host strategy', async () => {
+    const jsonCalls: string[] = []
+    const json = defaultAuthAdapterRegistry.get('json')
+    assert.ok(json && json.requestKind === 'credential')
+    await json.authenticate({ kind: 'credential', targetOrigin: 'https://json.example' } as CredentialAuthRequest, fakeContext(jsonCalls))
+    assert.deepEqual(jsonCalls, ['json:https://json.example'])
+
+    const importedCalls: string[] = []
+    const imported = defaultAuthAdapterRegistry.get('imported')
+    assert.ok(imported && imported.requestKind === 'imported')
+    const importedRequest = { kind: 'imported', targetOrigin: 'https://imported.example' } as ImportedAuthRequest
+    await imported.authenticate(importedRequest, fakeContext(importedCalls))
+    assert.deepEqual(importedCalls, ['imported:https://imported.example'])
+
+    const loginCalls: string[] = []
+    const browser = defaultAuthAdapterRegistry.get('browser_session')
+    assert.ok(browser && browser.requestKind === 'browser_session')
+    const credential = { kind: 'credential', targetOrigin: 'https://browser.example' } as CredentialAuthRequest
+    await browser.authenticate(credential, fakeContext(loginCalls))
+    assert.deepEqual(loginCalls, ['browser_login:https://browser.example'], 'a credential request takes the browser login')
   })
 
   test('W1-A auth: browser_session adapter prefers an allowlisted verifyOrigin and otherwise falls back', async () => {
@@ -1014,7 +1023,7 @@ describe('W1-A boundary layer (scope, egress, custody, browser, auth)', () => {
       id: 'saml',
       description: 'custom',
       requestKind: 'credential',
-      authenticate: async () => ({ personaId: 'p', handle: 'h', adapterUsed: 'form', headerType: 'header' }),
+      authenticate: async () => ({ personaId: 'p', handle: 'h', adapterUsed: 'json', headerType: 'header' }),
     }
     const extended = defaultAuthAdapterRegistry.with(custom)
     assert.equal(extended.get('saml'), custom)
@@ -1082,7 +1091,7 @@ describe('W1-A boundary layer (scope, egress, custody, browser, auth)', () => {
     assert.equal(request.password, 'injected-benign')
     assert.equal(request.targetOrigin, TARGET_ORIGIN)
     assert.equal(request.persist, false)
-    assert.equal(request.detectedClerkFapiOrigin, null)
+    assert.equal('detectedClerkFapiOrigin' in request, false, 'credential requests carry no vendor-detection fields')
     assert.equal(context.custody, custody)
     assert.equal(context.egress, egress)
     assert.equal(context.scope, scope)

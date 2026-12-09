@@ -5,12 +5,8 @@
  */
 import type { AuthAdapter, AuthAdapterRegistry } from './spi.ts'
 import { browserSessionAuthAdapter } from './adapters/browser-session.ts'
-import { clerkClientAuthAdapter } from './adapters/clerk-client.ts'
-import { clerkAuthAdapter } from './adapters/clerk.ts'
-import { formAuthAdapter } from './adapters/form.ts'
+import { importedAuthAdapter } from './adapters/imported.ts'
 import { jsonAuthAdapter } from './adapters/json.ts'
-import { oidcAuthAdapter } from './adapters/oidc.ts'
-import { supabaseAuthAdapter } from './adapters/supabase.ts'
 
 /** Build an immutable registry; fails closed on empty/duplicate strategy ids. */
 export function createAuthAdapterRegistry(adapters: readonly AuthAdapter[]): AuthAdapterRegistry {
@@ -31,13 +27,9 @@ export function createAuthAdapterRegistry(adapters: readonly AuthAdapter[]): Aut
   })
 }
 
-/** Built-in persona auth strategies (one entry per adapter file). */
+/** The three universal persona auth strategies (one entry per adapter file; ids = `personaLoginAdapters`). */
 export const defaultAuthAdapterRegistry: AuthAdapterRegistry = createAuthAdapterRegistry([
-  formAuthAdapter,
-  jsonAuthAdapter,
-  oidcAuthAdapter,
-  clerkAuthAdapter,
-  clerkClientAuthAdapter,
-  supabaseAuthAdapter,
   browserSessionAuthAdapter,
+  jsonAuthAdapter,
+  importedAuthAdapter,
 ])

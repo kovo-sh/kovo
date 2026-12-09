@@ -264,7 +264,7 @@ export function resolveMutationImpactClass(
   if (typeof rawImpact === 'string' && rawImpact.trim()) {
     return { impactClass: rawImpact.trim() as ImpactClass, vulnClass }
   }
-  const hypothesis = vulnClass ? resolveHypothesisClass(vulnClass) : null
+  const hypothesis = vulnClass ? resolveHypothesisClass(vulnClass, { kind: 'familyOnly' }) : null
   const resolved =
     (vulnClass ? resolveImpactClassForLabel(vulnClass) : undefined) ??
     (hypothesis ? resolveImpactClassForLabel(hypothesis.vulnClass) : undefined)

@@ -10,6 +10,7 @@ import type { PersonaLoginConfig, PersonaPrivilege } from '../../../domain.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
 import {
   createBrowserSessionPersona,
+  isBrowserSessionConfig,
   readProjectPersonaLoginConfig,
   updateBrowserSessionPersona,
   writeProjectPersonaLoginConfig,
@@ -92,7 +93,7 @@ function persistBrowserSessionLoginMeta(
   const row = readProjectPersonaLoginConfig(db, projectId, personaId)
   if (!row) throw new Error('Persona not found.')
   const currentCfg = (row.loginConfig ?? {}) as BrowserSessionLoginConfig
-  if (currentCfg.adapter !== 'browser_session') return
+  if (!isBrowserSessionConfig(currentCfg)) return
 
   const validator = assetOriginForEnvironment(project.environment)
   const nextCfg: Record<string, unknown> = {

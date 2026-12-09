@@ -8,6 +8,7 @@
 import { personaPromptLabel } from '../../engine/coding-swarm/advisory-surface-map.ts'
 import type { SwarmFloorPersona } from '../../engine/coding-swarm/swarm-floor.ts'
 import type { SwarmLlmToolDef } from '../../engine/coding-swarm/worker-loop.ts'
+import { describeOracles } from '../../verify/coding-prove/prove-oracle-routing.ts'
 
 const objectSchema = (
   properties: Record<string, unknown>,
@@ -105,9 +106,30 @@ export const COORDINATOR_TOOLS: readonly SwarmLlmToolDef[] = Object.freeze([
   },
 ])
 
+/**
+ * The canonical confirmation-oracle catalog, rendered once from the single oracle manifest (`describeOracles()`, the
+ * same routes + dialect catalog the workers' proof-script API is folded from): canonical name, aliases, script modes
+ * and mint kinds. Run-constant, so the coordinator system prompt stays byte-identical (KV-prefix stable).
+ */
+export const COORDINATOR_ORACLE_CATALOG: string = describeOracles()
+  .map(r => {
+    const names = [...new Set(r.dialects.map(d => d.oracle).filter(o => o !== r.canonical))]
+    const aliases = [...new Set([...r.aliases, ...names])]
+    const modes = [...new Set(r.dialects.map(d => d.mode))]
+    const mints = [...new Set(r.dialects.flatMap(d => d.mintKinds))]
+    return [
+      `- ${r.canonical}`,
+      aliases.length > 0 ? ` (aliases ${aliases.join(', ')})` : '',
+      modes.length > 0 ? `: modes ${modes.join('|')}` : '',
+      mints.length > 0 ? `; mints ${mints.join('+')}` : '',
+      r.defaultMode !== undefined ? `; default mode ${r.defaultMode}` : '',
+    ].join('')
+  })
+  .join('\n')
+
 /** Run-constant coordinator system prompt (KV-prefix head; never rewritten). */
 export const COORDINATOR_SYSTEM_PROMPT = `\
-You are the coordinator of a defensive QA swarm verifying multi-tenant HTTP and RPC contracts of an authorized target.
+You are the coordinator of a defensive QA swarm verifying the HTTP / RPC / WebSocket contracts of an authorized target.
 You never send target traffic yourself. You map the real application architecture with bash (read-only rg / jq /
 find / ls / sed over the source mount and scratch artifacts) in a few turns, whatever the stack, then split it into
 disjoint high-value areas (authentication / session handling, tenant and object ownership checks, role-gated
@@ -120,7 +142,15 @@ Keep every worker slot busy: when wait_workers wakes, dispatch workers onto unlo
 chains suggested by rejections (topRejectCodes) and board leads, and message_worker a running worker whose live facts
 show many turns without a live probe or prove call. Every turn ends with a [host progress]
 line of raw spend / elapsed / slot facts: plan against the budget and deadline yourself.
-Call finish with a summary only when every high-value area is confirmed or verified secure.`
+Call finish with a summary only when every high-value area is confirmed or verified secure.
+Confirmation-kernel oracles workers can settle with kovo-run --prove (every class, not only tenancy; tenancy write
+proofs also settle mode secondary_fk_write when a write references another tenant's object id by foreign key):
+${COORDINATOR_ORACLE_CATALOG}
+Spread workers across every oracle class whose surface exists (object / tenant ownership, role gates, query and filter
+inputs, template / expression evaluation, file paths, outbound URLs / callbacks, auth state transitions); the
+[host progress] line reports raw prove_calls per oracle.
+Finish initial recon in 2-4 quick bash turns, then spawn parallel workers across ALL distinct observed protocols and
+oracle classes at once to fill every available slot; never spend 30+ solo recon turns while worker slots sit idle.`
 
 /** Raw, concise target metadata the coordinator starts from (first user turn). */
 export interface CoordinatorOpeningFacts {
@@ -132,7 +162,12 @@ export interface CoordinatorOpeningFacts {
   readonly workspace: 'container' | 'run_sandbox' | 'none'
   readonly scratchRoot: string
   /** Raw observed runtime surface written to the coordinator scratch (`null`: the host observed none yet). */
-  readonly observedSurface: { readonly path: string; readonly lines: number } | null
+  readonly observedSurface: {
+    readonly path: string
+    readonly lines: number
+    /** {@link summarizeObservedSurface} of the same rows, inlined so turn 1 sees every protocol and field key. */
+    readonly summary: string
+  } | null
   readonly floorSummary: string
   readonly initialSlots: number
   readonly maxSlots: number
@@ -159,7 +194,8 @@ export function renderCoordinatorOpening(f: CoordinatorOpeningFacts): string {
       `${f.scratchRoot}/browser/*.jsonl and page bundles under ${f.scratchRoot}/bundles/ when present).`,
     f.observedSurface
       ? `Observed runtime surface: ${f.observedSurface.lines} raw JSON lines (host-observed wire templates, ` +
-        `projected surface templates, role denials) at ${f.observedSurface.path}; inspect it with rg / jq.`
+        `projected surface templates, role denials) at ${f.observedSurface.path}; inspect it with rg / jq.\n` +
+        f.observedSurface.summary
       : '',
     `Host deterministic floor (already ran): ${f.floorSummary}`,
     `Worker slots: ${f.initialSlots} now, up to ${f.maxSlots} as budget, deadline and live burn rate allow.`,
@@ -194,22 +230,129 @@ export function parseWorkerBrief(args: Readonly<Record<string, unknown>>): Worke
   return { area, goal, startingHints, personaHint }
 }
 
-/**
- * The brief a worker receives, posted on the shared board as a lead targeted at its area (the shared worker's opening
- * turn renders board entries; siblings see the assignment too and avoid duplicating it).
- */
-export function renderWorkerBrief(workerId: string, b: WorkerBrief): string {
+/** The assignment head shared by the worker brief and its board note: area, goal, hints, persona contrast. */
+function assignmentParts(workerId: string, b: WorkerBrief): string[] {
   return [
     `Coordinator brief for ${workerId} (area ${b.area}). Goal: ${b.goal}`,
     b.startingHints.length > 0 ? `Starting hints: ${b.startingHints.join('; ')}` : '',
     b.personaHint !== null ? `Persona hint: ${b.personaHint}` : '',
+  ].filter(Boolean)
+}
+
+/** The short board note for siblings (the assignment only); the worker itself receives the full untruncated brief. */
+export function renderWorkerBoardNote(workerId: string, b: WorkerBrief): string {
+  return assignmentParts(workerId, b).join(' ')
+}
+
+/**
+ * The full brief a worker receives verbatim as its first appended turn (never through the byte-bounded board, so the
+ * closing prove instructions always survive).
+ */
+export function renderWorkerBrief(workerId: string, b: WorkerBrief): string {
+  return [
+    ...assignmentParts(workerId, b),
     'Once you spot a concrete handler, mutation or authorization boundary in source or live traffic, send a live',
     'kovo-run probe right away and escalate straight to kovo-run --prove; do not spend 15+ turns reading source',
     'before your first live request.',
     'Explore this area from first principles, prove every real defect with kovo-run --prove, and once it is',
     'confirmed or verified secure reply without a tool call with a concise summary (covered, confirmed, ruled out,',
     'open leads) for the coordinator.',
-  ]
-    .filter(Boolean)
-    .join(' ')
+  ].join(' ')
+}
+
+/** One raw observed-surface row (`source` plus the host-recorded template / denial fields, verbatim). */
+export type ObservedSurfaceRow = Readonly<Record<string, unknown>>
+
+const tally = (values: readonly string[]): string => {
+  const counts = new Map<string, number>()
+  for (const v of values) counts.set(v, (counts.get(v) ?? 0) + 1)
+  return [...counts]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([k, n]) => `${k}=${n}`)
+    .join(', ')
+}
+
+const fieldText = (row: ObservedSurfaceRow, key: string): string => {
+  const v = row[key]
+  return v === undefined ? '(absent)' : typeof v === 'string' ? v : JSON.stringify(v)
+}
+
+/** Row indices of an `n`-row group in bit-reversal order (0, n/2, n/4, 3n/4, ...): every prefix spreads uniformly. */
+function* spreadIndices(n: number): Generator<number> {
+  const seen = new Set<number>()
+  for (let k = 0; seen.size < n; k += 1) {
+    let v = 0
+    let denom = 1
+    for (let x = k; x > 0; x >>= 1) {
+      denom *= 2
+      v += (x & 1) / denom
+    }
+    const i = Math.floor(v * n)
+    if (seen.has(i)) continue
+    seen.add(i)
+    yield i
+  }
+}
+
+/** A sample row as one JSON line of its scalar fields (nested arrays / objects stay in the file; keys are listed). */
+const sampleLine = (row: ObservedSurfaceRow): string =>
+  JSON.stringify(
+    Object.fromEntries(Object.entries(row).filter(([, v]) => v === null || typeof v !== 'object')),
+  )
+
+export interface ObservedSurfaceSummary {
+  readonly text: string
+  readonly sampledRows: number
+}
+
+/**
+ * Universal turn-1 digest of the raw observed surface rows (no extractor, no field selection): total rows, exact
+ * counts per distinct `protocol` and `source` value, every distinct field key with the number of rows carrying it,
+ * then a uniform sample interleaved round-robin across every (source, protocol) group within `sampleMaxBytes`
+ * (the unsampled remainder is stated; every row stays in the jq-able file).
+ */
+export function summarizeObservedSurface(
+  rows: readonly ObservedSurfaceRow[],
+  sampleMaxBytes: number,
+): ObservedSurfaceSummary {
+  const groups = new Map<string, ObservedSurfaceRow[]>()
+  for (const row of rows) {
+    const key = `${fieldText(row, 'source')}\0${fieldText(row, 'protocol')}`
+    const group = groups.get(key)
+    if (group) group.push(row)
+    else groups.set(key, [row])
+  }
+  const cursors = [...groups.values()].map(g => ({ g, at: spreadIndices(g.length) }))
+  const samples: string[] = []
+  let used = 0
+  for (let live = cursors; live.length > 0 && used <= sampleMaxBytes;) {
+    const next: typeof cursors = []
+    for (const c of live) {
+      const i = c.at.next()
+      if (i.done) continue
+      const line = sampleLine(c.g[i.value]!)
+      used += Buffer.byteLength(line, 'utf8') + 1
+      if (used > sampleMaxBytes) break
+      samples.push(line)
+      next.push(c)
+    }
+    live = next
+  }
+  const unsampled = rows.length - samples.length
+  return {
+    text: [
+      `Observed surface summary (${rows.length} rows):`,
+      `- protocol: ${tally(rows.map(r => fieldText(r, 'protocol')))}`,
+      `- source: ${tally(rows.map(r => fieldText(r, 'source')))}`,
+      `- field keys (rows carrying each): ${tally(rows.flatMap(r => Object.keys(r)))}`,
+      `- uniform sample across every (source, protocol) group (scalar fields):`,
+      ...samples,
+      unsampled > 0
+        ? `- ${unsampled} more rows not inlined (${sampleMaxBytes}-byte sample bound): rg / jq the file for them`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n'),
+    sampledRows: samples.length,
+  }
 }

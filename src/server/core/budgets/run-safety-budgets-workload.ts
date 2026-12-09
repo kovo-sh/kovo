@@ -599,14 +599,14 @@ export function resolvePrepassRequestCeilingWith(
   return { ceiling, runBudgetRequests, share, reservedForAgent: runBudgetRequests - ceiling }
 }
 
-export interface PrepassRequestStopInput {
+export interface PrepassRequestStopInput<R extends string = string> {
   /** Stage label for telemetry (`matrix_sweep`, ...). */
   readonly stage: string
   readonly runBudgetRequests?: number | undefined
   /** Live run-total request counter (includes Phase-0 and every earlier stage). */
   readonly spentRequests?: (() => number) | undefined
   /** Host stop seam; an upstream stop always wins. */
-  readonly shouldStop?: (() => string | null) | undefined
+  readonly shouldStop?: (() => R | null) | undefined
   readonly onEvent?:
     | ((kind: string, message: string, detail: Record<string, unknown>) => void)
     | undefined
@@ -616,10 +616,12 @@ export interface PrepassRequestStopInput {
  * Compose a stage's `shouldStop` with the pre-investigator run-share ceiling. Spreadable: returns `{}` when there is
  * neither a host stop seam nor a ceiling. Emits ONE structured `run.prepass_request_ceiling` event when it trips.
  */
-export function withPrepassRequestCeilingWith(
+export function withPrepassRequestCeilingWith<R extends string>(
   tables: WorkloadBudgetTables,
-  input: PrepassRequestStopInput,
-): { readonly shouldStop?: () => string | null } {
+  input: PrepassRequestStopInput<R>,
+): {
+  readonly shouldStop?: () => R | WorkloadBudgetTables['PREPASS_REQUEST_CEILING_STOP_REASON'] | null
+} {
   const { PREPASS_REQUEST_CEILING_STOP_REASON } = tables
   const resolved = resolvePrepassRequestCeilingWith(tables, {
     runBudgetRequests: input.runBudgetRequests,

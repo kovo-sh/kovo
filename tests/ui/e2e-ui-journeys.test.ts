@@ -121,89 +121,31 @@ async function closeHttpServer(server: Server | undefined): Promise<void> {
   await new Promise<void>(done => server.close(() => done()))
 }
 
-interface MockClerkFapi {
-  origin: string
-  server: Server
-  expectedClientCookie: string
-  sessionId: string
-  mintedJwts: string[]
-  clientRequests: number
-  tokenRequests: number
+/** An app-minted session credential the operator imports verbatim (`imported` adapter custody). */
+interface ImportedSessionCredential {
+  cookieName: string
+  jwt: string
+  cookieHeader: string
 }
 
-async function startMockClerkFapi(): Promise<MockClerkFapi> {
-  const expectedClientCookie = 'e2e_mock_clerk_client_cookie_99481'
-  const sessionId = 'sess_e2e_golden_01'
-  const mintedJwts: string[] = []
-  let clientRequests = 0
-  let tokenRequests = 0
-
-  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-    const cookies = parseCookies(req.headers.cookie)
-    if (cookies.__client !== expectedClientCookie) {
-      res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({
-        errors: [{ code: 'client_invalid', message: 'Invalid __client cookie' }],
-      }))
-      return
-    }
-    if (req.method === 'GET' && url.pathname === '/v1/client') {
-      clientRequests += 1
-      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
-        response: {
-          id: 'client_e2e_golden',
-          sessions: [{ id: sessionId, status: 'active' }],
-          last_active_session_id: sessionId,
-        },
-      }))
-      return
-    }
-    if (req.method === 'POST' && url.pathname === `/v1/client/sessions/${sessionId}/tokens`) {
-      tokenRequests += 1
-      const nowSec = Math.floor(Date.now() / 1000)
-      const jwt = makeSyntheticJwt({
-        sub: 'user_e2e_a',
-        sid: sessionId,
-        iat: nowSec,
-        exp: nowSec + 300,
-      })
-      mintedJwts.push(jwt)
-      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jwt }))
-      return
-    }
-    res.writeHead(404, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'not_found' }))
-  })
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  const addr = server.address()
-  if (!addr || typeof addr === 'string') throw new Error('Could not bind mock Clerk FAPI server.')
-  return {
-    origin: `http://127.0.0.1:${addr.port}`,
-    server,
-    expectedClientCookie,
-    sessionId,
-    mintedJwts,
-    get clientRequests() { return clientRequests },
-    get tokenRequests() { return tokenRequests },
-  }
+function mintImportedSessionCredential(): ImportedSessionCredential {
+  const nowSec = Math.floor(Date.now() / 1000)
+  const jwt = makeSyntheticJwt({ sub: 'user_e2e_a', sid: 'sess_e2e_golden_01', iat: nowSec, exp: nowSec + 300 })
+  const cookieName = 'app_session'
+  return { cookieName, jwt, cookieHeader: `${cookieName}=${jwt}` }
 }
 
 interface MockTargetSaas {
   origin: string
   server: Server
-  publishableKey: string
   requests: Array<{ method: string; path: string; authed: boolean }>
 }
 
-async function startMockTargetSaas(clerk: MockClerkFapi): Promise<MockTargetSaas> {
-  // Valid Clerk publishable key encoding a synthetic Clerk FAPI domain.
-  const publishableKey = 'pk_test_' + Buffer.from('clerk.e2e-saas.local$', 'utf8').toString('base64')
+async function startMockTargetSaas(credential: ImportedSessionCredential): Promise<MockTargetSaas> {
   const requests: Array<{ method: string; path: string; authed: boolean }> = []
 
-  const isAuthed = (req: IncomingMessage): boolean => {
-    const cookies = parseCookies(req.headers.cookie)
-    return Boolean(cookies.__session && clerk.mintedJwts.includes(cookies.__session))
-  }
+  const isAuthed = (req: IncomingMessage): boolean =>
+    parseCookies(req.headers.cookie)[credential.cookieName] === credential.jwt
 
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1')
@@ -212,30 +154,21 @@ async function startMockTargetSaas(clerk: MockClerkFapi): Promise<MockTargetSaas
 
     if (url.pathname === '/api/me') {
       if (!authed) {
-        res.writeHead(401, {
-          'content-type': 'application/json',
-          'x-clerk-auth-status': 'signed-out',
-        }).end(JSON.stringify({ error: 'unauthorized' }))
+        res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'unauthorized' }))
         return
       }
-      res.writeHead(200, {
-        'content-type': 'application/json',
-        'x-clerk-auth-status': 'signed-in',
-      }).end(JSON.stringify({ id: 'user_e2e_a', role: 'member', email: 'user-a@e2e-saas.local' }))
+      res.writeHead(200, { 'content-type': 'application/json' })
+        .end(JSON.stringify({ id: 'user_e2e_a', role: 'member', email: 'user-a@e2e-saas.local' }))
       return
     }
 
     if (authed) {
-      res.writeHead(200, {
-        'content-type': 'text/html; charset=utf-8',
-        'x-clerk-auth-status': 'signed-in',
-      }).end(`<!doctype html><html><head><title>E2E SaaS Dashboard</title><meta name="clerk-pk" content="${publishableKey}"></head><body><h1>Signed in as User A</h1></body></html>`)
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+        .end('<!doctype html><html><head><title>E2E SaaS Dashboard</title></head><body><h1>Signed in as User A</h1></body></html>')
       return
     }
-    res.writeHead(200, {
-      'content-type': 'text/html; charset=utf-8',
-      'x-clerk-auth-status': 'signed-out',
-    }).end(`<!doctype html><html><head><title>E2E SaaS</title><script data-clerk-publishable-key="${publishableKey}" src="/clerk-stub.js"></script></head><body><h1>Please sign in</h1></body></html>`)
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+      .end('<!doctype html><html><head><title>E2E SaaS</title></head><body><h1>Please sign in</h1></body></html>')
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -244,7 +177,6 @@ async function startMockTargetSaas(clerk: MockClerkFapi): Promise<MockTargetSaas
   return {
     origin: `http://127.0.0.1:${addr.port}`,
     server,
-    publishableKey,
     requests,
   }
 }
@@ -567,7 +499,7 @@ const MODEL_KEY_2 = 'sk-or-v1-e2e-second-profile-secret-22222222'
 
 describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys', { timeout: 90_000 }, () => {
   let skipReason: string | null = null
-  let clerkServer: MockClerkFapi | undefined
+  let importedCredential: ImportedSessionCredential | undefined
   let targetServer: MockTargetSaas | undefined
   let modelServer: MockModelProvider | undefined
   let kovo: SpawnedKovoServer | undefined
@@ -587,8 +519,8 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
       return
     }
     ensureBuilt()
-    clerkServer = await startMockClerkFapi()
-    targetServer = await startMockTargetSaas(clerkServer)
+    importedCredential = mintImportedSessionCredential()
+    targetServer = await startMockTargetSaas(importedCredential)
     modelServer = await startMockModelProvider([MODEL_KEY_1, MODEL_KEY_2])
     kovo = await startKovoServer()
     browser = await pwEnv.pw.chromium.launch({
@@ -615,7 +547,6 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
     }
     await Promise.all([
       closeHttpServer(targetServer?.server),
-      closeHttpServer(clerkServer?.server),
       closeHttpServer(modelServer?.server),
     ])
   })
@@ -679,8 +610,8 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
     assert.deepEqual(pageErrors, [], `Unexpected browser pageerror(s): ${pageErrors.join('; ')}`)
   })
 
-  it('Journey 2: Test Accounts (<PersonaFormModal>) auto-label, removed fields, top-level Header name, and Clerk __client auto-refresh', async t => {
-    if (skipReason || !page || !kovo || !targetServer || !clerkServer) {
+  it('Journey 2: Test Accounts (<PersonaFormModal>) auto-label, removed fields, top-level Header name, imported cookie/token', async t => {
+    if (skipReason || !page || !kovo || !targetServer || !importedCredential) {
       t.skip(skipReason ?? 'Browser setup unavailable')
       return
     }
@@ -796,7 +727,7 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
     await page.setViewportSize({ width: 1280, height: 800 })
     await assertPersonaFormDialogGeometry('Mode 2 Header/Cookie/cURL (1280x800)')
 
-    // 4. Back to Step 2 -> Selecting Automated Login -> Step 3 -> Clerk __client cookie (auto-refresh) works cleanly end-to-end.
+    // 4. Back to Step 2 -> Selecting Automated Login -> Step 3 -> Imported cookie / token works cleanly end-to-end.
     await dialog.getByRole('button', { name: /Back/ }).click()
     await dialog.getByRole('radio', { name: /Automated Login/ }).click()
     await dialog.getByRole('button', { name: /Continue/ }).click()
@@ -807,43 +738,41 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
     await page.setViewportSize({ width: 1440, height: 900 })
     const adapterSelect = dialog.locator('select[name="loginAdapter"]')
     await adapterSelect.waitFor({ state: 'visible', timeout: 5_000 })
-    await adapterSelect.selectOption('clerk_client')
-    const clerkCookieInput = dialog.locator('input[name="secret"]')
-    const clerkFapiInput = dialog.getByRole('textbox', { name: /Clerk Frontend API URL/ })
-    await clerkCookieInput.waitFor({ state: 'visible', timeout: 5_000 })
-    await clerkFapiInput.waitFor({ state: 'visible', timeout: 5_000 })
+    await adapterSelect.selectOption('imported')
+    const importedSecretInput = dialog.getByRole('textbox', { name: /Imported cookie or token/ })
+    await importedSecretInput.waitFor({ state: 'visible', timeout: 5_000 })
+    assert.equal(await importedSecretInput.getAttribute('name'), 'secret')
 
-    await clerkCookieInput.fill(`__client=${clerkServer.expectedClientCookie}`)
-    await clerkFapiInput.fill(clerkServer.origin)
+    await importedSecretInput.fill(importedCredential.cookieHeader)
 
-    // Add mock Clerk FAPI loopback origin to Allowed sites (keeping target SaaS first as primary target).
+    // Allowed sites holds only the target SaaS: an imported credential needs no extra IdP origin.
     const allowlistTextarea = dialog.locator('textarea[name="originAllowlist"]')
     await allowlistTextarea.waitFor({ state: 'visible', timeout: 5_000 })
-    await allowlistTextarea.fill(`${targetServer.origin}\n${clerkServer.origin}`)
+    await allowlistTextarea.fill(targetServer.origin)
 
     // A dirty wizard (pasted credential) survives a stray backdrop press with every field intact.
     await pressBackdrop(page)
     assert.equal(await dialog.isVisible(), true, 'Backdrop press must not dismiss a dirty PersonaFormModal')
     assert.equal(
-      await clerkCookieInput.inputValue(),
-      `__client=${clerkServer.expectedClientCookie}`,
+      await importedSecretInput.inputValue(),
+      importedCredential.cookieHeader,
       'Pasted credential must survive a backdrop press',
     )
 
     await dialog.getByRole('button', { name: 'Save test account', exact: true }).click()
     await dialog.waitFor({ state: 'hidden', timeout: 10_000 })
 
-    // Verify saved persona renders with derived handle "user-a", Clerk badge, and never leaks secret.
+    // Verify saved persona renders with derived handle "user-a", imported badge, and never leaks secret.
     const personasSection = page.getByRole('region', { name: 'Test accounts' })
     await personasSection.getByRole('status').filter({ hasText: 'Saved test account "user-a"' }).waitFor({
       state: 'visible',
       timeout: 10_000,
     })
     const sectionText = await personasSection.innerText()
-    assert.ok(sectionText.includes('Clerk __client (auto-refresh)'), 'Expected Clerk __client badge on saved test account')
-    assert.equal(sectionText.includes(clerkServer.expectedClientCookie), false, 'Clerk __client secret must never render in DOM')
+    assert.ok(sectionText.includes('imported cookie/token'), 'Expected imported cookie/token badge on saved test account')
+    assert.equal(sectionText.includes(importedCredential.jwt), false, 'Imported credential must never render in DOM')
 
-    // Click "Verify sign-in" to exercise the real Clerk FAPI -> JWT mint -> target SaaS verification flow.
+    // Click "Verify sign-in" to exercise the imported custody -> JWT exp refresh -> target SaaS verification flow.
     // The label stays "Verify sign-in" (no width shift, no glyph in the accessible name); the badge carries the verdict.
     const verifyButton = personasSection.getByRole('button', { name: 'Verify sign-in', exact: true })
     const verifyWidthBefore = (await verifyButton.boundingBox())?.width ?? 0
@@ -862,16 +791,12 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
     )
     const verifiedText = await personasSection.innerText()
     assert.match(verifiedText, /HTTP 200/, 'Verify sign-in must display HTTP 200 badge')
-    assert.match(verifiedText, /Clerk \(auto-refresh/, 'Verify sign-in must display Clerk auto-refresh adapter hint')
-    assert.ok(clerkServer.clientRequests >= 1, 'Mock Clerk FAPI must have received GET /v1/client')
-    assert.ok(clerkServer.tokenRequests >= 1, 'Mock Clerk FAPI must have received POST /v1/client/sessions/:id/tokens')
-    assert.ok(clerkServer.mintedJwts.length >= 1, 'Mock Clerk FAPI must have minted a fresh session JWT')
+    assert.match(verifiedText, /Imported Cookie\/Token/, 'Verify sign-in must display the imported adapter hint')
+    assert.ok(targetServer.requests.some(r => r.authed), 'Mock SaaS must have received the imported credential')
 
-    // Confirm mock SaaS /api/me returns 200 with the freshly minted Clerk JWT.
-    const authedMe = await fetch(`${targetServer.origin}/api/me`, {
-      headers: { Cookie: `__session=${clerkServer.mintedJwts.at(-1)}` },
-    })
-    assert.equal(authedMe.status, 200, 'Mock SaaS /api/me must return 200 with minted Clerk JWT')
+    // Confirm mock SaaS /api/me returns 200 with the imported credential.
+    const authedMe = await fetch(`${targetServer.origin}/api/me`, { headers: { Cookie: importedCredential.cookieHeader } })
+    assert.equal(authedMe.status, 200, 'Mock SaaS /api/me must return 200 with the imported credential')
     assert.deepEqual(pageErrors, [], `Unexpected browser pageerror(s): ${pageErrors.join('; ')}`)
   })
 

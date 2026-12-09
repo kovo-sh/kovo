@@ -34,15 +34,17 @@ import {
 } from '../engine/autorize-handoff.ts'
 import { executeAutorizeReplay, type AutorizeReplayTransport } from '../engine/autorize-replay.ts'
 import { persistConfirmedScriptProofFinding } from '../engine/script-proof-finding.ts'
-import type {
-  MatrixSweepConfirmResult,
-  MatrixSweepResult,
-  MatrixSweepTelemetry,
-  Option7PreSwarmHandoff,
-  PreSwarmConfirmed,
-  PreSwarmHandle,
-  PreSwarmOutcome,
-  PreSwarmSettlement,
+import {
+  matrixSweepStopLabel,
+  type MatrixSweepConfirmResult,
+  type MatrixSweepResult,
+  type MatrixSweepStopReason,
+  type MatrixSweepTelemetry,
+  type Option7PreSwarmHandoff,
+  type PreSwarmConfirmed,
+  type PreSwarmHandle,
+  type PreSwarmOutcome,
+  type PreSwarmSettlement,
 } from '../engine/engine-contracts.ts'
 import { runStaticObligationSweep } from '../engine/static-obligation-sweep.ts'
 import {
@@ -86,13 +88,13 @@ export { sessionEventSink }
  * honours ONLY the plain run stop. Pure over the injected clock + run-row readers.
  */
 export function resolveMatrixSweepSlotStop(input: {
-  readonly runStop: () => string | null
+  readonly runStop: () => MatrixSweepStopReason | null
   readonly deadlineMs: number
   readonly now: () => number
   readonly budgetRequests: number
   readonly spentRequests: () => number
   readonly onEvent: StageEvent
-}): { readonly shouldStop: () => string | null; readonly reserveMs: number } {
+}): { readonly shouldStop: () => MatrixSweepStopReason | null; readonly reserveMs: number } {
   const { runStop, deadlineMs, now, onEvent } = input
   const reserveMs = Number.isFinite(deadlineMs)
     ? resolveMatrixSweepConfirmReserveMs(deadlineMs - now())
@@ -102,7 +104,7 @@ export function resolveMatrixSweepSlotStop(input: {
   const graceStop =
     reserveMs <= 0
       ? runStop
-      : (): string | null => {
+      : (): MatrixSweepStopReason | null => {
           const hostStop = runStop()
           if (hostStop !== null) return hostStop
           if (now() < sweepDeadline) return null
@@ -157,7 +159,7 @@ export function emptyPreSwarmSweep(sweepId: string): MatrixSweepResult {
     anomalies: [],
     confirmedCount: 0,
     elapsedMs: 0,
-    aborted: false,
+    stop: { kind: 'completed' },
   }
 }
 
@@ -178,7 +180,7 @@ function toPreSwarmConfirm(res: VerifyPlane1AnomaliesResult | null): MatrixSweep
 export interface RunSessionPreSwarmOptions {
   readonly reserveForInvestigator: boolean
   /** Extra sweep/replay slot stop (the concurrent stream's wall-clock ceiling); confirmation never honours it. */
-  readonly slotStop?: () => string | null
+  readonly slotStop?: () => MatrixSweepStopReason | null
   /**
    * The concurrent stream's wall-clock ceiling: the stage's hard child deadline is clamped to it and to
    * `PRE_SWARM_STAGE_DEADLINES.stageMaxMs`. Absent (`--no-llm` sole driver) = the run window.
@@ -282,7 +284,7 @@ async function runPreSwarmStage(
         stageMs: finite(deadlines.stageMs),
         seedSweepMs: finite(deadlines.seedSweepMs),
         seedSweepDeadlineReached: seed.signal.aborted && !stage.signal.aborted,
-        stopReason: result.sweep?.stopReason ?? null,
+        stopReason: matrixSweepStopLabel(result.sweep.stop),
       },
     )
     return result
@@ -311,10 +313,10 @@ async function runPreSwarmStageBody(
     return { sweep: null, confirm: null, telemetry: null, handoff: handoff(null) }
   }
   const startedAt = Date.now()
-  const runStop = (): string | null =>
+  const runStop = (): MatrixSweepStopReason | null =>
     graph.signal.aborted ? 'aborted' : Date.now() >= session.deadlineMs ? 'timed_out' : null
   // Every stage consumer (sweep, replay AND confirmation) honours the hard stage deadline, never only the run stop.
-  const stageStop = (): string | null =>
+  const stageStop = (): MatrixSweepStopReason | null =>
     runStop() ?? (signal.aborted ? PRE_SWARM_STAGE_DEADLINE_STOP_REASON : null)
   const onEvent = sessionEventSink(session)
   const onConfirmed = (outcome: PreSwarmConfirmed['outcome'], findingId: string) => {
@@ -328,7 +330,9 @@ async function runPreSwarmStageBody(
     : null
   const budgetStop = budget?.shouldStop ?? stageStop
   const extraStop = opts.slotStop
-  const slotStop = extraStop ? (): string | null => budgetStop() ?? extraStop() : budgetStop
+  const slotStop = extraStop
+    ? (): MatrixSweepStopReason | null => budgetStop() ?? extraStop()
+    : budgetStop
   let laneRequests = 0
   const onRequest = () => void (laneRequests += 1)
   const capture = new Plane1ExchangeCapture()
@@ -471,8 +475,10 @@ async function runPreSwarmStageBody(
   const leadsProduced = autorizeDifferentialLeads(stageDossiers)
   const factoryCounters = session.entityFactory.snapshotCounters()
 
-  const stopReason =
-    slotStop() ?? (replay?.aborted || graph.signal.aborted ? 'aborted' : 'completed')
+  const stopCause = slotStop() ?? (replay?.aborted || graph.signal.aborted ? 'aborted' : null)
+  const stop: MatrixSweepResult['stop'] =
+    stopCause === null ? { kind: 'completed' } : { kind: 'aborted', reason: stopCause }
+  const stopReason = matrixSweepStopLabel(stop)
   const confirm = { ...toPreSwarmConfirm(autorizeConfirm), remainingLeads: leadsProduced }
   const slotsPlanned = fallback.requestsSent + (replay?.framesConsidered ?? 0)
   const slotsExecuted = fallback.requestsSent + (replay?.armsSent ?? 0)
@@ -493,11 +499,7 @@ async function runPreSwarmStageBody(
     seededObjectsCount: factoryCounters['fixture.mints_ok'],
     enrichedRoutesCount: fallback.enrichedRoutesCount,
     elapsedMs,
-    aborted: Boolean(replay?.aborted || graph.signal.aborted),
-    slotsTotal: slotsPlanned,
-    slotsProbed: slotsExecuted,
-    slotsUnreached: 0,
-    stopReason,
+    stop,
   }
   const summaryNote =
     `Autorize pre-swarm completed: ${slotsExecuted} probe(s), ${anomaliesFound} anomaly(ies), ` +
@@ -584,9 +586,9 @@ async function runPreSwarmStageBody(
 /** `resolveMatrixSweepSlotStop` over the session's run row (budget + spend) and the wall clock. */
 function investigatorReserve(
   session: RunSession,
-  runStop: () => string | null,
+  runStop: () => MatrixSweepStopReason | null,
   onEvent: StageEvent,
-): { readonly shouldStop: () => string | null; readonly reserveMs: number } {
+): { readonly shouldStop: () => MatrixSweepStopReason | null; readonly reserveMs: number } {
   const { storage } = session.graph
   const readRun = () => {
     try {
@@ -694,7 +696,7 @@ export class PreSwarmStream implements PreSwarmHandle {
  * `pre_swarm.wallclock_ceiling_reached`); C32 W1 adds the hard child-signal deadline (`<= stageMaxMs`) over the whole
  * stage. The returned typed handle is the stage's ONLY output (the engine receives it as the live seam's `preSwarm`):
  * kernel-confirmed outcomes reach the engine live through it, and its settled handoff carries the matrix-sweep summary
- * (`stopReason`, `leadsProduced`) the engine merges. `--no-llm` keeps the synchronous `runSessionPreSwarmStage`.
+ * (`stop`, `leadsProduced`) the engine merges. `--no-llm` keeps the synchronous `runSessionPreSwarmStage`.
  */
 export function startAsyncPreSwarmStream(
   session: RunSession,
@@ -705,7 +707,7 @@ export function startAsyncPreSwarmStream(
   const { ceilingMs, windowMs } = resolvePreSwarmWallclockCeiling(session.deadlineMs - startedAt)
   const onEvent = sessionEventSink(session)
   let reported = false
-  const wallclockStop = (): string | null => {
+  const wallclockStop = (): MatrixSweepStopReason | null => {
     const elapsedMs = now() - startedAt
     if (elapsedMs < ceilingMs) return null
     if (!reported) {
