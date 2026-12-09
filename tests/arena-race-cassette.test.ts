@@ -1,5 +1,5 @@
 /**
- * Real-process arena LLM cassette loop (`scripts/lib/arena-cassette.mjs`): spawns the ACTUAL `scripts/arena-race.ts`
+ * Real-process arena LLM cassette loop (`scripts/lib/arena-cassette.mts`): spawns the ACTUAL `scripts/arena-race.ts`
  * twice against a loopback multi-tenant target:
  *
  *   a) `--record-cassettes <dir>` with a `$0` model profile pointed at a real Synth-LLM loopback listener
@@ -25,7 +25,7 @@ import { hasSecretLeak, loadCassetteFile } from '../src/server/engine/cassette.t
 import { seedReplayDataDir } from '../scripts/lib/warm-farm-llm-replay.ts'
 import { scriptedPolicy } from '../scripts/lib/synth-llm/replay-policies.ts'
 import { createSynthLlmServer, type SynthLlmServer } from '../scripts/lib/synth-llm/server.ts'
-import { CASSETTE_SECRET_LEAK, openArenaCellCassette } from '../scripts/lib/arena-cassette.mjs'
+import { CASSETTE_SECRET_LEAK, openArenaCellCassette } from '../scripts/lib/arena-cassette.mts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const ARENA = join(ROOT, 'scripts', 'arena-race.ts')

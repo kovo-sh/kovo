@@ -1,5 +1,5 @@
 /**
- * Provider-wire cassette turns (`createCassetteRecorder().recordWireTurn`, used by `scripts/lib/arena-cassette.mjs`)
+ * Provider-wire cassette turns (`createCassetteRecorder().recordWireTurn`, used by `scripts/lib/arena-cassette.mts`)
  * replay over the real Synth-LLM `/v1/responses` wire through the ONE shared recorder + `replayCassettePolicy`:
  *   - wire turns get the same `redact()` + `<origin:k>` + `<exchange:last>` scrub as Option 7 turns (no recorder drift);
  *   - the prefix session key is loopback-port independent (`keyOrigins`), so a recording replays on a new port;

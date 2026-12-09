@@ -37,7 +37,7 @@
  * (`--health-path`, 2xx/3xx = alive) and a target that dies is `target_died` (retried once after `--restart-hook`
  * when configured, never scored as 0). `PREMATURE_NON_BUDGET_STOP`, `TARGET_LIVENESS_LOST`, `COHORT_ASYMMETRY`, or
  * `TWIN_CELL_FAILED` turn the `WINNER:` line into `INCONCLUSIVE (FAIRNESS_VIOLATION: ...)`.
- * LLM cassettes (`lib/arena-cassette.mjs`): every cell records to / replays `$0` (Synth-LLM SSE replay lane) from
+ * LLM cassettes (`lib/arena-cassette.mts`): every cell records to / replays `$0` (Synth-LLM SSE replay lane) from
  * `<dir>/<engine>__<target>.jsonl`; cells carry `cassetteMode` + `cassettePath` (+ playback `cassetteTelemetry`).
  */
 import { spawnSync } from 'node:child_process'
@@ -53,7 +53,7 @@ import type {
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import { createArenaCellTick } from './lib/arena-cell-tick.ts'
-import { openArenaCellCassette, resolveArenaCassetteMode } from './lib/arena-cassette.mjs'
+import { openArenaCellCassette, resolveArenaCassetteMode } from './lib/arena-cassette.mts'
 import type { CellHostStop } from './lib/arena-host-coverage.ts'
 import { createHostedRepoShell } from './lib/hosted-repo-shell.ts'
 import * as arenaStop from './lib/arena-graceful-stop.ts'

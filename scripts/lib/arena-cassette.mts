@@ -14,6 +14,15 @@
  * Flush safety: the recorder truncates the file to its manifest at cell start and appends one synchronous line per
  * turn, so a wall-clock stop or SIGTERM between turns always leaves a parseable cassette.
  */
+import type {
+  KovoScanRuntimeOptions,
+  RuntimeLlmPort,
+  RuntimeLlmProfileConfig,
+  RuntimeLlmRequest,
+} from '../../src/server/app/kovo-scan-runtime-adapter.ts'
+import type { CassetteWireTurn } from '../../src/server/engine/cassette.ts'
+import type { NamedSecret } from '../../src/server/redact.ts'
+import type { ReplayLlmTelemetry } from './warm-farm-llm-replay.ts'
 import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -26,12 +35,54 @@ import { resolveEnabledProfilesFromDataDir } from '../../src/server/app/kovo-sca
 import { parseResponsesRequest } from './synth-llm/world-tracker.ts'
 import { REPLAY_PROFILE_NAME, startReplayLlm } from './warm-farm-llm-replay.ts'
 
-const KEY_MODEL = 'kovo-arena-cassette-key'
+/** Key-only wire config: `buildResponsesPayload` reads `model`/`reasoningEffort`; nothing here is ever sent. */
+const KEY_CONFIG: RuntimeLlmProfileConfig = {
+  endpoint: '',
+  model: 'kovo-arena-cassette-key',
+  protocol: 'responses',
+  apiKey: '',
+  inputCostPerMtok: 0,
+  cachedInputCostPerMtok: 0,
+  outputCostPerMtok: 0,
+}
 /** The operator loopback-model opt-in the `$0` replay profile needs (same switch as `warm-farm-llm-replay.ts`). */
 const LOCAL_MODEL_ENV = 'KOVO_ALLOW_LOCAL_MODEL'
 
+export type ArenaCassetteMode = 'record' | 'playback' | 'none'
+export interface ArenaCassetteSelection {
+  readonly mode: ArenaCassetteMode
+  readonly dir: string | null
+}
+export type ArenaCassetteTelemetry = ReplayLlmTelemetry
+export interface ArenaCellCassetteSummary {
+  readonly cassetteMode: ArenaCassetteMode
+  readonly cassettePath: string | null
+  /** Playback only: the `$0` replay lane's wire telemetry (snapshotted at `close()`). */
+  readonly cassetteTelemetry?: ArenaCassetteTelemetry
+}
+export interface ArenaCellCassette {
+  readonly runtimeOptions: Partial<Pick<KovoScanRuntimeOptions, 'dataDir' | 'profileFilter'>>
+  wrap(llm: RuntimeLlmPort | null): RuntimeLlmPort | null
+  close(): Promise<void>
+  /** Call after `close()`; throws `ArenaCassetteError` (`cassette_secret_leak_detected`) on a replay-wire leak. */
+  finalSummary(): ArenaCellCassetteSummary
+}
+export interface OpenArenaCellCassetteInput {
+  readonly mode: ArenaCassetteMode
+  readonly dir: string | null
+  readonly engineId: string
+  readonly target: string
+  readonly dataDir?: string | null
+  readonly profileFilter?: string
+  readonly origins: readonly string[]
+  readonly secrets?: readonly NamedSecret[]
+  readonly env?: Record<string, string | undefined>
+  readonly startReplay?: typeof startReplayLlm
+}
+
 export class ArenaCassetteError extends Error {
-  constructor(message, code = 'cassette_error') {
+  readonly code: string
+  constructor(message: string, code = 'cassette_error') {
     super(message)
     this.name = 'ArenaCassetteError'
     this.code = code
@@ -39,13 +90,13 @@ export class ArenaCassetteError extends Error {
 }
 
 /** Fail-closed reason when the replay wire saw a registered secret (parity: `warm-farm-cassette-replay.mjs`). */
-export const CASSETTE_SECRET_LEAK = 'cassette_secret_leak_detected'
+export const CASSETTE_SECRET_LEAK = 'cassette_secret_leak_detected' as const
 
-/**
- * Cassette mode for the race from `--record-cassettes <dir>` / `--playback-cassettes <dir>` (mutually exclusive).
- * @returns {{ mode: 'record' | 'playback' | 'none', dir: string | null }}
- */
-export function resolveArenaCassetteMode({ recordDir = null, playbackDir = null } = {}) {
+/** Cassette mode for the race from `--record-cassettes <dir>` / `--playback-cassettes <dir>` (mutually exclusive). */
+export function resolveArenaCassetteMode({
+  recordDir = null,
+  playbackDir = null,
+}: { readonly recordDir?: string | null; readonly playbackDir?: string | null } = {}): ArenaCassetteSelection {
   if (recordDir && playbackDir)
     throw new ArenaCassetteError(
       '--record-cassettes and --playback-cassettes are mutually exclusive',
@@ -55,17 +106,20 @@ export function resolveArenaCassetteMode({ recordDir = null, playbackDir = null 
   return { mode: 'none', dir: null }
 }
 
-const safeSegment = s => String(s).replace(/[^A-Za-z0-9._-]/g, '_')
+const safeSegment = (s: string): string => String(s).replace(/[^A-Za-z0-9._-]/g, '_')
 
 /** Deterministic per-cell cassette path: `<dir>/<engine>__<target>.jsonl`. */
-export function cellCassettePath(dir, engineId, target) {
+export function cellCassettePath(dir: string, engineId: string, target: string): string {
   return join(dir, `${safeSegment(engineId)}__${safeSegment(target)}.jsonl`)
 }
 
 /** Replay-listener view key of one runtime request (`parseResponsesRequest` over the wire payload). */
-function wireTurnKey(req, origins) {
+function wireTurnKey(
+  req: RuntimeLlmRequest,
+  origins: readonly string[],
+): Pick<CassetteWireTurn, 'assetKey' | 'turnIndex'> {
   const view = parseResponsesRequest({
-    body: buildResponsesPayload({ model: KEY_MODEL }, req),
+    body: buildResponsesPayload(KEY_CONFIG, req),
     keyOrigins: origins,
   })
   const hash = view.sessionKey.split(':').at(-1) ?? view.sessionKey
@@ -75,10 +129,10 @@ function wireTurnKey(req, origins) {
   }
 }
 
-function parseArgs(raw) {
+function parseArgs(raw: string): Record<string, unknown> {
   try {
-    const v = JSON.parse(raw)
-    if (v && typeof v === 'object' && !Array.isArray(v)) return v
+    const v: unknown = JSON.parse(raw)
+    if (v && typeof v === 'object' && !Array.isArray(v)) return v as Record<string, unknown>
   } catch (err) {
     if (!(err instanceof SyntaxError)) throw err
   }
@@ -86,7 +140,11 @@ function parseArgs(raw) {
 }
 
 /** Live port whose every served turn is recorded by the shared `createCassetteRecorder`. */
-function recordingPort(port, recorder, origins) {
+function recordingPort(
+  port: RuntimeLlmPort,
+  recorder: ReturnType<typeof createCassetteRecorder>,
+  origins: readonly string[],
+): RuntimeLlmPort {
   return {
     model: port.model,
     calls: () => port.calls(),
@@ -108,7 +166,7 @@ function recordingPort(port, recorder, origins) {
   }
 }
 
-const NO_CASSETTE = Object.freeze({
+const NO_CASSETTE: ArenaCellCassette = Object.freeze<ArenaCellCassette>({
   runtimeOptions: {},
   wrap: llm => llm,
   close: async () => {},
@@ -119,7 +177,11 @@ const NO_CASSETTE = Object.freeze({
  * Playback summary over the replay lane's wire telemetry (snapshotted at `close()`, before the listener stops).
  * Fails closed with `cassette_secret_leak_detected` when a registered secret reached the replay wire.
  */
-function playbackFinalSummary(summary, telemetry, cellId) {
+function playbackFinalSummary(
+  summary: ArenaCellCassetteSummary,
+  telemetry: ArenaCassetteTelemetry,
+  cellId: string,
+): ArenaCellCassetteSummary {
   const { served, remaining, sseStreamsCompleted, secretLeaksDetected } = telemetry
   if (secretLeaksDetected > 0)
     throw new ArenaCassetteError(
@@ -150,10 +212,10 @@ export async function openArenaCellCassette({
   secrets = [],
   env = process.env,
   startReplay = startReplayLlm,
-}) {
+}: OpenArenaCellCassetteInput): Promise<ArenaCellCassette> {
   if (mode === 'none' || !dir) return NO_CASSETTE
   const path = cellCassettePath(dir, engineId, target)
-  const summary = { cassetteMode: mode, cassettePath: path }
+  const summary: ArenaCellCassetteSummary = { cassetteMode: mode, cassettePath: path }
   if (mode === 'playback') {
     if (!existsSync(path)) throw new ArenaCassetteError(`cassette not found for playback: ${path}`)
     // `--playback-cassettes` is the explicit operator opt-in for the loopback replay endpoint.
@@ -163,7 +225,7 @@ export async function openArenaCellCassette({
       origins,
       dataDir: mkdtempSync(join(tmpdir(), 'kovo-arena-replay-')), // removed by `close()`
     })
-    let telemetry = null
+    let telemetry: ArenaCassetteTelemetry | null = null
     const snapshot = () => (telemetry ??= replay.telemetry())
     return {
       runtimeOptions: { dataDir: replay.dataDir, profileFilter: REPLAY_PROFILE_NAME },
