@@ -25,6 +25,7 @@ import { randomUUID } from 'node:crypto'
 import { constants as fsConstants, cpSync, mkdirSync, rmSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { createPersona, newProject, newRun, runCommand } from '../../domain.ts'
+import { maxRpsPerOriginCeiling } from '../../domain/primitives.ts'
 import { normalizePersonaExtraHeaders } from '../boundary/custody/persona-extra-headers.ts'
 import type { PersonaReauth } from '../boundary/transport/persona-auth-custody.ts'
 import { createProjectPersona } from '../boundary/custody/vault.ts'
@@ -160,6 +161,11 @@ export interface InProcessExecutionSeamOptions {
   /** `selectProfilePool` substring over the Store's model profiles; a filter matching 0 enabled profiles fails closed. */
   readonly profileFilter?: string
   readonly budgetUsd: number
+  /**
+   * Per-origin broker rate (`run.maxRpsPerOrigin`), clamped to `[1, maxRpsPerOriginCeiling]` (a clamp bumps
+   * `seam.in_process.max_rps_clamped`; a non-finite value throws). Omitted keeps the domain default.
+   */
+  readonly maxRpsPerOrigin?: number
   readonly maxDurationMs: number
   readonly signal: AbortSignal
 }
@@ -223,6 +229,7 @@ function mountCellRepo(
 function createApprovedRun(
   opts: InProcessExecutionSeamOptions,
   credentials: readonly VaultCredential[],
+  rate: CellRate,
 ): {
   run: Run
   repoMount: string | null
@@ -238,11 +245,24 @@ function createApprovedRun(
   )
   const repoMount = mountCellRepo(storage, project.id, opts.repo)
   try {
-    return { run: approveRun(opts, credentials, project.id), repoMount }
+    return { run: approveRun(opts, credentials, project.id, rate), repoMount }
   } catch (err) {
     if (repoMount) rmSync(repoMount, { recursive: true, force: true })
     throw err
   }
+}
+
+/** The run's per-origin rate: a finite request clamped into the domain's `[1, ceiling]`; omitted => domain default. */
+type CellRate =
+  | { readonly kind: 'default' }
+  | { readonly kind: 'set'; readonly rps: number; readonly clamped: boolean }
+
+function cellMaxRpsPerOrigin(requested: number | undefined): CellRate {
+  if (requested === undefined) return { kind: 'default' }
+  if (!Number.isFinite(requested))
+    throw new Error(`in-process cell maxRpsPerOrigin must be finite (got ${requested})`)
+  const rps = Math.min(maxRpsPerOriginCeiling, Math.max(1, Math.floor(requested)))
+  return { kind: 'set', rps, clamped: rps !== requested }
 }
 
 /** Vault personas + an approved, scoped run, through the domain schemas (every default is the domain's). */
@@ -250,6 +270,7 @@ function approveRun(
   opts: InProcessExecutionSeamOptions,
   credentials: readonly VaultCredential[],
   projectId: string,
+  rate: CellRate,
 ): Run {
   const { storage } = opts
   const project = { id: projectId }
@@ -293,6 +314,7 @@ function approveRun(
     assetIds,
     consent: true,
     approvedPersonaIds: personaIds,
+    ...(rate.kind === 'set' ? { maxRpsPerOrigin: rate.rps } : {}),
   })
   return storage.run(created.id)
 }
@@ -466,7 +488,8 @@ export async function createInProcessExecutionSeam(
   opts: InProcessExecutionSeamOptions,
 ): Promise<InProcessExecutionSeam> {
   const profiles = cellProfilePool(opts.storage, opts.profileFilter)
-  const { run, repoMount } = createApprovedRun(opts, vaultCredentials(opts.personas))
+  const rate = cellMaxRpsPerOrigin(opts.maxRpsPerOrigin)
+  const { run, repoMount } = createApprovedRun(opts, vaultCredentials(opts.personas), rate)
   const removeRepoMount = (): void => {
     if (repoMount) rmSync(repoMount, { recursive: true, force: true })
   }
@@ -534,6 +557,7 @@ export async function createInProcessExecutionSeam(
         `in-process cell ${opts.repo.kind} repo binding did not resolve (repo port ${contract.repo.kind})`,
       )
     bump('seam.in_process.cells_bound')
+    if (rate.kind === 'set' && rate.clamped) bump('seam.in_process.max_rps_clamped')
     bump('seam.in_process.declared_personas', opts.personas.length)
     bump(`seam.in_process.repo_${opts.repo.kind}`)
     bump('seam.in_process.profiles_selected', profiles.length)
