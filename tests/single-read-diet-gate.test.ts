@@ -182,7 +182,11 @@ describe('single-read-diet-gate YIELD conditions', () => {
   it('never yields claude_quota_guard on non-CLI agy-usage readings; genuine CLI exhaustion still yields', () => {
     const { repo, state, pool } = sandbox()
     // pool-scheduler reports agy-usage snapshots as tier `full`: 9.36% remaining is NOT 90.64% consumed.
-    const agy = run(repo, state, pool({ weeklyPct: 9.36, tier: 'full', source: 'agy-usage-non-cli' }))
+    const agy = run(
+      repo,
+      state,
+      pool({ weeklyPct: 9.36, tier: 'full', source: 'agy-usage-non-cli' }),
+    )
     assert.equal(agy.action, 'DISPATCH')
     assert.equal(agy.weeklyConsumedPct, null)
     const cli = run(repo, state, pool({ weeklyPct: 9.36, tier: 'r305_only', source: 'file' }))
