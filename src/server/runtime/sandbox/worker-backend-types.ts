@@ -644,8 +644,6 @@ export interface WorkerHost {
   readVerifySdkFiles(): Array<{ name: string; content: string }>
   /** Per-container `/kovo-ipc` host dir (tmpfs or DooD scratch) with owner/group-only modes. */
   makeOneShotIpcDir(sessionId: string | undefined): { ipcDir: string; cleanupDir: string }
-  /** Repo staging deny policy (shared safety primitive). */
-  isSensitiveRepoEntry(relPosixPath: string, entryName: string, isDir: boolean): boolean
   /** Worker image: explicit input, then `KOVO_WORKER_IMAGE`, then the pinned default tag. */
   resolveWorkerImage(explicitImage: string | undefined): string
 }
