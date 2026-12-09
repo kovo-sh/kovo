@@ -36,7 +36,6 @@ import {
   collectAllPages,
   confirmedCategoryFamily,
   dedupePromotableCodeAuditFacts,
-  templatesMentionedInText,
 } from './exec-dispatch-helpers.ts'
 import {
   createRunOrchestrationState,
@@ -409,48 +408,21 @@ export function countConsecutiveDrySteps(
   return dry
 }
 
-const CODE_AUDIT_DEFECT_SIGNAL_RE = /\b(?:missing|absent|omits?|lacks?|without|bypass(?:es|able)?|unauthenticated|unverified|untrusted|forged?|spoof(?:ed|ing)?|broken|weak|improper|unsafe|inject(?:ion|able)?|idor|bola|bfla|ssrf|csrf|xss|sqli|rce|desync|smuggl(?:ing|ed)?|asymmetry|asymmetric|mismatch|inconsistent|cross[- ]?tenant|privilege\s+escalation|escalat(?:e|ion)|unauthorized|state[- ]?machine|creator\/approver|self[- ]?approv|replay|race\s+condition|toctou|mass\s+assignment|leak(?:s|ed|ing)?|expos(?:e|es|ed|ure)|plaintext|in[- ]?log|log\s+sink|cache\s+poison|trust[- ]?boundary|secret|token|signing\s+key|hmac|jwt|credential|api[- ]?key|private[- ]?key)\b/i
-const CODE_AUDIT_BOUNDARY_SINK_RE = /\b(?:cross[- ]?service|multi[- ]?service|multi[- ]?hop|downstream|upstream|outbound[- ]?fetch|async[- ]?worker|background\s+worker|queue\s+consumer|webhook|graphql|websocket|sse|stream|proxy|edge\s+gateway|internal\s+service|x-forwarded|forwarded[- ]?header|cache[- ]?key|storage\s+sink|export\s+sink|server\s+action)\b/i
 const CODE_AUDIT_NON_DEFECT_SUBKINDS = new Set(['hop_checkpoint', 'chain_hop'])
 
 /**
- * Identify non-tainted facts produced during Source-First Code Audit that describe a concrete
- * security defect, authz asymmetry, trust-boundary leak, secret/token exposure, or multi-service
- * sink — even when recorded under a general fact kind rather than `code_audit_suspect`.
+ * Promotable Source-First Code Audit lead: an untainted, open (see `isClosedOrRefutedAuditFact`) fact whose
+ * structured `kind` / `data.subkind` is `code_audit_suspect`. General facts are never promoted (no prose classification).
  */
-export function isPromotableCodeAuditFact(fact: { kind: string; summary: string; data: unknown; tainted?: boolean }, options?: { sourceMounted?: boolean }): boolean {
+export function isPromotableCodeAuditFact(
+  fact: { kind: string; data: unknown; tainted?: boolean }, options?: { sourceMounted?: boolean },
+): boolean {
   if (fact.tainted || options?.sourceMounted === false || isClosedOrRefutedAuditFact(fact)) return false
-  const kind = String(fact.kind)
   const data = (fact.data && typeof fact.data === 'object' ? fact.data : {}) as Record<string, unknown>
   if (data.source === 'deterministic_engine') return false
   const subkind = typeof data.subkind === 'string' ? data.subkind : ''
   if (CODE_AUDIT_NON_DEFECT_SUBKINDS.has(subkind)) return false
-  if (kind === 'code_audit_suspect' || subkind === 'code_audit_suspect') return true
-  if (kind === 'tech_fingerprint') return false
-
-  const dataPieces: string[] = []
-  for (const key of [
-    'hypothesis', 'defect', 'vulnerability', 'authCheck', 'ownershipCheck', 'sinkKind',
-    'routeOrAction', 'endpoint', 'path', 'file', 'impact', 'trustBoundary', 'asymmetry',
-    'category', 'title', 'detail', 'notes', 'summary',
-  ]) {
-    const val = data[key]
-    if (typeof val === 'string' && val.trim()) dataPieces.push(val.trim())
-  }
-  const combined = `${fact.summary} ${dataPieces.join(' ')}`.slice(0, 2400)
-  if (CODE_AUDIT_DEFECT_SIGNAL_RE.test(combined)) return true
-  if (CODE_AUDIT_BOUNDARY_SINK_RE.test(combined)) {
-    const hasConcreteAnchor = Boolean(
-      (typeof data.file === 'string' && data.file.trim())
-      || (typeof data.routeOrAction === 'string' && data.routeOrAction.trim())
-      || (typeof data.endpoint === 'string' && data.endpoint.trim())
-      || (typeof data.sinkKind === 'string' && data.sinkKind.trim())
-      || /\/[A-Za-z0-9_\-.:{}[\]]+\/[A-Za-z0-9_\-.:{}[\]]+/.test(combined)
-      || /\b[A-Za-z0-9_-]+\.(?:ts|tsx|js|jsx|py|go|java|rb):\d+\b/.test(combined),
-    )
-    if (hasConcreteAnchor) return true
-  }
-  return false
+  return String(fact.kind) === 'code_audit_suspect' || subkind === 'code_audit_suspect'
 }
 
 /**
@@ -474,7 +446,7 @@ function planCodeAuditSuspectConversion(
     if (!asset) continue
     const data = fact.data as Partial<CodeAuditSuspectData> & Record<string, unknown>
     const routeOrAction = text(data.routeOrAction)
-    const endpointHint = text(data.endpoint) || routeOrAction || templatesMentionedInText(fact.summary)[0] || ''
+    const endpointHint = text(data.endpoint) || routeOrAction
     const fileLoc = text(data.file) ? `${text(data.file)}${typeof data.line === 'number' ? `:${data.line}` : ''}` : ''
     const hypothesisBody = text(data.hypothesis) || fact.summary
     const authCheck = typeof data.authCheck === 'string' ? data.authCheck : 'unknown'
