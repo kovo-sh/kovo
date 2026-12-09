@@ -40,6 +40,7 @@ Classify the **failure class** before fixing any bug, benchmark drop, or audit f
 5. **Guard the failure class** — add a `<5s` `worker-gate` test before rerunning long benchmarks.
 6. **Escalate repeat patches** — a second point patch in the same file/subsystem requires a systemic refactor ticket + reviewer sign-off (`scripts/parallel-pulse.sh`).
 7. **Broker repeated verification choreography on the host** — build a fail-closed primitive feeding the untouched kernel, verified with vulnerable + clean-twin (`0` FP) loopback tests.
+8. **Make illegal seam states unrepresentable (`SEAM-ADT-AUDIT: a`)** — never mark port methods (`foo?: () => ...`) or required runtime/control fields (`deadlineMs`, `signal`, `openWorkspace`, policy flags) optional `?` with silent `if (!port.x) return skipped` fallbacks. Use required interface members or explicit discriminated-union ADTs (`{ kind: 'bounded'; deadlineMs: number; signal: AbortSignal } | { kind: 'unbounded_test'; reason: string }`) with exhaustive switches (`assertNever`) and one canonical test factory per port; enforced by `scripts/check-port-optionality.mts`.
 
 **Orchestration & action cards:** stay in your file lease (`agents/<stream>`), commit WIP (~15m), never push/touch `main`, merge only via `scripts/merge-stream.sh <branch>` (hosts: `room-manager` §6, `coordinator`). Ask via one cohesive `<pino-action>` card (`supersedes="OLD-TAG"`; `room-manager` §5).
 
