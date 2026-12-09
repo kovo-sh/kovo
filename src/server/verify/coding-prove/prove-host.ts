@@ -1391,6 +1391,7 @@ export class CodingProveHost {
             port: this.oobCustody,
             evidence: this.evidence,
             runId: this.runId,
+            oracle: input.oracle,
             mode: input.mode,
           },
           ...{ mints: state.oobMints, recordedRefs: state.exchanges.map(e => e.exchangeId) },

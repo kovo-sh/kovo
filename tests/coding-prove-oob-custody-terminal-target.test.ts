@@ -9,6 +9,7 @@
  *       never ride the transcript's default `probe` arm.
  *   (c) `timeout 120 kovo-run --help` (and stacked `env` / `timeout -k`) parses as the host builtin.
  *   (d) `missing_role_restriction_premise` surfaces `denialWitnessCount=0`.
+ *   (e) an `oob_custody` round that never calls `kovo.mint('oobCanary')` rejects `oob_missing_live_mint` + usage.
  */
 import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
@@ -29,7 +30,10 @@ import {
   createProveHostKernel,
   NO_SESSION_JARS,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { bindBrokerOobCustody } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+import {
+  bindBrokerOobCustody,
+  OOB_MINT_USAGE,
+} from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import {
   settleTerminalOracle,
   type TerminalEvidenceExchange,
@@ -196,6 +200,32 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
     const { outcome, factLog } = await proveOob('oob-blind', 'blind')
     assert.equal(outcome.confirmed, false)
     assert.equal(outcome.reasonCode, 'oob_external_blind_webhook_only')
+    assert.equal(factLog.listOobEvents().length, 0)
+  })
+
+  it('an oob_custody round without kovo.mint("oobCanary") rejects oob_missing_live_mint with mint usage', async () => {
+    mode = 'vulnerable'
+    const runId = 'oob-no-mint'
+    const factLog = createProveHostFactLog()
+    const recording = bindRecordedEvidence(factLog, loopbackSend(factLog, runId))
+    const host = createCodingProveHost({
+      runId,
+      targetOrigin,
+      personas: [...PERSONAS],
+      send: recording.send,
+      evidence: recording.evidence,
+      kernel: createProveHostKernel(),
+      endSession: NO_SESSION_JARS,
+      oobCustody: brokerPort(runId, 150),
+    })
+    const script = `await kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: '/x' }, role: 'probe' })`
+    const outcome = await host.runProofScript({ oracle: 'oob_custody', script })
+    assert.equal(outcome.confirmed, false)
+    assert.equal(outcome.reasonCode, 'oob_missing_live_mint')
+    assert.ok(
+      outcome.hint?.includes(OOB_MINT_USAGE),
+      `hint carries mint usage: ${outcome.hint ?? ''}`,
+    )
     assert.equal(factLog.listOobEvents().length, 0)
   })
 
