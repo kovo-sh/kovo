@@ -3,11 +3,20 @@
  * recall-canary: first-class ~3-minute live OSS recall canary (fail-closed gate) over the warm-farm cluster.
  *
  *   node scripts/recall-canary.mjs [--target formbricks] [--host kovo-worker-1]
- *     [--engines coding-swarm-minimal,coding-swarm-high-coord,coding-swarm-accelerated]
+ *     [--engine minimal | --engines coding-swarm-minimal,coding-swarm-high-coord,coding-swarm-accelerated]
  *     [--timeout-sec 180] [--budget-usd 0.35] [--include-clean-twin | --no-clean-twin]
- *     [--record-cassettes | --no-record-cassettes] [--foundry-dir <dir>] [--remote-repo <dir>]
- *     [--remote-foundry-dir <dir>] [--out <canary.json>] [--dry-run]
+ *     [--record-cassettes [<dir>] | --no-record-cassettes] [--foundry-dir <dir>]
+ *     [--target-labels <labels.json>] [--remote-repo <dir>] [--remote-foundry-dir <dir>] [--out <canary.json>] [--dry-run]
  *   node scripts/recall-canary.mjs collect --transcripts <dir> --engines <csv> --targets <csv>   (worker side)
+ *
+ * Engines: `--engines <csv>` (default all three) or the fast single-engine preset `--engine <minimal|high-coord|
+ * accelerated>` (1 engine x vuln + twin = 2 cells, `--timeout-sec` defaults to 120). Short aliases resolve to
+ * `coding-swarm-<alias>`; only the selected engines are raced, collected, scored and gated.
+ * Target header: `loadTargetManifest` (lib) reads the air-gapped foundry manifest
+ * `<foundry>/scripts/oss-dogfood/targets/<target>.manifest.json`, overridden by `kovo.target.*` labels from
+ * `--target-labels` (a `docker inspect --format '{{json .Config.Labels}}'` dump), prints
+ * `Target: <app> <vuln> vs <clean> | source=... | protocols=[...]` and embeds `targetManifest` in the report.
+ * Absent => null (ad-hoc targets); malformed => fail fast. Only this operator script reads it.
  *
  * Flow (every artifact lives under `~/.cache/kovo/canaries/<run-id>/`, never `/tmp`):
  *   1. `node scripts/preflight-provider-canary.mjs --json --data-dir <snapshot>`: a red primary provider pool stops
@@ -32,7 +41,9 @@
  *
  * Cassettes: `cassetteDir` is always created and reported. In-process arena experiment cells do not record LLM
  * cassettes today, so a requested recording that produced no `*.jsonl` file is surfaced as the
- * `cassettes_not_recorded` warning (never a silent claim that one exists).
+ * `cassettes_not_recorded` warning (never a silent claim that one exists). An explicit `--record-cassettes <dir>`
+ * is forwarded verbatim to `arena-cluster-race.mjs` (and becomes `cassetteDir`). There is no playback lane here:
+ * in-process cassette playback is retired; `$0`-LLM replay is `scripts/warm-farm-cassette-replay.mjs replay`.
  * Exit: 0 PASS, 1 FAIL, 2 usage.
  */
 import { spawn } from 'node:child_process'
@@ -43,7 +54,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   codeOrNull,
   collectTranscriptTelemetry,
+  formatTargetManifestHeader,
   lastJsonLine,
+  loadTargetManifest,
   parsePreflightReport,
   snapshotPreflightDataDir,
 } from './lib/recall-canary-collect.mjs'
@@ -51,6 +64,7 @@ import { DEFAULT_REMOTE_REPO_DIR, remotePathExpr, shellQuote } from './pool-sche
 
 export {
   collectTranscriptTelemetry,
+  loadTargetManifest,
   parsePreflightReport,
   PROVE_TOOL_NAMES,
   snapshotPreflightDataDir,
@@ -72,13 +86,22 @@ export const CANARY_DEFAULTS = Object.freeze({
   remoteFoundry: '~/guardian-lab/foundry',
 })
 export const TWIN_SUFFIX = '-clean'
+/** `--engine <alias>` fast single-engine canary: default per-cell timeout (vuln + twin = 2 cells). */
+export const FAST_CANARY_TIMEOUT_SEC = 120
+const ENGINE_PREFIX = 'coding-swarm-'
+/** Short engine aliases (`minimal`, `high-coord`, `accelerated`) -> arena engine ids. */
+export const ENGINE_ALIASES = Object.freeze(
+  Object.fromEntries(CANARY_DEFAULTS.engines.map(e => [e.slice(ENGINE_PREFIX.length), e])),
+)
+export const resolveEngineAlias = e => (Object.hasOwn(ENGINE_ALIASES, e) ? ENGINE_ALIASES[e] : e)
 /** Rejection tuples rendered per engine in the TOP_3_REJECTS column (the JSON keeps every tuple). */
 export const TABLE_REJECT_COLUMNS = 3
 export const USAGE_EXIT_CODE = 2
-export const USAGE = `Usage: node scripts/recall-canary.mjs [--target <app>] [--host <ssh-host|local>] [--engines <csv>]
+export const USAGE = `Usage: node scripts/recall-canary.mjs [--target <app>] [--host <ssh-host|local>]
+    [--engine <minimal|high-coord|accelerated> | --engines <csv>]
     [--timeout-sec <s>] [--budget-usd <usd>] [--include-clean-twin|--no-clean-twin]
-    [--record-cassettes|--no-record-cassettes] [--foundry-dir <dir>] [--remote-repo <dir>]
-    [--remote-foundry-dir <dir>] [--out <canary.json>] [--dry-run]
+    [--record-cassettes [<dir>]|--no-record-cassettes] [--foundry-dir <dir>]
+    [--target-labels <labels.json>] [--remote-repo <dir>] [--remote-foundry-dir <dir>] [--out <canary.json>] [--dry-run]
   node scripts/recall-canary.mjs collect --transcripts <dir> --engines <csv> --targets <csv>`
 
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/
@@ -92,8 +115,11 @@ const csv = v =>
     .map(s => s.trim())
     .filter(Boolean)
 
-/** Shared flag parser: `spec` maps value flags to keys and boolean flags to `[key, value]`. */
-export function parseFlags(argv, { values, bools }, opts) {
+/**
+ * Shared flag parser: `spec` maps value flags to keys, boolean flags to `[key, value]`, and optional-value flags to
+ * `[key, value, valueKey]` (the next argv entry is taken as `valueKey` unless absent or another `-` flag).
+ */
+export function parseFlags(argv, { values, bools, optionals = {} }, opts) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--help' || a === '-h') {
@@ -103,6 +129,13 @@ export function parseFlags(argv, { values, bools }, opts) {
     if (Object.hasOwn(bools, a)) {
       const [k, v] = bools[a]
       opts[k] = v
+      continue
+    }
+    if (Object.hasOwn(optionals, a)) {
+      const [k, v, valueKey] = optionals[a]
+      opts[k] = v
+      const next = argv[i + 1]
+      if (next !== undefined && !next.startsWith('-')) opts[valueKey] = argv[++i]
       continue
     }
     if (!Object.hasOwn(values, a)) throw new CanaryUsageError(`unknown flag ${a}`)
@@ -150,9 +183,11 @@ export function parseCanaryArgs(argv) {
         '--target': 'target',
         '--host': 'host',
         '--engines': 'engines',
+        '--engine': 'engine',
         '--timeout-sec': 'timeoutSec',
         '--budget-usd': 'budgetUsd',
         '--foundry-dir': 'foundryDir',
+        '--target-labels': 'targetLabels',
         '--remote-repo': 'remoteRepo',
         '--remote-foundry-dir': 'remoteFoundry',
         '--out': 'out',
@@ -161,16 +196,20 @@ export function parseCanaryArgs(argv) {
       bools: {
         '--include-clean-twin': ['includeCleanTwin', true],
         '--no-clean-twin': ['includeCleanTwin', false],
-        '--record-cassettes': ['recordCassettes', true],
         '--no-record-cassettes': ['recordCassettes', false],
         '--dry-run': ['dryRun', true],
       },
+      optionals: { '--record-cassettes': ['recordCassettes', true, 'recordCassettesDir'] },
     },
     {
       ...CANARY_DEFAULTS,
-      engines: [...CANARY_DEFAULTS.engines],
+      engines: null,
+      engine: null,
+      timeoutSec: null,
       includeCleanTwin: true,
       recordCassettes: true,
+      recordCassettesDir: null,
+      targetLabels: null,
       dryRun: false,
       out: null,
       runId: null,
@@ -180,7 +219,21 @@ export function parseCanaryArgs(argv) {
   if (opts.help) return opts
   if (opts.runId !== null && !NAME_RE.test(opts.runId))
     throw new CanaryUsageError('invalid --run-id')
-  return normalizeCanaryOpts(opts)
+  if (opts.engine !== null && opts.engines !== null)
+    throw new CanaryUsageError('--engine and --engines are mutually exclusive')
+  const engines =
+    opts.engine !== null
+      ? [opts.engine]
+      : opts.engines === null
+        ? [...CANARY_DEFAULTS.engines]
+        : csv(opts.engines)
+  opts.timeoutSec ??= opts.engine !== null ? FAST_CANARY_TIMEOUT_SEC : CANARY_DEFAULTS.timeoutSec
+  opts.recordCassettesDir =
+    opts.recordCassettes && opts.recordCassettesDir !== null
+      ? resolve(opts.recordCassettesDir)
+      : null
+  if (opts.targetLabels !== null) opts.targetLabels = resolve(opts.targetLabels)
+  return normalizeCanaryOpts({ ...opts, engines: engines.map(resolveEngineAlias) })
 }
 
 export const newCanaryRunId = (now = new Date(), pid = process.pid) =>
@@ -215,12 +268,13 @@ export function buildCanaryPlan(opts, env = process.env) {
   const targets = [opts.target, ...(twin ? [twin] : [])]
   const local = LOCAL_HOSTS.has(opts.host)
   const foundryDir = resolveFoundryDir(opts.foundryDir, env)
+  const recordDir = opts.recordCassettesDir ?? null
   const paths = {
     runDir,
     outPath: opts.out ? resolve(opts.out) : join(runDir, 'canary.json'),
     racePath: join(runDir, 'race.json'),
     babysitPath: join(runDir, 'babysit.json'),
-    cassetteDir: join(runDir, 'cassettes'),
+    cassetteDir: recordDir ?? join(runDir, 'cassettes'),
   }
   const raceArgv = [
     process.execPath,
@@ -246,6 +300,7 @@ export function buildCanaryPlan(opts, env = process.env) {
     runId,
     '--out',
     paths.racePath,
+    ...(recordDir ? ['--record-cassettes', recordDir] : []),
   ]
   // Exit 1 with a written scorecard = scored without a WINNER: not an anomaly for the babysitter.
   const normalize =
@@ -263,6 +318,8 @@ export function buildCanaryPlan(opts, env = process.env) {
     budgetUsd: opts.budgetUsd,
     timeoutSec: opts.timeoutSec,
     recordCassettes: opts.recordCassettes,
+    foundryDir,
+    targetLabels: opts.targetLabels ?? null,
     ...paths,
     steps: {
       // `--data-dir <snapshot>` is appended at run time (see snapshotPreflightDataDir).
@@ -545,7 +602,8 @@ export const defaultCanaryDeps = () => ({
 
 /** Run preflight -> race -> collect -> gate; always returns (and writes) the structured canary report. */
 export async function runCanary(plan, deps = defaultCanaryDeps()) {
-  mkdirSync(plan.cassetteDir, { recursive: true, mode: 0o700 })
+  // runDir holds race.json / babysit.json even when an explicit cassette dir lives elsewhere.
+  for (const d of [plan.runDir, plan.cassetteDir]) mkdirSync(d, { recursive: true, mode: 0o700 })
   const report = {
     schema: CANARY_SCHEMA,
     runId: plan.runId,
@@ -555,6 +613,7 @@ export async function runCanary(plan, deps = defaultCanaryDeps()) {
     engines: plan.engines,
     budgetUsd: plan.budgetUsd,
     timeoutSec: plan.timeoutSec,
+    targetManifest: plan.targetManifest ?? null,
     cassetteDir: plan.cassetteDir,
     racePath: plan.racePath,
     babysitPath: plan.babysitPath,
@@ -641,10 +700,19 @@ export async function main(argv = process.argv.slice(2), deps) {
     return 0
   }
   const plan = buildCanaryPlan(opts)
+  const containerLabels = plan.targetLabels
+    ? JSON.parse(readFileSync(plan.targetLabels, 'utf8'))
+    : null
+  plan.targetManifest = loadTargetManifest({
+    target: plan.target,
+    foundryDir: plan.foundryDir,
+    containerLabels,
+  })
   if (opts.dryRun) {
     console.log(JSON.stringify({ dryRun: true, plan }, null, 2))
     return 0
   }
+  for (const line of formatTargetManifestHeader(plan.targetManifest)) console.log(line)
   const report = await runCanary(plan, deps)
   writeReport(plan.outPath, report)
   console.log(formatCanaryTable(report.rows, report.failures))
