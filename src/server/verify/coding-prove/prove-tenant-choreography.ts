@@ -31,6 +31,7 @@ import {
   walkJsonBfs,
 } from '../inline/live-tenancy-baseline-helpers.ts'
 import { toAuthenticatedPersona } from './persona-aliases.ts'
+import { jsonRootKeys } from './prove-explicit-bindings.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { findHandleSpans, tryParseJson } from './prove-sandbox-api.ts'
 import { retagRecordedExchange } from './prove-wire-body.ts'
@@ -679,8 +680,47 @@ function secondaryFkModeNote(
       `\nsecondary_fk_write_candidate: the probe ${stepOf(exchanges, probe)} body carries an object id that tenant ` +
       `${owner.actorTenant}'s ${stepOf(exchanges, owner)} response returned, without a mutationCanary — if this write ` +
       "links another tenant's object by reference, settle with --mode secondary_fk_write: kovo.adopt(res, " +
-      "'/json/pointer') the id from that response and kovo.bind({ fkLeafPath }) the probe body leaf carrying it"
+      "'/id') (root-relative pointer, e.g. '/data/0/id') the id from that response and kovo.bind({ fkLeafPath }) " +
+      'the probe body leaf carrying it'
     )
   }
   return ''
+}
+
+/**
+ * Facts for a `victim_object_binding_missing` rejection (the kernel found no object id around the canary in the
+ * anchor response): the anchor step, its response root keys, whether it echoed the canary, whether a minted seed
+ * shadowed recorded `kovo.adopt` calls, and the first recorded unauthenticated 2xx on the probe's route template that
+ * already returned the canary (the object reads publicly, so no cross-tenant read can settle there). Facts only;
+ * the kernel's rejection stands.
+ */
+export function victimObjectBindingNote(
+  exchanges: readonly RecordedProveExchange[],
+  anchor: RecordedProveExchange | undefined,
+  probe: RecordedProveExchange,
+  canary: string,
+  shadowedAdopts: number,
+): string {
+  const anchorFacts = anchor
+    ? `anchor ${stepOf(exchanges, anchor)} seen:[${jsonRootKeys(anchor.responseJson).keys.join(', ')}] ` +
+      `echoedCanary=${anchor.responseBody.includes(canary)}`
+    : 'anchor: none recorded'
+  const shadow =
+    shadowedAdopts > 0
+      ? ` adoptShadowedByMint=true (${shadowedAdopts} kovo.adopt call(s) ignored: kovo.adopt binds a baseline-id ` +
+        'read only without kovo.mint("victimCanary"))'
+      : ' adoptShadowedByMint=false'
+  const route = normalizePathTemplate(probe.path)
+  const anon = exchanges.find(
+    e =>
+      e.credentialFingerprint === null &&
+      isHttp2xx(e.status) &&
+      normalizePathTemplate(e.path) === route &&
+      e.responseBody.includes(canary),
+  )
+  const publicNote = anon
+    ? `\nanonymous #${exchanges.indexOf(anon) + 1} returned ${anon.status} with canary (publicly readable ` +
+      'without auth — stop retrying cross_tenant_read on this route)'
+    : ''
+  return `\nvictim_object_binding_facts: ${anchorFacts}${shadow}${publicNote}`
 }

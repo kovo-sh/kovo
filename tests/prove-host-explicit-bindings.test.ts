@@ -220,6 +220,30 @@ describe('kovo.bind / kovo.adopt fail closed and drive the diagnostics', () => {
     assert.match(missing.hint ?? '', /is not a non-empty string or number/)
   })
 
+  it('a "/json/..." adopt pointer names root keys + the root-relative spelling; singular control hints controls', async () => {
+    const { prove } = await harness()
+    const prefixed = await prove(
+      `const r = await kovo.get('org_a', '/api/projects'); kovo.adopt(r, '/json/projects/0/id')`,
+      'read',
+    )
+    assert.equal(prefixed.reasonCode, 'sandbox_api_misuse', JSON.stringify(prefixed))
+    assert.match(prefixed.hint ?? '', /top-level keys: \[projects\]/)
+    assert.match(prefixed.hint ?? '', /omit "\/json" prefix \(e\.g\. "\/projects\/0\/id"\)/)
+    const rooted = await prove(
+      `const r = await kovo.get('org_a', '/api/projects');
+       const id = kovo.adopt(r, '/projects/0/id');
+       kovo.note('adopted', typeof id === 'string' && id.length > 0 ? 'ok' : 'empty')`,
+      'read',
+    )
+    assert.notEqual(rooted.reasonCode, 'sandbox_api_misuse', JSON.stringify(rooted))
+    const control = await prove(
+      `const r = await kovo.get('org_a', '/api/projects'); kovo.bind({ control: r })`,
+      'read',
+    )
+    assert.equal(control.reasonCode, 'sandbox_api_misuse')
+    assert.match(control.hint ?? '', /unknown key\(s\): control \(use controls: \[res\]\)/)
+  })
+
   it('kovo.adopt names a non-JSON Content-Type and says to omit it when a minted handle names the object', () => {
     const recorded = (over: Partial<RecordedProveExchange>): RecordedProveExchange => ({
       exchangeId: 'x1',

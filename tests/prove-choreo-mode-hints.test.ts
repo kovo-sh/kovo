@@ -184,3 +184,83 @@ describe('b) a mutationCanary sent off the probe is named, rejection stays fail-
     assert.equal(strayMutationCanaryNote(mints, [ex({ roleTag: 'probe' })], probe, 'tenant-a'), '')
   })
 })
+
+/** Items API whose create answers `{ id, key }` only (never echoes the body); reads address the item by `key`. */
+async function startItemsApp(anonStatus: 200 | 403): Promise<string> {
+  const items = new Map<string, { id: string; key: string; tenant: string; body: string }>()
+  const handle = (req: IncomingMessage, res: ServerResponse, raw: string): void => {
+    const tenant = SESSIONS[String(req.headers['x-session'] ?? '')]
+    const url = new URL(req.url ?? '/', 'http://loopback')
+    const item = items.get(/^\/items\/([^/]+)$/.exec(url.pathname)?.[1] ?? '')
+    if (!tenant) {
+      if (req.method === 'GET' && item && anonStatus === 200) return send(res, 200, item)
+      return send(res, 403, { error: 'forbidden' })
+    }
+    if (url.pathname === '/items' && req.method === 'POST') {
+      const body = String((JSON.parse(raw || '{}') as { body?: unknown }).body ?? '')
+      const created = { id: randomUUID(), key: `k${randomUUID().slice(0, 8)}`, tenant, body }
+      items.set(created.key, created)
+      return send(res, 201, { id: created.id, key: created.key })
+    }
+    return item ? send(res, 200, item) : send(res, 404, { error: 'not_found' })
+  }
+  const srv = createServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', c => chunks.push(c as Buffer))
+    req.on('end', () => handle(req, res, Buffer.concat(chunks).toString('utf8')))
+  })
+  await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
+  const addr = srv.address()
+  assert.ok(addr && typeof addr !== 'string')
+  disposers.push(() => new Promise<void>(resolve => srv.close(() => resolve())))
+  return `http://127.0.0.1:${addr.port}`
+}
+
+describe('c) victim_object_binding_missing reports anchor + publicness facts (kernel rejection intact)', () => {
+  const script = (adopt: string) => `
+    const c = kovo.mint('victimCanary');
+    const res = await kovo.http('org_a', { method: 'POST', url: '/items', json: { body: c }, role: 'victimSetup' });
+    const created = res.json();${adopt}
+    await kovo.http('org_b', { method: 'GET', url: '/items/' + created.key, role: 'probe' });
+    await kovo.http('anonymous', { method: 'GET', url: '/items/' + created.key });
+  `
+  for (const anonStatus of [200, 403] as const) {
+    it(`loopback: non-echoing create, anonymous read answers ${anonStatus}`, async () => {
+      const target = await startItemsApp(anonStatus)
+      const rt = createKovoScanRuntime({
+        target,
+        personas: {
+          org_a: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'admin' },
+          org_b: { headers: { 'x-session': 'tok-b' }, tenant: 'tenant-b', role: 'admin' },
+        },
+      })
+      disposers.push(() => rt.dispose())
+      const out = await rt.kernel.runProofScript({
+        oracle: 'tenancy_canary',
+        mode: 'read',
+        script: script(anonStatus === 403 ? "\n    kovo.adopt(res, '/key');" : ''),
+      })
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.match(out.reasonCode ?? '', /victim_object_binding_missing/, JSON.stringify(out))
+      const hint = out.hint ?? ''
+      assert.match(
+        hint,
+        /victim_object_binding_facts: anchor #1 \[victimSetup\] HTTP 201 seen:\[id, key\] echoedCanary=false/,
+      )
+      assert.match(
+        hint,
+        anonStatus === 403
+          ? /adoptShadowedByMint=true \(1 kovo\.adopt call\(s\) ignored/
+          : /adoptShadowedByMint=false/,
+      )
+      if (anonStatus === 200) {
+        assert.match(
+          hint,
+          /anonymous #3 returned 200 with canary \(publicly readable without auth — stop retrying cross_tenant_read/,
+        )
+      } else {
+        assert.doesNotMatch(hint, /publicly readable/)
+      }
+    })
+  }
+})
