@@ -7,7 +7,11 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { HostTimeoutBreaker, isTimeoutError } from '../src/server/engine/host-timeout-breaker.ts'
+import {
+  isTimeoutError,
+  OriginBudgetBreaker,
+  resolveHostTimeoutConfig,
+} from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import {
   FIXTURE_PROJECT_IDS,
   FIXTURE_USERS,
@@ -423,13 +427,15 @@ describe('GraphQL + CSRF + destructive-trap fixture', () => {
 })
 
 describe('slow tarpit sibling origin', () => {
-  it('stalls past the probe timeout so HostTimeoutBreaker quarantines it while siblings stay healthy', async () => {
+  it('stalls past the probe timeout so the origin breaker quarantines it while siblings stay healthy', async () => {
     const farm = await startMultiProtocolFarm({ mode: 'patched' })
     try {
       assert.equal(new Set(farm.origins).size, 4, 'every fixture is a distinct origin')
-      const breaker = new HostTimeoutBreaker(
-        { maxConsecutiveTimeouts: 2, requestTimeoutMs: 1_000, quarantineCooldownMs: 60_000 },
-        {},
+      const breaker = new OriginBudgetBreaker(
+        resolveHostTimeoutConfig(
+          { maxConsecutiveTimeouts: 2, requestTimeoutMs: 1_000, quarantineCooldownMs: 60_000 },
+          {},
+        ),
       )
       const probe = async (origin: string, path: string) => {
         if (breaker.admit(origin).quarantined) return 'quarantined' as const

@@ -13,7 +13,7 @@ import type { Assignment, Run, Store } from '../store.ts'
 import type { RecordedRequestExchange } from '../trace-proof-compiler.ts'
 import type { CrownJewelAsset } from './engine-types.ts'
 import { findDeterministicHeaderViolation, normalizeOriginAllowlist, personaAllowsOrigin, V9BrokerPolicyRejection } from './broker-policy.ts'
-import { hostCoverageOutcome, normalizeBreakerOrigin, type HostTimeoutBreaker } from './host-timeout-breaker.ts'
+import { hostCoverageOutcome, normalizeBreakerOrigin, type OriginBudgetBreaker } from '../boundary/transport/origin-budget-breaker.ts'
 import type { LiveRunGraph } from './live-adapters.ts'
 import { isLocalLabAllowed } from '../core/config/index.ts'
 import { assertNever } from '../../shared/run-status.ts'
@@ -136,7 +136,7 @@ export function assertV9BrokerAdmissible(personas: ReadonlyMap<string, Pick<Reso
 
 /** Per-origin coverage at finalize: fact per probed/quarantined approved origin + closed per-asset investigation (`failed` if quarantined). */
 export function recordV9OriginCoverage(
-  host: LiveRunGraph, run: Run, primary: Assignment, breaker: HostTimeoutBreaker, secrets: readonly NamedSecret[],
+  host: LiveRunGraph, run: Run, primary: Assignment, breaker: OriginBudgetBreaker, secrets: readonly NamedSecret[],
 ): void {
   const stats = new Map(breaker.originStats().map(st => [st.origin, st]))
   for (const asset of run.candidates.filter(c => run.approved.includes(c.id))) {
@@ -145,7 +145,8 @@ export function recordV9OriginCoverage(
     const worker = asset.id === primary.assetId ? primary : host.storage.makeWorker(run, 'investigation', asset, v9OriginSweepTitle(asset.origin), `v9 Option 7 sweep coverage for ${asset.origin}.`)
     if (worker !== primary) host.storage.updateWorker(worker.id, { status: st.quarantined ? 'failed' : 'complete', lease: null, leaseExpiresAt: null, outcome })
     host.storage.addFact(run, worker, { kind: 'note', origin: asset.origin, summary: `v9 origin coverage: ${outcome}`,
-      data: { v9OriginStatus: st.quarantined ? 'quarantined' : 'probed', responses: st.responses, timeouts: st.timeouts }, secrets })
+      data: { v9OriginStatus: st.quarantined ? 'quarantined' : 'probed', responses: st.responses, timeouts: st.timeouts,
+      throttled: st.throttled, tarpitExempt: st.tarpitExempt, recoveries: st.recoveries }, secrets })
   }
 }
 
@@ -165,16 +166,18 @@ const TIMEOUT_DETAIL_RE = /timeout|timed out/i
  * sweep never re-pays a tarpit's timeouts (zero network, fail fast) and emit ONE `host.quarantined` per origin.
  * Edge-protected/401-wall/fast-failing (5xx) verdicts are left alone: those hosts answer quickly and v9 may still probe them.
  */
-export function seedV9BreakerFromPriorQuarantine(breaker: HostTimeoutBreaker, prior: readonly V9PriorQuarantine[], approvedOrigins: readonly string[],
+export function seedV9BreakerFromPriorQuarantine(breaker: OriginBudgetBreaker, prior: readonly V9PriorQuarantine[],
+  approvedOrigins: readonly string[],
   emit: (message: string, detail: Record<string, string | number>) => void): void {
   const approved = new Set(approvedOrigins.map(normalizeBreakerOrigin))
   for (const q of prior) {
     const key = normalizeBreakerOrigin(q.origin)
     if (q.source !== 'phase0_dead_host' || !TIMEOUT_DETAIL_RE.test(q.detail) || !approved.has(key) || breaker.check(key).quarantined) continue
-    let rec: ReturnType<HostTimeoutBreaker['recordTimeout']> | undefined
+    let rec: ReturnType<OriginBudgetBreaker['recordTimeout']> | undefined
     for (let i = 0; i < breaker.maxConsecutiveTimeouts; i += 1) rec = breaker.recordTimeout(key, `inherited from ${q.source}: ${q.detail}`)
     if (rec?.newlyQuarantined) emit(`Quarantined ${key} before the v9 sweep (${q.source}: ${q.detail.slice(0, 120)}); further probes fail fast.`,
-      { origin: key, consecutiveTimeouts: rec.count, reason: rec.reason ?? 'consecutive request timeouts', source: q.source, requestTimeoutMs: breaker.requestTimeoutMs })
+      { origin: key, consecutiveTimeouts: rec.consecutiveTimeouts, reason: rec.reason ?? 'consecutive request timeouts', source: q.source,
+        requestTimeoutMs: breaker.requestTimeoutMs })
   }
 }
 

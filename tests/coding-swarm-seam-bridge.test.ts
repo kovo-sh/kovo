@@ -28,7 +28,7 @@ import {
   type EngineHttpResponse,
   type PreSwarmHandle,
 } from '../src/server/engine/engine-contracts.ts'
-import { HostQuarantinedError } from '../src/server/engine/host-timeout-breaker.ts'
+import { HostQuarantinedError } from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import type { V9Option7ExecutionSeam, V9SeamLlm } from '../src/server/engine/index.ts'
 import { attachAssistantOutput } from '../src/server/engine/live-transcript-writer.ts'
 import { attachTurnUsage } from '../src/server/engine/swarm-worker.ts'

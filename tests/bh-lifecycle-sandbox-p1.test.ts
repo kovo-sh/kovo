@@ -10,9 +10,10 @@ import { EventEmitter, getEventListeners } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { describe, test } from 'node:test'
 import {
-  HostTimeoutBreaker,
+  OriginBudgetBreaker,
+  resolveHostTimeoutConfig,
   sendThroughHostBreaker,
-} from '../src/server/engine/host-timeout-breaker.ts'
+} from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import type { LiveRunSessionClose } from '../src/server/engine/live-adapters.ts'
 import type { RunSession } from '../src/server/orchestration/run-session.ts'
 import { createNullTurnSource } from '../src/server/orchestration/run-session-turn-sources.ts'
@@ -109,11 +110,13 @@ describe('runtime lifecycle + sandbox resource cleanup', () => {
 
   test('a stale pre-quarantine failure cannot release or escalate the active half-open probe', async () => {
     let now = 1_000_000
-    const breaker = new HostTimeoutBreaker({
-      maxConsecutiveTimeouts: 2,
-      quarantineCooldownMs: 1_000,
-      now: () => now,
-    })
+    const breaker = new OriginBudgetBreaker(
+      resolveHostTimeoutConfig({
+        maxConsecutiveTimeouts: 2,
+        quarantineCooldownMs: 1_000,
+        now: () => now,
+      }),
+    )
     const origin = 'https://slow.example'
     const hooks = { aborted: () => false, emitQuarantined: () => undefined }
     const timeoutErr = () => Object.assign(new Error('request timed out'), { name: 'TimeoutError' })
