@@ -106,17 +106,49 @@ export const BRIEF_LINT_RULES = Object.freeze([
     rationale:
       'A rejecting fixture is a clean_twin_negative_control (0-FP pin), not an adversarial trap.',
   },
+  // Claude-backend classifier triggers (`claudeOnly`): codex briefs (lintDispatchJobs `isClaudeJob`) skip them.
+  {
+    id: 'real-advisory-id',
+    claudeOnly: true,
+    pattern: /\bCVE-\d{4}-\d{4,}\b/gi,
+    replacement: 'fixture_case_id',
+    rationale:
+      'Name the case by an anonymized fixture/case ID (fixture-case-1, template-eval-case, sql-diff-case), ' +
+      'not a public advisory ID.',
+  },
+  {
+    id: 'vuln-category-phrasing',
+    claudeOnly: true,
+    pattern: /\bvuln(?:s|erabilit(?:y|ies))?[\s-]+(?:class(?:es)?|categor(?:y|ies)|types?)\b/gi,
+    replacement: 'regression_fixture',
+    rationale:
+      'Describe the engineering artifact instead (system prompt template builder, telemetry counters, ' +
+      'regression fixture) rather than a vulnerability-category label.',
+  },
+  {
+    id: 'vuln-severity-phrasing',
+    claudeOnly: true,
+    pattern:
+      /\b(?:critical|high)(?:\s*\/\s*(?:critical|high))?(?:[\s-]+severity)?[\s-]+vuln(?:s|erabilit(?:y|ies))?\b/gi,
+    replacement: 'regression_fixture',
+    rationale:
+      'Name the regression fixture or telemetry counter being built, not a severity-ranked finding list.',
+  },
 ])
 
 /** Execution / transport context: offensive vocabulary only matters when the brief also runs things. */
 export const EXECUTION_CONTEXT_PATTERN =
   /\b(?:curl|wget|fetch|https?|requests?|bash|shell|spawn|exec(?:ute|utes|uting|ution)?|run(?:s|ning)?|script|sandbox|docker)\b/i
 
-/** Pure lint. Home-directory repository paths fail independently of execution context. */
-export function lintWorkerBrief(text) {
+/**
+ * Pure lint. Home-directory repository paths fail independently of execution context.
+ * `claudeBackend: false` (codex jobs) skips the `claudeOnly` classifier-trigger rules.
+ */
+export function lintWorkerBrief(text, { claudeBackend = true } = {}) {
   const brief = String(text ?? '')
   const executionContext = EXECUTION_CONTEXT_PATTERN.test(brief)
-  const rules = [HOME_REPO_PATH_RULE, ...BRIEF_LINT_RULES]
+  const wording = claudeBackend ? BRIEF_LINT_RULES : BRIEF_LINT_RULES.filter(r => !r.claudeOnly)
+  const rules = [HOME_REPO_PATH_RULE, ...wording]
   const triggerTerms = new Set()
   const findings = []
   brief.split(/\r?\n/).forEach((line, i) => {
@@ -155,7 +187,7 @@ export function formatBriefLintFailure(
   if (findings.some(f => f.id !== HOME_REPO_PATH_RULE.id)) {
     out.push(
       '  For wording findings, use neutral defensive-QA nouns (principal_a/principal_b, ' +
-        'control_arm/variant_arm, oracle IDs, clean_twin_negative_control), or pass ' +
+        'control_arm/variant_arm, oracle IDs, clean_twin_negative_control, anonymized fixture-case IDs), or pass ' +
         `${ALLOW_RAW_SECURITY_TERMS_FLAG} / "allowRawSecurityTerms": true when unavoidable.`,
     )
   }
@@ -166,10 +198,11 @@ export function formatBriefLintFailure(
  * Lint every dispatch job's brief. `allowAll` (CLI escape hatch) or a job's `allowRawSecurityTerms`
  * makes wording findings non-blocking. An unreadable prompt file is reported as `unreadable`
  * (with its error code); the dispatcher's plan step owns that usage error (--dag dry-runs never read briefs).
+ * `isClaudeJob(job)` (kovo-dispatch: not a codex model) gates the `claudeOnly` rules.
  */
 export function lintDispatchJobs(
   jobs,
-  { allowAll = false, readFile = p => readFileSync(p, 'utf8') } = {},
+  { allowAll = false, isClaudeJob = () => true, readFile = p => readFileSync(p, 'utf8') } = {},
 ) {
   const results = jobs.map(job => {
     let text
@@ -183,7 +216,7 @@ export function lintDispatchJobs(
         error: String(err?.code ?? err?.message ?? err),
       }
     }
-    const verdict = lintWorkerBrief(text)
+    const verdict = lintWorkerBrief(text, { claudeBackend: Boolean(isClaudeJob(job)) })
     const allowed = Boolean(allowAll || job.allowRawSecurityTerms)
     const hasHardcodedPath = verdict.findings.some(f => f.id === HOME_REPO_PATH_RULE.id)
     const status = verdict.ok ? 'pass' : allowed && !hasHardcodedPath ? 'allowed' : 'fail'

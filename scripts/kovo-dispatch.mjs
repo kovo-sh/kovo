@@ -90,7 +90,8 @@ import { JOB_PROFILES, PoolConfigError, REMOTE_PATH_PREFIX, WAIT_EXIT_CODE, load
 import { QUOTA_LANES, defaultQuotaLane, quotaAdmission, readUsageQuota } from './lib/pool-disk-quota.mjs'
 import { MirrorSpecError, resolveTargetMirror } from './lib/oss-mirror-cache.mjs'
 import { OPS_LOCAL_PIN_REASON, OPS_MODE, OPS_TOOLS, OUT_OF_REPO_HANDOFF_MODES, opsFlagConflict, opsJobPlanFields } from './lib/dispatch-ops-mode.mjs'
-import { CODEX_BACKEND, CODEX_MODEL_ALIASES, codexJobPlanFields, codexRequiredCap, isCodexModel } from './lib/dispatch-codex.mjs'
+import { CODEX_BACKEND, CODEX_MODEL_ALIASES, codexJobPlanFields, codexLocalPin, isCodexModel } from './lib/dispatch-codex.mjs'
+import { splitLocalOnlyPlan } from './lib/dispatch-codex.mjs'
 import { WORKTREE_CHECKPOINT_EXCLUDES } from './lib/dispatch-codex.mjs'
 import { codexModeError, formatCodexDone, resolveCodexModel, runCodexWorker } from './lib/dispatch-codex.mjs'
 import { MAX_JOB_TIMEOUT_SEC, TIMEOUT_EXIT_CODE, createInflightLedger, poolOffByEnv, runBatch } from './run-batch.mjs'
@@ -148,7 +149,7 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
   --stream <name>        Stream name ([A-Za-z0-9._-], max 64). implement writes branch agents/<name>.
   --prompt-file <path>   UTF-8 brief (max ${MAX_PROMPT_BYTES} bytes).
   --model opus|fable     opus -> claude-opus-5-5 (default); fable -> claude-fable-5-2.
-  --model sol|sol-fast|sol-6|sol-61|astra  Codex backend (scripts/lib/dispatch-codex.mjs; any node with the codex cap, stdin, effort high):
+  --model sol|sol-fast|sol-6|sol-61|astra  Codex backend (scripts/lib/dispatch-codex.mjs; LOCAL machine only, even --pool auto|remote):
                          sol -> gpt-6.2-sol ultrafast (rush Tier 1); sol-fast -> gpt-6.2-sol fast (Tier 2); sol-6 -> gpt-6-sol
                          fast + daybreak (Tier 3); sol-61 -> gpt-6.1-sol; astra -> gpt-6.2-astra; never --mode review (R3-05 Opus).
   --service-tier <t>     Codex only: override the default tier (fast|ultrafast|priority; always passed as -c service_tier).
@@ -573,13 +574,15 @@ export function buildJobPlan(job, ctx, opts = {}) {
   const { alias, expectedModel } = resolveModel(job.model, job.serviceTier)
   const implement = job.mode === 'implement'
   const branch = implement ? `${BRANCH_PREFIX}${job.stream}` : null
-  const pin = pool === 'local' ? null : localPinReason(job, ctx, { pool })
-  if (pool === 'remote' && pin) throw new KovoDispatchUsageError(`${job.stream}: --pool remote impossible: ${pin}`)
+  // CODEX-LOCAL-ONLY: codex jobs always run on the local machine, whatever --pool says (Claude jobs keep it).
+  const codexPin = codexLocalPin(job.model)
+  const jobPool = codexPin ? 'local' : pool
+  const pin = codexPin ?? (pool === 'local' ? null : localPinReason(job, ctx, { pool }))
+  if (jobPool === 'remote' && pin) throw new KovoDispatchUsageError(`${job.stream}: --pool remote impossible: ${pin}`)
   const readOnlyDir = job.targetMirror ?? ctx.repoRoot
   const localWorktree = implement ? ctx.worktreeByBranch.get(branch) ?? join(ctx.worktreesDir, job.stream) : readOnlyDir
   const kind = job.jobKind ?? (job.targetMirror ? 'code-audit' : JOB_KIND)
-  const remoteEligible = pool !== 'local' && !pin
-  const requiredCap = remoteEligible ? codexRequiredCap(job.model) : null // codex: only nodes whose probe finds the CLI
+  const remoteEligible = jobPool !== 'local' && !pin
   const resume = resumeFor(branch, ctx, remoteEligible)
   const remoteBaseRef = resume?.branchTipSha ?? ctx.headSha
   const promptB64 = Buffer.from(prompt, 'utf8').toString('base64')
@@ -607,10 +610,9 @@ export function buildJobPlan(job, ctx, opts = {}) {
     ...opsJobPlanFields(job),
     placement: {
       scheduler: 'scripts/pool-scheduler.mjs selectNode (via run-batch runBatch)',
-      pool,
-      candidates: pool === 'remote' ? ['remote'] : remoteEligible ? ['local', 'remote'] : ['local'],
+      pool: jobPool,
+      candidates: jobPool === 'remote' ? ['remote'] : remoteEligible ? ['local', 'remote'] : ['local'],
       pinnedLocal: pin,
-      ...(requiredCap ? { requiredCap } : {}),
       ...(resume ? { remoteEligible: true, branchTipSha: resume.branchTipSha } : {}),
     },
     resume,
@@ -659,7 +661,6 @@ export function buildJobPlan(job, ctx, opts = {}) {
       remoteBaseRef,
       remoteBundle: remoteEligible,
       ...(implement && remoteEligible ? { remoteBranch: branch } : {}), ...(job.mode === OPS_MODE ? { lightweight: true } : {}),
-      ...(requiredCap ? { requiredCap } : {}),
     },
   }
 }
@@ -754,7 +755,8 @@ export function buildRunBatchOptions(plan, { hookCmd, logDir } = {}) {
     logDir,
     onJobDone: hookCmd,
     jobTimeoutSec: plan.timeoutSec ?? undefined,
-    pool: plan.pool,
+    // An all-codex plan (a --dag codex node) runs as a local batch: run-batch's `remote` mode has no local node.
+    pool: plan.jobs.every((j) => j.placement.pool === 'local') && plan.pool === 'remote' ? 'local' : plan.pool,
     jobKind: JOB_KIND,
   }
 }
@@ -1262,6 +1264,20 @@ export function applyQuotaGate(plan, opts, { env, say, planFor, readQuota = read
   return { plan: keep.jobs.length ? planFor(keep) : null, opts: keep, rows }
 }
 
+/** CODEX-LOCAL-ONLY: log each re-placed codex job, then run the (possibly split) plan; rows keep plan order. */
+async function executeLocalOnlySplit(plan, opts, deps, say) {
+  const codex = plan.jobs.filter((j) => j.backend === CODEX_BACKEND)
+  if (plan.pool !== 'local') {
+    for (const j of codex) say(`[kovo-dispatch] CODEX_LOCAL_ONLY job=${j.stream} model=${j.model} requested_pool=${plan.pool} node=local`)
+  }
+  const parts = splitLocalOnlyPlan(plan)
+  if (parts.length === 1) return executePlan(plan, opts, deps)
+  const order = new Map(plan.jobs.map((j, i) => [j.stream, i]))
+  const rows = (await Promise.all(parts.map((p) => executePlan(p, opts, deps)))).flatMap((r) => r.rows)
+  rows.sort((a, b) => (order.get(a.stream) ?? 0) - (order.get(b.stream) ?? 0))
+  return { exitCode: finalExitCode(rows.map((r) => r.exit)), rows }
+}
+
 /** Quota gate + executePlan + the single transient `<synthetic>` retry + integration-branch landings. */
 async function executeDispatch(plan, opts, deps, planFor) {
   const env = ensureKovoTmpEnv(deps.env ?? process.env)
@@ -1269,7 +1285,7 @@ async function executeDispatch(plan, opts, deps, planFor) {
   const say = (l) => stderr.write(`${l}\n`)
   const startedAt = Date.now()
   const gate = applyQuotaGate(plan, opts, { env, say, planFor, readQuota: deps.readUsageQuota })
-  let res = gate.plan ? await executePlan(gate.plan, gate.opts, deps) : { exitCode: 0, rows: [] }
+  let res = gate.plan ? await executeLocalOnlySplit(gate.plan, gate.opts, deps, say) : { exitCode: 0, rows: [] }
   res = await retryTransientSynthetic(res, gate.plan, gate.opts, deps, { planFor, startedAt, say, env })
   res = gate.plan ? await landRowsOnTarget(res, gate.plan, deps, { env, say }) : res
   const rows = [...res.rows, ...gate.rows]
@@ -1314,7 +1330,8 @@ export async function runKovoDispatch(argv, deps = {}) {
       return 0
     }
     // SAFE-PROMPT-ENCODING: lint every brief before any Opus/Fable worker spawns (dry-run reports only).
-    briefLint = lintDispatchJobs(opts.jobs, { allowAll: opts.allowRawSecurityTerms })
+    const isClaudeJob = (job) => !isCodexModel(job.model) // codex briefs skip the Claude-classifier rules
+    briefLint = lintDispatchJobs(opts.jobs, { allowAll: opts.allowRawSecurityTerms, isClaudeJob })
     if (!opts.dag || (opts.dryRun && opts.jsonPlan)) plan = planFor(opts)
   } catch (err) {
     if (err instanceof KovoDispatchUsageError) {
