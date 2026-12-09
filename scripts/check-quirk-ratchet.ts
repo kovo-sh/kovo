@@ -24,6 +24,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
 const LEDGER_NAMES = ['known-open-fn.json', 'known-overstrict-fn.json']
@@ -383,7 +384,7 @@ function render(r: Record<string, unknown>): string {
   return `${lines.join('\n')}\n`
 }
 
-function main(): number {
+export function main(): number {
   const json = process.argv.includes('--json')
   try {
     const { code, report } = run(process.argv.slice(2))
@@ -396,4 +397,5 @@ function main(): number {
   }
 }
 
-process.exitCode = main()
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href)
+  process.exitCode = main()
