@@ -3,7 +3,7 @@ import { BrokerDenied } from '../boundary/transport/broker.ts'
 import { grantAllowsLocalLab } from '../core/config/index.ts'
 import type { Grant } from '../boundary/transport/broker.ts'
 import type { CanaryBroker } from '../boundary/transport/canary-broker.ts'
-import { containsDestructivePayload } from '../../replay-spec.ts'
+import { xmlCanaryPayloadViolation } from '../core/xml/xml-input-validate.ts'
 import { isPrivateOrLoopbackHost, randToken, responseSimilarity } from './context.ts'
 import type { DiffContext, DiffOutcome, InjectedRequest } from './context.ts'
 import type { ProbeModule } from './registry.ts'
@@ -19,16 +19,9 @@ function withCanaryCorrelation(req: InjectedRequest, token: string): InjectedReq
 
 
 
-export function validateXxeCustomPayload(customPayload: string) {
-  if (
-    containsDestructivePayload(customPayload) ||
-    /(?:file:\/\/|\/etc\/passwd|\/etc\/shadow|php:\/\/|expect:\/\/|gopher:\/\/|169\.254\.169\.254|metadata\.google\.internal)/i.test(customPayload)
-  ) {
-    throw new BrokerDenied('xxe_canary customPayload contains forbidden local-file, metadata, or destructive URI schemes.')
-  }
-  if (!customPayload.includes('{{canary_url}}') && !customPayload.includes('{{canary_dns_host}}')) {
-    throw new BrokerDenied('xxe_canary customPayload must use {{canary_url}} or {{canary_dns_host}} CanaryBroker placeholders.')
-  }
+function validateXxeCustomPayload(customPayload: string): void {
+  const violation = xmlCanaryPayloadViolation(customPayload)
+  if (violation) throw new BrokerDenied(violation)
 }
 
 

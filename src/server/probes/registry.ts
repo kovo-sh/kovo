@@ -84,11 +84,3 @@ export function probeModuleFor(probeClass: DifferentialProbeClass): ProbeModule 
   return owners.get(probeClass)
 }
 
-export function probeFamilyFor(probeClass: DifferentialProbeClass): ProbeFamily | undefined {
-  return owners.get(probeClass)?.family
-}
-
-/** Every probe class with a static owner (used by registry-completeness tests). */
-export function ownedProbeClasses(): DifferentialProbeClass[] {
-  return [...owners.keys()]
-}

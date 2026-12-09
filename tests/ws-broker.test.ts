@@ -29,7 +29,7 @@ import {
   phase0GraphqlSubscriptionTransport,
   tallyPhase0GraphqlWsTransport,
 } from '../src/server/discovery/providers/phase0/stages/origin-graphql-ws.ts'
-import { parseGraphqlIntrospection } from '../src/server/probes/graphql.ts'
+import { parseGraphqlIntrospection } from '../src/server/discovery/surface/graphql-schema-parser.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'

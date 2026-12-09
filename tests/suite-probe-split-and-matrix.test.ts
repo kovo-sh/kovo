@@ -65,7 +65,7 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
-import { ownedProbeClasses, probeFamilyFor, probeModuleFor, probeModules } from '../src/server/probes/registry.ts'
+import { probeModuleFor, probeModules } from '../src/server/probes/registry.ts'
 import { WarmWorkerPool, workerContainerCreateArgs } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { probeDifferential } from '../src/server/surface-engine.ts'
 import type { DifferentialProbeClass, ProbeDifferentialRequest } from '../src/server/surface-engine.ts'
@@ -155,12 +155,10 @@ describe('probe-family registry split', () => {
   // ---------------------------------------------------------------------------
 
   test('probe registry: every differential class has exactly one static owner', () => {
-    const owned = ownedProbeClasses()
-    assert.deepEqual([...owned].sort(), [...expectedClasses].sort(), 'registry must cover every DifferentialProbeClass')
-    assert.equal(new Set(owned).size, owned.length, 'a class must not be owned twice')
     const dispatched = probeModules.flatMap(m => m.classes)
-    assert.equal(dispatched.length, owned.length, 'registry table and ownership map must agree')
+    assert.deepEqual([...dispatched].sort(), [...expectedClasses].sort(), 'registry must cover every DifferentialProbeClass')
     assert.equal(new Set(dispatched).size, dispatched.length, 'no module may declare the same class twice')
+    for (const cls of expectedClasses) assert.ok(probeModuleFor(cls), `${cls} must have a static owner`)
   })
 
   test('probe registry: each module is reachable by every class it owns', () => {
@@ -169,7 +167,6 @@ describe('probe-family registry split', () => {
       assert.ok(mod.classes.length > 0, `${mod.family} owns no probe class`)
       for (const cls of mod.classes) {
         assert.equal(probeModuleFor(cls), mod, `${cls} must resolve to ${mod.family}`)
-        assert.equal(probeFamilyFor(cls), mod.family)
       }
     }
   })

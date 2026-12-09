@@ -1,7 +1,7 @@
 /**
- * Declarative `DETECTORS` table (W2-B) — one `Detector` per differential probe class owned by the
- * static probe registry (`probes/registry.ts`), so detector coverage can never drift from the
- * probe families that actually execute.
+ * Declarative `DETECTORS` table (W2-B) — one `Detector` per differential probe class. The table is
+ * exhaustive over `DifferentialProbeClass` (a new class fails typecheck until listed) and carries
+ * each class's family, so detector ids never depend on loading the probe execution modules.
  *
  * Each detector is data (`DETECTOR_SPECS`, exhaustive over `DifferentialProbeClass`) plus three
  * pure functions:
@@ -16,7 +16,6 @@
  */
 import type { ProgramSinkKind, RouteSinkPath } from '../graph/program-graph.ts'
 import type { DifferentialProbeClass, SurfaceParamLocation } from '../../probes/context.ts'
-import { ownedProbeClasses, probeFamilyFor } from '../../probes/registry.ts'
 import { defaultEnginePerProbeRequests, paramNameShape } from './deterministic-engine.ts'
 import type { ParamValueShape } from './deterministic-engine.ts'
 import type {
@@ -34,8 +33,13 @@ import type {
 
 type NameShape = ParamValueShape | 'id'
 type RouteRequirement = 'any' | 'object_id' | 'graphql' | 'webhook' | 'auth'
+type DetectorFamily =
+  | 'authz' | 'injection' | 'ssrf' | 'xxe' | 'workflow' | 'jwt' | 'cache' | 'csrf' | 'webhook' | 'xss' | 'graphql'
+  | 'traversal' | 'mass_assignment' | 'open_redirect'
 
 interface DetectorSpec {
+  /** Probe family that owns the class (the detector id prefix: `<family>:<probeClass>`). */
+  readonly family: DetectorFamily
   /** `param`: one hypothesis per surface parameter; `endpoint`: one per endpoint. */
   readonly target: 'param' | 'endpoint'
   /** Eligible HTTP methods (omitted = any). */
@@ -55,24 +59,28 @@ const BODY_METHODS = ['POST', 'PUT', 'PATCH'] as const
 
 /** Exhaustive per-class applicability table (a new probe class fails typecheck until listed). */
 const DETECTOR_SPECS: Readonly<Record<DifferentialProbeClass, DetectorSpec>> = {
-  sqli_boolean: { target: 'param', shapes: ['text', 'id', 'number'], sinks: ['db_query'] },
-  sqli_time_diff: { target: 'param', shapes: ['text', 'id', 'number'], sinks: ['db_query'] },
-  nosqli_type: { target: 'param', locations: ['json', 'query', 'form'], shapes: ['text', 'id'], sinks: ['db_query'] },
-  ssti_math: { target: 'param', shapes: ['text'], sinks: ['template'] },
-  xss_context: { target: 'param', shapes: ['text', 'url'], sinks: ['template'] },
-  command_injection: { target: 'param', shapes: ['text', 'path'], sinks: ['command'] },
-  path_traversal_benign: { target: 'param', shapes: ['path'], sinks: ['file'] },
-  ssrf_canary: { target: 'param', shapes: ['url'], sinks: ['outbound_fetch'] },
-  open_redirect_differential: { target: 'param', methods: ['GET'], locations: ['query'], shapes: ['url'], sinks: ['redirect'] },
-  xxe_canary: { target: 'endpoint', methods: BODY_METHODS },
-  authz_matrix: { target: 'endpoint', route: 'object_id', sinks: ['db_query'] },
-  workflow_invariant: { target: 'endpoint', methods: STATE_CHANGING, sinks: ['db_query'] },
-  mass_assignment: { target: 'endpoint', methods: BODY_METHODS, sinks: ['db_query'] },
-  csrf_state_change: { target: 'endpoint', methods: STATE_CHANGING },
-  cache_poison_deception: { target: 'endpoint', methods: ['GET'] },
-  auth_protocol_audit: { target: 'endpoint', route: 'auth' },
-  webhook_signature_bypass: { target: 'endpoint', methods: ['POST'], route: 'webhook' },
-  graphql_audit: { target: 'endpoint', route: 'graphql' },
+  sqli_boolean: { family: 'injection', target: 'param', shapes: ['text', 'id', 'number'], sinks: ['db_query'] },
+  sqli_time_diff: { family: 'injection', target: 'param', shapes: ['text', 'id', 'number'], sinks: ['db_query'] },
+  nosqli_type: {
+    family: 'injection', target: 'param', locations: ['json', 'query', 'form'], shapes: ['text', 'id'], sinks: ['db_query'],
+  },
+  ssti_math: { family: 'injection', target: 'param', shapes: ['text'], sinks: ['template'] },
+  xss_context: { family: 'xss', target: 'param', shapes: ['text', 'url'], sinks: ['template'] },
+  command_injection: { family: 'injection', target: 'param', shapes: ['text', 'path'], sinks: ['command'] },
+  path_traversal_benign: { family: 'traversal', target: 'param', shapes: ['path'], sinks: ['file'] },
+  ssrf_canary: { family: 'ssrf', target: 'param', shapes: ['url'], sinks: ['outbound_fetch'] },
+  open_redirect_differential: {
+    family: 'open_redirect', target: 'param', methods: ['GET'], locations: ['query'], shapes: ['url'], sinks: ['redirect'],
+  },
+  xxe_canary: { family: 'xxe', target: 'endpoint', methods: BODY_METHODS },
+  authz_matrix: { family: 'authz', target: 'endpoint', route: 'object_id', sinks: ['db_query'] },
+  workflow_invariant: { family: 'workflow', target: 'endpoint', methods: STATE_CHANGING, sinks: ['db_query'] },
+  mass_assignment: { family: 'mass_assignment', target: 'endpoint', methods: BODY_METHODS, sinks: ['db_query'] },
+  csrf_state_change: { family: 'csrf', target: 'endpoint', methods: STATE_CHANGING },
+  cache_poison_deception: { family: 'cache', target: 'endpoint', methods: ['GET'] },
+  auth_protocol_audit: { family: 'jwt', target: 'endpoint', route: 'auth' },
+  webhook_signature_bypass: { family: 'webhook', target: 'endpoint', methods: ['POST'], route: 'webhook' },
+  graphql_audit: { family: 'graphql', target: 'endpoint', route: 'graphql' },
 }
 
 const ROUTE_RE: Readonly<Record<Exclude<RouteRequirement, 'any' | 'object_id'>, RegExp>> = {
@@ -84,7 +92,7 @@ const ROUTE_RE: Readonly<Record<Exclude<RouteRequirement, 'any' | 'object_id'>, 
 const PROBE_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])
 type ProbeMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
-/** Ceiling on hypotheses kept per detector by `planDetectorHypotheses` (overflow is reported). */
+/** Ceiling on hypotheses counted per detector by `countDetectorHypotheses` (overflow is reported). */
 const DETECTOR_HYPOTHESES_PER_CLASS = 64
 const LEAD_SUMMARY_CHARS = 240
 
@@ -217,7 +225,7 @@ function triageFor(detectorId: string, probeClass: DifferentialProbeClass, h: En
 
 function createProbeDetector(probeClass: DifferentialProbeClass): Detector {
   const spec = DETECTOR_SPECS[probeClass]
-  const id = `${probeFamilyFor(probeClass) ?? 'unowned'}:${probeClass}`
+  const id = `${spec.family}:${probeClass}`
   return Object.freeze({
     id,
     probeClass,
@@ -228,38 +236,38 @@ function createProbeDetector(probeClass: DifferentialProbeClass): Detector {
   })
 }
 
-/** One detector per registry-owned probe class, in stable class order. */
+/** One detector per probe class, in stable class order. */
 export const DETECTORS: readonly Detector[] = Object.freeze(
-  ownedProbeClasses().sort().map(createProbeDetector),
+  (Object.keys(DETECTOR_SPECS) as DifferentialProbeClass[]).sort().map(createProbeDetector),
 )
 
-export interface DetectorHypothesisPlan {
-  /** Kept hypotheses, highest prior confidence first within each detector. */
-  readonly hypotheses: readonly EngineHypothesis[]
+/** Counts-only Phase-0 detector summary: no hypothesis records are retained, ranked, or copied. */
+export interface DetectorHypothesisCounts {
+  /** Hypotheses kept across all detectors (each detector contributes at most `maxPerDetector`). */
+  readonly total: number
   readonly byProbeClass: Readonly<Partial<Record<DifferentialProbeClass, number>>>
   readonly truncations: readonly Phase0TruncationRecord[]
 }
 
-/** Run every detector's `hypotheses` over the merged surface (bounded per detector, overflow reported). */
-export function planDetectorHypotheses(
+/** Count every detector's `hypotheses` over the merged surface (bounded per detector, overflow reported). */
+export function countDetectorHypotheses(
   view: GraphView,
   surface: SurfaceView,
   detectors: readonly Detector[] = DETECTORS,
   maxPerDetector = DETECTOR_HYPOTHESES_PER_CLASS,
-): DetectorHypothesisPlan {
-  const hypotheses: EngineHypothesis[] = []
+): DetectorHypothesisCounts {
+  let total = 0
   const byProbeClass: Partial<Record<DifferentialProbeClass, number>> = {}
   const truncations: Phase0TruncationRecord[] = []
   const limit = Math.max(0, Math.floor(maxPerDetector))
   for (const detector of detectors) {
-    const ranked = [...detector.hypotheses(view, surface)]
-      .sort((a, b) => b.confidence - a.confidence || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-    const kept = ranked.slice(0, limit)
-    hypotheses.push(...kept)
-    if (kept.length > 0) byProbeClass[detector.probeClass] = (byProbeClass[detector.probeClass] ?? 0) + kept.length
-    if (ranked.length > limit) {
-      truncations.push({ providerId: detector.id, budget: 'maxHypothesesPerDetector', limit, dropped: ranked.length - limit })
+    const produced = detector.hypotheses(view, surface).length
+    const kept = Math.min(produced, limit)
+    total += kept
+    if (kept > 0) byProbeClass[detector.probeClass] = (byProbeClass[detector.probeClass] ?? 0) + kept
+    if (produced > limit) {
+      truncations.push({ providerId: detector.id, budget: 'maxHypothesesPerDetector', limit, dropped: produced - limit })
     }
   }
-  return { hypotheses, byProbeClass, truncations }
+  return { total, byProbeClass, truncations }
 }

@@ -25,7 +25,7 @@ import {
   parseOpenApiDoc,
   runPhase0Recon,
 } from '../src/server/discovery/providers/phase0-recon.ts'
-import { parseGraphqlIntrospection } from '../src/server/probes/graphql.ts'
+import { parseGraphqlIntrospection } from '../src/server/discovery/surface/graphql-schema-parser.ts'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 
 const REPO_ROOT = resolve(new URL('..', import.meta.url).pathname)

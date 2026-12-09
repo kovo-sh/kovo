@@ -8,7 +8,7 @@ import type { Store } from './store.ts'
 import { assertSafeParamName, clampMaxRequests, isPrivateOrLoopbackHost, randToken } from './probes/context.ts'
 import type { DiffContext, DiffOutcome, DifferentialResult, InjectedRequest, ProbeDifferentialRequest, StopReason } from './probes/context.ts'
 import { probeModuleFor } from './probes/registry.ts'
-import { validateXxeCustomPayload } from './probes/xxe.ts'
+import { xmlCanaryPayloadViolation } from './core/xml/xml-input-validate.ts'
 import { resolveGraphqlArgQuery } from './probes/graphql.ts'
 import { calibrateOrigin, matchesBaseline } from './discovery/surface/surface-engine-calibration.ts'
 import { probeSurfaceMethods, probeSurfacePaths } from './discovery/surface/surface-engine-modes.ts'
@@ -21,8 +21,8 @@ export { FORBIDDEN_PROTO_KEYS, appendCacheBuster, assertSafeParamName, clampMaxR
 export type { DifferentialProbeClass, DifferentialResult, ProbeDifferentialRequest, StopReason, SurfaceParamLocation, UniversalInjectInput } from './probes/context.ts'
 export { analyzeXssReflection } from './probes/xss.ts'
 export type { ReflectionAnalysis, ReflectionContext } from './probes/xss.ts'
-export { parseGraphqlIntrospection, parseGraphqlSdl } from './probes/graphql.ts'
-export type { GraphqlFieldArg, GraphqlFieldDef, GraphqlParsedSchema } from './probes/graphql.ts'
+export { parseGraphqlIntrospection, parseGraphqlSdl } from './discovery/surface/graphql-schema-parser.ts'
+export type { GraphqlFieldArg, GraphqlFieldDef, GraphqlParsedSchema } from './discovery/surface/graphql-schema-parser.ts'
 export { redirectHostOf, redirectTargetOf } from './probes/open-redirect.ts'
 // probe_surface / run_safe_templates building blocks live in ./discovery/surface/surface-engine-*.ts.
 export { maxWorkerPaths } from './discovery/surface/surface-engine-modes.ts'
@@ -216,7 +216,8 @@ export async function probeDifferential(
     for (const f of req.tokenFields) assertSafeParamName(f, 'tokenFields entry')
   }
   if (req.probeClass === 'xxe_canary' && req.customPayload !== undefined) {
-    validateXxeCustomPayload(req.customPayload)
+    const xxeViolation = xmlCanaryPayloadViolation(req.customPayload)
+    if (xxeViolation) throw new BrokerDenied(xxeViolation)
   }
 
   const send = async (r: InjectedRequest & { persona?: string }): Promise<BrokerExchangeResult | null> => {
