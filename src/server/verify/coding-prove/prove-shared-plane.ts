@@ -8,45 +8,19 @@
  * clipped`, marked `bodyTruncated`). Files are content-addressed, so every worker fetching the same live bundle shares
  * one file and a concurrent identical write is an atomic same-content rename.
  */
-import { createHash, randomBytes } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join, posix } from 'node:path'
+import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { join, posix } from 'node:path'
+import {
+  mkdirShared,
+  SHARED_FILE_MODE,
+  writeFileAtomic,
+} from '../../core/scratch/shared-plane-files.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import type { PageBundleArchive } from './prove-page-bundles.ts'
 
 /** Subdirectory of the run-shared plane holding archived page / bundle bodies. */
 export const SHARED_BUNDLES_SUBDIR = 'bundles'
-
-/**
- * Scratch dirs / archived artifacts are read back by the sandboxed worker, which runs as a different uid than the host
- * (container uid 10001): dirs the host creates are world-traversable and files world-readable. Their contents are
- * exact-scrubbed (no credential bytes), so the shared modes widen no secret.
- */
-export const SHARED_DIR_MODE = 0o755
-export const SHARED_FILE_MODE = 0o644
-
-/** Atomic write: temp file (`wx`, `mode` applied umask-independently) then rename; readers never see a torn file. */
-export function writeFileAtomic(path: string, data: string | Buffer, mode: number): void {
-  const tmp = `${path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
-  try {
-    writeFileSync(tmp, data, { mode, flag: 'wx' })
-    chmodSync(tmp, mode)
-    renameSync(tmp, path)
-  } catch (err) {
-    rmSync(tmp, { force: true })
-    throw err
-  }
-}
-
-/** `mkdir -p` with every dir THIS call created chmod-ed to `SHARED_DIR_MODE` (umask-independent; pre-existing untouched). */
-export function mkdirShared(dir: string): void {
-  const first = mkdirSync(dir, { recursive: true, mode: SHARED_DIR_MODE })
-  if (first === undefined) return
-  for (let p = dir; p.length >= first.length; p = dirname(p)) {
-    chmodSync(p, SHARED_DIR_MODE)
-    if (p === first) break
-  }
-}
 
 export interface PageBundleArchiveOptions {
   /** Run-shared plane host dir + the path commands see it at (`/kovo-shared`). */

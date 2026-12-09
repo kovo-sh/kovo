@@ -14,13 +14,14 @@
  * build trees, gitignored paths, symlinks, binaries (NUL byte in the sniff window) and `isSensitiveRepoPath` paths
  * are excluded by design, not truncation. An unreadable repository root fails fast.
  */
-import { closeSync, openSync, readdirSync, readFileSync, readSync, writeFileSync } from 'node:fs'
+import { closeSync, openSync, readdirSync, readFileSync, readSync } from 'node:fs'
 import type { Dirent } from 'node:fs'
 import { extname, join } from 'node:path'
 import {
   REPO_TOPOLOGY_TEXT_SNIFF_BYTES,
   REPO_TOPOLOGY_TREE_MAX_BYTES,
 } from '../core/budgets/run-safety-budgets-repo-topology.ts'
+import { SHARED_FILE_MODE, writeFileAtomic } from '../core/scratch/shared-plane-files.ts'
 import { isSensitiveRepoPath } from '../core/repo-sensitive-filter.ts'
 import type { RouteIRBudget } from './route-ir/types.ts'
 import {
@@ -212,10 +213,14 @@ function renderRepoTree(files: readonly string[], t: RepoTopologyTelemetry): str
   return kept < rows.length ? out + footer(rows.length - kept) : out
 }
 
-/** The ONE topology doc writer: `repo-files.txt` + `repo-tree.md` into `outDir` (any write failure throws). */
+/**
+ * The ONE topology doc writer: `repo-files.txt` + `repo-tree.md` into `outDir` (any write failure throws). Written
+ * atomically at `SHARED_FILE_MODE` regardless of host umask: `outDir` is the run-shared `/kovo-shared` plane the
+ * container uid 10001 reads (a umask-0077 host would otherwise leave them 0600 => container EACCES).
+ */
 export function writeRepoTopologyDocs(digest: RepoTopologyDigest, outDir: string): void {
-  writeFileSync(join(outDir, REPO_FILES_DOC), digest.repoFiles)
-  writeFileSync(join(outDir, REPO_TREE_DOC), digest.repoTree)
+  writeFileAtomic(join(outDir, REPO_FILES_DOC), digest.repoFiles, SHARED_FILE_MODE)
+  writeFileAtomic(join(outDir, REPO_TREE_DOC), digest.repoTree, SHARED_FILE_MODE)
 }
 
 /** Build the digest and write its docs into `outDir`; returns the digest telemetry. */
