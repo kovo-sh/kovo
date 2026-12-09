@@ -106,9 +106,9 @@ export interface ProjectCodingSurfaceInput {
   /** Layer 3 harvest dialer (the runtime broker); omitted => the harvester's scope-pinned EgressGateway dialer. */
   readonly harvestFetch?: HarvestFetch
   /** Persona-bound App Router harvest, with same-origin GET paths discovered during projection. */
-  readonly harvestNextActions?: (getPaths: readonly string[]) => Promise<
-    readonly (RuntimeWireTemplate & { readonly exportName?: string })[]
-  >
+  readonly harvestNextActions?: (
+    getPaths: readonly string[],
+  ) => Promise<readonly (RuntimeWireTemplate & { readonly exportName?: string })[]>
   /** Layer 3 harvest telemetry (`blackbox.harvest.*`: probes, fetch failures, body / bundle-fanout truncation). */
   readonly onHarvestCounter?: (name: SurfaceHarvestCounter, delta: number) => void
 }
@@ -351,7 +351,8 @@ export async function projectCodingSurface(
     ...(input.onHarvestCounter ? { onCounter: input.onHarvestCounter } : {}),
   })
   const declaredGetPaths = [...harvest.surface.openapiOperations, ...(mining?.templates ?? [])]
-    .filter(route => route.method.toUpperCase() === 'GET').map(route => route.path)
+    .filter(route => route.method.toUpperCase() === 'GET')
+    .map(route => route.path)
   const getPaths = [...declaredGetPaths, ...(staticLayers?.getPaths ?? [])]
   for (const t of (await input.harvestNextActions?.(getPaths)) ?? []) {
     projected.push({
@@ -455,7 +456,10 @@ function projectStaticLayers(
   const index = indexSourceModules(repoDir, buildRepoSourceIndex, repoWalkPriority)
   write('source-modules.json', { schema: SURFACE_SCHEMA, advisory: true, ...index })
   return {
-    routeFiles, getPaths: ir.records.filter(r => r.protocol === 'http' && r.method === 'GET').map(r => r.pathTemplate),
+    routeFiles,
+    getPaths: ir.records
+      .filter(r => r.protocol === 'http' && r.method === 'GET')
+      .map(r => r.pathTemplate),
     routeIr: {
       records: ir.records.length,
       filesScanned: ir.filesScanned,

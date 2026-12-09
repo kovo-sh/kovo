@@ -68,15 +68,24 @@ function header(res: RuntimeHttpResponse, name: string): string {
 
 function isJsonSuccess(status: number, contentType: string): boolean {
   const type = contentType.split(';', 1)[0]?.trim().toLowerCase()
-  return status >= 200 && status < 300 && (type === 'application/json' || type === 'text/json' || !!type?.endsWith('+json'))
+  return (
+    status >= 200 &&
+    status < 300 &&
+    (type === 'application/json' || type === 'text/json' || !!type?.endsWith('+json'))
+  )
 }
 
 function collectionTemplate(raw: string, origin: string): string | undefined {
   if (raw.includes('#') || !URL.canParse(raw, origin)) return undefined
   const url = new URL(raw, origin)
-  if (url.origin !== origin || url.username || url.password || isLogoutPath(url.pathname)) return undefined
-  if (url.pathname.startsWith('/_next/static/') || RESOURCE_STATIC_ASSET_RE.test(url.pathname)) return undefined
-  return normalizeRouteTemplate(url.pathname, { preserveParamNames: true, collapseConcreteIds: false })
+  if (url.origin !== origin || url.username || url.password || isLogoutPath(url.pathname))
+    return undefined
+  if (url.pathname.startsWith('/_next/static/') || RESOURCE_STATIC_ASSET_RE.test(url.pathname))
+    return undefined
+  return normalizeRouteTemplate(url.pathname, {
+    preserveParamNames: true,
+    collapseConcreteIds: false,
+  })
 }
 
 export function createNextActionHarvest(deps: NextActionHarvestDeps): NextActionHarvest {
@@ -105,7 +114,9 @@ export function createNextActionHarvest(deps: NextActionHarvestDeps): NextAction
       extractNextPageChunkRefs(res.body).length > 0
   }
 
-  const harvest = async (discoveredGetPaths: readonly string[] = []): Promise<readonly HarvestedNextAction[]> => {
+  const harvest = async (
+    discoveredGetPaths: readonly string[] = [],
+  ): Promise<readonly HarvestedNextAction[]> => {
     if (!persona || !signal) return []
     deps.bump('surface.next_actions.lane_started')
     const ledger = new NextServerActionLedger()
@@ -126,7 +137,9 @@ export function createNextActionHarvest(deps: NextActionHarvestDeps): NextAction
         let res: RuntimeHttpResponse
         try {
           res = await deps.sendNoRedirect(as, {
-            method: 'GET', url: url.href, ...(collection ? { headers: { accept: 'application/json' } } : {}),
+            method: 'GET',
+            url: url.href,
+            ...(collection ? { headers: { accept: 'application/json' } } : {}),
           })
         } catch {
           deps.bump('surface.next_actions.fetch_failed')
@@ -143,7 +156,11 @@ export function createNextActionHarvest(deps: NextActionHarvestDeps): NextAction
           deps.bump('surface.next_actions.invalid_redirect')
           return undefined
         }
-        if (next.origin !== deps.origin || visited.has(next.href) || (collection && isLogoutPath(next.pathname)))
+        if (
+          next.origin !== deps.origin ||
+          visited.has(next.href) ||
+          (collection && isLogoutPath(next.pathname))
+        )
           return undefined
         visited.add(next.href)
         url = next
@@ -180,7 +197,8 @@ export function createNextActionHarvest(deps: NextActionHarvestDeps): NextAction
     const discovery = deps.nextActionDiscovery
     const captured = discovery?.vault.listReplayable({ origin: deps.origin }) ?? []
     const concreteUrls = new Set<string>()
-    const ids = () => bindRouteParamCandidates(routeParamCandidatesFor(paramScope).candidates, templates)
+    const ids = () =>
+      bindRouteParamCandidates(routeParamCandidatesFor(paramScope).candidates, templates)
     const visit = async (url: URL, res: RuntimeHttpResponse) => {
       concreteUrls.add(`${url.pathname}${url.search}`)
       const { body } = res
@@ -197,53 +215,70 @@ export function createNextActionHarvest(deps: NextActionHarvestDeps): NextAction
     }
     await visit(landing.url, landing.res)
     for (const frame of captured) {
-      if (frame.persona !== persona.name || !isJsonSuccess(frame.status, frame.responseMediaType)) continue
+      if (frame.persona !== persona.name || !isJsonSuccess(frame.status, frame.responseMediaType))
+        continue
       const path = collectionTemplate(frame.pathAndQuery, deps.origin)
       if (path) noteRouteParamBody(paramScope, frame.rawResponseBody ?? undefined, path)
     }
-    const visitSeeds = () => ledger.visitPageSeeds({
-      origin: deps.origin,
-      origins: [deps.origin],
-      ...(deps.repoDir ? { reposDir: deps.repoDir } : {}),
-      scripts,
-      links,
-      // Query strings stay: `?<name>Id=<id>` redirect targets bind `:param` templates by stem.
-      concreteUrls: [...concreteUrls],
-      extraSeeds,
-      ids,
-      shouldStop: () => used >= ceiling,
-      visit: async route => {
-        const page = await get(persona.name, route)
-        if (!page || page.res.status < 200 || page.res.status >= 300) return []
-        await visit(page.url, page.res)
-        return [`${page.url.pathname}${page.url.search}`]
-      },
-    })
+    const visitSeeds = () =>
+      ledger.visitPageSeeds({
+        origin: deps.origin,
+        origins: [deps.origin],
+        ...(deps.repoDir ? { reposDir: deps.repoDir } : {}),
+        scripts,
+        links,
+        // Query strings stay: `?<name>Id=<id>` redirect targets bind `:param` templates by stem.
+        concreteUrls: [...concreteUrls],
+        extraSeeds,
+        ids,
+        shouldStop: () => used >= ceiling,
+        visit: async route => {
+          const page = await get(persona.name, route)
+          if (!page || page.res.status < 200 || page.res.status >= 300) return []
+          await visit(page.url, page.res)
+          return [`${page.url.pathname}${page.url.search}`]
+        },
+      })
     await visitSeeds()
-    const observedGetPaths = captured.filter(frame => frame.method === 'GET' && frame.persona === persona.name)
+    const observedGetPaths = captured
+      .filter(frame => frame.method === 'GET' && frame.persona === persona.name)
       .map(frame => frame.pathAndQuery)
     const seedGetPaths = (discovery?.seedTemplates ?? deps.listTemplates())
-      .filter(t => t.method.toUpperCase() === 'GET').map(t => t.pathTemplate)
-    const collections = new Set([...observedGetPaths, ...seedGetPaths, ...discoveredGetPaths]
-      .map(path => collectionTemplate(path, deps.origin)).filter(path => path !== undefined))
+      .filter(t => t.method.toUpperCase() === 'GET')
+      .map(t => t.pathTemplate)
+    const collections = new Set(
+      [...observedGetPaths, ...seedGetPaths, ...discoveredGetPaths]
+        .map(path => collectionTemplate(path, deps.origin))
+        .filter(path => path !== undefined),
+    )
     const attemptedCollections = new Set<string>()
     while (collections.size > 0 && used < ceiling) {
       const urls = [...concreteUrls, ...links]
-      const needs = routeParamCollectionNeeds(templates, { concreteUrls: urls, ids: [...routeParamIdsFromUrls(urls), ...ids()] })
+      const needs = routeParamCollectionNeeds(templates, {
+        concreteUrls: urls,
+        ids: [...routeParamIdsFromUrls(urls), ...ids()],
+      })
       if (needs.resources.size === 0) break
       let next: string | undefined
       for (const path of collections) {
         const resource = routeParamCollectionName(path)
         if (!resource || !needs.resources.has(resource)) continue
         const route = materializeAppRouterRoute(path, { concreteUrls: urls, ids: needs.ids })
-        if (!route || isLogoutPath(route) || attemptedCollections.has(route) || concreteUrls.has(route)) continue
+        if (
+          !route ||
+          isLogoutPath(route) ||
+          attemptedCollections.has(route) ||
+          concreteUrls.has(route)
+        )
+          continue
         next = route
         break
       }
       if (!next) break
       attemptedCollections.add(next)
       const response = await get(persona.name, next, true)
-      if (!response || !isJsonSuccess(response.res.status, header(response.res, 'content-type'))) continue
+      if (!response || !isJsonSuccess(response.res.status, header(response.res, 'content-type')))
+        continue
       noteRouteParamBody(paramScope, response.res.body, response.url.pathname)
       await visitSeeds()
     }

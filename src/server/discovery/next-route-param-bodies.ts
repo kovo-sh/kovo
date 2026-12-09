@@ -59,7 +59,13 @@ const RESOURCE_SEG_RE = /^[A-Za-z][A-Za-z0-9_-]*$/
 const ID_SUFFIX_RE = /(?:Id|ID|_id|-id)$/
 
 function resourceNames(stem: string, parent: string | undefined): string[] {
-  return [stem, `${stem}s`, `${stem}es`, stem.replace(/([^aeiou])y$/, '$1ies'), normKey(parent ?? '')]
+  return [
+    stem,
+    `${stem}s`,
+    `${stem}es`,
+    stem.replace(/([^aeiou])y$/, '$1ies'),
+    normKey(parent ?? ''),
+  ]
 }
 
 /** A static terminal resource segment, shared by collection response indexing and GET matching. */
@@ -87,7 +93,8 @@ function* collectionCandidates(body: string, path: string): Iterable<RouteParamC
     for (const row of Array.isArray(records) ? records : [records]) {
       const id = asRecord(row)?.id
       const value = typeof id === 'number' && Number.isSafeInteger(id) ? String(id) : id
-      if (typeof value === 'string' && OPAQUE_ID_RE.test(value)) yield { kind: 'collection', key, value }
+      if (typeof value === 'string' && OPAQUE_ID_RE.test(value))
+        yield { kind: 'collection', key, value }
     }
   }
 }
@@ -125,7 +132,11 @@ interface CandidateIndex {
 const indexByScope = new WeakMap<object, CandidateIndex>()
 
 /** Index one observed body under `scope` (the Phase-0 origin context); bounded by the registered per-origin ceiling. */
-export function noteRouteParamBody(scope: object, body: string | undefined, jsonPath?: string): void {
+export function noteRouteParamBody(
+  scope: object,
+  body: string | undefined,
+  jsonPath?: string,
+): void {
   if (!body) return
   const found = extractRouteParamCandidates(body)
   if (found.length === 0 && !jsonPath) return
@@ -210,7 +221,10 @@ export function bindRouteParamCandidates(
 /** Resolve page-template prefixes to find the next missing ID and carry known parent bindings over to API paths. */
 export function routeParamCollectionNeeds(
   templates: readonly string[],
-  sources: { readonly concreteUrls: readonly string[]; readonly ids: readonly RouteParamIdSource[] },
+  sources: {
+    readonly concreteUrls: readonly string[]
+    readonly ids: readonly RouteParamIdSource[]
+  },
 ): { readonly resources: ReadonlySet<string>; readonly ids: readonly RouteParamIdSource[] } {
   const resources = new Set<string>()
   const ids = new Map<string, RouteParamIdSource>()
@@ -225,7 +239,10 @@ export function routeParamCollectionNeeds(
       if (!resolved) {
         const parent = segments[index - 1]
         if (ID_SUFFIX_RE.test(param) && stem)
-          for (const name of resourceNames(stem, parent && !isParamSeg(parent) ? parent : undefined)) {
+          for (const name of resourceNames(
+            stem,
+            parent && !isParamSeg(parent) ? parent : undefined,
+          )) {
             if (name) resources.add(name)
           }
         break
