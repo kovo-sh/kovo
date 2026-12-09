@@ -18,7 +18,7 @@
  *   and a fresh CSRF binding; a captured CSRF value is never replayed.
  * Pure structural logic: zero app-specific vocabulary.
  */
-import type { CapturedWireFrame, CapturedWireVaultPort } from '../../core/ports/run-graph.ts'
+import type { CapturedWireFrame } from '../../core/ports/run-graph.ts'
 import {
   type ForkCapturedRequestOptions,
   type ForkedCapturedRequest,
@@ -35,7 +35,6 @@ import {
   restoreSuperJsonMeta,
 } from '../compiler/protocol-input-scope.ts'
 
-export const AUTORIZE_REPL_TEMPLATE_REPLAYS = 'autorize.repl.template_replays'
 const CAPTURE_ID_PREFIX = 'wire:'
 // kovo-cap: render:captured templates listed by one ctx.captured() call when the caller passes no limit
 const DEFAULT_CAPTURED_LIMIT = 50
@@ -176,72 +175,6 @@ function capturedFilterOf(raw: Record<string, unknown>): ExploreCapturedFilter {
   }
 }
 
-/**
- * `ctx.captured(filter?)` caller view: store matches re-filtered, paged (`limit` defaults to a render page, bounded by
- * the hard ceiling; truncation counted), and every frame scrubbed by `scrubCapturedFrame`.
- */
-export function capturedListView(
-  store: ExploreCapturedWireStore,
-  rawFilter: Record<string, unknown>,
-  credentialHeaders: ReadonlySet<string>,
-  scrub: (text: string) => string,
-): {
-  readonly templates: Record<string, unknown>[]
-  readonly total: number
-  readonly truncated: boolean
-} {
-  const filter = capturedFilterOf(rawFilter)
-  const matched = matchCapturedFrames(store.list(filter), filter)
-  const want =
-    typeof rawFilter.limit === 'number' && rawFilter.limit > 0 ? Math.floor(rawFilter.limit) : 0
-  const limit = Math.min(MAX_CAPTURED_LIMIT, want || DEFAULT_CAPTURED_LIMIT)
-  return {
-    templates: matched.slice(0, limit).map(f => scrubCapturedFrame(f, credentialHeaders, scrub)),
-    total: matched.length,
-    truncated: matched.length > limit,
-  }
-}
-
-/**
- * Fallback store over the host-recorded exchange plane (newest-last input). One frame per persona + origin + operation:
- * the newest 2xx exchange represents the group (else the newest), and `get` also resolves any single exchange id.
- */
-export function capturedStoreFromExchanges(
-  source: () => readonly CapturedExchangeSource[],
-): ExploreCapturedWireStore {
-  const grouped = (): ExploreCapturedFrame[] => {
-    const groups = new Map<string, CapturedExchangeSource[]>()
-    for (const ex of [...source()].reverse()) {
-      const op = decodeProtocolRequest({
-        origin: ex.origin,
-        method: ex.method,
-        path: ex.pathAndQuery,
-        headers: ex.headers,
-        ...(ex.body !== null ? { body: ex.body } : {}),
-      }).operationKey
-      const key = `${ex.persona ?? ''}\u0000${ex.origin}\u0000${op}`
-      groups.set(key, [...(groups.get(key) ?? []), ex])
-    }
-    return [...groups.values()].map(list => {
-      const rep = list.find(ex => is2xx(ex.status)) ?? list[0]!
-      return frameOf(
-        rep,
-        list.slice(0, MAX_EXCHANGE_IDS_PER_CAPTURE).map(ex => ex.id),
-      )
-    })
-  }
-  return {
-    list: filter => matchCapturedFrames(grouped(), filter),
-    get: captureId => {
-      const id = captureId.startsWith(CAPTURE_ID_PREFIX)
-        ? captureId.slice(CAPTURE_ID_PREFIX.length)
-        : captureId
-      const ex = source().find(e => e.id === id)
-      return ex ? frameOf(ex, [ex.id]) : undefined
-    },
-  }
-}
-
 /** Differential class a `$0` Autorize dossier assigned to a captured frame (`ctx.captured({ anomalyOnly })`). */
 export interface CapturedAnomalyTag {
   readonly captureId: string
@@ -267,38 +200,6 @@ function vaultFrameOf(
     ...(tag ? { diffClass: tag.diffClass, anomaly: true } : {}),
     exchangeIds: f.hostExchangeId ? [f.hostExchangeId] : [],
     responseBody: f.rawResponseBody,
-  }
-}
-
-/**
- * Live `ctx.captured()` / `ctx.replay()` store over the run's Plane-1 vault: anomaly-tagged frames first, then one
- * replayable template per persona + origin + operation. `get` resolves a vault capture id or a host exchange id.
- */
-export function capturedStoreFromVault(
-  vault: Pick<CapturedWireVaultPort, 'getById' | 'listReplayable' | 'listTemplates'>,
-  anomalies: () => readonly CapturedAnomalyTag[] = () => [],
-): ExploreCapturedWireStore {
-  const tags = (): Map<string, CapturedAnomalyTag> =>
-    new Map(anomalies().map(a => [a.captureId, a]))
-  return {
-    list: filter => {
-      const tagged = tags()
-      const flagged = [...tagged.keys()].flatMap(id => {
-        const f = vault.getById(id)
-        return f ? [vaultFrameOf(f, tagged.get(id))] : []
-      })
-      const seen = new Set(flagged.map(f => f.captureId))
-      const templates = vault
-        .listTemplates()
-        .filter(f => !seen.has(f.captureId))
-        .map(f => vaultFrameOf(f, undefined))
-      return matchCapturedFrames([...flagged, ...templates], filter)
-    },
-    get: captureId => {
-      const id = captureId.trim()
-      const f = vault.getById(id) ?? vault.listReplayable().find(r => r.hostExchangeId === id)
-      return f ? vaultFrameOf(f, tags().get(f.captureId)) : undefined
-    },
   }
 }
 
@@ -346,45 +247,6 @@ function scrubBody(body: unknown, scrub: (text: string) => string): unknown {
   } catch {
     return text
   }
-}
-
-/** Caller view of one captured frame: concrete values intact, every credential-bearing part stripped or scrubbed. */
-export function scrubCapturedFrame(
-  frame: ExploreCapturedFrame,
-  credentialHeaders: ReadonlySet<string>,
-  scrub: (text: string) => string,
-): Record<string, unknown> {
-  const body = scrubBody(frame.concreteBody, scrub)
-  return {
-    captureId: frame.captureId,
-    operationKey: scrub(frame.operationKey),
-    ...(frame.transport ? { transport: frame.transport } : {}),
-    origin: frame.origin,
-    method: frame.method,
-    pathAndQuery: scrub(frame.pathAndQuery),
-    replayHeaders: safeReplayHeaders(frame.replayHeaders, credentialHeaders, scrub),
-    ...(body !== undefined ? { concreteBody: body } : {}),
-    persona: frame.persona ?? null,
-    status: frame.status ?? null,
-    ...(frame.diffClass ? { diffClass: frame.diffClass } : {}),
-    ...(frame.anomaly !== undefined ? { anomaly: frame.anomaly } : {}),
-    exchangeIds: [...frame.exchangeIds],
-  }
-}
-
-/** Acting persona for a replay: `opts.persona` / `opts.as` (explicit `null` = anonymous), else the capturing persona. */
-export function replayPersonaOf(
-  frame: ExploreCapturedFrame,
-  opts: Record<string, unknown>,
-): string | null {
-  if (opts.persona === null || opts.as === null || opts.asPersona === null) return null
-  return (
-    nonEmpty(opts.persona) ||
-    nonEmpty(opts.as) ||
-    nonEmpty(opts.asPersona) ||
-    nonEmpty(frame.persona) ||
-    null
-  )
 }
 
 const scalarRecord = (v: unknown): Record<string, SlotValue> | undefined =>
@@ -471,56 +333,4 @@ export function personaCredentialHeaders(
     for (const name of Object.keys(p.extraHeaders ?? {})) out.add(name.trim().toLowerCase())
   }
   return out
-}
-
-/** Captured frames as protocol-detection frames (concrete JSON bodies re-serialized for the slot codec). */
-export function capturedProtocolFrames(frames: Iterable<ExploreCapturedFrame>): Array<{
-  method: string
-  pathAndQuery: string
-  headers: Readonly<Record<string, string>>
-  body: string | null
-  responseBody: string | null
-}> {
-  return [...frames].map(f => ({
-    method: f.method,
-    pathAndQuery: f.pathAndQuery,
-    headers: f.replayHeaders,
-    body: serializeConcreteBody(f.concreteBody) ?? null,
-    responseBody: f.responseBody ?? null,
-  }))
-}
-
-/**
- * Resolve `ctx.replay(captureId, opts?)` against a store: the captured frame, the acting persona, and the host replay
- * request (with that persona's observed tenant headers). Unknown capture ids fail fast.
- */
-export function prepareCapturedReplay(
-  store: ExploreCapturedWireStore,
-  args: Record<string, unknown>,
-  ctx: {
-    readonly tenantHeadersOf: (persona: string) => Readonly<Record<string, string>>
-    readonly credentialHeaders: ReadonlySet<string>
-  },
-): {
-  readonly frame: ExploreCapturedFrame
-  readonly persona: string | null
-  readonly request: Record<string, unknown>
-  readonly patched: readonly string[]
-  readonly authArgs: Record<string, unknown>
-} {
-  const captureId = nonEmpty(args.captureId)
-  const opts = asRecord(args.opts) ?? {}
-  const frame = captureId ? store.get(captureId) : undefined
-  if (!frame)
-    throw new Error(
-      `ctx.replay: unknown captureId "${captureId.slice(0, 80)}" (see ctx.captured()).`,
-    )
-  const persona = replayPersonaOf(frame, opts)
-  const { request, patched } = buildCapturedReplay(frame, opts, {
-    persona,
-    tenantHeaders: persona ? ctx.tenantHeadersOf(persona) : {},
-    credentialHeaders: ctx.credentialHeaders,
-  })
-  const authArgs = opts.authChannel === undefined ? {} : { authChannel: opts.authChannel }
-  return { frame, persona, request, patched, authArgs }
 }

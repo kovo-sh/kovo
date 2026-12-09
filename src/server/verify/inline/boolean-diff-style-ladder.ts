@@ -11,13 +11,11 @@ import {
   normalizeStructuralTokens,
   structuralDiffNormalized,
 } from '../../kernel/support/structural-diff.ts'
-import type { RunScope } from '../../core/fx/run-scope.ts'
 import {
   defaultHostMintedOracle,
   type HostMintedBooleanPairChallenge,
   type HostMintedTimingChallenge,
 } from '../../proof-receipt.ts'
-import { deferRunCleanup, liveRunScope } from '../../run-disposers.ts'
 import {
   booleanParityDefectHint,
   checkBooleanArmBaseParity,
@@ -129,125 +127,6 @@ export interface PreparedDifferentialPlan {
   readonly startRound: number
 }
 
-export interface BooleanDiffPreflightRejection {
-  readonly rejectedBy: string
-  readonly reason: string
-  readonly missingEvidence: readonly string[]
-  readonly parityDefect?: BooleanParityDefect
-  readonly hint?: string
-  readonly transcriptExchangeIds: readonly string[]
-  readonly recordedAtMs: number
-}
-
-const PREFLIGHT_TTL_MS = 10 * 60_000
-const ZERO_EXCHANGE_PREFLIGHT_TTL_MS = 60_000
-const scopePreflightRejections = new WeakMap<RunScope, BooleanDiffPreflightRejection[]>()
-
-const isPreflightEntryFresh = (entry: BooleanDiffPreflightRejection, now: number): boolean => {
-  const ttl =
-    entry.transcriptExchangeIds.length === 0 ? ZERO_EXCHANGE_PREFLIGHT_TTL_MS : PREFLIGHT_TTL_MS
-  return now - entry.recordedAtMs <= ttl
-}
-
-/** Record a host `ctx.prove.booleanDiff` preflight rejection on the run's `RunScope` so Mode D preserves it. */
-function recordBooleanDiffPreflightRejection(
-  runId: string,
-  rejection: Omit<BooleanDiffPreflightRejection, 'recordedAtMs'>,
-): void {
-  const scope = liveRunScope(runId)
-  if (!scope) return
-  const now = Date.now()
-  const active = (scopePreflightRejections.get(scope) ?? []).filter(r =>
-    isPreflightEntryFresh(r, now),
-  )
-  active.push({ ...rejection, recordedAtMs: now })
-  scopePreflightRejections.set(scope, active)
-  deferRunCleanup(runId, 'boolean-diff-preflight-rejections', () => {
-    scopePreflightRejections.delete(scope)
-  })
-}
-
-/**
- * Drain the latest zero-exchange preflight rejection for `runId` after the script verdict already
- * reported it directly, preventing a later unstamped `ctx.http` script from inheriting a stale error.
- */
-export function drainZeroExchangeBooleanDiffPreflight(runId: string): void {
-  const scope = liveRunScope(runId)
-  const list = scope ? scopePreflightRejections.get(scope) : undefined
-  if (!scope || !list || list.length === 0) return
-  for (let i = list.length - 1; i >= 0; i -= 1) {
-    if (list[i]!.transcriptExchangeIds.length === 0) {
-      list.splice(i, 1)
-      break
-    }
-  }
-  if (list.length === 0) scopePreflightRejections.delete(scope)
-}
-
-/** Match and consume the latest preflight rejection for an unstamped `query_differential` transcript. */
-export function consumeBooleanDiffPreflightRejection(
-  runId: string,
-  transcriptExchangeIds: readonly string[],
-): BooleanDiffPreflightRejection | null {
-  const scope = liveRunScope(runId)
-  const list = scope ? scopePreflightRejections.get(scope) : undefined
-  if (!scope || !list || list.length === 0) return null
-  const now = Date.now()
-  for (let i = list.length - 1; i >= 0; i -= 1) {
-    if (!isPreflightEntryFresh(list[i]!, now)) list.splice(i, 1)
-  }
-  if (list.length === 0) {
-    scopePreflightRejections.delete(scope)
-    return null
-  }
-  const idSet = new Set(transcriptExchangeIds)
-  for (let i = list.length - 1; i >= 0; i -= 1) {
-    const entry = list[i]!
-    if (
-      entry.transcriptExchangeIds.length > 0 &&
-      entry.transcriptExchangeIds.every(id => idSet.has(id))
-    ) {
-      list.splice(i, 1)
-      if (list.length === 0) scopePreflightRejections.delete(scope)
-      return entry
-    }
-  }
-  for (let i = list.length - 1; i >= 0; i -= 1) {
-    if (list[i]!.transcriptExchangeIds.length === 0) {
-      const [entry] = list.splice(i, 1)
-      if (list.length === 0) scopePreflightRejections.delete(scope)
-      return entry!
-    }
-  }
-  return null
-}
-
-function recordBooleanRejection(
-  host: ProveHandlerHost,
-  verdict: Record<string, unknown>,
-  parityDefect?: BooleanParityDefect,
-): void {
-  const rejectedBy = typeof verdict.rejectedBy === 'string' ? verdict.rejectedBy : ''
-  if (!rejectedBy) return
-  const stats =
-    verdict.stats && typeof verdict.stats === 'object'
-      ? (verdict.stats as Record<string, unknown>)
-      : {}
-  const reason = typeof stats.reason === 'string' ? stats.reason : rejectedBy
-  const missingEvidence = Array.isArray(verdict.missingEvidence)
-    ? verdict.missingEvidence.filter((m): m is string => typeof m === 'string')
-    : []
-  const hint = typeof verdict.hint === 'string' ? verdict.hint : undefined
-  recordBooleanDiffPreflightRejection(host.runId, {
-    rejectedBy,
-    reason,
-    missingEvidence,
-    ...(parityDefect ? { parityDefect } : {}),
-    ...(hint ? { hint } : {}),
-    transcriptExchangeIds: host.transcript.list().map(r => r.exchangeId),
-  })
-}
-
 export function rejectDifferential(
   host: ProveHandlerHost,
   mode: 'boolean' | 'timing',
@@ -259,8 +138,6 @@ export function rejectDifferential(
   opts?: {
     readonly parityDefect?: BooleanParityDefect
     readonly hint?: string
-    /** Use for argument rejections that belong only to the immediate verdict. */
-    readonly cachePreflight?: false
   },
 ): Record<string, unknown> {
   const defectTag = opts?.parityDefect ? `[${opts.parityDefect}]` : ''
@@ -290,9 +167,6 @@ export function rejectDifferential(
     missingEvidence: [missing],
     transcriptSummary: [],
   })
-  if (mode === 'boolean' && opts?.cachePreflight !== false) {
-    recordBooleanRejection(host, verdict, opts?.parityDefect)
-  }
   return verdict
 }
 
@@ -382,7 +256,6 @@ export function preflightPrivilegedPersona(
       persona,
     }),
   )
-  if (mode === 'boolean') recordBooleanRejection(host, response)
   return response
 }
 
@@ -410,7 +283,6 @@ export function checkTranscriptPrivilegedPersona(
       transcriptSummary: summary,
     }),
   )
-  if (mode === 'boolean') recordBooleanRejection(host, response)
   return response
 }
 
@@ -770,6 +642,5 @@ export async function probeBooleanStyleLadder(
     transcriptSummary: ladderSummary,
   })
   const unresolved = host.scrubRecord(verdict)
-  recordBooleanRejection(host, unresolved)
   return { ok: false, response: unresolved }
 }

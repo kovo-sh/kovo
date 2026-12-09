@@ -2,12 +2,12 @@
  * Production engine entry (C38 W3): `RunSession`'s LLM turn source runs the promoted coding swarm
  * (`coordinator-engine.ts`, `codingSwarmEngine`) — or any injected `KovoEngine` — over the live execution seam. The bridge
  * (`seam-runtime-bridge.ts`) binds the engine's `KovoScanRuntime` ports to the run's broker, kernel, `FindingSink`,
- * durable transcript and REPL pool; this module owns the lifecycle and the Layer 1/2 event contract:
+ * durable transcript and worker shell pool; this module owns the lifecycle and the Layer 1/2 event contract:
  *
  *   - the engine runs, then the concurrent pre-swarm stage is awaited (`preSwarm.settled()`; a crashed stage fails
  *     the run, as `settle` does for the default swarm);
  *   - resources close BEFORE completion is reported (durable transcript flushed + closed, sandbox turns aborted, the
- *     seam's REPL pool + repo bash closed) and the run's `rt.coverage` ledger is mirrored onto its durable frontier, so
+ *     seam's worker shell pool + repo bash closed) and the run's `rt.coverage` ledger is mirrored onto its durable frontier, so
  *     `closeRunSession` persists it in `reports.body.coverageSummary` (open rows = the `--resume-run` snapshot the
  *     next bridge re-owes);
  *   - `v9.option7.completed` (+ `seam.onComplete`) or `v9.option7.failed` (+ `seam.onError`) is emitted once; a failed
@@ -62,10 +62,10 @@ async function settlePreSwarm(seam: V9Option7ExecutionSeam, runId: string): Prom
     : new Error(seamFailureMessage(outcome.error))
 }
 
-/** Close the seam-owned resources (REPL pool); a close failure is reported, never swallowed. */
+/** Close the seam-owned resources (worker shell pool); a close failure is reported, never swallowed. */
 async function closeSeamResources(seam: V9Option7ExecutionSeam, runId: string): Promise<void> {
   const closers: [string, (() => Promise<void>) | undefined][] = [
-    ['v9.sandbox_repl.error', seam.swarmRuntime?.closeSandboxRepl],
+    ['v9.worker_shell_pool.error', seam.swarmRuntime?.closeWorkerShellPool],
   ]
   for (const [kind, close] of closers) {
     if (!close) continue

@@ -47,7 +47,6 @@ import {
   resolveRunWorkerConcurrencyWith,
   resolveSwarmTurnWindowWith,
   resolveV9GlobalTurnBudgetWith,
-  resolveVerifyScriptSubmissionCapWith,
   withPrepassRequestCeilingWith,
 } from './core/budgets/run-safety-budgets-workload.ts'
 import type {
@@ -60,12 +59,10 @@ import type {
   ResolvedRunWorkerConcurrency,
   ResolvedSwarmTurnWindow,
   ResolvedV9GlobalTurnBudget,
-  ResolvedVerifyScriptSubmissionCap,
   RunWallClockBudgetInput,
   RunWorkerConcurrencyInput,
   SwarmTurnWindowInput,
   V9GlobalTurnBudgetInput,
-  VerifyScriptSubmissionCapInput,
   WorkloadBudgetTables,
 } from './core/budgets/run-safety-budgets-workload.ts'
 
@@ -94,11 +91,9 @@ export type {
   ResolvedRunWorkerConcurrency,
   ResolvedSwarmTurnWindow,
   ResolvedV9GlobalTurnBudget,
-  ResolvedVerifyScriptSubmissionCap,
   RunWallClockBudgetInput,
   RunWallClockBudgetSource,
   RunWorkerConcurrencySource,
-  VerifyScriptCapSource,
 } from './core/budgets/run-safety-budgets-workload.ts'
 
 export const RUN_SAFETY_BUDGET_DEFAULTS = {
@@ -445,22 +440,6 @@ export const TURN_ERROR_REASON_MAX_CHARS = 200
 export { LLM_TURN_TIMEOUT_BOUNDS, resolveLlmTurnTimeoutBudgets } from './core/budgets/run-safety-budgets-llm.ts'
 export type { LlmTurnTimeoutBudgets } from './core/budgets/run-safety-budgets-llm.ts'
 
-// ---- v10 Wave 5: Budget-scaled Tier-2 `submit_verify_script` per-run submission cap ----
-
-export const VERIFY_SCRIPT_CAP_DEFAULTS = {
-  base: 16,
-  perUsd: 8,
-  maxScaled: 64,
-  minOverride: 4,
-} as const
-
-export const VERIFY_SCRIPT_CAP_HARD_CEILINGS = {
-  maxSubmissions: 128,
-} as const
-
-export const VERIFY_SCRIPT_CAP_ENV_KEYS = {
-  maxSubmissions: 'KOVO_VERIFY_SCRIPT_CAP',
-} as const
 // ---- Council 12 Wave 1A: finite branch turns & proof-compiler ceilings ----
 
 /** Identical verify rejects per branch ceiling. */
@@ -647,7 +626,6 @@ const WORKLOAD_TABLES: WorkloadBudgetTables = Object.freeze({
   RUN_WALL_CLOCK_BUDGET_DEFAULTS, RUN_WALL_CLOCK_BUDGET_HARD_CEILINGS, RUN_WALL_CLOCK_BUDGET_ENV_KEYS,
   RUN_WORKER_CONCURRENCY_DEFAULTS, RUN_WORKER_CONCURRENCY_HARD_CEILINGS, RUN_WORKER_CONCURRENCY_ENV_KEYS,
   V9_GLOBAL_TURN_BUDGET_DEFAULTS, V9_GLOBAL_TURN_BUDGET_HARD_CEILINGS,
-  VERIFY_SCRIPT_CAP_DEFAULTS, VERIFY_SCRIPT_CAP_HARD_CEILINGS, VERIFY_SCRIPT_CAP_ENV_KEYS,
   PREPASS_REQUEST_SHARE_DEFAULTS, PREPASS_REQUEST_CEILING_STOP_REASON,
 })
 
@@ -714,11 +692,6 @@ export function resolveV9GlobalTurnBudget(input: V9GlobalTurnBudgetInput = {}): 
 /** Swarm-start turn window: pre-swarm wall clock never crushes the global turn ceiling (`resolveSwarmTurnWindowWith`). */
 export function resolveSwarmTurnWindow(input: SwarmTurnWindowInput): ResolvedSwarmTurnWindow {
   return resolveSwarmTurnWindowWith(WORKLOAD_TABLES, input)
-}
-
-/** Per-run verify-script submission cap (`resolveVerifyScriptSubmissionCapWith`). */
-export function resolveVerifyScriptSubmissionCap(input: VerifyScriptSubmissionCapInput = {}): ResolvedVerifyScriptSubmissionCap {
-  return resolveVerifyScriptSubmissionCapWith(WORKLOAD_TABLES, input)
 }
 
 /** Finite, workload-scaled per-branch turn ceiling (`resolveBranchMaxTurnsWith`). */

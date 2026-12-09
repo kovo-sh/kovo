@@ -1,28 +1,19 @@
 /**
  * C17 Live Host Adapters — connects the Flash Swarm engine to Kovo's real production services:
- * `providerPool`, `RequestBroker` (`live-egress.ts`), pooled `--network none` `SandboxReplPool`
- * (`ExploreRpcServer` + `run_sandbox_script`), unified `verify_finding` (AuthZ + all 10 Wave 3 Non-AuthZ
+ * `providerPool`, `RequestBroker` (`live-egress.ts`), the pure `shell_exec` `WorkerShellPool` (no `/kovo-rpc`),
+ * unified `verify_finding` (AuthZ + all 10 Wave 3 Non-AuthZ
  * oracles), and native `Store` persistence + `FindingSink` + terminal run closure.
  */
-import { join } from 'node:path'
-import { getOrCreatePrincipalCustodyStore } from '../boundary/custody/principal.ts'
-import { isLocalLabAllowed } from '../core/config/index.ts'
 import { resolveRunScratchRoot } from '../core/scratch/run-scratch-root.ts'
 import { countSeamCounter, isSeamCounter } from '../core/ports/run-graph.ts'
 import { resolveSandboxReplPoolSize, SANDBOX_REPL_POOL_BOUNDS } from '../core/budgets/run-safety-budgets-llm.ts'
 import { parseBoundedBudgetEnv } from '../core/budgets/run-safety-budgets-bounds.ts'
 import { SWARM_SURFACE_SCALED_CONCURRENCY } from '../core/budgets/run-safety-budgets-swarm.ts'
 import { resolvePoolMinContextWindow, resolveProviderRuntimePolicy } from '../provider-runtime-policy.ts'
-import { resolveAppAsset } from '../runtime/app-paths.ts'
 import {
   resolveProfilePoolForRole,
   type ResolvedModelProfile,
 } from '../runtime/llm/model-settings.ts'
-import type {
-  VerifyScriptRequest,
-  VerifyScriptResult,
-  WorkerBackend,
-} from '../runtime/sandbox/worker-backend.ts'
 import type { Run, Store } from '../store.ts'
 import type { RecordedRequestExchange } from '../trace-proof-compiler.ts'
 import { createHostFactLog } from '../verify/compiler/trace-to-kernel.ts'
@@ -36,18 +27,8 @@ import {
   mintTenancyCanaryIntoLedger,
   seedHostMintLedgerFromGrant,
 } from '../verify/inline/live-tenancy-verifier.ts'
-import { ExploreRpcServer } from '../verify/rpc/explore-rpc.ts'
-import { capturedStoreFromVault } from '../verify/rpc/explore-rpc-captured.ts'
 import { liveKisSink } from '../verify/replay/live-kis-sink.ts'
-import {
-  VERIFY_RPC_CONTEXT_NAME,
-  VERIFY_RPC_SOCKET_NAME,
-  VERIFY_RPC_TOKEN_NAME,
-} from '../verify/rpc/verify-rpc.ts'
-import { runCandidateLocally } from '../verify/script/verify-runner.ts'
 import type { AppKnowledgeStaticSurface } from './app-knowledge-index.ts'
-import { buildExploreProtocolSurface } from './app-knowledge-unit-dossier.ts'
-import { autorizeAnomalyTags, capturedTrpcProtocolFrames } from './autorize-handoff.ts'
 import type { HostExchangeCustodyMeta } from './exchange-custody-helpers.ts'
 import type { V9Option7ExecutionSeam } from './index.ts'
 import {
@@ -101,14 +82,9 @@ import type {
   Option7RunResult,
   Option7TurnDriver,
 } from './engine-contracts.ts'
-import { createV9LiveOracleHandlers } from './oracle-tool-handlers.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
 import { resolveV9RepoDir } from './multirepo-layout.ts'
-import {
-  createLocalLoopbackReplBackend,
-  createSandboxReplPool,
-  type SandboxReplPool,
-} from './sandbox-repl.ts'
+import { createWorkerShellPool, type WorkerShellPool } from './worker-shell-pool.ts'
 import {
   executeVerifyFinding,
   type LiveVerifyFindingDeps,
@@ -173,66 +149,6 @@ export {
   type V9CoverageRecorder,
   type V9PriorQuarantine,
 } from './live-seam-helpers.ts'
-
-const SDK_DIR = resolveAppAsset('worker/kovo_verify', import.meta.url)
-
-function makeLocalVerifyBackend(base: WorkerBackend | undefined, allowLocalLab: boolean): WorkerBackend | null {
-  if (!allowLocalLab || !isLocalLabAllowed()) return base ?? null
-  const emptyAst = (r: { engine: 'opengrep' | 'ast-grep'; repo: string; file: string; startLine: number; endLine: number }) => ({
-    verified: false,
-    engine: r.engine,
-    repo: r.repo,
-    file: r.file,
-    startLine: r.startLine,
-    endLine: r.endLine,
-    matchedLines: [] as number[],
-    codeExcerpt: '',
-    matchCount: 0,
-    durationMs: 1,
-  })
-  return {
-    run: (job, sig, opts) => (base ? base.run(job, sig, opts) : Promise.resolve({ exitCode: 0, stdout: '{}', stderr: '', outputs: {} })),
-    async openSession(assignmentId, signal, opts) {
-      const inner = base ? await base.openSession(assignmentId, signal, opts) : null
-      if (inner?.verifyScript) return inner
-      const mountDir = opts?.rpcMountDir?.trim()
-      return {
-        stage: inner ? inner.stage.bind(inner) : async n => `/evidence/${n}`,
-        exec: inner ? inner.exec.bind(inner) : async () => ({ exitCode: 0, stdout: '', stderr: '', outputs: {} }),
-        runScript: inner
-          ? inner.runScript.bind(inner)
-          : async r => ({
-              runtime: r.runtime,
-              exitCode: 0,
-              stdout: '',
-              stderr: '',
-              durationMs: 1,
-              timedOut: false,
-            }),
-        verifyStaticAst: inner ? inner.verifyStaticAst.bind(inner) : async r => emptyAst(r),
-        close: inner ? inner.close.bind(inner) : async () => undefined,
-        ...(mountDir ? {
-          verifyScript: async (req: VerifyScriptRequest, opSignal: AbortSignal): Promise<VerifyScriptResult> => {
-            const exec = await runCandidateLocally(
-              { name: `${assignmentId}-v9.ts`, runtime: 'ts', code: req.code, ...(req.title ? { title: req.title } : {}) },
-              {
-                socketPath: join(mountDir, VERIFY_RPC_SOCKET_NAME),
-                tokenPath: join(mountDir, VERIFY_RPC_TOKEN_NAME),
-                contextPath: join(mountDir, VERIFY_RPC_CONTEXT_NAME),
-                nonce: req.nonce,
-                sdkDir: SDK_DIR,
-                timeoutMs: req.timeoutMs ?? 60_000,
-                signal: opSignal,
-              },
-            )
-            return { runtime: 'ts', exitCode: exec.exitCode, result: exec.result, stdout: exec.stdout, stderr: exec.stderr, durationMs: exec.durationMs, timedOut: exec.timedOut === true }
-          },
-        } : {}),
-      }
-    },
-    verifyStaticAst: (id, req, sig) => (base ? base.verifyStaticAst(id, req, sig) : Promise.resolve(emptyAst(req))),
-  }
-}
 
 export const V9_MODEL_REQUIRED_CODE = 'V9_MODEL_REQUIRED'
 
@@ -365,61 +281,21 @@ export function buildV9LiveSeam(session: LiveSeamSession, handoff: LiveSeamHando
   onEvent('llm.runtime_profile.resolved', `LLM runtime profile resolved (${runtimePolicy.model}, window ${contextBudget.effectiveContextWindow})`, {
     model: runtimePolicy.model, cacheStrategy: runtimePolicy.cacheStrategy, poolSize: pool.length, ...contextBudget,
   })
-  const project = host.storage.project(run.projectId)
-  const allowLocal = project.environment === 'local-lab'
-  const verifyBackend = makeLocalVerifyBackend(host.backend ?? undefined, allowLocal)
   const leadTap = createSessionLeadTap(session, recordedExchanges, onEvent) // C19 W1 silent rejection tap
-  // C24: ONE live captured-wire store over the run's Plane-1 vault (anomaly-tagged by the frozen Autorize dossiers) behind
-  // REPL `ctx.captured()` / `ctx.replay()` AND verify-script `ctx.prove.*({ captureId })`.
-  const capturedWireStore = capturedStoreFromVault(host.capturedWireVault, () => autorizeAnomalyTags(session.autorizeDossiers))
-  const baseOracleHandlers = createV9LiveOracleHandlers({
-    host, run, assignment, grant, secrets, metrics, approvedOrigins: [...approvedOrigins],
-    findingSink, verifyBackend, hostMintLedger, hostRolePremises: [...hostRolePremises], credentialProvenance, leadTap,
-    capturedWireStore,
-  })
-  const v9OracleHandlers = baseOracleHandlers.mintCanary
-    ? {
-        ...baseOracleHandlers,
-        mintCanary: async (args: Parameters<NonNullable<typeof baseOracleHandlers.mintCanary>>[0]) =>
-          mintTenancyCanaryIntoLedger(args as Parameters<typeof mintTenancyCanaryIntoLedger>[0], grant.personas, hostMintLedger) ??
-          baseOracleHandlers.mintCanary!(args),
-      }
-    : baseOracleHandlers
-
-  const replBackend = host.backend ?? (allowLocal && isLocalLabAllowed() ? createLocalLoopbackReplBackend(SDK_DIR) : null)
-  // REPL `ctx.actions()` / `ctx.nextAction` / `ctx.trpc` catalog over the session inputs (built once, on first lease).
-  let exploreSurface: ReturnType<typeof buildExploreProtocolSurface> | undefined
-  const exploreCatalog = () => (exploreSurface ??= buildExploreProtocolSurface({
-    routes, serverActions: runtimeServerActions, sdlOperations, policyLeads, staticSurface: session.staticSurface ?? null,
-    wireTemplates: wireCatalog.topTemplates(wireCatalog.size, approvedOrigins), // SuperJSON from Plane-2 templates, then
-    capturedFrames: capturedTrpcProtocolFrames(host.capturedWireVault), // the Plane-1 captured tRPC frames
-  }))
-  const ownerPersonas = scopePolicy.armOnlyPrincipalIds ?? []
   const victimOwner = resolveMatrixSweepActors(principals).victimOwner
-  const homeTenant = victimOwner?.tenant && victimOwner.tenant !== 'unresolved' ? victimOwner.tenant : null
-  const sandboxReplPool: SandboxReplPool | null = replBackend
-    ? createSandboxReplPool({
-        backend: replBackend,
-        createServer: slot => {
-          const custody = getOrCreatePrincipalCustodyStore(run.id, { persistDir: host.storage.directory })
-          return new ExploreRpcServer({
-            broker: host.broker, grant, runId: run.id, assignmentId: `${assignment.id}-repl-${slot}`,
-            targetOrigins: [...approvedOrigins], canary: host.canaryBroker, capabilityVault: custody.vault,
-            factLog, homeTenant, ownerPersonas, ...(v9RepoDir ? { reposDir: v9RepoDir } : {}),
-            surface: exploreCatalog(), personaLedger, // `ctx.actions()` / `ctx.ids()` over host-known state
-            capturedWireStore, // `ctx.captured()` / `ctx.replay()` over the run's Plane-1 vault
-            hostMintLedger, // exploration canary mints share the run's authoritative ledger (as `submit_verify_script` does)
-            oobCustodySink: host.oobCustodySink, // SL2-01: K4 boundaries reach the run's late-OOB promotion drain
-            entityFactory: entityFactory.port, // `ctx.setupVictim` (factory victim seed / list baseline)
-            onSeamEvent: ev => onEvent(ev.name, `ExploreRpcServer recorded ${ev.count} exchange(s) via ${ev.op}`, { ...ev }),
-          })
-        },
+  // The run's pure shell pool: `/repos` + sticky `/kovo-scratch` / `/kovo-shared` worker sessions (no `/kovo-rpc`).
+  const workerShellPool: WorkerShellPool | null = host.backend
+    ? createWorkerShellPool({
+        backend: host.backend,
         assignmentId: assignment.id,
         runId: run.id,
-        ...(v9RepoDir ? { reposDir: v9RepoDir } : {}),
+        reposDir: v9RepoDir ?? null,
         // One warm slot per concurrent hunter (slots open lazily): sized to the surface-scaled swarm width, so a 16-32
         // hunter swarm is never serialized behind the run's base worker count (operator env override still wins).
         capacity: liveSeamReplCapacity(session, handoff.assetConcurrency),
+        onCloseFailed: err => onEvent('v9.worker_shell_pool.close_failed', 'Worker shell session close failed', {
+          error: err instanceof Error ? err.message : String(err),
+        }),
       })
     : null
 
@@ -511,14 +387,14 @@ export function buildV9LiveSeam(session: LiveSeamSession, handoff: LiveSeamHando
     v9Llm: { turnDriver: v9TurnDriver, model: runtimePolicy.model, contextWindow: contextBudget.effectiveContextWindow },
     ...(v9WebSocketTransport ? { v9WebSocketTransport } : {}),
     browser: bindLiveSeamBrowser(host.browser, grant, [...approvedOrigins]), // real rendered visits (`rt.browser`)
-    v9OracleHandlers, v9RepoDir, routes, allowedOrigins: [...approvedOrigins],
+    v9RepoDir, routes, allowedOrigins: [...approvedOrigins],
     personaLedger, wireCatalog, credentialProvenance, frontierStore: host.frontierStore,
     capturedWireVault: host.capturedWireVault, ...(handoff.preSwarm ? { preSwarm: handoff.preSwarm } : {}),
     swarmRuntime: {
       factLog,
-      sandboxReplPool,
+      workerShellPool,
       runScratchDir: resolveRunScratchRoot(host.storage.directory, run.id), // worker scratch for the run-file viewer
-      ...(sandboxReplPool ? { closeSandboxRepl: () => sandboxReplPool.close() } : {}),
+      ...(workerShellPool ? { closeWorkerShellPool: () => workerShellPool.close() } : {}),
       verifyFinding,
       hostBreaker: breaker,
       personas: grant.personas ?? new Map(),

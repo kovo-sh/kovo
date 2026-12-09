@@ -4,14 +4,8 @@
  * Persistence is best-effort, and failures surface as a secret-free `v11.kis.persist_failed` event. Every persisted
  * capsule is written through the generic `KernelCallRecorder` codec and counted as `kis.generic_record.written`.
  */
-import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { registerRunDisposer } from '../../run-disposers.ts'
-import type { RecordedRequestExchange } from '../../trace-proof-compiler.ts'
-import type {
-  V11KisPersistResult,
-  V11KisSink,
-  V11OracleClaim,
-} from '../adjudicator/v11-claim-adjudicator.ts'
+import type { V11KisPersistResult, V11KisSink } from '../adjudicator/v11-claim-adjudicator.ts'
 import type { KisStoreLike } from './kernel-input-snapshot.ts'
 
 /** Run-event kind + counter for each capsule persisted through the generic `KernelCallRecorder`. */
@@ -43,22 +37,6 @@ const hasKisStore = (store: unknown): store is KisStoreLike & Partial<LiveKisEve
   typeof store === 'object' &&
   store !== null &&
   typeof (store as Partial<KisStoreLike>).insertKernelInputSnapshot === 'function'
-
-/**
- * `METHOD /path/{template}` op id of a `flow_canary` claim's probe exchange (that capsule has no kernel `operationKey`
- * fallback). Other oracles return `null` so their capsules keep the kernel's protocol-aware `operationKey`.
- */
-export function liveClaimOpId(
-  claim: V11OracleClaim,
-  recorded: readonly RecordedRequestExchange[],
-): string | null {
-  const probe =
-    claim.oracle === 'flow_canary'
-      ? recorded.find(ex => ex.exchangeId === claim.probeExchangeId)
-      : undefined
-  if (!probe) return null
-  return `${probe.method.toUpperCase()} ${normalizePathTemplate(probe.pathAndQuery.split(/[?#]/, 1)[0] || '/')}`
-}
 
 /** KIS sink for one live adjudication attempt; `undefined` when the run store cannot persist snapshots. */
 export function liveKisSink(

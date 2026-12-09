@@ -25,7 +25,6 @@ import {
   type LeadRejectionTap,
 } from '../verify/leads/rejection-tap.ts'
 import { isNonAuthzOracle } from '../verify/compiler/non-authz-trace-verify.ts'
-import { splitOperationSuffix } from '../protocol/operation-key.ts'
 import type { LiveRunSession } from './live-bootstrap.ts'
 import { V9_SWEEP_COVERAGE_CATEGORY, type V9CoverageLedger } from './live-seam-helpers.ts'
 import { isAuthzVerifyFindingOracle } from './tools/verify-finding.ts'
@@ -93,33 +92,6 @@ export function settleV9RejectedVerify(
 }
 
 const OP_KEY_RE = /^([A-Z]+)\s+(\/\S*)$/
-
-/** Tap one host-adjudicated / script-proof kernel rejection (codes + host exchange ids only). */
-export function tapAdjudicatedRejection(
-  tap: LeadRejectionTap | null | undefined,
-  r: {
-    readonly family: string
-    readonly oracle: string
-    /** Candidate reject codes, most specific first; the first lattice-classified one wins. */
-    readonly codes: ReadonlyArray<string | null | undefined>
-    readonly operationKey?: string | null
-    readonly exchangeIds: readonly string[]
-  },
-): void {
-  if (!tap) return
-  const codes = r.codes.filter((c): c is string => !!c?.trim())
-  const op = r.operationKey ? OP_KEY_RE.exec(r.operationKey.split('#')[0]!.trim()) : null
-  tap.observe({
-    family: r.family,
-    oracle: r.oracle,
-    reasonCode: codes.find(isClassifiedRejectCode) ?? codes[0] ?? null,
-    // BH16-04: the multiplexed `#<opId>` suffix stays part of the lead identity (wire path matching drops it).
-    ...(op
-      ? { method: op[1]!, path: op[2]!, opId: splitOperationSuffix(r.operationKey).opId }
-      : {}),
-    exchangeIds: r.exchangeIds,
-  })
-}
 
 /** Structured, secret-free settlement of one rejected `verify_finding` (feeds `v9.option7.verify_result`). */
 export interface VerifyFindingRejectSettlement {
@@ -273,47 +245,6 @@ export function settleVerifyFindingRejection(
     path: target.path,
   })
   return settled
-}
-
-/** `verify_claim` / `run_experiment` host-adjudicated rejection (unpersisted outcome) -> silent tap. */
-export function tapAdjudicationOutcome(
-  tap: LeadRejectionTap | null | undefined,
-  out: {
-    readonly vulnClass: string
-    readonly oracleId: string
-    readonly rejectedBy: string | null
-    readonly operationKey: string | null
-    readonly exchangeIds: readonly string[]
-  },
-): void {
-  tapAdjudicatedRejection(tap, {
-    family: out.vulnClass,
-    oracle: out.oracleId,
-    codes: [out.rejectedBy],
-    operationKey: out.operationKey,
-    exchangeIds: out.exchangeIds,
-  })
-}
-
-/** `submit_verify_script` kernel rejection (script proof + optional host adjudication) -> silent tap. */
-export function tapScriptProofRejection(
-  tap: LeadRejectionTap | null | undefined,
-  adj: Parameters<typeof tapAdjudicationOutcome>[1] | null | undefined,
-  proof: {
-    readonly verdict: { readonly reason?: string | null; readonly rejectedBy?: string | null }
-    readonly hostTranscript?: {
-      readonly entries?: ReadonlyArray<{ readonly exchangeId: string }>
-    } | null
-  },
-  vulnClassHint: string | null | undefined,
-): void {
-  tapAdjudicatedRejection(tap, {
-    family: adj?.vulnClass ?? vulnClassHint ?? 'unknown',
-    oracle: adj?.oracleId ?? 'submit_verify_script',
-    codes: [adj?.rejectedBy, proof.verdict.rejectedBy, proof.verdict.reason],
-    operationKey: adj?.operationKey,
-    exchangeIds: adj?.exchangeIds ?? (proof.hostTranscript?.entries ?? []).map(e => e.exchangeId),
-  })
 }
 
 /** The live seam's ONE rejection tap over its brokered exchanges + session statics (C19-E1). */

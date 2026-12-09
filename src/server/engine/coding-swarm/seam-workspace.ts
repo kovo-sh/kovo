@@ -1,5 +1,5 @@
 /**
- * The coding swarm's sandbox ports over the run's REPL pool (`seam.swarmRuntime.sandboxReplPool`):
+ * The coding swarm's sandbox ports over the run's worker shell pool (`seam.swarmRuntime.workerShellPool`):
  *
  *   - `sandbox`       -> `execBash` on a SHARED warm lease per call, forwarded to the worker session's `shell_exec`
  *                        (`docker-proxy EXEC=0` safe);
@@ -23,35 +23,24 @@ import type {
   RuntimeSandboxExecResult,
   RuntimeSandboxPort,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import type { WorkerSession } from '../../runtime/sandbox/worker-backend.ts'
 import {
   prepareRunSharedDir,
   prepareStickyScratchDir,
   WORKER_SCRATCH_MOUNT_TARGET,
   WORKER_SHARED_MOUNT_TARGET,
 } from '../../runtime/sandbox/worker-backend-mounts.ts'
-import type {
-  SandboxReplLease,
-  SandboxReplMounts,
-  SandboxReplSessionPort,
-} from '../sandbox-repl.ts'
+import type { WorkerShellLease, WorkerShellMounts } from '../worker-shell-pool.ts'
 import type { RunSharedPlane, SwarmWorkspace } from './run-artifacts.ts'
 
-type ShellCapableSession = SandboxReplSessionPort & Required<Pick<WorkerSession, 'shellExec'>>
-
-function hasShellExec(session: SandboxReplSessionPort): session is ShellCapableSession {
-  return typeof (session as { shellExec?: unknown }).shellExec === 'function'
-}
-
 /** The lease surface the sticky workspace uses: a shell-capable session plus its release. */
-export type SeamSandboxLease = Pick<SandboxReplLease, 'session' | 'release'>
+export type SeamSandboxLease = WorkerShellLease
 
 /**
- * Structural session source: the run's `SandboxReplPool`, or a hosted runner's dedicated worker sessions. With `mounts`
+ * Structural session source: the run's `WorkerShellPool`, or a hosted runner's dedicated worker sessions. With `mounts`
  * it MUST open a dedicated container (sticky workspace) that `release()` disposes.
  */
 export interface SeamSandboxPool {
-  acquire(signal: AbortSignal, mounts?: SandboxReplMounts): Promise<SeamSandboxLease>
+  acquire(signal: AbortSignal, mounts?: WorkerShellMounts): Promise<SeamSandboxLease>
 }
 
 export interface SeamSandboxDeps {
@@ -85,12 +74,6 @@ async function execOnLease(
   readonly broken: boolean
   readonly err?: unknown
 }> {
-  if (!hasShellExec(lease.session)) {
-    const err = new Error(
-      'coding-swarm seam sandbox: REPL session does not expose shell_exec (worker backend required).',
-    )
-    return { broken: false, err }
-  }
   try {
     const res = await lease.session.shellExec(
       {
@@ -167,7 +150,7 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
       scratch.cleanup()
       throw err
     }
-    const mounts: SandboxReplMounts = { scratchDir: scratch.scratchDir, sharedDir: plane.hostDir }
+    const mounts: WorkerShellMounts = { scratchDir: scratch.scratchDir, sharedDir: plane.hostDir }
     let lease: Promise<SeamSandboxLease> | null = null
     let released: Promise<void> | null = null
     const dropLease = async (broken: boolean): Promise<void> => {

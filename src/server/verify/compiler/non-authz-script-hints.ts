@@ -85,25 +85,6 @@ const ORACLE_HINT: Readonly<Record<string, () => string>> = Object.freeze({
 const aliasKey = (raw: string | null | undefined): string =>
   (raw ?? '').trim().toLowerCase().replaceAll('-', '_').replaceAll(' ', '_')
 
-/** Free-form compute-expression class labels -> the `compute_expr` oracle id whose hint / custody path applies. */
-const COMPUTE_EXPR_ALIASES: Readonly<Record<string, 'ssti' | 'code_eval' | 'cmdi'>> = Object.freeze(
-  {
-    template_expression: 'ssti',
-    template_expression_eval: 'ssti',
-    template_injection: 'ssti',
-    expression_eval: 'code_eval',
-    command_injection: 'cmdi',
-  },
-)
-
-/** Normalized compute-expression alias (`template_injection` -> `ssti`, ...), else `null`. */
-export function normalizeComputeExprAlias(
-  vulnClass: string | null | undefined,
-): 'ssti' | 'code_eval' | 'cmdi' | null {
-  const key = aliasKey(vulnClass)
-  return Object.hasOwn(COMPUTE_EXPR_ALIASES, key) ? COMPUTE_EXPR_ALIASES[key]! : null
-}
-
 /** Free-form query-differential class labels -> the `query_differential` oracle id whose hint / custody path applies. */
 const QUERY_DIFF_ALIASES: Readonly<Record<string, 'sqli_boolean' | 'nosqli'>> = Object.freeze({
   sql_injection: 'sqli_boolean',
@@ -121,21 +102,6 @@ export function normalizeQueryDiffAlias(
 ): 'sqli_boolean' | 'nosqli' | null {
   const key = aliasKey(raw)
   return Object.hasOwn(QUERY_DIFF_ALIASES, key) ? QUERY_DIFF_ALIASES[key]! : null
-}
-
-/** Path-traversal / archive-slip class labels that settle only through `ctx.prove.fileBoundary`. */
-const FILE_BOUNDARY_ALIASES: ReadonlySet<string> = new Set([
-  'file_boundary',
-  'path_traversal',
-  'directory_traversal',
-  'lfi',
-  'zip_slip',
-  'archive_slip',
-])
-
-/** The `ctx.prove.fileBoundary` recovery hint for a path-traversal / archive-slip label, else `null`. */
-export function fileBoundaryAliasHint(raw: string | null | undefined): string | null {
-  return FILE_BOUNDARY_ALIASES.has(aliasKey(raw)) ? fileBoundaryHint() : null
 }
 
 /**

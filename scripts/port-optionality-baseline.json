@@ -33,7 +33,6 @@
     "src/server/engine/index.ts:V9Option7StorageSeam.listChainSteps",
     "src/server/engine/index.ts:V9Option7StorageSeam.listFacts",
     "src/server/engine/index.ts:V9Option7StorageSeam.listResourceSamples",
-    "src/server/engine/sandbox-repl.ts:SandboxReplSessionPort.verifyScript",
     "src/server/kernel/spi.ts:ObservationPort.observeBatch",
     "src/server/orchestration/assignments/oob-drain.ts:FinalizeHost.collectFailureGaps",
     "src/server/orchestration/assignments/oob-drain.ts:FinalizeHost.drain",

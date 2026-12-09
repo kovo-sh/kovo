@@ -23,7 +23,6 @@ import {
 } from '../../discovery/audit/cam-guard-anchor-verifier.ts'
 import {
   attestSiblingRolePremise,
-  rebindServerActionInModel,
   resolveVerifiedRolePremise,
   type VerifiedRolePremise,
 } from '../../discovery/audit/sibling-role-attestation.ts'
@@ -68,12 +67,6 @@ import {
 import {
   bindsThroughCandidate,
   premiseKeyCandidates,
-  registerLiveActionRebinder,
-} from '../../verify/inline/role-premise-projection.ts'
-// C32: the ONE live Server Action write-back (CAM on-demand pairing + REPL `ctx.nextAction`) into attached surfaces.
-export {
-  LIVE_ACTION_PREMISE_REBOUND_EVENT,
-  rebindLiveServerAction,
 } from '../../verify/inline/role-premise-projection.ts'
 import { matchHostRolePremise } from '../../verify/inline/role-premise-matcher.ts'
 
@@ -129,35 +122,22 @@ export interface SessionPolicySurface {
   readonly policyModel: PolicyModel
   readonly mountPrefixes: readonly string[]
 }
-/** A session's attached surface (`base`, its detach identity) and its live view after mid-run Server Action pairings. */
-interface LiveSessionSurface {
-  readonly base: SessionPolicySurface
-  live: SessionPolicySurface
-}
 /** Live run sessions' policy surfaces per repo root (latest attach wins; detached on session release). */
-const sessionPolicies = new Map<string, LiveSessionSurface[]>()
+const sessionPolicies = new Map<string, SessionPolicySurface[]>()
 /** One key per repo: trimmed + absolute (an untrimmed / relative attach and a trimmed lookup share the session surface). */
 const policyRepoKey = (repoRoot: string): string => resolvePath(repoRoot.trim())
 
 /**
  * Attach a session's policy surface for `repoRoot`; the returned detach is idempotent (called by the session's release).
- * The session also registers its live rebinder: a mid-run Server Action pairing (`rebindLiveServerAction`) re-binds the
- * export's static premises / leads onto `POST <page>#next-action:<id>` in this session's live view (never a re-walk).
  */
 export function attachSessionPolicySurface(
   repoRoot: string,
   surface: SessionPolicySurface,
 ): () => void {
-  const entry: LiveSessionSurface = { base: surface, live: surface }
+  const entry = surface
   const key = policyRepoKey(repoRoot)
   sessionPolicies.set(key, [...(sessionPolicies.get(key) ?? []), entry])
-  const unregister = registerLiveActionRebinder(repoRoot, pairing => {
-    const res = rebindServerActionInModel(entry.live.policyModel, pairing)
-    if (res.rebound > 0) entry.live = { ...entry.live, policyModel: res.model }
-    return res.rebound
-  })
   return () => {
-    unregister()
     const rest = (sessionPolicies.get(key) ?? []).filter(s => s !== entry)
     if (rest.length) sessionPolicies.set(key, rest)
     else sessionPolicies.delete(key)
@@ -172,7 +152,7 @@ function policySurfaceFor(
   repoRoot: string,
   runtimeServerActions?: readonly NextServerActionBinding[],
 ): SessionPolicySurface {
-  const attached = sessionPolicies.get(policyRepoKey(repoRoot))?.at(-1)?.live
+  const attached = sessionPolicies.get(policyRepoKey(repoRoot))?.at(-1)
   if (attached) return attached
   const policyModel = extractPolicyModel({
     repoRoot,
