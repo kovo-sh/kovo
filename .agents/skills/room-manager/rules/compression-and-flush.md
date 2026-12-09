@@ -6,12 +6,12 @@ Hard operating triggers for squeezing feedback loops down to seconds, flushing w
 
 **Invariant:** never debug on a `20m` live run what you can flush in `<20s` at `$0`. Climb strictly in order:
 
-| Rung | Cost / Time | Primitive | Gate / Exit Rule |
-| --- | --- | --- | --- |
-| **1** | `$0` / `<5s` | Kernel property fuzzer (`worker-gate` guards) | Pass + pin a `<5s` guard for every new bug |
-| **2** | `$0` / `<20s` | Composable real-seam web-quirk matrix (wire seams, codecs, `$0` cassettes) | Flush protocol/auth/seam quirks before any live LLM spend |
-| **3** | Cheap / `<2m` | Paired micro-apps (`vuln` + clean `twin`) with `--frontier-only` | **Graduate-on-Green:** drop passing pairs from inner-loop reruns |
-| **4** | Live / `~20m` | Real-world SaaS (`--skip-smoke`) | Run **ONLY** after Rungs 1–3 are green |
+| Rung  | Cost / Time   | Primitive                                                                  | Gate / Exit Rule                                                 |
+| ----- | ------------- | -------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| **1** | `$0` / `<5s`  | Kernel property fuzzer (`worker-gate` guards)                              | Pass + pin a `<5s` guard for every new bug                       |
+| **2** | `$0` / `<20s` | Composable real-seam web-quirk matrix (wire seams, codecs, `$0` cassettes) | Flush protocol/auth/seam quirks before any live LLM spend        |
+| **3** | Cheap / `<2m` | Paired micro-apps (`vuln` + clean `twin`) with `--frontier-only`           | **Graduate-on-Green:** drop passing pairs from inner-loop reruns |
+| **4** | Live / `~20m` | Real-world SaaS (`--skip-smoke`)                                           | Run **ONLY** after Rungs 1–3 are green                           |
 
 - **If** a recall drop, false reject, or seam bug can be reproduced in a kernel property test (`<5s`) or the composable web-quirk matrix (`<20s`), **then** reproduce and fix it at Rung 1–2 — **never** iterate on a `20m` SaaS run.
 - **If** verifying a fix on Rung 3 paired micro-apps, **then** pass `--frontier-only` and apply **Graduate-on-Green** (never keep re-running already-green micro-apps in the inner loop; re-run only ungraduated frontier pairs or pairs directly coupled to the touched seam).
@@ -54,12 +54,12 @@ Hard operating triggers for squeezing feedback loops down to seconds, flushing w
 
 ## Quick Trigger Reference
 
-| Signal | Immediate Trigger |
-| --- | --- |
-| Need to debug a live-run miss | Drop to Rung 1 (`<5s` fuzzer) or Rung 2 (`<20s` quirk matrix) first |
-| Re-running Rung 3 micro-apps | Pass `--frontier-only`; skip Graduate-on-Green pairs; run off-`local` (`kovo-worker-1..3`) |
-| `>= 2` same-class P0/P1s in 24h or `1` structural blocker | Launch 12–16 lens read-only Opus sweep (`~3m`) to flush whole class |
-| Clear additive v1 tool/harness | Ship v1 at `t=0` + run 5-seat 4-family council in parallel for v2 |
-| Patching a dual-path bridge | Run "Why do two of these exist?" — delete/fuse first if structural |
-| First `vuln` confirm / first `FN` / provider stall | Early-exit `vuln` / auto-diagnose `FN` immediately / fast failover + deadline credit |
-| Multi-turn architecture debate during active waves | Propose `<pino-room>` spin-off (60s auto-start) with `@coordinator` return contract |
+| Signal                                                    | Immediate Trigger                                                                          |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| Need to debug a live-run miss                             | Drop to Rung 1 (`<5s` fuzzer) or Rung 2 (`<20s` quirk matrix) first                        |
+| Re-running Rung 3 micro-apps                              | Pass `--frontier-only`; skip Graduate-on-Green pairs; run off-`local` (`kovo-worker-1..3`) |
+| `>= 2` same-class P0/P1s in 24h or `1` structural blocker | Launch 12–16 lens read-only Opus sweep (`~3m`) to flush whole class                        |
+| Clear additive v1 tool/harness                            | Ship v1 at `t=0` + run 5-seat 4-family council in parallel for v2                          |
+| Patching a dual-path bridge                               | Run "Why do two of these exist?" — delete/fuse first if structural                         |
+| First `vuln` confirm / first `FN` / provider stall        | Early-exit `vuln` / auto-diagnose `FN` immediately / fast failover + deadline credit       |
+| Multi-turn architecture debate during active waves        | Propose `<pino-room>` spin-off (60s auto-start) with `@coordinator` return contract        |
