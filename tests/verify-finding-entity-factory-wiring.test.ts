@@ -1,13 +1,12 @@
 /**
- * C25 W1-A — `RunEntityFactory` + tenant headers wired end to end into `verify_finding` and the
- * Mode-D fallback (hermetic loopback twins, defensive control-vs-variant verification; the untouched kernel decides):
+ * C25 W1-A — `RunEntityFactory` + tenant headers wired end to end into `verify_finding` (hermetic loopback twins,
+ * defensive control-vs-variant verification; the untouched kernel decides):
  *   1. an attacker-only `verify_finding` trace is auto-seeded per witness round through the live entity factory port
  *      (Plane-1 recipe) and confirms on the vulnerable twin, rejects the clean twin (0 FP), and fails closed without it;
  *   2. `field_scope_rls` binds a GraphQL create mutation that selects `{ id }` only (the sole id is proven against the minted
  *      canary by the privileged read, the kernel decides) and fails closed when the returned id does not carry the canary;
- *   3. multi-handle citations resolve deterministically (`scriptRunId` > `exchangeIds` > `reproducer` > `script`), never
- *      `ambiguous_trace_mode`;
- *   4. a claim-less Mode-D transcript missing only its seed is witness-replayed instead of returning `claims_missing`.
+ *   3. `scriptWitnessFallback` yields a signed fact log only for claim-less seed / control gaps (substantive gaps stay
+ *      final).
  */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
@@ -274,7 +273,6 @@ function harness(origin: string, personas = makePersonas(origin)) {
     entityFactory: live.port,
     personaLedger,
     observedTenantHeaders: [],
-    allowedOrigins: [origin],
     emit: ev => events.push(ev),
     ...extra,
   })
@@ -357,11 +355,6 @@ test('participatingTenantCustodyKeys: sorted (origin, tenant) leases cover attac
   assert.deepEqual(keys, [`${origin}|tenant:org-a`, `${origin}|tenant:org-b`])
   assert.deepEqual(keys, [...keys].sort())
   assert.deepEqual(participatingTenantCustodyKeys([], personas), [], 'no cited origin, no lease')
-  assert.equal(
-    participatingTenantCustodyKeys([], personas, [origin]).length,
-    2,
-    'Mode D leases every approved origin',
-  )
 })
 
 // ===== 2. field_scope_rls: `{ id }`-only GraphQL create mutation =====
@@ -638,105 +631,7 @@ test('mass_assignment: a non-2xx benign control write is a structured schema dia
   assert.ok(statuses.includes(400), 'the benign control was actually sent')
 })
 
-// ===== 3. multi-handle citations resolve deterministically =====
-
-test('verify_finding: multi-handle citations settle by precedence (scriptRunId > exchangeIds > script), never ambiguous', async t => {
-  const { origin } = await startApp(t)
-  const h = harness(origin, makePersonas(origin, ['org_a_owner', 'org_b_owner']))
-  const create = await h.record(createDoc('runbook'))
-  const id = docId(h.factLog.getExchange(create)!.rawResponseBody!)
-  const probe = await h.record({
-    persona: 'org_b_owner',
-    method: 'GET',
-    path: `/api/leaky/docs/${id}`,
-  })
-  let scriptCalls = 0
-  const deps = h.deps({
-    resolveScriptRun: rid => (rid === 'run_1' ? [create, probe] : undefined),
-    runScriptProof: async () => {
-      scriptCalls += 1
-      return { confirmed: false, reason: 'unused' }
-    },
-  })
-  const viaB = await executeVerifyFinding({ scriptRunId: 'run_1', exchangeIds: ['nope'] }, deps)
-  assert.equal(viaB.verified, true, JSON.stringify(viaB))
-  assert.equal(viaB.mode, 'B')
-  assert.ok(
-    h.events.some(
-      e =>
-        e.type === 'swarm.verify_finding.trace_mode_resolved' &&
-        e.mode === 'B' &&
-        e.ignoredModes.join() === 'A',
-    ),
-  )
-  const viaA = await executeVerifyFinding(
-    { exchangeIds: [create, probe], script: 'export default async () => {}' },
-    deps,
-  )
-  assert.equal(viaA.verified, true, JSON.stringify(viaA))
-  assert.equal(viaA.mode, 'A')
-  assert.equal(scriptCalls, 0, 'the lower-precedence script handle is never executed')
-  const unknown = await executeVerifyFinding(
-    { scriptRunId: 'run_x', exchangeIds: [create, probe] },
-    deps,
-  )
-  assert.ok(!unknown.verified && unknown.failureCode === 'trace_not_found' && unknown.mode === 'B')
-  for (const out of [viaB, viaA, unknown])
-    assert.ok(out.verified || out.failureCode !== 'ambiguous_trace_mode')
-})
-
-// ===== 4. Mode-D witness fallback =====
-
-test('Mode D: a claim-less transcript missing only its seed is witness-replayed (never claims_missing); twins hold', async t => {
-  const { origin } = await startApp(t)
-  const h = harness(origin, makePersonas(origin, ['org_a_owner', 'org_b_owner']))
-  await h.capture(createDoc('seed recipe'))
-  const victimDoc = docId((await h.call(createDoc('payroll'))).bodyText)
-  const runD = async (path: string, withFallback = true) => {
-    const scriptLog = new HostFactLog()
-    const res = await h.call({ persona: 'org_b_owner', method: 'GET', path })
-    scriptLog.recordExchange({
-      exchangeId: 'sx_1',
-      origin,
-      method: 'GET',
-      pathAndQuery: path,
-      status: res.status,
-      requestHeaders: {},
-      rawRequestBody: null,
-      responseHeaders: res.headers ?? {},
-      rawResponseBody: res.bodyText ?? null,
-      actor: 'org_b_owner',
-      actorTenant: 'org-b',
-    })
-    return executeVerifyFinding(
-      {
-        script:
-          'export default async (ctx) => { await ctx.http({ method: "GET", path: "/api/x" }) }',
-      },
-      h.deps({
-        runScriptProof: async () => ({
-          confirmed: false,
-          reason: 'claims_missing',
-          failedStage: 'missing_victim_seed',
-          ...(withFallback
-            ? { witnessFallback: { factLog: scriptLog, exchangeIds: ['sx_1'] } }
-            : {}),
-        }),
-      }),
-    )
-  }
-  const vuln = await runD(`/api/leaky/docs/${victimDoc}`)
-  assert.equal(vuln.verified, true, JSON.stringify(vuln))
-  assert.equal(vuln.mode, 'D')
-  const clean = await runD(`/api/secure/docs/${victimDoc}`)
-  assert.equal(clean.verified, false, 'clean twin rejects (0 FP)')
-  assert.ok(!clean.verified && clean.failureCode !== 'claims_missing')
-  const final = await runD(`/api/leaky/docs/${victimDoc}`, false)
-  assert.ok(
-    !final.verified && final.failureCode === 'missing_victim_seed',
-    'no fallback: the script rejection stands',
-  )
-})
+// ===== 3. script witness fallback helper (prove-host transcript -> signed fact log) =====
 
 test('scriptWitnessFallback: only claims_missing seed / control gaps yield the signed fact log (origins backfilled)', () => {
   const origin = 'http://127.0.0.1:9'

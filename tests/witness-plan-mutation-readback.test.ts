@@ -5,7 +5,7 @@
  * twin rejects (0 FP):
  *   - tRPC mutation auto-resolves a same-router run-observed readback (never another router's read);
  *   - GraphQL `createX` mutation auto-resolves an observed entity-stem query readback;
- *   - Mode B REST write script without a before read synthesizes before + after collection readbacks;
+ *   - a cited REST write trace without a before read synthesizes before + after collection readbacks;
  *   - the victim seed is ONE free-text slot (never an FK / URL / enum field) and a cross-tenant child-resource write
  *     reads back on the parent record that echoes it; Mode 2 / Mode 3 planning stays in parity with the verifier.
  */
@@ -332,7 +332,6 @@ async function wsVerify(
   steps: readonly Step[],
   args: (ids: readonly string[]) => VerifyFindingArgs,
   extra: Partial<VerifyFindingDeps> = {},
-  scriptRun?: (ids: readonly string[]) => readonly string[],
 ) {
   const out = []
   for (const enforce of [false, true]) {
@@ -344,7 +343,6 @@ async function wsVerify(
         factLog: log,
         personas: wsPersonas(origin),
         transport: wsTransport(),
-        ...(scriptRun ? { resolveScriptRun: () => scriptRun(ids) } : {}),
         ...extra,
       }),
     )
@@ -385,7 +383,7 @@ const listMgmtHooks = (persona: string): Step => ({
 
 // ---------------------------------------------------------------------------------------------------------------
 // Readback family resolution for multiplexed admin-only mutations (live Core-3 `preflight_readback_unavailable`) and
-// same-collection REST readback synthesis for a Mode B write script without an explicit before read.
+// same-collection REST readback synthesis for a cited write trace without an explicit before read.
 // ---------------------------------------------------------------------------------------------------------------
 
 const premiseFor = (operationKey: string) => ({ ...WEBHOOK_PREMISE, operationKey })
@@ -521,24 +519,23 @@ test('GraphQL admin-only createX mutation auto-resolves an observed entity-stem 
   assert.ok(body.includes('apiKeys'), 'readback is the observed apiKeys query')
 })
 
-test('Mode B REST write script without a before read synthesizes before + after readbacks; twin rejects', async t => {
-  // Live class: Formbricks POST /api/v2/management/webhooks — the script ended at the write (no read in the script);
+test('cited REST write trace without a before read synthesizes before + after readbacks; twin rejects', async t => {
+  // Live class: Formbricks POST /api/v2/management/webhooks — the cited trace ends at the write (no read cited);
   // the privileged persona's collection read was observed earlier in the run. Formerly no before readback resolved.
   const steps: Step[] = [
     listMgmtHooks('org_a_admin'),
     mgmtHook('org_a_admin', 'Deploy notifications for ops'),
     mgmtHook('org_a_member', 'Forward events to my inbox'),
   ]
-  const script = (ids: readonly string[]) => [ids[1]!, ids[2]!]
+  const writes = (ids: readonly string[]) => [ids[1]!, ids[2]!]
   const [leaky, twin] = await wsVerify(
     t,
     steps,
-    () => ({ scriptRunId: 'script_run_1', oracle: 'intra_tenant_rbac_bfla' }),
+    ids => ({ exchangeIds: writes(ids), oracle: 'intra_tenant_rbac_bfla' }),
     { hostRolePremises: [premiseFor('POST /api/v2/management/webhooks')] },
-    script,
   )
   assert.equal(leaky.verified, true, JSON.stringify(leaky))
-  assert.ok(leaky.verified && leaky.mode === 'B')
+  assert.ok(leaky.verified && leaky.mode === 'A')
   assert.equal(twin.verified, false, JSON.stringify(twin))
   assert.ok(
     !twin.verified && twin.rejectedBy === 'kernel:intra_tenant_rbac_bfla',
@@ -546,7 +543,7 @@ test('Mode B REST write script without a before read synthesizes before + after 
   )
 
   const { replay, before, after } = await readbackArmOf(t, steps, ids => ({
-    exchangeIds: script(ids),
+    exchangeIds: writes(ids),
     terminalExchangeId: ids[2]!,
   }))
   assert.ok(replay.ok, JSON.stringify(replay))

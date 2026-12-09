@@ -11,6 +11,7 @@ import type { MissingRoleGuardLead } from '../discovery/audit/policy-model-extra
 import { attestSiblingRolePremise } from '../discovery/audit/sibling-role-attestation.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
 import type { PersistedProveArtifact } from '../verify/coding-prove/prove-artifact.ts'
+import type { PersistHostConfirmedReceipt } from './coding-swarm/seam-host-receipt.ts'
 import type { ProveOobCustodyPort } from '../verify/coding-prove/prove-host-ports.ts'
 import type { LeadRejectionTap } from '../verify/leads/rejection-tap.ts'
 import type { LiveRoleDenialLedger } from './live-role-denial-ledger.ts'
@@ -277,7 +278,6 @@ export interface V9Option7ExecutionSeam {
     readonly runScratchDir?: string | null
     readonly closeSandboxRepl?: () => Promise<void>
     readonly verifyFinding?: ((args: VerifyFindingArgs) => Promise<VerifyFindingOutcome>) | null
-    readonly scriptRunExchanges?: Map<string, readonly string[]>
     readonly hostBreaker?: SwarmQuarantineView | null
     readonly personas?: ReadonlyMap<string, ResolvedPersona>
     /** The run's live same-tenant role-denial ledger (fed by broker egress): RBAC premise witnesses. */
@@ -286,6 +286,8 @@ export interface V9Option7ExecutionSeam {
     readonly leadTap?: LeadRejectionTap | null
     /** Store a host-confirmed proof script as its finding's Gate-6 retest artifact (`finding_prove_artifacts`). */
     readonly persistProveArtifact?: ((findingId: string, artifact: PersistedProveArtifact) => void) | null
+    /** Persist a prove-host 2-round receipt no `verify_finding` oracle re-settles (`file_boundary`, `auth_state_machine`). */
+    readonly persistHostConfirmedReceipt?: PersistHostConfirmedReceipt | null
     /** The run's canary broker as the coding prove host's OOB custody (`bindBrokerOobCustody`). */
     readonly oobCustody?: ProveOobCustodyPort | null
   }

@@ -128,7 +128,7 @@ const rejectedVerdict = (): VerifyFindingOutcome => ({
   responsePreview: '',
   nextHint: 'boundary held',
   round: 1,
-  mode: 'B',
+  mode: 'A',
 })
 
 function buildSeam(

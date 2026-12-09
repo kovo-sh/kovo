@@ -8,7 +8,7 @@
  *   1. claim-less script transcripts route `sqli_error` / `nosqli` through `adjudicateScriptNonAuthzCustody`;
  *   2. a single-hop-CONFIRMED claim-bearing receipt in the family must also clear the custody kernel
  *      (`adjudicateReceiptQueryDifferentialCustody`, used by `submit_verify_script` before persisting);
- *   3. `verify_finding` rejects a confirmed family proof whose `adjudicatorPath` is not the custody kernel;
+ *   3. `verifyNonAuthzFinding` rejects a confirmed family proof whose `adjudicatorPath` is not the custody kernel;
  *   4. `submit_verify_script` gates EVERY confirmation path (composite, transcript adjudication, universal
  *      `ctx.prove.*`) pre-persist, so a verdict verify_finding would reject never leaves a finding row behind.
  * Host-stamped boolean differential twins keep confirming (recall preserved).
@@ -20,7 +20,6 @@ import {
   gateQueryDifferentialCustodyPrePersist,
   queryDifferentialCustodySink,
 } from '../src/server/engine/oracle-tool-handlers.ts'
-import { executeVerifyFinding } from '../src/server/engine/tools/verify-finding.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   buildAgentScriptReceipt,
@@ -301,26 +300,6 @@ describe('verify_finding: a confirmed family proof needs the custody kernel adju
     assert.equal(custody.verified && custody.vulnClass, 'sqli_error')
     const ssrf = await nonAuthz('ssrf', confirmedStub('ssrf')).out
     assert.equal(ssrf.verified, true, 'non-family oracles keep their seam')
-  })
-
-  test('Mode D: a host-confirmed sqli_error class settled single-hop is rejected', async () => {
-    const modeD = (res: NonAuthzScriptProofResult) =>
-      executeVerifyFinding(
-        { script: SCRIPT, title: 'qd gate mode D' },
-        {
-          factLog: new HostFactLog({ runId: 'run-qd-gate-d' }),
-          personas: new Map(),
-          transport: async () => {
-            throw new Error('Mode D never uses the choreography transport')
-          },
-          runScriptProof: async () => res,
-        },
-      )
-    const single = await modeD(confirmedStub('sqli_error', 'single_hop_kernel'))
-    assert.equal(single.verified, false)
-    assert.equal(!single.verified && single.failureCode, 'query_differential_custody_missing')
-    const custody = await modeD(confirmedStub('sqli_error', 'v8_family_kernel'))
-    assert.equal(custody.verified, true)
   })
 })
 

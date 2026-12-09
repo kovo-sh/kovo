@@ -1,10 +1,10 @@
 /**
  * Auth-state-machine (account takeover) routing + per-op high-impact telemetry (hermetic, <5s, no network):
  *   (a) the `auth_state` high-impact sink compiles to the kernel `auth_state_machine` oracle (never `protocol-state`);
- *   (b) `verify_finding` intercepts account-takeover aliases: script only (`auth_takeover_needs_script` + recipe);
- *   (c) the `ctx.prove.authTakeover` recipe names its proof preconditions;
- *   (d) `prove.authTakeover` / `prove.fileBoundary` bump `rpc.prove.<op>.{calls,refused,confirmed,rejected}`;
- *   (e) a kernel-attested authenticated takeover scores PR:L (pre-auth bypass stays PR:N).
+ *   (b) account-takeover aliases are not `verify_finding` oracles: cited exchanges reject `unknown_oracle` without
+ *       dialing (takeovers settle and persist through the coding prove host receipt);
+ *   (c) `prove.authTakeover` / `prove.fileBoundary` bump `rpc.prove.<op>.{calls,refused,confirmed,rejected}`;
+ *   (d) a kernel-attested authenticated takeover scores PR:L (pre-auth bypass stays PR:N).
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -12,10 +12,6 @@ import { HIGH_IMPACT_KIND_META } from '../src/server/discovery/audit/sink-high-i
 import { executeVerifyFinding } from '../src/server/engine/tools/verify-finding.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { confirmedCvssOf } from '../src/server/verify/confirmed-finding-copy.ts'
-import {
-  AUTH_TAKEOVER_PROVE_RECIPE,
-  isAuthTakeoverClass,
-} from '../src/server/verify/compiler/auth-takeover-hints.ts'
 import {
   handleProveHighImpact,
   proveOutcomeOf,
@@ -33,67 +29,29 @@ describe('auth_state high-impact sink routing', () => {
       false,
     )
   })
-
-  it('resolves exact account-takeover aliases only', () => {
-    for (const label of [
-      'auth_state_machine',
-      'Account-Takeover',
-      'session_fixation',
-      'auth_takeover',
-    ])
-      assert.equal(isAuthTakeoverClass(label), true, label)
-    for (const label of ['auth_bypass', 'missing_authentication', 'takeover', '', undefined])
-      assert.equal(isAuthTakeoverClass(label), false, String(label))
-  })
 })
 
-describe('verify_finding auth-takeover intercept', () => {
-  const deps = (onScript?: (vulnClass: string | undefined) => void) => ({
-    factLog: new HostFactLog({ runId: 'run-ato-routing' }),
-    personas: new Map(),
-    transport: {} as never,
-    runScriptProof: async (input: { vulnClass?: string }) => {
-      onScript?.(input.vulnClass)
-      return { confirmed: false, reason: 'Claims did not survive transcript re-check' }
-    },
-  })
-
+describe('verify_finding account-takeover aliases', () => {
   for (const oracle of ['auth_state_machine', 'account_takeover', 'session_fixation']) {
-    it(`${oracle} with cited exchanges rejects auth_takeover_needs_script + the recipe`, async () => {
-      const out = await executeVerifyFinding({ oracle, exchangeIds: ['ex-1'] }, deps() as never)
-      assert.equal(out.verified, false)
+    it(`${oracle} with cited exchanges rejects unknown_oracle without dialing`, async () => {
+      let dials = 0
+      const out = await executeVerifyFinding(
+        { oracle, exchangeIds: ['ex-1'] },
+        {
+          factLog: new HostFactLog({ runId: 'run-ato-routing' }),
+          personas: new Map(),
+          transport: async () => {
+            dials += 1
+            throw new Error('unknown oracles never dial')
+          },
+        },
+      )
+      assert.equal(dials, 0)
+      assert.equal(out.verified, false, 'an unregistered alias never verifies (0 FP)')
       if (out.verified) return
-      assert.equal(out.failureCode, 'auth_takeover_needs_script')
-      assert.equal(out.nextHint, AUTH_TAKEOVER_PROVE_RECIPE)
-      assert.match(out.nextHint, /ctx\.prove\.authTakeover/)
+      assert.equal(out.failureCode, 'unknown_oracle')
     })
   }
-
-  it('a script settles hint-less through the host script proof (never unknown_oracle)', async () => {
-    let routed: string | undefined = 'unset'
-    const out = await executeVerifyFinding(
-      { oracle: 'auth_state_machine', script: 'await ctx.prove.authTakeover({})' },
-      deps(v => (routed = v)) as never,
-    )
-    assert.equal(out.verified, false)
-    if (out.verified) return
-    assert.notEqual(out.failureCode, 'unknown_oracle')
-    assert.equal(routed, undefined, 'no worker-chosen class is handed to the script proof')
-  })
-})
-
-describe('auth-takeover prove recipe', () => {
-  it('names the takeover proof preconditions', () => {
-    for (const rule of [
-      'low-privilege',
-      'denied',
-      '>= 3 chars',
-      'no other persona',
-      'automatically',
-      'one',
-    ])
-      assert.ok(AUTH_TAKEOVER_PROVE_RECIPE.includes(rule), rule)
-  })
 })
 
 describe('per-op high-impact prove telemetry', () => {

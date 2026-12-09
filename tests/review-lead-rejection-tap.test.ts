@@ -441,7 +441,7 @@ test('KIS replay fidelity: redacted credentials never collapse distinct personas
   }
 })
 
-test('verify_finding rejection settles ONE coverage cell + ONE tap; arg-shape / Mode D / confirmed never settle', () => {
+test('verify_finding rejection settles ONE coverage cell + ONE tap; arg-shape / confirmed never settle', () => {
   const cells: Array<Record<string, unknown>> = []
   const taps: Array<Record<string, unknown>> = []
   const coverage = { report: (e: Record<string, unknown>) => void cells.push(e) }
@@ -471,7 +471,6 @@ test('verify_finding rejection settles ONE coverage cell + ONE tap; arg-shape / 
   )
   for (const out of [
     { verified: true, mode: 'A' },
-    { ...rejected, mode: 'D' },
     { ...rejected, rejectedBy: 'verify_finding_args' },
   ])
     settleVerifyFindingRejection(coverage as never, tap as never, {}, out, ['ex-term'], recorded)

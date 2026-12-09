@@ -107,7 +107,6 @@ import {
   scanTextForContamination,
 } from '../scripts/check-v8-contamination.ts'
 import { SECURITY_GUARD_ENTRY_REGISTRY } from '../scripts/check-security-optional.ts'
-import { REPRODUCER_STEP_SCHEMA } from '../src/server/engine/captured-fork-source.ts'
 import { CODING_SWARM_TOOLS } from '../src/server/engine/coding-swarm/tool-surface.ts'
 import { COORDINATOR_SWARM_TOOLS } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import { OPTION7_PI_TOOLS, option7ActiveTools } from '../src/server/engine/live-turn-driver.ts'
@@ -1687,7 +1686,7 @@ test('Check 16: non-AuthZ script hints <-> staged-SDK ctx.prove.* <-> host diffe
   assert.ok(decodeURIComponent(String(probe.path)).includes('{{expr}}'), 'probe carries the host {{expr}} placeholder')
 })
 
-test('Check 17: C26 W1 — every ctx.prove.* RPC op forks { captureId }; reproducer steps fork captures', async () => {
+test('Check 17: C26 W1 — every ctx.prove.* RPC op forks { captureId }', async () => {
   const PROVE_RPC_OPS = ['prove.accessBoundary', 'prove.isolation', 'prove.persistedMutation', 'prove.mutation', 'prove.headerContract',
     'prove.revocation', 'prove.conservation', 'prove.differential', 'prove.oob', 'prove.race', 'prove.injection', 'prove.signedUrlMint',
     'prove.fileBoundary', 'prove.authTakeover', 'prove.bindingHijack', 'prove.artifactReplay']
@@ -1709,8 +1708,6 @@ test('Check 17: C26 W1 — every ctx.prove.* RPC op forks { captureId }; reprodu
   } finally {
     await rpc.close()
   }
-  const step = JSON.stringify(REPRODUCER_STEP_SCHEMA)
-  for (const k of ['captureId', 'patch', 'swapEntityId']) assert.ok(step.includes(`"${k}"`), `reproducer step schema declares ${k}`)
 })
 
 type RequiredKeysOf<T> = { [K in keyof T]-?: object extends Pick<T, K> ? never : K }[keyof T]

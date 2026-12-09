@@ -82,23 +82,6 @@ export const NON_AUTHZ_PROVE_SDK_METHODS = Object.freeze([
   'oob',
 ] as const)
 export type NonAuthzProveSdkMethod = (typeof NON_AUTHZ_PROVE_SDK_METHODS)[number]
-/**
- * CWE-306 `missing_authentication` Mode D recipe (the `nextHint` / blueprint brief for every non-script citation): the
- * kernel settles it only from ONE script that records the anonymous sibling auth guard AND the control/probe pair.
- */
-export const MISSING_AUTH_PROVE_RECIPE =
-  "missing_authentication (CWE-306) settles only via verify_finding({script}) (omit oracle; cited exchanges, sandbox runs or reproducers cannot settle it): " +
-  "export default async function (ctx) { const guard = await ctx.http.get('/api/<ns>/<guarded>/<id>'); " +
-  "await ctx.prove.isolation({ vulnClass: 'missing_authentication', route: '/api/<ns>/<create>', method: 'POST', " +
-  "controlPersona: '<user>', probePersona: null, controlOptions: { body, headers }, probeOptions: { body, headers } }) }. " +
-  'Wire rules: the anonymous guard must return 401/403 on a same-verb sibling or a deeper sub-route of the same namespace ' +
-  '(never under the probed route) inside the SAME script; send the identical body on both arms; no query string, ' +
-  'tokens or custom headers on the probe; expectControlDenied: false (the authenticated control must succeed). ' +
-  "multipart/form-data: pass multipart: [{ name: '<field>', filename: 'probe.<ext>', contentType: '<part mime>', " +
-  "value: '<minimal valid file text>' | base64: '<file bytes>' }] in the arm options (the host frames the boundary; " +
-  'json / form / body / bodyBase64 are the other carriers, exactly one per arm). ' +
-  "When CSRF middleware applies send the same-origin Origin header (headers { origin: '<origin:0>' }, the target origin; " +
-  'a transport header) on BOTH arms.'
 /** Host RPC op behind `ctx.canary.mint({ purpose: 'victim_seed' | 'attacker_mutation' })` (served by `verify-rpc.ts`). */
 export const TENANCY_CANARY_RPC_OP = 'mint_tenancy_canary'
 /** The appended plain-JS bridge; `defaultPurpose` is the host-derived purpose for purpose-less `ctx.canary.mint` calls. */

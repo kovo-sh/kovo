@@ -186,11 +186,6 @@ export function settleVerifyFindingRejection(
   args: {
     readonly oracle?: string
     readonly terminalExchangeId?: string
-    readonly reproducer?: ReadonlyArray<{
-      readonly origin: string
-      readonly method: string
-      readonly path: string
-    }>
   },
   out: {
     readonly verified: boolean
@@ -206,7 +201,7 @@ export function settleVerifyFindingRejection(
   /** Host fact-log fallback for cited ids that never entered `recordedExchanges` (REPL / `ExploreRpcServer` sends). */
   resolveExchange?: (id: string) => VerifyRejectExchange | undefined,
 ): VerifyFindingRejectSettlement | null {
-  if (out.verified || out.mode === 'D' || out.rejectedBy === 'verify_finding_args') return null
+  if (out.verified || out.rejectedBy === 'verify_finding_args') return null
   const requested = args.oracle?.trim() || null
   const kernelOracle = out.rejectedBy?.startsWith('kernel:')
     ? out.rejectedBy.slice('kernel:'.length)
@@ -224,10 +219,9 @@ export function settleVerifyFindingRejection(
   // in the REPL fact log or end on a non-probe arm (setup / readback), so they are the fallback.
   const termEx = (!preflight ? lookupEx(out.probeExchangeId) : undefined) ?? lookupEx(citedProbeId)
   const probeExchangeId = termEx?.exchangeId ?? out.probeExchangeId ?? citedProbeId
-  const last = args.reproducer?.at(-1)
   const target = termEx
     ? { origin: termEx.origin, method: termEx.method, path: termEx.pathAndQuery }
-    : last
+    : undefined
   const failedStage = failureCode ?? out.rejectedBy ?? 'rejected'
   // An RBAC premise miss on an operation the policy model extracted WITHOUT a restricting guard is final (not a premise gap).
   const premiseCoverage =

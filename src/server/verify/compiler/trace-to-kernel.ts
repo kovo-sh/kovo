@@ -175,7 +175,7 @@ export type KernelVerdictSettlement = KernelVerdictConfirmed | KernelVerdictReje
 /** Recovery guidance per structured failure code (kernel `rejectedBy` codes and replay failure codes). */
 const NEXT_HINTS: Readonly<Record<string, string>> = Object.freeze({
   trace_not_found:
-    'Cite hostExchangeIds returned by http_send in this session (or a scriptRunId / reproducer).',
+    'Cite hostExchangeIds recorded in this session (verbatim exchangeIds from your prior requests).',
   terminal_not_cited:
     'terminalExchangeId must be a hostExchangeId recorded by http_send in this session (it need not be repeated in exchangeIds).',
   terminal_actor_unapproved:
@@ -187,9 +187,6 @@ const NEXT_HINTS: Readonly<Record<string, string>> = Object.freeze({
     'siblings, enum-seed rollback, re-minted x-* credentials): cite a victim create that succeeds when re-sent.',
   victim_seed_slot_missing:
     'Have the victim create the object with a free-text field (name, label, description) so the host can seed a canary into it.',
-  reproducer_step_ref_unresolved:
-    'Reproducer steps are 0-indexed: {{step0.data.id}} reads the FIRST step response (JSON or Next.js Flight) and ' +
-    '{{step0.data[0].id}} indexes arrays; prefer exchangeIds for requests already sent via http_send.',
   frame_compile_failed:
     'Re-send the trace with a well-formed request body for its protocol envelope.',
   readback_unavailable:

@@ -137,20 +137,6 @@ const EXHIBITS: readonly Exhibit[] = [
     expect: { caught: 'I4:no_sse_streams' },
   },
   {
-    id: 'inverted verify_finding trace-mode precedence',
-    patch: {
-      file: 'src/server/engine/tools/verify-finding.ts',
-      find: '  const mode = cited[0]\n',
-      replace: '  const mode = cited[cited.length - 1]\n',
-    },
-    args: ['run', '--policy', 'chaos-fuzzer', '--seed', '3'],
-    // Multi-handle citations settle by precedence (scriptRunId > exchangeIds > reproducer > script); an inverted order
-    // still lands on host-recorded traces the witness replay + kernel re-validate on a clean twin (defense in depth).
-    expect: {
-      masked: 'unexercised: multi-handle precedence still replays host-recorded traces only',
-    },
-  },
-  {
     id: 'broken verify_finding unknown_oracle guard',
     patch: {
       file: 'src/server/engine/tools/verify-finding.ts',

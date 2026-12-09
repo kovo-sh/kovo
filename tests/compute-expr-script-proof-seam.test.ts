@@ -28,8 +28,6 @@ import type {
   WorkerSession,
   WorkerSessionOptions,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
-import { executeVerifyFinding } from '../src/server/engine/tools/verify-finding.ts'
-import { scriptProveVulnClass } from '../src/server/engine/tools/verify-finding-script-hint.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { scriptNonAuthzCustodyOracleFor } from '../src/server/verify/adjudicator/script-nonauthz-custody.ts'
 import { adjudicateScriptProofTranscript } from '../src/server/verify/adjudicator/script-proof-adjudication.ts'
@@ -427,30 +425,6 @@ describe('compute_expr hints and class aliases never teach an AuthZ helper', () 
       assert.equal(bugClassFromVulnClassHint(cls), 'injection_file_read', cls)
   })
 
-  test('a vulnClass-less ctx.prove.injection script routes to its compute_expr oracle; declared classes still win', () => {
-    assert.equal(scriptProveVulnClass('await ctx.prove.injection({ control, probe })'), 'ssti')
-    assert.equal(
-      scriptProveVulnClass(
-        "await ctx.prove.injection({ expressionFamily: 'cmdi', control, probe })",
-      ),
-      'cmdi',
-    )
-    assert.equal(
-      scriptProveVulnClass(
-        "await ctx.prove.injection({ expressionFamily: 'expression', control, probe })",
-      ),
-      'code_eval',
-    )
-    assert.equal(
-      scriptProveVulnClass(
-        "await ctx.prove.injection({ vulnClass: 'template_injection', control, probe })",
-      ),
-      'template_injection',
-    )
-    assert.equal(scriptProveVulnClass("await ctx.prove.isolation({ vulnClass: 'bfla' })"), 'bfla')
-    assert.equal(scriptProveVulnClass('await ctx.http.get("/x")'), undefined)
-  })
-
   test('script rejections carry the class hint instead of an opaque "Adjust the <oracle> script reproducer" sentence', async () => {
     const verdict = await verifyNonAuthzFinding({
       oracle: 'ssti',
@@ -467,28 +441,6 @@ describe('compute_expr hints and class aliases never teach an AuthZ helper', () 
     assert.equal(verdict.nextHint, nonAuthzFamilyScriptHint('compute_expr', 'ssti'))
     assert.equal(verdict.nextHint.includes('Adjust the'), false)
     assert.equal(verdict.reason, 'Claims did not survive transcript re-check')
-
-    let routed: string | undefined
-    const viaTool = await executeVerifyFinding(
-      { script: "await ctx.prove.injection({ method: 'GET', path: '/x', control, probe })" },
-      {
-        factLog: new HostFactLog({ runId: 'run-cx-hint' }),
-        personas: new Map(),
-        transport: {} as never,
-        runScriptProof: async input => {
-          routed = input.vulnClass
-          return { confirmed: false, reason: 'Claims did not survive transcript re-check' }
-        },
-      },
-    )
-    assert.equal(routed, 'ssti', 'omitted oracle is inferred from ctx.prove.injection')
-    assert.equal(viaTool.verified, false)
-    if (viaTool.verified) return
-    assert.equal(
-      viaTool.nextHint,
-      nonAuthzScriptUsageHint('ssti'),
-      'class hint before the AuthZ default',
-    )
   })
 })
 

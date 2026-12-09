@@ -18,7 +18,6 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
-import { executeVerifyFinding } from '../src/server/engine/tools/verify-finding.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type {
   VerifyScriptResult,
@@ -83,7 +82,7 @@ describe('nonAuthzScriptUsageHint compute_expr recovery hint (<= 320 chars)', ()
     }
   })
 
-  it('surfaces the tightened hint on verifyNonAuthzFinding and executeVerifyFinding probe_unhealthy rejections', async () => {
+  it('surfaces the tightened hint on verifyNonAuthzFinding probe_unhealthy rejections', async () => {
     const verdict = await verifyNonAuthzFinding({
       oracle: 'ssti',
       factLog: new HostFactLog({ runId: 'run-dialect-hint' }),
@@ -98,26 +97,6 @@ describe('nonAuthzScriptUsageHint compute_expr recovery hint (<= 320 chars)', ()
     if (verdict.verified) return
     assert.ok(verdict.nextHint.includes('align file header dialect & alt routes.'))
     assert.ok(verdict.nextHint.length <= 320)
-
-    const toolOut = await executeVerifyFinding(
-      {
-        oracle: 'ssti',
-        script: "await ctx.prove.injection({ method: 'GET', path: '/app/view', control, probe })",
-      },
-      {
-        factLog: new HostFactLog({ runId: 'run-dialect-tool' }),
-        personas: new Map(),
-        transport: {} as never,
-        runScriptProof: async () => ({
-          confirmed: false,
-          reason: 'probe_unhealthy',
-        }),
-      },
-    )
-    assert.equal(toolOut.verified, false)
-    if (toolOut.verified) return
-    assert.ok(toolOut.nextHint.includes('align file header dialect & alt routes.'))
-    assert.ok(toolOut.nextHint.length <= 320)
   })
 })
 

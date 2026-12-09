@@ -55,7 +55,7 @@ import {
   pickFieldScopePersonas,
 } from './verify-finding-arms.ts'
 
-export type VerifyFindingMode = 'A' | 'B' | 'C' | 'D' | null
+export type VerifyFindingMode = 'A' | null
 
 /** Host-claim subset of `VerifyFindingDeps` (structural; `verify-finding.ts` extends it). */
 export interface VerifyFindingHostClaimDeps {
@@ -101,21 +101,6 @@ export const reject = (
 const isSafe = (f: Readonly<HostExchangeFact>): boolean => isReplaySafeReadMethod(f.method)
 const ok2xx = (f: Readonly<HostExchangeFact>): boolean =>
   typeof f.status === 'number' && f.status >= 200 && f.status < 300
-
-export const ANON_WIRE_PROVENANCE = {
-  authenticated: false,
-  source: 'none' as const,
-  sources: [] as [],
-  personaHandle: null,
-  session: null,
-  headerNames: [] as string[],
-  cookieNames: [] as string[],
-  vaultCookieNames: [] as string[],
-  jarCookieNames: [] as string[],
-  vaultHeaderNames: [] as string[],
-  callerAuthHeaderNames: [] as string[],
-  authMutated: false,
-}
 
 const stripHdrs = (h: Readonly<Record<string, string>>, credsOnly = false) =>
   Object.fromEntries(
