@@ -1,0 +1,80 @@
+/**
+ * Closed union of the host-minted machine reject reason codes (`reasonCode` / `failedStage` slots of a prove verdict).
+ *
+ * Every code here is either classified by the coverage outcome classifier (`REASON_CLASS`, exhaustive over this
+ * union, so adding a code forces an explicit classification at compile time) or minted by the coding-prove host as a
+ * fixed fallback / settle code. Kernel verdict tokens the host forwards verbatim (`rejectedBy`, single-hop failure
+ * codes) are NOT host-minted: they stay an opaque `KernelReasonToken`, and a stage-scoped fallback is the
+ * `${stage}_rejected` template. Pure types + one frozen table; zero imports.
+ */
+/**
+ * Keyed table (exact-match tokens, never a word list): the keys ARE the closed union. Each group documents where
+ * the codes come from.
+ */
+const REJECT_REASON_CODE_TABLE = Object.freeze({
+  // Negative-edge settle reasons + post-control decisive-probe denials (target enforced the control).
+  invariant_enforced_hardened: true,
+  control_blocked_cleanly: true,
+  decoy_guard_verified: true,
+  control_denied_or_enforced: true,
+  enforced_control: true,
+  probe_not_ok_or_empty_data: true,
+  probe_not_ok: true,
+  probe_not_2xx: true,
+  probe_empty_data: true,
+  capability_unlock_after_not_ok: true,
+  cross_tenant_denial_not_role_premise: true,
+  // Structural verdicts the oracle cannot apply to this signature.
+  not_applicable: true,
+  same_tenant_not_cross_tenant: true,
+  missing_role_restriction_premise: true,
+  actor_role_not_below_required: true,
+  oracle_not_routable: true,
+  counterfactual_unsupported: true,
+  protocol_not_allowed: true,
+  origin_out_of_scope: true,
+  out_of_scope: true,
+  // Missing prerequisites.
+  no_attacker_tenant: true,
+  entity_factory_unavailable: true,
+  binding_unavailable: true,
+  no_isolated_id: true,
+  tier_insufficient: true,
+  // Transient infrastructure errors.
+  sandbox_timeout: true,
+  http_error: true,
+  transport_timeout: true,
+  timeout: true,
+  rate_limited: true,
+  verify_backend_unavailable: true,
+  script_verifier_unavailable: true,
+  // Coding-prove host settle / fallback codes (worker-fixable or non-rejections: they never settle an obligation).
+  kernel_confirmed: true,
+  evidence_not_in_fact_log: true,
+  terminal_oracle_rejected: true,
+  tenancy_canary_rejected: true,
+  intra_tenant_rbac_rejected: true,
+  custody_oracle_rejected: true,
+} as const)
+
+export type RejectReasonCode = keyof typeof REJECT_REASON_CODE_TABLE
+
+export const REJECT_REASON_CODES: readonly RejectReasonCode[] = Object.freeze(
+  Object.keys(REJECT_REASON_CODE_TABLE) as RejectReasonCode[],
+)
+
+const REJECT_REASON_CODE_SET: ReadonlySet<string> = new Set(REJECT_REASON_CODES)
+
+export function isRejectReasonCode(v: string): v is RejectReasonCode {
+  return REJECT_REASON_CODE_SET.has(v)
+}
+
+/** Host fallback scoped to the kernel stage that rejected the round (`terminal_oracle_rejected`, ...). */
+export type StageRejectedCode = `${string}_rejected`
+
+declare const kernelReasonTokenBrand: unique symbol
+/** A machine-shaped kernel verdict token forwarded verbatim (not host-minted, so outside the closed union). */
+export type KernelReasonToken = string & { readonly [kernelReasonTokenBrand]: true }
+
+/** Every value a prove verdict's machine `reasonCode` slot can hold. */
+export type MachineReasonCode = RejectReasonCode | StageRejectedCode | KernelReasonToken

@@ -14,6 +14,7 @@ import type {
   ObligationOutcome,
   ProofScriptErrorClass,
 } from '../ports/kovo-scan-runtime.ts'
+import { isRejectReasonCode, type RejectReasonCode } from '../ports/reject-reason-codes.ts'
 
 /** Structural subset of `RuntimeProveResult` and `ProofScriptOutcome` the classifier reads. */
 export interface ProveOutcomeEvidence {
@@ -34,45 +35,54 @@ type SettledClass = Exclude<ObligationOutcome, 'confirmed' | 'open'>
  * rows are structural kernel verdicts that the oracle cannot apply to this signature (actor shares the victim's
  * tenant, actor already holds the required role, no role restriction exists on the operation). `missing_host_*`
  * choreography omissions, `sandbox_api_misuse`, and script errors are deliberately absent — the worker can fix its
- * script, so the obligation stays `open`.
+ * script, so the obligation stays `open`. The table is exhaustive over `RejectReasonCode`: host settle / fallback codes
+ * map to an explicit `open` (they contribute no settled class), and a new code fails to compile until classified.
  */
-const REASON_CLASS: Readonly<Record<string, SettledClass>> = Object.freeze({
-  invariant_enforced_hardened: 'enforced_control',
-  control_blocked_cleanly: 'enforced_control',
-  decoy_guard_verified: 'enforced_control',
-  control_denied_or_enforced: 'enforced_control',
-  enforced_control: 'enforced_control',
-  probe_not_ok_or_empty_data: 'enforced_control',
-  probe_not_ok: 'enforced_control',
-  probe_not_2xx: 'enforced_control',
-  probe_empty_data: 'enforced_control',
-  capability_unlock_after_not_ok: 'enforced_control',
-  cross_tenant_denial_not_role_premise: 'enforced_control',
+export const REASON_CLASS: Readonly<Record<RejectReasonCode, SettledClass | 'open'>> =
+  Object.freeze({
+    invariant_enforced_hardened: 'enforced_control',
+    control_blocked_cleanly: 'enforced_control',
+    decoy_guard_verified: 'enforced_control',
+    control_denied_or_enforced: 'enforced_control',
+    enforced_control: 'enforced_control',
+    probe_not_ok_or_empty_data: 'enforced_control',
+    probe_not_ok: 'enforced_control',
+    probe_not_2xx: 'enforced_control',
+    probe_empty_data: 'enforced_control',
+    capability_unlock_after_not_ok: 'enforced_control',
+    cross_tenant_denial_not_role_premise: 'enforced_control',
 
-  not_applicable: 'not_applicable',
-  same_tenant_not_cross_tenant: 'not_applicable',
-  missing_role_restriction_premise: 'not_applicable',
-  actor_role_not_below_required: 'not_applicable',
-  oracle_not_routable: 'not_applicable',
-  counterfactual_unsupported: 'not_applicable',
-  protocol_not_allowed: 'not_applicable',
-  origin_out_of_scope: 'not_applicable',
-  out_of_scope: 'not_applicable',
+    not_applicable: 'not_applicable',
+    same_tenant_not_cross_tenant: 'not_applicable',
+    missing_role_restriction_premise: 'not_applicable',
+    actor_role_not_below_required: 'not_applicable',
+    oracle_not_routable: 'not_applicable',
+    counterfactual_unsupported: 'not_applicable',
+    protocol_not_allowed: 'not_applicable',
+    origin_out_of_scope: 'not_applicable',
+    out_of_scope: 'not_applicable',
 
-  no_attacker_tenant: 'blocked_missing_prereq',
-  entity_factory_unavailable: 'blocked_missing_prereq',
-  binding_unavailable: 'blocked_missing_prereq',
-  no_isolated_id: 'blocked_missing_prereq',
-  tier_insufficient: 'blocked_missing_prereq',
+    no_attacker_tenant: 'blocked_missing_prereq',
+    entity_factory_unavailable: 'blocked_missing_prereq',
+    binding_unavailable: 'blocked_missing_prereq',
+    no_isolated_id: 'blocked_missing_prereq',
+    tier_insufficient: 'blocked_missing_prereq',
 
-  sandbox_timeout: 'transient_error',
-  http_error: 'transient_error',
-  transport_timeout: 'transient_error',
-  timeout: 'transient_error',
-  rate_limited: 'transient_error',
-  verify_backend_unavailable: 'transient_error',
-  script_verifier_unavailable: 'transient_error',
-})
+    sandbox_timeout: 'transient_error',
+    http_error: 'transient_error',
+    transport_timeout: 'transient_error',
+    timeout: 'transient_error',
+    rate_limited: 'transient_error',
+    verify_backend_unavailable: 'transient_error',
+    script_verifier_unavailable: 'transient_error',
+
+    kernel_confirmed: 'open',
+    evidence_not_in_fact_log: 'open',
+    terminal_oracle_rejected: 'open',
+    tenancy_canary_rejected: 'open',
+    intra_tenant_rbac_rejected: 'open',
+    custody_oracle_rejected: 'open',
+  })
 
 /** `script_error` is the worker's own script defect: retry with a fixed script, so it stays `open`. */
 const ERROR_CLASS: Readonly<Record<ProofScriptErrorClass, ObligationOutcome>> = Object.freeze({
@@ -82,8 +92,9 @@ const ERROR_CLASS: Readonly<Record<ProofScriptErrorClass, ObligationOutcome>> = 
 })
 
 function codeClass(code: unknown): SettledClass | null {
-  if (typeof code !== 'string' || !Object.hasOwn(REASON_CLASS, code)) return null
-  return REASON_CLASS[code] ?? null
+  if (typeof code !== 'string' || !isRejectReasonCode(code)) return null
+  const cls = REASON_CLASS[code]
+  return cls === 'open' ? null : cls
 }
 
 /** Map one prove verdict to its obligation outcome. Unknown, malformed, or conflicting evidence is `open`. */
@@ -108,6 +119,27 @@ export function classifyProveOutcome(outcome: ProveOutcomeEvidence): ObligationO
   if (classes.size !== 1) return 'open'
   const [only] = classes
   return only ?? 'open'
+}
+
+/** One verdict's ledger settlement: outcome, recorded machine reason, and the receipt only when confirmed. */
+export interface ProveSettlement {
+  readonly outcome: ObligationOutcome
+  readonly reasonCode: string | null
+  readonly receiptId: string | null
+}
+
+/**
+ * Classify one verdict and pick the machine reason the ledger records, reading each namespace explicitly in
+ * precedence order: the kernel / host `reasonCode`, else the failed kernel `failedStage`, else the script-outcome
+ * `errorClass`. Only a `confirmed` outcome carries the host receipt id.
+ */
+export function classifyProveSettlement(evidence: ProveOutcomeEvidence): ProveSettlement {
+  const outcome = classifyProveOutcome(evidence)
+  return {
+    outcome,
+    reasonCode: evidence.reasonCode ?? evidence.failedStage ?? evidence.errorClass ?? null,
+    receiptId: outcome === 'confirmed' ? (evidence.receiptId ?? null) : null,
+  }
 }
 
 /**

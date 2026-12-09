@@ -18,6 +18,7 @@ import type { Tool } from '@earendil-works/pi-ai'
 import type { RuntimeSandboxExecResult } from '../../core/ports/kovo-scan-runtime.ts'
 import type { SwarmLlmToolCall, SwarmLlmToolDef } from './worker-loop.ts'
 import { parseCodingSwarmCommand } from './builtin-command-parser.ts'
+import { renderKovoRunProveArgs } from './kovo-run-render.ts'
 
 export type CodingSwarmToolOutput = { readonly text: string; readonly exitCode: number }
 
@@ -41,7 +42,7 @@ const BASH_TOOL: SwarmLlmToolDef = {
     description: [
       'Run one command. Host builtins (always available; never pipe or chain them):',
       "  kovo-run <<'EOF' ... EOF   explore: run a kovo.* script once (never settles); output is tagged [r<N>]",
-      "  kovo-run --prove <oracle> [--mode <mode>] [--from r<N>] [--op <opId>] [--path <targetPath>] [<<'EOF' script]",
+      `  kovo-run --prove ${renderKovoRunProveArgs()} [<<'EOF' script]`,
       '    (verdict: the script (or explore script r<N>) runs in two isolated rounds settled by the kernel)',
       '  kovo-board fact <text...> | kovo-board lead <targetArea> <text...>',
       'Other commands run in the workspace sandbox when one is bound; otherwise only read-only',
@@ -123,7 +124,7 @@ async function dispatchBash(
 /** Retired builtin -> its `kovo-run` form (the `exit=127` tombstone names it). */
 const RETIRED_BUILTIN_REPLACEMENT: Readonly<Record<string, string>> = {
   'kovo-http': "kovo-run <<'EOF' (explore script using kovo.get / kovo.http)",
-  'kovo-prove': "kovo-run --prove <oracle> [--mode <mode>] [--from r<N>] (or <<'EOF' proof script)",
+  'kovo-prove': `kovo-run --prove ${renderKovoRunProveArgs()} (or <<'EOF' proof script)`,
 }
 
 /**

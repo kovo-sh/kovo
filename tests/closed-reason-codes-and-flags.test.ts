@@ -1,0 +1,153 @@
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import {
+  classifyProveOutcome,
+  classifyProveSettlement,
+  REASON_CLASS,
+} from '../src/server/core/coverage/prove-outcome-classifier.ts'
+import {
+  isRejectReasonCode,
+  REJECT_REASON_CODES,
+} from '../src/server/core/ports/reject-reason-codes.ts'
+import {
+  KOVO_RUN_FLAG_SPEC,
+  parseKovoRunArgv,
+  renderKovoRunUsage,
+} from '../src/server/engine/coding-swarm/kovo-run-render.ts'
+import {
+  CODING_SWARM_BASH_PI_TOOL,
+  CODING_SWARM_TOOLS,
+  dispatchCodingSwarmToolCall,
+} from '../src/server/engine/coding-swarm/tool-surface.ts'
+import { machineCode } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
+
+describe('closed RejectReasonCode union', () => {
+  test('every code has an explicit REASON_CLASS entry and the table has no extra keys', () => {
+    assert.equal(
+      new Set(REJECT_REASON_CODES).size,
+      REJECT_REASON_CODES.length,
+      'no duplicate codes',
+    )
+    for (const code of REJECT_REASON_CODES) {
+      assert.ok(Object.hasOwn(REASON_CLASS, code), `REASON_CLASS misses ${code}`)
+    }
+    assert.deepEqual(Object.keys(REASON_CLASS).sort(), [...REJECT_REASON_CODES].sort())
+  })
+
+  test('isRejectReasonCode accepts exactly the closed set', () => {
+    for (const code of REJECT_REASON_CODES) assert.equal(isRejectReasonCode(code), true)
+    for (const v of [
+      '',
+      'Enforced_Control',
+      'enforced_control ',
+      'toString',
+      '__proto__',
+      'v8:auth',
+    ]) {
+      assert.equal(isRejectReasonCode(v), false, v)
+    }
+  })
+
+  test("'open'-classified host codes never settle an obligation; settled codes still do", () => {
+    for (const code of REJECT_REASON_CODES) {
+      const got = classifyProveOutcome({ confirmed: false, reasonCode: code })
+      assert.equal(got, REASON_CLASS[code], code)
+    }
+    assert.equal(classifyProveOutcome({ confirmed: false, reasonCode: 'not_a_known_code' }), 'open')
+  })
+
+  test('classifyProveSettlement keeps the reasonCode > failedStage > errorClass precedence', () => {
+    const a = classifyProveSettlement({
+      confirmed: false,
+      reasonCode: 'probe_not_ok',
+      failedStage: 'terminal_oracle',
+      errorClass: 'http_error',
+    })
+    assert.equal(a.reasonCode, 'probe_not_ok')
+    assert.equal(a.receiptId, null)
+    const b = classifyProveSettlement({ confirmed: false, failedStage: 'oracle_not_routable' })
+    assert.deepEqual(b, {
+      outcome: 'not_applicable',
+      reasonCode: 'oracle_not_routable',
+      receiptId: null,
+    })
+    const c = classifyProveSettlement({ confirmed: false, errorClass: 'sandbox_timeout' })
+    assert.deepEqual(c, {
+      outcome: 'transient_error',
+      reasonCode: 'sandbox_timeout',
+      receiptId: null,
+    })
+    const d = classifyProveSettlement({
+      confirmed: true,
+      receiptId: 'rcpt-1',
+      reasonCode: 'kernel_confirmed',
+    })
+    assert.deepEqual(d, {
+      outcome: 'confirmed',
+      reasonCode: 'kernel_confirmed',
+      receiptId: 'rcpt-1',
+    })
+    assert.deepEqual(classifyProveSettlement({ confirmed: false }), {
+      outcome: 'open',
+      reasonCode: null,
+      receiptId: null,
+    })
+  })
+
+  test('machineCode preserves exact wire strings for closed codes, kernel tokens and fallbacks', () => {
+    assert.equal(machineCode('terminal_oracle_rejected', 'probe_not_2xx'), 'probe_not_2xx')
+    assert.equal(machineCode('terminal_oracle_rejected', 'v8:auth'), 'v8:auth')
+    assert.equal(
+      machineCode('terminal_oracle_rejected', 'Prose sentence.'),
+      'terminal_oracle_rejected',
+    )
+  })
+})
+
+describe('single-source KOVO_RUN_FLAG_SPEC', () => {
+  const flags = Object.keys(KOVO_RUN_FLAG_SPEC)
+  const bashDescription = CODING_SWARM_TOOLS.find(t => t.function.name === 'bash')!.function
+    .description
+
+  test('every spec flag is a flag the parser accepts (and includes --hypothesis)', () => {
+    assert.ok(flags.includes('hypothesis'))
+    for (const f of flags) {
+      const argv = f === 'prove' ? ['--prove', 'x'] : ['--prove', 'x', `--${f}`, 'v']
+      const parsed = parseKovoRunArgv(argv)
+      assert.equal(typeof parsed, 'object', `--${f} rejected: ${String(parsed)}`)
+    }
+    assert.equal(typeof parseKovoRunArgv(['--prove', 'x', '--not-a-flag', 'v']), 'string')
+  })
+
+  test('every flag appears in renderKovoRunUsage() and the offered bash tool description', () => {
+    const usage = renderKovoRunUsage()
+    for (const f of flags) {
+      const token = `--${f} ${KOVO_RUN_FLAG_SPEC[f as keyof typeof KOVO_RUN_FLAG_SPEC].arg}`
+      assert.ok(usage.includes(token), `usage misses ${token}`)
+      assert.ok(bashDescription.includes(token), `bash description misses ${token}`)
+      assert.ok(CODING_SWARM_BASH_PI_TOOL.description.includes(token), `pi tool misses ${token}`)
+    }
+    assert.ok(bashDescription.includes('kovo-run --prove'))
+  })
+
+  test('parse errors carry the generated usage; the retired kovo-prove tombstone names every flag', async () => {
+    const err = parseKovoRunArgv(['--bogus', 'x'])
+    assert.equal(typeof err, 'string')
+    assert.ok((err as string).endsWith(renderKovoRunUsage()))
+    const out = await dispatchCodingSwarmToolCall(
+      {
+        id: 'c1',
+        type: 'function',
+        function: { name: 'bash', arguments: JSON.stringify({ command: 'kovo-prove x' }) },
+      },
+      {
+        kovoRun: async () => ({ text: '', exitCode: 0 }),
+        kovoBoard: () => ({ text: '', exitCode: 0 }),
+        shell: async () => ({ text: '', exitCode: 0 }),
+        counter: () => {},
+      },
+    )
+    assert.equal(out.exitCode, 127)
+    for (const f of flags) assert.ok(out.text.includes(`--${f}`), `tombstone misses --${f}`)
+  })
+})
