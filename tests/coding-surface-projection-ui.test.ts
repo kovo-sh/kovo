@@ -35,11 +35,6 @@ import { registerExperimentEngine } from '../src/server/experiments/registry.ts'
 import { parseArenaArgs, runExperimentStep } from '../scripts/arena-race.ts'
 import { parseSmokeArgs, runLiveSmoke } from '../scripts/experiment-smoke.ts'
 import { createV9DurableTranscriptWriter } from '../src/server/engine/index.ts'
-import { FactsLeadsBoard } from '../src/server/experiments/lead-coordinator/facts-leads-board.ts'
-import {
-  bootstrapOps,
-  createSliceContext,
-} from '../src/server/experiments/lead-coordinator/lead-coordinator.ts'
 import { Store } from '../src/server/store.ts'
 import { readWorkerSession } from '../src/server/worker-session-reader.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -335,10 +330,10 @@ describe('experiment-smoke surface flags', () => {
       encoding: 'utf8',
     })
 
-  it('--engine lead-coordinator --surface-mode accelerated --dry-run --json exits 0 with the surface plan', () => {
+  it('--engine coding-swarm-coord-v2 --surface-mode accelerated --dry-run --json exits 0 with the surface plan', () => {
     const res = smoke([
       '--engine',
-      'lead-coordinator',
+      'coding-swarm-coord-v2',
       '--surface-mode',
       'accelerated',
       '--dry-run',
@@ -366,7 +361,7 @@ describe('experiment-smoke surface flags', () => {
     const res = smoke([
       ...[
         '--engine',
-        'lead-coordinator',
+        'coding-swarm-coord-v2',
         '--target',
         'http://127.0.0.1:9',
         '--surface-mode',
@@ -397,7 +392,7 @@ describe('experiment-smoke surface flags', () => {
   })
 
   it('rejects an unknown --surface-mode as a usage error', () => {
-    const res = smoke(['--engine', 'lead-coordinator', '--surface-mode', 'turbo', '--dry-run'])
+    const res = smoke(['--engine', 'coding-swarm-coord-v2', '--surface-mode', 'turbo', '--dry-run'])
     assert.equal(res.status, 2)
     assert.match(res.stderr, /--surface-mode must be one of minimal, accelerated/)
   })
@@ -675,7 +670,7 @@ describe('projectCodingSurface priority hints', () => {
     })
   })
 
-  it('rt.projectSurface carries sinceRef / variantLeadsPath, records telemetry, and seeds the lead-coordinator', async () => {
+  it('rt.projectSurface carries sinceRef / variantLeadsPath, records telemetry, and reads back through rt.surface', async () => {
     const outDir = join(tmp('kovo-c38-prio-rt-'), 'surface')
     const rt = createKovoScanRuntime({ target: base, personas: WIRES, repoDir: writeGitRepo() })
     try {
@@ -699,25 +694,14 @@ describe('projectCodingSurface priority hints', () => {
       assert.equal(c['surface.variant_leads.leads'], 1)
       assert.equal(c['surface.variant_leads.unpatched'], 1)
       assert.deepEqual(rt.surface.read()?.priorityHints.focus, hints.focus)
-
-      const board = new FactsLeadsBoard()
-      try {
-        await bootstrapOps(createSliceContext(rt, board, base))
-        const facts = board.readSince(0).filter(f => f.kind === 'repo_fact')
-        const notes = facts.map(f => f.note ?? '')
-        hints.focus.forEach((file, i) =>
-          assert.ok(notes.includes(`priority_focus=${file} rank=${i + 1}`), notes.join('\n')),
-        )
-        const lead = facts.find(f => f.note?.startsWith('variant_lead '))
-        assert.equal(
-          lead?.note,
-          'variant_lead sibling=src/filters/conversations-filter.ts patched=src/filters/contacts-filter.ts' +
-            ' status=unpatched score=7.5',
-        )
-        assert.equal(lead?.priority, 'high')
-      } finally {
-        board.dispose()
-      }
+      assert.deepEqual(rt.surface.read()?.priorityHints.variantLeads, [
+        {
+          sibling: 'src/filters/conversations-filter.ts',
+          patchedFile: 'src/filters/contacts-filter.ts',
+          status: 'unpatched',
+          score: 7.5,
+        },
+      ])
     } finally {
       rt.dispose()
     }

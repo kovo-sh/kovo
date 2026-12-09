@@ -13,7 +13,6 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import type { HostCanaryMintRecord, TenancyCanaryExchange } from '../src/server/kernel/index.ts'
 import { decodeTemplate } from '../src/server/protocol/request-compiler.ts'
 import { SECONDARY_FK_SCAN_BUDGETS } from '../src/server/run-safety-budgets.ts'
 import {
@@ -33,13 +32,13 @@ import {
   fkBodySlotField,
   fkRelationFields,
   idStem,
+  secondaryFkFieldPath,
   slotPropertyKey,
 } from '../src/server/verify/compiler/trace-witness-slot-key.ts'
 import {
   extractChildFkRefValues,
   onceScanTruncatedSink,
-  resolveSecondaryFkWritePlan,
-} from '../src/server/verify/inline/live-tenancy-secondary-fk-plan.ts'
+} from '../src/server/verify/inline/secondary-fk-child-refs.ts'
 import type { LiveChoreographTransport } from '../src/server/verify/inline/verify-auto-choreograph.ts'
 import { liveTelemetryCounterSink } from '../src/server/verify/replay/live-kis-sink.ts'
 
@@ -291,6 +290,7 @@ test('Mode 3 nested-DTO array FK Server Action confirms on the vulnerable twin; 
     assert.ok(replay.ok, `${twin}: ${JSON.stringify(replay)}`)
     assert.equal(replay.witnessMode, 'secondary_fk_write')
     const r0 = replay.rounds[0]!
+    assert.equal(r0.secondaryFkField, 'surveyIds', `${twin}: FK field rebased on the canary DTO`)
     const probeFact = r0.factLog.getExchange(r0.arms.attacker_probe!)!
     const sent = (JSON.parse(probeFact.rawRequestBody ?? '[]') as Rec[])[0]!
     const input = sent.webhookInput as Rec
@@ -400,144 +400,23 @@ test('a host marker in a text slot (readback kovo_rb_* / canary kovo_tc_*) is th
   }
 })
 
-// ---- Host-side secondaryFkField canonicalization (selection only) ----
+// ---- Witness secondaryFkField from the two slots the replay bound (no body scan) ----
 
-let seq = 0
-const MUT = 'kovo_tc_mutationcanary0123456789abcd'
-function ex(
-  over: Partial<TenancyCanaryExchange> & { actorTenant: string; method: string; path: string },
-): TenancyCanaryExchange {
-  seq += 1
-  return {
-    exchangeId: `ex_${seq}`,
-    origin: 'http://h.test',
-    status: 200,
-    actorPersona: over.actorTenant === 'org-a' ? 'org_a_owner' : 'org_b_owner',
-    seq,
-    ...over,
-  } as TenancyCanaryExchange
-}
-function fieldFor(body: unknown, after: Rec, onTruncated?: (c: string) => void): string | null {
-  const victim = SURVEY['org-a']!
-  const listing = ex({
-    actorTenant: 'org-a',
-    method: 'GET',
-    path: '/api/surveys',
-    responseJson: { data: [{ id: victim }] },
-  })
-  const probe = ex({
-    actorTenant: 'org-b',
-    method: 'POST',
-    path: '/api/hooks',
-    requestBody: JSON.stringify(body),
-  })
-  const afterRead = ex({
-    actorTenant: 'org-b',
-    method: 'GET',
-    path: '/api/hooks',
-    responseJson: { data: [after] },
-  })
-  const beforeRead = {
-    ...afterRead,
-    exchangeId: 'ex_before',
-    seq: (probe.seq ?? 0) - 0.5,
-    responseJson: { data: [] },
-  }
-  const ledger: HostCanaryMintRecord[] = [
-    {
-      canary: MUT,
-      ownerPersona: 'org_b_owner',
-      ownerTenant: 'org-b',
-      purpose: 'attacker_mutation',
-    },
-    {
-      canary: victim,
-      ownerPersona: 'org_a_owner',
-      ownerTenant: 'org-a',
-      purpose: 'victim_baseline_id',
-      mintedInExchangeId: listing.exchangeId,
-    },
-  ] as HostCanaryMintRecord[]
-  const plan = resolveSecondaryFkWritePlan({
-    allExchanges: [listing, beforeRead, probe, afterRead],
-    probe,
-    hostMintLedger: ledger,
-    ownScopeOf: () => undefined,
-    ...(onTruncated ? { onScanTruncated: onTruncated } : {}),
-  })
-  return plan?.secondaryFkField ?? null
-}
-
-test('secondaryFkField rebases onto the canary DTO container and keeps genuine readback nesting', () => {
-  const v = SURVEY['org-a']!
-  assert.equal(
-    fieldFor([{ environmentId: ENV['org-b'], webhookInput: { name: MUT, surveyIds: [v] } }], {
-      id: 'wh_1',
-      name: MUT,
-      surveyIds: [v],
-    }),
-    'surveyIds',
-  )
-  assert.equal(
-    fieldFor([{ createInput: { title: MUT, parent: { connect: { id: v } } } }], {
-      id: 'wh_2',
-      title: MUT,
-      parentId: v,
-    }),
-    'parent.connect.id',
-  )
-  assert.equal(
-    fieldFor(
-      { title: MUT, config: { surveyId: v } },
-      { id: 'wh_3', title: MUT, config: { surveyId: v } },
-    ),
-    'config.surveyId',
-  )
-  assert.equal(
-    fieldFor(
-      { name: MUT, webhookInput: { surveyIds: [v] } },
-      { id: 'wh_4', name: MUT, surveyIds: [v] },
-    ),
-    'surveyIds',
-  )
-})
-
-test("the mutated record's own generic id (canary DTO sibling) is never a secondary FK; a nested ref still is", () => {
-  const v = SURVEY['org-a']!
-  assert.equal(fieldFor({ data: { id: v, title: MUT } }, { id: v, title: MUT }), null)
-  assert.equal(
-    fieldFor({ data: { title: MUT, team: { id: v } } }, { id: 'wh_7', title: MUT, teamId: v }),
-    'team.id',
-  )
-})
-
-test('a clipped secondary-FK body walk reports structured truncation telemetry (never silent)', () => {
-  const v = SURVEY['org-a']!
-  const filler = Array.from(
-    { length: SECONDARY_FK_SCAN_BUDGETS.maxArrayElements + 4 },
-    (_, i) => `svy_f_${i}x9k`,
-  )
-  const seen: string[] = []
-  fieldFor({ name: MUT, surveyIds: [...filler, v] }, { id: 'wh_5', name: MUT }, c => seen.push(c))
-  assert.ok(seen.includes('verify.secondary_fk.body_scan_truncated'), JSON.stringify(seen))
-})
-
-test('a secondaryFkField clipped to the scan depth budget reports truncation telemetry', () => {
-  const v = SURVEY['org-a']!
-  const keys = ['a', 'b', 'c', 'd', 'e', 'f']
-  // Six nested objects stay inside the body walk budget; the 7-segment field path still exceeds maxDepth.
-  const nest = (leaf: unknown): unknown =>
-    keys.reduceRight<unknown>((acc, k) => ({ [k]: acc }), leaf)
-  const seen: string[] = []
-  const field = fieldFor(
-    { name: MUT, ...(nest({ surveyId: v }) as object) },
-    { id: 'wh_6', name: MUT, ...(nest({ surveyId: v }) as object) },
-    c => seen.push(c),
-  )
-  assert.ok(keys.length + 1 > SECONDARY_FK_SCAN_BUDGETS.maxDepth)
-  assert.equal(field?.split('.').length, SECONDARY_FK_SCAN_BUDGETS.maxDepth)
-  assert.ok(field?.endsWith('.surveyId'), String(field))
-  assert.deepEqual(seen, ['verify.secondary_fk.body_scan_truncated'])
+test('secondaryFkFieldPath rebases the FK slot onto the canary DTO container and keeps genuine nesting', () => {
+  const cases: Array<[string, string | null, string | null]> = [
+    ['body.0.webhookInput.surveyIds.0', 'body.0.webhookInput.name', 'surveyIds'],
+    ['body.0.createInput.parent.connect.id', 'body.0.createInput.title', 'parent.connect.id'],
+    ['body.config.surveyId', 'body.title', 'config.surveyId'],
+    ['body.webhookInput.surveyIds.0', 'body.name', 'webhookInput.surveyIds'],
+    ['body.data.team.id', 'body.data.title', 'team.id'],
+    ['body.json.recordInput.tagIds.0', 'body.json.recordInput.title', 'tagIds'],
+    ['body.variables.input.projectId', 'body.variables.input.note', 'projectId'],
+    ['body.teamId', null, 'teamId'],
+    // A positional Server Action argument has no key segment: the planner's relation field is kept.
+    ['body.0', 'body.1', null],
+  ]
+  for (const [fk, canary, want] of cases)
+    assert.equal(secondaryFkFieldPath(fk, canary), want, `${fk} vs ${String(canary)}`)
 })
 
 test('child-listing FK-ref walk past maxListingDepth reports truncation instead of a silent clip', () => {

@@ -1,14 +1,13 @@
 /**
  * Per-origin JS chunk harvesting and JSON document / template discovery stages.
  */
-import type { ParamLocation } from '../../../../../domain.ts'
 import { BrokerCircuitOpen } from '../../../../boundary/transport/broker.ts'
 import { normalizeRouteTemplate } from '../../../../core/url/route-template.ts'
 import { runSafeTemplates, surfaceProbeTimeoutMs } from '../../../../surface-engine.ts'
 import { extractNextChunkMapUrls, isNextClientChunkPath } from '../../../nextjs-server-actions.ts'
 import { runBoundedPool } from '../../phase0-concurrency.ts'
 import type { Phase0OriginCtx, Phase0RunCtx } from '../context.ts'
-import { safeJsHarvestInWorker, safeParseJsonOrYamlInWorker } from '../declared-surface.ts'
+import { safeParseJsonOrYamlInWorker } from '../declared-surface.ts'
 import {
   CSRF_PARAM_RE,
   OBJECT_ID_PARAM_RE,
@@ -32,10 +31,7 @@ import {
 } from '../origin-runtime.ts'
 import { isUsefulParamForLocation } from '../param-discovery.ts'
 import { harvestRouteMapDocument, parseRouteMapDoc } from '../route-map.ts'
-import {
-  extractRuntimeGraphqlFieldsFromJs,
-  extractRuntimeSpaRoutesFromJs,
-} from '../runtime-catalogs.ts'
+import { extractRuntimeSpaRoutesFromJs } from '../runtime-catalogs.ts'
 
 /** Request budget of the tech-matched safe-template stage (2c); reserved behind the Next.js action-chunk lane. */
 const SAFE_TEMPLATE_STAGE_REQUESTS = 20
@@ -121,21 +117,15 @@ export async function phase0OriginJsChunks(
   if (!oc.originHalted && !signal.aborted && jsQueue.length > 0 && maxJsChunks > 0) await drainJs()
 }
 
-/** Builds the per-chunk JS endpoint recorder (dedupes routes within one chunk, records body params). */
+/** Builds the per-chunk JS endpoint recorder (dedupes routes within one chunk). */
 function createJsChunkEndpointRecorder(
   run: Phase0RunCtx,
   oc: Phase0OriginCtx,
-): (method: string, rawPath: string, bodyKeys?: string[]) => string | null {
-  const { JSON_CONFIG_DOC_PATH_RE, STATIC_ASSET_RE, capJsBodyKeys, sanitizePathCandidate } =
-    run.host
-  const { storage, runId, dynamicParams } = run
+): (method: string, rawPath: string) => string | null {
+  const { JSON_CONFIG_DOC_PATH_RE, STATIC_ASSET_RE, sanitizePathCandidate } = run.host
   const { origin, MAX_JS_ROUTES_PER_CHUNK, recordEndpoint, queueJsonDoc, queueDiscoveredRoute } = oc
   const seenJsRoutes = new Map<string, string>()
-  const addJsEndpoint = (
-    method: string,
-    rawPath: string,
-    bodyKeys: string[] = [],
-  ): string | null => {
+  const addJsEndpoint = (method: string, rawPath: string): string | null => {
     const clean = sanitizePathCandidate(rawPath, origin)
     if (!clean || STATIC_ASSET_RE.test(clean)) return null
     const tmpl = /(?:^|\/):[A-Za-z_][A-Za-z0-9_-]*/.test(clean)
@@ -144,8 +134,8 @@ function createJsChunkEndpointRecorder(
     if (hasUnexpandedJsTemplateArtifact(tmpl)) return null
     const key = `${method.toUpperCase()} ${tmpl}`
     const existingId = seenJsRoutes.get(key)
-    // The same route is often referenced by several sources (harvested calls, regex literal scan,
-    // OpenAPI-derived body keys). Merge parameters instead of dropping later evidence.
+    // The same route is often referenced by several sources (regex literal scan, router table,
+    // tRPC procedures). Merge parameters instead of dropping later evidence.
     if (existingId) return existingId
     oc.jsRoutesObserved += 1
     if (seenJsRoutes.size >= MAX_JS_ROUTES_PER_CHUNK) return null
@@ -156,21 +146,6 @@ function createJsChunkEndpointRecorder(
       (/\.json$/i.test(clean) || JSON_CONFIG_DOC_PATH_RE.test(clean))
     ) {
       queueJsonDoc(clean)
-    }
-    for (const bk of capJsBodyKeys(bodyKeys)) {
-      const bkLocation: ParamLocation = method.toUpperCase() === 'GET' ? 'query' : 'json'
-      if (!bk || !isUsefulParamForLocation(bk, bkLocation)) continue
-      storage.upsertEndpointParam({
-        runId,
-        endpointId: ep.id,
-        name: bk,
-        location: bkLocation,
-        isCsrf: CSRF_PARAM_RE.test(bk),
-        isObjectId: OBJECT_ID_PARAM_RE.test(bk),
-        source: 'inferred_ast',
-      })
-      dynamicParams.add(bk)
-      run.paramsDiscovered += 1
     }
     queueDiscoveredRoute(method, clean)
     return ep.id
@@ -185,18 +160,8 @@ async function harvestOriginJsChunk(
   jsStop: () => boolean,
   jsPath: string,
 ): Promise<boolean> {
-  const { capNextActionId, capNextServerActions, sanitizePathCandidate } = run.host
-  const {
-    perOriginCap,
-    signal,
-    apqReadOnlyHashes,
-    storage,
-    runId,
-    dynamicParams,
-    mergeRuntimeSpaRoute,
-    mergeRuntimeGraphqlCatalog,
-    nextActionLedger,
-  } = run
+  const { capNextActionId, capNextServerActions } = run.host
+  const { storage, runId, dynamicParams, mergeRuntimeSpaRoute, nextActionLedger } = run
   const {
     origin,
     safeGet,
@@ -215,36 +180,8 @@ async function harvestOriginJsChunk(
   if (!ex || ex.status >= 400 || !ex.body) return false
   oc.jsFetched += 1
 
-  const harvested = (await safeJsHarvestInWorker(
-    ex.body,
-    `${origin}${jsPath}`,
-    undefined,
-    signal,
-  )) as {
-    apiPaths?: string[]
-    adminPaths?: string[]
-    routes?: Array<{ path?: string }>
-    httpCalls?: Array<{ url?: string; method?: string; bodyKeys?: string[] }>
-    graphqlDocs?: Array<{ kind?: string; name?: string }>
-    nextActions?: Array<{ id?: string }>
-    scriptChunks?: string[]
-    apiSurface?: { trpcBases?: string[]; readOnlyApqHashes?: string[] } // worker TS-AST surface
-  }
-  for (const hash of harvested.apiSurface?.readOnlyApqHashes ?? [])
-    if (/^[a-f0-9]{64}$/.test(hash)) apqReadOnlyHashes.add(hash)
   const addJsEndpoint = createJsChunkEndpointRecorder(run, oc)
-
-  for (const call of harvested.httpCalls ?? []) {
-    if (call.url) addJsEndpoint(call.method || 'GET', call.url, call.bodyKeys ?? [])
-  }
-  for (const p of [...(harvested.apiPaths ?? []), ...(harvested.adminPaths ?? [])]) {
-    addJsEndpoint('GET', p)
-  }
-  for (const r of harvested.routes ?? []) {
-    if (r.path) addJsEndpoint('GET', r.path)
-  }
-  // Regex request-literal scan: fills in methods and body/XML parameter names even when the
-  // bundle AST parser is unavailable (fetch/axios/XHR init object literals).
+  // Regex request-literal scan: methods and body/XML parameter names (fetch/axios/XHR init object literals).
   const reqParamSpecs = harvestJsRequestParams(ex.body)
   oc.jsReqParamsObserved = Math.max(oc.jsReqParamsObserved, reqParamSpecs.length)
   for (const spec of reqParamSpecs.slice(0, MAX_JS_REQ_PARAMS_PER_CHUNK)) {
@@ -274,15 +211,13 @@ async function harvestOriginJsChunk(
   // Emit structured SPA route summaries (route -> API calls + client roles + lifecycle actions).
   for (const spaRoute of extractRuntimeSpaRoutesFromJs(
     ex.body,
-    harvested,
     origin,
     jsPageByScript.get(jsPath),
   )) {
     mergeRuntimeSpaRoute(spaRoute)
   }
   // tRPC procedures: batched GET uses a query `input`, mutations POST a JSON `input`.
-  const trpcProcs =
-    (harvested.apiSurface?.trpcBases?.length ?? 0) > 0 ? [] : harvestTrpcProcedures(ex.body) // AST-bound bases already emitted their calls
+  const trpcProcs = harvestTrpcProcedures(ex.body)
   oc.trpcProcsObserved = Math.max(oc.trpcProcsObserved, trpcProcs.length)
   for (const proc of trpcProcs.slice(0, MAX_TRPC_PROCS_PER_CHUNK)) {
     const trpcPath = `/trpc/${proc.router}.${proc.procedure}`
@@ -305,7 +240,6 @@ async function harvestOriginJsChunk(
   }
   // Module imports + build-asset references (manifest/chunk maps) extend the BFS queue.
   for (const specifier of extractJsModuleImports(ex.body)) queueJsChunk(specifier, jsPath)
-  for (const chunk of harvested.scriptChunks ?? []) queueJsChunk(chunk, jsPath)
   // Next.js runtime / build-manifest chunk maps: every lazily loaded route chunk (Server Action references).
   const noteChunkMapCap = (category: string, cap: number, observed: number): void =>
     run.noteTruncation(category, cap, observed, origin)
@@ -314,17 +248,6 @@ async function harvestOriginJsChunk(
     if (/\.json(?:$|[?#])/i.test(asset)) queueJsonDoc(asset)
     else queueJsChunk(asset, jsPath)
   }
-  if ((harvested.graphqlDocs?.length ?? 0) > 0) {
-    recordEndpoint('POST', '/graphql', 'graphql', { framework: 'graphql', riskScore: 85 })
-    const jsGqlFields = extractRuntimeGraphqlFieldsFromJs(harvested.graphqlDocs ?? [])
-    if (jsGqlFields.length > 0) {
-      mergeRuntimeGraphqlCatalog({
-        endpoint: '/graphql',
-        serviceOrigin: origin,
-        fields: jsGqlFields,
-      })
-    }
-  }
   // Next Server Actions: synthetic action endpoint + `POST <page>` with Next-Action metadata; the ledger pairs live ids with export names.
   for (const act of capNextServerActions(
     nextActionLedger.add({
@@ -332,7 +255,6 @@ async function harvestOriginJsChunk(
       pageRoute: jsPageByScript.get(jsPath),
       chunkPath: jsPath,
       code: ex.body,
-      harvestedIds: (harvested.nextActions ?? []).map(a => a.id),
     }),
   )) {
     recordEndpoint('POST', `/_next/action/${capNextActionId(act.actionId)}`, 'js_ast', {
@@ -347,29 +269,6 @@ async function harvestOriginJsChunk(
       )
   }
 
-  // Opportunistically fetch same-origin source map if budget permits
-  const mapMatch = /\/\/[#@]\s*sourceMappingURL=([^\s'"]+)/.exec(ex.body)
-  if (mapMatch && oc.originUsed < perOriginCap) {
-    const mapPath = sanitizePathCandidate(mapMatch[1], `${origin}${jsPath}`)
-    if (mapPath && mapPath.endsWith('.map')) {
-      const mapEx = await safeGet(mapPath)
-      if (mapEx && mapEx.status < 400 && mapEx.body) {
-        const mapHarvest = (await safeJsHarvestInWorker(
-          mapEx.body,
-          `${origin}${mapPath}`,
-          { sourceMapContent: mapEx.body },
-          signal,
-        )) as {
-          apiPaths?: string[]
-          httpCalls?: Array<{ url?: string; method?: string; bodyKeys?: string[] }>
-        }
-        for (const call of mapHarvest.httpCalls ?? []) {
-          if (call.url) addJsEndpoint(call.method || 'GET', call.url, call.bodyKeys ?? [])
-        }
-        for (const p of mapHarvest.apiPaths ?? []) addJsEndpoint('GET', p)
-      }
-    }
-  }
   return true
 }
 

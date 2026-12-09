@@ -1,33 +1,21 @@
 /**
- * C14 Wave 2B: pure per-origin OperationLedger fold, broker redirect-truth access classes, paired-differential
- * `role_restricted`, and the novelty-driven SPA state explorer (unit).
+ * Broker redirect-truth access classes, paired-differential `role_restricted`, and persona visit access noting
+ * (unit).
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { affordanceFingerprint } from '../src/server/boundary/browser/wire-tap.ts'
-import { decodeOperationIntent, OperationLedger } from '../src/server/boundary/ledger/operation-ledger.ts'
-import type { OperationLedgerRow } from '../src/server/core/discovery/operation-ledger-types.ts'
-import { classifyAccess, PairedAccessLedger, privilegeReasons } from '../src/server/discovery/explorer/access-verdict.ts'
+import {
+  classifyAccess,
+  notePersonaVisitAccess,
+  PairedAccessLedger,
+  privilegeReasons,
+} from '../src/server/discovery/explorer/access-verdict.ts'
 import type { AccessExchange } from '../src/server/discovery/explorer/access-verdict.ts'
-import { foldOperationLedger } from '../src/server/discovery/explorer/ledger-fold.ts'
-import { SpaStateExplorer } from '../src/server/discovery/explorer/spa-state-explorer.ts'
-import type { ExplorerVisit } from '../src/server/discovery/explorer/spa-state-explorer.ts'
 import { fingerprintLoginShell } from '../src/server/boundary/auth/session-liveness.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 
 const APP = 'https://app.fixture.test'
 const API = 'https://api.fixture.test'
-const CDN = 'https://cdn.fixture.test'
-
-function stateIdOf(persona: string | undefined, pageUrl: string): string {
-  const url = new URL(pageUrl)
-  return affordanceFingerprint([persona ?? '', url.origin, url.pathname, url.hash.split('?')[0] ?? ''])
-}
-
-function recordCall(ledger: OperationLedger, url: string, persona: string | undefined, pageUrl: string, method = 'GET'): void {
-  const intent = decodeOperationIntent({ url: new URL(url), method, headers: { accept: 'application/json' }, body: null, secrets: [] })
-  ledger.record(intent, { persona: persona ?? null, stateId: stateIdOf(persona, pageUrl), disposition: 'sent', source: 'wire' })
-}
 
 type FixtureExchange = AccessExchange & { personaHandle: string | null }
 
@@ -46,27 +34,6 @@ function exchange(over: Partial<FixtureExchange> & Pick<AccessExchange, 'pathAnd
     ...over,
   }
 }
-
-describe('ledger fold: strict true-origin buckets', () => {
-  test('3 origins x 50 interleaved exchanges fold with zero cross-origin bleed', () => {
-    const ledger = new OperationLedger('fold-run')
-    const routes: Record<string, string> = { [APP]: '/app/items', [API]: '/v1/records', [CDN]: '/cdn/manifest' }
-    const origins = [APP, API, CDN]
-    for (let i = 0; i < 150; i += 1) {
-      const origin = origins[i % 3]!
-      recordCall(ledger, `${origin}${routes[origin]}?f${Math.floor(i / 3)}=1`, 'admin', `${APP}/dashboard`)
-    }
-    const fold = foldOperationLedger(ledger.snapshot().rows)
-    assert.deepEqual([...fold.keys()].sort(), [...origins].sort())
-    for (const origin of origins) {
-      const bucket = fold.get(origin)!
-      assert.equal(bucket.rowCount, 50)
-      const templates = [...bucket.operations.values()].map(op => op.routeTemplate)
-      assert.deepEqual([...new Set(templates)], [routes[origin]], `${origin} holds only its own operations`)
-      assert.equal([...bucket.operations.values()].reduce((n, op) => n + op.argSlots.size, 0), 50)
-    }
-  })
-})
 
 describe('access classes from broker redirect truth', () => {
   test('broker-followed 302 -> /login returning 200 HTML is login_shell, never authorized', () => {
@@ -147,12 +114,8 @@ describe('paired-differential role_restricted', () => {
   })
 })
 
-describe('novelty-driven SPA state explorer', () => {
-  const visit = (over: Partial<ExplorerVisit> = {}): ExplorerVisit => ({ links: ['/', '/about'], forms: [], exchanges: [], status: 200, ...over })
-  const clean = (raw: string) => { try { const u = new URL(raw, APP); return u.origin === APP ? `${u.pathname}${u.search}${u.hash}` : null } catch { return null } }
-  const word = (n: number) => { let s = ''; let k = n + 1; while (k > 0) { s += String.fromCharCode(97 + (k % 26)); k = Math.floor(k / 26) } return s }
-
-  test('anonymous frontier uses scoped login redirects and exact-route wire shell evidence', () => {
+describe('persona visit access noting', () => {
+  test('anonymous visits use scoped login redirects and exact-route wire shell evidence', () => {
     const protectedPath = '/records'
     const redirectPath = '/history'
     const shell = '<html><body><main>Start session</main></body></html>'
@@ -166,70 +129,35 @@ describe('novelty-driven SPA state explorer', () => {
         loginShellFp: fingerprintLoginShell(shell)!,
       },
     }
-    const explorer = new SpaStateExplorer({ origin: APP, maxDepth: 2, clean, personas: new Map([[persona.handle, persona]]) })
-    explorer.beginPersona(undefined)
-    explorer.observe({ pathAndQuery: protectedPath, depth: 0 }, visit({
-      exchanges: [
-        exchange({ pathAndQuery: protectedPath, status: 200, body: shell }),
-        exchange({ pathAndQuery: redirectPath, status: 302, respHeaders: { location: '/resume' } }),
-        exchange({ pathAndQuery: '/public', status: 200, body: shell }),
-      ],
-    }))
-    explorer.beginPersona(persona.handle)
-    explorer.observe({ pathAndQuery: protectedPath, depth: 0 }, visit({
-      exchanges: [protectedPath, redirectPath, '/public'].map(pathAndQuery => exchange({ pathAndQuery, status: 200 })),
-    }))
-    assert.deepEqual([...explorer.roleRestrictedKeys()].sort(), ['GET /history', 'GET /records'])
+    const personas = new Map([[persona.handle, persona]])
+    const ledger = new PairedAccessLedger()
+    notePersonaVisitAccess(ledger, {
+      origin: APP, persona: undefined, personas, pathAndQuery: protectedPath,
+      visit: {
+        status: 200,
+        exchanges: [
+          exchange({ pathAndQuery: protectedPath, status: 200, body: shell }),
+          exchange({ pathAndQuery: redirectPath, status: 302, respHeaders: { location: '/resume' } }),
+          exchange({ pathAndQuery: '/public', status: 200, body: shell }),
+        ],
+      },
+    })
+    notePersonaVisitAccess(ledger, {
+      origin: APP, persona: persona.handle, personas, pathAndQuery: protectedPath,
+      visit: {
+        status: 200,
+        exchanges: [protectedPath, redirectPath, '/public'].map(pathAndQuery => exchange({ pathAndQuery, status: 200 })),
+      },
+    })
+    assert.deepEqual([...ledger.roleRestrictedKeys(APP)].sort(), ['GET /history', 'GET /records'])
   })
 
-  test('10k-state tarpit halts via novelty starvation within budget', () => {
-    const started = Date.now()
-    const ledger = new OperationLedger('tarpit-run')
-    const explorer = new SpaStateExplorer({ origin: APP, maxDepth: 4, clean, ledgerRows: () => ledger.snapshot().rows })
-    explorer.beginPersona(undefined)
-    const tarpit = Array.from({ length: 10_000 }, (_, i) => `/w/${word(i)}`)
-    let visits = 0
-    for (let item = explorer.next(); item && visits < 10_000; item = explorer.next()) {
-      visits += 1
-      recordCall(ledger, `${APP}/api/feed`, undefined, `${APP}${item.pathAndQuery}`)
-      const page = item.pathAndQuery === '/' ? visit({ links: tarpit }) : visit({ interactiveTraversal: { visitedUrls: [`/w/${word(visits + 20_000)}#/cal/${visits}`] } })
-      if (explorer.observe(item, page)) for (const link of page.links) explorer.enqueue(link, item.depth + 1)
-    }
-    assert.ok(visits >= 9 && visits <= 12, `tarpit explored ${visits} states`)
-    assert.equal(explorer.summary().starvedPersonas, 1)
-    assert.ok(Date.now() - started < 2_000)
-  })
-
-  test('ledger novelty keeps productive states expanding; template caps at 3 affordance variants', () => {
-    const ledger = new OperationLedger('novel-run')
-    const explorer = new SpaStateExplorer({ origin: APP, maxDepth: 4, clean, ledgerRows: () => ledger.snapshot().rows })
-    explorer.beginPersona('admin')
-    const pages = ['/', '/reports', '/billing', '/team', '/audit']
-    const seen: string[] = []
-    for (let item = explorer.next(); item; item = explorer.next()) {
-      seen.push(item.pathAndQuery)
-      recordCall(ledger, `${API}/v1${item.pathAndQuery === '/' ? '/home' : item.pathAndQuery}`, 'admin', `${APP}${item.pathAndQuery}`)
-      const isItem = item.pathAndQuery.startsWith('/items/')
-      const page = visit({
-        links: item.pathAndQuery === '/' ? [...pages, ...Array.from({ length: 6 }, (_, i) => `/items/${1000 + i}`)] : ['/'],
-        forms: isItem ? [{ action: '/x', method: 'POST', inputNames: [`variant${item.pathAndQuery}`] }] : [],
-      })
-      if (explorer.observe(item, page)) for (const link of page.links) explorer.enqueue(link, item.depth + 1)
-    }
-    for (const p of pages) assert.ok(seen.includes(p), `${p} visited`)
-    assert.equal(seen.filter(p => p.startsWith('/items/')).length, 3, 'SPA_STATE_EXPLOSION_GUARD: 3 affordance variants per route template')
-  })
-
-  test('exact-URL dedupe holds and an unvisited explorer yields no role_restricted keys', () => {
-    const explorer = new SpaStateExplorer({ origin: APP, maxDepth: 3, clean })
-    explorer.beginPersona(undefined)
-    const seen: string[] = []
-    for (let item = explorer.next(); item; item = explorer.next()) {
-      seen.push(item.pathAndQuery)
-      explorer.observe(item, visit())
-      if (item.pathAndQuery === '/') for (const id of [1001, 1001]) explorer.enqueue(`/items/${id}`, 1)
-    }
-    assert.deepEqual(seen, ['/', '/items/1001'])
-    assert.equal(explorer.roleRestrictedKeys().size, 0)
+  test('a single persona observation yields no role_restricted keys', () => {
+    const ledger = new PairedAccessLedger()
+    notePersonaVisitAccess(ledger, {
+      origin: APP, persona: undefined, pathAndQuery: '/',
+      visit: { status: 200, exchanges: [exchange({ pathAndQuery: '/', status: 200 })] },
+    })
+    assert.equal(ledger.roleRestrictedKeys(APP).size, 0)
   })
 })

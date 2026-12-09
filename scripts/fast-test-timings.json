@@ -156,7 +156,6 @@
   "tests/hos-restore.test.ts": 100,
   "tests/host-fact-log-oracle-registry.test.ts": 400,
   "tests/inverse-proof-harness.test.ts": 3400,
-  "tests/js-ast-api-explorer.test.ts": 600,
   "tests/kern-2persona-victim-setup-idor.test.ts": 700,
   "tests/kern-modern-saas-oracles.test.ts": 200,
   "tests/kern-nextjs-action-control.test.ts": 800,

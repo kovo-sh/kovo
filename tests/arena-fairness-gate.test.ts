@@ -9,8 +9,10 @@ import {
   runLivenessGuarded,
   settleGuardedCell,
   stopReasonFromCounters,
+  UNREPORTED_STOP_REASON,
   type LivenessProbe,
 } from '../scripts/lib/arena-fairness.ts'
+import { UNKNOWN_TERMINATION_REASON } from '../src/server/engine/coding-swarm/types.ts'
 import {
   arenaExitCode,
   buildScoreRows,
@@ -115,16 +117,24 @@ describe('ARENA-FAIRNESS-GATE: structural invariants', () => {
     ])
     assert.match(
       out,
-      /PREMATURE_NON_BUDGET_STOP \{"engine":"quitter","target":"app1","stopReason":"run_end","spendUsd":0\.4,"budgetUsd":4\}/,
+      /PREMATURE_NON_BUDGET_STOP \{"engine":"quitter","target":"app1","stopReason":"run_end","spendUsd":0\.4,"budgetUsd":4,"confirmedCount":0,"coverageSummary":"absent"\}/,
     )
     assert.match(out, /INCONCLUSIVE \(FAIRNESS_VIOLATION: PREMATURE_NON_BUDGET_STOP\)/)
     assert.doesNotMatch(out, /WINNER:/)
     assert.equal(exit, 1)
-    // A budget-exhausted stop, or an early stop that confirmed something, is not premature.
+    // Without a host coverage summary, an early stop that confirmed something is STILL premature (no escape hatch).
     assert.deepEqual(
       race([cell('a', 'app1', 1, { stopReason: 'run_end', spendUsd: 1 })]).fairness.codes,
-      [],
+      ['PREMATURE_NON_BUDGET_STOP'],
     )
+  })
+
+  it('an unattested termination (unknown_termination / unreported) trips PREMATURE_NON_BUDGET_STOP', () => {
+    for (const stopReason of [UNKNOWN_TERMINATION_REASON, UNREPORTED_STOP_REASON]) {
+      const { fairness, out } = race([cell('a', 'app1', 2, { stopReason, spendUsd: 1 })])
+      assert.deepEqual(fairness.codes, ['PREMATURE_NON_BUDGET_STOP'], stopReason)
+      assert.match(out, /INCONCLUSIVE \(FAIRNESS_VIOLATION: PREMATURE_NON_BUDGET_STOP\)/)
+    }
   })
 
   it('keeps a signal-stopped cell out of premature-stop and non-AuthZ accounting', () => {

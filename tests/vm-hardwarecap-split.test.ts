@@ -213,20 +213,15 @@ test('hasUnexpandedJsTemplateArtifact rejects raw/encoded JS template expression
 })
 
 test('extractRuntimeSpaRoutesFromJs filters unexpanded JS template literals and derives stateActions structurally', () => {
-  const routes = extractRuntimeSpaRoutesFromJs(
-    `fetch('/api/v1/widgets/123/qux', { method: 'POST' })`,
-    {
-      routes: [{ path: '/widgets' }, { path: '/api/${e}' }, { path: '/api/$%7Be%7D' }],
-      apiPaths: ['/api/${e}', '/api/$%7Be%7D', '/api/%24%7Be%7D', '/api/v1/widgets'],
-      httpCalls: [
-        { url: '/api/${e}', method: 'GET' },
-        { url: '/api/$%7Be%7D', method: 'GET' },
-        { url: 'https://app.example.invalid/api/%24%7Be%7D', method: 'POST' },
-        { url: '/api/v1/widgets/:widgetId/qux', method: 'POST' },
-      ],
-    },
-    ORIGIN,
-  )
+  const bundle = [
+    `const routes = [{ path: '/widgets' }, { path: '/api/\${e}' }, { path: '/api/$%7Be%7D' }]`,
+    "fetch('/api/${e}')",
+    "fetch('/api/$%7Be%7D')",
+    "fetch('https://app.example.invalid/api/%24%7Be%7D', { method: 'POST' })",
+    "fetch('/api/v1/widgets/:widgetId/qux', { method: 'POST' })",
+    "fetch('/api/v1/widgets/123/qux', { method: 'POST' })",
+  ].join('\n')
+  const routes = extractRuntimeSpaRoutesFromJs(bundle, ORIGIN)
   assert.ok(routes.length >= 1)
   const serialized = JSON.stringify(routes)
   assert.equal(serialized.includes('${'), false, 'raw ${...} must not enter SPA routes')

@@ -122,10 +122,8 @@ export function phase0PrepareRun(run: Phase0RunCtx): void {
   run.techFingerprint = techFingerprint
   const dynamicPaths = new Set<string>()
   run.dynamicPaths = dynamicPaths
-  const dynamicParams = new Set<string>(),
-    apqReadOnlyHashes = new Set<string>()
+  const dynamicParams = new Set<string>()
   run.dynamicParams = dynamicParams
-  run.apqReadOnlyHashes = apqReadOnlyHashes // bundle-AST verified read-only APQ hashes (C14 WireTap)
   // Structured runtime catalogs for grey-box / black-box InvariantSynthesizer parity.
   const runtimeOpenApiMap = new Map<string, RuntimeOpenApiOperation>()
   run.runtimeOpenApiMap = runtimeOpenApiMap

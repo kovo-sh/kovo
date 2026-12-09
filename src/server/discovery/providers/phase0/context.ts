@@ -86,7 +86,6 @@ export interface Phase0RunCtx {
   techFingerprint: Set<string>
   dynamicPaths: Set<string>
   dynamicParams: Set<string>
-  apqReadOnlyHashes: Set<string>
   runtimeOpenApiMap: Map<string, RuntimeOpenApiOperation>
   runtimeSpaMap: Map<string, RuntimeSpaRoute>
   runtimeGraphqlMap: Map<

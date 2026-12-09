@@ -595,7 +595,7 @@ describe('non-2xx structural error tags', () => {
       /#3 peer \[probe\] GET \/api\/projects\/1 -> 401 .* err:\{error="unauthorized"\}$/,
     )
     const all = `${trace.join('\n')}\n${out.hint ?? ''}`
-    assert.doesNotMatch(all, /kovo_tc_/, 'no minted plaintext in the trace or hint')
+    assert.doesNotMatch(all, /kovo_tc_[A-Za-z0-9_-]/, 'no minted plaintext in the trace or hint')
     assert.ok(!all.includes('sess-owner-7f3k9q'), 'no persona credential in the trace or hint')
     assert.match(
       out.hint ?? '',

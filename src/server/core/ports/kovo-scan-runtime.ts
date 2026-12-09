@@ -388,13 +388,33 @@ export interface RuntimeBrowserVisitOptions {
   readonly scratch?: RuntimeBrowserScratch
 }
 
-/** A same-origin XHR/fetch exchange the rendered page issued (wire-tap), secret-scrubbed; never headers. */
+/**
+ * Scrubbed request-body template of one wire-tapped browser request: the value-free decoded argument `shape` and the
+ * exact-scrubbed + key-redacted body `preview` (bounded by the WireTap's frame capture budget; `truncated` when cut).
+ */
+export interface RuntimeBrowserRequestBody {
+  readonly mediaType: string
+  readonly shape: string | null
+  readonly preview: string
+  readonly truncated: boolean
+}
+
+/**
+ * A same-origin XHR/fetch exchange the rendered page issued (wire-tap), secret-scrubbed. When the visit captured wire
+ * frames (bound scratch) it also carries the request template: the codec-decoded `operationKey`
+ * (`METHOD path[#<protocol opId>]`) + `transport`, every request header NAME with only allowlisted protocol header
+ * values (all other values, and every credential-bearing one, are `[redacted]`), and the scrubbed `requestBody`.
+ */
 export interface RuntimeBrowserExchange {
   readonly method: string
   readonly url: string
   readonly status: number | null
   readonly mediaType?: string
   readonly bodyPreview?: string
+  readonly operationKey?: string
+  readonly transport?: string
+  readonly requestHeaders?: Readonly<Record<string, string>>
+  readonly requestBody?: RuntimeBrowserRequestBody
 }
 
 export interface RuntimeBrowserStepOutcome {
@@ -416,8 +436,11 @@ export interface RuntimeBrowserVisitResult {
   readonly steps: readonly RuntimeBrowserStepOutcome[]
   /** True ONLY when the host attestation binding received the visit's exact host-minted nonce. */
   readonly c8Attested: boolean
-  /** Lossless redacted wire frames of the visit (one JSONL record per frame), when a scratch dir was bound. */
-  readonly har?: { readonly path: string; readonly frames: number }
+  /**
+   * Lossless redacted wire frames of the visit (one JSONL record per frame), when a scratch dir was bound, plus the
+   * shared append-only wire index (`/kovo-scratch/shared/wire-index.jsonl`) every frame's request template joined.
+   */
+  readonly har?: { readonly path: string; readonly frames: number; readonly wireIndex: string }
 }
 
 export interface RuntimeRepoSearchOptions {

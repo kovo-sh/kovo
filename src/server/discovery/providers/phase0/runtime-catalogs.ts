@@ -63,15 +63,9 @@ export function deriveOpenApiAuthRequirement(
   return null
 }
 
-/** Extract structured `RuntimeSpaRoute[]` summaries from a harvested JS bundle + router table. */
+/** Extract structured `RuntimeSpaRoute[]` summaries from a JS bundle's request literals + router table. */
 export function extractRuntimeSpaRoutesFromJs(
   code: string,
-  harvested: {
-    routes?: Array<{ path?: string }>
-    adminPaths?: string[]
-    apiPaths?: string[]
-    httpCalls?: Array<{ url?: string; method?: string; bodyKeys?: string[] }>
-  },
   origin: string,
   pagePath?: string,
 ): RuntimeSpaRoute[] {
@@ -123,12 +117,6 @@ export function extractRuntimeSpaRoutesFromJs(
     })
   }
 
-  for (const call of harvested.httpCalls ?? []) {
-    if (call.url) pushCall(call.method || 'GET', call.url)
-  }
-  for (const p of harvested.apiPaths ?? []) {
-    if (/^\/(?:api|rest|graphql|trpc|v\d+|internal|admin)\b/i.test(p)) pushCall('GET', p)
-  }
   for (const spec of capSpaJsRequestSpecs(harvestJsRequestParams(code))) {
     pushCall(spec.method, spec.path)
   }
@@ -164,10 +152,6 @@ export function extractRuntimeSpaRoutesFromJs(
   }
 
   const candidateRoutes = new Set<string>()
-  for (const r of harvested.routes ?? []) {
-    if (r.path) candidateRoutes.add(r.path)
-  }
-  for (const p of harvested.adminPaths ?? []) candidateRoutes.add(p)
   for (const p of capSpaJsRouteTable(harvestJsRouteTable(code))) candidateRoutes.add(p)
   if (
     candidateRoutes.size === 0 &&
@@ -215,41 +199,6 @@ export function extractRuntimeSpaRoutesFromJs(
       ...(routeActions.length > 0 ? { stateActions: routeActions } : {}),
       ...(routeRoles.size > 0 ? { requiredRoles: [...routeRoles] } : {}),
     })
-  }
-  return out
-}
-
-/** Extract `RuntimeGraphqlField[]` summaries from JS-harvested GraphQL documents. */
-export function extractRuntimeGraphqlFieldsFromJs(
-  graphqlDocs: ReadonlyArray<{ kind?: string; name?: string; fields?: string[]; preview?: string }>,
-): RuntimeGraphqlField[] {
-  const { capGraphqlJsFieldArgs, capGraphqlJsFieldNames } = phase0Host()
-  const out: RuntimeGraphqlField[] = []
-  const seen = new Set<string>()
-  for (const doc of graphqlDocs) {
-    const rawKind = (doc.kind ?? '').toLowerCase()
-    if (rawKind !== 'query' && rawKind !== 'mutation' && rawKind !== 'subscription') continue
-    const kind = rawKind as RuntimeGraphqlField['kind']
-    const args: string[] = []
-    if (typeof doc.preview === 'string') {
-      for (const m of doc.preview.matchAll(/\$([A-Za-z_][A-Za-z0-9_]{0,48})/g)) {
-        if (m[1] && !args.includes(m[1])) args.push(m[1])
-      }
-    }
-    const fieldNames =
-      Array.isArray(doc.fields) && doc.fields.length > 0 ? doc.fields : doc.name ? [doc.name] : []
-    for (const rawName of capGraphqlJsFieldNames(fieldNames)) {
-      const name = String(rawName).trim()
-      if (!name || name.startsWith('__')) continue
-      const key = `${kind}:${name}`
-      if (seen.has(key)) continue
-      seen.add(key)
-      out.push({
-        name,
-        kind,
-        ...(args.length > 0 ? { args: capGraphqlJsFieldArgs(args) } : {}),
-      })
-    }
   }
   return out
 }

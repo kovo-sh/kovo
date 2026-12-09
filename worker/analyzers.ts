@@ -5,7 +5,6 @@
  * host (`src/server/**`) and worker (`bridge.ts`) importers keep a single stable entry point. Every new
  * sub-module must stay inside the `worker/.dockerignore` allowlist and both Dockerfile COPY steps.
  */
-import { jsHarvest } from './analyzers/js-harvest.ts'
 import { buildCallGraphFromFiles } from './analyzers/call-graph.ts'
 import type { CallGraphBuildOptions, CallGraphFileInput } from './analyzers/call-graph-model.ts'
 import {
@@ -18,8 +17,6 @@ import {
 } from './analyzers/inspectors.ts'
 
 export { exceedsJsAstNestingDepth } from './analyzers/ast-utils.ts'
-export { jsHarvest } from './analyzers/js-harvest.ts'
-export type { JsHarvestOptions } from './analyzers/js-harvest.ts'
 export { buildCallGraphFromFiles } from './analyzers/call-graph.ts'
 export type {
   CallGraphBuildOptions,
@@ -40,7 +37,6 @@ export {
 } from './analyzers/inspectors.ts'
 
 export type AnalyzerName =
-  | 'js-harvest'
   | 'jwt-inspect'
   | 'graphql-parse'
   | 'openapi-parse'
@@ -83,32 +79,6 @@ export interface AnalyzerSpec {
   readonly run: (ctx: AnalyzerContext) => Record<string, unknown>
 }
 
-function resolveJsHarvestSourceMap(ctx: AnalyzerContext): string | undefined {
-  const { args, content, readEvidence } = ctx
-  let sourceMapContent =
-    typeof args.sourceMapContent === 'string' ? args.sourceMapContent : undefined
-  if (!sourceMapContent && typeof args.sourceMapFile === 'string') {
-    try {
-      sourceMapContent = readEvidence(args.sourceMapFile)
-    } catch {
-      /* ignore */
-    }
-  }
-  if (!sourceMapContent) {
-    const inlineMatch = content.match(
-      /\/\/[#@]\s*sourceMappingURL=data:application\/json[^,]*;base64,([A-Za-z0-9+/=]+)/,
-    )
-    if (inlineMatch) {
-      try {
-        sourceMapContent = Buffer.from(inlineMatch[1], 'base64').toString('utf8')
-      } catch {
-        /* ignore */
-      }
-    }
-  }
-  return sourceMapContent
-}
-
 function jsonPayload<T>(ctx: AnalyzerContext): T {
   return ctx.file ? (JSON.parse(ctx.content) as T) : (ctx.args as T)
 }
@@ -121,21 +91,6 @@ function analyzerSpec(spec: AnalyzerSpec): AnalyzerSpec {
 
 /** Declarative registry of every offline analyzer; `runAnalyzer` is a thin lookup over it. */
 export const ANALYZERS: Readonly<Record<AnalyzerName, AnalyzerSpec>> = Object.freeze({
-  'js-harvest': analyzerSpec({
-    id: 'js-harvest',
-    description:
-      'Harvest endpoints, routes, sinks and config from JS/TS bundles (optional source map).',
-    input: 'text',
-    args: [...TEXT_ARGS, 'sourceName', 'sourceMapContent', 'sourceMapFile'],
-    run: ctx => {
-      const sourceMapContent = resolveJsHarvestSourceMap(ctx)
-      return jsHarvest(
-        ctx.content,
-        ctx.sourceName,
-        sourceMapContent ? { sourceMapContent } : undefined,
-      )
-    },
-  }),
   'jwt-inspect': analyzerSpec({
     id: 'jwt-inspect',
     description: 'Decode a JWT header/claims (no verification) and list structural warnings.',

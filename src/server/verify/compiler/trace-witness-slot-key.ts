@@ -80,3 +80,31 @@ export function fkRelationFields(
 export const fkBodySlotField = (
   leaf: Pick<SlotNode, 'mutable' | 'location' | 'path' | 'value'>,
 ): string | null => fkRelationFields(leaf)[0] ?? null
+
+/** Key segments of a slot path: location root, array indices and a leading transport envelope dropped. */
+function keySegments(slotPath: string): string[] {
+  const raw = postRootSegments(slotPath).filter(s => !ARRAY_INDEX_RE.test(s))
+  return raw.length > 0 && ENVELOPE_KEY_RE.test(raw[0]!) ? raw.slice(1) : raw
+}
+
+/**
+ * Kernel `secondaryFkField` of the replayed Mode 3 FK slot, derived from the two slots the witness itself bound (zero body
+ * scans, zero word lists): the FK slot's key path relative to the mutation canary slot's container object
+ * (`webhookInput.name` + `webhookInput.surveyIds.0` -> `surveyIds`; `title` + `config.tagId` -> `config.tagId`), always
+ * keeping the relation owner of a generic `id` / `uuid` leaf (`parent.connect.id`). `null` when the FK slot has no key
+ * segment (a positional Server Action argument). The kernel validates the field and fails closed on a bad one.
+ */
+export function secondaryFkFieldPath(
+  fkSlotPath: string,
+  canarySlotPath: string | null,
+): string | null {
+  const fk = keySegments(fkSlotPath)
+  const leaf = fk.at(-1)
+  if (!leaf) return null
+  const container = canarySlotPath ? keySegments(canarySlotPath).slice(0, -1) : []
+  const keep = GENERIC_ID_KEY_RE.test(leaf) ? 2 : 1
+  let common = 0
+  while (common < container.length && common < fk.length - keep && fk[common] === container[common])
+    common += 1
+  return fk.slice(common).join('.')
+}

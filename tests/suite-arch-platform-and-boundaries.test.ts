@@ -1871,7 +1871,7 @@ describe('W1-C runtime/llm, runtime/sandbox and retry-governor split', () => {
 
   /** Literal mirror of `AnalyzerName` (worker/protocol.ts) — keep in sync by hand, never import src. */
   const W1C_EXPECTED_ANALYZERS: readonly AnalyzerName[] = [
-    'js-harvest', 'jwt-inspect', 'graphql-parse', 'openapi-parse',
+    'jwt-inspect', 'graphql-parse', 'openapi-parse',
     'dns-takeover', 'secret-scan', 'tech-fingerprint', 'call-graph',
   ]
   /** Literal mirror of `sastEngineSchema` in src/server/**\/worker-backend.ts (same order). */

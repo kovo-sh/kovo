@@ -21,7 +21,7 @@ import {
 import {
   extractChildFkRefValues,
   type ScanTruncatedSink,
-} from '../inline/live-tenancy-secondary-fk-plan.ts'
+} from '../inline/secondary-fk-child-refs.ts'
 import type { VerifyTelemetryCounterEvent } from './trace-to-kernel.ts'
 import {
   collectBaselinePool,

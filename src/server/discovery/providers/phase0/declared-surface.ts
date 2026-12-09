@@ -17,11 +17,7 @@ import { buildRuntimeGraphqlCatalogFromSchema } from './runtime-catalogs.ts'
 import { listEndpointsPaged } from './surface-catalog.ts'
 import type { ExtractedHtmlSurface } from './surface-parsers.ts'
 import type { DeclaredSurfaceSummary } from './types.ts'
-import {
-  extractHtmlLinksAndScriptsInWorker,
-  jsHarvestInWorker,
-  parseJsonOrYamlInWorker,
-} from './untrusted-tasks.ts'
+import { extractHtmlLinksAndScriptsInWorker, parseJsonOrYamlInWorker } from './untrusted-tasks.ts'
 
 /**
  * Offline ingestion of the grey-box API reference (OpenAPI/Swagger) that the harness imported for
@@ -51,20 +47,6 @@ export async function safeExtractHtmlInWorker(
   } catch (err) {
     if (signal?.aborted || err instanceof UntrustedComputeAbortedError) throw err
     return { links: [], scripts: [], forms: [], inputs: [] }
-  }
-}
-
-export async function safeJsHarvestInWorker(
-  content: string,
-  sourceName: string,
-  options?: Record<string, unknown>,
-  signal?: AbortSignal,
-): Promise<Record<string, unknown>> {
-  try {
-    return await jsHarvestInWorker(content, sourceName, options, { signal })
-  } catch (err) {
-    if (signal?.aborted || err instanceof UntrustedComputeAbortedError) throw err
-    return {}
   }
 }
 

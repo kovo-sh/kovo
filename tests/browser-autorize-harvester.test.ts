@@ -1,8 +1,7 @@
 /**
  * Browser harvester loopback tests: `safe_interactive` WireTap policy (framework RPC POSTs admitted, DELETE and
- * session-destructive operations hard-aborted), structural frame / JS-chunk capture, the interactive clicker's real
- * `readOnly` flag + bounded benign form pass, run-scoped baseline persona jars, persona header hydration, seeded
- * SPA exploration, and the stratified multi-persona harvest.
+ * session-destructive operations hard-aborted), structural frame / JS-chunk capture, run-scoped baseline persona
+ * jars, persona header hydration, sanitized harvest seeds, and the stratified multi-persona harvest.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -22,7 +21,6 @@ import type {
   WireTapRoute,
   WireTapSite,
 } from '../src/server/boundary/browser/wire-tap.ts'
-import { traverseInteractive } from '../src/server/boundary/browser/scoped-browser-interactive.ts'
 import { BrowserLaunchUnavailableError } from '../src/server/boundary/browser/scoped-browser-launch-guards.ts'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { BrowserWirePlaceholderVault } from '../src/server/boundary/browser/scoped-browser-wire-vault.ts'
@@ -31,7 +29,6 @@ import type {
   BrowserVisitRequest,
   BrowserVisitResult,
   PlaywrightContext,
-  PlaywrightPage,
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import { RequestBroker, resolveJarKey } from '../src/server/boundary/transport/broker.ts'
 import type {
@@ -42,7 +39,6 @@ import type {
   RequestBroker as RequestBrokerType,
 } from '../src/server/boundary/transport/broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { SpaStateExplorer } from '../src/server/discovery/explorer/spa-state-explorer.ts'
 import {
   AUTORIZE_HARVEST_COUNTERS,
   runAutorizeHarvest,
@@ -361,249 +357,6 @@ describe('WireTap safe_interactive capture', () => {
 })
 
 // ---------------------------------------------------------------------------------------------
-// Minimal fake DOM for the in-page interactive scans (no browser binary in the unit gate).
-
-class FakeEl {
-  nodeType = 1
-  parentElement: FakeEl | null = null
-  children: FakeEl[] = []
-  attrs: Record<string, string>
-  ownText: string
-  value = ''
-  readOnly = false
-  disabled = false
-  clicks = 0
-  submits = 0
-  events: string[] = []
-  readonly tagName: string
-  constructor(tagName: string, attrs: Record<string, string> = {}, text = '', kids: FakeEl[] = []) {
-    this.tagName = tagName.toUpperCase()
-    this.attrs = attrs
-    this.ownText = text
-    for (const kid of kids) {
-      kid.parentElement = this
-      this.children.push(kid)
-    }
-  }
-  get textContent(): string {
-    return [this.ownText, ...this.children.map(c => c.textContent)].join(' ').trim()
-  }
-  getAttribute(name: string): string | null {
-    return this.attrs[name] ?? null
-  }
-  setAttribute(name: string, value: string): void {
-    this.attrs[name] = value
-  }
-  hasAttribute(name: string): boolean {
-    return name in this.attrs
-  }
-  getBoundingClientRect() {
-    return { width: 10, height: 10 }
-  }
-  dispatchEvent(ev: Event): boolean {
-    this.events.push(ev.type)
-    return true
-  }
-  click(): void {
-    this.clicks += 1
-  }
-  requestSubmit(): void {
-    this.submits += 1
-  }
-  closest(sel: string): FakeEl | null {
-    for (let node: FakeEl | null = this; node; node = node.parentElement)
-      if (matchesCompound(node, sel)) return node
-    return null
-  }
-  descendants(): FakeEl[] {
-    return this.children.flatMap(c => [c, ...c.descendants()])
-  }
-  querySelectorAll(sel: string): FakeEl[] {
-    return querySelectorAllFrom(this, sel)
-  }
-  querySelector(sel: string): FakeEl | null {
-    return this.querySelectorAll(sel)[0] ?? null
-  }
-  get options() {
-    return this.children
-      .filter(c => c.tagName === 'OPTION')
-      .map(c => ({ value: c.attrs.value ?? '', disabled: false }))
-  }
-}
-class FakeInput extends FakeEl {}
-class FakeTextArea extends FakeEl {}
-class FakeSelect extends FakeEl {}
-class FakeForm extends FakeEl {}
-
-function matchesCompound(el: FakeEl, compound: string): boolean {
-  const m = /^([a-z]*)(?:#([\w-]+))?((?:\[[^\]]+\])*)$/i.exec(compound.trim())
-  if (!m) throw new Error(`unsupported selector ${compound}`)
-  if (m[1] && el.tagName.toLowerCase() !== m[1].toLowerCase()) return false
-  if (m[2] && el.attrs.id !== m[2]) return false
-  for (const attr of (m[3] ?? '').match(/\[[^\]]+\]/g) ?? []) {
-    const a = /^\[([\w-]+)(?:(\*?=)"([^"]*)"(?:\s+i)?)?\]$/.exec(attr)
-    if (!a) throw new Error(`unsupported attribute selector ${attr}`)
-    const actual = el.attrs[a[1]!]
-    if (actual === undefined) return false
-    if (a[2] === '=' && actual !== a[3]) return false
-    if (a[2] === '*=' && !actual.toLowerCase().includes(a[3]!.toLowerCase())) return false
-  }
-  return true
-}
-
-function querySelectorAllFrom(root: FakeEl, selector: string): FakeEl[] {
-  return selector.split(',').flatMap(group => {
-    const parts = group
-      .trim()
-      .split(/\s*>\s*|\s+/)
-      .filter(Boolean)
-    return root.descendants().filter(el => {
-      if (!matchesCompound(el, parts[parts.length - 1]!)) return false
-      let node = el.parentElement
-      for (let i = parts.length - 2; i >= 0; i -= 1) {
-        while (node && !matchesCompound(node, parts[i]!)) node = node.parentElement
-        if (!node) return false
-        node = node.parentElement
-      }
-      return true
-    })
-  })
-}
-
-function installFakeDom(body: FakeEl): () => void {
-  const g = globalThis as Record<string, unknown>
-  const saved = [
-    'document',
-    'HTMLElement',
-    'HTMLInputElement',
-    'HTMLTextAreaElement',
-    'HTMLSelectElement',
-    'location',
-  ].map(k => [k, g[k]] as const)
-  g.document = {
-    querySelectorAll: (s: string) => querySelectorAllFrom(body, s),
-    querySelector: (s: string) => querySelectorAllFrom(body, s)[0] ?? null,
-  }
-  g.HTMLElement = FakeEl
-  g.HTMLInputElement = FakeInput
-  g.HTMLTextAreaElement = FakeTextArea
-  g.HTMLSelectElement = FakeSelect
-  g.location = { pathname: '/app' }
-  return () => {
-    for (const [k, v] of saved) {
-      if (v === undefined) delete g[k]
-      else g[k] = v
-    }
-  }
-}
-
-function fakePage(body: FakeEl): PlaywrightPage & { clicked: string[] } {
-  const clicked: string[] = []
-  return {
-    clicked,
-    on: () => undefined,
-    goto: async () => null,
-    waitForTimeout: async () => undefined,
-    waitForLoadState: async () => undefined,
-    click: async (selector: string) => {
-      const el = querySelectorAllFrom(body, selector)[0]
-      if (!el) throw new Error('missing')
-      el.click()
-      clicked.push(el.attrs.id ?? selector)
-    },
-    url: () => `${APP}/app`,
-    title: async () => '',
-    evaluate: async (fn: (arg: never) => unknown, arg?: unknown) => fn(arg as never),
-    close: async () => undefined,
-  } as unknown as PlaywrightPage & { clicked: string[] }
-}
-
-function harvestDom() {
-  const title = new FakeInput('input', { name: 'title', type: 'text' })
-  const email = new FakeInput('input', { name: 'email', type: 'email' })
-  const createForm = new FakeForm('form', { method: 'post' }, '', [
-    title,
-    email,
-    new FakeEl('button', { type: 'submit' }, 'Create project'),
-  ])
-  const pwForm = new FakeForm('form', {}, '', [
-    new FakeInput('input', { name: 'pw', type: 'password' }),
-    new FakeEl('button', { type: 'submit' }, 'Save'),
-  ])
-  const cancelForm = new FakeForm('form', {}, '', [
-    new FakeInput('input', { name: 'reason', type: 'text' }),
-    new FakeEl('button', { type: 'submit' }, 'Cancel subscription'),
-  ])
-  const body = new FakeEl('body', {}, '', [
-    new FakeEl('nav', {}, '', [
-      new FakeEl('button', { id: 'nav-projects' }, 'Projects'),
-      new FakeEl('button', { id: 'nav-pw' }, 'Change password'),
-    ]),
-    new FakeEl('div', { role: 'menuitem', id: 'menu-settings' }, 'Settings'),
-    createForm,
-    pwForm,
-    cancelForm,
-  ])
-  return { body, createForm, pwForm, cancelForm, title, email }
-}
-
-describe('interactive clicker honors readOnly and the session-destructive guard', () => {
-  test('readOnly: true never reaches nav/menu pass-1 affordances or forms', async () => {
-    const dom = harvestDom()
-    const restore = installFakeDom(dom.body)
-    try {
-      const page = fakePage(dom.body)
-      const summary = await traverseInteractive(page, {
-        maxClicks: 6,
-        readOnlyMode: true,
-        timeoutMs: 2_000,
-        secrets: [],
-        harvestMode: 'safe_interactive',
-        maxFormSubmits: 3,
-      })
-      assert.deepEqual(page.clicked, [])
-      assert.equal(summary.formsSubmitted, undefined)
-      assert.equal(dom.createForm.submits, 0)
-    } finally {
-      restore()
-    }
-  })
-
-  test('readOnly: false clicks nav + menu items, skips destructive controls, and submits only the benign form once', async () => {
-    const dom = harvestDom()
-    const restore = installFakeDom(dom.body)
-    try {
-      const page = fakePage(dom.body)
-      const fingerprints = new Set<string>()
-      const opts = {
-        maxClicks: 6,
-        readOnlyMode: false,
-        timeoutMs: 2_000,
-        secrets: [],
-        harvestMode: 'safe_interactive' as const,
-        maxFormSubmits: 3,
-        submittedFormFingerprints: fingerprints,
-      }
-      const summary = await traverseInteractive(page, opts)
-      assert.ok(page.clicked.includes('nav-projects'))
-      assert.ok(page.clicked.includes('menu-settings'))
-      assert.equal(page.clicked.includes('nav-pw'), false, 'session-destructive control skipped')
-      assert.equal(summary.formsSubmitted, 1)
-      assert.equal(dom.createForm.submits, 1)
-      assert.equal(dom.pwForm.submits, 0)
-      assert.equal(dom.cancelForm.submits, 0)
-      assert.match(dom.title.value, /^kovo_hrv_[0-9a-f]+$/)
-      assert.match(dom.email.value, /^kovo\.hrv\.[0-9a-f]+@example\.com$/)
-      const again = await traverseInteractive(page, opts)
-      assert.equal(again.formsSubmitted, undefined, 'one submit per form fingerprint')
-      assert.equal(dom.createForm.submits, 1)
-    } finally {
-      restore()
-    }
-  })
-})
-
-// ---------------------------------------------------------------------------------------------
 
 const JAR_ORIGIN = 'https://app.jar.example'
 const publicAddr: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -817,26 +570,48 @@ describe('persona header hydration', () => {
 
 // ---------------------------------------------------------------------------------------------
 
-describe('SpaStateExplorer seeds and the stratified harvest', () => {
-  test('beginPersona seeds initial paths beyond the root (sanitized, de-duplicated)', () => {
-    const explorer = new SpaStateExplorer({
-      origin: APP,
-      maxDepth: 2,
-      clean: raw => sameOriginHarvestPath(raw, APP),
-    })
-    explorer.beginPersona('owner', [
-      '/dashboard',
-      '/dashboard',
-      'https://evil.example/x',
-      '/static/app.js',
-      '/settings/team',
-    ])
-    const order: string[] = []
-    for (let item = explorer.next(); item; item = explorer.next()) order.push(item.pathAndQuery)
-    assert.deepEqual(order, ['/', '/dashboard', '/settings/team'])
+describe('harvest seeds and the stratified harvest', () => {
+  test('fallback seed paths are sanitized and de-duplicated behind the root', async () => {
+    const visited: string[] = []
+    await runAutorizeHarvest(
+      {
+        origin: APP,
+        runId: 'run-seeds',
+        grant: {
+          origin: APP,
+          tier: 1,
+          maxRpsPerOrigin: 10,
+          canRead: (o: string) => o === APP,
+          audit: () => {},
+        } as Grant,
+        signal: AbortSignal.timeout(5_000),
+        seedPaths: [
+          '/dashboard',
+          '/dashboard',
+          'https://evil.example/x',
+          '/static/app.js',
+          '/settings/team',
+        ],
+        personas: [{ persona: 'owner', stratum: 'primary' }],
+      },
+      {
+        visitPages: async reqs =>
+          reqs.map(req => {
+            visited.push(req.pathAndQuery)
+            return {
+              links: [],
+              forms: [],
+              exchanges: [],
+              status: 200,
+            } as unknown as BrowserVisitResult
+          }),
+      },
+    )
+    assert.deepEqual(visited, ['/', '/dashboard', '/settings/team'])
+    assert.equal(sameOriginHarvestPath('https://evil.example/x', APP), null)
   })
 
-  test('runAutorizeHarvest crawls the primary persona interactively and bootstraps the peer read-only', async () => {
+  test('runAutorizeHarvest crawls the primary persona and bootstraps the peer read-only', async () => {
     const requests: BrowserVisitRequest[] = []
     const counters: Record<string, number> = {}
     const framesByPersona: Record<string, number> = {}
@@ -889,14 +664,6 @@ describe('SpaStateExplorer seeds and the stratified harvest', () => {
           sessionStorageKeys: [],
           canaryCheck: { token: null, triggered: false, detail: null },
           domSinkTraces: [],
-          interactiveTraversal: {
-            candidates: 1,
-            clicked: 1,
-            skipped: 0,
-            visitedUrls: [],
-            readOnlyMode: req.readOnlyMode !== false,
-            ...(req.harvestMode === 'safe_interactive' ? { formsSubmitted: 1 } : {}),
-          },
           exchangeIds: [],
           exchanges: [],
           durationMs: 1,
@@ -945,13 +712,11 @@ describe('SpaStateExplorer seeds and the stratified harvest', () => {
       'peer pairs the owner-reached states',
     )
     for (const req of requests.filter(r => r.persona === 'peer')) {
-      assert.equal(req.interactiveTraversal, false)
       assert.equal(req.readOnlyMode, true)
     }
     assert.equal(result.counters[AUTORIZE_HARVEST_COUNTERS.personasCrawled], 2)
     assert.equal(result.counters[AUTORIZE_HARVEST_COUNTERS.ownerStatesVisited], 3)
     assert.equal(result.counters[AUTORIZE_HARVEST_COUNTERS.wireFramesCaptured], 6)
-    assert.equal(result.counters[AUTORIZE_HARVEST_COUNTERS.formsSubmitted], 3)
     assert.equal(counters[AUTORIZE_HARVEST_COUNTERS.wireFramesCaptured], 6)
     assert.deepEqual(framesByPersona, { owner: 3, peer: 3 })
   })

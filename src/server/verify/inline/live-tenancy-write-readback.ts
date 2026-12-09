@@ -71,8 +71,8 @@ export function isSemanticReadProbe(p: SemanticReadProbeInput): boolean {
 }
 
 /**
- * Kernel mode when no secondary-FK plan resolved: a requested `secondary_fk_write` without a plan (no FK pair or no
- * attacker mutation canary on the probe) settles on the probe-derived mode, never on an FK mode with no FK field.
+ * Kernel mode when no explicit secondary-FK binding resolved (that case fails closed before any kernel call): the
+ * requested mode, else the probe-derived one; never an FK mode with no FK field.
  */
 export function fallbackTenancyMode(
   requested: TenancyCanaryMode | undefined,
@@ -178,7 +178,7 @@ function deleteReadbackPair(p: {
 }
 
 /**
- * Victim before / after readback pair. A resolved secondary-FK plan keeps its own pair; read mode has none; delete pairs
+ * Victim before / after readback pair. A resolved secondary-FK binding keeps its own pair; read mode has none; delete pairs
  * on the read operation, decoupled from a create anchor (`deleteReadbackPair`). Write mode keeps a read anchor that
  * has a same-path readback; otherwise it binds
  * the victim persona's latest pre-probe 2xx read that has a same-path read after the probe (one echoing the victim

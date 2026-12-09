@@ -1,12 +1,11 @@
 /**
  * Typed sandboxed discovery tasks (H-33..H-39, R4-H-16).
  *
- * Untrusted target bytes (HTML pages, OpenAPI/route-map documents, JS bundles) and repository
+ * Untrusted target bytes (HTML pages, OpenAPI/route-map documents) and repository
  * sources (ProgramGraph, invariant synthesis, compose/ingress origin mapping, static framework
  * routes) are parsed off the host event loop inside the runtime `UntrustedComputePool`, reached
  * through the core `ComputePoolPort`. Discovery task kinds are served by the discovery-layer
- * worker entry (`untrusted-task-worker-entry.ts`); `js_harvest` stays on the runtime process lane
- * so native parser crashes are isolated in a disposable child process (`R2-H-23`).
+ * worker entry (`untrusted-task-worker-entry.ts`).
  */
 import {
   runComputeTask,
@@ -43,7 +42,6 @@ const POST_GRAPH_ROUTE: ComputeTaskRoute = Object.freeze({
   workerEntry: DISCOVERY_TASK_WORKER_ENTRY,
   payloadBudget: 'graph',
 })
-const JS_HARVEST_ROUTE: ComputeTaskRoute = Object.freeze({ lane: 'process' })
 
 /** Parse untrusted JSON or YAML-like text (OpenAPI / route-map) inside the bounded worker pool. */
 export function parseJsonOrYamlInWorker(
@@ -56,21 +54,6 @@ export function parseJsonOrYamlInWorker(
     { text: rawBody, ...(maxBytes !== undefined ? { maxBytes } : {}) },
     taskOpts,
     SURFACE_PARSE_ROUTE,
-  )
-}
-
-/** Run `jsHarvest` on untrusted JS bundle / source-map content inside the bounded worker pool. */
-export function jsHarvestInWorker(
-  content: string,
-  sourceName = '',
-  options?: Record<string, unknown>,
-  taskOpts: UntrustedTaskOptions = {},
-): Promise<Record<string, unknown>> {
-  return runComputeTask<Record<string, unknown>>(
-    'js_harvest',
-    { content, sourceName, ...(options ? { options } : {}) },
-    taskOpts,
-    JS_HARVEST_ROUTE,
   )
 }
 
