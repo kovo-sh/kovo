@@ -42,7 +42,6 @@
     "src/server/app-runtime.ts::disposeAllAppRuntimes",
     "src/server/boundary/auth/browser-session-auth.ts::getBrowserCaptureManager",
     "src/server/boundary/auth/browser-session-auth.ts::redeemCapturedBrowserSession",
-    "src/server/boundary/browser/scoped-browser-grant.ts::bindScopedBrowserGrant",
     "src/server/boundary/browser/scoped-browser.ts::visitPage",
     "src/server/boundary/egress/sanitizer.ts::describeJsonTopKeys",
     "src/server/boundary/egress/sanitizer.ts::extractSafeSealRegexMatch",
@@ -220,12 +219,6 @@
     "src/server/verify/script/verify-support.ts::structuralSimilarity"
   ],
   "ticketedAdditions": [
-    {
-      "key": "src/server/boundary/browser/scoped-browser-grant.ts::bindScopedBrowserGrant",
-      "owner": "c41-w0d-real-scoped-browser-bridge",
-      "ticket": "C41-W1A-W1B-PROVE-BROWSER-WIRING",
-      "expires": "2026-12-22"
-    },
     {
       "key": "src/server/boundary/external/external-canary-broker.ts::correlateExternalCanaryReceipts",
       "owner": "p2-external-http",

@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
+import type { RuntimeSandboxPort } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { WorkerScratch } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/builtin-command-parser.ts'
 import {
   CODING_SWARM_TOOLS,
@@ -69,31 +74,51 @@ const bashCall = (command: string, h: CodingSwarmToolHandlers) =>
     h,
   )
 
-test('dispatches the builtin first and passes its exact output to the sandbox filter', async () => {
-  const input = "single ' quote, $(printf expanded), \\c, and NUL:\0\nlast line"
-  const output = await bashCall("kovo-run <<'EOF'\nscript\nEOF | rg -F 'literal; | >'", {
-    async kovoRun(argv, stdin) {
-      assert.deepEqual(argv, [])
-      assert.equal(stdin, 'script\n')
-      return { exitCode: 0, text: input }
-    },
-    kovoBoard: () => assert.fail('unexpected board call'),
-    async shell(command, argv, stdin) {
-      assert.deepEqual(argv, ['rg'])
-      assert.equal(stdin, undefined)
-      const shim = 'rg() { [[ "$*" == "--no-config -F -- literal; | >" ]] || return 42; cat; }'
-      const child = spawnSync('bash', ['-c', `${shim}\n${command}`], {
-        encoding: 'utf8',
-        timeout: 1_000,
-      })
-      assert.ifError(child.error)
-      assert.equal(child.stderr, '')
-      return { exitCode: child.status!, text: child.stdout }
-    },
-    counter: () => {},
-  })
-  assert.deepEqual(output, { exitCode: 0, text: input })
+/** A real `bash` standing in for the sandbox, with an `rg` shim that checks its exact argv and echoes stdin. */
+const bashSandbox = (seen: string[]): RuntimeSandboxPort => ({
+  async execBash({ command }) {
+    seen.push(command)
+    const shim = 'rg() { [[ "$*" == "--no-config -F -- literal; | >" ]] || return 42; cat; }'
+    const child = spawnSync('bash', ['-c', `${shim}\n${command}`], {
+      encoding: 'utf8',
+      timeout: 1_000,
+    })
+    assert.ifError(child.error)
+    assert.equal(child.stderr, '')
+    return { exitCode: child.status!, stdout: child.stdout, stderr: '' }
+  },
 })
+
+for (const mounted of [false, true]) {
+  test(`dispatches the builtin first and pipes its exact output to the sandbox filter (mounted=${mounted})`, async t => {
+    const dir = mkdtempSync(join(tmpdir(), 'builtin-pipe-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const seen: string[] = []
+    const sandbox = bashSandbox(seen)
+    // A mounted workspace whose mount point is the host dir itself, so the host bash reads the same file.
+    const workspace = { scratchDir: dir, mountedAt: dir, sandbox, release: async () => {} }
+    const scratch = new WorkerScratch(dir, mounted ? workspace : undefined)
+    const input = "single ' quote, $(printf expanded), \\c, and NUL:\0\nlast line"
+    const output = await bashCall("kovo-run <<'EOF'\nscript\nEOF | rg -F 'literal; | >'", {
+      async kovoRun(argv, stdin) {
+        assert.deepEqual(argv, [])
+        assert.equal(stdin, 'script\n')
+        return { exitCode: 0, text: input }
+      },
+      kovoBoard: () => assert.fail('unexpected board call'),
+      shell: async () => assert.fail('a builtin pipe never reaches the shell handler'),
+      pipeBuiltin: async (out, filterArgv) =>
+        (await scratch.pipeBuiltin(out, filterArgv, sandbox, mounted))!,
+      counter: () => {},
+    })
+    assert.deepEqual(output, { exitCode: 0, text: input })
+    assert.equal(readFileSync(join(dir, 'last-run.out'), 'utf8'), input)
+    assert.equal(seen.length, 1)
+    if (mounted)
+      assert.ok(seen[0]!.startsWith('cat ') && seen[0]!.includes(`${join(dir, 'last-run.out')}`))
+    else assert.ok(seen[0]!.startsWith('printf %b '))
+  })
+}
 
 test('preserves builtin errors without invoking the filter', async () => {
   const failure = { exitCode: 2, text: 'builtin usage error' }
@@ -102,6 +127,7 @@ test('preserves builtin errors without invoking the filter', async () => {
       kovoRun: async () => assert.fail('unexpected run call'),
       kovoBoard: () => failure,
       shell: async () => assert.fail('unexpected filter call'),
+      pipeBuiltin: async () => assert.fail('unexpected filter call'),
       counter: () => {},
     }),
     failure,

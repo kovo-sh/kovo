@@ -1,0 +1,184 @@
+/**
+ * The coding swarm's sandbox ports over the run's REPL pool (`seam.swarmRuntime.sandboxReplPool`):
+ *
+ *   - `sandbox`       -> `execBash` on a SHARED warm lease per call, forwarded to the worker session's `shell_exec`
+ *                        (`docker-proxy EXEC=0` safe);
+ *   - `openWorkspace` -> ONE dedicated (sticky) worker container per swarm worker: a private host scratch dir
+ *                        (`prepareStickyScratchDir`: `0o700` / `0o770` + shared worker gid, live staged-scratch
+ *                        registry) DooD-mounted read/write at `/kovo-scratch`, plus the runtime's host-projected
+ *                        `/surface/` read-only at `/kovo-surface` when one is bound. The container opens lazily on the
+ *                        worker's first command; `release()` disposes it and removes the scratch in `finally`.
+ *
+ * Every workspace still open when the bridge closes is released by `dispose()` (deterministic, idempotent).
+ */
+import { runtimeConfigEnv } from '../../core/config/index.ts'
+import type {
+  RuntimeSandboxExecRequest,
+  RuntimeSandboxExecResult,
+  RuntimeSandboxPort,
+} from '../../core/ports/kovo-scan-runtime.ts'
+import type { WorkerSession } from '../../runtime/sandbox/worker-backend.ts'
+import {
+  prepareStickyScratchDir,
+  WORKER_SCRATCH_MOUNT_TARGET,
+} from '../../runtime/sandbox/worker-backend-mounts.ts'
+import type {
+  SandboxReplLease,
+  SandboxReplMounts,
+  SandboxReplPool,
+  SandboxReplSessionPort,
+} from '../sandbox-repl.ts'
+import type { SwarmWorkspace } from './run-artifacts.ts'
+
+type ShellCapableSession = SandboxReplSessionPort & Required<Pick<WorkerSession, 'shellExec'>>
+
+function hasShellExec(session: SandboxReplSessionPort): session is ShellCapableSession {
+  return typeof (session as { shellExec?: unknown }).shellExec === 'function'
+}
+
+export interface SeamSandboxDeps {
+  readonly pool: SandboxReplPool
+  /** The run's abort signal: aborting it closes every port below. */
+  readonly runSignal?: AbortSignal
+  readonly bump: (name: string, delta?: number) => void
+  /** The runtime's host-projected `/surface/` directory (mounted read-only into each workspace when non-null). */
+  readonly surfaceDir: () => string | null | undefined
+}
+
+export interface SeamSandbox {
+  readonly port: RuntimeSandboxPort
+  openWorkspace(workerId: string, signal: AbortSignal): Promise<SwarmWorkspace>
+  dispose(): Promise<void>
+}
+
+/** One `shell_exec` on a leased session; a session that threw is reported broken so the pool never reuses it. */
+async function execOnLease(
+  lease: SandboxReplLease,
+  req: RuntimeSandboxExecRequest,
+  signal: AbortSignal,
+  bump: SeamSandboxDeps['bump'],
+): Promise<{
+  readonly res?: RuntimeSandboxExecResult
+  readonly broken: boolean
+  readonly err?: unknown
+}> {
+  if (!hasShellExec(lease.session)) {
+    const err = new Error(
+      'coding-swarm seam sandbox: REPL session does not expose shell_exec (worker backend required).',
+    )
+    return { broken: false, err }
+  }
+  try {
+    const res = await lease.session.shellExec(
+      {
+        command: req.command,
+        ...(req.cwd !== undefined ? { cwd: req.cwd } : {}),
+        ...(req.env !== undefined ? { env: { ...req.env } } : {}),
+        ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
+      },
+      signal,
+    )
+    if (res.truncated) bump('sandbox.shell_exec.spilled')
+    if (res.spillTruncated) bump('sandbox.shell_exec.spill_truncated')
+    return { res, broken: false }
+  } catch (err) {
+    return { broken: true, err }
+  }
+}
+
+export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
+  const { pool, runSignal, bump } = deps
+  const controller = new AbortController()
+  const onRunAbort = (): void => controller.abort(new Error('Run aborted.'))
+  runSignal?.addEventListener('abort', onRunAbort, { once: true })
+  const open = new Set<SwarmWorkspace>()
+  const assertOpen = (): void => {
+    if (controller.signal.aborted) throw new Error('coding-swarm seam sandbox is closed.')
+  }
+
+  const port: RuntimeSandboxPort = {
+    async execBash(req) {
+      assertOpen()
+      bump('sandbox.shell_exec.calls')
+      const lease = await pool.acquire(controller.signal)
+      const out = await execOnLease(lease, req, controller.signal, bump)
+      await lease.release(out.broken)
+      if (out.res) return out.res
+      throw out.err
+    },
+  }
+
+  const openWorkspace = async (workerId: string, signal: AbortSignal): Promise<SwarmWorkspace> => {
+    assertOpen()
+    const scratch = prepareStickyScratchDir(runtimeConfigEnv())
+    const surfaceDir = deps.surfaceDir() ?? undefined
+    const mounts: SandboxReplMounts = {
+      scratchDir: scratch.scratchDir,
+      ...(surfaceDir ? { surfaceDir } : {}),
+    }
+    const laneSignal = AbortSignal.any([signal, controller.signal])
+    let lease: Promise<SandboxReplLease> | null = null
+    let released: Promise<void> | null = null
+    const dropLease = async (broken: boolean): Promise<void> => {
+      const held = lease
+      lease = null
+      if (held)
+        await held.then(l => l.release(broken)).catch(() => bump('workspace.lease_open_failed'))
+    }
+    const workspace: SwarmWorkspace = {
+      scratchDir: scratch.scratchDir,
+      mountedAt: WORKER_SCRATCH_MOUNT_TARGET,
+      sandbox: {
+        async execBash(req) {
+          if (released) throw new Error(`coding-swarm workspace ${workerId} is released.`)
+          assertOpen()
+          bump('sandbox.shell_exec.calls')
+          bump('workspace.shell_exec.calls')
+          if (!lease) {
+            bump('workspace.container_opened')
+            lease = pool.acquire(laneSignal, mounts)
+          }
+          let held: SandboxReplLease
+          try {
+            held = await lease
+          } catch (err) {
+            // A failed container start is surfaced to the caller and retried on the next command (never cached).
+            lease = null
+            bump('workspace.lease_open_failed')
+            throw err
+          }
+          const out = await execOnLease(held, req, laneSignal, bump)
+          // A broken sticky container is replaced on the next command; the scratch (and its files) survive.
+          if (out.broken || out.err) await dropLease(true)
+          if (out.res) return out.res
+          throw out.err
+        },
+      },
+      release() {
+        released ??= dropLease(false).finally(() => {
+          open.delete(workspace)
+          try {
+            scratch.cleanup()
+          } catch {
+            // Container-created subtrees the host cannot unlink: unregistered, so the orphan sweeper reclaims them.
+            bump('workspace.scratch_cleanup_failed')
+          }
+        })
+        return released
+      },
+    }
+    open.add(workspace)
+    bump('workspace.opened')
+    return workspace
+  }
+
+  return {
+    port,
+    openWorkspace,
+    async dispose() {
+      runSignal?.removeEventListener('abort', onRunAbort)
+      controller.abort(new Error('coding-swarm seam sandbox closed.'))
+      await Promise.allSettled([...open].map(w => w.release()))
+    },
+  }
+}

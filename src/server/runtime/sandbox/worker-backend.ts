@@ -2,12 +2,14 @@
  * Linux Docker worker facade (Council 15 split; mechanism in `worker-backend-{types,docker,helpers,exec,session,mounts,owner}.ts`). Sole
  * host-policy root: owns `process.env` reads, the exit live-resource ledger, container-create args, the stale reaper; re-exports the API.
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { chmodSync, chownSync, existsSync, lstatSync, mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { z } from 'zod'
+import { runtimeConfigEnv } from '../../core/config/index.ts'
 import { isSensitiveRepoEntry } from '../../safety-primitives.ts'
 import { resolveAppAsset } from '../app-paths.ts'
 import { PTC_CONTAINER_DIR, ptcExecRequestSchema, ptcExecResultSchema, type PtcExecRequest, type PtcExecResult } from '../tools/ptc-rpc.ts'
@@ -18,7 +20,10 @@ import { VERIFY_RPC_CONTEXT_NAME, VERIFY_RPC_SOCKET_NAME, VERIFY_RPC_TOKEN_NAME 
 import { prepareVerifyScript } from '../../core/ports/runtime-execution-ports.ts'
 import * as sandboxDocker from './worker-backend-docker.ts'
 import { clamp, formatWorkerFailure, isContainerUid10001 } from './worker-backend-docker.ts'
-import { resolveExistingReposDir, resolveReposMountArgs, resolveRpcMountArgs } from './worker-backend-mounts.ts'
+import {
+  hasWorkerScratchMount, prepareReposMount as stageReposMount, resolveReposMountArgs,
+  resolveRpcMountArgs, resolveScratchMountArgs, type WorkerScratchMountOptions,
+} from './worker-backend-mounts.ts'
 import {
   currentPidNamespace, inspectWorkerImageIdentity, isOwnerPidAlive, isOwnerProvablyDead, parseOwnerPid, readProcStartTicks,
 } from './worker-backend-owner.ts'
@@ -35,7 +40,8 @@ import {
   type DoodScratchConfig, type OfflineScriptRequest, type OfflineScriptResult, type PreparedReadableMount, type PreparedReposMount,
   type InstalledLiveExitHooks, type LiveExitHookOptions, type SastEngine, type SastFinding, type SastScanRequest, type SastScanResult,
   type SastSeverity, type SharedWarmPoolInput, type ShellExecRequest, type ShellExecResult, type StageReposLimits, type VerifyScriptRequest,
-  type VerifyScriptResult, type WorkerContainerStats, type WorkerHost, type WorkerJob, type WorkerResult, type WorkerSessionOptions,
+  type VerifyScriptResult, type WorkerContainerStats, type WorkerHost, type WorkerJob, type WorkerResult,
+  type WorkerSessionOptions as BaseWorkerSessionOptions,
 } from './worker-backend-types.ts'
 
 export {
@@ -50,8 +56,9 @@ export type {
   AstVerifyRequest, AstVerifyResult, CallGraphRequest, CallGraphResult, DockerRunner, DoodScratchConfig, OfflineScriptRequest,
   OfflineScriptResult, PreparedReadableMount, PreparedReposMount, SastEngine, SastFinding, SastScanRequest, SastScanResult, SastSeverity,
   ShellExecRequest, ShellExecResult, StageReposLimits, VerifyScriptRequest, VerifyScriptResult, WorkerContainerStats, WorkerJob,
-  WorkerResult, WorkerSessionOptions, InstalledLiveExitHooks, LiveExitHookOptions, LiveExitHookTarget,
+  WorkerResult, InstalledLiveExitHooks, LiveExitHookOptions, LiveExitHookTarget,
 } from './worker-backend-types.ts'
+export type WorkerSessionOptions = BaseWorkerSessionOptions & WorkerScratchMountOptions
 export { DOCKER_VERIFY_MAX_CEILING, DOCKER_VERIFY_RAM_GB_PER_SLOT, DockerVerifySemaphore, formatWorkerFailure } from './worker-backend-docker.ts'
 export { DEFAULT_MAX_STAGE_BYTES, DEFAULT_MAX_STAGE_DEPTH, DEFAULT_MAX_STAGE_FILES, RepoStagingQuotaExceededError } from './worker-backend-helpers.ts'
 export { MAX_WARM_POOL_CAPACITY }
@@ -63,6 +70,8 @@ type _WorkerProtocolParity = WorkerProtocol.AssertProtocolParity<[WorkerProtocol
 
 const processSessionId = randomUUID()
 const liveContainers = new Set<string>()
+// The per-run verify pool multiplexes RPC only. Custom filesystem mounts need a dedicated container.
+const dedicatedSession = new AsyncLocalStorage<true>()
 // Shared with the storage orphan sweeper so live staged snapshots are never GC'd mid-run.
 const liveStagedRepoDirs = liveStagedScratchDirRegistry()
 /** Process-scoped label value carried by every worker container (test/diagnostic seam). */
@@ -158,7 +167,7 @@ const workerHost: WorkerHost = {
   sharedWarmPool: input => sharedWarmPool(input),
   dockerEnv: () => dockerEnv(),
   dockerVerifyHardwareCap: () => computeDockerVerifyHardwareCap(),
-  warmWorkersEnabled: () => warmWorkersEnabled(),
+  warmWorkersEnabled: () => !dedicatedSession.getStore() && warmWorkersEnabled(),
   warmPoolCapacity: () => warmPoolCapacity(),
   ensureWorkerImageAvailable: (image, dockerRunner, signal) => ensureWorkerImageAvailable(image, dockerRunner, signal),
   prepareReposMount: (reposDir, options) => prepareReposMount(reposDir, options),
@@ -365,57 +374,13 @@ export function stageReadableReposTree(
   return sandboxHelpers.stageReadableReposTree(workerHost, resolvedRoot, targetDir, options)
 }
 
-/**
- * Validate and prepare a host `reposDir` for a read-only `/repos` bind mount into the non-root
- * Docker worker (`UID 10001`). Always stages an isolated immutable snapshot via
- * `stageReadableReposTree` — never direct-mounting the live mutable host checkout directory —
- * with explicit container-readable permissions (`0o755`/`0o644` on host, `0o700`/`0o600` when
- * running as UID 10001) while stripping `.git`, `node_modules`, symlinks, and sensitive files
- * (`.env`, keys, tokens) and leaving original host files completely unmodified.
- */
+/** Prepare a read-only repository snapshot tracked in the worker host's exit ledger. */
 export function prepareReposMount(
   reposDir?: string,
   doodOptions?: StageReposLimits & { sessionId?: string; env?: NodeJS.ProcessEnv },
 ): PreparedReposMount | null {
-  const resolved = resolveExistingReposDir(reposDir)
-  if (!resolved) return null
   const env = doodOptions?.env ?? process.env
-  const stageLimits = sandboxHelpers.resolveStageLimits({ ...doodOptions, env })
-  const dood = resolveDoodScratchConfig(env)
-  const stageTarget = dood
-    ? prepareSessionScratchDir(doodOptions?.sessionId ?? `repos-${randomUUID()}`, 'repos', env)
-    : undefined
-  let trackedMountDir: string | undefined
-  let mountDir: string
-  let excludedCount: number
-  try {
-    ({ mountDir, excludedCount } = stageReadableReposTree(resolved, stageTarget, {
-      env,
-      maxBytes: stageLimits.maxBytes,
-      maxFiles: stageLimits.maxFiles,
-      maxInodes: stageLimits.maxInodes,
-      maxDepth: stageLimits.maxDepth,
-      onTargetResolved: dir => {
-        trackedMountDir = dir
-        trackLiveStagedRepoDir(dir)
-      },
-    }))
-  } catch (error) {
-    if (trackedMountDir) liveStagedRepoDirs.delete(trackedMountDir)
-    throw error
-  }
-  let cleaned = false
-  return {
-    mountDir,
-    staged: true,
-    excludedCount,
-    cleanup() {
-      if (cleaned) return
-      cleaned = true
-      liveStagedRepoDirs.delete(mountDir)
-      sandboxDocker.cleanupSessionSubdir(mountDir, env)
-    },
-  }
+  return stageReposMount(workerHost, reposDir, { ...doodOptions, env }, stageReadableReposTree)
 }
 
 /**
@@ -462,7 +427,7 @@ export function ensureRpcMountReadable(rpcDir: string): string {
  * The single container-create argument builder (cold and warm-pool containers share it, so
  * security flags can never drift between the two paths).
  */
-export function workerContainerCreateArgs(input: ContainerArgsInput): string[] {
+export function workerContainerCreateArgs(input: ContainerArgsInput & { options?: WorkerSessionOptions }): string[] {
   // Default 1536m RAM, 2.0 CPU, 256 PIDs (ceiling: 4096m / 4.0 / 384)
   const options = input.options
   const memoryMb = Math.round(clamp(options?.memoryMb, 1536, 512, 4096))
@@ -496,6 +461,7 @@ export function workerContainerCreateArgs(input: ContainerArgsInput): string[] {
           '--env', `KOVO_IPC_DIR=${WORKER_IPC_CONTAINER_DIR}`,
         ]
       : []),
+    ...resolveScratchMountArgs(options, input.env ?? runtimeConfigEnv(), sharedGid),
     '--label', `${assignmentNamespace}=` + input.assignmentId,
     '--label', `${runNamespace}=${input.runLabel}`,
     ...(input.owner ? ['--label', `${workerNamespace}=${input.owner}`] : []),
@@ -591,6 +557,10 @@ function sharedWarmPool(input: SharedWarmPoolInput): WarmWorkerPool {
 export class WarmWorkerPool extends sandboxHelpers.WarmWorkerPoolCore {
   constructor(input: sandboxHelpers.WarmWorkerPoolInput) { super(input, workerHost) }
 
+  override take(signal: AbortSignal, options?: WorkerSessionOptions): Promise<string | null> {
+    return hasWorkerScratchMount(options) ? Promise.resolve(null) : super.take(signal, options)
+  }
+
   override async close(): Promise<void> {
     if (this.registryKey && warmPools.get(this.registryKey) === this) {
       warmPools.delete(this.registryKey)
@@ -618,6 +588,11 @@ export class LinuxWorkerBackend extends WorkerSessionBackend implements WorkerBa
     this.ownerPidNs = ownerPidNs !== undefined ? ownerPidNs : currentPidNamespace()
     this.isPidAlive = isPidAlive ?? isOwnerPidAlive
     this.readPidStartTime = readPidStartTime ?? readProcStartTicks
+  }
+
+  override openSession(assignmentId: string, signal: AbortSignal, options?: WorkerSessionOptions): Promise<WorkerSession> {
+    if (!hasWorkerScratchMount(options)) return super.openSession(assignmentId, signal, options)
+    return dedicatedSession.run(true, () => super.openSession(assignmentId, signal, options))
   }
 
   /**

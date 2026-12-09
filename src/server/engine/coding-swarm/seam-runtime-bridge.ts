@@ -23,7 +23,12 @@
  *   - `transcript`       -> `createV9DurableTranscriptWriter(seam.transcript)` (`agent-sessions/<sessionId>.sqlite`);
  *                           every committed assistant turn also reaches `seam.onTurn` (live `turnsUsed`).
  *   - `sandbox`          -> `seam.swarmRuntime.sandboxReplPool` leases (`<assignmentId>-repl-<slot>` sessions),
- *                           `execBash` forwarded to the worker session's `shellExec` (`docker-proxy EXEC=0` safe).
+ *                           `execBash` forwarded to the worker session's `shellExec` (`docker-proxy EXEC=0` safe);
+ *                           `openWorkspace` gives each swarm worker ONE dedicated container with its private scratch
+ *                           mounted read/write at `/kovo-scratch` (`seam-workspace.ts`).
+ *   - `browser`          -> the run's real broker-proxied `ScopedBrowser` (`seam.browser`, `bindScopedBrowserGrant`):
+ *                           rendered `navigate` / `visitPage` / `runSession` under the same persona gate as `broker.send`.
+ *   - `repo`             -> jailed `readSlice` / `listFiles` + host-side `search` (`seam-repo-port.ts`).
  *   - `coverage`         -> the SAME earned-completion binding `createKovoScanRuntime` uses
  *                           (`runtime-coverage-binding.ts`), fed passively by every broker hop, `kernel.prove` /
  *                           proof-script verdict, `repo.readSlice` and workspace shell read; resumed from the run's
@@ -31,8 +36,6 @@
  *
  * Every per-run map / set / timer is released by `close()` (idempotent).
  */
-import { relative } from 'node:path'
-import { realpathSync } from 'node:fs'
 import { BrokerCircuitOpen, BrokerDenied } from '../../boundary/transport/broker-types.ts'
 import type { CoverageSummary } from '../../core/coverage/coverage-summary.ts'
 import { wireTemplateIdentity } from '../../core/coverage/obligation-priority.ts'
@@ -41,17 +44,12 @@ import type {
   KovoScanRuntime,
   RuntimeHttpRequest,
   RuntimeHttpResponse,
-  RuntimeSandboxExecRequest,
-  RuntimeSandboxExecResult,
-  RuntimeSandboxPort,
   RuntimeTranscriptPort,
   RuntimeTranscriptTurn,
   RuntimeWireTemplate,
   RuntimeCoverageSummary,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import type { ResponseExchange } from '../../discovery/blackbox/response-frontier-extractor.ts'
-import { walkRepoFiles } from '../../discovery/providers/phase0/repo-files.ts'
-import type { WorkerSession } from '../../runtime/sandbox/worker-backend.ts'
 import { TURN_ERROR_REASON_MAX_CHARS } from '../../run-safety-budgets.ts'
 import type { CodingProvePersonaInfo } from '../../verify/coding-prove/index.ts'
 import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-exchange-custody.ts'
@@ -60,7 +58,7 @@ import { bodyTruncatedMark as truncationMark } from '../../verify/coding-prove/p
 import { readRawCapture, type EngineHttpResponse } from '../engine-contracts.ts'
 import { normalizeOriginAllowlist, V9BrokerPolicyRejection } from '../broker-policy.ts'
 import { HostQuarantinedError } from '../host-timeout-breaker.ts'
-import { resolveV9RunBudget, type V9Option7ExecutionSeam, type V9Option7RunRef } from '../index.ts'
+import type { V9Option7ExecutionSeam, V9Option7RunRef } from '../index.ts'
 import type { V9EngineHttpRequest } from '../live-egress.ts'
 import { projectExactScrubbedWireView } from '../live-wire-body.ts'
 import {
@@ -75,14 +73,13 @@ import {
   type HostedRuntimeCoveragePort,
   type RuntimeCoverageBinding,
 } from '../runtime-coverage-binding.ts'
-import type { SandboxReplPool, SandboxReplSessionPort } from '../sandbox-repl.ts'
-import { loadJailedSourceLines } from '../source-tools.ts'
-import { resolveSwarmGlobalTurnCeiling } from './turn-ceiling.ts'
+import { createSeamSandbox } from './seam-workspace.ts'
+import { createSeamRepoPort } from './seam-repo-port.ts'
 import { createSeamLlmPort } from './seam-llm-port.ts'
 import { readTranscriptToolCalls } from './transcript-tool-calls.ts'
 import { SeamBrokerRefusal, type SeamBrokerRefusalCode } from './broker-refusal.ts'
 import { mirrorCoverageToFrontier, resumeCoverageFromFrontier } from './seam-coverage-frontier.ts'
-import type { SwarmLlmPort } from './worker-loop.ts'
+import type { MinimalSwarmRuntime, SwarmLlmPort } from './worker-loop.ts'
 import {
   createSeamKernelPort,
   type SeamKernelPort,
@@ -91,7 +88,6 @@ import {
 
 /** Response header carrying the run fact-log exchange id an engine cites back as `kernel.prove` evidence. */
 const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
-const TITLE_RE = /<title[^>]*>([^<]*)<\/title>/i
 
 export type { SeamBrokerRefusalCode }
 
@@ -119,6 +115,8 @@ export interface SeamCodingSwarmRuntime extends KovoScanRuntime {
         listFiles(prefix?: string): Promise<readonly string[]>
       })
     | null
+  /** One dedicated workspace container per swarm worker (absent when the run has no REPL pool). */
+  readonly openWorkspace?: MinimalSwarmRuntime['openWorkspace']
 }
 
 /** Measured bridge state projected into the run's completion contract (never estimated). */
@@ -141,8 +139,6 @@ export interface SeamRuntimeBridge {
   /** Commit pending turns, close the durable transcript, abort sandbox turns, release per-run state (idempotent). */
   close(): Promise<SeamBridgeSnapshot>
 }
-
-type ShellCapableSession = SandboxReplSessionPort & Required<Pick<WorkerSession, 'shellExec'>>
 
 interface BridgeState {
   readonly runId: string
@@ -463,91 +459,6 @@ function createSeamTranscript(
   }
 }
 
-function hasShellExec(session: SandboxReplSessionPort): session is ShellCapableSession {
-  return typeof (session as { shellExec?: unknown }).shellExec === 'function'
-}
-
-/** `sandbox.execBash` over the run's REPL pool: one lease per call, forwarded to the session's `shell_exec`. */
-function createSeamSandbox(
-  st: BridgeState,
-  pool: SandboxReplPool,
-): { port: RuntimeSandboxPort; dispose(): void } {
-  const controller = new AbortController()
-  const onRunAbort = (): void => controller.abort(new Error('Run aborted.'))
-  st.seam.signal?.addEventListener('abort', onRunAbort, { once: true })
-  const port: RuntimeSandboxPort = {
-    async execBash(req: RuntimeSandboxExecRequest): Promise<RuntimeSandboxExecResult> {
-      if (controller.signal.aborted) throw new Error('coding-swarm seam sandbox is closed.')
-      st.bump('sandbox.shell_exec.calls')
-      const lease = await pool.acquire(controller.signal)
-      let broken = false
-      try {
-        if (!hasShellExec(lease.session)) {
-          throw new Error(
-            'coding-swarm seam sandbox: REPL session does not expose shell_exec (worker backend required).',
-          )
-        }
-        const res = await lease.session.shellExec(
-          {
-            command: req.command,
-            ...(req.cwd !== undefined ? { cwd: req.cwd } : {}),
-            ...(req.env !== undefined ? { env: { ...req.env } } : {}),
-            ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
-          },
-          controller.signal,
-        )
-        if (res.truncated) st.bump('sandbox.shell_exec.spilled')
-        if (res.spillTruncated) st.bump('sandbox.shell_exec.spill_truncated')
-        return res
-      } catch (err) {
-        broken = hasShellExec(lease.session)
-        throw err
-      } finally {
-        await lease.release(broken)
-      }
-    },
-  }
-  return {
-    port,
-    dispose: () => {
-      st.seam.signal?.removeEventListener('abort', onRunAbort)
-      controller.abort(new Error('coding-swarm seam sandbox closed.'))
-    },
-  }
-}
-
-function createSeamRepoPort(
-  repoDir: string | null | undefined,
-  onRead: (relPath: string) => void,
-): SeamCodingSwarmRuntime['repo'] {
-  const rootDir = typeof repoDir === 'string' && repoDir.trim().length > 0 ? repoDir.trim() : null
-  if (!rootDir) return null
-  return {
-    rootDir,
-    async readSlice(relPath, startLine, endLine) {
-      if (
-        !Number.isInteger(startLine) ||
-        !Number.isInteger(endLine) ||
-        startLine < 1 ||
-        endLine < startLine
-      ) {
-        throw new RangeError(
-          `repo.readSlice needs 1-based start <= end (got ${startLine}..${endLine})`,
-        )
-      }
-      const loaded = loadJailedSourceLines(rootDir, relPath)
-      if (!loaded.ok) throw new Error(`${loaded.errorCode}: ${loaded.message}`)
-      onRead(relPath)
-      return loaded.lines.slice(startLine - 1, endLine).join('\n')
-    },
-    async listFiles(prefix) {
-      const root = realpathSync(rootDir)
-      const rel = walkRepoFiles(root).map(abs => relative(root, abs).split('\\').join('/'))
-      return (prefix ? rel.filter(p => p.startsWith(prefix)) : rel).sort()
-    },
-  }
-}
-
 /** Broker-observed wire templates (catalog first, then stored routes), de-duplicated by `wireTemplateIdentity`. */
 function createSeamVaultPort(
   st: BridgeState,
@@ -584,13 +495,45 @@ function createSeamVaultPort(
   }
 }
 
-function createSeamBrowserPort(st: BridgeState, send: SeamSend): KovoScanRuntime['browser'] {
+/**
+ * Rendered navigation through the run's real `ScopedBrowser` (`seam.browser`), persona-gated exactly like
+ * `broker.send` (unconfigured personas refused before any page load). Without a bound browser every call fails
+ * closed with an actionable error — never an HTTP GET passed off as a rendered visit.
+ */
+function createSeamBrowserPort(
+  st: BridgeState,
+  personaIds: ReadonlySet<string>,
+): KovoScanRuntime['browser'] {
+  const browser = st.seam.browser ?? null
+  const persona = (requested: string, url: string): string => {
+    const refuse = (refusal: SeamBrokerRefusal): never => {
+      st.bump(`browser.refused.${refusal.error}`)
+      throw refusal
+    }
+    return resolveSendPersona(personaIds, requested, new URL(url).origin, refuse)
+  }
+  const bound = (): NonNullable<V9Option7ExecutionSeam['browser']> => {
+    if (browser) return browser
+    st.bump('browser.unbound')
+    throw new Error(
+      `coding-swarm seam bridge: run ${st.runId} has no ScopedBrowser bound (seam.browser).`,
+    )
+  }
   return {
-    async navigate(persona, url) {
-      st.bump('browser.http_navigate')
-      const res = await send(persona, { method: 'GET', url })
-      const title = TITLE_RE.exec(res.body)?.[1]?.trim()
-      return { status: res.status, ...(title ? { title } : {}) }
+    async navigate(requested, url) {
+      const r = await bound().visitPage(persona(requested, url), url)
+      st.bump('browser.visits')
+      return { status: r.status ?? 0, ...(r.title ? { title: r.title } : {}) }
+    },
+    async visitPage(requested, url, opts) {
+      const r = await bound().visitPage(persona(requested, url), url, opts)
+      st.bump('browser.visits')
+      return r
+    },
+    async runSession(requested, url, steps, opts) {
+      const r = await bound().runSession(persona(requested, url), url, steps, opts)
+      st.bump('browser.sessions')
+      return r
     },
   }
 }
@@ -627,21 +570,11 @@ function resolveEngineConfig(
   target: string,
 ): KovoEngineConfig {
   const stored = seam.storage.run(runId)
-  // No operator budget configured => the engine is bounded by the run deadline / broker run-limit checks only.
+  // No operator budget configured => the engine is bounded by the run deadline / broker run-limit checks only. No
+  // wall-clock-derived turn ceiling either: the operator's `budgetUsd` + the deadline `AbortSignal` bound the run.
   const budgetUsd =
     positive(seam.budgetUsd) ?? positive(stored.budgetUsd) ?? Number.POSITIVE_INFINITY
-  // The ONE swarm-wide turn ceiling (same resolver as the v9 turn driver), sized from the run's wall-clock window.
-  const nowMs = Date.now()
-  const { deadlineMs, runStartedAtMs } = resolveV9RunBudget(seam, runId, nowMs)
-  const { maxTurns } = resolveSwarmGlobalTurnCeiling({
-    ...(deadlineMs !== undefined && runStartedAtMs !== undefined
-      ? { maxDurationMs: deadlineMs - runStartedAtMs }
-      : {}),
-    deadlineMs: deadlineMs ?? nowMs,
-    nowMs,
-    ...(Number.isFinite(budgetUsd) ? { budgetUsd } : {}),
-  })
-  return { target, budgetUsd, maxTurns }
+  return { target, budgetUsd }
 }
 
 /** Fail fast on a seam that cannot back the production ports (no silent `deterministic-no-llm`-style fallback). */
@@ -728,8 +661,26 @@ export function buildCodingSwarmRuntimeFromSeam(
   const personaIds = new Set(personas.prove.map(p => p.id))
   const { send, proveSend } = createSeamSend(st, personaIds, coverage.observeExchange)
   const pool = seam.swarmRuntime?.sandboxReplPool ?? null
-  const sandbox = pool ? createSeamSandbox(st, pool) : null
+  const surfaceDir = (): string | null => runtime.surfaceDir ?? null
+  const sandbox = pool
+    ? createSeamSandbox({
+        pool,
+        ...(seam.signal ? { runSignal: seam.signal } : {}),
+        bump: st.bump,
+        surfaceDir,
+      })
+    : null
   const observed = coverage.observeSandbox(sandbox ? { sandbox: sandbox.port } : {})
+  const openWorkspace: SeamCodingSwarmRuntime['openWorkspace'] = sandbox
+    ? async (workerId, signal) => {
+        const ws = await sandbox.openWorkspace(workerId, signal)
+        // Workspace shell reads feed coverage exactly like run-sandbox reads.
+        return {
+          ...ws,
+          sandbox: coverage.observeSandbox({ sandbox: ws.sandbox }).sandbox ?? ws.sandbox,
+        }
+      }
+    : undefined
   const factLog = seam.swarmRuntime!.factLog!
   const startedAtMs = Date.now()
   const runtime: SeamCodingSwarmRuntime = {
@@ -749,11 +700,13 @@ export function buildCodingSwarmRuntimeFromSeam(
     coverage: coverage.port,
     getCoverageSummary: () => coverage.port.getSummary(),
     vault: createSeamVaultPort(st, allowedOrigins),
-    browser: createSeamBrowserPort(st, send),
+    browser: createSeamBrowserPort(st, personaIds),
+    // The live seam has no `/surface/` projector yet: `surfaceDir` stays null and nothing is mounted at /kovo-surface.
     surface: { read: () => null },
     surfaceDir: null,
-    repo: createSeamRepoPort(seam.v9RepoDir, coverage.observeSourceRead),
+    repo: createSeamRepoPort(seam.v9RepoDir, coverage.observeSourceRead, st.bump),
     ...observed,
+    ...(openWorkspace ? { openWorkspace } : {}),
     ...(seam.v9Llm ? { llm: createSeamLlmPort(seam.v9Llm, allowedOrigins) } : {}),
     transcript: transcript.port,
     telemetry: {
@@ -781,7 +734,7 @@ export function buildCodingSwarmRuntimeFromSeam(
   let closing: Promise<SeamBridgeSnapshot> | null = null
   const close = (): Promise<SeamBridgeSnapshot> =>
     (closing ??= (async () => {
-      sandbox?.dispose()
+      await sandbox?.dispose()
       await transcript.close()
       mirrorSeamCoverage(st, coverage)
       const final = snapshot()

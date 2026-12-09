@@ -1,10 +1,23 @@
 /**
  * Worker container bind-mount argument builders, split from the `worker-backend.ts` host-policy facade: the
- * read-only `/repos` mount and the per-session verification RPC mount at `/kovo-rpc` (the facade owns its UID `10001`
- * readability hardening, `ensureRpcMountReadable`), and their DooD scratch translation. Callers pass the resolved host env explicitly; the facade
- * remains the single `process.env` root.
+ * read-only `/repos` mount, the per-session verification RPC mount at `/kovo-rpc`, the sticky private
+ * `/kovo-scratch` (RW) and `/kovo-surface` (RO) mounts, and their DooD scratch translation. Callers pass the resolved
+ * host env explicitly; the facade remains the single `process.env` root.
  */
-import { existsSync, realpathSync, statSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { channel } from 'node:diagnostics_channel'
+import {
+  chmodSync,
+  chownSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  statSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { isAbsolute, join, relative } from 'node:path'
 import {
   VERIFY_RPC_CONTAINER_DIR,
   VERIFY_RPC_CONTEXT_ENV,
@@ -14,7 +27,172 @@ import {
   VERIFY_RPC_TOKEN_ENV,
   VERIFY_RPC_TOKEN_NAME,
 } from '../../core/ports/runtime-and-boundary.ts'
-import { resolveDoodMountArg } from './worker-backend-docker.ts'
+import { liveStagedScratchDirRegistry } from '../../core/scratch/live-staged-scratch-dirs.ts'
+import {
+  cleanupSessionSubdir,
+  prepareSessionScratchDir,
+  resolveDoodMountArg,
+  resolveDoodScratchConfig,
+  resolveWorkerSharedGid,
+} from './worker-backend-docker.ts'
+import { resolveStageLimits } from './worker-backend-helpers.ts'
+import type { PreparedReposMount, StageReposLimits, WorkerHost } from './worker-backend-types.ts'
+
+const WORKER_UID = 10001
+const scratchMounted = channel('sandbox.dood_scratch_mounted')
+/** Container path of a worker's private read/write scratch (`KOVO_SCRATCH`). */
+export const WORKER_SCRATCH_MOUNT_TARGET = '/kovo-scratch'
+const SURFACE_TARGET = '/kovo-surface'
+
+export interface WorkerScratchMountOptions {
+  /** Private host directory mounted read/write for one container's lifetime. */
+  scratchDir?: string
+  /** Host-owned archive mounted read-only. */
+  surfaceDir?: string
+}
+
+export function hasWorkerScratchMount(options?: WorkerScratchMountOptions): boolean {
+  return options?.scratchDir !== undefined || options?.surfaceDir !== undefined
+}
+
+function workerScratchConfig(env: NodeJS.ProcessEnv) {
+  const config = resolveDoodScratchConfig(env)
+  if (!config && env.DOCKER_HOST?.trim().startsWith('tcp://')) {
+    throw new Error(
+      'TCP Docker scratch mounts require KOVO_HOST_SCRATCH_DIR or KOVO_WORKER_SCRATCH_VOLUME.',
+    )
+  }
+  return config
+}
+
+/** Own the backing tree separately from the RPC directory, which the worker can only see read-only. */
+export function prepareStickyScratchDir(env: NodeJS.ProcessEnv) {
+  const uid = process.getuid?.()
+  const sharedGid = resolveWorkerSharedGid(env)
+  if (uid !== 0 && uid !== WORKER_UID && sharedGid === null) {
+    throw new Error('Worker scratch requires UID 10001 or a shared worker group.')
+  }
+  const root = realpathSync(
+    workerScratchConfig(env)
+      ? prepareSessionScratchDir(`repl-${randomUUID()}`, undefined, env)
+      : mkdtempSync(join(tmpdir(), 'kovo-repl-')),
+  )
+  const scratchDir = join(root, 'scratch')
+  const liveScratchDirs = liveStagedScratchDirRegistry()
+  const cleanup = () => {
+    try {
+      rmSync(root, { recursive: true, force: true })
+    } finally {
+      liveScratchDirs.delete(root)
+    }
+  }
+  try {
+    chmodSync(root, 0o700)
+    // Precreate the spill directory so a host with a different UID can unlink worker-owned spills.
+    for (const dir of [scratchDir, join(scratchDir, 'outputs')]) {
+      mkdirSync(dir, { mode: 0o700 })
+      if (uid === 0) chownSync(dir, WORKER_UID, WORKER_UID)
+      else if (sharedGid !== null) {
+        chownSync(dir, -1, sharedGid)
+        chmodSync(dir, 0o770)
+      }
+    }
+    liveScratchDirs.add(root)
+    return { scratchDir, cleanup }
+  } catch (error) {
+    cleanup()
+    throw error
+  }
+}
+
+function resolvePrivateWorkerDir(
+  path: string,
+  readonly: boolean,
+  sharedGid: number | null,
+): string {
+  if (!isAbsolute(path) || /[\0,\r\n:]/.test(path) || path.split('/').includes('..')) {
+    throw new Error('Invalid worker scratch or surface mount path.')
+  }
+  const resolved = realpathSync(path)
+  const tempRoot = tmpdir()
+  if (
+    resolved === '/' ||
+    (existsSync(tempRoot) && resolved === realpathSync(tempRoot)) ||
+    /[\0,\r\n:]/.test(resolved)
+  ) {
+    throw new Error('Worker scratch and surface mounts require a private subdirectory.')
+  }
+  const stat = statSync(resolved)
+  if (!stat.isDirectory()) throw new Error('Worker scratch and surface mounts require a directory.')
+  const { uid, gid, mode } = stat
+  const workerGroup = gid === WORKER_UID || gid === sharedGid
+  const access = uid === WORKER_UID ? (mode >> 6) & 0o7 : workerGroup ? (mode >> 3) & 0o7 : 0
+  const required = readonly ? 0o5 : 0o7
+  if ((mode & 0o7) !== 0 || (!readonly && ![0o700, 0o770].includes(mode & 0o777))) {
+    throw new Error('Worker scratch and surface mount directories must have private permissions.')
+  }
+  if ((access & required) !== required) {
+    throw new Error(
+      'Worker scratch or surface mount permissions do not grant UID 10001 the required access.',
+    )
+  }
+  return resolved
+}
+
+function isWithinDir(parent: string, child: string): boolean {
+  const path = relative(parent, child)
+  return !isAbsolute(path) && path !== '..' && !path.startsWith('../')
+}
+
+function privateMountArgs(
+  path: string,
+  target: string,
+  readonly: boolean,
+  env: NodeJS.ProcessEnv,
+): string[] {
+  const mount = resolveDoodMountArg(path, target, { readonly, env })
+  if (mount.startsWith('type=volume,')) return ['--mount', mount]
+  const source = mount.slice('type=bind,source='.length, mount.indexOf(',target='))
+  // The legacy bind syntax uses colons as delimiters. Docker's long syntax handles drive paths.
+  return source.includes(':')
+    ? ['--mount', mount]
+    : ['-v', `${source}:${target}:${readonly ? 'ro' : 'rw'}`]
+}
+
+export function resolveScratchMountArgs(
+  options: WorkerScratchMountOptions | undefined,
+  env: NodeJS.ProcessEnv,
+  sharedGid: number | null,
+): string[] {
+  if (!options || !hasWorkerScratchMount(options)) return []
+  const dood = workerScratchConfig(env)
+  const { scratchDir, surfaceDir } = options
+  const scratch =
+    scratchDir === undefined ? undefined : resolvePrivateWorkerDir(scratchDir, false, sharedGid)
+  const surface =
+    surfaceDir === undefined ? undefined : resolvePrivateWorkerDir(surfaceDir, true, sharedGid)
+  if (scratch && surface && (isWithinDir(scratch, surface) || isWithinDir(surface, scratch))) {
+    throw new Error('Worker scratch and read-only surface mount directories must not overlap.')
+  }
+  const args = [
+    ...(scratch
+      ? [
+          ...privateMountArgs(scratch, WORKER_SCRATCH_MOUNT_TARGET, false, env),
+          '--env',
+          `KOVO_SCRATCH=${WORKER_SCRATCH_MOUNT_TARGET}`,
+        ]
+      : []),
+    ...(surface
+      ? [
+          ...privateMountArgs(surface, SURFACE_TARGET, true, env),
+          '--env',
+          `KOVO_SURFACE=${SURFACE_TARGET}`,
+        ]
+      : []),
+  ]
+  if (scratch && dood) scratchMounted.publish(1)
+  return args
+}
 
 /**
  * Validate a host `reposDir` (no NUL/comma/newline, existing directory) and return its realpath, or `null` when it is
@@ -35,6 +213,64 @@ export function resolveExistingReposDir(reposDir: string | undefined): string | 
     throw new Error('Invalid resolved repository mount path.')
   }
   return resolved
+}
+
+/**
+ * Stage a read-only `/repos` snapshot with container-readable permissions via the facade's `stage`
+ * (`stageReadableReposTree`), which excludes repository metadata, dependencies, symlinks, and sensitive files.
+ */
+export function prepareReposMount(
+  host: WorkerHost,
+  reposDir: string | undefined,
+  options: StageReposLimits & { sessionId?: string; env: NodeJS.ProcessEnv },
+  stage: (
+    resolvedRoot: string,
+    targetDir: string | undefined,
+    options: StageReposLimits & {
+      env: NodeJS.ProcessEnv
+      onTargetResolved: (mountDir: string) => void
+    },
+  ) => { mountDir: string; excludedCount: number },
+): PreparedReposMount | null {
+  const resolved = resolveExistingReposDir(reposDir)
+  if (!resolved) return null
+  const { env } = options
+  const stageLimits = resolveStageLimits(options)
+  const dood = resolveDoodScratchConfig(env)
+  const stageTarget = dood
+    ? prepareSessionScratchDir(options.sessionId ?? `repos-${randomUUID()}`, 'repos', env)
+    : undefined
+  let trackedMountDir: string | undefined
+  let mountDir: string
+  let excludedCount: number
+  try {
+    ;({ mountDir, excludedCount } = stage(resolved, stageTarget, {
+      env,
+      maxBytes: stageLimits.maxBytes,
+      maxFiles: stageLimits.maxFiles,
+      maxInodes: stageLimits.maxInodes,
+      maxDepth: stageLimits.maxDepth,
+      onTargetResolved: dir => {
+        trackedMountDir = dir
+        host.trackLiveStagedRepoDir(dir)
+      },
+    }))
+  } catch (error) {
+    if (trackedMountDir) host.liveStagedRepoDirs.delete(trackedMountDir)
+    throw error
+  }
+  let cleaned = false
+  return {
+    mountDir,
+    staged: true,
+    excludedCount,
+    cleanup() {
+      if (cleaned) return
+      cleaned = true
+      host.liveStagedRepoDirs.delete(mountDir)
+      cleanupSessionSubdir(mountDir, env)
+    },
+  }
 }
 
 export function resolveReposMountArgs(

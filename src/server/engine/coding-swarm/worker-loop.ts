@@ -1,12 +1,13 @@
 /**
  * One area-leased worker in the production coding swarm. The host serves `kovo-run` through the broker and
- * confirmation kernel and serves `kovo-board` through the shared board. Other commands use the sandbox when
- * available, with a read-only fallback for repo and scratch files (`ls`, `cat`, `sed -n 'A,Bp'`).
+ * confirmation kernel and serves `kovo-board` through the shared board. Other commands run in the worker's own
+ * workspace container (scratch mounted at `/kovo-scratch`, `run-artifacts.ts`), else the run sandbox, with a read-only
+ * fallback for repo and host scratch files (`ls`, `cat`, `sed -n 'A,Bp'`) when no sandbox can see them.
  * Each session uses a shared system prompt and append-only messages for KV caching. Large tool results spill
  * before append. Context overflow starts a fresh session from a checkpoint with a bounded opening brief.
  */
-import { mkdir, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
-import { isAbsolute, join, relative, resolve } from 'node:path'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import type {
   ExploreScriptExchange,
   ExploreScriptOutcome,
@@ -41,6 +42,7 @@ import {
   type CodingSwarmToolHandlers,
   type CodingSwarmToolOutput,
 } from './tool-surface.ts'
+import { errorName, errorSummary, WorkerScratch, type SwarmWorkspace } from './run-artifacts.ts'
 
 // ---- Structural LLM port (mirrors the hosted adapter's `RuntimeLlmPort`; no `app/` import) ----
 
@@ -113,6 +115,8 @@ export interface MinimalSwarmRuntime extends KovoScanRuntime {
         listFiles?(prefix?: string): Promise<readonly string[]>
       })
     | null
+  /** Host-provisioned per-worker workspace (dedicated container + `/kovo-scratch` mount); absent = host-only scratch. */
+  openWorkspace?(workerId: string, signal: AbortSignal): Promise<SwarmWorkspace>
 }
 
 /** Run ledger: the deterministic floor and every worker write into the same one (agentic adds to the floor). */
@@ -135,8 +139,10 @@ export interface MinimalWorkerOptions {
   readonly target: string
   /** Durable transcript session id (one per worker). */
   readonly sessionId: string
-  /** This worker's private scratch dir (spills + checkpoint). */
+  /** This worker's private host scratch dir (spills + checkpoint + explore archive); the workspace's when bound. */
   readonly scratchDir: string
+  /** The worker's workspace (its scratch mounted at `mountedAt`); every command runs in it. */
+  readonly workspace?: SwarmWorkspace
   readonly signal: AbortSignal
   /** Shared turn admission: `false` once the run's USD / turn budget refuses another LLM turn. */
   readonly admitTurn: () => boolean
@@ -182,19 +188,6 @@ type CheckpointBrief = {
   readonly path: string
 }
 
-function errorStatus(err: unknown): number | undefined {
-  if (typeof err !== 'object' || err === null) return undefined
-  const e = err as { status?: unknown; statusCode?: unknown; cause?: unknown }
-  for (const v of [e.status, e.statusCode]) if (typeof v === 'number') return v
-  return e.cause !== undefined && e.cause !== err ? errorStatus(e.cause) : undefined
-}
-
-function errorName(err: unknown): string {
-  return typeof err === 'object' && err !== null && typeof (err as Error).name === 'string'
-    ? (err as Error).name
-    : ''
-}
-
 /**
  * The serving port refused the turn because the run itself stopped (USD / turn budget, wall-clock deadline, abort):
  * the worker stops with `budget`, never failing the run.
@@ -206,17 +199,6 @@ export class SwarmTurnRefusedError extends Error {
 const isBudgetError = (err: unknown): boolean =>
   err instanceof SwarmTurnRefusedError || errorName(err) === 'LlmBudgetExceededError'
 
-function errorSummary(err: unknown): string {
-  const status = errorStatus(err)
-  const msg = err instanceof Error ? err.message : String(err)
-  return `${errorName(err) || 'Error'}${status !== undefined ? ` (status ${status})` : ''}: ${msg}`
-}
-
-function within(root: string, p: string): boolean {
-  const rel = relative(root, p)
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
-}
-
 // ---- The worker ----
 
 type ToolOutput = CodingSwarmToolOutput
@@ -226,7 +208,7 @@ type TranscriptExtra = { readonly toolName?: string; readonly metadata?: Record<
 class MinimalCodingWorker {
   private readonly confirmed: MinimalConfirmation[] = []
   private readonly outputsDir: string
-  private readonly scratchRoot: string
+  private readonly scratch: WorkerScratch
   private readonly systemPrompt: string
   private readonly now: () => number
   private messages: SwarmLlmMessage[] = []
@@ -254,13 +236,14 @@ class MinimalCodingWorker {
     kovoRun: (argv, stdin) => this.kovoRun(argv, stdin),
     kovoBoard: (argv, stdin) => this.kovoBoard(argv, stdin),
     shell: (command, argv, stdin) => this.shell(command, argv, stdin),
+    pipeBuiltin: (output, filterArgv) => this.pipeBuiltin(output, filterArgv),
     counter: name => this.counter(name),
   }
 
   constructor(o: MinimalWorkerOptions) {
     this.o = o
     this.outputsDir = join(o.scratchDir, 'outputs')
-    this.scratchRoot = resolve(o.scratchDir)
+    this.scratch = new WorkerScratch(o.scratchDir, o.workspace)
     this.systemPrompt = buildMinimalSwarmSystemPrompt(o.rt, o.target)
     this.now = o.nowMs ?? Date.now
     this.work = o.assignment
@@ -425,7 +408,7 @@ class MinimalCodingWorker {
       const mapPath = join(scratchDir, 'surface-map.md')
       const rendered = renderAdvisorySurfaceMap(advisory, {
         maxBytes: Math.floor(spare * (cp ? 0.4 : 0.5)),
-        fullMapPath: mapPath,
+        fullMapPath: this.scratch.shown(mapPath),
       })
       if (rendered.omitted > 0) {
         this.counter('brief.surface_map_omitted', rendered.omitted)
@@ -455,7 +438,7 @@ class MinimalCodingWorker {
    */
   private async brief(t: string, lines: string[], share: number, path: string, key: string) {
     if (lines.length === 0) return `${t} none`
-    const hint = `full text: sed -n 'A,Bp' ${path}`
+    const hint = `full text: sed -n 'A,Bp' ${this.scratch.shown(path)}`
     const reserve = Buffer.byteLength(`${t}\n${hint}`, 'utf8') + OMISSION_MARKER_RESERVE_BYTES
     const r = renderNewestWithinBytes(lines, Math.max(0, Math.floor(share) - reserve), hint)
     if (r.omitted > 0) {
@@ -512,9 +495,9 @@ class MinimalCodingWorker {
     const tail = buf.subarray(buf.byteLength - tailBytes).toString('utf8')
     const omitted = buf.byteLength - headBytes - tailBytes
     return [
-      `${header} (output ${buf.byteLength} bytes spilled to ${path})`,
+      `${header} (output ${buf.byteLength} bytes spilled to ${this.scratch.shown(path)})`,
       head,
-      `… [${omitted} bytes omitted — full output: ${path}; read ranges with sed -n] …`,
+      `… [${omitted} bytes omitted — full output: ${this.scratch.shown(path)}; read ranges with sed -n] …`,
       tail,
     ].join('\n')
   }
@@ -525,25 +508,40 @@ class MinimalCodingWorker {
     argv: string[],
     stdin: string | undefined,
   ): Promise<ToolOutput> {
-    const { rt } = this.o
-    const [head, ...rest] = argv
-    // Spill/checkpoint files live on the host: always serve them host-side.
-    if (rt.sandbox && !rest.some(p => this.isScratchPath(p))) {
+    const { rt, workspace } = this.o
+    const sandbox = workspace?.sandbox ?? rt.sandbox
+    // Unmounted host scratch is invisible to the run sandbox: only then are scratch reads served host-side.
+    if (sandbox && (workspace || !argv.slice(1).some(p => this.scratch.isHostPath(p)))) {
       if (stdin !== undefined) {
         return usageError('bash: stdin is only accepted by kovo-* builtins; use a heredoc')
       }
       this.counter('tool.sandbox_exec')
-      // The sandbox starts at its own checkout root, not the host path.
-      const r = await rt.sandbox.execBash({ command, env: { KOVO_SCRATCH: this.scratchRoot } })
+      const r = await sandbox.execBash({ command, env: { KOVO_SCRATCH: this.scratch.shownRoot } })
       return { exitCode: r.exitCode, text: renderSandboxResult(r) }
     }
     this.counter('tool.read_only')
     return (
-      (await this.readOnly(argv)) ?? {
+      (await this.scratch.readOnly(argv, rt.repo)) ?? {
         exitCode: 127,
-        text: `bash: '${head}' unavailable without a workspace sandbox (read-only: ls, cat, sed -n 'A,Bp')`,
+        text: `bash: '${argv[0]}' unavailable without a workspace sandbox (read-only: ls, cat, sed -n 'A,Bp')`,
       }
     )
+  }
+
+  /** `kovo-run ... | <filter>`: the builtin's output (`last-run.out`) through the filter in the sandbox. */
+  private async pipeBuiltin(output: string, filterArgv: readonly string[]): Promise<ToolOutput> {
+    const { rt, workspace } = this.o
+    const sandbox = workspace?.sandbox ?? rt.sandbox
+    const r = await this.scratch.pipeBuiltin(output, filterArgv, sandbox, workspace !== undefined)
+    if (r === null) {
+      this.counter('tool.read_only')
+      return {
+        exitCode: 127,
+        text: `bash: '${filterArgv[0]}' unavailable without a workspace sandbox`,
+      }
+    }
+    this.counter('tool.builtin_piped_to_sandbox')
+    return r
   }
 
   /** `kovo-run`: explore (one zero-custody round) or `--prove` (two kernel-settled rounds). */
@@ -592,7 +590,7 @@ class MinimalCodingWorker {
     this.rememberExploreScript(id, script)
     let out: ExploreScriptOutcome
     try {
-      out = await rt.kernel.runExploreScript({ script })
+      out = await rt.kernel.runExploreScript({ script, archive: this.scratch.exploreArchive() })
     } catch (err) {
       this.counter('kovo_run.error')
       return { exitCode: 1, text: `kovo-run: host error: ${errorSummary(err)}` }
@@ -707,68 +705,6 @@ class MinimalCodingWorker {
     return usageError('usage: kovo-board fact <text...> | kovo-board lead <targetArea> <text...>')
   }
 
-  private isScratchPath(p: string): boolean {
-    return isAbsolute(p) && within(this.scratchRoot, resolve(p))
-  }
-
-  private async readFileLines(p: string, start: number, end: number): Promise<string> {
-    if (this.isScratchPath(p)) {
-      const lines = (await readFile(resolve(p), 'utf8')).split('\n')
-      return lines.slice(start - 1, end).join('\n')
-    }
-    const repo = this.o.rt.repo
-    if (!repo) throw new Error('no source checkout on this run')
-    return repo.readSlice(p, start, end)
-  }
-
-  /** Read-only fallback (no sandbox) + host-side scratch reads; `null` = unsupported command. */
-  private async readOnly(argv: string[]): Promise<ToolOutput | null> {
-    const [cmd, ...args] = argv
-    try {
-      if (cmd === 'cat' && args.length === 1) {
-        return { exitCode: 0, text: await this.readFileLines(args[0]!, 1, Number.MAX_SAFE_INTEGER) }
-      }
-      if (cmd === 'sed' && args.length === 3 && args[0] === '-n') {
-        const m = /^(\d+),(\d+)p$/.exec(args[1]!)
-        if (!m) return { exitCode: 2, text: "sed: only -n 'A,Bp' <file> is supported" }
-        return { exitCode: 0, text: await this.readFileLines(args[2]!, Number(m[1]), Number(m[2])) }
-      }
-      if (cmd === 'ls') {
-        const repo = this.o.rt.repo
-        const paths: string[] = []
-        let options = true
-        // Accept common display flags while retaining the repo port's names-only output.
-        for (const arg of args) {
-          if (options && arg === '--') options = false
-          else if (!options || !arg.startsWith('-') || arg === '-') paths.push(arg)
-          else if (!/^(?:-[1aAhl]+|--all|--almost-all|--human-readable)$/.test(arg))
-            return usageError(`ls: unsupported option: ${arg}`)
-        }
-        const listings: string[] = []
-        for (const path of paths.length > 0 ? paths : ['.']) {
-          const scratch = this.isScratchPath(path)
-          const base = scratch ? this.scratchRoot : repo?.rootDir
-          if (!base) return { exitCode: 1, text: 'ls: no source listing on this run' }
-          const root = resolve(base)
-          const abs = resolve(root, path)
-          const outside = { exitCode: 1, text: `ls: path outside the read-only root: ${path}` }
-          if (!within(root, abs)) return outside
-          const actual = path === '.' ? root : await realpath(abs)
-          if (path !== '.' && !within(await realpath(root), actual)) return outside
-          if (path !== '.' && (await stat(actual)).isFile()) listings.push(path)
-          else if (scratch) listings.push((await readdir(actual)).sort().join('\n'))
-          else if (repo?.listFiles)
-            listings.push((await repo.listFiles(relative(root, abs) || undefined)).join('\n'))
-          else return { exitCode: 1, text: 'ls: no source listing on this run' }
-        }
-        return { exitCode: 0, text: listings.filter(Boolean).join('\n') }
-      }
-    } catch (err) {
-      return { exitCode: 1, text: `${cmd}: ${errorSummary(err)}` }
-    }
-    return null
-  }
-
   /** Physical overflow guard ONLY: at the registered checkpoint ratio, checkpoint and start a fresh session. */
   private async checkpointIfOverflowing(): Promise<void> {
     const { contextWindow: window, board, workerId, area, scratchDir } = this.o
@@ -779,8 +715,8 @@ class MinimalCodingWorker {
     const path = join(scratchDir, 'checkpoint.md')
     const header = [
       `# Resuming from checkpoint ${this.checkpointResets} — ${workerId} @ ${area} (fresh session after context overflow)`,
-      `Turns so far: ${this.turns}; tool calls: ${this.toolCalls}; full checkpoint: ${path}`,
-      `Spilled outputs: ${this.spills} file(s) under ${this.outputsDir} (ls it; read ranges with sed -n)`,
+      `Turns so far: ${this.turns}; tool calls: ${this.toolCalls}; full checkpoint: ${this.scratch.shown(path)}`,
+      `Spilled outputs: ${this.spills} file(s) under ${this.scratch.shown(this.outputsDir)} (ls it; read ranges with sed -n)`,
     ].join('\n')
     // Own posts (facts, leads, receipt-bearing confirmations) come from the board itself: no per-worker copy.
     const own = board.snapshotDelta(0).entries.filter(e => e.workerId === workerId)

@@ -68,6 +68,7 @@ import {
 } from '../../core/coverage/obligation-priority.ts'
 import { applyLlmRouteTriage, describeRouteTriage } from '../../core/coverage/llm-route-triage.ts'
 import { createSwarmRunLedger, runMinimalCodingWorker } from './worker-loop.ts'
+import type { SwarmWorkspace } from './run-artifacts.ts'
 import type {
   MinimalSwarmRuntime,
   MinimalWorkerResult,
@@ -190,7 +191,7 @@ async function runMinimalSwarmLanes(ctx: MinimalLanesContext): Promise<CoverageS
     ...(llm.contextWindow !== undefined ? { contextWindow: llm.contextWindow } : {}),
   })
   const toolOutputMaxBytes = resolveToolOutputMaxBytes(contextWindow)
-  // Run-scoped scratch (spills + checkpoints), removed deterministically once every lane settled.
+  // Run-scoped host scratch (spills + checkpoints) for workers without a workspace, removed once every lane settled.
   const root = await mkdtemp(join(tmpdir(), `${CODING_SWARM_MINIMAL_ID}-`))
   let coverageStop: CoverageStopReason | null = null
   try {
@@ -237,7 +238,10 @@ async function runMinimalSwarmLanes(ctx: MinimalLanesContext): Promise<CoverageS
       } = {},
     ): Promise<void> => {
       active += 1
+      let workspace: SwarmWorkspace | undefined
       try {
+        // One dedicated workspace container per worker (scratch mounted at /kovo-scratch), released in `finally`.
+        workspace = await srt.openWorkspace?.(workerId, controller.signal)
         const result = await runMinimalCodingWorker({
           rt: srt,
           llm,
@@ -247,7 +251,8 @@ async function runMinimalSwarmLanes(ctx: MinimalLanesContext): Promise<CoverageS
           area,
           target: cfg.target,
           sessionId: `${srt.runId ?? CODING_SWARM_MINIMAL_ID}:${workerId}`,
-          scratchDir: join(root, workerId),
+          scratchDir: workspace?.scratchDir ?? join(root, workerId),
+          ...(workspace ? { workspace } : {}),
           signal: controller.signal,
           admitTurn,
           contextWindow,
@@ -274,6 +279,7 @@ async function runMinimalSwarmLanes(ctx: MinimalLanesContext): Promise<CoverageS
         failures.push(err)
         stop('worker_failed')
       } finally {
+        await workspace?.release()
         opts.release?.()
         active -= 1
         signalFinish()

@@ -407,11 +407,13 @@ export async function runExploreRound(
   if (typeof input?.script !== 'string' || input.script.trim().length === 0) {
     return INVALID_EXPLORE_SCRIPT
   }
+  // A host-bound archive rides the input (the caller's worker scratch) unless the host pinned one in `deps`.
+  const archive = deps.archive ?? input.archive
   // The state scrub resolves to the opened round's mint scrub (state ops only run once the round is open).
   let opened: OpenedExploreRound | undefined
   const state =
-    deps.archive &&
-    openExploreState(deps.archive.scratchDir, { onCounter, scrub: t => opened?.scrub(t) ?? t })
+    archive &&
+    openExploreState(archive.scratchDir, { onCounter, scrub: t => opened?.scrub(t) ?? t })
   const round = open(state ? { state } : {})
   opened = round
   const filename = 'kovo-explore.js'
@@ -451,10 +453,11 @@ export async function runExploreRound(
       : 'coding_prove.explore.ok',
   )
   const value = error ? undefined : projectExploreValue(returned, clipped('return_value'))
-  const archiveTarget = deps.archive && {
-    exchangesDir: join(deps.archive.scratchDir, 'exchanges'),
-    containerDir: deps.archive.containerDir ?? `${EXPLORE_SCRATCH_CONTAINER_ROOT}/exchanges`,
-    runTag: deps.archive.runTag ?? `x${Date.now().toString(36)}${randomBytes(3).toString('hex')}`,
+  const runTag = deps.archive?.runTag
+  const archiveTarget = archive && {
+    exchangesDir: join(archive.scratchDir, 'exchanges'),
+    containerDir: archive.containerDir ?? `${EXPLORE_SCRATCH_CONTAINER_ROOT}/exchanges`,
+    runTag: runTag ?? `x${Date.now().toString(36)}${randomBytes(3).toString('hex')}`,
     onCounter,
   }
   return {

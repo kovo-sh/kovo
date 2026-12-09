@@ -2,7 +2,7 @@
  * Engine public barrel + the live execution seam contract (`V9Option7ExecutionSeam`) that `buildV9LiveSeam`
  * (`live-adapters.ts`) produces and the coding swarm (`coding-swarm/index.ts`) consumes.
  */
-import { readEngineRunConfig } from '../core/config/index.ts'
+import type { ScopedBrowserRuntime } from '../boundary/browser/scoped-browser-grant.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import type { CredentialProvenanceStore } from '../core/auth/credential-provenance.ts'
 import type { CapturedWireVaultPort } from '../core/ports/run-graph.ts'
@@ -38,7 +38,7 @@ import type {
   SecurityInvariant,
   SecurityInvariantKind,
 } from './engine-types.ts'
-import { computeV9DeadlineMs, type V9WebSocketTransport } from './live-adapters.ts'
+import type { V9WebSocketTransport } from './live-adapters.ts'
 import { createV9DurableTranscriptWriter, type Option7TurnRecord } from './live-transcript-writer.ts'
 import type { Option7OracleHandlers } from './oracle-tool-handlers.ts'
 import { PersonaObjectLedger } from './persona-object-ledger.ts'
@@ -237,6 +237,8 @@ export interface V9Option7ExecutionSeam {
   readonly v9Transport?: Option7HttpTransport | null
   readonly v9RaceTransport?: Option7RaceTransport | null
   readonly v9WebSocketTransport?: V9WebSocketTransport | null
+  /** The run's real broker-proxied `ScopedBrowser`, grant-bound to the approved origins (`bindScopedBrowserGrant`). */
+  readonly browser: ScopedBrowserRuntime | null
   readonly personaLedger?: PersonaObjectLedger | null
   readonly wireCatalog?: WireTemplateCatalog | null
   readonly credentialProvenance?: CredentialProvenanceStore | null
@@ -299,35 +301,3 @@ export interface V9Option7ExecutionSeam {
   readonly onError?: (err: unknown) => void
 }
 
-/** The run's wall-clock deadline + USD budget, as the seam carries them. */
-export interface V9RunBudget {
-  readonly deadlineMs?: number
-  readonly runStartedAtMs?: number
-  readonly budgetUsd?: number
-  readonly spentUsd?: () => number
-}
-
-const positiveNum = (v: unknown): number | undefined =>
-  typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined
-
-/** Resolve the run's wall-clock deadline + USD budget from the seam (shared by every seam-hosted engine). */
-export function resolveV9RunBudget(
-  seam: V9Option7ExecutionSeam,
-  runId: string,
-  fallbackStartedAt: number,
-): V9RunBudget {
-  const elapsed = seam.getMetrics?.().elapsedMs
-  const runStartedAtMs =
-    typeof elapsed === 'number' && Number.isFinite(elapsed) && elapsed >= 0 ? Date.now() - elapsed : fallbackStartedAt
-  const durationMs = positiveNum(seam.maxDurationMs) ?? readEngineRunConfig().maxDurationMs
-  const deadlineMs = positiveNum(seam.deadlineMs) ?? (durationMs !== undefined ? computeV9DeadlineMs(runStartedAtMs, durationMs) : undefined)
-  const readRun = (): ReturnType<V9Option7StorageSeam['run']> | null => {
-    try { return seam.storage.run(runId) } catch { return null }
-  }
-  const budgetUsd = positiveNum(seam.budgetUsd) ?? positiveNum(readRun()?.budgetUsd)
-  const spentUsd = (): number => Math.max(positiveNum(seam.getMetrics?.().costUsd) ?? 0, positiveNum(readRun()?.spentUsd) ?? 0)
-  return {
-    ...(deadlineMs !== undefined ? { deadlineMs, runStartedAtMs } : {}),
-    ...(budgetUsd !== undefined ? { budgetUsd, spentUsd } : {}),
-  }
-}
