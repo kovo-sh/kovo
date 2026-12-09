@@ -24,10 +24,10 @@ import {
   UNCALIBRATED_CONFIRMED_SEVERITY,
   withTenantProvenance,
 } from '../src/server/verify/confirmed-finding-copy.ts'
-import { createFindingSink } from '../src/server/verify/finding-sink.ts'
 import { buildReplayFindingPatch } from '../src/server/verify/inline/exec-verify.ts'
 import { bindConfirmedFindingIdentity } from '../src/server/verify/inline/exec-verify-finding-identity.ts'
 import type { NonAuthzCustodyRequest } from '../src/server/verify/inline/non-authz-dispatch.ts'
+import { createRecordingFindingSink } from './helpers/finding-sink-fake.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -43,7 +43,7 @@ async function harness(t: TestContext) {
   })
   const { run } = await setupApprovedRun(storage, { seeds: [ORIGIN] })
   const assignment = storage.makeWorker(run, 'investigation', run.candidates[0]!, 'cvss', 'test')
-  const sink = createFindingSink({ storage, run, assignment, secrets: [] })
+  const { sink } = createRecordingFindingSink({ storage, run, assignment })
   const findingOf = (id: string): Finding | undefined =>
     storage.queryFindings(run.id, { id, includeSuperseded: true, limit: 1 })[0]
   const specOf = (id: string) => storage.listReplaySpecsForFinding(run.id, id)[0]?.spec

@@ -2,7 +2,7 @@
  * Producer-side copy of a kernel-confirmed finding (C27 W1 CVSS cut-over, layer `verify`).
  *
  * `FindingSink.confirm` is the ONE severity / CVSS v3.1 writer: it calibrates every confirmed outcome through
- * `deriveVerifiedCvss31` from the host-verified receipt. Producers still owe a schema-valid `severity` on the replay
+ * `confirmedCvssOf` (below) over the host-verified receipt. Producers still owe a schema-valid `severity` on the replay
  * spec and finding copy they hand the sink; they read it here, from the SAME engine over the SAME receipt provenance
  * (verified class, terminal method, `requiredRole` / `resourceTenant`, host-custody `secret_disclosed`), so a persisted
  * replay spec never disagrees with its finding row and no producer hardcodes, guesses, or trusts a worker band.
@@ -12,6 +12,7 @@
 import type { CodeLocation, Finding, HttpMethod } from '../../domain.ts'
 import type { DeclarativeReplaySpec } from '../../replay-spec.ts'
 import type { IntraTenantRolePremise } from '../kernel/index.ts'
+import { assertNever } from '../run-status.ts'
 import type { ReplayProofReceiptRow } from '../storage/schema.ts'
 import { deriveVerifiedCvss31, type VerifiedCvss31 } from './cvss-v31.ts'
 import type { NonAuthzCustodyRequest } from './inline/non-authz-dispatch.ts'
@@ -227,8 +228,12 @@ export function restrictedFieldSinkSites(req: NonAuthzCustodyRequest): StaticSin
         ? [{ file: guard.file, line: guard.line, label: `privileged writer ${guard.symbol}` }]
         : []
     }
-    default:
+    // Runtime-attested premises (minted cross-tenant reference, denied-then-granted exchange pair) have no static site.
+    case 'cross_tenant_reference':
+    case 'capability_unlock':
       return []
+    default:
+      return assertNever(premise, 'restricted-field premise kind')
   }
 }
 

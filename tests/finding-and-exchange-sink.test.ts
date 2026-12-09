@@ -14,7 +14,8 @@ import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { Store } from '../src/server/store.ts'
 import { recordWireExchange } from '../src/server/verify/exchange-recorder.ts'
-import { createFindingSink, type ConfirmedOutcome } from '../src/server/verify/finding-sink.ts'
+import type { ConfirmedOutcome } from '../src/server/verify/finding-sink.ts'
+import { createRecordingFindingSink } from './helpers/finding-sink-fake.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { withEnv } from './helpers/with-env.ts'
 
@@ -117,9 +118,16 @@ function outcome(
       exchangeIds: ['ex_1'],
     },
   } satisfies Omit<ConfirmedOutcome, 'kind' | 'findingId'>
-  return kind === 'matrix_tenancy' || kind === 'corroborated'
-    ? { ...base, kind, findingId: overrides.findingId ?? `${kind}-fixed-id` }
-    : { ...base, kind, ...(overrides.findingId ? { findingId: overrides.findingId } : {}) }
+  const preMinted = overrides.findingId ? { findingId: overrides.findingId } : {}
+  switch (kind) {
+    case 'matrix_tenancy':
+    case 'corroborated':
+      return { ...base, kind, findingId: overrides.findingId ?? `${kind}-fixed-id` }
+    case 'script_proof':
+      return { ...base, kind, ...preMinted, scriptSha256: 'ab'.repeat(32) }
+    case 'kernel':
+      return { ...base, kind, ...preMinted }
+  }
 }
 
 test('FindingSink: idempotent kinds, canonical attribution, coverage, and ONE write-through counter', async t => {
@@ -132,16 +140,8 @@ test('FindingSink: idempotent kinds, canonical attribution, coverage, and ONE wr
     source: 'repo_ast',
     codeLocation: { repo: 'local', file: 'local/3f9a2c/src/notes.ts', startLine: 9, endLine: 20 },
   })
-  const metrics = { confirmedPersisted: 0 },
-    reports: { linkedFindingId: string; route: string }[] = []
-  const sink = createFindingSink({
-    storage,
-    run,
-    assignment,
-    secrets: [],
-    metrics,
-    coverage: { report: e => reports.push(e) },
-  })
+  const recorder = createRecordingFindingSink({ storage, run, assignment })
+  const { sink, metrics, coverage: reports } = recorder
 
   const first = sink.confirm(outcome('matrix_tenancy', '/api/notes/note_a_0?view=full'))
   assert.deepEqual(first, { findingId: 'matrix_tenancy-fixed-id', created: true })

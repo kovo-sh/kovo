@@ -14,6 +14,7 @@ import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { V9LiveMetrics, LiveRunGraph } from '../src/server/engine/live-adapters.ts'
 import { createV9LiveOracleHandlers } from '../src/server/engine/oracle-tool-handlers.ts'
+import { createRecordingFindingSink } from './helpers/finding-sink-fake.ts'
 import { Store } from '../src/server/store.ts'
 import type { RecordedRequestExchange } from '../src/server/trace-proof-compiler.ts'
 import type { HostCanaryMintRecord, IntraTenantRolePremise } from '../src/server/verify/inline/live-tenancy-verifier.ts'
@@ -47,6 +48,7 @@ async function withLive<T>(opts: {
     const metrics: V9LiveMetrics = { probesSent: 0, costUsd: 0, tokens: 0, confirmedPersisted: 0, startedAt: Date.now(), terminationReason: 'completed' }
     const handlers = createV9LiveOracleHandlers({
       host, run, assignment, grant, secrets: [], metrics, approvedOrigins: [origin], verifyBackend: null,
+      findingSink: createRecordingFindingSink({ storage, run, assignment, observers: { metrics } }).sink,
       hostMintLedger: opts.ledger ?? [], hostRolePremises: opts.premises ?? [],
     })
     const events = (): { kind: string; detail: Record<string, unknown> }[] =>

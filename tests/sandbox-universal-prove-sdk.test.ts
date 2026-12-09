@@ -20,6 +20,7 @@ import { RequestBroker, type Grant } from '../src/server/boundary/transport/brok
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import type { LiveRunGraph, V9LiveMetrics } from '../src/server/engine/live-adapters.ts'
 import { createV9LiveOracleHandlers } from '../src/server/engine/oracle-tool-handlers.ts'
+import { createRecordingFindingSink } from './helpers/finding-sink-fake.ts'
 import {
   executeVerifyFinding,
   type VerifyFindingOutcome,
@@ -43,7 +44,7 @@ import {
   type ScriptProofTranscriptView,
 } from '../src/server/verify/adjudicator/script-proof-adjudication.ts'
 import { createHostFactLog } from '../src/server/verify/compiler/trace-to-kernel.ts'
-import { createFindingSink, type FindingSink } from '../src/server/verify/finding-sink.ts'
+import type { FindingSink } from '../src/server/verify/finding-sink.ts'
 import {
   VERIFY_RPC_CONTEXT_NAME,
   VERIFY_RPC_SOCKET_NAME,
@@ -301,7 +302,12 @@ before(async () => {
     startedAt: Date.now(),
     terminationReason: 'completed',
   }
-  const realSink = createFindingSink({ storage, run, assignment, secrets: [], metrics })
+  const { sink: realSink } = createRecordingFindingSink({
+    storage,
+    run,
+    assignment,
+    observers: { metrics },
+  })
   const countingSink: FindingSink = {
     confirm: outcome => ((confirmCalls += 1), realSink.confirm(outcome)),
     adoptPersisted: ref => realSink.adoptPersisted(ref),

@@ -24,9 +24,10 @@ import {
   deriveVerifiedCvss31,
   type VerifiedCvssInput,
 } from '../src/server/verify/cvss-v31.ts'
-import { createFindingSink, type ConfirmedOutcome } from '../src/server/verify/finding-sink.ts'
+import type { ConfirmedOutcome } from '../src/server/verify/finding-sink.ts'
 import { lookupVulnTaxonomy, vulnTaxonomyKey } from '../src/vuln-taxonomy.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { createRecordingFindingSink } from './helpers/finding-sink-fake.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 function parseVector(vector: string): CvssV31Components {
@@ -297,7 +298,7 @@ async function sinkHarness(t: TestContext) {
     'test',
   )
   const trace = createSeamTrace()
-  const sink = createFindingSink({ storage, run, assignment, secrets: [], trace })
+  const { sink } = createRecordingFindingSink({ storage, run, assignment, observers: { trace } })
   const findingOf = (id: string): Finding | undefined =>
     storage.queryFindings(run.id, { id, includeSuperseded: true, limit: 1 })[0]
   return { sink, trace, findingOf }
@@ -410,6 +411,7 @@ test('FindingSink.confirm derives the effect data class structurally from the ho
   const workerScript = sink.confirm({
     ...writeOutcome('bola', disclosed, '/api/tasks/t_3'),
     kind: 'script_proof',
+    scriptSha256: 'cd'.repeat(32),
   })
   assert.equal(
     findingOf(workerScript.findingId)?.cvssScore,
