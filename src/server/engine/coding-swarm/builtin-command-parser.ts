@@ -16,6 +16,12 @@
 /** Host builtins served by the coding swarm host (never by the sandbox shell). */
 export const CODING_SWARM_HOST_BUILTINS: ReadonlySet<string> = new Set(['kovo-run', 'kovo-board'])
 
+const TRANSCRIPT_BUILTINS: ReadonlySet<string> = new Set([
+  ...CODING_SWARM_HOST_BUILTINS,
+  'kovo-http',
+  'kovo-prove',
+])
+
 type BuiltinPipe =
   | { readonly pipeTail?: undefined }
   | { readonly pipeTail: string; readonly pipeArgv: readonly [string, ...string[]] }
@@ -63,7 +69,10 @@ const isBlank = (ch: string): boolean => ch === ' ' || ch === '\t' || ch === '\r
  * Lex `command` into command segments separated by shell list/pipeline operators, collecting heredoc bodies per
  * segment. Returns an error result on unbalanced quotes, malformed heredoc operators, or unterminated heredocs.
  */
-function lex(command: string): { segments: Segment[]; operators: Operator[] } | { error: string } {
+function lex(
+  command: string,
+  builtins: ReadonlySet<string>,
+): { segments: Segment[]; operators: Operator[] } | { error: string } {
   const segment = (start: number): Segment => ({
     words: [],
     heredocs: [],
@@ -85,7 +94,7 @@ function lex(command: string): { segments: Segment[]; operators: Operator[] } | 
   }
   const markUnsafe = (): void => {
     // A redirection or substitution immediately after a builtin name still belongs to that invocation.
-    if (seg().words.length === 0 && CODING_SWARM_HOST_BUILTINS.has(cur)) flush()
+    if (seg().words.length === 0 && builtins.has(cur)) flush()
     seg().unsafeSyntax = true
   }
   const pushOp = (op: Operator, offset = i): void => {
@@ -303,24 +312,24 @@ function closingDoubleQuote(s: string, from: number): number {
 }
 
 /**
- * Parse one coding swarm `bash` call. Pure; never throws. `stdin === ''` is treated as absent (models routinely
- * send empty optional fields), any other `stdin` together with a heredoc is a conflict.
+ * Parse one coding swarm `bash` call. Transcript reads also recognize retired builtin names in stored calls.
+ * Empty `stdin` is treated as absent. Non-empty `stdin` conflicts with a heredoc.
  */
 export function parseCodingSwarmCommand(
   command: string,
   stdin: string | undefined,
+  mode: 'transcript' | 'execute' = 'transcript',
 ): ParsedCodingSwarmCommand {
   const trimmed = command.trim()
   if (!trimmed) return usage('bash: empty command')
-  const lexed = lex(trimmed)
+  const builtins = mode === 'execute' ? CODING_SWARM_HOST_BUILTINS : TRANSCRIPT_BUILTINS
+  const lexed = lex(trimmed, builtins)
   const builtinHeads = (segs: readonly Segment[]): string | undefined =>
-    segs
-      .map(s => s.words[0])
-      .find((w): w is string => w !== undefined && CODING_SWARM_HOST_BUILTINS.has(w))
+    segs.map(s => s.words[0]).find((w): w is string => w !== undefined && builtins.has(w))
   if ('error' in lexed) {
     // A malformed command whose first word is not a host builtin is the real shell's job to report.
     const head = trimmed.split(/[\s|&;<>]/, 1)[0] ?? ''
-    return CODING_SWARM_HOST_BUILTINS.has(head) ? usage(lexed.error) : { kind: 'shell', command }
+    return builtins.has(head) ? usage(lexed.error) : { kind: 'shell', command }
   }
   const { segments, operators } = lexed
   const builtin = builtinHeads(segments)
@@ -331,6 +340,7 @@ export function parseCodingSwarmCommand(
   let pipe: BuiltinPipe = {}
   if (tail !== undefined) {
     if (
+      !CODING_SWARM_HOST_BUILTINS.has(builtin) ||
       operators.length !== 1 ||
       operators[0] !== '|' ||
       tail.unsafeSyntax ||

@@ -159,9 +159,19 @@ describe('plain parsing', () => {
     })
   })
 
-  it('retired commands pass through to the shell', () => {
+  it('recognizes retired commands in transcripts and routes them to the shell during execution', () => {
     for (const command of ['kovo-http', 'kovo-prove']) {
-      assert.deepEqual(parseCodingSwarmCommand(command, undefined), { kind: 'shell', command })
+      assert.deepEqual(parseCodingSwarmCommand(command, undefined), {
+        kind: 'builtin',
+        builtin: command,
+        argv: [],
+        stdin: undefined,
+      })
+      assert.equal(parseCodingSwarmCommand(`${command} | rg foo`, undefined).kind, 'error')
+      assert.deepEqual(parseCodingSwarmCommand(command, undefined, 'execute'), {
+        kind: 'shell',
+        command,
+      })
     }
   })
 

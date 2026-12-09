@@ -114,7 +114,7 @@ async function dispatchBash(
     h.counter('tool.invalid_args')
     return usageError('bash: invalid_args: "stdin" must be a string when provided')
   }
-  const parsed = parseCodingSwarmCommand(a.command, a.stdin)
+  const parsed = parseCodingSwarmCommand(a.command, a.stdin, 'execute')
   if (parsed.kind === 'error') return usageError(parsed.message)
   if (parsed.kind === 'builtin') {
     const result = await dispatchCodingSwarmBuiltin(
