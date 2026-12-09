@@ -43,6 +43,7 @@ import {
   normalizeRefreshAbortError,
   throwIfRefreshAborted,
 } from './refresh-abort.ts'
+import { deriveExpRefreshSchedule } from './observed-custody-manifest.ts'
 import {
   calibrationForRequest,
   normalizeVerifyPath,
@@ -150,6 +151,7 @@ export async function refreshBrowserSessionWith(
     allowedOrigins: originAllowlist,
     idpOrigins: options.idpOrigins,
     scopePolicy: effectiveScopePolicy,
+    custodyManifest: options.custodyManifest,
   })
   const inputStorageState = normalizePlaywrightStorageState(options.storageState)
   const { storageState: filteredInputStorageState } = filterStorageStateForRefresh(
@@ -275,16 +277,32 @@ export async function refreshBrowserSessionWith(
           }),
       })
 
+    // The capture-time minter allowlist carries forward; the `exp` refresh point follows the rotated credential.
+    const nowMs = Date.now()
+    const expRefresh = deriveExpRefreshSchedule(Object.values(mergedHeaders), nowMs)
+    const custodyManifest = options.custodyManifest
+      ? {
+          ...options.custodyManifest,
+          expRefresh: expRefresh
+            ? {
+                issuedAtMs: expRefresh.issuedAtMs,
+                expiresAtMs: expRefresh.expiresAtMs,
+                refreshAtMs: expRefresh.refreshAtMs,
+              }
+            : undefined,
+        }
+      : undefined
     const updatedBundle = normalizeBrowserStorageBundle(
       {
         v: 1,
         kind: 'browser_session',
         targetOrigin: targetUrl.origin,
-        capturedAt: Date.now(),
+        capturedAt: nowMs,
         storageState: freshStorageState,
         ...(livenessCalibration ? { livenessCalibration } : {}),
         ...(Object.keys(mergedHeaders).length ? { observedHeaders: mergedHeaders } : {}),
         ...(mergedByOrigin ? { observedHeadersByOrigin: mergedByOrigin } : {}),
+        ...(custodyManifest ? { custodyManifest } : {}),
       },
       targetUrl.origin,
     )
@@ -307,6 +325,7 @@ export async function refreshBrowserSessionWith(
       cookiesCount: updatedBundle.storageState.cookies.length,
       observedHeaders: mergedHeaders,
       ...(session.expiresAt ? { expiresAt: session.expiresAt } : {}),
+      ...(expRefresh ? { expRefresh } : {}),
     }
   } catch (err) {
     throw normalizeRefreshAbortError(err, signal) // abort-racing teardown noise -> typed cancellation

@@ -21,3 +21,14 @@ export const PERSONA_TOKEN_DISCOVERY_BUDGET = Object.freeze({
   maxNodes: 4_096,
   maxReplayCandidates: 8,
 })
+
+/**
+ * Login-capture credential provenance. Capture records at most `maxExchanges` request/response pairs and
+ * reads at most `maxResponseBodyChars` of each JSON response body; beyond either bound the custody manifest
+ * reports `truncated` (an unrecorded minter is simply never allowlisted, so truncation fails closed).
+ * The JSON walk itself reuses `PERSONA_TOKEN_DISCOVERY_BUDGET`.
+ */
+export const CREDENTIAL_PROVENANCE_BUDGET = Object.freeze({
+  maxExchanges: 2_048,
+  maxResponseBodyChars: 262_144,
+})

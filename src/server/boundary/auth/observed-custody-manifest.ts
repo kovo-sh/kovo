@@ -1,0 +1,274 @@
+/**
+ * `ObservedCustodyManifest`: what the operator's own login capture proved about credential custody.
+ *
+ * - `refreshTuples`: the exact `(origin, method, path)` endpoints whose responses minted a credential the app
+ *   then sent (traced by `traceCredentialProvenance`). Capturing them is the operator approval: the unattended
+ *   refresher may replay exactly these mutations, and their origins are the login's credential-minting IdP
+ *   origins — no hosted-IdP domain suffix list and no framework token-path table.
+ * - `expRefresh`: a proactive refresh point derived from the observed JWT credentials' own `iat`/`exp` claims.
+ *
+ * Decisions emit `auth.custody_manifest.enforced` / `auth.exp_refresh.scheduled` (origins, methods, paths, and
+ * times only — never credential values).
+ */
+import { CREDENTIAL_PROVENANCE_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
+import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
+import { credentialShape, traceCredentialProvenance } from './credential-provenance.ts'
+import type { CapturedExchange } from './credential-provenance.ts'
+import { decodeJwtPayloadObject } from './persona-auth-tokens.ts'
+import type {
+  CustodyTuple,
+  ExpRefreshPoint,
+  ObservedCustodyManifest,
+} from '../custody/vault-types.ts'
+
+export type { ObservedCustodyManifest } from '../custody/vault-types.ts'
+
+export interface ExpRefreshSchedule extends ExpRefreshPoint {
+  /** Delay from the scheduling instant to `refreshAtMs` (0 = refresh now). */
+  readonly intervalMs: number
+}
+
+export type CustodyEvent =
+  | {
+      readonly type: 'auth.custody_manifest.enforced'
+      readonly origin: string
+      readonly method: string
+      readonly path: string
+      readonly allowed: boolean
+    }
+  | {
+      readonly type: 'auth.exp_refresh.scheduled'
+      readonly expiresAtMs: number
+      readonly refreshAtMs: number
+      readonly intervalMs: number
+    }
+
+export type CustodyEventSink = (event: CustodyEvent) => void
+
+/** Default sink: one structured JSON line per decision (secret-free by construction). */
+const logCustodyEvent: CustodyEventSink = event => {
+  console.info(JSON.stringify(event))
+}
+
+/**
+ * Proactive refresh point as a fraction of the credential's own observed lifetime (`iat` -> `exp`): the session
+ * rotates while a quarter of its lifetime remains, whatever the issuer's lifetime is.
+ */
+const EXP_REFRESH_LIFETIME_FRACTION = 0.75
+
+/** The `<credentials>` part of `<scheme> <credentials>`, else the whole value. */
+function credentialPart(value: string): string {
+  const trimmed = value.trim()
+  const space = trimmed.indexOf(' ')
+  return space > 0 ? trimmed.slice(space + 1).trim() : trimmed
+}
+
+/**
+ * Earliest-expiring JWT credential among `credentials` (raw header values) that is still live at `nowMs`, and
+ * its refresh point. `null` when no live JWT with a numeric `exp` was sent.
+ */
+export function deriveExpRefreshSchedule(
+  credentials: Iterable<string>,
+  nowMs: number,
+  onEvent: CustodyEventSink = logCustodyEvent,
+): ExpRefreshSchedule | null {
+  let best: { issuedAtMs: number; expiresAtMs: number } | null = null
+  for (const raw of credentials) {
+    const value = credentialPart(raw)
+    if (credentialShape(value) !== 'jwt') continue
+    const claims = decodeJwtPayloadObject(value)
+    const exp = claims?.exp
+    if (typeof exp !== 'number' || !Number.isFinite(exp)) continue
+    const expiresAtMs = Math.floor(exp * 1000)
+    if (expiresAtMs <= nowMs || (best && best.expiresAtMs <= expiresAtMs)) continue
+    const iat = claims?.iat
+    const iatMs = typeof iat === 'number' && Number.isFinite(iat) ? Math.floor(iat * 1000) : null
+    best = { issuedAtMs: iatMs !== null && iatMs < expiresAtMs ? iatMs : nowMs, expiresAtMs }
+  }
+  if (!best) return null
+  const lifetimeMs = best.expiresAtMs - best.issuedAtMs
+  const refreshAtMs = Math.max(
+    nowMs,
+    Math.floor(best.issuedAtMs + lifetimeMs * EXP_REFRESH_LIFETIME_FRACTION),
+  )
+  const schedule = { ...best, refreshAtMs, intervalMs: refreshAtMs - nowMs }
+  onEvent({
+    type: 'auth.exp_refresh.scheduled',
+    expiresAtMs: schedule.expiresAtMs,
+    refreshAtMs: schedule.refreshAtMs,
+    intervalMs: schedule.intervalMs,
+  })
+  return schedule
+}
+
+/** Build the manifest from one login capture's exchanges (response-arrival order). */
+export function captureCustodyManifest(params: {
+  readonly exchanges: readonly CapturedExchange[]
+  /** The recorder dropped exchanges or bodies over `CREDENTIAL_PROVENANCE_BUDGET`. */
+  readonly truncated?: boolean | undefined
+  readonly nowMs?: number | undefined
+  readonly onEvent?: CustodyEventSink | undefined
+}): ObservedCustodyManifest {
+  const nowMs = params.nowMs ?? Date.now()
+  const trace = traceCredentialProvenance(params.exchanges)
+  const tuples = new Map<string, CustodyTuple>()
+  for (const { minter } of trace.links) {
+    const origin = normalizeScopeOrigin(minter.origin)
+    if (!origin) continue
+    const tuple = { origin, method: minter.method, path: minter.path }
+    tuples.set(JSON.stringify([tuple.origin, tuple.method, tuple.path]), tuple)
+  }
+  const sent = params.exchanges.flatMap(exchange =>
+    Object.entries(exchange.requestHeaders).flatMap(([name, value]) =>
+      name.toLowerCase() === 'cookie'
+        ? value.split(';').map(pair => pair.slice(pair.indexOf('=') + 1))
+        : [value],
+    ),
+  )
+  const schedule = deriveExpRefreshSchedule(sent, nowMs, params.onEvent)
+  return {
+    v: 1,
+    capturedAt: nowMs,
+    refreshTuples: [...tuples.values()],
+    ...(schedule
+      ? {
+          expRefresh: {
+            issuedAtMs: schedule.issuedAtMs,
+            expiresAtMs: schedule.expiresAtMs,
+            refreshAtMs: schedule.refreshAtMs,
+          },
+        }
+      : {}),
+    truncated: Boolean(params.truncated) || trace.truncated,
+  }
+}
+
+/** Origins whose responses minted a credential the app sent during login (the observed IdP/auth origins). */
+export function credentialMintingOrigins(
+  manifest: ObservedCustodyManifest | undefined,
+): ReadonlySet<string> {
+  return new Set((manifest?.refreshTuples ?? []).map(tuple => tuple.origin))
+}
+
+/**
+ * Exact-tuple allowlist for unattended refresh mutations: only an `(origin, method, path)` the operator's login
+ * capture proved to mint a consumed credential. No manifest admits nothing.
+ */
+export function isRefreshRequestAllowed(
+  manifest: ObservedCustodyManifest | undefined,
+  request: { readonly method: string; readonly url: URL },
+  onEvent: CustodyEventSink = logCustodyEvent,
+): boolean {
+  const origin = normalizeScopeOrigin(request.url.origin) ?? request.url.origin
+  const method = (request.method || 'GET').toUpperCase()
+  const path = request.url.pathname
+  const allowed = Boolean(
+    manifest?.refreshTuples.some(
+      tuple => tuple.origin === origin && tuple.method === method && tuple.path === path,
+    ),
+  )
+  onEvent({ type: 'auth.custody_manifest.enforced', origin, method, path, allowed })
+  return allowed
+}
+
+interface PlaywrightResponseShape {
+  url(): string
+  status(): number
+  request(): {
+    method(): string
+    resourceType?(): string
+    headers(): Record<string, string>
+    allHeaders?(): Promise<Record<string, string>>
+  }
+  headers(): Record<string, string>
+  allHeaders?(): Promise<Record<string, string>>
+  text?(): Promise<string>
+}
+
+/**
+ * Only script-initiated API responses (`xhr` / `fetch`) can hand a credential to app code, so only their bodies
+ * are read; rendered resources and open-ended streams (`text/event-stream`) never block capture completion.
+ */
+const READ_BODY_RESOURCE_TYPES = new Set(['xhr', 'fetch'])
+
+function readsBody(
+  resourceType: string | undefined,
+  status: number,
+  headers: Record<string, string>,
+): boolean {
+  if (resourceType !== undefined && !READ_BODY_RESOURCE_TYPES.has(resourceType)) return false
+  if (status >= 300 && status < 400) return false
+  const contentType =
+    Object.entries(headers).find(([name]) => name.toLowerCase() === 'content-type')?.[1] ?? ''
+  return !contentType.toLowerCase().includes('text/event-stream')
+}
+
+function isResponseShape(value: unknown): value is PlaywrightResponseShape {
+  const rec = value as Partial<PlaywrightResponseShape> | null
+  return (
+    typeof rec === 'object' &&
+    rec !== null &&
+    typeof rec.url === 'function' &&
+    typeof rec.status === 'function' &&
+    typeof rec.request === 'function' &&
+    typeof rec.headers === 'function'
+  )
+}
+
+/**
+ * Per-capture exchange recorder for Playwright `page.on('response')`. Order is fixed at the synchronous
+ * `response` event; header/body reads resolve in `settle()`. Bounded by `CREDENTIAL_PROVENANCE_BUDGET`.
+ */
+export function createCustodyExchangeRecorder(): {
+  onResponse: (value: unknown) => void
+  settle: () => Promise<{ exchanges: CapturedExchange[]; truncated: boolean }>
+} {
+  const pending: Array<Promise<CapturedExchange | null>> = []
+  let truncated = false
+  const read = async (response: PlaywrightResponseShape): Promise<CapturedExchange | null> => {
+    const request = response.request()
+    const requestHeaders = (await request.allHeaders?.()) ?? request.headers()
+    const responseHeaders = (await response.allHeaders?.()) ?? response.headers()
+    const status = response.status()
+    // A closed-page body read has no text; the headers above remain evidence.
+    const text = readsBody(request.resourceType?.(), status, responseHeaders)
+      ? await response.text?.().catch(() => undefined)
+      : undefined
+    if (text !== undefined && text.length > CREDENTIAL_PROVENANCE_BUDGET.maxResponseBodyChars)
+      truncated = true
+    const responseBody =
+      text !== undefined && text.length <= CREDENTIAL_PROVENANCE_BUDGET.maxResponseBodyChars
+        ? text
+        : undefined
+    return {
+      method: request.method(),
+      url: response.url(),
+      requestHeaders,
+      status,
+      responseHeaders,
+      responseBody,
+    }
+  }
+  return {
+    onResponse(value) {
+      if (!isResponseShape(value)) return
+      if (pending.length >= CREDENTIAL_PROVENANCE_BUDGET.maxExchanges) {
+        truncated = true
+        return
+      }
+      // A page torn down mid-read yields no exchange: the manifest reports it as `truncated`.
+      pending.push(
+        read(value).catch(() => {
+          truncated = true
+          return null
+        }),
+      )
+    },
+    async settle() {
+      const exchanges = (await Promise.all(pending)).filter(
+        (entry): entry is CapturedExchange => entry !== null,
+      )
+      return { exchanges, truncated }
+    },
+  }
+}

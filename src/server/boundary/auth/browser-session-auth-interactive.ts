@@ -130,10 +130,11 @@ export async function detectInteractiveProxyResponseError(
  * - `capturedAppOrigins`: visited first-party app origins (same apex or initial allowlist)
  * - `capturedIdpOrigins`: visited auth/IdP origins approved by the human operator during sign-in
  *
- * `isKnownHostedIdpHost` is the facade-owned hosted-IdP suffix predicate (`classifyInteractiveCapturedOrigins`).
+ * `isCredentialMintingOrigin` is the facade-owned custody-manifest predicate (`classifyInteractiveCapturedOrigins`):
+ * an origin whose response minted a credential the app then sent is an observed auth/IdP origin.
  */
 export function classifyCapturedOriginsWithIdpHosts(
-  isKnownHostedIdpHost: (hostname: string) => boolean,
+  isCredentialMintingOrigin: (origin: string) => boolean,
   params: {
     targetOrigin: string
     initialAllowedOrigins?: readonly string[]
@@ -243,8 +244,8 @@ export function classifyCapturedOriginsWithIdpHosts(
     }
   }
 
-  // Also detect embedded/XHR auth origins (e.g. Clerk FAPI `clerk.dyad.sh`, `*.clerk.accounts.dev`,
-  // Auth0, Supabase, Firebase, Google/Microsoft OAuth) seen during the login flow.
+  // Also detect embedded/XHR auth origins seen during the login flow: an auth subdomain of the app, or any
+  // origin the custody manifest observed minting a credential the app then sent.
   const storageOrigins = new Set<string>()
   for (const entry of storageState?.origins ?? []) {
     const norm = validateAndNormalizeOriginEntry(
@@ -259,13 +260,7 @@ export function classifyCapturedOriginsWithIdpHosts(
   for (const raw of candidateAuthOrigins) {
     const norm = validateAndNormalizeOriginEntry(raw, allowLocalLab, 'idpOrigins', false)
     if (!norm || appOriginsSet.has(norm)) continue
-    let host = ''
-    try {
-      host = normalizeHostname(new URL(norm).hostname)
-    } catch {
-      continue
-    }
-    if (isAuthSubdomainOfApp(norm) || isKnownHostedIdpHost(host)) {
+    if (isAuthSubdomainOfApp(norm) || isCredentialMintingOrigin(norm)) {
       idpOriginsSet.add(norm)
     }
   }

@@ -4,7 +4,7 @@
  */
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { PlaywrightChromiumLaunchOptions } from '../browser/launch.ts'
-import type { BrowserLivenessCalibration } from '../custody/vault-types.ts'
+import type { BrowserLivenessCalibration, ObservedCustodyManifest } from '../custody/vault-types.ts'
 import type {
   BrowserStorageBundle,
   MintedPersonaSession,
@@ -135,6 +135,8 @@ export interface RefreshBrowserSessionOptions {
   originAllowlist?: readonly string[]
   /** Explicit, operator-approved IdP origins (from login/IdP config — NEVER "any public HTTPS"). */
   idpOrigins?: readonly string[]
+  /** Login-capture custody manifest: exact `(origin, method, path)` minters the refresher may replay. */
+  custodyManifest?: ObservedCustodyManifest | undefined
   /** Host-derived project/run ScopePolicy enforced on refresher proxy & browser routes (REQUIRED). */
   scopePolicy: ScopePolicy
   /** Required attestation (`true`) confirming host-derived `ScopePolicy`; enforced unconditionally (R3-08 / R4-H-3). */
@@ -177,6 +179,8 @@ export interface RefreshedBrowserSession {
   cookiesCount: number
   observedHeaders: Record<string, string>
   expiresAt?: number
+  /** Proactive refresh point from the refreshed JWT credentials' own `iat` / `exp` (absent: no live JWT). */
+  expRefresh?: { issuedAtMs: number; expiresAtMs: number; refreshAtMs: number; intervalMs: number }
 }
 
 // ---------------------------------------------------------------------------

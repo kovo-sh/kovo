@@ -47,6 +47,29 @@ const LIVENESS_CALIBRATION = z.object({
   spaCatchallFp: BODY_FP.optional(),
 })
 
+const CUSTODY_ORIGIN = z
+  .string()
+  .refine(value => URL.canParse(value) && new URL(value).origin === value)
+const CUSTODY_MANIFEST = z.strictObject({
+  v: z.literal(1),
+  capturedAt: z.number().int().nonnegative(),
+  refreshTuples: z.array(
+    z.strictObject({
+      origin: CUSTODY_ORIGIN,
+      method: z.string().regex(/^[A-Z]+$/),
+      path: z.string().startsWith('/'),
+    }),
+  ),
+  expRefresh: z
+    .strictObject({
+      issuedAtMs: z.number().int().nonnegative(),
+      expiresAtMs: z.number().int().positive(),
+      refreshAtMs: z.number().int().nonnegative(),
+    })
+    .optional(),
+  truncated: z.boolean(),
+})
+
 /** Validate and sanitize an untrusted Playwright `storageState` object. */
 export function normalizePlaywrightStorageState(input: unknown): PlaywrightStorageState {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
@@ -197,6 +220,12 @@ export function normalizeBrowserStorageBundle(
   if (calibration && !calibration.success)
     throw new Error('Invalid browser session liveness calibration.')
   const livenessCalibration = calibration?.data
+  const custody =
+    isWrapped && rec.custodyManifest !== undefined
+      ? CUSTODY_MANIFEST.safeParse(rec.custodyManifest)
+      : undefined
+  if (custody && !custody.success) throw new Error('Invalid browser session custody manifest.')
+  const custodyManifest = custody?.data
   if (livenessCalibration) {
     const url = new URL(livenessCalibration.url)
     if (
@@ -224,6 +253,7 @@ export function normalizeBrowserStorageBundle(
     ...(livenessCalibration ? { livenessCalibration } : {}),
     ...(Object.keys(mergedHeaders).length ? { observedHeaders: mergedHeaders } : {}),
     ...(Object.keys(observedHeadersByOrigin).length ? { observedHeadersByOrigin } : {}),
+    ...(custodyManifest ? { custodyManifest } : {}),
   }
 }
 
