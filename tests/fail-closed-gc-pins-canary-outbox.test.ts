@@ -227,7 +227,7 @@ test('C8-S5 canary outbox: faulted OOB + second-order promotions are 100% promot
   const setup = setupRun(store, 'Canary outbox run')
   t.after(() => evictSecondOrderSurfacesForRun(setup.runId))
 
-  const broker1 = new CanaryBroker({ storage: store, outbox: new SqliteCanaryOutbox(store.client) })
+  const broker1 = new CanaryBroker({ publicProfile: { allowlist: ['*'] }, storage: store, outbox: new SqliteCanaryOutbox(store.client) })
   const minted = Array.from({ length: 4 }, (_, i) => broker1.mintCanary(setup.runId, `oob-${i}`, ORIGIN, { storage: store, assignmentId: setup.worker.id }))
   const so = broker1.mintSecondOrderCanary({
     runId: setup.runId,
@@ -259,7 +259,7 @@ test('C8-S5 canary outbox: faulted OOB + second-order promotions are 100% promot
 
   // Restart: a fresh broker (fresh in-memory state) recovers the outbox on construction.
   evictSecondOrderSurfacesForRun(setup.runId)
-  const broker2 = new CanaryBroker({ storage: store, outbox: new SqliteCanaryOutbox(store.client) })
+  const broker2 = new CanaryBroker({ publicProfile: { allowlist: ['*'] }, storage: store, outbox: new SqliteCanaryOutbox(store.client) })
   t.after(() => { try { broker2.closeOob() } catch (error) { void error } })
   const telemetry = broker2.canaryPersistenceTelemetry()
   assert.equal(telemetry.lastRecovery?.status, 'ok')
@@ -289,7 +289,7 @@ test('C8-S5 canary outbox: repeated promotion faults dead-letter instead of loop
   assert.equal(observed.status, 'ok')
   const dup = outbox.observe({ kind: 'oob_callback', runId: null, dedupeKey: 'k1', payload: { bogus: true } })
   assert.equal(dup.status === 'ok' && observed.status === 'ok' && dup.value.id === observed.value.id, true, 'observe is idempotent')
-  const broker = new CanaryBroker({ storage: store, outbox })
+  const broker = new CanaryBroker({ publicProfile: { allowlist: ['*'] }, storage: store, outbox })
   t.after(() => { try { broker.closeOob() } catch (error) { void error } })
   broker.recoverOutbox()
   const counts = outbox.counts()

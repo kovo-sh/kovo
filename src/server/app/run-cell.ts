@@ -69,11 +69,14 @@ export interface RunCellResult {
   readonly engine: KovoEngineResult | null
   readonly spendUsd: number
   readonly durationMs: number
-  readonly probesSent: number
-  readonly confirmedPersisted: number
+  /** The seam's terminal metrics snapshotted BEFORE disposal; `unavailable` never reads as a clean `0`. */
+  readonly terminalMetrics: RunCellTerminalMetrics
   /** Declared principals as bound into the seam (secret-free). */
   readonly principals: readonly InProcessPrincipalSummary[]
-  /** Host counters: `run_cell.*`, `seam.browser_bound`, `seam.in_process.*` + the run graph's `SeamTrace`. */
+  /**
+   * Host counters: `run_cell.*`, `cell.metrics_measured` / `cell.metrics_unavailable`, `seam.browser_bound`,
+   * `seam.in_process.*` + the run graph's `SeamTrace`.
+   */
   readonly hostCounters: Readonly<Record<string, number>>
   /** Bridge counters (`broker.*`, `kernel.*`, `coverage.*`, ...) from the run's completion / failure event. */
   readonly engineCounters: Readonly<Record<string, number>>
@@ -84,6 +87,43 @@ export interface RunCellResult {
    * ledger); `null` when the engine never ran or the bound runtime carries no coverage ledger.
    */
   readonly coverageSummary: RuntimeCoverageSummary | null
+}
+
+/** The seam's terminal run metrics: measured before the cell disposed them, or explicitly unavailable (never `0`). */
+export type RunCellTerminalMetrics =
+  | {
+      readonly kind: 'measured'
+      readonly probesSent: number
+      readonly confirmedPersisted: number
+      readonly costUsd: number
+      readonly tokens: number
+      readonly elapsedMs: number
+      readonly terminationReason: string
+    }
+  | { readonly kind: 'unavailable'; readonly reason: string }
+
+/** Snapshot the seam's metrics now (call before `cell.dispose()`); a missing port or a throwing read is `unavailable`. */
+export function snapshotTerminalMetrics(
+  seam: Pick<V9Option7ExecutionSeam, 'getMetrics'>,
+): RunCellTerminalMetrics {
+  if (seam.getMetrics === undefined)
+    return { kind: 'unavailable', reason: 'seam exposes no getMetrics port' }
+  let m: ReturnType<NonNullable<V9Option7ExecutionSeam['getMetrics']>>
+  try {
+    m = seam.getMetrics()
+  } catch (err) {
+    return { kind: 'unavailable', reason: `getMetrics failed: ${seamFailureMessage(err)}` }
+  }
+  const { probesSent, confirmedPersisted, costUsd, tokens, elapsedMs, terminationReason } = m
+  return {
+    kind: 'measured',
+    probesSent,
+    confirmedPersisted,
+    costUsd,
+    tokens,
+    elapsedMs,
+    terminationReason,
+  }
 }
 
 const TERMINAL_EVENTS: ReadonlySet<string> = new Set(['v9.option7.completed', 'v9.option7.failed'])
@@ -166,30 +206,32 @@ export async function runCell(opts: RunCellOptions): Promise<RunCellResult> {
     },
   }
   let tokenTelemetry: RunTokenTelemetrySummary
+  let terminalMetrics: RunCellTerminalMetrics
   try {
     await runCodingSwarmOnSeam(seam, { id: cell.run.id }, observed)
   } finally {
-    // Run-scoped telemetry is purged by the session's disposers: read it first.
+    // Run-scoped telemetry and metrics are purged by the session's disposers: read them first.
     tokenTelemetry = getRunTokenTelemetrySummary(cell.run.id)
+    terminalMetrics = snapshotTerminalMetrics(base)
     await cell.dispose()
   }
-  const metrics = base.getMetrics?.()
+  const measured = terminalMetrics.kind === 'measured' ? terminalMetrics : null
   const err = (failure as { err: unknown } | null)?.err
   const result = engineResult as KovoEngineResult | null
   return {
     runId: cell.run.id,
     engineId: engine.id,
-    stopReason: classifyStop(err, metrics?.terminationReason, opts.signal),
+    stopReason: classifyStop(err, measured?.terminationReason, opts.signal),
     error: failure ? seamFailureMessage(err) : null,
     engine: result,
-    spendUsd: Math.max(metrics?.costUsd ?? 0, result?.spendUsd ?? 0),
+    spendUsd: Math.max(measured?.costUsd ?? 0, result?.spendUsd ?? 0),
     durationMs: Date.now() - startedAt,
-    probesSent: metrics?.probesSent ?? 0,
-    confirmedPersisted: metrics?.confirmedPersisted ?? 0,
+    terminalMetrics,
     principals: cell.principals,
     hostCounters: {
       ...cell.counters(),
       'run_cell.executions': 1,
+      [`cell.metrics_${terminalMetrics.kind}`]: 1,
       ...(opts.llm.kind === 'cassette' ? { [`run_cell.llm_cassette_${opts.llm.mode}`]: 1 } : {}),
     },
     engineCounters,

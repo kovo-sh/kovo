@@ -9,7 +9,8 @@
  *
  *   - H3 footer: every tool result ends with ONE compact `[host progress]` line (raw slots, `idle_slots=<N>`, while
  *     no worker runs `zero_worker_elapsed=<S>s`, the integrated `idle_slot_seconds=<N>s` and the pool's `ramp=<fact>`)
- *     plus one raw `reads_since_live_probe` fact per active worker (Law 3: a count, never a gate), the `SwarmBoard`
+ *     plus one raw `reads_since_live_probe` fact per active worker and one `worker_live_facts` JSON line (`live401`,
+ *     `live5xx`, `probesSinceProve`, `lastReject`, `unprovedDiffs`; Law 3: raw facts, never a gate), the `SwarmBoard`
  *     delta since the run-wide cursor and kernel `proveCalls` per oracle. `wait_for_workers` returns `wokeOn`
  *     (including the physical `heartbeat` wake) verbatim.
  *   - H2 `finish_scan`: at most ONE raw-fact reflection per run while workers are still active, or more observed
@@ -27,7 +28,7 @@ import type { Tool } from '@earendil-works/pi-ai'
 import { isRunRefusal, type TurnProgress } from '../../core/budgets/turn-gate.ts'
 import type { RuntimeSandboxPort } from '../../core/ports/kovo-scan-runtime.ts'
 import { isContextLengthRejection } from './swarm-llm-types.ts'
-import type { SwarmWorkerPool } from './swarm-worker-loop.ts'
+import type { SwarmWorkerFacts, SwarmWorkerPool } from './swarm-worker-loop.ts'
 import { COORDINATOR_BOARD_ID } from './swarm-worker-loop.ts'
 import {
   parseWorkerBrief,
@@ -143,6 +144,12 @@ export interface CoordinatorSessionOptions {
   readonly progress: TurnProgress
   readonly counter: (name: string, delta?: number) => void
   readonly now: () => number
+}
+
+/** Raw Law-3 live facts of one active worker for the footer (counts and route keys only; never a gate). */
+function liveFacts(f: SwarmWorkerFacts): Readonly<Record<string, unknown>> {
+  const { live401, live5xx, probesSinceProve, lastReject, unprovedDiffs } = f
+  return { live401, live5xx, probesSinceProve, lastReject, unprovedDiffs }
 }
 
 /** Scratch file the Coordinator's handoff note is saved to. */
@@ -331,6 +338,7 @@ class CoordinatorSession {
       await this.append(msg, undefined, call.function.name)
     },
     stopped: () => this.finished,
+    counter: name => this.o.counter(name),
   }
 
   private async dispatch(call: SwarmLlmToolCall): Promise<string> {
@@ -432,8 +440,13 @@ class CoordinatorSession {
       active.length > 0
         ? [
             `reads_since_live_probe ${active.map(f => `${f.workerId}=${f.readsSinceLiveProbe}`).join(' ')}`,
+            `worker_live_facts ${JSON.stringify(Object.fromEntries(active.map(f => [f.workerId, liveFacts(f)])))}`,
           ]
         : []
+    const withDiffs = active.filter(f => f.unprovedDiffs.length > 0).length
+    if (withDiffs > 0) o.counter('unproved_diffs_surfaced', withDiffs)
+    const withReject = active.filter(f => f.lastReject !== null).length
+    if (withReject > 0) o.counter('worker.last_reject_reported', withReject)
     const board =
       delta.events.length > 0
         ? [

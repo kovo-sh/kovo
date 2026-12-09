@@ -30,7 +30,7 @@ function makeTempDir(t: TestContext, prefix: string): string {
 describe('R4-H-20: OOB callback quota-first ingest, protected budget, amortized pruning & IP rate limiting', () => {
   test('Guard 1: >10,000 distinct-path callbacks for ONE pending token stay strictly bounded with flat insert latency', (t: TestContext) => {
     let now = 1_700_000_000_000
-    const relay = new OobRelay({ now: () => now })
+    const relay = new OobRelay({ allowlist: ['*'], now: () => now })
     t.after(() => relay.close())
 
     const token = makeToken(1)
@@ -126,7 +126,7 @@ describe('R4-H-20: OOB callback quota-first ingest, protected budget, amortized 
   })
 
   test('Guard 1b: >10,000 callbacks from a single IP hit per-token quota then IP rate limit with zero SQLite bloat', (t: TestContext) => {
-    const relay = new OobRelay()
+    const relay = new OobRelay({ allowlist: ['*'] })
     t.after(() => relay.close())
 
     const token = makeToken(2)
@@ -163,7 +163,7 @@ describe('R4-H-20: OOB callback quota-first ingest, protected budget, amortized 
   })
 
   test('Guard 2: multi-token flood stays bounded by oobMaxCallbacksPerRun & oobMaxProtectedCallbacks while isolating healthy tokens', (t: TestContext) => {
-    const relay = new OobRelay({
+    const relay = new OobRelay({ allowlist: ['*'],
       maxCallbacksPerToken: 16,
       maxProtectedCallbacks: 40,
       maxCallbacksPerRun: 60,
@@ -242,7 +242,7 @@ describe('R4-H-20: OOB callback quota-first ingest, protected budget, amortized 
 
   test('Guard 3a: CanaryBroker HTTP ingest enforces per-IP rate limit with 429 and resets after window', async (t: TestContext) => {
     let now = 1_800_000_000_000
-    const broker = new CanaryBroker({
+    const broker = new CanaryBroker({ publicProfile: { allowlist: ['*'] },
       now: () => now,
       maxCallbacksPerIpWindow: 10,
       ipRateLimitWindowMs: 10_000,
@@ -290,7 +290,7 @@ describe('R4-H-20: OOB callback quota-first ingest, protected budget, amortized 
 
   test('Guard 3b: bounded LRU per-IP tracker never grows past maxTrackedSourceIps under spoofed-IP flood', (t: TestContext) => {
     let now = 1_900_000_000_000
-    const relay = new OobRelay({
+    const relay = new OobRelay({ allowlist: ['*'],
       now: () => now,
       maxCallbacksPerIpWindow: 5,
       ipRateLimitWindowMs: 60_000,
@@ -317,7 +317,7 @@ describe('R4-H-20: OOB callback quota-first ingest, protected budget, amortized 
     const token = makeToken(77)
 
     // Initialize schema then close so we can seed 250 legacy rows directly into SQLite.
-    const initRelay = new OobRelay({ directory: dir, maxCallbacksPerToken: 10 })
+    const initRelay = new OobRelay({ allowlist: ['*'], directory: dir, maxCallbacksPerToken: 10 })
     initRelay.registerCanary({ runId: 'run-legacy', canaryId: 'c-legacy', token })
     initRelay.subscribe({
       runId: 'run-legacy',
@@ -347,7 +347,7 @@ describe('R4-H-20: OOB callback quota-first ingest, protected budget, amortized 
       db.close()
     }
 
-    const relay = new OobRelay({ directory: dir, maxCallbacksPerToken: 10 })
+    const relay = new OobRelay({ allowlist: ['*'], directory: dir, maxCallbacksPerToken: 10 })
     t.after(() => relay.close())
 
     // callbacksForToken obeys default maxCallbacksPerToken LIMIT (10) and explicit smaller LIMIT (4).
@@ -376,7 +376,7 @@ describe('R4-H-20: OOB callback quota-first ingest, protected budget, amortized 
 
   test('Guard 4: amortized pruning excludes protected pending rows from unprotected counts and never starves protected rows', (t: TestContext) => {
     let now = 2_000_000_000_000
-    const relay = new OobRelay({
+    const relay = new OobRelay({ allowlist: ['*'],
       now: () => now,
       maxUnclaimedCallbacks: 10,
       maxProtectedCallbacks: 50,

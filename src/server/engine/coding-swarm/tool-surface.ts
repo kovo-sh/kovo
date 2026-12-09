@@ -179,6 +179,8 @@ export interface ToolCallBatch<T> {
   readonly commit: (call: SwarmLlmToolCall, result: T) => Promise<void>
   /** Read after every commit: `true` (a terminal control tool settled) skips every later call. */
   readonly stopped: () => boolean
+  /** Run telemetry sink: receives `tool_batch.parallel` / `tool_batch.single` (one per executed group). */
+  readonly counter: (name: 'tool_batch.parallel' | 'tool_batch.single') => void
 }
 
 /**
@@ -187,6 +189,7 @@ export interface ToolCallBatch<T> {
  * order whatever the completion order, so the append-only transcript (and the provider KV prefix built from it) is
  * byte-identical to sequential execution. Every call of a run settles before anything is committed; a rejection is
  * rethrown at its own index after the earlier results were committed (sequential semantics, no orphaned work).
+ * Each executed group counts once: `tool_batch.parallel` (>= 2 overlapping calls) or `tool_batch.single`.
  */
 export async function runToolCallBatch<T>(
   calls: readonly SwarmLlmToolCall[],
@@ -203,6 +206,7 @@ export async function runToolCallBatch<T>(
         group.push(calls[i + group.length]!)
     }
     i += group.length
+    batch.counter(group.length > 1 ? 'tool_batch.parallel' : 'tool_batch.single')
     const settled = await Promise.allSettled(group.map(call => batch.execute(call)))
     for (const [k, s] of settled.entries()) {
       if (s.status === 'rejected') throw s.reason

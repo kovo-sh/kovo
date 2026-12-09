@@ -7,7 +7,7 @@
 
 **Open-source AI pentester that won't break prod.**
 
-*Catch the real-world vulnerabilities attackers find with ARTEX—backed by host-enforced guardrails, not prompts.*
+_Catch the real-world vulnerabilities attackers find with ARTEX—backed by host-enforced guardrails, not prompts._
 
 Self-hosted · Apache 2.0 · [Watch the interactive replay on kovo.sh](https://kovo.sh) · [Docker guide](docs/DOCKER.md) · [Architecture](ARCHITECTURE.md) · [Security](SECURITY.md)
 
@@ -151,10 +151,10 @@ The CLI takes approved `--origin` URLs and read-only `--repo` paths, and can wri
 
 Open **Model settings** in the UI and plug in any **OpenAI-compatible** (Responses API) or **Anthropic** (Messages API) key:
 
-| Setting | Recommended default |
-| --- | --- |
-| **Provider** | OpenRouter |
-| **Model** | DeepSeek v4.1 Flash (`deepseek/deepseek-v4.1-flash-1017`) |
+| Setting        | Recommended default                                            |
+| -------------- | -------------------------------------------------------------- |
+| **Provider**   | OpenRouter                                                     |
+| **Model**      | DeepSeek v4.1 Flash (`deepseek/deepseek-v4.1-flash-1017`)      |
 | **Also works** | Any OpenAI Responses or Anthropic Messages-compatible endpoint |
 
 Why DeepSeek v4.1 Flash? It offers the best speed-to-cost ratio for security testing: pentest runs are long, tool-heavy agent sessions, so fast, inexpensive tokens let Kovo explore more of your app within the same budget.
@@ -170,13 +170,13 @@ Why DeepSeek v4.1 Flash? It offers the best speed-to-cost ratio for security tes
 
 ## How it stacks up
 
-| Dimension | **Kovo** | ARTEX | Strix | Classic DAST (ZAP / Nuclei) |
-| --- | --- | --- | --- | --- |
+| Dimension               | **Kovo**                                                | ARTEX                                                  | Strix                                  | Classic DAST (ZAP / Nuclei)                        |
+| ----------------------- | ------------------------------------------------------- | ------------------------------------------------------ | -------------------------------------- | -------------------------------------------------- |
 | **Safety & guardrails** | Air-gapped worker, host broker, Tiers 0–3, opaque vault | Built for red-teaming; easy to misuse on your own apps | Containerized; operator-managed safety | Rule/template driven; manual auth and scope tuning |
-| **Finding proof** | Zero-LLM replay proof + Verify Fix | Agent-generated PoCs and reports | Agent exploit scripts and PoCs | Signature match; manual false-positive triage |
-| **Code context** | Full read-only `/repos` mounts | Primarily external / black-box | Source + dynamic hybrid | Black-box HTTP only |
-| **Interface** | Self-hosted end-to-end management UI | Self-hosted web UI | CLI-first | Desktop GUI (ZAP) / CLI (Nuclei) |
-| **License** | Apache 2.0 | Open-source / source-available | Apache 2.0 | Apache 2.0 / MIT |
+| **Finding proof**       | Zero-LLM replay proof + Verify Fix                      | Agent-generated PoCs and reports                       | Agent exploit scripts and PoCs         | Signature match; manual false-positive triage      |
+| **Code context**        | Full read-only `/repos` mounts                          | Primarily external / black-box                         | Source + dynamic hybrid                | Black-box HTTP only                                |
+| **Interface**           | Self-hosted end-to-end management UI                    | Self-hosted web UI                                     | CLI-first                              | Desktop GUI (ZAP) / CLI (Nuclei)                   |
+| **License**             | Apache 2.0                                              | Open-source / source-available                         | Apache 2.0                             | Apache 2.0 / MIT                                   |
 
 ---
 
@@ -209,6 +209,8 @@ Built under the [Apache 2.0 License](LICENSE) by **Will Chen** (ex-Google Staff 
 ---
 
 ## Developing Kovo
+
+See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for the full workstation setup guide (prerequisites, supply-chain config, worker image, permissions, troubleshooting).
 
 ### Prerequisites & setup
 

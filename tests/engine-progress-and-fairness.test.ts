@@ -231,8 +231,8 @@ describe('minimal worker progress + sandbox resilience', () => {
     assert.equal(
       progress[0]!.content,
       '[host progress] spend $0.25/$5.00 · elapsed 12s/72s · turns 1 · explores_since_prove 1 · ' +
-        'reads_since_live_probe 0 · browser_exchanges 0 · live_2xx 0 · live_3xx 0 · live_4xx 0 · ' +
-        'source_reads 0 · live_probes 0 · prove_calls 0',
+        'reads_since_live_probe 0 · browser_exchanges 0 · live_2xx 0 · live_3xx 0 · live_401 0 · live_4xx 0 · ' +
+        'live_5xx 0 · live_other 0 · probes_since_prove 0 · source_reads 0 · live_probes 0 · prove_calls 0',
     )
     assert.match(
       progress[2]!.content!,

@@ -50,7 +50,7 @@ function stubResult(mode: ExerciseMode, confirmed: number, durationMs: number): 
     error: null,
     confirmedCount: confirmed,
     confirmedByOracle: confirmed > 0 ? { file_boundary: confirmed } : {},
-    probesSent: 1,
+    terminalMetrics: { kind: 'unavailable', reason: 'stub twin' },
     spendUsd: 0.01,
     durationMs,
     dbPath: `/cells/${mode}/kovo.sqlite`,

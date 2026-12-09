@@ -23,7 +23,10 @@ import {
   waitForTls,
 } from './transport-socket.ts'
 
-/** Profile-merged request headers for a proxied HTTP/1.1 request, with defaults and body framing. */
+/**
+ * Profile-merged request headers for a proxied HTTP/1.1 request, with defaults and body framing.
+ * The caller's content-type (or its absence) is sent unchanged; none is invented for a body.
+ */
 export function buildProxyHttp1Headers(
   config: TransportConfig,
   options: { headers?: Record<string, string>; body?: string },
@@ -32,10 +35,8 @@ export function buildProxyHttp1Headers(
   if (headers['user-agent'] === undefined) headers['user-agent'] = defaultUserAgent
   if (headers.accept === undefined) headers.accept = 'text/html, application/json;q=0.9, */*;q=0.1'
   if (headers['accept-encoding'] === undefined) headers['accept-encoding'] = 'gzip, deflate, br'
-  if (options.body !== undefined) {
-    if (headers['content-type'] === undefined) headers['content-type'] = 'application/json'
+  if (options.body !== undefined)
     headers['content-length'] = String(Buffer.byteLength(options.body))
-  }
   return headers
 }
 

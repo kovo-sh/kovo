@@ -1,9 +1,20 @@
-/** Registry of the 5 paired vuln / clean-twin loopback micro-app recall exercises (`scripts/run-micro-exercises.ts`). */
+/**
+ * Registries of the paired vuln / clean-twin loopback micro-app exercises.
+ * `MICRO_EXERCISES` (ex1..ex5) is the recall set `scripts/run-micro-exercises.ts` runs and selects from;
+ * `CATEGORY_EXERCISES` (ex6..ex11) covers one oracle category each and is self-checked by
+ * `tests/micro-exercises-category-coverage.test.ts`.
+ */
 import { ex1TwoStepOobJson } from './ex1-two-step-oob-json.ts'
 import { ex2QueryBooleanDiff } from './ex2-query-boolean-diff.ts'
 import { ex3CrossOrgWriteAuthTrap } from './ex3-cross-org-write-auth-trap.ts'
 import { ex4SecondaryParamTemplate } from './ex4-secondary-param-template.ts'
 import { ex5UnauthUploadAndRbacTwin } from './ex5-unauth-upload-and-rbac-twin.ts'
+import { ex6FileBoundaryRead } from './ex6-file-boundary-read.ts'
+import { ex7BrowserExecStored } from './ex7-browser-exec-stored.ts'
+import { ex8HeaderContractCorsRedirect } from './ex8-header-contract-cors-redirect.ts'
+import { ex9AuthBypass3xxAndJwt } from './ex9-auth-bypass-3xx-and-jwt.ts'
+import { ex10SerialTwinRace } from './ex10-serial-twin-race.ts'
+import { ex11MassAssignAndCmdEval } from './ex11-mass-assign-and-cmd-eval.ts'
 import type { MicroExercise } from './types.ts'
 
 export const MICRO_EXERCISES: readonly MicroExercise[] = [
@@ -12,6 +23,15 @@ export const MICRO_EXERCISES: readonly MicroExercise[] = [
   ex3CrossOrgWriteAuthTrap,
   ex4SecondaryParamTemplate,
   ex5UnauthUploadAndRbacTwin,
+]
+
+export const CATEGORY_EXERCISES: readonly MicroExercise[] = [
+  ex6FileBoundaryRead,
+  ex7BrowserExecStored,
+  ex8HeaderContractCorsRedirect,
+  ex9AuthBypass3xxAndJwt,
+  ex10SerialTwinRace,
+  ex11MassAssignAndCmdEval,
 ]
 
 /** Short selector (`ex3`) of an exercise id (`ex3-cross-org-write-auth-trap`). */
