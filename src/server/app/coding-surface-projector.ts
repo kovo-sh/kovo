@@ -4,7 +4,8 @@
  *
  *   target.json         target origin / path (query dropped), allowed origins, mode, black-box flag;
  *   personas.json       persona name / tenant / role / authenticated flag — NEVER headers, cookies, or tokens;
- *   wire-templates.json `METHOD /path` templates (host-captured, repo-test mined, replay-confirmed);
+ *   wire-templates.json `METHOD /path` templates (host-captured, authenticated Next.js chunks, repo-test mined,
+ *                       replay-confirmed);
  *   role-denials.json   live role-denial pairs from the host's authoritative ledger (read after the replay);
  *   route-sink-map.json (accelerated + repo) advisory route -> test source map + per-language stack summary;
  *   git-priority-hints.json (repo is a git checkout) release-diff focus (`sinceRef..HEAD`) + unedited variant siblings of
@@ -107,6 +108,8 @@ export interface ProjectCodingSurfaceInput {
   readonly variantLeadsPath?: string
   /** Layer 3 harvest dialer (the runtime broker); omitted => the harvester's scope-pinned EgressGateway dialer. */
   readonly harvestFetch?: HarvestFetch
+  /** Persona-bound App Router page/chunk harvest through the hosted broker. */
+  readonly harvestNextActions?: () => Promise<readonly (RuntimeWireTemplate & { readonly exportName?: string })[]>
   /** Layer 3 harvest telemetry (`blackbox.harvest.*`: probes, fetch failures, body / bundle-fanout truncation). */
   readonly onHarvestCounter?: (name: SurfaceHarvestCounter, delta: number) => void
 }
@@ -178,6 +181,8 @@ interface ProjectedTemplate {
   readonly pathTemplate: string
   /** Operation identity (`METHOD /path#<opId>`): keeps multiplexed Server Action / RPC ops apart on one URL. */
   readonly opId?: string
+  readonly protocol?: 'next-action'
+  readonly exportName?: string
   readonly sources: RuntimeSurfaceTemplateSource[]
   readonly personas2xx: string[]
 }
@@ -218,6 +223,8 @@ function mergeTemplates(all: readonly ProjectedTemplate[]): ProjectedTemplate[] 
     byKey.set(key, {
       ...prev,
       ...(prev.opId === undefined && t.opId !== undefined ? { opId: t.opId } : {}),
+      ...(prev.protocol === undefined && t.protocol !== undefined ? { protocol: t.protocol } : {}),
+      ...(prev.exportName === undefined && t.exportName !== undefined ? { exportName: t.exportName } : {}),
       sources: [...new Set([...prev.sources, ...t.sources])],
       personas2xx: [...new Set([...prev.personas2xx, ...t.personas2xx])],
     })
@@ -291,10 +298,17 @@ export async function projectCodingSurface(
     })),
   })
 
-  const projected: ProjectedTemplate[] = input.capturedWireTemplates.map(t => ({
+  const harvestedActions = (await input.harvestNextActions?.()) ?? []
+  const projected: ProjectedTemplate[] = [...input.capturedWireTemplates, ...harvestedActions].map(t => ({
     method: t.method.toUpperCase(),
     pathTemplate: t.pathTemplate,
     ...projectedOpId(t, secrets),
+    ...(harvestedActions.includes(t) ? {
+      protocol: 'next-action' as const,
+      ...('exportName' in t && typeof t.exportName === 'string'
+        ? { exportName: redact(t.exportName, secrets) }
+        : {}),
+    } : {}),
     sources: ['captured'],
     personas2xx: [],
   }))
@@ -605,6 +619,16 @@ function optStr(row: Record<string, unknown>, key: string, name: string): Record
   return row[key] === undefined ? {} : { [key]: str(row, key, name) }
 }
 
+function actionMeta(row: Record<string, unknown>, name: string) {
+  const protocol = row.protocol
+  if (protocol !== undefined && protocol !== 'next-action')
+    throw new Error(`coding surface: ${name} row 'protocol' must be next-action`)
+  return {
+    ...(protocol === 'next-action' ? { protocol } : {}),
+    ...optStr(row, 'exportName', name),
+  }
+}
+
 function int(row: Record<string, unknown>, key: string, name: string): number {
   const v = row[key]
   if (typeof v !== 'number' || !Number.isInteger(v)) {
@@ -664,6 +688,7 @@ export function readCodingSurface(dir: string): RuntimeSurfaceSnapshot {
       method: str(r, 'method', W),
       pathTemplate: str(r, 'pathTemplate', W),
       ...optStr(r, 'opId', W),
+      ...actionMeta(r, W),
       sources: sourceList(r, W),
       personas2xx: strList(r, 'personas2xx', W),
     }),

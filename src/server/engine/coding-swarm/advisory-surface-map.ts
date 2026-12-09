@@ -51,6 +51,7 @@ export interface AdvisoryFamilyEntry {
   readonly methods: readonly string[]
   readonly samplePaths: readonly string[]
   readonly opIds: readonly string[]
+  readonly actionNames: readonly string[]
   readonly parameterized: boolean
   readonly mutating: boolean
   readonly openObligations: number
@@ -133,6 +134,7 @@ interface FamilyAccumulator {
   readonly methods: Set<string>
   readonly samplePaths: Set<string>
   readonly opIds: Set<string>
+  readonly actionNames: Set<string>
   openObligations: number
   attempts: number
 }
@@ -157,7 +159,7 @@ export function buildAdvisorySurfaceMap(input: AdvisorySurfaceMapInput): Advisor
   const addRoute = (
     pathTemplate: string,
     method: string | undefined,
-    opts?: { readonly opId?: string; readonly openDelta?: number; readonly attempts?: number },
+    opts?: { readonly opId?: string; readonly actionName?: string; readonly openDelta?: number; readonly attempts?: number },
   ): void => {
     if (!pathTemplate || hasStaticAssetExtension(pathTemplate)) return
     const family = extractRouteFamily(pathTemplate)
@@ -167,6 +169,7 @@ export function buildAdvisorySurfaceMap(input: AdvisorySurfaceMapInput): Advisor
         methods: new Set(),
         samplePaths: new Set(),
         opIds: new Set(),
+        actionNames: new Set(),
         openObligations: 0,
         attempts: 0,
       }
@@ -176,6 +179,7 @@ export function buildAdvisorySurfaceMap(input: AdvisorySurfaceMapInput): Advisor
     if (normMethod) g.methods.add(normMethod)
     g.samplePaths.add(normalizeRouteShape(pathTemplate))
     if (opts?.opId?.trim()) g.opIds.add(opts.opId.trim())
+    if (opts?.actionName?.trim()) g.actionNames.add(opts.actionName.trim())
     if (opts?.openDelta) g.openObligations += opts.openDelta
     if (opts?.attempts) g.attempts += opts.attempts
   }
@@ -187,7 +191,12 @@ export function buildAdvisorySurfaceMap(input: AdvisorySurfaceMapInput): Advisor
     addRoute(t.pathTemplate, t.method, t.opId ? { opId: t.opId } : undefined)
   }
   for (const t of input.surfaceTemplates ?? []) {
-    addRoute(t.pathTemplate, t.method, t.opId ? { opId: t.opId } : undefined)
+    addRoute(t.pathTemplate, t.method, {
+      ...(t.opId ? { opId: t.opId } : {}),
+      ...('exportName' in t && typeof t.exportName === 'string'
+        ? { actionName: t.exportName }
+        : {}),
+    })
   }
 
   const opIdsByFamily = new Map<string, readonly string[]>()
@@ -212,6 +221,7 @@ export function buildAdvisorySurfaceMap(input: AdvisorySurfaceMapInput): Advisor
       methods,
       samplePaths,
       opIds,
+      actionNames: [...g.actionNames].sort(byString),
       parameterized: samplePaths.some(p => p.split('/').includes('{id}')),
       mutating: methods.some(m => !SAFE_METHODS.has(m)),
       openObligations: g.openObligations,
@@ -269,6 +279,7 @@ export function renderAdvisoryFamilyLine(entry: AdvisoryFamilyEntry): string {
     `| methods=${entry.methods.join(',') || '?'}`,
     `| paths=${entry.samplePaths.join(',')}`,
     entry.opIds.length > 0 ? `| opIds=${entry.opIds.join(',')}` : '',
+    entry.actionNames.length > 0 ? `| actionNames=${entry.actionNames.join(',')}` : '',
     entry.openObligations > 0 ? `| open=${entry.openObligations}` : '',
     entry.siblingTouchedBy.length > 0
       ? `| siblings=${entry.siblingTouchedBy.length} (${entry.siblingTouchedBy.join(',')})`
