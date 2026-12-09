@@ -1,5 +1,8 @@
 /** Type surface for `arena-cassette.mjs` (per-cell LLM cassette record / `$0` playback for arena-race cells). */
-import type { KovoScanRuntimeOptions, RuntimeLlmPort } from '../../src/server/app/kovo-scan-runtime-adapter.ts'
+import type {
+  KovoScanRuntimeOptions,
+  RuntimeLlmPort,
+} from '../../src/server/app/kovo-scan-runtime-adapter.ts'
 import type { NamedSecret } from '../../src/server/redact.ts'
 
 export type ArenaCassetteMode = 'record' | 'playback' | 'none'

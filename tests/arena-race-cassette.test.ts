@@ -150,12 +150,18 @@ function arena(extra: readonly string[], out: string): Promise<Run> {
 type Cell = Record<string, unknown> & { readonly turnsUsed: number; readonly cassetteMode?: string }
 function readDoc(out: string, run: Run): { results: Cell[]; errors: Array<{ error: string }> } {
   assert.ok(existsSync(out), `no cell JSON (exit=${run.code})\n${run.stderr}`)
-  return JSON.parse(readFileSync(out, 'utf8')) as { results: Cell[]; errors: Array<{ error: string }> }
+  return JSON.parse(readFileSync(out, 'utf8')) as {
+    results: Cell[]
+    errors: Array<{ error: string }>
+  }
 }
 function runtimeCounters(stderr: string): Record<string, number> {
   const line = stderr.split('\n').find(l => l.startsWith(`${CELL_ID}: llm=`))
   assert.ok(line, `the cell printed its runtime counters\n${stderr}`)
-  return JSON.parse(line.slice(line.lastIndexOf(' runtime=') + ' runtime='.length)) as Record<string, number>
+  return JSON.parse(line.slice(line.lastIndexOf(' runtime=') + ' runtime='.length)) as Record<
+    string,
+    number
+  >
 }
 
 describe('arena-race LLM cassette record -> $0 playback (real process)', () => {
@@ -207,7 +213,11 @@ describe('arena-race LLM cassette record -> $0 playback (real process)', () => {
     assert.equal(cell.turnsUsed, recordedTurns, 'playback reproduces the recorded turn count')
     const counters = runtimeCounters(run.stderr)
     assert.equal(counters['llm.calls'] ?? 0, 0, 'zero live LLM HTTP calls')
-    assert.equal(counters[TOOL_CALLS] ?? 0, recordedToolCalls, 'the recorded tool calls are replayed')
+    assert.equal(
+      counters[TOOL_CALLS] ?? 0,
+      recordedToolCalls,
+      'the recorded tool calls are replayed',
+    )
     assert.equal(synth!.getTelemetry(SESSION).requests, servedBefore)
     assert.equal(cell.spendUsd, 0)
     const cellMs = Number(cell.elapsedSec) * 1000

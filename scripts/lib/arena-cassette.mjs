@@ -19,7 +19,11 @@
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { CASSETTE_PLAYBACK_ENV, CASSETTE_RECORD_ENV } from '../../src/server/core/config/schema.ts'
-import { hasSecretLeak, loadCassetteFile, normalizeLoopbackOrigins } from '../../src/server/engine/cassette.ts'
+import {
+  hasSecretLeak,
+  loadCassetteFile,
+  normalizeLoopbackOrigins,
+} from '../../src/server/engine/cassette.ts'
 import { buildResponsesPayload } from '../../src/server/app/kovo-scan-runtime-llm-wire.ts'
 import { resolveEnabledProfilesFromDataDir } from '../../src/server/app/kovo-scan-runtime-llm-pool.ts'
 import { redact } from '../../src/server/redact.ts'
@@ -49,7 +53,11 @@ export class ArenaCassetteError extends Error {
  * from `env`) so no in-process server path also reads them as single-file cassette paths.
  * @returns {{ mode: 'record' | 'playback' | 'none', dir: string | null }}
  */
-export function resolveArenaCassetteMode({ recordDir = null, playbackDir = null, env = process.env } = {}) {
+export function resolveArenaCassetteMode({
+  recordDir = null,
+  playbackDir = null,
+  env = process.env,
+} = {}) {
   const fromEnv = name => {
     const v = env[name]?.trim() || null
     delete env[name]
@@ -58,7 +66,9 @@ export function resolveArenaCassetteMode({ recordDir = null, playbackDir = null,
   const record = recordDir ?? fromEnv(CASSETTE_RECORD_ENV)
   const playback = playbackDir ?? fromEnv(CASSETTE_PLAYBACK_ENV)
   if (record && playback)
-    throw new ArenaCassetteError('--record-cassettes and --playback-cassettes are mutually exclusive')
+    throw new ArenaCassetteError(
+      '--record-cassettes and --playback-cassettes are mutually exclusive',
+    )
   if (record) return { mode: 'record', dir: resolve(record) }
   if (playback) return { mode: 'playback', dir: resolve(playback) }
   return { mode: 'none', dir: null }
@@ -78,7 +88,11 @@ function cassetteKey(req, origins) {
   const view = parseResponsesRequest({ body })
   const hash = view.sessionKey.split(':').at(-1) ?? view.sessionKey
   const hasTools = view.toolNames.length > 0
-  return { view, assetKey: hasTools ? hash : `${hash}${TEXT_KEY_SUFFIX}`, turnIndex: view.conversationTurn + 1 }
+  return {
+    view,
+    assetKey: hasTools ? hash : `${hash}${TEXT_KEY_SUFFIX}`,
+    turnIndex: view.conversationTurn + 1,
+  }
 }
 
 function parseArgs(raw) {
@@ -102,7 +116,9 @@ function mapStrings(value, fn) {
 /** Wrap the cell's live LLM port: every served turn is appended (scrubbed, fail-closed) to `path`. */
 function recordingPort(port, { path, origins, secrets, manifest }) {
   mkdirSync(join(path, '..'), { recursive: true })
-  writeFileSync(path, `${JSON.stringify({ format: CASSETTE_FORMAT, ...manifest })}\n`, { mode: 0o600 })
+  writeFileSync(path, `${JSON.stringify({ format: CASSETTE_FORMAT, ...manifest })}\n`, {
+    mode: 0o600,
+  })
   const scrub = s => normalizeLoopbackOrigins(redact(s, secrets), origins)
   let seq = 0
   return {
@@ -128,14 +144,21 @@ function recordingPort(port, { path, origins, secrets, manifest }) {
       }
       const line = JSON.stringify(entry)
       if (hasSecretLeak(line))
-        throw new ArenaCassetteError(`cassette recorder refused to persist secret material (${path} seq ${seq})`)
+        throw new ArenaCassetteError(
+          `cassette recorder refused to persist secret material (${path} seq ${seq})`,
+        )
       appendFileSync(path, `${line}\n`, { encoding: 'utf8', mode: 0o600 })
       return res
     },
   }
 }
 
-const ZERO_USAGE = Object.freeze({ inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, costUsd: 0 })
+const ZERO_USAGE = Object.freeze({
+  inputTokens: 0,
+  cachedInputTokens: 0,
+  outputTokens: 0,
+  costUsd: 0,
+})
 
 /** `$0` LLM port serving `path` through Synth-LLM's `replayCassettePolicy`; never dials a model endpoint. */
 function playbackPort({ path, origins }) {
@@ -174,7 +197,13 @@ function playbackPort({ path, origins }) {
       textUsed.add(idx)
       calls += 1
       const e = textTurns[idx]
-      return { text: e.text, toolCalls: [], finishReason: e.stopReason, usage: ZERO_USAGE, model: PLAYBACK_MODEL }
+      return {
+        text: e.text,
+        toolCalls: [],
+        finishReason: e.stopReason,
+        usage: ZERO_USAGE,
+        model: PLAYBACK_MODEL,
+      }
     },
   }
 }
@@ -233,7 +262,12 @@ export function openArenaCellCassette({
     runtimeOptions: localModelRuntimeOptions(),
     wrap: llm => {
       if (!llm) throw new ArenaCassetteError(`no live LLM port bound for ${engineId}@${target}`)
-      return recordingPort(llm, { path, origins, secrets, manifest: { app: target, mode: engineId } })
+      return recordingPort(llm, {
+        path,
+        origins,
+        secrets,
+        manifest: { app: target, mode: engineId },
+      })
     },
     summary,
   }
