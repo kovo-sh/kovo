@@ -183,8 +183,9 @@ test('R2-16.2: polite-target honors 429 Retry-After, halves/recovers adaptiveRps
   assert.equal(first.status, 429)
   const stateAfter429 = broker.getCircuitState(fixture.origin)
   assert.equal(stateAfter429.errors429, 1)
-  assert.equal(stateAfter429.adaptiveRps, 10, '429 must halve configured external RPS (20 -> 10)')
-  assert.ok(stateAfter429.retryAfterUntil !== null && stateAfter429.retryAfterUntil > Date.now(), 'Retry-After deadline must be recorded')
+  // W0-S4: a single throttled route cools down alone; origin RPS / Retry-After escalate only across >= 2 templates.
+  assert.equal(stateAfter429.adaptiveRps, null, 'single-route 429 must not halve origin RPS')
+  assert.equal(stateAfter429.retryAfterUntil, null, 'single-route Retry-After is route-scoped')
 
   const throttleCb = callbackEvents.find(e => e.kind === 'broker.target_throttled')
   assert.ok(throttleCb, 'onLoadEvent must receive broker.target_throttled')
@@ -192,7 +193,8 @@ test('R2-16.2: polite-target honors 429 Retry-After, halves/recovers adaptiveRps
   assert.equal(throttleCb.status, 429)
   assert.equal(throttleCb.statusClass, 'throttled')
   assert.equal(throttleCb.retryAfterSec, 1)
-  assert.equal(throttleCb.adaptiveRps, 10)
+  assert.equal(throttleCb.routeTemplate, '/throttle/once')
+  assert.equal(throttleCb.adaptiveRps, undefined)
   assert.ok(
     storeEvents.some(e => e.kind === 'broker.target_throttled' && e.runId === 'run-polite-429' && e.detail?.retryAfterSec === 1),
     'store.event must persist structured broker.target_throttled telemetry',
@@ -208,9 +210,10 @@ test('R2-16.2: polite-target honors 429 Retry-After, halves/recovers adaptiveRps
   const retryElapsedMs = Date.now() - retryStart
   assert.equal(second.status, 200)
   assert.ok(retryElapsedMs >= 850, `expected Retry-After: 1 to pace follow-up >= 850ms, got ${retryElapsedMs}ms`)
-  assert.equal(broker.getCircuitState(fixture.origin).adaptiveRps, 11, 'healthy 200 recovers adaptiveRps (+1)')
+  assert.equal(broker.getCircuitState(fixture.origin).adaptiveRps, null, 'origin RPS stayed at the configured cap')
 
-  // 3. Sustained 429 burst trips the origin breaker at circuit429Threshold=3 and emits broker.origin_breaker_open
+  // 3. A second throttled template escalates origin-wide: the 429 burst trips the origin breaker at
+  //    circuit429Threshold=3 and emits broker.origin_breaker_open
   const third = await broker.executeHttp(
     { origin: fixture.origin, method: 'GET', pathAndQuery: '/throttle/always?retryAfter=0', runId: 'run-polite-429' },
     grant,
