@@ -51,18 +51,18 @@ const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' }).trim()
 
 /** Temp repo `<root>/repo` (+ `<root>/worktrees`); `selfCommitted` puts scripts/kovo-dispatch.mjs in HEAD. */
-function makeRepo({ selfCommitted = true, linkScripts = false, mergeStream = '' } = {}) {
+function makeRepo({ selfCommitted = true, linkScripts = false, workerGate = '' } = {}) {
   const root = tmp()
   const repo = join(root, 'repo')
   mkdirSync(repo)
   git(repo, 'init', '-q', '-b', 'main')
   writeFileSync(join(repo, 'README.md'), 'x\n')
-  if (mergeStream) {
+  if (workerGate) {
     mkdirSync(join(repo, 'scripts'))
     symlinkSync(SCRIPT, join(repo, 'scripts/kovo-dispatch.mjs'))
     symlinkSync(join(REPO_ROOT, 'scripts/wt-new.sh'), join(repo, 'scripts/wt-new.sh'))
-    symlinkSync(join(REPO_ROOT, 'scripts/kernel-manifest.json'), join(repo, 'scripts/kernel-manifest.json'))
-    writeFileSync(join(repo, 'scripts/merge-stream.sh'), mergeStream)
+    writeFileSync(join(repo, 'scripts/kernel-manifest.json'), JSON.stringify({ version: 1, files: ['src/server/kernel/oracle.ts'] }))
+    writeFileSync(join(repo, 'scripts/worker-gate.sh'), workerGate)
   } else if (linkScripts) symlinkSync(join(REPO_ROOT, 'scripts'), join(repo, 'scripts'))
   else if (selfCommitted) {
     mkdirSync(join(repo, 'scripts'))
@@ -484,14 +484,18 @@ process.stdin.on('end', () => {
       modelUsage: { [model]: { inputTokens: 1, outputTokens: 1 } } })
   }
   if (!trace || stream !== 'bm-slow') return finish()
-  // A barrier forces the slow job to finish on its own before the fast merge can release it.
-  const deadline = Date.now() + 1800
+  // Wait for the fast feature to reach main before finishing the slow job.
+  const { spawnSync } = require('node:child_process')
+  const deadline = Date.now() + 3500
   const wait = setInterval(() => {
-    if (!fs.existsSync(trace) && Date.now() < deadline) return
+    if (spawnSync('git', ['cat-file', '-e', 'main:feature-bm-fast.txt'], { stdio: 'ignore' }).status !== 0) {
+      if (Date.now() >= deadline) process.exit(1)
+      return
+    }
     clearInterval(wait)
     fs.appendFileSync(trace, 'slow finished\\n')
     finish()
-  }, 10)
+  }, 25)
 })
 `,
     )
@@ -589,11 +593,13 @@ process.stdin.on('end', () => {
   for (const wrapped of [false, true]) {
     it(`--batch --auto-merge lands the fast branch before its sibling finishes (${wrapped ? 'titled object' : 'array'})`, () => {
       const { root, repo } = makeRepo({
-        mergeStream: `set -eu
-test "$2" = --remote-gate && test "$3" = auto
-git -c user.name=t -c user.email=t@t merge --no-edit "$1"
-printf '%s merged\\n' "$1" >> "$FAKE_MERGE_TRACE"
-printf 'merge-stream: MERGED %s\\n' "$1"
+        workerGate: `set -eu
+test -f feature-bm-fast.txt
+if [ -f feature-bm-slow.txt ]; then
+  printf 'slow gated\\n' >> "$FAKE_MERGE_TRACE"
+else
+  printf 'fast gated\\n' >> "$FAKE_MERGE_TRACE"
+fi
 `,
       })
       const jobs = ['bm-fast', 'bm-slow'].map(stream => ({ stream, promptFile: 'brief.md' }))
@@ -601,6 +607,12 @@ printf 'merge-stream: MERGED %s\\n' "$1"
       const trace = join(root, 'merge-trace')
       const env = fakeEnv(root, {
         FAKE_MERGE_TRACE: trace,
+        KOVO_GATE_STATE_DIR: join(root, 'state'),
+        KOVO_MERGE_AUTO_PUSH: '0',
+        KOVO_MERGE_AUTO_SYNC_FARM: '0',
+        KOVO_MERGE_BATCH_GATE_CMD: '',
+        KOVO_MERGE_REMOTE_GATE: 'local',
+        KOVO_MERGE_TRAIN: '1',
         KOVO_POOL_LEASES_OFF: '1',
         KOVO_TMPDIR: join(root, 'scratch'),
       })
@@ -609,12 +621,14 @@ printf 'merge-stream: MERGED %s\\n' "$1"
       })
       assert.equal(r.status, 0, `${r.error ?? ''}\n${r.stdout}\n${r.stderr}`)
       assert.deepEqual(readFileSync(trace, 'utf8').trim().split('\n'), [
-        'agents/bm-fast merged', 'slow finished', 'agents/bm-slow merged',
+        'fast gated', 'slow finished', 'slow gated',
       ])
       assert.deepEqual(git(repo, 'ls-tree', '--name-only', 'main').split('\n').filter(f => f.startsWith('feature-')), [
         'feature-bm-fast.txt', 'feature-bm-slow.txt',
       ])
-      assert.doesNotMatch(r.stderr, /MERGE_DEFERRED|MERGE_BATCH_START|DAG_LEASE_VIOLATION/)
+      assert.match(r.stderr, /MERGE_ENQUEUED job=bm-fast/)
+      assert.match(r.stderr, /MERGE_ENQUEUED job=bm-slow/)
+      assert.doesNotMatch(r.stderr, /BASE_MOVED|DAG_LEASE_VIOLATION/)
       assert.match(r.stdout, /DAG_DONE exit=0 jobs=2 ok=2/)
       if (wrapped) assert.match(r.stderr, /wave_title="Eager landing"/)
     })
