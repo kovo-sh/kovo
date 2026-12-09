@@ -13,7 +13,11 @@ const CSRF_PARAM_RE =
 const OBJECT_ID_PARAM_RE = /^(?:id|uuid|[a-z0-9_]*_?id)$/i
 
 const PARAM_NAME_RE = /^[A-Za-z_][A-Za-z0-9_.[-]{0,63}$/
-const PROTO_POLLUTION_SEGMENTS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype'])
+const PROTO_POLLUTION_SEGMENTS: ReadonlySet<string> = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+])
 
 /** Reject prototype-accessor segments in dotted/bracketed parameter paths (`R2-C-2`). */
 function hasPrototypePollutionSegment(name: string): boolean {

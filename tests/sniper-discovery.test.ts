@@ -49,7 +49,8 @@ test('canonical operation identity: distinct GraphQL ops (incl. metadata plane) 
     route('POST', '/app/settings#next-action:bbbb'),
     route('POST', '/app/settings'),
   ]
-  const routeKey = (r: StaticExtractedRoute): string => mintOperationKey({ method: r.method, endpoint: r.pathTemplate })
+  const routeKey = (r: StaticExtractedRoute): string =>
+    mintOperationKey({ method: r.method, endpoint: r.pathTemplate })
   const keys = routes.map(routeKey)
   assert.equal(new Set(keys).size, routes.length)
   assert.equal(

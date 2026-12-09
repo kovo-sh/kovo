@@ -79,7 +79,9 @@ test('the runtime pool serves discovery tasks from the discovery worker entry an
   await import('../src/server/runtime/sandbox/untrusted-compute-pool.ts')
   const { parseJsonOrYamlInWorker } =
     await import('../src/server/discovery/providers/phase0/untrusted-tasks.ts')
-  const doc = await parseJsonOrYamlInWorker('openapi: 3.0.0\npaths:\n  /docs:\n    get: {}\n', { timeoutMs: 5_000 })
+  const doc = await parseJsonOrYamlInWorker('openapi: 3.0.0\npaths:\n  /docs:\n    get: {}\n', {
+    timeoutMs: 5_000,
+  })
   assert.deepEqual(doc, { openapi: '3.0.0', paths: { '/docs': { get: {} } } })
 
   for (const workerEntry of [

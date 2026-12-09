@@ -68,6 +68,8 @@
     "src/server/core/text/response-diff.ts::diffResponse",
     "src/server/cve-broker.ts::parseDependencyManifests",
     "src/server/cve-broker.ts::parsePomDependencies",
+    "src/server/discovery/surface/graphql-schema-parser.ts::parseGraphqlIntrospection",
+    "src/server/discovery/surface/graphql-schema-parser.ts::parseGraphqlSdl",
     "src/server/discovery/surface/subdomain-discovery.ts::extractCtCandidates",
     "src/server/discovery/surface/subdomain-discovery.ts::rankDiscoveredAssets",
     "src/server/engine/live-bootstrap.ts::computeV9MaxTurnsPerBranch",
@@ -138,6 +140,10 @@
     "src/server/storage/repos/findings.ts::floorEnvelopeTrustForFinding",
     "src/server/storage/store-session.ts::STORE_SCHEMA_VERSION",
     "src/server/storage/store-session.ts::uniqueArtifactRunDirs",
+    "src/server/surface-engine.ts::defaultTemplateLimit",
+    "src/server/surface-engine.ts::probeSurface",
+    "src/server/surface-engine.ts::runSafeTemplates",
+    "src/server/surface-engine.ts::templateLimitCeiling",
     "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
     "src/server/tier3-approval.ts::bindBatchApprovalDecision",
     "src/server/tier3-approval.ts::registerBatchStateChangeGrants",
@@ -552,6 +558,42 @@
       "owner": "c45-s07",
       "ticket": "C45-S08-DELETE-LEGACY-AGENT-SCRIPT-RETEST",
       "expires": "2026-12-31"
+    },
+    {
+      "key": "src/server/discovery/surface/graphql-schema-parser.ts::parseGraphqlIntrospection",
+      "owner": "bl5-h2-collapse-phase0-recon",
+      "ticket": "BL-R5-DELETE-SURFACE-ENGINE",
+      "expires": "2026-12-23"
+    },
+    {
+      "key": "src/server/discovery/surface/graphql-schema-parser.ts::parseGraphqlSdl",
+      "owner": "bl5-h2-collapse-phase0-recon",
+      "ticket": "BL-R5-DELETE-SURFACE-ENGINE",
+      "expires": "2026-12-23"
+    },
+    {
+      "key": "src/server/surface-engine.ts::defaultTemplateLimit",
+      "owner": "bl5-h2-collapse-phase0-recon",
+      "ticket": "BL-R5-DELETE-SURFACE-ENGINE",
+      "expires": "2026-12-23"
+    },
+    {
+      "key": "src/server/surface-engine.ts::probeSurface",
+      "owner": "bl5-h2-collapse-phase0-recon",
+      "ticket": "BL-R5-DELETE-SURFACE-ENGINE",
+      "expires": "2026-12-23"
+    },
+    {
+      "key": "src/server/surface-engine.ts::runSafeTemplates",
+      "owner": "bl5-h2-collapse-phase0-recon",
+      "ticket": "BL-R5-DELETE-SURFACE-ENGINE",
+      "expires": "2026-12-23"
+    },
+    {
+      "key": "src/server/surface-engine.ts::templateLimitCeiling",
+      "owner": "bl5-h2-collapse-phase0-recon",
+      "ticket": "BL-R5-DELETE-SURFACE-ENGINE",
+      "expires": "2026-12-23"
     }
   ]
 }

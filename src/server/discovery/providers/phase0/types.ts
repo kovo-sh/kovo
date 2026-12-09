@@ -3,7 +3,11 @@
  * spec ingestion, and the discovery SPI tail. No crawler state, no heuristic harvest results.
  */
 import type { CapabilityTier, CodeLocation, ParamLocation } from '../../../../domain.ts'
-import type { BrokerExchangeResult, Grant, RequestBroker } from '../../../boundary/transport/broker.ts'
+import type {
+  BrokerExchangeResult,
+  Grant,
+  RequestBroker,
+} from '../../../boundary/transport/broker.ts'
 import type { BrowserHandle } from '../../../boundary/browser/port.ts'
 import type { StaticWorkspaceSnapshot } from '../../../static-workspace-snapshot.ts'
 import type { Store } from '../../../store.ts'

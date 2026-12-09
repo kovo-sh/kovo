@@ -132,7 +132,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'APP_KNOWLEDGE_BRIEFING_MAX_CHARS',
   // C24 Autorize: Plane-1 vault & harvest navigation ceilings
   'CAPTURED_WIRE_VAULT_MAX_BYTES',
-  'AUTORIZE_HARVEST_NAV_BUDGET',
   'createAdaptiveWorkerConcurrency',
   'resolvePolicyModelScanBudget',
   'resolvePrepassRequestCeiling',

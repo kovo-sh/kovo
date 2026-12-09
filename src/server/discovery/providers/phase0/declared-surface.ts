@@ -6,11 +6,17 @@
  */
 import type { ParamLocation } from '../../../../domain.ts'
 import { UntrustedComputeAbortedError } from '../../../core/ports/runtime-discovery.ts'
-import { graphqlOperationSuffixOf, graphqlTransportPathOf } from '../../../core/url/operation-suffix.ts'
+import {
+  graphqlOperationSuffixOf,
+  graphqlTransportPathOf,
+} from '../../../core/url/operation-suffix.ts'
 import { normalizeRouteTemplate } from '../../../core/url/route-template.ts'
 import type { StaticWorkspaceSnapshot } from '../../../static-workspace-snapshot.ts'
 import type { Store } from '../../../store.ts'
-import { declaredSpecDocumentOperations, isOpenApiDocument } from '../../graph/world-graph-openapi.ts'
+import {
+  declaredSpecDocumentOperations,
+  isOpenApiDocument,
+} from '../../graph/world-graph-openapi.ts'
 import type { Phase0SurfaceClassifier } from '../index.ts'
 import { phase0MountedRepos } from './repo-files.ts'
 import { withRepoRelativeCodeLocations } from './static-route-merge.ts'
@@ -105,8 +111,15 @@ function persistRepoSdlRoutes(input: DeclaredSurfaceInput, origin: string): numb
   )
   for (const route of routes) {
     const base = {
-      runId, scopeRevision, origin, method: route.method, source: 'repo_ast' as const, framework: route.framework,
-      sinkKinds: route.sinkKinds, riskScore: route.riskScore, codeLocation: route.codeLocation,
+      runId,
+      scopeRevision,
+      origin,
+      method: route.method,
+      source: 'repo_ast' as const,
+      framework: route.framework,
+      sinkKinds: route.sinkKinds,
+      riskScore: route.riskScore,
+      codeLocation: route.codeLocation,
     }
     const operation = graphqlOperationSuffixOf(route.pathTemplate)
     // per-operation guards never relabel the shared transport row (black-box probes target the transport)
@@ -129,9 +142,17 @@ function persistRepoSdlRoutes(input: DeclaredSurfaceInput, origin: string): numb
  * attach to that origin (it may be an IdP / API origin outside the live targets); origin-less references attach to
  * every target origin. Unparseable `openapi` references are counted (`unparsedSpecs`), never silently dropped.
  */
-export async function ingestDeclaredSurface(input: DeclaredSurfaceInput): Promise<DeclaredSurfaceSummary> {
+export async function ingestDeclaredSurface(
+  input: DeclaredSurfaceInput,
+): Promise<DeclaredSurfaceSummary> {
   const { storage, runId, origins, signal } = input
-  const summary: DeclaredSurfaceSummary = { specs: 0, unparsedSpecs: 0, endpoints: 0, params: 0, sdlRoutes: 0 }
+  const summary: DeclaredSurfaceSummary = {
+    specs: 0,
+    unparsedSpecs: 0,
+    endpoints: 0,
+    params: 0,
+    sdlRoutes: 0,
+  }
   if (origins.length === 0) return summary
   for (const spec of storage.listProjectSpecsFull(storage.run(runId).projectId)) {
     if (spec.kind !== 'openapi') continue
@@ -157,6 +178,7 @@ export async function ingestDeclaredSurface(input: DeclaredSurfaceInput): Promis
     summary.endpoints += persisted.endpoints
     summary.params += persisted.params
   }
-  if (input.reposDir || input.staticSnapshot) summary.sdlRoutes = persistRepoSdlRoutes(input, origins[0]!)
+  if (input.reposDir || input.staticSnapshot)
+    summary.sdlRoutes = persistRepoSdlRoutes(input, origins[0]!)
   return summary
 }

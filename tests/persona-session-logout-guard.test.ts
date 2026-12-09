@@ -226,5 +226,4 @@ describe('passive discovery skips authenticated logout paths', () => {
       true,
     )
   })
-
 })

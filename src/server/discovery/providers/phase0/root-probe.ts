@@ -7,7 +7,12 @@
 import { randomUUID } from 'node:crypto'
 import { BrokerCircuitOpen, BrokerDenied } from '../../../boundary/transport/broker.ts'
 import { PHASE0_ROOT_PROBE_BUDGETS } from '../../../run-safety-budgets.ts'
-import { classifyOriginLiveness, isSelfServedSuccess, type Phase0LivenessSample, type Phase0OriginLiveness } from './edge-wall.ts'
+import {
+  classifyOriginLiveness,
+  isSelfServedSuccess,
+  type Phase0LivenessSample,
+  type Phase0OriginLiveness,
+} from './edge-wall.ts'
 import type { Phase0ReconParams, Phase0TruncationRecord } from './types.ts'
 
 /** Run-level request accounting shared by every origin lane (operator pre-pass share of `budgetRequests`). */
@@ -21,14 +26,28 @@ export interface Phase0ProbeLedger {
 export type Phase0ProbeStopReason = 'aborted' | 'circuit_open' | 'broker_denied' | 'request_ceiling'
 
 export type Phase0OriginProbeOutcome =
-  | { readonly kind: 'probed'; readonly liveness: Phase0OriginLiveness; readonly requestsUsed: number }
-  | { readonly kind: 'stopped'; readonly reason: Phase0ProbeStopReason; readonly requestsUsed: number }
+  | {
+      readonly kind: 'probed'
+      readonly liveness: Phase0OriginLiveness
+      readonly requestsUsed: number
+    }
+  | {
+      readonly kind: 'stopped'
+      readonly reason: Phase0ProbeStopReason
+      readonly requestsUsed: number
+    }
 
-type ProbeParams = Pick<Phase0ReconParams, 'broker' | 'grant' | 'signal' | 'runId' | 'assignmentId' | 'onExchange'>
+type ProbeParams = Pick<
+  Phase0ReconParams,
+  'broker' | 'grant' | 'signal' | 'runId' | 'assignmentId' | 'onExchange'
+>
 
 /** Distinct nonce calibration paths (`/<uuid>`, `/<uuid>/<uuid>`, ...): never a route any application declares. */
 function calibrationPaths(count: number): string[] {
-  return Array.from({ length: count }, (_, i) => `/${Array.from({ length: i + 1 }, () => randomUUID()).join('/')}`)
+  return Array.from(
+    { length: count },
+    (_, i) => `/${Array.from({ length: i + 1 }, () => randomUUID()).join('/')}`,
+  )
 }
 
 /** Probe `origin` (root first, calibration paths only when needed) and classify its liveness. */
@@ -41,13 +60,21 @@ export async function probeOriginLiveness(
   const { samplePaths, maxBodyBytes } = PHASE0_ROOT_PROBE_BUDGETS
   const samples: Phase0LivenessSample[] = []
   let requestsUsed = 0
-  const stopped = (reason: Phase0ProbeStopReason): Phase0OriginProbeOutcome => ({ kind: 'stopped', reason, requestsUsed })
+  const stopped = (reason: Phase0ProbeStopReason): Phase0OriginProbeOutcome => ({
+    kind: 'stopped',
+    reason,
+    requestsUsed,
+  })
   for (const path of ['/', ...calibrationPaths(samplePaths - 1)]) {
     if (params.signal.aborted) return stopped('aborted')
     if (samples.length === 1 && isSelfServedSuccess(origin, samples[0]!)) break
     if (ledger.requestsUsed >= ledger.ceiling) {
       ledger.truncations.push({
-        category: 'prepass_request_ceiling', cap: ledger.ceiling, observed: ledger.requestsUsed + 1, dropped: 1, origin,
+        category: 'prepass_request_ceiling',
+        cap: ledger.ceiling,
+        observed: ledger.requestsUsed + 1,
+        dropped: 1,
+        origin,
       })
       return stopped('request_ceiling')
     }
@@ -72,17 +99,34 @@ export async function probeOriginLiveness(
       params.onExchange(ex)
       if (ex.bodyTruncated) {
         ledger.truncations.push({
-          category: 'root_probe_body_bytes', cap: maxBodyBytes, observed: ex.bodyBytes,
-          dropped: Math.max(0, ex.bodyBytes - maxBodyBytes), origin,
+          category: 'root_probe_body_bytes',
+          cap: maxBodyBytes,
+          observed: ex.bodyBytes,
+          dropped: Math.max(0, ex.bodyBytes - maxBodyBytes),
+          origin,
         })
       }
-      samples.push({ kind: 'response', path, status: ex.status, finalOrigin: ex.finalOrigin, bodySha256: ex.bodySha256 })
+      samples.push({
+        kind: 'response',
+        path,
+        status: ex.status,
+        finalOrigin: ex.finalOrigin,
+        bodySha256: ex.bodySha256,
+      })
     } catch (err) {
       if (params.signal.aborted) return stopped('aborted')
       if (err instanceof BrokerCircuitOpen) return stopped('circuit_open')
       if (err instanceof BrokerDenied) return stopped('broker_denied')
-      samples.push({ kind: 'transport_error', path, errorName: err instanceof Error ? err.name : typeof err })
+      samples.push({
+        kind: 'transport_error',
+        path,
+        errorName: err instanceof Error ? err.name : typeof err,
+      })
     }
   }
-  return { kind: 'probed', liveness: classifyOriginLiveness(origin, samples, samplePaths), requestsUsed }
+  return {
+    kind: 'probed',
+    liveness: classifyOriginLiveness(origin, samples, samplePaths),
+    requestsUsed,
+  }
 }

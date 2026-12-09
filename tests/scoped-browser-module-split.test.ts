@@ -32,7 +32,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'KOVO_EXECUTION_ATTESTATION_BINDING',
   'ScopedBrowser',
   'buildDomSinkHookScript',
-  'buildSoft404ProbePaths',
   'buildVerifiedTraceSinks',
   'classifyBrowserHttpRequest',
   'createHostExecutionAttestor',
@@ -117,7 +116,7 @@ describe('scoped-browser facade surface', () => {
         reexported += 1
       }
     }
-    assert.equal(reexported, 14)
+    assert.equal(reexported, 13)
   })
 
   test('sub-module helpers keep their pre-split behavior through the facade', () => {

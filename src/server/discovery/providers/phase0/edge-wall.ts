@@ -31,7 +31,12 @@ const ACCESS_DENIAL_STATUSES: ReadonlySet<number> = new Set([401, 403, 407])
 
 /** True when the root alone already proves a live, unwalled origin (2xx served by the origin itself). */
 export function isSelfServedSuccess(origin: string, sample: Phase0LivenessSample): boolean {
-  return sample.kind === 'response' && sample.status >= 200 && sample.status < 300 && sample.finalOrigin === origin
+  return (
+    sample.kind === 'response' &&
+    sample.status >= 200 &&
+    sample.status < 300 &&
+    sample.finalOrigin === origin
+  )
 }
 
 /** Classify `origin` from `samples` taken on `samplePaths` DISTINCT paths; fewer samples never yield a fact. */
@@ -41,24 +46,41 @@ export function classifyOriginLiveness(
   samplePaths: number,
 ): Phase0OriginLiveness {
   if (new Set(samples.map(s => s.path)).size < samplePaths) return { kind: 'live' }
-  const dead = samples.every(s => s.kind === 'transport_error' || classifyTargetLoadStatus(s.status) === 'origin_down')
+  const dead = samples.every(
+    s => s.kind === 'transport_error' || classifyTargetLoadStatus(s.status) === 'origin_down',
+  )
   if (dead) {
     const last = samples[samples.length - 1]!
     return {
       kind: 'dead',
-      reason: last.kind === 'transport_error' ? `transport_error:${last.errorName}` : `origin_down_http_${last.status}`,
+      reason:
+        last.kind === 'transport_error'
+          ? `transport_error:${last.errorName}`
+          : `origin_down_http_${last.status}`,
     }
   }
   const responses = samples.flatMap(s => (s.kind === 'response' ? [s] : []))
   if (responses.length !== samples.length) return { kind: 'live' }
   const first = responses[0]!
   if (!responses.every(r => r.status === first.status)) return { kind: 'live' }
-  const foreignFinal = first.finalOrigin !== origin && responses.every(r => r.finalOrigin === first.finalOrigin)
+  const foreignFinal =
+    first.finalOrigin !== origin && responses.every(r => r.finalOrigin === first.finalOrigin)
   if (foreignFinal) {
-    return { kind: 'edge_wall', reason: `edge_wall_foreign_final_origin_http_${first.status}`, status: first.status }
+    return {
+      kind: 'edge_wall',
+      reason: `edge_wall_foreign_final_origin_http_${first.status}`,
+      status: first.status,
+    }
   }
-  if (ACCESS_DENIAL_STATUSES.has(first.status) && responses.every(r => r.bodySha256 === first.bodySha256)) {
-    return { kind: 'edge_wall', reason: `edge_wall_identical_body_http_${first.status}`, status: first.status }
+  if (
+    ACCESS_DENIAL_STATUSES.has(first.status) &&
+    responses.every(r => r.bodySha256 === first.bodySha256)
+  ) {
+    return {
+      kind: 'edge_wall',
+      reason: `edge_wall_identical_body_http_${first.status}`,
+      status: first.status,
+    }
   }
   return { kind: 'live' }
 }

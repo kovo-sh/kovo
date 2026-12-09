@@ -75,7 +75,6 @@ export {
   isAssetOriginAllowed,
   isReadOnlyGraphqlOperation,
   classifyBrowserHttpRequest,
-  buildSoft404ProbePaths,
 } from './scoped-browser-request-policy.ts'
 export { waitForBrowserSettle } from './scoped-browser-context-capture.ts'
 export type { BrowserWebSocketFrame, BrowserWebSocketRecord } from './scoped-browser-context-capture.ts'

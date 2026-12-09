@@ -599,16 +599,6 @@ export function resolveMatrixSweepConfirmReserveMs(laneWindowMs: number): number
  */
 export const CAPTURED_WIRE_VAULT_MAX_BYTES = 16 * 1024 * 1024
 
-/**
- * Physical browser-navigation ceilings for the stratified multi-persona Autorize harvest (`autorize-harvester.ts`):
- * bounds Chromium page visits per primary owner pass, per bootstrap persona pass, and link-expansion depth.
- */
-export const AUTORIZE_HARVEST_NAV_BUDGET = {
-  primaryPages: 24,
-  bootstrapPages: 8,
-  maxDepth: 3,
-} as const
-
 // ---- Table bindings for the resolver sub-modules (`src/server/core/budgets/run-safety-budgets-*.ts`) ----
 
 const ASYNC_POLL_LEDGER_TABLES: AsyncPollLedgerTables = Object.freeze({

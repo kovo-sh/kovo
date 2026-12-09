@@ -50,7 +50,6 @@ function silentSessionDocker() {
 }
 
 describe('runtime lifecycle + sandbox resource cleanup', () => {
-
   test('verifyStaticAst releases its verify permit when repo staging throws', async t => {
     using _env = withEnv({ KOVO_WORKER_AUTO_PULL: undefined })
     class StagingThrowsBackend extends LinuxWorkerBackend {

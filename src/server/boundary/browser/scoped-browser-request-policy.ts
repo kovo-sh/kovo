@@ -1,4 +1,3 @@
-import { randomBytes } from 'node:crypto'
 import { BrokerDenied } from '../transport/broker.ts'
 import type { Grant } from '../transport/broker.ts'
 import type { WireTapDeps } from './wire-tap.ts'
@@ -467,21 +466,6 @@ export function classifyBrowserHttpRequest(input: {
 export const wireTapDeps: WireTapDeps = {
   classify: classifyBrowserHttpRequest,
   resolvePersona: resolvePersonaForBrowserRequest,
-}
-
-/** Distinct, nested unmatched paths used to calibrate per-origin SPA catch-alls. */
-export function buildSoft404ProbePaths(count = 3): string[] {
-  const n = Math.max(1, Math.min(6, count))
-  const token = randomBytes(6).toString('hex')
-  const bases = [
-    `/.kovo-cal-${token}`,
-    `/api/.kovo-cal-${token}/missing`,
-    `/app/.kovo-cal-${token}/detail/view`,
-    `/v1/.kovo-cal-${token}?probe=1`,
-    `/.well-known/kovo-cal-${token}`,
-    `/static/.kovo-cal-${token}/absent.json`,
-  ]
-  return bases.slice(0, n)
 }
 
 /** Collects secret material seeded into a browser context so EgressSanitizer scrubs every field (H-8). */

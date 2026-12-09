@@ -1,7 +1,7 @@
 /**
- * Browser harvester loopback tests: `safe_interactive` WireTap policy (framework RPC POSTs admitted, DELETE and
+ * Scoped-browser loopback tests: `safe_interactive` WireTap policy (framework RPC POSTs admitted, DELETE and
  * session-destructive operations hard-aborted), structural frame / JS-chunk capture, run-scoped baseline persona
- * jars, persona header hydration, sanitized harvest seeds, and the stratified multi-persona harvest.
+ * jars, persona header hydration, and typed browser-pool launch failures.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -25,11 +25,7 @@ import { BrowserLaunchUnavailableError } from '../src/server/boundary/browser/sc
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { BrowserWirePlaceholderVault } from '../src/server/boundary/browser/scoped-browser-wire-vault.ts'
 import { hydrateContextSession } from '../src/server/boundary/browser/scoped-browser-context-capture.ts'
-import type {
-  BrowserVisitRequest,
-  BrowserVisitResult,
-  PlaywrightContext,
-} from '../src/server/boundary/browser/scoped-browser-types.ts'
+import type { PlaywrightContext } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import { RequestBroker, resolveJarKey } from '../src/server/boundary/transport/broker.ts'
 import type {
   BrokerExchangeResult,
@@ -39,11 +35,6 @@ import type {
   RequestBroker as RequestBrokerType,
 } from '../src/server/boundary/transport/broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import {
-  AUTORIZE_HARVEST_COUNTERS,
-  runAutorizeHarvest,
-  sameOriginHarvestPath,
-} from '../src/server/discovery/explorer/autorize-harvester.ts'
 
 const APP = 'https://app.harvest.example'
 const deps: WireTapDeps = {
@@ -570,270 +561,7 @@ describe('persona header hydration', () => {
 
 // ---------------------------------------------------------------------------------------------
 
-describe('harvest seeds and the stratified harvest', () => {
-  test('fallback seed paths are sanitized and de-duplicated behind the root', async () => {
-    const visited: string[] = []
-    await runAutorizeHarvest(
-      {
-        origin: APP,
-        runId: 'run-seeds',
-        grant: {
-          origin: APP,
-          tier: 1,
-          maxRpsPerOrigin: 10,
-          canRead: (o: string) => o === APP,
-          audit: () => {},
-        } as Grant,
-        signal: AbortSignal.timeout(5_000),
-        seedPaths: [
-          '/dashboard',
-          '/dashboard',
-          'https://evil.example/x',
-          '/static/app.js',
-          '/settings/team',
-        ],
-        personas: [{ persona: 'owner', stratum: 'primary' }],
-      },
-      {
-        visitPages: async reqs =>
-          reqs.map(req => {
-            visited.push(req.pathAndQuery)
-            return {
-              links: [],
-              forms: [],
-              exchanges: [],
-              status: 200,
-            } as unknown as BrowserVisitResult
-          }),
-      },
-    )
-    assert.deepEqual(visited, ['/', '/dashboard', '/settings/team'])
-    assert.equal(sameOriginHarvestPath('https://evil.example/x', APP), null)
-  })
-
-  test('runAutorizeHarvest crawls the primary persona and bootstraps the peer read-only', async () => {
-    const requests: BrowserVisitRequest[] = []
-    const counters: Record<string, number> = {}
-    const framesByPersona: Record<string, number> = {}
-    const visitPages = async (
-      reqs: readonly BrowserVisitRequest[],
-    ): Promise<BrowserVisitResult[]> => {
-      return reqs.map(req => {
-        requests.push(req)
-        req.onCapturedFrame?.({
-          method: 'POST',
-          url: `${APP}${req.pathAndQuery}`,
-          origin: APP,
-          resourceType: 'fetch',
-          persona: req.persona ?? null,
-          requestHeaders: {},
-          requestBody: '[]',
-          requestBodyTruncated: false,
-          status: 200,
-          mediaType: 'text/x-component',
-          responseHeaders: {},
-          responseBody: '0:[]',
-          responseBodyTruncated: false,
-          frameworkRpc: true,
-          capturedAt: new Date(0).toISOString(),
-        })
-        const links =
-          req.pathAndQuery === '/'
-            ? [`${APP}/projects`, `${APP}/logo.png`, 'https://cdn.example/x']
-            : []
-        return {
-          origin: APP,
-          finalUrl: `${APP}${req.pathAndQuery}`,
-          title: '',
-          status: 200,
-          domSnippet: '',
-          links,
-          forms: [],
-          xhrRequests: [],
-          blockedOrigins: [],
-          consoleMessages: [],
-          postMessageListeners: {
-            count: 0,
-            hasOnMessage: false,
-            handlers: [],
-            observedEvents: 0,
-            canaryHandledWithoutOriginCheck: false,
-          },
-          cookieNames: [],
-          localStorageKeys: [],
-          sessionStorageKeys: [],
-          canaryCheck: { token: null, triggered: false, detail: null },
-          domSinkTraces: [],
-          exchangeIds: [],
-          exchanges: [],
-          durationMs: 1,
-        } satisfies BrowserVisitResult
-      })
-    }
-    const grant = {
-      origin: APP,
-      tier: 2,
-      maxRpsPerOrigin: 10,
-      canRead: (o: string) => o === APP,
-      audit: () => {},
-    } as Grant
-    const result = await runAutorizeHarvest(
-      {
-        origin: APP,
-        runId: 'run-h',
-        assignmentId: 'threat_model',
-        grant,
-        signal: AbortSignal.timeout(5_000),
-        seedPaths: ['/settings'],
-        personas: [
-          { persona: 'peer', stratum: 'peer_tenant' },
-          { persona: 'owner', stratum: 'primary' },
-        ],
-      },
-      {
-        visitPages,
-        onCounter: (name, delta) => {
-          counters[name] = (counters[name] ?? 0) + delta
-        },
-        onCapturedFrame: (_f, ctx) => {
-          framesByPersona[ctx.persona ?? ''] = (framesByPersona[ctx.persona ?? ''] ?? 0) + 1
-        },
-      },
-    )
-    const owner = result.personas.find(p => p.persona === 'owner')!
-    const peer = result.personas.find(p => p.persona === 'peer')!
-    assert.equal(result.personas[0]!.persona, 'owner', 'primary persona runs first')
-    assert.equal(owner.harvestMode, 'safe_interactive')
-    assert.deepEqual([...owner.visitedPaths].sort(), ['/', '/projects', '/settings'])
-    assert.equal(peer.harvestMode, 'read_only')
-    assert.deepEqual(
-      [...peer.visitedPaths].sort(),
-      ['/', '/projects', '/settings'],
-      'peer pairs the owner-reached states',
-    )
-    for (const req of requests.filter(r => r.persona === 'peer')) {
-      assert.equal(req.readOnlyMode, true)
-    }
-    assert.equal(result.counters[AUTORIZE_HARVEST_COUNTERS.personasCrawled], 2)
-    assert.equal(result.counters[AUTORIZE_HARVEST_COUNTERS.ownerStatesVisited], 3)
-    assert.equal(result.counters[AUTORIZE_HARVEST_COUNTERS.wireFramesCaptured], 6)
-    assert.equal(counters[AUTORIZE_HARVEST_COUNTERS.wireFramesCaptured], 6)
-    assert.deepEqual(framesByPersona, { owner: 3, peer: 3 })
-  })
-
-  test('Tier 1 grants degrade the primary pass to read_only', async () => {
-    const seenModes: Array<string | undefined> = []
-    const grant = {
-      origin: APP,
-      tier: 1,
-      maxRpsPerOrigin: 10,
-      canRead: (o: string) => o === APP,
-      audit: () => {},
-    } as Grant
-    await runAutorizeHarvest(
-      {
-        origin: APP,
-        runId: 'run-t1',
-        grant,
-        signal: AbortSignal.timeout(5_000),
-        personas: [{ persona: 'owner', stratum: 'primary' }],
-        pageBudget: { primary: 1 },
-      },
-      {
-        visitPages: async reqs => {
-          seenModes.push(...reqs.map(r => r.harvestMode))
-          return []
-        },
-      },
-    )
-    assert.deepEqual(seenModes, ['read_only'])
-  })
-
-  test('a missing-executable browser launch error stops on the first visit and surfaces the reason', async () => {
-    let calls = 0
-    const grant = {
-      origin: APP,
-      tier: 2,
-      maxRpsPerOrigin: 10,
-      canRead: (o: string) => o === APP,
-      audit: () => {},
-    } as Grant
-    const result = await runAutorizeHarvest(
-      {
-        origin: APP,
-        runId: 'run-launch',
-        grant,
-        signal: AbortSignal.timeout(5_000),
-        seedPaths: ['/dashboard', '/settings', '/projects', '/team'],
-        personas: [
-          { persona: 'owner', stratum: 'primary' },
-          { persona: 'admin', stratum: 'primary' },
-          { persona: 'peer', stratum: 'peer_tenant' },
-          { persona: 'anon', stratum: 'anonymous' },
-        ],
-      },
-      {
-        visitPages: async () => {
-          calls += 1
-          throw new BrowserLaunchUnavailableError(
-            "browserType.launch: Executable doesn't exist at /ms-playwright/chromium_headless_shell-1200/chrome-headless-shell\n" +
-              '╔════ Looks like Playwright was just installed ════╗',
-          )
-        },
-      },
-    )
-    assert.equal(calls, 1, 'no retry across seeds or personas after a fatal launch error')
-    assert.equal(result.counters[AUTORIZE_HARVEST_COUNTERS.visitFailures], 1)
-    assert.equal(result.stoppedReason, 'browser_unavailable')
-    assert.equal(result.personas.length, 1)
-    assert.ok(result.lastFailureReason, 'lastFailureReason populated')
-    assert.match(result.lastFailureReason, /Executable doesn't exist/)
-    assert.ok(result.lastFailureReason.length <= 200)
-    assert.doesNotMatch(
-      result.lastFailureReason,
-      /Playwright was just installed/,
-      'first line only',
-    )
-  })
-
-  test('fatal-launch detection is typed: an ENOENT errno fails fast, untyped launch-looking text does not', async () => {
-    const grant = {
-      origin: APP,
-      tier: 2,
-      maxRpsPerOrigin: 10,
-      canRead: (o: string) => o === APP,
-      audit: () => {},
-    } as Grant
-    const harvest = async (makeErr: () => Error) => {
-      let calls = 0
-      const result = await runAutorizeHarvest(
-        {
-          origin: APP,
-          runId: 'run-typed-launch',
-          grant,
-          signal: AbortSignal.timeout(5_000),
-          seedPaths: ['/dashboard', '/settings'],
-          personas: [{ persona: 'owner', stratum: 'primary' }],
-        },
-        {
-          visitPages: async () => {
-            calls += 1
-            throw makeErr()
-          },
-        },
-      )
-      return { calls, result }
-    }
-    const enoent = await harvest(() =>
-      Object.assign(new Error('spawn chrome failed'), { code: 'ENOENT' }),
-    )
-    assert.equal(enoent.calls, 1)
-    assert.equal(enoent.result.stoppedReason, 'browser_unavailable')
-    const untyped = await harvest(() => new Error("Executable doesn't exist: Failed to launch"))
-    assert.equal(untyped.calls, 3, 'message text alone never classifies a launch failure')
-    assert.equal(untyped.result.stoppedReason, 'exhausted')
-  })
-
+describe('browser pool launch failures', () => {
   test('the browser pool wraps launch failures in BrowserLaunchUnavailableError, preserving message, code, and cause', async () => {
     const original = Object.assign(new Error('spawn headless_shell ENOENT'), { code: 'ENOENT' })
     const pool = new ScopedBrowser({} as RequestBrokerType, {
@@ -852,38 +580,5 @@ describe('harvest seeds and the stratified harvest', () => {
     assert.equal(err.code, 'ENOENT')
     assert.equal(err.cause, original)
     assert.equal(BrowserLaunchUnavailableError.wrap(err), err, 'wrap is idempotent')
-  })
-
-  test('transient visit errors keep crawling but still record a redacted failure reason', async () => {
-    let calls = 0
-    const grant = {
-      origin: APP,
-      tier: 2,
-      maxRpsPerOrigin: 10,
-      canRead: (o: string) => o === APP,
-      audit: () => {},
-    } as Grant
-    const result = await runAutorizeHarvest(
-      {
-        origin: APP,
-        runId: 'run-transient',
-        grant,
-        signal: AbortSignal.timeout(5_000),
-        seedPaths: ['/dashboard', '/settings'],
-        personas: [{ persona: 'owner', stratum: 'primary' }],
-      },
-      {
-        visitPages: async () => {
-          calls += 1
-          throw new Error(
-            'page.goto: net::ERR_CONNECTION_RESET Bearer abc.def.ghi ?sid=s3cr3tvalue',
-          )
-        },
-      },
-    )
-    assert.equal(calls, 3, 'every seed is still attempted')
-    assert.equal(result.stoppedReason, 'exhausted')
-    assert.match(result.lastFailureReason ?? '', /ERR_CONNECTION_RESET/)
-    assert.doesNotMatch(result.lastFailureReason ?? '', /abc\.def\.ghi|s3cr3tvalue/)
   })
 })
