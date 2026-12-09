@@ -677,8 +677,6 @@ const ORACLES: readonly Oracle[] = [
 type Pin = readonly [oracle: string, mutation: string, reasonCode: string, note: string]
 /** R3-05 burndown: benign noise the kernel vetoes on `main` today (over-strict FN). */
 const KNOWN_OVERSTRICT_KERNEL_FNS: readonly Pin[] = [
-  ['oob_custody', 'callback_at_send_instant', 'oob_out_of_window', 'requires hit > startedAtMs'],
-  ['oob_custody', 'readback_at_send_instant', 'oob_readback_unattested', 'requires at > startedAt'],
   ['auth_bypass', 'nonstandard_identity_header', 'oracle_disagreement', 'bare-anon 2xx ablation'],
 ]
 /** Clean twins that confirm on `main` today: each is a kernel soundness bug (R3-05 fix + pin). */
