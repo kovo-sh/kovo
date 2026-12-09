@@ -35,13 +35,16 @@ import type {
   ProofScriptOutcome,
   RuntimeCoveragePort,
   RuntimeSandboxPort,
+  RuntimeWireTemplate,
 } from '../core/ports/kovo-scan-runtime.ts'
+import { splitLeadOperationKey } from '../core/url/lead-operation-key.ts'
 import { normalizeRouteTemplate } from '../core/url/route-template.ts'
 import {
   extractResponseDiscoveryEdges,
   type ResponseExchange,
 } from '../discovery/blackbox/response-frontier-extractor.ts'
 import type { HostExchangeFact, HostFactLog } from '../host-fact-log.ts'
+import { withOperationSuffix } from '../protocol/operation-key.ts'
 import { resolveOracleRoute } from '../verify/coding-prove/index.ts'
 import { ANONYMOUS_PERSONA } from '../verify/coding-prove/persona-aliases.ts'
 
@@ -133,10 +136,23 @@ function surfaceRows(dir: string, name: string, key: string): readonly unknown[]
   return doc[key]
 }
 
+/**
+ * Operation path of a route-IR `opKey` (`<protocol>:<METHOD> <path>[#<op>]`): the record's template plus its operation
+ * suffix, so distinct Server Actions (`#action:<export>`) on one page stay distinct surfaces (same key shape the sink
+ * hypotheses seed). Fails closed when the key does not name the record's own template.
+ */
+function opKeyPath(r: unknown): string {
+  const pathTemplate = field(r, 'pathTemplate', isStr, 'route-ir.json')
+  const { path } = splitLeadOperationKey(field(r, 'opKey', isStr, 'route-ir.json'))
+  if (!path.startsWith(pathTemplate))
+    throw new Error(`coverage seed: route-ir.json row has a malformed 'opKey'`)
+  return path
+}
+
 /** `route-ir.json` carries no parameter slots, so every projected route seeds the empty slot shape. */
 const routeSeed = (r: unknown): RouteSurfaceSeed => ({
   method: field(r, 'method', isStr, 'route-ir.json'),
-  pathTemplate: field(r, 'pathTemplate', isStr, 'route-ir.json'),
+  pathTemplate: opKeyPath(r),
   sourceFile: field(r, 'sourceFile', isStr, 'route-ir.json'),
   guardChain: field(r, 'guardChain', isStrList, 'route-ir.json'),
   paramSlots: [],
@@ -190,10 +206,15 @@ function attemptSignature(
     ...[...url.searchParams.keys()].map(name => ({ name, location: 'query' })),
     ...(bodyFields ?? []).map(name => ({ name, location: 'body' })),
   ]
+  // A Server Action POST is keyed on its `#next-action:<id>` operation (as the response frontier seeds it).
+  const action = headerValue(fact.requestHeaders, 'next-action').trim().toLowerCase()
   return {
     origin: fact.origin,
     method: fact.method,
-    pathTemplate: normalizeRouteTemplate(url.pathname),
+    pathTemplate: withOperationSuffix(
+      normalizeRouteTemplate(url.pathname),
+      action ? `next-action:${action}` : '',
+    ),
     actorRole: fact.actor ?? ANONYMOUS_PERSONA,
     oracleFamily,
     paramOrBodyShapeHash: paramShapeHash(slots),
@@ -235,6 +256,32 @@ function shellReadPaths(command: string, cwd?: string): string[] {
     }
   }
   return paths
+}
+
+// ---- open frontier as wire templates -----------------------------------------------------------------------------
+
+/**
+ * The ledger's open frontier (`pending` + `blocked`) as one wire template per distinct operation, so engines rank and
+ * project the full host-seeded surface (route IR, sink hypotheses, black-box response edges), not only the captured
+ * wire. An operation-suffixed path (`#next-action:<id>`, `#action:<export>`, `#gql:…`) keeps its exact key as `opId`.
+ */
+export function coverageFrontierTemplates(
+  coverage: Pick<RuntimeCoveragePort, 'frontier'> | undefined,
+): RuntimeWireTemplate[] {
+  if (coverage === undefined) return []
+  const { pending, blocked } = coverage.frontier()
+  const byOp = new Map<string, RuntimeWireTemplate>()
+  for (const o of [...pending, ...blocked]) {
+    const method = o.method.toUpperCase()
+    const key = `${method} ${o.pathTemplate}`
+    if (byOp.has(key)) continue
+    byOp.set(key, {
+      method,
+      pathTemplate: o.pathTemplate,
+      ...(o.pathTemplate.includes('#') ? { opId: key } : {}),
+    })
+  }
+  return [...byOp.values()]
 }
 
 // ---- binding ----------------------------------------------------------------------------------------------------

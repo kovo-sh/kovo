@@ -11,6 +11,7 @@
  */
 import { createHash } from 'node:crypto'
 import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
+import { withOperationSuffix } from '../../protocol/operation-key.ts'
 
 export type ResponseDiscoveryEdgeKind =
   | 'endpoint'
@@ -26,11 +27,14 @@ export interface ResponseDiscoveryEdge {
   readonly species: string
   /** `METHOD /route/template` of the request whose response yielded this edge. */
   readonly source: string
-  /** Target origin for URL-bearing edges (`https://app.example`); `null` for non-URL species. */
+  /** Target origin for URL-bearing and Server Action edges (`https://app.example`); `null` for other species. */
   readonly origin: string | null
-  /** Route template for URL-bearing edges and the response route for resource ids; `null` otherwise. */
+  /**
+   * Route template for URL-bearing edges, the response route for resource ids, and `<page>#next-action:<id>` for
+   * Server Actions; `null` otherwise.
+   */
   readonly pathTemplate: string | null
-  /** Upper-case method for form actions (`GET` default per HTML); `null` for other kinds. */
+  /** Upper-case method for form actions (`GET` default per HTML) and Server Actions (`POST`); `null` otherwise. */
   readonly method: string | null
   /** GraphQL type name, Next.js action id, or `jsonKey#digest` for resource ids; `null` for URL edges. */
   readonly label: string | null
@@ -223,10 +227,15 @@ function mineResourceId(key: string, value: string, responsePath: string, sink: 
   })
 }
 
-function mineNextActions(body: string, sink: EdgeSink): void {
+/**
+ * Server Action ids the response reveals, each bound to the page that served it (`POST <page>#next-action:<id>` on the
+ * response origin): an action posts back to its own page route, so the edge seeds a keyed coverage surface.
+ */
+function mineNextActions(body: string, origin: string, responsePath: string, sink: EdgeSink): void {
   for (const m of body.matchAll(NEXT_ACTION_RE)) {
     const id = m[1]!.toLowerCase()
-    sink.add('next_action', id, { origin: null, pathTemplate: null, method: 'POST', label: id })
+    const pathTemplate = withOperationSuffix(responsePath, `next-action:${id}`)
+    sink.add('next_action', id, { origin, pathTemplate, method: 'POST', label: id })
   }
 }
 
@@ -266,6 +275,6 @@ export function extractResponseDiscoveryEdges(exchange: ResponseExchange): Respo
   const json = parseJsonBody(exchange.body, contentType)
   if (json !== undefined) mineJson(json, base, responsePath, sink)
   else mineHtml(exchange.body, base, sink)
-  mineNextActions(exchange.body, sink)
+  mineNextActions(exchange.body, base.origin, responsePath, sink)
   return sink.edges
 }

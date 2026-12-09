@@ -7,6 +7,8 @@
  *     (+ provenance and live 2xx personas), role-denial pairs, repo-test routes, and `priorityHints` (the projected
  *     `git-priority-hints.json` focus list + `ghsa-variant-leads.json` unedited variant siblings, when present);
  *   - `rt.vault.listTemplates()` — broker-observed wire templates;
+ *   - `rt.coverage.frontier()` — the coverage ledger's open obligations (repo route IR, sink hypotheses, black-box
+ *     response edges such as `#next-action:<id>` ops), via the shared `coverageFrontierTemplates`;
  *   - `rt.personas` — secret-free persona metadata.
  *
  * Partitioning is structural only (no wordlists): object-id path parameters, paired role-denial observations, persona
@@ -43,6 +45,7 @@ import {
   rankRouteFamiliesWithLlm,
   type RouteTriageCaller,
 } from '../../core/coverage/llm-route-triage.ts'
+import { coverageFrontierTemplates } from '../../engine/runtime-coverage-binding.ts'
 import { isStaticAssetOp, stratifyOps } from './surface-priority.ts'
 
 export type AreaFamily = 'authz_tenancy' | 'query_and_expr' | 'file_and_oob' | 'session_and_state'
@@ -62,7 +65,7 @@ const SURFACE_PROTOCOL: Readonly<Record<OperationProtocol, SurfaceProtocol>> = {
   jsonrpc: 'jsonrpc',
   rest: 'rest',
 }
-/** Where an op came from: the broker vault, a projected template source, or a mined repo-test route. */
+/** Where an op came from: the broker vault, a projected template source, a mined repo-test route, or the ledger frontier. */
 type SurfaceSource =
   | 'vault'
   | 'captured'
@@ -70,6 +73,7 @@ type SurfaceSource =
   | 'replay_2xx'
   | 'test_route'
   | 'role_denial'
+  | 'coverage_frontier'
 
 /** Secret-free persona metadata (`RuntimePersonaSummary` on the hosted runtime). */
 export interface SurfacePersona {
@@ -378,6 +382,9 @@ function foldSurface(rt: SeederRuntime): {
   }
   for (const r of snapshot?.testRoutes ?? []) {
     folder.add(r.method, r.path, undefined, ['test_route'], r.live2xxPersonas)
+  }
+  for (const t of coverageFrontierTemplates(rt.coverage)) {
+    folder.add(t.method, t.pathTemplate, t.opId, ['coverage_frontier'])
   }
   let unmatchedDenials = 0
   for (const d of snapshot?.roleDenials ?? []) if (!folder.noteRoleDenial(d)) unmatchedDenials += 1
