@@ -37,9 +37,6 @@ const ENVELOPE_KEYS: ReadonlySet<string> = new Set([
   'type', 'instance', 'success', 'ok', 'data', 'timestamp', 'path', 'requestId', 'traceId',
 ])
 const FALSY_ERROR_VALUES: readonly unknown[] = [undefined, null, false, '', 0, '0', 'false']
-const MULTIPART_BOUNDARY_RE = /;\s*boundary\s*=\s*(?:"([^"]{1,200})"|([^\s;"]{1,200}))/i
-const PART_NAME_RE = /(?:^|;)\s*name\s*=\s*(?:"([^"]*)"|([^;\s"]+))/i
-const PART_FILENAME_RE = /(?:^|;)\s*filename\*?\s*=\s*(?:"([^"]*)"|([^;\s"]+))/i
 
 export { hasMediaType, headerCI }
 
@@ -192,9 +189,45 @@ export function multipartBoundaryOf(contentType: string | undefined, body: strin
   return resolveBoundary(contentType, body)?.boundary ?? null
 }
 
+/**
+ * RFC 2045 `;` parameters after a header's first value (keys lower-cased, quoted-string aware). `null` when ambiguous across
+ * server parsers: an unterminated quote, junk after a quoted value, whitespace / `"` in a token, or a repeated key.
+ */
+function headerParams(v: string): Map<string, string> | null {
+  const out = new Map<string, string>()
+  for (let i = v.indexOf(';'); i >= 0 && i < v.length;) {
+    let j = i + 1, val = ''
+    while (j < v.length && v[j] !== '=' && v[j] !== ';') j += 1
+    const key = v.slice(i + 1, j).trim().toLowerCase()
+    if (v[j] === '=') {
+      j += 1
+      while (v[j] === ' ' || v[j] === '\t') j += 1
+      if (v[j] === '"') {
+        for (j += 1; v[j] !== '"'; j += 1) {
+          if (v[j] === '\\') j += 1
+          if (j >= v.length) return null
+          val += v[j]
+        }
+        j += 1
+        while (v[j] === ' ' || v[j] === '\t') j += 1
+        if (j < v.length && v[j] !== ';') return null
+      } else {
+        const end = v.indexOf(';', j) < 0 ? v.length : v.indexOf(';', j)
+        val = v.slice(j, end).trim()
+        if ([' ', '\t', '"'].some(c => val.includes(c))) return null
+        j = end
+      }
+    }
+    if (key && out.has(key)) return null
+    if (key) out.set(key, val)
+    i = j
+  }
+  return out
+}
+
 function resolveBoundary(contentType: string | undefined, body: string | undefined): Pick<MultipartEnvelope, 'boundary' | 'boundarySource'> | null {
-  const declared = MULTIPART_BOUNDARY_RE.exec(contentType ?? '')
-  if (declared) return { boundary: (declared[1] ?? declared[2])!, boundarySource: 'header' }
+  const declared = headerParams(contentType ?? '')?.get('boundary')
+  if (declared && declared.length <= 200) return { boundary: declared, boundarySource: 'header' }
   const dash = body ? body.indexOf('--') : -1, nl = dash >= 0 ? body!.indexOf('\n', dash) : -1
   const line = nl > dash + 2 ? body!.slice(dash + 2, nl).replace(/\r$/, '').trimEnd() : ''
   return line && !line.endsWith('--') ? { boundary: line, boundarySource: 'body' } : null
@@ -214,15 +247,17 @@ function decodePart(chunk: string, eol: string): MultipartPart | null {
   const at = useLf ? lf : crlf, headerSeparator = useLf ? '\n\n' : '\r\n\r\n'
   if (at < 0) return null
   const rawHeaders = chunk.slice(0, at)
-  let name: string | null = null, filename: string | undefined, partContentType: string | undefined
+  let cd: Map<string, string> | null | undefined, partContentType: string | undefined
   for (const line of rawHeaders.split(/\r?\n/)) {
     const colon = line.indexOf(':'), h = line.slice(0, Math.max(colon, 0)).trim().toLowerCase(), v = line.slice(colon + 1).trim()
     if (h === 'content-type') partContentType = v
     if (h !== 'content-disposition') continue
-    const nm = PART_NAME_RE.exec(v), fn = PART_FILENAME_RE.exec(v)
-    if (nm) name = (nm[1] ?? nm[2])!
-    if (fn) filename = (fn[1] ?? fn[2])!
+    // A repeated disposition (parsers disagree on first- vs last-wins) or an unparseable one makes the part ambiguous.
+    if (cd !== undefined || (cd = headerParams(v)) === null) return null
   }
+  // RFC 5987 `name*` is decoded by some server parsers and ignored by others: the field name is ambiguous.
+  if (cd && [...cd.keys()].some(k => k.startsWith('name*'))) return null
+  const name = cd?.get('name') ?? null, filename = cd?.get('filename') ?? cd?.get('filename*')
   return {
     rawHeaders, headerSeparator, rawBody: chunk.slice(at + headerSeparator.length), name,
     ...(filename !== undefined ? { filename } : {}), ...(partContentType !== undefined ? { partContentType } : {}),

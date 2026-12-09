@@ -373,6 +373,43 @@ describe('wire envelope: multipart smuggling never adds kernel args or a multipl
     assert.equal(decodeRequestArgsMeta(unterminated, d).decodeSucceeded, false)
   })
 
+  test('R3-05: disposition / boundary params are quoted-string aware; ambiguous params decode zero fields', () => {
+    const cd = (disposition: string, value = 'victim_obj'): string =>
+      `--${B}\r\nContent-Disposition: form-data; ${disposition}\r\n\r\n${value}\r\n${close}`
+    // A name inside another parameter's quoted value is not the part name (server parsers read `note`).
+    const quoted = cd('filename="x; name=targetRef"; name="note"')
+    assert.deepEqual(
+      decodeMultipartEnvelope(CT, quoted)?.parts.map(p => p.name),
+      ['note'],
+    )
+    const action = rest(cd('filename="x; name=$ACTION_ID_7f3a9c01aa"; name="note"', ''))
+    assert.equal(decodeProtocolRequest(action).transport, 'rest')
+    const ambiguous = {
+      repeatedDisposition: `--${B}\r\nContent-Disposition: form-data; name="note"\r\nContent-Disposition: form-data; name="targetRef"\r\n\r\nv\r\n${close}`,
+      extendedName: cd(`name*=UTF-8''note; name="targetRef"`),
+      repeatedName: cd('name="note"; name="targetRef"'),
+      unterminatedQuote: cd('name="targetRef'),
+    }
+    for (const [shape, body] of Object.entries(ambiguous)) {
+      assert.equal(decodeMultipartEnvelope(CT, body), null, shape)
+      assert.deepEqual(decodeProtocolRequest(rest(body)).args, {}, shape)
+    }
+    const good = part('targetRef', 'own_obj') + close
+    for (const ct of [
+      `multipart/form-data; charset="x; boundary=${B}"; boundary=otherB`,
+      `${CT}; boundary=otherB`,
+    ]) {
+      assert.deepEqual(decodeProtocolRequest(rest(good, { 'content-type': ct })).args, {}, ct)
+    }
+    assert.deepEqual(
+      decodeProtocolRequest(rest(good, { 'content-type': `multipart/form-data; boundary="${B}"` }))
+        .args,
+      {
+        targetRef: 'own_obj',
+      },
+    )
+  })
+
   test('graphql multipart upload: an epilogue-smuggled operations field is not a GraphQL operation', () => {
     const ops = JSON.stringify({ query: 'query Me { me { id } }' })
     const real = { ...rest(part('operations', ops) + part('map', '{}') + close), path: '/graphql' }
