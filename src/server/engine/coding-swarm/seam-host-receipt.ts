@@ -1,11 +1,12 @@
 /**
- * Direct `FindingSink` persistence of a coding prove host 2-round confirmation that `verify_finding` cannot re-settle
- * from cited exchanges (Bitter-Lesson Purge #3 Lens 02). Terminal script-only classes — `file_boundary` (raw-wire path
- * traversal / archive slip) and `auth_state_machine` (account takeover) — have no `verify_finding` oracle: the prove
- * host's untouched confirmation kernel already confirmed BOTH isolated rounds over host-recorded fact-log exchanges,
- * so this projects that receipt onto the run's one persistence authority. It never adjudicates and never mints a
- * verdict: the prove host kernel's own `confirmed` is relayed verbatim, and a receipt the kernel did not confirm or whose
- * decisive target exchange is not in the run fact log fails closed (`null`).
+ * Direct `FindingSink` persistence of a `CodingProveHost` 2-round kernel confirmation (Bitter-Lesson Purge #3 Lens 02).
+ * Any canonical prove route (`cross_tenant_read` ... `auth_state_machine`) persists under the class the confirming
+ * round settled — the route's kernel vulnClass or a host-settled sub-class (`sqli_error`, `nosqli`, `cmdi`, ...) —
+ * attributed verbatim. The prove host's untouched confirmation kernel already confirmed BOTH isolated rounds over
+ * host-recorded fact-log exchanges, so this projects that receipt onto the run's one persistence authority. It never
+ * adjudicates and never mints a verdict: the kernel's own `confirmed` is relayed verbatim, and a receipt the kernel did
+ * not confirm, naming no canonical route, citing no exchange, or citing ANY Round-1 / Round-2 exchange (or a decisive
+ * probe) absent from the run fact log fails closed (`null`, nothing persisted).
  */
 import { httpMethods, type HttpMethod } from '../../../domain.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
@@ -16,21 +17,22 @@ import {
   kernelCustodyReceiptRow,
 } from '../../verify/confirmed-finding-copy.ts'
 import type { ConfirmedFindingRef, FindingSink } from '../../verify/finding-sink.ts'
+import { resolveOracleRoute } from '../../verify/coding-prove/index.ts'
 import { agentProofAttribution } from '../../verify/inline/exec-verify-finding-identity.ts'
 
 /** One host-confirmed prove receipt, as the seam kernel port hands it over (host facts only, no worker prose). */
 export interface HostConfirmedProofReceipt {
-  /** Canonical prove route (`file_boundary`, `auth_state_machine`). */
+  /** Canonical prove route (one of the routing table's canonical names; an alias or unknown name fails closed). */
   readonly oracle: string
-  /** The route's kernel vulnClass (`path_traversal`, `auth_bypass`): the persisted finding's class. */
+  /** The confirming round's settled class (route kernel vulnClass or sub-class): the persisted finding's class. */
   readonly vulnClass: string
   /** The prove host kernel's own 2-round verdict, relayed verbatim (never minted here); `false` fails closed. */
   readonly confirmed: boolean
   /** Kernel confirmation code of the confirming round. */
   readonly reasonCode: string
-  /** Host exchange ids both confirming rounds cited (fact-log ids). */
+  /** Host exchange ids both confirming rounds cited (fact-log ids); every one must be recorded in the run fact log. */
   readonly exchangeIds: readonly string[]
-  /** The decisive probe exchange of the confirming round (null: the last cited exchange is the target). */
+  /** Decisive probe exchange of the confirming round (null: last cited exchange is the target); must be recorded. */
   readonly probeExchangeId: string | null
   readonly hypothesis?: string
 }
@@ -56,13 +58,15 @@ function persistHostConfirmedReceipt(
   },
   r: HostConfirmedProofReceipt,
 ): ConfirmedFindingRef | null {
-  if (!r.confirmed) return null
+  if (!r.confirmed || resolveOracleRoute(r.oracle)?.canonical !== r.oracle) return null
   const secrets = [...deps.secrets]
-  const recorded = deps.factLog.orderedExchanges(r.exchangeIds)
-  const target =
-    (r.probeExchangeId ? deps.factLog.getExchange(r.probeExchangeId) : undefined) ?? recorded.at(-1)
+  // Every cited Round-1 / Round-2 exchange must be host-recorded: a forged or dropped id is never silently skipped.
+  const cited = [...new Set(r.exchangeIds)]
+  if (cited.length === 0 || cited.some(id => !deps.factLog.getExchange(id))) return null
+  const recorded = deps.factLog.orderedExchanges(cited)
+  const exchangeIds = recorded.map(f => f.exchangeId)
+  const target = r.probeExchangeId ? deps.factLog.getExchange(r.probeExchangeId) : recorded.at(-1)
   if (!target) return null
-  const exchangeIds = [...new Set(recorded.map(f => f.exchangeId))]
   const { origin, pathAndQuery } = target
   const upper = target.method.toUpperCase()
   // Kernel-recorded wire verbs outside the replay-spec vocabulary fail closed (never re-labelled as another verb).

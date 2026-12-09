@@ -13,6 +13,7 @@ import {
   decodeNextFlightPayload,
   extractNextActionFlightData,
 } from '../../core/http/next-flight.ts'
+import { decodeXmlWireBody } from '../../core/http/xml-wire-codec.ts'
 import { ProveHttpBodyError } from './prove-http-body.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { binaryCarrierBodyOf, type ProveWireBody } from './prove-wire-body.ts'
@@ -349,7 +350,7 @@ export function tryParseJson(text: string | undefined): unknown {
   }
 }
 
-/** JSON, else an RSC Flight (`text/x-component` or row-framed) data row through the shared Next.js Flight decoder. */
+/** JSON, else an XML-typed document (shared wire codec), else an RSC Flight (`text/x-component` or row-framed) data row. */
 export function parseStructuredProveResponse(
   body: string | undefined,
   headers: Readonly<Record<string, string>>,
@@ -357,6 +358,7 @@ export function parseStructuredProveResponse(
   const json = tryParseJson(body)
   if (json !== undefined || typeof body !== 'string') return json
   return (
+    decodeXmlWireBody(headers, body) ??
     extractNextActionFlightData(headers, body) ??
     (FLIGHT_ROW_FRAME_RE.test(body) ? decodeNextFlightPayload(body) : undefined)
   )
