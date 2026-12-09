@@ -1,16 +1,17 @@
 /**
  * `ctx.prove.oob` injection persona vs. the production ProofReceipt attacker-origin policy (<5s, loopback only).
  *
- * The 1-node single-hop composite envelope forbids privileged (`*_owner` / `*_admin` / `owner` / `admin` /
- * `superadmin`) personas as the entry actor of a non-AuthZ OOB proof. In live Label Studio runs an agent explicitly
+ * The 1-node single-hop composite envelope forbids typed-privileged (grant `privilege: owner|admin|...`) personas
+ * as the entry actor of a non-AuthZ OOB proof. In live Label Studio runs an agent explicitly
  * passed `persona: 'org_b_owner'`, hit a real callback 4x, and was rejected every time at `ProofReceipt`
  * (`Attacker-origin violation on "hop_1": base persona "org_b_owner" is forbidden`).
  *
  * These tests drive a 2-org persona topology (`org_a_owner`, `org_a_member`, `org_b_owner`) end to end and pin that:
- *   - explicit privileged personas (`org_b_owner`, `org_a_owner`, `owner`, `admin`, `superadmin`) fail fast cleanly
+ *   - explicit typed-privileged personas (`org_b_owner`, `org_a_owner`, opaque `opaque_boss`) fail fast cleanly
  *     with `ok: false`, `claims: []`, `rejectedBy: 'oob_privileged_persona_forbidden'`,
  *     `missingEvidence: ['non_privileged_persona']`, and an actionable `reason` naming a non-owner member persona or
  *     `anon` — without sending any target HTTP request in object/start form;
+ *   - unseeded handles spelled `owner` / `admin` / `superadmin` carry no typed tier: they send nothing, never confirm;
  *   - function-form `inject(handle)` sending as `org_b_owner` also fails fast with `oob_privileged_persona_forbidden`;
  *   - valid non-owner `persona: 'org_a_member'` and omitted / `anon` persona trigger callbacks and CONFIRM through
  *     `evaluateSingleHopReceipt` (`ok: true`, `hit: true`);
@@ -36,6 +37,7 @@ import { describe, test } from 'node:test'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
+import type { PersonaPrivilege } from '../src/domain.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 // Composition: storage registers the canary broker's OOB relay module port when it loads.
 import '../src/server/storage/oob-relay.ts'
@@ -71,24 +73,28 @@ import { makeLabGrant } from './v4-tier-helpers.ts'
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const AUTH_IMPORT = '/api/projects/1/import'
 const PUBLIC_IMPORT = '/api/public/import'
-const PERSONAS: ReadonlyArray<readonly [handle: string, roleLabel: string]> = [
-  ['org_a_owner', 'owner (org_a)'],
-  ['org_a_member', 'member (org_a)'],
-  ['org_b_owner', 'owner (org_b)'],
-  ['opaque_boss', 'owner (org_b)'],
-  ['second_member', 'member'],
+// Privilege is typed grant config; handle spelling and free-text role labels never confer a tier.
+const PERSONAS: ReadonlyArray<
+  readonly [handle: string, roleLabel: string, privilege: PersonaPrivilege]
+> = [
+  ['org_a_owner', 'owner (org_a)', 'owner'],
+  ['org_a_member', 'member (org_a)', 'member'],
+  ['org_b_owner', 'owner (org_b)', 'owner'],
+  ['opaque_boss', 'owner (org_b)', 'owner'],
+  ['second_member', 'member', 'member'],
 ]
 const OWNERS_ONLY = PERSONAS.filter(([, roleLabel]) => roleLabel.startsWith('owner'))
 const cookieOf = (handle: string) => `session=${handle}-cookie-0123456789abcdef`
 
 function twoOrgGrant(origin: string, canary: CanaryBroker, seeded = PERSONAS): Grant {
   const personas = new Map<string, ResolvedPersona>(
-    seeded.map(([handle, roleLabel]) => [
+    seeded.map(([handle, roleLabel, privilege]) => [
       handle,
       {
         id: `persona-${handle}`,
         handle,
         roleLabel,
+        privilege,
         originAllowlist: [origin],
         authKind: 'cookie',
         headerName: null,
@@ -315,7 +321,8 @@ const firstNamedHandle = (reason: string): string => {
 }
 
 describe('prove.oob injection persona vs. the production ProofReceipt attacker-origin policy', () => {
-  for (const forbidden of ['org_b_owner', 'org_a_owner', 'owner', 'admin', 'superadmin']) {
+  // Privilege is typed grant config: seeded typed owners fail fast as privileged personas.
+  for (const forbidden of ['org_b_owner', 'org_a_owner']) {
     test(`explicit ${forbidden} (object form): fails fast with oob_privileged_persona_forbidden and sends nothing`, async () => {
       const { proof, recordedClaims, envelope, seen } = await drive(
         true,
@@ -325,6 +332,23 @@ describe('prove.oob injection persona vs. the production ProofReceipt attacker-o
       assert.equal(recordedClaims, 0, 'no claim is recorded on the context')
       assert.equal(envelope, null)
       assertPrivilegedPersonaRejection(proof, forbidden)
+    })
+  }
+
+  // Handle spelling never confers a privilege tier: unseeded `owner`/`admin`/`superadmin` handles carry no typed
+  // privilege, hold no credentials, send nothing and never confirm (fail closed).
+  for (const unseeded of ['owner', 'admin', 'superadmin']) {
+    test(`unseeded ${unseeded} handle (object form): sends nothing and never confirms`, async () => {
+      const { proof, envelope, seen } = await drive(true, objectForm(AUTH_IMPORT, unseeded))
+      assert.equal(seen.length, 0, 'no injection request reaches the target')
+      assert.equal(proof.ok, false)
+      assert.equal(proof.confirmed, false)
+      assert.notEqual(
+        proof.rejectedBy,
+        'oob_privileged_persona_forbidden',
+        'handle spelling is not privilege',
+      )
+      assert.notEqual(envelope?.confirmed, true, envelope?.reason ?? '')
     })
   }
 

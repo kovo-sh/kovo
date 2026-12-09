@@ -27,6 +27,7 @@ import {
 import { ProveHttpBodyError } from '../coding-prove/prove-http-body.ts'
 import { binaryCarrierBodyOf } from '../coding-prove/prove-wire-body.ts'
 import { armRequestDocumentOf } from './arm-request-document.ts'
+import type { OobPersonaMetadata } from './oob-persona-eligibility.ts'
 
 /** Received argument key names (never values) for shape diagnostics. */
 export function describeArgKeys(rec: Record<string, unknown>): string {
@@ -82,6 +83,8 @@ export interface ProveHandlerHost {
   attestOobCustodyBoundary?(token: string, boundary: OobReceiptCustodyBoundary): void
   /** Seeded non-privileged persona handles named by `oob_privileged_persona_forbidden` rejections (capped + overflow). */
   oobEligiblePersonas?(): { handles: readonly string[]; omitted: number }
+  /** Typed grant metadata of a seeded persona (`null` when unseeded): zero-traffic privilege preflights classify it. */
+  seededPersonaMetadata?(handle: string): OobPersonaMetadata | null
   runRace(args: Record<string, unknown>, nonce: string): Promise<unknown>
   scrubRecord<T>(value: T): T
 }
