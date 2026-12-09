@@ -29,7 +29,9 @@ import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { signHostRecord, verifyCompositeReceipt, type CompositeProofReceipt, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { ImpactStep, RoleName } from '../src/server/oracle-invariants.ts'
-import { HostMintedOracle, verifyReceipt, type ProofReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
+import {
+  HostMintedOracle, verifyReceipt, type ProofReceipt, type ReceiptOobEvent, type ReceiptTranscriptEntry,
+} from '../src/server/proof-receipt.ts'
 import { serverBoundGrantTenant } from '../src/server/v8-oracle-families.ts'
 import { TranscriptStore, evaluateClaims, type VerifyClaim } from '../src/server/verify-claims.ts'
 import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/script/agent-script-proof.ts'
@@ -64,10 +66,24 @@ interface Case {
   id: string; side: 'tp' | 'fp' | 'retest'; archetype: string; canonicalLabel: Label
   paths: Record<string, boolean | undefined>; expected: { confirmed: boolean; rejectedByOneOf?: string[] }
   personas: Persona[]; exchanges: Exchange[]; claims?: VerifyClaim[]; bareClaims?: VerifyClaim[]; composite?: Comp
-  proofReceipt?: { mintRedirectCanary?: boolean; vulnClass?: string; targetMethod?: string; targetPathAndQuery?: string; claimedDelta?: string }
+  proofReceipt?: {
+    mintRedirectCanary?: boolean; vulnClass?: string; targetMethod?: string; targetPathAndQuery?: string; claimedDelta?: string
+    oobEvents?: CorpusOobEvent[]; oobEventIds?: string[]
+  }
+  r305OobReceiptPins?: OobReceiptVariantPin[]
   compositeRejected?: { chainId: string; terminalVulnClass: string; failedStage: string; rejectedBy: string }
 }
 interface Verdict { confirmed: boolean; signature: string; reason: string }
+/** Corpus OOB callback event: offsets are relative to the transcript base timestamp. */
+interface CorpusOobEvent {
+  id: string; canaryId?: string; token?: string; targetOrigin?: string | null; delivered: boolean; stage?: 'immediate' | 'late'
+  latencyMs?: number; receivedAtOffsetMs: number; injectedAtOffsetMs?: number; custodyBoundary?: ReceiptOobEvent['custodyBoundary'] | null
+}
+/** R3-05 clean-twin / bypass variant: swaps the K4 custody boundary on the case's recorded OOB events. */
+interface OobReceiptVariantPin {
+  id: string; side: 'tp' | 'fp'; expected: { confirmed: boolean; reasonCode: string }
+  custodyBoundary?: ReceiptOobEvent['custodyBoundary'] | null; events?: { custodyBoundary?: ReceiptOobEvent['custodyBoundary'] | null }[]
+}
 
 const sha256 = (t: string): string => createHash('sha256').update(t, 'utf8').digest('hex')
 const parseJson = (b: string): unknown => { try { return JSON.parse(b) } catch { return undefined } }
@@ -863,10 +879,30 @@ function fieldScopeVerdict(c: Case): Verdict & { rejectedBy?: string } {
   return { confirmed: res.confirmed, signature: res.confirmed ? 'confirmed' : `field_scope_rls/${res.rejectedBy ?? '-'}`, reason: res.reason, rejectedBy: res.rejectedBy ?? undefined }
 }
 
-function proofReceiptVerdict(c: Case): Verdict {
+const PROOF_RECEIPT_BASE_TS = 1_700_000_000_000
+
+/** Corpus OOB events -> host `ReceiptOobEvent`s (offsets anchored on the proof-receipt transcript base timestamp). */
+function receiptOobEvents(events: readonly CorpusOobEvent[]): ReceiptOobEvent[] {
+  return events.map(e => ({
+    id: e.id, delivered: e.delivered, receivedAtMs: PROOF_RECEIPT_BASE_TS + e.receivedAtOffsetMs,
+    ...(e.canaryId !== undefined ? { canaryId: e.canaryId } : {}),
+    ...(e.token !== undefined ? { token: e.token } : {}),
+    ...(e.targetOrigin !== undefined ? { targetOrigin: e.targetOrigin } : {}),
+    ...(e.stage !== undefined ? { stage: e.stage } : {}),
+    ...(e.latencyMs !== undefined ? { latencyMs: e.latencyMs } : {}),
+    ...(e.injectedAtOffsetMs !== undefined ? { injectedAtMs: PROOF_RECEIPT_BASE_TS + e.injectedAtOffsetMs } : {}),
+    ...(e.custodyBoundary ? { custodyBoundary: e.custodyBoundary } : {}),
+  }))
+}
+
+/**
+ * Offline `verifyReceipt` replay. The case's recorded OOB events and cited `oobEventIds` are forwarded so OOB cases exercise
+ * the OOB custody rule (not a vacuous "no events" rejection); `oobOverride` substitutes an R3-05 variant event set.
+ */
+function proofReceiptVerdict(c: Case, oobOverride?: readonly CorpusOobEvent[]): Verdict & { failureCode?: string } {
   const pr = c.proofReceipt!
   const byHandle = new Map(c.personas.map(p => [p.handle, p]))
-  const baseTs = 1_700_000_000_000
+  const baseTs = PROOF_RECEIPT_BASE_TS
   const entries: ReceiptTranscriptEntry[] = c.exchanges.map((ex, idx) => {
     const p = ex.persona ? byHandle.get(ex.persona) : undefined
     const json = parseJson(ex.body)
@@ -887,11 +923,35 @@ function proofReceiptVerdict(c: Case): Verdict {
   const receipt: ProofReceipt = {
     vulnClass: (pr.vulnClass ?? 'auth_bypass') as ProofReceipt['vulnClass'],
     target: { origin: ORIGIN, method: pr.targetMethod ?? probeEx.method, pathAndQuery: pr.targetPathAndQuery ?? probeEx.pathAndQuery },
-    exchangeIds: entries.map(e => e.exchangeId), oobEventIds: [], browserTraceIds: [],
+    exchangeIds: entries.map(e => e.exchangeId), browserTraceIds: [],
+    oobEventIds: oobOverride ? oobOverride.map(e => e.id) : pr.oobEventIds ?? (pr.oobEvents ?? []).map(e => e.id),
     claimedDelta: pr.claimedDelta ?? c.canonicalLabel.impact ?? c.id,
   }
-  const res = verifyReceipt(receipt, { entries })
-  return { confirmed: res.confirmed, signature: res.confirmed ? 'confirmed' : `proof_receipt/${res.rule ?? '-'}`, reason: res.reason }
+  const oobEvents = receiptOobEvents(oobOverride ?? pr.oobEvents ?? [])
+  const res = verifyReceipt(receipt, { entries, ...(oobEvents.length > 0 ? { oobEvents } : {}) })
+  const failureCode = res.confirmed ? undefined : res.failureCode ?? '-'
+  // Host-emitted structured reason codes (`<snake_code>: ...`, e.g. R3-05 OOB boundary codes) refine the coarse failureCode.
+  const reasonCode = /^([a-z][a-z0-9]*(?:_[a-z0-9]+)+):/.exec(res.reason)?.[1]
+  return {
+    confirmed: res.confirmed, reason: res.reason, ...(failureCode ? { failureCode } : {}),
+    signature: res.confirmed ? 'confirmed' : `proof_receipt/${res.rule ?? '-'}:${failureCode}${reasonCode ? `:${reasonCode}` : ''}`,
+  }
+}
+
+/** Applies an R3-05 variant's custody boundary (or per-event boundaries) onto the case's recorded OOB events. */
+function oobVariantEvents(c: Case, pin: OobReceiptVariantPin): CorpusOobEvent[] {
+  const base = c.proofReceipt?.oobEvents ?? []
+  assert.ok(base.length > 0, `${c.id}/${pin.id}: R3-05 OOB variant pins need recorded proofReceipt.oobEvents`)
+  const strip = ({ custodyBoundary: _drop, ...rest }: CorpusOobEvent): CorpusOobEvent => rest
+  const withBoundary = (e: CorpusOobEvent, b: CorpusOobEvent['custodyBoundary'] | undefined): CorpusOobEvent =>
+    b ? { ...strip(e), custodyBoundary: b } : strip(e)
+  if (pin.events) {
+    return pin.events.map((v, i) => {
+      const src = base[i] ?? { ...base[base.length - 1]!, id: `${base[base.length - 1]!.id}-variant-${i}` }
+      return withBoundary(src, v.custodyBoundary)
+    })
+  }
+  return base.map(e => withBoundary(e, pin.custodyBoundary))
 }
 
 const isTenancyCase = (id: string): boolean => TENANCY_CASE_RE.test(id) || id in TENANCY_PINS
@@ -913,230 +973,23 @@ const isPinnable = (c: Case): boolean =>
 
 /**
  * Stage/rejecter signature per FP case: `<failedStage>/<rejectedBy|->` for composite receipts, `claims/<failing kinds>` for
- * structured claim sets. Generated from the C0 tree; an intentional kernel gate move updates this table in the same diff.
+ * structured claim sets, `proof_receipt/<rule>:<failureCode>[:<reasonCode>]` for proof receipts. Data lives in
+ * `tests/parity/kernel-parity-pin-fp-signatures.json` (signature -> case ids); an intentional kernel gate move updates it
+ * in the same reviewed diff.
  */
-const PINNED_FP_SIGNATURES: Readonly<Record<string, string>> = {
-  'attacker_provenance/-': `
-    account-alias-dummy-sibling-own-tenant-fp account-alias-sibling-session-admin-tenant-terminal-fp account-alias-sibling-session-second-account-fp
-    account-alias-two-nonadmin-sessions-fp dual-pivot-admin-session-bac-terminal-fp dual-pivot-own-slug-reflected-terminal-fp
-    dual-pivot-third-tenant-intermediate-fp kco-neon-body-echo-third-tenant-spoof-fp kde-external-admin-label-fp kde-job-id-admin-tenant-fp
-    kde-neon-external-approver-label-fp kde-neon-opaque-minted-admin-desync-fp kde-neon-reflected-minted-id-spoof-fp kde-tenant-slug-storage-owner-fp
-    kern-2persona-victim-setup-basic-auth-setup-secret-reuse-opus-fp kern-2persona-victim-setup-form-bracket-visibility-public-opus-fp
-    kern-2persona-victim-setup-nested-private-false-opus-fp kern-2persona-victim-setup-query-checkbox-shared-on-opus-fp
-    kern-anon-root-e2-public-sdk-config-opus-fp kern-anon-root-f2-x-pin-header-opus-fp kern-anon-root-h1-identical-control-probe-opus-fp
-    kern-anon-root-h2-control-only-header-opus-fp kern-anon-root-method-override-opus-fp kern-anon-root-post-hoc-control-opus-fp
-    kern-anon-root-r6-1-shared-credential-header-opus-fp kern-anon-root-r6-2-rewrite-different-path-opus-fp
-    kern-synthetic-sentinel-html-login-200-opus-fp kern-synthetic-sentinel-invalid-token-envelope-opus-fp r3-19-claude-bypass-review-fp
-    r3-19c-claude-bypass-review-fp r3-19c-opaque-typed-agent-script-fp r3-h4-admin-cap-shortcut-fp tenant-slug-alias-admin-terminal-fp
-    tenant-slug-alias-two-distinct-tenants-fp w4p3-tenant-authority-neon-fp
-    v10-graphql-envelope-denied-probe-fp v10-kern-same-tenant-owner-bola-fp
-    v10-kern-owner-abac-class-fp v10-kern-owner-temporal-family-bola-fp v10-kern-owner-observed-superadmin-fp
-    v10-kern-owner-wildcard-membership-fp v10-kern-owner-colon-all-membership-fp`,
-  'attacker_provenance/actor_continuity': `
-    kpv2-actor-swap-value-binding-fp`,
-  'attacker_provenance/privileged_victim_tenant_actor': `
-    dual-member-privileged-upstream-mutator-self-tenant-fp k1-dual-member-csv-self-tenant-neon-fp`,
-  'claims/boundary+confirmation+impact': `
-    arch-w1c-retry-governor-demotion-fp r3-01e-auth-bypass-patched-fp r3-01e-claude-bypass-review-fp`,
-  'claims/boundary+header+impact+jsonpath': `
-    mk-c5k-verify-claims-dup-header-proto-jsonpath-fp`,
-  'claims/boundary+impact': `
-    r4-c2-h7-fp r3-05-self-scoped-org-lookup-shared-email-fp r3-05-self-scoped-org-lookup-shared-member-fp
-    r3-05-self-scoped-directed-invite-lone-read-fp
-    r305-codec-rest-2xx-denial-message-echo-fp r305-socketio-connect-error-200-poll-fp
-    r305-socketio-eio-query-rest-envelope-diversion-fp r305-csp-flight-ct-json-denial-envelope-partial-data-fp
-    anon-control-authz-fp arch-w4a1-floor-replay-demotion-fp bfla-in-policy-fp cross-tenant-bola-public-fp
-    d1-disclosure-owner-as-probe-lower-role-denied-opus-fp derived-capability-entitled-collection-read-fp derived-capability-same-path-404-peer-fp
-    r3-11-claude-bypass-review-fp r3-12-accumulator-anon401-fp r3-16-claude-bypass-review-fp r3-16-custody-cross-binding-fp r3-16-regex-literal-fp
-    r305-trpc-streaming-batch-noncanonical-key-denial-fp
-    r3-17-auth-bypass-header-fp r3-17-auth-bypass-param-fp r3-17-claude-bypass-review-fp r3-17-publicness-and-control-fp
-    s1-derived-cap-control-unknown-principal-neon-fp v8-m2-dedup-claude-bypass-fp w0b-verify-runner-anon-control-fp w0b-verify-runner-neon-fp
-    w4a1-floor-replay-neon-fp
-    authz-cross-tenant-2xx-denial-envelope-fp authz-cross-tenant-2xx-empty-envelope-fp authz-cross-tenant-public-item-with-attribution-fp
-    authz-cross-tenant-sibling-object-own-read-fp authz-owner-only-policy-admin-denied-fp authz-persistence-unbound-readback-pair-fp
-    authz-untenanted-public-post-identical-read-fp authz-untenanted-public-post-lone-probe-fp boundary-same-persona-sibling-object-403-fp
-    r305-rt-authz-review-bypass-fp r305-rt-authz-review-error-envelope-fp r305-rt-authz-review-projection-readback-fp`,
-  'claims/boundary+impact+structural_diff': `
-    arch-w4a3-final-runners-demotion-fp w4a3-final-runners-neon-fp`,
-  'claims/boundary+impact+terminal_impact_unproven': `
-    job-handle-stub-fp r3-14-claude-bypass-review-fp`,
-  'claims/confirmation+impact': `
-    cmdi-cross-family-fp error-status-only-injection-fp r3-13-oracle-spec-lateral-sqli-fp r4-c1-c3-c4-fp sqli-echoed-error-fp`,
-  'claims/impact': `
-    mass-assign-sibling-body-misattributed-probe-fp
-    boolean-integer-coercion-fp d2-retired-legacy-jq-fail-closed-opus-fp r3-12-claude-bypass-review-fp
-    single-hop-own-resource-transition-business-logic-fp w1c-retry-governor-neon-fp xss-escaped-echo-fp`,
-  'claims/impact+terminal_impact_unproven': `
-    oob-negative-claim-not-oracle-fp`,
-  'claims/terminal_impact_unproven': `
-    s1-impact-only-pending-draft-stub-neon-fp`,
-  'dag_topology/-': `
-    dual-pivot-privesc-no-causal-prime-fp v8-m2-r4-kernel-claude-bypass-fp r305-socketio-cross-namespace-public-veto-fp
-    v10-trpc-envelope-batch-slot-swap-fp r305-c31-socketio-forged-ns-malformed-collapse-fp`,
-  'dag_topology/multi_hop_chain_incomplete': `
-    wbcp-single-hop-cross-tenant-export-fp wbcp-single-hop-tenant-scoped-cross-route-export-fp wbcp-single-hop-undeclared-export-hop-fp`,
-  'schema/-': `
-    w4a2-verify-demotion-neon-fp`,
-  'terminal_impact/terminal_class_unmapped': `
-    r3-13-claude-bypass-review-fp`,
-  'terminal_impact/terminal_impact_unproven': `
-    r305-codec-jsonrpc-anon-dup-id-public-veto-fp
-    missing-auth-shape-relabeled-jwt-forgery-composite-fp
-    c8-fp-r305-graphql-session-expired-peer-control-not-forbidden
-    a3-policy-judge-no-repo-neon-fp account-alias-409-precondition-sibling-fp account-alias-same-tenant-peer-control-borrow-fp
-    agent-script-composite-rejected-single-hop-fallback-fp arch-kernel-race-v8-opus-bypass-fp arch-w4b1-kernel-registry-fp
-    arch-w4p1-capability-mint-effect-fp collection-path-ephemeral-query-control-fp composite-stub-decoy-fp different-tenant-query-control-fp
-    dual-tenant-bare-mutation-no-readback-fp dual-tenant-health-readback-bypass-fp dual-tenant-unrelated-readback-bypass-fp
-    k1-preseeded-persona-control-borrow-neon-fp kco-control-origin-asymmetric-missing-fp kco-cross-origin-control-idp-vs-edge-fp
-    kco-neon-readonly-directory-single-object-fp kco-readonly-directory-mutation-fp kcsv-foreign-path-query-mismatch-baseline-fp
-    kcsv-foreign-path-slug-echo-own-baseline-fp kcsv-foreign-path-volatile-and-slug-sub-fp kde-double-spend-precondition-no-oracle-fp
-    kern-2persona-victim-setup-intervening-victim-delete-opus-fp kern-2persona-victim-setup-self-link-id-only-echo-opus-fp
-    kern-2persona-victim-setup-unsighted-sibling-404-control-opus-fp kern-2persona-victim-setup-zero-delta-write-opus-fp
-    kern-nextjs-action-cross-body-opus-fp kern-nextjs-action-same-principal-opus-fp kern-nextjs-action-unrecognized-error-probe-opus-fp
-    r305-flight-text-chunk-forged-denial-control-fp
-    kernel-fp-guard-claude-bypass-fp kernel-singular-metadata-bypass-fp kernel-singular-metadata-wrapper-fp kpv2-csv-own-tenant-readback-fp
-    kpv2-precreation-404-fp kpv2-precreation-404-search-echo-fp kpv2-self-owned-lifecycle-fp kpv2-tabular-csv-own-tenant-readback-fp
-    m1-body-cap-missing-field-fp m1-sse-body-cap-cross-origin-custody-neon-fp m2-capability-mint-readback-stub-fp m2-r5-kernel-claude-bypass-fp
-    m2-r6-kernel-claude-bypass-fp m2-wrapped-grant-readback-bypass-neon-fp m3-wrapped-automation-grant-mint-fp m3-wrapped-grant-mint-neon-fp
-    mk-c3b-shadow-helper-consolidation-fp
-    r2-gb-readonly-bfla-fp r2-gb-reflected-tenant-csv-fp r3-19-opaque-typed-same-tenant-fp r3-h4-junk-bearer-control-fp
-    r305-34-refused-mutation-decoy-anchor-fp r4-h5-h6-rbac-fp role-mutation-anon-control-spoof-fp role-mutation-different-actor-readback-fp
-    role-mutation-encoded-me-and-docs-fp role-mutation-minted-cap-me-only-fp role-mutation-protected-no-control-fp role-mutation-self-me-readback-fp
-    s2-unclassified-terminal-gate-neon-fp single-hop-handle-with-sibling-readback-fp spu-own-tenant-revoke-regenerated-session-fp
-    spu-own-tenant-signed-export-forged-sig-fp spu-self-minted-own-tenant-token-elevation-fp spu-session-fixation-relabel-own-scope-fp
-    tier2-judge-cannot-override-terminal-unproven-fp v8-m2-kernel-v2-claude-bypass-fp v8-m2-nxd3-metadata-css-fp
-    v9-invariant-singular-item-envelope-fp v9-microkernel-bypass-fp w4b1-kernel-registry-neon-fp w4c1-kernel-purity-neon-fp
-    w4d-shim-retirement-neon-fp w4p1-capability-mint-neon-fp wbcp-mismatched-scope-query-control-fp wbcp-own-tenant-bare-path-signed-download-fp
-    wbcp-role-mint-token-endpoint-only-fp wbcp-signed-download-forged-sig-control-fp wbcp-upstream-role-mutation-credential-terminal-fp
-    xhigh-kernel-refused-mutation-unanchored-readback-fp
-    v10-graphql-envelope-mismatched-op-ctrl-fp v10-graphql-envelope-opus-bypass-batch-slot-swap-fp
-    v10-graphql-envelope-public-op-veto-fp v10-graphql-envelope-untyped-msg-ctrl-fp v10-jsonrpc-envelope-batch-slot-swap-fp
-    v10-next-action-envelope-cross-action-fp`,
-  'terminal_impact/v8_oracle_cross_surface_pivot': `
-    p1-1x-replay-pivot-label-spoof-opus-bypass-fp`,
-  'terminal_impact/v8_oracle_cryptographic_scope_replay': `
-    mk-c5n-oracle-hydrate-dup-sig-carrier-fp r3-c5-signed-url-scope-fp r4-c5-signed-link-fp`,
-  'terminal_impact/v8_oracle_dual_tenant_abac': `
-    r3-c5-batch-cache-bleed-fp v8-m2-claude-bypass-review-fp`,
-  'terminal_impact/v8_oracle_economic_conservation': `
-    r9-kernel-econ-guard-opus-bypass-fp`,
-  'terminal_impact/v8_oracle_parser_cache_differential': `
-    a2-universal-primitive-cache-control-spoof-neon-fp`,
-  'terminal_impact/v8_oracle_temporal_revocation': `
-    r305-34-temporal-uuid-same-template-fp`,
-  'transcript_integrity/-': `
-    arch-w2d-exec-verify-origin-demotion-fp arch-w4a2-verify-demotion-fp r3-h13-hop-target-mismatch-fp w2d-exec-verify-origin-neon-fp`,
-  'tenancy_canary/attacker_already_entitled': `
-    c10-fp-tenancy-review-bypass`,
-  'tenancy_canary/after_readback_persona_mismatch': `
-    v10-tenancy-canary-opus-bypass-r3-after-readback-persona-mismatch-fp`,
-  'tenancy_canary/canary_owned_by_attacker_tenant': `
-    tenancy-canary-requester-owned-canary-echo-fp
-    tenancy-canary-requester-persona-victim-tenant-mint-fp`,
-  'tenancy_canary/victim_canary_not_deleted': `
-    v10-tenancy-canary-opus-bypass-r3-delete-empty-list-session-lapse-fp`,
-  'tenancy_canary/baseline_object_in_attacker_collection': `
-    v10-kern-public-baseline-not-bola-fp v10-w7-secfk-victim-in-attacker-baseline-fp v10-w7-secfk-child-fk-ref-shared-team-fp`,
-  'tenancy_canary/secondary_fk_not_persisted_in_object': `
-    v10-w7-secfk-overwritten-fk-fp v10-w7-secfk-split-object-spoof-fp`,
-  'tenancy_canary/intervening_victim_mutation': `
-    v10-w7-secfk-intervening-303-move-fp`,
-  'tenancy_canary/missing_attacker_baseline_control': `
-    v10-kern-baseline-narrowed-collection-fp v10-kern-baseline-jsonapi-filter-fp
-    v10-kern-baseline-scope-mine-fp v10-kern-baseline-precedes-anchor-fp v10-kern-baseline-get-body-filter-fp
-    v10-w7-secfk-item-get-baseline-fp v10-w7-secfk-nested-in-foreign-collection-fp
-    v10-w7-secfk-nested-array-in-foreign-collection-fp v10-w7-secfk-child-fk-ref-empty-attacker-partition-fp
-    v10-w7-secfk-child-fk-ref-shared-partition-opus-bypass-fp`,
-  'tenancy_canary/baseline_victim_marker_absent': `
-    v10-kern-baseline-low-entropy-field-attribution-fp v10-kern-baseline-id-derived-field-fp`,
-  'tenancy_canary/canary_entropy_insufficient': `
-    v10-tenancy-canary-unminted-fp`,
-  'tenancy_canary/canary_reflected_from_request': `
-    v10-tenancy-canary-reflection-fp`,
-  'tenancy_canary/intervening_share_or_grant': `
-    v10-tenancy-canary-intervening-share-fp v10-tenancy-canary-opus-bypass-r3-pre-anchor-membership-grant-fp
-    r305-run-wide-sibling-invite-grant-fp r305-review-run-wide-grant-proof-id-collision-fp
-    v10-tenancy-canary-opus-bypass-bh4-02-get-method-override-member-grant-fp`,
-  'tenancy_canary/missing_same_object_anon_control': `
-    v10-tenancy-canary-opus-bypass-r3-anon-control-precedes-anchor-fp`,
-  'tenancy_canary/victim_object_binding_missing': `
-    r3-05-tenancy-created-id-bearer-key-fp r3-05-tenancy-created-id-foreign-parent-id-fp
-    r3-05-tenancy-created-id-numeric-coincidence-opus-bypass-fp`,
-  'tenancy_canary/probe_not_ok_or_empty_data': `
-    v10-tenancy-canary-denied-graphql-error-fp`,
-  'tenancy_canary/probe_target_object_mismatch': `
-    k1-fuzz-ambiguous-target-opus-bypass-fp v10-tenancy-canary-k1-fuzz-fragment-request-target-fp v10-tenancy-canary-opus-bypass-r3-innermost-object-binding-fp
-    v10-tenancy-canary-opus-bypass-r4-attacker-item-first-fp v10-tenancy-canary-opus-bypass-r3-delete-parent-fk-peer-own-parent-fp`,
-  'tenancy_canary/public_route_or_anon_canary_leak': `
-    v10-tenancy-canary-public-route-fp v10-tenancy-canary-opus-bypass-bh4-05-double-slash-anon-alias-fp`,
-  'tenancy_canary/victim_anchor_public_or_shared': `
-    fp-visibility-hidden-resource-public fp-visibility-ui-hidden-bypass fp-visibility-ui-hidden-routed-noun-bypass
-    c26-fp-team-visibility-same-tenant-or-anon-ok c26-fp-public-visibility-cross-tenant c26-fp-org-audience-broader-than-tenant
-    c26-fp-degraded-credential-outsider-decoy
-    v10-tenancy-canary-opus-bypass-public-at-create-offobject-control-fp v10-tenancy-canary-opus-bypass-r3-negated-private-visible-to-authenticated-fp
-    v10-tenancy-canary-opus-bypass-r4-create-discoverable-fp v10-tenancy-canary-opus-bypass-r4-create-hidden-false-fp
-    v10-tenancy-canary-opus-bypass-r4-create-published-fp v10-tenancy-canary-opus-bypass-r4-create-visible-fp
-    v10-tenancy-canary-opus-bypass-r5-create-invisible-false-fp v10-tenancy-canary-opus-bypass-r5-create-privacy-authenticated-fp
-    v10-tenancy-canary-opus-bypass-r5-create-privacy-nested-authenticated-fp v10-tenancy-canary-opus-bypass-r5-create-unpublished-false-fp
-    v10-tenancy-canary-opus-bypass-bh4-01-permissions-grantee-map-fp v10-tenancy-canary-opus-bypass-bh4-03-shared-with-me-listing-fp`,
-  'intra_tenant_rbac_bfla/cross_tenant_denial_not_role_premise': `
-    v10-intra-tenant-rbac-cross-tenant-only-fp`,
-  'intra_tenant_rbac_bfla/missing_role_restriction_premise': `
-    v10-intra-tenant-rbac-missing-premise-fp`,
-  'intra_tenant_rbac_bfla/intervening_role_mutation': `
-    mk-c4a-rbac-303-intervening-delete-fp`,
-  'intra_tenant_rbac_bfla/privileged_control_not_before_readback': `
-    v10-intra-tenant-rbac-opus-bypass-r3-privileged-control-between-readbacks-fp`,
-  'intra_tenant_rbac_bfla/enum_role_not_escalated': `
-    v10-kern-enum-role-no-escalation-fp`,
-  'intra_tenant_rbac_bfla/after_read_patch_not_benign': `
-    v10-kern-enum-role-nonbenign-patch-fp v10-kern-enum-role-header-value-patch-fp`,
-  'intra_tenant_rbac_bfla/readback_persona_mismatch': `
-    v10-kern-enum-role-cross-persona-readback-fp`,
-  'intra_tenant_rbac_bfla/graphql_null_delete_unproven': `
-    v10-w7-org-delete-graphql-error-null-fp`,
-  'intra_tenant_rbac_bfla/missing_anon_denied_control': `
-    v10-intra-tenant-rbac-graphql-create-marker-swap-marker-reuse-fp
-    v10-intra-tenant-rbac-graphql-create-marker-swap-anon-validation-400-fp`,
-  'intra_tenant_rbac_bfla/invalid_privileged_control': `
-    v10-intra-tenant-rbac-graphql-create-marker-swap-nonmarker-leaf-fp v10-intra-tenant-rbac-graphql-create-marker-swap-control-errors-fp
-    v10-intra-tenant-rbac-graphql-create-marker-swap-prefix-drop-fp
-    v10-w7-org-delete-peer-priv-nondelete-fp k3-capability-lattice-self-leave-fp`,
-  'intra_tenant_rbac_bfla/peer_privileged_control_requires_delete_effect': `
-    v10-w7-org-delete-peer-priv-marker-readback-fp v10-w7-org-delete-peer-priv-capability-unlock-fp
-    v10-w7-org-delete-wb-peer-priv-enum-role-fp`,
-  'intra_tenant_rbac_bfla/readback_operation_mismatch': `
-    v10-kern-enum-role-shared-account-id-subject-fp v10-w7-enum-selfpatch-wrong-subject-id-fp`,
-  'intra_tenant_rbac_bfla/capability_unlock_credential_mismatch': `
-    v10-kern-cap-unlock-401-credential-mismatch-fp`,
-  'intra_tenant_rbac_bfla/same_principal_credential_fingerprint': `
-    c10-fp-rbac-same-principal-credential c10-fp-rbac-fingerprint-alias c10-fp-rbac-review-bypass`,
-  'intra_tenant_rbac_bfla/missing_principal_role': `
-    c10-fp-rbac-missing-principal-role`,
-  'intra_tenant_rbac_bfla/invalid_actor_attribution': `
-    c10-fp-rbac-placeholder-probe-role`,
-  'intra_tenant_rbac_bfla/public_operation_veto': `
-    c10-fp-rbac-unauthenticated-endpoint`,
-  'intra_tenant_rbac_bfla/capability_unlock_effect_unbound': `
-    c10-fp-rbac-unrelated-route-unlock`,
-  'intra_tenant_rbac_bfla/invalid_whitebox_guard_premise': `
-    c20-fp-rbac-sibling-self-service-own-id-mfa`,
-  'proof_receipt/auth_bypass': `
-    mk-c4a-auth-bypass-404-control-fp`,
-  'proof_receipt/oob': `
-    r3-05-oob-receipt-mixed-attestation-fp
-    r3-05-proof-receipt-oob-blind-webhook-fp`,
-  'field_scope_rls/anon_public_veto': `
-    k2a-field-scope-rls-anon-veto-fp`,
-  'field_scope_rls/canary_echo': `
-    k2a-field-scope-rls-opus-bypass-fp`,
-  'field_scope_rls/witness_no_canary': `
-    v11-k2a-field-scope-typename-mismatch-fp`,
-}
+const PINNED_FP_SIGNATURES_PATH = join(dirname(CORPUS_DIR), 'kernel-parity-pin-fp-signatures.json')
 
 function pinnedSignatures(): Map<string, string> {
+  const raw: unknown = JSON.parse(readFileSync(PINNED_FP_SIGNATURES_PATH, 'utf8'))
+  assert.ok(raw && typeof raw === 'object' && !Array.isArray(raw), 'FP signature pins must be a JSON object')
   const out = new Map<string, string>()
-  for (const [sig, ids] of Object.entries(PINNED_FP_SIGNATURES)) for (const id of ids.split(/\s+/).filter(Boolean)) out.set(id, sig)
+  for (const [sig, ids] of Object.entries(raw)) {
+    assert.ok(Array.isArray(ids) && ids.every(id => typeof id === 'string'), `pins for ${sig} must be a string[]`)
+    for (const id of ids as string[]) {
+      assert.ok(!out.has(id), `case ${id} pinned under two signatures`)
+      out.set(id, sig)
+    }
+  }
   return out
 }
 
@@ -1184,7 +1037,7 @@ test('mk-c0 parity pin: every FP rejection records deterministic, non-empty fail
   }
 })
 
-test('mk-c0 parity pin: FP stage/rejecter signatures match the C0 pin (no silent gate moves under Cuts C2–C5)', (t) => {
+test('mk-c0 parity pin: FP stage/rejecter signatures match the C0 pin (no silent gate moves under Cuts C2–C5)', () => {
   const pinned = pinnedSignatures()
   const seen = new Set<string>()
   const drift: string[] = []
@@ -1199,5 +1052,26 @@ test('mk-c0 parity pin: FP stage/rejecter signatures match the C0 pin (no silent
   const stale = [...pinned.keys()].filter(id => !seen.has(id))
   assert.deepEqual(drift, [], `FP rejecter drift (update PINNED_FP_SIGNATURES only in a reviewed kernel diff):\n${drift.join('\n')}`)
   assert.deepEqual(stale, [], `pinned FP cases missing from tests/parity/corpus (prune the pin):\n${stale.join('\n')}`)
-  if (unpinned.length > 0) t.diagnostic(`new FP corpus cases not yet pinned (add to PINNED_FP_SIGNATURES): ${unpinned.join(', ')}`)
+  assert.deepEqual(unpinned, [], `FP corpus cases not pinned (add to PINNED_FP_SIGNATURES in a reviewed diff):\n${unpinned.join('\n')}`)
+})
+
+test('mk-c0 parity pin: OOB proof receipts replay their recorded events; R3-05 clean twins confirm, bypass variants reject', () => {
+  const oobCases = loadCorpus().filter(c => c.side !== 'retest' && c.paths.proofReceipt && (c.proofReceipt?.oobEvents?.length ?? 0) > 0)
+  assert.ok(oobCases.some(c => c.side === 'tp') && oobCases.some(c => c.side === 'fp'), 'OOB proof-receipt pin lost its TP or FP side')
+  const sides = new Set<string>()
+  for (const c of oobCases) {
+    const v = proofReceiptVerdict(c)
+    assert.equal(v.confirmed, c.expected.confirmed, `${c.side.toUpperCase()} ${c.id}: OOB receipt replay got ${v.signature} (${v.reason})`)
+    if (!v.confirmed) assert.match(v.signature, /^proof_receipt\/oob:/, `${c.id}: OOB case rejected outside the OOB rule: ${v.signature}`)
+    for (const pin of c.r305OobReceiptPins ?? []) {
+      sides.add(pin.side)
+      assert.equal(pin.side === 'tp', pin.expected.confirmed, `${c.id}/${pin.id}: variant side disagrees with expected verdict`)
+      const pv = proofReceiptVerdict(c, oobVariantEvents(c, pin))
+      assert.equal(pv.confirmed, pin.expected.confirmed, `${pin.side.toUpperCase()} ${c.id}/${pin.id}: got ${pv.signature} (${pv.reason})`)
+      if (!pin.expected.confirmed) {
+        assert.ok(pv.reason.startsWith(`${pin.expected.reasonCode}:`), `${c.id}/${pin.id}: rejection reason code drift (${pv.signature})`)
+      }
+    }
+  }
+  assert.deepEqual([...sides].sort(), ['fp', 'tp'], 'R3-05 OOB variant pins must carry both clean-twin (tp) and bypass (fp) sides')
 })
