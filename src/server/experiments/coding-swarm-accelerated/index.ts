@@ -52,6 +52,7 @@ import {
 } from '../../engine/coding-swarm/swarm-floor.ts'
 import type { SwarmFloorResult } from '../../engine/coding-swarm/swarm-floor.ts'
 import { AcceleratedRunStop, areaWorkerTools } from './area-tools.ts'
+import { createTurnGate } from '../../core/budgets/turn-gate.ts'
 import type {
   AcceleratedRunLedger,
   AcceleratedStopReason,
@@ -87,7 +88,6 @@ async function runCodingSwarmAccelerated(
     receipts: new Set(),
   }
   const controller = new AbortController()
-  let admitted = 0
 
   // Budget / run-end stops are graceful (in-flight tool errors stay structured results); `worker_failed` is hard.
   const stop = (reason: AcceleratedStopReason): false => {
@@ -102,12 +102,12 @@ async function runCodingSwarmAccelerated(
     if (controller.signal.aborted) return false
     return rt.telemetry.spendUsd() >= cfg.budgetUsd ? stop('usd_budget') : true
   }
-  const admitTurn = (): boolean => {
-    if (!withinBudget()) return false
-    const exhausted = cfg.maxTurns !== undefined && admitted >= cfg.maxTurns
-    if (!exhausted) admitted += 1
-    return exhausted ? stop('turn_budget') : true
-  }
+  // Shared atomic reservation (before `complete()`): concurrent area workers never overshoot `maxTurns`.
+  const admitTurn = createTurnGate({
+    ...(cfg.maxTurns !== undefined ? { maxTurns: cfg.maxTurns } : {}),
+    withinBudget,
+    onTurnBudget: () => stop('turn_budget'),
+  })
 
   try {
     const seeded = seedSurface(art)

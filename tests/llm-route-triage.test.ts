@@ -15,6 +15,14 @@ import {
 } from '../src/server/core/coverage/llm-route-triage.ts'
 import { extractRouteFamily } from '../src/server/core/coverage/obligation-priority.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/minimal-engine.ts'
+import { createSeamLlmPort } from '../src/server/engine/coding-swarm/seam-llm-port.ts'
+import type { InvestigatorAction } from '../src/server/engine/tools/index.ts'
+import type { V9SeamLlm } from '../src/server/engine/index.ts'
+import type { Option7SurfaceTurnRequest } from '../src/server/engine/live-turn-driver.ts'
+import {
+  attachAssistantOutput,
+  markTextOnlySettle,
+} from '../src/server/engine/live-transcript-writer.ts'
 import type {
   MinimalSwarmRuntime,
   SwarmLlmPort,
@@ -278,5 +286,75 @@ describe('coding-swarm-minimal runs the 1-call route triage before any worker cl
     assert.equal(counters.get('coding_swarm_minimal.route_triage.applied'), 1)
     assert.equal(counters.get('coding_swarm_minimal.route_triage.families_ranked'), 2)
     assert.equal(counters.get('coding_swarm_minimal.route_triage.families_total'), 4)
+  })
+})
+
+// ---- production seam LLM port contract ----------------------------------------------------------------------------
+
+describe('route triage over the production seam LLM port (createSeamLlmPort)', () => {
+  test('a triage call is served on its own conversation: applied, zero llm_error fallback', async () => {
+    const reqs: Option7SurfaceTurnRequest[] = []
+    const ranked = '{"rankedFamilies": ["/api/v1/bravo", "/api/v1/alpha"]}'
+    const v9: V9SeamLlm = {
+      model: 'seam-model',
+      contextWindow: 64_000,
+      turnDriver: async req => {
+        reqs.push(req)
+        const settle = markTextOnlySettle({ tool: 'complete' }) as unknown as InvestigatorAction
+        return attachAssistantOutput([settle], { text: ranked })
+      },
+    }
+    const port = createSeamLlmPort(v9, [TARGET])
+    const ledger = new HostCoverageLedger({
+      actors: [{ role: 'alice', authenticated: true }],
+      oracleFamiliesFor: () => ['bola'],
+      whiteBox: true,
+      dynamicDiscovery: false,
+    })
+    ledger.seedRouteIr(
+      TARGET,
+      ['alpha', 'bravo', 'charlie'].map(f => ({
+        method: 'POST',
+        pathTemplate: `/api/v1/${f}`,
+        sourceFile: `svc/${f}.ts`,
+        guardChain: ['session'],
+        paramSlots: [],
+      })),
+    )
+    const gate = new HostCompletionGate(ledger)
+    const counters = new Map<string, number>()
+    const coverage = {
+      frontier: () => ledger.frontier(),
+      setFamilyPriorityRanks: gate.setFamilyPriorityRanks.bind(gate),
+    }
+    try {
+      const r = await applyLlmRouteTriage({
+        coverage,
+        llm: port,
+        counter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
+      })
+      assert.equal(r?.ok, true)
+      assert.equal(counters.get('route_triage.applied'), 1)
+      assert.equal(counters.get('route_triage.fallback.llm_error'), undefined)
+      assert.equal(counters.get('route_triage.families_ranked'), 2)
+      assert.equal(reqs.length, 1)
+      assert.equal(reqs[0]!.branchId, 'route-triage.1', 'the triage owns a one-shot conversation')
+      assert.equal(reqs[0]!.turn, 0)
+      assert.deepEqual(reqs[0]!.toolNames, [], 'tool-less')
+      // A conversation-less one-shot request is auto-scoped to a fresh ephemeral branch (never a throw).
+      await port.complete({ messages: [{ role: 'user', content: 'one-shot' }] })
+      await port.complete({ messages: [{ role: 'user', content: 'one-shot' }] })
+      assert.deepEqual(
+        reqs.slice(1).map(q => [q.branchId, q.turn]),
+        [
+          ['ephemeral.1', 0],
+          ['ephemeral.2', 0],
+        ],
+      )
+      assert.equal(port.calls(), 3)
+    } finally {
+      gate.dispose()
+      ledger.dispose()
+    }
   })
 })

@@ -30,6 +30,7 @@ import type {
   RuntimeLlmToolDef,
 } from './llm-port.ts'
 import { SWARM_SESSION_BUDGET_BOUNDS } from '../../core/budgets/run-safety-budgets-llm.ts'
+import { isRunRefusal, releaseTurn, reserveTurn } from '../../core/budgets/turn-gate.ts'
 import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   OPTION7_BRANCH_STALL_TURNS,
@@ -102,10 +103,6 @@ export function stopReason(ctx: SwarmContext): string | null {
   return null
 }
 
-function isBudgetError(err: unknown): boolean {
-  return err instanceof Error && err.name === 'LlmBudgetExceededError'
-}
-
 async function recordTurn(
   ctx: SwarmContext,
   sessionId: string,
@@ -158,6 +155,8 @@ export async function callLlm(
   }
   const stop = stopReason(ctx)
   if (stop) return stopped(stop)
+  // Atomic reservation BEFORE `complete()`: concurrent escalation workers never overshoot `maxTurns`.
+  if (!reserveTurn(ctx, ctx.maxTurns)) return stopped('max_turns')
   let res: RuntimeLlmResponse
   try {
     res = await llm.complete({
@@ -167,11 +166,11 @@ export async function callLlm(
       reasoningEffort: effort,
     })
   } catch (err) {
-    if (!isBudgetError(err)) throw err
+    releaseTurn(ctx) // never served: the reservation is not a used turn
+    if (!isRunRefusal(err)) throw err
     ctx.budgetExhausted = true
     return stopped('budget')
   }
-  ctx.turns += 1
   ctx.rt.telemetry.recordCounter(`coding_swarm_high_coord.llm_calls.${effort}`)
   await recordTurn(
     ctx,
@@ -357,7 +356,7 @@ async function executeTool(
     return await dispatchTool(ctx, lead, call)
   } catch (err) {
     // The operator budget refusal stops the run at the next LLM call (stopReason), never mid-tool.
-    if (isBudgetError(err)) ctx.budgetExhausted = true
+    if (isRunRefusal(err)) ctx.budgetExhausted = true
     const name = call.function.name
     const output = toolErrorOutput(ctx.rt, '', name, err, ctx.toolOutputMaxBytes)
     return { output, effect: { kind: 'none' } }

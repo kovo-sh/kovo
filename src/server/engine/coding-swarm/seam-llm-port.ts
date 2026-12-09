@@ -9,6 +9,7 @@
  *     results named by their call id), offering exactly `CODING_SWARM_TOOLS` (`toolNames` verbatim, no expansion);
  *   - response: driver actions -> tool calls (the driver's text-only settle brand = zero tool calls), the attached
  *     assistant prose + reasoning (durable transcript only) and the provider-reported usage of the served request;
+ *   - a request without a worker conversation (one-shot callers) is served on an auto-minted ephemeral branch;
  *   - an unserved turn (the driver refused it: budget, deadline, abort) -> `SwarmTurnRefusedError`, so the worker
  *     stops with `budget` instead of reading an empty turn as "area exhausted".
  */
@@ -19,17 +20,20 @@ import type { V9SeamLlm } from '../index.ts'
 import { isTextOnlySettle, readAssistantOutput } from '../live-transcript-writer.ts'
 import { readTurnUsage } from '../swarm-worker.ts'
 import type { InvestigatorAction } from '../tools/index.ts'
-import {
-  SwarmTurnRefusedError,
-  type SwarmLlmMessage,
-  type SwarmLlmPort,
-  type SwarmLlmRequest,
-  type SwarmLlmResponse,
-  type SwarmLlmToolCall,
+import { SwarmTurnRefusedError } from '../../core/budgets/turn-gate.ts'
+import type {
+  SwarmLlmMessage,
+  SwarmLlmPort,
+  SwarmLlmRequest,
+  SwarmLlmResponse,
+  SwarmLlmToolCall,
 } from './worker-loop.ts'
 
 /** Driver asset id of every coding-swarm turn (the worker conversation id is the branch). */
 const CODING_SWARM_TURN_ASSET_ID = 'coding-swarm'
+
+/** Branch-id prefix of an auto-minted one-shot conversation (no worker conversation id carries it). */
+const EPHEMERAL_CONVERSATION_PREFIX = 'ephemeral.'
 
 /** Action keys the driver adds next to the model's own tool arguments. */
 const DRIVER_ACTION_KEYS = new Set(['tool', 'callId', 'argumentsError'])
@@ -110,14 +114,20 @@ export function createSeamLlmPort(llm: V9SeamLlm, origins: readonly string[]): S
   }
   let calls = 0
   let spendUsd = 0
+  /** Run-scoped sequence for conversation-less one-shot requests (each gets its own fresh, replay-stable branch). */
+  let ephemeral = 0
   return {
     model: llm.model,
     contextWindow: llm.contextWindow,
     calls: () => calls,
     spendUsd: () => spendUsd,
     async complete(req: SwarmLlmRequest): Promise<SwarmLlmResponse> {
-      const conv = req.conversation
-      if (!conv) throw new Error('seam LLM port: request lacks its worker conversation (id + turn)')
+      // A one-shot caller (route triage, an engine without worker conversations) gets a scoped ephemeral branch:
+      // a fresh id per request, so it never extends (or drifts the frozen KV prefix of) any worker conversation.
+      const conv = req.conversation ?? {
+        id: `${EPHEMERAL_CONVERSATION_PREFIX}${++ephemeral}`,
+        turn: 0,
+      }
       const turnReq: Option7SurfaceTurnRequest = {
         asset,
         branchId: conv.id,

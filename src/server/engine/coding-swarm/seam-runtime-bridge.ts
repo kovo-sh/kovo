@@ -574,7 +574,8 @@ function resolveEngineConfig(
   // wall-clock-derived turn ceiling either: the operator's `budgetUsd` + the deadline `AbortSignal` bound the run.
   const budgetUsd =
     positive(seam.budgetUsd) ?? positive(stored.budgetUsd) ?? Number.POSITIVE_INFINITY
-  return { target, budgetUsd }
+  const deadlineMs = positive(seam.deadlineMs)
+  return { target, budgetUsd, ...(deadlineMs !== undefined ? { deadlineMs } : {}) }
 }
 
 /** Fail fast on a seam that cannot back the production ports (no silent `deterministic-no-llm`-style fallback). */
@@ -734,8 +735,12 @@ export function buildCodingSwarmRuntimeFromSeam(
   let closing: Promise<SeamBridgeSnapshot> | null = null
   const close = (): Promise<SeamBridgeSnapshot> =>
     (closing ??= (async () => {
-      await sandbox?.dispose()
-      await transcript.close()
+      // Transcript first: pending turns are committed before a slow container shutdown can hit the SIGTERM deadline.
+      try {
+        await transcript.close()
+      } finally {
+        await sandbox?.dispose()
+      }
       mirrorSeamCoverage(st, coverage)
       const final = snapshot()
       coverage.dispose()

@@ -122,19 +122,26 @@ export type RouteTriageCaller = (prompt: { system: string; user: string }) => Pr
 export interface RouteTriageCompletionPort {
   complete(req: {
     readonly messages: readonly { readonly role: 'system' | 'user'; readonly content: string }[]
+    /** One-shot conversation of its own: the seam port serves every turn on a conversation branch. */
+    readonly conversation?: { readonly id: string; readonly turn: number }
   }): Promise<{ readonly text: string }>
 }
 
-/** Adapt an engine's existing LLM port: one tool-less two-message completion, reply text only. */
+/**
+ * Adapt an engine's existing LLM port: one tool-less two-message completion, reply text only. Every call opens its
+ * own replay-stable conversation (`route-triage.<n>`, turn 0), never a worker's branch.
+ */
 export function createRouteTriageCallerFromSwarmLlm(
   llm: RouteTriageCompletionPort,
 ): RouteTriageCaller {
+  let calls = 0
   return async ({ system, user }) => {
     const res = await llm.complete({
       messages: [
         { role: 'system', content: system },
         { role: 'user', content: user },
       ],
+      conversation: { id: `route-triage.${++calls}`, turn: 0 },
     })
     return res.text
   }

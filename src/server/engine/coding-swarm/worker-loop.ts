@@ -21,6 +21,11 @@ import {
 } from '../../core/budgets/run-safety-budgets-llm.ts'
 import type { FamilyPriorityRanks } from '../../core/coverage/obligation-priority.ts'
 import {
+  createTurnProgress,
+  isRunRefusal,
+  type TurnProgress,
+} from '../../core/budgets/turn-gate.ts'
+import {
   buildAdvisorySurfaceMap,
   buildMinimalSwarmSystemPrompt,
   renderAdvisorySurfaceMap,
@@ -42,7 +47,7 @@ import {
   type CodingSwarmToolHandlers,
   type CodingSwarmToolOutput,
 } from './tool-surface.ts'
-import { errorName, errorSummary, WorkerScratch, type SwarmWorkspace } from './run-artifacts.ts'
+import { errorSummary, WorkerScratch, type SwarmWorkspace } from './run-artifacts.ts'
 
 // ---- Structural LLM port (mirrors the hosted adapter's `RuntimeLlmPort`; no `app/` import) ----
 
@@ -158,6 +163,9 @@ export interface MinimalWorkerOptions {
   readonly familyPriorityRanks?: FamilyPriorityRanks
   /** Optional distinct starting focus family assigned to this worker slot (hint, not a lock-in). */
   readonly suggestedFocusFamily?: string
+  /** Run USD budget + absolute deadline (epoch ms): when either is bound, each turn appends a host progress line. */
+  readonly budgetUsd?: number
+  readonly deadlineMs?: number
   readonly nowMs?: () => number
 }
 
@@ -187,17 +195,6 @@ type CheckpointBrief = {
   readonly reasoning: string
   readonly path: string
 }
-
-/**
- * The serving port refused the turn because the run itself stopped (USD / turn budget, wall-clock deadline, abort):
- * the worker stops with `budget`, never failing the run.
- */
-export class SwarmTurnRefusedError extends Error {
-  override readonly name = 'SwarmTurnRefusedError'
-}
-
-const isBudgetError = (err: unknown): boolean =>
-  err instanceof SwarmTurnRefusedError || errorName(err) === 'LlmBudgetExceededError'
 
 // ---- The worker ----
 
@@ -230,6 +227,8 @@ class MinimalCodingWorker {
   private readonly exploreScripts = new Map<string, string>()
   private exploreScriptBytes = 0
   private exploreSeq = 0
+  /** Host progress meter; `null` when the engine bound no budget / deadline into this worker. */
+  private readonly progress: TurnProgress | null
 
   private readonly o: MinimalWorkerOptions
   private readonly toolHandlers: CodingSwarmToolHandlers = {
@@ -247,6 +246,17 @@ class MinimalCodingWorker {
     this.systemPrompt = buildMinimalSwarmSystemPrompt(o.rt, o.target)
     this.now = o.nowMs ?? Date.now
     this.work = o.assignment
+    const bound = o.budgetUsd !== undefined || o.deadlineMs !== undefined
+    this.progress = !bound
+      ? null
+      : createTurnProgress({
+          spendUsd: () => o.rt.telemetry.spendUsd(),
+          elapsedSec: () => o.rt.telemetry.elapsedSec(),
+          ...(o.budgetUsd !== undefined ? { budgetUsd: o.budgetUsd } : {}),
+          ...(o.deadlineMs !== undefined ? { deadlineMs: o.deadlineMs } : {}),
+          now: this.now,
+          counter: (name, delta) => this.counter(name, delta),
+        })
   }
 
   async run(): Promise<MinimalWorkerResult> {
@@ -271,6 +281,12 @@ class MinimalCodingWorker {
         stopReason = 'budget'
         break
       }
+      // Append-only host progress line (never a rewrite of prior history; the KV-cached prefix stays intact),
+      // rendered once the engine threaded the run's budget / deadline in; a fresh session opens with its brief.
+      if (this.progress && this.sessionTurns > 0) {
+        const content = this.progress.line(this.turns)
+        await this.append({ role: 'user', content }, { metadata: { hostProgress: true } })
+      }
       let res: SwarmLlmResponse
       try {
         // No output-token cap; transient provider failures are retried only by the hosted port's bounded retry.
@@ -283,7 +299,7 @@ class MinimalCodingWorker {
         })
       } catch (err) {
         if (signal.aborted) stopReason = 'aborted'
-        else if (isBudgetError(err)) stopReason = 'budget'
+        else if (isRunRefusal(err)) stopReason = 'budget'
         else throw err
         break
       }
@@ -521,8 +537,12 @@ class MinimalCodingWorker {
         return usageError('bash: stdin is only accepted by kovo-* builtins; use a heredoc')
       }
       this.counter('tool.sandbox_exec')
-      const r = await sandbox.execBash({ command, env: { KOVO_SCRATCH: this.scratch.shownRoot } })
-      return { exitCode: r.exitCode, text: renderSandboxResult(r) }
+      try {
+        const r = await sandbox.execBash({ command, env: { KOVO_SCRATCH: this.scratch.shownRoot } })
+        return { exitCode: r.exitCode, text: renderSandboxResult(r) }
+      } catch (err) {
+        return this.sandboxError(err)
+      }
     }
     this.counter('tool.read_only')
     return (
@@ -533,11 +553,22 @@ class MinimalCodingWorker {
     )
   }
 
+  /** One transient sandbox failure is a structured tool error (counted), never a dead worker lane. */
+  private sandboxError(err: unknown): ToolOutput {
+    this.counter('tool.sandbox_error')
+    return { exitCode: 1, text: `bash: sandbox error: ${errorSummary(err)}` }
+  }
+
   /** `kovo-run ... | <filter>`: the builtin's output (`last-run.out`) through the filter in the sandbox. */
   private async pipeBuiltin(output: string, filterArgv: readonly string[]): Promise<ToolOutput> {
     const { rt, workspace } = this.o
     const sandbox = workspace?.sandbox ?? rt.sandbox
-    const r = await this.scratch.pipeBuiltin(output, filterArgv, sandbox, workspace !== undefined)
+    let r: ToolOutput | null
+    try {
+      r = await this.scratch.pipeBuiltin(output, filterArgv, sandbox, workspace !== undefined)
+    } catch (err) {
+      return this.sandboxError(err)
+    }
     if (r === null) {
       this.counter('tool.read_only')
       return {
@@ -593,6 +624,7 @@ class MinimalCodingWorker {
     }
     const id = `r${++this.exploreSeq}`
     this.rememberExploreScript(id, script)
+    this.progress?.noteExplore()
     let out: ExploreScriptOutcome
     try {
       out = await rt.kernel.runExploreScript({ script, archive: this.scratch.exploreArchive() })
@@ -658,6 +690,7 @@ class MinimalCodingWorker {
     if (!rt.kernel.runProofScript) {
       return usageError('kovo-run --prove: script proofs are unavailable on this host')
     }
+    this.progress?.noteProve(this.turns)
     let outcome: ProofScriptOutcome
     try {
       outcome = await rt.kernel.runProofScript({
