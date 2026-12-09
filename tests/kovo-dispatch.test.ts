@@ -468,6 +468,7 @@ describe('kovo-dispatch end-to-end (local pool, fake claude)', () => {
   function fakeEnv(root: string, extra: Record<string, string> = {}) {
     const bin = join(root, 'bin')
     mkdirSync(bin, { recursive: true })
+    writeFileSync(join(bin, 'package.json'), '{"type":"commonjs"}\n')
     const claude = join(bin, 'claude')
     writeFileSync(
       claude,
@@ -537,10 +538,13 @@ process.stdin.on('end', () => {
    * Hermetic pool probe. The real probeLocal() checks `claude` against the test runner's own PATH (not
    * the fake-claude PATH in `env`; CI runners have no claude -> requires_claude -> exit 69) and reads
    * live loadavg/MemAvailable (a busy 2-vCPU runner -> pool_saturated). Each probed node instead reports
-   * an idle, claude-capable 8-core / 16 GB box, so placement is deterministic on any host; the real
+   * an idle, claude-capable 8-core / 32 GB box with room above the desktop reserve; the real
    * selectNode + inflight accounting + launch path still run.
    */
-  const IDLE_NODE = { online: true, load1: 0, load5: 0, nproc: 8, memTotalKb: 16 * 1024 * 1024, memAvailKb: 16 * 1024 * 1024, hasClaude: true, hasDocker: false, hasKvm: false, heavyProcs: null }
+  const IDLE_NODE = {
+    online: true, load1: 0, load5: 0, nproc: 8, memTotalKb: 32 * 1024 * 1024, memAvailKb: 32 * 1024 * 1024,
+    hasClaude: true, hasDocker: false, hasKvm: false, heavyProcs: null,
+  }
   async function dispatch(argv: string[], env: Record<string, string>, cwd: string) {
     const io = { stdout: '', stderr: '' }
     let probed = false
