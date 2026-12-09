@@ -317,7 +317,8 @@ describe(
       mkdirSync(join(repo, '.kovo'), { recursive: true })
       const warm = JSON.stringify({ version: '5.9.3', fileNames: ['../src/server/store.ts'] })
       writeFileSync(local, warm)
-      const seed = join(makeTempDir(t, 'ops-seed-'), 'main.tsbuildinfo')
+      const cacheDir = makeTempDir(t, 'ops-seed-')
+      const seed = join(cacheDir, 'main.tsbuildinfo')
       writeFileSync(seed, '{"fileNames":[]}\n')
       const future = new Date(Date.now() + 60_000)
       utimesSync(seed, future, future)
@@ -325,7 +326,11 @@ describe(
         'bash',
         ['scripts/worker-gate.sh', '--preflight'],
         repo,
-        gateEnv({ KOVO_TSC_INCREMENTAL: '1', KOVO_TSC_CACHE_FILE: seed }),
+        gateEnv({
+          KOVO_TSC_INCREMENTAL: '1',
+          KOVO_TSC_CACHE_FILE: seed,
+          KOVO_GATE_TSC_CACHE: join(cacheDir, 'gate-tsc.tsbuildinfo'),
+        }),
       )
       assert.equal(res.status, 0, res.out)
       assert.match(res.out, /TSC_STUB_RAN/)
