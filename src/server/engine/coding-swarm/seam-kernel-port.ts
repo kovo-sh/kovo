@@ -18,6 +18,8 @@
  *                         host rejection stays final and never reaches `verifyFinding` (clean twin: 0 FP).
  *   - `kovo.ws`        -> the seam's brokered WebSocket transport (`seam.v9WebSocketTransport`); a seam without one
  *                         leaves `kovo.ws` failing closed (`coding_prove.ws.unavailable`).
+ *   - Prove artifacts -> a host-confirmed script that the FindingSink persisted is stored as the finding's versioned
+ *                         `PersistedProveArtifact` (no minted values) via `swarmRuntime.persistProveArtifact`.
  *   - `runExploreScript` -> one zero-custody `kovo.round === 0` round on the same prove host: it never settles and never
  *                         reaches `verifyFinding` / the `FindingSink`.
  */
@@ -42,6 +44,7 @@ import type {
   CodingProveHostOptions,
   CodingProveRejection,
 } from '../../verify/coding-prove/prove-host.ts'
+import { buildPersistedProveArtifact } from '../../verify/coding-prove/prove-artifact.ts'
 import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-exchange-custody.ts'
 import { classifyKernelRejectCode } from '../../verify/leads/reject-lattice.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
@@ -302,6 +305,42 @@ export function createSeamKernelPort(
     }
   }
 
+  /**
+   * Persist the host-confirmed script as the finding's `PersistedProveArtifact` (Gate-6 `retestProveScript` input).
+   * Auxiliary to the verdict: a missing finding id / persistence port / write failure is counted, never a downgrade.
+   */
+  function persistProveArtifact(
+    input: ProofScriptInput,
+    findingId: string | null | undefined,
+  ): void {
+    const persist = st.seam.swarmRuntime?.persistProveArtifact
+    if (!persist || !findingId) {
+      st.bump(persist ? 'prove_artifact.no_finding_id' : 'prove_artifact.unbound')
+      return
+    }
+    try {
+      const artifact = buildPersistedProveArtifact({
+        proof: input,
+        targetOrigin: allowedOrigins[0]!,
+        personas,
+        createdAt: Date.now(),
+      })
+      persist(findingId, artifact)
+      st.bump('prove_artifact.persisted')
+    } catch (err) {
+      st.bump('prove_artifact.persist_failed')
+      st.seam.storage.event(
+        st.runId,
+        'prove_artifact.persist_failed',
+        'Proof-script artifact not persisted',
+        {
+          findingId,
+          error: err instanceof Error ? err.message : String(err),
+        },
+      )
+    }
+  }
+
   async function settleProofScriptOutcome(
     input: ProofScriptInput,
     outcome: ProofScriptOutcome,
@@ -317,6 +356,7 @@ export function createSeamKernelPort(
     })
     if (settled.verified) {
       st.bump('kernel.script_persisted')
+      persistProveArtifact(input, settled.findingId)
       return {
         ...outcome,
         receiptId: settled.findingId ?? outcome.receiptId ?? canonicalReceiptId(st.runId, ids),

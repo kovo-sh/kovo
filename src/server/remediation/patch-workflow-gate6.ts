@@ -18,6 +18,11 @@ import { redact } from '../redact.ts'
 import { invertUnifiedDiff, parseUnifiedDiff } from '../unified-diff.ts'
 import { retestReplaySpec } from '../verify/replay/replay-verifier.ts'
 import { exactRedactPatchCode } from './patch-code-redaction.ts'
+import {
+  evaluateGate6BaselineDecision,
+  type Gate6BaselineDecision,
+  type Gate6BaselineReasonCode,
+} from './patch-workflow-gate6-baseline.ts'
 import { retestCompositeChainPatch } from './patch-workflow-composite.ts'
 import {
   buildIdentityDiffForDir,
@@ -470,62 +475,39 @@ async function classifyPatchedCompositeProof(
   trial: Gate6Trial,
   proof: CompositePatchRetestProof,
 ): Promise<void> {
-  const { st } = trial
-  if (proof.verdict === 'fixed') {
-    const { resolvedBaseline, baselineStatus, baselineOk } = await probeGate6Baseline(trial)
-    if (resolvedBaseline && baselineOk) {
-      st.dynamicRetestVerdict = 'fixed'
-      const tag = resolvedBaseline.source === 'explicit' ? '' : ` [${resolvedBaseline.source}]`
-      recordGate6(
-        st,
-        true,
-        `Zero-LLM dynamic composite fix retest confirmed reproduced → fixed at "${proof.patchBrokeHopId ?? 'unknown'}": ${proof.summary}; authorized baseline caller${tag} (${resolvedBaseline.caller.method} ${resolvedBaseline.caller.pathAndQuery}) still HTTP ${baselineStatus}`,
-      )
-    } else if (resolvedBaseline && !baselineOk) {
-      st.dynamicRetestVerdict = 'skipped'
-      st.finalStatus = 'rejected'
-      st.patchBrokeHopId = null
-      recordGate6(
-        st,
-        false,
-        `Composite chain retest reports fixed at "${proof.patchBrokeHopId ?? 'unknown'}", but the authorized baseline caller (${resolvedBaseline.caller.method} ${resolvedBaseline.caller.pathAndQuery}) regressed (HTTP ${baselineStatus ?? 'error'}); patch breaks legitimate traffic.`,
-      )
-    } else {
-      // R4-H-9: Never pass Gate 6 with no baseline caller just because a benign prefix hop exists.
-      st.dynamicRetestVerdict = 'skipped'
-      st.finalStatus = 'withheld'
-      st.patchBrokeHopId = null
-      recordGate6(
-        st,
-        false,
-        'Composite chain retest reports fixed, but Gate 6 is unverified: no safe read-only/idempotent baseline caller could be resolved to prove legitimate traffic still works.',
-      )
-    }
-  } else if (proof.verdict === 'still_vulnerable') {
-    st.dynamicRetestVerdict = 'reproduced'
-    st.finalStatus = 'rejected'
-    st.patchBrokeHopId = null
-    recordGate6(
-      st,
-      false,
+  // Only a `fixed` verdict probes the baseline; drift (precondition_changed) is never `fixed`.
+  const probe = proof.verdict === 'fixed' ? await probeGate6Baseline(trial) : null
+  const decision = evaluateGate6BaselineDecision({
+    retestVerdict:
+      proof.verdict === 'fixed'
+        ? 'fixed'
+        : proof.verdict === 'still_vulnerable'
+          ? 'reproduced'
+          : 'inconclusive',
+    baselineObserved: Boolean(probe?.resolvedBaseline),
+    baselineHealthy: probe?.baselineOk ?? false,
+  })
+  const hop = proof.patchBrokeHopId ?? 'unknown'
+  const base = probe?.resolvedBaseline
+  const caller = base ? `${base.caller.method} ${base.caller.pathAndQuery}` : ''
+  const tag = !base || base.source === 'explicit' ? '' : ` [${base.source}]`
+  trial.st.patchBrokeHopId = decision.outcome === 'fixed' ? proof.patchBrokeHopId : null
+  const summaries: Record<Gate6BaselineReasonCode, () => string> = {
+    fixed_baseline_healthy: () =>
+      `Zero-LLM dynamic composite fix retest confirmed reproduced → fixed at "${hop}": ${proof.summary}; authorized baseline caller${tag} (${caller}) still HTTP ${probe?.baselineStatus}`,
+    baseline_regressed: () =>
+      `Composite chain retest reports fixed at "${hop}", but the authorized baseline caller (${caller}) regressed (HTTP ${probe?.baselineStatus ?? 'error'}); patch breaks legitimate traffic.`,
+    // R4-H-9: Never pass Gate 6 with no baseline caller just because a benign prefix hop exists.
+    baseline_missing: () =>
+      'Composite chain retest reports fixed, but Gate 6 is unverified: no safe read-only/idempotent baseline caller could be resolved to prove legitimate traffic still works.',
+    still_reproduced: () =>
       `Multi-hop composite chain still reproduced after patch rebuild: ${proof.summary}`,
-    )
-  } else if (proof.verdict === 'precondition_changed') {
-    // Fail-closed invariant: precondition/environment drift MUST NEVER be marked 'fixed'.
-    st.dynamicRetestVerdict = 'skipped'
-    st.finalStatus = 'withheld'
-    st.patchBrokeHopId = null
-    recordGate6(
-      st,
-      false,
-      `Dynamic composite fix retest inconclusive (precondition_changed): ${proof.summary}`,
-    )
-  } else {
-    st.dynamicRetestVerdict = 'skipped'
-    st.finalStatus = 'withheld'
-    st.patchBrokeHopId = null
-    recordGate6(st, false, `Dynamic composite fix retest inconclusive: ${proof.summary}`)
+    retest_inconclusive: () =>
+      proof.verdict === 'precondition_changed'
+        ? `Dynamic composite fix retest inconclusive (precondition_changed): ${proof.summary}`
+        : `Dynamic composite fix retest inconclusive: ${proof.summary}`,
   }
+  applyGate6Decision(trial.st, decision, summaries[decision.reasonCode]())
 }
 
 /** Single replay-spec Gate 6: patched exploit replay plus the authorized baseline-caller probe. */
@@ -551,44 +533,44 @@ async function runReplayGate6Trial(
   })
 
   const { resolvedBaseline, baselineStatus, baselineOk } = await probeGate6Baseline(trial)
-
-  if (retest.verdict === 'fixed' && resolvedBaseline && baselineOk) {
-    st.dynamicRetestVerdict = 'fixed'
-    const tag = resolvedBaseline.source === 'explicit' ? '' : ` [${resolvedBaseline.source}]`
-    recordGate6(
-      st,
-      true,
-      `Zero-LLM dynamic fix retest confirmed reproduced → fixed: ${retest.replay.outcome.observed}; authorized baseline caller${tag} (${resolvedBaseline.caller.method} ${resolvedBaseline.caller.pathAndQuery}) still HTTP ${baselineStatus}`,
-    )
-  } else if (retest.verdict === 'fixed' && !resolvedBaseline) {
-    st.dynamicRetestVerdict = 'skipped'
-    st.finalStatus = 'withheld'
-    recordGate6(
-      st,
-      false,
+  const decision = evaluateGate6BaselineDecision({
+    retestVerdict:
+      retest.verdict === 'fixed' || retest.verdict === 'reproduced'
+        ? retest.verdict
+        : 'inconclusive',
+    baselineObserved: resolvedBaseline !== null,
+    baselineHealthy: baselineOk,
+  })
+  const observed = retest.replay.outcome.observed
+  const caller = resolvedBaseline
+    ? `${resolvedBaseline.caller.method} ${resolvedBaseline.caller.pathAndQuery}`
+    : ''
+  const tag =
+    !resolvedBaseline || resolvedBaseline.source === 'explicit'
+      ? ''
+      : ` [${resolvedBaseline.source}]`
+  const summaries: Record<Gate6BaselineReasonCode, () => string> = {
+    fixed_baseline_healthy: () =>
+      `Zero-LLM dynamic fix retest confirmed reproduced → fixed: ${observed}; authorized baseline caller${tag} (${caller}) still HTTP ${baselineStatus}`,
+    baseline_missing: () =>
       'Exploit replay reports fixed, but Gate 6 is unverified: no safe read-only/idempotent baseline caller could be resolved to prove legitimate traffic still succeeds.',
-    )
-  } else if (retest.verdict === 'fixed' && resolvedBaseline && !baselineOk) {
-    st.dynamicRetestVerdict = 'skipped'
-    st.finalStatus = 'rejected'
-    recordGate6(
-      st,
-      false,
-      `Exploit replay reports fixed, but the authorized baseline caller (${resolvedBaseline.caller.method} ${resolvedBaseline.caller.pathAndQuery}) regressed (HTTP ${baselineStatus ?? 'error'}); patch breaks legitimate traffic.`,
-    )
-  } else if (retest.verdict === 'reproduced') {
-    st.dynamicRetestVerdict = 'reproduced'
-    st.finalStatus = 'rejected'
-    recordGate6(
-      st,
-      false,
-      `Vulnerability still reproduced after patch rebuild: ${retest.replay.outcome.observed}`,
-    )
-  } else {
-    st.dynamicRetestVerdict = 'skipped'
-    st.finalStatus = 'withheld'
-    recordGate6(st, false, `Dynamic fix retest inconclusive: ${retest.replay.outcome.observed}`)
+    baseline_regressed: () =>
+      `Exploit replay reports fixed, but the authorized baseline caller (${caller}) regressed (HTTP ${baselineStatus ?? 'error'}); patch breaks legitimate traffic.`,
+    still_reproduced: () => `Vulnerability still reproduced after patch rebuild: ${observed}`,
+    retest_inconclusive: () => `Dynamic fix retest inconclusive: ${observed}`,
   }
+  applyGate6Decision(st, decision, summaries[decision.reasonCode]())
+}
+
+/** Fold a pure Gate-6 baseline decision into the trial state; a `fixed` outcome keeps the status. */
+function applyGate6Decision(
+  st: Gate6State,
+  decision: Gate6BaselineDecision,
+  summary: string,
+): void {
+  st.dynamicRetestVerdict = decision.dynamicRetestVerdict
+  if (decision.outcome !== 'fixed') st.finalStatus = decision.outcome
+  recordGate6(st, decision.gatePassed, summary)
 }
 
 /**
