@@ -168,6 +168,8 @@ function flappingStore(state: { stuck: boolean }): EmitRunLivenessStore {
     workerList: () => [{ id: 'asg_1', phase: 'investigation', status: 'complete' }],
     listChainSteps: () => [],
     listBoardMembers: () => (state.stuck ? [{ id: 'bm_1', handle: 'bola', state: 'working', activeAssignmentId: 'asg_1', updatedAt: 0 }] : []),
+    listApprovalRequests: () => [],
+    listApprovalLeases: () => [],
   }
 }
 

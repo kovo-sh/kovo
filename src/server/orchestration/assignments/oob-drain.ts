@@ -228,8 +228,9 @@ export interface FinalizeStore {
   updateRun(id: string, patch: { phase?: string; status?: string }): Run
   writeReport(run: Run, partial: boolean): string
   message(runId: string, authorId: string, authorRole: string, body: string): unknown
-  workerList?(runId: string): Assignment[]
-  db?: Store['db']
+  /** Required: failed verification workers must always surface as partial-report gaps. */
+  workerList(runId: string): Assignment[]
+  db: Store['db']
 }
 
 export interface FinalizeHost {
@@ -375,7 +376,7 @@ export function commitFinalReport(host: FinalizeHost, run: Run): void {
       if (current.status !== 'running' || current.phase !== 'verification') return
       const failureGaps = host.collectFailureGaps
         ? host.collectFailureGaps(current)
-        : collectVerificationFailureGaps(host.storage.workerList?.(current.id) ?? [], current.goalRevision)
+        : collectVerificationFailureGaps(host.storage.workerList(current.id), current.goalRevision)
       const drain = host.lastDrain.get(current.id)
       const drainGaps: string[] = []
       if (drain?.degraded) {
@@ -389,7 +390,7 @@ export function commitFinalReport(host: FinalizeHost, run: Run): void {
       const partial = allGaps.length > 0
       const complete = host.storage.updateRun(current.id, { phase: 'complete', status: 'complete' })
       const reportId = host.storage.writeReport(complete, partial)
-      if (partial && host.storage.db) {
+      if (partial) {
         try {
           const row = host.storage.db.select().from(reports).where(eq(reports.id, reportId)).get()
           if (row && row.body) {

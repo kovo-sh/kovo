@@ -1107,6 +1107,9 @@ describe('browser pool grants and warm-pool ownership', () => {
       const fkErrors: unknown[] = []
       const fkStore: FinalizeStore = {
         run: () => fakeRun,
+        // Fakes never finalize partial, so the report-gap `db` merge is unreachable here.
+        workerList: () => [],
+        db: {} as FinalizeStore['db'],
         transaction: fn => fn(),
         updateRun: () => ({ ...fakeRun, phase: 'complete', status: 'complete' }),
         writeReport: () => 'report',
@@ -1137,6 +1140,9 @@ describe('browser pool grants and warm-pool ownership', () => {
 
       const brokenStore: FinalizeStore = {
         run: () => fakeRun,
+        // Fakes never finalize partial, so the report-gap `db` merge is unreachable here.
+        workerList: () => [],
+        db: {} as FinalizeStore['db'],
         transaction: fn => fn(),
         updateRun: () => { throw ioErr },
         writeReport: () => 'report',

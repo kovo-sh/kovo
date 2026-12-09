@@ -124,10 +124,12 @@ function releaseLease(lease: Lease): void {
 
 function terminalOutcome(
   plan: AssignmentPlan,
-  status: AssignmentOutcome['status'],
-  error: string,
+  status: Exclude<AssignmentOutcome['status'], 'completed'>,
+  cause: string,
 ): AssignmentOutcome {
-  return { assignmentId: plan.id, kind: plan.kind, status, error }
+  return status === 'failed'
+    ? { assignmentId: plan.id, kind: plan.kind, status, error: cause }
+    : { assignmentId: plan.id, kind: plan.kind, status, reason: cause }
 }
 
 export function createAssignmentPipeline(opts: AssignmentPipelineOptions): AssignmentPipeline {
